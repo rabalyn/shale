@@ -1,0 +1,12 @@
+% kaobook-shale.sty: kaobook with the TeX Live of today, loaded before \documentclass{kaobook}.
+%  1. kaobook sets its monospace font to "Liberation Mono", which is not in TeX Live: use Libertinus Mono
+%     (libertinus-fonts), the family of the rest of its fonts.
+%  2. kaorefs does \newcommand{\thmname}{} after loading amsthm, which defines \thmname itself today.
+\NeedsTeXFormat{LaTeX2e}
+\ProvidesPackage{kaobook-shale}[2026/11/25 kaobook with current TeX Live]
+\AddToHook{package/unicode-math/after}{%
+  \let\kaoshale@setmonofont\setmonofont
+  \renewcommand{\setmonofont}[2][]{\kaoshale@setmonofont[#1]{Libertinus Mono}}%
+}
+\AddToHook{package/amsthm/after}{\let\thmname\relax}
+\endinput

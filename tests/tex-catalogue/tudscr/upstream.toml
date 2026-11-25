@@ -1,0 +1,8 @@
+name = "TU Dresden: TUD-Script"
+repo = "https://github.com/tud-cd/tudscr"
+commit = "2ef1351a2245297fa3192f1d0128fd7cd054b4c5"
+copy = [["source", "tex/tudscr"]]
+ins = ["tex/tudscr/tudscr.ins"]
+packages = ["newunicodechar", "opensans", "iwona"]
+expect = "pass"
+notes = "Class-only (plus a small compat package). tudscr 2.06o of 2022 has no class file in the repository: tex/tudscr/tudscr.ins is run with plain pdftex in its folder (the image has no `tex` binary; running the .ins with lualatex starts the .dtx driver instead and fails) and writes tudscrreprt.cls and friends next to the sources; the logos of source/logo are copied with the folder. tudscr-koma-compat.sty (before_class) maps \\At@startsection, which KOMA-Script keeps only under version=first (tudscr then stops with 'KOMA-Script compatibility level too low'), to KOMA's hook, and gives tudscr's contents hook its own macro name instead of \\@tempc, which tocbasic uses in between (without it: Extra \\endcsname at \\tableofcontents; the class is from 2022, its newest KOMA is v3.36). Compiled: sample note and starter, no error, 7 and 8 pages; page 1 is the TU Dresden title page with logo, faculty line, supervisor and professor. Not expressible: \\matriculationnumber, \\dateofbirth and \\placeofbirth live inside \\author{} per author; \\declaration, \\confirmation, the abstract environment and several authors are not fields. The starter has the chapters Introduction to Conclusion as plain chapters; declaration and abstract pages of the template are not covered. No reference PDF: the repository has none. Packages: Open Sans, Iwona and newunicodechar are not in the image."

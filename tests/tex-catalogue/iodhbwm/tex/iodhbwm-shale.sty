@@ -1,0 +1,31 @@
+% iodhbwm-shale.sty: iodhbwm (DHBW Mannheim) with one-argument setters for \dhbwsetup{key=value},
+% and a \maketitle that prints the DHBW title page, declaration and abstract (the template's own
+% sequence for a thesis, see doc/examples/how-to-use-iodhbwm).
+\NeedsTeXFormat{LaTeX2e}
+\ProvidesPackage{iodhbwm-shale}[2026/11/25 iodhbwm setters for Shale]
+\newcommand{\DhbwTitle}[1]{\dhbwsetup{thesis title={#1}}}
+\newcommand{\DhbwSecondTitle}[1]{\dhbwsetup{thesis second title={#1}}}
+\newcommand{\DhbwAuthor}[1]{\dhbwsetup{author={#1}}}
+\newcommand{\DhbwType}[1]{\dhbwsetup{thesis type={#1}}}
+\newcommand{\DhbwStudentId}[1]{\dhbwsetup{student id={#1}}}
+\newcommand{\DhbwLocation}[1]{\dhbwsetup{location={#1}}}
+\newcommand{\DhbwCompany}[1]{\dhbwsetup{institute={#1}}}
+\newcommand{\DhbwCourseId}[1]{\dhbwsetup{course/id={#1}}}
+\newcommand{\DhbwCourse}[1]{\dhbwsetup{course/name={#1}}}
+\newcommand{\DhbwSupervisor}[1]{\dhbwsetup{supervisor={#1}}}
+\newcommand{\DhbwReviewer}[1]{\dhbwsetup{reviewer={#1}}}
+\newcommand{\DhbwPeriod}[1]{\dhbwsetup{processing period={#1}}}
+\newcommand{\DhbwDate}[1]{\dhbwsetup{date={#1}}}
+\renewcommand{\maketitle}{\dhbwfrontmatter\dhbwtitlepage\dhbwdeclaration\dhbwabstract}
+% the text starts with arabic page 1 at its first chapter (Shale writes no \dhbwmainmatter); the
+% contents and the lists before it keep the front matter's numbering
+\makeatletter
+\newif\ifDhbwbody \newif\ifDhbwlist
+\newcommand{\DhbwStartBody}{\ifDhbwbody\else\ifDhbwlist\else\global\Dhbwbodytrue\dhbwmainmatter\fi\fi}
+\AddToHook{cmd/@chapter/before}{\DhbwStartBody}
+\AddToHook{cmd/@schapter/before}{\DhbwStartBody}
+\AddToHook{cmd/tableofcontents/before}{\Dhbwlisttrue}\AddToHook{cmd/tableofcontents/after}{\Dhbwlistfalse}
+\AddToHook{cmd/listoffigures/before}{\Dhbwlisttrue}\AddToHook{cmd/listoffigures/after}{\Dhbwlistfalse}
+\AddToHook{cmd/listoftables/before}{\Dhbwlisttrue}\AddToHook{cmd/listoftables/after}{\Dhbwlistfalse}
+\makeatother
+\endinput

@@ -1,0 +1,9 @@
+% hgb-shale.sty: one-argument setters for what hgbthesis takes in several arguments.
+\NeedsTeXFormat{LaTeX2e}
+\ProvidesPackage{hgb-shale}[2026/11/25 HagenbergThesis setters for Shale]
+\makeatletter
+% \HgbSubmissionDate{2027-07-01} is \dateofsubmission{2027}{07}{01}
+\def\hgb@splitdate#1-#2-#3\relax{\dateofsubmission{#1}{#2}{#3}}
+\newcommand{\HgbSubmissionDate}[1]{\hgb@splitdate#1\relax}
+\makeatother
+\endinput

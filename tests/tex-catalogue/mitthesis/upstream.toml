@@ -1,0 +1,6 @@
+name = "MIT: mitthesis"
+ctan = "mitthesis"
+copy = []
+packages = ["mitthesis", "doi", "lineno"]
+expect = "pass"
+notes = "Wrapper, CTAN only: the official class mitthesis 1.25 (John Lienhard, MIT licence) has no repository on GitHub (the CTAN entry lists none; a search finds only forks of the old 1980s mitthesis.sty). It is in TeX Live, so the fixture has no repo or commit and no copy: the harness installs the package named in packages (or fetches https://mirrors.ctan.org/macros/latex/contrib/mitthesis.zip, set.toml's source). mitthesis-shale.sty keeps one-argument values and calls \\Author, \\Degree, \\Supervisor, \\Acceptor, \\DegreeDate (month and year from 'June 2027') and \\ThesisDate at \\begin{document}, where the template calls them; \\DocumentMetadata comes first as the template asks. Compiled: sample note 13 pages and starter 15 pages without error; page 1 matches the template's own cover page (title, 'by', author, degree text, authored/certified/accepted block); the license line (\\CClicense) and the readers are left out. Reference PDF: MIT-Thesis.pdf in the CTAN zip. Not expressible: several authors, supervisors and readers, \\CClicense, abstract environment, acknowledgements, biography, nomenclature, the fontset and mydesign options. Starter: plain chapters; abstract and acknowledgements are not covered."

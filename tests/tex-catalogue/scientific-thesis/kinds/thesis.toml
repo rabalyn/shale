@@ -1,0 +1,68 @@
+# Universität Stuttgart, scientific-thesis-template (scrbook with the package scientific-thesis-cover, whose values are package options).
+# sthesis-shale.sty has the one-argument setters and a \maketitle with the cover page and the affirmation. # is a \chapter.
+name = "Abschlussarbeit"
+description = "Bachelor- und Masterarbeit der Universität Stuttgart (scrbook, scientific-thesis-cover)"
+mapping = "book"
+class = "scrbook"
+options = ["{language}", "numbers=noenddot", "bibliography=totoc"]
+preamble = ["\\usepackage{sthesis-shale}", "\\SthLanguage{german}"]
+
+[[fields]]
+key = "title"
+label = "Titel"
+command = "SthTitle"
+required = true
+
+[[fields]]
+key = "author"
+label = "Verfasser:in"
+command = "SthAuthor"
+required = true
+
+[[fields]]
+key = "type"
+label = "Art (bachelor, master, diplom, study, ...)"
+command = "SthType"
+default = "bachelor"
+
+[[fields]]
+key = "institute"
+label = "Institut (Kürzel wie iaas, ipvs, fmi oder Text)"
+command = "SthInstitute"
+default = "fac"
+
+[[fields]]
+key = "department"
+label = "Abteilung"
+command = "SthDepartment"
+
+[[fields]]
+key = "matrikelnummer"
+label = "Nummer der Arbeit"
+command = "SthNumber"
+
+[[fields]]
+key = "programme"
+label = "Studiengang (Kürzel wie cs, se, mcl oder Text)"
+command = "SthProgramme"
+default = "cs"
+
+[[fields]]
+key = "reviewer"
+label = "Prüfer:in"
+command = "SthExaminer"
+
+[[fields]]
+key = "supervisor"
+label = "Betreuer:in"
+command = "SthAdvisor"
+
+[[fields]]
+key = "startdate"
+label = "Beginn"
+command = "SthStartDate"
+
+[[fields]]
+key = "enddate"
+label = "Abgabe"
+command = "SthEndDate"

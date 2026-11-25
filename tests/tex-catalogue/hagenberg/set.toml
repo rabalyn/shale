@@ -1,0 +1,8 @@
+name = "FH Oberoesterreich: HagenbergThesis"
+version = "6a988bc"
+imported_at = "2026-11-25"
+
+[source]
+kind = "github"
+repo = "Digital-Media/HagenbergThesis"
+reference = "6a988bc19fb3f67b5b65f015ace586617e066aa3"

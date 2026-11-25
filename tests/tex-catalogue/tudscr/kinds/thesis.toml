@@ -1,0 +1,61 @@
+# TU Dresden (TUD-Script), thesis: class tudscrreprt, a KOMA-Script report with the TU Dresden corporate design of 2012.
+# # is a \chapter. tudscr-koma-compat.sty (loaded before the class) makes the 2022 class run with today's KOMA-Script.
+name = "Thesis"
+description = "Bachelor's, Master's and doctoral theses (class tudscrreprt)"
+mapping = "book"
+class = "tudscrreprt"
+before_class = ["\\RequirePackage{tudscr-koma-compat}"]
+options = ["{language}"]
+preamble = ["\\usepackage{babel}"]
+
+[[fields]]
+key = "title"
+label = "Title"
+command = "title"
+required = true
+
+[[fields]]
+key = "author"
+label = "Author"
+command = "author"
+required = true
+
+[[fields]]
+key = "faculty"
+label = "Faculty"
+command = "faculty"
+
+[[fields]]
+key = "department"
+label = "Department (Fachrichtung)"
+command = "department"
+
+[[fields]]
+key = "institute"
+label = "Institute"
+command = "institute"
+
+[[fields]]
+key = "chair"
+label = "Chair (Lehrstuhl)"
+command = "chair"
+
+[[fields]]
+key = "type"
+label = "Kind of thesis (master, bachelor, diplom, ... or free text)"
+command = "subject"
+
+[[fields]]
+key = "supervisor"
+label = "Supervisors (separated by \\and)"
+command = "supervisor"
+
+[[fields]]
+key = "reviewer"
+label = "Professor / reviewer"
+command = "professor"
+
+[[fields]]
+key = "date"
+label = "Date"
+command = "date"

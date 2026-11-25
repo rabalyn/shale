@@ -1,0 +1,8 @@
+name = "University of Toronto: ut-thesis"
+repo = "https://github.com/jessexknight/ut-thesis"
+commit = "df2876d58a123df6037d4d7e6c4e92566342264d"
+copy = [["ut-thesis/ut-thesis.cls", "tex/ut-thesis.cls"]]
+packages = ["setspace"]
+expect = "pass"
+reference_pdf = "ut-thesis/ut-thesis.pdf"
+notes = "Class-only. ut-thesis/ut-thesis.cls is in the repository and is copied as is (no docstrip needed). \\department[Department of]{x} is used with one argument. Compiled: sample note and starter, 8 pages each, without error; page 1 is the UofT title page (title, 'by', author, degree text, department, copyright). The reference PDF is the class manual, not a sample thesis. Not expressible: abstract, dedication and acknowledgements environments (front matter before the contents); the starter has plain chapters only, no abstract or acknowledgements."

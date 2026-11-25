@@ -1,0 +1,30 @@
+% mitthesis-shale.sty: one-argument setters for mitthesis (MIT), whose \Author, \Degree, \Supervisor,
+% \Acceptor and \DegreeDate take several arguments. The values are kept and the class's commands
+% are called at \begin{document} (where the template calls them).
+\NeedsTeXFormat{LaTeX2e}
+\ProvidesPackage{mitthesis-shale}[2026/11/25 mitthesis setters for Shale]
+\makeatletter
+\def\mit@author{}\def\mit@dept{}\def\mit@degree{}\def\mit@sup{}\def\mit@suptitle{}\def\mit@dmonth{June}\def\mit@dyear{\the\year}
+\def\mit@tdate{}\def\mit@acc{}\def\mit@acctitle{}\def\mit@accrole{}
+\newcommand{\MITAuthor}[1]{\gdef\mit@author{#1}}
+\newcommand{\MITDepartment}[1]{\gdef\mit@dept{#1}}
+\newcommand{\MITDegree}[1]{\gdef\mit@degree{#1}}
+\newcommand{\MITSupervisor}[1]{\gdef\mit@sup{#1}}
+\newcommand{\MITSupervisorTitle}[1]{\gdef\mit@suptitle{#1}}
+\newcommand{\MITThesisDate}[1]{\gdef\mit@tdate{#1}}
+\newcommand{\MITAcceptor}[1]{\gdef\mit@acc{#1}}
+\newcommand{\MITAcceptorTitle}[1]{\gdef\mit@acctitle{#1}}
+\newcommand{\MITAcceptorRole}[1]{\gdef\mit@accrole{#1}}
+% \MITDegreeDate{June 2027}: the month and the year of the degree
+\def\mit@splitdate#1 #2 \relax{\gdef\mit@dmonth{#1}\gdef\mit@dyear{#2}}
+\newcommand{\MITDegreeDate}[1]{\mit@splitdate#1 \relax}
+\AtBeginDocument{%
+  \Author{\mit@author}{\mit@dept}%
+  \Degree{\mit@degree}{\mit@dept}%
+  \Supervisor{\mit@sup}{\mit@suptitle}[\mit@dept]%
+  \Acceptor{\mit@acc}{\mit@acctitle}{\mit@accrole}{}%
+  \edef\mit@call{\noexpand\DegreeDate{\mit@dmonth}{\mit@dyear}}\mit@call
+  \ThesisDate{\mit@tdate}%
+}
+\makeatother
+\endinput

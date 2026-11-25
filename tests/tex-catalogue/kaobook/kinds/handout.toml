@@ -1,0 +1,31 @@
+# kaobook, handout and article class kaohandt. # is a \section.
+name = "Handout"
+description = "Short document with a margin column (class kaohandt)"
+mapping = "article"
+class = "kaohandt"
+before_class = ["\\RequirePackage{kaobook-shale}"]
+options = ["fontsize=10pt", "twoside=false", "secnumdepth=1"]
+preamble = ["\\usepackage[{language}]{babel}", "\\usepackage{kaobiblio}", "\\usepackage{kaorefs}"]
+
+[[fields]]
+key = "title"
+label = "Title"
+command = "title"
+required = true
+
+[[fields]]
+key = "author"
+label = "Author"
+command = "author"
+required = true
+
+[[fields]]
+key = "date"
+label = "Date"
+command = "date"
+default = "\\today"
+
+[[fields]]
+key = "publisher"
+label = "Publisher"
+command = "publishers"

@@ -1,0 +1,68 @@
+# MIT thesis class mitthesis (report, CTAN). mitthesis-shale.sty has the one-argument setters; the class's \Author, \Degree, \Supervisor, \Acceptor, \DegreeDate are called at \begin{document}.
+# # is a \chapter. \DocumentMetadata comes first as the template asks.
+name = "Thesis"
+description = "Bachelor's, Master's and doctoral thesis of the MIT (class mitthesis)"
+mapping = "book"
+class = "mitthesis"
+before_class = ["\\DocumentMetadata{lang=en-US,pdfversion=1.7}"]
+options = ["twoside"]
+preamble = ["\\usepackage{mitthesis-shale}"]
+
+[[fields]]
+key = "title"
+label = "Title"
+command = "title"
+required = true
+
+[[fields]]
+key = "author"
+label = "Author"
+command = "MITAuthor"
+required = true
+
+[[fields]]
+key = "department"
+label = "Department"
+command = "MITDepartment"
+
+[[fields]]
+key = "degree"
+label = "Degree (for example Master of Science in Physics)"
+command = "MITDegree"
+
+[[fields]]
+key = "degree_date"
+label = "Degree month and year (February, May, June or September)"
+command = "MITDegreeDate"
+default = "June 2027"
+
+[[fields]]
+key = "date"
+label = "Date of the thesis"
+command = "MITThesisDate"
+default = "\\today"
+
+[[fields]]
+key = "reviewer"
+label = "Thesis supervisor"
+command = "MITSupervisor"
+
+[[fields]]
+key = "reviewer_title"
+label = "Supervisor's title"
+command = "MITSupervisorTitle"
+
+[[fields]]
+key = "acceptor"
+label = "Accepted by (name)"
+command = "MITAcceptor"
+
+[[fields]]
+key = "acceptor_title"
+label = "Accepted by (title)"
+command = "MITAcceptorTitle"
+
+[[fields]]
+key = "acceptor_role"
+label = "Accepted by (role)"
+command = "MITAcceptorRole"
