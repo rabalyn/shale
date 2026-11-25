@@ -191,6 +191,19 @@ impl TableGrid {
         true
     }
 
+    /// The cell (`table`, `row`, `col`) is edited right now: its text becomes `new`, the cursor after byte `cursor`
+    /// (the formula builder's Insert, EDIT-150). The note is changed by the caller.
+    pub fn set_cell_text(&mut self, ctx: &egui::Context, id: egui::Id, (table, row, col): (usize, usize, usize), new: &str, cursor: usize) {
+        let Some(c) = self.cell.as_mut().filter(|c| c.table == table && c.row == row && c.col == col) else { return };
+        let n = markdown::byte_to_char(new, cursor.min(new.len()));
+        c.sel = (n, n);
+        c.buf = new.to_string();
+        let box_id = Self::cell_id(id);
+        let mut state = egui::text_edit::TextEditState::load(ctx, box_id).unwrap_or_default();
+        state.cursor.set_char_range(Some(egui::text::CCursorRange::one(egui::text::CCursor::new(n))));
+        state.store(ctx, box_id);
+    }
+
     /// A toolbar command on every cell of the selected block (EDIT-030, raba/shale#243): the text transform on the
     /// whole text of each cell; when some cells already have the format it is added to those that do not,
     /// else it is taken off all. Empty cells are left alone. One change per cell, all in the editing's undo step.

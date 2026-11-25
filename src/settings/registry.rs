@@ -67,6 +67,7 @@ pub const ENTRIES: &[Entry] = &[
     e("editor.update_links_on_rename", Editor, "Update links in other notes when renaming", &["update_links_on_rename"], "rename move"),
     e("editor.auto_convert_canvas", Editor, "Convert Obsidian canvases to editable drawings", &["auto_convert_canvas"], "canvas excalidraw drawing"),
     e("editor.format_toolbar", Editor, "Show formatting toolbar", &["format_toolbar"], "buttons bold italic"),
+    e("editor.thesis_toolbar", Editor, "Show thesis toolbar", &["thesis_toolbar"], "citation reference label bibliography formula second row"),
     e("editor.toolbar_size", Editor, "Toolbar button size", &["toolbar_size"], "formatting toolbar scale"),
     e("editor.font_colours", Editor, "Font colours", &["font_colours"], "palette toolbar text colour color"),
     e("editor.highlight_colours", Editor, "Highlight colours", &["highlight_colours"], "palette toolbar marker background colour color"),

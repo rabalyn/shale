@@ -763,6 +763,19 @@ fn cfg_076_the_import_tab_has_the_leave_out_quoted_setting() {
     assert!(!p.app.cfg.import_leave_out_quoted);
 }
 
+// spec: CFG-078
+#[test]
+fn cfg_078_the_editor_tab_has_the_show_thesis_toolbar_box_off_by_default() {
+    let mut p = P::new("settings-thesis-toolbar", &[]);
+    p.app.open_settings(SettingsTab::Editor);
+    assert!(p.shows(Show::Modals, "Show thesis toolbar"), "the Editing section has the box");
+    assert!(!p.app.cfg.thesis_toolbar, "off by default");
+    p.click(Show::Modals, "Show thesis toolbar");
+    assert!(p.app.cfg.thesis_toolbar);
+    p.click(Show::Modals, "Show thesis toolbar");
+    assert!(!p.app.cfg.thesis_toolbar);
+}
+
 // spec: CFG-079
 #[test]
 fn cfg_079_the_vault_tab_has_the_bibliography_setting_and_says_what_the_file_and_the_open_note_hold() {

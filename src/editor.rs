@@ -767,6 +767,12 @@ pub struct NoteEditor {
     bar: crate::format_bar::FormatBar,
     /// A toolbar command to do to the text at the start of the next frame of the editor (EDIT-027)
     format_request: Option<crate::format::Cmd>,
+    /// The thesis bar under the formatting toolbar (EDIT-130)
+    thesis_bar: crate::thesis_bar::ThesisBar,
+    /// A thesis-bar change to do to the text at the start of the next frame, with the selection it was asked on (EDIT-131)
+    thesis_request: Option<(crate::thesis_bar::edit::Op, Range<usize>)>,
+    /// The change the formula builder's Insert made to the text of the note, done at the start of the next frame (EDIT-150)
+    formula_request: Option<crate::formula_builder::Edit>,
     /// The selection (char indices, as the text box has them) when the editor last had the keyboard:
     /// a press on the toolbar takes the keyboard away, and the text box then drops its selection
     last_selection: Option<(usize, usize)>,
@@ -847,6 +853,9 @@ impl NoteEditor {
             cursor_seen: None,
             bar: Default::default(),
             format_request: None,
+            thesis_bar: Default::default(),
+            thesis_request: None,
+            formula_request: None,
             last_selection: None,
             fm_seen: None,
             keep_selection: None,
@@ -970,6 +979,67 @@ impl NoteEditor {
         }
     }
 
+    /// Draw the thesis bar (EDIT-130) under the formatting toolbar; the request a click made. While a table cell is
+    /// edited in the grid the bar works on the text of the cell, where only the formula button is on (EDIT-150).
+    pub fn thesis_toolbar(&mut self, ui: &mut Ui, text: &str, in_book: bool, look: crate::thesis_bar::Look) -> Option<crate::thesis_bar::Request> {
+        let in_cell = self.grid.cell.is_some();
+        let (shown, sel) = match &self.grid.cell {
+            Some(c) => (c.buf.as_str(), c.selection_bytes()),
+            None => (text, self.selection_bytes(ui.ctx(), text)),
+        };
+        let info = crate::thesis_bar::Info { text: shown, sel, cell: in_cell, in_book, note: text };
+        let bar = ui.scope(|ui| self.thesis_bar.show(ui, &info, look));
+        // a press on this bar does not end the editing of the cell either
+        let pressed = ui.input(|i| i.pointer.any_down() || i.pointer.any_released());
+        self.grid.hold |= in_cell && pressed && (ui.rect_contains_pointer(bar.response.rect) || egui::Popup::is_any_open(ui.ctx()));
+        bar.inner
+    }
+
+    /// The key of a menu of the thesis bar (KEY-015): it opens; greyed out in a cell.
+    pub fn key_thesis_menu(&mut self, menu: crate::thesis_bar::Menu) {
+        if self.grid.cell.is_none() {
+            self.thesis_bar.open(menu);
+        }
+    }
+
+    /// Whether a table cell is edited in the grid (the thesis bar's buttons but the formula one are off then).
+    pub fn in_cell(&self) -> bool {
+        self.grid.cell.is_some()
+    }
+
+    /// The selection a button of the thesis bar was pressed on, as bytes of the note: where its question's answer goes.
+    pub fn button_selection(&self, ctx: &egui::Context, text: &str) -> Range<usize> {
+        self.selection_bytes(ctx, text)
+    }
+
+    /// Where the formula builder opens: the formula at the cursor of the note, or of the table cell being edited (EDIT-150).
+    pub fn formula_place(&self, ctx: &egui::Context, text: &str) -> crate::formula_builder::Place {
+        use crate::formula_builder::{Place, Target};
+        match &self.grid.cell {
+            Some(c) => Place::at(Target::Cell { table: c.table, row: c.row, col: c.col }, &c.buf, c.selection_bytes()),
+            None => Place::at(Target::Note, text, self.selection_bytes(ctx, text)),
+        }
+    }
+
+    /// Do a change of the thesis bar to the note's text at the next frame, as one undo step (EDIT-131); `at` is the selection it was asked on.
+    pub fn thesis_op(&mut self, op: crate::thesis_bar::edit::Op, at: Range<usize>) {
+        self.thesis_request = Some((op, at));
+    }
+
+    /// The Insert of the formula builder (EDIT-150): in the note it is done at the next frame as one undo step; in a cell
+    /// the cell's text is replaced (the cell stays edited when it still is).
+    pub fn insert_formula(&mut self, ctx: &egui::Context, e: crate::formula_builder::Edit) {
+        use crate::formula_builder::Target;
+        match e.target.clone() {
+            Target::Note => self.formula_request = Some(e),
+            Target::Cell { table, row, col } => {
+                self.grid.set_cell_text(ctx, self.id, (table, row, col), &e.result, e.range.start + e.with.len());
+                self.table_edit = Some((table, crate::table::Change::Cell { row, col, text: e.result }));
+            }
+        }
+        ctx.request_repaint();
+    }
+
     /// Does the note's text (or the cell being edited) have the keyboard, or does no text field
     /// have it? Then the Alt keys of the note view are for the note (KEY-014).
     pub fn owns_keyboard(&self, ctx: &egui::Context) -> bool {
@@ -982,9 +1052,20 @@ impl NoteEditor {
         self.request_focus = true;
         let sel = self.selection_bytes(ui.ctx(), text);
         let Some((new, r)) = crate::format::apply(cmd, text, sel) else { return false };
+        self.commit(ui, text, new, r, hist);
+        true
+    }
+
+    /// Put `new` in place of the text as one undo step, with `r` (bytes of `new`) selected and the keyboard back in the text box.
+    fn commit(&mut self, ui: &Ui, text: &mut String, new: String, r: Range<usize>, hist: &mut crate::undo::History) {
         hist.checkpoint(text);
         *text = new;
         hist.checkpoint(text);
+        self.select_after_change(ui, text, r);
+    }
+
+    /// Select `r` (bytes) after a change of the text by the program (vim-lite: its cursor goes to the start).
+    fn select_after_change(&mut self, ui: &Ui, text: &str, r: Range<usize>) {
         let (cs, ce) = (markdown::byte_to_char(text, r.start), markdown::byte_to_char(text, r.end));
         let normal = self.vim_enabled && self.vim.mode != crate::vim::Mode::Insert;
         // normal mode has a cursor, not a selection
@@ -995,6 +1076,31 @@ impl NoteEditor {
             self.vim.reset(text, cs);
             self.vim_apply_cursor(ui, text);
         }
+    }
+
+    /// Do a change of the thesis bar (EDIT-131, EDIT-132) as one undo step. A change that leaves the text as it is (the jump to an
+    /// existing block) only moves the selection. True when the text changed.
+    fn apply_thesis(&mut self, ui: &Ui, text: &mut String, op: &crate::thesis_bar::edit::Op, sel: Range<usize>, hist: &mut crate::undo::History) -> bool {
+        self.request_focus = true;
+        let Some((new, r)) = crate::thesis_bar::edit::apply(op, text, sel) else { return false };
+        if new == *text {
+            self.select_after_change(ui, text, r);
+            return false;
+        }
+        self.commit(ui, text, new, r, hist);
+        true
+    }
+
+    /// The Insert of the formula builder in the note (EDIT-150): one undo step, the cursor behind the formula.
+    fn apply_formula(&mut self, ui: &Ui, text: &mut String, e: &crate::formula_builder::Edit, hist: &mut crate::undo::History) -> bool {
+        self.request_focus = true;
+        if e.range.end > text.len() || !text.is_char_boundary(e.range.start) || !text.is_char_boundary(e.range.end) {
+            return false;
+        }
+        let mut new = text.clone();
+        new.replace_range(e.range.clone(), &e.with);
+        let at = e.range.start + e.with.len();
+        self.commit(ui, text, new, at..at, hist);
         true
     }
 
@@ -1700,6 +1806,18 @@ impl NoteEditor {
         self.refresh_links(text, vault, rel);
         if let Some(cmd) = self.format_request.take() {
             if self.apply_format(ui, text, cmd, undo.of(rel)) {
+                changed = true;
+                self.refresh_links(text, vault, rel);
+            }
+        }
+        if let Some((op, at)) = self.thesis_request.take() {
+            if self.apply_thesis(ui, text, &op, at, undo.of(rel)) {
+                changed = true;
+                self.refresh_links(text, vault, rel);
+            }
+        }
+        if let Some(e) = self.formula_request.take() {
+            if self.apply_formula(ui, text, &e, undo.of(rel)) {
                 changed = true;
                 self.refresh_links(text, vault, rel);
             }
