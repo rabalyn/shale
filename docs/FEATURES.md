@@ -106,7 +106,7 @@ again from the recipes in `docs/screenshots/recipes.conf`; the pictures live in 
   ink in a dark colour scheme, and the same TeX gives the same bytes. `![[…svg]]` of one is never drawn as the picture in
   Shale: the reading view, the editor's preview, table cells and the outline typeset its TeX like `$…$` (in a line of
   text on the baseline, alone on its line centred as display math); a file changed on disk is shown again. The exports use
-  the TeX: the PDF draws vector glyphs, the LaTeX export writes `\(…\)` and `\[…\]`, the Word export hands pandoc the
+  the TeX; the search over everything finds a formula SVG by its TeX (`\alpha`, `x^2`) and lists the notes that embed it; the PDF draws vector glyphs, the LaTeX export writes `\(…\)` and `\[…\]`, the Word export hands pandoc the
   math (Word math you can edit), and the site copies the SVG as an image sized by its descent.
 
   ![Math in the reading view](userguide/z_media/screenshots/math-reading.png)

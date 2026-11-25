@@ -350,6 +350,11 @@ pub enum Action {
         rel: PathBuf,
         line: usize,
     },
+    /// A formula SVG that a search found (NAV-072): the file is opened; the formula builder on it is
+    /// the formula builder's to add (EDIT-147), there is none yet.
+    OpenFormula {
+        rel: PathBuf,
+    },
     /// open a note with the cursor at `col` (byte offset) of `line`, keyboard in the editor
     GotoMatch {
         rel: PathBuf,
@@ -2838,6 +2843,7 @@ impl ShaleApp {
             match a {
                 Action::FocusEditor => self.focus_editor(),
                 Action::Open { rel, new_tab } => self.open(&rel, new_tab),
+                Action::OpenFormula { rel } => self.open(&rel, false),
                 Action::OpenLink { target, heading, from, new_tab } => self.open_link(&target, heading, from, new_tab),
                 Action::CopyOutside { rel, target } => self.copy_outside(&rel, target),
                 Action::FixLink { note, target, to } => self.fix_link(&note, &target, &to),

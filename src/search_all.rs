@@ -217,7 +217,11 @@ pub fn scan_notes(notes: &Snapshot, query: &Query, expr: &Expr, run: &mut Run) -
     let texts = expr.positive_texts();
     let mut out = Vec::new();
     for (idx, s) in notes.notes.iter().enumerate() {
-        let scanned = run.note_matches(expr, idx).and_then(|matched| if matched { note_lines(s, &texts, query, run, &mut out) } else { Ok(()) });
+        let scanned = run.note_matches(expr, idx).and_then(|matched| match (matched, &s.formula) {
+            (false, _) => Ok(()),
+            (true, Some(formula)) => formula_hits(s, formula, &texts, query, run, &mut out),
+            (true, None) => note_lines(s, &texts, query, run, &mut out),
+        });
         if let Err(stop) = scanned {
             run.stopped = Some(stop);
             break;
@@ -268,6 +272,39 @@ fn note_lines(s: &snapshot::SnapNote, texts: &[&str], query: &Query, run: &mut R
             Some(found) => Hit::new(NOTES, name, "name".into(), open).marked(vec![found]),
             None => Hit::new(NOTES, name, "note".into(), open),
         });
+    }
+    Ok(())
+}
+
+/// The hits of a formula SVG that matches (NAV-072): the file, listed with its TeX (the found text
+/// marked), and under it the notes that embed it, each at the line of the embed (at most
+/// `query.note_lines`). A click on the file opens it as a formula, a click on a note opens the note
+/// at the embed. An SVG that no note embeds is the file alone.
+fn formula_hits(s: &snapshot::SnapNote, formula: &crate::math::svg::FormulaSvg, texts: &[&str], query: &Query, run: &mut Run, out: &mut Vec<Hit>) -> Result<(), Stop> {
+    let name = s.file.display_name();
+    let mut found = None;
+    for (i, line) in formula.tex.lines().enumerate() {
+        for pat in texts {
+            if found.is_none() {
+                found = run.find(line, pat)?.map(|r| (i, r));
+            }
+        }
+    }
+    let (line, range) = found.map_or((0, None), |(i, r)| (i, Some(r)));
+    let tex_line = formula.tex.lines().nth(line).unwrap_or("");
+    let shown: String = tex_line.trim().chars().take(crate::search_render::MAX_SHOWN_CHARS).collect();
+    let lead = tex_line.len() - tex_line.trim_start().len();
+    let marks = range.map(|r| shown_marks(&shown, r.start.saturating_sub(lead)..r.end.saturating_sub(lead))).unwrap_or_default();
+    let used = match s.embedded_by.len() {
+        0 => "not in a note".to_string(),
+        1 => "in 1 note".to_string(),
+        n => format!("in {n} notes"),
+    };
+    out.push(Hit::new(NOTES, shown, format!("formula  ·  {name}  ·  {used}"), Action::OpenFormula { rel: s.file.rel.clone() }).marked(marks));
+    for e in s.embedded_by.iter().take(query.note_lines) {
+        let shown: String = e.text.chars().take(crate::search_render::MAX_SHOWN_CHARS).collect();
+        let note = e.rel.file_name().map(|n| markdown::strip_md_ext(&n.to_string_lossy()).to_string()).unwrap_or_default();
+        out.push(Hit::new(NOTES, shown, format!("{note}  ·  line {}", e.line + 1), Action::GotoMatch { rel: e.rel.clone(), line: e.line, col: e.col }));
     }
     Ok(())
 }
@@ -443,7 +480,7 @@ pub fn group_headers(hits: &[Hit], limit: usize) -> Vec<(&'static str, String)> 
 /// other group as a whole. Ctrl+J / Ctrl+K move from block to block (NAV-008).
 fn block(h: &Hit) -> (&'static str, Option<&Path>) {
     match &h.action {
-        Action::GotoMatch { rel, .. } | Action::Open { rel, .. } if h.group == NOTES => (h.group, Some(rel.as_path())),
+        Action::GotoMatch { rel, .. } | Action::Open { rel, .. } | Action::OpenFormula { rel } if h.group == NOTES => (h.group, Some(rel.as_path())),
         _ => (h.group, None),
     }
 }
@@ -1171,5 +1208,133 @@ mod tests {
         assert_eq!(r.refresh(&mut w, &ask("a", (1, 2), true, false, all), make()), Refreshed::Made);
         assert_eq!(r.refresh(&mut w, &ask("b", (1, 2), false, false, all), make()), Refreshed::Made, "not debounced: at once");
         assert_eq!(r.take(0).group, NOTES);
+    }
+
+    /// A formula SVG of `tex` written at `rel` of the vault folder.
+    fn write_formula(dir: &std::path::Path, rel: &str, tex: &str) {
+        let path = dir.join(rel);
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        std::fs::write(path, crate::math::svg::write(tex, false, "Uses.md").unwrap()).unwrap();
+    }
+
+    /// A vault with a formula SVG that two notes embed, one that none embeds, an SVG that is no
+    /// formula SVG (its text says "alpha" and "zebra") and a note that only names the first.
+    fn formula_fixture() -> (Vault, std::path::PathBuf) {
+        let (_, dir) = fixture();
+        write_formula(&dir, "Formulas/a.svg", "\\alpha + x^2");
+        write_formula(&dir, "Formulas/unused.svg", "\\beta^2");
+        std::fs::write(dir.join("Formulas/pic.svg"), "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"10\" height=\"10\"><text>alpha zebra</text></svg>").unwrap();
+        std::fs::write(dir.join("Uses.md"), "# Uses\nSee ![[a.svg]] here\n").unwrap();
+        std::fs::write(dir.join("Also.md"), "intro\n\n![[Formulas/a.svg]]\n").unwrap();
+        std::fs::write(dir.join("Names.md"), "[[a.svg]] is only linked\n").unwrap();
+        (Vault::open(&dir).unwrap(), dir)
+    }
+
+    fn rows(v: &Vault, q: &str) -> Vec<(String, String)> {
+        note_hits(v, &Query::picker(q)).into_iter().map(|h| (h.title, h.detail)).collect()
+    }
+
+    // spec: NAV-072
+    #[test]
+    fn nav_072_the_tex_of_a_formula_svg_is_found_together_with_the_notes_that_embed_it() {
+        let (v, dir) = formula_fixture();
+        let hits = note_hits(&v, &Query::picker("\\alpha"));
+        let got: Vec<(String, String)> = hits.iter().map(|h| (h.title.clone(), h.detail.clone())).collect();
+        let row = |t: &str, d: &str| (t.to_string(), d.to_string());
+        assert_eq!(
+            got,
+            [row("\\alpha + x^2", "formula  ·  a.svg  ·  in 2 notes"), row("![[Formulas/a.svg]]", "Also  ·  line 3"), row("See ![[a.svg]] here", "Uses  ·  line 2")],
+            "the file, then the notes that embed it; a link that is no embed is not one"
+        );
+        assert_eq!(hits[0].marks, std::iter::once(0..6).collect::<Vec<_>>(), "the found text is marked");
+        assert!(matches!(&hits[0].action, Action::OpenFormula { rel } if rel == std::path::Path::new("Formulas/a.svg")), "a click on the file");
+        assert!(matches!(&hits[1].action, Action::GotoMatch { rel, line: 2, col: 0 } if rel == std::path::Path::new("Also.md")), "a click on a note: at the embed");
+        assert!(matches!(&hits[2].action, Action::GotoMatch { rel, line: 1, col: 4 } if rel == std::path::Path::new("Uses.md")));
+        assert!(hits.iter().all(|h| h.group == NOTES), "the group of the notes");
+        // matching as for notes: case ignored, wildcards, the found text marked
+        let found = note_hits(&v, &Query::picker("X^2"));
+        assert_eq!((found[0].title.as_str(), found[0].marks.clone()), ("\\alpha + x^2", std::iter::once(9..12).collect::<Vec<_>>()));
+        assert_eq!(rows(&v, "\\ALPHA").len(), 3);
+        assert_eq!(rows(&v, "\\al*a +").len(), 3, "a wildcard");
+        // an SVG that no note embeds is a hit too
+        assert_eq!(rows(&v, "beta"), [row("\\beta^2", "formula  ·  unused.svg  ·  not in a note")]);
+        // fields and NOT work on them as on notes
+        assert_eq!(rows(&v, "alpha -x^2"), Vec::<(String, String)>::new());
+        assert_eq!(rows(&v, "path:formulas/ beta").len(), 1);
+        // a limit of one note line per hit
+        let one = note_hits(&v, &Query { note_lines: 1, ..Query::picker("alpha") });
+        assert_eq!(one.len(), 2);
+        // an SVG without <shale:math> is not indexed: its text is not found
+        assert!(rows(&v, "zebra").is_empty());
+        assert_eq!(rows(&v, "pic"), [row("pic.svg", "name")], "it is a file like another: found by its name");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    // spec: NAV-072, NAV-052
+    #[test]
+    fn nav_072_the_count_of_the_notes_counts_the_formula_hits() {
+        let (v, dir) = formula_fixture();
+        let posts = PostIndex::in_memory();
+        let ctx = Ctx { vault: &v, mail: None, posts: &posts };
+        let found = search(&ctx, &Query::picker("alpha"));
+        assert_eq!(found.counts.map(|c| c.get(Kind::Notes)), Some(3));
+        assert_eq!(group_headers(&found.hits, GROUP_LIMIT), [(NOTES, "Notes  3".to_string())]);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    // spec: NAV-072
+    #[test]
+    fn nav_072_the_index_follows_a_file_that_is_added_changed_moved_or_removed() {
+        let (mut v, dir) = formula_fixture();
+        let row = |t: &str, d: &str| (t.to_string(), d.to_string());
+        // added
+        assert!(rows(&v, "gamma").is_empty());
+        write_formula(&dir, "Formulas/g.svg", "\\gamma_1");
+        v.rescan();
+        assert_eq!(rows(&v, "gamma"), [row("\\gamma_1", "formula  ·  g.svg  ·  not in a note")]);
+        // a file is read once for each change: a rescan of an unchanged file keeps what it read
+        let first = v.formulas[std::path::Path::new("Formulas/g.svg")].svg.clone().unwrap();
+        v.rescan();
+        assert!(std::sync::Arc::ptr_eq(&first, v.formulas[std::path::Path::new("Formulas/g.svg")].svg.as_ref().unwrap()));
+        // changed (by another program): the old TeX is gone
+        let before = v.generation;
+        write_formula(&dir, "Formulas/g.svg", "\\delta_12");
+        v.rescan();
+        assert!(v.generation > before, "a change of an SVG is a change of the vault");
+        assert!(rows(&v, "gamma").is_empty());
+        assert_eq!(rows(&v, "delta"), [row("\\delta_12", "formula  ·  g.svg  ·  not in a note")]);
+        // a note that embeds it later
+        std::fs::write(dir.join("Uses.md"), "# Uses\n![[g.svg]]\n").unwrap();
+        v.rescan();
+        assert_eq!(rows(&v, "delta")[1], row("![[g.svg]]", "Uses  ·  line 2"));
+        // moved
+        v.rename(std::path::Path::new("Formulas/g.svg"), std::path::Path::new("Moved/g2.svg"), true).unwrap();
+        let moved = rows(&v, "delta");
+        assert_eq!(moved[0], row("\\delta_12", "formula  ·  g2.svg  ·  in 1 note"));
+        // an SVG that stops being a formula SVG
+        std::fs::write(dir.join("Moved/g2.svg"), "<svg xmlns=\"http://www.w3.org/2000/svg\"><text>delta</text></svg>").unwrap();
+        v.rescan();
+        assert!(rows(&v, "delta").is_empty(), "no formula, no TeX, and the name has no delta");
+        // removed
+        std::fs::remove_file(dir.join("Formulas/unused.svg")).unwrap();
+        v.rescan();
+        assert!(rows(&v, "beta").is_empty() && !v.formulas.contains_key(std::path::Path::new("Formulas/unused.svg")));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    // spec: NAV-072, QUERY-015
+    #[test]
+    fn nav_072_the_snapshot_holds_the_formula_and_the_embeds_and_reads_no_file() {
+        let (v, dir) = formula_fixture();
+        let snap = v.search_snapshot();
+        let a = snap.notes.iter().find(|n| n.file.rel == std::path::Path::new("Formulas/a.svg")).unwrap();
+        assert_eq!(a.formula.as_ref().map(|f| f.tex.as_str()), Some("\\alpha + x^2"));
+        assert_eq!(a.embedded_by.iter().map(|e| (e.rel.to_string_lossy().into_owned(), e.line, e.col)).collect::<Vec<_>>(), [("Also.md".to_string(), 2, 0), ("Uses.md".to_string(), 1, 4)]);
+        let pic = snap.notes.iter().find(|n| n.file.rel == std::path::Path::new("Formulas/pic.svg")).unwrap();
+        assert!(pic.formula.is_none() && pic.embedded_by.is_empty());
+        // the files are gone: the snapshot (and a search of it) needs none
+        std::fs::remove_dir_all(dir.join("Formulas")).unwrap();
+        assert_eq!(note_hits(&v, &Query::picker("alpha")).len(), 3);
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

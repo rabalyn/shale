@@ -128,6 +128,14 @@ pub struct NoteIndex {
     pub unreadable: Option<String>,
 }
 
+/// What the scan found in an SVG file: the formula it holds (NAV-072), `None` when it is no formula
+/// SVG. Kept for every SVG of the vault, so that a file that is none is not read again until it changes.
+#[derive(Clone, Debug, Default)]
+pub struct FormulaIndex {
+    pub mtime: Option<FileStamp>,
+    pub svg: Option<Arc<crate::math::svg::FormulaSvg>>,
+}
+
 /// A fingerprint of a file's content (length and a 64-bit hash). A buffer remembers the stamp of
 /// what it loaded or saved last; a different stamp on disk at save time means another program
 /// changed the file (DATA-003). Content, not the modification time, so a sync tool that only
@@ -191,6 +199,8 @@ pub struct Vault {
     /// Links of drawings and canvases: `text` holds one line per element text or link that has a
     /// link (see `drawing::link_lines`); `tasks` and `tags` stay empty.
     pub drawings: HashMap<PathBuf, NoteIndex>,
+    /// The SVG files of the vault and the formula each holds, for the search (NAV-072).
+    pub formulas: HashMap<PathBuf, FormulaIndex>,
     name_index: HashMap<String, Vec<PathBuf>>,
     /// Key ([`name_key`]) of a vault path (`projects/plan.md` and `projects/plan`) -> file.
     path_index: HashMap<String, PathBuf>,
@@ -426,6 +436,7 @@ pub struct ScanInput {
     epoch: u64,
     notes: KnownStamps,
     drawings: KnownStamps,
+    formulas: KnownStamps,
 }
 
 /// The stamps the index holds, for the scan's worker: all paths in one buffer (no allocation per
@@ -472,6 +483,13 @@ struct ReadDrawing {
     links: String,
 }
 
+/// An SVG file the scan had to read, with the stamp the index held when the scan began.
+struct ReadFormula {
+    known: Option<FileStamp>,
+    stamp: Option<FileStamp>,
+    svg: Option<Arc<crate::math::svg::FormulaSvg>>,
+}
+
 /// The result of walking the vault folder: all the file system work of a rescan, nothing of the
 /// index. Made by [`ScanInput::run`], put into the index by [`Vault::apply_scan`].
 pub struct Scan {
@@ -482,6 +500,7 @@ pub struct Scan {
     folder_times: HashMap<PathBuf, (Option<SystemTime>, Option<SystemTime>)>,
     notes: HashMap<PathBuf, ReadNote>,
     drawings: HashMap<PathBuf, ReadDrawing>,
+    formulas: HashMap<PathBuf, ReadFormula>,
     /// How long the walk, the stats and the reads took
     pub took: Duration,
 }
@@ -511,8 +530,18 @@ impl ScanInput {
         folders.sort_by_cached_key(|f| sort_key(f));
         let mut notes = HashMap::new();
         let mut drawings = HashMap::new();
+        let mut formulas = HashMap::new();
         for f in &files {
             match f.kind {
+                FileKind::Other if crate::math::svg::is_svg_target(&f.link_name) => {
+                    let known = self.formulas.get(&f.rel);
+                    let abs = self.root.join(&f.rel);
+                    let stamp = FileStamp::of(&abs);
+                    if known.is_some() && known == stamp {
+                        continue;
+                    }
+                    formulas.insert(f.rel.clone(), ReadFormula { known, stamp, svg: crate::math::svg::read_file(&abs).map(Arc::new) });
+                }
                 FileKind::Drawing => {
                     let known = self.drawings.get(&f.rel);
                     if let Some(read) = read_drawing(&self.root, &f.rel, known) {
@@ -532,7 +561,7 @@ impl ScanInput {
                 _ => {}
             }
         }
-        Scan { uid: self.uid, epoch: self.epoch, files, folders, folder_times, notes, drawings, took: began.elapsed() }
+        Scan { uid: self.uid, epoch: self.epoch, files, folders, folder_times, notes, drawings, formulas, took: began.elapsed() }
     }
 }
 
@@ -604,6 +633,7 @@ impl Vault {
             epoch: self.rescan_epoch,
             notes: KnownStamps::new(self.notes.iter().map(|(r, n)| (r.as_path(), known_stamp(n)))),
             drawings: KnownStamps::new(self.drawings.iter().map(|(r, d)| (r.as_path(), d.mtime))),
+            formulas: KnownStamps::new(self.formulas.iter().map(|(r, f)| (r.as_path(), f.mtime))),
         }
     }
 
@@ -669,6 +699,25 @@ impl Vault {
                 changed.push(f.rel.clone());
             }
         }
+        let mut formulas_changed = false;
+        let mut seen_formulas = HashSet::new();
+        for f in files.iter().filter(|f| f.kind == FileKind::Other && crate::math::svg::is_svg_target(&f.link_name)) {
+            seen_formulas.insert(f.rel.clone());
+            let Some(read) = scan.formulas.remove(&f.rel) else { continue };
+            // read again since the scan began: what the index holds is newer
+            if self.formulas.get(&f.rel).and_then(|e| e.mtime) != read.known {
+                continue;
+            }
+            let entry = self.formulas.entry(f.rel.clone()).or_default();
+            entry.mtime = read.stamp;
+            if entry.svg != read.svg {
+                entry.svg = read.svg;
+                formulas_changed = true;
+            }
+        }
+        let formulas_before = self.formulas.len();
+        self.formulas.retain(|k, _| seen_formulas.contains(k));
+        formulas_changed |= formulas_before != self.formulas.len();
         let before = self.notes.len() + self.drawings.len();
         self.notes.retain(|k, _| seen.contains(k));
         self.drawings.retain(|k, _| seen_drawings.contains(k));
@@ -689,6 +738,8 @@ impl Vault {
                     self.reparse_drawing(c);
                 }
             }
+            self.generation += 1;
+        } else if formulas_changed {
             self.generation += 1;
         }
         changed
