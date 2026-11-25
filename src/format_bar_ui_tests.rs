@@ -1958,3 +1958,29 @@ fn edit_132_in_a_book_the_captions_menu_changes_the_top_folder_note_and_not_the_
     assert!(fx.app.undo.of(&PathBuf::from("Thesis/Thesis.md")).undo(&mut text).is_some());
     assert!(!text.contains("figure-caption") && text.contains("table-caption: below"), "one undo step: {text}");
 }
+
+// spec: EDIT-149, NAV-072
+#[test]
+fn nav_072_a_search_hit_on_a_formula_svg_opens_the_builder_and_a_new_svg_is_found_at_once() {
+    let mut fx = Fx::new("fb-search", "Energy here\n");
+    fx.app.cfg.thesis_toolbar = true;
+    fx.hl.frames(&mut fx.app, 3);
+    fx.open_builder_before("here");
+    fx.type_tex("\\zeta^7 + x");
+    fx.click("Insert as SVG");
+    let file = fx.svg_embeds().remove(0);
+    // no wait for the periodic scan: the vault index has the new TeX and a search finds it
+    let v = fx.app.vault.as_ref().unwrap();
+    let hits = crate::search_all::note_hits(v, &crate::search_all::Query::picker("zeta^7"));
+    assert!(hits.iter().any(|h| matches!(&h.action, crate::app::Action::OpenFormula { rel } if rel == Path::new(&file))), "found right after the write");
+    // a click on the file row is this action: it opens the builder on the file
+    fx.app.actions.push(crate::app::Action::OpenFormula { rel: PathBuf::from(&file) });
+    fx.hl.frames(&mut fx.app, 3);
+    assert_eq!(fx.builder().tex, "\\zeta^7 + x");
+    assert!(matches!(fx.builder().place.at, crate::formula_builder::At::File { .. }));
+    fx.type_tex("\\eta^9");
+    fx.click("Insert as SVG");
+    let v = fx.app.vault.as_ref().unwrap();
+    assert!(!crate::search_all::note_hits(v, &crate::search_all::Query::picker("eta^9")).is_empty(), "a rewrite is found at once too");
+    assert!(crate::search_all::note_hits(v, &crate::search_all::Query::picker("zeta^7")).is_empty(), "and the old TeX is gone");
+}

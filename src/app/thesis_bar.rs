@@ -159,8 +159,9 @@ impl ShaleApp {
                 t.editor.insert_formula(&ctx, e);
             }
         }
-        if written.file.is_some() {
-            self.actions.push(super::Action::Rescan);
+        // the search over everything finds the new TeX at once, not at the next periodic scan (NAV-072)
+        if let (Some(_), Some(v)) = (written.file, self.vault.as_mut()) {
+            v.rescan();
         }
         Ok(())
     }

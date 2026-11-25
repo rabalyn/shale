@@ -13,7 +13,7 @@ const PREVIEW_SIZE: f32 = 30.0;
 /// The em of a structure button's picture, in points.
 const STRUCTURE_SIZE: f32 = 15.0;
 const TILE: Vec2 = Vec2::new(38.0, 30.0);
-const STRUCTURE_TILE: Vec2 = Vec2::new(58.0, 34.0);
+const STRUCTURE_TILE: Vec2 = Vec2::new(76.0, 34.0);
 /// The height of the preview's frame.
 const PREVIEW_HEIGHT: f32 = 96.0;
 
@@ -148,16 +148,13 @@ impl FormulaBuilder {
                 }
             });
         });
-        match &typeset {
-            Some(Err(why)) => {
-                let text = format!("Shale cannot render this: {why}");
-                if tex.contains(math::parse::PLACEHOLDER) {
-                    crate::theme::hint(ui, text);
-                } else {
-                    crate::theme::problem(ui, text);
-                }
+        if let Some(Err(why)) = &typeset {
+            let text = format!("Shale cannot render this: {why}");
+            if tex.contains(math::parse::PLACEHOLDER) {
+                crate::theme::hint(ui, text);
+            } else {
+                crate::theme::problem(ui, text);
             }
-            _ => {}
         }
     }
 

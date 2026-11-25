@@ -31,7 +31,7 @@ fn req(how: How, tex: &str, display: bool) -> Insert {
 fn on_embed(root: &Path, text: &str, at: usize, file: &Path) -> Place {
     let bytes = svg::write("a+b", false, "src.md").unwrap();
     std::fs::create_dir_all(root.join(file).parent().unwrap()).unwrap();
-    std::fs::write(root.join(file), bytes).unwrap();
+    crate::fsutil::write_atomic(&root.join(file), &bytes).unwrap();
     let abs = root.join(file);
     place(text, at).with_embed(|_| Some((file.to_path_buf(), svg::cached(&abs)?)))
 }
@@ -268,7 +268,7 @@ fn edit_149_insert_as_svg_writes_a_new_file_with_the_name_of_the_note_and_the_em
     let w = insert(&root, note, &p, &req(How::Svg, "\\frac{a}{b}", true), DATE).unwrap();
     let file = w.file.clone().unwrap();
     assert_eq!(file, Path::new("z_media/2026/11/261126_Thesis formula 1.svg"));
-    let bytes = std::fs::read(root.join(&file)).unwrap();
+    let bytes = crate::fsutil::read(root.join(&file)).unwrap();
     let read = svg::read(&bytes).unwrap();
     assert_eq!((read.tex.as_str(), read.display, read.source.as_str()), ("\\frac{a}{b}", true, "Notes/Thesis.md"), "the source is the note's path");
     assert_eq!(w.edit.unwrap().result, "sum\n\n![[z_media/2026/11/261126_Thesis formula 1.svg]]\n\nhere");
@@ -285,10 +285,10 @@ fn edit_149_an_svg_that_was_opened_is_rewritten_in_place_without_a_second_embed_
     let (note, file) = (Path::new("n.md"), Path::new("z_media/f.svg"));
     let text = "see ![[z_media/f.svg]] here";
     let p = on_embed(&root, text, 8, file);
-    let before = std::fs::read(root.join(file)).unwrap();
+    let before = crate::fsutil::read(root.join(file)).unwrap();
     let w = insert(&root, note, &p, &req(How::Svg, "a+b+c", true), DATE).unwrap();
     assert_eq!((w.edit, w.file.as_deref()), (None, Some(file)), "no change to the note: no embed is written");
-    let after = std::fs::read(root.join(file)).unwrap();
+    let after = crate::fsutil::read(root.join(file)).unwrap();
     assert_ne!(before, after);
     let read = svg::read(&after).unwrap();
     assert_eq!((read.tex.as_str(), read.display, read.source.as_str()), ("a+b+c", true, "src.md"), "the same path, the note it was made in is kept");
@@ -296,12 +296,12 @@ fn edit_149_an_svg_that_was_opened_is_rewritten_in_place_without_a_second_embed_
     // LaTeX over it: the embed is replaced, the file stays
     let w = insert(&root, note, &p, &req(How::Latex, "a+b+c", false), DATE).unwrap();
     assert_eq!((w.edit.unwrap().result.as_str(), w.file), ("see $a+b+c$ here", None));
-    assert_eq!(std::fs::read(root.join(file)).unwrap(), after, "the file is left as it is");
+    assert_eq!(crate::fsutil::read(root.join(file)).unwrap(), after, "the file is left as it is");
     // a file alone: SVG rewrites it, LaTeX has no place to go
     let alone = Place::on_file(file.to_path_buf(), svg::cached(&root.join(file)).unwrap());
     assert!(insert(&root, file, &alone, &req(How::Latex, "x", false), DATE).is_err());
     assert_eq!(insert(&root, file, &alone, &req(How::Svg, "x", false), DATE).unwrap().edit, None);
-    assert_eq!(svg::read(&std::fs::read(root.join(file)).unwrap()).unwrap().tex, "x");
+    assert_eq!(svg::read(&crate::fsutil::read(root.join(file)).unwrap()).unwrap().tex, "x");
     let _ = std::fs::remove_dir_all(&root);
 }
 
@@ -311,7 +311,7 @@ fn edit_149_a_failed_write_changes_nothing_and_a_formula_that_cannot_be_rendered
     // the vault's root is a file: no folder can be made below it
     let dir = tmp("svg-fail");
     let not_a_dir = dir.join("file");
-    std::fs::write(&not_a_dir, "x").unwrap();
+    crate::fsutil::write_atomic(&not_a_dir, b"x").unwrap();
     let p = place("text", 2);
     let err = insert(&not_a_dir, Path::new("n.md"), &p, &req(How::Svg, "x", false), DATE).unwrap_err();
     assert!(err.contains("could not"), "{err}");

@@ -24,8 +24,7 @@ early, narrow the query". The rules are in [[Search syntax]].
 
 A **formula** you made as a picture file (a formula SVG, see [[Editor]]) is found by its **TeX**: a search for
 `\alpha` or `x^2` lists the file under **Notes** with its TeX, the found text marked, and under it each note that embeds it,
-with the line of the embed. Click a note to open it at the embed; click the file to open it (the formula builder opens on it
-once Shale has one). A formula file that no note embeds is listed too, as "not in a note". Other SVG pictures are not searched
+with the line of the embed. Click a note to open it at the embed; click the file to open it in the formula builder (see [[Formulas and the formula builder]]). A formula file that no note embeds is listed too, as "not in a note". Other SVG pictures are not searched
 inside, only by their file name. The list follows a formula file that is added, changed, moved or removed, also by another program.
 
 ![[sidebar-search.png]]

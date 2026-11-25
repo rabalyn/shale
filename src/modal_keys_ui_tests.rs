@@ -85,7 +85,7 @@ fn key_038_a_note_key_does_nothing_under_a_modal_dialog() {
     assert_eq!(w.app.notes.get(Path::new(NOTE)).unwrap().text, text, "the editor's bold key changed nothing");
 }
 
-// spec: KEY-038
+// spec: KEY-038, EDIT-147
 #[test]
 fn key_038_the_check_covers_every_modal_dialog() {
     use crate::app::Modal as M;
