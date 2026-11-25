@@ -201,6 +201,19 @@ pub fn read(bytes: &[u8]) -> Option<FormulaSvg> {
     Some(FormulaSvg { tex: tex.trim().to_string(), display: node.attribute("display") == Some("true"), descent, height, source: node.attribute("source").unwrap_or("").to_string() })
 }
 
+/// The formula SVG in the file at `abs`, read once; `None` when the file is no formula SVG or cannot be
+/// read. The vault scan indexes the TeX of the vault's SVGs with it (NAV-072): a file that is too
+/// big, or does not hold the namespace of `<shale:math>`, is left unparsed, so a big picture that is
+/// no formula costs a read and no XML parse.
+pub fn read_file(abs: &Path) -> Option<FormulaSvg> {
+    if std::fs::metadata(abs).ok()?.len() > MAX_BYTES as u64 {
+        return None;
+    }
+    let bytes = crate::fsutil::read(abs).ok()?;
+    let needle = NAMESPACE.as_bytes();
+    bytes.windows(needle.len()).any(|w| w == needle).then(|| read(&bytes)).flatten()
+}
+
 /// Whether a link target names an SVG file (by its extension, any case).
 pub fn is_svg_target(target: &str) -> bool {
     let t = target.trim();

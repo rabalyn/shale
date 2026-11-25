@@ -14,7 +14,7 @@ struct Fx {
     /// Holds the sync tree lock for the fixture's life, so the 0.8 s autosave does nothing: on a
     /// loaded machine it would otherwise save the note mid-test and stamp `created:`/`modified:`
     /// into the buffer, which moves the text and the char offsets the tests select by.
-    _tree: crate::gitsync::TreeGuard,
+    _tree: Option<crate::gitsync::TreeGuard>,
 }
 
 impl Fx {
@@ -31,6 +31,7 @@ impl Fx {
         let _ = std::fs::remove_dir_all(&dir);
         crate::vault::write_sample_vault(&dir).unwrap();
         for (name, body) in files {
+            std::fs::create_dir_all(dir.join(name).parent().unwrap()).unwrap();
             std::fs::write(dir.join(name), body).unwrap();
         }
         let mut app = ShaleApp::build(Options { screenshot: None, vault: Some(dir.clone()), view: None, keys: None }, false);
@@ -42,7 +43,7 @@ impl Fx {
         app.notes.get_mut(Path::new(NOTE)).unwrap().text = text.to_string();
         hl.frames(&mut app, 3);
         let _tree = app.sync.tree.try_hold().expect("a new window has the tree lock free");
-        Fx { app, hl, dir, _tree }
+        Fx { app, hl, dir, _tree: Some(_tree) }
     }
 
     fn text(&self) -> String {
@@ -1922,4 +1923,38 @@ fn edit_149_display_math_as_svg_goes_on_a_line_of_its_own_and_a_failed_write_cha
     assert_eq!(fx.text(), note, "the note is not changed");
     let mut undo = fx.text();
     assert!(fx.app.undo.of(&PathBuf::from(NOTE)).undo(&mut undo).is_none(), "no undo step was made");
+}
+
+// spec: EDIT-132
+#[test]
+fn edit_132_in_a_book_the_captions_menu_changes_the_top_folder_note_and_not_the_chapter() {
+    let top = "---\norder: [One]\nbibliography: refs.bib\n---\nTop.\n";
+    let chapter = "# One\n\nText.\n";
+    let mut fx = Fx::with_files("thesis-captions-book", "x\n", &[("refs.bib", BIB), ("Thesis/Thesis.md", top), ("Thesis/One.md", chapter)]);
+    fx.app.open(Path::new("Thesis/One.md"), false);
+    fx.hl.frames(&mut fx.app, 4);
+    // a change of a note that the window saves takes the tree lock, which the fixture holds against the autosave
+    fx._tree = None;
+    let menu = "Where the captions stand: above, below or the default, in Thesis";
+    assert!(fx.has(menu), "the menu says which note it changes");
+    let on_disk = |fx: &Fx, name: &str| std::fs::read_to_string(fx.dir.join(name)).unwrap();
+    // the top note is not open: it is changed on disk
+    fx.click(menu);
+    assert!(fx.hl.text.iter().any(|(t, _)| t == "in Thesis, the top note of the book"), "the popup names the note");
+    fx.click("Table captions below");
+    assert!(on_disk(&fx, "Thesis/Thesis.md").contains("table-caption: below"), "{}", on_disk(&fx, "Thesis/Thesis.md"));
+    assert_eq!(fx.app.notes.get(Path::new("Thesis/One.md")).unwrap().text, chapter, "the chapter is not changed");
+    // the top note is open in another tab: its buffer is changed, as one undo step
+    fx.app.open(Path::new("Thesis/Thesis.md"), true);
+    fx.hl.frames(&mut fx.app, 3);
+    fx.app.tabbar.active = 0;
+    fx.hl.frames(&mut fx.app, 3);
+    fx.click(menu);
+    fx.click("Figure captions above");
+    let now = fx.app.notes.get(Path::new("Thesis/Thesis.md")).unwrap().text.clone();
+    assert!(now.contains("figure-caption: above") && now.contains("table-caption: below"), "{now}");
+    assert_eq!(fx.app.notes.get(Path::new("Thesis/One.md")).unwrap().text, chapter);
+    let mut text = now.clone();
+    assert!(fx.app.undo.of(&PathBuf::from("Thesis/Thesis.md")).undo(&mut text).is_some());
+    assert!(!text.contains("figure-caption") && text.contains("table-caption: below"), "one undo step: {text}");
 }

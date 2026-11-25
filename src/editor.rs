@@ -981,13 +981,13 @@ impl NoteEditor {
 
     /// Draw the thesis bar (EDIT-130) under the formatting toolbar; the request a click made. While a table cell is
     /// edited in the grid the bar works on the text of the cell, where only the formula button is on (EDIT-150).
-    pub fn thesis_toolbar(&mut self, ui: &mut Ui, text: &str, in_book: bool, look: crate::thesis_bar::Look) -> Option<crate::thesis_bar::Request> {
+    pub fn thesis_toolbar(&mut self, ui: &mut Ui, text: &str, in_book: bool, captions_in: Option<crate::thesis_bar::TopNote>, look: crate::thesis_bar::Look) -> Option<crate::thesis_bar::Request> {
         let in_cell = self.grid.cell.is_some();
         let (shown, sel) = match &self.grid.cell {
             Some(c) => (c.buf.as_str(), c.selection_bytes()),
             None => (text, self.selection_bytes(ui.ctx(), text)),
         };
-        let info = crate::thesis_bar::Info { text: shown, sel, cell: in_cell, in_book, note: text };
+        let info = crate::thesis_bar::Info { text: shown, sel, cell: in_cell, in_book, note: text, captions_in };
         let bar = ui.scope(|ui| self.thesis_bar.show(ui, &info, look));
         // a press on this bar does not end the editing of the cell either
         let pressed = ui.input(|i| i.pointer.any_down() || i.pointer.any_released());

@@ -333,7 +333,8 @@ With **Show formatting toolbar** off it is hidden too, as in the reading view. I
   sets `thesis-part:` (Chapter takes it off), in a single note the class `{.abstract}` and the like on the heading the
   cursor is on.
 - **Captions** sets `table-caption:` and `figure-caption:` of the note to above, below, or the default (the property
-  is taken out).
+  is taken out). In a chapter of a book it changes the folder's top note, whose properties count for every chapter; the
+  menu says which note that is.
 - **Σ Formula…** opens the **Formula builder** on the formula at the cursor, on the embed of a formula SVG there, or on
   a new one. A table cell you edit in the grid takes it too, and then it works on the cell; the other buttons are
   greyed out in a cell. The builder has a TeX field with a live preview, symbol palettes, structure buttons and two
