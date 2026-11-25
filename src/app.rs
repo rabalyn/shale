@@ -781,7 +781,8 @@ impl ShaleApp {
             trashed: vec![],
             rescan: rescan::RescanState::new(),
             state_tick: (Instant::now(), None),
-            welcome_path: default_welcome.to_string_lossy().into_owned(),
+            // (the start screen of a screenshot shows no real home folder)
+            welcome_path: if opts.view.as_deref() == Some("start") && screenshot.is_some() { "~/Notes".into() } else { default_welcome.to_string_lossy().into_owned() },
             shot: screenshot::ScreenshotRun::new(screenshot),
             frames: 0,
             blink_applied: true,
