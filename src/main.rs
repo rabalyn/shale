@@ -75,6 +75,7 @@ mod format;
 mod format_bar;
 #[cfg(test)]
 mod format_bar_ui_tests;
+mod formula_builder;
 mod fsutil;
 mod galley_index;
 mod gitsync;
@@ -180,6 +181,7 @@ mod theme;
 mod theme_switch_ui_tests;
 mod themes;
 mod thesis;
+mod thesis_bar;
 mod thread;
 #[cfg(test)]
 mod thread_tests;

@@ -73,6 +73,8 @@ pub struct Tab {
     pub editor: NoteEditor,
     pub title_buf: String,
     pub title_for: Option<PathBuf>,
+    /// The thesis bar was switched on for this tab (`note.thesis_bar`, the ⋯ menu; EDIT-130): not saved.
+    pub thesis_bar: bool,
 }
 
 /// Where a note tab is looked at: the selection (char indices) and the scroll offset of the last frame
@@ -196,6 +198,7 @@ mod social;
 pub(crate) mod sync;
 mod tabs;
 mod tex_setup;
+mod thesis_bar;
 mod thread_ui;
 #[cfg(all(test, target_os = "linux"))]
 mod tree_ui_tests;
@@ -289,6 +292,10 @@ pub enum Modal {
         always: bool,
         existing: Option<PathBuf>,
     },
+    /// a question of the thesis bar: the key of a citation, the label of a reference, the id of a label (EDIT-131)
+    Thesis(Box<crate::thesis_bar::dialogs::Dialog>),
+    /// the formula builder, opened by the Formula… button of the thesis bar (EDIT-150)
+    Formula(Box<crate::formula_builder::FormulaBuilder>),
 }
 
 #[derive(Clone)]
@@ -2200,6 +2207,9 @@ impl ShaleApp {
             KeyAction::NoteHighlightPalette if bar => self.tabbar.tabs[active].editor.key_menu(crate::format_bar::Menu::Highlight),
             KeyAction::NoteFontPalette if bar => self.tabbar.tabs[active].editor.key_menu(crate::format_bar::Menu::Font),
             KeyAction::NoteHeading if bar => self.tabbar.tabs[active].editor.key_menu(crate::format_bar::Menu::Heading),
+            // the buttons of the thesis bar, and the key that shows it (EDIT-130, EDIT-150)
+            KeyAction::NoteThesisBar => self.toggle_thesis_bar(),
+            a if a.is_thesis_button() => self.thesis_key(a),
             _ => {
                 if let Some(cmd) = crate::format_bar::cmd_of(a).filter(|_| bar) {
                     self.tabbar.tabs[active].editor.key_format(cmd);

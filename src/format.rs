@@ -879,7 +879,7 @@ fn code_block(text: &str, sel: Range<usize>) -> Option<Out> {
 
 /// A line of its own after the cursor's line: `ins` (a block that ends with a line break), with a
 /// blank line before it unless the line is blank; the cursor goes after it.
-fn block_after(text: &str, at: usize, ins: &str, select: Option<Range<usize>>) -> Out {
+pub(crate) fn block_after(text: &str, at: usize, ins: &str, select: Option<Range<usize>>) -> Out {
     let (s, e) = line_bounds(text, at);
     let blank = text[s..e].trim().is_empty();
     let (pos, lead) = if blank { (s, "") } else { (e, "\n\n") };

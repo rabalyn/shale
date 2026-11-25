@@ -1,0 +1,120 @@
+//! The window's side of the thesis bar (EDIT-130 to EDIT-132, EDIT-150): when the bar is drawn for
+//! the open note, what a click or an Alt key on its buttons does (open a picker, ask for a label,
+//! open the formula builder, change the text), and what the dialogs answer.
+
+use super::{Modal, SettingsTab, ShaleApp, View};
+use crate::formula_builder::{Edit, FormulaBuilder};
+use crate::thesis_bar::dialogs::{self, Ask, Dialog, KeyRow, LabelRow};
+use crate::thesis_bar::edit::{self, Op};
+use crate::thesis_bar::{Menu, Request};
+use std::path::Path;
+
+impl ShaleApp {
+    /// Whether the thesis bar is drawn for the note `rel` in the tab `tab` (EDIT-130).
+    pub(crate) fn thesis_bar_shown(&self, rel: &Path, tab: usize) -> bool {
+        let Some(doc) = self.notes.get(rel).filter(|d| d.unreadable.is_none()) else { return false };
+        let (format, setting, flag) = (self.cfg.format_toolbar, self.cfg.thesis_toolbar, self.tabbar.tabs.get(tab).is_some_and(|t| t.thesis_bar));
+        if crate::thesis_bar::shown(format, setting, flag, &doc.text, None) {
+            return true;
+        }
+        // the top folder note of a book decides for its notes
+        let top = self.thesis_book(rel).and_then(|b| self.notes.get(&b.top).map(|d| d.text.clone()).or_else(|| self.vault.as_ref().and_then(|v| v.notes.get(&b.top)).map(|n| n.text.clone())));
+        crate::thesis_bar::shown(format, setting, flag, &doc.text, top.as_deref())
+    }
+
+    /// Show or hide the thesis bar of the open tab (the action `note.thesis_bar`, the ⋯ menu); not saved (EDIT-130).
+    pub(crate) fn toggle_thesis_bar(&mut self) {
+        let Some(t) = self.tabbar.tabs.get_mut(self.tabbar.active) else { return };
+        t.thesis_bar = !t.thesis_bar;
+    }
+
+    /// What a click or an Alt key on a button of the thesis bar asks for, in the open note `rel`: a change of the text is
+    /// done at the next frame of the editor, a question opens its dialog.
+    pub(crate) fn thesis_request(&mut self, rel: &Path, req: Request) {
+        let active = self.tabbar.active;
+        let Some(text) = self.notes.get(rel).map(|d| d.text.clone()) else { return };
+        let Some(ctx) = self.ctx.clone() else { return };
+        let at = self.tabbar.tabs[active].editor.button_selection(&ctx, &text);
+        match req {
+            Request::Op(op) => self.tabbar.tabs[active].editor.thesis_op(op, at),
+            Request::Cite => {
+                let thesis = self.thesis_view(rel, false);
+                if !thesis.bib.in_effect() {
+                    let why = thesis.bib.messages.first().cloned().unwrap_or_else(|| "No bibliography is in effect: name a .bib file in the property bibliography: of this note, or in Settings.".to_string());
+                    self.toast(why);
+                    self.open_settings(SettingsTab::Vault);
+                    return;
+                }
+                let rows = thesis.bib.entries().map(|e| KeyRow { key: e.key.clone(), text: crate::bibliography::format::summary(e) }).collect();
+                self.modal = Some(Modal::Thesis(Box::new(Dialog { rel: rel.to_path_buf(), at, ask: Ask::Cite { rows, query: String::new(), sel: 0 } })));
+            }
+            Request::Reference => {
+                let thesis = self.thesis_view(rel, false);
+                let rows = thesis
+                    .labels
+                    .entries
+                    .iter()
+                    .map(|e| {
+                        let number = e.number.as_deref().unwrap_or("");
+                        let head = if number.is_empty() { dialogs::word(e.kind).to_string() } else { format!("{} {number}", dialogs::word(e.kind)) };
+                        LabelRow { kind: e.kind, id: e.id.clone(), text: if e.caption.is_empty() { head } else { format!("{head} · {}", e.caption) } }
+                    })
+                    .collect();
+                self.modal = Some(Modal::Thesis(Box::new(Dialog { rel: rel.to_path_buf(), at, ask: Ask::Reference { rows, query: String::new(), sel: 0, number_only: false } })));
+            }
+            Request::Label => {
+                let Some(site) = edit::site(&text, at.clone()).filter(|s| !s.labelled) else { return };
+                let thesis = self.thesis_view(rel, false);
+                let used: Vec<String> = thesis.labels.entries.iter().filter(|e| e.kind == site.kind).map(|e| e.id.clone()).collect();
+                let id = edit::unique_id(&site.suggestion, &|i| used.iter().any(|u| u == i));
+                self.modal = Some(Modal::Thesis(Box::new(Dialog { rel: rel.to_path_buf(), at, ask: Ask::Label { kind: site.kind, id, used } })));
+            }
+            Request::Formula => {
+                let place = self.tabbar.tabs[active].editor.formula_place(&ctx, &text);
+                self.modal = Some(Modal::Formula(Box::new(FormulaBuilder::new(rel.to_path_buf(), place))));
+            }
+        }
+    }
+
+    /// The Alt key of a button of the thesis bar (KEY-015): what a click on it does; a button that is not there or is greyed out does nothing.
+    pub(crate) fn thesis_key(&mut self, a: crate::keys::Action) {
+        use crate::keys::Action as K;
+        let active = self.tabbar.active;
+        let Some(tab) = self.tabbar.tabs.get(active) else { return };
+        let View::Note(rel) = tab.view.clone() else { return };
+        if a == K::NoteThesisBar {
+            self.toggle_thesis_bar();
+            return;
+        }
+        if tab.reading || !self.thesis_bar_shown(&rel, active) {
+            return;
+        }
+        let cell = tab.editor.in_cell();
+        let editor = &mut self.tabbar.tabs[active].editor;
+        match a {
+            K::NoteMarkers => editor.key_thesis_menu(Menu::Insert),
+            K::NotePart => editor.key_thesis_menu(Menu::Part),
+            K::NoteCaptions => editor.key_thesis_menu(Menu::Captions),
+            K::NoteFormula => self.thesis_request(&rel, Request::Formula),
+            K::NoteCite if !cell => self.thesis_request(&rel, Request::Cite),
+            K::NoteReference if !cell => self.thesis_request(&rel, Request::Reference),
+            K::NoteLabel if !cell => self.thesis_request(&rel, Request::Label),
+            _ => {}
+        }
+    }
+
+    /// What a question of the thesis bar answered: the change to the text of its note.
+    pub(crate) fn thesis_answer(&mut self, d: &Dialog, op: Op) {
+        if let Some(t) = self.tabbar.tabs.iter_mut().find(|t| matches!(&t.view, View::Note(r) if *r == d.rel)) {
+            t.editor.thesis_op(op, d.at.clone());
+        }
+    }
+
+    /// The Insert of the formula builder: written into the note it was opened on.
+    pub(crate) fn formula_answer(&mut self, rel: &Path, e: Edit) {
+        let Some(ctx) = self.ctx.clone() else { return };
+        if let Some(t) = self.tabbar.tabs.iter_mut().find(|t| matches!(&t.view, View::Note(r) if r == rel)) {
+            t.editor.insert_formula(&ctx, e);
+        }
+    }
+}

@@ -156,6 +156,7 @@ embed (it opens the `[!` file picker of [[Notes and links]]); and "Clear formatt
   Settings → Keybindings (scope Note view); on macOS they have no key until you set one.
 - Settings → Editor → Editing, "Show formatting toolbar" turns the toolbar off; "Toolbar button size"
   makes its buttons bigger or smaller (80 % to 200 %, 110 % by default).
+- For a thesis a second row can be switched on under the toolbar: [[#The thesis bar]].
 
 # Colours
 
@@ -293,6 +294,48 @@ follow in the next parts of thesis writing.
   nobody has, a label used twice and citations without a bibliography are warnings of the export, and what does not
   resolve is printed as written. The [[Import#Export to Word]] of a note takes the same syntax: pandoc formats the
   citations (`--citeproc`, with the same style as the PDF), Shale writes the numbers, captions and references. A book of several notes is exported as one document in a later phase.
+
+# The thesis bar
+
+![[thesis-bar.png]]
+
+A second row of buttons under the [[#Formatting toolbar]] for the syntax above. It is **off by default** and takes no room
+until it is on; no button of the formatting toolbar moves. It is shown when
+
+- the setting **Show thesis toolbar** (Settings → Editor → Editing, `thesis_toolbar`) is on, for every note,
+- the note has `bibliography:`, `thesis-part:`, `float-numbering:` or `latex-template:` in its properties (in a book:
+  the folder's note has one), or
+- you switched it on for this tab: the entry **Thesis tools** of the note's ⋯ menu, or the action `note.thesis_bar`.
+  That is not saved.
+
+With **Show formatting toolbar** off it is hidden too, as in the reading view. Its buttons are as big as the toolbar's
+(**Toolbar button size**) and work on the note, one undo step each, with the keyboard staying in the text:
+
+- **`[@]` Insert citation** opens a list of the keys of the bibliography (author, year, title; type to filter, ↑ ↓ and
+  Enter) and writes `[@key]` at the cursor, or adds `; @key` inside a group the cursor is in. A selection like `p. 12`
+  is written after the key. Without a bibliography it says so and opens Settings.
+- **`@¶` Insert reference** lists the labels of the note (of the whole book in a book) with their word, number and
+  caption and writes `@fig:results`; the box **Number only** writes `[-@fig:results]`.
+- **`{#}` Label** is on when the cursor is on a figure (an embed on a line of its own), a table, a `$$` equation or a
+  heading that has no label yet. It asks for an id (suggested from the caption or the heading, and refused when the
+  document has it) and writes `{#fig:id}`, `: Caption {#tbl:id}`, `{#eq:id}` or `{#sec:id}` where they belong.
+- **Insert** puts a marker line (`<!-- shale: bibliography -->`, `list-of-figures`, `list-of-tables`,
+  `list-of-abbreviations`, `list-of-glossary`; one of each, a marker the note has is greyed out) or a block
+  **Abbreviations** or **Glossary** with an example line after the cursor's line. A block that is there already is
+  jumped to.
+- **Part** marks the note as an abstract, a declaration, a preface, an appendix or a chapter: in a note of a book it
+  sets `thesis-part:` (Chapter takes it off), in a single note the class `{.abstract}` and the like on the heading the
+  cursor is on.
+- **Captions** sets `table-caption:` and `figure-caption:` of the note to above, below, or the default (the property
+  is taken out).
+- **Σ Formula…** opens the **Formula builder** on the formula at the cursor, or on a new one. A table cell you edit in
+  the grid takes it too, and then it works on the cell; the other buttons are greyed out in a cell. The builder is a
+  field with the TeX: **Insert** writes it as `$…$` (it replaces the TeX of the formula the cursor was in, and a
+  `$$` display stays a display), Cancel changes nothing.
+
+Every button is a definable action in Settings → Keybindings (scope Note view): `note.cite`, `note.reference`,
+`note.label`, `note.thesis_insert`, `note.thesis_part`, `note.thesis_captions` and `note.formula`, with no key at first
+(see [[Keyboard shortcuts]]); once bound, the key shows as a badge at the button while Alt is held.
 
 # Code
 

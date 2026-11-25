@@ -104,6 +104,8 @@ fn key_038_the_check_covers_every_modal_dialog() {
         ("tex setup", M::TexSetup),
         ("lift paste", M::LiftPaste { text: String::new() }),
         ("outside files", M::OutsideFiles { text: String::new() }),
+        ("thesis question", M::Thesis(Box::new(crate::thesis_bar::dialogs::Dialog { rel: rel.clone(), at: 0..0, ask: crate::thesis_bar::dialogs::Ask::Cite { rows: vec![], query: String::new(), sel: 0 } }))),
+        ("formula builder", M::Formula(Box::new(crate::formula_builder::FormulaBuilder::new(rel.clone(), crate::formula_builder::Place::at(crate::formula_builder::Target::Note, "", 0..0))))),
     ];
     assert!(!w.app.shortcuts_blocked(), "no dialog, no block");
     for (name, m) in dialogs {

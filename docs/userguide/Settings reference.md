@@ -124,6 +124,7 @@ size of the two editor areas when you updated.
 | `properties_in_reader` | Card | Appearance, "Properties in the reading view": the same choice for the reading view; a card is made for the type of the note (see [[Reading view]]) |
 | `numbered_headings` | on | Editor, "Number headings": `#` and deeper show 1, 1.1, 1.2 before their text; a note's front matter `numbered-headings: true` or `false` overrides it for that note (see [[Notes and links]]) |
 | `format_toolbar` | on | Settings → Editor → Editing, "Show formatting toolbar above the text of a note" |
+| `thesis_toolbar` | off | Editing, "Show thesis toolbar": the thesis bar (citations, references, labels, markers, parts, captions, the formula builder) under the formatting toolbar for every note; off, it still shows for a note with `bibliography:`, `thesis-part:`, `float-numbering:` or `latex-template:` in its properties, or on a tab switched on with the ⋯ menu ([[Editor#The thesis bar]]) |
 | `toolbar_size` | 110 | Editing, "Toolbar button size": the size of the toolbar's buttons in percent, 80 to 200 in steps of 10 |
 | `link_preview_width` | 640 (at least 240, at most the window) | Vim, "Link preview size", the first number; also set by dragging the preview's edges |
 | `link_preview_height` | 480 (at least 160, at most the window) | Editor, "Link preview size (Shift+K)", the second number; "Reset size" brings back 640 x 480 |

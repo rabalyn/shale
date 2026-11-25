@@ -873,6 +873,30 @@ impl ShaleApp {
                     keep = false;
                 }
             }
+            Modal::Thesis(d) => match crate::thesis_bar::dialogs::show(&ctx, d, &self.keymap) {
+                crate::thesis_bar::dialogs::Outcome::Keep => {}
+                crate::thesis_bar::dialogs::Outcome::Close => {
+                    keep = false;
+                    self.focus_editor();
+                }
+                crate::thesis_bar::dialogs::Outcome::Apply(op) => {
+                    let d = d.clone();
+                    self.thesis_answer(&d, op);
+                    keep = false;
+                }
+            },
+            Modal::Formula(f) => match f.show(&ctx) {
+                crate::formula_builder::Outcome::Keep => {}
+                crate::formula_builder::Outcome::Close => {
+                    keep = false;
+                    self.focus_editor();
+                }
+                crate::formula_builder::Outcome::Insert(e) => {
+                    let rel = f.rel.clone();
+                    self.formula_answer(&rel, e);
+                    keep = false;
+                }
+            },
             Modal::Vaults(_)
             | Modal::TexSetup
             | Modal::Export(_)

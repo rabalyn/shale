@@ -60,6 +60,9 @@ impl ShaleApp {
         crate::theme::section(ui, "Editing");
         changed |= anchor(ui, "editor.format_toolbar", |ui| crate::clickable::pointer(ui.checkbox(&mut self.cfg.format_toolbar, "Show formatting toolbar above the text of a note")).changed());
         ui.add_enabled_ui(self.cfg.format_toolbar, |ui| {
+            changed |= anchor(ui, "editor.thesis_toolbar", |ui| {
+                crate::clickable::pointer(ui.checkbox(&mut self.cfg.thesis_toolbar, "Show thesis toolbar")).on_hover_text("A second row under the formatting toolbar with citations, references, labels, markers, parts, captions and the formula builder. Off, it still appears for a note with bibliography, thesis-part, float-numbering or latex-template in its properties.").changed()
+            });
             changed |= anchor(ui, "editor.toolbar_size", |ui| {
                 ui.horizontal(|ui| {
                     ui.label("Toolbar button size");
