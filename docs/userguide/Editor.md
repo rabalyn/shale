@@ -239,6 +239,8 @@ With the Markdown preview on, a formula takes the place of its TeX; the line wit
 
 ## A formula as an SVG file
 
+(The [[Formulas and the formula builder]] note shows how to make and change one with the formula builder.)
+
 A formula can also be a **formula SVG**: a picture file in the vault that other programs (a slide, a web page, a drawing program) show as a picture and that holds its TeX inside, so Shale can read it again. It is embedded like a picture, `![[261125_Thesis formula 1.svg]]`, and its file lives in the media folder, named after the note it was made in and a number (`z_media/2026/11/261125_Thesis formula 1.svg`; a long note name is cut, the ` formula 1.svg` never). Shale does not draw the picture: the preview, the [[Reading view]], table cells and the outline typeset the TeX stored in the file, as for `$…$`, in the colour of the theme and sharp at any size. An embed in a line of text sits on the line's baseline; an embed alone on its line is a display formula, centred. The line with the cursor shows the embed as text, as it does for every embed. When the file changes (another program, a sync tool, Shale itself) the formula is shown as the file now says. An SVG that holds no formula of Shale's (a picture from elsewhere, or a formula that Shale cannot typeset) is nothing special to Shale: it stays the link it was. Exports use the TeX and not the picture: the [[PDF]] draws it as vector glyphs, the LaTeX export writes it as math, the Word export hands it to pandoc as math (Word math, which you can edit in Word) and the published site copies the picture and sets it on the baseline of the line.
 
 # The bibliography of a thesis
@@ -332,10 +334,10 @@ With **Show formatting toolbar** off it is hidden too, as in the reading view. I
   cursor is on.
 - **Captions** sets `table-caption:` and `figure-caption:` of the note to above, below, or the default (the property
   is taken out).
-- **Σ Formula…** opens the **Formula builder** on the formula at the cursor, or on a new one. A table cell you edit in
-  the grid takes it too, and then it works on the cell; the other buttons are greyed out in a cell. The builder is a
-  field with the TeX: **Insert** writes it as `$…$` (it replaces the TeX of the formula the cursor was in, and a
-  `$$` display stays a display), Cancel changes nothing.
+- **Σ Formula…** opens the **Formula builder** on the formula at the cursor, on the embed of a formula SVG there, or on
+  a new one. A table cell you edit in the grid takes it too, and then it works on the cell; the other buttons are
+  greyed out in a cell. The builder has a TeX field with a live preview, symbol palettes, structure buttons and two
+  inserts, as LaTeX (`$…$`) or as a formula SVG; see [[Formulas and the formula builder]].
 
 Every button is a definable action in Settings → Keybindings (scope Note view): `note.cite`, `note.reference`,
 `note.label`, `note.thesis_insert`, `note.thesis_part`, `note.thesis_captions` and `note.formula`, with no key at first

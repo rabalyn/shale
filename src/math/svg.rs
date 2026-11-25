@@ -31,9 +31,6 @@ const DARK_INK: &str = "#e6e6e6";
 /// The most bytes of a formula SVG that are written or read.
 const MAX_BYTES: usize = 16 * 1024 * 1024;
 
-/// The character that stands for a place still to fill in the builder's TeX field (EDIT-148).
-pub const PLACEHOLDER: char = '\u{25a1}';
-
 /// What a formula SVG holds (EDIT-145).
 #[derive(Clone, Debug, PartialEq)]
 pub struct FormulaSvg {
@@ -143,10 +140,6 @@ pub fn write(tex: &str, display: bool, source: &str) -> Result<Vec<u8>, String> 
     }
     if let Some(c) = tex.chars().chain(source.chars()).find(|c| !xml_char(*c)) {
         return Err(format!("the character U+{:04X} cannot be in an SVG", c as u32));
-    }
-    // the placeholder of the builder (EDIT-148) marks a formula that is not finished
-    if tex.contains(PLACEHOLDER) {
-        return Err(format!("the formula still has a placeholder ({PLACEHOLDER})"));
     }
     let formula = super::typeset(tex, SIZE, display)?;
     let l = &formula.layout;

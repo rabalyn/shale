@@ -1610,17 +1610,17 @@ fn edit_150_the_formula_button_opens_the_builder_with_the_formula_at_the_cursor_
         _ => unreachable!(),
     }
     fx.type_tex("a^2 + b^2");
-    fx.click("Insert");
+    fx.click("Insert as LaTeX");
     assert!(fx.app.modal.is_none());
     assert_eq!(fx.text(), "Energy $a^2 + b^2$ here\n");
     assert_eq!(fx.one_undo(), note, "one undo step");
     // no formula at the cursor: a new one is written there, and an empty field inserts nothing
     fx.put_cursor_before("Energy");
     fx.click(FORMULA);
-    fx.click("Insert");
+    fx.click("Insert as LaTeX");
     assert!(fx.app.modal.is_some(), "an empty field: Insert does nothing");
     fx.type_tex("x");
-    fx.click("Insert");
+    fx.click("Insert as LaTeX");
     assert_eq!(fx.text(), "$x$Energy $a^2 + b^2$ here\n", "{}", fx.text());
     // Cancel changes nothing
     let before = fx.text();
@@ -1643,7 +1643,7 @@ fn edit_150_in_a_table_cell_the_formula_button_acts_on_the_cell_and_the_other_th
     fx.click(FORMULA);
     assert!(fx.modal_is(|m| matches!(m, crate::app::Modal::Formula(f) if matches!(f.place.target, crate::formula_builder::Target::Cell { .. }))), "the builder is for the cell");
     fx.type_tex("x^2");
-    fx.click("Insert");
+    fx.click("Insert as LaTeX");
     assert!(fx.app.modal.is_none());
     assert_eq!(fx.text(), "before\n\n| A | B |\n|---|---|\n| one two$x^2$ | x |\n", "the formula is in the cell, the note around it is not touched");
     let mut text = fx.text();
@@ -1663,4 +1663,263 @@ fn edit_150_the_formula_action_has_no_default_key_and_opens_the_builder_when_bou
     fx.app.keymap.set(crate::keys::Action::NoteFormula, crate::keys::Binding::parse("Alt+Z").unwrap()).unwrap();
     fx.alt_key(Key::Z, "z");
     assert!(fx.modal_is(|m| matches!(m, crate::app::Modal::Formula(_))), "the key does what the button does");
+}
+
+// ---------------------------------------------------------------- the formula builder (EDIT-147 to EDIT-149)
+
+impl Fx {
+    fn builder(&self) -> &crate::formula_builder::FormulaBuilder {
+        match &self.app.modal {
+            Some(crate::app::Modal::Formula(f)) => f,
+            _ => panic!("the formula builder is not open"),
+        }
+    }
+
+    fn field_id() -> egui::Id {
+        egui::Id::unique("formula-builder-tex")
+    }
+
+    /// Select chars `a..b` of the builder's TeX field.
+    fn select_tex(&mut self, a: usize, b: usize) {
+        // a field that has not the keyboard drops its selection (egui), so it takes it first
+        self.hl.ctx().memory_mut(|m| m.request_focus(Fx::field_id()));
+        self.hl.frames(&mut self.app, 2);
+        let mut st = egui::text_edit::TextEditState::load(self.hl.ctx(), Fx::field_id()).unwrap_or_default();
+        st.cursor.set_char_range(Some(CCursorRange::two(CCursor::new(a), CCursor::new(b))));
+        st.store(self.hl.ctx(), Fx::field_id());
+        self.hl.frames(&mut self.app, 2);
+    }
+
+    /// The selection of the builder's TeX field in chars.
+    fn tex_selection(&self) -> (usize, usize) {
+        let r = egui::text_edit::TextEditState::load(self.hl.ctx(), Fx::field_id()).and_then(|s| s.cursor.char_range()).expect("the field has a cursor");
+        (r.primary.index.0.min(r.secondary.index.0), r.primary.index.0.max(r.secondary.index.0))
+    }
+
+    fn field_has_focus(&self) -> bool {
+        self.hl.ctx().memory(|m| m.has_focus(Fx::field_id()))
+    }
+
+    /// Whether a text with `needle` was painted in the last frames.
+    fn painted(&mut self, needle: &str) -> bool {
+        self.hl.frames(&mut self.app, 2);
+        self.hl.text.iter().any(|(t, _)| t.contains(needle))
+    }
+
+    /// The vault-relative path of the embed of a formula SVG in the note's text.
+    fn svg_embeds(&self) -> Vec<String> {
+        crate::markdown::find_links(&self.text()).into_iter().filter(|l| l.embed && crate::math::svg::is_svg_target(&l.target)).map(|l| l.target).collect()
+    }
+
+    /// Open the builder with the cursor before `marker`.
+    fn open_builder_before(&mut self, marker: &str) {
+        self.put_cursor_before(marker);
+        self.click(FORMULA);
+        assert!(self.modal_is(|m| matches!(m, crate::app::Modal::Formula(_))), "the builder is open");
+    }
+}
+
+// spec: EDIT-147
+#[test]
+fn edit_147_the_dialog_has_a_live_preview_errors_with_their_reason_palettes_and_structures() {
+    let note = "Energy here\n";
+    let mut fx = Fx::new("fb-dialog", note);
+    fx.app.cfg.thesis_toolbar = true;
+    fx.hl.frames(&mut fx.app, 3);
+    fx.open_builder_before("here");
+    for label in [
+        "Fraction",
+        "Root with index",
+        "Subscript",
+        "Sum",
+        "Integral",
+        "Limit",
+        "Matrix",
+        "Cases",
+        "Hat",
+        "Text",
+        "Blackboard bold",
+        "Relations",
+        "Operators",
+        "Arrows",
+        "Greek",
+        "Other",
+        "Inline",
+        "Display",
+        "Insert as LaTeX",
+        "Insert as SVG",
+        "Cancel",
+    ] {
+        assert!(fx.has(label), "{label} is in the dialog");
+    }
+    // the preview follows the field, the error says why
+    assert!(!fx.has("Preview") && fx.painted("The formula appears here."), "nothing to show yet");
+    fx.type_tex("x^2");
+    assert!(fx.has("Preview"), "a formula is shown");
+    fx.type_tex("\\foo");
+    assert!(!fx.has("Preview") && fx.painted("Shale cannot render this: the command \\foo is not supported"), "the reason, live");
+    assert!(fx.painted("Written as LaTeX only"), "and the warning of Insert as LaTeX");
+    fx.type_tex("x^2");
+    assert!(fx.has("Preview") && !fx.painted("Shale cannot render this"), "gone when it is fixed");
+    // the palettes: each tab has its own tiles, a click inserts at the cursor of the field
+    fx.type_tex("a b");
+    assert!(!fx.has("\\alpha") && fx.has("\\leq"), "the first tab shows the relations");
+    fx.select_tex(1, 1);
+    fx.click("Greek");
+    assert!(fx.has("\\alpha") && !fx.has("\\leq"), "another tab, other tiles");
+    fx.click("\\alpha");
+    assert_eq!((fx.builder().tex.as_str(), fx.tex_selection()), ("a\\alpha b", (7, 7)), "at the cursor, with the space that keeps the name apart");
+    fx.select_tex(0, 1);
+    fx.click("Arrows");
+    fx.click("\\to");
+    assert_eq!(fx.builder().tex, "\\to \\alpha b", "over a selection");
+    // a structure
+    fx.type_tex("");
+    fx.select_tex(0, 0);
+    fx.click("Fraction");
+    assert_eq!((fx.builder().tex.as_str(), fx.tex_selection()), ("\\frac{□}{□}", (6, 7)), "the first placeholder is selected");
+    assert!(fx.has("Preview"), "its shape is shown with boxes");
+    assert!(fx.painted("placeholder"), "and the reason");
+    fx.click("Insert as SVG");
+    assert!(fx.app.modal.is_some() && fx.svg_embeds().is_empty() && fx.text() == note, "a placeholder: no SVG is written");
+    fx.click("Insert as LaTeX");
+    assert!(fx.app.modal.is_none(), "LaTeX is always allowed");
+    assert_eq!(fx.text(), "Energy $\\frac{□}{□}$here\n");
+    // the toggle
+    fx.put_cursor_before("here");
+    fx.click(FORMULA);
+    fx.type_tex("x");
+    assert!(!fx.builder().display);
+    fx.click("Display");
+    assert!(fx.builder().display);
+    fx.click("Inline");
+    fx.click("Display");
+    fx.click("Insert as LaTeX");
+    assert_eq!(fx.text(), "Energy\n\n$$\nx\n$$\n\nhere\n", "the cursor at the edge of the formula was in it: it became display math");
+    // Esc changes nothing
+    let before = fx.text();
+    fx.put_cursor_before("$$\nx");
+    fx.click(FORMULA);
+    fx.press(egui::Key::Escape, NONE);
+    assert!(fx.app.modal.is_none());
+    assert_eq!(fx.text(), before);
+}
+
+// spec: EDIT-148
+#[test]
+fn edit_148_tab_and_shift_tab_select_the_next_and_the_previous_placeholder_and_leave_the_field_when_none_is_left() {
+    let mut fx = Fx::new("fb-tab", "Energy here\n");
+    fx.app.cfg.thesis_toolbar = true;
+    fx.hl.frames(&mut fx.app, 3);
+    fx.open_builder_before("here");
+    fx.click("Fraction");
+    fx.click("Sum");
+    // a structure over the selected placeholder of another takes its place: the sum is the numerator
+    assert_eq!(fx.builder().tex, "\\frac{\\sum_{□}^{□} □}{□}");
+    assert_eq!(fx.tex_selection(), (12, 13), "the first placeholder of the sum");
+    assert!(fx.field_has_focus(), "the field has the keyboard");
+    fx.press(egui::Key::Tab, NONE);
+    assert_eq!(fx.tex_selection(), (16, 17), "Tab: the next one");
+    assert!(fx.field_has_focus());
+    fx.press(egui::Key::Tab, NONE);
+    fx.press(egui::Key::Tab, NONE);
+    assert_eq!(fx.tex_selection(), (22, 23), "the last one");
+    assert!(fx.field_has_focus());
+    fx.press(egui::Key::Tab, NONE);
+    assert!(!fx.field_has_focus(), "none is left: Tab moves the focus as usual");
+    assert_eq!(fx.builder().tex, "\\frac{\\sum_{□}^{□} □}{□}", "and writes no tab into the field");
+    fx.hl.ctx().memory_mut(|m| m.request_focus(Fx::field_id()));
+    fx.select_tex(16, 17);
+    fx.chord(egui::Modifiers::SHIFT, egui::Key::Tab, "");
+    assert_eq!(fx.tex_selection(), (12, 13), "Shift+Tab: the previous one");
+    fx.chord(egui::Modifiers::SHIFT, egui::Key::Tab, "");
+    assert!(!fx.field_has_focus(), "none before the first: the focus moves");
+    assert!(fx.app.modal.is_some());
+}
+
+// spec: EDIT-149
+#[test]
+fn edit_149_insert_as_svg_writes_the_file_and_the_embed_and_a_later_insert_rewrites_the_file_in_place() {
+    let note = "Energy here\n";
+    let mut fx = Fx::new("fb-svg", note);
+    fx.app.cfg.thesis_toolbar = true;
+    fx.hl.frames(&mut fx.app, 3);
+    fx.open_builder_before("here");
+    fx.type_tex("\\frac{a}{b}");
+    fx.click("Insert as SVG");
+    assert!(fx.app.modal.is_none());
+    let embeds = fx.svg_embeds();
+    assert_eq!(embeds.len(), 1, "{}", fx.text());
+    let file = embeds[0].clone();
+    assert!(file.starts_with("z_media/") && file.ends_with("_Welcome formula 1.svg"), "{file}");
+    assert_eq!(fx.text(), format!("Energy ![[{file}]]here\n"), "inline: in the line");
+    let made = crate::math::svg::read(&std::fs::read(fx.dir.join(&file)).unwrap()).unwrap();
+    assert_eq!((made.tex.as_str(), made.display, made.source.as_str()), ("\\frac{a}{b}", false, "Welcome.md"));
+    assert_eq!(fx.one_undo(), note, "one undo step takes the embed back");
+    // opened on the embed it starts with the file's TeX and its default is the SVG
+    fx.hl.settle(&mut fx.app);
+    fx.hl.frames(&mut fx.app, 3);
+    fx.open_builder_before("![[");
+    assert_eq!(fx.builder().tex, "\\frac{a}{b}", "the TeX of the file");
+    assert_eq!(fx.builder().place.svg_file(), Some(Path::new(&file)));
+    fx.type_tex("a+b");
+    let before = fx.text();
+    fx.click("Insert as SVG");
+    assert!(fx.app.modal.is_none());
+    assert_eq!(fx.text(), before, "the note is not changed: no second embed");
+    let again = crate::math::svg::read(&std::fs::read(fx.dir.join(&file)).unwrap()).unwrap();
+    assert_eq!((again.tex.as_str(), again.source.as_str()), ("a+b", "Welcome.md"), "the same file has the new TeX");
+    let svgs = std::fs::read_dir(fx.dir.join(Path::new(&file).parent().unwrap())).unwrap().filter(|e| e.as_ref().unwrap().file_name().to_string_lossy().ends_with(".svg")).count();
+    assert_eq!(svgs, 1, "no other file");
+    // LaTeX over the SVG replaces the embed and leaves the file
+    fx.open_builder_before("![[");
+    fx.type_tex("c");
+    fx.click("Insert as LaTeX");
+    assert_eq!(fx.text(), "Energy $c$here\n");
+    assert!(fx.dir.join(&file).exists(), "the file stays");
+    // the file alone, from the search or a menu: only the SVG
+    fx.app.open_formula_on_svg(Path::new(&file));
+    assert!(matches!(fx.builder().place.at, crate::formula_builder::At::File { .. }));
+    fx.type_tex("d");
+    fx.click("Insert as LaTeX");
+    assert!(fx.app.modal.is_some(), "no text to put it in");
+    fx.click("Insert as SVG");
+    assert!(fx.app.modal.is_none());
+    assert_eq!(crate::math::svg::read(&std::fs::read(fx.dir.join(&file)).unwrap()).unwrap().tex, "d");
+    assert_eq!(fx.text(), "Energy $c$here\n");
+    // a file that is no formula SVG is not opened
+    std::fs::write(fx.dir.join("plain.svg"), "<svg xmlns=\"http://www.w3.org/2000/svg\"/>").unwrap();
+    fx.app.open_formula_on_svg(Path::new("plain.svg"));
+    assert!(fx.app.modal.is_none());
+}
+
+// spec: EDIT-149
+#[test]
+fn edit_149_display_math_as_svg_goes_on_a_line_of_its_own_and_a_failed_write_changes_nothing() {
+    let note = "Energy here\n";
+    let mut fx = Fx::new("fb-svg-display", note);
+    fx.app.cfg.thesis_toolbar = true;
+    fx.hl.frames(&mut fx.app, 3);
+    fx.open_builder_before("here");
+    fx.type_tex("x^2");
+    fx.click("Display");
+    fx.click("Insert as SVG");
+    let file = fx.svg_embeds().remove(0);
+    assert_eq!(fx.text(), format!("Energy\n\n![[{file}]]\n\nhere\n"), "display: on a line of its own");
+    assert!(crate::math::svg::read(&std::fs::read(fx.dir.join(&file)).unwrap()).unwrap().display);
+    // a failed write: the folder of the media is a file
+    let mut fx = Fx::new("fb-svg-fail", note);
+    fx.app.cfg.thesis_toolbar = true;
+    fx.hl.frames(&mut fx.app, 3);
+    let _ = std::fs::remove_dir_all(fx.dir.join("z_media"));
+    std::fs::write(fx.dir.join("z_media"), "not a folder").unwrap();
+    fx.open_builder_before("here");
+    fx.type_tex("x^2");
+    fx.click("Insert as SVG");
+    assert!(fx.app.modal.is_some(), "the dialog stays open");
+    assert!(fx.builder().error.as_deref().is_some_and(|e| e.contains("could not")), "{:?}", fx.builder().error);
+    assert!(fx.painted("could not"), "and says why");
+    assert_eq!(fx.text(), note, "the note is not changed");
+    let mut undo = fx.text();
+    assert!(fx.app.undo.of(&PathBuf::from(NOTE)).undo(&mut undo).is_none(), "no undo step was made");
 }

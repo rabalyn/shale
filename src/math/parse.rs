@@ -6,6 +6,10 @@
 pub const MAX_CHARS: usize = 10_000;
 /// The deepest nesting of groups, fractions, scripts … (EDIT-049).
 pub const MAX_DEPTH: usize = 64;
+/// The character that stands for a place still to fill in the builder's TeX field (EDIT-148). The
+/// parser refuses it, so a half-filled formula is no formula anywhere: not in the editor, the
+/// preview, an SVG or an export.
+pub const PLACEHOLDER: char = '\u{25a1}';
 
 /// Why a formula cannot be typeset.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -130,6 +134,9 @@ pub enum Node {
 pub fn parse(src: &str) -> Result<Node, ParseError> {
     if src.chars().count() > MAX_CHARS {
         return err(format!("the formula is longer than {MAX_CHARS} characters"));
+    }
+    if src.contains(PLACEHOLDER) {
+        return err(format!("a placeholder ({PLACEHOLDER}) is still to be filled"));
     }
     let mut p = Parser { s: src.chars().collect(), i: 0, depth: 0, font: Font::Italic };
     let row = p.row(End::Eof)?;
@@ -665,35 +672,37 @@ fn delimiter_symbol(name: &str) -> Option<char> {
     })
 }
 
+/// The big operators: the command, its symbol and whether it has limits above and below in display style.
+pub const BIG_OPERATORS: &[(&str, char, bool)] = &[
+    ("sum", '\u{2211}', true),
+    ("prod", '\u{220f}', true),
+    ("coprod", '\u{2210}', true),
+    ("bigcup", '\u{22c3}', true),
+    ("bigcap", '\u{22c2}', true),
+    ("bigvee", '\u{22c1}', true),
+    ("bigwedge", '\u{22c0}', true),
+    ("bigoplus", '\u{2a01}', true),
+    ("bigotimes", '\u{2a02}', true),
+    ("bigsqcup", '\u{2a06}', true),
+    ("int", '\u{222b}', false),
+    ("iint", '\u{222c}', false),
+    ("iiint", '\u{222d}', false),
+    ("oint", '\u{222e}', false),
+];
+
 /// A big operator: its symbol and whether it has limits above and below in display style.
 fn big_operator(name: &str) -> Option<(char, bool)> {
-    Some(match name {
-        "sum" => ('\u{2211}', true),
-        "prod" => ('\u{220f}', true),
-        "coprod" => ('\u{2210}', true),
-        "bigcup" => ('\u{22c3}', true),
-        "bigcap" => ('\u{22c2}', true),
-        "bigvee" => ('\u{22c1}', true),
-        "bigwedge" => ('\u{22c0}', true),
-        "bigoplus" => ('\u{2a01}', true),
-        "bigotimes" => ('\u{2a02}', true),
-        "bigsqcup" => ('\u{2a06}', true),
-        "int" => ('\u{222b}', false),
-        "iint" => ('\u{222c}', false),
-        "iiint" => ('\u{222d}', false),
-        "oint" => ('\u{222e}', false),
-        _ => return None,
-    })
+    BIG_OPERATORS.iter().find(|(n, ..)| *n == name).map(|(_, c, l)| (*c, *l))
 }
 
-pub(super) const FUNCTIONS: &[&str] =
+pub const FUNCTIONS: &[&str] =
     &["sin", "cos", "tan", "cot", "sec", "csc", "arcsin", "arccos", "arctan", "sinh", "cosh", "tanh", "coth", "log", "ln", "lg", "exp", "lim", "limsup", "liminf", "max", "min", "sup", "inf", "det", "gcd", "deg", "dim", "ker", "arg", "Pr"];
 
 /// The named operators that have limits above and below in display style.
 pub(super) const LIMIT_FUNCTIONS: &[&str] = &["lim", "limsup", "liminf", "max", "min", "sup", "inf", "det", "gcd", "Pr"];
 
 /// The Greek letters and what they are called.
-pub(super) const GREEK: [(&str, char); 31] = [
+pub const GREEK: [(&str, char); 31] = [
     ("alpha", '\u{3b1}'),
     ("beta", '\u{3b2}'),
     ("gamma", '\u{3b3}'),
@@ -728,11 +737,11 @@ pub(super) const GREEK: [(&str, char); 31] = [
 ];
 
 /// The capital Greek letters that are not Latin ones.
-pub(super) const CAPITALS: [(&str, char); 11] =
+pub const CAPITALS: [(&str, char); 11] =
     [("Gamma", '\u{393}'), ("Delta", '\u{394}'), ("Theta", '\u{398}'), ("Lambda", '\u{39b}'), ("Xi", '\u{39e}'), ("Pi", '\u{3a0}'), ("Sigma", '\u{3a3}'), ("Upsilon", '\u{3a5}'), ("Phi", '\u{3a6}'), ("Psi", '\u{3a8}'), ("Omega", '\u{3a9}')];
 
 /// The other symbols: relations, arrows, binary operators, ordinary symbols and delimiters.
-pub(super) const SYMBOLS: &[(&str, char, Class)] = &[
+pub const SYMBOLS: &[(&str, char, Class)] = &[
     // relations
     ("le", '\u{2264}', Class::Rel),
     ("leq", '\u{2264}', Class::Rel),

@@ -251,3 +251,21 @@ fn dev_018_the_headings_of_every_guide_note_start_at_level_1_and_skip_no_level()
     assert!(with_headings > 10, "the headings of the guide are read ({with_headings})");
     assert!(bad.is_empty(), "headings of the user guide must start at level 1 and skip no level: {bad:?}");
 }
+
+// spec: EDIT-153
+#[test]
+fn edit_153_the_guide_has_a_note_for_the_formula_builder_and_its_screenshot() {
+    let note = fs::read_to_string(guide().join("Formulas and the formula builder.md")).unwrap();
+    for part in ["Formula…", "note.formula", "Symbols", "Structures", "placeholder", "Tab", "Shift+Tab", "Insert as LaTeX", "Insert as SVG", "rewrites that file in place", "formula SVG", "ordinary image", "![[formula-builder.png]]"] {
+        assert!(note.contains(part), "the note of the formula builder says {part:?}");
+    }
+    assert!(fs::read_to_string(guide().join("Start here.md")).unwrap().contains("[[Formulas and the formula builder]]"), "the start note links it");
+    assert!(fs::read_to_string(guide().join("Editor.md")).unwrap().contains("[[Formulas and the formula builder]]"), "the editor note links it");
+    assert!(guide().join("z_media/screenshots/formula-builder.png").is_file(), "the picture of the open builder");
+    let recipes = fs::read_to_string(root().join("docs/screenshots/recipes.conf")).unwrap();
+    assert!(recipes.contains("[formula-builder]"), "a recipe makes the picture");
+    let features = fs::read_to_string(root().join("docs/FEATURES.md")).unwrap();
+    assert!(features.contains("z_media/screenshots/formula-builder.png") && features.contains("EDIT-147"), "FEATURES shows the picture");
+    assert!(fs::read_to_string(root().join("README.md")).unwrap().contains("formula builder"));
+    assert!(fs::read_to_string(guide().join("Keyboard shortcuts.md")).unwrap().contains("`note.formula`"), "the keys reference lists the action");
+}

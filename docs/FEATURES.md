@@ -124,6 +124,19 @@ again from the recipes in `docs/screenshots/recipes.conf`; the pictures live in 
   text on the baseline, alone on its line centred as display math); a file changed on disk is shown again. The exports use
   the TeX: the PDF draws vector glyphs, the LaTeX export writes `\(…\)` and `\[…\]`, the Word export hands pandoc the
   math (Word math you can edit), and the site copies the SVG as an image sized by its descent.
+  The **formula builder** (EDIT-147 to EDIT-149; the Formula… button of the thesis bar) is a dialog with a TeX field,
+  a large live preview and the reason when a formula cannot be typeset, an inline/display toggle, **palettes** in tabs
+  (Relations, Operators, Arrows, Greek, Other) built from the parser's own tables so that every tile is a symbol Shale
+  can render, and **structure buttons** (fraction, roots, scripts, sum, integral, limit, brackets, matrices, cases,
+  accents, `\text`, `\mathbb`, `\mathbf`, `\mathcal`) that insert a snippet with `□` placeholders: the first is
+  selected, Tab and Shift+Tab walk through them, and the parser refuses `□`, so a half-filled formula is no formula
+  anywhere. It opens on the `$…$` at the cursor, on the embed of a formula SVG, or empty with the selection as TeX.
+  **Insert as LaTeX** (always allowed, with a warning when Shale cannot render it) writes `$…$` or `$$…$$` on lines of
+  its own; **Insert as SVG** (only for a formula Shale can render) writes the file and its `![[…svg]]` embed, or, on a
+  formula SVG, rewrites that file in place so every link keeps working. One insert is one undo step; a failed write
+  changes nothing.
+
+  ![The formula builder](userguide/z_media/screenshots/formula-builder.png)
 
   ![Math in the reading view](userguide/z_media/screenshots/math-reading.png)
   ![Math in the Markdown preview](userguide/z_media/screenshots/math-editor.png)

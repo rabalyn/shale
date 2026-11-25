@@ -3,7 +3,7 @@
 //! open the formula builder, change the text), and what the dialogs answer.
 
 use super::{Modal, SettingsTab, ShaleApp, View};
-use crate::formula_builder::{Edit, FormulaBuilder};
+use crate::formula_builder::{FormulaBuilder, Insert, Place};
 use crate::thesis_bar::dialogs::{self, Ask, Dialog, KeyRow, LabelRow};
 use crate::thesis_bar::edit::{self, Op};
 use crate::thesis_bar::{Menu, Request};
@@ -71,7 +71,7 @@ impl ShaleApp {
             }
             Request::Formula => {
                 let place = self.tabbar.tabs[active].editor.formula_place(&ctx, &text);
-                self.modal = Some(Modal::Formula(Box::new(FormulaBuilder::new(rel.to_path_buf(), place))));
+                self.open_formula_builder(rel, place);
             }
         }
     }
@@ -110,11 +110,45 @@ impl ShaleApp {
         }
     }
 
-    /// The Insert of the formula builder: written into the note it was opened on.
-    pub(crate) fn formula_answer(&mut self, rel: &Path, e: Edit) {
-        let Some(ctx) = self.ctx.clone() else { return };
-        if let Some(t) = self.tabbar.tabs.iter_mut().find(|t| matches!(&t.view, View::Note(r) if r == rel)) {
-            t.editor.insert_formula(&ctx, e);
+    /// Open the formula builder for the note `rel` on `place` (EDIT-147, EDIT-149): the formula at the cursor, or the
+    /// formula SVG whose embed is there.
+    pub(crate) fn open_formula_builder(&mut self, rel: &Path, place: Place) {
+        let place = match self.vault.as_ref() {
+            Some(v) => place.with_embed(|target| {
+                let file = v.resolve(target, Some(rel))?;
+                let svg = crate::math::svg::cached(&v.abs(&file))?;
+                Some((file, svg))
+            }),
+            None => place,
+        };
+        self.modal = Some(Modal::Formula(Box::new(FormulaBuilder::new(rel.to_path_buf(), place))));
+    }
+
+    /// Open the formula builder on the formula SVG file `file` (a path in the vault) without a note (EDIT-149): from a hit
+    /// of the search (#720) or a right click (#718). Its insert rewrites the file in place. Says so in a toast when the
+    /// file is not a formula SVG.
+    pub fn open_formula_on_svg(&mut self, file: &Path) {
+        let Some(svg) = self.vault.as_ref().and_then(|v| crate::math::svg::cached(&v.abs(file))) else {
+            self.toast(format!("{} is not a formula SVG made by Shale.", crate::vault::rel_to_string(file)));
+            return;
+        };
+        self.modal = Some(Modal::Formula(Box::new(FormulaBuilder::new(file.to_path_buf(), Place::on_file(file.to_path_buf(), svg)))));
+    }
+
+    /// The Insert of the formula builder (EDIT-149): the SVG file is written first, then the note's text changes in one
+    /// undo step. An error says why nothing was changed; the dialog stays open.
+    pub(crate) fn formula_answer(&mut self, rel: &Path, place: &Place, req: &Insert) -> Result<(), String> {
+        let Some(ctx) = self.ctx.clone() else { return Err("no window".to_string()) };
+        let Some(root) = self.vault.as_ref().map(|v| v.root.clone()) else { return Err("No vault is open.".to_string()) };
+        let written = crate::formula_builder::insert(&root, rel, place, req, crate::media::local_date())?;
+        if let Some(e) = written.edit {
+            if let Some(t) = self.tabbar.tabs.iter_mut().find(|t| matches!(&t.view, View::Note(r) if r == rel)) {
+                t.editor.insert_formula(&ctx, e);
+            }
         }
+        if written.file.is_some() {
+            self.actions.push(super::Action::Rescan);
+        }
+        Ok(())
     }
 }

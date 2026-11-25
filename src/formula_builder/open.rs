@@ -1,0 +1,61 @@
+//! What Insert writes (EDIT-149): LaTeX is a change of the note's text; an SVG is a file in the vault, written first,
+//! and then (for a new one) its embed in the text. The file comes first so that a failed write changes nothing
+//! (DATA-009): the note is changed only by the [`Edit`] that comes back.
+
+use super::{edit, embed_edit, Edit, How, Insert, Place};
+use crate::math::svg;
+use std::io;
+use std::path::{Path, PathBuf};
+
+/// What an insert did.
+#[derive(Debug, PartialEq)]
+pub struct Written {
+    /// the change to the text of the note (none when a formula SVG was only rewritten in place)
+    pub edit: Option<Edit>,
+    /// the formula SVG file that was written, a path in the vault
+    pub file: Option<PathBuf>,
+}
+
+/// How often a free name is asked for again when another program takes it first.
+const TRIES: usize = 20;
+
+/// Do the insert `req` for `place`, in the note `note`, of the vault at `root` (`date` is the day the name carries,
+/// VAULT-048). LaTeX only builds the change; an SVG writes its file: a new one with `create_new` at a free name, or, when
+/// the dialog was opened on one, the same file in place (`write_atomic`, its links keep working). The error says why
+/// nothing was written.
+pub fn insert(root: &Path, note: &Path, place: &Place, req: &Insert, date: (i32, u32, u32)) -> Result<Written, String> {
+    match req.how {
+        How::Latex => {
+            let e = edit(place, &req.tex, req.display).ok_or("A formula SVG that was opened from its file has no place in a note: use Insert as SVG.")?;
+            Ok(Written { edit: Some(e), file: None })
+        }
+        How::Svg => match place.svg() {
+            Some((file, old)) => {
+                // rewritten in place: the note it was made in stays what the file says
+                let bytes = svg::write(&req.tex, req.display, &old.source)?;
+                crate::fsutil::write_atomic(&root.join(file), &bytes).map_err(|e| format!("could not write {}: {e}", file.display()))?;
+                Ok(Written { edit: None, file: Some(file.to_path_buf()) })
+            }
+            None => {
+                let bytes = svg::write(&req.tex, req.display, &crate::vault::rel_to_string(note))?;
+                let rel = new_file(root, note, &bytes, date)?;
+                let e = embed_edit(place, &rel, req.display);
+                Ok(Written { edit: e, file: Some(rel) })
+            }
+        },
+    }
+}
+
+/// Write `bytes` to a new formula SVG for `note` (VAULT-048): the first free name, asked for again when it was taken in
+/// the meantime. The path in the vault.
+fn new_file(root: &Path, note: &Path, bytes: &[u8], date: (i32, u32, u32)) -> Result<PathBuf, String> {
+    for _ in 0..TRIES {
+        let rel = crate::media::formula_svg_path(root, note, date).map_err(|e| format!("could not make a name for the formula: {e}"))?;
+        match crate::fsutil::create_new(&root.join(&rel), bytes) {
+            Err(e) if e.kind() == io::ErrorKind::AlreadyExists => continue,
+            Err(e) => return Err(format!("could not write {}: {e}", rel.display())),
+            Ok(()) => return Ok(rel),
+        }
+    }
+    Err("could not find a free name for the formula".to_string())
+}

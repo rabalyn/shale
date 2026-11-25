@@ -19,6 +19,7 @@ Writing and finding:
 
 - [[Notes and links]]: wiki links, embeds, suggestions, moving and renaming.
 - [[Editor]]: line numbers, Markdown preview, vim-style editing, lists.
+- [[Formulas and the formula builder]]: write formulas with a preview, symbol palettes and structures, as TeX or as an SVG picture.
 - [[Reading view]]: the note without the markup.
 - [[Search and pickers]]: find notes, text, mail and posts.
 - [[Search syntax]]: what you can type in a search, for notes, mail and posts.

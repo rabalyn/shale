@@ -893,10 +893,12 @@ impl ShaleApp {
                     keep = false;
                     self.focus_editor();
                 }
-                crate::formula_builder::Outcome::Insert(e) => {
-                    let rel = f.rel.clone();
-                    self.formula_answer(&rel, e);
-                    keep = false;
+                crate::formula_builder::Outcome::Insert(req) => {
+                    let (rel, place) = (f.rel.clone(), f.place.clone());
+                    match self.formula_answer(&rel, &place, &req) {
+                        Ok(()) => keep = false,
+                        Err(why) => f.error = Some(why),
+                    }
                 }
             },
             Modal::Vaults(_)
