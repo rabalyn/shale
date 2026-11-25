@@ -22,6 +22,11 @@ impl ShaleApp {
         crate::thesis_bar::shown(format, setting, flag, &doc.text, top.as_deref())
     }
 
+    /// The text of a note, from its open buffer or the vault's index; empty when it has none.
+    pub(crate) fn note_text_of(&self, rel: &Path) -> String {
+        self.notes.get(rel).map(|d| d.text.clone()).or_else(|| self.vault.as_ref().and_then(|v| v.notes.get(rel)).map(|n| n.text.clone())).unwrap_or_default()
+    }
+
     /// Show or hide the thesis bar of the open tab (the action `note.thesis_bar`, the ⋯ menu); not saved (EDIT-130).
     pub(crate) fn toggle_thesis_bar(&mut self) {
         let Some(t) = self.tabbar.tabs.get_mut(self.tabbar.active) else { return };
@@ -35,6 +40,14 @@ impl ShaleApp {
         let Some(text) = self.notes.get(rel).map(|d| d.text.clone()) else { return };
         let Some(ctx) = self.ctx.clone() else { return };
         let at = self.tabbar.tabs[active].editor.button_selection(&ctx, &text);
+        // the captions of a chapter of a book are the top note's: that note is changed, as one undo step when it is open (EDIT-132)
+        if let Request::Op(op @ Op::Captions { .. }) = &req {
+            if let Some(top) = self.thesis_book(rel).map(|b| b.top.clone()).filter(|t| t != rel) {
+                let seen = self.note_text_of(&top);
+                self.edit_note_text(&top, &seen, |t| edit::apply(op, t, 0..0).map(|o| o.0));
+                return;
+            }
+        }
         match req {
             Request::Op(op) => self.tabbar.tabs[active].editor.thesis_op(op, at),
             Request::Cite => {

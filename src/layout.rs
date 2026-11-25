@@ -999,9 +999,13 @@ impl ShaleApp {
             if self.thesis_bar_shown(&rel, active) {
                 let badges = self.key_badges(ui);
                 let look = crate::thesis_bar::Look { badges: &badges, scale: self.cfg.toolbar_size.clamp(80, 200) as f32 / 100.0 };
-                let in_book = self.thesis_book(&rel).is_some();
+                let book = self.thesis_book(&rel);
+                let in_book = book.is_some();
+                // a chapter's captions are the top note's (ADR-0039 §3)
+                let top = book.filter(|b| b.top != rel).map(|b| (crate::vault::title_of(&b.top.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default()).to_string(), self.note_text_of(&b.top)));
+                let captions_in = top.as_ref().map(|(name, text)| crate::thesis_bar::TopNote { name, text });
                 if let Some(doc) = self.notes.get(&rel).filter(|d| d.unreadable.is_none()) {
-                    if let Some(req) = self.tabbar.tabs[active].editor.thesis_toolbar(ui, &doc.text, in_book, look) {
+                    if let Some(req) = self.tabbar.tabs[active].editor.thesis_toolbar(ui, &doc.text, in_book, captions_in, look) {
                         self.thesis_request(&rel, req);
                     }
                     ui.add_space(2.0);

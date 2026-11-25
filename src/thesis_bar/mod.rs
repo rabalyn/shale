@@ -60,6 +60,15 @@ pub struct Info<'a> {
     pub in_book: bool,
     /// the note's own text, for what the menus show of it (the cell's text is not the note's)
     pub note: &'a str,
+    /// a chapter of a book: the top folder note, whose `table-caption:` and `figure-caption:` count and which the Captions menu changes
+    pub captions_in: Option<TopNote<'a>>,
+}
+
+/// The top folder note of the book of the open note: its title and text.
+#[derive(Clone, Copy)]
+pub struct TopNote<'a> {
+    pub name: &'a str,
+    pub text: &'a str,
 }
 
 /// How the buttons are drawn: their scale and the Alt keys to show while Alt is held (KEY-016).
@@ -196,14 +205,22 @@ impl ThesisBar {
                     pick
                 }));
                 // Captions: above or below, the default takes the property out
-                let r = menu_tool(ui, s, "Captions", "Where the captions stand: above, below or the default", !cell);
+                let tip = match &info.captions_in {
+                    Some(top) => format!("Where the captions stand: above, below or the default, in {}", top.name),
+                    None => "Where the captions stand: above, below or the default".to_string(),
+                };
+                let r = menu_tool(ui, s, "Captions", &tip, !cell);
                 if !cell {
                     look.badges.paint(ui, r.rect, Action::NoteCaptions);
                 }
+                let (caption_text, top_name) = (info.captions_in.map_or(note, |t| t.text), info.captions_in.map(|t| t.name));
                 asks.push(popup(ui, &r, open == Some(Menu::Captions) && !cell, |ui| {
                     let mut pick = None;
+                    if let Some(name) = top_name {
+                        ui.label(egui::RichText::new(format!("in {name}, the top note of the book")).small().color(theme::palette().muted));
+                    }
                     for (floats, name) in [(Floats::Tables, "Table"), (Floats::Figures, "Figure")] {
-                        let now = edit::caption_at(note, floats);
+                        let now = edit::caption_at(caption_text, floats);
                         for (at, word) in [(CaptionAt::Above, "above"), (CaptionAt::Below, "below"), (CaptionAt::Default, "default")] {
                             let label = format!("{name} captions {word}");
                             if ui.selectable_label(now == at, &label).clicked() {
