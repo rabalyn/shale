@@ -1,6 +1,6 @@
 //! Formula SVGs (EDIT-145, EDIT-146): what is written, what is read back, and the cache.
 
-use super::svg::{cached, embedded, embeds_of, is_svg_target, read, reads_of, write, Scope, NAMESPACE};
+use super::svg::{cached, embedded, embeds_of, is_svg_target, read, read_file, reads_of, write, Scope, NAMESPACE};
 use crate::markdown::find_links;
 use std::path::PathBuf;
 
@@ -175,4 +175,19 @@ fn edit_146_the_scope_names_the_formula_svgs_by_target_and_gives_back_the_one_be
     assert!(embedded("f.svg").is_none());
     assert!(is_svg_target("a/b.SVG") && is_svg_target("é.svg") && !is_svg_target("a.png") && !is_svg_target(".svg") && !is_svg_target("svg"));
     let _ = std::fs::remove_dir_all(&dir);
+}
+
+// spec: NAV-072
+#[test]
+fn nav_072_read_file_reads_a_formula_svg_and_leaves_every_other_file_unparsed() {
+    let d = tmp("read-file");
+    std::fs::write(d.join("f.svg"), write(r"\alpha", true, "N.md").unwrap()).unwrap();
+    std::fs::write(d.join("pic.svg"), "<svg xmlns=\"http://www.w3.org/2000/svg\"><text>x</text></svg>").unwrap();
+    std::fs::write(d.join("broken.svg"), format!("<svg {NAMESPACE}")).unwrap();
+    let f = read_file(&d.join("f.svg")).unwrap();
+    assert_eq!((f.tex.as_str(), f.display), (r"\alpha", true));
+    assert!(read_file(&d.join("pic.svg")).is_none(), "no namespace: no formula SVG");
+    assert!(read_file(&d.join("broken.svg")).is_none(), "the namespace without a formula");
+    assert!(read_file(&d.join("missing.svg")).is_none());
+    let _ = std::fs::remove_dir_all(&d);
 }
