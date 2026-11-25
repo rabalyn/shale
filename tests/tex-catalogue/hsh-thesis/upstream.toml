@@ -1,0 +1,7 @@
+name = "Hochschule Hannover: Abschlussarbeit"
+repo = "https://github.com/hsh-elc/hsh-latex-templates"
+commit = "650a5804bda34a368c26e7dcce55d42133a52169"
+copy = [["Abschlussarbeiten/0a-Titelblatt.tex", "tex/abschlussarbeiten/0a-Titelblatt.tex"], ["Abschlussarbeiten/tex", "tex/abschlussarbeiten/tex"], ["Abschlussarbeiten/hsh", "tex/abschlussarbeiten/hsh"]]
+packages = ["xstring", "setspaceenhanced", "scrhack", "caption", "biblatex-ieee", "setspace", "glossaries", "mfirstuc", "xfor", "datatool", "tracklang", "listings", "circuitikz", "multirow", "appendixnumberbeamer", "colortbl"]
+expect = "pass"
+notes = "docs/hsh-templates.md: the wrapper hsh-thesis.sty loads the template's preamble and title page unchanged"

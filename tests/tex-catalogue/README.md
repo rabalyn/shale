@@ -1,0 +1,63 @@
+# Template catalogue test ground
+
+Evidence, not readings, for what Shale's template-set model covers (#706, #703, TEX-061, TEX-062): one
+thesis-shaped sample note is exported through real-world LaTeX templates with Shale's real writer
+(`writer::write`) and compile path (`compile_with_set`), in the podman TeX image of `tests/tex-env/`.
+
+## A fixture
+
+`tests/tex-catalogue/<id>/` holds only the adapter, committed:
+
+- `set.toml`, `settings.toml`, `kinds/*.toml`: Shale's normal template set files;
+- optional `tex/…`: adapter TeX files (a wrapper `.sty` that makes an example document a package);
+- `upstream.toml`:
+
+```toml
+name = "TU Dresden: TUD-Script"
+repo = "https://github.com/owner/repo"      # git repository
+commit = "<full 40-hex sha>"                 # pinned
+copy = [["path/in/repo", "tex/dest"], ["logos", "tex/logos"]]   # files or folders, any type (images too), copied into the set
+ins = ["tex/tudscr.ins"]                     # optional: .ins files (paths in the set after the copy), run with `tex` in the image, in their folder (docstrip)
+packages = ["setspace", "glossaries"]        # optional: TeX Live packages the template needs beyond the image
+expect = "pass"                              # "pass" or "known-fail"
+reference_pdf = "https://…/main.pdf"         # optional: the template's own sample PDF (URL or path in the repository)
+notes = "…"
+```
+
+Instead of `repo` and `commit` a fixture may name a pinned archive, `zip = "https://latextemplates.com/downloads/<slug>.zip"`
+and `sha256 = "<hex>"`: `fetch` refuses it when the checksum differs or a member path is absolute or has `..`, and the
+`copy` paths are relative to the unzipped root (latextemplates.com: index `https://latextemplates.com/index.json`,
+preview PDFs `https://latextemplates.com/pdfs/<slug>.pdf` for `reference_pdf`).
+
+A third form, `ctan = "mitthesis"` with no `repo`, `zip` or `copy`, is a class that TeX Live has: nothing is fetched, the
+`packages` list installs it. `.ins` files run with `pdftex` (the image has no `tex`).
+
+Optional `starters/<kind>.md` (#707): a fill-in note made for that kind (front matter with `latex-template: <set-id>/<kind>`
+and the kind's fields as placeholders, plus the body skeleton the template expects). It is exported too and must be
+*made for* its kind (`fit::fit`, TEX-063); `summary.md` has the fit matrix of every starter and the sample note against every kind.
+
+The upstream files are **never committed** (licences, logos): `fetch` brings them in.
+
+## Commands
+
+```sh
+scripts/tex-catalogue.sh fetch [id…]   # shallow fetch of the pinned commits into target/tex-catalogue-src/<id>, assembled in target/tex-catalogue/<id>/
+scripts/tex-catalogue.sh image         # image shale-tex-catalogue: shale-tex-env plus the packages of all fixtures (needs `tests/tex-env/tex-env.sh build` first)
+scripts/tex-catalogue.sh run [id…]     # the ignored test; SHALE_BUILD_SLOT wraps its cargo call
+```
+
+`fetch` and `image` need the network; `image` names the packages TeX Live does not know (the build does
+not stop for them). The test is `src/pdf/tex/catalogue_env_tests.rs`, `tex_catalogue_…`: its name and module path do
+not contain `tex_env`, so the `tex_env` suite that `scripts/land.sh` runs never starts it. By hand:
+`SHALE_TEX_ENV_IMAGE=shale-tex-catalogue cargo test --bin shale -- --ignored tex_catalogue --nocapture`
+(`SHALE_TEX_CATALOGUE=<folder>` changes where the fetched sets are, `SHALE_TEX_CATALOGUE_ONLY=a,b` limits the ids).
+
+## Results
+
+Written to `target/tex-catalogue-out/`: `summary.md` (set, kind, ok or fail, pages, first error) and, per set,
+`<kind>.pdf`, `<kind>.tex`, `<kind>.log-tail.txt`, `<kind>-1.png` to `-3.png` (first pages at 50 dpi, when
+`pdftoppm` is installed) and `reference-1.png`. The test fails only when a set with `expect = "pass"` fails in some kind;
+sets with `expect = "known-fail"` are reported.
+
+The sample note is `SAMPLE_NOTE` of `src/pdf/tex/catalogue_tests.rs`; the fields of a kind that its front
+matter (title, subtitle, author, date) does not give are filled with `Sample <label>`.
