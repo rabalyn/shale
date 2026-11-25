@@ -9,4 +9,19 @@
   \renewcommand{\setmonofont}[2][]{\kaoshale@setmonofont[#1]{Libertinus Mono}}%
 }
 \AddToHook{package/amsthm/after}{\let\thmname\relax}
+% 3. kao.sty saves the caption with \let\oldcaption\caption at the start of every figure and table
+%    and then redefines \caption. \caption is a robust command today: \let copies only its shell,
+%    which calls the inner command by name, so \oldcaption ends up calling the new \caption and
+%    TeX runs out of parameter stack. Give \let something it can copy: a protected macro that calls a
+%    full copy of the real \caption (\NewCommandCopy). Upstream fix: \NewCommandCopy in kao.sty.
+%    floatrow sets \caption again inside each float, so this runs at the start of every figure
+%    and table, before kao's own code there (a hook rule).
+\newcommand\kaoshale@copycaption{%
+  \NewCommandCopy\kaoshale@caption\caption
+  \protected\def\caption{\kaoshale@caption}%
+}
+\AddToHook{env/figure/begin}[kaobook-shale]{\kaoshale@copycaption}
+\AddToHook{env/table/begin}[kaobook-shale]{\kaoshale@copycaption}
+\DeclareHookRule{env/figure/begin}{kaobook-shale}{before}{kao}
+\DeclareHookRule{env/table/begin}{kaobook-shale}{before}{kao}
 \endinput
