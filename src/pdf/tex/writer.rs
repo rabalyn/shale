@@ -361,7 +361,7 @@ fn write_in_shale(req: &Request) -> Result<Document, String> {
         thesis: (!citations::is_foreign(req.text)).then_some(&thesis),
     };
     let body = Body::new(look, req.opts, long_tables);
-    let plain = |t: &str| tex_escape(&markdown::heading_plain(&labels::without_labels(t)));
+    let plain = |t: &str| tex_escape(&markdown::heading_plain(&labels::without_labels(&labels::heading_class(t).1)));
 
     // everything between \begin{document} and \end{document}
     let mut main = String::new();
@@ -383,7 +383,13 @@ fn write_in_shale(req: &Request) -> Result<Document, String> {
             if family == Family::Poster && kind.columns > 1 {
                 main.push_str(&format!("\\begin{{multicols}}{{{}}}\n", kind.columns));
             }
+            // `{.abstract}` of an article class is its `abstract` environment, open until the next heading (TEX-049)
+            let (mut abstract_open, mut appendix_open) = (false, false);
             for (n, b) in blocks.iter().enumerate() {
+                if abstract_open && matches!(b, Block::Heading { .. }) {
+                    main.push_str("\\end{abstract}\n");
+                    abstract_open = false;
+                }
                 // a heading of the level asked for starts a page, but not the first thing of the note (TEX-038)
                 let breaks = matches!(b, Block::Heading { level, .. } if family != Family::Poster && (1..=req.opts.break_before as usize).contains(level)) && n > 0;
                 if (breaks || *b == Block::PageBreak) && !main.ends_with(NEW_PAGE) {
@@ -393,8 +399,22 @@ fn write_in_shale(req: &Request) -> Result<Document, String> {
                     Block::PageBreak => {}
                     Block::Heading { text, line, .. } => {
                         let level = nested.next().unwrap_or(1);
+                        // the class of the heading (`{.abstract}`, `{.declaration}`, `{.appendix}`, TEX-049)
+                        let (class, text) = labels::heading_class(text);
+                        let text = &text;
                         // the label of the heading (`{#sec:x}`) follows its anchor (TEX-045)
-                        let mark = format!("{}{}", anchor(*line), thesis.heading(text).1);
+                        let mark = format!("{}{}", anchor(*line), thesis.heading_as(text, class == Some(labels::Part::Appendix) && level == 1).1);
+                        if class == Some(labels::Part::Abstract) && family == Family::Article {
+                            main.push_str(&format!("{mark}\\begin{{abstract}}\n"));
+                            abstract_open = true;
+                            continue;
+                        }
+                        if class == Some(labels::Part::Appendix) && !appendix_open && family != Family::Poster {
+                            appendix_open = true;
+                            main.push_str("\\appendix\n");
+                        }
+                        // the front matter has no number, in the contents all the same
+                        let numbered = numbered && class.is_none_or(|c| c == labels::Part::Appendix);
                         main.push_str(&match family {
                             Family::Poster => heading(rank_of(false, level), false, false, &plain(text), &mark),
                             f => heading(rank_of(f == Family::Book, level), numbered, toc, &plain(text), &mark),
@@ -402,6 +422,9 @@ fn write_in_shale(req: &Request) -> Result<Document, String> {
                     }
                     b => main.push_str(&body.block(b)),
                 }
+            }
+            if abstract_open {
+                main.push_str("\\end{abstract}\n");
             }
             main.push_str(&thesis.bibliography_at_end());
             if family == Family::Poster && kind.columns > 1 {

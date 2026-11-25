@@ -76,6 +76,8 @@ struct Head {
 /// One part, chapter or the intro with the text it prints.
 struct Section {
     kind: Kind,
+    /// front matter, an appendix chapter or a chapter (`thesis-part:`, PDF-033)
+    part: Role,
     rel: Option<PathBuf>,
     level: usize,
     number: Option<String>,
@@ -96,8 +98,17 @@ impl Section {
     /// its headings are read again, the text it is read from stays.
     fn remark(&mut self, text: String) {
         let (raw, count) = (std::mem::take(&mut self.raw), self.count.take());
+        let part = self.part;
         *self = section(self.kind, self.rel.take(), self.level, self.number.take(), std::mem::take(&mut self.title), text);
-        (self.raw, self.count) = (raw, count);
+        (self.raw, self.count, self.part) = (raw, count, part);
+        self.unlist_front();
+    }
+
+    /// The headings inside a front matter note are not in the contents: the note itself is (PDF-033).
+    fn unlist_front(&mut self) {
+        if self.part == Role::Front {
+            self.heads.iter_mut().for_each(|h| h.listed = false);
+        }
     }
 
     /// `2.1 Lists`: how the section is called in the contents, the bookmarks and the running header.
@@ -113,7 +124,8 @@ impl Section {
 fn sections(vault: &Vault, plan: &Plan, numbered: bool) -> Vec<Section> {
     // (a drawing is no note: a board's drawing card is printed as the picture it embeds, BOARD-030)
     let text_of = |rel: &Path| match vault.notes.get(rel) {
-        Some(n) => n.text.clone(),
+        // the class of a heading (`{.abstract}`) is not text; a chapter of a book says what it is by `thesis-part:` (PDF-033)
+        Some(n) => markdown::labels::strip_heading_classes(&n.text).0,
         None if vault.file(rel).is_some_and(|f| f.kind == FileKind::Drawing) => format!("![[{}]]\n", rel.to_string_lossy()),
         None => String::new(),
     };
@@ -122,21 +134,33 @@ fn sections(vault: &Vault, plan: &Plan, numbered: bool) -> Vec<Section> {
         out.push(section(Kind::Intro, Some(rel.clone()), 1, None, plan.title.clone(), text_of(rel)));
     }
     fn walk(items: &[Item], level: usize, prefix: &str, numbered: bool, text_of: &dyn Fn(&Path) -> String, out: &mut Vec<Section>) {
-        let mut n = 0;
+        let (mut n, mut appendices) = (0, 0);
         for item in items {
-            let (kind, rel, title) = match item {
+            let (kind, part, rel, title) = match item {
                 Item::Chapter(c) if c.left_out => continue,
-                Item::Chapter(c) => (Kind::Chapter, Some(c.rel.clone()), c.title.clone()),
-                Item::Part(p) => (Kind::Part, p.note.clone(), p.title.clone()),
+                Item::Chapter(c) => (Kind::Chapter, c.part, Some(c.rel.clone()), c.title.clone()),
+                Item::Part(p) => (Kind::Part, Role::Other, p.note.clone(), p.title.clone()),
             };
-            n += 1;
-            let number = if prefix.is_empty() { n.to_string() } else { format!("{prefix}.{n}") };
+            // front matter has no number, an appendix chapter a letter, the others count (PDF-033)
+            let number = match part {
+                Role::Front => None,
+                Role::Appendix => {
+                    appendices += 1;
+                    Some(markdown::labels::letter(appendices))
+                }
+                _ => {
+                    n += 1;
+                    Some(if prefix.is_empty() { n.to_string() } else { format!("{prefix}.{n}") })
+                }
+            };
             let text = rel.as_deref().map(text_of).unwrap_or_default();
-            let mut s = section(kind, rel, level, numbered.then(|| number.clone()), title, text);
-            s.count = Some(number.clone());
+            let mut s = section(kind, rel, level, number.clone().filter(|_| numbered), title, text);
+            s.part = part;
+            s.unlist_front();
+            s.count = number.clone();
             out.push(s);
-            if let Item::Part(p) = item {
-                walk(&p.items, level + 1, &number, numbered, text_of, out);
+            if let (Item::Part(p), Some(number)) = (item, &number) {
+                walk(&p.items, level + 1, number, numbered, text_of, out);
             }
         }
     }
@@ -173,7 +197,7 @@ fn section(kind: Kind, rel: Option<PathBuf>, level: usize, number: Option<String
         levels.insert(line, level + depth);
         heads.push(Head { line, level: level + depth, label, plain, listed: kind == Kind::Chapter && depth == 1 });
     }
-    Section { kind, rel, level, number, title, raw, count: None, text, numbers, levels, heads }
+    Section { kind, part: Role::Other, rel, level, number, title, raw, count: None, text, numbers, levels, heads }
 }
 
 /// The thesis document of the book (BOOK-020, BOOK-021): the numbers of its labels, its one
@@ -187,7 +211,7 @@ fn thesis_views(vault: &Vault, plan: &Plan, secs: &[Section], opts: &ExportOptio
         .iter()
         .map(|s| {
             let chapter = s.kind == Kind::Chapter;
-            Source { text: &s.raw, role: if chapter { Role::Chapter } else { Role::Other }, title: Some(s.title.as_str()), number: s.count.as_deref().filter(|_| chapter) }
+            Source { text: &s.raw, role: if chapter { s.part } else { Role::Other }, title: Some(s.title.as_str()), number: s.count.as_deref().filter(|_| chapter) }
         })
         .collect();
     let book = Book { dir: plan.dir.clone(), top: top_rel.map(Path::to_path_buf).unwrap_or_default(), notes: secs.iter().map(|s| (s.rel.clone().unwrap_or_default(), s.kind == Kind::Chapter)).collect() };
@@ -389,6 +413,8 @@ pub(super) fn lay_out(vault: &Vault, plan: &Plan, opts: &ExportOptions, progress
     if drawn.is_some() && !secs.is_empty() {
         w.new_page();
     }
+    // front matter: the pages before the first chapter are numbered i, ii, … and chapter 1 is page 1 (PDF-033)
+    let mut main_started = !secs.iter().any(|s| s.part == Role::Front);
     let mut starts: Vec<Option<Dest>> = vec![None; secs.len()];
     let mut places: Vec<HashMap<usize, Dest>> = Vec::new();
     // where the labels of the thesis syntax and the entries of the bibliography are, by key (BOOK-020)
@@ -402,6 +428,13 @@ pub(super) fn lay_out(vault: &Vault, plan: &Plan, opts: &ExportOptions, progress
             p.done.store(i, Ordering::SeqCst);
         }
         let _chapter = tracing::info_span!("flow.book_export.layout_chapter", peer = "vault").entered();
+        if !main_started && s.kind != Kind::Intro && s.part != Role::Front {
+            main_started = true;
+            if w.y > w.top + 0.5 {
+                w.new_page();
+            }
+            w.doc.front = w.page;
+        }
         if s.kind != Kind::Intro {
             w.begin(s.label());
             starts[i] = Some(w.title(s.level, s.number.as_deref(), &s.title));
@@ -430,6 +463,10 @@ pub(super) fn lay_out(vault: &Vault, plan: &Plan, opts: &ExportOptions, progress
                 h.plain = thesis.unmark(&h.plain);
             }
         }
+    }
+    if !main_started {
+        // only front matter: every page is Roman
+        w.doc.front = w.doc.pages.len();
     }
     // the bibliography of the book, once (BOOK-021)
     let mut bibliography = None;

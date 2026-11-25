@@ -42,12 +42,62 @@ impl Role {
     /// The role the property `thesis-part:` of a note gives it: `abstract`, `declaration` and
     /// `preface` are front matter, `appendix` an appendix, anything else a chapter.
     pub fn of_note(text: &str) -> Role {
-        match front_matter_values(text).into_iter().find(|(k, _)| k == "thesis-part").and_then(|(_, v)| v.first().map(|s| s.trim().to_lowercase())).as_deref() {
-            Some("abstract" | "declaration" | "preface") => Role::Front,
-            Some("appendix") => Role::Appendix,
-            _ => Role::Chapter,
+        match Part::of_note(text) {
+            Some(Part::Appendix) => Role::Appendix,
+            Some(_) => Role::Front,
+            None => Role::Chapter,
         }
     }
+}
+
+/// What `thesis-part:` of a note or the class of a heading (`{.abstract}`) says it is (ADR-0039 §7).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Part {
+    Abstract,
+    Declaration,
+    Preface,
+    Appendix,
+}
+
+impl Part {
+    /// The part a word names (`abstract`, `declaration`, `preface`, `appendix`; case does not matter).
+    pub fn named(word: &str) -> Option<Part> {
+        match word.trim().to_lowercase().as_str() {
+            "abstract" => Some(Part::Abstract),
+            "declaration" => Some(Part::Declaration),
+            "preface" => Some(Part::Preface),
+            "appendix" => Some(Part::Appendix),
+            _ => None,
+        }
+    }
+
+    /// The part the property `thesis-part:` of a note names.
+    pub fn of_note(text: &str) -> Option<Part> {
+        front_matter_values(text).into_iter().find(|(k, _)| k == "thesis-part").and_then(|(_, v)| v.first().and_then(|s| Part::named(s)))
+    }
+}
+
+/// The class a heading line carries (`# Abstract {.abstract}`, Pandoc's attribute form, in any
+/// order with a label: `{.abstract} {#sec:abstract}`) and the heading without it. Only the four
+/// classes of [`Part`] are read; any other `{.x}` stays in the text.
+pub fn heading_class(heading: &str) -> (Option<Part>, String) {
+    let mut out = heading.trim_end().to_string();
+    let mut found = None;
+    let mut end = out.len();
+    // from the right: `{.class}` groups and labels, the groups of the tail of the line
+    loop {
+        let head = out[..end].trim_end();
+        let Some(at) = head.rfind('{').filter(|_| head.ends_with('}')) else { break };
+        let group = &head[at..];
+        if let Some(part) = group[1..group.len() - 1].strip_prefix('.').and_then(Part::named) {
+            found = found.or(Some(part));
+            out.replace_range(at..head.len(), "");
+        } else if !citations::parse_label(group).is_some_and(|(_, _, len)| len == group.len()) {
+            break;
+        }
+        end = at;
+    }
+    (found, out.split_whitespace().collect::<Vec<_>>().join(" "))
 }
 
 /// One note of a book, in reading order.
@@ -158,6 +208,49 @@ pub fn of_book(sources: &[Source], top: Option<&str>) -> Labels {
     build(sources, numbering, true)
 }
 
+/// The text with the classes of its headings (`{.abstract}`) taken out, and the headings that had
+/// one as (line, class). The lines stay where they are, so every line number of the text holds.
+pub fn strip_heading_classes(text: &str) -> (String, Vec<(usize, Part)>) {
+    let mut lines: Vec<String> = text.split('\n').map(str::to_string).collect();
+    let mut classes = Vec::new();
+    for (line, _, _) in find_headings(text) {
+        if let Some((Some(part), clean)) = lines.get(line).map(|l| heading_class(l)) {
+            lines[line] = clean;
+            classes.push((line, part));
+        }
+    }
+    (lines.join("\n"), classes)
+}
+
+/// The numbers of the headings of a text whose headings have classes ([`strip_heading_classes`]): a
+/// heading of the front matter has none and is not counted, an appendix heading is lettered `A`, `B`, …
+/// and the headings below it go `A.1`, `A.2`, ….
+pub fn heading_numbers_with_classes(text: &str, classes: &[(usize, Part)]) -> std::collections::HashMap<usize, String> {
+    let blanked: String = text.split('\n').enumerate().map(|(i, l)| if classes.iter().any(|(c, _)| *c == i) { "" } else { l }).collect::<Vec<_>>().join("\n");
+    let mut out: std::collections::HashMap<usize, String> = heading_numbers(&blanked).into_iter().filter_map(|(line, _, _, n)| n.map(|n| (line, n))).collect();
+    // an appendix: its letter, and the position of its first number in the plain count
+    let (mut appendices, mut current): (usize, Option<(usize, String, String)>) = (0, None);
+    for (line, level, _, number) in heading_numbers(text) {
+        let number = number.unwrap_or_default();
+        match classes.iter().find(|(c, _)| *c == line).map(|(_, p)| *p) {
+            Some(Part::Appendix) => {
+                appendices += 1;
+                current = Some((level, letter(appendices), number));
+                out.insert(line, letter(appendices));
+            }
+            Some(_) => current = None,
+            None => match &current {
+                Some((top, letter, plain)) if level > *top => {
+                    let rest = number.strip_prefix(&format!("{plain}.")).unwrap_or(&number).to_string();
+                    out.insert(line, format!("{letter}.{rest}"));
+                }
+                _ => current = None,
+            },
+        }
+    }
+    out
+}
+
 /// `{#kind:id}` taken out of a heading, caption or other line, and what is left trimmed.
 pub fn without_labels(line: &str) -> String {
     let mut out = String::with_capacity(line.len());
@@ -177,7 +270,7 @@ pub fn without_labels(line: &str) -> String {
 }
 
 /// `A` for 1, `B` for 2, … `Z`, `AA`.
-fn letter(n: usize) -> String {
+pub fn letter(n: usize) -> String {
     let mut n = n;
     let mut out = Vec::new();
     while n > 0 {
@@ -523,5 +616,44 @@ mod tests {
     fn edit_128_labels_are_taken_out_of_a_line() {
         assert_eq!(without_labels("Method {#sec:m}"), "Method");
         assert_eq!(without_labels("a {#nolabel} b {#fig:x}"), "a {#nolabel} b");
+    }
+
+    // spec: TEX-049, PDF-033
+    #[test]
+    fn tex_049_the_class_of_a_heading_is_read_from_its_end_in_any_order_with_a_label() {
+        assert_eq!(heading_class("# Abstract {.abstract}"), (Some(Part::Abstract), "# Abstract".to_string()));
+        assert_eq!(heading_class("# Declaration {.Declaration} {#sec:d}"), (Some(Part::Declaration), "# Declaration {#sec:d}".to_string()));
+        assert_eq!(heading_class("## Notes {#sec:n} {.appendix}"), (Some(Part::Appendix), "## Notes {#sec:n}".to_string()));
+        assert_eq!(heading_class("# Preface {.preface}  "), (Some(Part::Preface), "# Preface".to_string()));
+        // another class, a class in the middle and a plain heading are left as they are
+        assert_eq!(heading_class("# Setup {.special}"), (None, "# Setup {.special}".to_string()));
+        assert_eq!(heading_class("# A {.abstract} b"), (None, "# A {.abstract} b".to_string()));
+        assert_eq!(heading_class("# Plain {#sec:p}"), (None, "# Plain {#sec:p}".to_string()));
+        assert_eq!(Part::of_note("---\nthesis-part: Appendix\n---\n"), Some(Part::Appendix));
+        assert_eq!(Part::of_note("---\nthesis-part: chapter\n---\n"), None);
+    }
+
+    // spec: TEX-049, PDF-033
+    #[test]
+    fn pdf_033_the_classes_of_the_headings_are_taken_out_of_the_text_and_keep_its_lines() {
+        let text = "---\ntitle: x\n---\n# Abstract {.abstract}\n\n```\n# Code {.abstract}\n```\n\n# One\n\n# Notes {.appendix}\n";
+        let (clean, classes) = strip_heading_classes(text);
+        assert_eq!(classes, [(3, Part::Abstract), (11, Part::Appendix)]);
+        assert_eq!(clean.lines().count(), text.lines().count());
+        assert!(clean.contains("# Abstract\n") && clean.contains("# Code {.abstract}") && clean.ends_with("# Notes\n"), "{clean}");
+    }
+
+    // spec: PDF-033
+    #[test]
+    fn pdf_033_the_front_matter_is_not_counted_and_an_appendix_is_lettered_with_its_headings_below() {
+        let text = "# Abstract\n\n# Declaration\n\n# One\n\n## Sub\n\n# Two\n\n# Notes\n\n## First\n\n### Deep\n\n## Second\n\n# More\n\n## Under\n";
+        let classes = [(0, Part::Abstract), (2, Part::Declaration), (10, Part::Appendix), (18, Part::Appendix)];
+        let n = heading_numbers_with_classes(text, &classes);
+        let numbers: Vec<(usize, &str)> = {
+            let mut v: Vec<_> = n.iter().map(|(l, s)| (*l, s.as_str())).collect();
+            v.sort();
+            v
+        };
+        assert_eq!(numbers, [(4, "1"), (6, "1.1"), (8, "2"), (10, "A"), (12, "A.1"), (14, "A.1.1"), (16, "A.2"), (18, "B"), (20, "B.1")]);
     }
 }
