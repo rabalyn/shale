@@ -23,6 +23,16 @@ Shale keeps settings in two places:
   the same name, the folder they are in follows the name. A vault is added when it has opened
   (also one given with `--vault` or passed on by a second start). The list replaces the old
   "recent" list, which is converted at the first start.
+- The start screen lists the known vaults below the box for opening or creating one, the one
+  opened last first, each as a link with its name and its folder: one click opens it. A vault whose
+  folder is gone is greyed out with "folder not found" and **Forget**, which takes it off the list.
+  Whether Shale opens the vault opened last at start or always starts on this screen is the setting
+  **Reopen the last vault at start** (Settings → Vault, on by default). The screen also shows when
+  the folder of the vault opened last is gone, and says "The vault opened last, ‹path›, was not
+  found".
+
+  ![[start-screen.png]]
+
 - The vault switcher is the button at the bottom of the left sidebar, whichever pane is open (Files, Tags,
   Search): the vault icon, the vault name (shortened with … when it is long; hover it for the full
   name and the folder) and a ▾. Click it, or press Enter or Space when it has the keyboard focus, to open the list of

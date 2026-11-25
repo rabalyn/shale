@@ -71,7 +71,7 @@ fn without_a_vault_the_start_dialog_offers_open_and_create() {
     for t in ["Shale", "Open a folder as vault", "Open folder", "Create vault with sample notes", "Create empty vault"] {
         assert!(w.painted(t).is_some(), "“{t}” is on the start dialog");
     }
-    assert!(w.painted("Recent vaults").is_none(), "no recent vaults, no heading");
+    assert!(w.painted("Your vaults").is_none(), "no known vaults, no heading");
 }
 
 // spec: VAULT-021
@@ -136,7 +136,7 @@ fn a_vault_cannot_be_created_where_a_file_is() {
 
 // spec: VAULT-022, VAULT-006
 #[test]
-fn recent_vaults_are_listed_and_one_click_opens_them() {
+fn vault_022_the_known_vaults_are_listed_with_name_and_path_and_one_click_opens_them() {
     let mut w = W::new();
     let (a, b) = (w.dir.join("alpha"), w.dir.join("beta"));
     for d in [&a, &b] {
@@ -145,15 +145,64 @@ fn recent_vaults_are_listed_and_one_click_opens_them() {
     w.app.cfg.vaults.add(&b);
     w.app.cfg.vaults.add(&a);
     w.settle();
-    assert!(w.painted("Recent vaults").is_some());
-    assert!(w.painted("alpha").is_some() && w.painted("beta").is_some(), "the names are listed, not the paths");
-    assert!(w.painted(&a.to_string_lossy()).is_none());
+    assert!(w.painted("Your vaults").is_some());
+    assert!(w.painted("alpha").is_some() && w.painted("beta").is_some(), "the names are listed");
+    let path = |d: &PathBuf| crate::known_vaults::canonical(d).to_string_lossy().into_owned();
+    assert!(w.painted(&path(&a)).is_some() && w.painted(&path(&b)).is_some(), "and the folders under them");
+    assert!(w.painted("alpha").unwrap().y < w.painted("beta").unwrap().y, "the one opened last first");
+    // below the box of the start screen
+    assert!(w.painted("alpha").unwrap().y > w.painted("Create empty vault").unwrap().y);
     w.click_text("beta");
     w.settle();
     let root = w.app.vault.as_ref().map(|v| v.root.clone());
     assert_eq!(root, Some(b.clone()));
     let paths: Vec<_> = w.app.cfg.vaults.entries().iter().map(|e| e.path.clone()).collect();
     assert_eq!(paths, [crate::known_vaults::canonical(&b), crate::known_vaults::canonical(&a)], "the opened one moves to the top, without a duplicate");
+}
+
+// spec: VAULT-022
+#[test]
+fn vault_022_the_start_screen_without_a_known_vault_has_no_list() {
+    let w = W::new();
+    assert!(w.app.cfg.vaults.entries().is_empty());
+    assert!(w.painted("Your vaults").is_none(), "no vaults, no heading");
+}
+
+// spec: VAULT-022, VAULT-038
+#[test]
+fn vault_022_a_vault_whose_folder_is_missing_is_greyed_out_says_so_and_can_be_forgotten() {
+    let mut w = W::new();
+    let (there, gone) = (w.dir.join("there"), w.dir.join("gone"));
+    std::fs::create_dir_all(&there).unwrap();
+    w.app.cfg.vaults.add(&there);
+    w.app.cfg.vaults.add(&gone);
+    w.app.cfg.vault = Some(gone.clone());
+    w.settle();
+    assert!(w.painted("gone").is_some() && w.painted("folder not found").is_some(), "{:?}", w.hl.text.iter().map(|t| &t.0).collect::<Vec<_>>());
+    assert!(w.painted("there").is_some(), "the other vault is still listed");
+    let said = format!("The vault opened last, {}, was not found", gone.display());
+    assert!(w.painted(&said).is_some(), "the screen says which vault it missed: {:?}", w.hl.text.iter().map(|t| &t.0).collect::<Vec<_>>());
+    w.click_text("gone");
+    w.settle();
+    assert!(w.app.vault.is_none() && !gone.exists(), "a click does not open it nor make the folder");
+    w.click_text("Forget");
+    w.settle();
+    assert!(w.painted("folder not found").is_none() && w.painted("gone").is_none(), "it is off the list");
+    assert!(w.painted(&said).is_none(), "and the message is gone");
+    assert!(!w.app.cfg.vaults.contains(&gone) && w.app.cfg.vault.is_none());
+    assert!(w.app.cfg.vaults.contains(&there), "the others stay");
+}
+
+// spec: CFG-083
+#[test]
+fn cfg_083_the_setting_is_a_checkbox_in_settings_vault_and_is_saved() {
+    let mut w = W::new();
+    assert!(w.app.cfg.reopen_last_vault, "on by default");
+    w.app.open_settings(crate::settings::SettingsTab::Vault);
+    w.hl.frames(&mut w.app, 3);
+    w.click_text("Reopen the last vault at start");
+    w.hl.frames(&mut w.app, 3);
+    assert!(!w.app.cfg.reopen_last_vault, "a click turns it off");
 }
 
 // spec: VAULT-031
@@ -168,17 +217,4 @@ fn vault_031_the_start_dialog_shows_the_parent_folder_of_vaults_with_the_same_na
     w.settle();
     let parent = |p: &PathBuf| crate::known_vaults::canonical(p).parent().unwrap().to_string_lossy().into_owned();
     assert!(w.painted(&format!("notes ({})", parent(&a))).is_some() && w.painted(&format!("notes ({})", parent(&b))).is_some());
-}
-
-// spec: VAULT-038
-#[test]
-fn vault_038_the_start_dialog_greys_out_a_vault_whose_folder_is_missing_and_does_not_create_it() {
-    let mut w = W::new();
-    let gone = w.dir.join("gone");
-    w.app.cfg.vaults.add(&gone);
-    w.settle();
-    assert!(w.painted("gone (folder missing)").is_some(), "{:?}", w.hl.text.iter().map(|t| &t.0).collect::<Vec<_>>());
-    w.click_text("gone (folder missing)");
-    w.settle();
-    assert!(w.app.vault.is_none() && !gone.exists(), "a click does not make the folder");
 }

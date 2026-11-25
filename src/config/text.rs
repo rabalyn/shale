@@ -31,6 +31,7 @@ const DESCRIPTIONS: &[(&str, &str)] = &[
     ("vaults", "The vaults Shale knows, the one opened last first: the start screen lists them. Names are only used on this computer."),
     ("vaults.name", "What the vault is called in the window. An empty name becomes the name of the folder."),
     ("vaults.path", "The folder of the vault."),
+    ("reopen_last_vault", "true: Shale opens the vault opened last at start; false: it always starts on the start screen."),
     ("ctrl_to_follow", "true: a link is followed only with Ctrl+click; false: a plain click follows it."),
     ("new_notes_next_to_current", "true: a note made from a red link goes next to the current note; false: into the vault's top folder."),
     ("update_links_on_rename", "true: renaming a note changes the links to it in other notes."),

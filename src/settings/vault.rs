@@ -24,6 +24,9 @@ impl ShaleApp {
                 }
             });
         });
+        changed |= anchor(ui, "vault.reopen_last", |ui| {
+            crate::clickable::pointer(ui.checkbox(&mut self.cfg.reopen_last_vault, "Reopen the last vault at start")).on_hover_text("Off: Shale always starts on the start screen, which lists your vaults.").changed()
+        });
         crate::theme::section_break(ui);
         if anchor(ui, "vault.close", |ui| ui.button("Close this vault (back to the start screen)").clicked()) {
             self.flush_all();

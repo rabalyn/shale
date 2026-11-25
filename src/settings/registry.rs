@@ -49,6 +49,7 @@ impl Entry {
 /// Every setting of the dialog, in the order of the tabs.
 pub const ENTRIES: &[Entry] = &[
     e("vault.folder", Vault, "Vault folder", &["vault"], "open switch directory path"),
+    e("vault.reopen_last", Vault, "Reopen the last vault at start", &["reopen_last_vault"], "start screen open last vault startup"),
     e("vault.close", Vault, "Close this vault", &[], "start screen"),
     e("vault.people_dir", Vault, "People folder", &[], "contacts people notes link [[p"),
     e("vault.bibliography", Vault, "Bibliography file", &[], "references citations bib bibtex biblatex thesis zotero jabref citavi"),
