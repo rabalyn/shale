@@ -104,7 +104,7 @@ centred. One look, one engine; the picture exists for the programs outside Shale
 ### 5. The exports use the TeX
 
 The built-in PDF draws the formula as vector glyphs like `$…$` (PDF-012). The LaTeX export writes
-`$…$` or `\[…\]` (TEX-029 applies). The Word export hands pandoc the TeX as math, so Word gets
+`\(…\)` or `\[…\]`, as for every formula (TEX-029 applies). The Word export hands pandoc the TeX as math, so Word gets
 real Word math. The site export copies the SVG as an image, an inline one with `vertical-align`
 from `descent`, and needs no script. A formula that Shale cannot render never becomes an SVG (§2),
 so no export has to guess.
