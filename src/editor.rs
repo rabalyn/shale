@@ -7,7 +7,7 @@ mod citation_ui_tests;
 mod cite;
 mod format;
 
-pub(crate) use format::FormatCache;
+pub(crate) use format::{FormatCache, Marked};
 
 use crate::colour_tags;
 use crate::fonts::EditorFonts;
@@ -257,27 +257,43 @@ pub(crate) struct MathMark {
     pub formula: crate::math::Typeset,
 }
 
+/// The embed of a formula SVG that the preview draws as math (EDIT-146): its link in the text, the
+/// TeX the file holds, and whether the embed is alone on its line (display math, centred).
+#[derive(Clone, Debug, PartialEq)]
+pub(crate) struct EmbedFormula {
+    pub range: Range<usize>,
+    pub tex: String,
+    pub block: bool,
+}
+
 /// The formulas that the preview draws (EDIT-048): those of the note whose lines are not raw (with
 /// `raw_lines` the preview is on; without it every line is raw), left alone where a table's grid or
 /// a picture takes the text's place. The size is that of the text of the line (a heading's is bigger).
-pub(crate) fn math_marks(text: &str, base: f32, images: &[(Range<usize>, f32)], raw_lines: Option<&Range<usize>>) -> Vec<MathMark> {
+/// `embeds` are the formula SVGs among the embeds of the note (EDIT-146): math like `$…$`, the one alone on
+/// its line like `$$…$$`.
+pub(crate) fn math_marks(text: &str, base: f32, images: &[(Range<usize>, f32)], raw_lines: Option<&Range<usize>>, embeds: &[EmbedFormula]) -> Vec<MathMark> {
     let Some(raw) = raw_lines else { return Vec::new() };
     let lines = markdown::lines_with_offsets(text);
     let mut out = Vec::new();
-    for m in markdown::find_math(text) {
-        if (m.lines.start < raw.end && raw.start < m.lines.end) || images.iter().any(|(r, _)| r.start < m.range.end && m.range.start < r.end) {
+    let found = markdown::find_math(text).into_iter().map(|m| (m.range, text[m.tex].to_string(), m.display, m.block, m.lines)).chain(embeds.iter().filter(|e| e.range.end <= text.len()).map(|e| {
+        let line = lines.partition_point(|(o, _)| *o <= e.range.start).saturating_sub(1);
+        (e.range.clone(), e.tex.clone(), e.block, e.block, line..line + 1)
+    }));
+    for (range, tex, display, block, mark_lines) in found {
+        if (mark_lines.start < raw.end && raw.start < mark_lines.end) || images.iter().any(|(r, _)| r.start < range.end && range.start < r.end) {
             continue;
         }
-        let line = lines.get(m.lines.start).map_or("", |(_, l)| *l);
+        let line = lines.get(mark_lines.start).map_or("", |(_, l)| *l);
         let (em, color) = match markdown::heading_level(line) {
-            _ if m.block => (base * crate::math::DISPLAY_SCALE, theme::palette().text),
+            _ if block => (base * crate::math::DISPLAY_SCALE, theme::palette().text),
             Some(level) => (base * heading_scale(level as u8), theme::palette().heading),
             _ if line.trim_start().starts_with('>') => (base, theme::palette().quote),
             _ => (base, theme::palette().text),
         };
-        let formula = crate::math::typeset(&text[m.tex.clone()], em, m.display);
-        out.push(MathMark { range: m.range, block: m.block, lines: m.lines, em, color, formula });
+        let formula = crate::math::typeset(&tex, em, display);
+        out.push(MathMark { range, block, lines: mark_lines, em, color, formula });
     }
+    out.sort_by_key(|m| m.range.start);
     out
 }
 
@@ -420,7 +436,10 @@ pub fn outline_job(title: &str, links: &[(LinkSpan, bool)], base: f32) -> Layout
 /// preview hides is left out of both). One line drawn as the preview draws a line away from the
 /// cursor: the outline and the hits of the search show their text this way (NAV-056).
 pub fn inline_job(title: &str, links: &[(LinkSpan, bool)], base: f32) -> (LayoutJob, Vec<Range<usize>>) {
-    let job = highlight_preview(title, links, &EditorFonts::uniform(base), &[], Some(1..1));
+    // the formula SVGs that the caller named (EDIT-146) are math in a heading, like $…$
+    let embeds: Vec<EmbedFormula> = links.iter().filter(|(l, ok)| l.embed && *ok).filter_map(|(l, _)| crate::math::svg::embedded(&l.target).map(|f| EmbedFormula { range: l.range.clone(), tex: f.tex.clone(), block: false })).collect();
+    let fonts = EditorFonts::uniform(base);
+    let job = if embeds.is_empty() { highlight_preview(title, links, &fonts, &[], Some(1..1)) } else { FormatCache::default().highlight_marked(title, links, Marked { cites: &[], embeds: &embeds }, &fonts, &[], Some(1..1)).0 };
     let mut out = LayoutJob::default();
     let mut sources = Vec::new();
     for (n, s) in job.sections.iter().enumerate() {
@@ -478,7 +497,12 @@ pub fn outline_label(ui: &mut Ui, job: LayoutJob, base: f32) -> egui::Response {
     for (n, s) in sections.iter().enumerate().filter(|(n, s)| *n > 0 && s.leading_space > 0.0 && crate::math::paint::is_hidden_formula(&s.format)) {
         let start = sections[n - 1].byte_range.start.0;
         let shown = &galley.job.text[start..s.byte_range.end.0];
-        if let Ok(f) = crate::math::typeset(shown.trim_matches('$'), base, shown.starts_with("$$")) {
+        // the TeX of a formula SVG is in its file; the scope the caller set names it (EDIT-146)
+        let (tex, display) = match markdown::find_links(shown).first().filter(|l| l.embed && l.range.start == 0).and_then(|l| crate::math::svg::embedded(&l.target)) {
+            Some(svg) => (svg.tex.clone(), false),
+            None => (shown.trim_matches('$').to_string(), shown.starts_with("$$")),
+        };
+        if let Ok(f) = crate::math::typeset(&tex, base, display) {
             let at = markdown::byte_to_char(&galley.job.text, start);
             crate::math::paint::paint_in_galley(ui.painter(), &galley, rect.min, at, &f, theme::palette().text);
         }
@@ -1825,6 +1849,11 @@ impl NoteEditor {
         let card_h = if fold.shows_card() { crate::properties_ui::card_height(ui, text, vault, rel, max_w) } else { None };
         // the raw lines of the markdown preview (EDIT-016, EDIT-017); embeds on them are raw too
         let preview = self.live_preview.then(|| self.preview_lines(ui, text));
+        // the formula SVGs among the embeds: the preview draws their TeX as math, never the picture (EDIT-146)
+        let svg_embeds = if preview.is_some() { crate::math::svg::embeds_of(&self.cache.links, |t| vault.resolve(t, Some(rel)).map(|r| vault.abs(&r))) } else { Default::default() };
+        let _formula_scope = crate::math::svg::Scope::set(svg_embeds.clone());
+        let (embed_keys, embed_tex): (Vec<(String, f32)>, Vec<String>) =
+            self.cache.links.iter().filter(|(l, ok)| l.embed && *ok).filter_map(|(l, _)| svg_embeds.get(&l.target).map(|f| ((text[l.range.clone()].to_string(), 0.0), f.tex.clone()))).unzip();
         // the tables away from the cursor are drawn as grids (EDIT-024); their text is hidden
         let mut tables: Vec<Shown> = Vec::new();
         if let Some(raw) = &preview {
@@ -1961,7 +1990,9 @@ impl NoteEditor {
             let settled = crate::fonts::settled(ctx);
             let marks = cite_cache.get(s, &thesis);
             let cite_ranges = cite::ranges(&marks);
+            let embeds: Vec<EmbedFormula> = remap_images(s, &embed_keys).into_iter().map(|(range, _, n)| EmbedFormula { block: !crate::reader::embed_is_in_a_line(s, &range), tex: embed_tex[n].clone(), range }).collect();
             let key = crate::editor_cache::LayoutKey {
+                embeds,
                 cites: crate::fold_ui::hash_of(&format!("{cite_ranges:?}")),
                 text: s.to_string(),
                 links: links_key,
@@ -1992,7 +2023,7 @@ impl NoteEditor {
                         .collect::<Vec<_>>();
                     &fresh
                 };
-                let (mut job, formulas) = formats.highlight_marked(s, use_links, &cite_ranges, fonts, &key.ranges, preview.clone());
+                let (mut job, formulas) = formats.highlight_marked(s, use_links, Marked { cites: &cite_ranges, embeds: &key.embeds }, fonts, &key.ranges, preview.clone());
                 let numbers = make_room_for_numbers(ui, &mut job, fonts, numbered_default, preview.as_ref());
                 job.wrap.max_width = wrap_width;
                 let galley = ctx.fonts_mut(|f| f.layout_job(job));

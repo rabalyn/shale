@@ -177,6 +177,8 @@ pub(crate) struct MathAt {
     pub formula: crate::math::Typeset,
     pub color: Color32,
     pub size: f32,
+    /// the TeX of a formula SVG that the hidden text is the embed of (EDIT-146); none for a formula written in the text
+    pub svg_tex: Option<String>,
 }
 
 /// A picture embed that is drawn inside a line of text instead of its link text (EDIT-114,
@@ -407,7 +409,7 @@ fn painted(line: &str, links: &[(LinkSpan, bool)], size: f32, base_color: Color3
                     job.append(&line[m.range.clone()], 0.0, fmt(&s2, base_color));
                 }
             }
-            maths.push(MathAt { range: start..job.text.len(), formula, color: f.color, size });
+            maths.push(MathAt { range: start..job.text.len(), formula, color: f.color, size, svg_tex: None });
             i = m.range.end;
             continue;
         }
@@ -421,6 +423,13 @@ fn painted(line: &str, links: &[(LinkSpan, bool)], size: f32, base_color: Color3
         if let Some((l, ok)) = links.iter().chain(web.iter()).find(|(l, _)| l.range.start == i) {
             let shown = l.display();
             let start = job.text.len();
+            // a formula SVG: the math of its TeX in place of the embed, which stays in the text, hidden (EDIT-146)
+            if let Some((svg, done)) = l.embed.then(|| crate::math::svg::embedded(&l.target)).flatten().and_then(|svg| crate::math::typeset(&svg.tex, size, false).ok().map(|done| (svg, done))) {
+                crate::math::paint::append_hidden(&mut job, &line[l.range.clone()], &done, size);
+                maths.push(MathAt { range: start..job.text.len(), formula: Ok(done), color: fmt(&st, base_color).color, size, svg_tex: Some(svg.tex.clone()) });
+                i = l.range.end;
+                continue;
+            }
             if let Some((pic, max_width)) = l.embed.then(|| inline_picture(&l.target)).flatten() {
                 // a picture inside the line: its link text stays, hidden, with room for the picture before it (EDIT-114)
                 append_picture_room(&mut job, &shown, inline_picture_size(pic.size, size * 1.5, max_width).x, size * 1.5);
@@ -835,6 +844,8 @@ pub fn show(ui: &mut Ui, text: &str, vault: &Vault, rel: &Path, caches: &mut Cac
         },
     );
     let _pictures = InlinePictures::set(pictures, ui.available_width());
+    // the formula SVGs of the note are typeset from their TeX, never drawn as pictures (EDIT-146)
+    let _formulas = crate::math::svg::Scope::set(crate::math::svg::embeds_of(&all_links, |t| vault.resolve(t, Some(rel)).map(|r| vault.abs(&r))));
     let fenced = markdown::fenced_code_lines(text);
     let lines = markdown::lines_with_offsets(text);
     let mut i = 0;
@@ -993,6 +1004,12 @@ pub fn show(ui: &mut Ui, text: &str, vault: &Vault, rel: &Path, caches: &mut Cac
             let caption_above = figure.is_some_and(|(t, _)| t.caption_above(markdown::citations::Kind::Figure));
             if alone {
                 let (l, ok) = real[0];
+                if let Some(svg) = ok.then(|| crate::math::svg::embedded(&l.target)).flatten() {
+                    // alone on its line, a formula SVG is display math, centred (EDIT-146)
+                    math_block(ui, &svg.tex, base, None);
+                    i += 1;
+                    break 'line;
+                }
                 if *ok {
                     let shown = vault.look_media(ui.ctx(), &l.target, Some(rel));
                     let outside = matches!(shown, crate::vault::Shown::Outside(_));

@@ -52,7 +52,7 @@ pub(super) fn fields(pairs: &[(&str, &str)]) -> BTreeMap<String, String> {
 }
 
 /// Write a note as a kind of the tuda set; the note is `Plan.md` of a vault that has `files` too.
-fn doc_with(text: &str, kind_id: &str, opts: &ExportOptions, given: &[(&str, &str)], files: &[(&str, &[u8])]) -> Result<Document, String> {
+pub(super) fn doc_with(text: &str, kind_id: &str, opts: &ExportOptions, given: &[(&str, &str)], files: &[(&str, &[u8])]) -> Result<Document, String> {
     let (v, dir) = temp_vault("doc", &[&[("Plan.md", text.as_bytes())][..], files].concat());
     let set = tuda_set(SetSettings { accent: "9c".into(), ..SetSettings::default() });
     let out = write(&Request { vault: &v, rel: Path::new("Plan.md"), text, opts, set: &set, kind: kind(&set, kind_id), fields: &fields(given), fonts: None });
@@ -65,7 +65,7 @@ pub(super) fn doc(text: &str, kind_id: &str) -> String {
 }
 
 /// The body of a document without the anchors of its headings (TEX-032, which has tests of its own).
-fn body_of(tex: &str) -> String {
+pub(super) fn body_of(tex: &str) -> String {
     let body = tex.split_once("\\begin{document}\n").unwrap().1.trim_end_matches("\\end{document}\n");
     without_anchors(body)
 }

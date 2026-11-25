@@ -20,7 +20,9 @@ markdown files. Notes link to each other with `[[wiki links]]`.
 - **A formatting toolbar and colours**: a row of buttons above the text for bold, headings, lists, links,
   tables and more, and coloured highlights and font colours stored as plain `<mark>` / `<span>` HTML.
 - **Math**: `$E = mc^2$` and `$$…$$` are typeset in the text, the reading view, tables and the PDF export,
-  by Shale itself with the bundled font STIX Two Math (no TeX needed).
+  by Shale itself with the bundled font STIX Two Math (no TeX needed). A formula can also be a **formula SVG**:
+  a vector picture of the formula that holds its TeX, which any program shows; in Shale and in the exports it is the
+  math of that TeX again, not the picture.
 - **Themes**: nine built-in light and dark colour themes (Shale, Dracula, Nord, Catppuccin, Gruvbox, Solarized,
   GitHub), one that follows the system's light or dark mode, and any Alacritty terminal theme file you put into
   the themes folder.

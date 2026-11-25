@@ -507,6 +507,8 @@ impl ShaleApp {
                                     (l, ok)
                                 })
                                 .collect();
+                            // a formula SVG in a heading is drawn as the math of its TeX (EDIT-146)
+                            let _svgs = crate::math::svg::Scope::set(crate::math::svg::embeds_of(&links, |t| v.resolve(t, Some(&rel)).map(|r| v.abs(&r))));
                             let job = crate::editor::outline_job(&title, &links, 14.0);
                             if crate::editor::outline_label(ui, job, 14.0).on_hover_cursor(egui::CursorIcon::PointingHand).clicked() {
                                 self.actions.push(Action::GotoHeading { rel: rel.clone(), line });

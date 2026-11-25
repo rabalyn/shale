@@ -101,6 +101,13 @@ again from the recipes in `docs/screenshots/recipes.conf`; the pictures live in 
   with the bundled font STIX Two Math. It shows in the reading view, the editor's Markdown preview (the
   cursor line shows its TeX), table cells, the outline and the PDF export, where it is drawn as sharp
   vector outlines; a formula Shale cannot typeset stays as code, and says why when you point at it.
+  A formula can also be a **formula SVG**, a vector picture file in the vault (`z_media/…/261125_Note formula 1.svg`)
+  that holds its TeX in a `<shale:math>` element: the glyph outlines are paths, so it needs no font, it has a light
+  ink in a dark colour scheme, and the same TeX gives the same bytes. `![[…svg]]` of one is never drawn as the picture in
+  Shale: the reading view, the editor's preview, table cells and the outline typeset its TeX like `$…$` (in a line of
+  text on the baseline, alone on its line centred as display math); a file changed on disk is shown again. The exports use
+  the TeX: the PDF draws vector glyphs, the LaTeX export writes `\(…\)` and `\[…\]`, the Word export hands pandoc the
+  math (Word math you can edit), and the site copies the SVG as an image sized by its descent.
 
   ![Math in the reading view](userguide/z_media/screenshots/math-reading.png)
   ![Math in the Markdown preview](userguide/z_media/screenshots/math-editor.png)
