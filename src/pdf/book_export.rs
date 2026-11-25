@@ -124,8 +124,8 @@ impl Section {
 fn sections(vault: &Vault, plan: &Plan, numbered: bool) -> Vec<Section> {
     // (a drawing is no note: a board's drawing card is printed as the picture it embeds, BOARD-030)
     let text_of = |rel: &Path| match vault.notes.get(rel) {
-        // the class of a heading (`{.abstract}`) is not text; a chapter of a book says what it is by `thesis-part:` (PDF-033)
-        Some(n) => markdown::labels::strip_heading_classes(&n.text).0,
+        // a carousel shows every image (PDF-040); the class of a heading (`{.abstract}`) is not text, a chapter of a book says what it is by `thesis-part:` (PDF-033)
+        Some(n) => markdown::labels::strip_heading_classes(&crate::carousel::flatten(&n.text)).0,
         None if vault.file(rel).is_some_and(|f| f.kind == FileKind::Drawing) => format!("![[{}]]\n", rel.to_string_lossy()),
         None => String::new(),
     };

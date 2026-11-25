@@ -23,7 +23,11 @@ Shale keeps settings in two places:
   the same name, the folder they are in follows the name. A vault is added when it has opened
   (also one given with `--vault` or passed on by a second start). The list replaces the old
   "recent" list, which is converted at the first start.
-- The vault name at the bottom left of the window, with a ▾, opens the list of known vaults. Click
+- The vault switcher is the button at the bottom of the left sidebar, whichever pane is open (Files, Tags,
+  Search): the vault icon, the vault name (shortened with … when it is long; hover it for the full
+  name and the folder) and a ▾. Click it, or press Enter or Space when it has the keyboard focus, to open the list of
+  known vaults. While the left sidebar is hidden, the switcher is the vault icon at the bottom of the ribbon, above
+  Settings. Click
   one (or move with the arrows and press Enter) to open it; **Open…** and **Create…** add a
   folder, and Create only takes an empty folder (hidden files such as `.DS_Store` do not count; a
   folder that does not exist yet is made) and can start with sample notes. Right-click a vault and
@@ -33,6 +37,20 @@ Shale keeps settings in two places:
   removes the entry (the folder is never touched). Shale does not make that folder again by itself.
   A folder inside another known vault, or around one, may be added; Shale warns once, because the
   notes then show up in both vaults.
+- **The file picker.** Open…, Create…, Locate…, the library folders, the template sets of the
+  LaTeX export, mail attachments, the place of a PDF export and the Import dialog all choose files
+  and folders the same way: with the dialog of your system first (on Linux the portal of your
+  desktop; it has its own shortcuts, search and New folder button), or with Shale's own picker
+  when there is none or when **Use the system's file dialog** is off (Settings → Vault). Shale's
+  picker has a path field (`~` is your home folder), shortcuts on the side (Home, Desktop,
+  Documents, Downloads, Pictures, Videos, Music, your vaults, your library folders, your drives),
+  the folders and files of the shown folder, several files at once and the kinds of file. A
+  **New folder** field makes a folder inside the shown one and uses it; a name that Windows would
+  not accept (`/`, `\`, `:`, `CON`, a trailing dot, …) is refused with the reason, and a name that
+  exists offers **Use that folder**. Create… asks for "Start with sample notes" in the picker, or,
+  with the system's dialog, in a small step after it.
+
+  ![[file-picker.png]]
 - **Close** takes a vault off the list; its notes stay where they are. Right-click the vault in the
   list and choose **Close**, or choose **Close current vault** at the end of the list (the quick
   switcher also has a command "Switch vault", which shows the same list). A question follows: you

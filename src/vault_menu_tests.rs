@@ -3,10 +3,12 @@
 
 use crate::app::{Modal, Options, ShaleApp};
 use crate::known_vaults::canonical;
+use crate::ui_test_support::poll_until;
 use crate::ui_test_support::Headless;
-use crate::vault_menu::{FolderPicker, Purpose, VaultModal};
+use crate::vault_menu::{Purpose, VaultModal};
 use eframe::egui::{self, Event, Key, Modifiers, PointerButton};
 use std::path::PathBuf;
+use std::sync::Arc;
 
 struct W {
     app: ShaleApp,
@@ -89,11 +91,31 @@ impl W {
     }
 
     fn open_dropdown(&mut self) {
-        let label = self.hl.text.iter().find(|(t, _)| t.starts_with("▣  ") && t.ends_with("  ▾")).map(|(t, _)| t.clone()).expect("the vault label");
-        self.click_text(&label);
+        let at = self.app.side.vault_button.expect("the vault switcher is drawn").center();
+        self.hl.click(&mut self.app, at, PointerButton::Primary);
         // the folders are looked up on a worker: wait for the answers
         self.settle();
         assert!(matches!(self.app.modal, Some(Modal::Vaults(_))), "the label opens the dropdown");
+    }
+
+    /// Wait until Shale's own picker shows (a test build has no system dialog, PICK-003).
+    fn wait_picker(&mut self) {
+        poll_until("Shale's own picker", || {
+            self.hl.frame(&mut self.app, vec![]);
+            self.app.pick.own_picker().is_some_and(|p| !p.scanning())
+        });
+        self.hl.frames(&mut self.app, 3);
+    }
+
+    /// Open the picker for `purpose` and wait for it.
+    fn ask(&mut self, purpose: Purpose) {
+        self.app.ask_vault_folder(purpose);
+        self.wait_picker();
+    }
+
+    /// What choosing `path` for `purpose` says: Ok, or the reason it is refused.
+    fn choose(&mut self, purpose: Purpose, path: PathBuf, sample: bool) -> Result<(), String> {
+        self.app.choose_vault_folder(&purpose, path, sample).map_err(|r| r.message)
     }
 
     fn names(&self) -> Vec<String> {
@@ -115,7 +137,7 @@ impl Drop for W {
 #[test]
 fn vault_030_the_label_opens_a_list_of_the_known_vaults_with_the_open_one_marked() {
     let mut w = W::new("list");
-    assert!(w.painted("▣  one  ▾"), "the label is at the bottom left: {:?}", w.all_text());
+    assert!(w.painted("one") && w.painted("▾"), "the switcher shows the name and the arrow: {:?}", w.all_text());
     w.open_dropdown();
     assert!(w.painted("✓ one") && w.painted("two"), "{:?}", w.all_text());
     assert!(!w.painted("✓ two"), "only the open vault is marked");
@@ -160,7 +182,8 @@ fn vault_030_it_works_by_keyboard_arrows_enter_and_esc() {
     w.key(Key::ArrowUp);
     w.key(Key::ArrowUp);
     w.key(Key::Enter);
-    assert!(matches!(&w.app.modal, Some(Modal::Vaults(m)) if matches!(&**m, VaultModal::Folder(p) if p.purpose == Purpose::Create)), "Up twice from the first line wraps to Create…");
+    w.wait_picker();
+    assert!(w.painted("Create a vault in an empty folder"), "Up twice from the first line wraps to Create…: {:?}", w.all_text());
 }
 
 // spec: VAULT-031, VAULT-032
@@ -179,7 +202,7 @@ fn vault_032_a_right_click_renames_a_vault_and_the_name_shows_in_the_window() {
     // the open vault's name is the one on the label
     w.app.cfg.vaults.rename(&w.dir("one"), "Main").unwrap();
     w.hl.frames(&mut w.app, 2);
-    assert!(w.painted("▣  Main  ▾"), "{:?}", w.all_text());
+    assert!(w.painted("Main"), "{:?}", w.all_text());
 }
 
 // spec: VAULT-032
@@ -206,6 +229,7 @@ fn vault_033_open_asks_for_a_folder_adds_it_to_the_known_vaults_and_opens_it() {
     let mut w = W::new("open");
     w.open_dropdown();
     w.click_text("Open…");
+    w.wait_picker();
     assert!(w.painted("Open a folder as vault"), "{:?}", w.all_text());
     std::fs::create_dir_all(w.dir("blank")).unwrap();
     w.type_over(&w.dir("blank").to_string_lossy());
@@ -218,50 +242,28 @@ fn vault_033_open_asks_for_a_folder_adds_it_to_the_known_vaults_and_opens_it() {
     // a folder that is not there is refused
     w.open_dropdown();
     w.click_text("Open…");
+    w.wait_picker();
     w.type_over(&w.dir("nowhere").to_string_lossy());
     w.key(Key::Enter);
-    assert!(w.painted("That folder does not exist."));
+    w.wait_picker();
+    w.hl.frames(&mut w.app, 5);
+    assert!(w.painted("That folder does not exist."), "{:?}", w.all_text());
     assert!(!w.dir("nowhere").exists(), "nothing is created");
-}
-
-// spec: VAULT-033
-#[test]
-fn vault_033_the_picker_lists_the_folders_and_goes_into_and_up_by_click() {
-    let mut w = W::new("picker");
-    std::fs::create_dir_all(w.dir("one").join("Sub")).unwrap();
-    std::fs::create_dir_all(w.dir("one").join(".hidden")).unwrap();
-    let mut p = FolderPicker::new(Purpose::Open);
-    p.go(w.dir("one"));
-    assert_eq!(p.subfolders(), ["Sub"], "hidden folders are not listed");
-    w.app.modal = Some(Modal::Vaults(Box::new(VaultModal::Folder(Box::new(p)))));
-    w.hl.frames(&mut w.app, 2);
-    w.click_text("📁  Sub");
-    let text = |w: &W| match &w.app.modal {
-        Some(Modal::Vaults(m)) => match &**m {
-            VaultModal::Folder(p) => p.text.clone(),
-            _ => panic!("the picker"),
-        },
-        _ => panic!("the picker"),
-    };
-    assert_eq!(text(&w), w.dir("one").join("Sub").to_string_lossy());
-    w.click_text("↑  Up");
-    assert_eq!(text(&w), w.dir("one").to_string_lossy());
 }
 
 // spec: VAULT-034
 #[test]
 fn vault_034_create_refuses_a_folder_with_content_and_offers_to_open_it() {
     let mut w = W::new("create-full");
-    let mut p = FolderPicker::new(Purpose::Create);
-    p.text = w.dir("three").to_string_lossy().into_owned();
-    assert!(!w.app.choose_folder(&mut p), "Welcome.md is content");
-    assert!(p.error.as_deref().is_some_and(|e| e.contains("has content")), "{:?}", p.error);
+    let e = w.choose(Purpose::Create, w.dir("three"), false).unwrap_err();
+    assert!(e.contains("has content"), "Welcome.md is content: {e}");
     assert!(w.app.actions.is_empty(), "nothing opens");
-    // through the dialog: the offer is a button
-    w.app.modal = Some(Modal::Vaults(Box::new(VaultModal::Folder(Box::new(FolderPicker::new(Purpose::Create))))));
-    w.hl.frames(&mut w.app, 2);
+    // through the dialog: the picker comes back with the reason, and the offer is a button
+    w.ask(Purpose::Create);
     w.type_over(&w.dir("three").to_string_lossy());
     w.key(Key::Enter);
+    w.wait_picker();
+    assert!(w.painted("That folder has content, so it cannot start a new vault."), "{:?}", w.all_text());
     assert!(w.painted("Open it as a vault instead"), "{:?}", w.all_text());
     w.click_text("Open it as a vault instead");
     w.settle();
@@ -276,30 +278,51 @@ fn vault_034_hidden_files_do_not_count_and_the_sample_box_writes_sample_notes() 
     std::fs::write(w.dir("empty").join(".DS_Store"), "x").unwrap();
     assert!(crate::vault_menu::is_empty_folder(&w.dir("empty")).unwrap());
     assert!(!crate::vault_menu::is_empty_folder(&w.dir("three")).unwrap());
-    w.app.modal = Some(Modal::Vaults(Box::new(VaultModal::Folder(Box::new(FolderPicker::new(Purpose::Create))))));
-    w.hl.frames(&mut w.app, 2);
+    w.ask(Purpose::Create);
     assert!(w.painted("Start with sample notes"));
-    w.click_text("Start with sample notes");
     w.type_over(&w.dir("empty").to_string_lossy());
-    w.key(Key::Enter);
+    // a click on the box takes the keyboard from the path field: the button chooses
+    w.click_text("Start with sample notes");
+    w.click_last("Create");
     w.settle();
     assert_eq!(w.root(), Some(w.dir("empty")));
     assert!(w.dir("empty").join("Welcome.md").is_file(), "the sample notes are there");
     assert_eq!(w.app.cfg.vaults.entries()[0].path, w.dir("empty"));
 }
 
+// spec: VAULT-034, PICK-011
+#[test]
+fn vault_034_with_the_system_dialog_the_sample_box_is_asked_in_the_step_after_it() {
+    let mut w = W::new("create-system");
+    std::fs::create_dir_all(w.dir("empty")).unwrap();
+    std::fs::create_dir_all(w.dir("plain")).unwrap();
+    for (folder, sample) in [("empty", true), ("plain", false)] {
+        w.app.pick = crate::file_picker::Host::with_native(Arc::new(crate::file_picker::Answers(vec![w.dir(folder)])));
+        w.app.ask_vault_folder(Purpose::Create);
+        poll_until("the step after the system's dialog", || {
+            w.hl.frame(&mut w.app, vec![]);
+            w.app.pick.confirm_open()
+        });
+        w.hl.frames(&mut w.app, 4);
+        assert!(w.painted("Start with sample notes") && w.painted(&w.dir(folder).to_string_lossy()), "{:?}", w.all_text());
+        if sample {
+            w.click_text("Start with sample notes");
+        }
+        w.click_last("Create");
+        w.settle();
+        assert_eq!(w.root(), Some(w.dir(folder)));
+        assert_eq!(w.dir(folder).join("Welcome.md").is_file(), sample, "{folder}: sample notes only when the box is ticked");
+    }
+}
+
 // spec: VAULT-034
 #[test]
 fn vault_034_a_folder_that_does_not_exist_is_made_and_starts_empty_without_the_box() {
     let mut w = W::new("create-new");
-    let mut p = FolderPicker::new(Purpose::Create);
-    p.text = w.dir("fresh").join("deep").to_string_lossy().into_owned();
-    assert!(w.app.choose_folder(&mut p));
+    assert!(w.choose(Purpose::Create, w.dir("fresh").join("deep"), false).is_ok());
     assert!(w.dir("fresh").join("deep").is_dir());
     assert_eq!(std::fs::read_dir(w.dir("fresh").join("deep")).unwrap().count(), 0, "no sample notes without the box");
-    let file = w.dir("one").join("Welcome.md");
-    p.text = file.to_string_lossy().into_owned();
-    assert!(!w.app.choose_folder(&mut p) && p.error.is_some(), "a file is not a folder");
+    assert!(w.choose(Purpose::Create, w.dir("one").join("Welcome.md"), false).is_err(), "a file is not a folder");
 }
 
 // spec: VAULT-038
@@ -344,6 +367,7 @@ fn vault_038_locate_points_the_entry_at_the_new_folder_and_keeps_its_name() {
     std::fs::rename(w.dir("two"), w.dir("moved")).unwrap();
     w.open_dropdown();
     w.click_text("Locate…");
+    w.wait_picker();
     assert!(w.painted("Locate the folder of the vault"), "{:?}", w.all_text());
     w.type_over(&w.dir("moved").to_string_lossy());
     w.key(Key::Enter);
@@ -352,11 +376,9 @@ fn vault_038_locate_points_the_entry_at_the_new_folder_and_keeps_its_name() {
     assert_eq!((e.name.as_str(), &e.path), ("Garden", &w.dir("moved")), "{:?}", w.app.cfg.vaults);
     assert_eq!(w.root(), Some(w.dir("one")), "Locate does not open it");
     // a folder that is not there is refused, and one that is known already
-    let mut p = FolderPicker::new(Purpose::Locate(w.dir("moved")));
-    p.text = w.dir("nowhere").to_string_lossy().into_owned();
-    assert!(!w.app.choose_folder(&mut p));
-    p.text = w.dir("one").to_string_lossy().into_owned();
-    assert!(!w.app.choose_folder(&mut p) && p.error.as_deref().is_some_and(|e| e.contains("already known")), "{:?}", p.error);
+    assert!(w.choose(Purpose::Locate(w.dir("moved")), w.dir("nowhere"), false).is_err());
+    let e = w.choose(Purpose::Locate(w.dir("moved")), w.dir("one"), false).unwrap_err();
+    assert!(e.contains("already known"), "{e}");
 }
 
 // spec: VAULT-039
@@ -365,9 +387,7 @@ fn vault_039_a_folder_inside_or_around_a_known_vault_is_allowed_and_warned_once(
     let mut w = W::new("nested");
     let inner = w.dir("one").join("inner");
     std::fs::create_dir_all(&inner).unwrap();
-    let mut p = FolderPicker::new(Purpose::Open);
-    p.text = inner.to_string_lossy().into_owned();
-    assert!(w.app.choose_folder(&mut p), "it is allowed");
+    assert!(w.choose(Purpose::Open, inner.clone(), false).is_ok(), "it is allowed");
     w.app.actions.clear();
     w.app.open_vault_in_background(&inner, crate::app::vault_load::After::Nothing);
     w.settle();
@@ -393,9 +413,7 @@ fn vault_039_locate_into_a_nested_folder_warns_too() {
     let inner = w.dir("one").join("inner");
     std::fs::create_dir_all(&inner).unwrap();
     std::fs::remove_dir_all(w.dir("two")).unwrap();
-    let mut p = FolderPicker::new(Purpose::Locate(w.dir("two")));
-    p.text = inner.to_string_lossy().into_owned();
-    assert!(w.app.choose_folder(&mut p));
+    assert!(w.choose(Purpose::Locate(w.dir("two")), inner.clone(), false).is_ok());
     assert!(w.toasted("lies inside the vault “one”"), "{:?}", w.app.toasts);
 }
 
@@ -465,8 +483,8 @@ fn vault_038_a_folder_that_has_not_been_looked_up_yet_is_checking_and_cannot_be_
         }
         p.is_dir()
     });
-    let label = "▣  one  ▾";
-    w.click_text(label);
+    let at = switcher(&w).center();
+    w.hl.click(&mut w.app, at, PointerButton::Primary);
     w.hl.frames(&mut w.app, 3);
     assert!(w.painted("checking…"), "{:?}", w.all_text());
     w.click_text("two");
@@ -581,4 +599,103 @@ fn vault_044_the_quick_switcher_has_a_switch_vault_command_that_opens_the_list()
         }
         assert!(!w.painted_start("Switch vault"), "{typed:?}: {:?}", w.all_text());
     }
+}
+
+/// The switcher button of the sidebar or, while the sidebar is hidden, the ribbon icon.
+fn switcher(w: &W) -> egui::Rect {
+    w.app.side.vault_button.expect("the vault switcher is drawn")
+}
+
+// spec: VAULT-030
+#[test]
+fn vault_030_the_switcher_is_at_the_bottom_of_the_left_sidebar_with_every_pane_open() {
+    use crate::app::{LeftPanel, View};
+    let mut w = W::new("always");
+    let mut seen = vec![];
+    for (what, setup) in [
+        ("Files", Box::new(|a: &mut ShaleApp| a.side.left = LeftPanel::Files) as Box<dyn Fn(&mut ShaleApp)>),
+        ("Tags", Box::new(|a: &mut ShaleApp| a.side.left = LeftPanel::Tags)),
+        ("Search", Box::new(|a: &mut ShaleApp| a.side.left = LeftPanel::Search)),
+        ("Mail", Box::new(|a: &mut ShaleApp| a.show_view(View::Mail, false))),
+        ("Calendar", Box::new(|a: &mut ShaleApp| a.show_view(View::Calendar, false))),
+        ("Feeds", Box::new(|a: &mut ShaleApp| a.show_view(View::Social(None), false))),
+    ] {
+        setup(&mut w.app);
+        w.settle();
+        let r = switcher(&w);
+        let screen_bottom = 900.0 - 24.0;
+        assert!(w.app.cfg.show_left && r.min.x > 44.0 && r.max.x < 44.0 + 400.0, "{what}: in the left sidebar: {r:?}");
+        assert!(screen_bottom - r.max.y < 20.0 && r.height() > 20.0, "{what}: at the bottom, above the status bar: {r:?}");
+        assert!(w.painted("one") && w.painted("▾"), "{what}: {:?}", w.all_text());
+        seen.push(r);
+    }
+    assert!(seen.windows(2).all(|p| p[0] == p[1]), "it stays where it is whatever the pane: {seen:?}");
+}
+
+// spec: VAULT-030
+#[test]
+fn vault_030_with_the_left_sidebar_hidden_the_switcher_is_an_icon_of_the_ribbon_that_opens_the_dropdown() {
+    let mut w = W::new("hidden");
+    w.app.cfg.show_left = false;
+    w.settle();
+    let r = switcher(&w);
+    assert!(r.max.x <= 44.0 && r.width() < 40.0, "an icon in the ribbon: {r:?}");
+    w.open_dropdown();
+    assert!(w.painted("✓ one"), "{:?}", w.all_text());
+}
+
+// spec: VAULT-030
+#[test]
+fn vault_030_a_click_opens_the_dropdown_above_the_button_and_enter_does_too() {
+    let mut w = W::new("open");
+    w.open_dropdown();
+    let button = switcher(&w);
+    let window = w.hl.text.iter().find(|(t, _)| t == "Vaults").map(|(_, p)| *p).expect("the dropdown's title");
+    assert!(window.y < button.min.y && window.x < button.max.x + 40.0, "the dropdown opens at the button: {window:?} / {button:?}");
+    w.key(Key::Escape);
+    assert!(w.app.modal.is_none());
+    // by keyboard: Tab to the button, then Enter (Space does the same)
+    let id_rect = |w: &W| w.hl.ctx().memory(|m| m.focused()).and_then(|id| w.hl.ctx().read_response(id)).map(|r| r.rect);
+    crate::ui_test_support::poll_until("the focus reaches the switcher", || {
+        w.key(Key::Tab);
+        id_rect(&w) == Some(switcher(&w))
+    });
+    w.key(Key::Enter);
+    w.settle();
+    assert!(matches!(w.app.modal, Some(Modal::Vaults(_))), "Enter on the focused switcher opens the dropdown");
+}
+
+// spec: VAULT-030, LAY-038
+#[test]
+fn vault_030_the_switcher_shows_the_pointing_hand_and_a_hover_look() {
+    let mut w = W::new("hover");
+    let r = switcher(&w);
+    w.hl.frame(&mut w.app, vec![Event::PointerGone]);
+    let rest = w.hl.frame(&mut w.app, vec![]);
+    let look = |out: &egui::FullOutput| out.shapes.iter().filter(|c| c.shape.visual_bounding_rect().intersects(r)).map(|c| format!("{:?}", c.shape)).collect::<Vec<_>>().join("\n");
+    let before = look(&rest);
+    w.hl.frame(&mut w.app, vec![Event::PointerMoved(r.center())]);
+    let hovered = w.hl.frame(&mut w.app, vec![]);
+    assert_eq!(w.hl.cursor, egui::CursorIcon::PointingHand);
+    assert_ne!(before, look(&hovered), "the button looks different under the pointer");
+}
+
+// spec: VAULT-030
+#[test]
+fn vault_030_a_long_name_is_shortened_and_the_tooltip_has_the_full_name_and_the_folder() {
+    let mut w = W::new("long");
+    let long = "A very long vault name that cannot fit into the narrow sidebar of the window at all";
+    let path = w.dir("one");
+    w.app.cfg.vaults.rename(&canonical(&path), long).unwrap();
+    w.settle();
+    let r = switcher(&w);
+    assert!(r.width() < 400.0, "the button keeps the width of the sidebar: {r:?}");
+    // the tooltip comes after the pointer rests on the button for a moment
+    w.hl.frame(&mut w.app, vec![Event::PointerMoved(r.center())]);
+    crate::ui_test_support::poll_until("the tooltip", || {
+        w.hl.frame(&mut w.app, vec![]);
+        let found = w.hl.text.iter().any(|(t, _)| t.contains(long) && t.contains(&*path.to_string_lossy()));
+        found
+    });
+    assert!(w.hl.text.iter().any(|(t, _)| t.starts_with(long) && t.contains(&*path.to_string_lossy()) && t.contains('\n')), "the name, then the folder: {:?}", w.all_text());
 }

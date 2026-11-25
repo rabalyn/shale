@@ -158,6 +158,13 @@ fn lay_038_the_files_view_and_the_ribbon_have_button_cursors_and_hover_looks() {
     check("files", |w| w.app.side.left = LeftPanel::Files);
 }
 
+// spec: VAULT-030
+#[test]
+fn lay_038_the_vault_switcher_has_a_button_cursor_and_a_hover_look_in_the_sidebar_and_the_ribbon() {
+    check("vault switcher", |w| w.app.side.left = LeftPanel::Files);
+    check("vault switcher in the ribbon", |w| w.app.cfg.show_left = false);
+}
+
 #[test]
 fn lay_038_the_tags_view_has_button_cursors_and_hover_looks() {
     check("tags", |w| w.app.side.left = LeftPanel::Tags);
@@ -201,6 +208,12 @@ fn lay_038_the_dialogs_have_button_cursors_and_hover_looks() {
     check("confirm trash", |w| w.app.modal = Some(Modal::ConfirmTrash { rel: "Ideas.md".into() }));
     check("data usage", |w| w.app.modal = Some(Modal::DataUsage));
     check("vault menu", |w| w.app.open_vault_menu());
+    // Shale's own file picker (PICK-004): the shortcuts, the folders and files, the kinds, New folder
+    check("file picker folder", |w| w.app.pick.ask("t", crate::file_picker::Request::folder("Choose").start(w.dir.clone())));
+    check("file picker files", |w| {
+        std::fs::write(w.dir.join("one.eml"), "x").unwrap();
+        w.app.pick.ask("t", crate::file_picker::Request::files("Add").start(w.dir.clone()).filters(crate::import::pick_filters()));
+    });
     for tab in [
         SettingsTab::Vault,
         SettingsTab::Editor,
@@ -314,7 +327,6 @@ fn lay_038_every_allow_listed_site_still_has_a_raw_clickable_label() {
 /// git of the computer, on what the look for git found (a job that ends at an unpredictable
 /// moment and moves the widgets below it) and on the vault, so the test sets all of them and the
 /// page has the same widgets on every machine.
-#[cfg(unix)]
 fn check_sync_page(scene: &str, git_missing: bool, detection: crate::gitsync::managed::Detection, managed_folder: bool, remote: Option<&str>, advanced: bool) {
     use crate::gitsync::install_ui::ManagedState;
     use crate::gitsync::managed::{managed_root, GitChoice};
@@ -338,7 +350,6 @@ fn check_sync_page(scene: &str, git_missing: bool, detection: crate::gitsync::ma
     });
 }
 
-#[cfg(unix)]
 #[test]
 fn lay_038_the_sync_page_has_button_cursors_and_hover_looks_in_each_of_its_states() {
     use crate::gitsync::managed::{Detection, Installed, ManagedInfo, Origin, Part};

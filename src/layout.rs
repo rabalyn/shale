@@ -46,6 +46,9 @@ pub enum Icon {
     CalendarPanel,
     History,
     Thread,
+    Keymap,
+    /// the vault switcher (VAULT-030)
+    Vault,
 }
 
 pub fn paint_icon(p: &egui::Painter, r: Rect, icon: Icon, c: Color32) {
@@ -79,6 +82,17 @@ pub fn paint_icon(p: &egui::Painter, r: Rect, icon: Icon, c: Color32) {
                 let lane = Rect::from_min_size(Pos2::new(x - w * 0.11, cx.y - w * 0.32), Vec2::new(w * 0.22, h * w * 0.8));
                 p.rect_stroke(lane, CornerRadius::same(1), s, StrokeKind::Inside);
             }
+        }
+        Icon::Keymap => {
+            // a keyboard: the case with two rows of keys and the space bar
+            let b = Rect::from_center_size(cx, Vec2::new(w * 0.8, w * 0.5));
+            p.rect_stroke(b, CornerRadius::same(2), s, StrokeKind::Middle);
+            for y in [-0.17_f32, -0.07] {
+                for k in 0..4 {
+                    p.circle_filled(cx + Vec2::new((k as f32 - 1.5) * w * 0.16, y * w), w * 0.035, c);
+                }
+            }
+            p.line_segment([cx + Vec2::new(-w * 0.22, w * 0.12), cx + Vec2::new(w * 0.22, w * 0.12)], s);
         }
         Icon::LocalGraph => {
             // the graph around one note: a ring of neighbours round the note in the middle
@@ -139,6 +153,12 @@ pub fn paint_icon(p: &egui::Painter, r: Rect, icon: Icon, c: Color32) {
             paint_icon(p, r, Icon::Files, c);
             p.line_segment([cx + Vec2::new(-w * 0.12, w * 0.08), cx + Vec2::new(w * 0.12, w * 0.08)], s);
             p.line_segment([cx + Vec2::new(0.0, -w * 0.04), cx + Vec2::new(0.0, w * 0.2)], s);
+        }
+        Icon::Vault => {
+            // a box with a lid: the vault
+            let b = Rect::from_center_size(cx + Vec2::new(0.0, w * 0.04), Vec2::new(w * 0.78, w * 0.7));
+            p.rect_stroke(b, CornerRadius::same(2), s, StrokeKind::Middle);
+            p.line_segment([b.left_top() + Vec2::new(0.0, w * 0.2), b.right_top() + Vec2::new(0.0, w * 0.2)], s);
         }
         Icon::Settings => {
             p.circle_stroke(cx, w * 0.16, s);
@@ -332,7 +352,14 @@ impl ShaleApp {
                     ui.label(egui::RichText::new("Open a folder as vault").size(16.0).color(theme::palette().text));
                     ui.label(muted("Any folder works, including an existing markdown vault. Type its path:"));
                     ui.add_space(6.0);
-                    ui.add_enabled(!self.vault_load.is_loading(), egui::TextEdit::singleline(&mut self.welcome_path).desired_width(f32::INFINITY));
+                    ui.horizontal(|ui| {
+                        let width = (ui.available_width() - 100.0).max(120.0);
+                        ui.add_enabled(!self.vault_load.is_loading(), egui::TextEdit::singleline(&mut self.welcome_path).desired_width(width));
+                        // the same choice as Open… in the vault dropdown (VAULT-033, PICK-001)
+                        if ui.add_enabled(!self.vault_load.is_loading(), egui::Button::new("Choose…")).on_hover_text("Choose the folder with the file picker").clicked() {
+                            self.ask_vault_folder(crate::vault_menu::Purpose::Open);
+                        }
+                    });
                     ui.add_space(8.0);
                     ui.add_enabled_ui(!self.vault_load.is_loading(), |ui| {
                         ui.horizontal(|ui| {
@@ -415,6 +442,7 @@ impl ShaleApp {
             let panel = egui::Panel::left("left-sidebar").default_size(left).size_range(LEFT_RANGE);
             let panel = if std::mem::take(&mut self.side.reset_widths[0]) { panel.exact_size(LEFT_WIDTH) } else { panel };
             let shown = panel.frame(egui::Frame::new().fill(theme::palette().bg_secondary).inner_margin(egui::Margin::symmetric(8, 8)).stroke(Stroke::new(1.0, theme::palette().border))).show(ui, |ui| {
+                self.vault_strip(ui);
                 self.left_sidebar(ui);
             });
             self.keep_width(ui, shown.response.rect.width(), true);
@@ -527,6 +555,7 @@ impl ShaleApp {
                 if icon_button(ui, Icon::Settings, 30.0, false, "Settings and vault (Ctrl+,)").clicked() {
                     self.open_settings(crate::settings::last_tab(ui.ctx()));
                 }
+                self.ribbon_vault(ui);
                 let right = icon_button(ui, Icon::SidebarRight, 30.0, false, "Toggle right sidebar");
                 badges.paint(ui, right.rect, crate::keys::Action::SidebarRight);
                 if right.clicked() {
@@ -560,6 +589,7 @@ impl ShaleApp {
             Item::Mail => self.actions.push(Action::ShowView(View::Mail)),
             Item::Tasks => self.actions.push(Action::ShowView(View::Tasks)),
             Item::Boards => self.actions.push(Action::ShowView(View::Boards)),
+            Item::Keymap => self.actions.push(Action::ShowView(View::Keymap)),
             Item::Social => self.actions.push(Action::ShowView(View::Social(None))),
             Item::Import => self.open_import(vec![], vec![], None),
             Item::Drawing => {
@@ -592,6 +622,7 @@ impl ShaleApp {
             View::Tasks => "Tasks".into(),
             View::Graph => "Graph".into(),
             View::Boards => "Boards".into(),
+            View::Keymap => "Keymap".into(),
             View::Calendar => "Calendar".into(),
             View::Mail => "Mail".into(),
             View::SettingsFile => "Settings file".into(),
@@ -886,6 +917,7 @@ impl ShaleApp {
             }
             View::Tasks => self.tasks_view(ui),
             View::Boards => self.boards_view(ui),
+            View::Keymap => self.keymap_view_tab(ui),
             View::SettingsFile => self.settings_file_view(ui),
             View::Social(f) => self.social_view(ui, f.clone()),
             View::Calendar => {
