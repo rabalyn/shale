@@ -1,0 +1,8 @@
+name = "TU Dresden: netd-tud teaching thesis"
+version = "4d1719b"
+imported_at = "2026-11-25"
+
+[source]
+kind = "github"
+repo = "netd-tud/teaching-thesis-template"
+reference = "4d1719be8ccc52ef433d7f9e3a1de8f3617df17b"

@@ -1,0 +1,27 @@
+% tudscr-koma-compat.sty: TUD-Script 2.06o (2022) with the KOMA-Script of today. Load it before
+% \documentclass{tudscrreprt} (kind: before_class).
+%  1. tudscr calls \At@startsection, which KOMA-Script keeps only under `version=first` (that
+%     level makes tudscr stop, as does any other that is too low): map it to the hook
+%     heading/postinit, as KOMA-Script's own deprecation notice says.
+%  2. tudscr hands a macro to the contents through \BeforeTOCHead/\AfterTOCHead under the name
+%     \@tempc, which KOMA-Script's \tocbasic@listhead uses itself in between: give it a name of
+%     its own.
+\NeedsTeXFormat{LaTeX2e}
+\ProvidesPackage{tudscr-koma-compat}[2026/11/25 TUD-Script with current KOMA-Script]
+\RequirePackage{etoolbox}
+\makeatletter
+\providecommand*{\At@startsection}[1]{%
+  \AddtoDoHook{heading/postinit}{\scr@doonlyifstyleofargis{#1}{section}}%
+}
+\newcommand*{\tud@compat@patchtempc}[1]{%
+  \expandafter\patchcmd\csname #1\endcsname{\@tempc}{\tud@compat@tempc}{}{}%
+}
+\AtBeginDocument{%
+  \@ifundefined{tb@toc@beforehead@hook}{}{%
+    \tud@compat@patchtempc{tb@toc@beforehead@hook}%
+    \tud@compat@patchtempc{tb@toc@beforehead@hook}%
+    \tud@compat@patchtempc{tb@toc@afterhead@hook}%
+  }%
+}
+\makeatother
+\endinput

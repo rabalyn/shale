@@ -1,0 +1,8 @@
+name = "kaobook"
+version = "22225a1"
+imported_at = "2026-11-25"
+
+[source]
+kind = "github"
+repo = "fmarotta/kaobook"
+reference = "22225a174f1b667a50c0a80afb48c498e8126dc1"

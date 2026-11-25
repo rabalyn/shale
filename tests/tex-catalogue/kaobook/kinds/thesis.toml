@@ -1,0 +1,31 @@
+# kaobook (Federico Marotta): scrbook with a wide margin for notes, citations and small figures. # is a \chapter.
+name = "Book"
+description = "Book or thesis with a margin column (class kaobook)"
+mapping = "book"
+class = "kaobook"
+before_class = ["\\RequirePackage{kaobook-shale}"]
+options = ["fontsize=10pt", "twoside=false", "secnumdepth=1"]
+preamble = ["\\usepackage[{language}]{babel}", "\\usepackage{kaobiblio}", "\\usepackage{kaorefs}"]
+
+[[fields]]
+key = "title"
+label = "Title"
+command = "title"
+required = true
+
+[[fields]]
+key = "author"
+label = "Author"
+command = "author"
+required = true
+
+[[fields]]
+key = "date"
+label = "Date"
+command = "date"
+default = "\\today"
+
+[[fields]]
+key = "publisher"
+label = "Publisher"
+command = "publishers"

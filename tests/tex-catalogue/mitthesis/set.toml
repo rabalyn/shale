@@ -1,0 +1,7 @@
+name = "MIT: mitthesis"
+version = "1.25"
+imported_at = "2026-11-25"
+
+[source]
+kind = "ctan"
+url = "https://mirrors.ctan.org/macros/latex/contrib/mitthesis.zip"

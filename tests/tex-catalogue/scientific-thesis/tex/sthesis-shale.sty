@@ -1,0 +1,29 @@
+% sthesis-shale.sty: scientific-thesis-cover (Uni Stuttgart, Uni Hamburg, TH Ulm) takes its values as
+% package options. This package keeps the values the one-argument setters get and loads
+% scientific-thesis-cover with them at \begin{document}; \maketitle prints cover page and affirmation.
+\NeedsTeXFormat{LaTeX2e}
+\ProvidesPackage{sthesis-shale}[2026/11/25 scientific-thesis-cover setters for Shale]
+\makeatletter
+\gdef\sth@title{}\gdef\sth@author{}\gdef\sth@type{bachelor}\gdef\sth@institute{fac}\gdef\sth@department{}\gdef\sth@number{}
+\gdef\sth@program{cs}\gdef\sth@examiner{}\gdef\sth@advisor{}\gdef\sth@start{}\gdef\sth@end{}\gdef\sth@language{german}
+\newcommand{\SthTitle}[1]{\gdef\sth@title{#1}}
+\newcommand{\SthAuthor}[1]{\gdef\sth@author{#1}}
+\newcommand{\SthType}[1]{\gdef\sth@type{#1}}
+\newcommand{\SthInstitute}[1]{\gdef\sth@institute{#1}}
+\newcommand{\SthDepartment}[1]{\gdef\sth@department{#1}}
+\newcommand{\SthNumber}[1]{\gdef\sth@number{#1}}
+\newcommand{\SthProgramme}[1]{\gdef\sth@program{#1}}
+\newcommand{\SthExaminer}[1]{\gdef\sth@examiner{#1}}
+\newcommand{\SthAdvisor}[1]{\gdef\sth@advisor{#1}}
+\newcommand{\SthStartDate}[1]{\gdef\sth@start{#1}}
+\newcommand{\SthEndDate}[1]{\gdef\sth@end{#1}}
+\newcommand{\SthLanguage}[1]{\gdef\sth@language{#1}}
+\AtBeginDocument{%
+  \edef\sth@opts{title={\unexpanded\expandafter{\sth@title}},author={\unexpanded\expandafter{\sth@author}},type={\sth@type},institute={\sth@institute},%
+    department={\unexpanded\expandafter{\sth@department}},number={\sth@number},studyprogram={\sth@program},examiner={\unexpanded\expandafter{\sth@examiner}},%
+    advisor={\unexpanded\expandafter{\sth@advisor}},startdate={\sth@start},enddate={\sth@end},language={\sth@language}}%
+  \expandafter\RequirePackage\expandafter[\sth@opts]{scientific-thesis-cover}%
+}
+\renewcommand{\maketitle}{\Coverpage\Affirmation}
+\makeatother
+\endinput

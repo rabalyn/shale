@@ -1,0 +1,8 @@
+name = "TU Dresden: TUD-Script"
+version = "2ef1351"
+imported_at = "2026-11-25"
+
+[source]
+kind = "github"
+repo = "tud-cd/tudscr"
+reference = "2ef1351a2245297fa3192f1d0128fd7cd054b4c5"
