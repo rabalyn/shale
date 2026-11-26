@@ -83,13 +83,21 @@ done
 failed=()
 made=0
 tmp=$(mktemp -d)
-trap 'rm -rf "$tmp"' EXIT
+# the fixtures are used from a copy in /tmp: a file dropped on the window shows its path
+# (the import dialog), which must not be a path below the person's home folder
+# (a fixed name, so the picture does not change from run to run; one regen at a time uses it)
+fixtures="/tmp/shale-fixtures"
+exec 8>"$fixtures.lock"
+flock 8
+rm -rf "$fixtures"
+cp -r "$here/fixtures" "$fixtures"
+trap 'rm -rf "$tmp" "$fixtures"' EXIT
 
 while IFS=$'\001' read -r name size view steps vault env; do
     if [ ${#wanted[@]} -gt 0 ] && [[ ! " ${wanted[*]} " == *" $name "* ]]; then
         continue
     fi
-    steps=${steps//\{fixtures\}/$here/fixtures}
+    steps=${steps//\{fixtures\}/$fixtures}
     args=("$mode" "$tmp/$name.$ext" --size "$size")
     [ -n "$view" ] && args+=(--view "$view")
     [ -n "$steps" ] && args+=(--keys "$steps")
@@ -105,7 +113,7 @@ while IFS=$'\001' read -r name size view steps vault env; do
     # the env words one by one; {fixtures} is this folder's fixtures (a path that may have spaces)
     read -ra words <<< "$env"
     for w in "${words[@]}"; do
-        runner+=("${w//\{fixtures\}/$here/fixtures}")
+        runner+=("${w//\{fixtures\}/$fixtures}")
     done
     if [ "${SHALE_REGEN_DISPLAY:-}" = host ]; then
         launch=("${runner[@]}" "$shale" "${args[@]}")
