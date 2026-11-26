@@ -56,6 +56,47 @@ pub(super) fn fill_fields(kind: &KindManifest) -> BTreeMap<String, String> {
         .collect()
 }
 
+/// The values of the fields of `kind` that the front matter does not give and that are required, and
+/// nothing else: every optional field stays empty and keeps only the default of the kind (TEX-100).
+pub(super) fn fill_required_fields(kind: &KindManifest) -> BTreeMap<String, String> {
+    let required: Vec<&str> = kind.fields.iter().filter(|f| f.required).map(|f| f.key.as_str()).collect();
+    fill_fields(kind).into_iter().filter(|(k, _)| required.contains(&k.as_str())).collect()
+}
+
+/// The sample note with only a title and an author in its front matter: no subtitle and no date (TEX-100).
+pub(super) fn required_note() -> String {
+    SAMPLE_NOTE.lines().filter(|l| !l.starts_with("subtitle:") && !l.starts_with("date:")).collect::<Vec<_>>().join("\n") + "\n"
+}
+
+/// What a page must not say when only the required fields are set (TEX-100): a template's own error
+/// text for a field left empty, a label with nothing after it, a year that is neither this one nor the next.
+/// `text` is the text of a page.
+pub(super) fn empty_field_problems(text: &str, this_year: u32) -> Vec<String> {
+    let flat: String = text.chars().filter(|c| !c.is_whitespace()).collect();
+    let mut found: Vec<String> = ["notspecified", "required!", "ThemaB"].iter().filter(|w| flat.contains(*w)).map(|w| format!("the text has {w:?}")).collect();
+    // a year that is neither this one nor the next (a degree date may roll over) was written into the adapter
+    for year in 2024..=2040u32 {
+        if year != this_year && year != this_year + 1 && flat.contains(&year.to_string()) {
+            found.push(format!("the text has the fixed year {year}"));
+        }
+    }
+    found
+}
+
+/// The current year (UTC), from the clock, without a date library.
+pub(super) fn current_year() -> u32 {
+    let days = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs() / 86_400).unwrap_or(0) as i64;
+    // civil-from-days (Howard Hinnant): the year of a day count since 1970-01-01
+    let z = days + 719_468;
+    let era = z.div_euclid(146_097);
+    let doe = z.rem_euclid(146_097);
+    let yoe = (doe - doe / 1460 + doe / 36_524 - doe / 146_096) / 365;
+    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
+    let mp = (5 * doy + 2) / 153;
+    let month = if mp < 10 { mp + 3 } else { mp - 9 };
+    (yoe + era * 400 + i64::from(month <= 2)) as u32
+}
+
 /// The `.bib` file of the sample note: the one of the sample thesis (`src/testdata/tex/thesis/`).
 pub(super) const SAMPLE_BIB: &str = include_str!("../../testdata/tex/thesis/refs.bib");
 
@@ -337,4 +378,30 @@ fn tex_080_an_entry_that_is_broken_is_refused() {
 /// The 11 kinds of the TU Darmstadt entry, for tests of the writer, the sets and the dialogs.
 pub(super) fn tuda_kinds() -> &'static [(&'static str, &'static str)] {
     &catalogue::entry("tuda").unwrap().kinds
+}
+
+// spec: TEX-100
+#[test]
+fn tex_100_the_required_only_run_sets_only_the_required_fields_and_gives_no_subtitle_or_date() {
+    let kind = KindManifest::parse(
+        "name = \"x\"\nmapping = \"book\"\nclass = \"scrbook\"\n[[fields]]\nkey = \"title\"\ncommand = \"title\"\nrequired = true\n[[fields]]\nkey = \"betreuer\"\ncommand = \"Betreuer\"\nrequired = true\n[[fields]]\nkey = \"matr\"\ncommand = \"Matr\"\n[[fields]]\nkey = \"type\"\ncommand = \"Type\"\nchoices = [\"BA\", \"SA\"]\n",
+    )
+    .unwrap();
+    let filled = fill_required_fields(&kind);
+    assert_eq!(filled.keys().map(String::as_str).collect::<Vec<_>>(), vec!["betreuer"], "only the required field the front matter does not give");
+    let note = required_note();
+    assert!(note.contains("title: ") && note.contains("author: ") && !note.contains("subtitle:") && !note.contains("date:"));
+    assert!(note.contains("# Einleitung"), "the body is the sample's");
+}
+
+// spec: TEX-100
+#[test]
+fn tex_100_a_page_that_says_an_error_text_or_a_fixed_year_is_found() {
+    assert!(empty_field_problems("Master thesis, Hagenberg", 2026).is_empty());
+    assert_eq!(empty_field_problems("Place of study not specified!", 2026).len(), 1);
+    assert_eq!(empty_field_problems("Year of submission: 2029", 2026).len(), 1);
+    assert!(empty_field_problems("Year of submission: 2027", 2026).is_empty(), "the next year may come from a rolled-over date");
+    assert!(empty_field_problems("Year of submission: 2029", 2029).is_empty());
+    assert_eq!(empty_field_problems("Thema B:", 2026).len(), 1);
+    assert!((2026..2200).contains(&current_year()));
 }

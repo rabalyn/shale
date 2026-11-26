@@ -26,7 +26,7 @@ use std::path::{Path, PathBuf};
 struct Row {
     set: String,
     kind: String,
-    /// `sample` or `starter`.
+    /// `sample`, `required` (only the required fields set, TEX-100) or `starter`.
     note: &'static str,
     ok: bool,
     pages: usize,
@@ -72,7 +72,7 @@ fn one_line(text: &str) -> String {
 /// Export `text` as one kind of a set and compile it; the files go to `out` as `<kind><tag>.…`.
 fn export_kind(vault: &crate::vault::Vault, set: &SetInfo, kind_id: &str, kind: &KindManifest, out: &Path, n: &Note) -> Row {
     let mut row = Row { set: set.id.clone(), kind: kind_id.to_string(), note: n.label, ok: false, pages: 0, error: String::new() };
-    let name = if n.label == "starter" { format!("{kind_id}.starter") } else { kind_id.to_string() };
+    let name = if n.label == "sample" { kind_id.to_string() } else { format!("{kind_id}.{}", n.label) };
     let opts = ExportOptions { toc: true, ..ExportOptions::for_note() };
     let request = Request { vault, rel: Path::new("Beispiel.md"), text: n.text, opts: &opts, set, kind, fields: n.given, fonts: None };
     let doc = match std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| write(&request))) {
@@ -92,13 +92,22 @@ fn export_kind(vault: &crate::vault::Vault, set: &SetInfo, kind_id: &str, kind: 
         Ok(compiled) => {
             let pdf = compiled.output.pdf;
             let _ = std::fs::write(out.join(format!("{name}.pdf")), &pdf);
+            let texts = page_texts(pdf.clone());
             let _ = std::fs::write(out.join(format!("{name}.log-tail.txt")), compiled.output.warnings.join("\n"));
-            row.pages = page_texts(pdf).len();
+            row.pages = texts.len();
             row.ok = row.pages > 0;
             if !row.ok {
                 row.error = "the PDF has no page".into();
             }
             render(&out.join(format!("{name}.pdf")), &out.join(&name), "1", "3");
+            if n.label == "required" {
+                // nothing the person left empty may show on a page (TEX-100)
+                let found: Vec<String> = texts.iter().take(6).flat_map(|t| empty_field_problems(t, current_year())).collect();
+                if !found.is_empty() {
+                    row.ok = false;
+                    row.error = one_line(&found.join(", "));
+                }
+            }
         }
         Err(e) => {
             let _ = std::fs::write(out.join(format!("{name}.log-tail.txt")), &e.log_tail);
@@ -114,7 +123,7 @@ fn render(pdf: &Path, prefix: &Path, first: &str, last: &str) {
     let _ = std::process::Command::new("pdftoppm").args(["-r", "50", "-f", first, "-l", last, "-png"]).arg(pdf).arg(prefix).output();
 }
 
-// spec: TEX-062, TEX-063
+// spec: TEX-062, TEX-063, TEX-100
 #[test]
 #[ignore = "needs the container and the fetched sets: scripts/tex-catalogue.sh fetch, image, run"]
 fn tex_catalogue_tex_062_exports_the_sample_note_through_every_kind_of_every_fetched_set() {
@@ -170,6 +179,8 @@ fn tex_catalogue_tex_062_exports_the_sample_note_through_every_kind_of_every_fet
         let out = out_root.join(&set.id);
         for (kind_id, kind) in &set.kinds {
             let mut results = vec![export_kind(&vault, set, kind_id, kind, &out, &Note { label: "sample", text: SAMPLE_NOTE, given: &fill_fields(kind) })];
+            // only the required fields set, the optional ones empty (TEX-100)
+            results.push(export_kind(&vault, set, kind_id, kind, &out, &Note { label: "required", text: &required_note(), given: &fill_required_fields(kind) }));
             if let Some((_, text)) = starters(&fetched.join(&set.id)).into_iter().find(|(k, _)| k == kind_id) {
                 // the starter's own vault: its `refs.bib` and the like, not the sample's
                 let extra = starter_files(&fetched.join(&set.id));
