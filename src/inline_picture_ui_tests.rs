@@ -32,7 +32,7 @@ impl Frame {
 /// frames after the first ones, which wait for the pictures.
 fn read(text: &str, frames: Vec<Vec<Event>>) -> Frame {
     let d = test_dir::TestDir::new("inline-picture");
-    crate::vault::write_sample_vault(&d).unwrap();
+    crate::userguide::write_demo_vault(&d).unwrap();
     image::RgbaImage::from_pixel(40, 30, image::Rgba([230, 20, 20, 255])).save(d.join("icon.png")).unwrap();
     image::RgbaImage::from_pixel(3000, 30, image::Rgba([20, 20, 230, 255])).save(d.join("wide.png")).unwrap();
     std::fs::write(d.join("broken.png"), b"no picture").unwrap();
@@ -50,7 +50,7 @@ fn read(text: &str, frames: Vec<Vec<Event>>) -> Frame {
         let raw = RawInput { screen_rect: Some(Rect::from_min_size(Pos2::ZERO, egui::Vec2::new(700.0, 500.0))), time: Some(time), events, ..Default::default() };
         let mut out = ctx.run_ui(raw, |ui| {
             egui::ScrollArea::vertical().show(ui, |ui| {
-                show(ui, text, &v, Path::new("Welcome.md"), &mut Caches { scenes: &mut scenes, media: &media }, (15.0, true), &Extras::default());
+                show(ui, text, &v, Path::new("Start here.md"), &mut Caches { scenes: &mut scenes, media: &media }, (15.0, true), &Extras::default());
             });
         });
         out.textures_delta.clear();

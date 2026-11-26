@@ -1639,10 +1639,10 @@ mod tests {
     #[test]
     fn the_reading_view_draws_a_table_as_a_grid_and_its_links_work() {
         let d = test_dir::TestDir::new("reader-table");
-        crate::vault::write_sample_vault(&d).unwrap();
+        crate::userguide::write_demo_vault(&d).unwrap();
         let v = Vault::open(&d).unwrap();
         // the table's comment line (EDIT-030) is not shown
-        let text = "before\n\n<!-- shale-table edit=raw cols=200,90 -->\n| Name | Note |\n|---|:-:|\n| `a|b` | [[Ideas]] |\n\nafter";
+        let text = "before\n\n<!-- shale-table edit=raw cols=200,90 -->\n| Name | Note |\n|---|:-:|\n| `a|b` | [[Notes and links]] |\n\nafter";
         let (mut scenes, media) = (SceneCache::default(), crate::media::MediaPlayer::default());
         let ctx = egui::Context::default();
         let mut time = 0.0;
@@ -1651,7 +1651,7 @@ mod tests {
             let raw = RawInput { screen_rect: Some(Rect::from_min_size(Pos2::ZERO, egui::Vec2::new(700.0, 500.0))), time: Some(time), events, ..Default::default() };
             let mut action = None;
             let mut out = ctx.run_ui(raw, |ui| {
-                action = show(ui, text, &v, Path::new("Welcome.md"), &mut Caches { scenes: &mut scenes, media: &media }, (15.0, true), &Extras::default());
+                action = show(ui, text, &v, Path::new("Start here.md"), &mut Caches { scenes: &mut scenes, media: &media }, (15.0, true), &Extras::default());
             });
             out.textures_delta.clear();
             (action, shapes_text(&out.shapes))
@@ -1659,7 +1659,7 @@ mod tests {
         frame(vec![]);
         let (_, painted) = frame(vec![]);
         let names: Vec<&str> = painted.iter().map(|(t, _)| t.as_str()).collect();
-        for cell in ["Name", "Note", "a|b", "Ideas", "before", "after"] {
+        for cell in ["Name", "Note", "a|b", "Notes and links", "before", "after"] {
             assert!(names.contains(&cell), "{cell} is painted on its own: {names:?}");
         }
         assert!(!names.iter().any(|t| t.contains('|') && t.len() > 3), "no raw table text: {names:?}");
@@ -1667,11 +1667,11 @@ mod tests {
         // its sizes are used (EDIT-031): the first column is 200 points wide
         let (name, note) = (painted.iter().find(|(t, _)| t == "Name").unwrap().1, painted.iter().find(|(t, _)| t == "Note").unwrap().1);
         assert!(note.center().x - name.left() > 200.0, "{name:?} {note:?}");
-        let at = painted.iter().find(|(t, _)| t == "Ideas").unwrap().1.center();
+        let at = painted.iter().find(|(t, _)| t == "Notes and links").unwrap().1.center();
         let click = |pressed| vec![Event::PointerMoved(at), Event::PointerButton { pos: at, button: PointerButton::Primary, pressed, modifiers: Modifiers::NONE }];
         frame(click(true));
         match frame(click(false)).0 {
-            Some(ReaderAction::OpenLink { target, .. }) => assert_eq!(target, "Ideas"),
+            Some(ReaderAction::OpenLink { target, .. }) => assert_eq!(target, "Notes and links"),
             _ => panic!("clicking the link in the table did nothing"),
         }
     }
@@ -1691,7 +1691,7 @@ mod tests {
                 egui::ScrollArea::vertical().show(ui, |ui| {
                     // the target is asked for in the first frame only, as the app does
                     let e = Extras { numbers: extras.numbers.clone(), scroll_to: extras.scroll_to.filter(|_| n == 0), properties: extras.properties, folds: None, thesis: extras.thesis.clone(), formula_menu: extras.formula_menu };
-                    action = show(ui, text, v, Path::new("Welcome.md"), &mut Caches { scenes: &mut scenes, media: &media }, (15.0, true), &e);
+                    action = show(ui, text, v, Path::new("Start here.md"), &mut Caches { scenes: &mut scenes, media: &media }, (15.0, true), &e);
                 });
             });
             out.textures_delta.clear();
@@ -1704,7 +1704,7 @@ mod tests {
     #[test]
     fn the_reading_view_draws_the_numbers_of_the_headings_before_their_text() {
         let d = test_dir::TestDir::new("reader-numbers");
-        crate::vault::write_sample_vault(&d).unwrap();
+        crate::userguide::write_demo_vault(&d).unwrap();
         let v = Vault::open(&d).unwrap();
         let text = "# Title\n## Plan\n### Step\n## Next\n";
         let (_, painted) = read(&v, text, &Extras { numbers: Extras::numbers_of(text, true), scroll_to: None, ..Default::default() }, vec![vec![]]);
@@ -1724,14 +1724,14 @@ mod tests {
     #[test]
     fn a_heading_link_in_the_reading_view_carries_its_heading_and_the_view_scrolls_to_a_heading() {
         let d = test_dir::TestDir::new("reader-heading");
-        crate::vault::write_sample_vault(&d).unwrap();
+        crate::userguide::write_demo_vault(&d).unwrap();
         let v = Vault::open(&d).unwrap();
-        for (link, shown) in [("[[Ideas#Top part]]", "Ideas > Top part"), ("[to](Ideas.md#Top%20part)", "to")] {
+        for (link, shown) in [("[[Notes and links#Top part]]", "Notes and links > Top part"), ("[to](Notes and links.md#Top%20part)", "to")] {
             let (_, painted) = read(&v, link, &Extras::default(), vec![vec![]]);
             let at = painted.iter().find(|(t, _)| t == shown).unwrap_or_else(|| panic!("{shown} is painted: {painted:?}")).1.center();
             let click = |pressed| vec![Event::PointerMoved(at), Event::PointerButton { pos: at, button: PointerButton::Primary, pressed, modifiers: Modifiers::NONE }];
             match read(&v, link, &Extras::default(), vec![click(true), click(false)]).0 {
-                Some(ReaderAction::OpenLink { target, heading, .. }) => assert_eq!((target.as_str(), heading.as_deref()), ("Ideas", Some("Top part")), "{link}"),
+                Some(ReaderAction::OpenLink { target, heading, .. }) => assert_eq!((target.as_str(), heading.as_deref()), ("Notes and links", Some("Top part")), "{link}"),
                 _ => panic!("clicking {link} did nothing"),
             }
         }
@@ -1811,19 +1811,19 @@ mod tests {
     // spec: EDIT-050
     #[test]
     fn a_definition_shows_its_label_raised_and_its_text_smaller_with_its_links_working() {
-        let line = "[^a]:   See **bold** [[Ideas]] and[^a]";
+        let line = "[^a]:   See **bold** [[Notes and links]] and[^a]";
         let notes = markdown::find_footnotes(line);
         let _defined = markdown::DefinedFootnotes::set(notes.defined());
         let links: Vec<(LinkSpan, bool)> = markdown::find_links(line).into_iter().map(|l| (l, true)).collect();
         let def = &notes.defs[0];
         let (job, spans, _, _) = footnote_def_painted(line, &def.label, &def.marker, &links, 15.0, theme::palette().text);
-        assert_eq!(job.text, "a See bold Ideas anda");
+        assert_eq!(job.text, "a See bold Notes and links anda");
         let label = format_at(&job, "a See");
         assert_eq!((label.valign, label.color, label.font_id.size), (egui::Align::TOP, theme::palette().link, 15.0 * FOOTNOTE_TEXT * SCRIPT_SCALE));
         assert_eq!(format_at(&job, "See").font_id.size, 15.0 * FOOTNOTE_TEXT);
         assert_eq!(format_at(&job, "bold").color, theme::palette().text_strong);
         let kinds: Vec<(Range<usize>, Option<Foot>, String)> = spans.iter().map(|(r, l, _)| (r.clone(), footnote_of(l).map(|f| f.0), l.target.clone())).collect();
-        assert_eq!(kinds, [(0..1, Some(Foot::Definition), "a".to_string()), (11..16, None, "Ideas".to_string()), (20..21, Some(Foot::Reference), "a".to_string())]);
+        assert_eq!(kinds, [(0..1, Some(Foot::Definition), "a".to_string()), (11..26, None, "Notes and links".to_string()), (30..31, Some(Foot::Reference), "a".to_string())]);
         // an indented line that goes on with it is smaller text
         let (job, _, _, _) = footnote_text_painted("    more *text*", &[], 15.0, theme::palette().text);
         assert_eq!(job.text, "more text");
@@ -1855,7 +1855,7 @@ mod tests {
     #[test]
     fn a_click_on_a_footnote_mark_scrolls_to_its_definition_and_back() {
         let d = test_dir::TestDir::new("reader-footnote");
-        crate::vault::write_sample_vault(&d).unwrap();
+        crate::userguide::write_demo_vault(&d).unwrap();
         let v = Vault::open(&d).unwrap();
         let text = "Claim[^1] here.\n\n".to_string() + &"filler\n".repeat(80) + "\n[^1]: The body\n    and more\n\n" + &"after\n".repeat(40);
         let (mut scenes, media) = (SceneCache::default(), crate::media::MediaPlayer::default());
@@ -1868,7 +1868,7 @@ mod tests {
                 let raw = RawInput { screen_rect: Some(Rect::from_min_size(Pos2::ZERO, egui::Vec2::new(700.0, 500.0))), time: Some(time), events: if k == 0 { events.clone() } else { vec![] }, ..Default::default() };
                 let mut out = ctx.run_ui(raw, |ui| {
                     egui::ScrollArea::vertical().show(ui, |ui| {
-                        show(ui, &text, &v, Path::new("Welcome.md"), &mut Caches { scenes: &mut scenes, media: &media }, (15.0, true), &Extras::default());
+                        show(ui, &text, &v, Path::new("Start here.md"), &mut Caches { scenes: &mut scenes, media: &media }, (15.0, true), &Extras::default());
                     });
                 });
                 out.textures_delta.clear();

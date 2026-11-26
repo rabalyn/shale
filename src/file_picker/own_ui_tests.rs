@@ -22,12 +22,12 @@ impl W {
         W { app, hl: Headless::new(), base }
     }
 
-    /// A window with the sample vault open (in `base/vault`).
+    /// A window with the user guide open (in `base/vault`).
     fn with_vault(tag: &str) -> W {
         let mut w = W::new(tag);
         let vault = w.base.join("vault");
         std::fs::create_dir_all(vault.join("Book")).unwrap();
-        crate::vault::write_sample_vault(&vault).unwrap();
+        crate::userguide::write_demo_vault(&vault).unwrap();
         std::fs::write(vault.join("Book").join("one.md"), "# One\n").unwrap();
         w.app = ShaleApp::build(Options { screenshot: None, vault: Some(vault), view: None, keys: None }, false);
         w.hl.settle(&mut w.app);
@@ -372,9 +372,9 @@ fn pick_010_browse_in_the_pdf_the_book_and_the_word_dialog_puts_the_answer_into_
         let chosen = w.base.join(format!("elsewhere-{what}.{ext}"));
         w.system_answers(vec![chosen.clone()]);
         match what {
-            "pdf" => w.app.open_export_dialog(std::path::Path::new("Welcome.md")),
+            "pdf" => w.app.open_export_dialog(std::path::Path::new("Start here.md")),
             "book" => w.app.open_export_folder_dialog(std::path::Path::new("Book")),
-            _ => w.app.open_docx_export_dialog(std::path::Path::new("Welcome.md")),
+            _ => w.app.open_docx_export_dialog(std::path::Path::new("Start here.md")),
         }
         w.hl.frames(&mut w.app, 6);
         assert_ne!(path_of(&w.app), chosen.to_string_lossy(), "{what}");

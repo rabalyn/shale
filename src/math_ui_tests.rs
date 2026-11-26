@@ -184,7 +184,7 @@ fn read(text: &str, frames: Vec<Vec<Event>>) -> (Vec<(String, Rect)>, Vec<Rect>,
 /// [`read`] in a vault that has these files too.
 fn read_with(text: &str, files: &[(&str, &[u8])], frames: Vec<Vec<Event>>) -> (Vec<(String, Rect)>, Vec<Rect>, egui::Context) {
     let d = test_dir::TestDir::new("math-reader");
-    crate::vault::write_sample_vault(&d).unwrap();
+    crate::userguide::write_demo_vault(&d).unwrap();
     for (name, bytes) in files {
         std::fs::write(d.join(name), bytes).unwrap();
     }
@@ -199,7 +199,7 @@ fn read_with(text: &str, files: &[(&str, &[u8])], frames: Vec<Vec<Event>>) -> (V
         let raw = RawInput { screen_rect: Some(Rect::from_min_size(Pos2::ZERO, egui::Vec2::new(700.0, 500.0))), time: Some(time), events, ..Default::default() };
         let mut out = ctx.run_ui(raw, |ui| {
             egui::ScrollArea::vertical().show(ui, |ui| {
-                show(ui, text, &v, Path::new("Welcome.md"), &mut Caches { scenes: &mut scenes, media: &media }, (15.0, true), &Extras::default());
+                show(ui, text, &v, Path::new("Start here.md"), &mut Caches { scenes: &mut scenes, media: &media }, (15.0, true), &Extras::default());
             });
         });
         out.textures_delta.clear();

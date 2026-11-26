@@ -60,6 +60,12 @@ fn unpack(files: Files, dest: &Path) -> io::Result<()> {
     Ok(())
 }
 
+/// The made-up demo vault of the screenshots (`--screenshot` without a recipe vault) and the fixture
+/// of the tests that need a vault with many linked notes: the user guide itself (#728).
+pub fn write_demo_vault(root: &Path) -> io::Result<()> {
+    unpack_into(EMBEDDED, root)
+}
+
 const NO_DATA_FOLDER: &str = "There is no data folder on this computer to keep a copy of the user guide in.";
 
 /// Write the files of `files` below `dest` (made when it is not there), keeping every file that is

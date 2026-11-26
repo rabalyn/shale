@@ -9,9 +9,9 @@ use std::path::Path;
 #[test]
 fn the_header_icon_flips_the_preview_and_typing_still_edits() {
     let dir = test_dir::TestDir::new("preview-ui");
-    crate::vault::write_sample_vault(&dir).unwrap();
+    crate::userguide::write_demo_vault(&dir).unwrap();
     let mut app = ShaleApp::build(Options { screenshot: None, vault: Some(dir.to_path_buf()), view: None, keys: None }, false);
-    app.open(Path::new("Welcome.md"), false);
+    app.open(Path::new("Start here.md"), false);
     let mut hl = Headless::new();
     hl.frames(&mut app, 4);
     assert!(!app.cfg.live_preview, "off by default");
@@ -25,10 +25,10 @@ fn the_header_icon_flips_the_preview_and_typing_still_edits() {
     // the note stays editable
     app.tabbar.tabs[app.tabbar.active].editor.request_focus = true;
     hl.frames(&mut app, 3);
-    let before = app.notes.get(Path::new("Welcome.md")).unwrap().text.clone();
+    let before = app.notes.get(Path::new("Start here.md")).unwrap().text.clone();
     hl.frame(&mut app, vec![Event::Text("XYZ".into())]);
     hl.frames(&mut app, 2);
-    let after = &app.notes.get(Path::new("Welcome.md")).unwrap().text;
+    let after = &app.notes.get(Path::new("Start here.md")).unwrap().text;
     assert_eq!(after.len(), before.len() + 3, "typing in the preview edits the text");
     assert!(after.contains("XYZ"));
 

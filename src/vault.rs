@@ -1844,78 +1844,6 @@ fn walk(root: &Path, rel: &Path, files: &mut Vec<FileEntry>, folders: &mut Vec<P
     }
 }
 
-/// An Obsidian canvas for the demo vault (cards, a group, a web link and labelled edges).
-const SAMPLE_CANVAS: &str = r##"{
-	"nodes":[
-		{"id":"grp","type":"group","label":"This season","x":-40,"y":-60,"width":700,"height":300},
-		{"id":"plan","type":"file","file":"Projects/Garden plan.md","x":0,"y":0,"width":240,"height":70,"color":"4"},
-		{"id":"seeds","type":"text","text":"Order seeds\nby March","x":380,"y":0,"width":240,"height":70,"color":"3"},
-		{"id":"bed","type":"text","text":"Build raised bed","x":380,"y":140,"width":240,"height":70},
-		{"id":"ideas","type":"file","file":"Ideas.md","x":0,"y":320,"width":240,"height":70,"color":"6"},
-		{"id":"web","type":"link","url":"https://example.com","x":380,"y":320,"width":240,"height":70}
-	],
-	"edges":[
-		{"id":"e1","fromNode":"plan","fromSide":"right","toNode":"seeds","toSide":"left","label":"first"},
-		{"id":"e2","fromNode":"seeds","fromSide":"bottom","toNode":"bed","toSide":"top"},
-		{"id":"e3","fromNode":"ideas","fromSide":"top","toNode":"plan","toSide":"bottom","label":"grew from","color":"6"},
-		{"id":"e4","fromNode":"ideas","fromSide":"right","toNode":"web","toSide":"left","toEnd":"none"}
-	]
-}"##;
-
-/// Write the made-up demo vault of the screenshots (`--screenshot` without a recipe vault) and the
-/// fixture of many tests: links, tasks and a drawing. It is no longer offered to people: the sample
-/// vault is the user guide (DEV-020, VAULT-021).
-pub fn write_sample_vault(root: &Path) -> io::Result<()> {
-    fs::create_dir_all(root.join("Projects"))?;
-    let files: [(&str, &str); 6] = [
-        (
-            "Welcome.md",
-            "# Welcome to your vault\n\nThis vault is just a folder of plain **markdown** files.\n\n- Links to notes that exist are [[Ideas|blue]] like [[Ideas]].\n- Links to notes that don't exist yet are red, like [[Reading list]]. Click one to create it.\n- Type `[[` to get suggestions while you write.\n- Web links open in your browser: [an example site](https://example.com)\n\n![[z_media/sample-gradient.png]]\n\n## Things to try\n- [ ] Click a red link to create a note\n- [x] Open the vault\n- [ ] Draw something in [[Sketch.excalidraw]]\n- [ ] Open the task list from the left ribbon\n\n## Lists help you type\n1. [x] Press Enter at the end of a list item to start the next one\n2. [ ] Press Tab to indent it, Shift+Tab to bring it back\n3. [ ] In a heading, Tab adds a level and Shift+Tab removes one\n4. [ ] Alt+Up / Alt+Down moves the current line\n5. [ ] Type [! then ~/ to pick a picture from your home folder (Tab completes)\n\n![[Sketch.excalidraw]]\n\n#getting-started\n",
-        ),
-        (
-            "Ideas.md",
-            "A place for loose thoughts. Back to [[Welcome]].\n\n- [ ] Plan the [[Projects/Garden plan|garden]]\n- [ ] Write about [[Rust]] 📅 2026-12-01\n\n> Notes get more useful the more they link to each other.\n\n#ideas\n",
-        ),
-        (
-            "Projects/Garden plan.md",
-            "Linked from [[Ideas]].\n\n## Tasks\n- [x] Order seeds\n- [ ] Build raised bed\n- [ ] Ask about [[Compost]]\n\n#project\n",
-        ),
-        ("Daily log.md", "- Met with team, see [[Ideas]]\n- [ ] Follow up on [[Garden plan]]\n"),
-        ("Sketch.excalidraw", crate::drawing::SAMPLE_SCENE),
-        ("Overview.canvas", SAMPLE_CANVAS),
-    ];
-    for (name, content) in files {
-        let p = root.join(name);
-        if !p.exists() {
-            match fsutil::create_new(&p, content.as_bytes()) {
-                Err(e) if e.kind() == io::ErrorKind::AlreadyExists => {}
-                r => r?,
-            }
-        }
-    }
-    // a small generated picture, embedded in the welcome note
-    let pic = root.join("z_media/sample-gradient.png");
-    if !pic.exists() {
-        fs::create_dir_all(root.join("z_media"))?;
-        let img = image::RgbaImage::from_fn(480, 120, |x, y| {
-            let t = x as f32 / 480.0;
-            let wave = ((x as f32 / 30.0).sin() * 18.0 + 60.0) as u32;
-            if y.abs_diff(wave) < 3 {
-                image::Rgba([255, 255, 255, 255])
-            } else {
-                image::Rgba([(90.0 + 120.0 * t) as u8, (80.0 + 40.0 * (1.0 - t)) as u8, 230, 255])
-            }
-        });
-        let mut png = std::io::Cursor::new(Vec::new());
-        img.write_to(&mut png, image::ImageFormat::Png).map_err(io::Error::other)?;
-        match fsutil::create_new(&pic, png.get_ref()) {
-            Err(e) if e.kind() == io::ErrorKind::AlreadyExists => {}
-            r => r?,
-        }
-    }
-    Ok(())
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1949,13 +1877,16 @@ mod tests {
         test_dir::TestDir::new(&format!("test-{tag}"))
     }
 
-    /// The sample vault plus `Plain.excalidraw` (label "see [[Ideas]]", a `link` field to the
-    /// garden plan by path) and `Plugin.excalidraw.md` (the same, in the plugin's format).
+    /// The user guide plus `Plain.excalidraw` (label "see [[Notes and links]]", a `link` field to the
+    /// abstract of the thesis sample by path), `Plugin.excalidraw.md` (the same, in the plugin's
+    /// format) and `Overview.canvas` (file cards of both notes).
     fn vault_with_drawings(tag: &str) -> (test_dir::TestDir, Vault) {
         let d = temp_vault(tag);
-        write_sample_vault(&d).unwrap();
-        let mut scene = crate::drawing::Scene::parse(&crate::drawing::SAMPLE_SCENE.replace("\"Idea\"", "\"see [[Ideas]]\"")).unwrap();
-        scene.elements[3].extra.insert("link".into(), serde_json::json!("[[Projects/Garden plan]]"));
+        crate::userguide::write_demo_vault(&d).unwrap();
+        let mut scene = crate::drawing::Scene::parse(&crate::drawing::SAMPLE_SCENE.replace("\"Idea\"", "\"see [[Notes and links]]\"")).unwrap();
+        scene.elements[3].extra.insert("link".into(), serde_json::json!("[[Thesis sample/Abstract]]"));
+        let canvas = r#"{"nodes":[{"id":"a","type":"file","file":"Notes and links.md","x":0,"y":0,"width":240,"height":70},{"id":"b","type":"file","file":"Thesis sample/Abstract.md","x":0,"y":160,"width":240,"height":70}],"edges":[]}"#;
+        fs::write(d.join("Overview.canvas"), canvas).unwrap();
         fs::write(d.join("Plain.excalidraw"), scene.to_json()).unwrap();
         fs::write(d.join("Plugin.excalidraw.md"), crate::drawing::excalidraw_md::new_file(&scene)).unwrap();
         let v = Vault::open(&d).unwrap();
@@ -1974,7 +1905,7 @@ mod tests {
         let links = crate::markdown::find_links(text);
         assert_eq!(links.iter().map(|l| l.embed).collect::<Vec<_>>(), [false, false, true, true]);
         for l in &links {
-            assert_eq!(v.resolve(&l.target, Some(Path::new("Ideas.md"))), Some(PathBuf::from("Plugin.excalidraw.md")), "{}", l.target);
+            assert_eq!(v.resolve(&l.target, Some(Path::new("Notes and links.md"))), Some(PathBuf::from("Plugin.excalidraw.md")), "{}", l.target);
         }
         assert_eq!(v.resolve("Plain.excalidraw", None), Some(PathBuf::from("Plain.excalidraw")), "a plain drawing by its name");
     }
@@ -1983,29 +1914,29 @@ mod tests {
     #[test]
     fn drawings_and_canvases_link_like_notes() {
         let (d, v) = vault_with_drawings("drawing-links");
-        let bl = v.backlinks(Path::new("Ideas.md"));
+        let bl = v.backlinks(Path::new("Notes and links.md"));
         let from = |rel: &str| bl.iter().find(|(p, _)| p == Path::new(rel)).map(|(_, lines)| lines.iter().map(|l| l.1.clone()).collect::<Vec<_>>());
-        assert_eq!(from("Plain.excalidraw"), Some(vec!["see [[Ideas]]".to_string()]), "the label's text is the line");
-        assert_eq!(from("Plugin.excalidraw.md"), Some(vec!["see [[Ideas]]".to_string()]));
-        assert_eq!(from("Overview.canvas"), Some(vec!["[[Ideas.md]]".to_string()]), "canvas file cards count");
+        assert_eq!(from("Plain.excalidraw"), Some(vec!["see [[Notes and links]]".to_string()]), "the label's text is the line");
+        assert_eq!(from("Plugin.excalidraw.md"), Some(vec!["see [[Notes and links]]".to_string()]));
+        assert_eq!(from("Overview.canvas"), Some(vec!["[[Notes and links.md]]".to_string()]), "canvas file cards count");
         // the link field counts too, and the drawing has outgoing links
-        assert!(v.backlinks(Path::new("Projects/Garden plan.md")).iter().any(|(p, _)| p == Path::new("Plain.excalidraw")));
+        assert!(v.backlinks(Path::new("Thesis sample/Abstract.md")).iter().any(|(p, _)| p == Path::new("Plain.excalidraw")));
         let out: Vec<String> = v.outgoing(Path::new("Plain.excalidraw")).into_iter().map(|o| o.1).collect();
-        assert_eq!(out, vec!["Ideas".to_string(), "Projects/Garden plan".into()]);
+        assert_eq!(out, vec!["Notes and links".to_string(), "Thesis sample/Abstract".into()]);
         // graph edges from drawings and canvases
         let (nodes, edges) = v.graph(false);
         let at = |rel: &str| nodes.iter().position(|n| n.rel.as_deref() == Some(Path::new(rel))).unwrap();
         let edge = |a: &str, b: &str| edges.contains(&(at(a).min(at(b)), at(a).max(at(b))));
-        assert!(edge("Plain.excalidraw", "Ideas.md") && edge("Overview.canvas", "Ideas.md") && edge("Plugin.excalidraw.md", "Projects/Garden plan.md"));
+        assert!(edge("Plain.excalidraw", "Notes and links.md") && edge("Overview.canvas", "Notes and links.md") && edge("Plugin.excalidraw.md", "Thesis sample/Abstract.md"));
         // a drawing changed on disk is read again
         let mut v = v;
-        let changed = fs::read_to_string(d.join("Plain.excalidraw")).unwrap().replace("see [[Ideas]]", "see [[Daily log]]");
+        let changed = fs::read_to_string(d.join("Plain.excalidraw")).unwrap().replace("see [[Notes and links]]", "see [[Tasks]]");
         fs::write(d.join("Plain.excalidraw"), changed).unwrap();
         let later = std::time::SystemTime::now() + std::time::Duration::from_secs(5);
         fs::File::options().write(true).open(d.join("Plain.excalidraw")).unwrap().set_modified(later).unwrap();
         v.rescan();
-        assert!(v.backlinks(Path::new("Daily log.md")).iter().any(|(p, _)| p == Path::new("Plain.excalidraw")));
-        assert!(!v.backlinks(Path::new("Ideas.md")).iter().any(|(p, _)| p == Path::new("Plain.excalidraw")));
+        assert!(v.backlinks(Path::new("Tasks.md")).iter().any(|(p, _)| p == Path::new("Plain.excalidraw")));
+        assert!(!v.backlinks(Path::new("Notes and links.md")).iter().any(|(p, _)| p == Path::new("Plain.excalidraw")));
     }
 
     // spec: DRAW-017
@@ -2013,7 +1944,7 @@ mod tests {
     fn renaming_and_moving_update_drawings_but_not_canvases() {
         let (d, mut v) = vault_with_drawings("drawing-rename");
         let canvas_before = fs::read_to_string(d.join("Overview.canvas")).unwrap();
-        let done = v.rename(Path::new("Ideas.md"), Path::new("Thoughts.md"), true).unwrap();
+        let done = v.rename(Path::new("Notes and links.md"), Path::new("Thoughts.md"), true).unwrap();
         for rel in ["Plain.excalidraw", "Plugin.excalidraw.md"] {
             assert!(done.changed.contains(&PathBuf::from(rel)), "{rel}: {done:?}");
             assert!(texts(&v, rel).contains(&"see [[Thoughts]]".to_string()), "{rel}: {:?}", texts(&v, rel));
@@ -2028,11 +1959,11 @@ mod tests {
         // moving the garden plan: path links in drawings follow, the canvas is reported again
         fs::create_dir_all(d.join("Archive")).unwrap();
         v.rescan();
-        let (_, done) = v.move_into(Path::new("Projects/Garden plan.md"), Path::new("Archive")).unwrap();
+        let (_, done) = v.move_into(Path::new("Thesis sample/Abstract.md"), Path::new("Archive")).unwrap();
         assert!(done.changed.contains(&PathBuf::from("Plain.excalidraw")), "{done:?}");
         let link = |rel: &str| crate::drawing::Scene::read_file(&v.abs(Path::new(rel))).unwrap().elements[3].extra["link"].clone();
-        assert_eq!(link("Plain.excalidraw"), serde_json::json!("[[Archive/Garden plan]]"));
-        assert_eq!(link("Plugin.excalidraw.md"), serde_json::json!("[[Archive/Garden plan]]"));
+        assert_eq!(link("Plain.excalidraw"), serde_json::json!("[[Archive/Abstract]]"));
+        assert_eq!(link("Plugin.excalidraw.md"), serde_json::json!("[[Archive/Abstract]]"));
         assert_eq!(done.canvases, vec![PathBuf::from("Overview.canvas")]);
         assert_eq!(fs::read_to_string(d.join("Overview.canvas")).unwrap(), canvas_before);
     }
@@ -2041,19 +1972,19 @@ mod tests {
     #[test]
     fn resolve_and_backlinks() {
         let d = temp_vault("resolve");
-        write_sample_vault(&d).unwrap();
+        crate::userguide::write_demo_vault(&d).unwrap();
         let v = Vault::open(&d).unwrap();
-        assert!(v.exists("Ideas", None));
-        assert!(v.exists("ideas", None));
-        assert!(v.exists("Garden plan", None));
-        assert!(v.exists("Projects/Garden plan", None));
-        assert!(v.exists("Sketch.excalidraw", None));
+        assert!(v.exists("Notes and links", None));
+        assert!(v.exists("notes and links", None));
+        assert!(v.exists("Abstract", None));
+        assert!(v.exists("Thesis sample/Abstract", None));
+        assert!(v.exists("How notes connect.excalidraw", None));
         assert!(!v.exists("Reading list", None));
-        let bl = v.backlinks(Path::new("Ideas.md"));
+        let bl = v.backlinks(Path::new("Notes and links.md"));
         let srcs: Vec<_> = bl.iter().map(|b| rel_to_string(&b.0)).collect();
-        assert!(srcs.contains(&"Welcome.md".to_string()));
-        assert!(srcs.contains(&"Daily log.md".to_string()));
-        assert!(srcs.contains(&"Projects/Garden plan.md".to_string()));
+        assert!(srcs.contains(&"Start here.md".to_string()));
+        assert!(srcs.contains(&"Editor.md".to_string()));
+        assert!(srcs.contains(&"Glossary.md".to_string()));
     }
 
     // spec: LINK-007
@@ -2084,10 +2015,10 @@ mod tests {
     #[test]
     fn tasks_across_vault() {
         let d = temp_vault("tasks");
-        write_sample_vault(&d).unwrap();
+        crate::userguide::write_demo_vault(&d).unwrap();
         let v = Vault::open(&d).unwrap();
         let tasks = v.all_tasks();
-        assert!(tasks.len() >= 8);
+        assert!(tasks.len() >= 6);
         assert!(tasks.iter().any(|(_, t)| t.done));
         assert!(tasks.iter().any(|(_, t)| t.due.is_some()));
     }
@@ -2096,19 +2027,19 @@ mod tests {
     #[test]
     fn create_from_missing_link_and_rename() {
         let d = temp_vault("rename");
-        write_sample_vault(&d).unwrap();
+        crate::userguide::write_demo_vault(&d).unwrap();
         let mut v = Vault::open(&d).unwrap();
         let p = v.new_note_path(Path::new(""), "Reading list");
         assert_eq!(p, PathBuf::from("Reading list.md"));
         v.create_file(&p, "# Reading list\n").unwrap();
         assert!(v.exists("Reading list", None));
-        // rename Ideas -> Thoughts updates links elsewhere
-        let changed = v.rename(Path::new("Ideas.md"), Path::new("Thoughts.md"), true).unwrap();
+        // rename Notes and links -> Thoughts updates links elsewhere
+        let changed = v.rename(Path::new("Notes and links.md"), Path::new("Thoughts.md"), true).unwrap();
         assert!(!changed.changed.is_empty());
-        let welcome = &v.notes[Path::new("Welcome.md")].text;
-        assert!(welcome.contains("[[Thoughts|blue]]"));
-        assert!(welcome.contains("[[Thoughts]]"));
-        assert!(!v.exists("Ideas", None));
+        let start = &v.notes[Path::new("Start here.md")].text;
+        assert!(start.contains("[[Thoughts]]"));
+        assert!(!start.contains("[[Notes and links]]"));
+        assert!(!v.exists("Notes and links", None));
         // duplicate name gets a number
         let p2 = v.new_note_path(Path::new(""), "Thoughts");
         assert_eq!(p2, PathBuf::from("Thoughts 1.md"));
@@ -2168,7 +2099,8 @@ mod tests {
     #[test]
     fn graph_has_edges() {
         let d = temp_vault("graph");
-        write_sample_vault(&d).unwrap();
+        crate::userguide::write_demo_vault(&d).unwrap();
+        fs::write(d.join("Draft.md"), "Still to do: [[Reading list]]\n").unwrap();
         let v = Vault::open(&d).unwrap();
         let (nodes, edges) = v.graph(true);
         assert!(nodes.iter().any(|n| n.rel.is_none() && n.label == "Reading list"));
@@ -2352,31 +2284,31 @@ mod tests {
     #[test]
     fn net_013_a_scan_reads_only_the_files_whose_stamp_changed() {
         let d = temp_vault("scan-reads");
-        write_sample_vault(&d).unwrap();
+        crate::userguide::write_demo_vault(&d).unwrap();
         let mut v = Vault::open(&d).unwrap();
         let scan = v.scan_input().run();
         assert!(scan.notes.is_empty() && scan.drawings.is_empty(), "nothing changed: nothing is read");
         assert!(!scan.files.is_empty());
-        fs::write(d.join("Daily log.md"), "changed [[New]]").unwrap();
+        fs::write(d.join("Tasks.md"), "changed [[New]]").unwrap();
         let scan = v.scan_input().run();
-        assert_eq!(scan.notes.keys().collect::<Vec<_>>(), vec![Path::new("Daily log.md")], "only the changed note is read");
-        assert_eq!(v.apply_scan(scan), Some(vec![PathBuf::from("Daily log.md")]));
-        assert_eq!(v.notes[Path::new("Daily log.md")].text, "changed [[New]]");
+        assert_eq!(scan.notes.keys().collect::<Vec<_>>(), vec![Path::new("Tasks.md")], "only the changed note is read");
+        assert_eq!(v.apply_scan(scan), Some(vec![PathBuf::from("Tasks.md")]));
+        assert_eq!(v.notes[Path::new("Tasks.md")].text, "changed [[New]]");
     }
 
     // spec: NET-013
     #[test]
     fn net_013_a_scan_from_before_a_rescan_or_from_another_vault_is_stale() {
         let d = temp_vault("scan-stale");
-        write_sample_vault(&d).unwrap();
+        crate::userguide::write_demo_vault(&d).unwrap();
         let mut v = Vault::open(&d).unwrap();
-        fs::write(d.join("Daily log.md"), "outside").unwrap();
+        fs::write(d.join("Tasks.md"), "outside").unwrap();
         let before = v.generation;
         let scan = v.scan_input().run();
         // anything that scans the vault in between (a create, a rename, a trash) makes it stale
         v.create_file(Path::new("Made.md"), "x").unwrap();
         assert!(v.apply_scan(scan).is_none());
-        assert_eq!(v.notes[Path::new("Daily log.md")].text, "outside", "the rescan inside create_file read it");
+        assert_eq!(v.notes[Path::new("Tasks.md")].text, "outside", "the rescan inside create_file read it");
         assert!(v.generation > before && v.notes.contains_key(Path::new("Made.md")));
         let scan = v.scan_input().run();
         let mut other = Vault::open(&d).unwrap();
@@ -2387,11 +2319,11 @@ mod tests {
     #[test]
     fn net_013_a_note_saved_after_the_scan_began_keeps_the_saved_text() {
         let d = temp_vault("scan-saved");
-        write_sample_vault(&d).unwrap();
+        crate::userguide::write_demo_vault(&d).unwrap();
         let mut v = Vault::open(&d).unwrap();
-        fs::write(d.join("Daily log.md"), "outside").unwrap();
+        fs::write(d.join("Tasks.md"), "outside").unwrap();
         let scan = v.scan_input().run();
-        let rel = Path::new("Daily log.md");
+        let rel = Path::new("Tasks.md");
         let base = Stamp::of("outside");
         assert!(matches!(v.save_checked(rel, "mine", base).unwrap(), Saved::Written(_)));
         let changed = v.apply_scan(scan).expect("the vault itself did not change in structure");
@@ -2488,16 +2420,16 @@ mod tests {
     #[test]
     fn outside_change_is_detected() {
         let d = temp_vault("outside");
-        write_sample_vault(&d).unwrap();
+        crate::userguide::write_demo_vault(&d).unwrap();
         let mut v = Vault::open(&d).unwrap();
-        fs::write(d.join("Daily log.md"), "changed [[New]]").unwrap();
+        fs::write(d.join("Tasks.md"), "changed [[New]]").unwrap();
         // force mtime difference on coarse file systems
-        if let Some(n) = v.notes.get_mut(Path::new("Daily log.md")).map(Arc::make_mut) {
+        if let Some(n) = v.notes.get_mut(Path::new("Tasks.md")).map(Arc::make_mut) {
             n.mtime = None;
         }
         let changed = v.rescan();
-        assert_eq!(changed, vec![PathBuf::from("Daily log.md")]);
-        assert_eq!(v.notes[Path::new("Daily log.md")].links[0].target, "New");
+        assert_eq!(changed, vec![PathBuf::from("Tasks.md")]);
+        assert_eq!(v.notes[Path::new("Tasks.md")].links[0].target, "New");
     }
     /// A vault made of `(path, text)` files.
     fn vault_with(tag: &str, files: &[(&str, &str)]) -> (Vault, test_dir::TestDir) {
@@ -3014,12 +2946,12 @@ mod tests {
         if fs::File::create(d.join("Locked/probe")).is_ok() {
             return; // running as root: permissions do not hold
         }
-        let done = v.rename(Path::new("Ideas.md"), Path::new("Thoughts.md"), true).unwrap();
+        let done = v.rename(Path::new("Notes and links.md"), Path::new("Thoughts.md"), true).unwrap();
         fs::set_permissions(d.join("Locked"), fs::Permissions::from_mode(0o700)).unwrap();
         assert!(done.changed.contains(&PathBuf::from("Plugin.excalidraw.md")), "{done:?}");
         assert!(!done.changed.contains(&PathBuf::from("Locked/Plain.excalidraw")));
         assert_eq!(v.failed_rewrites.iter().map(|f| f.0.clone()).collect::<Vec<_>>(), vec![PathBuf::from("Locked/Plain.excalidraw")]);
-        assert!(texts(&v, "Locked/Plain.excalidraw").contains(&"see [[Ideas]]".to_string()), "the drawing is as it was");
+        assert!(texts(&v, "Locked/Plain.excalidraw").contains(&"see [[Notes and links]]".to_string()), "the drawing is as it was");
     }
 
     // spec: VAULT-017

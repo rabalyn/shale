@@ -9,7 +9,7 @@ use eframe::egui::PointerButton;
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
-/// A window on the sample vault whose settings are saved to a file of this test.
+/// A window on the user guide whose settings are saved to a file of this test.
 struct W {
     app: ShaleApp,
     hl: Headless,
@@ -21,8 +21,10 @@ impl W {
     fn new(tag: &str) -> W {
         let t = TestConfig::new(tag);
         let dir = test_dir::TestDir::new(&format!("settings-file-{tag}"));
-        crate::vault::write_sample_vault(&dir).unwrap();
+        crate::userguide::write_demo_vault(&dir).unwrap();
         let mut app = ShaleApp::build(Options { screenshot: None, vault: Some(dir.to_path_buf()), view: None, keys: None }, false);
+        // the window opens the first note of the vault; these tests start on the start note of the guide
+        app.open(Path::new("Start here.md"), false);
         app.persist_config = true;
         app.save_config();
         app.settings_file_baseline();
