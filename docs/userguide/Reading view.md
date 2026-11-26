@@ -46,6 +46,6 @@ over several lines.
 %%
 ```
 
-The reading view does not show a comment, and **no export has it**: not the PDF, the LaTeX and Word files, the Hugo site (see [[Publishing a vault]]) or a book (see [[PDF]]). So a private note to yourself cannot end up in a published page. The editor shows a comment dimmed. A comment is not looked at inside code (an inline `%%` in backticks or a fenced block stays as it is), and a `%%` without a second one to close it is plain text. A link inside a comment does not count as a link (no backlink, no graph edge), while search still finds the words of a comment. The note itself is not changed; delete the marks to show the text again.
+The reading view does not show a comment, and **no export has it**: not the PDF, the LaTeX and Word files, the Hugo site (see [[Publishing a vault]]) or a book (see [[PDF]]). So a private note to yourself cannot end up in a published page. The editor shows a comment dimmed. A comment is not looked at inside code (an inline `%%` in backticks or a fenced block stays as it is), and a `%%` without a second one to close it is plain text. A link, a `#tag` or a task box inside a comment does not count (no backlink, no graph edge, no entry in the tag list or the tasks panel), while search still finds the words of a comment. The note itself is not changed; delete the marks to show the text again.
 
 #userguide #reading

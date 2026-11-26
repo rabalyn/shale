@@ -363,6 +363,8 @@ fn title_then_close(s: &str) -> Option<usize> {
 
 /// Find `- [ ]` / `* [x]` / `1. [ ]` tasks, skipping fenced code.
 pub fn find_tasks(text: &str) -> Vec<Task> {
+    // a task in a comment is no task (EDIT-157)
+    let text = &*comments::mask(text);
     let code = fenced_code_lines(text);
     let mut out = Vec::new();
     for (li, (off, line)) in lines_with_offsets(text).into_iter().enumerate() {
@@ -472,6 +474,8 @@ pub fn frontmatter_tags(text: &str) -> Vec<String> {
 }
 
 pub fn find_tags(text: &str) -> Vec<(Range<usize>, String)> {
+    // a tag in a comment is no tag (EDIT-157)
+    let text = &*comments::mask(text);
     let code = fenced_code_lines(text);
     let mut out = Vec::new();
     for (li, (off, line)) in lines_with_offsets(text).into_iter().enumerate() {
