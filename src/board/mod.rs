@@ -57,6 +57,8 @@ pub struct LaneView {
     pub sort: String,
     pub drop: String,
     pub done: bool,
+    /// `cards: shared` (BOARD-047)
+    pub shared: bool,
     /// why the query is refused (QUERY-012), or the sort
     pub error: Option<String>,
     /// the search has no answer yet
@@ -91,7 +93,7 @@ pub(crate) fn arrange(vault: &Vault, rel: &Path, board: &Board, every_lane: bool
             _ => none.as_slice(),
         })
         .collect();
-    let input: Vec<LaneIn> = found.iter().zip(&pins).map(|(m, p)| LaneIn { matches: m, pins: p }).collect();
+    let input: Vec<LaneIn> = found.iter().zip(&pins).zip(&board.lanes).map(|((m, p), l)| LaneIn { matches: m, pins: p, shared: l.shared() }).collect();
     let placed = lanes::place(rel, &input, every_lane);
     // the cards of every lane first: which notes are in a done lane decides which are blocked (BOARD-024)
     let mut cards: Vec<Vec<(Card, bool)>> = placed.into_iter().map(|lane| lane.into_iter().filter_map(|p| Card::of(vault, &p.rel).map(|c| (c, p.pinned))).collect()).collect();
@@ -131,6 +133,7 @@ pub(crate) fn arrange(vault: &Vault, rel: &Path, board: &Board, every_lane: bool
                 sort: lane.sort().to_string(),
                 drop: lane.drop().to_string(),
                 done: lane.done(),
+                shared: lane.shared(),
                 error: match search {
                     Search::Invalid(e) => Some(e.reason.clone()),
                     _ => sort_error,

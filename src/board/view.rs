@@ -53,6 +53,8 @@ pub enum Act {
     SetSort(usize, String),
     SetDrop(usize, String),
     SetDone(usize, bool),
+    /// `cards: shared` on lane `i` (BOARD-047)
+    SetShared(usize, bool),
     /// `cards: every-lane` on or off
     SetEveryLane(bool),
     /// the chips of the cards
@@ -800,7 +802,7 @@ fn header(ui: &mut Ui, i: usize, lane: &LaneView, st: &mut State, data: &Data, e
 }
 
 /// The settings popover of lane `i` (QUERY-028): the form of the filter and the sort, the `drop:`
-/// property and the `done:` switch. A choice of the form is written to the file at once; typing is
+/// property, the `done:` switch and the `cards: shared` switch. A choice of the form is written to the file at once; typing is
 /// written 500 ms after the last key, when the box loses the keyboard, and when the popover closes
 /// (QUERY-028), so the boxes keep exactly what is typed.
 fn settings(anchor: &egui::Response, st: &mut State, data: &Data, i: usize, env: &mut Env, acts: &mut Vec<Act>) {
@@ -846,6 +848,10 @@ fn settings(anchor: &egui::Response, st: &mut State, data: &Data, i: usize, env:
         let mut done = lane.done;
         if crate::clickable::pointer(ui.checkbox(&mut done, "Cards here are done")).changed() {
             asked.push(Act::SetDone(i, done));
+        }
+        let mut shared = lane.shared;
+        if crate::clickable::pointer(ui.checkbox(&mut shared, "Shared: show every match, whatever other lanes show")).changed() {
+            asked.push(Act::SetShared(i, shared));
         }
     });
     let ctx = &anchor.ctx;

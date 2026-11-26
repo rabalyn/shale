@@ -23,6 +23,8 @@ pub struct LaneIn<'a> {
     pub matches: &'a [PathBuf],
     /// the cards of its links, in the order of the links
     pub pins: &'a [PathBuf],
+    /// a shared lane (BOARD-047): it shows all its matches and is no part of the placing
+    pub shared: bool,
 }
 
 /// A card in a lane, and whether the lane pins it (BOARD-004).
@@ -35,17 +37,23 @@ pub struct Placed {
 /// The cards of each lane (BOARD-009, BOARD-032). A lane has the cards it pins first, in the order
 /// of its links, then the notes its query matches. A card that any lane pins is only in the lanes
 /// that pin it. Of the others a card is in the first lane that matches it, or with `every_lane` in
-/// every lane that does. The board itself is never one of its cards.
+/// every lane that does. A shared lane (BOARD-047) is a view: it has every card it matches, and
+/// what it pins, and neither takes a card from another lane nor loses one to it, wherever it is.
+/// The board itself is never one of its cards.
 pub fn place(board: &Path, lanes: &[LaneIn], every_lane: bool) -> Vec<Vec<Placed>> {
-    let pinned: HashSet<&PathBuf> = lanes.iter().flat_map(|l| l.pins).collect();
+    let pinned: HashSet<&PathBuf> = lanes.iter().filter(|l| !l.shared).flat_map(|l| l.pins).collect();
     let mut taken: HashSet<&PathBuf> = HashSet::new();
     lanes
         .iter()
         .map(|lane| {
             let mut seen = HashSet::new();
             let mut out: Vec<Placed> = lane.pins.iter().filter(|p| p.as_path() != board && seen.insert(*p)).map(|p| Placed { rel: p.clone(), pinned: true }).collect();
-            for m in lane.matches.iter().filter(|m| m.as_path() != board && !pinned.contains(m)) {
-                if every_lane || taken.insert(m) {
+            for m in lane.matches.iter().filter(|m| m.as_path() != board && (lane.shared || !pinned.contains(m))) {
+                if lane.shared {
+                    if seen.insert(m) {
+                        out.push(Placed { rel: m.clone(), pinned: false });
+                    }
+                } else if every_lane || taken.insert(m) {
                     out.push(Placed { rel: m.clone(), pinned: false });
                 }
             }
@@ -74,11 +82,13 @@ pub struct Preset {
     pub name: &'static str,
     pub query: &'static str,
     pub sort: &'static str,
+    /// `cards: shared` (BOARD-047)
+    pub shared: bool,
 }
 
 /// The lane presets: "My dependency chain" is every note that waits or is waited for, in
-/// dependency order (BOARD-029, BOARD-026).
-pub const PRESETS: [Preset; 1] = [Preset { name: "My dependency chain", query: "blocked OR blocking", sort: "dependencies" }];
+/// dependency order (BOARD-029, BOARD-026); it is a shared lane (BOARD-047).
+pub const PRESETS: [Preset; 1] = [Preset { name: "My dependency chain", query: "blocked OR blocking", sort: "dependencies", shared: true }];
 
 /// What a lane shows of its search.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -281,7 +291,7 @@ mod tests {
     #[test]
     fn board_009_a_card_is_in_the_first_lane_that_matches_unless_every_lane_is_set() {
         let (a, b) = (paths(&["X", "Y", "Z"]), paths(&["Y", "Z", "W"]));
-        let lanes = [LaneIn { matches: &a, pins: &[] }, LaneIn { matches: &b, pins: &[] }];
+        let lanes = [LaneIn { matches: &a, pins: &[], shared: false }, LaneIn { matches: &b, pins: &[], shared: false }];
         let exclusive = place(Path::new("Board.md"), &lanes, false);
         assert_eq!(rels(&exclusive[0]), ["X", "Y", "Z"]);
         assert_eq!(rels(&exclusive[1]), ["W"]);
@@ -295,7 +305,7 @@ mod tests {
     fn board_009_the_board_is_not_a_card_of_its_own_lanes() {
         let a = paths(&["Board", "X"]);
         let pins = paths(&["Board"]);
-        let lanes = [LaneIn { matches: &a, pins: &pins }];
+        let lanes = [LaneIn { matches: &a, pins: &pins, shared: false }];
         assert_eq!(rels(&place(Path::new("Board.md"), &lanes, false)[0]), ["X"]);
     }
 
@@ -305,7 +315,7 @@ mod tests {
         let (a, b, c) = (paths(&["X", "Y", "Z"]), paths(&["Y"]), paths(&["Z", "Y"]));
         let pins = paths(&["Y", "Q"]);
         for every in [false, true] {
-            let lanes = [LaneIn { matches: &a, pins: &[] }, LaneIn { matches: &b, pins: &pins }, LaneIn { matches: &c, pins: &[] }];
+            let lanes = [LaneIn { matches: &a, pins: &[], shared: false }, LaneIn { matches: &b, pins: &pins, shared: false }, LaneIn { matches: &c, pins: &[], shared: false }];
             let out = place(Path::new("Board.md"), &lanes, every);
             assert_eq!(rels(&out[0]), ["X", "Z"], "Y is pinned in lane 2: not here, though the query matches (every {every})");
             assert_eq!(rels(&out[1]), ["Y*", "Q*"], "the links come in their order, a card that also matches shows once");
@@ -313,12 +323,45 @@ mod tests {
         }
         // a card pinned in two lanes is in both
         let (p1, p2) = (paths(&["Y"]), paths(&["Y"]));
-        let lanes = [LaneIn { matches: &[], pins: &p1 }, LaneIn { matches: &[], pins: &p2 }];
+        let lanes = [LaneIn { matches: &[], pins: &p1, shared: false }, LaneIn { matches: &[], pins: &p2, shared: false }];
         let out = place(Path::new("Board.md"), &lanes, false);
         assert_eq!(rels(&out[0]), ["Y*"]);
         assert_eq!(rels(&out[1]), ["Y*"]);
         // the same link twice is one card
         let twice = paths(&["Y", "Y"]);
-        assert_eq!(rels(&place(Path::new("Board.md"), &[LaneIn { matches: &[], pins: &twice }], false)[0]), ["Y*"]);
+        assert_eq!(rels(&place(Path::new("Board.md"), &[LaneIn { matches: &[], pins: &twice, shared: false }], false)[0]), ["Y*"]);
+    }
+
+    // spec: BOARD-047
+    #[test]
+    fn board_047_a_shared_lane_last_shows_its_matches_and_the_others_keep_theirs() {
+        let (a, b, dep) = (paths(&["X", "Y"]), paths(&["Y", "Z"]), paths(&["X", "Y", "Z"]));
+        let lanes = [LaneIn { matches: &a, pins: &[], shared: false }, LaneIn { matches: &b, pins: &[], shared: false }, LaneIn { matches: &dep, pins: &[], shared: true }];
+        let out = place(Path::new("Board.md"), &lanes, false);
+        assert_eq!(rels(&out[0]), ["X", "Y"]);
+        assert_eq!(rels(&out[1]), ["Z"]);
+        assert_eq!(rels(&out[2]), ["X", "Y", "Z"], "every match, though the lanes before took them");
+    }
+
+    // spec: BOARD-047, BOARD-009
+    #[test]
+    fn board_047_a_shared_lane_in_the_middle_neither_takes_cards_nor_loses_them() {
+        let (a, b, c) = (paths(&["X", "Y"]), paths(&["Y", "Z", "Board"]), paths(&["Y", "Z", "W"]));
+        let pins = paths(&["Q"]);
+        for at in 0..3 {
+            let mut lanes = vec![LaneIn { matches: &a, pins: &[], shared: false }, LaneIn { matches: &c, pins: &[], shared: false }];
+            lanes.insert(at, LaneIn { matches: &b, pins: &pins, shared: true });
+            let out = place(Path::new("Board.md"), &lanes, false);
+            let plain: Vec<usize> = (0..3).filter(|i| *i != at).collect();
+            assert_eq!(rels(&out[at]), ["Q*", "Y", "Z"], "the board is no card; at {at}");
+            assert_eq!(rels(&out[plain[0]]), ["X", "Y"], "at {at}");
+            assert_eq!(rels(&out[plain[1]]), ["Z", "W"], "at {at}");
+        }
+        // a card a shared lane pins and matches is there once
+        let y = paths(&["Y"]);
+        let lanes = [LaneIn { matches: &a, pins: &[], shared: false }, LaneIn { matches: &a, pins: &y, shared: true }];
+        let out = place(Path::new("Board.md"), &lanes, false);
+        assert_eq!(rels(&out[0]), ["X", "Y"]);
+        assert_eq!(rels(&out[1]), ["Y*", "X"]);
     }
 }

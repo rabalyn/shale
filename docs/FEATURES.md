@@ -634,13 +634,13 @@ Every layer of every system as a picture is in [KEYMAP.md](KEYMAP.md); the same 
 - A **board is a note** with `type: board` in its front matter, so it stays searchable, linkable and readable in other
   apps. Its lanes are `##` headings; under a heading `query:` (the query language of the search: `AND`, `OR`, `NOT`,
   `#tag`, `status:doing`, `due:`, `path:`), `sort:` (`priority desc, due asc`), `drop:` (`status: doing`) and
-  `done: true` lines, and `- [[Note]]` lines that pin cards in that order (a file name with `#`, `^`, `|` or brackets is pinned as a link with its path, and a pin that finds no note is named in its lane, #637). `cards: every-lane` shows a card in every lane
+  `done: true` and `cards: shared` (a lane that shows every match and takes no card from the other lanes, #726) lines, and `- [[Note]]` lines that pin cards in that order (a file name with `#`, `^`, `|` or brackets is pinned as a link with its path, and a pin that finds no note is named in its lane, #637). `cards: every-lane` shows a card in every lane
   it matches (else it is in the first), `card-shows: due, status, priority, tags` chooses the chips of the cards. Lines
   the board does not know stay as they are, and a hand edit of the file changes the view.
 - **Space b** (`main.boards`, definable) opens the boards, a main-area tab with a strip of every board of the vault and
   **+ New board**, which writes a note with one starter lane. Lanes are added, renamed, moved and deleted in the view
   (**⋯** menu of the lane), which rewrites the file; a double click on a lane's heading opens its settings: the filter and
-  sort form of the search, the `drop:` property and "Cards here are done".
+  sort form of the search, the `drop:` property, "Cards here are done" and "Shared".
 - A lane fills itself from its query on the background search worker, so the window keeps drawing; when a note changes
   only the lanes it can change ask again. A lane whose query is wrong shows the reason in its heading and stays empty.
 - A **card** is a note (or a drawing, with its picture) with chips: the due date (red when past), the status, the
