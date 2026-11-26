@@ -361,6 +361,14 @@ pub enum Action {
         rel: PathBuf,
         offset: usize,
     },
+    /// Write a block ID at the end of a line of the note a link names (LINK-009, #756).
+    AddBlockId {
+        from: PathBuf,
+        note: String,
+        line: usize,
+        text: String,
+        id: String,
+    },
     /// Write a fold mark of a callout into the note (EDIT-159).
     FoldCallout {
         rel: PathBuf,
@@ -1713,11 +1721,17 @@ impl ShaleApp {
 
     /// Toggle a checkbox in any note (open buffer or file on disk).
     pub fn toggle_task(&mut self, rel: &Path, offset: usize) {
-        let Some(_tree) = self.hold_sync_tree() else { return };
+        self.change_note(rel, &|t| markdown::toggle_task_at(t, offset));
+    }
+
+    /// Change the text of any note, an open buffer (saved the normal way: atomic, with the conflict check)
+    /// or the file on disk (only when it is what the index showed). `f` says whether it changed the text.
+    fn change_note(&mut self, rel: &Path, f: &dyn Fn(&mut String) -> bool) -> bool {
+        let Some(_tree) = self.hold_sync_tree() else { return false };
         if let Some(doc) = self.notes.get_mut(rel) {
             if doc.unreadable.is_some() {
                 self.toast(format!("“{}” could not be read, so it is not changed", rel_to_string(rel)));
-            } else if markdown::toggle_task_at(&mut doc.text, offset) {
+            } else if f(&mut doc.text) {
                 doc.dirty = true;
                 doc.last_edit = Instant::now();
                 let text = doc.text.clone();
@@ -1725,6 +1739,7 @@ impl ShaleApp {
                     v.set_note_text(rel, &text);
                 }
                 self.save_note(rel);
+                return true;
             }
         } else if let Some(v) = self.vault.as_mut() {
             // no buffer: the file as it is on disk now, and only if it is what the index showed
@@ -1734,11 +1749,36 @@ impl ShaleApp {
                     return None;
                 }
                 let mut t = disk.to_string();
-                markdown::toggle_task_at(&mut t, offset).then_some(t)
+                f(&mut t).then_some(t)
             });
-            if let Err(e) = r {
-                self.toast(format!("Could not change “{}”: {e}", rel_to_string(rel)));
+            match r {
+                Ok(changed) => return changed,
+                Err(e) => self.toast(format!("Could not change “{}”: {e}", rel_to_string(rel))),
             }
+        }
+        false
+    }
+
+    /// `[[Note#^` picked a block without an ID (LINK-009, #756): write ` ^id` at the end of its line in
+    /// the note `note` (as a link in `from` names it), as one undo step when the note is open. A note
+    /// that changed since the list was made is left alone and says so.
+    fn add_block_id(&mut self, from: &Path, note: &str, line: usize, text: &str, id: &str) {
+        let Some(rel) = self.vault.as_ref().and_then(|v| v.resolve(note, Some(from))) else { return };
+        if let Some(before) = self.notes.get(&rel).map(|d| d.text.clone()) {
+            self.undo.of(&rel).checkpoint(&before);
+        }
+        let done = self.change_note(&rel, &|t| match markdown::blocks::add_id(t, line, text, id) {
+            Some(new) => {
+                *t = new;
+                true
+            }
+            None => false,
+        });
+        if let Some(after) = self.notes.get(&rel).map(|d| d.text.clone()) {
+            self.undo.of(&rel).checkpoint(&after);
+        }
+        if !done {
+            self.toast(format!("“{note}” changed: the block got no ID"));
         }
     }
 
@@ -2937,6 +2977,7 @@ impl ShaleApp {
                 Action::NewNote { folder } => self.new_untitled(&folder),
                 Action::NewDrawing { folder, embed_into } => self.new_drawing(&folder, embed_into),
                 Action::ToggleTask { rel, offset } => self.toggle_task(&rel, offset),
+                Action::AddBlockId { from, note, line, text, id } => self.add_block_id(&from, &note, line, &text, &id),
                 Action::FoldCallout { rel, offset, to } => self.fold_callout(&rel, offset, to),
                 Action::GotoLine { rel, line } => self.goto_line(&rel, line),
                 Action::GotoHeading { rel, line } => self.goto_heading(&rel, line),
@@ -3672,6 +3713,7 @@ pub fn handle_editor_action(app_actions: &mut Vec<Action>, a: EditorAction, from
             app_actions.push(Action::Toast(msg));
         }
         EditorAction::CreatePerson(name) => app_actions.push(Action::CreatePerson(name)),
+        EditorAction::AddBlockId { note, line, text, id } => app_actions.push(Action::AddBlockId { from: from.to_path_buf(), note, line, text, id }),
         EditorAction::AskLiftHeadings(text) => app_actions.push(Action::AskLiftHeadings(text)),
         EditorAction::AskOutsideFiles(text) => app_actions.push(Action::AskOutsideFiles(text)),
         EditorAction::CopyOutside(target) => app_actions.push(Action::CopyOutside { rel: from.to_path_buf(), target: Some(target) }),

@@ -1249,3 +1249,15 @@ fn tex_067_a_comment_is_not_in_the_tex_but_a_percent_sign_in_code_is() {
         assert!(b.contains(kept), "{kept} is not in the TeX: {b}");
     }
 }
+
+// spec: LINK-009
+#[test]
+fn link_009_a_link_to_a_block_of_the_note_is_a_hyperlink_to_an_anchor_where_the_block_starts() {
+    let note = "## S\n\nFirst line\nsecond line ^para1\n\n- item a\n- item b ^it2\n\nSee [[#^para1]], [[Plan#^IT2|the item]], [[#^nope]] and ^notanid.\n";
+    let tex = doc_with(note, "pub", &ExportOptions::for_note(), &[("author", "A")], &[]).unwrap().tex;
+    assert!(!tex.contains("^para1") && !tex.contains("^it2"), "the markers are not printed: {tex}");
+    assert!(tex.contains("\\shaleanchor{shale-b-para1}\nFirst line"), "the anchor is where the paragraph starts: {tex}");
+    assert!(tex.contains("\\shaleanchor{shale-b-it2}\n\\begin{itemize}"), "an item has it in front of its list: {tex}");
+    assert!(tex.contains("\\hyperlink{shale-b-para1}{") && tex.contains("\\hyperlink{shale-b-it2}{"), "{tex}");
+    assert!(!tex.contains("shale-b-nope"), "a block that is not there is no link: {tex}");
+}

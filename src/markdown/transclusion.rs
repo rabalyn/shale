@@ -23,7 +23,7 @@ pub fn excerpt(text: &str, part: Option<&str>) -> Option<String> {
     Some(blocks::strip(&joined).trim_matches('\n').to_string())
 }
 
-fn is_item(line: &str) -> bool {
+pub(super) fn is_item(line: &str) -> bool {
     let t = line.trim_start();
     let digits = t.chars().take_while(char::is_ascii_digit).count();
     ["- ", "* ", "+ "].iter().any(|m| t.starts_with(m)) || (digits > 0 && [". ", ") "].iter().any(|m| t[digits..].starts_with(m)))
@@ -39,14 +39,7 @@ fn block_lines(text: &str, lines: &[&str], id: &str) -> Option<std::ops::Range<u
         }
         return Some(b.target..end.max(b.target + 1));
     }
-    if is_item(lines[b.line]) {
-        return Some(b.line..b.line + 1);
-    }
-    let mut start = b.line;
-    let front = front_matter_lines(text);
-    while start > front && !lines[start - 1].trim().is_empty() && super::heading_level(lines[start - 1]).is_none() {
-        start -= 1;
-    }
+    let start = b.target;
     Some(start..b.line + 1)
 }
 

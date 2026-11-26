@@ -66,3 +66,34 @@ fn link_009_the_reading_view_does_not_draw_the_id() {
     assert!(!shown.contains("ID"), "{shown}");
     assert!(shown.contains("Para") && shown.contains("item"), "{shown}");
 }
+
+// spec: LINK-009
+#[test]
+fn link_009_the_blocks_without_an_id_are_the_paragraphs_and_list_items_that_can_get_one() {
+    let text = "---\nk: v\n---\n# Head\nfirst line\nsecond line\n\n- item a\n  continued\n- item b ^has\n\n> quote\n\n| t |\n\n```\ncode\n```\n\n%% hidden %%\n\nnamed ^n1\n\nabove\n\n^own\n\nlast\n";
+    let got: Vec<(usize, String)> = super::blocks::without_id(text).into_iter().map(|c| (c.line, c.text)).collect();
+    assert_eq!(got, [(5, "second line".to_string()), (7, "- item a".into()), (27, "last".into())]);
+}
+
+// spec: LINK-009
+#[test]
+fn link_009_a_new_id_is_six_letters_and_digits_stable_and_not_one_the_note_has() {
+    let text = "para\n\nother\n";
+    let id = super::blocks::new_id(text, 0);
+    assert!(id.len() == 6 && super::blocks::is_id(&id) && id == id.to_lowercase(), "{id}");
+    assert_eq!(id, super::blocks::new_id(text, 0), "the same each time");
+    assert_ne!(id, super::blocks::new_id(text, 2));
+    let taken = format!("para ^{id}\n");
+    assert_ne!(super::blocks::new_id(&taken, 0), id, "a taken one is not made again");
+}
+
+// spec: LINK-009
+#[test]
+fn link_009_an_id_is_added_at_the_end_of_the_line_only_when_the_line_is_as_listed() {
+    let text = "one  \ntwo\n";
+    assert_eq!(super::blocks::add_id(text, 0, "one", "abc123").unwrap(), "one ^abc123  \ntwo\n");
+    assert_eq!(super::blocks::add_id(text, 1, "other", "abc123"), None, "the line changed");
+    assert_eq!(super::blocks::add_id(text, 5, "x", "abc123"), None);
+    assert_eq!(super::blocks::add_id("two ^x\n", 0, "two ^x", "abc123"), None, "it has one");
+    assert_eq!(super::blocks::add_id(text, 0, "one", "bad id"), None);
+}

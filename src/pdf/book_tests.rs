@@ -996,3 +996,25 @@ fn book_024_the_built_in_book_lists_the_figures_and_tables_of_all_chapters_at_th
     let tables = &t[t.rfind("List of Tables").unwrap()..];
     assert!(tables.contains("Table 3.1: Runs of the day. ."), "{tables}");
 }
+
+// spec: LINK-009
+#[test]
+fn link_009_a_link_to_a_block_of_a_chapter_goes_to_the_page_where_the_block_is() {
+    let filler: String = (1..=120).map(|n| format!("Filler line {n}\n\n")).collect();
+    let one = format!("# One\n\n{filler}Target words ^tgt\n");
+    let files = [("Book/One.md", one.as_str()), ("Book/Two.md", "# Two\n\nGo to [[One#^tgt|the target]] or [[One|the chapter]].\n")];
+    let (v, _d) = vault_with("blocklink", &files);
+    let bytes = export_book(&v, Path::new("Book"), &opts(), None).unwrap();
+    let (page_ids, targets) = page_ids_and_link_targets(&bytes);
+    let streams = page_streams(&bytes);
+    let block_page = streams.iter().position(|s| s.contains(&hex("Target"))).unwrap();
+    let chapter_page = streams.iter().position(|s| s.contains(&hex("Filler"))).unwrap();
+    assert!(block_page > chapter_page, "the block is on a later page than the start of the chapter");
+    // the same book with a link to the chapter only has no link to that page
+    let plain_files = [("Book/One.md", one.as_str()), ("Book/Two.md", "# Two\n\nGo to [[One|the target]] or [[One|the chapter]].\n")];
+    let (v2, _d2) = vault_with("blocklink-plain", &plain_files);
+    let (page_ids2, targets2) = page_ids_and_link_targets(&export_book(&v2, Path::new("Book"), &opts(), None).unwrap());
+    let to_block_page = |ids: &[usize], t: &[usize]| t.iter().filter(|x| **x == ids[block_page]).count();
+    assert_eq!(to_block_page(&page_ids, &targets), to_block_page(&page_ids2, &targets2) + 2, "the two words of the link go to the page of the block");
+    assert!(!contents(&bytes).contains(&hex("^tgt")), "the marker is not printed");
+}

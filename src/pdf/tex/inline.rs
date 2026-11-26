@@ -96,6 +96,20 @@ pub fn anchor(line: usize) -> String {
     anchor_named(&anchor_name(line))
 }
 
+/// The anchors of the blocks that have an ID in the note `original` (before the export pass took the
+/// markers out; its lines are the prepared text's): by the line the block starts on, the ID in lower
+/// case and the name of the anchor, `<prefix>-b-<id>` (LINK-009, #756).
+pub fn block_anchors(original: &str, prefix: &str) -> Vec<(usize, String, String)> {
+    markdown::blocks::find(original)
+        .into_iter()
+        .map(|b| {
+            let id = b.id.to_lowercase();
+            let name = format!("{prefix}-b-{id}");
+            (b.target, id, name)
+        })
+        .collect()
+}
+
 /// An anchor of this name (a book's, BOOK-016, are named by their place in the book).
 pub fn anchor_named(name: &str) -> String {
     format!("\\shaleanchor{{{name}}}")
@@ -114,7 +128,7 @@ impl Targets {
     /// none for a note outside the book.
     fn anchor(&self, vault: &Vault, from: &Path, link: &markdown::LinkSpan) -> Option<&str> {
         let (note, heads) = self.notes.get(&vault.resolve(&link.target, Some(from))?)?;
-        let head = link.heading.as_ref().and_then(|h| heads.get(&markdown::heading_plain(h).to_lowercase()));
+        let head = link.heading.as_ref().and_then(|h| heads.get(&markdown::blocks::place_key(h)));
         Some(head.unwrap_or(note))
     }
 }
@@ -127,6 +141,8 @@ pub struct Look<'a> {
     pub text: &'a str,
     /// The lines of the headings that have an anchor in the document.
     pub anchors: &'a HashSet<usize>,
+    /// The blocks that have an anchor: their ID in lower case and the name of the anchor (LINK-009).
+    pub block_anchors: &'a HashMap<String, String>,
     /// Whether embeds are drawn (the dialog's box); off, every embed is its link text.
     pub embeds: bool,
     pub files: &'a RefCell<Files>,
@@ -153,6 +169,9 @@ impl<'a> Look<'a> {
         let heading = l.heading.as_deref()?;
         if self.vault.resolve(&l.target, Some(self.rel)).as_deref() != Some(self.rel) {
             return None;
+        }
+        if let Some(id) = heading.trim_start().strip_prefix('^') {
+            return self.block_anchors.get(&id.trim().to_lowercase()).cloned();
         }
         let line = markdown::find_heading(self.text, heading)?;
         self.anchors.contains(&line).then(|| anchor_name(line))

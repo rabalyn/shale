@@ -721,3 +721,17 @@ fn site_085_a_comment_is_in_no_file_of_the_site_but_a_percent_sign_in_code_is() 
         assert!(b.contains(kept), "{kept} is not in the page: {b}");
     }
 }
+
+// spec: LINK-009
+#[test]
+fn link_009_a_block_with_an_id_gets_an_anchor_and_a_link_to_it_goes_there() {
+    let f = Fixture::with("l009", "\"all_notes\": true", &[("A.md", "Claim text ^abc12\n\n- item ^it1\n- other\n\nSee [[B#^xyz|there]] and [[#^abc12]] and [[#^none]].\n"), ("B.md", "Other ^xyz\n")]);
+    let e = f.export();
+    let a = body(&page(&e, "a.md"));
+    assert!(a.contains("Claim text <a id=\"blk-abc12\"></a>"), "{a}");
+    assert!(a.contains("- item <a id=\"blk-it1\"></a>"), "{a}");
+    assert!(!a.contains("text ^abc12") && !a.contains("item ^it1"), "the markers are not in the page: {a}");
+    assert!(a.contains("#blk-xyz)") && a.contains("#blk-abc12)"), "{a}");
+    assert!(!a.contains("blk-none"), "a block that is not there is a link to the page: {a}");
+    assert!(body(&page(&e, "b.md")).contains("Other <a id=\"blk-xyz\"></a>"));
+}

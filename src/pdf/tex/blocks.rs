@@ -5,6 +5,7 @@
 
 use crate::markdown;
 use crate::pdf::export::list_marker;
+use std::collections::HashMap;
 
 /// What a list item is.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -74,6 +75,8 @@ pub enum Block {
     /// A marker line `<!-- shale: bibliography -->`, `list-of-figures`, `list-of-tables`, `list-of-abbreviations` or `list-of-glossary` (TEX-047, TEX-050).
     Marker(Marker),
     Rule,
+    /// The place a link to a block goes to, by the name of its anchor (LINK-009, #756).
+    Anchor(String),
     /// A page-break marker line (TEX-037).
     PageBreak,
     /// The opening and the closing line of an alignment wrapper (TEX-039): what is between them
@@ -115,7 +118,14 @@ fn indent_of(line: &str) -> usize {
 
 /// The lines of the note below its front matter as blocks. `plain_tables` is the built-in
 /// export's switch and not used here: tables are always tables.
+#[cfg(test)]
 pub fn parse(text: &str) -> Vec<Block> {
+    parse_anchored(text, &HashMap::new())
+}
+
+/// [`parse`], with an anchor in front of the block that starts on each line of `anchors` (a block
+/// that has an ID, LINK-009): a list item has it in front of its list.
+pub fn parse_anchored(text: &str, anchors: &HashMap<usize, String>) -> Vec<Block> {
     let lines = markdown::lines_with_offsets(text);
     let fenced = markdown::fenced_code_lines(text);
     let tables = crate::table::find_tables(text);
@@ -137,12 +147,15 @@ pub fn parse(text: &str) -> Vec<Block> {
     let mut para: Vec<String> = Vec::new();
     let mut list: Vec<ListLine> = Vec::new();
     let mut quote: Vec<QuoteLine> = Vec::new();
+    // the anchors of items in the middle of a list, written in front of it
+    let mut late: Vec<String> = Vec::new();
     macro_rules! close {
         () => {
             if !para.is_empty() {
                 out.push(Block::Para(std::mem::take(&mut para)));
             }
             if !list.is_empty() {
+                out.extend(late.drain(..).map(Block::Anchor));
                 out.push(Block::List(std::mem::take(&mut list)));
             }
             if !quote.is_empty() {
@@ -195,6 +208,14 @@ pub fn parse(text: &str) -> Vec<Block> {
         }
         let line = lines[i].1;
         let trimmed = line.trim();
+        if let Some(name) = anchors.get(&i) {
+            if !list.is_empty() && list_marker(line).is_some() {
+                late.push(name.clone());
+            } else {
+                close!();
+                out.push(Block::Anchor(name.clone()));
+            }
+        }
         if page_breaks.contains(&i) {
             close!();
             out.push(Block::PageBreak);

@@ -746,6 +746,8 @@ pub(super) struct Writer<'a> {
     /// a book: the notes in it; a link to one of them is a link inside the PDF (BOOK-009)
     pub(super) members: Option<HashSet<PathBuf>>,
     pub(super) book_links: Vec<BookLink>,
+    /// the lines of the note being laid out where a block that has an ID starts: a link to it can land there (LINK-009)
+    pub(super) block_lines: std::collections::HashSet<usize>,
     /// a book: the header of every page (BOOK-008), and the one the next new page gets
     pub(super) heads: Vec<PageHead>,
     pub(super) running: Option<String>,
@@ -780,6 +782,7 @@ impl<'a> Writer<'a> {
             y: top,
             members: None,
             book_links: vec![],
+            block_lines: Default::default(),
             heads: vec![PageHead::default()],
             running: None,
             jumps: Vec::new(),
@@ -1163,6 +1166,10 @@ impl<'a> Writer<'a> {
                 }
                 self.new_page();
                 pending = false;
+            }
+            // where a block with an ID starts: a link to it lands here (LINK-009)
+            if self.block_lines.contains(&i) {
+                places.entry(i).or_insert(Dest { page: self.page, y: self.y });
             }
             // a list of the thesis syntax at its marker; a marker with nothing to list prints nothing (PDF-032)
             if view.is_some() && !fenced.get(i).copied().unwrap_or(false) {

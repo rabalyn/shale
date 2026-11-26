@@ -11,9 +11,15 @@ use std::borrow::Cow;
 
 /// The text of a note as an export reads it.
 pub fn prepare_for_export(text: &str) -> Cow<'_, str> {
+    prepare_with_block_marks(text, &|_| String::new())
+}
+
+/// [`prepare_for_export`], with the marker `^id` of every block ID turned into `mark(id)` (the ID in lower
+/// case) instead of taken out: the site makes an anchor of it (LINK-009, #756).
+pub fn prepare_with_block_marks<'a>(text: &'a str, mark: &dyn Fn(&str) -> String) -> Cow<'a, str> {
     let stripped = super::comments::strip(text);
     // the `^id` markers of blocks (LINK-009) come out after the comments, so one in a comment is gone already
-    let stripped = match super::blocks::strip(&stripped) {
+    let stripped = match super::blocks::replace(&stripped, mark) {
         Cow::Owned(s) => Cow::Owned(s),
         Cow::Borrowed(_) => stripped,
     };

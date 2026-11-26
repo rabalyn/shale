@@ -69,6 +69,7 @@ impl<'a> Body<'a> {
             Block::Figure { link, id } => self.embed(link, Some(id)),
             Block::CaptionedTable { table, caption, id } => self.captioned_table(table, caption, id),
             Block::Marker(m) => self.look.thesis.map(|t| t.marker(*m)).unwrap_or_default(),
+            Block::Anchor(name) => format!("{}\n", super::inline::anchor_named(name)),
             Block::Rule => "\\par\\medskip\\noindent\\hrulefill\\par\\medskip\n\n".into(),
             Block::PageBreak => NEW_PAGE.into(),
             Block::AlignStart(a) => align_env(*a).map_or(String::new(), |e| format!("\\begin{{{e}}}\n")),

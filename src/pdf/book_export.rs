@@ -462,6 +462,7 @@ pub(super) fn lay_out(vault: &Vault, plan: &Plan, opts: &ExportOptions, progress
             starts[i] = Some(Dest { page: w.page, y: w.y });
         }
         w.set_thesis(theses.get_mut(i).and_then(Option::take));
+        w.block_lines = s.rel.as_ref().and_then(|rel| vault.notes.get(rel)).map(|n| markdown::blocks::find(&n.text).into_iter().map(|b| b.target).collect()).unwrap_or_default();
         let here = match &s.rel {
             Some(rel) => w.note_body(vault, rel, &s.text, &s.numbers, Some(&s.levels)),
             None => HashMap::new(),
@@ -548,6 +549,13 @@ pub(super) fn lay_out(vault: &Vault, plan: &Plan, opts: &ExportOptions, progress
                 m.entry(k).or_insert(d);
                 m
             });
+            // the blocks that have an ID are places too (LINK-009)
+            let mut heads = heads;
+            for b in vault.notes.get(rel).map(|n| markdown::blocks::find(&n.text)).unwrap_or_default() {
+                if let Some(d) = places[i].get(&b.target) {
+                    heads.entry(format!("^{}", b.id.to_lowercase())).or_insert(*d);
+                }
+            }
             by_note.insert(rel.as_path(), (start, heads));
         }
     }
@@ -560,7 +568,7 @@ pub(super) fn lay_out(vault: &Vault, plan: &Plan, opts: &ExportOptions, progress
     let links = std::mem::take(&mut w.book_links);
     for l in links {
         let Some((start, heads)) = by_note.get(l.rel.as_path()) else { continue };
-        let to = l.heading.as_ref().and_then(|h| heads.get(&markdown::heading_plain(h).to_lowercase())).unwrap_or(start);
+        let to = l.heading.as_ref().and_then(|h| heads.get(&markdown::blocks::place_key(h))).unwrap_or(start);
         w.doc.page(l.page).jump(l.rect[0], l.rect[1], l.rect[2], l.rect[3], *to);
     }
     w.running_headers();

@@ -15,7 +15,7 @@ use crate::markdown::{self, citations, labels};
 use crate::pdf::export::ExportOptions;
 use crate::vault::Vault;
 use std::cell::RefCell;
-use std::collections::{BTreeMap, HashSet};
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::path::Path;
 
 /// What the writer makes: the text of `main.tex`, the files next to it, and what it could not do
@@ -333,7 +333,11 @@ fn write_in_shale(req: &Request) -> Result<Document, String> {
     let get = |key: &str| values.iter().find(|(f, _)| f.key == key).and_then(|(_, v)| v.clone());
 
     // the blocks, without the heading that only says the title again (PDF-008)
-    let mut blocks = blocks::parse(text);
+    // the blocks that have an ID are places a link can go to (LINK-009): the IDs are read from the note as it is, its lines are those of the prepared text
+    let block_names = super::inline::block_anchors(req.text, "shale");
+    let block_lines: HashMap<usize, String> = block_names.iter().map(|(line, _, name)| (*line, name.clone())).collect();
+    let block_anchors: HashMap<String, String> = block_names.into_iter().map(|(_, id, name)| (id, name)).collect();
+    let mut blocks = blocks::parse_anchored(text, &block_lines);
     drop_title_heading(&mut blocks, &title, false);
     // a page break means nothing in slides and boxes, where the frames and boxes are the pages (TEX-037)
     if matches!(family, Family::Beamer | Family::Boxes) {
@@ -356,6 +360,7 @@ fn write_in_shale(req: &Request) -> Result<Document, String> {
         rel: req.rel,
         text,
         anchors: &anchors,
+        block_anchors: &block_anchors,
         embeds: req.opts.embeds,
         files: &files,
         notes: blocks::footnote_texts(text),

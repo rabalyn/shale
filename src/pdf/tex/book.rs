@@ -70,6 +70,8 @@ struct Section {
     /// The heading that was left out, as written: it may carry the chapter's label (`{#sec:one}`).
     title_heading: Option<String>,
     anchor: String,
+    /// The blocks of the note that have an ID: the ID in lower case and the name of the anchor (LINK-009).
+    block_anchors: Vec<(String, String)>,
 }
 
 impl Section {
@@ -120,13 +122,20 @@ impl Sections<'_> {
         let text = match drawing {
             Some(r) => format!("![[{}]]", r.to_string_lossy()),
             // the class of a heading (`{.abstract}`) is not text; a chapter of a book says what it is by `thesis-part:` (TEX-049)
-            None => rel.as_deref().and_then(|r| self.vault.notes.get(r)).map(|n| markdown::labels::strip_heading_classes(&n.text).0).unwrap_or_default(),
+            // (the comments and the ID markers are not text, EDIT-154, LINK-009)
+            None => rel.as_deref().and_then(|r| self.vault.notes.get(r)).map(|n| markdown::labels::strip_heading_classes(&markdown::export_prep::prepare_for_export(&n.text)).0).unwrap_or_default(),
         };
-        let mut blocks = blocks::parse(&text);
-        let title_heading = if role != Role::Intro { drop_title_heading(&mut blocks, &title, true) } else { None };
         let anchor = format!("shale-{}", self.out.len() + 1);
+        let found = match (drawing, rel.as_deref().and_then(|r| self.vault.notes.get(r))) {
+            (None, Some(n)) => super::inline::block_anchors(&n.text, &anchor),
+            _ => Vec::new(),
+        };
+        let lines: HashMap<usize, String> = found.iter().map(|(line, _, name)| (*line, name.clone())).collect();
+        let mut blocks = blocks::parse_anchored(&text, &lines);
+        let title_heading = if role != Role::Intro { drop_title_heading(&mut blocks, &title, true) } else { None };
+        let block_anchors = found.into_iter().map(|(_, id, name)| (id, name)).collect();
         let part = if role == Role::Chapter { LabelRole::of_note(&text) } else { LabelRole::Other };
-        self.out.push(Section { role, part, rank, title, rel, text, blocks, title_heading, anchor });
+        self.out.push(Section { role, part, rank, title, rel, text, blocks, title_heading, anchor, block_anchors });
     }
 
     fn walk(&mut self, items: &[Item], depth: usize) {
@@ -154,6 +163,9 @@ fn targets(secs: &[Section]) -> Targets {
             if let Block::Heading { text, .. } = b {
                 heads.entry(markdown::heading_plain(text).to_lowercase()).or_insert_with(|| s.heading_anchor(n + 1));
             }
+        }
+        for (id, name) in &s.block_anchors {
+            heads.entry(format!("^{id}")).or_insert_with(|| name.clone());
         }
         t.notes.insert(rel.clone(), (s.anchor.clone(), heads));
     }
@@ -208,6 +220,7 @@ fn write_book_in_shale(req: &BookRequest, board: Option<&Resolved>) -> Result<Do
     let files = RefCell::new(Files::default());
     // the headings have the book's anchors, not those of a single note (TEX-032)
     let no_anchors = HashSet::new();
+    let no_blocks = HashMap::new();
     // the front matter notes come before chapter 1 with roman page numbers, the appendix notes after the last chapter (TEX-049)
     let has_front = secs.iter().any(|s| s.part == LabelRole::Front);
     let mut main = String::new();
@@ -261,6 +274,7 @@ fn write_book_in_shale(req: &BookRequest, board: Option<&Resolved>) -> Result<Do
             rel,
             text: &s.text,
             anchors: &no_anchors,
+            block_anchors: &no_blocks,
             embeds: req.opts.embeds,
             files: &files,
             notes: blocks::footnote_texts(&s.text),

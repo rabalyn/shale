@@ -17,6 +17,19 @@ use egui::text::{CCursor, CCursorRange};
 use std::path::Path;
 
 /// State of the `[!path` file picker.
+/// The items, the labels and the new blocks of a list of suggestions.
+type Listed = (Vec<(String, bool)>, Vec<String>, Vec<Option<NewBlock>>);
+
+/// A block that has no ID yet, listed after `[[Note#^`: picking it writes `id` at the end of its line `line`
+/// (which reads `text`) in the note `note` (the link's name; none: the note being edited).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct NewBlock {
+    pub note: Option<String>,
+    pub line: usize,
+    pub text: String,
+    pub id: String,
+}
+
 #[derive(Default)]
 pub(crate) struct MediaPicker {
     pub(crate) active: bool,
@@ -71,6 +84,8 @@ pub struct LinkAssist {
     ac_dismissed: Option<usize>,
     pub(crate) ac_sel: usize,
     ac_items: Vec<(String, bool)>,
+    /// for each item of the list: the block that has no ID yet and gets one when the item is picked (LINK-009)
+    ac_new: Vec<Option<NewBlock>>,
     /// what the list shows for each item (the people list shows names, not link texts)
     pub(crate) ac_labels: Vec<String>,
     /// the open list is the `[[p` people list
@@ -112,6 +127,7 @@ impl LinkAssist {
             ac_dismissed: None,
             ac_sel: 0,
             ac_items: vec![],
+            ac_new: vec![],
             ac_labels: vec![],
             ac_people: false,
             media: MediaPicker::default(),
@@ -349,6 +365,7 @@ impl LinkAssist {
                 } else {
                     None
                 };
+                let new_block = picked.and_then(|i| self.ac_new.get(i).cloned().flatten());
                 if let Some((name, exists)) = picked.and_then(|i| self.ac_items.get(i).cloned()) {
                     if self.ac_people && !exists {
                         action = Some(EditorAction::CreatePerson(name.clone()));
@@ -357,7 +374,23 @@ impl LinkAssist {
                     let closes = text[cur_byte..].starts_with("]]");
                     let insert = if closes { name.clone() } else { format!("{name}]]") };
                     text.replace_range(qstart_byte..cur_byte, &insert);
-                    self.set_cursor_byte(ui, text, qstart_byte + name.len() + 2);
+                    let mut cursor_at = qstart_byte + name.len() + 2;
+                    if let Some(nb) = new_block {
+                        match nb.note {
+                            // the note being edited: the ID goes into the same text, so it is one undo step with the link
+                            None => {
+                                if let Some(new_text) = markdown::blocks::add_id(text, nb.line, &nb.text, &nb.id) {
+                                    let line_end = markdown::line_start_byte(text, nb.line) + text.lines().nth(nb.line).map_or(0, |l| l.trim_end().len());
+                                    if line_end <= qstart_byte {
+                                        cursor_at += new_text.len() - text.len();
+                                    }
+                                    *text = new_text;
+                                }
+                            }
+                            Some(note) => action = Some(EditorAction::AddBlockId { note, line: nb.line, text: nb.text, id: nb.id }),
+                        }
+                    }
+                    self.set_cursor_byte(ui, text, cursor_at);
                     changed = true;
                     self.ac_active = false;
                 }
@@ -516,7 +549,7 @@ impl LinkAssist {
     /// `open`, for the open note). Each item is what replaces the query (`Note#Heading`), each
     /// label the heading indented by level with its number. Headings that a link cannot hold
     /// (with `|`, `[` or `]` in their text) are left out.
-    fn heading_items(&self, vault: &Vault, q: &str, open: &str) -> (Vec<(String, bool)>, Vec<String>) {
+    fn heading_items(&self, vault: &Vault, q: &str, open: &str) -> Listed {
         let (target, typed) = q.split_once('#').unwrap_or((q, ""));
         let note;
         let text = if target.trim().is_empty() {
@@ -525,14 +558,14 @@ impl LinkAssist {
             note = vault.resolve(target, None).and_then(|rel| vault.notes.get(&rel)).map(|n| n.text.as_str());
             match note {
                 Some(t) => t,
-                None => return (vec![], vec![]),
+                None => return (vec![], vec![], vec![]),
             }
         };
         let typed = typed.trim();
         // after `#^` the blocks with an ID (LINK-009)
         if let Some(part) = typed.strip_prefix('^') {
             let lines: Vec<&str> = text.lines().collect();
-            let (mut items, mut labels) = (Vec::new(), Vec::new());
+            let (mut items, mut labels, mut new) = (Vec::new(), Vec::new(), Vec::new());
             for b in markdown::blocks::find(text) {
                 if !part.is_empty() && markdown::fuzzy_score(part, &b.id).is_none() {
                     continue;
@@ -540,8 +573,22 @@ impl LinkAssist {
                 let snippet = lines.get(b.target).map_or(String::new(), |l| markdown::blocks::strip(l).trim().to_string());
                 labels.push(format!("^{}  {}", b.id, snippet.chars().take(60).collect::<String>()));
                 items.push((format!("{target}#^{}", b.id), true));
+                new.push(None);
             }
-            return (items, labels);
+            // then the blocks without an ID: picking one gives it one
+            for c in markdown::blocks::without_id(text) {
+                if c.text.rfind("[[") > c.text.rfind("]]") {
+                    continue; // the line the link is being typed on
+                }
+                let id = markdown::blocks::new_id(text, c.line);
+                if !part.is_empty() && markdown::fuzzy_score(part, &c.text).is_none() {
+                    continue;
+                }
+                labels.push(format!("＋ ^{id}  {}", c.text.chars().take(60).collect::<String>()));
+                items.push((format!("{target}#^{id}"), true));
+                new.push(Some(NewBlock { note: (!target.trim().is_empty()).then(|| target.to_string()), line: c.line, text: c.text, id }));
+            }
+            return (items, labels, new);
         }
         let numbered = markdown::headings_numbered(text, self.numbered_headings);
         let mut items = Vec::new();
@@ -555,14 +602,15 @@ impl LinkAssist {
             labels.push(format!("{}{number}{plain}", "\u{2003}".repeat(level - 1)));
             items.push((format!("{target}#{plain}"), true));
         }
-        (items, labels)
+        let new = vec![None; items.len()];
+        (items, labels, new)
     }
 
     /// The `[[` list for query `q`: notes and drawings, headings after a `#`, or people for `[[p `.
     fn fill_suggestions(&mut self, vault: &Vault, q: &str, open: &str) {
         if q.contains('#') && !q.starts_with("p ") {
             self.ac_people = false;
-            (self.ac_items, self.ac_labels) = self.heading_items(vault, q, open);
+            (self.ac_items, self.ac_labels, self.ac_new) = self.heading_items(vault, q, open);
             return;
         }
         let people_q = q.strip_prefix("p ").map(|r| r.to_string());
@@ -601,6 +649,7 @@ impl LinkAssist {
             labels = list.iter().map(|(n, e)| if *e { n.clone() } else { format!("＋ Create “{n}”") }).collect();
         }
         self.ac_items = list;
+        self.ac_new.clear();
         self.ac_labels = labels;
     }
 

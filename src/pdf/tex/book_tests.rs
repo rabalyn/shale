@@ -385,3 +385,14 @@ fn book_021_the_tex_book_prints_one_bibliography_and_a_chapters_own_is_a_warning
     assert_eq!(d.tex.matches("\\printbibliography").count(), 1, "{}", d.tex);
     assert!(d.tex.find("\\printbibliography").unwrap() < d.tex.find("After.").unwrap(), "at the marker: {}", d.tex);
 }
+
+// spec: LINK-009
+#[test]
+fn link_009_a_link_to_a_block_of_another_note_of_the_book_goes_to_its_anchor() {
+    let (v, _dir) = vault("blocklinks", &[("Book/a.md", b"See [[b#^claim|the claim]] and [[b#^gone|none]].\n"), ("Book/b.md", b"## Grid\nThe claim ^claim %%hidden%%\n\nTail\n")]);
+    let tex = tex_of(&v, "thesis", &ExportOptions::for_note());
+    assert!(tex.contains("\\shaleanchor{shale-2-b-claim}"), "{tex}");
+    assert!(tex.contains("\\hyperlink{shale-2-b-claim}{\\textcolor[RGB]{26,95,180}{the claim}}"), "{tex}");
+    assert!(tex.contains("\\hyperlink{shale-2}{\\textcolor[RGB]{26,95,180}{none}}"), "an unknown block goes to the note: {tex}");
+    assert!(!tex.contains("^claim") && !tex.contains("hidden"), "{tex}");
+}

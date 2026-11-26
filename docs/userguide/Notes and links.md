@@ -21,7 +21,7 @@ Back to [[Start here]].
 - **Block links**: end a paragraph or list item with a space and `^id` (letters, digits and `-`), or put
   `^id` on a line of its own after a table or a quote, and `[[Note#^id]]` (or `[[#^id]]` in the same
   note) opens the note at that block, as in Obsidian. The `^id` is dimmed in the editor, not shown in the
-  reading view and left out of every export; a rename keeps it in the links. Shale does not write IDs for you.
+  reading view and left out of every export; a rename keeps it in the links. In the LaTeX export, the PDF of a book and the site, a link to a block goes to the block.
 - A link by name (`[[Editor]]`) finds the note wherever it is; a link by path
   (`[[Folder/Note]]`, `./Note`, `../Note`) is exact.
 - Web links `[text](https://…)` open in your browser. A Markdown link or image may have a title,
@@ -48,7 +48,7 @@ Back to [[Start here]].
   (Ctrl+V) does the same. See [[Sounds and videos]] for the links a linked file gets.
 - Type `[[p ` and a name to link a person ([[Tags and people]]).
 - After `[[Note#` (or `[[#` for this note) the list shows that note's headings, indented by level
-  and with their numbers, and typing narrows it; picking one inserts the heading's text. After `[[Note#^` the list shows the block IDs of that note, each with the start of its block.
+  and with their numbers, and typing narrows it; picking one inserts the heading's text. After `[[Note#^` the list shows the block IDs of that note, each with the start of its block, and then the paragraphs and list items that have no ID yet (marked with a plus): pick one and Shale writes a new short ID such as `^k3x9ab` at the end of that block, in that note, and completes the link.
 - In these lists ↓ / ↑ or Ctrl+J / Ctrl+K move the highlight; Enter, Tab or a click picks the entry.
 
 # Numbered headings

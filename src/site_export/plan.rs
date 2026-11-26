@@ -1,6 +1,7 @@
 //! Everything an export writes (SITE-001, SITE-002, SITE-009): worked out in memory from the vault,
 //! so a dry run lists it and a real run writes it without having to decide anything more.
 
+use super::anchor;
 use super::boards;
 use super::body::{self, Env, State};
 use super::front::{self, Page};
@@ -153,7 +154,8 @@ pub fn build(vault: &Vault) -> Result<Export, String> {
     let mut bibliographies = crate::thesis::export::Bibliographies::new(vault);
     for rel in &published {
         // the comments are gone, a carousel of images shows every image, with its caption (SITE-085, SITE-083)
-        let prepared = markdown::export_prep::prepare_for_export(text_of(rel));
+        // (a block that has an ID gets an anchor where the marker was, LINK-009)
+        let prepared = markdown::export_prep::prepare_with_block_marks(text_of(rel), &|id| format!("<a id=\"{}\"></a>", anchor::block_id(id)));
         let text = &*prepared;
         let place = &layout.notes[rel];
         let lastmod = crate::note_props::modified(text, secs(vault.file(rel).and_then(|f| f.modified))).map(crate::note_props::format_timestamp);

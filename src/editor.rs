@@ -727,6 +727,13 @@ pub enum EditorAction {
     FilesChanged,
     /// `[[p Name` picked "new contact": make a contact note in the people folder
     CreatePerson(String),
+    /// `[[Note#^` picked a block without an ID: write ` ^id` at the end of its line in `note`, as long as the line still reads `text` (LINK-009)
+    AddBlockId {
+        note: String,
+        line: usize,
+        text: String,
+        id: String,
+    },
     /// pasted pictures / files were saved in the media folder (EDIT-019): refresh the file list and say what was saved
     Pasted(String),
     /// the pasted text has headings, all of them `##` or deeper: ask whether to lift them (EDIT-038);
@@ -5852,6 +5859,50 @@ mod tests {
         h.frame(&mut ed, &mut text, &v, rel, vec![Event::Text("it".into())]);
         h.frame(&mut ed, &mut text, &v, rel, vec![]);
         assert_eq!(ed.assist.ac_labels.len(), 1, "filtered by what is typed after #^");
+    }
+
+    // spec: LINK-009
+    #[test]
+    fn link_009_picking_a_block_without_an_id_writes_one_in_the_note_being_edited_and_completes_the_link() {
+        let (v, _d) = vault_for_tests("block-new-own");
+        let rel = Path::new("Welcome.md");
+        let enter = Event::Key { key: Key::Enter, physical_key: None, pressed: true, repeat: false, modifiers: Modifiers::NONE };
+        let mut text = String::from("A claim to cite.\n\nSee ");
+        let end = text.chars().count();
+        let mut ed = NoteEditor::new(egui::Id::unique("bn"));
+        ed.request_focus = true;
+        ed.pending_cursor = Some(end);
+        let mut h = Harness { ctx: egui::Context::default(), time: 0.0, texts: vec![], rects: vec![] };
+        h.frame(&mut ed, &mut text, &v, rel, vec![]);
+        h.frame(&mut ed, &mut text, &v, rel, vec![Event::Text("[[#^".into())]);
+        h.frame(&mut ed, &mut text, &v, rel, vec![]);
+        assert_eq!(ed.assist.ac_labels.len(), 1, "{:?}", ed.assist.ac_labels);
+        assert!(ed.assist.ac_labels[0].starts_with("＋ ^") && ed.assist.ac_labels[0].ends_with("A claim to cite."), "{:?}", ed.assist.ac_labels);
+        h.frame(&mut ed, &mut text, &v, rel, vec![enter]);
+        let id = crate::markdown::blocks::find(&text).remove(0).id;
+        assert_eq!(text, format!("A claim to cite. ^{id}\n\nSee [[#^{id}]]"));
+    }
+
+    // spec: LINK-009
+    #[test]
+    fn link_009_picking_a_block_without_an_id_of_another_note_asks_the_app_to_write_it() {
+        let (mut v, d) = vault_for_tests("block-new-other");
+        std::fs::write(d.join("Roadmap.md"), "# Roadmap\nFirst point\n").unwrap();
+        v.rescan();
+        let rel = Path::new("Welcome.md");
+        let enter = Event::Key { key: Key::Enter, physical_key: None, pressed: true, repeat: false, modifiers: Modifiers::NONE };
+        let mut text = String::new();
+        let mut ed = NoteEditor::new(egui::Id::unique("bo"));
+        ed.request_focus = true;
+        let mut h = Harness { ctx: egui::Context::default(), time: 0.0, texts: vec![], rects: vec![] };
+        h.frame(&mut ed, &mut text, &v, rel, vec![]);
+        h.frame(&mut ed, &mut text, &v, rel, vec![Event::Text("[[Roadmap#^".into())]);
+        h.frame(&mut ed, &mut text, &v, rel, vec![]);
+        let (_, act) = h.frame(&mut ed, &mut text, &v, rel, vec![enter]);
+        let Some(EditorAction::AddBlockId { note, line, text: block, id }) = act else { panic!("no action") };
+        assert_eq!((note.as_str(), line, block.as_str()), ("Roadmap", 1, "First point"));
+        assert_eq!(text, format!("[[Roadmap#^{id}]]"));
+        assert_eq!(std::fs::read_to_string(d.join("Roadmap.md")).unwrap(), "# Roadmap\nFirst point\n", "the editor writes no other note");
     }
 
     // spec: LINK-014, CFG-042
