@@ -887,18 +887,17 @@ fn pdf_041_the_built_in_book_has_one_list_of_the_abbreviations_of_all_its_chapte
 // ---------------------------------------------------------------- the sample thesis of the user guide (#654)
 
 /// The sample thesis of the guide (`docs/userguide/Thesis sample`) copied into a vault of its own, so nothing is written into the repository.
-fn guide_sample(tag: &str) -> (Vault, PathBuf) {
-    let dir = std::env::temp_dir().join(format!("shale-guide-sample-{tag}-{}", std::process::id())).join("vault");
-    let _ = std::fs::remove_dir_all(dir.parent().unwrap());
+fn guide_sample(tag: &str) -> (Vault, test_dir::TestDir) {
+    let dir = test_dir::TestDir::with_name(&format!("guide-sample-{tag}"), "vault");
     std::fs::create_dir_all(dir.join("Thesis sample")).unwrap();
     crate::pdf::tex::archive::copy_folder(&Path::new(env!("CARGO_MANIFEST_DIR")).join("docs/userguide/Thesis sample"), &dir.join("Thesis sample")).unwrap();
     (Vault::open(&dir).unwrap(), dir)
 }
 
-// spec: DEV-052
+// spec: DEV-053
 #[test]
-fn dev_052_the_sample_thesis_of_the_guide_exports_as_a_book_without_a_warning() {
-    let (v, d) = guide_sample("export");
+fn dev_053_the_sample_thesis_of_the_guide_exports_as_a_book_without_a_warning() {
+    let (v, _dir) = guide_sample("export");
     let opts = ExportOptions { title: true, toc: true, page_numbers: true, ..ExportOptions::for_note() };
     let m = crate::pdf::book_export::export_book_made(&v, Path::new("Thesis sample"), &opts, None).unwrap();
     // no key, label or reference that does not resolve, no second bibliography, no second label
@@ -950,7 +949,6 @@ fn dev_052_the_sample_thesis_of_the_guide_exports_as_a_book_without_a_warning() 
     assert!(summary < declaration && declaration < preface && preface < intro && intro < results && results < appendix && appendix < references, "{pages:?}");
     assert!(pages[summary].ends_with(&crate::pdf::write::roman(summary + 1)), "{}", pages[summary]);
     assert!(pages[intro].contains("1 / "), "chapter 1 is page 1: {}", pages[intro]);
-    clean(&d);
 }
 
 // spec: BOOK-023

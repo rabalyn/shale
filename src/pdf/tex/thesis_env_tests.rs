@@ -216,7 +216,7 @@ fn compile_guide_sample(set: &SetInfo, kind_id: &str, given: &[(&str, &str)], fo
     let opts = ExportOptions::for_note();
     let kind = &set.kinds.iter().find(|(i, _)| i == kind_id).unwrap().1;
     let doc = write_book(&BookRequest { vault: &v, plan: &plan, opts: &opts, set, kind, fields: &fields(given), fonts }).unwrap_or_else(|e| panic!("{kind_id}: {e}"));
-    let _ = std::fs::remove_dir_all(dir);
+    drop(dir);
     let engine = container_engine(&mounted_root());
     let owned: Vec<(&str, &[u8])> = doc.files.iter().map(|(n, b)| (n.as_str(), b.as_slice())).collect();
     let out = compile_with_set(&engine, set, "main.tex", &doc.tex, &owned, super::compile::Options { fonts: doc.fonts.clone(), ..patient() })
@@ -262,16 +262,14 @@ fn check_guide_sample(id: &str, pages: &[String], tex: &str) {
     assert!(pages[intro].ends_with('1'), "{id}: chapter 1 is page 1: {}", pages[intro]);
 }
 
-// spec: DEV-052
+// spec: DEV-053
 #[test]
 #[ignore = "needs the container: tests/tex-env/tex-env.sh build"]
 fn tex_env_the_guide_sample_thesis_compiles_with_the_koma_set() {
     use super::fonts::FontInput;
     crate::env_lock::hold();
     let root = mounted_root();
-    let vault = root.join(format!("vault-guide-koma-{}", std::process::id()));
-    let _ = std::fs::remove_dir_all(&vault);
-    std::fs::create_dir_all(&vault).unwrap();
+    let vault = test_dir::TestDir::new_in(&root, "guide-koma");
     let (_, mut set) = super::thesis_set_tests::import_thesis(&vault);
     set.settings.language = Language::En;
     for id in ["thesis-book", "thesis-report"] {
@@ -284,10 +282,9 @@ fn tex_env_the_guide_sample_thesis_compiles_with_the_koma_set() {
         }
         assert!(pages[0].contains("Writingathesisfromplainnotes") && pages[0].contains("AdaExample") && pages[0].contains("ExampleUniversity"), "{id}: the title page: {}", pages[0]);
     }
-    let _ = std::fs::remove_dir_all(&vault);
 }
 
-// spec: DEV-052
+// spec: DEV-053
 #[test]
 #[ignore = "needs the container: tests/tex-env/tex-env.sh build"]
 fn tex_env_the_guide_sample_thesis_compiles_with_tuda() {
