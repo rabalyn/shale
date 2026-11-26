@@ -3,11 +3,8 @@
 use super::detect::*;
 use std::path::{Path, PathBuf};
 
-fn tmp(tag: &str) -> PathBuf {
-    let d = std::env::temp_dir().join(format!("shale-detect-{tag}-{}", std::process::id()));
-    let _ = std::fs::remove_dir_all(&d);
-    std::fs::create_dir_all(&d).unwrap();
-    d
+fn tmp(tag: &str) -> test_dir::TestDir {
+    test_dir::TestDir::new(&format!("detect-{tag}"))
 }
 
 const MOUNTS: &str = "\
@@ -174,7 +171,6 @@ fn sync_060_markers_in_the_vault_or_a_parent_name_the_syncing_app() {
     std::fs::create_dir_all(&plain).unwrap();
     assert!(detect(&plain, &Inputs::none(Os::Linux)).iter().all(|f| matches!(f.kind, Kind::Cloud(_))));
     assert!(detect(&root.join("missing").join("vault"), &Inputs::none(Os::Linux)).iter().all(|f| matches!(f.kind, Kind::Cloud(_))));
-    let _ = std::fs::remove_dir_all(&root);
 }
 
 // spec: SYNC-059, SYNC-060
@@ -184,7 +180,6 @@ fn sync_060_the_real_inputs_see_a_marker_in_a_real_folder() {
     std::fs::create_dir_all(root.join(".stfolder")).unwrap();
     let f = detect_real(&root);
     assert!(f.iter().any(|f| f.kind == Kind::Cloud(Cloud::Syncthing)), "{f:?}");
-    let _ = std::fs::remove_dir_all(&root);
 }
 
 // spec: SYNC-061, SYNC-062, NET-017

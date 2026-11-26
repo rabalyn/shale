@@ -14,6 +14,8 @@ pub(super) struct W {
     pub(super) hl: Headless,
     /// files to drop, outside the vault
     pub(super) out: PathBuf,
+    /// the folder of the vault and of `out`, removed with the window
+    _base: test_dir::TestDir,
 }
 
 impl W {
@@ -23,8 +25,7 @@ impl W {
 
     /// The same vault plus these files (`Folder/Name.md`, text).
     pub(super) fn with_files(tag: &str, extra: &[(&str, &str)]) -> W {
-        let base = std::env::temp_dir().join(format!("shale-drops-{tag}-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&base);
+        let base = test_dir::TestDir::new(&format!("drops-{tag}"));
         let (dir, out) = (base.join("vault"), base.join("outside"));
         std::fs::create_dir_all(dir.join("Sub")).unwrap();
         std::fs::create_dir_all(&out).unwrap();
@@ -38,7 +39,7 @@ impl W {
             std::fs::write(f, text).unwrap();
         }
         let app = ShaleApp::build(Options { screenshot: None, vault: Some(dir), view: None, keys: None }, false);
-        let mut w = W { app, hl: Headless::new(), out };
+        let mut w = W { app, hl: Headless::new(), out, _base: base };
         w.frames(6);
         w.hl.settle(&mut w.app);
         w

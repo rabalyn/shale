@@ -4,6 +4,7 @@
 
 use std::fs;
 use std::path::PathBuf;
+use test_dir::TestDir;
 
 fn workflow() -> String {
     fs::read_to_string(PathBuf::from(env!("CARGO_MANIFEST_DIR")).join(".github/workflows/build.yml")).unwrap()
@@ -80,9 +81,7 @@ fn build_024_macos_packs_an_ad_hoc_signed_app_in_a_dmg_after_the_tests_and_check
 fn build_024_the_app_bundle_has_the_layout_and_the_info_plist_of_a_mac_app() {
     use std::process::Command;
     let root = PathBuf::from(env!("CARGO_MANIFEST_DIR"));
-    let dir = std::env::temp_dir().join(format!("shale-macos-app-{}", std::process::id()));
-    let _ = fs::remove_dir_all(&dir);
-    fs::create_dir_all(&dir).unwrap();
+    let dir = TestDir::new("macos-app");
     let program = dir.join("shale-dummy");
     fs::write(&program, "#!/bin/sh\n").unwrap();
     let icns = dir.join("any.icns");
@@ -146,7 +145,6 @@ fn build_024_the_app_bundle_has_the_layout_and_the_info_plist_of_a_mac_app() {
     assert!(dev.status.success());
     let plist = fs::read_to_string(app.join("Info.plist")).unwrap();
     assert!(plist.contains("<string>dev-1a2b3c4</string>") && plist.contains("<key>CFBundleVersion</key>\n\t<string>0.0.0</string>"));
-    let _ = fs::remove_dir_all(&dir);
 }
 
 // spec: BUILD-024

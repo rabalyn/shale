@@ -12,7 +12,7 @@ pub(super) struct P {
     ctx: egui::Context,
     t: f64,
     pub(super) app: ShaleApp,
-    pub(super) dir: PathBuf,
+    pub(super) dir: test_dir::TestDir,
     /// the text painted in the last frame, and where
     pub(super) painted: Vec<(String, Pos2)>,
     /// the window size (tall, so that a dialog shows whole; a test of a short window sets it)
@@ -49,9 +49,7 @@ impl P {
     }
 
     pub(super) fn build(tag: &str, extra: &[(&str, &str)], sample: bool) -> P {
-        let dir = std::env::temp_dir().join(format!("shale-panels-{tag}-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&dir);
-        std::fs::create_dir_all(&dir).unwrap();
+        let dir = test_dir::TestDir::new(&format!("panels-{tag}"));
         if sample {
             crate::vault::write_sample_vault(&dir).unwrap();
         }
@@ -60,7 +58,7 @@ impl P {
             std::fs::create_dir_all(f.parent().unwrap()).unwrap();
             std::fs::write(f, text).unwrap();
         }
-        let mut app = ShaleApp::build(Options { screenshot: None, vault: Some(dir.clone()), view: None, keys: None }, false);
+        let mut app = ShaleApp::build(Options { screenshot: None, vault: Some(dir.to_path_buf()), view: None, keys: None }, false);
         app.vault.as_mut().unwrap().rescan();
         let ctx = egui::Context::default();
         ctx.enable_accesskit();
@@ -170,12 +168,6 @@ impl P {
 
     pub(super) fn actions(&mut self) -> Vec<Action> {
         std::mem::take(&mut self.app.actions)
-    }
-}
-
-impl Drop for P {
-    fn drop(&mut self) {
-        let _ = std::fs::remove_dir_all(&self.dir);
     }
 }
 
@@ -536,7 +528,7 @@ fn panel_settings_dialog_changes_settings_and_closes() {
     }
     p.click(Show::Modals, "Open");
     assert!(p.app.modal.is_none());
-    assert!(matches!(p.actions().as_slice(), [Action::OpenVault(d)] if *d == p.dir));
+    assert!(matches!(p.actions().as_slice(), [Action::OpenVault(d)] if *d == *p.dir));
     // the Keybindings tab, and Esc from it
     p.app.open_settings(SettingsTab::Vault);
     p.click(Show::Modals, "Keybindings");
@@ -850,7 +842,7 @@ fn cfg_081_look_up_fonts_again_reads_the_installed_fonts_anew() {
     let mut p = P::with_files("settings-fonts-again", &[]);
     let sys = crate::fonts::test_fonts::folder("settings-fonts-again-sys");
     crate::fonts::test_fonts::Spec::new("Oldfont", 400, false).write(&sys, "Oldfont.ttf");
-    p.app.font_scan = std::mem::take(&mut p.app.font_scan).with_system_dirs(vec![sys.clone()]);
+    p.app.font_scan = std::mem::take(&mut p.app.font_scan).with_system_dirs(vec![sys.to_path_buf()]);
     p.app.open_settings(SettingsTab::Vault);
     wait_for_font_scan(&mut p);
     assert_eq!(p.app.font_scan.families().names.as_slice(), ["Oldfont"]);
@@ -863,7 +855,6 @@ fn cfg_081_look_up_fonts_again_reads_the_installed_fonts_anew() {
     wait_for_font_scan(&mut p);
     assert_eq!(p.app.font_scan.families().names.as_slice(), ["Newfont", "Oldfont"]);
     assert_eq!(p.app.font_scan.catalogue().generation, before + 1, "one click, one scan");
-    let _ = std::fs::remove_dir_all(&sys);
 }
 
 // spec: CFG-021
@@ -1260,8 +1251,7 @@ fn job_012_the_vault_check_shows_what_it_does_is_off_while_it_runs_and_cancel_st
 // spec: MEDIA-022, VAULT-028
 #[test]
 fn media_022_the_vault_check_lists_outside_links_by_note_in_the_same_background_job() {
-    let outside = std::env::temp_dir().join(format!("shale-panels-outside-check-media-{}", std::process::id()));
-    let _ = std::fs::remove_dir_all(&outside);
+    let outside = test_dir::TestDir::new("panels-outside-check-media");
     std::fs::create_dir_all(outside.join("Media")).unwrap();
     std::fs::write(outside.join("Media/a.png"), b"p").unwrap();
     std::fs::write(outside.join("loose.png"), b"p").unwrap();
@@ -1299,7 +1289,6 @@ fn media_022_the_vault_check_lists_outside_links_by_note_in_the_same_background_
     wait_for_vault_check(&mut p);
     let shown = labels_until(&mut p, "4 links to media outside the vault");
     assert!(shown.iter().any(|l| l.starts_with("Library “Media” has its folder ") && l.contains("unplugged") && l.contains("but it is not there: 2 links")), "{shown:?}");
-    let _ = std::fs::remove_dir_all(&outside);
 }
 
 // spec: MEDIA-023
@@ -1374,7 +1363,7 @@ fn media_019_the_import_tab_has_the_setting_for_files_from_outside_the_vault_and
 fn media_019_library_folders_are_added_renamed_and_removed_in_settings_and_a_bad_name_is_said() {
     use crate::media::outside::Library;
     let mut p = P::new("settings-libraries", &[]);
-    let folder = p.dir.join("..").join(format!("shale-libs-{}", std::process::id()));
+    let folder = test_dir::TestDir::new("libs");
     std::fs::create_dir_all(folder.join("Videos")).unwrap();
     let videos = folder.join("Videos").to_string_lossy().into_owned();
     p.app.open_settings(SettingsTab::Import);
@@ -1429,7 +1418,6 @@ fn media_019_library_folders_are_added_renamed_and_removed_in_settings_and_a_bad
     assert_eq!(removes.len(), 2);
     p.click_rect(Show::Modals, removes[0], PointerButton::Primary);
     assert_eq!(p.app.cfg.media_libraries.iter().map(|l| l.name.as_str()).collect::<Vec<_>>(), ["Pics"]);
-    let _ = std::fs::remove_dir_all(&folder);
 }
 
 // spec: MEDIA-019, EDIT-019
@@ -1437,8 +1425,7 @@ fn media_019_library_folders_are_added_renamed_and_removed_in_settings_and_a_bad
 fn media_019_the_question_for_pasted_files_copies_links_or_cancels_and_the_answer_reaches_the_editor() {
     use crate::media::intake::Choice;
     let mut p = P::new("outside-ask", &[]);
-    let out = p.dir.join("..").join(format!("shale-ask-{}", std::process::id()));
-    std::fs::create_dir_all(&out).unwrap();
+    let out = test_dir::TestDir::new("ask");
     for f in ["a.mp4", "b.pdf"] {
         std::fs::write(out.join(f), f).unwrap();
     }
@@ -1489,5 +1476,4 @@ fn media_019_the_question_for_pasted_files_copies_links_or_cancels_and_the_answe
     p.app.actions.push(Action::PasteFiles(one.clone(), Choice::Link));
     p.app.process_actions();
     assert_eq!(p.app.tabbar.tabs[p.app.tabbar.active].editor.pending_files, Some((one, Choice::Link)));
-    let _ = std::fs::remove_dir_all(&out);
 }

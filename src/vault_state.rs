@@ -737,11 +737,8 @@ impl VaultData {
 mod tests {
     use super::*;
 
-    fn tmp(tag: &str) -> PathBuf {
-        let d = std::env::temp_dir().join(format!("shale-vstate-{tag}-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&d);
-        std::fs::create_dir_all(&d).unwrap();
-        d
+    fn tmp(tag: &str) -> test_dir::TestDir {
+        test_dir::TestDir::new(&format!("vstate-{tag}"))
     }
 
     // spec: CFG-006
@@ -791,7 +788,6 @@ mod tests {
         d.save().unwrap();
         let v: Value = serde_json::from_slice(&crate::fsutil::read(&p).unwrap()).unwrap();
         assert_eq!(v["sync"]["lfs_download"], "on_demand");
-        let _ = std::fs::remove_dir_all(&root);
     }
 
     fn file_tab(f: &str, pinned: bool) -> SavedTab {
@@ -957,7 +953,6 @@ mod tests {
         assert_eq!(again.state, d.state);
         again.save().unwrap();
         assert_eq!(std::fs::metadata(VaultData::settings_path(&root)).unwrap().modified().unwrap(), mtime);
-        let _ = std::fs::remove_dir_all(&root);
     }
 
     // spec: CFG-007
@@ -975,7 +970,6 @@ mod tests {
         assert_eq!(v["future"], serde_json::json!({"a": [1, 2]}));
         assert_eq!(v["sync"]["later"], Value::Bool(true));
         assert_eq!(v["people_dir"], "Q");
-        let _ = std::fs::remove_dir_all(&root);
     }
 
     // spec: CFG-007
@@ -994,7 +988,6 @@ mod tests {
         d.settings.people_dir = "x".into();
         d.save().unwrap();
         assert_eq!(std::fs::read(&p).unwrap(), original);
-        let _ = std::fs::remove_dir_all(&root);
     }
 
     // spec: CFG-004
@@ -1018,7 +1011,6 @@ mod tests {
         assert_eq!(problems.len(), 1);
         d.save().unwrap();
         assert!(p.exists());
-        let _ = std::fs::remove_dir_all(&root);
     }
 
     // spec: CFG-004
@@ -1038,7 +1030,6 @@ mod tests {
         d.settings.people_dir = "x".into();
         d.save().unwrap();
         assert_eq!(std::fs::read(root.join(".shale").join(&kept[0])).unwrap(), b"{ \"sync\": [oops");
-        let _ = std::fs::remove_dir_all(&root);
     }
 
     // spec: CFG-006
@@ -1065,7 +1056,6 @@ mod tests {
         // no vault open: nothing to read
         let mut none = VaultData::default();
         assert!(none.reload_settings().is_none());
-        let _ = std::fs::remove_dir_all(&root);
     }
 
     // spec: CFG-008
@@ -1085,7 +1075,5 @@ mod tests {
         d.adopt_legacy(&old);
         assert_eq!(d.settings.people_dir, "Mine");
         assert_eq!(d.state.recent_tags, vec!["t".to_string()]);
-        let _ = std::fs::remove_dir_all(&fresh);
-        let _ = std::fs::remove_dir_all(&had);
     }
 }

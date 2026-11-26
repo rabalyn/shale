@@ -300,14 +300,12 @@ fn tex_062_the_sample_note_has_every_construct_and_the_fields_are_filled() {
 // spec: TEX-062
 #[test]
 fn tex_062_the_files_next_to_the_starter_notes_are_found_for_the_vault_of_the_starter_export() {
-    let dir = std::env::temp_dir().join(format!("shale-starter-files-{}", std::process::id()));
-    let _ = std::fs::remove_dir_all(&dir);
+    let dir = test_dir::TestDir::new("starter-files");
     std::fs::create_dir_all(dir.join("starters")).unwrap();
     std::fs::write(dir.join("starters/thesis.md"), "# T").unwrap();
     std::fs::write(dir.join("starters/refs.bib"), "@book{a}").unwrap();
     assert_eq!(starter_files(&dir), vec![("refs.bib".to_string(), b"@book{a}".to_vec())], "the .bib, not the note");
     assert!(starter_files(&dir.join("none")).is_empty());
-    let _ = std::fs::remove_dir_all(&dir);
 }
 
 // spec: TEX-061, TEX-063

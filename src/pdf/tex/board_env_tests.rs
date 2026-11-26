@@ -48,7 +48,7 @@ fn tex_env_board_031_a_board_compiles_with_real_landscape_pages_parts_and_chapte
     let many: Vec<(String, Vec<u8>)> = (1..=24).map(|n| (format!("Todo card {n:02}.md"), format!("---\nstatus: todo\n---\nText of todo {n:02}.\n").into_bytes())).collect();
     let mut files: Vec<(&str, &[u8])> = vec![("Board.md", board.as_bytes()), ("Work.md", b"---\nstatus: doing\n---\nWork text, 50% of #1.\n")];
     files.extend(many.iter().map(|(n, b)| (n.as_str(), b.as_slice())));
-    let (v, dir) = vault("env", &files);
+    let (v, _dir) = vault("env", &files);
     let set = the_set();
     let resolved = resolve(&v, Path::new("Board.md")).unwrap();
     let engine = container_engine(&mounted_root());
@@ -86,7 +86,6 @@ fn tex_env_board_031_a_board_compiles_with_real_landscape_pages_parts_and_chapte
         // the board and the two lanes with cards, their cards as chapters
         assert!(outline_entries(&pdf) >= 4, "{id}: bookmarks");
     }
-    let _ = std::fs::remove_dir_all(dir);
 }
 
 // spec: BOARD-031

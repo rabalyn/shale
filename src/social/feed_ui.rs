@@ -1190,17 +1190,18 @@ pub(super) mod tests {
         }
     }
 
-    pub(in crate::social) fn demo_state() -> (SocialState, Vec<SocialAccountEntry>) {
-        let mut st = SocialState::new(std::env::temp_dir().join(format!("shale-social-test-{}", std::process::id())));
+    pub(in crate::social) fn demo_state() -> (SocialState, Vec<SocialAccountEntry>, test_dir::TestDir) {
+        let dir = test_dir::TestDir::new("social-test");
+        let mut st = SocialState::new(dir.to_path_buf());
         let accounts = vec![demo::account()];
         st.load_demo(&accounts[0]);
-        (st, accounts)
+        (st, accounts, dir)
     }
 
     // spec: JOB-035
     #[test]
     fn job_035_the_view_shows_the_task_of_a_check_and_of_a_page_with_cancel_where_it_had_a_spinner() {
-        let (mut st, accounts) = demo_state();
+        let (mut st, accounts, _dir) = demo_state();
         let mut h = H::new();
         h.frame(vec![], &mut st, &accounts);
         let key = ("demo".to_string(), "home".to_string());
@@ -1229,7 +1230,7 @@ pub(super) mod tests {
     // spec: SOC-006
     #[test]
     fn the_feed_shows_posts_hides_content_warnings_and_saves_without_network() {
-        let (mut st, accounts) = demo_state();
+        let (mut st, accounts, _dir) = demo_state();
         let mut h = H::new();
         h.frame(vec![], &mut st, &accounts);
         for k in ["account-combo", "feed-combo", "check-now", "accounts", "save:0", "open:0", "copy:0", "cw:2", "media:3:0", "media:3:1"] {
@@ -1267,7 +1268,8 @@ pub(super) mod tests {
     // spec: SOC-009
     #[test]
     fn the_end_of_the_list_loads_the_next_page_once_and_an_error_waits_for_retry() {
-        let mut st = SocialState::new(std::env::temp_dir().join(format!("shale-social-test2-{}", std::process::id())));
+        let dir = test_dir::TestDir::new("social-test2");
+        let mut st = SocialState::new(dir.to_path_buf());
         // a server that refuses at once (nothing is sent anywhere)
         let e = SocialAccountEntry { account: Account::new(Network::Mastodon, "https://localhost:9", "ada@localhost", "Ada"), secret: "x".into() };
         let accounts = vec![e.clone()];
@@ -1323,7 +1325,7 @@ pub(super) mod tests {
     // spec: SOC-044
     #[test]
     fn soc_044_a_click_opens_the_picture_big_and_the_pictures_of_the_post_can_be_stepped_through_and_closed() {
-        let (mut st, accounts) = demo_state();
+        let (mut st, accounts, _dir) = demo_state();
         let mut h = H::new();
         h.frame(vec![], &mut st, &accounts);
         assert!(st.viewer.is_none() && !has(&st, "viewer:close"));
@@ -1398,7 +1400,7 @@ pub(super) mod tests {
     // spec: SOC-044
     #[test]
     fn soc_044_a_picture_on_its_way_shows_a_spinner_and_one_that_fails_an_error() {
-        let (mut st, accounts) = demo_state();
+        let (mut st, accounts, _dir) = demo_state();
         let mut h = H::new();
         h.frame(vec![], &mut st, &accounts);
         let (slow, bad) = ("https://slow.test/a.png", "http://example.invalid/b.png");
@@ -1425,7 +1427,7 @@ pub(super) mod tests {
     // spec: SOC-044
     #[test]
     fn soc_044_pictures_behind_a_content_warning_cannot_be_opened() {
-        let (mut st, accounts) = demo_state();
+        let (mut st, accounts, _dir) = demo_state();
         for t in st.timelines.values_mut() {
             t.posts[3].content_warning = Some("Sunrises".into());
             // a video whose address is not one that can be fetched

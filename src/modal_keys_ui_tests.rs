@@ -12,22 +12,14 @@ const CTRL_SHIFT: Modifiers = Modifiers { alt: false, ctrl: true, shift: true, m
 struct W {
     app: ShaleApp,
     hl: Headless,
-    dir: PathBuf,
-}
-
-impl Drop for W {
-    fn drop(&mut self) {
-        let _ = std::fs::remove_dir_all(&self.dir);
-    }
+    dir: test_dir::TestDir,
 }
 
 impl W {
     fn new(tag: &str) -> W {
-        let dir = std::env::temp_dir().join(format!("shale-modal-keys-{tag}-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&dir);
-        std::fs::create_dir_all(&dir).unwrap();
+        let dir = test_dir::TestDir::new(&format!("modal-keys-{tag}"));
         std::fs::write(dir.join(NOTE), "# One\nbody\n# Two\nmore").unwrap();
-        let mut app = ShaleApp::build(Options { screenshot: None, vault: Some(dir.clone()), view: None, keys: None }, false);
+        let mut app = ShaleApp::build(Options { screenshot: None, vault: Some(dir.to_path_buf()), view: None, keys: None }, false);
         app.cfg.date_prefix_new_notes = false;
         app.cfg.cursor_blink = false;
         app.keymap = crate::keys::Keymap::from_overrides_for(&app.cfg.keybindings, false);

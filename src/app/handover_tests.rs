@@ -9,14 +9,13 @@ use std::path::{Path, PathBuf};
 struct W {
     app: ShaleApp,
     hl: Headless,
-    base: PathBuf,
+    base: test_dir::TestDir,
     data: PathBuf,
 }
 
 impl W {
     fn new(tag: &str) -> W {
-        let base = std::env::temp_dir().join(format!("shale-handover-{tag}-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&base);
+        let base = test_dir::TestDir::new(&format!("handover-{tag}"));
         let vault = base.join("vault");
         std::fs::create_dir_all(&vault).unwrap();
         std::fs::write(vault.join("Welcome.md"), "# Welcome\n").unwrap();
@@ -59,12 +58,6 @@ impl W {
 
     fn toasts(&self) -> Vec<String> {
         self.app.toasts.iter().map(|t| t.0.clone()).collect()
-    }
-}
-
-impl Drop for W {
-    fn drop(&mut self) {
-        let _ = std::fs::remove_dir_all(&self.base);
     }
 }
 

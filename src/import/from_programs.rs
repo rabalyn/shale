@@ -278,9 +278,7 @@ mod tests {
     // spec: IMP-003
     #[test]
     fn dropped_text_becomes_a_note() {
-        let d = std::env::temp_dir().join(format!("shale-import-text-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&d);
-        std::fs::create_dir_all(&d).unwrap();
+        let d = test_dir::TestDir::new("import-text");
         let mut v = Vault::open(&d).unwrap();
         let (items, _) = items_from_drop("text/plain", "Beamer tauschen\nim Hörsaal".as_bytes());
         assert_eq!(items.len(), 1);
@@ -291,15 +289,13 @@ mod tests {
         let s = std::fs::read_to_string(v.abs(&made[0])).unwrap();
         assert!(s.contains("Beamer tauschen\nim Hörsaal"));
         assert!(made[0].to_string_lossy().ends_with("Beamer tauschen.md"));
-        let _ = std::fs::remove_dir_all(&d);
     }
 
     // spec: IMP-008, IMP-011
     #[test]
     fn a_thunderbird_drag_with_an_empty_file_list() {
         // what Thunderbird (through the X11 bridge) sends: no file, a link, a file name
-        let root = std::env::temp_dir().join(format!("shale-tbdrop-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&root);
+        let root = test_dir::TestDir::new("tbdrop");
         let prof = root.join("x.default");
         std::fs::create_dir_all(prof.join("Mail/Local Folders")).unwrap();
         std::fs::write(prof.join("prefs.js"), "user_pref(\"mail.server.server1.hostname\", \"Local Folders\");\nuser_pref(\"mail.server.server1.directory-rel\", \"[ProfD]Mail/Local Folders\");\n").unwrap();
@@ -315,7 +311,7 @@ mod tests {
             ("application/x-moz-file-promise-dest-filename".to_string(), b"Neubau Hoersaal B.eml".to_vec()),
             ("text/plain".to_string(), link.clone().into_bytes()),
         ];
-        let (items, notes) = items_from_parts_in(&parts, std::slice::from_ref(&root), &no_download);
+        let (items, notes) = items_from_parts_in(&parts, &[root.to_path_buf()], &no_download);
         assert_eq!(items.len(), 1, "{notes:?}");
         assert!(items[0].title.ends_with("Stand 3"), "{}", items[0].title);
         match &items[0].source {
@@ -328,7 +324,7 @@ mod tests {
         }
         // not found: explained, no text note made of the link
         let parts = vec![("text/plain".to_string(), b"imap-message://ada@imap.x/INBOX#5".to_vec())];
-        let (items, notes) = items_from_parts_in(&parts, std::slice::from_ref(&root), &no_download);
+        let (items, notes) = items_from_parts_in(&parts, &[root.to_path_buf()], &no_download);
         assert!(items.is_empty() && notes[0].contains("only a link"), "{notes:?}");
         // nothing at all: shows what was sent
         let (items, notes) = items_from_parts_in(&[("text/uri-list".into(), vec![]), ("STRING".into(), vec![])], &[], &no_download);
@@ -336,13 +332,13 @@ mod tests {
         // the normal cases still work
         let (items, _) = items_from_parts_in(&[("text/uri-list".into(), vec![]), ("text/plain;charset=utf-8".into(), b"Notiz".to_vec())], &[], &no_download);
         assert_eq!(items[0].kind(), "Text");
-        let _ = std::fs::remove_dir_all(&root);
     }
 
     // spec: IMP-009, IMP-011
     #[test]
     fn what_other_programs_drop() {
-        let p = std::env::temp_dir().join(format!("shale drop {}.eml", std::process::id()));
+        let dir = test_dir::TestDir::new("drop");
+        let p = dir.join("shale drop.eml");
         std::fs::write(&p, crate::mail::tests::sample_eml()).unwrap();
         let uri = format!("file://{}\r\n", p.to_string_lossy().replace(' ', "%20"));
         let (items, notes) = items_from_drop("text/uri-list", uri.as_bytes());
@@ -365,7 +361,6 @@ mod tests {
         assert!(items.is_empty() && notes[0].contains("Save As"), "{notes:?}");
         let (items, notes) = items_from_drop("text/uri-list", b"mailbox:///home/ada/Mail/Inbox?number=12");
         assert!(items.is_empty() && notes[0].contains(".eml"));
-        let _ = std::fs::remove_file(&p);
     }
     // spec: IMP-014, DEV-012
     #[test]

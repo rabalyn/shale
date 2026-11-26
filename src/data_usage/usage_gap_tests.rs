@@ -6,13 +6,9 @@ use crate::data_usage::dialog::{self, Ask};
 use crate::data_usage::scan::{self, Line, Saved};
 use eframe::egui::{self, Event, PointerButton, Pos2, RawInput, Rect, Vec2};
 use std::fs;
-use std::sync::atomic::{AtomicU32, Ordering};
 
-fn temp(tag: &str) -> PathBuf {
-    static N: AtomicU32 = AtomicU32::new(0);
-    let d = std::env::temp_dir().join(format!("shale-usage-gap-{tag}-{}-{}", std::process::id(), N.fetch_add(1, Ordering::SeqCst)));
-    let _ = fs::remove_dir_all(&d);
-    fs::create_dir_all(&d).unwrap();
+fn temp(tag: &str) -> test_dir::TestDir {
+    let d = test_dir::TestDir::new(&format!("usage-gap-{tag}"));
     d
 }
 
@@ -77,7 +73,6 @@ fn the_record_is_written_and_read_back_and_one_from_a_newer_shale_is_not_written
     l.note(&Finished { id: CacheId::DebugLog, kind: Kind::Clear, result: Ok(Freed::default()) }, 10);
     l.save(&path).unwrap();
     assert_eq!(fs::read(&path).unwrap(), newer, "the file is as it was");
-    let _ = fs::remove_dir_all(&d);
 }
 
 // spec: USE-023
@@ -141,7 +136,7 @@ impl Frames {
     }
 }
 
-fn usage(tag: &str) -> (DataUsage, PathBuf) {
+fn usage(tag: &str) -> (DataUsage, test_dir::TestDir) {
     let d = temp(tag);
     let mut u = DataUsage::new(Places::in_folder(&d));
     u.places.vault = Some(d.join("vault"));
@@ -151,7 +146,7 @@ fn usage(tag: &str) -> (DataUsage, PathBuf) {
 // spec: USE-005
 #[test]
 fn saved_shows_counting_until_the_numbers_are_in_and_says_when_it_could_not_count() {
-    let (mut u, d) = usage("dlg-state");
+    let (mut u, _d) = usage("dlg-state");
     let mut f = Frames::new();
     assert!(u.saved.is_none());
     f.frame(&mut u, vec![]);
@@ -166,13 +161,12 @@ fn saved_shows_counting_until_the_numbers_are_in_and_says_when_it_could_not_coun
     f.frame(&mut u, vec![]);
     assert!(f.shows("Outside the vault") && f.shows("Config") && f.shows("2.0 KB"));
     assert!(!f.shows("Could not count"));
-    let _ = fs::remove_dir_all(&d);
 }
 
 // spec: USE-006, USE-007
 #[test]
 fn every_cache_has_a_row_with_its_name_path_size_entries_age_last_cleanup_and_a_clear_button_that_is_off_while_it_runs() {
-    let (mut u, d) = usage("dlg-rows");
+    let (mut u, _d) = usage("dlg-rows");
     let now = crate::calendar::time::now();
     for id in CacheId::ALL {
         u.stats.insert(id, Ok(CacheStats { bytes: 2048, entries: 3, oldest: Some(now - 3 * 86_400) }));
@@ -203,13 +197,12 @@ fn every_cache_has_a_row_with_its_name_path_size_entries_age_last_cleanup_and_a_
     assert!(f.asks.is_empty(), "no second clear while one runs: {:?}", f.asks);
     f.click(&mut u, "Rebuild");
     assert_eq!(u.confirm, Some(CacheId::MailIndex), "and the mail index asks first (USE-008)");
-    let _ = fs::remove_dir_all(&d);
 }
 
 // spec: USE-003
 #[test]
 fn a_click_on_a_largest_file_opens_it_and_one_on_a_largest_folder_shows_it() {
-    let (mut u, d) = usage("dlg-largest");
+    let (mut u, _d) = usage("dlg-largest");
     u.saved = Some(Ok(Saved { largest_files: vec![(PathBuf::from("Notes/Big.md"), 5_000)], largest_folders: vec![(PathBuf::from("Projects/Deep"), 9_000)], ..Saved::default() }));
     let mut f = Frames::new();
     f.frame(&mut u, vec![]);
@@ -221,13 +214,12 @@ fn a_click_on_a_largest_file_opens_it_and_one_on_a_largest_folder_shows_it() {
     f.click(&mut u, &format!("Largest {} folders", scan::LARGEST));
     f.click(&mut u, "Projects/Deep");
     assert_eq!(f.asks, [Ask::ShowFolder(PathBuf::from("Projects/Deep"))]);
-    let _ = fs::remove_dir_all(&d);
 }
 
 // spec: USE-026
 #[test]
 fn saved_lists_the_outside_media_in_the_section_outside_the_vault_with_the_missing_apart() {
-    let (mut u, d) = usage("dlg-linked");
+    let (mut u, _d) = usage("dlg-linked");
     let line = Line { label: scan::LINKED_LABEL.into(), path: None, files: 2, bytes: 3_500, problem: Some("2 not found or not set up on this device".into()) };
     u.saved = Some(Ok(Saved { linked: Some(line), ..Saved::default() }));
     let mut f = Frames::new();
@@ -238,5 +230,4 @@ fn saved_lists_the_outside_media_in_the_section_outside_the_vault_with_the_missi
     u.saved = Some(Ok(Saved::default()));
     f.frame(&mut u, vec![]);
     assert!(!f.shows("Outside media linked"));
-    let _ = fs::remove_dir_all(&d);
 }

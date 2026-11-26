@@ -6,7 +6,7 @@ use crate::reader::{show, Caches, Extras, SceneCache};
 use crate::ui_test_support::Headless;
 use crate::vault::Vault;
 use eframe::egui::{self, epaint::Shape, Event, Pos2, RawInput, Rect};
-use std::path::{Path, PathBuf};
+use std::path::Path;
 
 /// The pictures that were painted (formulas): their rectangles. The font atlas is texture 0.
 fn pictures(shapes: &[egui::epaint::ClippedShape]) -> Vec<Rect> {
@@ -40,7 +40,7 @@ fn texts(shapes: &[egui::epaint::ClippedShape]) -> Vec<(String, Rect)> {
 struct W {
     app: ShaleApp,
     hl: Headless,
-    dir: PathBuf,
+    dir: test_dir::TestDir,
 }
 
 impl W {
@@ -50,14 +50,12 @@ impl W {
 
     /// A window on the note `A.md` in a vault that has these files too.
     fn with_files(tag: &str, note: &str, files: &[(&str, &[u8])]) -> W {
-        let dir = std::env::temp_dir().join(format!("shale-math-{tag}-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&dir);
-        std::fs::create_dir_all(&dir).unwrap();
+        let dir = test_dir::TestDir::new(&format!("math-{tag}"));
         std::fs::write(dir.join("A.md"), note).unwrap();
         for (name, bytes) in files {
             std::fs::write(dir.join(name), bytes).unwrap();
         }
-        let mut app = ShaleApp::build(Options { screenshot: None, vault: Some(dir.clone()), view: None, keys: None }, false);
+        let mut app = ShaleApp::build(Options { screenshot: None, vault: Some(dir.to_path_buf()), view: None, keys: None }, false);
         app.cfg.date_prefix_new_notes = false;
         app.cfg.cursor_blink = false;
         app.open(Path::new("A.md"), false);
@@ -95,12 +93,6 @@ impl W {
         self.app.focus_editor();
         self.app.tabbar.tabs[self.app.tabbar.active].editor.pending_cursor = Some(crate::markdown::byte_to_char(&text, at));
         self.hl.frames(&mut self.app, 4);
-    }
-}
-
-impl Drop for W {
-    fn drop(&mut self) {
-        let _ = std::fs::remove_dir_all(&self.dir);
     }
 }
 
@@ -190,9 +182,7 @@ fn read(text: &str, frames: Vec<Vec<Event>>) -> (Vec<(String, Rect)>, Vec<Rect>,
 
 /// [`read`] in a vault that has these files too.
 fn read_with(text: &str, files: &[(&str, &[u8])], frames: Vec<Vec<Event>>) -> (Vec<(String, Rect)>, Vec<Rect>, egui::Context) {
-    static N: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
-    let d = std::env::temp_dir().join(format!("shale-math-reader-{}-{}", std::process::id(), N.fetch_add(1, std::sync::atomic::Ordering::Relaxed)));
-    let _ = std::fs::remove_dir_all(&d);
+    let d = test_dir::TestDir::new("math-reader");
     crate::vault::write_sample_vault(&d).unwrap();
     for (name, bytes) in files {
         std::fs::write(d.join(name), bytes).unwrap();
@@ -214,7 +204,6 @@ fn read_with(text: &str, files: &[(&str, &[u8])], frames: Vec<Vec<Event>>) -> (V
         out.textures_delta.clear();
         last = (texts(&out.shapes), pictures(&out.shapes));
     }
-    let _ = std::fs::remove_dir_all(&d);
     (last.0, last.1, ctx)
 }
 
@@ -380,9 +369,7 @@ fn edit_146_an_svg_that_is_no_formula_svg_a_missing_one_and_tex_that_does_not_ty
 // spec: EDIT-146, LINK-013
 #[test]
 fn edit_146_the_outline_draws_the_tex_of_a_formula_svg_in_a_heading() {
-    let dir = std::env::temp_dir().join(format!("shale-math-outline-{}", std::process::id()));
-    let _ = std::fs::remove_dir_all(&dir);
-    std::fs::create_dir_all(&dir).unwrap();
+    let dir = test_dir::TestDir::new("math-outline");
     std::fs::write(dir.join("f.svg"), svg_of("E = mc^2")).unwrap();
     let title = "Energy ![[f.svg]] and more";
     let links: Vec<_> = crate::markdown::find_links(title).into_iter().map(|l| (l, true)).collect();
@@ -410,7 +397,6 @@ fn edit_146_the_outline_draws_the_tex_of_a_formula_svg_in_a_heading() {
     // without the scope the embed is not math
     let job = crate::editor::outline_job(title, &links, 14.0);
     assert!(job.sections.iter().all(|s| !crate::math::paint::is_hidden_formula(&s.format) || s.leading_space == 0.0));
-    let _ = std::fs::remove_dir_all(&dir);
 }
 
 // spec: EDIT-146, EDIT-016

@@ -77,8 +77,8 @@ mod tests {
     // spec: UPD-003, UPD-021
     #[test]
     fn a_refused_http_address_fails_in_words_and_writes_nothing() {
-        let to = std::env::temp_dir().join(format!("shale-download-{}", std::process::id()));
-        let _ = std::fs::remove_file(&to);
+        let dir = test_dir::TestDir::new("download");
+        let to = dir.join("out");
         let e = to_file(&AtomicBool::new(false), &req("http://127.0.0.1:9/a", false), &to).unwrap_err();
         assert!(e.contains("failed") || e.contains("curl"), "{e}");
         assert!(!to.exists());
@@ -95,8 +95,8 @@ mod tests {
             let (mut s, _) = listener.accept().unwrap();
             let _ = s.write_all(format!("HTTP/1.1 200 OK\r\nContent-Length: 100\r\nConnection: close\r\n\r\n{}", "x".repeat(100)).as_bytes());
         });
-        let to = std::env::temp_dir().join(format!("shale-download-s-{}", std::process::id()));
-        let _ = std::fs::remove_file(&to);
+        let dir = test_dir::TestDir::new("download-s");
+        let to = dir.join("out");
         let e = to_file(&AtomicBool::new(false), &req(&url, true), &to).unwrap_err();
         assert!(e.contains("failed"), "{e}");
         server.join().unwrap();
@@ -107,7 +107,6 @@ mod tests {
         let e = to_file(&AtomicBool::new(false), &Request { timeout: Duration::from_millis(500), ..req(&url, true) }, &to).unwrap_err();
         assert!(e.contains("took too long"), "{e}");
         drop(held);
-        let _ = std::fs::remove_file(&to);
     }
 
     // spec: UPD-003, UPD-021
@@ -123,7 +122,8 @@ mod tests {
             let _ = accepted.send(());
             s
         });
-        let to = std::env::temp_dir().join(format!("shale-download-c-{}", std::process::id()));
+        let dir = test_dir::TestDir::new("download-c");
+        let to = dir.join("out");
         let cancel = Arc::new(AtomicBool::new(false));
         let flag = cancel.clone();
         std::thread::spawn(move || {

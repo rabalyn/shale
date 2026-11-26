@@ -4,20 +4,15 @@
 use crate::app::{Options, ShaleApp};
 use crate::ui_test_support::Headless;
 use eframe::egui::{self, Event, Key, Modifiers, PointerButton, Pos2, Rect};
-use std::path::{Path, PathBuf};
+use std::path::Path;
 
 const NOTE: &str = "A.md";
 
 struct W {
     app: ShaleApp,
     hl: Headless,
-    dir: PathBuf,
-}
-
-impl Drop for W {
-    fn drop(&mut self) {
-        let _ = std::fs::remove_dir_all(&self.dir);
-    }
+    /// shared by a window and the one that is started again on the same vault
+    dir: std::sync::Arc<test_dir::TestDir>,
 }
 
 const CTRL_SHIFT: Modifiers = Modifiers { alt: false, ctrl: true, shift: true, mac_cmd: false, command: true };
@@ -29,12 +24,10 @@ impl W {
 
     /// Like `new`, with a look at the app's settings before the note is opened.
     fn new_with(tag: &str, note: &str, preview: bool, setup: impl FnOnce(&mut ShaleApp)) -> W {
-        let dir = std::env::temp_dir().join(format!("shale-fold-{tag}-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&dir);
-        std::fs::create_dir_all(&dir).unwrap();
+        let dir = test_dir::TestDir::new(&format!("fold-{tag}"));
         std::fs::write(dir.join(NOTE), note).unwrap();
         std::fs::write(dir.join("B.md"), "# Other\nx\ny").unwrap();
-        let mut app = ShaleApp::build(Options { screenshot: None, vault: Some(dir.clone()), view: None, keys: None }, false);
+        let mut app = ShaleApp::build(Options { screenshot: None, vault: Some(dir.to_path_buf()), view: None, keys: None }, false);
         app.cfg.date_prefix_new_notes = false;
         app.cfg.cursor_blink = false;
         app.cfg.line_numbers = true;
@@ -42,7 +35,7 @@ impl W {
         app.keymap = crate::keys::Keymap::from_overrides_for(&app.cfg.keybindings, false);
         setup(&mut app);
         app.open(Path::new(NOTE), false);
-        let mut w = W { app, hl: Headless::new(), dir };
+        let mut w = W { app, hl: Headless::new(), dir: std::sync::Arc::new(dir) };
         w.hl.frames(&mut w.app, 4);
         w
     }
@@ -1285,7 +1278,7 @@ fn restarted(w: &mut W) -> W {
     let bytes = crate::vault_state::to_bytes(&w.app.vdata.state);
     let (state, _) = crate::vault_state::parse::<crate::vault_state::VaultState>(&bytes).unwrap();
     let dir = w.dir.clone();
-    let mut app = ShaleApp::build(Options { screenshot: None, vault: Some(dir.clone()), view: None, keys: None }, false);
+    let mut app = ShaleApp::build(Options { screenshot: None, vault: Some(dir.to_path_buf()), view: None, keys: None }, false);
     app.cfg.cursor_blink = false;
     app.cfg.line_numbers = true;
     app.cfg.live_preview = true;
@@ -1328,7 +1321,7 @@ fn edit_079_a_fold_whose_block_is_gone_is_dropped_and_a_note_that_is_gone_loses_
     let mut w = W::new("stale", SECTIONS, true);
     let key = |kind: &str, title: &str, nth: usize, line: usize| serde_json::from_value(serde_json::json!({"kind": kind, "title": title, "nth": nth, "line": line})).unwrap();
     let saved = vec![key("heading", "Sub", 0, 3), key("heading", "Gone", 0, 40)];
-    let mut app = ShaleApp::build(Options { screenshot: None, vault: Some(w.dir.clone()), view: None, keys: None }, false);
+    let mut app = ShaleApp::build(Options { screenshot: None, vault: Some(w.dir.to_path_buf()), view: None, keys: None }, false);
     app.cfg.live_preview = true;
     app.vdata.state.folds.insert(NOTE.to_string(), saved.clone());
     app.vdata.state.folds.insert("Missing.md".to_string(), saved);

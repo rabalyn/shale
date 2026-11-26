@@ -278,8 +278,8 @@ mod tests {
         if git_available().is_err() {
             return;
         }
-        let base = std::env::temp_dir().join(format!("shale bench with space {}", std::process::id()));
-        let mut fx = Fixtures::in_folder(Scale::TINY, base.clone());
+        let base = test_dir::TestDir::new("bench with space");
+        let mut fx = Fixtures::in_folder(Scale::TINY, base.to_path_buf());
         for prepare in [git_initial, git_incremental, git_pull] {
             let mut run = prepare(&mut fx).expect("the scenario is prepared in a folder with a space");
             run();

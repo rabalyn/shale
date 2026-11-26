@@ -95,10 +95,8 @@ pub fn is_inside(root: &Path, p: &Path) -> bool {
 mod tests {
     use super::*;
 
-    fn tmp(tag: &str) -> PathBuf {
-        let d = std::env::temp_dir().join(format!("shale-recovery-{tag}-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&d);
-        d
+    fn tmp(tag: &str) -> test_dir::TestDir {
+        test_dir::TestDir::new(&format!("recovery-{tag}"))
     }
 
     // spec: DATA-011
@@ -114,7 +112,6 @@ mod tests {
         // a path that tries to climb out stays inside
         let c = rescue(&root, "2026-11-14", Path::new("../../evil.md"), b"x").unwrap();
         assert!(c.starts_with(&root), "{c:?}");
-        let _ = std::fs::remove_dir_all(&root);
     }
 
     // spec: DATA-011
@@ -132,7 +129,6 @@ mod tests {
         assert!(unseen(&root).is_empty());
         rescue(&root, "2026-11-15", Path::new("C.md"), b"c").unwrap();
         assert_eq!(unseen(&root).len(), 1, "only the new day");
-        let _ = std::fs::remove_dir_all(&root);
     }
 
     // spec: DEV-031
@@ -143,7 +139,6 @@ mod tests {
             rescue(&root, "2026-11-14", Path::new("Projects/Plan.md"), b"one").unwrap();
         });
         crate::dataflow::verify(&std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("docs/dataflow/recovery.md"), "recovery_rescue", &crate::dataflow::render_mermaid(&flow));
-        let _ = std::fs::remove_dir_all(&root);
     }
 
     // spec: DEV-031
@@ -155,7 +150,6 @@ mod tests {
             assert_eq!(unseen(&root).len(), 1);
         });
         crate::dataflow::verify(&std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("docs/dataflow/recovery.md"), "recovery_unseen", &crate::dataflow::render_mermaid(&flow));
-        let _ = std::fs::remove_dir_all(&root);
     }
 
     // spec: DEV-031
@@ -166,6 +160,5 @@ mod tests {
         let days = unseen(&root);
         let flow = crate::dataflow::record(|| dismiss(&days));
         crate::dataflow::verify(&std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("docs/dataflow/recovery.md"), "recovery_dismiss", &crate::dataflow::render_mermaid(&flow));
-        let _ = std::fs::remove_dir_all(&root);
     }
 }

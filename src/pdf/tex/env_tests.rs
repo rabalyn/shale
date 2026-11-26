@@ -39,8 +39,7 @@ fn compile(demo: &str) -> Result<Vec<u8>, String> {
     if !cache.join("tex").join("tudapub.cls").exists() {
         return Err("tuda-ci is not there: run tests/tex-env/tex-env.sh build".into());
     }
-    let work = std::env::temp_dir().join(format!("shale-tex-env-{}-{demo}", std::process::id()));
-    let _ = std::fs::remove_dir_all(&work);
+    let work = test_dir::TestDir::new(&format!("tex-env-{demo}"));
     copy_dir(&cache.join("examples"), &work);
     copy_dir(&cache.join("tex"), &work.join("tex"));
     let out = Command::new("sh").arg(env_dir().join("tex-env.sh")).args(["compile"]).arg(&work).arg(format!("{demo}.tex")).env("SHALE_TEX_PRE", PRE).output().map_err(|e| format!("cannot start tex-env.sh: {e}"))?;
@@ -51,7 +50,6 @@ fn compile(demo: &str) -> Result<Vec<u8>, String> {
             keep_failed_log(Path::new(&folder), &work, &format!("{demo}.tex"));
         }
     }
-    let _ = std::fs::remove_dir_all(&work);
     match (out.status.success(), pdf) {
         (true, Ok(pdf)) => Ok(pdf),
         _ => {

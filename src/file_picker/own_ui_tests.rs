@@ -11,14 +11,12 @@ use std::path::PathBuf;
 struct W {
     app: ShaleApp,
     hl: Headless,
-    base: PathBuf,
+    base: test_dir::TestDir,
 }
 
 impl W {
     fn new(tag: &str) -> W {
-        let base = crate::known_vaults::canonical(&std::env::temp_dir()).join(format!("shale-own-picker-{tag}-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&base);
-        std::fs::create_dir_all(&base).unwrap();
+        let base = test_dir::TestDir::new_in(&crate::known_vaults::canonical(&std::env::temp_dir()), &format!("own-picker-{tag}"));
         let mut app = ShaleApp::build(Options { screenshot: None, vault: None, view: None, keys: None }, false);
         app.cfg.system_file_dialog = false;
         W { app, hl: Headless::new(), base }
@@ -97,12 +95,6 @@ impl W {
     }
 }
 
-impl Drop for W {
-    fn drop(&mut self) {
-        let _ = std::fs::remove_dir_all(&self.base);
-    }
-}
-
 // spec: PICK-006
 #[test]
 fn pick_006_the_shortcuts_list_the_user_folders_that_exist_and_a_click_goes_there() {
@@ -112,7 +104,7 @@ fn pick_006_the_shortcuts_list_the_user_folders_that_exist_and_a_click_goes_ther
     std::fs::create_dir_all(&docs).unwrap();
     std::fs::create_dir_all(&downloads).unwrap();
     std::fs::create_dir_all(docs.join("Inside")).unwrap();
-    w.open(Request::folder("Choose").start(w.base.clone()));
+    w.open(Request::folder("Choose").start(w.base.to_path_buf()));
     let places: Vec<(String, PathBuf)> = w.picker().places.iter().filter(|p| p.group == Group::Places).map(|p| (p.label.clone(), p.path.clone())).collect();
     assert!(places.contains(&("Documents".into(), docs.clone())) && places.contains(&("Downloads".into(), downloads)), "{places:?}");
     assert!(places.iter().all(|(_, p)| p.is_dir()), "only folders that exist: {places:?}");
@@ -149,18 +141,18 @@ fn pick_004_folders_are_listed_and_a_click_goes_in_and_up_and_the_path_field_cho
     std::fs::create_dir_all(w.base.join("Sub")).unwrap();
     std::fs::create_dir_all(w.base.join(".hidden")).unwrap();
     std::fs::write(w.base.join("file.txt"), "x").unwrap();
-    w.open(Request::folder("Choose").start(w.base.clone()));
+    w.open(Request::folder("Choose").start(w.base.to_path_buf()));
     assert_eq!(w.picker().folders, ["Sub"], "hidden folders are not listed");
     assert!(w.picker().files.is_empty(), "a folder picker lists no files");
     w.click("📁  Sub");
     let want = w.base.join("Sub");
     assert_eq!(w.picker().dir, want);
     w.click("↑ Up");
-    let want = w.base.clone();
+    let want = w.base.to_path_buf();
     assert_eq!(w.picker().dir, want);
     // Enter in the path field chooses what is typed
     w.key(Key::Enter);
-    assert_eq!(w.answer().unwrap().paths, [w.base.clone()]);
+    assert_eq!(w.answer().unwrap().paths, [w.base.to_path_buf()]);
     assert!(w.app.pick.own_picker().is_none(), "the dialog is closed");
 }
 
@@ -171,10 +163,10 @@ fn pick_005_several_files_are_chosen_with_clicks_and_a_filter_narrows_the_list()
     for n in ["a.eml", "b.EML", "c.txt", "d.ics"] {
         std::fs::write(w.base.join(n), "x").unwrap();
     }
-    w.open(Request::files("Add").start(w.base.clone()).filters(vec![Filter::new("All files", &[]), Filter::new("Mail", &["eml"])]));
+    w.open(Request::files("Add").start(w.base.to_path_buf()).filters(vec![Filter::new("All files", &[]), Filter::new("Mail", &["eml"])]));
     assert_eq!(w.picker().files, ["a.eml", "b.EML", "c.txt", "d.ics"]);
     w.picker().filter = 1;
-    let dir = w.base.clone();
+    let dir = w.base.to_path_buf();
     w.picker().go(dir);
     assert_eq!(w.picker().files, ["a.eml", "b.EML"], "the filter keeps the mails, in any case");
     w.hl.frames(&mut w.app, 2);
@@ -194,18 +186,18 @@ fn pick_005_several_files_are_chosen_with_clicks_and_a_filter_narrows_the_list()
 fn pick_005_one_file_and_the_save_name_and_the_files_of_a_typed_path() {
     let mut w = W::new("one");
     std::fs::write(w.base.join("a.pdf"), "x").unwrap();
-    w.open(Request::file("Choose").start(w.base.clone()));
+    w.open(Request::file("Choose").start(w.base.to_path_buf()));
     w.click("📄  a.pdf");
     w.click("Choose");
     assert_eq!(w.answer().unwrap().paths, [w.base.join("a.pdf")]);
     // a file that is typed is chosen by Enter
-    w.open(Request::file("Choose").start(w.base.clone()));
+    w.open(Request::file("Choose").start(w.base.to_path_buf()));
     let typed = w.base.join("a.pdf").to_string_lossy().into_owned();
     w.picker().text = typed;
     w.key(Key::Enter);
     assert_eq!(w.answer().unwrap().paths, [w.base.join("a.pdf")]);
     // Save: the name is the one offered, a click on a file takes its name, a bad name is refused
-    w.open(Request::save("Save", "out.pdf").start(w.base.clone()));
+    w.open(Request::save("Save", "out.pdf").start(w.base.to_path_buf()));
     assert_eq!(w.picker().req.mode, Mode::Save);
     w.picker().name = "a/b.pdf".into();
     w.click("Save");
@@ -221,7 +213,7 @@ fn pick_005_one_file_and_the_save_name_and_the_files_of_a_typed_path() {
 #[test]
 fn pick_008_new_folder_makes_the_folder_inside_the_shown_one_and_uses_it_with_enter() {
     let mut w = W::new("newfolder");
-    w.open(Request::folder("Choose").start(w.base.clone()));
+    w.open(Request::folder("Choose").start(w.base.to_path_buf()));
     assert!(w.painted("New folder"), "{:?}", w.all_text());
     w.click("Name, made in the folder shown above");
     w.hl.frame(&mut w.app, vec![Event::Text("Fresh".into())]);
@@ -234,7 +226,7 @@ fn pick_008_new_folder_makes_the_folder_inside_the_shown_one_and_uses_it_with_en
 #[test]
 fn pick_008_refused_names_and_a_failure_show_their_reason_and_make_nothing() {
     let mut w = W::new("refused");
-    w.open(Request::folder("Choose").start(w.base.clone()));
+    w.open(Request::folder("Choose").start(w.base.to_path_buf()));
     for (typed, part) in [("", "Type a name"), ("a/b", "cannot contain"), ("..", "not a name"), ("CON", "reserved name"), ("a:b", "not allowed on Windows")] {
         w.picker().new_folder = typed.into();
         w.click("Make and use");
@@ -256,7 +248,7 @@ fn pick_008_a_name_that_exists_offers_to_use_that_folder() {
     let mut w = W::new("exists");
     std::fs::create_dir_all(w.base.join("Taken")).unwrap();
     std::fs::write(w.base.join("Taken").join("keep.txt"), "x").unwrap();
-    w.open(Request::folder("Choose").start(w.base.clone()));
+    w.open(Request::folder("Choose").start(w.base.to_path_buf()));
     w.picker().new_folder = "Taken".into();
     w.click("Make and use");
     assert!(w.picker().error.as_deref().is_some_and(|e| e.contains("there already")), "{:?}", w.picker().error);
@@ -271,7 +263,7 @@ fn pick_008_a_name_that_exists_offers_to_use_that_folder() {
 #[test]
 fn pick_008_in_a_save_dialog_the_new_folder_is_entered_and_a_file_picker_has_no_such_field() {
     let mut w = W::new("savefolder");
-    w.open(Request::save("Save", "x.pdf").start(w.base.clone()));
+    w.open(Request::save("Save", "x.pdf").start(w.base.to_path_buf()));
     w.picker().new_folder = "Out".into();
     w.click("Make and use");
     let want = w.base.join("Out");
@@ -279,7 +271,7 @@ fn pick_008_in_a_save_dialog_the_new_folder_is_entered_and_a_file_picker_has_no_
     assert!(w.base.join("Out").is_dir());
     w.key(Key::Escape);
     assert!(w.app.pick.own_picker().is_none());
-    w.open(Request::files("Add").start(w.base.clone()));
+    w.open(Request::files("Add").start(w.base.to_path_buf()));
     assert!(!w.painted("New folder"), "{:?}", w.all_text());
 }
 
@@ -287,10 +279,10 @@ fn pick_008_in_a_save_dialog_the_new_folder_is_entered_and_a_file_picker_has_no_
 #[test]
 fn pick_009_escape_and_cancel_close_the_picker_without_an_answer() {
     let mut w = W::new("cancel");
-    w.open(Request::folder("Choose").start(w.base.clone()));
+    w.open(Request::folder("Choose").start(w.base.to_path_buf()));
     w.key(Key::Escape);
     assert!(w.app.pick.own_picker().is_none() && w.answer().is_none());
-    w.open(Request::folder("Choose").start(w.base.clone()));
+    w.open(Request::folder("Choose").start(w.base.to_path_buf()));
     w.click("Cancel");
     assert!(w.app.pick.own_picker().is_none() && w.answer().is_none());
 }
@@ -329,7 +321,7 @@ fn pick_004_a_typed_path_that_is_not_there_is_kept_with_the_reason_it_was_refuse
     let missing = w.base.join("nowhere").join("deep");
     w.open(Request::folder("Choose").start(missing.clone()).refused("That folder does not exist.").offer("Open it instead"));
     assert_eq!(w.picker().text, missing.to_string_lossy());
-    let want = w.base.clone();
+    let want = w.base.to_path_buf();
     assert_eq!(w.picker().dir, want, "the nearest folder that is there is shown");
     assert!(w.painted("That folder does not exist.") && w.painted("Open it instead"), "{:?}", w.all_text());
     w.click("Open it instead");

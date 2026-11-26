@@ -1224,8 +1224,7 @@ pub(crate) mod tests {
         if std::process::Command::new("curl").arg("--version").output().is_err() {
             return;
         }
-        let dir = std::env::temp_dir().join(format!("shale-upload-test-{}", std::process::id()));
-        std::fs::create_dir_all(&dir).unwrap();
+        let dir = test_dir::TestDir::new("upload-test");
         let file = dir.join("pic.bin");
         std::fs::write(&file, "FILEBYTES").unwrap();
         let nobody = Account { url: String::new(), username: String::new(), password: Default::default() };
@@ -1252,7 +1251,6 @@ pub(crate) mod tests {
         }
         let odd_mime = Upload::Form { field: "file", path: &file, mime: "image/png;filename=x", fields: &[] };
         assert!(request_upload("POST", &format!("{base}/form"), &hs, odd_mime, &nobody, 1000).is_err());
-        let _ = std::fs::remove_dir_all(&dir);
     }
 
     // spec: SEC-026

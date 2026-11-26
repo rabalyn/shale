@@ -14,6 +14,7 @@ use std::thread::JoinHandle;
 use std::time::Duration;
 
 use serde_json::{json, Value};
+use test_dir::TestDir;
 
 const SCRIPT: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/scripts/report-advisories.sh");
 const TOKEN: &str = "secret-token";
@@ -166,6 +167,7 @@ struct Fake {
     stop: Arc<AtomicBool>,
     thread: Option<JoinHandle<()>>,
     input: PathBuf,
+    _dir: TestDir,
 }
 
 fn read_request(s: &mut TcpStream) -> Option<(String, String, Option<String>, String)> {
@@ -251,8 +253,9 @@ impl Fake {
             let (state, stop) = (state.clone(), stop.clone());
             move || serve(listener, state, stop)
         });
-        let input = std::env::temp_dir().join(format!("shale-advisory-report-{}-{}.json", std::process::id(), addr.port()));
-        Fake { addr, state, stop, thread: Some(thread), input }
+        let dir = TestDir::new("advisory-report");
+        let input = dir.join("input.json");
+        Fake { addr, state, stop, thread: Some(thread), input, _dir: dir }
     }
 
     fn mode(&self, mode: Mode) {
@@ -322,7 +325,6 @@ impl Drop for Fake {
         if let Some(t) = self.thread.take() {
             let _ = t.join();
         }
-        let _ = std::fs::remove_file(&self.input);
     }
 }
 

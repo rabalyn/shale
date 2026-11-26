@@ -5,35 +5,26 @@ use crate::app::{LeftPanel, Modal, Options, ShaleApp};
 use crate::picker::{Picker, Source};
 use crate::ui_test_support::Headless;
 use eframe::egui::{accesskit::Role, Event, Key, Modifiers, PointerButton, Pos2, Rect};
-use std::path::PathBuf;
 
 const CTRL_SHIFT: Modifiers = Modifiers { alt: false, ctrl: true, shift: true, mac_cmd: false, command: true };
 
 struct W {
     app: ShaleApp,
     hl: Headless,
-    dir: PathBuf,
-}
-
-impl Drop for W {
-    fn drop(&mut self) {
-        let _ = std::fs::remove_dir_all(&self.dir);
-    }
+    _dir: test_dir::TestDir,
 }
 
 impl W {
     /// A vault: A is doing and has the tag, B is done, C has neither.
     fn new(tag: &str) -> W {
-        let dir = std::env::temp_dir().join(format!("shale-form-{tag}-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&dir);
-        std::fs::create_dir_all(&dir).unwrap();
+        let dir = test_dir::TestDir::new(&format!("form-{tag}"));
         std::fs::write(dir.join("A.md"), "---\nstatus: doing\n---\nbanana #todo\n").unwrap();
         std::fs::write(dir.join("B.md"), "---\nstatus: done\n---\nbanana split\n").unwrap();
         std::fs::write(dir.join("C.md"), "cherry\n").unwrap();
-        let mut app = ShaleApp::build(Options { screenshot: None, vault: Some(dir.clone()), view: None, keys: None }, false);
+        let mut app = ShaleApp::build(Options { screenshot: None, vault: Some(dir.to_path_buf()), view: None, keys: None }, false);
         // these tests drive the Linux/Windows defaults; macOS has other keys for six actions (KEY-019)
         app.keymap = crate::keys::Keymap::from_overrides_for(&app.cfg.keybindings, false);
-        let mut w = W { app, hl: Headless::new(), dir };
+        let mut w = W { app, hl: Headless::new(), _dir: dir };
         w.hl.settle(&mut w.app);
         w
     }

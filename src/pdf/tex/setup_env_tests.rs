@@ -29,9 +29,7 @@ fn tex_env_the_setup_imports_the_cached_archive_takes_a_logo_and_the_details_and
     let forest = crate::dataflow::record(|| {
         let _flow = tracing::info_span!("flow.tex_setup", peer = "setup").entered();
         let root = mounted_root();
-        let dir = root.join(format!("vault-setup-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&dir);
-        std::fs::create_dir_all(&dir).unwrap();
+        let dir = test_dir::TestDir::new_in(&root, "vault-setup");
         let engine = container_engine(&root);
         // the templates step: the cached archive, as a file
         let got = import(&request(&dir, What::Local(cached_archive()), engine.clone()), &Handle::default(), &|| {}).unwrap_or_else(|e| panic!("the import failed: {e}"));
@@ -39,14 +37,15 @@ fn tex_env_the_setup_imports_the_cached_archive_takes_a_logo_and_the_details_and
         // the state of the window, as the setup sees it
         let mut st = TexState::new(false, "setup-env");
         st.detection = Some(detection(engine.clone()));
-        st.sets.bind(Some(VaultRef { root: dir.clone(), tree: TreeLock::default() }));
+        st.sets.bind(Some(VaultRef { root: dir.to_path_buf(), tree: TreeLock::default() }));
         st.sets.refresh();
         let cfg = super::engine::TexConfig::default();
         st.open_setup(&cfg, None, Return::Nothing);
         assert_eq!(st.setup.step, Step::Logo, "TeX and templates are done, the logo is not");
         assert!(st.step_done(&cfg, Step::Tex) && st.step_done(&cfg, Step::Templates) && !st.step_done(&cfg, Step::Logo));
         // the logo step: a file that is not the placeholder
-        let logo = root.join(format!("logo-{}.pdf", std::process::id()));
+        let logo_dir = test_dir::TestDir::new_in(&root, "logo");
+        let logo = logo_dir.join("logo.pdf");
         std::fs::write(&logo, String::from_utf8(super::sets::placeholder_logo_pdf()).unwrap().replace("0.75 g", "0.20 g")).unwrap();
         st.setup_logo(Slot::University, &logo);
         assert!(st.setup.message.as_ref().is_some_and(|n| n.ok), "{:?}", st.setup.message);
@@ -72,8 +71,6 @@ fn tex_env_the_setup_imports_the_cached_archive_takes_a_logo_and_the_details_and
         let has = |needle: &str| text.contains(&needle.chars().filter(|c| !c.is_whitespace()).collect::<String>());
         assert!(has("Fachbereich Informatik"), "the department is on the page:\n{text}\n--- main.tex:\n{}", doc.tex);
         assert!(has("Ada Lovelace") && has("Shale test page"), "the author and the title are too:\n{text}");
-        let _ = std::fs::remove_dir_all(&dir);
-        let _ = std::fs::remove_file(&logo);
     });
     crate::dataflow::verify_flow(&forest, "tex_setup", &crate::dataflow::doc("tex-setup.md"));
 }

@@ -7,11 +7,8 @@ use super::Git;
 use std::ffi::OsString;
 use std::path::{Path, PathBuf};
 
-fn temp(tag: &str) -> PathBuf {
-    let d = std::env::temp_dir().join(format!("shale-gitmanaged-{tag}-{}", std::process::id()));
-    let _ = std::fs::remove_dir_all(&d);
-    std::fs::create_dir_all(&d).unwrap();
-    d
+fn temp(tag: &str) -> test_dir::TestDir {
+    test_dir::TestDir::new(&format!("gitmanaged-{tag}"))
 }
 
 /// The `PATH` entries a `Git` was given (none: it uses the one of the process).
@@ -87,7 +84,6 @@ fn the_managed_folder_is_what_its_manifest_says_and_has_the_files_it_names() {
     assert_eq!(Installed::read(&root), None);
     std::fs::write(root.join(MANIFEST), "not json").unwrap();
     assert_eq!(Installed::read(&root), None);
-    let _ = std::fs::remove_dir_all(&data);
 }
 
 // spec: SYNC-024
@@ -129,7 +125,6 @@ fn auto_takes_the_system_git_first_then_the_managed_one_and_system_and_managed_t
     std::fs::remove_dir_all(&root).unwrap();
     assert_eq!(selected_git(GitChoice::Managed, Some(&data), Some(&sys)).program, system_program);
     assert_eq!(selected_git(GitChoice::Managed, Some(&data), Some(&none)).program, PathBuf::from("git"));
-    let _ = std::fs::remove_dir_all(&data);
 }
 
 // spec: SYNC-026
@@ -149,7 +144,6 @@ fn the_managed_git_runs_under_the_rules_of_a_git_run() {
     }
     assert!(var("PATH").flatten().is_some(), "the managed folders are in the PATH of the child");
     assert_eq!(c.get_program(), managed_root(&data).join("cmd/git.exe").as_os_str());
-    let _ = std::fs::remove_dir_all(&data);
 }
 
 #[cfg(unix)]
@@ -192,7 +186,6 @@ mod fake {
         fake_lfs(&sys, "3.6.0");
         let d = detect(GitChoice::Auto, Some(&data), Some(&path));
         assert_eq!((d.system_lfs.as_deref(), d.lfs_in_use), (Some("git-lfs/3.6.0"), Some(("git-lfs/3.6.0".into(), Origin::System))));
-        let _ = std::fs::remove_dir_all(&data);
     }
 
     // spec: SYNC-024
@@ -212,6 +205,5 @@ mod fake {
         }
         let d = detect(GitChoice::System, Some(&data), Some(&nothing));
         assert!(d.system_git.is_none() && d.managed.is_some(), "the system has none, Shale has its own");
-        let _ = std::fs::remove_dir_all(&data);
     }
 }

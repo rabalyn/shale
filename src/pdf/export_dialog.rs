@@ -720,9 +720,8 @@ mod tests {
         h.click(&mut d, "export");
         assert_eq!(h.last, DialogResult::Export);
         // this dialog's own export: the spinner and the line, Export off, Cancel still there
-        let root = std::env::temp_dir().join(format!("shale-dialog-note-job-{}", std::process::id()));
-        std::fs::create_dir_all(&root).unwrap();
-        d.note = NoteExport::start(&busy, Work { root: root.clone(), rel: PathBuf::from("x.md"), name: "X".into(), opts, what: What::Note("x\n".into()) }, || {});
+        let root = test_dir::TestDir::new("dialog-note-job");
+        d.note = NoteExport::start(&busy, Work { root: root.to_path_buf(), rel: PathBuf::from("x.md"), name: "X".into(), opts, what: What::Note("x\n".into()) }, || {});
         assert!(d.note_working());
         h.last = DialogResult::Open;
         h.frame(&mut d, vec![]);
@@ -733,6 +732,5 @@ mod tests {
         assert_eq!(h.last, DialogResult::Cancel, "Cancel is there while it works");
         d.cancel_note();
         assert!(!d.note_working());
-        let _ = std::fs::remove_dir_all(&root);
     }
 }

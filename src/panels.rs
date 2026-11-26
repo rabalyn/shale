@@ -1499,14 +1499,13 @@ mod move_tests {
     // spec: VAULT-015, VAULT-042, VAULT-016
     #[test]
     fn moving_notes_and_folders_into_folders() {
-        let d = std::env::temp_dir().join(format!("shale-move-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&d);
+        let d = test_dir::TestDir::new("move");
         crate::vault::write_sample_vault(&d).unwrap();
         std::fs::create_dir_all(d.join("Archiv")).unwrap();
         std::fs::create_dir_all(d.join("Projects/Sub")).unwrap();
         std::fs::write(d.join("Projects/Sub/Detail.md"), "back to [[Projects/Garden plan|the plan]]\n").unwrap();
         std::fs::write(d.join("Links.md"), "[[Projects/Garden plan]] · [[Garden plan]] · [Plan](Projects/Garden%20plan.md) · [[Projects/Sub/Detail]]\n").unwrap();
-        let mut app = ShaleApp::build(Options { screenshot: None, vault: Some(d.clone()), view: None, keys: None }, false);
+        let mut app = ShaleApp::build(Options { screenshot: None, vault: Some(d.to_path_buf()), view: None, keys: None }, false);
         app.vault.as_mut().unwrap().rescan();
         let read = |p: &str| std::fs::read_to_string(d.join(p)).unwrap();
         // a note into a folder, while it is open
@@ -1541,7 +1540,6 @@ mod move_tests {
         assert!(d.join("Welcome.md").exists(), "nothing moved");
         // into the folder it is in already: nothing happens
         assert_eq!(app.move_into(Path::new("Welcome.md"), Path::new("")).unwrap(), PathBuf::from("Welcome.md"));
-        let _ = std::fs::remove_dir_all(&d);
     }
 }
 
@@ -1556,13 +1554,12 @@ mod tree_key_tests {
     // spec: NAV-010, NAV-011, NAV-012
     #[test]
     fn the_file_list_is_browsed_with_j_k_ctrl_j_k_and_space() {
-        let d = std::env::temp_dir().join(format!("shale-tree-keys-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&d);
+        let d = test_dir::TestDir::new("tree-keys");
         for f in ["A/a1.md", "A/a2.md", "B/b1.md", "r1.md", "r2.md"] {
             std::fs::create_dir_all(d.join(f).parent().unwrap()).unwrap();
             std::fs::write(d.join(f), "x\n").unwrap();
         }
-        let mut app = ShaleApp::build(Options { screenshot: None, vault: Some(d.clone()), view: None, keys: None }, false);
+        let mut app = ShaleApp::build(Options { screenshot: None, vault: Some(d.to_path_buf()), view: None, keys: None }, false);
         app.side.left = LeftPanel::Files;
         app.open(Path::new("r1.md"), false);
         app.tree.expanded.clear(); // the start opened a first note (and its folder)
@@ -1630,7 +1627,6 @@ mod tree_key_tests {
         app.side.left = LeftPanel::Search;
         app.focus_sidebar(&ctx);
         assert!(app.search.focus);
-        let _ = std::fs::remove_dir_all(&d);
     }
 }
 
@@ -1673,7 +1669,7 @@ mod canvas_dialog_tests {
     // spec: DRAW-012, DRAW-013
     #[test]
     fn the_canvas_question_and_its_tick_box() {
-        let (mut app, d) = crate::app::tests::app_with_canvas("canvas-dialog");
+        let (mut app, _d) = crate::app::tests::app_with_canvas("canvas-dialog");
         let canvas = Path::new("Maps/Map.canvas");
         let ctx = egui::Context::default();
         ctx.enable_accesskit();
@@ -1705,7 +1701,6 @@ mod canvas_dialog_tests {
         click(&ctx, &mut app, &mut t, "Convert");
         assert!(app.modal.is_none() && app.cfg.auto_convert_canvas);
         assert!(matches!(app.actions.as_slice(), [Action::ConvertCanvas { rel, .. }] if rel == canvas));
-        let _ = std::fs::remove_dir_all(&d);
     }
 }
 

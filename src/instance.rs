@@ -187,72 +187,59 @@ pub fn show_already_running() {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::sync::atomic::{AtomicU64, Ordering};
-
-    static NEXT: AtomicU64 = AtomicU64::new(0);
 
     /// A data folder of its own for one test, removed at the end.
-    struct Dir(std::path::PathBuf);
-
-    impl Dir {
-        fn new() -> Dir {
-            Dir(std::env::temp_dir().join(format!("shale-instance-test-{}-{}", std::process::id(), NEXT.fetch_add(1, Ordering::Relaxed))))
-        }
-    }
-
-    impl Drop for Dir {
-        fn drop(&mut self) {
-            let _ = std::fs::remove_dir_all(&self.0);
-        }
+    fn new_dir() -> test_dir::TestDir {
+        test_dir::TestDir::new("instance-test")
     }
 
     // spec: DATA-012
     #[test]
     fn a_second_instance_is_refused_until_the_first_has_ended() {
-        let dir = Dir::new();
-        let first = acquire(&dir.0, Duration::ZERO).unwrap();
+        let dir = new_dir();
+        let first = acquire(&dir, Duration::ZERO).unwrap();
         assert!(first.is_some());
-        assert!(acquire(&dir.0, Duration::ZERO).unwrap().is_none());
+        assert!(acquire(&dir, Duration::ZERO).unwrap().is_none());
         drop(first);
         // a program that another test started at this moment may still hold a copy for a few ms
-        assert!(acquire(&dir.0, GRACE).unwrap().is_some());
+        assert!(acquire(&dir, GRACE).unwrap().is_some());
     }
 
     // spec: DATA-012
     #[test]
     #[cfg(unix)]
     fn the_first_start_owns_and_the_second_is_told_another_is_running() {
-        let dir = Dir::new();
-        let Claim::Owner(first) = claim(&dir.0, GRACE) else { panic!("the first start must be the owner") };
-        assert!(matches!(claim(&dir.0, GRACE), Claim::AlreadyRunning), "a second start while the first runs");
-        assert!(matches!(claim(&dir.0, GRACE), Claim::AlreadyRunning), "and a third");
+        let dir = new_dir();
+        let Claim::Owner(first) = claim(&dir, GRACE) else { panic!("the first start must be the owner") };
+        assert!(matches!(claim(&dir, GRACE), Claim::AlreadyRunning), "a second start while the first runs");
+        assert!(matches!(claim(&dir, GRACE), Claim::AlreadyRunning), "and a third");
         // two folders are two users: they do not disturb each other
-        let other = Dir::new();
-        assert!(matches!(claim(&other.0, GRACE), Claim::Owner(_)));
+        let other = new_dir();
+        assert!(matches!(claim(&other, GRACE), Claim::Owner(_)));
         drop(first);
-        assert!(matches!(claim(&dir.0, GRACE), Claim::Owner(_)), "the lock is free when the owner has ended");
+        assert!(matches!(claim(&dir, GRACE), Claim::Owner(_)), "the lock is free when the owner has ended");
     }
 
     // spec: DATA-012
     #[test]
     fn a_lock_that_is_still_held_after_the_grace_time_means_already_running() {
-        let dir = Dir::new();
-        let Claim::Owner(_first) = claim(&dir.0, GRACE) else { panic!("the first start must be the owner") };
+        let dir = new_dir();
+        let Claim::Owner(_first) = claim(&dir, GRACE) else { panic!("the first start must be the owner") };
         let t = Instant::now();
-        assert!(matches!(claim(&dir.0, GRACE), Claim::AlreadyRunning));
+        assert!(matches!(claim(&dir, GRACE), Claim::AlreadyRunning));
         assert!(t.elapsed() >= GRACE, "the second start tried for the whole grace time");
     }
 
     // spec: DATA-012
     #[test]
     fn a_lock_given_back_within_the_grace_time_is_taken() {
-        let dir = Dir::new();
-        let Claim::Owner(first) = claim(&dir.0, GRACE) else { panic!("the first start must be the owner") };
+        let dir = new_dir();
+        let Claim::Owner(first) = claim(&dir, GRACE) else { panic!("the first start must be the owner") };
         let ender = std::thread::spawn(move || {
             std::thread::sleep(Duration::from_millis(40));
             drop(first);
         });
-        assert!(matches!(claim(&dir.0, GRACE), Claim::Owner(_)), "the second start waited for the end of the first");
+        assert!(matches!(claim(&dir, GRACE), Claim::Owner(_)), "the second start waited for the end of the first");
         ender.join().unwrap();
     }
 
@@ -260,16 +247,16 @@ mod tests {
     #[test]
     #[cfg(unix)]
     fn a_lock_file_left_by_a_crashed_instance_is_taken_over() {
-        let dir = Dir::new();
-        std::fs::create_dir_all(&dir.0).unwrap();
+        let dir = new_dir();
+        std::fs::create_dir_all(&dir).unwrap();
         // what a crash leaves: the file, with a process number in it, and nobody holding the lock
-        std::fs::write(dir.0.join("instance.lock"), "4194303\n").unwrap();
-        assert!(matches!(claim(&dir.0, GRACE), Claim::Owner(_)), "a stale file does not keep anyone out");
+        std::fs::write(dir.join("instance.lock"), "4194303\n").unwrap();
+        assert!(matches!(claim(&dir, GRACE), Claim::Owner(_)), "a stale file does not keep anyone out");
         // and a crash of a real owner: its process ends without cleaning up
         let exe = std::env::current_exe().unwrap();
-        let crashed = std::process::Command::new(&exe).args(["--exact", "instance::tests::helper_that_takes_the_lock_and_dies", "--nocapture"]).env("SHALE_TEST_LOCK_DIR", &dir.0).status().unwrap();
+        let crashed = std::process::Command::new(&exe).args(["--exact", "instance::tests::helper_that_takes_the_lock_and_dies", "--nocapture"]).env("SHALE_TEST_LOCK_DIR", &dir).status().unwrap();
         assert!(crashed.success(), "the helper process ran");
-        assert!(matches!(claim(&dir.0, GRACE), Claim::Owner(_)), "the lock went away with the process");
+        assert!(matches!(claim(&dir, GRACE), Claim::Owner(_)), "the lock went away with the process");
     }
 
     /// Not a test by itself: the helper process of the test above takes the lock and ends without
@@ -286,17 +273,18 @@ mod tests {
     // spec: DATA-012, NET-004
     #[test]
     fn a_data_folder_that_cannot_be_used_does_not_keep_shale_from_starting() {
-        let dir = Dir::new();
-        std::fs::write(&dir.0, "a file where the folder should be").unwrap();
-        let Claim::Unchecked(e) = claim(&dir.0, GRACE) else { panic!("the lock cannot be checked in a file") };
+        let base = new_dir();
+        let dir = base.join("not-a-folder");
+        std::fs::write(&dir, "a file where the folder should be").unwrap();
+        let Claim::Unchecked(e) = claim(&dir, GRACE) else { panic!("the lock cannot be checked in a file") };
         assert!(!e.to_string().is_empty());
         // the same when the folder is below a file
-        assert!(matches!(claim(&dir.0.join("deeper"), GRACE), Claim::Unchecked(_)));
+        assert!(matches!(claim(&dir.join("deeper"), GRACE), Claim::Unchecked(_)));
     }
 
     /// A message from a second start, as the running one gets it.
-    fn deliver(dir: &Dir, paths: &[&str]) -> bool {
-        hand_over(&dir.0, &paths.iter().map(PathBuf::from).collect::<Vec<_>>())
+    fn deliver(dir: &Path, paths: &[&str]) -> bool {
+        hand_over(dir, &paths.iter().map(PathBuf::from).collect::<Vec<_>>())
     }
 
     fn wait_for(h: &Handover) -> Vec<Vec<PathBuf>> {
@@ -313,9 +301,9 @@ mod tests {
     // spec: DATA-015
     #[test]
     fn a_second_start_hands_its_paths_to_the_running_one_in_order() {
-        let dir = Dir::new();
-        let Claim::Owner(_lock) = claim(&dir.0, GRACE) else { panic!("owner") };
-        let h = listen(&dir.0).unwrap();
+        let dir = new_dir();
+        let Claim::Owner(_lock) = claim(&dir, GRACE) else { panic!("owner") };
+        let h = listen(&dir).unwrap();
         assert!(deliver(&dir, &["/vault/a", "/vault/a/Note ü.md"]));
         assert!(deliver(&dir, &[]));
         let mut got = wait_for(&h);
@@ -330,12 +318,12 @@ mod tests {
     // spec: DATA-015
     #[test]
     fn a_relative_path_is_made_absolute_by_the_sender() {
-        let dir = Dir::new();
-        let _h = listen(&dir.0).unwrap_or_else(|_| {
-            std::fs::create_dir_all(&dir.0).unwrap();
-            listen(&dir.0).unwrap()
+        let dir = new_dir();
+        let _h = listen(&dir).unwrap_or_else(|_| {
+            std::fs::create_dir_all(&dir).unwrap();
+            listen(&dir).unwrap()
         });
-        assert!(hand_over(&dir.0, &[PathBuf::from("notes/x.md")]));
+        assert!(hand_over(&dir, &[PathBuf::from("notes/x.md")]));
         let got = wait_for(&_h);
         assert!(got[0][0].is_absolute() && got[0][0].ends_with("notes/x.md"), "{got:?}");
     }
@@ -343,10 +331,10 @@ mod tests {
     // spec: DATA-015
     #[test]
     fn a_message_with_the_wrong_secret_or_garbage_is_dropped() {
-        let dir = Dir::new();
-        std::fs::create_dir_all(&dir.0).unwrap();
-        let h = listen(&dir.0).unwrap();
-        let port: u16 = std::fs::read_to_string(dir.0.join(HANDOVER_FILE)).unwrap().lines().next().unwrap().parse().unwrap();
+        let dir = new_dir();
+        std::fs::create_dir_all(&dir).unwrap();
+        let h = listen(&dir).unwrap();
+        let port: u16 = std::fs::read_to_string(dir.join(HANDOVER_FILE)).unwrap().lines().next().unwrap().parse().unwrap();
         for msg in ["{\"token\":\"nope\",\"paths\":[\"/x\"]}\n", "not json\n", "{\"paths\":[\"/x\"]}\n"] {
             let mut s = TcpStream::connect((Ipv4Addr::LOCALHOST, port)).unwrap();
             s.write_all(msg.as_bytes()).unwrap();
@@ -360,18 +348,18 @@ mod tests {
     // spec: DATA-015
     #[test]
     fn a_port_file_nobody_listens_to_means_the_hand_over_fails() {
-        let dir = Dir::new();
-        std::fs::create_dir_all(&dir.0).unwrap();
+        let dir = new_dir();
+        std::fs::create_dir_all(&dir).unwrap();
         // nothing at all
-        assert!(!try_hand_over(&dir.0, &[]));
+        assert!(!try_hand_over(&dir, &[]));
         // a crashed Shale's file: a port that is free now
         // (held closed, not a released port that a parallel test could be handed, #659)
         let free = crate::calendar::dav::tests::closed_port();
-        std::fs::write(dir.0.join(HANDOVER_FILE), format!("{}\nsecret\n", free.port)).unwrap();
-        assert!(!try_hand_over(&dir.0, &[]));
+        std::fs::write(dir.join(HANDOVER_FILE), format!("{}\nsecret\n", free.port)).unwrap();
+        assert!(!try_hand_over(&dir, &[]));
         drop(free);
-        std::fs::write(dir.0.join(HANDOVER_FILE), "garbage").unwrap();
-        assert!(!try_hand_over(&dir.0, &[]));
+        std::fs::write(dir.join(HANDOVER_FILE), "garbage").unwrap();
+        assert!(!try_hand_over(&dir, &[]));
     }
 
     // spec: DATA-012

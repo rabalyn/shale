@@ -7,7 +7,7 @@ use crate::reader::{show, Caches, Extras, SceneCache};
 use crate::ui_test_support::Headless;
 use crate::vault::Vault;
 use eframe::egui::{self, epaint::Shape, Pos2, RawInput, Rect};
-use std::path::{Path, PathBuf};
+use std::path::Path;
 
 const MARK: &str = "<div style=\"page-break-after: always;\"></div>";
 
@@ -43,9 +43,7 @@ fn label_of(painted: &[(String, Rect)]) -> Option<Rect> {
 
 /// The reading view of `text` in a 700 x 500 window: what the last frame painted.
 pub(crate) fn read(text: &str) -> (Vec<(String, Rect)>, usize) {
-    static N: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
-    let d = std::env::temp_dir().join(format!("shale-pagebreak-reader-{}-{}", std::process::id(), N.fetch_add(1, std::sync::atomic::Ordering::Relaxed)));
-    let _ = std::fs::remove_dir_all(&d);
+    let d = test_dir::TestDir::new("pagebreak-reader");
     crate::vault::write_sample_vault(&d).unwrap();
     let v = Vault::open(&d).unwrap();
     let (mut scenes, media) = (SceneCache::default(), crate::media::MediaPlayer::default());
@@ -64,7 +62,6 @@ pub(crate) fn read(text: &str) -> (Vec<(String, Rect)>, usize) {
         out.textures_delta.clear();
         last = (texts(&out.shapes), dashes(&out.shapes));
     }
-    let _ = std::fs::remove_dir_all(&d);
     last
 }
 
@@ -86,20 +83,18 @@ fn the_reading_view_draws_a_dashed_rule_with_its_label_instead_of_the_html() {
 struct W {
     app: ShaleApp,
     hl: Headless,
-    dir: PathBuf,
+    _dir: test_dir::TestDir,
 }
 
 impl W {
     fn new(tag: &str, note: &str) -> W {
-        let dir = std::env::temp_dir().join(format!("shale-pagebreak-{tag}-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&dir);
-        std::fs::create_dir_all(&dir).unwrap();
+        let dir = test_dir::TestDir::new(&format!("pagebreak-{tag}"));
         std::fs::write(dir.join("A.md"), note).unwrap();
-        let mut app = ShaleApp::build(Options { screenshot: None, vault: Some(dir.clone()), view: None, keys: None }, false);
+        let mut app = ShaleApp::build(Options { screenshot: None, vault: Some(dir.to_path_buf()), view: None, keys: None }, false);
         app.cfg.date_prefix_new_notes = false;
         app.cfg.cursor_blink = false;
         app.open(Path::new("A.md"), false);
-        let mut w = W { app, hl: Headless::new(), dir };
+        let mut w = W { app, hl: Headless::new(), _dir: dir };
         w.hl.frames(&mut w.app, 4);
         w
     }
@@ -122,12 +117,6 @@ impl W {
         self.app.focus_editor();
         self.app.tabbar.tabs[self.app.tabbar.active].editor.pending_cursor = Some(crate::markdown::byte_to_char(&text, at));
         self.hl.frames(&mut self.app, 4);
-    }
-}
-
-impl Drop for W {
-    fn drop(&mut self) {
-        let _ = std::fs::remove_dir_all(&self.dir);
     }
 }
 
