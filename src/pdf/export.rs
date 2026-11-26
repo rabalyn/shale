@@ -728,6 +728,9 @@ pub(super) struct PageHead {
     pub(super) first: bool,
 }
 
+/// A list of figures or tables of a book: its view, its kind and the room reserved for its lines (BOOK-024).
+pub(super) type BookList = (std::sync::Arc<crate::thesis::View>, thesis::Kind, Vec<(usize, f32)>);
+
 pub(super) struct Writer<'a> {
     pub(super) doc: Doc,
     pub(super) opts: &'a ExportOptions,
@@ -748,6 +751,8 @@ pub(super) struct Writer<'a> {
     pub(super) running: Option<String>,
     /// the links to footnote definitions drawn so far: page, the box and the label (PDF-011)
     pub(super) jumps: Vec<(usize, [f32; 4], String)>,
+    /// the lists of figures and tables of a book whose lines are drawn when all chapters are laid out (BOOK-024)
+    pub(super) book_lists: Vec<BookList>,
     /// the pictures drawn inside lines by file: their image of the document and size in pixels (PDF-030); none for one that cannot be read
     inline_images: HashMap<PathBuf, Option<(usize, Vec2)>>,
     /// a note's export as a task: asked between two pictures, the layout ends early (JOB-017)
@@ -762,7 +767,27 @@ impl<'a> Writer<'a> {
         let mut doc = Doc::new(title);
         let page = doc.add_page(w, h);
         let [top, right, bottom, left] = opts.margins();
-        Writer { doc, opts, w, h, top, right, bottom, left, page, y: top, members: None, book_links: vec![], heads: vec![PageHead::default()], running: None, jumps: Vec::new(), inline_images: HashMap::new(), cancel: None, thesis: None }
+        Writer {
+            doc,
+            opts,
+            w,
+            h,
+            top,
+            right,
+            bottom,
+            left,
+            page,
+            y: top,
+            members: None,
+            book_links: vec![],
+            heads: vec![PageHead::default()],
+            running: None,
+            jumps: Vec::new(),
+            book_lists: Vec::new(),
+            inline_images: HashMap::new(),
+            cancel: None,
+            thesis: None,
+        }
     }
     /// Whether Cancel was asked for: the layout stops before the next picture.
     fn stopped(&self) -> bool {

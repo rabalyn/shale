@@ -384,7 +384,7 @@ impl Writer<'_> {
 
     /// The title of a list of figures or of tables and the room for its lines, which are drawn at the end.
     fn reserve_float_list(&mut self, view: &ThesisView, kind: Kind, base: f32) -> Option<Dest> {
-        let count = view.floats(kind).len();
+        let count = view.list_floats(kind).len();
         if count == 0 {
             return None;
         }
@@ -406,10 +406,27 @@ impl Writer<'_> {
             }
         }
         let lists = std::mem::take(&mut t.lists);
+        if view.book.is_some() {
+            // the lines of a book's list name floats of chapters not yet laid out: they are drawn at the end (BOOK-024)
+            self.book_lists.extend(lists.into_iter().map(|(kind, slots)| (t.view.clone(), kind, slots)));
+            return;
+        }
         let landings = t.landings.clone();
         for (kind, slots) in lists {
-            let entries: Vec<Entry> = view.floats(kind).into_iter().map(|e| Entry { level: 1, label: view.caption_text(e), dest: landings.get(&landing_key(kind, &e.id)).copied(), bold: false }).collect();
-            self.draw_contents(&entries, &slots);
+            self.draw_float_list(view, kind, &slots, &landings);
+        }
+    }
+
+    /// The lines of a list of figures or tables with the pages of the floats, by their landings.
+    fn draw_float_list(&mut self, view: &ThesisView, kind: Kind, slots: &[(usize, f32)], landings: &HashMap<String, Dest>) {
+        let entries: Vec<Entry> = view.list_floats(kind).into_iter().map(|e| Entry { level: 1, label: view.caption_text(e), dest: landings.get(&landing_key(kind, &e.id)).copied(), bold: false }).collect();
+        self.draw_contents(&entries, slots);
+    }
+
+    /// The lists of figures and tables of a book, once every chapter is laid out and the landings of all floats are known (BOOK-024).
+    pub(in crate::pdf) fn draw_book_lists(&mut self, landings: &HashMap<String, Dest>) {
+        for (view, kind, slots) in std::mem::take(&mut self.book_lists) {
+            self.draw_float_list(&view, kind, &slots, landings);
         }
     }
 }

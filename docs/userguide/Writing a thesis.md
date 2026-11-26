@@ -121,7 +121,6 @@ Right-click the folder in the file list and choose **Export to PDF…** ([[PDF#A
 - The bibliography is a BibLaTeX or BibTeX `.bib` file (Zotero with Better BibTeX, JabRef and Citavi export one); there is no CSL-JSON. One file, or a list, for the whole thesis.
 - Numbers and references are text. In Word they are not fields, so Word does not update them; change the note and export again.
 - A book is exported as one document to PDF and LaTeX; Word and the site take one note at a time, so a chapter there is numbered by itself and a reference to a label that is in another note does not resolve.
-- The built-in PDF of a folder prints the lists of abbreviations and the glossary, but not the lists of figures and tables; the LaTeX export of the folder does, and so does the built-in PDF of one note.
 - The editor and the reading view number the headings of one note from 1 (the setting **Number headings**, [[Notes and links]]), while the exports number them as parts of the book. A heading in the second chapter is "1.1" on the screen and "2.1" in the PDF, and "Figure 3.1" is the same in both because a figure's number comes from the whole book.
 - Reference words exist in German and English; any other language gets English. A thesis in another language needs a template set that sets its own words.
 - The five citation styles are the ones Shale ships. A university's own style needs a `.csl` file for Word and a biblatex style for LaTeX.
