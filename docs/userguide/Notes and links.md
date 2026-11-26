@@ -80,6 +80,11 @@ library link `![[@Pictures/a.png]]` or a file link; see [[Sounds and videos]].
 
 ![[tree-drag.png]]
 
+Right-click an item in the file list (or the empty space below it, for the vault itself) and choose
+**Open in file browser** to see it in your computer's file manager: a folder is opened, and for a note,
+drawing or other file the folder that holds it is opened with the file selected (on Linux when your
+file manager supports it, otherwise the folder alone). If it cannot be shown, a message says why.
+
 Drag notes, drawings, files and folders in the file list into another folder. Rename a note from
 its menu, or by typing a new name in its title line. In every case links in other notes (and in
 drawings) are updated, so nothing breaks: `[[Note]]`, `[[Note|alias]]`, `[[Note#Heading]]`,

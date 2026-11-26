@@ -133,6 +133,232 @@ pub fn open_themes_folder(dir: &Path) -> Result<(), String> {
     launch(dir.as_os_str())
 }
 
+/// The systems whose file manager Shale can show an item in (SEC-022, VAULT-050).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum System {
+    Linux,
+    MacOs,
+    Windows,
+}
+
+impl System {
+    /// The system this build runs on (anything that is neither macOS nor Windows is taken for Linux).
+    pub const fn this() -> System {
+        if cfg!(windows) {
+            System::Windows
+        } else if cfg!(target_os = "macos") {
+            System::MacOs
+        } else {
+            System::Linux
+        }
+    }
+}
+
+/// One program start of "show in the file manager": the program, its argument list (never a shell
+/// line, SEC-005) and whether a failing exit means the next command of the plan is to be tried.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct RevealCommand {
+    pub program: &'static str,
+    pub args: Vec<std::ffi::OsString>,
+    /// Linux D-Bus call: a file manager that does not answer is no reason to fail, `xdg-open` follows.
+    /// Such a command is waited for (on a background task); the others are only started.
+    pub fallback_on_failure: bool,
+    /// Windows: the arguments are handed over as they are (`raw_arg`), not quoted by Rust. Explorer
+    /// needs `/select,"C:\a b\x.md"`; Rust would write `"/select,C:\a b\x.md"`, which it does not parse.
+    pub raw: bool,
+}
+
+/// `file://` address of an absolute path, every byte but the unreserved ones and `/` written as
+/// `%XX` (a `,` in it would end an element of `dbus-send`'s array otherwise).
+fn file_uri(path: &Path) -> String {
+    #[cfg(unix)]
+    let bytes = {
+        use std::os::unix::ffi::OsStrExt;
+        path.as_os_str().as_bytes().to_vec()
+    };
+    #[cfg(not(unix))]
+    let bytes = path.to_string_lossy().replace('\\', "/").into_bytes();
+    let mut uri = String::from("file://");
+    if !bytes.starts_with(b"/") {
+        uri.push('/');
+    }
+    for b in bytes {
+        if b.is_ascii_alphanumeric() || matches!(b, b'/' | b'-' | b'_' | b'.' | b'~') {
+            uri.push(char::from(b));
+        } else {
+            uri.push_str(&format!("%{b:02X}"));
+        }
+    }
+    uri
+}
+
+/// What is started to show `path` (checked, absolute) in the system's file manager, in the order
+/// to try: a folder is opened; a file is shown selected where the system can (macOS `open -R`,
+/// Windows `explorer.exe /select,`, Linux the D-Bus call `FileManager1.ShowItems` with `dbus-send`),
+/// on Linux with `xdg-open` of the folder that holds it after. Pure, so every system's list is
+/// tested on every system (VAULT-050).
+pub fn reveal_commands(system: System, path: &Path, is_dir: bool) -> Vec<RevealCommand> {
+    let plain = |program: &'static str, target: &Path| RevealCommand { program, args: vec![target.as_os_str().to_owned()], fallback_on_failure: false, raw: false };
+    let parent = path.parent().unwrap_or(path);
+    match (system, is_dir) {
+        (System::Linux, true) => vec![plain("xdg-open", path)],
+        (System::MacOs, true) => vec![plain("open", path)],
+        // a folder with spaces is fine for `explorer.exe <dir>` with Rust's normal quoting (`"C:\a b"`)
+        (System::Windows, true) => vec![plain("explorer.exe", path)],
+        (System::Linux, false) => {
+            let args = ["--session", "--print-reply", "--reply-timeout=3000", "--dest=org.freedesktop.FileManager1", "/org/freedesktop/FileManager1", "org.freedesktop.FileManager1.ShowItems"];
+            let mut args: Vec<std::ffi::OsString> = args.iter().map(Into::into).collect();
+            args.push(format!("array:string:{}", file_uri(path)).into());
+            args.push("string:".into());
+            vec![RevealCommand { program: "dbus-send", args, fallback_on_failure: true, raw: false }, plain("xdg-open", parent)]
+        }
+        (System::MacOs, false) => vec![RevealCommand { program: "open", args: vec!["-R".into(), path.as_os_str().to_owned()], fallback_on_failure: false, raw: false }],
+        (System::Windows, false) => {
+            let mut arg = std::ffi::OsString::from("/select,\"");
+            arg.push(path);
+            arg.push("\"");
+            // Explorer answers with exit code 1 even when it worked, so its status is never read
+            vec![RevealCommand { program: "explorer.exe", args: vec![arg], fallback_on_failure: false, raw: true }]
+        }
+    }
+}
+
+/// The item to show in the file manager if it lies inside the vault (or is the vault folder),
+/// after resolving links, so a link in the vault pointing outside is refused. Showing is no
+/// opening, so a program file may be shown (it is not run). Answers the real path and whether it
+/// is a folder.
+pub fn check_reveal(path: &Path, vault_root: &Path) -> Result<(PathBuf, bool), String> {
+    let real = std::fs::canonicalize(path).map_err(|e| format!("Not shown: {}: {e}", path.display()))?;
+    let root = std::fs::canonicalize(vault_root).map_err(|e| format!("Not shown: {e}"))?;
+    if !real.starts_with(&root) {
+        return Err("Not shown: the item is outside the vault".into());
+    }
+    if !real.is_dir() && !real.is_file() {
+        return Err("Not shown: not a file or a folder".into());
+    }
+    let dir = real.is_dir();
+    Ok((crate::fsutil::plain_path(real), dir))
+}
+
+/// What to start to show a file or folder of the vault in the system's file manager (VAULT-050):
+/// the checks (SEC-006) run here, at once, so a refusal is known before anything starts; the
+/// commands are run by [`run_reveal`], on a background task.
+pub fn reveal_plan(path: &Path, vault_root: &Path) -> Result<Vec<RevealCommand>, String> {
+    let (real, dir) = check_reveal(path, vault_root)?;
+    // tests: nothing starts; the recorder of this thread (`RevealRecorder`) is told what would be shown
+    #[cfg(test)]
+    {
+        REVEALS.with(|r| {
+            if let Some(list) = r.borrow_mut().as_mut() {
+                list.push((real, !dir));
+            }
+        });
+        // a recorder made with `failing()` gives a plan that run_reveal answers with an error
+        Ok(if REVEAL_FAILS.with(|f| f.get()) { vec![RevealCommand { program: "fails-in-tests", args: Vec::new(), fallback_on_failure: false, raw: false }] } else { Vec::new() })
+    }
+    #[cfg(not(test))]
+    Ok(reveal_commands(System::this(), &real, dir))
+}
+
+/// Run the plan of [`reveal_plan`] (it may wait for the D-Bus call, so not on the UI thread): the
+/// first command that works ends it; when none does, the error says why (a toast, VAULT-050).
+pub fn run_reveal(commands: Vec<RevealCommand>) -> Result<(), String> {
+    #[cfg(test)]
+    {
+        match commands.first() {
+            Some(c) if c.program == "fails-in-tests" => Err("Could not show it in the file browser: nothing answered".into()),
+            _ => Ok(()),
+        }
+    }
+    #[cfg(not(test))]
+    run_commands(&commands, &start_reveal)
+}
+
+/// How a command was started: `Err` it could not be, `Ok(None)` it runs on and is not waited for,
+/// `Ok(Some(worked))` it was waited for.
+type Started = Result<Option<bool>, String>;
+
+/// Try the commands in order until one starts and works. Pure apart from `start`, so a failing
+/// fallback is tested with a pretend start.
+fn run_commands(commands: &[RevealCommand], start: &dyn Fn(&RevealCommand) -> Started) -> Result<(), String> {
+    let mut last = String::from("Could not show it in the file browser");
+    for c in commands {
+        match start(c) {
+            Ok(None | Some(true)) => return Ok(()),
+            Ok(Some(false)) => last = format!("Could not show it in the file browser: {} did not answer", c.program),
+            Err(e) => last = e,
+        }
+    }
+    Err(last)
+}
+
+#[cfg(not(test))]
+fn start_reveal(c: &RevealCommand) -> Started {
+    let mut command = crate::program::command(c.program);
+    for a in &c.args {
+        #[cfg(windows)]
+        if c.raw {
+            use std::os::windows::process::CommandExt;
+            command.raw_arg(a);
+            continue;
+        }
+        command.arg(a);
+    }
+    let mut child = command.stdin(std::process::Stdio::null()).stdout(std::process::Stdio::null()).stderr(std::process::Stdio::null()).spawn().map_err(|e| format!("Could not show it in the file browser: {}: {e}", c.program))?;
+    if c.fallback_on_failure {
+        return Ok(Some(child.wait().is_ok_and(|s| s.success())));
+    }
+    // reap it in the background so it never stays a zombie
+    std::thread::spawn(move || {
+        let _ = child.wait();
+    });
+    Ok(None)
+}
+
+#[cfg(test)]
+thread_local! {
+    /// What this test thread's [`RevealRecorder`] has been asked to show: the real path, and whether it is a file to select.
+    static REVEALS: std::cell::RefCell<Option<Vec<(PathBuf, bool)>>> = const { std::cell::RefCell::new(None) };
+}
+
+#[cfg(test)]
+thread_local! {
+    /// Whether the recorder of this thread makes the run of the plan fail.
+    static REVEAL_FAILS: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
+/// Tests only: records what [`reveal_plan`] would show on this thread instead of
+/// starting a file manager (a test build never starts one, rabalyn/shale#313, #746).
+#[cfg(test)]
+pub struct RevealRecorder;
+
+#[cfg(test)]
+impl RevealRecorder {
+    pub fn install() -> RevealRecorder {
+        REVEALS.with(|r| *r.borrow_mut() = Some(Vec::new()));
+        RevealRecorder
+    }
+
+    /// Like `install`, and every plan then fails when it is run (no file manager answered).
+    pub fn failing() -> RevealRecorder {
+        REVEAL_FAILS.with(|f| f.set(true));
+        Self::install()
+    }
+
+    /// The items shown so far, oldest first: the path, and whether it is a file selected in its folder (a folder is opened).
+    pub fn shown(&self) -> Vec<(PathBuf, bool)> {
+        REVEALS.with(|r| r.borrow().clone().unwrap_or_default())
+    }
+}
+
+#[cfg(test)]
+impl Drop for RevealRecorder {
+    fn drop(&mut self) {
+        REVEALS.with(|r| *r.borrow_mut() = None);
+        REVEAL_FAILS.with(|f| f.set(false));
+    }
+}
+
 /// Save `data` (a mail attachment, say) as `name` in Shale's private temp folder and open that
 /// copy. Each call uses a fresh folder, so same-named attachments never clash.
 pub fn open_temp_copy(name: &str, data: &[u8]) -> Result<(), String> {
@@ -919,6 +1145,97 @@ mod tests {
             }
         }
         assert!(bad.is_empty(), "open things through opener instead:\n{}", bad.join("\n"));
+    }
+
+    fn args(c: &RevealCommand) -> Vec<String> {
+        c.args.iter().map(|a| a.to_string_lossy().into_owned()).collect()
+    }
+
+    // spec: VAULT-050, SEC-005, SEC-022
+    #[test]
+    fn the_command_lines_that_show_an_item_in_the_file_manager_are_right_for_every_system() {
+        let file = Path::new("/v/My notes/a,b.md");
+        let dir = Path::new("/v/My notes");
+        // a folder is opened
+        for (system, program) in [(System::Linux, "xdg-open"), (System::MacOs, "open"), (System::Windows, "explorer.exe")] {
+            let c = reveal_commands(system, dir, true);
+            assert_eq!(c.len(), 1);
+            assert_eq!((c[0].program, args(&c[0]), c[0].fallback_on_failure), (program, vec![dir.to_string_lossy().into_owned()], false));
+        }
+        // macOS: open -R <file>
+        let c = reveal_commands(System::MacOs, file, false);
+        assert_eq!((c.len(), c[0].program, args(&c[0])), (1, "open", vec!["-R".to_string(), file.to_string_lossy().into_owned()]));
+        // Windows: explorer.exe with the one argument /select,<file>
+        let c = reveal_commands(System::Windows, file, false);
+        assert_eq!((c.len(), c[0].program, args(&c[0]), c[0].fallback_on_failure, c[0].raw), (1, "explorer.exe", vec![format!("/select,\"{}\"", file.display())], false, true));
+        let spaced = reveal_commands(System::Windows, Path::new(r"C:\a b\x.md"), false);
+        assert_eq!(args(&spaced[0]), [r#"/select,"C:\a b\x.md""#]);
+        // Linux: the D-Bus call with the file's address (one element for the array: the comma is escaped), then xdg-open of the folder
+        let c = reveal_commands(System::Linux, file, false);
+        assert_eq!(c.len(), 2);
+        assert_eq!(c[0].program, "dbus-send");
+        assert!(c[0].fallback_on_failure);
+        let a = args(&c[0]);
+        assert!(a.contains(&"--dest=org.freedesktop.FileManager1".to_string()) && a.contains(&"org.freedesktop.FileManager1.ShowItems".to_string()), "{a:?}");
+        assert!(a.contains(&"array:string:file:///v/My%20notes/a%2Cb.md".to_string()) && a.last().map(String::as_str) == Some("string:"), "{a:?}");
+        assert_eq!((c[1].program, args(&c[1]), c[1].fallback_on_failure), ("xdg-open", vec![dir.to_string_lossy().into_owned()], false));
+        // this build's own list is the one of its system
+        assert_eq!(
+            reveal_commands(System::this(), dir, true)[0].program,
+            if cfg!(windows) {
+                "explorer.exe"
+            } else if cfg!(target_os = "macos") {
+                "open"
+            } else {
+                "xdg-open"
+            }
+        );
+    }
+
+    // spec: VAULT-050, SEC-005
+    #[test]
+    fn the_first_command_that_works_ends_the_plan_and_a_failing_fallback_is_an_error() {
+        let plan = reveal_commands(System::Linux, Path::new("/v/a.md"), false);
+        let calls = std::cell::RefCell::new(Vec::new());
+        let run = |answers: [Started; 2]| {
+            calls.borrow_mut().clear();
+            run_commands(&plan, &|c| {
+                calls.borrow_mut().push(c.program);
+                answers[calls.borrow().len() - 1].clone()
+            })
+        };
+        assert_eq!(run([Ok(Some(true)), Ok(None)]), Ok(()));
+        assert_eq!(*calls.borrow(), ["dbus-send"]);
+        assert_eq!(run([Ok(Some(false)), Ok(None)]), Ok(()));
+        assert_eq!(*calls.borrow(), ["dbus-send", "xdg-open"]);
+        assert_eq!(run([Err("no dbus-send".into()), Err("no xdg-open".into())]), Err("no xdg-open".to_string()));
+        let e = run([Ok(Some(false)), Err("Could not show it in the file browser: xdg-open: not found".into())]).unwrap_err();
+        assert!(e.contains("xdg-open"), "{e}");
+    }
+
+    // spec: VAULT-050, SEC-006, SEC-022
+    #[test]
+    fn only_items_inside_the_vault_are_shown_in_the_file_manager() {
+        let root = tmp("reveal");
+        let outside = tmp("reveal-outside");
+        std::fs::create_dir_all(root.join("Box")).unwrap();
+        std::fs::write(root.join("Box").join("a.md"), "x").unwrap();
+        std::fs::write(outside.join("b.md"), "x").unwrap();
+        let real = std::fs::canonicalize(&root).unwrap();
+        let (p, dir) = check_reveal(&root.join("Box").join("a.md"), &root).unwrap();
+        assert_eq!((p, dir), (crate::fsutil::plain_path(real.join("Box").join("a.md")), false));
+        assert!(check_reveal(&root.join("Box"), &root).unwrap().1);
+        assert!(check_reveal(&root, &root).unwrap().1, "the vault folder itself");
+        for bad in [outside.join("b.md"), outside.clone(), root.join(".."), root.join("..").join(outside.file_name().unwrap()), root.join("gone.md")] {
+            assert!(check_reveal(&bad, &root).unwrap_err().starts_with("Not shown"), "{} must be refused", bad.display());
+        }
+        let shown = RevealRecorder::install();
+        assert!(reveal_plan(&outside.join("b.md"), &root).is_err());
+        assert!(shown.shown().is_empty());
+        reveal_plan(&root.join("Box").join("a.md"), &root).unwrap();
+        assert_eq!(shown.shown().len(), 1);
+        let _ = std::fs::remove_dir_all(&root);
+        let _ = std::fs::remove_dir_all(&outside);
     }
 }
 

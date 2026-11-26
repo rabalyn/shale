@@ -143,6 +143,10 @@ impl ShaleApp {
                     self.actions.push(Action::ExportFolder(PathBuf::new()));
                     ui.close();
                 }
+                if ui.button("Open in file browser").clicked() {
+                    self.actions.push(Action::RevealInFileBrowser(PathBuf::new()));
+                    ui.close();
+                }
                 if ui.add_enabled(self.can_restore_trashed(), egui::Button::new("Restore last deleted")).clicked() {
                     self.actions.push(Action::RestoreTrashed);
                     ui.close();
@@ -297,6 +301,10 @@ impl ShaleApp {
                     self.actions.push(Action::ExportFolder(f.clone()));
                     ui.close();
                 }
+                if ui.button("Open in file browser").clicked() {
+                    self.actions.push(Action::RevealInFileBrowser(f.clone()));
+                    ui.close();
+                }
                 if ui.button("Rename…").clicked() {
                     self.actions.push(Action::Rename(f.clone()));
                     ui.close();
@@ -348,6 +356,10 @@ impl ShaleApp {
                 if ui.button("Copy link").clicked() {
                     let link = self.vault.as_ref().and_then(|v| v.file(&rel).map(|f| format!("[[{}]]", f.link_name))).unwrap_or_default();
                     ui.ctx().copy_text(link);
+                    ui.close();
+                }
+                if ui.button("Open in file browser").clicked() {
+                    self.actions.push(Action::RevealInFileBrowser(rel.clone()));
                     ui.close();
                 }
                 ui.separator();
