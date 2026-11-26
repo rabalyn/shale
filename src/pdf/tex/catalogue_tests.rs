@@ -348,3 +348,31 @@ fn tex_080_an_entry_that_is_broken_is_refused() {
 pub(super) fn tuda_kinds() -> &'static [(&'static str, &'static str)] {
     &catalogue::entry("tuda").unwrap().kinds
 }
+
+/// The manifest of the tuda kind `id`.
+fn tuda_kind(id: &str) -> (String, KindManifest) {
+    let text = tuda_kinds().iter().find(|(k, _)| *k == id).unwrap_or_else(|| panic!("tuda has no kind {id}")).1;
+    (text.to_string(), KindManifest::parse(text).unwrap_or_else(|e| panic!("{id}: {e}")))
+}
+
+// spec: TEX-093, TEX-094
+#[test]
+fn tex_093_the_one_page_kinds_of_tuda_have_limits_and_the_others_have_none() {
+    for (id, pages) in [("poster", 1), ("sciposter", 1), ("announcement", 1), ("leaflet", 2)] {
+        let (_, k) = tuda_kind(id);
+        assert!(k.max_words >= 100, "{id}: a word limit");
+        assert_eq!(k.max_pages, pages, "{id}");
+    }
+    for id in ["pub", "report", "exercise", "thesis", "phd", "beamer", "letter"] {
+        let (_, k) = tuda_kind(id);
+        assert_eq!((k.max_words, k.max_pages), (0, 0), "{id}: no limit");
+    }
+}
+
+// spec: TEX-097
+#[test]
+fn tex_097_the_tuda_poster_has_its_logo_in_the_head_and_makes_room_for_the_department_logo() {
+    let (_, k) = tuda_kind("poster");
+    assert!(k.options.contains(&"logo=head".to_string()) && !k.options.iter().any(|o| o == "logo=body"), "{:?}", k.options);
+    assert!(k.department_logo.iter().any(|l| l.contains("cmd/maketitle/after") && l.contains("\\vspace*{\\c_ptxcd_logoheight_dim}")), "{:?}", k.department_logo);
+}

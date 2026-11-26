@@ -87,3 +87,21 @@ fn tex_090_a_placeholder_value_counts_as_missing_and_is_named_by_the_warning() {
     assert_eq!(fit(&starter.replace("<Title>", "T"), "hs", "thesis", &book, &SetSettings { author: "Ada".into(), ..s }), Fit::MadeFor);
 }
 
+// spec: TEX-093
+#[test]
+fn tex_093_a_note_with_more_words_than_the_kind_holds_is_too_long_whatever_it_was_made_for() {
+    let s = SetSettings::default();
+    let poster = KindManifest::parse("name = \"P\"\nmapping = \"poster\"\nclass = \"tudaposter\"\nmax_words = 5\nmax_pages = 1\n[[fields]]\nkey = \"title\"\ncommand = \"title\"\nrequired = true\n").unwrap();
+    assert_eq!((poster.max_words, poster.max_pages), (5, 1));
+    let note = |body: &str| format!("---\nlatex-template: hs/p\ntitle: T\n---\n{body}");
+    assert_eq!(fit(&note("one two three four five\n"), "hs", "p", &poster, &s), Fit::MadeFor, "the front matter is not counted, and the limit itself fits");
+    let long = fit(&note("one two three four\n\n## Five\nsix\n"), "hs", "p", &poster, &s);
+    assert_eq!(long, Fit::TooLong(7, 5));
+    assert_eq!((long.mark(), long.text()), ("\u{26a0}", "too long: 7 words, at most 5".to_string()));
+    assert!(long.hover().contains("7 words") && long.hover().contains("holds about 5"), "{}", long.hover());
+    assert_eq!(long.too_long(), Some(long.hover()));
+    assert_eq!(Fit::Fits.too_long(), None);
+    // a missing field is still named first; a kind without a limit has none
+    assert_eq!(fit("---\n---\none two three four five six\n", "hs", "p", &poster, &s), Fit::Missing("title".into()));
+    assert_eq!(fit("---\ntitle: T\nauthor: A\n---\none two three four five six seven\n", "hs", "thesis", &kind("article"), &s), Fit::Fits);
+}

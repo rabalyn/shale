@@ -24,6 +24,9 @@ pub(super) enum Fit {
     MadeForOther(String),
     /// What is missing: the keys of the fields, or the headings the mapping needs.
     Missing(String),
+    /// The note has more words than a kind of one or a few pages holds (TEX-093): the words of the
+    /// note and the words the kind holds.
+    TooLong(usize, usize),
 }
 
 impl Fit {
@@ -34,7 +37,7 @@ impl Fit {
             Fit::MadeFor => "\u{2605}",
             Fit::Fits => "\u{2713}",
             Fit::MadeForOther(_) => "\u{25cb}",
-            Fit::Missing(_) => "\u{26a0}",
+            Fit::Missing(_) | Fit::TooLong(..) => "\u{26a0}",
         }
     }
 
@@ -45,6 +48,15 @@ impl Fit {
             Fit::Fits => "The note has what this kind needs".into(),
             Fit::MadeForOther(name) => format!("The note was made for {name}; it can still be exported with this kind"),
             Fit::Missing(what) => format!("The note is missing: {what}"),
+            Fit::TooLong(..) => self.too_long().unwrap_or_default(),
+        }
+    }
+
+    /// The sentence for a note that is too long for its kind (TEX-093), shown in the dialog.
+    pub(super) fn too_long(&self) -> Option<String> {
+        match self {
+            Fit::TooLong(words, max) => Some(format!("The note has {words} words, too long for this kind, which holds about {max}: the rest is cut off or the export fails. Use a shorter note, or a kind of several pages.")),
+            _ => None,
         }
     }
 
@@ -56,8 +68,14 @@ impl Fit {
             Fit::Fits => "fits".into(),
             Fit::MadeForOther(name) => format!("made for {name}"),
             Fit::Missing(what) => format!("missing: {what}"),
+            Fit::TooLong(words, max) => format!("too long: {words} words, at most {max}"),
         }
     }
+}
+
+/// The words of a note's body: the front matter is not counted.
+fn words(text: &str) -> usize {
+    text.lines().skip(crate::markdown::front_matter_lines(text)).map(|l| l.split_whitespace().count()).sum()
 }
 
 /// The headings of a note's body (the front matter and fenced code are skipped): level and text.
@@ -107,6 +125,10 @@ pub(super) fn fit(text: &str, set_id: &str, kind_id: &str, kind: &KindManifest, 
     }
     if !missing.is_empty() {
         return Fit::Missing(missing.join(", "));
+    }
+    let words = words(text);
+    if kind.max_words > 0 && words > kind.max_words {
+        return Fit::TooLong(words, kind.max_words);
     }
     match super::dialog::note_choice(&props) {
         Some((s, k)) if s == set_id && k == kind_id => Fit::MadeFor,

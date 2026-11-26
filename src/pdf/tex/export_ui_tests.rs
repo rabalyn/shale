@@ -988,6 +988,34 @@ fn tex_091_the_dialog_names_the_fields_that_still_hold_a_placeholder_and_export_
     assert!(!has(&t, "placeholders") && !t.shows("Still a placeholder"), "{:?}", t.painted());
 }
 
+// spec: TEX-093
+#[test]
+fn tex_093_the_dialog_says_when_the_note_is_too_long_for_the_kind() {
+    let mut t = T::new("dlg-toolong", usable());
+    let kind = "name = \"Poster\"\nmapping = \"poster\"\nclass = \"my\"\nmax_words = 6\n[[fields]]\nkey = \"title\"\ncommand = \"title\"\n";
+    super::sets_tests::make_set(&t.dir, "hs", super::sets_tests::META, &[("poster", kind)]);
+    open_on(&mut t, "Short.md", "---\nlatex-template: hs/poster\ntitle: T\n---\none two three\n");
+    assert!(!has(&t, "too-long") && t.shows("\u{2605} Poster"), "{:?}", t.painted());
+    open_on(&mut t, "Long.md", "---\nlatex-template: hs/poster\ntitle: T\n---\none two three four five six seven eight\n");
+    assert!(has(&t, "too-long") && t.shows("The note has 8 words, too long for this kind"), "{:?}", t.painted());
+    assert!(t.shows("\u{26a0} Poster"));
+    assert!(dialog(&t).tex.as_ref().unwrap().can_export(&t.app.busy), "it warns, it does not block");
+}
+
+// spec: TEX-094
+#[test]
+fn tex_094_a_pdf_with_more_pages_than_the_kind_has_gets_a_warning() {
+    use super::dialog::{page_count, too_many_pages};
+    let one = super::sets::placeholder_logo_pdf();
+    assert_eq!(page_count(&one), Some(1));
+    assert_eq!(page_count(b"not a pdf"), None);
+    let said = too_many_pages(Some(12), 1).unwrap();
+    assert!(said.contains("12 pages") && said.contains("has 1") && said.contains("too long"), "{said}");
+    assert_eq!(too_many_pages(Some(1), 1), None, "as many as it has");
+    assert_eq!(too_many_pages(Some(30), 0), None, "a kind without a limit");
+    assert_eq!(too_many_pages(None, 1), None, "a PDF that cannot be read says nothing");
+}
+
 // spec: TEX-033
 #[test]
 fn a_template_the_vault_does_not_have_is_said_in_the_dialog_with_what_is_used_instead() {

@@ -219,7 +219,7 @@ impl TexExport {
     pub(super) fn fit_of(&self, id: &str, kind: &KindManifest) -> Option<Fit> {
         let set = self.current_set()?;
         match fit::fit(&self.text, &set.id, id, kind, &set.settings) {
-            Fit::Fits | Fit::Missing(_) if self.folder => None,
+            Fit::Fits | Fit::Missing(_) | Fit::TooLong(..) if self.folder => None,
             other => Some(other),
         }
     }
@@ -529,6 +529,9 @@ impl TexExport {
                 ui.end_row();
             }
         });
+        if let Some(sentence) = self.current_kind().and_then(|k| self.fit_of(&self.kind, k)).and_then(|f| f.too_long()) {
+            rec("too-long", crate::theme::problem(ui, sentence));
+        }
         let unfilled = self.placeholder_fields();
         if !unfilled.is_empty() {
             rec("placeholders", crate::theme::problem(ui, format!("Still a placeholder: {}. It goes into the PDF as it stands; type the value in its box, or in the note's properties.", unfilled.join(", "))));
@@ -617,11 +620,24 @@ fn compile_job(engine: &Engine, set: &SetInfo, doc: &Arc<Document>, cancel: Arc<
     };
     match sets::compile_with_set(engine, set, "main.tex", &doc.tex, &files, Options { cancel: Some(cancel), fonts: doc.fonts.clone(), ..Options::default() }) {
         Ok(out) => {
-            let warnings = doc.warnings.iter().cloned().chain(out.output.warnings).collect();
+            let mut warnings: Vec<String> = doc.warnings.iter().cloned().chain(out.output.warnings).collect();
+            warnings.extend(too_many_pages(page_count(&out.output.pdf), doc.max_pages));
             Ok(Made { pdf: out.output.pdf, placeholder_logo: out.placeholder_logo, warnings })
         }
         Err(e) => Err(Box::new(fail(e))),
     }
+}
+
+/// How many pages a PDF has; none when it cannot be read.
+pub(super) fn page_count(pdf: &[u8]) -> Option<usize> {
+    hayro::hayro_syntax::Pdf::new(pdf.to_vec()).ok().map(|d| d.pages().len())
+}
+
+/// What the export says when a kind of one or a few pages (`max` pages, 0: no limit) came out
+/// longer (TEX-094).
+pub(super) fn too_many_pages(pages: Option<usize>, max: usize) -> Option<String> {
+    let pages = pages.filter(|&n| max > 0 && n > max)?;
+    Some(format!("The PDF has {pages} pages, but this kind has {max}: the note is too long for it. Shorten the note, or choose a kind of several pages."))
 }
 
 /// The `README.txt` of a saved `.tex` (TEX-016): the command that points `TEXINPUTS` at the set's
