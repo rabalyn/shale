@@ -323,7 +323,7 @@ pub enum Action {
     },
     /// open the "Export to PDF" dialog for a folder as one PDF, a book; the empty path is the vault (BOOK-010)
     ExportFolder(PathBuf),
-    /// show a file or folder of the vault in the system's file manager; the empty path is the vault (VAULT-049)
+    /// show a file or folder of the vault in the system's file manager; the empty path is the vault (VAULT-050)
     RevealInFileBrowser(PathBuf),
     Open {
         rel: PathBuf,
@@ -1357,12 +1357,17 @@ impl ShaleApp {
         self.remember_open_files();
     }
 
-    /// "Open in file browser" (VAULT-049): show `rel` in the system's file manager; a refusal or a
-    /// failure to start it is a toast with the reason.
+    /// "Open in file browser" (VAULT-050): show `rel` in the system's file manager. A refusal is a
+    /// toast at once; the program runs as a background task, whose failure is a toast too.
     fn reveal_in_file_browser(&mut self, rel: &Path) {
         let Some(v) = &self.vault else { return };
-        if let Err(e) = crate::opener::reveal_in_file_manager(&v.abs(rel), &v.root) {
-            self.toast(e);
+        let abs = v.abs(rel);
+        match crate::opener::reveal_plan(&abs, &v.root) {
+            Ok(plan) => {
+                let shown = rel.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_else(|| "the vault".into());
+                self.reveal_in_background(&format!("reveal:{}", abs.display()), &shown, plan);
+            }
+            Err(e) => self.toast(e),
         }
     }
 

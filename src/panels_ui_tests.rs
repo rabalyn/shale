@@ -1492,9 +1492,9 @@ fn media_019_the_question_for_pasted_files_copies_links_or_cancels_and_the_answe
     let _ = std::fs::remove_dir_all(&out);
 }
 
-// spec: VAULT-049
+// spec: VAULT-050
 #[test]
-fn vault_049_open_in_file_browser_is_in_the_menu_of_a_folder_a_note_another_file_and_the_empty_space_and_shows_the_item() {
+fn vault_050_open_in_file_browser_is_in_the_menu_of_a_folder_a_note_another_file_and_the_empty_space_and_shows_the_item() {
     let mut p = P::with_files("reveal", &[("Box/Inner.md", "inner\n"), ("Ideas.md", "x\n"), ("scan.pdf", "%PDF-1.4\n")]);
     let shown = crate::opener::RevealRecorder::install();
     let root = std::fs::canonicalize(&p.dir).unwrap();
@@ -1522,9 +1522,9 @@ fn vault_049_open_in_file_browser_is_in_the_menu_of_a_folder_a_note_another_file
     assert!(p.app.toasts.is_empty(), "{:?}", p.app.toasts);
 }
 
-// spec: VAULT-049
+// spec: VAULT-050
 #[test]
-fn vault_049_a_refusal_is_a_toast_and_nothing_is_shown() {
+fn vault_050_a_refusal_is_a_toast_and_nothing_is_shown() {
     let mut p = P::with_files("reveal-refused", &[("Ideas.md", "x\n")]);
     let shown = crate::opener::RevealRecorder::install();
     p.app.actions.push(Action::RevealInFileBrowser(PathBuf::from("Gone.md")));
@@ -1533,4 +1533,20 @@ fn vault_049_a_refusal_is_a_toast_and_nothing_is_shown() {
     assert!(shown.shown().is_empty());
     assert_eq!(p.app.toasts.len(), 2, "{:?}", p.app.toasts);
     assert!(p.app.toasts.iter().all(|(m, _)| m.starts_with("Not shown")), "{:?}", p.app.toasts);
+}
+
+// spec: VAULT-050
+#[test]
+fn vault_050_a_file_manager_that_cannot_be_started_ends_in_a_toast_without_blocking() {
+    let mut p = P::with_files("reveal-fails", &[("Ideas.md", "x\n")]);
+    let shown = crate::opener::RevealRecorder::failing();
+    p.app.actions.push(Action::RevealInFileBrowser(PathBuf::from("Ideas.md")));
+    p.app.process_actions();
+    assert_eq!(shown.shown().len(), 1);
+    let until = std::time::Instant::now() + std::time::Duration::from_secs(10);
+    while p.app.toasts.is_empty() && std::time::Instant::now() < until {
+        p.app.outside_open_tick();
+        std::thread::sleep(std::time::Duration::from_millis(10));
+    }
+    assert!(p.app.toasts.iter().any(|(m, _)| m.starts_with("Could not show it in the file browser")), "{:?}", p.app.toasts);
 }
