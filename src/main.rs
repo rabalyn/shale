@@ -7,6 +7,7 @@
 //!   shale export-site <vault> <out> [--dry-run]   write the notes a vault publishes as a Hugo site (SITE-011), without a window
 //!   shale export-site --publish <vault> [--take-over]   push that site to the vault's publish remote (SITE-066), without a window
 //!   shale matrix-versions <server>   the Matrix versions of a server (CHAT-006; only in a build with `--features matrix`), without a window
+//!   shale matrix-signin [--legacy] <user ID or server>   sign in to a Matrix account with the browser (CHAT-241); `matrix-signout [--forget] <user ID>`, `matrix-whoami <user ID>` and `matrix-accounts [--restore]` end, check and list
 //!   shale --screenshot out.png  start with a demo vault, draw ~120 frames, save a picture, exit
 //!   shale --screenshot out.png --view tasks|graph|drawing|reading|calendar|mail   (same, other view)
 //!   shale --screenshot out.png --keys 'click:@Sync|waitfor:@Compose'   (scripted input, see script.rs)
@@ -376,6 +377,11 @@ fn main() -> eframe::Result {
     #[cfg(feature = "matrix")]
     if std::env::args().nth(1).as_deref() == Some("matrix-versions") {
         std::process::exit(matrix::cli::run(std::env::args().skip(2)));
+    }
+    // sign-in, sign-out and who-am-I of a Matrix account, no window, no instance lock (CHAT-241)
+    #[cfg(feature = "matrix")]
+    if let Some(command) = std::env::args().nth(1).filter(|c| matches!(c.as_str(), "matrix-signin" | "matrix-signout" | "matrix-whoami" | "matrix-accounts")) {
+        std::process::exit(matrix::cli::run_account(&command, std::env::args().skip(2)));
     }
     let Cli { screenshot, record, vault, view, keys, size, export_pdf, restarted } = match parse_args(std::env::args().skip(1)) {
         Parsed::Run(cli) => cli,
