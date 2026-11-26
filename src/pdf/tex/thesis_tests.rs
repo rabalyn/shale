@@ -46,6 +46,14 @@ pub(super) fn sample_vault(tag: &str) -> (crate::vault::Vault, std::path::PathBu
     (crate::vault::Vault::open(&dir).unwrap(), dir)
 }
 
+/// The sample thesis of the user guide (`docs/userguide/Thesis sample`, DEV-052) as a vault that holds it as the folder `Thesis sample`.
+pub(super) fn guide_sample_vault(tag: &str) -> (crate::vault::Vault, std::path::PathBuf) {
+    let (_, dir) = temp_vault(tag, &[]);
+    std::fs::create_dir_all(dir.join("Thesis sample")).unwrap();
+    super::archive::copy_folder(&Path::new(env!("CARGO_MANIFEST_DIR")).join("docs/userguide/Thesis sample"), &dir.join("Thesis sample")).unwrap();
+    (crate::vault::Vault::open(&dir).unwrap(), dir)
+}
+
 /// A thesis of three chapters (BOOK-020, BOOK-021): the top folder note has the book's properties
 /// and cites `knuth1984`; every chapter has a figure and refers to the others; chapter three has a
 /// table, an equation and a section; `lamport1994` is cited in two chapters. `extra` replaces files.

@@ -645,7 +645,8 @@ always exported with the built-in engine.
 ## A thesis through LaTeX
 
 The thesis syntax of [[Editor]] ("The bibliography of a thesis") is written as the commands a thesis
-is usually typeset with, for a publication, report, exercise sheet, thesis or doctoral thesis:
+is usually typeset with, for a publication, report, exercise sheet, thesis or doctoral thesis (the sample thesis of
+this guide, [[Writing a thesis]], compiles with the KOMA-Script set and with the TU Darmstadt set):
 
 - **Citations** become `biblatex` commands (`[@key]` `\autocite`, `@key` `\textcite`, a locator and a
   prefix as optional arguments) and the list of references is printed at the end, as a chapter in the

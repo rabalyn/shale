@@ -247,7 +247,8 @@ A formula can also be a **formula SVG**: a picture file in the vault that other 
 
 For a thesis or a paper, a note can name a **bibliography**: a BibLaTeX or BibTeX `.bib` file in the vault, as
 Zotero (with Better BibTeX), JabRef or Citavi export it. The editor and the reading view work with it; the exports
-follow in the next parts of thesis writing.
+follow in the next parts of thesis writing. A complete small thesis in this guide, with a walk-through of the features
+and of the exports, is in [[Writing a thesis]].
 
 - **Which file.** The property `bibliography:` of the note (a path in the vault, a file name or `[[refs.bib]]`; a list
   names several), or, for a note without it, the **Bibliography file** of Settings → Vault ([[Settings reference]]).

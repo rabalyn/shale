@@ -23,6 +23,7 @@ the settings themselves in [[Settings reference]].
 | Back and forward | Step through the places you visited ([[Tabs]]) | `Alt+←` `Alt+→`; macOS `Cmd+[` `Cmd+]` | Everywhere |
 | Background work | The spinner, what is running and Cancel ([[Background work]]) | none | none |
 | Backlinks | The notes that link to this one ([[Graph and backlinks]]) | none | none |
+| Bibliography | A `.bib` file of sources for a thesis; keys, peek and the list of references ([[Writing a thesis]], [[Editor]]) | none | none |
 | Boards | Kanban boards, lanes made from queries, cards that are notes ([[Boards]]) | `Space b`; with a card selected `Alt+Shift+→` `Alt+Shift+←` move it one lane | Main views (search and find) |
 | Bold, italic, strikethrough, highlight, inline code | Buttons of the formatting toolbar ([[Editor]]) | `Alt+B` `Alt+I` `Alt+S` `Alt+H` `Alt+C` | Note view |
 
@@ -31,6 +32,7 @@ the settings themselves in [[Settings reference]].
 | Feature | What it does | Keys | Section |
 |---|---|---|---|
 | Calendar | Local and CalDAV calendars, events as notes ([[Calendar]]) | none | none |
+| Citations and references | `[@key]` for a source, `@fig:id` for a figure, table, equation or section; numbers are worked out, never typed ([[Writing a thesis]], [[Editor]]) | `note.cite`, `note.reference`: none at first | Note view |
 | Clear formatting | The button that removes the formatting of the selection ([[Editor]]) | `Alt+X` | Note view |
 | Close a pane | Close the pane with all its tabs ([[Window layout]]) | `Ctrl+Shift+W` | Everywhere |
 | Close a tab | Close the tab ([[Tabs]]) | `Ctrl+W` | Everywhere |
@@ -167,6 +169,8 @@ the settings themselves in [[Settings reference]].
 | Tags | Tags and tag suggestions ([[Tags and people]]) | none | none |
 | Tasks | Every to-do of the vault in one list; check a task in vim normal mode, the reading view and the list ([[Tasks]]) | `Space Space` | Main views (search and find) |
 | Themes | Light and dark colour themes ([[Themes]]) | none | none |
+| Thesis bar | A second row of buttons for citations, labels, markers and parts; off at first ([[Writing a thesis]], [[Editor]]) | none at first (`note.thesis_bar`) | Note view |
+| Thesis sample | A complete small thesis as a folder of notes, to read, export and copy ([[Writing a thesis]]) | none | none |
 | Thread view | The mails of one conversation: previous and next message, and the overview ([[Thread view]]) | `Ctrl+Shift+PageUp` `Ctrl+Shift+PageDown` `Ctrl+Shift+T` | Everywhere |
 
 # U
@@ -190,3 +194,4 @@ the settings themselves in [[Settings reference]].
 |---|---|---|---|
 | Wiki links | Link to a note by name, with suggestions ([[Notes and links]]) | `Alt+L` | Note view |
 | Window layout | Ribbon, sidebars and dialogs ([[Window layout]]) | see Ribbon, Sidebars, Panes | Everywhere |
+| Writing a thesis | Chapters as notes, citations, numbered figures, tables and equations, front matter, the lists and the exports ([[Writing a thesis]]) | none | none |

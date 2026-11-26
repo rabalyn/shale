@@ -930,3 +930,64 @@ fn pdf_041_the_built_in_book_has_one_list_of_the_abbreviations_of_all_its_chapte
     assert!(!t.contains("```") && !t.contains("shale: list"), "{t}");
     clean(&d);
 }
+
+// ---------------------------------------------------------------- the sample thesis of the user guide (#654)
+
+/// The sample thesis of the guide (`docs/userguide/Thesis sample`) copied into a vault of its own, so nothing is written into the repository.
+fn guide_sample(tag: &str) -> (Vault, PathBuf) {
+    let dir = std::env::temp_dir().join(format!("shale-guide-sample-{tag}-{}", std::process::id())).join("vault");
+    let _ = std::fs::remove_dir_all(dir.parent().unwrap());
+    std::fs::create_dir_all(dir.join("Thesis sample")).unwrap();
+    crate::pdf::tex::archive::copy_folder(&Path::new(env!("CARGO_MANIFEST_DIR")).join("docs/userguide/Thesis sample"), &dir.join("Thesis sample")).unwrap();
+    (Vault::open(&dir).unwrap(), dir)
+}
+
+// spec: DEV-052
+#[test]
+fn dev_052_the_sample_thesis_of_the_guide_exports_as_a_book_without_a_warning() {
+    let (v, d) = guide_sample("export");
+    let opts = ExportOptions { title: true, toc: true, page_numbers: true, ..ExportOptions::for_note() };
+    let m = crate::pdf::book_export::export_book_made(&v, Path::new("Thesis sample"), &opts, None).unwrap();
+    // no key, label or reference that does not resolve, no second bibliography, no second label
+    assert!(m.warnings.is_empty(), "{:?}", m.warnings);
+    let pages = crate::pdf::thesis_tests::drawn_pages(&m.bytes);
+    let t = pages.concat();
+    for want in [
+        // numbers per chapter, captions as the book's properties say (a table above, a figure below), the appendix lettered
+        "Table 3.1: Writing speed in both conditions (invented data)",
+        "Figure 3.1: Writing speed of each writer in both conditions (invented data)",
+        "Table A.1: Writing speed of each writer in words per minute (invented data)",
+        "(2.1)",
+        "(2.2)",
+        // references with their word and number, the chapters' titles from `title:`
+        "Chapter 2 describes how the writing speed is measured, with the formulas Equation (2.1) and Equation (2.2).",
+        "reports the data in Table 3.1 and Figure 3.1",
+        "the appendix, Appendix A, lists the raw numbers",
+        "1  Introduction",
+        "2  Method",
+        "3  Results and discussion",
+        // citations as the style writes them, and the bibliography with the cited entries only
+        "Knuth (1984) called it literate programming",
+        "(Knuth 1984, 97)",
+        "(see Ahrens 2017)",
+        "(Knuth 1984; Ahrens 2017)",
+        "Knuth, Donald E. 1984.",
+        "https://daringfireball.net/projects/markdown/",
+        // the abbreviations: the long form at the first use, then the short one, and the lists
+        "Portable Document Format (PDF) or, for the web, as a page in HyperText Markup Language (HTML)",
+        "speed in words per minute (WPM) is",
+        "List of Abbreviations",
+        "Glossary",
+        "a vault is where all these notes live",
+    ] {
+        assert!(t.contains(want), "{want} is not in {t}");
+    }
+    assert_eq!(t.matches("Portable Document Format (PDF)").count(), 1, "the long form once: {t}");
+    // the front matter comes first with roman page numbers, chapter 1 is page 1, the appendix follows the last chapter
+    let page_of = |what: &str| pages.iter().position(|p| p.contains(what)).unwrap_or_else(|| panic!("{what:?} is on no page: {pages:?}"));
+    let (summary, declaration, preface, intro, results, appendix, references) = (page_of("This sample thesis asks"), page_of("I declare that"), page_of("This is a complete, very small thesis"), page_of("A thesis is a long text"), page_of("The difference of the means"), page_of("lists the invented writing speeds"), page_of("Ahrens, Sönke"));
+    assert!(summary < declaration && declaration < preface && preface < intro && intro < results && results < appendix && appendix < references, "{pages:?}");
+    assert!(pages[summary].ends_with(&crate::pdf::write::roman(summary + 1)), "{}", pages[summary]);
+    assert!(pages[intro].contains("1 / "), "chapter 1 is page 1: {}", pages[intro]);
+    clean(&d);
+}
