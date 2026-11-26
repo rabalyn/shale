@@ -15,6 +15,7 @@ use super::query::{Cmp, Day, Due, Expr, TermKind};
 use super::{find_wild, Snapshot, CHAR_BUDGET, TIME_BUDGET};
 use crate::calendar::time;
 use crate::markdown;
+use crate::vault::FileKind;
 use std::ops::Range;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
@@ -59,8 +60,9 @@ pub struct Run<'a> {
     snapshot: &'a Snapshot,
     cancel: &'a AtomicBool,
     pub budget: Budget,
-    /// the day `due:` compares with
-    pub today: i64,
+    /// the day `due:` compares with, asked of the clock when a query first needs it (the local
+    /// time zone is looked up for it, which costs more than a short search)
+    pub today: Option<i64>,
     deps: Option<Deps>,
     /// how often the run was checked: the clock is read every 64th time, not per line
     ticks: std::cell::Cell<u32>,
@@ -70,7 +72,7 @@ pub struct Run<'a> {
 
 impl<'a> Run<'a> {
     pub fn new(snapshot: &'a Snapshot, cancel: &'a AtomicBool, budget: Budget) -> Run<'a> {
-        Run { snapshot, cancel, budget, today: time::today(), deps: None, ticks: std::cell::Cell::new(0), stopped: None }
+        Run { snapshot, cancel, budget, today: None, deps: None, ticks: std::cell::Cell::new(0), stopped: None }
     }
 
     /// Stop here when a newer query came or the budget is used up.
@@ -106,10 +108,16 @@ impl<'a> Run<'a> {
         Ok(found)
     }
 
-    /// Does the note at `idx` of the snapshot match the query? It is looked at as a whole.
-    pub fn note_matches(&mut self, expr: &Expr, idx: usize) -> Result<bool, Stop> {
+    /// A note is looked at: stop here when it is time to, else pay for the note.
+    pub fn begin_note(&mut self) -> Result<(), Stop> {
         self.check()?;
         self.spend(1);
+        Ok(())
+    }
+
+    /// Does the note at `idx` of the snapshot match the query? It is looked at as a whole.
+    pub fn note_matches(&mut self, expr: &Expr, idx: usize) -> Result<bool, Stop> {
+        self.begin_note()?;
         self.matches(expr, idx)
     }
 
@@ -162,7 +170,7 @@ impl<'a> Run<'a> {
         let index = note.note.as_deref();
         Ok(match kind {
             TermKind::Text(pat) => {
-                // (the TeX of a formula SVG is its text, NAV-072)
+                // (the TeX of a formula SVG is its text, NAV-075)
                 for line in index.iter().flat_map(|n| n.text.lines()).chain(note.formula.iter().flat_map(|f| f.tex.lines())) {
                     if self.find(line, pat)?.is_some() {
                         return Ok(true);
@@ -184,9 +192,16 @@ impl<'a> Run<'a> {
             TermKind::Path(prefix) => note.file.rel.to_string_lossy().replace('\\', "/").to_lowercase().starts_with(prefix.as_str()),
             TermKind::Due(due) => {
                 self.spend(FIELD_COST);
-                index.and_then(|n| due_day(&n.text)).is_some_and(|day| self.due_matches(*due, day))
+                let today = *self.today.get_or_insert_with(time::today);
+                index.and_then(|n| due_day(&n.text)).is_some_and(|day| due_matches(*due, day, today))
             }
             TermKind::Links(key) => index.is_some_and(|n| n.links.iter().any(|l| link_key(&l.target) == *key)),
+            TermKind::Orphan | TermKind::NoBacklinks => {
+                // (one pass over the links when the snapshot has not made its linkage yet)
+                self.spend(FIELD_COST + if snapshot.linkage_made() { 0 } else { snapshot.notes.len() as u64 * FIELD_COST });
+                let linked = snapshot.linkage();
+                note.file.kind != FileKind::Other && if matches!(kind, TermKind::Orphan) { linked.is_orphan(&note.file.rel) } else { linked.has_no_backlinks(&note.file.rel) }
+            }
             TermKind::Blocked | TermKind::Blocking => {
                 self.spend(snapshot.notes.len() as u64 * FIELD_COST);
                 let deps = self.deps.get_or_insert_with(|| Deps::of(snapshot));
@@ -198,22 +213,23 @@ impl<'a> Run<'a> {
             }
         })
     }
+}
 
-    fn due_matches(&self, due: Due, day: i64) -> bool {
-        match due {
-            Due::Overdue => day < self.today,
-            Due::Is(cmp, at) => {
-                let at = match at {
-                    Day::Date(d) => d,
-                    Day::FromToday(n) => self.today + n,
-                };
-                match cmp {
-                    Cmp::On => day == at,
-                    Cmp::Before => day < at,
-                    Cmp::OnOrBefore => day <= at,
-                    Cmp::After => day > at,
-                    Cmp::OnOrAfter => day >= at,
-                }
+/// Does the day a note is due on satisfy `due`, with `today` as the day number of today?
+fn due_matches(due: Due, day: i64, today: i64) -> bool {
+    match due {
+        Due::Overdue => day < today,
+        Due::Is(cmp, at) => {
+            let at = match at {
+                Day::Date(d) => d,
+                Day::FromToday(n) => today + n,
+            };
+            match cmp {
+                Cmp::On => day == at,
+                Cmp::Before => day < at,
+                Cmp::OnOrBefore => day <= at,
+                Cmp::After => day > at,
+                Cmp::OnOrAfter => day >= at,
             }
         }
     }
@@ -262,7 +278,7 @@ mod tests {
         let expr = checked.expr().unwrap_or_else(|| panic!("{query:?}: {:?}", checked.tree));
         let cancel = AtomicBool::new(false);
         let mut run = Run::new(snap, &cancel, Budget::standard());
-        run.today = time::parse_ymd("2026-11-23").unwrap();
+        run.today = time::parse_ymd("2026-11-23");
         let found = run.match_notes(expr);
         assert_eq!(run.stopped, None);
         let mut found: Vec<String> = found.iter().map(|p| crate::vault::rel_to_string(p)).collect();
@@ -357,6 +373,48 @@ mod tests {
         let snap = Snapshot::of(&v);
         assert_eq!(names(&snap, "blocked"), Vec::<String>::new());
         assert_eq!(names(&snap, "blocking"), Vec::<String>::new());
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    // spec: QUERY-031
+    #[test]
+    fn query_031_orphan_and_no_backlinks_follow_the_resolved_links_in_and_out() {
+        let scene = crate::drawing::Scene::parse(&crate::drawing::SAMPLE_SCENE.replace("\"Idea\"", "\"see [[Linked]]\"")).unwrap();
+        let (v, d) = vault(
+            "linkage",
+            &[
+                ("Hub.md", "to [[Linked]] and [[Folder/Deep]]\n"),
+                ("Linked.md", "plain\n"),
+                ("Folder/Deep.md", "no links\n"),
+                ("Alone.md", "nothing\n"),
+                ("Myself.md", "see [[Myself]]\n"),
+                ("Red.md", "to [[Nobody]] and ![[@Lib/pic.png]]\n"),
+                ("Pic.md", "![[photo.png]] and [[doc.pdf]]\n"),
+                ("photo.png", "x"),
+                ("doc.pdf", "x"),
+                ("Draw.excalidraw", &scene.to_json()),
+                ("Alone.sync-conflict-20261121-142440-7JJWLPP.md", "to [[Alone]] and [[Red]]\n"),
+            ],
+        );
+        let snap = Snapshot::of(&v);
+        assert_eq!(names(&snap, "orphan"), ["Alone.md", "Myself.md", "Pic.md", "Red.md"], "a link to itself, a red link, an outside link and a link to an image or a PDF are no link; a conflict copy links nothing");
+        assert_eq!(names(&snap, "no-backlinks"), ["Alone.md", "Draw.excalidraw", "Hub.md", "Myself.md", "Pic.md", "Red.md"], "linking out is fine; a drawing is asked like a note; the image is no note");
+        assert_eq!(names(&snap, "NOT orphan AND no-backlinks"), ["Draw.excalidraw", "Hub.md"], "a drawing that links to a note is no orphan");
+        assert_eq!(names(&snap, "orphan OR #x"), ["Alone.md", "Myself.md", "Pic.md", "Red.md"]);
+        assert_eq!(names(&snap, "orphan AND NOT no-backlinks"), Vec::<String>::new());
+        assert_eq!(names(&snap, "\"orphan\""), Vec::<String>::new(), "quoted it is the word");
+        assert!(snap.linkage_made());
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    // spec: QUERY-031
+    #[test]
+    fn query_031_a_note_linked_only_by_a_drawing_has_a_backlink() {
+        let scene = crate::drawing::Scene::parse(&crate::drawing::SAMPLE_SCENE.replace("\"Idea\"", "\"see [[Target]]\"")).unwrap();
+        let (v, d) = vault("linkage-drawing", &[("Target.md", "x\n"), ("D.excalidraw", &scene.to_json())]);
+        let snap = Snapshot::of(&v);
+        assert_eq!(names(&snap, "orphan"), Vec::<String>::new());
+        assert_eq!(names(&snap, "no-backlinks"), ["D.excalidraw"]);
         let _ = std::fs::remove_dir_all(&d);
     }
 

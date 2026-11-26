@@ -46,6 +46,8 @@ pub enum Icon {
     CalendarPanel,
     History,
     Thread,
+    Keymap,
+    Unlinked,
     /// the vault switcher (VAULT-030)
     Vault,
 }
@@ -81,6 +83,25 @@ pub fn paint_icon(p: &egui::Painter, r: Rect, icon: Icon, c: Color32) {
                 let lane = Rect::from_min_size(Pos2::new(x - w * 0.11, cx.y - w * 0.32), Vec2::new(w * 0.22, h * w * 0.8));
                 p.rect_stroke(lane, CornerRadius::same(1), s, StrokeKind::Inside);
             }
+        }
+        Icon::Keymap => {
+            // a keyboard: the case with two rows of keys and the space bar
+            let b = Rect::from_center_size(cx, Vec2::new(w * 0.8, w * 0.5));
+            p.rect_stroke(b, CornerRadius::same(2), s, StrokeKind::Middle);
+            for y in [-0.17_f32, -0.07] {
+                for k in 0..4 {
+                    p.circle_filled(cx + Vec2::new((k as f32 - 1.5) * w * 0.16, y * w), w * 0.035, c);
+                }
+            }
+            p.line_segment([cx + Vec2::new(-w * 0.22, w * 0.12), cx + Vec2::new(w * 0.22, w * 0.12)], s);
+        }
+        Icon::Unlinked => {
+            // two notes with a broken line between them
+            for dx in [-0.27f32, 0.27] {
+                p.circle_stroke(cx + Vec2::new(w * dx, 0.0), w * 0.14, s);
+            }
+            p.line_segment([cx + Vec2::new(-w * 0.1, 0.0), cx + Vec2::new(-w * 0.03, 0.0)], s);
+            p.line_segment([cx + Vec2::new(w * 0.03, 0.0), cx + Vec2::new(w * 0.1, 0.0)], s);
         }
         Icon::LocalGraph => {
             // the graph around one note: a ring of neighbours round the note in the middle
@@ -340,7 +361,14 @@ impl ShaleApp {
                     ui.label(egui::RichText::new("Open a folder as vault").size(16.0).color(theme::palette().text));
                     ui.label(muted("Any folder works, including an existing markdown vault. Type its path:"));
                     ui.add_space(6.0);
-                    ui.add_enabled(!self.vault_load.is_loading(), egui::TextEdit::singleline(&mut self.welcome_path).desired_width(f32::INFINITY));
+                    ui.horizontal(|ui| {
+                        let width = (ui.available_width() - 100.0).max(120.0);
+                        ui.add_enabled(!self.vault_load.is_loading(), egui::TextEdit::singleline(&mut self.welcome_path).desired_width(width));
+                        // the same choice as Open… in the vault dropdown (VAULT-033, PICK-001)
+                        if ui.add_enabled(!self.vault_load.is_loading(), egui::Button::new("Choose…")).on_hover_text("Choose the folder with the file picker").clicked() {
+                            self.ask_vault_folder(crate::vault_menu::Purpose::Open);
+                        }
+                    });
                     ui.add_space(8.0);
                     ui.add_enabled_ui(!self.vault_load.is_loading(), |ui| {
                         ui.horizontal(|ui| {
@@ -570,6 +598,8 @@ impl ShaleApp {
             Item::Mail => self.actions.push(Action::ShowView(View::Mail)),
             Item::Tasks => self.actions.push(Action::ShowView(View::Tasks)),
             Item::Boards => self.actions.push(Action::ShowView(View::Boards)),
+            Item::Keymap => self.actions.push(Action::ShowView(View::Keymap)),
+            Item::Unlinked => self.actions.push(Action::ShowView(View::Unlinked)),
             Item::Social => self.actions.push(Action::ShowView(View::Social(None))),
             Item::Import => self.open_import(vec![], vec![], None),
             Item::Drawing => {
@@ -602,6 +632,8 @@ impl ShaleApp {
             View::Tasks => "Tasks".into(),
             View::Graph => "Graph".into(),
             View::Boards => "Boards".into(),
+            View::Keymap => "Keymap".into(),
+            View::Unlinked => "Unlinked notes".into(),
             View::Calendar => "Calendar".into(),
             View::Mail => "Mail".into(),
             View::SettingsFile => "Settings file".into(),
@@ -906,6 +938,8 @@ impl ShaleApp {
             }
             View::Tasks => self.tasks_view(ui),
             View::Boards => self.boards_view(ui),
+            View::Keymap => self.keymap_view_tab(ui),
+            View::Unlinked => self.unlinked_view(ui),
             View::SettingsFile => self.settings_file_view(ui),
             View::Social(f) => self.social_view(ui, f.clone()),
             View::Calendar => {

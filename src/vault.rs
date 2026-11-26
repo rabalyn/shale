@@ -141,7 +141,7 @@ pub struct NoteIndex {
     pub unreadable: Option<String>,
 }
 
-/// What the scan found in an SVG file: the formula it holds (NAV-072), `None` when it is no formula
+/// What the scan found in an SVG file: the formula it holds (NAV-075), `None` when it is no formula
 /// SVG. Kept for every SVG of the vault, so that a file that is none is not read again until it changes.
 #[derive(Clone, Debug, Default)]
 pub struct FormulaIndex {
@@ -212,7 +212,7 @@ pub struct Vault {
     /// Links of drawings and canvases: `text` holds one line per element text or link that has a
     /// link (see `drawing::link_lines`); `tasks` and `tags` stay empty.
     pub drawings: HashMap<PathBuf, NoteIndex>,
-    /// The SVG files of the vault and the formula each holds, for the search (NAV-072).
+    /// The SVG files of the vault and the formula each holds, for the search (NAV-075).
     pub formulas: HashMap<PathBuf, FormulaIndex>,
     name_index: HashMap<String, Vec<PathBuf>>,
     /// Key ([`name_key`]) of a vault path (`projects/plan.md` and `projects/plan`) -> file.
@@ -847,7 +847,7 @@ impl Vault {
 
     /// The embeds `![[…]]` of the files that `wanted` accepts, by the file each resolves to, read from the link index of the
     /// notes (no file is read; conflict copies with an original are left out, NET-015). In the order of the notes of the
-    /// vault, then of the text of each (EDIT-152, NAV-072).
+    /// vault, then of the text of each (EDIT-152, NAV-075).
     pub fn embeds_where(&self, wanted: impl Fn(&Path) -> bool) -> HashMap<PathBuf, Vec<Embed>> {
         let mut out: HashMap<PathBuf, Vec<Embed>> = HashMap::new();
         for f in &self.files {

@@ -5,13 +5,15 @@
 //! while a snapshot still holds the old one), so the worker goes on reading the text as it was
 //! when the query was asked.
 
+use crate::linkage::Linkage;
 use crate::math::svg::FormulaSvg;
-use crate::vault::{Embed, FileEntry, NoteIndex, Vault};
-use std::collections::HashMap;
-use std::sync::{Arc, Mutex, PoisonError};
+use crate::vault::{Embed, FileEntry, FileKind, NoteIndex, Vault};
+use std::collections::{HashMap, HashSet};
+use std::path::{Path, PathBuf};
+use std::sync::{Arc, Mutex, OnceLock, PoisonError};
 
 /// One file of the snapshot: its entry and, for a note, the index that holds its text; for a
-/// formula SVG, the formula and the notes that embed it (NAV-072).
+/// formula SVG, the formula and the notes that embed it (NAV-075).
 pub struct SnapNote {
     pub file: FileEntry,
     pub note: Option<Arc<NoteIndex>>,
@@ -25,6 +27,10 @@ pub struct SnapNote {
 pub struct Snapshot {
     /// the files in the order of the vault's list, without the conflict copies that have an original
     pub notes: Vec<SnapNote>,
+    /// the files each drawing links to (resolved links only; a drawing has no `NoteIndex` here)
+    drawing_links: Vec<(PathBuf, Vec<PathBuf>)>,
+    /// who links and who is linked, made at the first query that asks (QUERY-031)
+    linkage: OnceLock<Linkage>,
 }
 
 impl Snapshot {
@@ -41,7 +47,26 @@ impl Snapshot {
                 SnapNote { file: f.clone(), note: vault.notes.get(&f.rel).cloned(), formula, embedded_by }
             })
             .collect();
-        Snapshot { notes }
+        let drawing_links = vault.drawings.iter().filter(|(rel, _)| !vault.is_shadow_copy(rel)).map(|(rel, d)| (rel.clone(), d.resolved.iter().flatten().cloned().collect())).collect();
+        Snapshot { notes, drawing_links, linkage: OnceLock::new() }
+    }
+
+    /// Whether [`Snapshot::linkage`] was made already.
+    pub fn linkage_made(&self) -> bool {
+        self.linkage.get().is_some()
+    }
+
+    /// Who links and who is linked in this state of the vault (QUERY-031): the notes' resolved
+    /// links and the drawings', made once per snapshot. This is the one rule of `orphan` and
+    /// `no-backlinks`; a view of unlinked notes asks it too (`vault.search_snapshot().linkage()`).
+    pub fn linkage(&self) -> &Linkage {
+        self.linkage.get_or_init(|| {
+            // (only a link to a note or a drawing is a link: not one to an image, a PDF or another file)
+            let kept: HashSet<&Path> = self.notes.iter().filter(|s| s.file.kind != FileKind::Other).map(|s| s.file.rel.as_path()).collect();
+            let notes = self.notes.iter().filter_map(|s| s.note.as_ref().map(|n| (s.file.rel.as_path(), n))).flat_map(|(rel, n)| n.resolved.iter().flatten().map(move |to| (rel, to.as_path())));
+            let drawings = self.drawing_links.iter().flat_map(|(rel, links)| links.iter().map(move |to| (rel.as_path(), to.as_path())));
+            Linkage::of_links(notes.chain(drawings).filter(|(_, to)| kept.contains(to)))
+        })
     }
 }
 

@@ -680,9 +680,9 @@ mod tests {
         let _ = std::fs::remove_dir_all(&d);
     }
 
-    // spec: NAV-072
+    // spec: NAV-075
     #[test]
-    fn nav_072_the_sidebar_lists_a_formula_svg_with_its_notes_and_each_hit_opens_what_it_names() {
+    fn nav_075_the_sidebar_lists_a_formula_svg_with_its_notes_and_each_hit_opens_what_it_names() {
         let d = std::env::temp_dir().join(format!("shale-search-formula-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&d);
         std::fs::create_dir_all(&d).unwrap();

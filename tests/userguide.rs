@@ -269,3 +269,16 @@ fn edit_153_the_guide_has_a_note_for_the_formula_builder_and_its_screenshot() {
     assert!(fs::read_to_string(root().join("README.md")).unwrap().contains("formula builder"));
     assert!(fs::read_to_string(guide().join("Keyboard shortcuts.md")).unwrap().contains("`note.formula`"), "the keys reference lists the action");
 }
+
+// spec: DEV-048
+#[test]
+fn dev_048_the_glossary_links_every_note_that_names_a_feature() {
+    let all = notes();
+    let note = |name: &str| all.iter().find(|(p, _)| p.file_name().is_some_and(|n| n == name)).unwrap_or_else(|| panic!("docs/userguide/{name}")).1.clone();
+    let links: BTreeSet<String> = link_targets(&note("Glossary.md")).into_iter().collect();
+    let missing: Vec<String> = all.iter().filter(|(_, t)| !features_of(t).is_empty()).map(|(p, _)| p.file_stem().unwrap().to_string_lossy().to_string()).filter(|n| !links.contains(n)).collect();
+    assert!(missing.is_empty(), "the Glossary does not link these notes, which name features in their front matter: {missing:?}");
+    for entry in ["Start here.md", "Keyboard shortcuts.md"] {
+        assert!(link_targets(&note(entry)).iter().any(|t| t == "Glossary"), "{entry} does not link the Glossary");
+    }
+}

@@ -2,7 +2,7 @@
 
 - **Status**: Accepted (2026-11-25; the owner decided the design)
 - **Date**: 2026-11-25
-- **Specs**: EDIT-145 to EDIT-153 ([`docs/spec/links-and-editor.md`](../spec/links-and-editor.md)), VAULT-048 ([`docs/spec/vault-and-files.md`](../spec/vault-and-files.md)), NAV-072 ([`docs/spec/links-and-editor.md`](../spec/links-and-editor.md)), PDF-041 ([`docs/spec/features.md`](../spec/features.md)), TEX-061 ([`docs/spec/tex-export.md`](../spec/tex-export.md)), SITE-084 ([`docs/spec/site-export.md`](../spec/site-export.md)), DOCX-019 ([`docs/spec/word-export.md`](../spec/word-export.md))
+- **Specs**: EDIT-145 to EDIT-153 ([`docs/spec/links-and-editor.md`](../spec/links-and-editor.md)), VAULT-048 ([`docs/spec/vault-and-files.md`](../spec/vault-and-files.md)), NAV-075 ([`docs/spec/links-and-editor.md`](../spec/links-and-editor.md)), PDF-041 ([`docs/spec/features.md`](../spec/features.md)), TEX-061 ([`docs/spec/tex-export.md`](../spec/tex-export.md)), SITE-084 ([`docs/spec/site-export.md`](../spec/site-export.md)), DOCX-019 ([`docs/spec/word-export.md`](../spec/word-export.md))
 - **Issues**: #656 (thesis bar, part of epic #642), #715 (A, the **Formula…** button), #716 (B, the builder), #717 (C, formula SVGs), #718 (D, right-click menu), #719 (E, "Used in"), #720 (F, search); follow-up #721 (a rename keeps the SVG's name and its `source=` in step; extends VAULT-016; not in this batch)
 - **Builds on**: [ADR-0039](0039-thesis-citations-and-references.md) (§9, the thesis bar), [ADR-0001](0001-spec-driven-development.md) (spec-driven)
 

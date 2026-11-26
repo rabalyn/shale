@@ -130,6 +130,8 @@ pub fn prepare_text(text: &str, resolve: &dyn Fn(&str) -> Option<String>) -> Str
 /// An embed of a formula SVG (`formula` gives the TeX of a target that is one) is written as math, which
 /// pandoc makes Word math of (DOCX-019).
 pub fn prepare_text_with(text: &str, resolve: &dyn Fn(&str) -> Option<String>, formula: &dyn Fn(&str) -> Option<String>) -> String {
+    // a carousel of images shows every image, with its caption (DOCX-018)
+    let text = &*crate::carousel::flatten(text);
     let mut out = String::with_capacity(text.len());
     let mut open: Option<(char, usize)> = None;
     for line in text.split_inclusive('\n').skip(crate::markdown::front_matter_lines(text)) {

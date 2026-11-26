@@ -167,7 +167,7 @@ impl ShaleApp {
                 t.editor.insert_formula(&ctx, e);
             }
         }
-        // the search over everything finds the new TeX at once, not at the next periodic scan (NAV-072)
+        // the search over everything finds the new TeX at once, not at the next periodic scan (NAV-075)
         if let (Some(_), Some(v)) = (written.file, self.vault.as_mut()) {
             v.rescan();
         }

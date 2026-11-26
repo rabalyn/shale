@@ -1959,9 +1959,9 @@ fn edit_132_in_a_book_the_captions_menu_changes_the_top_folder_note_and_not_the_
     assert!(!text.contains("figure-caption") && text.contains("table-caption: below"), "one undo step: {text}");
 }
 
-// spec: EDIT-149, NAV-072
+// spec: EDIT-149, NAV-075
 #[test]
-fn nav_072_a_search_hit_on_a_formula_svg_opens_the_builder_and_a_new_svg_is_found_at_once() {
+fn nav_075_a_search_hit_on_a_formula_svg_opens_the_builder_and_a_new_svg_is_found_at_once() {
     let mut fx = Fx::new("fb-search", "Energy here\n");
     fx.app.cfg.thesis_toolbar = true;
     fx.hl.frames(&mut fx.app, 3);

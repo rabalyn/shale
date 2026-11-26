@@ -30,6 +30,9 @@ markdown files. Notes link to each other with `[[wiki links]]`.
   LaTeX (`$…$`) or Insert as SVG; opened on a formula SVG it rewrites that file in place and says where that file is used ("3 uses in 2 notes"), with
   Previous and Next through the uses in the peek. A right click on a
   formula copies it as text or as an image (PNG), or opens it in the builder.
+- **Image carousel**: a quote `> [!carousel] Title` with one picture per line is a carousel in the reading view (one
+  picture at a time in the reading view and the editor, buttons, dots, caption, ← and → under the pointer); in other editors it is a quote with all the
+  pictures, and the exports show every picture in order.
 - **Themes**: nine built-in light and dark colour themes (Shale, Dracula, Nord, Catppuccin, Gruvbox, Solarized,
   GitHub), one that follows the system's light or dark mode, and any Alacritty terminal theme file you put into
   the themes folder.
@@ -42,6 +45,7 @@ markdown files. Notes link to each other with `[[wiki links]]`.
 - **To-do list for the whole vault**: every `- [ ] task` from every note in one list.
   Tick tasks off there (the change is saved to the note), filter them, and sort by due date
   (`📅 2026-12-01` or `due:2026-12-01`).
+- **Unlinked notes**: a view of the notes and drawings no link connects (orphans, or without backlinks), sorted by date changed or name.
 - **Kanban boards**: a note with `type: board` is a board; its lanes are `##` headings that fill themselves from a query (`status:doing`, `#todo`), with `sort:`, pinned `[[links]]` and a settings form per lane. Cards are notes (or drawings) with due, status, priority and tag chips; a click opens a small editor of the note next to the card, Ctrl+Click or Enter a tab; drag a card to another lane to set the lane's property (`status: doing`) in its note, or to pin and order it by hand; drag a note, a drawing or a folder from the file list onto a lane to pin it (a folder: all its notes) or onto the empty board for a lane that follows the folder. `blocked-by: [[A]]` makes a card blocked until A is done (`status: done` or a done lane); a selected card shows arrows to its blockers and dependants (set them in the peek, by dragging the card's link handle onto another card, or from its right-click menu), and `sort: dependencies` puts a lane in order with step numbers. **Space b** opens the boards. **Export PDF…** writes the board on landscape pages and then the notes of its cards as one PDF (BOARD-030).
 - **Updates**: Shale can look for a new release on GitHub, check its download against the release's SHA-256 file and the owner's signature (a key built into Shale) and notify, download or install it, as you choose (Settings → Updates; off by `SHALE_UPDATES=off`). A package-managed install (AUR `shale-bin`) is never touched. See `docs/userguide/Updates.md`.
 - **Turn on sync**: a short wizard in Settings → Sync asks how you want to keep your notes safe (history on this device, a folder another app already syncs, or a git server), signs you in with a token kept in the system keyring or an SSH key, creates or picks the repository (Forgejo, Gitea, GitHub), says what the first sync will do and tests it in plain words. Shale warns when a vault is in a network folder or a cloud-synced folder, and can move a `.git` folder out of one.
@@ -103,10 +107,12 @@ markdown files. Notes link to each other with `[[wiki links]]`.
 
 See **[docs/FEATURES.md](docs/FEATURES.md)** for all features with screenshots.
 
+**Keymap**: every shortcut on a drawn keyboard, by system and layer: <https://rabalyn.github.io/shale/> (interactive), [docs/KEYMAP.md](docs/KEYMAP.md) (pictures), and `shale-keymap-<version>.html` with every release.
+
 **User guide**: `docs/userguide` is a Shale vault: it shows the features it explains. In Shale press **F1**
 (or Settings → Help → **Open user guide**): the guide is built into the program, which unpacks it once per
 version into its data folder (`~/.local/share/shale/userguide-<version>/` on Linux; a copy you edited is never
-overwritten) and opens it as a vault, at "Start here". This works in every build, on every system. Each release also has `shale-userguide-<version>.zip` (with
+overwritten) and opens it as a vault, at "Start here". Its glossary (`Glossary.md`) lists every feature with its keys. This works in every build, on every system. Each release also has `shale-userguide-<version>.zip` (with
 its `.sha256` file) to unpack anywhere and open as a vault (`shale --vault <folder>`, or Settings → Vault folder),
 and `shale-userguide-<version>.pdf`, the same guide as one book to print or read anywhere (made by
 `scripts/userguide-pdf.sh`).
@@ -275,7 +281,7 @@ Other options:
 
 - `--screenshot out.png` starts with a temporary demo vault, draws about 120 frames, saves a
   picture of the window and exits. Automated checks use it.
-- `--view tasks|graph|drawing|reading|calendar|mail|social|social-import|search|keybindings|data-usage` (with `--screenshot`) chooses which
+- `--view tasks|graph|unlinked|drawing|reading|calendar|mail|social|social-import|search|keybindings|keymap|keymap:<system>:<layer>|data-usage` (with `--screenshot`) chooses which
   view to capture; `mail` uses a made-up mail store (no server, no real mail), `social` and
   `social-import` made-up posts; `search` the vault with the made-up mail and posts indexed, for the search windows; `open:<file>` opens a file of the vault, `read-only:<file>.canvas`
   shows a canvas without the question, and `convert:<file>.canvas` converts it first.
@@ -302,6 +308,7 @@ Other options:
 Ctrl is Cmd on macOS. No default key is one that the system reserves (the app menu's Cmd+H, AltGr on Windows, the workspace keys of the Linux desktops), so macOS has other keys for six actions, named in the rows below; a key you set yourself is never refused for that reason. The keys below are the defaults of the shortcuts that can be changed in **Settings → Keybindings** (Change replaces the keys of an action, Add gives it one more, Clear leaves it without a key)
 (everywhere, file list, search results, mail view, note view, vim normal mode; a key that another action uses asks whether to overwrite it: Yes takes it from that action, No changes nothing).
 Text editing keys and vim keys are fixed.
+The user guide's [glossary](docs/userguide/Glossary.md) lists every feature from A to Z with its keys and the Keybindings section they are in.
 
 | Keys | Action |
 |---|---|
@@ -345,6 +352,7 @@ Text editing keys and vim keys are fixed.
 | Shift+K | Vim-style editing, normal mode: preview the link under the cursor (a note as in the reading view, a web page's title and text; press it again to move the keyboard into the preview: j / k or ↓ / ↑ scroll, Enter opens the link like `gt`, Ctrl+Enter opens it in a new pane on the right, Esc closes). Definable, e.g. as Space P |
 | Ctrl+, | Settings |
 | Ctrl+Shift+D | Data usage: what Shale keeps on disk, and its caches |
+| Ctrl+Shift+Y | Keymap: the keyboard drawn with every shortcut, by system and layer of modifiers (a main-area tab, also the keyboard icon of the ribbon; the same keyboard is in Settings → Keybindings → Keyboard). Change on a key goes to its row. Definable (macOS: Cmd+Shift+Y) |
 | Ctrl+Shift+PageUp / Ctrl+Shift+PageDown | Previous / next message of the thread of the note (the mails with the same thread-id, by date; nothing happens at the ends, without a thread or in a dialog) |
 | Ctrl+Shift+T | Thread overview: opens the Thread view in the right sidebar and gives it the keyboard (↑ ↓ move, Enter jumps, Esc returns to the note) |
 | F1 | Open the user guide (built into Shale, unpacked into its data folder and opened as a vault) |

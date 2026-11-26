@@ -202,7 +202,7 @@ pub fn read(bytes: &[u8]) -> Option<FormulaSvg> {
 }
 
 /// The formula SVG in the file at `abs`, read once; `None` when the file is no formula SVG or cannot be
-/// read. The vault scan indexes the TeX of the vault's SVGs with it (NAV-072): a file that is too
+/// read. The vault scan indexes the TeX of the vault's SVGs with it (NAV-075): a file that is too
 /// big, or does not hold the namespace of `<shale:math>`, is left unparsed, so a big picture that is
 /// no formula costs a read and no XML parse.
 pub fn read_file(abs: &Path) -> Option<FormulaSvg> {

@@ -41,6 +41,10 @@ pub enum View {
     Graph,
     /// the Kanban boards of the vault (BOARD-007); the board shown is `ShaleApp::boards.current`
     Boards,
+    /// the keyboard with every shortcut (KEY-058); its state is `ShaleApp::keymap_view`
+    Keymap,
+    /// the notes and drawings no link connects (NAV-072); its state is `ShaleApp::unlinked`
+    Unlinked,
     Calendar,
     Mail,
     /// Mastodon / Bluesky feeds: the feed of this tab (None: not chosen yet, the last one is shown)
@@ -193,6 +197,7 @@ mod outside_copy;
 pub(crate) use outside_copy::OUTSIDE_COPY;
 mod outside_open;
 pub mod panes;
+mod pick;
 mod rescan;
 mod screenshot;
 mod social;
@@ -358,7 +363,7 @@ pub enum Action {
         rel: PathBuf,
         line: usize,
     },
-    /// A formula SVG that a search found (NAV-072): the formula builder opens on the file (EDIT-149).
+    /// A formula SVG that a search found (NAV-075): the formula builder opens on the file (EDIT-149).
     OpenFormula {
         rel: PathBuf,
     },
@@ -461,6 +466,10 @@ pub struct ShaleApp {
     pub vault_load: vault_load::VaultLoad,
     /// which known vaults have their folder (VAULT-038), looked up off the UI thread
     pub presence: crate::vault_menu::Presence,
+    /// answers the asks for a path (PICK-001): the system's dialog first, Shale's own picker as the fallback
+    pub pick: crate::file_picker::Host,
+    /// what the folder that Open…, Create… or Locate… chooses is for, while its picker is open (VAULT-033)
+    pub vault_pick: Option<crate::vault_menu::Purpose>,
     /// the open tabs, the active one and what the tab bar drew last frame
     pub tabbar: tabs::TabBar,
     /// the panes of the middle area; `tabbar` is the tab bar of the focused one (NAV-032)
@@ -479,6 +488,10 @@ pub struct ShaleApp {
     pub search_worker: crate::search_all::SearchWorker,
     /// the Kanban boards view: the open board, the selected card and the peek (BOARD-007)
     pub boards: crate::board::Boards,
+    /// The keyboard view of the Keymap tab (KEY-058).
+    pub keymap_view: crate::keymap_view::State,
+    /// The mode and sort of the Unlinked notes tab and its list (NAV-072).
+    pub unlinked: crate::unlinked::Unlinked,
     pub tasks: TasksFilter,
     /// the graph of the whole vault and the local one in the side panel
     pub graphs: Graphs,
@@ -746,6 +759,8 @@ impl ShaleApp {
             vault: None,
             vault_load: Default::default(),
             presence: Default::default(),
+            pick: Default::default(),
+            vault_pick: None,
             tabbar: tabs::TabBar::new(),
             panes: panes::Panes::new(),
             notes: HashMap::new(),
@@ -756,6 +771,8 @@ impl ShaleApp {
             search: SearchBox::default(),
             search_worker: Default::default(),
             boards: Default::default(),
+            keymap_view: Default::default(),
+            unlinked: Default::default(),
             tasks: TasksFilter::default(),
             graphs: Graphs::new(),
             calendar: {
@@ -918,7 +935,13 @@ impl ShaleApp {
                 self.open_data_usage();
             }
             Some("graph") => self.show_view(View::Graph, false),
+            Some("unlinked") => self.show_view(View::Unlinked, false),
             Some("boards") => self.show_view(View::Boards, false),
+            // the keyboard of the Keymap tab: `keymap`, or `keymap:<system>:<layer>` (KEY-059)
+            Some(v) if v == "keymap" || v.starts_with("keymap:") => {
+                self.keymap_view = crate::keymap_view::State::from_view(v);
+                self.show_view(View::Keymap, false);
+            }
             // the feed view with made-up posts (no network); "social-import": and the dialog for saving some of them; "social-thread": the conversation of a post
             Some(v @ ("social" | "social-import" | "social-thread" | "social-notifications")) => {
                 let demo = crate::social::demo::account();
@@ -1219,6 +1242,13 @@ impl ShaleApp {
                 }
                 View::Boards
             }
+            SavedTab::UNLINKED => {
+                if let Some(u) = &st.unlinked {
+                    self.unlinked = crate::unlinked::Unlinked::restored(&u.mode, &u.sort);
+                }
+                View::Unlinked
+            }
+            SavedTab::KEYMAP => View::Keymap,
             SavedTab::SETTINGS_FILE => View::SettingsFile,
             _ => return,
         };
@@ -3104,6 +3134,9 @@ impl ShaleApp {
         if is(KeyAction::DataUsage) {
             self.open_data_usage();
         }
+        if is(KeyAction::KeymapView) {
+            self.show_view(View::Keymap, false);
+        }
     }
 
     /// Open the Settings dialog on this tab.
@@ -3501,6 +3534,7 @@ impl ShaleApp {
         self.link_preview_ui(ui);
         self.modals(ui);
         self.formula_menu_tick(ui.ctx());
+        self.pick_tick(ui.ctx());
         self.update_dialogs(ui.ctx());
         self.handle_drops(ui);
         self.learn_tags_tick();

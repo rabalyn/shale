@@ -177,9 +177,9 @@ fn edit_146_the_scope_names_the_formula_svgs_by_target_and_gives_back_the_one_be
     let _ = std::fs::remove_dir_all(&dir);
 }
 
-// spec: NAV-072
+// spec: NAV-075
 #[test]
-fn nav_072_read_file_reads_a_formula_svg_and_leaves_every_other_file_unparsed() {
+fn nav_075_read_file_reads_a_formula_svg_and_leaves_every_other_file_unparsed() {
     let d = tmp("read-file");
     std::fs::write(d.join("f.svg"), write(r"\alpha", true, "N.md").unwrap()).unwrap();
     std::fs::write(d.join("pic.svg"), "<svg xmlns=\"http://www.w3.org/2000/svg\"><text>x</text></svg>").unwrap();

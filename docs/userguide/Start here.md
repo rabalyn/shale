@@ -30,12 +30,14 @@ Writing and finding:
 Organising:
 
 - [[Tasks]]: every to-do of the vault in one list.
+- [[Unlinked notes]]: the notes and drawings no link connects.
 - [[Boards]]: Kanban boards, lanes made from queries, cards that are notes.
 - [[Drawings]]: sketches, Obsidian drawings and canvases.
 - [[Graph and backlinks]]: how your notes connect.
 - [[Window layout]]: ribbon, sidebars and dialogs.
 - [[Background work]]: spinners, Cancel and the indicator at the top right.
 - [[Keyboard shortcuts]]: all keys, all changeable.
+- [[Glossary]]: every feature from A to Z, with its note, its keys and where to change them.
 
 Your other data:
 

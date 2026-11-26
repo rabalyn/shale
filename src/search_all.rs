@@ -35,7 +35,7 @@ mod snapshot;
 pub mod worker;
 
 use matcher::{Budget, Run, Stop};
-use query::{Checked, Expr, TermKind};
+use query::{Checked, Expr, Term, TermKind};
 pub use snapshot::{SnapCache, Snapshot};
 pub use worker::{Lease, Request, SearchWorker, Slot};
 
@@ -143,13 +143,15 @@ impl Ctx<'_> {
 fn matches_at(pat: &[char], text: &[char], fuel: &mut u64) -> Option<usize> {
     let (mut p, mut t) = (0, 0);
     let mut star: Option<(usize, usize)> = None;
-    loop {
-        if *fuel == 0 {
-            return None;
+    // counted in a local (it stays in a register) and given back at the end
+    let mut left = *fuel;
+    let found = loop {
+        if left == 0 {
+            break None;
         }
-        *fuel -= 1;
+        left -= 1;
         if p == pat.len() {
-            return Some(t);
+            break Some(t);
         }
         if pat[p] == '*' {
             star = Some((p, t));
@@ -164,10 +166,12 @@ fn matches_at(pat: &[char], text: &[char], fuel: &mut u64) -> Option<usize> {
                     p = sp + 1;
                     t = st + 1;
                 }
-                _ => return None,
+                _ => break None,
             }
         }
-    }
+    };
+    *fuel = left;
+    found
 }
 
 /// The bytes of `line` of the first match of the wildcard pattern, ignoring case (a match is
@@ -215,13 +219,17 @@ pub fn note_hits(vault: &Vault, query: &Query) -> Vec<Hit> {
 /// (QUERY-017) or the budget (QUERY-010); what it found so far is returned and `run.stopped` says why.
 pub fn scan_notes(notes: &Snapshot, query: &Query, expr: &Expr, run: &mut Run) -> Vec<Hit> {
     let texts = expr.positive_texts();
+    // one text term alone: a note matches when a line or its name does, which is what its hits are
+    // looked for with anyway, so the note is read once, not once to match and once for its hits
+    let only_text = matches!(expr, Expr::Term(Term { kind: TermKind::Text(_), .. }));
     let mut out = Vec::new();
     for (idx, s) in notes.notes.iter().enumerate() {
-        let scanned = run.note_matches(expr, idx).and_then(|matched| match (matched, &s.formula) {
-            (false, _) => Ok(()),
-            (true, Some(formula)) => formula_hits(s, formula, &texts, query, run, &mut out),
-            (true, None) => note_lines(s, &texts, query, run, &mut out),
-        });
+        let scanned = match &s.formula {
+            // the TeX of a formula SVG is not in a note's text: it is matched as a whole, also for one text term (NAV-075)
+            Some(formula) => run.note_matches(expr, idx).and_then(|matched| if matched { formula_hits(s, formula, &texts, query, run, &mut out) } else { Ok(()) }),
+            None if only_text => run.begin_note().and_then(|()| note_lines(s, &texts, query, run, &mut out, true)),
+            None => run.note_matches(expr, idx).and_then(|matched| if matched { note_lines(s, &texts, query, run, &mut out, false) } else { Ok(()) }),
+        };
         if let Err(stop) = scanned {
             run.stopped = Some(stop);
             break;
@@ -234,8 +242,9 @@ pub fn scan_notes(notes: &Snapshot, query: &Query, expr: &Expr, run: &mut Run) -
 }
 
 /// The hits of one note that matches: the lines of its text terms, else its name when a text
-/// term matches it, else the note itself.
-fn note_lines(s: &snapshot::SnapNote, texts: &[&str], query: &Query, run: &mut Run, out: &mut Vec<Hit>) -> Result<(), Stop> {
+/// term matches it, else the note itself. With `unmatched` it is not known yet that the note
+/// matches: when neither a line nor its name has the text, it has no hit.
+fn note_lines(s: &snapshot::SnapNote, texts: &[&str], query: &Query, run: &mut Run, out: &mut Vec<Hit>, unmatched: bool) -> Result<(), Stop> {
     let f = &s.file;
     let name = f.display_name();
     let before = out.len();
@@ -268,15 +277,16 @@ fn note_lines(s: &snapshot::SnapNote, texts: &[&str], query: &Query, run: &mut R
             }
         }
         let open = Action::Open { rel: f.rel.clone(), new_tab: false };
-        out.push(match found {
-            Some(found) => Hit::new(NOTES, name, "name".into(), open).marked(vec![found]),
-            None => Hit::new(NOTES, name, "note".into(), open),
-        });
+        match found {
+            Some(found) => out.push(Hit::new(NOTES, name, "name".into(), open).marked(vec![found])),
+            None if unmatched => {}
+            None => out.push(Hit::new(NOTES, name, "note".into(), open)),
+        }
     }
     Ok(())
 }
 
-/// The hits of a formula SVG that matches (NAV-072): the file, listed with its TeX (the found text
+/// The hits of a formula SVG that matches (NAV-075): the file, listed with its TeX (the found text
 /// marked), and under it the notes that embed it, each at the line of the embed (at most
 /// `query.note_lines`). A click on the file opens it as a formula, a click on a note opens the note
 /// at the embed. An SVG that no note embeds is the file alone.
@@ -392,6 +402,8 @@ fn foreign_text(checked: &Checked, expr: &Expr, fields: &[(&str, &str)]) -> Resu
             TermKind::Links(_) => return Err("links:".into()),
             TermKind::Blocked => return Err("blocked".into()),
             TermKind::Blocking => return Err("blocking".into()),
+            TermKind::Orphan => return Err("orphan".into()),
+            TermKind::NoBacklinks => return Err("no-backlinks".into()),
         }
         parts.push(checked.source(term));
     }
@@ -799,6 +811,54 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
     }
 
+    // spec: NAV-022, QUERY-004
+    #[test]
+    fn a_single_text_term_finds_what_the_same_term_in_a_tree_finds() {
+        let (v, dir) = fixture();
+        let rows = |q: &str| note_hits(&v, &Query::picker(q)).into_iter().map(|h| (h.title, h.detail, h.marks)).collect::<Vec<_>>();
+        for word in ["banana", "ban*ead", "cherry", "plans", "nothing", "zzz"] {
+            // two terms make a tree: the notes are matched first, then their lines are read
+            assert_eq!(rows(word), rows(&format!("{word} OR {word}")), "{word}");
+        }
+        assert!(rows("zzz").is_empty(), "a note without the text has no hit, not even for itself");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    // spec: QUERY-010
+    #[test]
+    fn a_single_text_term_pays_for_its_notes_and_stops_at_the_budget() {
+        let (v, dir) = fixture();
+        let notes = v.search_snapshot();
+        let query = Query::picker("zzz");
+        let checked = query.check();
+        let expr = checked.expr().unwrap();
+        let cancel = AtomicBool::new(false);
+        let mut run = Run::new(&notes, &cancel, Budget::new(1, Duration::from_secs(60)));
+        assert!(scan_notes(&notes, &query, expr, &mut run).is_empty());
+        assert_eq!(run.stopped, Some(Stop::Budget), "the first note uses up the budget");
+        let cancelled = AtomicBool::new(true);
+        let mut run = Run::new(&notes, &cancelled, Budget::standard());
+        scan_notes(&notes, &query, expr, &mut run);
+        assert_eq!(run.stopped, Some(Stop::Cancelled));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    // spec: QUERY-003
+    #[test]
+    fn the_day_is_asked_of_the_clock_only_by_a_query_with_a_due_term() {
+        let (v, dir) = fixture();
+        let notes = v.search_snapshot();
+        for (q, asked) in [("banana", false), ("banana #x status:y path:z", false), ("due:overdue", true), ("banana due:<+3d", true)] {
+            let query = Query::picker(q);
+            let checked = query.check();
+            let cancel = AtomicBool::new(false);
+            let mut run = Run::new(&notes, &cancel, Budget::standard());
+            scan_notes(&notes, &query, checked.expr().unwrap(), &mut run);
+            assert_eq!(run.today.is_some(), asked, "{q}");
+        }
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
     /// The fixture with two notes that have properties, for the queries of QUERY-002.
     fn properties_fixture() -> (Vault, std::path::PathBuf) {
         let (_, dir) = fixture();
@@ -829,6 +889,29 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
     }
 
+    // spec: QUERY-031
+    #[test]
+    fn query_031_the_sidebar_and_the_picker_find_orphans_and_notes_without_backlinks() {
+        let dir = std::env::temp_dir().join(format!("shale-orphan-hits-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        for (name, text) in [("Hub.md", "to [[Leaf]]\n"), ("Leaf.md", "leaf\n"), ("Alone.md", "alone\n")] {
+            std::fs::write(dir.join(name), text).unwrap();
+        }
+        let v = Vault::open(&dir).unwrap();
+        for picker in [true, false] {
+            let titles = |q: &str| {
+                let mut t: Vec<String> = note_hits(&v, &if picker { Query::picker(q) } else { Query::sidebar(q) }).into_iter().map(|h| h.title).collect();
+                t.sort();
+                t
+            };
+            assert_eq!(titles("orphan"), ["Alone"]);
+            assert_eq!(titles("no-backlinks"), ["Alone", "Hub"]);
+            assert_eq!(titles("NOT orphan AND NOT no-backlinks"), ["Leaf"]);
+        }
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
     // spec: QUERY-005
     #[test]
     fn query_005_a_prefix_still_chooses_the_sources_and_the_rest_is_the_language() {
@@ -843,7 +926,7 @@ mod tests {
         assert_eq!(all_hits(&ctx, &Query::picker("m: subject:banana")).iter().map(|h| h.title.as_str()).collect::<Vec<_>>(), ["Banana order"], "a prefix, then a field of mail");
         let _ = std::fs::remove_dir_all(&dir);
     }
-
+    // spec: QUERY-006, QUERY-031
     // spec: QUERY-006
     #[test]
     fn query_006_a_source_without_the_field_is_skipped_and_says_so() {
@@ -863,6 +946,8 @@ mod tests {
         assert_eq!(skipped("path:Fruit/ x"), ["Mail: `path:` not supported", "Posts: `path:` not supported"]);
         assert_eq!(skipped("due:overdue"), ["Mail: `due:` not supported", "Posts: `due:` not supported"]);
         assert_eq!(skipped("blocked"), ["Mail: `blocked` not supported", "Posts: `blocked` not supported"]);
+        assert_eq!(skipped("orphan"), ["Mail: `orphan` not supported", "Posts: `orphan` not supported"]);
+        assert_eq!(skipped("no-backlinks"), ["Mail: `no-backlinks` not supported", "Posts: `no-backlinks` not supported"]);
         assert_eq!(skipped("banana OR cherry"), ["Mail: `OR` not supported", "Posts: `OR` not supported"], "the operators too");
         assert_eq!(skipped("banana -cherry"), ["Mail: `NOT` not supported", "Posts: `NOT` not supported"]);
         assert!(skipped("banana").is_empty() && skipped("banana AND republic").is_empty(), "text, side by side or ANDed, they all take");
@@ -1234,9 +1319,9 @@ mod tests {
         note_hits(v, &Query::picker(q)).into_iter().map(|h| (h.title, h.detail)).collect()
     }
 
-    // spec: NAV-072
+    // spec: NAV-075
     #[test]
-    fn nav_072_the_tex_of_a_formula_svg_is_found_together_with_the_notes_that_embed_it() {
+    fn nav_075_the_tex_of_a_formula_svg_is_found_together_with_the_notes_that_embed_it() {
         let (v, dir) = formula_fixture();
         let hits = note_hits(&v, &Query::picker("\\alpha"));
         let got: Vec<(String, String)> = hits.iter().map(|h| (h.title.clone(), h.detail.clone())).collect();
@@ -1270,9 +1355,9 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
     }
 
-    // spec: NAV-072, NAV-052
+    // spec: NAV-075, NAV-052
     #[test]
-    fn nav_072_the_count_of_the_notes_counts_the_formula_hits() {
+    fn nav_075_the_count_of_the_notes_counts_the_formula_hits() {
         let (v, dir) = formula_fixture();
         let posts = PostIndex::in_memory();
         let ctx = Ctx { vault: &v, mail: None, posts: &posts };
@@ -1282,9 +1367,9 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
     }
 
-    // spec: NAV-072
+    // spec: NAV-075
     #[test]
-    fn nav_072_the_index_follows_a_file_that_is_added_changed_moved_or_removed() {
+    fn nav_075_the_index_follows_a_file_that_is_added_changed_moved_or_removed() {
         let (mut v, dir) = formula_fixture();
         let row = |t: &str, d: &str| (t.to_string(), d.to_string());
         // added
@@ -1322,9 +1407,9 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
     }
 
-    // spec: NAV-072, QUERY-015
+    // spec: NAV-075, QUERY-015
     #[test]
-    fn nav_072_the_snapshot_holds_the_formula_and_the_embeds_and_reads_no_file() {
+    fn nav_075_the_snapshot_holds_the_formula_and_the_embeds_and_reads_no_file() {
         let (v, dir) = formula_fixture();
         let snap = v.search_snapshot();
         let a = snap.notes.iter().find(|n| n.file.rel == std::path::Path::new("Formulas/a.svg")).unwrap();

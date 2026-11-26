@@ -31,6 +31,7 @@ mod board;
 mod busy;
 mod calendar;
 mod caption;
+mod carousel;
 mod cite_assist;
 mod clickable;
 #[cfg(test)]
@@ -61,6 +62,7 @@ mod embed_size;
 mod env_lock;
 #[cfg(all(test, unix))]
 mod env_lock_tests;
+mod file_picker;
 #[cfg(any(test, target_os = "macos"))]
 mod finder_path;
 mod fold;
@@ -94,6 +96,7 @@ mod inline_picture_ui_tests;
 mod instance;
 mod jobs;
 mod key_badges;
+mod keymap_view;
 mod keys;
 mod keys_ui;
 mod known_vaults;
@@ -102,6 +105,7 @@ mod link_assist;
 mod link_preview;
 #[cfg(test)]
 mod link_preview_ui_tests;
+mod linkage;
 mod lists;
 mod mail;
 mod markdown;
@@ -196,6 +200,7 @@ mod ui_test_support;
 mod undo;
 #[cfg(test)]
 mod undo_tests;
+mod unlinked;
 mod update;
 mod userdirs;
 mod userguide;
