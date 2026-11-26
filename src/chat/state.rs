@@ -9,7 +9,6 @@ use super::timeline::TimelineState;
 use super::*;
 use eframe::egui::{self, Rect};
 use std::collections::HashMap;
-use std::path::PathBuf;
 use std::sync::Mutex;
 use std::time::Duration;
 
@@ -51,8 +50,8 @@ pub struct ChatState {
     pub rects: Vec<(String, Rect)>,
     /// what the chat tab remembers between frames (scroll, heights)
     pub view: super::view::ViewMem,
-    /// files being saved: the key of the picker's ask, and the cached file to copy
-    pub(crate) saves: HashMap<String, PathBuf>,
+    /// files being saved: the key of the picker's ask, and the bytes to write
+    pub(crate) saves: HashMap<String, Arc<Vec<u8>>>,
     ctx: Arc<Mutex<Option<egui::Context>>>,
     wake: Waker,
     /// how long the fake source takes for each answer (the demo shows real-source timing in tests)
@@ -61,7 +60,7 @@ pub struct ChatState {
 
 impl ChatState {
     /// The window's context is not known yet: `set_ctx` gives it, and the sources' waker repaints it.
-    pub fn new(media_dir: PathBuf) -> ChatState {
+    pub fn new() -> ChatState {
         let cell: Arc<Mutex<Option<egui::Context>>> = Arc::default();
         let wake: Waker = {
             let cell = cell.clone();
@@ -73,7 +72,7 @@ impl ChatState {
         };
         ChatState {
             accounts: vec![],
-            media: MediaCache::new(media_dir, wake.clone()),
+            media: MediaCache::new(super::media::MAX_BYTES, wake.clone()),
             open_threads: HashMap::new(),
             messages: vec![],
             rects: vec![],
@@ -100,6 +99,9 @@ impl ChatState {
     /// Make the runtimes match the settings: a new entry gets its source, a removed one is dropped
     /// with its source (the fake source's thread ends), and the order is the settings' (CHAT-104).
     pub fn sync_accounts(&mut self, entries: &[ChatAccountEntry]) {
+        for gone in self.accounts.iter().filter(|a| !entries.iter().any(|e| e.id == a.entry.id)) {
+            self.media.forget_account(&gone.entry.id);
+        }
         self.accounts.retain(|a| entries.iter().any(|e| e.id == a.entry.id));
         for e in entries {
             match self.accounts.iter_mut().find(|a| a.entry.id == e.id) {
@@ -226,10 +228,10 @@ impl ChatState {
     }
 
     /// Ask where to save a file that is in the cache (the one file picker, PICK-001).
-    pub fn start_save(&mut self, ctx: &egui::Context, account: &str, att: &Attachment, cached: PathBuf) {
+    pub fn start_save(&mut self, ctx: &egui::Context, account: &str, att: &Attachment, bytes: Arc<Vec<u8>>) {
         let key = format!("chat-save:{account}:{}", att.source.0);
         crate::file_picker::ask(ctx, &key, crate::file_picker::Request::save("Save file", &att.name));
-        self.saves.insert(key, cached);
+        self.saves.insert(key, bytes);
     }
 
     /// Copy the files whose picker has answered. Called every frame.
@@ -242,10 +244,10 @@ impl ChatState {
         }
     }
 
-    /// Put the cached file where the person chose. Nothing goes to the server.
+    /// Write the file where the person chose: the one place decrypted content reaches a disk, by their own choice. Nothing goes to the server.
     pub fn complete_save(&mut self, key: &str, dest: &std::path::Path) {
-        let Some(src) = self.saves.remove(key) else { return };
-        self.messages.push(match std::fs::copy(&src, dest) {
+        let Some(bytes) = self.saves.remove(key) else { return };
+        self.messages.push(match std::fs::write(dest, bytes.as_slice()) {
             Ok(_) => format!("Saved {}", dest.display()),
             Err(e) => format!("Could not save {}: {e}", dest.display()),
         });
@@ -286,8 +288,8 @@ pub(crate) mod testing {
     }
 
     /// A state with one account whose source is a script.
-    pub fn state_with(dir: &std::path::Path, n: &str) -> (ChatState, Script) {
-        let mut st = ChatState::new(dir.to_path_buf());
+    pub fn state_with(n: &str) -> (ChatState, Script) {
+        let mut st = ChatState::new();
         let s = Script::default();
         st.attach(entry(n), Ok(Box::new(s.clone())));
         (st, s)
@@ -305,8 +307,7 @@ mod tests {
     // spec: CHAT-101
     #[test]
     fn updates_are_applied_when_polled_and_unknown_timelines_are_ignored() {
-        let dir = test_dir::TestDir::new("chat-state");
-        let (mut st, s) = state_with(&dir, "ada");
+        let (mut st, s) = state_with("ada");
         let id = st.accounts[0].entry.id.clone();
         assert!(!st.poll(), "nothing came");
         s.push(ChatUpdate::Account(AccountInfo { display_name: "Ada".into(), sync: SyncState::Syncing, trust: TrustState::Verified, avatar: None }));
@@ -328,8 +329,7 @@ mod tests {
     // spec: CHAT-102
     #[test]
     fn a_room_is_opened_once_and_pages_are_asked_for_one_at_a_time_until_the_start() {
-        let dir = test_dir::TestDir::new("chat-state-page");
-        let (mut st, s) = state_with(&dir, "ada");
+        let (mut st, s) = state_with("ada");
         let id = st.accounts[0].entry.id.clone();
         let tl = TimelineId::room("!a");
         st.open_room(&id, "!a");
@@ -352,8 +352,7 @@ mod tests {
     // spec: CHAT-108
     #[test]
     fn a_thread_is_opened_beside_its_room_and_closing_it_drops_its_timeline() {
-        let dir = test_dir::TestDir::new("chat-state-thread");
-        let (mut st, s) = state_with(&dir, "ada");
+        let (mut st, s) = state_with("ada");
         let id = st.accounts[0].entry.id.clone();
         st.open_thread(&id, "!a", "$root");
         st.open_thread(&id, "!a", "$root");
@@ -369,7 +368,7 @@ mod tests {
     #[test]
     fn media_is_asked_for_once_arrives_through_the_cache_and_a_file_is_saved_locally() {
         let dir = test_dir::TestDir::new("chat-state-media");
-        let (mut st, s) = state_with(&dir, "ada");
+        let (mut st, s) = state_with("ada");
         let id = st.accounts[0].entry.id.clone();
         let key = MediaKey("mxc://x/a".into());
         assert_eq!(st.media_state(&id, &key), MediaState::Loading);
@@ -385,10 +384,8 @@ mod tests {
             }
             std::thread::sleep(Duration::from_millis(10));
         }
-        let cached = match state {
-            MediaState::Ready(p) => p,
-            other => panic!("{other:?}"),
-        };
+        assert_eq!(state, MediaState::Ready);
+        let bytes = st.media.bytes(&id, &key).expect("the bytes are in memory");
         // a failed one is asked again after a click
         let bad = MediaKey("mxc://x/bad".into());
         st.media_state(&id, &bad);
@@ -396,10 +393,10 @@ mod tests {
         st.poll();
         st.fetch_media(&id, &bad);
         assert_eq!(s.commands().iter().filter(|c| **c == ChatCommand::FetchMedia(bad.clone())).count(), 2);
-        // saving: the picker's answer copies the cached file, nothing else
+        // saving: the picker's answer writes the bytes there, nothing else
         let att = Attachment { name: "a.pdf".into(), mime: "application/pdf".into(), size: 10, source: key, thumbnail: None, width: 0, height: 0 };
         let ctx = egui::Context::default();
-        st.start_save(&ctx, &id, &att, cached);
+        st.start_save(&ctx, &id, &att, bytes);
         let k = st.saves.keys().next().unwrap().clone();
         let dest = dir.join("saved.pdf");
         st.complete_save(&k, &dest);
@@ -408,7 +405,7 @@ mod tests {
         st.complete_save(&k, &dest);
         assert_eq!(st.messages.len(), 1, "an answer counts once");
         // a place that cannot be written says so
-        st.start_save(&ctx, &id, &att, dir.join("nothing-cached"));
+        st.start_save(&ctx, &id, &att, Arc::new(vec![1]));
         st.complete_save(&k, &dir.join("no-such-folder").join("x.pdf"));
         assert!(st.messages[1].starts_with("Could not save "), "{:?}", st.messages);
         st.take_saves(&ctx);
@@ -417,8 +414,7 @@ mod tests {
     // spec: CHAT-104
     #[test]
     fn accounts_follow_the_settings_a_demo_one_gets_the_fake_source_and_a_real_one_says_why_not() {
-        let dir = test_dir::TestDir::new("chat-state-accounts");
-        let mut st = ChatState::new(dir.to_path_buf());
+        let mut st = ChatState::new();
         let demo = fake::entry();
         let real = entry("ben");
         st.sync_accounts(&[real.clone(), demo.clone()]);

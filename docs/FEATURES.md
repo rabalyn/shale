@@ -1392,8 +1392,8 @@ key or a passphrase, never looks a key up on the network by itself, and tells yo
   the room, **Close** shuts it (CHAT-108).
 - **Pictures** appear in the message when they have arrived. **Files** show name and size and are
   fetched only after **Download** (a file of 25 MB or more is marked "Large file"); then **Save to…**
-  copies it where you choose. Decrypted files are kept in `~/.cache/shale/chat/`. Nothing is sent
-  to the server: the chat is read-only (CHAT-100, CHAT-107).
+  copies it where you choose. Decrypted files stay in memory (a bounded cache) and reach a disk only when you save one. Nothing is sent
+  to the server: the chat is read-only (CHAT-100, CHAT-107). Formatted messages keep bold, italic, code and code blocks (SOC-080).
 - Open tabs come back with the others after a restart (CHAT-111). Try it without an account:
   `shale --screenshot out.png --view chat` (also `chat-rooms`, `chat-thread`).
 

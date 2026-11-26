@@ -27,7 +27,7 @@ struct H {
     entries: Vec<ChatAccountEntry>,
     chat: Option<ChatRef>,
     text: Vec<String>,
-    _dir: test_dir::TestDir,
+    dir: test_dir::TestDir,
 }
 
 impl H {
@@ -35,11 +35,11 @@ impl H {
         let dir = test_dir::TestDir::new(tag);
         let ctx = egui::Context::default();
         crate::theme::install_fonts(&ctx);
-        let mut st = ChatState::new(dir.to_path_buf());
+        let mut st = ChatState::new();
         st.set_ctx(&ctx);
         st.demo_delay = delay;
         st.sync_accounts(&entries);
-        H { ctx, t: 0.0, st, entries, chat, text: vec![], _dir: dir }
+        H { ctx, t: 0.0, st, entries, chat, text: vec![], dir }
     }
 
     fn demo(tag: &str, room: Option<&str>) -> H {
@@ -53,11 +53,11 @@ impl H {
         let dir = test_dir::TestDir::new(tag);
         let ctx = egui::Context::default();
         crate::theme::install_fonts(&ctx);
-        let (st, script) = super::state::testing::state_with(&dir, "ada");
+        let (st, script) = super::state::testing::state_with("ada");
         st.set_ctx(&ctx);
         let e = st.accounts[0].entry.clone();
         let chat = Some(ChatRef { account: e.id.clone(), room: "!a".into() });
-        (H { ctx, t: 0.0, st, entries: vec![e], chat, text: vec![], _dir: dir }, script)
+        (H { ctx, t: 0.0, st, entries: vec![e], chat, text: vec![], dir }, script)
     }
 
     fn frame(&mut self, events: Vec<Event>) -> Vec<Ask> {
@@ -169,19 +169,33 @@ fn chat_107_pictures_come_in_lazily_a_missing_one_says_why_and_a_file_is_saved_l
     // the file waits for a click, then it is fetched, then it can be saved
     let id = h.event_id(&TimelineId::room(DEV), attachment_named("report.pdf"));
     assert!(h.rect(&format!("save:{id}")).is_none());
-    h.click(&format!("download:{id}"));
+    // (pictures arriving move the layout: a click that missed is made again)
+    let report =
+        h.st.timeline(&account, &TimelineId::room(DEV))
+            .unwrap()
+            .events()
+            .find_map(|e| {
+                matches!(&e.content, Content::Message(m) if m.attachment.as_ref().is_some_and(|a| a.name == "report.pdf")).then(|| if let Content::Message(m) = &e.content { m.attachment.clone().unwrap().source } else { unreachable!() })
+            })
+            .unwrap();
+    for _ in 0..10 {
+        if h.st.media.peek(&account, &report).is_some() {
+            break;
+        }
+        h.click(&format!("download:{id}"));
+    }
     h.settle("the file", |h| h.rect(&format!("save:{id}")).is_some());
     assert!(h.rect(&format!("download:{id}")).is_none());
     h.click(&format!("save:{id}"));
     assert_eq!(h.st.saves.len(), 1, "the picker was asked");
     let key = h.st.saves.keys().next().unwrap().clone();
-    let dest = h._dir.join("report.pdf");
+    let dest = h.dir.join("report.pdf");
     h.st.complete_save(&key, &dest);
     assert_eq!(std::fs::read(&dest).unwrap(), b"%PDF-1.4 a made-up report");
     assert!(h.st.messages.iter().any(|m| m.starts_with("Saved ")));
-    // the picture stays on disk for the next run
-    let media = h.st.media.peek(&account, &MediaKey("mxc://demo.test/graph-thumb".into()));
-    assert!(matches!(media, Some(super::media::MediaState::Ready(p)) if p.is_file()));
+    // decrypted media is in memory only: the one file on disk is the one saved by choice
+    assert_eq!(h.st.media.peek(&account, &MediaKey("mxc://demo.test/graph-thumb".into())), Some(super::media::MediaState::Ready));
+    assert_eq!(std::fs::read_dir(&*h.dir).unwrap().count(), 1);
 }
 
 // spec: CHAT-108
@@ -330,8 +344,7 @@ fn pane_frame(ctx: &egui::Context, t: &mut f64, pane: &mut ChatPane, st: &ChatSt
 fn chat_109_the_sidebar_pane_lists_accounts_spaces_and_rooms_and_a_click_picks_a_room() {
     let ctx = egui::Context::default();
     crate::theme::install_fonts(&ctx);
-    let dir = test_dir::TestDir::new("chat-pane");
-    let mut st = ChatState::new(dir.to_path_buf());
+    let mut st = ChatState::new();
     st.set_ctx(&ctx);
     let mut pane = ChatPane::default();
     let mut t = 0.0;

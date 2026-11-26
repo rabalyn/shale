@@ -23,7 +23,7 @@ pub struct Out {
     /// a click on Download or Retry
     pub download: Vec<MediaKey>,
     /// a click on "Save to…": the attachment and its file in the cache
-    pub save: Vec<(Attachment, std::path::PathBuf)>,
+    pub save: Vec<(Attachment, std::sync::Arc<Vec<u8>>)>,
     /// a click on a thread summary: the root's event id
     pub thread: Option<String>,
     /// controls drawn, by name (for the UI tests)
@@ -98,7 +98,7 @@ fn hue(user: &str) -> Color32 {
 fn avatar(ui: &mut Ui, cx: &mut Cx, s: &Sender) {
     let (rect, _) = ui.allocate_exact_size(Vec2::splat(30.0), Sense::hover());
     let tex = s.avatar.as_ref().and_then(|k| match cx.media(k) {
-        MediaState::Ready(p) => crate::media::texture(ui.ctx(), &p),
+        MediaState::Ready => cx.media.texture(ui.ctx(), cx.account, k),
         _ => None,
     });
     match tex {
@@ -222,12 +222,12 @@ fn picture(ui: &mut Ui, cx: &mut Cx, a: &Attachment) {
     let scale = (PIC_W / w).min(PIC_H / h).min(1.0);
     let size = Vec2::new(w * scale, h * scale);
     match cx.media(&key) {
-        MediaState::Ready(p) => match crate::media::texture(ui.ctx(), &p) {
+        MediaState::Ready => match cx.media.texture(ui.ctx(), cx.account, &key) {
             Some(tex) => {
                 let r = ui.add(egui::Image::from_texture(egui::load::SizedTexture::from_handle(&tex)).fit_to_exact_size(size).corner_radius(CornerRadius::same(6)));
                 cx.out.rects.push((format!("picture:{}", a.source.0), r.rect));
             }
-            None => drop(placeholder(ui, size, |ui| drop(ui.add(egui::Spinner::new())))),
+            None => drop(placeholder(ui, Vec2::new(size.x, size.y.min(60.0)), |ui| drop(ui.label(RichText::new(format!("{} is not a picture", a.name)).color(pal.muted))))),
         },
         MediaState::Loading => {
             let r = placeholder(ui, size, |ui| drop(ui.add(egui::Spinner::new())));
@@ -260,11 +260,11 @@ fn file_controls(ui: &mut Ui, cx: &mut Cx, a: &Attachment, event_id: &str) {
     ui.horizontal(|ui| {
         ui.label(RichText::new(if large { format!("Large file, {size}") } else { size }).size(12.0).color(if large { pal.warn } else { pal.muted }));
         match cx.media.peek(cx.account, &a.source) {
-            Some(MediaState::Ready(path)) => {
+            Some(MediaState::Ready) => {
                 let r = crate::clickable::pointer(ui.small_button("Save to…"));
                 cx.out.rects.push((format!("save:{event_id}"), r.rect));
-                if r.clicked() {
-                    cx.out.save.push((a.clone(), path));
+                if let (true, Some(bytes)) = (r.clicked(), cx.media.bytes(cx.account, &a.source)) {
+                    cx.out.save.push((a.clone(), bytes));
                 }
             }
             Some(MediaState::Loading) => {

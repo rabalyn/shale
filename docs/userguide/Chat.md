@@ -35,6 +35,6 @@ right sidebar (see [[Window layout]]), where it is a compact list of accounts, s
 
 Pictures load when they come into view. A file shows its name and size; **Download** fetches it
 (decrypted), then **Save to…** copies it to a place you choose. Files of 25 MB or more say "Large
-file" first. Decrypted files are kept in the cache folder `~/.cache/shale/chat/`.
+file" first. Decrypted files stay in memory (a bounded cache, nothing is written to disk) until you save one. Formatted messages keep bold, italic, code and code blocks.
 
 Try it without an account: `shale --screenshot out.png --view chat` shows made-up rooms.
