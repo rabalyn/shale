@@ -158,6 +158,10 @@ section of Settings → Keybindings that holds them.
 - Lists continue when you press Enter (also numbered lists and to-dos `- [ ]` / `1. [ ]`).
   Tab and Shift+Tab indent list items or change heading levels, and Alt+↑/↓ move lines.
 - Web links (`[text](https://…)`) open in your browser.
+- **Open in file browser** (#746) in the right-click menu of the file list (a folder, a note, a drawing or another
+  file, and the empty space for the vault) shows the item in the system's file manager: a folder is opened, a file
+  is selected in its folder (Finder, Explorer, and on Linux any file manager with the `FileManager1` D-Bus service,
+  otherwise its folder is opened). Only items inside the vault; a failure is a message.
 - Drag notes, drawings, files and folders in the file list to move them into another folder.
   Links that point to them by path are updated.
 

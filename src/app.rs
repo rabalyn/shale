@@ -323,6 +323,8 @@ pub enum Action {
     },
     /// open the "Export to PDF" dialog for a folder as one PDF, a book; the empty path is the vault (BOOK-010)
     ExportFolder(PathBuf),
+    /// show a file or folder of the vault in the system's file manager; the empty path is the vault (VAULT-049)
+    RevealInFileBrowser(PathBuf),
     Open {
         rel: PathBuf,
         new_tab: bool,
@@ -1353,6 +1355,15 @@ impl ShaleApp {
             }
         }
         self.remember_open_files();
+    }
+
+    /// "Open in file browser" (VAULT-049): show `rel` in the system's file manager; a refusal or a
+    /// failure to start it is a toast with the reason.
+    fn reveal_in_file_browser(&mut self, rel: &Path) {
+        let Some(v) = &self.vault else { return };
+        if let Err(e) = crate::opener::reveal_in_file_manager(&v.abs(rel), &v.root) {
+            self.toast(e);
+        }
     }
 
     /// Make sure the note `rel` has a buffer that is the file as it is now: one without edits that is
@@ -2934,6 +2945,7 @@ impl ShaleApp {
                 Action::Export(rel) => self.open_export_dialog(&rel),
                 Action::ExportDocx(rel) => self.open_docx_export_dialog(&rel),
                 Action::ExportFolder(dir) => self.open_export_folder_dialog(&dir),
+                Action::RevealInFileBrowser(rel) => self.reveal_in_file_browser(&rel),
                 Action::Rescan => self.rescan(),
                 Action::Toast(m) => self.toast(m),
                 Action::OpenUrl(url) => {
