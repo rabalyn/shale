@@ -1883,11 +1883,11 @@ impl ShaleApp {
         let notice = to.file_name().and_then(|n| fsutil::portable_notice("Renamed to", new_name, &n.to_string_lossy(), fsutil::TYPED_NAME_MAX));
         let (changed, failed) = self.rename_path(rel, &to)?;
         if let Some(m) = rewrite_problems("Renamed", &changed.changed, &failed) {
-            self.toast(m);
+            self.toast(format!("{m}{}", formula_problems(&changed)));
         } else {
             let shown = to.file_name().map(|n| markdown::strip_md_ext(&n.to_string_lossy()).to_string()).unwrap_or_default();
             let head = notice.unwrap_or_else(|| format!("Renamed to “{shown}”"));
-            self.toast(format!("{head}{}", links_message(&changed, "name")));
+            self.toast(format!("{head}{}{}", links_message(&changed, "name"), formula_problems(&changed)));
         }
         Ok(())
     }
@@ -2075,14 +2075,14 @@ impl ShaleApp {
         self.after_move(rel, &to, is_dir, &changed.changed);
         let failed = self.rewrite_reasons(failed);
         if let Some(m) = rewrite_problems("Moved", &changed.changed, &failed) {
-            self.toast(m);
+            self.toast(format!("{m}{}", formula_problems(&changed)));
         }
         if !into.as_os_str().is_empty() {
             self.tree.expanded.insert(into.to_path_buf());
         }
         let name = rel.file_name().map(|n| markdown::strip_md_ext(&n.to_string_lossy()).to_string()).unwrap_or_default();
         let place = if into.as_os_str().is_empty() { "the vault".to_string() } else { format!("“{}”", rel_to_string(into)) };
-        self.toast(format!("Moved “{name}” to {place}{}", links_message(&changed, "place")));
+        self.toast(format!("Moved “{name}” to {place}{}{}", links_message(&changed, "place"), formula_problems(&changed)));
         self.remember_open_files();
         Ok(to)
     }
@@ -3599,6 +3599,15 @@ fn rewrite_problems(what: &str, changed: &[PathBuf], failed: &[(PathBuf, String)
 /// The message after a save found the file changed by another program (DATA-003).
 fn conflict_message(name: &str, copy: &str) -> String {
     format!("“{name}” was changed by another program while you were editing it. Your version is saved as “{copy}”; the other version stays in “{name}”.")
+}
+
+/// The end of a rename / move message for the formula SVGs of the notes that could not follow them (VAULT-049).
+fn formula_problems(u: &crate::vault::LinkUpdate) -> String {
+    if u.formula_failures.is_empty() {
+        return String::new();
+    }
+    let list: Vec<String> = u.formula_failures.iter().map(|(p, why)| format!("“{}” ({why})", rel_to_string(p))).collect();
+    format!(". Formula SVGs that could not follow the note: {}", list.join(", "))
 }
 
 /// The end of a rename / move message: which files got new links, which canvases did not.

@@ -1,6 +1,6 @@
 //! Formula SVGs (EDIT-145, EDIT-146): what is written, what is read back, and the cache.
 
-use super::svg::{cached, embedded, embeds_of, is_svg_target, read, read_file, reads_of, write, Scope, NAMESPACE};
+use super::svg::{cached, embedded, embeds_of, is_svg_target, read, read_file, reads_of, with_source, write, Scope, NAMESPACE};
 use crate::markdown::find_links;
 use std::path::PathBuf;
 
@@ -190,4 +190,20 @@ fn nav_075_read_file_reads_a_formula_svg_and_leaves_every_other_file_unparsed() 
     assert!(read_file(&d.join("broken.svg")).is_none(), "the namespace without a formula");
     assert!(read_file(&d.join("missing.svg")).is_none());
     let _ = std::fs::remove_dir_all(&d);
+}
+
+// spec: VAULT-049
+#[test]
+fn vault_049_with_source_changes_only_the_source_attribute_and_escapes_it() {
+    let bytes = write(r"\frac{a}{b}", true, "Notes/Thesis.md").unwrap();
+    let out = with_source(&bytes, "A&B \"x\"/<y>.md").unwrap();
+    let (a, b) = (read(&bytes).unwrap(), read(&out).unwrap());
+    assert_eq!(b.source, "A&B \"x\"/<y>.md");
+    assert_eq!((a.tex, a.display, a.descent), (b.tex, b.display, b.descent));
+    let (a, b) = (String::from_utf8(bytes).unwrap(), String::from_utf8(out).unwrap());
+    assert_eq!(a.replace("source=\"Notes/Thesis.md\"", "source=\"A&amp;B &quot;x&quot;/&lt;y&gt;.md\""), b, "every other byte is the same");
+    // an SVG that is no formula, or has no source attribute, is not changed
+    assert!(with_source(b"<svg xmlns=\"http://www.w3.org/2000/svg\"/>", "x.md").is_none());
+    let none = "<svg xmlns=\"http://www.w3.org/2000/svg\"><metadata><shale:math xmlns:shale=\"urn:shale:formula:1\" version=\"1\">x</shale:math></metadata></svg>";
+    assert!(with_source(none.as_bytes(), "x.md").is_none());
 }

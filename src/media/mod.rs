@@ -475,17 +475,8 @@ fn free_media_path(vault_root: &Path, name: &str, date: (i32, u32, u32)) -> io::
 /// cut when it is too long, never ` formula N.svg`. Makes the folder. The file does not exist yet:
 /// write it with `create_new`, and ask again when that says `AlreadyExists`.
 pub fn formula_svg_path(vault_root: &Path, note: &Path, date: (i32, u32, u32)) -> io::Result<PathBuf> {
-    let file = note.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
-    let safe = crate::markdown::link_safe_name(crate::vault::title_of(&file));
-    let prefix = media_rel_path("", date).file_name().map_or(0, |n| n.len());
     for n in 1..=u32::MAX {
-        let tail = format!("formula {n}.svg");
-        // the room of the note name: what is left of the 127 bytes, and the blank before the tail
-        let room = crate::fsutil::MADE_NAME_MAX.saturating_sub(prefix + tail.len() + 1);
-        // a dot in the note name is no extension: `.svg` is put behind it to be the one kept
-        let named = crate::fsutil::portable_name(&format!("{safe}.svg"), room + 4);
-        let stem = named.strip_suffix(".svg").unwrap_or(&named).trim_end();
-        let rel = media_rel_path(&if stem.is_empty() { tail } else { format!("{stem} {tail}") }, date);
+        let rel = media_rel_path(&formula_svg_name(note, n), date);
         if !vault_root.join(&rel).exists() {
             if let Some(p) = vault_root.join(&rel).parent() {
                 fs::create_dir_all(p)?;
@@ -494,6 +485,41 @@ pub fn formula_svg_path(vault_root: &Path, note: &Path, date: (i32, u32, u32)) -
         }
     }
     Err(io::Error::other("no free name for a formula"))
+}
+
+/// The file name of formula number `n` of the note `note` without the date prefix (VAULT-048):
+/// `<note name> formula <n>.svg`, the note name cut so that the whole name with its prefix stays
+/// within [`crate::fsutil::MADE_NAME_MAX`] bytes.
+fn formula_svg_name(note: &Path, n: u32) -> String {
+    let file = note.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
+    let safe = crate::markdown::link_safe_name(crate::vault::title_of(&file));
+    let prefix = media_rel_path("", (2000, 1, 1)).file_name().map_or(0, |n| n.len());
+    let tail = format!("formula {n}.svg");
+    // the room of the note name: what is left of the 127 bytes, and the blank before the tail
+    let room = crate::fsutil::MADE_NAME_MAX.saturating_sub(prefix + tail.len() + 1);
+    // a dot in the note name is no extension: `.svg` is put behind it to be the one kept
+    let named = crate::fsutil::portable_name(&format!("{safe}.svg"), room + 4);
+    let stem = named.strip_suffix(".svg").unwrap_or(&named).trim_end();
+    if stem.is_empty() {
+        tail
+    } else {
+        format!("{stem} {tail}")
+    }
+}
+
+/// The new file name of the formula SVG called `file` (a name, not a path) when its note `old`
+/// becomes `new` (VAULT-049). `None`: it is not a name `formula_svg_path` makes for `old`
+/// (`YYMMDD_<name of old> formula <N>.svg`, so a file name changed by hand stays as it is), or the
+/// name stays the same. The date prefix and the number N are kept when that name is free
+/// (`taken` says whether a file name is not), else the next free number is used.
+pub fn renamed_formula_name(file: &str, old: &Path, new: &Path, taken: impl Fn(&str) -> bool) -> Option<String> {
+    let date = crate::vault::date_prefix_of(file)?;
+    let rest = &file[date.len()..];
+    let n: u32 = rest.strip_suffix(".svg")?.rsplit_once(" formula ")?.1.parse().ok()?;
+    if rest != formula_svg_name(old, n) {
+        return None;
+    }
+    (n..=u32::MAX).map(|i| format!("{date}{}", formula_svg_name(new, i))).find(|name| name == file || !taken(name)).filter(|name| name != file)
 }
 
 /// Store data (an e-mail attachment, a message) in the media folder under `name`.
@@ -810,5 +836,41 @@ mod tests {
         let s = crate::vault::rel_to_string(&rel);
         assert!(!s.contains(['|', '^', '#', '[', ']']) || s.contains("(x)"), "{s}");
         let _ = fs::remove_dir_all(&root);
+    }
+
+    // spec: VAULT-049
+    #[test]
+    fn vault_049_a_formula_name_follows_its_note_when_it_is_still_the_name_made_for_it() {
+        let free = |_: &str| false;
+        let r = |file: &str, old: &str, new: &str| renamed_formula_name(file, Path::new(old), Path::new(new), free);
+        // the date prefix and the number are kept, the note name is the new one
+        assert_eq!(r("261125_Thesis formula 3.svg", "a/Thesis.md", "b/Paper.md").as_deref(), Some("261125_Paper formula 3.svg"));
+        // the date prefix of a note is no part of its formula name (VAULT-048)
+        assert_eq!(r("261125_Thesis formula 1.svg", "260101_Thesis.md", "Paper.md").as_deref(), Some("261125_Paper formula 1.svg"));
+        // the same name (a move, or a new date prefix): nothing to rename
+        assert_eq!(r("261125_Thesis formula 1.svg", "a/Thesis.md", "b/Thesis.md"), None);
+        assert_eq!(r("261125_Thesis formula 1.svg", "260101_Thesis.md", "270202_Thesis.md"), None);
+        // a name changed by hand, a formula of another note, a number that is no number, no date prefix
+        assert_eq!(r("261125_my equation.svg", "Thesis.md", "Paper.md"), None);
+        assert_eq!(r("261125_Other formula 1.svg", "Thesis.md", "Paper.md"), None);
+        assert_eq!(r("261125_Thesis formula x.svg", "Thesis.md", "Paper.md"), None);
+        assert_eq!(r("261125_Thesis formula 01.svg", "Thesis.md", "Paper.md"), None);
+        assert_eq!(r("Thesis formula 1.svg", "Thesis.md", "Paper.md"), None);
+        assert_eq!(r("261125_Thesis formula 1.png", "Thesis.md", "Paper.md"), None);
+    }
+
+    // spec: VAULT-049
+    #[test]
+    fn vault_049_a_taken_formula_name_counts_up_from_its_number_and_long_names_stay_within_127_bytes() {
+        let taken = |n: &str| n == "261125_Paper formula 2.svg" || n == "261125_Paper formula 3.svg";
+        assert_eq!(renamed_formula_name("261125_Thesis formula 2.svg", Path::new("Thesis.md"), Path::new("Paper.md"), taken).as_deref(), Some("261125_Paper formula 4.svg"));
+        assert_eq!(renamed_formula_name("261125_Thesis formula 1.svg", Path::new("Thesis.md"), Path::new("Paper.md"), taken).as_deref(), Some("261125_Paper formula 1.svg"));
+        // the name of a very long note is cut as VAULT-048 says, and the file name stays within 127 bytes
+        let long = format!("{}.md", "n".repeat(300));
+        let old = formula_svg_name(Path::new("Thesis.md"), 12);
+        let name = renamed_formula_name(&format!("261125_{old}"), Path::new("Thesis.md"), Path::new(&long), |_| false).unwrap();
+        assert!(name.len() <= 127 && name.ends_with(" formula 12.svg") && name.starts_with("261125_nnn"), "{name} is {} bytes", name.len());
+        // and the name made for the long note is found again when that note is renamed
+        assert_eq!(renamed_formula_name(&name, Path::new(&long), Path::new("Short.md"), |_| false).as_deref(), Some("261125_Short formula 12.svg"));
     }
 }
