@@ -803,7 +803,9 @@ mod tests {
         let listener = bind_unix_socket(&path);
         assert!(fs::symlink_metadata(&path).unwrap().file_type().is_socket(), "the socket is at the long path");
         drop(listener);
-        let leftovers = fs::read_dir("/tmp").unwrap().flatten().filter(|e| e.file_name().to_string_lossy().starts_with(&format!("shale-s{}-", std::process::id()))).count();
+        // only the links to this test's own folder: another test thread's links are in flight at the same time
+        let folder = long.canonicalize().unwrap();
+        let leftovers = fs::read_dir("/tmp").unwrap().flatten().filter(|e| e.file_name().to_string_lossy().starts_with(&format!("shale-s{}-", std::process::id())) && fs::read_link(e.path()).is_ok_and(|to| to == folder)).count();
         assert_eq!(leftovers, 0, "the link is gone");
     }
 

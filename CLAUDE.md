@@ -106,7 +106,7 @@ This file is read by opencode and by Claude desktop alike; several sessions of b
     (they handle `\\?\`, 8.3 short names and `/private/var`).
   - **Absolute paths:** `Path::is_absolute` / `has_root`, not `starts_with('/')`. File addresses:
     `media::testdata::file_address`.
-  - **Temporary files:** in a test a folder is `test_dir::TestDir::new(tag)` (DEV-050: unique per
+  - **Temporary files:** in a test a folder is `test_dir::TestDir::new(tag)` (DEV-052: unique per
     call, removed on drop; never a name made from `std::process::id()`, because `cargo test --release`
     runs the tests as threads of one process), elsewhere `std::env::temp_dir()` with a unique name
     (pid + counter); never `/tmp/...`. Test ports: `closed_port()` (`calendar::dav::tests`).

@@ -3,7 +3,7 @@ name = "test-dir"
 version = "0.1.0"
 edition = "2021"
 license = "GPL-3.0-or-later"
-description = "Unique temporary folders for Shale's tests (DEV-050)"
+description = "Unique temporary folders for Shale's tests (DEV-052)"
 publish = false
 
 [dependencies]

@@ -103,3 +103,59 @@ fn tex_env_a_folder_compiles_as_a_report_with_sections() {
     let forest = crate::dataflow::record(|| check("report"));
     crate::dataflow::verify_flow(&forest, "tex_book", &crate::dataflow::doc("tex-book.md"));
 }
+
+/// A book with an abstract, a declaration, two chapters and an appendix chapter, compiled as a kind of the imported
+/// set: the text of each page of its PDF without spaces, and the document.
+fn compile_parts(kind_id: &str) -> (Vec<String>, String) {
+    let files: Vec<(&str, &[u8])> = vec![
+        ("index.md", b"---\ntitle: The Thesis\nauthor: Ada Lovelace\nreviewer: [Prof. Babbage, Prof. Turing]\ndepartment: ce\nlanguage: en\n---\n"),
+        ("Abstract.md", b"---\nthesis-part: abstract\n---\nThe abstract says it in short.\n"),
+        ("Declaration.md", b"---\nthesis-part: declaration\n---\nI wrote this myself.\n"),
+        ("One.md", b"# One\n\nFirst chapter text.\n"),
+        ("Two.md", b"# Two\n\nSecond chapter text, see the notes in the appendix.\n"),
+        ("Notes.md", b"---\nthesis-part: appendix\n---\n# Notes\n\nAppendix text.\n"),
+    ];
+    let (_, dir) = temp_vault("book-parts-env", &[]);
+    for (name, bytes) in &files {
+        std::fs::write(dir.join(name), bytes).unwrap();
+    }
+    let v = crate::vault::Vault::open(&dir).unwrap();
+    let plan = crate::pdf::book::plan(&v, Path::new("")).unwrap();
+    let set = the_set();
+    let kind = &set.kinds.iter().find(|(i, _)| i == kind_id).unwrap().1;
+    let doc = write_book(&BookRequest { vault: &v, plan: &plan, opts: &ExportOptions::for_note(), set: &set, kind, fields: &fields(&[]), fonts: None }).unwrap_or_else(|e| panic!("{kind_id}: the writer failed: {e}"));
+    let engine = container_engine(&mounted_root());
+    let owned: Vec<(&str, &[u8])> = doc.files.iter().map(|(n, b)| (n.as_str(), b.as_slice())).collect();
+    let out = compile_with_set(&engine, &set, "main.tex", &doc.tex, &owned, patient()).unwrap_or_else(|e| panic!("{kind_id}: LuaLaTeX failed: {e}\n{}\n--- main.tex:\n{}", e.log_tail, doc.tex));
+    let _ = std::fs::remove_dir_all(dir);
+    (page_texts(out.output.pdf).iter().map(|p| p.chars().filter(|c| !c.is_whitespace()).collect()).collect(), doc.tex)
+}
+
+// spec: TEX-049
+#[test]
+#[ignore = "needs the container: tests/tex-env/tex-env.sh build"]
+fn tex_env_a_tuda_thesis_has_roman_front_matter_chapter_1_as_page_1_and_a_lettered_appendix() {
+    crate::env_lock::hold();
+    let (pages, tex) = compile_parts("thesis");
+    let at = |what: &str| pages.iter().position(|p| p.contains(what)).unwrap_or_else(|| panic!("{what} is on no page:\n{pages:?}\n{tex}"));
+    let (summary, declaration, one, appendix) = (at("Theabstractsaysitinshort."), at("Iwrotethismyself."), at("Firstchaptertext."), at("Appendixtext."));
+    assert!(summary < declaration && declaration < one && one < appendix, "{summary} {declaration} {one} {appendix}");
+    for page in [summary, declaration] {
+        assert!(pages[page].ends_with(&crate::pdf::write::roman(page + 1)), "page {} ends with its roman number: {}", page + 1, pages[page]);
+    }
+    assert!(pages[one].ends_with('1'), "chapter 1 is page 1: {}", pages[one]);
+    assert!(pages[appendix].contains("A.Notes"), "the appendix chapter is lettered A: {}", pages[appendix]);
+}
+
+// spec: TEX-049
+#[test]
+#[ignore = "needs the container: tests/tex-env/tex-env.sh build"]
+fn tex_env_a_tuda_report_has_the_abstract_environment_roman_numbers_and_lettered_sections() {
+    crate::env_lock::hold();
+    let (pages, tex) = compile_parts("report");
+    let text = pages.concat();
+    for want in ["Theabstractsaysitinshort.", "Iwrotethismyself.", "Firstchaptertext.", "Appendixtext."] {
+        assert!(text.contains(want), "{want} in {text}\n{tex}");
+    }
+    assert!(!text.contains("??"), "{text}");
+}

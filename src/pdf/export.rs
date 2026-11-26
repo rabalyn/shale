@@ -871,7 +871,7 @@ impl<'a> Writer<'a> {
         let shallowest = entries.iter().map(|e| e.level).min().unwrap_or(1);
         for (e, (page, top)) in entries.iter().zip(slots) {
             let x = left + (e.level - shallowest) as f32 * size * 1.4;
-            let number = e.dest.map(|d| (d.page + 1).to_string()).unwrap_or_default();
+            let number = e.dest.map(|d| self.doc.page_label(d.page)).unwrap_or_default();
             let nw = crate::pdf::write::text_width(kind, size, &number);
             let style = |c| TextStyle { bold: e.bold, ..TextStyle::plain(kind, size, c) };
             let room = right - x - nw - size * 1.5;
@@ -1863,7 +1863,10 @@ pub fn export_note_until(vault: &Vault, rel: &Path, text: &str, opts: &ExportOpt
 
 fn export_note_in_shale(vault: &Vault, rel: &Path, text: &str, opts: &ExportOptions, cancel: Option<&Cancel>) -> Result<Made, String> {
     // a carousel of images shows every image, with its caption (PDF-040)
-    let text = &*crate::carousel::flatten(text);
+    let flat = crate::carousel::flatten(text);
+    // the classes of the headings (`{.abstract}`, PDF-033) are not text: the headings that have one are numbered otherwise
+    let (stripped, classes) = markdown::labels::strip_heading_classes(&flat);
+    let text = stripped.as_str();
     let (opts, mut warnings) = crate::pdf::export_fonts::apply(&opts.clone().with_note_text_properties(text), &vault.root, crate::fonts::resolve::Values::of_note(text), None);
     let opts = &opts;
     // the title line's text: no `.md`, no date prefix (VAULT-025)
@@ -1942,7 +1945,8 @@ fn export_note_in_shale(vault: &Vault, rel: &Path, text: &str, opts: &ExportOpti
         w.y += base * 0.6;
     }
     // the headings with their numbers (LINK-014); where they are is found while the text is laid out
-    let numbers = crate::reader::Extras::numbers_of(text, opts.numbered_headings);
+    let numbers =
+        if classes.is_empty() || !markdown::headings_numbered(text, opts.numbered_headings) { crate::reader::Extras::numbers_of(text, opts.numbered_headings) } else { markdown::labels::heading_numbers_with_classes(text, &classes) };
     let contents: Vec<&(usize, usize, String, Option<String>)> = heads.iter().filter(|h| opts.toc && (1..=3).contains(&h.1)).collect();
     let slots = if contents.is_empty() { vec![] } else { w.reserve_contents(contents.len()) };
     let places = tracing::info_span!("flow.pdf_export.layout", peer = "vault").in_scope(|| w.note_body(vault, rel, text, &numbers, None));
@@ -1989,7 +1993,14 @@ pub(super) fn finish_from(mut doc: Doc, opts: &ExportOptions, first: usize, mut 
         let n = doc.pages.len();
         for i in first..n {
             let (pw, ph) = (doc.pages[i].width, doc.pages[i].height);
-            let label = format!("{} / {n}", i + 1);
+            // front matter: i, ii, …; from chapter 1 on "1 / n" of the pages of the main matter (PDF-033)
+            let label = if doc.front == 0 {
+                format!("{} / {n}", i + 1)
+            } else if i < doc.front {
+                doc.page_label(i)
+            } else {
+                format!("{} / {}", doc.page_label(i), n - doc.front)
+            };
             let tw = crate::pdf::write::text_width(opts.headings(), 9.0, &label);
             doc.page(i).text(TextStyle::plain(opts.headings(), 9.0, Rgba(120, 120, 120, 255)), (pw - tw) / 2.0, ph - (opts.margins()[2] * 0.5).max(12.0), &label);
         }

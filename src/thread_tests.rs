@@ -7,9 +7,9 @@ use crate::thread::{self, Ident, Index, Meta};
 use crate::vault::Vault;
 use std::path::{Path, PathBuf};
 
-fn vault(tag: &str) -> Vault {
+fn vault(tag: &str) -> (Vault, test_dir::TestDir) {
     let d = test_dir::TestDir::new(&format!("thread-{tag}"));
-    Vault::open(&d).unwrap()
+    (Vault::open(&d).unwrap(), d)
 }
 
 /// A plain mail. `refs`: the ids of its `References` header (without brackets).
@@ -65,7 +65,7 @@ fn prop(text: &str, key: &str) -> Option<String> {
 // spec: IMP-067
 #[test]
 fn imp_067_a_mail_note_has_the_ids_of_its_thread_in_one_header() {
-    let mut v = vault("ids");
+    let (mut v, _d_v) = vault("ids");
     // a mail that starts a thread: its own id is its thread, nothing else
     let (root, _) = import_mail(&mut v, eml("a@h", D16, "Plan", None, &[]), "Mail");
     let t = text(&v, &root);
@@ -89,7 +89,7 @@ fn imp_067_a_mail_note_has_the_ids_of_its_thread_in_one_header() {
 // spec: IMP-068
 #[test]
 fn imp_068_a_reply_is_found_by_its_in_reply_to_and_by_references_alone() {
-    let mut v = vault("match");
+    let (mut v, _d_v) = vault("match");
     let (a, _) = import_mail(&mut v, eml("a@h", D16, "Plan", None, &[]), "Mail");
     // In-Reply-To names the note
     let found = items(&v, eml("b@h", D17, "Something else entirely", Some("a@h"), &[]));
@@ -105,7 +105,7 @@ fn imp_068_a_reply_is_found_by_its_in_reply_to_and_by_references_alone() {
 // spec: IMP-068
 #[test]
 fn imp_068_no_match_without_a_shared_id_and_never_by_subject_sender_or_text() {
-    let mut v = vault("nomatch");
+    let (mut v, _d_v) = vault("nomatch");
     import_mail(&mut v, eml("a@h", D16, "Plan", None, &[]), "Mail");
     // the same subject (with Re:), the same sender, the same text: but no id of the note
     let found = items(&v, eml("z@h", D17, "Re: Plan", None, &[]));
@@ -113,13 +113,14 @@ fn imp_068_no_match_without_a_shared_id_and_never_by_subject_sender_or_text() {
     let found = items(&v, eml("z@h", D17, "Plan", Some("other@h"), &["third@h"]));
     assert!(found[0].continues.is_none());
     // an empty vault finds nothing either
-    assert!(items(&vault("empty"), eml("b@h", D17, "Re: Plan", Some("a@h"), &[]))[0].continues.is_none());
+    let (v, _d) = vault("empty");
+    assert!(items(&v, eml("b@h", D17, "Re: Plan", Some("a@h"), &[]))[0].continues.is_none());
 }
 
 // spec: IMP-068
 #[test]
 fn imp_068_several_matches_are_offered_the_note_it_replies_to_first() {
-    let mut v = vault("several");
+    let (mut v, _d_v) = vault("several");
     let (a, _) = import_mail(&mut v, eml("a@h", D16, "Plan", None, &[]), "Mail");
     let (b, _) = import_mail(&mut v, eml("b@h", D17, "Re: Plan", Some("a@h"), &["a@h"]), "Mail");
     let (c, _) = import_mail(&mut v, eml("c@h", D18, "Re: Re: Plan", Some("b@h"), &["a@h", "b@h"]), "Mail");
@@ -128,7 +129,7 @@ fn imp_068_several_matches_are_offered_the_note_it_replies_to_first() {
     let order: Vec<&PathBuf> = found[0].continues.as_ref().unwrap().candidates.iter().map(|c| &c.rel).collect();
     assert_eq!(order, vec![&b, &a, &c], "reply target, then References, then the same thread newest first");
     // an older mail than a note names that note: it is matched the other way round
-    let mut vv = vault("older");
+    let (mut vv, _d_vv) = vault("older");
     let (late, _) = import_with(&mut vv, eml("b@h", D17, "Re", Some("a@h"), &["a@h"]), "Mail", |_| {});
     let found = items(&vv, eml("a@h", D16, "Plan", None, &[]));
     assert_eq!(found[0].continues.as_ref().unwrap().candidates[0].rel, late, "the note that names the mail is found");
@@ -137,7 +138,7 @@ fn imp_068_several_matches_are_offered_the_note_it_replies_to_first() {
 // spec: IMP-070
 #[test]
 fn imp_070_a_newer_mail_is_appended_the_last_note_gets_its_next_and_nothing_else_changes() {
-    let mut v = vault("append");
+    let (mut v, _d_v) = vault("append");
     let (a, _) = import_mail(&mut v, eml("a@h", D16, "Plan", None, &[]), "Mail");
     let a_before = text(&v, &a);
     let (b, done) = import_mail(&mut v, eml("b@h", D17, "Re: Plan", Some("a@h"), &["a@h"]), "Mail");
@@ -157,7 +158,7 @@ fn imp_070_a_newer_mail_is_appended_the_last_note_gets_its_next_and_nothing_else
 // spec: IMP-068, IMP-070
 #[test]
 fn imp_070_an_unticked_continuation_writes_the_ids_only_and_touches_no_other_note() {
-    let mut v = vault("unticked");
+    let (mut v, _d_v) = vault("unticked");
     let (a, _) = import_mail(&mut v, eml("a@h", D16, "Plan", None, &[]), "Mail");
     let a_before = text(&v, &a);
     let (b, done) = import_with(&mut v, eml("b@h", D17, "Re: Plan", Some("a@h"), &["a@h"]), "Mail", |it| it.continues.as_mut().unwrap().on = false);
@@ -171,7 +172,7 @@ fn imp_070_an_unticked_continuation_writes_the_ids_only_and_touches_no_other_not
 // spec: IMP-070
 #[test]
 fn imp_070_the_order_is_the_date_and_a_tie_breaks_by_the_id_text() {
-    let mut v = vault("ties");
+    let (mut v, _d_v) = vault("ties");
     let (a, _) = import_mail(&mut v, eml("a@h", D16, "Plan", None, &[]), "Mail");
     // two replies of the same minute: the id text decides, the same on every device
     let (z, _) = import_mail(&mut v, eml("z@h", D17, "z", Some("a@h"), &["a@h"]), "Mail");
@@ -187,7 +188,7 @@ fn imp_070_the_order_is_the_date_and_a_tie_breaks_by_the_id_text() {
 // spec: IMP-071
 #[test]
 fn imp_071_an_older_mail_is_inserted_with_update_and_changes_only_its_two_neighbours() {
-    let mut v = vault("update");
+    let (mut v, _d_v) = vault("update");
     let (a, _) = import_mail(&mut v, eml("a@h", D16, "Plan", None, &[]), "Mail");
     let (c, _) = import_mail(&mut v, eml("c@h", D18, "Late", Some("a@h"), &["a@h"]), "Mail");
     let (d, _) = import_mail(&mut v, eml("d@h", D19, "Later", Some("c@h"), &["a@h", "c@h"]), "Mail");
@@ -220,7 +221,7 @@ fn imp_071_an_older_mail_is_inserted_with_update_and_changes_only_its_two_neighb
 // spec: IMP-071
 #[test]
 fn imp_071_leave_the_chain_writes_the_older_mail_without_links_and_touches_nothing() {
-    let mut v = vault("leave");
+    let (mut v, _d_v) = vault("leave");
     let (a, _) = import_mail(&mut v, eml("a@h", D16, "Plan", None, &[]), "Mail");
     let (c, _) = import_mail(&mut v, eml("c@h", D18, "Late", Some("a@h"), &["a@h"]), "Mail");
     let (ta, tc) = (text(&v, &a), text(&v, &c));
@@ -238,7 +239,7 @@ fn imp_071_leave_the_chain_writes_the_older_mail_without_links_and_touches_nothi
 // spec: IMP-071
 #[test]
 fn imp_071_the_oldest_mail_of_all_changes_one_neighbour() {
-    let mut v = vault("oldest");
+    let (mut v, _d_v) = vault("oldest");
     let (b, _) = import_mail(&mut v, eml("b@h", D17, "Re", Some("a@h"), &["a@h"]), "Mail");
     let found = items(&v, eml("a@h", D16, "Plan", None, &[]));
     let c = found[0].continues.as_ref().unwrap();
@@ -254,7 +255,7 @@ fn imp_071_the_oldest_mail_of_all_changes_one_neighbour() {
 // spec: IMP-073
 #[test]
 fn imp_073_a_rename_of_a_note_keeps_the_chain_because_previous_and_next_are_links() {
-    let mut v = vault("rename");
+    let (mut v, _d_v) = vault("rename");
     let (a, _) = import_mail(&mut v, eml("a@h", D16, "Plan", None, &[]), "Mail");
     let (b, _) = import_mail(&mut v, eml("b@h", D17, "Re: Plan", Some("a@h"), &["a@h"]), "Mail");
     let (c, _) = import_mail(&mut v, eml("c@h", D18, "Re", Some("b@h"), &["a@h", "b@h"]), "Mail");
@@ -274,7 +275,7 @@ fn imp_073_a_rename_of_a_note_keeps_the_chain_because_previous_and_next_are_link
 // spec: IMP-073
 #[test]
 fn imp_073_an_old_note_with_only_a_message_id_is_still_the_parent_of_a_new_mail() {
-    let mut v = vault("old");
+    let (mut v, _d_v) = vault("old");
     v.create_file(Path::new("Mail/2026-11-16 Old plan.md"), "---\ntype: email\nsubject: \"Old plan\"\ndate: 2026-11-16 12:00\nmessage-id: \"<a@h>\"\n---\n\n# Old plan\n").unwrap();
     let old = PathBuf::from("Mail/2026-11-16 Old plan.md");
     let before = text(&v, &old);
@@ -289,7 +290,7 @@ fn imp_073_an_old_note_with_only_a_message_id_is_still_the_parent_of_a_new_mail(
 // spec: NAV-070
 #[test]
 fn nav_070_the_thread_of_a_note_is_its_notes_with_the_same_thread_id_oldest_first() {
-    let mut v = vault("overview");
+    let (mut v, _d_v) = vault("overview");
     let (a, _) = import_mail(&mut v, eml("a@h", D16, "Plan", None, &[]), "Mail");
     let (c, _) = import_mail(&mut v, eml("c@h", D18, "Third", Some("a@h"), &["a@h"]), "Mail");
     let (b, _) = import_with(&mut v, eml("b@h", D17, "Second", Some("a@h"), &["a@h"]), "Other folder", |it| it.continues.as_mut().unwrap().update = false);
@@ -346,7 +347,7 @@ fn imp_070_a_property_line_is_replaced_in_place_or_added_and_nothing_else_change
 // spec: IMP-068
 #[test]
 fn imp_068_a_post_is_matched_only_in_its_own_network_and_the_ident_names_the_root() {
-    let mut v = vault("network");
+    let (mut v, _d_v) = vault("network");
     v.create_file(Path::new("P1.md"), "---\ntype: social-post\nnetwork: mastodon\npost-id: \"1\"\ndate: 2026-11-16 10:00\n---\n").unwrap();
     let idx = Index::build(&v);
     let reply = |network: &str| Ident { id: "2".into(), in_reply_to: "1".into(), references: vec![], network: network.into(), date_key: "2026-11-16 11:00".into() };
@@ -389,13 +390,13 @@ fn stem(p: &Path) -> String {
 // spec: SOC-070
 #[test]
 fn soc_070_a_post_note_has_in_reply_to_and_thread_id_besides_post_id_and_network() {
-    let mut v = vault("post-ids");
+    let (mut v, _d_v) = vault("post-ids");
     let (top, _) = save_post(&mut v, saved_post("10", 16, None, None), "Posts", |_| {});
     let t = text(&v, &top);
     assert_eq!((prop(&t, "post-id").as_deref(), prop(&t, "network").as_deref(), prop(&t, "thread-id").as_deref()), (Some("\"10\""), Some("mastodon"), Some("\"10\"")), "a post that starts a conversation is its own root");
     assert!(prop(&t, "in-reply-to").is_none() && prop(&t, "previous").is_none() && prop(&t, "next").is_none(), "{t}");
     // a reply: the parent and the root the network named
-    let mut w = vault("post-ids-b");
+    let (mut w, _d_w) = vault("post-ids-b");
     let (r, _) = save_post(&mut w, saved_post("12", 17, Some("11"), Some("10")), "Posts", |_| {});
     let t = text(&w, &r);
     assert_eq!((prop(&t, "in-reply-to").as_deref(), prop(&t, "thread-id").as_deref()), (Some("\"11\""), Some("\"10\"")));
@@ -413,7 +414,7 @@ fn soc_070_a_post_note_has_in_reply_to_and_thread_id_besides_post_id_and_network
 // spec: SOC-071
 #[test]
 fn soc_071_a_post_is_matched_by_the_post_it_replies_to_the_root_and_a_self_thread_id_in_the_same_network() {
-    let mut v = vault("post-match");
+    let (mut v, _d_v) = vault("post-match");
     let (a, _) = save_post(&mut v, saved_post("10", 16, None, None), "Posts", |_| {});
     // replies to the saved post: by in-reply-to, and by the root alone
     let mut items = post_items(vec![saved_post("11", 17, Some("10"), Some("10")), saved_post("12", 17, Some("99"), Some("10"))]);
@@ -452,7 +453,7 @@ fn soc_071_a_post_is_matched_by_the_post_it_replies_to_the_root_and_a_self_threa
 // spec: SOC-072
 #[test]
 fn soc_072_posts_are_chained_by_time_an_older_post_asks_and_only_the_two_neighbours_change() {
-    let mut v = vault("post-chain");
+    let (mut v, _d_v) = vault("post-chain");
     let (a, _) = save_post(&mut v, saved_post("10", 16, None, None), "Posts", |_| {});
     let (c, done) = save_post(&mut v, saved_post("12", 18, Some("11"), Some("10")), "Posts", |_| {});
     // appended: it gets previous, the last note gets its next
@@ -485,7 +486,7 @@ fn soc_072_posts_are_chained_by_time_an_older_post_asks_and_only_the_two_neighbo
 // spec: NAV-070, SOC-070
 #[test]
 fn nav_070_the_thread_view_lists_the_posts_of_a_conversation_and_steps_through_them_in_time_order() {
-    let mut v = vault("post-overview");
+    let (mut v, _d_v) = vault("post-overview");
     let (a, _) = save_post(&mut v, saved_post("10", 16, None, None), "Posts", |_| {});
     let (c, _) = save_post(&mut v, saved_post("12", 18, Some("11"), Some("10")), "Posts", |_| {});
     let (b, _) = save_post(&mut v, saved_post("11", 17, Some("10"), Some("10")), "Elsewhere", |it| it.continues.as_mut().unwrap().update = false);
@@ -523,7 +524,7 @@ fn links(v: &Vault, rel: &Path) -> (Option<String>, Option<String>) {
 // spec: IMP-074
 #[test]
 fn imp_074_a_batch_of_replies_dropped_at_once_is_chained_in_date_order_with_links_both_ways() {
-    let mut v = vault("batch-chain");
+    let (mut v, _d_v) = vault("batch-chain");
     // dropped newest first: the order of the drop does not matter, the date does
     let raws = vec![eml("c@h", D18, "Third", Some("b@h"), &["a@h", "b@h"]), eml("a@h", D16, "First", None, &[]), eml("b@h", D17, "Second", Some("a@h"), &["a@h"])];
     let (items, done) = import_batch(&mut v, raws, "Mail", |_| {});
@@ -551,7 +552,7 @@ fn imp_074_a_batch_of_replies_dropped_at_once_is_chained_in_date_order_with_link
 // spec: IMP-074
 #[test]
 fn imp_074_a_batch_with_a_note_of_the_vault_in_the_middle_is_one_chain_and_asks_once() {
-    let mut v = vault("batch-mixed");
+    let (mut v, _d_v) = vault("batch-mixed");
     let (a, _) = import_mail(&mut v, eml("a@h", D16, "Plan", None, &[]), "Mail");
     let (d, _) = import_mail(&mut v, eml("d@h", D19, "Last", Some("a@h"), &["a@h"]), "Mail");
     let raws = || vec![eml("b@h", D17, "Between", Some("a@h"), &["a@h"]), eml("c@h", D18, "Then", Some("b@h"), &["a@h", "b@h"])];
@@ -578,7 +579,7 @@ fn imp_074_a_batch_with_a_note_of_the_vault_in_the_middle_is_one_chain_and_asks_
     assert_eq!(strip(&text(&v, &a), "next"), strip(&before.0, "next"));
     assert_eq!(strip(&text(&v, &d), "previous"), strip(&before.1, "previous"));
     // Leave the chain, answered on the one item that asks: no link for the whole batch, nothing touched
-    let mut w = vault("batch-mixed-leave");
+    let (mut w, _d_w) = vault("batch-mixed-leave");
     let (a2, _) = import_mail(&mut w, eml("a@h", D16, "Plan", None, &[]), "Mail");
     let (d2, _) = import_mail(&mut w, eml("d@h", D19, "Last", Some("a@h"), &["a@h"]), "Mail");
     let before = (text(&w, &a2), text(&w, &d2));
@@ -590,7 +591,7 @@ fn imp_074_a_batch_with_a_note_of_the_vault_in_the_middle_is_one_chain_and_asks_
 // spec: IMP-074
 #[test]
 fn imp_074_two_threads_in_one_batch_stay_separate() {
-    let mut v = vault("batch-two");
+    let (mut v, _d_v) = vault("batch-two");
     let raws = vec![eml("a@h", D16, "Alpha", None, &[]), eml("x@h", D16, "Xray", None, &[]), eml("b@h", D17, "Alpha two", Some("a@h"), &["a@h"]), eml("y@h", D17, "Xray two", Some("x@h"), &["x@h"]), eml("lone@h", D18, "Alone", None, &[])];
     let (items, done) = import_batch(&mut v, raws, "Mail", |_| {});
     let n = &done.notes;
@@ -606,7 +607,7 @@ fn imp_074_two_threads_in_one_batch_stay_separate() {
 // spec: IMP-074
 #[test]
 fn imp_074_a_ticked_off_item_is_left_out_of_the_chain_and_the_rest_still_links() {
-    let mut v = vault("batch-off");
+    let (mut v, _d_v) = vault("batch-off");
     let raws = vec![eml("a@h", D16, "First", None, &[]), eml("b@h", D17, "Second", Some("a@h"), &["a@h"]), eml("c@h", D18, "Third", Some("b@h"), &["a@h", "b@h"])];
     let (_, done) = import_batch(&mut v, raws, "Mail", |items| items[1].continues.as_mut().unwrap().on = false);
     let (a, b, c) = (&done.notes[0], &done.notes[1], &done.notes[2]);
@@ -618,7 +619,7 @@ fn imp_074_a_ticked_off_item_is_left_out_of_the_chain_and_the_rest_still_links()
 // spec: IMP-074, SOC-072
 #[test]
 fn imp_074_the_posts_of_one_conversation_dropped_at_once_are_chained_per_network() {
-    let mut v = vault("batch-posts");
+    let (mut v, _d_v) = vault("batch-posts");
     let mut other = saved_post("10", 16, None, None);
     other.thread[0].network = Network::Bluesky;
     let mut items = post_items(vec![saved_post("12", 18, Some("11"), Some("10")), saved_post("10", 16, None, None), saved_post("11", 17, Some("10"), Some("10"))]);

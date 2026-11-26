@@ -235,18 +235,31 @@ impl Thesis {
     /// `\label{kind:id}` the first time a label is written, nothing for a label that was written
     /// already or that the document does not know (the first wins).
     pub fn label(&self, kind: Kind, id: &str) -> Option<String> {
+        self.label_typed(kind, id, false)
+    }
+
+    /// [`Thesis::label`], for the title of an appendix chapter with the type `appendix` of cleveref
+    /// (`\label[appendix]{sec:x}`), so a reference to it reads "Anhang A": cleveref 0.21 does not find
+    /// the appendix of a class by itself any more (TEX-049).
+    fn label_typed(&self, kind: Kind, id: &str, appendix: bool) -> Option<String> {
         if !self.known(kind, id) || !self.written.borrow_mut().insert((kind, id.to_string())) {
             return None;
         }
         self.numbered_used.set(true);
-        Some(format!("\\label{{{}:{id}}}", kind.prefix()))
+        Some(format!("\\label{}{{{}:{id}}}", if appendix { "[appendix]" } else { "" }, kind.prefix()))
     }
 
     /// The label a heading line ends with (`## Method {#sec:method}`) as `\label`, and the text
     /// without it.
     pub fn heading(&self, text: &str) -> (String, String) {
+        self.heading_as(text, false)
+    }
+
+    /// [`Thesis::heading`] of the title line of an appendix chapter (`appendix`): its label has the
+    /// type of an appendix.
+    pub fn heading_as(&self, text: &str, appendix: bool) -> (String, String) {
         let id = text.rfind("{#").and_then(|at| citations::parse_label(&text[at..]).filter(|(kind, _, len)| *kind == Kind::Section && at + len == text.trim_end().len()).map(|(_, id, _)| id));
-        let label = id.and_then(|id| self.label(Kind::Section, &id)).unwrap_or_default();
+        let label = id.and_then(|id| self.label_typed(Kind::Section, &id, appendix)).unwrap_or_default();
         (crate::markdown::labels::without_labels(text), label)
     }
 

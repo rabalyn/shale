@@ -1405,9 +1405,38 @@ fn board_029_the_preset_adds_my_dependency_chain_lane() {
     let mut w = W::new("dep-preset", &files);
     w.click("▾");
     w.click("My dependency chain");
-    assert!(w.board_text().ends_with("## My dependency chain\nquery: blocked OR blocking\nsort: dependencies\n"), "{}", w.board_text());
+    assert!(w.board_text().ends_with("## My dependency chain\nquery: blocked OR blocking\nsort: dependencies\ncards: shared\n"), "{}", w.board_text());
     // A, Elsewhere and Fin come first; B is due after C; E and G have no due day
     assert_eq!(w.lane("My dependency chain"), strs(&["A", "Elsewhere", "Fin", "C", "B", "E", "G", "D"]));
+}
+
+// spec: BOARD-047, BOARD-029
+#[test]
+fn board_047_the_dependency_lane_shows_its_cards_on_an_exclusive_board() {
+    // the board is exclusive (the default) and the preset lane is the last one
+    let board = "---\ntype: board\n---\n# Plan\n\n## Tasks\nquery: #t\n\n## Rest\nquery: #o OR #fin\n";
+    let files: Vec<(&str, &str)> = DEP_FILES.iter().map(|(n, t)| if *n == "Board.md" { (*n, board) } else { (*n, *t) }).collect();
+    let mut w = W::new("dep-shared", &files);
+    w.click("▾");
+    w.click("My dependency chain");
+    assert_eq!(w.lane("My dependency chain"), strs(&["A", "Elsewhere", "Fin", "C", "B", "E", "G", "D"]));
+    // the other lanes keep their cards: the shared lane took none
+    assert_eq!(w.lane("Tasks"), strs(&["A", "B", "C", "D"]));
+    assert!(w.lane("Rest").contains(&"E".to_string()) && w.lane("Rest").contains(&"Fin".to_string()), "{:?}", w.lane("Rest"));
+}
+
+// spec: BOARD-047, QUERY-028
+#[test]
+fn board_047_the_settings_checkbox_writes_and_removes_cards_shared() {
+    let mut w = W::board();
+    let mut dots: Vec<Pos2> = w.hl.text.iter().filter(|(t, _)| t == "⋯").map(|(_, p)| *p + eframe::egui::vec2(4.0, 6.0)).collect();
+    dots.sort_by(|a, b| a.x.total_cmp(&b.x));
+    w.click_at(dots[1]);
+    w.click("Settings…");
+    w.click("Shared: show every match, whatever other lanes show");
+    assert!(w.board_text().contains("## Doing\nquery: status:doing\nsort: priority desc, due asc\ncards: shared\n"), "{}", w.board_text());
+    w.click("Shared: show every match, whatever other lanes show");
+    assert!(!w.board_text().contains("cards: shared"), "{}", w.board_text());
 }
 
 // Keys and auto-scroll while dragging (BOARD-033, BOARD-034)

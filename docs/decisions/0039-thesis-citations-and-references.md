@@ -170,6 +170,13 @@ the front matter: roman page numbers, headings unnumbered, in the table of conte
 arabic numbers start at chapter 1. Notes with `thesis-part: appendix` come after the chapters, as
 chapters lettered A, B, ….
 
+Built in #651: a note with `thesis-part:` is moved to its place (front matter before the first chapter,
+appendix after the last) among the notes directly in the top folder, whatever its name sorts like, so
+the folder needs no `order:` for them; the notes of a part stay in it. The built-in PDF counts roman
+pages with the title page and the contents among them (page labels `r`, then `D` from chapter 1); LaTeX uses
+`\frontmatter`/`\mainmatter` (a book class) or `\pagenumbering` (an article class) and `\appendix`. Front matter
+is written only when a note asks for it: a book without `thesis-part:` notes is printed as before.
+
 ### 8. Abbreviations and glossary
 
 Two fenced blocks, anywhere in the book (usually one note of its own):

@@ -168,6 +168,10 @@ pub struct Asks {
     /// Open the list of the deleted notes (SYNC-040).
     pub history_deleted: bool,
     pub guide: bool,
+    /// Restore the user guide… (DEV-050)
+    pub restore_guide: bool,
+    /// Open the user guide in… a folder of the person's choice (DEV-051)
+    pub guide_in: bool,
     /// Open the guided setup of the LaTeX export (TEX-017).
     pub tex_setup: bool,
 }

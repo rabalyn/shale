@@ -1,0 +1,8 @@
+name = "Hochschule Hannover: Abschlussarbeit"
+version = "650a580"
+imported_at = "2026-11-25"
+
+[source]
+kind = "github"
+repo = "hsh-elc/hsh-latex-templates"
+reference = "650a5804bda34a368c26e7dcce55d42133a52169"

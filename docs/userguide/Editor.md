@@ -263,6 +263,10 @@ follow in the next parts of thesis writing.
   `[-@fig:results]` the number alone. The numbers are worked out, never written into the file: they run through the
   note, or start again in each chapter of a book (`float-numbering: continuous` or `chapter`). A table's caption
   stands above it and a figure's below it, unless `table-caption:` or `figure-caption:` says `above` or `below`.
+- **Front matter and appendix.** The property `thesis-part:` (`abstract`, `declaration`, `preface` or `appendix`) of a note of a
+  book makes it front matter, with roman page numbers before chapter 1, or an appendix chapter lettered A, B, …
+  ([[PDF]]); in a single note a heading takes the class after it: `# Abstract {.abstract}`, `# Declaration {.declaration}`,
+  `# Appendix {.appendix}`. Both exports (the built-in PDF and the LaTeX export) write them.
 - **Finding a key while you type.** After `[@`, `; @` or `@` the editor lists the keys that match, each with its
   authors, year and title; a word of the author or the title finds a key too. ↑ ↓ choose, Enter or Tab pick, Esc
   closes it. After `@fig:`, `@tbl:`, `@eq:` or `@sec:` it lists the labels of the document with their number and

@@ -1,0 +1,8 @@
+name = "University of Toronto: ut-thesis"
+version = "df2876d"
+imported_at = "2026-11-25"
+
+[source]
+kind = "github"
+repo = "jessexknight/ut-thesis"
+reference = "df2876d58a123df6037d4d7e6c4e92566342264d"

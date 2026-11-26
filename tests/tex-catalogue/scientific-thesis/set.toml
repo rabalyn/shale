@@ -1,0 +1,8 @@
+name = "Universitaet Stuttgart: scientific-thesis-template"
+version = "e85114a"
+imported_at = "2026-11-25"
+
+[source]
+kind = "github"
+repo = "latextemplates/scientific-thesis-template"
+reference = "e85114a038a9227464f1c6eca2e54a8b513cf5f9"

@@ -1,0 +1,46 @@
+# HagenbergThesis (FH Oberoesterreich): class hgbthesis, options type=master, degree=engineering, theme=default.
+# # is a \chapter. hgb-shale.sty makes the three-argument \dateofsubmission a one-argument setter.
+name = "Thesis"
+description = "Master's thesis of the FH Upper Austria, Hagenberg (class hgbthesis)"
+mapping = "book"
+class = "hgbthesis"
+options = ["type=master", "degree=engineering", "theme=default", "language=english", "titlelanguage=english", "aiusage=short"]
+preamble = ["\\usepackage{hgb-shale}"]
+
+[[fields]]
+key = "title"
+label = "Title"
+command = "title"
+required = true
+
+[[fields]]
+key = "subtitle"
+label = "Subtitle"
+command = "subtitle"
+
+[[fields]]
+key = "author"
+label = "Author"
+command = "author"
+required = true
+
+[[fields]]
+key = "programme"
+label = "Programme (name of the degree programme)"
+command = "programname"
+
+[[fields]]
+key = "place"
+label = "Place of study"
+command = "placeofstudy"
+
+[[fields]]
+key = "submissiondate"
+label = "Date of submission (YYYY-MM-DD)"
+command = "HgbSubmissionDate"
+default = "2027-03-31"
+
+[[fields]]
+key = "reviewer"
+label = "Advisor"
+command = "advisor"

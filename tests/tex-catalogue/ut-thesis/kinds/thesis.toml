@@ -1,0 +1,38 @@
+# University of Toronto School of Graduate Studies thesis class ut-thesis (book). # is a \chapter.
+name = "Thesis"
+description = "Master's and doctoral thesis of the University of Toronto (class ut-thesis)"
+mapping = "book"
+class = "ut-thesis"
+options = ["12pt"]
+
+[[fields]]
+key = "title"
+label = "Title"
+command = "title"
+required = true
+
+[[fields]]
+key = "author"
+label = "Author"
+command = "author"
+required = true
+
+[[fields]]
+key = "degree"
+label = "Degree (for example Doctor of Philosophy)"
+command = "degree"
+
+[[fields]]
+key = "department"
+label = "Department or graduate unit"
+command = "department"
+
+[[fields]]
+key = "year"
+label = "Year of graduation"
+command = "gradyear"
+
+[[fields]]
+key = "copyright"
+label = "Copyright text"
+command = "copyrighttext"

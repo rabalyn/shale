@@ -1,4 +1,4 @@
-//! Unique temporary folders for tests (DEV-050, #671).
+//! Unique temporary folders for tests (DEV-052, #671).
 //!
 //! `cargo test` (and `cargo test --release`) runs all unit tests of a crate as threads of one
 //! process, so a folder named after the process ID alone is shared by every test that uses the

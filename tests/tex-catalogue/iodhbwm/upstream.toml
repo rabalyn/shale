@@ -1,0 +1,8 @@
+name = "DHBW Mannheim: iodhbwm"
+repo = "https://github.com/faltfe/iodhbwm"
+commit = "aa941d199812e5f790bb224054049e6b9760a715"
+copy = [["source", "tex/iodhbwm"]]
+packages = ["blindtext", "colortbl", "lipsum", "listings", "multirow", "pgfopts", "scrhack", "setspace", "setspaceenhanced", "totalcount", "xstring"]
+expect = "pass"
+reference_pdf = "doc/examples/how-to-use-iodhbwm/iodhbwm-advanced-starter.pdf"
+notes = "Wrapper. iodhbwm class (copied with its templates, i18n files and logo) takes metadata as \\dhbwsetup{key=value}; iodhbwm-shale.sty has one-argument setters, a \\maketitle that prints the DHBW title page, declaration and abstract (the sequence of the template's advanced example), and starts arabic numbering at the first chapter (as the HsH wrapper does). The class option add-bibliography is not used because Shale writes its own bibliography; auto-intro-pages is not used because it would print the contents twice. Required fields (the title page stops with 'Option supervisor required!'): matrikelnummer, location, company, course_id, supervisor, period. Compiled: sample note and starter, 9 pages each, without error; page 1 matches the reference (Projektarbeit title page with DHBW logo and the info table; the reference has a second logo because it sets an institute logo, a file the user would supply). Reference PDF: the advanced starter of the repository. Not expressible: abstract file (dhbwabstract), acronyms and list of abbreviations, institute logo. Starter: plain chapters (Einleitung to Zusammenfassung); the Sperrvermerk and the abstract are not covered."

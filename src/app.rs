@@ -270,6 +270,8 @@ pub enum Modal {
     Export(Box<crate::pdf::export_dialog::ExportDialog>),
     /// the "Export to Word" dialog of a note (DOCX-001)
     ExportDocx(Box<crate::docx_export::dialog::DocxDialog>),
+    /// the user guide copy has edits: open it or restore the original? (DEV-050)
+    UserGuide(Box<crate::userguide::Edits>),
     /// the guided setup of the LaTeX export (TEX-017); its state is `ShaleApp::tex.setup`
     TexSetup,
     Calendars(Box<crate::calendar::dialog::CalendarDialog>),
@@ -673,6 +675,11 @@ impl ShaleApp {
         // Which vault to open: --vault, else (normal start) the last one, else a demo for screenshots.
         let vault_path = match (&opts.vault, &screenshot) {
             (Some(v), _) => Some(v.clone()),
+            // screenshots: the start screen with some known vaults, the one opened last gone
+            (None, Some(_)) if opts.view.as_deref() == Some("start") => {
+                seed_start_screen(&mut cfg);
+                None
+            }
             (None, Some(_)) => {
                 // one folder per run: pictures made at the same time must not wipe each other's vault
                 let d = std::env::temp_dir().join(format!("shale-demo-{}", std::process::id())).join("shale-demo-vault");
@@ -793,7 +800,8 @@ impl ShaleApp {
             trashed: vec![],
             rescan: rescan::RescanState::new(),
             state_tick: (Instant::now(), None),
-            welcome_path: default_welcome.to_string_lossy().into_owned(),
+            // (the start screen of a screenshot shows no real home folder)
+            welcome_path: if opts.view.as_deref() == Some("start") && screenshot.is_some() { "~/Notes".into() } else { default_welcome.to_string_lossy().into_owned() },
             shot: screenshot::ScreenshotRun::new(screenshot),
             frames: 0,
             blink_applied: true,
@@ -3529,10 +3537,26 @@ impl ShaleApp {
 /// After a rename or move that could not update the links in every note (VAULT-016): exactly
 /// which notes were updated and which were not. `None` when all went well.
 /// The clock the undo histories use: unix seconds.
-/// The vault a start without `--vault` reopens (VAULT-006): the one opened last, when its folder is
-/// still there. A folder that is gone is not made again (VAULT-038): the start dialog shows.
+/// The vault a start without `--vault` reopens (VAULT-006): the one opened last, when the setting
+/// "Reopen the last vault at start" is on and its folder is still there. A folder that is gone is not made again (VAULT-038): the start dialog shows.
 fn last_vault(cfg: &Config) -> Option<PathBuf> {
-    cfg.vault.clone().filter(|p| p.is_dir())
+    cfg.vault.clone().filter(|p| cfg.reopen_last_vault && p.is_dir())
+}
+
+/// Screenshots (`--view start`): known vaults for the start screen, three whose folders exist and
+/// the one opened last, which is gone (VAULT-022).
+fn seed_start_screen(cfg: &mut Config) {
+    let base = std::env::temp_dir().join("shale-start-screen");
+    let _ = std::fs::remove_dir_all(&base);
+    for (folder, name) in [("Reading list", "Reading list"), ("Thesis", "Thesis"), ("Work", "Work notes"), ("Old project", "Old project")] {
+        let dir = base.join(folder);
+        if folder != "Old project" {
+            let _ = std::fs::create_dir_all(&dir);
+        }
+        cfg.vaults.add(&dir);
+        let _ = cfg.vaults.rename(&dir, name);
+    }
+    cfg.vault = Some(base.join("Old project"));
 }
 
 fn unix_now() -> u64 {
@@ -4194,6 +4218,21 @@ pub(crate) mod tests {
         std::fs::remove_dir_all(&two).unwrap();
         cfg.remember_vault(two);
         assert_eq!(last_vault(&cfg), None, "a folder that is gone is not made again");
+    }
+
+    // spec: VAULT-006, CFG-083
+    #[test]
+    fn vault_006_with_the_setting_off_the_start_screen_shows_and_the_last_vault_is_kept() {
+        let guard = test_dir::TestDir::new("last-vault-off");
+        let base = guard.to_path_buf();
+        let mut cfg = Config::default();
+        assert!(cfg.reopen_last_vault, "on by default");
+        cfg.remember_vault(base.clone());
+        assert_eq!(last_vault(&cfg), Some(base.clone()));
+        cfg.reopen_last_vault = false;
+        assert_eq!(last_vault(&cfg), None, "off: the start screen shows");
+        assert_eq!(cfg.vault, Some(base.clone()), "the vault opened last is kept");
+        assert_eq!(cfg.vaults.entries().len(), 1, "and stays in the list");
     }
 
     // spec: VAULT-013, VAULT-042

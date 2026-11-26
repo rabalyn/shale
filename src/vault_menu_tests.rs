@@ -27,6 +27,8 @@ impl W {
             std::fs::write(base.join(name).join("Welcome.md"), format!("# {name}\n")).unwrap();
         }
         let mut app = ShaleApp::build(Options { screenshot: None, vault: None, view: None, keys: None }, false);
+        // the sample vault is the user guide (DEV-020): a small one keeps the tests quick
+        app.guide.files = crate::userguide::tests::SAMPLE;
         app.open_vault(&base.join("two"));
         app.open_vault(&base.join("one"));
         let mut w = W { app, hl: Headless::new(), base, _dir: dir };
@@ -267,7 +269,7 @@ fn vault_034_create_refuses_a_folder_with_content_and_offers_to_open_it() {
 
 // spec: VAULT-034
 #[test]
-fn vault_034_hidden_files_do_not_count_and_the_sample_box_writes_sample_notes() {
+fn vault_034_hidden_files_do_not_count_and_the_sample_box_unpacks_the_user_guide() {
     let mut w = W::new("create-ok");
     std::fs::create_dir_all(w.dir("empty")).unwrap();
     std::fs::write(w.dir("empty").join(".DS_Store"), "x").unwrap();
@@ -281,7 +283,7 @@ fn vault_034_hidden_files_do_not_count_and_the_sample_box_writes_sample_notes() 
     w.click_last("Create");
     w.settle();
     assert_eq!(w.root(), Some(w.dir("empty")));
-    assert!(w.dir("empty").join("Welcome.md").is_file(), "the sample notes are there");
+    assert!(w.dir("empty").join("Start here.md").is_file(), "the user guide is the sample vault");
     assert_eq!(w.app.cfg.vaults.entries()[0].path, w.dir("empty"));
 }
 
@@ -306,7 +308,7 @@ fn vault_034_with_the_system_dialog_the_sample_box_is_asked_in_the_step_after_it
         w.click_last("Create");
         w.settle();
         assert_eq!(w.root(), Some(w.dir(folder)));
-        assert_eq!(w.dir(folder).join("Welcome.md").is_file(), sample, "{folder}: sample notes only when the box is ticked");
+        assert_eq!(w.dir(folder).join("Start here.md").is_file(), sample, "{folder}: the guide only when the box is ticked");
     }
 }
 

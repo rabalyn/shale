@@ -1,4 +1,4 @@
-//! DEV-050: a test folder gets its name from `test_dir::TestDir`, not from the process ID.
+//! DEV-052: a test folder gets its name from `test_dir::TestDir`, not from the process ID.
 //!
 //! `cargo test --release` runs all unit tests as threads of one process, so
 //! `temp_dir().join(format!("shale-…-{tag}-{}", std::process::id()))` is the same folder for two
@@ -47,9 +47,9 @@ fn allowlist(root: &Path) -> Vec<Entry> {
         .collect()
 }
 
-// spec: DEV-050
+// spec: DEV-052
 #[test]
-fn dev_050_no_test_folder_is_named_after_the_process_id_alone() {
+fn dev_052_no_test_folder_is_named_after_the_process_id_alone() {
     let root = Path::new(env!("CARGO_MANIFEST_DIR"));
     let mut entries = allowlist(root);
     let mut files = Vec::new();
@@ -80,7 +80,7 @@ fn dev_050_no_test_folder_is_named_after_the_process_id_alone() {
     let stale: Vec<_> = entries.iter().filter(|e| !e.used).map(|e| format!("{} | {}", e.file, e.text)).collect();
     assert!(
         found.is_empty(),
-        "DEV-050: use `test_dir::TestDir::new(tag)` for a test folder instead of a name with the process ID (or, for production code that makes a unique name or test data that is not a path, add the line to {ALLOWLIST} with a reason):\n{}",
+        "DEV-052: use `test_dir::TestDir::new(tag)` for a test folder instead of a name with the process ID (or, for production code that makes a unique name or test data that is not a path, add the line to {ALLOWLIST} with a reason):\n{}",
         found.join("\n")
     );
     assert!(stale.is_empty(), "{ALLOWLIST} has entries that match no line any more:\n{}", stale.join("\n"));
