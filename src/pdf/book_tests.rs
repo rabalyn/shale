@@ -892,7 +892,7 @@ fn book_023_a_comment_is_in_no_chapter_of_the_book_but_a_percent_sign_in_code_is
         ("Book/One.md", "# One\n\nFirst %%ONESECRET%% chapter\n\n%%\nBLOCKONE\n%%\n"),
         ("Book/Two.md", "# Two\n\nSecond chapter\n\n`%%CODESPAN%%`\n\n```\n%%CODEFENCE%%\n```\n\n%%TWOSECRET%%\n"),
     ];
-    let (v, d) = vault_with("comments", &files);
+    let (v, _d) = vault_with("comments", &files);
     let m = crate::pdf::book_export::export_book_made(&v, Path::new("Book"), &opts(), None).unwrap();
     let t = crate::pdf::thesis_tests::drawn(&m.bytes);
     for gone in ["INTROSECRET", "ONESECRET", "BLOCKONE", "TWOSECRET"] {
@@ -901,5 +901,4 @@ fn book_023_a_comment_is_in_no_chapter_of_the_book_but_a_percent_sign_in_code_is
     for kept in ["Intro", "First", "chapter", "CODESPAN", "CODEFENCE"] {
         assert!(t.contains(kept), "{kept} is not in the book: {t}");
     }
-    clean(&d);
 }

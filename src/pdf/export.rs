@@ -2514,7 +2514,7 @@ pub(crate) mod tests {
     // spec: PDF-043
     #[test]
     fn pdf_043_a_comment_is_not_in_the_pdf_but_a_percent_sign_in_code_is() {
-        let (v, d) = vault();
+        let (v, _d) = vault();
         let note = "VisibleOne %%INLINESECRET%% and\n\n%%\nBLOCKSECRET\n\nmore BLOCKSECRET\n%%\n\n- item %%LISTSECRET%% kept\n\n`%%CODESPAN%%`\n\n```\n%%CODEFENCE%%\n```\n\nVisibleTwo %% UNCLOSED\n";
         let (_, c) = export_text(&v, note);
         for gone in ["INLINESECRET", "BLOCKSECRET", "LISTSECRET"] {
@@ -2523,7 +2523,6 @@ pub(crate) mod tests {
         for kept in ["VisibleOne", "kept", "CODESPAN", "CODEFENCE", "VisibleTwo", "UNCLOSED"] {
             assert!(c.contains(&hex(kept)), "{kept} is not in the PDF");
         }
-        let _ = std::fs::remove_dir_all(&d);
     }
 
     /// The size (width, height) of every image drawn on the pages of `bytes`, in points.
