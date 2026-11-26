@@ -1245,3 +1245,16 @@ fn tex_055_an_export_started_before_the_font_scan_is_in_still_gets_the_fonts_of_
     assert!(out.warnings.is_empty(), "{:?}", out.warnings);
     let _ = std::fs::remove_dir_all(dir);
 }
+
+// spec: TEX-067
+#[test]
+fn tex_067_a_comment_is_not_in_the_tex_but_a_percent_sign_in_code_is() {
+    let note = "## S\n\nVisible %%INLINESECRET%% text\n\n%%\nBLOCKSECRET\n\nmore BLOCKSECRET\n%%\n\n- item %%LISTSECRET%% kept\n\n`%%CODESPAN%%`\n\n```\n%%CODEFENCE%%\n```\n\nTail %% UNCLOSED\n";
+    let b = body_of(&doc_with(note, "pub", &ExportOptions::for_note(), &[("author", "A")], &[]).unwrap().tex);
+    for gone in ["INLINESECRET", "BLOCKSECRET", "LISTSECRET"] {
+        assert!(!b.contains(gone), "{gone} is in the TeX: {b}");
+    }
+    for kept in ["Visible", "kept", "CODESPAN", "CODEFENCE", "UNCLOSED"] {
+        assert!(b.contains(kept), "{kept} is not in the TeX: {b}");
+    }
+}

@@ -148,8 +148,10 @@ fn an_embed_that_resolves_has_the_vault_path_of_its_file_with_what_follows_the_t
 #[test]
 fn docx_018_a_carousel_is_every_image_in_order_each_alone_with_its_caption() {
     let text = "> [!carousel] Layers\n> ![[a b.png|First|300]]\n> ![[a b.png|Second]]\n";
-    assert_eq!(prepare_text(text, &resolver), "**Layers**\n\n![[z_media/a b.png|300]]\n\n*First*\n\n![[z_media/a b.png]]\n\n*Second*\n");
-    assert_eq!(prepare_text("> [!note] Layers\n> ![[a b.png]]\n", &resolver), "> [!note] Layers\n> ![[z_media/a b.png]]\n", "any other quote stays");
+    // (the export flattens the carousel before it prepares the text, EDIT-154)
+    let flat = |t: &str| crate::markdown::export_prep::prepare_for_export(t).into_owned();
+    assert_eq!(prepare_text(&flat(text), &resolver), "**Layers**\n\n![[z_media/a b.png|300]]\n\n*First*\n\n![[z_media/a b.png]]\n\n*Second*\n");
+    assert_eq!(prepare_text(&flat("> [!note] Layers\n> ![[a b.png]]\n"), &resolver), "> [!note] Layers\n> ![[z_media/a b.png]]\n", "any other quote stays");
 }
 
 // spec: DOCX-003
@@ -1799,4 +1801,21 @@ fn docx_019_the_word_file_has_word_math_of_the_formula_svg_and_no_picture() {
     let plain = Job::new(pandoc, &vault, Path::new("Note.md"), "Here ![[plain.svg]] now.\n", None, false, true);
     assert!(!plain.text.contains('$') && plain.text.contains("plain.svg"), "{}", plain.text);
     let _ = std::fs::remove_dir_all(&dir);
+}
+
+// spec: DOCX-020
+#[test]
+fn docx_020_a_comment_is_not_in_the_text_pandoc_reads_but_a_percent_sign_in_code_is() {
+    let dir = temp_dir("comments");
+    std::fs::write(dir.join("N.md"), "x").unwrap();
+    let vault = Vault::open(&dir).unwrap();
+    let text = "Visible %%INLINESECRET%% text\n\n%%\nBLOCKSECRET\n\nmore BLOCKSECRET\n%%\n\n- item %%LISTSECRET%% kept\n\n`%%CODESPAN%%`\n\n```\n%%CODEFENCE%%\n```\n\nTail %% UNCLOSED\n";
+    let sent = Job::new(PathBuf::from("pandoc"), &vault, Path::new("N.md"), text, None, false, true).text;
+    for gone in ["INLINESECRET", "BLOCKSECRET", "LISTSECRET"] {
+        assert!(!sent.contains(gone), "{gone} is in the text: {sent}");
+    }
+    for kept in ["Visible", "kept", "`%%CODESPAN%%`", "%%CODEFENCE%%", "Tail %% UNCLOSED"] {
+        assert!(sent.contains(kept), "{kept} is not in the text: {sent}");
+    }
+    assert_eq!(sent.matches('\n').count(), text.matches('\n').count(), "every line stays where it was");
 }

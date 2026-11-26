@@ -5812,6 +5812,25 @@ mod tests {
         &job.sections.iter().find(|s| s.byte_range.start.0 <= at && at < s.byte_range.end.0).unwrap().format
     }
 
+    // spec: EDIT-156
+    #[test]
+    fn edit_156_a_comment_is_dimmed_in_the_editor_and_the_text_is_not_changed() {
+        let text = "plain %%a [[Link]] #tag **bold**%% after\n%%\nover\n\nblank lines\n%%\n`%%code%%` and %% open\n";
+        let links = markdown::find_links(text).into_iter().map(|l| (l, true)).collect::<Vec<_>>();
+        assert!(links.is_empty(), "a link in a comment is no link");
+        let job = highlight(text, &links, 15.0);
+        assert_eq!(job.text, text, "the text is the note's text");
+        let faint = theme::palette().faint;
+        for inside in ["a [[Link]]", "#tag", "bold", "over", "blank lines"] {
+            let f = format_of(&job, text, inside);
+            assert_eq!(f.color, faint, "{inside} is dimmed");
+            assert!(f.background == Color32::TRANSPARENT, "{inside} has no mark");
+        }
+        for outside in ["plain", "after", "`%%code%%`", "and", "open"] {
+            assert_ne!(format_of(&job, text, outside).color, faint, "{outside} is not dimmed");
+        }
+    }
+
     // spec: LINK-014, CFG-042
     #[test]
     fn headings_show_their_numbers_before_the_text_and_the_buffer_stays_as_it_is() {
