@@ -9,8 +9,6 @@ matrikelnummer: 1234567
 programme: se
 reviewer: Prof. Dr. Erstgutachter
 supervisor: Vorname Betreuer
-startdate: 2026-10-01
-enddate: 2027-03-31
 bibliography: refs.bib
 ---
 
