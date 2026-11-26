@@ -19,6 +19,7 @@
 //! Read-only: nothing is sent to a server. Sending will add variants to [`ChatCommand`].
 
 pub mod accounts_ui;
+pub mod archive;
 pub mod backend;
 pub mod fake;
 pub mod item_ui;
@@ -41,7 +42,7 @@ pub type Waker = Arc<dyn Fn() + Send + Sync>;
 
 /// An account as the settings file holds it. A real account's session is kept elsewhere (the
 /// keyring, #759); nothing secret is here.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ChatAccountEntry {
     /// any unique text, e.g. "matrix:@ada:demo.test"
     pub id: String,
@@ -53,6 +54,13 @@ pub struct ChatAccountEntry {
     /// a made-up account that talks to the fake source (no network)
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub demo: bool,
+    /// when the person typed the consent to store this account's decrypted chats as notes in the
+    /// vault (CHAT-400): the date and time; without it nothing is archived
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub archive_consent: Option<String>,
+    /// the rooms this account archives by itself, month by month (CHAT-409)
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub auto_archive: Vec<archive::AutoRoom>,
 }
 
 /// What a tab of the chat view shows: a room of an account. Saved in `state.json` with the tabs.
@@ -410,7 +418,7 @@ mod tests {
         assert!(serde_json::to_string(&d).unwrap().contains("\"demo\":true"));
     }
 
-    // spec: CHAT-005
+    // spec: CHAT-005, CHAT-156
     #[test]
     fn a_pictures_bytes_are_not_printed() {
         let u = ChatUpdate::Media { key: MediaKey("mxc://x/a".into()), result: Ok(vec![7; 5000]) };

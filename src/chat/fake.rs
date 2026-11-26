@@ -26,7 +26,7 @@ pub const DEV: &str = "!dev:demo.test";
 pub const THREAD_ROOT: &str = "$dev-thread:demo.test";
 
 pub fn entry() -> ChatAccountEntry {
-    ChatAccountEntry { id: format!("matrix:{ADA}"), user_id: ADA.into(), homeserver: "https://demo.test".into(), display_name: "Ada Demo".into(), demo: true }
+    ChatAccountEntry { id: format!("matrix:{ADA}"), user_id: ADA.into(), homeserver: "https://demo.test".into(), display_name: "Ada Demo".into(), demo: true, ..Default::default() }
 }
 
 /// Everything the fake source knows.
@@ -223,7 +223,7 @@ impl FakeData {
     }
 
     /// The items of a timeline for these events, with a divider before each new day.
-    fn items(events: &[EventItem]) -> Vec<TimelineItem> {
+    pub(crate) fn items(events: &[EventItem]) -> Vec<TimelineItem> {
         let mut out = vec![];
         let mut day = None;
         for e in events {

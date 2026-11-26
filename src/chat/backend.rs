@@ -26,7 +26,7 @@ impl AccountRow {
     /// The entry of the settings file for this account.
     pub fn entry(&self) -> ChatAccountEntry {
         let name = self.user_id.trim_start_matches('@').split(':').next().unwrap_or_default().to_string();
-        ChatAccountEntry { id: self.id.clone(), user_id: self.user_id.clone(), homeserver: self.homeserver.clone(), display_name: if name.is_empty() { self.user_id.clone() } else { name }, demo: false }
+        ChatAccountEntry { id: self.id.clone(), user_id: self.user_id.clone(), homeserver: self.homeserver.clone(), display_name: if name.is_empty() { self.user_id.clone() } else { name }, demo: false, ..Default::default() }
     }
 }
 
@@ -144,7 +144,7 @@ mod tests {
         assert_eq!(odd.entry().display_name, "@:x", "no name: the whole user ID");
     }
 
-    // spec: CHAT-151
+    // spec: CHAT-151, CHAT-150, CHAT-104
     #[cfg(not(feature = "matrix"))]
     #[test]
     fn a_build_without_the_feature_has_no_client() {

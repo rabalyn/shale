@@ -130,7 +130,7 @@ fn chat_104_the_first_demo_account_brings_the_chat_icon_and_the_settings_list_it
     assert!(app.cfg.sidebars.ribbon.iter().any(|i| i == "chat"), "stored with the layout");
 }
 
-// spec: CHAT-151
+// spec: CHAT-151, CHAT-010, CHAT-157
 #[test]
 fn chat_151_the_settings_sign_in_sends_what_is_typed_follows_the_clients_answers_and_signs_out() {
     use crate::chat::backend::{AccountCmd, AccountEvent, AccountRow, SignInStep};

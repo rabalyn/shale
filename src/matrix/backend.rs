@@ -159,7 +159,7 @@ mod tests {
         AccountInfo { id: format!("id-{n}"), user_id: format!("@{n}:x.org"), device_id: "D".into(), homeserver: "https://x.org".into(), oauth: true }
     }
 
-    // spec: CHAT-151
+    // spec: CHAT-151, CHAT-156
     #[test]
     fn the_threads_events_become_the_settings_events_and_the_chats_stay_out_of_them() {
         let steps = [
@@ -185,14 +185,14 @@ mod tests {
         assert!(r.oauth && r.homeserver == "https://x.org");
     }
 
-    // spec: CHAT-150
+    // spec: CHAT-150, CHAT-156
     #[test]
     fn the_chats_updates_reach_the_source_of_their_account_only_and_the_commands_go_to_the_thread() {
         let dir = test_dir::TestDir::new("matrix-backend");
         let config = super::super::Config { root: dir.join("matrix"), signin_timeout: Duration::from_secs(5) };
         let handle = MatrixHandle::spawn_with(config, || {}).unwrap();
         let backend = Backend { shared: Arc::new(Shared { handle: Mutex::new(handle), queues: Mutex::new(Queues::default()) }) };
-        let entry = |n: &str| ChatAccountEntry { id: format!("id-{n}"), user_id: format!("@{n}:x.org"), homeserver: "https://x.org".into(), display_name: n.into(), demo: false };
+        let entry = |n: &str| ChatAccountEntry { id: format!("id-{n}"), user_id: format!("@{n}:x.org"), homeserver: "https://x.org".into(), display_name: n.into(), ..Default::default() };
         let mut a = backend.connect(&entry("a"));
         let mut b = backend.connect(&entry("b"));
         // the accounts are not on this computer: their chats say so (an Account update with the reason), each to its own

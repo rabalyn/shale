@@ -399,7 +399,7 @@ mod tests {
         items.into_iter().collect()
     }
 
-    // spec: CHAT-150
+    // spec: CHAT-150, CHAT-154
     #[test]
     fn a_message_becomes_an_event_with_its_sender_time_reactions_reply_and_thread() {
         let mut e = text("$1", "ada", "hello");
@@ -420,7 +420,7 @@ mod tests {
         assert!(mine.own, "an event of the account is its own");
     }
 
-    // spec: CHAT-150
+    // spec: CHAT-150, CHAT-154
     #[test]
     fn edits_attachments_redactions_cannot_read_lines_and_dividers_keep_what_they_are() {
         let mut m = text("$1", "ada", "fixed");
@@ -446,7 +446,7 @@ mod tests {
         assert_eq!(item(RawItem::Hidden, &CTX), None);
     }
 
-    // spec: CHAT-011, CHAT-150
+    // spec: CHAT-011, CHAT-150, CHAT-154
     #[test]
     fn every_reason_the_sdk_gives_for_a_message_that_cannot_be_read_is_worded() {
         use UtdCause::*;
@@ -480,6 +480,7 @@ mod tests {
         );
     }
 
+    // spec: CHAT-154
     #[test]
     fn membership_lines_name_who_and_what_and_a_preview_is_one_short_line() {
         assert_eq!(membership_line("Ben", RawMembership::Kicked).as_deref(), Some("Ben was removed from the room"));
@@ -497,7 +498,7 @@ mod tests {
         assert_eq!(RawPerson { user_id: "@ada:x.org".into(), name: Some("  ".into()), avatar: None }.shown(), "ada", "an empty name is no name");
     }
 
-    // spec: CHAT-150
+    // spec: CHAT-150, CHAT-153
     #[test]
     fn diffs_by_position_skip_the_items_that_are_not_shown() {
         let mut m = DiffMapper::default();
@@ -523,7 +524,7 @@ mod tests {
         assert!(m.apply(VectorDiff::Set { index: 99, value: shown("$z") }).is_empty());
     }
 
-    // spec: CHAT-102, CHAT-150
+    // spec: CHAT-102, CHAT-150, CHAT-153
     #[test]
     fn older_items_in_front_are_a_prepend_and_the_other_ends_and_truncate_follow() {
         let mut m = DiffMapper::default();
@@ -544,7 +545,7 @@ mod tests {
         assert_eq!(ids(&m.apply(VectorDiff::Truncate { length: 4 })), ["remove@4", "remove@3"]);
     }
 
-    // spec: CHAT-150
+    // spec: CHAT-150, CHAT-153
     #[test]
     fn clear_and_reset_start_over_and_truncate_removes_from_the_end() {
         let mut m = DiffMapper::default();
@@ -555,7 +556,7 @@ mod tests {
         assert_eq!(ids(&m.apply(VectorDiff::Reset { values: vector(vec![]) })), ["reset[]"]);
     }
 
-    // spec: CHAT-150
+    // spec: CHAT-150, CHAT-154
     #[test]
     fn a_room_of_the_list_has_its_kind_counts_time_and_a_name() {
         let raw = RawRoom {

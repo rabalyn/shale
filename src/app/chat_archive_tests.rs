@@ -1,0 +1,310 @@
+//! Archiving chats in the window: the consent gate, a save, the automatic archive, a note that is
+//! open, and the search finding what was archived (CHAT-400 … CHAT-413).
+
+use super::*;
+use crate::app::tests::test_app;
+use crate::chat::archive::consent;
+use crate::chat::archive::notes;
+use crate::chat::archive::render::anchor;
+use crate::chat::archive::state::{Request, Then, What};
+use crate::chat::{fake, ChatRef, TimelineId};
+use eframe::egui::{Context, Event, Modifiers, PointerButton, Pos2, RawInput, Rect, Vec2};
+use std::time::{Duration, Instant};
+
+const NOW: i64 = 1_800_000_000;
+
+struct Setup {
+    app: ShaleApp,
+    _dir: test_dir::TestDir,
+    ctx: Context,
+    chat: ChatRef,
+    _pin: crate::calendar::time::PinGuard,
+}
+
+/// A window with a vault, the demo account, and the Development room loaded.
+fn setup(tag: &str) -> Setup {
+    let pin = crate::calendar::time::pin_now(NOW);
+    let (mut app, dir) = test_app(tag);
+    let ctx = Context::default();
+    crate::theme::install_fonts(&ctx);
+    app.cfg.chat_accounts = vec![fake::entry()];
+    let chat = ChatRef { account: fake::entry().id, room: fake::DEV.into() };
+    app.chat_tick(&ctx);
+    app.chat.open_room(&chat.account, &chat.room);
+    let mut s = Setup { app, _dir: dir, ctx, chat, _pin: pin };
+    let (account, tl) = (s.chat.account.clone(), TimelineId::room(fake::DEV));
+    s.tick_until("the room", |a| a.chat.account(&account).and_then(|x| x.timelines.get(&tl)).is_some_and(|t| t.loaded));
+    s
+}
+
+impl Setup {
+    fn tick_until(&mut self, what: &str, done: impl Fn(&ShaleApp) -> bool) {
+        let end = Instant::now() + Duration::from_secs(15);
+        while !done(&self.app) {
+            assert!(Instant::now() < end, "never: {what}");
+            self.app.chat_tick(&self.ctx);
+            std::thread::sleep(Duration::from_millis(5));
+        }
+    }
+
+    fn event(&self, start: &str) -> String {
+        crate::chat::archive::render::tests::demo_event(start).event_id
+    }
+
+    fn one(&self, start: &str) -> Request {
+        let id = self.event(start);
+        Request { chat: self.chat.clone(), in_thread: None, what: What::Range { from: id.clone(), to: id } }
+    }
+
+    fn consent(&mut self) {
+        assert!(consent::give(&mut self.app.cfg.chat_accounts[0], consent::phrase(), NOW));
+    }
+
+    /// The notes of the vault that the archive wrote.
+    fn archive_notes(&self) -> Vec<(PathBuf, String)> {
+        let mut v: Vec<(PathBuf, String)> = self.app.vault.as_ref().unwrap().notes.iter().filter(|(_, n)| notes::kind_of(&n.text).is_some()).map(|(p, n)| (p.clone(), n.text.clone())).collect();
+        v.sort();
+        v
+    }
+}
+
+// spec: CHAT-400
+#[test]
+fn chat_400_a_save_asks_for_the_consent_first_and_goes_on_when_it_is_typed() {
+    let mut s = setup("chat-archive-consent");
+    let req = s.one("Back from lunch");
+    s.app.archive_request(req.clone());
+    let prompt = s.app.chat.archive.prompt.as_ref().expect("the consent is asked for");
+    assert_eq!((prompt.account.as_str(), prompt.then.clone()), (s.chat.account.as_str(), Some(Then::Save(req.clone()))));
+    assert!(s.archive_notes().is_empty() && !s._dir.join("Chat").exists(), "nothing is written before the consent");
+    assert!(s.app.cfg.chat_accounts[0].archive_consent.is_none());
+    // not the sentence: nothing changes
+    let then = s.app.chat.archive.prompt.take().and_then(|p| p.then);
+    let account = s.chat.account.clone();
+    s.app.archive_consent(&account, "yes please", then.clone());
+    assert!(s.app.cfg.chat_accounts[0].archive_consent.is_none() && s.archive_notes().is_empty());
+    assert!(s.app.toasts.iter().any(|(m, _)| m.contains("not the sentence")), "{:?}", s.app.toasts);
+    // the sentence: the consent is kept with the account and the save goes on
+    s.app.archive_consent(&account, consent::phrase(), then);
+    assert!(s.app.cfg.chat_accounts[0].archive_consent.is_some());
+    let notes = s.archive_notes();
+    assert_eq!(notes.len(), 1, "{notes:?}");
+    assert!(notes[0].1.contains("type: chat-messages\n") && notes[0].1.contains("Back from lunch."), "{}", notes[0].1);
+    assert!(s.app.toasts.iter().any(|(m, _)| m.starts_with("Saved 1 message as ")), "{:?}", s.app.toasts);
+    assert_eq!(s.app.chat.archive.saved.as_ref().map(|x| &x.0), Some(&notes[0].0));
+    // saving the same message again writes nothing and says so
+    s.app.archive_request(req);
+    assert_eq!(s.archive_notes(), notes);
+    assert!(s.app.toasts.iter().any(|(m, _)| m.starts_with("Already saved in ")), "{:?}", s.app.toasts);
+}
+
+// spec: CHAT-400
+#[test]
+fn chat_400_without_a_vault_nothing_is_saved_and_a_folder_that_is_no_folder_of_the_vault_stops_it() {
+    let mut s = setup("chat-archive-folder");
+    s.consent();
+    s.app.cfg.chat_archive_folder = "../outside".into();
+    let req = s.one("Back from lunch");
+    s.app.archive_request(req.clone());
+    assert!(s.app.toasts.iter().any(|(m, _)| m.contains("folder for saved chats is not usable")), "{:?}", s.app.toasts);
+    assert!(s.archive_notes().is_empty());
+    s.app.cfg.chat_archive_folder = "Chat".into();
+    s.app.vault = None;
+    s.app.archive_request(req);
+    assert!(s.app.toasts.iter().any(|(m, _)| m.contains("Open a vault first")), "{:?}", s.app.toasts);
+}
+
+// spec: CHAT-401
+#[test]
+fn chat_401_withdrawing_the_consent_stops_the_automatic_archive() {
+    let mut s = setup("chat-archive-withdraw");
+    s.consent();
+    let chat = s.chat.clone();
+    s.app.archive_auto(&chat, true);
+    s.tick_until("the first note", |a| a.vault.as_ref().unwrap().notes.values().any(|n| notes::kind_of(&n.text).is_some()));
+    let before = s.archive_notes();
+    assert_eq!(before.len(), 1);
+    let account = chat.account.clone();
+    assert!(crate::chat::accounts_ui::apply(&mut s.app.cfg.chat_accounts, &mut s.app.chat, crate::chat::accounts_ui::Action::Withdraw(account)));
+    assert!(s.app.cfg.chat_accounts[0].auto_archive.is_empty() && !consent::given(&s.app.cfg.chat_accounts[0]));
+    // a message that arrives, a frame later: nothing is written
+    s.app.chat.archive.dirty.insert(chat.clone());
+    s.app.chat.archive.last_auto = None;
+    for _ in 0..5 {
+        s.app.chat_tick(&s.ctx);
+    }
+    assert_eq!(s.archive_notes(), before, "not a byte changed");
+    // switching a room on asks for the consent again
+    s.app.archive_auto(&chat, true);
+    assert!(s.app.chat.archive.prompt.as_ref().is_some_and(|p| p.then == Some(Then::Auto(chat))));
+}
+
+// spec: CHAT-409
+#[test]
+fn chat_409_a_room_archived_automatically_gets_its_loaded_messages_and_the_ones_that_arrive() {
+    let mut s = setup("chat-archive-auto");
+    s.consent();
+    let chat = s.chat.clone();
+    s.app.archive_auto(&chat, true);
+    assert_eq!(s.app.cfg.chat_accounts[0].auto_archive.len(), 1);
+    assert!(s.app.toasts.iter().any(|(m, _)| m.contains("archived into the vault from now on")), "{:?}", s.app.toasts);
+    s.tick_until("the live message", |a| a.vault.as_ref().unwrap().notes.values().any(|n| notes::kind_of(&n.text).is_some() && n.text.contains("Anyone free for a quick review?")));
+    let notes_ = s.archive_notes();
+    assert_eq!(notes_.len(), 1, "one note for the month: {:?}", notes_.iter().map(|n| &n.0).collect::<Vec<_>>());
+    let (path, text) = &notes_[0];
+    assert_eq!(path.parent().unwrap(), std::path::Path::new("Chat").join("ada-demo.test").join("Development"));
+    assert!(path.to_string_lossy().ends_with("2027-01.md"), "{path:?}");
+    assert!(text.contains("type: chat-archive\n") && text.contains("Merged. The release candidate is on its way."), "{text}");
+    assert!(text.contains(&format!("^{}", anchor(&s.event("Merged")))));
+    // ticking on writes nothing twice
+    for _ in 0..20 {
+        s.app.chat.archive.dirty.insert(chat.clone());
+        s.app.chat.archive.last_auto = None;
+        s.app.chat_tick(&s.ctx);
+    }
+    let after = s.archive_notes();
+    let ids = notes::anchors(&after[0].1);
+    let mut unique = ids.clone();
+    unique.sort();
+    unique.dedup();
+    assert_eq!(unique.len(), ids.len(), "{:?}", after[0].1);
+    assert_eq!(after.len(), 1);
+    // switching it off keeps the notes and stops the room being written
+    s.app.archive_auto(&chat, false);
+    assert!(s.app.cfg.chat_accounts[0].auto_archive.is_empty());
+    assert!(s.app.toasts.iter().any(|(m, _)| m.contains("not archived any more")), "{:?}", s.app.toasts);
+}
+
+// spec: CHAT-403
+#[test]
+fn chat_403_a_selected_range_is_saved_from_the_bar_and_the_note_opens_from_the_line() {
+    let mut s = setup("chat-archive-range");
+    s.consent();
+    let (a, b) = (s.event("Release plan"), s.event("Standup"));
+    s.app.chat.archive.selection.insert(s.chat.clone(), crate::chat::archive::state::Select { from: a.clone(), to: Some(b.clone()) });
+    // the window draws the room: the bar, then a click on Save to vault
+    let size = Vec2::new(1100.0, 4000.0);
+    let mut t = 0.0;
+    let chat = s.chat.clone();
+    let mut run = |s: &mut Setup, events: Vec<Event>| {
+        t += 0.05;
+        let raw = RawInput { screen_rect: Some(Rect::from_min_size(Pos2::ZERO, size)), time: Some(t), events, ..Default::default() };
+        let mut out = s.ctx.run_ui(raw, |ui| s.app.chat_view(ui, Some(chat.clone())));
+        out.textures_delta.clear();
+    };
+    run(&mut s, vec![]);
+    let click = |s: &mut Setup, run: &mut dyn FnMut(&mut Setup, Vec<Event>), key: &str| {
+        let p = s.app.chat.rects.iter().rev().find(|r| r.0 == key).unwrap_or_else(|| panic!("no {key}")).1.center();
+        let b = |pressed| Event::PointerButton { pos: p, button: PointerButton::Primary, pressed, modifiers: Modifiers::NONE };
+        run(s, vec![Event::PointerMoved(p)]);
+        run(s, vec![b(true)]);
+        run(s, vec![b(false)]);
+        run(s, vec![]);
+    };
+    click(&mut s, &mut run, "selection-save");
+    let notes_ = s.archive_notes();
+    assert_eq!(notes_.len(), 1);
+    assert!(notes_[0].1.contains("messages: 4\n") && s.app.chat.archive.selection.is_empty(), "the selection is done: {}", notes_[0].1);
+    // the line below the header links the note; a click opens it
+    run(&mut s, vec![]);
+    assert!(s.app.chat.rects.iter().any(|r| r.0 == "saved-open"));
+    click(&mut s, &mut run, "saved-open");
+    assert!(s.app.actions.iter().any(|a| matches!(a, Action::Open { rel, new_tab: false } if *rel == notes_[0].0)), "{:?}", s.app.actions.len());
+}
+
+// spec: CHAT-407, CHAT-403
+#[test]
+fn chat_403_a_file_is_fetched_waited_for_and_kept_in_the_media_folder_and_a_thread_waits_for_its_timeline() {
+    let mut s = setup("chat-archive-file");
+    s.consent();
+    // the file of a message: asked for, then saved with the message
+    let id = s.event("report.pdf");
+    let req = Request { chat: s.chat.clone(), in_thread: None, what: What::Attachment { event: id } };
+    s.app.archive_request(req);
+    assert_eq!(s.app.chat.archive.pending.len(), 1, "it waits for the file");
+    assert!(s.archive_notes().is_empty());
+    s.tick_until("the file", |a| a.chat.archive.pending.is_empty());
+    let notes_ = s.archive_notes();
+    assert_eq!(notes_.len(), 1);
+    assert!(notes_[0].1.contains("[[z_media/") && notes_[0].1.contains("_report.pdf]]"), "{}", notes_[0].1);
+    let files: Vec<_> = walk(&s._dir.join("z_media")).into_iter().filter(|f| f.to_string_lossy().ends_with("_report.pdf")).collect();
+    assert_eq!(files.len(), 1, "{files:?}");
+    assert_eq!(std::fs::read(&files[0]).unwrap(), b"%PDF-1.4 a made-up report");
+    // a thread: its timeline is opened and waited for, then it is a note of its own
+    let req = Request { chat: s.chat.clone(), in_thread: None, what: What::Thread { root: fake::THREAD_ROOT.into() } };
+    s.app.archive_request(req);
+    s.tick_until("the thread", |a| a.chat.archive.pending.is_empty());
+    let notes_ = s.archive_notes();
+    assert_eq!(notes_.len(), 2);
+    assert!(notes_.iter().any(|n| n.1.contains("type: chat-thread\n") && n.1.contains("messages: 4\n") && n.1.contains("Thanks, merging after lunch.")), "{notes_:?}");
+}
+
+fn walk(dir: &std::path::Path) -> Vec<PathBuf> {
+    let mut out = vec![];
+    for e in std::fs::read_dir(dir).into_iter().flatten().flatten() {
+        let p = e.path();
+        if p.is_dir() {
+            out.extend(walk(&p));
+        } else {
+            out.push(p);
+        }
+    }
+    out
+}
+
+// spec: CHAT-411
+#[test]
+fn chat_411_a_note_that_is_open_is_changed_in_its_buffer_with_an_undo_step() {
+    let mut s = setup("chat-archive-open-note");
+    s.consent();
+    let first = s.one("Release plan");
+    s.app.archive_request(first);
+    let rel = s.archive_notes()[0].0.clone();
+    s.app.open(&rel, false);
+    assert!(s.app.notes.contains_key(&rel), "the note is open");
+    let before = s.app.notes[&rel].text.clone();
+    // an overlapping range adds the new messages to the note: in the buffer, not behind its back
+    let (a, b) = (s.event("Release plan"), s.event("Standup"));
+    s.app.archive_request(Request { chat: s.chat.clone(), in_thread: None, what: What::Range { from: a, to: b } });
+    let doc = &s.app.notes[&rel];
+    assert_ne!(doc.text, before);
+    assert!(doc.dirty && doc.text.contains("Standup is at 10:30") && doc.text.contains("messages: 4\n"), "{}", doc.text);
+    assert_eq!(s.archive_notes().len(), 1);
+    // the autosave writes it like any edit
+    s.app.save_note(&rel);
+    assert!(!s.app.notes[&rel].dirty);
+    assert!(std::fs::read_to_string(s._dir.join(&rel)).unwrap().contains("Standup is at 10:30"));
+    // and the index sees the buffer: the same range again adds nothing
+    let text = s.app.notes[&rel].text.clone();
+    let (a, b) = (s.event("Release plan"), s.event("Standup"));
+    s.app.archive_request(Request { chat: s.chat.clone(), in_thread: None, what: What::Range { from: a, to: b } });
+    assert_eq!(s.app.notes[&rel].text, text);
+}
+
+// spec: CHAT-413
+#[test]
+fn chat_413_archived_messages_are_found_by_the_search_of_the_vault_with_their_front_matter() {
+    use crate::search_all::{search_in, Query, Snapshot};
+    let mut s = setup("chat-archive-search");
+    s.consent();
+    let (a, b) = (s.event("Release plan"), s.event("Standup"));
+    s.app.archive_request(Request { chat: s.chat.clone(), in_thread: None, what: What::Range { from: a, to: b } });
+    let note = s.archive_notes()[0].0.clone();
+    let vault = s.app.vault.as_ref().unwrap();
+    let snap = Snapshot::of(vault);
+    let found = |q: &str| -> Vec<std::path::PathBuf> {
+        let r = search_in(&snap, None, None, &Query::picker(q), &std::sync::atomic::AtomicBool::new(false)).unwrap();
+        r.hits
+            .iter()
+            .filter_map(|h| match &h.action {
+                crate::app::Action::GotoMatch { rel, .. } | crate::app::Action::Open { rel, .. } => Some(rel.clone()),
+                _ => None,
+            })
+            .collect()
+    };
+    for q in ["10:30", "type:chat-messages standup", "network:matrix standup", "room:Development standup", "senders:\"@ben:demo.test\" standup", "account:\"@ada:demo.test\" standup"] {
+        assert!(found(q).contains(&note), "{q}: {:?}", found(q));
+    }
+    assert!(!found("type:chat-archive standup").contains(&note), "the type tells the kinds apart");
+    assert!(!found("network:mastodon standup").contains(&note));
+}

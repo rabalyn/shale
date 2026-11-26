@@ -233,7 +233,7 @@ pub async fn room(room: &Room) -> RawRoom {
 mod tests {
     use super::*;
 
-    // spec: CHAT-107, CHAT-150
+    // spec: CHAT-107, CHAT-150, CHAT-155
     #[test]
     fn a_plain_files_key_is_its_address_and_an_encrypted_ones_is_its_description_and_both_come_back() {
         let plain = MediaSource::Plain(OwnedMxcUri::from("mxc://x.org/abc"));
@@ -247,7 +247,7 @@ mod tests {
         assert!(matches!(source_of(&key), Ok(MediaSource::Encrypted(f)) if f.url.as_str() == "mxc://x.org/enc"));
     }
 
-    // spec: CHAT-107
+    // spec: CHAT-107, CHAT-155
     #[test]
     fn a_key_that_is_no_address_is_refused_in_words() {
         assert!(source_of(&MediaKey("https://evil.example/x".into())).unwrap_err().contains("not the address of a file"));

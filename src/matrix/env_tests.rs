@@ -573,7 +573,7 @@ fn matrix_env_chat_bob_syncs_the_seeded_rooms_and_the_space_with_its_two_childre
     signed.sign_out(&bob.id);
 }
 
-// spec: CHAT-150, CHAT-011
+// spec: CHAT-150, CHAT-011, CHAT-154
 #[test]
 #[ignore = "needs the Matrix test stack on the homelab (src/matrix/env_tests.rs)"]
 fn matrix_env_chat_bob_opens_the_old_history_and_is_told_why_it_cannot_be_read() {
@@ -648,7 +648,7 @@ fn matrix_env_chat_bob_opens_the_old_history_and_is_told_why_it_cannot_be_read()
     signed.sign_out(&bob.id);
 }
 
-// spec: CHAT-107, CHAT-150
+// spec: CHAT-107, CHAT-150, CHAT-155
 #[test]
 #[ignore = "needs the Matrix test stack on the homelab (src/matrix/env_tests.rs)"]
 fn matrix_env_chat_a_file_that_is_not_on_the_server_is_an_error_in_words() {

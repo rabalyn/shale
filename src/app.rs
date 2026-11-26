@@ -198,6 +198,9 @@ mod mail;
 mod outside_copy;
 pub(crate) use outside_copy::OUTSIDE_COPY;
 mod chat;
+mod chat_archive;
+#[cfg(test)]
+mod chat_archive_tests;
 #[cfg(test)]
 mod chat_tests;
 mod outside_open;

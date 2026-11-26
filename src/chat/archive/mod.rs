@@ -1,0 +1,105 @@
+//! Archiving Matrix chats into the vault (CHAT-400…CHAT-416, #762): messages become notes, on request
+//! (a range, a thread, an attachment) or by themselves (a room, one note per month), and nothing is
+//! written before the person typed the consent of the account (the one mail asks for, ADR-0011).
+//!
+//! - `render`: one event as the Markdown block of a note (pure).
+//! - `notes`: the front matter and title of a note, and the changes made to the text of one (pure).
+//! - `index`: which events are archived already, read from the notes of the vault.
+//! - `save` (on request) and `auto` (by itself): what is written, through [`NoteIo`].
+//! - `consent`: the typed consent of an account and the rooms it archives by itself.
+//! - `state`: what the window keeps between frames (selection, a save that waits for its files).
+//! - `search`: the messages that are loaded, searched in memory.
+//! - `ui`: the selection bar, the consent prompt and the settings of the archive.
+//!
+//! Read-only toward the server: nothing here sends a command to a source except the request for a
+//! file that a save needs.
+
+pub mod auto;
+pub mod consent;
+pub mod index;
+pub mod notes;
+pub mod render;
+pub mod save;
+pub mod search;
+pub mod state;
+pub mod ui;
+
+use crate::vault::Vault;
+use serde::{Deserialize, Serialize};
+use std::io;
+use std::path::{Path, PathBuf};
+
+/// A room an account archives by itself (CHAT-409).
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct AutoRoom {
+    pub room: String,
+    /// unix seconds: the messages from this time on are archived (the start of the month it was
+    /// switched on in), older ones only when the person saves them
+    pub since: i64,
+}
+
+/// What the archive writes through: the vault, and where a note is open in a tab, its buffer
+/// (CHAT-411). The window gives its own, the tests the vault itself.
+pub trait NoteIo {
+    fn vault(&self) -> &Vault;
+    /// The text of a note that is open in a tab, when it is (its buffer may hold more than the file).
+    fn open_text(&self, rel: &Path) -> Option<&str>;
+    /// Make a note; never replaces one.
+    fn create(&mut self, rel: &Path, text: &str) -> io::Result<PathBuf>;
+    /// Change a note: `f` gets its text as it is now and returns the new text, or None for no change.
+    /// True when it changed.
+    fn edit(&mut self, rel: &Path, f: &dyn Fn(&str) -> Option<String>) -> io::Result<bool>;
+    /// Save a file in the media folder (a number is added when the name is taken).
+    fn save_media(&mut self, name: &str, data: &[u8], date: (i32, u32, u32)) -> io::Result<PathBuf>;
+}
+
+#[cfg(test)]
+impl NoteIo for Vault {
+    fn vault(&self) -> &Vault {
+        self
+    }
+    fn open_text(&self, _: &Path) -> Option<&str> {
+        None
+    }
+    fn create(&mut self, rel: &Path, text: &str) -> io::Result<PathBuf> {
+        self.create_file(rel, text)
+    }
+    fn edit(&mut self, rel: &Path, f: &dyn Fn(&str) -> Option<String>) -> io::Result<bool> {
+        self.edit_note(rel, f)
+    }
+    fn save_media(&mut self, name: &str, data: &[u8], date: (i32, u32, u32)) -> io::Result<PathBuf> {
+        crate::media::save_bytes(&self.root.clone(), name, data, date)
+    }
+}
+
+/// Where the notes of a room go: `<folder>/<account>/<room>` (CHAT-412), every part a name that any
+/// file system takes, whatever the room is called.
+pub fn room_dir(folder: &Path, user_id: &str, room_name: &str) -> PathBuf {
+    let part = |s: &str, fallback: &str| {
+        let n = crate::markdown::sanitize_note_name(s);
+        if n.is_empty() {
+            fallback.to_string()
+        } else {
+            n
+        }
+    };
+    folder.join(part(user_id.trim_start_matches('@'), "account")).join(part(room_name, "room"))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    // spec: CHAT-412
+    #[test]
+    fn a_room_folder_is_built_from_parts_that_every_file_system_takes() {
+        let d = room_dir(Path::new("Chat"), "@ada:demo.test", "Dev/Ops: \"all\"? *");
+        assert_eq!(d.parent().unwrap(), Path::new("Chat").join("ada-demo.test"));
+        assert!(d.file_name().unwrap().to_string_lossy().starts_with("Dev-Ops- -all"), "{d:?}");
+        assert_eq!(room_dir(Path::new("Chat"), "@a:x", "...").file_name().unwrap(), "room");
+        assert_eq!(room_dir(Path::new("A").join("B").as_path(), "@a:x", "CON").parent().unwrap(), Path::new("A").join("B").join("a-x"));
+        for part in d.components() {
+            assert!(!part.as_os_str().to_string_lossy().contains(['<', '>', ':', '"', '|', '?', '*']));
+        }
+    }
+}

@@ -28,6 +28,8 @@ struct H {
     chat: Option<ChatRef>,
     text: Vec<String>,
     dir: test_dir::TestDir,
+    /// the last text a frame put on the clipboard
+    copied: Option<String>,
 }
 
 impl H {
@@ -39,7 +41,7 @@ impl H {
         st.set_ctx(&ctx);
         st.demo_delay = delay;
         st.sync_accounts(&entries);
-        H { ctx, t: 0.0, st, entries, chat, text: vec![], dir }
+        H { ctx, t: 0.0, st, entries, chat, text: vec![], dir, copied: None }
     }
 
     fn demo(tag: &str, room: Option<&str>) -> H {
@@ -57,7 +59,7 @@ impl H {
         st.set_ctx(&ctx);
         let e = st.accounts[0].entry.clone();
         let chat = Some(ChatRef { account: e.id.clone(), room: "!a".into() });
-        (H { ctx, t: 0.0, st, entries: vec![e], chat, text: vec![], dir }, script)
+        (H { ctx, t: 0.0, st, entries: vec![e], chat, text: vec![], dir, copied: None }, script)
     }
 
     fn frame(&mut self, events: Vec<Event>) -> Vec<Ask> {
@@ -70,6 +72,11 @@ impl H {
             egui::CentralPanel::default().show(ui, |ui| asks = view::show(ui, &mut self.st, &self.entries, &tab));
         });
         out.textures_delta.clear();
+        for c in &out.platform_output.commands {
+            if let egui::OutputCommand::CopyText(t) = c {
+                self.copied = Some(t.clone());
+            }
+        }
         self.text.clear();
         for s in &out.shapes {
             collect_text(&s.shape, &mut self.text);
@@ -79,6 +86,10 @@ impl H {
 
     fn has(&self, s: &str) -> bool {
         self.text.iter().any(|t| t == s)
+    }
+
+    fn rect_starting(&self, prefix: &str) -> Option<Rect> {
+        self.st.rects.iter().rev().find(|r| r.0.starts_with(prefix)).map(|r| r.1)
     }
 
     fn has_part(&self, s: &str) -> bool {
@@ -110,6 +121,42 @@ impl H {
         asks.extend(self.frame(vec![b(false)]));
         asks.extend(self.frame(vec![]));
         asks
+    }
+
+    /// A click with this button and these keys held at the middle of a control.
+    fn click_with(&mut self, key: &str, button: PointerButton, mods: Modifiers) -> Vec<Ask> {
+        let p = self.rect(key).unwrap_or_else(|| panic!("no {key}: {:?}", self.st.rects.iter().map(|r| &r.0).collect::<Vec<_>>())).center();
+        self.click_at(p, button, mods)
+    }
+
+    /// A click with this button and these keys held at a place.
+    fn click_at(&mut self, p: Pos2, button: PointerButton, mods: Modifiers) -> Vec<Ask> {
+        let b = |pressed| Event::PointerButton { pos: p, button, pressed, modifiers: mods };
+        let mut asks = self.frame(vec![Event::ModifiersChanged(mods), Event::PointerMoved(p)]);
+        asks.extend(self.frame(vec![b(true)]));
+        asks.extend(self.frame(vec![b(false)]));
+        asks.extend(self.frame(vec![Event::ModifiersChanged(Modifiers::NONE)]));
+        asks
+    }
+
+    /// Frames until the pictures are in (they move what is below them).
+    fn settle_pictures(&mut self) {
+        self.settle("the whole history and the pictures", |h| h.has("This is the start of the conversation.") && h.rect("picture:mxc://demo.test/graph").is_some() && h.rect("picture-failed:mxc://demo.test/old-photo").is_some());
+        self.frame(vec![]);
+        self.frame(vec![]);
+    }
+
+    /// `click_with` again until `done` (a click can miss while pictures still move the layout).
+    fn click_until(&mut self, key: &str, button: PointerButton, mods: Modifiers, done: impl Fn(&H) -> bool) -> Vec<Ask> {
+        let mut asks = vec![];
+        for _ in 0..8 {
+            asks.extend(self.click_with(key, button, mods));
+            if done(self) {
+                return asks;
+            }
+            self.frame(vec![]);
+        }
+        panic!("the click on {key} did nothing; painted: {:?}", self.text);
     }
 
     fn event_id(&self, id: &TimelineId, f: impl Fn(&EventItem) -> bool) -> String {
@@ -380,4 +427,167 @@ fn chat_109_the_sidebar_pane_lists_accounts_spaces_and_rooms_and_a_click_picks_a
     let (_, text) = pane_frame(&ctx, &mut t, &mut pane, &st, &entries, vec![]);
     assert_eq!(pane.account.as_deref(), Some(ben.id.as_str()));
     assert!(text.iter().any(|s| s == "No connection."), "{text:?}");
+}
+
+fn said(body: &'static str) -> impl Fn(&EventItem) -> bool {
+    move |e| matches!(&e.content, Content::Message(m) if m.body.starts_with(body))
+}
+
+// spec: CHAT-403, CHAT-414
+#[test]
+fn chat_403_shift_clicks_select_a_range_the_bar_counts_it_and_saves_it_and_clear_ends_it() {
+    use super::archive::state::{Request, What};
+    let mut h = H::demo("chat-select", Some(DEV));
+    h.settle("the last message", |h| h.has("Merged. The release candidate is on its way."));
+    h.settle_pictures();
+    let tl = TimelineId::room(DEV);
+    let (a, b) = (h.event_id(&tl, said("Back from lunch")), h.event_id(&tl, said("Merged")));
+    let chat = h.chat.clone().unwrap();
+    assert!(h.rect("selection-save").is_none(), "no selection: no bar");
+    // the first shift-click starts it, the second ends it
+    h.click_until(&format!("item:{a}"), PointerButton::Primary, Modifiers::SHIFT, |h| h.st.archive.selection.contains_key(&chat));
+    assert_eq!(h.st.archive.selection.get(&chat).map(|s| (s.from.clone(), s.to.clone())), Some((a.clone(), None)));
+    assert!(h.has_part("Selection started") && h.rect("selection-save").is_none());
+    h.click_until(&format!("item:{b}"), PointerButton::Primary, Modifiers::SHIFT, |h| h.st.archive.selection.get(&chat).is_some_and(|s| s.to.is_some()));
+    h.settle("the bar", |h| h.rect("selection-save").is_some());
+    assert!(h.has("2 messages selected"), "{:?}", h.text);
+    // a click without Shift selects nothing new
+    h.click_with(&format!("item:{a}"), PointerButton::Primary, Modifiers::NONE);
+    assert_eq!(h.st.archive.selection.get(&chat).and_then(|s| s.to.clone()), Some(b.clone()));
+    // Save to vault asks for the save of the range
+    let asks = h.click("selection-save");
+    assert!(asks.iter().any(|k| matches!(k, Ask::Archive(Request { what: What::Range { from, to }, in_thread: None, .. }) if *from == a && *to == b)), "{asks:?}");
+    // Clear ends it
+    h.click("selection-clear");
+    assert!(h.st.archive.selection.is_empty());
+    h.settle("no bar", |h| h.rect("selection-save").is_none());
+}
+
+// spec: CHAT-403, CHAT-414
+#[test]
+fn chat_414_the_menu_of_a_message_saves_it_selects_from_it_and_to_it_and_a_thread_root_saves_its_thread() {
+    use super::archive::state::{Request, What};
+    let mut h = H::demo("chat-menu", Some(DEV));
+    h.settle("the last message", |h| h.has("Merged. The release candidate is on its way."));
+    h.settle_pictures();
+    let tl = TimelineId::room(DEV);
+    let (a, b) = (h.event_id(&tl, said("Back from lunch")), h.event_id(&tl, said("Merged")));
+    let chat = h.chat.clone().unwrap();
+    // Save to vault
+    h.click_until(&format!("item:{a}"), PointerButton::Secondary, Modifiers::NONE, |h| h.rect(&format!("menu-save:{a}")).is_some());
+    assert!(h.rect(&format!("menu-to:{a}")).is_none(), "no start yet");
+    let asks = h.click(&format!("menu-save:{a}"));
+    assert!(asks.iter().any(|k| matches!(k, Ask::Archive(Request { what: What::Range { from, to }, .. }) if *from == a && *to == a)), "{asks:?}");
+    // Select from here, then Select up to here on another message
+    h.click_until(&format!("item:{a}"), PointerButton::Secondary, Modifiers::NONE, |h| h.rect(&format!("menu-from:{a}")).is_some());
+    h.click(&format!("menu-from:{a}"));
+    assert_eq!(h.st.archive.selection.get(&chat).map(|s| s.from.clone()), Some(a.clone()));
+    h.click_until(&format!("item:{b}"), PointerButton::Secondary, Modifiers::NONE, |h| h.rect(&format!("menu-to:{b}")).is_some());
+    h.click(&format!("menu-to:{b}"));
+    assert_eq!(h.st.archive.selection.get(&chat).and_then(|s| s.to.clone()), Some(b));
+    // a file and a thread
+    let file = h.event_id(&tl, attachment_named("report.pdf"));
+    h.click_until(&format!("item:{file}"), PointerButton::Secondary, Modifiers::NONE, |h| h.rect(&format!("menu-attachment:{file}")).is_some());
+    let asks = h.click(&format!("menu-attachment:{file}"));
+    assert!(asks.iter().any(|k| matches!(k, Ask::Archive(Request { what: What::Attachment { event }, .. }) if *event == file)), "{asks:?}");
+    h.click_until(&format!("item:{THREAD_ROOT}"), PointerButton::Secondary, Modifiers::NONE, |h| h.rect(&format!("menu-thread:{THREAD_ROOT}")).is_some());
+    let asks = h.click(&format!("menu-thread:{THREAD_ROOT}"));
+    assert!(asks.iter().any(|k| matches!(k, Ask::Archive(Request { what: What::Thread { root }, .. }) if root == THREAD_ROOT)), "{asks:?}");
+}
+
+// spec: CHAT-409, CHAT-414
+#[test]
+fn chat_409_the_room_menu_asks_to_archive_the_room_and_shows_a_tick_while_it_is_on() {
+    let mut h = H::demo("chat-room-menu", Some(DEV));
+    h.settle("the header", |h| h.has("Development"));
+    let chat = h.chat.clone().unwrap();
+    h.click("room-menu");
+    assert!(h.has("Archive this room automatically"), "{:?}", h.text);
+    let asks = h.click("menu-auto");
+    assert!(asks.contains(&Ask::Auto { chat: chat.clone(), on: true }), "{asks:?}");
+    // switched on: the menu says so and asks to switch it off
+    h.entries[0].archive_consent = Some("2026-11-20 10:00".into());
+    h.entries[0].auto_archive.push(super::archive::AutoRoom { room: DEV.into(), since: 0 });
+    h.click("room-menu");
+    assert!(h.has("✓ Archive this room automatically"), "{:?}", h.text);
+    let asks = h.click("menu-auto");
+    assert!(asks.contains(&Ask::Auto { chat, on: false }), "{asks:?}");
+}
+
+// spec: CHAT-413, CHAT-414
+#[test]
+fn chat_413_the_search_lists_loaded_messages_and_a_hit_opens_its_room() {
+    let mut h = H::demo("chat-search", Some(DEV));
+    h.settle("the last message", |h| h.has("Merged. The release candidate is on its way."));
+    h.click("room-menu");
+    h.click("menu-search");
+    assert!(h.st.archive.search_open);
+    h.st.archive.search = "release candidate".into();
+    h.settle("a hit", |h| h.rect_starting("hit:").is_some());
+    assert!(h.has_part("found in the messages loaded in this window"));
+    let key = h.st.rects.iter().rev().find(|r| r.0.starts_with("hit:")).unwrap().0.clone();
+    let asks = h.click(&key);
+    assert!(asks.iter().any(|k| matches!(k, Ask::Open { chat, new_tab: false } if chat.room == DEV)), "{asks:?}");
+    h.click("search-close");
+    assert!(!h.st.archive.search_open);
+}
+
+// spec: CHAT-400, CHAT-414
+#[test]
+fn chat_400_the_consent_prompt_asks_for_the_sentence_and_allow_waits_until_it_is_typed() {
+    use super::archive::state::{Prompt, Then};
+    let mut h = H::demo("chat-prompt", Some(DEV));
+    h.settle("the header", |h| h.has("Development"));
+    let chat = h.chat.clone().unwrap();
+    h.st.archive.prompt = Some(Prompt { account: chat.account.clone(), typed: String::new(), then: Some(Then::Auto(chat.clone())) });
+    h.settle("the prompt", |h| h.has("SAVED CHATS ARE STORED AS PLAIN TEXT IN YOUR VAULT") && h.rect("prompt-allow").is_some());
+    assert!(h.has(super::archive::consent::phrase()), "{:?}", h.text);
+    let asks = h.click("prompt-allow");
+    assert!(asks.is_empty() && h.st.archive.prompt.is_some(), "the button waits for the sentence: {asks:?}");
+    h.st.archive.prompt.as_mut().unwrap().typed = super::archive::consent::phrase().into();
+    h.frame(vec![]);
+    let asks = h.click("prompt-allow");
+    assert!(asks.iter().any(|k| matches!(k, Ask::Consent { account, typed, then: Some(Then::Auto(c)) } if *account == chat.account && typed == super::archive::consent::phrase() && *c == chat)), "{asks:?}");
+    assert!(h.st.archive.prompt.is_none());
+    // Cancel drops it
+    h.st.archive.prompt = Some(Prompt { account: chat.account.clone(), typed: String::new(), then: None });
+    h.settle("the prompt", |h| h.rect("prompt-cancel").is_some());
+    assert!(h.click("prompt-cancel").is_empty());
+    assert!(h.st.archive.prompt.is_none());
+}
+
+// spec: CHAT-403
+#[test]
+fn chat_403_the_line_after_a_save_links_the_note_and_can_be_dismissed() {
+    let mut h = H::demo("chat-saved-line", Some(DEV));
+    h.settle("the header", |h| h.has("Development"));
+    let note = std::path::Path::new("Chat").join("x").join("2027-01.md");
+    h.st.archive.saved = Some((note.clone(), "Saved 1 message as Chat/x/2027-01".into()));
+    h.settle("the line", |h| h.rect("saved-open").is_some());
+    assert!(h.has("Saved 1 message as Chat/x/2027-01") && h.has("Open 2027-01"), "{:?}", h.text);
+    let asks = h.click("saved-open");
+    assert!(asks.contains(&Ask::OpenNote(note)), "{asks:?}");
+    h.click("saved-dismiss");
+    assert!(h.st.archive.saved.is_none());
+}
+
+// spec: CHAT-414
+#[test]
+fn chat_414_a_right_click_on_the_text_of_a_message_opens_its_menu_and_copy_text_copies_it() {
+    let mut h = H::demo("chat-menu-text", Some(DEV));
+    h.settle("the last message", |h| h.has("Merged. The release candidate is on its way."));
+    h.settle_pictures();
+    let a = h.event_id(&TimelineId::room(DEV), said("Back from lunch"));
+    // the text is on the last line of the message: its labels are not selectable, so they pass the click on
+    for _ in 0..8 {
+        let r = h.rect(&format!("item:{a}")).unwrap();
+        h.click_at(Pos2::new(r.left() + 60.0, r.bottom() - 24.0), PointerButton::Secondary, Modifiers::NONE);
+        if h.rect(&format!("menu-copy:{a}")).is_some() {
+            break;
+        }
+        h.frame(vec![]);
+    }
+    assert!(h.rect(&format!("menu-copy:{a}")).is_some(), "the menu opened: {:?}", h.text);
+    h.click(&format!("menu-copy:{a}"));
+    assert_eq!(h.copied.as_deref(), Some("Back from lunch."));
 }
