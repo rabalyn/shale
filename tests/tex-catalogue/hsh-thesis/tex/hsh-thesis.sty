@@ -3,6 +3,11 @@
 \NeedsTeXFormat{LaTeX2e}
 \ProvidesPackage{hsh-thesis}[2026/11/25 HsH thesis template for Shale]
 \input{tex/prae-com}
+% The template is written for pdfLaTeX (T1 + lmodern). Under LuaLaTeX the typed ß is character U+00DF, which
+% T1 reads as the capital sharp s (SS): "Größe" would print "GröSSe". The same Latin Modern fonts as
+% OpenType (TU encoding) have the right ß (#776, TEX-106).
+\usepackage{fontspec}
+\setmainfont{Latin Modern Roman}\setsansfont{Latin Modern Sans}\setmonofont{Latin Modern Mono}
 % every value the title page prints, so a field left empty does not stop the export
 \Fakultaet{}\Fachgebiet{}\ArtDerArbeit{Abschlussarbeit}\Studiengang{}\Titel{}\Untertitel{}
 \VerfasserIn{}{}\DatumBeginn{}\DatumAbgabe{\today}\DatumVersion{\today}

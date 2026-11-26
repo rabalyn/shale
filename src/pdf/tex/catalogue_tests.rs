@@ -497,6 +497,15 @@ fn tex_104_the_wrappers_that_end_a_cover_with_a_blank_page_or_list_the_contents_
     assert!(!fixture_kind("mitthesis", "thesis").options.iter().any(|o| o == "twoside"), "MIT's thesis is one-sided");
 }
 
+// spec: TEX-106
+#[test]
+fn tex_106_the_hsh_thesis_wrapper_loads_the_latin_modern_fonts_as_opentype_so_that_the_sharp_s_prints() {
+    let wrapper = std::fs::read_to_string(fixtures_dir().join("hsh-thesis").join("tex").join("hsh-thesis.sty")).unwrap();
+    assert!(wrapper.contains("\\usepackage{fontspec}"), "fontspec is not loaded");
+    assert!(wrapper.contains("\\setmainfont{Latin Modern Roman}"), "the main font is T1's");
+    assert!(wrapper.contains("\\setsansfont{Latin Modern Sans}") && wrapper.contains("\\setmonofont{Latin Modern Mono}"), "the sans or mono font is T1's");
+}
+
 /// The manifest of the tuda kind `id`.
 fn tuda_kind(id: &str) -> (String, KindManifest) {
     let text = tuda_kinds().iter().find(|(k, _)| *k == id).unwrap_or_else(|| panic!("tuda has no kind {id}")).1;

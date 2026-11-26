@@ -100,6 +100,14 @@ fn export_kind(vault: &crate::vault::Vault, set: &SetInfo, kind_id: &str, kind: 
                 row.error = "the PDF has no page".into();
             }
             render(&out.join(format!("{name}.pdf")), &out.join(&name), "1", "3");
+            if n.label == "sample" {
+                // the sample's title has a ß: a font that reads it as the capital sharp s prints "GröSSe" (TEX-106)
+                let found: Vec<String> = texts.iter().take(6).flat_map(|t| sharp_s_problems(t)).collect();
+                if !found.is_empty() {
+                    row.ok = false;
+                    row.error = one_line(&found.join(", "));
+                }
+            }
             if n.label == "required" {
                 // nothing the person left empty may show on a page (TEX-100)
                 let found: Vec<String> = texts.iter().take(6).flat_map(|t| empty_field_problems(t, current_year())).collect();
@@ -118,12 +126,17 @@ fn export_kind(vault: &crate::vault::Vault, set: &SetInfo, kind_id: &str, kind: 
     row
 }
 
+/// A page that prints the sample's "Größe" or "Maße" with a capital SS (a T1 font under LuaLaTeX), TEX-106.
+fn sharp_s_problems(page: &str) -> Vec<String> {
+    ["GröSSe", "MaSSe", "StraSSe"].iter().filter(|w| page.contains(**w)).map(|w| format!("\"{w}\" for a ß")).collect()
+}
+
 /// Pictures of the first pages (50 dpi) when `pdftoppm` is there.
 fn render(pdf: &Path, prefix: &Path, first: &str, last: &str) {
     let _ = std::process::Command::new("pdftoppm").args(["-r", "50", "-f", first, "-l", last, "-png"]).arg(pdf).arg(prefix).output();
 }
 
-// spec: TEX-062, TEX-063, TEX-100, TEX-101, TEX-102, TEX-104
+// spec: TEX-062, TEX-063, TEX-100, TEX-101, TEX-102, TEX-104, TEX-106
 #[test]
 #[ignore = "needs the container and the fetched sets: scripts/tex-catalogue.sh fetch, image, run"]
 fn tex_catalogue_tex_062_exports_the_sample_note_through_every_kind_of_every_fetched_set() {
