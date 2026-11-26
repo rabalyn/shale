@@ -76,6 +76,9 @@ mod format_bar;
 #[cfg(test)]
 mod format_bar_ui_tests;
 mod formula_builder;
+mod formula_menu;
+#[cfg(test)]
+mod formula_menu_tests;
 mod fsutil;
 mod galley_index;
 mod gitsync;

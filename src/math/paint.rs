@@ -121,6 +121,24 @@ pub fn paint_in_galley(painter: &Painter, galley: &egui::Galley, pos: Pos2, at: 
     paint(painter, f, pos + Vec2::new(x, y), color);
 }
 
+/// The box on the screen that [`paint_in_galley`] draws `f` in (`pos` is the galley's position): where a click on the formula is.
+pub fn rect_in_galley(galley: &egui::Galley, pos: Pos2, at: usize, f: &Formula) -> Option<Rect> {
+    let (x, y) = place_in_galley(galley, at, f)?;
+    Some(Rect::from_min_size(pos + Vec2::new(x, y - f.layout.ascent), size(f)))
+}
+
+/// The box on the screen that [`paint_block_in_galley`] draws the display formula `f` in.
+pub fn rect_block_in_galley(galley: &egui::Galley, pos: Pos2, at: usize, span: (f32, f32), f: &Formula) -> Option<Rect> {
+    let mut first = 0;
+    let row = galley.rows.iter().find(|row| {
+        first += row.char_count_including_newline().0;
+        at < first
+    })?;
+    let y = pos.y + row.pos.y + (row.row.size.y - f.layout.height()) / 2.0;
+    let x = span.0 + ((span.1 - span.0 - f.layout.width) / 2.0).max(0.0);
+    Some(Rect::from_min_size(Pos2::new(x, y), size(f)))
+}
+
 /// Where the left end of the baseline of `f` is in `galley` (see [`paint_in_galley`]).
 pub fn place_in_galley(galley: &egui::Galley, at: usize, f: &Formula) -> Option<(f32, f32)> {
     place_in_row(galley, at, |height| (height + f.layout.ascent - f.layout.descent) / 2.0)

@@ -135,6 +135,10 @@ again from the recipes in `docs/screenshots/recipes.conf`; the pictures live in 
   its own; **Insert as SVG** (only for a formula Shale can render) writes the file and its `![[…svg]]` embed, or, on a
   formula SVG, rewrites that file in place so every link keeps working. One insert is one undo step; a failed write
   changes nothing.
+  A **right click on a formula** (EDIT-151; `$…$`, `$$…$$` or a formula SVG, in the editor's preview, the reading view and
+  table cells) opens a menu: **Copy as text** (the TeX with its delimiters), **Copy as image** (a PNG at 4x the 16 px size,
+  black ink, a white background in a dark theme and a transparent one in a light theme; greyed out with the reason for a
+  formula that does not typeset) and **Edit formula…** (the builder on it).
 
   ![The formula builder](userguide/z_media/screenshots/formula-builder.png)
 

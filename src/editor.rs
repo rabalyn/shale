@@ -251,6 +251,10 @@ pub(crate) struct MathMark {
     /// it takes whole lines: centred in a row of its own
     pub block: bool,
     pub lines: Range<usize>,
+    /// the TeX without delimiters, whether it was written as display math (for a formula SVG: its flag) and whether it is the embed of a formula SVG: what a right click on it works with (EDIT-151)
+    pub tex: String,
+    pub display: bool,
+    pub svg: bool,
     /// the size of the text it stands in
     pub em: f32,
     pub color: Color32,
@@ -264,6 +268,8 @@ pub(crate) struct EmbedFormula {
     pub range: Range<usize>,
     pub tex: String,
     pub block: bool,
+    /// the `display` flag of the file (EDIT-145): the delimiters Copy as text of EDIT-151 gives it
+    pub display: bool,
 }
 
 /// The formulas that the preview draws (EDIT-048): those of the note whose lines are not raw (with
@@ -275,11 +281,11 @@ pub(crate) fn math_marks(text: &str, base: f32, images: &[(Range<usize>, f32)], 
     let Some(raw) = raw_lines else { return Vec::new() };
     let lines = markdown::lines_with_offsets(text);
     let mut out = Vec::new();
-    let found = markdown::find_math(text).into_iter().map(|m| (m.range, text[m.tex].to_string(), m.display, m.block, m.lines)).chain(embeds.iter().filter(|e| e.range.end <= text.len()).map(|e| {
+    let found = markdown::find_math(text).into_iter().map(|m| (m.range, text[m.tex].to_string(), m.display, m.block, m.lines, (m.display, false))).chain(embeds.iter().filter(|e| e.range.end <= text.len()).map(|e| {
         let line = lines.partition_point(|(o, _)| *o <= e.range.start).saturating_sub(1);
-        (e.range.clone(), e.tex.clone(), e.block, e.block, line..line + 1)
+        (e.range.clone(), e.tex.clone(), e.block, e.block, line..line + 1, (e.display, true))
     }));
-    for (range, tex, display, block, mark_lines) in found {
+    for (range, tex, display, block, mark_lines, (written, svg)) in found {
         if (mark_lines.start < raw.end && raw.start < mark_lines.end) || images.iter().any(|(r, _)| r.start < range.end && range.start < r.end) {
             continue;
         }
@@ -291,7 +297,7 @@ pub(crate) fn math_marks(text: &str, base: f32, images: &[(Range<usize>, f32)], 
             _ => (base, theme::palette().text),
         };
         let formula = crate::math::typeset(&tex, em, display);
-        out.push(MathMark { range, block, lines: mark_lines, em, color, formula });
+        out.push(MathMark { range, block, lines: mark_lines, tex, display: written, svg, em, color, formula });
     }
     out.sort_by_key(|m| m.range.start);
     out
@@ -412,6 +418,22 @@ fn paint_math(ui: &Ui, marks: &[MathMark], galley: &Galley, pos: Pos2, resp: &eg
     }
 }
 
+/// The formula of the preview under the point `p` of the screen (the galley is at `pos`, the column ends at `right`): where it is
+/// drawn, or for one that did not typeset, the code that shows it (EDIT-151).
+fn math_mark_hit(marks: &[MathMark], galley: &Galley, pos: Pos2, right: f32, p: Pos2) -> Option<crate::formula_menu::Hit> {
+    let text = &galley.job.text;
+    let under = char_under(galley, pos, p).map(|c| markdown::char_to_byte(text, c));
+    let m = marks.iter().filter(|m| m.range.end <= text.len()).find(|m| {
+        let at = markdown::byte_to_char(text, m.range.start);
+        match &m.formula {
+            Ok(f) if m.block => crate::math::paint::rect_block_in_galley(galley, pos, at, (pos.x, right), f).is_some_and(|r| r.contains(p)),
+            Ok(f) => crate::math::paint::rect_in_galley(galley, pos, at, f).is_some_and(|r| r.expand(1.0).contains(p)),
+            Err(_) => under.is_some_and(|b| m.range.contains(&b)),
+        }
+    })?;
+    Some(crate::formula_menu::Hit::new(&text[m.range.clone()], &m.tex, m.display, m.svg, m.range.clone(), 0))
+}
+
 /// Draw the page-break markers of the preview (EDIT-065) as the dashed rule with its label in the
 /// row their hidden HTML leaves; a marker on a raw line is the HTML as written.
 fn paint_page_breaks(ui: &Ui, galley: &Galley, pos: Pos2, right: f32, raw_lines: Option<&Range<usize>>) {
@@ -437,7 +459,8 @@ pub fn outline_job(title: &str, links: &[(LinkSpan, bool)], base: f32) -> Layout
 /// cursor: the outline and the hits of the search show their text this way (NAV-056).
 pub fn inline_job(title: &str, links: &[(LinkSpan, bool)], base: f32) -> (LayoutJob, Vec<Range<usize>>) {
     // the formula SVGs that the caller named (EDIT-146) are math in a heading, like $…$
-    let embeds: Vec<EmbedFormula> = links.iter().filter(|(l, ok)| l.embed && *ok).filter_map(|(l, _)| crate::math::svg::embedded(&l.target).map(|f| EmbedFormula { range: l.range.clone(), tex: f.tex.clone(), block: false })).collect();
+    let embeds: Vec<EmbedFormula> =
+        links.iter().filter(|(l, ok)| l.embed && *ok).filter_map(|(l, _)| crate::math::svg::embedded(&l.target).map(|f| EmbedFormula { range: l.range.clone(), tex: f.tex.clone(), block: false, display: f.display })).collect();
     let fonts = EditorFonts::uniform(base);
     let job = if embeds.is_empty() { highlight_preview(title, links, &fonts, &[], Some(1..1)) } else { FormatCache::default().highlight_marked(title, links, Marked { cites: &[], embeds: &embeds }, &fonts, &[], Some(1..1)).0 };
     let mut out = LayoutJob::default();
@@ -1970,8 +1993,8 @@ impl NoteEditor {
         // the formula SVGs among the embeds: the preview draws their TeX as math, never the picture (EDIT-146)
         let svg_embeds = if preview.is_some() { crate::math::svg::embeds_of(&self.cache.links, |t| vault.resolve(t, Some(rel)).map(|r| vault.abs(&r))) } else { Default::default() };
         let _formula_scope = crate::math::svg::Scope::set(svg_embeds.clone());
-        let (embed_keys, embed_tex): (Vec<(String, f32)>, Vec<String>) =
-            self.cache.links.iter().filter(|(l, ok)| l.embed && *ok).filter_map(|(l, _)| svg_embeds.get(&l.target).map(|f| ((text[l.range.clone()].to_string(), 0.0), f.tex.clone()))).unzip();
+        let (embed_keys, embed_tex): (Vec<_>, Vec<_>) =
+            self.cache.links.iter().filter(|(l, ok)| l.embed && *ok).filter_map(|(l, _)| svg_embeds.get(&l.target).map(|f| ((text[l.range.clone()].to_string(), 0.0), (f.tex.clone(), f.display)))).unzip();
         // the tables away from the cursor are drawn as grids (EDIT-024); their text is hidden
         let mut tables: Vec<Shown> = Vec::new();
         if let Some(raw) = &preview {
@@ -2108,7 +2131,8 @@ impl NoteEditor {
             let settled = crate::fonts::settled(ctx);
             let marks = cite_cache.get(s, &thesis);
             let cite_ranges = cite::ranges(&marks);
-            let embeds: Vec<EmbedFormula> = remap_images(s, &embed_keys).into_iter().map(|(range, _, n)| EmbedFormula { block: !crate::reader::embed_is_in_a_line(s, &range), tex: embed_tex[n].clone(), range }).collect();
+            let embeds: Vec<EmbedFormula> =
+                remap_images(s, &embed_keys).into_iter().map(|(range, _, n)| EmbedFormula { block: !crate::reader::embed_is_in_a_line(s, &range), tex: embed_tex[n].0.clone(), display: embed_tex[n].1, range }).collect();
             let key = crate::editor_cache::LayoutKey {
                 embeds,
                 cites: crate::fold_ui::hash_of(&format!("{cite_ranges:?}")),
@@ -2208,6 +2232,11 @@ impl NoteEditor {
         };
         paint_numbers(ui, &number_marks.borrow(), (&output.galley, &index), output.galley_pos, &hidden_bytes);
         paint_math(ui, &formula_marks.borrow(), &output.galley, output.galley_pos, resp);
+        // a right click on a formula opens its menu (EDIT-151): at the press, the text box moves its cursor there and the line shows its text then
+        let right_click = ui.input(|i| i.pointer.button_pressed(egui::PointerButton::Secondary).then(|| i.pointer.interact_pos()).flatten()).filter(|p| resp.rect.contains(*p) && ui.ctx().layer_id_at(*p) == Some(ui.layer_id()));
+        if let Some(hit) = right_click.and_then(|p| math_mark_hit(&formula_marks.borrow(), &output.galley, output.galley_pos, resp.rect.right(), p).map(|h| (p, h))) {
+            crate::formula_menu::open(ui.ctx(), hit.0, rel, hit.1);
+        }
         paint_page_breaks(ui, &output.galley, output.galley_pos, resp.rect.right(), preview.as_ref());
         let task_boxes = crate::task_box::paint_in_galley(&ui.painter().with_clip_rect(ui.clip_rect()), (&output.galley, &index), output.galley_pos);
         if let Some(r) = output.cursor_range.filter(|_| resp.has_focus() && self.keep_selection.is_none() && !holding) {
@@ -2339,6 +2368,9 @@ impl NoteEditor {
                 let origin = output.galley_pos + Vec2::new(c.min.x, c.min.y + 1.0);
                 let t = &tables[g.key];
                 crate::table::paint(&painter, origin, &t.laid);
+                if let Some((p, hit)) = right_click.and_then(|p| crate::reader::table_math_hit(&t.laid, origin, p, &crate::table::byte_range(&now_text, &t.block.lines)).map(|h| (p, h))) {
+                    crate::formula_menu::open(ui.ctx(), p, rel, hit);
+                }
                 let shown = crate::table_grid::Shown { id: self.id, ordinal: g.ordinal, origin, laid: &t.laid, table: &t.block.table, meta: &t.block.meta, cells: t.cells };
                 self.grid.show(ui, &shown);
                 self.table_buttons(ui, origin, &t.laid, g.ordinal, &t.block.meta, t.cells);
