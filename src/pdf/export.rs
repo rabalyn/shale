@@ -2304,7 +2304,7 @@ pub(crate) mod tests {
     // spec: PDF-009
     #[test]
     fn lines_of_one_paragraph_are_joined_and_flow_to_the_page_width() {
-        let (v, _) = vault();
+        let (v, _d) = vault();
         let export = |t: &str| export_note(&v, Path::new("Welcome.md"), t, &ExportOptions { title: false, toc: false, ..ExportOptions::for_note() }).unwrap();
         let same = |t: &str, a: &str, b: &str| {
             let bytes = export(t);
@@ -2329,7 +2329,7 @@ pub(crate) mod tests {
     // spec: PDF-009
     #[test]
     fn a_continuation_line_joins_its_list_item_task_or_quote() {
-        let (v, _) = vault();
+        let (v, _d) = vault();
         let bytes = |t: &str| export_note(&v, Path::new("Welcome.md"), t, &ExportOptions { title: false, toc: false, ..ExportOptions::for_note() }).unwrap();
         let b = bytes("- first item\n  goes on here\n- second one\n");
         assert_eq!(line_of(&b, "item "), line_of(&b, "goes "), "an indented line joins its item");

@@ -321,7 +321,7 @@ pub mod tests {
     }
 
     /// A copy of `SAMPLE` in a folder of its own.
-    fn copy_of_sample(tag: &str) -> (PathBuf, PathBuf) {
+    fn copy_of_sample(tag: &str) -> (test_dir::TestDir, PathBuf) {
         let d = tmp(tag);
         let copy = install(SAMPLE, &d.join("data"), "1.0.0").unwrap();
         (d, copy)

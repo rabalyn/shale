@@ -731,7 +731,8 @@ fn upd_006_a_kept_download_is_checked_again_and_a_damaged_one_is_fetched_anew() 
 #[test]
 fn upd_003_an_address_that_is_not_a_release_file_of_shale_is_refused_before_curl_runs() {
     let release = Release { version: "9.9.9".into(), notes: String::new(), assets: release("9.9.9", "linux", "x86_64").assets.into_iter().map(|a| Asset { url: "http://127.0.0.1:1/x".into(), ..a }).collect() };
-    let e = stage(&Source::github(), &release, "linux", "x86_64", &temp("refused"), &AtomicBool::new(false)).unwrap_err();
+    let _stage = temp("refused");
+    let e = stage(&Source::github(), &release, "linux", "x86_64", &_stage, &AtomicBool::new(false)).unwrap_err();
     assert!(e.contains("not a download of Shale: refused"), "{e}");
 }
 
@@ -739,7 +740,8 @@ fn upd_003_an_address_that_is_not_a_release_file_of_shale_is_refused_before_curl
 #[test]
 fn upd_003_a_failed_request_is_an_error_in_words() {
     let github = FakeGithub::start();
-    let backend = pretend_backend(&github, &temp("stage-404"));
+    let _stage = temp("stage-404");
+    let backend = pretend_backend(&github, &_stage);
     let e = (backend.check)(&AtomicBool::new(false)).unwrap_err();
     assert!(e.contains("failed") && e.contains("404"), "{e}");
     github.serve("/repos/rabalyn/shale/releases/latest", "<html>not json</html>");
@@ -1042,7 +1044,8 @@ fn upd_003_the_timings_are_the_ones_the_rules_name() {
 fn upd_003_the_check_is_one_get_of_the_latest_release_with_the_github_accept_header() {
     let github = FakeGithub::start();
     // no release is published: the check fails with a 404, the request is what counts
-    let _ = (pretend_backend(&github, &temp("stage-head")).check)(&AtomicBool::new(false));
+    let _stage = temp("stage-head");
+    let _ = (pretend_backend(&github, &_stage).check)(&AtomicBool::new(false));
     let heads = github.heads();
     assert_eq!(heads.len(), 1, "one request: {heads:?}");
     assert!(heads[0].starts_with("GET /repos/rabalyn/shale/releases/latest "), "{}", heads[0]);
@@ -1407,7 +1410,8 @@ fn upd_010_the_state_installs_a_portable_folder_from_the_pretend_github_in_insta
     let github = FakeGithub::start();
     github.publish("9.9.10", &[("shale-9.9.10-linux-x86_64.tar.gz", tarball(b"#!/bin/sh\necho evil\n"))], true);
     let (dir, kind) = portable("portable-state-bad");
-    let mut st = UpdateState::with(kind, dir.join("shale"), pretend_backend(&github, &temp("stage-state-bad")), true);
+    let _stage = temp("stage-state-bad");
+    let mut st = UpdateState::with(kind, dir.join("shale"), pretend_backend(&github, &_stage), true);
     st.env_off = false;
     st.platform = ("linux", "x86_64");
     st.start_delay = Duration::ZERO;
@@ -1436,7 +1440,8 @@ fn update_doc() -> PathBuf {
 fn dev_032_dataflow_of_the_check_for_a_release() {
     let github = FakeGithub::start();
     github.publish("9.9.9", &[("shale-9.9.9-linux-x86_64.tar.gz", tarball(NEW_PROGRAM))], false);
-    let backend = pretend_backend(&github, &temp("flow-check"));
+    let _stage = temp("flow-check");
+    let backend = pretend_backend(&github, &_stage);
     let flow = crate::dataflow::record(|| assert!((backend.check)(&AtomicBool::new(false)).unwrap().is_some()));
     crate::dataflow::verify_flow(&flow, "update_check", &update_doc());
 }
@@ -1447,7 +1452,8 @@ fn dev_032_dataflow_of_the_check_for_a_release() {
 fn dev_032_dataflow_of_a_download_with_its_checksum() {
     let github = FakeGithub::start();
     github.publish("9.9.9", &[("shale-9.9.9-linux-x86_64.tar.gz", tarball(NEW_PROGRAM))], false);
-    let (backend, release) = get_latest(&github, &temp("flow-download"));
+    let _stage = temp("flow-download");
+    let (backend, release) = get_latest(&github, &_stage);
     let flow = crate::dataflow::record(|| {
         (backend.fetch)(&release, &AtomicBool::new(false)).unwrap();
     });
@@ -1461,7 +1467,8 @@ fn dev_032_dataflow_of_an_install_into_a_portable_folder() {
     let github = FakeGithub::start();
     github.publish("9.9.9", &[("shale-9.9.9-linux-x86_64.tar.gz", tarball(NEW_PROGRAM))], false);
     let (dir, kind) = portable("flow-portable");
-    let (backend, release) = get_latest(&github, &temp("flow-stage-portable"));
+    let _stage = temp("flow-stage-portable");
+    let (backend, release) = get_latest(&github, &_stage);
     let cancel = AtomicBool::new(false);
     let staged = (backend.fetch)(&release, &cancel).unwrap();
     let flow = crate::dataflow::record(|| {
@@ -1482,7 +1489,8 @@ fn dev_032_dataflow_of_an_install_through_install_sh() {
     std::fs::create_dir_all(prefix.join("bin")).unwrap();
     std::fs::write(prefix.join("bin/shale"), OLD_PROGRAM).unwrap();
     let kind = InstallKind::LinuxInstalled { prefix: prefix.to_path_buf(), user_default: false };
-    let (backend, release) = get_latest(&github, &temp("flow-stage-installed"));
+    let _stage = temp("flow-stage-installed");
+    let (backend, release) = get_latest(&github, &_stage);
     let cancel = AtomicBool::new(false);
     let staged = (backend.fetch)(&release, &cancel).unwrap();
     let flow = crate::dataflow::record(|| {
@@ -1550,12 +1558,14 @@ fn upd_022_a_file_changed_after_signing_a_foreign_key_and_a_foreign_name_are_ref
 fn upd_022_a_damaged_checksum_is_reported_before_the_signature_and_a_signature_file_that_is_no_signature_is_refused() {
     let github = FakeGithub::start();
     github.publish_signed("9.9.9", &[(SIGNED_FILE, tarball(NEW_PROGRAM))], true, Sign::Valid);
-    let (backend, release) = get_latest(&github, &temp("stage-sum-first"));
+    let _stage = temp("stage-sum-first");
+    let (backend, release) = get_latest(&github, &_stage);
     assert!(((backend.fetch)(&release, &AtomicBool::new(false))).unwrap_err().contains("is damaged"));
     github.serve(&format!("/dl/{SIGNED_FILE}.sig"), "not a signature");
     github.publish_signed("9.9.9", &[(SIGNED_FILE, tarball(NEW_PROGRAM))], false, Sign::Valid);
     github.serve(&format!("/dl/{SIGNED_FILE}.sig"), "not a signature");
-    let (backend, release) = get_latest(&github, &temp("stage-junk-sig"));
+    let _stage = temp("stage-junk-sig");
+    let (backend, release) = get_latest(&github, &_stage);
     let e = (backend.fetch)(&release, &AtomicBool::new(false)).unwrap_err();
     assert!(e.contains("not signed by the owner") && e.contains("no BEGIN and END"), "{e}");
 }
@@ -1591,7 +1601,8 @@ fn upd_022_a_tampered_release_installs_nothing_through_the_state() {
     let github = FakeGithub::start();
     github.publish_signed("9.9.9", &[(SIGNED_FILE, tarball(b"#!/bin/sh\necho evil\n"))], false, Sign::Tampered);
     let (dir, kind) = portable("portable-tampered");
-    let mut st = UpdateState::with(kind, dir.join("shale"), pretend_backend(&github, &temp("stage-state-tampered")), true);
+    let _stage = temp("stage-state-tampered");
+    let mut st = UpdateState::with(kind, dir.join("shale"), pretend_backend(&github, &_stage), true);
     st.env_off = false;
     st.platform = ("linux", "x86_64");
     st.start_delay = Duration::ZERO;
@@ -1609,7 +1620,8 @@ fn upd_022_an_unsigned_release_in_install_mode_is_announced_not_installed_throug
     let github = FakeGithub::start();
     github.publish_signed("9.9.9", &[(SIGNED_FILE, tarball(NEW_PROGRAM))], false, Sign::Unsigned);
     let (dir, kind) = portable("portable-unsigned");
-    let mut st = UpdateState::with(kind, dir.join("shale"), pretend_backend(&github, &temp("stage-state-unsigned")), true);
+    let _stage = temp("stage-state-unsigned");
+    let mut st = UpdateState::with(kind, dir.join("shale"), pretend_backend(&github, &_stage), true);
     st.env_off = false;
     st.platform = ("linux", "x86_64");
     st.start_delay = Duration::ZERO;

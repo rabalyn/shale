@@ -522,7 +522,7 @@ fn pdf_039_the_export_dialog_has_font_fields_that_start_with_the_note_offer_the_
 #[test]
 fn dialogs_import_makes_the_notes_and_stays_open_on_a_wrong_folder() {
     let mut p = P::new("import", &[]);
-    let outside = p.dir.with_extension("outside");
+    let outside = test_dir::TestDir::new("dialogs-outside");
     std::fs::create_dir_all(&outside).unwrap();
     std::fs::write(outside.join("Meeting notes.txt"), "# Meeting\n\nText from outside\n").unwrap();
     std::fs::write(outside.join("More.txt"), "# More\n").unwrap();
@@ -721,7 +721,7 @@ fn nav_028_calendars_keep_done_refresh_and_cancel_in_view_in_a_short_window() {
 #[test]
 fn nav_028_import_keeps_import_and_cancel_in_view_in_a_short_window() {
     let mut p = P::new("footer-import", &[]);
-    let outside = p.dir.with_extension("footer-outside");
+    let outside = test_dir::TestDir::new("dialogs-footer-outside");
     std::fs::create_dir_all(&outside).unwrap();
     std::fs::write(outside.join("One.md"), "# One\n").unwrap();
     let (items, notes) = crate::import::items_from_paths(&[outside.join("One.md")]);
@@ -877,7 +877,7 @@ const FOOTER_GAP_MAX: f32 = 30.0;
 #[test]
 fn nav_028_import_has_no_empty_band_between_its_content_and_its_footer() {
     let mut p = P::new("band-import", &[]);
-    let outside = p.dir.with_extension("band-outside");
+    let outside = test_dir::TestDir::new("dialogs-band-outside");
     std::fs::create_dir_all(&outside).unwrap();
     std::fs::write(outside.join("One.md"), "# One\n").unwrap();
     let (items, notes) = crate::import::items_from_paths(&[outside.join("One.md")]);
@@ -908,7 +908,7 @@ fn nav_028_import_has_no_empty_band_between_its_content_and_its_footer() {
 #[test]
 fn nav_028_import_opened_again_with_one_item_has_no_empty_band_left_from_many() {
     let mut p = P::new("band-import-again", &[]);
-    let outside = p.dir.with_extension("band-again-outside");
+    let outside = test_dir::TestDir::new("dialogs-band-again-outside");
     std::fs::create_dir_all(&outside).unwrap();
     let many: Vec<_> = (0..12)
         .map(|i| {

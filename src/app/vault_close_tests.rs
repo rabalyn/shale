@@ -123,7 +123,7 @@ fn vault_037_dropping_the_state_of_a_vault_is_one_function() {
 }
 
 /// Two vaults, `a` open and `c` known, and a sync of `a` that runs for `ms`.
-fn with_running_sync(tag: &str, ms: u64) -> (ShaleApp, PathBuf, PathBuf, test_dir::TestDir) {
+fn with_running_sync(tag: &str, ms: u64) -> (test_dir::TestDir, ShaleApp, PathBuf, PathBuf) {
     let b = base(tag);
     let (a, c) = (b.join("a"), b.join("c"));
     make_vault(&a, "a");
@@ -133,7 +133,7 @@ fn with_running_sync(tag: &str, ms: u64) -> (ShaleApp, PathBuf, PathBuf, test_di
     app.open_vault(&a);
     app.sync_test_job(std::time::Duration::from_millis(ms), true);
     assert!(app.sync.running());
-    (app, a, c, b)
+    (b, app, a, c)
 }
 
 /// Frames (the ticks of the window) until `done`.
@@ -152,7 +152,7 @@ fn frames_until(app: &mut ShaleApp, what: &str, done: impl Fn(&ShaleApp) -> bool
 // spec: VAULT-037
 #[test]
 fn vault_037_a_switch_during_a_sync_waits_without_blocking_and_completes_when_the_sync_ends() {
-    let (mut app, a, c, _b) = with_running_sync("sync-switch", 400);
+    let (_b, mut app, a, c) = with_running_sync("sync-switch", 400);
     let t = std::time::Instant::now();
     app.open_vault_in_background(&c, super::vault_load::After::Nothing);
     assert!(t.elapsed() < std::time::Duration::from_millis(300), "the call does not wait for the sync");
@@ -170,7 +170,7 @@ fn vault_037_a_switch_during_a_sync_waits_without_blocking_and_completes_when_th
 // spec: VAULT-036
 #[test]
 fn vault_036_closing_during_a_sync_waits_without_blocking_and_closes_when_the_sync_ends() {
-    let (mut app, a, _c, _b) = with_running_sync("sync-close", 300);
+    let (_b, mut app, a, _c) = with_running_sync("sync-close", 300);
     let t = std::time::Instant::now();
     app.close_vault(&a, Remove::default());
     assert!(t.elapsed() < std::time::Duration::from_millis(200), "the call does not wait for the sync");
@@ -184,7 +184,7 @@ fn vault_036_closing_during_a_sync_waits_without_blocking_and_closes_when_the_sy
 // spec: VAULT-037
 #[test]
 fn vault_037_cancel_drops_the_wait_and_keeps_the_vault_open() {
-    let (mut app, a, c, _b) = with_running_sync("sync-cancel", 300);
+    let (_b, mut app, a, c) = with_running_sync("sync-cancel", 300);
     app.open_vault_in_background(&c, super::vault_load::After::Nothing);
     let id = app.busy.info(&super::vault_close::LEAVE_WAIT).unwrap().id;
     assert!(app.busy.cancel(id));
@@ -200,7 +200,7 @@ fn vault_037_cancel_drops_the_wait_and_keeps_the_vault_open() {
 // spec: VAULT-037
 #[test]
 fn vault_037_a_sync_that_runs_longer_than_the_limit_ends_the_wait_with_a_message_and_keeps_the_vault() {
-    let (mut app, a, c, _b) = with_running_sync("sync-limit", 600);
+    let (_b, mut app, a, c) = with_running_sync("sync-limit", 600);
     app.open_vault_in_background(&c, super::vault_load::After::Nothing);
     app.vault_leave_step(std::time::Instant::now() + std::time::Duration::from_secs(29));
     assert!(app.pending_leave.is_some(), "still within the limit");
@@ -219,7 +219,7 @@ fn vault_037_a_sync_that_runs_longer_than_the_limit_ends_the_wait_with_a_message
 // spec: VAULT-037
 #[test]
 fn vault_037_without_a_sync_the_switch_does_not_wait() {
-    let (mut app, _a, c, _b) = with_running_sync("sync-none", 1);
+    let (_b, mut app, _a, c) = with_running_sync("sync-none", 1);
     frames_until(&mut app, "the sync did not end", |a| !a.sync.running());
     app.open_vault_in_background(&c, super::vault_load::After::Nothing);
     assert!(app.pending_leave.is_none() && app.vault_load.is_loading(), "the load starts at once");

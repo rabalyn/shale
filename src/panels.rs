@@ -1624,7 +1624,7 @@ mod canvas_dialog_tests {
     // spec: DRAW-012, DRAW-013
     #[test]
     fn the_canvas_question_and_its_tick_box() {
-        let (mut app, d) = crate::app::tests::app_with_canvas("canvas-dialog");
+        let (mut app, _d) = crate::app::tests::app_with_canvas("canvas-dialog");
         let canvas = Path::new("Maps/Map.canvas");
         let ctx = egui::Context::default();
         ctx.enable_accesskit();

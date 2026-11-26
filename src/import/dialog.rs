@@ -780,7 +780,8 @@ mod tests {
         let mut d = ImportDialog::new(vec![item(), import::markdown_item("n.md".into(), "x".into())], vec![], String::new(), String::new(), None, false);
         assert!(!d.poll_conversion(), "nothing is running");
         // the job runs pandoc, which is not there: the file fails with the words for it
-        assert_eq!(d.start_conversion(std::env::temp_dir().join("shale-dialog-conv-never-used")), Ok(true));
+        let work = test_dir::TestDir::new("dialog-conv-never-used");
+        assert_eq!(d.start_conversion(work.to_path_buf()), Ok(true));
         let end = std::time::Instant::now() + std::time::Duration::from_secs(20);
         while !d.poll_conversion() {
             assert!(std::time::Instant::now() < end);

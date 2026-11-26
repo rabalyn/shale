@@ -404,7 +404,7 @@ mod tests {
     fn perf_003_a_step_allocates_nothing_once_its_buffers_have_grown() {
         // 40 notes are worked out pair by pair, 700 by quadtree
         for n in [40, 700] {
-            let (v, dir) = vault(n);
+            let (v, _dir) = vault(n);
             let mut g = GraphView::new(false);
             g.rebuild(&v);
             for _ in 0..30 {

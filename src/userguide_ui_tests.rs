@@ -75,7 +75,7 @@ fn open_root(app: &ShaleApp) -> Option<PathBuf> {
 // spec: DEV-050
 #[test]
 fn dev_050_opening_the_guide_is_no_edit_and_f1_opens_an_unchanged_copy_without_asking() {
-    let (mut app, mut hl, dir, copy) = guide_window("same");
+    let (mut app, mut hl, _dir, copy) = guide_window("same");
     f1(&mut hl, &mut app);
     assert_eq!(open_root(&app), Some(copy.clone()));
     // the vault wrote its own state into the copy: still no edit
@@ -132,7 +132,7 @@ fn dev_050_restore_the_original_sets_the_copy_aside_unpacks_the_original_and_ope
 // spec: DEV-050
 #[test]
 fn dev_050_restore_user_guide_in_settings_asks_only_when_there_is_something_to_restore() {
-    let (mut app, mut hl, dir, copy) = guide_window("settings-restore");
+    let (mut app, mut hl, _dir, copy) = guide_window("settings-restore");
     // no copy yet: the guide is made and opened
     app.restore_user_guide();
     hl.settle(&mut app);

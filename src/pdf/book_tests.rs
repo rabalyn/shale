@@ -807,7 +807,7 @@ fn pages_of(v: &Vault, opts: &ExportOptions) -> (Vec<String>, String) {
 // spec: PDF-033
 #[test]
 fn pdf_033_the_front_matter_comes_first_with_roman_page_numbers_and_chapter_1_is_page_1() {
-    let (v, d) = thesis_book("front", "", &FRONT);
+    let (v, _d) = thesis_book("front", "", &FRONT);
     let opts = ExportOptions { title: true, toc: true, page_numbers: true, ..ExportOptions::for_note() };
     let (pages, raw) = pages_of(&v, &opts);
     let page_of = |what: &str| pages.iter().position(|p| p.contains(what)).unwrap_or_else(|| panic!("{what:?} is on no page: {pages:?}"));
@@ -824,26 +824,24 @@ fn pdf_033_the_front_matter_comes_first_with_roman_page_numbers_and_chapter_1_is
     assert!(pages[contents].contains("Abstract") && pages[contents].contains("Declaration"), "{}", pages[contents]);
     // a reader's page labels say the same
     assert!(raw.contains(&format!("/PageLabels << /Nums [0 << /S /r >> {one} << /S /D >>] >>")), "front matter pages {one}");
-    clean(&d);
 }
 
 // spec: PDF-033
 #[test]
 fn pdf_033_front_matter_headings_are_not_numbered_and_the_chapters_after_them_count_from_1() {
-    let (v, d) = thesis_book("front-numbers", "", &FRONT);
+    let (v, _d) = thesis_book("front-numbers", "", &FRONT);
     let (pages, _) = pages_of(&v, &ExportOptions { title: false, toc: true, page_numbers: false, toc_break: false, ..ExportOptions::for_note() });
     let t = pages.concat();
     assert!(t.contains("Abstract") && t.contains("Declaration"), "{t}");
     assert!(!t.contains("1 Abstract") && !t.contains("1  Abstract") && !t.contains("1  Declaration"), "the front matter has no number: {t}");
     assert!(t.contains("1  One") && t.contains("2  Two") && t.contains("3  Three"), "the first chapter is 1: {t}");
     assert!(t.contains("Figure 1.1: First plot"), "{t}");
-    clean(&d);
 }
 
 // spec: PDF-033
 #[test]
 fn pdf_033_an_appendix_chapter_is_lettered_and_its_figures_are_a_1() {
-    let (v, d) = thesis_book("appendix", "", &[("Thesis/Notes.md", APPENDIX), ("Thesis/Notes B.md", "---\nthesis-part: appendix\n---\n# Notes B\n\n![[plot.png|Second extra]]{#fig:more}\n\nBack to @fig:extra.\n")]);
+    let (v, _d) = thesis_book("appendix", "", &[("Thesis/Notes.md", APPENDIX), ("Thesis/Notes B.md", "---\nthesis-part: appendix\n---\n# Notes B\n\n![[plot.png|Second extra]]{#fig:more}\n\nBack to @fig:extra.\n")]);
     let opts = ExportOptions { title: false, toc: true, toc_break: false, page_numbers: false, ..ExportOptions::for_note() };
     let (pages, raw) = pages_of(&v, &opts);
     let t = pages.concat();
@@ -858,14 +856,12 @@ fn pdf_033_an_appendix_chapter_is_lettered_and_its_figures_are_a_1() {
     // the reading order shows it with its letter, before it the chapters with theirs
     let plan = book::plan(&v, Path::new("Thesis")).unwrap();
     assert_eq!(outline(&plan), ["1 One", "2 Two", "3 Three", "A Notes", "B Notes B"]);
-    clean(&d);
 }
 
 // spec: PDF-033
 #[test]
 fn pdf_033_the_plan_puts_the_front_matter_first_without_a_number_and_the_appendix_last() {
-    let (v, d) = thesis_book("plan", "", &[("Thesis/Zz Abstract.md", ABSTRACT), ("Thesis/Notes.md", APPENDIX)]);
+    let (v, _d) = thesis_book("plan", "", &[("Thesis/Zz Abstract.md", ABSTRACT), ("Thesis/Notes.md", APPENDIX)]);
     let plan = book::plan(&v, Path::new("Thesis")).unwrap();
     assert_eq!(outline(&plan), ["– Zz Abstract", "1 One", "2 Two", "3 Three", "A Notes"]);
-    clean(&d);
 }

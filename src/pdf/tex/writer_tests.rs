@@ -461,12 +461,12 @@ fn a_picture_a_drawing_and_a_pdf_are_files_in_the_work_folder_sized_like_the_edi
 #[test]
 fn a_picture_and_a_pdf_outside_the_vault_are_files_in_the_work_folder_and_a_missing_one_is_a_warning() {
     let assets = rich_assets();
-    let (mut v, dir) = temp_vault("outside", &[("Plan.md", b"x")]);
-    let lib = dir.with_file_name(format!("{}-library", dir.file_name().unwrap().to_string_lossy()));
+    let (mut v, _dir) = temp_vault("outside", &[("Plan.md", b"x")]);
+    let lib = test_dir::TestDir::new("outside-library");
     std::fs::create_dir_all(lib.join("My Pics")).unwrap();
     std::fs::write(lib.join("My Pics/pic.png"), &assets[0].1).unwrap();
     std::fs::write(lib.join("doc.pdf"), &assets[2].1).unwrap();
-    v.set_libraries(&[crate::media::outside::Library { name: "Media".into(), path: lib.clone() }]);
+    v.set_libraries(&[crate::media::outside::Library { name: "Media".into(), path: lib.to_path_buf() }]);
     let address = crate::media::testdata::file_address(&lib.join("My Pics/pic.png"));
     let note = format!("## S\n![[@Media/My Pics/pic.png|200]]\n![[@Media/doc.pdf]]\n![x]({address})\nan icon ![[@Media/My Pics/pic.png]] here\n![[@Media/gone.png]]\n![[@Nowhere/a.png]]\nin a line ![[@Media/gone.png]]\n");
     let set = tuda_set(SetSettings { accent: "9c".into(), ..SetSettings::default() });
@@ -481,7 +481,6 @@ fn a_picture_and_a_pdf_outside_the_vault_are_files_in_the_work_folder_and_a_miss
     assert_eq!(names, ["picture-1.png", "document-2.pdf"]);
     assert_eq!(out.warnings, ["missing: @Media/gone.png", "missing: @Nowhere/a.png", "missing: @Media/gone.png"], "a missing file or library is told, not a failure");
     assert!(b.contains("\\textit{[missing: @Nowhere/a.png]}"), "{b}");
-    let _ = std::fs::remove_dir_all(lib);
 }
 
 // spec: TEX-015
