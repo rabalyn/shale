@@ -35,6 +35,8 @@ pub enum Purpose {
     Create,
     /// the folder of the known vault at this path has moved (VAULT-038)
     Locate(PathBuf),
+    /// Open user guide in… (DEV-051): an empty folder that gets the guide
+    Guide,
 }
 
 /// The key under which Open…, Create… and Locate… ask the file picker for their folder.
@@ -46,6 +48,7 @@ impl Purpose {
         match self {
             Purpose::Open => Request::folder("Open a folder as vault").button("Open"),
             Purpose::Create => Request::folder("Create a vault in an empty folder").button("Create").option("Start with sample notes").hint("A folder that does not exist yet is made. Hidden files do not count as content."),
+            Purpose::Guide => Request::folder("Open the user guide in an empty folder").button("Unpack").hint("A folder that does not exist yet is made. Hidden files do not count as content."),
             Purpose::Locate(old) => {
                 let r = Request::folder("Locate the folder of the vault").button("Locate");
                 match old.ancestors().find(|a| a.is_dir()) {
@@ -393,7 +396,7 @@ impl ShaleApp {
     }
 
     /// The folder `path` is chosen: do what the picker is for (`sample`: Create starts with the
-    /// sample notes). Err: it is refused, with the reason.
+    /// user guide as sample notes, DEV-020). Err: it is refused, with the reason.
     pub(crate) fn choose_vault_folder(&mut self, purpose: &Purpose, path: PathBuf, sample: bool) -> Result<(), Refusal> {
         let refuse = |m: String| Err(Refusal { message: m, offer_open: false });
         match purpose {
@@ -402,7 +405,7 @@ impl ShaleApp {
                     return refuse("That folder does not exist.".into());
                 }
             }
-            Purpose::Create => {
+            Purpose::Create | Purpose::Guide => {
                 if path.exists() && !path.is_dir() {
                     return refuse("That is a file, not a folder.".into());
                 }
@@ -413,7 +416,8 @@ impl ShaleApp {
                         Err(e) => return refuse(format!("Could not read the folder: {e}")),
                     }
                 }
-                let made = std::fs::create_dir_all(&path).and_then(|()| if sample { crate::vault::write_sample_vault(&path) } else { Ok(()) });
+                let guide = sample || *purpose == Purpose::Guide;
+                let made = std::fs::create_dir_all(&path).and_then(|()| if guide { crate::userguide::unpack_into(self.guide.files, &path) } else { Ok(()) });
                 if let Err(e) = made {
                     return refuse(format!("Could not create the vault: {e}"));
                 }

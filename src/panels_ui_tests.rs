@@ -1149,6 +1149,26 @@ fn dev_020_the_help_button_in_settings_opens_the_user_guide_as_the_vault() {
     assert_eq!(p.app.vault.as_ref().map(|v| v.root.clone()), Some(copy));
 }
 
+// spec: DEV-050, DEV-051
+#[test]
+fn dev_050_the_help_tab_has_restore_and_open_in_buttons() {
+    let mut p = P::new("userguide-restore", &[]);
+    let root = p.dir.join("guide-data");
+    p.app.guide = crate::userguide::Places { files: crate::userguide::tests::SAMPLE, root: Some(root.clone()) };
+    let copy = crate::userguide::install(crate::userguide::tests::SAMPLE, &root, env!("CARGO_PKG_VERSION")).unwrap();
+    std::fs::write(copy.join("Other.md"), "edited\n").unwrap();
+    p.app.open_settings(SettingsTab::Help);
+    p.look(Show::Modals);
+    p.click(Show::Modals, "Restore user guide…");
+    assert!(matches!(&p.app.modal, Some(crate::app::Modal::UserGuide(e)) if e.changed == ["Other.md"]), "Settings closes and the question is asked");
+    p.app.modal = None;
+    p.app.open_settings(SettingsTab::Help);
+    p.look(Show::Modals);
+    p.click(Show::Modals, "Open user guide in…");
+    assert!(p.app.modal.is_none(), "Settings closes");
+    assert_eq!(p.app.vault_pick, Some(crate::vault_menu::Purpose::Guide), "the folder is asked for");
+}
+
 // spec: VAULT-028
 #[test]
 fn vault_028_settings_vault_checks_names_in_the_background_and_renames_one_or_all_after_a_question() {

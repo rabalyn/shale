@@ -270,6 +270,8 @@ pub enum Modal {
     Export(Box<crate::pdf::export_dialog::ExportDialog>),
     /// the "Export to Word" dialog of a note (DOCX-001)
     ExportDocx(Box<crate::docx_export::dialog::DocxDialog>),
+    /// the user guide copy has edits: open it or restore the original? (DEV-050)
+    UserGuide(Box<crate::userguide::Edits>),
     /// the guided setup of the LaTeX export (TEX-017); its state is `ShaleApp::tex.setup`
     TexSetup,
     Calendars(Box<crate::calendar::dialog::CalendarDialog>),

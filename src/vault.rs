@@ -1684,7 +1684,9 @@ const SAMPLE_CANVAS: &str = r##"{
 	]
 }"##;
 
-/// Write a small welcome vault that shows off links, tasks and a drawing.
+/// Write the made-up demo vault of the screenshots (`--screenshot` without a recipe vault) and the
+/// fixture of many tests: links, tasks and a drawing. It is no longer offered to people: the sample
+/// vault is the user guide (DEV-020, VAULT-021).
 pub fn write_sample_vault(root: &Path) -> io::Result<()> {
     fs::create_dir_all(root.join("Projects"))?;
     let files: [(&str, &str); 6] = [
