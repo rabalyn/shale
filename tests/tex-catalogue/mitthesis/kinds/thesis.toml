@@ -5,7 +5,7 @@ description = "Bachelor's, Master's and doctoral thesis of the MIT (class mitthe
 mapping = "book"
 class = "mitthesis"
 before_class = ["\\DocumentMetadata{lang=en-US,pdfversion=1.7}"]
-options = ["twoside"]
+options = []
 preamble = ["\\usepackage{mitthesis-shale}"]
 
 [[fields]]
@@ -24,24 +24,24 @@ required = true
 key = "department"
 label = "Department"
 command = "MITDepartment"
+required = true
 
 [[fields]]
 key = "degree"
 label = "Degree (for example Master of Science in Physics)"
 command = "MITDegree"
+required = true
 
 [[fields]]
 key = "degree_month"
-label = "Degree month"
+label = "Degree month (empty: the next one)"
 command = "MITDegreeMonth"
-default = "June"
 choices = ["February", "May", "June", "September"]
 
 [[fields]]
 key = "degree_year"
-label = "Degree year"
+label = "Degree year (empty: this year, or the next after September)"
 command = "MITDegreeYear"
-default = "2027"
 
 [[fields]]
 key = "date"
@@ -53,15 +53,17 @@ default = "\\today"
 key = "reviewer"
 label = "Thesis supervisor"
 command = "MITSupervisor"
+required = true
 
 [[fields]]
 key = "reviewer_title"
 label = "Supervisor's title"
 command = "MITSupervisorTitle"
+required = true
 
 [[fields]]
 key = "acceptor"
-label = "Accepted by (name)"
+label = "Accepted by (name; empty: no Accepted by line)"
 command = "MITAcceptor"
 
 [[fields]]

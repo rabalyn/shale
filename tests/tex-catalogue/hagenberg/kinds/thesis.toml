@@ -28,19 +28,21 @@ required = true
 key = "programme"
 label = "Programme (name of the degree programme)"
 command = "programname"
+required = true
 
 [[fields]]
 key = "place"
 label = "Place of study"
 command = "placeofstudy"
+required = true
 
 [[fields]]
 key = "submissiondate"
-label = "Date of submission (YYYY-MM-DD)"
+label = "Date of submission (YYYY-MM-DD; empty or anything else: today)"
 command = "HgbSubmissionDate"
-default = "2027-03-31"
 
 [[fields]]
 key = "reviewer"
 label = "Advisor"
 command = "advisor"
+required = true

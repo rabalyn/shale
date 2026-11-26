@@ -123,7 +123,7 @@ fn render(pdf: &Path, prefix: &Path, first: &str, last: &str) {
     let _ = std::process::Command::new("pdftoppm").args(["-r", "50", "-f", first, "-l", last, "-png"]).arg(pdf).arg(prefix).output();
 }
 
-// spec: TEX-062, TEX-063, TEX-100
+// spec: TEX-062, TEX-063, TEX-100, TEX-101, TEX-102, TEX-104
 #[test]
 #[ignore = "needs the container and the fetched sets: scripts/tex-catalogue.sh fetch, image, run"]
 fn tex_catalogue_tex_062_exports_the_sample_note_through_every_kind_of_every_fetched_set() {

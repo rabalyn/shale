@@ -4,6 +4,23 @@
 \makeatletter
 % \HgbSubmissionDate{2027-07-01} is \dateofsubmission{2027}{07}{01}
 \def\hgb@splitdate#1-#2-#3\relax{\dateofsubmission{#1}{#2}{#3}}
-\newcommand{\HgbSubmissionDate}[1]{\hgb@splitdate#1\relax}
+% a value that is not a date (YYYY-MM-DD) leaves the submission date at today
+\ExplSyntaxOn
+\NewDocumentCommand{\HgbSubmissionDate}{m}{\regex_match:nnT{\A\d{4}-\d{2}-\d{2}\Z}{#1}{\hgb@splitdate#1\relax}}
+\ExplSyntaxOff
+% the template draws a blue frame around every link (a design that shows in print, and it reads as a
+% mistake on screen): no frames
+\hypersetup{hidelinks}
+% Shale writes no \frontmatter and \mainmatter: the title pages and the contents are front matter (roman
+% numbers, the affidavit is not "Chapter 1"), the text starts with arabic page 1 at its first chapter
+\AtBeginDocument{\frontmatter}
+\newif\ifhgb@body \newif\ifhgb@list
+\newcommand{\hgb@startbody}{\ifhgb@body\else\ifhgb@list\else\global\hgb@bodytrue\mainmatter\fi\fi}
+\AddToHook{cmd/@chapter/before}{\hgb@startbody}
+\AddToHook{cmd/@schapter/before}{\hgb@startbody}
+\AddToHook{cmd/maketitle/before}{\hgb@listtrue}\AddToHook{cmd/maketitle/after}{\hgb@listfalse}
+\AddToHook{cmd/tableofcontents/before}{\hgb@listtrue}\AddToHook{cmd/tableofcontents/after}{\hgb@listfalse}
+\AddToHook{cmd/listoffigures/before}{\hgb@listtrue}\AddToHook{cmd/listoffigures/after}{\hgb@listfalse}
+\AddToHook{cmd/listoftables/before}{\hgb@listtrue}\AddToHook{cmd/listoftables/after}{\hgb@listfalse}
 \makeatother
 \endinput

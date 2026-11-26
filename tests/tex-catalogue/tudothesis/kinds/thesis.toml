@@ -4,6 +4,7 @@ name = "Abschlussarbeit"
 description = "Bachelor- und Masterarbeit der TU Dortmund (Klasse tudothesis)"
 mapping = "book"
 class = "tudothesis"
+before_class = ["\\PassOptionsToPackage{hidelinks}{hyperref}"]
 options = ["tucolor", "BCOR=12mm", "parskip=half", "open=any", "cleardoublepage=plain"]
 preamble = ["\\usepackage{fontspec}", "\\usepackage[{language}]{babel}", "\\titlehead{\\includegraphics[height=1.5cm]{tu-logo.pdf}}"]
 

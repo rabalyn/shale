@@ -429,7 +429,10 @@ when there is one), and has these buttons:
   Oberösterreich in Hagenberg, DHBW Mannheim (iodhbwm), kaobook, the Universität Stuttgart (cover and
   dissertation), TU Dortmund (tudothesis), TU Dresden (TUD-Script) and the MIT thesis. Each entry says what it
   is and its licence. If its templates need TeX Live packages that Shale's own TeX Live does not have, the
-  notice of the import names them and **Install its TeX packages** on the set installs them. The first entry:
+  notice of the import names them and **Install its TeX packages** on the set installs them. A field that
+  a template cannot do without (the degree programme of a Hagenberg thesis, the faculty of an HsH one, …) is marked
+  required in the export dialog; every other field may stay empty, and then its line is left out of the title
+  page. The first entry:
   **Import TU Darmstadt (tuda-ci)** imports the corporate design of the TU Darmstadt
   ([tuda-ci](https://github.com/tudace/tuda_latex_templates), 11 kinds: publication, report,
   exercise sheet, thesis, doctoral thesis, slides, letter, poster, scientific poster, leaflet and

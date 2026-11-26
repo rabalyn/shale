@@ -405,3 +405,84 @@ fn tex_100_a_page_that_says_an_error_text_or_a_fixed_year_is_found() {
     assert_eq!(empty_field_problems("Thema B:", 2026).len(), 1);
     assert!((2026..2200).contains(&current_year()));
 }
+
+/// The kind `kind_id` of the fixture `id`, read from `tests/tex-catalogue/`.
+fn fixture_kind(id: &str, kind_id: &str) -> KindManifest {
+    let root = fixtures_dir();
+    read_set(id, &root.join(id)).unwrap().kinds.into_iter().find(|(k, _)| k == kind_id).unwrap_or_else(|| panic!("{id} has no kind {kind_id}")).1
+}
+
+// spec: TEX-101, TEX-102
+#[test]
+fn tex_101_no_kind_of_the_catalogue_has_a_default_that_is_a_year() {
+    let root = fixtures_dir();
+    let mut seen = 0;
+    for id in fixture_ids(&root) {
+        for (kind_id, kind) in read_set(&id, &root.join(&id)).unwrap().kinds {
+            for f in &kind.fields {
+                let chars: Vec<char> = f.default.chars().collect();
+                let year = chars.windows(4).any(|w| w.iter().all(char::is_ascii_digit) && (w[0] == '1' || w[0] == '2'));
+                assert!(!year, "{id}/{kind_id}: the default of {} ({:?}) has a fixed year", f.key, f.default);
+                seen += 1;
+            }
+        }
+    }
+    assert!(seen > 50, "the fields of every fixture were looked at");
+}
+
+// spec: TEX-101
+#[test]
+fn tex_101_the_fields_a_template_cannot_do_without_are_required() {
+    // the templates print an error text, a lone label or a broken sentence for each of these
+    let needed: &[(&str, &[&str])] = &[
+        ("hagenberg", &["programme", "place", "reviewer"]),
+        ("hsh-thesis", &["department", "programme"]),
+        ("mitthesis", &["department", "degree", "reviewer", "reviewer_title"]),
+        ("iodhbwm", &["course"]),
+        ("uni-stuttgart-dissertation", &["birthplace", "faculty", "department", "reviewer", "second_reviewer", "examdate"]),
+    ];
+    for (id, keys) in needed {
+        let kind = fixture_kind(id, "thesis");
+        for key in *keys {
+            let field = kind.fields.iter().find(|f| f.key == *key).unwrap_or_else(|| panic!("{id}: no field {key}"));
+            assert!(field.required, "{id}: {key} is required");
+        }
+    }
+    // and the ones that may stay empty are not
+    for (id, key) in [("hsh-thesis", "group"), ("hsh-thesis", "matrikelnummer"), ("mitthesis", "acceptor"), ("hagenberg", "subtitle")] {
+        let kind = fixture_kind(id, "thesis");
+        if let Some(field) = kind.fields.iter().find(|f| f.key == key) {
+            assert!(!field.required, "{id}: {key} may stay empty");
+        }
+    }
+}
+
+// spec: TEX-102
+#[test]
+fn tex_102_iodhbwm_has_a_subtitle_and_its_own_second_topic() {
+    let kind = fixture_kind("iodhbwm", "thesis");
+    let command = |key: &str| kind.fields.iter().find(|f| f.key == key).and_then(|f| f.command.clone());
+    assert_eq!(command("subtitle").as_deref(), Some("DhbwSubtitle"), "the subtitle follows the title");
+    assert_eq!(command("second_title").as_deref(), Some("DhbwSecondTitle"), "Thema B is a field of its own");
+}
+
+// spec: TEX-103
+#[test]
+fn tex_103_the_kinds_whose_class_loads_hyperref_without_options_hide_the_frames_of_links() {
+    for id in ["tudothesis", "scientific-thesis", "tudscr", "uni-stuttgart-dissertation"] {
+        let kind = fixture_kind(id, "thesis");
+        assert!(kind.before_class.iter().any(|l| l.contains("PassOptionsToPackage{hidelinks}{hyperref}")), "{id}: links have no frames");
+    }
+}
+
+// spec: TEX-104
+#[test]
+fn tex_104_the_wrappers_that_end_a_cover_with_a_blank_page_or_list_the_contents_in_themselves_say_otherwise() {
+    let wrapper = |id: &str, file: &str| std::fs::read_to_string(fixtures_dir().join(id).join("tex").join(file)).unwrap();
+    assert!(wrapper("scientific-thesis", "sthesis-shale.sty").contains("\\vskip 2cm"), "the affirmation is not pushed to a page of its own");
+    assert!(wrapper("kaobook", "kaobook-shale.sty").contains("\\unsettoc{toc}{totoc}"), "the contents are not listed in themselves");
+    assert!(wrapper("hagenberg", "hgb-shale.sty").contains("\\AtBeginDocument{\\frontmatter}"), "the affidavit is front matter");
+    let dissertation = fixture_kind("uni-stuttgart-dissertation", "thesis");
+    assert!(dissertation.preamble.iter().any(|l| l.contains("\\let\\cleardoublepage\\clearpage")), "no blank page after the title page");
+    assert!(!fixture_kind("mitthesis", "thesis").options.iter().any(|o| o == "twoside"), "MIT's thesis is one-sided");
+}
