@@ -278,8 +278,9 @@ Settings → LaTeX.
    Linux and macOS the installer needs `perl`; a computer without it is told so in words before anything is
    downloaded.
 2. **Templates.** **TU Darmstadt (tested version)** is the recommended choice (the version Shale was
-   tested with, its checksum is checked); **The newest version from CTAN**, **From a file or a folder**
-   and **From a GitHub repository** are there for the others. A set that is in the vault already is
+   tested with, its checksum is checked); **A thesis outside the TU Darmstadt (KOMA-Script)** is Shale's
+   own set for a thesis (nothing is downloaded, no logo is needed); **The newest version from CTAN**,
+   **From a file or a folder** and **From a GitHub repository** are there for the others. A set that is in the vault already is
    offered first (**Use this set**). Importing shows its progress and can be cancelled.
 
    ![[setup-templates.png]]
@@ -425,6 +426,11 @@ when there is one), and has these buttons:
   checksum is checked: a different file is refused), makes the class files with docstrip using your
   TeX, and puts the finished set into the vault in one step. A progress bar shows where it is, and
   **Cancel** stops it; a cancelled or failed import leaves the vault as it was.
+- **Import thesis templates (KOMA-Script)** imports Shale's own set "Thesis (KOMA-Script)" for people
+  outside the TU Darmstadt: two kinds, **Thesis (book)** (`scrbook`) and **Thesis (report)** (`scrreprt`),
+  made with the KOMA-Script classes that every TeX Live has. Nothing is downloaded (the files are part of
+  Shale) and the set needs no logo; see "The thesis set" below. **Update set** writes the files of Shale's
+  version again.
 - **Newest TU Darmstadt templates from CTAN** does the same with whatever version CTAN has today. It
   is not pinned and has no checksum, and the kinds were tested with 4.06 only; the page says so.
   CTAN hands the download to one of its mirrors; when that mirror is down or sends a broken file,
@@ -440,11 +446,36 @@ when there is one), and has these buttons:
   the new files are put in place, and your `settings.toml` and your logos are kept.
 - **Choose department logo…** and **Remove department logo** are for the optional logo of your department
   (see "The department logo").
-- **Test page** compiles a small document of the set's publication kind (`pub`) with your TeX and
-  opens the PDF, or shows the readable errors ("package x is missing", `file:line` and the message)
+- **Test page** compiles a small document of the set's publication kind (`pub`; else its first article
+  kind, or for the thesis set its book kind) with your TeX and opens the PDF, or shows the readable errors ("package x is missing", `file:line` and the message)
   and the end of the log.
 - **Remove set…** asks first and then moves the set to the vault's `.trash` (never a hard delete);
   "Restore last deleted" in the file list puts it back.
+
+## The thesis set
+
+The set "Thesis (KOMA-Script)" is for a thesis at any university. It is a folder of your vault,
+`templates/tex/thesis/`, like the TU Darmstadt set, and has two document kinds:
+
+- **Thesis (book)** (`scrbook`) for a long thesis and **Thesis (report)** (`scrreprt`) for a shorter one.
+  Both have a title page, front matter with roman page numbers (the abstract, the declaration and the
+  preface of "A thesis through LaTeX" below), the chapters from page 1, and an appendix whose chapters
+  are lettered A, B, …. The fields are the **title**, **subtitle**, **author**, **supervisor**,
+  **institution** and **date** (empty: today), filled from the properties of the same names (see "How the
+  note becomes the document"). The contents list the lists of figures and tables, the abbreviations and
+  the glossary too.
+- A document gets the settings of the set: the language (`en` or `de`, for the words "Chapter" and
+  "Kapitel", the quotation marks and the hyphenation), the citation style, **the caption above a table
+  and below a figure** (change `table_caption` and `figure_caption` to `above` or `below` when your
+  institute asks for all captions on one side, see "Your choices"), and the fonts XCharter and Roboto
+  (empty `font` and `font_sans` are the Latin Modern of KOMA-Script). A note's own
+  `print-font` properties win over the set's.
+
+Both come with every TeX Live: nothing has to be installed beyond the TeX of Shale. The guided setup
+offers the set on its templates step (**A thesis outside the TU Darmstadt (KOMA-Script)**) and the export
+dialog lists it under **Template set**.
+
+![[export-dialog-thesis-set.png]]
 
 ## The logo
 
@@ -501,7 +532,7 @@ Each set has its own `settings.toml`, which a re-import keeps:
 | `department_logo` | the department logo file in `logo/` (`department_logo.pdf` or `.png`), set by **Choose department logo…** |
 | `citation_style` | `numeric`, `authoryear`, `alphabetic`, `ieee` or `apa`: the citation style of a thesis when the dialog and the note name none (see "A thesis through LaTeX" below); empty: `authoryear` |
 | `table_caption`, `figure_caption` | `above` or `below`: where the caption of tables and of figures stands when the note says nothing; empty: tables above, figures below. A kind's file can have the same keys and then wins over the set |
-| `font`, `font_sans`, `font_mono` | the fonts of the set for the text, the template's sans and the code: a font family name or a vault path to a font file (see "Fonts of the LaTeX export" below); used when a note names none and before the vault's settings; left out of the file while empty |
+| `font`, `font_sans`, `font_mono` | the fonts of the set for the text, the template's sans and the code: a font family name or a vault path to a font file (see "Fonts of the LaTeX export" below); used when a note names none and before the vault's settings; left out of the file while empty. The KOMA-Script set has `font = "XCharter"` and `font_sans = "Roboto"` |
 
 ## Fonts of the LaTeX export
 
@@ -574,7 +605,8 @@ always exported with the built-in engine.
 
 - **Template set** and **Kind** list the sets of the vault ([[PDF]], "template sets") and the kinds
   of the set: publication, report, exercise sheet, thesis, doctoral thesis, slides, letter, poster,
-  scientific poster, leaflet and announcement for TU Darmstadt. A vault without a set says so and
+  scientific poster, leaflet and announcement for TU Darmstadt; Thesis (book) and Thesis (report) for the
+  KOMA-Script set. A vault without a set says so and
   points to Settings → LaTeX → Template sets.
 - The **fields** of the kind are text boxes, filled from the note's properties (below); a field
   with a star must have a value. The page size, margins, text size, title and page numbers are not
@@ -688,6 +720,7 @@ properties fill the fields of the kind:
 | Publication, report | `title`* (the note's name), `subtitle`, `author`*, `date` |
 | Exercise sheet | `title`*, `subtitle`, `author`*, `term`, `sheet`, `date` |
 | Thesis | `title`*, `subtitle`, `author`*, `reviewer`, `department`, `institute`, `group`, `submissiondate`, `examdate` |
+| Thesis (book), Thesis (report) of the KOMA-Script set | `title`* (the note's name), `subtitle`, `author`*, `supervisor`, `institution`, `date` |
 | Doctoral thesis | as the thesis, and `dedication` |
 | Slides | `title`*, `subtitle`, `author`*, `department`, `institute`, `date` |
 | Letter | `recipient`*, `subject`* (the note's name), `sender`, `sender_address`, `date`, `opening`, `closing` |

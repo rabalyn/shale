@@ -312,7 +312,11 @@ section of Settings → Keybindings that holds them.
   11 document kinds (publication, report, exercise sheet, thesis, doctoral thesis, slides, letter,
   poster, scientific poster, leaflet, announcement); the newest version from CTAN, a GitHub repository, a
   zip, a `.tar.gz` or a folder can be imported too (a set Shale has no kinds for is imported without
-  kinds, which are then added by hand). Importing runs as a job with progress and Cancel and never leaves
+  kinds, which are then added by hand). **Import thesis templates (KOMA-Script)** is Shale's own set for a
+  thesis at any university (no download, no logo): **Thesis (book)** (`scrbook`) and **Thesis (report)**
+  (`scrreprt`) with a title page (title, subtitle, author, supervisor, institution, date), roman front
+  matter, chapters from page 1, a lettered appendix, the lists in the contents, XCharter and Roboto, and
+  the caption places of the set's `settings.toml` (TEX-051). Importing runs as a job with progress and Cancel and never leaves
   half a set; **Update set** keeps your settings and logo and moves the old files to the vault's trash;
   **Test page** compiles a small document of the set and opens the PDF; **Remove set…** moves it to the
   trash. The university's logo may not be redistributed: **Choose logo…** copies yours into the set, and
@@ -324,13 +328,15 @@ section of Settings → Keybindings that holds them.
 
   ![Template sets in Settings → LaTeX](userguide/z_media/screenshots/settings-latex-sets.png)
 
+  ![The export dialog with the Thesis (KOMA-Script) set and its title page fields](userguide/z_media/screenshots/export-dialog-thesis-set.png)
+
 - **Guided setup of the LaTeX export** (Settings → LaTeX → **Set up LaTeX export…**, and by itself the first
   time you choose **LaTeX template** in the export dialog of a vault where something is missing; the dialog's
   hints for a missing TeX, template set or logo have a **Set up…** button too) is for people who are not firm in
   TeX but want to use their university's templates. Five steps with a step indicator, Back, Next and Cancel,
   and a green tick on what is done already: **TeX** (found, or installed after you agree: about 100 MB to
   download and 330 MB on disk, with progress and Cancel; the built-in export needs nothing of this),
-  **Templates** (TU Darmstadt, the tested version, the newest from CTAN, a file, a folder or GitHub, or a set
+  **Templates** (TU Darmstadt, the tested version, a thesis set of KOMA-Script that Shale ships, the newest from CTAN, a file, a folder or GitHub, or a set
   you have), **Logo** (the university's logo may not be shipped: the step says where members get it; give it
   by **dropping the file onto the window** or by its path, or choose Later and exports carry a placeholder; an
   optional second field takes your department's logo),

@@ -212,6 +212,26 @@ fn the_templates_step_offers_its_choices_and_imports_with_progress() {
     let _ = std::fs::remove_dir_all(src);
 }
 
+// spec: TEX-017, TEX-051
+#[test]
+fn tex_051_the_templates_step_offers_the_thesis_set_without_a_download_and_the_logo_step_needs_nothing() {
+    let mut t = T::new("su-thesis", usable());
+    open(&mut t, None);
+    for want in ["A thesis outside the TU Darmstadt (KOMA-Script)", "Shale's own templates for a thesis (book or report): no download, no logo needed."] {
+        assert!(t.shows(want), "{want:?} in {:?}", t.painted());
+    }
+    t.click("A thesis outside the TU Darmstadt (KOMA-Script)");
+    assert_eq!(t.app.tex.setup.choice, Choice::Thesis);
+    t.click("Import");
+    t.wait_for_job();
+    t.hl.frames(&mut t.app, 3);
+    assert_eq!(t.app.tex.chosen_set().map(|s| s.id.as_str()), Some("thesis"), "{:?}", t.painted());
+    assert!(t.shows("Using “Thesis (KOMA-Script)” ✓") && t.dir.join("templates/tex/thesis/kinds/thesis-report.toml").is_file(), "{:?}", t.painted());
+    t.click("Next");
+    assert_eq!(step(&t), Step::Logo);
+    assert!(t.shows("“Thesis (KOMA-Script)” needs no logo ✓"), "{:?}", t.painted());
+}
+
 // spec: TEX-017
 #[test]
 fn a_running_import_shows_progress_and_cancel() {

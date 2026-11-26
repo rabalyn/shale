@@ -27,22 +27,12 @@ fn thesis_set_in(language: Language) -> SetInfo {
     SetInfo { id: "thesis".into(), dir: std::env::temp_dir().join("shale-thesis-test-set-never-read"), meta, settings, kinds: vec![("book".into(), kind)], problems: vec![], logo: LogoStatus::NotNeeded, department_logo: None }
 }
 
-// spec: TEX-050, TEX-048, TEX-049, TEX-044, TEX-045, TEX-046, TEX-047, TEX-043
-#[test]
-#[ignore = "needs the container: tests/tex-env/tex-env.sh build"]
-fn tex_env_thesis_sample_compiles_and_every_reference_resolves() {
-    crate::env_lock::hold();
-    let set = thesis_set();
-    let mut opts = ExportOptions::for_note();
-    opts.thesis.list_of_figures = true;
-    opts.thesis.list_of_tables = true;
-    let doc = sample_in(&set, "book", &opts);
-    let engine = container_engine(&mounted_root());
-    let owned: Vec<(&str, &[u8])> = doc.files.iter().map(|(n, b)| (n.as_str(), b.as_slice())).collect();
-    let out = compile_with_set(&engine, &set, "main.tex", &doc.tex, &owned, patient()).unwrap_or_else(|e| panic!("LuaLaTeX failed: {e}\n{}\n--- main.tex:\n{}", e.log_tail, doc.tex));
-    assert!(out.output.warnings.iter().all(|w| !w.contains("stale")), "the numbers settled: {:?}", out.output.warnings);
-    let pages: Vec<String> = page_texts(out.output.pdf).iter().map(|p| p.chars().filter(|c| !c.is_whitespace()).collect()).collect();
-    let text: String = pages.concat();
+/// What the PDF text of the sample thesis (squashed) says, whatever the class: the numbers per
+/// chapter, the citations and the bibliography, the lists, the front matter, the appendix and the
+/// abbreviations (TEX-044 to TEX-050).
+pub(super) fn check_sample_text(text: &str, tex: &str) {
+    // a class that hyphenates breaks words at the end of a line: compare without hyphens
+    let unhyphenated = text.replace('-', "");
     for want in [
         // numbers per chapter, in the language of the note
         "Abbildung1.1",
@@ -79,8 +69,27 @@ fn tex_env_thesis_sample_compiles_and_every_reference_resolves() {
         "Glossar",
         "EinMaßfürdieUnordnung",
     ] {
-        assert!(text.contains(want), "{want} is not in the PDF text:\n{text}\n--- main.tex:\n{}", doc.tex);
+        assert!(unhyphenated.contains(&want.replace('-', "")), "{want} is not in the PDF text:\n{text}\n--- main.tex:\n{tex}");
     }
+}
+
+// spec: TEX-050, TEX-048, TEX-049, TEX-044, TEX-045, TEX-046, TEX-047, TEX-043
+#[test]
+#[ignore = "needs the container: tests/tex-env/tex-env.sh build"]
+fn tex_env_thesis_sample_compiles_and_every_reference_resolves() {
+    crate::env_lock::hold();
+    let set = thesis_set();
+    let mut opts = ExportOptions::for_note();
+    opts.thesis.list_of_figures = true;
+    opts.thesis.list_of_tables = true;
+    let doc = sample_in(&set, "book", &opts);
+    let engine = container_engine(&mounted_root());
+    let owned: Vec<(&str, &[u8])> = doc.files.iter().map(|(n, b)| (n.as_str(), b.as_slice())).collect();
+    let out = compile_with_set(&engine, &set, "main.tex", &doc.tex, &owned, patient()).unwrap_or_else(|e| panic!("LuaLaTeX failed: {e}\n{}\n--- main.tex:\n{}", e.log_tail, doc.tex));
+    assert!(out.output.warnings.iter().all(|w| !w.contains("stale")), "the numbers settled: {:?}", out.output.warnings);
+    let pages: Vec<String> = page_texts(out.output.pdf).iter().map(|p| p.chars().filter(|c| !c.is_whitespace()).collect()).collect();
+    let text: String = pages.concat();
+    check_sample_text(&text, &doc.tex);
     assert!(!text.contains("??") && !text.contains("Rerun"), "an unresolved reference or citation:\n{text}");
     assert_eq!(text.matches("MaschinellesLernen(ML)").count(), 1, "the long form with the short one only at the first use, not in the list:\n{text}");
     assert_eq!(text.matches("Abkürzungsverzeichnis").count(), 2, "the heading and its line of the contents:\n{text}");
@@ -133,4 +142,67 @@ fn tex_env_a_three_chapter_book_has_numbers_per_chapter_cross_references_and_one
     assert_eq!(text.matches("LiterateProgramming").count(), 1, "an entry is printed once, however often it is cited:\n{text}");
     assert_eq!(text.matches("Addison-Wesley").count(), 1, "{text}");
     assert!(!text.contains("??") && !text.contains("Rerun"), "an unresolved reference or citation:\n{text}");
+}
+
+// spec: TEX-051, TEX-059, TEX-049, TEX-048, TEX-050, TEX-047, TEX-044, TEX-045
+#[test]
+#[ignore = "needs the container: tests/tex-env/tex-env.sh build"]
+fn tex_env_the_koma_thesis_set_compiles_the_sample_thesis_with_both_kinds() {
+    use super::fonts::FontInput;
+    use super::pdf_text::font_names;
+    crate::env_lock::hold();
+    // the set as a person has it: imported from Shale's assets into a vault the container sees, in German
+    let root = mounted_root();
+    let vault = root.join(format!("vault-koma-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&vault);
+    std::fs::create_dir_all(&vault).unwrap();
+    let (_, mut set) = super::thesis_set_tests::import_thesis(&vault);
+    set.settings.language = Language::De;
+    let engine = container_engine(&root);
+    for (id, class) in [("thesis-book", "scrbook"), ("thesis-report", "scrreprt")] {
+        let (v, dir) = super::thesis_tests::sample_vault("koma-sample");
+        let plan = crate::pdf::book::plan(&v, std::path::Path::new("Thesis")).unwrap();
+        let mut opts = ExportOptions::for_note();
+        opts.thesis.list_of_figures = true;
+        opts.thesis.list_of_tables = true;
+        let kind = &set.kinds.iter().find(|(i, _)| i == id).unwrap().1;
+        let given = fields(&[("author", "Ada Lovelace"), ("supervisor", "Prof. Babbage"), ("institution", "Analytical University")]);
+        let doc = write_book(&BookRequest { vault: &v, plan: &plan, opts: &opts, set: &set, kind, fields: &given, fonts: Some(&FontInput::default()) }).unwrap_or_else(|e| panic!("{id}: {e}"));
+        let _ = std::fs::remove_dir_all(dir);
+        assert!(doc.tex.contains(&format!("]{{{class}}}")) && doc.tex.contains("\\setmainfont{XCharter}"), "{id}:\n{}", doc.tex);
+        let owned: Vec<(&str, &[u8])> = doc.files.iter().map(|(n, b)| (n.as_str(), b.as_slice())).collect();
+        let out = compile_with_set(&engine, &set, "main.tex", &doc.tex, &owned, super::compile::Options { fonts: doc.fonts.clone(), ..patient() })
+            .unwrap_or_else(|e| panic!("{id}: LuaLaTeX failed: {e}\n{}\n--- main.tex:\n{}", e.log_tail, doc.tex));
+        assert!(out.output.warnings.is_empty() && doc.warnings.is_empty(), "{id}: {:?} {:?}", out.output.warnings, doc.warnings);
+        let fonts = font_names(&out.output.pdf);
+        assert!(fonts.iter().any(|n| n.contains("XCharter")) && fonts.iter().any(|n| n.contains("Roboto")), "{id}: the fonts of the set are embedded: {fonts:?}");
+        let pages: Vec<String> = page_texts(out.output.pdf).iter().map(|p| p.chars().filter(|c| !c.is_whitespace()).collect()).collect();
+        // KOMA-Script hyphenates: the text is compared without the hyphens of broken words
+        let text: String = pages.concat().replace('-', "");
+        // references resolved, the bibliography, the lists and the abbreviations (the same text as with the TU set)
+        check_sample_text(&text, &doc.tex);
+        assert!(!text.contains("??") && !text.contains("Rerun"), "{id}: an unresolved reference or citation:\n{text}");
+        assert_eq!(text.matches("MaschinellesLernen(ML)").count(), 1, "{id}: the long form with the short one only at the first use:\n{text}");
+        // the lists are lines of the contents (`toc=listof`, glossaries-extra `toc`) and have their pages
+        let contents = pages.iter().find(|p| p.starts_with("Inhaltsverzeichnis")).unwrap_or_else(|| panic!("{id}: no contents page:\n{pages:?}"));
+        for list in ["Abkürzungsverzeichnis", "Glossar", "Abbildungsverzeichnis", "Tabellenverzeichnis", "Literaturverzeichnis"] {
+            assert!(contents.contains(list) && text.matches(list).count() >= 2, "{id}: {list} is a line of the contents and a heading:\n{pages:?}");
+        }
+        // the title page: the title, the author, the supervisor with its word in the language, the institution; it is page i
+        for want in ["Samplethesis", "AdaLovelace", "Betreuer:Prof.Babbage", "AnalyticalUniversity"] {
+            assert!(pages[0].contains(want), "{id}: {want} on the title page: {}", pages[0]);
+        }
+        // the front matter has roman page numbers (the chapter is 1, its note is called "01 Introduction"), chapter 1 is page 1, the appendix chapter is lettered A
+        let at = |what: &str| pages.iter().position(|p| p.contains(what)).unwrap_or_else(|| panic!("{id}: {what} is on no page:\n{pages:?}"));
+        let (summary, declaration) = (at("DieseArbeitzeigt"), at("Ichhabediese"));
+        let intro = pages.iter().position(|p| p.starts_with("101Introduction")).unwrap_or_else(|| panic!("{id}: no page starts with chapter 1:\n{pages:?}"));
+        assert!(0 < summary && summary < intro && declaration < intro, "{id}: {summary} {declaration} {intro}");
+        for page in [summary, declaration] {
+            assert!(pages[page].ends_with(&crate::pdf::write::roman(page + 1)), "{id}: page {} ends with its roman number: {}", page + 1, pages[page]);
+        }
+        assert!(pages[intro].ends_with('1') && pages[intro - 1].ends_with(&crate::pdf::write::roman(intro)), "{id}: chapter 1 is page 1, the page before it is roman: {} / {}", pages[intro], pages[intro - 1]);
+        let appendix = pages.iter().position(|p| p.starts_with("AZusätzlicheDaten")).unwrap_or_else(|| panic!("{id}: no page starts with the appendix chapter A:\n{pages:?}"));
+        assert!(appendix > intro, "{id}: the appendix is after the chapters");
+    }
+    let _ = std::fs::remove_dir_all(&vault);
 }
