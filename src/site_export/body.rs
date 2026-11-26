@@ -12,7 +12,7 @@ use crate::markdown::{self, LinkSpan};
 use crate::media::outside::{self, Outside};
 use crate::media::{media_kind, Kind};
 use crate::vault::{FileKind, Shown, Vault};
-use ring::digest;
+use aws_lc_rs::digest;
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::ops::Range;
 use std::path::{Path, PathBuf};

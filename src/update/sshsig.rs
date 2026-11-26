@@ -1,12 +1,12 @@
 //! The signature of a release file (UPD-022, ADR-0037): an SSH signature (`ssh-keygen -Y sign`,
 //! the SSHSIG format of OpenSSH's PROTOCOL.sshsig) made with an ed25519 key whose public half is
-//! built into Shale. The owner signs, Shale only verifies, with `ring` (no other crypto crate).
+//! built into Shale. The owner signs, Shale only verifies, with `aws-lc-rs` (the one crypto implementation, ADR-0045).
 //! Verification checks the magic and version, that the key in the signature is the built-in one,
 //! the namespace, the hash algorithm (`sha512` only) and then the ed25519 signature over the data
 //! that PROTOCOL.sshsig defines, whose hash is made from the file in chunks.
 
-use ring::digest::{self, Context, SHA512};
-use ring::signature::{UnparsedPublicKey, ED25519};
+use aws_lc_rs::digest::{self, Context, SHA512};
+use aws_lc_rs::signature::{UnparsedPublicKey, ED25519};
 use std::io::Read;
 use std::path::Path;
 
@@ -188,7 +188,7 @@ pub fn verify_file(path: &Path, signature: &str, key: &[u8; 32], namespace: &str
 #[cfg(test)]
 pub mod testing {
     use super::*;
-    use ring::signature::{Ed25519KeyPair, KeyPair};
+    use aws_lc_rs::signature::{Ed25519KeyPair, KeyPair};
 
     /// The key pair of a test seed.
     pub fn pair(seed: u8) -> Ed25519KeyPair {
