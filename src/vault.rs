@@ -215,6 +215,10 @@ pub struct Vault {
     /// The SVG files of the vault and the formula each holds, for the search (NAV-075).
     pub formulas: HashMap<PathBuf, FormulaIndex>,
     name_index: HashMap<String, Vec<PathBuf>>,
+    /// The other names of the notes that have any (LINK-020): note -> its `aliases:` as written.
+    aliases: HashMap<PathBuf, Vec<String>>,
+    /// Key ([`name_key`]) of an alias -> the notes that have it, in path order (LINK-020).
+    alias_index: HashMap<String, Vec<PathBuf>>,
     /// Key ([`name_key`]) of a vault path (`projects/plan.md` and `projects/plan`) -> file.
     path_index: HashMap<String, PathBuf>,
     /// The notes that are a cloud client's or Shale's own conflict copy (NET-015), built with the name index.
@@ -757,7 +761,8 @@ impl Vault {
         self.folders = folders;
         if structure_changed || !changed.is_empty() || !drawings_changed.is_empty() {
             self.rebuild_name_index();
-            if structure_changed {
+            let aliases_changed = self.rebuild_aliases();
+            if structure_changed || aliases_changed {
                 self.reparse_all();
             } else {
                 for c in &changed {
@@ -776,6 +781,58 @@ impl Vault {
 
     fn current_drawing_stamp(&self, rel: &Path) -> Option<FileStamp> {
         self.drawings.get(rel).and_then(|d| d.mtime)
+    }
+
+    /// Read the aliases of every note again (LINK-020); whether any note's aliases are not what they
+    /// were, so the links that resolved by an alias or by a name must be resolved again.
+    fn rebuild_aliases(&mut self) -> bool {
+        let mut now: HashMap<PathBuf, Vec<String>> = HashMap::new();
+        for (rel, n) in &self.notes {
+            let a = markdown::aliases(&n.text);
+            if !a.is_empty() && !self.is_shadow_copy(rel) {
+                now.insert(rel.clone(), a);
+            }
+        }
+        let changed = now != self.aliases;
+        self.aliases = now;
+        self.index_aliases();
+        changed
+    }
+
+    /// Make the alias index from `aliases`: an alias that is the note's own name is no second name.
+    fn index_aliases(&mut self) {
+        self.alias_index.clear();
+        for (rel, names) in &self.aliases {
+            let own = self.file(rel).map(|f| name_key(&f.link_name));
+            for a in names {
+                let key = name_key(a);
+                if own.as_deref() != Some(key.as_str()) {
+                    self.alias_index.entry(key).or_default().push(rel.clone());
+                }
+            }
+        }
+        self.alias_index.values_mut().for_each(|v| v.sort_by_cached_key(|p| sort_key(p)));
+    }
+
+    /// The aliases of the note `rel`, as it wrote them (LINK-020).
+    pub fn aliases_of(&self, rel: &Path) -> &[String] {
+        self.aliases.get(rel).map_or(&[], Vec::as_slice)
+    }
+
+    /// Every alias of the vault with its note, in path order (LINK-020): for the link completion.
+    pub fn all_aliases(&self) -> Vec<(&str, &Path)> {
+        let mut out: Vec<(&str, &Path)> = self.aliases.iter().flat_map(|(rel, names)| names.iter().map(move |a| (a.as_str(), rel.as_path()))).collect();
+        out.sort_by_cached_key(|(a, p)| (name_key(a), sort_key(p)));
+        out
+    }
+
+    /// The notes a name finds (LINK-002, LINK-020): the files of that name, or, when there is
+    /// none, the notes that have it as an alias. The flag says which of the two.
+    fn named(&self, key: &str) -> Option<(&Vec<PathBuf>, bool)> {
+        match self.name_index.get(key) {
+            Some(c) => Some((c, false)),
+            None => self.alias_index.get(key).map(|c| (c, true)),
+        }
     }
 
     fn rebuild_name_index(&mut self) {
@@ -969,8 +1026,27 @@ impl Vault {
         }
         self.snapshot.clear();
         Arc::make_mut(self.notes.entry(rel.to_path_buf()).or_default()).text = text.to_string();
-        self.reparse(rel);
+        if self.refresh_aliases(rel, text) {
+            self.reparse_all();
+        } else {
+            self.reparse(rel);
+        }
         self.generation += 1;
+    }
+
+    /// The aliases of the note `rel` after its text became `text`; whether they changed (LINK-020).
+    fn refresh_aliases(&mut self, rel: &Path, text: &str) -> bool {
+        let now = markdown::aliases(text);
+        if self.aliases_of(rel) == now.as_slice() || self.is_shadow_copy(rel) {
+            return false;
+        }
+        if now.is_empty() {
+            self.aliases.remove(rel);
+        } else {
+            self.aliases.insert(rel.to_path_buf(), now);
+        }
+        self.index_aliases();
+        true
     }
 
     /// The notes as a search reads them (QUERY-015), made once and handed out again until the
@@ -1003,7 +1079,7 @@ impl Vault {
             let t = target.trim_start_matches('/');
             return find(normalize_path(Path::new(""), t)).or_else(|| if from.is_some() && !target.starts_with('/') { find(normalize_path(from_dir, t)) } else { None });
         }
-        let cands = self.name_index.get(&name_key(target))?;
+        let (cands, _) = self.named(&name_key(target))?;
         if cands.len() == 1 {
             return Some(cands[0].clone());
         }
@@ -1063,7 +1139,7 @@ impl Vault {
         if t.is_empty() || t.contains('/') {
             return None;
         }
-        let n = self.name_index.get(&name_key(t))?.len();
+        let n = self.named(&name_key(t))?.0.len();
         if n < 2 {
             return None;
         }
@@ -1089,8 +1165,11 @@ impl Vault {
     pub fn link_hint(&self, target: &str, from: Option<&Path>) -> Option<String> {
         let what = |paths: &[PathBuf]| if paths.iter().all(|p| self.file(p).map(|f| f.kind == FileKind::Note).unwrap_or(false)) { "notes" } else { "files" };
         if let Some((n, opens)) = self.ambiguity(target, from) {
-            let all = self.name_index.get(&name_key(target.trim())).cloned().unwrap_or_default();
+            let (all, by_alias) = self.named(&name_key(target.trim())).map(|(c, a)| (c.clone(), a)).unwrap_or_default();
             let shown = self.file(&opens).map(|f| markdown::strip_md_ext(&rel_to_string(&f.rel)).to_string()).unwrap_or_default();
+            if by_alias {
+                return Some(format!("{n} notes have the alias “{}” – opens {shown}", target.trim()));
+            }
             return Some(format!("{n} {} are called “{}” – opens {shown}", what(&all), target.trim()));
         }
         let c = self.fix_candidates(target, from);
@@ -1130,11 +1209,11 @@ impl Vault {
         out
     }
 
-    /// Notes that mention the name of `rel` in plain text without linking it.
+    /// Notes that mention the name of `rel`, or one of its aliases (LINK-020), in plain text without linking it.
     pub fn unlinked_mentions(&self, rel: &Path) -> Vec<(PathBuf, Vec<(usize, String)>)> {
         let Some(f) = self.file(rel) else { return vec![] };
-        let name = name_key(&f.display_name());
-        if name.len() < 3 {
+        let names: Vec<String> = std::iter::once(f.display_name()).chain(self.aliases_of(rel).iter().cloned()).map(|n| name_key(&n)).filter(|n| n.len() >= 3).collect();
+        if names.is_empty() {
             return vec![];
         }
         let mut out = Vec::new();
@@ -1143,28 +1222,33 @@ impl Vault {
                 continue;
             }
             // most notes do not have the name anywhere: one pass over an ASCII text finds that out
-            if n.text.is_ascii() && !n.text.to_ascii_lowercase().contains(&name) {
-                continue;
+            if n.text.is_ascii() {
+                let lower = n.text.to_ascii_lowercase();
+                if !names.iter().any(|name| lower.contains(name.as_str())) {
+                    continue;
+                }
             }
             let link_ranges: Vec<_> = n.links.iter().map(|l| l.range.clone()).collect();
             let mut lines = Vec::new();
             for (li, (off, line)) in markdown::lines_with_offsets(&n.text).into_iter().enumerate() {
                 let lower = name_key(line);
-                if lower.len() != line.len() {
+                let hit = if lower.len() != line.len() {
                     // non-ASCII case folding or normalisation changed lengths; fall back to a simple contains check
-                    if lower.contains(&name) && !n.links.iter().any(|l| l.range.start >= off && l.range.end <= off + line.len()) {
-                        lines.push((li, line.trim().to_string()));
-                    }
-                    continue;
-                }
-                let mut start = 0;
-                while let Some(p) = lower[start..].find(&name) {
-                    let abs = off + start + p;
-                    if !link_ranges.iter().any(|r| r.contains(&abs)) {
-                        lines.push((li, line.trim().to_string()));
-                        break;
-                    }
-                    start += p + name.len();
+                    names.iter().any(|name| lower.contains(name.as_str())) && !n.links.iter().any(|l| l.range.start >= off && l.range.end <= off + line.len())
+                } else {
+                    names.iter().any(|name| {
+                        let mut start = 0;
+                        while let Some(p) = lower[start..].find(name.as_str()) {
+                            if !link_ranges.iter().any(|r| r.contains(&(off + start + p))) {
+                                return true;
+                            }
+                            start += p + name.len();
+                        }
+                        false
+                    })
+                };
+                if hit {
+                    lines.push((li, line.trim().to_string()));
                 }
             }
             if !lines.is_empty() {
@@ -2617,6 +2701,88 @@ mod tests {
         assert_eq!(v.ambiguity("Solo", None), None);
         assert_eq!(v.link_hint("Solo", None), None);
         assert_eq!(v.ambiguity("Projects/Plan", None), None, "a path is never ambiguous");
+    }
+
+    fn aliased(name: &str, props: &str) -> String {
+        format!("---\n{props}\n---\n# {name}\n")
+    }
+
+    // spec: LINK-020
+    #[test]
+    fn link_020_an_alias_resolves_to_its_note_and_a_note_name_wins() {
+        let (v, _d) = vault_with(
+            "alias-res",
+            &[
+                ("Projects/Plan.md", &aliased("Plan", "aliases:\n  - Roadmap\n  - Q4 Ideas")),
+                ("Single.md", &aliased("Single", "alias: Only one")),
+                ("Roadmap Notes.md", &aliased("x", "aliases: [Plan b]")),
+                ("Plan b.md", ""),
+                ("Top.md", "[[roadmap]] [[Only one]] [[Q4 Ideas#Heading]] [[Projects/Roadmap]] [[Plan b]]"),
+            ],
+        );
+        let top = Some(Path::new("Top.md"));
+        assert_eq!(v.resolve("Roadmap", top), Some(PathBuf::from("Projects/Plan.md")), "case is ignored");
+        assert_eq!(v.resolve("Only one", top), Some(PathBuf::from("Single.md")), "`alias:` and one value");
+        assert_eq!(v.resolve("Q4 Ideas", top), Some(PathBuf::from("Projects/Plan.md")));
+        assert_eq!(v.resolve("Projects/Roadmap", top), None, "an alias is a name, never a path");
+        assert_eq!(v.resolve("Plan b", top), Some(PathBuf::from("Plan b.md")), "a note named like the link wins over an alias");
+        assert!(v.exists("Roadmap", top));
+        assert_eq!(v.backlinks(Path::new("Projects/Plan.md")).len(), 1, "a link by an alias is a backlink");
+        let out = v.outgoing(Path::new("Top.md"));
+        assert_eq!(out[0].2, Some(PathBuf::from("Projects/Plan.md")));
+        assert_eq!(v.aliases_of(Path::new("Projects/Plan.md")), ["Roadmap", "Q4 Ideas"]);
+    }
+
+    // spec: LINK-020, LINK-008
+    #[test]
+    fn link_020_two_notes_with_one_alias_are_tied_like_one_name_and_the_tooltip_says_so() {
+        let (v, _d) = vault_with("alias-tie", &[("A/One.md", &aliased("One", "aliases: [Shared]")), ("B/Two.md", &aliased("Two", "aliases: [shared]")), ("B/Three.md", &aliased("Three", "aliases: [Three]")), ("B/Link.md", "")]);
+        assert_eq!(v.resolve("Shared", Some(Path::new("B/Link.md"))), Some(PathBuf::from("B/Two.md")), "the linking note's folder first");
+        assert_eq!(v.resolve("Shared", Some(Path::new("Top.md"))), Some(PathBuf::from("A/One.md")), "then the path");
+        assert_eq!(v.link_hint("Shared", Some(Path::new("Top.md"))).unwrap(), "2 notes have the alias “Shared” – opens A/One");
+        assert_eq!(v.ambiguity("Shared", None).map(|a| a.0), Some(2));
+        assert_eq!(v.link_hint("Three", None), None, "an alias that is the note's own name adds nothing");
+    }
+
+    // spec: LINK-020
+    #[test]
+    fn link_020_editing_the_aliases_changes_what_links_resolve_to() {
+        let (mut v, _d) = vault_with("alias-edit", &[("Note.md", &aliased("Note", "aliases: [Old]")), ("Other.md", "[[Old]] [[New]]")]);
+        let other = Path::new("Other.md");
+        assert_eq!(v.notes[other].resolved, [Some(PathBuf::from("Note.md")), None]);
+        v.set_note_text(Path::new("Note.md"), &aliased("Note", "aliases: [New]"));
+        assert_eq!(v.notes[other].resolved, [None, Some(PathBuf::from("Note.md"))], "links of other notes are resolved again");
+        v.set_note_text(Path::new("Note.md"), "# Note\n");
+        assert_eq!(v.notes[other].resolved, [None, None]);
+        // a change on disk is seen by a rescan
+        fs::write(v.abs(Path::new("Note.md")), aliased("Note", "aliases: [Old]")).unwrap();
+        v.rescan();
+        assert_eq!(v.notes[other].resolved, [Some(PathBuf::from("Note.md")), None]);
+    }
+
+    // spec: LINK-022
+    #[test]
+    fn link_022_unlinked_mentions_find_the_aliases_too() {
+        let (v, _d) = vault_with(
+            "alias-mention",
+            &[("Target.md", &aliased("Target", "aliases: [Bullseye, ab]")), ("Says.md", "Nothing.\nThe BULLSEYE is red.\n"), ("Links.md", "See [[Bullseye]] only."), ("Name.md", "the target here"), ("Short.md", "ab ab")],
+        );
+        let m = v.unlinked_mentions(Path::new("Target.md"));
+        let srcs: Vec<_> = m.iter().map(|m| rel_to_string(&m.0)).collect();
+        assert_eq!(srcs, ["Name.md", "Says.md"], "{m:?}");
+        assert_eq!(m[1].1, [(1, "The BULLSEYE is red.".to_string())]);
+    }
+
+    // spec: VAULT-051
+    #[test]
+    fn vault_051_a_rename_leaves_alias_links_and_a_new_name_that_steals_one_rewrites_it() {
+        let (mut v, _d) = vault_with("alias-rename", &[("Plan.md", &aliased("Plan", "aliases: [Roadmap]")), ("Other.md", &aliased("Other", "aliases: [Taken]")), ("Top.md", "[[Roadmap]] [[Taken|t]] [[Plan]]")]);
+        v.rename(Path::new("Plan.md"), Path::new("Strategy.md"), true).unwrap();
+        assert_eq!(text(&v, "Top.md"), "[[Roadmap]] [[Taken|t]] [[Strategy]]", "the alias link still finds the note");
+        assert_eq!(v.resolve("Roadmap", None), Some(PathBuf::from("Strategy.md")));
+        // a note renamed to an alias of another steals the links: they are rewritten to keep their target
+        v.rename(Path::new("Strategy.md"), Path::new("Taken.md"), true).unwrap();
+        assert_eq!(text(&v, "Top.md"), "[[Roadmap]] [[Other|t]] [[Taken]]");
     }
 
     // spec: VAULT-013, VAULT-016

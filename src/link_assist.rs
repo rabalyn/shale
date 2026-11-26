@@ -638,15 +638,29 @@ impl LinkAssist {
                 labels.push(format!("＋ New contact “{}” in {}", markdown::link_safe_name(qt), self.people_dir.trim().trim_matches('/')));
             }
         } else {
-            let mut items: Vec<(i32, String)> = vault.files.iter().filter(|f| f.kind != crate::vault::FileKind::Other || q.contains('.')).filter_map(|f| markdown::fuzzy_score(q, &f.link_name).map(|s| (s, f.link_name.clone()))).collect();
-            items.sort_by(|a, b| b.0.cmp(&a.0).then(a.1.cmp(&b.1)));
-            items.dedup_by(|a, b| a.1 == b.1);
-            list = items.into_iter().take(8).map(|(_, n)| (n, true)).collect();
-            let qt = q.trim();
-            if !qt.is_empty() && !list.iter().any(|(n, _)| crate::vault::name_key(n) == crate::vault::name_key(qt)) {
-                list.push((qt.to_string(), false));
+            let mut items: Vec<(i32, String, String, String)> = vault
+                .files
+                .iter()
+                .filter(|f| f.kind != crate::vault::FileKind::Other || q.contains('.'))
+                .filter_map(|f| markdown::fuzzy_score(q, &f.link_name).map(|s| (s, f.link_name.clone(), f.link_name.clone(), f.link_name.clone())))
+                .collect();
+            // the aliases of the notes (LINK-020): `Alias → Note`, written `[[Note|Alias]]`
+            for (alias, rel) in vault.all_aliases() {
+                if let (Some(s), Some(f)) = (markdown::fuzzy_score(q, alias), vault.file(rel)) {
+                    let note = if vault.resolve(&f.link_name, None).as_deref() == Some(rel) { f.link_name.clone() } else { markdown::strip_md_ext(&crate::vault::rel_to_string(rel)).to_string() };
+                    items.push((s, alias.to_string(), format!("{alias} → {}", f.link_name), format!("{note}|{alias}")));
+                }
             }
-            labels = list.iter().map(|(n, e)| if *e { n.clone() } else { format!("＋ Create “{n}”") }).collect();
+            items.sort_by(|a, b| b.0.cmp(&a.0).then(a.1.cmp(&b.1)));
+            items.dedup_by(|a, b| a.3 == b.3);
+            let items: Vec<_> = items.into_iter().take(8).collect();
+            labels = items.iter().map(|i| i.2.clone()).collect();
+            list = items.into_iter().map(|i| (i.3, true)).collect();
+            let qt = q.trim();
+            if !qt.is_empty() && !list.iter().any(|(n, _)| crate::vault::name_key(n) == crate::vault::name_key(qt)) && !vault.all_aliases().iter().any(|(a, _)| crate::vault::name_key(a) == crate::vault::name_key(qt)) {
+                list.push((qt.to_string(), false));
+                labels.push(format!("＋ Create “{qt}”"));
+            }
         }
         self.ac_items = list;
         self.ac_new.clear();
@@ -871,5 +885,25 @@ mod tests {
         assert_eq!(assist.ac_items, [("Cafe\u{301}".to_string(), true)], "the note is listed under the name on disk, and no “Create” entry for the same name");
         assist.fill_suggestions(&vault, "Caf\u{e9}s", "");
         assert_eq!(assist.ac_items, [("Caf\u{e9}s".to_string(), false)], "another name is still offered for creation");
+    }
+
+    // spec: LINK-021
+    #[test]
+    fn link_021_the_completion_offers_aliases_as_alias_arrow_note_and_inserts_note_pipe_alias() {
+        let dir = test_dir::TestDir::new("test-alias-assist");
+        std::fs::write(dir.join("Plan.md"), "---\naliases: [Roadmap]\n---\n").unwrap();
+        std::fs::create_dir_all(dir.join("A")).unwrap();
+        std::fs::write(dir.join("A/Dup.md"), "---\nalias: Roadmap two\n---\n").unwrap();
+        std::fs::write(dir.join("Dup.md"), "").unwrap();
+        let vault = Vault::open(&dir).unwrap();
+        let mut assist = LinkAssist::new(egui::Id::unique("alias"));
+        assist.fill_suggestions(&vault, "Roadm", "");
+        assert_eq!(assist.ac_labels, ["Roadmap → Plan", "Roadmap two → Dup", "＋ Create “Roadm”"]);
+        assert_eq!(assist.ac_items[0], ("Plan|Roadmap".to_string(), true));
+        assert_eq!(assist.ac_items[1], ("A/Dup|Roadmap two".to_string(), true), "the path when the name alone finds another file");
+        assist.fill_suggestions(&vault, "Roadmap", "");
+        assert!(assist.ac_items.iter().all(|(_, exists)| *exists), "no “Create” for a name an alias has: {:?}", assist.ac_items);
+        assist.fill_suggestions(&vault, "Plan", "");
+        assert_eq!(assist.ac_items[0], ("Plan".to_string(), true), "the note itself comes first");
     }
 }

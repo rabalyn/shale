@@ -24,6 +24,13 @@ Back to [[Start here]].
   reading view and left out of every export; a rename keeps it in the links. In the LaTeX export, the PDF of a book and the site, a link to a block goes to the block.
 - A link by name (`[[Editor]]`) finds the note wherever it is; a link by path
   (`[[Folder/Note]]`, `./Note`, `../Note`) is exact.
+- **Aliases**: a note whose properties hold `aliases: [Short name, Other name]` (a list, or
+  `aliases: Short name`; `alias:` works too) can be linked by those names: `[[Short name]]` is blue and
+  opens it, and the note's backlinks, the unlinked mentions (the alias in plain text) and the `[[`
+  suggestions know them (an entry `Short name → Note` writes `[[Note|Short name]]`). A note or file
+  with that name wins over an alias; if two notes share an alias, the one in the linking note's folder
+  wins, as with two notes of one name, and the tooltip says so. A name with `/`, `|`, `#`, `[` or `]`
+  cannot be a link and is ignored. A rename keeps such links working.
 - Web links `[text](https://…)` open in your browser. A Markdown link or image may have a title,
   `[x](Note.md "title")`, `[x](Note.md 'title')` or `[x](Note.md (title))`: it is a link like any
   other, and renaming or moving what it points to changes only the address, never the title.

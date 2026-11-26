@@ -951,6 +951,29 @@ pub fn front_matter_values(text: &str) -> Vec<(String, Vec<String>)> {
     out
 }
 
+/// The other names of a note (LINK-020): the values of `aliases:` and `alias:` in its properties
+/// (a list, `[a, b]` or one value), in order, each once (case ignored). A name that a link cannot
+/// hold (it has `/`, `|`, `#`, `[` or `]`, or it is empty) is left out.
+pub fn aliases(text: &str) -> Vec<String> {
+    if !text.starts_with("---") {
+        return vec![];
+    }
+    let mut out: Vec<String> = Vec::new();
+    for (key, values) in front_matter_values(text) {
+        if key != "aliases" && key != "alias" {
+            continue;
+        }
+        for v in values {
+            let v = v.trim();
+            if v.is_empty() || v.contains(['/', '|', '#', '[', ']']) || out.iter().any(|o| o.to_lowercase() == v.to_lowercase()) {
+                continue;
+            }
+            out.push(v.to_string());
+        }
+    }
+    out
+}
+
 /// Headings: (line number, level, title). Fenced code, `$$` math blocks and front matter hold none.
 pub fn find_headings(text: &str) -> Vec<(usize, usize, String)> {
     let mut code = fenced_code_lines(text);

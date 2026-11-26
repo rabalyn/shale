@@ -818,3 +818,15 @@ mod edit_122 {
         }
     }
 }
+
+// spec: LINK-020
+#[test]
+fn link_020_aliases_are_a_list_a_flow_list_or_one_value_and_a_name_a_link_can_hold() {
+    assert_eq!(aliases("---\naliases:\n  - A one\n  - \"B\"\nalias: [c, a ONE]\n---\ntext"), ["A one", "B", "c"], "a list, quotes, `alias:`, each once");
+    assert_eq!(aliases("---\naliases: Only\n---\n"), ["Only"]);
+    assert_eq!(aliases("---\nAliases: X\n---\n"), ["X"], "the key's case is ignored");
+    assert_eq!(aliases("---\naliases: [a/b, c|d, e#f, [g], ok]\n---\n"), ["ok"], "names a link cannot hold");
+    assert_eq!(aliases("---\naliases:\n---\n"), Vec::<String>::new());
+    assert_eq!(aliases("aliases: x\n"), Vec::<String>::new(), "no front matter");
+    assert_eq!(aliases("# T\n---\naliases: x\n---\n"), Vec::<String>::new());
+}

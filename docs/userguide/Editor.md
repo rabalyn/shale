@@ -79,6 +79,12 @@ Shale notices at its next save, which then sets `modified:`. A new note made fro
 `low` or `lowest`. Any other value is ignored. A note with a priority shows it in its folded properties line.
 Boards will show it as a chip and sort by it ([[Settings reference]]).
 
+### Aliases
+
+`aliases:` lists other names of a note, as a list (`- Short name` lines), as `[a, b]` or as one value (`alias:` is
+read too). The links `[[Short name]]` find the note, the `[[` suggestions offer `Short name → Note`, and the unlinked
+mentions find the alias in plain text ([[Notes and links#Links]]).
+
 ## Mail notes
 
 A note imported from a mail (its properties say `type: email`, see [[Import]]) also starts with its quoted replies
