@@ -449,6 +449,8 @@ pub struct Config {
     pub social_accounts: Vec<crate::social::SocialAccountEntry>,
     /// Matrix accounts for the chat view (the session is kept apart from this file).
     pub chat_accounts: Vec<crate::chat::ChatAccountEntry>,
+    /// The folder of the vault that saved and archived chats go into, one folder per account and room below it (CHAT-412).
+    pub chat_archive_folder: String,
     /// The account and feed shown last in the feed view.
     pub social_last: Option<(String, String)>,
     /// Include replies from other people when saving a post (the last choice in the Import dialog).
@@ -561,6 +563,7 @@ impl Default for Config {
             import_leave_out_quoted: false,
             social_accounts: vec![],
             chat_accounts: vec![],
+            chat_archive_folder: "Chat".into(),
             social_last: None,
             social_replies: false,
             social_check_minutes: 5,

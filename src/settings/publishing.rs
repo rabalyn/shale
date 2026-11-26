@@ -15,7 +15,7 @@ use crate::vault_state::PublishSettings;
 use eframe::egui::{self, Ui};
 
 /// The private note types that "all notes" can take in (SITE-056), as the page names them.
-const PRIVATE: [(&str, &str); 4] = [("email", "e-mails"), ("event", "events"), ("post", "posts"), ("person", "contacts")];
+const PRIVATE: [(&str, &str); 5] = [("email", "e-mails"), ("event", "events"), ("post", "posts"), ("chat", "chats"), ("person", "contacts")];
 
 /// A label and a few lines of text, one rule per line.
 fn list_edit(ui: &mut Ui, label: &str, text: &mut String, hint: &str) -> bool {

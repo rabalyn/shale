@@ -1,0 +1,354 @@
+//! The controls of the archive (CHAT-414): the menu of a message, the bar of a selection, the line
+//! that says where the last save went, the room's menu (archive automatically, search), the search
+//! box, the consent prompt, and the archive's part of Settings → Matrix. They only draw and say what
+//! was clicked; the window does it (`app/chat_archive.rs`).
+
+use super::consent;
+use super::search::{self, Hit};
+use super::state::Then;
+use crate::app::muted;
+use crate::chat::state::ChatState;
+use crate::chat::{ChatAccountEntry, ChatRef, EventItem};
+use crate::theme;
+use eframe::egui::{self, Color32, Rect, RichText, Ui};
+use std::path::PathBuf;
+
+/// What a click on a message asked for.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Act {
+    /// save this message
+    Save { event: String, in_thread: bool },
+    /// save the file of this message (with the message)
+    Attachment { event: String, in_thread: bool },
+    /// save the thread of this root
+    Thread { root: String },
+    /// the selection starts here
+    From(String),
+    /// the selection ends here
+    To(String),
+    /// a click with Shift: the start when there is none, else the end
+    Extend(String),
+}
+
+/// The menu of a message (a right click). `start`: the message the selection starts at, when it does.
+pub fn message_menu(ui: &mut Ui, e: &EventItem, in_thread: bool, start: Option<&str>, acts: &mut Vec<Act>, rects: &mut Vec<(String, Rect)>) {
+    let mut item = |ui: &mut Ui, name: &str, label: &str| -> bool {
+        let r = crate::clickable::pointer(ui.button(label));
+        rects.push((format!("{name}:{}", e.event_id), r.rect));
+        if r.clicked() {
+            ui.close();
+        }
+        r.clicked()
+    };
+    if matches!(e.content, crate::chat::Content::State(_)) {
+        ui.label(muted("Room changes are not saved"));
+        return;
+    }
+    if item(ui, "menu-save", "Save to vault") {
+        acts.push(Act::Save { event: e.event_id.clone(), in_thread });
+    }
+    if let Some(a) = super::save::attachment_of(e) {
+        if item(ui, "menu-attachment", &format!("Save {} to vault", crate::social::feed_ui::short(&a.name, 30))) {
+            acts.push(Act::Attachment { event: e.event_id.clone(), in_thread });
+        }
+    }
+    if let crate::chat::Content::Message(m) = &e.content {
+        let text = if m.body.is_empty() { super::save::attachment_of(e).map(|a| a.name.clone()).unwrap_or_default() } else { m.body.clone() };
+        if !text.is_empty() && item(ui, "menu-copy", "Copy text") {
+            ui.ctx().copy_text(text);
+        }
+    }
+    let root = e.thread.as_ref().map(|_| e.event_id.clone()).or_else(|| e.thread_root.clone());
+    if let Some(root) = root {
+        if item(ui, "menu-thread", "Save thread to vault") {
+            acts.push(Act::Thread { root });
+        }
+    }
+    if !in_thread {
+        ui.separator();
+        if item(ui, "menu-from", "Select from here") {
+            acts.push(Act::From(e.event_id.clone()));
+        }
+        if start.is_some_and(|s| s != e.event_id) && item(ui, "menu-to", "Select up to here") {
+            acts.push(Act::To(e.event_id.clone()));
+        }
+    }
+}
+
+/// What the bar of a selection asked for.
+#[derive(Debug, PartialEq, Eq)]
+pub enum Bar {
+    Save,
+    Clear,
+}
+
+/// The bar above the timeline while a selection is going on. `count`: the messages in it (0: only its
+/// start is chosen).
+pub fn selection_bar(ui: &mut Ui, count: usize, rects: &mut Vec<(String, Rect)>) -> Option<Bar> {
+    let mut out = None;
+    egui::Frame::new().fill(theme::palette().highlight_bg).corner_radius(egui::CornerRadius::same(4)).inner_margin(egui::Margin::symmetric(8, 4)).show(ui, |ui| {
+        ui.horizontal(|ui| {
+            if count == 0 {
+                ui.label("Selection started. Shift-click the last message, or right-click it and choose “Select up to here”.");
+            } else {
+                ui.label(format!("{count} {} selected", if count == 1 { "message" } else { "messages" }));
+                let r = crate::clickable::pointer(ui.button("Save to vault"));
+                rects.push(("selection-save".into(), r.rect));
+                if r.clicked() {
+                    out = Some(Bar::Save);
+                }
+            }
+            let r = crate::clickable::pointer(ui.small_button("Clear"));
+            rects.push(("selection-clear".into(), r.rect));
+            if r.clicked() {
+                out = Some(Bar::Clear);
+            }
+        });
+    });
+    out
+}
+
+/// What the line about the last save asked for.
+#[derive(Debug, PartialEq, Eq)]
+pub enum Strip {
+    Open(PathBuf),
+    Dismiss,
+}
+
+/// "Saved … as <note>   Open   ×": the toast of a save that stays until it is dismissed, with a link to the note.
+pub fn saved_strip(ui: &mut Ui, saved: &(PathBuf, String), rects: &mut Vec<(String, Rect)>) -> Option<Strip> {
+    let mut out = None;
+    ui.horizontal(|ui| {
+        ui.label(RichText::new(&saved.1).size(12.5).color(theme::palette().muted));
+        let name = crate::markdown::strip_md_ext(&saved.0.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default()).to_string();
+        let r = crate::clickable::pointer(ui.add(egui::Button::new(RichText::new(format!("Open {name}")).size(12.5).color(theme::palette().link)).frame(false)));
+        rects.push(("saved-open".into(), r.rect));
+        if r.clicked() {
+            out = Some(Strip::Open(saved.0.clone()));
+        }
+        let r = crate::clickable::pointer(ui.small_button("×"));
+        rects.push(("saved-dismiss".into(), r.rect));
+        if r.clicked() {
+            out = Some(Strip::Dismiss);
+        }
+    });
+    out
+}
+
+/// What the room's menu asked for.
+#[derive(Debug, PartialEq, Eq)]
+pub enum Menu {
+    ToggleAuto,
+    ToggleSearch,
+}
+
+/// The ⋯ menu of a room's header.
+pub fn room_menu(ui: &mut Ui, auto_on: bool, rects: &mut Vec<(String, Rect)>) -> Option<Menu> {
+    let mut out = None;
+    let r = ui.menu_button(RichText::new("⋯").size(16.0).color(theme::palette().muted), |ui| {
+        let auto = crate::clickable::pointer(ui.button(if auto_on { "✓ Archive this room automatically" } else { "Archive this room automatically" }));
+        rects.push(("menu-auto".into(), auto.rect));
+        if auto.clicked() {
+            out = Some(Menu::ToggleAuto);
+            ui.close();
+        }
+        let find = crate::clickable::pointer(ui.button("Search messages"));
+        rects.push(("menu-search".into(), find.rect));
+        if find.clicked() {
+            out = Some(Menu::ToggleSearch);
+            ui.close();
+        }
+    });
+    rects.push(("room-menu".into(), r.response.rect));
+    out
+}
+
+/// The search box over the loaded messages and its hits. A click on a hit returns it.
+pub fn search_panel(ui: &mut Ui, st: &mut ChatState, chat: &ChatRef, rects: &mut Vec<(String, Rect)>) -> Option<Hit> {
+    let mut clicked = None;
+    ui.horizontal(|ui| {
+        let r = ui.add(egui::TextEdit::singleline(&mut st.archive.search).desired_width(260.0).hint_text("Search the loaded messages (from:, in:)"));
+        rects.push(("search-box".into(), r.rect));
+        let r = crate::clickable::pointer(ui.small_button("Close"));
+        rects.push(("search-close".into(), r.rect));
+        if r.clicked() {
+            st.archive.search_open = false;
+        }
+    });
+    let hits = search::search(st, &st.archive.search, None);
+    if !st.archive.search.trim().is_empty() {
+        ui.label(muted(format!("{} found in the messages loaded in this window; archived messages are found by the search of the vault", hits.len())).size(12.0));
+    }
+    egui::ScrollArea::vertical().max_height(180.0).id_salt(("chat-search", &chat.account)).show(ui, |ui| {
+        for h in &hits {
+            let label = format!("{} · {} · {}", h.room_name, h.sender, super::super::item_ui::clock(h.ts));
+            ui.horizontal(|ui| {
+                ui.label(RichText::new(label).size(12.0).color(theme::palette().muted));
+                let r = crate::clickable::pointer(ui.add(egui::Button::new(RichText::new(&h.snippet).size(13.0).color(theme::palette().link)).frame(false)));
+                rects.push((format!("hit:{}", h.event_id), r.rect));
+                if r.clicked() {
+                    clicked = Some(h.clone());
+                }
+            });
+        }
+    });
+    ui.separator();
+    clicked
+}
+
+/// The red warning of the consent, as mail shows it (MAIL-180).
+pub fn banner(ui: &mut Ui, rects: &mut Vec<(String, Rect)>) {
+    let red = Color32::from_rgb(200, 40, 40);
+    let r = egui::Frame::new().fill(Color32::from_rgb(90, 20, 20)).stroke(egui::Stroke::new(2.0, red)).corner_radius(egui::CornerRadius::same(4)).inner_margin(egui::Margin::same(10)).show(ui, |ui| {
+        ui.set_width(ui.available_width());
+        ui.label(RichText::new("SAVED CHATS ARE STORED AS PLAIN TEXT IN YOUR VAULT").strong().size(15.0).color(Color32::from_rgb(255, 150, 150)));
+        ui.label(RichText::new("End-to-end encrypted messages are decrypted when they are saved: the notes hold their text unencrypted, in the vault, in its sync, history and backups, and in everything that reads the vault (the search, a published site). Full-disk encryption is what protects them. Nothing is saved before you agree, and withdrawing the consent stops the automatic archive but deletes no note.").color(theme::palette().text).size(12.5));
+    });
+    rects.push(("archive-banner".into(), r.response.rect));
+}
+
+/// What the consent fields asked for.
+#[derive(Debug, PartialEq, Eq)]
+pub enum Consent {
+    Give,
+    Withdraw,
+}
+
+/// The consent of an account: its state, and the field to type it in. `typed` is what is typed.
+pub fn consent_fields(ui: &mut Ui, e: &ChatAccountEntry, typed: &mut String, rects: &mut Vec<(String, Rect)>) -> Option<Consent> {
+    let mut out = None;
+    if let Some(when) = &e.archive_consent {
+        ui.horizontal(|ui| {
+            ui.label(RichText::new(format!("Saving chats into the vault is allowed (agreed {when}).")).color(theme::palette().tag));
+            let r = crate::clickable::pointer(ui.small_button("Withdraw consent"));
+            rects.push((format!("consent-withdraw:{}", e.id), r.rect));
+            if r.clicked() {
+                out = Some(Consent::Withdraw);
+            }
+        });
+    } else {
+        ui.label("To allow saving chats into the vault, type exactly:");
+        ui.label(RichText::new(consent::phrase()).strong().color(theme::palette().text_strong));
+        ui.horizontal(|ui| {
+            let r = ui.add(egui::TextEdit::singleline(typed).desired_width(300.0).hint_text("type the sentence above"));
+            rects.push((format!("consent-phrase:{}", e.id), r.rect));
+            let r = ui.add_enabled(consent::typed_ok(typed), egui::Button::new("Allow"));
+            rects.push((format!("consent-give:{}", e.id), r.rect));
+            if r.clicked() {
+                out = Some(Consent::Give);
+            }
+        });
+    }
+    out
+}
+
+/// What the consent prompt of a save asked for.
+#[derive(Debug, PartialEq, Eq)]
+pub enum PromptAsk {
+    Allow,
+    Cancel,
+}
+
+/// The window that asks for the consent when something is saved before it was given.
+pub fn prompt(ctx: &egui::Context, st: &mut ChatState, entries: &[ChatAccountEntry]) -> Option<(String, String, Option<Then>, PromptAsk)> {
+    let p = st.archive.prompt.as_mut()?;
+    let name = entries.iter().find(|e| e.id == p.account).map(|e| e.user_id.clone()).unwrap_or_default();
+    let mut rects = vec![];
+    let mut ask = None;
+    egui::Window::new("Save chats into the vault?").id(egui::Id::unique(("chat", "archive-consent"))).order(egui::Order::Foreground).collapsible(false).resizable(false).anchor(egui::Align2::CENTER_CENTER, [0.0, 0.0]).show(ctx, |ui| {
+        ui.set_max_width(480.0);
+        ui.label(format!("{name} has not allowed this yet."));
+        banner(ui, &mut rects);
+        ui.add_space(6.0);
+        ui.label("Type exactly:");
+        ui.label(RichText::new(consent::phrase()).strong().color(theme::palette().text_strong));
+        let r = ui.add(egui::TextEdit::singleline(&mut p.typed).desired_width(320.0).hint_text("type the sentence above"));
+        rects.push(("prompt-phrase".into(), r.rect));
+        ui.horizontal(|ui| {
+            let r = ui.add_enabled(consent::typed_ok(&p.typed), egui::Button::new("Allow"));
+            rects.push(("prompt-allow".into(), r.rect));
+            if r.clicked() {
+                ask = Some(PromptAsk::Allow);
+            }
+            let r = ui.button("Cancel");
+            rects.push(("prompt-cancel".into(), r.rect));
+            if r.clicked() {
+                ask = Some(PromptAsk::Cancel);
+            }
+        });
+    });
+    st.rects.extend(rects);
+    let p = st.archive.prompt.as_ref()?;
+    let (account, typed) = (p.account.clone(), p.typed.clone());
+    ask.map(|a| (account, typed, st.archive.prompt.take().and_then(|p| p.then), a))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::chat::archive::render::tests::demo_event;
+
+    fn run(f: impl FnMut(&mut Ui)) {
+        let ctx = egui::Context::default();
+        let mut f = f;
+        let mut out = ctx.run_ui(egui::RawInput::default(), |ui| f(ui));
+        out.textures_delta.clear();
+    }
+
+    // spec: CHAT-414, CHAT-403
+    #[test]
+    fn the_menu_of_a_message_offers_what_the_message_has_and_a_room_change_offers_nothing() {
+        let mut names = vec![];
+        let mut acts = vec![];
+        run(|ui| {
+            let mut rects = vec![];
+            message_menu(ui, &demo_event("report.pdf"), false, None, &mut acts, &mut rects);
+            names = rects.iter().map(|r| r.0.split(':').next().unwrap().to_string()).collect();
+        });
+        assert_eq!(names, ["menu-save", "menu-attachment", "menu-copy", "menu-from"], "a file, no thread, no start yet");
+        let mut names = vec![];
+        run(|ui| {
+            let mut rects = vec![];
+            let root = crate::chat::fake::FakeData::demo(1_800_000_000).events[crate::chat::fake::DEV].iter().find(|e| e.event_id == crate::chat::fake::THREAD_ROOT).unwrap().clone();
+            message_menu(ui, &root, false, Some("$start"), &mut acts, &mut rects);
+            names = rects.iter().map(|r| r.0.split(':').next().unwrap().to_string()).collect();
+        });
+        assert_eq!(names, ["menu-save", "menu-copy", "menu-thread", "menu-from", "menu-to"]);
+        let mut names = vec![];
+        run(|ui| {
+            let mut rects = vec![];
+            message_menu(ui, &demo_event("Back from lunch"), true, Some("$start"), &mut acts, &mut rects);
+            names = rects.iter().map(|r| r.0.split(':').next().unwrap().to_string()).collect();
+        });
+        assert_eq!(names, ["menu-save", "menu-copy"], "in a thread panel there is no selection");
+        assert!(acts.is_empty());
+    }
+
+    // spec: CHAT-414
+    #[test]
+    fn the_bar_shows_the_count_and_the_consent_fields_follow_the_state() {
+        let mut got = (None, None, None, None);
+        run(|ui| {
+            let mut rects = vec![];
+            selection_bar(ui, 0, &mut rects);
+            got.0 = Some(rects.iter().map(|r| r.0.clone()).collect::<Vec<_>>());
+            let mut rects = vec![];
+            selection_bar(ui, 3, &mut rects);
+            got.1 = Some(rects.iter().map(|r| r.0.clone()).collect::<Vec<_>>());
+            let mut rects = vec![];
+            let mut typed = String::new();
+            consent_fields(ui, &crate::chat::fake::entry(), &mut typed, &mut rects);
+            got.2 = Some(rects.iter().map(|r| r.0.clone()).collect::<Vec<_>>());
+            let mut e = crate::chat::fake::entry();
+            e.archive_consent = Some("2026-11-20 10:00".into());
+            let mut rects = vec![];
+            consent_fields(ui, &e, &mut typed, &mut rects);
+            got.3 = Some(rects.iter().map(|r| r.0.clone()).collect::<Vec<_>>());
+        });
+        assert_eq!(got.0.unwrap(), ["selection-clear"]);
+        assert_eq!(got.1.unwrap(), ["selection-save", "selection-clear"]);
+        let a = crate::chat::fake::entry().id;
+        assert_eq!(got.2.unwrap(), [format!("consent-phrase:{a}"), format!("consent-give:{a}")]);
+        assert_eq!(got.3.unwrap(), [format!("consent-withdraw:{a}")]);
+    }
+}

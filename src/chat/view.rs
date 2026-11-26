@@ -3,6 +3,8 @@
 //! Read-only: there is no composer. Nothing waits: a timeline that has not arrived shows a
 //! spinner, and everything a click asks for is sent to the source after the frame.
 
+use super::archive::state::{Request, Select, Then, What};
+use super::archive::ui as aui;
 use super::item_ui::{self, Cx, Out};
 use super::media::MediaCache;
 use super::sidebar_pane;
@@ -12,7 +14,8 @@ use super::*;
 use crate::app::muted;
 use crate::theme;
 use eframe::egui::{self, RichText, Ui, Vec2};
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
+use std::path::PathBuf;
 
 /// How far from the visible part an item is drawn rather than kept as an empty space.
 const FAR: f32 = 600.0;
@@ -42,6 +45,14 @@ pub enum Ask {
     Accounts,
     /// show this room, in this tab or in a new one
     Open { chat: ChatRef, new_tab: bool },
+    /// save messages into the vault (CHAT-403)
+    Archive(Request),
+    /// switch the automatic archive of a room on or off (CHAT-409)
+    Auto { chat: ChatRef, on: bool },
+    /// the consent was typed in the prompt (CHAT-400): what goes on after it
+    Consent { account: String, typed: String, then: Option<Then> },
+    /// open a note that was written
+    OpenNote(PathBuf),
 }
 
 fn find<'a>(accounts: &'a [AccountRt], id: &str) -> Option<&'a AccountRt> {
@@ -54,8 +65,11 @@ pub fn show(ui: &mut Ui, st: &mut ChatState, entries: &[ChatAccountEntry], tab: 
     let mut asks = vec![];
     let known = |c: &ChatRef| entries.iter().any(|e| e.id == c.account);
     match tab.chat.as_ref().filter(|c| known(c)) {
-        Some(chat) if find(&st.accounts, &chat.account).is_some_and(|a| !a.rooms.loaded || a.rooms.get(&chat.room).is_some()) => room_view(ui, st, chat),
+        Some(chat) if find(&st.accounts, &chat.account).is_some_and(|a| !a.rooms.loaded || a.rooms.get(&chat.room).is_some()) => room_view(ui, st, entries, chat, &mut asks),
         other => start(ui, st, entries, other.map(|c| c.account.as_str()), &mut asks),
+    }
+    if let Some((account, typed, then, aui::PromptAsk::Allow)) = aui::prompt(ui.ctx(), st, entries) {
+        asks.push(Ask::Consent { account, typed, then });
     }
     asks
 }
@@ -93,8 +107,11 @@ fn start(ui: &mut Ui, st: &mut ChatState, entries: &[ChatAccountEntry], account:
     });
 }
 
-fn room_view(ui: &mut Ui, st: &mut ChatState, chat: &ChatRef) {
+fn room_view(ui: &mut Ui, st: &mut ChatState, entries: &[ChatAccountEntry], chat: &ChatRef, asks: &mut Vec<Ask>) {
     st.open_room(&chat.account, &chat.room);
+    let no_ids = HashSet::new();
+    let (selected, start) = (super::archive::state::selected_ids(st, chat), st.archive.selection.get(chat).filter(|s| s.to.is_none()).map(|s| s.from.clone()));
+    let auto_on = entries.iter().find(|e| e.id == chat.account).is_some_and(|e| super::archive::consent::auto_since(e, &chat.room).is_some());
     let thread = st.open_threads.get(&(chat.account.clone(), chat.room.clone())).cloned();
     let mut out = Out::default();
     let mut close_thread = false;
@@ -112,7 +129,7 @@ fn room_view(ui: &mut Ui, st: &mut ChatState, chat: &ChatRef) {
             });
             ui.separator();
             if let Some(a) = find(&st.accounts, &chat.account) {
-                if timeline(ui, a, &id, &st.media, &mut st.view, &mut out, true) {
+                if timeline(ui, a, &id, &st.media, &mut st.view, &mut out, Sel { ids: &no_ids, start: None, in_thread: true }) {
                     want_pages.push(id.clone());
                 }
             }
@@ -129,11 +146,44 @@ fn room_view(ui: &mut Ui, st: &mut ChatState, chat: &ChatRef) {
                 if !r.topic.is_empty() {
                     ui.label(muted(&r.topic));
                 }
+                match aui::room_menu(ui, auto_on, &mut out.rects) {
+                    Some(aui::Menu::ToggleAuto) => asks.push(Ask::Auto { chat: chat.clone(), on: !auto_on }),
+                    Some(aui::Menu::ToggleSearch) => st.archive.search_open = !st.archive.search_open,
+                    None => {}
+                }
             });
         }
         sidebar_pane::status(ui, a);
         ui.separator();
-        if timeline(ui, a, &id, &st.media, &mut st.view, &mut out, false) {
+    }
+    // the archive's line, the bar of a selection and the search (CHAT-414)
+    if let Some(saved) = st.archive.saved.clone() {
+        match aui::saved_strip(ui, &saved, &mut out.rects) {
+            Some(aui::Strip::Open(p)) => asks.push(Ask::OpenNote(p)),
+            Some(aui::Strip::Dismiss) => st.archive.saved = None,
+            None => {}
+        }
+    }
+    if let Some(sel) = st.archive.selection.get(chat).cloned() {
+        match aui::selection_bar(ui, selected.len(), &mut out.rects) {
+            Some(aui::Bar::Save) => {
+                if let Some(to) = sel.to {
+                    asks.push(Ask::Archive(Request { chat: chat.clone(), in_thread: None, what: What::Range { from: sel.from, to } }));
+                }
+            }
+            Some(aui::Bar::Clear) => {
+                st.archive.selection.remove(chat);
+            }
+            None => {}
+        }
+    }
+    if st.archive.search_open {
+        if let Some(hit) = aui::search_panel(ui, st, chat, &mut out.rects) {
+            asks.push(Ask::Open { chat: hit.chat, new_tab: false });
+        }
+    }
+    if let Some(a) = find(&st.accounts, &chat.account) {
+        if timeline(ui, a, &id, &st.media, &mut st.view, &mut out, Sel { ids: &selected, start: start.as_deref(), in_thread: false }) {
             want_pages.push(id.clone());
         }
     }
@@ -156,11 +206,40 @@ fn room_view(ui: &mut Ui, st: &mut ChatState, chat: &ChatRef) {
     for id in want_pages {
         st.paginate(&chat.account, &id);
     }
+    for act in std::mem::take(&mut out.archive) {
+        let request = |what: What, in_thread: bool| Request { chat: chat.clone(), in_thread: thread.clone().filter(|_| in_thread), what };
+        match act {
+            aui::Act::From(id) => {
+                st.archive.selection.insert(chat.clone(), Select { from: id, to: None });
+            }
+            aui::Act::To(id) => {
+                if let Some(s) = st.archive.selection.get_mut(chat) {
+                    s.to = Some(id);
+                }
+            }
+            aui::Act::Extend(id) => match st.archive.selection.get_mut(chat) {
+                Some(s) => s.to = Some(id),
+                None => {
+                    st.archive.selection.insert(chat.clone(), Select { from: id, to: None });
+                }
+            },
+            aui::Act::Save { event, in_thread } => asks.push(Ask::Archive(request(What::Range { from: event.clone(), to: event }, in_thread))),
+            aui::Act::Attachment { event, in_thread } => asks.push(Ask::Archive(request(What::Attachment { event }, in_thread))),
+            aui::Act::Thread { root } => asks.push(Ask::Archive(request(What::Thread { root }, false))),
+        }
+    }
     st.rects.extend(out.rects);
 }
 
 /// One timeline in a scroll area. True when its top is reached and older items should be asked for.
-fn timeline(ui: &mut Ui, a: &AccountRt, id: &TimelineId, media: &MediaCache, mem: &mut ViewMem, out: &mut Out, in_thread: bool) -> bool {
+/// What a timeline is drawn with: the selection, and whether it is a thread's panel.
+struct Sel<'a> {
+    ids: &'a HashSet<String>,
+    start: Option<&'a str>,
+    in_thread: bool,
+}
+
+fn timeline(ui: &mut Ui, a: &AccountRt, id: &TimelineId, media: &MediaCache, mem: &mut ViewMem, out: &mut Out, sel: Sel) -> bool {
     let Some(tl) = a.timelines.get(id).filter(|t| t.loaded) else {
         if let Some(why) = &a.problem {
             ui.label(muted(format!("No connection: {why}")));
@@ -173,7 +252,7 @@ fn timeline(ui: &mut Ui, a: &AccountRt, id: &TimelineId, media: &MediaCache, mem
         return false;
     };
     let width = ui.available_width();
-    let mut cx = Cx { account: &a.entry.id, media, in_thread, out };
+    let mut cx = Cx { account: &a.entry.id, media, in_thread: sel.in_thread, selected: sel.ids, start: sel.start, out };
     let key = (a.entry.id.clone(), id.clone());
     let mut area = egui::ScrollArea::vertical().id_salt(("chat-timeline", &key.0, &id.room, &id.thread)).stick_to_bottom(true).auto_shrink([false, false]);
     if let Some(offset) = mem.adjust.remove(&key) {

@@ -224,6 +224,9 @@ system keyring, never in this file):
 |---|---|---|
 | `chat_accounts` | empty | Settings → Matrix (Add demo account, Remove); no secret is stored here |
 | `chat_accounts[].demo` | off | set by Add demo account: a made-up account that talks to no server |
+| `chat_accounts[].archive_consent` | none | Settings → Matrix → Saving chats into the vault: when you typed the consent to store that account's decrypted chats as plain notes; without it nothing is saved or archived. Withdraw consent removes it (and stops the automatic archive) |
+| `chat_accounts[].auto_archive` | empty | the rooms archived automatically (`room`, and `since`, the time the archive starts from); set from a room's ⋯ menu, Stop in Settings → Matrix |
+| `chat_archive_folder` | `Chat` | Settings → Matrix → Folder for saved chats: the folder of the vault below which each account and room gets a folder |
 
 ## Search ([[Search and pickers]])
 

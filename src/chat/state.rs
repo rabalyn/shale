@@ -52,6 +52,8 @@ pub struct ChatState {
     pub view: super::view::ViewMem,
     /// files being saved: the key of the picker's ask, and the bytes to write
     pub(crate) saves: HashMap<String, Arc<Vec<u8>>>,
+    /// archiving into the vault: the selection, the consent prompt, what waits (CHAT-403)
+    pub archive: super::archive::state::ArchiveState,
     ctx: Arc<Mutex<Option<egui::Context>>>,
     wake: Waker,
     /// how long the fake source takes for each answer (the demo shows real-source timing in tests)
@@ -78,6 +80,7 @@ impl ChatState {
             rects: vec![],
             view: Default::default(),
             saves: HashMap::new(),
+            archive: Default::default(),
             ctx: cell,
             wake,
             demo_delay: Duration::ZERO,
@@ -140,6 +143,10 @@ impl ChatState {
                     ChatUpdate::Timeline { id, diffs } => {
                         if let Some(t) = a.timelines.get_mut(&id) {
                             t.apply(diffs);
+                            // news for a room that is archived automatically (CHAT-409)
+                            if a.entry.auto_archive.iter().any(|r| r.room == id.room) {
+                                self.archive.dirty.insert(ChatRef { account: a.entry.id.clone(), room: id.room.clone() });
+                            }
                         }
                     }
                     ChatUpdate::Pagination { id, state } => {
@@ -284,7 +291,7 @@ pub(crate) mod testing {
     }
 
     pub fn entry(n: &str) -> ChatAccountEntry {
-        ChatAccountEntry { id: format!("matrix:@{n}:x"), user_id: format!("@{n}:x"), homeserver: "https://x".into(), display_name: n.to_uppercase(), demo: false }
+        ChatAccountEntry { id: format!("matrix:@{n}:x"), user_id: format!("@{n}:x"), homeserver: "https://x".into(), display_name: n.to_uppercase(), ..Default::default() }
     }
 
     /// A state with one account whose source is a script.
@@ -364,7 +371,7 @@ mod tests {
         assert_eq!(s.commands(), [ChatCommand::OpenThread { room: "!a".into(), root: "$root".into() }, ChatCommand::CloseTimeline(TimelineId::thread("!a", "$root"))]);
     }
 
-    // spec: CHAT-107
+    // spec: CHAT-107, CHAT-402
     #[test]
     fn media_is_asked_for_once_arrives_through_the_cache_and_a_file_is_saved_locally() {
         let dir = test_dir::TestDir::new("chat-state-media");
