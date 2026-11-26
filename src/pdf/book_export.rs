@@ -8,7 +8,7 @@ use crate::fonts::resolve::Values;
 use crate::markdown;
 use crate::markdown::citations::Kind as FloatKind;
 use crate::markdown::labels::{Level, Role, Source};
-use crate::pdf::book::{self, Item, Plan};
+use crate::pdf::book::{self, Item, Nested, Plan};
 use crate::pdf::export::{book_scale, finish_from, fit_text, landing_key, pdf_image, wrap_pieces, Entry, ExportOptions, Piece, Thesis, Writer};
 use crate::pdf::export_fonts::Made;
 use crate::pdf::write::{styled_width, text_width, Bookmark, Dest, Rgba, TextStyle};
@@ -91,6 +91,11 @@ struct Section {
     numbers: HashMap<usize, String>,
     levels: HashMap<usize, usize>,
     heads: Vec<Head>,
+    /// the book of its own the section belongs to (BOOK-026): 0 is the exported book, a nested book that is
+    /// printed as a part has the next number. Its numbers, citations and bibliography are its own.
+    seg: usize,
+    /// the part that opens a nested book: the last section of the book and the folder note it reads its properties from
+    nested: Option<(usize, Option<PathBuf>)>,
 }
 
 impl Section {
@@ -98,9 +103,9 @@ impl Section {
     /// its headings are read again, the text it is read from stays.
     fn remark(&mut self, text: String) {
         let (raw, count) = (std::mem::take(&mut self.raw), self.count.take());
-        let part = self.part;
+        let (part, seg, nested) = (self.part, self.seg, self.nested.take());
         *self = section(self.kind, self.rel.take(), self.level, self.number.take(), std::mem::take(&mut self.title), text);
-        (self.raw, self.count, self.part) = (raw, count, part);
+        (self.raw, self.count, self.part, self.seg, self.nested) = (raw, count, part, seg, nested);
         self.unlist_front();
     }
 
@@ -133,11 +138,12 @@ fn sections(vault: &Vault, plan: &Plan, numbered: bool) -> Vec<Section> {
     if let Some(rel) = &plan.intro {
         out.push(section(Kind::Intro, Some(rel.clone()), 1, None, plan.title.clone(), text_of(rel)));
     }
-    fn walk(items: &[Item], level: usize, prefix: &str, numbered: bool, text_of: &dyn Fn(&Path) -> String, out: &mut Vec<Section>) {
+    fn walk(items: &[Item], level: usize, prefix: &str, numbered: bool, seg: usize, books: &mut usize, text_of: &dyn Fn(&Path) -> String, out: &mut Vec<Section>) {
         let (mut n, mut appendices) = (0, 0);
         for item in items {
             let (kind, part, rel, title) = match item {
                 Item::Chapter(c) if c.left_out => continue,
+                Item::Part(p) if p.nested == Nested::LeftOut => continue,
                 Item::Chapter(c) => (Kind::Chapter, c.part, Some(c.rel.clone()), c.title.clone()),
                 Item::Part(p) => (Kind::Part, Role::Other, p.note.clone(), p.title.clone()),
             };
@@ -158,13 +164,29 @@ fn sections(vault: &Vault, plan: &Plan, numbered: bool) -> Vec<Section> {
             s.part = part;
             s.unlist_front();
             s.count = number.clone();
+            s.seg = seg;
+            // a part that is a book of its own: it and what is in it are a book of their own (BOOK-026)
+            let book = matches!(item, Item::Part(p) if p.nested == Nested::Included);
+            let inner = if book {
+                *books += 1;
+                *books
+            } else {
+                seg
+            };
+            if book {
+                s.seg = inner;
+            }
+            let at = out.len();
             out.push(s);
             if let (Item::Part(p), Some(number)) = (item, &number) {
-                walk(&p.items, level + 1, number, numbered, text_of, out);
+                walk(&p.items, level + 1, number, numbered, inner, books, text_of, out);
+                if book {
+                    out[at].nested = Some((out.len() - 1, p.folder_note.clone()));
+                }
             }
         }
     }
-    walk(&plan.items, 1, "", numbered, &text_of, &mut out);
+    walk(&plan.items, 1, "", numbered, 0, &mut 0, &text_of, &mut out);
     out
 }
 
@@ -197,31 +219,84 @@ fn section(kind: Kind, rel: Option<PathBuf>, level: usize, number: Option<String
         levels.insert(line, level + depth);
         heads.push(Head { line, level: level + depth, label, plain, listed: kind == Kind::Chapter && depth == 1 });
     }
-    Section { kind, part: Role::Other, rel, level, number, title, raw, count: None, text, numbers, levels, heads }
+    Section { kind, part: Role::Other, rel, level, number, title, raw, count: None, text, numbers, levels, heads, seg: 0, nested: None }
+}
+
+/// The bibliography of a book of its own, drawn after the last section of the book (BOOK-021, BOOK-026).
+struct Bib {
+    view: std::sync::Arc<crate::thesis::View>,
+    seg: usize,
+    /// the section after which it is drawn
+    after: usize,
+    /// the level of its line in the contents and the bookmarks
+    level: usize,
+    /// its title and where it is, once drawn
+    at: Option<(String, Dest)>,
+}
+
+impl Bib {
+    fn draw(&self, w: &mut Writer, base: f32, landings: &mut HashMap<String, Dest>) -> (String, Dest) {
+        let title = self.view.lang.bibliography_heading().to_string();
+        w.begin(title.clone());
+        w.set_thesis(Some(Thesis::of(self.view.clone(), "").0));
+        let at = w.thesis_block(Marker::Bibliography, base).unwrap_or(Dest { page: w.page, y: w.y });
+        for (key, at) in w.thesis_landings() {
+            landings.entry(key).or_insert(at);
+        }
+        w.set_thesis(None);
+        (title, at)
+    }
+}
+
+/// The thesis document of a book: one view per section, parallel to the sections.
+struct BookThesis {
+    /// none for a section of a book in which no note has anything of the thesis syntax
+    views: Vec<Option<std::sync::Arc<crate::thesis::View>>>,
+    /// the index of the section in its own book (BOOK-026): the one the view's labels count
+    local: Vec<usize>,
+    warnings: Vec<String>,
 }
 
 /// The thesis document of the book (BOOK-020, BOOK-021): the numbers of its labels, its one
 /// bibliography and its citations, the same for every note. A chapter counts under the number the
-/// plan prints before its title (`2.1`), also when headings are not numbered. `None` when no note
-/// of the book has anything of the thesis syntax.
-fn thesis_views(vault: &Vault, plan: &Plan, secs: &[Section], opts: &ExportOptions) -> Option<BookViews> {
-    let top_rel = plan.note.as_deref().or(plan.intro.as_deref());
-    let top_text = top_rel.and_then(|rel| vault.notes.get(rel)).map(|n| n.text.as_str());
-    let sources: Vec<Source> = secs
-        .iter()
-        .map(|s| {
-            let chapter = s.kind == Kind::Chapter;
-            Source { text: &s.raw, role: if chapter { s.part } else { Role::Other }, title: Some(s.title.as_str()), number: s.count.as_deref().filter(|_| chapter) }
-        })
-        .collect();
-    let book = Book {
-        dir: plan.dir.clone(),
-        top: top_rel.map(Path::to_path_buf).unwrap_or_default(),
-        notes: secs.iter().map(|s| (s.rel.clone().unwrap_or_default(), s.kind == Kind::Chapter)).collect(),
-        counts: secs.iter().map(|s| s.count.clone()).collect(),
-    };
-    let top = top_rel.zip(top_text).map(|(rel, text)| (rel, text, secs.iter().position(|s| s.kind == Kind::Intro)));
-    Bibliographies::new(vault).book(vault, book, &sources, top, opts.citation_style)
+/// plan prints before its title (`2.1`), also when headings are not numbered. A nested book that is
+/// printed as a part (BOOK-026) has a thesis document of its own, made from its own folder note.
+fn thesis_views(vault: &Vault, plan: &Plan, secs: &[Section], opts: &ExportOptions) -> BookThesis {
+    let mut out = BookThesis { views: vec![None; secs.len()], local: vec![0; secs.len()], warnings: Vec::new() };
+    let mut bibliographies = Bibliographies::new(vault);
+    let books = secs.iter().map(|s| s.seg).max().unwrap_or(0);
+    for seg in 0..=books {
+        let at: Vec<usize> = (0..secs.len()).filter(|&i| secs[i].seg == seg).collect();
+        let (top_rel, top_index) = if seg == 0 {
+            (plan.note.as_deref().or(plan.intro.as_deref()), at.iter().position(|&i| secs[i].kind == Kind::Intro))
+        } else {
+            let first = at[0];
+            (secs[first].nested.as_ref().and_then(|(_, note)| note.as_deref()), secs[first].rel.as_ref().map(|_| 0))
+        };
+        let top_text = top_rel.and_then(|rel| vault.notes.get(rel)).map(|n| n.text.as_str());
+        let sources: Vec<Source> = at
+            .iter()
+            .map(|&i| {
+                let s = &secs[i];
+                let chapter = s.kind == Kind::Chapter;
+                Source { text: &s.raw, role: if chapter { s.part } else { Role::Other }, title: Some(s.title.as_str()), number: s.count.as_deref().filter(|_| chapter) }
+            })
+            .collect();
+        let book = Book {
+            dir: if seg == 0 { plan.dir.clone() } else { top_rel.and_then(Path::parent).map(Path::to_path_buf).unwrap_or_default() },
+            top: top_rel.map(Path::to_path_buf).unwrap_or_default(),
+            notes: at.iter().map(|&i| (secs[i].rel.clone().unwrap_or_default(), secs[i].kind == Kind::Chapter)).collect(),
+            counts: at.iter().map(|&i| secs[i].count.clone()).collect(),
+        };
+        let top = top_rel.zip(top_text).map(|(rel, text)| (rel, text, top_index));
+        let Some(made) = bibliographies.book(vault, book, &sources, top, opts.citation_style) else { continue };
+        out.warnings.extend(made.warnings);
+        for (n, (&i, view)) in at.iter().zip(made.views).enumerate() {
+            out.local[i] = n;
+            out.views[i] = Some(view);
+        }
+    }
+    out
 }
 
 impl Writer<'_> {
@@ -336,7 +411,7 @@ pub fn export_book(vault: &Vault, dir: &Path, opts: &ExportOptions, progress: Op
 /// [`export_book`] with the warnings about fonts (PDF-037, BOOK-022).
 pub fn export_book_made(vault: &Vault, dir: &Path, opts: &ExportOptions, progress: Option<&Progress>) -> Result<Made, String> {
     let _flow = tracing::info_span!("flow.book_export", peer = "export").entered();
-    let plan = tracing::info_span!("flow.book_export.plan", peer = "vault").in_scope(|| book::plan(vault, dir))?;
+    let plan = tracing::info_span!("flow.book_export.plan", peer = "vault").in_scope(|| book::plan_with(vault, dir, opts.include_books))?;
     lay_out(vault, &plan, opts, progress, None)
 }
 
@@ -352,30 +427,45 @@ pub(super) fn lay_out(vault: &Vault, plan: &Plan, opts: &ExportOptions, progress
     let opts = &opts;
     let mut secs = tracing::info_span!("flow.book_export.read_notes", peer = "vault").in_scope(|| sections(vault, plan, opts.numbered_headings));
     // the thesis syntax of the whole book: the numbers, the citations and the bibliography are the book's (BOOK-020, BOOK-021)
-    let thesis = thesis_views(vault, plan, &secs, opts);
-    let views: Vec<std::sync::Arc<crate::thesis::View>> = thesis.as_ref().map(|t| t.views.clone()).unwrap_or_default();
-    warnings.extend(thesis.map(|t| t.warnings).unwrap_or_default());
+    let BookThesis { views, local, warnings: thesis_warnings } = thesis_views(vault, plan, &secs, opts);
+    warnings.extend(thesis_warnings);
     let mut theses: Vec<Option<Thesis>> = Vec::new();
     for (i, view) in views.iter().enumerate() {
-        if secs[i].rel.is_none() {
+        let Some(view) = view.as_ref().filter(|_| secs[i].rel.is_some()) else {
             theses.push(None);
             continue;
-        }
+        };
         let (thesis, marked) = Thesis::of(view.clone(), &secs[i].raw);
         secs[i].remark(marked);
         theses.push(Some(thesis));
     }
-    // the bibliography is printed where a chapter has its marker, else after the last chapter
-    let has_bibliography = views.first().is_some_and(|v| !v.references().is_empty());
-    let marker = views.iter().enumerate().find_map(|(i, v)| v.blocks(&secs[i].raw).iter().find(|b| b.what == Marker::Bibliography).map(|b| (i, b.line)));
-    if let (Some((i, line)), Some(view)) = (marker, views.first()) {
-        // the marker is a line of the contents, where its chapter has it
-        let title = view.lang.bibliography_heading().to_string();
-        let at = secs[i].heads.partition_point(|h| h.line < line);
-        secs[i].heads.insert(at, Head { line, level: 1, label: title.clone(), plain: title, listed: true });
+    // the bibliography of the book, and of every nested book that is a part (BOOK-026): printed where a
+    // chapter of the book has its marker, else after the last chapter of the book
+    let mut bibs: Vec<Bib> = Vec::new();
+    for seg in 0..=secs.iter().map(|s| s.seg).max().unwrap_or(0) {
+        let members: Vec<usize> = (0..secs.len()).filter(|&i| secs[i].seg == seg).collect();
+        let Some(view) = members.iter().find_map(|&i| views[i].clone()) else { continue };
+        if view.references().is_empty() {
+            continue;
+        }
+        let marker = members.iter().find_map(|&i| views[i].as_ref().and_then(|v| v.blocks(&secs[i].raw).iter().find(|b| b.what == Marker::Bibliography).map(|b| (i, b.line))));
+        if let Some((i, line)) = marker {
+            // the marker is a line of the contents, where its chapter has it
+            let title = view.lang.bibliography_heading().to_string();
+            let at = secs[i].heads.partition_point(|h| h.line < line);
+            secs[i].heads.insert(at, Head { line, level: 1, label: title.clone(), plain: title, listed: true });
+            continue;
+        }
+        // after the part's last section, or after the book's
+        let (after, level) = match &secs[members[0]].nested {
+            Some((end, _)) if seg > 0 => (*end, secs[members[0]].level + 1),
+            _ => (secs.len() - 1, 1),
+        };
+        bibs.push(Bib { view, seg, after, level, at: None });
     }
     // the lists of figures, of tables, of abbreviations and of the glossary stand where a chapter has their markers, one list for the whole book (BOOK-024, PDF-041)
     for (i, view) in views.iter().enumerate() {
+        let Some(view) = view else { continue };
         for b in view.blocks(&secs[i].raw) {
             let kind = match b.what {
                 Marker::ListOfFigures => FloatKind::Figure,
@@ -406,16 +496,12 @@ pub(super) fn lay_out(vault: &Vault, plan: &Plan, opts: &ExportOptions, progress
     // the contents: parts, chapters and the first level of headings inside a chapter (BOOK-007)
     let mut listed: Vec<(usize, usize)> = Vec::new(); // (section, head index or MAX for the section itself)
     for (i, s) in secs.iter().enumerate() {
-        if s.kind == Kind::Intro {
-            continue;
+        if s.kind != Kind::Intro {
+            listed.push((i, usize::MAX));
+            listed.extend(secs[i].heads.iter().enumerate().filter(|(_, h)| h.listed).map(|(n, _)| (i, n)));
         }
-        listed.push((i, usize::MAX));
-        listed.extend(secs[i].heads.iter().enumerate().filter(|(_, h)| h.listed).map(|(n, _)| (i, n)));
-    }
-    // after the last chapter: the bibliography (BOOK-021)
-    let bibliography_at_end = has_bibliography && marker.is_none();
-    if bibliography_at_end {
-        listed.push((secs.len(), usize::MAX));
+        // a bibliography is the last line of its book (BOOK-021, BOOK-026): the line of the bibliography `n` is `secs.len() + n`
+        listed.extend(bibs.iter().enumerate().filter(|(_, b)| b.after == i).map(|(n, _)| (secs.len() + n, usize::MAX)));
     }
     // a board is the first line of the contents
     let boarded = board.is_some();
@@ -470,9 +556,9 @@ pub(super) fn lay_out(vault: &Vault, plan: &Plan, opts: &ExportOptions, progress
         for (key, at) in w.thesis_landings() {
             landings.entry(key).or_insert(at);
         }
-        if let (Some(view), Some(start)) = (views.get(i), starts[i]) {
+        if let (Some(Some(view)), Some(start)) = (views.get(i), starts[i]) {
             // the title line of a chapter is not a heading of the text: its label lands where the chapter starts
-            for e in view.labels.entries.iter().filter(|e| e.source == i && e.kind == FloatKind::Section && e.level != Level::Section) {
+            for e in view.labels.entries.iter().filter(|e| e.source == local[i] && e.kind == FloatKind::Section && e.level != Level::Section) {
                 landings.entry(landing_key(FloatKind::Section, &e.id)).or_insert(start);
             }
         }
@@ -483,21 +569,14 @@ pub(super) fn lay_out(vault: &Vault, plan: &Plan, opts: &ExportOptions, progress
                 h.plain = thesis.unmark(&h.plain);
             }
         }
+        // the bibliography of a book that ends here (BOOK-021, BOOK-026), once
+        for b in bibs.iter_mut().filter(|b| b.after == i) {
+            b.at = Some(b.draw(&mut w, base, &mut landings));
+        }
     }
     if !main_started {
         // only front matter: every page is Roman
         w.doc.front = w.doc.pages.len();
-    }
-    // the bibliography of the book, once (BOOK-021)
-    let mut bibliography = None;
-    if let (true, Some(view)) = (bibliography_at_end, views.first()) {
-        w.begin(view.lang.bibliography_heading().to_string());
-        w.set_thesis(Some(Thesis::of(view.clone(), "").0));
-        bibliography = w.thesis_block(Marker::Bibliography, base).map(|at| (view.lang.bibliography_heading().to_string(), at));
-        for (key, at) in w.thesis_landings() {
-            landings.entry(key).or_insert(at);
-        }
-        w.set_thesis(None);
     }
     // the lists of figures and tables, now that the pages of all floats are known (BOOK-024)
     w.draw_book_lists(&landings);
@@ -512,7 +591,10 @@ pub(super) fn lay_out(vault: &Vault, plan: &Plan, opts: &ExportOptions, progress
     let entries: Vec<Entry> = board_entry
         .into_iter()
         .chain(listed.iter().map(|(i, h)| match h {
-            _ if *i == secs.len() => Entry { level: 1, label: bibliography.as_ref().map(|(t, _)| t.clone()).unwrap_or_default(), dest: bibliography.as_ref().map(|(_, at)| *at), bold: false },
+            _ if *i >= secs.len() => {
+                let b = &bibs[*i - secs.len()];
+                Entry { level: b.level, label: b.at.as_ref().map(|(t, _)| t.clone()).unwrap_or_default(), dest: b.at.as_ref().map(|(_, at)| *at), bold: false }
+            }
             h if *h == usize::MAX => Entry { level: secs[*i].level, label: secs[*i].label(), dest: starts[*i], bold: secs[*i].kind == Kind::Part },
             h => {
                 let head = &secs[*i].heads[*h];
@@ -536,9 +618,11 @@ pub(super) fn lay_out(vault: &Vault, plan: &Plan, opts: &ExportOptions, progress
                 w.doc.bookmarks.push(Bookmark { level: h.level, title: h.label.clone(), to: *to });
             }
         }
-    }
-    if let Some((title, to)) = &bibliography {
-        w.doc.bookmarks.push(Bookmark { level: 1, title: title.clone(), to: *to });
+        for b in bibs.iter().filter(|b| b.after == i) {
+            if let Some((title, to)) = &b.at {
+                w.doc.bookmarks.push(Bookmark { level: b.level, title: title.clone(), to: *to });
+            }
+        }
     }
     // the links between the chapters (BOOK-009): to the heading, else to where the note starts
     let mut by_note: HashMap<&Path, (Dest, HashMap<String, Dest>)> = HashMap::new();

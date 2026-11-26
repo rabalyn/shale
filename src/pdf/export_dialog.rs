@@ -298,8 +298,9 @@ pub fn show(ui: &mut Ui, d: &mut ExportDialog) {
             ui.end_row();
         });
         // a folder's reading order is the same through LaTeX (BOOK-013)
+        let include_books = d.opts.include_books && !d.latex();
         if let Some(book) = d.book.as_deref_mut() {
-            book.show(ui, &mut rec);
+            book.show(ui, include_books, &mut rec);
         }
         rec("open-after", crate::clickable::pointer(ui.checkbox(&mut d.open_after, "Open the PDF after exporting")));
         d.rects = rects;
@@ -398,6 +399,13 @@ pub fn show(ui: &mut Ui, d: &mut ExportDialog) {
                 if d.book.is_some() {
                     rec("new-page-each", crate::clickable::pointer(ui.checkbox(&mut d.opts.new_page_each, "Each note on a new page")));
                 }
+                if d.book.as_ref().is_some_and(|b| b.has_nested_books()) {
+                    // a folder that is a book of its own (BOOK-026) is left out unless this box prints it as a part
+                    let latex = d.latex();
+                    ui.add_enabled_ui(!latex, |ui| {
+                        rec("include-books", crate::clickable::pointer(ui.checkbox(&mut d.opts.include_books, "Include the books of their own as parts (each with its bibliography)"))).on_disabled_hover_text("The LaTeX export leaves them out");
+                    });
+                }
                 if d.book.is_none() {
                     break_before_box(ui, &mut d.opts, true, &mut rec);
                     thesis_boxes(ui, &mut d.opts, &mut rec);
@@ -413,8 +421,9 @@ pub fn show(ui: &mut Ui, d: &mut ExportDialog) {
         path_field(ui, &mut d.path, &mut rec);
         ui.end_row();
     });
+    let include_books = d.opts.include_books && !d.latex();
     if let Some(book) = d.book.as_deref_mut() {
-        book.show(ui, &mut rec);
+        book.show(ui, include_books, &mut rec);
     }
     if d.fonts_wait.is_some() {
         ui.horizontal(|ui| {
@@ -699,6 +708,34 @@ mod tests {
         // a drawing has no contents and so no such box
         let (_, d) = setup(true);
         assert!(!d.rects.iter().any(|r| r.0 == "toc-break"));
+    }
+
+    // spec: BOOK-026, BOOK-027
+    #[test]
+    fn book_026_the_include_box_is_in_the_dialog_of_a_folder_with_a_book_of_its_own_and_prints_it() {
+        let dir = test_dir::TestDir::new("dialog-include-books");
+        for (name, text) in [("G/index.md", "---\norder: [Thesis]\n---\nx\n"), ("G/Thesis/Thesis.md", "---\nbibliography: refs.bib\n---\nx\n"), ("G/Thesis/a.md", "# a\n\ntext\n"), ("G/Thesis/refs.bib", "@book{a, title = {A}}\n"), ("P/P.md", "x\n"), ("P/b.md", "# b\n")] {
+            std::fs::create_dir_all(dir.join(name).parent().unwrap()).unwrap();
+            std::fs::write(dir.join(name), text).unwrap();
+        }
+        let vault = crate::vault::Vault::open(&dir).unwrap();
+        let busy = Busy::default();
+        let has = |d: &ExportDialog, key: &str| d.rects.iter().any(|r| r.0 == key);
+        let mut d = ExportDialog::new(PathBuf::from("G"), false, "G".into(), ExportOptions::for_note(), PathBuf::from("/tmp/g.pdf")).with_book(BookExport::new(&vault, Path::new("G"), &busy));
+        let mut h = H { ctx: egui::Context::default(), t: 0.0, last: DialogResult::Open };
+        h.frame(&mut d, vec![]);
+        h.frame(&mut d, vec![]);
+        assert!(has(&d, "include-books") && !d.opts.include_books, "there, and off: the book of its own is left out");
+        assert!(d.book.as_ref().unwrap().has_nested_books());
+        h.click(&mut d, "include-books");
+        assert!(d.opts.include_books);
+        h.click(&mut d, "include-books");
+        assert!(!d.opts.include_books);
+        // a folder with no book of its own in it has no such box
+        let mut d = ExportDialog::new(PathBuf::from("P"), false, "P".into(), ExportOptions::for_note(), PathBuf::from("/tmp/p.pdf")).with_book(BookExport::new(&vault, Path::new("P"), &busy));
+        h.frame(&mut d, vec![]);
+        h.frame(&mut d, vec![]);
+        assert!(!has(&d, "include-books"));
     }
 
     // spec: JOB-005, JOB-010, JOB-017

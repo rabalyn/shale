@@ -17,7 +17,7 @@ use crate::board::resolve::Resolved;
 use crate::fonts::resolve::Values;
 use crate::markdown::labels::{self, Part, Role as LabelRole, Source};
 use crate::markdown::{self, citations};
-use crate::pdf::book::{Item, Plan};
+use crate::pdf::book::{Item, Nested, Plan};
 use crate::pdf::export::ExportOptions;
 use crate::vault::{FileKind, Vault};
 use std::cell::RefCell;
@@ -133,6 +133,8 @@ impl Sections<'_> {
         for item in items {
             match item {
                 Item::Chapter(c) if c.left_out => {}
+                // a book of its own is left out of the LaTeX book (BOOK-026)
+                Item::Part(p) if p.nested == Nested::LeftOut => {}
                 Item::Chapter(c) => self.push(Role::Chapter, self.chapter_at(depth), c.title.clone(), Some(c.rel.clone())),
                 Item::Part(p) => {
                     self.push(Role::Part, self.top() + depth, p.title.clone(), p.note.clone());

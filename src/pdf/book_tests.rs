@@ -534,7 +534,8 @@ fn the_user_guide_is_a_book_with_every_note_once_in_the_order_of_start_here() {
     // every note of the guide but the excluded ones is in the book, once (a contact note, and the sample board, which is no chapter)
     let printed = plan.notes();
     let mut all: Vec<PathBuf> = v.files.iter().filter(|f| f.kind == crate::vault::FileKind::Note).map(|f| f.rel.clone()).collect();
-    all.retain(|n| n != Path::new("People/Ada Example.md") && n != Path::new("Guide board.md"));
+    // the sample thesis is a book of its own and is left out (BOOK-026)
+    all.retain(|n| n != Path::new("People/Ada Example.md") && n != Path::new("Guide board.md") && !n.starts_with("Thesis sample"));
     let mut sorted = printed.clone();
     sorted.sort();
     all.sort();

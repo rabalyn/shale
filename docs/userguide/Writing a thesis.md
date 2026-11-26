@@ -118,12 +118,13 @@ Right-click the folder in the file list and choose **Export to PDF…** ([[PDF#A
 
 # Limits
 
-- The bibliography is a BibLaTeX or BibTeX `.bib` file (Zotero with Better BibTeX, JabRef and Citavi export one); there is no CSL-JSON. One file, or a list, for the whole thesis.
+- The bibliography is a BibLaTeX or BibTeX `.bib` file (Zotero with Better BibTeX, JabRef and Citavi export one); there is no CSL-JSON. One file, or a list, for the whole thesis. A note that names none and a vault with no default uses the only `.bib` file of its folder (a book: the top note's folder); the export dialog says which one it picked.
 - Numbers and references are text. In Word they are not fields, so Word does not update them; change the note and export again.
 - A book is exported as one document to PDF and LaTeX; Word and the site take one note at a time, so a chapter there is numbered by itself and a reference to a label that is in another note does not resolve.
 - A note of a book shows in the editor and the reading view the numbers the exports print: a heading in the second chapter is "2.1" on the screen and in the PDF, and the chapter's title line carries the chapter's number. A note that stands alone is numbered from 1, and so are the outline and the link preview (they show one note at a time).
 - Reference words exist in German and English; any other language gets English. A thesis in another language needs a template set that sets its own words.
 - The five citation styles are the ones Shale ships. A university's own style needs a `.csl` file for Word and a biblatex style for LaTeX.
+- A thesis folder inside a bigger book (the guide, a handbook) is a book of its own, because its folder note has `bibliography:`, `thesis-part:` or `latex-template:`. The bigger book's PDF leaves it out, so its citations and bibliography do not mix with the other book's; the export dialog has a box **Include the books of their own as parts** that prints it inside as a part with its own front matter, appendix and bibliography at the end of the part. The LaTeX export always leaves it out. This guide's own PDF has no thesis sample for that reason.
 - Shale does not check your thesis against the rules of your university (margins, page limits, the wording of the declaration). The sample's title page, layout and fonts are those of the chosen set.
 
 #userguide #editor #thesis
