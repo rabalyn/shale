@@ -87,7 +87,7 @@ embeds of notes, pictures, PDFs and other files, Markdown links such as `[x](fol
 `![x](pic.png)` (also with `../` paths, and with a title `[x](Note.md "title")`), and links in a note's properties such as
 `related: "[[Note]]"`. A link by name stays a name, as long as that name still finds the same
 file. A note you are editing keeps its unsaved changes while its links are updated. The whole
-rename is one step in the note's history ([[File history]]). The setting "Update links in other notes
+rename is one step in the note's history ([[File history]]). The formula SVGs made in a note follow its rename or move (see [[Formulas and the formula builder]]). The setting "Update links in other notes
 when renaming" (on by default) turns this off.
 A name with a character that does not work on Windows (such as `:` or `?`) is not refused: the file gets
 a name without it and the message says so ([[Vault settings]]).

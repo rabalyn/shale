@@ -166,9 +166,9 @@ definable action and an Alt key in scope Note view (KEY-015), none by default.
   to `raster.rs` and the PDF; a change to the layout items has to keep it working.
 - A new vault file kind is read at index time (the TeX for search, the embeds for "Used in").
   The reader's cache keeps a frame from reading files.
-- The `source=` attribute of a formula SVG goes stale when its note is renamed. That is the
-  follow-up #721 (it also keeps the SVG's name in step). Until then `source` is information only
-  and nothing depends on it.
+- The `source=` attribute of a formula SVG follows a rename or move of its note, and the file's
+  name too while it is still the name made for that note (VAULT-049, #721). `source` is still
+  information only: nothing depends on it.
 - A formula SVG edited by hand outside Shale (the `<shale:math>` TeX changed, the paths not) shows
   the new TeX in Shale and the old picture elsewhere until the builder writes it again.
 - More rows in the spec: [ADR-0001](0001-spec-driven-development.md) rows are SHOULD BE until each
