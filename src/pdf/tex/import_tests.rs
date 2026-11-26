@@ -554,7 +554,7 @@ mod fake {
         let v = vault("imp-entry-ctan");
         let got = run(&request(&v, What::Catalogue(Box::leak(Box::new(tl))), None)).unwrap();
         assert_eq!((got.id.as_str(), got.kinds, got.packages.len()), ("uni-test", 1, 2));
-        assert_eq!(listing(&v.join("templates/tex/uni-test")), ["README.md", "kinds/", "kinds/thesis.toml", "set.toml", "settings.toml", "tex/", "tex/uni-wrap.sty"]);
+        assert_eq!(listing(&v.join("templates/tex/uni-test")), ["README.md", "kinds/", "kinds/thesis.toml", "set.toml", "settings.toml", "starters/", "starters/refs.bib", "starters/thesis.md", "tex/", "tex/uni-wrap.sty"]);
         assert!(matches!(scan(&v).remove(0).info.unwrap().meta.source, Source::Ctan { .. }));
         std::fs::remove_dir_all(&v).unwrap();
     }
