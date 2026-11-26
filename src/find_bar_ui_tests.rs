@@ -6,7 +6,7 @@ use crate::ui_test_support::Headless;
 use eframe::egui::{self, text::CCursor, text::CCursorRange, Event, Key, Modifiers};
 use std::path::Path;
 
-const NOTE: &str = "Welcome.md";
+const NOTE: &str = "Start here.md";
 const CTRL: Modifiers = Modifiers { alt: false, ctrl: true, shift: false, mac_cmd: false, command: true };
 
 struct Fx {
@@ -20,7 +20,7 @@ struct Fx {
 impl Fx {
     fn new(tag: &str, text: &str) -> Fx {
         let dir = test_dir::TestDir::new(&format!("findbar-{tag}"));
-        crate::vault::write_sample_vault(&dir).unwrap();
+        crate::userguide::write_demo_vault(&dir).unwrap();
         let mut app = ShaleApp::build(Options { screenshot: None, vault: Some(dir.to_path_buf()), view: None, keys: None }, false);
         app.keymap = crate::keys::Keymap::from_overrides_for(&app.cfg.keybindings, false);
         app.cfg.cursor_blink = false;

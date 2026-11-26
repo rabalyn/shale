@@ -20,7 +20,7 @@ impl F {
     fn new(tag: &str) -> F {
         let t = TestConfig::new(tag);
         let dir = test_dir::TestDir::new(&format!("fonts-{tag}"));
-        crate::vault::write_sample_vault(&dir).unwrap();
+        crate::userguide::write_demo_vault(&dir).unwrap();
         let mut app = ShaleApp::build(Options { screenshot: None, vault: Some(dir.to_path_buf()), view: None, keys: None }, false);
         app.persist_config = true;
         app.save_config();
@@ -237,9 +237,9 @@ fn cfg_036_editing_the_fonts_in_the_settings_file_and_saving_applies_them() {
 #[test]
 fn cfg_037_the_editor_draws_raw_text_and_the_reading_view_rendered_text_at_their_own_sizes() {
     let mut f = F::new("editor");
-    f.app.open(std::path::Path::new("Welcome.md"), false);
+    f.app.open(std::path::Path::new("Start here.md"), false);
     f.frames(4);
-    f.app.notes.get_mut(std::path::Path::new("Welcome.md")).unwrap().text = "plain words here\n".into();
+    f.app.notes.get_mut(std::path::Path::new("Start here.md")).unwrap().text = "plain words here\n".into();
     f.app.cfg.fonts.separate();
     f.app.cfg.fonts.editor_raw.size = 12.0;
     f.app.cfg.fonts.editor_rendered.size = 26.0;

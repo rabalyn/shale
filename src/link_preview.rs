@@ -831,12 +831,12 @@ mod tests {
     // spec: EDIT-033
     #[test]
     fn the_link_under_the_cursor_is_the_target() {
-        let text = "see [[Ideas#Top]] and [site](https://example.org/x) or https://bare.example, ![[pic.png]] and [m](Notes/Plan.md) end";
+        let text = "see [[Notes and links#Top]] and [site](https://example.org/x) or https://bare.example, ![[pic.png]] and [m](Notes/Plan.md) end";
         let at = |w: &str| text.find(w).unwrap() + 1;
         let from = Path::new("A.md");
         let link = |t: &str, h: Option<&str>| Some(Target::Link { target: t.into(), heading: h.map(String::from), from: from.into() });
-        assert_eq!(target_at(text, at("Ideas"), from), link("Ideas", Some("Top")));
-        assert_eq!(target_at(text, at("[[Ideas"), from), link("Ideas", Some("Top")), "on the first bracket");
+        assert_eq!(target_at(text, at("Notes and links"), from), link("Notes and links", Some("Top")));
+        assert_eq!(target_at(text, at("[[Notes and links"), from), link("Notes and links", Some("Top")), "on the first bracket");
         assert_eq!(target_at(text, at("site"), from), Some(Target::Web { url: "https://example.org/x".into() }));
         assert_eq!(target_at(text, at("bare"), from), Some(Target::Web { url: "https://bare.example".into() }));
         assert_eq!(target_at(text, at("pic.png"), from), link("pic.png", None), "an embed");
@@ -844,7 +844,7 @@ mod tests {
         assert_eq!(target_at(text, at("see"), from), None, "off a link");
         assert_eq!(target_at(text, text.len(), from), None);
         // what following does is what gt does
-        assert!(matches!(link("Ideas", Some("Top")).unwrap().follow(false), EditorAction::OpenLink { new_tab: false, .. }));
+        assert!(matches!(link("Notes and links", Some("Top")).unwrap().follow(false), EditorAction::OpenLink { new_tab: false, .. }));
         assert!(matches!(Target::Web { url: "u".into() }.follow(false), EditorAction::OpenUrl(u) if u == "u"));
     }
 
@@ -852,11 +852,11 @@ mod tests {
     #[test]
     fn the_preview_of_a_heading_link_shows_the_numbers_the_headings_have_in_the_whole_note() {
         let d = test_dir::TestDir::new("preview-numbers");
-        crate::vault::write_sample_vault(&d).unwrap();
+        crate::userguide::write_demo_vault(&d).unwrap();
         std::fs::write(d.join("Roadmap.md"), "# Roadmap\n## One\n## Two\n### Part\n").unwrap();
         let v = Vault::open(&d).unwrap();
         let text = |_: &Path| std::fs::read_to_string(d.join("Roadmap.md")).ok();
-        let target = |h: &str| Target::Link { target: "Roadmap".into(), heading: Some(h.into()), from: "Welcome.md".into() };
+        let target = |h: &str| Target::Link { target: "Roadmap".into(), heading: Some(h.into()), from: "Start here.md".into() };
         let Content::Note { text: shown, numbers, .. } = content_for(&egui::Context::default(), &target("Two"), &v, &text, true) else { panic!("a note") };
         assert!(shown.starts_with("## Two"));
         assert_eq!(numbers.get(&0).map(String::as_str), Some("1.2"), "Two is number 1.2 although the preview starts there");

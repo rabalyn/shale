@@ -52,7 +52,7 @@ struct Rig {
 impl Rig {
     fn new(text: &str) -> Rig {
         let dir = test_dir::TestDir::new("callout-view");
-        crate::vault::write_sample_vault(&dir).unwrap();
+        crate::userguide::write_demo_vault(&dir).unwrap();
         let vault = Vault::open(&dir).unwrap();
         let ctx = egui::Context::default();
         crate::theme::apply(&ctx);

@@ -37,6 +37,8 @@ pub fn text_align_pub(e: &Element) -> u8 {
     }
 }
 
+/// A small scene for the tests: a rectangle labelled "Idea", an arrow and a text.
+#[cfg(test)]
 pub const SAMPLE_SCENE: &str = r##"{
   "type": "excalidraw",
   "version": 2,
