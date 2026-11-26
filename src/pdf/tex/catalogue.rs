@@ -152,6 +152,9 @@ pub struct Entry {
     pub kinds: Vec<(&'static str, &'static str)>,
     /// `(file name, text)` of the files Shale adds to the set's `tex/` (a wrapper `.sty`).
     pub wrappers: Vec<(&'static str, &'static str)>,
+    /// `(file name, text)` of the hand-written starter notes and the files they name (`starters/`,
+    /// TEX-074), which the "New document…" wizard offers.
+    pub starters: Vec<(&'static str, &'static str)>,
     /// The note in the set's folder; none: one is made from the entry.
     pub readme: Option<&'static str>,
 }
@@ -165,12 +168,13 @@ pub(super) struct Raw {
     pub(super) settings: &'static str,
     pub(super) kinds: &'static [(&'static str, &'static str)],
     pub(super) wrappers: &'static [(&'static str, &'static str)],
+    pub(super) starters: &'static [(&'static str, &'static str)],
     pub(super) readme: Option<&'static str>,
 }
 
 /// An entry of the test ground's fixtures: `$id` is the folder of `tests/tex-catalogue/`.
 macro_rules! fixture {
-    ($id:literal, kinds: [$($kind:literal),+], wrappers: [$($wrapper:literal),*]) => {
+    ($id:literal, kinds: [$($kind:literal),+], wrappers: [$($wrapper:literal),*], starters: [$($starter:literal),*]) => {
         Raw {
             id: $id,
             upstream: include_str!(concat!("../../../tests/tex-catalogue/", $id, "/upstream.toml")),
@@ -178,6 +182,7 @@ macro_rules! fixture {
             settings: include_str!(concat!("../../../tests/tex-catalogue/", $id, "/settings.toml")),
             kinds: &[$(($kind, include_str!(concat!("../../../tests/tex-catalogue/", $id, "/kinds/", $kind, ".toml")))),+],
             wrappers: &[$(($wrapper, include_str!(concat!("../../../tests/tex-catalogue/", $id, "/tex/", $wrapper)))),*],
+            starters: &[$(($starter, include_str!(concat!("../../../tests/tex-catalogue/", $id, "/starters/", $starter)))),*],
             readme: None,
         }
     };
@@ -210,18 +215,19 @@ const RAW: &[Raw] = &[
             tuda_kind!("announcement"),
         ],
         wrappers: &[],
+        starters: &[],
         readme: Some(include_str!("../../../assets/tex/sets/tuda/README.md")),
     },
-    fixture!("hagenberg", kinds: ["thesis"], wrappers: ["hgb-shale.sty"]),
-    fixture!("hsh-slides", kinds: ["beamer"], wrappers: ["hsh-slides.sty"]),
-    fixture!("hsh-thesis", kinds: ["thesis"], wrappers: ["hsh-thesis.sty"]),
-    fixture!("iodhbwm", kinds: ["thesis"], wrappers: ["iodhbwm-shale.sty"]),
-    fixture!("kaobook", kinds: ["handout", "thesis"], wrappers: ["kaobook-shale.sty"]),
-    fixture!("mitthesis", kinds: ["thesis"], wrappers: ["mitthesis-shale.sty"]),
-    fixture!("scientific-thesis", kinds: ["thesis"], wrappers: ["sthesis-shale.sty"]),
-    fixture!("tudothesis", kinds: ["thesis"], wrappers: []),
-    fixture!("tudscr", kinds: ["thesis"], wrappers: ["tudscr-koma-compat.sty"]),
-    fixture!("uni-stuttgart-dissertation", kinds: ["thesis"], wrappers: []),
+    fixture!("hagenberg", kinds: ["thesis"], wrappers: ["hgb-shale.sty"], starters: ["refs.bib", "thesis.md"]),
+    fixture!("hsh-slides", kinds: ["beamer"], wrappers: ["hsh-slides.sty"], starters: ["beamer.md"]),
+    fixture!("hsh-thesis", kinds: ["thesis"], wrappers: ["hsh-thesis.sty"], starters: ["thesis.md"]),
+    fixture!("iodhbwm", kinds: ["thesis"], wrappers: ["iodhbwm-shale.sty"], starters: ["refs.bib", "thesis.md"]),
+    fixture!("kaobook", kinds: ["handout", "thesis"], wrappers: ["kaobook-shale.sty"], starters: ["handout.md", "refs.bib", "thesis.md"]),
+    fixture!("mitthesis", kinds: ["thesis"], wrappers: ["mitthesis-shale.sty"], starters: ["refs.bib", "thesis.md"]),
+    fixture!("scientific-thesis", kinds: ["thesis"], wrappers: ["sthesis-shale.sty"], starters: ["refs.bib", "thesis.md"]),
+    fixture!("tudothesis", kinds: ["thesis"], wrappers: [], starters: ["refs.bib", "thesis.md"]),
+    fixture!("tudscr", kinds: ["thesis"], wrappers: ["tudscr-koma-compat.sty"], starters: ["refs.bib", "thesis.md"]),
+    fixture!("uni-stuttgart-dissertation", kinds: ["thesis"], wrappers: [], starters: ["refs.bib", "thesis.md"]),
 ];
 
 impl Entry {
@@ -273,7 +279,7 @@ impl Entry {
                 return Err(format!("{id}: the wrapper {name:?} is not a plain file name or is also copied from upstream"));
             }
         }
-        Ok(Entry { id: id.to_string(), upstream, offer, settings, kinds: raw.kinds.to_vec(), wrappers: raw.wrappers.to_vec(), readme: raw.readme })
+        Ok(Entry { id: id.to_string(), upstream, offer, settings, kinds: raw.kinds.to_vec(), wrappers: raw.wrappers.to_vec(), starters: raw.starters.to_vec(), readme: raw.readme })
     }
 
     /// The name shown in lists.

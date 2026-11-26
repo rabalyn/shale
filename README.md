@@ -51,7 +51,7 @@ markdown files. Notes link to each other with `[[wiki links]]`.
   installs the TeX, imports the templates and asks for your logo and details. The built-in export needs
   nothing; the LaTeX export needs a TeX, which Shale installs for you only when you agree (about 100 MB to
   download, 330 MB on disk) unless your computer has one, and the university's logo is not part of the templates
-  and must be supplied by you.
+  and must be supplied by you. The export dialog marks which kinds fit the note, and "New document from a template…" in the file list makes a note with the fields and headings of a kind.
 - **A vault as a website**: `shale export-site <vault> <out>` writes the notes your publishing rules choose (off until you turn
   them on in `.shale/settings.json`) as a Hugo site with the Shale theme, links, backlinks, tags, typeset math and a Pagefind
   search box, and `--dry-run` lists what it would write. Nothing of a note you did not choose, and no hidden file, is written; the

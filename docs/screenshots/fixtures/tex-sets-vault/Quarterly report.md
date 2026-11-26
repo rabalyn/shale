@@ -1,4 +1,5 @@
 ---
+latex-template: tuda/pub
 title: Quarterly report
 subtitle: Results of the third quarter
 author: Ada Lovelace

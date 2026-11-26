@@ -390,7 +390,16 @@ mod fake {
         let accent = AccentChoices { label: "Faculty".into(), options: vec![["1".into(), "Faculty one".into()], ["2".into(), "Faculty two".into()]] };
         let offer = Offer { description: "A made-up thesis".into(), licence: "MIT".into(), logo_file: None, signature: None, version_class: None, accent: Some(accent) };
         let settings = SetSettings { accent: "2".into(), language: Language::De, ..SetSettings::default() };
-        Box::leak(Box::new(Entry { id: "uni-test".into(), upstream, offer, settings, kinds: vec![("thesis", TEST_KIND)], wrappers: vec![("uni-wrap.sty", "\\ProvidesPackage{uni-wrap}")], readme: None }))
+        Box::leak(Box::new(Entry {
+            id: "uni-test".into(),
+            upstream,
+            offer,
+            settings,
+            kinds: vec![("thesis", TEST_KIND)],
+            wrappers: vec![("uni-wrap.sty", "\\ProvidesPackage{uni-wrap}")],
+            starters: vec![("thesis.md", "---\nlatex-template: uni-test/thesis\n---\n# Mine\n"), ("refs.bib", "@book{a}")],
+            readme: None,
+        }))
     }
 
     const UNI_COPY: [[&str; 2]; 3] = [["templates", "tex/uni"], ["figures/logo.png", "tex/figures/logo.png"], ["docs/uni.ins", "tex/gen/uni.ins"]];
@@ -420,7 +429,20 @@ mod fake {
         assert_eq!(got, Imported { id: "uni-test".into(), name: "Uni Test: Thesis".into(), version: None, kinds: 1, replaced: false, logo_needed: false, packages: vec!["setspace".into(), "glossaries".into()] });
         let dir = v.join("templates/tex/uni-test");
         let l = listing(&dir);
-        for want in ["README.md", "set.toml", "settings.toml", "kinds/thesis.toml", "tex/uni-wrap.sty", "tex/uni/uni.cls", "tex/uni/sub/uni-extra.sty", "tex/figures/logo.png", "tex/gen/uni.ins", "tex/gen/uni-gen.cls"] {
+        for want in [
+            "README.md",
+            "set.toml",
+            "settings.toml",
+            "kinds/thesis.toml",
+            "tex/uni-wrap.sty",
+            "tex/uni/uni.cls",
+            "tex/uni/sub/uni-extra.sty",
+            "tex/figures/logo.png",
+            "tex/gen/uni.ins",
+            "tex/gen/uni-gen.cls",
+            "starters/thesis.md",
+            "starters/refs.bib",
+        ] {
             assert!(l.contains(&want.to_string()), "{want} in {l:?}");
         }
         for not in ["tex/gen/uni.dtx", "tex/docs", "logo/"] {
@@ -437,6 +459,10 @@ mod fake {
         assert_eq!(s.meta.accent.as_ref().map(|a| (a.label.as_str(), a.options.len())), Some(("Faculty", 2)));
         assert_eq!(s.meta.source, Source::Archive { url: url.clone(), sha256: entry.upstream.sha256.clone().unwrap() });
         assert_eq!((s.settings.accent.as_str(), s.settings.language, s.settings.author.as_str(), s.kinds.len(), s.problems.len(), s.logo), ("2", Language::De, "", 1, 0, LogoStatus::NotNeeded));
+        // the wizard finds the set's own starter and the file next to it (TEX-074)
+        let set = scan(&v).remove(0).info.unwrap();
+        let starter = crate::pdf::tex::newdoc::starter(&set, "thesis", &set.kinds[0].1, &Default::default());
+        assert!(starter.hand_written && starter.text.contains("# Mine") && starter.files == vec![("refs.bib".to_string(), b"@book{a}".to_vec())], "{starter:?}");
         let readme = std::fs::read_to_string(dir.join("README.md")).unwrap();
         assert!(readme.contains("A made-up thesis") && readme.contains("MIT") && readme.contains("faculty"), "{readme}");
         let n = got.notice();

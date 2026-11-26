@@ -298,6 +298,15 @@ fn build(src: &Path, out: &Path, source: Source, derived_name: Option<String>, r
             crate::fsutil::create_new(&dir.join(format!("{kind_id}.toml")), text.as_bytes()).map_err(|e| e.to_string())?;
         }
     }
+    // the set's own starter notes for the "New document…" wizard (TEX-074)
+    let starters = known.map_or(&[][..], |e| &e.starters[..]);
+    if !starters.is_empty() {
+        let dir = out.join(super::newdoc::STARTERS_DIR);
+        std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
+        for (name, text) in starters {
+            crate::fsutil::create_new(&dir.join(name), text.as_bytes()).map_err(|e| e.to_string())?;
+        }
+    }
     let packages = known.map(|e| e.upstream.packages.clone()).unwrap_or_default();
     let meta = SetMeta {
         name: name.clone(),
