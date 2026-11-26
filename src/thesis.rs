@@ -9,6 +9,8 @@ pub mod book;
 
 pub mod export;
 
+pub mod glossary;
+
 pub use view::{Book, Marker, Shown, View};
 
 use crate::markdown::citations::Kind;
@@ -47,9 +49,14 @@ impl Lang {
         }
     }
 
-    /// The heading of the list of figures or of tables (`Kind::Figure`, `Kind::Table`).
+    /// The heading of the list of figures or of tables (`Kind::Figure`, `Kind::Table`), of the
+    /// abbreviations or of the glossary (`Kind::Abbreviation`, `Kind::Glossary`).
     pub const fn list_heading(self, kind: Kind) -> &'static str {
         match (self, kind) {
+            (Lang::De, Kind::Abbreviation) => "Abkürzungsverzeichnis",
+            (Lang::En, Kind::Abbreviation) => "List of Abbreviations",
+            (Lang::De, Kind::Glossary) => "Glossar",
+            (Lang::En, Kind::Glossary) => "Glossary",
             (Lang::De, Kind::Table) => "Tabellenverzeichnis",
             (Lang::De, _) => "Abbildungsverzeichnis",
             (Lang::En, Kind::Table) => "List of Tables",

@@ -300,3 +300,22 @@ fn docx_014_the_real_pandoc_leaves_a_note_without_the_syntax_as_it_was() {
     assert!(prepared.setup.is_none() && plain.contains("Just a text with ada@host.org."), "{plain}");
     assert!(!plain.contains("References"), "{plain}");
 }
+
+// spec: PDF-041, DOCX-014
+#[test]
+fn docx_014_abbreviations_are_written_out_the_blocks_are_gone_and_the_marker_is_the_list() {
+    let body =
+        "```abbreviations\nml: ML | Machine Learning\ncpu: CPU | Central Processing Unit\n```\n\nFirst @abbr:ml, then @abbr:ml and [-@abbr:cpu], @gls:t.\n\n```glossary\nt: Term | Its meaning\n```\n\n<!-- shale: list-of-abbreviations -->\n";
+    let p = prepared("abbr", &note("", body));
+    assert!(!p.text.contains("```") && !p.text.contains("ml: ML") && !p.text.contains("shale: list"), "{:?}", p.text);
+    // each word is a mark of the data, the list has a heading and one paragraph for each entry
+    assert!(p.text.contains("First \u{E012}1\u{E011}, then \u{E012}2\u{E011} and \u{E012}3\u{E011}, \u{E012}4\u{E011}."), "{:?}", p.text);
+    assert!(p.text.contains("# List of Abbreviations\n\n\u{E012}5\u{E011} – \u{E012}6\u{E011}\n\n\u{E012}7\u{E011} – \u{E012}8\u{E011}"), "{:?}", p.text);
+    let lua = &setup(&p).data;
+    for want in ["\"Machine Learning (ML)\"", "\"ML\"", "\"CPU\"", "\"Term\"", "\"Central Processing Unit\""] {
+        assert!(lua.contains(want), "{want} in {lua}");
+    }
+    // blocks alone are gone as well, and the note needs no filter
+    let alone = prepared("abbr-alone", "# T\n\n```abbreviations\nml: ML | Machine Learning\n```\n\nText.\n");
+    assert!(!alone.text.contains("```") && alone.setup.is_none(), "{:?}", alone.text);
+}

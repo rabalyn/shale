@@ -10,7 +10,7 @@ use crate::markdown::{self, LinkSpan};
 use crate::syntax;
 use crate::theme;
 use crate::vault::{FileKind, Vault};
-use eframe::egui::{self, text::LayoutJob, Color32, CornerRadius, FontFamily, FontId, Galley, Pos2, Sense, Stroke, TextFormat, Ui, Vec2};
+use eframe::egui::{self, text::LayoutJob, Color32, CornerRadius, FontFamily, FontId, Galley, Pos2, Rect, Sense, Stroke, TextFormat, Ui, Vec2};
 use std::cell::RefCell;
 use std::collections::HashMap;
 use std::ops::Range;
@@ -68,6 +68,8 @@ pub struct Extras<'a> {
     pub folds: Option<RefCell<ReaderFolds<'a>>>,
     /// the document of the note: its numbers, and its citations formatted (EDIT-127)
     pub thesis: Option<std::sync::Arc<crate::thesis::View>>,
+    /// a right click on a formula opens its menu (EDIT-151): on in the reading view of a note, off in a preview and in an embedded note
+    pub formula_menu: bool,
 }
 
 impl Extras<'_> {
@@ -177,6 +179,11 @@ pub(crate) struct MathAt {
     pub formula: crate::math::Typeset,
     pub color: Color32,
     pub size: f32,
+    /// the TeX of a formula SVG that the hidden text is the embed of (EDIT-146); none for a formula written in the text
+    pub svg_tex: Option<String>,
+    /// the TeX without delimiters and whether it is display math (the `display` flag of a formula SVG): what a right click on it works with (EDIT-151)
+    pub tex: String,
+    pub display: bool,
 }
 
 /// A picture embed that is drawn inside a line of text instead of its link text (EDIT-114,
@@ -407,7 +414,7 @@ fn painted(line: &str, links: &[(LinkSpan, bool)], size: f32, base_color: Color3
                     job.append(&line[m.range.clone()], 0.0, fmt(&s2, base_color));
                 }
             }
-            maths.push(MathAt { range: start..job.text.len(), formula, color: f.color, size });
+            maths.push(MathAt { range: start..job.text.len(), formula, color: f.color, size, svg_tex: None, tex: line[m.tex.clone()].to_string(), display: m.display });
             i = m.range.end;
             continue;
         }
@@ -421,6 +428,13 @@ fn painted(line: &str, links: &[(LinkSpan, bool)], size: f32, base_color: Color3
         if let Some((l, ok)) = links.iter().chain(web.iter()).find(|(l, _)| l.range.start == i) {
             let shown = l.display();
             let start = job.text.len();
+            // a formula SVG: the math of its TeX in place of the embed, which stays in the text, hidden (EDIT-146)
+            if let Some((svg, done)) = l.embed.then(|| crate::math::svg::embedded(&l.target)).flatten().and_then(|svg| crate::math::typeset(&svg.tex, size, false).ok().map(|done| (svg, done))) {
+                crate::math::paint::append_hidden(&mut job, &line[l.range.clone()], &done, size);
+                maths.push(MathAt { range: start..job.text.len(), formula: Ok(done), color: fmt(&st, base_color).color, size, svg_tex: Some(svg.tex.clone()), tex: svg.tex.clone(), display: svg.display });
+                i = l.range.end;
+                continue;
+            }
             if let Some((pic, max_width)) = l.embed.then(|| inline_picture(&l.target)).flatten() {
                 // a picture inside the line: its link text stays, hidden, with room for the picture before it (EDIT-114)
                 append_picture_room(&mut job, &shown, inline_picture_size(pic.size, size * 1.5, max_width).x, size * 1.5);
@@ -554,13 +568,21 @@ pub(crate) fn footnote_text_painted(line: &str, links: &[(LinkSpan, bool)], size
 /// Paint an inline job as a wrapped block and handle link clicks; its formulas are drawn in the
 /// room they have in the text (EDIT-048), and one that failed says why on hover (EDIT-049).
 /// `hint` gives an extra tooltip line for a link target (LINK-008, LINK-012).
-fn inline_block(ui: &mut Ui, job: LayoutJob, spans: &[(Range<usize>, LinkSpan, bool)], maths: &[MathAt], hint: &dyn Fn(&str) -> Option<String>, out: &mut Option<ReaderAction>) -> egui::Response {
-    inline_block_aligned(ui, job, spans, maths, hint, None, out)
+fn inline_block(ui: &mut Ui, job: LayoutJob, spans: &[(Range<usize>, LinkSpan, bool)], maths: &[MathAt], hint: &dyn Fn(&str) -> Option<String>, site: Option<&Site>, out: &mut Option<ReaderAction>) -> egui::Response {
+    inline_block_aligned(ui, job, spans, maths, hint, (site, None), out)
 }
 
 /// [`inline_block`] laid out centred, to the right or justified over the width of the column when
 /// `align` says so (PDF-028, EDIT-110).
-fn inline_block_aligned(ui: &mut Ui, job: LayoutJob, spans: &[(Range<usize>, LinkSpan, bool)], maths: &[MathAt], hint: &dyn Fn(&str) -> Option<String>, align: Option<markdown::Align>, out: &mut Option<ReaderAction>) -> egui::Response {
+fn inline_block_aligned(
+    ui: &mut Ui,
+    job: LayoutJob,
+    spans: &[(Range<usize>, LinkSpan, bool)],
+    maths: &[MathAt],
+    hint: &dyn Fn(&str) -> Option<String>,
+    (site, align): (Option<&Site>, Option<markdown::Align>),
+    out: &mut Option<ReaderAction>,
+) -> egui::Response {
     let mut job = job;
     job.wrap.max_width = ui.available_width();
     match align {
@@ -583,6 +605,11 @@ fn inline_block_aligned(ui: &mut Ui, job: LayoutJob, spans: &[(Range<usize>, Lin
     ui.painter().galley(anchor, galley.clone(), theme::palette().text);
     paint_maths(ui, &galley, anchor, maths);
     paint_pictures(ui.painter(), &galley, anchor, spans);
+    if let Some(site) = site.filter(|_| resp.secondary_clicked()) {
+        if let Some((p, hit)) = resp.interact_pointer_pos().and_then(|p| math_hit(&galley, anchor, maths, 0, p, &site.region).map(|h| (p, h))) {
+            crate::formula_menu::open(ui.ctx(), p, site.rel, hit);
+        }
+    }
     if let Some(hp) = ui.input(|i| i.pointer.hover_pos()).filter(|p| rect.contains(*p)) {
         if let Some(c) = char_under(&galley, anchor, hp) {
             let byte = markdown::char_to_byte(&galley.job.text, c);
@@ -593,6 +620,55 @@ fn inline_block_aligned(ui: &mut Ui, job: LayoutJob, spans: &[(Range<usize>, Lin
         }
     }
     resp
+}
+
+/// Where the lines being drawn are in the note, when a right click on a formula in them opens a menu (EDIT-151).
+pub(crate) struct Site<'a> {
+    pub rel: &'a Path,
+    /// the bytes of the note that the block comes from
+    pub region: Range<usize>,
+}
+
+/// What the hidden text of a formula of a laid-out block says: the formula as written in the note.
+fn source_of<'a>(galley: &'a Galley, m: &MathAt) -> &'a str {
+    galley.job.text.get(m.range.clone()).unwrap_or("")
+}
+
+/// The formula of `maths` under the point `p` of the screen (the galley is at `pos`): where it is drawn, or for one that did
+/// not typeset, the code that shows it.
+pub(crate) fn math_under(galley: &Galley, pos: Pos2, maths: &[MathAt], p: Pos2) -> Option<usize> {
+    let text = &galley.job.text;
+    maths.iter().position(|m| match &m.formula {
+        Ok(f) => crate::math::paint::rect_in_galley(galley, pos, markdown::byte_to_char(text, m.range.start.min(text.len())), f).is_some_and(|r| r.expand(1.0).contains(p)),
+        Err(_) => char_under(galley, pos, p).is_some_and(|c| m.range.contains(&markdown::char_to_byte(text, c))),
+    })
+}
+
+/// The right click at `p` on a formula of `maths`, as a [`crate::formula_menu::Hit`] in `region` of the note: `before` formulas
+/// of the region with the same source come earlier than this block's.
+pub(crate) fn math_hit(galley: &Galley, pos: Pos2, maths: &[MathAt], before: usize, p: Pos2, region: &Range<usize>) -> Option<crate::formula_menu::Hit> {
+    let i = math_under(galley, pos, maths, p)?;
+    let (m, source) = (&maths[i], source_of(galley, &maths[i]));
+    let nth = before + maths[..i].iter().filter(|o| source_of(galley, o) == source).count();
+    Some(crate::formula_menu::Hit::new(source, &m.tex, m.display, m.svg_tex.is_some(), region.clone(), nth))
+}
+
+/// The right click at `p` on a formula in a cell of the laid-out table at `origin`, as a hit in `region` of the note (the bytes of
+/// the table): the cells are in the order of the text, so the same formula in cells before it counts.
+pub(crate) fn table_math_hit(laid: &crate::table::Laid, origin: Pos2, p: Pos2, region: &Range<usize>) -> Option<crate::formula_menu::Hit> {
+    let (row, col, anchor) = laid.cell_at(origin, p)?;
+    let cell = &laid.cells[row][col];
+    let under = cell.maths.get(math_under(&cell.galley, anchor, &cell.maths, p)?)?;
+    let source = source_of(&cell.galley, under);
+    let before = laid
+        .cells
+        .iter()
+        .enumerate()
+        .flat_map(|(r, cells)| cells.iter().enumerate().map(move |(c, cell)| (r, c, cell)))
+        .take_while(|(r, c, _)| (*r, *c) != (row, col))
+        .map(|(_, _, cell)| cell.maths.iter().filter(|m| source_of(&cell.galley, m) == source).count())
+        .sum();
+    math_hit(&cell.galley, anchor, &cell.maths, before, p, region)
 }
 
 /// Draw the formulas of a laid-out line in the room their hidden TeX has (EDIT-048).
@@ -628,24 +704,37 @@ pub(crate) fn paint_pictures(painter: &egui::Painter, galley: &Galley, pos: Pos2
 
 /// A formula alone on its lines: centred in its own row in display style, or its TeX as code with
 /// the reason on hover when it cannot be typeset (EDIT-047, EDIT-049).
-fn math_block(ui: &mut Ui, tex: &str, base: f32, number: Option<&str>) {
+fn math_block(ui: &mut Ui, tex: &str, base: f32, number: Option<&str>, menu: Option<(&Path, &dyn Fn() -> crate::formula_menu::Hit)>) {
     match crate::math::typeset(tex, base * crate::math::DISPLAY_SCALE, true) {
         Ok(f) => {
             let size = crate::math::paint::size(&f);
             let width = ui.available_width();
-            let (rect, _) = ui.allocate_exact_size(Vec2::new(width.max(size.x), size.y + base * 0.8), Sense::hover());
+            let (rect, resp) = ui.allocate_exact_size(Vec2::new(width.max(size.x), size.y + base * 0.8), Sense::click());
             if let Some(n) = number {
                 thesis::paint_equation_number(ui, rect, n, base);
             }
             let left = rect.min.x + ((width - size.x) / 2.0).max(0.0);
             let pos = Pos2::new(left, rect.min.y + base * 0.4 + f.layout.ascent);
             crate::math::paint::paint(&ui.painter().with_clip_rect(ui.clip_rect()), &f, pos, theme::palette().text);
+            // the formula itself is what a right click opens the menu on (EDIT-151)
+            let drawn = Rect::from_min_size(pos - Vec2::new(0.0, f.layout.ascent), size);
+            if let (Some((rel, hit)), true) = (menu, resp.secondary_clicked()) {
+                if let Some(p) = resp.interact_pointer_pos().filter(|p| drawn.contains(*p)) {
+                    crate::formula_menu::open(ui.ctx(), p, rel, hit());
+                }
+            }
         }
         Err(why) => {
-            egui::Frame::new().fill(theme::palette().code_bg).corner_radius(CornerRadius::same(6)).inner_margin(10).show(ui, |ui| {
+            let shown = egui::Frame::new().fill(theme::palette().code_bg).corner_radius(CornerRadius::same(6)).inner_margin(10).show(ui, |ui| {
                 ui.set_width(ui.available_width());
                 ui.label(code_job("", tex.trim_end(), base * 0.9)).on_hover_text(format!("This formula cannot be typeset: {why}"));
             });
+            if let Some((rel, hit)) = menu {
+                let resp = ui.interact(shown.response.rect, shown.response.id.with("formula-menu"), Sense::click());
+                if let Some(p) = resp.interact_pointer_pos().filter(|_| resp.secondary_clicked()) {
+                    crate::formula_menu::open(ui.ctx(), p, rel, hit());
+                }
+            }
             ui.add_space(6.0);
         }
     }
@@ -710,7 +799,7 @@ pub fn inline_line(ui: &mut Ui, text: &str, vault: &Vault, from: &Path, base: f3
         .collect();
     let (job, spans, maths) = inline_job(text, &links, base, theme::palette().text, done);
     let mut out = None;
-    let resp = inline_block(ui, job, &spans, &maths, &|t| vault.link_hint(t, Some(from)), &mut out);
+    let resp = inline_block(ui, job, &spans, &maths, &|t| vault.link_hint(t, Some(from)), None, &mut out);
     let plain_click = resp.clicked() && out.is_none();
     (out, plain_click)
 }
@@ -835,8 +924,12 @@ pub fn show(ui: &mut Ui, text: &str, vault: &Vault, rel: &Path, caches: &mut Cac
         },
     );
     let _pictures = InlinePictures::set(pictures, ui.available_width());
+    // the formula SVGs of the note are typeset from their TeX, never drawn as pictures (EDIT-146)
+    let _formulas = crate::math::svg::Scope::set(crate::math::svg::embeds_of(&all_links, |t| vault.resolve(t, Some(rel)).map(|r| vault.abs(&r))));
     let fenced = markdown::fenced_code_lines(text);
     let lines = markdown::lines_with_offsets(text);
+    // the blocks that define abbreviations and terms are not text to read: the lists print them (TEX-050, PDF-041)
+    let glossary_blocks = crate::thesis::glossary::blocks(text);
     let mut i = 0;
     // front matter
     if lines.first().map(|(_, l)| l.trim() == "---").unwrap_or(false) {
@@ -901,7 +994,8 @@ pub fn show(ui: &mut Ui, text: &str, vault: &Vault, rel: &Path, caches: &mut Cac
                 if let Some((t, e)) = caption.filter(|_| above) {
                     thesis::caption(ui, e, t, base);
                 }
-                table_block(ui, b, vault, rel, base, &hint, &mut out);
+                let region = extras.formula_menu.then(|| crate::table::byte_range(text, &b.lines));
+                table_block(ui, b, (vault, rel), base, &hint, region.as_ref(), &mut out);
                 if let Some((t, e)) = caption.filter(|_| !above) {
                     thesis::caption(ui, e, t, base);
                 }
@@ -923,11 +1017,13 @@ pub fn show(ui: &mut Ui, text: &str, vault: &Vault, rel: &Path, caches: &mut Cac
             }
             // a formula on lines of its own: `$$` lines, a `math` fence, `$$…$$` alone (EDIT-046)
             if let Some(m) = formulas.iter().find(|m| m.block && m.lines.start == i) {
-                math_block(ui, &text[m.tex.clone()], base, thesis.and_then(|t| t.equation_number(&m.lines)).as_deref());
+                let hit = || crate::formula_menu::Hit::new(&text[m.range.clone()], &text[m.tex.clone()], m.display, false, m.range.clone(), 0);
+                math_block(ui, &text[m.tex.clone()], base, thesis.and_then(|t| t.equation_number(&m.lines)).as_deref(), extras.formula_menu.then_some((rel, &hit as &dyn Fn() -> crate::formula_menu::Hit)));
                 i = m.lines.end;
                 break 'line;
             }
             let (off, line) = lines[i];
+            let site = extras.formula_menu.then(|| Site { rel, region: off..off + line.len() });
             // the links are in the order of the text: only the ones from this line on
             let line_links: Vec<(LinkSpan, bool)> = all_links[all_links.partition_point(|(l, _)| l.range.start < off)..]
                 .iter()
@@ -940,6 +1036,10 @@ pub fn show(ui: &mut Ui, text: &str, vault: &Vault, rel: &Path, caches: &mut Cac
                 })
                 .collect();
             // fenced code block
+            if let Some(block) = glossary_blocks.iter().find(|b| b.lines.start == i) {
+                i = block.lines.end;
+                break 'line;
+            }
             if fenced.get(i).copied().unwrap_or(false) {
                 let mut code = String::new();
                 let word = syntax::fence_language(line);
@@ -1007,6 +1107,14 @@ pub fn show(ui: &mut Ui, text: &str, vault: &Vault, rel: &Path, caches: &mut Cac
             let caption_above = figure.is_some_and(|(t, _)| t.caption_above(markdown::citations::Kind::Figure));
             if alone {
                 let (l, ok) = real[0];
+                if let Some(svg) = ok.then(|| crate::math::svg::embedded(&l.target)).flatten() {
+                    // alone on its line, a formula SVG is display math, centred (EDIT-146)
+                    let (range, display) = (off + l.range.start..off + l.range.end, svg.display);
+                    let hit = || crate::formula_menu::Hit::new(&text[range.clone()], &svg.tex, display, true, range.clone(), 0);
+                    math_block(ui, &svg.tex, base, None, extras.formula_menu.then_some((rel, &hit as &dyn Fn() -> crate::formula_menu::Hit)));
+                    i += 1;
+                    break 'line;
+                }
                 if *ok {
                     let before = |ui: &mut Ui| {
                         if let Some((t, e)) = figure.filter(|_| caption_above) {
@@ -1055,12 +1163,12 @@ pub fn show(ui: &mut Ui, text: &str, vault: &Vault, rel: &Path, caches: &mut Cac
             } else if let Some(def) = notes.def_at(i) {
                 // a footnote definition: its label raised, its text a little smaller (EDIT-050)
                 let (job, spans, _, maths) = footnote_def_painted(line, &def.label, &def.marker, &line_links, base, theme::palette().text);
-                inline_block(ui, job, &spans, &maths, &hint, &mut out);
+                inline_block(ui, job, &spans, &maths, &hint, site.as_ref(), &mut out);
             } else if notes.is_continuation(i) {
                 let (job, spans, _, maths) = footnote_text_painted(line, &line_links, base, theme::palette().text);
                 ui.horizontal_top(|ui| {
                     ui.add_space(base * 1.2);
-                    inline_block(ui, job, &spans, &maths, &hint, &mut out);
+                    inline_block(ui, job, &spans, &maths, &hint, site.as_ref(), &mut out);
                 });
             } else if let Some(level) = markdown::heading_level(line) {
                 ui.add_space(base * 0.5);
@@ -1070,7 +1178,7 @@ pub fn show(ui: &mut Ui, text: &str, vault: &Vault, rel: &Path, caches: &mut Cac
                     if let Some(n) = extras.numbers.get(&i) {
                         ui.label(egui::RichText::new(n).size(size).color(theme::palette().muted));
                     }
-                    inline_block_aligned(ui, job, &spans, &maths, &hint, align, &mut out)
+                    inline_block_aligned(ui, job, &spans, &maths, &hint, (site.as_ref(), align), &mut out)
                 });
                 if extras.scroll_to == Some(i) {
                     shown.response.scroll_to_me(Some(egui::Align::TOP));
@@ -1090,7 +1198,7 @@ pub fn show(ui: &mut Ui, text: &str, vault: &Vault, rel: &Path, caches: &mut Cac
                         out = Some(ReaderAction::ToggleTask(off + check));
                     }
                     let (job, spans, maths) = inline_job(rest, &shift(&line_links, rest_off), base, theme::palette().text, done);
-                    inline_block(ui, job, &spans, &maths, &hint, &mut out);
+                    inline_block(ui, job, &spans, &maths, &hint, site.as_ref(), &mut out);
                 });
                 if ui.rect_contains_pointer(row.response.rect) {
                     note_hovered_task(ui.ctx(), None, off + check);
@@ -1100,7 +1208,7 @@ pub fn show(ui: &mut Ui, text: &str, vault: &Vault, rel: &Path, caches: &mut Cac
                     ui.add_space(indent + 4.0);
                     ui.label(egui::RichText::new(marker).size(base).color(theme::palette().accent));
                     let (job, spans, maths) = inline_job(&line[rest_off..], &shift(&line_links, rest_off), base, theme::palette().text, false);
-                    inline_block(ui, job, &spans, &maths, &hint, &mut out);
+                    inline_block(ui, job, &spans, &maths, &hint, site.as_ref(), &mut out);
                 });
             } else if trimmed.starts_with('>') {
                 let content_off = line.find('>').unwrap() + 1;
@@ -1108,13 +1216,13 @@ pub fn show(ui: &mut Ui, text: &str, vault: &Vault, rel: &Path, caches: &mut Cac
                 let lead = content.len() - content.trim_start().len();
                 egui::Frame::new().inner_margin(egui::Margin { left: 12, right: 4, top: 2, bottom: 2 }).show(ui, |ui| {
                     let (job, spans, maths) = inline_job(content.trim_start(), &shift(&line_links, content_off + lead), base, theme::palette().quote, false);
-                    inline_block(ui, job, &spans, &maths, &hint, &mut out);
+                    inline_block(ui, job, &spans, &maths, &hint, site.as_ref(), &mut out);
                     let r = ui.min_rect();
                     ui.painter().line_segment([r.left_top() - Vec2::new(10.0, 0.0), r.left_bottom() - Vec2::new(10.0, 0.0)], Stroke::new(3.0, theme::palette().accent.gamma_multiply(0.7)));
                 });
             } else {
                 let (job, spans, maths) = inline_job(line, &line_links, base, theme::palette().text, false);
-                inline_block_aligned(ui, job, &spans, &maths, &hint, align, &mut out);
+                inline_block_aligned(ui, job, &spans, &maths, &hint, (site.as_ref(), align), &mut out);
             }
             i += 1;
         }
@@ -1213,10 +1321,16 @@ fn fold_widgets(ui: &mut Ui, folds: &mut FoldUi, rel: &Path, frame: &Frame, at: 
 
 /// A table drawn as a grid (EDIT-024); links in its cells work as everywhere in the reading view.
 /// The table's comment line (EDIT-030) is not shown; its sizes (EDIT-031) are used.
-fn table_block(ui: &mut Ui, b: &crate::table::Block, vault: &Vault, rel: &Path, base: f32, hint: &dyn Fn(&str) -> Option<String>, out: &mut Option<ReaderAction>) {
+fn table_block(ui: &mut Ui, b: &crate::table::Block, (vault, rel): (&Vault, &Path), base: f32, hint: &dyn Fn(&str) -> Option<String>, region: Option<&Range<usize>>, out: &mut Option<ReaderAction>) {
     let laid = crate::table::layout(ui.ctx(), &b.table, &b.meta.sizes, base, ui.available_width(), &|l| vault.exists(&l.target, Some(rel)));
     let (rect, resp) = ui.allocate_exact_size(laid.size(), Sense::click());
     crate::table::paint(ui.painter(), rect.min, &laid);
+    // a right click on a formula of a cell (EDIT-151)
+    if let Some(region) = region.filter(|_| resp.secondary_clicked()) {
+        if let Some((p, hit)) = resp.interact_pointer_pos().and_then(|p| crate::reader::table_math_hit(&laid, rect.min, p, region).map(|h| (p, h))) {
+            crate::formula_menu::open(ui.ctx(), p, rel, hit);
+        }
+    }
     if let Some(hp) = ui.input(|i| i.pointer.hover_pos()).filter(|p| rect.contains(*p)) {
         if let Some((r, c, anchor)) = laid.cell_at(rect.min, hp) {
             let cell = &laid.cells[r][c];
@@ -1573,7 +1687,7 @@ mod tests {
             let mut out = ctx.run_ui(raw, |ui| {
                 egui::ScrollArea::vertical().show(ui, |ui| {
                     // the target is asked for in the first frame only, as the app does
-                    let e = Extras { numbers: extras.numbers.clone(), scroll_to: extras.scroll_to.filter(|_| n == 0), properties: extras.properties, folds: None, thesis: extras.thesis.clone() };
+                    let e = Extras { numbers: extras.numbers.clone(), scroll_to: extras.scroll_to.filter(|_| n == 0), properties: extras.properties, folds: None, thesis: extras.thesis.clone(), formula_menu: extras.formula_menu };
                     action = show(ui, text, v, Path::new("Welcome.md"), &mut Caches { scenes: &mut scenes, media: &media }, (15.0, true), &e);
                 });
             });

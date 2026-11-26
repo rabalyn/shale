@@ -362,12 +362,25 @@ pub(super) fn lay_out(vault: &Vault, plan: &Plan, opts: &ExportOptions, progress
     }
     // the bibliography is printed where a chapter has its marker, else after the last chapter
     let has_bibliography = views.first().is_some_and(|v| !v.references().is_empty());
-    let marker = views.iter().enumerate().find_map(|(i, v)| v.blocks(&secs[i].raw).first().map(|b| (i, b.line)));
+    let marker = views.iter().enumerate().find_map(|(i, v)| v.blocks(&secs[i].raw).iter().find(|b| b.what == Marker::Bibliography).map(|b| (i, b.line)));
     if let (Some((i, line)), Some(view)) = (marker, views.first()) {
         // the marker is a line of the contents, where its chapter has it
         let title = view.lang.bibliography_heading().to_string();
         let at = secs[i].heads.partition_point(|h| h.line < line);
         secs[i].heads.insert(at, Head { line, level: 1, label: title.clone(), plain: title, listed: true });
+    }
+    // the lists of abbreviations and of the glossary stand where a chapter has their markers, one list for the whole book (PDF-041)
+    for (i, view) in views.iter().enumerate() {
+        for b in view.blocks(&secs[i].raw) {
+            let kind = match b.what {
+                Marker::ListOfAbbreviations => FloatKind::Abbreviation,
+                Marker::ListOfGlossary => FloatKind::Glossary,
+                _ => continue,
+            };
+            let title = view.lang.list_heading(kind).to_string();
+            let at = secs[i].heads.partition_point(|h| h.line < b.line);
+            secs[i].heads.insert(at, Head { line: b.line, level: 1, label: title.clone(), plain: title, listed: true });
+        }
     }
     if let Some(p) = progress {
         p.total.store(secs.len(), Ordering::SeqCst);

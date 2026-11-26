@@ -236,3 +236,44 @@ fn pdf_033_the_class_of_a_heading_makes_it_unnumbered_front_matter_or_a_lettered
     let t = drawn(&export(&v, "N.md", &ExportOptions { numbered_headings: false, ..plain() }).0);
     assert!(t.contains("Abstract") && !t.contains("{."), "{t}");
 }
+
+const TERMS: &str = "```abbreviations\nml: ML | Machine Learning\ncpu: CPU | Central Processing Unit\n```\n\n```glossary\nentropy: Entropy | A measure of disorder\n```\n";
+
+// spec: PDF-041
+#[test]
+fn pdf_041_a_use_writes_the_long_form_with_the_short_one_first_and_the_short_form_after() {
+    let note = format!("{TERMS}\nFirst @abbr:ml, then @abbr:ml and [-@abbr:cpu], later @abbr:cpu, and @gls:entropy.\n");
+    let (v, d) = vault_with("abbr-uses", &[("N.md", &note)]);
+    let (bytes, warnings) = export(&v, "N.md", &plain());
+    let t = drawn(&bytes);
+    assert!(t.contains("First Machine Learning (ML), then ML and CPU, later Central Processing Unit (CPU), and Entropy."), "{t}");
+    // the blocks are no text and no code
+    assert!(!t.contains("ml: ML") && !t.contains("```") && !t.contains("abbreviations"), "{t}");
+    assert!(warnings.is_empty(), "{warnings:?}");
+    clean(&d);
+}
+
+// spec: PDF-041
+#[test]
+fn pdf_041_the_marker_prints_the_list_sorted_with_the_heading_of_the_language_and_in_the_contents() {
+    let note = format!("---\nlanguage: de\n---\n# Einleitung\n\n{TERMS}\n<!-- shale: list-of-abbreviations -->\n\n<!-- shale: list-of-glossary -->\n\nUse @abbr:ml.\n");
+    let (v, d) = vault_with("abbr-list", &[("N.md", &note)]);
+    let opts = ExportOptions { toc: true, toc_break: false, ..plain() };
+    let (bytes, warnings) = export(&v, "N.md", &opts);
+    let t = drawn(&bytes);
+    assert!(warnings.is_empty(), "{warnings:?}");
+    assert_eq!(t.matches("Abkürzungsverzeichnis").count(), 2, "the heading and its line of the contents: {t}");
+    assert_eq!(t.matches("Glossar").count(), 2, "{t}");
+    let list = &t[t.find("Abkürzungsverzeichnis").unwrap()..];
+    assert!(list.find("CPU").unwrap() < list.find("ML").unwrap(), "sorted by the short form: {list}");
+    assert!(list.contains("Central Processing Unit") && list.contains("Machine Learning") && list.contains("A measure of disorder"), "{list}");
+    assert!(!t.contains("shale: list"), "{t}");
+    // a note whose blocks define nothing prints no list, and not its marker
+    let (v2, d2) = vault_with("abbr-empty", &[("E.md", "<!-- shale: list-of-abbreviations -->\n\nText @abbr:ml.\n")]);
+    let (bytes, warnings) = export(&v2, "E.md", &plain());
+    let t = drawn(&bytes);
+    assert!(!t.contains("List of Abbreviations") && !t.contains("shale:") && t.contains("@abbr:ml"), "{t}");
+    assert!(warnings.iter().any(|w| w.contains("abbr:ml")), "{warnings:?}");
+    clean(&d);
+    clean(&d2);
+}

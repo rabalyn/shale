@@ -453,3 +453,78 @@ fn tex_049_the_class_of_a_heading_makes_it_the_abstract_an_unnumbered_declaratio
     // other braces stay text
     assert!(note("# Setup {.special}\n\nText.\n").tex.contains("Setup \\{.special\\}"));
 }
+
+const TERMS: &str = "```abbreviations\nml: ML | Machine Learning\ncpu: CPU | Central Processing Unit\n```\n\n```glossary\nentropy: Entropy | A measure of disorder\n```\n";
+
+// spec: TEX-050
+#[test]
+fn tex_050_the_blocks_are_defined_in_the_preamble_and_a_use_is_gls_with_its_short_form_as_glsxtrshort() {
+    let d = note(&format!("# One\n\n{TERMS}\nUse @abbr:ml, [-@abbr:ml] and @gls:entropy, and [@abbr:ml; @abbr:cpu].\n"));
+    let t = &d.tex;
+    for want in [
+        "\\usepackage[toc,nonumberlist,abbreviations]{glossaries-extra}",
+        "\\setabbreviationstyle[abbreviation]{long-short}",
+        "\\makenoidxglossaries",
+        "\\newabbreviation{abbr-cpu}{CPU}{Central Processing Unit}",
+        "\\newabbreviation{abbr-ml}{ML}{Machine Learning}",
+        "\\newglossaryentry{gls-entropy}{name={Entropy},description={A measure of disorder}}",
+        "Use \\gls{abbr-ml}, \\glsxtrshort{abbr-ml} and \\gls{gls-entropy}, and \\gls{abbr-ml}, \\gls{abbr-cpu}.",
+    ] {
+        assert!(t.contains(want), "{want} in\n{t}");
+    }
+    // the blocks are no code, and a note without them or without a use has none of it
+    assert!(!t.contains("lstlisting") && !t.contains("Machine Learning\n```") && !t.contains("verbatim"), "{t}");
+    assert!(!tex("# One\n\nNothing here.\n").contains("glossaries"));
+    assert!(d.warnings.is_empty(), "{:?}", d.warnings);
+}
+
+// spec: TEX-050
+#[test]
+fn tex_050_a_key_no_block_defines_stays_text_with_a_warning_in_a_note_and_naming_the_note_in_a_book() {
+    let d = note("# One\n\n```abbreviations\nml: ML | Machine Learning\n```\n\nSee @abbr:nope and @gls:nope.\n");
+    assert!(d.tex.contains("@abbr:nope") && !d.tex.contains("\\gls{abbr-nope}"), "{}", d.tex);
+    assert!(d.warnings.iter().any(|w| w.contains("@abbr:nope")) && d.warnings.iter().any(|w| w.contains("@gls:nope")), "{:?}", d.warnings);
+    let (v, dir) = three_chapters("abbr-book", "", &[("Thesis/Two.md", "# Two {#sec:two}\n\nSee @abbr:nope.\n")]);
+    let plan = crate::pdf::book::plan(&v, Path::new("Thesis")).unwrap();
+    let set = tuda_set(SetSettings::default());
+    let d = write_book(&BookRequest { vault: &v, plan: &plan, opts: &ExportOptions::for_note(), set: &set, kind: kind(&set, "thesis"), fields: &fields(&[("author", "Ada")]), fonts: None }).unwrap_or_else(|e| panic!("{e}"));
+    let _ = std::fs::remove_dir_all(dir);
+    assert!(d.warnings.iter().any(|w| w.contains("“Two”") && w.contains("@abbr:nope")), "{:?}", d.warnings);
+}
+
+// spec: TEX-050
+#[test]
+fn tex_050_a_marker_prints_the_list_where_it_stands_and_the_boxes_print_it_behind_the_contents_once() {
+    let text = format!("# One\n\n{TERMS}\nUse @abbr:ml.\n\n<!-- shale: list-of-abbreviations -->\n\nAfter.\n");
+    let mut opts = ExportOptions::for_note();
+    opts.thesis.list_of_abbreviations = true;
+    opts.thesis.list_of_glossary = true;
+    let t = note_as(&text, "pub", &opts, SetSettings::default()).tex;
+    let abbreviations = "\\glsaddall[types={abbreviations}]\\printnoidxglossary[type=abbreviations,title={List of Abbreviations}]";
+    assert_eq!(t.matches(abbreviations).count(), 1, "{t}");
+    assert!(t.find(abbreviations).unwrap() > t.find("Use ").unwrap() && t.find(abbreviations).unwrap() < t.find("After.").unwrap(), "the marker's place");
+    // the box of the glossary has no marker: behind the contents
+    let glossary = "\\glsaddall[types={main}]\\printnoidxglossary[type=main,title={Glossary}]";
+    assert!(t.find("\\tableofcontents").unwrap() < t.find(glossary).unwrap() && t.find(glossary).unwrap() < t.find("Use ").unwrap(), "{t}");
+    // the boxes off and no marker: no list; the language gives the heading
+    assert!(!note(&format!("# One\n\n{TERMS}\nUse @abbr:ml.\n")).tex.contains("printnoidxglossary"));
+    let de = note(&format!("---\nlanguage: de\n---\n# One\n\n{TERMS}\nUse @abbr:ml.\n\n<!-- shale: list-of-abbreviations -->\n"));
+    assert!(de.tex.contains("title={Abkürzungsverzeichnis}"), "{}", de.tex);
+}
+
+// spec: TEX-050
+#[test]
+fn tex_050_a_book_has_one_list_of_the_abbreviations_of_all_its_notes() {
+    let d = sample_as("thesis", &ExportOptions::for_note(), SetSettings::default());
+    for want in [
+        "\\newabbreviation{abbr-ml}{ML}{Maschinelles Lernen}",
+        "\\newglossaryentry{gls-entropy}{name={Entropie},description={Ein Maß für die Unordnung}}",
+        "Das Verfahren heißt \\gls{abbr-ml} und läuft auf der \\gls{abbr-cpu}; später genügt \\gls{abbr-ml} und \\glsxtrshort{abbr-cpu}. Die \\gls{gls-entropy} steigt.",
+        "title={Abkürzungsverzeichnis}",
+        "title={Glossar}",
+    ] {
+        assert!(d.tex.contains(want), "{want} in\n{}", d.tex);
+    }
+    assert_eq!(d.tex.matches("\\printnoidxglossary[type=abbreviations").count(), 1);
+    assert!(!d.tex.contains("shale: list-of"), "{}", d.tex);
+}

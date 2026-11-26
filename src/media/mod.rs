@@ -468,6 +468,34 @@ fn free_media_path(vault_root: &Path, name: &str, date: (i32, u32, u32)) -> io::
     Ok(rel)
 }
 
+/// Where a new formula SVG made in the note `note` is written (VAULT-048): `z_media/YYYY/MM/
+/// YYMMDD_<note name> formula <N>.svg`, the note name without `.md` and without its own date
+/// prefix, N the first number from 1 whose file is not there. The name is portable (VAULT-026) and
+/// at most [`crate::fsutil::MADE_NAME_MAX`] bytes with its date prefix: it is the note name that is
+/// cut when it is too long, never ` formula N.svg`. Makes the folder. The file does not exist yet:
+/// write it with `create_new`, and ask again when that says `AlreadyExists`.
+pub fn formula_svg_path(vault_root: &Path, note: &Path, date: (i32, u32, u32)) -> io::Result<PathBuf> {
+    let file = note.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
+    let safe = crate::markdown::link_safe_name(crate::vault::title_of(&file));
+    let prefix = media_rel_path("", date).file_name().map_or(0, |n| n.len());
+    for n in 1..=u32::MAX {
+        let tail = format!("formula {n}.svg");
+        // the room of the note name: what is left of the 127 bytes, and the blank before the tail
+        let room = crate::fsutil::MADE_NAME_MAX.saturating_sub(prefix + tail.len() + 1);
+        // a dot in the note name is no extension: `.svg` is put behind it to be the one kept
+        let named = crate::fsutil::portable_name(&format!("{safe}.svg"), room + 4);
+        let stem = named.strip_suffix(".svg").unwrap_or(&named).trim_end();
+        let rel = media_rel_path(&if stem.is_empty() { tail } else { format!("{stem} {tail}") }, date);
+        if !vault_root.join(&rel).exists() {
+            if let Some(p) = vault_root.join(&rel).parent() {
+                fs::create_dir_all(p)?;
+            }
+            return Ok(rel);
+        }
+    }
+    Err(io::Error::other("no free name for a formula"))
+}
+
 /// Store data (an e-mail attachment, a message) in the media folder under `name`.
 pub fn save_bytes(vault_root: &Path, name: &str, data: &[u8], date: (i32, u32, u32)) -> io::Result<PathBuf> {
     let clean: String = name.chars().map(|c| if matches!(c, '/' | '\\' | '\0') { '_' } else { c }).collect();
@@ -682,5 +710,93 @@ mod tests {
         let rel = import_file(&root, &src, date).unwrap();
         assert_eq!(crate::vault::rel_to_string(&rel), "z_media/2026/11/261117_Scan- 1-.png");
         assert!(root.join(&rel).exists());
+    }
+
+    fn formula_name(root: &Path, note: &str) -> String {
+        let rel = formula_svg_path(root, Path::new(note), (2026, 11, 25)).unwrap();
+        let name = rel.file_name().unwrap().to_string_lossy().into_owned();
+        assert!(name.len() <= 127, "{name} is {} bytes", name.len());
+        assert!(name.ends_with(".svg") && rel.starts_with("z_media/2026/11"), "{rel:?}");
+        assert!(root.join(&rel).parent().unwrap().is_dir(), "the folder is made");
+        name
+    }
+
+    // spec: VAULT-048
+    #[test]
+    fn vault_048_the_name_is_the_note_name_without_its_date_prefix_and_formula_n_counting_up_over_clashes() {
+        let root = tmp("formula-plain");
+        assert_eq!(formula_name(&root, "Notes/261117_Thesis.md"), "261125_Thesis formula 1.svg");
+        assert_eq!(formula_name(&root, "Thesis.md"), "261125_Thesis formula 1.svg", "no prefix, no folder");
+        let rel = formula_svg_path(&root, Path::new("a/Thesis.md"), (2026, 11, 25)).unwrap();
+        assert_eq!(crate::vault::rel_to_string(&rel), "z_media/2026/11/261125_Thesis formula 1.svg");
+        // N is the first number whose file is not there, from 1
+        for n in [1, 2, 4] {
+            fs::write(root.join(media_rel_path(&format!("Thesis formula {n}.svg"), (2026, 11, 25))), "x").unwrap();
+        }
+        assert_eq!(formula_name(&root, "261117_Thesis.md"), "261125_Thesis formula 3.svg");
+        fs::write(root.join(media_rel_path("Thesis formula 3.svg", (2026, 11, 25))), "x").unwrap();
+        assert_eq!(formula_name(&root, "Thesis.md"), "261125_Thesis formula 5.svg");
+        // another day is another name
+        let rel = formula_svg_path(&root, Path::new("Thesis.md"), (2026, 12, 1)).unwrap();
+        assert!(crate::vault::rel_to_string(&rel).ends_with("z_media/2026/12/261201_Thesis formula 1.svg"), "{rel:?}");
+        // a note that is nothing but a prefix keeps it; a note without a name has none to use
+        assert_eq!(formula_name(&root, "261117_.md"), "261125_261117_ formula 1.svg");
+        assert_eq!(formula_name(&root, ""), "261125_formula 1.svg");
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    // spec: VAULT-048
+    #[test]
+    fn vault_048_a_very_long_note_name_is_cut_and_formula_n_svg_stays_whole_within_127_bytes() {
+        let root = tmp("formula-long");
+        let long = format!("{}.md", "Long title ".repeat(40));
+        let first = formula_name(&root, &long);
+        assert!(first.ends_with(" formula 1.svg") && first.starts_with("261125_Long title Long"), "{first}");
+        assert!(first.len() >= 120, "as much of the name as fits: {} bytes", first.len());
+        assert!(!first.contains("  "), "no blank is left doubled where it was cut: {first}");
+        // clashes up to a number with several digits: the number counts in the 127 bytes
+        for n in 1..=120 {
+            let rel = formula_svg_path(&root, Path::new(&long), (2026, 11, 25)).unwrap();
+            fs::write(root.join(&rel), "x").unwrap();
+            let name = rel.file_name().unwrap().to_string_lossy().into_owned();
+            assert!(name.ends_with(&format!(" formula {n}.svg")) && name.len() <= 127, "{name}");
+        }
+        // a note name of a single very long word, and one with dots in it (a dot is no extension)
+        let word = formula_name(&root, &format!("{}.md", "x".repeat(300)));
+        assert!(word.ends_with("x formula 1.svg") || word.ends_with("xx formula 1.svg"), "{word}");
+        let dotted = formula_name(&root, &format!("v1.2 {}.md", "y".repeat(200)));
+        assert!(dotted.starts_with("261125_v1.2 yyy") && dotted.ends_with("y formula 1.svg"), "{dotted}");
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    // spec: VAULT-048
+    #[test]
+    fn vault_048_multi_byte_characters_are_cut_at_a_boundary() {
+        let root = tmp("formula-utf8");
+        for ch in ["ä", "日", "😀"] {
+            let name = formula_name(&root, &format!("{}.md", ch.repeat(100)));
+            assert!(name.ends_with(&format!("{ch} formula 1.svg")), "{name}");
+            assert!(name.is_char_boundary(name.len()) && name.len() <= 127 && name.len() > 110, "{} bytes", name.len());
+            assert!(std::str::from_utf8(name.as_bytes()).is_ok());
+        }
+        assert_eq!(formula_name(&root, "Übergänge – 日本語.md"), "261125_Übergänge – 日本語 formula 1.svg");
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    // spec: VAULT-048
+    #[test]
+    fn vault_048_a_windows_device_name_and_forbidden_characters_are_made_safe() {
+        let root = tmp("formula-safe");
+        assert_eq!(formula_name(&root, "CON.md"), "261125_CON_ formula 1.svg");
+        assert_eq!(formula_name(&root, "261117_nul.md"), "261125_nul_ formula 1.svg");
+        assert_eq!(formula_name(&root, "COM1.md"), "261125_COM1_ formula 1.svg");
+        // characters that Windows forbids become `-`, those that break a [[link]] go or change
+        assert_eq!(formula_name(&root, "Plan: v2? <final>.md"), "261125_Plan- v2- -final- formula 1.svg");
+        assert_eq!(formula_name(&root, "A|B^C #1 [x].md"), "261125_A-B-C 1 (x) formula 1.svg");
+        // the name is one a [[link]] can hold
+        let rel = formula_svg_path(&root, Path::new("A|B^C #1 [x].md"), (2026, 11, 25)).unwrap();
+        let s = crate::vault::rel_to_string(&rel);
+        assert!(!s.contains(['|', '^', '#', '[', ']']) || s.contains("(x)"), "{s}");
+        let _ = fs::remove_dir_all(&root);
     }
 }

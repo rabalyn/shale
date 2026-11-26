@@ -290,6 +290,15 @@ actions! {
     NoteWebLink => "note.web_link", "Note: Web link button", NoteView, ["Alt+W"];
     NoteEmbed => "note.embed", "Note: Embed button (opens the file picker)", NoteView, ["Alt+M"];
     NoteClear => "note.clear", "Note: Clear formatting button", NoteView, ["Alt+X"];
+    // The buttons of the thesis bar (EDIT-130 to EDIT-132, EDIT-150): definable, with no default key
+    NoteCite => "note.cite", "Note: Insert citation button (thesis bar; opens the picker of keys)", NoteView, [];
+    NoteReference => "note.reference", "Note: Insert reference button (thesis bar; opens the picker of labels)", NoteView, [];
+    NoteLabel => "note.label", "Note: Label button (thesis bar; asks for an id)", NoteView, [];
+    NoteMarkers => "note.thesis_insert", "Note: Insert menu button (thesis bar; markers and blocks, opens its menu)", NoteView, [];
+    NotePart => "note.thesis_part", "Note: Part menu button (thesis bar; opens its menu)", NoteView, [];
+    NoteCaptions => "note.thesis_captions", "Note: Captions menu button (thesis bar; opens its menu)", NoteView, [];
+    NoteFormula => "note.formula", "Note: Formula… button (thesis bar; opens the formula builder)", NoteView, [];
+    NoteThesisBar => "note.thesis_bar", "Note: Show or hide the thesis bar for this tab", NoteView, [];
     NoteReading => "note.reading", "Note: Edit / reading view button", NoteView, ["Alt+V"];
     NotePreview => "note.preview", "Note: Markdown preview button", NoteView, ["Alt+P"];
     NoteMenu => "note.menu", "Note: ⋯ menu button (opens its menu)", NoteView, ["Alt+D"];
@@ -407,7 +416,12 @@ impl Action {
     /// types characters, they have no default key.
     pub fn is_alt_key(self) -> bool {
         let d = self.def();
-        (d.scope == Scope::NoteView && d.defaults.iter().all(|k| k.starts_with("Alt+"))) || d.id.starts_with("global.ribbon_") || d.id.starts_with("global.sidebar_") || d.id.starts_with("mail.button_")
+        (d.scope == Scope::NoteView && !d.defaults.is_empty() && d.defaults.iter().all(|k| k.starts_with("Alt+"))) || d.id.starts_with("global.ribbon_") || d.id.starts_with("global.sidebar_") || d.id.starts_with("mail.button_")
+    }
+
+    /// The actions of the thesis bar (EDIT-130 to EDIT-132, EDIT-150): none has a default key.
+    pub fn is_thesis_button(self) -> bool {
+        THESIS_ACTIONS.contains(&self)
     }
 
     /// The place (0 to 9) of the ribbon item a `RibbonSlot` action opens.
@@ -415,6 +429,9 @@ impl Action {
         RIBBON_SLOTS.iter().position(|&a| a == self)
     }
 }
+
+/// The buttons of the thesis bar and the action that shows the bar (EDIT-130 to EDIT-132, EDIT-150).
+pub const THESIS_ACTIONS: [Action; 8] = [Action::NoteCite, Action::NoteReference, Action::NoteLabel, Action::NoteMarkers, Action::NotePart, Action::NoteCaptions, Action::NoteFormula, Action::NoteThesisBar];
 
 /// The actions of the first ten ribbon items, in order (KEY-015).
 pub const RIBBON_SLOTS: [Action; 10] =
@@ -758,7 +775,8 @@ mod tests {
         let mut ids = std::collections::HashSet::new();
         for d in DEFS {
             assert!(ids.insert(d.id), "double id {}", d.id);
-            assert!(!d.defaults.is_empty(), "{} has no default", d.id);
+            // the buttons of the thesis bar have no default key (EDIT-130)
+            assert!(!d.defaults.is_empty() || d.action.is_thesis_button(), "{} has no default", d.id);
             for text in d.defaults.iter().chain(d.action.mac_defaults().unwrap_or(&[])) {
                 let bind = Binding::parse(text).unwrap_or_else(|e| panic!("{}: {e}", d.id));
                 assert_eq!(bind.to_text(), *text, "defaults are written the way they are stored");
@@ -786,8 +804,8 @@ mod tests {
             };
             assert_eq!(mac.display(d.action), on_mac, "{}", d.id);
         }
-        assert_eq!(DEFS.iter().filter(|d| d.scope == Scope::NoteView).count(), 26 + 5);
-        assert_eq!(DEFS.len(), 33 + 37 + 7 + 12 + 7 + 26 + 5 + 4 + 2);
+        assert_eq!(DEFS.iter().filter(|d| d.scope == Scope::NoteView).count(), 26 + 5 + 8);
+        assert_eq!(DEFS.len(), 33 + 37 + 7 + 12 + 7 + 26 + 5 + 8 + 4 + 2);
     }
 
     // spec: KEY-014
@@ -1455,7 +1473,7 @@ mod tests {
         assert!(missing.is_empty(), "docs/userguide/Glossary.md does not name: {missing:#?}");
     }
 
-    // spec: NAV-006
+    // spec: NAV-006, EDIT-153
     #[test]
     fn the_docs_list_every_default_binding() {
         let k = linux();

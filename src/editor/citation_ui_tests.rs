@@ -276,3 +276,25 @@ fn edit_127_the_label_after_an_embed_goes_with_the_link_and_the_caption_of_the_p
     assert!(h.texts.iter().any(|t| t == "Figure 1: A plot"), "{:?}", h.texts);
     let _ = std::fs::remove_dir_all(&d);
 }
+
+const ABBREVIATIONS: &str = "```abbreviations\nml: ML | Machine Learning\n```\n\nUse @abbr:ml and @abbr:zz and @gls:zz.\n";
+
+// spec: EDIT-126, PDF-041
+#[test]
+fn edit_126_an_abbreviation_or_term_a_block_defines_is_a_link_and_one_it_does_not_is_red_with_its_peek() {
+    let (mut ed, mut h, v, d) = setup("c126abbr", ABBREVIATIONS, None);
+    let rel = Path::new("Welcome.md");
+    let mut text = ABBREVIATIONS.to_string();
+    h.frame(&mut ed, &mut text, &v, rel, vec![]);
+    let p = theme::palette();
+    assert_eq!(colour_of(&ed, &text, "@abbr:ml"), p.link, "a key of the abbreviations block resolves");
+    assert_eq!(colour_of(&ed, &text, "@abbr:zz"), p.link_missing, "one no block defines is red");
+    assert_eq!(colour_of(&ed, &text, "@gls:zz"), p.link_missing);
+    let on = point_on(&ed, &text, "@abbr:ml");
+    let shown = hover(&mut h, &mut ed, &mut text, &v, rel, on);
+    assert!(shown.iter().any(|t| t == "ML") && shown.iter().any(|t| t == "Machine Learning"), "the short and the long form: {shown:?}");
+    let on = point_on(&ed, &text, "@abbr:zz");
+    let shown = hover(&mut h, &mut ed, &mut text, &v, rel, on);
+    assert!(shown.iter().any(|t| t == "There is no entry abbr:zz in the abbreviations and glossary blocks"), "{shown:?}");
+    let _ = std::fs::remove_dir_all(&d);
+}

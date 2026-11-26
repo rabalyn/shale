@@ -38,6 +38,15 @@ impl PartialEq for ImageMark {
     }
 }
 
+/// What the note marks besides its links (see [`FormatCache::highlight_marked`]).
+#[derive(Clone, Copy, Default)]
+pub(crate) struct Marked<'a> {
+    /// the citations and references of the note (EDIT-126): the byte ranges in order of the text, each with whether it is fine (a link that resolves) or broken
+    pub cites: &'a [(Range<usize>, bool)],
+    /// the embeds of formula SVGs that the preview draws as math (EDIT-146), in order of the text
+    pub embeds: &'a [EmbedFormula],
+}
+
 /// Everything the format of one block depends on besides the fonts.
 #[derive(Clone, PartialEq)]
 struct Input {
@@ -45,6 +54,8 @@ struct Input {
     links: Vec<LinkMark>,
     /// the citations and references of the block with whether each is fine: drawn as a link that resolves, or as a broken one (EDIT-126)
     cites: Vec<(Range<usize>, bool)>,
+    /// the formula SVGs of the block (EDIT-146), cut to the block
+    embeds: Vec<EmbedFormula>,
     images: Vec<ImageMark>,
     /// the raw lines of the preview in the block's lines (`None`: no preview), cut to the block
     raw: Option<Range<usize>>,
@@ -63,6 +74,9 @@ impl Input {
         }
         for (r, ok) in &self.cites {
             (r.start, r.end, ok).hash(&mut h);
+        }
+        for e in &self.embeds {
+            (e.range.start, e.range.end, &e.tex, e.block).hash(&mut h);
         }
         for i in &self.images {
             (i.range.start, i.range.end, i.h.to_bits(), i.valid).hash(&mut h);
@@ -145,12 +159,11 @@ impl FormatCache {
 
     /// [`highlight_with_math`], formatting only the blocks that are not in the cache.
     pub fn highlight(&mut self, text: &str, links: &[(LinkSpan, bool)], fonts: &EditorFonts, images: &[(Range<usize>, f32)], raw_lines: Option<Range<usize>>) -> (LayoutJob, Vec<MathMark>) {
-        self.highlight_marked(text, links, &[], fonts, images, raw_lines)
+        self.highlight_marked(text, links, Marked::default(), fonts, images, raw_lines)
     }
 
-    /// [`Self::highlight`] with the citations and references of the note (EDIT-126): the byte ranges
-    /// in order of the text, each with whether it is fine (a link that resolves) or broken.
-    pub fn highlight_marked(&mut self, text: &str, links: &[(LinkSpan, bool)], cites: &[(Range<usize>, bool)], fonts: &EditorFonts, images: &[(Range<usize>, f32)], raw_lines: Option<Range<usize>>) -> (LayoutJob, Vec<MathMark>) {
+    /// [`Self::highlight`] with what the note marks besides its links (see [`Marked`]).
+    pub fn highlight_marked(&mut self, text: &str, links: &[(LinkSpan, bool)], marked: Marked, fonts: &EditorFonts, images: &[(Range<usize>, f32)], raw_lines: Option<Range<usize>>) -> (LayoutJob, Vec<MathMark>) {
         if self.fonts.as_ref() != Some(fonts) {
             self.blocks.clear();
             self.fonts = Some(fonts.clone());
@@ -167,6 +180,7 @@ impl FormatCache {
             self.blocks.retain(|_, e| !e.out.pending);
             self.syntax_gen = syntax_gen;
         }
+        let Marked { cites, embeds } = marked;
         let cuts = cuts(text, links, self.min_block);
         let end_of = |n: usize| cuts.get(n + 1).map_or(text.len(), |c| c.byte);
         // the labels the note defines: a block with a footnote mark is formatted for them
@@ -224,6 +238,12 @@ impl FormatCache {
                 }
                 mine
             };
+            let embeds_here: Vec<EmbedFormula> = embeds[embeds.partition_point(|e| e.range.start < a)..]
+                .iter()
+                .take_while(|e| e.range.start < b)
+                .filter(|e| e.range.end <= b && valid(&e.range))
+                .map(|e| EmbedFormula { range: e.range.start - a..e.range.end - a, ..e.clone() })
+                .collect();
             while next_image < image_order.len() && images[image_order[next_image]].0.start < b {
                 active.push(image_order[next_image]);
                 next_image += 1;
@@ -247,7 +267,7 @@ impl FormatCache {
                     s..e
                 }
             });
-            let input = Input { text: text[a..b].to_string(), links: links_here, cites: cites_here, images: images_here, raw, footnotes: with_notes[n], defined: if with_notes[n] { defined_hash } else { 0 } };
+            let input = Input { text: text[a..b].to_string(), links: links_here, cites: cites_here, embeds: embeds_here, images: images_here, raw, footnotes: with_notes[n], defined: if with_notes[n] { defined_hash } else { 0 } };
             let key = input.key();
             let out = if let Some(e) = blocks.get(&key).filter(|e| e.input == input) {
                 e.out.clone()
@@ -602,7 +622,7 @@ fn format_chunk(text: &str, input: &Input, defined: &HashSet<String>, fonts: &Ed
     // the formulas of the lines the preview draws: typeset, their TeX hidden with room for them in
     // the first row; one that cannot be typeset is shown as code (EDIT-047, EDIT-049)
     let plain: Vec<(Range<usize>, f32)> = input.images.iter().map(|i| (i.range.clone(), i.h)).collect();
-    let marks = math_marks(text, fonts.rendered.size, &plain, raw_lines.as_ref());
+    let marks = math_marks(text, fonts.rendered.size, &plain, raw_lines.as_ref(), &input.embeds);
     let line_starts = markdown::lines_with_offsets(text);
     for (n, m) in marks.iter().enumerate() {
         if let (Ok(f), false) = (&m.formula, m.block) {

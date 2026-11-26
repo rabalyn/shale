@@ -82,6 +82,22 @@ section of Settings → Keybindings that holds them.
   cursor between them, and the same key again just before the closing marker steps out behind it (an empty
   pair is taken off); a line button works on every line the selection touches. Each click is one undo
   step and the keyboard stays in the note, also with the Markdown preview and with vim-style editing.
+- **The thesis bar** (EDIT-130 to EDIT-132, EDIT-150, CFG-078, #656, #715): a second row of buttons under the formatting
+  toolbar for the syntax of a thesis, off by default (no button of the toolbar moves). It shows with the setting
+  **Show thesis toolbar** (Settings → Editor, `thesis_toolbar`), for a note with `bibliography:`, `thesis-part:`,
+  `float-numbering:` or `latex-template:` in its properties (a book: its folder's note), or on one tab through the
+  entry **Thesis tools** of the ⋯ menu or the action `note.thesis_bar`. **Insert citation** and **Insert reference**
+  open a filtered list (the keys of the bibliography; the labels of the note or book with word, number and caption)
+  and write `[@key]` (or `; @key` inside a group; a selection like `p. 12` goes after the key) and `@fig:x` (or
+  `[-@fig:x]`, the number only); **Label** asks for an id for the figure, table, equation or heading under the cursor
+  and writes `{#fig:id}` where ADR-0039 puts it; the menus **Insert** (the markers of the bibliography and the lists
+  of figures, tables, abbreviations and glossary, once each; the blocks `abbreviations` and `glossary`), **Part**
+  (`thesis-part:` of a note of a book, or `{.abstract}` and the like on the heading) and **Captions** (`table-caption:`
+  and `figure-caption:`); and **Formula…**, which opens the formula builder (EDIT-150) on the formula at the cursor or
+  the table cell being edited. Each button is a definable action with no default key.
+
+  ![The thesis bar with its Insert menu](userguide/z_media/screenshots/thesis-bar.png)
+
   Every button of the toolbar, the view header (edit / reading view, preview, ⋯ menu), the tab bar (New tab)
   and the ribbon has an Alt key (Alt+B bold, Alt+V reading view, Alt+1 … Alt+0 ribbon items, Alt+, and Alt+.
   sidebars, see Keyboard below), shown as a badge at the button while Alt is held; after a button or key that
@@ -109,6 +125,32 @@ section of Settings → Keybindings that holds them.
   with the bundled font STIX Two Math. It shows in the reading view, the editor's Markdown preview (the
   cursor line shows its TeX), table cells, the outline and the PDF export, where it is drawn as sharp
   vector outlines; a formula Shale cannot typeset stays as code, and says why when you point at it.
+  A formula can also be a **formula SVG**, a vector picture file in the vault (`z_media/…/261125_Note formula 1.svg`)
+  that holds its TeX in a `<shale:math>` element: the glyph outlines are paths, so it needs no font, it has a light
+  ink in a dark colour scheme, and the same TeX gives the same bytes. `![[…svg]]` of one is never drawn as the picture in
+  Shale: the reading view, the editor's preview, table cells and the outline typeset its TeX like `$…$` (in a line of
+  text on the baseline, alone on its line centred as display math); a file changed on disk is shown again. The exports use
+  the TeX; the search over everything (NAV-075) finds a formula SVG by its TeX (`\alpha`, `x^2`) and lists the notes that embed it; the PDF draws vector glyphs, the LaTeX export writes `\(…\)` and `\[…\]`, the Word export hands pandoc the
+  math (Word math you can edit), and the site copies the SVG as an image sized by its descent.
+  The **formula builder** (EDIT-147 to EDIT-149; the Formula… button of the thesis bar) is a dialog with a TeX field,
+  a large live preview and the reason when a formula cannot be typeset, an inline/display toggle, **palettes** in tabs
+  (Relations, Operators, Arrows, Greek, Other) built from the parser's own tables so that every tile is a symbol Shale
+  can render, and **structure buttons** (fraction, roots, scripts, sum, integral, limit, brackets, matrices, cases,
+  accents, `\text`, `\mathbb`, `\mathbf`, `\mathcal`) that insert a snippet with `□` placeholders: the first is
+  selected, Tab and Shift+Tab walk through them, and the parser refuses `□`, so a half-filled formula is no formula
+  anywhere. It opens on the `$…$` at the cursor, on the embed of a formula SVG, or empty with the selection as TeX.
+  **Insert as LaTeX** (always allowed, with a warning when Shale cannot render it) writes `$…$` or `$$…$$` on lines of
+  its own; **Insert as SVG** (only for a formula Shale can render) writes the file and its `![[…svg]]` embed, or, on a
+  formula SVG, rewrites that file in place so every link keeps working. One insert is one undo step; a failed write
+  changes nothing. On a formula SVG the builder shows **"N uses in M notes"** (or "Not used yet", EDIT-152); the line
+  opens the board's peek over the dialog on the first use, with the embed marked, and **Previous** and **Next** go
+  through all uses ("Use 2 of 5"), wrapping.
+  A **right click on a formula** (EDIT-151; `$…$`, `$$…$$` or a formula SVG, in the editor's preview, the reading view and
+  table cells) opens a menu: **Copy as text** (the TeX with its delimiters), **Copy as image** (a PNG at 4x the 16 px size,
+  black ink, a white background in a dark theme and a transparent one in a light theme; greyed out with the reason for a
+  formula that does not typeset) and **Edit formula…** (the builder on it).
+
+  ![The formula builder](userguide/z_media/screenshots/formula-builder.png)
 
   ![Math in the reading view](userguide/z_media/screenshots/math-reading.png)
   ![Math in the Markdown preview](userguide/z_media/screenshots/math-editor.png)
@@ -1371,8 +1413,13 @@ key or a passphrase, never looks a key up on the network by itself, and tells yo
   tables as floats with `\caption` and `\label` (tables above and figures below unless `table-caption:`,
   `figure-caption:` or the set's `table_caption` and `figure_caption` say otherwise), labelled equations as numbered
   `equation`s, references as `\cref` in the language of the note, per chapter or continuous numbering, and lists of
-  figures and tables (boxes of the dialog or markers).
-  **The built-in PDF and the site** write the same without TeX (PDF-032, SITE-077): formatted citations, numbered figures, tables and equations with captions above or below, references as links, the bibliography and, at `<!-- shale: list-of-figures -->` and `<!-- shale: list-of-tables -->`, the lists of figures and tables; a key or label that does not resolve is a warning of the export. **A thesis of several notes** (a folder whose top note has `bibliography:`, `float-numbering:` or `citation-style:`) is one document in the built-in PDF of the folder and in its LaTeX export (BOOK-020, BOOK-021, #649): figures, tables and equations are numbered per chapter (`3.1`; `2.1.1` in the built-in PDF for the chapter `2.1`) or continuously as the top note's `float-numbering:` says, a reference such as `@fig:x` finds a label in any chapter, the one bibliography of the top note lists every cited key once, after the last chapter or at `<!-- shale: bibliography -->`, and a label used twice, a reference or key that does not resolve and a chapter's own `bibliography:` are warnings that name the notes. **Front matter and appendix** (TEX-049, PDF-033, #651): a note of the book with `thesis-part: abstract`, `declaration` or `preface` (or a heading with `{.abstract}`, `{.declaration}`, `{.preface}`) comes before chapter 1 with an unnumbered title, roman page numbers (i, ii, …; chapter 1 is page 1, also in the page labels of the built-in PDF; `\frontmatter` and `\mainmatter` in LaTeX, the abstract environment in an article class), and a note with `thesis-part: appendix` (or a heading with `{.appendix}`) after the last chapter as a chapter lettered A, B, … (`A.1` for its figures, "Anhang A" in references); Shale writes no wording of its own. The Word export is the next phase.
+  figures and tables (boxes of the dialog or markers), and the abbreviations and the glossary of ADR-0039 §8
+  (TEX-050, #652): the blocks ```` ```abbreviations ```` and ```` ```glossary ```` become `\newabbreviation` and
+  `\newglossaryentry` of `glossaries-extra`, `@abbr:ml` is `\gls` (the long form with the short in brackets at the
+  first use), `[-@abbr:ml]` the short form, and the lists are printed at `<!-- shale: list-of-abbreviations -->` and
+  `<!-- shale: list-of-glossary -->` or behind the contents when the boxes **List of abbreviations** and **Glossary**
+  of the dialog are on.
+  **The built-in PDF and the site** write the same without TeX (PDF-032, SITE-077): formatted citations, numbered figures, tables and equations with captions above or below, references as links, the bibliography and, at `<!-- shale: list-of-figures -->` and `<!-- shale: list-of-tables -->`, the lists of figures and tables; a key or label that does not resolve is a warning of the export. **The same blocks, uses and lists of abbreviations and the glossary** are in the built-in PDF, the reading view, the site and the Word export, and in a book one list holds the abbreviations of all chapters (PDF-041, #652). **A thesis of several notes** (a folder whose top note has `bibliography:`, `float-numbering:` or `citation-style:`) is one document in the built-in PDF of the folder and in its LaTeX export (BOOK-020, BOOK-021, #649): figures, tables and equations are numbered per chapter (`3.1`; `2.1.1` in the built-in PDF for the chapter `2.1`) or continuously as the top note's `float-numbering:` says, a reference such as `@fig:x` finds a label in any chapter, the one bibliography of the top note lists every cited key once, after the last chapter or at `<!-- shale: bibliography -->`, and a label used twice, a reference or key that does not resolve and a chapter's own `bibliography:` are warnings that name the notes. **Front matter and appendix** (TEX-049, PDF-033, #651): a note of the book with `thesis-part: abstract`, `declaration` or `preface` (or a heading with `{.abstract}`, `{.declaration}`, `{.preface}`) comes before chapter 1 with an unnumbered title, roman page numbers (i, ii, …; chapter 1 is page 1, also in the page labels of the built-in PDF; `\frontmatter` and `\mainmatter` in LaTeX, the abstract environment in an article class), and a note with `thesis-part: appendix` (or a heading with `{.appendix}`) after the last chapter as a chapter lettered A, B, … (`A.1` for its figures, "Anhang A" in references); Shale writes no wording of its own. The Word export is the next phase.
 
   ![Completion of a citation key in the editor](userguide/z_media/screenshots/thesis-editor.png)
   ![A thesis note in the reading view](userguide/z_media/screenshots/thesis-reading.png)
@@ -1714,6 +1761,7 @@ The user guide's [glossary](userguide/Glossary.md) lists every feature from A to
 | Ctrl+Shift+M | Mail view (its keys are listed below) |
 | Alt+← / Alt+→ | Back / forward (macOS: Cmd+[ / Cmd+], because Option+← / → move by word in text) |
 | Alt+B, Alt+I, Alt+S, Alt+H, Alt+C, Alt+Y, Alt+F, Alt+Shift+Y, Alt+Shift+F, Alt+E, Alt+U, Alt+O, Alt+T, Alt+Q, Alt+K, Alt+R, Alt+J, Alt+A, Alt+L, Alt+W, Alt+M, Alt+X | The buttons of the formatting toolbar of a note, each doing what a click on it does (the keyboard stays in the text and nothing is typed): Bold, Italic, Strikethrough, Highlight, Inline code, Highlight colour and Font colour (apply the current colour: the main part of the split button; Alt+Shift+Y and Alt+Shift+F open the palette, the ▾ part, where the digits 1 to 8 pick a swatch and 0 picks none, shown as ⇧Y and ⇧F while Alt is held), Heading level (opens its menu), Bullet list, Numbered list, Task, Quote, Code block, Horizontal rule, Table, Link to a note, Web link, Embed, Clear formatting. A key whose button is not there (reading view) or is greyed out (in a table cell) does nothing |
+| (no key) | The buttons of the thesis bar, each doing what a click on it does, as definable actions of the scope Note view with no default key (Settings → Keybindings): `note.cite` (Insert citation), `note.reference` (Insert reference), `note.label` (Label), `note.thesis_insert` (the Insert menu), `note.thesis_part` (the Part menu), `note.thesis_captions` (the Captions menu), `note.formula` (Formula…, opens the formula builder), and `note.thesis_bar` (show or hide the thesis bar for this tab) |
 | Ctrl+Shift+K / Ctrl+Shift+J | Fold / unfold the block at the cursor (a heading section, quote, list item or list; again on a folded line folds the block around it); the cursor then goes to the block's first line |
 | Ctrl+Shift+O / Ctrl+Shift+I | Fold all / unfold all blocks of the note (also in the reading view) |
 | Ctrl+Shift+C | Copy the code of the code block at the cursor (no fences, no newline at the end) |

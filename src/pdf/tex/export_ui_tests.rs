@@ -384,7 +384,7 @@ fn put_department_logo(t: &T) {
     std::fs::write(logo.join("department_logo.png"), super::sets_tests::PNG).unwrap();
 }
 
-// spec: TEX-047
+// spec: TEX-047, TEX-050
 #[test]
 fn tex_047_the_dialog_has_the_boxes_of_the_lists_and_the_bibliography_and_the_citation_style() {
     let mut t = T::new("dlg-thesis", usable());
@@ -405,6 +405,14 @@ fn tex_047_the_dialog_has_the_boxes_of_the_lists_and_the_bibliography_and_the_ci
     click(&mut t, "style");
     click(&mut t, "style:ieee");
     assert_eq!(dialog(&t).opts.thesis.style, Some(crate::bibliography::format::Style::Ieee));
+    // the lists of the abbreviations and of the glossary have their boxes too, off by default (TEX-050)
+    for key in ["list-of-abbreviations", "list-of-glossary"] {
+        assert!(has(&t, key), "{key}: {:?}", t.painted());
+    }
+    assert!(!dialog(&t).opts.thesis.list_of_abbreviations && !dialog(&t).opts.thesis.list_of_glossary);
+    click(&mut t, "list-of-abbreviations");
+    click(&mut t, "list-of-glossary");
+    assert!(dialog(&t).opts.thesis.list_of_abbreviations && dialog(&t).opts.thesis.list_of_glossary);
     // a kind without a table of contents has no lists: the boxes are greyed and a click changes nothing
     click(&mut t, "kind");
     click(&mut t, "kind:letter");

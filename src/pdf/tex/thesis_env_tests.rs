@@ -27,7 +27,7 @@ fn thesis_set_in(language: Language) -> SetInfo {
     SetInfo { id: "thesis".into(), dir: std::env::temp_dir().join("shale-thesis-test-set-never-read"), meta, settings, kinds: vec![("book".into(), kind)], problems: vec![], logo: LogoStatus::NotNeeded, department_logo: None }
 }
 
-// spec: TEX-048, TEX-049, TEX-044, TEX-045, TEX-046, TEX-047, TEX-043
+// spec: TEX-050, TEX-048, TEX-049, TEX-044, TEX-045, TEX-046, TEX-047, TEX-043
 #[test]
 #[ignore = "needs the container: tests/tex-env/tex-env.sh build"]
 fn tex_env_thesis_sample_compiles_and_every_reference_resolves() {
@@ -72,10 +72,18 @@ fn tex_env_thesis_sample_compiles_and_every_reference_resolves() {
         "AbbildungA.1",
         "AnhangA",
         "ZusätzlicheDaten",
+        // the abbreviations and the glossary (TEX-050): the long form with the short one at the first use, the lists of all the entries
+        "DasVerfahrenheißtMaschinellesLernen(ML)undläuftaufderCentralProcessingUnit(CPU);spätergenügtMLundCPU.DieEntropiesteigt.",
+        "Abkürzungsverzeichnis",
+        "CentralProcessingUnit",
+        "Glossar",
+        "EinMaßfürdieUnordnung",
     ] {
         assert!(text.contains(want), "{want} is not in the PDF text:\n{text}\n--- main.tex:\n{}", doc.tex);
     }
     assert!(!text.contains("??") && !text.contains("Rerun"), "an unresolved reference or citation:\n{text}");
+    assert_eq!(text.matches("MaschinellesLernen(ML)").count(), 1, "the long form with the short one only at the first use, not in the list:\n{text}");
+    assert_eq!(text.matches("Abkürzungsverzeichnis").count(), 2, "the heading and its line of the contents:\n{text}");
     // roman page numbers before chapter 1 (the title page is i), and chapter 1 is page 1 (TEX-049)
     let at = |what: &str| pages.iter().position(|p| p.contains(what)).unwrap_or_else(|| panic!("{what} is on no page:\n{pages:?}"));
     let (summary, declaration) = (at("DieseArbeitzeigt"), at("Ichhabediese"));

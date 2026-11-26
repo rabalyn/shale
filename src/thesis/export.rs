@@ -2,7 +2,7 @@
 //! PDF and the site. They read the bibliography files themselves, once each, and make the same
 //! [`View`] the reading view has, so the numbers, the citations and the bibliography are the same.
 
-use super::{book, Book, View};
+use super::{book, glossary, Book, View};
 use crate::bibliography::format::Style;
 use crate::bibliography::reader::{self, FileIndex};
 use crate::bibliography::{resolve, Effect};
@@ -55,7 +55,7 @@ impl Bibliographies {
     }
 
     fn view_of(&mut self, vault: &Vault, rel: &Path, text: &str, style: Option<Style>, format: bool) -> Option<Arc<View>> {
-        if !text.contains('@') && !text.contains("{#") {
+        if !text.contains('@') && !text.contains("{#") && !glossary::may_have_blocks(text) {
             return None;
         }
         let effect = self.effect(vault, rel, text);
@@ -67,13 +67,13 @@ impl Bibliographies {
     /// `float-numbering:`, `language:` and caption positions are the book's; a chapter's own are
     /// ignored. `None` for a book none of whose notes has an `@` or a `{#`.
     pub fn book(&mut self, vault: &Vault, book: Book, sources: &[Source], top: Option<(&Path, &str, Option<usize>)>, style: Option<Style>) -> Option<BookViews> {
-        if !sources.iter().any(|s| s.text.contains('@') || s.text.contains("{#")) {
+        if !sources.iter().any(|s| s.text.contains('@') || s.text.contains("{#") || glossary::may_have_blocks(s.text)) {
             return None;
         }
         let effect = self.effect_for(vault, top.map(|(rel, text, _)| (rel, text)));
         let views = View::of_book(Arc::new(book), sources, top.map_or("", |(_, t, _)| t), effect, style);
         let notes: Vec<book::Note> = sources.iter().enumerate().map(|(i, s)| book::Note { name: s.title.unwrap_or("?"), text: s.text, top: top.is_some_and(|(_, _, at)| at == Some(i)) }).collect();
-        let warnings = views.first().map(|v| book::warnings(&notes, &v.labels, &v.bib)).unwrap_or_default();
+        let warnings = views.first().map(|v| book::warnings(&notes, &v.labels, &v.bib, &v.glossary)).unwrap_or_default();
         Some(BookViews { views: views.into_iter().map(Arc::new).collect(), warnings })
     }
 }

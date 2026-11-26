@@ -8,6 +8,7 @@ use crate::app::NoteDoc;
 use crate::clickable::ComboBoxPointer;
 use crate::editor::{EditorAction, Note, NoteEditor};
 use crate::fonts::EditorFonts;
+use crate::formula_builder::Used;
 use crate::link_preview::{clamp_size, Grip};
 use crate::note_props::Priority;
 use crate::search_all::SearchWorker;
@@ -19,6 +20,13 @@ use std::path::PathBuf;
 
 /// The height of the title row of the frame.
 const TITLE_HEIGHT: f32 = 26.0;
+
+/// The peek of a use of a formula SVG (EDIT-152): the note of one embed, with Previous and Next through all uses.
+pub struct UsePeek {
+    pub used: Used,
+    /// the use shown (from 0)
+    pub at: usize,
+}
 
 pub struct Peek {
     pub rel: PathBuf,
@@ -33,6 +41,8 @@ pub struct Peek {
     pub rect: Option<Rect>,
     /// the field under "Blocked by" or "Blocks" while one is open (BOARD-044)
     pub picker: Option<Picker>,
+    /// set while the peek shows a use of a formula SVG and not a card (EDIT-152)
+    pub uses: Option<UsePeek>,
 }
 
 /// What the frame shows of the window.
@@ -46,7 +56,8 @@ pub struct With<'a> {
     pub title: &'a str,
     pub priority: Option<Priority>,
     /// what the card waits for and what waits for it (BOARD-044)
-    pub lists: Lists<'a>,
+    /// none for the peek of a use of a formula SVG, which belongs to no board
+    pub lists: Option<Lists<'a>>,
     pub worker: &'a mut SearchWorker,
 }
 
@@ -67,12 +78,34 @@ pub struct Out {
     pub resized: Option<Vec2>,
     /// a blocker was added or taken away (BOARD-044)
     pub edit: Option<Edit>,
+    /// Previous (-1) or Next (1) of the peek of a use (EDIT-152)
+    pub step: Option<isize>,
 }
 
 impl Peek {
     pub fn new(rel: PathBuf, anchor: Rect, size: Vec2) -> Peek {
         let (editor, id) = (NoteEditor::new(Id::unique(("board-peek-editor", &rel))), Id::unique(("board-peek", &rel)));
-        Peek { rel, editor, id, size, pos: None, anchor, rect: None, picker: None }
+        Peek { rel, editor, id, size, pos: None, anchor, rect: None, picker: None, uses: None }
+    }
+
+    /// The peek of use `at` of `used` (EDIT-152): the note of that embed, scrolled to it with the embed marked (selected).
+    /// `text` is the note's text. `like` is the peek of the use before it, whose place and size are kept.
+    pub fn for_use(used: Used, at: usize, text: &str, anchor: Rect, size: Vec2, like: Option<&Peek>) -> Option<Peek> {
+        let embed = used.embeds.get(at)?;
+        let mut peek = Peek::new(embed.rel.clone(), anchor, size);
+        let (a, b) = (embed.range.start.min(text.len()), embed.range.end.min(text.len()));
+        peek.editor.pending_cursor = Some(crate::markdown::byte_to_char(text, a));
+        peek.editor.pending_mark_end = Some(crate::markdown::byte_to_char(text, b));
+        if let Some(old) = like {
+            (peek.size, peek.pos) = (old.size, old.pos);
+        }
+        peek.uses = Some(UsePeek { used, at });
+        Some(peek)
+    }
+
+    /// The id of the frame's layer (to put it above a dialog, EDIT-152).
+    pub fn id(&self) -> Id {
+        self.id
     }
 
     /// Where the frame goes when it opens, at the height of the card: right of it, else left of it,
@@ -93,6 +126,7 @@ impl Peek {
     /// Draw the frame over the window.
     pub fn show(&mut self, ctx: &egui::Context, note: With) -> Out {
         let With { doc, vault, undo, fonts, ctrl_to_follow, title, priority, lists, worker } = note;
+        let step_row = self.uses.as_ref().map(|u| (u.used.position(u.at), u.used.count() > 1));
         let mut out = Out::default();
         let screen = ctx.content_rect();
         self.size = clamp_size(self.size, screen.size());
@@ -111,7 +145,12 @@ impl Peek {
                 ui.set_height(size.y - pad.y);
                 moved = title_row(ui, id, &mut out, title, priority);
                 ui.add_space(4.0);
-                out.edit = links::show(ui, &mut self.picker, worker, vault, &lists);
+                if let Some((label, many)) = &step_row {
+                    step_buttons(ui, &mut out, label, *many);
+                }
+                if let Some(lists) = &lists {
+                    out.edit = links::show(ui, &mut self.picker, worker, vault, lists);
+                }
                 ui.add_space(4.0);
                 let height = ui.available_height();
                 egui::ScrollArea::vertical().id_salt((id, "scroll")).max_height(height).auto_shrink([false, false]).show(ui, |ui| match &doc.unreadable {
@@ -152,6 +191,20 @@ impl Peek {
         }
         out
     }
+}
+
+/// "Previous", "Next" and "Use 2 of 5" of the peek of a use of a formula SVG (EDIT-152); the buttons are greyed out when
+/// there is only one use.
+fn step_buttons(ui: &mut Ui, out: &mut Out, label: &str, many: bool) {
+    ui.horizontal(|ui| {
+        if crate::clickable::pointer(ui.add_enabled(many, egui::Button::new("Previous"))).clicked() {
+            out.step = Some(-1);
+        }
+        if crate::clickable::pointer(ui.add_enabled(many, egui::Button::new("Next"))).clicked() {
+            out.step = Some(1);
+        }
+        theme::hint(ui, label);
+    });
 }
 
 /// The title of the note, the priority, "Open" and "×"; the answer is how far the title was dragged.

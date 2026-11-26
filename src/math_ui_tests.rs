@@ -45,8 +45,16 @@ struct W {
 
 impl W {
     fn new(tag: &str, note: &str) -> W {
+        W::with_files(tag, note, &[])
+    }
+
+    /// A window on the note `A.md` in a vault that has these files too.
+    fn with_files(tag: &str, note: &str, files: &[(&str, &[u8])]) -> W {
         let dir = test_dir::TestDir::new(&format!("math-{tag}"));
         std::fs::write(dir.join("A.md"), note).unwrap();
+        for (name, bytes) in files {
+            std::fs::write(dir.join(name), bytes).unwrap();
+        }
         let mut app = ShaleApp::build(Options { screenshot: None, vault: Some(dir.to_path_buf()), view: None, keys: None }, false);
         app.cfg.date_prefix_new_notes = false;
         app.cfg.cursor_blink = false;
@@ -169,8 +177,16 @@ fn edit_048_a_display_formula_over_several_lines_is_one_picture_and_its_lines_ar
 /// Draw `text` in the reading view of a 700 x 500 window for some frames (the events are for the
 /// frames after the first three); returns the texts and pictures of the last frame and the context.
 fn read(text: &str, frames: Vec<Vec<Event>>) -> (Vec<(String, Rect)>, Vec<Rect>, egui::Context) {
+    read_with(text, &[], frames)
+}
+
+/// [`read`] in a vault that has these files too.
+fn read_with(text: &str, files: &[(&str, &[u8])], frames: Vec<Vec<Event>>) -> (Vec<(String, Rect)>, Vec<Rect>, egui::Context) {
     let d = test_dir::TestDir::new("math-reader");
     crate::vault::write_sample_vault(&d).unwrap();
+    for (name, bytes) in files {
+        std::fs::write(d.join(name), bytes).unwrap();
+    }
     let v = Vault::open(&d).unwrap();
     let (mut scenes, media) = (SceneCache::default(), crate::media::MediaPlayer::default());
     let ctx = egui::Context::default();
@@ -292,4 +308,162 @@ fn edit_048_a_formula_is_laid_out_and_made_into_a_picture_once() {
     let a = crate::math::typeset("x^2", 15.0, false).unwrap();
     let b = crate::math::typeset("x^2", 15.0, false).unwrap();
     assert!(std::sync::Arc::ptr_eq(&a, &b));
+}
+
+// ---------------------------------------------------------------- EDIT-146: formula SVGs
+
+/// The bytes of a formula SVG of `tex`.
+fn svg_of(tex: &str) -> Vec<u8> {
+    crate::math::svg::write(tex, false, "A.md").unwrap()
+}
+
+const PLAIN_SVG: &[u8] = b"<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"4\" height=\"4\"><rect width=\"4\" height=\"4\"/></svg>";
+
+// spec: EDIT-146, EDIT-048
+#[test]
+fn edit_146_the_reading_view_draws_the_tex_of_a_formula_svg_in_the_line_and_centred_alone() {
+    let (fx, fy) = (svg_of("x^2 + 1"), svg_of(r"\frac{a}{b}"));
+    let files: &[(&str, &[u8])] = &[("fx.svg", &fx), ("fy.svg", &fy)];
+    let (painted, pics, _) = read_with("Before ![[fx.svg]] after.\n\n![[fy.svg]]\n\nEnd.\n", files, vec![]);
+    assert_eq!(pics.len(), 2, "the two formulas, no picture of the file: {pics:?}");
+    let line = painted.iter().find(|(t, _)| t.starts_with("Before")).unwrap().1;
+    let inline = pics[0];
+    assert!(inline.min.y >= line.min.y - 3.0 && inline.max.y <= line.max.y + 3.0, "on the line: {inline:?} {line:?}");
+    assert!(inline.min.x > line.min.x + 30.0 && inline.max.x < line.max.x, "in the middle of the line: {inline:?} {line:?}");
+    assert!((pics[1].center().x - 350.0).abs() < 20.0, "alone it is centred in the column: {:?}", pics[1]);
+    let end = painted.iter().find(|(t, _)| t == "End.").unwrap().1;
+    assert!(pics[1].max.y < end.min.y, "before the text that follows");
+    // it is the picture of the typed formulas, size for size
+    let (_, typed, _) = read("Before $x^2 + 1$ after.\n\n$$\\frac{a}{b}$$\n\nEnd.\n", vec![]);
+    for (a, b) in pics.iter().zip(&typed) {
+        assert!((a.width() - b.width()).abs() < 0.5 && (a.height() - b.height()).abs() < 0.5, "{a:?} against {b:?}");
+    }
+    // the embed is not painted as text either
+    assert!(painted.iter().all(|(t, _)| !t.contains("fx.svg") || t.contains("Before")), "{painted:?}");
+}
+
+// spec: EDIT-146, EDIT-048
+#[test]
+fn edit_146_a_formula_svg_in_a_table_cell_is_drawn_in_its_cell() {
+    let f = svg_of("e^{i\\pi} + 1 = 0");
+    let (painted, pics, _) = read_with("| Name | Formula |\n|:---|:---:|\n| Euler | ![[f.svg]] |\n", &[("f.svg", &f)], vec![]);
+    assert_eq!(pics.len(), 1, "{pics:?}");
+    let head = painted.iter().find(|(t, _)| t == "Formula").unwrap().1;
+    let label = painted.iter().find(|(t, _)| t == "Euler").unwrap().1;
+    assert!((pics[0].center().y - label.center().y).abs() < 9.0, "on its row: {:?} {label:?}", pics[0]);
+    assert!((pics[0].center().x - head.center().x).abs() < 4.0, "centred under its header: {:?} {head:?}", pics[0]);
+}
+
+// spec: EDIT-146
+#[test]
+fn edit_146_an_svg_that_is_no_formula_svg_a_missing_one_and_tex_that_does_not_typeset_are_no_formulas() {
+    let bad = "<svg xmlns=\"http://www.w3.org/2000/svg\"><metadata><shale:math xmlns:shale=\"urn:shale:formula:1\" version=\"1\">\\unknown{x}</shale:math></metadata></svg>";
+    let files: &[(&str, &[u8])] = &[("plain.svg", PLAIN_SVG), ("bad.svg", bad.as_bytes())];
+    for text in ["A ![[plain.svg]] b.\n\n![[plain.svg]]\n", "A ![[bad.svg]] b.\n\n![[bad.svg]]\n", "A ![[gone.svg]] b.\n\n![[gone.svg]]\n"] {
+        let (painted, pics, _) = read_with(text, files, vec![]);
+        assert!(pics.is_empty(), "{text:?}: nothing is drawn as a formula: {pics:?}");
+        assert!(painted.iter().any(|(t, _)| t.starts_with("A ")), "{text:?}: the text is there: {painted:?}");
+    }
+}
+
+// spec: EDIT-146, LINK-013
+#[test]
+fn edit_146_the_outline_draws_the_tex_of_a_formula_svg_in_a_heading() {
+    let dir = std::env::temp_dir().join(format!("shale-math-outline-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    std::fs::write(dir.join("f.svg"), svg_of("E = mc^2")).unwrap();
+    let title = "Energy ![[f.svg]] and more";
+    let links: Vec<_> = crate::markdown::find_links(title).into_iter().map(|l| (l, true)).collect();
+    let embeds = crate::math::svg::embeds_of(&links, |t| Some(dir.join(t)));
+    assert_eq!(embeds.len(), 1);
+    let ctx = egui::Context::default();
+    crate::theme::apply(&ctx);
+    let mut last = (vec![], vec![]);
+    for n in 0..4 {
+        let raw = RawInput { screen_rect: Some(Rect::from_min_size(Pos2::ZERO, egui::Vec2::new(400.0, 200.0))), time: Some(n as f64 * 0.05), ..Default::default() };
+        let mut out = ctx.run_ui(raw, |ui| {
+            let _scope = crate::math::svg::Scope::set(embeds.clone());
+            let job = crate::editor::outline_job(title, &links, 14.0);
+            assert!(job.text.contains("![[f.svg]]"), "the embed stays in the text, hidden: {:?}", job.text);
+            crate::editor::outline_label(ui, job, 14.0);
+        });
+        out.textures_delta.clear();
+        last = (texts(&out.shapes), pictures(&out.shapes));
+    }
+    let (painted, pics) = last;
+    assert_eq!(pics.len(), 1, "{pics:?}");
+    let label = painted.iter().find(|(t, _)| t.starts_with("Energy")).unwrap().1;
+    assert!(pics[0].min.x > label.min.x + 30.0 && pics[0].max.x < label.max.x + 2.0, "inside the label after the word: {:?} {label:?}", pics[0]);
+    assert!(pics[0].min.y >= label.min.y - 5.0 && pics[0].max.y <= label.max.y + 2.0, "on its row (a script reaches above the text): {:?} {label:?}", pics[0]);
+    // without the scope the embed is not math
+    let job = crate::editor::outline_job(title, &links, 14.0);
+    assert!(job.sections.iter().all(|s| !crate::math::paint::is_hidden_formula(&s.format) || s.leading_space == 0.0));
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+// spec: EDIT-146, EDIT-016
+#[test]
+fn edit_146_the_preview_draws_the_tex_of_a_formula_svg_and_shows_the_embed_on_the_cursor_line() {
+    let (fx, fy) = (svg_of("x^2+1"), svg_of(r"\frac{a}{b}"));
+    let note = "intro\n\nLet ![[fx.svg]] be real and more text.\n\n![[fy.svg]]\n\nplain ![[plain.svg]] here\n\nlast line\n";
+    let mut w = W::with_files("svg-preview", note, &[("fx.svg", &fx), ("fy.svg", &fy), ("plain.svg", PLAIN_SVG)]);
+    w.app.cfg.live_preview = true;
+    w.hl.frames(&mut w.app, 3);
+    let pics = w.look();
+    assert_eq!(pics.len(), 2, "an inline and a display formula, nothing for the plain SVG: {pics:?}");
+    // the embed's text is hidden, as the TeX of a typed formula is
+    let (galley, _) = w.galley();
+    assert!(galley.rows.iter().all(|r| r.row.glyphs.iter().filter(|g| g.font_height > 2.0).all(|g| g.chr != '!' || r.row.glyphs.iter().map(|g| g.chr).collect::<String>().contains("plain"))), "no visible embed text for a formula SVG");
+    let row = w.row_of("Let ");
+    let xs = glyph_xs(&w, "Let ");
+    let be = xs.iter().find(|(c, _, h)| *c == 'b' && *h > 2.0).unwrap().1;
+    let inline = pics[0];
+    assert!(inline.max.x <= be && inline.min.y >= row.min.y - 1.0 && inline.max.y <= row.max.y + 1.0, "in the line, on its row: {inline:?} {row:?} {be}");
+    // alone on its line it is centred in a row of its own
+    let (galley, pos) = w.galley();
+    assert!((pics[1].center().x - (pos.x + galley.job.wrap.max_width / 2.0)).abs() < 14.0, "centred: {:?}", pics[1]);
+    // the same pictures as with typed formulas
+    let typed = "intro\n\nLet $x^2+1$ be real and more text.\n\n$$\\frac{a}{b}$$\n\nplain ![[plain.svg]] here\n\nlast line\n";
+    let mut t = W::with_files("svg-typed", typed, &[("plain.svg", PLAIN_SVG)]);
+    t.app.cfg.live_preview = true;
+    t.hl.frames(&mut t.app, 3);
+    let typed_pics = t.look();
+    assert_eq!(typed_pics.len(), 2);
+    for (a, b) in pics.iter().zip(&typed_pics) {
+        assert!((a.width() - b.width()).abs() < 0.5 && (a.height() - b.height()).abs() < 0.5, "{a:?} against {b:?}");
+    }
+    // the line with the cursor shows the embed as text (EDIT-016)
+    w.cursor_in("fx.svg");
+    assert_eq!(w.look().len(), 1, "the formula of the cursor line is not drawn");
+    assert!(glyph_xs(&w, "Let ").iter().any(|(c, _, h)| *c == '!' && *h > 2.0), "the embed is shown as text");
+    w.cursor_in("fy.svg");
+    assert_eq!(w.look().len(), 1, "the display formula is its text now");
+    w.cursor_in("intro");
+    assert_eq!(w.look().len(), 2, "and back");
+}
+
+// spec: EDIT-146
+#[test]
+fn edit_146_a_file_changed_on_disk_is_read_again_and_the_preview_follows() {
+    let before = svg_of("x");
+    let mut w = W::with_files("svg-changed", "intro\n\nLet ![[f.svg]] be real.\n", &[("f.svg", &before)]);
+    w.app.cfg.live_preview = true;
+    w.hl.frames(&mut w.app, 3);
+    let small = w.look();
+    assert_eq!(small.len(), 1);
+    let path = w.dir.join("f.svg");
+    assert_eq!(crate::math::svg::reads_of(&path), 1, "read once for all those frames");
+    w.hl.frames(&mut w.app, 3);
+    assert_eq!(crate::math::svg::reads_of(&path), 1, "an unchanged file is not read again");
+    std::fs::write(&path, svg_of(r"\frac{a^2 + b^2}{c^2 + d^2}")).unwrap();
+    w.hl.frames(&mut w.app, 3);
+    let big = w.look();
+    assert_eq!(big.len(), 1);
+    assert!(big[0].width() > small[0].width() * 2.0 && big[0].height() > small[0].height() * 1.5, "the new formula is shown: {big:?} against {small:?}");
+    assert_eq!(crate::math::svg::reads_of(&path), 2, "read again once");
+    // a file that is no formula SVG any more is no formula
+    std::fs::write(&path, PLAIN_SVG).unwrap();
+    w.hl.frames(&mut w.app, 3);
+    assert!(w.look().is_empty());
 }

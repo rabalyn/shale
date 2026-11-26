@@ -248,6 +248,11 @@ impl<'a> Body<'a> {
         if !self.opts.embeds {
             return format!("{}\n\n", inline(&self.look, &format!("[[{}]]", link.target)));
         }
+        // a formula SVG is display math of its TeX, not a picture, and its file is not copied (TEX-066)
+        let svgs = crate::math::svg::embeds_of(&[(link.clone(), true)], |t| self.look.vault.resolve(t, Some(self.look.rel)).map(|r| self.look.vault.abs(&r)));
+        if let Some(svg) = svgs.get(&link.target) {
+            return format!("\\[\n{}\n\\]\n\n", one_line(&svg.tex));
+        }
         let caption = tex_escape(&crate::caption::text(link));
         let float = label.zip(self.look.thesis).filter(|(_, t)| t.has_floats());
         let pictures = match self.embed_pictures(link) {

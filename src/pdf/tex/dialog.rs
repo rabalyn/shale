@@ -368,11 +368,19 @@ impl TexExport {
         let named = self.has_bibliography();
         let choices = &mut opts.thesis;
         ui.add_enabled_ui(floats, |ui| {
-            let (mut off_figures, mut off_tables, mut off_bibliography) = (false, false, false);
+            let (mut off_figures, mut off_tables, mut off_abbreviations, mut off_glossary, mut off_bibliography) = (false, false, false, false, false);
             let figures = if floats { &mut choices.list_of_figures } else { &mut off_figures };
             rec("list-of-figures", crate::clickable::pointer(ui.checkbox(figures, "List of figures"))).on_disabled_hover_text("This kind of document has no lists");
             let tables = if floats { &mut choices.list_of_tables } else { &mut off_tables };
             rec("list-of-tables", crate::clickable::pointer(ui.checkbox(tables, "List of tables"))).on_disabled_hover_text("This kind of document has no lists");
+            let abbreviations = if floats { &mut choices.list_of_abbreviations } else { &mut off_abbreviations };
+            rec("list-of-abbreviations", crate::clickable::pointer(ui.checkbox(abbreviations, "List of abbreviations")))
+                .on_hover_text("After the contents; the entries of the abbreviations blocks. A line <!-- shale: list-of-abbreviations --> puts it elsewhere")
+                .on_disabled_hover_text("This kind of document has no lists");
+            let glossary = if floats { &mut choices.list_of_glossary } else { &mut off_glossary };
+            rec("list-of-glossary", crate::clickable::pointer(ui.checkbox(glossary, "Glossary")))
+                .on_hover_text("After the contents; the entries of the glossary blocks. A line <!-- shale: list-of-glossary --> puts it elsewhere")
+                .on_disabled_hover_text("This kind of document has no lists");
             ui.add_enabled_ui(named, |ui| {
                 let bibliography = if floats && named { &mut choices.bibliography } else { &mut off_bibliography };
                 rec("bibliography", crate::clickable::pointer(ui.checkbox(bibliography, "Bibliography"))).on_disabled_hover_text("No bibliography is named: add the property bibliography: to the note, or choose one in Settings → Vault");

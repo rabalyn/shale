@@ -130,7 +130,7 @@ impl ShaleApp {
         let book = self.thesis_book(rel);
         // a note with no `@` and no label is nothing the thesis rules read, and it stands alone: no work
         let view = match &book {
-            None if !doc.text.contains('@') && !doc.text.contains("{#") => Thesis { bib: effect, ..Thesis::default() },
+            None if !doc.text.contains('@') && !doc.text.contains("{#") && !crate::thesis::glossary::may_have_blocks(&doc.text) => Thesis { bib: effect, ..Thesis::default() },
             None => Thesis::build(None, &[&doc.text], 0, &doc.text, effect, format),
             Some(book) => {
                 let text_of = |p: &Path| -> &str {

@@ -7,13 +7,22 @@ pub mod layout;
 pub mod paint;
 pub mod parse;
 pub mod raster;
+pub mod svg;
 
+#[cfg(test)]
+mod svg_tests;
 #[cfg(test)]
 mod tests;
 
 use std::collections::HashMap;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
+
+/// A formula's text with its line ends as spaces: a blank line would end a paragraph in TeX, and a
+/// line break would end a Markdown paragraph before pandoc reads its math (TEX-029, DOCX-019).
+pub fn one_line(tex: &str) -> String {
+    tex.split(['\n', '\r']).map(str::trim).filter(|l| !l.is_empty()).collect::<Vec<_>>().join(" ")
+}
 
 /// The size of a display formula in parts of the text around it.
 pub const DISPLAY_SCALE: f32 = 1.15;

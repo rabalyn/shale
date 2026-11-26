@@ -170,7 +170,8 @@ impl<'a> Run<'a> {
         let index = note.note.as_deref();
         Ok(match kind {
             TermKind::Text(pat) => {
-                for line in index.iter().flat_map(|n| n.text.lines()) {
+                // (the TeX of a formula SVG is its text, NAV-075)
+                for line in index.iter().flat_map(|n| n.text.lines()).chain(note.formula.iter().flat_map(|f| f.tex.lines())) {
                     if self.find(line, pat)?.is_some() {
                         return Ok(true);
                     }
