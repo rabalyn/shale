@@ -69,6 +69,61 @@ pub const TUDA: Builtin = Builtin {
     readme: include_str!("../../../assets/tex/sets/tuda/README.md"),
 };
 
+/// The thesis set (TEX-051) is Shale's own: its files are in the program, nothing is downloaded.
+pub struct Shipped {
+    pub id: &'static str,
+    pub name: &'static str,
+    pub version: &'static str,
+    /// `(name, text)` of the files of `tex/`.
+    pub tex: &'static [(&'static str, &'static str)],
+    /// `(id, text of kinds/<id>.toml)`.
+    pub kinds: &'static [(&'static str, &'static str)],
+    pub readme: &'static str,
+}
+
+/// The fonts of the thesis set (TEX-059): XCharter for the text and Roboto for the sans, both of
+/// the TeX Live of `assets/tex/packages.txt`; the code stays in the template's monospace font.
+pub const THESIS_FONT: &str = "XCharter";
+pub const THESIS_FONT_SANS: &str = "Roboto";
+
+/// "Thesis (KOMA-Script)": `thesis-book` (scrbook) and `thesis-report` (scrreprt).
+pub const THESIS: Shipped = Shipped {
+    id: "thesis",
+    name: "Thesis (KOMA-Script)",
+    version: "1.0",
+    tex: &[("shale-thesis.sty", include_str!("../../../assets/tex/sets/thesis/tex/shale-thesis.sty"))],
+    kinds: &[("thesis-book", include_str!("../../../assets/tex/sets/thesis/kinds/thesis-book.toml")), ("thesis-report", include_str!("../../../assets/tex/sets/thesis/kinds/thesis-report.toml"))],
+    readme: include_str!("../../../assets/tex/sets/thesis/README.md"),
+};
+
+impl Shipped {
+    /// The settings of a new set: the citation style and the caption positions of ADR-0039 §3 and
+    /// §5, and the fonts.
+    pub fn settings(&self) -> SetSettings {
+        SetSettings { citation_style: "authoryear".into(), table_caption: "above".into(), figure_caption: "below".into(), font: THESIS_FONT.into(), font_sans: THESIS_FONT_SANS.into(), ..SetSettings::default() }
+    }
+
+    /// The set laid out as `sets.rs` says, in `out`.
+    fn write(&self, out: &Path) -> Result<Imported, String> {
+        let put = |dir: &str, name: &str, text: &str| -> Result<(), String> {
+            let dir = out.join(dir);
+            std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
+            crate::fsutil::create_new(&dir.join(name), text.as_bytes()).map_err(|e| format!("{name} could not be written ({e})"))
+        };
+        for (name, text) in self.tex {
+            put("tex", name, text)?;
+        }
+        for (id, text) in self.kinds {
+            put("kinds", &format!("{id}.toml"), text)?;
+        }
+        let meta = SetMeta { name: self.name.into(), version: Some(self.version.into()), imported_at: crate::mail::store::today_string(), source: Source::Builtin, logo_file: None };
+        crate::fsutil::create_new(&out.join("set.toml"), toml::to_string_pretty(&meta).map_err(|e| e.to_string())?.as_bytes()).map_err(|e| e.to_string())?;
+        sets::save_settings(out, &self.settings())?;
+        crate::fsutil::create_new(&out.join("README.md"), self.readme.as_bytes()).map_err(|e| e.to_string())?;
+        Ok(Imported { id: self.id.into(), name: self.name.into(), version: Some(self.version.into()), kinds: self.kinds.len(), replaced: false, logo_needed: false })
+    }
+}
+
 /// The note of a set that has no manifests of Shale's.
 const UNKNOWN_README: &str = include_str!("../../../assets/tex/sets/unknown-README.md");
 
@@ -79,6 +134,8 @@ pub enum What {
     Preset,
     /// The newest tuda-ci on CTAN (no checksum).
     Ctan,
+    /// The thesis set of KOMA-Script that Shale ships (TEX-051): no download.
+    Thesis,
     /// A GitHub repository (`https://github.com/owner/repo`) at a commit, tag or branch (empty: the default branch).
     Github { url: String, reference: String },
     /// A `.zip`, a `.tar.gz` or a folder of this computer.
@@ -188,6 +245,7 @@ fn fetch(req: &Request, handle: &Handle, work: &WorkDir) -> Result<(PathBuf, Sou
         archive::extract(&bytes, &src)
     };
     match &req.what {
+        What::Thesis => Err("the thesis set is not fetched, it is Shale's own".to_string()),
         What::Preset => {
             download_and_read(&github_archive_url(PRESET_REPO, PRESET_COMMIT), Some(PRESET_SHA256))?;
             Ok((archive::single_root(&src), Source::Github { repo: PRESET_REPO.into(), reference: PRESET_COMMIT.into(), sha256: Some(PRESET_SHA256.into()) }, None))
@@ -437,6 +495,15 @@ pub fn import(req: &Request, handle: &Handle, notify: &dyn Fn()) -> Result<Impor
     }
     let work = WorkDir::new().map_err(|e| format!("no temporary folder ({e})"))?;
     notify();
+    if req.what == What::Thesis {
+        let out = work.path().join("out");
+        std::fs::create_dir(&out).map_err(|e| e.to_string())?;
+        let mut imported = THESIS.write(&out)?;
+        handle.stage(Stage::Place);
+        notify();
+        tracing::info_span!("flow.tex_setup.place", peer = "vault").in_scope(|| place(req, &out, &mut imported, handle))?;
+        return Ok(imported);
+    }
     let (src, source, name) = tracing::info_span!("flow.tex_setup.fetch", peer = "source").in_scope(|| fetch(req, handle, &work))?;
     if handle.cancel.load(std::sync::atomic::Ordering::SeqCst) {
         return Err("cancelled".into());

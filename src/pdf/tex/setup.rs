@@ -78,6 +78,8 @@ pub enum Choice {
     Preset,
     /// The newest version from CTAN.
     Ctan,
+    /// Shale's own thesis set of KOMA-Script (TEX-051).
+    Thesis,
     /// A `.zip`, `.tar.gz` or folder (the path is in `TexSetup::file`).
     File,
     /// A GitHub repository (`TexSetup::github_url` and `github_ref`).
@@ -410,6 +412,7 @@ impl TexState {
             }
             Choice::Preset => What::Preset,
             Choice::Ctan => What::Ctan,
+            Choice::Thesis => What::Thesis,
             Choice::File => What::Local(expand_home(&self.setup.file)),
             Choice::Github => What::Github { url: self.setup.github_url.clone(), reference: self.setup.github_ref.clone() },
         };

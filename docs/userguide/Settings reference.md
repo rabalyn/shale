@@ -263,12 +263,15 @@ The template sets of the vault ([[PDF]], "LaTeX export: template sets") have a s
 
 | Key | Default | Where |
 |---|---|---|
-| `accent` | `9c` for the TU Darmstadt set, empty for others (the accent colour of the templates) | `settings.toml` of the set, the guided setup |
+| `accent` | `9c` for the TU Darmstadt set, empty for others (the accent colour of the templates; the KOMA-Script thesis set has none) | `settings.toml` of the set, the guided setup |
 | `language` | `en` (or `de`) | `settings.toml` of the set, the guided setup |
 | `department` | empty (used when a note gives no department) | `settings.toml` of the set, the guided setup (Settings → LaTeX → Set up LaTeX export…) |
 | `author` | empty (used for the author field when a note gives none) | `settings.toml` of the set, the guided setup |
 | `logo` | none, set by Settings → LaTeX → Template sets → Choose logo… | `settings.toml` of the set |
 | `department_logo` | none, set by Settings → LaTeX → Template sets → Choose department logo… (cleared by Remove department logo); the logo of your department, shown under the TU logo | `settings.toml` of the set, the guided setup (logo step) |
+| `citation_style` | empty (`authoryear`); `authoryear` in the KOMA-Script thesis set | `settings.toml` of the set |
+| `table_caption`, `figure_caption` | empty (tables above, figures below); `above` and `below` in the KOMA-Script thesis set | `settings.toml` of the set |
+| `font`, `font_sans`, `font_mono` | empty (the template's fonts); `XCharter` and `Roboto` in the KOMA-Script thesis set | `settings.toml` of the set |
 
 ## Updates ([[Updates]])
 

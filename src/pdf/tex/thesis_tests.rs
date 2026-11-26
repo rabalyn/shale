@@ -400,6 +400,28 @@ fn tex_049_a_book_class_has_the_front_matter_before_chapter_1_and_the_appendix_a
     assert!(tex.contains("\\crefname{appendix}") && tex.contains("\\label[appendix]{sec:notes}") && tex.contains("\\label{fig:extra}") && tex.contains("\\cref{sec:notes}"), "{tex}");
 }
 
+// spec: TEX-051, BOOK-018, TEX-050
+#[test]
+fn tex_051_a_top_note_with_only_list_markers_gets_no_page_break_before_its_lists_and_one_with_text_does() {
+    let mut opts = ExportOptions::for_note();
+    opts.thesis.list_of_figures = true;
+    opts.thesis.list_of_tables = true;
+    // the sample's top note is the abbreviation and glossary blocks and the two list markers: its lists are
+    // chapters of their own, so no \newpage may leave an empty page (with a stray running head) before them
+    let tex = sample_as("thesis", &opts, SetSettings::default()).tex;
+    let at = tex.find("\\listoftables").expect("the list of tables");
+    let lists = tex[at..].find("\\printnoidxglossary").map(|n| &tex[at..at + n]).expect("the list of abbreviations");
+    assert!(!lists.contains("\\newpage"), "no page break between the lists: {lists:?}");
+    assert!(tex.contains("\\tableofcontents"), "the contents are still there");
+    // a top note with text starts a page after the contents and the lists (BOOK-018)
+    let (v, dir) = three_chapters("top-text", "", &[]);
+    let plan = crate::pdf::book::plan(&v, Path::new("Thesis")).unwrap();
+    let set = tuda_set(SetSettings::default());
+    let doc = write_book(&BookRequest { vault: &v, plan: &plan, opts: &opts, set: &set, kind: kind(&set, "thesis"), fields: &fields(&[("author", "Ada")]), fonts: None }).unwrap();
+    let _ = std::fs::remove_dir_all(dir);
+    assert!(doc.tex.contains("\\tableofcontents\n\\listoffigures\n\\listoftables\n\\newpage\n"), "{}", doc.tex);
+}
+
 // spec: TEX-049
 #[test]
 fn tex_049_without_front_matter_the_book_has_no_frontmatter_and_without_an_appendix_no_appendix() {

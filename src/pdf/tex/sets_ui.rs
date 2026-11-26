@@ -131,6 +131,7 @@ pub fn what_for(source: &Source) -> What {
         Source::Github { repo, reference, .. } => What::Github { url: format!("https://github.com/{repo}"), reference: reference.clone() },
         Source::Ctan { .. } => What::Ctan,
         Source::Local { path } => What::Local(PathBuf::from(path)),
+        Source::Builtin => What::Thesis,
     }
 }
 
@@ -311,6 +312,9 @@ fn import_buttons(ui: &mut Ui, st: &mut TexState, ctx: &Context, cfg: &TexConfig
     ui.horizontal_wrapped(|ui| {
         if ui.add_enabled(idle, egui::Button::new("Import TU Darmstadt templates")).on_hover_text("tuda-ci 4.06 from GitHub, the version Shale was tested with (checked by its checksum)").clicked() {
             st.start_import(ctx, cfg, What::Preset);
+        }
+        if ui.add_enabled(idle, egui::Button::new("Import thesis templates (KOMA-Script)")).on_hover_text("Shale's own set for a thesis: scrbook and scrreprt, nothing is downloaded").clicked() {
+            st.start_import(ctx, cfg, What::Thesis);
         }
         if ui.add_enabled(idle, egui::Button::new("Import from GitHub…")).on_hover_text("A repository of templates, at a branch, tag or commit").clicked() {
             st.sets.form = Form::Github { url: String::new(), reference: String::new() };
