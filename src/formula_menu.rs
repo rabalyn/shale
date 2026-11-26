@@ -131,13 +131,20 @@ pub trait Clipboard {
     fn set_image(&mut self, image: &Image) -> Result<(), String>;
 }
 
-/// The system clipboard, through `arboard`.
-pub struct System;
+/// The system clipboard, through `arboard`. It keeps its `arboard::Clipboard` for the life of the program: on X11
+/// (and Wayland with data-control) the owner of the content serves it to whoever pastes, from a thread of that
+/// object, so dropping it right after the set would lose the picture unless a clipboard manager took it over
+/// (EDIT-151, #732).
+#[derive(Default)]
+pub struct System(Option<arboard::Clipboard>);
 
 impl Clipboard for System {
     fn set_image(&mut self, image: &Image) -> Result<(), String> {
         let data = arboard::ImageData { width: image.width, height: image.height, bytes: std::borrow::Cow::Borrowed(&image.rgba) };
-        arboard::Clipboard::new().and_then(|mut c| c.set_image(data)).map_err(|e| e.to_string())
+        if self.0.is_none() {
+            self.0 = Some(arboard::Clipboard::new().map_err(|e| e.to_string())?);
+        }
+        self.0.as_mut().expect("just made").set_image(data).map_err(|e| e.to_string())
     }
 }
 
