@@ -14,17 +14,26 @@ struct Fx {
     /// Holds the sync tree lock for the fixture's life, so the 0.8 s autosave does nothing: on a
     /// loaded machine it would otherwise save the note mid-test and stamp `created:`/`modified:`
     /// into the buffer, which moves the text and the char offsets the tests select by.
-    _tree: crate::gitsync::TreeGuard,
+    _tree: Option<crate::gitsync::TreeGuard>,
 }
 
 impl Fx {
     fn new(tag: &str, text: &str) -> Fx {
+        Fx::with_files(tag, text, &[])
+    }
+
+    /// A note with this text in the sample vault plus these files.
+    fn with_files(tag: &str, text: &str, files: &[(&str, &str)]) -> Fx {
         // one directory per fixture: `cargo test` runs the tests as threads of one process
         static N: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
         let n = N.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
         let dir = std::env::temp_dir().join(format!("shale-fbar-{tag}-{}-{n}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         crate::vault::write_sample_vault(&dir).unwrap();
+        for (name, body) in files {
+            std::fs::create_dir_all(dir.join(name).parent().unwrap()).unwrap();
+            std::fs::write(dir.join(name), body).unwrap();
+        }
         let mut app = ShaleApp::build(Options { screenshot: None, vault: Some(dir.clone()), view: None, keys: None }, false);
         // these tests drive the Linux/Windows defaults of the Alt keys (KEY-015), which macOS does not have
         app.keymap = crate::keys::Keymap::from_overrides_for(&app.cfg.keybindings, false);
@@ -34,7 +43,7 @@ impl Fx {
         app.notes.get_mut(Path::new(NOTE)).unwrap().text = text.to_string();
         hl.frames(&mut app, 3);
         let _tree = app.sync.tree.try_hold().expect("a new window has the tree lock free");
-        Fx { app, hl, dir, _tree }
+        Fx { app, hl, dir, _tree: Some(_tree) }
     }
 
     fn text(&self) -> String {
@@ -1332,4 +1341,752 @@ fn the_colour_buttons_show_the_apply_key_at_the_main_part_and_the_shift_key_at_t
     assert!(texts.contains(&"\u{21e7}Z".to_string()) && !texts.contains(&"\u{21e7}Y".to_string()), "{texts:?}");
     fx.app.keymap.clear(crate::keys::Action::NoteHighlightPalette);
     assert!(!fx.badges(Modifiers::ALT).iter().any(|(t, _)| t.starts_with('\u{21e7}') && t.ends_with('Z')));
+}
+
+// ---------------------------------------------------------------- the thesis bar (EDIT-130 to EDIT-132, EDIT-150)
+
+const FORMULA: &str = "Formula builder: write or change a formula";
+const CITE: &str = "Insert citation: pick a key of the bibliography ([@key])";
+const REFERENCE: &str = "Insert reference: pick a figure, table, equation or section (@fig:x)";
+const LABEL: &str = "Label: give the figure, table, equation or heading under the cursor an id ({#fig:id})";
+const INSERT_MENU: &str = "Insert a marker or a block of the thesis";
+const PART_MENU: &str = "Part of the thesis: abstract, declaration, preface, appendix, chapter";
+const CAPTIONS_MENU: &str = "Where the captions stand: above, below or the default";
+const BIB: &str = "@book{knuth1984, author = {Donald E. Knuth}, title = {Literate Programming}, year = {1984}}\n@article{lamport1994, author = {Leslie Lamport}, title = {LaTeX}, year = {1994}}\n";
+
+impl Fx {
+    fn set_text(&mut self, text: &str) {
+        self.app.notes.get_mut(Path::new(NOTE)).unwrap().text = text.to_string();
+        self.hl.frames(&mut self.app, 3);
+    }
+
+    /// Read the `.bib` files the open note asks for.
+    fn read_bibliography(&mut self) {
+        let ctx = self.hl.ctx().clone();
+        for _ in 0..1000 {
+            self.app.bib_tick(&ctx);
+            if !self.app.bib.running() {
+                break;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(5));
+        }
+        self.hl.frames(&mut self.app, 3);
+    }
+
+    /// The cursor in front of the first `marker` of the text.
+    fn put_cursor_before(&mut self, marker: &str) {
+        let at = self.text().find(marker).expect("marker in the text");
+        let n = self.text()[..at].chars().count();
+        self.select(n, n);
+    }
+
+    fn modal_is(&self, f: impl Fn(&crate::app::Modal) -> bool) -> bool {
+        self.app.modal.as_ref().is_some_and(f)
+    }
+
+    /// The text one undo step back.
+    fn one_undo(&mut self) -> String {
+        let mut text = self.text();
+        assert!(self.app.undo.of(&PathBuf::from(NOTE)).undo(&mut text).is_some());
+        text
+    }
+
+    /// Put TeX into the field of the open formula builder.
+    fn type_tex(&mut self, tex: &str) {
+        match &mut self.app.modal {
+            Some(crate::app::Modal::Formula(f)) => f.tex = tex.into(),
+            _ => panic!("the formula builder is not open"),
+        }
+        self.hl.frames(&mut self.app, 2);
+    }
+}
+
+// spec: EDIT-130, EDIT-150, CFG-078
+#[test]
+fn edit_130_the_thesis_bar_is_off_by_default_each_of_the_ways_shows_it_and_no_formatting_button_moved() {
+    let mut fx = Fx::new("thesis-bar-shown", "one two three\n");
+    assert!(!fx.has(FORMULA) && !fx.has(CITE), "off by default: not drawn");
+    let moved = |fx: &mut Fx| ["Bold: **text**", "Clear formatting", "Heading level", "Table: 2 columns, 2 rows"].map(|t| fx.hl.find_label(&mut fx.app, t));
+    let before = moved(&mut fx);
+    // (a) the setting
+    fx.app.cfg.thesis_toolbar = true;
+    fx.hl.frames(&mut fx.app, 3);
+    assert!(fx.has(FORMULA) && fx.has(CITE) && fx.has(REFERENCE) && fx.has(LABEL), "the setting shows it");
+    assert_eq!(moved(&mut fx), before, "the buttons of the formatting toolbar stayed where they were");
+    let bold = fx.hl.find_label(&mut fx.app, "Bold: **text**");
+    let cite = fx.hl.find_label(&mut fx.app, CITE);
+    assert!(cite.top() > bold.bottom() - 1.0, "the bar is a second row under the toolbar: {cite:?} {bold:?}");
+    // the Show formatting toolbar setting off hides it too
+    fx.app.cfg.format_toolbar = false;
+    fx.hl.frames(&mut fx.app, 3);
+    assert!(!fx.has(FORMULA), "no formatting toolbar, no thesis bar");
+    fx.app.cfg.format_toolbar = true;
+    fx.app.cfg.thesis_toolbar = false;
+    fx.hl.frames(&mut fx.app, 3);
+    assert!(!fx.has(FORMULA));
+    // (b) the properties of the note
+    for property in ["bibliography", "thesis-part", "float-numbering", "latex-template"] {
+        fx.set_text(&format!("---\n{property}: x\n---\none two\n"));
+        assert!(fx.has(FORMULA), "{property}: shows the bar");
+    }
+    fx.set_text("---\ntitle: x\n---\none two\n");
+    assert!(!fx.has(FORMULA), "another property does not");
+    // not in the reading view
+    fx.app.cfg.thesis_toolbar = true;
+    fx.app.tabbar.tabs[fx.app.tabbar.active].reading = true;
+    fx.hl.frames(&mut fx.app, 3);
+    assert!(!fx.has(FORMULA), "not in the reading view");
+    fx.app.tabbar.tabs[fx.app.tabbar.active].reading = false;
+    fx.app.cfg.thesis_toolbar = false;
+    // (c) this tab: the entry of the ⋯ menu, and the action
+    fx.hl.frames(&mut fx.app, 3);
+    assert!(!fx.has(FORMULA));
+    fx.click("⋯");
+    fx.click("Thesis tools");
+    fx.hl.frame(&mut fx.app, vec![ESC]);
+    fx.hl.frames(&mut fx.app, 3);
+    assert!(fx.has(FORMULA), "the ⋯ menu switched it on for the tab");
+    assert!(fx.app.tabbar.tabs[fx.app.tabbar.active].thesis_bar);
+    fx.app.keymap.set(crate::keys::Action::NoteThesisBar, crate::keys::Binding::parse("Alt+Z").unwrap()).unwrap();
+    fx.alt_key(Key::Z, "z");
+    assert!(!fx.has(FORMULA), "the action note.thesis_bar toggles it again");
+    fx.alt_key(Key::Z, "z");
+    assert!(fx.has(FORMULA));
+}
+
+// spec: EDIT-130, EDIT-131, EDIT-150, KEY-015
+#[test]
+fn edit_130_the_thesis_actions_are_definable_and_have_no_default_key() {
+    let linux = crate::keys::Keymap::for_os(false);
+    for id in ["note.cite", "note.reference", "note.label", "note.thesis_insert", "note.thesis_part", "note.thesis_captions", "note.formula", "note.thesis_bar"] {
+        let def = crate::keys::DEFS.iter().find(|d| d.id == id).unwrap_or_else(|| panic!("{id} is a definable action"));
+        assert_eq!(def.scope, crate::keys::Scope::NoteView, "{id}");
+        assert!(linux.bindings(def.action).is_empty(), "{id} has no default key");
+        assert!(def.action.is_thesis_button());
+    }
+    assert!(!crate::keys::Action::NoteBold.is_thesis_button());
+}
+
+// spec: EDIT-131
+#[test]
+fn edit_131_insert_citation_picks_a_key_of_the_bibliography_and_writes_it_at_the_cursor_as_one_undo_step() {
+    let note = "---\nbibliography: refs.bib\n---\nAs shown by  today.\n";
+    let mut fx = Fx::with_files("thesis-cite", note, &[("refs.bib", BIB)]);
+    fx.read_bibliography();
+    fx.put_cursor_before(" today");
+    fx.click(CITE);
+    assert!(fx.modal_is(|m| matches!(m, crate::app::Modal::Thesis(_))), "the picker is open");
+    assert!(fx.has("Insert citation"), "its title");
+    fx.type_text("lamp");
+    fx.press(egui::Key::Enter, NONE);
+    assert!(fx.app.modal.is_none(), "Enter picks and closes");
+    assert_eq!(fx.text(), "---\nbibliography: refs.bib\n---\nAs shown by [@lamport1994] today.\n");
+    assert!(fx.has_focus(), "the keyboard is back in the text");
+    assert_eq!(fx.one_undo(), note, "one undo step");
+    // inside a group it adds a key; a selection that reads like a locator goes after the key
+    fx.set_text("---\nbibliography: refs.bib\n---\nSee [@lamport1994] and p. 12.\n");
+    fx.put_cursor_before("lamport1994]");
+    fx.click(CITE);
+    fx.type_text("knuth");
+    fx.press(egui::Key::Enter, NONE);
+    assert!(fx.text().contains("See [@lamport1994; @knuth1984] and"), "{}", fx.text());
+    let from = fx.text().find("p. 12").unwrap();
+    let n = fx.text()[..from].chars().count();
+    fx.select(n, n + 5);
+    fx.click(CITE);
+    fx.press(egui::Key::Enter, NONE);
+    assert!(fx.text().contains(", p. 12]."), "the locator is written after the key: {}", fx.text());
+}
+
+// spec: EDIT-131
+#[test]
+fn edit_131_insert_citation_without_a_bibliography_says_so_and_opens_settings() {
+    let mut fx = Fx::new("thesis-cite-none", "Some text.\n");
+    fx.app.cfg.thesis_toolbar = true;
+    fx.hl.frames(&mut fx.app, 3);
+    fx.click(CITE);
+    assert!(fx.modal_is(|m| matches!(m, crate::app::Modal::Settings { .. })), "Settings opens");
+    assert!(fx.app.toasts.iter().any(|(t, _)| t.contains("bibliography")), "{:?}", fx.app.toasts.iter().map(|t| &t.0).collect::<Vec<_>>());
+    assert_eq!(fx.text(), "Some text.\n");
+}
+
+// spec: EDIT-131
+#[test]
+fn edit_131_insert_reference_lists_the_labels_of_the_note_and_writes_the_reference_or_the_number_only() {
+    let note = "---\nfloat-numbering: continuous\n---\n![[plot.png|Results of run 2]]{#fig:results}\n\nSee  here.\n";
+    let mut fx = Fx::new("thesis-reference", note);
+    fx.put_cursor_before(" here");
+    fx.click(REFERENCE);
+    assert!(fx.has("Insert reference"));
+    assert!(fx.has("Figure 1 · Results of run 2  ·  fig:results"), "the label with its word, number and caption");
+    fx.press(egui::Key::Enter, NONE);
+    assert!(fx.text().contains("See @fig:results here."), "{}", fx.text());
+    assert_eq!(fx.one_undo(), note);
+    fx.put_cursor_before(" here");
+    fx.click(REFERENCE);
+    fx.click("Number only: [-@fig:x]");
+    fx.press(egui::Key::Enter, NONE);
+    assert!(fx.text().contains("[-@fig:results] here"), "the number only: {}", fx.text());
+}
+
+// spec: EDIT-131
+#[test]
+fn edit_131_label_asks_for_an_id_and_writes_it_where_the_thing_under_the_cursor_takes_it() {
+    let note = "---\nfloat-numbering: continuous\n---\n![[plot.png|Results of run 2]]\n\nText.\n\n## Method\n";
+    let mut fx = Fx::new("thesis-label", note);
+    // nothing to label under the cursor: the button does nothing
+    fx.put_cursor_before("Text.");
+    fx.click(LABEL);
+    assert!(fx.app.modal.is_none());
+    fx.put_cursor_before("plot.png");
+    fx.click(LABEL);
+    let id = match &fx.app.modal {
+        Some(crate::app::Modal::Thesis(d)) => match &d.ask {
+            crate::thesis_bar::dialogs::Ask::Label { id, .. } => id.clone(),
+            other => panic!("{other:?}"),
+        },
+        _ => panic!("the question is open"),
+    };
+    assert_eq!(id, "results-of-run-2", "suggested from the caption");
+    fx.press(egui::Key::Enter, NONE);
+    assert!(fx.text().contains("![[plot.png|Results of run 2]]{#fig:results-of-run-2}\n"), "{}", fx.text());
+    assert_eq!(fx.one_undo(), note, "one undo step");
+    // a heading takes {#sec:id}; a thing with a label cannot be given a second one
+    fx.put_cursor_before("## Method");
+    fx.click(LABEL);
+    fx.press(egui::Key::Enter, NONE);
+    assert!(fx.text().contains("## Method {#sec:method}"), "{}", fx.text());
+    fx.put_cursor_before("## Method");
+    fx.click(LABEL);
+    assert!(fx.app.modal.is_none(), "labelled already: the button is off");
+}
+
+// spec: EDIT-132
+#[test]
+fn edit_132_the_insert_part_and_captions_menus_change_the_note() {
+    let note = "# Title\n\nBody text.\n";
+    let mut fx = Fx::new("thesis-menus", note);
+    fx.app.cfg.thesis_toolbar = true;
+    fx.hl.frames(&mut fx.app, 3);
+    // Insert: a marker once, a block with its example line
+    fx.put_cursor_before("Body");
+    fx.click(INSERT_MENU);
+    fx.click("Bibliography");
+    assert_eq!(fx.text(), "# Title\n\nBody text.\n\n<!-- shale: bibliography -->\n", "{}", fx.text());
+    fx.put_cursor_before("Body");
+    fx.click(INSERT_MENU);
+    fx.click("Bibliography");
+    assert_eq!(fx.text().matches("shale: bibliography").count(), 1, "a second use does nothing");
+    fx.click(INSERT_MENU);
+    fx.click("Abbreviations");
+    assert!(fx.text().contains("```abbreviations\nkey: short | long\n```"), "{}", fx.text());
+    assert_eq!(fx.selected(), "key: short | long", "the example line is selected");
+    // Part: the class of the heading in a single note
+    fx.put_cursor_before("# Title");
+    fx.click(PART_MENU);
+    fx.click("Abstract");
+    assert!(fx.text().starts_with("# Title {.abstract}\n"), "{}", fx.text());
+    // Captions: the front matter
+    fx.click(CAPTIONS_MENU);
+    fx.click("Table captions below");
+    assert!(fx.text().starts_with("---\ntable-caption: below\n---\n# Title {.abstract}\n"), "{}", fx.text());
+    fx.click(CAPTIONS_MENU);
+    fx.click("Table captions default");
+    assert!(!fx.text().contains("table-caption"), "default takes the key out: {}", fx.text());
+}
+
+// spec: EDIT-150
+#[test]
+fn edit_150_the_formula_button_opens_the_builder_with_the_formula_at_the_cursor_and_insert_replaces_it() {
+    let note = "Energy $E = mc^2$ here\n";
+    let mut fx = Fx::new("thesis-formula", note);
+    fx.app.cfg.thesis_toolbar = true;
+    fx.hl.frames(&mut fx.app, 3);
+    fx.put_cursor_before("mc^2");
+    fx.click(FORMULA);
+    assert!(fx.modal_is(|m| matches!(m, crate::app::Modal::Formula(_))), "the builder is open");
+    assert!(fx.has("Formula builder"), "its title");
+    match &fx.app.modal {
+        Some(crate::app::Modal::Formula(f)) => assert_eq!(f.tex, "E = mc^2", "the field starts with the TeX of the formula"),
+        _ => unreachable!(),
+    }
+    fx.type_tex("a^2 + b^2");
+    fx.click("Insert as LaTeX");
+    assert!(fx.app.modal.is_none());
+    assert_eq!(fx.text(), "Energy $a^2 + b^2$ here\n");
+    assert_eq!(fx.one_undo(), note, "one undo step");
+    // no formula at the cursor: a new one is written there, and an empty field inserts nothing
+    fx.put_cursor_before("Energy");
+    fx.click(FORMULA);
+    fx.click("Insert as LaTeX");
+    assert!(fx.app.modal.is_some(), "an empty field: Insert does nothing");
+    fx.type_tex("x");
+    fx.click("Insert as LaTeX");
+    assert_eq!(fx.text(), "$x$Energy $a^2 + b^2$ here\n", "{}", fx.text());
+    // Cancel changes nothing
+    let before = fx.text();
+    fx.click(FORMULA);
+    fx.click("Cancel");
+    assert!(fx.app.modal.is_none());
+    assert_eq!(fx.text(), before);
+}
+
+// spec: EDIT-150
+#[test]
+fn edit_150_in_a_table_cell_the_formula_button_acts_on_the_cell_and_the_other_thesis_buttons_are_off() {
+    let mut fx = Fx::table("thesis-formula-cell");
+    fx.app.cfg.thesis_toolbar = true;
+    fx.hl.frames(&mut fx.app, 3);
+    fx.edit_cell("one two");
+    fx.select_in_cell(7, 7);
+    fx.click(CITE);
+    assert!(fx.app.modal.is_none(), "citations are not for a cell");
+    fx.click(FORMULA);
+    assert!(fx.modal_is(|m| matches!(m, crate::app::Modal::Formula(f) if matches!(f.place.target, crate::formula_builder::Target::Cell { .. }))), "the builder is for the cell");
+    fx.type_tex("x^2");
+    fx.click("Insert as LaTeX");
+    assert!(fx.app.modal.is_none());
+    assert_eq!(fx.text(), "before\n\n| A | B |\n|---|---|\n| one two$x^2$ | x |\n", "the formula is in the cell, the note around it is not touched");
+    let mut text = fx.text();
+    assert!(fx.app.undo.of(&PathBuf::from(NOTE)).undo(&mut text).is_some());
+    assert_eq!(text, CELLS, "one undo step takes it back");
+}
+
+// spec: EDIT-150, KEY-015
+#[test]
+fn edit_150_the_formula_action_has_no_default_key_and_opens_the_builder_when_bound() {
+    let mut fx = Fx::new("thesis-formula-key", "one two\n");
+    assert!(crate::keys::Keymap::for_os(false).bindings(crate::keys::Action::NoteFormula).is_empty(), "no default key");
+    fx.app.cfg.thesis_toolbar = true;
+    fx.hl.frames(&mut fx.app, 3);
+    fx.alt_key(Key::Z, "z");
+    assert!(fx.app.modal.is_none(), "nothing happens while no key is bound");
+    fx.app.keymap.set(crate::keys::Action::NoteFormula, crate::keys::Binding::parse("Alt+Z").unwrap()).unwrap();
+    fx.alt_key(Key::Z, "z");
+    assert!(fx.modal_is(|m| matches!(m, crate::app::Modal::Formula(_))), "the key does what the button does");
+}
+
+// ---------------------------------------------------------------- the formula builder (EDIT-147 to EDIT-149)
+
+impl Fx {
+    fn builder(&self) -> &crate::formula_builder::FormulaBuilder {
+        match &self.app.modal {
+            Some(crate::app::Modal::Formula(f)) => f,
+            _ => panic!("the formula builder is not open"),
+        }
+    }
+
+    fn field_id() -> egui::Id {
+        egui::Id::unique("formula-builder-tex")
+    }
+
+    /// Select chars `a..b` of the builder's TeX field.
+    fn select_tex(&mut self, a: usize, b: usize) {
+        // a field that has not the keyboard drops its selection (egui), so it takes it first
+        self.hl.ctx().memory_mut(|m| m.request_focus(Fx::field_id()));
+        self.hl.frames(&mut self.app, 2);
+        let mut st = egui::text_edit::TextEditState::load(self.hl.ctx(), Fx::field_id()).unwrap_or_default();
+        st.cursor.set_char_range(Some(CCursorRange::two(CCursor::new(a), CCursor::new(b))));
+        st.store(self.hl.ctx(), Fx::field_id());
+        self.hl.frames(&mut self.app, 2);
+    }
+
+    /// The selection of the builder's TeX field in chars.
+    fn tex_selection(&self) -> (usize, usize) {
+        let r = egui::text_edit::TextEditState::load(self.hl.ctx(), Fx::field_id()).and_then(|s| s.cursor.char_range()).expect("the field has a cursor");
+        (r.primary.index.0.min(r.secondary.index.0), r.primary.index.0.max(r.secondary.index.0))
+    }
+
+    fn field_has_focus(&self) -> bool {
+        self.hl.ctx().memory(|m| m.has_focus(Fx::field_id()))
+    }
+
+    /// Whether a text with `needle` was painted in the last frames.
+    fn painted(&mut self, needle: &str) -> bool {
+        self.hl.frames(&mut self.app, 2);
+        self.hl.text.iter().any(|(t, _)| t.contains(needle))
+    }
+
+    /// The vault-relative path of the embed of a formula SVG in the note's text.
+    fn svg_embeds(&self) -> Vec<String> {
+        crate::markdown::find_links(&self.text()).into_iter().filter(|l| l.embed && crate::math::svg::is_svg_target(&l.target)).map(|l| l.target).collect()
+    }
+
+    /// Open the builder with the cursor before `marker`.
+    fn open_builder_before(&mut self, marker: &str) {
+        self.put_cursor_before(marker);
+        self.click(FORMULA);
+        assert!(self.modal_is(|m| matches!(m, crate::app::Modal::Formula(_))), "the builder is open");
+    }
+}
+
+// spec: EDIT-147
+#[test]
+fn edit_147_the_dialog_has_a_live_preview_errors_with_their_reason_palettes_and_structures() {
+    let note = "Energy here\n";
+    let mut fx = Fx::new("fb-dialog", note);
+    fx.app.cfg.thesis_toolbar = true;
+    fx.hl.frames(&mut fx.app, 3);
+    fx.open_builder_before("here");
+    for label in [
+        "Fraction",
+        "Root with index",
+        "Subscript",
+        "Sum",
+        "Integral",
+        "Limit",
+        "Matrix",
+        "Cases",
+        "Hat",
+        "Text",
+        "Blackboard bold",
+        "Relations",
+        "Operators",
+        "Arrows",
+        "Greek",
+        "Other",
+        "Inline",
+        "Display",
+        "Insert as LaTeX",
+        "Insert as SVG",
+        "Cancel",
+    ] {
+        assert!(fx.has(label), "{label} is in the dialog");
+    }
+    // the preview follows the field, the error says why
+    assert!(!fx.has("Preview") && fx.painted("The formula appears here."), "nothing to show yet");
+    fx.type_tex("x^2");
+    assert!(fx.has("Preview"), "a formula is shown");
+    fx.type_tex("\\foo");
+    assert!(!fx.has("Preview") && fx.painted("Shale cannot render this: the command \\foo is not supported"), "the reason, live");
+    assert!(fx.painted("Written as LaTeX only"), "and the warning of Insert as LaTeX");
+    fx.type_tex("x^2");
+    assert!(fx.has("Preview") && !fx.painted("Shale cannot render this"), "gone when it is fixed");
+    // the palettes: each tab has its own tiles, a click inserts at the cursor of the field
+    fx.type_tex("a b");
+    assert!(!fx.has("\\alpha") && fx.has("\\leq"), "the first tab shows the relations");
+    fx.select_tex(1, 1);
+    fx.click("Greek");
+    assert!(fx.has("\\alpha") && !fx.has("\\leq"), "another tab, other tiles");
+    fx.click("\\alpha");
+    assert_eq!((fx.builder().tex.as_str(), fx.tex_selection()), ("a\\alpha b", (7, 7)), "at the cursor, with the space that keeps the name apart");
+    fx.select_tex(0, 1);
+    fx.click("Arrows");
+    fx.click("\\to");
+    assert_eq!(fx.builder().tex, "\\to \\alpha b", "over a selection");
+    // a structure
+    fx.type_tex("");
+    fx.select_tex(0, 0);
+    fx.click("Fraction");
+    assert_eq!((fx.builder().tex.as_str(), fx.tex_selection()), ("\\frac{□}{□}", (6, 7)), "the first placeholder is selected");
+    assert!(fx.has("Preview"), "its shape is shown with boxes");
+    assert!(fx.painted("placeholder"), "and the reason");
+    fx.click("Insert as SVG");
+    assert!(fx.app.modal.is_some() && fx.svg_embeds().is_empty() && fx.text() == note, "a placeholder: no SVG is written");
+    fx.click("Insert as LaTeX");
+    assert!(fx.app.modal.is_none(), "LaTeX is always allowed");
+    assert_eq!(fx.text(), "Energy $\\frac{□}{□}$here\n");
+    // the toggle
+    fx.put_cursor_before("here");
+    fx.click(FORMULA);
+    fx.type_tex("x");
+    assert!(!fx.builder().display);
+    fx.click("Display");
+    assert!(fx.builder().display);
+    fx.click("Inline");
+    fx.click("Display");
+    fx.click("Insert as LaTeX");
+    assert_eq!(fx.text(), "Energy\n\n$$\nx\n$$\n\nhere\n", "the cursor at the edge of the formula was in it: it became display math");
+    // Esc changes nothing
+    let before = fx.text();
+    fx.put_cursor_before("$$\nx");
+    fx.click(FORMULA);
+    fx.press(egui::Key::Escape, NONE);
+    assert!(fx.app.modal.is_none());
+    assert_eq!(fx.text(), before);
+}
+
+// spec: EDIT-148
+#[test]
+fn edit_148_tab_and_shift_tab_select_the_next_and_the_previous_placeholder_and_leave_the_field_when_none_is_left() {
+    let mut fx = Fx::new("fb-tab", "Energy here\n");
+    fx.app.cfg.thesis_toolbar = true;
+    fx.hl.frames(&mut fx.app, 3);
+    fx.open_builder_before("here");
+    fx.click("Fraction");
+    fx.click("Sum");
+    // a structure over the selected placeholder of another takes its place: the sum is the numerator
+    assert_eq!(fx.builder().tex, "\\frac{\\sum_{□}^{□} □}{□}");
+    assert_eq!(fx.tex_selection(), (12, 13), "the first placeholder of the sum");
+    assert!(fx.field_has_focus(), "the field has the keyboard");
+    fx.press(egui::Key::Tab, NONE);
+    assert_eq!(fx.tex_selection(), (16, 17), "Tab: the next one");
+    assert!(fx.field_has_focus());
+    fx.press(egui::Key::Tab, NONE);
+    fx.press(egui::Key::Tab, NONE);
+    assert_eq!(fx.tex_selection(), (22, 23), "the last one");
+    assert!(fx.field_has_focus());
+    fx.press(egui::Key::Tab, NONE);
+    assert!(!fx.field_has_focus(), "none is left: Tab moves the focus as usual");
+    assert_eq!(fx.builder().tex, "\\frac{\\sum_{□}^{□} □}{□}", "and writes no tab into the field");
+    fx.hl.ctx().memory_mut(|m| m.request_focus(Fx::field_id()));
+    fx.select_tex(16, 17);
+    fx.chord(egui::Modifiers::SHIFT, egui::Key::Tab, "");
+    assert_eq!(fx.tex_selection(), (12, 13), "Shift+Tab: the previous one");
+    fx.chord(egui::Modifiers::SHIFT, egui::Key::Tab, "");
+    assert!(!fx.field_has_focus(), "none before the first: the focus moves");
+    assert!(fx.app.modal.is_some());
+}
+
+// spec: EDIT-149
+#[test]
+fn edit_149_insert_as_svg_writes_the_file_and_the_embed_and_a_later_insert_rewrites_the_file_in_place() {
+    let note = "Energy here\n";
+    let mut fx = Fx::new("fb-svg", note);
+    fx.app.cfg.thesis_toolbar = true;
+    fx.hl.frames(&mut fx.app, 3);
+    fx.open_builder_before("here");
+    fx.type_tex("\\frac{a}{b}");
+    fx.click("Insert as SVG");
+    assert!(fx.app.modal.is_none());
+    let embeds = fx.svg_embeds();
+    assert_eq!(embeds.len(), 1, "{}", fx.text());
+    let file = embeds[0].clone();
+    assert!(file.starts_with("z_media/") && file.ends_with("_Welcome formula 1.svg"), "{file}");
+    assert_eq!(fx.text(), format!("Energy ![[{file}]]here\n"), "inline: in the line");
+    let made = crate::math::svg::read(&std::fs::read(fx.dir.join(&file)).unwrap()).unwrap();
+    assert_eq!((made.tex.as_str(), made.display, made.source.as_str()), ("\\frac{a}{b}", false, "Welcome.md"));
+    assert_eq!(fx.one_undo(), note, "one undo step takes the embed back");
+    // opened on the embed it starts with the file's TeX and its default is the SVG
+    fx.hl.settle(&mut fx.app);
+    fx.hl.frames(&mut fx.app, 3);
+    fx.open_builder_before("![[");
+    assert_eq!(fx.builder().tex, "\\frac{a}{b}", "the TeX of the file");
+    assert_eq!(fx.builder().place.svg_file(), Some(Path::new(&file)));
+    fx.type_tex("a+b");
+    let before = fx.text();
+    fx.click("Insert as SVG");
+    assert!(fx.app.modal.is_none());
+    assert_eq!(fx.text(), before, "the note is not changed: no second embed");
+    let again = crate::math::svg::read(&std::fs::read(fx.dir.join(&file)).unwrap()).unwrap();
+    assert_eq!((again.tex.as_str(), again.source.as_str()), ("a+b", "Welcome.md"), "the same file has the new TeX");
+    let svgs = std::fs::read_dir(fx.dir.join(Path::new(&file).parent().unwrap())).unwrap().filter(|e| e.as_ref().unwrap().file_name().to_string_lossy().ends_with(".svg")).count();
+    assert_eq!(svgs, 1, "no other file");
+    // LaTeX over the SVG replaces the embed and leaves the file
+    fx.open_builder_before("![[");
+    fx.type_tex("c");
+    fx.click("Insert as LaTeX");
+    assert_eq!(fx.text(), "Energy $c$here\n");
+    assert!(fx.dir.join(&file).exists(), "the file stays");
+    // the file alone, from the search or a menu: only the SVG
+    fx.app.open_formula_on_svg(Path::new(&file));
+    assert!(matches!(fx.builder().place.at, crate::formula_builder::At::File { .. }));
+    fx.type_tex("d");
+    fx.click("Insert as LaTeX");
+    assert!(fx.app.modal.is_some(), "no text to put it in");
+    fx.click("Insert as SVG");
+    assert!(fx.app.modal.is_none());
+    assert_eq!(crate::math::svg::read(&std::fs::read(fx.dir.join(&file)).unwrap()).unwrap().tex, "d");
+    assert_eq!(fx.text(), "Energy $c$here\n");
+    // a file that is no formula SVG is not opened
+    std::fs::write(fx.dir.join("plain.svg"), "<svg xmlns=\"http://www.w3.org/2000/svg\"/>").unwrap();
+    fx.app.open_formula_on_svg(Path::new("plain.svg"));
+    assert!(fx.app.modal.is_none());
+}
+
+// spec: EDIT-149
+#[test]
+fn edit_149_display_math_as_svg_goes_on_a_line_of_its_own_and_a_failed_write_changes_nothing() {
+    let note = "Energy here\n";
+    let mut fx = Fx::new("fb-svg-display", note);
+    fx.app.cfg.thesis_toolbar = true;
+    fx.hl.frames(&mut fx.app, 3);
+    fx.open_builder_before("here");
+    fx.type_tex("x^2");
+    fx.click("Display");
+    fx.click("Insert as SVG");
+    let file = fx.svg_embeds().remove(0);
+    assert_eq!(fx.text(), format!("Energy\n\n![[{file}]]\n\nhere\n"), "display: on a line of its own");
+    assert!(crate::math::svg::read(&std::fs::read(fx.dir.join(&file)).unwrap()).unwrap().display);
+    // a failed write: the folder of the media is a file
+    let mut fx = Fx::new("fb-svg-fail", note);
+    fx.app.cfg.thesis_toolbar = true;
+    fx.hl.frames(&mut fx.app, 3);
+    let _ = std::fs::remove_dir_all(fx.dir.join("z_media"));
+    std::fs::write(fx.dir.join("z_media"), "not a folder").unwrap();
+    fx.open_builder_before("here");
+    fx.type_tex("x^2");
+    fx.click("Insert as SVG");
+    assert!(fx.app.modal.is_some(), "the dialog stays open");
+    assert!(fx.builder().error.as_deref().is_some_and(|e| e.contains("could not")), "{:?}", fx.builder().error);
+    assert!(fx.painted("could not"), "and says why");
+    assert_eq!(fx.text(), note, "the note is not changed");
+    let mut undo = fx.text();
+    assert!(fx.app.undo.of(&PathBuf::from(NOTE)).undo(&mut undo).is_none(), "no undo step was made");
+}
+
+// spec: EDIT-132
+#[test]
+fn edit_132_in_a_book_the_captions_menu_changes_the_top_folder_note_and_not_the_chapter() {
+    let top = "---\norder: [One]\nbibliography: refs.bib\n---\nTop.\n";
+    let chapter = "# One\n\nText.\n";
+    let mut fx = Fx::with_files("thesis-captions-book", "x\n", &[("refs.bib", BIB), ("Thesis/Thesis.md", top), ("Thesis/One.md", chapter)]);
+    fx.app.open(Path::new("Thesis/One.md"), false);
+    fx.hl.frames(&mut fx.app, 4);
+    // a change of a note that the window saves takes the tree lock, which the fixture holds against the autosave
+    fx._tree = None;
+    let menu = "Where the captions stand: above, below or the default, in Thesis";
+    assert!(fx.has(menu), "the menu says which note it changes");
+    let on_disk = |fx: &Fx, name: &str| std::fs::read_to_string(fx.dir.join(name)).unwrap();
+    // the top note is not open: it is changed on disk
+    fx.click(menu);
+    assert!(fx.hl.text.iter().any(|(t, _)| t == "in Thesis, the top note of the book"), "the popup names the note");
+    fx.click("Table captions below");
+    assert!(on_disk(&fx, "Thesis/Thesis.md").contains("table-caption: below"), "{}", on_disk(&fx, "Thesis/Thesis.md"));
+    assert_eq!(fx.app.notes.get(Path::new("Thesis/One.md")).unwrap().text, chapter, "the chapter is not changed");
+    // the top note is open in another tab: its buffer is changed, as one undo step
+    fx.app.open(Path::new("Thesis/Thesis.md"), true);
+    fx.hl.frames(&mut fx.app, 3);
+    fx.app.tabbar.active = 0;
+    fx.hl.frames(&mut fx.app, 3);
+    fx.click(menu);
+    fx.click("Figure captions above");
+    let now = fx.app.notes.get(Path::new("Thesis/Thesis.md")).unwrap().text.clone();
+    assert!(now.contains("figure-caption: above") && now.contains("table-caption: below"), "{now}");
+    assert_eq!(fx.app.notes.get(Path::new("Thesis/One.md")).unwrap().text, chapter);
+    let mut text = now.clone();
+    assert!(fx.app.undo.of(&PathBuf::from("Thesis/Thesis.md")).undo(&mut text).is_some());
+    assert!(!text.contains("figure-caption") && text.contains("table-caption: below"), "one undo step: {text}");
+}
+
+// spec: EDIT-149, NAV-075
+#[test]
+fn nav_075_a_search_hit_on_a_formula_svg_opens_the_builder_and_a_new_svg_is_found_at_once() {
+    let mut fx = Fx::new("fb-search", "Energy here\n");
+    fx.app.cfg.thesis_toolbar = true;
+    fx.hl.frames(&mut fx.app, 3);
+    fx.open_builder_before("here");
+    fx.type_tex("\\zeta^7 + x");
+    fx.click("Insert as SVG");
+    let file = fx.svg_embeds().remove(0);
+    // no wait for the periodic scan: the vault index has the new TeX and a search finds it
+    let v = fx.app.vault.as_ref().unwrap();
+    let hits = crate::search_all::note_hits(v, &crate::search_all::Query::picker("zeta^7"));
+    assert!(hits.iter().any(|h| matches!(&h.action, crate::app::Action::OpenFormula { rel } if rel == Path::new(&file))), "found right after the write");
+    // a click on the file row is this action: it opens the builder on the file
+    fx.app.actions.push(crate::app::Action::OpenFormula { rel: PathBuf::from(&file) });
+    fx.hl.frames(&mut fx.app, 3);
+    assert_eq!(fx.builder().tex, "\\zeta^7 + x");
+    assert!(matches!(fx.builder().place.at, crate::formula_builder::At::File { .. }));
+    fx.type_tex("\\eta^9");
+    fx.click("Insert as SVG");
+    let v = fx.app.vault.as_ref().unwrap();
+    assert!(!crate::search_all::note_hits(v, &crate::search_all::Query::picker("eta^9")).is_empty(), "a rewrite is found at once too");
+    assert!(crate::search_all::note_hits(v, &crate::search_all::Query::picker("zeta^7")).is_empty(), "and the old TeX is gone");
+}
+
+// ---------------------------------------------------------------- "Used in" (EDIT-152)
+
+/// A window with the formula SVGs `Formulas/a.svg` (embedded three times in two notes) and `Formulas/b.svg` (once, in a
+/// third note), and `Formulas/c.svg` (nowhere).
+fn used_in_fx(tag: &str) -> Fx {
+    let svg = |tex: &str| String::from_utf8(crate::math::svg::write(tex, false, "Welcome.md").unwrap()).unwrap();
+    let (a, b, c) = (svg("a+b"), svg("c"), svg("d"));
+    Fx::with_files(
+        tag,
+        "Energy here\n",
+        &[("Formulas/a.svg", &a), ("Formulas/b.svg", &b), ("Formulas/c.svg", &c), ("Use1.md", "one ![[Formulas/a.svg]] two\n\nthree ![[Formulas/a.svg]]\n"), ("Use2.md", "![[Formulas/a.svg]]\n"), ("Use3.md", "![[Formulas/b.svg]]\n")],
+    )
+}
+
+impl Fx {
+    fn peek(&self) -> &crate::board::peek::Peek {
+        self.app.boards.peek.as_ref().expect("the peek is open")
+    }
+
+    /// The note and the number (from 0) of the use the peek shows.
+    fn peek_use(&self) -> (String, usize) {
+        (crate::vault::rel_to_string(&self.peek().rel), self.peek().uses.as_ref().expect("a peek of a use").at)
+    }
+
+    /// The text the peek's editor has marked, and how many embeds come before it in the note.
+    fn marked(&self) -> (usize, String) {
+        let text = self.app.notes.get(&self.peek().rel).unwrap().text.clone();
+        let sel = self.peek().editor.selection_bytes(self.hl.ctx(), &text);
+        (text[..sel.start].matches("![[").count(), text[sel].to_string())
+    }
+}
+
+// spec: EDIT-152
+#[test]
+fn edit_152_the_builder_on_a_formula_svg_says_how_often_and_in_how_many_notes_it_is_used() {
+    let mut fx = used_in_fx("used-in-count");
+    fx.app.open_formula_on_svg(Path::new("Formulas/a.svg"));
+    assert!(fx.painted("3 uses in 2 notes"), "several embeds in one note count each, the notes once");
+    fx.app.open_formula_on_svg(Path::new("Formulas/b.svg"));
+    assert!(fx.painted("1 use in 1 note"), "the singular");
+    fx.app.open_formula_on_svg(Path::new("Formulas/c.svg"));
+    assert!(fx.painted("Not used yet"), "none says so");
+    assert_eq!(fx.builder().used.as_ref().map(|u| u.count()), Some(0));
+    // a builder on a formula in a note has no such line
+    fx.app.modal = None;
+    fx.app.cfg.thesis_toolbar = true;
+    fx.hl.frames(&mut fx.app, 3);
+    fx.open_builder_before("here");
+    assert!(fx.builder().used.is_none() && !fx.painted("Not used yet"));
+}
+
+// spec: EDIT-152
+#[test]
+fn edit_152_a_click_opens_the_peek_on_the_first_use_marked_and_next_and_previous_go_through_all_and_wrap() {
+    let mut fx = used_in_fx("used-in-peek");
+    fx.app.open_formula_on_svg(Path::new("Formulas/a.svg"));
+    fx.type_tex("changed in the builder");
+    fx.click("3 uses in 2 notes");
+    assert_eq!(fx.peek_use(), ("Use1.md".to_string(), 0), "the first use, in the note order");
+    assert!(fx.painted("Use 1 of 3"), "the label");
+    assert_eq!(fx.marked(), (0, "![[Formulas/a.svg]]".to_string()), "the first embed is marked in the peek's editor");
+    // the peek is above the dialog and its backdrop: its buttons work
+    let at = fx.hl.find_label(&mut fx.app, "Next").center();
+    assert_eq!(fx.hl.ctx().layer_id_at(at).map(|l| l.id), Some(fx.peek().id()), "the peek is the layer under the pointer");
+    fx.click("Next");
+    assert_eq!(fx.peek_use(), ("Use1.md".to_string(), 1), "the second embed of the same note");
+    assert_eq!(fx.marked(), (1, "![[Formulas/a.svg]]".to_string()), "the second one is marked");
+    assert!(fx.painted("Use 2 of 3"));
+    fx.click("Next");
+    assert_eq!(fx.peek_use(), ("Use2.md".to_string(), 2), "the next note");
+    fx.click("Next");
+    assert_eq!(fx.peek_use(), ("Use1.md".to_string(), 0), "Next wraps to the first");
+    fx.click("Previous");
+    assert_eq!(fx.peek_use(), ("Use2.md".to_string(), 2), "Previous wraps to the last");
+    assert!(fx.painted("Use 3 of 3"));
+    // Esc closes the peek and not the dialog, which keeps what was typed
+    fx.chord(egui::Modifiers::NONE, egui::Key::Escape, "");
+    assert!(fx.app.boards.peek.is_none(), "the peek is closed");
+    assert!(fx.modal_is(|m| matches!(m, crate::app::Modal::Formula(_))), "the builder stays");
+    assert_eq!(fx.builder().tex, "changed in the builder");
+    assert!(fx.has("3 uses in 2 notes"), "and shows the uses again");
+    // closing the dialog closes the peek with it
+    fx.click("3 uses in 2 notes");
+    assert!(fx.app.boards.peek.is_some());
+    fx.click("Cancel");
+    assert!(fx.app.modal.is_none() && fx.app.boards.peek.is_none(), "closing the dialog closes the peek");
+}
+
+// spec: EDIT-152
+#[test]
+fn edit_152_a_single_use_has_greyed_out_buttons_and_an_edit_in_the_peek_counts_again_when_it_closes() {
+    let mut fx = used_in_fx("used-in-edit");
+    fx.app.open_formula_on_svg(Path::new("Formulas/b.svg"));
+    fx.hl.frames(&mut fx.app, 3);
+    fx.click("1 use in 1 note");
+    assert_eq!(fx.peek_use(), ("Use3.md".to_string(), 0));
+    assert!(fx.painted("Use 1 of 1"));
+    fx.click("Next");
+    assert_eq!(fx.peek_use(), ("Use3.md".to_string(), 0), "a single use has nowhere to go");
+    // the note is changed in the peek: the embed is gone, and the builder counts again when the peek closes
+    fx.app.notes.get_mut(Path::new("Use3.md")).unwrap().text = "nothing\n".to_string();
+    fx.app.vault.as_mut().unwrap().set_note_text(Path::new("Use3.md"), "nothing\n");
+    fx.chord(egui::Modifiers::NONE, egui::Key::Escape, "");
+    assert!(fx.painted("Not used yet"), "counted again after the peek was closed");
 }

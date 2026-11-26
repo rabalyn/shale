@@ -284,6 +284,15 @@ impl ShaleApp {
                         ui.add_space(4.0);
                         note_name(ui, v, rel)
                     }
+                    // a formula SVG: its TeX, and the file under it
+                    Action::OpenFormula { .. } => {
+                        file = None;
+                        ui.add_space(4.0);
+                        row(ui, |ui| {
+                            ui.add(egui::Label::new(h.job(Look { rendered: false, size: 12.5, raw_colour: theme::palette().text_strong })).wrap());
+                            ui.add(egui::Label::new(egui::RichText::new(&h.detail).size(12.0).color(theme::palette().muted)).truncate());
+                        })
+                    }
                     Action::OpenMail(_) => row(ui, |ui| {
                         ui.add(egui::Label::new(h.job(Look { rendered: false, size: 12.5, raw_colour: theme::palette().text_strong })).truncate());
                         ui.add(egui::Label::new(egui::RichText::new(&h.detail).size(12.0).color(theme::palette().muted)).truncate());
@@ -668,6 +677,53 @@ mod tests {
         frame(&mut app, vec![]);
         assert!(app.search.results.is_pending());
         drop(app);
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    // spec: NAV-075
+    #[test]
+    fn nav_075_the_sidebar_lists_a_formula_svg_with_its_notes_and_each_hit_opens_what_it_names() {
+        let d = std::env::temp_dir().join(format!("shale-search-formula-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&d);
+        std::fs::create_dir_all(&d).unwrap();
+        std::fs::write(d.join("f.svg"), crate::math::svg::write("\\alpha + x^2", false, "Uses.md").unwrap()).unwrap();
+        std::fs::write(d.join("Uses.md"), "# Uses\nSee ![[f.svg]]\n").unwrap();
+        let mut app = ShaleApp::build(Options { screenshot: None, vault: Some(d.clone()), view: None, keys: None }, false);
+        let ctx = egui::Context::default();
+        let mut t = 0.0;
+        let texts = std::cell::RefCell::new(Vec::<String>::new());
+        let mut frame = |app: &mut ShaleApp, events: Vec<Event>| {
+            t += 0.05;
+            let raw = RawInput { screen_rect: Some(Rect::from_min_size(Pos2::ZERO, Vec2::new(800.0, 600.0))), time: Some(t), events, ..Default::default() };
+            let mut out = ctx.run_ui(raw, |ui| {
+                egui::CentralPanel::default().show(ui, |ui| app.search_panel(ui));
+            });
+            out.textures_delta.clear();
+            *texts.borrow_mut() = out.shapes.iter().filter_map(|c| if let egui::epaint::Shape::Text(t) = &c.shape { Some(t.galley.text().to_string()) } else { None }).collect();
+        };
+        frame(&mut app, vec![]);
+        frame(&mut app, vec![Event::Text("x^2".into())]);
+        pause();
+        frame(&mut app, vec![]);
+        wait(&mut frame, &mut app);
+        frame(&mut app, vec![]);
+        let listed: Vec<(&str, &str)> = app.search.listed().iter().map(|h| (h.title.as_str(), h.detail.as_str())).collect();
+        assert_eq!(listed, [("\\alpha + x^2", "formula  ·  f.svg  ·  in 1 note"), ("See ![[f.svg]]", "Uses  ·  line 2")]);
+        let texts = texts.borrow().clone();
+        assert!(texts.iter().any(|t| t == "\\alpha + x^2") && texts.iter().any(|t| t == "formula  ·  f.svg  ·  in 1 note"), "the TeX and the file are drawn: {texts:?}");
+        assert!(texts.iter().any(|t| t == "Notes  2"), "the group counts the hits: {texts:?}");
+        // the file: a click (Enter) opens it as a formula; the note: at the embed
+        frame(&mut app, vec![key(Key::ArrowDown, Modifiers::NONE)]);
+        assert_eq!(app.search.sel, Some(0), "↓ goes into the list");
+        frame(&mut app, vec![]);
+        app.actions.clear();
+        press(&mut frame, &mut app, Key::Enter, Modifiers::NONE);
+        assert_eq!(app.actions.len(), 1);
+        assert!(matches!(app.actions.pop(), Some(Action::OpenFormula { rel }) if rel == Path::new("f.svg")));
+        app.search.sel = Some(1);
+        app.actions.clear();
+        press(&mut frame, &mut app, Key::Enter, Modifiers::NONE);
+        assert!(matches!(app.actions.pop(), Some(Action::GotoMatch { rel, line: 1, col: 4 }) if rel == Path::new("Uses.md")));
         let _ = std::fs::remove_dir_all(&d);
     }
 }

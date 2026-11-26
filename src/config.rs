@@ -358,6 +358,8 @@ pub struct Config {
     pub date_prefix_new_notes: bool,
     /// Show the formatting toolbar above the text of a note (EDIT-026).
     pub format_toolbar: bool,
+    /// Show the thesis bar under the formatting toolbar for every note (EDIT-130, CFG-078); off by default.
+    pub thesis_toolbar: bool,
     /// The size of the toolbar's buttons in percent of the base size (EDIT-026), 80–200.
     pub toolbar_size: u32,
     /// The width of the link preview in points (EDIT-037); used within `link_preview::clamp_size`.
@@ -518,6 +520,7 @@ impl Default for Config {
             numbered_headings: true,
             date_prefix_new_notes: true,
             format_toolbar: true,
+            thesis_toolbar: false,
             toolbar_size: 110,
             link_preview_width: crate::link_preview::DEFAULT_WIDTH,
             link_preview_height: crate::link_preview::DEFAULT_HEIGHT,
@@ -891,6 +894,18 @@ mod tests {
         let c: Config = serde_json::from_str(r#"{"table_cell_edit": false}"#).unwrap();
         assert!(!c.table_cell_edit);
         assert_eq!(c.file_sort, FileSort::NameAsc);
+    }
+
+    // spec: CFG-078, CFG-001
+    #[test]
+    fn cfg_078_the_thesis_toolbar_is_off_by_default_an_old_config_loads_as_off_and_the_setting_round_trips() {
+        let (c, _) = crate::vault_state::parse::<Config>(br#"{"vault": "/tmp/v", "format_toolbar": true}"#).unwrap();
+        assert!(!c.thesis_toolbar, "a config without the key: off");
+        assert_eq!(c.version, 3, "no version bump (CFG-001)");
+        assert!(!Config::default().thesis_toolbar);
+        let c: Config = serde_json::from_str(r#"{"thesis_toolbar": true}"#).unwrap();
+        let back: Config = serde_json::from_str(&serde_json::to_string(&c).unwrap()).unwrap();
+        assert!(back.thesis_toolbar);
     }
 
     // spec: EDIT-026, EDIT-028, CFG-001

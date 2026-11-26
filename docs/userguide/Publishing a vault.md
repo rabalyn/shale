@@ -64,7 +64,8 @@ Changing a rule changes no note. Shale reads the rules and your notes and never 
   and do not change how Hugo builds the page.
 - Highlights, colours, subscript and superscript, tables, footnotes, task lists (shown, not clickable), code with its
   language, and math (`$x^2$`, `$$…$$`, a `math` block) are shown; math is typeset when the site is built, so the
-  browser runs no script for it. Page-break lines are left out, and a `<div align="center">` block stays aligned.
+  browser runs no script for it. A formula SVG (see [[Editor#A formula as an SVG file]]) is copied as a picture and set
+  on the baseline of its line, or as a centred block when it stands alone on its line. Page-break lines are left out, and a `<div align="center">` block stays aligned.
 - A picture keeps its width and its alias (`![[sea.png|Sea at dusk|300]]`). An embedded sound, video or PDF
   (`![[song.mp3]]`, `![[clip.mp4|480]]`, `![[paper.pdf]]`) is shown with a player in the page, the PDF in a frame, and
   a link to the file inside for a browser that cannot show it; the width works for them too. A plain link

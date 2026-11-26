@@ -1,0 +1,458 @@
+//! The right-click menu on a formula (EDIT-151): the pictures of Copy as image, where the menu opens in the
+//! editor's preview, the reading view and table cells, and what its three items do.
+
+use crate::app::{Modal, Options, ShaleApp};
+use crate::formula_menu::{self, Choice, Hit, Image};
+use crate::ui_test_support::Headless;
+use eframe::egui::{self, epaint::Shape, PointerButton, Pos2, Rect};
+use std::path::{Path, PathBuf};
+use std::sync::{Arc, Mutex};
+
+// ---------------------------------------------------------------- the pure parts
+
+fn clear(img: &Image) -> usize {
+    img.rgba.chunks(4).filter(|p| p[3] == 0).count()
+}
+
+// spec: EDIT-151
+#[test]
+fn edit_151_the_image_is_four_times_the_16_px_layout_with_black_ink_and_a_transparent_background_on_a_light_theme() {
+    let img = formula_menu::image("x^2 + 1", false, false).unwrap();
+    let f = crate::math::typeset("x^2 + 1", crate::math::svg::SIZE, false).unwrap();
+    let mask = crate::math::raster::rasterise(&f.layout, formula_menu::IMAGE_SCALE);
+    assert_eq!(mask.scale, 4.0, "the size of a formula SVG, four times");
+    assert_eq!((img.width, img.height), (mask.width, mask.height));
+    assert_eq!(img.rgba.len(), img.width * img.height * 4);
+    assert!(img.width > 4 * (f.layout.width as usize), "at least four pixels to a point: {} for {}", img.width, f.layout.width);
+    assert!(img.rgba.chunks(4).all(|p| p[..3] == [0, 0, 0]), "the ink is black wherever there is any");
+    assert!(img.rgba.chunks(4).any(|p| p[3] == 255), "there is solid ink");
+    assert!(clear(&img) > img.width, "and nothing around it: the corner is transparent");
+    assert_eq!(&img.rgba[..4], &[0, 0, 0, 0]);
+}
+
+// spec: EDIT-151
+#[test]
+fn edit_151_the_image_has_a_white_background_on_a_dark_theme() {
+    let light = formula_menu::image("\\frac{a}{b}", true, false).unwrap();
+    let dark = formula_menu::image("\\frac{a}{b}", true, true).unwrap();
+    assert_eq!((dark.width, dark.height), (light.width, light.height), "the same picture");
+    assert_eq!(clear(&dark), 0, "no transparent pixel");
+    assert_eq!(&dark.rgba[..4], &[255, 255, 255, 255], "white around the formula");
+    assert!(dark.rgba.chunks(4).any(|p| p[..3] == [0, 0, 0]), "black ink on it");
+    // the ink is the same: where the light picture has coverage a, the dark one is white less a
+    for (l, d) in light.rgba.chunks(4).zip(dark.rgba.chunks(4)) {
+        assert_eq!(d[0], 255 - l[3]);
+    }
+}
+
+// spec: EDIT-151, EDIT-049
+#[test]
+fn edit_151_a_formula_that_does_not_typeset_has_no_image_and_says_why() {
+    let why = formula_menu::image("\\frac{a}", false, false).unwrap_err();
+    assert!(!why.is_empty());
+    let hit = Hit::new("$\\frac{a}$", "\\frac{a}", false, false, 0..10, 0);
+    assert_eq!(hit.error.as_deref(), Some(why.as_str()), "the menu disables the item with this reason");
+    assert!(Hit::new("$x$", "x", false, false, 0..3, 0).error.is_none());
+}
+
+// spec: EDIT-151
+#[test]
+fn edit_151_copy_as_text_is_the_tex_with_its_delimiters_and_for_an_svg_those_of_its_display_flag() {
+    let written = Hit::new("$$\\sum_k k$$", "\\sum_k k", true, false, 0..12, 0);
+    assert_eq!(written.text, "$$\\sum_k k$$");
+    let fence = Hit::new("```math\nx\n```", "x", true, false, 0..13, 0);
+    assert_eq!(fence.text, "```math\nx\n```", "as it is written");
+    assert_eq!(Hit::new("![[a.svg]]", " x^2 ", false, true, 0..10, 0).text, "$x^2$");
+    assert_eq!(Hit::new("![[a.svg]]", "x^2", true, true, 0..10, 0).text, "$$x^2$$");
+    assert_eq!(formula_menu::delimited("a", false), "$a$");
+}
+
+// spec: EDIT-151
+#[test]
+fn edit_151_a_hit_is_found_in_its_region_by_its_source_and_place() {
+    let text = "$a$ and $b$ and $a$ and $a$";
+    let all = 0..text.len();
+    assert_eq!(formula_menu::locate(text, &all, "$a$", 0), Some(0..3));
+    assert_eq!(formula_menu::locate(text, &all, "$a$", 1), Some(16..19));
+    assert_eq!(formula_menu::locate(text, &all, "$a$", 2), Some(24..27));
+    assert_eq!(formula_menu::locate(text, &all, "$a$", 3), None);
+    assert_eq!(formula_menu::locate(text, &(10..text.len()), "$a$", 0), Some(16..19), "only in its region");
+    assert_eq!(formula_menu::locate(text, &(0..1000), "$b$", 0), Some(8..11), "a region past the end is cut");
+    assert_eq!(formula_menu::locate("é$x$", &(1..5), "$x$", 0), None, "not on a char boundary: nothing, no panic");
+}
+
+// ---------------------------------------------------------------- in the window
+
+/// Where Copy as image puts its picture in these tests.
+#[derive(Clone, Default)]
+struct Recorder(Arc<Mutex<Vec<Image>>>);
+
+impl formula_menu::Clipboard for Recorder {
+    fn set_image(&mut self, image: &Image) -> Result<(), String> {
+        self.0.lock().unwrap().push(image.clone());
+        Ok(())
+    }
+}
+
+struct W {
+    app: ShaleApp,
+    hl: Headless,
+    dir: PathBuf,
+    images: Recorder,
+}
+
+fn pictures(shapes: &[egui::epaint::ClippedShape]) -> Vec<Rect> {
+    fn walk(s: &Shape, out: &mut Vec<Rect>) {
+        match s {
+            Shape::Vec(v) => v.iter().for_each(|s| walk(s, out)),
+            Shape::Mesh(m) if m.texture_id != egui::TextureId::default() => out.push(m.calc_bounds()),
+            _ => {}
+        }
+    }
+    let mut out = Vec::new();
+    shapes.iter().for_each(|c| walk(&c.shape, &mut out));
+    out.sort_by(|a, b| (a.min.y, a.min.x).partial_cmp(&(b.min.y, b.min.x)).unwrap());
+    out
+}
+
+fn svg(tex: &str, display: bool) -> Vec<u8> {
+    crate::math::svg::write(tex, display, "A.md").unwrap()
+}
+
+impl W {
+    fn new(tag: &str, note: &str, reading: bool) -> W {
+        let dir = std::env::temp_dir().join(format!("shale-formula-menu-{tag}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(dir.join("A.md"), note).unwrap();
+        std::fs::write(dir.join("B.md"), "Inside $x^2$ the other note.\n").unwrap();
+        std::fs::write(dir.join("fx.svg"), svg("x^2+1", false)).unwrap();
+        std::fs::write(dir.join("fy.svg"), svg("\\frac{a}{b}", true)).unwrap();
+        let mut app = ShaleApp::build(Options { screenshot: None, vault: Some(dir.clone()), view: None, keys: None }, false);
+        app.cfg.date_prefix_new_notes = false;
+        app.cfg.cursor_blink = false;
+        app.cfg.live_preview = true;
+        app.open(Path::new("A.md"), false);
+        let images = Recorder::default();
+        app.formula_clipboard = Box::new(images.clone());
+        let mut w = W { app, hl: Headless::new(), dir, images };
+        w.hl.frames(&mut w.app, 4);
+        if reading {
+            let active = w.app.tabbar.active;
+            w.app.tabbar.tabs[active].reading = true;
+        }
+        w.hl.frames(&mut w.app, 4);
+        w
+    }
+
+    /// The pictures of the formulas on the screen, from the top.
+    fn look(&mut self) -> Vec<Rect> {
+        let out = self.hl.frame(&mut self.app, vec![]);
+        pictures(&out.shapes)
+    }
+
+    /// The items of the menu that is open: label, whether it is disabled and where it is.
+    fn items(&mut self) -> Vec<(String, bool, Rect)> {
+        self.hl.ctx().enable_accesskit();
+        let mut out = self.hl.frame(&mut self.app, vec![]);
+        let tree = out.platform_output.accesskit_update.take().expect("accessibility is on");
+        let mut items: Vec<(String, bool, Rect)> = tree
+            .nodes
+            .iter()
+            .filter(|(_, n)| matches!(n.label(), Some(l) if [formula_menu::COPY_TEXT, formula_menu::COPY_IMAGE, formula_menu::EDIT].contains(&l)))
+            .filter_map(|(_, n)| n.bounds().map(|b| (n.label().unwrap().to_string(), n.is_disabled(), Rect::from_min_max(Pos2::new(b.x0 as f32, b.y0 as f32), Pos2::new(b.x1 as f32, b.y1 as f32)))))
+            .collect();
+        items.sort_by(|a, b| a.2.min.y.partial_cmp(&b.2.min.y).unwrap());
+        items
+    }
+
+    fn right_click(&mut self, p: Pos2) {
+        self.hl.click(&mut self.app, p, PointerButton::Secondary);
+    }
+
+    /// Click the item `label` of the open menu; the texts that were copied meanwhile.
+    fn choose(&mut self, label: &str) -> Vec<String> {
+        let at = self.items().into_iter().find(|i| i.0 == label).unwrap_or_else(|| panic!("no {label:?} in the menu")).2.center();
+        let mut copied = Vec::new();
+        let steps = [vec![egui::Event::PointerMoved(at)], vec![Headless::button(at, PointerButton::Primary, true)], vec![Headless::button(at, PointerButton::Primary, false)], vec![], vec![]];
+        for events in steps {
+            let out = self.hl.frame(&mut self.app, events);
+            copied.extend(out.platform_output.commands.iter().filter_map(|c| if let egui::OutputCommand::CopyText(s) = c { Some(s.clone()) } else { None }));
+        }
+        copied
+    }
+
+    fn builder_tex(&self) -> Option<String> {
+        match &self.app.modal {
+            Some(Modal::Formula(f)) => Some(f.tex.clone()),
+            _ => None,
+        }
+    }
+}
+
+impl Drop for W {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(&self.dir);
+    }
+}
+
+const NOTE: &str = "Before $x^2 + 1$ after, and ![[fx.svg]] inline.\n\n$$\\sum_{k=1}^n k$$\n\n![[fy.svg]]\n\n| Name | Formula |\n|---|---|\n| one | $a + b$ |\n\nPlain words stay plain.\n";
+
+/// The text that each picture of `NOTE` is expected to copy, from the top.
+const COPIED: [&str; 5] = ["$x^2 + 1$", "$x^2+1$", "$$\\sum_{k=1}^n k$$", "$$\\frac{a}{b}$$", "$a + b$"];
+
+fn menu_opens_on_every_formula(reading: bool, tag: &str) {
+    let mut w = W::new(tag, NOTE, reading);
+    let pics = w.look();
+    assert_eq!(pics.len(), COPIED.len(), "an inline formula, an inline SVG, two display ones and a cell: {pics:?}");
+    assert!(w.items().is_empty(), "no menu until a right click");
+    for (n, want) in COPIED.iter().enumerate() {
+        // a window of its own for each: a right click in the editor moves the cursor, and its line shows its text
+        let mut w = W::new(&format!("{tag}-{n}"), NOTE, reading);
+        let p = w.look()[n].center();
+        w.right_click(p);
+        let items: Vec<String> = w.items().into_iter().map(|i| i.0).collect();
+        assert_eq!(items, [formula_menu::COPY_TEXT, formula_menu::COPY_IMAGE, formula_menu::EDIT], "the menu on formula {n}");
+        assert_eq!(w.choose(formula_menu::COPY_TEXT), [want.to_string()], "formula {n}");
+        assert!(w.items().is_empty(), "choosing an item closes the menu");
+    }
+}
+
+// spec: EDIT-151
+#[test]
+fn edit_151_the_reading_view_opens_the_menu_on_inline_and_display_formulas_svgs_and_cells() {
+    menu_opens_on_every_formula(true, "reading");
+}
+
+// spec: EDIT-151
+#[test]
+fn edit_151_the_editor_preview_opens_the_menu_on_inline_and_display_formulas_svgs_and_cells() {
+    menu_opens_on_every_formula(false, "editor");
+}
+
+fn right_click_elsewhere_opens_nothing(reading: bool, tag: &str) {
+    let mut w = W::new(tag, NOTE, reading);
+    w.hl.frames(&mut w.app, 2);
+    let pics = w.look();
+    let text_row = |w: &mut W, needle: &str| {
+        let out = w.hl.frame(&mut w.app, vec![]);
+        let mut found = None;
+        fn walk(s: &Shape, needle: &str, out: &mut Option<Rect>) {
+            match s {
+                Shape::Text(t) if t.galley.job.text.contains(needle) => *out = Some(t.visual_bounding_rect()),
+                Shape::Vec(v) => v.iter().for_each(|s| walk(s, needle, out)),
+                _ => {}
+            }
+        }
+        out.shapes.iter().for_each(|c| walk(&c.shape, needle, &mut found));
+        found.unwrap_or_else(|| panic!("no text {needle:?}"))
+    };
+    let plain = text_row(&mut w, "Plain words");
+    w.right_click(Pos2::new(plain.min.x + 20.0, plain.center().y));
+    assert!(w.items().is_empty(), "plain text");
+    // next to a formula, on the same line but not on it
+    let before = text_row(&mut w, "Before");
+    w.right_click(Pos2::new(before.min.x + 6.0, before.center().y));
+    assert!(w.items().is_empty(), "the words before a formula");
+    // the header of the table
+    w.right_click(Pos2::new(pics[4].min.x - 60.0, pics[4].center().y));
+    assert!(w.items().is_empty(), "another cell");
+}
+
+// spec: EDIT-151
+#[test]
+fn edit_151_a_right_click_elsewhere_in_the_reading_view_opens_nothing() {
+    right_click_elsewhere_opens_nothing(true, "else-reading");
+}
+
+// spec: EDIT-151
+#[test]
+fn edit_151_a_right_click_elsewhere_in_the_editor_opens_nothing_new() {
+    right_click_elsewhere_opens_nothing(false, "else-editor");
+}
+
+// spec: EDIT-151
+#[test]
+fn edit_151_the_menu_closes_on_a_click_elsewhere_and_on_escape() {
+    let mut w = W::new("closes", NOTE, true);
+    let p = w.look()[0].center();
+    w.right_click(p);
+    assert_eq!(w.items().len(), 3);
+    w.hl.click(&mut w.app, Pos2::new(1200.0, 800.0), PointerButton::Primary);
+    assert!(w.items().is_empty(), "a click elsewhere");
+    w.right_click(p);
+    assert_eq!(w.items().len(), 3);
+    w.hl.frame(&mut w.app, vec![egui::Event::Key { key: egui::Key::Escape, physical_key: None, pressed: true, repeat: false, modifiers: egui::Modifiers::NONE }]);
+    assert!(w.items().is_empty(), "Escape");
+}
+
+fn copy_as_image(reading: bool, tag: &str) {
+    let dark = crate::theme::palette().dark;
+    // an inline formula, and the display SVG, which is made with its display flag
+    for (n, tex, display) in [(0, "x^2 + 1", false), (3, "\\frac{a}{b}", true)] {
+        let mut w = W::new(&format!("{tag}-{n}"), NOTE, reading);
+        let p = w.look()[n].center();
+        w.right_click(p);
+        w.choose(formula_menu::COPY_IMAGE);
+        let got = w.images.0.lock().unwrap().last().cloned().expect("a picture was put on the clipboard");
+        assert_eq!(got, formula_menu::image(tex, display, dark).unwrap(), "formula {n}");
+        assert_eq!(w.images.0.lock().unwrap().len(), 1);
+    }
+}
+
+// spec: EDIT-151
+#[test]
+fn edit_151_copy_as_image_puts_the_picture_on_the_clipboard_in_the_reading_view_and_the_editor() {
+    copy_as_image(true, "image-reading");
+    copy_as_image(false, "image-editor");
+}
+
+/// The middle of the glyph `chr` in the row of the painted text that holds `row_has`.
+fn glyph_at(w: &mut W, row_has: &str, chr: char) -> Pos2 {
+    fn walk(s: &Shape, row_has: &str, chr: char, out: &mut Option<Pos2>) {
+        match s {
+            Shape::Text(t) => {
+                for row in &t.galley.rows {
+                    let line: String = row.row.glyphs.iter().map(|g| g.chr).collect();
+                    if line.contains(row_has) {
+                        if let Some(g) = row.row.glyphs.iter().find(|g| g.chr == chr && g.font_height > 2.0) {
+                            *out = Some(t.pos + row.pos.to_vec2() + egui::vec2(g.pos.x + g.advance_width / 2.0, row.row.size.y / 2.0));
+                        }
+                    }
+                }
+            }
+            Shape::Vec(v) => v.iter().for_each(|s| walk(s, row_has, chr, out)),
+            _ => {}
+        }
+    }
+    let out = w.hl.frame(&mut w.app, vec![]);
+    let mut found = None;
+    out.shapes.iter().for_each(|c| walk(&c.shape, row_has, chr, &mut found));
+    found.unwrap_or_else(|| panic!("no {chr:?} in a row with {row_has:?}"))
+}
+
+fn no_image_for_a_formula_that_does_not_typeset(reading: bool, tag: &str) {
+    let note = "Try $\\unknown{x}$ here.\n\n$$\n\\frac{a}\n$$\n\n| A | B |\n|---|---|\n| one | $\\unknown$ |\n\nEnd.\n";
+    // the code that shows the inline formula, the display one and the cell's
+    for (n, (row, chr)) in [("Try", 'u'), ("\\frac{a}", 'f'), ("\\unknown$", 'u')].into_iter().enumerate() {
+        let mut w = W::new(&format!("{tag}-{n}"), note, reading);
+        assert!(w.look().is_empty(), "nothing is typeset");
+        let at = glyph_at(&mut w, row, chr);
+        w.right_click(at);
+        let items = w.items();
+        assert_eq!(items.len(), 3, "the menu opens on {row:?} at {at:?}");
+        let disabled: Vec<(&str, bool)> = items.iter().map(|i| (i.0.as_str(), i.1)).collect();
+        assert_eq!(disabled, [(formula_menu::COPY_TEXT, false), (formula_menu::COPY_IMAGE, true), (formula_menu::EDIT, false)], "Copy as image is off for {row:?}");
+        // the disabled item does nothing
+        let over = items[1].2.center();
+        w.hl.click(&mut w.app, over, PointerButton::Primary);
+        assert!(w.images.0.lock().unwrap().is_empty());
+        // the others still work
+        let mut w = W::new(&format!("{tag}-{n}-text"), note, reading);
+        let at = glyph_at(&mut w, row, chr);
+        w.right_click(at);
+        let copied = w.choose(formula_menu::COPY_TEXT);
+        assert_eq!(copied.len(), 1);
+        assert!(copied[0].contains("unknown") || copied[0].contains("frac"), "{copied:?}");
+    }
+}
+
+// spec: EDIT-151, EDIT-049
+#[test]
+fn edit_151_copy_as_image_is_disabled_for_a_formula_that_does_not_typeset_in_the_reading_view_and_the_editor() {
+    no_image_for_a_formula_that_does_not_typeset(true, "broken-reading");
+    no_image_for_a_formula_that_does_not_typeset(false, "broken-editor");
+}
+
+// spec: EDIT-151, EDIT-149
+#[test]
+fn edit_151_edit_formula_opens_the_builder_on_that_formula() {
+    for (n, tex) in ["x^2 + 1", "x^2+1", "\\sum_{k=1}^n k", "\\frac{a}{b}", "a + b"].into_iter().enumerate() {
+        for reading in [true, false] {
+            let mut w = W::new(&format!("edit-{n}-{reading}"), NOTE, reading);
+            let p = w.look()[n].center();
+            w.right_click(p);
+            w.choose(formula_menu::EDIT);
+            w.hl.frames(&mut w.app, 2);
+            assert_eq!(w.builder_tex().as_deref(), Some(tex), "formula {n}, reading {reading}");
+            let Some(Modal::Formula(b)) = &w.app.modal else { unreachable!() };
+            assert_eq!(b.rel, Path::new("A.md"));
+            let active = w.app.tabbar.active;
+            assert!(!w.app.tabbar.tabs[active].reading, "the note is in its editor, where the change shows");
+        }
+    }
+}
+
+// spec: EDIT-151
+#[test]
+fn edit_151_edit_formula_finds_the_one_that_was_clicked_among_equal_formulas() {
+    let note = "$a$ then $a$.\n\n| h | k |\n|---|---|\n| $a$ | $a$ |\n";
+    for reading in [true, false] {
+        let mut w = W::new(&format!("equal-{reading}"), note, reading);
+        let pics = w.look();
+        assert_eq!(pics.len(), 4, "{pics:?}");
+        let mut wanted = Vec::new();
+        for (n, at) in [(0usize, 0usize), (1, 9), (2, 37), (3, 43)] {
+            let mut w = W::new(&format!("equal-{reading}-{n}"), note, reading);
+            let p = w.look()[n].center();
+            w.right_click(p);
+            w.choose(formula_menu::EDIT);
+            w.hl.frames(&mut w.app, 2);
+            let Some(Modal::Formula(b)) = &w.app.modal else { panic!("no builder for formula {n}") };
+            let crate::formula_builder::At::Formula { range, .. } = &b.place.at else { panic!("not on a formula: {:?}", b.place.at) };
+            wanted.push((range.start, at));
+        }
+        for (start, at) in wanted {
+            assert_eq!(start, at, "reading {reading}");
+        }
+    }
+}
+
+// spec: EDIT-151
+#[test]
+fn edit_151_a_note_that_changed_says_so_instead_of_editing_something_else() {
+    let mut w = W::new("gone", "Before $x$ after.\n", true);
+    let ctx = w.hl.ctx().clone();
+    let hit = Hit::new("$y$", "y", false, false, 0..18, 0);
+    w.app.formula_pick(&ctx, formula_menu::Pick { choice: Choice::Edit, hit, rel: PathBuf::from("A.md") });
+    assert!(w.app.modal.is_none(), "no builder");
+    assert!(w.app.toasts.iter().any(|(t, _)| t.contains("not in the note")), "{:?}", w.app.toasts);
+}
+
+// spec: EDIT-151
+#[test]
+fn edit_151_a_reading_view_that_does_not_ask_for_the_menu_has_none() {
+    // the preview of a link and a note embedded in another show the reading view without it
+    for (asked, tag) in [(false, "off"), (true, "on")] {
+        let d = std::env::temp_dir().join(format!("shale-formula-menu-gate-{tag}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&d);
+        crate::vault::write_sample_vault(&d).unwrap();
+        let v = crate::vault::Vault::open(&d).unwrap();
+        let (mut scenes, media) = (crate::reader::SceneCache::default(), crate::media::MediaPlayer::default());
+        let ctx = egui::Context::default();
+        crate::theme::apply(&ctx);
+        let extras = crate::reader::Extras { formula_menu: asked, ..Default::default() };
+        let mut at = None;
+        for n in 0..12 {
+            let events = match (n, at) {
+                (6, Some(p)) => vec![egui::Event::PointerMoved(p)],
+                (7, Some(p)) => vec![Headless::button(p, PointerButton::Secondary, true)],
+                (8, Some(p)) => vec![Headless::button(p, PointerButton::Secondary, false)],
+                _ => vec![],
+            };
+            let raw = egui::RawInput { screen_rect: Some(Rect::from_min_size(Pos2::ZERO, egui::Vec2::new(700.0, 500.0))), time: Some(n as f64 * 0.05), events, ..Default::default() };
+            let mut out = ctx.run_ui(raw, |ui| {
+                egui::ScrollArea::vertical().show(ui, |ui| {
+                    crate::reader::show(ui, "Inside $x^2$ the note.\n", &v, Path::new("Welcome.md"), &mut crate::reader::Caches { scenes: &mut scenes, media: &media }, (15.0, true), &extras);
+                });
+            });
+            out.textures_delta.clear();
+            if n == 5 {
+                at = pictures(&out.shapes).first().map(|r| r.center());
+                assert!(at.is_some(), "the formula is drawn");
+            }
+        }
+        assert_eq!(formula_menu::is_open(&ctx), asked, "menu asked for: {asked}");
+        let _ = std::fs::remove_dir_all(&d);
+    }
+}
