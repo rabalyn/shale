@@ -9,7 +9,6 @@ chair: Chair of Examples
 type: master
 supervisor: First Supervisor
 reviewer: Prof. Dr. First Reviewer
-date: 31 March 2027
 bibliography: refs.bib
 ---
 

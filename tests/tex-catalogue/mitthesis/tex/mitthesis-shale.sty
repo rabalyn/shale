@@ -4,7 +4,7 @@
 \NeedsTeXFormat{LaTeX2e}
 \ProvidesPackage{mitthesis-shale}[2026/11/25 mitthesis setters for Shale]
 \makeatletter
-\def\mit@author{}\def\mit@dept{}\def\mit@degree{}\def\mit@sup{}\def\mit@suptitle{}\def\mit@dmonth{June}\def\mit@dyear{\the\year}
+\def\mit@author{}\def\mit@dept{}\def\mit@degree{}\def\mit@sup{}\def\mit@suptitle{}\def\mit@dmonth{}\def\mit@dyear{}
 \def\mit@tdate{}\def\mit@acc{}\def\mit@acctitle{}\def\mit@accrole{}
 \newcommand{\MITAuthor}[1]{\gdef\mit@author{#1}}
 \newcommand{\MITDepartment}[1]{\gdef\mit@dept{#1}}
@@ -18,12 +18,30 @@
 % the month (February, May, June or September) and the year of the degree
 \newcommand{\MITDegreeMonth}[1]{\gdef\mit@dmonth{#1}}
 \newcommand{\MITDegreeYear}[1]{\gdef\mit@dyear{#1}}
+% a degree date that is not given: the next of the four months the MIT awards degrees in (February, May,
+% June, September; after September: February of the next year), so no year is fixed in the template
+\def\mit@degreedate{%
+  \ifx\mit@dmonth\@empty
+    \ifnum\month<3 \def\mit@dmonth{February}\else
+    \ifnum\month<6 \def\mit@dmonth{May}\else
+    \ifnum\month<7 \def\mit@dmonth{June}\else
+    \ifnum\month<10 \def\mit@dmonth{September}\else
+    \def\mit@dmonth{February}\ifx\mit@dyear\@empty\edef\mit@dyear{\the\numexpr\year+1\relax}\fi
+    \fi\fi\fi\fi
+  \fi
+  \ifx\mit@dyear\@empty\edef\mit@dyear{\the\year}\fi
+  \edef\mit@call{\noexpand\DegreeDate{\mit@dmonth}{\mit@dyear}}\mit@call
+}
 \AtBeginDocument{%
   \Author{\mit@author}{\mit@dept}%
   \Degree{\mit@degree}{\mit@dept}%
   \Supervisor{\mit@sup}{\mit@suptitle}[\mit@dept]%
-  \Acceptor{\mit@acc}{\mit@acctitle}{\mit@accrole}{}%
-  \edef\mit@call{\noexpand\DegreeDate{\mit@dmonth}{\mit@dyear}}\mit@call
+  % no acceptor: no "Accepted by:" line (and no error for it); the class wants a title with a name
+  \ifx\mit@acc\@empty\SuppressAcceptorError\else
+    \ifx\mit@acctitle\@empty\def\mit@acctitle{\mbox{}}\fi
+    \Acceptor{\mit@acc}{\mit@acctitle}{\mit@accrole}%
+  \fi
+  \mit@degreedate
   \ThesisDate{\mit@tdate}%
 }
 \makeatother

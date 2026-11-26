@@ -5,6 +5,7 @@
 \ProvidesPackage{sthesis-shale}[2026/11/25 scientific-thesis-cover setters for Shale]
 % csquotes must be loaded in the preamble: its setup runs at \begin{document}, before the deferred load below
 \RequirePackage{csquotes}
+\RequirePackage{etoolbox}
 \makeatletter
 \gdef\sth@title{}\gdef\sth@author{}\gdef\sth@type{bachelor}\gdef\sth@institute{fac}\gdef\sth@department{}\gdef\sth@number{}
 \gdef\sth@program{cs}\gdef\sth@examiner{}\gdef\sth@advisor{}\gdef\sth@start{}\gdef\sth@end{}\gdef\sth@language{german}
@@ -25,6 +26,13 @@
     department={\unexpanded\expandafter{\sth@department}},number={\sth@number},studyprogram={\sth@program},examiner={\unexpanded\expandafter{\sth@examiner}},%
     advisor={\unexpanded\expandafter{\sth@advisor}},startdate={\sth@start},enddate={\sth@end},language={\sth@language}}%
   \expandafter\RequirePackage\expandafter[\sth@opts]{scientific-thesis-cover}%
+  % the affirmation starts 5 cm down the page and its block does not fit there: it moves to the next page,
+  % which leaves the page before it blank (with a page number)
+  \patchcmd{\Versicherung}{\vskip 5cm\relax}{\vskip 2cm\relax}{}{}%
+  % a value left empty (examiner, advisor, start and end date) leaves its label out too: the cover
+  % prints a field as a label and its value, and would print "Beginn am:" with nothing after it
+  \let\sth@field\USCCover@field
+  \renewcommand{\USCCover@field}[3]{\edef\sth@value{#3}\ifx\sth@value\@empty\else\sth@field{#1}{#2}{#3}\fi}%
 }
 \renewcommand{\maketitle}{\Coverpage\Affirmation}
 \makeatother

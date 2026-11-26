@@ -5,7 +5,6 @@ subtitle: An Optional Subtitle
 author: First Last
 programme: Computer Science
 place: Hagenberg
-submissiondate: 2027-03-31
 reviewer: Prof. Dr. First Reviewer
 bibliography: refs.bib
 ---
