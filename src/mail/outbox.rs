@@ -713,11 +713,8 @@ pub mod tests {
     pub const NOW: i64 = 1_794_657_600;
     pub const DATE: &str = "2026-11-14";
 
-    pub fn temp(tag: &str) -> PathBuf {
-        let d = std::env::temp_dir().join(format!("shale-outbox-{tag}-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&d);
-        std::fs::create_dir_all(&d).unwrap();
-        d
+    pub fn temp(tag: &str) -> test_dir::TestDir {
+        test_dir::TestDir::new(&format!("outbox-{tag}"))
     }
 
     pub fn draft(account: &str, subject: &str, body: &str) -> Draft {
@@ -787,7 +784,6 @@ pub mod tests {
         assert_eq!(ob.load_draft("acct1", &d3.id).unwrap().0.to, "half typed, ok@x.de", "the draft keeps what was typed");
         let m = crate::mail::parse(&std::fs::read(root.join(format!("drafts/acct1/{}.eml", d3.id))).unwrap());
         assert_eq!(m.to, "ok@x.de");
-        let _ = std::fs::remove_dir_all(&root);
     }
 
     // spec: MAIL-130
@@ -815,7 +811,6 @@ pub mod tests {
                 assert_eq!(now_draft.attachments.iter().map(|a| a.data.len()).sum::<usize>(), if now_draft.body == "version one" { 3 } else { 3 + 3 }, "step {n}");
             }
         }
-        let _ = std::fs::remove_dir_all(&root);
     }
 
     // spec: MAIL-131
@@ -837,7 +832,6 @@ pub mod tests {
         ob.save_draft(&d, NOW).unwrap();
         ob.discard_draft("acct1", &d.id, DATE).unwrap();
         assert_eq!(files(&root).len(), before * 2);
-        let _ = std::fs::remove_dir_all(&root);
     }
 
     // spec: MAIL-132
@@ -878,7 +872,6 @@ pub mod tests {
         // dismissing a sent mail puts it away
         ob.discard("acct1", &d.id, DATE).unwrap();
         assert!(ob.list(None).is_empty());
-        let _ = std::fs::remove_dir_all(&root);
     }
 
     // spec: MAIL-136
@@ -903,7 +896,6 @@ pub mod tests {
         assert_eq!(back.body, "text");
         assert_eq!(ob.load_draft("acct1", &d.id).unwrap().0.body, "text");
         assert!(ob.list(None).is_empty());
-        let _ = std::fs::remove_dir_all(&root);
     }
 
     // spec: MAIL-134
@@ -923,7 +915,6 @@ pub mod tests {
         // it can be queued again (the same id is free again)
         ob.queue(&loaded, &built(&loaded), NOW, NOW, DATE).unwrap();
         assert!(ob.begin_send("acct1", &d.id, NOW).is_ok());
-        let _ = std::fs::remove_dir_all(&root);
     }
 
     // spec: MAIL-133
@@ -950,7 +941,6 @@ pub mod tests {
         ob.begin_send("acct1", &d.id, NOW + 100).unwrap();
         let it = ob.finish("acct1", &d.id, Outcome::Unsure("no answer".into()), NOW + 101).unwrap();
         assert_eq!(it.state, State::Unsure);
-        let _ = std::fs::remove_dir_all(&root);
     }
 
     /// Every typed text is in a draft, in the outbox or in the trash; none is gone.
@@ -993,7 +983,6 @@ pub mod tests {
             if queued.is_ok() {
                 assert_eq!(items.len(), 1);
             }
-            let _ = std::fs::remove_dir_all(&root);
         }
         for n in 0..14 {
             let root = temp(&format!("crash-u{n}"));
@@ -1014,7 +1003,6 @@ pub mod tests {
             let drafts = ob.list_drafts(None);
             let items = ob.list(None);
             assert_eq!(drafts.len() + items.len(), 1, "undo, crash at {n}: the mail is in exactly one place");
-            let _ = std::fs::remove_dir_all(&root);
         }
         for n in 0..4 {
             let root = temp(&format!("crash-s{n}"));
@@ -1030,7 +1018,6 @@ pub mod tests {
             // a crash before the state was written: still queued (nothing went out); after it: unsure, never queued again by itself
             assert!(if began.is_ok() { it.state == State::Unsure } else { it.state == State::Queued }, "send, crash at {n}: {:?}", it.state);
             assert!(text_survives(&root, "UNIQUE-TEXT-send"));
-            let _ = std::fs::remove_dir_all(&root);
         }
     }
 
@@ -1049,7 +1036,6 @@ pub mod tests {
         let ob = Outbox::new(&root);
         let _ = ob.recover(NOW, DATE).unwrap();
         assert_eq!((ob.list_drafts(None).len(), ob.list(None).len()), (0, 1));
-        let _ = std::fs::remove_dir_all(&root);
     }
 
     // spec: MAIL-130
@@ -1067,7 +1053,6 @@ pub mod tests {
         assert!(ob.discard_draft("a/b", "id", DATE).is_err());
         assert!(ob.get("acct1", "..").is_none());
         assert!(files(&root).iter().any(|p| p == "drafts/acct1/broken.json"), "the damaged file is left where it is");
-        let _ = std::fs::remove_dir_all(&root);
     }
 
     // spec: MAIL-130
@@ -1085,7 +1070,6 @@ pub mod tests {
         let (back, problems) = ob.load_draft("acct1", &d.id).unwrap();
         assert_eq!(back.body, "text");
         assert!(problems[0].contains("a.txt"), "{problems:?}");
-        let _ = std::fs::remove_dir_all(&root);
     }
 
     // spec: MAIL-200
@@ -1107,10 +1091,9 @@ pub mod tests {
         // saving the same bytes again moves nothing
         ob.save_draft(&d, NOW + 2).unwrap();
         assert_eq!(files(&root).iter().filter(|p| p.starts_with(".trash/") && p.contains(".att/")).count(), 1);
-        let _ = std::fs::remove_dir_all(&root);
     }
     /// A draft with one attachment "report.pdf" saved, then the same name and size with other bytes, cut off at step `n`.
-    pub(crate) fn cut_off_replacement(tag: &str, n: usize) -> (PathBuf, Outbox, Draft) {
+    pub(crate) fn cut_off_replacement(tag: &str, n: usize) -> (test_dir::TestDir, Outbox, Draft) {
         let root = temp(tag);
         let ob = Outbox::new(&root);
         let mut d = draft("acct1", "R", "text");
@@ -1137,7 +1120,6 @@ pub mod tests {
         assert!(rec.contains("0-9-report.pdf") && rec.contains(".trash/") && rec.contains("report.pdf"), "{rec}");
         assert!(files(&root).iter().any(|p| p.ends_with(".att/0-9-report.pdf")));
         assert!(trashed_atts(&root).is_empty());
-        let _ = std::fs::remove_dir_all(&root);
         // an uncut save leaves no record, and the old file is in the trash
         let root = temp("repl-done");
         let ob = Outbox::new(&root);
@@ -1148,7 +1130,6 @@ pub mod tests {
         ob.save_draft(&d, NOW + 1).unwrap();
         assert!(!files(&root).iter().any(|p| p.ends_with(".attrepl")), "{:?}", files(&root));
         assert_eq!(trashed_atts(&root).len(), 1);
-        let _ = std::fs::remove_dir_all(&root);
     }
 
     // spec: MAIL-216
@@ -1169,13 +1150,11 @@ pub mod tests {
         assert!(!files(&root).iter().any(|p| p.contains(".att/0-0-")), "{:?}", files(&root));
         assert_eq!(ob.att_alerts("drafts", "acct1", &d.id, &back.attachments).len(), 1);
         // cut off before the move: the old file is still the attachment, the record goes silently
-        let _ = std::fs::remove_dir_all(&root);
         let (root, ob, d) = cut_off_replacement("repl-silent", 1);
         let (back, problems) = ob.load_draft("acct1", &d.id).unwrap();
         assert!(problems.is_empty());
         assert!(ob.att_alerts("drafts", "acct1", &d.id, &back.attachments).is_empty());
         assert!(!files(&root).iter().any(|p| p.ends_with(".attrepl")));
-        let _ = std::fs::remove_dir_all(&root);
         // a record whose new file was written completely (cut off after the write): silent too
         let (root, ob, d) = cut_off_replacement("repl-whole", 2);
         let dir = root.join(format!("drafts/acct1/{}.att", d.id));
@@ -1183,13 +1162,12 @@ pub mod tests {
         let (back, _) = ob.load_draft("acct1", &d.id).unwrap();
         assert!(ob.att_alerts("drafts", "acct1", &d.id, &back.attachments).is_empty());
         assert!(!files(&root).iter().any(|p| p.ends_with(".attrepl")));
-        let _ = std::fs::remove_dir_all(&root);
     }
 
     // spec: MAIL-217
     #[test]
     fn the_old_attachment_is_restored_from_the_trash_and_the_trash_copy_stays() {
-        let (root, ob, d) = cut_off_replacement("repl-restore", 2);
+        let (_root, ob, d) = cut_off_replacement("repl-restore", 2);
         let (back, _) = ob.load_draft("acct1", &d.id).unwrap();
         let alert = ob.att_alerts("drafts", "acct1", &d.id, &back.attachments).remove(0);
         assert_eq!(ob.restore_att("drafts", "acct1", &d.id, &alert.file).unwrap(), b"old-bytes");
@@ -1199,7 +1177,6 @@ pub mod tests {
         assert!(ob.att_alerts("drafts", "acct1", &d.id, &back.attachments).is_empty());
         assert_eq!(std::fs::read(&alert.trash).unwrap(), b"old-bytes", "the trash copy is not deleted");
         assert!(ob.restore_att("drafts", "acct1", &d.id, &alert.file).is_err());
-        let _ = std::fs::remove_dir_all(&root);
         // the old file gone from the trash too: said, not invented
         let (root, ob, d) = cut_off_replacement("repl-restore-gone", 2);
         let (back, _) = ob.load_draft("acct1", &d.id).unwrap();
@@ -1208,7 +1185,6 @@ pub mod tests {
         assert!(ob.restore_att("drafts", "acct1", &d.id, &alert.file).is_err());
         let again = ob.att_alerts("drafts", "acct1", &d.id, &back.attachments);
         assert!(!again[0].trash_present && again[0].message().contains("not in the trash any more"));
-        let _ = std::fs::remove_dir_all(&root);
     }
 
     // spec: MAIL-218
@@ -1232,8 +1208,6 @@ pub mod tests {
         let ob2 = Outbox::new(&root2);
         let item2 = ob2.queue(&d, &built(&d), NOW, NOW, DATE).unwrap();
         assert!(ob2.begin_send("acct1", &item2.id, NOW + 1).is_ok());
-        let _ = std::fs::remove_dir_all(&root);
-        let _ = std::fs::remove_dir_all(&root2);
     }
 
     // spec: MAIL-219
@@ -1253,7 +1227,5 @@ pub mod tests {
         assert!(!files(&root2).iter().any(|p| p.starts_with("drafts/")), "{:?}", files(&root2));
         assert!(files(&root2).iter().any(|p| p.starts_with(".trash/") && p.ends_with(".attrepl")));
         assert_eq!(trashed_atts(&root2).iter().filter(|p| !p.ends_with(".attrepl")).count(), 1, "{:?}", trashed_atts(&root2));
-        let _ = std::fs::remove_dir_all(&root);
-        let _ = std::fs::remove_dir_all(&root2);
     }
 }

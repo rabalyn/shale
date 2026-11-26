@@ -87,10 +87,8 @@ mod tests {
     use super::*;
     use std::path::Path;
 
-    fn vault(tag: &str) -> (Vault, std::path::PathBuf) {
-        let d = std::env::temp_dir().join(format!("shale-snapshot-{tag}-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&d);
-        std::fs::create_dir_all(&d).unwrap();
+    fn vault(tag: &str) -> (Vault, test_dir::TestDir) {
+        let d = test_dir::TestDir::new(&format!("snapshot-{tag}"));
         std::fs::write(d.join("A.md"), "alpha\n").unwrap();
         std::fs::write(d.join("B.md"), "beta\n").unwrap();
         (Vault::open(&d).unwrap(), d)
@@ -103,7 +101,7 @@ mod tests {
     // spec: QUERY-015
     #[test]
     fn a_snapshot_shares_the_notes_and_an_edit_does_not_reach_it() {
-        let (mut v, d) = vault("share");
+        let (mut v, _d) = vault("share");
         let snap = Snapshot::of(&v);
         assert!(Arc::ptr_eq(note(&snap, "A.md"), &v.notes[Path::new("A.md")]), "pointers are copied, not texts");
         v.set_note_text(Path::new("A.md"), "alpha edited\n");
@@ -114,21 +112,17 @@ mod tests {
         v.set_note_text(Path::new("C.md"), "gamma\n");
         assert_eq!(note(&Snapshot::of(&v), "A.md").text, "alpha edited\n");
         assert!(v.notes.contains_key(Path::new("C.md")) && snap.notes.iter().all(|n| n.file.rel != Path::new("C.md")));
-        let _ = std::fs::remove_dir_all(&d);
     }
 
     // spec: QUERY-015
     #[test]
     fn a_snapshot_leaves_out_the_conflict_copies_that_have_an_original() {
-        let d = std::env::temp_dir().join(format!("shale-snapshot-shadow-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&d);
-        std::fs::create_dir_all(&d).unwrap();
+        let d = test_dir::TestDir::new("snapshot-shadow");
         std::fs::write(d.join("Plan.md"), "zebrafish original\n").unwrap();
         std::fs::write(d.join("Plan.sync-conflict-20261121-142440-7JJWLPP.md"), "zebrafish copy\n").unwrap();
         let v = Vault::open(&d).unwrap();
         let rels: Vec<String> = Snapshot::of(&v).notes.iter().map(|n| n.file.rel.to_string_lossy().into_owned()).collect();
         assert_eq!(rels, ["Plan.md"]);
-        let _ = std::fs::remove_dir_all(&d);
     }
 
     // spec: QUERY-015
@@ -152,15 +146,13 @@ mod tests {
         std::fs::write(d.join("C.md"), "gamma\n").unwrap();
         v.rescan();
         assert!(v.search_snapshot().notes.iter().any(|n| n.file.rel == Path::new("C.md")));
-        let _ = std::fs::remove_dir_all(&d);
     }
 
     #[test]
     fn a_change_the_vault_did_not_clear_is_caught_by_the_stamp() {
-        let (mut v, d) = vault("stamp");
+        let (mut v, _d) = vault("stamp");
         let first = v.search_snapshot();
         v.generation += 1;
         assert!(!Arc::ptr_eq(&first, &v.search_snapshot()));
-        let _ = std::fs::remove_dir_all(&d);
     }
 }

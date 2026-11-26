@@ -5,7 +5,7 @@ use crate::app::{Modal, Options, ShaleApp, View};
 use crate::keys::{Action, Binding, Keymap};
 use crate::ui_test_support::Headless;
 use eframe::egui::{Event, Key, Modifiers};
-use std::path::{Path, PathBuf};
+use std::path::Path;
 
 const CTRL: Modifiers = Modifiers { alt: false, ctrl: true, shift: false, mac_cmd: false, command: true };
 const CTRL_SHIFT: Modifiers = Modifiers { alt: false, ctrl: true, shift: true, mac_cmd: false, command: true };
@@ -14,25 +14,17 @@ const CTRL_ALT: Modifiers = Modifiers { alt: true, ctrl: true, shift: false, mac
 struct W {
     app: ShaleApp,
     hl: Headless,
-    dir: PathBuf,
-}
-
-impl Drop for W {
-    fn drop(&mut self) {
-        let _ = std::fs::remove_dir_all(&self.dir);
-    }
+    _dir: test_dir::TestDir,
 }
 
 impl W {
     /// Three notes A, B, C open as tabs in this order, C open, the keyboard in the editor.
     fn new(tag: &str) -> W {
-        let dir = std::env::temp_dir().join(format!("shale-tab-keys-{tag}-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&dir);
-        std::fs::create_dir_all(&dir).unwrap();
+        let dir = test_dir::TestDir::new(&format!("tab-keys-{tag}"));
         for n in ["A.md", "B.md", "C.md"] {
             std::fs::write(dir.join(n), format!("# {n}\nbody")).unwrap();
         }
-        let mut app = ShaleApp::build(Options { screenshot: None, vault: Some(dir.clone()), view: None, keys: None }, false);
+        let mut app = ShaleApp::build(Options { screenshot: None, vault: Some(dir.to_path_buf()), view: None, keys: None }, false);
         app.cfg.cursor_blink = false;
         app.keymap = Keymap::from_overrides_for(&app.cfg.keybindings, false);
         app.open(Path::new("A.md"), false);
@@ -41,7 +33,7 @@ impl W {
         }
         assert_eq!(app.tabbar.tabs.len(), 3);
         app.focus_editor();
-        let mut w = W { app, hl: Headless::new(), dir };
+        let mut w = W { app, hl: Headless::new(), _dir: dir };
         w.hl.frames(&mut w.app, 4);
         w
     }

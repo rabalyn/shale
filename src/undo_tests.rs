@@ -8,7 +8,6 @@
 //! dropped first.
 
 use std::path::Path;
-use std::sync::atomic::{AtomicUsize, Ordering};
 
 use proptest::prelude::*;
 
@@ -187,8 +186,6 @@ proptest! {
     }
 }
 
-static CASE: AtomicUsize = AtomicUsize::new(0);
-
 proptest! {
     // each case writes and reads a real folder, so fewer of them
     #![proptest_config(config_with(64))]
@@ -196,9 +193,7 @@ proptest! {
     // spec: EDIT-022
     #[test]
     fn edit_022_what_was_written_is_read_back_the_same(first in start(), ops in prop::collection::vec(op(), 0..20), undos in 0usize..21) {
-        let root = std::env::temp_dir().join(format!("shale-undo-prop-{}-{}", std::process::id(), CASE.fetch_add(1, Ordering::Relaxed)));
-        let _ = std::fs::remove_dir_all(&root);
-        std::fs::create_dir_all(&root).unwrap();
+        let root = test_dir::TestDir::new("undo-prop");
         let rel = Path::new("dir/n.md");
         let now = 1_800_000_000;
 
@@ -237,6 +232,5 @@ proptest! {
         }
         prop_assert_eq!(b.of(rel).undo(&mut text), None);
         prop_assert!(b.take_problems().is_empty());
-        let _ = std::fs::remove_dir_all(&root);
     }
 }

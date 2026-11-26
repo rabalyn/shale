@@ -477,11 +477,8 @@ mod tests {
     const T0: u64 = 1_800_000_000;
     const DAY: u64 = 24 * 3600;
 
-    fn vault(tag: &str) -> PathBuf {
-        let d = std::env::temp_dir().join(format!("shale-undo-{tag}-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&d);
-        std::fs::create_dir_all(&d).unwrap();
-        d
+    fn vault(tag: &str) -> test_dir::TestDir {
+        test_dir::TestDir::new(&format!("undo-{tag}"))
     }
 
     /// An app session on the vault at time `now`.
@@ -519,8 +516,6 @@ mod tests {
         assert_eq!(session(&root, T0 + 5).of(Path::new("n.md")).undo(&mut t), Some(1));
         // the cleanup of the cache looks there too
         assert_eq!(super::stats_of_files(&root).entries, 1);
-        let _ = std::fs::remove_dir_all(&root);
-        let _ = std::fs::remove_dir_all(&base);
     }
 
     // spec: EDIT-022, VAULT-004
@@ -545,7 +540,6 @@ mod tests {
         assert_eq!(h.redo(&mut t), Some(1));
         assert_eq!(h.redo(&mut t), Some(2));
         assert_eq!(t, "abc");
-        let _ = std::fs::remove_dir_all(&root);
     }
 
     // spec: EDIT-022
@@ -569,7 +563,6 @@ mod tests {
         assert_eq!(t, "one two", "the outside change is a step of its own");
         h.undo(&mut t);
         assert_eq!(t, "one");
-        let _ = std::fs::remove_dir_all(&root);
     }
 
     // spec: EDIT-022
@@ -597,7 +590,6 @@ mod tests {
         let h = d.of(Path::new("a.md"));
         assert_eq!(h.undo(&mut t), Some(3), "the step made on day 25 is 26 days old");
         assert_eq!(h.undo(&mut t), None, "the step of day 20 is 31 days old");
-        let _ = std::fs::remove_dir_all(&root);
     }
 
     // spec: EDIT-022, USE-017
@@ -617,7 +609,6 @@ mod tests {
         c.set_keep_days(None);
         c.open_vault(&root, T0 + 365 * DAY);
         assert_eq!(c.of(Path::new("old.md")).undo(&mut t), Some(1), "forever: nothing is dropped");
-        let _ = std::fs::remove_dir_all(&root);
     }
 
     // spec: EDIT-022, USE-020
@@ -640,7 +631,6 @@ mod tests {
         assert!(a.of(Path::new("a.md")).undo.is_empty());
         a.flush_all();
         assert!(files_in(&root).is_empty(), "a history without steps has no file");
-        let _ = std::fs::remove_dir_all(&root);
     }
 
     // spec: USE-017
@@ -662,7 +652,6 @@ mod tests {
         assert!(a.has_pending(), "a step that a running job deleted is written again");
         a.flush_all();
         assert_eq!(files_in(&root).len(), 1);
-        let _ = std::fs::remove_dir_all(&root);
     }
 
     // spec: EDIT-022
@@ -691,7 +680,6 @@ mod tests {
         assert_eq!(c.of(Path::new("a.md")).undo.len(), 0);
         let text = std::fs::read_to_string(super::disk::file_of(&root, Path::new("e/n.md"))).unwrap();
         assert!(text.contains("\"path\": \"e/n.md\""), "{text}");
-        let _ = std::fs::remove_dir_all(&root);
     }
 
     // spec: EDIT-022
@@ -720,7 +708,6 @@ mod tests {
         b.flush_all();
         assert_eq!(std::fs::read(&nf).unwrap(), newer);
         assert_eq!(b.take_problems().len(), 1);
-        let _ = std::fs::remove_dir_all(&root);
     }
 
     // spec: EDIT-022
@@ -744,7 +731,6 @@ mod tests {
         let mut c = session(&root, T0 + 200);
         c.of(Path::new("other.md")).checkpoint("text");
         assert!(!c.has_pending());
-        let _ = std::fs::remove_dir_all(&root);
     }
 
     // spec: EDIT-022, USE-023
@@ -767,8 +753,6 @@ mod tests {
         a.tick(T0 + DEBOUNCE + 1);
         assert_eq!(files_in(&root).len(), 1, "written once the job is done");
         assert!(!a.has_pending());
-        let _ = std::fs::remove_dir_all(&root);
-        let _ = std::fs::remove_dir_all(&other);
     }
 
     // spec: EDIT-022
@@ -788,7 +772,6 @@ mod tests {
         assert!(a.has_pending(), "still to be written");
         let mut t = "ab".to_string();
         assert_eq!(a.of(Path::new("a.md")).undo(&mut t), Some(1), "the history is still there");
-        let _ = std::fs::remove_dir_all(&root);
     }
     // spec: VAULT-045, EDIT-021
     #[test]

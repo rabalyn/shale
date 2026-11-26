@@ -800,9 +800,7 @@ mod tests {
     // spec: NET-014
     #[test]
     fn net_014_typing_a_name_in_the_other_normal_form_finds_the_note_and_offers_no_duplicate() {
-        let dir = std::env::temp_dir().join(format!("shale-test-nfc-assist-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&dir);
-        std::fs::create_dir_all(&dir).unwrap();
+        let dir = test_dir::TestDir::new("test-nfc-assist");
         std::fs::write(dir.join("Cafe\u{301}.md"), "").unwrap();
         let vault = Vault::open(&dir).unwrap();
         let mut assist = LinkAssist::new(egui::Id::unique("nfc"));
@@ -810,6 +808,5 @@ mod tests {
         assert_eq!(assist.ac_items, [("Cafe\u{301}".to_string(), true)], "the note is listed under the name on disk, and no “Create” entry for the same name");
         assist.fill_suggestions(&vault, "Caf\u{e9}s", "");
         assert_eq!(assist.ac_items, [("Caf\u{e9}s".to_string(), false)], "another name is still offered for creation");
-        let _ = std::fs::remove_dir_all(&dir);
     }
 }

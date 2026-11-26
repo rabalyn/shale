@@ -24,6 +24,7 @@ src/social/actions.rs | format!("{}-{}.{ext}", std::process::id() | production: 
 src/social/actions.rs | format!("{}-v{}.{ext}", std::process::id() | production: the private temporary copy of a video
 src/social/compose.rs | format!("pasted-{}-{}.png", std::process::id() | production: the private temporary copy of a pasted picture
 src/social/post_index.rs | file:shale-post-index- | production: the name of a shared in-memory database, not a path
+src/update/check.rs | let dir = std::env::temp_dir().join(format!("shale-update-{}-{}", std::process::id() | production: the scratch folder of one update check
 src/update/kind.rs | .shale-update-probe- | production: the probe file of a write check
 src/opener.rs | let dir = root.join(format!("{}-{nanos:x}", std::process::id())) | production: the private folder of a temporary copy
 src/userguide.rs | .userguide-{version}.tmp | production: the scratch folder of a guide update

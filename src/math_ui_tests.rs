@@ -6,7 +6,7 @@ use crate::reader::{show, Caches, Extras, SceneCache};
 use crate::ui_test_support::Headless;
 use crate::vault::Vault;
 use eframe::egui::{self, epaint::Shape, Event, Pos2, RawInput, Rect};
-use std::path::{Path, PathBuf};
+use std::path::Path;
 
 /// The pictures that were painted (formulas): their rectangles. The font atlas is texture 0.
 fn pictures(shapes: &[egui::epaint::ClippedShape]) -> Vec<Rect> {
@@ -40,20 +40,18 @@ fn texts(shapes: &[egui::epaint::ClippedShape]) -> Vec<(String, Rect)> {
 struct W {
     app: ShaleApp,
     hl: Headless,
-    dir: PathBuf,
+    _dir: test_dir::TestDir,
 }
 
 impl W {
     fn new(tag: &str, note: &str) -> W {
-        let dir = std::env::temp_dir().join(format!("shale-math-{tag}-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&dir);
-        std::fs::create_dir_all(&dir).unwrap();
+        let dir = test_dir::TestDir::new(&format!("math-{tag}"));
         std::fs::write(dir.join("A.md"), note).unwrap();
-        let mut app = ShaleApp::build(Options { screenshot: None, vault: Some(dir.clone()), view: None, keys: None }, false);
+        let mut app = ShaleApp::build(Options { screenshot: None, vault: Some(dir.to_path_buf()), view: None, keys: None }, false);
         app.cfg.date_prefix_new_notes = false;
         app.cfg.cursor_blink = false;
         app.open(Path::new("A.md"), false);
-        let mut w = W { app, hl: Headless::new(), dir };
+        let mut w = W { app, hl: Headless::new(), _dir: dir };
         w.hl.frames(&mut w.app, 4);
         w
     }
@@ -87,12 +85,6 @@ impl W {
         self.app.focus_editor();
         self.app.tabbar.tabs[self.app.tabbar.active].editor.pending_cursor = Some(crate::markdown::byte_to_char(&text, at));
         self.hl.frames(&mut self.app, 4);
-    }
-}
-
-impl Drop for W {
-    fn drop(&mut self) {
-        let _ = std::fs::remove_dir_all(&self.dir);
     }
 }
 
@@ -177,9 +169,7 @@ fn edit_048_a_display_formula_over_several_lines_is_one_picture_and_its_lines_ar
 /// Draw `text` in the reading view of a 700 x 500 window for some frames (the events are for the
 /// frames after the first three); returns the texts and pictures of the last frame and the context.
 fn read(text: &str, frames: Vec<Vec<Event>>) -> (Vec<(String, Rect)>, Vec<Rect>, egui::Context) {
-    static N: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
-    let d = std::env::temp_dir().join(format!("shale-math-reader-{}-{}", std::process::id(), N.fetch_add(1, std::sync::atomic::Ordering::Relaxed)));
-    let _ = std::fs::remove_dir_all(&d);
+    let d = test_dir::TestDir::new("math-reader");
     crate::vault::write_sample_vault(&d).unwrap();
     let v = Vault::open(&d).unwrap();
     let (mut scenes, media) = (SceneCache::default(), crate::media::MediaPlayer::default());
@@ -198,7 +188,6 @@ fn read(text: &str, frames: Vec<Vec<Event>>) -> (Vec<(String, Rect)>, Vec<Rect>,
         out.textures_delta.clear();
         last = (texts(&out.shapes), pictures(&out.shapes));
     }
-    let _ = std::fs::remove_dir_all(&d);
     (last.0, last.1, ctx)
 }
 

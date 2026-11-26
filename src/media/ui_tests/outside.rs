@@ -15,15 +15,14 @@ use std::sync::{Arc, Mutex};
 /// A folder outside the vault, removed when the test ends. Its subfolder has a space in its name,
 /// so that the `%20` of a file address is part of every test.
 struct Outside {
-    root: PathBuf,
+    root: test_dir::TestDir,
     /// `<root>/My Media`
     folder: PathBuf,
 }
 
 impl Outside {
     fn new(tag: &str) -> Outside {
-        let root = std::env::temp_dir().join(format!("shale-media-outside-{tag}-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&root);
+        let root = test_dir::TestDir::new(&format!("media-outside-{tag}"));
         let folder = root.join("My Media");
         std::fs::create_dir_all(folder.join("2024")).unwrap();
         Outside { root, folder }
@@ -46,12 +45,6 @@ impl Outside {
 
     fn address(&self, name: &str) -> String {
         file_address(&self.folder.join(name))
-    }
-}
-
-impl Drop for Outside {
-    fn drop(&mut self) {
-        let _ = std::fs::remove_dir_all(&self.root);
     }
 }
 

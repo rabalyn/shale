@@ -848,7 +848,7 @@ pub(crate) mod testkit {
     static COUNT: AtomicUsize = AtomicUsize::new(0);
 
     pub struct TestHome {
-        pub dir: PathBuf,
+        pub dir: test_dir::TestDir,
         pub g: Gnupg,
     }
 
@@ -954,7 +954,6 @@ pub(crate) mod testkit {
             let _ = Command::new("gpgconf").arg("--homedir").arg(home_text(&self.dir)).args(["--kill", "gpg-agent"]).stdout(Stdio::null()).stderr(Stdio::null()).status();
             let _ = Command::new("gpgconf").arg("--homedir").arg(home_text(&self.dir)).args(["--kill", "dirmngr"]).stdout(Stdio::null()).stderr(Stdio::null()).status();
             let _ = Command::new("gpgconf").arg("--homedir").arg(home_text(&self.dir)).arg("--remove-socketdir").stdout(Stdio::null()).stderr(Stdio::null()).status();
-            let _ = std::fs::remove_dir_all(&self.dir);
         }
     }
 
@@ -985,12 +984,11 @@ pub(crate) mod testkit {
         pub fn new() -> TestHome {
             // short, so that the agent's socket path fits when it has to live in the home
             let base = if cfg!(unix) { std::path::PathBuf::from("/tmp") } else { std::env::temp_dir() };
-            let dir = base.join(format!("shg{}-{}", std::process::id(), COUNT.fetch_add(1, Ordering::SeqCst)));
-            let _ = std::fs::remove_dir_all(&dir);
+            let dir = test_dir::TestDir::new_in(&base, "g");
             crate::fsutil::ensure_private_dir(&dir).expect("temp home");
             std::fs::write(dir.join("gpg-agent.conf"), "allow-loopback-pinentry\n").expect("agent conf");
             std::fs::write(dir.join("gpgsm.conf"), "disable-crl-checks\n").expect("gpgsm conf");
-            TestHome { g: Gnupg { home: Some(dir.clone()), ..Gnupg::system() }, dir }
+            TestHome { g: Gnupg { home: Some(dir.to_path_buf()), ..Gnupg::system() }, dir }
         }
 
         fn cmd(&self, program: &str) -> Command {

@@ -12,21 +12,19 @@ struct W {
     app: ShaleApp,
     ctx: egui::Context,
     t: f64,
-    dir: std::path::PathBuf,
+    _dir: test_dir::TestDir,
     texts: Vec<String>,
 }
 
 impl W {
     fn new(tag: &str) -> W {
-        let dir = std::env::temp_dir().join(format!("shale-keymapui-{tag}-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&dir);
-        std::fs::create_dir_all(&dir).unwrap();
+        let dir = test_dir::TestDir::new(&format!("keymapui-{tag}"));
         std::fs::write(dir.join("A.md"), "# A\n").unwrap();
-        let mut app = ShaleApp::build(Options { screenshot: None, vault: Some(dir.clone()), view: None, keys: None }, false);
+        let mut app = ShaleApp::build(Options { screenshot: None, vault: Some(dir.to_path_buf()), view: None, keys: None }, false);
         // the tests drive the keys of Linux and Windows, and the keyboard of Linux
         app.keymap = Keymap::from_overrides_for(&app.cfg.keybindings, false);
         app.keymap_view = State::from_view("keymap:linux");
-        let mut w = W { app, ctx: egui::Context::default(), t: 0.0, dir, texts: vec![] };
+        let mut w = W { app, ctx: egui::Context::default(), t: 0.0, _dir: dir, texts: vec![] };
         crate::theme::apply(&w.ctx);
         w.frame(vec![]);
         w
@@ -115,12 +113,6 @@ impl W {
 
     fn active_view(&self) -> View {
         self.app.tabbar.tabs[self.app.tabbar.active].view.clone()
-    }
-}
-
-impl Drop for W {
-    fn drop(&mut self) {
-        let _ = std::fs::remove_dir_all(&self.dir);
     }
 }
 

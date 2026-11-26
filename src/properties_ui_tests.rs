@@ -9,8 +9,7 @@ use std::path::Path;
 const MAIL: &str = "---\ntype: email\nsubject: \"Plan\"\nfrom: \"Anna Müller <anna@x.de>\"\nto: \"Bob <bob@x.de>\"\ndate: 2026-11-12 14:30\nmessage-id: \"<abc@x.de>\"\ntags: [work]\n---\n\nBody text\n";
 
 fn vault(tag: &str) -> Vault {
-    let d = std::env::temp_dir().join(format!("shale-props-{tag}-{}", std::process::id()));
-    let _ = std::fs::remove_dir_all(&d);
+    let d = test_dir::TestDir::new(&format!("props-{tag}"));
     crate::vault::write_sample_vault(&d).unwrap();
     std::fs::write(d.join("Anna Müller.md"), "Contact\n").unwrap();
     Vault::open(&d).unwrap()
