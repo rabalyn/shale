@@ -31,10 +31,17 @@ label = "Degree (for example Master of Science in Physics)"
 command = "MITDegree"
 
 [[fields]]
-key = "degree_date"
-label = "Degree month and year (February, May, June or September)"
-command = "MITDegreeDate"
-default = "June 2027"
+key = "degree_month"
+label = "Degree month"
+command = "MITDegreeMonth"
+default = "June"
+choices = ["February", "May", "June", "September"]
+
+[[fields]]
+key = "degree_year"
+label = "Degree year"
+command = "MITDegreeYear"
+default = "2027"
 
 [[fields]]
 key = "date"

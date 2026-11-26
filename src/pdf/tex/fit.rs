@@ -10,8 +10,11 @@ use super::sets::{KindManifest, Mapping, SetSettings};
 pub(super) enum Fit {
     /// Its `latex-template` names this set and kind, and nothing it needs is missing.
     MadeFor,
-    /// Every required field has a value and the headings suit the mapping.
+    /// It names no template, every required field has a value and the headings suit the mapping.
     Fits,
+    /// Its `latex-template` names another set or kind (`<set>/<kind>`); it can still be exported
+    /// with this kind, since nothing it needs is missing.
+    MadeForOther(String),
     /// What is missing: the keys of the fields, or the headings the mapping needs.
     Missing(String),
 }
@@ -22,6 +25,7 @@ impl Fit {
         match self {
             Fit::MadeFor => "made-for".into(),
             Fit::Fits => "fits".into(),
+            Fit::MadeForOther(name) => format!("made for {name}"),
             Fit::Missing(what) => format!("missing: {what}"),
         }
     }
@@ -70,6 +74,7 @@ pub(super) fn fit(text: &str, set_id: &str, kind_id: &str, kind: &KindManifest, 
     }
     match super::dialog::note_choice(&props) {
         Some((s, k)) if s == set_id && k == kind_id => Fit::MadeFor,
-        _ => Fit::Fits,
+        Some((s, k)) => Fit::MadeForOther(format!("{s}/{k}")),
+        None => Fit::Fits,
     }
 }

@@ -38,6 +38,7 @@ command = "placeofstudy"
 key = "submissiondate"
 label = "Date of submission (YYYY-MM-DD)"
 command = "HgbSubmissionDate"
+default = "2027-03-31"
 
 [[fields]]
 key = "reviewer"

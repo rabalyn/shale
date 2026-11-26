@@ -104,6 +104,18 @@ fn a_manifest_has_defaults_and_refuses_what_could_break_the_document() {
     }
 }
 
+// spec: TEX-065
+#[test]
+fn tex_065_a_field_may_list_choices_and_its_default_must_be_one_of_them() {
+    let field = |extra: &str| format!("name = \"X\"\nmapping = \"article\"\nclass = \"c\"\n[[fields]]\nkey = \"type\"\ncommand = \"Type\"\n{extra}");
+    let k = KindManifest::parse(&field("choices = [\"BA\", \"SA\"]\ndefault = \"SA\"\n")).unwrap();
+    assert_eq!(k.fields[0].choices, ["BA", "SA"]);
+    assert!(KindManifest::parse(&field("")).unwrap().fields[0].choices.is_empty(), "no choices: any text");
+    assert!(KindManifest::parse(&field("choices = [\"BA\"]\n")).is_ok(), "no default is fine");
+    let e = KindManifest::parse(&field("choices = [\"BA\", \"SA\"]\ndefault = \"PA\"\n")).unwrap_err();
+    assert!(e.contains("not one of its choices"), "{e}");
+}
+
 // spec: TEX-005, TEX-035
 #[test]
 fn the_settings_have_defaults_are_checked_and_survive_a_save() {

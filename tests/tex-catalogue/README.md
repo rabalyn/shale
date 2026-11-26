@@ -60,4 +60,6 @@ Written to `target/tex-catalogue-out/`: `summary.md` (set, kind, ok or fail, pag
 sets with `expect = "known-fail"` are reported.
 
 The sample note is `SAMPLE_NOTE` of `src/pdf/tex/catalogue_tests.rs`; the fields of a kind that its front
-matter (title, subtitle, author, date) does not give are filled with `Sample <label>`.
+matter (title, subtitle, author, date) does not give are filled with the first of their `choices` (TEX-065), else with
+`Sample <label>`; an optional field with a default keeps it. The other files of `starters/` (a `refs.bib`) go into the vault of the
+starter export.

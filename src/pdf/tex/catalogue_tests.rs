@@ -126,16 +126,32 @@ pub(super) fn starters(set_dir: &Path) -> Vec<(String, String)> {
     found
 }
 
+/// The other files of a fixture's `starters/` folder (a `refs.bib`, a picture): name and bytes, sorted.
+/// They go into the vault of the starter export, so what a starter names is found.
+pub(super) fn starter_files(set_dir: &Path) -> Vec<(String, Vec<u8>)> {
+    let mut found: Vec<(String, Vec<u8>)> = std::fs::read_dir(set_dir.join("starters"))
+        .map(|rd| rd.filter_map(|e| e.ok()).map(|e| e.path()).filter(|p| p.is_file() && p.extension().is_none_or(|x| x != "md")).filter_map(|p| Some((p.file_name()?.to_string_lossy().into_owned(), std::fs::read(&p).ok()?))).collect())
+        .unwrap_or_default();
+    found.sort();
+    found
+}
+
 /// The front matter keys the note gives; every other field of a kind is filled by [`fill_fields`].
 pub(super) const COMMON_KEYS: &[&str] = &["title", "subtitle", "author", "date"];
 
-/// The values of the fields of `kind` that the note's front matter does not give: `Sample <label>`
-/// (the characters TeX would take for code are left out of the label).
+/// The values of the fields of `kind` that the note's front matter does not give: the first choice of
+/// a field with `choices` (TEX-065), else `Sample <label>` (a field with a default that is not required
+/// keeps its default); the characters TeX would take for code are left out of the label).
 pub(super) fn fill_fields(kind: &KindManifest) -> BTreeMap<String, String> {
     kind.fields
         .iter()
         .filter(|f| !COMMON_KEYS.contains(&f.key.as_str()))
+        // an optional field with a default keeps it: the default is a value the template accepts
+        .filter(|f| f.required || f.default.is_empty() || !f.choices.is_empty())
         .map(|f| {
+            if let Some(first) = f.choices.first() {
+                return (f.key.clone(), first.clone());
+            }
             let label = if f.label.is_empty() { &f.key } else { &f.label };
             let plain: String = label.chars().map(|c| if c.is_alphanumeric() || " :()-.".contains(c) { c } else { ' ' }).collect();
             (f.key.clone(), format!("Sample {}", plain.trim()))
@@ -261,7 +277,7 @@ fn tex_061_an_upstream_description_with_an_unpinned_commit_or_an_escaping_path_i
     }
 }
 
-// spec: TEX-062
+// spec: TEX-062, TEX-065
 #[test]
 fn tex_062_the_sample_note_has_every_construct_and_the_fields_are_filled() {
     for want in ["\n# ", "\n## ", "\n### ", "\n- ", "{#tbl:runs}", "![[plot.png|", "{#fig:plot}", "{#eq:energy}", "@fig:plot", "[@lamport1994", "[^note]:", "`let x = 1;`", "```rust", "bibliography: refs.bib", "Käse", "ß"] {
@@ -270,13 +286,28 @@ fn tex_062_the_sample_note_has_every_construct_and_the_fields_are_filled() {
     assert!(SAMPLE_BIB.contains("@article{knuth1984") && SAMPLE_BIB.contains("@book{lamport1994"), "the keys the note cites");
     assert!(sample_plot().starts_with(b"\x89PNG"));
     let kind = KindManifest::parse(
-        "name = \"x\"\nmapping = \"book\"\nclass = \"scrbook\"\n[[fields]]\nkey = \"title\"\ncommand = \"title\"\nrequired = true\n[[fields]]\nkey = \"betreuer\"\nlabel = \"Betreuer:in (Firma) & Co\"\ncommand = \"Betreuer\"\nrequired = true\n[[fields]]\nkey = \"matr\"\ncommand = \"Matr\"\n",
+        "name = \"x\"\nmapping = \"book\"\nclass = \"scrbook\"\n[[fields]]\nkey = \"title\"\ncommand = \"title\"\nrequired = true\n[[fields]]\nkey = \"betreuer\"\nlabel = \"Betreuer:in (Firma) & Co\"\ncommand = \"Betreuer\"\nrequired = true\n[[fields]]\nkey = \"matr\"\ncommand = \"Matr\"\n[[fields]]\nkey = \"type\"\ncommand = \"Type\"\nrequired = true\nchoices = [\"BA\", \"SA\"]\n[[fields]]\nkey = \"year\"\ncommand = \"Year\"\ndefault = \"2027\"\n",
     )
     .unwrap();
     let filled = fill_fields(&kind);
     assert_eq!(filled.get("betreuer").map(String::as_str), Some("Sample Betreuer:in (Firma)   Co"), "a required field the note cannot give");
     assert_eq!(filled.get("matr").map(String::as_str), Some("Sample matr"), "the key when there is no label");
     assert!(!filled.contains_key("title"), "the front matter gives the title");
+    assert_eq!(filled.get("type").map(String::as_str), Some("BA"), "a field with choices gets the first one");
+    assert!(!filled.contains_key("year"), "an optional field with a default keeps it");
+}
+
+// spec: TEX-062
+#[test]
+fn tex_062_the_files_next_to_the_starter_notes_are_found_for_the_vault_of_the_starter_export() {
+    let dir = std::env::temp_dir().join(format!("shale-starter-files-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(dir.join("starters")).unwrap();
+    std::fs::write(dir.join("starters/thesis.md"), "# T").unwrap();
+    std::fs::write(dir.join("starters/refs.bib"), "@book{a}").unwrap();
+    assert_eq!(starter_files(&dir), vec![("refs.bib".to_string(), b"@book{a}".to_vec())], "the .bib, not the note");
+    assert!(starter_files(&dir.join("none")).is_empty());
+    let _ = std::fs::remove_dir_all(&dir);
 }
 
 // spec: TEX-061, TEX-063

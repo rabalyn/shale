@@ -29,6 +29,7 @@ key = "type"
 label = "Art der Arbeit (BA, SA oder PA)"
 command = "DhbwType"
 default = "PA"
+choices = ["BA", "SA", "PA"]
 
 [[fields]]
 key = "matrikelnummer"

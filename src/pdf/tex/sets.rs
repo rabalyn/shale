@@ -261,6 +261,10 @@ pub struct Field {
     /// What is used when the note has no value, as LaTeX code (`\today`).
     #[serde(default)]
     pub default: String,
+    /// The values the template accepts (a degree type, a month): the field is one of them (TEX-065).
+    /// Empty: any text.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub choices: Vec<String>,
 }
 
 /// `kinds/<kind>.toml`: one document kind of a set. The name of the file (`pub`) is the kind's id.
@@ -339,6 +343,9 @@ impl KindManifest {
                 if n.is_empty() || !n.chars().all(|c| c.is_ascii_alphabetic()) {
                     return Err(format!("field {}: {n:?} is not the name of a command", f.key));
                 }
+            }
+            if !f.choices.is_empty() && !f.default.is_empty() && !f.choices.contains(&f.default) {
+                return Err(format!("field {}: the default {:?} is not one of its choices", f.key, f.default));
             }
         }
         Ok(k)

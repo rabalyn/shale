@@ -3,6 +3,8 @@
 % scientific-thesis-cover with them at \begin{document}; \maketitle prints cover page and affirmation.
 \NeedsTeXFormat{LaTeX2e}
 \ProvidesPackage{sthesis-shale}[2026/11/25 scientific-thesis-cover setters for Shale]
+% csquotes must be loaded in the preamble: its setup runs at \begin{document}, before the deferred load below
+\RequirePackage{csquotes}
 \makeatletter
 \gdef\sth@title{}\gdef\sth@author{}\gdef\sth@type{bachelor}\gdef\sth@institute{fac}\gdef\sth@department{}\gdef\sth@number{}
 \gdef\sth@program{cs}\gdef\sth@examiner{}\gdef\sth@advisor{}\gdef\sth@start{}\gdef\sth@end{}\gdef\sth@language{german}

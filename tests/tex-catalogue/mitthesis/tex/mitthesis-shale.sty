@@ -15,9 +15,9 @@
 \newcommand{\MITAcceptor}[1]{\gdef\mit@acc{#1}}
 \newcommand{\MITAcceptorTitle}[1]{\gdef\mit@acctitle{#1}}
 \newcommand{\MITAcceptorRole}[1]{\gdef\mit@accrole{#1}}
-% \MITDegreeDate{June 2027}: the month and the year of the degree
-\def\mit@splitdate#1 #2 \relax{\gdef\mit@dmonth{#1}\gdef\mit@dyear{#2}}
-\newcommand{\MITDegreeDate}[1]{\mit@splitdate#1 \relax}
+% the month (February, May, June or September) and the year of the degree
+\newcommand{\MITDegreeMonth}[1]{\gdef\mit@dmonth{#1}}
+\newcommand{\MITDegreeYear}[1]{\gdef\mit@dyear{#1}}
 \AtBeginDocument{%
   \Author{\mit@author}{\mit@dept}%
   \Degree{\mit@degree}{\mit@dept}%

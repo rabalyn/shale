@@ -172,8 +172,13 @@ fn tex_catalogue_tex_062_exports_the_sample_note_through_every_kind_of_every_fet
         for (kind_id, kind) in &set.kinds {
             let mut results = vec![export_kind(&vault, set, kind_id, kind, &out, &Note { label: "sample", text: SAMPLE_NOTE, given: &fill_fields(kind) })];
             if let Some((_, text)) = starters(&fetched.join(&set.id)).into_iter().find(|(k, _)| k == kind_id) {
+                // the starter's own vault: its `refs.bib` and the like, not the sample's
+                let extra = starter_files(&fetched.join(&set.id));
+                let mut files: Vec<(&str, &[u8])> = vec![("Beispiel.md", text.as_bytes())];
+                files.extend(extra.iter().map(|(n, b)| (n.as_str(), b.as_slice())));
+                let starter_vault = vault_in(&root.join("starter-vault"), &files);
                 // a starter's front matter has every field: nothing is filled in
-                results.push(export_kind(&vault, set, kind_id, kind, &out, &Note { label: "starter", text: &text, given: &BTreeMap::new() }));
+                results.push(export_kind(&starter_vault, set, kind_id, kind, &out, &Note { label: "starter", text: &text, given: &BTreeMap::new() }));
             }
             for row in results {
                 println!("{}/{kind_id} ({}): {} ({} pages) {}", set.id, row.note, if row.ok { "ok" } else { "FAIL" }, row.pages, row.error);
@@ -199,8 +204,9 @@ fn tex_catalogue_tex_062_exports_the_sample_note_through_every_kind_of_every_fet
         for (s, k, m) in &columns {
             let result = fit(text, &s.id, k, m, &s.settings);
             let _ = write!(matrix, " {} |", result.text().replace('|', "/"));
-            if made_for.as_ref().is_some_and(|(ms, mk)| *ms == s.id && mk == *k) && result != super::fit::Fit::MadeFor {
-                failed.push(format!("{name} does not fit its own kind: {}", result.text()));
+            let own = made_for.as_ref().is_some_and(|(ms, mk)| *ms == s.id && mk == *k);
+            if own != (result == super::fit::Fit::MadeFor) {
+                failed.push(format!("{name} against {}/{k}: {}", s.id, result.text()));
             }
         }
         matrix.push('\n');
