@@ -50,6 +50,8 @@ pub enum Icon {
     Unlinked,
     /// the vault switcher (VAULT-030)
     Vault,
+    /// the icon of a callout type (EDIT-161)
+    Callout(crate::callout::Kind),
 }
 
 pub fn paint_icon(p: &egui::Painter, r: Rect, icon: Icon, c: Color32) {
@@ -57,6 +59,7 @@ pub fn paint_icon(p: &egui::Painter, r: Rect, icon: Icon, c: Color32) {
     let cx = r.center();
     let w = r.width();
     match icon {
+        Icon::Callout(kind) => crate::callout::icons::paint(p, r, kind, c),
         Icon::Files => {
             let b = Rect::from_center_size(cx + Vec2::new(0.0, 1.0), Vec2::new(w * 0.8, w * 0.6));
             p.add(Shape::closed_line(vec![b.left_top(), b.left_top() + Vec2::new(w * 0.28, 0.0), b.left_top() + Vec2::new(w * 0.36, w * 0.1), b.right_top() + Vec2::new(0.0, w * 0.1), b.right_bottom(), b.left_bottom()], s));
@@ -1161,6 +1164,7 @@ impl ShaleApp {
                             folds: Some(std::cell::RefCell::new(crate::fold_ui::ReaderFolds { ui: &mut tab.editor.fold, props: self.cfg.properties_in_editor })),
                             thesis: Some(thesis.clone()),
                             formula_menu: true,
+                            ..Default::default()
                         };
                         let shown = crate::fonts::with_area(ui, &fonts.rendered, |ui| reader::show(ui, &text, vault, &rel, &mut reader::Caches { scenes: &mut self.scenes, media: &self.media }, (base, dark), &extras));
                         if let Some(a) = shown {

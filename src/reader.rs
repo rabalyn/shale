@@ -43,6 +43,11 @@ pub enum ReaderAction {
         new_tab: bool,
     },
     ToggleTask(usize),
+    /// A click on the title of a foldable callout: write this fold mark over the other at the byte offset (EDIT-159).
+    ToggleCallout {
+        offset: usize,
+        to: crate::callout::Fold,
+    },
     OpenFile(PathBuf),
     /// A web link: open in the default browser.
     OpenUrl(String),
@@ -71,6 +76,16 @@ pub struct Extras<'a> {
     pub thesis: Option<std::sync::Arc<crate::thesis::View>>,
     /// a right click on a formula opens its menu (EDIT-151): on in the reading view of a note, off in a preview and in an embedded note
     pub formula_menu: bool,
+    /// the text is the body of a callout of a note in this language, its quote marks taken off (EDIT-159): it has no
+    /// properties, no folds, no jump of a footnote and no labels by line, and the footnotes are the note's
+    pub(crate) nested: Option<Nested>,
+}
+
+/// Where the body of a callout is drawn (EDIT-159): the language of the note and the id of the callout.
+#[derive(Clone, Copy)]
+pub(crate) struct Nested {
+    lang: crate::thesis::Lang,
+    id: egui::Id,
 }
 
 impl Extras<'_> {
@@ -882,6 +897,7 @@ pub(crate) fn paint_page_break(painter: &egui::Painter, x0: f32, x1: f32, y: f32
 /// With `extras.folds` (EDIT-095) the blocks that are folded are drawn as their first line and a badge and
 /// every foldable block has its marker; without, nothing is folded and no marker is drawn.
 pub fn show(ui: &mut Ui, text: &str, vault: &Vault, rel: &Path, caches: &mut Caches, look: (f32, bool), extras: &Extras) -> Option<ReaderAction> {
+    let nested = extras.nested;
     // the comments are not shown (EDIT-155): written as spaces, so every offset into the text stays
     let masked = markdown::comments::mask(text);
     // the `^id` of a block is not shown either (LINK-009)
@@ -891,8 +907,8 @@ pub fn show(ui: &mut Ui, text: &str, vault: &Vault, rel: &Path, caches: &mut Cac
     let (base, dark_canvas) = look;
     let mut out = None;
     let notes = markdown::find_footnotes(text);
-    let _defined = markdown::DefinedFootnotes::set(notes.defined());
-    let target = jump_target(ui.ctx(), &notes);
+    let _defined = nested.is_none().then(|| markdown::DefinedFootnotes::set(notes.defined()));
+    let target = if nested.is_some() { None } else { jump_target(ui.ctx(), &notes) };
     // the folds: fold all / unfold all by key first, then whatever hides a line that is asked for (a footnote
     // jump, a heading of the outline) is unfolded (EDIT-097)
     let props = folds.as_ref().map_or(crate::config::PropertiesView::Raw, |f| f.props);
@@ -922,6 +938,8 @@ pub fn show(ui: &mut Ui, text: &str, vault: &Vault, rel: &Path, caches: &mut Cac
         .collect();
     // the citations, references and labels of the thesis syntax ride along as spans (EDIT-127)
     let thesis = extras.thesis.as_deref();
+    // what is found by the line of the note: not in the body of a callout, whose lines are its own
+    let labelled = thesis.filter(|_| nested.is_none());
     let all_links = match thesis {
         Some(view) if text.contains('@') || text.contains("{#") => thesis::merge(all_links, thesis::spans(text, view)),
         _ => all_links,
@@ -948,7 +966,7 @@ pub fn show(ui: &mut Ui, text: &str, vault: &Vault, rel: &Path, caches: &mut Cac
     let glossary_blocks = crate::thesis::glossary::blocks(text);
     let mut i = 0;
     // front matter
-    if lines.first().map(|(_, l)| l.trim() == "---").unwrap_or(false) {
+    if nested.is_none() && lines.first().map(|(_, l)| l.trim() == "---").unwrap_or(false) {
         if let Some(end) = lines.iter().skip(1).position(|(_, l)| l.trim() == "---") {
             let raw: Vec<&str> = lines[1..end + 1].iter().map(|(_, l)| *l).collect();
             crate::properties_ui::show(ui, text, &raw, extras.properties, vault, rel, &mut out);
@@ -958,11 +976,13 @@ pub fn show(ui: &mut Ui, text: &str, vault: &Vault, rel: &Path, caches: &mut Cac
     }
     let tables = crate::table::find_tables(text);
     let carousels = crate::carousel::find(text);
+    let callouts: Vec<_> = crate::callout::model::find(text).into_iter().filter(|c| c.depth == 0).collect();
+    let lang = nested.map_or_else(|| crate::thesis::Lang::property(text).unwrap_or_default(), |n| n.lang);
     let formulas = markdown::find_math(text);
     let page_breaks = markdown::page_break_lines(text);
     let wrappers = markdown::align_blocks(text);
     // a very large note: what is far from the visible part is not drawn, a space of the height it had is left (EDIT-102)
-    let heights = (lines.len() >= CULL_LINES).then(|| {
+    let heights = (nested.is_none() && lines.len() >= CULL_LINES).then(|| {
         let key = HeightsKey { text: crate::fold_ui::hash_of(text), width: ui.available_width().to_bits(), base: base.to_bits(), badges: frame.as_ref().map(|f| f.view.badges.clone()).unwrap_or_default() };
         let id = ui.scope_id().with(("reader-heights", rel));
         let shared = ui.data_mut(|d| d.get_temp::<std::sync::Arc<std::sync::Mutex<Heights>>>(id)).unwrap_or_default();
@@ -1005,7 +1025,7 @@ pub fn show(ui: &mut Ui, text: &str, vault: &Vault, rel: &Path, caches: &mut Cac
             }
             if let Some(b) = tables.iter().find(|b| b.lines.start == i) {
                 // the caption line `: Caption {#tbl:x}` right below the table is drawn as "Table 2: Caption", above or below it
-                let caption = thesis.and_then(|t| t.label_on(markdown::citations::Kind::Table, b.lines.end).map(|e| (t, e)));
+                let caption = labelled.and_then(|t| t.label_on(markdown::citations::Kind::Table, b.lines.end).map(|e| (t, e)));
                 let above = caption.is_some_and(|(t, _)| t.caption_above(markdown::citations::Kind::Table));
                 if let Some((t, e)) = caption.filter(|_| above) {
                     thesis::caption(ui, e, t, base);
@@ -1031,10 +1051,29 @@ pub fn show(ui: &mut Ui, text: &str, vault: &Vault, rel: &Path, caches: &mut Cac
                 i = c.lines.end;
                 break 'line;
             }
+            // a callout: a box with its title, its body drawn as the note text it is (EDIT-159)
+            if let Some(c) = callouts.iter().find(|c| c.lines.start == i) {
+                let id = nested.map_or_else(|| ui.scope_id(), |n| n.id).with(("callout", rel, i));
+                let body = crate::callout::model::body(text, c);
+                let inner = Extras { properties: extras.properties, thesis: extras.thesis.clone(), nested: Some(Nested { lang, id }), ..Default::default() };
+                let mut from_body = None;
+                let flipped = crate::callout::view::show(ui, id, c, (lang, base), |ui| from_body = show(ui, &body.text, vault, rel, caches, look, &inner));
+                // what the body asks for is told in the offsets of the body: they are the note's again
+                out = match from_body {
+                    Some(ReaderAction::ToggleTask(o)) => Some(ReaderAction::ToggleTask(body.original(o))),
+                    Some(ReaderAction::ToggleCallout { offset, to }) => Some(ReaderAction::ToggleCallout { offset: body.original(offset), to }),
+                    other => other.or(out.take()),
+                };
+                if let (Some(to), Some(mark)) = (flipped, crate::callout::model::mark_in_line(lines[i].1)) {
+                    out = Some(ReaderAction::ToggleCallout { offset: lines[i].0 + mark, to });
+                }
+                i = c.lines.end;
+                break 'line;
+            }
             // a formula on lines of its own: `$$` lines, a `math` fence, `$$…$$` alone (EDIT-046)
             if let Some(m) = formulas.iter().find(|m| m.block && m.lines.start == i) {
                 let hit = || crate::formula_menu::Hit::new(&text[m.range.clone()], &text[m.tex.clone()], m.display, false, m.range.clone(), 0);
-                math_block(ui, &text[m.tex.clone()], base, thesis.and_then(|t| t.equation_number(&m.lines)).as_deref(), extras.formula_menu.then_some((rel, &hit as &dyn Fn() -> crate::formula_menu::Hit)));
+                math_block(ui, &text[m.tex.clone()], base, labelled.and_then(|t| t.equation_number(&m.lines)).as_deref(), extras.formula_menu.then_some((rel, &hit as &dyn Fn() -> crate::formula_menu::Hit)));
                 i = m.lines.end;
                 break 'line;
             }
@@ -1119,7 +1158,7 @@ pub fn show(ui: &mut Ui, text: &str, vault: &Vault, rel: &Path, caches: &mut Cac
                 }
                 bare.trim().len() == real[0].0.range.len()
             };
-            let figure = thesis.and_then(|t| t.label_on(markdown::citations::Kind::Figure, i).map(|e| (t, e)));
+            let figure = labelled.and_then(|t| t.label_on(markdown::citations::Kind::Figure, i).map(|e| (t, e)));
             let caption_above = figure.is_some_and(|(t, _)| t.caption_above(markdown::citations::Kind::Figure));
             if alone {
                 let (l, ok) = real[0];
@@ -1167,7 +1206,7 @@ pub fn show(ui: &mut Ui, text: &str, vault: &Vault, rel: &Path, caches: &mut Cac
                 }
             } else if markdown::is_align_edge(&wrappers, i) {
                 // the tag of a wrapper is not shown (EDIT-110)
-            } else if thesis.is_some() && crate::thesis::Marker::of(trimmed) == Some(crate::thesis::Marker::Bibliography) {
+            } else if labelled.is_some() && crate::thesis::Marker::of(trimmed) == Some(crate::thesis::Marker::Bibliography) {
                 // `<!-- shale: bibliography -->`: the list of references goes here instead of at the end
                 bibliography_drawn = true;
                 if let Some(t) = thesis {
@@ -1221,7 +1260,7 @@ pub fn show(ui: &mut Ui, text: &str, vault: &Vault, rel: &Path, caches: &mut Cac
                     let (job, spans, maths) = inline_job(rest, &shift(&line_links, rest_off), base, theme::palette().text, done);
                     inline_block(ui, job, &spans, &maths, &hint, site.as_ref(), &mut out);
                 });
-                if ui.rect_contains_pointer(row.response.rect) {
+                if nested.is_none() && ui.rect_contains_pointer(row.response.rect) {
                     note_hovered_task(ui.ctx(), None, off + check);
                 }
             } else if let Some((marker, rest_off)) = list_marker(line) {
@@ -1255,7 +1294,7 @@ pub fn show(ui: &mut Ui, text: &str, vault: &Vault, rel: &Path, caches: &mut Cac
         }
     }
     // the references of a note that stands alone come at its end, unless a marker put them elsewhere; a chapter of a book has them where the book says
-    if let Some(t) = thesis.filter(|t| t.book.is_none() && !bibliography_drawn) {
+    if let Some(t) = labelled.filter(|t| t.book.is_none() && !bibliography_drawn) {
         thesis::bibliography(ui, t, base);
     }
     out
@@ -1708,7 +1747,8 @@ mod tests {
             let mut out = ctx.run_ui(raw, |ui| {
                 egui::ScrollArea::vertical().show(ui, |ui| {
                     // the target is asked for in the first frame only, as the app does
-                    let e = Extras { numbers: extras.numbers.clone(), scroll_to: extras.scroll_to.filter(|_| n == 0), properties: extras.properties, folds: None, thesis: extras.thesis.clone(), formula_menu: extras.formula_menu };
+                    let e =
+                        Extras { numbers: extras.numbers.clone(), scroll_to: extras.scroll_to.filter(|_| n == 0), properties: extras.properties, folds: None, thesis: extras.thesis.clone(), formula_menu: extras.formula_menu, nested: None };
                     action = show(ui, text, v, Path::new("Welcome.md"), &mut Caches { scenes: &mut scenes, media: &media }, (15.0, true), &e);
                 });
             });
