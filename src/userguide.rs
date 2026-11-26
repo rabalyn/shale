@@ -19,7 +19,6 @@ pub static EMBEDDED: Files = include!(concat!(env!("OUT_DIR"), "/userguide_files
 /// What of the guide is never bundled: what Shale writes into a vault it opens (`build.rs` leaves
 /// the same names out of the table, and `scripts/userguide-dist.sh` out of the zip of the
 /// release; tests check the three agree). Paths are relative to the guide, with `/`.
-#[cfg(test)]
 pub const NOT_COPIED: [&str; 3] = [".shale/state.json", ".shale/tag-words.json", ".trash"];
 
 /// Which guide to unpack and where its copy goes.
@@ -61,6 +60,156 @@ fn unpack(files: Files, dest: &Path) -> io::Result<()> {
     Ok(())
 }
 
+const NO_DATA_FOLDER: &str = "There is no data folder on this computer to keep a copy of the user guide in.";
+
+/// Write the files of `files` below `dest` (made when it is not there), keeping every file that is
+/// there already: the sample vault (VAULT-021, VAULT-034) and the guide in a folder of the
+/// person's choice (DEV-051).
+pub fn unpack_into(files: Files, dest: &Path) -> io::Result<()> {
+    std::fs::create_dir_all(dest)?;
+    for (rel, bytes) in files {
+        let path = dest.join(rel);
+        if let Some(parent) = path.parent() {
+            std::fs::create_dir_all(parent)?;
+        }
+        match fsutil::create_new(&path, bytes) {
+            Err(e) if e.kind() == io::ErrorKind::AlreadyExists => {}
+            r => r?,
+        }
+    }
+    Ok(())
+}
+
+/// How a copy of the guide differs from the built-in one (DEV-050). Names are relative to the
+/// guide, with `/`, and sorted.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Edits {
+    /// files of the guide with other content
+    pub changed: Vec<String>,
+    /// files the person added
+    pub added: Vec<String>,
+    /// files of the guide that are not in the copy
+    pub missing: Vec<String>,
+}
+
+impl Edits {
+    pub fn is_empty(&self) -> bool {
+        self.changed.is_empty() && self.added.is_empty() && self.missing.is_empty()
+    }
+
+    /// The first `max` names with what happened to each, and how many more there are.
+    pub fn summary(&self, max: usize) -> (Vec<String>, usize) {
+        let all: Vec<String> = self.changed.iter().map(|n| format!("{n} (changed)")).chain(self.added.iter().map(|n| format!("{n} (added)"))).chain(self.missing.iter().map(|n| format!("{n} (missing)"))).collect();
+        let more = all.len().saturating_sub(max);
+        (all.into_iter().take(max).collect(), more)
+    }
+}
+
+/// Whether a path of the copy is what Shale writes itself or the system adds (not an edit).
+fn is_ignored(rel: &str) -> bool {
+    NOT_COPIED.iter().any(|n| rel == *n || rel.strip_prefix(n).is_some_and(|r| r.starts_with('/'))) || rel.rsplit('/').next() == Some(".DS_Store")
+}
+
+/// The files below `dir`, as paths relative to `base` with `/`.
+fn walk(base: &Path, dir: &Path, out: &mut Vec<String>) -> io::Result<()> {
+    for e in std::fs::read_dir(dir)? {
+        let p = e?.path();
+        let rel = p.strip_prefix(base).unwrap_or(&p).components().map(|c| c.as_os_str().to_string_lossy().into_owned()).collect::<Vec<_>>().join("/");
+        if is_ignored(&rel) {
+            continue;
+        }
+        if p.is_dir() {
+            walk(base, &p, out)?;
+        } else {
+            out.push(rel);
+        }
+    }
+    Ok(())
+}
+
+/// Compare the copy in `dir` with `files`: the SHA-256 of each file of the table against the file
+/// of the copy (DEV-050).
+pub fn compare(files: Files, dir: &Path) -> io::Result<Edits> {
+    let sha = |b: &[u8]| ring::digest::digest(&ring::digest::SHA256, b);
+    let mut there = Vec::new();
+    walk(dir, dir, &mut there)?;
+    let mut edits = Edits::default();
+    for (rel, bytes) in files {
+        match fsutil::read(dir.join(rel)) {
+            Ok(mine) => {
+                if sha(&mine).as_ref() != sha(bytes).as_ref() {
+                    edits.changed.push((*rel).to_string());
+                }
+            }
+            Err(e) if e.kind() == io::ErrorKind::NotFound => edits.missing.push((*rel).to_string()),
+            Err(e) => return Err(e),
+        }
+    }
+    edits.added = there.into_iter().filter(|r| !files.iter().any(|(n, _)| n == r)).collect();
+    edits.added.sort();
+    edits.changed.sort();
+    edits.missing.sort();
+    Ok(edits)
+}
+
+/// What there is of the copy for a version.
+#[derive(Clone, Debug, PartialEq)]
+pub enum CopyState {
+    /// not made yet
+    Missing,
+    /// the same as the built-in guide
+    Same,
+    /// the person changed it
+    Edited(Edits),
+}
+
+/// Look at the copy for `version` (DEV-050). The error is a sentence for the person.
+pub fn inspect(places: &Places, version: &str) -> Result<CopyState, String> {
+    let Some(root) = &places.root else { return Err(NO_DATA_FOLDER.into()) };
+    let dir = copy_dir(root, version);
+    if !dir.is_dir() {
+        return Ok(CopyState::Missing);
+    }
+    match compare(places.files, &dir) {
+        Ok(e) if e.is_empty() => Ok(CopyState::Same),
+        Ok(e) => Ok(CopyState::Edited(e)),
+        Err(e) => Err(format!("The copy of the user guide in {} could not be read: {e}", dir.display())),
+    }
+}
+
+/// Set the copy for `version` aside as `userguide-<version>.edited-<date>` (`-2`, `-3`… when that
+/// name is taken) and unpack the original in its place; returns the new copy and where the old one
+/// went. Nothing is deleted or replaced (DATA-013); when the original cannot be unpacked the old
+/// copy is moved back (DEV-050).
+pub fn restore(places: &Places, version: &str, date: &str) -> Result<(PathBuf, Option<PathBuf>), String> {
+    let Some(root) = &places.root else { return Err(NO_DATA_FOLDER.into()) };
+    let copy = copy_dir(root, version);
+    let mut aside = None;
+    for n in 1..1000 {
+        let name = if n == 1 { format!("userguide-{version}.edited-{date}") } else { format!("userguide-{version}.edited-{date}-{n}") };
+        let to = root.join(name);
+        match fsutil::rename_noreplace(&copy, &to) {
+            Ok(()) => {
+                aside = Some(to);
+                break;
+            }
+            Err(e) if e.kind() == io::ErrorKind::AlreadyExists => {}
+            // no copy: a copy made now is the original
+            Err(e) if e.kind() == io::ErrorKind::NotFound => break,
+            Err(e) => return Err(format!("The copy of the user guide could not be moved aside: {e}")),
+        }
+    }
+    match install(places.files, root, version) {
+        Ok(dir) => Ok((dir, aside)),
+        Err(e) => {
+            if let Some(a) = &aside {
+                let _ = fsutil::rename_noreplace(a, &copy);
+            }
+            Err(format!("The user guide could not be unpacked into {}: {e}", root.display()))
+        }
+    }
+}
+
 /// Unpack `files` as the copy for `version` in `root` and return its folder. A copy that is there
 /// already is returned as it is, never touched: the person may have edited it. The copy is made
 /// in a folder of its own that is renamed into place when complete, so a copy that exists is
@@ -92,7 +241,7 @@ pub fn install(files: Files, root: &Path, version: &str) -> io::Result<PathBuf> 
 /// The folder to open as a vault: the copy for `version`, made if it is not there yet. The
 /// error is a sentence for the person.
 pub fn prepare(places: &Places, version: &str) -> Result<PathBuf, String> {
-    let Some(root) = &places.root else { return Err("There is no data folder on this computer to keep a copy of the user guide in.".into()) };
+    let Some(root) = &places.root else { return Err(NO_DATA_FOLDER.into()) };
     install(places.files, root, version).map_err(|e| format!("The user guide could not be unpacked into {}: {e}", root.display()))
 }
 
@@ -174,6 +323,116 @@ pub mod tests {
         fs::write(d.join("file"), "x").unwrap();
         let bad = prepare(&Places { files: SAMPLE, root: Some(d.join("file")) }, "1.2.3").unwrap_err();
         assert!(bad.contains("could not be unpacked"), "{bad}");
+        let _ = fs::remove_dir_all(&d);
+    }
+
+    /// A copy of `SAMPLE` in a folder of its own.
+    fn copy_of_sample(tag: &str) -> (PathBuf, PathBuf) {
+        let d = tmp(tag);
+        let copy = install(SAMPLE, &d.join("data"), "1.0.0").unwrap();
+        (d, copy)
+    }
+
+    // spec: DEV-050
+    #[test]
+    fn dev_050_an_unchanged_copy_is_not_edited_and_what_shale_writes_itself_does_not_count() {
+        let (d, copy) = copy_of_sample("same");
+        assert_eq!(compare(SAMPLE, &copy).unwrap(), Edits::default());
+        // opening a vault writes its state, the tag words and the trash; a file manager adds .DS_Store
+        fs::create_dir_all(copy.join(".trash/2026-11-26")).unwrap();
+        fs::write(copy.join(".trash/2026-11-26/x.md"), "x").unwrap();
+        fs::write(copy.join(".shale/state.json"), "{}").unwrap();
+        fs::write(copy.join(".shale/tag-words.json"), "{}").unwrap();
+        fs::write(copy.join(".DS_Store"), "x").unwrap();
+        fs::write(copy.join("z_media/.DS_Store"), "x").unwrap();
+        assert_eq!(compare(SAMPLE, &copy).unwrap(), Edits::default());
+        let places = Places { files: SAMPLE, root: Some(d.join("data")) };
+        assert_eq!(inspect(&places, "1.0.0").unwrap(), CopyState::Same);
+        assert_eq!(inspect(&places, "2.0.0").unwrap(), CopyState::Missing);
+        assert!(inspect(&Places::none(), "1.0.0").unwrap_err().contains("data folder"));
+        let _ = fs::remove_dir_all(&d);
+    }
+
+    // spec: DEV-050
+    #[test]
+    fn dev_050_a_changed_a_missing_and_an_added_file_are_edits() {
+        let (d, copy) = copy_of_sample("edits");
+        fs::write(copy.join("Start here.md"), "# My start\n").unwrap();
+        fs::remove_file(copy.join("Other.md")).unwrap();
+        fs::write(copy.join("My note.md"), "mine\n").unwrap();
+        fs::create_dir_all(copy.join("deep/er")).unwrap();
+        fs::write(copy.join("deep/er/Too.md"), "mine\n").unwrap();
+        let e = compare(SAMPLE, &copy).unwrap();
+        assert_eq!(e, Edits { changed: vec!["Start here.md".into()], added: vec!["My note.md".into(), "deep/er/Too.md".into()], missing: vec!["Other.md".into()] });
+        let (names, more) = e.summary(2);
+        assert_eq!(names, ["Start here.md (changed)", "My note.md (added)"]);
+        assert_eq!(more, 2);
+        let places = Places { files: SAMPLE, root: Some(d.join("data")) };
+        assert_eq!(inspect(&places, "1.0.0").unwrap(), CopyState::Edited(e));
+        // one byte of a picture is an edit too
+        let (d2, copy2) = copy_of_sample("edits-picture");
+        fs::write(copy2.join("z_media/screenshots/a.png"), [1, 2, 4]).unwrap();
+        assert_eq!(compare(SAMPLE, &copy2).unwrap().changed, ["z_media/screenshots/a.png"]);
+        let _ = fs::remove_dir_all(&d);
+        let _ = fs::remove_dir_all(&d2);
+    }
+
+    // spec: DEV-050, DATA-013
+    #[test]
+    fn dev_050_restore_moves_the_copy_aside_and_unpacks_the_original() {
+        let (d, copy) = copy_of_sample("restore");
+        let root = d.join("data");
+        fs::write(copy.join("Start here.md"), "# My start\n").unwrap();
+        fs::write(copy.join("My note.md"), "mine\n").unwrap();
+        let places = Places { files: SAMPLE, root: Some(root.clone()) };
+        let (new, aside) = restore(&places, "1.0.0", "2026-11-26").unwrap();
+        assert_eq!(new, copy);
+        assert_eq!(aside, Some(root.join("userguide-1.0.0.edited-2026-11-26")));
+        let aside = aside.unwrap();
+        assert_eq!(fs::read_to_string(aside.join("Start here.md")).unwrap(), "# My start\n", "the edits are kept whole");
+        assert_eq!(fs::read_to_string(aside.join("My note.md")).unwrap(), "mine\n");
+        assert_eq!(compare(SAMPLE, &new).unwrap(), Edits::default(), "the copy is the original again");
+        // a second restore on the same day does not replace the first aside
+        fs::write(new.join("Other.md"), "second edit\n").unwrap();
+        let (_, second) = restore(&places, "1.0.0", "2026-11-26").unwrap();
+        assert_eq!(second, Some(root.join("userguide-1.0.0.edited-2026-11-26-2")));
+        assert_eq!(fs::read_to_string(aside.join("Start here.md")).unwrap(), "# My start\n", "the first aside is untouched");
+        assert_eq!(fs::read_to_string(second.unwrap().join("Other.md")).unwrap(), "second edit\n");
+        // no copy: the original is made and nothing is set aside
+        let places2 = Places { files: SAMPLE, root: Some(d.join("other")) };
+        let (made, none) = restore(&places2, "1.0.0", "2026-11-26").unwrap();
+        assert!(none.is_none() && made.join("Start here.md").is_file());
+        let _ = fs::remove_dir_all(&d);
+    }
+
+    // spec: DEV-050
+    #[test]
+    fn dev_050_a_restore_that_cannot_unpack_moves_the_copy_back() {
+        let (d, copy) = copy_of_sample("restore-fails");
+        fs::write(copy.join("Start here.md"), "# My start\n").unwrap();
+        let twice: Files = &[("a.md", b"1"), ("a.md", b"2")];
+        let err = restore(&Places { files: twice, root: Some(d.join("data")) }, "1.0.0", "2026-11-26").unwrap_err();
+        assert!(err.contains("could not be unpacked"), "{err}");
+        assert_eq!(fs::read_to_string(copy.join("Start here.md")).unwrap(), "# My start\n", "the person's copy is back where it was");
+        assert!(!d.join("data").join("userguide-1.0.0.edited-2026-11-26").exists());
+        assert!(restore(&Places::none(), "1.0.0", "2026-11-26").unwrap_err().contains("data folder"));
+        let _ = fs::remove_dir_all(&d);
+    }
+
+    // spec: DEV-020, VAULT-021
+    #[test]
+    fn dev_020_unpacking_into_a_folder_keeps_what_is_there_and_makes_the_folder() {
+        let d = tmp("into");
+        let dest = d.join("new").join("deeper");
+        unpack_into(SAMPLE, &dest).unwrap();
+        assert_eq!(fs::read(dest.join("z_media/screenshots/a.png")).unwrap(), [1, 2, 3]);
+        fs::write(dest.join("Start here.md"), "mine\n").unwrap();
+        unpack_into(SAMPLE, &dest).unwrap();
+        assert_eq!(fs::read_to_string(dest.join("Start here.md")).unwrap(), "mine\n", "a file that is there stays");
+        // the whole guide: every file is the built-in one
+        let all = d.join("all");
+        unpack_into(EMBEDDED, &all).unwrap();
+        assert_eq!(compare(EMBEDDED, &all).unwrap(), Edits::default());
         let _ = fs::remove_dir_all(&d);
     }
 }

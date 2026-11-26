@@ -40,7 +40,8 @@ Shale keeps settings in two places:
   Settings. Click
   one (or move with the arrows and press Enter) to open it; **Open…** and **Create…** add a
   folder, and Create only takes an empty folder (hidden files such as `.DS_Store` do not count; a
-  folder that does not exist yet is made) and can start with sample notes. Right-click a vault and
+  folder that does not exist yet is made) and can start with sample notes: the user guide, to try
+  Shale on. Right-click a vault and
   choose **Rename** to give it another name: the name stays on this computer, the folder keeps its
   name. If a vault's folder is gone (moved, a drive that is not mounted), its entry is greyed out,
   here and on the start screen: **Locate…** points it at the folder's new place and **Forget**
@@ -57,7 +58,7 @@ Shale keeps settings in two places:
   the folders and files of the shown folder, several files at once and the kinds of file. A
   **New folder** field makes a folder inside the shown one and uses it; a name that Windows would
   not accept (`/`, `\`, `:`, `CON`, a trailing dot, …) is refused with the reason, and a name that
-  exists offers **Use that folder**. Create… asks for "Start with sample notes" in the picker, or,
+  exists offers **Use that folder**. Create… asks for "Start with sample notes" (the user guide) in the picker, or,
   with the system's dialog, in a small step after it.
 
   ![[file-picker.png]]

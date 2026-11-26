@@ -11,6 +11,14 @@ impl ShaleApp {
         if anchor(ui, "help.guide", |ui| ui.button("Open user guide (F1)").on_hover_text("The guide is a vault: a copy of it is made in Shale's data folder, once per version, and opened").clicked()) {
             asks.guide = true;
         }
+        ui.horizontal(|ui| {
+            if anchor(ui, "help.guide_restore", |ui| ui.button("Restore user guide…").on_hover_text("Bring back the original of the guide: your copy is kept, moved aside next to it").clicked()) {
+                asks.restore_guide = true;
+            }
+            if anchor(ui, "help.guide_in", |ui| ui.button("Open user guide in…").on_hover_text("Unpack the guide into an empty folder you choose and open it there as a vault").clicked()) {
+                asks.guide_in = true;
+            }
+        });
         crate::theme::section(ui, "Troubleshooting");
         if anchor(ui, "help.input_log", |ui| crate::clickable::pointer(ui.checkbox(&mut self.cfg.input_log, "Record keyboard input to a file (to find keyboard problems)")).changed()) {
             if self.cfg.input_log {

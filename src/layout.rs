@@ -380,8 +380,8 @@ impl ShaleApp {
                                     self.toast("That folder doesn't exist yet. Use “Create vault”.");
                                 }
                             }
-                            if ui.button("Create vault with sample notes").clicked() {
-                                match std::fs::create_dir_all(&path).and_then(|()| crate::vault::write_sample_vault(&path)) {
+                            if ui.button("Create vault with sample notes").on_hover_text("The sample vault is the user guide").clicked() {
+                                match crate::userguide::unpack_into(self.guide.files, &path) {
                                     Ok(()) => self.actions.push(Action::OpenVault(path.clone())),
                                     Err(e) => self.toast(format!("Could not create the vault: {e}")),
                                 }
@@ -392,7 +392,14 @@ impl ShaleApp {
                                     Err(e) => self.toast(format!("Could not create the vault: {e}")),
                                 }
                             }
-                        })
+                        });
+                        // the same as F1 (DEV-020)
+                        ui.add_space(4.0);
+                        ui.horizontal(|ui| {
+                            if ui.button("Open user guide").on_hover_text("The guide is a vault: a copy of it is made in Shale's data folder, once per version, and opened (F1)").clicked() {
+                                self.open_user_guide();
+                            }
+                        });
                     });
                 });
                 self.welcome_vaults(ui);
