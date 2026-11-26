@@ -71,7 +71,7 @@ fn note_title(vault: &Vault, rel: &Path) -> String {
 }
 
 /// What separates the lines of a field's value: `\\` for an address, `\and` for authors.
-fn joiner(f: &Field) -> &'static str {
+pub(super) fn joiner(f: &Field) -> &'static str {
     if f.komavar.is_some() || f.command.is_none() {
         "\\\\"
     } else {

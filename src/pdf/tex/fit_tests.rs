@@ -15,7 +15,7 @@ fn kind(mapping: &str) -> KindManifest {
 fn tex_063_a_note_made_for_a_kind_fits_it_and_a_note_without_a_field_or_heading_says_what_is_missing() {
     let s = SetSettings::default();
     let book = kind("book");
-    let made = "---\nlatex-template: hs/thesis\ntitle: <T>\nauthor: <A>\n---\n# One\n";
+    let made = "---\nlatex-template: hs/thesis\ntitle: T\nauthor: A\n---\n# One\n";
     assert_eq!(fit(made, "hs", "thesis", &book, &s), Fit::MadeFor);
     assert_eq!(fit(made, "hs", "other", &book, &s), Fit::MadeForOther("hs/thesis".into()), "named for another kind");
     assert_eq!(fit(made, "other", "thesis", &book, &s), Fit::MadeForOther("hs/thesis".into()), "named for another set");
@@ -43,7 +43,7 @@ fn tex_063_a_note_made_for_a_kind_fits_it_and_a_note_without_a_field_or_heading_
 fn tex_070_a_title_heading_over_frames_is_no_chapter_so_a_slides_note_is_no_book() {
     let s = SetSettings::default();
     let book = kind("book");
-    let slides = "---\nlatex-template: hs/slides\ntitle: <Talk>\nauthor: <A>\n---\n# <Talk>\n\n## Outline\n\n## Results\n";
+    let slides = "---\nlatex-template: hs/slides\ntitle: Talk\nauthor: A\n---\n# Talk\n\n## Outline\n\n## Results\n";
     assert_eq!(fit(slides, "hs", "thesis", &book, &s), Fit::Missing("# chapter headings".into()), "the first # only says the title again");
     assert_eq!(fit(slides, "hs", "b", &kind("beamer"), &s), Fit::MadeForOther("hs/slides".into()), "it is still a deck");
     // a # that is not the title is a chapter, also when it is the only one, and the title may differ in case
@@ -63,3 +63,27 @@ fn tex_064_every_fit_has_a_mark_and_a_hover_text_that_names_the_other_kind_or_wh
     assert_eq!(Fit::MadeForOther("hs/b".into()).hover(), "The note was made for hs/b; it can still be exported with this kind");
     assert_eq!(Fit::Missing("author".into()).hover(), "The note is missing: author");
 }
+
+// spec: TEX-090
+#[test]
+fn tex_090_a_placeholder_value_counts_as_missing_and_is_named_by_the_warning() {
+    for yes in ["<Title>", "  <Titel der Arbeit> ", "<Sheet number>"] {
+        assert!(is_placeholder(yes), "{yes}");
+    }
+    for no in ["", "<>", "Title", "Sheet <n>", "<a> and <b>", "<b>bold</b>", "a < b > c"] {
+        assert!(!is_placeholder(no), "{no}");
+    }
+    let s = SetSettings::default();
+    let book = kind("book");
+    let starter = "---\nlatex-template: hs/thesis\ntitle: <Title>\nauthor: <Author>\n---\n# One\n";
+    assert_eq!(fit(starter, "hs", "thesis", &book, &s), Fit::Missing("title, author".into()), "a fresh starter is not made for its kind until its fields are filled in");
+    assert_eq!(fit(&starter.replace("<Title>", "Real"), "hs", "thesis", &book, &s), Fit::Missing("author".into()));
+    assert_eq!(fit(&starter.replace("<Title>", "Real").replace("<Author>", "Ada"), "hs", "thesis", &book, &s), Fit::MadeFor);
+    // a list of values: one real one fills the field, placeholders alone do not
+    let two = "---\ntitle: T\nauthor:\n  - <Author>\n  - Ada\n---\n# One\n";
+    assert_eq!(fit(two, "hs", "thesis", &book, &s), Fit::Fits);
+    assert_eq!(fit(&two.replace("Ada", "<Second>"), "hs", "thesis", &book, &s), Fit::Missing("author".into()));
+    // the set's author fills a placeholder author
+    assert_eq!(fit(&starter.replace("<Title>", "T"), "hs", "thesis", &book, &SetSettings { author: "Ada".into(), ..s }), Fit::MadeFor);
+}
+

@@ -4,6 +4,14 @@
 
 use super::sets::{KindManifest, Mapping, SetSettings};
 
+/// Whether a front matter value is still a placeholder (TEX-090): text in angle brackets as a
+/// starter writes it (`<Title>`, `<Titel der Arbeit>`), with no bracket inside. A person has not
+/// filled it in; it counts as missing, though it is exported as it stands.
+pub(super) fn is_placeholder(value: &str) -> bool {
+    let t = value.trim();
+    t.len() > 2 && t.starts_with('<') && t.ends_with('>') && !t[1..t.len() - 1].contains(['<', '>'])
+}
+
 /// What a note is to a kind.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(super) enum Fit {
@@ -72,8 +80,8 @@ fn headings(text: &str) -> Vec<(usize, String)> {
 }
 
 /// The fit of the note `text` to the kind `kind_id` of the set `set_id`. A required field has a value
-/// when the front matter gives one (a placeholder counts), the field has a default, or the set's
-/// settings fill it (`author`, `department`). The headings must have the shape the mapping expects
+/// when the front matter gives one (a placeholder does not, TEX-090), the field has a default, or the
+/// set's settings fill it (`author`, `department`). The headings must have the shape the mapping expects
 /// (TEX-070): a book needs a `#` chapter besides a first `#` that only repeats the title, so a slides
 /// note (a title `#` over `##` frames) is not a book.
 pub(super) fn fit(text: &str, set_id: &str, kind_id: &str, kind: &KindManifest, settings: &SetSettings) -> Fit {
@@ -82,7 +90,7 @@ pub(super) fn fit(text: &str, set_id: &str, kind_id: &str, kind: &KindManifest, 
         .fields
         .iter()
         .filter(|f| f.required && f.default.is_empty())
-        .filter(|f| !props.iter().any(|(k, v)| *k == f.key.to_lowercase() && v.iter().any(|x| !x.trim().is_empty())))
+        .filter(|f| !props.iter().any(|(k, v)| *k == f.key.to_lowercase() && v.iter().any(|x| !x.trim().is_empty() && !is_placeholder(x))))
         .filter(|f| !(f.key == "author" && !settings.author.is_empty()) && !(f.key == "department" && !settings.department.is_empty()))
         .map(|f| f.key.clone())
         .collect();

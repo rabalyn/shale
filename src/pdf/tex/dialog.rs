@@ -286,6 +286,18 @@ impl TexExport {
         }
     }
 
+    /// The fields of the kind whose box still holds a placeholder such as `<Title>` (TEX-090), by
+    /// label without its hint in parentheses. They are exported as they stand; the dialog says so.
+    pub fn placeholder_fields(&self) -> Vec<String> {
+        let Some(kind) = self.current_kind() else { return vec![] };
+        let filled = |key: &str| self.values.get(key).is_some_and(|v| fit::is_placeholder(v));
+        let name = |f: &sets::Field| {
+            let label = if f.label.is_empty() { &f.key } else { &f.label };
+            label.split_once(" (").map_or(label.as_str(), |(n, _)| n).to_string()
+        };
+        kind.fields.iter().filter(|f| filled(&f.key)).map(name).collect()
+    }
+
     /// Whether the kind has a table of contents to switch on (TEX-009).
     pub fn kind_has_toc(&self) -> bool {
         self.current_kind().is_some_and(|k| matches!(k.mapping, Mapping::Article | Mapping::Book))
@@ -517,6 +529,10 @@ impl TexExport {
                 ui.end_row();
             }
         });
+        let unfilled = self.placeholder_fields();
+        if !unfilled.is_empty() {
+            rec("placeholders", crate::theme::problem(ui, format!("Still a placeholder: {}. It goes into the PDF as it stands; type the value in its box, or in the note's properties.", unfilled.join(", "))));
+        }
         if self.folder {
             rec("folder-kinds", ui.label(muted(&format!("{ONLY_ARTICLES_AND_BOOKS}."))));
         }

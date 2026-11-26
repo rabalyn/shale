@@ -657,8 +657,10 @@ always exported with the built-in engine.
   the note was made for this kind (its `latex-template`), a **check mark** that the note has what the kind
   needs, a **hollow circle** that the note was made for another kind (hover the kind to see which; you
   can still export with this one), and a **warning sign** that something is missing (the hover says what:
-  a field without a value, or headings of the wrong shape).
-  A placeholder such as `<Title of the work>` counts as a value. A book needs a `#` chapter besides a
+  a field without a value, or headings of the wrong shape), or that the note is too long for a kind of one page (see "Poster, announcement and leaflet" below).
+  A placeholder such as `<Title of the work>`, as a new document from a template has it until you fill it in, is **no value**: the field counts as
+  missing, and under the fields a red line names every field that still holds a placeholder. It only warns: you can still export, and the
+  placeholder is printed as it stands. A book needs a `#` chapter besides a
   first `#` that only repeats the title, so a slides note, which is a title over `##` frames, is not
   a book; slides need `##` frames (or only `#` headings). In the dialog of a folder only the star and the hollow circle show.
 
@@ -676,7 +678,8 @@ template here…**, the document goes into it), and choose **New document from a
 - **Create** makes the note in the folder, named after the kind, and opens it. Its properties are
   `latex-template: <set>/<kind>` and **every field of the kind**: the label in angle brackets for you
   to replace (`title: <Title of the work>`), the chosen value for a list, and for the author and the
-  department what you gave in the guided setup. Below stand the headings the kind expects: chapters
+  department what you gave in the guided setup. Replace the placeholders in the properties (until you do, the export dialog names them and
+  the kind is marked with a warning sign; a list of values such as the reviewers has a single `<Reviewers>`: write one name per line instead). Below stand the headings the kind expects: chapters
   (`#`) for a thesis, `##` frames for slides, sections for a paper or a poster. The note is made for
   its kind: the export dialog opens on it with a star.
 - A set can ship its own starter notes, `starters/<kind>.md` in the set's folder, written by hand for

@@ -207,7 +207,16 @@ fn tex_062_the_files_next_to_the_starter_notes_are_found_for_the_vault_of_the_st
     assert!(starter_files(&dir.join("none")).is_empty());
 }
 
-// spec: TEX-061, TEX-063
+/// A starter with every placeholder value of its front matter (`key: <Label>`) filled in (TEX-090).
+pub(super) fn filled(text: &str) -> String {
+    let line = |l: &str| match l.split_once(": ") {
+        Some((key, value)) if super::fit::is_placeholder(value) => format!("{key}: Filled in"),
+        _ => l.to_string(),
+    };
+    text.lines().map(line).collect::<Vec<_>>().join("\n") + "\n"
+}
+
+// spec: TEX-061, TEX-063, TEX-090
 #[test]
 fn tex_061_every_starter_note_of_a_fixture_is_made_for_its_own_kind() {
     let root = fixtures_dir();
@@ -216,7 +225,8 @@ fn tex_061_every_starter_note_of_a_fixture_is_made_for_its_own_kind() {
         let set = read_set(&id, &root.join(&id)).unwrap();
         for (kind_id, text) in starters(&root.join(&id)) {
             let kind = &set.kinds.iter().find(|(k, _)| *k == kind_id).unwrap_or_else(|| panic!("{id}: starters/{kind_id}.md has no kind {kind_id}")).1;
-            assert_eq!(super::fit::fit(&text, &id, &kind_id, kind, &set.settings), super::fit::Fit::MadeFor, "{id}/{kind_id}: the starter is made for its kind");
+            // its placeholders are still to be filled in (TEX-090); filled in, it is made for its kind
+            assert_eq!(super::fit::fit(&filled(&text), &id, &kind_id, kind, &set.settings), super::fit::Fit::MadeFor, "{id}/{kind_id}: the starter is made for its kind");
             seen += 1;
         }
     }

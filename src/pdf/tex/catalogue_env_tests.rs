@@ -161,7 +161,8 @@ fn tex_catalogue_tex_062_exports_the_sample_note_through_every_kind_of_every_fet
             }
         }
         for (kind_id, text) in starters(&fetched.join(id)) {
-            notes.push((format!("{id}/{kind_id}.starter"), text, Some((id.clone(), kind_id))));
+            // the fit of a starter is of the note once its placeholders are filled in (TEX-090)
+            notes.push((format!("{id}/{kind_id}.starter"), filled(&text), Some((id.clone(), kind_id))));
         }
         sets.push((set, must_pass));
     }

@@ -967,6 +967,27 @@ fn tex_064_the_kind_list_marks_the_kinds_by_how_the_note_fits_and_opens_on_the_o
     assert!(!t.shows("\u{2713}") && !t.shows("\u{26a0}"), "{:?}", t.painted());
 }
 
+// spec: TEX-091
+#[test]
+fn tex_091_the_dialog_names_the_fields_that_still_hold_a_placeholder_and_export_stays_possible() {
+    let mut t = T::new("dlg-placeholder", usable());
+    put_fit_set(&t);
+    open_on(&mut t, "Work.md", "---\nlatex-template: hs/thesis\ntitle: <Title>\nauthor: <Author (the name)>\n---\n# One\n");
+    assert!(has(&t, "placeholders") && t.shows("Still a placeholder: title, author."), "{:?}", t.painted());
+    let tex = dialog(&t).tex.as_ref().unwrap();
+    assert_eq!(tex.placeholder_fields(), ["title", "author"]);
+    assert!(tex.can_export(&t.app.busy), "a placeholder warns, it does not block");
+    // the kind marks it missing (TEX-063)
+    assert!(t.shows("\u{26a0} Thesis"), "{:?}", t.painted());
+    // typing the value into its box takes it off the line
+    dialog_mut(&mut t).tex.as_mut().unwrap().values.insert("title".into(), "Real".into());
+    t.hl.frames(&mut t.app, 2);
+    assert!(t.shows("Still a placeholder: author."), "{:?}", t.painted());
+    // a note with every value has no line
+    open_on(&mut t, "Done.md", "---\nlatex-template: hs/thesis\ntitle: T\nauthor: A\n---\n# One\n");
+    assert!(!has(&t, "placeholders") && !t.shows("Still a placeholder"), "{:?}", t.painted());
+}
+
 // spec: TEX-033
 #[test]
 fn a_template_the_vault_does_not_have_is_said_in_the_dialog_with_what_is_used_instead() {

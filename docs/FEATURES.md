@@ -437,7 +437,7 @@ section of Settings → Keybindings that holds them.
 
 - **Which kinds fit the note, and new documents from a template** (TEX-064, TEX-070 to TEX-074, #707): in the kind list of the
   export dialog every kind has a mark: ★ the note was made for this kind (its `latex-template: <set>/<kind>`), ✓ the note has what the kind
-  needs (the required fields have a value, a placeholder counts, and the headings suit the kind: a book needs a `#` chapter besides a first
+  needs (the required fields have a value, a placeholder such as `<Title>` does not count (TEX-090) and the export dialog names the fields that still hold one (TEX-091), and the headings suit the kind: a book needs a `#` chapter besides a first
   `#` that only repeats the title, slides need `##` frames), ○ the note was made for another kind (its name on hover; the kind can still be
   used), ⚠ something is missing (the hover names it). The dialog opens on the kind the note was made for. The file list's menus have
   **New document from a template…** (below the list, or on a folder: **New document from a template here…**): a dialog lists the kinds
