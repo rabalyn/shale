@@ -401,6 +401,7 @@ mod tests {
                     "calendar-side",
                     "mail",
                     "keybindings",
+                    "keymap",
                     "settings-file",
                     "data-usage",
                     "social",
@@ -410,7 +411,7 @@ mod tests {
                     "search",
                     "start",
                 ];
-                assert!(known.contains(&view) || ["open:", "read-only:", "convert:"].iter().any(|p| view.starts_with(p)), "[{}] view {view}", r.name);
+                assert!(known.contains(&view) || view.starts_with("keymap:") || ["open:", "read-only:", "convert:"].iter().any(|p| view.starts_with(p)), "[{}] view {view}", r.name);
             }
             if let Some(v) = k("vault") {
                 assert!(root().join("docs/screenshots").join(v).is_dir(), "[{}] vault {v}", r.name);

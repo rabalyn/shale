@@ -4,7 +4,8 @@ Shale is a notes app for the Linux, macOS and Windows desktop (what differs per 
 and notes link to each other with `[[wiki links]]`. The screenshots below come from the app's
 built-in demo vault (`shale --screenshot out.png`); `docs/screenshots/regen.sh` makes them all
 again from the recipes in `docs/screenshots/recipes.conf`; the pictures live in the media folder of the
-[user guide](userguide/Start%20here.md), a vault you can open in Shale (`docs/userguide`), which explains every feature too.
+[user guide](userguide/Start%20here.md), a vault you can open in Shale (`docs/userguide`), which explains every feature too; its [glossary](userguide/Glossary.md) lists the features from A to Z with their keys and the
+section of Settings → Keybindings that holds them.
 
 ## Notes and links
 
@@ -19,6 +20,13 @@ again from the recipes in `docs/screenshots/recipes.conf`; the pictures live in 
   `![[photo.png|Sea at dusk]]`, else the file's link); a click on the caption opens the file.
   A picture embedded inside a line of text (`an icon ![[icon.png]] here`) is drawn in the line in the reading view and the
   PDF export, 0.9 of the line high and set a little below its baseline like a letter, as in the LaTeX export; the editor shows it as a picture of its own size.
+- **Image carousel** (#711, EDIT-142, EDIT-143): a quote that starts `> [!carousel] Title` and whose other lines are each one
+  picture (`> ![[a.png|Caption]]`, or `> ![alt](a.png)`) is shown in the reading view one picture at a time, at the size of its
+  link, with its caption, the buttons *Previous image* and *Next image*, a dot per picture and "2 / 6"; ← and → go through
+  the pictures while the pointer is over it, and they go round at the ends. The shown picture is not saved in the note. The
+  Markdown stays as written, so other editors show a quote with all the pictures; the PDF, LaTeX, Word and site exports show every
+  picture in order with its caption (PDF-040, TEX-060, DOCX-018, SITE-083). The editor's rendered state has the same carousel (EDIT-144): one picture
+  with the buttons below it; the cursor in the quote shows its lines as written, and ← and → work under the pointer while the text has no keyboard.
 
 ![A picture with its resize buttons](userguide/z_media/screenshots/image-resize.png)
 
@@ -437,6 +445,27 @@ again from the recipes in `docs/screenshots/recipes.conf`; the pictures live in 
 ![The Appearance tab of Settings with the theme list open](userguide/z_media/screenshots/settings-appearance.png)
 
 ![The window in the light theme Catppuccin Latte](userguide/z_media/screenshots/theme-latte.png)
+
+## Keymap: every shortcut on the keyboard
+
+The **Keymap** tab (the keyboard icon in the ribbon, after Feeds, or Ctrl+Shift+Y, macOS: Cmd+Shift+Y) draws the keyboard
+with the actions on each key, for a system (Linux, Windows or macOS, the running one first) and a layer: no
+modifier, Shift, Ctrl (Cmd), Alt (Option), Ctrl+Shift, Alt+Shift, Ctrl+Alt and every other combination (click the
+modifier keys of the drawing, or hold them: holding Ctrl, Alt, Shift or Cmd shows that layer while you hold). An ANSI
+or an ISO keyboard can be chosen. Each key shows up to two chips coloured by the kind of action (moving around, notes
+and app, formatting and folding, ribbon and sidebars, mail, text editing, vim, drawing; the legend switches a kind
+off and shows how many actions of it are on this layer), `+n` for more, `»` for the first key of a sequence such as
+`Space f f`; a key you changed has an outline, a fixed key of the program (text editing, vim normal mode, the drawing
+tools, the zoom) a paler chip, and a key the system keeps for itself (Cmd+H on a Mac, Alt+Tab, the Super key) is hatched in
+red and says what takes it. The keys are the live ones: a change you make in Settings is on the keyboard at once.
+A click on a key lists everything on it, on this layer and on every other, with scope and binding, and **Change** goes
+to the row of the action in Settings → Keybindings and starts recording its new keys. The same keyboard is in
+Settings → Keybindings behind the **Keyboard** switch (the **List** switch is the list of the actions).
+
+![The Keymap tab: the Ctrl layer on Linux](userguide/z_media/screenshots/keymap-linux-ctrl.png)
+
+Every layer of every system as a picture is in [KEYMAP.md](KEYMAP.md); the same keyboard as a web page, with your own
+`[keybindings]` pasted into it, is at <https://rabalyn.github.io/shale/> (and a file of every release, `shale-keymap-<version>.html`).
 
 ## Keyboard only: sidebar, file list and vim-style editing
 
@@ -993,6 +1022,8 @@ key or a passphrase, never looks a key up on the network by itself, and tells yo
 ## Importing e-mails, events and files (for project tracking)
 
 ![Import dialog](userguide/z_media/screenshots/import-dialog.png)
+
+- **Add files…** opens the file picker (PICK-001, IMP-075): several files at once, with the kinds of the import as filters; the typed path stays.
 
 - Drag e-mails from Thunderbird, events from a calendar (Shale's own or another program), `.eml`
   or `.ics` files, or any other files (plans, PDFs…) onto the window. The ribbon's Import button
@@ -1615,12 +1646,15 @@ Whatever runs longer than a moment says what it does, cannot be started twice an
   when a query takes longer than two seconds (JOB-038, #622); Cancel stops it and the last list stays.
   ![The indicator with two tasks listed](userguide/z_media/screenshots/busy-indicator.png)
 - **Known vaults** (VAULT-029, VAULT-031, VAULT-040, CFG-075, #582): the global `config.toml` keeps a list of the vaults Shale has opened, each with a name (by default the folder's name, local to the computer) and its canonical path, so a folder is never listed twice and the list has no length cap. It replaces the recent list and is converted from it at the first start. A vault is added when it has loaded (also one from `--vault` or a second start, never one that failed to load). The start screen lists the names; the window title shows the name of the open vault, with the parent folder after it when two known vaults have the same name.
-- **Vault dropdown** (VAULT-030, VAULT-032 to VAULT-034, VAULT-038, VAULT-039, #583): the vault switcher, a framed dropdown button always at the bottom of the left sidebar (vault icon, name and ▾; an icon of the ribbon while the sidebar is hidden, #693), opens a list of the known vaults, the open one marked, then **Open…** and **Create…**. A click or Enter opens a vault; arrows, Enter and Esc work. A right-click on a vault offers **Rename** (an empty name is refused). Open… and Create… use the app's own folder picker (a path field, the folders below, Up); Create takes an empty folder (hidden files do not count; a new path is made), can start with sample notes, and offers to open a folder with content instead. A vault whose folder is missing is greyed out in the list and on the start screen with **Locate…** (pick the new folder, the name stays) and **Forget**, and Shale never makes that folder again by itself. A folder inside a known vault, or around one, is allowed and warned about once. A right-click on a vault also offers **Close** (VAULT-035, VAULT-044, #584): the vault is forgotten (its notes stay) and a question asks whether to remove `.shale/` and `.trash/` too (both off by default; there is no system trash, they are deleted for good; notes and `.git` are never touched). **Close current vault** is the last line of the list and the quick switcher has a "Switch vault" command that shows the list. Closing or switching saves all buffers, waits for a running sync without freezing the window (30 s at most, with Cancel), drops everything of the old vault (VAULT-036, VAULT-037) and keeps mail, calendar and the global settings.
+- **Vault dropdown** (VAULT-030, VAULT-032 to VAULT-034, VAULT-038, VAULT-039, #583): the vault switcher, a framed dropdown button always at the bottom of the left sidebar (vault icon, name and ▾; an icon of the ribbon while the sidebar is hidden, #693), opens a list of the known vaults, the open one marked, then **Open…** and **Create…**. A click or Enter opens a vault; arrows, Enter and Esc work. A right-click on a vault offers **Rename** (an empty name is refused). Open… and Create… choose the folder with the file picker (PICK-001: the dialog of the system first, else Shale's own picker, ADR-0043); Create takes an empty folder (hidden files do not count; a new path is made), can start with sample notes, and offers to open a folder with content instead. A vault whose folder is missing is greyed out in the list and on the start screen with **Locate…** (pick the new folder, the name stays) and **Forget**, and Shale never makes that folder again by itself. A folder inside a known vault, or around one, is allowed and warned about once. A right-click on a vault also offers **Close** (VAULT-035, VAULT-044, #584): the vault is forgotten (its notes stay) and a question asks whether to remove `.shale/` and `.trash/` too (both off by default; there is no system trash, they are deleted for good; notes and `.git` are never touched). **Close current vault** is the last line of the list and the quick switcher has a "Switch vault" command that shows the list. Closing or switching saves all buffers, waits for a running sync without freezing the window (30 s at most, with Cancel), drops everything of the old vault (VAULT-036, VAULT-037) and keeps mail, calendar and the global settings.
 
   ![The vault switcher and its dropdown](userguide/z_media/screenshots/vault-switcher.png)
 - **Start screen** (VAULT-006, VAULT-022, CFG-083, #686): the setting **Reopen the last vault at start** (Settings → Vault, `reopen_last_vault`, on by default) decides whether Shale opens the vault opened last or always starts on the start screen. Below the box for opening or creating a vault, the start screen lists the known vaults, the one opened last first, each as a link with its name and its folder; one click opens it. A vault whose folder is missing is greyed out with "folder not found" and **Forget**; when it is the vault opened last, a line says "The vault opened last, ‹path›, was not found".
 
   ![The start screen with the known vaults](userguide/z_media/screenshots/start-screen.png)
+- **File picker** (PICK-001 to PICK-011, #690, #688, ADR-0043): every place that needs a path asks one picker: Open…, Create… and Locate… for a vault, the library folders, the template sets and logos of the LaTeX export, the attachments of a mail, the place of a PDF, book or Word export (**Browse…**), the start screen (**Choose…**) and the Import dialog (**Add files…**, several files at once, the kinds of the import as filters). It opens the dialog of the system first (the xdg-desktop-portal on Linux, the native one on Windows and macOS; the window keeps drawing), and Shale's own picker where there is none or when **Settings → Vault → Use the system's file dialog** is off. Shale's own picker has a path field, shortcuts (home, Desktop, Documents, Downloads, Pictures, Videos, Music, your vaults, your library folders, the drives or mounted volumes), folders and files, several files, kinds of file and a **New folder** field that makes a folder inside the shown one and uses it (a name Windows would not take is refused with the reason; a name that exists offers **Use that folder**).
+
+  ![Shale's own file picker](userguide/z_media/screenshots/file-picker.png)
 - **Opening a vault** (NET-019, #513): a vault is read on a background thread. While it loads, the start screen shows a spinner, "Opening ‹folder›…" and **Cancel** (a vault on a slow network share or an online-only folder no longer freezes the window); the main window appears when the vault has arrived. This covers the last vault at start, `--vault`, a folder a second start hands over, the user guide and Open or Create in the start dialog.
 - **Git and installs** (#526, JOB-024 to JOB-030): the LFS downloads, the snapshots and reads of the file history (listed in the indicator only
   after two seconds), the "Turn on sync" wizard and its moves of `.git`, the install, update and removal of Shale's own git and of the TeX Live,
@@ -1638,6 +1672,7 @@ Whatever runs longer than a moment says what it does, cannot be started twice an
 Ctrl is Cmd on macOS. No default key is one that the system reserves (the app menu's Cmd+H, AltGr on Windows, the workspace keys of the Linux desktops), so macOS has other keys for six actions, named in the rows below; a key you set yourself is never refused for that reason. The keys below are the defaults of the shortcuts that can be changed in **Settings → Keybindings** (Change replaces the keys of an action, Add gives it one more, Clear leaves it without a key)
 (everywhere, file list, search results, mail view, note view, vim normal mode; a key that another action uses asks whether to overwrite it: Yes takes it from that action, No changes nothing).
 Text editing keys and vim keys are fixed.
+The user guide's [glossary](userguide/Glossary.md) lists every feature from A to Z with its keys and the Keybindings section they are in.
 
 | Keys | Action |
 |---|---|
@@ -1646,6 +1681,7 @@ Text editing keys and vim keys are fixed.
 | Ctrl+E | Edit / reading view |
 | Ctrl+, | Settings |
 | Ctrl+Shift+D | Data usage: what Shale keeps on disk, and its caches |
+| Ctrl+Shift+Y | Keymap: the keyboard drawn with every shortcut, by system and layer of modifiers (a main-area tab, also the keyboard icon of the ribbon; the same keyboard is in Settings → Keybindings → Keyboard). Change on a key goes to its row. Definable (macOS: Cmd+Shift+Y) |
 | Ctrl+Shift+PageUp / Ctrl+Shift+PageDown | Previous / next message of the thread of the note (the mails with the same thread-id, by date; nothing happens at the ends, without a thread or in a dialog) |
 | Ctrl+Shift+T | Thread overview: opens the Thread view in the right sidebar and gives it the keyboard (↑ ↓ move, Enter jumps, Esc returns to the note) |
 | F1 | Open the user guide (built into Shale, unpacked into its data folder and opened as a vault) |
