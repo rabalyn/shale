@@ -871,7 +871,7 @@ fn pdf_033_the_plan_puts_the_front_matter_first_without_a_number_and_the_appendi
 fn pdf_041_the_built_in_book_has_one_list_of_the_abbreviations_of_all_its_chapters_at_the_marker() {
     let one = "# One {#sec:one}\n\n```abbreviations\nml: ML | Machine Learning\n```\n\nWe use @abbr:ml here.\n";
     let two = "# Two {#sec:two}\n\n![[plot.png|First plot]]{#fig:one}\n\n![[plot.png|Second plot]]{#fig:two}\n\n```abbreviations\ncpu: CPU | Central Processing Unit\n```\n\nSee @abbr:ml and @abbr:cpu.\n\n<!-- shale: list-of-abbreviations -->\n\nAfter the marker.\n";
-    let (v, d) = thesis_book("abbr", "", &[("Thesis/One.md", one), ("Thesis/Two.md", two)]);
+    let (v, _d) = thesis_book("abbr", "", &[("Thesis/One.md", one), ("Thesis/Two.md", two)]);
     let opts = ExportOptions { toc: true, toc_break: false, ..thesis_opts() };
     let m = made(&v, &opts);
     assert!(m.warnings.is_empty(), "{:?}", m.warnings);
@@ -882,5 +882,4 @@ fn pdf_041_the_built_in_book_has_one_list_of_the_abbreviations_of_all_its_chapte
     let list = &t[t.rfind("List of Abbreviations").unwrap()..];
     assert!(list.find("CPU").unwrap() < list.find("ML").unwrap() && list.find("ML").unwrap() < list.find("After the marker.").unwrap(), "both definitions in the one list: {list}");
     assert!(!t.contains("```") && !t.contains("shale: list"), "{t}");
-    clean(&d);
 }

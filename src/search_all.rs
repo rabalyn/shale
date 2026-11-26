@@ -1280,7 +1280,7 @@ mod tests {
 
     /// A vault with a formula SVG that two notes embed, one that none embeds, an SVG that is no
     /// formula SVG (its text says "alpha" and "zebra") and a note that only names the first.
-    fn formula_fixture() -> (Vault, std::path::PathBuf) {
+    fn formula_fixture() -> (Vault, test_dir::TestDir) {
         let (_, dir) = fixture();
         write_formula(&dir, "Formulas/a.svg", "\\alpha + x^2");
         write_formula(&dir, "Formulas/unused.svg", "\\beta^2");

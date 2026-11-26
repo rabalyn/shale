@@ -673,12 +673,10 @@ mod tests {
     // spec: NAV-075
     #[test]
     fn nav_075_the_sidebar_lists_a_formula_svg_with_its_notes_and_each_hit_opens_what_it_names() {
-        let d = std::env::temp_dir().join(format!("shale-search-formula-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&d);
-        std::fs::create_dir_all(&d).unwrap();
+        let d = test_dir::TestDir::new("search-formula");
         std::fs::write(d.join("f.svg"), crate::math::svg::write("\\alpha + x^2", false, "Uses.md").unwrap()).unwrap();
         std::fs::write(d.join("Uses.md"), "# Uses\nSee ![[f.svg]]\n").unwrap();
-        let mut app = ShaleApp::build(Options { screenshot: None, vault: Some(d.clone()), view: None, keys: None }, false);
+        let mut app = ShaleApp::build(Options { screenshot: None, vault: Some(d.to_path_buf()), view: None, keys: None }, false);
         let ctx = egui::Context::default();
         let mut t = 0.0;
         let texts = std::cell::RefCell::new(Vec::<String>::new());
@@ -714,6 +712,5 @@ mod tests {
         app.actions.clear();
         press(&mut frame, &mut app, Key::Enter, Modifiers::NONE);
         assert!(matches!(app.actions.pop(), Some(Action::GotoMatch { rel, line: 1, col: 4 }) if rel == Path::new("Uses.md")));
-        let _ = std::fs::remove_dir_all(&d);
     }
 }

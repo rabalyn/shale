@@ -3133,7 +3133,7 @@ pub(crate) mod tests {
     }
 
     /// The sample vault with the formula SVGs `files` (name, TeX) and a plain SVG, `plain.svg`.
-    fn formula_vault(files: &[(&str, &str)]) -> (Vault, std::path::PathBuf) {
+    fn formula_vault(files: &[(&str, &str)]) -> (Vault, test_dir::TestDir) {
         let (_, d) = vault();
         for (name, tex) in files {
             std::fs::write(d.join(name), crate::math::svg::write(tex, false, "Welcome.md").unwrap()).unwrap();

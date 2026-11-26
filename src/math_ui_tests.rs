@@ -40,7 +40,7 @@ fn texts(shapes: &[egui::epaint::ClippedShape]) -> Vec<(String, Rect)> {
 struct W {
     app: ShaleApp,
     hl: Headless,
-    _dir: test_dir::TestDir,
+    dir: test_dir::TestDir,
 }
 
 impl W {
@@ -59,7 +59,7 @@ impl W {
         app.cfg.date_prefix_new_notes = false;
         app.cfg.cursor_blink = false;
         app.open(Path::new("A.md"), false);
-        let mut w = W { app, hl: Headless::new(), _dir: dir };
+        let mut w = W { app, hl: Headless::new(), dir };
         w.hl.frames(&mut w.app, 4);
         w
     }
@@ -369,9 +369,7 @@ fn edit_146_an_svg_that_is_no_formula_svg_a_missing_one_and_tex_that_does_not_ty
 // spec: EDIT-146, LINK-013
 #[test]
 fn edit_146_the_outline_draws_the_tex_of_a_formula_svg_in_a_heading() {
-    let dir = std::env::temp_dir().join(format!("shale-math-outline-{}", std::process::id()));
-    let _ = std::fs::remove_dir_all(&dir);
-    std::fs::create_dir_all(&dir).unwrap();
+    let dir = test_dir::TestDir::new("math-outline");
     std::fs::write(dir.join("f.svg"), svg_of("E = mc^2")).unwrap();
     let title = "Energy ![[f.svg]] and more";
     let links: Vec<_> = crate::markdown::find_links(title).into_iter().map(|l| (l, true)).collect();
@@ -399,7 +397,6 @@ fn edit_146_the_outline_draws_the_tex_of_a_formula_svg_in_a_heading() {
     // without the scope the embed is not math
     let job = crate::editor::outline_job(title, &links, 14.0);
     assert!(job.sections.iter().all(|s| !crate::math::paint::is_hidden_formula(&s.format) || s.leading_space == 0.0));
-    let _ = std::fs::remove_dir_all(&dir);
 }
 
 // spec: EDIT-146, EDIT-016

@@ -2,17 +2,13 @@
 
 use super::svg::{cached, embedded, embeds_of, is_svg_target, read, read_file, reads_of, write, Scope, NAMESPACE};
 use crate::markdown::find_links;
-use std::path::PathBuf;
 
 fn svg(tex: &str, display: bool) -> String {
     String::from_utf8(write(tex, display, "Notes/Thesis.md").unwrap()).unwrap()
 }
 
-fn tmp(tag: &str) -> PathBuf {
-    let d = std::env::temp_dir().join(format!("shale-svg-{tag}-{}", std::process::id()));
-    let _ = std::fs::remove_dir_all(&d);
-    std::fs::create_dir_all(&d).unwrap();
-    d
+fn tmp(tag: &str) -> test_dir::TestDir {
+    test_dir::TestDir::new(&format!("svg-{tag}"))
 }
 
 // spec: EDIT-145
@@ -137,7 +133,6 @@ fn edit_146_the_cache_reads_a_file_once_and_again_when_it_changed() {
     std::fs::remove_file(&path).unwrap();
     assert_eq!(cached(&path), None);
     assert_eq!(cached(&dir.join("never.svg")), None);
-    let _ = std::fs::remove_dir_all(&dir);
 }
 
 // spec: EDIT-146
@@ -147,7 +142,6 @@ fn edit_146_tex_that_does_not_typeset_is_no_formula_for_the_cache() {
     let path = dir.join("bad.svg");
     std::fs::write(&path, "<svg xmlns=\"http://www.w3.org/2000/svg\"><metadata><shale:math xmlns:shale=\"urn:shale:formula:1\" version=\"1\">\\nope{</shale:math></metadata></svg>").unwrap();
     assert_eq!(cached(&path), None);
-    let _ = std::fs::remove_dir_all(&dir);
 }
 
 // spec: EDIT-146
@@ -174,7 +168,6 @@ fn edit_146_the_scope_names_the_formula_svgs_by_target_and_gives_back_the_one_be
     }
     assert!(embedded("f.svg").is_none());
     assert!(is_svg_target("a/b.SVG") && is_svg_target("é.svg") && !is_svg_target("a.png") && !is_svg_target(".svg") && !is_svg_target("svg"));
-    let _ = std::fs::remove_dir_all(&dir);
 }
 
 // spec: NAV-075
@@ -189,5 +182,4 @@ fn nav_075_read_file_reads_a_formula_svg_and_leaves_every_other_file_unparsed() 
     assert!(read_file(&d.join("pic.svg")).is_none(), "no namespace: no formula SVG");
     assert!(read_file(&d.join("broken.svg")).is_none(), "the namespace without a formula");
     assert!(read_file(&d.join("missing.svg")).is_none());
-    let _ = std::fs::remove_dir_all(&d);
 }
