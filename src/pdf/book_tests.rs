@@ -991,3 +991,23 @@ fn dev_052_the_sample_thesis_of_the_guide_exports_as_a_book_without_a_warning() 
     assert!(pages[intro].contains("1 / "), "chapter 1 is page 1: {}", pages[intro]);
     clean(&d);
 }
+
+// spec: BOOK-023
+#[test]
+fn book_023_a_comment_is_in_no_chapter_of_the_book_but_a_percent_sign_in_code_is() {
+    let files = [
+        ("Book/Book.md", "Intro %%INTROSECRET%% words\n"),
+        ("Book/One.md", "# One\n\nFirst %%ONESECRET%% chapter\n\n%%\nBLOCKONE\n%%\n"),
+        ("Book/Two.md", "# Two\n\nSecond chapter\n\n`%%CODESPAN%%`\n\n```\n%%CODEFENCE%%\n```\n\n%%TWOSECRET%%\n"),
+    ];
+    let (v, d) = vault_with("comments", &files);
+    let m = crate::pdf::book_export::export_book_made(&v, Path::new("Book"), &opts(), None).unwrap();
+    let t = crate::pdf::thesis_tests::drawn(&m.bytes);
+    for gone in ["INTROSECRET", "ONESECRET", "BLOCKONE", "TWOSECRET"] {
+        assert!(!t.contains(gone), "{gone} is in the book: {t}");
+    }
+    for kept in ["Intro", "First", "chapter", "CODESPAN", "CODEFENCE"] {
+        assert!(t.contains(kept), "{kept} is not in the book: {t}");
+    }
+    clean(&d);
+}

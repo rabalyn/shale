@@ -310,6 +310,8 @@ fn cuts(text: &str, links: &[(LinkSpan, bool)], min: usize) -> Vec<Cut> {
         let lines = markdown::lines_with_offsets(text);
         inside.extend(markdown::align_blocks(text).into_iter().map(|w| lines[w.open].0..lines[w.close].0 + lines[w.close].1.len()));
     }
+    // a comment is dimmed in one piece (EDIT-156)
+    inside.extend(markdown::comments::find(text).into_iter().filter(|r| text[r.clone()].contains('\n')));
     inside.sort_by_key(|r| r.start);
     let (mut next, mut reach) = (0, 0);
     let (mut in_front, mut in_code, mut after_blank) = (false, false, false);
@@ -547,6 +549,15 @@ fn format_chunk(text: &str, input: &Input, defined: &HashSet<String>, fonts: &Ed
         }
     }
 
+    // a comment is dimmed text, with nothing of a link, a tag or a mark in it (EDIT-156)
+    for r in markdown::comments::find(text) {
+        set(&mut fmts, r, |f| {
+            f.dim = true;
+            f.link = 0;
+            f.tag = false;
+            f.highlight = false;
+        });
+    }
     // the preview: hide the markup of the lines that are not raw; the flag goes either way
     for (li, (off, line)) in markdown::lines_with_offsets(text).into_iter().enumerate() {
         let raw = raw_lines.as_ref().is_none_or(|r| r.contains(&li));
@@ -785,6 +796,23 @@ mod tests {
             for text in variants().into_iter().rev() {
                 check(&mut cache, &text, raws[3].clone());
             }
+        }
+    }
+
+    // spec: EDIT-156
+    #[test]
+    fn edit_156_a_comment_over_a_blank_line_is_never_cut_and_is_dimmed_as_one() {
+        let text = "one\n\n%%\nfirst\n\nsecond\n\nthird\n%%\n\nlast\n";
+        let inside = text.find("%%").unwrap()..text.rfind("%%").unwrap();
+        for c in cuts(text, &[], 0) {
+            assert!(!(inside.start < c.byte && c.byte <= inside.end), "a cut at {} is in the comment", c.byte);
+        }
+        let (job, _) = highlight_with_math(text, &[], &fonts(), &[], None);
+        let faint = theme::palette().faint;
+        for word in ["first", "second", "third"] {
+            let at = text.find(word).unwrap();
+            let s = job.sections.iter().find(|s| s.byte_range.start.0 <= at && at < s.byte_range.end.0).unwrap();
+            assert_eq!(s.format.color, faint, "{word}");
         }
     }
 

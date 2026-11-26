@@ -4,6 +4,12 @@
 use std::ops::Range;
 
 pub mod citations;
+pub mod comments;
+#[cfg(test)]
+mod comments_tests;
+#[cfg(test)]
+mod comments_ui_tests;
+pub mod export_prep;
 pub mod labels;
 
 /// A link found in a note: `[[Target]]`, `[[Target|Alias]]`, `[[Target#Heading]]`,
@@ -261,6 +267,11 @@ pub fn find_links(text: &str) -> Vec<LinkSpan> {
             }
             i += 1;
         }
+    }
+    // a link in a comment is no link (EDIT-157)
+    let comments = comments::find(text);
+    if !comments.is_empty() {
+        out.retain(|l| !comments::contains(&comments, l.range.start));
     }
     out
 }
