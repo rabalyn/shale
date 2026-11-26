@@ -141,8 +141,7 @@ mod tests {
     // spec: JOB-001, PDF-002
     #[test]
     fn background_rendering_becomes_ready() {
-        let dir = std::env::temp_dir().join(format!("shale-pdfview-{}", std::process::id()));
-        std::fs::create_dir_all(&dir).unwrap();
+        let dir = test_dir::TestDir::new("pdfview");
         let f = dir.join("s.pdf");
         std::fs::write(&f, sample_pdf()).unwrap();
         let ctx = egui::Context::default();
@@ -161,6 +160,5 @@ mod tests {
             }
             _ => panic!("PDF should render"),
         }
-        let _ = std::fs::remove_dir_all(&dir);
     }
 }

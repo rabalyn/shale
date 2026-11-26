@@ -844,8 +844,8 @@ mod fake {
     fn export_shows_that_it_is_working_and_cancel_stops_the_compile_and_closes_the_dialog() {
         let mut t = T::new("dlg-cancel", usable());
         put_set(&t);
-        let marker = std::env::temp_dir().join(format!("shale-dlg-cancel-{}", std::process::id()));
-        let _ = std::fs::remove_file(&marker);
+        let marker_dir = test_dir::TestDir::new("dlg-cancel");
+        let marker = marker_dir.join("marker");
         let f = crate::pdf::tex::compile_tests::fake::Fake::new("cancel");
         crate::pdf::tex::compile_tests::fake::script(&f.dir.join("bin"), "lualatex", &format!("touch '{0}.started'; sleep 30; touch '{0}'", marker.display()));
         t.app.tex.detection = Some(found(Ok(f.engine()), Err("not installed"), None));
@@ -870,7 +870,6 @@ mod fake {
         until(&mut t, "the task has ended", |t| t.app.busy.list().is_empty());
         std::thread::sleep(Duration::from_millis(500));
         assert!(!marker.exists(), "the compile was killed, not waited for");
-        let _ = std::fs::remove_file(marker.with_extension("started"));
         assert!(!t.dir.join("exports/Plan.pdf").exists());
     }
 }
@@ -967,8 +966,7 @@ fn a_job_that_crashed_is_an_error_in_the_dialog_and_a_dropped_job_asks_the_compi
 fn save_the_tex_says_when_the_folder_cannot_be_made_and_a_note_names_its_template_as_set_slash_kind() {
     use super::dialog::{note_choice, save_tex, Failure};
     use super::writer::Document;
-    let dir = std::env::temp_dir().join(format!("shale-save-tex-{}", std::process::id()));
-    let _ = std::fs::remove_dir_all(&dir);
+    let dir = test_dir::TestDir::new("save-tex");
     std::fs::create_dir_all(&dir).unwrap();
     std::fs::write(dir.join("in-the-way"), "a file").unwrap();
     let failure =
@@ -978,7 +976,6 @@ fn save_the_tex_says_when_the_folder_cannot_be_made_and_a_note_names_its_templat
     let ok = save_tex(&failure, &dir.join("out.pdf")).unwrap();
     assert_eq!(ok, dir.join("out-tex"));
     assert_eq!(std::fs::read_to_string(ok.join("main.tex")).unwrap(), "\\documentclass{x}");
-    let _ = std::fs::remove_dir_all(&dir);
     let props = |text: &str| crate::markdown::front_matter_values(text);
     assert_eq!(note_choice(&props("---\nlatex-template: tuda / thesis\n---\n")), Some(("tuda".to_string(), "thesis".to_string())));
     assert_eq!(note_choice(&props("---\nlatex-template: tuda\n---\n")), None, "a set with no kind is no choice");

@@ -10,6 +10,7 @@ use crate::pdf::export::ExportOptions;
 use crate::vault::Vault;
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
+use test_dir::TestDir;
 
 pub(super) const RICH_NOTE: &str = include_str!("../../testdata/tex/rich-note.md");
 
@@ -23,9 +24,8 @@ pub(super) fn vault_in(dir: &Path, files: &[(&str, &[u8])]) -> Vault {
     Vault::open(dir).unwrap()
 }
 
-pub(super) fn temp_vault(tag: &str, files: &[(&str, &[u8])]) -> (Vault, PathBuf) {
-    static N: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
-    let dir = std::env::temp_dir().join(format!("shale-writer-{tag}-{}-{}", std::process::id(), N.fetch_add(1, std::sync::atomic::Ordering::SeqCst)));
+pub(super) fn temp_vault(tag: &str, files: &[(&str, &[u8])]) -> (Vault, TestDir) {
+    let dir = TestDir::new(&format!("writer-{tag}"));
     (vault_in(&dir, files), dir)
 }
 
@@ -53,10 +53,9 @@ pub(super) fn fields(pairs: &[(&str, &str)]) -> BTreeMap<String, String> {
 
 /// Write a note as a kind of the tuda set; the note is `Plan.md` of a vault that has `files` too.
 fn doc_with(text: &str, kind_id: &str, opts: &ExportOptions, given: &[(&str, &str)], files: &[(&str, &[u8])]) -> Result<Document, String> {
-    let (v, dir) = temp_vault("doc", &[&[("Plan.md", text.as_bytes())][..], files].concat());
+    let (v, _dir) = temp_vault("doc", &[&[("Plan.md", text.as_bytes())][..], files].concat());
     let set = tuda_set(SetSettings { accent: "9c".into(), ..SetSettings::default() });
     let out = write(&Request { vault: &v, rel: Path::new("Plan.md"), text, opts, set: &set, kind: kind(&set, kind_id), fields: &fields(given), fonts: None });
-    let _ = std::fs::remove_dir_all(dir);
     out
 }
 
@@ -236,11 +235,10 @@ fn headings_of_an_article_kind_are_levels_by_nesting_and_the_title_heading_is_no
     let t = doc("# Other\n## A\n", "pub");
     assert!(body_of(&t).contains("\\section{Other}\n\n\\subsection{A}"), "{t}");
     // the date prefix of the name is not part of the title (VAULT-025), the comparison ignores case
-    let (v, d) = temp_vault("prefix", &[("261117_Plan.md", b"# PLAN\n## A\n")]);
+    let (v, _d) = temp_vault("prefix", &[("261117_Plan.md", b"# PLAN\n## A\n")]);
     let set = tuda_set(SetSettings::default());
     let out = write(&Request { vault: &v, rel: Path::new("261117_Plan.md"), text: "# PLAN\n## A\n", opts: &ExportOptions::for_note(), set: &set, kind: kind(&set, "pub"), fields: &fields(&[("author", "A")]), fonts: None }).unwrap();
     assert!(out.tex.contains("\\title{Plan}") && body_of(&out.tex).contains("\\section{A}") && !body_of(&out.tex).contains("PLAN"), "{}", out.tex);
-    let _ = std::fs::remove_dir_all(d);
     // deeper than the commands go: the last ones repeat
     let t = doc("# A\n## B\n### C\n#### D\n##### E\n###### F\n", "pub");
     assert!(body_of(&t).contains("\\subsubsection{C}\n\n\\paragraph{D}\n\n\\subparagraph{E}\n\n\\subparagraph{F}"), "{t}");
@@ -281,12 +279,11 @@ fn department_lines(kind_id: &str) -> String {
 
 /// A note written as a kind of a tuda set whose department logo slot is filled or empty.
 fn doc_department(kind_id: &str, filled: bool, wanted: bool) -> String {
-    let (v, dir) = temp_vault("dept", &[("Plan.md", b"# Plan\ntext\n")]);
+    let (v, _dir) = temp_vault("dept", &[("Plan.md", b"# Plan\ntext\n")]);
     let mut set = tuda_set(SetSettings { accent: "9c".into(), ..SetSettings::default() });
     set.department_logo = filled.then(|| "department_logo.png".to_string());
     let opts = ExportOptions { department_logo: wanted, ..ExportOptions::for_note() };
     let out = write(&Request { vault: &v, rel: Path::new("Plan.md"), text: "# Plan\ntext\n", opts: &opts, set: &set, kind: kind(&set, kind_id), fields: &fields(&[("author", "Ada"), ("recipient", "R")]), fonts: None });
-    let _ = std::fs::remove_dir_all(dir);
     out.unwrap_or_else(|e| panic!("{e}")).tex
 }
 
@@ -485,7 +482,6 @@ fn a_picture_and_a_pdf_outside_the_vault_are_files_in_the_work_folder_and_a_miss
     assert_eq!(out.warnings, ["missing: @Media/gone.png", "missing: @Nowhere/a.png", "missing: @Media/gone.png"], "a missing file or library is told, not a failure");
     assert!(b.contains("\\textit{[missing: @Nowhere/a.png]}"), "{b}");
     let _ = std::fs::remove_dir_all(lib);
-    let _ = std::fs::remove_dir_all(dir);
 }
 
 // spec: TEX-015
@@ -522,11 +518,10 @@ fn the_document_has_the_kinds_lines_the_helpers_and_one_main_file() {
     }
     assert!(t.trim_end().ends_with("\\end{document}") && t.matches("\\begin{document}").count() == 1);
     // the language of the set
-    let (v, d) = temp_vault("lang", &[]);
+    let (v, _d) = temp_vault("lang", &[]);
     let set = tuda_set(SetSettings { language: Language::De, ..SetSettings::default() });
     let out = write(&Request { vault: &v, rel: Path::new("Plan.md"), text: "x", opts: &ExportOptions::for_note(), set: &set, kind: kind(&set, "pub"), fields: &fields(&[("author", "A")]), fonts: None }).unwrap();
     assert!(out.tex.contains("lang=de}") && out.tex.contains("\\documentclass[ngerman]{tudapub}") && out.tex.contains("\\usepackage[ngerman]{babel}"), "{}", out.tex);
-    let _ = std::fs::remove_dir_all(d);
 }
 
 // spec: TEX-013, TEX-018
@@ -549,7 +544,7 @@ fn every_kind_of_the_tuda_set_writes_the_rich_note() {
     let files: Vec<(&str, &[u8])> = assets.iter().map(|(n, b)| (*n, b.as_slice())).collect();
     let set = tuda_set(SetSettings::default());
     for (id, k) in &set.kinds {
-        let (v, d) = temp_vault("rich", &[&[("Plan.md", RICH_NOTE.as_bytes())][..], &files].concat());
+        let (v, _d) = temp_vault("rich", &[&[("Plan.md", RICH_NOTE.as_bytes())][..], &files].concat());
         let out =
             write(&Request { vault: &v, rel: Path::new("Plan.md"), text: RICH_NOTE, opts: &ExportOptions::for_note(), set: &set, kind: k, fields: &fields(&[("author", "Ada"), ("recipient", "Dr. Hopper \\\\ Navy Street 1")]), fonts: None })
                 .unwrap_or_else(|e| panic!("{id}: {e}"));
@@ -558,7 +553,6 @@ fn every_kind_of_the_tuda_set_writes_the_rich_note() {
         // the code box, the picture in a line, the jump to a heading and the other note (TEX-030 to TEX-032)
         assert!(out.tex.contains("\\begin{shalecode}") && out.tex.contains("\\includegraphics[height=0.9\\baselineskip"), "{id}: {}", out.tex);
         assert!(out.tex.contains("\\hyperlink{shale-h") && out.tex.contains("\\textcolor[RGB]{26,95,180}{Another note}"), "{id}: {}", out.tex);
-        let _ = std::fs::remove_dir_all(d);
     }
 }
 
@@ -1020,7 +1014,6 @@ impl<'a> Fonts<'a> {
             fields: &fields(&[("author", "Ada")]),
             fonts: Some(&input),
         });
-        let _ = std::fs::remove_dir_all(dir);
         let _ = std::fs::remove_dir_all(sys);
         out
     }
@@ -1243,5 +1236,4 @@ fn tex_055_an_export_started_before_the_font_scan_is_in_still_gets_the_fonts_of_
     assert!(out.tex.contains("\\setmainfont{Garamond-Regular.ttf}[Path=./, BoldFont=Garamond-Bold.ttf"), "{}", out.tex);
     assert_eq!(out.files.len(), 4);
     assert!(out.warnings.is_empty(), "{:?}", out.warnings);
-    let _ = std::fs::remove_dir_all(dir);
 }

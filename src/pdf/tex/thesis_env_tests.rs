@@ -76,11 +76,10 @@ fn tex_env_thesis_sample_compiles_and_every_reference_resolves() {
 fn tex_env_a_three_chapter_book_has_numbers_per_chapter_cross_references_and_one_bibliography() {
     crate::env_lock::hold();
     let set = thesis_set_in(Language::En);
-    let (v, dir) = three_chapters("book-env", "citation-style: numeric\n", &[]);
+    let (v, _dir) = three_chapters("book-env", "citation-style: numeric\n", &[]);
     let plan = crate::pdf::book::plan(&v, std::path::Path::new("Thesis")).unwrap();
     let kind = &set.kinds[0].1;
     let doc = write_book(&BookRequest { vault: &v, plan: &plan, opts: &ExportOptions::for_note(), set: &set, kind, fields: &fields(&[("author", "Ada")]), fonts: None }).unwrap_or_else(|e| panic!("{e}"));
-    let _ = std::fs::remove_dir_all(dir);
     assert!(doc.warnings.is_empty(), "{:?}", doc.warnings);
     let engine = container_engine(&mounted_root());
     let owned: Vec<(&str, &[u8])> = doc.files.iter().map(|(n, b)| (n.as_str(), b.as_slice())).collect();

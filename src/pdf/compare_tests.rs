@@ -19,9 +19,7 @@ fn env_path(name: &str) -> Option<PathBuf> {
 #[ignore = "run by scripts/compare-docx-pdf.sh"]
 fn dev_024_compare_export_writes_the_pdf_of_a_docx_or_a_note() {
     let out = env_path("SHALE_COMPARE_OUT").expect("SHALE_COMPARE_OUT is the PDF to write");
-    let dir = std::env::temp_dir().join(format!("shale-compare-vault-{}", std::process::id()));
-    let _ = std::fs::remove_dir_all(&dir);
-    std::fs::create_dir_all(&dir).unwrap();
+    let dir = test_dir::TestDir::new("compare-vault");
     let mut vault = Vault::open(&dir).unwrap();
     let rel = if let Some(md) = env_path("SHALE_COMPARE_MD") {
         let name = md.file_name().expect("SHALE_COMPARE_MD names a file").to_string_lossy().into_owned();
@@ -37,5 +35,4 @@ fn dev_024_compare_export_writes_the_pdf_of_a_docx_or_a_note() {
     let opts = ExportOptions::for_note().with_note_properties(&text);
     let pdf = export_note(&vault, &rel, &text, &opts).unwrap();
     std::fs::write(&out, pdf).unwrap();
-    let _ = std::fs::remove_dir_all(&dir);
 }

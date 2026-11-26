@@ -6,12 +6,10 @@
 use super::engine::{managed_root, partial_root};
 use super::install::*;
 use std::path::{Path, PathBuf};
+use test_dir::TestDir;
 
-fn temp(tag: &str) -> PathBuf {
-    let d = std::env::temp_dir().join(format!("shale-tex-install-{tag}-{}", std::process::id()));
-    let _ = std::fs::remove_dir_all(&d);
-    std::fs::create_dir_all(&d).unwrap();
-    d
+fn temp(tag: &str) -> TestDir {
+    TestDir::new(&format!("tex-install-{tag}"))
 }
 
 // spec: TEX-002
@@ -121,7 +119,7 @@ fn only_the_exact_managed_folder_may_be_removed() {
     std::fs::create_dir_all(root.join("bin")).unwrap();
     assert_eq!(removable(&data, &root), Ok(()));
     assert!(removable(&data, &partial_root(&data)).is_err(), "not there");
-    for other in [data.clone(), data.join("shale"), data.join("shale").join("mail"), root.join("bin"), data.join("shale").join("texlive2"), PathBuf::from("/"), PathBuf::from("/home"), root.join("..")] {
+    for other in [data.to_path_buf(), data.join("shale"), data.join("shale").join("mail"), root.join("bin"), data.join("shale").join("texlive2"), PathBuf::from("/"), PathBuf::from("/home"), root.join("..")] {
         let why = removable(&data, &other).unwrap_err();
         assert!(why.contains("not the folder of the managed TeX Live"), "{other:?}: {why}");
     }
@@ -130,8 +128,6 @@ fn only_the_exact_managed_folder_may_be_removed() {
     std::fs::create_dir_all(other_data.join("shale")).unwrap();
     std::fs::write(managed_root(&other_data), "x").unwrap();
     assert!(removable(&other_data, &managed_root(&other_data)).unwrap_err().contains("not a plain folder"));
-    let _ = std::fs::remove_dir_all(&data);
-    let _ = std::fs::remove_dir_all(&other_data);
 }
 
 #[cfg(unix)]
@@ -170,8 +166,6 @@ pub(crate) mod fake {
         symlink(&outside, managed_root(&data).join("bin").join("linked")).unwrap();
         remove(&data).unwrap();
         assert!(outside.join("precious.txt").is_file(), "the target of a link inside the tree stays");
-        let _ = std::fs::remove_dir_all(&data);
-        let _ = std::fs::remove_dir_all(&outside);
     }
 
     // spec: TEX-003
@@ -188,7 +182,6 @@ pub(crate) mod fake {
         assert!(!managed_root(&data).exists() && !partial_root(&data).exists());
         assert!(data.join("shale").join("mail").join("keep.txt").is_file() && data.join("shale").join("config.json").is_file(), "everything else stays");
         assert!(remove(&data).unwrap_err().contains("not a plain folder"), "nothing to remove is said, not hidden");
-        let _ = std::fs::remove_dir_all(&data);
     }
 
     // ---------------------------------------------------------------- a pretend repository
@@ -265,9 +258,7 @@ pub(crate) mod fake {
         let out = dir.join("a.tar.gz");
         let ok = std::process::Command::new("tar").arg("czf").arg(&out).arg("-C").arg(&dir).arg("install-tl-20260101").status().unwrap().success();
         assert!(ok, "tar made the archive");
-        let bytes = std::fs::read(&out).unwrap();
-        let _ = std::fs::remove_dir_all(&dir);
-        bytes
+        std::fs::read(&out).unwrap()
     }
 
     /// The start of every pretend program: `R` is the root of the TeX tree it lives in (`bin/<platform>/..`), whatever the
@@ -354,7 +345,6 @@ wr("$dir/bin/$plat/biber", "#!/bin/sh\nexit 0\n");
         assert!(root.read_dir().unwrap().all(|e| e.unwrap().file_name() != "texlive.profile"), "the profile stays in the temporary folder");
         // a second install refuses: remove it first
         assert!(install(&env(&data, &repo), &Handle::default(), &|| {}).unwrap_err().contains("is there already"));
-        let _ = std::fs::remove_dir_all(&data);
     }
 
     // spec: TEX-002
@@ -377,7 +367,6 @@ wr("$dir/bin/$plat/biber", "#!/bin/sh\nexit 0\n");
         }
         assert_eq!(seen, Some(Progress { stage: Stage::Base, done: 1, total: 2, package: "amsfonts".into() }));
         assert!(job.join().unwrap().is_ok());
-        let _ = std::fs::remove_dir_all(&data);
     }
 
     // spec: TEX-002
@@ -401,7 +390,6 @@ wr("$dir/bin/$plat/biber", "#!/bin/sh\nexit 0\n");
         assert_eq!(job.join().unwrap().unwrap_err(), "cancelled");
         assert!(started.elapsed() < Duration::from_secs(30), "the sleeping installer was killed, not waited for");
         assert!(!partial_root(&data).exists() && !managed_root(&data).exists(), "nothing of the install is left");
-        let _ = std::fs::remove_dir_all(&data);
     }
 
     // spec: TEX-002
@@ -416,7 +404,6 @@ wr("$dir/bin/$plat/biber", "#!/bin/sh\nexit 0\n");
         let e = install(&env(&data, &repo), &Handle::default(), &|| {}).unwrap_err();
         assert!(e.contains("tlmgr failed") && e.contains("repository is down"), "{e}");
         assert!(!partial_root(&data).exists() && !managed_root(&data).exists(), "a failed tlmgr leaves no half-installed folder");
-        let _ = std::fs::remove_dir_all(&data);
     }
 
     // spec: TEX-002
@@ -442,7 +429,6 @@ wr("$dir/bin/$plat/biber", "#!/bin/sh\nexit 0\n");
         let e = install(&env(&data, &repo), &Handle::default(), &|| {}).unwrap_err();
         assert!(e.contains("could not be unpacked"), "{e}");
         assert!(!partial_root(&data).exists() && !managed_root(&data).exists());
-        let _ = std::fs::remove_dir_all(&data);
     }
 
     /// What the pretend programs of the tree `root` ran, in order: `lualatex` and `luaotfload-tool <arguments>`.
@@ -477,7 +463,6 @@ wr("$dir/bin/$plat/biber", "#!/bin/sh\nexit 0\n");
         assert!(managed_root(&data).join("bin").is_dir(), "the TeX Live is there");
         assert_eq!(order(&managed_root(&data)), ["luaotfload-tool --update", "lualatex"], "a failure that is no font problem is not repaired: no more runs");
         assert_eq!(tlmgr_calls(&managed_root(&data)).len(), 1, "nothing was installed again");
-        let _ = std::fs::remove_dir_all(&data);
     }
 
     // spec: TEX-002
@@ -498,7 +483,6 @@ wr("$dir/bin/$plat/biber", "#!/bin/sh\nexit 0\n");
         assert_eq!(tlmgr_calls(&root).len(), 2);
         assert_eq!(paths(&asked).len(), 2, "the repository was resolved twice: for the install and for the repair");
         assert_eq!(paths(&asked_b), [format!("/tlnet/{MIRROR_PROBE}")], "the second mirror was only asked for the probe");
-        let _ = std::fs::remove_dir_all(&data);
     }
 
     // spec: TEX-002
@@ -516,7 +500,6 @@ wr("$dir/bin/$plat/biber", "#!/bin/sh\nexit 0\n");
         let calls = tlmgr_calls(&managed_root(&data));
         assert_eq!(calls.len(), 3, "{calls:?}");
         assert_eq!((calls[1].clone(), calls[2].clone()), (reinstall_line(&old), reinstall_line(&new)));
-        let _ = std::fs::remove_dir_all(&data);
     }
 
     // spec: TEX-002
@@ -532,7 +515,6 @@ wr("$dir/bin/$plat/biber", "#!/bin/sh\nexit 0\n");
         assert!(w.contains(&format!("installed from the mirrors {a} and {b}, but the test document did not compile")) && w.contains("not loadable") && w.contains("font names database"), "{w}");
         assert_eq!(order(&managed_root(&data)).iter().filter(|l| *l == "lualatex").count(), 2, "repaired once, not again and again");
         assert!(managed_root(&data).join("bin").is_dir() && !partial_root(&data).exists(), "the install is complete, only its test failed");
-        let _ = std::fs::remove_dir_all(&data);
     }
 
     // spec: TEX-002
@@ -557,7 +539,6 @@ wr("$dir/bin/$plat/biber", "#!/bin/sh\nexit 0\n");
         let (repo, _) = serve(installer("tool-fails2", &install_tl_with("", GOOD_TLMGR, LUALATEX_BROKEN, LUAOTFLOAD_BROKEN)));
         let w = install(&env(&data, &repo), &Handle::default(), &|| {}).unwrap().warning.expect("a warning");
         assert!(w.contains("Undefined control sequence") && w.contains("luaotfload-tool failed") && w.contains("the database is broken"), "{w}");
-        let _ = std::fs::remove_dir_all(&data);
     }
 
     // spec: TEX-002
@@ -729,7 +710,6 @@ wr("$dir/bin/$plat/biber", "#!/bin/sh\nexit 0\n");
         let root = managed_root(&data);
         assert!(std::fs::read_to_string(root.join("install.args")).unwrap().trim_end().ends_with(&format!("-repository {a}")));
         assert!(std::fs::read_to_string(root.join("tlmgr.args")).unwrap().starts_with(&format!("--repository {a} install ")));
-        let _ = std::fs::remove_dir_all(&data);
     }
 
     // spec: TEX-002
@@ -748,7 +728,6 @@ wr("$dir/bin/$plat/biber", "#!/bin/sh\nexit 0\n");
         let root = managed_root(&data);
         assert!(std::fs::read_to_string(root.join("install.args")).unwrap().trim_end().ends_with(&format!("-repository {first}")), "install-tl ran on the first mirror");
         assert!(std::fs::read_to_string(root.join("tlmgr.args")).unwrap().starts_with(&format!("--repository {new} install ")), "tlmgr installed from the new mirror");
-        let _ = std::fs::remove_dir_all(&data);
     }
 
     // spec: TEX-003
@@ -811,7 +790,6 @@ wr("$dir/bin/$plat/biber", "#!/bin/sh\nexit 0\n");
         assert!(e.contains("the mirror delivered damaged packages") && e.contains("xpatch") && e.contains("xunicode"), "{e}");
         assert!(e.contains(&first) && e.contains(&a) && e.contains(&b), "all {MIRROR_TRIES} mirrors are named: {e}");
         assert!(!partial_root(&data).exists() && !managed_root(&data).exists());
-        let _ = std::fs::remove_dir_all(&data);
     }
 
     // spec: TEX-003
@@ -858,7 +836,7 @@ fn tex_install_the_managed_tex_live_installs_is_found_compiles_and_is_removed() 
     let data = temp("real tex test");
     // the default repository, what a person gets; SHALE_TEX_INSTALL_REPOSITORY tries another one
     let repository = std::env::var("SHALE_TEX_INSTALL_REPOSITORY").unwrap_or_else(|_| super::engine::DEFAULT_REPOSITORY.to_string());
-    let env = Env { data: data.clone(), repository };
+    let env = Env { data: data.to_path_buf(), repository };
     let handle = Handle::default();
     let started = std::time::Instant::now();
     let h = handle.clone();
@@ -895,5 +873,4 @@ fn tex_install_the_managed_tex_live_installs_is_found_compiles_and_is_removed() 
     // and it is removed
     remove(&data).unwrap();
     assert!(!root.exists());
-    let _ = std::fs::remove_dir_all(&data);
 }

@@ -7,6 +7,8 @@ use std::fs;
 #[cfg(target_os = "linux")]
 use std::path::Path;
 use std::path::PathBuf;
+#[cfg(target_os = "linux")]
+use test_dir::TestDir;
 
 fn root() -> PathBuf {
     PathBuf::from(env!("CARGO_MANIFEST_DIR"))
@@ -48,8 +50,7 @@ fn files_below(base: &Path, dir: &Path, out: &mut Vec<String>) {
 #[cfg(target_os = "linux")]
 #[test]
 fn dev_020_the_dist_script_copies_the_guide_without_what_shale_writes_and_refuses_no_guide() {
-    let tmp = std::env::temp_dir().join(format!("shale-dist-script-{}", std::process::id()));
-    let _ = fs::remove_dir_all(&tmp);
+    let tmp = TestDir::new("dist-script");
     let src = tmp.join("docs/userguide");
     for (f, text) in [("Start here.md", "# s"), ("People/a.md", "a"), ("z_media/screenshots/x.png", "png"), (".shale/settings.json", "{}"), (".shale/state.json", "{}"), (".shale/tag-words.json", "{}"), (".trash/old.md", "old")] {
         fs::create_dir_all(src.join(f).parent().unwrap()).unwrap();
@@ -69,7 +70,6 @@ fn dev_020_the_dist_script_copies_the_guide_without_what_shale_writes_and_refuse
     fs::remove_file(src.join("Start here.md")).unwrap();
     let missing = run(&tmp.join("again"));
     assert!(!missing.status.success() && String::from_utf8_lossy(&missing.stderr).contains("no guide"));
-    let _ = fs::remove_dir_all(&tmp);
 }
 
 // spec: DEV-020
