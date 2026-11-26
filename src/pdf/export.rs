@@ -2220,22 +2220,17 @@ pub(crate) mod tests {
         s.chars().filter_map(crate::pdf::write::win_ansi).map(|b| format!("{b:02x}")).collect()
     }
 
-    fn vault() -> (Vault, std::path::PathBuf) {
-        let d = std::env::temp_dir().join(format!("shale-export-{}-{}", std::process::id(), rand_suffix()));
-        let _ = std::fs::remove_dir_all(&d);
+    fn vault() -> (Vault, test_dir::TestDir) {
+        let d = test_dir::TestDir::new("export");
         crate::vault::write_sample_vault(&d).unwrap();
         std::fs::write(d.join("doc.pdf"), crate::pdf::view::sample_pdf()).unwrap();
         (Vault::open(&d).unwrap(), d)
     }
 
-    fn rand_suffix() -> u64 {
-        std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().subsec_nanos() as u64
-    }
-
     // spec: PDF-001
     #[test]
     fn note_export_has_title_text_links_and_pages() {
-        let (v, d) = vault();
+        let (v, _d) = vault();
         let rel = Path::new("Welcome.md");
         let text = v.notes[rel].text.clone() + "\n![[doc.pdf]]\n";
         let bytes = export_note(&v, rel, &text, &ExportOptions::for_note()).unwrap();
@@ -2248,11 +2243,10 @@ pub(crate) mod tests {
         assert!(String::from_utf8_lossy(&bytes).contains("/URI (https://example.com)"), "web links are clickable");
         assert!(c.contains("/Im"), "the embedded picture / PDF pages are included");
         assert!(c.contains(&hex("1 / ")), "page numbers");
-        let _ = std::fs::remove_dir_all(&d);
     }
 
     /// A vault with a picture, a sound with a cover, a sound without one, a video and a drawing.
-    fn media_vault() -> (Vault, std::path::PathBuf) {
+    fn media_vault() -> (Vault, test_dir::TestDir) {
         let (_, d) = vault();
         image::RgbaImage::from_pixel(40, 30, image::Rgba([230, 20, 20, 255])).save(d.join("pic.png")).unwrap();
         for f in ["tone-cover.mp3", "tone.wav", "clip.mp4"] {
@@ -2321,7 +2315,7 @@ pub(crate) mod tests {
     // spec: PDF-009
     #[test]
     fn lines_of_one_paragraph_are_joined_and_flow_to_the_page_width() {
-        let (v, _) = vault();
+        let (v, _d) = vault();
         let export = |t: &str| export_note(&v, Path::new("Welcome.md"), t, &ExportOptions { title: false, toc: false, ..ExportOptions::for_note() }).unwrap();
         let same = |t: &str, a: &str, b: &str| {
             let bytes = export(t);
@@ -2346,7 +2340,7 @@ pub(crate) mod tests {
     // spec: PDF-009
     #[test]
     fn a_continuation_line_joins_its_list_item_task_or_quote() {
-        let (v, _) = vault();
+        let (v, _d) = vault();
         let bytes = |t: &str| export_note(&v, Path::new("Welcome.md"), t, &ExportOptions { title: false, toc: false, ..ExportOptions::for_note() }).unwrap();
         let b = bytes("- first item\n  goes on here\n- second one\n");
         assert_eq!(line_of(&b, "item "), line_of(&b, "goes "), "an indented line joins its item");
@@ -2365,7 +2359,7 @@ pub(crate) mod tests {
     // spec: PDF-008, LINK-014, VAULT-025
     #[test]
     fn the_pdf_starts_with_a_contents_page_of_numbered_headings_with_their_pages_and_links() {
-        let (v, d) = vault();
+        let (v, _d) = vault();
         let rel = Path::new("Welcome.md");
         let text = long_note(&["# Title of the note", "## Alpha", "### Beta", "## Gamma", "#### Deep", "##### Five"]);
         let bytes = export_note(&v, rel, &text, &ExportOptions::for_note()).unwrap();
@@ -2411,7 +2405,6 @@ pub(crate) mod tests {
         assert!(page.contains(&format!("<{number}> Tj")), "the number is printed with the heading");
         assert_eq!(y_of(page, "1.1 "), y_of(page, "Alpha"), "on its line");
         assert!(x_of(page, "1.1 ") < x_of(page, "Alpha"), "before its text");
-        let _ = std::fs::remove_dir_all(&d);
     }
 
     // spec: PDF-008, VAULT-025
@@ -2436,13 +2429,12 @@ pub(crate) mod tests {
         assert_eq!(count("text\n", &plain, "261117_Plan"), 0);
         // the box off: no title, whatever the headings
         assert_eq!(count("## Plan\n", &ExportOptions { title: false, ..plain.clone() }, "Plan"), 1);
-        let _ = std::fs::remove_dir_all(&d);
     }
 
     // spec: PDF-008, CFG-042
     #[test]
     fn without_the_box_or_without_headings_there_is_no_contents_page_and_numbering_follows_the_note() {
-        let (v, d) = vault();
+        let (v, _d) = vault();
         let rel = Path::new("Welcome.md");
         let text = long_note(&["## Alpha", "### Beta"]);
         let off = export_note(&v, rel, &text, &ExportOptions { toc: false, ..ExportOptions::for_note() }).unwrap();
@@ -2462,13 +2454,12 @@ pub(crate) mod tests {
         assert!(c.contains(&hex("Alpha")) && !c.contains(&hex("1 Alpha")), "numbering off: no numbers in the contents or the text");
         assert!(plain("---\nnumbered-headings: true\n---\n## Alpha\n", false).contains(&hex("1 Alpha")));
         assert!(!plain("---\nnumbered-headings: false\n---\n## Alpha\n", true).contains(&hex("1 Alpha")));
-        let _ = std::fs::remove_dir_all(&d);
     }
 
     // spec: PDF-008
     #[test]
     fn a_long_contents_list_takes_as_many_pages_as_it_needs_and_non_ascii_titles_work() {
-        let (v, d) = vault();
+        let (v, _d) = vault();
         let rel = Path::new("Welcome.md");
         let heads: Vec<String> = (1..=90).map(|n| format!("## Überblick {n}")).collect();
         let text = long_note(&heads.iter().map(String::as_str).collect::<Vec<_>>());
@@ -2481,13 +2472,12 @@ pub(crate) mod tests {
         assert_eq!(links.len(), 90);
         assert_eq!(links[0], ids[contents_pages], "the first entry goes to the first page of the text");
         assert_eq!(render(&bytes).len(), pages.len());
-        let _ = std::fs::remove_dir_all(&d);
     }
 
     // spec: PDF-004
     #[test]
     fn an_embedded_picture_drawing_and_pdf_are_thumbnails_with_the_link_as_caption() {
-        let (v, d) = media_vault();
+        let (v, _d) = media_vault();
         for (link, caption) in [("![[pic.png]]", "pic.png"), ("![[Sketch.excalidraw]]", "Sketch.excalidraw"), ("![[doc.pdf]]", "doc.pdf"), ("![[pic.png|Sea at dusk|200]]", "Sea at dusk")] {
             let (bytes, c) = export_text(&v, &format!("![[pic.png]]\n\n{link}\n"));
             let _ = bytes;
@@ -2508,25 +2498,23 @@ pub(crate) mod tests {
         assert!(!red_rows.is_empty(), "the red picture is drawn");
         let picture_bottom = *red_rows.last().unwrap();
         assert!((picture_bottom + 1..picture_bottom + 14).any(inked), "caption text is right below the picture (it ends at row {picture_bottom})");
-        let _ = std::fs::remove_dir_all(&d);
     }
 
     // spec: PDF-040
     #[test]
     fn pdf_040_a_carousel_has_every_image_in_order_with_its_caption() {
-        let (v, d) = media_vault();
+        let (v, _d) = media_vault();
         let (bytes, c) = export_text(&v, "> [!carousel] Layers\n> ![[pic.png|First|120]]\n> ![[pic.png|Second|60]]\n> ![[pic.png|Third]]\n");
         assert_eq!(image_sizes(&bytes).len(), 3, "an image for each");
         let at = |s: &str| c.find(&hex(s)).unwrap_or_else(|| panic!("{s:?} is not in the page"));
         assert!(at("Layers") < at("First") && at("First") < at("Second") && at("Second") < at("Third"), "title and captions in order");
         assert!(!c.contains(&hex("carousel")), "the callout word is not printed");
-        let _ = std::fs::remove_dir_all(&d);
     }
 
     // spec: PDF-043
     #[test]
     fn pdf_043_a_comment_is_not_in_the_pdf_but_a_percent_sign_in_code_is() {
-        let (v, d) = vault();
+        let (v, _d) = vault();
         let note = "VisibleOne %%INLINESECRET%% and\n\n%%\nBLOCKSECRET\n\nmore BLOCKSECRET\n%%\n\n- item %%LISTSECRET%% kept\n\n`%%CODESPAN%%`\n\n```\n%%CODEFENCE%%\n```\n\nVisibleTwo %% UNCLOSED\n";
         let (_, c) = export_text(&v, note);
         for gone in ["INLINESECRET", "BLOCKSECRET", "LISTSECRET"] {
@@ -2535,7 +2523,6 @@ pub(crate) mod tests {
         for kept in ["VisibleOne", "kept", "CODESPAN", "CODEFENCE", "VisibleTwo", "UNCLOSED"] {
             assert!(c.contains(&hex(kept)), "{kept} is not in the PDF");
         }
-        let _ = std::fs::remove_dir_all(&d);
     }
 
     /// The size (width, height) of every image drawn on the pages of `bytes`, in points.
@@ -2566,22 +2553,21 @@ pub(crate) mod tests {
     }
 
     /// The media vault with a library folder `Media` beside it (a picture, a PDF and a sound in it) set up for it.
-    fn outside_vault() -> (Vault, std::path::PathBuf, std::path::PathBuf) {
+    fn outside_vault() -> (Vault, test_dir::TestDir, test_dir::TestDir) {
         let (mut v, d) = media_vault();
-        let lib = d.with_file_name(format!("{}-library", d.file_name().unwrap().to_string_lossy()));
-        let _ = std::fs::remove_dir_all(&lib);
+        let lib = test_dir::TestDir::new("export-library");
         std::fs::create_dir_all(lib.join("My Pics")).unwrap();
         image::RgbaImage::from_pixel(400, 200, image::Rgba([10, 120, 10, 255])).save(lib.join("My Pics/wide.png")).unwrap();
         std::fs::write(lib.join("doc.pdf"), crate::pdf::view::sample_pdf()).unwrap();
         std::fs::copy(crate::media::testdata::fixture("tone.wav"), lib.join("tone.wav")).unwrap();
-        v.set_libraries(&[crate::media::outside::Library { name: "Media".into(), path: lib.clone() }]);
+        v.set_libraries(&[crate::media::outside::Library { name: "Media".into(), path: lib.to_path_buf() }]);
         (v, d, lib)
     }
 
     // spec: MEDIA-016, PDF-004, PDF-005
     #[test]
     fn a_picture_a_pdf_and_a_sound_outside_the_vault_are_printed_like_those_inside() {
-        let (v, d, lib) = outside_vault();
+        let (v, _d, lib) = outside_vault();
         let (cw, col) = (text_width(), crate::embed_size::DEFAULT_COLUMN);
         // the width a link asks for, or the picture's own (400 points of the 720 of the editor's column)
         let address = crate::media::testdata::file_address(&lib.join("My Pics/wide.png"));
@@ -2598,14 +2584,12 @@ pub(crate) mod tests {
         assert_eq!(sized(&v, &format!("![]({})", crate::media::testdata::file_address(&lib.join("doc.pdf")))).len(), sized(&v, "![[@Media/doc.pdf]]").len());
         let card = export_text(&v, "![[@Media/tone.wav]]\n").1;
         assert!(card.contains(&hex("tone.wav")), "the card of the sound has its name");
-        let _ = std::fs::remove_dir_all(&lib);
-        let _ = std::fs::remove_dir_all(&d);
     }
 
     // spec: MEDIA-016
     #[test]
     fn an_outside_embed_that_cannot_be_shown_stays_its_link_text_in_the_pdf() {
-        let (v, d, lib) = outside_vault();
+        let (v, _d, _lib) = outside_vault();
         for link in ["![[@Media/gone.png]]", "![[@Nowhere/a.png]]", "![[@Media/../x.png]]", "![](<file:///no/such/a.png>)"] {
             let (bytes, text) = export_text(&v, &format!("{link}\n"));
             assert!(image_sizes(&bytes).is_empty(), "{link}: no picture");
@@ -2615,8 +2599,6 @@ pub(crate) mod tests {
         let line = |t: &str| image_sizes(&export_text(&v, t).0).len();
         assert_eq!(line("an icon ![[@Media/My Pics/wide.png]] here\n"), 1);
         assert_eq!(line("an icon ![[@Media/My Pics/gone.png]] here\n"), 0);
-        let _ = std::fs::remove_dir_all(&lib);
-        let _ = std::fs::remove_dir_all(&d);
     }
 
     // spec: PDF-005
@@ -2650,7 +2632,6 @@ pub(crate) mod tests {
         let o = ExportOptions { paper: Paper::A5, margins_mm: [10.0; 4], ..ExportOptions::for_note() };
         let bytes = export_note(&v, Path::new("Welcome.md"), "![[wide.png|360]]\n", &o).unwrap();
         near(image_sizes(&bytes)[0].0, (o.page_size()[0] - o.margins()[1] - o.margins()[3]) * 0.5, "half of a smaller page");
-        let _ = std::fs::remove_dir_all(&d);
     }
 
     // spec: PDF-005
@@ -2674,13 +2655,12 @@ pub(crate) mod tests {
         assert_eq!(crate::embed_size::DEFAULT_COLUMN, 720.0);
         near(width_in(None), cw * 300.0 / 720.0, "the fallback column");
         near(width_in(None), width_in(Some(720.0)), "the same as 720 recorded");
-        let _ = std::fs::remove_dir_all(&d);
     }
 
     // spec: PDF-005
     #[test]
     fn a_sound_and_a_video_are_drawn_as_big_as_their_players_in_proportion() {
-        let (v, d) = media_vault();
+        let (v, _d) = media_vault();
         let k = text_width() / crate::embed_size::DEFAULT_COLUMN;
         // the cover (64x48) fills the 96-point artwork square of the player
         let s = sized(&v, "![[tone-cover.mp3]]");
@@ -2698,13 +2678,12 @@ pub(crate) mod tests {
         } else {
             println!("skipping the video: ffmpeg is not installed");
         }
-        let _ = std::fs::remove_dir_all(&d);
     }
 
     // spec: PDF-004
     #[test]
     fn a_sound_with_a_cover_and_a_video_show_their_thumbnail_and_a_missing_file_keeps_its_link_text() {
-        let (v, d) = media_vault();
+        let (v, _d) = media_vault();
         let (_, c) = export_text(&v, "![[tone-cover.mp3]]\n");
         assert!(c.contains("/Im") && c.contains(&hex("tone-cover.mp3")), "the cover is the thumbnail");
         // a sound without a cover is its player card, as in the editor (PDF-005)
@@ -2728,13 +2707,12 @@ pub(crate) mod tests {
         } else {
             println!("skipping the video: ffmpeg is not installed");
         }
-        let _ = std::fs::remove_dir_all(&d);
     }
 
     // spec: PDF-001
     #[test]
     fn note_export_options_change_the_pages() {
-        let (v, d) = vault();
+        let (v, _d) = vault();
         let rel = Path::new("Ideas.md");
         let text = v.notes[rel].text.clone();
         let opts = ExportOptions { paper: Paper::A5, landscape: true, title: false, page_numbers: false, ..ExportOptions::for_note() };
@@ -2748,7 +2726,6 @@ pub(crate) mod tests {
         let small = export_note(&v, rel, &long, &ExportOptions { font_pt: 9.0, ..ExportOptions::for_note() }).unwrap();
         let big = export_note(&v, rel, &long, &ExportOptions { font_pt: 16.0, ..ExportOptions::for_note() }).unwrap();
         assert!(render(&big).len() > render(&small).len());
-        let _ = std::fs::remove_dir_all(&d);
     }
 
     /// The x of the text drawn as `word` (one piece) in the page content.
@@ -2769,7 +2746,7 @@ pub(crate) mod tests {
     // spec: PDF-011, EDIT-051
     #[test]
     fn underline_sub_and_superscript_are_drawn_in_the_pdf_and_their_tags_are_not_printed() {
-        let (v, d) = vault();
+        let (v, _d) = vault();
         let page = |text: &str| {
             let bytes = export_note(&v, Path::new("Welcome.md"), text, &ExportOptions::for_note()).unwrap();
             page_streams(&bytes).remove(0)
@@ -2787,13 +2764,12 @@ pub(crate) mod tests {
         assert_eq!(lines(&c), lines(&plain) + 1, "one line under <u>word</u>");
         // an unclosed tag stays text
         assert!(page("a <u>b\n").contains(&hex("<u>")));
-        let _ = std::fs::remove_dir_all(&d);
     }
 
     // spec: PDF-011, EDIT-050
     #[test]
     fn a_footnote_reference_in_the_pdf_is_a_raised_link_to_its_definition_which_is_printed_where_it_stands() {
-        let (v, d) = vault();
+        let (v, _d) = vault();
         let text = "Claim[^1] and[^2] here\n\n".to_string() + &"filler line\n\n".repeat(60) + "[^1]: The body[^1]\n    and more\n\nlast\n";
         let bytes = export_note(&v, Path::new("Welcome.md"), &text, &ExportOptions::for_note()).unwrap();
         let pages = page_streams(&bytes);
@@ -2812,13 +2788,12 @@ pub(crate) mod tests {
         assert_eq!(links.len(), 2, "a link per reference to a defined footnote");
         assert!(links.iter().all(|l| *l == ids[body_page]), "they go to the page of the definition: {links:?} / {ids:?}");
         assert_eq!(render(&bytes).len(), pages.len());
-        let _ = std::fs::remove_dir_all(&d);
     }
 
     // spec: PDF-009, PDF-011, EDIT-050
     #[test]
     fn a_footnote_definition_is_not_joined_into_the_paragraph_before_or_after_it() {
-        let (v, d) = vault();
+        let (v, _d) = vault();
         let export = |t: &str| export_note(&v, Path::new("Welcome.md"), t, &ExportOptions { title: false, toc: false, ..ExportOptions::for_note() }).unwrap();
         let bytes = export("alpha beta[^1]\n[^1]: note text\n    goes on here\ngamma delta epsilon\n");
         let c = page_streams(&bytes).remove(0);
@@ -2826,13 +2801,12 @@ pub(crate) mod tests {
         assert!(beta > note, "the definition is under the paragraph, not on its line: {beta} {note}");
         assert!(note > goes, "its continuation line is a line of its own: {note} {goes}");
         assert!(goes > gamma, "the paragraph after it is not joined to it: {goes} {gamma}");
-        let _ = std::fs::remove_dir_all(&d);
     }
 
     // spec: PDF-009, PDF-012
     #[test]
     fn a_display_formula_stays_a_block_between_reflowed_lines() {
-        let (v, d) = vault();
+        let (v, _d) = vault();
         let export = |t: &str| export_note(&v, Path::new("Welcome.md"), t, &ExportOptions { title: false, toc: false, ..ExportOptions::for_note() }).unwrap();
         let centred = |t: &str| {
             let bytes = export(t);
@@ -2850,13 +2824,12 @@ pub(crate) mod tests {
         assert!(centred("before\n$$\n\\frac{a}{b}\n$$\nafter\n"), "$$ lines");
         assert!(centred("before\n$$\\frac{a}{b}$$\nafter\n"), "a line holding only $$…$$");
         assert!(centred("before\n```math\n\\frac{a}{b}\n```\nafter\n"), "a math fence");
-        let _ = std::fs::remove_dir_all(&d);
     }
 
     // spec: PDF-011, EDIT-045
     #[test]
     fn br_in_a_table_cell_is_a_new_line_in_the_pdf() {
-        let (v, d) = vault();
+        let (v, _d) = vault();
         let rel = Path::new("Ideas.md");
         let text = "| A | B |\n|---|---|\n| first<br>second<br/>third | one |\n";
         let bytes = export_note(&v, rel, text, &ExportOptions::for_note()).unwrap();
@@ -2865,13 +2838,12 @@ pub(crate) mod tests {
         let (f, s, t, one) = (y_of(&c, "first"), y_of(&c, "second"), y_of(&c, "third"), y_of(&c, "one"));
         assert!(f > s && s > t, "one line under the other: {f} {s} {t}");
         assert_eq!(f, one, "the other cell starts at the top");
-        let _ = std::fs::remove_dir_all(&d);
     }
 
     // spec: EDIT-024, PDF-001, EDIT-030
     #[test]
     fn a_table_is_a_grid_in_the_pdf_and_plain_text_lines_when_asked() {
-        let (v, d) = vault();
+        let (v, _d) = vault();
         let rel = Path::new("Ideas.md");
         let text = "Intro\n\n<!-- shale-table edit=raw -->\n| Where | What |\n|---|--:|\n| `a.json` | **yes** [[Ideas]] |\n\nAfter\n";
         let grid = export_note(&v, rel, text, &ExportOptions::for_note()).unwrap();
@@ -2886,13 +2858,12 @@ pub(crate) mod tests {
         let c = contents(&plain);
         assert!(c.contains(&hex("|---|--:|")), "plain text: the raw lines");
         assert!(!c.contains(" h B"), "and no grid");
-        let _ = std::fs::remove_dir_all(&d);
     }
 
     // spec: EDIT-024, PDF-001
     #[test]
     fn table_columns_follow_the_alignment_and_long_cells_wrap_in_their_column() {
-        let (v, d) = vault();
+        let (v, _d) = vault();
         let rel = Path::new("Ideas.md");
         let long = "words ".repeat(120);
         let text = format!("| LeftHeadLong | CtrHeadLong | RightHeadLong |\n|:--|:-:|--:|\n| l | c | r |\n| {long}| c | r |\n");
@@ -2907,13 +2878,12 @@ pub(crate) mod tests {
         // the long cell wraps in its column: the table is a few lines tall but still one page wide
         assert!(c.matches(&format!("<{}> Tj", hex("words "))).count() >= 119, "all the words are drawn");
         assert_eq!(render(&bytes).len(), 1);
-        let _ = std::fs::remove_dir_all(&d);
     }
 
     // spec: EDIT-031, PDF-001
     #[test]
     fn stored_column_widths_and_row_heights_shape_the_pdf_table() {
-        let (v, d) = vault();
+        let (v, _d) = vault();
         let rel = Path::new("Ideas.md");
         let opts = ExportOptions { title: false, page_numbers: false, ..ExportOptions::for_note() };
         let x_second = |text: &str| {
@@ -2947,13 +2917,12 @@ pub(crate) mod tests {
         assert!((short - plain).abs() < 0.01, "a row is never shorter than its text");
         let mismatch = y_last(&format!("<!-- shale-table rows=60 -->\n{body}"));
         assert!((mismatch - plain).abs() < 0.01, "row heights that do not match are ignored");
-        let _ = std::fs::remove_dir_all(&d);
     }
 
     // spec: EDIT-024, PDF-001
     #[test]
     fn a_long_table_breaks_between_rows_and_repeats_its_header() {
-        let (v, d) = vault();
+        let (v, _d) = vault();
         let rel = Path::new("Ideas.md");
         let mut text = String::from("| Hdrcol | Other |\n|---|---|\n");
         for i in 0..150 {
@@ -2967,7 +2936,6 @@ pub(crate) mod tests {
         for i in [0, 75, 149] {
             assert_eq!(c.matches(&format!("<{}> Tj", hex(&format!("row{i}")))).count(), 1, "row {i} is drawn once");
         }
-        let _ = std::fs::remove_dir_all(&d);
     }
 
     // spec: DRAW-018
@@ -3014,7 +2982,7 @@ pub(crate) mod tests {
     // spec: PDF-006, EDIT-029
     #[test]
     fn colours_are_printed_as_a_filled_rectangle_and_a_text_colour_without_their_tags() {
-        let (v, d) = vault();
+        let (v, _d) = vault();
         let rel = Path::new("Ideas.md");
         let text =
             "Plain <mark style=\"background: #39FF14;\">neon</mark> and <span style=\"color: #FF0000;\">redtext</span> and ==soft== and <mark style=\"background: #000080;\">navy</mark> end <mark style=\"background: #FFFF00;\">unclosed";
@@ -3031,7 +2999,6 @@ pub(crate) mod tests {
         assert!(c.contains("1.000 0.945 0.659 rg"), "==soft== is filled too");
         // black text on neon (dark text on a bright background), white on navy
         assert!(c.contains("0.000 0.000 0.502 rg"), "navy fill");
-        let _ = std::fs::remove_dir_all(&d);
     }
 
     /// The `rg` operator of a screen colour, as the writer prints it.
@@ -3053,7 +3020,7 @@ pub(crate) mod tests {
     #[test]
     fn code_blocks_have_the_code_background_and_the_syntax_colours_of_the_reading_view() {
         use crate::syntax::Kind;
-        let (v, d) = vault();
+        let (v, _d) = vault();
         let rel = Path::new("Ideas.md");
         let o = ExportOptions { title: false, page_numbers: false, ..ExportOptions::for_note() };
         let js = export_note(&v, rel, "```js\nconst x = \"hi\"; // note\n```\n", &o).unwrap();
@@ -3076,14 +3043,13 @@ pub(crate) mod tests {
         let c = contents(&export_note(&v, rel, &long, &o).unwrap());
         assert!(c.contains(&format!("<{}> Tj", hex("    "))), "the tab is four spaces");
         assert!(c.matches(&rg(theme::Palette::shale().syntax(Kind::String))).count() >= 2, "the string goes on in its colour on the next row");
-        let _ = std::fs::remove_dir_all(&d);
     }
 
     // spec: PDF-007, EDIT-032
     #[test]
     fn inline_code_is_on_the_code_background_with_the_colours_of_the_inline_rule() {
         use crate::syntax::Kind;
-        let (v, d) = vault();
+        let (v, _d) = vault();
         let o = ExportOptions { title: false, page_numbers: false, ..ExportOptions::for_note() };
         let c = contents(&export_note(&v, Path::new("Ideas.md"), "Call `log(\"hi\", 42)` now and `plain` too.\n", &o).unwrap());
         assert!(c.contains(&rg(theme::Palette::shale().code_bg)), "a code background behind the run");
@@ -3091,14 +3057,13 @@ pub(crate) mod tests {
         assert_eq!(colour_of(&c, "\"hi\""), rg(theme::Palette::shale().syntax(Kind::String)));
         assert_eq!(colour_of(&c, "42"), rg(theme::Palette::shale().syntax(Kind::Number)));
         assert_eq!(colour_of(&c, "plain"), rg(theme::Palette::shale().code), "a span without such parts is code-coloured");
-        let _ = std::fs::remove_dir_all(&d);
     }
 
     // spec: CFG-039
     #[test]
     fn bold_and_italic_in_a_font_s_own_faces_are_still_printed_bold_and_italic() {
         use crate::fonts::{AreaFont, Faces};
-        let (v, d) = vault();
+        let (v, _d) = vault();
         let o = ExportOptions { title: false, page_numbers: false, ..ExportOptions::for_note() };
         let font = AreaFont { family: egui::FontFamily::Name("system:X".into()), size: 15.0, faces: Faces { bold: true, italic: true, bold_italic: true } };
         // even inside an area whose font has the faces, as when the export starts from the editor
@@ -3111,7 +3076,6 @@ pub(crate) mod tests {
         assert!(op("strong").contains(" 2 Tr"), "bold: {}", op("strong"));
         assert!(op("slanted").contains("1 0 0.2 1"), "italic: {}", op("slanted"));
         assert!(op("words.").contains(" 0 Tr 1 0 0 1"), "plain: {}", op("words."));
-        let _ = std::fs::remove_dir_all(&d);
     }
 
     /// The ink of a rendered page (at the scale of `render`: half a pixel per point) inside a
@@ -3140,7 +3104,7 @@ pub(crate) mod tests {
     // spec: PDF-012, EDIT-047
     #[test]
     fn math_in_the_pdf_is_vector_glyphs_and_rules_in_the_line_and_its_tex_is_not_printed() {
-        let (v, d) = vault();
+        let (v, _d) = vault();
         let rel = Path::new("Welcome.md");
         let plain = export_note(&v, rel, "Energy and here.\n", &ExportOptions::for_note()).unwrap();
         let text = "Energy $E = mc^2$ and here.\n\n$$\\frac{a}{b}$$\n";
@@ -3166,13 +3130,12 @@ pub(crate) mod tests {
         let (l, r) = ink_columns(&page, top + 40.0..page_h - 100.0).expect("ink of the display formula");
         assert!(((l + r) / 2.0 - width / 2.0).abs() < 6.0, "centred: {l} {r} of {width}");
         assert!(r - l > 6.0, "{l} {r}");
-        let _ = std::fs::remove_dir_all(&d);
     }
 
     // spec: PDF-012, EDIT-049
     #[test]
     fn a_formula_that_cannot_be_typeset_is_printed_as_code_in_the_pdf() {
-        let (v, d) = vault();
+        let (v, _d) = vault();
         let rel = Path::new("Welcome.md");
         let bytes = export_note(&v, rel, "Try $\\unknown{x}$ here.\n\n$$\n\\frac{a}\n$$\n", &ExportOptions::for_note()).unwrap();
         let c = page_streams(&bytes).remove(0);
@@ -3181,11 +3144,10 @@ pub(crate) mod tests {
         assert!(c[..at].rfind("/F2").is_some_and(|f| c[f..at].contains(" Tf")), "in the code font");
         assert!(c.contains(&hex("\\frac{a}")), "a display formula as a code block");
         assert_eq!(render(&bytes).len(), page_streams(&bytes).len());
-        let _ = std::fs::remove_dir_all(&d);
     }
 
     /// The sample vault with the formula SVGs `files` (name, TeX) and a plain SVG, `plain.svg`.
-    fn formula_vault(files: &[(&str, &str)]) -> (Vault, std::path::PathBuf) {
+    fn formula_vault(files: &[(&str, &str)]) -> (Vault, test_dir::TestDir) {
         let (_, d) = vault();
         for (name, tex) in files {
             std::fs::write(d.join(name), crate::math::svg::write(tex, false, "Welcome.md").unwrap()).unwrap();
@@ -3230,7 +3192,7 @@ pub(crate) mod tests {
     // spec: PDF-012
     #[test]
     fn math_wraps_with_its_line_makes_it_taller_and_works_in_table_cells() {
-        let (v, d) = vault();
+        let (v, _d) = vault();
         let rel = Path::new("Welcome.md");
         // a tall formula makes its line taller; the next line is further down
         let tall = export_note(&v, rel, "first $\\frac{\\frac{a}{b}}{\\frac{c}{d}}$ line\n\nsecond line\n", &ExportOptions::for_note()).unwrap();
@@ -3258,13 +3220,12 @@ pub(crate) mod tests {
         let y = page_h - y_of(&c, "one");
         let (l, r) = ink_columns(&page, y - 14.0..y + 8.0).unwrap();
         assert!(ink(&page, (l + (r - l) / 2.0 + 2.0)..r - 2.0, y - 12.0..y + 6.0) > 15, "the formula is drawn in the second cell: {l} {r}");
-        let _ = std::fs::remove_dir_all(&d);
     }
 
     // spec: PDF-012
     #[test]
     fn a_formula_that_wraps_to_the_start_of_a_line_is_still_drawn() {
-        let (v, d) = vault();
+        let (v, _d) = vault();
         let glyphs = |n: usize| {
             let bytes = export_note(&v, Path::new("Welcome.md"), &format!("{}$x^2+y$ end\n", "word ".repeat(n)), &ExportOptions { title: false, toc: false, ..ExportOptions::for_note() }).unwrap();
             contents(&bytes).matches(" f Q").count()
@@ -3272,7 +3233,6 @@ pub(crate) mod tests {
         let drawn: std::collections::BTreeSet<usize> = (20..60).map(glyphs).collect();
         assert_eq!(drawn.len(), 1, "the formula is there wherever the line breaks: {drawn:?}");
         assert!(drawn.into_iter().all(|n| n > 0));
-        let _ = std::fs::remove_dir_all(&d);
     }
 
     // ---------------------------------------------------------------- a picture inside a line (PDF-030)
@@ -3300,7 +3260,7 @@ pub(crate) mod tests {
     // spec: PDF-030
     #[test]
     fn pdf_030_a_picture_inside_a_line_is_drawn_in_the_line_at_the_height_of_its_text() {
-        let (v, d) = media_vault();
+        let (v, _d) = media_vault();
         let o = ExportOptions::for_note();
         let line = 1.45 * o.font_pt;
         let bytes = export_in_line(&v, "an icon ![[pic.png]] here\n\nnext line\n");
@@ -3332,7 +3292,6 @@ pub(crate) mod tests {
         // a heading is as big as its text
         let head = image_boxes(&export_in_line(&v, "# Big ![[pic.png]] head\n"));
         near(head[0][1], h * crate::editor::heading_scale(1), "a heading's picture is as high as its line");
-        let _ = std::fs::remove_dir_all(&d);
     }
 
     // spec: PDF-030
@@ -3360,13 +3319,12 @@ pub(crate) mod tests {
             let boxes = image_boxes(&export_in_line(&v, &format!("{}![[pic.png]] end\n", "word ".repeat(n))));
             assert_eq!(boxes.len(), 1, "{n} words before it");
         }
-        let _ = std::fs::remove_dir_all(&d);
     }
 
     // spec: PDF-030, PDF-004
     #[test]
     fn pdf_030_what_cannot_be_drawn_in_the_line_keeps_its_link_text() {
-        let (v, d) = media_vault();
+        let (v, _d) = media_vault();
         std::fs::write(v.abs(Path::new("broken.png")), b"no picture").unwrap();
         let mut v = v;
         v.rescan();
@@ -3385,13 +3343,12 @@ pub(crate) mod tests {
         let (bytes, c) = export_text(&v, "![[pic.png]]\n");
         assert_eq!(image_boxes(&bytes).len(), 1);
         assert!(c.contains(&hex("pic.png")), "its caption");
-        let _ = std::fs::remove_dir_all(&d);
     }
 
     // spec: PDF-030
     #[test]
     fn pdf_030_a_picture_in_a_table_cell_or_a_list_is_drawn_in_its_line() {
-        let (v, d) = media_vault();
+        let (v, _d) = media_vault();
         let o = ExportOptions::for_note();
         let bytes = export_in_line(&v, "| A | B |\n|---|---|\n| one | go ![[pic.png]] on |\n");
         let c = page_streams(&bytes).remove(0);
@@ -3414,7 +3371,6 @@ pub(crate) mod tests {
         let boxes = image_boxes(&bytes);
         assert_eq!(boxes.len(), 1);
         near(boxes[0][1], 0.9 * 1.45 * o.font_pt * crate::editor::FOOTNOTE_TEXT, "a footnote's text is smaller");
-        let _ = std::fs::remove_dir_all(&d);
     }
 
     // ---------------------------------------------------------------- print-* properties (PDF-013…PDF-019)
@@ -3543,7 +3499,7 @@ pub(crate) mod tests {
     // spec: PDF-013
     #[test]
     fn the_text_properties_come_from_the_note_at_export_and_the_dialogs_values_win_for_the_rest_pdf_013() {
-        let (v, d) = vault();
+        let (v, _d) = vault();
         let text = front("print-paper: Letter\nprint-font: serif\nprint-margins: 30 30 30 30", "Some words here.\n");
         // the options of the dialog (not read from the note) win for the paper and margins ...
         let bytes = export_note(&v, Path::new("Welcome.md"), &text, &ExportOptions::for_note()).unwrap();
@@ -3556,13 +3512,12 @@ pub(crate) mod tests {
         let bytes = export_note(&v, Path::new("Welcome.md"), &text, &ExportOptions::for_note().with_note_properties(&text)).unwrap();
         assert!(String::from_utf8_lossy(&bytes).contains("/MediaBox [0 0 612.00 792.00]"));
         assert!((x_of(&contents(&bytes), "Some ") - 30.0 * MM).abs() < 0.01);
-        let _ = std::fs::remove_dir_all(&d);
     }
 
     // spec: PDF-019
     #[test]
     fn the_front_matter_is_not_printed_and_the_title_and_contents_follow_the_note_pdf_019() {
-        let (v, d) = vault();
+        let (v, _d) = vault();
         let text = front("print-font-size: 12\nprint-toc: false\nprint-title: false", "# Head\n\nBody.\n");
         let o = ExportOptions::for_note().with_note_properties(&text);
         let c = contents(&export_note(&v, Path::new("Welcome.md"), &text, &o).unwrap());
@@ -3575,13 +3530,12 @@ pub(crate) mod tests {
         // the dialog's own choices stay choices: a title asked for is printed
         let c = contents(&export_note(&v, Path::new("Welcome.md"), &text, &ExportOptions { title: true, ..o.clone() }).unwrap());
         assert!(c.contains(&hex("Welcome")));
-        let _ = std::fs::remove_dir_all(&d);
     }
 
     // spec: PDF-018
     #[test]
     fn a_custom_paper_and_landscape_set_the_media_box_pdf_018() {
-        let (v, d) = vault();
+        let (v, _d) = vault();
         let page = |props: &str| {
             let text = front(props, "Some words here.\n");
             let o = ExportOptions { page_numbers: false, ..ExportOptions::for_note().with_note_properties(&text) };
@@ -3598,13 +3552,12 @@ pub(crate) mod tests {
         close(page("print-paper: legal"), (612.0, 1008.0));
         close(page("print-paper: A5"), (420.0, 595.0));
         close(page("print-paper: nonsense"), (595.0, 842.0));
-        let _ = std::fs::remove_dir_all(&d);
     }
 
     // spec: PDF-018
     #[test]
     fn per_side_margins_place_the_text_and_wrap_it_inside_them_pdf_018() {
-        let (v, d) = vault();
+        let (v, _d) = vault();
         let text = front("print-margins: 30 10 25 15", &format!("{}\n", words(900)));
         let o = ExportOptions { title: false, toc: false, page_numbers: false, ..ExportOptions::for_note().with_note_properties(&text) };
         let bytes = export_note(&v, Path::new("Welcome.md"), &text, &o).unwrap();
@@ -3618,7 +3571,6 @@ pub(crate) mod tests {
         let lowest = all.iter().map(|(_, y, _)| *y).fold(f32::MAX, f32::min);
         assert!(lowest >= 25.0 * MM, "bottom margin: {lowest}");
         assert!(render(&bytes).len() > 1, "the text goes on at a second page");
-        let _ = std::fs::remove_dir_all(&d);
     }
 
     /// The lines of text of the first page: each the pieces drawn at one baseline.
@@ -3636,7 +3588,7 @@ pub(crate) mod tests {
     // spec: PDF-016
     #[test]
     fn justified_lines_end_at_the_right_margin_and_the_last_line_stays_left_pdf_016() {
-        let (v, d) = vault();
+        let (v, _d) = vault();
         let body = format!("{}\\\nA second paragraph that is short.\n", words(120));
         let end = |l: &Vec<(f32, f32, String)>| {
             let (x, _, t) = l.last().unwrap();
@@ -3665,13 +3617,12 @@ pub(crate) mod tests {
         let text = front("print-align: justify", &format!("# {}\n\n```\n{}\n```\n", words(30), words(30)));
         let lines = text_lines(&contents(&export_note(&v, Path::new("Welcome.md"), &text, &plain_options()).unwrap()));
         assert!(lines.iter().take(lines.len() - 1).any(|l| (end(l) - right).abs() > 5.0) || lines.len() < 2);
-        let _ = std::fs::remove_dir_all(&d);
     }
 
     // spec: PDF-029
     #[test]
     fn a_wrapper_centres_or_right_aligns_its_paragraphs_and_prints_no_html_pdf_029() {
-        let (v, d) = vault();
+        let (v, _d) = vault();
         let (left, right) = (20.0 * MM, 595.0 - 20.0 * MM);
         let first_page = |text: &str| contents(&export_note(&v, Path::new("Welcome.md"), text, &plain_options()).unwrap());
         let x_of = |c: &str, word: &str| drawn(c).into_iter().find(|(_, _, t)| t.trim() == word).unwrap_or_else(|| panic!("{word} is not drawn")).0;
@@ -3706,13 +3657,12 @@ pub(crate) mod tests {
         assert!(lines[..lines.len() - 1].iter().any(|l| (end(l) - right).abs() > 2.0), "not justified");
         // a wrapper without a closing line is text
         assert!(first_page("<div align=\"center\">\n\nx\n").contains(&hex("align")));
-        let _ = std::fs::remove_dir_all(&d);
     }
 
     // spec: PDF-014
     #[test]
     fn the_note_picks_the_font_of_the_text_and_the_serif_is_embedded_only_when_asked_pdf_014() {
-        let (v, d) = vault();
+        let (v, _d) = vault();
         let export = |props: &str| {
             let text = front(props, "# Head\n\n- item\n\nalpha beta gamma\n");
             export_note(&v, Path::new("Welcome.md"), &text, &ExportOptions::for_note().with_note_properties(&text)).unwrap()
@@ -3734,13 +3684,12 @@ pub(crate) mod tests {
         assert!(wt < ws);
         // a character Liberation Serif lacks comes from another bundled font
         assert!(crate::pdf::write::char_width(FontKind::Serif, 10.0, '→') > 0.0);
-        let _ = std::fs::remove_dir_all(&d);
     }
 
     // spec: PDF-015
     #[test]
     fn line_spacing_is_a_factor_of_the_natural_line_and_paragraph_spacing_is_the_space_after_pdf_015() {
-        let (v, d) = vault();
+        let (v, _d) = vault();
         let body = format!("{}\n\nsecondparagraph word\n", words(60));
         let lines_of = |props: &str| {
             let text = front(props, &body);
@@ -3761,7 +3710,6 @@ pub(crate) mod tests {
         let after = lines_of("print-line-spacing: 1\nprint-font: serif\nprint-paragraph-spacing: 8");
         let last = after.len() - 2;
         assert!((step(&after, last) - (11.0 * natural + 8.0)).abs() < 0.02, "{}", step(&after, last));
-        let _ = std::fs::remove_dir_all(&d);
     }
 
     const MARK: &str = "<div style=\"page-break-after: always;\"></div>";
@@ -3769,9 +3717,8 @@ pub(crate) mod tests {
     /// The text of each page of an export of `text`, and the page count, which must be the number
     /// of pages that have text (no page is empty).
     fn pages_of(text: &str, opts: &ExportOptions) -> Vec<String> {
-        let (v, d) = vault();
+        let (v, _d) = vault();
         let bytes = export_note(&v, Path::new("Welcome.md"), text, opts).unwrap();
-        let _ = std::fs::remove_dir_all(&d);
         let streams = page_streams(&bytes);
         assert_eq!(render(&bytes).len(), streams.len(), "no page is empty");
         streams
@@ -3870,7 +3817,7 @@ pub(crate) mod tests {
     // spec: PDF-017
     #[test]
     fn the_heading_colour_is_for_headings_only_pdf_017() {
-        let (v, d) = vault();
+        let (v, _d) = vault();
         let text = front("print-heading-color: #C00", "# Head\n\nBody words\n\n## Sub\n");
         let o = ExportOptions { numbered_headings: false, toc: false, ..ExportOptions::for_note() };
         let c = contents(&export_note(&v, Path::new("Welcome.md"), &text, &o).unwrap());
@@ -3880,7 +3827,6 @@ pub(crate) mod tests {
         assert_eq!(c.matches("0.800 0.000 0.000 rg").count(), 2, "only the two headings, not the title");
         let none = contents(&export_note(&v, Path::new("Welcome.md"), &front("print-font: serif", "# Head\n"), &o).unwrap());
         assert_eq!(colour_of(&none, "Head"), "0.000 0.000 0.000 rg", "without the property headings are black");
-        let _ = std::fs::remove_dir_all(&d);
     }
 
     // ---------------------------------------------------------------- the paper look (PDF-023…PDF-027)
@@ -3890,10 +3836,9 @@ pub(crate) mod tests {
 
     /// The content of the first page of `text` exported with the note's own properties.
     fn paper_page(text: &str) -> String {
-        let (v, d) = vault();
+        let (v, _d) = vault();
         let o = ExportOptions { numbered_headings: false, ..plain_options() };
         let bytes = export_note(&v, Path::new("Welcome.md"), text, &o).unwrap();
-        let _ = std::fs::remove_dir_all(&d);
         contents(&bytes)
     }
 
@@ -3969,7 +3914,7 @@ pub(crate) mod tests {
     // spec: PDF-024
     #[test]
     fn a_note_without_print_properties_prints_as_before_pdf_024() {
-        let (v, d) = vault();
+        let (v, _d) = vault();
         let o = ExportOptions { numbered_headings: false, ..plain_options() };
         let text = format!("{LOOK_BODY}\n> quote again\n");
         let as_is = export_note(&v, Path::new("Welcome.md"), &text, &o).unwrap();
@@ -3984,7 +3929,6 @@ pub(crate) mod tests {
         assert!(c.contains(&rg(theme::Palette::shale().code_bg)) && !c.contains("0.961 0.961 0.961 rg"));
         let on = export_note(&v, Path::new("Welcome.md"), &text, &ExportOptions { paper_look: true, ..o }).unwrap();
         assert_ne!(contents(&on), c, "forced on it differs");
-        let _ = std::fs::remove_dir_all(&d);
     }
 
     // spec: PDF-025
@@ -4119,7 +4063,6 @@ mod preview {
     fn write_previews() {
         use super::*;
         let d = std::env::temp_dir().join("shale-export-preview");
-        let _ = std::fs::remove_dir_all(&d);
         crate::vault::write_sample_vault(&d.join("vault")).unwrap();
         let v = Vault::open(&d.join("vault")).unwrap();
         let rel = Path::new("Welcome.md");

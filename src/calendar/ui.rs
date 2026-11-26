@@ -1095,26 +1095,19 @@ mod tests {
     }
 
     /// One directory per call: `cargo test` runs the tests as threads of one process, and many share a tag.
-    fn unique_dir(tag: &str) -> std::path::PathBuf {
-        static N: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
-        let n = N.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-        std::env::temp_dir().join(format!("shale-calui-{tag}-{}-{n}", std::process::id()))
-    }
-
-    fn store_with_samples(tag: &str) -> (CalendarStore, String) {
-        let dir = unique_dir(tag);
-        let _ = std::fs::remove_dir_all(&dir);
-        let mut s = CalendarStore::new(vec![], dir);
+    fn store_with_samples(tag: &str) -> (CalendarStore, String, test_dir::TestDir) {
+        let dir = test_dir::TestDir::new(&format!("calui-{tag}"));
+        let mut s = CalendarStore::new(vec![], dir.to_path_buf());
         let src = s.new_local_source("Test", &[]);
         let id = src.id.clone();
         s.set_sources(vec![src]);
         s.fill_sample(&id).unwrap();
-        (s, id)
+        (s, id, dir)
     }
 
     #[test]
     fn view_buttons_switch_modes_sizes_and_dates() {
-        let (store, _) = store_with_samples("modes");
+        let (store, _, _dir) = store_with_samples("modes");
         let mut v = CalendarView::new(Size::Small);
         let mut h = H { ctx: egui::Context::default(), t: 0.0, actions: vec![] };
         h.frame(&mut v, &store, false, vec![]);
@@ -1154,7 +1147,7 @@ mod tests {
 
     #[test]
     fn small_month_lists_the_selected_day_and_opens_details() {
-        let (store, _) = store_with_samples("small");
+        let (store, _, _dir) = store_with_samples("small");
         let mut v = CalendarView::new(Size::Small);
         let mut h = H { ctx: egui::Context::default(), t: 0.0, actions: vec![] };
         h.frame(&mut v, &store, false, vec![]);
@@ -1184,7 +1177,7 @@ mod tests {
     // spec: CAL-034
     #[test]
     fn cal_034_the_popup_of_a_clicked_event_has_an_import_button() {
-        let (store, _) = store_with_samples("import-popup");
+        let (store, _, _dir) = store_with_samples("import-popup");
         let mut v = CalendarView::new(Size::Small);
         let mut h = H { ctx: egui::Context::default(), t: 0.0, actions: vec![] };
         h.frame(&mut v, &store, false, vec![]);
@@ -1200,7 +1193,7 @@ mod tests {
     // spec: CAL-034
     #[test]
     fn cal_034_the_right_click_menu_of_an_event_has_an_import_entry_in_every_view() {
-        let (store, _) = store_with_samples("import-menu");
+        let (store, _, _dir) = store_with_samples("import-menu");
         let mut v = CalendarView::new(Size::Small);
         let mut h = H { ctx: egui::Context::default(), t: 0.0, actions: vec![] };
         h.frame(&mut v, &store, false, vec![]);
@@ -1230,7 +1223,7 @@ mod tests {
 
     #[test]
     fn bigger_month_shows_event_chips_and_more() {
-        let (store, _) = store_with_samples("big");
+        let (store, _, _dir) = store_with_samples("big");
         let mut v = CalendarView::new(Size::Medium);
         let mut h = H { ctx: egui::Context::default(), t: 0.0, actions: vec![] };
         h.frame(&mut v, &store, true, vec![]);
@@ -1255,7 +1248,7 @@ mod tests {
     // spec: CAL-011
     #[test]
     fn week_view_blocks_and_delete_from_popup() {
-        let (store, _) = store_with_samples("week");
+        let (store, _, _dir) = store_with_samples("week");
         let mut v = CalendarView::new(Size::Medium);
         v.mode = Mode::Week;
         let mut h = H { ctx: egui::Context::default(), t: 0.0, actions: vec![] };
@@ -1294,7 +1287,7 @@ mod tests {
     // spec: CAL-007, CAL-011
     #[test]
     fn a_repeating_event_offers_this_date_or_all_repeats() {
-        let (store, _) = store_with_samples("series");
+        let (store, _, _dir) = store_with_samples("series");
         let mut v = CalendarView::new(Size::Medium);
         v.mode = Mode::Week;
         let mut h = H { ctx: egui::Context::default(), t: 0.0, actions: vec![] };
@@ -1336,7 +1329,7 @@ mod tests {
     // spec: CAL-008
     #[test]
     fn double_click_creates_events_in_every_view() {
-        let (store, _) = store_with_samples("dbl");
+        let (store, _, _dir) = store_with_samples("dbl");
         let mut h = H { ctx: egui::Context::default(), t: 0.0, actions: vec![] };
         let day = t::today() + 3;
         let local = |s: &str| -> (i64, i64) { t::utc_to_local(s.strip_prefix("new:").unwrap().parse().unwrap()) };
@@ -1389,7 +1382,8 @@ mod tests {
 
     #[test]
     fn empty_store_offers_to_add_a_calendar() {
-        let store = CalendarStore::new(vec![], unique_dir("empty"));
+        let dir = test_dir::TestDir::new("calui-empty");
+        let store = CalendarStore::new(vec![], dir.to_path_buf());
         let mut v = CalendarView::new(Size::Small);
         let mut h = H { ctx: egui::Context::default(), t: 0.0, actions: vec![] };
         h.frame(&mut v, &store, false, vec![]);
@@ -1409,7 +1403,7 @@ mod tests {
 
     /// Lay the header out in a pane `w` points wide; the rects of its parts by key.
     fn header_at(w: f32, large: bool) -> Vec<(String, Rect)> {
-        let (store, _) = store_with_samples(&format!("hdr{}", w as i32));
+        let (store, _, _dir) = store_with_samples(&format!("hdr{}", w as i32));
         let mut v = CalendarView::new(Size::Small);
         let ctx = egui::Context::default();
         for k in 0..3 {

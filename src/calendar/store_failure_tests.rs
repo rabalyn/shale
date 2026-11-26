@@ -15,14 +15,9 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
-static COUNTER: AtomicUsize = AtomicUsize::new(0);
-
 /// A fresh folder of its own (tests run in parallel).
-fn tmp(tag: &str) -> PathBuf {
-    let d = std::env::temp_dir().join(format!("shale-calfail-{tag}-{}-{}", std::process::id(), COUNTER.fetch_add(1, Ordering::SeqCst)));
-    let _ = std::fs::remove_dir_all(&d);
-    std::fs::create_dir_all(&d).unwrap();
-    d
+fn tmp(tag: &str) -> test_dir::TestDir {
+    test_dir::TestDir::new(&format!("calfail-{tag}"))
 }
 
 fn has_curl() -> bool {
@@ -33,14 +28,15 @@ const DAILY: &str = "BEGIN:VCALENDAR\r\nVERSION:2.0\r\nBEGIN:VEVENT\r\nUID:daily
 const DAY: i64 = 86_400;
 
 /// A local calendar holding `ics`, loaded into a store.
-fn local_with(tag: &str, ics: &str) -> (CalendarStore, CalendarSource, PathBuf) {
-    let mut store = CalendarStore::new(vec![], tmp(tag));
+fn local_with(tag: &str, ics: &str) -> (CalendarStore, CalendarSource, PathBuf, test_dir::TestDir) {
+    let dir = tmp(tag);
+    let mut store = CalendarStore::new(vec![], dir.to_path_buf());
     let src = store.new_local_source("Home", &[]);
     let file = file_of(&src).unwrap().to_path_buf();
     std::fs::create_dir_all(file.parent().unwrap()).unwrap();
     std::fs::write(&file, ics).unwrap();
     store.set_sources(vec![src.clone()]);
-    (store, src, file)
+    (store, src, file, dir)
 }
 
 fn event() -> Event {
@@ -55,7 +51,7 @@ fn trash_count(dir: &Path) -> usize {
 #[test]
 fn a_local_save_that_cannot_write_says_so_and_changes_nothing() {
     // the calendar's file is a folder
-    let (mut store, src, file) = local_with("save-dir", "");
+    let (mut store, src, file, _dir) = local_with("save-dir", "");
     std::fs::remove_file(&file).unwrap();
     std::fs::create_dir(&file).unwrap();
     let err = wait(&store.save_event(&src.id, event(), None, None).unwrap()).unwrap_err();
@@ -64,7 +60,8 @@ fn a_local_save_that_cannot_write_says_so_and_changes_nothing() {
     assert!(store.events.get(&src.id).is_none_or(|v| v.is_empty()) && file.is_dir(), "nothing was written over the folder");
     assert!(store.status[&src.id].contains("could not read"), "the calendar shows why it is empty: {:?}", store.status);
     // the folder of the file is a file
-    let blocked = tmp("save-blocked").join("not-a-folder");
+    let blocked_dir = tmp("save-blocked");
+    let blocked = blocked_dir.join("not-a-folder");
     std::fs::write(&blocked, "x").unwrap();
     let src2 = CalendarSource { kind: SourceKind::Local { file: blocked.join("cal.ics") }, ..src.clone() };
     store.set_sources(vec![src2]);
@@ -79,13 +76,13 @@ fn a_local_save_that_cannot_write_says_so_and_changes_nothing() {
 // spec: CAL-021
 #[test]
 fn a_local_save_after_the_file_vanished_creates_it_again() {
-    let (store, src, file) = local_with("save-vanished", DAILY);
+    let (store, src, file, _dir) = local_with("save-vanished", DAILY);
     std::fs::remove_file(&file).unwrap();
     wait(&store.save_event(&src.id, event(), None, None).unwrap()).unwrap();
     let text = std::fs::read_to_string(&file).unwrap();
     assert!(text.contains("SUMMARY:Dentist") && !text.contains("Daily"), "only what Shale has now is written: {text}");
     // moving from a calendar that cannot be written: the new one has it, the answer says the old still has it
-    let (mut store, src, _) = local_with("move-fail", "");
+    let (mut store, src, _, _dir) = local_with("move-fail", "");
     let from = store.new_local_source("Old", std::slice::from_ref(&src));
     let from_file = file_of(&from).unwrap().to_path_buf();
     std::fs::create_dir_all(from_file.parent().unwrap()).unwrap();
@@ -103,7 +100,7 @@ fn a_local_save_after_the_file_vanished_creates_it_again() {
 // spec: CAL-021
 #[test]
 fn a_local_delete_that_cannot_write_says_so() {
-    let (mut store, src, file) = local_with("delete-dir", "BEGIN:VCALENDAR\r\nBEGIN:VEVENT\r\nUID:e1\r\nDTSTART:20270115T080000Z\r\nSUMMARY:Dentist\r\nEND:VEVENT\r\nEND:VCALENDAR\r\n");
+    let (mut store, src, file, _dir) = local_with("delete-dir", "BEGIN:VCALENDAR\r\nBEGIN:VEVENT\r\nUID:e1\r\nDTSTART:20270115T080000Z\r\nSUMMARY:Dentist\r\nEND:VEVENT\r\nEND:VCALENDAR\r\n");
     let e = store.find(&src.id, "e1").unwrap();
     std::fs::remove_file(&file).unwrap();
     std::fs::create_dir(&file).unwrap();
@@ -118,7 +115,7 @@ fn a_local_delete_that_cannot_write_says_so() {
 // spec: CAL-021
 #[test]
 fn a_local_delete_after_the_file_vanished_refuses() {
-    let (mut store, src, file) = local_with("delete-vanished", "BEGIN:VCALENDAR\r\nBEGIN:VEVENT\r\nUID:e1\r\nDTSTART:20270115T080000Z\r\nSUMMARY:Dentist\r\nEND:VEVENT\r\nEND:VCALENDAR\r\n");
+    let (mut store, src, file, _dir) = local_with("delete-vanished", "BEGIN:VCALENDAR\r\nBEGIN:VEVENT\r\nUID:e1\r\nDTSTART:20270115T080000Z\r\nSUMMARY:Dentist\r\nEND:VEVENT\r\nEND:VCALENDAR\r\n");
     let e = store.find(&src.id, "e1").unwrap();
     std::fs::remove_file(&file).unwrap();
     let err = wait(&store.delete_event(&src.id, e, None).unwrap()).unwrap_err();
@@ -132,7 +129,7 @@ fn a_local_delete_after_the_file_vanished_refuses() {
 // spec: CAL-007, CAL-021
 #[test]
 fn deleting_one_date_of_a_repeating_event_leaves_the_others() {
-    let (mut store, src, file) = local_with("one-of-five", DAILY);
+    let (mut store, src, file, _dir) = local_with("one-of-five", DAILY);
     let master = store.find(&src.id, "daily").unwrap();
     let third = master.start + 2 * DAY;
     let msg = wait(&store.delete_occurrence(&src.id, &master, third, None).unwrap()).unwrap();
@@ -161,7 +158,7 @@ fn deleting_one_date_of_a_repeating_event_leaves_the_others() {
 fn deleting_one_date_that_is_only_a_changed_copy_removes_the_copy() {
     // a file with the changed date but without its series (another program removed the series)
     let ics = "BEGIN:VCALENDAR\r\nBEGIN:VEVENT\r\nUID:daily\r\nRECURRENCE-ID:20261111T090000Z\r\nDTSTART:20261111T100000Z\r\nDTEND:20261111T103000Z\r\nSUMMARY:Daily (late)\r\nEND:VEVENT\r\nEND:VCALENDAR\r\n";
-    let (mut store, src, file) = local_with("override-only", ics);
+    let (mut store, src, file, _dir) = local_with("override-only", ics);
     let copy = store.find(&src.id, "daily").unwrap();
     assert!(copy.recurrence_id.is_some());
     wait(&store.delete_occurrence(&src.id, &copy, copy.start, None).unwrap()).unwrap();
@@ -175,7 +172,7 @@ fn deleting_one_date_that_is_only_a_changed_copy_removes_the_copy() {
 #[test]
 fn deleting_one_date_when_the_file_cannot_be_written_or_has_vanished() {
     // the file became a folder: an error, and the copy of the series is still kept
-    let (store, src, file) = local_with("date-dir", DAILY);
+    let (store, src, file, _dir) = local_with("date-dir", DAILY);
     let master = store.find(&src.id, "daily").unwrap();
     std::fs::remove_file(&file).unwrap();
     std::fs::create_dir(&file).unwrap();
@@ -183,16 +180,17 @@ fn deleting_one_date_when_the_file_cannot_be_written_or_has_vanished() {
     assert!(err.starts_with("Could not remove the date from “Home”"), "{err}");
     assert_eq!(trash_count(&store.trash_dir), 1);
     // the folder of the trash is a file: nothing is written and the answer says so
-    let (mut store, src, file) = local_with("date-trash", DAILY);
+    let (mut store, src, file, _dir) = local_with("date-trash", DAILY);
     let master = store.find(&src.id, "daily").unwrap();
-    let blocked = tmp("date-trash-blocked").join("trash");
+    let blocked_dir = tmp("date-trash-blocked");
+    let blocked = blocked_dir.join("trash");
     std::fs::write(&blocked, "x").unwrap();
     store.trash_dir = blocked;
     let err = wait(&store.delete_occurrence(&src.id, &master, master.start + DAY, None).unwrap()).unwrap_err();
     assert!(err.contains("nothing was deleted"), "{err}");
     assert!(!std::fs::read_to_string(&file).unwrap().contains("EXDATE"), "the file was not changed");
     // the file vanished after loading: the delete is refused, nothing is written or kept
-    let (mut store, src, file) = local_with("date-vanished", DAILY);
+    let (mut store, src, file, _dir) = local_with("date-vanished", DAILY);
     let master = store.find(&src.id, "daily").unwrap();
     std::fs::remove_file(&file).unwrap();
     let err = wait(&store.delete_occurrence(&src.id, &master, master.start + DAY, None).unwrap()).unwrap_err();
@@ -202,7 +200,7 @@ fn deleting_one_date_when_the_file_cannot_be_written_or_has_vanished() {
     store.reload_local();
     assert!(store.events[&src.id].is_empty(), "the calendar is shown as it now is");
     // refused before a job starts
-    let (mut store, src, _) = local_with("date-ro", DAILY);
+    let (mut store, src, _, _dir) = local_with("date-ro", DAILY);
     let master = store.find(&src.id, "daily").unwrap();
     store.read_only.insert(src.id.clone());
     assert!(store.delete_occurrence(&src.id, &master, master.start, None).err().unwrap().contains("read-only"));
@@ -260,7 +258,8 @@ fn a_refresh_that_fails_shows_the_reason_and_keeps_what_was_loaded() {
             _ => (207, String::new(), report_with("After")),
         }
     });
-    let mut store = CalendarStore::new(vec![], tmp("poll-fail"));
+    let _dir = tmp("poll-fail");
+    let mut store = CalendarStore::new(vec![], _dir.to_path_buf());
     assert!(!store.poll(), "nothing to do: nothing changed");
     store.set_sources(vec![dav_source("w", format!("{base}/w/"))]);
     assert!(settle(&mut store));
@@ -288,7 +287,8 @@ fn a_refresh_that_fails_shows_the_reason_and_keeps_what_was_loaded() {
 #[test]
 fn a_server_that_cannot_be_reached_is_shown_and_tried_again_on_the_next_timer() {
     let down = crate::calendar::dav::tests::closed_port();
-    let mut store = CalendarStore::new(vec![], tmp("poll-down"));
+    let _dir = tmp("poll-down");
+    let mut store = CalendarStore::new(vec![], _dir.to_path_buf());
     store.set_sources(vec![dav_source("w", format!("http://127.0.0.1:{}/w/", down.port))]);
     assert!(store.is_loading());
     assert!(settle(&mut store));
@@ -323,7 +323,8 @@ fn a_changed_version_tag_downloads_again_and_a_changed_permission_is_taken_over(
         let n = r2.fetch_add(1, Ordering::SeqCst) + 1;
         (207, String::new(), report_with(&format!("Version {n}")))
     });
-    let mut store = CalendarStore::new(vec![], tmp("poll-tag"));
+    let _dir = tmp("poll-tag");
+    let mut store = CalendarStore::new(vec![], _dir.to_path_buf());
     store.set_sources(vec![dav_source("w", format!("{base}/w/"))]);
     settle(&mut store);
     assert_eq!((reports.load(Ordering::SeqCst), store.events["w"][0].summary.as_str()), (1, "Version 1"));
@@ -356,7 +357,8 @@ fn without_a_version_tag_every_refresh_downloads() {
         r2.fetch_add(1, Ordering::SeqCst);
         (207, String::new(), report_with("Same"))
     });
-    let mut store = CalendarStore::new(vec![], tmp("poll-no-tag"));
+    let _dir = tmp("poll-no-tag");
+    let mut store = CalendarStore::new(vec![], _dir.to_path_buf());
     store.set_sources(vec![dav_source("w", format!("{base}/w/"))]);
     settle(&mut store);
     store.refresh_source("w");

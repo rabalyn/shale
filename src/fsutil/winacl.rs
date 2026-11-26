@@ -176,11 +176,8 @@ mod tests {
     use super::*;
     use windows_sys::Win32::Security::{CONTAINER_INHERIT_ACE, OBJECT_INHERIT_ACE};
 
-    fn dir(name: &str) -> std::path::PathBuf {
-        let d = std::env::temp_dir().join(format!("shale-winacl-{name}-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&d);
-        std::fs::create_dir_all(&d).unwrap();
-        d
+    fn dir(name: &str) -> test_dir::TestDir {
+        test_dir::TestDir::new(&format!("winacl-{name}"))
     }
 
     // spec: DATA-014
@@ -193,7 +190,6 @@ mod tests {
         assert!(assert_owner_only(&f).iter().all(|flags| *flags == 0));
         assert_eq!(std::fs::read(&f).unwrap(), b"x", "the owner still reads and writes it");
         std::fs::write(&f, "y").unwrap();
-        let _ = std::fs::remove_dir_all(&d);
     }
 
     // spec: DATA-014
@@ -208,7 +204,6 @@ mod tests {
         restrict_to_owner(&sub, true).unwrap();
         std::fs::write(sub.join("inner.txt"), "x").unwrap();
         assert_only_user_and_system(&sub.join("inner.txt"), false);
-        let _ = std::fs::remove_dir_all(&d);
     }
 
     // spec: DATA-014
@@ -219,7 +214,6 @@ mod tests {
         restrict_to_owner(&d, true).unwrap();
         assert!(!is_protected(&d), "a folder that has files is not rewritten");
         assert!(!is_protected(&d.join("a.txt")));
-        let _ = std::fs::remove_dir_all(&d);
     }
 
     // spec: DATA-014
@@ -232,6 +226,5 @@ mod tests {
         restrict_to_owner(&d, true).unwrap();
         assert_owner_only(&d);
         assert!(user_sid().unwrap().starts_with("S-1-"));
-        let _ = std::fs::remove_dir_all(&d);
     }
 }

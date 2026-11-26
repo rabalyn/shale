@@ -15,7 +15,7 @@ use std::time::Duration;
 pub(super) struct T {
     pub app: ShaleApp,
     pub hl: Headless,
-    pub dir: PathBuf,
+    pub dir: test_dir::TestDir,
 }
 
 pub(super) fn found(system: Result<Engine, &str>, managed: Result<Engine, &str>, bytes: Option<u64>) -> Detection {
@@ -32,10 +32,9 @@ pub(super) fn good(kind: Kind, missing: &[&str]) -> Engine {
 impl T {
     /// The window with Settings on the LaTeX tab and this detection (so no job looks at the machine).
     pub(super) fn new(tag: &str, detection: Detection) -> T {
-        let dir = std::env::temp_dir().join(format!("shale-tex-ui-{tag}-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&dir);
+        let dir = test_dir::TestDir::new(&format!("tex-ui-{tag}"));
         crate::vault::write_sample_vault(&dir).unwrap();
-        let mut app = ShaleApp::build(Options { screenshot: None, vault: Some(dir.clone()), view: None, keys: None }, false);
+        let mut app = ShaleApp::build(Options { screenshot: None, vault: Some(dir.to_path_buf()), view: None, keys: None }, false);
         app.tex.detection = Some(detection);
         // the guided setup does not open by itself unless a test asks for it (TEX-017)
         app.vdata.state.latex_export.setup_seen = true;
@@ -92,7 +91,6 @@ impl T {
 
 impl Drop for T {
     fn drop(&mut self) {
-        let _ = std::fs::remove_dir_all(&self.dir);
         if let Some(d) = &self.app.tex.data {
             let _ = std::fs::remove_dir_all(d);
         }
@@ -327,9 +325,9 @@ fn check_again_looks_for_a_tex_in_a_job_and_shows_what_it_found() {
 // spec: TEX-001, TEX-023
 #[test]
 fn the_page_looks_for_a_tex_by_itself_when_it_is_shown_for_the_first_time() {
-    let dir = std::env::temp_dir().join(format!("shale-tex-ui-first-{}", std::process::id()));
+    let dir = test_dir::TestDir::new("tex-ui-first");
     crate::vault::write_sample_vault(&dir).unwrap();
-    let mut app = ShaleApp::build(Options { screenshot: None, vault: Some(dir.clone()), view: None, keys: None }, false);
+    let mut app = ShaleApp::build(Options { screenshot: None, vault: Some(dir.to_path_buf()), view: None, keys: None }, false);
     assert!(app.tex.detection.is_none());
     app.open_settings(SettingsTab::Latex);
     let mut hl = Headless::new();
@@ -341,7 +339,6 @@ fn the_page_looks_for_a_tex_by_itself_when_it_is_shown_for_the_first_time() {
         std::thread::sleep(Duration::from_millis(20));
     }
     assert!(app.tex.detection.is_some(), "detection ran without a click");
-    let _ = std::fs::remove_dir_all(&dir);
     if let Some(d) = &app.tex.data {
         let _ = std::fs::remove_dir_all(d);
     }

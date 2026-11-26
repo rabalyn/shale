@@ -12,7 +12,7 @@ use std::path::PathBuf;
 struct W {
     app: ShaleApp,
     hl: Headless,
-    base: PathBuf,
+    base: test_dir::TestDir,
     _cfg: TestConfig,
 }
 
@@ -22,8 +22,7 @@ impl W {
     /// repository) are made.
     fn new(tag: &str) -> W {
         let cfg = TestConfig::new(tag);
-        let base = std::env::temp_dir().join(format!("shale-git-ask-{tag}-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&base);
+        let base = test_dir::TestDir::new(&format!("git-ask-{tag}"));
         for name in ["plain", "repo", "made", "parent/child"] {
             std::fs::create_dir_all(base.join(name)).unwrap();
             std::fs::write(base.join(name).join("Welcome.md"), format!("# {name}\n")).unwrap();
@@ -82,12 +81,6 @@ impl W {
 
     fn settings_on_disk(&self, name: &str) -> String {
         std::fs::read_to_string(self.dir(name).join(".shale/settings.json")).unwrap_or_default()
-    }
-}
-
-impl Drop for W {
-    fn drop(&mut self) {
-        let _ = std::fs::remove_dir_all(&self.base);
     }
 }
 

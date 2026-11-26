@@ -98,8 +98,7 @@ mod tests {
     // spec: MAIL-050
     #[test]
     fn the_demo_store_has_mail_in_its_folders() {
-        let root = std::env::temp_dir().join(format!("shale-mail-demo-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&root);
+        let root = test_dir::TestDir::new("mail-demo");
         seed(&root).unwrap();
         let store = MailStore::open(&root).unwrap();
         let r = store.reader().unwrap();
@@ -109,14 +108,12 @@ mod tests {
         assert_eq!(list.len(), 8);
         assert!(list[0].subject.starts_with("Lecture hall B") || list[0].subject.starts_with("Lunch"), "{:?}", list[0].subject);
         assert!(list.iter().any(|m| m.has_attachments));
-        let _ = std::fs::remove_dir_all(&root);
     }
 
     // spec: MAIL-227
     #[test]
     fn the_demo_outbox_has_one_failed_and_one_unsure_mail() {
-        let root = std::env::temp_dir().join(format!("shale-mail-demo-outbox-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&root);
+        let root = test_dir::TestDir::new("mail-demo-outbox");
         seed(&root).unwrap();
         let items = Outbox::new(&root).list(Some(ACCOUNT));
         let states: Vec<_> = items.iter().map(|i| i.state).collect();
@@ -125,6 +122,5 @@ mod tests {
         assert_eq!(states.iter().filter(|s| **s == State::Unsure).count(), 1, "{states:?}");
         assert!(items.iter().all(|i| i.error.is_some()), "both say why");
         assert_eq!(states, [State::Failed, State::Unsure], "the same order in every run");
-        let _ = std::fs::remove_dir_all(&root);
     }
 }

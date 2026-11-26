@@ -112,9 +112,6 @@ impl Spec {
 }
 
 /// An empty folder of its own for a test.
-pub fn folder(tag: &str) -> PathBuf {
-    let d = std::env::temp_dir().join(format!("shale-fonts-{tag}-{}", std::process::id()));
-    let _ = std::fs::remove_dir_all(&d);
-    std::fs::create_dir_all(&d).unwrap();
-    d
+pub fn folder(tag: &str) -> test_dir::TestDir {
+    test_dir::TestDir::new(&format!("fonts-{tag}"))
 }

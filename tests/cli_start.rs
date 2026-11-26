@@ -2,25 +2,23 @@
 //! a wrong one ends the start with the message and the usage on stderr and exit code 2, and no
 //! vault folder is made from a word that was meant as the value of an option.
 
-use std::path::PathBuf;
+use std::path::Path;
 use std::process::{Command, Output};
+use test_dir::TestDir;
 
 /// A fresh working folder, so that a folder the program wrongly made shows up in it.
-fn workdir(tag: &str) -> PathBuf {
-    let dir = std::env::temp_dir().join(format!("shale-cli-start-{tag}-{}", std::process::id()));
-    let _ = std::fs::remove_dir_all(&dir);
-    std::fs::create_dir_all(&dir).unwrap();
-    dir
+fn workdir(tag: &str) -> TestDir {
+    TestDir::new(&format!("cli-start-{tag}"))
 }
 
-fn shale(dir: &PathBuf, args: &[&str]) -> Output {
+fn shale(dir: &Path, args: &[&str]) -> Output {
     let mut c = Command::new(env!("CARGO_BIN_EXE_shale"));
     // no display at all: a run that tried to open a window would fail with another message
     c.env_remove("DISPLAY").env_remove("WAYLAND_DISPLAY").current_dir(dir).args(args);
     c.output().unwrap()
 }
 
-fn entries(dir: &PathBuf) -> usize {
+fn entries(dir: &Path) -> usize {
     std::fs::read_dir(dir).unwrap().count()
 }
 
@@ -45,7 +43,6 @@ fn build_019_a_wrong_command_line_ends_the_start_with_the_message_the_usage_and_
         assert_eq!(out, "", "{args:?}: nothing on stdout");
     }
     assert_eq!(entries(&dir), 0, "no word of a wrong command line became a vault folder");
-    let _ = std::fs::remove_dir_all(&dir);
 }
 
 // spec: DEV-013
@@ -59,5 +56,4 @@ fn dev_013_help_prints_the_usage_and_exits_with_0() {
         assert!(run.stderr.is_empty(), "{args:?}");
     }
     assert_eq!(entries(&dir), 0);
-    let _ = std::fs::remove_dir_all(&dir);
 }

@@ -908,13 +908,9 @@ fn mark_missing_files(conn: &mut Connection, root: &Path) -> Result<usize> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::sync::atomic::{AtomicU32, Ordering};
 
-    pub fn temp_root(tag: &str) -> PathBuf {
-        static N: AtomicU32 = AtomicU32::new(0);
-        let p = std::env::temp_dir().join(format!("shale-mailstore-{tag}-{}-{}", std::process::id(), N.fetch_add(1, Ordering::SeqCst)));
-        let _ = std::fs::remove_dir_all(&p);
-        p
+    pub fn temp_root(tag: &str) -> test_dir::TestDir {
+        test_dir::TestDir::new(&format!("mailstore-{tag}"))
     }
 
     pub fn sample(subject: &str, from: &str, body: &str) -> Vec<u8> {
@@ -941,7 +937,6 @@ mod tests {
             use std::os::unix::fs::PermissionsExt;
             assert_eq!(std::fs::metadata(root.join("mail")).unwrap().permissions().mode() & 0o777, 0o700);
         }
-        let _ = std::fs::remove_dir_all(&root);
     }
 
     // spec: MAIL-002
@@ -978,7 +973,6 @@ mod tests {
         assert_eq!(count(&store), 1);
         let s = store.reader().unwrap().conn().query_row("SELECT subject FROM messages", [], |r| r.get::<_, String>(0)).unwrap();
         assert_eq!(s, "Hello");
-        let _ = std::fs::remove_dir_all(&root);
     }
 
     // spec: MAIL-003, MAIL-007
@@ -995,7 +989,6 @@ mod tests {
         assert_eq!(again.opened.indexed_files, 1);
         assert_eq!(count(&again), 2);
         assert_eq!(again.reader().unwrap().search("second", None, 5, 0).unwrap().len(), 1);
-        let _ = std::fs::remove_dir_all(&root);
     }
 
     // spec: MAIL-007
@@ -1019,7 +1012,6 @@ mod tests {
         std::fs::write(&path, saved).unwrap();
         let store = MailStore::open(&root).unwrap();
         assert!(store.reader().unwrap().missing_uids(f.id, 7).unwrap().is_empty());
-        let _ = std::fs::remove_dir_all(&root);
     }
 
     // spec: MAIL-005
@@ -1035,7 +1027,6 @@ mod tests {
         // the writer lives on, and the whole batch goes through the next time
         store.commit(ops).unwrap();
         assert_eq!(count(&store), 6);
-        let _ = std::fs::remove_dir_all(&root);
     }
 
     // spec: MAIL-006
@@ -1075,7 +1066,6 @@ mod tests {
         assert_ne!(second, broken);
         assert!(broken.exists() && second.exists());
         assert_eq!(count(&store), 8);
-        let _ = std::fs::remove_dir_all(&root);
     }
 
     // spec: MAIL-006, MAIL-008
@@ -1098,7 +1088,6 @@ mod tests {
         // the backup had 1 message; reconcile found the files of the others
         assert_eq!(store.opened.indexed_files, 2);
         assert_eq!(count(&store), 3);
-        let _ = std::fs::remove_dir_all(&root);
     }
 
     // spec: MAIL-205
@@ -1141,7 +1130,6 @@ mod tests {
         // a normal open does not touch the queue
         let store = MailStore::open(&root).unwrap();
         assert_eq!(store.opened.dropped_queued, 0);
-        let _ = std::fs::remove_dir_all(&root);
     }
 
     /// A Sent folder with two local sent copies whose appends are queued; returns the folder and the two UIDs.
@@ -1170,7 +1158,6 @@ mod tests {
         let m = store.save_message(&f, 7, 5, &sample("one", "me@example.com", "first"), "\\Seen", None).unwrap();
         store.commit(vec![Op::message(m)]).unwrap();
         assert!(store.reader().unwrap().unsent_copies(false).unwrap().is_empty(), "the server has this Message-ID");
-        let _ = std::fs::remove_dir_all(&root);
     }
 
     // spec: MAIL-211
@@ -1196,7 +1183,6 @@ mod tests {
         store.commit(vec![Op::QueueAppend { folder: f.id, uid: 4_000_000_999, created: 300 }]).unwrap();
         assert_eq!(store.reader().unwrap().pending_ops(None).unwrap().len(), 2);
         assert!(store.root.join(&path).exists(), "no file was touched");
-        let _ = std::fs::remove_dir_all(&root);
     }
 
     // spec: MAIL-212
@@ -1229,7 +1215,6 @@ mod tests {
         let r = store.reader().unwrap();
         assert_eq!(r.unsent_copies(false).unwrap().len(), 2, "both copies lost their queue row in the restore; the dismissal is not in that backup");
         assert!(r.message_at(f.id, 0, u1).unwrap().is_some());
-        let _ = std::fs::remove_dir_all(&root);
     }
 
     // spec: MAIL-008
@@ -1250,7 +1235,6 @@ mod tests {
         assert!(std::fs::read_dir(&root).unwrap().flatten().all(|e| !e.file_name().to_str().unwrap().ends_with(".tmp")), "no temporary file left");
         db::quick_check(&root.join("index.backup-2026-11-05.sqlite")).unwrap();
         assert!(store.backup_if_due().unwrap().is_some());
-        let _ = std::fs::remove_dir_all(&root);
     }
 
     // spec: MAIL-014
@@ -1266,7 +1250,6 @@ mod tests {
         assert_eq!(m.fields.date, Some(500), "falls back to the server's date");
         store.commit(vec![Op::message(m)]).unwrap();
         assert_eq!(std::fs::read(root.join("acct1/INBOX/7/1.eml")).unwrap(), junk, "the bytes are kept as they came");
-        let _ = std::fs::remove_dir_all(&root);
     }
 
     // spec: MAIL-014
@@ -1356,7 +1339,6 @@ mod tests {
         assert_eq!(shown.len(), 3, "the old UIDVALIDITY still shows (MAIL-204) ...");
         assert_eq!(shown.iter().filter(|m| m.gone_on_server).count(), 1, "... as a copy that is not on the server");
         assert_eq!(r.count_messages().unwrap(), 3, "its file is indexed");
-        let _ = std::fs::remove_dir_all(&root);
     }
 
     fn decrypted_security() -> crate::mail::crypto::Security {
@@ -1395,7 +1377,6 @@ mod tests {
         assert_eq!(std::fs::read(root.join("acct1/INBOX/7/1.decrypted.eml")).unwrap(), other);
         let trashed = std::fs::read(root.join(".trash/2026-11-14/acct1/INBOX/7/1.decrypted.eml")).unwrap();
         assert_eq!(trashed, plain);
-        let _ = std::fs::remove_dir_all(&root);
     }
 
     // spec: MAIL-183
@@ -1419,7 +1400,6 @@ mod tests {
             assert!(!root.join("acct1/INBOX/7").join(f).exists(), "{f} left");
             assert!(root.join(".trash/2026-11-15/acct1/INBOX/7").join(f).is_file(), "{f} not in the trash");
         }
-        let _ = std::fs::remove_dir_all(&root);
     }
 
     #[test]
@@ -1440,7 +1420,6 @@ mod tests {
         reader.join().unwrap();
         assert_eq!(count(&store), 30);
         drop(store);
-        let _ = std::fs::remove_dir_all(&root);
     }
 
     // spec: PERF-009
@@ -1464,7 +1443,6 @@ mod tests {
         let third = MailStore::open(&root).unwrap();
         assert_eq!(third.reader().unwrap().count_messages().unwrap(), 3, "nothing is indexed twice");
         drop(third);
-        let _ = std::fs::remove_dir_all(&root);
     }
 
     // spec: USE-012
@@ -1510,7 +1488,6 @@ mod tests {
         assert!(e.0.contains("wait for the server"), "{e}");
         assert_eq!(count(&store), 3, "a refused rebuild changes nothing");
         drop(store);
-        let _ = std::fs::remove_dir_all(&root);
     }
 
     // spec: USE-012, JOB-016
@@ -1560,7 +1537,6 @@ mod tests {
         assert_eq!(store.reader().unwrap().folders(Some("acct1")).unwrap().len(), 3, "a folder without files keeps its row");
         db::quick_check(&root.join("index.sqlite")).unwrap();
         drop(store);
-        let _ = std::fs::remove_dir_all(&root);
     }
 
     // spec: USE-013, USE-020
@@ -1582,7 +1558,6 @@ mod tests {
         assert_eq!(listed.len(), 5, "no limit keeps them all");
         assert_eq!(listed[0].at, crate::calendar::time::days_from_civil(2026, 11, 2) * 86_400, "oldest first, by the date in the name");
         drop(store);
-        let _ = std::fs::remove_dir_all(&root);
     }
 
     // spec: USE-014
@@ -1598,6 +1573,5 @@ mod tests {
         assert_eq!(names, ["index.sqlite-wal.broken-2026-10-01", "index.sqlite.broken-2026-10-01", "index.sqlite.broken-2026-11-02-2"]);
         assert_eq!(v[2].at, crate::calendar::time::days_from_civil(2026, 11, 2) * 86_400);
         assert_eq!(date_in_name("garbage"), None);
-        let _ = std::fs::remove_dir_all(&root);
     }
 }

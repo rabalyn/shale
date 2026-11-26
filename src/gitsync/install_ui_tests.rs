@@ -30,7 +30,7 @@ impl T {
         let w = World::new(tag, "2.99.0", "9.9.9");
         let path = OsString::from(w.data.join("no-bin"));
         let mut app = ShaleApp::build(Options { screenshot: None, vault: None, view: None, keys: None }, false);
-        app.sync.managed = ManagedState::for_test(w.data.clone(), Some(path.clone()), w.sources.clone(), Platform::new(os, arch));
+        app.sync.managed = ManagedState::for_test(w.data.to_path_buf(), Some(path.clone()), w.sources.clone(), Platform::new(os, arch));
         app.sync.managed.busy = app.busy.clone();
         app.sync.managed.set_detection(detection, GitChoice::Auto);
         app.open_settings(SettingsTab::Sync);

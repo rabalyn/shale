@@ -26,7 +26,7 @@ pub(super) fn plot() -> Vec<u8> {
 }
 
 /// The sample thesis as a vault: a book of two chapters with an abstract, a declaration and an appendix chapter, a `.bib` file and a picture.
-pub(super) fn sample_vault(tag: &str) -> (crate::vault::Vault, std::path::PathBuf) {
+pub(super) fn sample_vault(tag: &str) -> (crate::vault::Vault, test_dir::TestDir) {
     let png = plot();
     let (_, dir) = temp_vault(tag, &[]);
     for (name, bytes) in [
@@ -57,7 +57,7 @@ pub(super) fn guide_sample_vault(tag: &str) -> (crate::vault::Vault, std::path::
 /// A thesis of three chapters (BOOK-020, BOOK-021): the top folder note has the book's properties
 /// and cites `knuth1984`; every chapter has a figure and refers to the others; chapter three has a
 /// table, an equation and a section; `lamport1994` is cited in two chapters. `extra` replaces files.
-pub(super) fn three_chapters(tag: &str, top_properties: &str, extra: &[(&str, &str)]) -> (crate::vault::Vault, std::path::PathBuf) {
+pub(super) fn three_chapters(tag: &str, top_properties: &str, extra: &[(&str, &str)]) -> (crate::vault::Vault, test_dir::TestDir) {
     let top = format!("---\ntitle: Thesis\norder: [One, Two, Three]\nbibliography: refs.bib\nlanguage: en\n{top_properties}---\nThe book starts with [@knuth1984].\n");
     let one = "# One {#sec:one}\n\n![[plot.png|First plot]]{#fig:one}\n\nSee @fig:two, and @tbl:t of @sec:three. Cited [@lamport1994].\n";
     let two = "# Two {#sec:two}\n\n![[plot.png|Second plot]]{#fig:two}\n\nBack to @fig:one and [-@fig:one], as [@lamport1994; @knuth1984] say.\n";
@@ -85,20 +85,18 @@ pub(super) fn sample_as(kind_id: &str, opts: &ExportOptions, settings: SetSettin
 
 /// The sample thesis as a kind of any set.
 pub(super) fn sample_in(set: &SetInfo, kind_id: &str, opts: &ExportOptions) -> Document {
-    let (v, dir) = sample_vault("thesis-sample");
+    let (v, _dir) = sample_vault("thesis-sample");
     let plan = crate::pdf::book::plan(&v, Path::new("Thesis")).unwrap();
     let doc = write_book(&BookRequest { vault: &v, plan: &plan, opts, set, kind: kind(set, kind_id), fields: &fields(&[("author", "Ada")]), fonts: None }).unwrap_or_else(|e| panic!("{e}"));
-    let _ = std::fs::remove_dir_all(dir);
     doc
 }
 
 /// A note as a kind of the tuda set, in a vault that has the sample's `.bib` file and picture.
 fn note_as(text: &str, kind_id: &str, opts: &ExportOptions, settings: SetSettings) -> Document {
     let png = plot();
-    let (v, dir) = temp_vault("thesis-note", &[("Plan.md", text.as_bytes()), ("refs.bib", BIB.as_bytes()), ("plot.png", &png)]);
+    let (v, _dir) = temp_vault("thesis-note", &[("Plan.md", text.as_bytes()), ("refs.bib", BIB.as_bytes()), ("plot.png", &png)]);
     let set = tuda_set(settings);
     let doc = write(&Request { vault: &v, rel: Path::new("Plan.md"), text, opts, set: &set, kind: kind(&set, kind_id), fields: &fields(&[("author", "Ada")]), fonts: None }).unwrap_or_else(|e| panic!("{e}"));
-    let _ = std::fs::remove_dir_all(dir);
     doc
 }
 
@@ -205,7 +203,7 @@ fn tex_045_the_caption_position_comes_from_the_note_then_the_kind_then_the_set()
     let own = format!("---\ntable-caption: above\n---\n{body}");
     assert!(note_as(&own, "pub", &ExportOptions::for_note(), set).tex.contains("\\captionsetup[table]{position=top}\\captionsetup[figure]{position=top}"));
     // the kind's key beats the set's
-    let (v, dir) = temp_vault("thesis-kind", &[("Plan.md", body.as_bytes()), ("plot.png", &plot())]);
+    let (v, _dir) = temp_vault("thesis-kind", &[("Plan.md", body.as_bytes()), ("plot.png", &plot())]);
     let mut set = tuda_set(SetSettings { table_caption: "above".into(), ..SetSettings::default() });
     for (id, k) in &mut set.kinds {
         if id == "pub" {
@@ -213,7 +211,6 @@ fn tex_045_the_caption_position_comes_from_the_note_then_the_kind_then_the_set()
         }
     }
     let d = write(&Request { vault: &v, rel: Path::new("Plan.md"), text: body, opts: &ExportOptions::for_note(), set: &set, kind: kind(&set, "pub"), fields: &fields(&[("author", "Ada")]), fonts: None }).unwrap();
-    let _ = std::fs::remove_dir_all(dir);
     assert!(d.tex.contains("\\captionsetup[table]{position=bottom}"), "{}", d.tex);
 }
 
@@ -276,7 +273,6 @@ fn tex_045_a_book_counts_per_chapter_or_continuously_by_the_property_and_an_arti
     let set = tuda_set(SetSettings::default());
     let plan = crate::pdf::book::plan(&v, Path::new("Thesis")).unwrap();
     let d = write_book(&BookRequest { vault: &v, plan: &plan, opts: &ExportOptions::for_note(), set: &set, kind: kind(&set, "thesis"), fields: &fields(&[("author", "Ada")]), fonts: None }).unwrap();
-    let _ = std::fs::remove_dir_all(dir);
     assert!(d.tex.contains("\\counterwithout{figure}{chapter}") && d.tex.contains("\\counterwithout{equation}{chapter}"), "{}", d.tex);
 }
 

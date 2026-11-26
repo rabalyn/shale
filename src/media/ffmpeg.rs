@@ -329,8 +329,7 @@ mod tests {
             println!("skipping: ffmpeg and ffprobe are not installed");
             return;
         };
-        let dir = std::env::temp_dir().join(format!("shale-old-ffprobe-{}", std::process::id()));
-        std::fs::create_dir_all(&dir).unwrap();
+        let dir = test_dir::TestDir::new("old-ffprobe");
         let old = dir.join("ffprobe");
         let script = format!(
             "#!/bin/sh\ncase \"$*\" in *stream_side_data*) echo \"No match for section 'stream_side_data'\" >&2; echo \"Failed to set value '...' for option 'show_entries': Invalid argument\" >&2; exit 1;; esac\nexec '{}' \"$@\"\n",
@@ -343,7 +342,6 @@ mod tests {
         assert_eq!(info, real.probe(&clip).unwrap(), "the same as with a newer ffprobe");
         // a missing file is still named as unreadable, not as a refused entry list
         assert_eq!(tools.probe(Path::new("/does/not/exist.mp4")).unwrap_err(), "The file is damaged or not a video that ffmpeg can read.");
-        let _ = std::fs::remove_dir_all(&dir);
     }
 
     // spec: MEDIA-026
@@ -445,17 +443,14 @@ mod tests {
     // spec: MEDIA-010
     #[test]
     fn the_programs_are_found_in_a_folder_or_not_at_all() {
-        let dir = std::env::temp_dir().join(format!("shale-ffmpeg-find-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&dir);
-        std::fs::create_dir_all(&dir).unwrap();
+        let dir = test_dir::TestDir::new("ffmpeg-find");
         let ext = if cfg!(windows) { ".exe" } else { "" };
-        assert_eq!(locate_in(std::slice::from_ref(&dir)), None, "an empty folder has neither");
+        assert_eq!(locate_in(&[dir.to_path_buf()]), None, "an empty folder has neither");
         std::fs::write(dir.join(format!("ffmpeg{ext}")), b"").unwrap();
-        assert_eq!(locate_in(std::slice::from_ref(&dir)), None, "ffmpeg without ffprobe is not enough");
+        assert_eq!(locate_in(&[dir.to_path_buf()]), None, "ffmpeg without ffprobe is not enough");
         std::fs::write(dir.join(format!("ffprobe{ext}")), b"").unwrap();
-        let t = locate_in(&[PathBuf::from("/does/not/exist"), dir.clone()]).unwrap();
+        let t = locate_in(&[PathBuf::from("/does/not/exist"), dir.to_path_buf()]).unwrap();
         assert_eq!((t.ffmpeg, t.ffprobe), (dir.join(format!("ffmpeg{ext}")), dir.join(format!("ffprobe{ext}"))));
-        let _ = std::fs::remove_dir_all(&dir);
         assert!(MISSING_HELP.contains("ffmpeg.org") && MISSING_HELP.contains("brew install ffmpeg"));
     }
 

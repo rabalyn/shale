@@ -14,7 +14,7 @@ fn dev_030_a_thunderbird_lookup_is_a_dataflow_diagram() {
     let imap = fx.account("server2", Kind::Imap, "imap.uni.example", "ada", "ImapMail/imap.uni.example");
     let (file, imap_at) = fx.mbox(&imap, &["INBOX", "Bau"], &[Msg::new("Plan", "plan").id("p@x")]);
     fx.index(&file, &[(40, "Plan", "p@x", &imap_at[0].to_string())]);
-    let roots = std::slice::from_ref(&fx.root);
+    let roots = &[fx.root.to_path_buf()];
     let flow = crate::dataflow::record(|| {
         let by_position = find_in(roots, &[format!("mailbox-message://nobody@Local%20Folders/Inbox#{}", at[1])], None).unwrap();
         assert_eq!(by_position.len(), 1);

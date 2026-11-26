@@ -253,11 +253,8 @@ pub mod tests {
     /// A small guide for tests that must not unpack the whole one.
     pub const SAMPLE: Files = &[("Start here.md", b"# Start\n\n[[Other]]\n"), ("Other.md", b"other\n"), ("z_media/screenshots/a.png", &[1, 2, 3]), (".shale/settings.json", b"{}")];
 
-    fn tmp(tag: &str) -> PathBuf {
-        let d = std::env::temp_dir().join(format!("shale-userguide-{tag}-{}", std::process::id()));
-        let _ = fs::remove_dir_all(&d);
-        fs::create_dir_all(&d).unwrap();
-        d
+    fn tmp(tag: &str) -> test_dir::TestDir {
+        test_dir::TestDir::new(&format!("userguide-{tag}"))
     }
 
     // spec: DEV-020
@@ -291,7 +288,6 @@ pub mod tests {
         let mut names: Vec<_> = fs::read_dir(&root).unwrap().map(|e| e.unwrap().file_name().to_string_lossy().into_owned()).collect();
         names.sort();
         assert_eq!(names, ["userguide-1.2.3", "userguide-1.3.0"]);
-        let _ = fs::remove_dir_all(&d);
     }
 
     // spec: DEV-020
@@ -308,7 +304,6 @@ pub mod tests {
         assert!(install(twice, &root, "2.0.0").is_err());
         assert!(!copy_dir(&root, "2.0.0").exists());
         assert!(fs::read_dir(&root).unwrap().all(|e| !e.unwrap().file_name().to_string_lossy().starts_with('.')));
-        let _ = fs::remove_dir_all(&d);
     }
 
     // spec: DEV-020
@@ -323,11 +318,10 @@ pub mod tests {
         fs::write(d.join("file"), "x").unwrap();
         let bad = prepare(&Places { files: SAMPLE, root: Some(d.join("file")) }, "1.2.3").unwrap_err();
         assert!(bad.contains("could not be unpacked"), "{bad}");
-        let _ = fs::remove_dir_all(&d);
     }
 
     /// A copy of `SAMPLE` in a folder of its own.
-    fn copy_of_sample(tag: &str) -> (PathBuf, PathBuf) {
+    fn copy_of_sample(tag: &str) -> (test_dir::TestDir, PathBuf) {
         let d = tmp(tag);
         let copy = install(SAMPLE, &d.join("data"), "1.0.0").unwrap();
         (d, copy)

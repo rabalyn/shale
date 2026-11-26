@@ -11,9 +11,8 @@ use std::sync::Arc;
 const BIB: &str = "@article{knuth1984, author = {Knuth, Donald E.}, title = {Literate Programming}, journaltitle = {The Computer Journal}, date = {1984}}\n@book{lamport1994, author = {Lamport, Leslie}, title = {LaTeX}, publisher = {Addison-Wesley}, date = {1994}}\n";
 
 /// A vault with a picture `a.png` in it.
-fn vault_with_picture(tag: &str) -> (Vault, std::path::PathBuf) {
-    let d = std::env::temp_dir().join(format!("shale-reader-thesis-{tag}-{}", std::process::id()));
-    let _ = std::fs::remove_dir_all(&d);
+fn vault_with_picture(tag: &str) -> (Vault, test_dir::TestDir) {
+    let d = test_dir::TestDir::new(&format!("reader-thesis-{tag}"));
     crate::vault::write_sample_vault(&d).unwrap();
     image::RgbaImage::from_pixel(8, 8, image::Rgba([200, 0, 0, 255])).save(d.join("a.png")).unwrap();
     (Vault::open(&d).unwrap(), d)
@@ -58,7 +57,7 @@ fn is_painted(painted: &[(String, Rect)], part: &str) -> bool {
 // spec: EDIT-127
 #[test]
 fn edit_127_a_citation_is_drawn_as_the_style_formats_it_and_a_reference_as_word_and_number() {
-    let (v, d) = vault_with_picture("words");
+    let (v, _d) = vault_with_picture("words");
     let text = "---\nlanguage: de\ncitation-style: apa\n---\nAls [@knuth1984, S. 3] und @lamport1994 zeigen, siehe @fig:plot, @tbl:runs und @eq:e.\n\n![[a.png|Ergebnisse]]{#fig:plot}\n\n| a |\n|---|\n| 1 |\n: Läufe {#tbl:runs}\n\n$$E = mc^2$$ {#eq:e}\n";
     let painted = read_doc(&v, text, document(text, Some(BIB)));
     let line = &find(&painted, "zeigen").0;
@@ -67,25 +66,23 @@ fn edit_127_a_citation_is_drawn_as_the_style_formats_it_and_a_reference_as_word_
     assert!(line.contains("Abbildung 1, Tabelle 1 und Gleichung (1)"), "{line}");
     assert!(!line.contains('@') && !line.contains("[@"), "no markup is left: {line}");
     assert!(!painted.iter().any(|(t, _)| t.contains("{#")), "labels are not shown: {:?}", painted.iter().map(|(t, _)| t).collect::<Vec<_>>());
-    let _ = std::fs::remove_dir_all(&d);
 }
 
 // spec: EDIT-127
 #[test]
 fn edit_127_the_language_of_the_document_sets_the_words_and_english_is_the_default() {
-    let (v, d) = vault_with_picture("english");
+    let (v, _d) = vault_with_picture("english");
     let text = "See @fig:plot and [@knuth1984].\n\n![[a.png|Results]]{#fig:plot}\n";
     let painted = read_doc(&v, text, document(text, Some(BIB)));
     assert!(find(&painted, "See").0.contains("See Figure 1 and (Knuth 1984)."), "{:?}", find(&painted, "See").0);
     assert!(is_painted(&painted, "Figure 1: Results"), "the caption");
     assert!(is_painted(&painted, "References"), "the heading of the bibliography");
-    let _ = std::fs::remove_dir_all(&d);
 }
 
 // spec: EDIT-127
 #[test]
 fn edit_127_a_figure_has_its_number_and_caption_below_it_or_above_where_the_property_says() {
-    let (v, d) = vault_with_picture("figure");
+    let (v, _d) = vault_with_picture("figure");
     let below = "Text.\n\n![[a.png|Results of run 2]]{#fig:r}\n\nAfter.\n";
     let painted = read_doc(&v, below, document(below, None));
     let caption = find(&painted, "Figure 1: Results of run 2").1;
@@ -97,13 +94,12 @@ fn edit_127_a_figure_has_its_number_and_caption_below_it_or_above_where_the_prop
     let painted = read_doc(&v, above, document(above, None));
     let caption = find(&painted, "Figure 1: Results of run 2").1;
     assert!(caption.bottom() <= find(&painted, "After.").1.top() - 15.0, "above: the picture is between the caption and the next paragraph");
-    let _ = std::fs::remove_dir_all(&d);
 }
 
 // spec: EDIT-127
 #[test]
 fn edit_127_a_table_has_its_number_and_caption_above_it_by_default_and_below_where_the_property_says() {
-    let (v, d) = vault_with_picture("table");
+    let (v, _d) = vault_with_picture("table");
     let table = "| head |\n|---|\n| cell |\n: Runs of the test {#tbl:runs}\n\nAfter.\n";
     let painted = read_doc(&v, table, document(table, None));
     assert!(is_painted(&painted, "Table 1: Runs of the test"));
@@ -112,13 +108,12 @@ fn edit_127_a_table_has_its_number_and_caption_above_it_by_default_and_below_whe
     let below = format!("---\ntable-caption: below\n---\n{table}");
     let painted = read_doc(&v, &below, document(&below, None));
     assert!(find(&painted, "Table 1").1.top() >= find(&painted, "cell").1.bottom(), "below when the note says so");
-    let _ = std::fs::remove_dir_all(&d);
 }
 
 // spec: EDIT-127
 #[test]
 fn edit_127_a_numbered_equation_has_its_number_at_the_right_margin() {
-    let (v, d) = vault_with_picture("equation");
+    let (v, _d) = vault_with_picture("equation");
     let text = "Before.\n\n$$E = mc^2$$ {#eq:e}\n\nAfter @eq:e.\n";
     let painted = read_doc(&v, text, document(text, None));
     let number = find(&painted, "(1)");
@@ -126,13 +121,12 @@ fn edit_127_a_numbered_equation_has_its_number_at_the_right_margin() {
     assert!(number.1.right() > 600.0, "at the right margin of the page: {:?}", number.1);
     assert!(number.1.top() > find(&painted, "Before.").1.bottom() && number.1.bottom() < row.1.top(), "on the row of the formula: {:?}", number.1);
     assert!(row.0.contains("After Equation (1)."), "{}", row.0);
-    let _ = std::fs::remove_dir_all(&d);
 }
 
 // spec: EDIT-127
 #[test]
 fn edit_127_the_bibliography_comes_at_the_end_or_at_its_marker_and_a_book_chapter_has_it_only_at_the_marker() {
-    let (v, d) = vault_with_picture("bibliography");
+    let (v, _d) = vault_with_picture("bibliography");
     let end = "First [@knuth1984].\n\nLast words.\n";
     let painted = read_doc(&v, end, document(end, Some(BIB)));
     let heading = find(&painted, "References").1;
@@ -150,13 +144,12 @@ fn edit_127_the_bibliography_comes_at_the_end_or_at_its_marker_and_a_book_chapte
     let painted = read_doc(&v, end, in_book);
     assert!(!is_painted(&painted, "References"), "{:?}", painted.iter().map(|(t, _)| t).collect::<Vec<_>>());
     assert!(find(&painted, "First").0.contains("(Knuth 1984)"));
-    let _ = std::fs::remove_dir_all(&d);
 }
 
 // spec: EDIT-127
 #[test]
 fn edit_127_a_numeric_style_labels_the_list_and_a_note_without_citations_has_no_list() {
-    let (v, d) = vault_with_picture("numeric");
+    let (v, _d) = vault_with_picture("numeric");
     let text = "---\ncitation-style: numeric\n---\nSee [@lamport1994] and [@knuth1984].\n";
     let painted = read_doc(&v, text, document(text, Some(BIB)));
     assert!(find(&painted, "See").0.contains("See [1] and [2]."), "{:?}", find(&painted, "See").0);
@@ -165,7 +158,6 @@ fn edit_127_a_numeric_style_labels_the_list_and_a_note_without_citations_has_no_
     let painted = read_doc(&v, none, document(none, Some(BIB)));
     assert!(!is_painted(&painted, "References"), "no citation, no list");
     assert!(find(&painted, "Nothing").0.contains("@todo"), "a bare word is plain text");
-    let _ = std::fs::remove_dir_all(&d);
 }
 
 // spec: EDIT-127
@@ -184,9 +176,8 @@ fn edit_127_what_does_not_resolve_stays_as_written_and_says_why_in_its_tooltip()
 // spec: EDIT-127
 #[test]
 fn edit_127_a_note_without_a_document_is_drawn_as_it_always_was() {
-    let (v, d) = vault_with_picture("plain");
+    let (v, _d) = vault_with_picture("plain");
     let text = "Mail ada@host.org and @todo [@a] {#fig:x}\n";
     let (_, plain) = super::tests::read(&v, text, &Extras::default(), vec![]);
     assert!(plain.iter().any(|(t, _)| t == text.trim_end()), "the text is as written: {plain:?}");
-    let _ = std::fs::remove_dir_all(&d);
 }

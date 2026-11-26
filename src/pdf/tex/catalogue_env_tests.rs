@@ -125,8 +125,7 @@ fn tex_catalogue_tex_062_exports_the_sample_note_through_every_kind_of_every_fet
     assert!(!ids.is_empty(), "no fetched set in {}: run scripts/tex-catalogue.sh fetch", fetched.display());
 
     // the sets live in a vault under the folder the container mounts, so the compile finds their files
-    let root = mounted_root().join(format!("catalogue-{}", std::process::id()));
-    let _ = std::fs::remove_dir_all(&root);
+    let root = test_dir::TestDir::new_in(&mounted_root(), "catalogue");
     let vault = vault_in(&root.join("vault"), &[("Beispiel.md", SAMPLE_NOTE.as_bytes()), ("refs.bib", SAMPLE_BIB.as_bytes()), ("plot.png", &sample_plot())]);
     let out_root = Path::new(env!("CARGO_MANIFEST_DIR")).join("target/tex-catalogue-out");
     let _ = std::fs::remove_dir_all(&out_root);
@@ -220,7 +219,6 @@ fn tex_catalogue_tex_062_exports_the_sample_note_through_every_kind_of_every_fet
     let _ = write!(summary, "\n## Fit of a note to a kind\n\n{matrix}");
     std::fs::write(out_root.join("summary.md"), &summary).unwrap();
     println!("{summary}");
-    let _ = std::fs::remove_dir_all(&root);
 
     assert!(failed.is_empty(), "see target/tex-catalogue-out/summary.md:\n{}", failed.join("\n"));
 }

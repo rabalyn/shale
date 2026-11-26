@@ -54,11 +54,8 @@ pub fn make_folder(dir: &Path, typed: &str) -> Result<Made, String> {
 mod tests {
     use super::*;
 
-    fn tmp(tag: &str) -> PathBuf {
-        let d = std::env::temp_dir().join(format!("shale-pick-names-{tag}-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&d);
-        std::fs::create_dir_all(&d).unwrap();
-        d
+    fn tmp(tag: &str) -> test_dir::TestDir {
+        test_dir::TestDir::new(&format!("pick-names-{tag}"))
     }
 
     // spec: PICK-008
@@ -106,6 +103,5 @@ mod tests {
         // the shown folder is gone: the reason of the system is shown
         let e = make_folder(&d.join("gone"), "x").unwrap_err();
         assert!(e.starts_with("Could not make the folder “x”: "), "{e}");
-        let _ = std::fs::remove_dir_all(&d);
     }
 }

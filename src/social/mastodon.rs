@@ -870,7 +870,7 @@ mod tests {
                 _ => (500, json!({"error": "no"}).to_string()),
             }
         });
-        let pictures = vec![DraftPicture { path: png.clone(), alt: " A cat in a box ".into() }, DraftPicture { path: second, alt: String::new() }];
+        let pictures = vec![DraftPicture { path: png.clone(), alt: " A cat in a box ".into() }, DraftPicture { path: second.to_path_buf(), alt: String::new() }];
         let sent = send(&base, "tok-1", &Draft { pictures, ..draft("pics") }, std::time::Duration::from_millis(5)).map(posted).unwrap();
         assert_eq!(sent.id, "300");
         assert_eq!(handle.join().unwrap(), ["POST /api/v2/media", "GET /api/v1/media/m1", "GET /api/v1/media/m1", "POST /api/v2/media", "POST /api/v1/statuses"], "the second picture goes up after the first is ready");
@@ -1023,7 +1023,7 @@ mod tests {
         assert!(e.contains("clip.mp4") && e.contains("videos can be up to"), "{e}");
         // what is no video is refused
         let text = crate::social::actions::tests::file("not-a-video.mp4", b"words, only words, nothing else here");
-        let e = send(&base, "tok-1", &Draft { video: Some(DraftVideo { path: text, alt: String::new() }), ..draft("x") }, std::time::Duration::ZERO).unwrap_err().to_string();
+        let e = send(&base, "tok-1", &Draft { video: Some(DraftVideo { path: text.to_path_buf(), alt: String::new() }), ..draft("x") }, std::time::Duration::ZERO).unwrap_err().to_string();
         assert!(e.contains("is not an MP4, QuickTime, WebM or MPEG video"), "{e}");
     }
 

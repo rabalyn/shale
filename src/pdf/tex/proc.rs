@@ -182,9 +182,7 @@ mod tests {
     #[cfg(unix)]
     #[test]
     fn a_program_that_is_still_open_for_writing_is_started_when_the_file_is_closed() {
-        let dir = std::env::temp_dir().join(format!("shale-proc-busy-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&dir);
-        std::fs::create_dir_all(&dir).unwrap();
+        let dir = test_dir::TestDir::new("proc-busy");
         let script = dir.join("prog");
         let mut open = std::fs::File::create(&script).unwrap();
         io::Write::write_all(&mut open, b"#!/bin/sh\necho started\n").unwrap();
@@ -197,23 +195,19 @@ mod tests {
         let run = run(Command::new(&script), Duration::from_secs(20), None, |_| {}).unwrap();
         closer.join().unwrap();
         assert!(run.success() && run.tail == ["started"], "{run:?}");
-        let _ = std::fs::remove_dir_all(&dir);
     }
 
     // spec: DOCX-002
     #[cfg(unix)]
     #[test]
     fn the_standard_output_of_a_program_can_go_to_a_file() {
-        let dir = std::env::temp_dir().join(format!("shale-proc-file-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&dir);
-        std::fs::create_dir_all(&dir).unwrap();
+        let dir = test_dir::TestDir::new("proc-file");
         let mut cmd = Command::new("sh");
         cmd.args(["-c", "printf 'a\\000b'; echo oops >&2"]);
         let file = std::fs::File::create(dir.join("out.bin")).unwrap();
         let run = run_to_file(cmd, file, Duration::from_secs(20), None).unwrap();
         assert!(run.success() && run.tail == ["oops"], "{run:?}");
         assert_eq!(std::fs::read(dir.join("out.bin")).unwrap(), b"a\0b");
-        let _ = std::fs::remove_dir_all(&dir);
     }
 
     // spec: IMP-035

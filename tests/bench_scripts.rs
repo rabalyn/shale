@@ -5,8 +5,9 @@
 //! are bash.
 #![cfg(target_os = "linux")]
 
-use std::path::{Path, PathBuf};
+use std::path::Path;
 use std::process::Command;
+use test_dir::TestDir;
 
 #[path = "../src/test_exec.rs"]
 mod test_exec;
@@ -53,7 +54,8 @@ fn build_030_bench_compare_sh_needs_two_commits_that_have_the_harness() {
     if first.is_empty() || first == git(&["rev-parse", "HEAD"]) {
         return;
     }
-    let (code, text) = script("bench-compare.sh", &[&first, "HEAD", "--out", &std::env::temp_dir().join(format!("shale-bench-cmp-test-{}", std::process::id())).to_string_lossy()]);
+    let cmp = TestDir::new("bench-cmp-test");
+    let (code, text) = script("bench-compare.sh", &[&first, "HEAD", "--out", &cmp.to_string_lossy()]);
     assert_eq!(code, 2, "{text}");
     assert!(text.contains("has no benchmark harness"), "a commit without the feature is refused clearly: {text}");
 }
@@ -82,13 +84,12 @@ fn build_037_bench_compare_sh_checks_the_options_of_the_agent_flow_before_it_bui
 // spec: BUILD-037
 #[test]
 fn build_037_a_run_that_cannot_start_leaves_a_compare_json_that_says_error() {
-    let out = std::env::temp_dir().join(format!("shale-bench-err-{}", std::process::id()));
+    let out = TestDir::new("bench-err");
     let (code, text) = script("bench-compare.sh", &["not-a-commit-xyz", "HEAD", "--out", &out.to_string_lossy()]);
     assert_eq!(code, 2, "{text}");
     let json: serde_json::Value = serde_json::from_str(&std::fs::read_to_string(out.join("compare.json")).expect("compare.json is written on an error")).unwrap();
     assert_eq!((json["verdict"].as_str(), json["exit_code"].as_i64()), (Some("error"), Some(2)));
     assert!(json["error"].as_str().unwrap().contains("is not a commit"), "{json}");
-    let _ = std::fs::remove_dir_all(&out);
 }
 
 // spec: BUILD-034
@@ -134,10 +135,8 @@ fn build_035_land_sh_checks_the_benchmark_feature() {
 /// `--bench-compare` writes `compare.json` from the file `compare-json` of the folder (exit code from `compare-exit`),
 /// `gh release list` names the tags in `releases`, and `gh release download <tag>` has an asset only for the tags named
 /// in `assets` (a line `tag system`).
-fn bench_fakes(name: &str) -> PathBuf {
-    let dir = std::env::temp_dir().join(format!("shale-{name}-{}", std::process::id()));
-    let _ = std::fs::remove_dir_all(&dir);
-    std::fs::create_dir_all(&dir).unwrap();
+fn bench_fakes(name: &str) -> TestDir {
+    let dir = TestDir::new(name);
     let bin = dir.join("fake-shale");
     test_exec::write_script(
         &bin,
@@ -282,7 +281,6 @@ fn build_041_a_release_run_is_compared_with_the_previous_result_of_the_same_syst
     let (code, summary, text) = github_run(&dir, &["v0.7.1", "linux-x86_64"]);
     assert_eq!(code, 0, "{text}");
     assert!(summary.contains("The comparison with v0.6.9 failed (exit code 2): two profiles"), "{summary}");
-    let _ = std::fs::remove_dir_all(&dir);
 }
 
 // spec: BUILD-041
@@ -293,7 +291,6 @@ fn build_041_a_run_that_does_not_run_is_reported_in_the_summary() {
     let (code, summary, _) = github_run(&dir, &["v0.7.1", "windows-x86_64"]);
     assert_eq!(code, 1);
     assert!(summary.contains("the run failed") && summary.contains("No result for v0.7.1"), "{summary}");
-    let _ = std::fs::remove_dir_all(&dir);
 }
 
 // spec: BUILD-034
@@ -347,5 +344,4 @@ fn build_041_the_linux_job_packs_flamegraphs_of_the_flagged_then_the_slowest_sce
     let (code, summary, text) = github_run(&dir, &["v0.7.1", "linux-x86_64", "--flamegraphs"]);
     assert_eq!(code, 0, "{text}");
     assert!(!tarball.exists() && summary.contains("No flamegraphs were made"), "{summary}");
-    let _ = std::fs::remove_dir_all(&dir);
 }

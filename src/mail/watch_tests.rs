@@ -50,10 +50,8 @@ fn connector(server: &FakeServer) -> Arc<TestConnector> {
     Arc::new(TestConnector { settings: server.settings(), user: s.user.clone(), password: s.password.clone(), fail_first: AtomicUsize::new(0), attempts: AtomicUsize::new(0), signed_in: AtomicUsize::new(0), refuse_sign_in: false })
 }
 
-fn root(tag: &str) -> std::path::PathBuf {
-    let p = std::env::temp_dir().join(format!("shale-watch-{tag}-{}", std::process::id()));
-    let _ = std::fs::remove_dir_all(&p);
-    p
+fn root(tag: &str) -> test_dir::TestDir {
+    test_dir::TestDir::new(&format!("watch-{tag}"))
 }
 
 fn opts() -> SyncOptions {
@@ -85,7 +83,7 @@ fn wanted(folder: &str) -> Wanted {
 }
 
 /// A store with the first sync of the account done, like the one the window has when it starts watching.
-fn synced(tag: &str, server: &FakeServer) -> (std::path::PathBuf, Arc<MailStore>) {
+fn synced(tag: &str, server: &FakeServer) -> (test_dir::TestDir, Arc<MailStore>) {
     let dir = root(tag);
     let store = Arc::new(MailStore::open(&dir).unwrap());
     let (tx, _rx) = channel();
@@ -152,8 +150,7 @@ fn changes_seen(w: &mut Watch) -> bool {
 #[test]
 fn idle_ends_when_the_folder_changes_when_the_time_is_up_or_when_asked_to_stop_and_the_connection_stays_good() {
     assert!(check_read_only("IDLE").is_ok(), "IDLE changes nothing, so the read-only gate lets it pass");
-    let (dir, server) = (root("client"), server());
-    let _ = std::fs::remove_dir_all(&dir);
+    let server = server();
     let c = connector(&server);
     let mut client = c.connect().unwrap();
     assert!(client.has_idle());
@@ -237,9 +234,8 @@ fn a_change_made_between_two_idles_is_told_when_the_next_idle_starts() {
 // spec: MAIL-231, MAIL-230
 #[test]
 fn an_unflag_in_another_client_reaches_the_index_within_seconds_through_idle_and_the_watcher_only_reads() {
-    let (dir, server) = (root("idle"), server());
-    let (_, store) = synced("idle2", &server);
-    let _ = std::fs::remove_dir_all(&dir);
+    let server = server();
+    let (_dir, store) = synced("idle2", &server);
     assert_eq!(flags_of(&store, "INBOX", 2), "\\Flagged");
     let mut rig = Rig::new(&store, connector(&server));
     rig.watch(&["INBOX"]);
@@ -273,7 +269,6 @@ fn an_unflag_in_another_client_reaches_the_index_within_seconds_through_idle_and
     assert!(verbs.iter().all(|v| !v.starts_with("SELECT") && !v.contains(" STORE") && !v.starts_with("UID STORE") && !v.starts_with("APPEND") && !v.contains("EXPUNGE")), "{verbs:?}");
     // and no polling happens while the server pushes: one check after connecting, one per change
     drop(rig);
-    let _ = std::fs::remove_dir_all(root("idle2"));
 }
 
 // spec: MAIL-231
@@ -281,7 +276,7 @@ fn an_unflag_in_another_client_reaches_the_index_within_seconds_through_idle_and
 fn without_idle_the_watched_folder_is_asked_again_and_again() {
     let server = server();
     server.state().idle = false;
-    let (_, store) = synced("poll", &server);
+    let (_dir, store) = synced("poll", &server);
     let mut rig = Rig::new(&store, connector(&server));
     rig.watch(&["INBOX"]);
     assert!(wait_for(10, || server.state().verbs().iter().filter(|v| v.starts_with("UID SEARCH")).count() >= 3), "no polling");
@@ -296,14 +291,13 @@ fn without_idle_the_watched_folder_is_asked_again_and_again() {
     server.state().set_flags("INBOX", 3, &["\\Flagged"]);
     assert!(wait_for(10, || flags_of(&store, "INBOX", 3).contains("\\Flagged")), "no fallback after a refused IDLE");
     drop(rig);
-    let _ = std::fs::remove_dir_all(root("poll"));
 }
 
 // spec: MAIL-233
 #[test]
 fn switching_the_folder_moves_the_watching_and_leaving_ends_every_connection_with_a_logout() {
     let server = server();
-    let (_, store) = synced("switch", &server);
+    let (_dir, store) = synced("switch", &server);
     let mut rig = Rig::new(&store, connector(&server));
     rig.watch(&["INBOX"]);
     assert!(wait_for(10, || server.state().open_connections == 1 && server.state().verbs().iter().any(|v| v == "IDLE")));
@@ -335,27 +329,25 @@ fn switching_the_folder_moves_the_watching_and_leaving_ends_every_connection_wit
     rig.watch.stop_account("acct1");
     assert!(wait_for(10, || server.state().open_connections == 0));
     drop(rig);
-    let _ = std::fs::remove_dir_all(root("switch"));
 }
 
 // spec: MAIL-233
 #[test]
 fn dropping_the_watch_ends_the_connections_too() {
     let server = server();
-    let (_, store) = synced("drop", &server);
+    let (_dir, store) = synced("drop", &server);
     let mut rig = Rig::new(&store, connector(&server));
     rig.watch(&["INBOX"]);
     assert!(wait_for(10, || server.state().open_connections == 1));
     drop(rig);
     assert!(wait_for(10, || server.state().open_connections == 0));
-    let _ = std::fs::remove_dir_all(root("drop"));
 }
 
 // spec: MAIL-232
 #[test]
 fn a_quick_check_never_runs_beside_a_full_sync_of_the_same_account_and_catches_up_afterwards() {
     let server = server();
-    let (_, store) = synced("guard", &server);
+    let (_dir, store) = synced("guard", &server);
     // a full sync of the account is going on
     let guard = SyncGuard::try_enter(&store, "acct1").expect("nobody else is syncing");
     assert!(SyncGuard::try_enter(&store, "acct1").is_none(), "two at once for one account");
@@ -395,14 +387,13 @@ fn a_quick_check_never_runs_beside_a_full_sync_of_the_same_account_and_catches_u
     assert!(sync.join().unwrap().cancelled);
     drop(held);
     drop(rig);
-    let _ = std::fs::remove_dir_all(root("guard"));
 }
 
 // spec: MAIL-234
 #[test]
 fn a_broken_connection_is_opened_again_after_a_growing_pause_without_telling_anyone_and_a_refused_sign_in_is_not_tried_again() {
     let server = server();
-    let (_, store) = synced("backoff", &server);
+    let (_dir, store) = synced("backoff", &server);
     let flaky = {
         let c = connector(&server);
         c.fail_first.store(3, Ordering::SeqCst);
@@ -434,7 +425,6 @@ fn a_broken_connection_is_opened_again_after_a_growing_pause_without_telling_any
     std::thread::sleep(Duration::from_millis(600));
     assert_eq!(refused.attempts.load(Ordering::SeqCst), 1, "a wrong password was tried again");
     drop(rig);
-    let _ = std::fs::remove_dir_all(root("backoff"));
 }
 
 // spec: MAIL-108
@@ -443,7 +433,7 @@ fn a_change_on_the_server_to_a_mail_with_a_waiting_action_is_not_lost_when_the_a
     use crate::mail::imap_client::MailFlag;
     use crate::mail::ops::{enqueue, Action};
     let server = server();
-    let (_, store) = synced("held", &server);
+    let (_dir, store) = synced("held", &server);
     let r = store.reader().unwrap();
     let inbox = r.folders(Some("acct1")).unwrap().into_iter().find(|f| f.name == "INBOX").unwrap();
     let msg = r.list(inbox.id, 100, 0).unwrap().into_iter().find(|m| m.uid == 3).unwrap();
@@ -460,5 +450,4 @@ fn a_change_on_the_server_to_a_mail_with_a_waiting_action_is_not_lost_when_the_a
     store.commit(pending.iter().map(|p| crate::mail::db::Op::PendingRollback { id: p.id }).collect()).unwrap();
     assert!(sync().errors.is_empty());
     assert!(flags_of(&store, "INBOX", 3).contains("\\Seen"), "the other client's change was lost: {:?}", flags_of(&store, "INBOX", 3));
-    let _ = std::fs::remove_dir_all(root("held"));
 }

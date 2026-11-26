@@ -1638,8 +1638,7 @@ mod tests {
     // spec: EDIT-024, EDIT-030, EDIT-031
     #[test]
     fn the_reading_view_draws_a_table_as_a_grid_and_its_links_work() {
-        let d = std::env::temp_dir().join(format!("shale-reader-table-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&d);
+        let d = test_dir::TestDir::new("reader-table");
         crate::vault::write_sample_vault(&d).unwrap();
         let v = Vault::open(&d).unwrap();
         // the table's comment line (EDIT-030) is not shown
@@ -1675,7 +1674,6 @@ mod tests {
             Some(ReaderAction::OpenLink { target, .. }) => assert_eq!(target, "Ideas"),
             _ => panic!("clicking the link in the table did nothing"),
         }
-        let _ = std::fs::remove_dir_all(&d);
     }
 
     /// Draw `text` in the reading view of a 700 x 500 window (in a scroll area, like the app's)
@@ -1705,8 +1703,7 @@ mod tests {
     // spec: LINK-014
     #[test]
     fn the_reading_view_draws_the_numbers_of_the_headings_before_their_text() {
-        let d = std::env::temp_dir().join(format!("shale-reader-numbers-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&d);
+        let d = test_dir::TestDir::new("reader-numbers");
         crate::vault::write_sample_vault(&d).unwrap();
         let v = Vault::open(&d).unwrap();
         let text = "# Title\n## Plan\n### Step\n## Next\n";
@@ -1721,14 +1718,12 @@ mod tests {
         assert!(!painted.iter().any(|(t, _)| t == "1" || t == "1.1"), "numbering off: {painted:?}");
         let on = "---\nnumbered-headings: yes\n---\n## Plan\n";
         assert_eq!(Extras::numbers_of(on, false).get(&3).map(String::as_str), Some("1"), "front matter turns it on (line 3, after the properties)");
-        let _ = std::fs::remove_dir_all(&d);
     }
 
     // spec: LINK-015
     #[test]
     fn a_heading_link_in_the_reading_view_carries_its_heading_and_the_view_scrolls_to_a_heading() {
-        let d = std::env::temp_dir().join(format!("shale-reader-heading-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&d);
+        let d = test_dir::TestDir::new("reader-heading");
         crate::vault::write_sample_vault(&d).unwrap();
         let v = Vault::open(&d).unwrap();
         for (link, shown) in [("[[Ideas#Top part]]", "Ideas > Top part"), ("[to](Ideas.md#Top%20part)", "to")] {
@@ -1748,7 +1743,6 @@ mod tests {
         let (_, after) = read(&v, &text, &Extras { numbers: Default::default(), scroll_to: Some(line), ..Default::default() }, vec![vec![]]);
         let y = after.iter().find(|(t, _)| t == "Down here").unwrap().1.min.y;
         assert!((0.0..40.0).contains(&y), "the heading is at the top of the view: {y}");
-        let _ = std::fs::remove_dir_all(&d);
     }
 
     // spec: EDIT-029
@@ -1860,8 +1854,7 @@ mod tests {
     // spec: EDIT-050
     #[test]
     fn a_click_on_a_footnote_mark_scrolls_to_its_definition_and_back() {
-        let d = std::env::temp_dir().join(format!("shale-reader-footnote-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&d);
+        let d = test_dir::TestDir::new("reader-footnote");
         crate::vault::write_sample_vault(&d).unwrap();
         let v = Vault::open(&d).unwrap();
         let text = "Claim[^1] here.\n\n".to_string() + &"filler\n".repeat(80) + "\n[^1]: The body\n    and more\n\n" + &"after\n".repeat(40);
@@ -1908,7 +1901,6 @@ mod tests {
         let back = frame(click(label, false), 25);
         let claim = find(&back, "Claim1 here.").unwrap_or_else(|| panic!("the reference is painted again: {back:?}"));
         assert!((0.0..60.0).contains(&claim.min.y), "the reference is at the top of the view again: {claim:?}");
-        let _ = std::fs::remove_dir_all(&d);
     }
 
     // spec: CFG-039

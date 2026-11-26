@@ -121,7 +121,7 @@ fn holders(app: &ShaleApp, root: &Path) -> BTreeMap<u64, Vec<Holder>> {
 
 struct Sim {
     app: ShaleApp,
-    sandbox: PathBuf,
+    sandbox: test_dir::TestDir,
     root: PathBuf,
     rng: Rng,
     next: u64,
@@ -131,8 +131,7 @@ struct Sim {
 
 impl Sim {
     fn new(seed: u64) -> Sim {
-        let sandbox = std::env::temp_dir().join(format!("shale-fuzz-{seed}-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&sandbox);
+        let sandbox = test_dir::TestDir::new(&format!("fuzz-{seed}"));
         let root = sandbox.join("vault");
         for f in FOLDERS {
             std::fs::create_dir_all(root.join(f)).unwrap();
@@ -403,7 +402,6 @@ impl Sim {
 impl Drop for Sim {
     fn drop(&mut self) {
         self.unlock_all();
-        let _ = std::fs::remove_dir_all(&self.sandbox);
     }
 }
 

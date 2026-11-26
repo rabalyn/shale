@@ -919,14 +919,8 @@ pub(crate) mod tests {
     pub struct Env {
         pub server: FakeServer,
         pub store: MailStore,
-        pub dir: PathBuf,
+        pub dir: test_dir::TestDir,
         pub conn: TestConnector,
-    }
-
-    impl Drop for Env {
-        fn drop(&mut self) {
-            let _ = std::fs::remove_dir_all(&self.dir);
-        }
     }
 
     /// A pretend server with INBOX (5 mails), Trash and Archive, synced into a new store.
@@ -941,9 +935,7 @@ pub(crate) mod tests {
                 s.add_message("INBOX", message(&format!("mail {i}"), "Bob <bob@x.de>", &format!("hello number {i}")), NOW - (10 - i) * DAY);
             }
         }
-        static N: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
-        let dir = std::env::temp_dir().join(format!("shale-ops-{tag}-{}-{}", std::process::id(), N.fetch_add(1, std::sync::atomic::Ordering::Relaxed)));
-        let _ = std::fs::remove_dir_all(&dir);
+        let dir = test_dir::TestDir::new(&format!("ops-{tag}"));
         let store = MailStore::open(&dir).unwrap();
         let st = server.state();
         let conn = TestConnector { settings: server.settings(), user: st.user.clone(), password: st.password.clone(), offline: Arc::new(AtomicBool::new(false)) };
@@ -1028,8 +1020,9 @@ pub(crate) mod tests {
         assert_eq!((p.len(), p[0].attempts), (1, 1));
         assert!(p[0].last_error.as_deref().unwrap().contains("network is down"));
         // the queue is in the index: a restart keeps it
-        let dir = e.dir.clone();
-        let old = std::mem::replace(&mut e.store, MailStore::open(&std::env::temp_dir().join(format!("shale-ops-offline2-{}", std::process::id()))).unwrap());
+        let dir = e.dir.to_path_buf();
+        let dir2 = test_dir::TestDir::new("ops-offline2");
+        let old = std::mem::replace(&mut e.store, MailStore::open(&dir2).unwrap());
         drop(old);
         e.store = MailStore::open(&dir).unwrap();
         assert_eq!(e.pending().len(), 1);
@@ -1042,7 +1035,6 @@ pub(crate) mod tests {
         let now = e.by_uid("INBOX", 2);
         assert!(now.is_seen() && now.pending.is_none());
         assert!(e.pending().is_empty());
-        let _ = std::fs::remove_dir_all(std::env::temp_dir().join(format!("shale-ops-offline2-{}", std::process::id())));
     }
 
     // spec: MAIL-107

@@ -960,10 +960,8 @@ mod tests {
         SyncOptions { now: Some(NOW), batch_size: 2, ..SyncOptions::default() }
     }
 
-    fn root(tag: &str) -> std::path::PathBuf {
-        let p = std::env::temp_dir().join(format!("shale-sync-{tag}-{}-{}", std::process::id(), NOW));
-        let _ = std::fs::remove_dir_all(&p);
-        p
+    fn root(tag: &str) -> test_dir::TestDir {
+        test_dir::TestDir::new(&format!("sync-{tag}"))
     }
 
     fn server() -> FakeServer {
@@ -1026,7 +1024,6 @@ mod tests {
         assert!(events.iter().any(|e| matches!(e, Progress::FolderDone { folder, added: 5 } if folder == "INBOX")));
         // the daily backup was made after the good sync
         assert!(std::fs::read_dir(&dir).unwrap().flatten().any(|e| e.file_name().to_str().unwrap().starts_with("index.backup-")));
-        let _ = std::fs::remove_dir_all(&dir);
     }
 
     // spec: MAIL-032
@@ -1044,7 +1041,6 @@ mod tests {
         assert!(at("UID FETCH 4:5 ") < at("UID FETCH 2:3 ") && at("UID FETCH 2:3 ") < at("UID FETCH 1 "), "newest first: {fetches:?}");
         let searches: Vec<String> = server.state().verbs().into_iter().filter(|v| v.starts_with("UID SEARCH SINCE")).collect();
         assert!(searches[0].ends_with("14-Nov-2023"), "{searches:?}");
-        let _ = std::fs::remove_dir_all(&dir);
     }
 
     // spec: MAIL-033, MAIL-035, MAIL-009
@@ -1083,7 +1079,6 @@ mod tests {
             } else {
                 assert!(!verbs.iter().any(|v| v.contains("CHANGEDSINCE")));
             }
-            let _ = std::fs::remove_dir_all(&dir);
         }
     }
 
@@ -1102,7 +1097,6 @@ mod tests {
         let f = r.folders(Some("acct1")).unwrap().into_iter().find(|f| f.name == "INBOX").unwrap();
         assert_eq!(f.uidvalidity, Some(2000));
         assert_eq!(r.list(f.id, 100, 0).unwrap().len(), 5, "listed once, not twice");
-        let _ = std::fs::remove_dir_all(&dir);
     }
 
     // spec: MAIL-204
@@ -1143,7 +1137,6 @@ mod tests {
         }
         assert!(store.reader().unwrap().pending_ops(None).unwrap().is_empty());
         assert_eq!(server.state().commands.len(), before, "nothing went to the server");
-        let _ = std::fs::remove_dir_all(&dir);
     }
 
     // spec: MAIL-032, MAIL-037
@@ -1185,7 +1178,6 @@ mod tests {
         let stored_before: Vec<u32> = (1..=5).collect();
         let refetched = server.state().verbs()[before..].iter().filter(|v| v.contains("BODY.PEEK[]")).count();
         assert!(refetched <= stored_before.len() + 1 - partial as usize + 1, "only the missing ones: {refetched}");
-        let _ = std::fs::remove_dir_all(&dir);
     }
 
     // spec: MAIL-023, MAIL-100
@@ -1208,7 +1200,6 @@ mod tests {
             let stripped = up.replace("BODY.PEEK[", "").replace("RFC822.SIZE", "");
             assert!(!stripped.contains("BODY[") && !stripped.contains("RFC822"), "{c}");
         }
-        let _ = std::fs::remove_dir_all(&dir);
     }
 
     // spec: MAIL-036
@@ -1233,7 +1224,6 @@ mod tests {
         let max = server.state().max_open_connections;
         assert!((2..=4).contains(&max), "connections at once: {max}");
         assert_eq!(store.reader().unwrap().count_messages().unwrap(), 5 + 1 + 12);
-        let _ = std::fs::remove_dir_all(&dir);
     }
 
     // spec: MAIL-037, MAIL-039
@@ -1249,7 +1239,6 @@ mod tests {
         assert_eq!(inbox_uids(&store).len(), 5);
         // no backup after a sync with errors
         assert!(!std::fs::read_dir(&dir).unwrap().flatten().any(|e| e.file_name().to_str().unwrap().starts_with("index.backup-")));
-        let _ = std::fs::remove_dir_all(&dir);
     }
 
     // spec: MAIL-038
@@ -1273,7 +1262,6 @@ mod tests {
         let before = server.state().commands.len();
         run(&store, &server, &o);
         assert!(!server.state().verbs()[before..].iter().any(|v| v.starts_with("UID FETCH 3")), "not downloaded again");
-        let _ = std::fs::remove_dir_all(&dir);
     }
 
     // spec: MAIL-014
@@ -1291,7 +1279,6 @@ mod tests {
         assert!(!m.parsed);
         assert_eq!(std::fs::read(dir.join(&m.path)).unwrap(), junk);
         assert_eq!(r.list(f.id, 20, 0).unwrap().len(), 6);
-        let _ = std::fs::remove_dir_all(&dir);
     }
 
     // spec: MAIL-031
@@ -1320,7 +1307,6 @@ mod tests {
         let before = server.state().commands.len();
         run(&store, &server, &opts());
         assert!(!server.state().verbs()[before..].iter().any(|v| v.contains("Trash") || v.contains("Spam")));
-        let _ = std::fs::remove_dir_all(&dir);
     }
 
     // spec: MAIL-007
@@ -1337,7 +1323,6 @@ mod tests {
         run(&store, &server, &opts());
         assert!(dir.join("acct1/INBOX/1000/2.eml").is_file());
         assert!(store.reader().unwrap().missing_uids(1, 1000).unwrap().is_empty());
-        let _ = std::fs::remove_dir_all(&dir);
     }
 
     // spec: MAIL-039
@@ -1360,7 +1345,6 @@ mod tests {
         let rx = start(store, "acct1".into(), "T".into(), Arc::new(Boom), opts(), Arc::new(AtomicBool::new(false)), busy.begin(MAIL_SYNC.with("acct1"), "Syncing T…").expect("the first task ended with its job"));
         let last = rx.recv_timeout(std::time::Duration::from_secs(20)).unwrap();
         assert!(matches!(&last, Progress::Finished(s) if !s.errors.is_empty()), "{last:?}");
-        let _ = std::fs::remove_dir_all(&dir);
     }
 
     /// A connector that waits for a signal before it connects (the gate hook of the JOB-021 tests).
@@ -1460,7 +1444,6 @@ mod tests {
         assert!(!again.cancelled && again.errors.is_empty(), "{again:?}");
         assert_eq!(store.reader().unwrap().count_messages().unwrap(), 6);
         assert!(busy.list().is_empty());
-        let _ = std::fs::remove_dir_all(&dir);
     }
 
     fn walk(dir: &std::path::Path) -> Vec<std::path::PathBuf> {
@@ -1500,7 +1483,6 @@ mod tests {
         assert!(!two.cancelled && two.errors.is_empty() && two.messages_added == 6, "{two:?}");
         assert!(busy.list().is_empty());
         crate::mail::db::quick_check(&store.index_path()).unwrap();
-        let _ = std::fs::remove_dir_all(&dir);
     }
 
     // spec: MAIL-030, MAIL-031

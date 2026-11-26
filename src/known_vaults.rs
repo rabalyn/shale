@@ -195,11 +195,8 @@ mod tests {
         KnownVault { name: name.into(), path: path.into() }
     }
 
-    fn tmp(tag: &str) -> PathBuf {
-        let d = std::env::temp_dir().join(format!("shale-known-{tag}-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&d);
-        std::fs::create_dir_all(&d).unwrap();
-        d
+    fn tmp(tag: &str) -> test_dir::TestDir {
+        test_dir::TestDir::new(&format!("known-{tag}"))
     }
 
     // spec: VAULT-029
@@ -219,7 +216,6 @@ mod tests {
         }
         assert_eq!(k.entries().len(), 1, "{k:?}");
         assert_eq!(k.entries()[0].path, canonical(&real));
-        let _ = std::fs::remove_dir_all(&d);
     }
 
     // spec: VAULT-029
@@ -324,6 +320,5 @@ mod tests {
         assert!(json.get("recent").is_none());
         let k: KnownVaults = serde_json::from_value(json["vaults"].clone()).unwrap();
         assert_eq!(k.entries(), [entry("a", &canonical(&a).to_string_lossy()), entry("b", &canonical(&b).to_string_lossy()), entry("c", "/gone/c")]);
-        let _ = std::fs::remove_dir_all(&d);
     }
 }

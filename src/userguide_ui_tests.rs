@@ -18,9 +18,8 @@ fn f1(hl: &mut Headless, app: &mut ShaleApp) {
     hl.settle(app);
 }
 
-fn window(tag: &str) -> (ShaleApp, Headless, PathBuf) {
-    let dir = std::env::temp_dir().join(format!("shale-userguide-ui-{tag}-{}", std::process::id()));
-    let _ = std::fs::remove_dir_all(&dir);
+fn window(tag: &str) -> (ShaleApp, Headless, test_dir::TestDir) {
+    let dir = test_dir::TestDir::new(&format!("userguide-ui-{tag}"));
     let vault = dir.join("vault");
     crate::vault::write_sample_vault(&vault).unwrap();
     let app = ShaleApp::build(Options { screenshot: None, vault: Some(vault), view: None, keys: None }, false);
@@ -40,24 +39,22 @@ fn dev_020_f1_copies_the_guide_once_and_opens_it_as_the_vault_at_its_start_note(
     assert!(copy.join("Other.md").is_file());
     let open: Vec<_> = app.tabbar.tabs.iter().filter_map(|t| t.view.path().map(|p| p.to_string_lossy().into_owned())).collect();
     assert_eq!(open, ["Start here.md"]);
-    let _ = std::fs::remove_dir_all(&dir);
 }
 
 // spec: DEV-020
 #[test]
 fn dev_020_f1_without_a_data_folder_keeps_the_vault_and_says_why() {
-    let (mut app, mut hl, dir) = window("none");
+    let (mut app, mut hl, _dir) = window("none");
     app.guide = Places::none();
     hl.frames(&mut app, 3);
     let before = app.vault.as_ref().map(|v| v.root.clone());
     f1(&mut hl, &mut app);
     assert_eq!(app.vault.as_ref().map(|v| v.root.clone()), before);
     assert!(app.toasts.iter().any(|(m, _)| m.contains("no data folder")), "{:?}", app.toasts);
-    let _ = std::fs::remove_dir_all(&dir);
 }
 
 /// A window whose guide is the small `SAMPLE` one, in the folder `data` of the test.
-fn guide_window(tag: &str) -> (ShaleApp, Headless, PathBuf, PathBuf) {
+fn guide_window(tag: &str) -> (ShaleApp, Headless, test_dir::TestDir, PathBuf) {
     let (mut app, mut hl, dir) = window(tag);
     let root = dir.join("data");
     app.guide = Places { files: crate::userguide::tests::SAMPLE, root: Some(root.clone()) };
@@ -78,7 +75,7 @@ fn open_root(app: &ShaleApp) -> Option<PathBuf> {
 // spec: DEV-050
 #[test]
 fn dev_050_opening_the_guide_is_no_edit_and_f1_opens_an_unchanged_copy_without_asking() {
-    let (mut app, mut hl, dir, copy) = guide_window("same");
+    let (mut app, mut hl, _dir, copy) = guide_window("same");
     f1(&mut hl, &mut app);
     assert_eq!(open_root(&app), Some(copy.clone()));
     // the vault wrote its own state into the copy: still no edit
@@ -86,7 +83,6 @@ fn dev_050_opening_the_guide_is_no_edit_and_f1_opens_an_unchanged_copy_without_a
     f1(&mut hl, &mut app);
     assert!(app.modal.is_none(), "an unchanged copy opens without a question");
     assert_eq!(crate::userguide::compare(crate::userguide::tests::SAMPLE, &copy).unwrap(), Default::default());
-    let _ = std::fs::remove_dir_all(&dir);
 }
 
 // spec: DEV-050
@@ -111,7 +107,6 @@ fn dev_050_f1_with_an_edited_copy_asks_and_open_my_copy_leaves_it_alone() {
     assert_eq!(std::fs::read_to_string(copy.join("My note.md")).unwrap(), "mine\n");
     let names: Vec<_> = std::fs::read_dir(dir.join("data")).unwrap().map(|e| e.unwrap().file_name().to_string_lossy().into_owned()).collect();
     assert_eq!(names, [format!("userguide-{}", env!("CARGO_PKG_VERSION"))], "nothing was set aside");
-    let _ = std::fs::remove_dir_all(&dir);
 }
 
 // spec: DEV-050, DATA-013
@@ -132,13 +127,12 @@ fn dev_050_restore_the_original_sets_the_copy_aside_unpacks_the_original_and_ope
     assert_eq!(open_root(&app), Some(copy.clone()), "the restored guide is open");
     assert!(app.toasts.iter().any(|(m, _)| m.contains("edited copy") && m.contains(&aside.display().to_string())), "{:?}", app.toasts);
     assert!(!app.cfg.vaults.entries().iter().any(|e| e.path.starts_with(dir.join("data"))), "none of them is a known vault");
-    let _ = std::fs::remove_dir_all(&dir);
 }
 
 // spec: DEV-050
 #[test]
 fn dev_050_restore_user_guide_in_settings_asks_only_when_there_is_something_to_restore() {
-    let (mut app, mut hl, dir, copy) = guide_window("settings-restore");
+    let (mut app, mut hl, _dir, copy) = guide_window("settings-restore");
     // no copy yet: the guide is made and opened
     app.restore_user_guide();
     hl.settle(&mut app);
@@ -158,7 +152,6 @@ fn dev_050_restore_user_guide_in_settings_asks_only_when_there_is_something_to_r
     // a link of the help opens the copy without asking
     app.open_user_guide_at("Start here", "Anything");
     assert!(app.modal.is_none());
-    let _ = std::fs::remove_dir_all(&dir);
 }
 
 // spec: DEV-051, VAULT-029
@@ -185,5 +178,4 @@ fn dev_051_open_user_guide_in_unpacks_the_guide_into_the_chosen_folder_and_remem
     let refused = app.choose_vault_folder(&Purpose::Guide, full.clone(), false).err().map(|r| r.message);
     assert!(refused.is_some_and(|m| m.contains("has content")));
     assert_eq!(std::fs::read_dir(&full).unwrap().count(), 1);
-    let _ = std::fs::remove_dir_all(&dir);
 }

@@ -90,13 +90,11 @@ mod tests {
     // spec: HIST-018
     #[test]
     fn hist_018_the_steps_are_read_in_the_order_of_their_numbers_with_their_device() {
-        let dir = std::env::temp_dir().join(format!("shale-demo-steps-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&dir);
+        let dir = test_dir::TestDir::new("demo-steps");
         for d in ["v10", "v2", "v1", "v3-sync-laptop", "other", "vx"] {
             std::fs::create_dir_all(dir.join(d)).unwrap();
         }
         let got: Vec<(String, Reason, Option<String>)> = steps(&dir).into_iter().map(|s| (s.folder.file_name().unwrap().to_string_lossy().into_owned(), s.reason, s.device)).collect();
         assert_eq!(got, [("v1".into(), Reason::Save, None), ("v2".into(), Reason::Save, None), ("v3-sync-laptop".into(), Reason::Sync, Some("laptop".into())), ("v10".into(), Reason::Save, None)]);
-        let _ = std::fs::remove_dir_all(&dir);
     }
 }

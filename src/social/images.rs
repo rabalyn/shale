@@ -152,7 +152,8 @@ mod tests {
     #[test]
     fn local_files_are_used_as_they_are_and_names_are_stable() {
         let ctx = egui::Context::default();
-        let c = ImageCache::new(&ctx, std::env::temp_dir().join(format!("shale-img-{}", std::process::id())));
+        let dir = test_dir::TestDir::new("img");
+        let c = ImageCache::new(&ctx, dir.to_path_buf());
         assert_eq!(c.get("/tmp/x.png"), Some(PathBuf::from("/tmp/x.png")));
         assert_eq!(c.get(""), None);
         assert_eq!(fnv("https://a.test/x.jpg"), fnv("https://a.test/x.jpg"));
@@ -181,9 +182,8 @@ mod tests {
             assert!(!headers.to_ascii_lowercase().contains("authorization"), "no login: {headers}");
             (200, "GIF89a-pretend-picture".into())
         });
-        let dir = std::env::temp_dir().join(format!("shale-img-fetch-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&dir);
-        let c = ImageCache::new(&egui::Context::default(), dir.clone());
+        let dir = test_dir::TestDir::new("img-fetch");
+        let c = ImageCache::new(&egui::Context::default(), dir.to_path_buf());
         let url = format!("{base}/a.gif");
         assert_eq!(c.get(&url), None, "the window never waits: the first ask only queues it");
         assert_eq!(c.get(&url), None);
@@ -198,7 +198,6 @@ mod tests {
         assert_eq!(got, Some(dir.join(format!("{:016x}.gif", fnv(&url)))));
         assert_eq!(std::fs::read(got.unwrap()).unwrap(), b"GIF89a-pretend-picture");
         assert_eq!(handle.join().unwrap().len(), 1, "one request for any number of asks");
-        let _ = std::fs::remove_dir_all(&dir);
     }
 
     // spec: USE-010
@@ -209,18 +208,15 @@ mod tests {
         assert!(!is_cache_file("0123456789abcdef.txt"));
         assert!(!is_cache_file("short.png"));
         assert!(!is_cache_file("notes.md"));
-        let d = std::env::temp_dir().join(format!("shale-img-forget-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&d);
-        std::fs::create_dir_all(&d).unwrap();
+        let d = test_dir::TestDir::new("img-forget");
         std::fs::write(d.join("0123456789abcdef.png"), b"\x89PNG").unwrap();
         std::fs::write(d.join("other.txt"), b"x").unwrap();
         assert_eq!(cache_files(&d).len(), 1);
         let ctx = egui::Context::default();
-        let c = ImageCache::new(&ctx, d.clone());
+        let c = ImageCache::new(&ctx, d.to_path_buf());
         c.slots.lock().unwrap().insert("https://a.test/x.png".into(), Slot::Ready(d.join("0123456789abcdef.png")));
         c.slots.lock().unwrap().insert("https://a.test/y.png".into(), Slot::Failed);
         c.forget_all();
         assert!(c.slots.lock().unwrap().is_empty(), "known and failed pictures are asked for again");
-        let _ = std::fs::remove_dir_all(&d);
     }
 }

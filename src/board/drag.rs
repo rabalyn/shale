@@ -269,8 +269,7 @@ mod tests {
         // Windows cannot hold a file named with `| < >` (nor `: * ? "`), so there those names are left out
         let all = ["Plain", "With #hash 1", "a|b", "up^caret", "[brackets]", "100% (done) <x>", "Größe ünï 日本", "50% (a) <b> #1", "Dup"];
         let names: Vec<&str> = all.into_iter().filter(|n| !cfg!(windows) || !n.contains(['|', '<', '>', ':', '*', '?', '"'])).collect();
-        let d = std::env::temp_dir().join(format!("shale-board-pin-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&d);
+        let d = test_dir::TestDir::new("board-pin");
         std::fs::create_dir_all(d.join("Sub")).unwrap();
         for n in &names {
             std::fs::write(d.join(format!("{n}.md")), "x\n").unwrap();
@@ -302,6 +301,5 @@ mod tests {
         b.lanes[0].set_pins(&pins);
         let again = Board::parse(&b.write());
         assert_eq!(again.lanes[0].pins(), pins.iter().map(String::as_str).collect::<Vec<_>>());
-        let _ = std::fs::remove_dir_all(d);
     }
 }

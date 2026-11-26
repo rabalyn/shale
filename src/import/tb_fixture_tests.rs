@@ -82,7 +82,7 @@ impl Msg {
 
 pub(crate) struct TbFixture {
     /// what `find_in` gets as a root (the `.thunderbird` folder)
-    pub root: PathBuf,
+    pub root: test_dir::TestDir,
     /// the main profile folder inside it
     pub profile: PathBuf,
 }
@@ -95,9 +95,7 @@ fn mork_escape(s: &str) -> String {
 impl TbFixture {
     /// A root with `profiles.ini` and one profile "abc12345.default-release" with an empty `prefs.js`.
     pub fn new(tag: &str) -> TbFixture {
-        let root = std::env::temp_dir().join(format!("shale-tbfix-{tag}-{}-{}", std::process::id(), NEXT.fetch_add(1, Ordering::Relaxed)));
-        let _ = std::fs::remove_dir_all(&root);
-        std::fs::create_dir_all(&root).unwrap();
+        let root = test_dir::TestDir::new(&format!("tbfix-{tag}"));
         let profile = root.join("abc12345.default-release");
         let fx = TbFixture { root, profile };
         std::fs::write(fx.root.join("profiles.ini"), "[General]\nStartWithLastProfile=1\n\n[Profile0]\nName=default-release\nIsRelative=1\nPath=abc12345.default-release\nDefault=1\n").unwrap();
@@ -217,11 +215,5 @@ impl TbFixture {
         let path = folder.with_file_name(name);
         std::fs::write(&path, text).unwrap();
         path
-    }
-}
-
-impl Drop for TbFixture {
-    fn drop(&mut self) {
-        let _ = std::fs::remove_dir_all(&self.root);
     }
 }

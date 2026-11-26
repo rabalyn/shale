@@ -572,9 +572,7 @@ pub(crate) mod tests {
     // spec: MEDIA-024
     #[test]
     fn a_file_that_is_not_there_is_known_as_missing_and_is_found_when_it_appears() {
-        let dir = std::env::temp_dir().join(format!("shale-look-appears-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&dir);
-        std::fs::create_dir_all(&dir).unwrap();
+        let dir = test_dir::TestDir::new("look-appears");
         let (ctx, _) = ctx_counting_repaints();
         let looks = Looks::default();
         let file = dir.join("a.png");
@@ -585,14 +583,12 @@ pub(crate) mod tests {
         assert!(found.is_file && found.len == 1 && found.mtime.is_some() && found.pointer.is_none());
         std::fs::remove_file(&file).unwrap();
         assert_eq!(until_known(&looks, &ctx, &file, |f| f.is_none()), None, "gone again");
-        let _ = std::fs::remove_dir_all(&dir);
     }
 
     // spec: MEDIA-024, SYNC-020
     #[test]
     fn the_facts_of_a_file_say_whether_it_is_a_pointer_and_what_a_folder_or_a_gap_is() {
-        let dir = std::env::temp_dir().join(format!("shale-look-facts-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&dir);
+        let dir = test_dir::TestDir::new("look-facts");
         std::fs::create_dir_all(dir.join("folder.png")).unwrap();
         let pointer = format!("version https://git-lfs.github.com/spec/v1\noid sha256:{}\nsize 4242\n", "b".repeat(64));
         std::fs::write(dir.join("p.mp3"), pointer).unwrap();
@@ -605,7 +601,6 @@ pub(crate) mod tests {
         let folder = Facts::of(&dir.join("folder.png")).unwrap();
         assert!(!folder.is_file && folder.pointer.is_none(), "a folder is not a file");
         assert_eq!(Facts::of(&dir.join("gone.png")), None);
-        let _ = std::fs::remove_dir_all(&dir);
     }
 
     // spec: MEDIA-024, SYNC-020

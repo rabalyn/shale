@@ -78,7 +78,8 @@ fn a_set_is_listed_with_its_name_source_version_kinds_and_logo_status() {
 #[test]
 fn import_from_a_file_or_folder_asks_for_the_path_runs_as_a_job_and_lists_the_new_set() {
     let mut t = T::new("sets-import", nothing_found());
-    let src = source_folder(&t.dir.parent().unwrap().join(format!("shale-sets-src-{}", std::process::id())), "Fancy Set");
+    let holder = test_dir::TestDir::new("sets-src");
+    let src = source_folder(&holder, "Fancy Set");
     t.click("Import from file or folder…");
     assert!(t.shows("Path of a .zip or .tar.gz file, or of a folder") && t.shows("Import set") && t.shows("Cancel"), "{:?}", t.painted());
     assert!(!sets_root(&t.dir).exists(), "asking imports nothing");
@@ -99,7 +100,6 @@ fn import_from_a_file_or_folder_asks_for_the_path_runs_as_a_job_and_lists_the_ne
     t.wait_for_job();
     let n = t.app.tex.notice.clone().unwrap();
     assert!(!n.ok && n.text.contains("The import failed, the vault is as it was") && n.text.contains("cannot be read"), "{n:?}");
-    let _ = std::fs::remove_dir_all(src.parent().unwrap());
 }
 
 // spec: TEX-024, TEX-006
@@ -186,7 +186,8 @@ fn job_029_an_import_is_a_task_that_can_stop_and_cancel_of_the_registry_ends_it(
 #[test]
 fn update_imports_again_from_the_place_the_set_came_from() {
     let (mut t, dir) = with_set("sets-update", &[("article", KIND)]);
-    let src = source_folder(&t.dir.parent().unwrap().join(format!("shale-sets-upd-{}", std::process::id())), "mine");
+    let holder = test_dir::TestDir::new("sets-upd");
+    let src = source_folder(&holder, "mine");
     std::fs::write(dir.join("set.toml"), meta_from_local(&src.to_string_lossy())).unwrap();
     std::fs::write(dir.join("settings.toml"), "accent = \"3b\"\n").unwrap();
     t.app.tex.sets.dirty = true;
@@ -196,7 +197,6 @@ fn update_imports_again_from_the_place_the_set_came_from() {
     assert!(n.text.contains("mine was updated") && n.text.contains("settings and logo were kept"), "{n:?}");
     assert_eq!(std::fs::read_to_string(dir.join("settings.toml")).unwrap(), "accent = \"3b\"\n");
     assert!(dir.join("tex/fancy.cls").is_file());
-    let _ = std::fs::remove_dir_all(src.parent().unwrap());
     // the source of an update is the one in set.toml
     let github = Source::Github { repo: "o/r".into(), reference: "v1".into(), sha256: None };
     assert_eq!(what_for(&github), super::import::What::Github { url: "https://github.com/o/r".into(), reference: "v1".into() });

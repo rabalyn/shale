@@ -154,11 +154,8 @@ impl Recorder {
 mod tests {
     use super::*;
 
-    fn dir(name: &str) -> PathBuf {
-        let d = std::env::temp_dir().join(format!("shale-rec-{name}-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&d);
-        std::fs::create_dir_all(&d).unwrap();
-        d
+    fn dir(name: &str) -> test_dir::TestDir {
+        test_dir::TestDir::new(&format!("rec-{name}"))
     }
 
     fn have_ffmpeg() -> bool {

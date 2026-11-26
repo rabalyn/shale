@@ -1,7 +1,8 @@
 //! `shale export-site <vault> <out>` (SITE-011, SITE-012, SITE-015): the real program, with no window.
 
-use std::path::{Path, PathBuf};
+use std::path::Path;
 use std::process::{Command, Output};
+use test_dir::TestDir;
 
 fn shale(dir: &Path) -> Command {
     let mut c = Command::new(env!("CARGO_BIN_EXE_shale"));
@@ -10,9 +11,8 @@ fn shale(dir: &Path) -> Command {
     c
 }
 
-fn vault(tag: &str) -> PathBuf {
-    let dir = std::env::temp_dir().join(format!("shale-site-cli-{tag}-{}", std::process::id()));
-    let _ = std::fs::remove_dir_all(&dir);
+fn vault(tag: &str) -> TestDir {
+    let dir = TestDir::new(&format!("site-cli-{tag}"));
     std::fs::create_dir_all(dir.join("vault/.shale")).unwrap();
     std::fs::write(dir.join("vault/.shale/settings.json"), r#"{"version": 1, "publish": {"enabled": true, "include_tags": ["pub"]}}"#).unwrap();
     std::fs::write(dir.join("vault/Open.md"), "#pub\nSee [[Closed]] and [[Other]].\n").unwrap();
@@ -40,7 +40,6 @@ fn export_site_writes_the_tree_says_what_it_wrote_and_exits_with_0() {
     assert!(out.join("hugo.toml").is_file() && out.join("content/open.md").is_file() && out.join("themes/shale/theme.toml").is_file() && out.join(".shale-export.json").is_file());
     assert!(!out.join("content/closed.md").exists());
     assert!(!dir.join("vault/.shale/state.json").exists(), "the vault is read, not changed");
-    let _ = std::fs::remove_dir_all(&dir);
 }
 
 // spec: SITE-009, SITE-011
@@ -54,7 +53,6 @@ fn export_site_dry_run_lists_what_it_would_write_and_writes_nothing() {
     assert!(text.contains("note Open.md -> content/open.md\nnote Other.md -> content/other.md\n"), "{text}");
     assert!(text.lines().last().unwrap().starts_with("Would write 2 notes"));
     assert!(!out.exists());
-    let _ = std::fs::remove_dir_all(&dir);
 }
 
 // spec: SITE-012
@@ -75,7 +73,6 @@ fn export_site_says_why_it_failed_and_exits_with_1_and_writes_nothing() {
     assert_eq!(run.status.code(), Some(1));
     assert!(stderr(&run).contains("unknown option --take-over"), "{}", stderr(&run));
     assert!(!out.exists());
-    let _ = std::fs::remove_dir_all(&dir);
 }
 
 // spec: SITE-066, SITE-076
@@ -106,5 +103,4 @@ fn export_site_publish_pushes_the_site_to_the_target_of_the_settings_and_says_wh
     let run = shale(&dir).args(["export-site", "--publish"]).arg(dir.join("nothing")).output().unwrap();
     assert_eq!(run.status.code(), Some(1));
     assert!(stderr(&run).contains("is not a folder") && stderr(&run).contains("usage: shale export-site"), "{}", stderr(&run));
-    let _ = std::fs::remove_dir_all(&dir);
 }

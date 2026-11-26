@@ -8,12 +8,10 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 use std::time::Duration;
 
-fn lock_file(name: &str) -> PathBuf {
-    let dir = std::env::temp_dir().join(format!("shale-env-lock-test-{}", std::process::id()));
-    std::fs::create_dir_all(&dir).unwrap();
+fn lock_file(name: &str) -> (test_dir::TestDir, PathBuf) {
+    let dir = test_dir::TestDir::new("env-lock-test");
     let path = dir.join(name);
-    let _ = std::fs::remove_file(&path);
-    path
+    (dir, path)
 }
 
 fn try_lock_by_a_second_open(path: &Path) -> Result<File, TryLockError> {
@@ -24,7 +22,7 @@ fn try_lock_by_a_second_open(path: &Path) -> Result<File, TryLockError> {
 // spec: DEV-034
 #[test]
 fn dev_034_the_holder_takes_the_lock_and_a_second_open_cannot_while_it_is_held() {
-    let path = lock_file("held");
+    let (_dir, path) = lock_file("held");
     let (file, token) = acquire(&path, None).expect("nobody held it: taken");
     assert!(matches!(try_lock_by_a_second_open(&path), Err(TryLockError::WouldBlock)), "a second open must not get the lock");
     assert_eq!(std::fs::read_to_string(&path).unwrap().trim_end(), token, "the token is in the file");
@@ -35,7 +33,7 @@ fn dev_034_the_holder_takes_the_lock_and_a_second_open_cannot_while_it_is_held()
 // spec: DEV-034
 #[test]
 fn dev_034_a_process_started_by_the_holder_with_its_token_does_not_wait_for_it() {
-    let path = lock_file("nested");
+    let (_dir, path) = lock_file("nested");
     let (_holder, token) = acquire(&path, None).unwrap();
     assert!(held_by_parent(&path, Some(&token)));
     // would block for ever if it waited for the holder, which is this very thread
@@ -45,7 +43,7 @@ fn dev_034_a_process_started_by_the_holder_with_its_token_does_not_wait_for_it()
 // spec: DEV-034
 #[test]
 fn dev_034_a_stale_or_foreign_token_never_skips_the_lock() {
-    let path = lock_file("stale");
+    let (_dir, path) = lock_file("stale");
     let (holder, token) = acquire(&path, None).unwrap();
     assert!(!held_by_parent(&path, Some("somebody-else")), "another holder's token");
     assert!(!held_by_parent(&path, Some("")) && !held_by_parent(&path, None), "no token");
@@ -59,7 +57,7 @@ fn dev_034_a_stale_or_foreign_token_never_skips_the_lock() {
 // spec: DEV-034
 #[test]
 fn dev_034_a_second_taker_waits_until_the_first_one_lets_go() {
-    let path = lock_file("wait");
+    let (_dir, path) = lock_file("wait");
     let (holder, _) = acquire(&path, None).unwrap();
     let got = Arc::new(AtomicBool::new(false));
     let waiter = {
