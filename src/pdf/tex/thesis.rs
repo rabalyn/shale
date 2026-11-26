@@ -1,7 +1,8 @@
-//! The thesis syntax of ADR-0039 in the TeX export (TEX-044 to TEX-047, #647): citations as
+//! The thesis syntax of ADR-0039 in the TeX export (TEX-044 to TEX-047, TEX-050, #647, #652): citations as
 //! `biblatex` commands, labelled figures, tables, equations and sections with `\label`, references
-//! as `\cref`, the bibliography and the lists of figures and tables, and the preamble that makes all
-//! of that work (`caption`, `cleveref`, `biblatex` with biber). The scanner of EDIT-122 decides
+//! as `\cref`, abbreviations and terms as `\gls`, the bibliography and the lists of figures and
+//! tables, of abbreviations and of the glossary, and the preamble that makes all of that work
+//! (`caption`, `cleveref`, `biblatex` with biber, `glossaries-extra`). The scanner of EDIT-122 decides
 //! what is a citation or a reference; this module only writes what it found.
 //!
 //! One [`Thesis`] belongs to one export (a note or a book): it knows the bibliography in effect,
@@ -16,6 +17,7 @@ use crate::markdown;
 use crate::markdown::citations::{self, Group, Kind, Target, Token};
 use crate::markdown::labels::{Labels, Level, Numbering};
 use crate::pdf::export::ExportOptions;
+use crate::thesis::glossary::{Glossary, Term};
 use crate::thesis::view::CaptionAt;
 use crate::thesis::Lang;
 use crate::vault::Vault;
@@ -31,6 +33,9 @@ pub struct Choices {
     /// *List of figures*, *List of tables*.
     pub list_of_figures: bool,
     pub list_of_tables: bool,
+    /// *List of abbreviations*, *Glossary* (TEX-050): the lists of the blocks of ADR-0039 §8 after the contents.
+    pub list_of_abbreviations: bool,
+    pub list_of_glossary: bool,
     /// The style of the dialog; none: the note's `citation-style:`, then the set's, then `authoryear`.
     pub style: Option<Style>,
     /// The vault's default bibliography (Settings), for a note that names none.
@@ -39,7 +44,7 @@ pub struct Choices {
 
 impl Default for Choices {
     fn default() -> Self {
-        Choices { bibliography: true, list_of_figures: false, list_of_tables: false, style: None, default_bibliography: String::new() }
+        Choices { bibliography: true, list_of_figures: false, list_of_tables: false, list_of_abbreviations: false, list_of_glossary: false, style: None, default_bibliography: String::new() }
     }
 }
 
@@ -99,6 +104,8 @@ pub struct Thesis {
     /// the kind has floats and sections to label: the article and the book family
     floats: bool,
     labels: Labels,
+    /// the abbreviations and the glossary of the document (ADR-0039 §8)
+    glossary: Glossary,
     bib: Option<Bib>,
     choices: Choices,
     /// the language of the set's class when the document's is another one
@@ -109,6 +116,8 @@ pub struct Thesis {
     warnings: RefCell<Vec<String>>,
     cited: Cell<bool>,
     refs_used: Cell<bool>,
+    /// the text, a marker or a box of the dialog uses abbreviations or the glossary
+    glossary_used: Cell<bool>,
     numbered_used: Cell<bool>,
     floats_used: Cell<bool>,
 }
@@ -122,6 +131,7 @@ pub struct Input<'a> {
     pub kind: &'a KindManifest,
     pub book: bool,
     pub labels: Labels,
+    pub glossary: Glossary,
     pub bib: Option<Bib>,
     /// the sentences of [`load_bib`], which are warnings of the export
     pub bib_messages: Vec<String>,
@@ -174,6 +184,7 @@ impl Thesis {
             chapters: k.mapping == Mapping::Book,
             floats: matches!(k.mapping, Mapping::Article | Mapping::Book),
             labels: i.labels,
+            glossary: i.glossary,
             bib: i.bib,
             choices: i.opts.thesis.clone(),
             babel_differs: lang != set_lang,
@@ -182,6 +193,7 @@ impl Thesis {
             warnings: RefCell::new(warnings),
             cited: Cell::new(false),
             refs_used: Cell::new(false),
+            glossary_used: Cell::new(false),
             numbered_used: Cell::new(false),
             floats_used: Cell::new(false),
         }
@@ -212,7 +224,7 @@ impl Thesis {
     /// chapter with a bibliography of its own. The messages of the bibliography files are in [`Thesis::warnings`].
     pub fn book_warnings(&self, notes: &[crate::thesis::book::Note]) -> Vec<String> {
         let none = Effect::default();
-        crate::thesis::book::warnings(notes, &self.labels, self.bib.as_ref().map_or(&none, |b| &b.effect))
+        crate::thesis::book::warnings(notes, &self.labels, self.bib.as_ref().map_or(&none, |b| &b.effect), &self.glossary)
     }
 
     /// What the export has to say about the thesis syntax.
@@ -307,7 +319,30 @@ impl Thesis {
         if g.items.iter().all(|i| matches!(&i.target, Target::Reference { kind, .. } if kind.is_labelled())) {
             return self.refer(g);
         }
+        if g.items.iter().all(|i| matches!(&i.target, Target::Reference { kind, .. } if !kind.is_labelled())) {
+            return self.terms(g);
+        }
         None
+    }
+
+    /// `@abbr:ml` and `@gls:entropy` as `\gls` (the long form with the short at the first use, then
+    /// the short form), `[-@abbr:ml]` as `\glsxtrshort`; none (text, and a warning in a note) when a
+    /// block does not define the key (TEX-050).
+    fn terms(&self, g: &Group) -> Option<String> {
+        let mut out = Vec::new();
+        for i in &g.items {
+            let Target::Reference { kind, id } = &i.target else { return None };
+            if self.glossary.get(*kind, id).is_none() {
+                if !self.book {
+                    self.warn(format!("The reference @{}:{id} has no entry in the abbreviations and glossary blocks: it stays text", kind.prefix()));
+                }
+                return None;
+            }
+            let command = if *kind == Kind::Abbreviation && i.suppress_author { "glsxtrshort" } else { "gls" };
+            out.push(format!("\\{command}{{{}}}", entry_label(*kind, id)));
+        }
+        self.glossary_used.set(true);
+        Some(out.join(", "))
     }
 
     fn cite(&self, g: &Group) -> Option<String> {
@@ -414,12 +449,32 @@ impl Thesis {
         if self.choices.list_of_tables && has(Kind::Table) && !self.markers.contains(&Marker::ListOfTables) {
             out.push_str("\\listoftables\n");
         }
+        if self.choices.list_of_abbreviations && !self.markers.contains(&Marker::ListOfAbbreviations) {
+            out.push_str(&self.printed(Kind::Abbreviation));
+        }
+        if self.choices.list_of_glossary && !self.markers.contains(&Marker::ListOfGlossary) {
+            out.push_str(&self.printed(Kind::Glossary));
+        }
         out
+    }
+
+    /// The list of the abbreviations or of the glossary (TEX-050): every entry of the blocks, the
+    /// heading of the document's language, in the contents. Empty when the blocks define nothing or
+    /// the kind has no such pages.
+    fn printed(&self, kind: Kind) -> String {
+        if !self.floats || self.glossary.list(kind).is_empty() {
+            return String::new();
+        }
+        self.glossary_used.set(true);
+        let (glossary, title) = (if kind == Kind::Abbreviation { "abbreviations" } else { "main" }, tex_escape(self.lang.list_heading(kind)));
+        format!("\\glsaddall[types={{{glossary}}}]\\printnoidxglossary[type={glossary},title={{{title}}}]\n\n")
     }
 
     /// What a marker line writes.
     pub fn marker(&self, m: Marker) -> String {
         match m {
+            Marker::ListOfAbbreviations => self.printed(Kind::Abbreviation),
+            Marker::ListOfGlossary => self.printed(Kind::Glossary),
             Marker::Bibliography if self.choices.bibliography && self.floats => self.printbibliography(),
             Marker::ListOfFigures if self.floats => "\\listoffigures\n\n".into(),
             Marker::ListOfTables if self.floats => "\\listoftables\n\n".into(),
@@ -460,11 +515,28 @@ impl Thesis {
                 }
             }
         }
+        if self.glossary_used.get() {
+            t.push_str(&self.glossaries_preamble());
+        }
         if self.refs_used.get() {
             // the language of cleveref sets the words between numbers ("und", "and"); the names follow below
             let language = if self.lang == Lang::De { "ngerman" } else { "english" };
             t.push_str(&format!("\\IfPackageLoadedTF{{cleveref}}{{}}{{\\usepackage[{language}]{{cleveref}}}}\n"));
             t.push_str(&self.cref_names());
+        }
+        t
+    }
+
+    /// `glossaries-extra` without an external program (`\makenoidxglossaries`), the abbreviations as
+    /// their own list that writes the long form with the short in brackets at the first use, and the
+    /// entries of the blocks (TEX-050).
+    fn glossaries_preamble(&self) -> String {
+        let mut t = String::from("\\IfPackageLoadedTF{glossaries-extra}{}{\\usepackage[toc,nonumberlist,abbreviations]{glossaries-extra}}\n\\setabbreviationstyle[abbreviation]{long-short}\n\\makenoidxglossaries\n");
+        for Term { key, name, text } in self.glossary.list(Kind::Abbreviation) {
+            t.push_str(&format!("\\newabbreviation{{{}}}{{{}}}{{{}}}\n", entry_label(Kind::Abbreviation, key), tex_escape(name), tex_escape(text)));
+        }
+        for Term { key, name, text } in self.glossary.list(Kind::Glossary) {
+            t.push_str(&format!("\\newglossaryentry{{{}}}{{name={{{}}},description={{{}}}}}\n", entry_label(Kind::Glossary, key), tex_escape(name), tex_escape(text)));
         }
         t
     }
@@ -489,6 +561,13 @@ impl Thesis {
         }
         t
     }
+}
+
+/// The label of an abbreviation or a term in the TeX of the export: letters and digits as they are,
+/// any other character of the key as `x` and its code, so no label holds a character TeX or a package reads.
+fn entry_label(kind: Kind, key: &str) -> String {
+    let key: String = key.chars().map(|c| if c.is_ascii_alphanumeric() { c.to_string() } else { format!("x{:X}x", c as u32) }).collect();
+    format!("{}-{key}", kind.prefix())
 }
 
 /// The marks that stand for a citation or reference while a line is turned into TeX: two characters of

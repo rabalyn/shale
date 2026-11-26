@@ -28,7 +28,7 @@ pub(super) fn spans(text: &str, view: &View) -> Vec<(LinkSpan, bool)> {
         .into_iter()
         .map(|s| match s.shown {
             Shown::Label => (span(s.range, String::new(), String::new()), true),
-            Shown::Citation { text, tip, .. } | Shown::Reference { text, tip, .. } => (span(s.range, text, tip), true),
+            Shown::Citation { text, tip, .. } | Shown::Reference { text, tip, .. } | Shown::Term { text, tip } => (span(s.range, text, tip), true),
             Shown::Broken { tip } => (span(s.range.clone(), text[s.range].to_string(), tip), false),
         })
         .collect()

@@ -14,7 +14,7 @@ use crate::markdown::citations::{self, Item, Kind, Target, Token};
 use crate::markdown::labels::Entry;
 use crate::markdown::{self, MathSpan};
 use crate::thesis::export::Bibliographies;
-use crate::thesis::{Lang, Marker, View};
+use crate::thesis::{Lang, Marker, Shown, View};
 use crate::vault::Vault;
 use std::ffi::OsString;
 use std::ops::Range;
@@ -218,11 +218,15 @@ pub fn prepare(vault: &Vault, rel: &Path, text: &str) -> Prepared {
                     }
                 } else if let Some(shown) = view.reference_text(g) {
                     edits.push(Edit { range: g.range.clone(), with: data.text(OPEN_TEXT, &shown) });
+                } else if let Shown::Term { text, .. } = view.term_group(g) {
+                    // an abbreviation or a term: the long form with the short at the first use, else the short form (TEX-050)
+                    edits.push(Edit { range: g.range.clone(), with: data.text(OPEN_TEXT, &text) });
                 }
             }
             Token::Label(l) => label_edits(&view, text, &lines, &math, l, &mut data, &mut edits),
         }
     }
+    glossary_edits(&view, text, &lines, &mut data, &mut edits);
     let heading = view.lang.bibliography_heading();
     let refs = format!("# {heading}\n\n{OPEN_REFS}{CLOSE}");
     let mut out = String::new();
@@ -243,11 +247,45 @@ pub fn prepare(vault: &Vault, rel: &Path, text: &str) -> Prepared {
     }
     written.push_str(&out);
     if !data.used() {
-        return Prepared { text: text.to_string(), setup: None, warnings };
+        // the blocks of abbreviations and terms are gone from the text even when nothing uses them
+        let text = if edited_blocks(text) { written } else { text.to_string() };
+        return Prepared { text, setup: None, warnings };
     }
     let (bibliography, csl) = if cited { bibliography_of(vault, rel, text, &view, &mut warnings) } else { (Vec::new(), None) };
     let lang = Lang::property(text);
     Prepared { text: written, setup: Some(Setup { lang, bibliography, csl, data: data.lua() }), warnings }
+}
+
+/// Whether the note has a block of abbreviations or terms.
+fn edited_blocks(text: &str) -> bool {
+    !crate::thesis::glossary::blocks(text).is_empty()
+}
+
+/// The blocks of abbreviations and of the glossary are no text of the document, and a marker
+/// `<!-- shale: list-of-abbreviations -->` or `list-of-glossary` becomes the list: a heading and a
+/// paragraph for each entry, the short form or the term, a dash and the long form or the
+/// description (TEX-050). The words go through the data of the filter, so no word is taken for markup.
+fn glossary_edits(view: &View, text: &str, lines: &Lines, data: &mut Data, edits: &mut Vec<Edit>) {
+    for b in crate::thesis::glossary::blocks(text) {
+        edits.push(Edit { range: lines.start(b.lines.start)..lines.end(b.lines.end - 1), with: String::new() });
+    }
+    let fenced = markdown::fenced_code_lines(text);
+    let front = markdown::front_matter_lines(text);
+    for (n, (_, line)) in lines.lines.iter().enumerate().skip(front) {
+        let kind = match Marker::of(line.trim()).filter(|_| !fenced.get(n).copied().unwrap_or(false)) {
+            Some(Marker::ListOfAbbreviations) => Kind::Abbreviation,
+            Some(Marker::ListOfGlossary) => Kind::Glossary,
+            _ => continue,
+        };
+        let terms = view.glossary.list(kind);
+        let list = if terms.is_empty() {
+            String::new()
+        } else {
+            let entries: Vec<String> = terms.iter().map(|t| format!("{} – {}", data.text(OPEN_TEXT, &t.name), data.text(OPEN_TEXT, &t.text))).collect();
+            format!("# {}\n\n{}", view.lang.list_heading(kind), entries.join("\n\n"))
+        };
+        edits.push(Edit { range: lines.start(n)..lines.end(n), with: list });
+    }
 }
 
 /// The files written to the work folder: the name and the bytes.

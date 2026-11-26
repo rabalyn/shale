@@ -189,7 +189,18 @@ fn write_book_in_shale(req: &BookRequest, board: Option<&Resolved>) -> Result<Do
     let sources: Vec<Source> = secs.iter().map(|s| Source { text: &s.text, role: s.part, title: Some(s.title.as_str()), number: None }).collect();
     let markers = secs.iter().flat_map(|s| s.blocks.iter()).filter_map(|b| if let Block::Marker(m) = b { Some(*m) } else { None }).collect();
     let (bib, bib_messages) = if secs.iter().any(|s| s.text.contains('@')) { thesis::load_bib(vault, top_note, &req.opts.thesis.default_bibliography) } else { (None, Vec::new()) };
-    let thesis = Thesis::new(Input { top: top_text, opts: req.opts, set: req.set, kind, book: true, labels: labels::of_book(&sources, top_note.map(|(_, t)| t)), bib, bib_messages, markers });
+    let thesis = Thesis::new(Input {
+        top: top_text,
+        opts: req.opts,
+        set: req.set,
+        kind,
+        book: true,
+        labels: labels::of_book(&sources, top_note.map(|(_, t)| t)),
+        glossary: crate::thesis::glossary::Glossary::of_texts(&secs.iter().map(|s| s.text.as_str()).collect::<Vec<_>>()),
+        bib,
+        bib_messages,
+        markers,
+    });
     // the book's numbering, whatever a note's own front matter says (BOOK-006)
     let (numbered, toc) = (req.opts.numbered_headings, req.opts.toc);
     let plain = |t: &str| tex_escape(&markdown::heading_plain(&labels::without_labels(t)));

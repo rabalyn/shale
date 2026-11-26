@@ -583,7 +583,8 @@ always exported with the built-in engine.
   and so is **Page break after the table of contents** (on: the text starts on a new page after the contents);
   the box for embedded pictures stays. **Department logo** appears when the set has one (see "The
   department logo"): on by default, greyed out for a kind that does not show it.
-  The boxes **List of figures**, **List of tables** and **Bibliography** and the choice **Citation
+  The boxes **List of figures**, **List of tables**, **List of abbreviations**, **Glossary** and
+  **Bibliography** and the choice **Citation
   style** are for the thesis syntax (see "A thesis through LaTeX" below); the bibliography box is on
   when the note, or the vault in Settings, names a `.bib` file.
 - A line under the fields says which TeX is used, or **No TeX: install it in Settings → LaTeX**
@@ -634,6 +635,11 @@ is usually typeset with, for a publication, report, exercise sheet, thesis or do
   reference to a label that does not exist stays text, and the export warns.
 - **Lists** of figures and tables follow the contents when the boxes are on, or stand where
   `<!-- shale: list-of-figures -->` and `<!-- shale: list-of-tables -->` are.
+- **Abbreviations and a glossary** (the blocks and `@abbr:ml`, see [[Editor#The bibliography of a thesis]]): the long form with the short
+  one in brackets at the first use, the short form after it. The list of abbreviations and the glossary stand where
+  `<!-- shale: list-of-abbreviations -->` and `<!-- shale: list-of-glossary -->` are; in the LaTeX export the boxes
+  **List of abbreviations** and **Glossary** print them after the contents when no such line does. The blocks are
+  not printed.
 
 A folder with these properties in its top note is one thesis, and its export ([[PDF#A folder as one PDF]], and
 the LaTeX export of the folder) is **one document**:

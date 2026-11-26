@@ -1907,6 +1907,8 @@ fn export_note_in_shale(vault: &Vault, rel: &Path, text: &str, opts: &ExportOpti
                 thesis::Marker::Bibliography => view.lang.bibliography_heading(),
                 thesis::Marker::ListOfFigures => view.lang.list_heading(thesis::Kind::Figure),
                 thesis::Marker::ListOfTables => view.lang.list_heading(thesis::Kind::Table),
+                thesis::Marker::ListOfAbbreviations => view.lang.list_heading(thesis::Kind::Abbreviation),
+                thesis::Marker::ListOfGlossary => view.lang.list_heading(thesis::Kind::Glossary),
             };
             (b.line, 1, title.to_string(), None)
         }));

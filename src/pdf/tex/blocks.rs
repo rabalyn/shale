@@ -71,7 +71,7 @@ pub enum Block {
         caption: String,
         id: String,
     },
-    /// A marker line `<!-- shale: bibliography -->`, `list-of-figures` or `list-of-tables` (TEX-047).
+    /// A marker line `<!-- shale: bibliography -->`, `list-of-figures`, `list-of-tables`, `list-of-abbreviations` or `list-of-glossary` (TEX-047, TEX-050).
     Marker(Marker),
     Rule,
     /// A page-break marker line (TEX-037).
@@ -82,22 +82,27 @@ pub enum Block {
     AlignEnd(markdown::Align),
 }
 
-/// What a marker line `<!-- shale: … -->` asks for (ADR-0039 §5).
+/// What a marker line `<!-- shale: … -->` asks for (ADR-0039 §5, §8).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Marker {
     Bibliography,
     ListOfFigures,
     ListOfTables,
+    ListOfAbbreviations,
+    ListOfGlossary,
 }
 
 impl Marker {
-    /// The marker a trimmed line is: `<!-- shale: bibliography -->`, `list-of-figures`, `list-of-tables`.
+    /// The marker a trimmed line is: `<!-- shale: bibliography -->`, `list-of-figures`, `list-of-tables`,
+    /// `list-of-abbreviations`, `list-of-glossary`.
     pub fn of_line(trimmed: &str) -> Option<Marker> {
         let inner = trimmed.strip_prefix("<!--")?.strip_suffix("-->")?;
         match inner.split_whitespace().collect::<Vec<_>>().as_slice() {
             ["shale:", "bibliography"] => Some(Marker::Bibliography),
             ["shale:", "list-of-figures"] => Some(Marker::ListOfFigures),
             ["shale:", "list-of-tables"] => Some(Marker::ListOfTables),
+            ["shale:", "list-of-abbreviations"] => Some(Marker::ListOfAbbreviations),
+            ["shale:", "list-of-glossary"] => Some(Marker::ListOfGlossary),
             _ => None,
         }
     }
@@ -120,6 +125,8 @@ pub fn parse(text: &str) -> Vec<Block> {
     let notes = markdown::find_footnotes(text);
     let page_breaks = markdown::page_break_lines(text);
     let wrappers = markdown::align_blocks(text);
+    // the blocks that define abbreviations and terms are no text: the lists print them (TEX-050)
+    let defining: Vec<usize> = crate::thesis::glossary::blocks(text).iter().map(|b| b.lines.start).collect();
     // the labels of equations (`{#eq:x}` after a display formula, EDIT-122)
     let equation_labels: Vec<(std::ops::Range<usize>, String)> = if text.contains("{#eq:") {
         markdown::citations::scan(text, None).into_iter().filter_map(|t| if let markdown::citations::Token::Label(l) = t { (l.kind == markdown::citations::Kind::Equation).then_some((l.range, l.id)) } else { None }).collect()
@@ -200,13 +207,16 @@ pub fn parse(text: &str) -> Vec<Block> {
             close!();
             let lang = crate::syntax::fence_language(line);
             let mut code = Vec::new();
+            let open = i;
             i += 1;
             while i < lines.len() && !(lines[i].1.trim_start().starts_with("```") || lines[i].1.trim_start().starts_with("~~~")) {
                 code.push(lines[i].1.to_string());
                 i += 1;
             }
             i += 1;
-            out.push(Block::Code { lang, lines: code });
+            if !defining.contains(&open) {
+                out.push(Block::Code { lang, lines: code });
+            }
             continue;
         }
         let links = markdown::find_links(line);
