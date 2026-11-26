@@ -295,7 +295,7 @@ fn edit_048_the_outline_draws_formulas_in_the_headings() {
         let mut out = ctx.run_ui(raw, |ui| {
             let job = crate::editor::outline_job("Energy $E = mc^2$ and `code`", &[], 14.0);
             assert!(job.text.contains("$E = mc^2$") && !job.text.contains('`'), "the formula's TeX stays (hidden), the markup is gone: {:?}", job.text);
-            crate::editor::outline_label(ui, job, 14.0);
+            crate::editor::outline_label(ui, job, 14.0, None);
         });
         out.textures_delta.clear();
         last = (texts(&out.shapes), pictures(&out.shapes));
@@ -397,7 +397,7 @@ fn edit_146_the_outline_draws_the_tex_of_a_formula_svg_in_a_heading() {
             let _scope = crate::math::svg::Scope::set(embeds.clone());
             let job = crate::editor::outline_job(title, &links, 14.0);
             assert!(job.text.contains("![[f.svg]]"), "the embed stays in the text, hidden: {:?}", job.text);
-            crate::editor::outline_label(ui, job, 14.0);
+            crate::editor::outline_label(ui, job, 14.0, None);
         });
         out.textures_delta.clear();
         last = (texts(&out.shapes), pictures(&out.shapes));

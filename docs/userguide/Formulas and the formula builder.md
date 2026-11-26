@@ -55,11 +55,11 @@ The peek has **Previous** and **Next** buttons and says which use it shows: **Us
 
 # The right-click menu
 
-A right click on a formula opens a small menu: in the editor's preview, in the [[Reading view]] and in table cells, on a `$…$`, a `$$…$$` and the embed of a formula SVG. A right click anywhere else in the text opens nothing new.
+A right click on a formula opens a small menu: in the editor's preview, in the [[Reading view]], in table cells (also in a cell you are editing, where the formula is the one under the pointer in the cell's text) and in the outline panel (on a formula drawn in a heading), on a `$…$`, a `$$…$$` and the embed of a formula SVG. A right click anywhere else in the text opens nothing new, and a left click on a heading in the outline still jumps to it.
 
 - **Copy as text** puts the TeX with its dollar signs on the clipboard: `$x^2$` or `$$x^2$$`. For a formula SVG the signs follow its display setting (inline or display) as it was made.
 - **Copy as image** puts a picture of the formula on the clipboard, four times the size of a formula SVG, in black ink, to paste into a slide or a drawing. When Shale is in a dark theme the picture has a white background, so the ink stays readable; in a light theme the background is transparent. For a formula Shale cannot typeset the item is greyed out, and pointing at it says why.
-- **Edit formula…** opens the builder on that formula, as if the cursor were in it (see "Opening the builder"). From the reading view the note goes to its editor first, where the change shows.
+- **Edit formula…** opens the builder on that formula, as if the cursor were in it (see "Opening the builder"). From the reading view the note goes to its editor first, where the change shows. In a cell you are editing the builder writes into the cell; from the outline it opens on the formula in its heading.
 
 The menu closes with a click elsewhere or Esc.
 

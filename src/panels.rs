@@ -494,6 +494,7 @@ impl ShaleApp {
                         ui.label(muted("No headings in this note."));
                     }
                     let min = heads.iter().map(|h| h.1).min().unwrap_or(1);
+                    let lines = markdown::lines_with_offsets(&text);
                     for (line, level, title, number) in heads {
                         ui.horizontal(|ui| {
                             ui.add_space((level - min) as f32 * 14.0);
@@ -510,7 +511,9 @@ impl ShaleApp {
                             // a formula SVG in a heading is drawn as the math of its TeX (EDIT-146)
                             let _svgs = crate::math::svg::Scope::set(crate::math::svg::embeds_of(&links, |t| v.resolve(t, Some(&rel)).map(|r| v.abs(&r))));
                             let job = crate::editor::outline_job(&title, &links, 14.0);
-                            if crate::editor::outline_label(ui, job, 14.0).on_hover_cursor(egui::CursorIcon::PointingHand).clicked() {
+                            let line_bytes = lines.get(line).map(|(start, l)| *start..*start + l.len());
+                            let site = line_bytes.map(|line| crate::editor::OutlineSite { rel: &rel, line });
+                            if crate::editor::outline_label(ui, job, 14.0, site).on_hover_cursor(egui::CursorIcon::PointingHand).clicked() {
                                 self.actions.push(Action::GotoHeading { rel: rel.clone(), line });
                             }
                         });

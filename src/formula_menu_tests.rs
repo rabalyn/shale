@@ -456,3 +456,227 @@ fn edit_151_a_reading_view_that_does_not_ask_for_the_menu_has_none() {
         let _ = std::fs::remove_dir_all(&d);
     }
 }
+
+// ---------------------------------------------------------------- a cell being edited and the outline (#731)
+
+// spec: EDIT-151
+#[test]
+fn edit_151_a_formula_in_the_text_of_a_cell_is_found_by_the_byte_under_the_pointer() {
+    let none = |_: &str| None;
+    let text = "a $x$ b $$y$$ c $x$";
+    assert!(formula_menu::hit_at_byte(text, 0, none).is_none(), "plain text");
+    assert!(formula_menu::hit_at_byte(text, 5, none).is_none(), "the blank after a formula is not on it");
+    let first = formula_menu::hit_at_byte(text, 3, none).unwrap();
+    assert_eq!((first.source.as_str(), first.tex.as_str(), first.display, first.svg, first.nth, first.region.clone()), ("$x$", "x", false, false, 0, 0..text.len()));
+    assert_eq!(first.text, "$x$");
+    let display = formula_menu::hit_at_byte(text, 10, none).unwrap();
+    assert_eq!((display.source.as_str(), display.display, display.nth), ("$$y$$", true, 0));
+    let equal = formula_menu::hit_at_byte(text, 17, none).unwrap();
+    assert_eq!((equal.source.as_str(), equal.nth), ("$x$", 1), "the second of equal formulas");
+    assert_eq!(first.cell, None);
+    assert_eq!(first.in_cell((1, 2, 3)).cell, Some((1, 2, 3)));
+    // an embed is a formula when the scope names a formula SVG for its target
+    let file = crate::math::svg::read(&svg("x^2+1", true)).map(Arc::new);
+    let with_svg = |t: &str| file.clone().filter(|_| t == "f.svg");
+    let text = "see ![[f.svg]] and ![[g.png]]";
+    let hit = formula_menu::hit_at_byte(text, 8, with_svg).unwrap();
+    assert_eq!((hit.source.as_str(), hit.tex.as_str(), hit.svg, hit.display, hit.text.as_str()), ("![[f.svg]]", "x^2+1", true, true, "$$x^2+1$$"));
+    assert!(formula_menu::hit_at_byte(text, 24, with_svg).is_none(), "an embed that is no formula SVG");
+    assert!(formula_menu::hit_at_byte(text, 1, with_svg).is_none());
+}
+
+const CELL_NOTE: &str = "Intro.\n\n| H | K |\n|---|---|\n| p $q^2$ r ![[fx.svg]] s $$tz$$ u | other |\n";
+const CELL_EQUAL: &str = "Intro.\n\n| A header with a lot of room for the text | K |\n|---|---|\n| m $a$ n $a$ o $a$ p | other |\n";
+
+impl W {
+    /// Edit the cell that holds the first formula drawn: a click into it puts the cell's own text box over it.
+    fn edit_cell(&mut self) {
+        let p = self.look()[0].center();
+        self.hl.click(&mut self.app, p, PointerButton::Primary);
+        self.hl.frames(&mut self.app, 3);
+        assert!(self.editing_cell(), "a cell is edited");
+    }
+
+    fn editing_cell(&self) -> bool {
+        self.app.tabbar.tabs[self.app.tabbar.active].editor.editing_cell().is_some()
+    }
+}
+
+/// The middle of each glyph `chr` in the row of the last painted text that holds `row_has`, from the left.
+fn glyphs_at(w: &mut W, row_has: &str, chr: char) -> Vec<Pos2> {
+    fn walk(s: &Shape, row_has: &str, chr: char, out: &mut Vec<Pos2>) {
+        match s {
+            Shape::Text(t) => {
+                for row in &t.galley.rows {
+                    let line: String = row.row.glyphs.iter().map(|g| g.chr).collect();
+                    if line.contains(row_has) {
+                        let found: Vec<Pos2> = row.row.glyphs.iter().filter(|g| g.chr == chr && g.font_height > 2.0).map(|g| t.pos + row.pos.to_vec2() + egui::vec2(g.pos.x + g.advance_width / 2.0, row.row.size.y / 2.0)).collect();
+                        if !found.is_empty() {
+                            *out = found;
+                        }
+                    }
+                }
+            }
+            Shape::Vec(v) => v.iter().for_each(|s| walk(s, row_has, chr, out)),
+            _ => {}
+        }
+    }
+    let out = w.hl.frame(&mut w.app, vec![]);
+    let mut found = Vec::new();
+    out.shapes.iter().for_each(|c| walk(&c.shape, row_has, chr, &mut found));
+    assert!(!found.is_empty(), "no {chr:?} in a row with {row_has:?}");
+    found
+}
+
+// spec: EDIT-151
+#[test]
+fn edit_151_a_cell_being_edited_opens_the_menu_on_inline_and_display_math_and_on_an_svg() {
+    // the glyph to click on in the box's text, and what Copy as text puts on the clipboard
+    for (n, (row, chr, want)) in [("p $q^2$", 'q', "$q^2$"), ("![[fx.svg]]", 'f', "$x^2+1$"), ("$$tz$$", 'z', "$$tz$$")].into_iter().enumerate() {
+        let mut w = W::new(&format!("cell-menu-{n}"), CELL_NOTE, false);
+        w.edit_cell();
+        assert!(w.items().is_empty(), "no menu until a right click");
+        let at = glyphs_at(&mut w, row, chr)[0];
+        w.right_click(at);
+        let items: Vec<String> = w.items().into_iter().map(|i| i.0).collect();
+        assert_eq!(items, [formula_menu::COPY_TEXT, formula_menu::COPY_IMAGE, formula_menu::EDIT], "the menu on {row:?}");
+        assert!(w.editing_cell(), "the cell is still edited while the menu is open");
+        assert_eq!(w.choose(formula_menu::COPY_TEXT), [want.to_string()], "{row:?}");
+        assert!(w.items().is_empty());
+        assert!(w.editing_cell(), "and after an item was chosen");
+    }
+}
+
+// spec: EDIT-151
+#[test]
+fn edit_151_a_right_click_elsewhere_in_a_cell_being_edited_opens_nothing() {
+    for chr in ['p', 'r', 's', 'u'] {
+        let mut w = W::new(&format!("cell-else-{chr}"), CELL_NOTE, false);
+        w.edit_cell();
+        let at = glyphs_at(&mut w, "p $q^2$", chr)[0];
+        w.right_click(at);
+        assert!(w.items().is_empty(), "plain text of the cell: {chr:?}");
+        assert!(w.editing_cell());
+    }
+    // beside the text, in the empty part of the cell
+    let mut w = W::new("cell-beside", CELL_NOTE, false);
+    w.edit_cell();
+    let last = *glyphs_at(&mut w, "p $q^2$", 'u').last().unwrap();
+    w.right_click(Pos2::new(last.x + 30.0, last.y));
+    assert!(w.items().is_empty(), "past the end of the text");
+}
+
+// spec: EDIT-151, EDIT-149
+#[test]
+fn edit_151_edit_formula_in_a_cell_being_edited_opens_the_builder_on_that_formula_in_the_cell() {
+    for (n, (row, chr, tex)) in [("p $q^2$", 'q', "q^2"), ("![[fx.svg]]", 'f', "x^2+1"), ("$$tz$$", 'z', "tz")].into_iter().enumerate() {
+        let mut w = W::new(&format!("cell-edit-{n}"), CELL_NOTE, false);
+        w.edit_cell();
+        let at = glyphs_at(&mut w, row, chr)[0];
+        w.right_click(at);
+        w.choose(formula_menu::EDIT);
+        w.hl.frames(&mut w.app, 2);
+        assert_eq!(w.builder_tex().as_deref(), Some(tex), "{row:?}");
+        let Some(Modal::Formula(b)) = &w.app.modal else { unreachable!() };
+        assert!(matches!(b.place.target, crate::formula_builder::Target::Cell { table: 0, row: 1, col: 0 }), "it writes into the cell: {:?}", b.place.target);
+        assert_eq!(b.place.display(), row.contains("$$"), "{row:?}");
+    }
+}
+
+// spec: EDIT-151, EDIT-149
+#[test]
+fn edit_151_edit_formula_in_a_cell_finds_the_one_that_was_clicked_among_equal_formulas() {
+    for n in 0..3 {
+        let mut w = W::new(&format!("cell-equal-{n}"), CELL_EQUAL, false);
+        w.edit_cell();
+        let at = glyphs_at(&mut w, "m $a$", 'a');
+        assert_eq!(at.len(), 3, "{at:?}");
+        w.right_click(at[n]);
+        w.choose(formula_menu::EDIT);
+        w.hl.frames(&mut w.app, 2);
+        let Some(Modal::Formula(b)) = &w.app.modal else { panic!("no builder for formula {n}") };
+        let crate::formula_builder::At::Formula { range, .. } = &b.place.at else { panic!("not on a formula: {:?}", b.place.at) };
+        assert_eq!(b.place.text, "m $a$ n $a$ o $a$ p");
+        assert_eq!(range.start, 2 + 6 * n, "the {n}th of the three");
+    }
+}
+
+const OUTLINE_NOTE: &str = "# Energy $x^2 + 1$ and ![[fx.svg]] done\n\nPlain words stay plain.\n\n## Sum $$\\sum_k k$$\n\n## Same $a$ and $a$ and $a$\n";
+
+impl W {
+    /// The window with the outline panel open.
+    fn outline(tag: &str) -> W {
+        let mut w = W::new(tag, OUTLINE_NOTE, false);
+        w.app.side.peek = Some(crate::app::RightPanel::Outline);
+        w.hl.frames(&mut w.app, 4);
+        w
+    }
+
+    /// The formulas the outline draws, from the top: the panel is at the right edge of the window, the note's own are left of it.
+    fn outline_pictures(&mut self) -> Vec<Rect> {
+        self.look().into_iter().filter(|r| r.min.x > 1100.0).collect()
+    }
+}
+
+/// The text that each formula of the outline is expected to copy, from the top.
+const OUTLINE_COPIED: [&str; 6] = ["$x^2 + 1$", "$x^2+1$", "$$\\sum_k k$$", "$a$", "$a$", "$a$"];
+
+// spec: EDIT-151
+#[test]
+fn edit_151_the_outline_opens_the_menu_on_inline_and_display_math_and_on_an_svg() {
+    let mut w = W::outline("outline-menu");
+    let pics = w.outline_pictures();
+    assert_eq!(pics.len(), OUTLINE_COPIED.len(), "an inline formula, an SVG, a display one and three equal ones: {pics:?}");
+    assert!(w.items().is_empty(), "no menu until a right click");
+    for (n, want) in OUTLINE_COPIED.iter().enumerate() {
+        let mut w = W::outline(&format!("outline-menu-{n}"));
+        let p = w.outline_pictures()[n].center();
+        w.right_click(p);
+        let items: Vec<String> = w.items().into_iter().map(|i| i.0).collect();
+        assert_eq!(items, [formula_menu::COPY_TEXT, formula_menu::COPY_IMAGE, formula_menu::EDIT], "the menu on formula {n}");
+        assert_eq!(w.choose(formula_menu::COPY_TEXT), [want.to_string()], "formula {n}");
+        assert!(w.items().is_empty());
+    }
+}
+
+// spec: EDIT-151
+#[test]
+fn edit_151_a_right_click_on_the_plain_text_of_the_outline_opens_nothing_and_a_left_click_on_a_formula_none() {
+    let mut w = W::outline("outline-else");
+    let pics = w.outline_pictures();
+    // the words of a heading before a formula
+    w.right_click(Pos2::new(pics[0].min.x - 8.0, pics[0].center().y));
+    assert!(w.items().is_empty(), "the words before a formula");
+    w.right_click(Pos2::new(pics[2].min.x - 6.0, pics[2].center().y));
+    assert!(w.items().is_empty(), "the words before the display formula");
+    w.right_click(Pos2::new(pics[1].max.x + 6.0, pics[1].center().y));
+    assert!(w.items().is_empty(), "the words after a formula");
+    // a left click is the label's own: it opens no menu
+    w.hl.click(&mut w.app, pics[0].center(), PointerButton::Primary);
+    assert!(w.items().is_empty(), "a left click on a formula");
+    assert!(w.app.modal.is_none());
+}
+
+// spec: EDIT-151, EDIT-149
+#[test]
+fn edit_151_edit_formula_in_the_outline_opens_the_builder_on_that_formula_in_the_heading_line() {
+    let at = |needle: &str, nth: usize| OUTLINE_NOTE.match_indices(needle).nth(nth).unwrap().0;
+    // the TeX of each formula and where it starts in the note
+    let wanted = [("x^2 + 1", at("$x^2 + 1$", 0)), ("x^2+1", at("![[fx.svg]]", 0)), ("\\sum_k k", at("$$\\sum_k k$$", 0)), ("a", at("$a$", 0)), ("a", at("$a$", 1)), ("a", at("$a$", 2))];
+    for (n, (tex, start)) in wanted.into_iter().enumerate() {
+        let mut w = W::outline(&format!("outline-edit-{n}"));
+        let p = w.outline_pictures()[n].center();
+        w.right_click(p);
+        w.choose(formula_menu::EDIT);
+        w.hl.frames(&mut w.app, 2);
+        assert_eq!(w.builder_tex().as_deref(), Some(tex), "formula {n}");
+        let Some(Modal::Formula(b)) = &w.app.modal else { unreachable!() };
+        assert_eq!(b.rel, Path::new("A.md"));
+        assert!(matches!(b.place.target, crate::formula_builder::Target::Note));
+        let range = match &b.place.at {
+            crate::formula_builder::At::Formula { range, .. } | crate::formula_builder::At::Embed { range, .. } => range.clone(),
+            other => panic!("not on a formula: {other:?}"),
+        };
+        assert_eq!(range.start, start, "formula {n}: the one that was clicked, among equal ones");
+    }
+}
