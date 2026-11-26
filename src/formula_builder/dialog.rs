@@ -178,7 +178,7 @@ impl FormulaBuilder {
         let mut chosen: Option<&'static Structure> = None;
         ui.horizontal_wrapped(|ui| {
             for s in STRUCTURES {
-                if tile(ui, STRUCTURE_TILE, s.name, &s.picture(), STRUCTURE_SIZE) {
+                if tile(ui, STRUCTURE_TILE, s.name, s.sample, STRUCTURE_SIZE) {
                     chosen = Some(s);
                 }
             }

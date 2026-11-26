@@ -119,7 +119,27 @@ fn edit_147_every_structure_snippet_typesets_once_its_placeholders_are_filled() 
         let filled = s.snippet.replace(PLACEHOLDER, "x");
         assert!(crate::math::typeset(&filled, 20.0, true).is_ok(), "{} typesets once filled: {filled}", s.name);
         assert!(crate::math::typeset(s.snippet, 20.0, true).is_err(), "{} does not typeset with its placeholders", s.name);
-        assert!(crate::math::typeset(&s.picture(), 15.0, false).is_ok(), "{}'s picture typesets: {}", s.name, s.picture());
+        assert!(!s.sample.contains(PLACEHOLDER), "{}'s sample has nothing left to fill", s.name);
+        assert!(crate::math::typeset(s.sample, 15.0, false).is_ok(), "{}'s sample typesets: {}", s.name, s.sample);
+    }
+}
+
+// spec: EDIT-147
+#[test]
+fn edit_147_the_tiles_of_the_structures_are_drawn_from_their_samples_and_none_looks_like_another() {
+    // what is painted on a tile is the layout of the sample: two tiles with the same layout would look the same
+    let mut seen: Vec<(String, &str)> = Vec::new();
+    for s in STRUCTURES {
+        let drawn = format!("{:?}", crate::math::typeset(s.sample, palettes::TILE_SIZE, false).expect("the sample typesets").layout);
+        if let Some((_, other)) = seen.iter().find(|(d, _)| *d == drawn) {
+            panic!("the tiles of {} and {} look the same", s.name, other);
+        }
+        seen.push((drawn, s.name));
+    }
+    // the ones that differ only in a command carry a different sample
+    for pair in [["Blackboard bold", "Bold"], ["Bold", "Script"], ["Hat", "Bar"], ["Vector", "Dot"], ["Tilde", "Overline"]] {
+        let [a, b] = pair.map(|n| STRUCTURES.iter().find(|s| s.name == n).expect("a structure").sample);
+        assert_ne!(a, b);
     }
 }
 

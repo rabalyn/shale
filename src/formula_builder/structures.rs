@@ -10,48 +10,40 @@ use std::ops::Range;
 pub struct Structure {
     pub name: &'static str,
     pub snippet: &'static str,
+    /// What the button's picture shows: the structure with something in its places, so that buttons that differ only in
+    /// a command (`\mathbb`, `\mathbf`, `\hat`, `\bar`) look different. Clicking inserts `snippet`, not this.
+    pub sample: &'static str,
 }
 
 /// The structures (EDIT-147), in the order of the buttons.
 pub const STRUCTURES: &[Structure] = &[
-    Structure { name: "Fraction", snippet: "\\frac{□}{□}" },
-    Structure { name: "Square root", snippet: "\\sqrt{□}" },
-    Structure { name: "Root with index", snippet: "\\sqrt[□]{□}" },
-    Structure { name: "Subscript", snippet: "□_{□}" },
-    Structure { name: "Superscript", snippet: "□^{□}" },
-    Structure { name: "Sum", snippet: "\\sum_{□}^{□} □" },
-    Structure { name: "Integral", snippet: "\\int_{□}^{□} □\\,d□" },
-    Structure { name: "Limit", snippet: "\\lim_{□ \\to □} □" },
-    Structure { name: "Round brackets", snippet: "\\left(□\\right)" },
-    Structure { name: "Square brackets", snippet: "\\left[□\\right]" },
-    Structure { name: "Curly brackets", snippet: "\\left\\{□\\right\\}" },
-    Structure { name: "Bars", snippet: "\\left|□\\right|" },
-    Structure { name: "Matrix", snippet: "\\begin{matrix} □ & □ \\\\ □ & □ \\end{matrix}" },
-    Structure { name: "Matrix with round brackets", snippet: "\\begin{pmatrix} □ & □ \\\\ □ & □ \\end{pmatrix}" },
-    Structure { name: "Matrix with square brackets", snippet: "\\begin{bmatrix} □ & □ \\\\ □ & □ \\end{bmatrix}" },
-    Structure { name: "Cases", snippet: "\\begin{cases} □ & □ \\\\ □ & □ \\end{cases}" },
-    Structure { name: "Hat", snippet: "\\hat{□}" },
-    Structure { name: "Bar", snippet: "\\bar{□}" },
-    Structure { name: "Vector", snippet: "\\vec{□}" },
-    Structure { name: "Dot", snippet: "\\dot{□}" },
-    Structure { name: "Tilde", snippet: "\\tilde{□}" },
-    Structure { name: "Overline", snippet: "\\overline{□}" },
-    Structure { name: "Text", snippet: "\\text{□}" },
-    Structure { name: "Blackboard bold", snippet: "\\mathbb{□}" },
-    Structure { name: "Bold", snippet: "\\mathbf{□}" },
-    Structure { name: "Script", snippet: "\\mathcal{□}" },
+    Structure { name: "Fraction", snippet: "\\frac{□}{□}", sample: "\\frac{a}{b}" },
+    Structure { name: "Square root", snippet: "\\sqrt{□}", sample: "\\sqrt{x}" },
+    Structure { name: "Root with index", snippet: "\\sqrt[□]{□}", sample: "\\sqrt[3]{x}" },
+    Structure { name: "Subscript", snippet: "□_{□}", sample: "x_{i}" },
+    Structure { name: "Superscript", snippet: "□^{□}", sample: "x^{2}" },
+    Structure { name: "Sum", snippet: "\\sum_{□}^{□} □", sample: "\\sum_{i=1}^{n} a_i" },
+    Structure { name: "Integral", snippet: "\\int_{□}^{□} □\\,d□", sample: "\\int_{0}^{1} f\\,dx" },
+    Structure { name: "Limit", snippet: "\\lim_{□ \\to □} □", sample: "\\lim_{x \\to 0} f" },
+    Structure { name: "Round brackets", snippet: "\\left(□\\right)", sample: "\\left(x\\right)" },
+    Structure { name: "Square brackets", snippet: "\\left[□\\right]", sample: "\\left[x\\right]" },
+    Structure { name: "Curly brackets", snippet: "\\left\\{□\\right\\}", sample: "\\left\\{x\\right\\}" },
+    Structure { name: "Bars", snippet: "\\left|□\\right|", sample: "\\left|x\\right|" },
+    Structure { name: "Matrix", snippet: "\\begin{matrix} □ & □ \\\\ □ & □ \\end{matrix}", sample: "\\begin{matrix} a & b \\\\ c & d \\end{matrix}" },
+    Structure { name: "Matrix with round brackets", snippet: "\\begin{pmatrix} □ & □ \\\\ □ & □ \\end{pmatrix}", sample: "\\begin{pmatrix} a & b \\\\ c & d \\end{pmatrix}" },
+    Structure { name: "Matrix with square brackets", snippet: "\\begin{bmatrix} □ & □ \\\\ □ & □ \\end{bmatrix}", sample: "\\begin{bmatrix} a & b \\\\ c & d \\end{bmatrix}" },
+    Structure { name: "Cases", snippet: "\\begin{cases} □ & □ \\\\ □ & □ \\end{cases}", sample: "\\begin{cases} a & b \\\\ c & d \\end{cases}" },
+    Structure { name: "Hat", snippet: "\\hat{□}", sample: "\\hat{x}" },
+    Structure { name: "Bar", snippet: "\\bar{□}", sample: "\\bar{x}" },
+    Structure { name: "Vector", snippet: "\\vec{□}", sample: "\\vec{v}" },
+    Structure { name: "Dot", snippet: "\\dot{□}", sample: "\\dot{x}" },
+    Structure { name: "Tilde", snippet: "\\tilde{□}", sample: "\\tilde{x}" },
+    Structure { name: "Overline", snippet: "\\overline{□}", sample: "\\overline{AB}" },
+    Structure { name: "Text", snippet: "\\text{□}", sample: "\\text{abc}" },
+    Structure { name: "Blackboard bold", snippet: "\\mathbb{□}", sample: "\\mathbb{R}" },
+    Structure { name: "Bold", snippet: "\\mathbf{□}", sample: "\\mathbf{x}" },
+    Structure { name: "Script", snippet: "\\mathcal{□}", sample: "\\mathcal{L}" },
 ];
-
-impl Structure {
-    /// The snippet as the button's picture shows it: each placeholder as the box symbol `\square`, which typesets.
-    pub fn picture(&self) -> String {
-        // the text of `\text{…}` is taken as it is: a command would not be one there
-        if self.snippet.starts_with("\\text") {
-            return "\\text{Aa}".to_string();
-        }
-        self.snippet.replace(PLACEHOLDER, "\\square ")
-    }
-}
 
 /// The byte of char index `at` in `text` (the end when it is past it).
 fn byte_of(text: &str, at: usize) -> usize {
