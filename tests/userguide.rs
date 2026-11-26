@@ -334,3 +334,24 @@ fn dev_054_the_guide_has_a_sample_thesis_and_a_note_that_explains_it() {
         assert!(fs::read_to_string(root().join("docs/screenshots/recipes.conf")).unwrap().contains(&format!("[{picture}]")), "a recipe makes {picture}");
     }
 }
+
+// spec: EDIT-163
+#[test]
+fn edit_163_the_guide_has_a_note_on_callouts_with_every_type_and_it_is_linked() {
+    let all = notes();
+    let note = |name: &str| all.iter().find(|(p, _)| p.file_name().is_some_and(|n| n == name)).unwrap_or_else(|| panic!("docs/userguide/{name}")).1.clone();
+    let callouts = note("Callouts.md");
+    for kind in ["note", "abstract", "info", "todo", "tip", "success", "question", "warning", "failure", "danger", "bug", "example", "quote"] {
+        assert!(callouts.lines().any(|l| l.starts_with(&format!("> [!{kind}]"))), "the note shows a live {kind} callout");
+    }
+    for alias in ["summary", "tldr", "hint", "important", "check", "done", "help", "faq", "caution", "attention", "fail", "missing", "error", "cite"] {
+        assert!(callouts.contains(&format!("`{alias}`")), "the note lists the alias {alias}");
+    }
+    assert!(callouts.contains("Folding changes the file"), "the note says folding writes the file");
+    for pic in ["callouts-reading.png", "callouts-editor.png"] {
+        assert!(callouts.contains(&format!("![[{pic}]]")), "the note embeds {pic}");
+    }
+    for entry in ["Start here.md", "Editor.md", "Reading view.md", "Glossary.md"] {
+        assert!(link_targets(&note(entry)).iter().any(|t| t == "Callouts"), "{entry} does not link Callouts");
+    }
+}

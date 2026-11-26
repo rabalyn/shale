@@ -31,6 +31,8 @@ Here it is, made from the pictures of this guide:
 > ![[calendar-week.png|Week]]
 > ![[calendar-sidebar.png|In the sidebar]]
 
+Callouts (`> [!note] Title`) are drawn as boxes in the colour of their type, and one with a fold mark (`-` or `+`) folds with a click on its title; that writes the mark into the note, see [[Callouts]].
+
 The note stays plain Markdown: Obsidian and GitHub show the same lines as a quote with all the pictures, and Shale's exports (PDF, LaTeX, Word and the Hugo site, see [[PDF]] and [[Publishing a vault]]) print or publish every picture in order, the title in bold and each caption below its picture. A `[!carousel]` line with no picture after it, is a callout of the type note, and any other quote stays an ordinary quote. The editor has the same carousel in its rendered state: one picture with the buttons below it. While the cursor is in the quote its lines are shown as written so you can edit them, and ← and → work under the pointer only while the text does not have the keyboard.
 
 # Comments
