@@ -51,6 +51,7 @@ way it is. They are append-only. *What* Shale does today is in the living specs 
 | [0041](0041-word-export-citations-and-references.md) | Citations and cross-references in the Word export: pandoc `--citeproc` formats the citations (the same CSL styles as the built-in exports), Shale numbers and resolves the references itself and hands marks to its Lua filter; no pandoc-crossref | Accepted |
 | [0042](0042-formula-svgs-and-the-formula-builder.md) | Formula SVGs and the formula builder: a builder dialog on the engine of EDIT-047 with palettes and placeholder snippets, formulas written as SVG outlines with the TeX in `<metadata>`, shown by typesetting that TeX (never as a picture), exports use the TeX, a right-click menu, "Used in" through the peek, and search over the TeX | Accepted |
 | [0043](0043-one-file-picker.md) | One file and folder picker: the system's dialog first (rfd, off the UI thread), Shale's own picker as the fallback and by setting; one ask/answer mailbox for every place that needs a path | Accepted |
+| [0044](0044-callouts.md) | Callouts: Obsidian's syntax with one model and parser, colours derived from the theme (contrast-checked in every theme), Shale's own icons as one path definition, the fold mark written to the file, a fixed print palette for the exports | Accepted |
 
 Format: Context, Decision, Consequences (and Alternatives if any). Statuses: *Proposed* →
 *Accepted* → (*Superseded by NNNN*). An accepted ADR is not edited; a new one supersedes it.

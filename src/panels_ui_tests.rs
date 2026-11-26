@@ -1484,3 +1484,62 @@ fn media_019_the_question_for_pasted_files_copies_links_or_cancels_and_the_answe
     p.app.process_actions();
     assert_eq!(p.app.tabbar.tabs[p.app.tabbar.active].editor.pending_files, Some((one, Choice::Link)));
 }
+
+// spec: VAULT-050
+#[test]
+fn vault_050_open_in_file_browser_is_in_the_menu_of_a_folder_a_note_another_file_and_the_empty_space_and_shows_the_item() {
+    let mut p = P::with_files("reveal", &[("Box/Inner.md", "inner\n"), ("Ideas.md", "x\n"), ("scan.pdf", "%PDF-1.4\n")]);
+    let shown = crate::opener::RevealRecorder::install();
+    let root = std::fs::canonicalize(&p.dir).unwrap();
+    for (name, rel) in [("Box", "Box"), ("Ideas", "Ideas.md"), ("scan", "scan.pdf")] {
+        let r = p.row(name);
+        p.click_rect(Show::Files, r, PointerButton::Secondary);
+        p.actions();
+        p.click(Show::Files, "Open in file browser");
+        let a = p.actions();
+        assert!(matches!(a.as_slice(), [Action::RevealInFileBrowser(r)] if r == Path::new(rel)), "{rel}: {} actions", a.len());
+        p.app.actions = a;
+        p.app.process_actions();
+    }
+    // the empty space below the list is the vault itself
+    let r = p.find(Show::Files, None, crate::panels::EMPTY_LIST_SPACE);
+    p.click_rect(Show::Files, r, PointerButton::Secondary);
+    p.actions();
+    p.click(Show::Files, "Open in file browser");
+    let a = p.actions();
+    assert!(matches!(a.as_slice(), [Action::RevealInFileBrowser(r)] if r.as_os_str().is_empty()));
+    p.app.actions = a;
+    p.app.process_actions();
+    // a folder is opened, a file is shown selected in its folder
+    assert_eq!(shown.shown(), [(root.join("Box"), false), (root.join("Ideas.md"), true), (root.join("scan.pdf"), true), (root, false)]);
+    assert!(p.app.toasts.is_empty(), "{:?}", p.app.toasts);
+}
+
+// spec: VAULT-050
+#[test]
+fn vault_050_a_refusal_is_a_toast_and_nothing_is_shown() {
+    let mut p = P::with_files("reveal-refused", &[("Ideas.md", "x\n")]);
+    let shown = crate::opener::RevealRecorder::install();
+    p.app.actions.push(Action::RevealInFileBrowser(PathBuf::from("Gone.md")));
+    p.app.actions.push(Action::RevealInFileBrowser(PathBuf::from("..")));
+    p.app.process_actions();
+    assert!(shown.shown().is_empty());
+    assert_eq!(p.app.toasts.len(), 2, "{:?}", p.app.toasts);
+    assert!(p.app.toasts.iter().all(|(m, _)| m.starts_with("Not shown")), "{:?}", p.app.toasts);
+}
+
+// spec: VAULT-050
+#[test]
+fn vault_050_a_file_manager_that_cannot_be_started_ends_in_a_toast_without_blocking() {
+    let mut p = P::with_files("reveal-fails", &[("Ideas.md", "x\n")]);
+    let shown = crate::opener::RevealRecorder::failing();
+    p.app.actions.push(Action::RevealInFileBrowser(PathBuf::from("Ideas.md")));
+    p.app.process_actions();
+    assert_eq!(shown.shown().len(), 1);
+    let until = std::time::Instant::now() + std::time::Duration::from_secs(10);
+    while p.app.toasts.is_empty() && std::time::Instant::now() < until {
+        p.app.outside_open_tick();
+        std::thread::sleep(std::time::Duration::from_millis(10));
+    }
+    assert!(p.app.toasts.iter().any(|(m, _)| m.starts_with("Could not show it in the file browser")), "{:?}", p.app.toasts);
+}

@@ -326,6 +326,8 @@ pub enum Action {
     },
     /// open the "Export to PDF" dialog for a folder as one PDF, a book; the empty path is the vault (BOOK-010)
     ExportFolder(PathBuf),
+    /// show a file or folder of the vault in the system's file manager; the empty path is the vault (VAULT-050)
+    RevealInFileBrowser(PathBuf),
     Open {
         rel: PathBuf,
         new_tab: bool,
@@ -816,7 +818,7 @@ impl ShaleApp {
             scenes: SceneCache::default(),
             media: crate::media::MediaPlayer::default(),
             modal: None,
-            formula_clipboard: Box::new(crate::formula_menu::System),
+            formula_clipboard: Box::new(crate::formula_menu::System::default()),
             actions: vec![],
             toasts: vec![],
             trashed: vec![],
@@ -1362,6 +1364,20 @@ impl ShaleApp {
         self.remember_open_files();
     }
 
+    /// "Open in file browser" (VAULT-050): show `rel` in the system's file manager. A refusal is a
+    /// toast at once; the program runs as a background task, whose failure is a toast too.
+    fn reveal_in_file_browser(&mut self, rel: &Path) {
+        let Some(v) = &self.vault else { return };
+        let abs = v.abs(rel);
+        match crate::opener::reveal_plan(&abs, &v.root) {
+            Ok(plan) => {
+                let shown = rel.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_else(|| "the vault".into());
+                self.reveal_in_background(&format!("reveal:{}", abs.display()), &shown, plan);
+            }
+            Err(e) => self.toast(e),
+        }
+    }
+
     /// Make sure the note `rel` has a buffer that is the file as it is now: one without edits that is
     /// behind the index (the file was replaced since it was loaded) takes the index text, and a note that
     /// has none is loaded. Opening a note in a tab and the peek of a card both start here.
@@ -1898,11 +1914,11 @@ impl ShaleApp {
         let notice = to.file_name().and_then(|n| fsutil::portable_notice("Renamed to", new_name, &n.to_string_lossy(), fsutil::TYPED_NAME_MAX));
         let (changed, failed) = self.rename_path(rel, &to)?;
         if let Some(m) = rewrite_problems("Renamed", &changed.changed, &failed) {
-            self.toast(m);
+            self.toast(format!("{m}{}", formula_problems(&changed)));
         } else {
             let shown = to.file_name().map(|n| markdown::strip_md_ext(&n.to_string_lossy()).to_string()).unwrap_or_default();
             let head = notice.unwrap_or_else(|| format!("Renamed to “{shown}”"));
-            self.toast(format!("{head}{}", links_message(&changed, "name")));
+            self.toast(format!("{head}{}{}", links_message(&changed, "name"), formula_problems(&changed)));
         }
         Ok(())
     }
@@ -2090,14 +2106,14 @@ impl ShaleApp {
         self.after_move(rel, &to, is_dir, &changed.changed);
         let failed = self.rewrite_reasons(failed);
         if let Some(m) = rewrite_problems("Moved", &changed.changed, &failed) {
-            self.toast(m);
+            self.toast(format!("{m}{}", formula_problems(&changed)));
         }
         if !into.as_os_str().is_empty() {
             self.tree.expanded.insert(into.to_path_buf());
         }
         let name = rel.file_name().map(|n| markdown::strip_md_ext(&n.to_string_lossy()).to_string()).unwrap_or_default();
         let place = if into.as_os_str().is_empty() { "the vault".to_string() } else { format!("“{}”", rel_to_string(into)) };
-        self.toast(format!("Moved “{name}” to {place}{}", links_message(&changed, "place")));
+        self.toast(format!("Moved “{name}” to {place}{}{}", links_message(&changed, "place"), formula_problems(&changed)));
         self.remember_open_files();
         Ok(to)
     }
@@ -2950,6 +2966,7 @@ impl ShaleApp {
                 Action::Export(rel) => self.open_export_dialog(&rel),
                 Action::ExportDocx(rel) => self.open_docx_export_dialog(&rel),
                 Action::ExportFolder(dir) => self.open_export_folder_dialog(&dir),
+                Action::RevealInFileBrowser(rel) => self.reveal_in_file_browser(&rel),
                 Action::Rescan => self.rescan(),
                 Action::Toast(m) => self.toast(m),
                 Action::OpenUrl(url) => {
@@ -3615,6 +3632,15 @@ fn rewrite_problems(what: &str, changed: &[PathBuf], failed: &[(PathBuf, String)
 /// The message after a save found the file changed by another program (DATA-003).
 fn conflict_message(name: &str, copy: &str) -> String {
     format!("“{name}” was changed by another program while you were editing it. Your version is saved as “{copy}”; the other version stays in “{name}”.")
+}
+
+/// The end of a rename / move message for the formula SVGs of the notes that could not follow them (VAULT-049).
+fn formula_problems(u: &crate::vault::LinkUpdate) -> String {
+    if u.formula_failures.is_empty() {
+        return String::new();
+    }
+    let list: Vec<String> = u.formula_failures.iter().map(|(p, why)| format!("“{}” ({why})", rel_to_string(p))).collect();
+    format!(". Formula SVGs that could not follow the note: {}", list.join(", "))
 }
 
 /// The end of a rename / move message: which files got new links, which canvases did not.

@@ -201,6 +201,23 @@ pub fn read(bytes: &[u8]) -> Option<FormulaSvg> {
     Some(FormulaSvg { tex: tex.trim().to_string(), display: node.attribute("display") == Some("true"), descent, height, source: node.attribute("source").unwrap_or("").to_string() })
 }
 
+/// The bytes of a formula SVG with its `source` attribute set to `source` (VAULT-049); everything
+/// else stays as it is, byte for byte. `None` when the bytes are no formula SVG (EDIT-145) or the
+/// `<shale:math>` element has no `source` attribute written the way [`write`] writes it.
+pub fn with_source(bytes: &[u8], source: &str) -> Option<Vec<u8>> {
+    read(bytes)?;
+    let text = std::str::from_utf8(bytes).ok()?;
+    let at = text.find("<shale:math ")?;
+    // an attribute value never holds `>` (it is escaped), so the first one ends the start tag
+    let tag_end = at + text[at..].find('>')?;
+    let key = text[at..tag_end].find(" source=\"")? + at + " source=\"".len();
+    let value_end = key + text[key..tag_end].find('"')?;
+    let out = format!("{}{}{}", &text[..key], escape(source, true), &text[value_end..]);
+    // what was written is a formula SVG of the same TeX with the new source, or nothing is
+    let (old, new) = (read(bytes)?, read(out.as_bytes())?);
+    (new.source == source && new.tex == old.tex && new.display == old.display).then(|| out.into_bytes())
+}
+
 /// The formula SVG in the file at `abs`, read once; `None` when the file is no formula SVG or cannot be
 /// read. The vault scan indexes the TeX of the vault's SVGs with it (NAV-075): a file that is too
 /// big, or does not hold the namespace of `<shale:math>`, is left unparsed, so a big picture that is

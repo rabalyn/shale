@@ -147,6 +147,10 @@ impl ShaleApp {
                     self.actions.push(Action::ExportFolder(PathBuf::new()));
                     ui.close();
                 }
+                if ui.button("Open in file browser").clicked() {
+                    self.actions.push(Action::RevealInFileBrowser(PathBuf::new()));
+                    ui.close();
+                }
                 if ui.add_enabled(self.can_restore_trashed(), egui::Button::new("Restore last deleted")).clicked() {
                     self.actions.push(Action::RestoreTrashed);
                     ui.close();
@@ -305,6 +309,10 @@ impl ShaleApp {
                     self.actions.push(Action::ExportFolder(f.clone()));
                     ui.close();
                 }
+                if ui.button("Open in file browser").clicked() {
+                    self.actions.push(Action::RevealInFileBrowser(f.clone()));
+                    ui.close();
+                }
                 if ui.button("Rename…").clicked() {
                     self.actions.push(Action::Rename(f.clone()));
                     ui.close();
@@ -356,6 +364,10 @@ impl ShaleApp {
                 if ui.button("Copy link").clicked() {
                     let link = self.vault.as_ref().and_then(|v| v.file(&rel).map(|f| format!("[[{}]]", f.link_name))).unwrap_or_default();
                     ui.ctx().copy_text(link);
+                    ui.close();
+                }
+                if ui.button("Open in file browser").clicked() {
+                    self.actions.push(Action::RevealInFileBrowser(rel.clone()));
                     ui.close();
                 }
                 ui.separator();
@@ -502,6 +514,7 @@ impl ShaleApp {
                         ui.label(muted("No headings in this note."));
                     }
                     let min = heads.iter().map(|h| h.1).min().unwrap_or(1);
+                    let lines = markdown::lines_with_offsets(&text);
                     for (line, level, title, number) in heads {
                         ui.horizontal(|ui| {
                             ui.add_space((level - min) as f32 * 14.0);
@@ -518,7 +531,9 @@ impl ShaleApp {
                             // a formula SVG in a heading is drawn as the math of its TeX (EDIT-146)
                             let _svgs = crate::math::svg::Scope::set(crate::math::svg::embeds_of(&links, |t| v.resolve(t, Some(&rel)).map(|r| v.abs(&r))));
                             let job = crate::editor::outline_job(&title, &links, 14.0);
-                            if crate::editor::outline_label(ui, job, 14.0).on_hover_cursor(egui::CursorIcon::PointingHand).clicked() {
+                            let line_bytes = lines.get(line).map(|(start, l)| *start..*start + l.len());
+                            let site = line_bytes.map(|line| crate::editor::OutlineSite { rel: &rel, line });
+                            if crate::editor::outline_label(ui, job, 14.0, site).on_hover_cursor(egui::CursorIcon::PointingHand).clicked() {
                                 self.actions.push(Action::GotoHeading { rel: rel.clone(), line });
                             }
                         });

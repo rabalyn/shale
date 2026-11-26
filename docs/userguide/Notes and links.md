@@ -80,6 +80,11 @@ library link `![[@Pictures/a.png]]` or a file link; see [[Sounds and videos]].
 
 ![[tree-drag.png]]
 
+Right-click an item in the file list (or the empty space below it, for the vault itself) and choose
+**Open in file browser** to see it in your computer's file manager: a folder is opened, and for a note,
+drawing or other file the folder that holds it is opened with the file selected (on Linux when your
+file manager supports it, otherwise the folder alone). If it cannot be shown, a message says why.
+
 Drag notes, drawings, files and folders in the file list into another folder. Rename a note from
 its menu, or by typing a new name in its title line. In every case links in other notes (and in
 drawings) are updated, so nothing breaks: `[[Note]]`, `[[Note|alias]]`, `[[Note#Heading]]`,
@@ -87,7 +92,7 @@ embeds of notes, pictures, PDFs and other files, Markdown links such as `[x](fol
 `![x](pic.png)` (also with `../` paths, and with a title `[x](Note.md "title")`), and links in a note's properties such as
 `related: "[[Note]]"`. A link by name stays a name, as long as that name still finds the same
 file. A note you are editing keeps its unsaved changes while its links are updated. The whole
-rename is one step in the note's history ([[File history]]). The setting "Update links in other notes
+rename is one step in the note's history ([[File history]]). The formula SVGs made in a note follow its rename or move (see [[Formulas and the formula builder]]). The setting "Update links in other notes
 when renaming" (on by default) turns this off.
 A name with a character that does not work on Windows (such as `:` or `?`) is not refused: the file gets
 a name without it and the message says so ([[Vault settings]]).

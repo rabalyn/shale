@@ -36,6 +36,8 @@ pub struct CellEdit {
     /// Shift+arrow keys selected a block of several cells, this cell the anchor of it (EDIT-030, raba/shale#243);
     /// the box then only holds the keyboard and the keys work on the cells
     pub block: Option<Block>,
+    /// the box as it was drawn last: its text laid out, where, and the cell's area with the room it grew over (EDIT-151)
+    view: Option<(std::sync::Arc<egui::Galley>, Pos2, Rect)>,
 }
 
 /// Where the cursor goes in a cell that is entered.
@@ -227,6 +229,14 @@ impl TableGrid {
         changed
     }
 
+    /// A right click at `p` in the box of the cell being edited in table `ordinal` (EDIT-151): `None` when `p` is not in the box,
+    /// else the formula of the box's text under it, if any.
+    pub fn edited_math_hit(&self, ordinal: usize, p: Pos2) -> Option<Option<crate::formula_menu::Hit>> {
+        let c = self.cell.as_ref().filter(|c| c.table == ordinal)?;
+        let (galley, pos, _) = c.view.as_ref().filter(|(_, _, area)| area.contains(p))?;
+        Some(if c.block.is_some() { None } else { crate::editor::cell_math_hit(galley, *pos, p).map(|h| h.in_cell((c.table, c.row, c.col))) })
+    }
+
     /// Call after the grids were drawn: an editing whose table is no longer a grid ends.
     pub fn end_frame(&mut self) {
         self.hold = false;
@@ -250,7 +260,7 @@ impl TableGrid {
         let mut state = egui::text_edit::TextEditState::default();
         state.cursor.set_char_range(Some(egui::text::CCursorRange::one(egui::text::CCursor::new(at))));
         state.store(ui.ctx(), id);
-        self.cell = Some(CellEdit { table: s.ordinal, row, col, buf, before, had_focus: false, held: false, sel: (at, at), first_line: true, last_line: true, block: None });
+        self.cell = Some(CellEdit { table: s.ordinal, row, col, buf, before, had_focus: false, held: false, sel: (at, at), first_line: true, last_line: true, block: None, view: None });
         ui.ctx().memory_mut(|m| m.request_focus(id));
         ui.ctx().request_repaint();
     }
@@ -262,6 +272,8 @@ impl TableGrid {
     /// Draw what belongs to the grid over it: the box of the cell being edited, the strip that
     /// takes the clicks on the cells (cells mode) and the resize borders.
     pub fn show(&mut self, ui: &mut Ui, s: &Shown) {
+        // a press on the menu of a formula takes the keyboard from the box and does not end the editing (EDIT-151)
+        self.hold |= self.cell.is_some() && crate::formula_menu::pointer_on(ui.ctx());
         let grid = Rect::from_min_size(s.origin, s.laid.size());
         if s.cells {
             // the clicks on the cells (and the drags: else the text box under them takes them)
@@ -400,6 +412,7 @@ impl TableGrid {
         }
         let resp = out.response.response;
         let shown = Rect::from_min_max(rect.min, Pos2::new(rect.max.x, rect.max.y.max(resp.rect.bottom() + 3.0))).shrink(1.0);
+        c.view = Some((out.galley.clone(), out.galley_pos, shown));
         ui.painter().set(back, egui::Shape::rect_filled(shown, 0.0, theme::palette().bg_primary));
         ui.painter().rect_stroke(shown, 0.0, egui::Stroke::new(1.5, theme::palette().accent), egui::StrokeKind::Inside);
         if resp.changed() {

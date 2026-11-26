@@ -1,0 +1,84 @@
+//! Callouts (EDIT-158, ADR-0044): a quote whose first line is `> [!type] Title`, Obsidian's
+//! syntax. This module is the head of such a line, which the carousel (EDIT-142) reads too, and
+//! the list of types with their aliases; the model of a whole callout with its body and nesting
+//! is [`model`], the colours of the types [`palette`] (CFG-085) and their icons [`icons`] (EDIT-161).
+//!
+//! `model`, `palette` and `icons` have no caller in the app yet: the reading view (EDIT-159), the
+//! editor (EDIT-160) and the exports (PDF-044, TEX-068, SITE-086, DOCX-021) come with the next
+//! phases of #730, and each removes the `cfg(test)` of the module it calls first.
+
+#[cfg(test)]
+pub mod icons;
+#[cfg(test)]
+pub mod model;
+#[cfg(test)]
+pub mod palette;
+#[cfg(test)]
+mod tests;
+
+/// The type of a callout. `Carousel` is the special one of EDIT-142; an unknown word is `Note`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum Kind {
+    Note,
+    Abstract,
+    Info,
+    Todo,
+    Tip,
+    Success,
+    Question,
+    Warning,
+    Failure,
+    Danger,
+    Bug,
+    Example,
+    Quote,
+    Carousel,
+}
+
+/// The fold mark after the marker: `[!type]-` starts folded, `[!type]+` starts open.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Fold {
+    Closed,
+    Open,
+}
+
+/// The words of every type, lower case: the name first, then the aliases (EDIT-158).
+const WORDS: &[(Kind, &[&str])] = &[
+    (Kind::Note, &["note"]),
+    (Kind::Abstract, &["abstract", "summary", "tldr"]),
+    (Kind::Info, &["info"]),
+    (Kind::Todo, &["todo"]),
+    (Kind::Tip, &["tip", "hint", "important"]),
+    (Kind::Success, &["success", "check", "done"]),
+    (Kind::Question, &["question", "help", "faq"]),
+    (Kind::Warning, &["warning", "caution", "attention"]),
+    (Kind::Failure, &["failure", "fail", "missing"]),
+    (Kind::Danger, &["danger", "error"]),
+    (Kind::Bug, &["bug"]),
+    (Kind::Example, &["example"]),
+    (Kind::Quote, &["quote", "cite"]),
+    (Kind::Carousel, &["carousel"]),
+];
+
+impl Kind {
+    /// The type a word (the `info` of `[!Info]`) names, in any case; an unknown word is `Note`.
+    pub fn from_word(word: &str) -> Kind {
+        WORDS.iter().find(|(_, words)| words.iter().any(|w| w.eq_ignore_ascii_case(word))).map_or(Kind::Note, |(k, _)| *k)
+    }
+}
+
+/// The head of a callout from the text of a quote line after its `>` marks (`[!info]- A title`):
+/// the type, the fold mark and the title (empty for none). `None` for a line that is no head: no
+/// `[!`, a type word that is empty or holds a blank, or no `]`.
+pub fn parse_head(content: &str) -> Option<(Kind, Option<Fold>, &str)> {
+    let (word, rest) = content.strip_prefix("[!")?.split_once(']')?;
+    if word.is_empty() || word.contains(char::is_whitespace) {
+        return None;
+    }
+    let (fold, rest) = match rest.chars().next() {
+        Some('-') => (Some(Fold::Closed), &rest[1..]),
+        Some('+') => (Some(Fold::Open), &rest[1..]),
+        _ => (None, rest),
+    };
+    Some((Kind::from_word(word), fold, rest.trim()))
+}

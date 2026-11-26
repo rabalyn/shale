@@ -39,7 +39,7 @@ The primary button (the highlighted one, also **Ctrl+Enter**) is Insert as LaTeX
 
 # Formula SVGs
 
-A formula SVG is a picture of a formula that any program can show (a slide, a web page, a drawing program), and that **holds its TeX inside the file**, so Shale can open it in the builder again. The file lives in the media folder and is named after the note it was made in and a number: `z_media/2026/11/261126_Thesis formula 1.svg`. A long note name is cut, never the ` formula 1.svg` at its end.
+A formula SVG is a picture of a formula that any program can show (a slide, a web page, a drawing program), and that **holds its TeX inside the file**, so Shale can open it in the builder again. The file lives in the media folder and is named after the note it was made in and a number: `z_media/2026/11/261126_Thesis formula 1.svg`. A long note name is cut, never the ` formula 1.svg` at its end. When you **rename or move the note** (a folder too), its formula SVGs follow it: each file is renamed after the new note name, with the date and the number kept where that name is free, every link to it is updated, and the note named inside the file is the new one. A file you renamed yourself keeps its name (it still follows in what is stored inside it), and with the setting "Update links in other notes when renaming" off the names stay so that no embed breaks. An SVG that Shale did not make, or a formula SVG of another note, is never touched.
 
 Shale shows the TeX and not the picture: the editor's preview, the [[Reading view]], table cells and the outline typeset what is stored in the file, in the colour of the theme. The picture is for the programs outside Shale (and has a light ink in a dark colour scheme). The exports use the TeX as math: see [[PDF]], [[Import]] and [[Publishing a vault]].
 
@@ -55,11 +55,11 @@ The peek has **Previous** and **Next** buttons and says which use it shows: **Us
 
 # The right-click menu
 
-A right click on a formula opens a small menu: in the editor's preview, in the [[Reading view]] and in table cells, on a `$…$`, a `$$…$$` and the embed of a formula SVG. A right click anywhere else in the text opens nothing new.
+A right click on a formula opens a small menu: in the editor's preview, in the [[Reading view]], in table cells (also in a cell you are editing, where the formula is the one under the pointer in the cell's text) and in the outline panel (on a formula drawn in a heading), on a `$…$`, a `$$…$$` and the embed of a formula SVG. A right click anywhere else in the text opens nothing new, and a left click on a heading in the outline still jumps to it.
 
 - **Copy as text** puts the TeX with its dollar signs on the clipboard: `$x^2$` or `$$x^2$$`. For a formula SVG the signs follow its display setting (inline or display) as it was made.
 - **Copy as image** puts a picture of the formula on the clipboard, four times the size of a formula SVG, in black ink, to paste into a slide or a drawing. When Shale is in a dark theme the picture has a white background, so the ink stays readable; in a light theme the background is transparent. For a formula Shale cannot typeset the item is greyed out, and pointing at it says why.
-- **Edit formula…** opens the builder on that formula, as if the cursor were in it (see "Opening the builder"). From the reading view the note goes to its editor first, where the change shows.
+- **Edit formula…** opens the builder on that formula, as if the cursor were in it (see "Opening the builder"). From the reading view the note goes to its editor first, where the change shows. In a cell you are editing the builder writes into the cell; from the outline it opens on the formula in its heading.
 
 The menu closes with a click elsewhere or Esc.
 

@@ -34,6 +34,8 @@ pub struct Hit {
     /// `source` in them it is, in the order of the note: where Edit finds it
     pub region: Range<usize>,
     pub nth: usize,
+    /// the table cell (table, row, column) being edited in the grid whose text `region` and `nth` are bytes of (EDIT-030): Edit then writes into the cell
+    pub cell: Option<(usize, usize, usize)>,
 }
 
 impl Hit {
@@ -41,8 +43,30 @@ impl Hit {
     pub fn new(source: &str, tex: &str, display: bool, svg: bool, region: Range<usize>, nth: usize) -> Hit {
         let text = if svg { delimited(tex, display) } else { source.to_string() };
         let error = typeset(tex, svg::SIZE, display).err();
-        Hit { source: source.to_string(), tex: tex.to_string(), display, svg, text, error, region, nth }
+        Hit { source: source.to_string(), tex: tex.to_string(), display, svg, text, error, region, nth, cell: None }
     }
+
+    /// This formula as found in the text of the cell `(table, row, col)` being edited in the grid.
+    pub fn in_cell(mut self, cell: (usize, usize, usize)) -> Hit {
+        self.cell = Some(cell);
+        self
+    }
+}
+
+/// The formula at byte `at` of `text` (the markdown of a table cell being edited): a `$…$` or `$$…$$` there, or an embed of a
+/// formula SVG that `embedded` knows (EDIT-145, as in the reading view), with the whole text as its region and its place
+/// among equal ones counted from the start of the text.
+pub fn hit_at_byte(text: &str, at: usize, embedded: impl Fn(&str) -> Option<std::sync::Arc<svg::FormulaSvg>>) -> Option<Hit> {
+    let (range, tex, display, is_svg) = match crate::markdown::find_math(text).into_iter().find(|m| m.range.contains(&at)) {
+        Some(m) => (m.range, text[m.tex].to_string(), m.display, false),
+        None => {
+            let (l, f) = crate::markdown::find_links(text).into_iter().filter(|l| l.embed && l.range.contains(&at)).find_map(|l| embedded(&l.target).map(|f| (l, f)))?;
+            (l.range, f.tex.clone(), f.display, true)
+        }
+    };
+    let source = &text[range.clone()];
+    let nth = text.match_indices(source).take_while(|(i, _)| *i < range.start).count();
+    Some(Hit::new(source, &tex, display, is_svg, 0..text.len(), nth))
 }
 
 /// `tex` between `$` or `$$`.
@@ -107,13 +131,20 @@ pub trait Clipboard {
     fn set_image(&mut self, image: &Image) -> Result<(), String>;
 }
 
-/// The system clipboard, through `arboard`.
-pub struct System;
+/// The system clipboard, through `arboard`. It keeps its `arboard::Clipboard` for the life of the program: on X11
+/// (and Wayland with data-control) the owner of the content serves it to whoever pastes, from a thread of that
+/// object, so dropping it right after the set would lose the picture unless a clipboard manager took it over
+/// (EDIT-151, #732).
+#[derive(Default)]
+pub struct System(Option<arboard::Clipboard>);
 
 impl Clipboard for System {
     fn set_image(&mut self, image: &Image) -> Result<(), String> {
         let data = arboard::ImageData { width: image.width, height: image.height, bytes: std::borrow::Cow::Borrowed(&image.rgba) };
-        arboard::Clipboard::new().and_then(|mut c| c.set_image(data)).map_err(|e| e.to_string())
+        if self.0.is_none() {
+            self.0 = Some(arboard::Clipboard::new().map_err(|e| e.to_string())?);
+        }
+        self.0.as_mut().expect("just made").set_image(data).map_err(|e| e.to_string())
     }
 }
 
@@ -125,6 +156,8 @@ struct Open {
     rel: PathBuf,
     /// the pass it was opened in: the click that opened it does not close it
     pass: u64,
+    /// where it was drawn last frame
+    rect: Option<egui::Rect>,
 }
 
 fn id() -> egui::Id {
@@ -134,8 +167,17 @@ fn id() -> egui::Id {
 /// Open the menu at `pos` on `hit`, a formula of the note `rel`.
 pub fn open(ctx: &egui::Context, pos: Pos2, rel: &Path, hit: Hit) {
     let pass = ctx.cumulative_pass_nr();
-    ctx.data_mut(|d| d.insert_temp(id(), Some(Open { pos, hit, rel: rel.to_path_buf(), pass })));
+    ctx.data_mut(|d| d.insert_temp(id(), Some(Open { pos, hit, rel: rel.to_path_buf(), pass, rect: None })));
     ctx.request_repaint();
+}
+
+/// Whether the pointer is on the menu that is open (as it was drawn last frame): a press there takes the keyboard from a
+/// table cell's text box without ending its editing (EDIT-151, EDIT-030).
+pub fn pointer_on(ctx: &egui::Context) -> bool {
+    let Some(open) = ctx.data(|d| d.get_temp::<Option<Open>>(id()).flatten()) else { return false };
+    // the frame it opens in the menu is not drawn yet: it will be at the pointer
+    let rect = open.rect.unwrap_or_else(|| egui::Rect::from_min_size(open.pos, egui::Vec2::splat(1.0)));
+    ctx.input(|i| i.pointer.interact_pos()).is_some_and(|p| rect.expand(1.0).contains(p))
 }
 
 /// Whether the menu is open.
@@ -177,6 +219,7 @@ pub fn show(ctx: &egui::Context) -> Option<Pick> {
             });
         });
     });
+    ctx.data_mut(|d| d.insert_temp(id(), Some(Open { rect: Some(area.response.rect), ..open.clone() })));
     let pressed_outside = ctx.input(|i| i.pointer.any_pressed() && i.pointer.interact_pos().is_some_and(|p| !area.response.rect.contains(p)));
     let escape = ctx.input(|i| i.key_pressed(egui::Key::Escape));
     if choice.is_some() || escape || (pressed_outside && ctx.cumulative_pass_nr() != open.pass) {

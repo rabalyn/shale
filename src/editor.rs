@@ -436,6 +436,15 @@ fn math_mark_hit(marks: &[MathMark], galley: &Galley, pos: Pos2, right: f32, p: 
     Some(crate::formula_menu::Hit::new(&text[m.range.clone()], &m.tex, m.display, m.svg, m.range.clone(), 0))
 }
 
+/// The formula under the point `p` of the screen in the text of a table cell being edited in the grid (EDIT-151, EDIT-030): the
+/// galley of the cell's text box is at `pos`; the formula is found by the character under the pointer (a `$…$`, a `$$…$$` or the
+/// embed of a formula SVG, EDIT-145). A point beside the text, or on other text, has none.
+pub(crate) fn cell_math_hit(galley: &Galley, pos: Pos2, p: Pos2) -> Option<crate::formula_menu::Hit> {
+    let text = &galley.job.text;
+    let at = markdown::char_to_byte(text, char_under(galley, pos, p)?);
+    crate::formula_menu::hit_at_byte(text, at, crate::math::svg::embedded)
+}
+
 /// Draw the page-break markers of the preview (EDIT-065) as the dashed rule with its label in the
 /// row their hidden HTML leaves; a marker on a raw line is the HTML as written.
 fn paint_page_breaks(ui: &Ui, galley: &Galley, pos: Pos2, right: f32, raw_lines: Option<&Range<usize>>) {
@@ -508,9 +517,17 @@ fn moving_first(moving: usize, other: usize) -> CCursorRange {
     CCursorRange { primary: CCursor::new(moving), secondary: CCursor::new(other), h_pos: None }
 }
 
+/// Where a heading of the outline is in its note, when a right click on a formula in it opens a menu (EDIT-151).
+pub struct OutlineSite<'a> {
+    pub rel: &'a Path,
+    /// the bytes of the note that the heading's line is
+    pub line: Range<usize>,
+}
+
 /// A heading as the outline shows it: [`outline_job`] laid out as a clickable label, with its
-/// formulas painted typeset over the room their hidden TeX has (EDIT-048).
-pub fn outline_label(ui: &mut Ui, job: LayoutJob, base: f32) -> egui::Response {
+/// formulas painted typeset over the room their hidden TeX has (EDIT-048). A right click on one of them
+/// opens the menu of a formula when `site` says where the heading is (EDIT-151); a left click is the label's.
+pub fn outline_label(ui: &mut Ui, job: LayoutJob, base: f32, site: Option<OutlineSite>) -> egui::Response {
     let mut job = job;
     job.wrap.max_width = ui.available_width();
     let galley = ui.ctx().fonts_mut(|f| f.layout_job(job));
@@ -519,17 +536,32 @@ pub fn outline_label(ui: &mut Ui, job: LayoutJob, base: f32) -> egui::Response {
     ui.painter().galley(rect.min, galley.clone(), theme::palette().text);
     // a formula is two sections: its first character, and the rest with the room before it
     let sections = &galley.job.sections;
+    // what is drawn: the formula as written in the heading, its TeX, its display flag, whether it is an SVG, and where it is painted
+    let mut drawn: Vec<(String, String, bool, bool, egui::Rect)> = Vec::new();
     for (n, s) in sections.iter().enumerate().filter(|(n, s)| *n > 0 && s.leading_space > 0.0 && crate::math::paint::is_hidden_formula(&s.format)) {
         let start = sections[n - 1].byte_range.start.0;
         let shown = &galley.job.text[start..s.byte_range.end.0];
         // the TeX of a formula SVG is in its file; the scope the caller set names it (EDIT-146)
-        let (tex, display) = match markdown::find_links(shown).first().filter(|l| l.embed && l.range.start == 0).and_then(|l| crate::math::svg::embedded(&l.target)) {
-            Some(svg) => (svg.tex.clone(), false),
-            None => (shown.trim_matches('$').to_string(), shown.starts_with("$$")),
+        let (tex, display, svg) = match markdown::find_links(shown).first().filter(|l| l.embed && l.range.start == 0).and_then(|l| crate::math::svg::embedded(&l.target)) {
+            Some(svg) => (svg.tex.clone(), svg.display, true),
+            None => (shown.trim_matches('$').to_string(), shown.starts_with("$$"), false),
         };
-        if let Ok(f) = crate::math::typeset(&tex, base, display) {
+        // the outline paints a formula SVG inline: its display flag is for the copy of the menu and for the builder
+        if let Ok(f) = crate::math::typeset(&tex, base, display && !svg) {
             let at = markdown::byte_to_char(&galley.job.text, start);
             crate::math::paint::paint_in_galley(ui.painter(), &galley, rect.min, at, &f, theme::palette().text);
+            if let Some(r) = crate::math::paint::rect_in_galley(&galley, rect.min, at, &f) {
+                drawn.push((shown.to_string(), tex, display, svg, r));
+            }
+        }
+    }
+    if let Some(site) = site.filter(|_| resp.secondary_clicked()) {
+        if let Some(p) = resp.interact_pointer_pos() {
+            if let Some(i) = drawn.iter().position(|d| d.4.expand(1.0).contains(p)) {
+                let (source, tex, display, svg, _) = &drawn[i];
+                let nth = drawn[..i].iter().filter(|d| d.0 == *source).count();
+                crate::formula_menu::open(ui.ctx(), p, site.rel, crate::formula_menu::Hit::new(source, tex, *display, *svg, site.line, nth));
+            }
         }
     }
     resp
@@ -1049,6 +1081,11 @@ impl NoteEditor {
             Some(c) => Place::at(Target::Cell { table: c.table, row: c.row, col: c.col }, &c.buf, c.selection_bytes()),
             None => Place::at(Target::Note, text, self.selection_bytes(ctx, text)),
         }
+    }
+
+    /// The markdown of the cell `(table, row, col)` while it is edited in the grid: where Edit formula… of a formula in it finds it (EDIT-151).
+    pub fn cell_text(&self, cell: (usize, usize, usize)) -> Option<String> {
+        self.grid.cell.as_ref().filter(|c| (c.table, c.row, c.col) == cell).map(|c| c.buf.clone())
     }
 
     /// Do a change of the thesis bar to the note's text at the next frame, as one undo step (EDIT-131); `at` is the selection it was asked on.
@@ -2443,7 +2480,12 @@ impl NoteEditor {
                 let origin = output.galley_pos + Vec2::new(c.min.x, c.min.y + 1.0);
                 let t = &tables[g.key];
                 crate::table::paint(&painter, origin, &t.laid);
-                if let Some((p, hit)) = right_click.and_then(|p| crate::reader::table_math_hit(&t.laid, origin, p, &crate::table::byte_range(&now_text, &t.block.lines)).map(|h| (p, h))) {
+                // the cell being edited has its own text box: its formula is the one under the pointer in that text (EDIT-151)
+                let hit = right_click.and_then(|p| match self.grid.edited_math_hit(g.ordinal, p) {
+                    Some(h) => h.map(|h| (p, h)),
+                    None => crate::reader::table_math_hit(&t.laid, origin, p, &crate::table::byte_range(&now_text, &t.block.lines)).map(|h| (p, h)),
+                });
+                if let Some((p, hit)) = hit {
                     crate::formula_menu::open(ui.ctx(), p, rel, hit);
                 }
                 let shown = crate::table_grid::Shown { id: self.id, ordinal: g.ordinal, origin, laid: &t.laid, table: &t.block.table, meta: &t.block.meta, cells: t.cells };
