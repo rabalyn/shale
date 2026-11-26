@@ -1,6 +1,6 @@
 # ADR-0028: File history: snapshot commits and restoring a version
 
-- **Status**: Accepted for the implementation of #471; the points under "Open for the owner" are reversible defaults
+- **Status**: Accepted for the implementation of #471; the defaults that were open are decided (2026-11-26, #562)
 - **Date**: 2026-11-21
 - **Specs**: SYNC-030…SYNC-046, CFG-066, USE-025 ([`docs/spec/vault-and-files.md`](../spec/vault-and-files.md)); SYNC-006 changes
 - **Issues**: #471 (this), #467 (umbrella); #472 (the history panel) and #469 (the sync wizard) call what this record defines
@@ -60,7 +60,7 @@ calls.
    small text delta; a busy writing day gives some dozens of commits per note (at most 6 an hour while
    typing, plus idle ones), and git packs delta-compress them, so the server grows by about the size of the
    edited text, a few KB per snapshot. "Squash on push" (one commit per day on the server) is **rejected**:
-   it rewrites what the local history shows and needs a force push. Open for the owner below.
+   it rewrites what the local history shows and needs a force push. Decided by the owner on 2026-11-26 (#562): no squashing.
 8. **Restore never resets or rewrites.** "Restore this version" first snapshots the current saved text, then
    makes the old text the note's new content as one undoable edit when the note is open (the undo history
    of EDIT-021, one step) or an atomic write through the usual save path when it is not, and then makes a
@@ -89,14 +89,14 @@ calls.
 - A gitfile or `.git` link in the vault (breaks on synced folders); one shared repository for all vaults
   (one broken vault ruins the others); thinning a history that is pushed (a rewrite needs a force push); an embedded git library (owner decision).
 
-## Open for the owner
+## Decided defaults (2026-11-26, #562)
 
-Defaults implemented now, each reversible:
+The owner confirmed the defaults that were listed as open; nothing is open any more:
 
 - Local history does not track media (only notes and drawings).
 - Thinning: see the amendment below (decided by the owner, #479).
 - A copied vault gets a new ID and a history of its own.
-- A vault that later gets `.git`: decided, see the amendment of 2026-11-22 (#485) below.
+- A vault that later gets `.git`: see the amendment of 2026-11-22 (#485) below.
 - A new local history starts with a snapshot of the vault as it is.
 - History is on by default.
 - The sync pushes snapshots without squashing them.
