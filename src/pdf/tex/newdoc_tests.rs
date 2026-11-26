@@ -17,11 +17,8 @@ const FIELDS: &str = "[[fields]]\nkey = \"title\"\nlabel = \"Title of the work\"
 [[fields]]\nkey = \"month\"\nlabel = \"Month\"\ncommand = \"month\"\ndefault = \"June\"\nchoices = [\"May\", \"June\"]\n\
 [[fields]]\nkey = \"note\"\nlabel = \"Note: for the board\"\ncommand = \"note\"\n";
 
-fn vault(tag: &str) -> PathBuf {
-    let dir = std::env::temp_dir().join(format!("shale-newdoc-{tag}-{}", std::process::id()));
-    let _ = std::fs::remove_dir_all(&dir);
-    std::fs::create_dir_all(&dir).unwrap();
-    dir
+fn vault(tag: &str) -> test_dir::TestDir {
+    test_dir::TestDir::new(&format!("newdoc-{tag}"))
 }
 
 // spec: TEX-072
@@ -98,7 +95,6 @@ fn tex_074_a_set_may_ship_its_own_starter_with_the_files_next_to_it() {
     assert!(!made.hand_written && made.files.is_empty() && made.text.starts_with("---\nlatex-template: hs/slides\n"));
     assert!(hand_written(&dir, "slides").is_none());
     assert!(starter_files(&v.join("none")).is_empty());
-    let _ = std::fs::remove_dir_all(&v);
 }
 
 // spec: TEX-071
@@ -125,5 +121,4 @@ fn tex_071_the_wizard_lists_the_kinds_of_the_sets_that_have_some_and_starts_on_t
     // a vault without sets: nothing chosen, no starter
     let none = Wizard::new(&v.join("nowhere"), PathBuf::new());
     assert!(none.sets.is_empty() && none.current_kind().is_none() && none.starter().is_none() && !none.has_hand_written());
-    let _ = std::fs::remove_dir_all(&v);
 }
