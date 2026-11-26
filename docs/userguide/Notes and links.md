@@ -69,6 +69,8 @@ inside the editor; the link text comes back while the cursor is in the link. The
 this guide are embedded exactly like this. Switch it off in Settings → Appearance
 ("Show embedded images inside the editor").
 
+**Notes.** `![[Note]]` on a line of its own shows the other note in the reading view, framed, with its name above it as a link to the source. `![[Note#Heading]]` shows that heading's section and `![[Note#^id]]` one block (see Block links above). A note that embeds itself, or embeds notes more than three levels deep, shows a short message instead, as does a note, heading or block that is not there. The PDF, Word, LaTeX and site exports leave such a line as it is for now.
+
 **Captions.** Every embed that is shown has its link as a small caption below it: the file's
 link (`z_media/photo.png`), or the words you give it after a `|`: `![[photo.png|Sea at dusk]]`
 (and `![[photo.png|Sea at dusk|300]]` with a width). Click the caption to open the file. A file outside the vault has **Copy into the vault** at the
