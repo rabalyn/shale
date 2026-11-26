@@ -61,6 +61,12 @@ impl T {
         self.hl.text.iter().map(|(t, _)| t.as_str()).collect()
     }
 
+    /// Click the topmost widget with this label (the install's "Cancel", not the dialog's).
+    pub(super) fn click_topmost(&mut self, label: &str) {
+        let r = self.hl.find_label_topmost(&mut self.app, label);
+        self.hl.click(&mut self.app, r.center(), PointerButton::Primary);
+    }
+
     pub(super) fn click(&mut self, label: &str) {
         let r = self.hl.find_label(&mut self.app, label);
         self.hl.click(&mut self.app, r.center(), PointerButton::Primary);
