@@ -774,6 +774,7 @@ The settings stay open until closed (✕, Esc or the ⋯ button; a click outside
   Vim-style editing too); a gap that is left stays named. The **×** hides the bar for that note until Shale quits.
 
 ![The heading levels bar](userguide/z_media/screenshots/editor-heading-bar.png)
+- **Block IDs and block links** (LINK-009, #736): `^id` at the end of a block (or alone on a line after a table or quote) is dimmed in the editor, hidden in the reading view and dropped from every export; `[[Note#^id]]` and `[[#^id]]` scroll to the block; `[[Note#^` completes the IDs of that note.
 - **Heading links scroll** (LINK-015): `[[Note#Heading]]`, `[[#Heading]]` and `[text](Note.md#Heading)` open the note with the heading at the top of the view, in the mode the tab is
   in: the cursor on the heading line in the editor, the reading view scrolled to it in the reading view. The heading is found ignoring case, spaces and inline markup
   (`## **Plan** v2` matches `#Plan v2`); a missing one opens the note at its top and says so. The outline's entries do the same.

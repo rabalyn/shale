@@ -873,6 +873,8 @@ pub(crate) fn paint_page_break(painter: &egui::Painter, x0: f32, x1: f32, y: f32
 pub fn show(ui: &mut Ui, text: &str, vault: &Vault, rel: &Path, caches: &mut Caches, look: (f32, bool), extras: &Extras) -> Option<ReaderAction> {
     // the comments are not shown (EDIT-155): written as spaces, so every offset into the text stays
     let masked = markdown::comments::mask(text);
+    // the `^id` of a block is not shown either (LINK-009)
+    let masked = markdown::blocks::mask(&masked).into_owned();
     let text = &*masked;
     let mut folds = extras.folds.as_ref().map(|f| f.borrow_mut());
     let (base, dark_canvas) = look;

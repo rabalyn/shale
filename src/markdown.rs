@@ -3,6 +3,9 @@
 
 use std::ops::Range;
 
+pub mod blocks;
+#[cfg(test)]
+mod blocks_tests;
 pub mod citations;
 pub mod comments;
 #[cfg(test)]
@@ -994,6 +997,10 @@ pub fn heading_plain(title: &str) -> String {
 /// The line of the first heading whose text is `heading`, ignoring case, surrounding spaces and
 /// inline markup (LINK-015): `## **Plan** v2` is found by `Plan v2`.
 pub fn find_heading(text: &str, heading: &str) -> Option<usize> {
+    // `#^id` names a block, not a heading (LINK-009)
+    if heading.trim_start().starts_with('^') {
+        return blocks::find_block(text, heading);
+    }
     let want = heading_plain(heading).to_lowercase();
     find_headings(text).into_iter().find(|(_, _, t)| heading_plain(t).to_lowercase() == want).map(|(line, _, _)| line)
 }
