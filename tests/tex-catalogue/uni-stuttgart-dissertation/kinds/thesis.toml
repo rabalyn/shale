@@ -1,0 +1,60 @@
+# Universität Stuttgart, dissertation template: scrbook with ustutt-titlepage.sty (one-argument setters, \maketitle redefined, German title page text).
+# # is a \chapter.
+name = "Dissertation"
+description = "Dissertation der Universität Stuttgart (scrbook, ustutt-titlepage)"
+mapping = "book"
+class = "scrbook"
+options = ["fontsize=11pt", "numbers=noenddot", "{language}", "bibliography=totoc", "captions=tableheading", "listof=totoc"]
+preamble = ["\\usepackage{xspace}", "\\usepackage{setspace}", "\\usepackage{babel}", "\\usepackage{ustutt-titlepage}"]
+
+[[fields]]
+key = "title"
+label = "Titel"
+command = "title"
+required = true
+
+[[fields]]
+key = "author"
+label = "Verfasser:in"
+command = "author"
+required = true
+
+[[fields]]
+key = "birthplace"
+label = "Geburtsort"
+command = "placeofbirth"
+
+[[fields]]
+key = "faculty"
+label = "Fakultät"
+command = "faculty"
+
+[[fields]]
+key = "department"
+label = "Institut / Abteilung"
+command = "department"
+
+[[fields]]
+key = "degree"
+label = "Akademischer Grad (Genitiv)"
+command = "degree"
+
+[[fields]]
+key = "reviewer"
+label = "Hauptberichter:in"
+command = "firstexaminer"
+
+[[fields]]
+key = "second_reviewer"
+label = "Mitberichter:in"
+command = "secondexaminer"
+
+[[fields]]
+key = "examdate"
+label = "Tag der mündlichen Prüfung"
+command = "dateofexamination"
+
+[[fields]]
+key = "keywords"
+label = "Schlagwörter"
+command = "keywords"

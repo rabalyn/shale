@@ -1,0 +1,7 @@
+name = "Universitaet Stuttgart: Dissertation"
+repo = "https://github.com/latextemplates/uni-stuttgart-dissertation-template"
+commit = "b201c76fabe62c2faaa9c7bf11d01891469cb5a3"
+copy = [["ustutt-titlepage.sty", "tex/ustutt-titlepage.sty"], ["ustutt-logo.pdf", "tex/ustutt-logo.pdf"]]
+packages = ["setspace"]
+expect = "pass"
+notes = "Wrapper with the template's own package. ustutt-titlepage.sty (one-argument setters, \\maketitle) and ustutt-logo.pdf are copied; the preamble of thesis-example.tex (1100 lines, generated) is not used: the kind loads xspace, setspace, babel and the title page package after scrbook. The title page text is German whatever the language. \\department (here the institute's name) is the department field. Compiled: sample note 13 pages and starter 15 pages without error; page 1 has the title page layout of the template (logo, title, faculty text, examiners, date). No reference PDF in the repository. Not expressible: Kurzfassung/Abstract pages (\\chapter*), the fonts and theorem set-up of the template, glossaries. Starter: Einleitung to Zusammenfassung as plain chapters; abstract pages are not covered."

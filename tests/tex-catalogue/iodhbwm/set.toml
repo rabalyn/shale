@@ -1,0 +1,8 @@
+name = "DHBW Mannheim: iodhbwm"
+version = "aa941d1"
+imported_at = "2026-11-25"
+
+[source]
+kind = "github"
+repo = "faltfe/iodhbwm"
+reference = "aa941d199812e5f790bb224054049e6b9760a715"

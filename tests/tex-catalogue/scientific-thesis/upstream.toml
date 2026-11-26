@@ -1,0 +1,7 @@
+name = "Universitaet Stuttgart: scientific-thesis-template"
+repo = "https://github.com/latextemplates/scientific-thesis-template"
+commit = "e85114a038a9227464f1c6eca2e54a8b513cf5f9"
+copy = [["scientific-thesis-cover.sty", "tex/scientific-thesis-cover.sty"]]
+packages = []
+expect = "pass"
+notes = "Wrapper. scientific-thesis-cover.sty (Uni Stuttgart; also on CTAN and in the repository latextemplates/scientific-thesis-cover, the same file) takes its values as package options; sthesis-shale.sty keeps the values from one-argument setters and loads the package with them at \\begin{document}; \\maketitle prints \\Coverpage and \\Affirmation (cover and declaration). Values: type (bachelor, master, diplom, ...), institute (iaas, ipvs, fmi, ... or free text), studyprogram (cs, se, mcl, ... or free text); the language is fixed to german in the kind's preamble. No logo: the cover prints the university's name (the option logo= takes a file and could be a field). Compiled: sample note 15 pages and starter 17 pages without error; page 1 is the Stuttgart cover with institute address, 'Masterarbeit Nr.', title, author, course, examiner, advisor and dates. No reference PDF in the repository. Not expressible: the 1200-line generated preamble of main-german.tex (fonts, listings, theorems, abbreviations), Zusammenfassung and Abstract chapters, glossary. The starter has Einleitung to Zusammenfassung as plain chapters, no abstract."
