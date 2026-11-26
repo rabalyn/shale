@@ -436,6 +436,9 @@ pub struct SavedTab {
     pub file: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub feed: Option<crate::social::FeedRef>,
+    /// The room of a chat tab (CHAT-109).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub chat: Option<crate::chat::ChatRef>,
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub pinned: bool,
     /// The selection of the note as two char indices (`[primary, secondary]`, the moving end

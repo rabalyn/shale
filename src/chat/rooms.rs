@@ -1,0 +1,121 @@
+//! The room list of an account: the rooms as the source delivered them, and the tree the sidebar
+//! and the start of a chat tab show (CHAT-103).
+
+use super::{RoomDiff, RoomKind, RoomSummary};
+
+/// The rooms of one account, the most recently active first.
+#[derive(Clone, Debug, Default)]
+pub struct RoomList {
+    rooms: Vec<RoomSummary>,
+    /// the first list has arrived (an empty list is not the same as "not here yet")
+    pub loaded: bool,
+}
+
+/// One group of the tree.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Group {
+    pub title: String,
+    pub rooms: Vec<String>,
+    /// unread messages of the rooms of the group
+    pub unread: u32,
+}
+
+impl RoomList {
+    pub fn apply(&mut self, diffs: Vec<RoomDiff>) {
+        for d in diffs {
+            match d {
+                RoomDiff::Reset(rooms) => {
+                    self.rooms = rooms;
+                    self.loaded = true;
+                }
+                RoomDiff::Upsert(r) => {
+                    match self.rooms.iter_mut().find(|x| x.id == r.id) {
+                        Some(x) => *x = r,
+                        None => self.rooms.push(r),
+                    }
+                    self.loaded = true;
+                }
+            }
+        }
+        // stable: rooms of the same second stay as they were
+        self.rooms.sort_by_key(|r| std::cmp::Reverse(r.last_activity));
+    }
+
+    pub fn get(&self, id: &str) -> Option<&RoomSummary> {
+        self.rooms.iter().find(|r| r.id == id)
+    }
+
+    /// The tree: every space with its rooms (a room of two spaces is in both), then the direct
+    /// messages, then the rooms that are in no space. Spaces by name (an empty space stays),
+    /// rooms by activity; no direct messages or other rooms: no such group.
+    pub fn tree(&self) -> Vec<Group> {
+        let mut spaces: Vec<&RoomSummary> = self.rooms.iter().filter(|r| r.kind == RoomKind::Space).collect();
+        spaces.sort_by_key(|s| s.name.to_lowercase());
+        let group = |title: &str, rooms: Vec<&RoomSummary>| Group { title: title.into(), unread: rooms.iter().map(|r| r.unread).sum(), rooms: rooms.iter().map(|r| r.id.clone()).collect() };
+        let mut out = vec![];
+        let mut in_space = std::collections::HashSet::new();
+        for s in spaces {
+            let kids: Vec<&RoomSummary> = self.rooms.iter().filter(|r| r.kind == RoomKind::Room && s.children.contains(&r.id)).collect();
+            in_space.extend(kids.iter().map(|r| r.id.clone()));
+            out.push(group(&s.name, kids));
+        }
+        let dms: Vec<&RoomSummary> = self.rooms.iter().filter(|r| r.kind == RoomKind::Direct).collect();
+        if !dms.is_empty() {
+            out.push(group("Direct messages", dms));
+        }
+        let rest: Vec<&RoomSummary> = self.rooms.iter().filter(|r| r.kind == RoomKind::Room && !in_space.contains(&r.id)).collect();
+        if !rest.is_empty() {
+            out.push(group("Rooms", rest));
+        }
+        out
+    }
+}
+
+#[cfg(test)]
+pub(crate) fn room(id: &str, name: &str, kind: RoomKind, last_activity: i64) -> RoomSummary {
+    RoomSummary { id: id.into(), name: name.into(), kind, topic: String::new(), children: vec![], unread: 0, mentions: 0, encrypted: false, last_activity, last_message: String::new(), avatar: None }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    // spec: CHAT-103
+    #[test]
+    fn diffs_reset_and_upsert_keep_the_list_by_activity() {
+        let mut l = RoomList::default();
+        assert!(!l.loaded);
+        l.apply(vec![RoomDiff::Reset(vec![room("!a", "A", RoomKind::Room, 10), room("!b", "B", RoomKind::Room, 30)])]);
+        assert!(l.loaded);
+        assert_eq!(l.rooms.iter().map(|r| r.id.as_str()).collect::<Vec<_>>(), ["!b", "!a"]);
+        let mut a = room("!a", "A renamed", RoomKind::Room, 50);
+        a.unread = 3;
+        l.apply(vec![RoomDiff::Upsert(a), RoomDiff::Upsert(room("!c", "C", RoomKind::Direct, 40))]);
+        assert_eq!(l.rooms.iter().map(|r| r.id.as_str()).collect::<Vec<_>>(), ["!a", "!c", "!b"]);
+        assert_eq!(l.get("!a").map(|r| r.name.as_str()), Some("A renamed"));
+        assert_eq!(l.get("!a").map(|r| r.unread), Some(3));
+        l.apply(vec![RoomDiff::Reset(vec![room("!b", "B", RoomKind::Room, 30)])]);
+        assert_eq!(l.rooms.len(), 1, "a room that is gone is left out of the next list");
+        l.apply(vec![RoomDiff::Reset(vec![])]);
+        assert!(l.loaded && l.rooms.is_empty(), "an empty list that arrived is loaded");
+    }
+
+    // spec: CHAT-103
+    #[test]
+    fn the_tree_has_spaces_with_their_rooms_then_direct_messages_then_the_rest() {
+        let mut work = room("!work", "work", RoomKind::Space, 1);
+        work.children = vec!["!dev".into(), "!ops".into(), "!gone".into()];
+        let mut fun = room("!fun", "Fun", RoomKind::Space, 2);
+        fun.children = vec!["!ops".into()];
+        let empty = room("!empty", "Zzz", RoomKind::Space, 3);
+        let mut dev = room("!dev", "Dev", RoomKind::Room, 100);
+        dev.unread = 2;
+        let mut l = RoomList::default();
+        l.apply(vec![RoomDiff::Reset(vec![work, fun, empty, dev, room("!ops", "Ops", RoomKind::Room, 200), room("!ben", "Ben", RoomKind::Direct, 150), room("!misc", "Misc", RoomKind::Room, 5)])]);
+        let tree = l.tree();
+        let shape: Vec<(&str, Vec<&str>)> = tree.iter().map(|g| (g.title.as_str(), g.rooms.iter().map(String::as_str).collect())).collect();
+        assert_eq!(shape, [("Fun", vec!["!ops"]), ("work", vec!["!ops", "!dev"]), ("Zzz", vec![]), ("Direct messages", vec!["!ben"]), ("Rooms", vec!["!misc"])]);
+        assert_eq!(tree[1].unread, 2);
+        assert!(RoomList::default().tree().is_empty());
+    }
+}

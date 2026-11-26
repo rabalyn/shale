@@ -63,6 +63,12 @@ impl ShaleApp {
                     self.actions.push(Action::OpenFeedPost { feed, post: Box::new(post) });
                 }
             }
+            // a click on a room opens it in a chat tab (CHAT-109)
+            crate::sidebar::Item::Chat => {
+                if let Some(p) = self.side.panes.chat.show(ui, &self.chat, &self.cfg.chat_accounts) {
+                    self.actions.push(Action::OpenChat { chat: p.chat, new_tab: p.new_tab });
+                }
+            }
             _ => {}
         }
     }

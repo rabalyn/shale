@@ -447,6 +447,8 @@ pub struct Config {
     pub import_leave_out_quoted: bool,
     /// Mastodon and Bluesky accounts for the feed view (secrets are in the keyring).
     pub social_accounts: Vec<crate::social::SocialAccountEntry>,
+    /// Matrix accounts for the chat view (the session is kept apart from this file).
+    pub chat_accounts: Vec<crate::chat::ChatAccountEntry>,
     /// The account and feed shown last in the feed view.
     pub social_last: Option<(String, String)>,
     /// Include replies from other people when saving a post (the last choice in the Import dialog).
@@ -558,6 +560,7 @@ impl Default for Config {
             import_skip_signatures: true,
             import_leave_out_quoted: false,
             social_accounts: vec![],
+            chat_accounts: vec![],
             social_last: None,
             social_replies: false,
             social_check_minutes: 5,
@@ -1192,6 +1195,16 @@ mod tests {
         let old: Config = serde_json::from_str(r#"{"vault": "/tmp/v"}"#).unwrap();
         assert!(old.social_accounts.is_empty() && old.social_last.is_none());
         assert_eq!(old.social_check_minutes, 5, "files from before the checks use the default");
+    }
+
+    // spec: CHAT-104
+    #[test]
+    fn chat_104_matrix_accounts_are_saved_with_the_settings_and_old_files_have_none() {
+        let c = Config { chat_accounts: vec![crate::chat::fake::entry()], ..Config::default() };
+        let back: Config = serde_json::from_str(&serde_json::to_string(&c).unwrap()).unwrap();
+        assert_eq!(back.chat_accounts, c.chat_accounts);
+        let old: Config = serde_json::from_str(r#"{"vault": "/tmp/v"}"#).unwrap();
+        assert!(old.chat_accounts.is_empty());
     }
 
     // spec: CFG-002, DATA-014

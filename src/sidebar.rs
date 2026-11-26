@@ -21,6 +21,8 @@ pub enum Item {
     /// the Kanban boards (BOARD-007)
     Boards,
     Social,
+    /// the Matrix chat, read-only (CHAT-109); hidden until an account is added
+    Chat,
     /// the keyboard with every shortcut (KEY-058)
     Keymap,
     /// the notes and drawings no link connects (NAV-072)
@@ -34,7 +36,7 @@ pub enum Item {
 
 impl Item {
     /// All items in their default order: the ribbon's, then the panels'.
-    pub const ALL: [Item; 22] = [
+    pub const ALL: [Item; 23] = [
         Item::Files,
         Item::Search,
         Item::Tags,
@@ -45,6 +47,7 @@ impl Item {
         Item::Tasks,
         Item::Boards,
         Item::Social,
+        Item::Chat,
         Item::Keymap,
         Item::Unlinked,
         Item::Import,
@@ -68,7 +71,7 @@ impl Item {
     /// LAY-029, LAY-035, ADR-0033, ADR-0038): Files, Search and Tags, and Mail, Calendar and Feeds,
     /// the three main views that have a compact pane (rabalyn/shale#610).
     pub fn is_movable(self) -> bool {
-        matches!(self, Item::Files | Item::Search | Item::Tags | Item::Mail | Item::Calendar | Item::Social)
+        matches!(self, Item::Files | Item::Search | Item::Tags | Item::Mail | Item::Calendar | Item::Social | Item::Chat)
     }
 
     /// Can a right menubar take this icon: a panel or a movable view (LAY-006, LAY-020).
@@ -89,6 +92,7 @@ impl Item {
             Item::Tasks => "tasks",
             Item::Boards => "boards",
             Item::Social => "social",
+            Item::Chat => "chat",
             Item::Import => "import",
             Item::Drawing => "drawing",
             Item::NewNote => "new-note",
@@ -120,6 +124,7 @@ impl Item {
             Item::Tasks => Icon::Tasks,
             Item::Boards => Icon::Boards,
             Item::Social => Icon::Social,
+            Item::Chat => Icon::Chat,
             Item::Import => Icon::Import,
             Item::Drawing => Icon::Drawing,
             Item::NewNote => Icon::NewNote,
@@ -148,6 +153,7 @@ impl Item {
             Item::Tasks => "Tasks",
             Item::Boards => "Boards",
             Item::Social => "Feeds",
+            Item::Chat => "Chat",
             Item::Import => "Import",
             Item::Drawing => "New drawing",
             Item::NewNote => "New note",
@@ -175,6 +181,7 @@ impl Item {
             Item::Tasks => "To-do list across all notes",
             Item::Boards => "Kanban boards (Space b)",
             Item::Social => "Feeds: read Mastodon and Bluesky and save posts to the vault",
+            Item::Chat => "Chat: read your Matrix rooms",
             Item::Import => "Import e-mails, events and files (or drop them on the window)",
             Item::Drawing => "New drawing",
             Item::NewNote => "New note (Ctrl+N)",
@@ -279,7 +286,7 @@ pub struct Layout {
 impl Default for Layout {
     fn default() -> Self {
         let panels: Vec<Item> = Item::ALL.into_iter().filter(|i| i.is_panel()).collect();
-        Layout { ribbon: Item::ALL.into_iter().filter(|i| !i.is_panel()).collect(), views: vec![View::new(panels.clone(), panels[0])], hidden: vec![] }
+        Layout { ribbon: Item::ALL.into_iter().filter(|i| !i.is_panel() && *i != Item::Chat).collect(), views: vec![View::new(panels.clone(), panels[0])], hidden: vec![Item::Chat] }
     }
 }
 
@@ -305,9 +312,11 @@ impl Layout {
         }
         let mut ribbon: Vec<Item> = cfg.sidebars.ribbon.iter().filter_map(|id| Item::from_id(id)).filter(|i| seen.insert((*i, false))).inspect(|i| _ = placed.insert(*i)).collect();
         // an icon that is shown is not hidden; a hidden one does not come back as a missing one
-        let hidden: Vec<Item> = cfg.sidebars.hidden.iter().filter_map(|id| Item::from_id(id)).filter(|i| placed.insert(*i)).collect();
+        let mut hidden: Vec<Item> = cfg.sidebars.hidden.iter().filter_map(|id| Item::from_id(id)).filter(|i| placed.insert(*i)).collect();
         for item in Item::ALL.into_iter().filter(|i| placed.insert(*i)) {
             match (item.is_panel(), views.last_mut()) {
+                // the chat icon is not in a ribbon that was saved before it: it comes with the first account (CHAT-109)
+                (false, _) if item == Item::Chat => hidden.push(item),
                 (false, _) => ribbon.push(item),
                 (true, Some(v)) => v.icons.push(item),
                 (true, None) => views.push(View::new(vec![item], item)),
@@ -490,7 +499,12 @@ mod tests {
     }
 
     fn two_views() -> Layout {
-        Layout { ribbon: Layout::default().ribbon, views: vec![view(&[Backlinks, Outline]), view(&[Outgoing, LocalGraph, Calendar, History, Thread])], hidden: vec![] }
+        Layout { ribbon: Layout::default().ribbon, views: vec![view(&[Backlinks, Outline]), view(&[Outgoing, LocalGraph, Calendar, History, Thread])], hidden: Layout::default().hidden }
+    }
+
+    /// What is hidden besides the Chat icon, which is hidden until an account is added (CHAT-109).
+    fn hidden_of(l: &Layout) -> Vec<Item> {
+        l.hidden.iter().copied().filter(|i| *i != Item::Chat).collect()
     }
 
     fn cfg_with(ribbon: &[&str], views: &[(&[&str], &str)]) -> Config {
@@ -513,7 +527,7 @@ mod tests {
         assert_eq!((d.ribbon.len(), d.views.len(), d.views[0].icons.len(), d.views[0].active), (15, 1, 7, p(Backlinks)), "default: all seven panels in one view");
         let l = Layout::from_config(&cfg_with(&["mail", "bogus", "files", "mail", "", "new-note", "panel:outline"], &[]));
         assert_eq!(&l.ribbon[..4], [Item::Mail, Item::Files, Item::NewNote, p(Outline)], "the stored order is kept");
-        let rest: Vec<Item> = Item::ALL.into_iter().filter(|i| !i.is_panel() && ![Item::Mail, Item::Files, Item::NewNote].contains(i)).collect();
+        let rest: Vec<Item> = Item::ALL.into_iter().filter(|i| !i.is_panel() && *i != Item::Chat && ![Item::Mail, Item::Files, Item::NewNote].contains(i)).collect();
         assert_eq!(&l.ribbon[4..], rest.as_slice(), "icons the list lacks come at the end in default order");
         assert_eq!(l.views, vec![view(&[Backlinks, Outgoing, LocalGraph, Calendar, History, Thread])], "missing panels make a view, in default order");
         let mut c = Config::default();
@@ -681,7 +695,7 @@ mod tests {
         assert!(l.hide(Item::Mail, Side::Left));
         assert!(l.hide(p(Backlinks), Side::Right));
         assert!(!l.hide(Item::Mail, Side::Left), "an icon that is hidden cannot be hidden again");
-        assert_eq!(l.hidden, [Item::Mail, p(Backlinks)]);
+        assert_eq!(hidden_of(&l), [Item::Mail, p(Backlinks)]);
         assert_eq!((l.views[0].icons.clone(), l.views[0].active), (vec![p(Outline)], p(Outline)));
         every_icon_once(&l);
         // the last icon of a view takes the view with it
@@ -708,7 +722,7 @@ mod tests {
             c.sidebars.hidden = vec!["mail".into(), "files".into(), "nope".into()];
             c
         });
-        assert_eq!(l.hidden, [Item::Files]);
+        assert_eq!(hidden_of(&l), [Item::Files]);
         assert!(l.ribbon.contains(&Item::Mail) && !l.ribbon.contains(&Item::Files));
     }
 
@@ -759,7 +773,7 @@ mod tests {
         assert!(!l.on_right(Item::Files));
         assert_eq!(l.views, two_views().views);
         // the last icon of a view going back removes the view
-        let mut l = Layout { ribbon: Layout::default().ribbon.into_iter().filter(|i| *i != Item::Tags).collect(), views: vec![view(&[Backlinks]), View::new(vec![Item::Tags], Item::Tags)], hidden: vec![] };
+        let mut l = Layout { ribbon: Layout::default().ribbon.into_iter().filter(|i| *i != Item::Tags).collect(), views: vec![view(&[Backlinks]), View::new(vec![Item::Tags], Item::Tags)], hidden: Layout::default().hidden };
         l.apply(Item::Tags, Dest::Ribbon(0), Side::Right, Mode::Move).unwrap();
         assert_eq!((l.views.len(), l.ribbon[0]), (1, Item::Tags));
         // a copy dragged to the ribbon, where the view already is: the copy is just taken out of the view (Move), or nothing happens (Copy)
@@ -771,7 +785,7 @@ mod tests {
         l.apply(Item::Files, Dest::Ribbon(5), Side::Right, Mode::Move).unwrap();
         assert_eq!(l, two_views());
         // a copy to the ribbon from a view: both stay
-        let mut l = Layout { ribbon: Layout::default().ribbon.into_iter().filter(|i| *i != Item::Search).collect(), views: vec![view(&[Backlinks]), View::new(vec![Item::Search], Item::Search)], hidden: vec![] };
+        let mut l = Layout { ribbon: Layout::default().ribbon.into_iter().filter(|i| *i != Item::Search).collect(), views: vec![view(&[Backlinks]), View::new(vec![Item::Search], Item::Search)], hidden: Layout::default().hidden };
         l.apply(Item::Search, Dest::Ribbon(1), Side::Right, Mode::Copy).unwrap();
         assert_eq!((l.ribbon[1], l.on_right(Item::Search)), (Item::Search, true));
     }
@@ -812,7 +826,7 @@ mod tests {
         assert_eq!((l.views.len(), l.views[0].icons.clone(), l.views[0].active), (2, vec![Item::Search], Item::Search));
         assert_eq!(l.views[1].icons[0], Item::Tags);
         assert!(l.ribbon.contains(&Item::Graph) && l.ribbon.iter().filter(|i| **i == Item::Files).count() == 1);
-        assert!(l.hidden.is_empty(), "both are shown, so neither is hidden: {:?}", l.hidden);
+        assert!(hidden_of(&l).is_empty(), "both are shown, so neither is hidden: {:?}", l.hidden);
     }
 
     // spec: LAY-028
@@ -836,10 +850,10 @@ mod tests {
         // removing it from the view only takes that side; from both it is hidden and restore puts it in the ribbon
         let mut l = two_views();
         l.apply(Item::Mail, Dest::Bar { view: 0, at: 0 }, Side::Left, Mode::Copy).unwrap();
-        assert!(l.hide(Item::Mail, Side::Right) && l.on_left(Item::Mail) && l.hidden.is_empty());
+        assert!(l.hide(Item::Mail, Side::Right) && l.on_left(Item::Mail) && hidden_of(&l).is_empty());
         l.apply(Item::Mail, Dest::Bar { view: 0, at: 0 }, Side::Left, Mode::Move).unwrap();
         assert!(l.hide(Item::Mail, Side::Right));
-        assert_eq!(l.hidden, [Item::Mail]);
+        assert_eq!(hidden_of(&l), [Item::Mail]);
         assert!(l.restore(Item::Mail) && l.on_left(Item::Mail));
         every_icon_once(&l);
     }
@@ -871,7 +885,7 @@ mod tests {
         let mut c = cfg_with(&["files"], &[(&["panel:outline"], "panel:outline")]);
         c.sidebars.hidden = vec!["mail".into()];
         let l = Layout::from_config(&c);
-        assert_eq!((l.hidden.clone(), l.on_left(Item::Mail) || l.on_right(Item::Mail)), (vec![Item::Mail], false));
+        assert_eq!((hidden_of(&l), l.on_left(Item::Mail) || l.on_right(Item::Mail)), (vec![Item::Mail], false));
     }
 
     // spec: LAY-029
@@ -896,10 +910,10 @@ mod tests {
         assert!(l.on_right(p(Calendar)) && !l.on_right(Item::Calendar));
         // removing it from the view only takes that side; from both it is hidden and restore puts it in the ribbon
         l.apply(Item::Calendar, Dest::Bar { view: 0, at: 0 }, Side::Left, Mode::Copy).unwrap();
-        assert!(l.hide(Item::Calendar, Side::Right) && l.on_left(Item::Calendar) && l.hidden.is_empty());
+        assert!(l.hide(Item::Calendar, Side::Right) && l.on_left(Item::Calendar) && hidden_of(&l).is_empty());
         l.apply(Item::Calendar, Dest::Bar { view: 0, at: 0 }, Side::Left, Mode::Move).unwrap();
         assert!(l.hide(Item::Calendar, Side::Right));
-        assert_eq!(l.hidden, [Item::Calendar]);
+        assert_eq!(hidden_of(&l), [Item::Calendar]);
         assert!(l.restore(Item::Calendar) && l.on_left(Item::Calendar));
         every_icon_once(&l);
     }
@@ -929,7 +943,7 @@ mod tests {
         let mut c = cfg_with(&["files"], &[(&["panel:outline"], "panel:outline")]);
         c.sidebars.hidden = vec!["calendar".into()];
         let l = Layout::from_config(&c);
-        assert_eq!((l.hidden.clone(), l.on_left(Item::Calendar) || l.on_right(Item::Calendar)), (vec![Item::Calendar], false));
+        assert_eq!((hidden_of(&l), l.on_left(Item::Calendar) || l.on_right(Item::Calendar)), (vec![Item::Calendar], false));
     }
 
     // spec: LAY-035
@@ -952,10 +966,10 @@ mod tests {
         assert_eq!(l, two_views());
         // removing it from the view only takes that side; from both it is hidden and restore puts it in the ribbon
         l.apply(Item::Social, Dest::Bar { view: 0, at: 0 }, Side::Left, Mode::Copy).unwrap();
-        assert!(l.hide(Item::Social, Side::Right) && l.on_left(Item::Social) && l.hidden.is_empty());
+        assert!(l.hide(Item::Social, Side::Right) && l.on_left(Item::Social) && hidden_of(&l).is_empty());
         l.apply(Item::Social, Dest::Bar { view: 0, at: 0 }, Side::Left, Mode::Move).unwrap();
         assert!(l.hide(Item::Social, Side::Right));
-        assert_eq!(l.hidden, [Item::Social]);
+        assert_eq!(hidden_of(&l), [Item::Social]);
         assert!(l.restore(Item::Social) && l.on_left(Item::Social));
         every_icon_once(&l);
     }
@@ -985,7 +999,7 @@ mod tests {
         let mut c = cfg_with(&["files"], &[(&["panel:outline"], "panel:outline")]);
         c.sidebars.hidden = vec!["social".into()];
         let l = Layout::from_config(&c);
-        assert_eq!((l.hidden.clone(), l.on_left(Item::Social) || l.on_right(Item::Social)), (vec![Item::Social], false));
+        assert_eq!((hidden_of(&l), l.on_left(Item::Social) || l.on_right(Item::Social)), (vec![Item::Social], false));
     }
 
     // spec: LAY-027
@@ -994,17 +1008,17 @@ mod tests {
         let mut l = two_views();
         l.apply(Item::Files, Dest::Bar { view: 0, at: 0 }, Side::Left, Mode::Copy).unwrap();
         assert!(l.hide(Item::Files, Side::Right));
-        assert!(l.on_left(Item::Files) && l.hidden.is_empty(), "still in the ribbon: not hidden");
+        assert!(l.on_left(Item::Files) && hidden_of(&l).is_empty(), "still in the ribbon: not hidden");
         assert!(!l.hide(Item::Files, Side::Right), "it is not in a view any more");
         assert!(l.hide(Item::Files, Side::Left));
-        assert_eq!(l.hidden, [Item::Files]);
+        assert_eq!(hidden_of(&l), [Item::Files]);
         assert!(l.restore(Item::Files));
         assert_eq!(l.ribbon.last(), Some(&Item::Files));
         // a view only on the right, removed there: hidden
         let mut l = two_views();
         l.apply(Item::Tags, Dest::Bar { view: 1, at: 0 }, Side::Left, Mode::Move).unwrap();
         assert!(l.hide(Item::Tags, Side::Right));
-        assert_eq!(l.hidden, [Item::Tags]);
+        assert_eq!(hidden_of(&l), [Item::Tags]);
         every_icon_once(&l);
     }
 
@@ -1013,5 +1027,24 @@ mod tests {
     fn lay_015_every_icon_has_its_own_glyph() {
         let glyphs: HashSet<crate::layout::Icon> = Item::ALL.into_iter().map(|i| i.icon()).collect();
         assert_eq!(glyphs.len(), Item::ALL.len(), "two icons share a glyph");
+    }
+
+    // spec: CHAT-109
+    #[test]
+    fn chat_109_the_chat_icon_waits_hidden_until_an_account_is_added() {
+        let d = Layout::default();
+        assert!(!d.on_left(Item::Chat) && d.hidden == [Item::Chat], "the default layout does not show it");
+        // a layout saved before the icon existed does not get it in the ribbon either
+        let old = Layout::from_config(&cfg_with(&["files", "mail"], &[]));
+        assert!(!old.on_left(Item::Chat) && old.hidden == [Item::Chat]);
+        every_icon_once(&old);
+        // restoring it (the first account) puts it at the end of the ribbon, and it is stored so
+        let mut l = old;
+        assert!(l.restore(Item::Chat));
+        assert_eq!(l.ribbon.last(), Some(&Item::Chat));
+        let mut c = Config::default();
+        l.store(&mut c);
+        assert_eq!(Layout::from_config(&c), l);
+        assert!(Item::Chat.is_movable() && Item::Chat.fits_right(), "it can be in the right sidebar like Mail and Feeds");
     }
 }

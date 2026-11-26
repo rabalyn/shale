@@ -33,6 +33,7 @@ mod calendar;
 mod callout;
 mod caption;
 mod carousel;
+mod chat;
 mod cite_assist;
 mod clickable;
 #[cfg(test)]

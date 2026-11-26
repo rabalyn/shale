@@ -208,7 +208,7 @@ pub fn segments(md: &str) -> Vec<(String, Option<String>)> {
 }
 
 /// A wrapped paragraph with clickable links. Returns the address that was clicked.
-fn rich_text(ui: &mut Ui, md: &str, size: f32, color: Color32) -> Option<String> {
+pub(crate) fn rich_text(ui: &mut Ui, md: &str, size: f32, color: Color32) -> Option<String> {
     let parts = segments(md);
     let mut job = LayoutJob::default();
     job.wrap.max_width = ui.available_width();
@@ -384,7 +384,7 @@ pub(super) fn inset(ui: &mut Ui, f: impl FnOnce(&mut Ui)) -> egui::Response {
         .response
 }
 
-pub(super) fn short(s: &str, n: usize) -> String {
+pub(crate) fn short(s: &str, n: usize) -> String {
     let one: String = s.split_whitespace().collect::<Vec<_>>().join(" ");
     if one.chars().count() > n {
         format!("{}…", one.chars().take(n).collect::<String>().trim_end())
