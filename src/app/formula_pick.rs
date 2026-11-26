@@ -30,6 +30,17 @@ impl ShaleApp {
                 }
             }
             Choice::Edit => {
+                // a formula in a cell being edited is found in the cell's text and written into the cell (EDIT-149)
+                let in_cell = hit.cell.map(|c| (c, self.tabbar.tabs.iter().find(|t| matches!(&t.view, View::Note(r) if *r == rel)).and_then(|t| t.editor.cell_text(c))));
+                if let Some((cell, text)) = in_cell {
+                    let range = text.as_ref().and_then(|t| formula_menu::locate(t, &hit.region, &hit.source, hit.nth));
+                    let (Some(text), Some(range)) = (text, range) else {
+                        self.toast("The formula is not in the cell any more.");
+                        return;
+                    };
+                    self.open_formula_builder(&rel, Place::at(Target::Cell { table: cell.0, row: cell.1, col: cell.2 }, &text, range));
+                    return;
+                }
                 let Some(text) = self.notes.get(&rel).map(|d| d.text.clone()) else { return };
                 let Some(range) = formula_menu::locate(&text, &hit.region, &hit.source, hit.nth) else {
                     self.toast("The formula is not in the note any more.");
