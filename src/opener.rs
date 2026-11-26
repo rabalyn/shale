@@ -1210,7 +1210,7 @@ mod tests {
         assert_eq!((p, dir), (crate::fsutil::plain_path(real.join("Box").join("a.md")), false));
         assert!(check_reveal(&root.join("Box"), &root).unwrap().1);
         assert!(check_reveal(&root, &root).unwrap().1, "the vault folder itself");
-        for bad in [outside.join("b.md"), outside.clone(), root.join(".."), root.join("..").join(outside.file_name().unwrap()), root.join("gone.md")] {
+        for bad in [outside.join("b.md"), outside.to_path_buf(), root.join(".."), root.join("..").join(outside.file_name().unwrap()), root.join("gone.md")] {
             assert!(check_reveal(&bad, &root).unwrap_err().starts_with("Not shown"), "{} must be refused", bad.display());
         }
         let shown = RevealRecorder::install();
@@ -1218,8 +1218,6 @@ mod tests {
         assert!(shown.shown().is_empty());
         reveal_plan(&root.join("Box").join("a.md"), &root).unwrap();
         assert_eq!(shown.shown().len(), 1);
-        let _ = std::fs::remove_dir_all(&root);
-        let _ = std::fs::remove_dir_all(&outside);
     }
 }
 

@@ -698,7 +698,7 @@ fn edit_151_a_failed_copy_as_image_shows_a_toast_and_does_not_panic() {
 /// The picture through `System` onto a real clipboard and back through `arboard::Clipboard::get_image`. It touches
 /// the system clipboard, so it only runs when `scripts/clipboard-test.sh` says so (`SHALE_CLIPBOARD_TEST=1`, a
 /// private X server of its own), never on a desktop that runs `cargo nextest run`.
-// spec: EDIT-151, DEV-052
+// spec: EDIT-151, DEV-053
 #[test]
 fn edit_151_the_picture_survives_the_real_clipboard_pixel_for_pixel() {
     use formula_menu::Clipboard as _;

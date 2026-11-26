@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Runs the real-clipboard test of Copy as image (EDIT-151, DEV-052, #732): the picture goes through
+# Runs the real-clipboard test of Copy as image (EDIT-151, DEV-053, #732): the picture goes through
 # `formula_menu::System::set_image` onto the system clipboard and back through `arboard`'s `get_image`.
 # It runs on a private X server (xvfb-run, as docs/screenshots/regen.sh does), so it never touches the
 # clipboard of the desktop; the test only does real work when SHALE_CLIPBOARD_TEST=1, which this script sets.
