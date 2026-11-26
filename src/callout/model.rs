@@ -25,9 +25,18 @@ pub struct Callout {
 }
 
 impl Callout {
+    /// The type it is drawn as: a `[!carousel]` that holds no image line is a note (EDIT-158).
+    pub fn drawn_kind(&self) -> Kind {
+        if self.kind == Kind::Carousel {
+            Kind::Note
+        } else {
+            self.kind
+        }
+    }
+
     /// The title to show: the one written, else the name of the type in `lang`.
     pub fn shown_title(&self, lang: Lang) -> String {
-        self.title.clone().unwrap_or_else(|| self.kind.label(lang).to_string())
+        self.title.clone().unwrap_or_else(|| self.drawn_kind().label(lang).to_string())
     }
 
     /// Whether it can be folded: it has a fold mark.
@@ -42,7 +51,8 @@ impl Callout {
 }
 
 impl Kind {
-    /// The 13 built-in types, in the order of the specification.
+    /// The 13 built-in types, in the order of the specification (for the tests that go through them).
+    #[cfg(test)]
     pub const BUILTIN: [Kind; 13] = [Kind::Note, Kind::Abstract, Kind::Info, Kind::Todo, Kind::Tip, Kind::Success, Kind::Question, Kind::Warning, Kind::Failure, Kind::Danger, Kind::Bug, Kind::Example, Kind::Quote];
 
     /// The name of the type as a title, in the language of the note.
@@ -151,4 +161,73 @@ fn scan(lines: &[&str], fenced: &[bool], marks: &[usize], range: Range<usize>, d
         scan(lines, fenced, marks, i + 1..end, depth + 1, out);
         i = end;
     }
+}
+
+/// The place of the fold mark in the head line `line` of a callout: the byte after the `]` of
+/// the marker, when it is `-` or `+`.
+pub fn mark_in_line(line: &str) -> Option<usize> {
+    let open = line.find("[!")?;
+    let at = open + line[open..].find(']')? + 1;
+    matches!(line.as_bytes().get(at), Some(b'-' | b'+')).then_some(at)
+}
+
+/// Write the fold mark `to` at byte `offset` of `text`, where the other mark stands: one character,
+/// nothing else (EDIT-159). False when there is no other mark there (nothing changes).
+pub fn set_mark(text: &mut String, offset: usize, to: Fold) -> bool {
+    let (from, to) = match to {
+        Fold::Open => (b'-', "+"),
+        Fold::Closed => (b'+', "-"),
+    };
+    if text.as_bytes().get(offset) != Some(&from) {
+        return false;
+    }
+    text.replace_range(offset..offset + 1, to);
+    true
+}
+
+/// The body of a callout as a text of its own: the quote marks of the callout taken off every
+/// line (the marks and one blank each), so that it reads as the note text it is (EDIT-159).
+#[derive(Debug, PartialEq)]
+pub struct Body {
+    pub text: String,
+    /// per line of `text`: where it starts there, and where its content starts in the note
+    lines: Vec<(usize, usize)>,
+}
+
+impl Body {
+    /// The byte of the note that the byte `offset` of the body text is.
+    pub fn original(&self, offset: usize) -> usize {
+        let k = self.lines.partition_point(|(own, _)| *own <= offset).saturating_sub(1);
+        self.lines.get(k).map_or(offset, |(own, note)| note + offset - own)
+    }
+}
+
+/// How many bytes the `n` quote marks (with the blanks before them and one after each) take off the start of `line`.
+fn marks_len(line: &str, n: usize) -> usize {
+    let mut at = 0;
+    for _ in 0..n {
+        let rest = &line[at..];
+        let blanks = rest.len() - rest.trim_start().len();
+        if !rest[blanks..].starts_with('>') {
+            break;
+        }
+        at += blanks + 1;
+        if line[at..].starts_with(' ') {
+            at += 1;
+        }
+    }
+    at
+}
+
+/// The body of `c` in `text`.
+pub fn body(text: &str, c: &Callout) -> Body {
+    let all = markdown::lines_with_offsets(text);
+    let mut out = Body { text: String::new(), lines: Vec::new() };
+    for (start, line) in all.get(c.body.clone()).unwrap_or_default() {
+        let cut = marks_len(line, c.depth + 1);
+        out.lines.push((out.text.len(), start + cut));
+        out.text.push_str(&line[cut..]);
+        out.text.push('\n');
+    }
+    out
 }

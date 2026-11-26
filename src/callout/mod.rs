@@ -3,18 +3,19 @@
 //! the list of types with their aliases; the model of a whole callout with its body and nesting
 //! is [`model`], the colours of the types [`palette`] (CFG-085) and their icons [`icons`] (EDIT-161).
 //!
-//! `model`, `palette` and `icons` have no caller in the app yet: the reading view (EDIT-159), the
-//! editor (EDIT-160) and the exports (PDF-044, TEX-068, SITE-086, DOCX-021) come with the next
-//! phases of #730, and each removes the `cfg(test)` of the module it calls first.
+//! The reading view draws a callout with [`view`] (EDIT-159). The editor (EDIT-160) and the exports
+//! (PDF-044, TEX-068, SITE-086, DOCX-021) come with the next phases of #730.
 
 #[cfg(test)]
+mod fold_tests;
 pub mod icons;
-#[cfg(test)]
 pub mod model;
-#[cfg(test)]
 pub mod palette;
 #[cfg(test)]
 mod tests;
+#[cfg(test)]
+mod ui_tests;
+pub mod view;
 
 /// The type of a callout. `Carousel` is the special one of EDIT-142; an unknown word is `Note`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
