@@ -1,0 +1,131 @@
+//! Obsidian comments (EDIT-154): `%%inline%%` and `%%` … `%%` over several lines. Pure text, no UI.
+//!
+//! A comment is text the writer keeps for themselves: the reading view hides it (EDIT-155), the
+//! editor dims it (EDIT-156) and no export has it (PDF-043, TEX-067, SITE-085, DOCX-020, BOOK-023).
+
+use std::borrow::Cow;
+use std::ops::Range;
+
+/// The byte ranges of the comments of `text`, delimiters included, in order. A comment runs from a
+/// `%%` to the next `%%`, over lines too. Not comments: a `%%` in the front matter, in a fenced code
+/// block, in an inline code span, a `%%` that is never closed (it stays text, as in Obsidian), and
+/// anything in an Excalidraw drawing file, whose own `%%` lines belong to the drawing.
+pub fn find(text: &str) -> Vec<Range<usize>> {
+    let mut out = Vec::new();
+    if !text.contains("%%") {
+        return out;
+    }
+    let lines = super::lines_with_offsets(text);
+    let front = super::front_matter_lines(text);
+    if lines.iter().take(front).any(|(_, l)| l.trim_start().starts_with("excalidraw-plugin")) {
+        return out;
+    }
+    let fenced = super::fenced_code_lines(text);
+    let mut open: Option<usize> = None;
+    for (li, &(off, line)) in lines.iter().enumerate().skip(front) {
+        if fenced.get(li).copied().unwrap_or(false) {
+            continue;
+        }
+        let codes = code_spans(line);
+        let mut at = 0;
+        while let Some(p) = line[at..].find("%%") {
+            let pos = at + p;
+            match open {
+                // the text of a comment is not looked at for code
+                Some(start) => {
+                    out.push(start..off + pos + 2);
+                    open = None;
+                }
+                None if super::in_ranges(pos, &codes) => {
+                    at = pos + 1;
+                    continue;
+                }
+                None => open = Some(off + pos),
+            }
+            at = pos + 2;
+        }
+    }
+    out
+}
+
+/// Whether `pos` is inside one of the sorted `comments`.
+pub fn contains(comments: &[Range<usize>], pos: usize) -> bool {
+    let i = comments.partition_point(|r| r.end <= pos);
+    comments.get(i).is_some_and(|r| r.start <= pos)
+}
+
+/// `text` without its comments, for an export (EDIT-154): the text of a comment is gone, its line
+/// breaks stay, so every line after it keeps its number (error messages and the labels of the thesis
+/// syntax count lines). A comment alone on its lines leaves blank lines.
+pub fn strip(text: &str) -> Cow<'_, str> {
+    let found = find(text);
+    if found.is_empty() {
+        return text.into();
+    }
+    let mut out = String::with_capacity(text.len());
+    let mut at = 0;
+    for r in &found {
+        out.push_str(&text[at..r.start]);
+        out.extend(text[r.clone()].chars().filter(|c| matches!(c, '\n' | '\r')));
+        at = r.end;
+    }
+    out.push_str(&text[at..]);
+    out.into()
+}
+
+/// `text` with the text of its comments written as spaces, for the reading view (EDIT-155): every
+/// byte offset and every line stays where it is (a task box is toggled, a link followed and a fold
+/// kept by offsets into the real text), only the characters are gone.
+pub fn mask(text: &str) -> Cow<'_, str> {
+    let found = find(text);
+    if found.is_empty() {
+        return text.into();
+    }
+    let mut out = String::with_capacity(text.len());
+    let mut at = 0;
+    for r in &found {
+        out.push_str(&text[at..r.start]);
+        out.extend(text[r.clone()].bytes().map(|b| if matches!(b, b'\n' | b'\r') { b as char } else { ' ' }));
+        at = r.end;
+    }
+    out.push_str(&text[at..]);
+    out.into()
+}
+
+/// The code spans of one line (CommonMark): a run of backticks, the text up to the next run of the
+/// same length, and that run. A run without its end is letters.
+fn code_spans(line: &str) -> Vec<Range<usize>> {
+    let b = line.as_bytes();
+    let run_at = |i: usize| b[i..].iter().take_while(|&&c| c == b'`').count();
+    let mut out = Vec::new();
+    let mut i = 0;
+    while i < b.len() {
+        if b[i] != b'`' {
+            i += 1;
+            continue;
+        }
+        let n = run_at(i);
+        let mut j = i + n;
+        let mut end = None;
+        while j < b.len() {
+            if b[j] == b'`' {
+                let m = run_at(j);
+                if m == n {
+                    end = Some(j + m);
+                    break;
+                }
+                j += m;
+            } else {
+                j += 1;
+            }
+        }
+        match end {
+            Some(e) => {
+                out.push(i..e);
+                i = e;
+            }
+            None => i += n,
+        }
+    }
+    out
+}

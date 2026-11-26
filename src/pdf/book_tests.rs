@@ -883,3 +883,23 @@ fn pdf_041_the_built_in_book_has_one_list_of_the_abbreviations_of_all_its_chapte
     assert!(list.find("CPU").unwrap() < list.find("ML").unwrap() && list.find("ML").unwrap() < list.find("After the marker.").unwrap(), "both definitions in the one list: {list}");
     assert!(!t.contains("```") && !t.contains("shale: list"), "{t}");
 }
+
+// spec: BOOK-023
+#[test]
+fn book_023_a_comment_is_in_no_chapter_of_the_book_but_a_percent_sign_in_code_is() {
+    let files = [
+        ("Book/Book.md", "Intro %%INTROSECRET%% words\n"),
+        ("Book/One.md", "# One\n\nFirst %%ONESECRET%% chapter\n\n%%\nBLOCKONE\n%%\n"),
+        ("Book/Two.md", "# Two\n\nSecond chapter\n\n`%%CODESPAN%%`\n\n```\n%%CODEFENCE%%\n```\n\n%%TWOSECRET%%\n"),
+    ];
+    let (v, d) = vault_with("comments", &files);
+    let m = crate::pdf::book_export::export_book_made(&v, Path::new("Book"), &opts(), None).unwrap();
+    let t = crate::pdf::thesis_tests::drawn(&m.bytes);
+    for gone in ["INTROSECRET", "ONESECRET", "BLOCKONE", "TWOSECRET"] {
+        assert!(!t.contains(gone), "{gone} is in the book: {t}");
+    }
+    for kept in ["Intro", "First", "chapter", "CODESPAN", "CODEFENCE"] {
+        assert!(t.contains(kept), "{kept} is not in the book: {t}");
+    }
+    clean(&d);
+}

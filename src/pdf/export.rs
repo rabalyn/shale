@@ -1871,8 +1871,8 @@ pub fn export_note_until(vault: &Vault, rel: &Path, text: &str, opts: &ExportOpt
 }
 
 fn export_note_in_shale(vault: &Vault, rel: &Path, text: &str, opts: &ExportOptions, cancel: Option<&Cancel>) -> Result<Made, String> {
-    // a carousel of images shows every image, with its caption (PDF-040)
-    let flat = crate::carousel::flatten(text);
+    // the comments are gone, a carousel of images shows every image, with its caption (PDF-043, PDF-040)
+    let flat = markdown::export_prep::prepare_for_export(text);
     // the classes of the headings (`{.abstract}`, PDF-033) are not text: the headings that have one are numbered otherwise
     let (stripped, classes) = markdown::labels::strip_heading_classes(&flat);
     let text = stripped.as_str();
@@ -2509,6 +2509,21 @@ pub(crate) mod tests {
         let at = |s: &str| c.find(&hex(s)).unwrap_or_else(|| panic!("{s:?} is not in the page"));
         assert!(at("Layers") < at("First") && at("First") < at("Second") && at("Second") < at("Third"), "title and captions in order");
         assert!(!c.contains(&hex("carousel")), "the callout word is not printed");
+    }
+
+    // spec: PDF-043
+    #[test]
+    fn pdf_043_a_comment_is_not_in_the_pdf_but_a_percent_sign_in_code_is() {
+        let (v, d) = vault();
+        let note = "VisibleOne %%INLINESECRET%% and\n\n%%\nBLOCKSECRET\n\nmore BLOCKSECRET\n%%\n\n- item %%LISTSECRET%% kept\n\n`%%CODESPAN%%`\n\n```\n%%CODEFENCE%%\n```\n\nVisibleTwo %% UNCLOSED\n";
+        let (_, c) = export_text(&v, note);
+        for gone in ["INLINESECRET", "BLOCKSECRET", "LISTSECRET"] {
+            assert!(!c.contains(&hex(gone)), "{gone} is in the PDF");
+        }
+        for kept in ["VisibleOne", "kept", "CODESPAN", "CODEFENCE", "VisibleTwo", "UNCLOSED"] {
+            assert!(c.contains(&hex(kept)), "{kept} is not in the PDF");
+        }
+        let _ = std::fs::remove_dir_all(&d);
     }
 
     /// The size (width, height) of every image drawn on the pages of `bytes`, in points.

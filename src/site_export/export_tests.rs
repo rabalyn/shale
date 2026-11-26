@@ -705,3 +705,19 @@ fn site_046_every_tree_has_the_config_and_the_vendored_theme_of_a_complete_site(
     tree.sort();
     assert_eq!(sources, tree, "the files below assets/site/ and the theme the program carries are the same");
 }
+
+// spec: SITE-085
+#[test]
+fn site_085_a_comment_is_in_no_file_of_the_site_but_a_percent_sign_in_code_is() {
+    let f =
+        Fixture::with("s085", "\"all_notes\": true", &[("N.md", "Visible %%INLINESECRET%% text\n\n%%\nBLOCKSECRET\n\nmore BLOCKSECRET\n%%\n\n- item %%LISTSECRET%% kept\n\n`%%CODESPAN%%`\n\n```\n%%CODEFENCE%%\n```\n\nTail %% UNCLOSED\n")]);
+    let e = f.export();
+    let b = body(&page(&e, "n.md"));
+    let all = everything(&e);
+    for gone in ["INLINESECRET", "BLOCKSECRET", "LISTSECRET"] {
+        assert!(!all.contains(gone), "{gone} is in the site");
+    }
+    for kept in ["Visible", "kept", "`%%CODESPAN%%`", "%%CODEFENCE%%", "Tail %% UNCLOSED"] {
+        assert!(b.contains(kept), "{kept} is not in the page: {b}");
+    }
+}

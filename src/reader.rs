@@ -871,6 +871,9 @@ pub(crate) fn paint_page_break(painter: &egui::Painter, x0: f32, x1: f32, y: f32
 /// With `extras.folds` (EDIT-095) the blocks that are folded are drawn as their first line and a badge and
 /// every foldable block has its marker; without, nothing is folded and no marker is drawn.
 pub fn show(ui: &mut Ui, text: &str, vault: &Vault, rel: &Path, caches: &mut Caches, look: (f32, bool), extras: &Extras) -> Option<ReaderAction> {
+    // the comments are not shown (EDIT-155): written as spaces, so every offset into the text stays
+    let masked = markdown::comments::mask(text);
+    let text = &*masked;
     let mut folds = extras.folds.as_ref().map(|f| f.borrow_mut());
     let (base, dark_canvas) = look;
     let mut out = None;
