@@ -152,7 +152,9 @@ pub fn build(vault: &Vault) -> Result<Export, String> {
     let mut board_data: BTreeMap<String, Value> = BTreeMap::new();
     let mut bibliographies = crate::thesis::export::Bibliographies::new(vault);
     for rel in &published {
-        let text = text_of(rel);
+        // the comments are gone, a carousel of images shows every image, with its caption (SITE-085, SITE-083)
+        let prepared = markdown::export_prep::prepare_for_export(text_of(rel));
+        let text = &*prepared;
         let place = &layout.notes[rel];
         let lastmod = crate::note_props::modified(text, secs(vault.file(rel).and_then(|f| f.modified))).map(crate::note_props::format_timestamp);
         // a board's page has its own words as the text and its lanes as the snapshot (SITE-045); the
