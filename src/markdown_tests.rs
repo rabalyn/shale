@@ -176,7 +176,7 @@ proptest! {
             prop_assert!(text.is_char_boundary(t.check_offset));
             let c = text.as_bytes().get(t.check_offset).copied();
             prop_assert_eq!(c.map(|c| c == b'x' || c == b'X'), Some(t.done), "{:?}", t);
-            prop_assert!(matches!(c, Some(b' ' | b'x' | b'X')));
+            prop_assert!(c.is_some_and(|c| check_state(c).is_some()));
         }
         prop_assert!(tasks.windows(2).all(|w| w[0].line < w[1].line && w[0].check_offset < w[1].check_offset));
         // toggling anywhere does not panic, and twice is the text again
@@ -187,8 +187,12 @@ proptest! {
             if changed {
                 prop_assert!(toggle_task_at(&mut t, off));
             }
-            // (a `[X]` comes back as `[x]`)
-            prop_assert!(t.eq_ignore_ascii_case(&text), "{:?} -> {:?}", text, t);
+            // (a `[X]` comes back as `[x]`, a custom mark as a space: it is ticked, then unticked, TASK-006)
+            let mut expected = text.clone();
+            if changed && expected.as_bytes().get(off).is_some_and(|c| !matches!(c, b' ' | b'x' | b'X')) {
+                expected.replace_range(off..off + 1, " ");
+            }
+            prop_assert!(t.eq_ignore_ascii_case(&expected), "{:?} -> {:?}", text, t);
             t = text.clone();
         }
         for t in &tasks {
@@ -835,4 +839,69 @@ fn link_020_aliases_are_a_list_a_flow_list_or_one_value_and_a_name_a_link_can_ho
     assert_eq!(aliases("---\naliases:\n---\n"), Vec::<String>::new());
     assert_eq!(aliases("aliases: x\n"), Vec::<String>::new(), "no front matter");
     assert_eq!(aliases("# T\n---\naliases: x\n---\n"), Vec::<String>::new());
+}
+
+// spec: LINK-023
+#[test]
+fn link_023_a_nested_heading_link_finds_the_heading_below_the_one_before_it() {
+    let t = "# A\n## B\n### C\n# D\n## B\n### C\ntext\n## C\n";
+    assert_eq!(find_heading(t, "A#B#C"), Some(2), "the C below A and B");
+    assert_eq!(find_heading(t, "D#B#C"), Some(5), "another C, below D");
+    assert_eq!(find_heading(t, "D#C"), Some(5), "levels in between may be skipped");
+    assert_eq!(find_heading(t, "A#C"), Some(2), "within the section of A");
+    assert_eq!(find_heading(t, "A#D"), None, "D is not in the section of A");
+    assert_eq!(find_heading(t, "C"), Some(2), "a single heading still finds the first one");
+    assert_eq!(find_heading("# Mail #2\n", "Mail #2"), Some(0), "a heading with a `#` of its own is found as written");
+    assert_eq!(find_heading(t, "A#nope#C"), None);
+}
+
+// spec: EDIT-164
+#[test]
+fn edit_164_a_footnote_continues_on_lines_indented_by_two_spaces_or_more() {
+    let t = "text[^a]\n\n[^a]: first\n  second\n    third\n\tfourth\n fifth\n";
+    let f = find_footnotes(t);
+    assert_eq!(f.defs[0].lines, 2..6, "2 spaces, 4 spaces and a tab continue; one space does not");
+    assert!(is_footnote_continuation("  x") && !is_footnote_continuation(" x") && !is_footnote_continuation("  "));
+}
+
+// spec: TASK-006
+#[test]
+fn task_006_a_custom_mark_is_an_open_task_and_a_tick_makes_it_done() {
+    let text = "- [?] ask\n- [!] urgent\n* [-] dropped\n1. [/] half\n- [1] Smith 2020\n- [a] letter\n- [[link]] x\n- [x] done\n- [ ] open\n- [??] two\n";
+    let tasks = find_tasks(text);
+    let got: Vec<_> = tasks.iter().map(|t| (t.line, t.done, t.text.as_str())).collect();
+    assert_eq!(got, [(0, false, "ask"), (1, false, "urgent"), (2, false, "dropped"), (3, false, "half"), (7, true, "done"), (8, false, "open")], "punctuation marks are tasks, letters, numbers and brackets are not");
+    let mut t = text.to_string();
+    assert!(toggle_task_at(&mut t, tasks[0].check_offset));
+    assert!(t.starts_with("- [x] ask\n"), "{t}");
+    assert!(toggle_task_at(&mut t, tasks[0].check_offset));
+    assert!(t.starts_with("- [ ] ask\n"), "ticked again: unticked");
+    let mut t = "- [1] Smith".to_string();
+    assert!(!toggle_task_at(&mut t, 3), "not a task: not touched");
+    assert_eq!(crate::lists::list_prefix("- [?] a").map(|p| p.task), Some(Some(false)));
+    assert_eq!(crate::lists::list_prefix("- [x] a").map(|p| p.task), Some(Some(true)));
+}
+
+// spec: EDIT-165, PDF-045
+#[test]
+fn edit_165_an_embed_asks_for_a_size_and_a_pdf_for_a_page_and_a_height() {
+    let ask = |t: &str| find_links(t).remove(0).embed_ask();
+    let a = ask("![[pic.png|300x200]]");
+    assert_eq!((a.width, a.height, a.page), (Some(300.0), Some(200.0), None));
+    let a = ask("![[pic.png|Sea|300X150]]");
+    assert_eq!((a.width, a.height), (Some(300.0), Some(150.0)), "after a caption, any case");
+    let a = ask("![[pic.png|300]]");
+    assert_eq!((a.width, a.height), (Some(300.0), None), "a width alone");
+    let a = ask("![[pic.png|x200]]");
+    assert_eq!((a.width, a.height), (None, None), "no height without a width");
+    let a = ask("![[doc.pdf#page=3&height=400]]");
+    assert_eq!((a.width, a.height, a.page), (None, Some(400.0), Some(3)));
+    let a = ask("![[doc.pdf#height=250&page=2]]");
+    assert_eq!((a.height, a.page), (Some(250.0), Some(2)), "in any order");
+    let a = ask("![[doc.pdf#page=0]]");
+    assert_eq!(a.page, None, "pages count from 1");
+    let a = ask("![[doc.pdf#page=99999]]");
+    assert_eq!(a.page, Some(MAX_EMBED_PAGE));
+    assert_eq!(ask("[[doc.pdf#page=3]]"), EmbedAsk::default(), "a link that is no embed asks for nothing");
+    assert_eq!(ask("![a](doc.pdf#page=3)"), EmbedAsk::default(), "nor does a markdown link");
 }

@@ -28,6 +28,16 @@ pub fn picture(natural: Vec2, asked: Option<f32>, max_w: f32) -> Vec2 {
     }
 }
 
+/// A picture whose link asks for a width and a height (`![[pic.png|300x200]]`): exactly that, as
+/// Obsidian draws it, made smaller in proportion when it is wider than the place (EDIT-165).
+/// With no height it is [`picture`].
+pub fn picture_asked(natural: Vec2, width: Option<f32>, height: Option<f32>, max_w: f32) -> Vec2 {
+    match (width, height) {
+        (Some(w), Some(h)) => Vec2::new(w, h) * (max_w / w).min(1.0),
+        _ => picture(natural, width, max_w),
+    }
+}
+
 /// A drawing, from the size of its bounds (with the margin) in the scene.
 pub fn drawing(bounds: Vec2, max_w: f32) -> Vec2 {
     fit(bounds.max(Vec2::splat(40.0)), max_w, PICTURE_MAX_H)
@@ -35,7 +45,12 @@ pub fn drawing(bounds: Vec2, max_w: f32) -> Vec2 {
 
 /// A page of an embedded PDF, from its size as rendered for the editor.
 pub fn pdf_page(natural: Vec2, max_w: f32) -> Vec2 {
-    fit(natural, max_w, PDF_PAGE_MAX_H)
+    pdf_page_asked(natural, max_w, None)
+}
+
+/// [`pdf_page`] with the height the link asks for (`#height=400`) instead of the usual 520 points (PDF-045).
+pub fn pdf_page_asked(natural: Vec2, max_w: f32, height: Option<f32>) -> Vec2 {
+    fit(natural, max_w, height.unwrap_or(PDF_PAGE_MAX_H))
 }
 
 /// The card of a file that is not downloaded yet (SYNC-020).
@@ -54,7 +69,7 @@ pub fn to_page(size: Vec2, column: f32, page_w: f32, max_h: f32) -> Vec2 {
 mod tests {
     use super::*;
 
-    // spec: PDF-005
+    // spec: PDF-005, EDIT-165, PDF-045
     #[test]
     fn sizes_follow_the_rule_of_the_editor() {
         let big = Vec2::new(1600.0, 800.0);
@@ -65,6 +80,10 @@ mod tests {
         assert_eq!(picture(big, Some(900.0), 700.0).x, 700.0, "up to the place");
         assert_eq!(drawing(Vec2::new(10.0, 10.0), 700.0), Vec2::splat(40.0));
         assert_eq!(pdf_page(Vec2::new(450.0, 900.0), 700.0), Vec2::new(260.0, 520.0));
+        assert_eq!(picture_asked(big, Some(300.0), Some(100.0), 700.0), Vec2::new(300.0, 100.0), "both, as asked");
+        assert_eq!(picture_asked(big, Some(1400.0), Some(400.0), 700.0), Vec2::new(700.0, 200.0), "in proportion when wider than the place");
+        assert_eq!(picture_asked(big, Some(300.0), None, 700.0), Vec2::new(300.0, 150.0));
+        assert_eq!(pdf_page_asked(Vec2::new(450.0, 900.0), 700.0, Some(300.0)), Vec2::new(150.0, 300.0));
         assert_eq!(not_downloaded(900.0), Vec2::new(520.0, 28.0));
     }
 

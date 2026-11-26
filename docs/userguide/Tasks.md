@@ -9,6 +9,7 @@ Tick a task there and it is saved in its note. Clicking the box of a task in the
 does the same. Back to [[Start here]].
 
 - Filter by text or `#tag`, show done tasks, or only tasks with a due date.
+- Besides `[ ]` and `[x]` the brackets may hold a custom mark, one punctuation character such as `?`, `!`, `-`, `/` or `>` (as in Obsidian themes): the item is an open task, and ticking it writes `x`. A letter or a number in the brackets is no mark.
 - A due date is written `📅 2026-12-01` or `due:2026-12-01`.
 - Lists continue on Enter, also to-dos, see [[Editor]].
 

@@ -1241,7 +1241,8 @@ impl<'a> Writer<'a> {
                         self.set_float(entry.0, entry.1);
                         caption = None;
                     }
-                    let asked = line_links[0].embed_width();
+                    let ask = line_links[0].embed_ask();
+                    let asked = ask.width;
                     let ref_w = opts.column();
                     if kind == FileKind::Drawing {
                         if let Ok(scene) = Scene::read_file(&abs) {
@@ -1262,7 +1263,7 @@ impl<'a> Writer<'a> {
                     } else if crate::media::is_image(&t) {
                         if let Ok(img) = image::open(&abs) {
                             let img = img.to_rgba8();
-                            let size = self.page_size(crate::embed_size::picture(natural_size(img.width(), img.height()), asked, ref_w));
+                            let size = self.page_size(crate::embed_size::picture_asked(natural_size(img.width(), img.height()), asked, ask.height, ref_w));
                             self.image(&img, size, caption.as_deref());
                             i += 1;
                             continue;
@@ -1272,7 +1273,13 @@ impl<'a> Writer<'a> {
                         i += 1;
                         continue;
                     } else if crate::pdf::view::is_pdf(&t) {
-                        if let Ok(r) = crate::fsutil::read(&abs).map_err(|e| e.to_string()).and_then(|d| crate::pdf::view::render_pages(d, 40, 2.0)) {
+                        if let Ok(r) = crate::fsutil::read(&abs).map_err(|e| e.to_string()).and_then(|d| crate::pdf::view::render_pages(d, ask.page.unwrap_or(0).max(40), 2.0)) {
+                            // `#page=3` is that page alone, and `#height=400` its height (PDF-045)
+                            let mut r = r;
+                            if let Some(p) = ask.page {
+                                let keep = r.images.len().min(p).saturating_sub(1);
+                                r.images = r.images.drain(keep..).take(1).collect();
+                            }
                             let last = r.images.len().saturating_sub(1);
                             // the caption below a labelled figure goes after its last page
                             let mut below = self.take_float_below();
@@ -1282,7 +1289,7 @@ impl<'a> Writer<'a> {
                                 }
                                 if let Some(rgba) = rgba_of(img) {
                                     // the editor shows its pages rendered at 1.5; these are at 2.0
-                                    let size = self.page_size(crate::embed_size::pdf_page(Vec2::new(img.size[0] as f32, img.size[1] as f32) * 0.75, ref_w));
+                                    let size = self.page_size(crate::embed_size::pdf_page_asked(Vec2::new(img.size[0] as f32, img.size[1] as f32) * 0.75, ref_w, ask.height));
                                     if n == last {
                                         self.put_float_below(below.take());
                                     }
@@ -2279,6 +2286,18 @@ pub(crate) mod tests {
         assert!(String::from_utf8_lossy(&bytes).contains("/URI (https://example.com)"), "web links are clickable");
         assert!(c.contains("/Im"), "the embedded picture / PDF pages are included");
         assert!(c.contains(&hex("1 / ")), "page numbers");
+    }
+
+    // spec: PDF-045
+    #[test]
+    fn pdf_045_an_embedded_pdf_with_a_page_shows_that_page_alone() {
+        let (v, _d) = vault();
+        let images = |text: &str| export_text(&v, text).1.matches("/Im").count();
+        let all = images("![[doc.pdf]]\n");
+        assert!(all > 0 && all % 3 == 0, "the three pages of the sample: {all}");
+        assert_eq!(images("![[doc.pdf#page=2]]\n") * 3, all, "one page");
+        assert_eq!(images("![[doc.pdf#page=3&height=60]]\n") * 3, all, "the height changes the size, not the page");
+        assert_eq!(images("![[doc.pdf#page=9]]\n") * 3, all, "a page after the last is the last");
     }
 
     /// A vault with a picture, a sound with a cover, a sound without one, a video and a drawing.

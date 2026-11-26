@@ -1057,7 +1057,7 @@ pub fn show(ui: &mut Ui, text: &str, vault: &Vault, rel: &Path, caches: &mut Cac
             if let Some(c) = carousels.iter().find(|c| c.lines.start == i) {
                 let id = ui.scope_id().with(("carousel", rel, i));
                 crate::carousel::show(ui, id, c, |ui, slide| {
-                    let drawn = block_embed(ui, (vault, rel), (&slide.target, slide.width), caches, (base, dark_canvas), &mut out, |_| {});
+                    let drawn = block_embed(ui, (vault, rel), (&slide.target, crate::markdown::EmbedAsk { width: slide.width, ..Default::default() }), caches, (base, dark_canvas), &mut out, |_| {});
                     if matches!(drawn, Block::Nothing) {
                         // a file that is not there: its link in the colour of a missing link, as on a line of its own
                         ui.label(egui::RichText::new(format!("![[{}]]", slide.target)).color(theme::palette().link_missing));
@@ -1198,7 +1198,7 @@ pub fn show(ui: &mut Ui, text: &str, vault: &Vault, rel: &Path, caches: &mut Cac
                             thesis::caption(ui, e, t, base);
                         }
                     };
-                    match block_embed(ui, (vault, rel), (&l.target, l.embed_width()), caches, (base, dark_canvas), &mut out, before) {
+                    match block_embed(ui, (vault, rel), (&l.target, l.embed_ask()), caches, (base, dark_canvas), &mut out, before) {
                         Block::File => {
                             if let Some((t, e)) = figure.filter(|_| !caption_above) {
                                 thesis::caption(ui, e, t, base);
@@ -1481,7 +1481,8 @@ enum Block {
 /// The embed of `target` as a block of its own, the way the reading view shows an embed alone on
 /// its line (EDIT-114) and a slide of a carousel (EDIT-143); `before` draws what goes above a
 /// file (the caption of a figure).
-fn block_embed(ui: &mut Ui, (vault, rel): (&Vault, &Path), (target, width): (&str, Option<f32>), caches: &mut Caches, look: (f32, bool), out: &mut Option<ReaderAction>, before: impl FnOnce(&mut Ui)) -> Block {
+fn block_embed(ui: &mut Ui, (vault, rel): (&Vault, &Path), (target, ask): (&str, crate::markdown::EmbedAsk), caches: &mut Caches, look: (f32, bool), out: &mut Option<ReaderAction>, before: impl FnOnce(&mut Ui)) -> Block {
+    let width = ask.width;
     let shown = vault.look_media(ui.ctx(), target, Some(rel));
     let outside = matches!(shown, crate::vault::Shown::Outside(_));
     if let Some((file, abs)) = shown.file(vault) {
@@ -1494,7 +1495,7 @@ fn block_embed(ui: &mut Ui, (vault, rel): (&Vault, &Path), (target, width): (&st
             }
             ui.add_space(6.0);
         } else {
-            embed(ui, vault, (&file, &abs, outside.then_some(target)), width, caches, look, out);
+            embed(ui, vault, (&file, &abs, outside.then_some(target)), ask, caches, look, out);
         }
         return Block::File;
     }
@@ -1534,7 +1535,8 @@ fn embed_loading(ui: &mut Ui, abs: &Path) {
 /// whether drawings get a dark canvas.
 /// `file` is the file's path (in the vault, or the absolute path of an outside file), where it is, and for an
 /// outside file the link's target.
-fn embed(ui: &mut Ui, vault: &Vault, (target, abs, outside): (&Path, &Path, Option<&str>), width: Option<f32>, caches: &mut Caches, text: (f32, bool), out: &mut Option<ReaderAction>) {
+fn embed(ui: &mut Ui, vault: &Vault, (target, abs, outside): (&Path, &Path, Option<&str>), ask: crate::markdown::EmbedAsk, caches: &mut Caches, text: (f32, bool), out: &mut Option<ReaderAction>) {
+    let width = ask.width;
     let (base, dark) = text;
     // a click opens the file: a file of the vault in its program or tab, an outside one through its link (MEDIA-017)
     let open = || match outside {
@@ -1584,18 +1586,20 @@ fn embed(ui: &mut Ui, vault: &Vault, (target, abs, outside): (&Path, &Path, Opti
             }
             FileKind::Other if crate::pdf::view::is_pdf(target) => {
                 let w = ui.available_width();
-                match crate::pdf::view::pdf_pages(ui.ctx(), abs, 50) {
+                match crate::pdf::view::pdf_pages(ui.ctx(), abs, ask.page.unwrap_or(50)) {
                     crate::pdf::view::PdfState::Ready { pages, total } => {
-                        for (i, tex) in pages.iter().enumerate() {
+                        // `#page=3` shows that page only (the last one when the file has fewer), `#height=400` at most that high (PDF-045)
+                        let only = ask.page.map(|p| p.min(pages.len()).saturating_sub(1));
+                        for (i, tex) in pages.iter().enumerate().filter(|(i, _)| only.is_none_or(|o| o == *i)) {
                             let [tw, th] = tex.size_vec2().into();
-                            let k = (w / tw).min(1.0);
+                            let k = (w / tw).min(ask.height.unwrap_or(f32::INFINITY) / th).min(1.0);
                             let resp = ui.add(egui::Image::from_texture(egui::load::SizedTexture::new(tex.id(), egui::vec2(tw * k, th * k))).sense(Sense::click()));
                             if resp.on_hover_text(format!("Page {} of {total} · click to open in your PDF viewer", i + 1)).clicked() {
                                 *out = Some(open());
                             }
                             ui.add_space(4.0);
                         }
-                        if total > pages.len() {
+                        if total > pages.len() && only.is_none() {
                             ui.label(egui::RichText::new(format!("{} more pages — open the PDF to see them all", total - pages.len())).color(theme::palette().muted));
                         }
                     }
@@ -1620,9 +1624,11 @@ fn embed(ui: &mut Ui, vault: &Vault, (target, abs, outside): (&Path, &Path, Opti
                 }
                 match crate::media::picture(ui.ctx(), abs) {
                     crate::media::look::Pic::Ready(tex) => {
-                        let img = match width {
-                            Some(asked) => crate::media::fitted(&tex, asked.min(w), f32::INFINITY),
-                            None => crate::media::fitted(&tex, w, 520.0),
+                        let img = match (width, ask.height) {
+                            // `|300x200`: exactly that size (EDIT-165)
+                            (Some(_), Some(_)) => egui::Image::from_texture(egui::load::SizedTexture::new(tex.id(), crate::embed_size::picture_asked(tex.size_vec2(), width, ask.height, w))),
+                            (Some(asked), None) => crate::media::fitted(&tex, asked.min(w), f32::INFINITY),
+                            (None, _) => crate::media::fitted(&tex, w, 520.0),
                         };
                         let resp = ui.add(img.corner_radius(CornerRadius::same(4)).sense(Sense::click()));
                         if resp.on_hover_text("Open with your image viewer").clicked() {

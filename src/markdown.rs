@@ -70,6 +70,44 @@ impl LinkSpan {
     }
 }
 
+/// The last page of a PDF that an embed can show (a page after it counts as this one).
+pub const MAX_EMBED_PAGE: usize = 200;
+
+/// What an embed asks for in its link (EDIT-165, PDF-045): the width and the height of `![[pic.png|300x200]]`
+/// (the height only together with a width), and for a PDF the page and the height of
+/// `![[doc.pdf#page=3&height=400]]`.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct EmbedAsk {
+    pub width: Option<f32>,
+    pub height: Option<f32>,
+    /// 1-based
+    pub page: Option<usize>,
+}
+
+impl LinkSpan {
+    /// What this embed asks for: a size in the last `|` part, a page and a height after the `#` (a PDF).
+    pub fn embed_ask(&self) -> EmbedAsk {
+        let mut ask = EmbedAsk { width: self.embed_width(), ..EmbedAsk::default() };
+        if !self.embed || self.markdown_style {
+            return ask;
+        }
+        let number = |v: &str| v.trim().parse::<u32>().ok().filter(|n| *n > 0);
+        if let Some(a) = self.alias.as_deref().and_then(|a| a.rsplit('|').next()) {
+            if let Some((_, h)) = a.trim().split_once(['x', 'X']) {
+                ask.height = ask.width.and(number(h)).map(|h| h as f32);
+            }
+        }
+        for part in self.heading.iter().flat_map(|h| h.split('&')) {
+            match part.split_once('=') {
+                Some((k, v)) if k.trim().eq_ignore_ascii_case("page") => ask.page = number(v).map(|n| (n as usize).min(MAX_EMBED_PAGE)),
+                Some((k, v)) if k.trim().eq_ignore_ascii_case("height") => ask.height = number(v).map(|n| n as f32),
+                _ => {}
+            }
+        }
+        ask
+    }
+}
+
 /// The text of a `![[…]]` embed with its width set to `width` points (`|300`): an existing
 /// numeric last `|` part is replaced, otherwise one is added (EDIT-052).
 pub fn embed_with_width(link: &str, width: u32) -> String {
@@ -87,7 +125,7 @@ pub fn embed_with_width(link: &str, width: u32) -> String {
 pub struct Task {
     /// 0-based line number.
     pub line: usize,
-    /// Byte offset of the character inside the brackets (` ` or `x`).
+    /// Byte offset of the character inside the brackets (` `, `x` or a custom mark, TASK-006).
     pub check_offset: usize,
     pub done: bool,
     pub text: String,
@@ -386,6 +424,19 @@ pub fn find_tasks(text: &str) -> Vec<Task> {
     out
 }
 
+/// What the character inside the brackets of a task says (TASK-006): `Some(true)` for `x` or `X`
+/// (done), `Some(false)` for a space and for a custom mark (open: any ASCII punctuation other
+/// than a bracket, such as `?`, `!`, `-`, `/`, `>`; a letter or digit is none, so `- [1] Smith`
+/// of a reference list stays a list), `None` for anything else.
+pub fn check_state(c: u8) -> Option<bool> {
+    match c {
+        b' ' => Some(false),
+        b'x' | b'X' => Some(true),
+        c if c.is_ascii_punctuation() && c != b'[' && c != b']' => Some(false),
+        _ => None,
+    }
+}
+
 /// If `line` is a task, returns (offset of check char, done, text after `] `, indent).
 pub fn parse_task_line(line: &str) -> Option<(usize, bool, &str, usize)> {
     let indent = line.len() - line.trim_start().len();
@@ -403,12 +454,7 @@ pub fn parse_task_line(line: &str) -> Option<(usize, bool, &str, usize)> {
     let rest = &t[after_marker..];
     let rb = rest.as_bytes();
     if rb.len() >= 3 && rb[0] == b'[' && rb[2] == b']' && (rb.len() == 3 || rb[3] == b' ') {
-        let c = rb[1];
-        let done = match c {
-            b' ' => false,
-            b'x' | b'X' => true,
-            _ => return None,
-        };
+        let done = check_state(rb[1])?;
         let text = if rest.len() > 4 { &rest[4..] } else { "" };
         return Some((indent + after_marker + 1, done, text, indent));
     }
@@ -440,6 +486,11 @@ pub fn toggle_task_at(text: &mut String, check_offset: usize) -> bool {
         }
         Some(b'x') | Some(b'X') => {
             text.replace_range(check_offset..check_offset + 1, " ");
+            true
+        }
+        // a custom mark is open, so a tick makes it done (TASK-006)
+        Some(c) if check_state(*c).is_some() => {
+            text.replace_range(check_offset..check_offset + 1, "x");
             true
         }
         _ => false,
@@ -588,9 +639,10 @@ pub fn footnote_def_marker(line: &str) -> Option<(String, Range<usize>)> {
     (len > 0 && rest[len..].starts_with("]:")).then(|| (rest[..len].to_string(), 0..2 + len + 2))
 }
 
-/// Whether a line continues a footnote definition: indented by 4 spaces or a tab, and not blank.
+/// Whether a line continues a footnote definition: indented by 2 spaces (as Obsidian reads it) or
+/// more, or a tab, and not blank (EDIT-164).
 pub fn is_footnote_continuation(line: &str) -> bool {
-    (line.starts_with("    ") || line.starts_with('\t')) && !line.trim().is_empty()
+    (line.starts_with("  ") || line.starts_with('\t')) && !line.trim().is_empty()
 }
 
 /// The footnote references in one line, not the ones in inline code and not the label of a
@@ -1027,8 +1079,28 @@ pub fn find_heading(text: &str, heading: &str) -> Option<usize> {
     if heading.trim_start().starts_with('^') {
         return blocks::find_block(text, heading);
     }
-    let want = heading_plain(heading).to_lowercase();
-    find_headings(text).into_iter().find(|(_, _, t)| heading_plain(t).to_lowercase() == want).map(|(line, _, _)| line)
+    let heads = find_headings(text);
+    let same = |t: &str, want: &str| heading_plain(t).to_lowercase() == heading_plain(want).to_lowercase();
+    // `A#B#C`: the heading C below a heading B below a heading A (LINK-023); a heading whose own
+    // text holds a `#` is found by the whole text first
+    if let Some(line) = heads.iter().find(|(_, _, t)| same(t, heading)).map(|h| h.0) {
+        return Some(line);
+    }
+    let parts: Vec<&str> = heading.split('#').collect();
+    if parts.len() < 2 {
+        return None;
+    }
+    // each part is searched below the one before it, inside its section
+    let (mut from, mut to, mut level) = (0, heads.len(), 0);
+    let mut found = None;
+    for part in parts {
+        let i = heads[from..to].iter().position(|(_, l, t)| *l > level && same(t, part))? + from;
+        // the section ends at the next heading that is not deeper
+        to = heads[i + 1..to].iter().position(|(_, l, _)| *l <= heads[i].1).map_or(to, |e| e + i + 1);
+        found = Some(heads[i].0);
+        (from, level) = (i + 1, heads[i].1);
+    }
+    found
 }
 
 /// Whether the headings of this note are numbered: the front matter's `numbered-headings:`
@@ -1619,7 +1691,7 @@ a
     // spec: TASK-001, TASK-002
     #[test]
     fn tasks_parse_and_toggle() {
-        let mut t = String::from("- [ ] one\n  * [x] two 📅 2026-12-01\n- [?] not\n1. [ ] three\n- [] no");
+        let mut t = String::from("- [ ] one\n  * [x] two 📅 2026-12-01\n- [ab] not\n1. [ ] three\n- [] no");
         let tasks = find_tasks(&t);
         assert_eq!(tasks.len(), 3);
         assert!(!tasks[0].done);
@@ -2017,7 +2089,8 @@ a
         assert!(footnote_refs_in_line("[^a]: x").is_empty(), "the label of a definition is no reference");
         assert_eq!(footnote_refs_in_line(" [^a]: x").len(), 1, "indented, it is a reference");
         assert!(is_footnote_continuation("    x") && is_footnote_continuation("\tx"));
-        assert!(!is_footnote_continuation("   x") && !is_footnote_continuation("    ") && !is_footnote_continuation("x"));
+        assert!(is_footnote_continuation("  x") && is_footnote_continuation("   x"), "two spaces are enough (EDIT-164)");
+        assert!(!is_footnote_continuation(" x") && !is_footnote_continuation("    ") && !is_footnote_continuation("x"));
     }
 
     // spec: EDIT-050
