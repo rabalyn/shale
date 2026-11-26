@@ -707,7 +707,7 @@ impl ShaleApp {
             }
             (None, Some(_)) => {
                 // one folder per run: pictures made at the same time must not wipe each other's vault
-                let d = std::env::temp_dir().join(format!("shale-demo-{}", std::process::id())).join("userguide");
+                let d = crate::userdirs::temp_dir().join(format!("shale-demo-{}", std::process::id())).join("userguide");
                 let _ = std::fs::remove_dir_all(&d);
                 let _ = crate::userguide::write_demo_vault(&d);
                 Some(d)
@@ -724,13 +724,13 @@ impl ShaleApp {
         let mail_root = if persist {
             crate::mail::store::default_root()
         } else if screenshot.is_some() {
-            std::env::temp_dir().join("shale-mail-screenshot")
+            crate::userdirs::temp_dir().join("shale-mail-screenshot")
         } else {
-            std::env::temp_dir().join(format!("shale-mail-{tag}-{n}"))
+            crate::userdirs::temp_dir().join(format!("shale-mail-{tag}-{n}"))
         };
-        let social_dir = if persist { crate::userdirs::cache_dir().unwrap_or_else(std::env::temp_dir).join("shale").join("social") } else { std::env::temp_dir().join(format!("shale-social-{tag}")) };
-        let calendar_dir = if persist { crate::calendar::store::default_local_dir() } else { std::env::temp_dir().join(if screenshot.is_some() { format!("shale-calendars-{tag}") } else { format!("shale-calendars-{tag}-{n}") }) };
-        let recovery_root = if persist { crate::recovery::default_root() } else { std::env::temp_dir().join(format!("shale-recovery-{tag}")) };
+        let social_dir = if persist { crate::userdirs::cache_dir().unwrap_or_else(std::env::temp_dir).join("shale").join("social") } else { crate::userdirs::temp_dir().join(format!("shale-social-{tag}")) };
+        let calendar_dir = if persist { crate::calendar::store::default_local_dir() } else { crate::userdirs::temp_dir().join(if screenshot.is_some() { format!("shale-calendars-{tag}") } else { format!("shale-calendars-{tag}-{n}") }) };
+        let recovery_root = if persist { crate::recovery::default_root() } else { crate::userdirs::temp_dir().join(format!("shale-recovery-{tag}")) };
         if screenshot.is_some() {
             for d in [&mail_root, &social_dir, &calendar_dir, &recovery_root] {
                 let _ = std::fs::remove_dir_all(d);
@@ -758,7 +758,7 @@ impl ShaleApp {
                 calendars: calendar_dir.clone(),
                 calendar_trash: calendar_dir.join(".calendar-trash"),
                 recovery: recovery_root.clone(),
-                ..crate::data_usage::Places::in_folder(&std::env::temp_dir().join(format!("shale-usage-{tag}-{n}")))
+                ..crate::data_usage::Places::in_folder(&crate::userdirs::temp_dir().join(format!("shale-usage-{tag}-{n}")))
             };
             // screenshots name a data folder to show (SHALE_FAKE_DATA_DIR); nothing is written there
             if let Some(d) = std::env::var_os("SHALE_FAKE_DATA_DIR") {
@@ -3608,7 +3608,7 @@ fn last_vault(cfg: &Config) -> Option<PathBuf> {
 /// Screenshots (`--view start`): known vaults for the start screen, three whose folders exist and
 /// the one opened last, which is gone (VAULT-022).
 fn seed_start_screen(cfg: &mut Config) {
-    let base = std::env::temp_dir().join("shale-start-screen");
+    let base = crate::userdirs::temp_dir().join("shale-start-screen");
     let _ = std::fs::remove_dir_all(&base);
     for (folder, name) in [("Reading list", "Reading list"), ("Thesis", "Thesis"), ("Work", "Work notes"), ("Old project", "Old project")] {
         let dir = base.join(folder);

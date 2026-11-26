@@ -216,6 +216,20 @@ no_user_folders_touched() {
   fi
 }
 
+# `cargo nextest run` with a temp folder of its own (TMPDIR), and a failure when a test left something in
+# it (DEV-055, #751): every test folder is removed by its `test_dir::TestDir` guard. The one allowed
+# leftover is `shale-test-home-<pid>` of `src/userdirs.rs` (it lives as long as its process, DEV-047):
+# those are removed after the run, as every test process is gone then.
+nextest_in_private_tmp() {
+  local test_tmp rc=0
+  test_tmp=$(mktemp -d "${TMPDIR:-/tmp}/shale-land-tmp-XXXXXX") || return 1
+  env TMPDIR="$test_tmp" cargo nextest run --locked --no-fail-fast --status-level fail "$@" || rc=1
+  find "$test_tmp" -maxdepth 1 -type d -name 'shale-test-home-*' -exec rm -rf {} +
+  sh scripts/check-temp-leftovers.sh "$test_tmp" || rc=1
+  rm -rf "$test_tmp"
+  return $rc
+}
+
 # The checks of FORGE-011 on the merged tree in the current folder, then the check of the user's
 # folders (DEV-047). Every test runs in the environment of XDG_SANDBOX.
 checks() {
@@ -274,7 +288,7 @@ run_checks() {
     threads=$(command grep -hs -m1 '^[[:space:]]*RUST_TEST_THREADS[[:space:]]*=' "${CARGO_HOME:-$HOME/.cargo}/config.toml" .cargo/config.toml | sed 's/[^0-9]//g' | head -n 1 || true)
   fi
   [ -z "$threads" ] || nextest_threads=(--test-threads "$threads")
-  step "cargo nextest run" cargo nextest run --locked --no-fail-fast --status-level fail "${nextest_threads[@]}" || return 1
+  step "cargo nextest run, no test leaves its temp folders (DEV-055)" nextest_in_private_tmp "${nextest_threads[@]}" || return 1
   # its tests only when the change touches the harness or the build, and with --release (BUILD-035, #449)
   if [ "$RELEASE" = yes ] || [ "$(sh scripts/bench-tests-wanted.sh "$base" HEAD)" = yes ]; then
     step "cargo test --features bench bench::" cargo test -q --locked --features bench bench:: || return 1

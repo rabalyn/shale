@@ -65,3 +65,23 @@ fn dev_052_deref_and_as_ref_give_the_path() {
     assert_eq!(as_ref, dir.path());
     assert_eq!(dir.join("a"), dir.path().join("a"));
 }
+
+/// The child of the test below: makes a process folder and says where it is (does nothing otherwise).
+#[test]
+fn dev_055_process_folder_child() {
+    if std::env::var_os("SHALE_TEST_DIR_CHILD").is_none() {
+        return;
+    }
+    let path = TestDir::for_process("selftest-process");
+    std::fs::write(path.join("f.txt"), "x").unwrap();
+    println!("PROCESS-FOLDER={}", path.display());
+}
+
+#[test]
+fn dev_055_for_process_folder_is_removed_when_the_process_ends() {
+    let out = std::process::Command::new(std::env::current_exe().unwrap()).args(["--exact", "dev_055_process_folder_child", "--nocapture", "--test-threads=1"]).env("SHALE_TEST_DIR_CHILD", "1").output().expect("the test binary runs");
+    let text = String::from_utf8_lossy(&out.stdout);
+    let path = text.lines().find_map(|l| l.split_once("PROCESS-FOLDER=").map(|(_, p)| p)).unwrap_or_else(|| panic!("the child said no folder: {text}"));
+    assert!(path.contains("shale-selftest-process-"), "{path}");
+    assert!(!std::path::Path::new(path).exists(), "{path} is still there after the child ended");
+}
