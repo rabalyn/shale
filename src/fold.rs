@@ -814,13 +814,13 @@ mod tests {
         let callouts = crate::callout::editor::find(t);
         let mut view = View::of(&blocks, &[]);
         view.add_callouts(&callouts);
-        assert_eq!((view.hidden.clone(), view.veiled.clone()), (vec![4..6], vec![3]));
+        assert_eq!((view.hidden.len(), view.hidden[0].clone(), view.veiled.clone()), (1, 4..6, vec![3]));
         assert!(view.is_hidden(3) && view.is_hidden(5) && !view.is_hidden(2), "the veiled row counts as hidden for what is drawn on a line");
         assert_eq!(view.byte_ranges(t), vec![t.find("> b").unwrap()..t.len()]);
         assert_eq!(view.veiled_bytes(t), vec![t.find("> a").unwrap()..t.find("> b").unwrap()]);
         // the heading folded: its lines hide the callout, which adds nothing, and the badge stays
         let mut view = View::of(&blocks, &[0]);
         view.add_callouts(&callouts);
-        assert_eq!((view.hidden, view.veiled, view.badges), (vec![1..6], vec![], vec![(0, 5)]));
+        assert_eq!((view.hidden.len(), view.hidden[0].clone(), view.veiled, view.badges), (1, 1..6, vec![], vec![(0, 5)]));
     }
 }

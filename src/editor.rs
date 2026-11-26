@@ -2,13 +2,13 @@
 //! blue (note exists) or red (note missing), follows links on click and suggests note
 //! names after `[[`.
 
+mod callout_ui;
+#[cfg(test)]
+mod callout_ui_tests;
 #[cfg(test)]
 mod carousel_ui_tests;
 #[cfg(test)]
 mod citation_ui_tests;
-mod callout_ui;
-#[cfg(test)]
-mod callout_ui_tests;
 mod cite;
 mod find_ui;
 mod format;

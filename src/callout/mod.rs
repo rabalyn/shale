@@ -3,14 +3,15 @@
 //! the list of types with their aliases; the model of a whole callout with its body and nesting
 //! is [`model`], the colours of the types [`palette`] (CFG-085) and their icons [`icons`] (EDIT-161).
 //!
-//! The reading view draws a callout with [`view`] (EDIT-159). The editor (EDIT-160) and the exports
+//! The reading view draws a callout with [`view`] (EDIT-159); the editor (EDIT-160) folds with [`editor`] and
+//! draws in `editor/callout_ui.rs`. The exports
 //! (PDF-044, TEX-068, SITE-086, DOCX-021) come with the next phases of #730.
 
-#[cfg(test)]
-mod fold_tests;
 pub mod editor;
 #[cfg(test)]
 mod editor_tests;
+#[cfg(test)]
+mod fold_tests;
 pub mod icons;
 pub mod model;
 pub mod palette;

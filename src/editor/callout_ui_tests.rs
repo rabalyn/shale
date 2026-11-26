@@ -25,7 +25,7 @@ struct Fx {
 impl Fx {
     fn new(tag: &str, text: &str) -> Fx {
         let dir = test_dir::TestDir::new(&format!("callout-editor-{tag}"));
-        crate::vault::write_sample_vault(&dir).unwrap();
+        std::fs::write(dir.join(NOTE), text).unwrap();
         let mut app = ShaleApp::build(Options { screenshot: None, vault: Some(dir.to_path_buf()), view: None, keys: None }, false);
         app.keymap = crate::keys::Keymap::from_overrides_for(&app.cfg.keybindings, false);
         app.cfg.cursor_blink = false;
@@ -331,7 +331,14 @@ fn edit_160_go_to_line_opens_a_folded_callout_that_holds_the_line() {
     fx.press(Key::Enter, Modifiers::NONE);
     fx.frames(3);
     assert!(fx.text().contains("[!warning]+ Careful"), "{:?}", fx.text());
-    assert_eq!({ let t = fx.text(); crate::editor_preview::line_of(&t, markdown::char_to_byte(&t, fx.editor().vim.cursor)) }, 4, "the cursor is on the fifth line, in the open body");
+    assert_eq!(
+        {
+            let t = fx.text();
+            crate::editor_preview::line_of(&t, markdown::char_to_byte(&t, fx.editor().vim.cursor))
+        },
+        4,
+        "the cursor is on the fifth line, in the open body"
+    );
     assert!(fx.heights()[4] > 1.0);
 }
 
