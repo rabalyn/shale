@@ -6,9 +6,8 @@
 //! when the query was asked.
 
 use crate::math::svg::FormulaSvg;
-use crate::vault::{FileEntry, NoteIndex, Vault};
+use crate::vault::{Embed, FileEntry, NoteIndex, Vault};
 use std::collections::HashMap;
-use std::path::PathBuf;
 use std::sync::{Arc, Mutex, PoisonError};
 
 /// One file of the snapshot: its entry and, for a note, the index that holds its text; for a
@@ -21,16 +20,6 @@ pub struct SnapNote {
     pub embedded_by: Vec<Embed>,
 }
 
-/// One embed of a formula SVG in a note: where it stands in the note's text.
-pub struct Embed {
-    pub rel: PathBuf,
-    /// the line number (from 0) and the byte offset in the line of the embed
-    pub line: usize,
-    pub col: usize,
-    /// the line, trimmed
-    pub text: String,
-}
-
 /// The notes of a vault at one moment.
 #[derive(Default)]
 pub struct Snapshot {
@@ -40,7 +29,8 @@ pub struct Snapshot {
 
 impl Snapshot {
     pub fn of(vault: &Vault) -> Snapshot {
-        let mut embeds = embeds_of_formulas(vault);
+        // (nothing is read when the vault holds no formula SVG)
+        let mut embeds = if vault.formulas.values().any(|f| f.svg.is_some()) { vault.embeds_where(|t| vault.formulas.get(t).is_some_and(|e| e.svg.is_some())) } else { HashMap::new() };
         let notes = vault
             .files
             .iter()
@@ -53,26 +43,6 @@ impl Snapshot {
             .collect();
         Snapshot { notes }
     }
-}
-
-/// The embeds of the formula SVGs of the vault by the file they resolve to, read from the link
-/// index of the notes: no file is read. Nothing is done when the vault holds no formula SVG.
-fn embeds_of_formulas(vault: &Vault) -> HashMap<PathBuf, Vec<Embed>> {
-    let mut out: HashMap<PathBuf, Vec<Embed>> = HashMap::new();
-    if !vault.formulas.values().any(|f| f.svg.is_some()) {
-        return out;
-    }
-    for f in &vault.files {
-        let Some(note) = vault.notes.get(&f.rel).filter(|_| !vault.is_shadow_copy(&f.rel)) else { continue };
-        for (link, target) in note.links.iter().zip(&note.resolved) {
-            let Some(target) = target.as_ref().filter(|t| link.embed && vault.formulas.get(*t).is_some_and(|e| e.svg.is_some())) else { continue };
-            let start = note.text[..link.range.start].rfind('\n').map_or(0, |n| n + 1);
-            let line = note.text[..start].matches('\n').count();
-            let end = note.text[start..].find('\n').map_or(note.text.len(), |n| start + n);
-            out.entry(target.clone()).or_default().push(Embed { rel: f.rel.clone(), line, col: link.range.start - start, text: note.text[start..end].trim().to_string() });
-        }
-    }
-    out
 }
 
 /// The snapshot of a vault, kept for the state of the vault it was made at ([`Vault::search_snapshot`]).

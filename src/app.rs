@@ -2934,6 +2934,10 @@ impl ShaleApp {
     }
 
     fn shortcuts(&mut self, ui: &Ui) {
+        // Esc closes the peek of a use of a formula SVG, which is open over the builder's dialog (EDIT-152)
+        if self.uses_peek() {
+            self.boards_keys(ui);
+        }
         if self.shortcuts_blocked() {
             // a half typed sequence is forgotten; the keys stay for the dialog
             for scope in Scope::ALL {

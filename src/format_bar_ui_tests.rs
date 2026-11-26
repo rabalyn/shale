@@ -1984,3 +1984,109 @@ fn nav_072_a_search_hit_on_a_formula_svg_opens_the_builder_and_a_new_svg_is_foun
     assert!(!crate::search_all::note_hits(v, &crate::search_all::Query::picker("eta^9")).is_empty(), "a rewrite is found at once too");
     assert!(crate::search_all::note_hits(v, &crate::search_all::Query::picker("zeta^7")).is_empty(), "and the old TeX is gone");
 }
+
+// ---------------------------------------------------------------- "Used in" (EDIT-152)
+
+/// A window with the formula SVGs `Formulas/a.svg` (embedded three times in two notes) and `Formulas/b.svg` (once, in a
+/// third note), and `Formulas/c.svg` (nowhere).
+fn used_in_fx(tag: &str) -> Fx {
+    let svg = |tex: &str| String::from_utf8(crate::math::svg::write(tex, false, "Welcome.md").unwrap()).unwrap();
+    let (a, b, c) = (svg("a+b"), svg("c"), svg("d"));
+    Fx::with_files(
+        tag,
+        "Energy here\n",
+        &[("Formulas/a.svg", &a), ("Formulas/b.svg", &b), ("Formulas/c.svg", &c), ("Use1.md", "one ![[Formulas/a.svg]] two\n\nthree ![[Formulas/a.svg]]\n"), ("Use2.md", "![[Formulas/a.svg]]\n"), ("Use3.md", "![[Formulas/b.svg]]\n")],
+    )
+}
+
+impl Fx {
+    fn peek(&self) -> &crate::board::peek::Peek {
+        self.app.boards.peek.as_ref().expect("the peek is open")
+    }
+
+    /// The note and the number (from 0) of the use the peek shows.
+    fn peek_use(&self) -> (String, usize) {
+        (crate::vault::rel_to_string(&self.peek().rel), self.peek().uses.as_ref().expect("a peek of a use").at)
+    }
+
+    /// The text the peek's editor has marked, and how many embeds come before it in the note.
+    fn marked(&self) -> (usize, String) {
+        let text = self.app.notes.get(&self.peek().rel).unwrap().text.clone();
+        let sel = self.peek().editor.selection_bytes(self.hl.ctx(), &text);
+        (text[..sel.start].matches("![[").count(), text[sel].to_string())
+    }
+}
+
+// spec: EDIT-152
+#[test]
+fn edit_152_the_builder_on_a_formula_svg_says_how_often_and_in_how_many_notes_it_is_used() {
+    let mut fx = used_in_fx("used-in-count");
+    fx.app.open_formula_on_svg(Path::new("Formulas/a.svg"));
+    assert!(fx.painted("3 uses in 2 notes"), "several embeds in one note count each, the notes once");
+    fx.app.open_formula_on_svg(Path::new("Formulas/b.svg"));
+    assert!(fx.painted("1 use in 1 note"), "the singular");
+    fx.app.open_formula_on_svg(Path::new("Formulas/c.svg"));
+    assert!(fx.painted("Not used yet"), "none says so");
+    assert_eq!(fx.builder().used.as_ref().map(|u| u.count()), Some(0));
+    // a builder on a formula in a note has no such line
+    fx.app.modal = None;
+    fx.app.cfg.thesis_toolbar = true;
+    fx.hl.frames(&mut fx.app, 3);
+    fx.open_builder_before("here");
+    assert!(fx.builder().used.is_none() && !fx.painted("Not used yet"));
+}
+
+// spec: EDIT-152
+#[test]
+fn edit_152_a_click_opens_the_peek_on_the_first_use_marked_and_next_and_previous_go_through_all_and_wrap() {
+    let mut fx = used_in_fx("used-in-peek");
+    fx.app.open_formula_on_svg(Path::new("Formulas/a.svg"));
+    fx.type_tex("changed in the builder");
+    fx.click("3 uses in 2 notes");
+    assert_eq!(fx.peek_use(), ("Use1.md".to_string(), 0), "the first use, in the note order");
+    assert!(fx.painted("Use 1 of 3"), "the label");
+    assert_eq!(fx.marked(), (0, "![[Formulas/a.svg]]".to_string()), "the first embed is marked in the peek's editor");
+    // the peek is above the dialog and its backdrop: its buttons work
+    let at = fx.hl.find_label(&mut fx.app, "Next").center();
+    assert_eq!(fx.hl.ctx().layer_id_at(at).map(|l| l.id), Some(fx.peek().id()), "the peek is the layer under the pointer");
+    fx.click("Next");
+    assert_eq!(fx.peek_use(), ("Use1.md".to_string(), 1), "the second embed of the same note");
+    assert_eq!(fx.marked(), (1, "![[Formulas/a.svg]]".to_string()), "the second one is marked");
+    assert!(fx.painted("Use 2 of 3"));
+    fx.click("Next");
+    assert_eq!(fx.peek_use(), ("Use2.md".to_string(), 2), "the next note");
+    fx.click("Next");
+    assert_eq!(fx.peek_use(), ("Use1.md".to_string(), 0), "Next wraps to the first");
+    fx.click("Previous");
+    assert_eq!(fx.peek_use(), ("Use2.md".to_string(), 2), "Previous wraps to the last");
+    assert!(fx.painted("Use 3 of 3"));
+    // Esc closes the peek and not the dialog, which keeps what was typed
+    fx.chord(egui::Modifiers::NONE, egui::Key::Escape, "");
+    assert!(fx.app.boards.peek.is_none(), "the peek is closed");
+    assert!(fx.modal_is(|m| matches!(m, crate::app::Modal::Formula(_))), "the builder stays");
+    assert_eq!(fx.builder().tex, "changed in the builder");
+    assert!(fx.has("3 uses in 2 notes"), "and shows the uses again");
+    // closing the dialog closes the peek with it
+    fx.click("3 uses in 2 notes");
+    assert!(fx.app.boards.peek.is_some());
+    fx.click("Cancel");
+    assert!(fx.app.modal.is_none() && fx.app.boards.peek.is_none(), "closing the dialog closes the peek");
+}
+
+// spec: EDIT-152
+#[test]
+fn edit_152_a_single_use_has_greyed_out_buttons_and_an_edit_in_the_peek_counts_again_when_it_closes() {
+    let mut fx = used_in_fx("used-in-edit");
+    fx.app.open_formula_on_svg(Path::new("Formulas/b.svg"));
+    fx.hl.frames(&mut fx.app, 3);
+    fx.click("1 use in 1 note");
+    assert_eq!(fx.peek_use(), ("Use3.md".to_string(), 0));
+    assert!(fx.painted("Use 1 of 1"));
+    fx.click("Next");
+    assert_eq!(fx.peek_use(), ("Use3.md".to_string(), 0), "a single use has nowhere to go");
+    // the note is changed in the peek: the embed is gone, and the builder counts again when the peek closes
+    fx.app.notes.get_mut(Path::new("Use3.md")).unwrap().text = "nothing\n".to_string();
+    fx.app.vault.as_mut().unwrap().set_note_text(Path::new("Use3.md"), "nothing\n");
+    fx.chord(egui::Modifiers::NONE, egui::Key::Escape, "");
+    assert!(fx.painted("Not used yet"), "counted again after the peek was closed");
+}

@@ -13,7 +13,7 @@ use crate::board::peek::{Peek, With};
 use crate::board::view::{self, Act, Data, Env};
 use crate::link_preview::{clamp_size, size_of};
 use crate::note_props;
-use eframe::egui::{self, Rect, Ui};
+use eframe::egui::{self, Pos2, Rect, Ui, Vec2};
 use std::path::{Path, PathBuf};
 use std::time::Instant;
 
@@ -58,13 +58,21 @@ impl ShaleApp {
             }
         };
         // a click outside the peek closes it, unless it was on a card: that card's act replaces the peek (BOARD-012)
-        if self.clicked_outside_peek(&ctx) && !acts.iter().any(|a| matches!(a, Act::Peek(..) | Act::OpenTab(..))) {
+        if !self.uses_peek() && self.clicked_outside_peek(&ctx) && !acts.iter().any(|a| matches!(a, Act::Peek(..) | Act::OpenTab(..))) {
             self.close_peek();
         }
         for act in acts {
             self.board_act(&ctx, act);
         }
-        self.boards_peek(&ctx);
+        // (the peek of a use of a formula SVG belongs to the builder's dialog and is drawn with it)
+        if !self.uses_peek() {
+            self.boards_peek(&ctx);
+        }
+    }
+
+    /// Does the peek show a use of a formula SVG (EDIT-152)?
+    pub(crate) fn uses_peek(&self) -> bool {
+        self.boards.peek.as_ref().is_some_and(|p| p.uses.is_some())
     }
 
     /// Was there a click (a press and a release without a drag, so not the start of a card's drag)
@@ -402,21 +410,60 @@ impl ShaleApp {
     /// Close the peek (Esc, BOARD-012); what was typed is saved.
     pub(crate) fn close_peek(&mut self) {
         if let Some(peek) = self.boards.peek.take() {
+            self.boards.used_stale |= peek.uses.is_some();
             self.save_note(&peek.rel);
+        }
+    }
+
+    /// Open the peek on use `at` of `used` (EDIT-152): over the formula builder, at the right of the window, so that the
+    /// dialog stays in view; a peek that is open is replaced and keeps its place and size.
+    pub(crate) fn open_formula_use(&mut self, ctx: &egui::Context, used: crate::formula_builder::Used, at: usize) {
+        let Some(rel) = used.embeds.get(at).map(|e| e.rel.clone()) else { return };
+        let like = self.boards.peek.take();
+        if let Some(old) = &like {
+            self.save_note(&old.rel);
+        }
+        if !self.vault.as_ref().is_some_and(|v| v.file(&rel).is_some_and(|f| f.kind == crate::vault::FileKind::Note)) {
+            return;
+        }
+        self.ensure_buffer(&rel);
+        let text = self.notes.get(&rel).map(|d| d.text.clone()).unwrap_or_default();
+        let screen = ctx.content_rect();
+        let anchor = Rect::from_min_size(Pos2::new(screen.right(), screen.top() + 48.0), Vec2::ZERO);
+        let size = clamp_size(size_of(&self.cfg), screen.size());
+        self.boards.peek = Peek::for_use(used, at, &text, anchor, size, like.as_ref());
+    }
+
+    /// The peek of a use, over the builder's dialog: drawn above the dialog and its backdrop, which would otherwise take
+    /// its clicks. What Previous and Next ask is done here (EDIT-152).
+    pub(crate) fn formula_use_peek(&mut self, ctx: &egui::Context) {
+        if !self.uses_peek() {
+            return;
+        }
+        self.boards_peek(ctx);
+        if let Some(peek) = &self.boards.peek {
+            ctx.move_to_top(egui::LayerId::new(egui::Order::Foreground, peek.id()));
         }
     }
 
     /// Draw the peek and carry out what was done in it (BOARD-013).
     fn boards_peek(&mut self, ctx: &egui::Context) {
-        let Some(board) = self.boards.current.clone() else { return };
+        let uses = self.uses_peek();
+        let board = self.boards.current.clone();
+        if board.is_none() && !uses {
+            return;
+        }
         // (what the card waits for and what waits for it, and the cards the field offers first)
-        let (blockers, dependants, cards) = {
+        let (blockers, dependants, cards) = if uses {
+            Default::default()
+        } else {
             let (Some(peek), Some(vault)) = (self.boards.peek.as_ref(), self.vault.as_ref()) else { return };
             let lanes = self.boards.shown.lanes();
             let dep = lanes.iter().flat_map(|l| &l.cards).find(|c| c.rel == peek.rel).map(|c| c.dep.clone()).unwrap_or_default();
             let named = |list: &[PathBuf]| list.iter().map(|r| (r.clone(), vault.file(r).map(|f| f.title()).unwrap_or_default())).collect::<Vec<_>>();
             (named(&dep.blockers), named(&dep.dependants), lanes.iter().flat_map(|l| l.cards.iter().map(|c| c.rel.clone())).collect::<Vec<_>>())
         };
+        let board = board.unwrap_or_default();
         let (Some(peek), Some(vault)) = (self.boards.peek.as_mut(), self.vault.as_ref()) else { return };
         let rel = peek.rel.clone();
         let Some(doc) = self.notes.get_mut(&rel) else {
@@ -427,7 +474,7 @@ impl ShaleApp {
         peek.editor.apply_settings(&self.cfg, &self.vdata.settings.people_dir, &self.media);
         let title = vault.file(&rel).map(|f| f.title()).unwrap_or_default();
         let priority = note_props::priority(&doc.text);
-        let lists = Lists { card: &rel, board: &board, blockers: &blockers, dependants: &dependants, cards: &cards };
+        let lists = (!uses).then_some(Lists { card: &rel, board: &board, blockers: &blockers, dependants: &dependants, cards: &cards });
         let out = peek.show(ctx, With { doc, vault, undo: &mut self.undo, fonts: &fonts, ctrl_to_follow: self.cfg.ctrl_to_follow, title: &title, priority, lists, worker: &mut self.search_worker });
         if out.changed {
             if let Some(doc) = self.notes.get_mut(&rel) {
@@ -458,7 +505,12 @@ impl ShaleApp {
             self.cfg.link_preview_height = size.y.round() as u32;
             self.save_config();
         }
-        if out.open_tab {
+        if let Some(delta) = out.step {
+            let next = self.boards.peek.as_ref().and_then(|p| p.uses.as_ref()).map(|u| (u.used.clone(), u.used.step(u.at, delta)));
+            if let Some((used, at)) = next {
+                self.open_formula_use(ctx, used, at);
+            }
+        } else if out.open_tab {
             self.close_peek();
             self.open(&rel, true);
         } else if out.close {
@@ -470,7 +522,12 @@ impl ShaleApp {
     /// when its editor has the keyboard, except where Esc leaves the insert mode of vim-style editing.
     /// A peek of a view that is not shown any more is closed.
     pub(crate) fn boards_keys(&mut self, ui: &Ui) {
-        if self.tabbar.tabs.get(self.tabbar.active).map(|t| &t.view) != Some(&View::Boards) {
+        // the peek of a use of a formula SVG lives with the builder's dialog, in any view (EDIT-152)
+        let builder = matches!(self.modal, Some(crate::app::Modal::Formula(_)));
+        if self.uses_peek() && !builder {
+            self.close_peek();
+        }
+        if !self.uses_peek() && self.tabbar.tabs.get(self.tabbar.active).map(|t| &t.view) != Some(&View::Boards) {
             self.boards.view.settings = None;
             self.close_peek();
             return;

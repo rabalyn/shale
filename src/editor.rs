@@ -707,6 +707,8 @@ pub struct NoteEditor {
     peeked: Option<(usize, Pos2)>,
     /// Put the cursor here (char index) on the next frame and scroll to it.
     pub pending_cursor: Option<usize>,
+    /// With `pending_cursor`: the end (char index) of a selection that starts there, so the text it covers is marked (EDIT-152).
+    pub pending_mark_end: Option<usize>,
     /// The next scroll to `pending_cursor` puts its line at the top of the view (a heading link, LINK-015).
     pub scroll_to_top: bool,
     /// Draw the numbers of the headings (LINK-014, CFG-042): the setting; a note's front matter overrides it.
@@ -817,6 +819,7 @@ impl NoteEditor {
             cite_cache: Default::default(),
             peeked: None,
             pending_cursor: None,
+            pending_mark_end: None,
             scroll_to_top: false,
             numbered_headings: false,
             request_focus: false,
@@ -1924,7 +1927,11 @@ impl NoteEditor {
 
         if let Some(c) = self.pending_cursor {
             let mut state = egui::text_edit::TextEditState::load(ui.ctx(), self.id).unwrap_or_default();
-            state.cursor.set_char_range(Some(CCursorRange::one(CCursor::new(c))));
+            let range = match self.pending_mark_end.take() {
+                Some(end) => CCursorRange::two(CCursor::new(c), CCursor::new(end)),
+                None => CCursorRange::one(CCursor::new(c)),
+            };
+            state.cursor.set_char_range(Some(range));
             state.store(ui.ctx(), self.id);
             ui.ctx().memory_mut(|m| m.request_focus(self.id));
             // a note opened just now may not have the keyboard in the first frame: ask again

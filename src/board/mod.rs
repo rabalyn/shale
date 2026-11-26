@@ -154,6 +154,8 @@ pub struct Boards {
     /// the card that is selected (BOARD-012)
     pub selected: Option<PathBuf>,
     pub peek: Option<peek::Peek>,
+    /// the peek of a use of a formula SVG was closed: the builder counts the uses again (EDIT-152)
+    pub used_stale: bool,
     pub(crate) runs: lanes::Runs,
     pub(crate) view: view::State,
     /// the boards of the vault, made again when the vault changes
