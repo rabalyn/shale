@@ -416,7 +416,7 @@ fn vault_039_locate_into_a_nested_folder_warns_too() {
 
 // spec: VAULT-033
 #[test]
-fn vault_033_a_vault_with_notes_is_not_written_to_either_apart_from_the_learned_tag_words() {
+fn vault_033_a_vault_with_notes_is_not_written_to_either() {
     let mut w = W::new("writes");
     w.app.open_vault_in_background(&w.dir("three"), crate::app::vault_load::After::Nothing);
     w.settle();
@@ -424,13 +424,12 @@ fn vault_033_a_vault_with_notes_is_not_written_to_either_apart_from_the_learned_
     assert_eq!(only_written(&w.dir("three")), Vec::<String>::new());
 }
 
-/// What the app wrote into `dir` (not the notes the test made), apart from the cache of the tag
-/// learner (TAG-003): the names in `.shale/`, and a `.shale` that has other things than that.
+/// What the app wrote into `dir` (not the notes the test made): the names in `.shale/`.
 fn only_written(dir: &std::path::Path) -> Vec<String> {
     let mut names: Vec<String> = std::fs::read_dir(dir).unwrap().flatten().map(|e| e.file_name().to_string_lossy().into_owned()).filter(|n| n != "Welcome.md").collect();
     if let Ok(d) = std::fs::read_dir(dir.join(".shale")) {
         names.retain(|n| n != ".shale");
-        names.extend(d.flatten().map(|e| format!(".shale/{}", e.file_name().to_string_lossy())).filter(|n| n != ".shale/tag-words.json"));
+        names.extend(d.flatten().map(|e| format!(".shale/{}", e.file_name().to_string_lossy())));
     }
     names
 }
