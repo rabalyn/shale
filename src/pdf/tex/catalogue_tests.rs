@@ -369,6 +369,32 @@ fn tex_093_the_one_page_kinds_of_tuda_have_limits_and_the_others_have_none() {
     }
 }
 
+// spec: TEX-095
+#[test]
+fn tex_095_the_contents_of_the_tuda_documents_with_sections_have_a_number_column_that_grows() {
+    for id in ["pub", "report", "exercise", "thesis", "phd"] {
+        let (_, k) = tuda_kind(id);
+        let line = k.preamble.iter().find(|l| l.contains("DeclareTOCStyleEntries[dynnumwidth]")).unwrap_or_else(|| panic!("{id}: dynnumwidth"));
+        assert!(line.contains("section,subsection,subsubsection"), "{id}: {line}");
+        assert_eq!(line.contains("chapter,"), k.mapping == Mapping::Book, "{id}: a chapter entry only where there are chapters");
+    }
+}
+
+// spec: TEX-096
+#[test]
+fn tex_096_the_doctoral_cover_follows_the_language_of_the_document() {
+    let (_, k) = tuda_kind("phd");
+    let joined = k.preamble.join("\n");
+    // only an English document gets the English cover: `{lang}` is `en` or `de` from the settings
+    assert!(joined.contains("\\str_if_eq:nnT {{lang}} {en}"), "{joined}");
+    assert!(joined.contains("cmd/maketitle/before") && joined.contains("\\bool_gset_false:N\\g__ptxcd_dr_bool") && joined.contains("cmd/maketitle/after") && joined.contains("Doctor~of~Natural~Sciences"), "{joined}");
+    let english = SetSettings { language: Language::En, ..SetSettings::default() };
+    let german = SetSettings { language: Language::De, ..SetSettings::default() };
+    let line = k.preamble.iter().find(|l| l.contains("str_if_eq")).unwrap();
+    assert!(k.preamble_lines(&english).iter().any(|l| l.contains("\\str_if_eq:nnT {en} {en}")), "{line}");
+    assert!(k.preamble_lines(&german).iter().any(|l| l.contains("\\str_if_eq:nnT {de} {en}")), "{line}");
+}
+
 // spec: TEX-097
 #[test]
 fn tex_097_the_tuda_poster_has_its_logo_in_the_head_and_makes_room_for_the_department_logo() {

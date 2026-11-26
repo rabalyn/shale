@@ -634,8 +634,9 @@ always exported with the built-in engine.
   style** are for the thesis syntax (see "A thesis through LaTeX" below); the bibliography box is on
   when the note, or the vault in Settings, names a `.bib` file.
 - A line under the fields says which TeX is used, or **No TeX: install it in Settings → LaTeX**
-  (**Export** is off then). A red warning says that the set's logo is missing: the PDF then has a grey
-  placeholder where the logo goes and is not CI-conformant (see "The logo"). Next to the hints for a
+  (**Export** is off then). A red warning says that the set's logo is missing: the PDF then has a flat grey
+  rectangle where the university's logo goes and is not CI-conformant; it says to choose the logo in
+  Settings → LaTeX → Template sets → **Choose logo…** (see "The logo"). Next to the hints for a
   missing TeX, missing templates and a missing logo is a **Set up…** button that opens the guided setup
   (above) at that step.
 - **Export** writes the note as a LaTeX document and compiles it in the background: the dialog shows

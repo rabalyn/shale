@@ -387,14 +387,14 @@ fn without_a_tex_the_status_says_so_and_export_is_off_while_looking_it_is_off_to
     assert_eq!(dialog(&t).engine, ExportEngine::Builtin, "the built-in export was the last");
 }
 
-// spec: TEX-016, TEX-007
+// spec: TEX-016, TEX-007, TEX-092
 #[test]
 fn the_logo_warning_is_shown_while_the_set_has_no_logo() {
     let mut t = T::new("dlg-logo", usable());
     put_set(&t);
     open_on(&mut t, "Plan.md", "# Plan\n");
     click(&mut t, "engine:latex");
-    assert!(has(&t, "logo-warning") && t.shows("The set's logo is missing"), "{:?}", t.painted());
+    assert!(has(&t, "logo-warning") && t.shows("The set's logo is missing") && t.shows("flat grey rectangle") && t.shows("Choose logo…"), "{:?}", t.painted());
     // a logo in the slot: no warning
     std::fs::create_dir_all(t.dir.join("templates/tex/tuda/logo")).unwrap();
     std::fs::write(t.dir.join("templates/tex/tuda/logo/mylogo.pdf"), super::sets::placeholder_logo_pdf()).unwrap();

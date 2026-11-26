@@ -380,7 +380,7 @@ section of Settings → Keybindings that holds them.
   half a set; **Update set** keeps your settings and logo and moves the old files to the vault's trash;
   **Test page** compiles a small document of the set and opens the PDF; **Remove set…** moves it to the
   trash. The university's logo may not be redistributed: **Choose logo…** copies yours into the set, and
-  until then exports use a placeholder and the set says "logo missing: exports are not CI-conformant"
+  until then exports use a flat grey rectangle where the logo goes (the export dialog says so and where to choose the logo, TEX-092) and the set says "logo missing: exports are not CI-conformant"
   (TEX-005 to TEX-007, TEX-024 to TEX-027). A **department logo** (**Choose department logo…**, **Remove
   department logo**) is an optional second slot: documents show it below the TU logo, right-aligned and
   as high, where the class has room for it (not on exercise sheets and announcements), and the export
@@ -449,6 +449,8 @@ section of Settings → Keybindings that holds them.
 
   ![The dialog that makes a new document from a template](userguide/z_media/screenshots/latex-new-document.png)
 
+- The tuda kinds with sections have a number column in the contents that grows with the numbers (no "13.12" over its title, TEX-095), and the doctoral
+  thesis of an English set has an English cover (TEX-096).
 - Every dialog is a window you can move by its title bar and resize from any edge or corner.
 
 ## Tabs

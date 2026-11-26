@@ -559,7 +559,13 @@ impl TexExport {
         if let (Some(set), Some(kind)) = (self.current_set(), self.current_kind()) {
             if kind.logo && set.logo == LogoStatus::Missing {
                 ui.horizontal_wrapped(|ui| {
-                    rec("logo-warning", crate::theme::problem(ui, "The set's logo is missing: the PDF gets a grey placeholder and is not CI-conformant. Choose the logo in Settings → LaTeX → Template sets."));
+                    rec(
+                        "logo-warning",
+                        crate::theme::problem(
+                            ui,
+                            "The set's logo is missing: the PDF shows a flat grey rectangle where the university's logo goes and is not CI-conformant. Choose the logo in Settings → LaTeX → Template sets → Choose logo…",
+                        ),
+                    );
                     if rec("setup:logo", ui.button("Set up…")).on_hover_text("The guided setup asks for the logo").clicked() {
                         self.setup_requested = Some(Step::Logo);
                     }
