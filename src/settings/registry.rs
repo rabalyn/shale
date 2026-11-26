@@ -131,6 +131,7 @@ pub const ENTRIES: &[Entry] = &[
     e("social.check_minutes", Social, "Look for new posts every (minutes)", &["social_check_minutes"], "interval feeds"),
     e("social.post_language", Social, "Post language", &["social_post_language"], "language lang locale compose iso"),
     e("social.index", Social, "Post search index", &[], "rebuild clear cache posts"),
+    e("chat.accounts", Chat, "Matrix accounts", &["chat_accounts"], "chat matrix element rooms demo add remove"),
     e("search.sources", Search, "Sources a search looks in", &["search.sources"], "notes mail posts default selection"),
     e("search.hit_display", Search, "Hits of notes", &["search.hit_display"], "results rendered raw follow lines"),
     e("search.prefixes", Search, "Prefixes of a query", &["search.prefix_notes", "search.prefix_mail", "search.prefix_posts"], "letters f: m: s: colon"),

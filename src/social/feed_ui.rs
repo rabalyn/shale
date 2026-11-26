@@ -208,23 +208,39 @@ pub fn segments(md: &str) -> Vec<(String, Option<String>)> {
 }
 
 /// A wrapped paragraph with clickable links. Returns the address that was clicked.
-fn rich_text(ui: &mut Ui, md: &str, size: f32, color: Color32) -> Option<String> {
+pub(crate) fn rich_text(ui: &mut Ui, md: &str, size: f32, color: Color32) -> Option<String> {
     let parts = segments(md);
+    let pal = theme::palette();
     let mut job = LayoutJob::default();
     job.wrap.max_width = ui.available_width();
     let mut ranges: Vec<(usize, usize, String)> = vec![];
     let mut at = 0;
     for (text, link) in &parts {
-        let n = text.chars().count();
-        let fmt = match link {
-            Some(_) => TextFormat { font_id: crate::fonts::font(size), color: theme::palette().link, underline: Stroke::new(1.0, theme::palette().link.gamma_multiply(0.6)), ..Default::default() },
-            None => TextFormat { font_id: crate::fonts::font(size), color, ..Default::default() },
-        };
-        job.append(text, 0.0, fmt);
-        if let Some(u) = link {
-            ranges.push((at, at + n, u.clone()));
+        // emphasis inside a piece (SOC-080); the markers are not drawn, so the link ranges count the drawn text
+        let mut drawn = 0;
+        for (run, style) in super::markup::styled(text) {
+            let mut fmt = match link {
+                Some(_) => TextFormat { font_id: crate::fonts::font(size), color: pal.link, underline: Stroke::new(1.0, pal.link.gamma_multiply(0.6)), ..Default::default() },
+                None => TextFormat { font_id: crate::fonts::font(size), color, ..Default::default() },
+            };
+            if style.bold && link.is_none() {
+                fmt.color = pal.text_strong;
+            }
+            fmt.italics = style.italic;
+            if style.strike {
+                fmt.strikethrough = Stroke::new(1.0, fmt.color);
+            }
+            if style.code {
+                fmt.font_id = egui::FontId::monospace(size * 0.95);
+                fmt.background = pal.code_bg;
+            }
+            drawn += run.chars().count();
+            job.append(&run, 0.0, fmt);
         }
-        at += n;
+        if let Some(u) = link {
+            ranges.push((at, at + drawn, u.clone()));
+        }
+        at += drawn;
     }
     let (pos, galley, resp) = egui::Label::new(job).sense(Sense::click()).layout_in_ui(ui);
     ui.painter().galley(pos, galley.clone(), color);
@@ -384,7 +400,7 @@ pub(super) fn inset(ui: &mut Ui, f: impl FnOnce(&mut Ui)) -> egui::Response {
         .response
 }
 
-pub(super) fn short(s: &str, n: usize) -> String {
+pub(crate) fn short(s: &str, n: usize) -> String {
     let one: String = s.split_whitespace().collect::<Vec<_>>().join(" ");
     if one.chars().count() > n {
         format!("{}…", one.chars().take(n).collect::<String>().trim_end())

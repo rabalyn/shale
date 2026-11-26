@@ -409,6 +409,9 @@ mod tests {
                     "social-import",
                     "social-thread",
                     "social-notifications",
+                    "chat",
+                    "chat-rooms",
+                    "chat-thread",
                     "search",
                     "start",
                 ];

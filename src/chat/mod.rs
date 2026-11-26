@@ -1,0 +1,405 @@
+//! Chat (Matrix): the reading side of an embedded chat client, built against a source that is
+//! not the network (CHAT-100…, #761, epic #764).
+//!
+//! The module has no SDK types and is always compiled. What a Matrix client delivers is a
+//! [`ChatSource`]: the window sends it [`ChatCommand`]s and drains its [`ChatUpdate`]s every
+//! frame, neither ever waits (CHAT-101). The real source (the Matrix SDK on a background thread,
+//! #759) maps the SDK's room list and timelines onto these types; [`fake`] is the made-up one
+//! that tests, the demo and the screenshots use.
+//!
+//! - `mod.rs` (this file): the data model and the source's interface.
+//! - `rooms`: the room list and its tree (spaces, direct messages, other rooms).
+//! - `timeline`: a room's or a thread's items and the reducer that applies diffs to them.
+//! - `state`: [`state::ChatState`], the sub-state of the window: the accounts, their sources,
+//!   what they delivered and the media cache.
+//! - `media`: decrypted attachments and pictures, cached on disk, shown as textures.
+//! - `view` (the tab), `item_ui` (one timeline item), `sidebar_pane`, `accounts_ui` (settings).
+//!
+//! Read-only: nothing is sent to a server. Sending will add variants to [`ChatCommand`].
+
+pub mod accounts_ui;
+pub mod fake;
+pub mod item_ui;
+pub mod media;
+pub mod rooms;
+pub mod sidebar_pane;
+pub mod state;
+pub mod timeline;
+pub mod view;
+#[cfg(test)]
+mod view_tests;
+
+use serde::{Deserialize, Serialize};
+use std::sync::Arc;
+
+/// What a source calls when it has an update ready, so that the window draws a frame and drains
+/// it. Cheap to call from any thread.
+pub type Waker = Arc<dyn Fn() + Send + Sync>;
+
+/// An account as the settings file holds it. A real account's session is kept elsewhere (the
+/// keyring, #759); nothing secret is here.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ChatAccountEntry {
+    /// any unique text, e.g. "matrix:@ada:demo.test"
+    pub id: String,
+    /// "@ada:demo.test"
+    pub user_id: String,
+    /// the https address of the homeserver
+    pub homeserver: String,
+    pub display_name: String,
+    /// a made-up account that talks to the fake source (no network)
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub demo: bool,
+}
+
+/// What a tab of the chat view shows: a room of an account. Saved in `state.json` with the tabs.
+#[derive(Clone, Debug, PartialEq, Eq, Hash, Default, Serialize, Deserialize)]
+pub struct ChatRef {
+    pub account: String,
+    pub room: String,
+}
+
+/// Names a media file (the Matrix `mxc://` address, or whatever the source needs to fetch it).
+#[derive(Clone, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub struct MediaKey(pub String);
+
+/// Where an account's connection is.
+#[derive(Clone, Debug, PartialEq, Eq, Default)]
+pub enum SyncState {
+    /// not connected (also: no source at all)
+    #[default]
+    Offline,
+    Connecting,
+    Syncing,
+    Error(String),
+}
+
+impl SyncState {
+    pub fn label(&self) -> String {
+        match self {
+            SyncState::Offline => "Offline".into(),
+            SyncState::Connecting => "Connecting…".into(),
+            SyncState::Syncing => "Up to date".into(),
+            SyncState::Error(e) => format!("Sync problem: {e}"),
+        }
+    }
+}
+
+/// Whether this device can read old encrypted messages (#760 fills it; the window shows it).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
+pub enum TrustState {
+    #[default]
+    Unverified,
+    Verified,
+    /// verified, but the message keys are missing: the recovery key is needed
+    NeedsRecoveryKey,
+}
+
+impl TrustState {
+    pub fn label(self) -> &'static str {
+        match self {
+            TrustState::Unverified => "This device is not verified",
+            TrustState::Verified => "This device is verified",
+            TrustState::NeedsRecoveryKey => "Enter the recovery key to read older encrypted messages",
+        }
+    }
+}
+
+/// What the source knows about the account itself. A new snapshot replaces the old one.
+#[derive(Clone, Debug, PartialEq, Eq, Default)]
+pub struct AccountInfo {
+    pub display_name: String,
+    pub avatar: Option<MediaKey>,
+    pub sync: SyncState,
+    pub trust: TrustState,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum RoomKind {
+    Space,
+    Direct,
+    Room,
+}
+
+/// One room (or space) of the room list.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct RoomSummary {
+    pub id: String,
+    pub name: String,
+    pub kind: RoomKind,
+    pub topic: String,
+    /// a space: the ids of its child rooms
+    pub children: Vec<String>,
+    pub unread: u32,
+    /// the unread messages that mention this account
+    pub mentions: u32,
+    pub encrypted: bool,
+    /// unix seconds of the last event
+    pub last_activity: i64,
+    /// the beginning of the last message
+    pub last_message: String,
+    pub avatar: Option<MediaKey>,
+}
+
+/// A change of the room list, by room id.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum RoomDiff {
+    /// the whole list (also when a room is gone)
+    Reset(Vec<RoomSummary>),
+    /// a new room, or a room that changed
+    Upsert(RoomSummary),
+}
+
+/// A timeline: the main one of a room, or one thread of it.
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+pub struct TimelineId {
+    pub room: String,
+    /// the event id of the thread's root
+    pub thread: Option<String>,
+}
+
+impl TimelineId {
+    pub fn room(room: &str) -> TimelineId {
+        TimelineId { room: room.into(), thread: None }
+    }
+    pub fn thread(room: &str, root: &str) -> TimelineId {
+        TimelineId { room: room.into(), thread: Some(root.into()) }
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Sender {
+    pub user_id: String,
+    pub name: String,
+    pub avatar: Option<MediaKey>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum MsgKind {
+    Text,
+    /// "/me waves"
+    Emote,
+    /// a bot's or server's notice
+    Notice,
+    Image,
+    /// anything else that is a file (a video or a sound is one too, for now)
+    File,
+}
+
+/// A picture or a file of a message.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Attachment {
+    pub name: String,
+    pub mime: String,
+    pub size: u64,
+    pub source: MediaKey,
+    /// a small picture to show instead of the whole file
+    pub thumbnail: Option<MediaKey>,
+    /// the picture's size in pixels (0: not known)
+    pub width: u32,
+    pub height: u32,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Message {
+    pub kind: MsgKind,
+    /// the plain text (for a picture or a file: its caption or its name)
+    pub body: String,
+    /// the HTML of a formatted message
+    pub formatted: Option<String>,
+    /// the content is the latest edit
+    pub edited: bool,
+    pub attachment: Option<Attachment>,
+}
+
+/// Why a message cannot be read.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum UtdReason {
+    /// the sender's device has not shared the key with this one (yet)
+    MissingKeys,
+    /// sent before this device was added: its keys are in the key backup
+    Historical,
+    /// the sender's device is not verified, so its keys are not trusted
+    UnverifiedSender,
+    Unknown,
+}
+
+impl UtdReason {
+    pub fn text(self) -> &'static str {
+        match self {
+            UtdReason::MissingKeys => "Unable to decrypt: the sender has not shared the key for this message with this device yet",
+            UtdReason::Historical => "Unable to decrypt: this message was sent before this device was added; its key is in the key backup",
+            UtdReason::UnverifiedSender => "Unable to decrypt: the sender's device is not verified",
+            UtdReason::Unknown => "Unable to decrypt this message",
+        }
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Content {
+    Message(Message),
+    /// "message deleted"
+    Redacted,
+    Undecryptable(UtdReason),
+    /// a membership or room change, as one short line ("Ben joined")
+    State(String),
+}
+
+/// What a message answers.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ReplyTo {
+    pub event_id: String,
+    pub sender: String,
+    /// the beginning of the quoted message (None: not loaded, or deleted)
+    pub preview: Option<String>,
+}
+
+/// A thread root's summary.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ThreadSummary {
+    pub reply_count: u32,
+    pub latest_sender: String,
+    pub latest_preview: String,
+}
+
+/// A reaction key (an emoji) of a message, with who reacted.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Reaction {
+    pub key: String,
+    /// display names
+    pub senders: Vec<String>,
+    /// this account is among them
+    pub own: bool,
+}
+
+/// One event of a timeline. The ids stay on the item: archiving needs them (#762).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct EventItem {
+    pub event_id: String,
+    pub room_id: String,
+    pub sender: Sender,
+    /// unix seconds
+    pub ts: i64,
+    /// sent by this account
+    pub own: bool,
+    pub content: Content,
+    pub reactions: Vec<Reaction>,
+    pub in_reply_to: Option<ReplyTo>,
+    /// the root of the thread this event is part of
+    pub thread_root: Option<String>,
+    /// a thread's root: how many replies it has
+    pub thread: Option<ThreadSummary>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum TimelineItem {
+    Event(Box<EventItem>),
+    /// a divider before the first event of a day (unix seconds of that day's start)
+    DayDivider(i64),
+}
+
+/// A change of a timeline, by position (the shape of the SDK's `VectorDiff`).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum TimelineDiff {
+    /// the whole timeline (also after a gap)
+    Reset(Vec<TimelineItem>),
+    /// newer items at the end
+    Append(Vec<TimelineItem>),
+    /// older items at the start (a page of the history)
+    Prepend(Vec<TimelineItem>),
+    Insert {
+        index: usize,
+        item: TimelineItem,
+    },
+    Set {
+        index: usize,
+        item: TimelineItem,
+    },
+    Remove {
+        index: usize,
+    },
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
+pub enum Pagination {
+    /// more history can be asked for
+    #[default]
+    Idle,
+    Loading,
+    /// the start of the room is reached
+    Done,
+}
+
+/// What the window asks of a source. Sending messages will add variants here.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum ChatCommand {
+    /// start the timeline of a room: the latest items arrive as a `Reset`
+    OpenRoom { room: String },
+    /// start the timeline of a thread
+    OpenThread { room: String, root: String },
+    /// the window does not show this timeline any more
+    CloseTimeline(TimelineId),
+    /// ask for older items: they arrive as a `Prepend`, then `Pagination`
+    Paginate(TimelineId),
+    /// the decrypted bytes of a picture or a file
+    FetchMedia(MediaKey),
+}
+
+/// What a source delivers.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum ChatUpdate {
+    Account(AccountInfo),
+    Rooms(Vec<RoomDiff>),
+    Timeline {
+        id: TimelineId,
+        diffs: Vec<TimelineDiff>,
+    },
+    Pagination {
+        id: TimelineId,
+        state: Pagination,
+    },
+    /// the answer to `FetchMedia`: the decrypted bytes, or why not
+    Media {
+        key: MediaKey,
+        result: Result<Vec<u8>, String>,
+    },
+    /// something went wrong that the person should hear about
+    Error(String),
+}
+
+/// A connection to one account. Both methods return at once (CHAT-101): the window calls them on
+/// its drawing thread. The real source hands the command to its background thread and collects
+/// what that thread sent back; it calls the [`Waker`] it was made with when it has something.
+pub trait ChatSource: Send {
+    fn command(&mut self, cmd: ChatCommand);
+    /// What arrived since the last call, in order.
+    fn poll(&mut self) -> Vec<ChatUpdate>;
+}
+
+/// The source of a real account. The Matrix client is not wired in yet (#759): this build has no
+/// Matrix support, which the accounts then say.
+pub fn connect_real(_entry: &ChatAccountEntry, _wake: Waker) -> Result<Box<dyn ChatSource>, String> {
+    Err("This build has no Matrix support".into())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    // spec: CHAT-104
+    #[test]
+    fn entries_without_the_demo_flag_load_and_a_demo_account_keeps_it() {
+        let e: ChatAccountEntry = serde_json::from_str(r#"{"id":"a","user_id":"@a:x","homeserver":"https://x","display_name":"A"}"#).unwrap();
+        assert!(!e.demo);
+        assert!(!serde_json::to_string(&e).unwrap().contains("demo"));
+        let d = ChatAccountEntry { demo: true, ..e };
+        assert!(serde_json::to_string(&d).unwrap().contains("\"demo\":true"));
+    }
+
+    // spec: CHAT-104
+    #[test]
+    fn a_real_account_says_this_build_has_no_matrix_support() {
+        let e = ChatAccountEntry { id: "a".into(), user_id: "@a:x".into(), homeserver: "https://x".into(), display_name: "A".into(), demo: false };
+        assert_eq!(connect_real(&e, Arc::new(|| {})).err().as_deref(), Some("This build has no Matrix support"));
+    }
+}

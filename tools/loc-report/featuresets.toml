@@ -49,7 +49,7 @@ features = ["social"]
 
 [[set]]
 name = "Chat"
-features = ["matrix"]
+features = ["matrix", "chat"]
 
 [[set]]
 name = "Import & export"

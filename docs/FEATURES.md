@@ -1369,6 +1369,34 @@ key or a passphrase, never looks a key up on the network by itself, and tells yo
 
 - Try it without an account: `shale --screenshot out.png --view social` shows made-up posts.
 
+## Chat: read Matrix rooms (read-only)
+
+![The rooms of a Matrix account](userguide/z_media/screenshots/chat-rooms.png)
+
+![A room with a thread beside it](userguide/z_media/screenshots/chat-thread.png)
+
+- **Settings → Matrix** lists the Matrix accounts. **Add demo account** adds a made-up account with
+  made-up rooms (no server is asked); this build has no Matrix sign-in yet. The first account puts
+  the speech-bubble **Chat** icon in the ribbon (it can be moved to the right sidebar like Mail and
+  Feeds); **Remove** forgets an account (CHAT-104).
+- The **Chat** tab shows one room: its name, topic and "Encrypted", the connection ("Up to
+  date", "Sync problem: …") and what the device still needs ("This device is not verified"). Without a
+  room it lists the rooms of every account: spaces with their rooms, then direct messages, then the
+  other rooms, with unread counts. The sidebar pane has the same tree; Shift or middle click opens a
+  room in a tab of its own (CHAT-109, CHAT-110).
+- A **timeline** has a divider per day, and per message the sender, time and text (links open in the
+  browser), **replies** with the quoted message, "(edited)", "Message deleted", reactions with their
+  counts (who reacted on hover), emotes, notices, short lines for joins and room changes, and
+  "Unable to decrypt" with the reason. Scrolling to the top loads older messages (CHAT-102, CHAT-106).
+- A message that starts a **thread** says how many replies it has; a click opens the thread beside
+  the room, **Close** shuts it (CHAT-108).
+- **Pictures** appear in the message when they have arrived. **Files** show name and size and are
+  fetched only after **Download** (a file of 25 MB or more is marked "Large file"); then **Save to…**
+  copies it where you choose. Decrypted files stay in memory (a bounded cache) and reach a disk only when you save one. Nothing is sent
+  to the server: the chat is read-only (CHAT-100, CHAT-107). Formatted messages keep bold, italic, code and code blocks (SOC-080).
+- Open tabs come back with the others after a restart (CHAT-111). Try it without an account:
+  `shale --screenshot out.png --view chat` (also `chat-rooms`, `chat-thread`).
+
 ## People (contact notes)
 
 ![People list](userguide/z_media/screenshots/people-picker.png)

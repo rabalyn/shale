@@ -46,6 +46,8 @@ pub enum SettingsTab {
     Calendar,
     Mail,
     Social,
+    /// The Matrix accounts of the chat view (CHAT-104).
+    Chat,
     Search,
     Import,
     Data,
@@ -65,7 +67,7 @@ impl SettingsTab {
     }
 
     /// All tabs in the order of the list.
-    pub const ALL: [SettingsTab; 17] = [
+    pub const ALL: [SettingsTab; 18] = [
         SettingsTab::Vault,
         SettingsTab::Editor,
         SettingsTab::Vim,
@@ -76,6 +78,7 @@ impl SettingsTab {
         SettingsTab::Calendar,
         SettingsTab::Mail,
         SettingsTab::Social,
+        SettingsTab::Chat,
         SettingsTab::Search,
         SettingsTab::Import,
         SettingsTab::Data,
@@ -97,6 +100,7 @@ impl SettingsTab {
             SettingsTab::Calendar => "Calendar",
             SettingsTab::Mail => "Mail",
             SettingsTab::Social => "Feeds",
+            SettingsTab::Chat => "Matrix",
             SettingsTab::Search => "Search",
             SettingsTab::Import => "Import",
             SettingsTab::Data => "Data",
@@ -122,6 +126,7 @@ impl SettingsTab {
             SettingsTab::Calendar => "Calendars and the week",
             SettingsTab::Mail => "Fetching and reading mail",
             SettingsTab::Social => "Feeds, new posts and the post search",
+            SettingsTab::Chat => "Matrix accounts of the chat view",
             SettingsTab::Search => "Which sources the search looks in, and the letters that choose one in a query",
             SettingsTab::Import => "What the Import takes in, and what happens to files from outside the vault",
             SettingsTab::Data => "What Shale keeps on disk, and for how long",
@@ -253,6 +258,7 @@ impl ShaleApp {
                     SettingsTab::Calendar => self.calendar_tab(ui, asks),
                     SettingsTab::Mail => self.mail_tab(ui, asks),
                     SettingsTab::Social => self.social_tab(ui, asks),
+                    SettingsTab::Chat => self.chat_tab(ui),
                     SettingsTab::Search => self.search_tab(ui),
                     SettingsTab::Import => self.import_tab(ui),
                     SettingsTab::Data => self.data_tab(ui, asks),

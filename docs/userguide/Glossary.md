@@ -31,6 +31,7 @@ the settings themselves in [[Settings reference]].
 | Feature | What it does | Keys | Section |
 |---|---|---|---|
 | Calendar | Local and CalDAV calendars, events as notes ([[Calendar]]) | none | none |
+| Chat | Read Matrix rooms, threads and files, read-only ([[Chat]]) | none | none |
 | Clear formatting | The button that removes the formatting of the selection ([[Editor]]) | `Alt+X` | Note view |
 | Close a pane | Close the pane with all its tabs ([[Window layout]]) | `Ctrl+Shift+W` | Everywhere |
 | Close a tab | Close the tab ([[Tabs]]) | `Ctrl+W` | Everywhere |

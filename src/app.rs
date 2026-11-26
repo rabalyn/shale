@@ -49,6 +49,8 @@ pub enum View {
     Mail,
     /// Mastodon / Bluesky feeds: the feed of this tab (None: not chosen yet, the last one is shown)
     Social(Option<crate::social::FeedRef>),
+    /// Matrix chat: the room of this tab (None: not chosen yet, the rooms are listed)
+    Chat(Option<crate::chat::ChatRef>),
     /// The text of the settings file (`~/.config/shale/config.toml`), outside every vault (CFG-011)
     SettingsFile,
 }
@@ -195,6 +197,9 @@ mod link_preview;
 mod mail;
 mod outside_copy;
 pub(crate) use outside_copy::OUTSIDE_COPY;
+mod chat;
+#[cfg(test)]
+mod chat_tests;
 mod outside_open;
 pub mod panes;
 mod pick;
@@ -399,6 +404,11 @@ pub enum Action {
     },
     /// open a post found by the search in its feed, in a new tab (SOC-035)
     OpenPost(Box<crate::social::post_index::PostHit>),
+    /// open a room of the sidebar's Chat pane in a chat tab (CHAT-109)
+    OpenChat {
+        chat: crate::chat::ChatRef,
+        new_tab: bool,
+    },
     /// open a mail found by the search in the mail view (NAV-025)
     OpenMail(Box<crate::mail::db::MessageSummary>),
     CloseTab(usize),
@@ -517,6 +527,8 @@ pub struct ShaleApp {
     pub cal: crate::calendar::ui::CalendarUi,
     /// the feed view (Mastodon / Bluesky)
     pub social: crate::social::state::SocialState,
+    /// the chat view (Matrix, read-only)
+    pub chat: crate::chat::state::ChatState,
     /// for background jobs to wake the window up when they finish
     pub(crate) ctx: Option<egui::Context>,
     /// drag and drop: where things can be dropped, what is dragged over the window, drops being read
@@ -809,6 +821,7 @@ impl ShaleApp {
                 }
                 s
             },
+            chat: crate::chat::state::ChatState::new(),
             ctx: None,
             drag: drops::DragState::default(),
             tag_learner: crate::import::tagwords::TagLearner::new(),
@@ -938,6 +951,8 @@ impl ShaleApp {
                 self.social.index.add(&demo.account.id, "home", &crate::social::demo::posts());
             }
             Some("tasks") => self.show_view(View::Tasks, false),
+            // the chat view with the made-up Matrix account: its rooms, a room, or a room with a thread beside it
+            Some(v @ ("chat" | "chat-rooms" | "chat-thread")) => self.show_chat_demo(v),
             // the settings file tab with the text of the settings in use (a screenshot run keeps no file, so there is nothing to read)
             Some("settings-file") => {
                 self.sf.text = self.cfg.file_text();
@@ -1191,6 +1206,8 @@ impl ShaleApp {
                 }
             } else if let Some(kind) = &st.view {
                 self.restore_view_tab(kind, st, new_tab);
+            } else if let Some(c) = st.chat.as_ref().filter(|c| self.cfg.chat_accounts.iter().any(|e| e.id == c.account)) {
+                self.show_view(View::Chat(Some(c.clone())), new_tab);
             } else if let Some(f) = &st.feed {
                 // (the account must still exist)
                 if self.cfg.social_accounts.iter().any(|e| e.account.id == f.account) {
@@ -2941,6 +2958,7 @@ impl ShaleApp {
                 Action::OpenCalendarDay(day) => self.open_calendar_day(day),
                 Action::OpenVaultSettings => self.open_settings(SettingsTab::Vault),
                 Action::OpenPost(hit) => self.open_post_hit(&hit),
+                Action::OpenChat { chat, new_tab } => self.open_chat_room(chat, new_tab),
                 Action::OpenFeedPost { feed, post } => self.open_feed_post(feed, &post),
                 Action::OpenMail(msg) => self.open_mail_hit(*msg),
                 Action::OpenCalendarEvent(occ) => self.open_calendar_event(*occ),
@@ -3572,6 +3590,7 @@ impl ShaleApp {
             self.layout(ui);
         }
         self.social_tick(ui.ctx());
+        self.chat_tick(ui.ctx());
         self.link_preview_ui(ui);
         self.modals(ui);
         self.formula_menu_tick(ui.ctx());

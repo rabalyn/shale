@@ -1,0 +1,382 @@
+//! The chat tab and the sidebar pane drawn headless: the items of every kind, media, threads,
+//! pagination, the states of the account, and that nothing waits for the source.
+
+use super::fake::{self, DEV, THREAD_ROOT};
+use super::sidebar_pane::ChatPane;
+use super::state::testing::{entry, Script};
+use super::state::ChatState;
+use super::timeline::text_event;
+use super::view::{self, Ask, TabCtx};
+use super::*;
+use eframe::egui::{self, Event, Modifiers, PointerButton, Pos2, RawInput, Rect, Vec2};
+use std::time::{Duration, Instant};
+
+fn collect_text(shape: &egui::Shape, out: &mut Vec<String>) {
+    match shape {
+        egui::Shape::Text(t) => out.push(t.galley.text().to_string()),
+        egui::Shape::Vec(v) => v.iter().for_each(|s| collect_text(s, out)),
+        _ => {}
+    }
+}
+
+/// The chat tab in a tall window, one frame at a time.
+struct H {
+    ctx: egui::Context,
+    t: f64,
+    st: ChatState,
+    entries: Vec<ChatAccountEntry>,
+    chat: Option<ChatRef>,
+    text: Vec<String>,
+    dir: test_dir::TestDir,
+}
+
+impl H {
+    fn with(tag: &str, entries: Vec<ChatAccountEntry>, chat: Option<ChatRef>, delay: Duration) -> H {
+        let dir = test_dir::TestDir::new(tag);
+        let ctx = egui::Context::default();
+        crate::theme::install_fonts(&ctx);
+        let mut st = ChatState::new();
+        st.set_ctx(&ctx);
+        st.demo_delay = delay;
+        st.sync_accounts(&entries);
+        H { ctx, t: 0.0, st, entries, chat, text: vec![], dir }
+    }
+
+    fn demo(tag: &str, room: Option<&str>) -> H {
+        let e = fake::entry();
+        let chat = room.map(|r| ChatRef { account: e.id.clone(), room: r.into() });
+        H::with(tag, vec![e], chat, Duration::ZERO)
+    }
+
+    /// A tab on a state with a scripted source (`!a` is its one room, once the list is pushed).
+    fn scripted(tag: &str) -> (H, Script) {
+        let dir = test_dir::TestDir::new(tag);
+        let ctx = egui::Context::default();
+        crate::theme::install_fonts(&ctx);
+        let (st, script) = super::state::testing::state_with("ada");
+        st.set_ctx(&ctx);
+        let e = st.accounts[0].entry.clone();
+        let chat = Some(ChatRef { account: e.id.clone(), room: "!a".into() });
+        (H { ctx, t: 0.0, st, entries: vec![e], chat, text: vec![], dir }, script)
+    }
+
+    fn frame(&mut self, events: Vec<Event>) -> Vec<Ask> {
+        self.t += 0.05;
+        self.st.poll();
+        let raw = RawInput { screen_rect: Some(Rect::from_min_size(Pos2::ZERO, Vec2::new(1100.0, 4000.0))), time: Some(self.t), events, ..Default::default() };
+        let tab = TabCtx { chat: self.chat.clone() };
+        let mut asks = vec![];
+        let mut out = self.ctx.run_ui(raw, |ui| {
+            egui::CentralPanel::default().show(ui, |ui| asks = view::show(ui, &mut self.st, &self.entries, &tab));
+        });
+        out.textures_delta.clear();
+        self.text.clear();
+        for s in &out.shapes {
+            collect_text(&s.shape, &mut self.text);
+        }
+        asks
+    }
+
+    fn has(&self, s: &str) -> bool {
+        self.text.iter().any(|t| t == s)
+    }
+
+    fn has_part(&self, s: &str) -> bool {
+        self.text.iter().any(|t| t.contains(s))
+    }
+
+    fn rect(&self, key: &str) -> Option<Rect> {
+        self.st.rects.iter().rev().find(|r| r.0 == key).map(|r| r.1)
+    }
+
+    /// Frames until `until` is true.
+    fn settle(&mut self, what: &str, until: impl Fn(&H) -> bool) {
+        let end = Instant::now() + Duration::from_secs(15);
+        loop {
+            self.frame(vec![]);
+            if until(self) {
+                return;
+            }
+            assert!(Instant::now() < end, "never: {what}; painted: {:?}", self.text);
+            std::thread::sleep(Duration::from_millis(10));
+        }
+    }
+
+    fn click(&mut self, key: &str) -> Vec<Ask> {
+        let p = self.rect(key).unwrap_or_else(|| panic!("no {key}: {:?}", self.st.rects.iter().map(|r| &r.0).collect::<Vec<_>>())).center();
+        let b = |pressed| Event::PointerButton { pos: p, button: PointerButton::Primary, pressed, modifiers: Modifiers::NONE };
+        let mut asks = self.frame(vec![Event::PointerMoved(p)]);
+        asks.extend(self.frame(vec![b(true)]));
+        asks.extend(self.frame(vec![b(false)]));
+        asks.extend(self.frame(vec![]));
+        asks
+    }
+
+    fn event_id(&self, id: &TimelineId, f: impl Fn(&EventItem) -> bool) -> String {
+        self.st.timeline(&self.entries[0].id, id).unwrap().events().find(|e| f(e)).expect("no such event").event_id.clone()
+    }
+}
+
+fn attachment_named(name: &'static str) -> impl Fn(&EventItem) -> bool {
+    move |e| matches!(&e.content, Content::Message(m) if m.attachment.as_ref().is_some_and(|a| a.name == name))
+}
+
+// spec: CHAT-106, CHAT-012
+#[test]
+fn chat_106_a_room_shows_every_kind_of_item() {
+    let mut h = H::demo("chat-items", Some(DEV));
+    h.settle("the last message", |h| h.has("Merged. The release candidate is on its way."));
+    h.settle("the first page of history", |h| h.has_part("Older message"));
+    assert!(h.has("Development") && h.has("Encrypted") && h.has("Builds, reviews and releases"), "the header with the room's name and topic: {:?}", h.text);
+    // a formatted message as text with links, a reply with its quote, an edit, a deletion
+    assert!(h.has("Release plan: see the plan, then run cargo test."), "{:?}", h.text);
+    assert!(h.has_part("↩ Ben Weber: Release plan: see the plan, then run cargo test."), "the quoted message");
+    assert!(h.has("Agreed, the plan covers the migration too."));
+    assert!(h.has("Standup is at 10:30 now (moved from 10:00).") && h.has("(edited)"));
+    assert!(h.has("Message deleted"));
+    // reactions: the key and the count, the senders on hover
+    assert!(h.has("👍 2") && h.has("🎉 2") && h.has("🚀 1"), "{:?}", h.text);
+    // an emote, a notice, a state line, an undecryptable message with its reason
+    assert!(h.has("* Ben Weber waves at everyone"));
+    assert!(h.has("Build #812 passed (14 tests added)"));
+    assert!(h.has("Carla Ruiz joined the room"));
+    assert!(h.has(UtdReason::MissingKeys.text()));
+    // what arrives while the room is open: a new message, a room change before it, its reaction
+    assert!(h.has("Anyone free for a quick review?") && h.has("Ben Weber changed the topic") && h.has("👀 1"), "{:?}", h.text);
+    // a thread's root says how many replies it has; the replies are not in the room
+    assert!(h.has("3 replies · Ben Weber: Thanks, merging after lunch."));
+    assert!(!h.has("I can take it this afternoon."));
+    // attachments: a picture, a file, a large file (not fetched by itself)
+    assert!(h.has("📄 report.pdf") && h.has("2 MB"), "{:?}", h.text);
+    assert!(h.has("Large file, 850 MB"));
+    assert!(h.st.media.peek(&h.entries[0].id, &MediaKey(fake::LARGE.into())).is_none(), "a large file is not downloaded until asked");
+    // days are divided, and every item keeps its ids
+    assert!(h.has("Today") || h.has("Yesterday"), "{:?}", h.text);
+    let ids = h.st.timeline(&h.entries[0].id, &TimelineId::room(DEV)).unwrap();
+    assert!(ids.events().all(|e| e.room_id == DEV && e.event_id.starts_with('$')));
+    assert!(h.rect(&format!("item:{THREAD_ROOT}")).is_some());
+}
+
+// spec: CHAT-107
+#[test]
+fn chat_107_pictures_come_in_lazily_a_missing_one_says_why_and_a_file_is_saved_locally_after_a_download() {
+    let mut h = H::demo("chat-media", Some(DEV));
+    let account = h.entries[0].id.clone();
+    h.settle("the picture", |h| h.rect("picture:mxc://demo.test/graph").is_some());
+    h.settle("the missing one", |h| h.rect("picture-failed:mxc://demo.test/old-photo").is_some());
+    assert!(h.has_part("Could not load old-photo.jpg: The file is not on the server any more (404)"), "{:?}", h.text);
+    assert!(h.rect("picture-loading:mxc://demo.test/graph").is_none());
+    // the file waits for a click, then it is fetched, then it can be saved
+    let id = h.event_id(&TimelineId::room(DEV), attachment_named("report.pdf"));
+    assert!(h.rect(&format!("save:{id}")).is_none());
+    // (pictures arriving move the layout: a click that missed is made again)
+    let report =
+        h.st.timeline(&account, &TimelineId::room(DEV))
+            .unwrap()
+            .events()
+            .find_map(|e| {
+                matches!(&e.content, Content::Message(m) if m.attachment.as_ref().is_some_and(|a| a.name == "report.pdf")).then(|| if let Content::Message(m) = &e.content { m.attachment.clone().unwrap().source } else { unreachable!() })
+            })
+            .unwrap();
+    for _ in 0..10 {
+        if h.st.media.peek(&account, &report).is_some() {
+            break;
+        }
+        h.click(&format!("download:{id}"));
+    }
+    h.settle("the file", |h| h.rect(&format!("save:{id}")).is_some());
+    assert!(h.rect(&format!("download:{id}")).is_none());
+    h.click(&format!("save:{id}"));
+    assert_eq!(h.st.saves.len(), 1, "the picker was asked");
+    let key = h.st.saves.keys().next().unwrap().clone();
+    let dest = h.dir.join("report.pdf");
+    h.st.complete_save(&key, &dest);
+    assert_eq!(std::fs::read(&dest).unwrap(), b"%PDF-1.4 a made-up report");
+    assert!(h.st.messages.iter().any(|m| m.starts_with("Saved ")));
+    // decrypted media is in memory only: the one file on disk is the one saved by choice
+    assert_eq!(h.st.media.peek(&account, &MediaKey("mxc://demo.test/graph-thumb".into())), Some(super::media::MediaState::Ready));
+    assert_eq!(std::fs::read_dir(&*h.dir).unwrap().count(), 1);
+}
+
+// spec: CHAT-108
+#[test]
+fn chat_108_a_thread_opens_beside_the_room_and_closes_again() {
+    let mut h = H::demo("chat-thread", Some(DEV));
+    h.settle("the thread root", |h| h.rect(&format!("thread:{THREAD_ROOT}")).is_some());
+    h.click(&format!("thread:{THREAD_ROOT}"));
+    h.settle("the replies", |h| h.has("Please also look at the cache keys."));
+    assert!(h.has("I can take it this afternoon.") && h.has("Thanks, merging after lunch.") && h.has("Thread"));
+    assert_eq!(h.st.rects.iter().filter(|r| r.0 == format!("thread:{THREAD_ROOT}")).count(), 1, "in the thread the root has no summary to open");
+    h.click("thread-close");
+    assert!(h.st.open_threads.is_empty());
+    assert!(!h.has("Please also look at the cache keys."));
+}
+
+// spec: CHAT-109
+#[test]
+fn chat_109_without_a_room_the_tab_lists_the_rooms_and_a_click_opens_one() {
+    let mut h = H::demo("chat-start", None);
+    h.settle("the rooms", |h| h.has("Direct messages"));
+    for t in ["Shale team  (4)", "Home", "Rooms", "# Development", "# Design", "# Garden", "# Random", "@ Ben Weber", "@ Carla Ruiz"] {
+        assert!(h.has(t), "{t}: {:?}", h.text);
+    }
+    assert!(h.has("Ada Demo · Up to date"));
+    assert!(h.has_part("(4)") || h.has_part("(3)"), "the unread count of a group: {:?}", h.text);
+    let asks = h.click(&format!("room:{DEV}"));
+    assert_eq!(asks, [Ask::Open { chat: ChatRef { account: h.entries[0].id.clone(), room: DEV.into() }, new_tab: false }]);
+    // a room that is not in the list any more
+    h.chat = Some(ChatRef { account: h.entries[0].id.clone(), room: "!gone:demo.test".into() });
+    h.frame(vec![]);
+    assert!(h.has("This room is not in the list any more. Choose another."));
+}
+
+// spec: CHAT-109
+#[test]
+fn chat_109_without_an_account_the_tab_offers_to_add_one_and_a_real_account_says_why_it_is_not_connected() {
+    let mut h = H::with("chat-none", vec![], None, Duration::ZERO);
+    h.frame(vec![]);
+    assert!(h.has("No Matrix account yet."));
+    assert_eq!(h.click("add-account"), [Ask::Accounts]);
+    let mut h = H::with("chat-real", vec![entry("ben")], None, Duration::ZERO);
+    h.frame(vec![]);
+    assert!(h.has("BEN · Sync problem: This build has no Matrix support"), "{:?}", h.text);
+    assert!(h.has("No connection."));
+    // a tab of a room of such an account says so instead of waiting for messages
+    h.chat = Some(ChatRef { account: entry("ben").id, room: "!a".into() });
+    h.frame(vec![]);
+    assert!(h.has("No connection: This build has no Matrix support") && !h.has("Loading messages…"), "{:?}", h.text);
+}
+
+// spec: CHAT-110
+#[test]
+fn chat_110_the_state_of_the_connection_and_of_the_device_is_shown() {
+    let (mut h, s) = H::scripted("chat-trust");
+    let room = |id: &str| RoomDiff::Reset(vec![super::rooms::room(id, "Room A", RoomKind::Room, 5)]);
+    s.push(ChatUpdate::Rooms(vec![room("!a")]));
+    let info = |sync, trust| ChatUpdate::Account(AccountInfo { display_name: "Ada".into(), avatar: None, sync, trust });
+    s.push(info(SyncState::Connecting, TrustState::Unverified));
+    h.frame(vec![]);
+    assert!(h.has("Ada · Connecting…") && h.has(TrustState::Unverified.label()), "{:?}", h.text);
+    s.push(info(SyncState::Syncing, TrustState::NeedsRecoveryKey));
+    h.frame(vec![]);
+    assert!(h.has("Ada · Up to date") && h.has(TrustState::NeedsRecoveryKey.label()));
+    s.push(info(SyncState::Error("boom".into()), TrustState::Verified));
+    h.frame(vec![]);
+    assert!(h.has("Ada · Sync problem: boom") && !h.has_part("verified"));
+    s.push(info(SyncState::Offline, TrustState::Verified));
+    h.frame(vec![]);
+    assert!(h.has("Ada · Offline"));
+}
+
+// spec: CHAT-102
+#[test]
+fn chat_102_older_items_are_asked_for_when_the_top_is_reached_one_page_at_a_time_until_the_start() {
+    let (mut h, s) = H::scripted("chat-pages");
+    let tl = TimelineId::room("!a");
+    let pages = |s: &Script| s.commands().iter().filter(|c| matches!(c, ChatCommand::Paginate(_))).count();
+    s.push(ChatUpdate::Rooms(vec![RoomDiff::Reset(vec![super::rooms::room("!a", "Room A", RoomKind::Room, 5)])]));
+    h.frame(vec![]);
+    assert_eq!(s.commands(), [ChatCommand::OpenRoom { room: "!a".into() }]);
+    assert!(h.has("Loading messages…"), "the first items are on their way");
+    s.push(ChatUpdate::Timeline { id: tl.clone(), diffs: vec![TimelineDiff::Reset(vec![text_event("$5", 50, "five"), text_event("$6", 60, "six")])] });
+    s.push(ChatUpdate::Pagination { id: tl.clone(), state: Pagination::Idle });
+    h.frame(vec![]);
+    assert_eq!(pages(&s), 1, "the top is on screen: the first page is asked for");
+    h.frame(vec![]);
+    h.frame(vec![]);
+    assert_eq!(pages(&s), 1, "not again while it is on its way");
+    assert!(h.has("Loading earlier messages…"));
+    s.push(ChatUpdate::Timeline { id: tl.clone(), diffs: vec![TimelineDiff::Prepend(vec![text_event("$3", 30, "three"), text_event("$4", 40, "four")])] });
+    s.push(ChatUpdate::Pagination { id: tl.clone(), state: Pagination::Idle });
+    h.frame(vec![]);
+    h.frame(vec![]);
+    assert_eq!(pages(&s), 2);
+    s.push(ChatUpdate::Timeline { id: tl.clone(), diffs: vec![TimelineDiff::Prepend(vec![text_event("$1", 10, "one")])] });
+    s.push(ChatUpdate::Pagination { id: tl, state: Pagination::Done });
+    for _ in 0..3 {
+        h.frame(vec![]);
+    }
+    assert_eq!(pages(&s), 2, "the start is reached");
+    assert!(h.has("This is the start of the conversation.") && h.has("one") && h.has("six"));
+    // an item that arrives later is shown too (a live update)
+    s.push(ChatUpdate::Timeline { id: TimelineId::room("!a"), diffs: vec![TimelineDiff::Append(vec![text_event("$7", 70, "seven")])] });
+    h.frame(vec![]);
+    assert!(h.has("seven"));
+}
+
+// spec: CHAT-101
+#[test]
+fn chat_101_the_window_keeps_drawing_while_the_source_is_slow() {
+    let e = fake::entry();
+    let mut h = H::with("chat-slow", vec![e.clone()], Some(ChatRef { account: e.id, room: DEV.into() }), Duration::from_millis(800));
+    h.frame(vec![]);
+    let start = Instant::now();
+    let mut slowest = Duration::ZERO;
+    while !h.has("Merged. The release candidate is on its way.") && start.elapsed() < Duration::from_secs(20) {
+        let t = Instant::now();
+        h.frame(vec![]);
+        slowest = slowest.max(t.elapsed());
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    assert!(h.has("Merged. The release candidate is on its way."), "the answer came in the end");
+    assert!(start.elapsed() >= Duration::from_millis(800), "it took its time");
+    assert!(slowest < Duration::from_millis(500), "no frame waited for the source: {slowest:?}");
+}
+
+/// The sidebar pane drawn alone.
+fn pane_frame(ctx: &egui::Context, t: &mut f64, pane: &mut ChatPane, st: &ChatState, entries: &[ChatAccountEntry], events: Vec<Event>) -> (Option<super::sidebar_pane::Pick>, Vec<String>) {
+    *t += 0.05;
+    let raw = RawInput { screen_rect: Some(Rect::from_min_size(Pos2::ZERO, Vec2::new(300.0, 900.0))), time: Some(*t), events, ..Default::default() };
+    let mut pick = None;
+    let mut out = ctx.run_ui(raw, |ui| {
+        egui::CentralPanel::default().show(ui, |ui| pick = pane.show(ui, st, entries));
+    });
+    out.textures_delta.clear();
+    let mut text = vec![];
+    for s in &out.shapes {
+        collect_text(&s.shape, &mut text);
+    }
+    (pick, text)
+}
+
+// spec: CHAT-109
+#[test]
+fn chat_109_the_sidebar_pane_lists_accounts_spaces_and_rooms_and_a_click_picks_a_room() {
+    let ctx = egui::Context::default();
+    crate::theme::install_fonts(&ctx);
+    let mut st = ChatState::new();
+    st.set_ctx(&ctx);
+    let mut pane = ChatPane::default();
+    let mut t = 0.0;
+    let (pick, text) = pane_frame(&ctx, &mut t, &mut pane, &st, &[], vec![]);
+    assert!(pick.is_none() && text.iter().any(|s| s.starts_with("No chat account yet")));
+    let (demo, ben) = (fake::entry(), entry("ben"));
+    st.sync_accounts(&[demo.clone(), ben.clone()]);
+    let end = Instant::now() + Duration::from_secs(10);
+    while !st.account(&demo.id).unwrap().rooms.loaded && Instant::now() < end {
+        st.poll();
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    let entries = [demo.clone(), ben.clone()];
+    let (_, text) = pane_frame(&ctx, &mut t, &mut pane, &st, &entries, vec![]);
+    for want in ["Ada Demo", "BEN", "Shale team  (4)", "Direct messages", "# Development", "@ Ben Weber"] {
+        assert!(text.iter().any(|s| s == want), "{want}: {text:?}");
+    }
+    // a click on a room picks it
+    let at = pane.rects.iter().find(|r| r.0 == format!("room:{DEV}")).map(|r| r.1.center()).expect("the room is listed");
+    let b = |pressed| Event::PointerButton { pos: at, button: PointerButton::Primary, pressed, modifiers: Modifiers::NONE };
+    pane_frame(&ctx, &mut t, &mut pane, &st, &entries, vec![Event::PointerMoved(at)]);
+    pane_frame(&ctx, &mut t, &mut pane, &st, &entries, vec![b(true)]);
+    let (pick, _) = pane_frame(&ctx, &mut t, &mut pane, &st, &entries, vec![b(false)]);
+    let pick = pick.expect("a click picks the room");
+    assert_eq!((pick.chat, pick.new_tab), (ChatRef { account: demo.id.clone(), room: DEV.into() }, false));
+    // the second account
+    let at = pane.rects.iter().find(|r| r.0 == format!("chatpane:account:{}", ben.id)).map(|r| r.1.center()).expect("the account chip");
+    let b = |pressed| Event::PointerButton { pos: at, button: PointerButton::Primary, pressed, modifiers: Modifiers::NONE };
+    pane_frame(&ctx, &mut t, &mut pane, &st, &entries, vec![Event::PointerMoved(at)]);
+    pane_frame(&ctx, &mut t, &mut pane, &st, &entries, vec![b(true)]);
+    pane_frame(&ctx, &mut t, &mut pane, &st, &entries, vec![b(false)]);
+    let (_, text) = pane_frame(&ctx, &mut t, &mut pane, &st, &entries, vec![]);
+    assert_eq!(pane.account.as_deref(), Some(ben.id.as_str()));
+    assert!(text.iter().any(|s| s == "No connection."), "{text:?}");
+}
