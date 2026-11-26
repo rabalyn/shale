@@ -33,4 +33,19 @@ Here it is, made from the pictures of this guide:
 
 The note stays plain Markdown: Obsidian and GitHub show the same lines as a quote with all the pictures, and Shale's exports (PDF, LaTeX, Word and the Hugo site, see [[PDF]] and [[Publishing a vault]]) print or publish every picture in order, the title in bold and each caption below its picture. A `[!carousel]` line with no picture after it, and any other quote or callout, stays an ordinary quote. The editor has the same carousel in its rendered state: one picture with the buttons below it. While the cursor is in the quote its lines are shown as written so you can edit them, and ← and → work under the pointer only while the text does not have the keyboard.
 
+# Comments
+
+Text between two percent-sign pairs is a **comment**, a remark for yourself, as in Obsidian: `%%like this%%` inside a line, or a block over several lines with the two marks on lines of their own:
+
+```markdown
+This is shown. %%This is not.%%
+
+%%
+A longer remark,
+over several lines.
+%%
+```
+
+The reading view does not show a comment, and **no export has it**: not the PDF, the LaTeX and Word files, the Hugo site (see [[Publishing a vault]]) or a book (see [[PDF]]). So a private note to yourself cannot end up in a published page. The editor shows a comment dimmed. A comment is not looked at inside code (an inline `%%` in backticks or a fenced block stays as it is), and a `%%` without a second one to close it is plain text. A link inside a comment does not count as a link (no backlink, no graph edge), while search still finds the words of a comment. The note itself is not changed; delete the marks to show the text again.
+
 #userguide #reading

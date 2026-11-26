@@ -130,8 +130,6 @@ pub fn prepare_text(text: &str, resolve: &dyn Fn(&str) -> Option<String>) -> Str
 /// An embed of a formula SVG (`formula` gives the TeX of a target that is one) is written as math, which
 /// pandoc makes Word math of (DOCX-019).
 pub fn prepare_text_with(text: &str, resolve: &dyn Fn(&str) -> Option<String>, formula: &dyn Fn(&str) -> Option<String>) -> String {
-    // a carousel of images shows every image, with its caption (DOCX-018)
-    let text = &*crate::carousel::flatten(text);
     let mut out = String::with_capacity(text.len());
     let mut open: Option<(char, usize)> = None;
     for line in text.split_inclusive('\n').skip(crate::markdown::front_matter_lines(text)) {
@@ -206,6 +204,8 @@ pub struct Job {
 impl Job {
     /// The export of `text`, the text of the note `rel` as the window has it. `original`: the template, as [`original_of`] gives it; `toc_break`: a page break after the table of contents.
     pub fn new(pandoc: PathBuf, vault: &Vault, rel: &Path, text: &str, original: Option<&Path>, toc: bool, toc_break: bool) -> Job {
+        // the comments are gone, a carousel of images shows every image, with its caption (DOCX-020, DOCX-018)
+        let text = &*crate::markdown::export_prep::prepare_for_export(text);
         let thesis = thesis::prepare(vault, rel, text);
         let svg_tex = |target: &str| {
             let abs = crate::math::svg::is_svg_target(target).then(|| vault.resolve(target, Some(rel)).map(|p| vault.abs(&p))).flatten()?;
