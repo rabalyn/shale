@@ -164,6 +164,15 @@ fn tex_044_an_at_sign_that_is_no_citation_stays_text() {
 
 // spec: TEX-044
 #[test]
+fn tex_044_a_link_whose_text_starts_with_an_at_sign_is_a_link_and_no_citation() {
+    // ADR-0039 rule 5 (#701), also after another link
+    let t = tex(&with_bib("See [a](https://example.org/a) [@knuth1984](https://example.org/k) and [@knuth1984].\n"));
+    assert_eq!(t.matches("\\autocite").count(), 1, "only the bracket without a link is a citation: {t}");
+    assert!(t.contains("https://example.org/k"), "the link is kept: {t}");
+}
+
+// spec: TEX-044
+#[test]
 fn tex_044_citations_without_a_bibliography_and_unknown_keys_are_text_and_a_warning() {
     let d = note("See [@knuth1984].\n");
     assert!(!d.tex.contains("\\autocite") && !d.tex.contains("biblatex") && d.tex.contains("[@knuth1984]"), "{}", d.tex);

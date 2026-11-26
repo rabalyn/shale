@@ -97,6 +97,18 @@ fn pdf_032_references_are_word_and_number_citations_are_formatted_and_both_link_
 
 // spec: PDF-032
 #[test]
+fn pdf_032_a_link_whose_text_starts_with_an_at_sign_is_a_link_and_no_citation() {
+    // ADR-0039 rule 5 (#701), also after another link: only [@b] is cited, so only Schulz is listed
+    let note = "---\nbibliography: refs.bib\n---\nSee [the site](https://example.org) [@a](https://example.org/a) and [@b].\n";
+    let (v, _d) = vault_with("link-at", &[("N.md", note)]);
+    let (bytes, _) = export(&v, "N.md", &plain());
+    let t = drawn(&bytes);
+    assert!(t.contains("@a"), "the link text is printed as written: {t}");
+    assert!(t.contains("Schulz") && !t.contains("Meier"), "{t}");
+}
+
+// spec: PDF-032
+#[test]
 fn pdf_032_the_bibliography_is_at_the_end_or_at_its_marker_and_in_the_contents() {
     let end = "---\nbibliography: refs.bib\nlanguage: de\n---\n# Kapitel\n\nSiehe [@b].\n\nSchluss.\n";
     let marked = "---\nbibliography: refs.bib\n---\n# Chapter\n\nSee [@a].\n\n<!-- shale: bibliography -->\n\nAfter marker.\n";
