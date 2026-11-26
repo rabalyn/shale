@@ -51,6 +51,11 @@ impl ShaleApp {
         self.open_in_background(&address, &shown, move || crate::opener::open_outside_media(&abs));
     }
 
+    /// Run the commands that show an item in the file manager (VAULT-050) as the task "Opening `shown`…".
+    pub(crate) fn reveal_in_background(&mut self, address: &str, shown: &str, plan: Vec<crate::opener::RevealCommand>) {
+        self.open_in_background(address, shown, move || crate::opener::run_reveal(plan));
+    }
+
     /// Run `f` as the task "Opening `shown`…"; `address` tells which file it is.
     fn open_in_background(&mut self, address: &str, shown: &str, f: impl FnOnce() -> Result<(), String> + Send + 'static) {
         use std::hash::{Hash, Hasher};

@@ -136,6 +136,9 @@ section of Settings → Keybindings that holds them.
   text on the baseline, alone on its line centred as display math); a file changed on disk is shown again. The exports use
   the TeX; the search over everything (NAV-075) finds a formula SVG by its TeX (`\alpha`, `x^2`) and lists the notes that embed it; the PDF draws vector glyphs, the LaTeX export writes `\(…\)` and `\[…\]`, the Word export hands pandoc the
   math (Word math you can edit), and the site copies the SVG as an image sized by its descent.
+  A formula SVG follows a rename or move of its note (a folder too): the file is renamed after the new note name (the
+  date and number kept where free), the links to it are rewritten as for any rename, and the note named inside it is
+  the new one; a file renamed by hand keeps its name, and with "update links" off only the stored note follows.
   The **formula builder** (EDIT-147 to EDIT-149; the Formula… button of the thesis bar) is a dialog with a TeX field,
   a large live preview and the reason when a formula cannot be typeset, an inline/display toggle, **palettes** in tabs
   (Relations, Operators, Arrows, Greek, Other) built from the parser's own tables so that every tile is a symbol Shale
@@ -149,8 +152,8 @@ section of Settings → Keybindings that holds them.
   changes nothing. On a formula SVG the builder shows **"N uses in M notes"** (or "Not used yet", EDIT-152); the line
   opens the board's peek over the dialog on the first use, with the embed marked, and **Previous** and **Next** go
   through all uses ("Use 2 of 5"), wrapping.
-  A **right click on a formula** (EDIT-151; `$…$`, `$$…$$` or a formula SVG, in the editor's preview, the reading view and
-  table cells) opens a menu: **Copy as text** (the TeX with its delimiters), **Copy as image** (a PNG at 4x the 16 px size,
+  A **right click on a formula** (EDIT-151; `$…$`, `$$…$$` or a formula SVG, in the editor's preview, the reading view,
+  table cells (also a cell being edited in the grid) and the outline panel) opens a menu: **Copy as text** (the TeX with its delimiters), **Copy as image** (a PNG at 4x the 16 px size,
   black ink, a white background in a dark theme and a transparent one in a light theme; greyed out with the reason for a
   formula that does not typeset) and **Edit formula…** (the builder on it).
 
@@ -162,6 +165,10 @@ section of Settings → Keybindings that holds them.
 - Lists continue when you press Enter (also numbered lists and to-dos `- [ ]` / `1. [ ]`).
   Tab and Shift+Tab indent list items or change heading levels, and Alt+↑/↓ move lines.
 - Web links (`[text](https://…)`) open in your browser.
+- **Open in file browser** (#746) in the right-click menu of the file list (a folder, a note, a drawing or another
+  file, and the empty space for the vault) shows the item in the system's file manager: a folder is opened, a file
+  is selected in its folder (Finder, Explorer, and on Linux any file manager with the `FileManager1` D-Bus service,
+  otherwise its folder is opened). Only items inside the vault; a failure is a message.
 - Drag notes, drawings, files and folders in the file list to move them into another folder.
   Links that point to them by path are updated.
 

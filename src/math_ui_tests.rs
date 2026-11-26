@@ -53,6 +53,7 @@ impl W {
         let dir = test_dir::TestDir::new(&format!("math-{tag}"));
         std::fs::write(dir.join("A.md"), note).unwrap();
         for (name, bytes) in files {
+            std::fs::create_dir_all(dir.join(name).parent().unwrap()).unwrap();
             std::fs::write(dir.join(name), bytes).unwrap();
         }
         let mut app = ShaleApp::build(Options { screenshot: None, vault: Some(dir.to_path_buf()), view: None, keys: None }, false);
@@ -284,7 +285,7 @@ fn edit_048_the_outline_draws_formulas_in_the_headings() {
         let mut out = ctx.run_ui(raw, |ui| {
             let job = crate::editor::outline_job("Energy $E = mc^2$ and `code`", &[], 14.0);
             assert!(job.text.contains("$E = mc^2$") && !job.text.contains('`'), "the formula's TeX stays (hidden), the markup is gone: {:?}", job.text);
-            crate::editor::outline_label(ui, job, 14.0);
+            crate::editor::outline_label(ui, job, 14.0, None);
         });
         out.textures_delta.clear();
         last = (texts(&out.shapes), pictures(&out.shapes));
@@ -384,7 +385,7 @@ fn edit_146_the_outline_draws_the_tex_of_a_formula_svg_in_a_heading() {
             let _scope = crate::math::svg::Scope::set(embeds.clone());
             let job = crate::editor::outline_job(title, &links, 14.0);
             assert!(job.text.contains("![[f.svg]]"), "the embed stays in the text, hidden: {:?}", job.text);
-            crate::editor::outline_label(ui, job, 14.0);
+            crate::editor::outline_label(ui, job, 14.0, None);
         });
         out.textures_delta.clear();
         last = (texts(&out.shapes), pictures(&out.shapes));
@@ -463,4 +464,32 @@ fn edit_146_a_file_changed_on_disk_is_read_again_and_the_preview_follows() {
     std::fs::write(&path, PLAIN_SVG).unwrap();
     w.hl.frames(&mut w.app, 3);
     assert!(w.look().is_empty());
+}
+
+// spec: VAULT-049, EDIT-146, EDIT-016
+#[test]
+fn vault_049_after_a_rename_of_the_note_the_embed_is_still_drawn_as_the_formula() {
+    let svg = svg_of(r"\frac{a}{b}");
+    let name = "z_media/2026/11/261125_A formula 1.svg";
+    let note = "intro\n\nLet ![[261125_A formula 1.svg]] be real.\n\nlast line\n";
+    let mut w = W::with_files("svg-rename", note, &[(name, &svg)]);
+    w.app.cfg.live_preview = true;
+    w.hl.frames(&mut w.app, 3);
+    assert_eq!(w.look().len(), 1, "drawn before the rename");
+    // the formula is in the EDIT-146 cache under its old name
+    assert!(crate::math::svg::cached(&w.dir.join(name)).is_some());
+    w.app.rename(Path::new("A.md"), "Paper").unwrap();
+    w.hl.frames(&mut w.app, 4);
+    let renamed = "z_media/2026/11/261125_Paper formula 1.svg";
+    assert!(w.dir.join(renamed).is_file() && !w.dir.join(name).exists(), "the file follows its note");
+    assert_eq!(w.app.notes[Path::new("Paper.md")].text, note.replace("A formula", "Paper formula"), "the open buffer has the new link");
+    assert_eq!(std::fs::read_to_string(w.dir.join("Paper.md")).unwrap(), note.replace("A formula", "Paper formula"));
+    let f = crate::math::svg::cached(&w.dir.join(renamed)).expect("read again under the new name");
+    assert_eq!((f.tex.as_str(), f.source.as_str()), (r"\frac{a}{b}", "Paper.md"));
+    assert!(crate::math::svg::cached(&w.dir.join(name)).is_none(), "nothing is left under the old name");
+    // and the embed is still the formula in the window
+    assert_eq!(w.look().len(), 1, "drawn after the rename: {:?}", w.app.notes[Path::new("Paper.md")].text);
+    // the line with the cursor shows the embed as text, with the new name
+    let text = w.app.notes[Path::new("Paper.md")].text.clone();
+    assert!(text.contains("![[261125_Paper formula 1.svg]]"));
 }

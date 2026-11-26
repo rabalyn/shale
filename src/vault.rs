@@ -282,6 +282,22 @@ pub struct LinkUpdate {
     pub changed: Vec<PathBuf>,
     /// canvases that still link to the old name or place (canvases are never written)
     pub canvases: Vec<PathBuf>,
+    /// the formula SVGs of the renamed or moved notes that followed them, by their new paths:
+    /// renamed, or only their `source=` changed (VAULT-049)
+    pub formulas: Vec<PathBuf>,
+    /// the formula SVGs that could not follow, with the reason (VAULT-049); the note's rename was done
+    pub formula_failures: Vec<(PathBuf, String)>,
+}
+
+/// Where the path `p` is after `from` became `to` (`from` a folder when `is_dir`); `None` when it did not move.
+fn moved_path(p: &Path, from: &Path, to: &Path, is_dir: bool) -> Option<PathBuf> {
+    if p == from {
+        Some(to.to_path_buf())
+    } else if is_dir {
+        p.strip_prefix(from).ok().map(|rest| to.join(rest))
+    } else {
+        None
+    }
 }
 
 /// The key a link target, a file name or a vault path is compared by (NET-014): Unicode normal
@@ -1398,6 +1414,89 @@ impl Vault {
     /// moved). After the change, each link that would now resolve somewhere else is rewritten to
     /// the shortest form that resolves to that file. Links that were red are left alone.
     fn relocate(&mut self, from: &Path, to: &Path, update_links: bool) -> io::Result<LinkUpdate> {
+        let is_dir = self.abs(from).is_dir();
+        let formulas = self.formulas_to_follow(from, to, is_dir);
+        let mut done = self.relocate_files(from, to, update_links)?;
+        if !formulas.is_empty() {
+            self.follow_formulas(formulas, update_links, &mut done);
+        }
+        Ok(done)
+    }
+
+    /// The formula SVGs (EDIT-145) made in notes that `from` -> `to` moves: where each one is
+    /// after the change, the note's old path and its new path (VAULT-049). Worked out before the change.
+    fn formulas_to_follow(&self, from: &Path, to: &Path, is_dir: bool) -> Vec<(PathBuf, PathBuf, PathBuf)> {
+        let mut out: Vec<(PathBuf, PathBuf, PathBuf)> = self
+            .formulas
+            .iter()
+            .filter_map(|(svg, f)| {
+                let note = PathBuf::from(&f.svg.as_ref()?.source);
+                let new = moved_path(&note, from, to, is_dir).filter(|_| self.notes.contains_key(&note))?;
+                Some((moved_path(svg, from, to, is_dir).unwrap_or_else(|| svg.clone()), note, new))
+            })
+            .collect();
+        out.sort();
+        out
+    }
+
+    /// Let the formula SVGs of a note that was renamed or moved follow it (VAULT-049): the file gets
+    /// the new note's name (the routine of VAULT-016 rewrites its links) when its name is still
+    /// the one made for the old note and "update links" is on, and `source=` names the new note.
+    /// A step that fails is reported in `done.formula_failures`; the note's rename stands.
+    fn follow_formulas(&mut self, plan: Vec<(PathBuf, PathBuf, PathBuf)>, update_links: bool, done: &mut LinkUpdate) {
+        let mut failed = std::mem::take(&mut self.failed_rewrites);
+        for (svg, old_note, new_note) in plan {
+            // nothing is touched of a file that is not what the index says
+            let bytes = match self.formula_with_source(&svg, &old_note, &new_note) {
+                Ok(b) => b,
+                Err(e) => {
+                    done.formula_failures.push((svg, e));
+                    continue;
+                }
+            };
+            let mut at = svg.clone();
+            let name = svg.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
+            let dir = svg.parent().unwrap_or(Path::new("")).to_path_buf();
+            let taken = |n: &str| self.abs(&dir.join(n)).exists() && !fsutil::is_case_only_rename(&self.abs(&svg), &self.abs(&dir.join(n)));
+            let new_name = if update_links { crate::media::renamed_formula_name(&name, &old_note, &new_note, taken) } else { None };
+            if let Some(new_name) = new_name {
+                let target = dir.join(new_name);
+                match self.relocate_files(&svg, &target, true) {
+                    Ok(u) => {
+                        for c in u.changed {
+                            if !done.changed.contains(&c) {
+                                done.changed.push(c);
+                            }
+                        }
+                        done.canvases.extend(u.canvases);
+                        at = target;
+                    }
+                    Err(e) => done.formula_failures.push((svg.clone(), format!("could not be renamed: {e}"))),
+                }
+                failed.append(&mut self.failed_rewrites);
+            }
+            match fsutil::write_atomic(&self.abs(&at), &bytes) {
+                Ok(()) => done.formulas.push(at),
+                Err(e) => done.formula_failures.push((at, format!("could not be written: {e}"))),
+            }
+        }
+        self.failed_rewrites = failed;
+        self.rescan();
+    }
+
+    /// The bytes of the formula SVG at `rel` with `source=` set to the note `new`, when the file
+    /// still names the note `old`.
+    fn formula_with_source(&self, rel: &Path, old: &Path, new: &Path) -> Result<Vec<u8>, String> {
+        let bytes = fsutil::read(self.abs(rel)).map_err(|e| format!("could not be read: {e}"))?;
+        let Some(f) = crate::math::svg::read(&bytes) else { return Err("is not a formula SVG any more, so it was left as it is".into()) };
+        if f.source != rel_to_string(old) {
+            return Err("was changed by another program meanwhile, so it was left as it is".into());
+        }
+        crate::math::svg::with_source(&bytes, &rel_to_string(new)).ok_or_else(|| "holds no source= that could be changed".to_string())
+    }
+
+    /// [`Vault::relocate`] without the formula SVGs of the notes that move (VAULT-049).
+    fn relocate_files(&mut self, from: &Path, to: &Path, update_links: bool) -> io::Result<LinkUpdate> {
         self.abs_checked(from)?;
         self.abs_checked(to)?;
         // a new letter case of the same name "exists" where letter case is ignored (macOS, Windows)
@@ -1406,15 +1505,7 @@ impl Vault {
             return Err(io::Error::new(io::ErrorKind::AlreadyExists, "a file with that name already exists"));
         }
         let is_dir = self.abs(from).is_dir();
-        let moved = |p: &Path| -> Option<PathBuf> {
-            if p == from {
-                Some(to.to_path_buf())
-            } else if is_dir {
-                p.strip_prefix(from).ok().map(|rest| to.join(rest))
-            } else {
-                None
-            }
-        };
+        let moved = |p: &Path| moved_path(p, from, to, is_dir);
         let mut plan: Vec<RewritePlan> = Vec::new();
         if update_links {
             for (src, n) in self.linkers() {
@@ -3208,5 +3299,207 @@ mod tests {
         let hits = crate::search_all::note_hits(&v, &crate::search_all::Query::picker("zebrafish"));
         assert_eq!(hits.len(), 1, "only the original is found");
         assert!(!crate::search_all::note_hits(&v, &crate::search_all::Query::picker("orphan")).is_empty());
+    }
+
+    // ---------------------------------------------------------------- VAULT-049: formula SVGs follow their note
+
+    /// The text of a formula SVG of `tex` made in the note `note`.
+    fn formula_text(tex: &str, note: &str) -> String {
+        String::from_utf8(crate::math::svg::write(tex, false, note).unwrap()).unwrap()
+    }
+
+    fn source_of(v: &Vault, rel: &str) -> String {
+        crate::math::svg::read(&fs::read(v.abs(Path::new(rel))).unwrap()).unwrap().source
+    }
+
+    const SVG1: &str = "z_media/2026/11/261125_Thesis formula 1.svg";
+
+    // spec: VAULT-049
+    #[test]
+    fn vault_049_renaming_a_note_renames_its_formula_svgs_rewrites_the_links_and_sets_source() {
+        let f2 = formula_text("y", "Notes/Thesis.md");
+        let (mut v, d) = vault_with(
+            "v049rename",
+            &[
+                ("Notes/Thesis.md", "Eq ![[261125_Thesis formula 1.svg]] and ![[z_media/2026/11/261125_Thesis formula 2.svg|50]]"),
+                ("Other.md", "[[z_media/2026/11/261125_Thesis formula 1.svg]] and ![x](z_media/2026/11/261125_Thesis%20formula%201.svg)"),
+                (SVG1, &formula_text("x^2", "Notes/Thesis.md")),
+                ("z_media/2026/11/261125_Thesis formula 2.svg", &f2),
+            ],
+        );
+        let done = v.rename(Path::new("Notes/Thesis.md"), Path::new("Notes/Essay.md"), true).unwrap();
+        assert!(done.formula_failures.is_empty(), "{:?}", done.formula_failures);
+        let (n1, n2) = ("z_media/2026/11/261125_Essay formula 1.svg", "z_media/2026/11/261125_Essay formula 2.svg");
+        assert!(v.abs(Path::new(n1)).is_file() && v.abs(Path::new(n2)).is_file());
+        assert!(!v.abs(Path::new(SVG1)).exists(), "the old name is gone");
+        assert_eq!(source_of(&v, n1), "Notes/Essay.md");
+        assert_eq!(source_of(&v, n2), "Notes/Essay.md");
+        assert_eq!(text(&v, "Notes/Essay.md"), "Eq ![[261125_Essay formula 1.svg]] and ![[z_media/2026/11/261125_Essay formula 2.svg|50]]");
+        assert_eq!(text(&v, "Other.md"), "[[z_media/2026/11/261125_Essay formula 1.svg]] and ![x](z_media/2026/11/261125_Essay%20formula%201.svg)");
+        assert_eq!(done.formulas, vec![PathBuf::from(n1), PathBuf::from(n2)]);
+        // the TeX is untouched and the index knows the new files
+        assert_eq!(v.formulas[Path::new(n1)].svg.as_ref().unwrap().tex, "x^2");
+        assert!(!v.formulas.contains_key(Path::new(SVG1)));
+        let _ = fs::remove_dir_all(&d);
+    }
+
+    // spec: VAULT-049
+    #[test]
+    fn vault_049_moving_a_note_with_the_same_name_changes_only_source() {
+        let (mut v, d) = vault_with("v049move", &[("Notes/Thesis.md", "![[261125_Thesis formula 1.svg]]"), ("Archive/x.md", ""), (SVG1, &formula_text("x", "Notes/Thesis.md"))]);
+        let before = fs::read(v.abs(Path::new(SVG1))).unwrap();
+        let (to, done) = v.move_into(Path::new("Notes/Thesis.md"), Path::new("Archive")).unwrap();
+        assert_eq!(to, PathBuf::from("Archive/Thesis.md"));
+        assert!(v.abs(Path::new(SVG1)).is_file(), "the name is the same");
+        assert_eq!(source_of(&v, SVG1), "Archive/Thesis.md");
+        assert_eq!(done.formulas, vec![PathBuf::from(SVG1)]);
+        assert_eq!(text(&v, "Archive/Thesis.md"), "![[261125_Thesis formula 1.svg]]");
+        // nothing but the source changed
+        let after = String::from_utf8(fs::read(v.abs(Path::new(SVG1))).unwrap()).unwrap();
+        assert_eq!(after, String::from_utf8(before).unwrap().replace("source=\"Notes/Thesis.md\"", "source=\"Archive/Thesis.md\""));
+        let _ = fs::remove_dir_all(&d);
+    }
+
+    // spec: VAULT-049
+    #[test]
+    fn vault_049_a_rename_into_another_folder_with_a_new_name_does_both() {
+        let (mut v, d) = vault_with("v049both", &[("A/Thesis.md", "![[261125_Thesis formula 1.svg]]"), ("B/x.md", ""), (SVG1, &formula_text("x", "A/Thesis.md"))]);
+        v.rename(Path::new("A/Thesis.md"), Path::new("B/Paper.md"), true).unwrap();
+        assert_eq!(source_of(&v, "z_media/2026/11/261125_Paper formula 1.svg"), "B/Paper.md");
+        assert_eq!(text(&v, "B/Paper.md"), "![[261125_Paper formula 1.svg]]");
+        let _ = fs::remove_dir_all(&d);
+    }
+
+    // spec: VAULT-049
+    #[test]
+    fn vault_049_renaming_a_folder_updates_every_note_in_it() {
+        let (mut v, d) = vault_with(
+            "v049folder",
+            &[
+                ("Work/Thesis.md", "![[261125_Thesis formula 1.svg]]"),
+                ("Work/Deep/Notes.md", "![[261125_Notes formula 1.svg]]"),
+                ("Top.md", "![[261125_Thesis formula 1.svg]] ![[261125_Notes formula 1.svg]]"),
+                (SVG1, &formula_text("a", "Work/Thesis.md")),
+                ("z_media/2026/11/261125_Notes formula 1.svg", &formula_text("b", "Work/Deep/Notes.md")),
+            ],
+        );
+        let done = v.rename(Path::new("Work"), Path::new("Job"), true).unwrap();
+        assert!(done.formula_failures.is_empty(), "{:?}", done.formula_failures);
+        assert_eq!(source_of(&v, SVG1), "Job/Thesis.md");
+        assert_eq!(source_of(&v, "z_media/2026/11/261125_Notes formula 1.svg"), "Job/Deep/Notes.md");
+        // the folder's name is no part of a formula's name: the files keep their names, the links stay
+        assert_eq!(text(&v, "Top.md"), "![[261125_Thesis formula 1.svg]] ![[261125_Notes formula 1.svg]]");
+        assert_eq!(done.formulas.len(), 2);
+        let _ = fs::remove_dir_all(&d);
+    }
+
+    // spec: VAULT-049
+    #[test]
+    fn vault_049_a_formula_inside_the_renamed_folder_follows_with_its_note() {
+        // the formula SVG itself lives in the renamed folder, and so does its note
+        let (mut v, d) = vault_with("v049inside", &[("Work/Thesis.md", "![[Work/261125_Thesis formula 1.svg]]"), ("Work/261125_Thesis formula 1.svg", &formula_text("a", "Work/Thesis.md"))]);
+        v.rename(Path::new("Work"), Path::new("Job"), true).unwrap();
+        assert_eq!(source_of(&v, "Job/261125_Thesis formula 1.svg"), "Job/Thesis.md");
+        assert_eq!(text(&v, "Job/Thesis.md"), "![[Job/261125_Thesis formula 1.svg]]");
+        let _ = fs::remove_dir_all(&d);
+    }
+
+    // spec: VAULT-049
+    #[test]
+    fn vault_049_only_the_formulas_of_the_renamed_note_are_touched() {
+        let plain = "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"4\" height=\"4\"><rect width=\"4\" height=\"4\"/></svg>";
+        let other = formula_text("o", "Other.md");
+        let named_like = "z_media/2026/11/261125_Thesis formula 3.svg";
+        let (mut v, d) = vault_with(
+            "v049only",
+            &[
+                ("Thesis.md", "![[261125_Thesis formula 1.svg]]"),
+                ("Other.md", "![[261125_Other formula 1.svg]] ![[Thesis plain.svg]] ![[261125_Thesis formula 3.svg]]"),
+                ("z_media/2026/11/261125_Thesis formula 1.svg", &formula_text("x", "Thesis.md")),
+                ("z_media/2026/11/261125_Other formula 1.svg", &other),
+                ("Thesis plain.svg", plain),
+                // a formula of another note whose name looks like one of Thesis
+                (named_like, &formula_text("z", "Other.md")),
+            ],
+        );
+        v.rename(Path::new("Thesis.md"), Path::new("Paper.md"), true).unwrap();
+        assert_eq!(fs::read_to_string(v.abs(Path::new("z_media/2026/11/261125_Other formula 1.svg"))).unwrap(), other);
+        assert_eq!(fs::read_to_string(v.abs(Path::new("Thesis plain.svg"))).unwrap(), plain);
+        assert_eq!(source_of(&v, named_like), "Other.md", "a formula of another note keeps its name and source");
+        assert_eq!(text(&v, "Other.md"), "![[261125_Other formula 1.svg]] ![[Thesis plain.svg]] ![[261125_Thesis formula 3.svg]]");
+        assert!(v.abs(Path::new("z_media/2026/11/261125_Paper formula 1.svg")).is_file());
+        let _ = fs::remove_dir_all(&d);
+    }
+
+    // spec: VAULT-049
+    #[test]
+    fn vault_049_a_file_renamed_by_hand_keeps_its_name_but_its_source_follows() {
+        let (mut v, d) = vault_with("v049hand", &[("Thesis.md", "![[my equation.svg]]"), ("my equation.svg", &formula_text("x", "Thesis.md"))]);
+        let done = v.rename(Path::new("Thesis.md"), Path::new("Paper.md"), true).unwrap();
+        assert!(v.abs(Path::new("my equation.svg")).is_file());
+        assert_eq!(source_of(&v, "my equation.svg"), "Paper.md");
+        assert_eq!(text(&v, "Paper.md"), "![[my equation.svg]]");
+        assert_eq!(done.formulas, vec![PathBuf::from("my equation.svg")]);
+        let _ = fs::remove_dir_all(&d);
+    }
+
+    // spec: VAULT-049
+    #[test]
+    fn vault_049_a_taken_name_gets_the_next_free_number() {
+        let (mut v, d) = vault_with(
+            "v049clash",
+            &[
+                ("Thesis.md", "![[261125_Thesis formula 1.svg]]"),
+                (SVG1, &formula_text("x", "Thesis.md")),
+                // the new name is taken, by a formula of an older Paper note (renamed away since) and by a plain file
+                ("z_media/2026/11/261125_Paper formula 1.svg", &formula_text("old", "Gone.md")),
+                ("z_media/2026/11/261125_Paper formula 2.svg", "not a formula"),
+            ],
+        );
+        v.rename(Path::new("Thesis.md"), Path::new("Paper.md"), true).unwrap();
+        assert_eq!(fs::read_to_string(v.abs(Path::new("z_media/2026/11/261125_Paper formula 2.svg"))).unwrap(), "not a formula", "nothing is overwritten");
+        assert_eq!(source_of(&v, "z_media/2026/11/261125_Paper formula 1.svg"), "Gone.md");
+        assert_eq!(source_of(&v, "z_media/2026/11/261125_Paper formula 3.svg"), "Paper.md");
+        assert_eq!(text(&v, "Paper.md"), "![[261125_Paper formula 3.svg]]");
+        let _ = fs::remove_dir_all(&d);
+    }
+
+    // spec: VAULT-049, VAULT-013
+    #[test]
+    fn vault_049_with_update_links_off_the_file_keeps_its_name_so_embeds_work_and_source_follows() {
+        let (mut v, d) = vault_with("v049off", &[("Thesis.md", "![[261125_Thesis formula 1.svg]]"), (SVG1, &formula_text("x", "Thesis.md"))]);
+        v.rename(Path::new("Thesis.md"), Path::new("Paper.md"), false).unwrap();
+        assert!(v.abs(Path::new(SVG1)).is_file());
+        assert_eq!(source_of(&v, SVG1), "Paper.md");
+        assert_eq!(text(&v, "Paper.md"), "![[261125_Thesis formula 1.svg]]");
+        let _ = fs::remove_dir_all(&d);
+    }
+
+    // spec: VAULT-049, DATA-009
+    #[test]
+    fn vault_049_a_formula_that_cannot_follow_is_reported_and_the_rename_stands() {
+        let (mut v, d) = vault_with("v049fail", &[("Thesis.md", "![[261125_Thesis formula 1.svg]]"), (SVG1, &formula_text("x", "Thesis.md"))]);
+        // another program changed the file after the scan: it names another note now
+        let changed = formula_text("x", "Elsewhere.md");
+        fs::write(v.abs(Path::new(SVG1)), &changed).unwrap();
+        let done = v.rename(Path::new("Thesis.md"), Path::new("Paper.md"), true).unwrap();
+        assert!(v.abs(Path::new("Paper.md")).is_file(), "the note was renamed");
+        assert_eq!(done.formula_failures.len(), 1, "{:?}", done.formula_failures);
+        assert_eq!(done.formula_failures[0].0, PathBuf::from(SVG1));
+        assert!(done.formula_failures[0].1.contains("another program"), "{}", done.formula_failures[0].1);
+        assert_eq!(fs::read_to_string(v.abs(Path::new(SVG1))).unwrap(), changed, "left as it was");
+        assert!(done.formulas.is_empty());
+        assert_eq!(text(&v, "Paper.md"), "![[261125_Thesis formula 1.svg]]", "the embed still works");
+        let _ = fs::remove_dir_all(&d);
+    }
+
+    // spec: VAULT-049
+    #[test]
+    fn vault_049_a_rename_that_only_changes_the_date_prefix_keeps_the_formula_name() {
+        let (mut v, d) = vault_with("v049date", &[("260101_Thesis.md", "![[261125_Thesis formula 1.svg]]"), (SVG1, &formula_text("x", "260101_Thesis.md"))]);
+        v.rename(Path::new("260101_Thesis.md"), Path::new("270202_Thesis.md"), true).unwrap();
+        assert!(v.abs(Path::new(SVG1)).is_file(), "the formula name has no date prefix of the note");
+        assert_eq!(source_of(&v, SVG1), "270202_Thesis.md");
+        let _ = fs::remove_dir_all(&d);
     }
 }
