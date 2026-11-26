@@ -121,7 +121,7 @@ fn attachment_named(name: &'static str) -> impl Fn(&EventItem) -> bool {
     move |e| matches!(&e.content, Content::Message(m) if m.attachment.as_ref().is_some_and(|a| a.name == name))
 }
 
-// spec: CHAT-106
+// spec: CHAT-106, CHAT-012
 #[test]
 fn chat_106_a_room_shows_every_kind_of_item() {
     let mut h = H::demo("chat-items", Some(DEV));
