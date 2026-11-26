@@ -152,14 +152,12 @@ fn tex_env_the_koma_thesis_set_compiles_the_sample_thesis_with_both_kinds() {
     crate::env_lock::hold();
     // the set as a person has it: imported from Shale's assets into a vault the container sees, in German
     let root = mounted_root();
-    let vault = root.join(format!("vault-koma-{}", std::process::id()));
-    let _ = std::fs::remove_dir_all(&vault);
-    std::fs::create_dir_all(&vault).unwrap();
+    let vault = test_dir::TestDir::new_in(&root, "vault-koma");
     let (_, mut set) = super::thesis_set_tests::import_thesis(&vault);
     set.settings.language = Language::De;
     let engine = container_engine(&root);
     for (id, class) in [("thesis-book", "scrbook"), ("thesis-report", "scrreprt")] {
-        let (v, dir) = super::thesis_tests::sample_vault("koma-sample");
+        let (v, _dir) = super::thesis_tests::sample_vault("koma-sample");
         let plan = crate::pdf::book::plan(&v, std::path::Path::new("Thesis")).unwrap();
         let mut opts = ExportOptions::for_note();
         opts.thesis.list_of_figures = true;
@@ -167,7 +165,6 @@ fn tex_env_the_koma_thesis_set_compiles_the_sample_thesis_with_both_kinds() {
         let kind = &set.kinds.iter().find(|(i, _)| i == id).unwrap().1;
         let given = fields(&[("author", "Ada Lovelace"), ("supervisor", "Prof. Babbage"), ("institution", "Analytical University")]);
         let doc = write_book(&BookRequest { vault: &v, plan: &plan, opts: &opts, set: &set, kind, fields: &given, fonts: Some(&FontInput::default()) }).unwrap_or_else(|e| panic!("{id}: {e}"));
-        let _ = std::fs::remove_dir_all(dir);
         assert!(doc.tex.contains(&format!("]{{{class}}}")) && doc.tex.contains("\\setmainfont{XCharter}"), "{id}:\n{}", doc.tex);
         let owned: Vec<(&str, &[u8])> = doc.files.iter().map(|(n, b)| (n.as_str(), b.as_slice())).collect();
         let out = compile_with_set(&engine, &set, "main.tex", &doc.tex, &owned, super::compile::Options { fonts: doc.fonts.clone(), ..patient() })
@@ -209,5 +206,4 @@ fn tex_env_the_koma_thesis_set_compiles_the_sample_thesis_with_both_kinds() {
         let appendix = pages.iter().position(|p| p.starts_with("AZusätzlicheDaten")).unwrap_or_else(|| panic!("{id}: no page starts with the appendix chapter A:\n{pages:?}"));
         assert!(appendix > intro, "{id}: the appendix is after the chapters");
     }
-    let _ = std::fs::remove_dir_all(&vault);
 }
