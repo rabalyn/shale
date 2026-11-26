@@ -1,4 +1,4 @@
-//! Busy states (JOB-003…JOB-010, #397): what runs in the background right now, so that every
+//! Busy states (JOB-003…JOB-010, #397; JOB-041): what runs in the background right now, so that every
 //! view can say what is happening, a button or key cannot start the same action twice, and the
 //! corner indicator can list the work and offer Cancel.
 //!
@@ -228,6 +228,12 @@ impl Task {
         }
     }
 
+    /// The handle with which the job relabels this task as it goes (see [`Labeller`]).
+    pub fn labeller(&self) -> Labeller {
+        let label = self.busy.tasks().list.iter().find(|e| e.id == self.id).map(|e| e.label.clone()).unwrap_or_default();
+        Labeller { busy: self.busy.clone(), id: self.id, base: label.trim_end_matches('…').to_string() }
+    }
+
     /// Run `f` on a new thread under this task: the task ends before the job's result can be
     /// received, also when `f` panics (the result is then an error message). `notify` is called
     /// after the result is sent.
@@ -240,6 +246,33 @@ impl Task {
             notify();
         });
         Job { rx, cancel }
+    }
+}
+
+/// The way for a running job to say which step it is at (JOB-041, #660): it relabels the task it
+/// runs under, "Exporting “Thesis” to PDF with LaTeX (biber)…". A clone of it can go into the job
+/// (the [`Task`] itself goes into [`Task::run`]); after the task has ended it does nothing.
+#[derive(Clone)]
+pub struct Labeller {
+    busy: Busy,
+    id: u64,
+    /// the label the task started with, without its "…"
+    base: String,
+}
+
+impl std::fmt::Debug for Labeller {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("Labeller").field("id", &self.id).field("base", &self.base).finish()
+    }
+}
+
+impl Labeller {
+    /// The task's label becomes its starting label with `step` in parentheses before the "…":
+    /// "Exporting “Thesis” to PDF with LaTeX (LuaLaTeX run 2 of up to 4)…".
+    pub fn step(&self, step: &str) {
+        if let Some(e) = self.busy.tasks().list.iter_mut().find(|e| e.id == self.id) {
+            e.label = format!("{} ({step})…", self.base);
+        }
     }
 }
 

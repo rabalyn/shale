@@ -557,6 +557,33 @@ if [ -f "$S/toc.$n" ]; then cp "$S/toc.$n" "$stem.toc"; fi"#,
         assert_eq!(e.problems[0].text(), "Cannot find 'x.bib'!");
     }
 
+    // spec: JOB-041
+    #[test]
+    fn job_041_the_compile_says_each_lualatex_run_and_biber_on_its_task() {
+        const KEY: crate::busy::Key = crate::busy::Key::new("compile-steps");
+        let busy = crate::busy::Busy::default();
+        let label = |busy: &crate::busy::Busy| busy.info(&KEY).expect("the task runs").label;
+        // the log asks for a rerun again and again: the label ends at the last run, with the limit
+        let f = Fake::new("steps-runs");
+        f.lualatex();
+        f.put("log.last", RERUN);
+        let task = busy.begin(KEY, "Exporting “Thesis” to PDF with LaTeX…").unwrap();
+        let opts = Options { progress: Some(task.labeller()), max_runs: 3, ..Options::default() };
+        compile(&f.engine(), work_with_main(), "main.tex", &opts).unwrap();
+        assert_eq!(label(&busy), "Exporting “Thesis” to PDF with LaTeX (LuaLaTeX run 3 of up to 3)…");
+        drop(task);
+        // biber fails: the compile ends in its step
+        let f = Fake::new("steps-biber");
+        f.lualatex();
+        f.biber(2, "ERROR - Cannot find 'x.bib'!");
+        f.put("log.last", "ok\n");
+        f.put("bcf", CITING_BCF);
+        let task = busy.begin(KEY, "Exporting “Thesis” to PDF with LaTeX…").unwrap();
+        let opts = Options { progress: Some(task.labeller()), ..Options::default() };
+        compile(&f.engine(), work_with_main(), "main.tex", &opts).unwrap_err();
+        assert_eq!(label(&busy), "Exporting “Thesis” to PDF with LaTeX (biber)…");
+    }
+
     // spec: TEX-043
     #[test]
     fn a_cancel_stops_every_pass_before_the_next_run_starts() {

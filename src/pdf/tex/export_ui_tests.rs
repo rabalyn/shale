@@ -893,7 +893,7 @@ mod fake {
         assert!(dialog(&t).tex.as_ref().unwrap().working() && t.shows("Compiling with LuaLaTeX"), "{:?}", t.painted());
         // the compile is a task of the registry with its text and Cancel, and Export is off beside it (JOB-018, JOB-005)
         let listed = t.app.busy.info(&crate::pdf::tex::dialog::TEX_EXPORT);
-        assert!(listed.as_ref().is_some_and(|i| i.cancellable && i.label == "Exporting “Plan” to PDF with LaTeX…"), "{listed:?}");
+        assert!(listed.as_ref().is_some_and(|i| i.cancellable && i.label.starts_with("Exporting “Plan” to PDF with LaTeX")), "{listed:?}");
         assert!(!dialog(&t).tex.as_ref().unwrap().can_export(&t.app.busy));
         // the choices cannot change while it runs, and Export is off
         let kind = dialog(&t).tex.as_ref().unwrap().kind.clone();
