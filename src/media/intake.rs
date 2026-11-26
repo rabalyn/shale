@@ -144,6 +144,25 @@ pub fn link_text(path: &Path, libraries: &[Library]) -> String {
     }
 }
 
+/// Whether this system's file names are the same in upper and lower case (Windows, and macOS on its usual volumes, #517).
+const FOLDS_CASE: bool = cfg!(any(windows, target_os = "macos"));
+
+/// `path` below the folder `base`, part by part; with `fold` the letters of the parts may differ in
+/// case (`C:\Users\Me\videos` is `C:\Users\Me\Videos`). The rest keeps the case of `path`.
+fn strip_folder<'a>(path: &'a Path, base: &Path, fold: bool) -> Option<&'a Path> {
+    if !fold {
+        return path.strip_prefix(base).ok();
+    }
+    let mut rest = path.components();
+    for b in base.components() {
+        let p = rest.next()?;
+        if p != b && p.as_os_str().to_string_lossy().to_lowercase() != b.as_os_str().to_string_lossy().to_lowercase() {
+            return None;
+        }
+    }
+    Some(rest.as_path())
+}
+
 /// The library `path` lies in and the rest of the path after its folder, as a link writes it.
 fn library_path<'a>(path: &Path, libraries: &'a [Library]) -> Option<(&'a str, String)> {
     let mut best: Option<(usize, &str, String)> = None;
@@ -152,7 +171,7 @@ fn library_path<'a>(path: &Path, libraries: &'a [Library]) -> Option<(&'a str, S
         if !lib.usable() || shadowed {
             continue;
         }
-        let Ok(under) = path.strip_prefix(&lib.path) else { continue };
+        let Some(under) = strip_folder(path, &lib.path, FOLDS_CASE) else { continue };
         let parts: Option<Vec<&str>> = under.components().map(|c| if let std::path::Component::Normal(n) = c { n.to_str() } else { None }).collect();
         let Some(parts) = parts.filter(|p| !p.is_empty() && p.iter().all(|s| crate::markdown::link_safe_name(s) == *s)) else { continue };
         let depth = lib.path.components().count();
@@ -216,6 +235,21 @@ mod tests {
         assert_eq!(OutsideFiles::ALL.map(OutsideFiles::label), ["Ask", "Copy into the vault", "Link where they are"]);
         assert_eq!(Choice::Copy.toggled(), Choice::Link);
         assert_eq!(Choice::Link.toggled(), Choice::Copy);
+    }
+
+    // spec: MEDIA-020
+    #[test]
+    fn a_folder_is_found_in_other_letter_case_where_the_file_system_does_not_tell_them_apart() {
+        let (path, base) = (Path::new("/Users/Me/Videos/2024/A.mp4"), Path::new("/users/me/videos"));
+        assert_eq!(strip_folder(path, base, true), Some(Path::new("2024/A.mp4")), "the rest keeps its case");
+        assert_eq!(strip_folder(path, base, false), None, "elsewhere the case is part of the name");
+        assert_eq!(strip_folder(Path::new("/Users/Me"), base, true), None, "a shorter path is not below it");
+        assert_eq!(strip_folder(Path::new("/Users/Me/Videos"), base, true), Some(Path::new("")));
+        assert_eq!(strip_folder(Path::new("/Users/Me/Other/a.mp4"), base, true), None);
+        // the case rule of this system is what `link_text` uses
+        let libs = [lib("Videos", "/Users/Me/videos")];
+        let want = if FOLDS_CASE { "![[@Videos/a.mp4]]" } else { "![](<file:///Users/Me/Videos/a.mp4>)" };
+        assert_eq!(link_text(Path::new("/Users/Me/Videos/a.mp4"), &libs), want);
     }
 
     // spec: MEDIA-020
