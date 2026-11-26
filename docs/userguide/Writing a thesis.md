@@ -118,7 +118,7 @@ Right-click the folder in the file list and choose **Export to PDF…** ([[PDF#A
 
 # Limits
 
-- The bibliography is a BibLaTeX or BibTeX `.bib` file (Zotero with Better BibTeX, JabRef and Citavi export one); there is no CSL-JSON. One file, or a list, for the whole thesis. A note that names none and a vault with no default uses the only `.bib` file of its folder (a book: the top note's folder); the export dialog says which one it picked.
+- The bibliography is a BibLaTeX or BibTeX `.bib` file (Zotero with Better BibTeX, JabRef and Citavi export one); there is no CSL-JSON. One file, or a list, for the whole thesis. A book whose top note names none, in a vault with no default, uses the only `.bib` file of its folder; the export dialog says which one it picked.
 - Numbers and references are text. In Word they are not fields, so Word does not update them; change the note and export again.
 - A book is exported as one document to PDF and LaTeX; Word and the site take one note at a time, so a chapter there is numbered by itself and a reference to a label that is in another note does not resolve.
 - A note of a book shows in the editor and the reading view the numbers the exports print: a heading in the second chapter is "2.1" on the screen and in the PDF, and the chapter's title line carries the chapter's number. A note that stands alone is numbered from 1, and so are the outline and the link preview (they show one note at a time).

@@ -403,7 +403,8 @@ pub fn show(ui: &mut Ui, d: &mut ExportDialog) {
                     // a folder that is a book of its own (BOOK-026) is left out unless this box prints it as a part
                     let latex = d.latex();
                     ui.add_enabled_ui(!latex, |ui| {
-                        rec("include-books", crate::clickable::pointer(ui.checkbox(&mut d.opts.include_books, "Include the books of their own as parts (each with its bibliography)"))).on_disabled_hover_text("The LaTeX export leaves them out");
+                        rec("include-books", crate::clickable::pointer(ui.checkbox(&mut d.opts.include_books, "Include the books of their own as parts (each with its bibliography)")))
+                            .on_disabled_hover_text("The LaTeX export leaves them out");
                     });
                 }
                 if d.book.is_none() {
@@ -714,25 +715,34 @@ mod tests {
     #[test]
     fn book_026_the_include_box_is_in_the_dialog_of_a_folder_with_a_book_of_its_own_and_prints_it() {
         let dir = test_dir::TestDir::new("dialog-include-books");
-        for (name, text) in [("G/index.md", "---\norder: [Thesis]\n---\nx\n"), ("G/Thesis/Thesis.md", "---\nbibliography: refs.bib\n---\nx\n"), ("G/Thesis/a.md", "# a\n\ntext\n"), ("G/Thesis/refs.bib", "@book{a, title = {A}}\n"), ("P/P.md", "x\n"), ("P/b.md", "# b\n")] {
+        for (name, text) in [
+            ("G/index.md", "---\norder: [Thesis]\n---\nx\n"),
+            ("G/x.md", "# x\n"),
+            ("G/Thesis/Thesis.md", "---\nbibliography: refs.bib\n---\nx\n"),
+            ("G/Thesis/a.md", "# a\n\ntext\n"),
+            ("G/Thesis/refs.bib", "@book{a, title = {A}}\n"),
+            ("P/P.md", "x\n"),
+            ("P/b.md", "# b\n"),
+        ] {
             std::fs::create_dir_all(dir.join(name).parent().unwrap()).unwrap();
             std::fs::write(dir.join(name), text).unwrap();
         }
         let vault = crate::vault::Vault::open(&dir).unwrap();
         let busy = Busy::default();
         let has = |d: &ExportDialog, key: &str| d.rects.iter().any(|r| r.0 == key);
-        let mut d = ExportDialog::new(PathBuf::from("G"), false, "G".into(), ExportOptions::for_note(), PathBuf::from("/tmp/g.pdf")).with_book(BookExport::new(&vault, Path::new("G"), &busy));
+        let mut d = ExportDialog::new(PathBuf::from("G"), false, "G".into(), ExportOptions::for_note(), PathBuf::from("/tmp/g.pdf")).with_book(BookExport::new(&vault, std::path::Path::new("G"), &busy));
         let mut h = H { ctx: egui::Context::default(), t: 0.0, last: DialogResult::Open };
         h.frame(&mut d, vec![]);
         h.frame(&mut d, vec![]);
-        assert!(has(&d, "include-books") && !d.opts.include_books, "there, and off: the book of its own is left out");
+        assert!(d.book.as_ref().unwrap().has_nested_books(), "{:?}", d.book.as_ref().unwrap().plan.as_ref().map(|p| p.lines()));
+        assert!(has(&d, "include-books") && !d.opts.include_books, "there, and off: the book of its own is left out: {:?}", d.rects.iter().map(|r| &r.0).collect::<Vec<_>>());
         assert!(d.book.as_ref().unwrap().has_nested_books());
         h.click(&mut d, "include-books");
         assert!(d.opts.include_books);
         h.click(&mut d, "include-books");
         assert!(!d.opts.include_books);
         // a folder with no book of its own in it has no such box
-        let mut d = ExportDialog::new(PathBuf::from("P"), false, "P".into(), ExportOptions::for_note(), PathBuf::from("/tmp/p.pdf")).with_book(BookExport::new(&vault, Path::new("P"), &busy));
+        let mut d = ExportDialog::new(PathBuf::from("P"), false, "P".into(), ExportOptions::for_note(), PathBuf::from("/tmp/p.pdf")).with_book(BookExport::new(&vault, std::path::Path::new("P"), &busy));
         h.frame(&mut d, vec![]);
         h.frame(&mut d, vec![]);
         assert!(!has(&d, "include-books"));

@@ -211,7 +211,7 @@ Handbook/                     the book: its title is the folder note's `title`, 
   of its own, left out", so its citations and its bibliography stay out of the other book. The box **Include the books of
   their own as parts** prints it as a part instead, with its own front matter first, its appendix last and its own
   bibliography after the part (the built-in PDF; the LaTeX export always leaves it out). `export: false` on a folder note is not
-  this: it only hides that note's own text. A note with no `bibliography:` and no default in Settings uses the only `.bib` file of its folder, and the dialog says
+  this: it only hides that note's own text. A book whose top note has no `bibliography:`, in a vault with no default in Settings, uses the only `.bib` file of its folder, and the dialog says
   so.
 - **Links between chapters** are links in the PDF: a wiki link to a note of the book (`[[Tables]]`,
   `[[Tables#Grid]]`) jumps to its page; a link to a note outside the book is its text. The contents and

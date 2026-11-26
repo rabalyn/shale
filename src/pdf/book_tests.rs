@@ -523,7 +523,7 @@ fn a_missing_or_unreadable_logo_is_skipped_with_a_reason_and_the_export_goes_on(
     assert!(logo_boxes(&export_book(&v, Path::new("B"), &opts(), None).unwrap(), "Logo book").is_empty());
 }
 
-// spec: BOOK-012, BOOK-019, PDF-010
+// spec: BOOK-012, BOOK-019, BOOK-026, PDF-010
 #[test]
 fn the_user_guide_is_a_book_with_every_note_once_in_the_order_of_start_here() {
     let guide = Path::new(env!("CARGO_MANIFEST_DIR")).join("docs/userguide");

@@ -36,8 +36,8 @@ pub fn only_bib(vault: &Vault, dir: Option<&Path>) -> Option<PathBuf> {
     found.next().is_none().then(|| first.rel.clone())
 }
 
-/// The file that is picked for a note that names no bibliography, with no default in the settings (BOOK-027): the
-/// export dialog and the settings say which it is.
+/// The file that is picked for a book whose top note names no bibliography, with no default in the settings (BOOK-027): the
+/// export dialog says which it is.
 pub fn picked(vault: &Vault, note: Option<(&Path, &str)>, default: &str) -> Option<PathBuf> {
     let none = note.is_none_or(|(_, text)| property(text).is_empty()) && target_of(default).is_empty();
     none.then(|| only_bib(vault, note.and_then(|(rel, _)| rel.parent()))).flatten()
@@ -47,12 +47,22 @@ pub fn picked(vault: &Vault, note: Option<(&Path, &str)>, default: &str) -> Opti
 /// vault's default. In a book the caller passes the top folder note (ADR-0039 §5: one bibliography
 /// per book).
 pub fn wanted(vault: &Vault, note: Option<(&Path, &str)>, default: &str) -> Wanted {
+    wanted_with(vault, note, default, false)
+}
+
+/// [`wanted`] for a book's top folder note: with no bibliography named anywhere, the only `.bib` file of
+/// the book's folder is the bibliography (BOOK-027).
+pub fn wanted_book(vault: &Vault, note: Option<(&Path, &str)>, default: &str) -> Wanted {
+    wanted_with(vault, note, default, true)
+}
+
+fn wanted_with(vault: &Vault, note: Option<(&Path, &str)>, default: &str, book: bool) -> Wanted {
     let mut names = note.map(|(_, text)| property(text)).unwrap_or_default();
     if names.is_empty() {
         names.extend(Some(target_of(default)).filter(|t| !t.is_empty()));
     }
-    // no bibliography named anywhere: the only `.bib` file of the note's folder (BOOK-027)
-    if names.is_empty() {
+    // no bibliography named anywhere: the only `.bib` file of the book's folder (BOOK-027)
+    if names.is_empty() && book {
         if let Some(file) = only_bib(vault, note.and_then(|(rel, _)| rel.parent())) {
             return Wanted { files: vec![file], problems: Vec::new() };
         }

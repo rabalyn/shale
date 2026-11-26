@@ -12,7 +12,7 @@ use crate::pdf::book::{self, Item, Nested, Plan};
 use crate::pdf::export::{book_scale, finish_from, fit_text, landing_key, pdf_image, wrap_pieces, Entry, ExportOptions, Piece, Thesis, Writer};
 use crate::pdf::export_fonts::Made;
 use crate::pdf::write::{styled_width, text_width, Bookmark, Dest, Rgba, TextStyle};
-use crate::thesis::export::{Bibliographies, BookViews};
+use crate::thesis::export::Bibliographies;
 use crate::thesis::{Book, Marker};
 use crate::vault::{FileKind, Vault};
 use std::collections::HashMap;
@@ -138,7 +138,14 @@ fn sections(vault: &Vault, plan: &Plan, numbered: bool) -> Vec<Section> {
     if let Some(rel) = &plan.intro {
         out.push(section(Kind::Intro, Some(rel.clone()), 1, None, plan.title.clone(), text_of(rel)));
     }
-    fn walk(items: &[Item], level: usize, prefix: &str, numbered: bool, seg: usize, books: &mut usize, text_of: &dyn Fn(&Path) -> String, out: &mut Vec<Section>) {
+    /// What the walk down the plan keeps: whether headings are numbered, how the text of a note is read, and how many books of their own it has met (BOOK-026).
+    struct Walk<'a> {
+        numbered: bool,
+        text_of: &'a dyn Fn(&Path) -> String,
+        books: usize,
+    }
+    fn walk(cx: &mut Walk, items: &[Item], level: usize, prefix: &str, seg: usize, out: &mut Vec<Section>) {
+        let (numbered, text_of) = (cx.numbered, cx.text_of);
         let (mut n, mut appendices) = (0, 0);
         for item in items {
             let (kind, part, rel, title) = match item {
@@ -168,8 +175,8 @@ fn sections(vault: &Vault, plan: &Plan, numbered: bool) -> Vec<Section> {
             // a part that is a book of its own: it and what is in it are a book of their own (BOOK-026)
             let book = matches!(item, Item::Part(p) if p.nested == Nested::Included);
             let inner = if book {
-                *books += 1;
-                *books
+                cx.books += 1;
+                cx.books
             } else {
                 seg
             };
@@ -179,14 +186,14 @@ fn sections(vault: &Vault, plan: &Plan, numbered: bool) -> Vec<Section> {
             let at = out.len();
             out.push(s);
             if let (Item::Part(p), Some(number)) = (item, &number) {
-                walk(&p.items, level + 1, number, numbered, inner, books, text_of, out);
+                walk(cx, &p.items, level + 1, number, inner, out);
                 if book {
                     out[at].nested = Some((out.len() - 1, p.folder_note.clone()));
                 }
             }
         }
     }
-    walk(&plan.items, 1, "", numbered, 0, &mut 0, &text_of, &mut out);
+    walk(&mut Walk { numbered, text_of: &text_of, books: 0 }, &plan.items, 1, "", 0, &mut out);
     out
 }
 
@@ -463,6 +470,8 @@ pub(super) fn lay_out(vault: &Vault, plan: &Plan, opts: &ExportOptions, progress
         };
         bibs.push(Bib { view, seg, after, level, at: None });
     }
+    // where two end at the same section, the inner book's comes first
+    bibs.sort_by_key(|b| (b.after, std::cmp::Reverse(b.seg)));
     // the lists of figures, of tables, of abbreviations and of the glossary stand where a chapter has their markers, one list for the whole book (BOOK-024, PDF-041)
     for (i, view) in views.iter().enumerate() {
         let Some(view) = view else { continue };

@@ -59,8 +59,8 @@ pub struct Bib {
 /// Read the bibliography of a note or a book's top folder note (`top`: its path and text), else the
 /// vault's default, now and in this thread (an export reads a few files). `None` when no file could
 /// be read; the sentences say why.
-pub fn load_bib(vault: &Vault, top: Option<(&Path, &str)>, default: &str) -> (Option<Bib>, Vec<String>) {
-    let wanted = resolve::wanted(vault, top, default);
+pub fn load_bib(vault: &Vault, top: Option<(&Path, &str)>, default: &str, book: bool) -> (Option<Bib>, Vec<String>) {
+    let wanted = if book { resolve::wanted_book(vault, top, default) } else { resolve::wanted(vault, top, default) };
     let mut messages = wanted.problems;
     let mut effect = Effect::default();
     let mut files = Vec::new();

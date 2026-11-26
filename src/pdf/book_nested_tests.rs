@@ -56,10 +56,12 @@ fn book_026_a_folder_note_with_a_book_property_makes_a_book_of_its_own_and_an_en
     assert_eq!((line("The Thesis").book, line("The Thesis").left_out, line("The Thesis").number.clone()), (true, true, None), "greyed, a book of its own, no number");
     assert_eq!(line("Zebra").number.as_deref(), Some("2"), "the next chapter does not count it");
     assert!(plan.notes().iter().all(|n| !n.starts_with("Guide/Thesis")), "{:?}", plan.notes());
-    let part = |plan: &book::Plan| plan.items.iter().find_map(|i| match i {
-        book::Item::Part(p) => Some(p.nested),
-        _ => None,
-    });
+    let part = |plan: &book::Plan| {
+        plan.items.iter().find_map(|i| match i {
+            book::Item::Part(p) => Some(p.nested),
+            _ => None,
+        })
+    };
     assert_eq!(part(&plan), Some(Nested::LeftOut));
     // the export prints none of it: no text, no citation, no entry of its bibliography
     let (t, warnings) = export(&v, "Guide", false);
@@ -105,7 +107,7 @@ fn book_026_the_box_prints_the_book_of_its_own_as_a_part_with_its_own_front_matt
     let places: Vec<usize> = order.iter().map(|s| at(s)).collect();
     assert!(places.windows(2).all(|w| w[0] < w[1]), "{order:?} at {places:?} in {t}");
     // each bibliography has the entries its own book cites, once, and the thesis's is at the end of the part
-    assert_eq!((t.matches("Meier").count(), t.matches("Zimmer").count()), (1, 1), "{t}");
+    assert_eq!((t.matches("Meier, Anna").count(), t.matches("Zimmer, Cora").count()), (1, 1), "{t}");
     assert_eq!(t.matches("References").count(), 4, "two headings and two lines of the contents: {t}");
     assert!(!t.contains("[@"), "{t}");
 }
