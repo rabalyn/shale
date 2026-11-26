@@ -542,6 +542,23 @@ Settings → Keybindings behind the **Keyboard** switch (the **List** switch is 
 Every layer of every system as a picture is in [KEYMAP.md](KEYMAP.md); the same keyboard as a web page, with your own
 `[keybindings]` pasted into it, is at <https://rabalyn.github.io/shale/> (and a file of every release, `shale-keymap-<version>.html`).
 
+## Find and replace in a note
+
+![The find bar over a note: every match shaded, the current one stronger, "3 of 12" in the bar](userguide/z_media/screenshots/find-bar.png)
+
+- Ctrl+F (macOS: Cmd+F) opens a find bar between the toolbar and the text of the note, in the editor and in the reading view. A selection of one
+  line becomes the text to find. Every match is shaded behind the text, the current one stronger with an outline, and the bar counts them
+  ("3 of 12", "No matches", or the error of an invalid pattern). Enter or F3 (macOS: Cmd+G) goes to the next match, Shift+Enter or Shift+F3
+  (Cmd+Shift+G) to the previous one, with wrapping; Esc closes the bar and leaves the cursor on the match. Each pane has a bar of its own.
+- Buttons next to the field: **Match case** (`Aa`), **Whole word** (`ab`), **Regular expression** (`.*`, the syntax of the Rust `regex` crate)
+  and **In selection** (`[ ]`: only inside the selected lines, kept on the same words while you edit). The first three are shared by all notes
+  until Shale closes.
+- Ctrl+H (macOS: Cmd+Opt+F) while the text box has the keyboard adds a **Replace** row. **Replace** (Enter in the field) replaces the current match
+  and selects the next one, **Replace all** (Ctrl+Enter) replaces every match in one undo step. With the regular expression on, the replacement takes `$1`,
+  `${name}`, `$&`, `$$`, `\n` and `\t`; otherwise it is literal. Elsewhere, and in the reading view, Ctrl+H still puts the keyboard one place to the left.
+- In the reading view the bar searches what you see (the text of a link, not its target; no `**` or `[[ ]]`), so its count can differ from the editor's.
+- Vim-style editing keeps `/`, `n` and `N`, which run on the same match engine.
+
 ## Keyboard only: sidebar, file list and vim-style editing
 
 ![The Keybindings tab of the settings](userguide/z_media/screenshots/keybindings.png)
@@ -1776,7 +1793,7 @@ Whatever runs longer than a moment says what it does, cannot be started twice an
 ## Keyboard
 
 Ctrl is Cmd on macOS. No default key is one that the system reserves (the app menu's Cmd+H, AltGr on Windows, the workspace keys of the Linux desktops), so macOS has other keys for six actions, named in the rows below; a key you set yourself is never refused for that reason. The keys below are the defaults of the shortcuts that can be changed in **Settings → Keybindings** (Change replaces the keys of an action, Add gives it one more, Clear leaves it without a key)
-(everywhere, file list, search results, mail view, note view, vim normal mode; a key that another action uses asks whether to overwrite it: Yes takes it from that action, No changes nothing).
+(everywhere, file list, search results, mail view, note view, the editor (text box has the keyboard), vim normal mode; a key that another action uses asks whether to overwrite it: Yes takes it from that action, No changes nothing; the one exception is Ctrl+H, which is Find and replace in the editor and "keyboard one place to the left" everywhere else, and the Keybindings tab says so under both rows).
 Text editing keys and vim keys are fixed.
 The user guide's [glossary](userguide/Glossary.md) lists every feature from A to Z with its keys and the Keybindings section they are in.
 
@@ -1811,6 +1828,7 @@ The user guide's [glossary](userguide/Glossary.md) lists every feature from A to
 | Ctrl+Shift+O / Ctrl+Shift+I | Fold all / unfold all blocks of the note (also in the reading view) |
 | Ctrl+Shift+C | Copy the code of the code block at the cursor (no fences, no newline at the end) |
 | Ctrl+F, F3 / Shift+F3 | Find in the open note: opens the find bar between the toolbar and the text (macOS: Cmd+F, and Cmd+G / Cmd+Shift+G because F3 is Mission Control); Enter or F3 goes to the next match, Shift+Enter or Shift+F3 to the previous one, Esc closes the bar and leaves the cursor on the match |
+| Ctrl+H (macOS: Cmd+Opt+F) | Find and replace in the open note, only while the text box has the keyboard (the scope Editor): opens the find bar with a second row, the field Replace and the buttons Replace and Replace all. **Replace** (or Enter in the field) replaces the current match and goes to the next one; **Replace all** (Ctrl+Enter) replaces every match in one undo step, inside the selected lines when In selection (the `[ ]` button) is on. With Regular expression on, `$1`, `${name}`, `$&`, `$$`, `\n` and `\t` work in the replacement. Elsewhere (file list, reading view, a note that cannot be changed) Ctrl+H keeps putting the keyboard one place to the left |
 | Alt+V, Alt+P, Alt+D, Alt+N | The buttons of the view header and tab bar of a note: edit / reading view, Markdown preview, the ⋯ menu (opens it), New tab |
 | Alt+1, Alt+2, Alt+3, Alt+4, Alt+5, Alt+6, Alt+7, Alt+8, Alt+9, Alt+0 | The ribbon items by position: the first ten icons of the ribbon, as shown (also after you reordered or removed some) |
 | Alt+, / Alt+. | Show or hide the left / right sidebar |

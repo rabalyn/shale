@@ -98,6 +98,7 @@ pub const SHORT: &[(&str, &str)] = &[
     ("note.find", "Find"),
     ("note.find_next", "Find next"),
     ("note.find_prev", "Find previous"),
+    ("note.replace", "Find and replace"),
     ("note.thesis_bar", "Thesis bar"),
     ("note.strike", "Strike"),
     ("normal.alternate_view", "Alt. view"),

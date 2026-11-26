@@ -547,7 +547,7 @@ impl Laid {
     }
 
     /// Where the galley of the cell is painted: the anchor that goes with the cell's alignment.
-    fn anchor(&self, origin: Pos2, row: usize, col: usize) -> Pos2 {
+    pub fn anchor(&self, origin: Pos2, row: usize, col: usize) -> Pos2 {
         let x = origin.x + self.widths[..col].iter().sum::<f32>();
         let y = origin.y + self.heights[..row].iter().sum::<f32>() + PAD_Y;
         let w = self.widths[col];

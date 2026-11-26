@@ -566,6 +566,8 @@ impl W {
 fn ctrl_h_walks_left_through_the_panes_into_the_sidebar() {
     for panes in [2usize, 3] {
         let mut w = W::new(&format!("ctrlh{panes}"));
+        // while an editor has the keyboard Ctrl+H is Find and replace (KEY-051): this is about the Global key, so replace moves away
+        w.app.keymap.set(crate::keys::Action::NoteReplace, crate::keys::Binding::parse("Ctrl+Alt+R").unwrap()).unwrap();
         w.split("Tasks.md");
         if panes == 3 {
             w.split("Notes and links.md");
@@ -612,6 +614,8 @@ fn ctrl_l_walks_right_from_the_sidebar_through_the_panes_and_stops_at_the_last()
 #[test]
 fn ctrl_h_and_ctrl_l_with_one_pane_go_between_the_sidebar_and_the_editor() {
     let mut w = W::new("onepane");
+    // while an editor has the keyboard Ctrl+H is Find and replace (KEY-051): this is about the Global key, so replace moves away
+    w.app.keymap.set(crate::keys::Action::NoteReplace, crate::keys::Binding::parse("Ctrl+Alt+R").unwrap()).unwrap();
     w.app.focus_editor();
     w.frames(2);
     assert_eq!(w.keyboard_pane(), Some(0));

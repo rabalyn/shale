@@ -846,6 +846,8 @@ pub struct NoteEditor {
     bar: crate::format_bar::FormatBar,
     /// A toolbar command to do to the text at the start of the next frame of the editor (EDIT-027)
     format_request: Option<crate::format::Cmd>,
+    /// Replace or Replace all of the find bar, done by the next `show` (EDIT-139)
+    replace_request: Option<crate::find_bar::Replace>,
     /// The thesis bar under the formatting toolbar (EDIT-130)
     thesis_bar: crate::thesis_bar::ThesisBar,
     /// A thesis-bar change to do to the text at the start of the next frame, with the selection it was asked on (EDIT-131)
@@ -938,6 +940,7 @@ impl NoteEditor {
             cursor_seen: None,
             bar: Default::default(),
             format_request: None,
+            replace_request: None,
             thesis_bar: Default::default(),
             thesis_request: None,
             formula_request: None,
@@ -1903,6 +1906,12 @@ impl NoteEditor {
         self.refresh_links(text, vault, rel);
         if let Some(cmd) = self.format_request.take() {
             if self.apply_format(ui, text, cmd, undo.of(rel)) {
+                changed = true;
+                self.refresh_links(text, vault, rel);
+            }
+        }
+        if let Some(req) = self.replace_request.take() {
+            if self.apply_replacements(ui, text, req, undo.of(rel)) {
                 changed = true;
                 self.refresh_links(text, vault, rel);
             }

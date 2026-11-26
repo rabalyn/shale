@@ -58,6 +58,8 @@ mod download;
 mod drawing;
 mod editor;
 mod editor_cache;
+#[cfg(test)]
+mod editor_keys_ui_tests;
 mod editor_preview;
 mod embed_size;
 mod env_lock;
@@ -148,6 +150,9 @@ mod properties_ui_tests;
 #[cfg(test)]
 mod property_test_support;
 mod reader;
+mod reader_find;
+#[cfg(test)]
+mod reader_find_ui_tests;
 mod recorder;
 mod recovery;
 mod script;

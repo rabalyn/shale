@@ -535,6 +535,8 @@ again to return. **Space f f** and **Space f g** open the pickers of [[Search an
 
 # Find in the note
 
+(The [[Find and replace in a note]] note has all of it, with replace.)
+
 **Ctrl+F** (macOS: Cmd+F) opens the find bar between the toolbar and the text of the note. If one line of text is selected,
 it becomes the text to find. Every match is shaded behind the text, the current one stronger and with an outline, and the bar
 says "3 of 12" (or "No matches"). **Enter** or **F3** (macOS: Cmd+G) goes to the next match, **Shift+Enter** or **Shift+F3**

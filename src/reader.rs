@@ -629,6 +629,7 @@ fn inline_block_aligned(
         _ => rect.min,
     };
     ui.painter().galley(anchor, galley.clone(), theme::palette().text);
+    crate::reader_find::paint_block(ui, &galley, anchor, None);
     paint_maths(ui, &galley, anchor, maths);
     paint_pictures(ui.painter(), &galley, anchor, spans);
     if let Some(site) = site.filter(|_| resp.secondary_clicked()) {
@@ -1139,7 +1140,9 @@ pub fn show(ui: &mut Ui, text: &str, vault: &Vault, rel: &Path, caches: &mut Cac
                             in_box = Some((rect, resp.on_hover_text("Unfold").clicked()));
                         }
                         None => {
-                            ui.label(code_job(&word, code.trim_end(), base * 0.9));
+                            let (pos, galley, _) = egui::Label::new(code_job(&word, code.trim_end(), base * 0.9)).layout_in_ui(ui);
+                            ui.painter().galley(pos, galley.clone(), theme::palette().text);
+                            crate::reader_find::paint_block(ui, &galley, pos, None);
                         }
                     }
                 });
@@ -1385,6 +1388,12 @@ fn table_block(ui: &mut Ui, b: &crate::table::Block, (vault, rel): (&Vault, &Pat
     let laid = crate::table::layout(ui.ctx(), &b.table, &b.meta.sizes, base, ui.available_width(), &|l| vault.exists(&l.target, Some(rel)));
     let (rect, resp) = ui.allocate_exact_size(laid.size(), Sense::click());
     crate::table::paint(ui.painter(), rect.min, &laid);
+    // the matches of the find bar in the cells (EDIT-138)
+    for (r, row) in laid.cells.iter().enumerate() {
+        for (c, cell) in row.iter().enumerate() {
+            crate::reader_find::paint_block(ui, &cell.galley, laid.anchor(rect.min, r, c), Some(laid.cell_rect(rect.min, r, c)));
+        }
+    }
     // a right click on a formula of a cell (EDIT-151)
     if let Some(region) = region.filter(|_| resp.secondary_clicked()) {
         if let Some((p, hit)) = resp.interact_pointer_pos().and_then(|p| crate::reader::table_math_hit(&laid, rect.min, p, region).map(|h| (p, h))) {

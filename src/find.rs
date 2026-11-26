@@ -121,6 +121,125 @@ pub fn find_all(text: &str, query: &Query) -> Result<Found, FindError> {
     Ok(found)
 }
 
+/// The text a replacement gives for the match `range` of `text` (EDIT-139). Plain modes: the
+/// replacement as typed. Regex mode: `$1`, `${1}`, `${name}`, `$&`, `$0`, `$$`, `\n`, `\t`, `\\`.
+pub fn expand(query: &Query, text: &str, range: Range<usize>, replacement: &str) -> String {
+    if !query.regex {
+        return replacement.to_string();
+    }
+    let re = compile(query).ok();
+    let (hay, base) = scope(text, query);
+    let caps = re.as_ref().and_then(|re| {
+        let from = range.start.checked_sub(base)?;
+        re.captures_at(hay, from).filter(|c| c.get(0).is_some_and(|m| m.start() == from && m.end() + base == range.end))
+    });
+    let whole = text.get(range).unwrap_or("");
+    let group = |i: usize| -> &str {
+        match &caps {
+            Some(c) => c.get(i).map_or("", |m| m.as_str()),
+            None if i == 0 => whole,
+            None => "",
+        }
+    };
+    let eol = if text.contains("\r\n") { "\r\n" } else { "\n" };
+    let chars: Vec<char> = replacement.chars().collect();
+    let mut out = String::new();
+    let mut i = 0;
+    while i < chars.len() {
+        let c = chars[i];
+        let next = chars.get(i + 1).copied();
+        match (c, next) {
+            ('\\', Some('n')) => {
+                out.push_str(eol);
+                i += 2;
+            }
+            ('\\', Some('t')) => {
+                out.push('\t');
+                i += 2;
+            }
+            ('\\', Some('\\')) => {
+                out.push('\\');
+                i += 2;
+            }
+            ('$', Some('$')) => {
+                out.push('$');
+                i += 2;
+            }
+            ('$', Some('&')) => {
+                out.push_str(group(0));
+                i += 2;
+            }
+            ('$', Some(d)) if d.is_ascii_digit() => {
+                let digits: String = chars[i + 1..].iter().take_while(|c| c.is_ascii_digit()).collect();
+                if let Ok(n) = digits.parse() {
+                    out.push_str(group(n));
+                }
+                i += 1 + digits.len();
+            }
+            ('$', Some('{')) => match chars[i + 2..].iter().position(|&c| c == '}') {
+                Some(len) if len > 0 => {
+                    let name: String = chars[i + 2..i + 2 + len].iter().collect();
+                    let value = match name.parse::<usize>() {
+                        Ok(n) => group(n),
+                        Err(_) => caps.as_ref().and_then(|c| c.name(&name)).map_or("", |m| m.as_str()),
+                    };
+                    out.push_str(value);
+                    i += len + 3;
+                }
+                _ => {
+                    out.push(c);
+                    i += 1;
+                }
+            },
+            _ => {
+                out.push(c);
+                i += 1;
+            }
+        }
+    }
+    out
+}
+
+/// The text after replacing some matches (EDIT-139), and where each replacement stands in it.
+#[derive(Debug, PartialEq, Eq)]
+pub struct Replaced {
+    pub text: String,
+    /// The byte range of each replacement in `text`, in the order of the matches given.
+    pub spans: Vec<Range<usize>>,
+}
+
+impl Replaced {
+    /// Where the byte `at` of the old text stands now: moved by the replacements before it; one inside a replaced match
+    /// goes to the end of its replacement.
+    pub fn map(&self, matches: &[Range<usize>], at: usize) -> usize {
+        let mut shift: isize = 0;
+        for (m, span) in matches.iter().zip(&self.spans) {
+            if at < m.end {
+                return if at <= m.start { (at as isize + shift) as usize } else { span.end };
+            }
+            shift = span.end as isize - m.end as isize;
+        }
+        (at as isize + shift) as usize
+    }
+}
+
+/// Replace `matches` (as `find_all` found them in `text`) by `replacement` (EDIT-139): the text between them, its line ends
+/// and everything else stay as they are, and a replacement is never searched again.
+pub fn replace(query: &Query, text: &str, matches: &[Range<usize>], replacement: &str) -> Replaced {
+    let mut out = String::with_capacity(text.len());
+    let mut spans = Vec::with_capacity(matches.len());
+    let mut at = 0;
+    for m in matches {
+        out.push_str(&text[at..m.start]);
+        let from = out.len();
+        out.push_str(&expand(query, text, m.clone(), replacement));
+        spans.push(from..out.len());
+        at = m.end;
+    }
+    out.push_str(&text[at..]);
+    Replaced { text: out, spans }
+}
+
 /// The index of the first match starting at or after `from` (forward) or the last one starting
 /// before it (backward), wrapping around the ends; `None` without matches.
 pub fn next_match(matches: &[Range<usize>], from: usize, forward: bool) -> Option<usize> {
@@ -255,5 +374,66 @@ mod tests {
         assert_eq!((f.matches.len(), f.cut), (MAX_MATCHES, true));
         let f = find_all(&"a".repeat(MAX_MATCHES), &q("a")).unwrap();
         assert_eq!((f.matches.len(), f.cut), (MAX_MATCHES, false));
+    }
+
+    fn expanded(text: &str, query: &Query, replacement: &str) -> String {
+        let first = find_all(text, query).unwrap().matches[0].clone();
+        expand(query, text, first, replacement)
+    }
+
+    // spec: EDIT-139
+    #[test]
+    fn edit_139_expand_gives_the_replacement_of_one_match() {
+        assert_eq!(expanded("John Smith", &rx(r"(\w+) (\w+)"), "$2, $1"), "Smith, John");
+        assert_eq!(expanded("John Smith", &rx(r"(\w+) (\w+)"), "${2}x${1}"), "SmithxJohn");
+        assert_eq!(expanded("a.b", &q("a.b"), "$1 \\n $&"), "$1 \\n $&", "plain modes are literal");
+        assert_eq!(expanded("ab", &rx("a|(z)b"), "[$1]"), "[]", "a group that took no part gives nothing");
+        assert_eq!(expanded("ab", &rx("ab"), "[$7]"), "[]");
+    }
+
+    // spec: EDIT-139
+    #[test]
+    fn edit_139_expand_handles_ampersand_named_groups_and_escapes() {
+        assert_eq!(expanded("abc", &rx("b"), "<$&|$0|$$>"), "<b|b|$>");
+        assert_eq!(expanded("k=v", &rx(r"(?P<key>\w)=(?P<val>\w)"), "${val}=${key}"), "v=k");
+        assert_eq!(expanded("x", &rx("x"), "a\\nb\\tc\\\\d\\q$"), "a\nb\tc\\d\\q$");
+        assert_eq!(expanded("x\r\ny", &rx("x"), "a\\nb"), "a\r\nb", "a CRLF note gets CRLF");
+        assert_eq!(expanded("x", &rx("x"), "${nope}${"), "${");
+    }
+
+    // spec: EDIT-139
+    #[test]
+    fn edit_139_replacing_all_keeps_line_ends_and_multibyte_text() {
+        let text = "äb\r\näb\r\n";
+        let query = rx("(ä)b");
+        let mut out = text.to_string();
+        for m in find_all(text, &query).unwrap().matches.iter().rev() {
+            let with = expand(&query, text, m.clone(), "$1-x");
+            out.replace_range(m.clone(), &with);
+        }
+        assert_eq!(out, "ä-x\r\nä-x\r\n");
+    }
+
+    // spec: EDIT-139
+    #[test]
+    fn edit_139_replace_puts_the_replacements_in_and_maps_positions() {
+        let text = "a-a-a";
+        let query = q("a");
+        let found = find_all(text, &query).unwrap().matches;
+        let r = replace(&query, text, &found, "bb");
+        assert_eq!(r.text, "bb-bb-bb");
+        assert_eq!(r.spans, vec![0..2, 3..5, 6..8]);
+        assert_eq!([0, 1, 2, 3, 5].map(|at| r.map(&found, at)), [0, 2, 3, 5, 8]);
+        // a position inside a long match goes to the end of its replacement
+        let one: Vec<Range<usize>> = std::iter::once(1..4).collect();
+        let long = replace(&q("abc"), "xabcx", &one, "Z");
+        assert_eq!(long.map(&one, 2), 2);
+        assert_eq!(long.text, "xZx");
+        // a replacement is not searched again
+        let first: Vec<Range<usize>> = std::iter::once(0..1).collect();
+        let again = replace(&q("a"), "a", &first, "aa");
+        assert_eq!(again.text, "aa");
+        // no matches: the text as it is
+        assert_eq!(replace(&query, text, &[], "x").text, text);
     }
 }

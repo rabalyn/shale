@@ -204,11 +204,13 @@ pub fn action_anchor(def: &Def) -> String {
 /// The keys of an action as the Keybindings tab shows them (`Ctrl+E`, `j / ↓`), what a search by
 /// key looks in; empty for an action without a key (the tab says "not set", which is no key).
 pub fn bound_keys(keymap: &Keymap, action: Action) -> String {
-    if keymap.bindings(action).is_empty() {
-        String::new()
-    } else {
-        keymap.display(action)
+    let mut keys = if keymap.bindings(action).is_empty() { String::new() } else { keymap.display(action) };
+    // the dimmed line of a shadowing under the keys (KEY-053) is part of what a search looks in
+    for note in keymap.shadow_notes(action) {
+        keys.push(' ');
+        keys.push_str(&note);
     }
+    keys
 }
 
 /// What is typed, as the terms it searches for: lower case, split at white space.

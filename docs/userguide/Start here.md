@@ -19,6 +19,7 @@ Writing and finding:
 
 - [[Notes and links]]: wiki links, embeds, suggestions, moving and renaming.
 - [[Editor]]: line numbers, Markdown preview, vim-style editing, lists.
+- [[Find and replace in a note]]: the find bar with its count and options, replace and replace all, regular expressions, in the editor and the reading view.
 - [[Formulas and the formula builder]]: write formulas with a preview, symbol palettes and structures, as TeX or as an SVG picture.
 - [[Writing a thesis]]: chapters as notes, citations from a `.bib` file, numbered figures and tables, a sample thesis to read and copy, and how to export it.
 - [[Reading view]]: the note without the markup.

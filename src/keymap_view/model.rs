@@ -309,6 +309,7 @@ impl From<Scope> for Where {
             Scope::MailView => Where::MailView,
             Scope::MainViews => Where::MainViews,
             Scope::NoteView => Where::NoteView,
+            Scope::Editor => Where::Editor,
             Scope::EditorNormal => Where::EditorNormal,
         }
     }

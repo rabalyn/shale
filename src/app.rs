@@ -120,11 +120,13 @@ pub struct NoteDoc {
     pub save_error: Option<String>,
     /// the bar for headings that skip levels: hidden for this note or not (EDIT-117)
     pub heading_bar: crate::heading_levels::Bar,
+    /// how often the text was taken from disk again; the find bar's range of “In selection” ends with a reload (EDIT-137)
+    pub reloads: u32,
 }
 
 impl NoteDoc {
     pub fn loaded(text: String, unreadable: Option<String>) -> NoteDoc {
-        NoteDoc { base: crate::vault::Stamp::of(&text), text, dirty: false, last_edit: Instant::now(), unreadable, save_error: None, heading_bar: Default::default() }
+        NoteDoc { base: crate::vault::Stamp::of(&text), text, dirty: false, last_edit: Instant::now(), unreadable, save_error: None, heading_bar: Default::default(), reloads: 0 }
     }
 
     /// Take the text now on disk (the buffer had no edits to keep, or they are saved elsewhere).
@@ -134,6 +136,7 @@ impl NoteDoc {
         self.dirty = false;
         self.unreadable = unreadable;
         self.save_error = None;
+        self.reloads += 1;
     }
 }
 
@@ -2288,6 +2291,16 @@ impl ShaleApp {
         self.modal.is_none() && self.link_preview.open.is_none() && self.notes.contains_key(rel) && (tab.editor.owns_keyboard(ctx) || tab.editor.find_field_focused(ctx))
     }
 
+    /// Do the keys of the scope Editor count now (KEY-051): the focused pane shows a note in the editor (not the reading
+    /// view) that can be changed, no dialog is open, and the editor has the keyboard: its text box, vim-lite normal mode or a
+    /// field of the find bar. Not while a list or the sidebar has the keyboard.
+    pub(crate) fn editor_keys_active(&self, ctx: &egui::Context) -> bool {
+        let Some(tab) = self.tabbar.tabs.get(self.tabbar.active) else { return false };
+        let View::Note(rel) = &tab.view else { return false };
+        let has_keyboard = ctx.memory(|m| m.has_focus(tab.editor.id)) || tab.editor.find_field_focused(ctx);
+        !tab.reading && has_keyboard && self.tree.sel.is_none() && self.search.sel.is_none() && self.notes.get(rel).is_some_and(|d| d.unreadable.is_none()) && self.note_keys_active(ctx)
+    }
+
     /// An Alt key of a button of the note view: the same as a click on that button; a button that is not
     /// there (the toolbar in the reading view, the preview button there) or greyed out does nothing (KEY-015).
     fn note_key(&mut self, ctx: &egui::Context, a: KeyAction) {
@@ -2296,7 +2309,7 @@ impl ShaleApp {
         let (View::Note(rel), reading, tab_id) = (&tab.view, tab.reading, tab.id) else { return };
         let bar = self.cfg.format_toolbar && !reading && self.notes.get(rel).is_some_and(|d| d.unreadable.is_none());
         // a field of the find bar has the keyboard: only the keys of find act, never the buttons of the note behind it (EDIT-140)
-        let find_key = matches!(a, KeyAction::NoteFind | KeyAction::NoteFindNext | KeyAction::NoteFindPrev);
+        let find_key = matches!(a, KeyAction::NoteFind | KeyAction::NoteReplace | KeyAction::NoteFindNext | KeyAction::NoteFindPrev);
         if !find_key && tab.editor.find_field_focused(ctx) {
             return;
         }
@@ -2305,7 +2318,12 @@ impl ShaleApp {
                 let text = self.notes.get(rel).map(|d| d.text.clone()).unwrap_or_default();
                 self.tabbar.tabs[active].editor.open_find(ctx, &text);
             }
-            KeyAction::NoteFindNext | KeyAction::NoteFindPrev if !reading => self.tabbar.tabs[active].editor.find_step(ctx, a == KeyAction::NoteFindNext),
+            KeyAction::NoteFind => self.tabbar.tabs[active].editor.open_find_reading(ctx),
+            KeyAction::NoteReplace if !reading => {
+                let text = self.notes.get(rel).map(|d| d.text.clone()).unwrap_or_default();
+                self.tabbar.tabs[active].editor.open_replace(ctx, &text);
+            }
+            KeyAction::NoteFindNext | KeyAction::NoteFindPrev => self.tabbar.tabs[active].editor.find_step(ctx, a == KeyAction::NoteFindNext),
             KeyAction::NoteReading => self.toggle_reading_view(),
             KeyAction::NotePreview if !reading => self.toggle_live_preview(),
             KeyAction::NoteNewTab => self.tabbar.new_tab(View::Empty),
@@ -3070,6 +3088,14 @@ impl ShaleApp {
         let (mouse_back, mouse_fwd) = ui.input(|i| (i.pointer.button_pressed(egui::PointerButton::Extra1), i.pointer.button_pressed(egui::PointerButton::Extra2)));
         // Ctrl+H / Ctrl+L (like vim's h / l): keyboard into the sidebar / back into the editor;
         // Ctrl+Shift+B: the file list; all of them are in the key registry (KEY-001)
+        // the keys of the scope Editor come first: one of them that is also a Global key (Ctrl+H, KEY-051) is its own and never the Global action's
+        if self.vault.is_some() && self.editor_keys_active(ui.ctx()) {
+            if let Some(a) = ui.input_mut(|i| self.keymap.poll(i, Scope::Editor)) {
+                self.note_key(ui.ctx(), a);
+            }
+        } else {
+            self.keymap.cancel(Scope::Editor);
+        }
         let action = ui.input_mut(|i| self.keymap.poll(i, Scope::Global));
         let is = |k: KeyAction| action == Some(k);
         let (mail_view, quick, new_note, toggle, back, fwd) = (is(KeyAction::MailView), is(KeyAction::QuickSwitcher), is(KeyAction::NewNote), is(KeyAction::ToggleReading), is(KeyAction::Back), is(KeyAction::Forward));

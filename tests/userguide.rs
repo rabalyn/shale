@@ -273,6 +273,44 @@ fn edit_153_the_guide_has_a_note_for_the_formula_builder_and_its_screenshot() {
     assert!(fs::read_to_string(guide().join("Keyboard shortcuts.md")).unwrap().contains("`note.formula`"), "the keys reference lists the action");
 }
 
+// spec: EDIT-141
+#[test]
+fn edit_141_the_guide_has_a_note_for_find_and_replace_and_its_screenshot() {
+    let note = fs::read_to_string(guide().join("Find and replace in a note.md")).unwrap();
+    for part in [
+        "Ctrl+F",
+        "Ctrl+H",
+        "F3",
+        "Cmd+F",
+        "Cmd+Option+F",
+        "Cmd+G",
+        "Match case",
+        "Whole word",
+        "Regular expression",
+        "In selection",
+        "Replace all",
+        "one undo step",
+        "`$1`",
+        "${name}",
+        "note.replace",
+        "Editor",
+        "`/`, `n` and `N`",
+        "![[find-bar.png]]",
+    ] {
+        assert!(note.contains(part), "the note of find and replace says {part:?}");
+    }
+    assert!(fs::read_to_string(guide().join("Start here.md")).unwrap().contains("[[Find and replace in a note]]"), "the start note links it");
+    assert!(fs::read_to_string(guide().join("Editor.md")).unwrap().contains("[[Find and replace in a note]]"), "the editor note links it");
+    assert!(guide().join("z_media/screenshots/find-bar.png").is_file(), "the picture of the open bar");
+    let recipes = fs::read_to_string(root().join("docs/screenshots/recipes.conf")).unwrap();
+    assert!(recipes.contains("[find-bar]"), "a recipe makes the picture");
+    let features = fs::read_to_string(root().join("docs/FEATURES.md")).unwrap();
+    assert!(features.contains("z_media/screenshots/find-bar.png") && features.contains("## Find and replace in a note"), "FEATURES shows the picture");
+    assert!(fs::read_to_string(root().join("README.md")).unwrap().contains("Find and replace in the open note"));
+    let keys = fs::read_to_string(guide().join("Keyboard shortcuts.md")).unwrap();
+    assert!(keys.contains("Ctrl+H (macOS: Cmd+Opt+F)") && keys.contains("Ctrl+F, F3 / Shift+F3"), "the keys reference lists find and replace");
+}
+
 // spec: DEV-048
 #[test]
 fn dev_048_the_glossary_links_every_note_that_names_a_feature() {

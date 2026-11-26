@@ -9,16 +9,16 @@ use std::path::Path;
 const NOTE: &str = "Start here.md";
 const CTRL: Modifiers = Modifiers { alt: false, ctrl: true, shift: false, mac_cmd: false, command: true };
 
-struct Fx {
-    app: ShaleApp,
-    hl: Headless,
+pub(crate) struct Fx {
+    pub(crate) app: ShaleApp,
+    pub(crate) hl: Headless,
     _dir: test_dir::TestDir,
     /// Holds the sync tree lock, so the autosave stamps nothing into the buffer in the middle of a test.
     _tree: Option<crate::gitsync::TreeGuard>,
 }
 
 impl Fx {
-    fn new(tag: &str, text: &str) -> Fx {
+    pub(crate) fn new(tag: &str, text: &str) -> Fx {
         let dir = test_dir::TestDir::new(&format!("findbar-{tag}"));
         crate::userguide::write_demo_vault(&dir).unwrap();
         let mut app = ShaleApp::build(Options { screenshot: None, vault: Some(dir.to_path_buf()), view: None, keys: None }, false);
@@ -33,40 +33,40 @@ impl Fx {
         Fx { app, hl, _dir: dir, _tree: Some(_tree) }
     }
 
-    fn frames(&mut self, n: usize) {
+    pub(crate) fn frames(&mut self, n: usize) {
         self.hl.frames(&mut self.app, n);
     }
 
-    fn text(&self) -> String {
+    pub(crate) fn text(&self) -> String {
         self.app.notes.get(Path::new(NOTE)).unwrap().text.clone()
     }
 
-    fn editor(&self) -> &crate::editor::NoteEditor {
+    pub(crate) fn editor(&self) -> &crate::editor::NoteEditor {
         &self.app.tabbar.tabs[self.app.tabbar.active].editor
     }
 
-    fn bar(&self) -> &FindBar {
+    pub(crate) fn bar(&self) -> &FindBar {
         &self.editor().find
     }
 
-    fn editor_id(&self) -> egui::Id {
+    pub(crate) fn editor_id(&self) -> egui::Id {
         self.editor().id
     }
 
-    fn press(&mut self, key: Key, modifiers: Modifiers) {
+    pub(crate) fn press(&mut self, key: Key, modifiers: Modifiers) {
         for pressed in [true, false] {
             self.hl.frame(&mut self.app, vec![Event::Key { key, physical_key: None, pressed, repeat: false, modifiers }]);
         }
         self.frames(2);
     }
 
-    fn type_text(&mut self, s: &str) {
+    pub(crate) fn type_text(&mut self, s: &str) {
         self.hl.frame(&mut self.app, vec![Event::Text(s.to_string())]);
         self.frames(3);
     }
 
     /// The text box has the keyboard with this selection (chars).
-    fn select(&mut self, from: usize, to: usize) {
+    pub(crate) fn select(&mut self, from: usize, to: usize) {
         let id = self.editor_id();
         self.app.tabbar.tabs[self.app.tabbar.active].editor.request_focus = true;
         self.frames(3);
@@ -77,36 +77,36 @@ impl Fx {
     }
 
     /// The selected text of the editor.
-    fn selected(&self) -> String {
+    pub(crate) fn selected(&self) -> String {
         let r = egui::text_edit::TextEditState::load(self.hl.ctx(), self.editor_id()).and_then(|st| st.cursor.char_range()).unwrap();
         let (a, b) = (r.primary.index.0.min(r.secondary.index.0), r.primary.index.0.max(r.secondary.index.0));
         self.text().chars().skip(a).take(b - a).collect()
     }
 
-    fn cursor(&self) -> usize {
+    pub(crate) fn cursor(&self) -> usize {
         egui::text_edit::TextEditState::load(self.hl.ctx(), self.editor_id()).and_then(|st| st.cursor.char_range()).map_or(0, |r| r.primary.index.0)
     }
 
-    fn field_has_focus(&self) -> bool {
+    pub(crate) fn field_has_focus(&self) -> bool {
         let id = crate::find_bar::field_id(self.editor_id());
         self.hl.ctx().memory(|m| m.has_focus(id))
     }
 
-    fn text_has_focus(&self) -> bool {
+    pub(crate) fn text_has_focus(&self) -> bool {
         self.hl.ctx().memory(|m| m.has_focus(self.editor_id()))
     }
 
     /// Ctrl+F and then these characters.
-    fn find(&mut self, needle: &str) {
+    pub(crate) fn find(&mut self, needle: &str) {
         self.press(Key::F, CTRL);
         self.type_text(needle);
     }
 
-    fn scroll(&self) -> f32 {
+    pub(crate) fn scroll(&self) -> f32 {
         self.app.tabbar.tabs[self.app.tabbar.active].place.scroll.unwrap_or(0.0)
     }
 
-    fn current_text(&self) -> Option<String> {
+    pub(crate) fn current_text(&self) -> Option<String> {
         let r = self.bar().current_range()?;
         Some(self.text()[r].to_string())
     }
@@ -256,7 +256,7 @@ fn edit_135_a_match_in_a_fold_unfolds_it() {
 #[test]
 fn edit_135_two_panes_have_two_bars_and_the_key_goes_to_the_focused_one() {
     let mut fx = Fx::new("panes", "alpha beta\n");
-    fx.app.open_in_split_right(crate::app::View::Note(Path::new("Notes and links.md").to_path_buf()));
+    fx.app.open_in_split_right(crate::app::View::Note(Path::new("Editor.md").to_path_buf()));
     fx.frames(4);
     fx.app.focus_pane_keyboard(0);
     fx.frames(3);
@@ -403,7 +403,7 @@ fn edit_137_the_options_are_shared_by_every_tab_and_not_stored() {
     fx.frames(3);
     assert!(crate::find_bar::Options::get(fx.hl.ctx()).match_case);
     // another tab has the option too
-    fx.app.open(Path::new("Notes and links.md"), true);
+    fx.app.open(Path::new("Editor.md"), true);
     fx.frames(4);
     assert!(crate::find_bar::Options::get(fx.hl.ctx()).match_case, "one setting of the app");
     assert!(!serde_json::to_string(&fx.app.cfg).unwrap().contains("match_case"), "and nothing stored");
@@ -482,4 +482,373 @@ fn edit_140_a_bar_behind_a_dialog_is_unchanged_when_it_closes() {
     fx.frames(3);
     assert!(fx.bar().open);
     assert_eq!((fx.bar().text.clone(), fx.bar().current), before);
+}
+
+impl Fx {
+    pub(crate) fn replace_has_focus(&self) -> bool {
+        let id = crate::find_bar::replace_id(self.editor_id());
+        self.hl.ctx().memory(|m| m.has_focus(id))
+    }
+
+    /// Ctrl+F, the needle, Ctrl+H, the replacement.
+    fn find_and_replace_with(&mut self, needle: &str, with: &str) {
+        self.find(needle);
+        self.press(Key::H, CTRL);
+        self.type_text(with);
+    }
+
+    pub(crate) fn click_label(&mut self, label: &str) {
+        let r = self.hl.find_label(&mut self.app, label);
+        self.hl.click(&mut self.app, r.center(), egui::PointerButton::Primary);
+        self.frames(3);
+    }
+
+    fn set_regex(&mut self) {
+        self.click_label(".*");
+    }
+
+    fn sidebar_has_keyboard(&self) -> bool {
+        self.app.tree.sel.is_some() || self.app.search.sel.is_some()
+    }
+}
+
+// spec: EDIT-139
+#[test]
+fn edit_139_ctrl_h_opens_the_replace_row_and_focuses_the_field_that_needs_text() {
+    let mut fx = Fx::new("h-open", "one two three\n");
+    fx.select(0, 0);
+    fx.press(Key::H, CTRL);
+    assert!(fx.bar().open && fx.bar().replace_open, "the bar with its second row");
+    assert!(fx.field_has_focus() && !fx.replace_has_focus(), "no text yet: the Find field gets the keyboard");
+    assert!(!fx.sidebar_has_keyboard());
+    assert_eq!(fx.text(), "one two three\n", "Ctrl+H deleted no character");
+    assert!(fx.hl.text.iter().any(|(t, _)| t == "Replace all"), "the buttons are there");
+    // a selection of one line is the Find text, and the Replace field gets the keyboard
+    fx.press(Key::Escape, Modifiers::NONE);
+    assert!(!fx.bar().open && !fx.bar().replace_open);
+    fx.select(4, 7);
+    fx.press(Key::H, CTRL);
+    assert_eq!(fx.bar().text, "two");
+    assert!(fx.replace_has_focus() && !fx.field_has_focus(), "text in Find: the Replace field gets the keyboard");
+    // the last search is text enough
+    fx.press(Key::Escape, Modifiers::NONE);
+    fx.select(0, 0);
+    fx.press(Key::H, CTRL);
+    assert!(fx.replace_has_focus());
+}
+
+// spec: EDIT-139
+#[test]
+fn edit_139_a_second_ctrl_h_stays_in_the_replace_field_and_never_focuses_the_sidebar() {
+    let mut fx = Fx::new("h-twice", "one two\n");
+    fx.select(0, 0);
+    fx.find_and_replace_with("one", "uno");
+    assert!(fx.replace_has_focus());
+    assert_eq!(fx.bar().replace_text, "uno");
+    fx.press(Key::H, CTRL);
+    assert!(fx.replace_has_focus() && !fx.sidebar_has_keyboard(), "a second Ctrl+H stays");
+    fx.press(Key::H, CTRL);
+    assert!(fx.replace_has_focus() && !fx.sidebar_has_keyboard());
+    fx.type_text("x");
+    assert_eq!(fx.bar().replace_text, "x", "it selected the field's text");
+    assert_eq!(fx.text(), "one two\n");
+    // from the Find field Ctrl+H goes to the Replace field
+    fx.press(Key::F, CTRL);
+    assert!(fx.field_has_focus());
+    fx.press(Key::H, CTRL);
+    assert!(fx.replace_has_focus());
+}
+
+// spec: EDIT-139
+#[test]
+fn edit_139_replace_changes_the_current_match_and_moves_on_without_looping() {
+    let mut fx = Fx::new("one", "a a a\n");
+    fx.select(0, 0);
+    fx.find_and_replace_with("a", "aa");
+    fx.press(Key::Enter, Modifiers::NONE);
+    assert_eq!(fx.text(), "aa a a\n");
+    assert_eq!(fx.bar().current_range(), Some(3..4), "the next match after the replacement, not the replaced text");
+    assert_eq!(fx.cursor(), 3, "selected in the text");
+    assert!(fx.replace_has_focus(), "the keyboard stays in the Replace field for the next Enter");
+    fx.click_label("Replace");
+    assert_eq!(fx.text(), "aa aa a\n");
+    fx.press(Key::H, CTRL);
+    fx.press(Key::Enter, Modifiers::NONE);
+    assert_eq!(fx.text(), "aa aa aa\n");
+    assert_eq!(fx.bar().current_range(), Some(0..1), "wraps to the first match");
+    // no current match: nothing to do
+    fx.press(Key::F, CTRL);
+    fx.type_text("zzz");
+    let before = fx.text();
+    fx.press(Key::H, CTRL);
+    fx.press(Key::Enter, Modifiers::NONE);
+    assert_eq!(fx.text(), before);
+}
+
+// spec: EDIT-139
+#[test]
+fn edit_139_replace_all_is_one_undo_step_with_ctrl_z_and_with_u() {
+    let mut fx = Fx::new("all", "a b a b a\n");
+    fx.select(3, 3);
+    fx.find_and_replace_with("a", "xx");
+    fx.press(Key::Enter, CTRL);
+    assert_eq!(fx.text(), "xx b xx b xx\n");
+    assert!(fx.hl.text.iter().any(|(t, _)| t == "Replaced 3 matches"), "{:?}", fx.hl.text.iter().map(|(t, _)| t.clone()).collect::<Vec<_>>());
+    assert!(fx.text_has_focus(), "the keyboard is back in the text, where Ctrl+Z works");
+    fx.press(Key::Z, CTRL);
+    assert_eq!(fx.text(), "a b a b a\n", "one step brings back the whole text");
+    // the same with vim-lite's u
+    let mut fx = Fx::new("all-vim", "a b a b a\n");
+    fx.app.cfg.vim_mode = true;
+    fx.frames(3);
+    fx.select(0, 0);
+    fx.find_and_replace_with("a", "xx");
+    fx.click_label("Replace all");
+    assert_eq!(fx.text(), "xx b xx b xx\n");
+    fx.press(Key::Escape, Modifiers::NONE);
+    fx.type_text("u");
+    assert_eq!(fx.text(), "a b a b a\n");
+    // "Replaced 1 match" is singular; no matches: a message and no step
+    let mut fx = Fx::new("all-none", "a b\n");
+    fx.select(0, 0);
+    fx.find_and_replace_with("a", "x");
+    fx.click_label("Replace all");
+    assert!(fx.hl.text.iter().any(|(t, _)| t == "Replaced 1 match"));
+    fx.press(Key::F, CTRL);
+    fx.type_text("zzz");
+    fx.click_label("Replace all");
+    assert!(fx.hl.text.iter().any(|(t, _)| t == "No matches"));
+    assert_eq!(fx.text(), "x b\n");
+}
+
+// spec: EDIT-139
+#[test]
+fn edit_139_a_single_replace_is_a_step_of_its_own() {
+    let mut fx = Fx::new("step", "a b a\n");
+    fx.select(0, 0);
+    fx.find_and_replace_with("a", "x");
+    fx.press(Key::Enter, Modifiers::NONE);
+    fx.press(Key::Enter, Modifiers::NONE);
+    assert_eq!(fx.text(), "x b x\n");
+    // back in the text: each Ctrl+Z takes back one replacement
+    fx.select(0, 0);
+    fx.press(Key::Z, CTRL);
+    assert_eq!(fx.text(), "x b a\n");
+    fx.press(Key::Z, CTRL);
+    assert_eq!(fx.text(), "a b a\n");
+}
+
+// spec: EDIT-139
+#[test]
+fn edit_139_regex_groups_numbered_and_named_and_dollar_dollar() {
+    let mut fx = Fx::new("groups", "John Smith\nAnn Lee\n");
+    fx.select(0, 0);
+    fx.press(Key::F, CTRL);
+    fx.set_regex();
+    fx.press(Key::F, CTRL);
+    fx.type_text("(\\w+) (?P<last>\\w+)");
+    fx.press(Key::H, CTRL);
+    fx.type_text("${last}, $1 costs $$5");
+    fx.press(Key::Enter, CTRL);
+    assert_eq!(fx.text(), "Smith, John costs $5\nLee, Ann costs $5\n");
+}
+
+// spec: EDIT-139
+#[test]
+fn edit_139_regex_whole_match_and_backslash_n_t_become_text_and_plain_mode_stays_literal() {
+    let mut fx = Fx::new("escapes", "ab cd\n");
+    fx.select(0, 0);
+    fx.press(Key::F, CTRL);
+    fx.set_regex();
+    fx.press(Key::F, CTRL);
+    fx.type_text("ab");
+    fx.press(Key::H, CTRL);
+    fx.type_text("[$&]\\n\\t$0\\\\");
+    fx.press(Key::Enter, CTRL);
+    assert_eq!(fx.text(), "[ab]\n\tab\\ cd\n");
+    // plain mode: no expansion at all
+    let mut fx = Fx::new("plain", "ab cd\n");
+    fx.select(0, 0);
+    fx.find_and_replace_with("ab", "[$&]\\n$1");
+    fx.press(Key::Enter, CTRL);
+    assert_eq!(fx.text(), "[$&]\\n$1 cd\n");
+    // a note with CRLF gets CRLF for \n
+    let mut fx = Fx::new("crlf", "ab\r\ncd\r\n");
+    fx.select(0, 0);
+    fx.press(Key::F, CTRL);
+    fx.set_regex();
+    fx.press(Key::F, CTRL);
+    fx.type_text("ab");
+    fx.press(Key::H, CTRL);
+    fx.type_text("x\\ny");
+    fx.press(Key::Enter, CTRL);
+    assert_eq!(fx.text(), "x\r\ny\r\ncd\r\n");
+}
+
+// spec: EDIT-139
+#[test]
+fn edit_139_a_literal_replacement_keeps_its_dollar_signs() {
+    let mut fx = Fx::new("dollar", "price\n");
+    fx.select(0, 0);
+    fx.find_and_replace_with("price", "$5 and ${x} and \\q");
+    fx.press(Key::Enter, CTRL);
+    assert_eq!(fx.text(), "$5 and ${x} and \\q\n");
+}
+
+// spec: EDIT-139, EDIT-137
+#[test]
+fn edit_139_replace_all_stays_inside_the_range() {
+    let mut fx = Fx::new("range", "a\na\na\na\n");
+    fx.select(2, 5);
+    fx.find("a");
+    fx.click_label("[ ]");
+    assert_eq!(fx.bar().within, Some(2..5));
+    fx.press(Key::H, CTRL);
+    fx.type_text("b");
+    fx.press(Key::Enter, CTRL);
+    assert_eq!(fx.text(), "a\nb\nb\na\n", "only inside the range");
+    assert_eq!(fx.bar().within, Some(2..5), "the range grew and shrank with the edits: same size here");
+}
+
+// spec: EDIT-139
+#[test]
+fn edit_139_the_reading_view_the_preview_and_a_read_only_note_have_no_replace() {
+    let mut fx = Fx::new("readonly", "one two\n");
+    fx.select(0, 0);
+    fx.find_and_replace_with("one", "x");
+    // the note turns read-only (it could not be read): no bar, no row
+    fx.app.notes.get_mut(Path::new(NOTE)).unwrap().unreadable = Some("test".into());
+    fx.frames(3);
+    assert!(!fx.hl.text.iter().any(|(t, _)| t == "Replace all"), "no replace row on a note that cannot be changed");
+    fx.press(Key::H, CTRL);
+    assert!(fx.sidebar_has_keyboard(), "Ctrl+H is focus_sidebar again");
+    assert_eq!(fx.text(), "one two\n");
+}
+
+// spec: EDIT-139
+#[test]
+fn edit_139_ctrl_h_in_the_reading_view_is_focus_sidebar() {
+    let mut fx = Fx::new("reading-h", "one two\n");
+    fx.select(0, 0);
+    fx.press(Key::E, CTRL);
+    assert!(fx.app.tabbar.tabs[fx.app.tabbar.active].reading);
+    fx.press(Key::H, CTRL);
+    assert!(fx.sidebar_has_keyboard(), "the reading view has no replace");
+    assert!(!fx.bar().replace_open && !fx.bar().open);
+}
+
+// spec: EDIT-137
+#[test]
+fn edit_137_in_selection_is_greyed_out_without_a_multi_line_selection() {
+    let mut fx = Fx::new("range-grey", "one\ntwo\nthree\n");
+    fx.select(0, 2);
+    fx.find("o");
+    let r = fx.hl.find_label(&mut fx.app, "[ ]");
+    fx.hl.click(&mut fx.app, r.center(), egui::PointerButton::Primary);
+    fx.frames(3);
+    assert_eq!(fx.bar().within, None, "a selection inside one line: the button is disabled");
+    fx.select(0, 6);
+    fx.press(Key::F, CTRL);
+    fx.click_label("[ ]");
+    assert_eq!(fx.bar().within, Some(0..6), "the selection of two lines is the range");
+    // a selection made afterwards does not change it
+    fx.select(4, 13);
+    assert_eq!(fx.bar().within, Some(0..6));
+    // off and on again takes the new one
+    fx.click_label("[ ]");
+    assert_eq!(fx.bar().within, None);
+    fx.select(4, 13);
+    fx.click_label("[ ]");
+    assert_eq!(fx.bar().within, Some(4..13));
+    // closing the bar drops it
+    fx.press(Key::F, CTRL);
+    fx.press(Key::Escape, Modifiers::NONE);
+    assert_eq!(fx.bar().within, None);
+}
+
+// spec: EDIT-137
+#[test]
+fn edit_137_in_selection_keeps_count_stepping_and_matches_inside_the_range() {
+    let mut fx = Fx::new("range-count", "a\na\na\na\na\n");
+    fx.select(2, 7);
+    fx.find("a");
+    assert_eq!(fx.bar().matches().len(), 5);
+    fx.click_label("[ ]");
+    assert_eq!(fx.bar().matches(), &[2..3, 4..5, 6..7]);
+    fx.press(Key::F, CTRL);
+    fx.press(Key::Enter, Modifiers::NONE);
+    fx.press(Key::Enter, Modifiers::NONE);
+    fx.press(Key::Enter, Modifiers::NONE);
+    fx.press(Key::Enter, Modifiers::NONE);
+    assert!(fx.bar().current.is_some_and(|i| i < 3), "stepping stays inside and wraps");
+    assert!(fx.hl.text.iter().any(|(t, _)| t.ends_with(" of 3")), "the count is of the range");
+    let p = crate::theme::palette();
+    assert_eq!(rects_with(&fx, p.find_match_bg) + rects_with(&fx, p.find_current_bg), 3, "only the matches inside are drawn");
+}
+
+// spec: EDIT-137
+#[test]
+fn edit_137_the_range_follows_edits_before_inside_and_across_its_edge() {
+    use crate::find_bar::FindBar;
+    let follow = |old: &str, new: &str, range: std::ops::Range<usize>| {
+        let mut bar = FindBar::default();
+        bar.set_within(Some(range), old);
+        bar.follow_edits(new);
+        bar.within
+    };
+    // 0123456789: the range is 3..7 ("3456")
+    let old = "0123456789";
+    assert_eq!(follow(old, "xx0123456789", 3..7), Some(5..9), "an edit before it shifts it");
+    assert_eq!(follow(old, "0123456789xx", 3..7), Some(3..7), "an edit after it leaves it");
+    assert_eq!(follow(old, "01234XX56789", 3..7), Some(3..9), "an edit inside grows it");
+    assert_eq!(follow(old, "01256789", 3..7), Some(3..5), "a deletion inside shrinks it");
+    assert_eq!(follow(old, "01Y56789", 3..7), Some(3..7 - 2), "a replacement across the start cuts it");
+    assert_eq!(follow(old, "012345Z9", 3..7), Some(3..6), "a replacement across the end cuts it");
+    assert_eq!(follow(old, "0Z9", 3..7), None, "an edit over all of it ends it");
+    assert_eq!(follow("a\u{e4}b\u{e4}c", "a\u{e4}Xb\u{e4}c", 1..6), Some(1..7), "on character boundaries");
+    // in the app: typing before the range moves it, so the same words stay inside
+    let mut fx = Fx::new("range-follow", "x\nfoo\nfoo\ny\n");
+    fx.select(2, 10);
+    fx.find("foo");
+    fx.click_label("[ ]");
+    assert_eq!(fx.bar().matches().len(), 2);
+    fx.app.notes.get_mut(Path::new(NOTE)).unwrap().text = "XXX\nx\nfoo\nfoo\ny\n".to_string();
+    fx.frames(3);
+    assert_eq!(fx.bar().within, Some(6..14));
+    assert_eq!(fx.bar().matches().len(), 2);
+}
+
+// spec: EDIT-137
+#[test]
+fn edit_137_a_change_from_outside_switches_the_range_off() {
+    let mut fx = Fx::new("range-outside", "a\na\na\n");
+    fx.select(0, 3);
+    fx.find("a");
+    fx.click_label("[ ]");
+    assert!(fx.bar().within.is_some());
+    fx.app.notes.get_mut(Path::new(NOTE)).unwrap().reload("a\na\na\nnew\n".to_string(), None);
+    fx.frames(3);
+    assert_eq!(fx.bar().within, None);
+    assert_eq!(fx.bar().matches().len(), 3, "searching the whole note again");
+}
+
+// spec: EDIT-140
+#[test]
+fn edit_140_replace_keys_do_not_reach_the_note_or_the_sidebar_from_the_bar() {
+    let mut fx = Fx::new("replace-keys", "one two\n");
+    fx.app.cfg.vim_mode = true;
+    fx.frames(3);
+    fx.select(0, 0);
+    fx.press(Key::H, CTRL);
+    fx.type_text("dd w  ff");
+    assert_eq!(fx.bar().text, "dd w  ff");
+    fx.press(Key::H, CTRL);
+    fx.type_text("dd w  ff");
+    assert_eq!(fx.bar().replace_text, "dd w  ff");
+    fx.press(Key::B, Modifiers::ALT);
+    assert_eq!(fx.text(), "one two\n");
+    assert!(fx.replace_has_focus());
+    // Tab goes to the next control of the bar
+    fx.press(Key::Tab, Modifiers::NONE);
+    assert!(!fx.replace_has_focus());
 }

@@ -63,7 +63,8 @@ the settings themselves in [[Settings reference]].
 | File history | Earlier versions of a note, and a deleted note back ([[File history]]) | none | none |
 | File list | The files of the vault, with the keyboard in it ([[Window layout]]): `j` `k` or `↓` `↑` next and previous file, `Enter` opens, `Esc` back | `Ctrl+Shift+B`; `j` `↓` `k` `↑` `Ctrl+J` `Ctrl+K` `Space` | Everywhere; File list (Ctrl+Shift+B) |
 | Find a file | Find a file by name in every main view ([[Search and pickers]]) | `Space f f` | Main views (search and find) |
-| Find in a note | The find bar of the note: all matches shaded, the count, match case, whole word and regular expression ([[Editor]]) | `Ctrl+F` `F3` `Shift+F3`; macOS `Cmd+F` `Cmd+G` `Cmd+Shift+G` | Note view |
+| Find in a note | The find bar of the note: all matches shaded, the count, match case, whole word and regular expression ([[Find and replace in a note]]) | `Ctrl+F` `F3` `Shift+F3`; macOS `Cmd+F` `Cmd+G` `Cmd+Shift+G` | Note view |
+| Find and replace in a note | The find bar with a second row: Replace, Replace all in one undo step, in the selected lines, `$1` groups with a regular expression ([[Find and replace in a note]]); `note.replace` | `Ctrl+H`; macOS `Cmd+Opt+F` | Editor (text box has the keyboard) |
 | Folding | Fold a heading, quote, list or code block, one or all ([[Editor]]) | `Ctrl+Shift+K` `Ctrl+Shift+J` `Ctrl+Shift+O` `Ctrl+Shift+I` | Note view |
 | Fonts | The font and text size of the editor, dialogs, mail, calendar and feeds ([[Fonts]]) | none | none |
 | Formatting toolbar | Every button of it has a key; the keyboard stays in the text ([[Editor]]) | see Bold, Headings, Lists, Links, Tables, Tasks | Note view |

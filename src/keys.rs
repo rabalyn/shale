@@ -24,13 +24,16 @@ pub enum Scope {
     MainViews,
     /// The buttons of a note (KEY-014): active while the focused pane shows a note, in the editor and in the reading view.
     NoteView,
+    /// The keys that only make sense while the text of an editable note is being edited (KEY-051): active while the
+    /// editor has the keyboard. The one scope that may shadow a Global key (`Keymap::shadows_of`, KEY-052).
+    Editor,
     /// Vim-lite normal mode (EDIT-015): sequences that start with Space.
     EditorNormal,
 }
 
 impl Scope {
     /// The scopes in the order the keybindings list shows them.
-    pub const ALL: [Scope; 8] = [Scope::Global, Scope::FileList, Scope::SearchResults, Scope::ListWindow, Scope::MailView, Scope::MainViews, Scope::NoteView, Scope::EditorNormal];
+    pub const ALL: [Scope; 9] = [Scope::Global, Scope::FileList, Scope::SearchResults, Scope::ListWindow, Scope::MailView, Scope::MainViews, Scope::NoteView, Scope::Editor, Scope::EditorNormal];
 
     pub fn label(self) -> &'static str {
         match self {
@@ -41,6 +44,7 @@ impl Scope {
             Scope::MailView => "Mail view",
             Scope::MainViews => "Main views (search and find)",
             Scope::NoteView => "Note view",
+            Scope::Editor => "Editor (text box has the keyboard)",
             Scope::EditorNormal => "Vim-style editing, normal mode",
         }
     }
@@ -54,7 +58,7 @@ impl Scope {
             Scope::ListWindow => &[],
             Scope::MailView => &[Key::Enter, Key::Escape],
             Scope::MainViews => &[],
-            Scope::NoteView => &[],
+            Scope::NoteView | Scope::Editor => &[],
             // every key vim-lite uses in normal mode (EDIT-011…014), with or without Shift; but see
             // `Keymap::check`: Shift+K is no vim key (the link preview has it, EDIT-033)
             Scope::EditorNormal => &[
@@ -91,14 +95,17 @@ impl Scope {
     }
 
     /// Two scopes can see the same key press when they are the same, one is Global, they are
-    /// the note view and vim-style normal mode (the editor shows a note, KEY-014), or one is the
-    /// main views (KEY-040), which are read in the mail view, the note view and normal mode. Symmetric.
+    /// the note view, the editor and vim-style normal mode (the editor shows a note, KEY-014, KEY-051), or one is the
+    /// main views (KEY-040), which are read in the mail view, the note view, the editor and normal mode. Symmetric.
     fn overlaps(self, other: Scope) -> bool {
+        let in_note = |s: Scope| matches!(s, Scope::NoteView | Scope::Editor | Scope::EditorNormal);
         self == other
             || self == Scope::Global
             || other == Scope::Global
-            || matches!((self, other), (Scope::NoteView, Scope::EditorNormal) | (Scope::EditorNormal, Scope::NoteView))
-            || matches!((self, other), (Scope::MainViews, Scope::MailView | Scope::NoteView | Scope::EditorNormal) | (Scope::MailView | Scope::NoteView | Scope::EditorNormal, Scope::MainViews))
+            || (in_note(self) && in_note(other))
+            || matches!((self, other), (Scope::MainViews, Scope::MailView) | (Scope::MailView, Scope::MainViews))
+            || (self == Scope::MainViews && in_note(other))
+            || (other == Scope::MainViews && in_note(self))
     }
 }
 
@@ -209,6 +216,11 @@ impl Binding {
     }
 }
 
+/// Is `a`, `b` the one pair whose overlap is a shadowing and no clash (KEY-052)?
+fn is_shadow_pair(a: Action, b: Action) -> bool {
+    matches!((a, b), (Action::NoteReplace, Action::FocusSidebar) | (Action::FocusSidebar, Action::NoteReplace))
+}
+
 pub struct Def {
     pub action: Action,
     pub id: &'static str,
@@ -314,6 +326,8 @@ actions! {
     NoteFind => "note.find", "Find in the note (opens the find bar)", NoteView, ["Ctrl+F"];
     NoteFindNext => "note.find_next", "Go to the next match of the find bar", NoteView, ["F3"];
     NoteFindPrev => "note.find_prev", "Go to the previous match of the find bar", NoteView, ["Shift+F3"];
+    // the one key that shadows a Global one while the editor has the keyboard (KEY-051, KEY-054)
+    NoteReplace => "note.replace", "Find and replace in the note (opens the find bar with its replace row)", Editor, ["Ctrl+H"];
     NormalAlternate => "normal.alternate_view", "Back to the previous view of this tab (again: forward)", EditorNormal, ["Space Tab"];
     NormalFindFile => "normal.find_file", "Find a file by name", MainViews, ["Space F F"];
     NormalSearchAll => "normal.search_all", "Search notes, mail and posts", MainViews, ["Space F G"];
@@ -415,6 +429,8 @@ impl Action {
             // F3 is Mission Control on macOS
             Action::NoteFindNext => &["Ctrl+G"],
             Action::NoteFindPrev => &["Ctrl+Shift+G"],
+            // Cmd+H is the system's Hide: the Find and Replace key of Xcode and other Mac editors
+            Action::NoteReplace => &["Ctrl+Alt+F"],
             _ => return None,
         })
     }
@@ -596,7 +612,7 @@ impl Keymap {
         let scope = a.def().scope;
         let first = b.0[0];
         let function_key = first.key.name().strip_prefix('F').is_some_and(|n| n.parse::<u8>().is_ok());
-        if matches!(scope, Scope::Global | Scope::NoteView) && !first.ctrl && !first.alt && !function_key {
+        if matches!(scope, Scope::Global | Scope::NoteView | Scope::Editor) && !first.ctrl && !first.alt && !function_key {
             return Err(format!("{} needs Ctrl or Alt: a shortcut that works everywhere must not get in the way of typing", b.display()));
         }
         // a bare key would take the single keys of the views (j, k, …): the main views start with Space
@@ -613,13 +629,13 @@ impl Keymap {
                 return Err(format!("{} needs Ctrl or Alt: the search field of the window has the keyboard", b.display()));
             }
         }
-        if b.0.len() == 1 && matches!(scope, Scope::Global | Scope::NoteView) && RESERVED_TEXT.iter().any(|(shift, key)| first.ctrl && !first.alt && first.shift == *shift && first.key == *key) {
+        if b.0.len() == 1 && matches!(scope, Scope::Global | Scope::NoteView | Scope::Editor) && RESERVED_TEXT.iter().any(|(shift, key)| first.ctrl && !first.alt && first.shift == *shift && first.key == *key) {
             return Err(format!("{} is reserved for text editing", b.display()));
         }
         // a fixed key cannot start a binding (also not a sequence, which it would never complete)
         // Ctrl+R redoes in vim normal mode (EDIT-021)
         // the editor moves rows with Alt+Up / Alt+Down (EDIT-026 lists, KEY-014)
-        let moves_rows = scope == Scope::NoteView && first.alt && !first.ctrl && matches!(first.key, Key::ArrowUp | Key::ArrowDown);
+        let moves_rows = matches!(scope, Scope::NoteView | Scope::Editor) && first.alt && !first.ctrl && matches!(first.key, Key::ArrowUp | Key::ArrowDown);
         let vim_redo = matches!(scope, Scope::EditorNormal | Scope::MainViews) && first.ctrl && !first.alt && !first.shift && first.key == Key::R;
         // vim-lite has a plain k but no K (EDIT-033)
         let shift_k_is_free = scope == Scope::EditorNormal && first.shift && first.key == Key::K;
@@ -634,7 +650,35 @@ impl Keymap {
     /// (KEY-004, KEY-017, KEY-018).
     pub fn clashes_of(&self, a: Action, b: &Binding) -> Vec<Action> {
         let scope = a.def().scope;
-        DEFS.iter().filter(|d| d.action != a && d.scope.overlaps(scope) && self.bindings(d.action).iter().any(|o| o.clashes(b))).map(|d| d.action).collect()
+        DEFS.iter().filter(|d| d.action != a && d.scope.overlaps(scope) && !is_shadow_pair(a, d.action) && self.bindings(d.action).iter().any(|o| o.clashes(b))).map(|d| d.action).collect()
+    }
+
+    /// The deliberate shadowing (KEY-051, KEY-052): taking `b`, `note.replace` shadows `global.focus_sidebar` while that is on
+    /// the same key (equal or the start of one another), and the other way round. No other pair is ever a shadowing.
+    pub fn shadows_of(&self, a: Action, b: &Binding) -> Vec<Action> {
+        let other = match a {
+            Action::NoteReplace => Action::FocusSidebar,
+            Action::FocusSidebar => Action::NoteReplace,
+            _ => return vec![],
+        };
+        if self.bindings(other).iter().any(|o| o.clashes(b)) {
+            vec![other]
+        } else {
+            vec![]
+        }
+    }
+
+    /// The dimmed lines under the keys of `a` on the Keybindings tab for a shadowing (KEY-053); none when there is none.
+    pub fn shadow_notes(&self, a: Action) -> Vec<String> {
+        self.bindings(a)
+            .iter()
+            .flat_map(|b| {
+                self.shadows_of(a, b).into_iter().map(|other| match a {
+                    Action::NoteReplace => format!("{} in the editor; elsewhere “{}” keeps it", b.display(), other.def().label),
+                    _ => format!("In the editor, {} does “{}” instead", b.display(), other.def().label),
+                })
+            })
+            .collect()
     }
 
     /// Give `a` the binding `b` (in addition to its others when `adding`, else replacing them) and take
@@ -812,7 +856,7 @@ mod tests {
             assert_eq!(mac.display(d.action), on_mac, "{}", d.id);
         }
         assert_eq!(DEFS.iter().filter(|d| d.scope == Scope::NoteView).count(), 26 + 5 + 8 + 3);
-        assert_eq!(DEFS.len(), 33 + 37 + 7 + 12 + 7 + 26 + 5 + 8 + 4 + 2 + 3);
+        assert_eq!(DEFS.len(), 33 + 37 + 7 + 12 + 7 + 26 + 5 + 8 + 4 + 2 + 3 + 1);
     }
 
     // spec: KEY-014
@@ -957,17 +1001,19 @@ mod tests {
         }
     }
 
-    // spec: KEY-017, KEY-040
+    // spec: KEY-017, KEY-040, KEY-054
     #[test]
     fn no_two_actions_of_scopes_that_are_active_together_clash_on_any_system() {
-        let sets: [&[Scope]; 7] = [
+        let sets: [&[Scope]; 9] = [
             &[Scope::Global, Scope::FileList],
             &[Scope::Global, Scope::SearchResults],
             &[Scope::Global, Scope::ListWindow],
             &[Scope::Global, Scope::MailView, Scope::MainViews],
             &[Scope::Global, Scope::NoteView],
             &[Scope::Global, Scope::NoteView, Scope::EditorNormal],
-            &[Scope::Global, Scope::MainViews, Scope::NoteView, Scope::EditorNormal],
+            &[Scope::Global, Scope::NoteView, Scope::Editor],
+            &[Scope::Global, Scope::NoteView, Scope::Editor, Scope::EditorNormal],
+            &[Scope::Global, Scope::MainViews, Scope::NoteView, Scope::Editor, Scope::EditorNormal],
         ];
         for (system, mac) in [("linux", false), ("windows", false), ("macos", true)] {
             let k = Keymap::for_os(mac);
@@ -975,6 +1021,10 @@ mod tests {
                 let actions: Vec<&Def> = DEFS.iter().filter(|d| set.contains(&d.scope)).collect();
                 for (i, x) in actions.iter().enumerate() {
                     for y in &actions[i + 1..] {
+                        // the one listed shadowing is no clash (KEY-052)
+                        if is_shadow_pair(x.action, y.action) {
+                            continue;
+                        }
                         for bx in k.bindings(x.action) {
                             for by in k.bindings(y.action) {
                                 assert!(!bx.clashes(&by), "{system}: {} and {} both use {}", x.id, y.id, bx.display());
@@ -1480,7 +1530,7 @@ mod tests {
         assert!(missing.is_empty(), "docs/userguide/Glossary.md does not name: {missing:#?}");
     }
 
-    // spec: NAV-006, EDIT-153
+    // spec: NAV-006, EDIT-153, EDIT-141
     #[test]
     fn the_docs_list_every_default_binding() {
         let k = linux();
@@ -1540,7 +1590,7 @@ mod tests {
                 (true, true, false, Key::D) => Some("Dock"),
                 (true, false, true, Key::Slash) => Some("Help menu"),
                 // word and paragraph moves in text, which a shortcut runs before
-                (false, true, false, _) if arrow && matches!(scope, Scope::Global | Scope::NoteView) => Some("Option+arrow moves in text"),
+                (false, true, false, _) if arrow && matches!(scope, Scope::Global | Scope::NoteView | Scope::Editor) => Some("Option+arrow moves in text"),
                 _ => None,
             },
             Os::Windows => match (ctrl, alt, shift, key) {
@@ -1574,7 +1624,7 @@ mod tests {
         }
     }
 
-    // spec: KEY-019, KEY-058
+    // spec: KEY-019, KEY-058, KEY-054
     #[test]
     fn no_default_key_is_one_the_system_reserves_on_linux_windows_or_macos() {
         for (os, mac) in [(Os::Linux, false), (Os::Windows, false), (Os::Mac, true)] {
@@ -1656,5 +1706,168 @@ mod tests {
         let mut l = Keymap::for_os(false);
         assert_eq!(l.set(Action::PrevPane, b("Ctrl+Alt+Left")), Ok(()));
         assert_eq!(l.overrides().get("global.prev_pane"), Some(&vec!["Ctrl+Alt+Left".to_string()]));
+    }
+
+    // spec: KEY-051
+    #[test]
+    fn key_051_only_the_editor_scope_may_shadow_global() {
+        let k = linux();
+        // the listed pair on its default key is a shadowing and no clash, from both sides
+        assert_eq!(k.shadows_of(Action::NoteReplace, &b("Ctrl+H")), vec![Action::FocusSidebar]);
+        assert_eq!(k.shadows_of(Action::FocusSidebar, &b("Ctrl+H")), vec![Action::NoteReplace]);
+        assert_eq!(k.clashes_of(Action::NoteReplace, &b("Ctrl+H")), vec![]);
+        assert_eq!(k.clashes_of(Action::FocusSidebar, &b("Ctrl+H")), vec![]);
+        // no other action shadows anything, also not a Note view action over Global
+        assert_eq!(k.shadows_of(Action::NoteBold, &b("Ctrl+H")), vec![]);
+        assert_eq!(k.clashes_of(Action::NoteBold, &b("Ctrl+H")), vec![Action::FocusSidebar, Action::NoteReplace]);
+        // the Editor scope overlaps Global, the note view, the main views and normal mode, and nothing else
+        for other in [Scope::Global, Scope::NoteView, Scope::MainViews, Scope::EditorNormal, Scope::Editor] {
+            assert!(Scope::Editor.overlaps(other) && other.overlaps(Scope::Editor), "{other:?}");
+        }
+        for other in [Scope::FileList, Scope::SearchResults, Scope::ListWindow, Scope::MailView] {
+            assert!(!Scope::Editor.overlaps(other) && !other.overlaps(Scope::Editor), "{other:?}");
+        }
+    }
+
+    // spec: KEY-051
+    #[test]
+    fn key_051_two_global_actions_or_two_editor_actions_still_clash() {
+        let k = linux();
+        assert_eq!(k.clashes_of(Action::Save, &b("Ctrl+H")), vec![Action::FocusSidebar, Action::NoteReplace], "Global against Global, and against the Editor action");
+        assert_eq!(k.check(Action::Save, &b("Ctrl+H")), Err("Ctrl+H is already used by “Keyboard one place to the left (pane, then left sidebar)”".to_string()));
+        assert!(Scope::Editor.overlaps(Scope::Editor), "two Editor actions are in one scope, so they clash like any two");
+        // the Editor action on another Global key is a clash
+        assert_eq!(k.clashes_of(Action::NoteReplace, &b("Ctrl+W")), vec![Action::CloseTab]);
+    }
+
+    // spec: KEY-051
+    #[test]
+    fn key_051_any_other_editor_over_global_overlap_is_a_clash() {
+        let mut k = linux();
+        k.set(Action::NoteReplace, b("Ctrl+Alt+K")).unwrap();
+        assert_eq!(k.shadows_of(Action::NoteReplace, &b("Ctrl+Alt+K")), vec![]);
+        assert_eq!(k.check(Action::Save, &b("Ctrl+Alt+K")), Err("Ctrl+Alt+K is already used by “Find and replace in the note (opens the find bar with its replace row)”".to_string()));
+        assert!(k.check(Action::CloseTab, &b("Ctrl+Alt+K")).is_err(), "any other Global action on that key is a clash too");
+    }
+
+    // spec: KEY-051
+    #[test]
+    fn key_051_editor_keys_follow_the_text_editing_rules() {
+        let k = linux();
+        assert!(k.check_rules(Action::NoteReplace, &b("G")).unwrap_err().contains("needs Ctrl or Alt"));
+        assert!(k.check_rules(Action::NoteReplace, &b("Ctrl+Z")).unwrap_err().contains("reserved for text editing"));
+        assert!(k.check_rules(Action::NoteReplace, &b("Ctrl+A")).is_err());
+        assert!(k.check_rules(Action::NoteReplace, &b("Alt+Up")).unwrap_err().contains("fixed meaning"));
+        assert_eq!(k.check_rules(Action::NoteReplace, &b("F4")), Ok(()), "a function key is fine");
+        assert_eq!(k.check_rules(Action::NoteReplace, &b("Ctrl+Alt+R")), Ok(()));
+    }
+
+    // spec: KEY-052
+    #[test]
+    fn key_052_the_one_listed_shadowing_is_accepted_and_listed_not_refused() {
+        let mut k = linux();
+        assert_eq!(k.check(Action::NoteReplace, &b("Ctrl+H")), Ok(()));
+        // moved away and back: still no overwrite question
+        k.set(Action::NoteReplace, b("Ctrl+Alt+R")).unwrap();
+        assert_eq!(k.set(Action::NoteReplace, b("Ctrl+H")), Ok(()));
+        assert!(k.is_default(Action::NoteReplace) && k.is_default(Action::FocusSidebar));
+        // a sequence that starts with the key is the same pair
+        assert_eq!(k.shadows_of(Action::NoteReplace, &b("Ctrl+H Ctrl+K")), vec![Action::FocusSidebar]);
+        // and a saved keymap with the pair is kept on load (KEY-007)
+        let saved: BTreeMap<String, Vec<String>> = [("note.replace".to_string(), vec!["Ctrl+H".to_string(), "Ctrl+Alt+R".to_string()])].into_iter().collect();
+        assert_eq!(Keymap::from_overrides_for(&saved, false).bindings(Action::NoteReplace), vec![b("Ctrl+H"), b("Ctrl+Alt+R")]);
+    }
+
+    // spec: KEY-052
+    #[test]
+    fn key_052_clashes_of_leaves_out_the_shadowed_pair() {
+        let k = linux();
+        assert_eq!(k.clashes_of(Action::NoteReplace, &b("Ctrl+H")), Vec::<Action>::new());
+        assert_eq!(k.clashes_of(Action::FocusSidebar, &b("Ctrl+H")), Vec::<Action>::new());
+        // an unrelated overlap is still listed
+        assert_eq!(k.clashes_of(Action::NoteReplace, &b("Ctrl+E")), vec![Action::ToggleReading]);
+    }
+
+    // spec: KEY-052
+    #[test]
+    fn key_052_the_defaults_shadow_exactly_ctrl_h_on_linux_and_windows_and_nothing_on_macos() {
+        for (mac, expected) in [(false, 1), (true, 0)] {
+            let k = Keymap::for_os(mac);
+            let mut pairs = 0;
+            for x in DEFS {
+                for bx in k.bindings(x.action) {
+                    for y in k.shadows_of(x.action, &bx) {
+                        assert!(is_shadow_pair(x.action, y), "{} shadows {y:?}", x.id);
+                        // the pair is counted once, from the side of the Editor action
+                        pairs += usize::from(x.action == Action::NoteReplace);
+                    }
+                }
+            }
+            assert_eq!(pairs, expected, "mac: {mac}");
+        }
+    }
+
+    // spec: KEY-052
+    #[test]
+    fn key_052_close_tab_on_ctrl_h_is_a_reported_clash_with_note_replace_even_when_focus_sidebar_moved() {
+        let mut k = linux();
+        assert_eq!(k.clashes_of(Action::CloseTab, &b("Ctrl+H")), vec![Action::FocusSidebar, Action::NoteReplace]);
+        k.set(Action::FocusSidebar, b("Ctrl+Alt+B")).unwrap();
+        assert_eq!(k.clashes_of(Action::CloseTab, &b("Ctrl+H")), vec![Action::NoteReplace]);
+        assert!(k.check(Action::CloseTab, &b("Ctrl+H")).is_err());
+        // on load such a keymap is ignored (KEY-007)
+        let saved: BTreeMap<String, Vec<String>> = [("global.close_tab".to_string(), vec!["Ctrl+H".to_string()])].into_iter().collect();
+        assert!(Keymap::from_overrides_for(&saved, false).overrides().is_empty());
+        // moving note.replace off Ctrl+H leaves no overlap at all
+        k.set(Action::NoteReplace, b("Ctrl+Alt+R")).unwrap();
+        assert_eq!(k.clashes_of(Action::CloseTab, &b("Ctrl+H")), vec![]);
+    }
+
+    // spec: KEY-053
+    #[test]
+    fn key_053_the_notes_name_both_keys_as_the_tab_shows_them_and_go_with_the_shadowing() {
+        let mut k = linux();
+        assert_eq!(k.shadow_notes(Action::NoteReplace), vec!["Ctrl+H in the editor; elsewhere “Keyboard one place to the left (pane, then left sidebar)” keeps it".to_string()]);
+        assert_eq!(k.shadow_notes(Action::FocusSidebar), vec!["In the editor, Ctrl+H does “Find and replace in the note (opens the find bar with its replace row)” instead".to_string()]);
+        assert!(k.shadow_notes(Action::Save).is_empty());
+        k.set(Action::NoteReplace, b("Ctrl+Alt+R")).unwrap();
+        assert!(k.shadow_notes(Action::NoteReplace).is_empty() && k.shadow_notes(Action::FocusSidebar).is_empty());
+        assert!(Keymap::for_os(true).shadow_notes(Action::NoteReplace).is_empty());
+    }
+
+    // spec: KEY-054
+    #[test]
+    fn key_054_the_find_keys_have_the_listed_defaults_on_every_system() {
+        let (linux, mac) = (Keymap::for_os(false), Keymap::for_os(true));
+        for (action, scope, on_linux, on_mac) in [
+            (Action::NoteFind, Scope::NoteView, "Ctrl+F", "Ctrl+F"),
+            (Action::NoteReplace, Scope::Editor, "Ctrl+H", "Ctrl+Alt+F"),
+            (Action::NoteFindNext, Scope::NoteView, "F3", "Ctrl+G"),
+            (Action::NoteFindPrev, Scope::NoteView, "Shift+F3", "Ctrl+Shift+G"),
+        ] {
+            assert_eq!(action.def().scope, scope, "{action:?}");
+            assert_eq!(linux.bindings(action), vec![b(on_linux)], "{action:?} on Linux and Windows");
+            assert_eq!(mac.bindings(action), vec![b(on_mac)], "{action:?} on macOS");
+            assert!(linux.is_default(action) && mac.is_default(action));
+            assert!(!action.is_alt_key(), "none of them is an Alt key");
+        }
+    }
+
+    // spec: KEY-054
+    #[test]
+    fn key_054_the_mac_default_of_replace_is_cmd_alt_f_and_none_is_cmd_h() {
+        let mac = Keymap::for_os(true);
+        for d in DEFS.iter().filter(|d| d.id.starts_with("note.find") || d.id == "note.replace") {
+            for bind in mac.bindings(d.action) {
+                assert_ne!(bind, b("Ctrl+H"), "Cmd+H is the system's Hide: {}", d.id);
+                assert_eq!(os_reserved(Os::Mac, d.scope, bind.0[0]), None, "{}", d.id);
+            }
+        }
+        assert_eq!(os_reserved(Os::Mac, Scope::Editor, b("Ctrl+H").0[0]), Some("Hide (app menu)"));
+        assert_eq!(mac.bindings(Action::FocusSidebar), vec![b("Ctrl+Shift+H")]);
+        // on Linux and Windows Ctrl+Alt+F is no default (Windows reserves Ctrl+Alt+character)
+        let k = linux();
+        assert!(!DEFS.iter().any(|d| k.bindings(d.action).contains(&b("Ctrl+Alt+F"))));
+        assert!(os_reserved(Os::Windows, Scope::Editor, b("Ctrl+Alt+F").0[0]).is_some());
     }
 }

@@ -301,9 +301,13 @@ pub fn show(ui: &mut Ui, d: &mut KeyDialog, keys: &mut Keymap) -> bool {
                     _ => {
                         let text = keys.display(def.action);
                         // several keys wrap, so that the buttons stay inside the dialog (KEY-039)
-                        ui.scope(|ui| {
+                        ui.vertical(|ui| {
                             ui.set_max_width(140.0);
                             ui.add(egui::Label::new(if keys.is_default(def.action) { RichText::new(text) } else { RichText::new(format!("{text}  (changed)")).color(theme::palette().accent) }).wrap());
+                            // a deliberate shadowing is no error: a dimmed line (KEY-053)
+                            for note in keys.shadow_notes(def.action) {
+                                ui.add(egui::Label::new(muted(note).size(11.0)).wrap());
+                            }
                         });
                     }
                 }
@@ -573,7 +577,7 @@ mod tests {
         w.press(Key::Enter, Modifiers::NONE);
         assert!(w.dialog().confirm.is_some(), "the question is open");
         assert_eq!(w.dialog().error, None);
-        assert!(shows(&w, "Ctrl+H is used by “Keyboard one place to the left (pane, then left sidebar)”. Overwrite it?"), "{:?}", w.texts);
+        assert!(shows(&w, "Ctrl+H is used by “Keyboard one place to the left (pane, then left sidebar)” and “Find and replace in the note (opens the find bar with its replace row)”. Overwrite it?"), "{:?}", w.texts);
         assert!(w.dialog().rects.iter().any(|r| r.0 == "overwrite-yes") && w.dialog().rects.iter().any(|r| r.0 == "overwrite-no"));
         assert!(w.app.keymap.recording, "the keys trigger nothing meanwhile");
         // keys do nothing else while it is open: Ctrl+E would switch the view
@@ -687,7 +691,7 @@ mod tests {
         w.frame(vec![]);
         assert!(!shows(&w, "would clash"), "H is still held: {:?}", w.texts);
         w.frame(vec![ev(false)]);
-        assert!(shows(&w, "Ctrl+H would clash with “Keyboard one place to the left (pane, then left sidebar)”"), "{:?}", w.texts);
+        assert!(shows(&w, "Ctrl+H would clash with “Keyboard one place to the left (pane, then left sidebar)” and “Find and replace in the note (opens the find bar with its replace row)”"), "{:?}", w.texts);
         assert!(w.dialog().confirm.is_none(), "the note only informs");
         // a key that clashes with nothing has no note
         w.click("key:global.focus_editor");
@@ -2151,5 +2155,81 @@ mod tests {
         // the Done button is still in view after scrolling
         let done = w.done_at() + Vec2::new(10.0, 8.0);
         assert!(w.dialog_rect().contains(done));
+    }
+
+    // spec: KEY-053
+    #[test]
+    fn key_053_the_tab_lists_the_editor_scope_and_notes_the_shadowing_on_both_rows() {
+        let mut w = W::new("shadow-tab");
+        w.open_dialog();
+        if let Some(Modal::Settings { keys, .. }) = &mut w.app.modal {
+            keys.filter = "ctrl+h".to_string();
+        }
+        settle(&mut w);
+        assert!(shows(&w, "Editor (text box has the keyboard)"), "{:?}", w.texts);
+        assert!(w.dialog().rects.iter().any(|r| r.0 == "key:note.replace"));
+        assert!(shows(&w, "Ctrl+H in the editor; elsewhere “Keyboard one place to the left (pane, then left sidebar)” keeps it"), "{:?}", w.texts);
+        assert!(shows(&w, "In the editor, Ctrl+H does “Find and replace in the note (opens the find bar with its replace row)” instead"), "{:?}", w.texts);
+        // the group sits between the note view and vim-style editing
+        let order = Scope::ALL.to_vec();
+        let pos = |s: Scope| order.iter().position(|o| *o == s).unwrap();
+        assert_eq!((pos(Scope::NoteView) + 1, pos(Scope::Editor) + 1), (pos(Scope::Editor), pos(Scope::EditorNormal)));
+        // a shadowing is no error: no red text, no question
+        assert!(w.dialog().error.is_none() && w.dialog().confirm.is_none());
+    }
+
+    // spec: KEY-053
+    #[test]
+    fn key_053_the_note_goes_when_the_shadowing_does() {
+        let mut w = W::new("shadow-gone");
+        w.open_dialog();
+        if let Some(Modal::Settings { keys, .. }) = &mut w.app.modal {
+            keys.filter = "replace".to_string();
+        }
+        settle(&mut w);
+        assert!(shows(&w, "keeps it"), "{:?}", w.texts);
+        w.app.keymap.set(Action::NoteReplace, Binding::parse("Ctrl+Alt+R").unwrap()).unwrap();
+        settle(&mut w);
+        assert!(!shows(&w, "keeps it") && !shows(&w, "does “Find and replace"), "{:?}", w.texts);
+        // Reset puts the default back with its note
+        w.app.keymap.reset(Action::NoteReplace);
+        settle(&mut w);
+        assert!(shows(&w, "keeps it"), "{:?}", w.texts);
+    }
+
+    // spec: KEY-052
+    #[test]
+    fn key_052_a_shadowing_binding_is_saved_without_the_overwrite_dialog() {
+        let mut w = W::new("shadow-save");
+        w.open_dialog();
+        // the row of the action at the top of the list, where a click reaches it
+        let filter = |w: &mut W, text: &str| {
+            if let Some(Modal::Settings { keys, .. }) = &mut w.app.modal {
+                keys.filter = text.to_string();
+            }
+            settle(w);
+        };
+        filter(&mut w, "find and replace");
+        // note.replace moved away and then back onto Ctrl+H: the one listed shadowing, no question
+        w.click("key:note.replace");
+        w.press(Key::R, CTRL_ALT);
+        w.press(Key::Enter, Modifiers::NONE);
+        assert!(w.dialog().confirm.is_none() && w.dialog().error.is_none());
+        assert_eq!(w.app.keymap.display(Action::NoteReplace), "Ctrl+Alt+R");
+        w.click("key:note.replace");
+        w.press(Key::H, CTRL);
+        w.press(Key::Enter, Modifiers::NONE);
+        assert!(w.dialog().confirm.is_none(), "no overwrite question for the shadowing: {:?}", w.texts);
+        assert!(w.dialog().error.is_none());
+        assert_eq!(w.app.keymap.display(Action::NoteReplace), "Ctrl+H");
+        assert_eq!(w.app.keymap.display(Action::FocusSidebar), "Ctrl+H", "both keep it");
+        assert!(w.app.cfg.keybindings.is_empty(), "back on the default: nothing is stored");
+        // any other action taking Ctrl+H is asked about, naming both
+        filter(&mut w, "close tab");
+        w.click("key:global.close_tab");
+        w.press(Key::H, CTRL);
+        w.press(Key::Enter, Modifiers::NONE);
+        assert!(w.dialog().confirm.is_some());
+        assert!(shows(&w, "“Keyboard one place to the left (pane, then left sidebar)” and “Find and replace in the note"), "{:?}", w.texts);
     }
 }

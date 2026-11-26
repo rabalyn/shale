@@ -1089,12 +1089,20 @@ impl ShaleApp {
                 }
             }
         }
-        // the find bar, between the toolbars and the text (EDIT-135)
-        if !self.tabbar.tabs[active].reading && self.notes.get(&rel).is_some_and(|d| d.unreadable.is_none()) {
-            let keys = crate::find_bar::Keys { find: self.keymap.display(crate::keys::Action::NoteFind), next: self.keymap.display(crate::keys::Action::NoteFindNext), prev: self.keymap.display(crate::keys::Action::NoteFindPrev) };
+        // the find bar, between the toolbars and the text (EDIT-135); over the reading view it says what the reader is to search for (EDIT-138)
+        let mut reader_search = None;
+        if self.notes.get(&rel).is_some_and(|d| d.unreadable.is_none()) {
+            let keys = crate::find_bar::Keys {
+                find: self.keymap.display(crate::keys::Action::NoteFind),
+                replace: self.keymap.display(crate::keys::Action::NoteReplace),
+                next: self.keymap.display(crate::keys::Action::NoteFindNext),
+                prev: self.keymap.display(crate::keys::Action::NoteFindPrev),
+            };
             let keys_on = !self.shortcuts_blocked();
-            if let Some(doc) = self.notes.get(&rel) {
-                self.tabbar.tabs[active].editor.find_bar(ui, &doc.text, &keys, keys_on);
+            if self.tabbar.tabs[active].reading {
+                reader_search = self.tabbar.tabs[active].editor.reader_find_bar(ui, &keys, keys_on);
+            } else if let Some(doc) = self.notes.get(&rel) {
+                self.tabbar.tabs[active].editor.find_bar(ui, &doc.text, &keys, keys_on, doc.reloads);
             }
         }
         // the bar for headings that skip levels, in both views (EDIT-115)
@@ -1166,7 +1174,12 @@ impl ShaleApp {
                             formula_menu: true,
                             ..Default::default()
                         };
+                        let pass = reader_search.take().map(|(query, current, scroll)| crate::reader_find::ReaderFind::begin(ui.ctx(), query, current, scroll));
                         let shown = crate::fonts::with_area(ui, &fonts.rendered, |ui| reader::show(ui, &text, vault, &rel, &mut reader::Caches { scenes: &mut self.scenes, media: &self.media }, (base, dark), &extras));
+                        drop(extras);
+                        if let Some(pass) = pass {
+                            tab.editor.reader_found(ui.ctx(), pass.end(ui.ctx()));
+                        }
                         if let Some(a) = shown {
                             handle_reader_action(&mut self.actions, a, &rel);
                         }
