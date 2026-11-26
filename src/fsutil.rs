@@ -204,7 +204,7 @@ pub fn private_temp_root(prefix: &str) -> io::Result<PathBuf> {
     // Windows: the system temp folder is the user's own (`%TEMP%` inside the profile, DATA-014)
     #[cfg(not(unix))]
     let who = String::from("user");
-    let base = crate::userdirs::runtime_dir().unwrap_or_else(std::env::temp_dir);
+    let base = crate::userdirs::runtime_dir().unwrap_or_else(crate::userdirs::temp_dir);
     let dir = base.join(format!("{prefix}-{who}"));
     if let Ok(m) = fs::symlink_metadata(&dir) {
         #[cfg(unix)]
