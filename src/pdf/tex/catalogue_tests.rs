@@ -248,7 +248,16 @@ fn tex_062_the_files_next_to_the_starter_notes_are_found_for_the_vault_of_the_st
     assert!(starter_files(&dir.join("none")).is_empty());
 }
 
-// spec: TEX-061, TEX-063
+/// A starter with every placeholder value of its front matter (`key: <Label>`) filled in (TEX-090).
+pub(super) fn filled(text: &str) -> String {
+    let line = |l: &str| match l.split_once(": ") {
+        Some((key, value)) if super::fit::is_placeholder(value) => format!("{key}: Filled in"),
+        _ => l.to_string(),
+    };
+    text.lines().map(line).collect::<Vec<_>>().join("\n") + "\n"
+}
+
+// spec: TEX-061, TEX-063, TEX-090
 #[test]
 fn tex_061_every_starter_note_of_a_fixture_is_made_for_its_own_kind() {
     let root = fixtures_dir();
@@ -257,7 +266,8 @@ fn tex_061_every_starter_note_of_a_fixture_is_made_for_its_own_kind() {
         let set = read_set(&id, &root.join(&id)).unwrap();
         for (kind_id, text) in starters(&root.join(&id)) {
             let kind = &set.kinds.iter().find(|(k, _)| *k == kind_id).unwrap_or_else(|| panic!("{id}: starters/{kind_id}.md has no kind {kind_id}")).1;
-            assert_eq!(super::fit::fit(&text, &id, &kind_id, kind, &set.settings), super::fit::Fit::MadeFor, "{id}/{kind_id}: the starter is made for its kind");
+            // its placeholders are still to be filled in (TEX-090); filled in, it is made for its kind
+            assert_eq!(super::fit::fit(&filled(&text), &id, &kind_id, kind, &set.settings), super::fit::Fit::MadeFor, "{id}/{kind_id}: the starter is made for its kind");
             seen += 1;
         }
     }
@@ -485,4 +495,58 @@ fn tex_104_the_wrappers_that_end_a_cover_with_a_blank_page_or_list_the_contents_
     let dissertation = fixture_kind("uni-stuttgart-dissertation", "thesis");
     assert!(dissertation.preamble.iter().any(|l| l.contains("\\let\\cleardoublepage\\clearpage")), "no blank page after the title page");
     assert!(!fixture_kind("mitthesis", "thesis").options.iter().any(|o| o == "twoside"), "MIT's thesis is one-sided");
+}
+
+/// The manifest of the tuda kind `id`.
+fn tuda_kind(id: &str) -> (String, KindManifest) {
+    let text = tuda_kinds().iter().find(|(k, _)| *k == id).unwrap_or_else(|| panic!("tuda has no kind {id}")).1;
+    (text.to_string(), KindManifest::parse(text).unwrap_or_else(|e| panic!("{id}: {e}")))
+}
+
+// spec: TEX-093, TEX-094
+#[test]
+fn tex_093_the_one_page_kinds_of_tuda_have_limits_and_the_others_have_none() {
+    for (id, pages) in [("poster", 1), ("sciposter", 1), ("announcement", 1), ("leaflet", 2)] {
+        let (_, k) = tuda_kind(id);
+        assert!(k.max_words >= 100, "{id}: a word limit");
+        assert_eq!(k.max_pages, pages, "{id}");
+    }
+    for id in ["pub", "report", "exercise", "thesis", "phd", "beamer", "letter"] {
+        let (_, k) = tuda_kind(id);
+        assert_eq!((k.max_words, k.max_pages), (0, 0), "{id}: no limit");
+    }
+}
+
+// spec: TEX-095
+#[test]
+fn tex_095_the_contents_of_the_tuda_documents_with_sections_have_a_number_column_that_grows() {
+    for id in ["pub", "report", "exercise", "thesis", "phd"] {
+        let (_, k) = tuda_kind(id);
+        let line = k.preamble.iter().find(|l| l.contains("DeclareTOCStyleEntries[dynnumwidth]")).unwrap_or_else(|| panic!("{id}: dynnumwidth"));
+        assert!(line.contains("section,subsection,subsubsection"), "{id}: {line}");
+        assert_eq!(line.contains("chapter,"), k.mapping == Mapping::Book, "{id}: a chapter entry only where there are chapters");
+    }
+}
+
+// spec: TEX-096
+#[test]
+fn tex_096_the_doctoral_cover_follows_the_language_of_the_document() {
+    let (_, k) = tuda_kind("phd");
+    let joined = k.preamble.join("\n");
+    // only an English document gets the English cover: `{lang}` is `en` or `de` from the settings
+    assert!(joined.contains("\\str_if_eq:nnT {{lang}} {en}"), "{joined}");
+    assert!(joined.contains("cmd/maketitle/before") && joined.contains("\\bool_gset_false:N\\g__ptxcd_dr_bool") && joined.contains("cmd/maketitle/after") && joined.contains("Doctor~of~Natural~Sciences"), "{joined}");
+    let english = SetSettings { language: Language::En, ..SetSettings::default() };
+    let german = SetSettings { language: Language::De, ..SetSettings::default() };
+    let line = k.preamble.iter().find(|l| l.contains("str_if_eq")).unwrap();
+    assert!(k.preamble_lines(&english).iter().any(|l| l.contains("\\str_if_eq:nnT {en} {en}")), "{line}");
+    assert!(k.preamble_lines(&german).iter().any(|l| l.contains("\\str_if_eq:nnT {de} {en}")), "{line}");
+}
+
+// spec: TEX-097
+#[test]
+fn tex_097_the_tuda_poster_has_its_logo_in_the_head_and_makes_room_for_the_department_logo() {
+    let (_, k) = tuda_kind("poster");
+    assert!(k.options.contains(&"logo=head".to_string()) && !k.options.iter().any(|o| o == "logo=body"), "{:?}", k.options);
+    assert!(k.department_logo.iter().any(|l| l.contains("cmd/maketitle/after") && l.contains("\\vspace*{\\c_ptxcd_logoheight_dim}")), "{:?}", k.department_logo);
 }

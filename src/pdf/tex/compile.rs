@@ -227,6 +227,16 @@ pub(super) fn split_file_line(line: &str) -> Option<(&str, u32, &str)> {
     None
 }
 
+/// TeX's message, with what it usually means here when TeX itself says nothing useful (TEX-094):
+/// "Dimension too large" is what a poster or a leaflet gives when the note is too long for the page.
+fn explained(message: &str) -> String {
+    if message.starts_with("Dimension too large") {
+        format!("{message} The note is probably too long for this kind: a poster, a leaflet or an announcement has one or two pages.")
+    } else {
+        message.to_string()
+    }
+}
+
 /// The problems in a TeX log: `! Message` lines, and `file:line: message` lines of
 /// `-file-line-error`; the messages that only follow an error are left out.
 pub fn problems(log: &str) -> Vec<Problem> {
@@ -242,7 +252,7 @@ pub fn problems(log: &str) -> Vec<Problem> {
         if message.is_empty() {
             continue;
         }
-        let p = Problem { message: message.to_string(), file, line: lineno, missing: missing_file(message) };
+        let p = Problem { message: explained(message), file, line: lineno, missing: missing_file(message) };
         if !found.contains(&p) {
             found.push(p);
         }
