@@ -26,6 +26,8 @@ pub struct Out {
     pub save: Vec<(Attachment, std::sync::Arc<Vec<u8>>)>,
     /// a click on a thread summary: the root's event id
     pub thread: Option<String>,
+    /// what the menu of a message or a click with Shift asked for (CHAT-414)
+    pub archive: Vec<super::archive::ui::Act>,
     /// controls drawn, by name (for the UI tests)
     pub rects: Vec<(String, Rect)>,
 }
@@ -35,6 +37,10 @@ pub struct Cx<'a> {
     pub media: &'a MediaCache,
     /// drawn in a thread's panel: no thread summary to open
     pub in_thread: bool,
+    /// the events of the selection, which are drawn on a background
+    pub selected: &'a std::collections::HashSet<String>,
+    /// the message the selection starts at
+    pub start: Option<&'a str>,
     pub out: &'a mut Out,
 }
 
@@ -114,40 +120,53 @@ fn avatar(ui: &mut Ui, cx: &mut Cx, s: &Sender) {
 fn message(ui: &mut Ui, e: &EventItem, cx: &mut Cx) {
     let pal = theme::palette();
     let top = ui.cursor().min.y;
-    ui.horizontal_top(|ui| {
-        avatar(ui, cx, &e.sender);
-        ui.vertical(|ui| {
-            ui.spacing_mut().item_spacing.y = 3.0;
-            ui.horizontal(|ui| {
-                ui.label(RichText::new(&e.sender.name).strong().color(if e.own { pal.accent } else { hue(&e.sender.user_id) }));
-                ui.label(RichText::new(clock(e.ts)).size(11.5).color(pal.faint));
-            });
-            if let Some(r) = &e.in_reply_to {
-                reply_quote(ui, r);
-            }
-            body(ui, e, cx);
-            if !e.reactions.is_empty() {
-                ui.horizontal_wrapped(|ui| {
-                    for r in &e.reactions {
-                        let text = RichText::new(format!("{} {}", r.key, r.senders.len())).size(12.5);
-                        let chip = egui::Frame::new().fill(if r.own { pal.highlight_bg } else { pal.faint_bg }).corner_radius(CornerRadius::same(8)).inner_margin(egui::Margin::symmetric(6, 1)).show(ui, |ui| ui.label(text));
-                        let chip = chip.response.on_hover_text(r.senders.join(", "));
-                        cx.out.rects.push((format!("reaction:{}:{}", e.event_id, r.key), chip.rect));
+    let selected = cx.selected.contains(&e.event_id) || cx.start == Some(e.event_id.as_str());
+    // anywhere on the message, also on its text and its buttons: a Shift-click selects, a right click opens its menu
+    let row = ui.scope(|ui| {
+        egui::Frame::new().fill(if selected { pal.highlight_bg } else { Color32::TRANSPARENT }).corner_radius(CornerRadius::same(4)).inner_margin(egui::Margin::symmetric(2, 1)).show(ui, |ui| {
+            ui.set_min_width(ui.available_width());
+            ui.horizontal_top(|ui| {
+                avatar(ui, cx, &e.sender);
+                ui.vertical(|ui| {
+                    ui.spacing_mut().item_spacing.y = 3.0;
+                    ui.horizontal(|ui| {
+                        ui.label(RichText::new(&e.sender.name).strong().color(if e.own { pal.accent } else { hue(&e.sender.user_id) }));
+                        ui.label(RichText::new(clock(e.ts)).size(11.5).color(pal.faint));
+                    });
+                    if let Some(r) = &e.in_reply_to {
+                        reply_quote(ui, r);
+                    }
+                    body(ui, e, cx);
+                    if !e.reactions.is_empty() {
+                        ui.horizontal_wrapped(|ui| {
+                            for r in &e.reactions {
+                                let text = RichText::new(format!("{} {}", r.key, r.senders.len())).size(12.5);
+                                let chip = egui::Frame::new().fill(if r.own { pal.highlight_bg } else { pal.faint_bg }).corner_radius(CornerRadius::same(8)).inner_margin(egui::Margin::symmetric(6, 1)).show(ui, |ui| ui.label(text));
+                                let chip = chip.response.on_hover_text(r.senders.join(", "));
+                                cx.out.rects.push((format!("reaction:{}:{}", e.event_id, r.key), chip.rect));
+                            }
+                        });
+                    }
+                    if let (Some(th), false) = (&e.thread, cx.in_thread) {
+                        let n = th.reply_count;
+                        let label = format!("{n} {} · {}: {}", if n == 1 { "reply" } else { "replies" }, th.latest_sender, th.latest_preview);
+                        let r = ui.add(egui::Button::new(RichText::new(label).size(12.5).color(pal.link)).frame(false));
+                        let r = crate::clickable::pointer(r);
+                        cx.out.rects.push((format!("thread:{}", e.event_id), r.rect));
+                        if r.clicked() {
+                            cx.out.thread = Some(e.event_id.clone());
+                        }
                     }
                 });
-            }
-            if let (Some(th), false) = (&e.thread, cx.in_thread) {
-                let n = th.reply_count;
-                let label = format!("{n} {} · {}: {}", if n == 1 { "reply" } else { "replies" }, th.latest_sender, th.latest_preview);
-                let r = ui.add(egui::Button::new(RichText::new(label).size(12.5).color(pal.link)).frame(false));
-                let r = crate::clickable::pointer(r);
-                cx.out.rects.push((format!("thread:{}", e.event_id), r.rect));
-                if r.clicked() {
-                    cx.out.thread = Some(e.event_id.clone());
-                }
-            }
+            });
         });
     });
+    let resp = row.response;
+    if resp.container_clicked() && ui.input(|i| i.modifiers.shift) && !cx.in_thread {
+        cx.out.archive.push(super::archive::ui::Act::Extend(e.event_id.clone()));
+    }
+    let (start, in_thread) = (cx.start, cx.in_thread);
+    resp.container_context_menu(|ui| super::archive::ui::message_menu(ui, e, in_thread, start, &mut cx.out.archive, &mut cx.out.rects));
     cx.out.rects.push((format!("item:{}", e.event_id), Rect::from_min_max(egui::pos2(ui.min_rect().left(), top), egui::pos2(ui.min_rect().right(), ui.cursor().min.y))));
 }
 

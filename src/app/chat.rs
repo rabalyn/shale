@@ -15,6 +15,10 @@ impl ShaleApp {
             match a {
                 Ask::Accounts => self.open_settings(super::SettingsTab::Chat),
                 Ask::Open { chat, new_tab } => self.open_chat(chat, new_tab),
+                Ask::Archive(req) => self.archive_request(req),
+                Ask::Auto { chat, on } => self.archive_auto(&chat, on),
+                Ask::Consent { account, typed, then } => self.archive_consent(&account, &typed, then),
+                Ask::OpenNote(rel) => self.actions.push(super::Action::Open { rel, new_tab: false }),
             }
         }
     }
@@ -55,6 +59,7 @@ impl ShaleApp {
         for m in std::mem::take(&mut self.chat.messages) {
             self.toast(m);
         }
+        self.archive_tick(ctx);
     }
 
     /// `--view chat…`: the made-up account, its rooms (`chat-rooms`), a room (`chat`), or a room

@@ -7,13 +7,17 @@ use crate::vault_state::{PublishSettings, VaultSettings};
 use std::path::Path;
 
 /// The note types that hold private data and that "all notes" leaves out (SITE-056).
-pub const PRIVATE_TYPES: [&str; 5] = ["email", "event", "post", "social-post", "person"];
+pub const PRIVATE_TYPES: [&str; 8] = ["email", "event", "post", "social-post", "person", "chat-messages", "chat-thread", "chat-archive"];
 
 /// The private kind a type belongs to: a saved post is written as `social-post` (SOC-011) and is
-/// the same kind as `post`, so one tick (and one name in `private_types`) covers both.
+/// the same kind as `post`, so one tick (and one name in `private_types`) covers both; the notes of
+/// saved chats (`chat-messages`, `chat-thread`, `chat-archive`, CHAT-404) are the kind `chat`.
 pub fn kind_of(t: &str) -> &str {
     if t == "social-post" {
         "post"
+    } else if t.starts_with("chat-") {
+        // saved and archived chats (CHAT-416): one tick covers all three types
+        "chat"
     } else {
         t
     }

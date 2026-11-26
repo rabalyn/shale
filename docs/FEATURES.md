@@ -1375,6 +1375,8 @@ key or a passphrase, never looks a key up on the network by itself, and tells yo
 
 ![A room with a thread beside it](userguide/z_media/screenshots/chat-thread.png)
 
+![The menu of a message: save it, a file or a thread into the vault, or select a range](userguide/z_media/screenshots/chat-archive.png)
+
 - **Settings → Matrix** lists the Matrix accounts. **Add demo account** adds a made-up account with
   made-up rooms (no server is asked); this build has no Matrix sign-in yet. The first account puts
   the speech-bubble **Chat** icon in the ribbon (it can be moved to the right sidebar like Mail and
@@ -1394,6 +1396,16 @@ key or a passphrase, never looks a key up on the network by itself, and tells yo
   fetched only after **Download** (a file of 25 MB or more is marked "Large file"); then **Save to…**
   copies it where you choose. Decrypted files stay in memory (a bounded cache) and reach a disk only when you save one. Nothing is sent
   to the server: the chat is read-only (CHAT-100, CHAT-107). Formatted messages keep bold, italic, code and code blocks (SOC-080).
+- **Saving chats into the vault** (CHAT-400 … CHAT-416): the right-click menu of a message has **Save to vault**,
+  **Save thread to vault**, **Save … to vault** (a file, into `z_media/`) and **Select from here** / **Select up to here**
+  (or Shift-click), and a bar above the timeline saves the selected range. Messages become notes (`type: chat-messages`,
+  `chat-thread`) with the network, account, room, event ids and senders in the front matter, replies quoted and linked,
+  reactions summarized, edits as their latest text; a message is written once, saving it again or an overlapping range
+  adds only what is new. A room's **⋯** menu has **Archive this room automatically**: one note per room and month,
+  `Chat/<account>/<room>/YYYY-MM.md`, appended as messages arrive, edits and deletions changing the message in place.
+  Nothing is written before you type the same consent as for decrypted mail (once per account, Settings → Matrix, where it
+  is withdrawn and the folder is set). The notes are found by the normal search (`type:chat-messages`, `network:matrix`), and
+  **Search messages** in the ⋯ menu searches what is loaded, in memory only; the notes are private for a published site.
 - Open tabs come back with the others after a restart (CHAT-111). Try it without an account:
   `shale --screenshot out.png --view chat` (also `chat-rooms`, `chat-thread`).
 

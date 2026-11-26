@@ -107,7 +107,7 @@ Open **Settings → Publishing**. With the switch off the page shows only the sw
 ![[settings-publishing.png]]
 
 - **Which notes**: all notes, the notes in folders, the notes with tags, and what is never published (one entry per
-  line); the e-mails, events, posts and contacts that "all notes" leaves out can be ticked in. The page says how
+  line); the e-mails, events, posts, saved chats and contacts that "all notes" leaves out can be ticked in. The page says how
   many notes the rules choose now, and **List the notes** shows them, the same list as `--dry-run` below.
 - **Where to publish**: the address of a repository of its own, and its branch. Use a repository that is only for
   the site, never the one this vault syncs with: Shale refuses that address, because a publish replaces everything on

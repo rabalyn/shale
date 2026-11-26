@@ -1,0 +1,182 @@
+//! Searching the messages (CHAT-413): the archived ones are notes and the vault search finds them
+//! like any note (their front matter has `type`, `network`, `account`, `room`, `senders`). The
+//! messages that are not archived are searched where they are, in memory: the timelines the
+//! window has loaded, as a post is found in the feed that has it. There is no index of chat text on
+//! disk: it would be the decrypted chat as plain text, which needs the consent (CHAT-400) and is
+//! not wanted for a search.
+//!
+//! The words of a query must all be in a message (case and accents do not matter); `from:name`
+//! limits it to a sender (the name or the Matrix id) and `in:room` to rooms whose name has the text.
+//! A phrase in quotes is one word.
+
+use crate::chat::state::ChatState;
+use crate::chat::{ChatRef, Content, EventItem, TimelineItem};
+use unicode_normalization::char::is_combining_mark;
+use unicode_normalization::UnicodeNormalization;
+
+/// How many messages a search lists.
+pub const LIMIT: usize = 60;
+
+/// A message that a search found.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Hit {
+    pub chat: ChatRef,
+    pub room_name: String,
+    pub event_id: String,
+    pub sender: String,
+    pub ts: i64,
+    /// the start of the text, on one line
+    pub snippet: String,
+}
+
+/// A text without case and accents, for comparing.
+fn fold(s: &str) -> String {
+    s.nfd().filter(|c| !is_combining_mark(*c)).collect::<String>().to_lowercase()
+}
+
+/// A query cut into the words that must be in the text, the senders and the rooms.
+#[derive(Debug, Default, PartialEq, Eq)]
+pub struct Query {
+    pub words: Vec<String>,
+    pub from: Vec<String>,
+    pub room: Vec<String>,
+}
+
+impl Query {
+    pub fn parse(text: &str) -> Query {
+        let mut q = Query::default();
+        let mut chars = text.chars().peekable();
+        loop {
+            while chars.peek().is_some_and(|c| c.is_whitespace()) {
+                chars.next();
+            }
+            if chars.peek().is_none() {
+                break;
+            }
+            let mut word = String::new();
+            let mut quoted = false;
+            while let Some(&c) = chars.peek() {
+                if c == '"' {
+                    quoted = !quoted;
+                    chars.next();
+                } else if c.is_whitespace() && !quoted {
+                    break;
+                } else {
+                    word.push(c);
+                    chars.next();
+                }
+            }
+            let folded = fold(&word);
+            match folded.split_once(':') {
+                Some(("from", v)) if !v.is_empty() => q.from.push(v.to_string()),
+                Some(("in", v)) if !v.is_empty() => q.room.push(v.to_string()),
+                _ if !folded.is_empty() => q.words.push(folded),
+                _ => {}
+            }
+        }
+        q
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.words.is_empty() && self.from.is_empty() && self.room.is_empty()
+    }
+}
+
+/// The text of an event that a search looks in: the plain text and the name of an attachment.
+fn text_of(e: &EventItem) -> Option<String> {
+    match &e.content {
+        Content::Message(m) => Some(match &m.attachment {
+            Some(a) if m.body != a.name => format!("{} {}", m.body, a.name),
+            Some(a) => a.name.clone(),
+            None => m.body.clone(),
+        }),
+        _ => None,
+    }
+}
+
+/// The messages of the loaded timelines that match, newest first. `only`: this room alone.
+pub fn search(st: &ChatState, query: &str, only: Option<&ChatRef>) -> Vec<Hit> {
+    let q = Query::parse(query);
+    if q.is_empty() {
+        return vec![];
+    }
+    let mut hits: Vec<Hit> = vec![];
+    for a in &st.accounts {
+        for (id, tl) in &a.timelines {
+            let chat = ChatRef { account: a.entry.id.clone(), room: id.room.clone() };
+            if only.is_some_and(|o| *o != chat) {
+                continue;
+            }
+            let room_name = a.rooms.get(&id.room).map(|r| r.name.clone()).unwrap_or_default();
+            if !q.room.iter().all(|r| fold(&room_name).contains(r.as_str())) {
+                continue;
+            }
+            for item in &tl.items {
+                let TimelineItem::Event(e) = item else { continue };
+                let Some(text) = text_of(e) else { continue };
+                let who = fold(&format!("{} {}", e.sender.name, e.sender.user_id));
+                let hay = fold(&text);
+                if q.words.iter().all(|w| hay.contains(w.as_str()) || who.contains(w.as_str())) && q.from.iter().all(|f| who.contains(f.as_str())) && !hits.iter().any(|h| h.chat == chat && h.event_id == e.event_id) {
+                    hits.push(Hit { chat: chat.clone(), room_name: room_name.clone(), event_id: e.event_id.clone(), sender: e.sender.name.clone(), ts: e.ts, snippet: crate::social::feed_ui::short(&text, 140) });
+                }
+            }
+        }
+    }
+    hits.sort_by(|a, b| b.ts.cmp(&a.ts).then_with(|| a.event_id.cmp(&b.event_id)));
+    hits.truncate(LIMIT);
+    hits
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::chat::fake::{self, FakeData, DEV};
+    use crate::chat::state::testing::state_with;
+    use crate::chat::{ChatUpdate, TimelineDiff, TimelineId};
+
+    fn loaded() -> (ChatState, String) {
+        let (mut st, s) = state_with("ada");
+        let id = st.accounts[0].entry.id.clone();
+        st.open_room(&id, DEV);
+        let items = FakeData::items(&FakeData::demo(1_800_000_000).events[DEV]);
+        s.push(ChatUpdate::Rooms(vec![crate::chat::RoomDiff::Reset(FakeData::demo(1_800_000_000).rooms)]));
+        s.push(ChatUpdate::Timeline { id: TimelineId::room(DEV), diffs: vec![TimelineDiff::Reset(items)] });
+        st.poll();
+        (st, id)
+    }
+
+    // spec: CHAT-413
+    #[test]
+    fn the_query_is_words_with_from_and_in_and_a_phrase_in_quotes() {
+        let q = Query::parse("  Release \"Plan B\" from:Ben in:Dév extra:x from: ");
+        assert_eq!(q, Query { words: vec!["release".into(), "plan b".into(), "extra:x".into(), "from:".into()], from: vec!["ben".into()], room: vec!["dev".into()] });
+        assert!(Query::parse("   ").is_empty() && Query::parse("\"\"").is_empty());
+        assert_eq!(fold("Grüße ÉCOLE"), "gruße ecole");
+    }
+
+    // spec: CHAT-413
+    #[test]
+    fn loaded_messages_are_found_by_their_words_sender_and_room_case_and_accents_aside() {
+        let (st, id) = loaded();
+        let all = |q: &str| search(&st, q, None);
+        let hits = all("RELEASE");
+        assert!(hits.iter().any(|h| h.snippet.starts_with("Release plan") && h.sender == "Ben Weber" && h.room_name == "Development" && h.chat.account == id), "{hits:?}");
+        assert!(hits.iter().any(|h| h.snippet.contains("release candidate")), "{hits:?}");
+        assert!(hits[0].ts >= hits[1].ts, "newest first");
+        assert_eq!(all("release candidate").len(), 1, "all the words");
+        assert_eq!(all("from:carla").iter().map(|h| h.sender.as_str()).collect::<std::collections::HashSet<_>>(), ["Carla Ruiz"].into());
+        assert_eq!(all("from:@ben:demo.test merged").len(), 1, "the Matrix id counts");
+        assert!(all("in:nothing release").is_empty());
+        assert!(!all("in:develop release").is_empty());
+        assert!(all("").is_empty() && all("zzzzqq").is_empty());
+        // a file is found by its name, a state line, a deletion and an unreadable message never
+        assert!(all("report.pdf").iter().any(|h| h.snippet == "report.pdf"));
+        assert!(all("joined").is_empty() && all("deleted").is_empty() && all("decrypt").is_empty());
+        // one room alone
+        let here = ChatRef { account: id.clone(), room: DEV.into() };
+        assert!(!search(&st, "release", Some(&here)).is_empty());
+        assert!(search(&st, "release", Some(&ChatRef { account: id, room: "!design:demo.test".into() })).is_empty());
+        assert!(search(&st, "older", None).len() <= LIMIT);
+        assert_eq!(fake::DEV, DEV);
+    }
+}

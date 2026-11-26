@@ -1,0 +1,333 @@
+//! What the window keeps of the archive between frames (CHAT-403, CHAT-414): the selection of a
+//! range, the consent prompt, a save that waits for the files it needs, the rooms that have news for
+//! the automatic archive, and the line that says where the last save went. Nothing here touches the
+//! vault: a [`Request`] is turned into what a save needs by [`prepare`], and the window does the
+//! writing (`app/chat_archive.rs`).
+
+use super::save::{attachment_of, Scope};
+use crate::chat::item_ui::LARGE_FILE;
+use crate::chat::media::MediaState;
+use crate::chat::state::ChatState;
+use crate::chat::{Attachment, ChatRef, EventItem, MediaKey, Pagination, TimelineId, TimelineItem};
+use std::collections::{HashMap, HashSet};
+use std::path::PathBuf;
+use std::sync::Arc;
+use std::time::{Duration, Instant};
+
+/// How long a save waits for the files it needs before it goes on without those that did not come.
+pub const FILE_WAIT: Duration = Duration::from_secs(30);
+
+/// A selection of messages: where it starts and, once chosen, where it ends (event ids; either may
+/// be the earlier one).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Select {
+    pub from: String,
+    pub to: Option<String>,
+}
+
+/// What a request saves.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum What {
+    /// the messages from one to the other (the same: one message)
+    Range { from: String, to: String },
+    /// a thread: its root and its replies
+    Thread { root: String },
+    /// the file of one message, with the message
+    Attachment { event: String },
+}
+
+/// A request to save: what, in which room, and in which timeline it is shown (the room's own, or a
+/// thread's).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Request {
+    pub chat: ChatRef,
+    pub in_thread: Option<String>,
+    pub what: What,
+}
+
+/// A request that waits for a timeline or for files.
+pub struct Pending {
+    pub req: Request,
+    pub since: Instant,
+}
+
+/// What goes on when the consent is given.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Then {
+    /// the save that asked
+    Save(Request),
+    /// the room that was to be archived automatically
+    Auto(ChatRef),
+}
+
+/// The consent prompt: which account, what is typed, and what goes on when it is given.
+pub struct Prompt {
+    pub account: String,
+    pub typed: String,
+    pub then: Option<Then>,
+}
+
+/// The archive's part of the chat state.
+#[derive(Default)]
+pub struct ArchiveState {
+    pub selection: HashMap<ChatRef, Select>,
+    pub prompt: Option<Prompt>,
+    pub pending: Vec<Pending>,
+    /// rooms whose timeline changed since the automatic archive looked
+    pub dirty: HashSet<ChatRef>,
+    /// the last note that was written: its path and what was said
+    pub saved: Option<(PathBuf, String)>,
+    /// what is typed in the consent fields of the settings, by account
+    pub typed: HashMap<String, String>,
+    /// when the automatic archive last looked (it looks once a second at most)
+    pub last_auto: Option<Instant>,
+    /// the search box of the room tab: its text, and whether it is open
+    pub search: String,
+    pub search_open: bool,
+}
+
+/// What a request needs to be written.
+#[derive(Debug)]
+pub struct Prepared {
+    pub events: Vec<EventItem>,
+    pub scope: Scope,
+    pub thread_root: Option<String>,
+    /// the files that are here, by their source
+    pub files: HashMap<MediaKey, Arc<Vec<u8>>>,
+    /// files that could not be had, in words
+    pub problems: Vec<String>,
+}
+
+/// What [`prepare`] found.
+#[derive(Debug)]
+pub enum Step {
+    Ready(Prepared),
+    /// a timeline or a file is on its way
+    Wait,
+    Fail(String),
+}
+
+/// The events of a timeline in order.
+fn events_of(items: &[TimelineItem]) -> Vec<&EventItem> {
+    items
+        .iter()
+        .filter_map(|i| match i {
+            TimelineItem::Event(e) => Some(&**e),
+            TimelineItem::DayDivider(_) => None,
+        })
+        .collect()
+}
+
+/// The events of the loaded timelines of a room, main and threads, in time order, each once.
+pub fn loaded_events(st: &ChatState, chat: &ChatRef) -> Vec<EventItem> {
+    let Some(a) = st.account(&chat.account) else { return vec![] };
+    let mut out: Vec<EventItem> = vec![];
+    let mut ids: Vec<&TimelineId> = a.timelines.keys().filter(|id| id.room == chat.room).collect();
+    ids.sort_by(|x, y| x.thread.cmp(&y.thread));
+    for id in ids {
+        for e in events_of(&a.timelines[id].items) {
+            if !out.iter().any(|o| o.event_id == e.event_id) {
+                out.push(e.clone());
+            }
+        }
+    }
+    out.sort_by_key(|e| e.ts);
+    out
+}
+
+/// The events of a selection: from one id to the other, whichever is first.
+pub fn range_of<'a>(events: &[&'a EventItem], from: &str, to: &str) -> Option<Vec<&'a EventItem>> {
+    let a = events.iter().position(|e| e.event_id == from)?;
+    let b = events.iter().position(|e| e.event_id == to)?;
+    Some(events[a.min(b)..=a.max(b)].to_vec())
+}
+
+/// The ids of the messages a selection holds (none when it is not complete or not loaded any more).
+pub fn selected_ids(st: &ChatState, chat: &ChatRef) -> HashSet<String> {
+    let (Some(s), Some(a)) = (st.archive.selection.get(chat), st.account(&chat.account)) else { return HashSet::new() };
+    let (Some(to), Some(tl)) = (&s.to, a.timelines.get(&TimelineId::room(&chat.room))) else { return HashSet::new() };
+    range_of(&events_of(&tl.items), &s.from, to).map(|r| r.iter().map(|e| e.event_id.clone()).collect()).unwrap_or_default()
+}
+
+/// Turn a request into what a save needs: the events, and the files of their attachments. The
+/// timeline of a thread is opened when it is not, and a file is asked for once; `Wait` says they are
+/// on their way. `give_up`: do not wait for files any longer (those that are not here are told).
+pub fn prepare(st: &mut ChatState, req: &Request, give_up: bool) -> Step {
+    let chat = &req.chat;
+    let (events, scope, thread_root, every_file): (Vec<EventItem>, Scope, Option<String>, bool) = match &req.what {
+        What::Thread { root } => {
+            st.open_thread(&chat.account, &chat.room, root);
+            let id = TimelineId::thread(&chat.room, root);
+            let Some(tl) = st.account(&chat.account).and_then(|a| a.timelines.get(&id)) else { return Step::Fail("This account is not here any more.".into()) };
+            if !tl.loaded {
+                return Step::Wait;
+            }
+            if tl.pagination == Pagination::Loading {
+                return Step::Wait;
+            }
+            (events_of(&tl.items).into_iter().cloned().collect(), Scope::Thread, Some(root.clone()), false)
+        }
+        What::Range { .. } | What::Attachment { .. } => {
+            let id = TimelineId { room: chat.room.clone(), thread: req.in_thread.clone() };
+            let Some(tl) = st.account(&chat.account).and_then(|a| a.timelines.get(&id)).filter(|t| t.loaded) else { return Step::Fail("These messages are not loaded any more.".into()) };
+            let all = events_of(&tl.items);
+            let found: Option<Vec<EventItem>> = match &req.what {
+                What::Range { from, to } => range_of(&all, from, to).map(|r| r.into_iter().cloned().collect()),
+                What::Attachment { event } => all.iter().find(|e| e.event_id == *event).map(|e| vec![(*e).clone()]),
+                What::Thread { .. } => None,
+            };
+            match found {
+                Some(f) => (f, Scope::Messages, None, matches!(req.what, What::Attachment { .. })),
+                None => return Step::Fail("These messages are not loaded any more.".into()),
+            }
+        }
+    };
+    // the files: all of them for an attachment the person asked for, the ones below the size that
+    // asks first for a range or a thread
+    let wanted: Vec<&Attachment> = events.iter().filter_map(attachment_of).filter(|a| every_file || a.size < LARGE_FILE).collect();
+    let (mut files, mut problems, mut waiting) = (HashMap::new(), vec![], false);
+    for a in wanted {
+        match st.media_state(&chat.account, &a.source) {
+            MediaState::Ready => {
+                if let Some(b) = st.media.bytes(&chat.account, &a.source) {
+                    files.insert(a.source.clone(), b);
+                }
+            }
+            MediaState::Loading if !give_up => waiting = true,
+            MediaState::Loading => problems.push(format!("{} did not arrive in time, so it is not saved.", a.name)),
+            MediaState::Failed(why) => problems.push(format!("{} could not be fetched: {why}", a.name)),
+        }
+    }
+    if waiting {
+        return Step::Wait;
+    }
+    Step::Ready(Prepared { events, scope, thread_root, files, problems })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::chat::fake::{FakeData, DEV, THREAD_ROOT};
+    use crate::chat::state::testing::{state_with, Script};
+    use crate::chat::{ChatCommand, ChatUpdate, TimelineDiff};
+
+    const NOW: i64 = 1_800_000_000;
+
+    fn loaded() -> (ChatState, Script, ChatRef) {
+        let (mut st, s) = state_with("ada");
+        let chat = ChatRef { account: st.accounts[0].entry.id.clone(), room: DEV.into() };
+        st.open_room(&chat.account, DEV);
+        s.push(ChatUpdate::Timeline { id: TimelineId::room(DEV), diffs: vec![TimelineDiff::Reset(FakeData::items(&FakeData::demo(NOW).events[DEV]))] });
+        st.poll();
+        (st, s, chat)
+    }
+
+    fn id_of(start: &str) -> String {
+        crate::chat::archive::render::tests::demo_event(start).event_id
+    }
+
+    fn req(chat: &ChatRef, what: What) -> Request {
+        Request { chat: chat.clone(), in_thread: None, what }
+    }
+
+    // spec: CHAT-403
+    #[test]
+    fn a_range_is_the_events_between_two_messages_whichever_comes_first() {
+        let (st, _s, chat) = loaded();
+        let (a, b) = (id_of("Release plan"), id_of("Standup"));
+        let tl = &st.account(&chat.account).unwrap().timelines[&TimelineId::room(DEV)];
+        let evs = events_of(&tl.items);
+        let fwd = range_of(&evs, &a, &b).unwrap();
+        let back = range_of(&evs, &b, &a).unwrap();
+        assert_eq!(fwd.iter().map(|e| &e.event_id).collect::<Vec<_>>(), back.iter().map(|e| &e.event_id).collect::<Vec<_>>());
+        assert_eq!(fwd.len(), 4);
+        assert_eq!(range_of(&evs, &a, &a).unwrap().len(), 1);
+        assert!(range_of(&evs, &a, "$gone").is_none());
+        // how many a selection holds
+        let mut st = st;
+        assert!(selected_ids(&st, &chat).is_empty());
+        st.archive.selection.insert(chat.clone(), Select { from: a.clone(), to: None });
+        assert!(selected_ids(&st, &chat).is_empty(), "not complete");
+        st.archive.selection.insert(chat.clone(), Select { from: a.clone(), to: Some(b.clone()) });
+        assert_eq!(selected_ids(&st, &chat).len(), 4);
+        assert!(selected_ids(&st, &chat).contains(&a) && selected_ids(&st, &chat).contains(&b));
+        st.archive.selection.insert(chat.clone(), Select { from: "$x".into(), to: Some("$y".into()) });
+        assert!(selected_ids(&st, &chat).is_empty(), "gone");
+    }
+
+    // spec: CHAT-407
+    #[test]
+    fn a_range_waits_for_the_files_it_has_asked_for_and_leaves_the_large_one_alone() {
+        let (mut st, s, chat) = loaded();
+        let r = req(&chat, What::Range { from: id_of("build-graph"), to: id_of("backup.tar") });
+        assert!(matches!(prepare(&mut st, &r, false), Step::Wait));
+        let asked: Vec<MediaKey> = s.commands().into_iter().filter_map(|c| if let ChatCommand::FetchMedia(k) = c { Some(k) } else { None }).collect();
+        assert!(asked.contains(&MediaKey("mxc://demo.test/graph".into())) && asked.contains(&MediaKey("mxc://demo.test/report".into())), "{asked:?}");
+        assert!(!asked.iter().any(|k| k.0 == crate::chat::fake::LARGE), "850 MB is not fetched for a range: {asked:?}");
+        let n = s.commands().len();
+        assert!(matches!(prepare(&mut st, &r, false), Step::Wait));
+        assert_eq!(s.commands().len(), n, "asked once");
+        // one arrives, one fails
+        s.push(ChatUpdate::Media { key: MediaKey("mxc://demo.test/report".into()), result: Ok(b"%PDF".to_vec()) });
+        s.push(ChatUpdate::Media { key: MediaKey("mxc://demo.test/graph".into()), result: Err("gone".into()) });
+        st.poll();
+        let end = Instant::now() + Duration::from_secs(10);
+        let step = loop {
+            let step = prepare(&mut st, &r, false);
+            if !matches!(step, Step::Wait) || Instant::now() > end {
+                break step;
+            }
+            std::thread::sleep(Duration::from_millis(10));
+        };
+        let Step::Ready(p) = step else { panic!("{step:?}") };
+        assert_eq!(p.files.len(), 1);
+        assert!(p.problems.len() == 1 && p.problems[0].contains("build-graph.png could not be fetched: gone"), "{:?}", p.problems);
+        assert_eq!(p.events.len(), 3);
+        // giving up: the file that is still on its way is told
+        let r = req(&chat, What::Attachment { event: id_of("old-photo") });
+        assert!(matches!(prepare(&mut st, &r, false), Step::Wait));
+        let Step::Ready(p) = prepare(&mut st, &r, true) else { panic!() };
+        assert!(p.files.is_empty() && p.problems[0].contains("did not arrive in time"), "{:?}", p.problems);
+    }
+
+    // spec: CHAT-407
+    #[test]
+    fn the_attachment_a_person_asks_for_is_fetched_however_large_it_is() {
+        let (mut st, s, chat) = loaded();
+        let r = req(&chat, What::Attachment { event: id_of("backup.tar") });
+        assert!(matches!(prepare(&mut st, &r, false), Step::Wait));
+        assert!(s.commands().contains(&ChatCommand::FetchMedia(MediaKey(crate::chat::fake::LARGE.into()))));
+    }
+
+    // spec: CHAT-403, CHAT-415
+    #[test]
+    fn a_thread_opens_its_timeline_and_waits_for_it() {
+        let (mut st, s, chat) = loaded();
+        let r = req(&chat, What::Thread { root: THREAD_ROOT.into() });
+        assert!(matches!(prepare(&mut st, &r, false), Step::Wait));
+        assert!(s.commands().contains(&ChatCommand::OpenThread { room: DEV.into(), root: THREAD_ROOT.into() }));
+        let items: Vec<TimelineItem> = FakeData::items(&FakeData::demo(NOW).events[DEV].iter().filter(|e| e.event_id == THREAD_ROOT || e.thread_root.as_deref() == Some(THREAD_ROOT)).cloned().collect::<Vec<_>>());
+        s.push(ChatUpdate::Timeline { id: TimelineId::thread(DEV, THREAD_ROOT), diffs: vec![TimelineDiff::Reset(items)] });
+        st.poll();
+        let Step::Ready(p) = prepare(&mut st, &r, false) else { panic!() };
+        assert_eq!((p.events.len(), p.scope, p.thread_root.as_deref()), (4, Scope::Thread, Some(THREAD_ROOT)));
+        // the loaded events of the room are the main timeline and the thread, each once
+        let all = loaded_events(&st, &chat);
+        assert_eq!(all.iter().filter(|e| e.event_id == THREAD_ROOT).count(), 1);
+        assert!(all.iter().any(|e| e.thread_root.as_deref() == Some(THREAD_ROOT)));
+        assert!(all.windows(2).all(|w| w[0].ts <= w[1].ts));
+        assert!(loaded_events(&st, &ChatRef { account: "nobody".into(), room: DEV.into() }).is_empty());
+    }
+
+    // spec: CHAT-403
+    #[test]
+    fn messages_that_are_not_loaded_any_more_are_told() {
+        let (mut st, _s, chat) = loaded();
+        for r in [req(&chat, What::Range { from: "$x".into(), to: "$y".into() }), req(&chat, What::Attachment { event: "$x".into() }), Request { in_thread: Some("$no-thread".into()), ..req(&chat, What::Attachment { event: "$x".into() }) }]
+        {
+            assert!(matches!(prepare(&mut st, &r, false), Step::Fail(m) if m.contains("not loaded")));
+        }
+        let gone = ChatRef { account: "nobody".into(), room: DEV.into() };
+        assert!(matches!(prepare(&mut st, &req(&gone, What::Thread { root: "$r".into() }), false), Step::Fail(_)));
+    }
+}
