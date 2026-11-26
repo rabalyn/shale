@@ -95,6 +95,7 @@ pub const SHORT: &[(&str, &str)] = &[
     ("note.fold_all", "Fold all"),
     ("note.unfold_all", "Unfold all"),
     ("note.copy_code", "Copy code"),
+    ("note.thesis_bar", "Thesis bar"),
     ("note.strike", "Strike"),
     ("normal.alternate_view", "Alt. view"),
     ("normal.find_file", "Find file"),
