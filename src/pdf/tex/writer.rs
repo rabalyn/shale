@@ -354,7 +354,7 @@ fn write_in_shale(req: &Request) -> Result<Document, String> {
     let files = RefCell::new(Files::default());
     let markers = blocks.iter().filter_map(|b| if let Block::Marker(m) = b { Some(*m) } else { None }).collect();
     let (bib, bib_messages) = if text.contains('@') { thesis::load_bib(vault, Some((req.rel, text)), &req.opts.thesis.default_bibliography, false) } else { (None, Vec::new()) };
-    let thesis = Thesis::new(Input { top: text, opts: req.opts, set: req.set, kind, book: false, labels: labels::of_note(text), glossary: crate::thesis::glossary::Glossary::of_texts(&[text]), bib, bib_messages, markers });
+    let thesis = Thesis::new(Input { top: text, opts: req.opts, set: req.set, kind, book: false, labels: labels::of_note(text), glossary: crate::thesis::glossary::Glossary::of_texts(&[text]), bib, bib_messages, markers, seg: 0 });
     let look = Look {
         vault,
         rel: req.rel,

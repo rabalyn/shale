@@ -19,7 +19,7 @@ use std::collections::HashSet;
 use std::path::{Path, PathBuf};
 
 mod thesis;
-pub(super) use thesis::{landing_key, Thesis};
+pub(super) use thesis::{landing_key, namespaced, Thesis};
 
 pub(super) const MM: f32 = 72.0 / 25.4;
 
@@ -146,6 +146,11 @@ pub struct ExportOptions {
     pub fill_page: bool,
     /// LaTeX export: the choices for citations, bibliography and lists of figures and tables (TEX-047)
     pub thesis: crate::pdf::tex::thesis::Choices,
+}
+
+/// Whether the top folder note's text says `print-include-books: true` (BOOK-026, #773).
+pub fn include_books_property(text: &str) -> bool {
+    ExportOptions::for_note().with_include_books_property(text).include_books
 }
 
 impl ExportOptions {
@@ -300,6 +305,16 @@ impl ExportOptions {
     pub fn with_toc_break_property(mut self, text: &str) -> Self {
         if let Some(b) = print_properties(text).get("print-toc-page-break").and_then(|v| parse_bool(v)) {
             self.toc_break = b;
+        }
+        self
+    }
+
+    /// These options with what `print-include-books` of a book's top folder note says (BOOK-026, #773): the books of their
+    /// own are printed as parts. The dialog's box starts as the property says; the editor and the reading view number the
+    /// notes of such a book as the export does. A missing or bad value leaves it as it was.
+    pub fn with_include_books_property(mut self, text: &str) -> Self {
+        if let Some(b) = print_properties(text).get("print-include-books").and_then(|v| parse_bool(v)) {
+            self.include_books = b;
         }
         self
     }
@@ -733,7 +748,8 @@ pub(super) struct PageHead {
 }
 
 /// A list of figures or tables of a book: its view, its kind and the room reserved for its lines (BOOK-024).
-pub(super) type BookList = (std::sync::Arc<crate::thesis::View>, thesis::Kind, Vec<(usize, f32)>);
+/// (the view, the kind, the room of its lines, the book of its own the list belongs to: BOOK-026)
+pub(super) type BookList = (std::sync::Arc<crate::thesis::View>, thesis::Kind, Vec<(usize, f32)>, usize);
 
 pub(super) struct Writer<'a> {
     pub(super) doc: Doc,

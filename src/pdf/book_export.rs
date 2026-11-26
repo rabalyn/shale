@@ -9,7 +9,7 @@ use crate::markdown;
 use crate::markdown::citations::Kind as FloatKind;
 use crate::markdown::labels::{Level, Role, Source};
 use crate::pdf::book::{self, Item, Nested, Plan};
-use crate::pdf::export::{book_scale, finish_from, fit_text, landing_key, pdf_image, wrap_pieces, Entry, ExportOptions, Piece, Thesis, Writer};
+use crate::pdf::export::{book_scale, finish_from, fit_text, landing_key, namespaced, pdf_image, wrap_pieces, Entry, ExportOptions, Piece, Thesis, Writer};
 use crate::pdf::export_fonts::Made;
 use crate::pdf::write::{styled_width, text_width, Bookmark, Dest, Rgba, TextStyle};
 use crate::thesis::export::Bibliographies;
@@ -245,10 +245,10 @@ impl Bib {
     fn draw(&self, w: &mut Writer, base: f32, landings: &mut HashMap<String, Dest>) -> (String, Dest) {
         let title = self.view.lang.bibliography_heading().to_string();
         w.begin(title.clone());
-        w.set_thesis(Some(Thesis::of(self.view.clone(), "").0));
+        w.set_thesis(Some(Thesis::of(self.view.clone(), "").0.in_book(self.seg)));
         let at = w.thesis_block(Marker::Bibliography, base).unwrap_or(Dest { page: w.page, y: w.y });
         for (key, at) in w.thesis_landings() {
-            landings.entry(key).or_insert(at);
+            landings.entry(namespaced(self.seg, &key)).or_insert(at);
         }
         w.set_thesis(None);
         (title, at)
@@ -443,6 +443,7 @@ pub(super) fn lay_out(vault: &Vault, plan: &Plan, opts: &ExportOptions, progress
             continue;
         };
         let (thesis, marked) = Thesis::of(view.clone(), &secs[i].raw);
+        let thesis = thesis.in_book(secs[i].seg);
         secs[i].remark(marked);
         theses.push(Some(thesis));
     }
@@ -558,18 +559,24 @@ pub(super) fn lay_out(vault: &Vault, plan: &Plan, opts: &ExportOptions, progress
         }
         w.set_thesis(theses.get_mut(i).and_then(Option::take));
         w.block_lines = s.rel.as_ref().and_then(|rel| vault.notes.get(rel)).map(|n| markdown::blocks::find(&n.text).into_iter().map(|b| b.target).collect()).unwrap_or_default();
+        let first_jump = w.jumps.len();
         let here = match &s.rel {
             Some(rel) => w.note_body(vault, rel, &s.text, &s.numbers, Some(&s.levels)),
             None => HashMap::new(),
         };
         places.push(here);
+        // what links to a label or a key of the book of its own goes to that book's place (BOOK-026, #773)
+        let seg = s.seg;
+        for (_, _, label) in w.jumps.iter_mut().skip(first_jump) {
+            *label = namespaced(seg, label);
+        }
         for (key, at) in w.thesis_landings() {
-            landings.entry(key).or_insert(at);
+            landings.entry(namespaced(seg, &key)).or_insert(at);
         }
         if let (Some(Some(view)), Some(start)) = (views.get(i), starts[i]) {
             // the title line of a chapter is not a heading of the text: its label lands where the chapter starts
             for e in view.labels.entries.iter().filter(|e| e.source == local[i] && e.kind == FloatKind::Section && e.level != Level::Section) {
-                landings.entry(landing_key(FloatKind::Section, &e.id)).or_insert(start);
+                landings.entry(namespaced(s.seg, &landing_key(FloatKind::Section, &e.id))).or_insert(start);
             }
         }
         // the contents and the bookmarks say what the marks of the headings say

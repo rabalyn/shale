@@ -41,11 +41,23 @@ pub(in crate::pdf) struct Thesis {
     marks: Vec<Mark>,
     /// where the labels and the entries of the bibliography are, by key
     landings: HashMap<String, Dest>,
+    /// the book of its own the note belongs to (BOOK-026): 0 is the exported book
+    seg: usize,
     float: Float,
     /// the lists of figures or tables reserved, with the room for their lines
     lists: Vec<(Kind, Vec<(usize, f32)>)>,
     /// the lists the boxes of the dialog ask for, each with the line it has in the contents
     pub(super) boxes: Vec<(Marker, usize)>,
+}
+
+/// The key `key` of a label or an entry of the bibliography in the book of its own number `seg` (BOOK-026, #773):
+/// the same label or key in two books is two places. The exported book (0) keeps the plain key.
+pub(in crate::pdf) fn namespaced(seg: usize, key: &str) -> String {
+    if seg == 0 || !key.starts_with('\u{1}') {
+        key.to_string()
+    } else {
+        format!("\u{1}{seg}{key}")
+    }
 }
 
 /// The key of a label in the landings.
@@ -79,7 +91,13 @@ impl Thesis {
         }
         out.push_str(&text[at..]);
         let out = without_glossary_blocks(out, text);
-        (Thesis { view, marks, landings: HashMap::new(), float: Float::default(), lists: Vec::new(), boxes: Vec::new() }, out)
+        (Thesis { view, marks, landings: HashMap::new(), seg: 0, float: Float::default(), lists: Vec::new(), boxes: Vec::new() }, out)
+    }
+
+    /// The thesis of a note of the book of its own number `seg` (BOOK-026).
+    pub(in crate::pdf) fn in_book(mut self, seg: usize) -> Thesis {
+        self.seg = seg;
+        self
     }
 
     /// `text` with the marks it holds replaced by what they say.
@@ -408,25 +426,25 @@ impl Writer<'_> {
         let lists = std::mem::take(&mut t.lists);
         if view.book.is_some() {
             // the lines of a book's list name floats of chapters not yet laid out: they are drawn at the end (BOOK-024)
-            self.book_lists.extend(lists.into_iter().map(|(kind, slots)| (t.view.clone(), kind, slots)));
+            self.book_lists.extend(lists.into_iter().map(|(kind, slots)| (t.view.clone(), kind, slots, t.seg)));
             return;
         }
         let landings = t.landings.clone();
         for (kind, slots) in lists {
-            self.draw_float_list(view, kind, &slots, &landings);
+            self.draw_float_list(view, kind, &slots, &landings, 0);
         }
     }
 
     /// The lines of a list of figures or tables with the pages of the floats, by their landings.
-    fn draw_float_list(&mut self, view: &ThesisView, kind: Kind, slots: &[(usize, f32)], landings: &HashMap<String, Dest>) {
-        let entries: Vec<Entry> = view.list_floats(kind).into_iter().map(|e| Entry { level: 1, label: view.caption_text(e), dest: landings.get(&landing_key(kind, &e.id)).copied(), bold: false }).collect();
+    fn draw_float_list(&mut self, view: &ThesisView, kind: Kind, slots: &[(usize, f32)], landings: &HashMap<String, Dest>, seg: usize) {
+        let entries: Vec<Entry> = view.list_floats(kind).into_iter().map(|e| Entry { level: 1, label: view.caption_text(e), dest: landings.get(&namespaced(seg, &landing_key(kind, &e.id))).copied(), bold: false }).collect();
         self.draw_contents(&entries, slots);
     }
 
     /// The lists of figures and tables of a book, once every chapter is laid out and the landings of all floats are known (BOOK-024).
     pub(in crate::pdf) fn draw_book_lists(&mut self, landings: &HashMap<String, Dest>) {
-        for (view, kind, slots) in std::mem::take(&mut self.book_lists) {
-            self.draw_float_list(&view, kind, &slots, landings);
+        for (view, kind, slots, seg) in std::mem::take(&mut self.book_lists) {
+            self.draw_float_list(&view, kind, &slots, landings, seg);
         }
     }
 }
