@@ -46,6 +46,8 @@ Folds are remembered per note, also after you quit and start Shale again (in the
 
 ## Callouts
 
+All types, aliases and the details of folding are in [[Callouts]].
+
 A quote that starts with `> [!note]` (also `info`, `tip`, `warning`, `bug`, … and their aliases) is a **callout**, as in Obsidian. The editor draws it as a box: a bar at the left in the colour of its type, a tint behind its lines, and the title in bold with the type's icon (no title: the name of the type). While the cursor is not in the title line the `[!type]` marker is hidden; put the cursor in the line and it shows as written, so you can change the type or type the fold mark by hand.
 
 A callout with a fold mark, `> [!tip]- Title` (starts folded) or `> [!tip]+ Title` (starts open), has a chevron at the start of its title line. A click on it, or on the muted `…` that stands for a folded body, flips the mark and hides or shows the body. **Folding a callout changes the note**: the mark `-` or `+` is the fold state and Shale writes it, one character, as one undo step (Ctrl+Z brings the other mark back), saved like typing. A callout with no mark has no chevron and cannot fold. The arrow keys jump over a folded body, so you cannot type into it; selecting across it selects its hidden lines, and copy and cut take them along. Find, and `:` + a line number in vim-lite, open a folded callout that holds the match or the line (which writes `+`). Select all leaves it folded. The [[Reading view]] draws the same boxes and folds them with the same mark.

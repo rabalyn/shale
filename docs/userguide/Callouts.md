@@ -1,0 +1,119 @@
+---
+title: Callouts
+language: en
+---
+A **callout** is a highlighted box in a note, as in Obsidian: a quote whose first line says what kind of box it is. Back to [[Start here]]; the editor is in [[Editor]], the rendered note in [[Reading view]]. This note is itself the demo: what you see below is written with the lines shown further down.
+
+> [!note] A callout is a quote with a marker
+> It has a coloured bar, an icon, a title and a body. The body is ordinary Markdown: **bold**, [[Start here|links]], lists and more.
+
+> [!tip] Foldable
+> A callout with a fold mark has a chevron at the right of its title in the reading view. Click the title to close it.
+
+> [!question]- Is this one open? (it starts folded)
+> No: the `-` after the marker made it start closed. Click the title to open it. This changes the file, see [[#Folding changes the file]].
+
+> [!warning]+ This one starts open
+> The `+` makes a callout start open; a click folds it.
+
+# The syntax
+
+```markdown
+> [!type] Title
+> The body, on the lines that follow, each starting with `>`.
+
+> [!tip]- Starts folded
+> A `-` after the marker starts folded, a `+` starts open.
+
+> [!info] A title and nothing else
+
+> [!note]
+> No title: the title is the name of the type.
+
+> [!example] A callout in a callout
+> > [!todo] The inner one
+> > Add one more `>` for each level.
+```
+
+- The type is not case-sensitive: `[!NOTE]` and `[!note]` are the same. An alias gives the type it belongs to (the list below). **A type Shale does not know is drawn as a note**; the word stays as you wrote it in the file.
+- The **title** is the rest of the first line. A callout may have a title and no body at all.
+- The **body** is every following line that starts with `>`; the callout ends at the first line that does not. A marker after other lines of a quote is plain text, and a marker in a code block or in the properties at the top of the note is no callout.
+- Callouts nest: a quote inside the body that starts with `[!type]` is a callout in a box of its own, to any depth.
+
+> [!example] Nested callouts
+> The outer box holds a list, a link and another callout:
+>
+> - [[Editor]]
+> - [[Reading view]]
+>
+> > [!todo] The inner callout
+> > It has its own bar, its own icon and its own body.
+
+Because the file stays plain Markdown, Obsidian and GitHub show the same boxes.
+
+# The 13 types
+
+Each type has a colour and an icon of its own. A callout with no title shows the name of the type, written in the language of the note (the `language:` property of its front matter): in German "Hinweis", "Zusammenfassung", "Info", "Aufgabe", "Tipp", "Erfolg", "Frage", "Warnung", "Fehlschlag", "Gefahr", "Fehler", "Beispiel" and "Zitat"; a note in any other language shows the English names, which are the ones below. The boxes below have no title, so they show those names.
+
+> [!note]
+> Aliases: none.
+
+> [!abstract]
+> Aliases: `summary`, `tldr`.
+
+> [!info]
+> Aliases: none.
+
+> [!todo]
+> Aliases: none.
+
+> [!tip]
+> Aliases: `hint`, `important`.
+
+> [!success]
+> Aliases: `check`, `done`.
+
+> [!question]
+> Aliases: `help`, `faq`.
+
+> [!warning]
+> Aliases: `caution`, `attention`.
+
+> [!failure]
+> Aliases: `fail`, `missing`.
+
+> [!danger]
+> Aliases: `error`.
+
+> [!bug]
+> Aliases: none.
+
+> [!example]
+> Aliases: none.
+
+> [!quote]
+> Aliases: `cite`.
+
+`[!carousel]` is a type of its own, for a row of pictures with buttons to step through them (see [[Reading view]]); one with no picture line is a note.
+
+# Folding changes the file
+
+A callout with a fold mark can be folded in the [[Reading view]] and in the [[Editor]]. In the reading view click its title (or focus it and press Enter or Space); in the editor click the chevron at the start of its title line, or the dimmed `…` line that stands for a folded body.
+
+![[callouts-reading.png]]
+
+**Folding writes into the note.** Unlike Obsidian, where the fold state is only remembered by the app, in Shale the fold state is the mark in the file: a click turns `[!tip]-` into `[!tip]+` or back. That is **one character on one line and nothing else**, saved like typing, and one undo step (Ctrl+Z in the editor brings the old mark back; two clicks are two steps). So a fold you made is still there when you reopen the note, on another computer after a sync, and in the other view. Nothing is written when a note is only opened, scrolled or closed.
+
+A callout with no mark cannot fold and has no chevron.
+
+![[callouts-editor.png]]
+
+In the editor the lines of a folded callout are hidden: the title stays, with a dimmed `…` under it. The arrow keys jump over it, so you cannot type into a folded body; a selection across it takes the hidden lines along, and copy and cut include them. Find and go to line open a folded callout that holds the match or the line, which writes `+`, because the body has to show. While the cursor is in a title line the `[!type]` marker shows as written, so you can change the type or type the mark by hand.
+
+# Notes that cannot be written
+
+A note that is read-only, has an open conflict with a change from outside, or is a preview of a file outside the vault **still folds in the reading view**, so you can read it, but Shale shows a short hint that the mark was not saved and writes nothing; the next time you open it the callout is as the file says.
+
+# Exports
+
+The exports (PDF, LaTeX, Word and the Hugo site, see [[PDF]], [[Writing a thesis]] and [[Publishing a vault]]) print a callout **open**, whatever its mark says: paper cannot fold. Drawing the box itself in each export (bar, colour and icon) comes with a later step of the callouts; until then an export prints a callout as the quote it is in the file.

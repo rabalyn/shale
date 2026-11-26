@@ -22,6 +22,7 @@ Writing and finding:
 - [[Formulas and the formula builder]]: write formulas with a preview, symbol palettes and structures, as TeX or as an SVG picture.
 - [[Writing a thesis]]: chapters as notes, citations from a `.bib` file, numbered figures and tables, a sample thesis to read and copy, and how to export it.
 - [[Reading view]]: the note without the markup.
+- [[Callouts]]: highlighted boxes (note, tip, warning, …) that can fold.
 - [[Search and pickers]]: find notes, text, mail and posts.
 - [[Search syntax]]: what you can type in a search, for notes, mail and posts.
 - [[Tabs]]: reorder, pin, come back later.

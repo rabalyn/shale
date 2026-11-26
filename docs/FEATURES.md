@@ -35,6 +35,8 @@ section of Settings → Keybindings that holds them.
   its title line; a click flips the mark in the note (an edit like typing, one undo step) and hides or shows the body, a folded body
   is one dimmed `…` line (a click on it opens the callout). The arrow keys jump over it, a selection across it takes its hidden lines,
   and find, vim-lite's `:` + number and a jump of the cursor open a folded callout that holds the target (writing `+`).
+![Callouts in the reading view, one folded](userguide/z_media/screenshots/callouts-reading.png)
+![Callouts in the editor, with chevrons and a folded callout](userguide/z_media/screenshots/callouts-editor.png)
 - **Image carousel** (#711, EDIT-142, EDIT-143): a quote that starts `> [!carousel] Title` and whose other lines are each one
   picture (`> ![[a.png|Caption]]`, or `> ![alt](a.png)`) is shown in the reading view one picture at a time, at the size of its
   link, with its caption, the buttons *Previous image* and *Next image*, a dot per picture and "2 / 6"; ← and → go through
