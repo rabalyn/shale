@@ -93,3 +93,23 @@ fn edit_157_a_link_in_a_comment_is_no_link() {
     let targets: Vec<String> = super::find_links(text).into_iter().map(|l| l.target).collect();
     assert_eq!(targets, ["A", "D", "F"]);
 }
+
+// spec: EDIT-157
+#[test]
+fn edit_157_a_tag_in_a_comment_is_no_tag() {
+    let text = "#a %%#b%% #c\n%%\n#d\n%%\n`%%` #e `%%`\n";
+    let found = super::find_tags(text);
+    let tags: Vec<&str> = found.iter().map(|t| t.1.as_str()).collect();
+    assert_eq!(tags, ["a", "c", "e"]);
+    assert_eq!(&text[found[1].0.clone()], "#c", "the offsets are the note's");
+}
+
+// spec: EDIT-157
+#[test]
+fn edit_157_a_task_in_a_comment_is_no_task() {
+    let text = "- [ ] one\n%%\n- [ ] two\n%%\n- [x] three %%- [ ] four%%\n";
+    let tasks = super::find_tasks(text);
+    let seen: Vec<(usize, &str)> = tasks.iter().map(|t| (t.line, t.text.as_str())).collect();
+    assert_eq!(seen, [(0, "one"), (4, "three")]);
+    assert_eq!(&text[tasks[1].check_offset..tasks[1].check_offset + 1], "x");
+}

@@ -3208,6 +3208,15 @@ mod tests {
         let back: Vec<String> = v.backlinks(Path::new("b.md")).into_iter().map(|(p, _)| rel_to_string(&p)).collect();
         assert_eq!(back, ["c/D.md", "e.md"]);
     }
+    // spec: EDIT-157
+    #[test]
+    fn edit_157_the_index_has_no_tag_and_no_task_of_a_comment() {
+        let (v, _d) = vault_with("edit157-index", &[("a.md", "#kept %%#hidden%%\n- [ ] shown\n%%\n- [ ] secret\n%%\n")]);
+        let tags: Vec<String> = v.all_tags().into_iter().map(|(t, _)| t).collect();
+        assert!(tags.iter().any(|t| t == "kept") && !tags.iter().any(|t| t == "hidden"), "{tags:?}");
+        let tasks: Vec<String> = v.all_tasks().into_iter().map(|(_, t)| t.text).collect();
+        assert_eq!(tasks, ["shown"]);
+    }
     // spec: PERF-008
     #[test]
     fn perf_008_a_big_vault_parsed_on_several_threads_has_the_index_of_one_note_at_a_time() {
