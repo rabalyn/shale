@@ -90,7 +90,8 @@ in the background (a spinner says so, **Cancel** stops it, see [[Background work
 - characters Windows forbids, a trailing dot or space, a device name;
 - a name longer than 200 bytes, or a path longer than 240 characters (counted from the vault folder);
 - names that differ only in letter case in one folder (`Plan.md` and `plan.md`), which Windows and
-  macOS see as one.
+  macOS see as one, and names that differ only in how an accent is stored (`Café` typed on Linux and
+  `Café` copied from a Mac).
 
 **Rename** changes one, **Rename all…** all of them after a question. They are renamed like any rename
 ([[Notes and links]]): links in other notes are rewritten, and a name that is already taken gets

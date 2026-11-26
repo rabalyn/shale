@@ -13,7 +13,7 @@ pub use outside::{check_outside, FolderState, OutsideCheck};
 use crate::app::ShaleApp;
 use crate::busy::{self, Cancel, Key};
 use crate::fsutil::{portable_name, portable_problems, TYPED_NAME_MAX};
-use crate::vault::rel_to_string;
+use crate::vault::{name_key, rel_to_string};
 use std::collections::HashSet;
 use std::io;
 use std::path::{Path, PathBuf};
@@ -83,27 +83,42 @@ fn walk(root: &Path, dir: &Path, out: &mut Vec<Finding>, cancel: &Cancel) -> io:
     Ok(())
 }
 
+/// What two names that make the same `name_key` differ in: letter case, Unicode normal form
+/// (`é` as one letter or as `e` and an accent: a name copied from a Mac), or both (VAULT-028, #518).
+fn clash_kind(first: &str, name: &str) -> &'static str {
+    use unicode_normalization::UnicodeNormalization;
+    let same_form = |a: &str, b: &str| a.nfc().eq(b.nfc());
+    if first.to_lowercase() == name.to_lowercase() {
+        "letter case"
+    } else if same_form(first, name) {
+        "Unicode normal form"
+    } else {
+        "letter case and Unicode normal form"
+    }
+}
+
 /// The findings among the entries of one folder, `dir` relative to the vault, given by name and
 /// whether each is a folder, sorted by name. This is the whole check of a folder without the file
 /// system, so names that the running system cannot hold (`a:b.md` on Windows, `Plan.md` next to
 /// `plan.md` on macOS) are checked the same everywhere.
 pub fn check_folder(dir: &Path, entries: &[(String, bool)]) -> Vec<Finding> {
     let mut out = Vec::new();
-    let mut taken: HashSet<String> = entries.iter().map(|(n, _)| n.to_lowercase()).collect();
+    // names are compared by `name_key` (NET-014): letter case and Unicode normal form do not tell two names apart
+    let mut taken: HashSet<String> = entries.iter().map(|(n, _)| name_key(n)).collect();
     let parent_chars = if dir.as_os_str().is_empty() { 0 } else { rel_to_string(dir).chars().count() + 1 };
-    // the first name of a group that differs only in letter case stays as it is
+    // the first name of a group that differs only in letter case or normal form stays as it is
     let mut first_of: std::collections::HashMap<String, String> = std::collections::HashMap::new();
     for (name, _) in entries {
-        first_of.entry(name.to_lowercase()).or_insert_with(|| name.clone());
+        first_of.entry(name_key(name)).or_insert_with(|| name.clone());
     }
     for (name, is_dir) in entries {
         let mut reasons = portable_problems(name, TYPED_NAME_MAX);
         if name.ends_with(' ') {
             reasons.push("a name can't end in a space on Windows".into());
         }
-        let clash = first_of.get(&name.to_lowercase()).filter(|first| *first != name);
+        let clash = first_of.get(&name_key(name)).filter(|first| *first != name);
         if let Some(first) = clash {
-            reasons.push(format!("differs only in letter case from `{first}`"));
+            reasons.push(format!("differs only in {} from `{first}`", clash_kind(first, name)));
         }
         // only the first one over the limit: what is below it is over the limit because of it
         let path_chars = parent_chars + name.chars().count();
@@ -121,9 +136,9 @@ pub fn check_folder(dir: &Path, entries: &[(String, bool)]) -> Vec<Finding> {
         let portable = if cut.is_empty() { (budget >= fallback.len()).then(|| fallback.to_string()) } else { Some(cut) };
         // a name that clashes keeps its own letters and only gets a number
         let wanted = if clash.is_some() { Some(portable.unwrap_or_else(|| name.clone())) } else { portable.filter(|p| p != name) };
-        let proposed = wanted.map(|w| free_name(&w, *is_dir, |n| taken.contains(&n.to_lowercase())));
+        let proposed = wanted.map(|w| free_name(&w, *is_dir, |n| taken.contains(&name_key(n))));
         if let Some(p) = &proposed {
-            taken.insert(p.to_lowercase());
+            taken.insert(name_key(p));
         }
         out.push(Finding { rel: dir.join(name), is_dir: *is_dir, reasons, proposed });
     }
@@ -272,8 +287,8 @@ impl ShaleApp {
         let root = self.vault.as_ref().ok_or("no vault")?.root.clone();
         let parent = f.rel.parent().unwrap_or(Path::new(""));
         // names in the folder now, for a name that was taken after the check
-        let existing: HashSet<String> = std::fs::read_dir(root.join(parent)).map_err(|e| e.to_string())?.flatten().map(|e| e.file_name().to_string_lossy().to_lowercase()).collect();
-        let name = free_name(proposed, f.is_dir, |n| existing.contains(&n.to_lowercase()));
+        let existing: HashSet<String> = std::fs::read_dir(root.join(parent)).map_err(|e| e.to_string())?.flatten().map(|e| name_key(&e.file_name().to_string_lossy())).collect();
+        let name = free_name(proposed, f.is_dir, |n| existing.contains(&name_key(n)));
         let (changed, _failed) = self.rename_path(&f.rel, &parent.join(name))?;
         Ok(changed.changed.len())
     }
@@ -393,6 +408,35 @@ mod tests {
             }
         }
         assert_eq!(check(&d, &Cancel::default()).unwrap(), walked);
+    }
+
+    // spec: VAULT-028, NET-014
+    #[test]
+    fn names_that_differ_only_in_unicode_normal_form_are_found_like_those_in_letter_case() {
+        let (nfc, nfd) = ("Caf\u{e9}.md", "Cafe\u{301}.md");
+        let all = names("", &[(nfc, false), (nfd, false), ("Other.md", false)]);
+        // NFD sorts first (`e` before the accent's bytes) and stays; the other gets a number
+        assert_eq!(all.len(), 1, "{all:?}");
+        let f = found(&all, nfc);
+        assert_eq!(f.reasons, vec![format!("differs only in Unicode normal form from `{nfd}`")]);
+        assert_eq!(f.proposed.as_deref(), Some("Caf\u{e9} 2.md"));
+        // letter case and normal form together
+        let all = names("", &[("Caf\u{c9}.md", false), (nfd, false)]);
+        assert_eq!(all.len(), 1);
+        assert!(all[0].reasons[0].contains("letter case and Unicode normal form"), "{all:?}");
+        // a number is not given to a name that only looks free in the other form
+        let all = names("", &[(nfc, false), (nfd, false), ("Caf\u{e9} 2.md", false)]);
+        assert_eq!(found(&all, nfc).proposed.as_deref(), Some("Caf\u{e9} 3.md"));
+        // on disk, where the file system keeps both forms apart (Linux; not macOS)
+        let group = [nfc, nfd];
+        if !fs_holds("nf", &group) {
+            return skipped("names_that_differ_only_in_unicode_normal_form_are_found_like_those_in_letter_case", &group);
+        }
+        let d = temp("nf");
+        for f in group {
+            touch(&d, f, "x");
+        }
+        assert_eq!(check(&d, &Cancel::default()).unwrap(), names("", &[(nfc, false), (nfd, false)]));
     }
 
     // spec: VAULT-028
