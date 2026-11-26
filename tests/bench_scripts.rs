@@ -111,7 +111,7 @@ fn forge_011_land_sh_runs_the_tests_with_nextest_and_needs_it() {
     let need = land.find("cargo install cargo-nextest --locked").unwrap();
     assert!(need < land.find("git worktree add").unwrap());
     // the main test step is nextest, with the thread budget passed on, and there is no libtest step for it
-    assert!(land.contains("cargo nextest run --locked --no-fail-fast") && land.contains("nextest_in_private_tmp"));
+    assert!(land.contains("step \"cargo nextest run\" cargo nextest run --locked --no-fail-fast"));
     assert!(land.contains("--test-threads \"$threads\"") && land.contains("RUST_TEST_THREADS"));
     assert!(!land.contains("step \"cargo test\""));
 }

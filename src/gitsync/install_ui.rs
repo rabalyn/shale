@@ -135,7 +135,7 @@ impl ManagedState {
             static NEXT: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
             // screenshots name a data folder to show (SHALE_FAKE_DATA_DIR); nothing is written there
             let fake = std::env::var_os("SHALE_FAKE_DATA_DIR").map(PathBuf::from);
-            Some(fake.unwrap_or_else(|| crate::userdirs::temp_dir().join(format!("shale-gitdata-{tag}-{}", NEXT.fetch_add(1, Ordering::SeqCst)))))
+            Some(fake.unwrap_or_else(|| std::env::temp_dir().join(format!("shale-gitdata-{tag}-{}", NEXT.fetch_add(1, Ordering::SeqCst)))))
         };
         let os_release = if cfg!(target_os = "linux") { crate::fsutil::read_to_string("/etc/os-release").ok() } else { None };
         ManagedState { data, path_var: std::env::var_os("PATH"), select: persist, checks: persist, os_release, ..Default::default() }
