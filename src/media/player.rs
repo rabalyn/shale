@@ -94,12 +94,18 @@ struct State {
     opacity: f32,
     /// where ffmpeg is (MEDIA-009); tests put their own
     locate: fn() -> Option<Tools>,
+    /// the last answer of `locate` and when it was asked: the settings ask in every frame (#516)
+    located: Option<(std::time::Instant, Option<PathBuf>)>,
     /// videos the person asked to open in the system's player, for the app to open (MEDIA-010)
     open_requests: Vec<PathBuf>,
     /// tests: what opens the output instead of the sound card
     #[cfg(test)]
     open_output: Option<fn() -> Result<Output, String>>,
 }
+
+/// How long the place of ffmpeg is kept before the program folders are searched again, so that an
+/// ffmpeg that was installed meanwhile is found without a restart (MEDIA-010).
+const FFMPEG_RECHECK: std::time::Duration = std::time::Duration::from_secs(5);
 
 /// A handle to the app's one player state.
 #[derive(Clone)]
@@ -116,6 +122,7 @@ impl Default for MediaPlayer {
             volume_changed: false,
             opacity: 0.6,
             locate: ffmpeg::locate,
+            located: None,
             open_requests: Vec::new(),
             #[cfg(test)]
             open_output: None,
@@ -194,8 +201,22 @@ impl MediaPlayer {
     }
 
     /// Where ffmpeg is on this machine, if it is (MEDIA-010: the settings say so).
+    /// The search of the program folders is not repeated in every frame: an answer is kept for
+    /// `FFMPEG_RECHECK` (#516).
     pub fn ffmpeg(&self) -> Option<PathBuf> {
-        (self.lock().locate)().map(|t| t.ffmpeg)
+        self.ffmpeg_at(std::time::Instant::now())
+    }
+
+    fn ffmpeg_at(&self, now: std::time::Instant) -> Option<PathBuf> {
+        let mut s = self.lock();
+        if let Some((at, found)) = &s.located {
+            if now.saturating_duration_since(*at) < FFMPEG_RECHECK {
+                return found.clone();
+            }
+        }
+        let found = (s.locate)().map(|t| t.ffmpeg);
+        s.located = Some((now, found.clone()));
+        found
     }
 
     /// Tests: the file that is loaded in the output, if any.
@@ -468,7 +489,9 @@ impl MediaPlayer {
     /// Tests: ffmpeg is where `locate` says (nowhere: it returns None).
     #[cfg(test)]
     pub fn use_ffmpeg(&self, locate: fn() -> Option<Tools>) {
-        self.lock().locate = locate;
+        let mut s = self.lock();
+        s.locate = locate;
+        s.located = None;
     }
 
     /// Tests: a machine without a sound card.
@@ -652,6 +675,29 @@ pub fn button_alpha(opacity: f32, hovered: bool) -> u8 {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    // spec: MEDIA-024, MEDIA-010
+    #[test]
+    fn the_place_of_ffmpeg_is_searched_once_in_a_while_and_not_in_every_frame() {
+        use std::sync::atomic::{AtomicUsize, Ordering};
+        static CALLS: AtomicUsize = AtomicUsize::new(0);
+        fn counted() -> Option<Tools> {
+            CALLS.fetch_add(1, Ordering::SeqCst);
+            None
+        }
+        let m = MediaPlayer::default();
+        m.use_ffmpeg(counted);
+        let t0 = std::time::Instant::now();
+        for i in 0..50 {
+            assert_eq!(m.ffmpeg_at(t0 + std::time::Duration::from_millis(i * 10)), None);
+        }
+        assert_eq!(CALLS.load(Ordering::SeqCst), 1, "fifty frames, one search");
+        m.ffmpeg_at(t0 + FFMPEG_RECHECK + std::time::Duration::from_millis(1));
+        assert_eq!(CALLS.load(Ordering::SeqCst), 2, "asked again after the interval");
+        m.use_ffmpeg(counted);
+        m.ffmpeg_at(t0 + FFMPEG_RECHECK + std::time::Duration::from_millis(2));
+        assert_eq!(CALLS.load(Ordering::SeqCst), 3, "a new way to look is used at once");
+    }
 
     // spec: MEDIA-005
     #[test]
