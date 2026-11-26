@@ -36,6 +36,12 @@ Optional `starters/<kind>.md` (#707): a fill-in note made for that kind (front m
 and the kind's fields as placeholders, plus the body skeleton the template expects). It is exported too and must be
 *made for* its kind (`fit::fit`, TEX-063); `summary.md` has the fit matrix of every starter and the sample note against every kind.
 
+A fixture that has a `catalogue.toml` (`description`, `licence`, optional `logo_file`, `signature`, `version_class`
+and an `[accent]` with a `label` and `options = [["value", "text"], …]`) is also **offered to people** (#703, TEX-080): the
+program carries its `upstream.toml`, `catalogue.toml`, `settings.toml`, `kinds/` and `tex/` (see `src/pdf/tex/catalogue.rs`),
+so what Shale imports is the adapter exported and compiled here. Add the fixture to `RAW` there only when the
+template's licence allows it (#729 lists the ones that do not).
+
 The upstream files are **never committed** (licences, logos): `fetch` brings them in.
 
 ## Commands

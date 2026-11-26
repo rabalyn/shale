@@ -58,11 +58,11 @@ markdown files. Notes link to each other with `[[wiki links]]`.
 - **Linked notes**: backlinks, unlinked mentions, outgoing links, outline, a local graph per note
   and a graph of the whole vault. Headings can be numbered (1, 1.1, 1.2), a note's title line hides a `YYMMDD_` date prefix, links to a heading
   scroll to it, and the PDF export has a table of contents and bookmarks, and a note's `print-*` properties set its paper, margins, font, spacing and more; a folder, or the whole vault, exports as one PDF, a book, with a title page, contents, running headers and links between the chapters (`shale --export-pdf <folder> <file.pdf>` does it without a window). A note, or a folder as a thesis or report, can also be
-  exported through LaTeX templates (the TU Darmstadt classes, or Shale's own KOMA-Script set for a thesis anywhere): a guided setup finds or
+  exported through LaTeX templates (a catalogue of one-click sets: TU Darmstadt, Hochschule Hannover, TU Dresden, TU Dortmund, DHBW Mannheim, Universität Stuttgart, MIT and more, or Shale's own KOMA-Script set for a thesis anywhere): a guided setup finds or
   installs the TeX, imports the templates and asks for your logo and details. The built-in export needs
   nothing; the LaTeX export needs a TeX, which Shale installs for you only when you agree (about 100 MB to
   download, 330 MB on disk) unless your computer has one, and the university's logo is not part of the templates
-  and must be supplied by you.
+  and must be supplied by you. The export dialog marks which kinds fit the note, and "New document from a template…" in the file list makes a note with the fields and headings of a kind.
 - **A vault as a website**: `shale export-site <vault> <out>` writes the notes your publishing rules choose (off until you turn
   them on in `.shale/settings.json`) as a Hugo site with the Shale theme, links, backlinks, tags, typeset math and a Pagefind
   search box, and `--dry-run` lists what it would write. Nothing of a note you did not choose, and no hidden file, is written; the

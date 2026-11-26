@@ -3,9 +3,9 @@
 //! is done already; none of them needs to know what TeX Live, TEXINPUTS or docstrip are. What a
 //! button asks for is an [`Act`]; [`apply`] carries it out on the state of the window.
 
+use super::catalogue;
 use super::dialog::save_tex;
 use super::engine::{self, TexConfig};
-use super::import::{PRESET_COMMIT, PRESET_REPO};
 use super::install::{self, DISK_MB, DOWNLOAD_MB};
 use super::sets::{Language, LogoStatus};
 use super::sets_ui::expand_home;
@@ -161,8 +161,15 @@ fn templates_step(ui: &mut Ui, st: &mut TexState, acts: &mut Vec<Act>) {
     for (id, name) in existing {
         crate::clickable::pointer(ui.radio_value(&mut st.setup.choice, Choice::Existing(id), format!("Use “{name}” (already in your vault)")));
     }
-    crate::clickable::pointer(ui.radio_value(&mut st.setup.choice, Choice::Preset, "TU Darmstadt (tested version)  — recommended"));
-    crate::theme::hint(ui, format!("tuda-ci 4.06 from GitHub ({PRESET_REPO} at {}), the version Shale was tested with.", PRESET_COMMIT.chars().take(7).collect::<String>()));
+    // the catalogue (TEX-082): the first entry, TU Darmstadt, is the recommended one
+    for (i, e) in catalogue::entries().iter().enumerate() {
+        let name = if i == 0 { format!("{}  — recommended", e.name()) } else { e.name().to_string() };
+        crate::clickable::pointer(ui.radio_value(&mut st.setup.choice, Choice::Catalogue(e.id.clone()), name));
+    }
+    // what the chosen entry is, where it comes from and its licence (one line, so the page stays short)
+    if let Some(e) = catalogue::entries().iter().find(|e| st.setup.choice == Choice::Catalogue(e.id.clone())) {
+        crate::theme::hint(ui, format!("{} {}; licence: {}.", e.offer.description, e.source().describe(), e.offer.licence));
+    }
     crate::clickable::pointer(ui.radio_value(&mut st.setup.choice, Choice::Ctan, "The newest version from CTAN"));
     crate::theme::hint(ui, "Whatever CTAN has today: newer, but Shale was not tested with it.");
     crate::clickable::pointer(ui.radio_value(&mut st.setup.choice, Choice::Thesis, "A thesis outside the TU Darmstadt (KOMA-Script)"));
@@ -272,7 +279,38 @@ fn details_step(ui: &mut Ui, st: &mut TexState) {
     };
     let id = set.id.clone();
     crate::theme::paragraph(ui, "These choices are used for every PDF you make with these templates. You can run this setup again from Settings → LaTeX whenever you want to change them.");
-    theme::section(ui, "Accent colour");
+    let (choices, uses_accent) = st.chosen_set().map(|s| (s.meta.accent.clone(), s.uses_accent())).unwrap_or_default();
+    match choices {
+        // what the templates call the accent and the values they take (HsH: the faculty, TEX-082)
+        Some(choices) => {
+            theme::section(ui, &choices.label);
+            for [value, text] in &choices.options {
+                crate::clickable::pointer(ui.radio_value(&mut st.setup.details.accent, value.clone(), text));
+            }
+        }
+        None if uses_accent => {
+            theme::section(ui, "Accent colour");
+            accent_swatches(ui, st);
+        }
+        None => {}
+    }
+    theme::section(ui, "Language of your documents");
+    ui.horizontal(|ui| {
+        crate::clickable::pointer(ui.radio_value(&mut st.setup.details.language, Language::De, "German (de)"));
+        crate::clickable::pointer(ui.radio_value(&mut st.setup.details.language, Language::En, "English (en)"));
+    });
+    theme::section(ui, "Department");
+    ui.add(egui::TextEdit::singleline(&mut st.setup.details.department).hint_text("for example your department's name").desired_width(300.0));
+    theme::section(ui, "Your name (optional)");
+    ui.add(egui::TextEdit::singleline(&mut st.setup.details.author).hint_text("filled in as the author of your documents").desired_width(300.0));
+    crate::theme::hint(ui, format!("Saved in templates/tex/{id}/settings.toml when you press Next."));
+    if let Some(n) = &st.setup.message {
+        notice(ui, n);
+    }
+}
+
+/// The accent colours of tuda-ci as swatches; a set that has none is asked for the name of a colour.
+fn accent_swatches(ui: &mut Ui, st: &mut TexState) {
     if st.setup.accents.is_empty() {
         ui.add(egui::TextEdit::singleline(&mut st.setup.details.accent).hint_text("the name of a colour of the templates").desired_width(200.0));
     } else {
@@ -296,19 +334,6 @@ fn details_step(ui: &mut Ui, st: &mut TexState) {
             }
         });
         crate::theme::hint(ui, format!("Chosen: {}", if st.setup.details.accent.is_empty() { "none".to_string() } else { st.setup.details.accent.clone() }));
-    }
-    theme::section(ui, "Language of your documents");
-    ui.horizontal(|ui| {
-        crate::clickable::pointer(ui.radio_value(&mut st.setup.details.language, Language::De, "German (de)"));
-        crate::clickable::pointer(ui.radio_value(&mut st.setup.details.language, Language::En, "English (en)"));
-    });
-    theme::section(ui, "Department");
-    ui.add(egui::TextEdit::singleline(&mut st.setup.details.department).hint_text("for example your department's name").desired_width(300.0));
-    theme::section(ui, "Your name (optional)");
-    ui.add(egui::TextEdit::singleline(&mut st.setup.details.author).hint_text("filled in as the author of your documents").desired_width(300.0));
-    crate::theme::hint(ui, format!("Saved in templates/tex/{id}/settings.toml when you press Next."));
-    if let Some(n) = &st.setup.message {
-        notice(ui, n);
     }
 }
 

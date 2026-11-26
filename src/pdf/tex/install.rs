@@ -594,9 +594,10 @@ fn install_on_mirror(engine: &Engine, handle: &Handle, notify: &dyn Fn(), repo: 
 
 /// Install the packages of the list that the managed TeX Live lacks (TEX-052): `tlmgr install` of
 /// exactly these names, from one mirror, the way the install does it. Only names of
-/// `assets/tex/packages.txt` are taken, so that nothing else can be put on a command line.
+/// `assets/tex/packages.txt` and of the catalogue's templates (TEX-083) are taken, so that nothing
+/// else can be put on a command line.
 pub fn install_missing(env: &Env, names: &[String], handle: &Handle, notify: &dyn Fn()) -> Result<Done, String> {
-    let known = packages();
+    let known: Vec<&str> = packages().into_iter().chain(super::catalogue::packages()).collect();
     if names.is_empty() {
         return Err("there is no package to install".into());
     }

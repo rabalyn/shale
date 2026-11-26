@@ -1,0 +1,5 @@
+description = "The corporate design of the TU Darmstadt: publication, report, exercise sheet, thesis, doctoral thesis, slides, letter, poster, scientific poster, leaflet and announcement (tuda-ci 4.06, the tested version)."
+licence = "LPPL 1.3c; the university's logo is not part of it and the person supplies it"
+logo_file = "tuda_logo"
+signature = "tudapub.cls"
+version_class = "tudapub"

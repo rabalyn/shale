@@ -8,6 +8,7 @@ pub(crate) mod blocks;
 pub mod board;
 mod body;
 pub mod book;
+pub mod catalogue;
 pub mod compile;
 mod ctan;
 pub mod dialog;
@@ -16,6 +17,8 @@ pub mod fonts;
 pub mod import;
 mod inline;
 pub mod install;
+pub mod newdoc;
+pub mod newdoc_ui;
 pub(crate) mod proc;
 pub mod sets;
 pub mod sets_ui;
@@ -51,7 +54,6 @@ mod engine_tests;
 mod env_tests;
 #[cfg(test)]
 mod export_ui_tests;
-#[cfg(test)]
 mod fit;
 #[cfg(test)]
 mod fit_tests;
@@ -61,6 +63,10 @@ mod fonts_tests;
 mod import_tests;
 #[cfg(test)]
 mod install_tests;
+#[cfg(test)]
+mod newdoc_tests;
+#[cfg(test)]
+mod newdoc_ui_tests;
 #[cfg(test)]
 mod pdf_text;
 #[cfg(test)]

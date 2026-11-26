@@ -361,9 +361,16 @@ section of Settings → Keybindings that holds them.
 - **Template sets** (Settings → LaTeX) are the templates a LaTeX export is made with, kept in your vault
   (`templates/tex/<set>/`: the class files, one small manifest per document kind, your settings and the
   logo), so they are synced and backed up with your notes and a TeX Live update cannot change a document.
-  **Import TU Darmstadt templates** downloads the tested tuda-ci (checked by its checksum) and builds the
+  The **template catalogue** (#703, TEX-080 to TEX-083) lists one-click sets, each an entry of data (the
+  pinned commit of the upstream repository and its checksum when it has one, what to copy, the TeX Live packages it
+  needs, the document kinds and the wrapper Shale adds, the licence): **Import TU Darmstadt (tuda-ci)**
+  downloads the tested tuda-ci (checked by its checksum) and builds the
   11 document kinds (publication, report, exercise sheet, thesis, doctoral thesis, slides, letter,
-  poster, scientific poster, leaflet, announcement); the newest version from CTAN, a GitHub repository, a
+  poster, scientific poster, leaflet, announcement); the Hochschule Hannover (thesis and slides, with the
+  faculty chosen by name), the FH Hagenberg, DHBW Mannheim, kaobook, the Universität Stuttgart (cover and
+  dissertation), TU Dortmund, TU Dresden and the MIT thesis are entries of the same kind, and the upstream
+  files (licences, logos) are fetched when you import, never shipped with Shale. A set's **Install its TeX
+  packages** installs the TeX Live packages its templates need into Shale's own TeX Live. The newest version from CTAN, a GitHub repository, a
   zip, a `.tar.gz` or a folder can be imported too (a set Shale has no kinds for is imported without
   kinds, which are then added by hand). **Import thesis templates (KOMA-Script)** is Shale's own set for a
   thesis at any university (no download, no logo): **Thesis (book)** (`scrbook`) and **Thesis (report)**
@@ -389,8 +396,8 @@ section of Settings → Keybindings that holds them.
   TeX but want to use their university's templates. Five steps with a step indicator, Back, Next and Cancel,
   and a green tick on what is done already: **TeX** (found, or installed after you agree: about 100 MB to
   download and 330 MB on disk, with progress and Cancel; the built-in export needs nothing of this),
-  **Templates** (TU Darmstadt, the tested version, a thesis set of KOMA-Script that Shale ships, the newest from CTAN, a file, a folder or GitHub, or a set
-  you have), **Logo** (the university's logo may not be shipped: the step says where members get it; give it
+  **Templates** (every entry of the catalogue, TU Darmstadt first and recommended, a thesis set of KOMA-Script that Shale ships, the newest tuda-ci from CTAN, a file, a folder or GitHub, or a set
+  you have; the details step asks for the accent in the set's words, such as the faculty of the Hochschule Hannover), **Logo** (the university's logo may not be shipped: the step says where members get it; give it
   by **dropping the file onto the window** or by its path, or choose Later and exports carry a placeholder; an
   optional second field takes your department's logo),
   **Your details** (the accent colour as swatches `0a` to `11d`, the language, your department and name, kept in
@@ -427,6 +434,20 @@ section of Settings → Keybindings that holds them.
   TEX-016, TEX-018, TEX-019, TEX-030 to TEX-033, TEX-041, TEX-042).
 
   ![The export dialog with the LaTeX template engine](userguide/z_media/screenshots/pdf-export-dialog-latex.png)
+
+- **Which kinds fit the note, and new documents from a template** (TEX-064, TEX-070 to TEX-074, #707): in the kind list of the
+  export dialog every kind has a mark: ★ the note was made for this kind (its `latex-template: <set>/<kind>`), ✓ the note has what the kind
+  needs (the required fields have a value, a placeholder counts, and the headings suit the kind: a book needs a `#` chapter besides a first
+  `#` that only repeats the title, slides need `##` frames), ○ the note was made for another kind (its name on hover; the kind can still be
+  used), ⚠ something is missing (the hover names it). The dialog opens on the kind the note was made for. The file list's menus have
+  **New document from a template…** (below the list, or on a folder: **New document from a template here…**): a dialog lists the kinds
+  of every template set, with a dropdown for each field of the kind that lists its values (a type of thesis, a month), and **Create** makes a
+  note in the folder with `latex-template: <set>/<kind>`, every field of the kind in the properties (its label in angle brackets to
+  fill in, the first value of a list, your name for the author) and the headings the kind expects (chapters for a book, `##` frames for slides).
+  A set may ship its own `starters/<kind>.md`, which is used as it is, together with the other files of `starters/` (a `refs.bib`, kept
+  when the folder has one already).
+
+  ![The dialog that makes a new document from a template](userguide/z_media/screenshots/latex-new-document.png)
 
 - Every dialog is a window you can move by its title bar and resize from any edge or corner.
 

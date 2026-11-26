@@ -3,107 +3,12 @@
 //! is exported with, and the filling of the fields of a kind. `catalogue_env_tests.rs` runs the
 //! export against the real LuaLaTeX.
 
+use super::catalogue::{self, Entry, Raw};
 use super::sets::*;
-use serde::Deserialize;
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
-/// Whether the export of a fixture must work.
-#[derive(Deserialize, Clone, Copy, Debug, PartialEq, Eq)]
-pub(super) enum Expect {
-    #[serde(rename = "pass")]
-    Pass,
-    #[serde(rename = "known-fail")]
-    KnownFail,
-}
-
-/// `tests/tex-catalogue/<id>/upstream.toml`: where the template comes from and what of it is copied
-/// into the set. The files of the template are fetched by `scripts/tex-catalogue.sh fetch`, never
-/// committed.
-#[derive(Deserialize, Debug)]
-#[serde(deny_unknown_fields)]
-pub(super) struct Upstream {
-    pub name: String,
-    /// A git repository at a pinned commit ...
-    pub repo: Option<String>,
-    pub commit: Option<String>,
-    /// ... or a pinned archive (latextemplates.com serves its templates so) with its sha256;
-    /// `copy` paths are then relative to the unzipped root.
-    pub zip: Option<String>,
-    pub sha256: Option<String>,
-    /// ... or none of them: the template is a TeX Live package of this name (listed in `packages`).
-    pub ctan: Option<String>,
-    /// Pairs of a path in the repository and a path in the set: files or folders of any type.
-    #[serde(default)]
-    pub copy: Vec<[String; 2]>,
-    /// `.ins` files (paths in the set after the copy) that docstrip runs in their folder.
-    #[serde(default)]
-    pub ins: Vec<String>,
-    /// TeX Live packages the template needs beyond the image.
-    #[serde(default)]
-    pub packages: Vec<String>,
-    pub expect: Expect,
-    /// The template's own sample PDF: a URL or a path in the repository.
-    #[serde(default)]
-    pub reference_pdf: Option<String>,
-    #[serde(default)]
-    pub notes: String,
-}
-
-/// A path that stays inside the folder it is joined to: not absolute, no `..`.
-fn stays_inside(path: &str) -> bool {
-    !path.is_empty() && !path.starts_with('/') && !path.contains('\\') && Path::new(path).components().all(|c| matches!(c, std::path::Component::Normal(_) | std::path::Component::CurDir))
-}
-
-impl Upstream {
-    pub(super) fn parse(text: &str) -> Result<Upstream, String> {
-        let u: Upstream = toml::from_str(text).map_err(|e| e.message().to_string())?;
-        let hex = |s: &str, len: usize| s.len() == len && s.chars().all(|c| matches!(c, '0'..='9' | 'a'..='f'));
-        let address = |s: &str| s.starts_with("https://") || s.starts_with("http://");
-        match (&u.repo, &u.commit, &u.zip, &u.sha256, &u.ctan) {
-            // the class comes from TeX Live (`packages`): nothing is fetched and nothing copied
-            (None, None, None, None, Some(name)) => {
-                if name.is_empty() || !name.chars().all(|c| c.is_ascii_alphanumeric() || "-_.+".contains(c)) {
-                    return Err(format!("ctan {name:?} is not a package name"));
-                }
-                if !u.copy.is_empty() || !u.ins.is_empty() {
-                    return Err("a ctan fixture has nothing to copy: the package comes from TeX Live".into());
-                }
-            }
-            (Some(repo), Some(commit), None, None, None) => {
-                if !address(repo) {
-                    return Err(format!("repo {repo:?} is not an address"));
-                }
-                if !hex(commit, 40) {
-                    return Err(format!("commit {commit:?} is not a full, pinned sha (40 lower-case hex digits)"));
-                }
-            }
-            (None, None, Some(zip), Some(sha), _) => {
-                if !address(zip) {
-                    return Err(format!("zip {zip:?} is not an address"));
-                }
-                if !hex(sha, 64) {
-                    return Err(format!("sha256 {sha:?} is not a checksum (64 lower-case hex digits)"));
-                }
-            }
-            _ => return Err("give either repo and commit, or zip and sha256 (the archive's checksum, which may name a CTAN zip), or only ctan (a TeX Live package)".into()),
-        }
-        for [from, to] in &u.copy {
-            if !stays_inside(from) || !stays_inside(to) {
-                return Err(format!("copy {from:?} -> {to:?}: a path is absolute or has .."));
-            }
-        }
-        for p in u.ins.iter().chain(u.reference_pdf.iter().filter(|r| !r.contains("://"))) {
-            if !stays_inside(p) {
-                return Err(format!("path {p:?} is absolute or has .."));
-            }
-        }
-        if let Some(p) = u.packages.iter().find(|p| p.is_empty() || !p.chars().all(|c| c.is_ascii_alphanumeric() || "-_.+".contains(c))) {
-            return Err(format!("package {p:?} is not a TeX Live package name"));
-        }
-        Ok(u)
-    }
-}
+pub(super) use super::catalogue::{Expect, Upstream};
 
 /// `tests/tex-catalogue/`: the committed adapters.
 pub(super) fn fixtures_dir() -> PathBuf {
@@ -126,15 +31,7 @@ pub(super) fn starters(set_dir: &Path) -> Vec<(String, String)> {
     found
 }
 
-/// The other files of a fixture's `starters/` folder (a `refs.bib`, a picture): name and bytes, sorted.
-/// They go into the vault of the starter export, so what a starter names is found.
-pub(super) fn starter_files(set_dir: &Path) -> Vec<(String, Vec<u8>)> {
-    let mut found: Vec<(String, Vec<u8>)> = std::fs::read_dir(set_dir.join("starters"))
-        .map(|rd| rd.filter_map(|e| e.ok()).map(|e| e.path()).filter(|p| p.is_file() && p.extension().is_none_or(|x| x != "md")).filter_map(|p| Some((p.file_name()?.to_string_lossy().into_owned(), std::fs::read(&p).ok()?))).collect())
-        .unwrap_or_default();
-    found.sort();
-    found
-}
+pub(super) use super::newdoc::starter_files;
 
 /// The front matter keys the note gives; every other field of a kind is filled by [`fill_fields`].
 pub(super) const COMMON_KEYS: &[&str] = &["title", "subtitle", "author", "date"];
@@ -246,7 +143,7 @@ fn tex_061_every_committed_fixture_is_a_readable_set_with_an_upstream_descriptio
     }
 }
 
-// spec: TEX-061
+// spec: TEX-061, TEX-080
 #[test]
 fn tex_061_an_upstream_description_with_an_unpinned_commit_or_an_escaping_path_is_refused() {
     let with = |extra: &str, commit: &str| format!("name = \"x\"\nrepo = \"https://example.test/a/b\"\ncommit = \"{commit}\"\nexpect = \"pass\"\n{extra}");
@@ -256,6 +153,8 @@ fn tex_061_an_upstream_description_with_an_unpinned_commit_or_an_escaping_path_i
     assert_eq!(Upstream::parse(&with("", sha).replace("pass", "known-fail")).unwrap().expect, Expect::KnownFail);
     // the other source form: a pinned archive with its checksum
     let sum = "a".repeat(64);
+    // a repository may name the checksum of its archive too (TU Darmstadt does)
+    assert_eq!(Upstream::parse(&with(&format!("sha256 = \"{sum}\"\n"), sha)).unwrap().sha256.as_deref(), Some(sum.as_str()));
     let zipped = |extra: &str| format!("name = \"x\"\nexpect = \"pass\"\nzip = \"https://latextemplates.com/downloads/a.zip\"\nsha256 = \"{sum}\"\n{extra}");
     let z = Upstream::parse(&zipped("copy = [[\"main.tex\", \"tex/main.tex\"]]\n")).unwrap();
     assert_eq!((z.repo.is_none(), z.zip.is_some(), z.copy.len()), (true, true, 1));
@@ -272,7 +171,7 @@ fn tex_061_an_upstream_description_with_an_unpinned_commit_or_an_escaping_path_i
     assert!(Upstream::parse(&ctan("").replace("mitthesis\"\npackages", "a b\"\npackages")).is_err(), "a name with a space");
     assert!(Upstream::parse(&with("", "main")).is_err(), "a branch is not pinned");
     assert!(Upstream::parse(&with("", &sha[..7])).is_err(), "a short sha is not pinned");
-    for bad in ["copy = [[\"../a\", \"tex/a\"]]", "copy = [[\"a\", \"/etc\"]]", "copy = [[\"a\", \"tex/../../b\"]]", "ins = [\"../x.ins\"]", "reference_pdf = \"/etc/passwd\"", "packages = [\"a b\"]", "unknown = 1"] {
+    for bad in ["copy = [[\"../a\", \"tex/a\"]]", "copy = [[\"a\", \"/etc\"]]", "copy = [[\"a\", \"tex/../../b\"]]", "ins = [\"../x.ins\"]", "reference_pdf = \"/etc/passwd\"", "packages = [\"a b\"]", "sha256 = \"abc\"", "unknown = 1"] {
         assert!(Upstream::parse(&with(bad, sha)).is_err(), "{bad} is refused");
     }
 }
@@ -322,4 +221,120 @@ fn tex_061_every_starter_note_of_a_fixture_is_made_for_its_own_kind() {
         }
     }
     assert!(seen >= 2, "the HsH fixtures have a starter each");
+}
+
+/// A string that lives as long as the program, for a broken entry of a test.
+fn leaked(s: String) -> &'static str {
+    Box::leak(s.into_boxed_str())
+}
+
+// spec: TEX-080
+#[test]
+fn tex_080_every_entry_of_the_catalogue_parses_and_is_the_adapter_of_its_fixture() {
+    let (raws, entries) = (catalogue::raw(), catalogue::entries());
+    let errors: Vec<String> = raws.iter().map(Entry::parse).filter_map(Result::err).collect();
+    assert!(errors.is_empty() && entries.len() == raws.len(), "every entry parses: {errors:?}");
+    assert_eq!(entries[0].id, "tuda", "TU Darmstadt is the first entry");
+    let mut ids: Vec<&str> = entries.iter().map(|e| e.id.as_str()).collect();
+    ids.sort_unstable();
+    ids.dedup();
+    assert_eq!(ids.len(), entries.len(), "the ids are unique");
+    // the entries after TU Darmstadt are the fixtures that have a catalogue.toml, and their files are the fixture's
+    let root = fixtures_dir();
+    let offered: Vec<String> = fixture_ids(&root).into_iter().filter(|id| root.join(id).join("catalogue.toml").is_file()).collect();
+    let mut from_fixtures: Vec<String> = entries.iter().skip(1).map(|e| e.id.clone()).collect();
+    from_fixtures.sort();
+    assert_eq!(from_fixtures, offered, "an adapter is offered when it has a catalogue.toml");
+    assert!(!offered.iter().any(|id| id == "netd-tud" || id == "ut-thesis"), "no licence, no offer (#729)");
+    let names_in = |dir: &Path| -> Vec<String> {
+        let mut names: Vec<String> = std::fs::read_dir(dir).map(|rd| rd.filter_map(|e| e.ok()).map(|e| e.file_name().to_string_lossy().into_owned()).collect()).unwrap_or_default();
+        names.sort();
+        names
+    };
+    for e in entries.iter().skip(1) {
+        let dir = root.join(&e.id);
+        let mut kind_files: Vec<String> = e.kinds.iter().map(|(k, _)| format!("{k}.toml")).collect();
+        kind_files.sort();
+        assert_eq!(names_in(&dir.join("kinds")), kind_files, "{}: the kinds of the folder", e.id);
+        for (k, text) in &e.kinds {
+            assert_eq!(std::fs::read_to_string(dir.join("kinds").join(format!("{k}.toml"))).unwrap(), *text, "{}/{k}", e.id);
+        }
+        let mut wrapper_files: Vec<String> = e.wrappers.iter().map(|(w, _)| w.to_string()).collect();
+        wrapper_files.sort();
+        assert_eq!(names_in(&dir.join("tex")), wrapper_files, "{}: the wrapper files of the folder", e.id);
+        for (w, text) in &e.wrappers {
+            assert_eq!(std::fs::read_to_string(dir.join("tex").join(w)).unwrap(), *text, "{}/{w}", e.id);
+        }
+        let mut starter_files: Vec<String> = e.starters.iter().map(|(n, _)| n.to_string()).collect();
+        starter_files.sort();
+        assert_eq!(names_in(&dir.join("starters")), starter_files, "{}: the starters of the folder", e.id);
+        for (n, text) in &e.starters {
+            assert_eq!(std::fs::read_to_string(dir.join("starters").join(n)).unwrap(), *text, "{}/starters/{n}", e.id);
+        }
+        assert_eq!(Upstream::parse(&std::fs::read_to_string(dir.join("upstream.toml")).unwrap()).unwrap(), e.upstream, "{}: upstream.toml", e.id);
+        assert!(e.upstream.expect == Expect::Pass, "{}: only an adapter that exports is offered", e.id);
+    }
+    // what a person is shown and what a set starts with
+    let tuda = catalogue::entry("tuda").unwrap();
+    assert_eq!((tuda.kinds.len(), tuda.offer.logo_file.as_deref(), tuda.offer.signature.as_deref(), tuda.settings.accent.as_str(), tuda.is_adapter()), (11, Some("tuda_logo"), Some("tudapub.cls"), "9c", false));
+    assert!(tuda.upstream.sha256.is_some() && tuda.readme_text().contains("corporate design portal"));
+    let hsh = catalogue::entry("hsh-thesis").unwrap();
+    let accent = hsh.offer.accent.as_ref().unwrap();
+    assert_eq!((accent.label.as_str(), accent.options.len(), hsh.settings.accent.as_str(), hsh.offer.logo_file.is_none(), hsh.is_adapter()), ("Fakultät", 7, "4", true, true));
+    assert!((hsh.settings.author.is_empty() && hsh.settings.department.is_empty()), "the fixture's Jane Doe is not shipped");
+    assert!(hsh.readme_text().contains("Hochschule Hannover") && hsh.readme_text().contains("CC BY-SA") && hsh.readme_text().contains("fakultät"), "{}", hsh.readme_text());
+    // every archive an entry downloads is pinned by its checksum (a TeX Live package downloads none)
+    for e in entries {
+        assert!(e.upstream.ctan.is_some() || e.upstream.sha256.is_some(), "{} pins its archive", e.id);
+    }
+    assert_eq!(catalogue::entry("mitthesis").unwrap().upstream.ctan.as_deref(), Some("mitthesis"));
+    assert!(catalogue::entry("nothing").is_none());
+    let packages = catalogue::packages();
+    assert!(packages.contains(&"glossaries") && packages.contains(&"mitthesis") && packages.windows(2).all(|w| w[0] < w[1]), "sorted, without duplicates: {packages:?}");
+}
+
+// spec: TEX-080
+#[test]
+fn tex_080_a_set_with_a_signature_file_is_taken_for_its_entry() {
+    let dir = test_dir::TestDir::new("recognise");
+    assert!(catalogue::recognise(&dir).is_none());
+    std::fs::write(dir.join("fancy.cls"), "x").unwrap();
+    assert!(catalogue::recognise(&dir).is_none(), "another class is no entry");
+    std::fs::write(dir.join("tudapub.cls"), "x").unwrap();
+    assert_eq!(catalogue::recognise(&dir).map(|e| e.id.as_str()), Some("tuda"));
+}
+
+// spec: TEX-080
+#[test]
+fn tex_080_an_entry_that_is_broken_is_refused() {
+    let good = *catalogue::raw().iter().find(|r| r.id == "hsh-thesis").unwrap();
+    assert!(Entry::parse(&good).is_ok());
+    let upstream = good.upstream;
+    let refused: Vec<(&str, Raw)> = vec![
+        ("a name that is no folder", Raw { id: "Bad Id", ..good }),
+        ("a repository that is not on github.com", Raw { upstream: leaked(upstream.replace("https://github.com/", "https://gitlab.example/")), ..good }),
+        ("an archive without a pinned checksum", Raw { upstream: leaked(upstream.lines().filter(|l| !l.starts_with("sha256")).collect::<Vec<_>>().join("\n")), ..good }),
+        ("an upstream.toml that does not parse", Raw { upstream: "name = \"x\"\n", ..good }),
+        ("no description", Raw { catalogue: "licence = \"MIT\"\n", ..good }),
+        ("an unknown key", Raw { catalogue: leaked(format!("{}\nunknown = 1\n", good.catalogue.replace("[accent]", "extra = 1\n[accent]"))), ..good }),
+        ("an accent that is not one of the options", Raw { settings: "accent = \"9\"\n", ..good }),
+        ("kinds that use the accent and no accent to start with", Raw { catalogue: "description = \"d\"\nlicence = \"l\"\n", settings: "accent = \"\"\n", ..good }),
+        ("no document kind", Raw { kinds: &[], ..good }),
+        ("a kind that does not parse", Raw { kinds: &[("thesis", "name = 1")], ..good }),
+        ("a wrapper in a folder", Raw { wrappers: &[("tex/a.sty", "x")], ..good }),
+        ("a wrapper that upstream also copies", Raw { upstream: leaked(upstream.replace("tex/abschlussarbeiten/tex\"", "tex/hsh-thesis.sty\"")), ..good }),
+        ("a logo file that is no name", Raw { catalogue: leaked(format!("logo_file = \"a b\"\n{}", good.catalogue)), ..good }),
+        ("settings that do not check", Raw { settings: "accent = \"4 4\"\n", ..good }),
+    ];
+    for (what, raw) in refused {
+        assert!(Entry::parse(&raw).is_err(), "{what} is refused");
+    }
+    // the person's name and department never ship
+    let with_name = Entry::parse(&Raw { settings: "accent = \"4\"\nauthor = \"Jane Doe\"\ndepartment = \"X\"\n", ..good }).unwrap();
+    assert!(with_name.settings.author.is_empty() && with_name.settings.department.is_empty());
+}
+
+/// The 11 kinds of the TU Darmstadt entry, for tests of the writer, the sets and the dialogs.
+pub(super) fn tuda_kinds() -> &'static [(&'static str, &'static str)] {
+    &catalogue::entry("tuda").unwrap().kinds
 }

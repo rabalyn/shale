@@ -1,0 +1,6 @@
+description = "Slides of the Hochschule Hannover (hsh-elc templates): beamer theme in the colour of the faculty, with the faculty logo."
+licence = "CC BY-SA 4.0; the logos in the repository are excluded from it, so Shale fetches them with the templates and never ships them"
+
+[accent]
+label = "Fakultät"
+options = [["0", "Hochschule (grau)"], ["1", "Fakultät I – Elektro- und Informationstechnik"], ["2", "Fakultät II – Maschinenbau und Bioverfahrenstechnik"], ["3", "Fakultät III – Medien, Information und Design"], ["4", "Fakultät IV – Wirtschaft und Informatik"], ["5", "Fakultät V – Diakonie, Gesundheit und Soziales"], ["6", "Zentrale Einrichtungen (gelb)"]]

@@ -277,10 +277,13 @@ Settings → LaTeX.
    anything. A bar shows the progress, **Cancel** stops it and removes what was downloaded. On
    Linux and macOS the installer needs `perl`; a computer without it is told so in words before anything is
    downloaded.
-2. **Templates.** **TU Darmstadt (tested version)** is the recommended choice (the version Shale was
-   tested with, its checksum is checked); **A thesis outside the TU Darmstadt (KOMA-Script)** is Shale's
-   own set for a thesis (nothing is downloaded, no logo is needed); **The newest version from CTAN**,
-   **From a file or a folder** and **From a GitHub repository** are there for the others. A set that is in the vault already is
+2. **Templates.** Every entry of the template catalogue is a choice, with a line about what it is, where it
+   comes from and its licence: **TU Darmstadt (tuda-ci)** is the recommended one (the version Shale was
+   tested with, its checksum is checked), then the Hochschule Hannover (thesis and slides), the
+   FH Hagenberg, DHBW Mannheim, kaobook, the Universität Stuttgart, TU Dortmund, TU Dresden and the MIT thesis.
+   **A thesis outside the TU Darmstadt (KOMA-Script)** is Shale's own set for a thesis (nothing is downloaded, no logo is needed).
+   The templates of the others are downloaded when you import, at the version Shale tested. **The newest version from CTAN**, **From a file or a folder**
+   and **From a GitHub repository** are there for the others. A set that is in the vault already is
    offered first (**Use this set**). Importing shows its progress and can be cancelled.
 
    ![[setup-templates.png]]
@@ -411,6 +414,7 @@ templates/tex/tuda/
   settings.toml       your choices: accent colour, language, department, logo, department logo (kept when you update)
   tex/                the class and package files (tudapub.cls, tudabeamer.cls, ...)
   kinds/pub.toml      one file per document kind (publication, thesis, slides, letter, ...)
+  starters/           optional: a starter note per kind (thesis.md) and the files it names (refs.bib), see "A new document from a template"
   logo/               the logos you supply: tuda_logo.pdf and department_logo.png (kept when you update)
   README.md           a note for people browsing the vault
 ```
@@ -419,12 +423,20 @@ templates/tex/tuda/
 source, number of document kinds and the state of the logo (and "department logo: department_logo.png"
 when there is one), and has these buttons:
 
-- **Import TU Darmstadt templates** imports the corporate design of the TU Darmstadt
+- The **Template catalogue** has an **Import …** button for every entry, one-click sets whose files
+  Shale fetches at a fixed version (a commit) when you press it, and never ships: the Hochschule
+  Hannover (**Abschlussarbeit** and **Folien**, in the colour and with the logo of your faculty), the FH
+  Oberösterreich in Hagenberg, DHBW Mannheim (iodhbwm), kaobook, the Universität Stuttgart (cover and
+  dissertation), TU Dortmund (tudothesis), TU Dresden (TUD-Script) and the MIT thesis. Each entry says what it
+  is and its licence. If its templates need TeX Live packages that Shale's own TeX Live does not have, the
+  notice of the import names them and **Install its TeX packages** on the set installs them. The first entry:
+  **Import TU Darmstadt (tuda-ci)** imports the corporate design of the TU Darmstadt
   ([tuda-ci](https://github.com/tudace/tuda_latex_templates), 11 kinds: publication, report,
   exercise sheet, thesis, doctoral thesis, slides, letter, poster, scientific poster, leaflet and
   announcement). It downloads the version Shale was tested with (4.06, a fixed commit whose
   checksum is checked: a different file is refused), makes the class files with docstrip using your
-  TeX, and puts the finished set into the vault in one step. A progress bar shows where it is, and
+  TeX, and puts the finished set into the vault in one step. Every entry is imported the same way (and
+  **Update set** fetches the same entry again). A progress bar shows where it is, and
   **Cancel** stops it; a cancelled or failed import leaves the vault as it was.
 - **Import thesis templates (KOMA-Script)** imports Shale's own set "Thesis (KOMA-Script)" for people
   outside the TU Darmstadt: two kinds, **Thesis (book)** (`scrbook`) and **Thesis (report)** (`scrreprt`),
@@ -591,7 +603,7 @@ does not know you write them yourself (the README of the set has an example):
 | `logo` | `true` when the kind needs the set's logo |
 | `department_logo` | lines of LaTeX written after the preamble, only when the set has a department logo and the export dialog's **Department logo** box is on; `{department_logo}` stands for the file's name without extension (`logo/` is searched). Without the key the kind does not show a department logo |
 | `columns` | `poster` kinds: the text of the note in this many columns (the poster has 2) |
-| `[[fields]]` | one table per value: `key` (the property of the note), `label`, `command` (the LaTeX command that gets it, `title` for `\title{…}`) or `komavar` (`\setkomavar{…}` of a letter), `required`, `default` (LaTeX code used when the note has none) |
+| `[[fields]]` | one table per value: `key` (the property of the note), `label`, `command` (the LaTeX command that gets it, `title` for `\title{…}`) or `komavar` (`\setkomavar{…}` of a letter), `required`, `choices` (the values the template accepts: the new-document dialog offers them as a list; a `default` must be one of them), `default` (LaTeX code used when the note has none) |
 
 A kind that cannot be read is shown in red in the list of sets with the reason.
 
@@ -641,6 +653,37 @@ always exported with the built-in engine.
   of that name (or the value has no `/kind`), a red line at the top says what was not found and what the
   dialog uses instead; choosing a set or kind yourself takes it away. The same line appears in the dialog of a folder when the top
   note names a kind a book cannot use (slides, letters and posters take a single note).
+- A mark stands before the name of every kind in the list, and before the chosen kind: a **star** means
+  the note was made for this kind (its `latex-template`), a **check mark** that the note has what the kind
+  needs, a **hollow circle** that the note was made for another kind (hover the kind to see which; you
+  can still export with this one), and a **warning sign** that something is missing (the hover says what:
+  a field without a value, or headings of the wrong shape).
+  A placeholder such as `<Title of the work>` counts as a value. A book needs a `#` chapter besides a
+  first `#` that only repeats the title, so a slides note, which is a title over `##` frames, is not
+  a book; slides need `##` frames (or only `#` headings). In the dialog of a folder only the star and the hollow circle show.
+
+## A new document from a template
+
+![[latex-new-document.png]]
+
+You do not have to write the properties of a template by hand. In the file list, right-click the empty
+space below the list (the document goes to the top of the vault) or a folder (**New document from a
+template here…**, the document goes into it), and choose **New document from a template…**.
+
+- The dialog lists, for every template set of the vault, its kinds with their descriptions. Choose one.
+  A field of the kind that lists its values (the type of a thesis, the month of a degree) has a
+  dropdown under the list; it starts on the first value.
+- **Create** makes the note in the folder, named after the kind, and opens it. Its properties are
+  `latex-template: <set>/<kind>` and **every field of the kind**: the label in angle brackets for you
+  to replace (`title: <Title of the work>`), the chosen value for a list, and for the author and the
+  department what you gave in the guided setup. Below stand the headings the kind expects: chapters
+  (`#`) for a thesis, `##` frames for slides, sections for a paper or a poster. The note is made for
+  its kind: the export dialog opens on it with a star.
+- A set can ship its own starter notes, `starters/<kind>.md` in the set's folder, written by hand for
+  the template (they may use more of its features). The dialog then says so, makes the note from that
+  text as it is, and copies the other files of `starters/` (a `refs.bib`, a picture) next to it. A file
+  that is in the folder already stays as it is, and Shale says so.
+- A vault without a template set says so and has a **Set up…** button for the guided setup.
 
 ## A thesis through LaTeX
 

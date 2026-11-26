@@ -32,15 +32,13 @@ fn source_folder(parent: &Path, name: &str) -> PathBuf {
 #[test]
 fn the_section_has_its_buttons_and_says_when_the_vault_has_no_sets() {
     let mut t = T::new("sets-empty", nothing_found());
-    for want in [
-        "Template sets",
-        "There are no template sets in this vault yet.",
-        "Import TU Darmstadt templates",
-        "Import from GitHub…",
-        "Import from file or folder…",
-        "Newest TU Darmstadt templates from CTAN",
-        "Not pinned and without a checksum",
-    ] {
+    for want in ["Template sets", "There are no template sets in this vault yet.", "Template catalogue", "Import from GitHub…", "Import from file or folder…", "Newest TU Darmstadt templates from CTAN", "Not pinned and without a checksum"]
+    {
+        assert!(t.shows(want), "{want:?} missing in {:?}", t.painted());
+    }
+    assert!(!t.shows("Import TU Darmstadt (tuda-ci)"), "the catalogue is closed until it is opened");
+    t.click("Template catalogue");
+    for want in ["Import TU Darmstadt (tuda-ci)", "Import Hochschule Hannover: Abschlussarbeit"] {
         assert!(t.shows(want), "{want:?} missing in {:?}", t.painted());
     }
     assert!(t.app.tex.task.is_none(), "looking at the page starts no job");
@@ -116,7 +114,8 @@ fn the_github_form_checks_its_address_and_the_ctan_and_preset_buttons_start_a_jo
     assert!(t.app.tex.notice.clone().unwrap().text.contains("is not a GitHub repository address"), "{:?}", t.app.tex.notice);
     assert_eq!(t.app.tex.sets.form, Form::None);
     // the two fixed sources start a job at once (here with no TeX, which they say; nothing is downloaded before docstrip is possible? no: the download comes first, so only the job is checked)
-    for label in ["Import TU Darmstadt templates", "Newest TU Darmstadt templates from CTAN"] {
+    t.click("Template catalogue");
+    for label in ["Import TU Darmstadt (tuda-ci)", "Import Hochschule Hannover: Folien", "Newest TU Darmstadt templates from CTAN"] {
         t.click(label);
         assert!(t.app.tex.task.as_ref().is_some_and(|k| k.kind == TaskKind::Import), "{label}");
         t.app.tex.task.as_ref().unwrap().handle.cancel();
@@ -170,7 +169,8 @@ fn a_running_import_shows_its_progress_and_cancel_asks_the_job_to_stop() {
 #[test]
 fn job_029_an_import_is_a_task_that_can_stop_and_cancel_of_the_registry_ends_it() {
     let mut t = T::new("job035-import", nothing_found());
-    t.click("Import TU Darmstadt templates");
+    t.click("Template catalogue");
+    t.click("Import TU Darmstadt (tuda-ci)");
     let task = t.app.busy.info(&super::settings_ui::TEX_JOB).expect("the import is a task");
     assert_eq!((task.label.as_str(), task.cancellable), ("Importing the template set…", true));
     assert!(t.shows("Importing the template set…") && t.shows("Cancel"), "{:?}", t.painted());
@@ -197,15 +197,87 @@ fn update_imports_again_from_the_place_the_set_came_from() {
     assert!(n.text.contains("mine was updated") && n.text.contains("settings and logo were kept"), "{n:?}");
     assert_eq!(std::fs::read_to_string(dir.join("settings.toml")).unwrap(), "accent = \"3b\"\n");
     assert!(dir.join("tex/fancy.cls").is_file());
-    // the source of an update is the one in set.toml
-    let github = Source::Github { repo: "o/r".into(), reference: "v1".into(), sha256: None };
-    assert_eq!(what_for(&github), super::import::What::Github { url: "https://github.com/o/r".into(), reference: "v1".into() });
-    let pinned = Source::Github { repo: super::import::PRESET_REPO.into(), reference: super::import::PRESET_COMMIT.into(), sha256: Some(super::import::PRESET_SHA256.into()) };
-    assert_eq!(what_for(&pinned), super::import::What::Preset);
-    let other_pin = Source::Github { repo: super::import::PRESET_REPO.into(), reference: "main".into(), sha256: None };
-    assert_ne!(what_for(&other_pin), super::import::What::Preset, "only the tested commit with its checksum is the preset");
-    assert_eq!(what_for(&Source::Ctan { url: "x".into() }), super::import::What::Ctan);
-    assert_eq!(what_for(&Source::Local { path: "/a/b.zip".into() }), super::import::What::Local("/a/b.zip".into()));
+}
+
+/// The `set.toml` of a set, as the import writes it, with a source and the catalogue entry it was made from.
+fn meta_of(catalogue: Option<&str>, source: Source) -> super::sets::SetMeta {
+    super::sets::SetMeta { name: "x".into(), version: None, imported_at: "2026-11-26".into(), source, logo_file: None, catalogue: catalogue.map(String::from), packages: vec![], accent: None }
+}
+
+// spec: TEX-081
+#[test]
+fn tex_081_update_imports_the_entry_a_set_was_made_from() {
+    use super::import::What;
+    let entry = |id: &str| super::catalogue::entry(id).unwrap();
+    // two entries share a repository and a commit: the id says which one
+    let hsh = entry("hsh-slides");
+    assert_eq!(what_for(&meta_of(Some("hsh-slides"), hsh.source())), Some(What::Catalogue(hsh)));
+    assert_ne!(what_for(&meta_of(Some("hsh-thesis"), hsh.source())), Some(What::Catalogue(hsh)));
+    assert_eq!(what_for(&meta_of(Some("gone"), hsh.source())), None, "an entry this Shale does not have any more");
+    // a set made before the id was recorded: its pinned and checked source is the entry's
+    let tuda = entry("tuda");
+    assert_eq!(what_for(&meta_of(None, tuda.source())), Some(What::Catalogue(tuda)));
+    let (repo, reference) = (tuda.upstream.repo.as_deref().unwrap().trim_start_matches("https://github.com/").to_string(), "main".to_string());
+    let other_pin = Source::Github { repo: repo.clone(), reference: reference.clone(), sha256: Some("a".repeat(64)) };
+    assert_eq!(what_for(&meta_of(None, other_pin)), Some(What::Github { url: format!("https://github.com/{repo}"), reference: reference.clone() }), "only the pinned commit with its checksum is the entry");
+    let unpinned = Source::Github { repo: "o/r".into(), reference: "v1".into(), sha256: None };
+    assert_eq!(what_for(&meta_of(None, unpinned)), Some(What::Github { url: "https://github.com/o/r".into(), reference: "v1".into() }));
+    assert_eq!(what_for(&meta_of(None, Source::Ctan { url: "x".into() })), Some(What::Ctan));
+    assert_eq!(what_for(&meta_of(None, Source::Local { path: "/a/b.zip".into() })), Some(What::Local("/a/b.zip".into())));
+    assert_eq!(what_for(&meta_of(None, Source::Archive { url: "https://x.test/a.zip".into(), sha256: "a".repeat(64) })), None);
+    // the button: an entry starts its import, one that is gone says so
+    let (mut t, dir) = with_set("sets-update-entry", &[("article", KIND)]);
+    std::fs::write(dir.join("set.toml"), META.replace("logo_file = \"mylogo\"\n", "catalogue = \"hsh-slides\"\n")).unwrap();
+    t.app.tex.sets.dirty = true;
+    t.click("Update set");
+    assert!(t.app.tex.task.as_ref().is_some_and(|k| k.kind == TaskKind::Import));
+    t.app.tex.task.as_ref().unwrap().handle.cancel();
+    t.wait_for_job();
+    std::fs::write(dir.join("set.toml"), META.replace("logo_file = \"mylogo\"\n", "catalogue = \"gone\"\n")).unwrap();
+    t.app.tex.sets.dirty = true;
+    t.click("Update set");
+    let n = t.app.tex.notice.clone().unwrap();
+    assert!(!n.ok && n.text.contains("cannot be updated: its entry is not in the catalogue"), "{n:?}");
+    assert!(t.app.tex.task.is_none());
+}
+
+// spec: TEX-082
+#[test]
+fn tex_082_the_catalogue_has_an_import_button_for_every_entry() {
+    let mut t = T::new("sets-catalogue", nothing_found());
+    t.click("Template catalogue");
+    // (the window of the test shows the first eight; the list is one loop over `entries()`)
+    assert!(super::catalogue::entries().len() >= 11);
+    for e in super::catalogue::entries().iter().take(8) {
+        assert!(t.shows(&format!("Import {}", e.name())), "{} in {:?}", e.name(), t.painted());
+        assert!(t.shows(&e.offer.description), "its description");
+    }
+    // the button of an entry starts that entry's import
+    t.click("Import Hochschule Hannover: Folien");
+    assert!(t.app.tex.task.as_ref().is_some_and(|k| k.kind == TaskKind::Import));
+    t.app.tex.task.as_ref().unwrap().handle.cancel();
+    t.wait_for_job();
+}
+
+// spec: TEX-083
+#[test]
+fn tex_083_a_set_with_packages_has_a_button_that_installs_them() {
+    let (mut t, dir) = with_set("sets-packages", &[("article", KIND)]);
+    std::fs::write(dir.join("set.toml"), META.replace("logo_file = \"mylogo\"\n", "packages = [\"setspace\", \"glossaries\"]\n")).unwrap();
+    t.app.tex.sets.dirty = true;
+    t.click("Install its TeX packages");
+    t.wait_for_job();
+    // there is no Shale-managed TeX Live in the test: it says so and the vault is as it was
+    let n = t.app.tex.notice.clone().unwrap();
+    assert!(!n.ok && n.text.contains("The install of the packages failed"), "{n:?}");
+    // no data folder, no job
+    t.app.tex.data = None;
+    t.click("Install its TeX packages");
+    assert!(t.app.tex.task.is_none() && t.app.tex.notice.clone().unwrap().text.contains("no data folder"), "{:?}", t.app.tex.notice);
+    // a set without packages cannot press it
+    let (mut t, _) = with_set("sets-no-packages", &[("article", KIND)]);
+    t.click("Install its TeX packages");
+    assert!(t.app.tex.task.is_none(), "disabled without packages");
 }
 
 // spec: TEX-024, TEX-007

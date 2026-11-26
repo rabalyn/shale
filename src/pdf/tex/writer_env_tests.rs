@@ -300,7 +300,7 @@ fn tex_env_media_cards_emoji_tags_and_quotes_compile_with_their_look() {
 /// templates of a university, so the test needs no download.
 fn font_test_set() -> SetInfo {
     let kind = KindManifest::parse("name = \"Article\"\nmapping = \"article\"\nclass = \"scrartcl\"\n[[fields]]\nkey = \"title\"\ncommand = \"title\"\nrequired = true\n[[fields]]\nkey = \"author\"\ncommand = \"author\"\n").unwrap();
-    let meta = SetMeta { name: "Fonts".into(), version: None, imported_at: "2026-11-24".into(), source: Source::Local { path: "x".into() }, logo_file: None };
+    let meta = SetMeta { name: "Fonts".into(), version: None, imported_at: "2026-11-24".into(), source: Source::Local { path: "x".into() }, logo_file: None, catalogue: None, packages: vec![], accent: None };
     SetInfo {
         id: "fonts".into(),
         dir: std::env::temp_dir().join("shale-font-test-set-never-read"),

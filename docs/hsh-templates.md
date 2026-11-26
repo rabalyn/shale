@@ -5,6 +5,10 @@ How to export notes from Shale with the LaTeX templates of the Hochschule Hannov
 2025-03-03) instead of the TU Darmstadt ones, what of the TU Darmstadt approach carries over, and
 what the Typst thesis [MrToWy/Bachelorarbeit](https://github.com/MrToWy/Bachelorarbeit) means for it.
 
+Update (#703, TEX-080 to TEX-083): the hand-made setup below is now a one-click entry of the template
+catalogue, **Hochschule Hannover: Abschlussarbeit** and **Hochschule Hannover: Slides** (guided setup and
+Settings → LaTeX → Template catalogue), with the faculty chosen by name.
+
 Written 2026-11-25. Everything below "Set it up" was compiled with the TeX Live of Shale's test image
 (`localhost/shale-tex-env`), from a document of the shape Shale's LaTeX writer produces.
 

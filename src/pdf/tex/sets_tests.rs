@@ -2,9 +2,9 @@
 //! kinds (the shipped ones of tuda-ci included), the settings of a set, the logo slot and the
 //! compile against a set.
 
+use super::catalogue_tests::tuda_kinds;
 #[cfg(unix)]
 use super::compile::Options;
-use super::import::TUDA;
 use super::sets::*;
 use std::path::{Path, PathBuf};
 use test_dir::TestDir;
@@ -156,9 +156,9 @@ const TUDA_CLASSES: [&str; 7] = ["tudapub", "tudaexercise", "tudabeamer", "tudal
 // spec: TEX-005
 #[test]
 fn every_shipped_tuda_kind_parses_and_names_a_class_of_tuda_ci() {
-    let ids: Vec<&str> = TUDA.kinds.iter().map(|(id, _)| *id).collect();
+    let ids: Vec<&str> = tuda_kinds().iter().map(|(id, _)| *id).collect();
     assert_eq!(ids, ["pub", "report", "exercise", "thesis", "phd", "beamer", "letter", "poster", "sciposter", "leaflet", "announcement"], "the 11 kinds");
-    for (id, text) in TUDA.kinds {
+    for (id, text) in tuda_kinds() {
         let k = KindManifest::parse(text).unwrap_or_else(|e| panic!("{id}: {e}"));
         assert!(TUDA_CLASSES.contains(&k.class.as_str()), "{id}: class {}", k.class);
         assert!(k.logo && !k.name.is_empty() && !k.description.is_empty(), "{id}");
@@ -171,13 +171,13 @@ fn every_shipped_tuda_kind_parses_and_names_a_class_of_tuda_ci() {
         assert_eq!(sorted.len(), keys.len(), "{id}: a key twice");
         assert!(k.fields.iter().all(|f| f.command.is_some() || f.komavar.is_some() || k.mapping == Mapping::Letter), "{id}: every field goes somewhere");
     }
-    let mapping = |id: &str| KindManifest::parse(TUDA.kinds.iter().find(|(i, _)| *i == id).unwrap().1).unwrap().mapping;
+    let mapping = |id: &str| KindManifest::parse(tuda_kinds().iter().find(|(i, _)| *i == id).unwrap().1).unwrap().mapping;
     assert_eq!([mapping("pub"), mapping("report"), mapping("exercise")], [Mapping::Article; 3]);
     assert_eq!([mapping("thesis"), mapping("phd")], [Mapping::Book; 2]);
     assert_eq!((mapping("beamer"), mapping("letter")), (Mapping::Beamer, Mapping::Letter));
     assert_eq!([mapping("poster"), mapping("sciposter"), mapping("leaflet"), mapping("announcement")], [Mapping::Poster; 4]);
     // the fields of the demo files of the kinds that have a person behind them
-    let fields = |id: &str| KindManifest::parse(TUDA.kinds.iter().find(|(i, _)| *i == id).unwrap().1).unwrap().fields.into_iter().map(|f| f.key).collect::<Vec<_>>();
+    let fields = |id: &str| KindManifest::parse(tuda_kinds().iter().find(|(i, _)| *i == id).unwrap().1).unwrap().fields.into_iter().map(|f| f.key).collect::<Vec<_>>();
     for k in ["reviewer", "department", "institute", "group", "submissiondate", "examdate"] {
         assert!(fields("thesis").contains(&k.to_string()) && fields("phd").contains(&k.to_string()), "{k}");
     }
@@ -187,7 +187,7 @@ fn every_shipped_tuda_kind_parses_and_names_a_class_of_tuda_ci() {
 // spec: TEX-005
 #[test]
 fn the_settings_are_filled_into_options_and_preamble_and_an_empty_value_drops_its_option() {
-    let k = KindManifest::parse(TUDA.kinds[0].1).unwrap();
+    let k = KindManifest::parse(tuda_kinds()[0].1).unwrap();
     let mut s = SetSettings { accent: "3b".into(), ..SetSettings::default() };
     assert_eq!(k.class_options(&s), ["english", "accentcolor=3b"]);
     assert!(k.preamble_lines(&s).contains(&"\\usepackage[english]{babel}".to_string()));
@@ -214,13 +214,13 @@ fn text_for_tex_has_its_special_characters_escaped() {
 #[test]
 fn a_sample_document_of_every_mapping_has_its_class_options_fields_and_body() {
     let s = SetSettings { accent: "9c".into(), department: "R&D".into(), ..SetSettings::default() };
-    let doc = |id: &str| sample_document(&KindManifest::parse(TUDA.kinds.iter().find(|(i, _)| *i == id).unwrap().1).unwrap(), &s, false);
+    let doc = |id: &str| sample_document(&KindManifest::parse(tuda_kinds().iter().find(|(i, _)| *i == id).unwrap().1).unwrap(), &s, false);
     let pubd = doc("pub");
     assert!(
         pubd.starts_with("\\RequirePackage{pdfmanagement}\n\\SetKeys[document/metadata]{pdfstandard=a-2b,pdfversion=1.7,lang=en}\n\\documentclass[english,accentcolor=9c]{tudapub}\n") && pubd.contains("\\usepackage[english]{babel}\n"),
         "{pubd}"
     );
-    assert!(sample_document(&KindManifest::parse(TUDA.kinds[0].1).unwrap(), &SetSettings { language: Language::De, ..s.clone() }, false).contains("lang=de}\n"), "the language code of the PDF metadata");
+    assert!(sample_document(&KindManifest::parse(tuda_kinds()[0].1).unwrap(), &SetSettings { language: Language::De, ..s.clone() }, false).contains("lang=de}\n"), "the language code of the PDF metadata");
     assert!(pubd.contains("\\title{Shale test page}\n") && pubd.contains("\\author{Shale}\n") && !pubd.contains("\\date"), "{pubd}");
     assert!(pubd.contains("\\begin{document}\n\\maketitle\n\\section{First section}") && pubd.trim_end().ends_with("\\end{document}"));
     let thesis = doc("thesis");
@@ -234,7 +234,7 @@ fn a_sample_document_of_every_mapping_has_its_class_options_fields_and_body() {
     assert!(doc("sciposter").contains("\\begin{tcbposter}") && doc("sciposter").contains("\\begin{posterboxenv}"));
     assert!(doc("poster").contains("\\maketitle") && !doc("poster").contains("tcbposter"));
     assert!(doc("announcement").starts_with("\\documentclass[english,accentcolor=9c,paper=a4,type=announcement,footer=true]{tudaposter}"));
-    let no_accent = sample_document(&KindManifest::parse(TUDA.kinds[0].1).unwrap(), &SetSettings::default(), false);
+    let no_accent = sample_document(&KindManifest::parse(tuda_kinds()[0].1).unwrap(), &SetSettings::default(), false);
     assert!(no_accent.contains("\\documentclass[english]{tudapub}"));
     let no_options = sample_document(&KindManifest::parse("name=\"x\"\nmapping=\"article\"\nclass=\"c\"\n").unwrap(), &s, false);
     assert!(no_options.starts_with("\\documentclass{c}\n"), "{no_options}");
@@ -383,7 +383,7 @@ fn a_department_logo_is_chosen_removed_and_refused_like_the_tu_logo_and_in_a_set
 // spec: TEX-035
 #[test]
 fn the_tuda_kinds_say_where_their_class_puts_the_department_logo_and_two_have_no_place() {
-    let kind = |id: &str| KindManifest::parse(TUDA.kinds.iter().find(|(i, _)| *i == id).unwrap().1).unwrap();
+    let kind = |id: &str| KindManifest::parse(tuda_kinds().iter().find(|(i, _)| *i == id).unwrap().1).unwrap();
     let s = SetSettings::default();
     let lines = |id: &str| kind(id).department_logo_lines(&s);
     // the file's name replaces {department_logo}, and the lines are in expl3's syntax
@@ -395,7 +395,7 @@ fn the_tuda_kinds_say_where_their_class_puts_the_department_logo_and_two_have_no
     assert_eq!(lines("sciposter")[1], "\\titlegraphic{\\includegraphics[height=\\c_ptxcd_logoheight_dim]{department_logo}}");
     assert_eq!(lines("beamer")[1], "\\sublogo{\\includegraphics[height=\\c_ptxcd_logoheight_dim]{department_logo}}");
     assert!(lines("letter")[1].starts_with("\\setkomavar{firsthead}{") && lines("letter")[1].contains("\\vspace{5mm}\\includegraphics[height=\\c_ptxcd_logoheight_dim]{department_logo}}}}"));
-    for (id, text) in TUDA.kinds {
+    for (id, text) in tuda_kinds() {
         let k = KindManifest::parse(text).unwrap();
         let l = k.department_logo_lines(&s);
         if ["announcement", "exercise"].contains(id) {
@@ -413,7 +413,7 @@ fn the_tuda_kinds_say_where_their_class_puts_the_department_logo_and_two_have_no
 #[test]
 fn the_department_logo_lines_are_written_after_the_preamble_only_when_asked_for_and_the_kind_has_a_place() {
     let s = SetSettings { accent: "9c".into(), ..SetSettings::default() };
-    let kind = |id: &str| KindManifest::parse(TUDA.kinds.iter().find(|(i, _)| *i == id).unwrap().1).unwrap();
+    let kind = |id: &str| KindManifest::parse(tuda_kinds().iter().find(|(i, _)| *i == id).unwrap().1).unwrap();
     let with = sample_document(&kind("pub"), &s, true);
     let without = sample_document(&kind("pub"), &s, false);
     assert!(!without.contains("department_logo"), "{without}");

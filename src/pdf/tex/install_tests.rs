@@ -612,6 +612,23 @@ wr("$dir/bin/$plat/biber", "#!/bin/sh\nexit 0\n");
         assert!(install_missing(&env(&f.dir.join("empty"), &repo), &["geometry".to_string()], &Handle::default(), &|| {}).unwrap_err().contains("no TeX Live programs"));
     }
 
+    // spec: TEX-083
+    #[test]
+    fn tex_083_the_packages_of_the_catalogue_may_be_installed_and_nothing_else() {
+        let f = Fake::new("install-catalogue");
+        let data = lacking_geometry(&f);
+        let (repo, _) = serve(vec![]);
+        // a package only a template of the catalogue needs (the HsH thesis: glossaries, biblatex-ieee) is taken ...
+        let wanted: Vec<String> = crate::pdf::tex::catalogue::entry("hsh-thesis").unwrap().upstream.packages.clone();
+        assert!(wanted.iter().any(|p| !packages().contains(&p.as_str())), "an HsH package that is not in Shale's own list: {wanted:?}");
+        install_missing(&env(&data, &repo), &wanted, &Handle::default(), &|| {}).unwrap();
+        assert_eq!(calls(&f), [format!("--repository {repo} install {}", wanted.join(" "))]);
+        // ... a name that is in neither list is not
+        let e = install_missing(&env(&data, &repo), &["not-a-catalogue-package".to_string()], &Handle::default(), &|| {}).unwrap_err();
+        assert!(e.contains("not a package of Shale's list"), "{e}");
+        assert_eq!(calls(&f).len(), 1, "a refused name starts no tlmgr");
+    }
+
     // spec: TEX-052
     #[test]
     fn install_missing_leaves_a_mirror_older_than_the_install_for_a_fresh_one_and_says_what_tlmgr_said_when_it_fails() {

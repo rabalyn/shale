@@ -1,6 +1,7 @@
 name = "TU Dresden: TUD-Script"
 repo = "https://github.com/tud-cd/tudscr"
 commit = "2ef1351a2245297fa3192f1d0128fd7cd054b4c5"
+sha256 = "bea34efa649ef4b8588c5ed2bbd1e863d6d25c2ad0ace99feddd02be86c49a12"
 copy = [["source", "tex/tudscr"]]
 ins = ["tex/tudscr/tudscr.ins"]
 packages = ["newunicodechar", "opensans", "iwona"]

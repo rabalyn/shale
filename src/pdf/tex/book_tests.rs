@@ -4,8 +4,8 @@
 //! note, and the kinds that cannot hold a folder. Against LuaLaTeX itself: `book_env_tests.rs`.
 
 use super::book::*;
+use super::catalogue_tests::tuda_kinds;
 use super::dialog::TexExport;
-use super::import::TUDA;
 use super::sets::*;
 use super::writer::Document;
 use super::writer_tests::{fields, kind, tuda_set};
@@ -244,7 +244,7 @@ fn the_fields_come_from_the_dialog_then_the_top_folder_note_then_the_books_title
     assert!(e.starts_with("“Author” is empty"), "{e}");
     // the dialog starts with the same values
     std::fs::create_dir_all(dir.join("templates/tex")).unwrap();
-    let kinds: Vec<(&str, &str)> = TUDA.kinds.iter().map(|(id, text)| (*id, *text)).collect();
+    let kinds: Vec<(&str, &str)> = tuda_kinds().iter().map(|(id, text)| (*id, *text)).collect();
     super::sets_tests::make_set(&dir, "tuda", super::sets_tests::META, &kinds);
     let plan = book::plan(&v, Path::new("Book")).unwrap();
     let mut t = TexExport::for_folder(&dir, plan.title.clone(), std::str::from_utf8(note).unwrap(), Some(("tuda".into(), "report".into())));
@@ -267,7 +267,7 @@ fn only_kinds_of_the_article_and_book_family_hold_a_folder() {
         assert!(e.contains("cannot hold a folder") && e.contains(ONLY_ARTICLES_AND_BOOKS), "{k}: {e}");
     }
     // the dialog of a folder: a kind that cannot hold it is not chosen, by name or by the last export
-    let kinds: Vec<(&str, &str)> = TUDA.kinds.iter().map(|(id, text)| (*id, *text)).collect();
+    let kinds: Vec<(&str, &str)> = tuda_kinds().iter().map(|(id, text)| (*id, *text)).collect();
     super::sets_tests::make_set(&dir, "tuda", super::sets_tests::META, &kinds);
     let mut t = TexExport::for_folder(&dir, "Book".into(), "", Some(("tuda".into(), "beamer".into())));
     assert_eq!(t.kind, "pub", "the test page's kind instead of the slides");
