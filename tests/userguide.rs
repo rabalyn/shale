@@ -355,3 +355,16 @@ fn edit_163_the_guide_has_a_note_on_callouts_with_every_type_and_it_is_linked() 
         assert!(link_targets(&note(entry)).iter().any(|t| t == "Callouts"), "{entry} does not link Callouts");
     }
 }
+
+// spec: EDIT-162
+#[test]
+fn edit_162_the_guide_explains_the_custom_types_and_the_settings_reference_lists_the_key() {
+    let all = notes();
+    let note = |name: &str| all.iter().find(|(p, _)| p.file_name().is_some_and(|n| n == name)).unwrap_or_else(|| panic!("docs/userguide/{name}")).1.clone();
+    let callouts = note("Callouts.md");
+    for part in ["# Your own types", "Settings → Vault → Callout types", "callout_types", "built-in types always win", "Add a type"] {
+        assert!(callouts.contains(part), "the note Callouts says {part:?}");
+    }
+    assert!(note("Settings reference.md").contains("`callout_types`") && note("Settings reference.md").contains("[[Callouts#Your own types]]"));
+    assert!(link_targets(&note("Vault settings.md")).iter().any(|t| t == "Callouts"));
+}

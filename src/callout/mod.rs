@@ -7,6 +7,9 @@
 //! draws in `editor/callout_ui.rs`. The exports
 //! (PDF-044, TEX-068, SITE-086, DOCX-021) come with the next phases of #730.
 
+pub mod custom;
+#[cfg(test)]
+mod custom_tests;
 pub mod editor;
 #[cfg(test)]
 mod editor_tests;
@@ -38,6 +41,8 @@ pub enum Kind {
     Example,
     Quote,
     Carousel,
+    /// a type of the vault's table (EDIT-162): the index in the list of `custom`
+    Custom(u8),
 }
 
 /// The fold mark after the marker: `[!type]-` starts folded, `[!type]+` starts open.
@@ -66,9 +71,9 @@ const WORDS: &[(Kind, &[&str])] = &[
 ];
 
 impl Kind {
-    /// The type a word (the `info` of `[!Info]`) names, in any case; an unknown word is `Note`.
+    /// The type a word (the `info` of `[!Info]`) names, in any case; a built-in word first, then the vault's custom types (EDIT-162); an unknown word is `Note`.
     pub fn from_word(word: &str) -> Kind {
-        WORDS.iter().find(|(_, words)| words.iter().any(|w| w.eq_ignore_ascii_case(word))).map_or(Kind::Note, |(k, _)| *k)
+        WORDS.iter().find(|(_, words)| words.iter().any(|w| w.eq_ignore_ascii_case(word))).map_or_else(|| custom::from_word(word).unwrap_or(Kind::Note), |(k, _)| *k)
     }
 }
 

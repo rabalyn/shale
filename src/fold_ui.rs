@@ -85,7 +85,7 @@ impl Frame {
     /// The same folds on `text`: this frame when the text is the one it was made for, else the folds
     /// found again in it (the text box changed it in the middle of the frame).
     pub fn at(&self, text: &str) -> Cow<'_, Frame> {
-        let hash = hash_of(text);
+        let hash = hash_of(text) ^ crate::callout::custom::generation().wrapping_mul(0x9e37_79b9_7f4a_7c15);
         if hash == self.hash {
             Cow::Borrowed(self)
         } else {
@@ -191,7 +191,8 @@ impl FoldUi {
     /// The first time a note is shown it gets the folds it starts with (EDIT-081, EDIT-082); `props`
     /// is the setting that folds the front matter (Folded and Card; Raw leaves it open).
     pub fn begin(&mut self, rel: &Path, text: &str, props: PropertiesView) -> Frame {
-        let hash = hash_of(text);
+        // the callouts found follow the vault's custom types (EDIT-162)
+        let hash = hash_of(text) ^ crate::callout::custom::generation().wrapping_mul(0x9e37_79b9_7f4a_7c15);
         // the blocks of the last frame while the text is the same (EDIT-100)
         let same = self.last.get(rel).filter(|f| f.hash == hash && f.props == props);
         let (blocks, callouts, mail) = match same {

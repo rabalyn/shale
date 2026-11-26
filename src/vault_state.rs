@@ -262,6 +262,10 @@ pub struct VaultSettings {
     #[serde(skip_serializing_if = "String::is_empty")]
     pub print_font_mono: String,
     pub sync: SyncSettings,
+    /// The vault's own callout types (EDIT-162): a name, a colour, an icon and aliases each; left
+    /// out of the file while the list is empty.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub callout_types: Vec<crate::callout::custom::CustomType>,
     /// What is published as a Hugo site (SITE-052); left out of the file while it is all default.
     #[serde(skip_serializing_if = "PublishSettings::is_default")]
     pub publish: PublishSettings,
@@ -279,6 +283,7 @@ impl Default for VaultSettings {
             print_font_sans: String::new(),
             print_font_mono: String::new(),
             sync: SyncSettings::default(),
+            callout_types: Vec::new(),
             publish: PublishSettings::default(),
             other: Map::new(),
         }

@@ -242,3 +242,19 @@ fn edit_159_a_callout_inside_a_callout_and_a_task_in_its_body_tell_the_offsets_o
     });
     assert_eq!(task, Some(text.find("[ ]").unwrap() + 1), "the check of the task, in the note");
 }
+
+// spec: EDIT-162, EDIT-159
+#[test]
+fn edit_162_the_reading_view_draws_a_custom_type_in_its_colour_with_its_name_and_icon() {
+    use super::custom::{set, test_lock, CustomType};
+    let _g = test_lock();
+    set(&[CustomType { name: "idea".into(), colour: "#e0a030".into(), icon: "tip".into(), aliases: vec!["lightbulb".into()] }]);
+    let mut rig = Rig::new("> [!lightbulb]\n> shiny\n\n> [!idea]- Mine\n> hidden\n");
+    let seen = rig.frames(2);
+    let t = tokens(&crate::theme::palette(), Kind::Custom(0));
+    assert!(seen.filled(t.tint) && seen.filled(t.bar) && seen.strokes.contains(&t.bar), "the box, the bar and the icon in the colour of the table");
+    assert!(seen.shows("Idea") && seen.shows("shiny") && seen.shows("Mine"), "{:?}", seen.texts);
+    assert!(!seen.shows("hidden"), "a custom type folds by its mark like any other");
+    assert!(seen.button("Mine").is_some(), "it is foldable");
+    set(&[]);
+}

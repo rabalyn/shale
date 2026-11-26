@@ -23,8 +23,8 @@ macro_rules! circle {
 
 /// The path data of the icon of `kind`: the commands `M`, `L`, `H`, `V`, `C` and `Z` (absolute,
 /// as in SVG), each followed by its numbers.
-pub const fn path(kind: Kind) -> &'static str {
-    match kind {
+pub fn path(kind: Kind) -> &'static str {
+    match kind.shape() {
         // a pencil
         Kind::Note => "M4 20 L5 15 L16 4 L20 8 L9 19 Z M14 6 L18 10",
         // a sheet with lines on a clipboard
@@ -48,6 +48,8 @@ pub const fn path(kind: Kind) -> &'static str {
         Kind::Quote => "M10 17 H5 V11 C5 8 7 6 10 6 M19 17 H14 V11 C14 8 16 6 19 6",
         // a picture
         Kind::Carousel => "M3 6 H21 V18 H3 Z M3 15 L9 10 L14 15 L17 12 L21 16",
+        // `shape` never gives a custom type
+        Kind::Custom(_) => unreachable!("shape() resolves a custom type"),
     }
 }
 

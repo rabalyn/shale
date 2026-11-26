@@ -110,6 +110,27 @@ A callout with no mark cannot fold and has no chevron.
 
 In the editor the lines of a folded callout are hidden: the title stays, with a dimmed `…` under it. The arrow keys jump over it, so you cannot type into a folded body; a selection across it takes the hidden lines along, and copy and cut include them. Find and go to line open a folded callout that holds the match or the line, which writes `+`, because the body has to show. While the cursor is in a title line the `[!type]` marker shows as written, so you can change the type or type the mark by hand.
 
+# Your own types
+
+A vault can have callout types of its own, such as `> [!idea]`. They live in **Settings → Vault → Callout types**, a table with a row for each type:
+
+| Field | What it is |
+|---|---|
+| name | The word of the marker (`idea` for `> [!idea]`), one word, not case-sensitive. A callout with no title shows it with a capital letter ("Idea"). |
+| colour | `#rrggbb` (or `#rgb`). Shale moves the colour towards white on a dark theme and towards black on a light one until the title, the bar and the text read well, so any colour works in every theme; the small square shows the bar as it comes out now. |
+| icon | The shape of one of the built-in types (note, tip, bug, quote, …), chosen from a list. |
+| aliases | More words that name the same type, separated by commas. |
+
+**Add a type** adds a row; **Remove** takes one away (its callouts are drawn as notes). A change shows in your notes at once and is saved in the vault's `.shale/settings.json` under the key `callout_types` (see [[Vault settings]]), so it travels with the vault and git sync:
+
+```json
+"callout_types": [
+  { "name": "idea", "colour": "#e0a030", "icon": "tip", "aliases": ["lightbulb"] }
+]
+```
+
+**The built-in types always win.** A name that is a built-in word (`note`, `tldr`, `warning`, …) is refused, and an alias that is a built-in word, or a word of an earlier type, is dropped. A row with a colour that is not `#rrggbb`, a shape that does not exist or a name used twice is skipped, and the editor says why under the row; your other types go on working, and a callout of a skipped type is drawn as a note, like any word Shale does not know. Obsidian does not know your types and shows such a callout as a note.
+
 # Notes that cannot be written
 
 A note that is read-only, has an open conflict with a change from outside, or is a preview of a file outside the vault **still folds in the reading view**, so you can read it, but Shale shows a short hint that the mark was not saved and writes nothing; the next time you open it the callout is as the file says.

@@ -36,7 +36,7 @@ impl Callout {
 
     /// The title to show: the one written, else the name of the type in `lang`.
     pub fn shown_title(&self, lang: Lang) -> String {
-        self.title.clone().unwrap_or_else(|| self.drawn_kind().label(lang).to_string())
+        self.title.clone().unwrap_or_else(|| self.drawn_kind().name(lang))
     }
 
     /// Whether it can be folded: it has a fold mark.
@@ -85,6 +85,26 @@ impl Kind {
             (Kind::Quote, Lang::En) => "Quote",
             (Kind::Carousel, Lang::De) => "Karussell",
             (Kind::Carousel, Lang::En) => "Carousel",
+            // a custom type has the name it is given (`name`)
+            (Kind::Custom(_), _) => "",
+        }
+    }
+
+    /// The title of a callout of this type that has none (EDIT-158, EDIT-162): the name of a
+    /// built-in type in the language of the note, a custom type's name with a capital letter.
+    pub fn name(self, lang: Lang) -> String {
+        match self {
+            Kind::Custom(i) => super::custom::get(i, |r| super::custom::title(&r.name)).unwrap_or_else(|| Kind::Note.label(lang).to_string()),
+            k => k.label(lang).to_string(),
+        }
+    }
+
+    /// The built-in type whose shape and colour family this one is drawn with: itself, and for a
+    /// custom type the icon it chose (`note` when the list changed since the note was read).
+    pub fn shape(self) -> Kind {
+        match self {
+            Kind::Custom(i) => super::custom::get(i, |r| r.icon).unwrap_or(Kind::Note),
+            k => k,
         }
     }
 }
