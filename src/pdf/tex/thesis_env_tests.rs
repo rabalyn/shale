@@ -191,7 +191,7 @@ fn tex_env_the_koma_thesis_set_compiles_the_sample_thesis_with_both_kinds() {
         }
         // no empty page: every page has text beyond its page number and a running head
         for (n, p) in pages.iter().enumerate() {
-            let words = p.trim_end_matches(|c| "ivxlc".contains(c) || c.is_ascii_digit());
+            let words = p.trim_end_matches(|c: char| "ivxlc".contains(c) || c.is_ascii_digit());
             assert!(words.chars().count() > 24, "{id}: page {} is empty but for a running head: {p}\n{pages:?}", n + 1);
         }
         // the title page: the title, the author, the supervisor with its word in the language, the institution; it is page i
