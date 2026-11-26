@@ -134,7 +134,8 @@ impl ShaleApp {
             }),
             None => place,
         };
-        self.modal = Some(Modal::Formula(Box::new(FormulaBuilder::new(rel.to_path_buf(), place))));
+        let builder = self.with_uses(FormulaBuilder::new(rel.to_path_buf(), place));
+        self.modal = Some(Modal::Formula(Box::new(builder)));
     }
 
     /// Open the formula builder on the formula SVG file `file` (a path in the vault) without a note (EDIT-149): from a hit
@@ -145,7 +146,14 @@ impl ShaleApp {
             self.toast(format!("{} is not a formula SVG made by Shale.", crate::vault::rel_to_string(file)));
             return;
         };
-        self.modal = Some(Modal::Formula(Box::new(FormulaBuilder::new(file.to_path_buf(), Place::on_file(file.to_path_buf(), svg)))));
+        let builder = self.with_uses(FormulaBuilder::new(file.to_path_buf(), Place::on_file(file.to_path_buf(), svg)));
+        self.modal = Some(Modal::Formula(Box::new(builder)));
+    }
+
+    /// `builder` with the uses of the formula SVG it is on (EDIT-152): read from the link index when it opens.
+    fn with_uses(&self, mut builder: FormulaBuilder) -> FormulaBuilder {
+        builder.used = builder.place.svg_file().and_then(|file| self.vault.as_ref().map(|v| crate::formula_builder::Used::new(v.embeds_of(file))));
+        builder
     }
 
     /// The Insert of the formula builder (EDIT-149): the SVG file is written first, then the note's text changes in one

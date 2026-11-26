@@ -6,6 +6,7 @@
 //!   ([`FormulaBuilder`]) and the changes to the note's text that an insert makes ([`Edit`]);
 //! - `dialog`: the window, with the TeX field, the live preview and the buttons;
 //! - `palettes` and `structures`: the symbol tabs, the structure buttons and the placeholders;
+//! - `uses`: "Used in", the embeds of a formula SVG that the peek goes through (EDIT-152);
 //! - `open`: opening on a formula, an embed or a file, and what Insert writes (the SVG file).
 
 mod dialog;
@@ -14,8 +15,10 @@ pub mod palettes;
 pub mod structures;
 #[cfg(test)]
 mod tests;
+pub mod uses;
 
 pub use open::insert;
+pub use uses::Used;
 
 use crate::markdown::find_math;
 use crate::math::svg::FormulaSvg;
@@ -254,6 +257,8 @@ pub enum Outcome {
     Keep,
     Close,
     Insert(Insert),
+    /// the line "N uses in M notes" was clicked: the peek opens on the first use (EDIT-152)
+    ShowUses,
 }
 
 /// The dialog "Formula builder" (EDIT-147).
@@ -275,12 +280,16 @@ pub struct FormulaBuilder {
     sel: Option<Range<usize>>,
     /// the field takes the keyboard in the next frame
     focus: bool,
+    /// where the formula SVG the dialog is on is embedded (EDIT-152); none for a formula that is not a file
+    pub used: Option<Used>,
+    /// the line of "Used in" was clicked in this frame
+    show_uses: bool,
 }
 
 impl FormulaBuilder {
     pub fn new(rel: PathBuf, place: Place) -> FormulaBuilder {
         let (tex, display) = (place.tex(), place.display());
-        FormulaBuilder { rel, place, tex, display, tab: Tab::Relations, error: None, sel: None, focus: true }
+        FormulaBuilder { rel, place, tex, display, tab: Tab::Relations, error: None, sel: None, focus: true, used: None, show_uses: false }
     }
 
     /// Whether the formula in the field is one Shale can render (EDIT-049, EDIT-148): then it can be written as an SVG.

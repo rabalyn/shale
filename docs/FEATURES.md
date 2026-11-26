@@ -134,7 +134,9 @@ again from the recipes in `docs/screenshots/recipes.conf`; the pictures live in 
   **Insert as LaTeX** (always allowed, with a warning when Shale cannot render it) writes `$…$` or `$$…$$` on lines of
   its own; **Insert as SVG** (only for a formula Shale can render) writes the file and its `![[…svg]]` embed, or, on a
   formula SVG, rewrites that file in place so every link keeps working. One insert is one undo step; a failed write
-  changes nothing.
+  changes nothing. On a formula SVG the builder shows **"N uses in M notes"** (or "Not used yet", EDIT-152); the line
+  opens the board's peek over the dialog on the first use, with the embed marked, and **Previous** and **Next** go
+  through all uses ("Use 2 of 5"), wrapping.
 
   ![The formula builder](userguide/z_media/screenshots/formula-builder.png)
 

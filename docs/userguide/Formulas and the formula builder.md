@@ -47,4 +47,10 @@ Shale shows the TeX and not the picture: the editor's preview, the [[Reading vie
 
 An SVG that Shale did not make (a drawing, a logo, a formula from another program) is an ordinary image: the builder does not open it and nothing in this note applies to it.
 
+# Used in
+
+Rewriting a formula SVG changes it in every note that embeds it, so when the builder is on one, a line at its top says where it is used: **3 uses in 2 notes** (every embed counts, also several in one note), or **Not used yet**. The line is a button. Click it and the **peek** (the same floating frame that opens on a card of a board, with an editor in it, see [[Boards]]) opens over the dialog on the note of the first use, scrolled to the embed with the embed selected.
+
+The peek has **Previous** and **Next** buttons and says which use it shows: **Use 2 of 5**. They go through all uses in the order of the notes and, in a note, of the text, and wrap around at the ends. You can edit the note in the peek as in a tab. **Esc** closes the peek and leaves the builder as it was, with the TeX you typed; closing the builder closes the peek too. The line counts again when the peek closes.
+
 #userguide #editor #math

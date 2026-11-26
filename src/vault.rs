@@ -110,6 +110,19 @@ impl FileStamp {
     }
 }
 
+/// One embed `![[…]]` in a note: where it stands in the note's text.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Embed {
+    pub rel: PathBuf,
+    /// the line number (from 0) and the byte offset in the line of the embed
+    pub line: usize,
+    pub col: usize,
+    /// the bytes of the embed in the note's text
+    pub range: std::ops::Range<usize>,
+    /// the line, trimmed
+    pub text: String,
+}
+
 #[derive(Clone, Debug, Default)]
 pub struct NoteIndex {
     /// The file as it was when `text` was read; None = read it again at the next scan.
@@ -830,6 +843,29 @@ impl Vault {
     /// A conflict copy whose original exists: left out of links, graph, search, tasks and tags (NET-015).
     pub fn is_shadow_copy(&self, rel: &Path) -> bool {
         self.conflicts.get(rel).is_some_and(|c| c.original.is_some())
+    }
+
+    /// The embeds `![[…]]` of the files that `wanted` accepts, by the file each resolves to, read from the link index of the
+    /// notes (no file is read; conflict copies with an original are left out, NET-015). In the order of the notes of the
+    /// vault, then of the text of each (EDIT-152, NAV-072).
+    pub fn embeds_where(&self, wanted: impl Fn(&Path) -> bool) -> HashMap<PathBuf, Vec<Embed>> {
+        let mut out: HashMap<PathBuf, Vec<Embed>> = HashMap::new();
+        for f in &self.files {
+            let Some(note) = self.notes.get(&f.rel).filter(|_| !self.is_shadow_copy(&f.rel)) else { continue };
+            for (link, target) in note.links.iter().zip(&note.resolved) {
+                let Some(target) = target.as_ref().filter(|t| link.embed && wanted(t)) else { continue };
+                let start = note.text[..link.range.start].rfind('\n').map_or(0, |n| n + 1);
+                let line = note.text[..start].matches('\n').count();
+                let end = note.text[start..].find('\n').map_or(note.text.len(), |n| start + n);
+                out.entry(target.clone()).or_default().push(Embed { rel: f.rel.clone(), line, col: link.range.start - start, range: link.range.clone(), text: note.text[start..end].trim().to_string() });
+            }
+        }
+        out
+    }
+
+    /// Every embed of `file` in the notes, in the order of the notes and of their text (EDIT-152).
+    pub fn embeds_of(&self, file: &Path) -> Vec<Embed> {
+        self.embeds_where(|t| t == file).remove(file).unwrap_or_default()
     }
 
     fn reparse_all(&mut self) {

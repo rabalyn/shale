@@ -83,12 +83,27 @@ impl FormulaBuilder {
         let mut st = State { b: self, out: Outcome::Keep };
         let resp = crate::dialog::Dialog::new("formula-builder", "Formula builder").width(640.0).show_with_footer(ctx, &mut st, |ui, st| st.b.content(ui), |ui, st| st.b.footer(ui, &mut st.out));
         match st.out {
+            Outcome::Keep if std::mem::take(&mut st.b.show_uses) => Outcome::ShowUses,
             Outcome::Keep if resp.should_close() => Outcome::Close,
             out => out,
         }
     }
 
+    /// "N uses in M notes" for a formula SVG, a button that opens the peek on the first use (EDIT-152); "Not used yet" is
+    /// only text.
+    fn used_in(&mut self, ui: &mut Ui) {
+        let Some(used) = &self.used else { return };
+        let label = used.label();
+        if used.count() == 0 {
+            crate::theme::hint(ui, label);
+        } else if crate::clickable::pointer(ui.link(label)).on_hover_text("Show where it is used").clicked() {
+            self.show_uses = true;
+        }
+        ui.add_space(2.0);
+    }
+
     fn content(&mut self, ui: &mut Ui) {
+        self.used_in(ui);
         ui.label("TeX");
         self.walk_placeholders(ui);
         let field = ui.add(egui::TextEdit::multiline(&mut self.tex).id(field_id()).hint_text("E = mc^2").code_editor().lock_focus(true).desired_rows(3).desired_width(f32::INFINITY));

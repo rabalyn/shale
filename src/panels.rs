@@ -887,20 +887,37 @@ impl ShaleApp {
                     keep = false;
                 }
             },
-            Modal::Formula(f) => match f.show(&ctx) {
-                crate::formula_builder::Outcome::Keep => {}
-                crate::formula_builder::Outcome::Close => {
-                    keep = false;
-                    self.focus_editor();
+            Modal::Formula(f) => {
+                let outcome = f.show(&ctx);
+                // the peek of a use is drawn over the dialog; a close of it counts the uses again (EDIT-152)
+                self.formula_use_peek(&ctx);
+                if std::mem::take(&mut self.boards.used_stale) {
+                    f.used = f.place.svg_file().and_then(|file| self.vault.as_ref().map(|v| crate::formula_builder::Used::new(v.embeds_of(file))));
                 }
-                crate::formula_builder::Outcome::Insert(req) => {
-                    let (rel, place) = (f.rel.clone(), f.place.clone());
-                    match self.formula_answer(&rel, &place, &req) {
-                        Ok(()) => keep = false,
-                        Err(why) => f.error = Some(why),
+                match outcome {
+                    crate::formula_builder::Outcome::Keep => {}
+                    crate::formula_builder::Outcome::Close => {
+                        keep = false;
+                        self.close_peek();
+                        self.focus_editor();
+                    }
+                    crate::formula_builder::Outcome::Insert(req) => {
+                        let (rel, place) = (f.rel.clone(), f.place.clone());
+                        match self.formula_answer(&rel, &place, &req) {
+                            Ok(()) => {
+                                keep = false;
+                                self.close_peek();
+                            }
+                            Err(why) => f.error = Some(why),
+                        }
+                    }
+                    crate::formula_builder::Outcome::ShowUses => {
+                        if let Some(used) = f.used.clone() {
+                            self.open_formula_use(&ctx, used, 0);
+                        }
                     }
                 }
-            },
+            }
             Modal::Vaults(_)
             | Modal::TexSetup
             | Modal::Export(_)
