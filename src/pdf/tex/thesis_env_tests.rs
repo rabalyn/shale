@@ -186,7 +186,13 @@ fn tex_env_the_koma_thesis_set_compiles_the_sample_thesis_with_both_kinds() {
         // the lists are lines of the contents (`toc=listof`, glossaries-extra `toc`) and have their pages
         let contents = pages.iter().find(|p| p.starts_with("Inhaltsverzeichnis")).unwrap_or_else(|| panic!("{id}: no contents page:\n{pages:?}"));
         for list in ["Abkürzungsverzeichnis", "Glossar", "Abbildungsverzeichnis", "Tabellenverzeichnis", "Literaturverzeichnis"] {
-            assert!(contents.contains(list) && text.matches(list).count() >= 2, "{id}: {list} is a line of the contents and a heading:\n{pages:?}");
+            assert_eq!(text.matches(list).count(), 2, "{id}: {list} is a line of the contents and a heading, no more (no running head on a blank page):\n{pages:?}");
+            assert!(contents.contains(list), "{id}: {list} is a line of the contents:\n{pages:?}");
+        }
+        // no empty page: every page has text beyond its page number and a running head
+        for (n, p) in pages.iter().enumerate() {
+            let words = p.trim_end_matches(|c| "ivxlc".contains(c) || c.is_ascii_digit());
+            assert!(words.chars().count() > 24, "{id}: page {} is empty but for a running head: {p}\n{pages:?}", n + 1);
         }
         // the title page: the title, the author, the supervisor with its word in the language, the institution; it is page i
         for want in ["Samplethesis", "AdaLovelace", "Betreuer:Prof.Babbage", "AnalyticalUniversity"] {
