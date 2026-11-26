@@ -77,25 +77,18 @@ mod tests {
     use std::fs;
 
     pub(crate) struct Disk {
-        pub root: PathBuf,
+        pub root: test_dir::TestDir,
     }
 
     impl Disk {
         pub fn new(tag: &str) -> Disk {
-            let root = std::env::temp_dir().join(format!("shale-linked-{tag}-{}", std::process::id()));
-            let _ = fs::remove_dir_all(&root);
+            let root = test_dir::TestDir::new(&format!("linked-{tag}"));
             fs::create_dir_all(root.join("Videos/2024")).unwrap();
             Disk { root }
         }
 
         pub fn libraries(&self) -> Vec<Library> {
             vec![Library { name: "Videos".into(), path: self.root.join("Videos") }]
-        }
-    }
-
-    impl Drop for Disk {
-        fn drop(&mut self) {
-            let _ = fs::remove_dir_all(&self.root);
         }
     }
 

@@ -1130,8 +1130,7 @@ mod tests {
         k.set(Action::Save, b("Ctrl+S")).unwrap();
         assert_eq!(k.overrides().len(), 2, "a binding put back to its default is no change");
         let mut cfg = crate::config::Config { keybindings: k.overrides(), ..Default::default() };
-        let dir = std::env::temp_dir().join(format!("shale-keys-cfg-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&dir);
+        let dir = test_dir::TestDir::new("keys-cfg");
         let path = dir.join("config.toml");
         crate::config::write_private(&path, crate::config::text::to_toml(&cfg).as_bytes()).unwrap();
         let text = std::fs::read_to_string(&path).unwrap();
@@ -1145,7 +1144,6 @@ mod tests {
         // a file without the field means all defaults
         cfg.keybindings.clear();
         assert!(Keymap::from_overrides_for(&cfg.keybindings, false).overrides().is_empty());
-        let _ = std::fs::remove_dir_all(&dir);
     }
 
     // spec: KEY-007

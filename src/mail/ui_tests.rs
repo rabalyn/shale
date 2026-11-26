@@ -98,7 +98,7 @@ struct W {
     ctx: egui::Context,
     t: f64,
     server: FakeServer,
-    dir: PathBuf,
+    dir: test_dir::TestDir,
     account: MailAccount,
     /// Set it and the pretend server cannot be reached.
     offline: Arc<std::sync::atomic::AtomicBool>,
@@ -118,13 +118,11 @@ impl W {
     /// An app on a small vault with the mail view open. `with_account`: the account of the
     /// pretend server is set up with its password in the keyring.
     fn new(tag: &str, with_account: bool) -> W {
-        let dir = std::env::temp_dir().join(format!("shale-mailui-{tag}-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&dir);
-        std::fs::create_dir_all(&dir).unwrap();
+        let dir = test_dir::TestDir::new(&format!("mailui-{tag}"));
         std::fs::write(dir.join("Welcome.md"), "# Welcome\n").unwrap();
         let server = FakeServer::start(MailSecurity::ImplicitTls);
         seed(&server);
-        let mut app = ShaleApp::build(Options { screenshot: None, vault: Some(dir.clone()), view: None, keys: None }, false);
+        let mut app = ShaleApp::build(Options { screenshot: None, vault: Some(dir.to_path_buf()), view: None, keys: None }, false);
         // these tests drive the Linux/Windows defaults (Ctrl+H, the Alt keys of the buttons); macOS has other ones (KEY-019, MAIL-229)
         app.keymap = crate::keys::Keymap::from_overrides_for(&app.cfg.keybindings, false);
         app.cfg.mail_sync_minutes = 0;
@@ -377,7 +375,6 @@ impl W {
 
 impl Drop for W {
     fn drop(&mut self) {
-        let _ = std::fs::remove_dir_all(&self.dir);
         let _ = std::fs::remove_dir_all(&self.app.mail.root);
         secrets::clear_mail_secret(&self.account.id, MailSecret::Password);
     }
@@ -392,7 +389,7 @@ impl W {
             edit(t.mail.as_mut().unwrap());
         }
         self.app.vdata.save().unwrap();
-        let mut app = ShaleApp::build(Options { screenshot: None, vault: Some(self.dir.clone()), view: None, keys: None }, false);
+        let mut app = ShaleApp::build(Options { screenshot: None, vault: Some(self.dir.to_path_buf()), view: None, keys: None }, false);
         app.mail.root = self.app.mail.root.clone();
         app.cfg.mail_sync_minutes = 0;
         app.mail.watch.enabled = false;
@@ -400,7 +397,7 @@ impl W {
         app.mail.factory = factory(self.offline.clone());
         app.mail.opts = self.app.mail.opts.clone();
         app.cfg.mail_accounts = vec![self.account.clone()];
-        app.open_vault(&self.dir.clone());
+        app.open_vault(&self.dir);
         self.app = app;
     }
 }
@@ -1353,8 +1350,7 @@ fn import_hands_the_stored_mail_to_the_import_dialog_and_writes_nothing_until_im
 // spec: MAIL-052
 #[test]
 fn fifty_thousand_messages_draw_quickly_and_a_steady_frame_runs_no_query() {
-    let root = std::env::temp_dir().join(format!("shale-mail-perf-{}", std::process::id()));
-    let _ = std::fs::remove_dir_all(&root);
+    let root = test_dir::TestDir::new("mail-perf");
     {
         let store = crate::mail::store::MailStore::open(&root).unwrap();
         let folder = store.ensure_folder("perf", "Perf", "INBOX", Some("/"), None, true).unwrap();
@@ -1379,14 +1375,12 @@ fn fifty_thousand_messages_draw_quickly_and_a_steady_frame_runs_no_query() {
         }
         eprintln!("seeded 50,000 rows in {:?}", start.elapsed());
     }
-    let dir = std::env::temp_dir().join(format!("shale-mailui-perf-{}", std::process::id()));
-    let _ = std::fs::remove_dir_all(&dir);
-    std::fs::create_dir_all(&dir).unwrap();
+    let dir = test_dir::TestDir::new("mailui-perf");
     std::fs::write(dir.join("Welcome.md"), "# Welcome\n").unwrap();
-    let mut app = ShaleApp::build(Options { screenshot: None, vault: Some(dir.clone()), view: None, keys: None }, false);
+    let mut app = ShaleApp::build(Options { screenshot: None, vault: Some(dir.to_path_buf()), view: None, keys: None }, false);
     app.cfg.mail_sync_minutes = 0;
     app.cfg.mail_accounts = vec![MailAccount { id: "perf".into(), name: "Perf".into(), host: "localhost".into(), user: "u".into(), ..MailAccount::default() }];
-    app.mail.root = root.clone();
+    app.mail.root = root.to_path_buf();
     app.show_view(View::Mail, false);
     let server = FakeServer::start(MailSecurity::ImplicitTls);
     let mut w = W {
@@ -1394,7 +1388,7 @@ fn fifty_thousand_messages_draw_quickly_and_a_steady_frame_runs_no_query() {
         ctx: egui::Context::default(),
         t: 0.0,
         server,
-        dir: dir.clone(),
+        dir,
         account: MailAccount { id: "perf".into(), ..MailAccount::default() },
         offline: Arc::new(std::sync::atomic::AtomicBool::new(false)),
         texts: vec![],
@@ -1441,8 +1435,6 @@ fn fifty_thousand_messages_draw_quickly_and_a_steady_frame_runs_no_query() {
     // the newest first: row 0 is the highest date
     w.app.mail.cursor = Some(0);
     assert_eq!(w.app.mail.cursor_message().unwrap().subject, "Message number 50000");
-    let _ = std::fs::remove_dir_all(&root);
-    let _ = std::fs::remove_dir_all(&dir);
 }
 
 // spec: MAIL-051
@@ -3004,9 +2996,7 @@ fn compose_toggles_show_the_key_of_every_recipient_refuse_a_missing_one_and_send
 #[test]
 fn a_gnupg_call_that_waits_for_a_dialog_never_blocks_the_window_and_cancel_stops_it() {
     // a stand-in for gpg that never answers, like one waiting for a passphrase dialog nobody sees
-    let dir = std::env::temp_dir().join(format!("shale-slowgpg-{}", std::process::id()));
-    let _ = std::fs::remove_dir_all(&dir);
-    std::fs::create_dir_all(&dir).unwrap();
+    let dir = test_dir::TestDir::new("slowgpg");
     let script = dir.join("slow-gpg");
     crate::test_exec::write_script(&script, "#!/bin/sh\nexec sleep 60\n");
     let mut w = W::new("slow-gpg", true);
@@ -3029,7 +3019,6 @@ fn a_gnupg_call_that_waits_for_a_dialog_never_blocks_the_window_and_cancel_stops
     assert!(t.elapsed() < Duration::from_secs(10), "the child was killed, not waited for");
     w.frame(vec![]);
     assert!(w.shows("Cancelled."), "the strip says what happened");
-    let _ = std::fs::remove_dir_all(&dir);
 }
 
 // spec: DEV-017
@@ -3083,9 +3072,7 @@ fn settings_layout(w: &W) -> Vec<(String, Rect)> {
 fn encryption_layouts(height: f32) -> [Vec<(String, Rect)>; 3] {
     let mut w = W::new(&format!("enc-stay-{height}"), true);
     w.size = Vec2::new(1500.0, height);
-    let dir = std::env::temp_dir().join(format!("shale-encstay-{height}-{}", std::process::id()));
-    let _ = std::fs::remove_dir_all(&dir);
-    std::fs::create_dir_all(&dir).unwrap();
+    let dir = test_dir::TestDir::new(&format!("encstay-{height}"));
     let gate = dir.join("gate");
     let bob = TestHome::new();
     bob.gen_pgp("Bob Test", "bob@example.org", "never", None);
@@ -3117,7 +3104,6 @@ fn encryption_layouts(height: f32) -> [Vec<(String, Rect)>; 3] {
     w.settle();
     assert!(w.shows("is not installed"));
     let missing = settings_layout(&w);
-    let _ = std::fs::remove_dir_all(&dir);
     [pending, arrived, missing]
 }
 

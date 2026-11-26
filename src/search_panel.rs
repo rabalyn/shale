@@ -350,20 +350,18 @@ mod tests {
     const CTRL: Modifiers = Modifiers { alt: false, ctrl: true, shift: false, mac_cmd: false, command: true };
 
     /// A vault where "apple" is found: twice in A, by name only in "apple notes", once in B.
-    fn browse_app(tag: &str) -> (ShaleApp, PathBuf) {
-        let d = std::env::temp_dir().join(format!("shale-search-{tag}-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&d);
-        std::fs::create_dir_all(&d).unwrap();
+    fn browse_app(tag: &str) -> (ShaleApp, test_dir::TestDir) {
+        let d = test_dir::TestDir::new(&format!("search-{tag}"));
         std::fs::write(d.join("A.md"), "first apple\nno\nsecond Apple here\n").unwrap();
         std::fs::write(d.join("apple notes.md"), "nothing to see\n").unwrap();
         std::fs::write(d.join("B.md"), "  Ünïcode ÄPFEL apple\n").unwrap();
-        (ShaleApp::build(Options { screenshot: None, vault: Some(d.clone()), view: None, keys: None }, false), d)
+        (ShaleApp::build(Options { screenshot: None, vault: Some(d.to_path_buf()), view: None, keys: None }, false), d)
     }
 
     // spec: NAV-007
     #[test]
     fn the_search_box_says_what_it_searches() {
-        let (mut app, d) = browse_app("hint");
+        let (mut app, _d) = browse_app("hint");
         let ctx = egui::Context::default();
         let mut texts = vec![];
         for i in 0..2 {
@@ -375,13 +373,12 @@ mod tests {
             texts = out.shapes.iter().filter_map(|c| if let egui::epaint::Shape::Text(t) = &c.shape { Some(t.galley.text().to_string()) } else { None }).collect();
         }
         assert!(texts.iter().any(|t| t == "Search notes, mail and posts…"), "{texts:?}");
-        let _ = std::fs::remove_dir_all(&d);
     }
 
     // spec: NAV-007, NAV-008, NAV-009
     #[test]
     fn search_results_are_browsed_with_j_k_and_ctrl_j_k() {
-        let (mut app, d) = browse_app("browse");
+        let (mut app, _d) = browse_app("browse");
         let ctx = egui::Context::default();
         let mut t = 0.0;
         let mut frame = |app: &mut ShaleApp, events: Vec<Event>| {
@@ -437,13 +434,12 @@ mod tests {
         app.actions.clear();
         press(&mut frame, &mut app, Key::Enter, Modifiers::NONE);
         assert!(matches!(app.actions.pop(), Some(Action::Open { rel, .. }) if rel == Path::new("apple notes.md")));
-        let _ = std::fs::remove_dir_all(&d);
     }
 
     // spec: NAV-007, NAV-009
     #[test]
     fn enter_in_the_box_selects_and_esc_goes_back() {
-        let (mut app, d) = browse_app("enter");
+        let (mut app, _d) = browse_app("enter");
         let ctx = egui::Context::default();
         let mut t = 0.0;
         let mut frame = |app: &mut ShaleApp, events: Vec<Event>| {
@@ -472,16 +468,14 @@ mod tests {
         assert_eq!(hits.len(), 1);
         let Action::GotoMatch { col, .. } = hits[0].action else { panic!("a line of a note") };
         assert_eq!(&"  Ünïcode ÄPFEL apple"[col..], "ÄPFEL apple");
-        let _ = std::fs::remove_dir_all(&d);
     }
 
     // spec: NAV-004
     #[test]
     fn the_search_shortcut_always_focuses_and_selects_the_old_search() {
-        let d = std::env::temp_dir().join(format!("shale-search-focus-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&d);
+        let d = test_dir::TestDir::new("search-focus");
         crate::vault::write_sample_vault(&d).unwrap();
-        let mut app = ShaleApp::build(Options { screenshot: None, vault: Some(d.clone()), view: None, keys: None }, false);
+        let mut app = ShaleApp::build(Options { screenshot: None, vault: Some(d.to_path_buf()), view: None, keys: None }, false);
         let ctx = egui::Context::default();
         let mut t = 0.0;
         let mut frame = |app: &mut ShaleApp, events: Vec<Event>| {
@@ -514,7 +508,6 @@ mod tests {
         frame(&mut app, vec![Event::Key { key: Key::ArrowRight, physical_key: None, pressed: true, repeat: false, modifiers: Modifiers::NONE }]);
         frame(&mut app, vec![Event::Text("s".into())]);
         assert_eq!(app.search.query, "composts");
-        let _ = std::fs::remove_dir_all(&d);
     }
 
     /// The sidebar with a frame of its own: the hits it lists as (group, title).
@@ -570,13 +563,12 @@ mod tests {
         app.search.query.clear();
         frame(&mut app, vec![]);
         assert!(listed(&app).is_empty());
-        let _ = std::fs::remove_dir_all(&d);
     }
 
     // spec: QUERY-008, QUERY-013
     #[test]
     fn the_sidebar_shows_a_syntax_error_and_keeps_the_last_valid_list() {
-        let (mut app, d) = browse_app("invalid");
+        let (mut app, _d) = browse_app("invalid");
         let ctx = egui::Context::default();
         let mut t = 0.0;
         let mut frame = |app: &mut ShaleApp, events: Vec<Event>| {
@@ -618,7 +610,6 @@ mod tests {
         frame(&mut app, vec![]);
         wait(&mut frame, &mut app);
         assert_eq!(listed(&app), [("Notes", "Ünïcode ÄPFEL apple".to_string())]);
-        let _ = std::fs::remove_dir_all(&d);
     }
 
     // spec: QUERY-018
@@ -631,7 +622,7 @@ mod tests {
             }
             None
         }
-        let (mut app, d) = browse_app("keeps-drawing");
+        let (mut app, _d) = browse_app("keeps-drawing");
         let ctx = egui::Context::default();
         let mut t = 0.0;
         let mut frame = |app: &mut ShaleApp, events: Vec<Event>| {
@@ -668,6 +659,5 @@ mod tests {
         frame(&mut app, vec![]);
         assert!(app.search.results.is_pending());
         drop(app);
-        let _ = std::fs::remove_dir_all(&d);
     }
 }

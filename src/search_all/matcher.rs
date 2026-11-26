@@ -259,10 +259,8 @@ mod tests {
     use proptest::test_runner::TestRunner;
 
     /// A vault of notes (name, text) in a folder of its own.
-    fn vault(tag: &str, notes: &[(&str, &str)]) -> (Vault, std::path::PathBuf) {
-        let d = std::env::temp_dir().join(format!("shale-matcher-{tag}-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&d);
-        std::fs::create_dir_all(&d).unwrap();
+    fn vault(tag: &str, notes: &[(&str, &str)]) -> (Vault, test_dir::TestDir) {
+        let d = test_dir::TestDir::new(&format!("matcher-{tag}"));
         for (name, text) in notes {
             let path = d.join(name);
             std::fs::create_dir_all(path.parent().unwrap()).unwrap();
@@ -285,7 +283,7 @@ mod tests {
         found
     }
 
-    fn fixture(tag: &str) -> (Snapshot, std::path::PathBuf) {
+    fn fixture(tag: &str) -> (Snapshot, test_dir::TestDir) {
         let (v, d) = vault(
             tag,
             &[
@@ -302,7 +300,7 @@ mod tests {
     // spec: QUERY-002, QUERY-004
     #[test]
     fn query_002_fields_select_notes() {
-        let (snap, d) = fixture("fields");
+        let (snap, _d) = fixture("fields");
         assert_eq!(names(&snap, "#todo"), ["Alpha.md", "Projects/Delta.md"].map(String::from), "a tag matches its sub tags too");
         assert_eq!(names(&snap, "#garden"), ["Beta.md"], "a tag of the front matter");
         assert_eq!(names(&snap, "#TODO/sub"), ["Projects/Delta.md"]);
@@ -315,13 +313,12 @@ mod tests {
         assert_eq!(names(&snap, "links:[[Beta]]"), ["Projects/Delta.md", "Projects/Gamma.md"], "a link of the front matter counts");
         assert_eq!(names(&snap, "links:[[missing]]"), ["Projects/Gamma.md"], "a link to a note that does not exist counts");
         assert_eq!(names(&snap, "salt"), ["Alpha.md", "Beta.md"].map(String::from));
-        let _ = std::fs::remove_dir_all(&d);
     }
 
     // spec: QUERY-001, QUERY-004
     #[test]
     fn query_004_a_note_matches_as_a_whole_not_a_line() {
-        let (snap, d) = fixture("whole");
+        let (snap, _d) = fixture("whole");
         assert_eq!(names(&snap, "milk AND pepper"), ["Alpha.md"], "the two words are on different lines of the note");
         assert_eq!(names(&snap, "milk pepper"), Vec::<String>::new(), "a run of words is one phrase");
         assert_eq!(names(&snap, "salt OR pepper"), ["Alpha.md", "Beta.md", "Projects/Gamma.md"].map(String::from));
@@ -330,13 +327,12 @@ mod tests {
         assert_eq!(names(&snap, "(salt OR pepper) AND status:doing"), ["Alpha.md", "Projects/Gamma.md"].map(String::from));
         assert_eq!(names(&snap, "gam*"), ["Projects/Gamma.md"], "the name of a note matches text too, with wildcards");
         assert_eq!(names(&snap, "NOT status:doing").len(), 3, "a note without the property is not 'doing'");
-        let _ = std::fs::remove_dir_all(&d);
     }
 
     // spec: QUERY-003
     #[test]
     fn query_003_due_compares_with_today() {
-        let (snap, d) = fixture("due");
+        let (snap, _d) = fixture("due");
         // today is 2026-11-23: Alpha is due 11-20, Gamma 11-25 (with a time), Beta 12-01
         assert_eq!(names(&snap, "due:overdue"), ["Alpha.md"]);
         assert_eq!(names(&snap, "due:2026-12-01"), ["Beta.md"]);
@@ -349,37 +345,34 @@ mod tests {
         assert_eq!(names(&snap, "due:>=-3d").len(), 3);
         assert_eq!(names(&snap, "due:today"), Vec::<String>::new());
         assert_eq!(names(&snap, "NOT due:overdue").len(), 4, "a note without a due date is not overdue");
-        let _ = std::fs::remove_dir_all(&d);
     }
 
     // spec: QUERY-002
     #[test]
     fn query_002_blocked_and_blocking_follow_the_blockers_that_are_not_done() {
-        let (snap, d) = fixture("deps");
+        let (snap, _d) = fixture("deps");
         // Gamma waits for Alpha (doing); Beta is done, so it blocks nothing; Delta waits only for Beta
         assert_eq!(names(&snap, "blocked"), ["Projects/Gamma.md"]);
         assert_eq!(names(&snap, "blocking"), ["Alpha.md"], "Alpha holds Gamma back; Beta is done");
         assert_eq!(names(&snap, "blocked AND status:doing"), ["Projects/Gamma.md"]);
         assert_eq!(names(&snap, "NOT blocked").len(), 4);
         assert_eq!(names(&snap, "blocked OR blocking"), ["Alpha.md", "Projects/Gamma.md"].map(String::from));
-        let _ = std::fs::remove_dir_all(&d);
     }
 
     // spec: QUERY-002
     #[test]
     fn query_002_a_blocker_that_is_done_or_missing_blocks_nothing() {
-        let (v, d) = vault("deps-done", &[("A.md", "---\nstatus: done\n---\n"), ("B.md", "---\nblocked-by: [[A]], [[Nobody]]\n---\n"), ("C.md", "---\nblocked-by: [[A]]\nstatus: done\n---\n")]);
+        let (v, _d) = vault("deps-done", &[("A.md", "---\nstatus: done\n---\n"), ("B.md", "---\nblocked-by: [[A]], [[Nobody]]\n---\n"), ("C.md", "---\nblocked-by: [[A]]\nstatus: done\n---\n")]);
         let snap = Snapshot::of(&v);
         assert_eq!(names(&snap, "blocked"), Vec::<String>::new());
         assert_eq!(names(&snap, "blocking"), Vec::<String>::new());
-        let _ = std::fs::remove_dir_all(&d);
     }
 
     // spec: QUERY-031
     #[test]
     fn query_031_orphan_and_no_backlinks_follow_the_resolved_links_in_and_out() {
         let scene = crate::drawing::Scene::parse(&crate::drawing::SAMPLE_SCENE.replace("\"Idea\"", "\"see [[Linked]]\"")).unwrap();
-        let (v, d) = vault(
+        let (v, _d) = vault(
             "linkage",
             &[
                 ("Hub.md", "to [[Linked]] and [[Folder/Deep]]\n"),
@@ -403,25 +396,23 @@ mod tests {
         assert_eq!(names(&snap, "orphan AND NOT no-backlinks"), Vec::<String>::new());
         assert_eq!(names(&snap, "\"orphan\""), Vec::<String>::new(), "quoted it is the word");
         assert!(snap.linkage_made());
-        let _ = std::fs::remove_dir_all(&d);
     }
 
     // spec: QUERY-031
     #[test]
     fn query_031_a_note_linked_only_by_a_drawing_has_a_backlink() {
         let scene = crate::drawing::Scene::parse(&crate::drawing::SAMPLE_SCENE.replace("\"Idea\"", "\"see [[Target]]\"")).unwrap();
-        let (v, d) = vault("linkage-drawing", &[("Target.md", "x\n"), ("D.excalidraw", &scene.to_json())]);
+        let (v, _d) = vault("linkage-drawing", &[("Target.md", "x\n"), ("D.excalidraw", &scene.to_json())]);
         let snap = Snapshot::of(&v);
         assert_eq!(names(&snap, "orphan"), Vec::<String>::new());
         assert_eq!(names(&snap, "no-backlinks"), ["D.excalidraw"]);
-        let _ = std::fs::remove_dir_all(&d);
     }
 
     // spec: QUERY-010
     #[test]
     fn query_010_a_search_ends_early_when_the_budget_is_used_up() {
         let long = format!("{}\n", "a".repeat(1900));
-        let (v, d) = vault("budget", &[("A.md", &long), ("B.md", &long), ("C.md", "needle\n")]);
+        let (v, _d) = vault("budget", &[("A.md", &long), ("B.md", &long), ("C.md", "needle\n")]);
         let snap = Snapshot::of(&v);
         let checked = Checked::search("*a*a*a*a*a*a*a*b", Prefixes::default());
         let cancel = AtomicBool::new(false);
@@ -443,14 +434,13 @@ mod tests {
         let mut run = Run::new(&snap, &cancel, Budget::standard());
         assert!(run.match_notes(cheap.expr().unwrap()).is_empty());
         assert_eq!(run.stopped, Some(Stop::Cancelled));
-        let _ = std::fs::remove_dir_all(&d);
     }
 
     // spec: QUERY-011
     #[test]
     fn query_011_any_query_is_refused_or_ends_within_the_budget_and_never_panics() {
         let pathological = format!("{}b\n", "a".repeat(1900));
-        let (v, d) = vault("property", &[("A.md", &pathological), ("B.md", "---\nstatus: doing\ndue: 2026-11-25\nblocked-by: [[A]]\n---\n# B\nmilk #todo [[A]] (x) \"AND\"\n"), ("Dir/C.md", "- [ ] task\nsalt AND pepper\n")]);
+        let (v, _d) = vault("property", &[("A.md", &pathological), ("B.md", "---\nstatus: doing\ndue: 2026-11-25\nblocked-by: [[A]]\n---\n# B\nmilk #todo [[A]] (x) \"AND\"\n"), ("Dir/C.md", "- [ ] task\nsalt AND pepper\n")]);
         let snap = Snapshot::of(&v);
         let cancel = AtomicBool::new(false);
         let mut runner = TestRunner::new(config_with(256));
@@ -469,6 +459,5 @@ mod tests {
         if let Err(e) = result {
             panic!("{e}");
         }
-        let _ = std::fs::remove_dir_all(&d);
     }
 }

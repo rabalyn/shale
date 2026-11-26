@@ -6,26 +6,22 @@ use crate::app::{Options, ShaleApp};
 use crate::ui_test_support::Headless;
 use eframe::egui::{Event, Key, Modifiers, PointerButton, Pos2};
 use std::path::PathBuf;
-use std::sync::atomic::{AtomicU64, Ordering};
-
-static NEXT: AtomicU64 = AtomicU64::new(0);
 
 struct W {
     app: ShaleApp,
     hl: Headless,
     /// a folder of its own for this test
     dir: PathBuf,
+    _guard: test_dir::TestDir,
 }
 
 impl W {
     fn new() -> W {
-        let dir = std::env::temp_dir().join(format!("shale-startdlg-{}-{}", std::process::id(), NEXT.fetch_add(1, Ordering::Relaxed)));
-        let _ = std::fs::remove_dir_all(&dir);
-        std::fs::create_dir_all(&dir).unwrap();
+        let guard = test_dir::TestDir::new("startdlg");
         // as the app stores a vault's folder (VAULT-029): macOS's /var is /private/var, Windows has 8.3 names
-        let dir = crate::known_vaults::canonical(&dir);
+        let dir = crate::known_vaults::canonical(&guard);
         let app = ShaleApp::build(Options { screenshot: None, vault: None, view: None, keys: None }, false);
-        let mut w = W { app, hl: Headless::new(), dir };
+        let mut w = W { app, hl: Headless::new(), dir, _guard: guard };
         w.hl.frames(&mut w.app, 3);
         w
     }
@@ -54,12 +50,6 @@ impl W {
         self.hl.frames(&mut self.app, 6);
         // a vault is read in the background (NET-019)
         self.hl.settle(&mut self.app);
-    }
-}
-
-impl Drop for W {
-    fn drop(&mut self) {
-        let _ = std::fs::remove_dir_all(&self.dir);
     }
 }
 

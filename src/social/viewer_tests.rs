@@ -22,8 +22,8 @@ fn media(kind: MediaKind, url: &str, alt: &str) -> Media {
 }
 
 /// The demo feed with a post of a picture, a video and a GIF (post 3 of the feed).
-fn state_with_clips() -> (SocialState, Vec<SocialAccountEntry>) {
-    let (mut st, accounts) = demo_state();
+fn state_with_clips() -> (SocialState, Vec<SocialAccountEntry>, test_dir::TestDir) {
+    let (mut st, accounts, dir) = demo_state();
     for t in st.timelines.values_mut() {
         let p = &mut t.posts[3];
         let mut video = media(MediaKind::Video, VIDEO, "A short film of nothing");
@@ -32,7 +32,7 @@ fn state_with_clips() -> (SocialState, Vec<SocialAccountEntry>) {
         gif.preview_url = p.media[0].url.clone();
         p.media = vec![p.media[0].clone(), video, gif];
     }
-    (st, accounts)
+    (st, accounts, dir)
 }
 
 fn fake_ffmpeg() -> Option<Tools> {
@@ -80,7 +80,7 @@ fn current(h: &H) -> Option<PathBuf> {
 // spec: SOC-076
 #[test]
 fn soc_076_the_viewer_steps_across_pictures_videos_and_gifs_and_a_video_without_ffmpeg_shows_its_preview_and_says_why() {
-    let (mut st, accounts) = state_with_clips();
+    let (mut st, accounts, _dir) = state_with_clips();
     let mut h = H::new();
     h.tab.media.use_ffmpeg(no_ffmpeg);
     h.frame(vec![], &mut st, &accounts);
@@ -122,7 +122,7 @@ fn soc_076_the_viewer_steps_across_pictures_videos_and_gifs_and_a_video_without_
 // spec: SOC-076
 #[test]
 fn soc_076_a_video_on_its_way_shows_a_spinner_and_one_that_fails_an_error_and_stepping_goes_on() {
-    let (mut st, accounts) = state_with_clips();
+    let (mut st, accounts, _dir) = state_with_clips();
     let bad = "http://example.invalid/bad.mp4";
     for t in st.timelines.values_mut() {
         t.posts[3].media[1].url = "https://slow.test/slow-564.mp4".into();
@@ -153,7 +153,7 @@ fn soc_076_a_video_plays_when_opened_pauses_with_space_and_stops_when_the_viewer
     if !have_ffmpeg() {
         return;
     }
-    let (mut st, accounts) = state_with_clips();
+    let (mut st, accounts, _dir) = state_with_clips();
     let clip = seed(&st, VIDEO, "clip.mp4");
     let mut h = H::new();
     h.tab.media.use_silent_output();
@@ -208,7 +208,7 @@ fn soc_076_a_gif_plays_muted_and_loops_and_the_person_can_unmute_it() {
     if !have_ffmpeg() {
         return;
     }
-    let (mut st, accounts) = state_with_clips();
+    let (mut st, accounts, _dir) = state_with_clips();
     let gif = seed(&st, GIF, "clip.mp4");
     let mut h = H::new();
     h.tab.media.use_silent_output();

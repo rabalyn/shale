@@ -542,9 +542,7 @@ mod tests {
     // spec: VAULT-012
     #[test]
     fn saved_names_work_in_links() {
-        let root = std::env::temp_dir().join(format!("shale-media-hash-{}", std::process::id()));
-        let _ = fs::remove_dir_all(&root);
-        fs::create_dir_all(&root).unwrap();
+        let root = test_dir::TestDir::new("media-hash");
         let rel = save_bytes(&root, "Your receipt from Shop, Limited #2583-3353.eml", b"x", (2026, 11, 12)).unwrap();
         assert_eq!(crate::vault::rel_to_string(&rel), "z_media/2026/11/261112_Your receipt from Shop, Limited 2583-3353.eml");
         let mut v = crate::vault::Vault::open(&root).unwrap();
@@ -557,14 +555,10 @@ mod tests {
         v.rescan();
         let l = &crate::markdown::find_links("[[z_media/2026/11/261112_Old #1.eml]]")[0];
         assert!(v.resolve(&l.target, None).is_some());
-        let _ = fs::remove_dir_all(&root);
     }
 
-    fn tmp(tag: &str) -> PathBuf {
-        let d = std::env::temp_dir().join(format!("shale-media-{tag}-{}", std::process::id()));
-        let _ = fs::remove_dir_all(&d);
-        fs::create_dir_all(&d).unwrap();
-        d
+    fn tmp(tag: &str) -> test_dir::TestDir {
+        test_dir::TestDir::new(&format!("media-{tag}"))
     }
 
     // spec: EDIT-002
@@ -603,8 +597,6 @@ mod tests {
         assert_eq!(tab_complete("~/Pictures/c", &vault, &home), Some("~/Pictures/ca".into()));
         assert_eq!(tab_complete("~/Pictures/cat", &vault, &home), Some("~/Pictures/cat.png".into()));
         assert_eq!(tab_complete("~/Pictures/h", &vault, &home), Some("~/Pictures/holiday/".into()));
-        let _ = fs::remove_dir_all(&home);
-        let _ = fs::remove_dir_all(&vault);
     }
 
     // spec: EDIT-003
@@ -629,8 +621,6 @@ mod tests {
         // spec: MEDIA-001
         assert_eq!(link_for(Path::new("z_media/a b.MP3")), "![[z_media/a b.MP3]]");
         assert_eq!(link_for(Path::new("clip.mp4")), "![[clip.mp4]]");
-        let _ = fs::remove_dir_all(&home);
-        let _ = fs::remove_dir_all(&vault);
     }
 
     // spec: MEDIA-019, EDIT-019
@@ -655,8 +645,6 @@ mod tests {
         let (links, msg) = paste_text_to_links(&blocked, &[], &src.join("b b.mp4").to_string_lossy(), intake::Choice::Copy, date).unwrap();
         assert!(links.is_empty() && msg.starts_with("could not copy “b b.mp4”: "), "{msg}");
         assert!(paste_text_to_links(&blocked, &[], &src.join("b b.mp4").to_string_lossy(), intake::Choice::Link, date).unwrap().1.starts_with("Linked 1 file"));
-        let _ = fs::remove_dir_all(&src);
-        let _ = fs::remove_dir_all(&vault);
     }
 
     // spec: EDIT-003, CAL-018
@@ -688,11 +676,11 @@ mod tests {
         assert_ne!(a, b);
         assert!(b.file_name().unwrap().to_string_lossy().ends_with(" 1.pdf"));
         // a file from elsewhere is copied under a portable name too
-        let src = tmp("portable-src").join("Scan: 1?.png");
+        let src_dir = tmp("portable-src");
+        let src = src_dir.join("Scan: 1?.png");
         fs::write(&src, b"png").unwrap();
         let rel = import_file(&root, &src, date).unwrap();
         assert_eq!(crate::vault::rel_to_string(&rel), "z_media/2026/11/261117_Scan- 1-.png");
         assert!(root.join(&rel).exists());
-        let _ = fs::remove_dir_all(&root);
     }
 }

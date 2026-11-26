@@ -14,6 +14,8 @@ struct T {
     app: ShaleApp,
     hl: Headless,
     counts: Counts,
+    /// The vault of the app, removed with the window.
+    _dir: test_dir::TestDir,
 }
 
 impl T {
@@ -25,13 +27,13 @@ impl T {
     fn prepared(mode: UpdateMode, latest: Option<&str>, kind: InstallKind, prepare: impl FnOnce(&mut ShaleApp, &Counts)) -> T {
         let dir = temp("ui-vault");
         crate::vault::write_sample_vault(&dir).unwrap();
-        let mut app = ShaleApp::build(Options { screenshot: None, vault: Some(dir), view: None, keys: None }, false);
+        let mut app = ShaleApp::build(Options { screenshot: None, vault: Some(dir.to_path_buf()), view: None, keys: None }, false);
         let (backend, counts) = fake(latest);
         app.update = state(kind, backend);
         app.update.busy = app.busy.clone();
         app.cfg.updates.mode = mode;
         prepare(&mut app, &counts);
-        let mut t = T { app, hl: Headless::new(), counts };
+        let mut t = T { app, hl: Headless::new(), counts, _dir: dir };
         t.hl.set_size(egui::Vec2::new(1500.0, 1100.0));
         t.hl.frames(&mut t.app, 3);
         t

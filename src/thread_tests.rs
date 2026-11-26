@@ -8,9 +8,7 @@ use crate::vault::Vault;
 use std::path::{Path, PathBuf};
 
 fn vault(tag: &str) -> Vault {
-    let d = std::env::temp_dir().join(format!("shale-thread-{tag}-{}", std::process::id()));
-    let _ = std::fs::remove_dir_all(&d);
-    std::fs::create_dir_all(&d).unwrap();
+    let d = test_dir::TestDir::new(&format!("thread-{tag}"));
     Vault::open(&d).unwrap()
 }
 

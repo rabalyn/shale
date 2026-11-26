@@ -7,21 +7,19 @@ use crate::link_preview::{Content, Target};
 use crate::social::fake_server::FakeServer;
 use crate::ui_test_support::Headless;
 use eframe::egui::{self, text::CCursor, text::CCursorRange, Event, Key, Modifiers, Pos2, Rect};
-use std::path::{Path, PathBuf};
+use std::path::Path;
 
 const NOTE: &str = "plain words here\n\nSee [[Ideas#Second]] and [[Nothing]] and ![[pic.png]]\n";
 
 struct W {
     app: ShaleApp,
     hl: Headless,
-    dir: PathBuf,
+    dir: test_dir::TestDir,
 }
 
 impl W {
     fn new(tag: &str, note: &str) -> W {
-        let dir = std::env::temp_dir().join(format!("shale-linkpreview-{tag}-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&dir);
-        std::fs::create_dir_all(&dir).unwrap();
+        let dir = test_dir::TestDir::new(&format!("linkpreview-{tag}"));
         std::fs::write(dir.join("A.md"), note).unwrap();
         let mut ideas = String::from("# First\nfirst text\n\n## Second\n");
         for n in 1..=80 {
@@ -32,7 +30,7 @@ impl W {
         let mut png = Vec::new();
         image::DynamicImage::new_rgb8(8, 8).write_to(&mut std::io::Cursor::new(&mut png), image::ImageFormat::Png).unwrap();
         std::fs::write(dir.join("pic.png"), png).unwrap();
-        let mut app = ShaleApp::build(Options { screenshot: None, vault: Some(dir.clone()), view: None, keys: None }, false);
+        let mut app = ShaleApp::build(Options { screenshot: None, vault: Some(dir.to_path_buf()), view: None, keys: None }, false);
         app.cfg.vim_mode = true;
         app.cfg.date_prefix_new_notes = false;
         app.open(Path::new("A.md"), false);
@@ -104,12 +102,6 @@ impl W {
 
     fn view(&self) -> View {
         self.app.tabbar.tabs[self.app.tabbar.active].view.clone()
-    }
-}
-
-impl Drop for W {
-    fn drop(&mut self) {
-        let _ = std::fs::remove_dir_all(&self.dir);
     }
 }
 
@@ -190,13 +182,11 @@ fn edit_034_a_missing_note_and_a_picture_have_their_own_preview() {
 #[test]
 fn media_016_the_preview_of_an_outside_link_shows_the_picture_or_says_what_is_wrong() {
     use crate::media::outside::{Library, Outside};
-    let lib = std::env::temp_dir().join(format!("shale-outside-library-{}", std::process::id()));
-    let _ = std::fs::remove_dir_all(&lib);
-    std::fs::create_dir_all(&lib).unwrap();
+    let lib = test_dir::TestDir::new("outside-library");
     image::RgbaImage::from_pixel(40, 30, image::Rgba([200, 30, 30, 255])).save(lib.join("a.png")).unwrap();
     std::fs::write(lib.join("tone.wav"), b"x").unwrap();
     let mut w = W::new("outside", "[[@Media/a.png]] [[@Media/tone.wav]] [[@Media/gone.png]] [[@Nowhere/b.mp3]]\n");
-    w.app.cfg.media_libraries = vec![Library { name: "Media".into(), path: lib.clone() }];
+    w.app.cfg.media_libraries = vec![Library { name: "Media".into(), path: lib.to_path_buf() }];
     w.settle();
     w.cursor_at("a.png");
     w.shift_k();
@@ -215,7 +205,6 @@ fn media_016_the_preview_of_an_outside_link_shows_the_picture_or_says_what_is_wr
     w.cursor_at("b.mp3");
     w.shift_k();
     assert!(w.painted("Library “Nowhere” is not set up on this device"));
-    let _ = std::fs::remove_dir_all(&lib);
 }
 
 // spec: EDIT-035
@@ -469,12 +458,10 @@ fn edit_037_a_corner_and_an_edge_resize_the_preview_and_the_size_is_kept() {
 #[test]
 fn media_024_the_preview_of_an_outside_link_says_loading_while_the_drive_does_not_answer_and_then_shows_the_picture() {
     use crate::media::outside::{Library, Outside};
-    let lib = std::env::temp_dir().join(format!("shale-outside-held-{}", std::process::id()));
-    let _ = std::fs::remove_dir_all(&lib);
-    std::fs::create_dir_all(&lib).unwrap();
+    let lib = test_dir::TestDir::new("outside-held");
     image::RgbaImage::from_pixel(40, 30, image::Rgba([200, 30, 30, 255])).save(lib.join("a.png")).unwrap();
     let mut w = W::new("outside-held", "[[@Media/a.png]]\n");
-    w.app.cfg.media_libraries = vec![Library { name: "Media".into(), path: lib.clone() }];
+    w.app.cfg.media_libraries = vec![Library { name: "Media".into(), path: lib.to_path_buf() }];
     w.settle();
     let gate = std::sync::Arc::new(crate::media::look::tests::Gate::default());
     let g = gate.clone();
@@ -491,5 +478,4 @@ fn media_024_the_preview_of_an_outside_link_says_loading_while_the_drive_does_no
     w.looked();
     assert!(matches!(w.open().map(|o| &o.content), Some(Content::Outside(Outside::Found { abs, .. })) if *abs == lib.join("a.png")));
     assert!(!w.painted("Loading a.png…"));
-    let _ = std::fs::remove_dir_all(&lib);
 }

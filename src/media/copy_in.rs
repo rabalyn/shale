@@ -130,29 +130,22 @@ mod tests {
     const DATE: (i32, u32, u32) = (2026, 11, 22);
 
     struct Dirs {
-        root: PathBuf,
+        _root: test_dir::TestDir,
         vault: PathBuf,
         videos: PathBuf,
     }
 
     impl Dirs {
         fn new(tag: &str) -> Dirs {
-            let root = std::env::temp_dir().join(format!("shale-copyin-{tag}-{}", std::process::id()));
-            let _ = fs::remove_dir_all(&root);
+            let root = test_dir::TestDir::new(&format!("copyin-{tag}"));
             let (vault, videos) = (root.join("vault"), root.join("Videos"));
             fs::create_dir_all(&vault).unwrap();
             fs::create_dir_all(videos.join("2024")).unwrap();
-            Dirs { root, vault, videos }
+            Dirs { _root: root, vault, videos }
         }
 
         fn libraries(&self) -> Vec<Library> {
             vec![Library { name: "Videos".into(), path: self.videos.clone() }]
-        }
-    }
-
-    impl Drop for Dirs {
-        fn drop(&mut self) {
-            let _ = fs::remove_dir_all(&self.root);
         }
     }
 

@@ -728,16 +728,11 @@ mod tests {
         let v = Vault::open(&dir).unwrap();
         let h = note_hits(&v, &Query::picker("banana")).into_iter().find(|h| h.title.starts_with("xxx")).unwrap();
         assert!(h.marks.is_empty() && h.title.chars().count() == 120);
-        let _ = std::fs::remove_dir_all(&dir);
     }
 
     // each call gets its own folder: tests run in parallel and each deletes its folder at the end
-    fn fixture() -> (Vault, std::path::PathBuf) {
-        static NEXT: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
-        let n = NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-        let dir = std::env::temp_dir().join(format!("shale-searchall-{}-{n}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&dir);
-        std::fs::create_dir_all(&dir).unwrap();
+    fn fixture() -> (Vault, test_dir::TestDir) {
+        let dir = test_dir::TestDir::new("searchall");
         std::fs::write(dir.join("Fruit.md"), "# Fruit\nI like banana bread\nand a Banana split\nbanana 3\nbanana 4\n").unwrap();
         std::fs::write(dir.join("banana plans.md"), "# Plans\nnothing here\n").unwrap();
         std::fs::write(dir.join("Other.md"), "cherry\n").unwrap();
@@ -760,7 +755,7 @@ mod tests {
     // spec: NAV-022
     #[test]
     fn notes_give_lines_and_names() {
-        let (v, dir) = fixture();
+        let (v, _dir) = fixture();
         let hits = note_hits(&v, &Query::picker("banana"));
         let rows: Vec<(String, String)> = hits.iter().map(|h| (h.title.clone(), h.detail.clone())).collect();
         let by_name = ("banana plans".to_string(), "name".to_string());
@@ -774,26 +769,24 @@ mod tests {
         assert!(matches!(&name.action, Action::Open { rel, .. } if rel == std::path::Path::new("banana plans.md")));
         assert_eq!(note_hits(&v, &Query::picker("ban*ead")).len(), 1, "a wildcard");
         assert!(note_hits(&v, &Query::picker("*")).is_empty() && note_hits(&v, &Query::picker(" ?? ")).is_empty() && note_hits(&v, &Query::picker("")).is_empty());
-        let _ = std::fs::remove_dir_all(&dir);
     }
 
     // spec: NAV-022, QUERY-004
     #[test]
     fn a_single_text_term_finds_what_the_same_term_in_a_tree_finds() {
-        let (v, dir) = fixture();
+        let (v, _dir) = fixture();
         let rows = |q: &str| note_hits(&v, &Query::picker(q)).into_iter().map(|h| (h.title, h.detail, h.marks)).collect::<Vec<_>>();
         for word in ["banana", "ban*ead", "cherry", "plans", "nothing", "zzz"] {
             // two terms make a tree: the notes are matched first, then their lines are read
             assert_eq!(rows(word), rows(&format!("{word} OR {word}")), "{word}");
         }
         assert!(rows("zzz").is_empty(), "a note without the text has no hit, not even for itself");
-        let _ = std::fs::remove_dir_all(&dir);
     }
 
     // spec: QUERY-010
     #[test]
     fn a_single_text_term_pays_for_its_notes_and_stops_at_the_budget() {
-        let (v, dir) = fixture();
+        let (v, _dir) = fixture();
         let notes = v.search_snapshot();
         let query = Query::picker("zzz");
         let checked = query.check();
@@ -806,13 +799,12 @@ mod tests {
         let mut run = Run::new(&notes, &cancelled, Budget::standard());
         scan_notes(&notes, &query, expr, &mut run);
         assert_eq!(run.stopped, Some(Stop::Cancelled));
-        let _ = std::fs::remove_dir_all(&dir);
     }
 
     // spec: QUERY-003
     #[test]
     fn the_day_is_asked_of_the_clock_only_by_a_query_with_a_due_term() {
-        let (v, dir) = fixture();
+        let (v, _dir) = fixture();
         let notes = v.search_snapshot();
         for (q, asked) in [("banana", false), ("banana #x status:y path:z", false), ("due:overdue", true), ("banana due:<+3d", true)] {
             let query = Query::picker(q);
@@ -822,11 +814,10 @@ mod tests {
             scan_notes(&notes, &query, checked.expr().unwrap(), &mut run);
             assert_eq!(run.today.is_some(), asked, "{q}");
         }
-        let _ = std::fs::remove_dir_all(&dir);
     }
 
     /// The fixture with two notes that have properties, for the queries of QUERY-002.
-    fn properties_fixture() -> (Vault, std::path::PathBuf) {
+    fn properties_fixture() -> (Vault, test_dir::TestDir) {
         let (_, dir) = fixture();
         std::fs::write(dir.join("Task.md"), "---\nstatus: doing\n---\nbanana task\nmore banana\n").unwrap();
         std::fs::write(dir.join("Idle.md"), "---\nstatus: todo\n---\nbanana idle\n").unwrap();
@@ -836,7 +827,7 @@ mod tests {
     // spec: QUERY-002, QUERY-004
     #[test]
     fn query_004_fields_select_notes_and_text_terms_find_the_lines_inside_them() {
-        let (v, dir) = properties_fixture();
+        let (v, _dir) = properties_fixture();
         let rows = |q: &str| note_hits(&v, &Query::picker(q)).into_iter().map(|h| (h.title, h.detail)).collect::<Vec<_>>();
         let row = |t: &str, d: &str| (t.to_string(), d.to_string());
         assert_eq!(rows("status:doing banana"), [row("banana task", "Task  ·  line 4"), row("more banana", "Task  ·  line 5")], "the lines of the selected note only");
@@ -852,15 +843,12 @@ mod tests {
         assert!(rows("(banana").is_empty() && rows("banana AND").is_empty(), "a query that is refused finds nothing");
         // what the sidebar and the picker had before: one text, lines, names
         assert_eq!(rows("banana plans"), [row("banana plans", "name")], "a run of words is one phrase");
-        let _ = std::fs::remove_dir_all(&dir);
     }
 
     // spec: QUERY-031
     #[test]
     fn query_031_the_sidebar_and_the_picker_find_orphans_and_notes_without_backlinks() {
-        let dir = std::env::temp_dir().join(format!("shale-orphan-hits-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&dir);
-        std::fs::create_dir_all(&dir).unwrap();
+        let dir = test_dir::TestDir::new("orphan-hits");
         for (name, text) in [("Hub.md", "to [[Leaf]]\n"), ("Leaf.md", "leaf\n"), ("Alone.md", "alone\n")] {
             std::fs::write(dir.join(name), text).unwrap();
         }
@@ -875,13 +863,12 @@ mod tests {
             assert_eq!(titles("no-backlinks"), ["Alone", "Hub"]);
             assert_eq!(titles("NOT orphan AND NOT no-backlinks"), ["Leaf"]);
         }
-        let _ = std::fs::remove_dir_all(&dir);
     }
 
     // spec: QUERY-005
     #[test]
     fn query_005_a_prefix_still_chooses_the_sources_and_the_rest_is_the_language() {
-        let (v, dir) = properties_fixture();
+        let (v, _dir) = properties_fixture();
         let db = mail_db_with(&[("Banana order".into(), 10)]);
         let posts = PostIndex::in_memory();
         let ctx = Ctx { vault: &v, mail: Some(&db), posts: &posts };
@@ -890,13 +877,12 @@ mod tests {
         let hits = all_hits(&ctx, &q);
         assert_eq!(hits.iter().map(|h| h.title.as_str()).collect::<Vec<_>>(), ["banana task", "more banana"]);
         assert_eq!(all_hits(&ctx, &Query::picker("m: subject:banana")).iter().map(|h| h.title.as_str()).collect::<Vec<_>>(), ["Banana order"], "a prefix, then a field of mail");
-        let _ = std::fs::remove_dir_all(&dir);
     }
     // spec: QUERY-006, QUERY-031
     // spec: QUERY-006
     #[test]
     fn query_006_a_source_without_the_field_is_skipped_and_says_so() {
-        let (v, dir) = properties_fixture();
+        let (v, _dir) = properties_fixture();
         let db = mail_db_with(&[("Banana order".into(), 10)]);
         let mut posts = PostIndex::in_memory();
         let mut p = post("p1", "ada", crate::calendar::time::now() - 3600, None);
@@ -931,7 +917,6 @@ mod tests {
         r.refresh(&mut w, &ask("x", (1, 1), false, false, Selection::ALL), here(|| found));
         assert_eq!(r.skipped(Selection::only(Kind::Mail)).map(Skipped::message).collect::<Vec<_>>(), ["Mail: `status:` not supported"]);
         assert_eq!(r.skipped(Selection::only(Kind::Notes)).count(), 0);
-        let _ = std::fs::remove_dir_all(&dir);
     }
 
     // spec: QUERY-010
@@ -957,7 +942,6 @@ mod tests {
         assert!(r.stopped_early());
         r.refresh(&mut w, &ask("y", (1, 1), false, false, Selection::ALL), here(|| partial));
         assert!(!r.stopped_early(), "a new list is complete again");
-        let _ = std::fs::remove_dir_all(&dir);
     }
 
     // spec: QUERY-008
@@ -973,14 +957,13 @@ mod tests {
         assert_eq!(r.hits().len(), 1, "the last valid list stays");
         assert!(!r.is_pending());
         // a query on its way, for a text that was valid, is not given up
-        let (v, dir) = fixture();
+        let (v, _dir) = fixture();
         let posts = PostIndex::in_memory();
         let ctx = Ctx { vault: &v, mail: None, posts: &posts };
         let queue = |w: &mut SearchWorker| Start::Queued(w.submit(Slot::PICKER, Request::new(&ctx, &Query::picker("b"))));
         assert_eq!(r.refresh(&mut w, &ask("b", (1, 1), false, true, Selection::ALL), queue), Refreshed::Waits);
         assert!(r.is_pending());
         assert_eq!(r.refresh(&mut w, &invalid, never), Refreshed::Waits, "it is still on its way");
-        let _ = std::fs::remove_dir_all(&dir);
     }
 
     // spec: JOB-038
@@ -998,7 +981,7 @@ mod tests {
         let mut r = Results::default();
         let hits = || Found { hits: vec![hit(NOTES, "a")], ..Default::default() };
         r.refresh(&mut w, &ask("a", (1, 1), false, false, Selection::ALL), here(hits));
-        let (v, dir) = fixture();
+        let (v, _dir) = fixture();
         let posts = PostIndex::in_memory();
         let ctx = Ctx { vault: &v, mail: None, posts: &posts };
         let asked = std::cell::Cell::new(0);
@@ -1026,23 +1009,21 @@ mod tests {
         assert_eq!(asked.get(), 2);
         assert!(r.is_pending());
         w.cancel(Slot::PICKER);
-        let _ = std::fs::remove_dir_all(&dir);
     }
 
     // spec: QUERY-007
     #[test]
     fn query_007_the_check_of_the_view_goes_with_the_query_to_the_search() {
-        let (v, dir) = properties_fixture();
+        let (v, _dir) = properties_fixture();
         let checked = Checked::search("status:doing", Prefixes::default());
         let q = Query::picker("something else entirely").with_checked(&checked);
         assert_eq!(note_hits(&v, &q).len(), 1, "the query that was checked is the one that runs");
-        let _ = std::fs::remove_dir_all(&dir);
     }
 
     // spec: NAV-022, NAV-024, NAV-023
     #[test]
     fn the_groups_come_in_order_with_what_each_index_finds() {
-        let (v, dir) = fixture();
+        let (v, _dir) = fixture();
         let db = mail_db_with(&[("Banana order".into(), 10), ("Bananas again".into(), 20), ("Unrelated".into(), 30)]);
         let mut posts = PostIndex::in_memory();
         let mut p = post("p1", "ada", crate::calendar::time::now() - 3600, None);
@@ -1075,13 +1056,12 @@ mod tests {
         let db = mail_db_with(&many);
         let ctx = Ctx { vault: &v, mail: Some(&db), posts: &posts };
         assert_eq!(all_hits(&ctx, &Query::picker("banana")).iter().filter(|h| h.group == MAIL).count(), GROUP_LIMIT);
-        let _ = std::fs::remove_dir_all(&dir);
     }
 
     // spec: NAV-050, NAV-052
     #[test]
     fn a_prefix_and_the_buttons_choose_the_listed_sources_and_every_source_is_counted() {
-        let (v, dir) = fixture();
+        let (v, _dir) = fixture();
         let db = mail_db_with(&[("Banana order".into(), 10), ("Banana again".into(), 20)]);
         let mut posts = PostIndex::in_memory();
         let mut p = post("p1", "ada", crate::calendar::time::now() - 3600, None);
@@ -1117,7 +1097,6 @@ mod tests {
         let ctx2 = Ctx { vault: &v, mail: None, posts: &posts };
         assert_eq!(search(&ctx2, &Query::picker("banana")).counts.unwrap().get(Kind::Mail), 0);
         assert!(all_hits(&ctx2, &Query::picker("m:banana")).is_empty());
-        let _ = std::fs::remove_dir_all(&dir);
     }
 
     /// What a view asks in one frame, for a test.
@@ -1155,7 +1134,7 @@ mod tests {
     // spec: DEV-031
     #[test]
     fn dataflow_vault_search() {
-        let (v, dir) = fixture();
+        let (v, _dir) = fixture();
         let db = mail_db_with(&[("Banana order".into(), 10)]);
         let mut posts = PostIndex::in_memory();
         let mut p = post("p1", "ada", crate::calendar::time::now() - 3600, None);
@@ -1166,7 +1145,6 @@ mod tests {
             assert!(!all_hits(&ctx, &Query::picker("banana")).is_empty());
         });
         crate::dataflow::verify(&std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("docs/dataflow/vault-search.md"), "vault_search", &crate::dataflow::render_mermaid(&flow));
-        let _ = std::fs::remove_dir_all(&dir);
     }
 
     fn hit(group: &'static str, rel: &str) -> Hit {
@@ -1220,7 +1198,6 @@ mod tests {
         let ctx = Ctx { vault: &v, mail: Some(&db), posts: &posts };
         let groups = |q: Query| all_hits(&ctx, &q).iter().map(|h| h.group).collect::<std::collections::BTreeSet<_>>();
         assert_eq!(groups(Query::picker("ban*")), groups(Query::sidebar("ban*")));
-        let _ = std::fs::remove_dir_all(&dir);
     }
 
     // spec: NAV-024
@@ -1237,7 +1214,6 @@ mod tests {
         std::fs::write(dir.join("Minified.md"), early).unwrap();
         let v = Vault::open(&dir).unwrap();
         assert_eq!(note_hits(&v, &Query::sidebar("nee*")).into_iter().filter(|h| h.detail.starts_with("Minified")).count(), 1, "inside the first 2000 characters it is found");
-        let _ = std::fs::remove_dir_all(&dir);
     }
 
     // spec: NAV-024

@@ -156,7 +156,7 @@ pub(crate) struct W {
     pub app: ShaleApp,
     pub ctx: egui::Context,
     t: f64,
-    pub dir: PathBuf,
+    pub dir: test_dir::TestDir,
 }
 
 pub(crate) fn feed_posts(prefix: &str, n: usize) -> Vec<Post> {
@@ -174,11 +174,9 @@ pub(crate) fn list() -> FeedRef {
 impl W {
     /// A window on a small vault with the demo account; both feeds hold 40 short posts.
     pub fn new(tag: &str) -> W {
-        let dir = std::env::temp_dir().join(format!("shale-socialui-{tag}-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&dir);
-        std::fs::create_dir_all(&dir).unwrap();
+        let dir = test_dir::TestDir::new(&format!("socialui-{tag}"));
         std::fs::write(dir.join("Welcome.md"), "# Welcome\n").unwrap();
-        let mut app = ShaleApp::build(Options { screenshot: None, vault: Some(dir.clone()), view: None, keys: None }, false);
+        let mut app = ShaleApp::build(Options { screenshot: None, vault: Some(dir.to_path_buf()), view: None, keys: None }, false);
         let entry = demo::account();
         app.cfg.social_accounts = vec![entry.clone()];
         app.social.load_demo(&entry);
@@ -286,12 +284,6 @@ impl W {
     /// The screen y of the post at `index` of the list shown.
     pub fn y(&self, index: usize) -> f32 {
         self.rect(&format!("save:{index}")).min.y
-    }
-}
-
-impl Drop for W {
-    fn drop(&mut self) {
-        let _ = std::fs::remove_dir_all(&self.dir);
     }
 }
 
@@ -632,16 +624,16 @@ fn open_feed_tabs_come_back_and_an_old_state_file_still_loads() {
     let saved = std::fs::read_to_string(w.dir.join(".shale/state.json")).unwrap();
     assert!(saved.contains("\"tabs\"") && saved.contains("list:1"), "{saved}");
     // the next start: note tab first, then the feeds
-    let mut again = ShaleApp::build(Options { screenshot: None, vault: Some(w.dir.clone()), view: None, keys: None }, false);
+    let mut again = ShaleApp::build(Options { screenshot: None, vault: Some(w.dir.to_path_buf()), view: None, keys: None }, false);
     again.cfg.social_accounts = vec![demo::account()];
-    again.open_vault(&w.dir.clone());
+    again.open_vault(&w.dir);
     assert_eq!(again.tabbar.tabs.iter().map(|t| t.view.clone()).collect::<Vec<_>>(), vec![View::Social(Some(home())), View::Note(PathBuf::from("Welcome.md")), View::Social(Some(list()))], "every tab comes back in its place");
     // an old state file (no open_feeds) and a feed of an account that is gone
     for (json, feeds) in [(r#"{"version": 1, "open_files": ["Welcome.md"]}"#, 0), (r#"{"version": 1, "open_files": ["Welcome.md"], "open_feeds": [{"account": "gone", "feed": "home"}]}"#, 0)] {
         crate::fsutil::write_atomic(&w.dir.join(".shale/state.json"), json.as_bytes()).unwrap();
-        let mut old = ShaleApp::build(Options { screenshot: None, vault: Some(w.dir.clone()), view: None, keys: None }, false);
+        let mut old = ShaleApp::build(Options { screenshot: None, vault: Some(w.dir.to_path_buf()), view: None, keys: None }, false);
         old.cfg.social_accounts = vec![demo::account()];
-        old.open_vault(&w.dir.clone());
+        old.open_vault(&w.dir);
         assert_eq!(old.tabbar.tabs.len(), 1 + feeds, "{json}");
         assert!(matches!(old.tabbar.tabs[0].view, View::Note(_)));
     }
@@ -654,7 +646,7 @@ fn notes_a_drawing_and_feeds_tabs_come_back_in_one_order_with_their_pins() {
     std::fs::write(w.dir.join("Ideas.md"), "# Ideas\n").unwrap();
     std::fs::write(w.dir.join("Sketch.excalidraw"), crate::drawing::SAMPLE_SCENE).unwrap();
     // a vault opened again knows the new files (and starts with the Welcome note only)
-    let dir = w.dir.clone();
+    let dir = w.dir.to_path_buf();
     w.app.open_vault(&dir);
     w.app.open(std::path::Path::new("Sketch.excalidraw"), true);
     w.app.open_feed(home(), true);
@@ -667,9 +659,9 @@ fn notes_a_drawing_and_feeds_tabs_come_back_in_one_order_with_their_pins() {
     let order: Vec<View> = w.app.tabbar.tabs.iter().map(|t| t.view.clone()).collect();
     assert_eq!(order[..2], [View::Drawing(PathBuf::from("Sketch.excalidraw")), View::Social(Some(list()))]);
     w.app.vdata.save().unwrap();
-    let mut again = ShaleApp::build(Options { screenshot: None, vault: Some(w.dir.clone()), view: None, keys: None }, false);
+    let mut again = ShaleApp::build(Options { screenshot: None, vault: Some(w.dir.to_path_buf()), view: None, keys: None }, false);
     again.cfg.social_accounts = vec![demo::account()];
-    again.open_vault(&w.dir.clone());
+    again.open_vault(&w.dir);
     let got: Vec<(View, bool)> = again.tabbar.tabs.iter().map(|t| (t.view.clone(), t.pinned)).collect();
     let want: Vec<(View, bool)> = w.app.tabbar.tabs.iter().map(|t| (t.view.clone(), t.pinned)).collect();
     assert_eq!(got, want);

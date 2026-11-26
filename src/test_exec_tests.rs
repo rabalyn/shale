@@ -2,14 +2,10 @@
 //! threads fork (DEV-040).
 
 use crate::test_exec::write_script;
-use std::path::PathBuf;
 use std::process::Command;
 
-fn temp(tag: &str) -> PathBuf {
-    let d = std::env::temp_dir().join(format!("shale-test-exec-{tag}-{}", std::process::id()));
-    let _ = std::fs::remove_dir_all(&d);
-    std::fs::create_dir_all(&d).unwrap();
-    d
+fn temp(tag: &str) -> test_dir::TestDir {
+    test_dir::TestDir::new(&format!("test-exec-{tag}"))
 }
 
 // spec: DEV-040
@@ -23,14 +19,14 @@ fn dev_040_the_script_is_started_once_without_its_lines_and_then_runs_them() {
     let out = Command::new(&script).arg("one").output().unwrap();
     assert!(out.status.success(), "{out:?}");
     assert_eq!(std::fs::read_to_string(&mark).unwrap(), "one\n");
-    let _ = std::fs::remove_dir_all(&d);
 }
 
 // spec: DEV-040
 #[test]
 #[should_panic(expected = "a test script starts with #!/bin/sh")]
 fn dev_040_a_script_for_another_interpreter_is_refused() {
-    write_script(&temp("refused").join("tool"), "#!/usr/bin/env python3\nprint(1)\n");
+    // refused before anything is written, so no folder is needed
+    write_script(std::path::Path::new("tool"), "#!/usr/bin/env python3\nprint(1)\n");
 }
 
 // spec: DEV-040
@@ -50,7 +46,7 @@ fn dev_040_a_script_is_never_busy_while_other_threads_fork() {
         .collect();
     let writers: Vec<_> = (0..4)
         .map(|n| {
-            let d = d.clone();
+            let d = d.to_path_buf();
             std::thread::spawn(move || {
                 for i in 0..40 {
                     let script = d.join(format!("tool-{n}-{i}"));
@@ -68,5 +64,4 @@ fn dev_040_a_script_is_never_busy_while_other_threads_fork() {
     for f in forkers {
         f.join().unwrap();
     }
-    let _ = std::fs::remove_dir_all(&d);
 }
