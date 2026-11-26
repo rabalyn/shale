@@ -1,0 +1,356 @@
+//! Callouts in the editor (EDIT-160), driven in the whole window with real clicks and key presses.
+
+use crate::app::{Options, ShaleApp};
+use crate::callout::{palette::tokens, Kind};
+use crate::markdown;
+use crate::ui_test_support::Headless;
+use eframe::egui::{self, text::CCursor, text::CCursorRange, Color32, Event, Key, Modifiers, PointerButton, Rect};
+use std::path::Path;
+
+const NOTE: &str = "Welcome.md";
+const CTRL: Modifiers = Modifiers { alt: false, ctrl: true, shift: false, mac_cmd: false, command: true };
+const SHIFT: Modifiers = Modifiers { alt: false, ctrl: false, shift: true, mac_cmd: false, command: false };
+
+/// Lines: 0 Intro, 1 blank, 2 the head (folded), 3 and 4 its body, 5 blank, 6 After.
+const FOLDED: &str = "Intro\n\n> [!warning]- Careful\n> hidden body\n> second line\n\nAfter the callout\n";
+
+struct Fx {
+    app: ShaleApp,
+    hl: Headless,
+    _dir: test_dir::TestDir,
+    /// Holds the sync tree lock, so the autosave stamps nothing into the buffer in the middle of a test.
+    _tree: Option<crate::gitsync::TreeGuard>,
+}
+
+impl Fx {
+    fn new(tag: &str, text: &str) -> Fx {
+        let dir = test_dir::TestDir::new(&format!("callout-editor-{tag}"));
+        crate::vault::write_sample_vault(&dir).unwrap();
+        let mut app = ShaleApp::build(Options { screenshot: None, vault: Some(dir.to_path_buf()), view: None, keys: None }, false);
+        app.keymap = crate::keys::Keymap::from_overrides_for(&app.cfg.keybindings, false);
+        app.cfg.cursor_blink = false;
+        app.cfg.live_preview = true;
+        app.open(Path::new(NOTE), false);
+        let mut hl = Headless::new();
+        hl.frames(&mut app, 4);
+        app.notes.get_mut(Path::new(NOTE)).unwrap().text = text.to_string();
+        hl.frames(&mut app, 3);
+        let _tree = app.sync.tree.try_hold().expect("a new window has the tree lock free");
+        let mut fx = Fx { app, hl, _dir: dir, _tree: Some(_tree) };
+        // the cursor below the callout, the keyboard in the text
+        fx.put_cursor(text.chars().count());
+        fx
+    }
+
+    fn frames(&mut self, n: usize) {
+        self.hl.frames(&mut self.app, n);
+    }
+
+    fn text(&self) -> String {
+        self.app.notes.get(Path::new(NOTE)).unwrap().text.clone()
+    }
+
+    fn editor(&self) -> &crate::editor::NoteEditor {
+        &self.app.tabbar.tabs[self.app.tabbar.active].editor
+    }
+
+    fn editor_id(&self) -> egui::Id {
+        self.editor().id
+    }
+
+    fn press(&mut self, key: Key, modifiers: Modifiers) {
+        for pressed in [true, false] {
+            self.hl.frame(&mut self.app, vec![Event::Key { key, physical_key: None, pressed, repeat: false, modifiers }]);
+        }
+        self.frames(3);
+    }
+
+    fn type_text(&mut self, s: &str) {
+        self.hl.frame(&mut self.app, vec![Event::Text(s.to_string())]);
+        self.frames(3);
+    }
+
+    /// The text box has the keyboard with the cursor at this char.
+    fn put_cursor(&mut self, at: usize) {
+        self.select(at, at);
+    }
+
+    fn select(&mut self, from: usize, to: usize) {
+        let id = self.editor_id();
+        self.app.tabbar.tabs[self.app.tabbar.active].editor.request_focus = true;
+        self.frames(3);
+        let mut st = egui::text_edit::TextEditState::load(self.hl.ctx(), id).unwrap_or_default();
+        st.cursor.set_char_range(Some(CCursorRange::two(CCursor::new(from), CCursor::new(to))));
+        st.store(self.hl.ctx(), id);
+        self.frames(3);
+    }
+
+    fn range(&self) -> (usize, usize) {
+        let r = egui::text_edit::TextEditState::load(self.hl.ctx(), self.editor_id()).and_then(|st| st.cursor.char_range()).unwrap();
+        (r.primary.index.0, r.secondary.index.0)
+    }
+
+    fn cursor(&self) -> usize {
+        self.range().0
+    }
+
+    fn selected(&self) -> String {
+        let (p, s) = self.range();
+        self.text().chars().skip(p.min(s)).take(p.max(s) - p.min(s)).collect()
+    }
+
+    /// The char where line `n` starts, and where it ends.
+    fn line_start(&self, n: usize) -> usize {
+        let t = self.text();
+        markdown::byte_to_char(&t, markdown::line_start_byte(&t, n))
+    }
+
+    fn line_end(&self, n: usize) -> usize {
+        let t = self.text();
+        self.line_start(n) + t.split('\n').nth(n).unwrap().chars().count()
+    }
+
+    /// The height of each row of the laid-out note (a row per line: nothing here wraps).
+    fn heights(&self) -> Vec<f32> {
+        self.editor().last_layout.clone().unwrap().0.rows.iter().map(|r| r.row.size.y).collect()
+    }
+
+    fn widget(&self, head: usize) -> super::callout_ui::Widget {
+        self.editor().callouts.widgets.iter().find(|w| w.head == head).cloned().unwrap_or_else(|| panic!("no callout at line {head}: {:?}", self.editor().callouts.widgets))
+    }
+
+    fn click(&mut self, r: Rect) {
+        self.hl.click(&mut self.app, r.center(), PointerButton::Primary);
+        self.frames(3);
+    }
+
+    /// The format of the section of the laid-out text that holds `needle`.
+    fn format_of(&self, needle: &str) -> (egui::text::TextFormat, f32) {
+        let galley = self.editor().last_layout.clone().unwrap().0;
+        let at = galley.job.text.find(needle).unwrap_or_else(|| panic!("no {needle:?} in the laid-out text"));
+        let s = galley.job.sections.iter().find(|s| s.byte_range.start.0 <= at && at < s.byte_range.end.0).unwrap();
+        (s.format.clone(), s.leading_space)
+    }
+
+    fn painted(&self, text: &str) -> bool {
+        self.hl.text.iter().any(|(t, _)| t == text)
+    }
+}
+
+fn filled(fx: &Fx, fill: Color32) -> bool {
+    fx.hl.rects.iter().any(|(_, c)| *c == fill)
+}
+
+// spec: EDIT-160
+#[test]
+fn edit_160_a_callout_has_the_bar_and_the_tint_of_its_type_and_a_bold_title_in_the_colour_of_the_type() {
+    let mut fx = Fx::new("bar", "Intro\n\n> [!warning] Careful\n> the body\n\n> [!bug] Other\n> more\n\nAfter\n");
+    let (warning, bug) = (tokens(&crate::theme::palette(), Kind::Warning), tokens(&crate::theme::palette(), Kind::Bug));
+    for t in [warning, bug] {
+        assert!(filled(&fx, t.tint) && filled(&fx, t.bar), "the tint and the bar of the type: {:?}", fx.hl.rects);
+    }
+    // the box reaches from the head to the last line of the body
+    let area = fx.widget(2).area;
+    let body = fx.editor().last_layout.clone().unwrap().0.rows[3].rect();
+    assert!(area.height() > body.height() * 1.8, "two rows: {area:?}");
+    // the title is bold in the colour of the type
+    let (title, _) = fx.format_of("Careful");
+    assert_eq!(title.color, warning.title);
+    assert!(fx.widget(5).area.min.y > area.max.y, "a box of its own");
+    // no preview, no hiding: the bar and the tint stay
+    fx.app.cfg.live_preview = false;
+    fx.frames(3);
+    assert!(filled(&fx, warning.tint) && filled(&fx, warning.bar));
+}
+
+// spec: EDIT-160
+#[test]
+fn edit_160_the_marker_hides_while_the_cursor_is_elsewhere_and_shows_in_the_title_line_with_the_room_for_the_icon_gone() {
+    let mut fx = Fx::new("marker", "Intro\n\n> [!warning]- Careful\n> body\n\nAfter\n");
+    let (marker, _) = fx.format_of("[!warning]-");
+    assert_eq!(marker.color, Color32::TRANSPARENT, "hidden away from the cursor");
+    let (_, room) = fx.format_of("Careful");
+    assert!(room > 0.0, "the room for the icon before the title");
+    // the cursor in the title line: the marker as written, so that the mark can be typed by hand
+    fx.put_cursor(fx.line_end(2));
+    let (marker, _) = fx.format_of("[!warning]-");
+    assert_ne!(marker.color, Color32::TRANSPARENT, "shown with the cursor in the line");
+    let (_, room) = fx.format_of("Careful");
+    assert_eq!(room, 0.0, "no icon on a raw line");
+    // the chevron stays in both states
+    assert!(fx.widget(2).chevron.is_some());
+    // away from it the marker hides again
+    fx.put_cursor(fx.line_end(5));
+    assert_eq!(fx.format_of("[!warning]-").0.color, Color32::TRANSPARENT);
+}
+
+// spec: EDIT-160
+#[test]
+fn edit_160_a_callout_with_no_title_shows_the_name_of_its_type_after_the_icon() {
+    let fx = Fx::new("untitled", "> [!tip]+\n> text\n\nAfter\n");
+    assert!(fx.painted("Tip"), "the default title of the type: {:?}", fx.hl.text);
+    let de = Fx::new("untitled-de", "---\nlanguage: de\n---\n> [!tip]\n> text\n\nAfter\n");
+    assert!(de.painted("Tipp"), "in the language of the note");
+}
+
+// spec: EDIT-160
+#[test]
+fn edit_160_only_a_callout_with_a_mark_has_a_chevron_and_one_without_never_hides_lines() {
+    let fx = Fx::new("chevron", "> [!note] Plain\n> one\n> two\n\n> [!tip]+ Open\n> a\n> b\n\n> [!bug]- Shut\n> c\n> d\n\nAfter\n");
+    assert!(fx.widget(0).chevron.is_none() && fx.widget(0).dots.is_none(), "no mark: no chevron");
+    assert!(fx.widget(4).chevron.is_some() && fx.widget(4).dots.is_none(), "open: a chevron, all lines");
+    assert!(fx.widget(8).chevron.is_some() && fx.widget(8).dots.is_some(), "closed: a chevron and the dots");
+    let h = fx.heights();
+    assert!(h[..9].iter().all(|h| *h > 1.0), "the lines of the first two stay: {h:?}");
+    assert!(h[9] > 1.0 && h[10] < 1.0, "the closed one keeps one row and hides the rest: {h:?}");
+}
+
+// spec: EDIT-160
+#[test]
+fn edit_160_a_folded_body_is_one_dimmed_row_of_dots_under_the_title() {
+    let fx = Fx::new("dots", FOLDED);
+    let h = fx.heights();
+    assert!(h[3] > 1.0 && h[4] < 1.0, "the first line of the body keeps its row, the next has no height: {h:?}");
+    assert!(fx.painted("\u{2026}"), "the dots are painted");
+    let (galley, pos) = fx.editor().last_layout.clone().unwrap();
+    let dots = fx.hl.text.iter().find(|(t, _)| t == "\u{2026}").unwrap().1;
+    let row = galley.rows[3].rect().translate(pos.to_vec2());
+    assert!(dots.y >= row.min.y - 2.0 && dots.y <= row.max.y, "on the row of the first body line: {dots:?} {row:?}");
+    // the text of the body is not painted
+    assert!(!fx.painted("hidden body") && !fx.painted("second line"));
+}
+
+// spec: EDIT-160
+#[test]
+fn edit_160_a_click_on_the_chevron_writes_the_other_mark_one_undo_step_each_and_shows_or_hides_the_body() {
+    let mut fx = Fx::new("chevron-click", FOLDED);
+    let chevron = fx.widget(2).chevron.unwrap();
+    fx.click(chevron);
+    assert_eq!(fx.text(), FOLDED.replace("[!warning]-", "[!warning]+"), "one character, nothing else");
+    assert!(fx.heights()[4] > 1.0, "the body shows");
+    assert!(fx.widget(2).dots.is_none());
+    let chevron = fx.widget(2).chevron.unwrap();
+    fx.click(chevron);
+    assert_eq!(fx.text(), FOLDED, "closed again");
+    assert!(fx.heights()[4] < 1.0);
+    // two clicks are two steps of Ctrl+Z, never merged
+    fx.press(Key::Z, CTRL);
+    assert_eq!(fx.text(), FOLDED.replace("[!warning]-", "[!warning]+"), "the second flip is undone");
+    fx.press(Key::Z, CTRL);
+    assert_eq!(fx.text(), FOLDED, "and the first");
+    // the note is changed like by typing: it is to be saved
+    assert!(fx.app.notes.get(Path::new(NOTE)).unwrap().dirty);
+}
+
+// spec: EDIT-160
+#[test]
+fn edit_160_a_click_on_the_dots_opens_the_callout() {
+    let mut fx = Fx::new("dots-click", FOLDED);
+    let dots = fx.widget(2).dots.unwrap();
+    fx.click(dots);
+    assert!(fx.text().contains("[!warning]+ Careful"), "{:?}", fx.text());
+    assert!(fx.heights()[4] > 1.0, "all the lines show");
+    assert!(!fx.painted("\u{2026}") && fx.widget(2).dots.is_none());
+    fx.press(Key::Z, CTRL);
+    assert_eq!(fx.text(), FOLDED, "one undo step");
+}
+
+// spec: EDIT-160
+#[test]
+fn edit_160_the_arrow_keys_jump_over_a_folded_body_and_typing_never_goes_into_it() {
+    let mut fx = Fx::new("arrows", FOLDED);
+    fx.put_cursor(fx.line_end(2));
+    fx.press(Key::ArrowDown, Modifiers::NONE);
+    assert_eq!(fx.cursor(), fx.line_start(5), "past the body, on the line after the callout");
+    fx.press(Key::ArrowUp, Modifiers::NONE);
+    assert_eq!(fx.cursor(), fx.line_end(2), "going back it stops at the end of the title");
+    fx.press(Key::ArrowDown, Modifiers::NONE);
+    fx.type_text("X");
+    assert_eq!(fx.text(), FOLDED.replacen("\n\nAfter", "\nX\nAfter", 1), "typed on the line after: the body is as it was");
+    assert!(fx.text().contains("> hidden body\n> second line\n"));
+}
+
+// spec: EDIT-160
+#[test]
+fn edit_160_a_selection_across_a_folded_callout_takes_its_hidden_lines_and_copy_and_cut_include_them() {
+    let mut fx = Fx::new("select", FOLDED);
+    fx.put_cursor(fx.line_end(2));
+    fx.press(Key::ArrowDown, SHIFT);
+    let selected = fx.selected();
+    assert!(selected.contains("> hidden body\n> second line"), "the hidden lines are selected: {selected:?}");
+    assert_eq!(fx.range().1, fx.line_end(2), "from where it began");
+    // copy
+    let out = fx.hl.frame(&mut fx.app, vec![Event::Copy]);
+    let copied: Vec<String> = out.platform_output.commands.iter().filter_map(|c| if let egui::OutputCommand::CopyText(s) = c { Some(s.clone()) } else { None }).collect();
+    assert_eq!(copied, vec![selected.clone()]);
+    // cut takes them out of the note
+    let out = fx.hl.frame(&mut fx.app, vec![Event::Cut]);
+    let cut: Vec<String> = out.platform_output.commands.iter().filter_map(|c| if let egui::OutputCommand::CopyText(s) = c { Some(s.clone()) } else { None }).collect();
+    fx.frames(3);
+    assert_eq!(cut, vec![selected]);
+    assert!(!fx.text().contains("hidden body"));
+}
+
+// spec: EDIT-160
+#[test]
+fn edit_160_select_all_leaves_the_callout_folded() {
+    let mut fx = Fx::new("all", FOLDED);
+    fx.press(Key::A, CTRL);
+    assert_eq!(fx.selected(), FOLDED);
+    assert_eq!(fx.text(), FOLDED, "nothing was opened");
+}
+
+// spec: EDIT-160
+#[test]
+fn edit_160_find_opens_a_folded_callout_that_holds_the_match_and_writes_the_mark() {
+    let mut fx = Fx::new("find", FOLDED);
+    fx.press(Key::F, CTRL);
+    fx.type_text("second");
+    fx.press(Key::Enter, Modifiers::NONE);
+    fx.frames(4);
+    assert!(fx.text().contains("[!warning]+ Careful"), "the mark was written: {:?}", fx.text());
+    assert!(fx.heights()[4] > 1.0, "the line of the match shows");
+    assert_eq!(fx.editor().find.matches().len(), 1);
+    // a match in the head or outside needs nothing
+    let mut fx = Fx::new("find-head", FOLDED);
+    fx.press(Key::F, CTRL);
+    fx.type_text("Careful");
+    fx.frames(3);
+    assert_eq!(fx.text(), FOLDED, "the title is not hidden");
+}
+
+// spec: EDIT-160, EDIT-012
+#[test]
+fn edit_160_go_to_line_opens_a_folded_callout_that_holds_the_line() {
+    let mut fx = Fx::new("goto", FOLDED);
+    fx.app.cfg.vim_mode = true;
+    fx.frames(3);
+    fx.put_cursor(0);
+    fx.press(Key::Escape, Modifiers::NONE);
+    fx.type_text(":5");
+    fx.press(Key::Enter, Modifiers::NONE);
+    fx.frames(3);
+    assert!(fx.text().contains("[!warning]+ Careful"), "{:?}", fx.text());
+    assert_eq!({ let t = fx.text(); crate::editor_preview::line_of(&t, markdown::char_to_byte(&t, fx.editor().vim.cursor)) }, 4, "the cursor is on the fifth line, in the open body");
+    assert!(fx.heights()[4] > 1.0);
+}
+
+// spec: EDIT-160
+#[test]
+fn edit_160_a_jump_of_the_cursor_into_the_body_opens_it_where_the_arrow_keys_skip_it() {
+    let mut fx = Fx::new("jump", FOLDED);
+    let to = fx.line_start(4);
+    fx.app.tabbar.tabs[fx.app.tabbar.active].editor.pending_cursor = Some(to);
+    fx.frames(4);
+    assert!(fx.text().contains("[!warning]+"), "{:?}", fx.text());
+    assert_eq!(fx.cursor(), to);
+}
+
+// spec: EDIT-160
+#[test]
+fn edit_160_a_callout_inside_a_folded_one_is_hidden_with_it() {
+    let fx = Fx::new("nested", "> [!note]- Outer\n> a\n> > [!tip]- Inner\n> > deep\n\nAfter\n");
+    let h = fx.heights();
+    assert!(h[1] > 1.0 && h[2] < 1.0 && h[3] < 1.0, "{h:?}");
+    assert_eq!(fx.editor().callouts.widgets.len(), 1, "the inner one is not drawn");
+}

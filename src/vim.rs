@@ -70,6 +70,8 @@ pub struct Effects {
     pub request_paste: bool,
     /// the cursor moved: scroll it into view
     pub moved: bool,
+    /// the cursor jumped to a line or a match (`:` + number, `/`), not a step: a callout that folds the target opens (EDIT-160)
+    pub jumped: bool,
     /// `gt`: follow the link under the cursor, as a click on it would
     pub follow_link: bool,
     /// `za` `zc` `zo` `zM` `zR`: do this to the folds (EDIT-078)
@@ -551,6 +553,7 @@ impl Vim {
                     self.cursor = if self.visual() { to } else { clamp_normal(&c, to) };
                 }
                 fx.moved |= self.cursor != before;
+                fx.jumped |= self.cursor != before;
             }
             _ => self.cmdline = Some((kind, line)),
         }

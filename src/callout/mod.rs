@@ -8,6 +8,9 @@
 
 #[cfg(test)]
 mod fold_tests;
+pub mod editor;
+#[cfg(test)]
+mod editor_tests;
 pub mod icons;
 pub mod model;
 pub mod palette;

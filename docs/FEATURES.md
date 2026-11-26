@@ -29,7 +29,12 @@ section of Settings → Keybindings that holds them.
   name of the type in the language of the note) and its body as note text, with callouts inside callouts. `-` after the type starts it
   folded, `+` open; a click on the title, or Enter and Space with it focused, folds it, and that **writes the other mark into the
   note** (one character, one undo step, saved like any edit). No mark: it cannot fold. A note that cannot be written (read-only, an
-  open conflict) folds in the view only and says so. The editor and the exports follow in the next phases.
+  open conflict) folds in the view only and says so. The exports follow in the next phases.
+- **Callouts in the editor** (#730, EDIT-160): the lines of a callout have the bar and the tint of its type, the title is bold with the
+  icon, and the `[!type]` marker hides while the cursor is outside the title line. A callout with a mark has a chevron at the start of
+  its title line; a click flips the mark in the note (an edit like typing, one undo step) and hides or shows the body, a folded body
+  is one dimmed `…` line (a click on it opens the callout). The arrow keys jump over it, a selection across it takes its hidden lines,
+  and find, vim-lite's `:` + number and a jump of the cursor open a folded callout that holds the target (writing `+`).
 - **Image carousel** (#711, EDIT-142, EDIT-143): a quote that starts `> [!carousel] Title` and whose other lines are each one
   picture (`> ![[a.png|Caption]]`, or `> ![alt](a.png)`) is shown in the reading view one picture at a time, at the size of its
   link, with its caption, the buttons *Previous image* and *Next image*, a dot per picture and "2 / 6"; ← and → go through
