@@ -10,9 +10,13 @@
 use std::ops::Deref;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::{Mutex, Once};
 
 /// Makes the names of the folders unique within this process (threads of one test binary).
 static COUNTER: AtomicUsize = AtomicUsize::new(0);
+
+/// The folders [`TestDir::for_process`] removes when the process ends.
+static AT_EXIT: Mutex<Vec<PathBuf>> = Mutex::new(Vec::new());
 
 /// A fresh, empty folder below `std::env::temp_dir()`, removed when the guard is dropped (kept
 /// when the test panics, for a look). Hold the guard for the duration of the test.
@@ -49,6 +53,30 @@ impl TestDir {
         let path = root.join(name);
         std::fs::create_dir_all(&path).expect("create the test folder");
         TestDir { root, path, keep: false }
+    }
+
+    /// A folder for the whole process (a static that must outlive any guard: the test home, a stub
+    /// `PATH` folder): `<temp>/shale-<tag>-<pid>-<n>` like [`TestDir::new`], removed when the process
+    /// ends normally (`atexit`; DEV-055). A process the harness kills leaves it behind.
+    pub fn for_process(tag: &str) -> PathBuf {
+        extern "C" {
+            fn atexit(callback: extern "C" fn()) -> i32;
+        }
+        extern "C" fn remove_all() {
+            if let Ok(paths) = AT_EXIT.lock() {
+                for p in paths.iter() {
+                    let _ = std::fs::remove_dir_all(p);
+                }
+            }
+        }
+        static REGISTER: Once = Once::new();
+        let path = TestDir::new(tag).keep();
+        REGISTER.call_once(|| {
+            // SAFETY: `atexit` is the C library's, and the callback is a plain `extern "C" fn`
+            let _ = unsafe { atexit(remove_all) };
+        });
+        AT_EXIT.lock().expect("the exit list").push(path.clone());
+        path
     }
 
     /// The folder.
