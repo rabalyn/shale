@@ -15,7 +15,7 @@ Open the folder `Thesis sample` of this guide (in the file list, or by [[Thesis 
 | `sample.bib` | The **bibliography**: four entries in BibLaTeX. |
 | `thesis-sample-speed.png` | The picture of the figure. |
 
-The thesis is made up: the question, the writers and the numbers are invented so that there is something to cite and measure. To use the sample for your own thesis, copy the folder into your vault, rename it, replace the text of the notes and the entries of `sample.bib`, and take out the paragraphs that start with "How this was written".
+The thesis is made up: the question, the writers and the numbers are invented so that there is something to cite and measure. To use the sample for your own thesis, copy the folder into your vault, rename it, replace the text of the notes and the entries of `sample.bib`, and take out the paragraphs that start with "How this was written". For remarks to yourself in a chapter ("check this figure", a to-do), use a comment, `%%like this%%`: the reading view and every export leave it out ([[Reading view]]).
 
 # The top note
 

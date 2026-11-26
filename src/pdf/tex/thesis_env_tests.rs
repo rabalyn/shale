@@ -224,7 +224,8 @@ fn compile_guide_sample(set: &SetInfo, kind_id: &str, given: &[(&str, &str)], fo
     let _ = std::fs::remove_dir_all(dir);
     let engine = container_engine(&mounted_root());
     let owned: Vec<(&str, &[u8])> = doc.files.iter().map(|(n, b)| (n.as_str(), b.as_slice())).collect();
-    let out = compile_with_set(&engine, set, "main.tex", &doc.tex, &owned, super::compile::Options { fonts: doc.fonts.clone(), ..patient() }).unwrap_or_else(|e| panic!("{kind_id}: LuaLaTeX failed: {e}\n{}\n--- main.tex:\n{}", e.log_tail, doc.tex));
+    let out = compile_with_set(&engine, set, "main.tex", &doc.tex, &owned, super::compile::Options { fonts: doc.fonts.clone(), ..patient() })
+        .unwrap_or_else(|e| panic!("{kind_id}: LuaLaTeX failed: {e}\n{}\n--- main.tex:\n{}", e.log_tail, doc.tex));
     assert!(out.output.warnings.is_empty() && doc.warnings.is_empty(), "{kind_id}: {:?} {:?}", out.output.warnings, doc.warnings);
     (page_texts(out.output.pdf).iter().map(|p| p.chars().filter(|c| !c.is_whitespace()).collect()).collect(), doc.tex)
 }

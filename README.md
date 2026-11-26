@@ -21,7 +21,8 @@ markdown files. Notes link to each other with `[[wiki links]]`.
   tables and more, and coloured highlights and font colours stored as plain `<mark>` / `<span>` HTML.
 - **A thesis bar**: a second row under it, off by default, with Insert citation, Insert reference, Label, the Insert,
   Part and Captions menus and Formula… (the formula builder); it shows with a setting, for a note with thesis
-  properties, or per tab. Every button is a definable action.
+  properties, or per tab. Every button is a definable action. The user guide has a complete **sample thesis** (chapters,
+  citations, numbered figures, tables and equations, an appendix, abbreviations) and a note on writing a thesis.
 - **Math**: `$E = mc^2$` and `$$…$$` are typeset in the text, the reading view, tables and the PDF export,
   by Shale itself with the bundled font STIX Two Math (no TeX needed). A formula can also be a **formula SVG**:
   a vector picture of the formula that holds its TeX, which any program shows; in Shale and in the exports it is the

@@ -301,7 +301,22 @@ fn dev_052_the_guide_has_a_sample_thesis_and_a_note_that_explains_it() {
         assert!(read(name).contains(&format!("thesis-part: {part}")), "{name} is {part}");
     }
     let chapters: String = ["01 Introduction.md", "02 Method.md", "03 Results.md"].iter().map(|n| read(n)).collect();
-    for want in ["[@knuth1984, p. 97]", "[see @ahrens2017]", "[@knuth1984; @lamport1994]", "[-@knuth1984]", "{#fig:speed}", "{#tbl:summary}", "{#eq:speed}", "{#sec:method}", "@fig:speed", "@tbl:summary", "@eq:speed", "@sec:method", "@abbr:pdf", "@gls:vault"] {
+    for want in [
+        "[@knuth1984, p. 97]",
+        "[see @ahrens2017]",
+        "[@knuth1984; @lamport1994]",
+        "[-@knuth1984]",
+        "{#fig:speed}",
+        "{#tbl:summary}",
+        "{#eq:speed}",
+        "{#sec:method}",
+        "@fig:speed",
+        "@tbl:summary",
+        "@eq:speed",
+        "@sec:method",
+        "@abbr:pdf",
+        "@gls:vault",
+    ] {
         assert!(chapters.contains(want), "the chapters use {want}");
     }
     assert!(!chapters.to_lowercase().contains("lorem ipsum"), "real sample content");

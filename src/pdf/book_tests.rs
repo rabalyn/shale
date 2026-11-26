@@ -985,7 +985,15 @@ fn dev_052_the_sample_thesis_of_the_guide_exports_as_a_book_without_a_warning() 
     assert_eq!(t.matches("Portable Document Format (PDF)").count(), 1, "the long form once: {t}");
     // the front matter comes first with roman page numbers, chapter 1 is page 1, the appendix follows the last chapter
     let page_of = |what: &str| pages.iter().position(|p| p.contains(what)).unwrap_or_else(|| panic!("{what:?} is on no page: {pages:?}"));
-    let (summary, declaration, preface, intro, results, appendix, references) = (page_of("This sample thesis asks"), page_of("I declare that"), page_of("This is a complete, very small thesis"), page_of("A thesis is a long text"), page_of("The difference of the means"), page_of("lists the invented writing speeds"), page_of("Ahrens, Sönke"));
+    let (summary, declaration, preface, intro, results, appendix, references) = (
+        page_of("This sample thesis asks"),
+        page_of("I declare that"),
+        page_of("This is a complete, very small thesis"),
+        page_of("A thesis is a long text"),
+        page_of("The difference of the means"),
+        page_of("lists the invented writing speeds"),
+        page_of("Ahrens, Sönke"),
+    );
     assert!(summary < declaration && declaration < preface && preface < intro && intro < results && results < appendix && appendix < references, "{pages:?}");
     assert!(pages[summary].ends_with(&crate::pdf::write::roman(summary + 1)), "{}", pages[summary]);
     assert!(pages[intro].contains("1 / "), "chapter 1 is page 1: {}", pages[intro]);
