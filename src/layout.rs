@@ -1078,6 +1078,7 @@ impl ShaleApp {
                             properties: self.cfg.properties_in_reader,
                             folds: Some(std::cell::RefCell::new(crate::fold_ui::ReaderFolds { ui: &mut tab.editor.fold, props: self.cfg.properties_in_editor })),
                             thesis: Some(thesis.clone()),
+                            formula_menu: true,
                         };
                         let shown = crate::fonts::with_area(ui, &fonts.rendered, |ui| reader::show(ui, &text, vault, &rel, &mut reader::Caches { scenes: &mut self.scenes, media: &self.media }, (base, dark), &extras));
                         if let Some(a) = shown {

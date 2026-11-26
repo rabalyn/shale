@@ -179,6 +179,7 @@ mod drops;
 #[cfg(all(test, target_os = "linux"))]
 mod drops_tests;
 pub(crate) mod export_fonts;
+mod formula_pick;
 mod git_ask;
 #[cfg(test)]
 mod git_ask_tests;
@@ -532,6 +533,8 @@ pub struct ShaleApp {
     /// a close or switch of the vault that waits for the running sync (VAULT-036, VAULT-037)
     pub(crate) pending_leave: Option<vault_close::PendingLeave>,
     pub modal: Option<Modal>,
+    /// where Copy as image of the formula menu puts its picture (EDIT-151): the system clipboard; a recorder in tests
+    pub(crate) formula_clipboard: Box<dyn crate::formula_menu::Clipboard>,
     /// The key registry with the user's changes (KEY-001…009).
     pub keymap: crate::keys::Keymap,
     pub actions: Vec<Action>,
@@ -782,6 +785,7 @@ impl ShaleApp {
             scenes: SceneCache::default(),
             media: crate::media::MediaPlayer::default(),
             modal: None,
+            formula_clipboard: Box::new(crate::formula_menu::System),
             actions: vec![],
             toasts: vec![],
             trashed: vec![],
@@ -3496,6 +3500,7 @@ impl ShaleApp {
         self.social_tick(ui.ctx());
         self.link_preview_ui(ui);
         self.modals(ui);
+        self.formula_menu_tick(ui.ctx());
         self.update_dialogs(ui.ctx());
         self.handle_drops(ui);
         self.learn_tags_tick();

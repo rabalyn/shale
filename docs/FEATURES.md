@@ -137,6 +137,10 @@ again from the recipes in `docs/screenshots/recipes.conf`; the pictures live in 
   changes nothing. On a formula SVG the builder shows **"N uses in M notes"** (or "Not used yet", EDIT-152); the line
   opens the board's peek over the dialog on the first use, with the embed marked, and **Previous** and **Next** go
   through all uses ("Use 2 of 5"), wrapping.
+  A **right click on a formula** (EDIT-151; `$…$`, `$$…$$` or a formula SVG, in the editor's preview, the reading view and
+  table cells) opens a menu: **Copy as text** (the TeX with its delimiters), **Copy as image** (a PNG at 4x the 16 px size,
+  black ink, a white background in a dark theme and a transparent one in a light theme; greyed out with the reason for a
+  formula that does not typeset) and **Edit formula…** (the builder on it).
 
   ![The formula builder](userguide/z_media/screenshots/formula-builder.png)
 

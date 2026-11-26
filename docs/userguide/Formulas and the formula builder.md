@@ -53,4 +53,14 @@ Rewriting a formula SVG changes it in every note that embeds it, so when the bui
 
 The peek has **Previous** and **Next** buttons and says which use it shows: **Use 2 of 5**. They go through all uses in the order of the notes and, in a note, of the text, and wrap around at the ends. You can edit the note in the peek as in a tab. **Esc** closes the peek and leaves the builder as it was, with the TeX you typed; closing the builder closes the peek too. The line counts again when the peek closes.
 
+# The right-click menu
+
+A right click on a formula opens a small menu: in the editor's preview, in the [[Reading view]] and in table cells, on a `$…$`, a `$$…$$` and the embed of a formula SVG. A right click anywhere else in the text opens nothing new.
+
+- **Copy as text** puts the TeX with its dollar signs on the clipboard: `$x^2$` or `$$x^2$$`. For a formula SVG the signs follow its display setting (inline or display) as it was made.
+- **Copy as image** puts a picture of the formula on the clipboard, four times the size of a formula SVG, in black ink, to paste into a slide or a drawing. When Shale is in a dark theme the picture has a white background, so the ink stays readable; in a light theme the background is transparent. For a formula Shale cannot typeset the item is greyed out, and pointing at it says why.
+- **Edit formula…** opens the builder on that formula, as if the cursor were in it (see "Opening the builder"). From the reading view the note goes to its editor first, where the change shows.
+
+The menu closes with a click elsewhere or Esc.
+
 #userguide #editor #math

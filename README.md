@@ -28,7 +28,8 @@ markdown files. Notes link to each other with `[[wiki links]]`.
   math of that TeX again, not the picture. The **formula builder** (the Formula… button of the thesis bar) writes
   either: a TeX field with a live preview, symbol palettes and structure buttons with placeholders, then Insert as
   LaTeX (`$…$`) or Insert as SVG; opened on a formula SVG it rewrites that file in place and says where that file is used ("3 uses in 2 notes"), with
-  Previous and Next through the uses in the peek.
+  Previous and Next through the uses in the peek. A right click on a
+  formula copies it as text or as an image (PNG), or opens it in the builder.
 - **Themes**: nine built-in light and dark colour themes (Shale, Dracula, Nord, Catppuccin, Gruvbox, Solarized,
   GitHub), one that follows the system's light or dark mode, and any Alacritty terminal theme file you put into
   the themes folder.
