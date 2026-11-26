@@ -46,7 +46,7 @@ pub(super) fn sample_vault(tag: &str) -> (crate::vault::Vault, test_dir::TestDir
     (crate::vault::Vault::open(&dir).unwrap(), dir)
 }
 
-/// The sample thesis of the user guide (`docs/userguide/Thesis sample`, DEV-053) as a vault that holds it as the folder `Thesis sample`.
+/// The sample thesis of the user guide (`docs/userguide/Thesis sample`, DEV-054) as a vault that holds it as the folder `Thesis sample`.
 pub(super) fn guide_sample_vault(tag: &str) -> (crate::vault::Vault, test_dir::TestDir) {
     let (_, dir) = temp_vault(tag, &[]);
     std::fs::create_dir_all(dir.join("Thesis sample")).unwrap();

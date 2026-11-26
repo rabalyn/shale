@@ -1434,7 +1434,7 @@ key or a passphrase, never looks a key up on the network by itself, and tells yo
   ![Completion of a citation key in the editor](userguide/z_media/screenshots/thesis-editor.png)
   ![A thesis note in the reading view](userguide/z_media/screenshots/thesis-reading.png)
 
-  **A sample thesis in the user guide** (DEV-053, #654): the guide vault has a small, complete thesis, the folder `Thesis sample`
+  **A sample thesis in the user guide** (DEV-054, #654): the guide vault has a small, complete thesis, the folder `Thesis sample`
   (an abstract, a declaration, a preface, three chapters and an appendix, a `.bib` file, a figure, tables, equations, citations,
   references, abbreviations and a glossary, with the lists), whose text says how each feature is written, and a note **Writing a
   thesis** that walks through the features, the thesis bar, the exports (built-in PDF, LaTeX with the KOMA-Script or the TU

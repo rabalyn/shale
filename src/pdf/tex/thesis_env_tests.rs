@@ -262,7 +262,7 @@ fn check_guide_sample(id: &str, pages: &[String], tex: &str) {
     assert!(pages[intro].ends_with('1'), "{id}: chapter 1 is page 1: {}", pages[intro]);
 }
 
-// spec: DEV-053
+// spec: DEV-054
 #[test]
 #[ignore = "needs the container: tests/tex-env/tex-env.sh build"]
 fn tex_env_the_guide_sample_thesis_compiles_with_the_koma_set() {
@@ -284,7 +284,7 @@ fn tex_env_the_guide_sample_thesis_compiles_with_the_koma_set() {
     }
 }
 
-// spec: DEV-053
+// spec: DEV-054
 #[test]
 #[ignore = "needs the container: tests/tex-env/tex-env.sh build"]
 fn tex_env_the_guide_sample_thesis_compiles_with_tuda() {

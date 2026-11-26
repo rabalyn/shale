@@ -894,9 +894,9 @@ fn guide_sample(tag: &str) -> (Vault, test_dir::TestDir) {
     (Vault::open(&dir).unwrap(), dir)
 }
 
-// spec: DEV-053
+// spec: DEV-054
 #[test]
-fn dev_053_the_sample_thesis_of_the_guide_exports_as_a_book_without_a_warning() {
+fn dev_054_the_sample_thesis_of_the_guide_exports_as_a_book_without_a_warning() {
     let (v, _dir) = guide_sample("export");
     let opts = ExportOptions { title: true, toc: true, page_numbers: true, ..ExportOptions::for_note() };
     let m = crate::pdf::book_export::export_book_made(&v, Path::new("Thesis sample"), &opts, None).unwrap();
