@@ -640,9 +640,7 @@ mod tests {
     // spec: QUERY-017
     #[test]
     fn a_search_stops_at_the_next_line_once_its_flag_is_set() {
-        let d = std::env::temp_dir().join(format!("shale-worker-cancel-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&d);
-        std::fs::create_dir_all(&d).unwrap();
+        let d = test_dir::TestDir::new("worker-cancel");
         std::fs::write(d.join("A.md"), "banana\n".repeat(10)).unwrap();
         let v = Vault::open(&d).unwrap();
         let snap = Snapshot::of(&v);
@@ -660,7 +658,6 @@ mod tests {
         assert_eq!((hits.len(), stopped), (0, Some(super::super::Stop::Cancelled)), "given up: not a line is read");
         assert!(search_in(&snap, None, None, &q, &stop).is_none(), "and the search has no answer");
         assert!(search_in(&snap, None, None, &q, &go).is_some_and(|f| f.hits.len() == 3));
-        let _ = std::fs::remove_dir_all(&d);
     }
 
     // spec: QUERY-014, QUERY-017
@@ -703,9 +700,7 @@ mod tests {
     // spec: QUERY-014, QUERY-016
     #[test]
     fn the_worker_reads_the_mail_and_post_indexes_through_connections_of_its_own() {
-        let d = std::env::temp_dir().join(format!("shale-worker-conns-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&d);
-        std::fs::create_dir_all(&d).unwrap();
+        let d = test_dir::TestDir::new("worker-conns");
         std::fs::write(d.join("Fruit.md"), "banana bread\n").unwrap();
         let d = crate::known_vaults::canonical(&d); // macOS: /var is /private/var, which SQLite reports
         let v = Vault::open(&d).unwrap();
@@ -739,15 +734,12 @@ mod tests {
         // a query for another index file opens that one
         let again = run_search(&mut conns, &Request { mail: None, ..Request::new(&ctx, &Query::picker("banana")) }, &AtomicBool::new(false)).unwrap();
         assert_eq!(again.counts.unwrap().get(crate::search_sources::Kind::Mail), 0, "no mail store: no mail searched");
-        let _ = std::fs::remove_dir_all(&d);
     }
 
     // spec: QUERY-016
     #[test]
     fn an_index_that_cannot_be_opened_is_searched_as_empty_and_tried_again() {
-        let d = std::env::temp_dir().join(format!("shale-worker-missing-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&d);
-        std::fs::create_dir_all(&d).unwrap();
+        let d = test_dir::TestDir::new("worker-missing");
         let mut conns = Conns::default();
         let none = Request { mail: Some(d.join("no-such-mail.db")), posts: Home::File(d.join("no-such-posts.db")), ..bare("banana") };
         let found = run_search(&mut conns, &none, &AtomicBool::new(false)).unwrap();
@@ -765,6 +757,5 @@ mod tests {
         let gone = Request { posts: live.posts.clone(), ..bare("banana") };
         let mut fresh = Conns::default();
         assert!(run_search(&mut fresh, &gone, &AtomicBool::new(false)).unwrap().hits.is_empty());
-        let _ = std::fs::remove_dir_all(&d);
     }
 }

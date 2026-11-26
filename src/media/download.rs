@@ -137,8 +137,7 @@ mod tests {
     // spec: SYNC-020
     #[test]
     fn a_pointer_is_not_downloaded_and_a_real_file_or_a_missing_one_is_nothing_to_say() {
-        let dir = std::env::temp_dir().join(format!("shale-media-pointer-{}", std::process::id()));
-        std::fs::create_dir_all(&dir).unwrap();
+        let dir = test_dir::TestDir::new("media-pointer");
         let (song, real, gone) = (dir.join("Song.mp3"), dir.join("Real.mp3"), dir.join("Gone.mp3"));
         std::fs::write(&song, pointer_text(12_345_678)).unwrap();
         std::fs::write(&real, vec![7u8; 4000]).unwrap();
@@ -150,14 +149,12 @@ mod tests {
         // a small file that is no pointer is none either
         std::fs::write(&real, "ID3 and a few bytes").unwrap();
         assert_eq!(Downloads::default().notice(&real, pointer(&real)), None);
-        let _ = std::fs::remove_dir_all(&dir);
     }
 
     // spec: SYNC-020
     #[test]
     fn a_request_runs_once_and_the_play_button_that_asked_gets_its_sound_when_the_file_is_here() {
-        let dir = std::env::temp_dir().join(format!("shale-media-request-{}", std::process::id()));
-        std::fs::create_dir_all(&dir).unwrap();
+        let dir = test_dir::TestDir::new("media-request");
         let song = dir.join("Song.mp3");
         std::fs::write(&song, pointer_text(10)).unwrap();
         let mut d = Downloads::default();
@@ -180,6 +177,5 @@ mod tests {
         // a real file is never requested
         d.request(&song, None, pointer(&song));
         assert!(d.take_requests().is_empty());
-        let _ = std::fs::remove_dir_all(&dir);
     }
 }

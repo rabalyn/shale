@@ -433,7 +433,7 @@ fn soc_052_the_counter_follows_the_limit_of_the_server_and_send_waits_until_the_
 #[test]
 fn soc_053_pictures_are_added_by_path_get_a_description_and_can_be_removed_and_a_picture_alone_is_a_post() {
     let mut w = W::new("pictures");
-    let dir = w.dir.clone();
+    let dir = w.dir.to_path_buf();
     for n in ["a.png", "b.png", "c.png", "d.png", "e.png"] {
         std::fs::write(dir.join(n), crate::social::actions::tests::png(20, 20, false)).unwrap();
     }

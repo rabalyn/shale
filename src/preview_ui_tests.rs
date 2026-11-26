@@ -8,10 +8,9 @@ use std::path::Path;
 // spec: EDIT-016
 #[test]
 fn the_header_icon_flips_the_preview_and_typing_still_edits() {
-    let dir = std::env::temp_dir().join(format!("shale-preview-ui-{}", std::process::id()));
-    let _ = std::fs::remove_dir_all(&dir);
+    let dir = test_dir::TestDir::new("preview-ui");
     crate::vault::write_sample_vault(&dir).unwrap();
-    let mut app = ShaleApp::build(Options { screenshot: None, vault: Some(dir.clone()), view: None, keys: None }, false);
+    let mut app = ShaleApp::build(Options { screenshot: None, vault: Some(dir.to_path_buf()), view: None, keys: None }, false);
     app.open(Path::new("Welcome.md"), false);
     let mut hl = Headless::new();
     hl.frames(&mut app, 4);
@@ -36,5 +35,4 @@ fn the_header_icon_flips_the_preview_and_typing_still_edits() {
     let r = hl.find_label(&mut app, "Raw markdown");
     hl.click(&mut app, r.center(), egui::PointerButton::Primary);
     assert!(!app.cfg.live_preview, "the icon turns it off again");
-    let _ = std::fs::remove_dir_all(&dir);
 }

@@ -8,9 +8,9 @@ use super::install::{Handle, MIRROR_TRIES};
 use crate::calendar::dav::tests::{closed_port, ClosedPort};
 use std::io::{Read, Write};
 use std::net::TcpListener;
-use std::path::PathBuf;
 use std::sync::atomic::{AtomicU32, Ordering};
 use std::sync::{Arc, Mutex};
+use test_dir::TestDir;
 
 enum Reply {
     Body(Vec<u8>),
@@ -64,17 +64,16 @@ fn redirector(mirrors: Vec<String>) -> (String, Arc<Mutex<Vec<String>>>) {
     serve(move || Reply::Redirect(format!("{}/tuda-ci.zip", mirrors[next.fetch_add(1, Ordering::SeqCst) as usize % mirrors.len()])))
 }
 
-fn dirs(tag: &str) -> (PathBuf, PathBuf) {
-    let d = std::env::temp_dir().join(format!("shale-ctan-{tag}-{}", std::process::id()));
-    let _ = std::fs::remove_dir_all(&d);
-    let src = d.join("src");
-    std::fs::create_dir_all(&src).unwrap();
-    (d.join("archive"), src)
+/// A folder with `src/` (made) and `archive/` (not made yet).
+fn dirs(tag: &str) -> TestDir {
+    let d = TestDir::new(&format!("ctan-{tag}"));
+    std::fs::create_dir_all(d.join("src")).unwrap();
+    d
 }
 
-fn run(url: &str, tag: &str) -> (Result<String, String>, PathBuf) {
-    let (archive, src) = dirs(tag);
-    (fetch(&Handle::default(), url, &archive, &src), src)
+fn run(url: &str, tag: &str) -> (Result<String, String>, TestDir) {
+    let d = dirs(tag);
+    (fetch(&Handle::default(), url, &d.join("archive"), &d.join("src")), d)
 }
 
 fn asked(log: &Arc<Mutex<Vec<String>>>) -> usize {
@@ -87,9 +86,9 @@ fn a_dead_first_mirror_is_left_for_the_second_which_the_import_uses() {
     let (good, got) = mirror();
     let (dead, _held) = dead();
     let (red, _) = redirector(vec![dead.clone(), good.clone()]);
-    let (r, src) = run(&format!("{red}/macros/tuda-ci.zip"), "second");
+    let (r, dir) = run(&format!("{red}/macros/tuda-ci.zip"), "second");
     assert_eq!(r, Ok(format!("{good}/tuda-ci.zip")), "the mirror the file came from");
-    assert!(src.join("tuda-ci/tudapub.cls").exists());
+    assert!(dir.join("src/tuda-ci/tudapub.cls").exists());
     assert_eq!(asked(&got), 1);
 }
 
@@ -147,9 +146,9 @@ fn a_broken_archive_is_a_failure_of_that_mirror_and_the_next_one_is_tried() {
     let (broken, _) = serve(|| Reply::Body(b"PK this is cut off".to_vec()));
     let (good, _) = mirror();
     let (red, _) = redirector(vec![broken, good.clone()]);
-    let (r, src) = run(&format!("{red}/x.zip"), "broken");
+    let (r, dir) = run(&format!("{red}/x.zip"), "broken");
     assert_eq!(r, Ok(format!("{good}/tuda-ci.zip")));
-    assert!(src.join("tuda-ci/tudapub.cls").exists());
+    assert!(dir.join("src/tuda-ci/tudapub.cls").exists());
 }
 
 // spec: TEX-006

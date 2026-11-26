@@ -8,7 +8,7 @@ use egui::{Event, PointerButton};
 
 const NOTE: &str = "intro\n\n> [!carousel] Layers\n> ![[a.png|First]]\n> ![[b.png|Second]]\n> ![[c.png|Third]]\n\nafter";
 
-fn setup(tag: &str) -> (NoteEditor, Harness, Vault, std::path::PathBuf, String) {
+fn setup(tag: &str) -> (NoteEditor, Harness, Vault, test_dir::TestDir, String) {
     let (v, d) = vault_for_tests(tag);
     for (name, c) in [("a.png", 200u8), ("b.png", 120), ("c.png", 40)] {
         image::RgbaImage::from_pixel(200, 120, image::Rgba([c, 30, 30, 255])).save(d.join(name)).unwrap();

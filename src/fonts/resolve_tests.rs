@@ -10,8 +10,8 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 struct Env {
-    root: PathBuf,
-    sys: PathBuf,
+    root: test_dir::TestDir,
+    sys: test_dir::TestDir,
 }
 
 impl Env {
@@ -28,7 +28,7 @@ impl Env {
     }
 
     fn catalogue(&self, system_ready: bool) -> Catalogue {
-        Catalogue { vault: Arc::new(scan_vault(&self.root)), system: Arc::new(if system_ready { scan_system(Some(std::slice::from_ref(&self.sys))) } else { Vec::new() }), system_ready, generation: 0 }
+        Catalogue { vault: Arc::new(scan_vault(&self.root)), system: Arc::new(if system_ready { scan_system(Some(std::slice::from_ref(&self.sys.to_path_buf()))) } else { Vec::new() }), system_ready, generation: 0 }
     }
 
     fn run(&self, req: &Request) -> Resolved {

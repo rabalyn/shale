@@ -175,8 +175,7 @@ pub(super) mod tests {
     // spec: BUILD-036
     #[test]
     fn the_merge_command_reads_and_writes_files_and_ends_with_an_exit_code() {
-        let d = std::env::temp_dir().join(format!("shale-bench-merge-{}", std::process::id()));
-        std::fs::create_dir_all(&d).unwrap();
+        let d = test_dir::TestDir::new("bench-merge");
         let w = |n: &str, r: &Report| {
             std::fs::write(d.join(n), serde_json::to_string(r).unwrap()).unwrap();
             d.join(n)
@@ -187,6 +186,5 @@ pub(super) mod tests {
         assert_eq!((m.repeats, m.scenarios[0].median_ns), (2, 10_000_000));
         assert_eq!(run(&d.join("m2.json"), &[d.join("missing.json")]), 2);
         assert_eq!(run(&d.join("m3.json"), &[]), 2);
-        let _ = std::fs::remove_dir_all(&d);
     }
 }

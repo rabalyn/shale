@@ -1011,7 +1011,7 @@ mod tests {
     // spec: MAIL-004
     #[test]
     fn the_writer_uses_wal_and_full_sync() {
-        let dir = std::env::temp_dir().join(format!("shale-maildb-{}", std::process::id()));
+        let dir = test_dir::TestDir::new("maildb");
         crate::fsutil::ensure_private_dir(&dir).unwrap();
         let p = dir.join("index.sqlite");
         let c = open_writer(&p).unwrap();
@@ -1020,7 +1020,6 @@ mod tests {
         assert_eq!((mode.as_str(), sync), ("wal", 2));
         drop(c);
         quick_check(&p).unwrap();
-        let _ = std::fs::remove_dir_all(&dir);
     }
 
     // spec: MAIL-005

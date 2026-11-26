@@ -253,9 +253,8 @@ mod tests {
         }
     }
 
-    fn files(tag: &str) -> (PathBuf, PathBuf) {
-        let dir = std::env::temp_dir().join(format!("shale-outside-{tag}-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&dir);
+    fn files(tag: &str) -> (test_dir::TestDir, PathBuf) {
+        let dir = test_dir::TestDir::new(&format!("outside-{tag}"));
         let library = dir.join("Videos");
         std::fs::create_dir_all(library.join("2024")).unwrap();
         std::fs::write(library.join("2024/a.mp4"), b"x").unwrap();
@@ -292,20 +291,18 @@ mod tests {
         // a file link: the path as it is
         assert_eq!(resolve(&Spot::File(dir.join("secret.mp4")), &[]), Outside::Found { abs: dir.join("secret.mp4"), kind: Kind::Video });
         assert!(matches!(resolve(&Spot::File(dir.join("gone.mp4")), &[]), Outside::Missing { .. }));
-        let _ = std::fs::remove_dir_all(&dir);
     }
 
     // spec: MEDIA-014
     #[test]
     fn a_non_media_path_is_never_found_even_when_the_file_is_there() {
-        let (dir, library_dir) = files("kind");
+        let (_dir, library_dir) = files("kind");
         std::fs::write(library_dir.join("notes.txt"), b"x").unwrap();
         let libs = [lib("Videos", &library_dir.to_string_lossy())];
         assert_eq!(spot("@Videos/notes.txt"), None, "it is no link of this kind at all");
         // and a spot made by hand is still not found
         assert!(matches!(resolve(&library("Videos", "notes.txt"), &libs), Outside::Missing { .. }));
         assert!(matches!(resolve(&Spot::File(library_dir.join("notes.txt")), &[]), Outside::Missing { .. }));
-        let _ = std::fs::remove_dir_all(&dir);
     }
 
     // spec: MEDIA-019, MEDIA-014

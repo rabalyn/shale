@@ -6,27 +6,25 @@ use crate::cursor_style::CursorShape;
 use crate::theme;
 use crate::ui_test_support::Headless;
 use eframe::egui::{epaint::Shape, Event, Key, Modifiers, Rect};
-use std::path::{Path, PathBuf};
+use std::path::Path;
 
 struct W {
     app: ShaleApp,
     hl: Headless,
-    dir: PathBuf,
+    _dir: test_dir::TestDir,
 }
 
 impl W {
     fn new(tag: &str) -> W {
-        let dir = std::env::temp_dir().join(format!("shale-cursor-{tag}-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&dir);
-        std::fs::create_dir_all(&dir).unwrap();
+        let dir = test_dir::TestDir::new(&format!("cursor-{tag}"));
         std::fs::write(dir.join("A.md"), "plain words here\n").unwrap();
-        let mut app = ShaleApp::build(Options { screenshot: None, vault: Some(dir.clone()), view: None, keys: None }, false);
+        let mut app = ShaleApp::build(Options { screenshot: None, vault: Some(dir.to_path_buf()), view: None, keys: None }, false);
         app.cfg.vim_mode = true;
         app.cfg.cursor_blink = false;
         app.cfg.date_prefix_new_notes = false;
         app.open(Path::new("A.md"), false);
         app.focus_editor();
-        let mut w = W { app, hl: Headless::new(), dir };
+        let mut w = W { app, hl: Headless::new(), _dir: dir };
         w.hl.frames(&mut w.app, 4);
         w
     }
@@ -57,12 +55,6 @@ impl W {
         self.hl.frame(&mut self.app, vec![ev(true), Event::Text(text.to_string())]);
         self.hl.frame(&mut self.app, vec![ev(false)]);
         self.hl.frames(&mut self.app, 3);
-    }
-}
-
-impl Drop for W {
-    fn drop(&mut self) {
-        let _ = std::fs::remove_dir_all(&self.dir);
     }
 }
 

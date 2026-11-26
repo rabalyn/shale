@@ -4,7 +4,6 @@ use crate::pandoc_limit::{overflow_message, overflowed, run_with, MAX_HEAP};
 use crate::pdf::tex::proc;
 use crate::pdf::tex::proc::{Ending, Run};
 use std::io;
-use std::path::PathBuf;
 use std::process::Command;
 use std::time::Duration;
 
@@ -12,11 +11,8 @@ fn run_of(ending: Ending, tail: &[&str]) -> Run {
     Run { ending, tail: tail.iter().map(|l| l.to_string()).collect() }
 }
 
-fn temp_dir(tag: &str) -> PathBuf {
-    let d = std::env::temp_dir().join(format!("shale-pandoclimit-{tag}-{}", std::process::id()));
-    let _ = std::fs::remove_dir_all(&d);
-    std::fs::create_dir_all(&d).unwrap();
-    d
+fn temp_dir(tag: &str) -> test_dir::TestDir {
+    test_dir::TestDir::new(&format!("pandoclimit-{tag}"))
 }
 
 fn go(cmd: Command) -> io::Result<Run> {
@@ -34,7 +30,6 @@ fn the_limit_is_two_gigabytes_set_in_the_environment_of_the_command() {
     crate::test_exec::write_script(&printer, "#!/bin/sh\necho \"$GHCRTS\"");
     let run = crate::pandoc_limit::run(&printer, |_| {}, go).unwrap();
     assert!(run.tail[0].ends_with("-M2g"), "{run:?}");
-    let _ = std::fs::remove_dir_all(&dir);
 }
 
 // spec: IMP-062
@@ -75,7 +70,6 @@ fn run_starts_pandoc_with_the_limit_and_a_pandoc_that_refuses_runtime_options_is
     crate::test_exec::write_script(&failing, &format!("#!/bin/sh\necho x >> '{}'; echo 'Error: damaged' >&2; exit 1", seen2.display()));
     assert!(!crate::pandoc_limit::run(&failing, |_| {}, go).unwrap().success());
     assert_eq!(std::fs::read_to_string(&seen2).unwrap().lines().count(), 2);
-    let _ = std::fs::remove_dir_all(&dir);
 }
 
 #[cfg(unix)]
@@ -141,5 +135,4 @@ fn the_real_pandoc_stops_at_a_tiny_limit_with_the_message_that_is_recognized() {
     )
     .unwrap()
     .success());
-    let _ = std::fs::remove_dir_all(&dir);
 }

@@ -132,24 +132,17 @@ mod tests {
     use std::fs;
 
     struct Disk {
-        root: PathBuf,
+        root: test_dir::TestDir,
     }
 
     impl Disk {
         fn new(tag: &str) -> Disk {
-            let root = std::env::temp_dir().join(format!("shale-vcheck-outside-{tag}-{}", std::process::id()));
-            let _ = fs::remove_dir_all(&root);
+            let root = test_dir::TestDir::new(&format!("vcheck-outside-{tag}"));
             fs::create_dir_all(root.join("Videos")).unwrap();
             fs::create_dir_all(root.join("Music")).unwrap();
             fs::write(root.join("Videos/a.mp4"), b"a").unwrap();
             fs::write(root.join("loose.png"), b"p").unwrap();
             Disk { root }
-        }
-    }
-
-    impl Drop for Disk {
-        fn drop(&mut self) {
-            let _ = fs::remove_dir_all(&self.root);
         }
     }
 

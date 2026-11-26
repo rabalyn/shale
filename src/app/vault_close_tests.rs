@@ -6,10 +6,8 @@ use super::vault_close::{remove_shale_files, Remove};
 use super::{Options, ShaleApp};
 use std::path::{Path, PathBuf};
 
-fn base(tag: &str) -> PathBuf {
-    let b = crate::known_vaults::canonical(&std::env::temp_dir()).join(format!("shale-vault-close-{tag}-{}", std::process::id()));
-    let _ = std::fs::remove_dir_all(&b);
-    b
+fn base(tag: &str) -> test_dir::TestDir {
+    test_dir::TestDir::new_in(&crate::known_vaults::canonical(&std::env::temp_dir()), &format!("vault-close-{tag}"))
 }
 
 fn app() -> ShaleApp {
@@ -108,7 +106,6 @@ fn vault_037_switching_to_another_vault_shows_nothing_of_the_first() {
     assert!(app.sync.last.is_none() && app.sync.repo_ask.is_none() && app.sync.url.is_empty());
     assert!(!app.rescan.in_flight());
     assert!(app.graphs.global.show_missing);
-    let _ = std::fs::remove_dir_all(&b);
 }
 
 // spec: VAULT-037, JOB-022
@@ -123,11 +120,10 @@ fn vault_037_dropping_the_state_of_a_vault_is_one_function() {
     app.drop_vault_state();
     assert_nothing_of_the_old_vault(&mut app);
     assert!(app.modal.is_none(), "no dialog of the old vault");
-    let _ = std::fs::remove_dir_all(&b);
 }
 
 /// Two vaults, `a` open and `c` known, and a sync of `a` that runs for `ms`.
-fn with_running_sync(tag: &str, ms: u64) -> (ShaleApp, PathBuf, PathBuf, PathBuf) {
+fn with_running_sync(tag: &str, ms: u64) -> (test_dir::TestDir, ShaleApp, PathBuf, PathBuf) {
     let b = base(tag);
     let (a, c) = (b.join("a"), b.join("c"));
     make_vault(&a, "a");
@@ -137,7 +133,7 @@ fn with_running_sync(tag: &str, ms: u64) -> (ShaleApp, PathBuf, PathBuf, PathBuf
     app.open_vault(&a);
     app.sync_test_job(std::time::Duration::from_millis(ms), true);
     assert!(app.sync.running());
-    (app, a, c, b)
+    (b, app, a, c)
 }
 
 /// Frames (the ticks of the window) until `done`.
@@ -156,7 +152,7 @@ fn frames_until(app: &mut ShaleApp, what: &str, done: impl Fn(&ShaleApp) -> bool
 // spec: VAULT-037
 #[test]
 fn vault_037_a_switch_during_a_sync_waits_without_blocking_and_completes_when_the_sync_ends() {
-    let (mut app, a, c, b) = with_running_sync("sync-switch", 400);
+    let (_b, mut app, a, c) = with_running_sync("sync-switch", 400);
     let t = std::time::Instant::now();
     app.open_vault_in_background(&c, super::vault_load::After::Nothing);
     assert!(t.elapsed() < std::time::Duration::from_millis(300), "the call does not wait for the sync");
@@ -169,13 +165,12 @@ fn vault_037_a_switch_during_a_sync_waits_without_blocking_and_completes_when_th
     assert_eq!(app.busy.list().iter().filter(|t| t.label.starts_with("Waiting")).count(), 1);
     frames_until(&mut app, "the switch did not complete", |a| a.pending_leave.is_none() && !a.vault_load.is_loading() && a.vault.as_ref().is_some_and(|v| v.root == c));
     assert!(app.busy.info(&super::vault_close::LEAVE_WAIT).is_none(), "the task ended");
-    let _ = std::fs::remove_dir_all(&b);
 }
 
 // spec: VAULT-036
 #[test]
 fn vault_036_closing_during_a_sync_waits_without_blocking_and_closes_when_the_sync_ends() {
-    let (mut app, a, _c, b) = with_running_sync("sync-close", 300);
+    let (_b, mut app, a, _c) = with_running_sync("sync-close", 300);
     let t = std::time::Instant::now();
     app.close_vault(&a, Remove::default());
     assert!(t.elapsed() < std::time::Duration::from_millis(200), "the call does not wait for the sync");
@@ -184,13 +179,12 @@ fn vault_036_closing_during_a_sync_waits_without_blocking_and_closes_when_the_sy
     assert!(app.pending_leave.is_none());
     assert_eq!(app.cfg.vaults.entries().len(), 1, "forgotten");
     assert!(matches!(&app.modal, Some(super::Modal::Vaults(_))), "the list is shown");
-    let _ = std::fs::remove_dir_all(&b);
 }
 
 // spec: VAULT-037
 #[test]
 fn vault_037_cancel_drops_the_wait_and_keeps_the_vault_open() {
-    let (mut app, a, c, b) = with_running_sync("sync-cancel", 300);
+    let (_b, mut app, a, c) = with_running_sync("sync-cancel", 300);
     app.open_vault_in_background(&c, super::vault_load::After::Nothing);
     let id = app.busy.info(&super::vault_close::LEAVE_WAIT).unwrap().id;
     assert!(app.busy.cancel(id));
@@ -201,13 +195,12 @@ fn vault_037_cancel_drops_the_wait_and_keeps_the_vault_open() {
     app.vault_leave_tick();
     assert!(!app.vault_load.is_loading());
     assert_eq!(app.vault.as_ref().map(|v| v.root.clone()), Some(a), "still the first vault");
-    let _ = std::fs::remove_dir_all(&b);
 }
 
 // spec: VAULT-037
 #[test]
 fn vault_037_a_sync_that_runs_longer_than_the_limit_ends_the_wait_with_a_message_and_keeps_the_vault() {
-    let (mut app, a, c, b) = with_running_sync("sync-limit", 600);
+    let (_b, mut app, a, c) = with_running_sync("sync-limit", 600);
     app.open_vault_in_background(&c, super::vault_load::After::Nothing);
     app.vault_leave_step(std::time::Instant::now() + std::time::Duration::from_secs(29));
     assert!(app.pending_leave.is_some(), "still within the limit");
@@ -221,17 +214,15 @@ fn vault_037_a_sync_that_runs_longer_than_the_limit_ends_the_wait_with_a_message
     app.sync_test_job(std::time::Duration::from_millis(1), false);
     frames_until(&mut app, "the sync did not end", |a| !a.sync.running());
     assert!(matches!(&app.sync.last, Some((_, Err(_)))), "{:?}", app.sync.last);
-    let _ = std::fs::remove_dir_all(&b);
 }
 
 // spec: VAULT-037
 #[test]
 fn vault_037_without_a_sync_the_switch_does_not_wait() {
-    let (mut app, _a, c, b) = with_running_sync("sync-none", 1);
+    let (_b, mut app, _a, c) = with_running_sync("sync-none", 1);
     frames_until(&mut app, "the sync did not end", |a| !a.sync.running());
     app.open_vault_in_background(&c, super::vault_load::After::Nothing);
     assert!(app.pending_leave.is_none() && app.vault_load.is_loading(), "the load starts at once");
-    let _ = std::fs::remove_dir_all(&b);
 }
 
 // spec: VAULT-036
@@ -258,7 +249,6 @@ fn vault_036_closing_the_open_vault_saves_the_buffers_forgets_it_and_leaves_no_v
     assert!(matches!(&app.modal, Some(super::Modal::Vaults(m)) if matches!(&**m, crate::vault_menu::VaultModal::Menu { .. })), "the list is open on the start screen");
     assert!(a.join("Welcome.md").is_file() && a.join("Other.md").is_file(), "the notes stay");
     assert!(a.join(".trash/Old.md").is_file(), "nothing is removed by default");
-    let _ = std::fs::remove_dir_all(&b);
 }
 
 // spec: VAULT-036
@@ -282,7 +272,6 @@ fn vault_036_a_buffer_that_cannot_be_saved_keeps_the_vault_open() {
     assert!(app.toasts.iter().any(|(m, _)| m.contains("could not be saved")), "{:?}", app.toasts);
     assert_eq!(app.cfg.vaults.entries().len(), 1, "it is still known");
     assert_eq!(app.notes[Path::new("Welcome.md")].text, "# lost\n", "the edit is still in the buffer");
-    let _ = std::fs::remove_dir_all(&b);
 }
 
 // spec: VAULT-035
@@ -301,7 +290,6 @@ fn vault_035_closing_a_vault_that_is_not_open_keeps_the_open_one_and_forgets_the
     assert_eq!(app.cfg.vault, Some(a.clone()));
     assert!(app.modal.is_none(), "no list: the window stays as it is");
     assert!(c.join("Welcome.md").is_file());
-    let _ = std::fs::remove_dir_all(&b);
 }
 
 fn shale_folders(dir: &Path) {
@@ -336,7 +324,6 @@ fn vault_035_nothing_is_removed_unless_asked_and_each_folder_is_asked_for_alone(
     }
     // a folder that has none of them is not an error
     assert!(remove_shale_files(&b, Remove { shale: true, trash: true }).is_empty());
-    let _ = std::fs::remove_dir_all(&b);
 }
 
 // spec: VAULT-035
@@ -353,7 +340,6 @@ fn vault_035_a_link_named_like_a_shale_folder_is_removed_as_a_link_and_not_follo
     assert!(remove_shale_files(&b.join("v"), Remove { shale: true, trash: true }).is_empty());
     assert!(std::fs::symlink_metadata(b.join("v/.shale")).is_err() && !b.join("v/.trash").exists(), "both are gone");
     assert!(outside.join("precious.md").is_file(), "what the link pointed to is untouched");
-    let _ = std::fs::remove_dir_all(&b);
 }
 
 // spec: VAULT-035
@@ -369,7 +355,6 @@ fn vault_035_a_folder_that_cannot_be_removed_is_reported() {
     let problems = remove_shale_files(&file_as_root, Remove { shale: true, trash: false });
     assert_eq!(problems.len(), 1, "{problems:?}");
     assert!(problems[0].contains(".shale/"), "{problems:?}");
-    let _ = std::fs::remove_dir_all(&b);
 }
 
 // spec: VAULT-035
@@ -385,5 +370,4 @@ fn vault_035_close_removes_the_chosen_folders_after_the_state_was_saved() {
     assert!(app.vault.is_none());
     assert!(!a.join(".shale").exists() && !a.join(".trash").exists(), "the folders are gone and were not written again");
     assert!(a.join(".git/HEAD").is_file() && a.join("Welcome.md").is_file());
-    let _ = std::fs::remove_dir_all(&b);
 }

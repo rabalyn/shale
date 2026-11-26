@@ -178,11 +178,8 @@ mod tests {
     use eframe::egui::{Color32, RawInput, Theme};
 
     /// A folder of its own in the temp folder.
-    fn temp(tag: &str) -> PathBuf {
-        let dir = std::env::temp_dir().join(format!("shale-themes-{tag}-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&dir);
-        std::fs::create_dir_all(&dir).unwrap();
-        dir
+    fn temp(tag: &str) -> test_dir::TestDir {
+        test_dir::TestDir::new(&format!("themes-{tag}"))
     }
 
     const MINE: &str = "[colors.primary]\nbackground = '#ffffff'\nforeground = '#222222'\n[colors.normal]\nblack = '#000000'\nred = '#cc0000'\ngreen = '#00aa00'\nyellow = '#aaaa00'\nblue = '#0000cc'\nmagenta = '#aa00aa'\ncyan = '#00aaaa'\nwhite = '#cccccc'\n";
@@ -396,7 +393,6 @@ mod tests {
         assert_eq!(themes.list.iter().filter(|t| t.name == "Dracula").count(), 1);
         assert!(themes.get("Nord").is_some_and(|t| !t.user));
         assert!(themes.get("notes").is_none() && themes.get("Folder").is_none());
-        let _ = std::fs::remove_dir_all(&dir);
     }
 
     // spec: CFG-065
@@ -423,7 +419,6 @@ mod tests {
         let again = Themes::load(Some(&dir));
         assert!(again.get("Nord").is_some_and(|t| !t.user));
         assert!(again.errors.iter().any(|e| e.starts_with("Nord.toml: ")));
-        let _ = std::fs::remove_dir_all(&dir);
     }
 
     // spec: CFG-065
@@ -445,6 +440,5 @@ mod tests {
         state.reload();
         assert!(state.themes().get("Added").is_some_and(|t| t.user));
         crate::config::CONFIG_TEST_PATH.with(|c| *c.borrow_mut() = None);
-        let _ = std::fs::remove_dir_all(&dir);
     }
 }

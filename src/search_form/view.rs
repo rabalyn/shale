@@ -358,8 +358,6 @@ mod tests {
     use crate::search_form::DueCmp;
     use eframe::egui::{accesskit::Role, Event, Key, Modifiers, PointerButton, Pos2, RawInput, Rect, Vec2};
 
-    static TEST_VAULTS: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
-
     /// The form drawn alone in a window, as the popover of a lane is (QUERY-028): no box of the host, a sort, real pointer and key events.
     struct Host {
         ctx: egui::Context,
@@ -379,6 +377,8 @@ mod tests {
         /// what the frames reported, since the last `take_changed`
         changed: Changed,
         nodes: Vec<(Role, Option<String>, Rect, bool)>,
+        /// the vault's folder, removed after the vault is gone
+        _dir: test_dir::TestDir,
     }
 
     impl Host {
@@ -386,8 +386,7 @@ mod tests {
             let ctx = egui::Context::default();
             crate::theme::apply(&ctx);
             ctx.enable_accesskit();
-            let dir = std::env::temp_dir().join(format!("shale-form-{}-{}", std::process::id(), TEST_VAULTS.fetch_add(1, std::sync::atomic::Ordering::Relaxed)));
-            std::fs::create_dir_all(&dir).unwrap();
+            let dir = test_dir::TestDir::new("form");
             let vault = Vault::open(&dir).unwrap();
             let mut h = Host {
                 vault,
@@ -405,6 +404,7 @@ mod tests {
                 count: None,
                 changed: Changed::default(),
                 nodes: vec![],
+                _dir: dir,
             };
             h.frames(3);
             h
@@ -547,11 +547,6 @@ mod tests {
         }
     }
 
-    impl Drop for Host {
-        fn drop(&mut self) {
-            let _ = std::fs::remove_dir_all(&self.vault.root);
-        }
-    }
     // spec: QUERY-021, QUERY-031
     // spec: QUERY-021
     #[test]

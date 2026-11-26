@@ -1,0 +1,41 @@
+# DEV-052 (tests/temp_dir_names.rs): the lines that may name `std::process::id()`.
+# One entry per line: path | text of the line (a part of it) | reason.
+# A test folder is made with `test_dir::TestDir::new(tag)`, never listed here. What is listed is
+# production code that makes a unique name at run time and test data that is not a path.
+src/calendar/dialog.rs | @shale", std::process::id() | production: the UID of a new event
+src/calendar/env_tests.rs | @shale.test", std::process::id() | test data: the UID of an event on the real CalDAV server, not a path
+src/env_lock/unix.rs | let token = format!("{}-{nanos:x}", std::process::id()) | production: the token of the lock file
+src/gitsync/wizard/forgejo_env_tests.rs | format!("{prefix}-{}-{n}", std::process::id()) | test data: the name of a repository on the real Forgejo server, not a path
+src/import/docx.rs | .import-docx- | production: the scratch folder of an import
+src/mail/env_tests.rs | format!("pw{}", std::process::id()) | test data: a marker in a mail on the real server, not a path
+src/mail/env_tests.rs | format!("oauth{}", std::process::id()) | test data: a marker in a mail on the real server, not a path
+src/mail/env_tests.rs | let marker = format!("zq{}x{}", std::process::id() | test data: a marker in a mail on the real server, not a path
+src/mail/env_tests.rs | format!("pgp{}", std::process::id()) | test data: a marker in a mail on the real server, not a path
+src/mail/env_tests.rs | format!("smime{}", std::process::id()) | test data: a marker in a mail on the real server, not a path
+src/mail/env_tests.rs | Shale job031 test | test data: a subject on the real server, not a path
+src/mail/gpg.rs | let path = root.join(format!("{}-{n}-{nanos}", std::process::id())) | production: the private folder of one gpg call
+src/pdf/tex/compile.rs | let dir = root.join(format!("{}-{}-{nanos}", std::process::id() | production: the build folder of one compile
+src/pdf/tex/compile.rs | let to = folder.join(format!("{}-{}-{stem}.log", std::process::id() | production: the kept log of a failed compile
+src/pdf/tex/compile_tests.rs | n.starts_with(&format!("{}-", std::process::id())) | test of the production log name above, not a test folder
+src/secrets/keychain.rs | format!("shale-test-{tag}-{}", std::process::id()) | test data: the name of an entry in the real keychain, not a path
+src/secrets/wincred.rs | format!("shale-test-{tag}-{}", std::process::id()) | test data: the name of an entry in the credential manager, not a path
+src/site_export/write.rs | .shale-tmp- | production: the temporary name of a written file
+src/social/actions.rs | format!("{}-{}.{ext}", std::process::id() | production: the private temporary copy of a picture
+src/social/actions.rs | format!("{}-v{}.{ext}", std::process::id() | production: the private temporary copy of a video
+src/social/compose.rs | format!("pasted-{}-{}.png", std::process::id() | production: the private temporary copy of a pasted picture
+src/social/post_index.rs | file:shale-post-index- | production: the name of a shared in-memory database, not a path
+src/update/check.rs | let dir = std::env::temp_dir().join(format!("shale-update-{}-{}", std::process::id() | production: the scratch folder of one update check
+src/update/kind.rs | .shale-update-probe- | production: the probe file of a write check
+src/opener.rs | let dir = root.join(format!("{}-{nanos:x}", std::process::id())) | production: the private folder of a temporary copy
+src/userguide.rs | .userguide-{version}.tmp | production: the scratch folder of a guide update
+src/fsutil.rs | format!(".shale-tmp-{}-{}", std::process::id() | production: the temporary name of a rename
+src/fsutil.rs | format!(".shale-tmp-{}-{n}-{nanos:x}", std::process::id()) | production: the temporary name of a write
+src/fsutil.rs | format!("shale-s{}-{}", std::process::id() | production: the short link of a Unix socket path
+src/fsutil.rs | starts_with(&format!("shale-s{}-", std::process::id())) | test of the production link name above, not a test folder
+src/app.rs | shale-demo-{}", std::process::id() | production: the demo vault of a screenshot run, one folder per run
+src/app.rs | std::process::id().to_string() | production: the tag of the data folders (mail, calendars, social, recovery) of a window that does not persist, made by the app itself; mail and calendars add a counter per window
+src/bench/scenarios.rs | shale-bench-{}-{}", std::process::id() | production: the fixtures folder of a benchmark run (removed by `Fixtures::drop`)
+src/bench/scen_features.rs | shale-recovery-{}", std::process::id() | production: the benchmark fills the recovery folder the app looks in, which the app names after its process (app.rs)
+src/fsutil.rs | .shale-tmp-{}-{n}-{nanos:x} | production: the temporary name of a created file
+src/fsutil.rs | let link_name = format!("shale-s{}-{}", std::process::id() | test helper: the name of the short symlink a socket is bound through, made unique by its own counter and removed at once, not a folder
+src/fsutil.rs | starts_with(&format!("shale-s{}-", std::process::id()) | test of the link name above, not a test folder

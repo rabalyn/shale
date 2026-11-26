@@ -11,7 +11,7 @@ struct W {
     app: ShaleApp,
     ctx: egui::Context,
     t: f64,
-    dir: std::path::PathBuf,
+    _dir: test_dir::TestDir,
     /// The text of the last frame with the top-left corner of each.
     text_pos: Vec<(String, Pos2)>,
     size: Vec2,
@@ -19,14 +19,12 @@ struct W {
 
 impl W {
     fn new(tag: &str, size: Vec2) -> W {
-        let dir = std::env::temp_dir().join(format!("shale-find-{tag}-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&dir);
-        std::fs::create_dir_all(&dir).unwrap();
+        let dir = test_dir::TestDir::new(&format!("find-{tag}"));
         std::fs::write(dir.join("A.md"), "# A\n").unwrap();
-        let mut app = ShaleApp::build(Options { screenshot: None, vault: Some(dir.clone()), view: None, keys: None }, false);
+        let mut app = ShaleApp::build(Options { screenshot: None, vault: Some(dir.to_path_buf()), view: None, keys: None }, false);
         // these tests drive the Linux/Windows defaults; macOS has other keys for six actions (KEY-019)
         app.keymap = Keymap::from_overrides_for(&app.cfg.keybindings, false);
-        let mut w = W { app, ctx: egui::Context::default(), t: 0.0, dir, text_pos: vec![], size };
+        let mut w = W { app, ctx: egui::Context::default(), t: 0.0, _dir: dir, text_pos: vec![], size };
         crate::theme::apply(&w.ctx);
         w.frame(vec![]);
         w
@@ -126,12 +124,6 @@ impl W {
 
     fn highlighted(&self) -> Option<String> {
         anchor::active(&self.ctx).map(|(id, _)| id)
-    }
-}
-
-impl Drop for W {
-    fn drop(&mut self) {
-        let _ = std::fs::remove_dir_all(&self.dir);
     }
 }
 

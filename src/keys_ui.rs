@@ -369,7 +369,7 @@ mod tests {
         app: ShaleApp,
         ctx: egui::Context,
         t: f64,
-        dir: std::path::PathBuf,
+        dir: test_dir::TestDir,
         /// What the last frame painted.
         texts: Vec<String>,
         /// The same with the top-left corner of each text.
@@ -380,16 +380,14 @@ mod tests {
 
     impl W {
         fn new(tag: &str) -> W {
-            let dir = std::env::temp_dir().join(format!("shale-keysui-{tag}-{}", std::process::id()));
-            let _ = std::fs::remove_dir_all(&dir);
-            std::fs::create_dir_all(&dir).unwrap();
+            let dir = test_dir::TestDir::new(&format!("keysui-{tag}"));
             for n in ["A", "B", "C"] {
                 std::fs::write(dir.join(format!("{n}.md")), format!("# {n}\n")).unwrap();
             }
             std::fs::write(dir.join("Map.excalidraw"), r#"{"type":"excalidraw","version":2,"elements":[],"appState":{},"files":{}}"#).unwrap();
             std::fs::create_dir_all(dir.join("projects")).unwrap();
             std::fs::write(dir.join("projects/Roadmap.md"), "# Roadmap\nbanana\n").unwrap();
-            let mut app = ShaleApp::build(Options { screenshot: None, vault: Some(dir.clone()), view: None, keys: None }, false);
+            let mut app = ShaleApp::build(Options { screenshot: None, vault: Some(dir.to_path_buf()), view: None, keys: None }, false);
             // these tests drive the Linux/Windows defaults; macOS has other keys for six actions (KEY-019)
             app.keymap = crate::keys::Keymap::from_overrides_for(&app.cfg.keybindings, false);
             app.open(Path::new("A.md"), false);
@@ -460,12 +458,6 @@ mod tests {
 
         fn reading(&self) -> bool {
             self.app.tabbar.tabs[self.app.tabbar.active].reading
-        }
-    }
-
-    impl Drop for W {
-        fn drop(&mut self) {
-            let _ = std::fs::remove_dir_all(&self.dir);
         }
     }
 

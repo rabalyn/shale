@@ -244,12 +244,30 @@ mod tests {
     use super::testing::{public, sign, sign_edited};
     use super::*;
 
-    fn file(name: &str, bytes: &[u8]) -> std::path::PathBuf {
-        let dir = std::env::temp_dir().join(format!("shale-sshsig-{}-{name}", std::process::id()));
-        std::fs::create_dir_all(&dir).unwrap();
+    /// A file in a folder of its own; the folder is removed when this is dropped.
+    struct TempFile {
+        _dir: test_dir::TestDir,
+        path: std::path::PathBuf,
+    }
+
+    impl std::ops::Deref for TempFile {
+        type Target = std::path::PathBuf;
+        fn deref(&self) -> &std::path::PathBuf {
+            &self.path
+        }
+    }
+
+    impl AsRef<std::path::Path> for TempFile {
+        fn as_ref(&self) -> &std::path::Path {
+            &self.path
+        }
+    }
+
+    fn file(name: &str, bytes: &[u8]) -> TempFile {
+        let dir = test_dir::TestDir::new(&format!("sshsig-{name}"));
         let path = dir.join("file");
         std::fs::write(&path, bytes).unwrap();
-        path
+        TempFile { _dir: dir, path }
     }
 
     // spec: UPD-022

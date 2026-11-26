@@ -9,7 +9,7 @@ use std::path::{Path, PathBuf};
 struct W {
     app: ShaleApp,
     hl: Headless,
-    dir: PathBuf,
+    dir: test_dir::TestDir,
 }
 
 const NOTES: [&str; 4] = ["Welcome", "Ideas", "Daily log", "Projects/Garden plan"];
@@ -17,10 +17,9 @@ const NOTES: [&str; 4] = ["Welcome", "Ideas", "Daily log", "Projects/Garden plan
 impl W {
     /// A window on the sample vault with four note tabs, in the order of `NOTES`.
     fn new(tag: &str) -> W {
-        let dir = std::env::temp_dir().join(format!("shale-taborder-{tag}-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&dir);
+        let dir = test_dir::TestDir::new(&format!("taborder-{tag}"));
         crate::vault::write_sample_vault(&dir).unwrap();
-        let mut app = ShaleApp::build(Options { screenshot: None, vault: Some(dir.clone()), view: None, keys: None }, false);
+        let mut app = ShaleApp::build(Options { screenshot: None, vault: Some(dir.to_path_buf()), view: None, keys: None }, false);
         for n in &NOTES[1..] {
             app.open(Path::new(&format!("{n}.md")), true);
         }
@@ -66,12 +65,6 @@ impl W {
         let entry = self.app.tabbar.tab_marks.menu_pin.expect("the right click opens the tab menu");
         self.click_with(entry.center(), PointerButton::Primary);
         assert!(self.app.tabbar.tab_marks.menu_pin.is_none(), "the menu closes after the choice");
-    }
-}
-
-impl Drop for W {
-    fn drop(&mut self) {
-        let _ = std::fs::remove_dir_all(&self.dir);
     }
 }
 
@@ -201,8 +194,8 @@ fn pinned_tabs_are_restored_pinned_and_first() {
     w.drag(1, to, |_| {});
     assert_eq!(w.order(), names(&["Garden plan", "Ideas", "Welcome", "Daily log"]));
     w.app.vdata.save().unwrap();
-    let mut again = ShaleApp::build(Options { screenshot: None, vault: Some(w.dir.clone()), view: None, keys: None }, false);
-    again.open_vault(&w.dir.clone());
+    let mut again = ShaleApp::build(Options { screenshot: None, vault: Some(w.dir.to_path_buf()), view: None, keys: None }, false);
+    again.open_vault(&w.dir);
     let got: Vec<(View, bool)> = again.tabbar.tabs.iter().map(|t| (t.view.clone(), t.pinned)).collect();
     let want: Vec<(View, bool)> = ["Projects/Garden plan", "Ideas", "Welcome", "Daily log"].iter().enumerate().map(|(i, n)| (View::Note(PathBuf::from(format!("{n}.md"))), i == 0)).collect();
     assert_eq!(got, want);

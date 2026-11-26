@@ -12,7 +12,7 @@ use std::path::PathBuf;
 #[cfg(test)]
 fn sandbox() -> PathBuf {
     static ROOT: std::sync::OnceLock<PathBuf> = std::sync::OnceLock::new();
-    ROOT.get_or_init(|| std::env::temp_dir().join(format!("shale-test-home-{}", std::process::id()))).clone()
+    ROOT.get_or_init(|| test_dir::TestDir::new("test-home").keep()).clone()
 }
 
 macro_rules! user_dir {

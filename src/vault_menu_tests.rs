@@ -14,13 +14,14 @@ struct W {
     app: ShaleApp,
     hl: Headless,
     base: PathBuf,
+    _dir: test_dir::TestDir,
 }
 
 impl W {
     /// A window with the vault `one` open and `two` known; `three` is a folder that is not a vault yet.
     fn new(tag: &str) -> W {
-        let base = canonical(&std::env::temp_dir()).join(format!("shale-vault-menu-{tag}-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&base);
+        let dir = test_dir::TestDir::new(&format!("vault-menu-{tag}"));
+        let base = canonical(&dir);
         for name in ["one", "two", "three"] {
             std::fs::create_dir_all(base.join(name)).unwrap();
             std::fs::write(base.join(name).join("Welcome.md"), format!("# {name}\n")).unwrap();
@@ -30,7 +31,7 @@ impl W {
         app.guide.files = crate::userguide::tests::SAMPLE;
         app.open_vault(&base.join("two"));
         app.open_vault(&base.join("one"));
-        let mut w = W { app, hl: Headless::new(), base };
+        let mut w = W { app, hl: Headless::new(), base, _dir: dir };
         w.settle();
         w
     }
@@ -126,12 +127,6 @@ impl W {
 
     fn toasted(&self, part: &str) -> bool {
         self.app.toasts.iter().any(|(m, _)| m.contains(part))
-    }
-}
-
-impl Drop for W {
-    fn drop(&mut self) {
-        let _ = std::fs::remove_dir_all(&self.base);
     }
 }
 

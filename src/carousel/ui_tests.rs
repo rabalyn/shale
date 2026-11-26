@@ -5,7 +5,7 @@ use super::view::{NEXT, PREVIOUS};
 use crate::reader::{show, Caches, Extras, SceneCache};
 use crate::vault::Vault;
 use eframe::egui::{self, epaint::Shape, Event, Key, Modifiers, PointerButton, Pos2, RawInput, Rect};
-use std::path::{Path, PathBuf};
+use std::path::Path;
 
 /// What a frame painted: the texts, the pictures of embeds (their rectangles), the labelled buttons.
 struct Seen {
@@ -33,7 +33,7 @@ impl Seen {
 /// The reading view of a note in a 700 x 500 window of a vault with `a.png` (40 wide), `b.png` (60) and
 /// `c.png` (80), which stays between the frames.
 struct Rig {
-    dir: PathBuf,
+    _dir: test_dir::TestDir,
     vault: Vault,
     ctx: egui::Context,
     text: String,
@@ -44,9 +44,7 @@ struct Rig {
 
 impl Rig {
     fn new(text: &str) -> Rig {
-        static N: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
-        let dir = std::env::temp_dir().join(format!("shale-carousel-{}-{}", std::process::id(), N.fetch_add(1, std::sync::atomic::Ordering::Relaxed)));
-        let _ = std::fs::remove_dir_all(&dir);
+        let dir = test_dir::TestDir::new("carousel");
         crate::vault::write_sample_vault(&dir).unwrap();
         for (name, w, r) in [("a.png", 40, 230), ("b.png", 60, 20), ("c.png", 80, 90)] {
             image::RgbaImage::from_pixel(w, 30, image::Rgba([r, 20, 20, 255])).save(dir.join(name)).unwrap();
@@ -55,7 +53,7 @@ impl Rig {
         let ctx = egui::Context::default();
         crate::theme::apply(&ctx);
         ctx.enable_accesskit();
-        let mut rig = Rig { dir, vault, ctx, text: text.to_string(), scenes: SceneCache::default(), media: crate::media::MediaPlayer::default(), time: 0.0 };
+        let mut rig = Rig { _dir: dir, vault, ctx, text: text.to_string(), scenes: SceneCache::default(), media: crate::media::MediaPlayer::default(), time: 0.0 };
         // the pictures are looked up and decoded on workers (MEDIA-024): the first frames wait for them
         let looks = crate::media::look::Looks::of(&rig.ctx.clone());
         looks.settle_with(|| {
@@ -122,12 +120,6 @@ impl Rig {
 
     fn at(&mut self) -> Seen {
         self.frames(2)
-    }
-}
-
-impl Drop for Rig {
-    fn drop(&mut self) {
-        let _ = std::fs::remove_dir_all(&self.dir);
     }
 }
 

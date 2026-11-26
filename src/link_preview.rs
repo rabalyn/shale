@@ -851,8 +851,7 @@ mod tests {
     // spec: LINK-014, EDIT-034
     #[test]
     fn the_preview_of_a_heading_link_shows_the_numbers_the_headings_have_in_the_whole_note() {
-        let d = std::env::temp_dir().join(format!("shale-preview-numbers-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&d);
+        let d = test_dir::TestDir::new("preview-numbers");
         crate::vault::write_sample_vault(&d).unwrap();
         std::fs::write(d.join("Roadmap.md"), "# Roadmap\n## One\n## Two\n### Part\n").unwrap();
         let v = Vault::open(&d).unwrap();
@@ -864,7 +863,6 @@ mod tests {
         assert_eq!(numbers.get(&1).map(String::as_str), Some("1.2.1"));
         let Content::Note { numbers, .. } = content_for(&egui::Context::default(), &target("Two"), &v, &text, false) else { panic!("a note") };
         assert!(numbers.is_empty(), "numbering off");
-        let _ = std::fs::remove_dir_all(&d);
     }
 
     // spec: EDIT-034

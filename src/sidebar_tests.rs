@@ -13,7 +13,7 @@ use std::path::PathBuf;
 pub(crate) struct W {
     pub app: ShaleApp,
     hl: Headless,
-    dir: PathBuf,
+    dir: test_dir::TestDir,
 }
 
 impl W {
@@ -23,15 +23,13 @@ impl W {
 
     /// A window on a vault with these notes more.
     pub fn with_files(tag: &str, files: &[(String, String)]) -> W {
-        let dir = std::env::temp_dir().join(format!("shale-sideui-{tag}-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&dir);
-        std::fs::create_dir_all(&dir).unwrap();
+        let dir = test_dir::TestDir::new(&format!("sideui-{tag}"));
         std::fs::write(dir.join("Welcome.md"), "# Welcome\n\n## First\n\n[[Other]]\n\n## Second\n").unwrap();
         std::fs::write(dir.join("Other.md"), "# Other\n\nSee [[Welcome]].\n").unwrap();
         for (name, text) in files {
             std::fs::write(dir.join(name), text).unwrap();
         }
-        let app = ShaleApp::build(Options { screenshot: None, vault: Some(dir.clone()), view: None, keys: None }, false);
+        let app = ShaleApp::build(Options { screenshot: None, vault: Some(dir.to_path_buf()), view: None, keys: None }, false);
         let mut w = W { app, hl: Headless::new(), dir };
         w.frames(4);
         w
@@ -141,7 +139,6 @@ impl W {
 
 impl Drop for W {
     fn drop(&mut self) {
-        let _ = std::fs::remove_dir_all(&self.dir);
         let _ = std::fs::remove_dir_all(&self.app.mail.root);
         let _ = std::fs::remove_dir_all(&self.app.calendar.local_dir);
     }

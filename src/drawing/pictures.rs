@@ -198,8 +198,7 @@ mod tests {
     // spec: DRAW-018
     #[test]
     fn pictures_are_found_in_the_vault_or_the_scene() {
-        let d = std::env::temp_dir().join(format!("shale-pictures-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&d);
+        let d = test_dir::TestDir::new("pictures");
         crate::vault::write_sample_vault(&d).unwrap();
         std::fs::write(d.join("z_media/dot.png"), tiny_png()).unwrap();
         let v = Vault::open(&d).unwrap();
@@ -241,14 +240,12 @@ mod tests {
         // a plugin drawing reads its `## Embedded Files`
         let file = crate::drawing::excalidraw_md::new_file(&scene).replace("\n%%\n## Drawing", "\n## Embedded Files\nf1: [[dot.png]]\n\n%%\n## Drawing");
         assert_eq!(crate::drawing::excalidraw_md::read(&file).unwrap().embedded, vec![("f1".to_string(), "dot.png".to_string())]);
-        let _ = std::fs::remove_dir_all(&d);
     }
 
     // spec: DRAW-018, MEDIA-016
     #[test]
     fn a_picture_of_a_drawing_can_be_outside_the_vault() {
-        let d = std::env::temp_dir().join(format!("shale-pictures-outside-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&d);
+        let d = test_dir::TestDir::new("pictures-outside");
         std::fs::create_dir_all(d.join("vault")).unwrap();
         std::fs::create_dir_all(d.join("Pics")).unwrap();
         std::fs::write(d.join("Pics/dot.png"), tiny_png()).unwrap();
@@ -266,7 +263,6 @@ mod tests {
         let imgs = images(&scene, &v, Path::new("Sketch.excalidraw"));
         assert_eq!(imgs.len(), 2, "the library link and the file address; the text file is no picture");
         assert_eq!(imgs["f1"].get_pixel(0, 0).0, [255, 0, 0, 255]);
-        let _ = std::fs::remove_dir_all(&d);
     }
 
     // spec: MEDIA-031
@@ -287,13 +283,11 @@ mod tests {
     // spec: MEDIA-031
     #[test]
     fn the_outside_pictures_of_a_drawing_are_listed_once_and_those_of_the_vault_are_not() {
-        let d = std::env::temp_dir().join(format!("shale-pictures-targets-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&d);
+        let d = test_dir::TestDir::new("pictures-targets");
         std::fs::create_dir_all(d.join("vault")).unwrap();
         std::fs::write(d.join("vault/dot.png"), tiny_png()).unwrap();
         let v = Vault::open(&d.join("vault")).unwrap();
         let scene = Scene { embedded: vec![("a".into(), "@Pics/a.png".into()), ("b".into(), "dot.png".into()), ("c".into(), "@Pics/a.png".into()), ("d".into(), "@Pics/d.png".into())], ..Scene::default() };
         assert_eq!(outside_targets(&scene, &v, Path::new("S.excalidraw.md")), vec!["@Pics/a.png", "@Pics/d.png"]);
-        let _ = std::fs::remove_dir_all(&d);
     }
 }

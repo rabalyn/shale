@@ -107,11 +107,23 @@ pub fn wav_bytes(tag: u16, fmt_len: usize, secs: f64) -> Vec<u8> {
     out
 }
 
+/// A file in a folder of its own in the system's temp folder; the folder is removed when this is dropped.
+pub struct TempFile {
+    _dir: test_dir::TestDir,
+    path: PathBuf,
+}
+
+impl std::ops::Deref for TempFile {
+    type Target = PathBuf;
+    fn deref(&self) -> &PathBuf {
+        &self.path
+    }
+}
+
 /// A file with `bytes` in a folder of its own in the system's temp folder.
-pub fn temp_file(name: &str, bytes: &[u8]) -> PathBuf {
-    let dir = std::env::temp_dir().join(format!("shale-wav-{}-{}", std::process::id(), name.replace('.', "-")));
-    std::fs::create_dir_all(&dir).expect("temp folder");
+pub fn temp_file(name: &str, bytes: &[u8]) -> TempFile {
+    let dir = test_dir::TestDir::new("wav");
     let path = dir.join(name);
     crate::fsutil::write_atomic(&path, bytes).expect("temp file");
-    path
+    TempFile { _dir: dir, path }
 }

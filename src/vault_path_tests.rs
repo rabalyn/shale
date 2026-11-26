@@ -93,8 +93,7 @@ proptest! {
     // spec: VAULT-018
     #[test]
     fn vault_018_the_last_guard_agrees_with_the_path_type(text in path_text()) {
-        let d = std::env::temp_dir().join(format!("shale-test-vault-path-prop-{}", std::process::id()));
-        std::fs::create_dir_all(&d).unwrap();
+        let d = test_dir::TestDir::new("test-vault-path-prop");
         let vault = Vault::open(&d).unwrap();
         // a raw path as code hands it over: accepted only without `..` and without a root
         let raw = Path::new(&text);

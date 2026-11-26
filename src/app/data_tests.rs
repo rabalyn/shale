@@ -3,16 +3,14 @@
 
 use super::*;
 
-fn app_in(tag: &str, files: &[(&str, &[u8])]) -> (ShaleApp, PathBuf) {
-    let d = std::env::temp_dir().join(format!("shale-data-{tag}-{}", std::process::id()));
-    let _ = std::fs::remove_dir_all(&d);
-    std::fs::create_dir_all(&d).unwrap();
+fn app_in(tag: &str, files: &[(&str, &[u8])]) -> (ShaleApp, test_dir::TestDir) {
+    let d = test_dir::TestDir::new(&format!("data-{tag}"));
     for (name, bytes) in files {
         let p = d.join(name);
         std::fs::create_dir_all(p.parent().unwrap()).unwrap();
         crate::fsutil::write_atomic(&p, bytes).unwrap();
     }
-    let app = ShaleApp::build(Options { screenshot: None, vault: Some(d.clone()), view: None, keys: None }, false);
+    let app = ShaleApp::build(Options { screenshot: None, vault: Some(d.to_path_buf()), view: None, keys: None }, false);
     (app, d)
 }
 
@@ -63,7 +61,6 @@ fn data_001_a_note_is_saved_by_the_autosave_only_after_0_8_s_without_an_edit() {
     app.autosave();
     assert_eq!(crate::note_props::unstamped(&read(&d, "N.md")), "a while ago\n", "after more than 0.8 s the note is saved");
     assert!(!app.notes[Path::new("N.md")].dirty);
-    let _ = std::fs::remove_dir_all(&d);
 }
 
 // spec: DATA-001
@@ -85,7 +82,6 @@ fn data_001_a_note_is_saved_at_once_when_its_tab_closes_and_at_exit() {
     assert_ne!(read(&d, "M.md"), "left open at exit\n");
     eframe::App::on_exit(&mut app);
     assert_eq!(crate::note_props::unstamped(&read(&d, "M.md")), "left open at exit\n", "the exit saves");
-    let _ = std::fs::remove_dir_all(&d);
 }
 
 // spec: DATA-008
@@ -115,7 +111,6 @@ fn a_note_that_cannot_be_read_opens_read_only_and_is_never_overwritten() {
     assert_eq!(std::fs::read(d.join("Still bad.md")).unwrap(), bad);
     assert!(app.vault.as_mut().unwrap().edit_note(Path::new("Still bad.md"), |_| Some("x".into())).is_err());
     assert_eq!(std::fs::read(d.join("Still bad.md")).unwrap(), bad);
-    let _ = std::fs::remove_dir_all(&d);
 }
 
 // spec: DATA-008
@@ -134,7 +129,6 @@ fn a_note_that_becomes_readable_again_is_shown() {
     app.rescan();
     assert!(app.notes[Path::new("N.md")].unreadable.is_some());
     assert_eq!(app.notes[Path::new("N.md")].text, "");
-    let _ = std::fs::remove_dir_all(&d);
 }
 
 // spec: DATA-002
@@ -151,7 +145,6 @@ fn an_open_note_without_edits_follows_the_file() {
     app.autosave();
     assert_eq!(crate::note_props::unstamped(&read(&d, "N.md")), "three\n");
     assert_eq!(names(&d, "N"), vec!["N.md"]);
-    let _ = std::fs::remove_dir_all(&d);
 }
 
 // spec: DATA-002
@@ -175,7 +168,6 @@ fn an_open_drawing_without_edits_is_reloaded_and_one_with_edits_is_not() {
     crate::fsutil::write_atomic(&d.join("D.excalidraw"), scene(2).as_bytes()).unwrap();
     app.rescan();
     assert_eq!(app.drawings[Path::new("D.excalidraw")].scene.elements.len(), 1);
-    let _ = std::fs::remove_dir_all(&d);
 }
 
 // spec: DATA-003
@@ -204,7 +196,6 @@ fn an_edit_over_an_outside_change_becomes_a_conflict_copy() {
     app.autosave();
     assert_eq!(crate::note_props::unstamped(&read(&d, "N.md")), "more\n");
     assert_eq!(names(&d, "N (conflict ").len(), 1);
-    let _ = std::fs::remove_dir_all(&d);
 }
 
 // spec: DATA-003
@@ -223,7 +214,6 @@ fn conflict_copies_never_replace_each_other() {
     texts.sort();
     assert_eq!(texts, vec!["mine 0\n", "mine 1\n", "mine 2\n", "mine 3\n"]);
     assert_eq!(crate::note_props::unstamped(&read(&d, "N.md")), "theirs 3\n");
-    let _ = std::fs::remove_dir_all(&d);
 }
 
 // spec: DATA-003
@@ -243,7 +233,6 @@ fn a_touched_file_with_the_same_content_is_no_conflict() {
     assert_eq!(crate::note_props::unstamped(&read(&d, "N.md")), "same\n");
     assert!(names(&d, "N (conflict ").is_empty());
     assert!(!app.notes[Path::new("N.md")].dirty);
-    let _ = std::fs::remove_dir_all(&d);
 }
 
 // spec: DATA-003
@@ -255,7 +244,6 @@ fn a_deleted_note_with_edits_is_written_again() {
     std::fs::remove_file(d.join("N.md")).unwrap();
     app.autosave();
     assert_eq!(crate::note_props::unstamped(&read(&d, "N.md")), "mine\n");
-    let _ = std::fs::remove_dir_all(&d);
 }
 
 // spec: DATA-003
@@ -282,7 +270,6 @@ fn a_drawing_with_edits_over_an_outside_change_becomes_a_conflict_copy() {
     let doc = &app.drawings[Path::new("D.excalidraw")];
     assert_eq!((doc.scene.elements.len(), doc.dirty), (1, false));
     assert!(toasted(&app, &copies[0]));
-    let _ = std::fs::remove_dir_all(&d);
 }
 
 /// Make a folder read-only (`on`) or writable again. Only on Unix does that close the folder: a
@@ -354,7 +341,6 @@ fn a_failed_save_keeps_the_buffer_dirty_marks_the_tab_and_is_shown_once() {
     assert!(!doc.dirty && doc.save_error.is_none());
     let doc = &app.drawings[Path::new("D.excalidraw")];
     assert!(!doc.dirty && doc.save_error.is_none());
-    let _ = std::fs::remove_dir_all(&d);
 }
 
 // spec: DATA-009
@@ -373,7 +359,6 @@ fn toggling_a_checkbox_that_cannot_be_saved_is_shown() {
     assert!(app.notes[Path::new("T.md")].text.contains("[x]"));
     assert!(toasted(&app, "Could not save “T.md”") && toasted(&app, "Could not change “U.md”"), "{:?}", app.toasts);
     assert_eq!(crate::note_props::unstamped(&read(&d, "U.md")), "- [ ] two\n");
-    let _ = std::fs::remove_dir_all(&d);
 }
 
 // spec: VAULT-016
@@ -391,7 +376,6 @@ fn a_rename_reports_the_notes_it_could_not_update_and_updates_the_others() {
     assert_eq!(v.failed_rewrites[0].0, PathBuf::from("B.md"));
     let t = app.toasts.iter().map(|(t, _)| t.clone()).find(|t| t.contains("could not be updated")).expect("a message");
     assert!(t.contains("“B.md”") && t.contains("“A.md”") && t.contains("“C.md”"), "which were and were not: {t}");
-    let _ = std::fs::remove_dir_all(&d);
 }
 
 // spec: VAULT-016
@@ -413,7 +397,6 @@ fn a_rename_where_a_write_fails_halfway_says_which_notes_were_updated() {
     assert_eq!(v.failed_rewrites.iter().map(|f| f.0.clone()).collect::<Vec<_>>(), vec![PathBuf::from("sub/B.md")]);
     let t = app.toasts.iter().map(|(t, _)| t.clone()).find(|t| t.contains("could not be updated")).expect("a message");
     assert!(t.contains("sub/B.md") && t.contains("A.md") && t.contains("C.md"), "{t}");
-    let _ = std::fs::remove_dir_all(&d);
 }
 
 // spec: DATA-009
@@ -439,7 +422,6 @@ fn a_folder_with_unsaved_edits_that_cannot_be_saved_is_not_moved_to_the_trash() 
     let day = crate::mail::store::today_string();
     assert!(names(&d.join(".trash").join(&day), "x").len() == 1);
     assert_eq!(crate::note_props::unstamped(&read(&d, &format!(".trash/{day}/x/N.md"))), "precious\n");
-    let _ = std::fs::remove_dir_all(&d);
 }
 
 // spec: DATA-011
@@ -462,7 +444,7 @@ fn text_that_cannot_be_saved_at_exit_is_put_in_the_recovery_folder_and_announced
     assert_eq!(std::fs::read_to_string(&saved).unwrap(), "precious unsaved words\n");
 
     // the next start announces it, once dismissed it stays quiet
-    let mut next = ShaleApp::build(Options { screenshot: None, vault: Some(d.clone()), view: None, keys: None }, false);
+    let mut next = ShaleApp::build(Options { screenshot: None, vault: Some(d.to_path_buf()), view: None, keys: None }, false);
     next.recovery.root = rec.clone();
     next.recovery.notice = crate::recovery::unseen(&rec);
     assert_eq!(next.recovery.notice, vec![rec.join(&day)]);
@@ -475,8 +457,6 @@ fn text_that_cannot_be_saved_at_exit_is_put_in_the_recovery_folder_and_announced
     ok.open(Path::new("N.md"), false);
     eframe::App::on_exit(&mut ok);
     assert!(!d2.join("rec").exists());
-    let _ = std::fs::remove_dir_all(&d);
-    let _ = std::fs::remove_dir_all(&d2);
 }
 
 // spec: VAULT-020
@@ -498,7 +478,6 @@ fn restore_last_deleted_puts_the_item_back_and_refuses_when_the_place_is_taken()
     assert!(toasted(&app, "Could not restore"), "{:?}", app.toasts);
     assert_eq!(crate::note_props::unstamped(&read(&d, "x/N.md")), "new\n");
     assert!(app.can_restore_trashed());
-    let _ = std::fs::remove_dir_all(&d);
 }
 
 // spec: VAULT-013, VAULT-042
@@ -523,7 +502,6 @@ fn a_rename_updates_links_in_an_open_note_with_unsaved_edits_and_keeps_the_edits
     app.move_into(Path::new("Goal.md"), Path::new("Dir")).unwrap();
     assert_eq!(crate::note_props::unstamped(&app.notes[Path::new("A.md")].text), "another edit\nsee [[Goal]] [r](./Dir/Goal.md)\n");
     assert_eq!(crate::note_props::unstamped(&read(&d, "A.md")), "another edit\nsee [[Goal]] [r](./Dir/Goal.md)\n");
-    let _ = std::fs::remove_dir_all(&d);
 }
 
 // spec: VAULT-013, VAULT-016, VAULT-042
@@ -547,7 +525,6 @@ fn a_rename_never_overwrites_edits_that_could_not_be_saved() {
     let t = app.toasts.iter().map(|(t, _)| t.clone()).find(|t| t.contains("could not be updated")).expect("a message");
     assert!(t.contains("“sub/A.md” (its unsaved changes could not be saved before the rename"), "{t}");
     assert!(!t.contains("another program"), "{t}");
-    let _ = std::fs::remove_dir_all(&d);
 }
 
 // spec: DATA-007
@@ -576,13 +553,12 @@ fn data_007_a_drawing_that_cannot_be_read_or_parsed_opens_with_the_error_and_is_
         assert_eq!(std::fs::read(d.join(name)).unwrap(), bytes, "{name}: the file is as it was");
     }
     assert_eq!(listing(&d), before, "no temporary file and no conflict copy");
-    let _ = std::fs::remove_dir_all(&d);
 }
 
 // spec: VAULT-015
 #[test]
 fn vault_015_open_tabs_their_back_history_the_undo_history_and_buffers_follow_a_move() {
-    let (mut app, d) = app_in("move-follows", &[("A.md", b"a\n"), ("B.md", b"see [[A]]\n"), ("Dir/Keep.md", b"k\n"), ("Folder/In.md", b"i\n")]);
+    let (mut app, _d) = app_in("move-follows", &[("A.md", b"a\n"), ("B.md", b"see [[A]]\n"), ("Dir/Keep.md", b"k\n"), ("Folder/In.md", b"i\n")]);
     app.open(Path::new("A.md"), false);
     app.open_link("B", None, Some(PathBuf::from("A.md")), false);
     let tab = app.tabbar.active;
@@ -601,7 +577,6 @@ fn vault_015_open_tabs_their_back_history_the_undo_history_and_buffers_follow_a_
     app.move_into(Path::new("Folder"), Path::new("Dir")).unwrap();
     assert_eq!(app.current_path(), Some(PathBuf::from("Dir/Folder/In.md")), "the open tab follows");
     assert!(app.notes.contains_key(Path::new("Dir/Folder/In.md")));
-    let _ = std::fs::remove_dir_all(&d);
 }
 
 /// Whether a circle of this radius and colour was painted.
@@ -619,7 +594,7 @@ fn has_circle(out: &eframe::egui::FullOutput, radius: f32, fill: eframe::egui::C
 // spec: DATA-009
 #[test]
 fn data_009_a_note_that_could_not_be_saved_has_a_red_dot_on_its_tab_and_not_saved_in_the_status_bar() {
-    let (mut app, d) = app_in("red-dot", &[("N.md", b"base\n")]);
+    let (mut app, _d) = app_in("red-dot", &[("N.md", b"base\n")]);
     app.open(Path::new("N.md"), false);
     let mut hl = crate::ui_test_support::Headless::new();
     hl.settle(&mut app);
@@ -636,5 +611,4 @@ fn data_009_a_note_that_could_not_be_saved_has_a_red_dot_on_its_tab_and_not_save
     let out = hl.frame(&mut app, vec![]);
     assert!(has_circle(&out, 4.5, red) && !has_circle(&out, 3.5, grey), "a red dot on the tab");
     assert!(hl.text.iter().any(|(t, _)| t == "Not saved"), "{:?}", hl.text);
-    let _ = std::fs::remove_dir_all(&d);
 }

@@ -12,13 +12,12 @@ use super::writer_tests::{fields, kind, tuda_set};
 use crate::pdf::book;
 use crate::pdf::export::ExportOptions;
 use crate::vault::Vault;
-use std::path::{Path, PathBuf};
+use std::path::Path;
+use test_dir::TestDir;
 
 /// A vault in a temporary folder with these files (in subfolders as their names say).
-fn vault(tag: &str, files: &[(&str, &[u8])]) -> (Vault, PathBuf) {
-    static N: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
-    let dir = std::env::temp_dir().join(format!("shale-texbook-{tag}-{}-{}", std::process::id(), N.fetch_add(1, std::sync::atomic::Ordering::SeqCst)));
-    let _ = std::fs::remove_dir_all(&dir);
+fn vault(tag: &str, files: &[(&str, &[u8])]) -> (Vault, TestDir) {
+    let dir = TestDir::new(&format!("texbook-{tag}"));
     for (name, bytes) in files {
         let path = dir.join(name);
         std::fs::create_dir_all(path.parent().unwrap()).unwrap();
@@ -45,7 +44,7 @@ fn at(tex: &str, what: &str) -> usize {
 }
 
 /// A book with an introduction, chapters in the top folder, a part with a folder note and a part inside it.
-fn handbook(tag: &str) -> (Vault, PathBuf) {
+fn handbook(tag: &str) -> (Vault, TestDir) {
     vault(
         tag,
         &[
@@ -62,7 +61,7 @@ fn handbook(tag: &str) -> (Vault, PathBuf) {
 // spec: BOOK-018
 #[test]
 fn the_introduction_of_a_latex_book_starts_a_page_after_the_contents_unless_asked_otherwise() {
-    let (v, dir) = handbook("tocbreak");
+    let (v, _dir) = handbook("tocbreak");
     for kind_id in ["thesis", "pub"] {
         let on = tex_of(&v, kind_id, &ExportOptions::for_note());
         assert!(on.contains("\\tableofcontents\n\\newpage\n\n\\shaleanchor{shale-1}\nIntro text"), "{kind_id}: {on}");
@@ -72,13 +71,12 @@ fn the_introduction_of_a_latex_book_starts_a_page_after_the_contents_unless_aske
     }
     // no contents: no break
     assert!(!tex_of(&v, "thesis", &ExportOptions { toc: false, ..ExportOptions::for_note() }).contains("\\newpage"));
-    let _ = std::fs::remove_dir_all(dir);
 }
 
 // spec: BOOK-014
 #[test]
 fn a_book_kind_has_parts_for_the_subfolders_chapters_for_the_notes_and_the_headings_below() {
-    let (v, dir) = handbook("book");
+    let (v, _dir) = handbook("book");
     let tex = tex_of(&v, "thesis", &ExportOptions::for_note());
     // the reading order by name: Appendix, Getting started, R&D (Deep, Lists); the intro first
     let order = [
@@ -98,17 +96,15 @@ fn a_book_kind_has_parts_for_the_subfolders_chapters_for_the_notes_and_the_headi
     assert_eq!(tex.matches("Getting started}").count(), 1, "the heading that says the chapter's title is not repeated\n{tex}");
     assert!(tex.contains("\\setcounter{tocdepth}{2}") && tex.trim_end().ends_with("\\end{document}"), "{tex}");
     // a book without subfolders has no part
-    let (flat, flat_dir) = vault("flat", &[("Book/a.md", b"## A head\n"), ("Book/b.md", b"text\n")]);
+    let (flat, _flat_dir) = vault("flat", &[("Book/a.md", b"## A head\n"), ("Book/b.md", b"text\n")]);
     let tex = tex_of(&flat, "phd", &ExportOptions::for_note());
     assert!(!tex.contains("\\part") && tex.contains("\\chapter{a}\\shaleanchor{shale-1}") && tex.contains("\\section{A head}") && tex.contains("\\chapter{b}"), "{tex}");
-    let _ = std::fs::remove_dir_all(dir);
-    let _ = std::fs::remove_dir_all(flat_dir);
 }
 
 // spec: BOOK-014
 #[test]
 fn an_article_kind_starts_the_same_structure_at_sections() {
-    let (v, dir) = handbook("article");
+    let (v, _dir) = handbook("article");
     let tex = tex_of(&v, "report", &ExportOptions::for_note());
     let order = [
         "\\subsection*{Intro head}",
@@ -127,13 +123,12 @@ fn an_article_kind_starts_the_same_structure_at_sections() {
     let places: Vec<usize> = order.iter().map(|o| at(&tex, o)).collect();
     assert!(places.windows(2).all(|w| w[0] < w[1]), "in reading order: {places:?}\n{tex}");
     assert!(!tex.contains("\\part") && !tex.contains("\\chapter") && tex.contains("\\setcounter{tocdepth}{3}"), "{tex}");
-    let _ = std::fs::remove_dir_all(dir);
 }
 
 // spec: TEX-037, TEX-035
 #[test]
 fn the_department_logo_is_in_a_book_too_when_the_slot_is_filled_and_the_box_is_on() {
-    let (v, dir) = handbook("dept");
+    let (v, _dir) = handbook("dept");
     let set_with = |filled: bool| {
         let mut set = tuda_set(SetSettings::default());
         set.department_logo = filled.then(|| "department_logo.png".to_string());
@@ -149,13 +144,12 @@ fn the_department_logo_is_in_a_book_too_when_the_slot_is_filled_and_the_box_is_o
     for (filled, wanted) in [(false, true), (true, false)] {
         assert!(!tex(filled, wanted).contains("department_logo"), "slot filled {filled}, box {wanted}");
     }
-    let _ = std::fs::remove_dir_all(dir);
 }
 
 // spec: BOOK-014, BOOK-006
 #[test]
 fn the_books_numbering_and_contents_decide_and_a_notes_own_switch_does_not() {
-    let (v, dir) = handbook("numbers");
+    let (v, _dir) = handbook("numbers");
     // numbering off: everything starred, and still in the contents
     let tex = tex_of(&v, "thesis", &ExportOptions { numbered_headings: false, ..ExportOptions::for_note() });
     for want in [
@@ -173,13 +167,12 @@ fn the_books_numbering_and_contents_decide_and_a_notes_own_switch_does_not() {
     // numbering on: `numbered-headings: false` of Lists does not change the book's
     let tex = tex_of(&v, "thesis", &ExportOptions { numbered_headings: true, ..ExportOptions::for_note() });
     assert!(tex.contains("\\section{Bullets}\\shaleanchor{shale-7-1}"), "{tex}");
-    let _ = std::fs::remove_dir_all(dir);
 }
 
 // spec: BOOK-016
 #[test]
 fn links_to_notes_of_the_book_are_hyperlinks_to_their_anchors_and_others_are_text() {
-    let (v, dir) = vault(
+    let (v, _dir) = vault(
         "links",
         &[
             ("Outside.md", b"not in the book\n"),
@@ -211,7 +204,6 @@ fn links_to_notes_of_the_book_are_hyperlinks_to_their_anchors_and_others_are_tex
     for name in tex.match_indices("\\hyperlink{").map(|(i, _)| tex[i + 11..].split('}').next().unwrap().to_string()) {
         assert!(tex.contains(&format!("\\shaleanchor{{{name}}}")), "{name} has an anchor\n{tex}");
     }
-    let _ = std::fs::remove_dir_all(dir);
 }
 
 fn png(rgb: [u8; 3]) -> Vec<u8> {
@@ -224,14 +216,13 @@ fn png(rgb: [u8; 3]) -> Vec<u8> {
 #[test]
 fn embeds_of_the_same_name_in_different_folders_are_two_files_and_one_file_is_written_once() {
     let (red, blue) = (png([200, 0, 0]), png([0, 0, 200]));
-    let (v, dir) = vault("embeds", &[("Book/A/one.md", b"![[pic.png]]\n"), ("Book/A/pic.png", &red), ("Book/B/two.md", b"![[pic.png]]\n\n![[pic.png]]\n"), ("Book/B/pic.png", &blue), ("Book/c.md", b"![[A/pic.png]]\n\n![[gone.png]]\n")]);
+    let (v, _dir) = vault("embeds", &[("Book/A/one.md", b"![[pic.png]]\n"), ("Book/A/pic.png", &red), ("Book/B/two.md", b"![[pic.png]]\n\n![[pic.png]]\n"), ("Book/B/pic.png", &blue), ("Book/c.md", b"![[A/pic.png]]\n\n![[gone.png]]\n")]);
     let doc = write_as(&v, "thesis", &ExportOptions::for_note(), &[("author", "Ada")]).unwrap();
     let names: Vec<&str> = doc.files.iter().map(|(n, _)| n.as_str()).collect();
     assert_eq!(names, ["picture-1.png", "picture-2.png"], "one file per picture of the vault, named by the writer");
     assert_eq!((&doc.files[0].1, &doc.files[1].1), (&red, &blue), "A's picture and B's picture");
     assert_eq!((doc.tex.matches("{picture-1.png}").count(), doc.tex.matches("{picture-2.png}").count()), (2, 2), "{}", doc.tex);
     assert_eq!(doc.warnings, ["missing: gone.png"], "a missing embed is a warning, as for a note");
-    let _ = std::fs::remove_dir_all(dir);
 }
 
 // spec: BOOK-015
@@ -247,7 +238,7 @@ fn the_fields_come_from_the_dialog_then_the_top_folder_note_then_the_books_title
     let tex = write_as(&v, "report", &ExportOptions::for_note(), &[("author", "Carol"), ("title", "")]).unwrap().tex;
     assert!(tex.contains("\\author{Carol}") && tex.contains("\\title{The Handbook}"), "the dialog's value first, an empty one is none\n{tex}");
     // no folder note: the folder's name is the title, and a required field without a value stops it
-    let (bare, bare_dir) = vault("fields-bare", &[("Book/a.md", b"a\n")]);
+    let (bare, _bare_dir) = vault("fields-bare", &[("Book/a.md", b"a\n")]);
     assert!(write_as(&bare, "thesis", &ExportOptions::for_note(), &[("author", "Ada")]).unwrap().tex.contains("\\title{Book}"));
     let e = write_as(&bare, "thesis", &ExportOptions::for_note(), &[]).unwrap_err();
     assert!(e.starts_with("“Author” is empty"), "{e}");
@@ -260,8 +251,6 @@ fn the_fields_come_from_the_dialog_then_the_top_folder_note_then_the_books_title
     assert_eq!((t.values["title"].as_str(), t.values["author"].as_str(), t.values["subtitle"].as_str(), t.values["date"].as_str()), ("The Handbook", "Ada \\and Bob", "All of it", "2026-11-17"));
     t.select_kind("thesis");
     assert_eq!(t.kind, "thesis");
-    let _ = std::fs::remove_dir_all(dir);
-    let _ = std::fs::remove_dir_all(bare_dir);
 }
 
 // spec: BOOK-013
@@ -291,7 +280,6 @@ fn only_kinds_of_the_article_and_book_family_hold_a_folder() {
     let mut t = TexExport::for_folder(&dir, "Book".into(), "", Some(("slides".into(), "talk".into())));
     t.status = super::dialog::TexStatus::Ready("x".into());
     assert_eq!((t.current_set().unwrap().id.as_str(), t.kind.as_str(), t.current_kind().is_none(), t.can_export(&crate::busy::Busy::default())), ("slides", "", true, false));
-    let _ = std::fs::remove_dir_all(dir);
 }
 
 // spec: BOOK-022
@@ -299,7 +287,7 @@ fn only_kinds_of_the_article_and_book_family_hold_a_folder() {
 fn book_022_a_book_has_one_font_the_top_notes_and_a_chapters_own_is_ignored_with_a_warning() {
     use super::fonts::FontInput;
     use crate::fonts::resolve::Values;
-    let (v, dir) = vault(
+    let (v, _dir) = vault(
         "fonts",
         &[
             ("Book/index.md", b"---\ntitle: Handbook\nprint-font: Libertinus Serif\n---\nIntro text\n"),
@@ -322,7 +310,6 @@ fn book_022_a_book_has_one_font_the_top_notes_and_a_chapters_own_is_ignored_with
     // without a setting of the vault the code keeps the template's font
     let plain = write_book(&BookRequest { vault: &v, plan: &plan, opts: &ExportOptions::for_note(), set: &set, kind: kind(&set, "thesis"), fields: &fields(&[("author", "Ada")]), fonts: Some(&FontInput::default()) }).unwrap();
     assert!(plain.tex.contains("\\setmainfont{Libertinus Serif}") && !plain.tex.contains("\\setmonofont"), "{}", plain.tex);
-    let _ = std::fs::remove_dir_all(dir);
 }
 
 // ---------------------------------------------------------------- the thesis syntax of a book (#649)
@@ -338,7 +325,7 @@ fn thesis_doc(v: &Vault) -> Document {
 #[test]
 fn book_020_the_tex_book_counts_per_chapter_or_continuously_and_warns_with_the_names_of_the_notes() {
     use super::thesis_tests::three_chapters;
-    let (v, dir) = three_chapters("tex-numbers", "", &[]);
+    let (v, _dir) = three_chapters("tex-numbers", "", &[]);
     let d = thesis_doc(&v);
     // the labels of every chapter and the references across them, in the words of the document
     for want in [
@@ -361,14 +348,14 @@ fn book_020_the_tex_book_counts_per_chapter_or_continuously_and_warns_with_the_n
     assert!(!d.tex.contains("\\counterwithout") && !d.tex.contains("\\counterwithin"), "a book class counts per chapter already");
     assert!(d.warnings.is_empty(), "{:?}", d.warnings);
     // continuous: the top folder note says so; a chapter's own property says nothing
-    let (v2, dir2) = three_chapters("tex-continuous", "float-numbering: continuous\n", &[("Thesis/Two.md", "---\nfloat-numbering: chapter\ntable-caption: below\n---\n# Two {#sec:two}\n\n![[plot.png|Second plot]]{#fig:two}\n")]);
+    let (v2, _dir2) = three_chapters("tex-continuous", "float-numbering: continuous\n", &[("Thesis/Two.md", "---\nfloat-numbering: chapter\ntable-caption: below\n---\n# Two {#sec:two}\n\n![[plot.png|Second plot]]{#fig:two}\n")]);
     let d = thesis_doc(&v2);
     assert!(d.tex.contains("\\counterwithout{figure}{chapter}") && d.tex.contains("\\counterwithout{equation}{chapter}"), "{}", d.tex);
     assert!(!d.tex.contains("\\counterwithin"), "{}", d.tex);
     assert!(d.tex.contains("\\captionsetup[table]{position=above}") || d.tex.contains("position=top"), "the top note's caption positions: {}", d.tex);
     // what does not resolve in the book names the note
     let two = "# Two\n\n![[plot.png|Again]]{#fig:one}\n\nSee @fig:nowhere and [@zzz].\n";
-    let (v3, dir3) = three_chapters("tex-warn", "", &[("Thesis/Two.md", two)]);
+    let (v3, _dir3) = three_chapters("tex-warn", "", &[("Thesis/Two.md", two)]);
     let w = thesis_doc(&v3).warnings;
     for want in [
         "The label {#fig:one} is in “One” and again in “Two”: the first one counts",
@@ -377,16 +364,13 @@ fn book_020_the_tex_book_counts_per_chapter_or_continuously_and_warns_with_the_n
     ] {
         assert!(w.iter().any(|m| m == want), "{want} in {w:?}");
     }
-    for d in [dir, dir2, dir3] {
-        let _ = std::fs::remove_dir_all(d);
-    }
 }
 
 // spec: BOOK-021
 #[test]
 fn book_021_the_tex_book_prints_one_bibliography_and_a_chapters_own_is_a_warning() {
     use super::thesis_tests::three_chapters;
-    let (v, dir) = three_chapters("tex-bib", "citation-style: numeric\n", &[("Thesis/Three.md", "---\nbibliography: other.bib\n---\n# Three {#sec:three}\n\nCited [@lamport1994].\n")]);
+    let (v, _dir) = three_chapters("tex-bib", "citation-style: numeric\n", &[("Thesis/Three.md", "---\nbibliography: other.bib\n---\n# Three {#sec:three}\n\nCited [@lamport1994].\n")]);
     let d = thesis_doc(&v);
     assert_eq!(d.tex.matches("\\printbibliography").count(), 1, "{}", d.tex);
     assert_eq!(d.tex.matches("\\addbibresource{").count(), 1, "{}", d.tex);
@@ -396,11 +380,8 @@ fn book_021_the_tex_book_prints_one_bibliography_and_a_chapters_own_is_a_warning
     assert!(d.warnings.iter().any(|w| w == "The note “Three” names a bibliography of its own: a book has one, the top folder note's or the vault's default, so it is ignored"), "{:?}", d.warnings);
     // the marker of a chapter puts it there, once
     let two = "# Two {#sec:two}\n\nBack to [@lamport1994].\n\n<!-- shale: bibliography -->\n\nAfter.\n";
-    let (v2, dir2) = three_chapters("tex-marker", "", &[("Thesis/Two.md", two)]);
+    let (v2, _dir2) = three_chapters("tex-marker", "", &[("Thesis/Two.md", two)]);
     let d = thesis_doc(&v2);
     assert_eq!(d.tex.matches("\\printbibliography").count(), 1, "{}", d.tex);
     assert!(d.tex.find("\\printbibliography").unwrap() < d.tex.find("After.").unwrap(), "at the marker: {}", d.tex);
-    for d in [dir, dir2] {
-        let _ = std::fs::remove_dir_all(d);
-    }
 }
