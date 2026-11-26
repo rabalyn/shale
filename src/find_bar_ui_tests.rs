@@ -256,7 +256,7 @@ fn edit_135_a_match_in_a_fold_unfolds_it() {
 #[test]
 fn edit_135_two_panes_have_two_bars_and_the_key_goes_to_the_focused_one() {
     let mut fx = Fx::new("panes", "alpha beta\n");
-    fx.app.open_in_split_right(crate::app::View::Note(Path::new("Ideas.md").to_path_buf()));
+    fx.app.open_in_split_right(crate::app::View::Note(Path::new("Notes and links.md").to_path_buf()));
     fx.frames(4);
     fx.app.focus_pane_keyboard(0);
     fx.frames(3);
@@ -403,7 +403,7 @@ fn edit_137_the_options_are_shared_by_every_tab_and_not_stored() {
     fx.frames(3);
     assert!(crate::find_bar::Options::get(fx.hl.ctx()).match_case);
     // another tab has the option too
-    fx.app.open(Path::new("Ideas.md"), true);
+    fx.app.open(Path::new("Notes and links.md"), true);
     fx.frames(4);
     assert!(crate::find_bar::Options::get(fx.hl.ctx()).match_case, "one setting of the app");
     assert!(!serde_json::to_string(&fx.app.cfg).unwrap().contains("match_case"), "and nothing stored");
