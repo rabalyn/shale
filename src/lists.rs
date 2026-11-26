@@ -64,8 +64,8 @@ pub fn list_prefix(line: &str) -> Option<ListPrefix> {
     let mut task = None;
     let rest = &t[used..];
     let rb = rest.as_bytes();
-    if rb.len() >= 3 && rb[0] == b'[' && rb[2] == b']' && matches!(rb[1], b' ' | b'x' | b'X') && (rb.len() == 3 || rb[3] == b' ') {
-        task = Some(rb[1] != b' ');
+    if rb.len() >= 3 && rb[0] == b'[' && rb[2] == b']' && crate::markdown::check_state(rb[1]).is_some() && (rb.len() == 3 || rb[3] == b' ') {
+        task = crate::markdown::check_state(rb[1]);
         used += if rb.len() > 3 { 4 } else { 3 };
     }
     // `---` / `***` are rules, not lists

@@ -209,13 +209,13 @@ A footnote is a reference in the text and a definition anywhere in the note:
 The claim[^1] is old, as H<sub>2</sub>O and x<sup>2</sup> are, and <u>this</u> matters.
 
 [^1]: The source of the claim
-    with a second line, indented by four spaces or a tab.
+    with a second line, indented by two spaces, four or a tab.
 ```
 
 A reference `[^label]` (letters, digits, `-` and `_`) with a definition shows only its label, raised
 and small, in the link colour; the brackets and the `^` are hidden by the Markdown preview. The
 definition `[^label]: text` at the start of a line shows its label raised and its text a little
-smaller; lines after it that start with four spaces or a tab belong to it. With the cursor in a line
+smaller; lines after it that start with two spaces or more, or a tab, belong to it. With the cursor in a line
 you see its raw text, as with every other markup. A reference without a definition is shown as
 written. In the [[Reading view]] a click on a reference scrolls to its definition, and a click on
 the label of a definition scrolls back to the first reference. Links, `#tags` and formatting work
@@ -474,7 +474,7 @@ reading view; videos work the same way. All about them is in [[Sounds and videos
 Move the mouse over a picture or a video in the editor: its edges and corners
 become handles, and a drag changes the size (the proportions stay). The width is written into
 the link when you let go: `![[photo.png|300]]` (points; this is also what Obsidian writes), and
-the reading view shows the embed at that width. Two round buttons sit in the corner of the
+the reading view shows the embed at that width. A link with both, `![[photo.png|300x200]]`, draws the picture exactly that size, as Obsidian does (a drag writes a width only). A PDF embed takes `![[paper.pdf#page=3]]` (that page alone) and `#height=400` (at most that high), also together as `#page=3&height=400`. Two round buttons sit in the corner of the
 picture, looking like the play button of the sound player: **100%** sets the natural size, and the
 fullscreen button shows the picture (or the video, with its controls) over the whole window; Esc,
 the cross or a click beside it closes it.

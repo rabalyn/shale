@@ -2172,7 +2172,10 @@ impl NoteEditor {
                     continue;
                 };
                 // the width the link asks for, or the one a drag is giving it right now
-                let asked = self.embeds.dragging(l.range.start).or(l.embed_width());
+                let dragged = self.embeds.dragging(l.range.start);
+                let asked = dragged.or(l.embed_width());
+                // the height of `|300x200` counts until a drag gives the width a new value (EDIT-165)
+                let asked_h = l.embed_ask().height.filter(|_| dragged.is_none());
                 if crate::media::is_image(&p) {
                     if self.media.notice(ui.ctx(), &abs).is_some() && !outside {
                         let size = crate::embed_size::not_downloaded(max_w);
@@ -2181,12 +2184,12 @@ impl NoteEditor {
                     }
                     match crate::media::picture(ui.ctx(), &abs) {
                         crate::media::look::Pic::Ready(tex) => {
-                            let size = crate::embed_size::picture(tex.size_vec2(), asked, max_w);
+                            let size = crate::embed_size::picture_asked(tex.size_vec2(), asked, asked_h, max_w);
                             images.push((l.range.clone(), size.y + 6.0 + caption_h, Art::Tex(tex), size));
                         }
                         // a size read from the header gives the placeholder the picture's own size, else the strip of the other placeholders (MEDIA-024, MEDIA-029)
                         crate::media::look::Pic::Loading(known) => {
-                            let size = known.map_or_else(|| crate::embed_size::not_downloaded(max_w), |natural| crate::embed_size::picture(natural, asked, max_w));
+                            let size = known.map_or_else(|| crate::embed_size::not_downloaded(max_w), |natural| crate::embed_size::picture_asked(natural, asked, asked_h, max_w));
                             images.push((l.range.clone(), size.y + 6.0 + caption_h, Art::Loading(file_name_of(&abs), known.is_some()), size));
                         }
                         crate::media::look::Pic::Broken if slide_of.is_some() => {
@@ -2205,10 +2208,13 @@ impl NoteEditor {
                     let size = crate::media::widget::card_size(&abs, max_w, asked);
                     images.push((l.range.clone(), size.y + 6.0 + caption_h, Art::Audio(abs.clone()), size));
                 } else if crate::pdf::view::is_pdf(&p) {
-                    match crate::pdf::view::pdf_pages(ui.ctx(), &abs, 1) {
+                    // the page of `#page=3` (the last one when the file has fewer), and the height of `#height=400` (PDF-045)
+                    let ask = l.embed_ask();
+                    match crate::pdf::view::pdf_pages(ui.ctx(), &abs, ask.page.unwrap_or(1)) {
                         crate::pdf::view::PdfState::Ready { pages, total } if !pages.is_empty() => {
-                            let size = crate::embed_size::pdf_page(pages[0].size_vec2(), max_w);
-                            images.push((l.range.clone(), size.y + 6.0 + caption_h, Art::Pdf(pages[0].clone(), total), size));
+                            let page = pages[ask.page.unwrap_or(1).min(pages.len()) - 1].clone();
+                            let size = crate::embed_size::pdf_page_asked(page.size_vec2(), max_w, ask.height);
+                            images.push((l.range.clone(), size.y + 6.0 + caption_h, Art::Pdf(page, total), size));
                         }
                         crate::pdf::view::PdfState::Loading => ui.ctx().request_repaint_after(std::time::Duration::from_millis(100)),
                         _ => {}

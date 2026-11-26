@@ -192,8 +192,8 @@ fn parse(line: &str) -> Parts {
         let n = crate::markdown::heading_level(body).unwrap_or(1);
         (Marker::Heading(n as u8), n + 1)
     } else if let Some(r) = ["- ", "* ", "+ "].iter().find(|m| body.starts_with(**m)).map(|_| &body[2..]) {
-        match ["[ ] ", "[x] ", "[X] "].iter().position(|t| r.starts_with(*t)) {
-            Some(k) => (Marker::Task(k > 0), 6),
+        match r.as_bytes().get(..4).and_then(|b| (b[0] == b'[' && b[2] == b']' && b[3] == b' ').then(|| crate::markdown::check_state(b[1])).flatten()) {
+            Some(done) => (Marker::Task(done), 6),
             None => (Marker::Bullet, 2),
         }
     } else {
