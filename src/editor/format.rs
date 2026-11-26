@@ -69,6 +69,8 @@ impl Input {
     fn key(&self) -> u64 {
         let mut h = DefaultHasher::new();
         crate::fold_ui::hash_of(&self.text).hash(&mut h);
+        // a callout's colour follows the vault's custom types (EDIT-162)
+        crate::callout::custom::generation().hash(&mut h);
         for l in &self.links {
             (l.range.start, l.range.end, l.markdown_style, l.embed, l.exists).hash(&mut h);
         }

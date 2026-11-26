@@ -70,6 +70,7 @@ impl ShaleApp {
         });
         crate::theme::hint(ui, "A BibLaTeX or BibTeX file of the vault, as Zotero, JabRef or Citavi export it: a path, a file name or [[refs.bib]]. A note's own property bibliography: wins.");
         self.bibliography_status_ui(ui);
+        changed |= self.callout_types_ui(ui);
         changed |= self.export_fonts_ui(ui);
         self.names_check_ui(ui);
         self.outside_check_ui(ui);

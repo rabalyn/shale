@@ -3556,6 +3556,8 @@ impl ShaleApp {
 
     /// One frame of the window (the body of `eframe::App::ui`; tests call it directly).
     pub(crate) fn run_frame(&mut self, ui: &mut Ui) {
+        // the open vault's own callout types are the ones every parse resolves a word through (EDIT-162)
+        crate::callout::custom::set(&self.vdata.settings.callout_types);
         self.drag.drop_zones.clear();
         self.drag.calendar_areas.clear();
         self.drag.tree_targets.clear();
