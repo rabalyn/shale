@@ -37,6 +37,9 @@ mod cite_assist;
 mod clickable;
 #[cfg(test)]
 mod clickable_ui_tests;
+// the web clipper's clip format and spool (CLIP-003 to CLIP-006): the native host (#613) and the importer (#615) are the callers
+#[cfg(test)]
+mod clip;
 mod code_box;
 mod colour_tags;
 mod config;

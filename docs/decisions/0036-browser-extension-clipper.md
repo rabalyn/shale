@@ -88,11 +88,12 @@ Requirements, from the owner:
 The three open questions of the proposal are answered (comment on #427), and the ADR is accepted:
 
 1. **Import dialog (CLIP-009).** Not "always write at once": a web clipper setting in Shale,
-   **Show the Import dialog**, on by default (CLIP-071). The first clip that arrives asks which
-   default the person wants. The extension has two actions: **Save to vault** (the default action,
+   **Show the Import dialog**, on by default, kept **per vault** in its `.shale/settings.json`
+   (CLIP-071). The first clip that arrives for a vault asks which default the person wants for it. The extension has two actions: **Save to vault** (the default action,
    it follows the setting) and **Save to Shale with Import dialog** (always opens it), carried in
    the clip's `action` field (CLIP-072). Why: in the dialog the person can change the save
-   location, the tags and the file name by hand (CLIP-073).
+   location, the tags and the file name by hand (CLIP-073). Cancelling the dialog discards the clip
+   with a notice.
 2. **A forgotten clip vault** is kept as the clip target and shown as missing, not reset
    (CLIP-057, CLIP-012, CLIP-060).
 3. **A fixed extension ID before the store listings** is fine, no blocker (CLIP-013, #616).
