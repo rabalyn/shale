@@ -297,8 +297,8 @@ pub fn show(ui: &mut Ui, d: &mut ExportDialog) {
             path_field(ui, &mut d.path, &mut rec);
             ui.end_row();
         });
-        // a folder's reading order is the same through LaTeX (BOOK-013)
-        let include_books = d.opts.include_books && !d.latex();
+        // a folder's reading order is the same through LaTeX (BOOK-013), with the books of their own when the box says so (BOOK-026)
+        let include_books = d.opts.include_books;
         if let Some(book) = d.book.as_deref_mut() {
             book.show(ui, include_books, &mut rec);
         }
@@ -400,12 +400,8 @@ pub fn show(ui: &mut Ui, d: &mut ExportDialog) {
                     rec("new-page-each", crate::clickable::pointer(ui.checkbox(&mut d.opts.new_page_each, "Each note on a new page")));
                 }
                 if d.book.as_ref().is_some_and(|b| b.has_nested_books()) {
-                    // a folder that is a book of its own (BOOK-026) is left out unless this box prints it as a part
-                    let latex = d.latex();
-                    ui.add_enabled_ui(!latex, |ui| {
-                        rec("include-books", crate::clickable::pointer(ui.checkbox(&mut d.opts.include_books, "Include the books of their own as parts (each with its bibliography)")))
-                            .on_disabled_hover_text("The LaTeX export leaves them out");
-                    });
+                    // a folder that is a book of its own (BOOK-026) is left out unless this box prints it as a part, in both engines
+                    rec("include-books", crate::clickable::pointer(ui.checkbox(&mut d.opts.include_books, "Include the books of their own as parts (each with its bibliography)")));
                 }
                 if d.book.is_none() {
                     break_before_box(ui, &mut d.opts, true, &mut rec);
@@ -422,7 +418,7 @@ pub fn show(ui: &mut Ui, d: &mut ExportDialog) {
         path_field(ui, &mut d.path, &mut rec);
         ui.end_row();
     });
-    let include_books = d.opts.include_books && !d.latex();
+    let include_books = d.opts.include_books;
     if let Some(book) = d.book.as_deref_mut() {
         book.show(ui, include_books, &mut rec);
     }

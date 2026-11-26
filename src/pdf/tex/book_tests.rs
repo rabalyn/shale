@@ -396,3 +396,64 @@ fn link_009_a_link_to_a_block_of_another_note_of_the_book_goes_to_its_anchor() {
     assert!(tex.contains("\\hyperlink{shale-2}{\\textcolor[RGB]{26,95,180}{none}}"), "an unknown block goes to the note: {tex}");
     assert!(!tex.contains("^claim") && !tex.contains("hidden"), "{tex}");
 }
+
+// ---------------------------------------------------------------- a book of its own inside a book (BOOK-026, #773)
+
+/// A guide with a thesis folder inside it, both with the label `sec:x` and the key `k` (an entry of its own each).
+pub(super) fn guide_with_thesis(tag: &str) -> (Vault, TestDir) {
+    let bib = |title: &str| format!("@book{{k, author = {{Meier, Anna}}, title = {{{title}}}, date = {{2020}}, publisher = {{P}}}}\n");
+    let (guide_bib, thesis_bib) = (bib("Guideentry"), bib("Thesisentry"));
+    vault(
+        tag,
+        &[
+            ("Book/index.md", b"---\ntitle: The Guide\norder: [Intro, Thesis, Zebra]\nbibliography: outer.bib\n---\nGuide words.\n"),
+            ("Book/Intro.md", b"# Intro\n\n## Alphaplace {#sec:x}\n\nGuide sees @sec:x and [@k].\n"),
+            ("Book/Zebra.md", b"# Zebra\n\nAfter the thesis.\n"),
+            ("Book/outer.bib", guide_bib.as_bytes()),
+            ("Book/Thesis/Thesis.md", b"---\ntitle: The Thesis\nbibliography: refs.bib\n---\nThesis words.\n"),
+            ("Book/Thesis/Abstract.md", b"---\nthesis-part: abstract\n---\nNested abstract text.\n"),
+            ("Book/Thesis/Chapter.md", b"# Chapter\n\n## Betaplace {#sec:x}\n\nThesis sees @sec:x and [@k].\n"),
+            ("Book/Thesis/Extra.md", b"---\nthesis-part: appendix\n---\n# Extra\n\nNested appendix text.\n"),
+            ("Book/Thesis/refs.bib", thesis_bib.as_bytes()),
+        ],
+    )
+}
+
+/// The guide with the books of their own as parts (or left out), as a kind of the tuda set.
+pub(super) fn guide_doc(v: &Vault, kind_id: &str, include: bool) -> Document {
+    let set = tuda_set(SetSettings::default());
+    let opts = ExportOptions { include_books: include, ..ExportOptions::for_note() };
+    let plan = book::plan_with(v, Path::new("Book"), include).unwrap();
+    write_book(&BookRequest { vault: v, plan: &plan, opts: &opts, set: &set, kind: kind(&set, kind_id), fields: &fields(&[("author", "Ada")]), fonts: None }).unwrap_or_else(|e| panic!("{e}"))
+}
+
+// spec: BOOK-026
+#[test]
+fn book_026_the_tex_book_prints_a_book_of_its_own_as_a_part_with_a_refsection_labels_and_files_of_its_own() {
+    let (v, _dir) = guide_with_thesis("tex-nested");
+    // left out as before: nothing of it, one bibliography
+    let left = guide_doc(&v, "thesis", false);
+    assert!(!left.tex.contains("Nested abstract text") && !left.tex.contains("refsection") && left.tex.matches("\\printbibliography").count() == 1, "{}", left.tex);
+    // included: its front matter first, its appendix last, in place
+    let d = guide_doc(&v, "thesis", true);
+    let t = &d.tex;
+    let order = ["Guide sees", "Thesis words.", "Nested abstract text.", "Thesis sees", "Nested appendix text.", "After the thesis."];
+    let places: Vec<usize> = order.iter().map(|s| at(t, s)).collect();
+    assert!(places.windows(2).all(|w| w[0] < w[1]), "{order:?} at {places:?} in {t}");
+    // the thesis cites in a refsection of its own, which looks in its own file and prints its bibliography at the end of the part
+    assert_eq!((t.matches("\\begin{refsection}[bibliography-b1-1.bib]").count(), t.matches("\\end{refsection}").count()), (1, 1), "{t}");
+    assert_eq!(t.matches("\\printbibliography").count(), 2, "{t}");
+    assert!(at(t, "\\begin{refsection}") < at(t, "Thesis words.") && at(t, "Nested appendix text.") < at(t, "\\end{refsection}") && at(t, "\\end{refsection}") < at(t, "After the thesis."), "{t}");
+    assert!(t.matches("\\addbibresource{bibliography-1.bib}").count() == 1 && !t.contains("\\addbibresource{bibliography-b1"), "the nested file is only the refsection's: {t}");
+    assert_eq!(d.files.iter().filter(|(n, _)| n.ends_with(".bib")).map(|(n, _)| n.as_str()).collect::<Vec<_>>(), ["bibliography-1.bib", "bibliography-b1-1.bib"]);
+    assert_eq!(t.matches("\\autocite{k}").count(), 2, "{t}");
+    // the same label in two books is two labels
+    for want in ["\\label{sec:x}", "\\label{b1-sec:x}", "\\cref{sec:x}", "\\cref{b1-sec:x}"] {
+        assert_eq!(t.matches(want).count(), 1, "{want} in {t}");
+    }
+    // the abstract has no number and no roman pages inside a part, and the appendix is lettered inside its part only
+    assert!(t.contains("\\chapter*{Abstract}") && !t.contains("\\frontmatter"), "{t}");
+    let (open, close) = (at(t, "\\appendix"), at(t, "\\setcounter{chapter}{\\shalesaved}"));
+    assert!(open < at(t, "Nested appendix text.") && at(t, "Nested appendix text.") < close && close < at(t, "After the thesis."), "{t}");
+    assert!(d.warnings.is_empty(), "{:?}", d.warnings);
+}

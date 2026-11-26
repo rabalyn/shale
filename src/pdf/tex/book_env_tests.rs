@@ -159,3 +159,34 @@ fn tex_env_a_tuda_report_has_the_abstract_environment_roman_numbers_and_lettered
     }
     assert!(!text.contains("??"), "{text}");
 }
+
+// spec: BOOK-026, TEX-044
+#[test]
+#[ignore = "needs the container: tests/tex-env/tex-env.sh build"]
+fn tex_env_a_book_of_its_own_in_a_book_has_its_own_labels_bibliography_front_matter_and_appendix() {
+    crate::env_lock::hold();
+    let (v, _dir) = super::book_tests::guide_with_thesis("book-nested-env");
+    let set = the_set();
+    let doc = {
+        let opts = ExportOptions { include_books: true, ..ExportOptions::for_note() };
+        let plan = crate::pdf::book::plan_with(&v, Path::new("Book"), true).unwrap();
+        let kind = &set.kinds.iter().find(|(i, _)| i == "thesis").unwrap().1;
+        write_book(&BookRequest { vault: &v, plan: &plan, opts: &opts, set: &set, kind, fields: &fields(&[("author", "Ada Lovelace"), ("reviewer", "Prof. Babbage"), ("department", "ce")]), fonts: None })
+            .unwrap_or_else(|e| panic!("the writer failed: {e}"))
+    };
+    let engine = container_engine(&mounted_root());
+    let owned: Vec<(&str, &[u8])> = doc.files.iter().map(|(n, b)| (n.as_str(), b.as_slice())).collect();
+    let out = compile_with_set(&engine, &set, "main.tex", &doc.tex, &owned, patient()).unwrap_or_else(|e| panic!("LuaLaTeX failed: {e}\n{}\n--- main.tex:\n{}", e.log_tail, doc.tex));
+    let pages: Vec<String> = page_texts(out.output.pdf).iter().map(|p| p.chars().filter(|c| !c.is_whitespace()).collect()).collect();
+    let all = pages.concat();
+    let tex = &doc.tex;
+    // every reference and citation resolved (a missing one prints `??` or `[?]`), in both books
+    assert!(!all.contains("??") && !all.contains("[?") && !all.contains("(?"), "{all}\n{tex}");
+    // each book prints its own bibliography: the entry of its own file, once
+    assert_eq!((all.matches("Guideentry").count(), all.matches("Thesisentry").count()), (1, 1), "{all}\n{tex}");
+    let page = |what: &str| pages.iter().position(|p| p.contains(what)).unwrap_or_else(|| panic!("{what} is on no page:\n{pages:?}\n{tex}"));
+    assert!(page("Thesissees") < page("Thesisentry") && page("Thesisentry") < page("Afterthethesis."), "the thesis's bibliography ends its part: {pages:?}");
+    // the appendix chapter is lettered inside the part, and the chapter after the part counts on as before
+    assert!(all.contains("A.ExtraNestedappendixtext."), "{all}\n{tex}");
+    assert!(all.contains("3.ZebraAfterthethesis."), "{all}\n{tex}");
+}

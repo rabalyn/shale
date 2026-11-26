@@ -164,3 +164,52 @@ fn book_027_the_only_bib_file_of_the_folder_is_used_when_nothing_names_one() {
     let v = Vault::open(&dir).unwrap();
     assert_eq!(book::picked_bibliography(&v, Path::new("B")), None, "the property names it");
 }
+
+/// The pages (counted from 0) the links of a PDF go to, in the order of the file.
+fn link_pages(bytes: &[u8]) -> Vec<usize> {
+    let raw = String::from_utf8_lossy(bytes);
+    let mut ids = Vec::new();
+    for (at, _) in raw.match_indices(" 0 obj\n<< /Type /Page /Parent") {
+        let start = raw[..at].rfind('\n').map_or(0, |n| n + 1);
+        ids.push(raw[start..at].trim().parse::<usize>().unwrap());
+    }
+    let mut pages = Vec::new();
+    for (at, _) in raw.match_indices("/Subtype /Link") {
+        let rest = &raw[at..];
+        let Some(d) = rest.find("/Dest [") else { continue };
+        let id: usize = rest[d + 7..].split(' ').next().unwrap().parse().unwrap();
+        pages.extend(ids.iter().position(|p| *p == id));
+    }
+    pages
+}
+
+// spec: BOOK-026
+#[test]
+fn book_026_a_label_and_a_citation_key_that_two_books_have_link_inside_their_own_part() {
+    // the same label `sec:x` and the same key `k` in the guide and in the thesis: each reference goes to its own book's place
+    let bib = |title: &str| format!("@book{{k, author = {{Meier, Anna}}, title = {{{title}}}, date = {{2020}}, publisher = {{P}}}}\n");
+    let files = [
+        ("Guide/index.md", "---\ntitle: The Guide\norder: [Intro, Thesis]\nbibliography: outer.bib\n---\nGuide words.\n".to_string()),
+        ("Guide/Intro.md", "# Intro\n\n## Alphaplace {#sec:x}\n\nGuide sees @sec:x and [@k].\n".to_string()),
+        ("Guide/outer.bib", bib("Guideentry")),
+        ("Guide/Thesis/Thesis.md", "---\ntitle: The Thesis\nbibliography: refs.bib\n---\nThesis words.\n".to_string()),
+        ("Guide/Thesis/Chapter.md", "# Chapter\n\n## Betaplace {#sec:x}\n\nThesis sees @sec:x and [@k].\n".to_string()),
+        ("Guide/Thesis/refs.bib", bib("Thesisentry")),
+    ];
+    let dir = test_dir::TestDir::with_name("book-nested-links", "vault");
+    for (name, text) in files {
+        let path = dir.join(name);
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        std::fs::write(path, text).unwrap();
+    }
+    let v = Vault::open(&dir).unwrap();
+    let m = crate::pdf::book_export::export_book_made(&v, Path::new("Guide"), &opts(true), None).unwrap();
+    assert!(m.warnings.is_empty(), "{:?}", m.warnings);
+    let pages = crate::pdf::thesis_tests::drawn_pages(&m.bytes);
+    let to = link_pages(&m.bytes);
+    // the heading and the entry of the thesis are the places its reference and its citation go to, not the guide's
+    for want in ["Betaplace", "Alphaplace", "Thesisentry", "Guideentry"] {
+        let page = pages.iter().position(|p| p.contains(want) && !p.contains("Contents")).unwrap_or_else(|| panic!("{want} has no page of its own: {pages:?}"));
+        assert!(to.contains(&page), "no link goes to {want} (page {page}); the links go to {to:?}, text on pages {pages:?}");
+    }
+}

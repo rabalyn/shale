@@ -349,7 +349,7 @@ section of Settings → Keybindings that holds them.
   `shale --export-pdf <folder> <file.pdf>` does it without a window, and `scripts/userguide-pdf.sh` makes the PDF of this
   user guide (BOOK-001 to BOOK-012, BOOK-019), which every release has as `shale-userguide-<version>.pdf`. A subfolder whose folder
   note has `bibliography:`, `thesis-part:` or `latex-template:` is a book of its own: the enclosing book leaves it out unless the dialog's box
-  prints it as a part with its own bibliography, front matter and appendix (BOOK-026); a book with no bibliography named uses the only `.bib` file
+  prints it as a part with its own bibliography, front matter and appendix, in the built-in PDF and in the LaTeX export, its labels and keys its own, and the editor and the reading view number its notes as that export does when the folder note says `print-include-books: true` (BOOK-026); a book with no bibliography named uses the only `.bib` file
   of its folder (BOOK-027).
 - **A board as one PDF** (BOARD-030, #604): **Export PDF…** in the board view (and **Export to PDF** of a board note)
   opens the dialog of a book. The PDF has the board on landscape pages (lanes as columns; more lanes than fit go on

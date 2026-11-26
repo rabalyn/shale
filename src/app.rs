@@ -2581,8 +2581,8 @@ impl ShaleApp {
         let plan = book.plan.as_ref().ok();
         let title = plan.map(|p| p.title.clone()).unwrap_or_else(|| name.clone());
         let text = plan.and_then(|p| p.note.as_deref()).map(|n| self.note_text(n)).unwrap_or_default();
-        // the top folder note may say `print-toc-page-break` (BOOK-018)
-        let opts = crate::pdf::export::ExportOptions { numbered_headings: self.cfg.numbered_headings, ..crate::pdf::export::ExportOptions::for_note() }.with_toc_break_property(&text);
+        // the top folder note may say `print-toc-page-break` (BOOK-018) and `print-include-books` (BOOK-026)
+        let opts = crate::pdf::export::ExportOptions { numbered_headings: self.cfg.numbered_headings, ..crate::pdf::export::ExportOptions::for_note() }.with_toc_break_property(&text).with_include_books_property(&text);
         let last = &self.vdata.state.latex_export;
         let noted = crate::pdf::tex::dialog::note_choice(&crate::markdown::front_matter_values(&text));
         let engine = if noted.is_some() || last.latex { ExportEngine::Latex } else { ExportEngine::Builtin };
@@ -2790,7 +2790,7 @@ impl ShaleApp {
                 crate::pdf::tex::board::write_board(&crate::pdf::tex::board::BoardRequest { vault: v, board: &board, opts: &d.opts, set, kind, fields: &tex.values, fonts: Some(&fonts) })?
             }
             Some(book) => {
-                let plan = crate::pdf::book::plan(v, &book.folder)?;
+                let plan = crate::pdf::book::plan_with(v, &book.folder, d.opts.include_books)?;
                 let opts = crate::pdf::export::ExportOptions { thesis: crate::pdf::tex::thesis::Choices { default_bibliography: self.vdata.settings.bibliography.clone(), ..d.opts.thesis.clone() }, ..d.opts.clone() };
                 crate::pdf::tex::book::write_book(&crate::pdf::tex::book::BookRequest { vault: v, plan: &plan, opts: &opts, set, kind, fields: &tex.values, fonts: Some(&fonts) })?
             }

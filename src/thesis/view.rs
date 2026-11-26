@@ -69,54 +69,110 @@ impl Book {
         dirs.into_iter().find_map(|dir| {
             let book = plan::plan(vault, dir).ok()?;
             let top = book.note.clone()?;
-            let has = crate::markdown::front_matter_values(&text(&top)).iter().any(|(k, _)| BOOK_PROPERTIES.contains(&k.as_str()));
+            let top_text = text(&top);
+            let has = crate::markdown::front_matter_values(&top_text).iter().any(|(k, _)| BOOK_PROPERTIES.contains(&k.as_str()));
+            // an enclosing book that prints its books of their own as parts (`print-include-books`, BOOK-026): the notes of such a
+            // book are numbered as the export numbers them, inside the enclosing book's parts (#773)
+            let book = if crate::pdf::export::include_books_property(&top_text) { plan::plan_with(vault, dir, true).ok()? } else { book };
+            if let Some(nested) = nested_of(&book.items, "", rel) {
+                return Some(nested);
+            }
             let (notes, counts) = Book::reading_order(&book);
             (has && notes.iter().any(|(n, _)| n == rel)).then(|| Book { dir: dir.to_path_buf(), top, notes, counts })
         })
     }
 
     /// The printed notes in reading order, each with whether it is a chapter, and the numbers the
-    /// export prints them with (BOOK-006, PDF-033).
+    /// export prints them with (BOOK-006, PDF-033). A book of its own that is printed as a part is no note of this book.
     fn reading_order(book: &plan::Plan) -> (Vec<(PathBuf, bool)>, Vec<Option<String>>) {
-        fn walk(items: &[plan::Item], prefix: &str, out: &mut Vec<(PathBuf, bool)>, counts: &mut Vec<Option<String>>) {
-            let (mut n, mut appendices) = (0, 0);
-            for item in items {
-                let (rel, chapter, number) = match item {
-                    plan::Item::Chapter(c) if c.left_out => continue,
-                    plan::Item::Part(p) if p.nested == plan::Nested::LeftOut => continue,
-                    plan::Item::Chapter(c) => {
-                        let number = match c.part {
-                            Role::Front => None,
-                            Role::Appendix => {
-                                appendices += 1;
-                                Some(crate::markdown::labels::letter(appendices))
-                            }
-                            _ => {
-                                n += 1;
-                                Some(if prefix.is_empty() { n.to_string() } else { format!("{prefix}.{n}") })
-                            }
-                        };
-                        (Some(c.rel.clone()), true, number)
-                    }
-                    plan::Item::Part(p) => {
-                        n += 1;
-                        (p.note.clone(), false, Some(if prefix.is_empty() { n.to_string() } else { format!("{prefix}.{n}") }))
-                    }
-                };
-                if let Some(rel) = rel {
-                    out.push((rel, chapter));
-                    counts.push(number.clone());
-                }
-                if let (plan::Item::Part(p), Some(number)) = (item, number) {
-                    walk(&p.items, &number, out, counts);
-                }
-            }
-        }
         let mut out: Vec<(PathBuf, bool)> = book.intro.iter().map(|n| (n.clone(), false)).collect();
         let mut counts: Vec<Option<String>> = out.iter().map(|_| None).collect();
         walk(&book.items, "", &mut out, &mut counts);
         (out, counts)
     }
+}
+
+/// The notes of `items` below the number `prefix`, as the export counts them (BOOK-006, PDF-033): a chapter of front matter has
+/// no number, an appendix chapter a letter, the others and the parts count. A book of its own that the export prints as a part is
+/// counted, but its notes are its own book's (BOOK-026).
+fn walk(items: &[plan::Item], prefix: &str, out: &mut Vec<(PathBuf, bool)>, counts: &mut Vec<Option<String>>) {
+    for (item, number) in numbered(items, prefix) {
+        match item {
+            plan::Item::Chapter(c) => {
+                out.push((c.rel.clone(), true));
+                counts.push(number);
+            }
+            plan::Item::Part(p) => {
+                if p.nested == plan::Nested::Included {
+                    continue;
+                }
+                if let Some(rel) = &p.note {
+                    out.push((rel.clone(), false));
+                    counts.push(number.clone());
+                }
+                if let Some(number) = number {
+                    walk(&p.items, &number, out, counts);
+                }
+            }
+        }
+    }
+}
+
+/// The items of a level with the number the export prints them with; a chapter left out and a book of its own that is left out have none and are not listed.
+fn numbered<'a>(items: &'a [plan::Item], prefix: &str) -> Vec<(&'a plan::Item, Option<String>)> {
+    let (mut n, mut appendices) = (0, 0);
+    let next = |n: &mut usize| {
+        *n += 1;
+        if prefix.is_empty() {
+            n.to_string()
+        } else {
+            format!("{prefix}.{n}")
+        }
+    };
+    let mut out = Vec::new();
+    for item in items {
+        let number = match item {
+            plan::Item::Chapter(c) if c.left_out => continue,
+            plan::Item::Part(p) if p.nested == plan::Nested::LeftOut => continue,
+            plan::Item::Chapter(c) => match c.part {
+                Role::Front => None,
+                Role::Appendix => {
+                    appendices += 1;
+                    Some(crate::markdown::labels::letter(appendices))
+                }
+                _ => Some(next(&mut n)),
+            },
+            plan::Item::Part(_) => Some(next(&mut n)),
+        };
+        out.push((item, number));
+    }
+    out
+}
+
+/// The book of its own that the export prints as a part and that holds `rel` (BOOK-026, #773): its folder note is its top, its
+/// notes are numbered inside the enclosing book's part, as the export numbers them. The innermost such book wins. `None` when `rel`
+/// is in no such book.
+fn nested_of(items: &[plan::Item], prefix: &str, rel: &Path) -> Option<Book> {
+    for (item, number) in numbered(items, prefix) {
+        let (plan::Item::Part(p), Some(number)) = (item, number) else { continue };
+        if let Some(inner) = nested_of(&p.items, &number, rel) {
+            return Some(inner);
+        }
+        if p.nested != plan::Nested::Included {
+            continue;
+        }
+        let (mut notes, mut counts) = (Vec::new(), Vec::new());
+        if let Some(note) = &p.note {
+            notes.push((note.clone(), false));
+            counts.push(Some(number.clone()));
+        }
+        walk(&p.items, &number, &mut notes, &mut counts);
+        if notes.iter().any(|(n, _)| n == rel) {
+            let top = p.folder_note.clone()?;
+            return Some(Book { dir: top.parent().map(Path::to_path_buf).unwrap_or_default(), top, notes, counts });
+        }
+    }
+    None
 }
 
 /// The citations of the open note as the style formats them, and the entries cited in the document.
@@ -620,6 +676,56 @@ mod tests {
         assert!(View::build(None, &[two], 0, two, Effect::default(), false).heading_numbers().is_none());
         let intro = Arc::new(Book { notes: vec![(PathBuf::from("T/T.md"), false)], counts: vec![None], ..(*book).clone() });
         assert!(View::build(Some(intro), &[two], 0, two, Effect::default(), false).heading_numbers().unwrap().is_empty());
+    }
+
+    // spec: BOOK-026, BOOK-025
+    #[test]
+    fn book_026_the_notes_of_a_book_of_its_own_are_numbered_on_the_screen_as_the_enclosing_export_prints_them_when_it_includes_it() {
+        let top = |include: &str| format!("---\ntitle: The Guide\norder: [Intro, Thesis, Zebra]\nbibliography: outer.bib\n{include}---\nGuide words.\n");
+        let files = [
+            ("Guide/Intro.md", "# Intro\n"),
+            ("Guide/Zebra.md", "# Zebra\n"),
+            ("Guide/outer.bib", BIB),
+            ("Guide/Thesis/Thesis.md", "---\ntitle: The Thesis\nbibliography: refs.bib\n---\nThesis words.\n"),
+            ("Guide/Thesis/Abstract.md", "---\nthesis-part: abstract\n---\nAbstract text.\n"),
+            ("Guide/Thesis/Chapter.md", "# Chapter\n\n## Setup\n"),
+            ("Guide/Thesis/Extra.md", "---\nthesis-part: appendix\n---\n# Extra\n"),
+            ("Guide/Thesis/refs.bib", BIB),
+        ];
+        let dir = test_dir::TestDir::with_name("view-nested-numbers", "vault");
+        for (name, text) in files {
+            let path = dir.join(name);
+            std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+            std::fs::write(path, text).unwrap();
+        }
+        let of = |include: &str, note: &str| {
+            std::fs::write(dir.join("Guide/index.md"), top(include)).unwrap();
+            let vault = Vault::open(&dir).unwrap();
+            let text = |p: &Path| vault.notes.get(p).map(|n| n.text.clone()).unwrap_or_default();
+            Book::of(&vault, Path::new(note), &text)
+        };
+        let counts = |b: &Book| b.notes.iter().zip(&b.counts).map(|((rel, _), c)| (rel.file_stem().unwrap().to_string_lossy().into_owned(), c.clone())).collect::<Vec<_>>();
+        let some = |s: &str| Some(s.to_string());
+        // left out (the default): the thesis is a book of its own, numbered from 1, and the guide's book has none of its notes
+        let alone = of("", "Guide/Thesis/Chapter.md").expect("the thesis is a book");
+        assert_eq!((alone.top.clone(), counts(&alone)[0].clone()), (PathBuf::from("Guide/Thesis/Thesis.md"), ("Thesis".to_string(), None)), "{:?}", counts(&alone));
+        assert!(counts(&alone).contains(&("Chapter".into(), some("1"))), "{:?}", counts(&alone));
+        let guide = of("", "Guide/Intro.md").unwrap();
+        assert_eq!(counts(&guide), [("index".to_string(), None), ("Intro".to_string(), some("1")), ("Zebra".to_string(), some("2"))]);
+        // included: the part is number 2 of the guide, its chapter 2.1, its appendix A, its front matter has none, as the PDF prints them
+        let nested = of("print-include-books: true\n", "Guide/Thesis/Chapter.md").expect("the part is a book of its own");
+        assert_eq!(nested.top, PathBuf::from("Guide/Thesis/Thesis.md"));
+        assert_eq!(counts(&nested), [("Thesis".to_string(), some("2")), ("Abstract".to_string(), None), ("Chapter".to_string(), some("2.1")), ("Extra".to_string(), some("A"))]);
+        // the guide's own notes are numbered around it, and the part's notes are no notes of the guide's book
+        let guide = of("print-include-books: true\n", "Guide/Zebra.md").unwrap();
+        assert_eq!(counts(&guide), [("index".to_string(), None), ("Intro".to_string(), some("1")), ("Zebra".to_string(), some("3"))]);
+        // the headings of the chapter are numbered as the export prints them
+        let chapter = "# Chapter\n\n## Setup\n";
+        let book = Arc::new(nested);
+        let texts = ["Thesis words.\n", "Abstract text.\n", chapter, "# Extra\n"];
+        let view = View::build(Some(book), &texts, 2, "", Effect::default(), false);
+        let numbers: std::collections::BTreeMap<usize, String> = view.heading_numbers().unwrap().iter().map(|(l, n)| (*l, n.clone())).collect();
+        assert_eq!(numbers.into_values().collect::<Vec<_>>(), ["2.1", "2.1.1"]);
     }
 
     // spec: EDIT-127
