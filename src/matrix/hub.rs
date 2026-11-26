@@ -1,0 +1,228 @@
+//! The accounts of the Matrix thread (CHAT-220 to CHAT-229): the clients that are signed in, restored from the
+//! keyring and the store, kept alive, asked who they are, signed out or forgotten.
+//!
+//! Everything here runs on the Matrix thread. The [`Hub`] is shared by the tasks of the commands, so it only
+//! holds a lock for a moment and never across an `await`.
+
+use super::accounts::{self, Layout, Method, Record};
+use super::{AccountInfo, Event};
+use crate::fsutil;
+use matrix_sdk::authentication::matrix::MatrixSession;
+use matrix_sdk::authentication::oauth::{ClientId, OAuthSession, UserSession};
+use matrix_sdk::ruma::api::error::ErrorKind;
+use matrix_sdk::ruma::UserId;
+use matrix_sdk::{AuthSession, Client, SessionMeta};
+use std::collections::HashMap;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::mpsc::Sender;
+use std::sync::{Arc, Mutex};
+use std::time::Duration;
+use tokio::task::JoinHandle;
+
+/// How the thread tells the window that an event is waiting.
+pub(super) type Notify = Arc<dyn Fn() + Send + Sync>;
+
+/// Where events go: the window's channel, and the repaint request after each.
+#[derive(Clone)]
+pub(super) struct Out {
+    pub(super) events: Sender<Event>,
+    pub(super) notify: Notify,
+}
+
+impl Out {
+    pub(super) fn send(&self, event: Event) {
+        // the window may be gone already: nobody is left to tell
+        let _ = self.events.send(event);
+        (self.notify)();
+    }
+
+    pub(super) fn failed(&self, command: &'static str, message: String) {
+        self.send(Event::Failed { command, message });
+    }
+}
+
+/// A client that is signed in, and the task that keeps its refreshed tokens in the keyring.
+struct Live {
+    client: Client,
+    watcher: JoinHandle<()>,
+}
+
+impl Drop for Live {
+    fn drop(&mut self) {
+        self.watcher.abort();
+    }
+}
+
+/// What the Matrix thread holds: the files, the signed-in clients and the sign-in that waits for the browser.
+pub(super) struct Hub {
+    pub(super) layout: Layout,
+    pub(super) out: Out,
+    /// How long a sign-in waits for the browser (a test shortens it).
+    pub(super) signin_timeout: Duration,
+    live: Mutex<HashMap<String, Live>>,
+    signin: Mutex<Option<Arc<AtomicBool>>>,
+}
+
+/// Where a client finds its homeserver.
+pub(super) enum Source<'a> {
+    /// A server name (`.well-known` is looked up) or the address of a homeserver (checked).
+    Discover(&'a str),
+    /// The address found at sign-in: nothing is looked up (a start without the network).
+    Homeserver(&'a str),
+}
+
+/// What a person reads when an SDK error comes up: the SDK's own text.
+pub(super) fn words(e: impl std::fmt::Display) -> String {
+    e.to_string()
+}
+
+/// A client for one account with its encrypted store in `dir`. The folder is owner-only (DATA-014).
+pub(super) async fn build_client(source: Source<'_>, dir: &std::path::Path, key: &str) -> Result<Client, String> {
+    fsutil::ensure_private_dir(dir).map_err(|e| format!("the folder of the account's local data cannot be made: {e}"))?;
+    let builder = Client::builder().sqlite_store(dir, Some(key)).handle_refresh_tokens();
+    let (builder, what) = match source {
+        Source::Discover(server) => (builder.server_name_or_homeserver_url(server), server),
+        Source::Homeserver(url) => (builder.homeserver_url(url), url),
+    };
+    builder.build().await.map_err(|e| format!("Could not reach a Matrix server at “{what}”: {}", words(e)))
+}
+
+impl Hub {
+    pub(super) fn new(layout: Layout, out: Out, signin_timeout: Duration) -> Hub {
+        Hub { layout, out, signin_timeout, live: Mutex::new(HashMap::new()), signin: Mutex::new(None) }
+    }
+
+    fn live(&self) -> std::sync::MutexGuard<'_, HashMap<String, Live>> {
+        self.live.lock().unwrap_or_else(|e| e.into_inner())
+    }
+
+    /// The sign-in that waits for the browser starts: only one at a time.
+    pub(super) fn begin_signin(&self) -> Result<Arc<AtomicBool>, String> {
+        let mut slot = self.signin.lock().unwrap_or_else(|e| e.into_inner());
+        if slot.is_some() {
+            return Err("A sign-in is already waiting for the browser. Finish or cancel it first.".to_string());
+        }
+        let cancel = Arc::new(AtomicBool::new(false));
+        *slot = Some(cancel.clone());
+        Ok(cancel)
+    }
+
+    pub(super) fn end_signin(&self) {
+        *self.signin.lock().unwrap_or_else(|e| e.into_inner()) = None;
+    }
+
+    /// Cancel the sign-in that waits for the browser (if any): its wait ends within a moment.
+    pub(super) fn cancel_signin(&self) {
+        if let Some(cancel) = self.signin.lock().unwrap_or_else(|e| e.into_inner()).as_ref() {
+            cancel.store(true, Ordering::SeqCst);
+        }
+    }
+
+    /// Keep a client: its refreshed tokens are written to the keyring as they change (the SDK rotates the
+    /// refresh token with each refresh, so a token that is not saved is a sign-in lost), and the end of the
+    /// session by the server is told to the window.
+    pub(super) fn adopt(&self, id: &str, client: Client) {
+        let mut changes = client.subscribe_to_session_changes();
+        let (out, watched, account) = (self.out.clone(), client.clone(), id.to_string());
+        let watcher = tokio::spawn(async move {
+            use matrix_sdk::SessionChange;
+            use tokio::sync::broadcast::error::RecvError;
+            loop {
+                match changes.recv().await {
+                    Ok(SessionChange::TokensRefreshed) => {
+                        if let Some(tokens) = watched.session_tokens() {
+                            if let Err(message) = accounts::save_tokens(&account, &tokens) {
+                                out.failed("keep the sign-in", format!("The renewed sign-in could not be saved: {message}"));
+                            }
+                        }
+                    }
+                    Ok(SessionChange::UnknownToken(_)) => {
+                        out.send(Event::SessionEnded { account: account.clone(), message: "The server ended this sign-in (it was signed out from another place, or the server forgot it). Sign in again.".to_string() })
+                    }
+                    Err(RecvError::Lagged(_)) => {}
+                    Err(RecvError::Closed) => break,
+                }
+            }
+        });
+        self.live().insert(id.to_string(), Live { client, watcher });
+    }
+
+    /// Stop keeping a client: the task ends and the client is dropped, which closes its store.
+    fn release(&self, id: &str) {
+        self.live().remove(id);
+    }
+
+    /// The signed-in client of an account, restored from the keyring and the store when it is not running yet.
+    pub(super) async fn client_of(&self, record: &Record) -> Result<Client, String> {
+        if let Some(live) = self.live().get(&record.id) {
+            return Ok(live.client.clone());
+        }
+        let client = self.restore(record).await?;
+        self.adopt(&record.id, client.clone());
+        Ok(client)
+    }
+
+    /// Restore an account from the keyring and the store, without the browser and without the network (CHAT-224).
+    async fn restore(&self, record: &Record) -> Result<Client, String> {
+        let key = accounts::load_store_key(&record.id)?;
+        let tokens = accounts::load_tokens(&record.id)?;
+        let client = build_client(Source::Homeserver(&record.homeserver), &self.layout.store_dir(&record.id), key.expose()).await?;
+        let user_id = UserId::parse(&record.user_id).map_err(|_| "The user ID of this account is damaged.".to_string())?;
+        let meta = SessionMeta { user_id, device_id: record.device_id.as_str().into() };
+        let session = match (record.method, &record.client_id) {
+            (Method::OAuth, Some(client_id)) => AuthSession::OAuth(Box::new(OAuthSession { client_id: ClientId::new(client_id.clone()), user: UserSession { meta, tokens } })),
+            (Method::OAuth, None) => return Err("The record of this account lacks its client ID.".to_string()),
+            (Method::Sso, _) => AuthSession::Matrix(MatrixSession { meta, tokens }),
+        };
+        client.restore_session(session).await.map_err(|e| format!("The saved session could not be restored: {}", words(e)))?;
+        Ok(client)
+    }
+
+    /// Restore every account of the list that is not running yet: a [`Event::SignedIn`] for each that works, a
+    /// [`Event::RestoreFailed`] for each that does not; then [`Event::Accounts`].
+    pub(super) async fn restore_all(&self) {
+        let records = match self.layout.accounts() {
+            Ok(records) => records,
+            Err(message) => return self.out.failed("restore", message),
+        };
+        for record in &records {
+            match self.client_of(record).await {
+                Ok(_) => self.out.send(Event::SignedIn { account: AccountInfo::of(record), restored: true }),
+                Err(message) => self.out.send(Event::RestoreFailed { account: AccountInfo::of(record), message }),
+            }
+        }
+        self.out.send(Event::Accounts(records.iter().map(AccountInfo::of).collect()));
+    }
+
+    /// Ask the server who the account is (the token is checked by it).
+    pub(super) async fn whoami(&self, record: &Record) -> Result<(String, String), String> {
+        let client = self.client_of(record).await?;
+        let me = client.whoami().await.map_err(|e| format!("The server did not accept the sign-in: {}", words(e)))?;
+        Ok((me.user_id.to_string(), me.device_id.map(|d| d.to_string()).unwrap_or_default()))
+    }
+
+    /// Sign the account out: its device is ended on the server (the token is revoked, so no other copy of it works
+    /// either), then the local data and the keyring entries go (CHAT-226). When the server cannot be reached nothing
+    /// is removed and the message names "Forget locally".
+    pub(super) async fn sign_out(&self, record: &Record) -> Result<(), String> {
+        let client = self.client_of(record).await?;
+        if let Err(e) = client.logout().await {
+            // a token the server no longer knows is a session that is over already
+            let gone = matches!(e.client_api_error_kind(), Some(ErrorKind::UnknownToken(_)));
+            if !gone {
+                return Err(format!("The server could not end this sign-in ({}). Nothing was removed; if the server is gone for good, use “Forget locally”.", words(e)));
+            }
+        }
+        drop(client);
+        self.forget(record)
+    }
+
+    /// Remove an account here only: the store, the keyring entries and the list entry. The device stays on the
+    /// server (the person can end it in the account service).
+    pub(super) fn forget(&self, record: &Record) -> Result<(), String> {
+        self.release(&record.id);
+        accounts::clear_secrets(&record.id);
+        self.layout.remove_store(&record.id)?;
+        self.layout.remove(&record.id)
+    }
+}

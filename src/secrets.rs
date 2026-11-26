@@ -45,6 +45,9 @@ const MAIL: &str = "shale-mail";
 const SOCIAL: &str = "shale-social";
 /// Keyring application name of git tokens (the sync wizard, SYNC-053): their own entries too.
 const GIT: &str = "shale-git";
+/// Keyring application name of Matrix accounts (`matrix/`, CHAT-005, CHAT-230): their own entries too.
+#[cfg(feature = "matrix")]
+const MATRIX: &str = "shale-matrix";
 
 /// What a mail account secret is.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -311,6 +314,47 @@ pub fn git_token_store(server: &str, user: &str, token: &str) -> bool {
     backend::store(GIT, server, user, token)
 }
 
+// ---------------------------------------------------------------- Matrix accounts
+
+/// What of a Matrix account is in the keyring (CHAT-230).
+#[cfg(feature = "matrix")]
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum MatrixSecret {
+    /// The passphrase of the account's encrypted store (random, made at sign-in).
+    StoreKey,
+    /// The access token and the refresh token of the session, as one JSON text.
+    Tokens,
+}
+
+#[cfg(feature = "matrix")]
+impl MatrixSecret {
+    fn name(self) -> &'static str {
+        match self {
+            MatrixSecret::StoreKey => "store-key",
+            MatrixSecret::Tokens => "tokens",
+        }
+    }
+}
+
+/// A secret of a Matrix account (`account_id` is Shale's own id of it, not the Matrix user id), if the keyring has it.
+#[cfg(feature = "matrix")]
+pub fn matrix_secret(account_id: &str, kind: MatrixSecret) -> Option<Secret> {
+    backend::lookup(MATRIX, account_id, kind.name())
+}
+
+/// Put a secret of a Matrix account into the keyring and read it back. False when that did not work: the
+/// secret is then not kept anywhere (never in a settings file).
+#[cfg(feature = "matrix")]
+pub fn set_matrix_secret(account_id: &str, kind: MatrixSecret, secret: &str) -> bool {
+    backend::store(MATRIX, account_id, kind.name(), secret)
+}
+
+/// Remove a secret of a Matrix account (the account was signed out or forgotten).
+#[cfg(feature = "matrix")]
+pub fn clear_matrix_secret(account_id: &str, kind: MatrixSecret) {
+    backend::clear(MATRIX, account_id, kind.name());
+}
+
 // ---------------------------------------------------------------- password fields and the key recording
 
 thread_local! {
@@ -467,6 +511,9 @@ mod backend {
                 "Shale social"
             } else if app == super::GIT {
                 "Shale git"
+            } else if app == "shale-matrix" {
+                // (the name of `MATRIX`, which only a build with the Matrix feature has)
+                "Shale Matrix"
             } else {
                 "Shale mail"
             }
