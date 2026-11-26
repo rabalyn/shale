@@ -60,7 +60,7 @@ are only drawn, in a muted colour, never written into the file; you see them in 
 Markdown preview, the [[Reading view]], the outline ([[Graph and backlinks]]), the link preview and
 the [[PDF]]. Links stay `[[Note#Heading]]`, with the heading's text. Settings → Editor → "Number
 headings" (on by default) switches it for all notes; put `numbered-headings: true` or `false` (or
-`yes` / `no`) in a note's front matter to decide for that note alone (see [[Settings reference]]).
+`yes` / `no`) in a note's front matter to decide for that note alone (see [[Settings reference]]). A note that is a chapter of a book ([[Writing a thesis]]) shows the numbers of the book, the ones the export prints.
 
 # Embeds
 

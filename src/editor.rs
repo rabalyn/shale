@@ -23,6 +23,7 @@ use eframe::egui::{self, text::LayoutJob, Color32, FontFamily, FontId, Galley, K
 use egui::text::{CCursor, CCursorRange};
 use egui::text_edit::TextEditState;
 use std::collections::hash_map::DefaultHasher;
+use std::collections::HashMap;
 use std::hash::{Hash, Hasher};
 use std::ops::Range;
 use std::path::Path;
@@ -322,7 +323,7 @@ pub(crate) struct NumberMark {
 /// gets leading space as wide as the number and a space, so the text is the buffer's text only and
 /// every cursor position stays what it is. `raw_lines` are the lines drawn raw (as in
 /// [`highlight_preview`]). The marks say where to draw the numbers.
-pub(crate) fn make_room_for_numbers(ui: &Ui, job: &mut LayoutJob, fonts: &EditorFonts, vault_default: bool, raw_lines: Option<&Range<usize>>) -> Vec<NumberMark> {
+pub(crate) fn make_room_for_numbers(ui: &Ui, job: &mut LayoutJob, fonts: &EditorFonts, vault_default: bool, raw_lines: Option<&Range<usize>>, book: Option<&HashMap<usize, String>>) -> Vec<NumberMark> {
     let mut marks = Vec::new();
     if !markdown::headings_numbered(&job.text, vault_default) {
         return marks;
@@ -331,7 +332,13 @@ pub(crate) fn make_room_for_numbers(ui: &Ui, job: &mut LayoutJob, fonts: &Editor
     // where each title starts and the room its number takes, in the order of the text
     let mut rooms: Vec<(usize, f32)> = Vec::new();
     for (line, level, _, number) in markdown::heading_numbers(&job.text) {
-        let Some(number) = number else { continue };
+        // in a book the numbers are the export's (BOOK-025)
+        let Some(number) = (match book {
+            Some(book) => book.get(&line).cloned(),
+            None => number,
+        }) else {
+            continue;
+        };
         let at = offsets[line].0 + level + 1;
         let line_end = offsets.get(line + 1).map_or(job.text.len(), |(o, _)| o - 1);
         if at >= line_end {
@@ -2199,6 +2206,8 @@ impl NoteEditor {
         let numbered_default = self.numbered_headings;
         self.assist.thesis = self.thesis.clone();
         let thesis = self.thesis.clone();
+        let book_numbers = thesis.heading_numbers().cloned();
+        let book_key = crate::fold_ui::hash_of(&format!("{:?}", book_numbers.as_ref().map(|m| m.iter().collect::<std::collections::BTreeMap<_, _>>())));
         let cite_marks = std::cell::RefCell::new(Arc::new(Vec::<cite::CiteMark>::new()));
         let number_marks = std::cell::RefCell::new(Arc::new(Vec::new()));
         let formula_marks = std::cell::RefCell::new(Arc::new(Vec::new()));
@@ -2240,6 +2249,7 @@ impl NoteEditor {
                 pixels_per_point: ctx.pixels_per_point().to_bits(),
                 wrap_width: wrap_width.to_bits(),
                 numbered_default,
+                book_numbers: book_key,
                 scope: markdown::defined_footnotes_in_scope(),
                 raw: preview.clone(),
                 ranges,
@@ -2263,7 +2273,7 @@ impl NoteEditor {
                     &fresh
                 };
                 let (mut job, formulas) = formats.highlight_marked(s, use_links, Marked { cites: &cite_ranges, embeds: &key.embeds }, fonts, &key.ranges, preview.clone());
-                let numbers = make_room_for_numbers(ui, &mut job, fonts, numbered_default, preview.as_ref());
+                let numbers = make_room_for_numbers(ui, &mut job, fonts, numbered_default, preview.as_ref(), book_numbers.as_ref());
                 job.wrap.max_width = wrap_width;
                 let galley = ctx.fonts_mut(|f| f.layout_job(job));
                 crate::editor_cache::Laid { galley, formulas: Arc::new(formulas), numbers: Arc::new(numbers) }
@@ -5844,16 +5854,33 @@ mod tests {
         let text = "# T\n## **Bold** one\n\n##\n### Sub\n";
         let mut job = highlight_preview(text, &[], &fonts, &[], Some(0..0));
         let mut out = ctx.run_ui(RawInput::default(), |ui| {
-            let marks = make_room_for_numbers(ui, &mut job, &fonts, true, Some(&(0..0)));
+            let marks = make_room_for_numbers(ui, &mut job, &fonts, true, Some(&(0..0)), None);
             let numbers: Vec<&str> = marks.iter().map(|m| m.number.as_str()).collect();
             assert_eq!(numbers, vec!["1", "1.1", "1.1.1"], "an empty heading gets no number");
-            assert!(make_room_for_numbers(ui, &mut job.clone(), &fonts, false, None).is_empty());
+            assert!(make_room_for_numbers(ui, &mut job.clone(), &fonts, false, None, None).is_empty());
         });
         out.textures_delta.clear();
         assert_eq!(job.text, text);
         let room: Vec<usize> = job.sections.iter().filter(|s| s.leading_space > 0.0).map(|s| s.byte_range.start.0).collect();
         assert_eq!(room, vec![text.find("T").unwrap(), text.find("**Bold").unwrap(), text.find("Sub").unwrap()]);
         assert!(job.sections.windows(2).all(|w| w[0].byte_range.end == w[1].byte_range.start), "the sections still tile the text");
+    }
+
+    // spec: BOOK-025
+    #[test]
+    fn book_025_the_editor_draws_the_numbers_of_the_book_instead_of_those_of_the_note() {
+        let ctx = egui::Context::default();
+        let fonts = EditorFonts::uniform(15.0);
+        let text = "# Two\n\n## Setup\n";
+        let book: HashMap<usize, String> = [(0, "2.1".to_string()), (2, "2.1.1".to_string())].into();
+        let mut job = highlight_preview(text, &[], &fonts, &[], Some(0..0));
+        let mut out = ctx.run_ui(RawInput::default(), |ui| {
+            let numbers = |marks: Vec<NumberMark>| marks.into_iter().map(|m| m.number).collect::<Vec<_>>();
+            assert_eq!(numbers(make_room_for_numbers(ui, &mut job.clone(), &fonts, true, Some(&(0..0)), Some(&book))), ["2.1", "2.1.1"]);
+            assert_eq!(numbers(make_room_for_numbers(ui, &mut job.clone(), &fonts, true, Some(&(0..0)), None)), ["1", "1.1"], "a note outside a book counts from 1");
+            assert!(make_room_for_numbers(ui, &mut job, &fonts, false, None, Some(&book)).is_empty(), "off: none");
+        });
+        out.textures_delta.clear();
     }
 
     // spec: LINK-013
