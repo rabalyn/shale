@@ -1495,7 +1495,8 @@ impl ShaleApp {
                     Some(line) => self.goto_heading(&rel, line),
                     None => {
                         let name = self.vault.as_ref().and_then(|v| v.file(&rel)).map(|f| f.display_name()).unwrap_or_default();
-                        self.toast(format!("No heading “{}” in {name}", h.trim()));
+                        let what = if h.trim_start().starts_with('^') { "block" } else { "heading" };
+                        self.toast(format!("No {what} “{}” in {name}", h.trim()));
                     }
                 }
             }
@@ -3854,6 +3855,25 @@ pub(crate) mod tests {
         assert!(app.toasts.iter().any(|(t, _)| t == "No heading “Nope” in Roadmap"), "{:?}", app.toasts);
         assert_eq!(app.tabbar.tabs[tab(&app)].reader_line, None);
         assert_eq!(app.current_path(), Some(PathBuf::from("Roadmap.md")));
+    }
+
+    // spec: LINK-009
+    #[test]
+    fn link_009_a_block_link_scrolls_to_the_block_and_a_missing_one_says_so() {
+        let (mut app, d) = test_app("block-link");
+        std::fs::write(d.join("Roadmap.md"), "# Roadmap\nintro\n\npoint ^pt\n").unwrap();
+        app.vault.as_mut().unwrap().rescan();
+        let from = Some(PathBuf::from("Welcome.md"));
+        app.open_link("Roadmap", Some("^pt".into()), from.clone(), false);
+        let i = app.tabbar.active;
+        app.tabbar.tabs[i].reading = true;
+        app.tabbar.tabs[i].reader_line = None;
+        app.open_link("Roadmap", Some("^pt".into()), from.clone(), false);
+        assert_eq!(app.tabbar.tabs[app.tabbar.active].reader_line, Some(3));
+        app.open_link("", Some("^pt".into()), Some(PathBuf::from("Roadmap.md")), false);
+        assert_eq!(app.tabbar.tabs[app.tabbar.active].reader_line, Some(3), "[[#^id]] is the open note");
+        app.open_link("Roadmap", Some("^nope".into()), from, false);
+        assert!(app.toasts.iter().any(|(t, _)| t == "No block “^nope” in Roadmap"), "{:?}", app.toasts);
     }
 
     // spec: VAULT-018

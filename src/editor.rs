@@ -5765,6 +5765,36 @@ mod tests {
         }
     }
 
+    // spec: LINK-009
+    #[test]
+    fn link_009_the_id_of_a_block_is_dimmed() {
+        let text = "para ^abc1\n";
+        let job = highlight(text, &[], 15.0);
+        assert_eq!(job.text, text);
+        assert_eq!(format_of(&job, text, "^abc1").color, theme::palette().faint);
+        assert_ne!(format_of(&job, text, "para").color, theme::palette().faint);
+    }
+
+    // spec: LINK-009
+    #[test]
+    fn link_009_typing_hash_caret_lists_the_block_ids_of_that_note() {
+        let (mut v, d) = vault_for_tests("block-completion");
+        std::fs::write(d.join("Roadmap.md"), "# Roadmap\nFirst point ^p1\n\n- item ^it-2\n").unwrap();
+        v.rescan();
+        let rel = Path::new("Welcome.md");
+        let mut text = String::new();
+        let mut ed = NoteEditor::new(egui::Id::unique("bc"));
+        ed.request_focus = true;
+        let mut h = Harness { ctx: egui::Context::default(), time: 0.0, texts: vec![], rects: vec![] };
+        h.frame(&mut ed, &mut text, &v, rel, vec![]);
+        h.frame(&mut ed, &mut text, &v, rel, vec![Event::Text("[[Roadmap#^".into())]);
+        h.frame(&mut ed, &mut text, &v, rel, vec![]);
+        assert_eq!(ed.assist.ac_labels, ["^p1  First point", "^it-2  - item"]);
+        h.frame(&mut ed, &mut text, &v, rel, vec![Event::Text("it".into())]);
+        h.frame(&mut ed, &mut text, &v, rel, vec![]);
+        assert_eq!(ed.assist.ac_labels.len(), 1, "filtered by what is typed after #^");
+    }
+
     // spec: LINK-014, CFG-042
     #[test]
     fn headings_show_their_numbers_before_the_text_and_the_buffer_stays_as_it_is() {

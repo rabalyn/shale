@@ -528,8 +528,22 @@ impl LinkAssist {
                 None => return (vec![], vec![]),
             }
         };
-        let numbered = markdown::headings_numbered(text, self.numbered_headings);
         let typed = typed.trim();
+        // after `#^` the blocks with an ID (LINK-009)
+        if let Some(part) = typed.strip_prefix('^') {
+            let lines: Vec<&str> = text.lines().collect();
+            let (mut items, mut labels) = (Vec::new(), Vec::new());
+            for b in markdown::blocks::find(text) {
+                if !part.is_empty() && markdown::fuzzy_score(part, &b.id).is_none() {
+                    continue;
+                }
+                let snippet = lines.get(b.target).map_or(String::new(), |l| markdown::blocks::strip(l).trim().to_string());
+                labels.push(format!("^{}  {}", b.id, snippet.chars().take(60).collect::<String>()));
+                items.push((format!("{target}#^{}", b.id), true));
+            }
+            return (items, labels);
+        }
+        let numbered = markdown::headings_numbered(text, self.numbered_headings);
         let mut items = Vec::new();
         let mut labels = Vec::new();
         for (_, level, title, number) in markdown::heading_numbers(text) {

@@ -18,6 +18,10 @@ Back to [[Start here]].
   note, and `[text](Note.md#Heading)` works too. The heading is found ignoring case, spaces and
   formatting (`#plan v2` finds `## **Plan** v2`); if there is none, the note opens at its top and a
   message says so.
+- **Block links**: end a paragraph or list item with a space and `^id` (letters, digits and `-`), or put
+  `^id` on a line of its own after a table or a quote, and `[[Note#^id]]` (or `[[#^id]]` in the same
+  note) opens the note at that block, as in Obsidian. The `^id` is dimmed in the editor, not shown in the
+  reading view and left out of every export; a rename keeps it in the links. Shale does not write IDs for you.
 - A link by name (`[[Editor]]`) finds the note wherever it is; a link by path
   (`[[Folder/Note]]`, `./Note`, `../Note`) is exact.
 - Web links `[text](https://…)` open in your browser. A Markdown link or image may have a title,
@@ -44,7 +48,7 @@ Back to [[Start here]].
   (Ctrl+V) does the same. See [[Sounds and videos]] for the links a linked file gets.
 - Type `[[p ` and a name to link a person ([[Tags and people]]).
 - After `[[Note#` (or `[[#` for this note) the list shows that note's headings, indented by level
-  and with their numbers, and typing narrows it; picking one inserts the heading's text.
+  and with their numbers, and typing narrows it; picking one inserts the heading's text. After `[[Note#^` the list shows the block IDs of that note, each with the start of its block.
 - In these lists ↓ / ↑ or Ctrl+J / Ctrl+K move the highlight; Enter, Tab or a click picks the entry.
 
 # Numbered headings

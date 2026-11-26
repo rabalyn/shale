@@ -549,6 +549,13 @@ fn format_chunk(text: &str, input: &Input, defined: &HashSet<String>, fonts: &Ed
         }
     }
 
+    // the `^id` of a block is dimmed syntax (LINK-009)
+    for b in markdown::blocks::find(text) {
+        set(&mut fmts, b.range, |f| {
+            f.dim = true;
+            f.syn = true;
+        });
+    }
     // a comment is dimmed text, with nothing of a link, a tag or a mark in it (EDIT-156)
     for r in markdown::comments::find(text) {
         set(&mut fmts, r, |f| {

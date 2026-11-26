@@ -4,7 +4,7 @@
 //!
 //! The steps run in a fixed order and keep every line where it was (error messages and thesis labels
 //! count lines): the comments go first (so that nothing in a comment is flattened, numbered or
-//! cited), then a carousel is written out (PDF-040). A later step that gives the whole note a new
+//! cited), then the block IDs `^id` (LINK-009), then a carousel is written out (PDF-040). A later step that gives the whole note a new
 //! shape for an export (callouts, escapes, transclusion) is added here.
 
 use std::borrow::Cow;
@@ -12,6 +12,11 @@ use std::borrow::Cow;
 /// The text of a note as an export reads it.
 pub fn prepare_for_export(text: &str) -> Cow<'_, str> {
     let stripped = super::comments::strip(text);
+    // the `^id` markers of blocks (LINK-009) come out after the comments, so one in a comment is gone already
+    let stripped = match super::blocks::strip(&stripped) {
+        Cow::Owned(s) => Cow::Owned(s),
+        Cow::Borrowed(_) => stripped,
+    };
     let flat = match crate::carousel::flatten(&stripped) {
         Cow::Owned(s) => Some(s),
         Cow::Borrowed(_) => None,
