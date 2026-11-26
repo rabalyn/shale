@@ -519,3 +519,24 @@ fn job_024_housekeeping_spawns_wait_to_be_listed_and_run_at_once_and_a_token_can
     tx.send(()).unwrap();
     assert_eq!(job.recv_timeout(WAIT), Ok(Ok(true)));
 }
+
+// spec: JOB-041
+#[test]
+fn job_041_a_step_changes_the_label_of_a_running_task_and_does_nothing_after_it_ended() {
+    let busy = Busy::default();
+    let task = busy.begin(SYNC, "Syncing…").unwrap();
+    let labeller = task.labeller();
+    labeller.step("pushing");
+    assert_eq!(busy.info(&SYNC).unwrap().label, "Syncing (pushing)…");
+    labeller.step("done");
+    assert_eq!(busy.info(&SYNC).unwrap().label, "Syncing (done)…", "a step replaces the one before");
+    assert_eq!(busy.list()[0].label, "Syncing (done)…", "the indicator lists the new label");
+    drop(task);
+    labeller.step("late");
+    assert!(busy.info(&SYNC).is_none(), "an ended task is not brought back");
+    // a later task with the same key is not relabelled by the old handle
+    let again = busy.begin(SYNC, "Syncing…").unwrap();
+    labeller.step("stale");
+    assert_eq!(busy.info(&SYNC).unwrap().label, "Syncing…");
+    drop(again);
+}
