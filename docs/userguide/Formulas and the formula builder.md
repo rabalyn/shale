@@ -63,4 +63,8 @@ A right click on a formula opens a small menu: in the editor's preview, in the [
 
 The menu closes with a click elsewhere or Esc.
 
+# Finding a formula in the search
+
+The search over everything (see [[Search and pickers]]) finds a formula SVG by the TeX inside it: type `\alpha` or `x^2` and the file is listed under Notes, with its TeX (the found text marked) and "formula", the file name and "in 2 notes" or "not in a note". Under it come the notes that embed the file, each with the line of the embed. A click on the file opens it in the formula builder (Insert as SVG there rewrites the file, see "Formula SVGs"), a click on a note opens the note at the embed. A formula file that no note embeds is found too, and the count buttons of the search count these rows with the notes. A file that is not a formula SVG is not searched inside. A formula you change or add with the builder is found at once.
+
 #userguide #editor #math

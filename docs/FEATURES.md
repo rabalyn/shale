@@ -130,7 +130,7 @@ section of Settings → Keybindings that holds them.
   ink in a dark colour scheme, and the same TeX gives the same bytes. `![[…svg]]` of one is never drawn as the picture in
   Shale: the reading view, the editor's preview, table cells and the outline typeset its TeX like `$…$` (in a line of
   text on the baseline, alone on its line centred as display math); a file changed on disk is shown again. The exports use
-  the TeX; the search over everything finds a formula SVG by its TeX (`\alpha`, `x^2`) and lists the notes that embed it; the PDF draws vector glyphs, the LaTeX export writes `\(…\)` and `\[…\]`, the Word export hands pandoc the
+  the TeX; the search over everything (NAV-075) finds a formula SVG by its TeX (`\alpha`, `x^2`) and lists the notes that embed it; the PDF draws vector glyphs, the LaTeX export writes `\(…\)` and `\[…\]`, the Word export hands pandoc the
   math (Word math you can edit), and the site copies the SVG as an image sized by its descent.
   The **formula builder** (EDIT-147 to EDIT-149; the Formula… button of the thesis bar) is a dialog with a TeX field,
   a large live preview and the reason when a formula cannot be typeset, an inline/display toggle, **palettes** in tabs
