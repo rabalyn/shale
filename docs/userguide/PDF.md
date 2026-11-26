@@ -23,7 +23,7 @@ Highlights (`==text==`) and the colours of [[Editor]] (`<mark style="background:
 
 Footnotes are printed as on screen: a reference is a small raised label that links to its definition, which is printed where it stands in the note with its label raised and its text a little smaller. `<u>` is underlined, `<sub>` and `<sup>` are lowered and raised in a smaller size, and `<br>` in a table cell starts a new line in the cell (see [[Editor]]).
 
-Math is typeset as on screen (see [[Editor]]): inline formulas sit on the baseline of their line, which is as tall as they need, display formulas are centred, and a formula in a table cell is drawn in its cell. The formulas are vector outlines of the glyphs of the math font and filled rules for bars and roots, so they stay sharp at any zoom; they are drawings, not text, so they cannot be selected or searched. A formula Shale cannot typeset is printed as code.
+Math is typeset as on screen (see [[Editor]]): inline formulas sit on the baseline of their line, which is as tall as they need, display formulas are centred, and a formula in a table cell is drawn in its cell. The formulas are vector outlines of the glyphs of the math font and filled rules for bars and roots, so they stay sharp at any zoom; they are drawings, not text, so they cannot be selected or searched. A formula Shale cannot typeset is printed as code. A formula SVG (`![[… formula 1.svg]]`, see [[Editor#A formula as an SVG file]]) is printed as the math of the TeX in the file, in the line or centred on its own line, not as a picture.
 
 Code looks as on screen: fenced code blocks and inline code are printed in their syntax colours on the same dark code background as in the reading view (see [[Editor]]), the text still selectable.
 
@@ -787,7 +787,8 @@ Also written through a template: `<u>` as underlined, `<sub>` and `<sup>` as low
 text of the definition, and the definition is not printed where it stands; a reference without a
 definition stays as written; in a table cell the text comes below the table), `<br>` in a table cell as a
 line break (the column then takes the room that is left, like a long text), and **math**: a formula
-Shale can typeset (see [[Editor]]) is written to LaTeX as it is, `$…$` inline and `$$…$$` or a `math`
-block on its own, and set by LuaLaTeX. A formula Shale cannot read is written as code, as it is, and never
+Shale can typeset (see [[Editor]]) is written to LaTeX as it is, `\(…\)` inline and `\[…\]` for `$$…$$` or a `math`
+block on its own, and set by LuaLaTeX. A formula SVG is written the same way, as the TeX in its file, and its file is
+not copied into the work folder. A formula Shale cannot read is written as code, as it is, and never
 reaches TeX: a note cannot run TeX commands through a formula. In a `\text{…}` a `%`, `#`, `&`, `^`, `_`,
 `$` or `~` must be written with a backslash (`\%`), else the formula is refused.

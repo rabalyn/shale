@@ -19,8 +19,17 @@ markdown files. Notes link to each other with `[[wiki links]]`.
   Click a blue link to open the note. Click a red link to create the note and open it.
 - **A formatting toolbar and colours**: a row of buttons above the text for bold, headings, lists, links,
   tables and more, and coloured highlights and font colours stored as plain `<mark>` / `<span>` HTML.
+- **A thesis bar**: a second row under it, off by default, with Insert citation, Insert reference, Label, the Insert,
+  Part and Captions menus and Formula… (the formula builder); it shows with a setting, for a note with thesis
+  properties, or per tab. Every button is a definable action.
 - **Math**: `$E = mc^2$` and `$$…$$` are typeset in the text, the reading view, tables and the PDF export,
-  by Shale itself with the bundled font STIX Two Math (no TeX needed).
+  by Shale itself with the bundled font STIX Two Math (no TeX needed). A formula can also be a **formula SVG**:
+  a vector picture of the formula that holds its TeX, which any program shows; in Shale and in the exports it is the
+  math of that TeX again, not the picture. The **formula builder** (the Formula… button of the thesis bar) writes
+  either: a TeX field with a live preview, symbol palettes and structure buttons with placeholders, then Insert as
+  LaTeX (`$…$`) or Insert as SVG; opened on a formula SVG it rewrites that file in place and says where that file is used ("3 uses in 2 notes"), with
+  Previous and Next through the uses in the peek. A right click on a
+  formula copies it as text or as an image (PNG), or opens it in the builder.
 - **Image carousel**: a quote `> [!carousel] Title` with one picture per line is a carousel in the reading view (one
   picture at a time in the reading view and the editor, buttons, dots, caption, ← and → under the pointer); in other editors it is a quote with all the
   pictures, and the exports show every picture in order.
@@ -325,6 +334,7 @@ The user guide's [glossary](docs/userguide/Glossary.md) lists every feature from
 | Right-click a tab | Pin tab / Unpin tab (pinned tabs sit at the left with a pin and keep their place between starts); Open in split right |
 | Alt+← / Alt+→ | Back / forward (macOS: Cmd+[ / Cmd+], because Option+← / → move by word in text) |
 | Alt+B, Alt+I, Alt+S, Alt+H, Alt+C, Alt+Y, Alt+F, Alt+Shift+Y, Alt+Shift+F, Alt+E, Alt+U, Alt+O, Alt+T, Alt+Q, Alt+K, Alt+R, Alt+J, Alt+A, Alt+L, Alt+W, Alt+M, Alt+X | The buttons of the formatting toolbar of a note, each doing what a click on it does (the keyboard stays in the text and nothing is typed): Bold, Italic, Strikethrough, Highlight, Inline code, Highlight colour and Font colour (apply the current colour: the main part of the split button; Alt+Shift+Y and Alt+Shift+F open the palette, the ▾ part, where the digits 1 to 8 pick a swatch and 0 picks none, shown as ⇧Y and ⇧F while Alt is held), Heading level (opens its menu), Bullet list, Numbered list, Task, Quote, Code block, Horizontal rule, Table, Link to a note, Web link, Embed, Clear formatting. A key whose button is not there (reading view) or is greyed out (in a table cell) does nothing |
+| (no key) | The buttons of the thesis bar, each doing what a click on it does, as definable actions of the scope Note view with no default key (Settings → Keybindings): `note.cite` (Insert citation), `note.reference` (Insert reference), `note.label` (Label), `note.thesis_insert` (the Insert menu), `note.thesis_part` (the Part menu), `note.thesis_captions` (the Captions menu), `note.formula` (Formula…, opens the formula builder), and `note.thesis_bar` (show or hide the thesis bar for this tab) |
 | Ctrl+Shift+K / Ctrl+Shift+J | Fold / unfold the block at the cursor (a heading section, quote, list item or list; again on a folded line folds the block around it); the cursor then goes to the block's first line |
 | Ctrl+Shift+O / Ctrl+Shift+I | Fold all / unfold all blocks of the note (also in the reading view) |
 | Ctrl+Shift+C | Copy the code of the code block at the cursor (no fences, no newline at the end) |

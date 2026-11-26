@@ -90,11 +90,11 @@ impl Default for FormatBar {
 
 /// How a button's text looks.
 #[derive(Clone, Copy, Default)]
-struct Label {
-    mono: bool,
-    bold: bool,
-    italic: bool,
-    strike: bool,
+pub(crate) struct Label {
+    pub(crate) mono: bool,
+    pub(crate) bold: bool,
+    pub(crate) italic: bool,
+    pub(crate) strike: bool,
 }
 
 /// How the buttons are drawn: their scale and whether they are for the text of a table cell (EDIT-030).
@@ -120,7 +120,7 @@ impl Look<'_> {
 }
 
 /// The height of a button at scale 1.
-const BUTTON: f32 = 26.0;
+pub(crate) const BUTTON: f32 = 26.0;
 
 fn rgb(c: [u8; 3]) -> Color32 {
     Color32::from_rgb(c[0], c[1], c[2])
@@ -129,7 +129,7 @@ fn rgb(c: [u8; 3]) -> Color32 {
 /// The button's look: the hover and pressed backgrounds of the icon buttons, then `draw` in the
 /// colour that goes with the state. Its tooltip is also its accessibility label (and the hint of scripts).
 /// `width` and everything `draw` paints are at scale 1; the button and the drawing are `s` times as big.
-fn tool(ui: &mut Ui, s: f32, width: f32, on: bool, enabled: bool, tip: &str, draw: impl FnOnce(&egui::Painter, Rect, Color32, f32)) -> Response {
+pub(crate) fn tool(ui: &mut Ui, s: f32, width: f32, on: bool, enabled: bool, tip: &str, draw: impl FnOnce(&egui::Painter, Rect, Color32, f32)) -> Response {
     tool_part(ui, (s, width), CornerRadius::same(5), on, enabled, tip, draw)
 }
 
@@ -159,7 +159,7 @@ fn tool_part(ui: &mut Ui, (s, width): (f32, f32), round: CornerRadius, on: bool,
     resp.on_hover_text(tip)
 }
 
-fn text_galley(painter: &egui::Painter, text: &str, l: Label, size: f32, c: Color32) -> std::sync::Arc<egui::Galley> {
+pub(crate) fn text_galley(painter: &egui::Painter, text: &str, l: Label, size: f32, c: Color32) -> std::sync::Arc<egui::Galley> {
     let mut job = LayoutJob::default();
     let font_id = if l.mono { FontId::monospace(size) } else { FontId::proportional(size) };
     let strike = if l.strike { Stroke::new(1.2, c) } else { Stroke::NONE };
@@ -168,7 +168,7 @@ fn text_galley(painter: &egui::Painter, text: &str, l: Label, size: f32, c: Colo
 }
 
 /// A button with a text on it.
-fn text_tool(ui: &mut Ui, s: f32, text: &str, l: Label, on: bool, enabled: bool, tip: &str) -> Response {
+pub(crate) fn text_tool(ui: &mut Ui, s: f32, text: &str, l: Label, on: bool, enabled: bool, tip: &str) -> Response {
     let size = if l.mono { 12.0 } else { 14.5 };
     let w = text_galley(ui.painter(), text, l, size, theme::palette().text).size().x + 12.0;
     tool(ui, s, w.max(BUTTON), on, enabled, tip, |p, r, c, s| {
@@ -182,7 +182,7 @@ fn text_tool(ui: &mut Ui, s: f32, text: &str, l: Label, on: bool, enabled: bool,
 }
 
 /// A little triangle that says "a menu".
-fn caret(p: &egui::Painter, at: Pos2, c: Color32, s: f32) {
+pub(crate) fn caret(p: &egui::Painter, at: Pos2, c: Color32, s: f32) {
     p.add(egui::Shape::convex_polygon(vec![at + Vec2::new(-3.0, -1.5) * s, at + Vec2::new(3.0, -1.5) * s, at + Vec2::new(0.0, 2.0) * s], c, Stroke::NONE));
 }
 
@@ -274,7 +274,7 @@ fn draw_cmd(ui: &mut Ui, b: Look, on: bool, cmd: Cmd, tip: &str, draw: fn(&egui:
     resp.clicked().then_some(cmd)
 }
 
-fn separator(ui: &mut Ui, s: f32) {
+pub(crate) fn separator(ui: &mut Ui, s: f32) {
     let (r, _) = ui.allocate_exact_size(Vec2::new(7.0, BUTTON) * s, Sense::hover());
     ui.painter().line_segment([Pos2::new(r.center().x, r.top() + 5.0 * s), Pos2::new(r.center().x, r.bottom() - 5.0 * s)], Stroke::new(1.0, theme::palette().border));
 }

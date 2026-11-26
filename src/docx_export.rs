@@ -72,8 +72,9 @@ fn code_span_end(rest: &str, run: usize) -> Option<usize> {
 }
 
 /// `line` with the embeds `![[target…]]` whose target `resolve` knows written with the path it gives, and
-/// inline code as it is.
-fn embeds(line: &str, resolve: &dyn Fn(&str) -> Option<String>) -> String {
+/// inline code as it is. An embed whose target `formula` gives the TeX of (a formula SVG, DOCX-019) is
+/// written as that math: `$…$`, and `$$…$$` when it is all that the line holds.
+fn embeds(line: &str, resolve: &dyn Fn(&str) -> Option<String>, formula: &dyn Fn(&str) -> Option<String>) -> String {
     let mut out = String::with_capacity(line.len());
     let mut i = 0;
     while i < line.len() {
@@ -89,6 +90,21 @@ fn embeds(line: &str, resolve: &dyn Fn(&str) -> Option<String>) -> String {
         }
         if let Some(inner) = rest.strip_prefix("![[").and_then(|r| r.split_once("]]").map(|(inner, _)| inner)) {
             let at = inner.find(['#', '|', '\\']).unwrap_or(inner.len());
+            let end = i + 3 + inner.len() + 2;
+            if let Some(tex) = formula(&inner[..at]) {
+                let tex = crate::math::one_line(&tex);
+                if line.trim() == &line[i..end] {
+                    out.push_str(&format!("$${tex}$$"));
+                } else {
+                    out.push_str(&format!("${tex}$"));
+                    // a closing `$` that a digit follows is no math to pandoc
+                    if line[end..].starts_with(|c: char| c.is_ascii_digit()) {
+                        out.push(' ');
+                    }
+                }
+                i = end;
+                continue;
+            }
             if let Some(path) = resolve(&inner[..at]).filter(|p| !p.contains(['#', '|', '[', ']'])) {
                 out.push_str(&format!("![[{path}{}]]", &inner[at..]));
                 i += 3 + inner.len() + 2;
@@ -102,10 +118,18 @@ fn embeds(line: &str, resolve: &dyn Fn(&str) -> Option<String>) -> String {
     out
 }
 
+/// [`prepare_text_with`] for a note without formula SVGs.
+#[cfg(test)]
+pub fn prepare_text(text: &str, resolve: &dyn Fn(&str) -> Option<String>) -> String {
+    prepare_text_with(text, resolve, &|_| None)
+}
+
 /// The text pandoc reads (DOCX-003): the front matter taken off, and every embed whose target `resolve`
 /// knows (the vault path of the file it opens) written with that path, so that pandoc finds it below the
 /// vault folder. An embed that does not resolve, and anything in a fenced code block or in inline code, stays.
-pub fn prepare_text(text: &str, resolve: &dyn Fn(&str) -> Option<String>) -> String {
+/// An embed of a formula SVG (`formula` gives the TeX of a target that is one) is written as math, which
+/// pandoc makes Word math of (DOCX-019).
+pub fn prepare_text_with(text: &str, resolve: &dyn Fn(&str) -> Option<String>, formula: &dyn Fn(&str) -> Option<String>) -> String {
     // a carousel of images shows every image, with its caption (DOCX-018)
     let text = &*crate::carousel::flatten(text);
     let mut out = String::with_capacity(text.len());
@@ -123,7 +147,7 @@ pub fn prepare_text(text: &str, resolve: &dyn Fn(&str) -> Option<String>) -> Str
                     open = Some(f);
                     out.push_str(line);
                 }
-                None => out.push_str(&embeds(line, resolve)),
+                None => out.push_str(&embeds(line, resolve, formula)),
             },
         }
     }
@@ -183,7 +207,11 @@ impl Job {
     /// The export of `text`, the text of the note `rel` as the window has it. `original`: the template, as [`original_of`] gives it; `toc_break`: a page break after the table of contents.
     pub fn new(pandoc: PathBuf, vault: &Vault, rel: &Path, text: &str, original: Option<&Path>, toc: bool, toc_break: bool) -> Job {
         let thesis = thesis::prepare(vault, rel, text);
-        let prepared = prepare_text(&thesis.text, &|target| vault.resolve(target, Some(rel)).map(|p| rel_to_string(&p)));
+        let svg_tex = |target: &str| {
+            let abs = crate::math::svg::is_svg_target(target).then(|| vault.resolve(target, Some(rel)).map(|p| vault.abs(&p))).flatten()?;
+            crate::math::svg::cached(&abs).map(|f| f.tex.clone())
+        };
+        let prepared = prepare_text_with(&thesis.text, &|target| vault.resolve(target, Some(rel)).map(|p| rel_to_string(&p)), &svg_tex);
         // the dialog's box says whether the table of contents is followed by a page break (DOCX-013)
         let look = PrintLook { toc_page_break: Some(toc && toc_break), ..PrintLook::of(text) };
         Job { pandoc, root: vault.root.clone(), text: prepared, look, original: original.map(|o| vault.abs(o)), toc, timeout: TIMEOUT, thesis: thesis.setup, warnings: thesis.warnings }

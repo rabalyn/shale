@@ -77,6 +77,8 @@ pub struct Tab {
     pub editor: NoteEditor,
     pub title_buf: String,
     pub title_for: Option<PathBuf>,
+    /// The thesis bar was switched on for this tab (`note.thesis_bar`, the ⋯ menu; EDIT-130): not saved.
+    pub thesis_bar: bool,
 }
 
 /// Where a note tab is looked at: the selection (char indices) and the scroll offset of the last frame
@@ -181,6 +183,7 @@ mod drops;
 #[cfg(all(test, target_os = "linux"))]
 mod drops_tests;
 pub(crate) mod export_fonts;
+mod formula_pick;
 mod git_ask;
 #[cfg(test)]
 mod git_ask_tests;
@@ -201,6 +204,7 @@ mod social;
 pub(crate) mod sync;
 mod tabs;
 mod tex_setup;
+mod thesis_bar;
 mod thread_ui;
 #[cfg(all(test, target_os = "linux"))]
 mod tree_ui_tests;
@@ -296,6 +300,10 @@ pub enum Modal {
         always: bool,
         existing: Option<PathBuf>,
     },
+    /// a question of the thesis bar: the key of a citation, the label of a reference, the id of a label (EDIT-131)
+    Thesis(Box<crate::thesis_bar::dialogs::Dialog>),
+    /// the formula builder, opened by the Formula… button of the thesis bar (EDIT-150)
+    Formula(Box<crate::formula_builder::FormulaBuilder>),
 }
 
 #[derive(Clone)]
@@ -356,6 +364,10 @@ pub enum Action {
     GotoLine {
         rel: PathBuf,
         line: usize,
+    },
+    /// A formula SVG that a search found (NAV-075): the formula builder opens on the file (EDIT-149).
+    OpenFormula {
+        rel: PathBuf,
     },
     /// open a note with the cursor at `col` (byte offset) of `line`, keyboard in the editor
     GotoMatch {
@@ -536,6 +548,8 @@ pub struct ShaleApp {
     /// a close or switch of the vault that waits for the running sync (VAULT-036, VAULT-037)
     pub(crate) pending_leave: Option<vault_close::PendingLeave>,
     pub modal: Option<Modal>,
+    /// where Copy as image of the formula menu puts its picture (EDIT-151): the system clipboard; a recorder in tests
+    pub(crate) formula_clipboard: Box<dyn crate::formula_menu::Clipboard>,
     /// The key registry with the user's changes (KEY-001…009).
     pub keymap: crate::keys::Keymap,
     pub actions: Vec<Action>,
@@ -795,6 +809,7 @@ impl ShaleApp {
             scenes: SceneCache::default(),
             media: crate::media::MediaPlayer::default(),
             modal: None,
+            formula_clipboard: Box::new(crate::formula_menu::System),
             actions: vec![],
             toasts: vec![],
             trashed: vec![],
@@ -2238,6 +2253,9 @@ impl ShaleApp {
             KeyAction::NoteHighlightPalette if bar => self.tabbar.tabs[active].editor.key_menu(crate::format_bar::Menu::Highlight),
             KeyAction::NoteFontPalette if bar => self.tabbar.tabs[active].editor.key_menu(crate::format_bar::Menu::Font),
             KeyAction::NoteHeading if bar => self.tabbar.tabs[active].editor.key_menu(crate::format_bar::Menu::Heading),
+            // the buttons of the thesis bar, and the key that shows it (EDIT-130, EDIT-150)
+            KeyAction::NoteThesisBar => self.toggle_thesis_bar(),
+            a if a.is_thesis_button() => self.thesis_key(a),
             _ => {
                 if let Some(cmd) = crate::format_bar::cmd_of(a).filter(|_| bar) {
                     self.tabbar.tabs[active].editor.key_format(cmd);
@@ -2876,6 +2894,7 @@ impl ShaleApp {
             match a {
                 Action::FocusEditor => self.focus_editor(),
                 Action::Open { rel, new_tab } => self.open(&rel, new_tab),
+                Action::OpenFormula { rel } => self.open_formula_on_svg(&rel),
                 Action::OpenLink { target, heading, from, new_tab } => self.open_link(&target, heading, from, new_tab),
                 Action::CopyOutside { rel, target } => self.copy_outside(&rel, target),
                 Action::FixLink { note, target, to } => self.fix_link(&note, &target, &to),
@@ -2957,6 +2976,10 @@ impl ShaleApp {
     }
 
     fn shortcuts(&mut self, ui: &Ui) {
+        // Esc closes the peek of a use of a formula SVG, which is open over the builder's dialog (EDIT-152)
+        if self.uses_peek() {
+            self.boards_keys(ui);
+        }
         if self.shortcuts_blocked() {
             // a half typed sequence is forgotten; the keys stay for the dialog
             for scope in Scope::ALL {
@@ -3518,6 +3541,7 @@ impl ShaleApp {
         self.social_tick(ui.ctx());
         self.link_preview_ui(ui);
         self.modals(ui);
+        self.formula_menu_tick(ui.ctx());
         self.pick_tick(ui.ctx());
         self.update_dialogs(ui.ctx());
         self.handle_drops(ui);

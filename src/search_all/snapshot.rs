@@ -6,15 +6,20 @@
 //! when the query was asked.
 
 use crate::linkage::Linkage;
-use crate::vault::{FileEntry, FileKind, NoteIndex, Vault};
-use std::collections::HashSet;
+use crate::math::svg::FormulaSvg;
+use crate::vault::{Embed, FileEntry, FileKind, NoteIndex, Vault};
+use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, OnceLock, PoisonError};
 
-/// One file of the snapshot: its entry and, for a note, the index that holds its text.
+/// One file of the snapshot: its entry and, for a note, the index that holds its text; for a
+/// formula SVG, the formula and the notes that embed it (NAV-075).
 pub struct SnapNote {
     pub file: FileEntry,
     pub note: Option<Arc<NoteIndex>>,
+    pub formula: Option<Arc<FormulaSvg>>,
+    /// the embeds of this formula SVG in notes, in the order of the notes and of the text
+    pub embedded_by: Vec<Embed>,
 }
 
 /// The notes of a vault at one moment.
@@ -30,7 +35,18 @@ pub struct Snapshot {
 
 impl Snapshot {
     pub fn of(vault: &Vault) -> Snapshot {
-        let notes = vault.files.iter().filter(|f| !vault.is_shadow_copy(&f.rel)).map(|f| SnapNote { file: f.clone(), note: vault.notes.get(&f.rel).cloned() }).collect();
+        // (nothing is read when the vault holds no formula SVG)
+        let mut embeds = if vault.formulas.values().any(|f| f.svg.is_some()) { vault.embeds_where(|t| vault.formulas.get(t).is_some_and(|e| e.svg.is_some())) } else { HashMap::new() };
+        let notes = vault
+            .files
+            .iter()
+            .filter(|f| !vault.is_shadow_copy(&f.rel))
+            .map(|f| {
+                let formula = vault.formulas.get(&f.rel).and_then(|e| e.svg.clone());
+                let embedded_by = if formula.is_some() { embeds.remove(&f.rel).unwrap_or_default() } else { Vec::new() };
+                SnapNote { file: f.clone(), note: vault.notes.get(&f.rel).cloned(), formula, embedded_by }
+            })
+            .collect();
         let drawing_links = vault.drawings.iter().filter(|(rel, _)| !vault.is_shadow_copy(rel)).map(|(rel, d)| (rel.clone(), d.resolved.iter().flatten().cloned().collect())).collect();
         Snapshot { notes, drawing_links, linkage: OnceLock::new() }
     }

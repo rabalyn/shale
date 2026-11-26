@@ -159,6 +159,8 @@ when it is whole; if pandoc fails, nothing is written and the dialog shows pando
 takes more than two minutes or needs more than 2 GB of memory, which is where it is stopped). The note is exported as
 the window has it, typing you have not saved yet included.
 
+A formula SVG in the note (`![[… formula 1.svg]]`, see [[Editor#A formula as an SVG file]]) goes to Word as the math of the TeX in the file, `$…$` in a line and `$$…$$` alone on its line, so it becomes an equation that Word can edit, not a picture.
+
 A note that was imported from a Word file, with its original kept, has the box **Use the original Word file as the template**
 (ticked): the new file takes the styles, fonts, numbering, headers and footers of the original, so a Word file that goes into
 Shale and comes out again looks like itself. Without it, or for a note you wrote, the look comes from the note's `print-*`
