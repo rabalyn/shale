@@ -136,6 +136,19 @@ fn docx_014_what_is_no_citation_stays_as_written_and_a_note_without_the_syntax_i
     assert_eq!((none.setup, none.text.as_str()), (None, "# Title\n\nJust text.\n"));
 }
 
+// spec: DOCX-014
+#[test]
+fn docx_014_a_link_whose_text_starts_with_an_at_sign_is_a_link_and_no_citation() {
+    // ADR-0039 rule 5 (#701), also after another link
+    let text = note("", "See [a](x.md) [@meier2020](https://example.org/m).\n");
+    let p = prepared("link-at", &text);
+    assert!(p.setup.is_none(), "nothing in it is a citation");
+    assert_eq!(p.text, text);
+    let mixed = note("", "See [a](x.md) [@meier2020](https://example.org/m) and [@schulz2021].\n");
+    let p = prepared("link-at-mixed", &mixed);
+    assert!(p.text.contains("[@meier2020](https://example.org/m)") && !p.text.contains("[@schulz2021]"), "{:?}", p.text);
+}
+
 // spec: DOCX-015
 #[test]
 fn docx_015_a_labelled_figure_has_its_caption_above_or_below_with_its_number_and_the_label_is_gone() {

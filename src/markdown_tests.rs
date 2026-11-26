@@ -699,6 +699,12 @@ mod edit_122 {
             let found = spans(text, true);
             assert!(!found.iter().any(|s| s.starts_with("[@smith") || s.starts_with("[see")), "{text:?} gave {found:?}");
         }
+        // a link after another link, an autolink or a wiki link is still a link (#701)
+        for text in ["[a](x.md) [@smith](x.md)", "[a](http://x.org)[@smith](y)", "[a](<x y>) [@smith](y \"t\")", "[[w]] [@smith](y)", "https://x.org [@smith, p. 3](y)", "[a [@smith](y)](z)", "see [@smith](y) and [@smith](z)"] {
+            assert!(spans(text, true).is_empty(), "{text:?} gave {:?}", spans(text, true));
+        }
+        // a real citation after a link stays one
+        assert_eq!(spans("[a](x.md) [@smith] and [b](y)", true), ["[@smith]"]);
         // a bracket with `@key` after prefix text is a group
         assert_eq!(spans("[and also @smith in the text]", true), ["[and also @smith in the text]"]);
         // a bracket without a key is no group, and an item without a key is left out
