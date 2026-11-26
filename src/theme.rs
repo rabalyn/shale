@@ -70,6 +70,9 @@ pub struct Palette {
     /// The notes of the graph: a note, a drawing.
     pub graph_node: Color32,
     pub graph_node_drawing: Color32,
+    /// The matches of the find bar behind the text, and the current one, stronger (EDIT-136).
+    pub find_match_bg: Color32,
+    pub find_current_bg: Color32,
 }
 
 impl Palette {
@@ -122,6 +125,8 @@ impl Palette {
             graph_edge: Color32::from_gray(78),
             graph_node: Color32::from_gray(170),
             graph_node_drawing: Color32::from_rgb(120, 190, 140),
+            find_match_bg: Color32::from_rgba_premultiplied(26, 34, 54, 90),
+            find_current_bg: Color32::from_rgba_premultiplied(120, 82, 22, 170),
         }
     }
 
@@ -204,7 +209,9 @@ palette_slots!(
     graph_edge_dim,
     graph_edge,
     graph_node,
-    graph_node_drawing
+    graph_node_drawing,
+    find_match_bg,
+    find_current_bg
 );
 
 thread_local! {

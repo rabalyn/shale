@@ -519,6 +519,18 @@ The status bar shows NORMAL, INSERT, VISUAL or V-LINE. The vim keys themselves c
 rebound. In normal mode **Space Tab** goes back to the view this tab showed just before, and
 again to return. **Space f f** and **Space f g** open the pickers of [[Search and pickers]] (in every view, not only here).
 
+# Find in the note
+
+**Ctrl+F** (macOS: Cmd+F) opens the find bar between the toolbar and the text of the note. If one line of text is selected,
+it becomes the text to find. Every match is shaded behind the text, the current one stronger and with an outline, and the bar
+says "3 of 12" (or "No matches"). **Enter** or **F3** (macOS: Cmd+G) goes to the next match, **Shift+Enter** or **Shift+F3**
+(Cmd+Shift+G) to the previous one; after the last match the first comes again. Three buttons next to the field switch **Match case**,
+**Whole word** and **Regular expression** (the pattern of the Rust `regex` crate; an invalid one is named in the bar and
+nothing is shaded). The options are shared by all notes and last until Shale closes. A match inside a fold opens the fold.
+**Esc** closes the bar and leaves the cursor on the current match (with vim-style editing, in normal mode on its first character);
+**F3** with the bar closed opens it again and goes to the next match. Each pane has a bar of its own. In vim-style editing,
+`/`, `n` and `N` search the same way, ignoring case, but keep their own last search and show no shading (see Vim-style editing above).
+
 # Keyboard only
 
 ![[keybindings.png]]

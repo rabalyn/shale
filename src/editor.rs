@@ -7,6 +7,7 @@ mod carousel_ui_tests;
 #[cfg(test)]
 mod citation_ui_tests;
 mod cite;
+mod find_ui;
 mod format;
 
 pub(crate) use format::{FormatCache, Marked};
@@ -862,6 +863,9 @@ pub struct NoteEditor {
     /// a folded front matter shows a summary line, and a note opens with it folded: the setting
     /// "properties in the editor" is not Raw (EDIT-081, set from the app's settings)
     pub properties_view: crate::config::PropertiesView,
+    /// The find bar of this tab (EDIT-135) and the match to scroll to after the next layout (EDIT-136)
+    pub find: crate::find_bar::FindBar,
+    find_scroll: Option<Range<usize>>,
 }
 
 impl NoteEditor {
@@ -923,6 +927,8 @@ impl NoteEditor {
             keep_selection: None,
             task_boxes: Vec::new(),
             box_hold: None,
+            find: Default::default(),
+            find_scroll: None,
         }
     }
 
@@ -1989,6 +1995,10 @@ impl NoteEditor {
             ui.ctx().request_repaint();
         }
 
+        // the current match of the find bar: unfolded, selected, scrolled to after the layout (EDIT-135)
+        if self.find_reveal(ui, rel, &fold, text) {
+            fold = self.fold.begin(rel, text, self.properties_view);
+        }
         if let Some(c) = self.pending_cursor {
             let mut state = egui::text_edit::TextEditState::load(ui.ctx(), self.id).unwrap_or_default();
             let range = match self.pending_mark_end.take() {
@@ -2275,6 +2285,8 @@ impl NoteEditor {
         };
 
         // the boxes of the code blocks go behind the text: their place in the layer is taken now, filled below
+        // the matches of the find bar go behind the text too (EDIT-136)
+        let find_slot = self.find.open.then(|| ui.painter().add(Shape::Noop));
         let box_slot = (preview.is_some() && fold.blocks.iter().any(|b| b.kind == crate::fold::FoldKind::Code)).then(|| ui.painter().add(Shape::Noop));
         let edit = egui::TextEdit::multiline(text)
             .id(self.id)
@@ -2328,6 +2340,13 @@ impl NoteEditor {
             }
         };
         paint_numbers(ui, &number_marks.borrow(), (&output.galley, &index), output.galley_pos, &hidden_bytes);
+        if let Some(slot) = find_slot {
+            // a table drawn as a grid paints over its text: its matches are counted and not painted
+            let grids: Vec<Range<usize>> = tables.iter().map(|t| crate::table::byte_range(text, &t.block.lines)).collect();
+            let shapes = self.find_shapes(ui, &output.galley, &index, output.galley_pos, &grids);
+            ui.painter().set(slot, Shape::Vec(shapes));
+        }
+        self.find_scroll_to(ui, &output.galley, output.galley_pos);
         paint_math(ui, &formula_marks.borrow(), &output.galley, output.galley_pos, resp);
         // a right click on a formula opens its menu (EDIT-151): at the press, the text box moves its cursor there and the line shows its text then
         let right_click = ui.input(|i| i.pointer.button_pressed(egui::PointerButton::Secondary).then(|| i.pointer.interact_pos()).flatten()).filter(|p| resp.rect.contains(*p) && ui.ctx().layer_id_at(*p) == Some(ui.layer_id()));
@@ -2990,7 +3009,7 @@ mod tests {
         (copied, paste)
     }
 
-    // spec: EDIT-010, EDIT-011, EDIT-012, EDIT-013, EDIT-014
+    // spec: EDIT-010, EDIT-011, EDIT-012, EDIT-013, EDIT-014, EDIT-134
     #[test]
     fn vim_lite_in_the_real_editor() {
         let (v, _d) = vault_for_tests("vim");

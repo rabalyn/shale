@@ -310,6 +310,10 @@ actions! {
     NoteUnfoldAll => "note.unfold_all", "Unfold every block of the note", NoteView, ["Ctrl+Shift+I"];
     // KEY-035…KEY-037
     NoteCopyCode => "note.copy_code", "Copy the code of the code block at the cursor", NoteView, ["Ctrl+Shift+C"];
+    // find in the note (KEY-054, EDIT-135)
+    NoteFind => "note.find", "Find in the note (opens the find bar)", NoteView, ["Ctrl+F"];
+    NoteFindNext => "note.find_next", "Go to the next match of the find bar", NoteView, ["F3"];
+    NoteFindPrev => "note.find_prev", "Go to the previous match of the find bar", NoteView, ["Shift+F3"];
     NormalAlternate => "normal.alternate_view", "Back to the previous view of this tab (again: forward)", EditorNormal, ["Space Tab"];
     NormalFindFile => "normal.find_file", "Find a file by name", MainViews, ["Space F F"];
     NormalSearchAll => "normal.search_all", "Search notes, mail and posts", MainViews, ["Space F G"];
@@ -408,6 +412,9 @@ impl Action {
             Action::Forward => &["Ctrl+CloseBracket"],
             Action::PrevTab => &["Ctrl+Alt+Left"],
             Action::NextTab => &["Ctrl+Alt+Right"],
+            // F3 is Mission Control on macOS
+            Action::NoteFindNext => &["Ctrl+G"],
+            Action::NoteFindPrev => &["Ctrl+Shift+G"],
             _ => return None,
         })
     }
@@ -804,8 +811,8 @@ mod tests {
             };
             assert_eq!(mac.display(d.action), on_mac, "{}", d.id);
         }
-        assert_eq!(DEFS.iter().filter(|d| d.scope == Scope::NoteView).count(), 26 + 5 + 8);
-        assert_eq!(DEFS.len(), 33 + 37 + 7 + 12 + 7 + 26 + 5 + 8 + 4 + 2);
+        assert_eq!(DEFS.iter().filter(|d| d.scope == Scope::NoteView).count(), 26 + 5 + 8 + 3);
+        assert_eq!(DEFS.len(), 33 + 37 + 7 + 12 + 7 + 26 + 5 + 8 + 4 + 2 + 3);
     }
 
     // spec: KEY-014

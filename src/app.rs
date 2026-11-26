@@ -2236,7 +2236,7 @@ impl ShaleApp {
     fn note_keys_active(&self, ctx: &egui::Context) -> bool {
         let Some(tab) = self.tabbar.tabs.get(self.tabbar.active) else { return false };
         let View::Note(rel) = &tab.view else { return false };
-        self.modal.is_none() && self.link_preview.open.is_none() && self.notes.contains_key(rel) && tab.editor.owns_keyboard(ctx)
+        self.modal.is_none() && self.link_preview.open.is_none() && self.notes.contains_key(rel) && (tab.editor.owns_keyboard(ctx) || tab.editor.find_field_focused(ctx))
     }
 
     /// An Alt key of a button of the note view: the same as a click on that button; a button that is not
@@ -2246,7 +2246,17 @@ impl ShaleApp {
         let Some(tab) = self.tabbar.tabs.get(active) else { return };
         let (View::Note(rel), reading, tab_id) = (&tab.view, tab.reading, tab.id) else { return };
         let bar = self.cfg.format_toolbar && !reading && self.notes.get(rel).is_some_and(|d| d.unreadable.is_none());
+        // a field of the find bar has the keyboard: only the keys of find act, never the buttons of the note behind it (EDIT-140)
+        let find_key = matches!(a, KeyAction::NoteFind | KeyAction::NoteFindNext | KeyAction::NoteFindPrev);
+        if !find_key && tab.editor.find_field_focused(ctx) {
+            return;
+        }
         match a {
+            KeyAction::NoteFind if !reading => {
+                let text = self.notes.get(rel).map(|d| d.text.clone()).unwrap_or_default();
+                self.tabbar.tabs[active].editor.open_find(ctx, &text);
+            }
+            KeyAction::NoteFindNext | KeyAction::NoteFindPrev if !reading => self.tabbar.tabs[active].editor.find_step(ctx, a == KeyAction::NoteFindNext),
             KeyAction::NoteReading => self.toggle_reading_view(),
             KeyAction::NotePreview if !reading => self.toggle_live_preview(),
             KeyAction::NoteNewTab => self.tabbar.new_tab(View::Empty),
