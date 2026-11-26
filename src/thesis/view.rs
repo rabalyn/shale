@@ -83,6 +83,7 @@ impl Book {
             for item in items {
                 let (rel, chapter, number) = match item {
                     plan::Item::Chapter(c) if c.left_out => continue,
+                    plan::Item::Part(p) if p.nested == plan::Nested::LeftOut => continue,
                     plan::Item::Chapter(c) => {
                         let number = match c.part {
                             Role::Front => None,

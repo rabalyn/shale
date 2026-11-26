@@ -523,7 +523,7 @@ fn a_missing_or_unreadable_logo_is_skipped_with_a_reason_and_the_export_goes_on(
     assert!(logo_boxes(&export_book(&v, Path::new("B"), &opts(), None).unwrap(), "Logo book").is_empty());
 }
 
-// spec: BOOK-012, BOOK-019, PDF-010
+// spec: BOOK-012, BOOK-019, BOOK-026, PDF-010
 #[test]
 fn the_user_guide_is_a_book_with_every_note_once_in_the_order_of_start_here() {
     let guide = Path::new(env!("CARGO_MANIFEST_DIR")).join("docs/userguide");
@@ -534,7 +534,8 @@ fn the_user_guide_is_a_book_with_every_note_once_in_the_order_of_start_here() {
     // every note of the guide but the excluded ones is in the book, once (a contact note, and the sample board, which is no chapter)
     let printed = plan.notes();
     let mut all: Vec<PathBuf> = v.files.iter().filter(|f| f.kind == crate::vault::FileKind::Note).map(|f| f.rel.clone()).collect();
-    all.retain(|n| n != Path::new("People/Ada Example.md") && n != Path::new("Guide board.md"));
+    // the sample thesis is a book of its own and is left out (BOOK-026)
+    all.retain(|n| n != Path::new("People/Ada Example.md") && n != Path::new("Guide board.md") && !n.starts_with("Thesis sample"));
     let mut sorted = printed.clone();
     sorted.sort();
     all.sort();

@@ -343,7 +343,10 @@ section of Settings → Keybindings that holds them.
   links, then the rest by name with numbers by value. The dialog has a folded **Reading order** to check the
   tree; the export is a background job with Cancel.
   `shale --export-pdf <folder> <file.pdf>` does it without a window, and `scripts/userguide-pdf.sh` makes the PDF of this
-  user guide (BOOK-001 to BOOK-012, BOOK-019), which every release has as `shale-userguide-<version>.pdf`.
+  user guide (BOOK-001 to BOOK-012, BOOK-019), which every release has as `shale-userguide-<version>.pdf`. A subfolder whose folder
+  note has `bibliography:`, `thesis-part:` or `latex-template:` is a book of its own: the enclosing book leaves it out unless the dialog's box
+  prints it as a part with its own bibliography, front matter and appendix (BOOK-026); a book with no bibliography named uses the only `.bib` file
+  of its folder (BOOK-027).
 - **A board as one PDF** (BOARD-030, #604): **Export PDF…** in the board view (and **Export to PDF** of a board note)
   opens the dialog of a book. The PDF has the board on landscape pages (lanes as columns; more lanes than fit go on
   the next pages left to right, more cards than fit continue on the next page; a card shows its title and chips, a

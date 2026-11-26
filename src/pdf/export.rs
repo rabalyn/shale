@@ -131,6 +131,8 @@ pub struct ExportOptions {
     /// a page break after the table of contents (`print-toc-page-break`, PDF-031): what follows the
     /// contents starts on a new page; false: it follows on the same page
     pub toc_break: bool,
+    /// a book: a subfolder that is a book of its own (BOOK-026) is printed as a part instead of left out
+    pub include_books: bool,
     /// notes: print the list of figures, or of tables, after the contents when the note has no marker line for it (PDF-032)
     pub list_of_figures: bool,
     pub list_of_tables: bool,
@@ -176,6 +178,7 @@ impl ExportOptions {
             paper_look: false,
             break_before: 0,
             toc_break: true,
+            include_books: false,
             list_of_figures: false,
             list_of_tables: false,
             citation_style: None,
@@ -215,6 +218,7 @@ impl ExportOptions {
             paper_look: false,
             break_before: 0,
             toc_break: true,
+            include_books: false,
             list_of_figures: false,
             list_of_tables: false,
             citation_style: None,

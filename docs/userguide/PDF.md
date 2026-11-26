@@ -206,6 +206,13 @@ Handbook/                     the book: its title is the folder note's `title`, 
   the headings of a note continue its chapter's number (`2.1.1`), under the setting
   **Number headings** (see [[Notes and links]]); a note's own `numbered-headings:` does not change the book.
   A `#` heading at the start of a note that says the chapter's title is not printed a second time.
+- **A book inside a book.** A subfolder whose folder note has `bibliography:`, `thesis-part:` or `latex-template:` is a book of its own
+  (a thesis in a guide, for example). Exporting the folder around it leaves it out, greyed in the **Reading order** as "a book
+  of its own, left out", so its citations and its bibliography stay out of the other book. The box **Include the books of
+  their own as parts** prints it as a part instead, with its own front matter first, its appendix last and its own
+  bibliography after the part (the built-in PDF; the LaTeX export always leaves it out). `export: false` on a folder note is not
+  this: it only hides that note's own text. A book whose top note has no `bibliography:`, in a vault with no default in Settings, uses the only `.bib` file of its folder, and the dialog says
+  so.
 - **Links between chapters** are links in the PDF: a wiki link to a note of the book (`[[Tables]]`,
   `[[Tables#Grid]]`) jumps to its page; a link to a note outside the book is its text. The contents and
   the bookmarks of your PDF reader nest parts, chapters and headings.
@@ -233,7 +240,7 @@ the ones above.
   contents, the running heads and the bookmarks.
 - Pictures with the same name in different folders stay two pictures.
 
-This guide is such a book: "Start here" is its folder note, and `scripts/userguide-pdf.sh` makes its PDF
+This guide is such a book (its thesis sample is a book of its own and is not in it): "Start here" is its folder note, and `scripts/userguide-pdf.sh` makes its PDF
 (every release has it as `shale-userguide-<version>.pdf`).
 On the command line, `shale --export-pdf <folder> <file.pdf>` writes the book of a folder without opening
 a window (A4, numbered headings, title page, contents, each note on a new page); it ends with 0, or with 1

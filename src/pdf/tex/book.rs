@@ -17,7 +17,7 @@ use crate::board::resolve::Resolved;
 use crate::fonts::resolve::Values;
 use crate::markdown::labels::{self, Part, Role as LabelRole, Source};
 use crate::markdown::{self, citations};
-use crate::pdf::book::{Item, Plan};
+use crate::pdf::book::{Item, Nested, Plan};
 use crate::pdf::export::ExportOptions;
 use crate::vault::{FileKind, Vault};
 use std::cell::RefCell;
@@ -142,6 +142,8 @@ impl Sections<'_> {
         for item in items {
             match item {
                 Item::Chapter(c) if c.left_out => {}
+                // a book of its own is left out of the LaTeX book (BOOK-026)
+                Item::Part(p) if p.nested == Nested::LeftOut => {}
                 Item::Chapter(c) => self.push(Role::Chapter, self.chapter_at(depth), c.title.clone(), Some(c.rel.clone())),
                 Item::Part(p) => {
                     self.push(Role::Part, self.top() + depth, p.title.clone(), p.note.clone());
@@ -200,7 +202,7 @@ fn write_book_in_shale(req: &BookRequest, board: Option<&Resolved>) -> Result<Do
     let top_text = top_note.map_or("", |(_, t)| t);
     let sources: Vec<Source> = secs.iter().map(|s| Source { text: &s.text, role: s.part, title: Some(s.title.as_str()), number: None }).collect();
     let markers = secs.iter().flat_map(|s| s.blocks.iter()).filter_map(|b| if let Block::Marker(m) = b { Some(*m) } else { None }).collect();
-    let (bib, bib_messages) = if secs.iter().any(|s| s.text.contains('@')) { thesis::load_bib(vault, top_note, &req.opts.thesis.default_bibliography) } else { (None, Vec::new()) };
+    let (bib, bib_messages) = if secs.iter().any(|s| s.text.contains('@')) { thesis::load_bib(vault, top_note, &req.opts.thesis.default_bibliography, true) } else { (None, Vec::new()) };
     let thesis = Thesis::new(Input {
         top: top_text,
         opts: req.opts,

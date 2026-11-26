@@ -58,7 +58,7 @@ pub fn plan(vault: &Vault, board: &Resolved) -> Plan {
         .into_iter()
         .filter_map(|(lane, cards)| {
             let chapters: Vec<Item> = cards.into_iter().map(|c| Item::Chapter(chapter(vault, c))).collect();
-            chapters.iter().any(|i| matches!(i, Item::Chapter(c) if !c.left_out)).then(|| Item::Part(Part { dir: PathBuf::new(), title: lane.name.clone(), note: None, items: chapters }))
+            chapters.iter().any(|i| matches!(i, Item::Chapter(c) if !c.left_out)).then(|| Item::Part(Part { dir: PathBuf::new(), title: lane.name.clone(), note: None, items: chapters, nested: book::Nested::No, folder_note: None }))
         })
         .collect();
     Plan { dir: PathBuf::new(), title: board.title.clone(), subtitle: None, author: None, date: None, logo: None, intro: None, note: None, items }

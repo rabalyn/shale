@@ -84,7 +84,7 @@ impl ShaleApp {
         let wanted = |rel: &Path, text: &str| match self.thesis_book(rel) {
             Some(book) => {
                 let top = self.notes.get(&book.top).map(|d| d.text.clone()).or_else(|| vault.notes.get(&book.top).map(|n| n.text.clone())).unwrap_or_default();
-                resolve::wanted(vault, Some((&book.top, &top)), default)
+                resolve::wanted_book(vault, Some((&book.top, &top)), default)
             }
             None => resolve::wanted(vault, Some((rel, text)), default),
         };

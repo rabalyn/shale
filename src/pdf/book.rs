@@ -24,6 +24,21 @@ pub struct Part {
     /// The folder note when it is printed (not `export: false`).
     pub note: Option<PathBuf>,
     pub items: Vec<Item>,
+    /// Whether the folder is a book of its own (BOOK-026) and what the plan makes of it.
+    pub nested: Nested,
+    /// The folder note even when it is not printed: a nested book reads its properties from it.
+    pub folder_note: Option<PathBuf>,
+}
+
+/// What an enclosing book makes of a subfolder that is a book of its own (BOOK-026).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Nested {
+    /// an ordinary part
+    No,
+    /// left out (the default): no items, no note
+    LeftOut,
+    /// printed as a self-contained part: its own bibliography, front matter and appendix
+    Included,
 }
 
 /// A note (BOOK-001).
@@ -70,6 +85,8 @@ pub struct Line {
     pub title: String,
     pub part: bool,
     pub left_out: bool,
+    /// a book of its own that an enclosing book leaves out (BOOK-026): `left_out` too
+    pub book: bool,
 }
 
 impl Plan {
@@ -80,21 +97,22 @@ impl Plan {
             let (mut n, mut appendices) = (0, 0);
             for item in items {
                 match item {
-                    Item::Chapter(c) if c.left_out => out.push(Line { depth, number: None, title: c.title.clone(), part: false, left_out: true }),
+                    Item::Chapter(c) if c.left_out => out.push(Line { depth, number: None, title: c.title.clone(), part: false, left_out: true, book: false }),
                     // front matter has no number, an appendix chapter a letter (PDF-033)
-                    Item::Chapter(c) if c.part == Role::Front => out.push(Line { depth, number: Some(FRONT.to_string()), title: c.title.clone(), part: false, left_out: false }),
+                    Item::Chapter(c) if c.part == Role::Front => out.push(Line { depth, number: Some(FRONT.to_string()), title: c.title.clone(), part: false, left_out: false, book: false }),
                     Item::Chapter(c) if c.part == Role::Appendix => {
                         appendices += 1;
-                        out.push(Line { depth, number: Some(markdown::labels::letter(appendices)), title: c.title.clone(), part: false, left_out: false });
+                        out.push(Line { depth, number: Some(markdown::labels::letter(appendices)), title: c.title.clone(), part: false, left_out: false, book: false });
                     }
                     Item::Chapter(c) => {
                         n += 1;
-                        out.push(Line { depth, number: Some(join(prefix, n)), title: c.title.clone(), part: false, left_out: false });
+                        out.push(Line { depth, number: Some(join(prefix, n)), title: c.title.clone(), part: false, left_out: false, book: false });
                     }
+                    Item::Part(p) if p.nested == Nested::LeftOut => out.push(Line { depth, number: None, title: p.title.clone(), part: true, left_out: true, book: true }),
                     Item::Part(p) => {
                         n += 1;
                         let number = join(prefix, n);
-                        out.push(Line { depth, number: Some(number.clone()), title: p.title.clone(), part: true, left_out: false });
+                        out.push(Line { depth, number: Some(number.clone()), title: p.title.clone(), part: true, left_out: false, book: false });
                         walk(&p.items, depth + 1, &number, out);
                     }
                 }
@@ -131,6 +149,14 @@ fn join(prefix: &str, n: usize) -> String {
     } else {
         format!("{prefix}.{n}")
     }
+}
+
+/// The properties of a folder note that make its folder a book of its own (BOOK-026).
+const BOOK_KEYS: [&str; 3] = ["bibliography", "thesis-part", "latex-template"];
+
+/// Whether the folder note with this text makes its folder a book of its own (BOOK-026).
+pub fn is_book_note(text: &str) -> bool {
+    markdown::front_matter_values(text).iter().any(|(k, _)| BOOK_KEYS.iter().any(|b| k.eq_ignore_ascii_case(b)))
 }
 
 /// The first value of a front matter property of a note.
@@ -209,6 +235,8 @@ impl Entry {
 
 struct Ctx<'a> {
     vault: &'a Vault,
+    /// a subfolder that is a book of its own is printed as a part (BOOK-026) instead of left out
+    include_books: bool,
 }
 
 impl Ctx<'_> {
@@ -309,13 +337,21 @@ impl Ctx<'_> {
     /// A part: the folder `dir` as an item, None when it has no chapter (BOOK-001).
     fn part(&self, dir: &Path) -> Option<Part> {
         let note = self.folder_note(dir);
-        let items = self.items(dir, note.as_deref());
+        let mut items = self.items(dir, note.as_deref());
         if !has_chapter(&items) {
             return None;
         }
         let title = note.as_deref().and_then(|n| property(self.text(n), "title")).unwrap_or_else(|| self.folder_name(dir));
-        let printed = note.filter(|n| !left_out(self.text(n)));
-        Some(Part { dir: dir.to_path_buf(), title, note: printed, items })
+        let book = note.as_deref().is_some_and(|n| is_book_note(self.text(n)));
+        if book && !self.include_books {
+            return Some(Part { dir: dir.to_path_buf(), title, note: None, items: Vec::new(), nested: Nested::LeftOut, folder_note: note });
+        }
+        if book {
+            // a book of its own has its front matter first and its appendix last (PDF-033)
+            thesis_order(&mut items);
+        }
+        let printed = note.clone().filter(|n| !left_out(self.text(n)));
+        Some(Part { dir: dir.to_path_buf(), title, note: printed, items, nested: if book { Nested::Included } else { Nested::No }, folder_note: note })
     }
 
     fn items(&self, dir: &Path, note: Option<&Path>) -> Vec<Item> {
@@ -352,10 +388,16 @@ fn thesis_order(items: &mut [Item]) {
 /// The book of `dir` (a folder of the vault, `""` for the vault itself): its chapters and parts in
 /// reading order and its title page data. An error says why there is no book.
 pub fn plan(vault: &Vault, dir: &Path) -> Result<Plan, String> {
+    plan_with(vault, dir, false)
+}
+
+/// [`plan`], with `include_books`: a subfolder that is a book of its own (BOOK-026) is printed as a
+/// part of its own instead of being left out.
+pub fn plan_with(vault: &Vault, dir: &Path, include_books: bool) -> Result<Plan, String> {
     if !dir.as_os_str().is_empty() && !vault.folders.iter().any(|f| f == dir) {
         return Err(format!("There is no folder “{}” in the vault", dir.display()));
     }
-    let cx = Ctx { vault };
+    let cx = Ctx { vault, include_books };
     let note = cx.folder_note(dir);
     let mut items = cx.items(dir, note.as_deref());
     thesis_order(&mut items);
@@ -376,6 +418,14 @@ pub fn plan(vault: &Vault, dir: &Path) -> Result<Plan, String> {
         note,
         items,
     })
+}
+
+/// The `.bib` file the book of `dir` uses because its top note names none and the only one of the folder is picked (BOOK-027).
+pub fn picked_bibliography(vault: &Vault, dir: &Path) -> Option<PathBuf> {
+    let cx = Ctx { vault, include_books: false };
+    let note = cx.folder_note(dir)?;
+    let default = crate::site_export::rules::read_settings(&vault.root).map(|s| s.bibliography).unwrap_or_default();
+    crate::bibliography::resolve::picked(vault, Some((&note, cx.text(&note))), &default)
 }
 
 /// The notes of the book as a set, for the links between chapters (BOOK-009).

@@ -26,12 +26,12 @@ impl Bibliographies {
 
     /// The bibliography in effect for the note `rel` with the text `text`.
     fn effect(&mut self, vault: &Vault, rel: &Path, text: &str) -> Effect {
-        self.effect_for(vault, Some((rel, text)))
+        self.effect_for(vault, Some((rel, text)), false)
     }
 
     /// The bibliography in effect for a note, or for a book without a top note: the vault's default.
-    fn effect_for(&mut self, vault: &Vault, note: Option<(&Path, &str)>) -> Effect {
-        let wanted = resolve::wanted(vault, note, &self.default);
+    fn effect_for(&mut self, vault: &Vault, note: Option<(&Path, &str)>, book: bool) -> Effect {
+        let wanted = if book { resolve::wanted_book(vault, note, &self.default) } else { resolve::wanted(vault, note, &self.default) };
         let mut effect = Effect { messages: wanted.problems.clone(), ..Effect::default() };
         for file in &wanted.files {
             match self.read.entry(file.clone()).or_insert_with(|| reader::read_file(&vault.abs(file), None)) {
@@ -70,7 +70,7 @@ impl Bibliographies {
         if !sources.iter().any(|s| s.text.contains('@') || s.text.contains("{#") || glossary::may_have_blocks(s.text)) {
             return None;
         }
-        let effect = self.effect_for(vault, top.map(|(rel, text, _)| (rel, text)));
+        let effect = self.effect_for(vault, top.map(|(rel, text, _)| (rel, text)), true);
         let views = View::of_book(Arc::new(book), sources, top.map_or("", |(_, t, _)| t), effect, style);
         let notes: Vec<book::Note> = sources.iter().enumerate().map(|(i, s)| book::Note { name: s.title.unwrap_or("?"), text: s.text, top: top.is_some_and(|(_, _, at)| at == Some(i)) }).collect();
         let warnings = views.first().map(|v| book::warnings(&notes, &v.labels, &v.bib, &v.glossary)).unwrap_or_default();
