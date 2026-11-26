@@ -51,6 +51,9 @@ pub struct Book {
     pub top: PathBuf,
     /// every printed note; the flag says it is a chapter (not the introduction or the note of a part)
     pub notes: Vec<(PathBuf, bool)>,
+    /// the number each note is printed with as the export counts it (`2.1` for a chapter of a part, a letter
+    /// for an appendix, none for the rest), parallel to `notes`; empty: the chapters are counted 1, 2, 3
+    pub counts: Vec<Option<String>>,
 }
 
 /// The properties of the top folder note that make a folder a thesis book.
@@ -67,28 +70,51 @@ impl Book {
             let book = plan::plan(vault, dir).ok()?;
             let top = book.note.clone()?;
             let has = crate::markdown::front_matter_values(&text(&top)).iter().any(|(k, _)| BOOK_PROPERTIES.contains(&k.as_str()));
-            let notes = Book::reading_order(&book);
-            (has && notes.iter().any(|(n, _)| n == rel)).then(|| Book { dir: dir.to_path_buf(), top, notes })
+            let (notes, counts) = Book::reading_order(&book);
+            (has && notes.iter().any(|(n, _)| n == rel)).then(|| Book { dir: dir.to_path_buf(), top, notes, counts })
         })
     }
 
-    /// The printed notes in reading order, each with whether it is a chapter.
-    fn reading_order(book: &plan::Plan) -> Vec<(PathBuf, bool)> {
-        fn walk(items: &[plan::Item], out: &mut Vec<(PathBuf, bool)>) {
+    /// The printed notes in reading order, each with whether it is a chapter, and the numbers the
+    /// export prints them with (BOOK-006, PDF-033).
+    fn reading_order(book: &plan::Plan) -> (Vec<(PathBuf, bool)>, Vec<Option<String>>) {
+        fn walk(items: &[plan::Item], prefix: &str, out: &mut Vec<(PathBuf, bool)>, counts: &mut Vec<Option<String>>) {
+            let (mut n, mut appendices) = (0, 0);
             for item in items {
-                match item {
-                    plan::Item::Chapter(c) if !c.left_out => out.push((c.rel.clone(), true)),
-                    plan::Item::Chapter(_) => {}
-                    plan::Item::Part(p) => {
-                        out.extend(p.note.clone().map(|n| (n, false)));
-                        walk(&p.items, out);
+                let (rel, chapter, number) = match item {
+                    plan::Item::Chapter(c) if c.left_out => continue,
+                    plan::Item::Chapter(c) => {
+                        let number = match c.part {
+                            Role::Front => None,
+                            Role::Appendix => {
+                                appendices += 1;
+                                Some(crate::markdown::labels::letter(appendices))
+                            }
+                            _ => {
+                                n += 1;
+                                Some(if prefix.is_empty() { n.to_string() } else { format!("{prefix}.{n}") })
+                            }
+                        };
+                        (Some(c.rel.clone()), true, number)
                     }
+                    plan::Item::Part(p) => {
+                        n += 1;
+                        (p.note.clone(), false, Some(if prefix.is_empty() { n.to_string() } else { format!("{prefix}.{n}") }))
+                    }
+                };
+                if let Some(rel) = rel {
+                    out.push((rel, chapter));
+                    counts.push(number.clone());
+                }
+                if let (plan::Item::Part(p), Some(number)) = (item, number) {
+                    walk(&p.items, &number, out, counts);
                 }
             }
         }
         let mut out: Vec<(PathBuf, bool)> = book.intro.iter().map(|n| (n.clone(), false)).collect();
-        walk(&book.items, &mut out);
-        out
+        let mut counts: Vec<Option<String>> = out.iter().map(|_| None).collect();
+        walk(&book.items, "", &mut out, &mut counts);
+        (out, counts)
     }
 }
 
@@ -139,9 +165,24 @@ impl View {
         let labels = match &book {
             Some(b) => {
                 // a chapter's title for BOOK-006's rule that a first `# Title` says it
-                let titles: Vec<String> = b.notes.iter().zip(texts).map(|((rel, _), text)| plan::property(text, "title").unwrap_or_else(|| crate::vault::title_of(&rel.to_string_lossy()).to_string())).collect();
-                let sources: Vec<Source> =
-                    texts.iter().zip(&b.notes).zip(&titles).map(|((text, (_, chapter)), title)| Source { text, role: if *chapter { Role::of_note(text) } else { Role::Other }, title: Some(title.as_str()), number: None }).collect();
+                let titles: Vec<String> = b
+                    .notes
+                    .iter()
+                    .zip(texts)
+                    .map(|((rel, _), text)| plan::property(text, "title").unwrap_or_else(|| crate::vault::title_of(&rel.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default()).to_string()))
+                    .collect();
+                let sources: Vec<Source> = texts
+                    .iter()
+                    .zip(&b.notes)
+                    .zip(&titles)
+                    .enumerate()
+                    .map(|(n, ((text, (_, chapter)), title))| Source {
+                        text,
+                        role: if *chapter { Role::of_note(text) } else { Role::Other },
+                        title: Some(title.as_str()),
+                        number: b.counts.get(n).and_then(|c| c.as_deref()).filter(|_| *chapter),
+                    })
+                    .collect();
                 labels::of_book(&sources, Some(top))
             }
             None => labels::of_note(texts.first().copied().unwrap_or("")),
@@ -372,6 +413,12 @@ impl View {
         self.labels.entries.iter().filter(|e| e.kind == kind && e.source == self.index).collect()
     }
 
+    /// In a book, the number each heading of the open note is printed with in the exports, by line
+    /// (BOOK-025); none for a note that stands alone.
+    pub fn heading_numbers(&self) -> Option<&std::collections::HashMap<usize, String>> {
+        self.book.as_ref().and_then(|_| self.labels.headings.get(self.index))
+    }
+
     /// The floats a list of figures or tables prints: those of the open note, and in a book those of
     /// all its notes in the reading order (BOOK-024).
     pub fn list_floats(&self, kind: Kind) -> Vec<&Entry> {
@@ -532,7 +579,7 @@ mod tests {
     // spec: EDIT-127
     #[test]
     fn edit_127_a_book_formats_by_the_first_citation_in_the_whole_book() {
-        let book = Arc::new(Book { dir: PathBuf::from("T"), top: PathBuf::from("T/T.md"), notes: vec![(PathBuf::from("T/one.md"), true), (PathBuf::from("T/two.md"), true)] });
+        let book = Arc::new(Book { dir: PathBuf::from("T"), top: PathBuf::from("T/T.md"), notes: vec![(PathBuf::from("T/one.md"), true), (PathBuf::from("T/two.md"), true)], counts: vec![] });
         let (one, two) = ("# One\n\nSee [@b].\n", "# Two\n\nSee [@a] and [@b].\n");
         let top = "---\ncitation-style: numeric\n---\n";
         let v = View::build(Some(book), &[one, two], 1, top, effect_with(BIB), true);
@@ -544,7 +591,7 @@ mod tests {
     // spec: BOOK-021
     #[test]
     fn book_021_every_note_of_a_book_has_the_formatted_citations_of_the_whole_book_and_the_same_references() {
-        let book = Arc::new(Book { dir: PathBuf::from("T"), top: PathBuf::from("T/T.md"), notes: vec![(PathBuf::from("T/one.md"), true), (PathBuf::from("T/two.md"), true)] });
+        let book = Arc::new(Book { dir: PathBuf::from("T"), top: PathBuf::from("T/T.md"), notes: vec![(PathBuf::from("T/one.md"), true), (PathBuf::from("T/two.md"), true)], counts: vec![] });
         let (one, two) = ("# One\n\nSee [@b].\n", "# Two\n\nSee [@a] and [@b].\n");
         let top = "---\ncitation-style: numeric\n---\n";
         let sources = [Source { text: one, role: Role::Chapter, title: Some("One"), number: None }, Source { text: two, role: Role::Chapter, title: Some("Two"), number: None }];
@@ -556,6 +603,22 @@ mod tests {
         assert_eq!(keys(&views[0]), ["b", "a"]);
         assert_eq!(keys(&views[0]), keys(&views[1]));
         assert_eq!(views[1].index, 1);
+    }
+
+    // spec: BOOK-025
+    #[test]
+    fn book_025_the_headings_of_a_chapter_are_numbered_as_the_export_prints_them() {
+        let book = Arc::new(Book { dir: PathBuf::from("T"), top: PathBuf::from("T/T.md"), notes: vec![(PathBuf::from("T/one.md"), true), (PathBuf::from("T/two.md"), true)], counts: vec![Some("1".into()), Some("2.1".into())] });
+        let (one, two) = ("# One\n", "# Two\n\n## Setup\n### Deep\n## Next\n");
+        let view = |index| View::build(Some(book.clone()), &[one, two], index, "", Effect::default(), false);
+        // the title line is the chapter, the headings go below its number, as the contents of the PDF print them
+        let numbers = |v: &View| v.heading_numbers().unwrap().iter().map(|(l, n)| (*l, n.clone())).collect::<std::collections::BTreeMap<_, _>>();
+        assert_eq!(numbers(&view(1)).into_iter().collect::<Vec<_>>(), [(0, "2.1".to_string()), (2, "2.1.1".to_string()), (3, "2.1.1.1".to_string()), (4, "2.1.2".to_string())]);
+        assert_eq!(numbers(&view(0)).get(&0).map(String::as_str), Some("1"));
+        // a note that stands alone has none of the book's, and one that is no chapter has no number
+        assert!(View::build(None, &[two], 0, two, Effect::default(), false).heading_numbers().is_none());
+        let intro = Arc::new(Book { notes: vec![(PathBuf::from("T/T.md"), false)], counts: vec![None], ..(*book).clone() });
+        assert!(View::build(Some(intro), &[two], 0, two, Effect::default(), false).heading_numbers().unwrap().is_empty());
     }
 
     // spec: EDIT-127

@@ -214,7 +214,12 @@ fn thesis_views(vault: &Vault, plan: &Plan, secs: &[Section], opts: &ExportOptio
             Source { text: &s.raw, role: if chapter { s.part } else { Role::Other }, title: Some(s.title.as_str()), number: s.count.as_deref().filter(|_| chapter) }
         })
         .collect();
-    let book = Book { dir: plan.dir.clone(), top: top_rel.map(Path::to_path_buf).unwrap_or_default(), notes: secs.iter().map(|s| (s.rel.clone().unwrap_or_default(), s.kind == Kind::Chapter)).collect() };
+    let book = Book {
+        dir: plan.dir.clone(),
+        top: top_rel.map(Path::to_path_buf).unwrap_or_default(),
+        notes: secs.iter().map(|s| (s.rel.clone().unwrap_or_default(), s.kind == Kind::Chapter)).collect(),
+        counts: secs.iter().map(|s| s.count.clone()).collect(),
+    };
     let top = top_rel.zip(top_text).map(|(rel, text)| (rel, text, secs.iter().position(|s| s.kind == Kind::Intro)));
     Bibliographies::new(vault).book(vault, book, &sources, top, opts.citation_style)
 }

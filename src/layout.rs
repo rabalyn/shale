@@ -1155,7 +1155,7 @@ impl ShaleApp {
                     if reading {
                         let text = doc.text.clone();
                         let extras = reader::Extras {
-                            numbers: reader::Extras::numbers_of(&text, self.cfg.numbered_headings),
+                            numbers: reader::Extras::numbers_in(&text, self.cfg.numbered_headings, &thesis),
                             scroll_to: tab.reader_line.take(),
                             properties: self.cfg.properties_in_reader,
                             folds: Some(std::cell::RefCell::new(crate::fold_ui::ReaderFolds { ui: &mut tab.editor.fold, props: self.cfg.properties_in_editor })),
