@@ -2,6 +2,9 @@
 //! blue (note exists) or red (note missing), follows links on click and suggests note
 //! names after `[[`.
 
+mod callout_ui;
+#[cfg(test)]
+mod callout_ui_tests;
 #[cfg(test)]
 mod carousel_ui_tests;
 #[cfg(test)]
@@ -873,6 +876,8 @@ pub struct NoteEditor {
     /// The find bar of this tab (EDIT-135) and the match to scroll to after the next layout (EDIT-136)
     pub find: crate::find_bar::FindBar,
     find_scroll: Option<Range<usize>>,
+    /// the folded callouts that open at the next frame, the cursor's place, what was drawn (EDIT-160)
+    pub(crate) callouts: callout_ui::CalloutUi,
 }
 
 impl NoteEditor {
@@ -936,6 +941,7 @@ impl NoteEditor {
             box_hold: None,
             find: Default::default(),
             find_scroll: None,
+            callouts: Default::default(),
         }
     }
 
@@ -1388,6 +1394,10 @@ impl NoteEditor {
         }
         if fx.moved || fx.changed {
             self.vim_scroll = Some(self.vim.cursor);
+        }
+        if fx.jumped {
+            // a jump into a folded callout opens it (EDIT-160)
+            self.queue_open_at_char(text, self.vim.cursor);
         }
         if fx.fold.is_some() {
             self.fold.request = fx.fold;
@@ -1902,6 +1912,11 @@ impl NoteEditor {
                 self.refresh_links(text, vault, rel);
             }
         }
+        // the folded callouts that find, `:` or a jump of the cursor asked to open (EDIT-160)
+        if self.open_callouts(ui, text, undo.of(rel)) {
+            changed = true;
+            self.refresh_links(text, vault, rel);
+        }
 
         // the selection a toolbar command left: the text box drops it while it has no keyboard
         if let Some(((a, b), left)) = self.keep_selection {
@@ -2007,6 +2022,8 @@ impl NoteEditor {
             fold = self.fold.begin(rel, text, self.properties_view);
         }
         if let Some(c) = self.pending_cursor {
+            // a jump into a folded callout opens it (EDIT-160)
+            self.reveal_callouts(&fold, text, markdown::char_to_byte(text, c));
             let mut state = egui::text_edit::TextEditState::load(ui.ctx(), self.id).unwrap_or_default();
             let range = match self.pending_mark_end.take() {
                 Some(end) => CCursorRange::two(CCursor::new(c), CCursor::new(end)),
@@ -2238,6 +2255,8 @@ impl NoteEditor {
                 ranges.extend(table_rows(s, &parse.tables(s), &table_keys, raw, &folds.view).into_iter().flat_map(|g| g.rows));
             }
             ranges.extend(folds.view.byte_ranges(s).into_iter().map(|r| (r, 0.0)));
+            // the first line of a folded callout's body keeps its row: the "…" is painted over it (EDIT-160)
+            ranges.extend(folds.view.veiled_bytes(s).into_iter().map(|r| (r, -1.0)));
             // the slides of a carousel that are not shown (EDIT-144)
             ranges.extend(crate::carousel::hidden_lines(s, &car_shown).into_iter().map(|r| (r, 0.0)));
             // a folded front matter: its first line hidden, the summary is painted over its row
@@ -2284,6 +2303,7 @@ impl NoteEditor {
                 };
                 let (mut job, formulas) = formats.highlight_marked(s, use_links, Marked { cites: &cite_ranges, embeds: &key.embeds }, fonts, &key.ranges, preview.clone());
                 let numbers = make_room_for_numbers(ui, &mut job, fonts, numbered_default, preview.as_ref(), book_numbers.as_ref());
+                callout_ui::make_room(ui, &mut job, fonts, preview.as_ref());
                 job.wrap.max_width = wrap_width;
                 let galley = ctx.fonts_mut(|f| f.layout_job(job));
                 crate::editor_cache::Laid { galley, formulas: Arc::new(formulas), numbers: Arc::new(numbers) }
@@ -2296,6 +2316,7 @@ impl NoteEditor {
 
         // the boxes of the code blocks go behind the text: their place in the layer is taken now, filled below
         // the matches of the find bar go behind the text too (EDIT-136)
+        let callout_slot = (!fold.callouts.is_empty()).then(|| ui.painter().add(Shape::Noop));
         let find_slot = self.find.open.then(|| ui.painter().add(Shape::Noop));
         let box_slot = (preview.is_some() && fold.blocks.iter().any(|b| b.kind == crate::fold::FoldKind::Code)).then(|| ui.painter().add(Shape::Noop));
         let edit = egui::TextEdit::multiline(text)
@@ -2606,6 +2627,8 @@ impl NoteEditor {
                 self.vim_scroll = Some(r.primary.index.0);
                 ui.ctx().request_repaint();
             }
+            // nor in the body of a folded callout (EDIT-160): it goes past it
+            self.keep_cursor_out(ui, &shown_folds, now, r);
         }
         // the front matter and the cursor (EDIT-081)
         let typed = !had_cmd && ui.input(|i| i.events.iter().any(|e| matches!(e, egui::Event::Text(_) | egui::Event::Paste(_) | egui::Event::Key { key: Key::Backspace | Key::Delete | Key::Enter, pressed: true, .. })));
@@ -2622,6 +2645,13 @@ impl NoteEditor {
             Some(crate::reader::ReaderAction::OpenLink { target, heading, new_tab }) => action = Some(EditorAction::OpenLink { target, heading, new_tab }),
             Some(crate::reader::ReaderAction::OpenDay(day)) => action = Some(EditorAction::OpenDay(day)),
             _ => {}
+        }
+        // the callouts: bar, tint, icon, chevron and the "…" of a folded body (EDIT-160)
+        if let Some(slot) = callout_slot {
+            let draw = callout_ui::Draw { frame: &shown_folds, painted: &painted, raw: preview.as_ref(), right: resp.rect.right() };
+            let (shapes, flipped) = self.paint_callouts(ui, &draw, text, undo.of(rel));
+            ui.painter().set(slot, Shape::Vec(shapes));
+            changed |= flipped;
         }
         // the copy button of the code boxes (EDIT-090) and the key that copies the block at the cursor (EDIT-092)
         if std::mem::take(&mut self.fold.copy_code) {

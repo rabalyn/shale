@@ -403,6 +403,8 @@ fn format_chunk(text: &str, input: &Input, defined: &HashSet<String>, fonts: &Ed
     let notes = if input.footnotes { markdown::find_footnotes(text) } else { Footnotes::default() };
     let mut in_front = false;
     let wrappers = markdown::align_blocks(text);
+    // the head lines of the callouts, with the type each is drawn as (EDIT-160)
+    let heads: HashMap<usize, crate::callout::Kind> = crate::callout::editor::find(text).iter().map(|c| (c.lines.start, c.drawn_kind())).collect();
     for (li, (off, line)) in markdown::lines_with_offsets(text).into_iter().enumerate() {
         let lr = off..off + line.len();
         // YAML front matter at the top
@@ -442,6 +444,21 @@ fn format_chunk(text: &str, input: &Input, defined: &HashSet<String>, fonts: &Ed
                 f.dim = true;
                 f.syn = true
             });
+        }
+        // the head of a callout (EDIT-160): the quote marks and the marker are markup, the title is bold in the colour of the type
+        if let Some(kind) = heads.get(&li) {
+            if let Some((markup, title)) = crate::callout::editor::head_parts(line) {
+                set(&mut fmts, off + markup.start..off + markup.end, |f| {
+                    f.dim = true;
+                    f.syn = true
+                });
+                let rgba = crate::callout::palette::tokens(&theme::palette(), *kind).title.to_srgba_unmultiplied();
+                set(&mut fmts, off + title..lr.end, |f| {
+                    f.quote = false;
+                    f.bold = true;
+                    f.fg = Some(rgba)
+                });
+            }
         }
         if trimmed == "---" || trimmed == "***" || trimmed == "___" {
             set(&mut fmts, lr.clone(), |f| f.dim = true);

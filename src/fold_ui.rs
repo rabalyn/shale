@@ -3,6 +3,7 @@
 //! front matter, the folds a note starts with and the commands. The blocks and the commands
 //! themselves are in `fold.rs`.
 
+use crate::callout::model::Callout;
 use crate::config::PropertiesView;
 use crate::fold::{find_blocks, Block, FoldCmd, FoldKind, Key, NoteFolds, View};
 use crate::reader::ReaderAction;
@@ -23,6 +24,8 @@ pub struct Frame {
     pub blocks: Arc<Vec<Block>>,
     folds: Arc<NoteFolds>,
     pub folded: Vec<usize>,
+    /// the callouts of the text (EDIT-158): the folded ones hide their body in `view` (EDIT-160)
+    pub callouts: Arc<Vec<Callout>>,
     pub view: View,
     /// a mail note (EDIT-082): its quotes are "quoted lines"
     pub mail: bool,
@@ -48,10 +51,11 @@ pub(crate) fn hash_of(text: &str) -> u64 {
 }
 
 impl Frame {
-    fn new(hash: u64, blocks: Arc<Vec<Block>>, mail: bool, folds: Arc<NoteFolds>, props: PropertiesView) -> Frame {
+    fn new(hash: u64, blocks: Arc<Vec<Block>>, callouts: Arc<Vec<Callout>>, mail: bool, folds: Arc<NoteFolds>, props: PropertiesView) -> Frame {
         let folded = folds.folded(&blocks);
-        let view = View::of(&blocks, &folded);
-        Frame { hash, blocks, folds, folded, view, mail, props }
+        let mut view = View::of(&blocks, &folded);
+        view.add_callouts(&callouts);
+        Frame { hash, blocks, folds, folded, callouts, view, mail, props }
     }
 
     /// Is `text` a mail note whose quotes say "quoted lines" (EDIT-082)?
@@ -87,7 +91,7 @@ impl Frame {
         } else {
             let blocks = find_blocks(text);
             let mail = Frame::mail_of(text, &blocks);
-            Cow::Owned(Frame::new(hash, Arc::new(blocks), mail, self.folds.clone(), self.props))
+            Cow::Owned(Frame::new(hash, Arc::new(blocks), Arc::new(crate::callout::editor::find(text)), mail, self.folds.clone(), self.props))
         }
     }
 }
@@ -190,12 +194,12 @@ impl FoldUi {
         let hash = hash_of(text);
         // the blocks of the last frame while the text is the same (EDIT-100)
         let same = self.last.get(rel).filter(|f| f.hash == hash && f.props == props);
-        let (blocks, mail) = match same {
-            Some(f) => (f.blocks.clone(), f.mail),
+        let (blocks, callouts, mail) = match same {
+            Some(f) => (f.blocks.clone(), f.callouts.clone(), f.mail),
             None => {
                 let blocks = find_blocks(text);
                 let mail = Frame::mail_of(text, &blocks);
-                (Arc::new(blocks), mail)
+                (Arc::new(blocks), Arc::new(crate::callout::editor::find(text)), mail)
             }
         };
         if !self.seen.contains(rel) {
@@ -226,7 +230,7 @@ impl FoldUi {
         if folds.is_empty() {
             self.notes.remove(rel);
         }
-        let frame = Frame::new(hash, blocks, mail, Arc::new(folds), props);
+        let frame = Frame::new(hash, blocks, callouts, mail, Arc::new(folds), props);
         if self.last.len() >= MAX_CACHED {
             self.last.clear();
         }

@@ -112,11 +112,13 @@ impl NoteEditor {
         false
     }
 
-    /// The hook of the find bar for text that hides a match: it unfolds the fold of the match's line. Another kind of
-    /// hiding block (a callout that is folded, #730) opens here too: return true when something opened.
+    /// The hook of the find bar for text that hides a match: it unfolds the fold of the match's line, and opens a folded
+    /// callout that holds it (EDIT-160: it asks for the mark `+`, written at the start of the next frame). True when
+    /// something opened.
     pub fn reveal_for_find(&mut self, rel: &Path, fold: &crate::fold_ui::Frame, text: &str, m: &Range<usize>) -> bool {
         let line = crate::editor_preview::line_of(text, m.start);
-        self.fold.reveal_line(rel, fold, line)
+        let callout = self.reveal_callouts(fold, text, m.start);
+        self.fold.reveal_line(rel, fold, line) | callout
     }
 
     /// Scroll the current match to a comfortable place (a third of the way down) unless it is in the middle part of the view.

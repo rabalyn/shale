@@ -102,6 +102,11 @@ impl Block {
 pub fn find_blocks(text: &str) -> Vec<Block> {
     let doc = Doc::new(text);
     let mut raw: Vec<Raw> = FINDERS.iter().flat_map(|f| f(&doc)).filter(|r| r.end > r.header + 1).collect();
+    // a callout with a fold mark folds by its mark, in the text (EDIT-160), not as a quote block of the session
+    if text.contains("[!") {
+        let heads: Vec<usize> = crate::callout::editor::find(text).iter().filter(|c| c.foldable()).map(|c| c.lines.start).collect();
+        raw.retain(|r| r.kind != FoldKind::Quote || !heads.contains(&r.header));
+    }
     raw.sort_by_key(|a| (a.header, std::cmp::Reverse(a.end)));
     let mut seen: HashMap<(FoldKind, &str), usize> = HashMap::new();
     raw.into_iter()
@@ -417,6 +422,8 @@ pub struct View {
     pub hidden: Vec<Range<usize>>,
     /// per folded block that is not hidden itself: the header line and the number of hidden lines
     pub badges: Vec<(usize, usize)>,
+    /// the first lines of the bodies of folded callouts (EDIT-160): their text is hidden, but the row stays, for the "…" painted over it
+    pub veiled: Vec<usize>,
 }
 
 impl View {
@@ -444,8 +451,36 @@ impl View {
         view
     }
 
+    /// Is the line hidden, or the veiled row of a folded callout?
     pub fn is_hidden(&self, line: usize) -> bool {
-        self.hidden_at(line).is_some()
+        self.hidden_at(line).is_some() || self.veiled.contains(&line)
+    }
+
+    /// Add what the folded callouts of the note hide (EDIT-160): lines already hidden by a block's
+    /// fold stay as they are, a badge whose header is now hidden goes.
+    pub fn add_callouts(&mut self, callouts: &[crate::callout::model::Callout]) {
+        let found = crate::callout::editor::hidden(callouts);
+        if found.veiled.is_empty() {
+            return;
+        }
+        let mut all = std::mem::take(&mut self.hidden);
+        all.extend(found.hidden);
+        all.sort_by_key(|r| r.start);
+        for r in all {
+            match self.hidden.last_mut() {
+                Some(last) if r.start <= last.end => last.end = last.end.max(r.end),
+                _ => self.hidden.push(r),
+            }
+        }
+        self.veiled = found.veiled.into_iter().filter(|l| self.hidden_at(*l).is_none()).collect();
+        let hidden = &self.hidden;
+        self.badges.retain(|(header, _)| !hidden.iter().any(|h| h.contains(header)));
+    }
+
+    /// The veiled rows as byte ranges of `text` (a line's break belongs to it).
+    pub fn veiled_bytes(&self, text: &str) -> Vec<Range<usize>> {
+        let starts = markdown::lines_with_offsets(text);
+        self.veiled.iter().filter(|l| **l < starts.len()).map(|l| starts[*l].0..starts.get(l + 1).map_or(text.len(), |(o, _)| *o)).collect()
     }
 
     /// The hidden lines that include `line`. The ranges are in order and apart: the first that ends after
@@ -767,5 +802,25 @@ mod tests {
         let mut twice = folds.clone();
         twice.keys.extend(folds.keys.clone());
         assert_eq!(twice.folded(&blocks), by_scan(&twice.keys, &blocks));
+    }
+
+    // spec: EDIT-160
+    #[test]
+    fn edit_160_a_callout_with_a_mark_folds_by_its_mark_so_its_quote_is_no_block_and_the_view_takes_its_lines() {
+        let t = "# A\nx\n> [!note]- T\n> a\n> b\n> c\n";
+        let blocks = find_blocks(t);
+        assert_eq!(blocks.iter().map(|b| (b.kind, b.header)).collect::<Vec<_>>(), vec![(FoldKind::Heading, 0)], "no quote block of the session");
+        assert!(find_blocks("> [!note] T\n> a\n").iter().any(|b| b.kind == FoldKind::Quote), "no mark: an ordinary quote");
+        let callouts = crate::callout::editor::find(t);
+        let mut view = View::of(&blocks, &[]);
+        view.add_callouts(&callouts);
+        assert_eq!((view.hidden.len(), view.hidden[0].clone(), view.veiled.clone()), (1, 4..6, vec![3]));
+        assert!(view.is_hidden(3) && view.is_hidden(5) && !view.is_hidden(2), "the veiled row counts as hidden for what is drawn on a line");
+        assert_eq!(view.byte_ranges(t), vec![t.find("> b").unwrap()..t.len()]);
+        assert_eq!(view.veiled_bytes(t), vec![t.find("> a").unwrap()..t.find("> b").unwrap()]);
+        // the heading folded: its lines hide the callout, which adds nothing, and the badge stays
+        let mut view = View::of(&blocks, &[0]);
+        view.add_callouts(&callouts);
+        assert_eq!((view.hidden.len(), view.hidden[0].clone(), view.veiled, view.badges), (1, 1..6, vec![], vec![(0, 5)]));
     }
 }
