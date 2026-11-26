@@ -285,3 +285,52 @@ fn dev_048_the_glossary_links_every_note_that_names_a_feature() {
         assert!(link_targets(&note(entry)).iter().any(|t| t == "Glossary"), "{entry} does not link the Glossary");
     }
 }
+
+// spec: DEV-054
+#[test]
+fn dev_054_the_guide_has_a_sample_thesis_and_a_note_that_explains_it() {
+    let sample = guide().join("Thesis sample");
+    let read = |name: &str| fs::read_to_string(sample.join(name)).unwrap_or_else(|e| panic!("Thesis sample/{name}: {e}"));
+    // the top note has the properties of the thesis and the blocks and markers of the lists
+    let top = read("Thesis sample.md");
+    for want in ["bibliography: sample.bib", "language: en", "```abbreviations", "```glossary", "<!-- shale: list-of-abbreviations -->", "<!-- shale: list-of-glossary -->"] {
+        assert!(top.contains(want), "the top note has {want:?}");
+    }
+    // the parts: front matter, an appendix, three chapters with the features of the thesis syntax
+    for (name, part) in [("Abstract.md", "abstract"), ("Declaration.md", "declaration"), ("About this sample.md", "preface"), ("Appendix A.md", "appendix")] {
+        assert!(read(name).contains(&format!("thesis-part: {part}")), "{name} is {part}");
+    }
+    let chapters: String = ["01 Introduction.md", "02 Method.md", "03 Results.md"].iter().map(|n| read(n)).collect();
+    for want in [
+        "[@knuth1984, p. 97]",
+        "[see @ahrens2017]",
+        "[@knuth1984; @lamport1994]",
+        "[-@knuth1984]",
+        "{#fig:speed}",
+        "{#tbl:summary}",
+        "{#eq:speed}",
+        "{#sec:method}",
+        "@fig:speed",
+        "@tbl:summary",
+        "@eq:speed",
+        "@sec:method",
+        "@abbr:pdf",
+        "@gls:vault",
+    ] {
+        assert!(chapters.contains(want), "the chapters use {want}");
+    }
+    assert!(!chapters.to_lowercase().contains("lorem ipsum"), "real sample content");
+    assert!(sample.join("thesis-sample-speed.png").is_file() && read("sample.bib").matches("\n@").count() + 1 >= 4, "the picture and the bibliography");
+    // the note links the sample and is linked from the start note, the editor, the PDF note and the glossary
+    let note = fs::read_to_string(guide().join("Writing a thesis.md")).unwrap();
+    for part in ["[[Thesis sample]]", "![[thesis-sample-reading.png]]", "![[thesis-sample-bar.png]]", "Thesis (KOMA-Script)", "TU Darmstadt", "Word", "Limits", "thesis bar"] {
+        assert!(note.contains(part), "the note Writing a thesis says {part:?}");
+    }
+    for entry in ["Start here.md", "Editor.md", "PDF.md", "Glossary.md"] {
+        assert!(link_targets(&fs::read_to_string(guide().join(entry)).unwrap()).iter().any(|t| t == "Writing a thesis"), "{entry} links Writing a thesis");
+    }
+    for picture in ["thesis-sample-reading", "thesis-sample-bar"] {
+        assert!(guide().join(format!("z_media/screenshots/{picture}.png")).is_file(), "the picture {picture}");
+        assert!(fs::read_to_string(root().join("docs/screenshots/recipes.conf")).unwrap().contains(&format!("[{picture}]")), "a recipe makes {picture}");
+    }
+}

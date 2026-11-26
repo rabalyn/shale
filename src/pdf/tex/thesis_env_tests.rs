@@ -207,3 +207,89 @@ fn tex_env_the_koma_thesis_set_compiles_the_sample_thesis_with_both_kinds() {
         assert!(appendix > intro, "{id}: the appendix is after the chapters");
     }
 }
+
+/// The sample thesis of the user guide (`docs/userguide/Thesis sample`) written as a book of the kind `kind_id` of `set` and compiled:
+/// the text of each page of its PDF without spaces, and the document. The export and the compile have no warning.
+fn compile_guide_sample(set: &SetInfo, kind_id: &str, given: &[(&str, &str)], fonts: Option<&super::fonts::FontInput>) -> (Vec<String>, String) {
+    let (v, dir) = super::thesis_tests::guide_sample_vault("guide-sample-env");
+    let plan = crate::pdf::book::plan(&v, std::path::Path::new("Thesis sample")).unwrap();
+    let opts = ExportOptions::for_note();
+    let kind = &set.kinds.iter().find(|(i, _)| i == kind_id).unwrap().1;
+    let doc = write_book(&BookRequest { vault: &v, plan: &plan, opts: &opts, set, kind, fields: &fields(given), fonts }).unwrap_or_else(|e| panic!("{kind_id}: {e}"));
+    drop(dir);
+    let engine = container_engine(&mounted_root());
+    let owned: Vec<(&str, &[u8])> = doc.files.iter().map(|(n, b)| (n.as_str(), b.as_slice())).collect();
+    let out = compile_with_set(&engine, set, "main.tex", &doc.tex, &owned, super::compile::Options { fonts: doc.fonts.clone(), ..patient() })
+        .unwrap_or_else(|e| panic!("{kind_id}: LuaLaTeX failed: {e}\n{}\n--- main.tex:\n{}", e.log_tail, doc.tex));
+    assert!(out.output.warnings.is_empty() && doc.warnings.is_empty(), "{kind_id}: {:?} {:?}", out.output.warnings, doc.warnings);
+    (page_texts(out.output.pdf).iter().map(|p| p.chars().filter(|c| !c.is_whitespace()).collect()).collect(), doc.tex)
+}
+
+/// What the PDF of the guide's sample thesis says, whatever the set: the numbers per chapter, the citations and the
+/// bibliography, the abbreviations, the front matter before chapter 1 with roman page numbers and the lettered appendix.
+fn check_guide_sample(id: &str, pages: &[String], tex: &str) {
+    // a class that hyphenates breaks words at the end of a line: compare without hyphens
+    let text: String = pages.concat().replace('-', "").replace(".:", ":");
+    for want in [
+        "Figure3.1:Writingspeedofeachwriterinbothconditions(inventeddata)",
+        "Table3.1:Writingspeedinbothconditions(inventeddata)",
+        "TableA.1:Writingspeedofeachwriterinwordsperminute(inventeddata)",
+        "(2.1)",
+        "(2.2)",
+        // the citations as the style writes them, and the bibliography with its entries
+        "(Knuth1984,p.97)",
+        "References",
+        "LiterateProgramming",
+        "HowtoTakeSmartNotes",
+        // the abbreviations, once with the long form, and the front matter and the appendix
+        "PortableDocumentFormat(PDF)",
+        "Abstract",
+        "Declarationofauthorship",
+        "Aboutthissample",
+        "Rawdata",
+    ] {
+        assert!(text.contains(want), "{id}: {want} is not in the PDF text:\n{text}\n--- main.tex:\n{tex}");
+    }
+    assert!(!text.contains("??") && !text.contains("Rerun"), "{id}: an unresolved reference or citation:\n{text}");
+    assert_eq!(text.matches("PortableDocumentFormat(PDF)").count(), 1, "{id}: the long form with the short one only at the first use:\n{text}");
+    // the front matter has roman page numbers, chapter 1 is page 1
+    let at = |what: &str| pages.iter().position(|p| p.replace('-', "").contains(what)).unwrap_or_else(|| panic!("{id}: {what} is on no page:\n{pages:?}"));
+    let (summary, declaration, intro) = (at("Thissamplethesisasksasmallquestion"), at("IdeclarethatIwrote"), at("Athesisisalongtextwithashortlist"));
+    assert!(0 < summary && summary < declaration && declaration < intro, "{id}: {summary} {declaration} {intro}");
+    for page in [summary, declaration] {
+        assert!(pages[page].ends_with(&crate::pdf::write::roman(page + 1)), "{id}: page {} ends with its roman number: {}", page + 1, pages[page]);
+    }
+    assert!(pages[intro].ends_with('1'), "{id}: chapter 1 is page 1: {}", pages[intro]);
+}
+
+// spec: DEV-054
+#[test]
+#[ignore = "needs the container: tests/tex-env/tex-env.sh build"]
+fn tex_env_the_guide_sample_thesis_compiles_with_the_koma_set() {
+    use super::fonts::FontInput;
+    crate::env_lock::hold();
+    let root = mounted_root();
+    let vault = test_dir::TestDir::new_in(&root, "guide-koma");
+    let (_, mut set) = super::thesis_set_tests::import_thesis(&vault);
+    set.settings.language = Language::En;
+    for id in ["thesis-book", "thesis-report"] {
+        let (pages, tex) = compile_guide_sample(&set, id, &[("author", "Ada Example")], Some(&FontInput::default()));
+        check_guide_sample(id, &pages, &tex);
+        // no empty page: every page has text beyond its page number and a running head
+        for (n, p) in pages.iter().enumerate() {
+            let words = p.trim_end_matches(|c: char| "ivxlc".contains(c) || c.is_ascii_digit());
+            assert!(words.chars().count() > 24, "{id}: page {} is empty but for a running head: {p}\n{pages:?}", n + 1);
+        }
+        assert!(pages[0].contains("Writingathesisfromplainnotes") && pages[0].contains("AdaExample") && pages[0].contains("ExampleUniversity"), "{id}: the title page: {}", pages[0]);
+    }
+}
+
+// spec: DEV-054
+#[test]
+#[ignore = "needs the container: tests/tex-env/tex-env.sh build"]
+fn tex_env_the_guide_sample_thesis_compiles_with_tuda() {
+    crate::env_lock::hold();
+    let set = super::sets_env_tests::the_set();
+    let (pages, tex) = compile_guide_sample(&set, "thesis", &[("department", "ce"), ("reviewer", "Prof. Sample Supervisor")], None);
+    check_guide_sample("tuda thesis", &pages, &tex);
+}

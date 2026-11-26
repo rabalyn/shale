@@ -1441,6 +1441,16 @@ key or a passphrase, never looks a key up on the network by itself, and tells yo
   ![Completion of a citation key in the editor](userguide/z_media/screenshots/thesis-editor.png)
   ![A thesis note in the reading view](userguide/z_media/screenshots/thesis-reading.png)
 
+  **A sample thesis in the user guide** (DEV-054, #654): the guide vault has a small, complete thesis, the folder `Thesis sample`
+  (an abstract, a declaration, a preface, three chapters and an appendix, a `.bib` file, a figure, tables, equations, citations,
+  references, abbreviations and a glossary, with the lists), whose text says how each feature is written, and a note **Writing a
+  thesis** that walks through the features, the thesis bar, the exports (built-in PDF, LaTeX with the KOMA-Script or the TU
+  Darmstadt set, Word, the site) and their limits. The sample exports as a book without a warning in the built-in PDF and
+  compiles with both LaTeX sets. **Create vault with sample notes** unpacks it with the rest of the guide.
+
+  ![The sample thesis in the reading view](userguide/z_media/screenshots/thesis-sample-reading.png)
+  ![The sample thesis in the editor with the thesis bar](userguide/z_media/screenshots/thesis-sample-bar.png)
+
 - The files carry a format version and are upgraded on load. A settings file that can't be read
   is kept as `….broken-<date>` and you are told; a file from a newer Shale is used but not
   changed.
