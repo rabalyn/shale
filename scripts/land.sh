@@ -253,7 +253,11 @@ checks() {
 drop_test_homes() {
   local d pid
   for d in $(find "${TMPDIR:-/tmp}" -maxdepth 1 -type d -name 'shale-test-home-*' -newer "$XDG_SANDBOX/started" 2>/dev/null); do
-    pid=${d##*-}
+    # `shale-test-home-<pid>-<n>` (DEV-052's counter after the process ID); the old `shale-test-home-<pid>` too.
+    # Taking the last number as the process ID made `kill -0 1` (not allowed: false) of the live `-1` homes
+    # of other runs, which were removed under their tests (#751)
+    pid=${d##*/shale-test-home-}
+    pid=${pid%%-*}
     kill -0 "$pid" 2>/dev/null || rm -rf "$d"
   done
 }
