@@ -45,7 +45,7 @@ what the dialog shows is what the note and the PDF will show. It has no second p
 to the dialog. Each tile is drawn by the engine; an entry that does not typeset is not offered.
 
 **Structures** (fraction, root, scripts, sum, integral, limit, `\left…\right`, matrices, cases,
-accents, `\text`, `\mathbb`, `\mathbf`, `\mathcal`) insert a snippet with **placeholders**. A
+accents, `\text`, `\mathbb`, `\mathbf`, `\mathcal`) insert a snippet with **placeholders**; each tile is drawn from a sample of its own (`\mathbb{R}`, `\hat{x}`), because boxes in every place would make `\mathbb`, `\mathbf` and `\mathcal` look the same. A
 placeholder is the character `□` (U+25A1) in the TeX field: it is a plain character that the
 field, the undo history and a pasted text handle without a second kind of marker. The parser does
 not know it, so a formula that still has one is a formula Shale cannot render, which is the rule
