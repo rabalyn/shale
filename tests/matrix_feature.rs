@@ -1,0 +1,115 @@
+//! The build side of the Matrix client (CHAT-001, CHAT-002, CHAT-008, ADR-0045): the cargo feature, the one
+//! crypto implementation, and the checks and release builds that turn the feature on.
+
+use std::fs;
+use std::path::{Path, PathBuf};
+
+fn root() -> PathBuf {
+    PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+}
+
+fn read(path: &str) -> String {
+    fs::read_to_string(root().join(path)).unwrap_or_else(|e| panic!("{path}: {e}"))
+}
+
+/// The text of one `[table]` of Cargo.toml (up to the next table).
+fn table(cargo: &str, name: &str) -> String {
+    let start = cargo.find(&format!("\n[{name}]\n")).unwrap_or_else(|| panic!("no [{name}]")) + name.len() + 3;
+    let rest = &cargo[start..];
+    rest[..rest.find("\n[").unwrap_or(rest.len())].to_string()
+}
+
+/// The line of Cargo.toml that declares a dependency.
+fn declaration<'a>(section: &'a str, krate: &str) -> &'a str {
+    section.lines().find(|l| l.starts_with(&format!("{krate} = "))).unwrap_or_else(|| panic!("{krate} is not declared"))
+}
+
+fn rust_files(dir: &Path, out: &mut Vec<PathBuf>) {
+    for entry in fs::read_dir(dir).unwrap() {
+        let path = entry.unwrap().path();
+        if path.is_dir() {
+            rust_files(&path, out);
+        } else if path.extension().is_some_and(|e| e == "rs") {
+            out.push(path);
+        }
+    }
+}
+
+// spec: CHAT-001
+#[test]
+fn chat_001_the_matrix_client_is_a_cargo_feature_that_the_dev_build_leaves_out() {
+    let cargo = read("Cargo.toml");
+    let features = table(&cargo, "features");
+    assert!(features.contains("matrix = [\"dep:matrix-sdk\", \"dep:tokio\"]"), "{features}");
+    assert!(!features.lines().any(|l| l.starts_with("default")), "no feature is on by default");
+    let deps = table(&cargo, "dependencies");
+    for krate in ["matrix-sdk", "tokio"] {
+        let line = declaration(&deps, krate);
+        assert!(line.contains("optional = true") && line.contains("default-features = false"), "{line}");
+    }
+    let sdk = declaration(&deps, "matrix-sdk");
+    for wanted in ["e2e-encryption", "sqlite", "rustls-aws-lc-rs"] {
+        assert!(sdk.contains(&format!("\"{wanted}\"")), "matrix-sdk needs {wanted}: {sdk}");
+    }
+    // the module exists only with the feature
+    let main = read("src/main.rs");
+    assert!(main.contains("#[cfg(feature = \"matrix\")]\nmod matrix;"));
+    // TLS comes from rustls (aws-lc-rs), never from OpenSSL or the system's TLS crate
+    for forbidden in ["native-tls", "openssl", "rustls-tls-native"] {
+        assert!(!sdk.contains(forbidden), "{forbidden}");
+    }
+}
+
+// spec: CHAT-002
+#[test]
+fn chat_002_aws_lc_rs_is_the_one_crypto_implementation_and_ring_is_gone() {
+    let cargo = read("Cargo.toml");
+    let deps = table(&cargo, "dependencies");
+    assert!(deps.lines().any(|l| l.starts_with("aws-lc-rs = ")), "aws-lc-rs is a dependency");
+    assert!(!cargo.lines().any(|l| l.starts_with("ring = ") || l.starts_with("ring.workspace")), "no `ring` dependency");
+    let rustls = declaration(&deps, "rustls");
+    assert!(rustls.contains("\"aws_lc_rs\"") && !rustls.contains("\"ring\""), "{rustls}");
+    let dev = table(&cargo, "dev-dependencies");
+    let rcgen = declaration(&dev, "rcgen");
+    assert!(rcgen.contains("\"aws_lc_rs\"") && !rcgen.contains("\"ring\""), "{rcgen}");
+    // no source names the crate or rustls' provider of it
+    let mut files = Vec::new();
+    rust_files(&root().join("src"), &mut files);
+    rust_files(&root().join("examples"), &mut files);
+    let (use_ring, ring_path, provider) = (concat!("use ", "ring"), concat!("ring", "::digest"), concat!("crypto::", "ring"));
+    for file in files {
+        let text = fs::read_to_string(&file).unwrap();
+        for forbidden in [use_ring, ring_path, provider] {
+            assert!(!text.contains(forbidden), "{} names {forbidden}", file.display());
+        }
+    }
+}
+
+// spec: CHAT-008
+#[test]
+fn chat_008_every_check_and_every_release_build_covers_the_feature() {
+    let land = read("scripts/land.sh");
+    assert!(land.contains("cargo clippy -q --all-targets --locked --features matrix -- -D warnings"));
+    assert!(land.contains("cargo test -q --locked --features matrix matrix::"));
+    assert!(land.contains("cargo test -q --release --locked --features matrix"), "a release landing tests the release build with the feature");
+    let cross = read("scripts/cross-check.sh");
+    for target in ["x86_64-pc-windows-gnu", "aarch64-apple-darwin"] {
+        for features in ["", "--features matrix "] {
+            assert!(cross.contains(&format!("cargo clippy --all-targets --locked {features}--target {target} -- -D warnings")), "{target} {features}");
+        }
+    }
+    // the builds that ship, and the tests of the release profile
+    let build = read(".github/workflows/build.yml");
+    assert_eq!(build.matches("run: cargo build --profile dist --locked --features matrix\n").count(), 3, "Linux, macOS and Windows");
+    assert_eq!(build.matches("run: cargo test --release --locked --features matrix\n").count(), 2, "macOS and Windows");
+    let check = read(".github/workflows/main-check.yml");
+    assert_eq!(check.matches("run: cargo build --release --locked --features matrix\n").count(), 3);
+    assert!(check.contains("run: cargo test --release --locked --no-run --features matrix\n"));
+    assert_eq!(check.matches("run: cargo test --release --locked --features matrix\n").count(), 2);
+    let ci = read(".forgejo/workflows/ci.yml");
+    for step in ["cargo clippy --all-targets --locked --features matrix -- -D warnings", "cargo build --release --locked --features matrix", "cargo test --release --locked --features matrix", "cargo llvm-cov --locked --features matrix"] {
+        assert!(ci.contains(step), "{step}");
+    }
+    // cargo-machete reads the optional dependencies against the sources, which hold the module whatever the feature
+    assert!(ci.contains("run: cargo machete"));
+}

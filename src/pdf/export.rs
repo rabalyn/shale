@@ -2300,7 +2300,7 @@ pub(crate) mod tests {
 
     /// `text` with enough filler lines after each heading that the headings are on different pages.
     fn long_note(headings: &[&str]) -> String {
-        headings.iter().map(|h| format!("{h}\n\n") + &"filler line of the section\n\n".repeat(25)).collect()
+        headings.iter().map(|h| format!("{h}\n\n") + "filler line of the section\n\n".repeat(25).as_str()).collect()
     }
 
     /// The distance from the page's bottom of the first word that starts with `word` in the page text.
@@ -2770,7 +2770,7 @@ pub(crate) mod tests {
     #[test]
     fn a_footnote_reference_in_the_pdf_is_a_raised_link_to_its_definition_which_is_printed_where_it_stands() {
         let (v, _d) = vault();
-        let text = "Claim[^1] and[^2] here\n\n".to_string() + &"filler line\n\n".repeat(60) + "[^1]: The body[^1]\n    and more\n\nlast\n";
+        let text = "Claim[^1] and[^2] here\n\n".to_string() + "filler line\n\n".repeat(60).as_str() + "[^1]: The body[^1]\n    and more\n\nlast\n";
         let bytes = export_note(&v, Path::new("Welcome.md"), &text, &ExportOptions::for_note()).unwrap();
         let pages = page_streams(&bytes);
         assert!(pages.len() >= 2, "the definition is on a later page");
@@ -3395,7 +3395,7 @@ pub(crate) mod tests {
         ExportOptions { title: false, toc: false, page_numbers: false, ..ExportOptions::for_note() }
     }
     fn words(n: usize) -> String {
-        (0..n).map(|i| ["alpha", "bravo", "charlie", "delta", "echo", "foxtrot", "golf", "hotel", "india", "kilo"][i % 10].to_string() + &"x".repeat(i % 4)).collect::<Vec<_>>().join(" ")
+        (0..n).map(|i| ["alpha", "bravo", "charlie", "delta", "echo", "foxtrot", "golf", "hotel", "india", "kilo"][i % 10].to_string() + "x".repeat(i % 4).as_str()).collect::<Vec<_>>().join(" ")
     }
 
     // spec: PDF-031, PDF-008

@@ -1,6 +1,6 @@
 # ADR-0037: Release files are signed by the owner with an SSH ed25519 key, and the updater requires the signature
 
-- **Status**: Accepted (owner decision, 2026-11-22: ed25519 key, public half built into Shale, verified with `ring`)
+- **Status**: Accepted (owner decision, 2026-11-22: ed25519 key, public half built into Shale, verified with `ring`); the check uses `aws-lc-rs` since [ADR-0045](0045-matrix-client.md) (2026-11-26), with the same semantics
 - **Date**: 2026-11-23
 - **Specs**: UPD-022, UPD-023, UPD-024, UPD-025 ([`docs/spec/updates.md`](../spec/updates.md)), BUILD-014
 - **Issue**: #422

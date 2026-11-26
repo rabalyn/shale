@@ -1114,7 +1114,7 @@ pub enum Part {
 // ---------------------------------------------------------------- TLS
 
 fn crypto_provider() -> Arc<rustls::crypto::CryptoProvider> {
-    Arc::new(rustls::crypto::ring::default_provider())
+    Arc::new(rustls::crypto::aws_lc_rs::default_provider())
 }
 
 /// The TLS settings of every real connection: certificates are checked by the operating system.

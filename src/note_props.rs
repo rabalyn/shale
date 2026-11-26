@@ -233,7 +233,7 @@ pub(crate) fn unstamped(text: &str) -> String {
     if kept.len() == 2 {
         rest
     } else {
-        kept.concat() + &rest
+        kept.concat() + rest.as_str()
     }
 }
 

@@ -16,8 +16,7 @@ How they work: [ADR-0001](../decisions/0001-spec-driven-development.md).
 | [boards.md](boards.md) | Kanban boards: the board note, lanes, cards, peek, drag, dependencies, sort keys, board PDF | BOARD |
 | [web-clipper.md](web-clipper.md) | The browser extension that saves a page or selection into the vault: native host and spool, capture, conversion, images, clip target | CLIP |
 | [social.md](social.md) | Mastodon and Bluesky feeds, saving posts as notes | SOC |
-| [chat.md](chat.md) | The Matrix chat view: the source interface and its made-up source, the room list, timelines with threads, replies, edits and reactions, media, accounts in the settings | CHAT |
-| [updates.md](updates.md) | Checking GitHub releases, the checksum, notify / download / install, the install kinds, restart | UPD |
+| [chat.md](chat.md) | The embedded Matrix client: the `matrix` build feature, aws-lc-rs as the one crypto library, the one async thread, `shale matrix-versions`; later sign-in, trust, the Chat view (reading UI against a made-up source: timelines, threads, media, accounts in the settings), the archive | CHAT |
 | [file-picker.md](file-picker.md) | The one file and folder picker: the system's dialog first, Shale's own picker, shortcuts, New folder | PICK |
 | [engineering.md](engineering.md) | Forge and work tracking, development rules, build and release, background jobs, performance | FORGE, DEV, BUILD, JOB, PERF |
 | [busy-states.md](busy-states.md) | The inventory of every long action: where it runs, whether it can stop, what it shows, what is moved onto the busy registry (JOB-003…JOB-014) | JOB |

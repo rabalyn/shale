@@ -927,12 +927,12 @@ fn a_note_that_names_its_template_is_exported_through_it_whatever_was_chosen_las
 fn put_fit_set(t: &T) {
     let field = |key: &str, required: bool| format!("[[fields]]\nkey = \"{key}\"\ncommand = \"{key}\"\nrequired = {required}\n");
     let kind = |name: &str, mapping: &str, fields: &str| format!("name = \"{name}\"\nmapping = \"{mapping}\"\nclass = \"my\"\n{fields}");
-    let base = field("title", true) + &field("author", true);
+    let base = field("title", true) + field("author", true).as_str();
     super::sets_tests::make_set(
         &t.dir,
         "hs",
         super::sets_tests::META,
-        &[("thesis", &kind("Thesis", "book", &base)), ("talk", &kind("Talk", "beamer", &base)), ("paper", &kind("Paper", "article", &(base.clone() + &field("institute", true))))],
+        &[("thesis", &kind("Thesis", "book", &base)), ("talk", &kind("Talk", "beamer", &base)), ("paper", &kind("Paper", "article", &(base.clone() + field("institute", true).as_str())))],
     );
 }
 

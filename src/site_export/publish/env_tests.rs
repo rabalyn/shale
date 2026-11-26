@@ -182,7 +182,7 @@ fn forgejo_env_publish_media_go_to_the_lfs_store_once_and_the_branch_holds_point
     assert_eq!(first.summary.media, 1);
     let oid = {
         use std::fmt::Write;
-        let d = ring::digest::digest(&ring::digest::SHA256, &song);
+        let d = aws_lc_rs::digest::digest(&aws_lc_rs::digest::SHA256, &song);
         d.as_ref().iter().fold(String::new(), |mut s, b| {
             let _ = write!(s, "{b:02x}");
             s

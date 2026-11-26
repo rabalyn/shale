@@ -45,7 +45,11 @@ features = ["calendar", "download"]
 
 [[set]]
 name = "Social"
-features = ["social", "chat"]
+features = ["social"]
+
+[[set]]
+name = "Chat"
+features = ["matrix", "chat"]
 
 [[set]]
 name = "Import & export"

@@ -556,7 +556,7 @@ fn dialogs_import_makes_the_notes_and_stays_open_on_a_wrong_folder() {
     let mut made: Vec<String> = std::fs::read_dir(&a).unwrap().flatten().map(|e| e.file_name().to_string_lossy().into_owned()).collect();
     made.sort();
     assert_eq!(made.len(), 2, "{made:?}");
-    let text = std::fs::read_to_string(a.join(&made[1])).unwrap() + &std::fs::read_to_string(a.join(&made[0])).unwrap();
+    let text = std::fs::read_to_string(a.join(&made[1])).unwrap() + std::fs::read_to_string(a.join(&made[0])).unwrap().as_str();
     assert!(text.contains("tags: [from-outside]") && text.contains("[[z_media/") && text.contains("Meeting notes.txt]]"), "{text}");
     // the files themselves were copied into the vault's media folder
     let copies: Vec<PathBuf> = walk_files(&p.dir.join("z_media")).into_iter().filter(|f| f.to_string_lossy().ends_with("Meeting notes.txt")).collect();

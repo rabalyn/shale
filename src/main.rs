@@ -6,6 +6,7 @@
 //!   shale --export-pdf <folder> <file.pdf>   write the notes of a folder as one PDF (a book), without a window
 //!   shale export-site <vault> <out> [--dry-run]   write the notes a vault publishes as a Hugo site (SITE-011), without a window
 //!   shale export-site --publish <vault> [--take-over]   push that site to the vault's publish remote (SITE-066), without a window
+//!   shale matrix-versions <server>   the Matrix versions of a server (CHAT-006; only in a build with `--features matrix`), without a window
 //!   shale --screenshot out.png  start with a demo vault, draw ~120 frames, save a picture, exit
 //!   shale --screenshot out.png --view tasks|graph|drawing|reading|calendar|mail   (same, other view)
 //!   shale --screenshot out.png --keys 'click:@Sync|waitfor:@Compose'   (scripted input, see script.rs)
@@ -116,6 +117,8 @@ mod markdown_tests;
 mod math;
 #[cfg(test)]
 mod math_ui_tests;
+#[cfg(feature = "matrix")]
+mod matrix;
 mod media;
 #[cfg(test)]
 mod modal_keys_ui_tests;
@@ -369,6 +372,11 @@ fn main() -> eframe::Result {
     // the site of a vault: a command of its own, no window, no instance lock (SITE-011)
     if std::env::args().nth(1).as_deref() == Some("export-site") {
         std::process::exit(site_export::cli::run(std::env::args().skip(2)));
+    }
+    // the Matrix client's first command: a server's versions, no window, no instance lock (CHAT-006)
+    #[cfg(feature = "matrix")]
+    if std::env::args().nth(1).as_deref() == Some("matrix-versions") {
+        std::process::exit(matrix::cli::run(std::env::args().skip(2)));
     }
     let Cli { screenshot, record, vault, view, keys, size, export_pdf, restarted } = match parse_args(std::env::args().skip(1)) {
         Parsed::Run(cli) => cli,

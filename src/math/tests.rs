@@ -238,7 +238,7 @@ fn the_limits_are_depth_64_and_10000_characters() {
     assert!(parse(&nest(MAX_DEPTH - 2)).is_ok(), "deep, but within the limit");
     assert!(why(&nest(MAX_DEPTH + 2)).contains("64"), "too deep");
     assert!(why(&format!("{}x{}", r"\frac{1}{".repeat(80), "}".repeat(80))).contains("64"), "fractions nest too");
-    assert!(why(&format!("x{}", "^{y".repeat(200) + &"}".repeat(200))).contains("64"), "scripts nest too");
+    assert!(why(&format!("x{}", "^{y".repeat(200) + "}".repeat(200).as_str())).contains("64"), "scripts nest too");
     // a long formula within the limits still typesets, and quickly
     let started = std::time::Instant::now();
     assert!(layout(&parse(&long).unwrap(), 14.0, false).is_ok());
