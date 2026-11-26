@@ -55,7 +55,7 @@ markdown files. Notes link to each other with `[[wiki links]]`.
 - **Feeds**: read your Mastodon and Bluesky timelines in Shale and save a post (or a whole
   thread by one author) as a note, with its pictures and a link back to the post; like, boost, reply,
   quote and write posts with pictures and alt text (a question comes before anything is posted).
-- **Chat** (first part, read-only): a Chat view for Matrix rooms with a room list of spaces and direct messages, threads, replies, edits, reactions, pictures and files saved on request. Only a made-up demo account works so far; the Matrix sign-in is on its way.
+- **Chat** (first part, read-only): a Chat view for Matrix rooms with a room list of spaces and direct messages, threads, replies, edits, reactions, pictures and files saved on request. Sign in to your Matrix account in Settings (OAuth 2.0 in the browser, several accounts); rooms, spaces, threads and attachments are read live, read-only. Reading old encrypted history with the recovery key is next.
 - **Linked notes**: backlinks, unlinked mentions, outgoing links, outline, a local graph per note
   and a graph of the whole vault. Headings can be numbered (1, 1.1, 1.2), a note's title line hides a `YYMMDD_` date prefix, links to a heading
   scroll to it, and the PDF export has a table of contents and bookmarks, and a note's `print-*` properties set its paper, margins, font, spacing and more; a folder, or the whole vault, exports as one PDF, a book, with a title page, contents, running headers and links between the chapters (`shale --export-pdf <folder> <file.pdf>` does it without a window). A note, or a folder as a thesis or report, can also be

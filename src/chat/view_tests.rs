@@ -239,12 +239,13 @@ fn chat_109_without_an_account_the_tab_offers_to_add_one_and_a_real_account_says
     assert_eq!(h.click("add-account"), [Ask::Accounts]);
     let mut h = H::with("chat-real", vec![entry("ben")], None, Duration::ZERO);
     h.frame(vec![]);
-    assert!(h.has("BEN · Sync problem: This build has no Matrix support"), "{:?}", h.text);
+    let why = crate::chat::state::testing::no_client();
+    assert!(h.has(&format!("BEN · Sync problem: {why}")), "{:?}", h.text);
     assert!(h.has("No connection."));
     // a tab of a room of such an account says so instead of waiting for messages
     h.chat = Some(ChatRef { account: entry("ben").id, room: "!a".into() });
     h.frame(vec![]);
-    assert!(h.has("No connection: This build has no Matrix support") && !h.has("Loading messages…"), "{:?}", h.text);
+    assert!(h.has(&format!("No connection: {why}")) && !h.has("Loading messages…"), "{:?}", h.text);
 }
 
 // spec: CHAT-110

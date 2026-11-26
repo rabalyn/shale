@@ -1375,10 +1375,15 @@ key or a passphrase, never looks a key up on the network by itself, and tells yo
 
 ![A room with a thread beside it](userguide/z_media/screenshots/chat-thread.png)
 
-- **Settings → Matrix** lists the Matrix accounts. **Add demo account** adds a made-up account with
-  made-up rooms (no server is asked); this build has no Matrix sign-in yet. The first account puts
-  the speech-bubble **Chat** icon in the ribbon (it can be moved to the right sidebar like Mail and
-  Feeds); **Remove** forgets an account (CHAT-104).
+- **Settings → Matrix** signs in to Matrix accounts: type a user ID or a server, **Sign in** opens the
+  browser (the password is typed there, never in Shale), the steps are shown, with the address as a link when the
+  browser did not open, and **Cancel** (CHAT-151). The older single sign-on is under **Advanced**. Accounts come back
+  at the next start; **Sign out** ends the device on the server, **Forget locally** removes it here only, and a
+  session the server ended offers **Sign in again**. **Add demo account** adds a made-up account with made-up
+  rooms (no server is asked). The first account puts the speech-bubble **Chat** icon in the ribbon (it can be moved to
+  the right sidebar like Mail and Feeds) (CHAT-104).
+- The real account's rooms, spaces (with their rooms), direct messages and timelines come from the Matrix server
+  by sync, read-only: no message, reaction, read receipt or typing notice is sent (CHAT-100, CHAT-150).
 - The **Chat** tab shows one room: its name, topic and "Encrypted", the connection ("Up to
   date", "Sync problem: …") and what the device still needs ("This device is not verified"). Without a
   room it lists the rooms of every account: spaces with their rooms, then direct messages, then the

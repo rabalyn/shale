@@ -61,6 +61,11 @@ pub(super) struct Hub {
     pub(super) signin_timeout: Duration,
     live: Mutex<HashMap<String, Live>>,
     signin: Mutex<Option<Arc<AtomicBool>>>,
+    /// One restore at a time: the chat and `Restore` both ask for the same account's client at start, and two
+    /// clients on one store would fight over it.
+    restoring: tokio::sync::Mutex<()>,
+    /// The chat of each account that has one (CHAT-150).
+    pub(super) chats: Mutex<HashMap<String, super::chat_rt::Slot>>,
 }
 
 /// Where a client finds its homeserver.
@@ -89,7 +94,7 @@ pub(super) async fn build_client(source: Source<'_>, dir: &std::path::Path, key:
 
 impl Hub {
     pub(super) fn new(layout: Layout, out: Out, signin_timeout: Duration) -> Hub {
-        Hub { layout, out, signin_timeout, live: Mutex::new(HashMap::new()), signin: Mutex::new(None) }
+        Hub { layout, out, signin_timeout, live: Mutex::new(HashMap::new()), signin: Mutex::new(None), restoring: tokio::sync::Mutex::new(()), chats: Mutex::new(HashMap::new()) }
     }
 
     fn live(&self) -> std::sync::MutexGuard<'_, HashMap<String, Live>> {
@@ -149,11 +154,16 @@ impl Hub {
 
     /// Stop keeping a client: the task ends and the client is dropped, which closes its store.
     fn release(&self, id: &str) {
+        self.chats.lock().unwrap_or_else(|e| e.into_inner()).remove(id);
         self.live().remove(id);
     }
 
     /// The signed-in client of an account, restored from the keyring and the store when it is not running yet.
     pub(super) async fn client_of(&self, record: &Record) -> Result<Client, String> {
+        if let Some(live) = self.live().get(&record.id) {
+            return Ok(live.client.clone());
+        }
+        let _one_at_a_time = self.restoring.lock().await;
         if let Some(live) = self.live().get(&record.id) {
             return Ok(live.client.clone());
         }
@@ -205,6 +215,7 @@ impl Hub {
     /// either), then the local data and the keyring entries go (CHAT-226). When the server cannot be reached nothing
     /// is removed and the message names "Forget locally".
     pub(super) async fn sign_out(&self, record: &Record) -> Result<(), String> {
+        self.chat_stop(&record.id).await;
         let client = self.client_of(record).await?;
         if let Err(e) = client.logout().await {
             // a token the server no longer knows is a session that is over already

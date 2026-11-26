@@ -4,25 +4,28 @@
 //! The module has no SDK types and is always compiled. What a Matrix client delivers is a
 //! [`ChatSource`]: the window sends it [`ChatCommand`]s and drains its [`ChatUpdate`]s every
 //! frame, neither ever waits (CHAT-101). The real source (the Matrix SDK on a background thread,
-//! #759) maps the SDK's room list and timelines onto these types; [`fake`] is the made-up one
-//! that tests, the demo and the screenshots use.
+//! `matrix/`, CHAT-150) maps the SDK's room list and timelines onto these types; [`fake`] is the
+//! made-up one that tests, the demo and the screenshots use. `backend` is the seam to the client
+//! (its accounts and sources), `signin_ui` the state of the settings' sign-in.
 //!
 //! - `mod.rs` (this file): the data model and the source's interface.
 //! - `rooms`: the room list and its tree (spaces, direct messages, other rooms).
 //! - `timeline`: a room's or a thread's items and the reducer that applies diffs to them.
 //! - `state`: [`state::ChatState`], the sub-state of the window: the accounts, their sources,
 //!   what they delivered and the media cache.
-//! - `media`: decrypted attachments and pictures, cached on disk, shown as textures.
+//! - `media`: decrypted attachments and pictures, cached in memory, shown as textures.
 //! - `view` (the tab), `item_ui` (one timeline item), `sidebar_pane`, `accounts_ui` (settings).
 //!
 //! Read-only: nothing is sent to a server. Sending will add variants to [`ChatCommand`].
 
 pub mod accounts_ui;
+pub mod backend;
 pub mod fake;
 pub mod item_ui;
 pub mod media;
 pub mod rooms;
 pub mod sidebar_pane;
+pub mod signin_ui;
 pub mod state;
 pub mod timeline;
 pub mod view;
@@ -346,7 +349,7 @@ pub enum ChatCommand {
 }
 
 /// What a source delivers.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, PartialEq, Eq)]
 pub enum ChatUpdate {
     Account(AccountInfo),
     Rooms(Vec<RoomDiff>),
@@ -376,10 +379,21 @@ pub trait ChatSource: Send {
     fn poll(&mut self) -> Vec<ChatUpdate>;
 }
 
-/// The source of a real account. The Matrix client is not wired in yet (#759): this build has no
-/// Matrix support, which the accounts then say.
-pub fn connect_real(_entry: &ChatAccountEntry, _wake: Waker) -> Result<Box<dyn ChatSource>, String> {
-    Err("This build has no Matrix support".into())
+impl std::fmt::Debug for ChatUpdate {
+    /// A picture's bytes are not printed (only how many there are).
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            ChatUpdate::Account(a) => f.debug_tuple("Account").field(a).finish(),
+            ChatUpdate::Rooms(r) => f.debug_tuple("Rooms").field(r).finish(),
+            ChatUpdate::Timeline { id, diffs } => f.debug_struct("Timeline").field("id", id).field("diffs", diffs).finish(),
+            ChatUpdate::Pagination { id, state } => f.debug_struct("Pagination").field("id", id).field("state", state).finish(),
+            ChatUpdate::Media { key, result } => {
+                let shown = result.as_ref().map(|b| format!("{} bytes", b.len()));
+                f.debug_struct("Media").field("key", key).field("result", &shown).finish()
+            }
+            ChatUpdate::Error(e) => f.debug_tuple("Error").field(e).finish(),
+        }
+    }
 }
 
 #[cfg(test)]
@@ -396,10 +410,12 @@ mod tests {
         assert!(serde_json::to_string(&d).unwrap().contains("\"demo\":true"));
     }
 
-    // spec: CHAT-104
+    // spec: CHAT-005
     #[test]
-    fn a_real_account_says_this_build_has_no_matrix_support() {
-        let e = ChatAccountEntry { id: "a".into(), user_id: "@a:x".into(), homeserver: "https://x".into(), display_name: "A".into(), demo: false };
-        assert_eq!(connect_real(&e, Arc::new(|| {})).err().as_deref(), Some("This build has no Matrix support"));
+    fn a_pictures_bytes_are_not_printed() {
+        let u = ChatUpdate::Media { key: MediaKey("mxc://x/a".into()), result: Ok(vec![7; 5000]) };
+        let shown = format!("{u:?}");
+        assert!(shown.contains("5000 bytes") && shown.len() < 200, "{shown}");
+        assert!(format!("{:?}", ChatUpdate::Error("x".into())).contains("Error"));
     }
 }

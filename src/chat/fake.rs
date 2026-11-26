@@ -380,6 +380,105 @@ impl ChatSource for FakeSource {
     }
 }
 
+/// A made-up client for the settings' sign-in (CHAT-151): it answers the commands of Settings → Matrix the way the real
+/// one does, without a server or a thread, so that the settings can be shown and tried without an account
+/// (`--view chat-settings`) and every kind of answer is built by code that always compiles. At `Restore` it brings back
+/// three accounts: one that is fine, one whose saved sign-in cannot be restored and one whose session the server ended.
+/// A sign-in with the older single sign-on succeeds at once (as if the person had approved in the browser); a sign-in
+/// with the account service waits for the browser until it is cancelled. Its sources are the made-up one of the demo account.
+pub struct DemoBackend {
+    wake: Waker,
+    state: std::sync::Mutex<DemoClient>,
+}
+
+#[derive(Default)]
+struct DemoClient {
+    events: std::collections::VecDeque<backend::AccountEvent>,
+    accounts: Vec<backend::AccountRow>,
+    waiting: bool,
+}
+
+fn demo_row(user: &str) -> backend::AccountRow {
+    let name = user.trim_start_matches('@').split(':').next().unwrap_or_default().to_string();
+    backend::AccountRow { id: format!("matrix:{user}"), user_id: user.to_string(), device_id: format!("{}DEMO", name.to_uppercase()), homeserver: "https://demo.test".into(), oauth: true }
+}
+
+/// Take an account off the list: signed out (the device ended on the server) or only forgotten here.
+fn end(s: &mut DemoClient, account: &str, signed_out: bool) {
+    use backend::AccountEvent;
+    match s.accounts.iter().position(|a| a.id == account) {
+        Some(i) => {
+            let row = s.accounts.remove(i);
+            s.events.push_back(if signed_out { AccountEvent::SignedOut(row) } else { AccountEvent::Forgotten(row) });
+        }
+        None => s.events.push_back(AccountEvent::Failed { command: if signed_out { "sign out" } else { "forget locally" }.into(), message: "There is no such account on this computer.".into() }),
+    }
+}
+
+impl DemoBackend {
+    pub fn new(wake: Waker) -> DemoBackend {
+        DemoBackend { wake, state: Default::default() }
+    }
+}
+
+impl backend::RealBackend for DemoBackend {
+    fn account(&self, cmd: backend::AccountCmd) {
+        use backend::{AccountCmd, AccountEvent, SignInStep};
+        let mut s = self.state.lock().unwrap_or_else(|e| e.into_inner());
+        let failed = |command: &str, message: &str| AccountEvent::Failed { command: command.into(), message: message.into() };
+        match cmd {
+            AccountCmd::Restore => {
+                let (ada, ben, cara) = (demo_row("@ada:demo.test"), demo_row("@ben:demo.test"), demo_row("@cara:demo.test"));
+                s.events.extend([
+                    AccountEvent::SignedIn { account: ada.clone(), restored: true },
+                    AccountEvent::RestoreFailed { account: ben.clone(), message: "The saved session could not be restored: its keyring entry is gone.".into() },
+                    AccountEvent::SignedIn { account: cara.clone(), restored: true },
+                    AccountEvent::SessionEnded { account: cara.id.clone(), message: "The server ended this sign-in (it was signed out from another place, or the server forgot it). Sign in again.".into() },
+                    AccountEvent::Accounts(vec![ada.clone(), ben.clone(), cara.clone()]),
+                ]);
+                s.accounts = vec![ada, ben, cara];
+            }
+            AccountCmd::SignIn { target, legacy } => {
+                let target = target.trim().to_string();
+                if target.is_empty() {
+                    s.events.push_back(failed("sign in", "Type a user ID or a server."));
+                } else if s.waiting {
+                    s.events.push_back(failed("sign in", "A sign-in is already waiting for the browser. Finish or cancel it first."));
+                } else {
+                    s.events.push_back(AccountEvent::Progress(SignInStep::Discovering));
+                    let url = "https://auth.demo.test/authorize?client_id=demo&response_type=code".to_string();
+                    if legacy {
+                        let user = if target.starts_with('@') { target.clone() } else { format!("@you:{target}") };
+                        let row = backend::AccountRow { oauth: false, ..demo_row(&user) };
+                        s.events.extend([AccountEvent::Progress(SignInStep::WaitingForBrowser { url }), AccountEvent::Progress(SignInStep::Finishing), AccountEvent::SignedIn { account: row.clone(), restored: false }]);
+                        s.accounts.push(row);
+                    } else {
+                        s.events.extend([AccountEvent::Progress(SignInStep::ClientRegistered), AccountEvent::Progress(SignInStep::WaitingForBrowser { url })]);
+                        s.waiting = true;
+                    }
+                }
+            }
+            AccountCmd::CancelSignIn => {
+                if std::mem::take(&mut s.waiting) {
+                    s.events.push_back(failed("sign in", "The sign-in was cancelled."));
+                }
+            }
+            AccountCmd::SignOut { account } => end(&mut s, &account, true),
+            AccountCmd::ForgetLocally { account } => end(&mut s, &account, false),
+        }
+        drop(s);
+        (self.wake)();
+    }
+
+    fn poll_accounts(&self) -> Vec<backend::AccountEvent> {
+        self.state.lock().unwrap_or_else(|e| e.into_inner()).events.drain(..).collect()
+    }
+
+    fn connect(&self, _entry: &ChatAccountEntry) -> Box<dyn ChatSource> {
+        Box::new(FakeSource::new(FakeData::demo(t::now()), self.wake.clone(), Duration::ZERO))
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -570,5 +669,57 @@ mod tests {
         let got = collect(&mut s, |g| g.iter().any(|u| matches!(u, ChatUpdate::Timeline { .. })));
         assert!(start.elapsed() >= Duration::from_millis(300), "the answer came after the delay");
         assert!(got.iter().any(|u| matches!(u, ChatUpdate::Rooms(_))));
+    }
+
+    // spec: CHAT-151
+    #[test]
+    fn the_demo_client_answers_the_settings_like_the_real_one() {
+        use crate::chat::backend::{AccountCmd, AccountEvent, RealBackend, SignInStep};
+        let woken = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+        let w = woken.clone();
+        let client = DemoBackend::new(Arc::new(move || {
+            w.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+        }));
+        assert!(client.poll_accounts().is_empty());
+        client.account(AccountCmd::Restore);
+        let restored = client.poll_accounts();
+        assert!(matches!(&restored[0], AccountEvent::SignedIn { restored: true, .. }) && matches!(&restored[1], AccountEvent::RestoreFailed { .. }) && matches!(&restored[3], AccountEvent::SessionEnded { .. }));
+        let AccountEvent::Accounts(all) = restored.last().unwrap() else { panic!("the list ends it") };
+        assert_eq!(all.iter().map(|a| a.user_id.as_str()).collect::<Vec<_>>(), ["@ada:demo.test", "@ben:demo.test", "@cara:demo.test"]);
+        // nothing typed; then the account service waits for the browser until it is cancelled, once
+        client.account(AccountCmd::SignIn { target: "  ".into(), legacy: false });
+        assert!(matches!(&client.poll_accounts()[..], [AccountEvent::Failed { command, .. }] if command == "sign in"));
+        client.account(AccountCmd::SignIn { target: "@dan:demo.test".into(), legacy: false });
+        client.account(AccountCmd::SignIn { target: "@dan:demo.test".into(), legacy: false });
+        let steps = client.poll_accounts();
+        assert!(
+            matches!(&steps[..], [AccountEvent::Progress(SignInStep::Discovering), AccountEvent::Progress(SignInStep::ClientRegistered), AccountEvent::Progress(SignInStep::WaitingForBrowser { .. }), AccountEvent::Failed { message, .. }] if message.contains("already waiting")),
+            "{steps:?}"
+        );
+        client.account(AccountCmd::CancelSignIn);
+        client.account(AccountCmd::CancelSignIn);
+        assert!(matches!(&client.poll_accounts()[..], [AccountEvent::Failed { message, .. }] if message.contains("cancelled")), "once");
+        // the older single sign-on signs in at once, to the server that was typed
+        client.account(AccountCmd::SignIn { target: "demo.test".into(), legacy: true });
+        let steps = client.poll_accounts();
+        let Some(AccountEvent::SignedIn { account, restored: false }) = steps.last() else { panic!("{steps:?}") };
+        assert_eq!((account.user_id.as_str(), account.oauth), ("@you:demo.test", false));
+        // signing out and forgetting take an account off the list; an unknown one is an error
+        let ben = demo_row("@ben:demo.test");
+        client.account(AccountCmd::SignOut { account: ben.id.clone() });
+        client.account(AccountCmd::ForgetLocally { account: "matrix:@ada:demo.test".into() });
+        client.account(AccountCmd::SignOut { account: ben.id.clone() });
+        let ended = client.poll_accounts();
+        assert!(matches!(&ended[..], [AccountEvent::SignedOut(b), AccountEvent::Forgotten(_), AccountEvent::Failed { command, .. }] if b.id == ben.id && command == "sign out"), "{ended:?}");
+        assert!(woken.load(std::sync::atomic::Ordering::SeqCst) >= 9, "every answer wakes the window");
+        // its source is the made-up account's
+        let mut src = client.connect(&entry());
+        let end = std::time::Instant::now() + Duration::from_secs(10);
+        let mut rooms = false;
+        while !rooms && std::time::Instant::now() < end {
+            rooms = src.poll().iter().any(|u| matches!(u, ChatUpdate::Rooms(_)));
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        assert!(rooms);
     }
 }

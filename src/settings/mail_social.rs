@@ -75,12 +75,12 @@ impl ShaleApp {
 
     pub(crate) fn chat_tab(&mut self, ui: &mut Ui) -> bool {
         let mut rects = vec![];
-        let actions = anchor(ui, "chat.accounts", |ui| crate::chat::accounts_ui::show(ui, &self.cfg.chat_accounts, &self.chat, &mut rects));
+        let actions = anchor(ui, "chat.accounts", |ui| crate::chat::accounts_ui::show(ui, &self.cfg.chat_accounts, &mut self.chat, &mut rects));
         self.chat.rects = rects;
         let mut changed = false;
         for a in actions {
             let added = a == crate::chat::accounts_ui::Action::AddDemo;
-            let did = crate::chat::accounts_ui::apply(&mut self.cfg.chat_accounts, a);
+            let did = crate::chat::accounts_ui::apply(&mut self.cfg.chat_accounts, &mut self.chat, a);
             // the first account brings the Chat icon to the ribbon (CHAT-109)
             if added && did && self.side.layout.restore(crate::sidebar::Item::Chat) {
                 self.side.layout.store(&mut self.cfg);

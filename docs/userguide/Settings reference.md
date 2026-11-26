@@ -222,7 +222,7 @@ system keyring, never in this file):
 
 | Key | Default | Where |
 |---|---|---|
-| `chat_accounts` | empty | Settings → Matrix (Add demo account, Remove); no secret is stored here |
+| `chat_accounts` | empty | Settings → Matrix: the accounts that are signed in (Sign in, Sign out, Forget locally, Sign in again; Add demo account and Remove for the made-up one). The list holds the account's id, user ID and server only: the session (tokens, the passphrase of the encrypted local store) is in the system keyring, the store in Shale's data folder |
 | `chat_accounts[].demo` | off | set by Add demo account: a made-up account that talks to no server |
 
 ## Search ([[Search and pickers]])

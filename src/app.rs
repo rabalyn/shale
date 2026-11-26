@@ -821,7 +821,7 @@ impl ShaleApp {
                 }
                 s
             },
-            chat: crate::chat::state::ChatState::new(),
+            chat: crate::chat::state::ChatState::new().with_real(persist),
             ctx: None,
             drag: drops::DragState::default(),
             tag_learner: crate::import::tagwords::TagLearner::new(),
@@ -953,6 +953,8 @@ impl ShaleApp {
             Some("tasks") => self.show_view(View::Tasks, false),
             // the chat view with the made-up Matrix account: its rooms, a room, or a room with a thread beside it
             Some(v @ ("chat" | "chat-rooms" | "chat-thread")) => self.show_chat_demo(v),
+            // Settings → Matrix with the made-up client: the accounts, a sign-in that waits for the browser
+            Some("chat-settings") => self.show_chat_settings_demo(),
             // the settings file tab with the text of the settings in use (a screenshot run keeps no file, so there is nothing to read)
             Some("settings-file") => {
                 self.sf.text = self.cfg.file_text();

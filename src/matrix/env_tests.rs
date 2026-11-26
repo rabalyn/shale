@@ -26,6 +26,7 @@ use super::browser_tests::HeadlessBrowser;
 use super::hub::{Hub, Out};
 use super::signin_tests::{root_of, Window};
 use super::*;
+use crate::chat::ChatUpdate;
 use matrix_sdk::authentication::matrix::MatrixSession;
 use matrix_sdk::authentication::oauth::{ClientId, OAuthSession, UserSession};
 use matrix_sdk::ruma::api::error::ErrorKind;
@@ -457,4 +458,216 @@ fn matrix_env_a_cancelled_sign_in_leaves_no_device_and_no_files() {
     let account = stack.sign_in(&mut signed, &stack.env.alice, None, false);
     assert!(signed.window.seen.iter().any(|e| e.contains("ClientRegistered { reused: true }")), "{:?}", signed.window.seen);
     signed.sign_out(&account.id);
+}
+
+// ---- the chat (CHAT-150): the real source against the seeded rooms ----------------------------------------------
+
+/// What the chat of an account delivered so far, kept the way the window keeps it.
+#[derive(Default)]
+struct Watch {
+    info: Option<crate::chat::AccountInfo>,
+    rooms: crate::chat::rooms::RoomList,
+    timelines: std::collections::HashMap<crate::chat::TimelineId, crate::chat::timeline::TimelineState>,
+    media: std::collections::HashMap<crate::chat::MediaKey, Result<Vec<u8>, String>>,
+    errors: Vec<String>,
+}
+
+impl Watch {
+    fn take(&mut self, update: ChatUpdate) {
+        match update {
+            ChatUpdate::Account(i) => self.info = Some(i),
+            ChatUpdate::Rooms(d) => self.rooms.apply(d),
+            ChatUpdate::Timeline { id, diffs } => self.timelines.entry(id).or_default().apply(diffs),
+            ChatUpdate::Pagination { id, state } => self.timelines.entry(id).or_default().pagination = state,
+            ChatUpdate::Media { key, result } => {
+                self.media.insert(key, result);
+            }
+            ChatUpdate::Error(e) => self.errors.push(e),
+        }
+    }
+
+    fn syncing(&self) -> bool {
+        self.info.as_ref().is_some_and(|i| i.sync == crate::chat::SyncState::Syncing)
+    }
+
+    /// The events of a timeline, without the dividers.
+    fn events(&self, id: &crate::chat::TimelineId) -> Vec<crate::chat::EventItem> {
+        self.timelines.get(id).map(|t| t.items.iter().filter_map(|i| if let crate::chat::TimelineItem::Event(e) = i { Some((**e).clone()) } else { None }).collect()).unwrap_or_default()
+    }
+}
+
+impl Signed {
+    /// Take in the chat's updates until `done` says so (panics after two minutes, with what the chat said).
+    fn watch(&mut self, w: &mut Watch, what: &str, mut done: impl FnMut(&Watch) -> bool) {
+        let deadline = Instant::now() + Duration::from_secs(120);
+        while !done(w) {
+            assert!(Instant::now() < deadline, "waited two minutes for {what}; errors: {:?}; info: {:?}", w.errors, w.info);
+            match self.window.handle.recv_timeout(Duration::from_millis(250)) {
+                Some(Event::Chat { update, .. }) => w.take(*update),
+                Some(Event::Failed { message, .. }) => panic!("a command failed: {message}"),
+                _ => {}
+            }
+        }
+    }
+
+    fn chat(&self, account: &str, command: crate::chat::ChatCommand) {
+        self.window.handle.send(Command::Chat { account: account.to_string(), command });
+    }
+}
+
+/// The manifest of the seeding tool: the IDs of the rooms and events it made.
+fn seed_manifest() -> Option<serde_json::Value> {
+    let Some(path) = var("SHALE_MATRIX_TEST_SEED_MANIFEST") else {
+        eprintln!("SKIPPED: matrix_env needs SHALE_MATRIX_TEST_SEED_MANIFEST (source ~/.config/shale-test/matrix-seed.env): the seeded rooms were NOT read");
+        return None;
+    };
+    let text = std::fs::read_to_string(&path).unwrap_or_else(|e| panic!("the seed manifest cannot be read: {e}"));
+    Some(serde_json::from_str(&text).expect("the seed manifest is JSON"))
+}
+
+fn seed_room(seed: &serde_json::Value, key: &str) -> String {
+    seed["rooms"][key]["room_id"].as_str().unwrap_or_else(|| panic!("the manifest has no room {key}")).to_string()
+}
+
+// spec: CHAT-150
+#[test]
+#[ignore = "needs the Matrix test stack on the homelab (src/matrix/env_tests.rs)"]
+fn matrix_env_chat_bob_syncs_the_seeded_rooms_and_the_space_with_its_two_children() {
+    use crate::chat::RoomKind;
+    let Some(stack) = Stack::up() else { return };
+    let Some(seed) = seed_manifest() else { return };
+    let dir = TestDir::new("matrix-env-chat-rooms");
+    let mut signed = Signed::open(&dir);
+    let bob = stack.sign_in(&mut signed, &stack.env.bob, None, false);
+    signed.window.handle.send(Command::ChatStart { account: bob.id.clone() });
+    let mut w = Watch::default();
+    let (dm, group, space) = (seed_room(&seed, "dm"), seed_room(&seed, "group"), seed_room(&seed, "space"));
+    let (child1, child2) = (seed_room(&seed, "space_child_1"), seed_room(&seed, "space_child_2"));
+    signed.watch(&mut w, "the seeded rooms and the connection", |w| w.syncing() && [&dm, &group, &space, &child1, &child2].iter().all(|r| w.rooms.get(r).is_some()) && w.rooms.get(&space).is_some_and(|s| s.children.len() == 2));
+
+    let r = |id: &str| w.rooms.get(id).unwrap_or_else(|| panic!("room {id} is in the list")).clone();
+    let g = r(&group);
+    assert_eq!((g.name.as_str(), g.kind, g.encrypted), ("Seed: Group", RoomKind::Room, true));
+    assert_eq!(g.topic, seed["rooms"]["group"]["topic"].as_str().unwrap());
+    // the seeded direct chat is in the list, encrypted, and named after the other person; whether it is a *direct* message
+    // is up to the account data `m.direct` (the SDK, like every client, takes it from there), which the seeder does not
+    // set for either account, so it is a room here (the mapping of a direct room is a unit test: `chat_map.rs`)
+    let d = r(&dm);
+    assert!(d.encrypted && d.kind == RoomKind::Room && d.name.eq_ignore_ascii_case("alice"), "the seeded direct chat: {d:?}");
+    let s = r(&space);
+    assert_eq!((s.name.as_str(), s.kind), ("Seed: Space", RoomKind::Space));
+    let mut kids = s.children.clone();
+    kids.sort();
+    let mut want = vec![child1.clone(), child2.clone()];
+    want.sort();
+    assert_eq!(kids, want, "the space has its two children");
+    assert_eq!((r(&child1).name.as_str(), r(&child2).name.as_str()), ("Seed: Space child 1", "Seed: Space child 2"));
+    // the tree of the sidebar: the space with its children, the direct messages, the rooms that are in no space
+    let tree = w.rooms.tree();
+    let shape: Vec<(String, usize)> = tree.iter().map(|g| (g.title.clone(), g.rooms.len())).collect();
+    assert!(shape.contains(&("Seed: Space".to_string(), 2)), "{shape:?}");
+    assert!(tree.iter().any(|g| g.title == "Rooms" && g.rooms.contains(&group) && g.rooms.contains(&dm)), "{shape:?}");
+    assert!(w.rooms.get(&seed_room(&seed, "backup_only")).is_none(), "bob is not in alice's backup-only room");
+    // a new device of bob's is not verified
+    assert_eq!(w.info.as_ref().map(|i| i.trust), Some(crate::chat::TrustState::Unverified));
+    signed.sign_out(&bob.id);
+}
+
+// spec: CHAT-150, CHAT-011
+#[test]
+#[ignore = "needs the Matrix test stack on the homelab (src/matrix/env_tests.rs)"]
+fn matrix_env_chat_bob_opens_the_old_history_and_is_told_why_it_cannot_be_read() {
+    use crate::chat::{ChatCommand, Content, Pagination, TimelineId, UtdReason};
+    let Some(stack) = Stack::up() else { return };
+    let Some(seed) = seed_manifest() else { return };
+    let dir = TestDir::new("matrix-env-chat-history");
+    let mut signed = Signed::open(&dir);
+    let bob = stack.sign_in(&mut signed, &stack.env.bob, None, false);
+    signed.window.handle.send(Command::ChatStart { account: bob.id.clone() });
+    let mut w = Watch::default();
+    let group = seed_room(&seed, "group");
+    signed.watch(&mut w, "the group room", |w| w.rooms.get(&group).is_some());
+
+    // open it and page back to its start: every request is a command of the window, read-only (CHAT-100)
+    let id = TimelineId::room(&group);
+    signed.chat(&bob.id, ChatCommand::OpenRoom { room: group.clone() });
+    signed.watch(&mut w, "the first items of the room", |w| w.timelines.get(&id).is_some_and(|t| t.loaded));
+    for _ in 0..40 {
+        if w.timelines[&id].pagination == Pagination::Done {
+            break;
+        }
+        w.timelines.get_mut(&id).unwrap().pagination = Pagination::Loading;
+        signed.chat(&bob.id, ChatCommand::Paginate(id.clone()));
+        signed.watch(&mut w, "a page of older items", |w| w.timelines[&id].pagination != Pagination::Loading);
+    }
+    assert_eq!(w.timelines[&id].pagination, Pagination::Done, "the start of the room was reached; errors: {:?}", w.errors);
+    let events = w.events(&id);
+    // this device did not exist when the seeder wrote: every message is one it has no key for, and the reason is the right one
+    let unreadable: Vec<&Content> = events.iter().map(|e| &e.content).filter(|c| matches!(c, Content::Undecryptable(_))).collect();
+    // the top level of the room: plain, formatted, reply, to-edit, thread root, image, PDF and large file (the edit and
+    // the thread's replies are not items of their own there)
+    assert!(unreadable.len() >= 8, "the seeded messages cannot be read by a new device: {events:#?}");
+    assert!(unreadable.iter().all(|c| matches!(c, Content::Undecryptable(UtdReason::Historical))), "sent before this device was added: {unreadable:?}");
+    // the redaction is not encrypted: the message it removed is gone, whoever reads
+    let redacted = seed["rooms"]["group"]["events"]["to-redact"]["event_id"].as_str().unwrap();
+    assert!(events.iter().any(|e| e.event_id == redacted && e.content == Content::Redacted), "the redacted message shows as deleted: {events:#?}");
+    // what is not encrypted still arrives: the reactions on those messages (by key, with who and whether it was bob), and the
+    // thread's summary on its root (the replies themselves are encrypted, so its latest message has no text)
+    let mut reactions: Vec<(String, Vec<String>, bool)> = events.iter().flat_map(|e| e.reactions.iter().map(|r| (r.key.clone(), r.senders.clone(), r.own))).collect();
+    reactions.sort();
+    assert_eq!(
+        reactions,
+        vec![
+            ("\u{2764}\u{fe0f}".to_string(), vec!["carol".to_string()], false),
+            ("\u{1f389}".to_string(), vec!["bob".to_string()], true),
+            ("\u{1f44d}".to_string(), vec!["alice".to_string(), "bob".to_string()], true),
+            ("\u{1f600}".to_string(), vec!["alice".to_string()], false),
+        ],
+        "the seeded reactions"
+    );
+    let roots: Vec<_> = events.iter().filter_map(|e| e.thread.as_ref().map(|t| (e.event_id.as_str(), t.reply_count))).collect();
+    let thread_root = seed["rooms"]["group"]["events"]["thread-root"]["event_id"].as_str().unwrap();
+    assert_eq!(roots, [(thread_root, 4)], "the thread has its four replies");
+    // days are divided, and the items are in the order they were sent
+    assert!(w.timelines[&id].items.iter().any(|i| matches!(i, crate::chat::TimelineItem::DayDivider(_))));
+    assert!(events.windows(2).all(|p| p[0].ts <= p[1].ts), "oldest first");
+
+    // the direct chat the same way, and a space's child
+    for key in ["dm", "space_child_1"] {
+        let room = seed_room(&seed, key);
+        let tid = TimelineId::room(&room);
+        signed.watch(&mut w, "the room", |w| w.rooms.get(&room).is_some());
+        signed.chat(&bob.id, ChatCommand::OpenRoom { room: room.clone() });
+        signed.watch(&mut w, "the first items of the room", |w| w.timelines.get(&tid).is_some_and(|t| t.loaded));
+        signed.chat(&bob.id, ChatCommand::Paginate(tid.clone()));
+        signed.watch(&mut w, "a page", |w| w.timelines[&tid].pagination != Pagination::Idle || w.events(&tid).len() >= 3);
+        assert!(w.events(&tid).iter().any(|e| matches!(e.content, Content::Undecryptable(UtdReason::Historical))), "{key}: {:?}", w.events(&tid));
+    }
+    // closing a timeline stops its updates
+    signed.chat(&bob.id, ChatCommand::CloseTimeline(id));
+    signed.sign_out(&bob.id);
+}
+
+// spec: CHAT-107, CHAT-150
+#[test]
+#[ignore = "needs the Matrix test stack on the homelab (src/matrix/env_tests.rs)"]
+fn matrix_env_chat_a_file_that_is_not_on_the_server_is_an_error_in_words() {
+    use crate::chat::{ChatCommand, MediaKey};
+    let Some(stack) = Stack::up() else { return };
+    let dir = TestDir::new("matrix-env-chat-media");
+    let mut signed = Signed::open(&dir);
+    let bob = stack.sign_in(&mut signed, &stack.env.bob, None, false);
+    signed.window.handle.send(Command::ChatStart { account: bob.id.clone() });
+    // the requests wait for the chat to be up (CHAT-150): no need to wait here
+    let missing = MediaKey(format!("mxc://{}/shale-no-such-file", stack.env.server_name));
+    let junk = MediaKey("https://evil.example/x".into());
+    for key in [&missing, &junk] {
+        signed.chat(&bob.id, ChatCommand::FetchMedia(key.clone()));
+    }
+    let mut w = Watch::default();
+    signed.watch(&mut w, "both answers", |w| w.media.len() == 2);
+    let a = w.media[&missing].clone().unwrap_err();
+    assert!(a.contains("could not be loaded"), "{a}");
+    assert!(w.media[&junk].clone().unwrap_err().contains("not the address of a file"));
+    signed.sign_out(&bob.id);
 }
