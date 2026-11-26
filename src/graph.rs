@@ -378,10 +378,8 @@ fn filter(nodes: Vec<GraphNode>, edges: Vec<(usize, usize)>, keep: &[bool]) -> (
 mod tests {
     use super::*;
 
-    fn vault(n: usize) -> (Vault, PathBuf) {
-        let dir = std::env::temp_dir().join(format!("shale-graph-{n}-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&dir);
-        std::fs::create_dir_all(&dir).unwrap();
+    fn vault(n: usize) -> (Vault, test_dir::TestDir) {
+        let dir = test_dir::TestDir::new(&format!("graph-{n}"));
         for i in 0..n {
             std::fs::write(dir.join(format!("N{i}.md")), format!("[[N{}]] [[N{}]]", (i + 1) % n, (i * 7 + 3) % n)).unwrap();
         }
@@ -391,14 +389,13 @@ mod tests {
     // spec: PERF-007
     #[test]
     fn perf_007_a_frame_makes_up_to_three_steps_but_one_when_its_time_is_used_up() {
-        let (v, dir) = vault(40);
+        let (v, _dir) = vault(40);
         let mut g = GraphView::new(false);
         g.rebuild(&v);
         assert_eq!(g.relax(Duration::from_secs(60)), 3, "three steps while it moves");
         assert_eq!(g.relax(Duration::ZERO), 1, "one step, however little time there is");
         g.energy = 0.0;
         assert_eq!(g.relax(Duration::from_secs(60)), 0, "nothing while it rests");
-        let _ = std::fs::remove_dir_all(&dir);
     }
 
     // spec: PERF-003
@@ -423,14 +420,13 @@ mod tests {
                 .min()
                 .unwrap();
             assert_eq!(quietest, 0, "a step of a graph of {n} notes allocates");
-            let _ = std::fs::remove_dir_all(&dir);
         }
     }
 
     // spec: PERF-003
     #[test]
     fn perf_003_a_big_graph_settles_into_a_spread_out_layout_like_a_small_one() {
-        let (v, dir) = vault(700);
+        let (v, _dir) = vault(700);
         let mut g = GraphView::new(false);
         g.rebuild(&v);
         for _ in 0..60 {
@@ -442,7 +438,6 @@ mod tests {
         assert!((50.0..5000.0).contains(&mean_r), "{mean_r}");
         let near = g.pos.windows(2).filter(|w| (w[0] - w[1]).length() < 1.0).count();
         assert!(near < 20, "{near} neighbours on top of each other");
-        let _ = std::fs::remove_dir_all(&dir);
     }
 
     // ------------------------------------------------------------ the interaction, with real pointer events
@@ -451,7 +446,7 @@ mod tests {
     struct Frames {
         ctx: egui::Context,
         t: f64,
-        dir: PathBuf,
+        _dir: test_dir::TestDir,
         vault: Vault,
         g: GraphView,
         /// what the last frame returned, the cursor it asked for, the text it painted
@@ -471,16 +466,14 @@ mod tests {
     impl Frames {
         /// A vault of `files` (name, text), the view built and still: no physics, no auto fit, zoom 1, no offset.
         fn new(tag: &str, files: &[(&str, &str)]) -> Frames {
-            let dir = std::env::temp_dir().join(format!("shale-graph-ui-{tag}-{}", std::process::id()));
-            let _ = std::fs::remove_dir_all(&dir);
-            std::fs::create_dir_all(&dir).unwrap();
+            let dir = test_dir::TestDir::new(&format!("graph-ui-{tag}"));
             for (name, text) in files {
                 std::fs::write(dir.join(name), text).unwrap();
             }
             let vault = Vault::open(&dir).unwrap();
             let ctx = egui::Context::default();
             crate::theme::apply(&ctx);
-            let mut f = Frames { ctx, t: 0.0, dir, vault, g: GraphView::new(false), click: None, cursor: egui::CursorIcon::Default, text: vec![] };
+            let mut f = Frames { ctx, t: 0.0, _dir: dir, vault, g: GraphView::new(false), click: None, cursor: egui::CursorIcon::Default, text: vec![] };
             f.frame(vec![]);
             f.g.auto_fit = false;
             f.g.zoom = 1.0;
@@ -537,12 +530,6 @@ mod tests {
             for k in 1..=n {
                 self.move_to(from + (to - from) * (k as f32 / n as f32));
             }
-        }
-    }
-
-    impl Drop for Frames {
-        fn drop(&mut self) {
-            let _ = std::fs::remove_dir_all(&self.dir);
         }
     }
 

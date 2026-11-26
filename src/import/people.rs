@@ -298,8 +298,7 @@ mod tests {
     // spec: MAIL-128
     #[test]
     fn the_addresses_of_the_people_notes_are_offered_for_completion_with_their_names() {
-        let d = std::env::temp_dir().join(format!("shale-people-addr-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&d);
+        let d = test_dir::TestDir::new("people-addr");
         std::fs::create_dir_all(d.join("Adressbuch")).unwrap();
         std::fs::create_dir_all(d.join("Other")).unwrap();
         std::fs::write(d.join("Adressbuch/Hans Müller.md"), "# Hans Müller\n- E-mail: hans@arch.example\n").unwrap();
@@ -310,14 +309,12 @@ mod tests {
         let a = addresses(&v, "Adressbuch/");
         assert_eq!(a, vec![("Bauamt Info".to_string(), "bau@uni.example".to_string()), ("Bauamt Info".to_string(), "zweite@uni.example".to_string()), ("Hans Müller".to_string(), "hans@arch.example".to_string())]);
         assert!(addresses(&v, "").is_empty());
-        let _ = std::fs::remove_dir_all(&d);
     }
 
     // spec: PPL-002, PPL-003
     #[test]
     fn people_of_a_mail_and_their_notes() {
-        let d = std::env::temp_dir().join(format!("shale-people-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&d);
+        let d = test_dir::TestDir::new("people");
         std::fs::create_dir_all(d.join("Adressbuch")).unwrap();
         std::fs::write(d.join("Adressbuch/Hans Müller.md"), "# Hans Müller\n- E-mail: other@arch.example\n").unwrap();
         std::fs::write(d.join("Adressbuch/Bauamt Info.md"), "- **E-mail:** bau@uni.example\n").unwrap();
@@ -344,15 +341,12 @@ mod tests {
         v.rescan();
         let p = of_event(&e, &Contacts::index(&v, "Adressbuch"));
         assert_eq!(p.iter().map(|p| (p.name.as_str(), p.existing.is_some(), p.on)).collect::<Vec<_>>(), vec![("Hans Müller", true, true), ("Anna Schmidt", true, true), ("Raum 2.04", false, false)]);
-        let _ = std::fs::remove_dir_all(&d);
     }
 
     // spec: VAULT-027
     #[test]
     fn a_contact_note_gets_a_portable_name() {
-        let d = std::env::temp_dir().join(format!("shale-people-portable-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&d);
-        std::fs::create_dir_all(&d).unwrap();
+        let d = test_dir::TestDir::new("people-portable");
         let mut v = Vault::open(&d).unwrap();
         let p = Person { name: "Dr. Müller: Hans?".into(), email: "h@x.example".into(), role: Role::From, existing: None, on: true };
         let rel = ensure_note(&mut v, "Adressbuch", &p).unwrap();
@@ -361,6 +355,5 @@ mod tests {
         let long = Person { name: "L".repeat(300), email: "l@x.example".into(), role: Role::From, existing: None, on: true };
         let rel = ensure_note(&mut v, "Adressbuch", &long).unwrap();
         assert!(rel.file_name().unwrap().len() <= 127, "{rel:?}");
-        let _ = std::fs::remove_dir_all(&d);
     }
 }

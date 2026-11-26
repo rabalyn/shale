@@ -6,12 +6,11 @@ use crate::config::testing::TestConfig;
 use crate::fonts::{Area, FontsCfg};
 use crate::ui_test_support::Headless;
 use eframe::egui::{self, Event, FontFamily, Key, Modifiers, PointerButton, TextStyle};
-use std::path::PathBuf;
 
 struct F {
     app: ShaleApp,
     hl: Headless,
-    dir: PathBuf,
+    _dir: test_dir::TestDir,
     /// the family name Virgil has among the "installed" fonts
     virgil: String,
     _t: TestConfig,
@@ -20,16 +19,15 @@ struct F {
 impl F {
     fn new(tag: &str) -> F {
         let t = TestConfig::new(tag);
-        let dir = std::env::temp_dir().join(format!("shale-fonts-{tag}-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&dir);
+        let dir = test_dir::TestDir::new(&format!("fonts-{tag}"));
         crate::vault::write_sample_vault(&dir).unwrap();
-        let mut app = ShaleApp::build(Options { screenshot: None, vault: Some(dir.clone()), view: None, keys: None }, false);
+        let mut app = ShaleApp::build(Options { screenshot: None, vault: Some(dir.to_path_buf()), view: None, keys: None }, false);
         app.persist_config = true;
         app.save_config();
         app.settings_file_baseline();
         let (db, virgil) = crate::fonts::tests::virgil_db();
         app.fonts.system.set(db);
-        let mut f = F { app, hl: Headless::new(), dir, virgil, _t: t };
+        let mut f = F { app, hl: Headless::new(), _dir: dir, virgil, _t: t };
         f.hl.frames(&mut f.app, 3);
         f
     }
@@ -112,7 +110,6 @@ fn cfg_031_the_checkbox_shares_one_size_or_gives_every_area_its_own() {
     f.frames(3);
     assert!(f.app.cfg.fonts.same_everywhere);
     assert_eq!((f.app.fonts.editor().raw.size, f.body()), (20.0 * 15.5 / 14.0, 20.0));
-    let _ = std::fs::remove_dir_all(&f.dir);
 }
 
 // spec: CFG-033
@@ -131,7 +128,6 @@ fn cfg_033_mail_calendar_and_feeds_have_their_own_size() {
         let after = f.texts();
         assert!(biggest(&after) >= 28.0, "{area:?}: the view is drawn at its size, the biggest text is {}", biggest(&after));
         assert_eq!(f.body(), 14.0, "{area:?}: the dialogs keep theirs");
-        let _ = std::fs::remove_dir_all(&f.dir);
     }
 }
 
@@ -176,7 +172,6 @@ fn cfg_032_the_picker_filters_and_picks_by_keyboard() {
     f.key(Key::ArrowDown);
     f.key(Key::Enter);
     assert_eq!(f.app.cfg.fonts.all.family.as_deref(), Some(f.virgil.as_str()), "down from Default is the first font");
-    let _ = std::fs::remove_dir_all(&f.dir);
 }
 
 // spec: CFG-077
@@ -200,7 +195,6 @@ fn cfg_077_an_open_picker_draws_its_entries_in_their_own_fonts_once_the_list_res
     }
     assert!(drawn, "the entry is drawn in its own font");
     assert!(f.texts().iter().any(|(t, _, fam)| t == "Default  ✓" && *fam != own), "Default stays in Shale's font");
-    let _ = std::fs::remove_dir_all(&f.dir);
 }
 
 // spec: CFG-035
@@ -216,7 +210,6 @@ fn cfg_035_a_font_that_is_not_installed_falls_back_and_says_so() {
     f.app.open_settings(SettingsTab::Fonts);
     f.frames(3);
     assert!(f.texts().iter().any(|(t, _, _)| t == "not installed"));
-    let _ = std::fs::remove_dir_all(&f.dir);
 }
 
 // spec: CFG-036
@@ -238,7 +231,6 @@ fn cfg_036_editing_the_fonts_in_the_settings_file_and_saving_applies_them() {
     let on_disk = std::fs::read_to_string(crate::config::config_path().unwrap()).unwrap();
     assert!(on_disk.contains("size = 21.0") && on_disk.contains(&f.virgil), "{on_disk}");
     assert_eq!(FontsCfg::default().all.size, 14.0);
-    let _ = std::fs::remove_dir_all(&f.dir);
 }
 
 // spec: CFG-037
@@ -257,7 +249,6 @@ fn cfg_037_the_editor_draws_raw_text_and_the_reading_view_rendered_text_at_their
     f.app.tabbar.tabs[f.app.tabbar.active].reading = true;
     f.frames(4);
     assert_eq!(size_of(&mut f), Some(26.0), "the reading view shows rendered text at the rendered size");
-    let _ = std::fs::remove_dir_all(&f.dir);
 }
 
 // spec: CFG-040
@@ -301,7 +292,6 @@ fn cfg_040_every_row_has_a_sample_that_follows_the_highlighted_font_until_one_is
     f.frames(4);
     assert_eq!(samples(&mut f).len(), Area::ALL.len() - 1);
     assert!(f.texts().iter().any(|(t, _, _)| t == "not installed"));
-    let _ = std::fs::remove_dir_all(&f.dir);
 }
 
 impl F {
@@ -341,7 +331,6 @@ fn cfg_041_no_tab_name_wraps_at_any_font_size_and_the_list_follows_the_size() {
     f.frames(5);
     let (w30, h30) = widths(&mut f);
     assert!(w30 > w14 && h30 > h14, "a bigger font: the list is wider ({w14} -> {w30}) and no name wraps");
-    let _ = std::fs::remove_dir_all(&f.dir);
 }
 
 // spec: CFG-041
@@ -384,5 +373,4 @@ fn cfg_041_dragging_the_border_sets_the_width_when_the_drag_ends_and_a_double_cl
     f.hl.click(&mut f.app, b, PointerButton::Primary);
     assert_eq!(f.app.cfg.settings_tab_width, None);
     assert_eq!(f.tab("Vault").width(), auto);
-    let _ = std::fs::remove_dir_all(&f.dir);
 }

@@ -117,7 +117,7 @@ fn pick_001_the_context_hands_asks_to_the_host_and_answers_back() {
 // spec: PICK-010
 #[test]
 fn pick_010_the_save_request_starts_in_the_folder_of_the_typed_path_and_offers_its_name() {
-    let dir = std::env::temp_dir().join(format!("shale-pick-save-{}", std::process::id()));
+    let dir = test_dir::TestDir::new("pick-save");
     std::fs::create_dir_all(dir.join("exports")).unwrap();
     let typed = dir.join("exports").join("Plan.pdf");
     let r = super::save_request("Save the PDF as", &typed.to_string_lossy(), Filter::new("PDF files", &["pdf"]));
@@ -125,7 +125,6 @@ fn pick_010_the_save_request_starts_in_the_folder_of_the_typed_path_and_offers_i
     assert_eq!(r.filters, [Filter::new("PDF files", &["pdf"])]);
     let r = super::save_request("Save", &dir.join("not-there").join("x.pdf").to_string_lossy(), Filter::new("PDF files", &["pdf"]));
     assert_eq!(r.start, None, "a folder that is not there is not a start");
-    let _ = std::fs::remove_dir_all(&dir);
 }
 
 // spec: PICK-001, PICK-002

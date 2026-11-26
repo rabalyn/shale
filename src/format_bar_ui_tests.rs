@@ -10,7 +10,7 @@ const NOTE: &str = "Welcome.md";
 struct Fx {
     app: ShaleApp,
     hl: Headless,
-    dir: PathBuf,
+    dir: test_dir::TestDir,
     /// Holds the sync tree lock for the fixture's life, so the 0.8 s autosave does nothing: on a
     /// loaded machine it would otherwise save the note mid-test and stamp `created:`/`modified:`
     /// into the buffer, which moves the text and the char offsets the tests select by.
@@ -20,12 +20,9 @@ struct Fx {
 impl Fx {
     fn new(tag: &str, text: &str) -> Fx {
         // one directory per fixture: `cargo test` runs the tests as threads of one process
-        static N: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
-        let n = N.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-        let dir = std::env::temp_dir().join(format!("shale-fbar-{tag}-{}-{n}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&dir);
+        let dir = test_dir::TestDir::new(&format!("fbar-{tag}"));
         crate::vault::write_sample_vault(&dir).unwrap();
-        let mut app = ShaleApp::build(Options { screenshot: None, vault: Some(dir.clone()), view: None, keys: None }, false);
+        let mut app = ShaleApp::build(Options { screenshot: None, vault: Some(dir.to_path_buf()), view: None, keys: None }, false);
         // these tests drive the Linux/Windows defaults of the Alt keys (KEY-015), which macOS does not have
         app.keymap = crate::keys::Keymap::from_overrides_for(&app.cfg.keybindings, false);
         app.open(Path::new(NOTE), false);
@@ -76,12 +73,6 @@ impl Fx {
 
     fn has(&mut self, label: &str) -> bool {
         self.hl.try_label(&mut self.app, label).is_some()
-    }
-}
-
-impl Drop for Fx {
-    fn drop(&mut self) {
-        let _ = std::fs::remove_dir_all(&self.dir);
     }
 }
 
@@ -386,8 +377,8 @@ fn the_current_colours_of_the_split_buttons_are_saved_with_the_vault_and_come_ba
     let saved = crate::fsutil::read_to_string(crate::vault_state::VaultData::state_path(&fx.dir)).unwrap();
     assert!(saved.contains("\"highlight_colour\": \"#39FF14\"") && saved.contains("\"font_colour\": \"#2F80ED\""), "{saved}");
     // a new start of the app on the same vault: the buttons show them and the main part applies them
-    let mut again = ShaleApp::build(Options { screenshot: None, vault: Some(fx.dir.clone()), view: None, keys: None }, false);
-    again.open_vault(&fx.dir.clone());
+    let mut again = ShaleApp::build(Options { screenshot: None, vault: Some(fx.dir.to_path_buf()), view: None, keys: None }, false);
+    again.open_vault(&fx.dir);
     again.open(Path::new(NOTE), false);
     let mut hl = Headless::new();
     hl.frames(&mut again, 4);

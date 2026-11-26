@@ -5,11 +5,8 @@
 
 use super::*;
 
-fn temp_dir(tag: &str) -> PathBuf {
-    let d = std::env::temp_dir().join(format!("shale-import-flow-{tag}-{}", std::process::id()));
-    let _ = std::fs::remove_dir_all(&d);
-    std::fs::create_dir_all(&d).unwrap();
-    d
+fn temp_dir(tag: &str) -> test_dir::TestDir {
+    test_dir::TestDir::new(&format!("import-flow-{tag}"))
 }
 
 fn doc(name: &str) -> PathBuf {
@@ -30,7 +27,6 @@ fn dev_030_an_imported_email_is_a_dataflow_diagram() {
     assert!(done.errors.is_empty(), "{:?}", done.errors);
     assert_eq!(done.notes.len(), 1);
     crate::dataflow::verify(&doc("import-mail-text.md"), "import_mail_text", &crate::dataflow::render_mermaid(&flow));
-    let _ = std::fs::remove_dir_all(&dir);
 }
 
 /// A stand-in for pandoc that follows its contract: a picture next to where it runs, the note to
@@ -59,5 +55,4 @@ fn dev_030_a_word_import_is_a_dataflow_diagram() {
     assert!(done.errors.is_empty(), "{:?}", done.errors);
     assert_eq!(done.notes.len(), 1);
     crate::dataflow::verify(&doc("import-docx.md"), "import_docx", &crate::dataflow::render_mermaid(&flow));
-    let _ = std::fs::remove_dir_all(&dir);
 }

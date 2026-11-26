@@ -8,14 +8,12 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::mpsc::{channel, Receiver, Sender};
 use std::sync::{Arc, Mutex};
 
-fn app_in(tag: &str, files: &[(&str, &[u8])]) -> (ShaleApp, PathBuf) {
-    let d = std::env::temp_dir().join(format!("shale-rescan-{tag}-{}", std::process::id()));
-    let _ = std::fs::remove_dir_all(&d);
-    std::fs::create_dir_all(&d).unwrap();
+fn app_in(tag: &str, files: &[(&str, &[u8])]) -> (ShaleApp, test_dir::TestDir) {
+    let d = test_dir::TestDir::new(&format!("rescan-{tag}"));
     for (name, bytes) in files {
         crate::fsutil::write_atomic(&d.join(name), bytes).unwrap();
     }
-    let app = ShaleApp::build(Options { screenshot: None, vault: Some(d.clone()), view: None, keys: None }, false);
+    let app = ShaleApp::build(Options { screenshot: None, vault: Some(d.to_path_buf()), view: None, keys: None }, false);
     (app, d)
 }
 
@@ -104,7 +102,6 @@ fn net_013_the_frame_does_not_wait_for_the_scan_and_the_change_arrives_when_it_i
     frames_until(&mut app, "the change did not arrive", |a| a.notes[Path::new("N.md")].text == "two\n");
     assert!(!app.notes[Path::new("N.md")].dirty);
     assert!(!app.rescan.in_flight());
-    let _ = std::fs::remove_dir_all(&d);
 }
 
 // spec: NET-013, DATA-002
@@ -118,14 +115,13 @@ fn net_013_an_outside_change_is_reloaded_by_the_frames_alone() {
     write(&d, "New.md", "fresh\n");
     app.rescan.due_now();
     frames_until(&mut app, "the new note did not arrive", |a| a.vault.as_ref().unwrap().notes.contains_key(Path::new("New.md")));
-    let _ = std::fs::remove_dir_all(&d);
 }
 
 // spec: VAULT-005, NET-013
 #[test]
 fn vault_005_a_scan_starts_when_the_3_seconds_have_passed_and_not_before() {
     assert_eq!(crate::vault::RESCAN_EVERY, Duration::from_secs(3));
-    let (mut app, d) = app_in("three-seconds", &[("N.md", b"one\n")]);
+    let (mut app, _d) = app_in("three-seconds", &[("N.md", b"one\n")]);
     let gates = Gates::new(&mut app);
     let ctx = egui::Context::default();
     // a scan has just begun: the frames that follow start none
@@ -147,13 +143,12 @@ fn vault_005_a_scan_starts_when_the_3_seconds_have_passed_and_not_before() {
     frame(&mut app, &ctx);
     assert!(!app.rescan.in_flight());
     assert_eq!(gates.calls.load(Ordering::SeqCst), 1);
-    let _ = std::fs::remove_dir_all(&d);
 }
 
 // spec: NET-013
 #[test]
 fn net_013_only_one_scan_runs_at_a_time() {
-    let (mut app, d) = app_in("single", &[("N.md", b"one\n")]);
+    let (mut app, _d) = app_in("single", &[("N.md", b"one\n")]);
     let gates = Gates::new(&mut app);
     let ctx = egui::Context::default();
     // the first scan has begun (its worker thread may be slow to get going)
@@ -176,7 +171,6 @@ fn net_013_only_one_scan_runs_at_a_time() {
     gates.deliver();
     frames_until(&mut app, "the scan did not end", |a| !a.rescan.in_flight());
     assert_eq!(gates.calls.load(Ordering::SeqCst), 1);
-    let _ = std::fs::remove_dir_all(&d);
 }
 
 // spec: NET-013, DATA-002
@@ -200,7 +194,6 @@ fn net_013_a_result_does_not_overwrite_an_unsaved_edit() {
     app.notes.get_mut(Path::new("N.md")).unwrap().last_edit = Instant::now() - Duration::from_secs(5);
     app.autosave();
     assert_eq!(std::fs::read_to_string(d.join("N.md")).unwrap(), "two\n");
-    let _ = std::fs::remove_dir_all(&d);
 }
 
 // spec: NET-013
@@ -223,7 +216,6 @@ fn net_013_a_result_does_not_overwrite_a_note_saved_while_the_scan_ran() {
     assert_eq!(crate::note_props::unstamped(&app.notes[Path::new("N.md")].text), "three\n", "the older read does not replace the newer save");
     assert_eq!(crate::note_props::unstamped(&app.vault.as_ref().unwrap().notes[Path::new("N.md")].text), "three\n");
     assert_eq!(crate::note_props::unstamped(&std::fs::read_to_string(d.join("N.md")).unwrap()), "three\n");
-    let _ = std::fs::remove_dir_all(&d);
 }
 
 // spec: NET-013
@@ -234,7 +226,7 @@ fn net_013_a_result_does_not_overwrite_a_drawing_saved_while_the_scan_ran() {
         s.elements.truncate(n);
         s.to_json()
     };
-    let (mut app, d) = app_in("drawing", &[("D.excalidraw", scene(3).as_bytes())]);
+    let (mut app, _d) = app_in("drawing", &[("D.excalidraw", scene(3).as_bytes())]);
     let rel = PathBuf::from("D.excalidraw");
     app.open(&rel, false);
     let gates = Gates::new(&mut app);
@@ -250,16 +242,13 @@ fn net_013_a_result_does_not_overwrite_a_drawing_saved_while_the_scan_ran() {
     gates.deliver();
     frames_until(&mut app, "the scan did not end", |a| !a.rescan.in_flight());
     assert_eq!(app.drawings[&rel].scene.elements.len(), 1, "the older read does not replace the saved drawing");
-    let _ = std::fs::remove_dir_all(&d);
 }
 
 // spec: NET-013
 #[test]
 fn net_013_a_result_for_another_vault_is_dropped_and_the_new_vault_is_scanned() {
-    let (mut app, d) = app_in("switch", &[("Old.md", b"old\n")]);
-    let other = std::env::temp_dir().join(format!("shale-rescan-switch2-{}", std::process::id()));
-    let _ = std::fs::remove_dir_all(&other);
-    std::fs::create_dir_all(&other).unwrap();
+    let (mut app, _d) = app_in("switch", &[("Old.md", b"old\n")]);
+    let other = test_dir::TestDir::new("rescan-switch2");
     write(&other, "New.md", "new\n");
     let gates = Gates::new(&mut app);
     app.rescan.due_now();
@@ -278,14 +267,12 @@ fn net_013_a_result_for_another_vault_is_dropped_and_the_new_vault_is_scanned() 
     gates.deliver();
     frames_until(&mut app, "the scan of the closed vault did not end", |a| !a.rescan.in_flight());
     assert!(app.vault.is_none());
-    let _ = std::fs::remove_dir_all(&d);
-    let _ = std::fs::remove_dir_all(&other);
 }
 
 // spec: NET-013
 #[test]
 fn net_013_a_result_from_before_a_rename_is_dropped_and_the_next_scan_shows_the_new_state() {
-    let (mut app, d) = app_in("rename", &[("A.md", b"a\n")]);
+    let (mut app, _d) = app_in("rename", &[("A.md", b"a\n")]);
     let gates = Gates::new(&mut app);
     app.rescan.due_now();
     frame(&mut app, &egui::Context::default());
@@ -295,14 +282,13 @@ fn net_013_a_result_from_before_a_rename_is_dropped_and_the_next_scan_shows_the_
     frames_until(&mut app, "the scan did not end", |a| !a.rescan.in_flight());
     let v = app.vault.as_ref().unwrap();
     assert!(v.notes.contains_key(Path::new("B.md")) && !v.notes.contains_key(Path::new("A.md")), "the old file list did not come back");
-    let _ = std::fs::remove_dir_all(&d);
 }
 
 // spec: NET-013, JOB-022
 #[test]
 fn net_013_a_scan_is_a_task_that_is_listed_only_when_it_takes_two_seconds() {
     use super::rescan::VAULT_RESCAN;
-    let (mut app, d) = app_in("listed", &[("N.md", b"one\n")]);
+    let (mut app, _d) = app_in("listed", &[("N.md", b"one\n")]);
     let gates = Gates::new(&mut app);
     app.rescan.due_now();
     frame(&mut app, &egui::Context::default());
@@ -318,14 +304,13 @@ fn net_013_a_scan_is_a_task_that_is_listed_only_when_it_takes_two_seconds() {
     gates.deliver();
     frames_until(&mut app, "the scan did not end", |a| !a.rescan.in_flight());
     assert!(app.busy.info(&VAULT_RESCAN).is_none() && app.busy.list_at(info.started + Duration::from_secs(60)).is_empty(), "gone with the scan");
-    let _ = std::fs::remove_dir_all(&d);
 }
 
 // spec: NET-013, JOB-022, VAULT-037
 #[test]
 fn net_013_the_task_of_a_scan_ends_when_the_vault_is_dropped_and_the_new_vault_can_be_scanned() {
     use super::rescan::VAULT_RESCAN;
-    let (mut app, d) = app_in("task-switch", &[("N.md", b"one\n")]);
+    let (mut app, _d) = app_in("task-switch", &[("N.md", b"one\n")]);
     let gates = Gates::new(&mut app);
     app.rescan.due_now();
     frame(&mut app, &egui::Context::default());
@@ -341,5 +326,4 @@ fn net_013_the_task_of_a_scan_ends_when_the_vault_is_dropped_and_the_new_vault_c
     gates.deliver();
     gates.deliver();
     frames_until(&mut app, "the scan did not end", |a| !a.rescan.in_flight());
-    let _ = std::fs::remove_dir_all(&d);
 }

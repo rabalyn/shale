@@ -44,7 +44,6 @@ fn pdf_035_the_vault_scan_reads_fonts_at_any_depth_not_dot_folders_and_the_sets_
     assert_eq!(place("Setfont"), Place::Set("uni".into()));
     let refused = faces.iter().find(|f| f.families[0] == "Refused").unwrap();
     assert_eq!(refused.licence, Licence::Refused(Refusal::Restricted), "the scan records the licence");
-    let _ = std::fs::remove_dir_all(&root);
 }
 
 // spec: PDF-035
@@ -59,7 +58,6 @@ fn pdf_035_a_face_has_its_names_weight_slant_and_file() {
     assert!(faces_of_file(&d.join("missing.ttf"), &Place::Vault).is_empty());
     std::fs::write(d.join("x.ttf"), "nope").unwrap();
     assert!(faces_of_file(&d.join("x.ttf"), &Place::Vault).is_empty(), "a file that is no font has no faces");
-    let _ = std::fs::remove_dir_all(&d);
 }
 
 // spec: JOB-040
@@ -67,9 +65,8 @@ fn pdf_035_a_face_has_its_names_weight_slant_and_file() {
 fn job_040_the_system_scan_reads_the_folders_it_is_given() {
     let sys = folder("scan-system");
     Spec::new("Sysfont", 400, false).write(&sys, "a/Sysfont.ttf");
-    let faces = scan_system(Some(std::slice::from_ref(&sys)));
+    let faces = scan_system(Some(std::slice::from_ref(&sys.to_path_buf())));
     assert_eq!((families(&faces), faces[0].place.clone()), (vec!["Sysfont".to_string()], Place::System));
-    let _ = std::fs::remove_dir_all(&sys);
 }
 
 fn vault_in(root: &std::path::Path) -> Vault {
@@ -96,7 +93,7 @@ fn job_040_a_scan_is_a_task_that_the_registry_refuses_twice_and_the_result_is_ca
     Spec::new("Vaultfont", 400, false).write(&root, "fonts/Vaultfont.ttf");
     let vault = vault_in(&root);
     let busy = Busy::default();
-    let mut scan = FontScan::default().with_system_dirs(vec![sys.clone()]);
+    let mut scan = FontScan::default().with_system_dirs(vec![sys.to_path_buf()]);
     // nothing asks for the fonts: nothing is looked up
     scan.tick(Some(&vault), &busy, || {});
     assert!(!scan.running() && !scan.catalogue().system_ready);
@@ -125,8 +122,6 @@ fn job_040_a_scan_is_a_task_that_the_registry_refuses_twice_and_the_result_is_ca
     scan.tick(Some(&vault), &busy, || {});
     assert!(!scan.running(), "nothing changed, nothing is scanned");
     assert_eq!(scan.catalogue().generation, generation);
-    let _ = std::fs::remove_dir_all(&root);
-    let _ = std::fs::remove_dir_all(&sys);
 }
 
 // spec: JOB-040
@@ -137,7 +132,7 @@ fn job_040_the_vaults_fonts_are_read_again_when_its_font_files_change_and_the_sy
     Spec::new("Sysfont", 400, false).write(&sys, "Sysfont.ttf");
     let mut vault = vault_in(&root);
     let busy = Busy::default();
-    let mut scan = FontScan::default().with_system_dirs(vec![sys.clone()]);
+    let mut scan = FontScan::default().with_system_dirs(vec![sys.to_path_buf()]);
     scan.request();
     scan.tick(Some(&vault), &busy, || {});
     finish(&mut scan, Some(&vault), &busy);
@@ -154,8 +149,11 @@ fn job_040_the_vaults_fonts_are_read_again_when_its_font_files_change_and_the_sy
     Spec::new("Vaultfont", 400, false).write(&root, "fonts/Vaultfont.ttf");
     vault.rescan();
     assert_ne!(signature(&vault), before);
+    // held, so that the scan cannot end before the check that it runs (#659)
+    let gate = scan.hold();
     scan.tick(Some(&vault), &busy, || {});
     assert!(scan.running());
+    gate.store(true, std::sync::atomic::Ordering::SeqCst);
     finish(&mut scan, Some(&vault), &busy);
     assert_eq!(families(&scan.catalogue().vault), ["Vaultfont"]);
     assert!(Arc::ptr_eq(&system, &scan.catalogue().system), "the system fonts were not read again");
@@ -167,8 +165,6 @@ fn job_040_the_vaults_fonts_are_read_again_when_its_font_files_change_and_the_sy
     // the vault closes: its fonts go
     scan.tick(None, &busy, || {});
     assert!(scan.catalogue().vault.is_empty());
-    let _ = std::fs::remove_dir_all(&root);
-    let _ = std::fs::remove_dir_all(&sys);
 }
 
 // spec: CFG-081, JOB-040
@@ -179,7 +175,7 @@ fn cfg_081_a_scan_on_request_reads_the_system_and_the_vault_anew_and_keeps_the_o
     Spec::new("Sysfont", 400, false).write(&sys, "Sysfont.ttf");
     let vault = vault_in(&root);
     let busy = Busy::default();
-    let mut scan = FontScan::default().with_system_dirs(vec![sys.clone()]);
+    let mut scan = FontScan::default().with_system_dirs(vec![sys.to_path_buf()]);
     scan.request();
     scan.tick(Some(&vault), &busy, || {});
     finish(&mut scan, Some(&vault), &busy);
@@ -190,16 +186,17 @@ fn cfg_081_a_scan_on_request_reads_the_system_and_the_vault_anew_and_keeps_the_o
     assert!(!scan.running());
     assert_eq!(families(&scan.catalogue().system), ["Sysfont"]);
     // asked for again: a scan runs, the old result stays in effect until the new one is in
+    // (held, so that the scan cannot end before the checks that it runs, #659)
+    let gate = scan.hold();
     scan.rescan();
     scan.tick(Some(&vault), &busy, || {});
     assert!(scan.running() && scan.catalogue().system_ready);
     assert_eq!(families(&scan.catalogue().system), ["Sysfont"]);
     // a second request while it runs starts no second scan, and none follows it
     scan.rescan();
+    gate.store(true, std::sync::atomic::Ordering::SeqCst);
     finish(&mut scan, Some(&vault), &busy);
     assert_eq!(families(&scan.catalogue().system), ["Newfont", "Sysfont"]);
     scan.tick(Some(&vault), &busy, || {});
     assert!(!scan.running(), "one request, one scan");
-    let _ = std::fs::remove_dir_all(&root);
-    let _ = std::fs::remove_dir_all(&sys);
 }

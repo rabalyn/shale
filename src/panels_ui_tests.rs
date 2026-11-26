@@ -837,7 +837,7 @@ fn cfg_081_look_up_fonts_again_reads_the_installed_fonts_anew() {
     let mut p = P::with_files("settings-fonts-again", &[]);
     let sys = crate::fonts::test_fonts::folder("settings-fonts-again-sys");
     crate::fonts::test_fonts::Spec::new("Oldfont", 400, false).write(&sys, "Oldfont.ttf");
-    p.app.font_scan = std::mem::take(&mut p.app.font_scan).with_system_dirs(vec![sys.clone()]);
+    p.app.font_scan = std::mem::take(&mut p.app.font_scan).with_system_dirs(vec![sys.to_path_buf()]);
     p.app.open_settings(SettingsTab::Vault);
     wait_for_font_scan(&mut p);
     assert_eq!(p.app.font_scan.families().names.as_slice(), ["Oldfont"]);

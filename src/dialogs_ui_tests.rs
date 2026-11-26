@@ -43,11 +43,9 @@ fn set_mtime(path: &Path, secs: u64) {
 }
 
 /// Where a test's local calendars go (its own folder: tests run in parallel).
-fn own_calendar_dir(p: &mut P, tag: &str) -> PathBuf {
-    let d = std::env::temp_dir().join(format!("shale-dialogs-cal-{tag}-{}", std::process::id()));
-    let _ = std::fs::remove_dir_all(&d);
-    std::fs::create_dir_all(&d).unwrap();
-    p.app.calendar.local_dir = d.clone();
+fn own_calendar_dir(p: &mut P, tag: &str) -> test_dir::TestDir {
+    let d = test_dir::TestDir::new(&format!("dialogs-cal-{tag}"));
+    p.app.calendar.local_dir = d.to_path_buf();
     p.app.calendar.trash_dir = d.join(".trash");
     d
 }
@@ -160,7 +158,7 @@ fn dialogs_the_time_sorts_read_the_created_and_modified_properties_before_the_fi
 #[test]
 fn dialogs_calendars_add_a_local_calendar_and_keep_it_with_done() {
     let mut p = P::new("cal-add", &[]);
-    let dir = own_calendar_dir(&mut p, "add");
+    let _dir = own_calendar_dir(&mut p, "add");
     assert!(p.app.cfg.calendars.is_empty());
     p.app.open_calendar_settings();
     p.look(Show::Modals);
@@ -191,14 +189,13 @@ fn dialogs_calendars_add_a_local_calendar_and_keep_it_with_done() {
     p.look(Show::Modals);
     p.key(Show::Modals, Key::Escape);
     assert!(p.app.modal.is_none() && p.app.cfg.calendars.len() == 1);
-    let _ = std::fs::remove_dir_all(dir);
 }
 
 // spec: CAL-001
 #[test]
 fn dialogs_calendars_sample_events_are_written_and_a_bad_address_is_refused() {
     let mut p = P::new("cal-sample", &[]);
-    let dir = own_calendar_dir(&mut p, "sample");
+    let _dir = own_calendar_dir(&mut p, "sample");
     p.app.open_calendar_settings();
     fill(&mut p, "local-name", "Samples");
     p.click(Show::Modals, "Add with sample events");
@@ -225,7 +222,6 @@ fn dialogs_calendars_sample_events_are_written_and_a_bad_address_is_refused() {
     let dav: Vec<_> = p.app.cfg.calendars.iter().filter(|s| matches!(&s.kind, crate::calendar::store::SourceKind::Caldav { url, .. } if url == "https://127.0.0.1:9/dav/work/")).collect();
     assert_eq!(dav.len(), 1);
     assert_eq!(dav[0].name, "work");
-    let _ = std::fs::remove_dir_all(dir);
 }
 
 fn walk_files(dir: &Path) -> Vec<PathBuf> {
@@ -242,7 +238,7 @@ fn walk_files(dir: &Path) -> Vec<PathBuf> {
 }
 
 /// A vault with one local calendar of this test's own, ready for the Event dialog.
-fn with_calendar(tag: &str) -> (P, CalendarSource, PathBuf) {
+fn with_calendar(tag: &str) -> (P, CalendarSource, test_dir::TestDir) {
     let mut p = P::new(tag, &[]);
     let dir = own_calendar_dir(&mut p, tag);
     let src = p.app.calendar.new_local_source(&format!("Calendar {tag}"), &[]);
@@ -262,7 +258,7 @@ fn stored(src: &CalendarSource) -> Vec<crate::calendar::ics::Event> {
 // spec: CAL-005
 #[test]
 fn dialogs_event_new_event_is_typed_saved_and_changed() {
-    let (mut p, src, dir) = with_calendar("evt-new");
+    let (mut p, src, _dir) = with_calendar("evt-new");
     p.app.calendar_action(crate::calendar::ui::CalAction::NewEventAt(START));
     p.look(Show::Modals);
     assert!(matches!(&p.app.modal, Some(Modal::Event(d)) if d.calendar == src.id));
@@ -289,13 +285,12 @@ fn dialogs_event_new_event_is_typed_saved_and_changed() {
     let evs2 = stored(&src);
     assert_eq!(evs2.len(), 1, "changed, not added");
     assert_eq!((evs2[0].uid.as_str(), evs2[0].summary.as_str()), (evs[0].uid.as_str(), "Dentist (moved)"));
-    let _ = std::fs::remove_dir_all(dir);
 }
 
 // spec: CAL-005, CAL-031
 #[test]
 fn dialogs_event_cancel_and_a_wrong_date_store_nothing() {
-    let (mut p, src, dir) = with_calendar("evt-bad");
+    let (mut p, src, _dir) = with_calendar("evt-bad");
     p.app.calendar_action(crate::calendar::ui::CalAction::NewEventAt(START));
     p.look(Show::Modals);
     p.type_text(Show::Modals, "Never saved");
@@ -332,7 +327,6 @@ fn dialogs_event_cancel_and_a_wrong_date_store_nothing() {
     p.app.calendar.set_sources(vec![]);
     p.app.calendar_action(crate::calendar::ui::CalAction::NewEventAt(START));
     assert!(matches!(&p.app.modal, Some(Modal::Calendars(d)) if d.sources.is_empty()));
-    let _ = std::fs::remove_dir_all(dir);
 }
 
 /// The event dialog for a new event at `START`, with the title typed.
@@ -350,7 +344,7 @@ fn event_fields(p: &P) -> (String, String, String, String) {
 // spec: CAL-031
 #[test]
 fn dialogs_event_the_end_follows_a_typed_start_date_and_time_and_is_saved_so() {
-    let (mut p, src, dir) = with_calendar("evt-follow");
+    let (mut p, src, _dir) = with_calendar("evt-follow");
     new_event_dialog(&mut p);
     let (sd, st, ed, et) = event_fields(&p);
     assert_eq!(sd, ed);
@@ -375,13 +369,12 @@ fn dialogs_event_the_end_follows_a_typed_start_date_and_time_and_is_saved_so() {
     assert_eq!(evs.len(), 1);
     let day = |y, m, d| crate::calendar::time::days_from_civil(y, m, d);
     assert_eq!((evs[0].start, evs[0].end), (crate::calendar::time::local_to_utc(day(2030, 6, 1), 36_000), crate::calendar::time::local_to_utc(day(2030, 6, 2), 39_600)));
-    let _ = std::fs::remove_dir_all(dir);
 }
 
 // spec: CAL-031
 #[test]
 fn dialogs_event_an_all_day_event_keeps_its_days_when_the_start_moves() {
-    let (mut p, src, dir) = with_calendar("evt-follow-day");
+    let (mut p, src, _dir) = with_calendar("evt-follow-day");
     new_event_dialog(&mut p);
     click_control(&mut p, "all-day");
     fill(&mut p, "start-date", "2030-05-09");
@@ -396,7 +389,6 @@ fn dialogs_event_an_all_day_event_keeps_its_days_when_the_start_moves() {
     let day = crate::calendar::time::days_from_civil(2030, 5, 20);
     assert!(evs[0].all_day);
     assert_eq!((evs[0].start, evs[0].end), (day * 86_400, (day + 3) * 86_400));
-    let _ = std::fs::remove_dir_all(dir);
 }
 
 // spec: PDF-001
@@ -583,7 +575,6 @@ fn dialogs_import_makes_the_notes_and_stays_open_on_a_wrong_folder() {
     p.click(Show::Modals, "Cancel");
     assert!(p.app.modal.is_none());
     assert_eq!(std::fs::read_dir(&a).unwrap().count(), 2);
-    let _ = std::fs::remove_dir_all(&outside);
 }
 
 // spec: DRAW-012
@@ -719,12 +710,11 @@ fn nav_028_mail_accounts_keep_done_and_cancel_in_view_in_a_short_window() {
 #[test]
 fn nav_028_calendars_keep_done_refresh_and_cancel_in_view_in_a_short_window() {
     let mut p = P::new("footer-cal", &[]);
-    let dir = own_calendar_dir(&mut p, "footer");
+    let _dir = own_calendar_dir(&mut p, "footer");
     p.app.open_calendar_settings();
     footer_in_a_short_window(&mut p, 420.0, "calendars", "Weeks start on Monday", &["Done", "Refresh now", "Cancel"]);
     p.click(Show::Modals, "Done");
     assert!(p.app.modal.is_none());
-    let _ = std::fs::remove_dir_all(dir);
 }
 
 // spec: NAV-028
@@ -744,7 +734,6 @@ fn nav_028_import_keeps_import_and_cancel_in_view_in_a_short_window() {
     footer_in_a_short_window(&mut p, 300.0, "import", "Drag messages from your mail program, events from a calendar (also Shale's own), or any files onto the window to add more.", &["Import 1 item", "Cancel"]);
     p.click(Show::Modals, "Cancel");
     assert!(p.app.modal.is_none());
-    let _ = std::fs::remove_dir_all(&outside);
 }
 
 // spec: NAV-028
@@ -766,7 +755,7 @@ fn nav_028_data_usage_keeps_refresh_and_the_clear_question_in_view_in_a_short_wi
 // spec: NAV-028
 #[test]
 fn nav_028_event_dialog_keeps_save_and_cancel_in_view_in_a_short_window() {
-    let (mut p, src, dir) = with_calendar("footer-evt");
+    let (mut p, src, _dir) = with_calendar("footer-evt");
     new_event_dialog(&mut p);
     footer_in_a_short_window(&mut p, 320.0, "event", "Time zone", &["Save", "Cancel"]);
     // a real click on the footer's Save saves the event typed above, and closes the dialog
@@ -781,13 +770,12 @@ fn nav_028_event_dialog_keeps_save_and_cancel_in_view_in_a_short_window() {
     p.click(Show::Modals, "Cancel");
     assert!(p.app.modal.is_none());
     assert_eq!(stored(&src).len(), 1);
-    let _ = std::fs::remove_dir_all(dir);
 }
 
 // spec: NAV-028
 #[test]
 fn nav_028_event_dialog_saves_with_ctrl_enter_and_a_date_picker_in_a_short_window() {
-    let (mut p, src, dir) = with_calendar("footer-evt-keys");
+    let (mut p, src, _dir) = with_calendar("footer-evt-keys");
     new_event_dialog(&mut p);
     p.size = Vec2::new(900.0, 320.0);
     // a date picker of the content still works in the short dialog, and moves the end with it
@@ -809,13 +797,12 @@ fn nav_028_event_dialog_saves_with_ctrl_enter_and_a_date_picker_in_a_short_windo
     let day = crate::calendar::time::days_from_civil(month[..4].parse().unwrap(), month[5..].parse().unwrap(), 20);
     let (hh, mm): (i64, i64) = (start_time[..2].parse().unwrap(), start_time[3..].parse().unwrap());
     assert_eq!(evs[0].start, crate::calendar::time::local_to_utc(day, hh * 3600 + mm * 60), "saved on the day that was picked");
-    let _ = std::fs::remove_dir_all(dir);
 }
 
 // spec: NAV-028
 #[test]
 fn nav_028_event_dialog_shows_a_running_save_in_the_footer_and_stays_open_until_it_is_done() {
-    let (mut p, src, dir) = with_calendar("footer-evt-saving");
+    let (mut p, src, _dir) = with_calendar("footer-evt-saving");
     new_event_dialog(&mut p);
     // a save that has not finished: the dialog holds it, like the one `Save` starts
     let job: crate::calendar::store::Job = std::sync::Arc::new(std::sync::Mutex::new(None));
@@ -838,7 +825,6 @@ fn nav_028_event_dialog_shows_a_running_save_in_the_footer_and_stays_open_until_
     until(&mut p, Show::Modals, "the dialog closes", |p| p.app.modal.is_none());
     assert!(p.app.toasts.iter().any(|(t, _)| t == "Saved “Moves”"), "{:?}", p.app.toasts);
     assert_eq!(p.app.cal.last_event_calendar.as_deref(), Some(src.id.as_str()));
-    let _ = std::fs::remove_dir_all(dir);
 }
 
 // spec: NAV-028
@@ -916,7 +902,6 @@ fn nav_028_import_has_no_empty_band_between_its_content_and_its_footer() {
     }
     let after = p.find(Show::Modals, None, "Drag messages from your mail program, events from a calendar (also Shale's own), or any files onto the window to add more.").top();
     assert_eq!(top, after, "the content scrolled");
-    let _ = std::fs::remove_dir_all(&outside);
 }
 
 // spec: NAV-028
@@ -958,7 +943,6 @@ fn nav_028_import_opened_again_with_one_item_has_no_empty_band_left_from_many() 
     let short = p.dialog_area("import");
     assert!(short.height() < tall.height() - 100.0, "{tall:?} with many lines, {short:?} with one");
     assert_eq!(short.min, tall.min, "it comes back where it was");
-    let _ = std::fs::remove_dir_all(&outside);
 }
 
 /// A handbook of the BOOK convention in a vault, with a note beside it.

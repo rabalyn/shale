@@ -3,7 +3,6 @@
 //! tagged copy. None of them needs pandoc.
 
 use super::docx_look::*;
-use std::path::PathBuf;
 
 const NS: &str = r#"xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main""#;
 
@@ -302,11 +301,8 @@ fn stray_sentinels_are_dropped_and_what_is_left_open_is_closed() {
     assert!(!colours_to_html("\u{E000}\u{E001}\u{E002}\u{E003}").contains(['\u{E000}', '\u{E001}', '\u{E002}', '\u{E003}']));
 }
 
-fn scratch(tag: &str) -> PathBuf {
-    let d = std::env::temp_dir().join(format!("shale-docx-look-{tag}-{}", std::process::id()));
-    let _ = std::fs::remove_dir_all(&d);
-    std::fs::create_dir_all(&d).unwrap();
-    d
+fn scratch(tag: &str) -> test_dir::TestDir {
+    test_dir::TestDir::new(&format!("docx-look-{tag}"))
 }
 
 // spec: IMP-041
@@ -319,7 +315,8 @@ fn the_zip_of_the_tagged_copy_reads_back_with_every_file_and_the_content_types_f
         std::fs::create_dir_all(p.parent().unwrap()).unwrap();
         std::fs::write(p, data).unwrap();
     }
-    let zip = scratch("zip-out").join("t.docx");
+    let out = scratch("zip-out");
+    let zip = out.join("t.docx");
     write_zip(&src, &zip).unwrap();
     let bytes = std::fs::read(&zip).unwrap();
     assert_eq!(&bytes[..4], b"PK\x03\x04");
@@ -330,7 +327,8 @@ fn the_zip_of_the_tagged_copy_reads_back_with_every_file_and_the_content_types_f
         assert_eq!(std::fs::read(back.join(name)).unwrap(), data, "{name}");
     }
     // the same files give the same bytes
-    let again = scratch("zip-out2").join("t.docx");
+    let out2 = scratch("zip-out2");
+    let again = out2.join("t.docx");
     write_zip(&src, &again).unwrap();
     assert_eq!(std::fs::read(&again).unwrap(), bytes);
 }

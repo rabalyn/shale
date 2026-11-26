@@ -585,8 +585,7 @@ mod tests {
         use crate::import::MediaData;
         use crate::media::intake::Choice;
         use crate::media::Kind;
-        let base = std::env::temp_dir().join(format!("shale-dialog-outside-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&base);
+        let base = test_dir::TestDir::new("dialog-outside");
         let (vault, out) = (base.join("vault"), base.join("outside"));
         std::fs::create_dir_all(&vault).unwrap();
         std::fs::create_dir_all(&out).unwrap();
@@ -626,7 +625,6 @@ mod tests {
         h.click("include:1", &mut d, &folders, &tags);
         h.frame(vec![], &mut d, &folders, &tags);
         assert!(keys(&d, "how-all:").is_empty() && keys(&d, "how:1:").len() == 2, "the file is still ticked off, its own choice stays");
-        let _ = std::fs::remove_dir_all(&base);
     }
 
     // spec: IMP-001
@@ -807,9 +805,7 @@ mod tests {
     #[cfg(unix)]
     #[test]
     fn the_conversion_is_a_task_with_its_text_and_closing_the_dialog_stops_it_and_takes_it_off_the_list() {
-        let dir = std::env::temp_dir().join(format!("shale-dialog-conv-task-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&dir);
-        std::fs::create_dir_all(&dir).unwrap();
+        let dir = test_dir::TestDir::new("dialog-conv-task");
         let pandoc = dir.join("pandoc");
         crate::test_exec::write_script(&pandoc, "#!/bin/sh\nsleep 30\n");
         let item = || import::docx::docx_item(PathBuf::from("/in/a.docx"), Some(pandoc.clone()));
@@ -849,7 +845,6 @@ mod tests {
         drop(d);
         wait_idle(&busy);
         assert!(busy.list().is_empty());
-        let _ = std::fs::remove_dir_all(&dir);
     }
 
     // spec: SOC-020

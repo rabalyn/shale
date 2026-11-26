@@ -15,18 +15,16 @@ const COPY_TEXT: &str = "# Plan\n\nWe go on Saturday.\n";
 struct W {
     app: ShaleApp,
     hl: Headless,
-    root: PathBuf,
+    root: test_dir::TestDir,
 }
 
 impl W {
     fn new(tag: &str) -> W {
-        let root = std::env::temp_dir().join(format!("shale-conflict-ui-{tag}-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&root);
-        std::fs::create_dir_all(&root).unwrap();
+        let root = test_dir::TestDir::new(&format!("conflict-ui-{tag}"));
         for (n, t) in [("Plan.md", ORIGINAL_TEXT), (COPY, COPY_TEXT), (ORPHAN, "orphan\n"), ("Other.md", "# Other\n")] {
             std::fs::write(root.join(n), t).unwrap();
         }
-        let app = ShaleApp::build(Options { screenshot: None, vault: Some(root.clone()), view: None, keys: None }, false);
+        let app = ShaleApp::build(Options { screenshot: None, vault: Some(root.to_path_buf()), view: None, keys: None }, false);
         let mut w = W { app, hl: Headless::new(), root };
         w.hl.settle(&mut w.app);
         w
@@ -94,12 +92,6 @@ impl W {
             }
         }
         out
-    }
-}
-
-impl Drop for W {
-    fn drop(&mut self) {
-        let _ = std::fs::remove_dir_all(&self.root);
     }
 }
 

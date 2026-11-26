@@ -26,13 +26,8 @@ fn entry<'a>(entries: &'a [Entry], key: &str) -> &'a Entry {
 }
 
 /// An empty folder of its own for a test.
-fn folder(tag: &str) -> PathBuf {
-    static N: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
-    let n = N.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-    let d = std::env::temp_dir().join(format!("shale-bib-{tag}-{}-{n}", std::process::id()));
-    let _ = std::fs::remove_dir_all(&d);
-    std::fs::create_dir_all(&d).unwrap();
-    d
+fn folder(tag: &str) -> test_dir::TestDir {
+    test_dir::TestDir::new(&format!("bib-{tag}"))
 }
 
 fn write(root: &Path, rel: &str, text: &str) {
@@ -44,9 +39,7 @@ fn write(root: &Path, rel: &str, text: &str) {
 fn index_of(src: &str) -> Arc<FileIndex> {
     let d = folder("index-of");
     write(&d, "x.bib", src);
-    let index = reader::read_file(&d.join("x.bib"), None).unwrap();
-    let _ = std::fs::remove_dir_all(&d);
-    index
+    reader::read_file(&d.join("x.bib"), None).unwrap()
 }
 
 fn effect_of(src: &str) -> Effect {
@@ -171,7 +164,6 @@ fn edit_123_a_file_that_is_missing_or_holds_nothing_to_read_is_no_bibliography()
     assert!(read("all-bad.bib", "@book{a, title = {open\n@book{b, title = {open\n").unwrap().contains("no entry that can be read (2 skipped)"));
     assert!(read("binary.bib", "\u{0}\u{1}\u{2}").is_some());
     assert!(read("ok.bib", "@misc{a, title = {A}, year = {1999}}").is_none());
-    let _ = std::fs::remove_dir_all(&d);
 }
 
 // spec: EDIT-123
@@ -196,7 +188,7 @@ fn edit_123_several_files_are_one_bibliography_and_the_first_file_wins_a_key() {
     assert!(!Effect::default().in_effect());
 }
 
-fn vault_with(tag: &str, files: &[(&str, &str)]) -> (Vault, PathBuf) {
+fn vault_with(tag: &str, files: &[(&str, &str)]) -> (Vault, test_dir::TestDir) {
     let d = folder(tag);
     for (rel, text) in files {
         write(&d, rel, text);
@@ -211,7 +203,7 @@ fn names(w: &resolve::Wanted) -> Vec<String> {
 // spec: EDIT-123
 #[test]
 fn edit_123_the_property_names_the_file_as_a_logo_is_named() {
-    let (vault, d) = vault_with("resolve", &[("refs.bib", ""), ("lit/more.bib", ""), ("Thesis.md", ""), ("lit/Chapter.md", "")]);
+    let (vault, _d) = vault_with("resolve", &[("refs.bib", ""), ("lit/more.bib", ""), ("Thesis.md", ""), ("lit/Chapter.md", "")]);
     let note = |front: &str| format!("---\n{front}\n---\ntext");
     let wanted = |front: &str, from: &str| {
         let text = note(front);
@@ -238,13 +230,12 @@ fn edit_123_the_property_names_the_file_as_a_logo_is_named() {
     let both = wanted("bibliography: [refs.bib, lit/more.bib, refs.bib]", "Thesis.md");
     assert_eq!(names(&both), ["refs.bib", "lit/more.bib"], "a list names several, a file once");
     assert_eq!(names(&wanted("bibliography:\n  - refs.bib\n  - \"[[more.bib]]\"", "Thesis.md")), ["refs.bib", "lit/more.bib"]);
-    let _ = std::fs::remove_dir_all(&d);
 }
 
 // spec: EDIT-123
 #[test]
 fn edit_123_without_a_property_the_vault_default_applies_and_the_property_wins() {
-    let (vault, d) = vault_with("default", &[("refs.bib", ""), ("lit/more.bib", ""), ("Thesis.md", "")]);
+    let (vault, _d) = vault_with("default", &[("refs.bib", ""), ("lit/more.bib", ""), ("Thesis.md", "")]);
     let plain = "no front matter";
     let own = "---\nbibliography: lit/more.bib\n---\n";
     let empty = "---\nbibliography:\ntitle: x\n---\n";
@@ -256,13 +247,12 @@ fn edit_123_without_a_property_the_vault_default_applies_and_the_property_wins()
     assert_eq!(names(&resolve::wanted(&vault, None, "refs.bib")), ["refs.bib"]);
     assert_eq!(resolve::wanted(&vault, None, ""), resolve::Wanted::default());
     assert_eq!(resolve::wanted(&vault, Some((Path::new("Thesis.md"), plain)), "  "), resolve::Wanted::default());
-    let _ = std::fs::remove_dir_all(&d);
 }
 
 // spec: EDIT-123
 #[test]
 fn edit_123_a_name_that_is_no_file_of_the_vault_is_a_message_and_no_bibliography() {
-    let (vault, d) = vault_with("missing", &[("refs.bib", "")]);
+    let (vault, _d) = vault_with("missing", &[("refs.bib", "")]);
     let w = resolve::wanted(&vault, Some((Path::new("Thesis.md"), "---\nbibliography: [refs.bib, gone.bib]\n---\n")), "");
     assert_eq!(names(&w), ["refs.bib"]);
     assert_eq!(w.problems, ["The bibliography “gone.bib” is not a file of the vault."]);
@@ -271,7 +261,6 @@ fn edit_123_a_name_that_is_no_file_of_the_vault_is_a_message_and_no_bibliography
     let effect = Bibliographies::default().effect(&w);
     assert!(!effect.in_effect() && !effect.loading);
     assert_eq!(effect.messages, w.problems);
-    let _ = std::fs::remove_dir_all(&d);
 }
 
 /// Tick until the reads of `bibs` are over.
@@ -289,7 +278,7 @@ fn finish(bibs: &mut Bibliographies, vault: &Vault, busy: &Busy, wanted: &[&Path
 // spec: EDIT-123, JOB-039
 #[test]
 fn job_039_a_file_is_read_in_a_task_that_the_registry_refuses_twice_and_the_result_is_the_index() {
-    let (vault, d) = vault_with("task", &[("refs.bib", JABREF)]);
+    let (vault, _d) = vault_with("task", &[("refs.bib", JABREF)]);
     let (busy, mut bibs) = (Busy::default(), Bibliographies::default());
     let rel = PathBuf::from("refs.bib");
     let wanted = resolve::wanted(&vault, None, "refs.bib");
@@ -311,7 +300,6 @@ fn job_039_a_file_is_read_in_a_task_that_the_registry_refuses_twice_and_the_resu
     // nothing changed: no second read
     bibs.tick(&vault, &busy, &[rel.as_path()], &|| {});
     assert!(!bibs.running(), "an unchanged file is not read again");
-    let _ = std::fs::remove_dir_all(&d);
 }
 
 // spec: EDIT-123
@@ -347,14 +335,13 @@ fn edit_123_the_index_is_rebuilt_when_the_file_changes() {
     assert!(!effect.in_effect());
     assert_eq!(effect.messages.len(), 1);
     assert!(effect.messages[0].contains("“refs.bib” holds no entries") && effect.messages[0].contains("No bibliography is in effect"), "{:?}", effect.messages);
-    let _ = std::fs::remove_dir_all(&d);
 }
 
 // spec: EDIT-123
 #[test]
 fn edit_123_the_bibliographies_of_another_vault_are_forgotten() {
-    let (vault, d) = vault_with("forget-a", &[("refs.bib", JABREF)]);
-    let (other, d2) = vault_with("forget-b", &[("refs.bib", CITAVI)]);
+    let (vault, _d) = vault_with("forget-a", &[("refs.bib", JABREF)]);
+    let (other, _d2) = vault_with("forget-b", &[("refs.bib", CITAVI)]);
     let (busy, mut bibs) = (Busy::default(), Bibliographies::default());
     let rel = PathBuf::from("refs.bib");
     let wanted = resolve::wanted(&vault, None, "refs.bib");
@@ -363,8 +350,6 @@ fn edit_123_the_bibliographies_of_another_vault_are_forgotten() {
     finish(&mut bibs, &other, &busy, &[rel.as_path()]);
     let effect = bibs.effect(&wanted);
     assert!(!effect.has_key("Knuth1984") && effect.has_key("Schmidt.2018"), "the same path of another vault is another file");
-    let _ = std::fs::remove_dir_all(&d);
-    let _ = std::fs::remove_dir_all(&d2);
 }
 
 // spec: EDIT-123
@@ -440,5 +425,4 @@ fn edit_123_the_window_reads_the_default_and_the_open_notes_files_and_rebuilds_t
     // another vault forgets the files of this one
     app.bib.reset();
     assert!(!app.bib_default_effect().in_effect());
-    let _ = std::fs::remove_dir_all(&d);
 }

@@ -11,15 +11,33 @@ use std::collections::HashSet;
 use std::sync::atomic::AtomicBool;
 use std::time::Duration;
 
-fn temp_dir(tag: &str) -> PathBuf {
-    let d = std::env::temp_dir().join(format!("shale-docx-{tag}-{}", std::process::id()));
-    let _ = std::fs::remove_dir_all(&d);
-    std::fs::create_dir_all(&d).unwrap();
-    d
+fn temp_dir(tag: &str) -> test_dir::TestDir {
+    test_dir::TestDir::new(&format!("docx-{tag}"))
 }
 
-fn temp_vault(tag: &str) -> Vault {
-    Vault::open(&temp_dir(tag)).unwrap()
+/// A vault that keeps its folder until it is dropped.
+struct TempVault {
+    vault: Vault,
+    // declared last: the folder goes after the vault
+    _dir: test_dir::TestDir,
+}
+
+impl std::ops::Deref for TempVault {
+    type Target = Vault;
+    fn deref(&self) -> &Vault {
+        &self.vault
+    }
+}
+
+impl std::ops::DerefMut for TempVault {
+    fn deref_mut(&mut self) -> &mut Vault {
+        &mut self.vault
+    }
+}
+
+fn temp_vault(tag: &str) -> TempVault {
+    let dir = temp_dir(tag);
+    TempVault { vault: Vault::open(&dir).unwrap(), _dir: dir }
 }
 
 fn fixture(name: &str) -> PathBuf {
@@ -46,12 +64,12 @@ fn month_dir() -> String {
 }
 
 /// Imports the fixture `name` with the real pandoc into a new vault.
-fn import_fixture(tag: &str, name: &str, keep: bool) -> Option<(Vault, Imported)> {
+fn import_fixture(tag: &str, name: &str, keep: bool) -> Option<(TempVault, Imported)> {
     import_file(tag, fixture(name), keep)
 }
 
 /// Imports the Word file at `path` with the real pandoc into a new vault.
-fn import_file(tag: &str, path: PathBuf, keep: bool) -> Option<(Vault, Imported)> {
+fn import_file(tag: &str, path: PathBuf, keep: bool) -> Option<(TempVault, Imported)> {
     let pandoc = real_pandoc()?;
     let mut v = temp_vault(tag);
     let mut items = vec![docx::docx_item(path, Some(pandoc))];
@@ -248,7 +266,6 @@ fn word_files_are_attachments_while_the_setting_is_off_items_with_pandoc_and_att
     assert!(done.errors.is_empty(), "{:?}", done.errors);
     let text = std::fs::read_to_string(v.abs(&done.notes[0])).unwrap();
     assert!(text.contains("type: files") && text.contains("- [[z_media/") && text.contains("Plan.docx]]"), "{text}");
-    let _ = std::fs::remove_dir_all(&src);
 }
 
 /// A stand-in for pandoc, a shell script with this `body`, for the tests of the settings (unix only).
@@ -346,8 +363,6 @@ fn pandoc_runs_in_the_folder_of_the_pictures_and_the_folder_is_renamed_into_plac
     drop((p2, p3));
     let left: Vec<String> = std::fs::read_dir(root.join("z_media/2026/11")).unwrap().flatten().map(|e| e.file_name().to_string_lossy().into_owned()).collect();
     assert_eq!(left, vec!["import_docx_My-Report"], "{left:?}");
-    let _ = std::fs::remove_dir_all(&dir);
-    let _ = std::fs::remove_dir_all(&root);
 }
 
 // spec: IMP-035, IMP-038
@@ -375,7 +390,6 @@ fn without_pictures_and_without_the_original_there_is_no_folder() {
     let folder = format!("{}/import_docx_plain", month_dir());
     assert_eq!(text, format!("---\nsource: \"[[{folder}/plain.docx]]\"\ntags: [work]\n---\n\n### Only text\n"));
     assert!(v.root.join(&folder).join("plain.docx").is_file());
-    let _ = std::fs::remove_dir_all(&dir);
 }
 
 // spec: IMP-035
@@ -397,7 +411,6 @@ fn a_failure_leaves_nothing_in_the_vault_and_names_the_file_and_the_first_line_o
     let done = import(&mut v, &[gone], &options(true));
     assert!(done.errors[0].starts_with("pandoc could not be started"), "{:?}", done.errors);
     assert!(walk_names(&v.root).is_empty());
-    let _ = std::fs::remove_dir_all(&dir);
 }
 
 #[cfg(unix)]
@@ -437,7 +450,6 @@ fn a_run_that_needs_more_than_the_memory_limit_has_the_limit_says_so_in_words_an
     assert!(recorded.trim().ends_with("-M2g"), "the limit is given to the import's pandoc: {recorded}");
     let all = walk_names(&v.root);
     assert!(all.is_empty(), "no note, no folder of the import, no temp folder: {all:?}");
-    let _ = std::fs::remove_dir_all(&dir);
 }
 
 // spec: IMP-035
@@ -458,8 +470,6 @@ fn a_run_that_takes_too_long_is_killed_and_so_is_one_that_is_cancelled() {
     assert_eq!(e, "stopped");
     assert!(!root.join("z_media").exists(), "no hidden folder is left, and no empty folders");
     assert_eq!(docx::TIMEOUT, Duration::from_secs(120), "the limit of IMP-035");
-    let _ = std::fs::remove_dir_all(&dir);
-    let _ = std::fs::remove_dir_all(&root);
 }
 
 // spec: IMP-035, IMP-036
@@ -474,7 +484,6 @@ fn the_version_and_the_search_use_the_program_that_is_chosen() {
     assert!(docx::version(&dir.join("none")).unwrap_err().starts_with("could not start"));
     assert_eq!(docx::locate(&ok.to_string_lossy()), Some(ok.clone()));
     assert_eq!(docx::locate(&dir.join("none").to_string_lossy()), None, "a chosen path that is no file is not replaced by another pandoc");
-    let _ = std::fs::remove_dir_all(&dir);
 }
 
 // spec: IMP-035
@@ -490,7 +499,6 @@ fn a_note_that_cannot_be_written_takes_the_import_folder_out_again() {
     let done = import(&mut v, &[docx::docx_item(docx, Some(pandoc))], &options(true));
     assert!(done.notes.is_empty() && done.errors.len() == 1 && done.errors[0].starts_with("could not write the note for “a.docx”"), "{:?}", done.errors);
     assert!(!v.root.join(format!("{}/import_docx_a", month_dir())).exists(), "the folder was taken out again");
-    let _ = std::fs::remove_dir_all(&dir);
 }
 
 // spec: IMP-040, IMP-041, IMP-042, IMP-044, IMP-046, IMP-039, IMP-045
@@ -648,6 +656,4 @@ fn pandoc_gets_the_tagged_copy_and_when_it_cannot_read_that_the_original() {
     let broken = fake::script(&dir, "pandoc-broken", "echo 'Error: cannot read it' >&2; exit 64");
     let e = docx::prepare(&convert(&broken, &docx, &root, false, docx::TIMEOUT, &cancel), &mut HashSet::new()).unwrap_err();
     assert_eq!(e, "pandoc could not read “red.docx”: Error: cannot read it");
-    let _ = std::fs::remove_dir_all(&dir);
-    let _ = std::fs::remove_dir_all(&root);
 }

@@ -31,3 +31,10 @@ src/fsutil.rs | format!(".shale-tmp-{}-{}", std::process::id() | production: the
 src/fsutil.rs | format!(".shale-tmp-{}-{n}-{nanos:x}", std::process::id()) | production: the temporary name of a write
 src/fsutil.rs | format!("shale-s{}-{}", std::process::id() | production: the short link of a Unix socket path
 src/fsutil.rs | starts_with(&format!("shale-s{}-", std::process::id())) | test of the production link name above, not a test folder
+src/app.rs | shale-demo-{}", std::process::id() | production: the demo vault of a screenshot run, one folder per run
+src/app.rs | std::process::id().to_string() | production: the tag of the data folders (mail, calendars, social, recovery) of a window that does not persist, made by the app itself; mail and calendars add a counter per window
+src/bench/scenarios.rs | shale-bench-{}-{}", std::process::id() | production: the fixtures folder of a benchmark run (removed by `Fixtures::drop`)
+src/bench/scen_features.rs | shale-recovery-{}", std::process::id() | production: the benchmark fills the recovery folder the app looks in, which the app names after its process (app.rs)
+src/fsutil.rs | .shale-tmp-{}-{n}-{nanos:x} | production: the temporary name of a created file
+src/fsutil.rs | let link_name = format!("shale-s{}-{}", std::process::id() | test helper: the name of the short symlink a socket is bound through, made unique by its own counter and removed at once, not a folder
+src/fsutil.rs | starts_with(&format!("shale-s{}-", std::process::id()) | test of the link name above, not a test folder

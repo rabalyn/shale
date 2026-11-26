@@ -1001,7 +1001,7 @@ impl<'a> Fonts<'a> {
         for (name, spec) in &self.system {
             spec.write(&sys, name);
         }
-        let catalogue = Catalogue { vault: Arc::new(scan_vault(&dir)), system: Arc::new(scan_system(Some(std::slice::from_ref(&sys)))), system_ready: true, generation: 1 };
+        let catalogue = Catalogue { vault: Arc::new(scan_vault(&dir)), system: Arc::new(scan_system(Some(std::slice::from_ref(&sys.to_path_buf())))), system_ready: true, generation: 1 };
         let input = FontInput { catalogue, vault: self.settings.clone() };
         let set = tuda_set(SetSettings { accent: "9c".into(), ..self.set.clone() });
         let out = write(&Request {

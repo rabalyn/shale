@@ -54,9 +54,7 @@ fn skip_signatures_off_keeps_the_rule_for_small_inline_pictures() {
 // spec: IMP-060
 #[test]
 fn an_import_brings_only_the_ticked_attachments() {
-    let dir = std::env::temp_dir().join(format!("shale-import-sig-{}", std::process::id()));
-    let _ = std::fs::remove_dir_all(&dir);
-    std::fs::create_dir_all(&dir).unwrap();
+    let dir = test_dir::TestDir::new("import-sig");
     let mut v = Vault::open(&dir).unwrap();
     let item = email_item(mail::parse(&mixed_mail()), ("m.eml".into(), mixed_mail()));
     let o = Options { folder: PathBuf::from("In"), tags: vec![], keep_original: true, keep_docx: true, people_dir: "Adressbuch".into(), header_list: false, cut: Default::default() };
@@ -65,7 +63,6 @@ fn an_import_brings_only_the_ticked_attachments() {
     let text = std::fs::read_to_string(v.abs(&notes[0])).unwrap();
     assert!(text.contains("holiday.png") && !text.contains("firm.png") && !text.contains("smime.p7s"), "{text}");
     assert!(text.contains(".eml"), "the original keeps everything: {text}");
-    let _ = std::fs::remove_dir_all(&v.root);
 }
 
 /// A reply of an HTML mail with a signature of its own and a quote that has one, too.
@@ -76,9 +73,7 @@ fn thread_mail() -> Vec<u8> {
 // spec: IMP-065, IMP-066
 #[test]
 fn imp_065_an_import_cuts_the_signatures_and_the_quoted_mails_the_options_ask_for() {
-    let dir = std::env::temp_dir().join(format!("shale-import-cut-{}", std::process::id()));
-    let _ = std::fs::remove_dir_all(&dir);
-    std::fs::create_dir_all(&dir).unwrap();
+    let dir = test_dir::TestDir::new("import-cut");
     let mut v = Vault::open(&dir).unwrap();
     let mut message = |cut: mail_segments::TextCut, folder: &str| {
         let item = email_item(mail::parse(&thread_mail()), ("m.eml".into(), vec![]));
@@ -94,5 +89,4 @@ fn imp_065_an_import_cuts_the_signatures_and_the_quoted_mails_the_options_ask_fo
     assert!(!skip.contains("Acme GmbH") && !skip.contains("Tel 0301234567") && !skip.contains("Jane Doe"), "both signatures go: {skip}");
     let quotes = message(mail_segments::TextCut { skip_signatures: false, leave_out_quoted: true }, "C");
     assert!(quotes.contains("Friday is fine.") && quotes.contains("Acme GmbH") && !quotes.contains("Can we meet?") && !quotes.contains("wrote:"), "{quotes}");
-    let _ = std::fs::remove_dir_all(&v.root);
 }

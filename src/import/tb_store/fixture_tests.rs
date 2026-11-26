@@ -6,7 +6,7 @@ use super::*;
 use crate::import::tb_fixture_tests::{Kind, Msg, TbFixture};
 
 fn find(fx: &TbFixture, link: &str, name: Option<&str>) -> Result<Vec<Vec<u8>>, String> {
-    find_in(std::slice::from_ref(&fx.root), &[link.to_string()], name)
+    find_in(&[fx.root.to_path_buf()], &[link.to_string()], name)
 }
 
 fn text(raw: &[u8]) -> String {
@@ -23,12 +23,12 @@ fn profiles_are_the_folders_with_a_prefs_file_and_the_root_itself() {
     let fx = TbFixture::new("profiles");
     let second = fx.add_profile("zzz99999.work");
     std::fs::create_dir_all(fx.root.join("Crash Reports")).unwrap();
-    let mut got = profiles(std::slice::from_ref(&fx.root));
+    let mut got = profiles(&[fx.root.to_path_buf()]);
     got.sort();
     assert_eq!(got, vec![fx.profile.clone(), second], "the folder without prefs.js is not a profile");
     // a root that is a profile itself (an old layout) is one too
     std::fs::write(fx.root.join("prefs.js"), "").unwrap();
-    assert!(profiles(std::slice::from_ref(&fx.root)).contains(&fx.root));
+    assert!(profiles(&[fx.root.to_path_buf()]).contains(&fx.root.to_path_buf()));
     // a root that is missing has none
     assert!(profiles(&[fx.root.join("nope")]).is_empty());
     assert!(profiles(&[]).is_empty());
@@ -185,7 +185,7 @@ fn accounts_are_matched_by_host_kind_and_user() {
     let a = fx.account("server1", Kind::Imap, "imap.uni.example", "ada", "ImapMail/ada");
     let b = fx.account("server2", Kind::Imap, "imap.uni.example", "bob", "ImapMail/bob");
     fx.account("server3", Kind::Pop, "imap.uni.example", "ada", "Mail/pop");
-    let r = |link: &str| server_dirs(std::slice::from_ref(&fx.root), &parse_link(link).unwrap());
+    let r = |link: &str| server_dirs(&[fx.root.to_path_buf()], &parse_link(link).unwrap());
     assert_eq!(r("imap-message://ada@IMAP.uni.example/INBOX#1"), vec![a.clone(), b.clone()], "the user's account first, the other as a fallback");
     assert_eq!(r("imap-message://bob@imap.uni.example/INBOX#1")[0], b);
     assert_eq!(r("imap-message://imap.uni.example/INBOX#1"), vec![a, b], "no user in the link: all of that host");
@@ -275,9 +275,9 @@ fn errors_say_what_is_missing() {
     let acc = local(&fx);
     fx.mbox(&acc, &["Inbox"], &[Msg::new("Da", "da")]);
     // no readable link
-    let err = find_in(std::slice::from_ref(&fx.root), &["https://example.org/x".into()], None).unwrap_err();
+    let err = find_in(&[fx.root.to_path_buf()], &["https://example.org/x".into()], None).unwrap_err();
     assert!(err.contains("could not be read") && err.contains("https://example.org/x"), "{err}");
-    assert!(find_in(std::slice::from_ref(&fx.root), &[], None).is_err());
+    assert!(find_in(&[fx.root.to_path_buf()], &[], None).is_err());
     // no profile folder at all
     let err = find_in(&[], &["mailbox-message://nobody@Local%20Folders/Inbox#0".into()], None).unwrap_err();
     assert!(err.contains("profile folder was not found"), "{err}");

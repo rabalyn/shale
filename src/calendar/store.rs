@@ -819,17 +819,15 @@ pub fn file_of(s: &CalendarSource) -> Option<&std::path::Path> {
 pub(crate) mod tests {
     use super::*;
 
-    fn tmp(tag: &str) -> PathBuf {
-        let d = std::env::temp_dir().join(format!("shale-cal-{tag}-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&d);
-        d
+    fn tmp(tag: &str) -> test_dir::TestDir {
+        test_dir::TestDir::new(&format!("cal-{tag}"))
     }
 
     // spec: PERF-005
     #[test]
     fn perf_005_a_range_is_made_once_until_the_events_change_and_few_ranges_are_kept() {
         let dir = tmp("ranges");
-        let mut store = CalendarStore::new(vec![], dir.clone());
+        let mut store = CalendarStore::new(vec![], dir.to_path_buf());
         let src = store.new_local_source("Test", &[]);
         store.set_sources(vec![src.clone()]);
         store.fill_sample(&src.id).unwrap();
@@ -859,7 +857,6 @@ pub(crate) mod tests {
             store.occurrences(today + d, today + d);
         }
         assert_eq!(store.ranges.lock().unwrap().ranges.len(), RANGES_KEPT);
-        let _ = std::fs::remove_dir_all(&dir);
     }
 
     // spec: CAL-001
@@ -868,7 +865,7 @@ pub(crate) mod tests {
         let dir = default_local_dir();
         assert!(dir.ends_with(std::path::Path::new("shale").join("calendars")), "{}", dir.display());
         assert_eq!(dir.parent().and_then(|p| p.parent()), crate::userdirs::config_dir().as_deref().or(Some(&std::env::temp_dir())));
-        let store = CalendarStore::new(vec![], dir.clone());
+        let store = CalendarStore::new(vec![], dir.to_path_buf());
         // a new local calendar is one .ics file of that folder
         let src = store.new_local_source("Home", &[]);
         let SourceKind::Local { file } = &src.kind else { panic!("{src:?}") };
@@ -880,7 +877,7 @@ pub(crate) mod tests {
     #[test]
     fn local_calendar_sample_add_delete() {
         let dir = tmp("local");
-        let mut store = CalendarStore::new(vec![], dir.clone());
+        let mut store = CalendarStore::new(vec![], dir.to_path_buf());
         let src = store.new_local_source("Test", &[]);
         store.set_sources(vec![src.clone()]);
         let n = store.fill_sample(&src.id).unwrap();
@@ -895,7 +892,7 @@ pub(crate) mod tests {
         let busy = store.occurrences(today + 2, today + 2);
         assert!(busy.len() >= 10, "the busy day is busy");
         // a reload from the file gives the same events
-        let mut again = CalendarStore::new(vec![src.clone()], dir.clone());
+        let mut again = CalendarStore::new(vec![src.clone()], dir.to_path_buf());
         again.reload_local();
         assert_eq!(again.events[&src.id].len(), store.events[&src.id].len());
         // add and delete
@@ -911,7 +908,6 @@ pub(crate) mod tests {
         off.enabled = false;
         store.set_sources(vec![off]);
         assert!(store.occurrences(today, today).is_empty());
-        let _ = std::fs::remove_dir_all(&dir);
     }
 
     pub(crate) fn wait(j: &Job) -> Result<String, String> {
@@ -970,7 +966,8 @@ pub(crate) mod tests {
         b.sync_minutes = 30;
         let mut off = dav_source("off", "http://127.0.0.1:1/c/".into());
         off.sync_minutes = 0;
-        let mut store = CalendarStore::new(vec![a, b, off], tmp("timers"));
+        let _dir = tmp("timers");
+        let mut store = CalendarStore::new(vec![a, b, off], _dir.to_path_buf());
         let now = Instant::now();
         assert_eq!(store.due_sources(now).len(), 3, "never loaded: all are due");
         store.last_sync.insert("a".into(), now);
@@ -1003,7 +1000,7 @@ pub(crate) mod tests {
             }
         });
         let local_dir = tmp("move");
-        let mut store = CalendarStore::new(vec![], local_dir);
+        let mut store = CalendarStore::new(vec![], local_dir.to_path_buf());
         let local = store.new_local_source("Home", &[]);
         store.set_sources(vec![local.clone(), dav_source("rw", format!("{base}/rw/")), dav_source("ro", format!("{base}/ro/"))]);
         // a local event
@@ -1045,7 +1042,8 @@ pub(crate) mod tests {
             }
             (207, r#"<d:multistatus xmlns:d="DAV:"/>"#.to_string())
         });
-        let mut store = CalendarStore::new(vec![], tmp("again"));
+        let _dir = tmp("again");
+        let mut store = CalendarStore::new(vec![], _dir.to_path_buf());
         store.set_sources(vec![dav_source("a", format!("{base}/a/"))]);
         // saved while the first load is still running
         store.after_write(&["a".to_string()]);
@@ -1082,7 +1080,8 @@ pub(crate) mod tests {
             sync_minutes: DEFAULT_SYNC_MINUTES,
             kind: SourceKind::Caldav { url: format!("{base}/calendars/ada/work/"), username: "ada".into(), password: "x".into() },
         };
-        let mut store = CalendarStore::new(vec![src], tmp("dav"));
+        let _dir = tmp("dav");
+        let mut store = CalendarStore::new(vec![src], _dir.to_path_buf());
         store.refresh_remote();
         for _ in 0..200 {
             if store.poll() {
@@ -1112,7 +1111,8 @@ pub(crate) mod tests {
             }
         }
         });
-        let mut store = CalendarStore::new(vec![], tmp("ctag"));
+        let _dir = tmp("ctag");
+        let mut store = CalendarStore::new(vec![], _dir.to_path_buf());
         store.set_sources(vec![dav_source("ro", format!("{base}/ro/"))]);
         let settle = |store: &mut CalendarStore| {
             for _ in 0..300 {
@@ -1155,7 +1155,8 @@ pub(crate) mod tests {
             }
         }
         });
-        let mut store = CalendarStore::new(vec![], tmp("edit-resync"));
+        let _dir = tmp("edit-resync");
+        let mut store = CalendarStore::new(vec![], _dir.to_path_buf());
         let src = dav_source("w", format!("{base}/w/"));
         store.set_sources(vec![src.clone()]);
         let settle = |store: &mut CalendarStore| {
@@ -1192,7 +1193,8 @@ pub(crate) mod tests {
             "PUT" => (204, "ETag: \"v2\"\r\n".into(), String::new()),
             _ => (404, String::new(), String::new()),
         });
-        let mut store = CalendarStore::new(vec![], tmp("etag"));
+        let _dir = tmp("etag");
+        let mut store = CalendarStore::new(vec![], _dir.to_path_buf());
         store.sources = vec![dav_source("a", format!("{base}/a/"))];
         let e = Event { uid: "u".into(), summary: "U".into(), start: 1_800_000_000, end: 1_800_001_800, href: Some(format!("{base}/a/u.ics")), etag: Some("\"v1\"".into()), ..Default::default() };
         store.events.insert("a".into(), vec![e.clone()]);
@@ -1227,7 +1229,8 @@ pub(crate) mod tests {
         if !t::zone_known("Europe/Berlin") {
             return; // no zoneinfo on this system
         }
-        let mut store = CalendarStore::new(vec![], tmp("one-date"));
+        let _dir = tmp("one-date");
+        let mut store = CalendarStore::new(vec![], _dir.to_path_buf());
         let src = store.new_local_source("Home", &[]);
         let file = file_of(&src).unwrap().to_path_buf();
         std::fs::create_dir_all(file.parent().unwrap()).unwrap();
@@ -1283,7 +1286,8 @@ pub(crate) mod tests {
             }
             (404, String::new())
         });
-        let mut store = CalendarStore::new(vec![], tmp("dav-lossless"));
+        let _dir = tmp("dav-lossless");
+        let mut store = CalendarStore::new(vec![], _dir.to_path_buf());
         store.set_sources(vec![dav_source("work", format!("{base}/work/"))]);
         let mut evs = ics::parse_ics(ics::tests::RICH);
         for e in &mut evs {
@@ -1349,7 +1353,8 @@ pub(crate) mod tests {
     // spec: CAL-011, CAL-017
     #[test]
     fn a_deleted_event_is_kept_in_the_calendar_trash() {
-        let mut store = CalendarStore::new(vec![], tmp("trash"));
+        let _dir = tmp("trash");
+        let mut store = CalendarStore::new(vec![], _dir.to_path_buf());
         let src = store.new_local_source("Home", &[]);
         store.set_sources(vec![src.clone()]);
         let e = Event { uid: "a/b".into(), summary: "Dentist".into(), start: 1_800_000_000, end: 1_800_003_600, ..Default::default() };
@@ -1379,8 +1384,8 @@ pub(crate) mod tests {
         // a copy that cannot be written stops the delete
         wait(&store.save_event(&src.id, e.clone(), None, None).unwrap()).unwrap();
         store.reload_local();
-        let blocked = tmp("trash-blocked");
-        std::fs::create_dir_all(blocked.parent().unwrap()).unwrap();
+        let blocked_dir = tmp("trash-blocked");
+        let blocked = blocked_dir.join("trash");
         std::fs::write(&blocked, b"a file, not a folder").unwrap();
         store.trash_dir = blocked;
         let err = wait(&store.delete_event(&src.id, e, None).unwrap()).unwrap_err();
@@ -1395,7 +1400,8 @@ pub(crate) mod tests {
         if !t::zone_known("Europe/Berlin") {
             return;
         }
-        let mut store = CalendarStore::new(vec![], tmp("trash-one"));
+        let _dir = tmp("trash-one");
+        let mut store = CalendarStore::new(vec![], _dir.to_path_buf());
         let src = store.new_local_source("Home", &[]);
         let file = file_of(&src).unwrap().to_path_buf();
         std::fs::create_dir_all(file.parent().unwrap()).unwrap();
@@ -1442,7 +1448,8 @@ pub(crate) mod tests {
             return;
         }
         let (base, entered, release) = held_server("/a/");
-        let mut store = CalendarStore::new(vec![], tmp("job033"));
+        let _dir = tmp("job033");
+        let mut store = CalendarStore::new(vec![], _dir.to_path_buf());
         let busy = store.busy.clone();
         store.set_sources(vec![dav_source("a", format!("{base}/a/")), dav_source("b", format!("{base}/b/"))]);
         entered.recv_timeout(Duration::from_secs(20)).expect("the first request of calendar a is on its way");
@@ -1476,7 +1483,8 @@ pub(crate) mod tests {
             return;
         }
         let (base, entered, release) = held_server("/a/");
-        let mut store = CalendarStore::new(vec![dav_source("a", format!("{base}/a/"))], tmp("job033-quiet"));
+        let _dir = tmp("job033-quiet");
+        let mut store = CalendarStore::new(vec![dav_source("a", format!("{base}/a/"))], _dir.to_path_buf());
         let busy = store.busy.clone();
         // a calendar that was never loaded is due: `poll` starts it, as the timer does
         store.poll();

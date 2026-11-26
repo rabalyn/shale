@@ -266,7 +266,7 @@ fn job_008_work_started_before_its_view_exists_is_shown_by_the_view_through_the_
 #[test]
 fn job_015_the_mail_view_shows_the_check_of_the_index_with_a_spinner_while_its_task_runs() {
     use crate::mail::ui::{StoreState, MAIL_INDEX as CHECK};
-    let (mut app, mut h, dir) = window("mail-index");
+    let (mut app, mut h, _dir) = window("mail-index");
     app.show_view(crate::app::View::Mail, false);
     app.mail.store = StoreState::Opening;
     let task = app.busy.begin(CHECK, "Checking the mail index…").expect("the registry of the window is the mail view's");
@@ -277,22 +277,19 @@ fn job_015_the_mail_view_shows_the_check_of_the_index_with_a_spinner_while_its_t
     h.frames(&mut app, 3);
     assert!(painted_at(&h, "Checking the mail index…").is_none());
     assert!(painted_at(&h, "Opening the local mail copy…").is_some(), "no task: the plain line");
-    let _ = std::fs::remove_dir_all(&dir);
 }
 
 // spec: JOB-015
 #[test]
 fn job_015_the_store_opens_at_start_when_there_is_an_account_though_the_mail_view_is_not_open() {
-    let dir = std::env::temp_dir().join(format!("shale-busy-mail-start-{}", std::process::id()));
-    let _ = std::fs::remove_dir_all(&dir);
+    let dir = test_dir::TestDir::new("busy-mail-start");
     crate::vault::write_sample_vault(&dir).unwrap();
-    let mut app = ShaleApp::build(Options { screenshot: None, vault: Some(dir.clone()), view: None, keys: None }, false);
+    let mut app = ShaleApp::build(Options { screenshot: None, vault: Some(dir.to_path_buf()), view: None, keys: None }, false);
     app.cfg.mail_accounts = vec![crate::config::MailAccount { id: "a".into(), ..Default::default() }];
     assert!(!app.tabbar.tabs.iter().any(|t| t.view == crate::app::View::Mail));
     let mut h = Headless::new();
     h.frames(&mut app, 1);
     assert!(!matches!(app.mail.store, crate::mail::ui::StoreState::Closed), "the first frame starts the open");
-    let _ = std::fs::remove_dir_all(&dir);
 }
 
 // spec: JOB-016
@@ -315,14 +312,12 @@ fn job_016_the_mail_view_shows_the_rebuild_of_the_index_with_a_spinner_and_cance
     h.frames(&mut app, 3);
     assert!(painted_at(&h, "Rebuilding the mail index…").is_none());
     assert!(painted_at(&h, "Rebuilding the mail index from the message files…").is_some(), "no task: the plain line");
-    let _ = std::fs::remove_dir_all(&dir);
 }
 
-fn window(tag: &str) -> (ShaleApp, Headless, std::path::PathBuf) {
-    let dir = std::env::temp_dir().join(format!("shale-busy-{tag}-{}", std::process::id()));
-    let _ = std::fs::remove_dir_all(&dir);
+fn window(tag: &str) -> (ShaleApp, Headless, test_dir::TestDir) {
+    let dir = test_dir::TestDir::new(&format!("busy-{tag}"));
     crate::vault::write_sample_vault(&dir).unwrap();
-    let mut app = ShaleApp::build(Options { screenshot: None, vault: Some(dir.clone()), view: None, keys: None }, false);
+    let mut app = ShaleApp::build(Options { screenshot: None, vault: Some(dir.to_path_buf()), view: None, keys: None }, false);
     let mut h = Headless::new();
     h.frames(&mut app, 4);
     (app, h, dir)
@@ -335,7 +330,7 @@ fn painted_at(h: &Headless, text: &str) -> Option<Pos2> {
 // spec: JOB-007
 #[test]
 fn job_007_the_indicator_sits_top_right_of_the_editor_pane_lists_the_tasks_and_cancels_from_the_list() {
-    let (mut app, mut h, dir) = window("indicator");
+    let (mut app, mut h, _dir) = window("indicator");
     assert!(painted_at(&h, "Syncing with git…").is_none() && !h.text.iter().any(|(t, _)| t.contains("running")), "nothing runs: no indicator");
     let _sync = app.busy.begin(SYNC, "Syncing with git…").unwrap();
     h.frames(&mut app, 3);
@@ -360,13 +355,12 @@ fn job_007_the_indicator_sits_top_right_of_the_editor_pane_lists_the_tasks_and_c
     drop(_sync);
     h.frames(&mut app, 4);
     assert!(painted_at(&h, "Exporting PDF…").is_none() && !h.text.iter().any(|(t, _)| t.contains("running") || t == "Syncing with git…"), "the indicator is gone with the work: {:?}", h.text);
-    let _ = std::fs::remove_dir_all(&dir);
 }
 
 // spec: JOB-007
 #[test]
 fn job_007_a_click_pins_the_list_open_and_the_indicator_follows_the_rightmost_pane() {
-    let (mut app, mut h, dir) = window("pinned");
+    let (mut app, mut h, _dir) = window("pinned");
     let _t = app.busy.begin(SYNC, "Syncing with git…").unwrap();
     app.open_in_split_right(crate::app::View::Note("Ideas.md".into()));
     h.frames(&mut app, 4);
@@ -382,7 +376,6 @@ fn job_007_a_click_pins_the_list_open_and_the_indicator_follows_the_rightmost_pa
     h.frame(&mut app, vec![Event::PointerMoved(Pos2::new(5.0, 5.0))]);
     h.frames(&mut app, 3);
     assert!(!h.text.iter().any(|(t, _)| t.ends_with(" s")), "a second click closes it");
-    let _ = std::fs::remove_dir_all(&dir);
 }
 
 // spec: JOB-007
@@ -444,7 +437,6 @@ fn job_021_the_mail_view_lists_each_running_sync_with_its_own_cancel_and_says_a_
     h.frames(&mut app, 3);
     assert!(painted_at(&h, "Syncing Work…").is_none());
     assert!(h.text.iter().any(|(t, _)| t.starts_with("Sync stopped")), "{:?}", h.text);
-    let _ = std::fs::remove_dir_all(&dir);
 }
 
 // spec: JOB-022

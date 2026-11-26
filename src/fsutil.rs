@@ -794,7 +794,8 @@ mod tests {
     #[test]
     fn a_socket_is_bound_at_a_long_path_through_a_short_link() {
         use std::os::unix::fs::FileTypeExt;
-        let long = std::env::temp_dir().join(format!("shale-sock-test-{}-{}", std::process::id(), "x".repeat(120))).join("inner");
+        let dir = test_dir::TestDir::new("sock-test");
+        let long = dir.join("x".repeat(120)).join("inner");
         fs::create_dir_all(&long).unwrap();
         let path = long.join("s");
         assert!(path.as_os_str().len() > 120, "longer than any socket path may be");
@@ -804,13 +805,12 @@ mod tests {
         drop(listener);
         let leftovers = fs::read_dir("/tmp").unwrap().flatten().filter(|e| e.file_name().to_string_lossy().starts_with(&format!("shale-s{}-", std::process::id()))).count();
         assert_eq!(leftovers, 0, "the link is gone");
-        fs::remove_dir_all(long.parent().unwrap()).unwrap();
     }
 
     // spec: DATA-012
     #[test]
     fn a_lock_file_can_be_taken_once_and_again_after_it_is_dropped() {
-        let dir = std::env::temp_dir().join(format!("shale-lock-test-{}", std::process::id()));
+        let dir = test_dir::TestDir::new("lock-test");
         let path = dir.join("sub").join("instance.lock");
         let first = try_lock_file(&path).unwrap();
         assert!(first.is_some());
@@ -832,7 +832,6 @@ mod tests {
             }
         };
         assert!(again.is_some(), "the lock is free after the first is dropped");
-        let _ = fs::remove_dir_all(&dir);
     }
 
     #[test]
@@ -854,7 +853,6 @@ mod tests {
         }
         open_private_log(&p, false).unwrap();
         assert_eq!(fs::read_to_string(&p).unwrap(), "", "started empty");
-        let _ = fs::remove_dir_all(&d);
     }
 
     /// A small deterministic random generator, so the tests need no extra crate.
@@ -880,10 +878,8 @@ mod tests {
         }
     }
 
-    fn tmp(tag: &str) -> PathBuf {
-        let d = std::env::temp_dir().join(format!("shale-fsutil-{tag}-{}", std::process::id()));
-        let _ = fs::remove_dir_all(&d);
-        fs::create_dir_all(&d).unwrap();
+    fn tmp(tag: &str) -> test_dir::TestDir {
+        let d = test_dir::TestDir::new(&format!("fsutil-{tag}"));
         d
     }
 
@@ -906,7 +902,6 @@ mod tests {
         write_atomic(&p, b"x").unwrap();
         assert_eq!(fs::read(&p).unwrap(), b"x");
         assert_eq!(names(&d), vec!["a.md"]);
-        let _ = fs::remove_dir_all(&d);
     }
 
     // spec: DATA-004
@@ -930,7 +925,6 @@ mod tests {
             }
         }
         assert_eq!(names(&d).len(), paths.len(), "no temporary files left: {:?}", names(&d));
-        let _ = fs::remove_dir_all(&d);
     }
 
     // spec: DATA-004
@@ -942,7 +936,6 @@ mod tests {
             write_atomic(&p, &data).unwrap();
             assert_eq!(read(&p).unwrap(), data);
         }
-        let _ = fs::remove_dir_all(&d);
     }
 
     // spec: DATA-004
@@ -968,7 +961,6 @@ mod tests {
         let mode = fs::metadata(&n).unwrap().permissions().mode() & 0o777;
         assert_eq!(mode & 0o111, 0);
         assert_eq!(mode & 0o600, 0o600);
-        let _ = fs::remove_dir_all(&d);
     }
 
     // spec: DATA-004, DATA-014
@@ -990,7 +982,6 @@ mod tests {
         fs::set_permissions(&w, fs::Permissions::from_mode(0o644)).unwrap();
         write_atomic_private(&w, b"y").unwrap();
         assert_eq!(fs::metadata(&w).unwrap().permissions().mode() & 0o777, 0o600);
-        let _ = fs::remove_dir_all(&d);
     }
 
     // spec: DATA-004
@@ -1011,7 +1002,6 @@ mod tests {
             assert_eq!(fs::read(&p).unwrap(), b"precious");
             assert_eq!(names(&d), vec!["a.md"]);
         }
-        let _ = fs::remove_dir_all(&d);
     }
 
     // spec: DATA-004
@@ -1030,7 +1020,6 @@ mod tests {
         assert!(write_atomic(&sub, b"x").is_err());
         assert_eq!(fs::read(sub.join("inside")).unwrap(), b"keep");
         assert_eq!(names(&d), vec!["folder"]);
-        let _ = fs::remove_dir_all(&d);
     }
 
     // spec: DATA-004
@@ -1045,7 +1034,6 @@ mod tests {
         write_atomic(&link, b"new").unwrap();
         assert!(fs::symlink_metadata(&link).unwrap().file_type().is_symlink());
         assert_eq!(fs::read(&real).unwrap(), b"new");
-        let _ = fs::remove_dir_all(&d);
     }
 
     // spec: DATA-004
@@ -1072,7 +1060,6 @@ mod tests {
         assert!(f.is_dir());
         create_new(&d.join("empty"), b"").unwrap();
         assert_eq!(fs::read(d.join("empty")).unwrap(), b"");
-        let _ = fs::remove_dir_all(&d);
     }
 
     // spec: DATA-004, DATA-013
@@ -1092,7 +1079,6 @@ mod tests {
         assert_eq!(data.len(), 1000);
         assert!(data.iter().all(|b| *b == data[0]));
         assert_eq!(names(&d), vec!["a.md"]);
-        let _ = fs::remove_dir_all(&d);
     }
 
     // spec: DATA-004
@@ -1108,7 +1094,6 @@ mod tests {
         assert!(copy_new(&d.join("missing"), &d.join("other")).is_err());
         assert!(!d.join("other").exists());
         assert_eq!(names(&d), vec!["dest", "src"]);
-        let _ = fs::remove_dir_all(&d);
     }
 
     // spec: DATA-004, DATA-013
@@ -1135,7 +1120,6 @@ mod tests {
         rename_noreplace(&d.join("dir1"), &d.join("dir3")).unwrap();
         assert!(d.join("dir3").is_dir() && !d.join("dir1").exists());
         assert!(rename_noreplace(&d.join("missing"), &d.join("x")).is_err());
-        let _ = fs::remove_dir_all(&d);
     }
 
     // spec: DATA-013, NET-005
@@ -1173,7 +1157,6 @@ mod tests {
             assert!(is_case_only_rename(&d.join("PLAN.md"), &d.join("plan.md")));
             println!("this file system ignores letter case: the part with two files that differ in it is skipped");
         }
-        let _ = fs::remove_dir_all(&d);
     }
 
     // spec: DATA-013
@@ -1191,7 +1174,6 @@ mod tests {
         create_new(&a, b"A2").unwrap();
         assert_eq!(rename_noreplace(&a, &b).unwrap_err().kind(), io::ErrorKind::AlreadyExists);
         assert_eq!(fs::read(&b).unwrap(), b"A");
-        let _ = fs::remove_dir_all(&d);
     }
 
     // spec: DATA-013
@@ -1245,7 +1227,6 @@ mod tests {
         assert_eq!(rename_noreplace_fallback(&d.join("missing"), &d.join("y")).unwrap_err().kind(), io::ErrorKind::NotFound);
         assert_eq!(rename_noreplace_fallback(&d.join("b"), &d.join("nodir/z")).unwrap_err().kind(), io::ErrorKind::NotFound);
         assert_eq!(fs::read(d.join("b")).unwrap(), b"B");
-        let _ = fs::remove_dir_all(&d);
     }
 
     // spec: DATA-004
@@ -1257,7 +1238,6 @@ mod tests {
         fs::write(d.join("backup.sqlite"), "data").unwrap();
         sync_file(&d.join("backup.sqlite")).unwrap();
         assert!(sync_file(&d.join("missing.sqlite")).unwrap_err().to_string().contains("missing.sqlite"));
-        let _ = fs::remove_dir_all(&d);
     }
 
     // spec: DATA-013
@@ -1274,7 +1254,6 @@ mod tests {
         assert_eq!(rename_noreplace(&d.join("again"), &d.join("old")).unwrap_err().kind(), io::ErrorKind::AlreadyExists);
         assert_eq!(fs::read(d.join("old")).unwrap(), b"new");
         assert_eq!(fs::read(d.join("again")).unwrap(), b"again");
-        let _ = fs::remove_dir_all(&d);
     }
 
     // spec: DATA-014
@@ -1308,7 +1287,6 @@ mod tests {
             winacl::assert_owner_only(path);
         }
         let _ = fs::remove_dir(&root);
-        let _ = fs::remove_dir_all(&d);
     }
 
     // spec: DATA-014
@@ -1362,7 +1340,6 @@ mod tests {
         let plain = d.join("plain.md");
         write_atomic(&plain, b"note").unwrap();
         assert!(!winacl::entries(&plain).0, "an ordinary file keeps the list of its place");
-        let _ = fs::remove_dir_all(&d);
     }
 
     // spec: DATA-004, DATA-010
@@ -1382,7 +1359,6 @@ mod tests {
         assert_eq!(read_to_string(d.join("ok.md")).unwrap(), "Müll");
         fs::write(d.join("empty.md"), "").unwrap();
         assert_eq!(read_to_string(d.join("empty.md")).unwrap(), "");
-        let _ = fs::remove_dir_all(&d);
     }
 
     // spec: DATA-004, DATA-013
@@ -1430,7 +1406,6 @@ mod tests {
         let last = fs::read(&*p).unwrap();
         assert!(contents.contains(&last));
         assert_eq!(names(&d), vec!["shared.md"], "no temporary files left");
-        let _ = fs::remove_dir_all(&d);
     }
 
     #[test]
@@ -1443,7 +1418,6 @@ mod tests {
             assert!(seen.insert(p.clone()));
             files.push((f, p));
         }
-        let _ = fs::remove_dir_all(&d);
     }
 
     /// The lines (1-based, trimmed) of one source file that call a file function DATA-010 bans. Code compiled

@@ -12,12 +12,9 @@ use std::process::{Command, Stdio};
 
 const PASSPHRASE: &str = "correct horse battery staple";
 
-fn unique(tag: &str) -> PathBuf {
-    let n = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_nanos() % 1_000_000;
+fn unique(tag: &str) -> test_dir::TestDir {
     // short: the path of an agent's socket may have 107 bytes at most
-    let d = std::env::temp_dir().join(format!("shale-{tag}-{}-{n}", std::process::id()));
-    std::fs::create_dir_all(&d).unwrap();
-    d
+    test_dir::TestDir::new(tag)
 }
 
 /// A key pair made by the real `ssh-keygen`, with this passphrase (empty: none).
@@ -175,7 +172,6 @@ fn sync_078_a_key_with_a_passphrase_is_told_from_one_without_by_the_real_ssh_key
     assert_eq!(diagnose::key_encrypted(&git, &d.join("missing")), None);
     std::fs::write(d.join("junk"), "not a key\n").unwrap();
     assert_eq!(diagnose::key_encrypted(&git, &d.join("junk")), None);
-    let _ = std::fs::remove_dir_all(&d);
 }
 
 // spec: SYNC-078
@@ -194,7 +190,6 @@ fn sync_078_the_agent_is_asked_with_the_real_ssh_add_and_its_list_is_compared_wi
     // no agent at that socket
     assert_eq!(diagnose::agent_keys(&git_with(&d.join("nobody.sock"), None)), None);
     drop(agent);
-    let _ = std::fs::remove_dir_all(&d);
 }
 
 // spec: SYNC-078, SYNC-079
@@ -245,7 +240,6 @@ fn sync_078_gather_looks_only_at_an_ssh_key_failure_and_finds_the_locked_key() {
     agent.add(&default, PASSPHRASE);
     assert!(facts(&git, &home, DENIED).agent_has_key);
     drop(agent);
-    let _ = std::fs::remove_dir_all(&d);
 }
 
 // spec: SYNC-077
@@ -265,7 +259,6 @@ fn sync_077_git_passes_the_agent_socket_on_to_ssh_and_ssh_never_asks() {
     // the command of a chosen key never prompts for a passphrase or a host
     let cmd = ssh::ssh_command(Some(Path::new("/k/id")), false).unwrap();
     assert!(cmd.contains("BatchMode=yes") && !cmd.contains("passphrase"), "{cmd}");
-    let _ = std::fs::remove_dir_all(&d);
 }
 
 /// A web server that answers every request like a proxy that wants a browser sign-in: a redirect
@@ -310,5 +303,4 @@ fn sync_079_a_login_page_instead_of_git_is_told_from_the_real_output_of_git() {
     let pushed = git.run(&v, &[OsStr::new("push"), OsStr::new("origin"), OsStr::new("HEAD:refs/heads/main")]).unwrap();
     assert!(!pushed.ok);
     assert_eq!(diagnose::diagnose(&pushed.stderr, &Facts::default()), Problem::LoginPage, "{}", pushed.stderr);
-    let _ = std::fs::remove_dir_all(&d);
 }
