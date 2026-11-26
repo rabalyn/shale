@@ -18,7 +18,6 @@ use std::path::Path;
 const NOT_A_BUTTON: &[(&str, &str)] = &[
     (crate::panels::EMPTY_LIST_SPACE, "empty space below the file list: only a right-click opens its menu, a click does nothing"),
     (crate::reader::TEXT_WITH_LINKS, "a paragraph: the links inside it are the buttons, and `follow_span` shows the hand over one"),
-    ("Close window", "the close button of a dialog's title bar is egui's own and sets no cursor; replacing the title bar is rabalyn/shale#696"),
     (crate::graph::CANVAS, "the graph's drawing area: dragging pans it and a click on a node opens it, the cursor is its own"),
 ];
 

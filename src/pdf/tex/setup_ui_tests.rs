@@ -125,7 +125,7 @@ fn a_missing_tex_is_explained_in_plain_words_and_installing_shows_progress_and_c
     let (tx, rx) = std::sync::mpsc::channel();
     t.app.tex.inject(TaskKind::Install, handle.clone(), rx);
     assert!(t.shows("Installing TeX Live…") && t.shows("Cancel") && !t.shows("Install (about"), "{:?}", t.painted());
-    t.click("Cancel");
+    t.click_topmost("Cancel");
     assert!(handle.cancelled());
     drop(tx);
     t.wait_for_job();

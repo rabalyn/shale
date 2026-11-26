@@ -96,6 +96,17 @@ impl Headless {
         out
     }
 
+    /// The topmost of the widgets with this accessibility label (a window's own button above the
+    /// "Cancel" of its footer): the label's order in the tree is not the order on the screen.
+    pub fn find_label_topmost(&mut self, app: &mut ShaleApp, label: &str) -> Rect {
+        self.ctx.enable_accesskit();
+        let mut out = self.frame(app, vec![]);
+        let tree = out.platform_output.accesskit_update.take().expect("accessibility is on");
+        let top = tree.nodes.iter().filter(|(_, n)| n.label() == Some(label)).filter_map(|(_, n)| n.bounds()).min_by(|a, b| a.y0.total_cmp(&b.y0));
+        let b = top.unwrap_or_else(|| panic!("no {label:?} on screen"));
+        Rect::from_min_max(Pos2::new(b.x0 as f32, b.y0 as f32), Pos2::new(b.x1 as f32, b.y1 as f32))
+    }
+
     /// The place of a widget with this accessibility label (an icon button: its tooltip), if it is on screen.
     pub fn try_label(&mut self, app: &mut ShaleApp, label: &str) -> Option<Rect> {
         self.ctx.enable_accesskit();
