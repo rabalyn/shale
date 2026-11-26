@@ -180,11 +180,15 @@ jobs:
       - name: Clippy
         run: cargo clippy --all-targets --locked -- -D warnings
 
+      # the Matrix client is a cargo feature that is off in a dev build (CHAT-008)
+      - name: Clippy with the Matrix client
+        run: cargo clippy --all-targets --locked --features matrix -- -D warnings
+
       - name: Build
-        run: cargo build --release --locked
+        run: cargo build --release --locked --features matrix
 
       - name: Test
-        run: cargo test --release --locked
+        run: cargo test --release --locked --features matrix
 
       # the same package and checksum as the GitHub release build, checked here so a broken
       # packaging step shows up before a release tag
@@ -347,7 +351,7 @@ jobs:
 
       - name: Measure the coverage
         run: |
-          cargo llvm-cov --locked --lcov --output-path lcov.info
+          cargo llvm-cov --locked --features matrix --lcov --output-path lcov.info
           cargo llvm-cov report
 
       - name: Check the coverage against the baseline

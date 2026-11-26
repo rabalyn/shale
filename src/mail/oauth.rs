@@ -263,7 +263,7 @@ pub fn base64url(data: &[u8]) -> String {
 }
 
 pub fn sha256(data: &[u8]) -> Vec<u8> {
-    let suite = rustls::crypto::ring::cipher_suite::TLS13_AES_128_GCM_SHA256;
+    let suite = rustls::crypto::aws_lc_rs::cipher_suite::TLS13_AES_128_GCM_SHA256;
     match suite.tls13() {
         Some(s) => s.common.hash_provider.hash(data).as_ref().to_vec(),
         None => Vec::new(),
@@ -273,7 +273,7 @@ pub fn sha256(data: &[u8]) -> Vec<u8> {
 /// Random bytes from the operating system's generator (through the TLS library's provider).
 pub fn random_bytes(n: usize) -> Result<Vec<u8>, OAuthError> {
     let mut buf = vec![0u8; n];
-    rustls::crypto::ring::default_provider().secure_random.fill(&mut buf).map_err(|_| OAuthError::Local("no secure random numbers available".into()))?;
+    rustls::crypto::aws_lc_rs::default_provider().secure_random.fill(&mut buf).map_err(|_| OAuthError::Local("no secure random numbers available".into()))?;
     Ok(buf)
 }
 
