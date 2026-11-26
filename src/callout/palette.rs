@@ -1,0 +1,49 @@
+//! The colours of the callout types, derived from the palette of the theme (CFG-085).
+
+use super::Kind;
+use crate::theme::Palette;
+use crate::themes::{contrast, lift_all, mix, TEXT_CONTRAST};
+use eframe::egui::Color32;
+
+/// The most of its colour the tint of a box has over the background of the window.
+const SHARE: f32 = 0.12;
+/// The contrast the bar has against the backgrounds (a part of the window, WCAG 2).
+pub const BAR_CONTRAST: f32 = 3.0;
+
+/// The three colours of a type in one theme.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Tokens {
+    /// the bar at the left of the box and the icon
+    pub bar: Color32,
+    /// the background of the box
+    pub tint: Color32,
+    /// the title, on the tint
+    pub title: Color32,
+}
+
+/// The hue of a type: a colour of the palette, or a mix of two.
+fn hue(p: &Palette, kind: Kind) -> Color32 {
+    match kind {
+        Kind::Note | Kind::Info | Kind::Carousel => p.link,
+        Kind::Abstract | Kind::Tip => p.syntax_operator,
+        Kind::Todo => p.accent,
+        Kind::Success => p.good,
+        Kind::Question => p.warn,
+        Kind::Warning => mix(p.warn, p.link_missing, 0.5),
+        Kind::Failure => mix(p.link_missing, p.quote, 0.4),
+        Kind::Danger => p.link_missing,
+        Kind::Bug => mix(p.link_missing, p.syntax_keyword, 0.5),
+        Kind::Example => p.syntax_keyword,
+        Kind::Quote => p.quote,
+    }
+}
+
+/// The colours of `kind` in the theme `p`.
+pub fn tokens(p: &Palette, kind: Kind) -> Tokens {
+    let toward = if p.dark { Color32::WHITE } else { Color32::BLACK };
+    let bar = lift_all(hue(p, kind), &[p.bg_primary, p.bg_secondary], toward, BAR_CONTRAST);
+    // less of the bar's colour, in steps of a twentieth, until the text reads on the tint
+    let tint = (0..=20).map(|k| mix(p.bg_primary, bar, SHARE * (1.0 - k as f32 / 20.0))).find(|t| contrast(p.text, *t) >= TEXT_CONTRAST).unwrap_or(p.bg_primary);
+    let title = lift_all(bar, &[tint], toward, TEXT_CONTRAST);
+    Tokens { bar, tint, title }
+}

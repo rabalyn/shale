@@ -1,0 +1,285 @@
+//! The callout syntax and model (EDIT-158), the colours of the types (CFG-085) and their icons (EDIT-161).
+
+use super::icons::{self, segments, Seg, GRID};
+use super::model::{find, Callout};
+use super::palette::{tokens, BAR_CONTRAST};
+use super::{parse_head, Fold, Kind};
+use crate::theme::Palette;
+use crate::themes::{contrast, Themes, TEXT_CONTRAST};
+use crate::thesis::Lang;
+use eframe::egui::{self, Color32, Pos2, RawInput, Rect};
+
+fn one(text: &str) -> Callout {
+    let found = find(text);
+    assert_eq!(found.len(), 1, "{text:?}: {found:?}");
+    found.into_iter().next().unwrap()
+}
+
+// spec: EDIT-158
+#[test]
+fn edit_158_a_callout_is_a_quote_with_a_marker_a_fold_mark_a_title_and_a_body() {
+    let text = "Intro\n\n> [!info] Here's a title\n> Here's a block.\n> It has **Markdown**, [[Link]] and ![[a.png]].\n\nAfter\n";
+    let c = one(text);
+    assert_eq!((c.kind, c.fold, c.title.as_deref(), c.depth), (Kind::Info, None, Some("Here's a title"), 0));
+    assert_eq!((c.lines.clone(), c.body.clone()), (2..5, 3..5));
+    for (head, fold) in [("> [!note]- T", Some(Fold::Closed)), ("> [!note]+ T", Some(Fold::Open)), ("> [!note] T", None), (">[!note]-T", Some(Fold::Closed))] {
+        let c = one(&format!("{head}\n> x\n"));
+        assert_eq!((c.fold, c.title.as_deref()), (fold, Some("T")), "{head}");
+    }
+    assert!(one("> [!note]- T\n").starts_folded() && !one("> [!note]+ T\n").starts_folded() && !one("> [!note] T\n").starts_folded());
+    assert!(one("> [!note]+ T\n").foldable() && !one("> [!note] T\n").foldable());
+}
+
+// spec: EDIT-158
+#[test]
+fn edit_158_the_type_is_not_case_sensitive_and_every_alias_gives_its_type() {
+    let all = [
+        (Kind::Note, vec!["note"]),
+        (Kind::Abstract, vec!["abstract", "summary", "tldr"]),
+        (Kind::Info, vec!["info"]),
+        (Kind::Todo, vec!["todo"]),
+        (Kind::Tip, vec!["tip", "hint", "important"]),
+        (Kind::Success, vec!["success", "check", "done"]),
+        (Kind::Question, vec!["question", "help", "faq"]),
+        (Kind::Warning, vec!["warning", "caution", "attention"]),
+        (Kind::Failure, vec!["failure", "fail", "missing"]),
+        (Kind::Danger, vec!["danger", "error"]),
+        (Kind::Bug, vec!["bug"]),
+        (Kind::Example, vec!["example"]),
+        (Kind::Quote, vec!["quote", "cite"]),
+        (Kind::Carousel, vec!["carousel"]),
+    ];
+    for (kind, words) in all {
+        for word in words {
+            for w in [word.to_string(), word.to_uppercase(), format!("{}{}", word[..1].to_uppercase(), &word[1..])] {
+                assert_eq!(Kind::from_word(&w), kind, "{w}");
+                assert_eq!(parse_head(&format!("[!{w}]")).map(|h| h.0), Some(kind), "{w}");
+            }
+        }
+    }
+    assert_eq!(one("> [!TlDr]\n").word, "tldr", "the word as written, in lower case");
+}
+
+// spec: EDIT-158
+#[test]
+fn edit_158_an_unknown_type_is_a_note_and_a_line_without_a_proper_marker_is_no_head() {
+    assert_eq!(one("> [!my-type] T\n> x\n").kind, Kind::Note);
+    assert_eq!(one("> [!my-type] T\n> x\n").word, "my-type");
+    for no in ["[!] T", "[! note] T", "[!note T", "note", "[note] T", "[!no te]"] {
+        assert_eq!(parse_head(no), None, "{no}");
+        assert!(find(&format!("> {no}\n> x\n")).is_empty(), "{no}");
+    }
+}
+
+// spec: EDIT-158
+#[test]
+fn edit_158_a_title_may_stand_without_a_body_and_no_title_is_none() {
+    let c = one("> [!tip] Only a title\n\nText\n");
+    assert_eq!((c.title.as_deref(), c.lines.clone(), c.body.clone()), (Some("Only a title"), 0..1, 1..1));
+    let c = one("> [!tip]\n> body\n");
+    assert_eq!(c.title, None);
+    assert_eq!(one("> [!tip]-   \n").title, None, "blanks are no title");
+}
+
+// spec: EDIT-158
+#[test]
+fn edit_158_the_default_title_is_the_name_of_the_type_in_the_language_of_the_note() {
+    let de = ["Hinweis", "Zusammenfassung", "Info", "Aufgabe", "Tipp", "Erfolg", "Frage", "Warnung", "Fehlschlag", "Gefahr", "Fehler", "Beispiel", "Zitat"];
+    let en = ["Note", "Abstract", "Info", "Todo", "Tip", "Success", "Question", "Warning", "Failure", "Danger", "Bug", "Example", "Quote"];
+    for (i, kind) in Kind::BUILTIN.into_iter().enumerate() {
+        assert_eq!((kind.label(Lang::De), kind.label(Lang::En)), (de[i], en[i]));
+    }
+    let c = one("> [!warning]\n");
+    assert_eq!((c.shown_title(Lang::De), c.shown_title(Lang::En)), ("Warnung".to_string(), "Warning".to_string()));
+    assert_eq!(one("> [!warning] Mine\n").shown_title(Lang::De), "Mine");
+    // the language is the note's property; another language is English
+    assert_eq!(Lang::property("---\nlanguage: de\n---\n> [!tip]\n"), Some(Lang::De));
+    assert_eq!(Lang::property("---\nlanguage: fr\n---\n"), Some(Lang::En));
+}
+
+// spec: EDIT-158
+#[test]
+fn edit_158_the_body_ends_at_the_first_line_that_is_not_quoted() {
+    let c = one("> [!note] T\n> a\n>\n> b\nlazy line\n> not part\n");
+    assert_eq!((c.lines, c.body), (0..4, 1..4));
+    // a blank line ends it, and the quote after it is a callout of its own
+    let two: Vec<_> = find("> [!note]\n> a\n\n> [!x]\n").into_iter().map(|c| c.lines).collect();
+    assert_eq!(two, [0..2, 3..4]);
+}
+
+// spec: EDIT-158
+#[test]
+fn edit_158_callouts_nest_by_one_more_quote_mark() {
+    let text = "> [!note] Outer\n> text\n> > [!todo]- Inner\n> > body\n> > > [!bug] Deep\n> > > x\n> after\n\n> [!tip] Next\n";
+    let found = find(text);
+    let seen: Vec<(usize, Kind, std::ops::Range<usize>)> = found.iter().map(|c| (c.depth, c.kind, c.lines.clone())).collect();
+    assert_eq!(seen, [(0, Kind::Note, 0..7), (1, Kind::Todo, 2..6), (2, Kind::Bug, 4..6), (0, Kind::Tip, 8..9)]);
+    assert_eq!(found[1].fold, Some(Fold::Closed));
+    // `>>` is as deep as `> >`
+    assert_eq!(find("> [!note]\n>> [!tip]\n>> x\n").len(), 2);
+}
+
+// spec: EDIT-158
+#[test]
+fn edit_158_a_marker_is_a_head_only_at_the_start_of_its_quote_and_not_in_code_or_front_matter() {
+    assert!(find("> some text\n> [!note] not a head\n").is_empty(), "after other lines of the quote it is text");
+    assert!(find("```\n> [!note] T\n> x\n```\n").is_empty(), "in a fence");
+    assert_eq!(find("---\ntitle: x\n---\n> [!note] T\n").len(), 1, "after the front matter");
+    assert!(find("---\n> [!note] T\n---\ntext\n").is_empty(), "in the front matter");
+    assert!(find("No marker here\n> a quote\n").is_empty());
+    // a callout in a fence inside a callout's body does not start a callout
+    assert_eq!(find("> [!note]\n> ```\n> > [!tip]\n> ```\n").len(), 1);
+}
+
+// spec: EDIT-158
+#[test]
+fn edit_158_the_carousel_is_a_type_of_the_same_parser() {
+    let c = one("> [!carousel]- Layers\n> ![[a.png]]\n");
+    assert_eq!((c.kind, c.fold, c.title.as_deref()), (Kind::Carousel, Some(Fold::Closed), Some("Layers")));
+    assert_eq!(crate::carousel::find("> [!carousel]- Layers\n> ![[a.png]]\n").len(), 1);
+    assert!(crate::carousel::find("> [!note] Layers\n> ![[a.png]]\n").is_empty(), "another type is no carousel");
+}
+
+fn all_themes() -> Vec<(String, Palette)> {
+    Themes::load(None).list.into_iter().map(|t| (t.name, t.palette)).collect()
+}
+
+fn palette_problems(p: &Palette) -> Vec<String> {
+    let mut bad = vec![];
+    for kind in Kind::BUILTIN.into_iter().chain([Kind::Carousel]) {
+        let t = tokens(p, kind);
+        let mut check = |what: &str, fg: Color32, bg: Color32, min: f32| {
+            if contrast(fg, bg) < min {
+                bad.push(format!("{kind:?} {what}: {:.2} < {min}", contrast(fg, bg)));
+            }
+        };
+        check("title on tint", t.title, t.tint, TEXT_CONTRAST);
+        check("text on tint", p.text, t.tint, TEXT_CONTRAST);
+        check("bar on bg_primary", t.bar, p.bg_primary, BAR_CONTRAST);
+        check("bar on bg_secondary", t.bar, p.bg_secondary, BAR_CONTRAST);
+    }
+    bad
+}
+
+// spec: CFG-085
+#[test]
+fn cfg_085_every_type_reads_in_every_builtin_theme() {
+    let mut all = vec![];
+    let themes = all_themes();
+    assert!(themes.len() >= 9);
+    for (name, p) in &themes {
+        all.extend(palette_problems(p).into_iter().map(|f| format!("{name}: {f}")));
+    }
+    assert!(all.is_empty(), "{}", all.join("\n"));
+}
+
+// spec: CFG-085
+#[test]
+fn cfg_085_a_user_theme_gets_the_same_derivation() {
+    // a loud terminal theme: pastel colours on a light background
+    let dir = std::env::temp_dir().join(format!("shale-callout-theme-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    let text = "[colors.primary]\nbackground = '#f6f0f0'\nforeground = '#6a5a6a'\n[colors.normal]\nblack = '#000000'\nred = '#ff9090'\ngreen = '#a0ff90'\nyellow = '#ffff90'\nblue = '#90a0ff'\nmagenta = '#ff80c0'\ncyan = '#90ffff'\nwhite = '#ffffff'\n";
+    crate::fsutil::write_atomic(&dir.join("Loud.toml"), text.as_bytes()).unwrap();
+    let themes = Themes::load(Some(&dir));
+    let _ = std::fs::remove_dir_all(&dir);
+    assert!(themes.errors.is_empty(), "{:?}", themes.errors);
+    let p = themes.get("Loud").expect("the user theme").palette;
+    assert_eq!(palette_problems(&p), Vec::<String>::new());
+}
+
+// spec: CFG-085
+#[test]
+fn cfg_085_the_types_have_hues_of_their_own_and_the_tint_is_a_tint_of_the_bar() {
+    let p = Palette::shale();
+    let bars: Vec<Color32> = Kind::BUILTIN.iter().map(|k| tokens(&p, *k).bar).collect();
+    // note and info share the blue, abstract and tip the cyan; the others are told apart
+    let mut distinct = bars.clone();
+    distinct.sort_by_key(|c| (c.r(), c.g(), c.b()));
+    distinct.dedup();
+    assert_eq!(distinct.len(), 11, "{bars:?}");
+    assert_eq!(tokens(&p, Kind::Carousel), tokens(&p, Kind::Note));
+    for k in Kind::BUILTIN {
+        let t = tokens(&p, k);
+        assert_ne!(t.tint, p.bg_primary, "{k:?} has a tint");
+        assert!(contrast(t.tint, p.bg_primary) < 1.5, "a tint is faint");
+    }
+}
+
+// spec: EDIT-161
+#[test]
+fn edit_161_the_path_data_is_read_into_commands() {
+    assert_eq!(segments("M1 2 L3 4 H5 V6 C1 2 3 4 5 6 Z"), [Seg::Move(1.0, 2.0), Seg::Line(3.0, 4.0), Seg::Line(5.0, 4.0), Seg::Line(5.0, 6.0), Seg::Cubic([1.0, 2.0, 3.0, 4.0, 5.0, 6.0]), Seg::Close]);
+    assert_eq!(segments("M1 2 L3"), [Seg::Move(1.0, 2.0)], "data that is cut off ends the list");
+    assert_eq!(segments("M1 2 Q3 4"), [Seg::Move(1.0, 2.0)], "an unknown command ends it");
+    assert_eq!(segments("M1 x"), []);
+    // a circle is four curves and is closed
+    let circle = icons::polylines(Kind::Info);
+    assert!(circle[0].closed && circle[0].points.len() == 4 * 8);
+}
+
+// spec: EDIT-161
+#[test]
+fn edit_161_every_type_has_a_shape_of_its_own_inside_its_grid() {
+    let kinds: Vec<Kind> = Kind::BUILTIN.into_iter().chain([Kind::Carousel]).collect();
+    let mut seen = std::collections::HashSet::new();
+    for kind in &kinds {
+        let polys = icons::polylines(*kind);
+        assert!(!polys.is_empty(), "{kind:?}");
+        for p in &polys {
+            for (x, y) in &p.points {
+                assert!((0.0..=GRID).contains(x) && (0.0..=GRID).contains(y), "{kind:?}: ({x}, {y}) is off the grid");
+            }
+        }
+        assert!(seen.insert(icons::path(*kind)), "{kind:?} has the shape of another type");
+    }
+    // every path is read to its end: one segment for each command of the data
+    for kind in kinds {
+        let d = icons::path(kind);
+        let commands = d.chars().filter(|c| c.is_ascii_alphabetic()).count();
+        assert_eq!(icons::segments(d).len(), commands, "{kind:?} is read to its end");
+    }
+}
+
+// spec: EDIT-161
+#[test]
+fn edit_161_the_painter_draws_every_icon_inside_its_rectangle() {
+    let ctx = egui::Context::default();
+    let rect = Rect::from_min_size(Pos2::new(20.0, 30.0), egui::Vec2::splat(48.0));
+    for kind in Kind::BUILTIN.into_iter().chain([Kind::Carousel]) {
+        let raw = RawInput { screen_rect: Some(Rect::from_min_size(Pos2::ZERO, egui::Vec2::new(200.0, 200.0))), ..Default::default() };
+        let mut out = ctx.run_ui(raw, |ui| icons::paint(ui.painter(), rect, kind, Color32::WHITE));
+        out.textures_delta.clear();
+        let mut bounds = Rect::NOTHING;
+        let mut n = 0;
+        for c in &out.shapes {
+            if c.shape.visual_bounding_rect().is_finite() && c.shape.visual_bounding_rect().width() > 0.0 {
+                bounds = bounds.union(c.shape.visual_bounding_rect());
+                n += 1;
+            }
+        }
+        assert!(n > 0, "{kind:?} paints something");
+        assert!(rect.expand(2.0).contains_rect(bounds), "{kind:?}: {bounds:?} is outside {rect:?}");
+    }
+}
+
+// spec: EDIT-161
+#[test]
+fn edit_161_a_dot_is_a_filled_circle_and_the_rectangle_scales_the_shape() {
+    let ctx = egui::Context::default();
+    let mut counts = vec![];
+    for side in [24.0, 96.0] {
+        let rect = Rect::from_min_size(Pos2::ZERO, egui::Vec2::splat(side));
+        let raw = RawInput { screen_rect: Some(Rect::from_min_size(Pos2::ZERO, egui::Vec2::splat(200.0))), ..Default::default() };
+        let mut out = ctx.run_ui(raw, |ui| icons::paint(ui.painter(), rect, Kind::Warning, Color32::WHITE));
+        out.textures_delta.clear();
+        let shapes: Vec<_> = out.shapes.iter().map(|c| c.shape.clone()).collect();
+        let circles = shapes.iter().filter(|s| matches!(s, egui::Shape::Circle(_))).count();
+        let width = shapes.iter().map(|s| s.visual_bounding_rect().width()).fold(0.0, f32::max);
+        counts.push((circles, width));
+    }
+    assert_eq!(counts[0].0, 1, "the dot of the exclamation mark");
+    assert_eq!(counts[0].0, counts[1].0);
+    assert!(counts[1].1 > counts[0].1 * 3.0, "{counts:?}");
+}
