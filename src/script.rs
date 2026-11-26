@@ -410,6 +410,7 @@ mod tests {
                     "social-thread",
                     "social-notifications",
                     "search",
+                    "start",
                 ];
                 assert!(known.contains(&view) || view.starts_with("keymap:") || ["open:", "read-only:", "convert:"].iter().any(|p| view.starts_with(p)), "[{}] view {view}", r.name);
             }

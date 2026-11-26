@@ -19,7 +19,7 @@ too: it is plain text with a description above every setting.
 
 ![[settings-vault.png]]
 
-The **Vault** tab is the short page Settings opens on: the vault folder, the button that closes the vault, the people folder, the bibliography file (the `.bib` file that notes use for citations, see [[Editor#The bibliography of a thesis]]), the **fonts of the exports** and the check of file names for Windows and macOS.
+The **Vault** tab is the short page Settings opens on: the vault folder, whether the last vault is reopened at start, the button that closes the vault, the people folder, the bibliography file (the `.bib` file that notes use for citations, see [[Editor#The bibliography of a thesis]]), the **fonts of the exports** and the check of file names for Windows and macOS.
 
 The section **Fonts of the exports** has three fields, **Text**, **Headings** and **Code**: the font of a PDF or LaTeX export for a note that names none (the properties `print-font`, `print-font-sans` and `print-font-mono`, see [[PDF#Fonts of an export]]). A value is a family name, a path to a font file of the vault (`fonts/Garamond.otf`) or, for the text, `sans`, `serif` or `mono`; the button beside a field lists the families Shale found. Under a field Settings says whether the font is found and where (the vault, an installed font, or "TeX Live, checked when exporting"), or why it cannot be used. **Look up fonts again** reads the installed fonts anew, for a font you installed while Shale runs; the vault's `fonts/` folder is read again by itself when its files change. The three values are `print_font`, `print_font_sans` and `print_font_mono` in `.shale/settings.json`.
 
@@ -145,6 +145,7 @@ size of the two editor areas when you updated.
 |---|---|---|
 | `version` | the format version of the file (3) | written by Shale |
 | `vault` | none | the vault opened last; Settings → Vault → Vault folder |
+| `reopen_last_vault` | on (Shale opens the vault opened last at start, when its folder is there; off: it always starts on the start screen) | Settings → Vault → "Reopen the last vault at start" |
 | `system_file_dialog` | on | Settings → Vault, "Use the system's file dialog": on, choosing a file or folder opens the dialog of the system first (the portal on Linux, the native dialog of Windows and macOS) and Shale's own picker only where there is none; off, Shale's own picker always (see [[Vault settings]]) |
 | `vaults` | empty | the known vaults, the one opened last first: a `[[vaults]]` table each, with `name` and `path`; the start screen lists them. Shale adds a vault when it has opened it. An empty `name` becomes the folder's name. Replaces the old `recent` list, which is turned into `vaults` at the first start |
 | `vaults.name` | the folder's name | what the vault is called in the list and in the window title; only on this computer, never in the vault |

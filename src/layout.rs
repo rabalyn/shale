@@ -394,28 +394,61 @@ impl ShaleApp {
                             }
                         })
                     });
-                    if !self.cfg.vaults.entries().is_empty() {
-                        self.check_vault_folders();
-                        ui.add_space(12.0);
-                        ui.label(muted("Recent vaults"));
-                        for e in self.cfg.vaults.entries().to_vec() {
-                            let shown = self.cfg.vaults.label(&e);
-                            // a vault whose folder is missing is greyed out and does not open (VAULT-038)
-                            // (the answer comes from a worker, once: not a look at the disk in every frame)
-                            let state = self.presence.is_missing(&e.path);
-                            let present = state == Some(false);
-                            let link = match state {
-                                Some(false) => egui::Link::new(shown),
-                                Some(true) => egui::Link::new(egui::RichText::new(format!("{shown} (folder missing)")).color(theme::palette().muted)),
-                                None => egui::Link::new(egui::RichText::new(format!("{shown} (checking…)")).color(theme::palette().muted)),
-                            };
-                            if ui.add_enabled(present && !self.vault_load.is_loading(), link).on_hover_text(e.path.to_string_lossy()).clicked() {
-                                self.actions.push(Action::OpenVault(e.path));
+                });
+                self.welcome_vaults(ui);
+            });
+        });
+    }
+
+    /// The known vaults below the box of the start screen (VAULT-022): one line each with the name
+    /// as a link and the folder under it, the one opened last first. A vault whose folder is missing
+    /// is greyed out with "folder not found" and **Forget** (VAULT-038); when it is the vault
+    /// opened last, a line says so. Which folders are there comes from a worker, once, never from a
+    /// look at the disk in every frame.
+    fn welcome_vaults(&mut self, ui: &mut Ui) {
+        if self.cfg.vaults.entries().is_empty() {
+            return;
+        }
+        self.check_vault_folders();
+        let p = theme::palette();
+        ui.add_space(16.0);
+        ui.allocate_ui_with_layout(Vec2::new(520.0, 0.0), egui::Layout::top_down(egui::Align::Min), |ui| {
+            let last = self.cfg.vault.clone().filter(|v| self.cfg.vaults.entries().iter().any(|e| e.path == crate::known_vaults::canonical(v) && self.presence.is_missing(&e.path) == Some(true)));
+            if let Some(last) = last {
+                ui.colored_label(p.warn, format!("The vault opened last, {}, was not found", last.display()));
+                ui.add_space(6.0);
+            }
+            ui.label(muted("Your vaults"));
+            for e in self.cfg.vaults.entries().to_vec() {
+                let shown = self.cfg.vaults.label(&e);
+                let state = self.presence.is_missing(&e.path);
+                let usable = state == Some(false) && !self.vault_load.is_loading();
+                ui.horizontal(|ui| {
+                    ui.vertical(|ui| {
+                        let name = egui::RichText::new(shown).size(15.0).color(if state == Some(false) { ui.visuals().hyperlink_color } else { p.muted });
+                        if crate::clickable::clickable_if(ui, egui::Label::new(name), usable).clicked() {
+                            self.actions.push(Action::OpenVault(e.path.clone()));
+                        }
+                        ui.label(muted(e.path.to_string_lossy()).size(12.0));
+                    });
+                    match state {
+                        Some(true) => {
+                            ui.label(muted("folder not found"));
+                            if crate::clickable::pointer(ui.button("Forget")).on_hover_text("Take it off the list; the folder is not touched").clicked() {
+                                self.cfg.vaults.forget(&e.path);
+                                if self.cfg.vault.as_deref().is_some_and(|v| crate::known_vaults::canonical(v) == e.path) {
+                                    self.cfg.vault = None;
+                                }
+                                self.save_config();
                             }
                         }
+                        None => {
+                            ui.label(muted("checking…"));
+                        }
+                        Some(false) => {}
                     }
                 });
-            });
+            }
         });
     }
 

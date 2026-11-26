@@ -27,6 +27,9 @@ impl ShaleApp {
                 }
             });
         });
+        changed |= anchor(ui, "vault.reopen_last", |ui| {
+            crate::clickable::pointer(ui.checkbox(&mut self.cfg.reopen_last_vault, "Reopen the last vault at start")).on_hover_text("Off: Shale always starts on the start screen, which lists your vaults.").changed()
+        });
         changed |= anchor(ui, "vault.system_file_dialog", |ui| {
             crate::clickable::pointer(ui.checkbox(&mut self.cfg.system_file_dialog, "Use the system's file dialog"))
                 .on_hover_text("On: choosing a file or folder opens the dialog of your system (the xdg-desktop-portal on Linux), which has its own shortcuts, search and New folder button. Off, or when there is none: Shale's own picker")
