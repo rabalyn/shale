@@ -680,3 +680,48 @@ fn edit_151_edit_formula_in_the_outline_opens_the_builder_on_that_formula_in_the
         assert_eq!(range.start, start, "formula {n}: the one that was clicked, among equal ones");
     }
 }
+
+// ---------------------------------------------------------------- the real clipboard (#732)
+
+/// A clipboard that refuses, as one without image support or without a display does.
+struct Failing;
+
+impl formula_menu::Clipboard for Failing {
+    fn set_image(&mut self, _: &Image) -> Result<(), String> {
+        Err("no clipboard here".to_string())
+    }
+}
+
+// spec: EDIT-151
+#[test]
+fn edit_151_a_failed_copy_as_image_shows_a_toast_and_does_not_panic() {
+    let mut w = W::new("fails", NOTE, true);
+    w.app.formula_clipboard = Box::new(Failing);
+    let p = w.look()[0].center();
+    w.right_click(p);
+    w.choose(formula_menu::COPY_IMAGE);
+    assert!(w.app.toasts.iter().any(|(t, _)| t == "Could not copy the formula as an image: no clipboard here"), "{:?}", w.app.toasts);
+    assert!(w.app.toasts.iter().all(|(t, _)| !t.starts_with("Copied the formula as an image")), "{:?}", w.app.toasts);
+    assert!(w.images.0.lock().unwrap().is_empty());
+}
+
+/// The picture through `System` onto a real clipboard and back through `arboard::Clipboard::get_image`. It touches
+/// the system clipboard, so it only runs when `scripts/clipboard-test.sh` says so (`SHALE_CLIPBOARD_TEST=1`, a
+/// private X server of its own), never on a desktop that runs `cargo nextest run`.
+// spec: EDIT-151, DEV-052
+#[test]
+fn edit_151_the_picture_survives_the_real_clipboard_pixel_for_pixel() {
+    use formula_menu::Clipboard as _;
+    if std::env::var("SHALE_CLIPBOARD_TEST").as_deref() != Ok("1") {
+        eprintln!("skipped: SHALE_CLIPBOARD_TEST=1 is not set (scripts/clipboard-test.sh runs this on a private X server)");
+        return;
+    }
+    let mut system = formula_menu::System::default();
+    for (tex, display, dark) in [("x^2 + 1", false, false), ("\\frac{a}{b}", true, true)] {
+        let img = formula_menu::image(tex, display, dark).unwrap();
+        system.set_image(&img).expect("the clipboard takes the picture");
+        let got = arboard::Clipboard::new().unwrap().get_image().expect("the picture is on the clipboard");
+        assert_eq!((got.width, got.height), (img.width, img.height), "{tex}: size");
+        assert!(got.bytes.as_ref() == img.rgba.as_slice(), "{tex}: the pixels, RGBA with straight alpha");
+    }
+}

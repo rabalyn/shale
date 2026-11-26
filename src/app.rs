@@ -811,7 +811,7 @@ impl ShaleApp {
             scenes: SceneCache::default(),
             media: crate::media::MediaPlayer::default(),
             modal: None,
-            formula_clipboard: Box::new(crate::formula_menu::System),
+            formula_clipboard: Box::new(crate::formula_menu::System::default()),
             actions: vec![],
             toasts: vec![],
             trashed: vec![],
