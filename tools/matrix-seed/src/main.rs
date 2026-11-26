@@ -1,0 +1,101 @@
+//! Seeds the Matrix test stack (rabalyn/shale#757, epic #764). Subcommands: `seed [--force]`,
+//! `status`, `verify-responder`, `check-restore`; gaia-ansible runs it (`playbooks/matrix-test-seed.yml`).
+// matrix-sdk's futures nest deep enough for `tokio::spawn`'s Send check
+#![recursion_limit = "256"]
+
+mod client;
+mod envfile;
+mod manifest;
+mod mas;
+mod seed;
+mod testfiles;
+mod verify;
+
+use std::path::PathBuf;
+use std::time::Duration;
+
+use anyhow::{Context, Result};
+use clap::{Parser, Subcommand};
+
+use client::Dirs;
+
+#[derive(Parser)]
+#[command(about = "Seeds the Matrix test stack with users, encrypted rooms, history and a key backup")]
+struct Cli {
+    /// The test-values file written by gaia-ansible
+    #[arg(long, global = true, env = "SHALE_MATRIX_TEST_ENV_FILE")]
+    env_file: Option<PathBuf>,
+    /// Where the recovery key, the manifest and the seed env file go (default ~/.config/shale-test)
+    #[arg(long, global = true)]
+    config_dir: Option<PathBuf>,
+    /// Per-user stores and sessions (default ~/.cache/shale-test/matrix-seed)
+    #[arg(long, global = true)]
+    state_dir: Option<PathBuf>,
+    #[command(subcommand)]
+    command: Command,
+}
+
+#[derive(Subcommand)]
+enum Command {
+    /// Create users, rooms and history (idempotent; `--force` starts over after a stack reset)
+    Seed {
+        #[arg(long)]
+        force: bool,
+    },
+    /// Print what is seeded (room ids and names, no secrets)
+    Status,
+    /// Log in as the user's seeding device, accept a SAS verification from another device of the
+    /// user and confirm the emoji without comparing (test-only), then exit
+    VerifyResponder {
+        #[arg(long, default_value = "alice")]
+        user: String,
+        #[arg(long, default_value_t = 600)]
+        timeout_secs: u64,
+    },
+    /// Test helper: a fresh device of the user requests verification from its other devices
+    /// (against a running `verify-responder`) and runs the SAS flow
+    VerifyRequest {
+        #[arg(long, default_value = "alice")]
+        user: String,
+    },
+    /// A fresh device restores from the key backup with the recovery key and decrypts the history
+    CheckRestore {
+        #[arg(long, default_value = "alice")]
+        user: String,
+    },
+}
+
+fn home() -> Result<PathBuf> {
+    Ok(PathBuf::from(std::env::var_os("HOME").context("HOME is not set")?))
+}
+
+fn status(dirs: &Dirs) -> Result<()> {
+    let manifest = manifest::Manifest::read(&dirs.manifest()).context("not seeded (no manifest)")?;
+    println!("homeserver {} ({}), seeded at unix time {}", manifest.homeserver, manifest.server_name, manifest.seeded_at_unix);
+    for (name, user) in &manifest.users {
+        println!("user {name}: {} device {}", user.user_id, user.device_id);
+    }
+    for (key, room) in &manifest.rooms {
+        println!("room {key:<14} {} {:<22} {} events", room.room_id, room.name.as_deref().unwrap_or("(direct chat)"), room.events.len());
+    }
+    println!("recovery key file {}: {}", dirs.recovery_key("alice").display(), if dirs.recovery_key("alice").exists() { "present" } else { "MISSING" });
+    for note in &manifest.notes {
+        println!("note: {note}");
+    }
+    Ok(())
+}
+
+#[tokio::main]
+async fn main() -> Result<()> {
+    let cli = Cli::parse();
+    let home = home()?;
+    let dirs = Dirs { config: cli.config_dir.unwrap_or_else(|| home.join(".config/shale-test")), state: cli.state_dir.unwrap_or_else(|| home.join(".cache/shale-test/matrix-seed")) };
+    let env_file = cli.env_file.unwrap_or_else(|| dirs.config.join("matrix-env.env"));
+    match cli.command {
+        Command::Status => status(&dirs),
+        Command::Seed { force } => seed::seed(&envfile::Env::load(&env_file)?, &dirs, force).await,
+        Command::VerifyResponder { user, timeout_secs } => verify::responder(&envfile::Env::load(&env_file)?, &dirs, &user, Duration::from_secs(timeout_secs)).await,
+        Command::VerifyRequest { user } => verify::request(&envfile::Env::load(&env_file)?, &dirs, &user).await,
+        Command::CheckRestore { user } => verify::check_restore(&envfile::Env::load(&env_file)?, &dirs, &user).await,
+    }
+}
