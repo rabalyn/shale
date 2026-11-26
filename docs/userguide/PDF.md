@@ -386,7 +386,9 @@ the TeX and checks it:
   The redirector sends each request to some mirror near you, so an install or update first asks it
   once which mirror to use and then downloads everything from that one mirror. If that mirror is
   behind your installation (mirrors catch up within a day or two), the update tries another mirror,
-  three times at most.
+  three times at most. If the redirector sends Shale to a mirror that is down, Shale asks it for
+  another one, three times at most; only then does the message say that the repository could not
+  be reached and that trying again may help. An address of your own (a local mirror) is tried once.
 - After an install or update Shale builds TeX's font list once and compiles the test document. If
   that fails because a font cannot be loaded (a mirror that handed out a package incompletely),
   Shale installs the font packages again from another mirror and tries once more. The message that
