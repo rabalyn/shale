@@ -2,8 +2,9 @@
 //! whose other lines are each one image embed, `> ![[a.png|Caption]]` or `> ![alt](a.png)`. Other
 //! editors show it as a quote with all the images; the reading view shows one image at a time
 //! (`view`), the exports show every image in order with its caption (`flatten`, PDF-040). The
-//! markdown stays as written. Only this callout is known; any other quote is a quote.
+//! markdown stays as written. Any other callout (`[!note]`, EDIT-158) is not a carousel.
 
+use crate::callout;
 use crate::markdown::{self, LinkSpan};
 use std::ops::Range;
 
@@ -44,11 +45,11 @@ fn quote_content(line: &str) -> Option<&str> {
 }
 
 /// The title of a `[!carousel] Title` line (`[!carousel]-` and `+` are the fold marks of other
-/// editors and are accepted): `Some(title)` for such a line, whose title may be empty.
+/// editors and are accepted): `Some(title)` for such a line, whose title may be empty. The head is
+/// read by the parser of every callout (EDIT-158), of which the carousel is one type.
 fn head(content: &str) -> Option<&str> {
-    let rest = content.strip_prefix("[!")?;
-    let (word, rest) = rest.split_once(']')?;
-    word.eq_ignore_ascii_case("carousel").then(|| rest.trim_start_matches(['+', '-']).trim())
+    let (kind, _, title) = callout::parse_head(content)?;
+    (kind == callout::Kind::Carousel).then_some(title)
 }
 
 /// The slide a quote line is: one image embed and nothing else.

@@ -13,6 +13,9 @@ use crate::theme::{self, Palette};
 use eframe::egui;
 use std::path::{Path, PathBuf};
 
+/// The colour arithmetic of the callout palette (CFG-085); loses its `cfg(test)` with `callout::palette`.
+#[cfg(test)]
+pub use mapping::{contrast, mix};
 pub use mapping::{lift_all, palette_of, TEXT_CONTRAST};
 
 /// The name of Shale's own theme, the default.

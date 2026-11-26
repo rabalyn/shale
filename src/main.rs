@@ -30,6 +30,7 @@ mod bibliography_tests;
 mod board;
 mod busy;
 mod calendar;
+mod callout;
 mod caption;
 mod carousel;
 mod cite_assist;
