@@ -202,10 +202,8 @@ mod tests {
         v
     }
 
-    fn dir(tag: &str) -> PathBuf {
-        let d = std::env::temp_dir().join(format!("shale-clips-{tag}-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&d);
-        d
+    fn dir(tag: &str) -> test_dir::TestDir {
+        test_dir::TestDir::new(&format!("clips-{tag}"))
     }
 
     fn wait(c: &Clips, s: &Source) -> Clip {
@@ -224,7 +222,7 @@ mod tests {
         let host = Host::start(200, mp4(500));
         let d = dir("once");
         let ctx = egui::Context::default();
-        let c = Clips::new(&ctx, d.clone());
+        let c = Clips::new(&ctx, d.to_path_buf());
         let s = Source::Url(host.url("a.mp4"));
         assert_eq!(c.get(&s), Clip::Loading, "the window never waits");
         let Clip::Ready(path) = wait(&c, &s) else { panic!("failed") };
@@ -235,7 +233,7 @@ mod tests {
         assert!(head.starts_with("get /a.mp4 "), "{head}");
         assert!(!head.contains("authorization") && !head.contains("cookie"), "no login goes to a media host: {head}");
         // a second asker (a new run of the app, the same folder) takes the file
-        let c2 = Clips::new(&ctx, d.clone());
+        let c2 = Clips::new(&ctx, d.to_path_buf());
         assert_eq!(wait(&c2, &s), Clip::Ready(path.clone()));
         assert_eq!(c.get(&s), Clip::Ready(path));
         assert_eq!(host.requests(), 1, "a file in the cache is not downloaded again");
@@ -244,7 +242,6 @@ mod tests {
         c.forget_all();
         assert!(matches!(wait(&c, &s), Clip::Ready(_)));
         assert_eq!(host.requests(), 2);
-        let _ = std::fs::remove_dir_all(&d);
     }
 
     // spec: SOC-076, SEC-028
@@ -252,7 +249,7 @@ mod tests {
     fn a_clip_over_the_size_limit_or_not_a_video_or_refused_fails_with_words_and_leaves_no_file() {
         let d = dir("fail");
         let ctx = egui::Context::default();
-        let c = Clips::new(&ctx, d.clone());
+        let c = Clips::new(&ctx, d.to_path_buf());
         let big = Host::start(200, mp4(5000));
         let s = Source::Url(big.url("big.mp4"));
         c.get_up_to(&s, 1000);
@@ -280,7 +277,6 @@ mod tests {
         assert!(matches!(c.get(&s), Clip::Failed(_)));
         c.forget_all();
         assert_eq!(c.get(&s), Clip::Loading);
-        let _ = std::fs::remove_dir_all(&d);
     }
 
     // spec: SOC-076, SEC-028

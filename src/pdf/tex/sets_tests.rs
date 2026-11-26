@@ -7,14 +7,11 @@ use super::catalogue_tests::tuda_kinds;
 use super::compile::Options;
 use super::sets::*;
 use std::path::{Path, PathBuf};
+use test_dir::TestDir;
 
 /// A temporary folder that is a vault for these tests.
-pub(super) fn vault(tag: &str) -> PathBuf {
-    static N: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
-    let d = std::env::temp_dir().join(format!("shale-sets-{tag}-{}-{}", std::process::id(), N.fetch_add(1, std::sync::atomic::Ordering::SeqCst)));
-    let _ = std::fs::remove_dir_all(&d);
-    std::fs::create_dir_all(&d).unwrap();
-    d
+pub(super) fn vault(tag: &str) -> TestDir {
+    TestDir::new(&format!("sets-{tag}"))
 }
 
 pub(super) const META: &str = "name = \"Test set\"\nversion = \"1.0\"\nimported_at = \"2026-11-17\"\nlogo_file = \"mylogo\"\n\n[source]\nkind = \"local\"\npath = \"/somewhere/set.zip\"\n";
@@ -62,7 +59,6 @@ fn a_set_is_read_from_its_layout_in_the_vault() {
     assert!(s.problems.len() == 1 && s.problems[0].starts_with("kinds/broken.toml:"), "{:?}", s.problems);
     assert_eq!(s.dir, dir);
     assert_eq!(sets_root(&v), v.join("templates").join("tex"));
-    std::fs::remove_dir_all(&v).unwrap();
 }
 
 // spec: TEX-005
@@ -79,7 +75,6 @@ fn a_windows_path_of_a_local_source_survives_set_toml() {
     let s = found[0].info.as_ref().unwrap();
     assert_eq!(s.meta.source, Source::Local { path: path.into() });
     assert_eq!(s.meta.source.describe(), format!("from {path}"));
-    std::fs::remove_dir_all(&v).unwrap();
 }
 
 // spec: TEX-005
@@ -153,7 +148,6 @@ fn the_settings_have_defaults_are_checked_and_survive_a_save() {
         std::fs::write(d.join("settings.toml"), bad).unwrap();
         assert!(load_settings(&d).unwrap_err().contains(why), "{bad:?}");
     }
-    std::fs::remove_dir_all(&v).unwrap();
 }
 
 /// The classes tuda-ci makes (`tests/tex-env` checks the imported files for each).
@@ -256,7 +250,6 @@ fn the_test_page_uses_the_pub_kind_else_the_first_article_like_one() {
     let found = scan(&v);
     let kind_of = |i: usize| test_kind(found[i].info.as_ref().unwrap()).map(|(id, _)| id.clone());
     assert_eq!((kind_of(0), kind_of(1), kind_of(2)), (Some("pub".into()), Some("aaa".into()), None));
-    std::fs::remove_dir_all(&v).unwrap();
 }
 
 // spec: TEX-007
@@ -310,7 +303,6 @@ fn choosing_a_logo_copies_it_into_the_slot_records_it_and_trashes_the_one_it_rep
     // a hand-made logo is found without settings.toml naming it
     std::fs::remove_file(dir.join("settings.toml")).ok();
     assert_eq!(set().logo, LogoStatus::Present("mylogo.png".into()));
-    std::fs::remove_dir_all(&v).unwrap();
 }
 
 // spec: TEX-007
@@ -335,7 +327,6 @@ fn a_logo_that_is_not_a_pdf_or_png_or_too_big_or_for_a_set_without_a_slot_is_ref
     let pdf = v.join("ok.pdf");
     std::fs::write(&pdf, a_pdf()).unwrap();
     assert!(choose_logo(&v, &plain, &pdf).unwrap_err().contains("no logo slot"));
-    std::fs::remove_dir_all(&v).unwrap();
 }
 
 // spec: TEX-035
@@ -387,7 +378,6 @@ fn a_department_logo_is_chosen_removed_and_refused_like_the_tu_logo_and_in_a_set
     assert!(!dir.join("logo/department_logo.png").exists() && set().department_logo.is_none() && set().settings.department_logo.is_none());
     assert_eq!(std::fs::read(day.join("templates/tex/plain/logo/department_logo.png")).unwrap(), PNG);
     remove_department_logo(&v, &set()).unwrap();
-    std::fs::remove_dir_all(&v).unwrap();
 }
 
 // spec: TEX-035
@@ -503,7 +493,6 @@ mod fake {
         let plain = read_set("mine", &make_set(&v, "plain", &META.replace("logo_file = \"mylogo\"\n", ""), &[])).unwrap();
         assert!(!compile_with_set(&f.engine(), &plain, "page.tex", "x", &[], Options::default()).unwrap().placeholder_logo);
         assert!(!f.get("ls").lines().any(|l| l == "mylogo.pdf"));
-        std::fs::remove_dir_all(&v).unwrap();
     }
 
     // spec: TEX-026
@@ -520,7 +509,6 @@ mod fake {
         // names that cannot be written (a main file that exists twice) are errors, not panics
         let e = compile_with_set(&f.engine(), &set, "page.tex", "x", &[("page.tex", b"again")], Options::default()).unwrap_err();
         assert!(e.headline.contains("page.tex could not be written"), "{e}");
-        std::fs::remove_dir_all(&v).unwrap();
     }
 }
 
@@ -544,5 +532,4 @@ fn tex_059_the_font_keys_are_read_left_out_while_empty_and_kept_by_the_details_o
     let with = SetSettings { accent: "9c".into(), font: "A".into(), font_sans: "B".into(), font_mono: "C".into(), ..SetSettings::default() };
     save_settings(&d, &with).unwrap();
     assert_eq!(load_settings(&d).unwrap(), with);
-    std::fs::remove_dir_all(&v).unwrap();
 }

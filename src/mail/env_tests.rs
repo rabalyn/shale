@@ -114,9 +114,8 @@ fn subjects(store: &MailStore, rows: &[FolderRow], name: &str) -> Vec<String> {
     v
 }
 
-fn temp_store(tag: &str) -> (PathBuf, MailStore) {
-    let dir = std::env::temp_dir().join(format!("shale-mailenv-{tag}-{}", std::process::id()));
-    let _ = std::fs::remove_dir_all(&dir);
+fn temp_store(tag: &str) -> (test_dir::TestDir, MailStore) {
+    let dir = test_dir::TestDir::new(&format!("mailenv-{tag}"));
     let store = MailStore::open(&dir).expect("the mail store");
     (dir, store)
 }
@@ -135,7 +134,7 @@ fn is_unseen(line: &str) -> bool {
 #[ignore = "needs the containers: tests/mail-env/mail-env.sh up"]
 fn mail_env_password_account_syncs_end_to_end_and_changes_nothing_on_the_server() {
     let _turn = turn();
-    let (dir, store) = temp_store("pw");
+    let (_dir, store) = temp_store("pw");
     let auth: Arc<dyn AuthFactory> = Arc::new(PasswordAuth { user: "alice@shale.test".into(), password: "shale-test-pw".into() });
     let connector = EnvConnector { auth };
 
@@ -223,7 +222,6 @@ fn mail_env_password_account_syncs_end_to_end_and_changes_nothing_on_the_server(
     let view_after = dovecot_view("alice@shale.test", "INBOX");
     assert_eq!(view_after, view_before, "the server's view of INBOX changed");
     assert!(view_after.iter().filter(|l| is_unseen(l)).count() >= 3);
-    let _ = std::fs::remove_dir_all(dir);
 }
 
 // spec: JOB-021
@@ -233,8 +231,7 @@ fn mail_env_job_021_a_sync_of_the_stack_is_a_task_and_a_stop_leaves_a_sound_inde
     use crate::mail::imap_sync::{start, Progress};
     use crate::mail::ui::MAIL_SYNC;
     let _turn = turn();
-    let dir = std::env::temp_dir().join(format!("shale-mailenv-job021-{}", std::process::id()));
-    let _ = std::fs::remove_dir_all(&dir);
+    let dir = test_dir::TestDir::new("mailenv-job021");
     let store = Arc::new(MailStore::open(&dir).expect("the mail store"));
     let auth: Arc<dyn AuthFactory> = Arc::new(PasswordAuth { user: "alice@shale.test".into(), password: "shale-test-pw".into() });
     let busy = crate::busy::Busy::default();
@@ -273,7 +270,6 @@ fn mail_env_job_021_a_sync_of_the_stack_is_a_task_and_a_stop_leaves_a_sound_inde
     let done = std::iter::from_fn(|| rx.recv_timeout(Duration::from_secs(120)).ok()).find_map(|e| if let Progress::Finished(s) = e { Some(s) } else { None }).expect("the sync ends");
     assert!(!done.cancelled && done.errors.is_empty(), "{done:?}");
     assert_eq!(store.reader().unwrap().count_messages().unwrap(), 11);
-    let _ = std::fs::remove_dir_all(&dir);
 }
 
 fn oauth_account() -> MailAccount {
@@ -318,7 +314,7 @@ fn mail_env_oauth_account_signs_in_syncs_renews_its_token_and_a_dead_sign_in_is_
         let acct = oauth_account();
         secrets::clear_mail_secret(&acct.id, MailSecret::RefreshToken);
         oauth::forget_source(&acct.id);
-        let (dir, store) = temp_store("oauth");
+        let (_dir, store) = temp_store("oauth");
         let files_before = maildir_files();
 
         // not signed in yet
@@ -368,7 +364,6 @@ fn mail_env_oauth_account_signs_in_syncs_renews_its_token_and_a_dead_sign_in_is_
 
         secrets::clear_mail_secret(&acct.id, MailSecret::RefreshToken);
         oauth::forget_source(&acct.id);
-        let _ = std::fs::remove_dir_all(dir);
     });
     crate::dataflow::verify_flow(&forest, "mail_oauth", &crate::dataflow::doc("mail-oauth.md"));
     crate::dataflow::verify_flow(&forest, "mail_oauth_renew", &crate::dataflow::doc("mail-oauth.md"));
@@ -550,7 +545,6 @@ fn mail_env_flag_unflag_move_delete_and_delete_forever_change_dovecot_as_asked_a
         for (i, m) in watched.iter().enumerate() {
             assert_eq!(server_view(m), before[i], "{m} was changed");
         }
-        let _ = std::fs::remove_dir_all(dir);
     });
     crate::dataflow::verify_flow(&forest, "mail_ops", &crate::dataflow::doc("mail-ops.md"));
 }
@@ -561,7 +555,7 @@ fn mail_env_flag_unflag_move_delete_and_delete_forever_change_dovecot_as_asked_a
 fn mail_env_a_mail_deleted_on_the_server_shows_as_gone_and_its_local_copy_is_deleted_by_the_action_and_nothing_else() {
     let _turn = turn();
     clean_scratch();
-    let (dir, store) = temp_store("localdelete");
+    let (_dir, store) = temp_store("localdelete");
     let connector = EnvConnector { auth: Arc::new(PasswordAuth { user: USER.into(), password: "shale-test-pw".into() }) };
     let watched = ["INBOX", "Work", "Work/Projects", "Sent", "Drafts", "Junk", "Trash"];
     let before: Vec<Vec<String>> = watched.iter().map(|m| server_view(m)).collect();
@@ -609,7 +603,6 @@ fn mail_env_a_mail_deleted_on_the_server_shows_as_gone_and_its_local_copy_is_del
     for (i, m) in watched.iter().enumerate() {
         assert_eq!(server_view(m), before[i], "{m} was changed");
     }
-    let _ = std::fs::remove_dir_all(dir);
 }
 
 // spec: MAIL-242
@@ -764,7 +757,6 @@ fn send_end_to_end(acct: &MailAccount, smtp: EnvSmtp, imap: EnvConnector, tag: &
 
     clean_sent(&acct.user, "Shale send test");
     clear_sink();
-    let _ = std::fs::remove_dir_all(dir);
 }
 
 // spec: MAIL-160, MAIL-124
@@ -939,7 +931,6 @@ fn crypto_end_to_end(std: crate::config::CryptoStandard, tag: &str) {
 
     clean_sent(&acct.user, "Shale crypto test");
     clear_sink();
-    let _ = std::fs::remove_dir_all(dir);
 }
 
 // spec: MAIL-198
@@ -968,7 +959,7 @@ fn mail_env_a_flag_that_another_connection_sets_and_removes_shows_in_the_store_w
     let _turn = turn();
     let forest = crate::dataflow::record(|| {
         clean_scratch();
-        let (dir, store) = temp_store("watch");
+        let (_dir, store) = temp_store("watch");
         let store = Arc::new(store);
         let connector = Arc::new(EnvConnector { auth: Arc::new(PasswordAuth { user: USER.into(), password: "shale-test-pw".into() }) });
         doveadm(&["mailbox", "create", "-u", USER, "Scratch"], None).unwrap();
@@ -1006,7 +997,6 @@ fn mail_env_a_flag_that_another_connection_sets_and_removes_shows_in_the_store_w
         std::thread::sleep(Duration::from_secs(1)); // the session checks again after the removal and idles again; the same reason as above, and stopping inside the check would record a different tree
         watch.stop_all();
         clean_scratch();
-        let _ = std::fs::remove_dir_all(dir);
     });
     crate::dataflow::verify_flow(&forest, "mail_watch", &crate::dataflow::doc("mail-watch.md"));
 }
@@ -1096,7 +1086,6 @@ fn mail_env_a_reply_thread_from_the_server_is_imported_into_a_chain_in_date_orde
     assert!(read(bt).contains(&link("previous", bo)) && !read(bt).contains("next:"), "{}", read(bt));
 
     let _ = doveadm(&["mailbox", "delete", "-u", USER, "ScratchThread"], None);
-    let _ = std::fs::remove_dir_all(dir);
 }
 
 /// Asks the registry for Cancel as soon as the first connection of a send is made: the mail that is then on its way must still arrive.
@@ -1185,5 +1174,4 @@ fn mail_env_job_031_a_send_to_the_stack_is_a_task_and_cancel_leaves_the_rest_que
     }
     clean_sent(&acct.user, "Shale job031 test");
     clear_sink();
-    let _ = std::fs::remove_dir_all(&dir);
 }

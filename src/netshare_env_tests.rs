@@ -37,20 +37,11 @@ fn env_dir(stack: &str) -> PathBuf {
 }
 
 /// A fresh, empty folder inside `base`, removed with its content when dropped.
-struct Work(PathBuf);
+struct Work(test_dir::TestDir);
 
 impl Work {
     fn new(base: &Path, tag: &str) -> Work {
-        let dir = base.join(format!("net-{tag}-{}", std::process::id()));
-        let _ = fs::remove_dir_all(&dir);
-        fs::create_dir_all(&dir).unwrap();
-        Work(dir)
-    }
-}
-
-impl Drop for Work {
-    fn drop(&mut self) {
-        let _ = fs::remove_dir_all(&self.0);
+        Work(test_dir::TestDir::new_in(base, &format!("net-{tag}")))
     }
 }
 
@@ -243,10 +234,8 @@ fn storage_checks(label: &str, root: &Path, expect_exclusive_lock: bool) {
 // spec: NET-001, NET-002, NET-003, NET-004, NET-005
 #[test]
 fn net_001_the_storage_checks_pass_on_a_local_folder() {
-    let base = std::env::temp_dir().join(format!("shale-net-local-{}", std::process::id()));
-    fs::create_dir_all(&base).unwrap();
+    let base = test_dir::TestDir::new("net-local");
     storage_checks("local", &base, true);
-    let _ = fs::remove_dir_all(&base);
 }
 
 /// The folder a mount helper (`smb-env.sh dir`, `smb-env.sh fuse-dir`, `nfs-env.sh dir`) prints.
@@ -341,9 +330,9 @@ fn has_text(p: PathBuf, text: &'static str) -> impl FnMut() -> bool {
     move || fs::read_to_string(&p).map(|t| t == text).unwrap_or(false)
 }
 
-/// A synced pair of folders `t-<tag>-<pid>` (made on A, waited for on B), removed on both sides at the end.
+/// A synced pair of folders `shale-t-<tag>-<pid>-<n>` (made on A, waited for on B), removed on both sides at the end.
 struct Pair {
-    a: PathBuf,
+    a: test_dir::TestDir,
     b: PathBuf,
 }
 
@@ -351,9 +340,8 @@ impl Pair {
     fn new(tag: &str) -> Pair {
         let (da, db) = pair();
         // a name of its own per run: a delete of an earlier run that is still on its way must not meet a new folder of the same name
-        let name = format!("t-{tag}-{}", std::process::id());
-        let (a, b) = (da.join(&name), db.join(&name));
-        fs::create_dir_all(&a).unwrap();
+        let a = test_dir::TestDir::new_in(&da, &format!("t-{tag}"));
+        let b = db.join(a.file_name().unwrap());
         wait_until(60, "the folder to reach B", || b.is_dir());
         Pair { a, b }
     }
@@ -362,7 +350,6 @@ impl Pair {
 impl Drop for Pair {
     fn drop(&mut self) {
         let _ = Command::new("sh").arg(env_dir("syncthing-env").join("syncthing-env.sh")).arg("resume").output();
-        let _ = fs::remove_dir_all(&self.a);
         let _ = fs::remove_dir_all(&self.b);
     }
 }
@@ -436,7 +423,7 @@ fn syncthing_env_an_edit_on_both_devices_gives_a_sync_conflict_file_that_shale_l
     let (_, tail) = stem.split_once(".sync-conflict-").unwrap();
     let parts: Vec<&str> = tail.split('-').collect();
     assert!(parts.len() == 3 && parts[0].len() == 8 && parts[1].len() == 6 && !parts[2].is_empty(), "the name pattern is Name.sync-conflict-DATE-TIME-DEVICE.md, not {name}");
-    for dir in [&p.a, &p.b] {
+    for dir in [p.a.path(), p.b.as_path()] {
         let v = Vault::open(dir).unwrap();
         let mut texts: Vec<String> = v.files.iter().map(|f| fsutil::read_to_string(dir.join(&f.rel)).unwrap()).collect();
         texts.sort();
@@ -490,10 +477,10 @@ fn syncthing_env_vault_state_written_on_both_devices_at_once_leaves_a_conflict_f
     std::thread::sleep(Duration::from_secs(2));
     st("resume");
     let shale = |d: &Path| names(&d.join(".shale"));
-    wait_until(90, "a conflict file in .shale/ on both devices", || [&p.a, &p.b].iter().all(|d| shale(d).iter().any(|n| n.contains("sync-conflict"))));
+    wait_until(90, "a conflict file in .shale/ on both devices", || [p.a.path(), p.b.as_path()].iter().all(|d| shale(d).iter().any(|n| n.contains("sync-conflict"))));
     observe("syncthing", &format!(".shale/ after both devices saved the state: {:?}", shale(&p.a)));
     // Shale loads what is left at state.json without a problem, and the conflict file is not in the vault
-    for d in [&p.a, &p.b] {
+    for d in [p.a.path(), p.b.as_path()] {
         let (data, problems) = VaultData::load(d);
         assert!(problems.is_empty(), "{problems:?}");
         assert_eq!(data.state.recent_tags.len(), 1);
@@ -507,7 +494,7 @@ fn syncthing_env_vault_state_written_on_both_devices_at_once_leaves_a_conflict_f
 fn syncthing_env_device_local_state_of_a_synced_vault_leaves_no_conflict_file() {
     crate::env_lock::hold();
     let p = Pair::new("local");
-    let bases = (std::env::temp_dir().join(format!("shale-net016-a-{}", std::process::id())), std::env::temp_dir().join(format!("shale-net016-b-{}", std::process::id())));
+    let bases = (test_dir::TestDir::new("net016-a"), test_dir::TestDir::new("net016-b"));
     // the ID file of A reaches B, so both devices name the same vault; each keeps its own folder
     assert_eq!(crate::device_local::place(&p.a, true, &bases.0), None);
     wait_until(60, "the vault ID to reach B", || p.b.join(crate::gitsync::history::ID_FILE).is_file());
@@ -521,15 +508,13 @@ fn syncthing_env_device_local_state_of_a_synced_vault_leaves_no_conflict_file() 
     db.save().unwrap();
     st("resume");
     std::thread::sleep(Duration::from_secs(15));
-    for d in [&p.a, &p.b] {
+    for d in [p.a.path(), p.b.as_path()] {
         let shale = names(&d.join(".shale"));
         observe("syncthing", &format!(".shale/ after both devices saved the state: {shale:?}"));
         assert!(shale.iter().all(|n| !n.starts_with("state")), "no state file travels: {shale:?}");
     }
     assert_eq!(VaultData::load(&p.a).0.state.recent_tags, ["from-a"]);
     assert_eq!(VaultData::load(&p.b).0.state.recent_tags, ["from-b"]);
-    let _ = fs::remove_dir_all(&bases.0);
-    let _ = fs::remove_dir_all(&bases.1);
 }
 
 // spec: SYNC-060, NET-010

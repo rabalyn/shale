@@ -199,14 +199,12 @@ fn tex_062_the_sample_note_has_every_construct_and_the_fields_are_filled() {
 // spec: TEX-062
 #[test]
 fn tex_062_the_files_next_to_the_starter_notes_are_found_for_the_vault_of_the_starter_export() {
-    let dir = std::env::temp_dir().join(format!("shale-starter-files-{}", std::process::id()));
-    let _ = std::fs::remove_dir_all(&dir);
+    let dir = test_dir::TestDir::new("starter-files");
     std::fs::create_dir_all(dir.join("starters")).unwrap();
     std::fs::write(dir.join("starters/thesis.md"), "# T").unwrap();
     std::fs::write(dir.join("starters/refs.bib"), "@book{a}").unwrap();
     assert_eq!(starter_files(&dir), vec![("refs.bib".to_string(), b"@book{a}".to_vec())], "the .bib, not the note");
     assert!(starter_files(&dir.join("none")).is_empty());
-    let _ = std::fs::remove_dir_all(&dir);
 }
 
 // spec: TEX-061, TEX-063
@@ -298,15 +296,12 @@ fn tex_080_every_entry_of_the_catalogue_parses_and_is_the_adapter_of_its_fixture
 // spec: TEX-080
 #[test]
 fn tex_080_a_set_with_a_signature_file_is_taken_for_its_entry() {
-    let dir = std::env::temp_dir().join(format!("shale-recognise-{}", std::process::id()));
-    let _ = std::fs::remove_dir_all(&dir);
-    std::fs::create_dir_all(&dir).unwrap();
+    let dir = test_dir::TestDir::new("recognise");
     assert!(catalogue::recognise(&dir).is_none());
     std::fs::write(dir.join("fancy.cls"), "x").unwrap();
     assert!(catalogue::recognise(&dir).is_none(), "another class is no entry");
     std::fs::write(dir.join("tudapub.cls"), "x").unwrap();
     assert_eq!(catalogue::recognise(&dir).map(|e| e.id.as_str()), Some("tuda"));
-    let _ = std::fs::remove_dir_all(&dir);
 }
 
 // spec: TEX-080

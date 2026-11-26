@@ -404,8 +404,7 @@ mod tests {
     // spec: NAV-020, NAV-021
     #[test]
     fn file_names_are_matched_fuzzy_and_nothing_else() {
-        let dir = std::env::temp_dir().join(format!("shale-picker-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&dir);
+        let dir = test_dir::TestDir::new("picker");
         std::fs::create_dir_all(dir.join("projects")).unwrap();
         std::fs::write(dir.join("projects/Roadmap.md"), "the banana plan\n").unwrap();
         std::fs::write(dir.join("Groceries.md"), "# Roadmap\n").unwrap();
@@ -423,15 +422,12 @@ mod tests {
         let hit = Source::FileNames.hits(&ctx, "roadm").remove(0);
         assert_eq!(hit.detail, "projects");
         assert!(matches!(hit.action, Action::Open { ref rel, new_tab: false } if rel == std::path::Path::new("projects/Roadmap.md")));
-        let _ = std::fs::remove_dir_all(&dir);
     }
 
     // spec: NAV-020, NAV-021
     #[test]
     fn a_source_gives_hits_of_a_group_a_title_a_detail_and_an_action_and_the_file_names_stop_at_14() {
-        let dir = std::env::temp_dir().join(format!("shale-picker-sources-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&dir);
-        std::fs::create_dir_all(&dir).unwrap();
+        let dir = test_dir::TestDir::new("picker-sources");
         for i in 0..20 {
             std::fs::write(dir.join(format!("Plan {i:02}.md")), "the plan\n").unwrap();
         }
@@ -448,7 +444,6 @@ mod tests {
             assert!(matches!(h.action, Action::Open { .. } | Action::GotoMatch { .. }), "a pick opens the note: {:?}", h.title);
         }
         assert_ne!((Source::FileNames.title(), Source::FileNames.hint()), (Source::Everything.title(), Source::Everything.hint()), "a source has its own title and hint");
-        let _ = std::fs::remove_dir_all(&dir);
     }
 
     /// Refresh until the worker has answered (the picker is asked every frame in the window).
@@ -464,9 +459,7 @@ mod tests {
     // spec: NAV-024, QUERY-014, QUERY-018
     #[test]
     fn the_list_of_the_everything_source_waits_for_the_typing_to_settle() {
-        let dir = std::env::temp_dir().join(format!("shale-picker-debounce-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&dir);
-        std::fs::create_dir_all(&dir).unwrap();
+        let dir = test_dir::TestDir::new("picker-debounce");
         std::fs::write(dir.join("A.md"), "banana\nberry\n").unwrap();
         let v = Vault::open(&dir).unwrap();
         let posts = PostIndex::in_memory();
@@ -505,15 +498,12 @@ mod tests {
         f.query = "".into();
         assert!(!f.refresh(&ctx, &mut w, false, &cfg));
         assert!(!f.results.is_pending());
-        let _ = std::fs::remove_dir_all(&dir);
     }
 
     // spec: QUERY-014, QUERY-018
     #[test]
     fn emptying_the_box_empties_the_list_at_once_and_drops_the_query_on_its_way() {
-        let dir = std::env::temp_dir().join(format!("shale-picker-empty-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&dir);
-        std::fs::create_dir_all(&dir).unwrap();
+        let dir = test_dir::TestDir::new("picker-empty");
         std::fs::write(dir.join("A.md"), "banana\n").unwrap();
         let v = Vault::open(&dir).unwrap();
         let posts = PostIndex::in_memory();
@@ -541,15 +531,12 @@ mod tests {
         }
         p.refresh(&ctx, &mut w, false, &cfg);
         assert!(p.listed().is_empty());
-        let _ = std::fs::remove_dir_all(&dir);
     }
 
     // spec: QUERY-008, QUERY-013
     #[test]
     fn a_query_with_a_syntax_error_asks_nothing_and_the_last_valid_list_stays() {
-        let dir = std::env::temp_dir().join(format!("shale-picker-invalid-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&dir);
-        std::fs::create_dir_all(&dir).unwrap();
+        let dir = test_dir::TestDir::new("picker-invalid");
         std::fs::write(dir.join("A.md"), "---\nstatus: doing\n---\nbanana\nberry\n").unwrap();
         let v = Vault::open(&dir).unwrap();
         let posts = PostIndex::in_memory();
@@ -578,6 +565,5 @@ mod tests {
         p.refresh(&ctx, &mut w, true, &cfg);
         wait_for_list(&mut p, &ctx, &mut w, &cfg);
         assert_eq!(p.listed()[0].title, "berry", "a valid text is searched again");
-        let _ = std::fs::remove_dir_all(&dir);
     }
 }

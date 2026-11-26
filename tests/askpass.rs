@@ -10,21 +10,21 @@
 #![cfg(target_os = "linux")]
 
 use std::io::Write;
-use std::path::{Path, PathBuf};
+use std::path::Path;
 use std::process::{Command, Stdio};
+use test_dir::TestDir;
 
 #[path = "../src/test_exec.rs"]
 mod test_exec;
 
 struct Setup {
-    root: PathBuf,
+    root: TestDir,
     path: std::ffi::OsString,
 }
 
 impl Setup {
     fn new(tag: &str) -> Setup {
-        let root = std::env::temp_dir().join(format!("shale-askpass-{tag}-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&root);
+        let root = TestDir::new(&format!("askpass-{tag}"));
         std::fs::create_dir_all(root.join("bin")).unwrap();
         std::fs::create_dir_all(root.join("secrets")).unwrap();
         let fake = std::fs::read_to_string(Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/askpass/secret-tool")).unwrap();
@@ -49,12 +49,6 @@ impl Setup {
     /// Shale started the way git starts its askpass program.
     fn askpass(&self, prompt: &str) -> std::process::Output {
         Command::new(env!("CARGO_BIN_EXE_shale")).arg(prompt).env("SHALE_GIT_ASKPASS", "1").env("PATH", &self.path).env("FAKE_SECRET_DIR", self.root.join("secrets")).stdin(Stdio::null()).output().unwrap()
-    }
-}
-
-impl Drop for Setup {
-    fn drop(&mut self) {
-        let _ = std::fs::remove_dir_all(&self.root);
     }
 }
 

@@ -518,7 +518,6 @@ mod tests {
             assert_eq!(err, None, "{name}");
             assert!((0.9..1.25).contains(&secs), "{name}: played {secs} s");
             assert!((0.15..0.3).contains(&peak), "{name}: loudest {peak} (the tone is at 0.25)");
-            let _ = std::fs::remove_dir_all(path.parent().unwrap());
         }
     }
 
@@ -559,7 +558,6 @@ mod tests {
         // a file that cannot be opened is not given to ffmpeg
         let missing = bad.with_file_name("missing.mp3");
         assert!(open_with(&missing, ffmpeg::locate).err().unwrap().contains("can't be opened"));
-        let _ = std::fs::remove_dir_all(bad.parent().unwrap());
     }
 
     // spec: MEDIA-027
@@ -576,9 +574,6 @@ mod tests {
         let other = temp_file("mp3-in-wav.wav", &wav_bytes(0x55, 16, 0.1));
         let e = open_with(&other, no_tools).err().expect("not a sound symphonia reads in a WAV file");
         assert_eq!(e, "WAV with sound of a kind Shale can't play yet (format 0x0055).");
-        for p in [alaw, adpcm, other] {
-            let _ = std::fs::remove_dir_all(p.parent().unwrap());
-        }
     }
 
     // spec: MEDIA-027
@@ -598,9 +593,7 @@ mod tests {
         for (tag, kind) in [(3u16, "floating point"), (7, "µ-law"), (0xFFFE, "multichannel")] {
             let p = temp_file(&format!("t{tag}.wav"), &crate::media::testdata::wav_bytes(tag, 16, 0.01));
             assert_eq!(describe_open(&p, &Error::DecodeError("x")), format!("WAV with {kind} sound in a form Shale can't read yet."));
-            let _ = std::fs::remove_dir_all(p.parent().unwrap());
         }
-        let _ = std::fs::remove_dir_all(pcm.parent().unwrap());
     }
 
     // spec: MEDIA-005
@@ -636,14 +629,12 @@ mod tests {
     // spec: MEDIA-002
     #[test]
     fn a_file_that_is_not_a_sound_is_reported_in_words() {
-        let dir = std::env::temp_dir().join(format!("shale-decode-{}", std::process::id()));
-        std::fs::create_dir_all(&dir).unwrap();
+        let dir = test_dir::TestDir::new("decode");
         let bad = dir.join("noise.mp3");
         std::fs::write(&bad, vec![7u8; 4000]).unwrap();
         let e = open(&bad).err().expect("not playable");
         assert!(e.contains("damaged") || e.contains("can't"), "{e}");
         let e = open(&dir.join("missing.mp3")).err().expect("missing");
         assert!(e.contains("can't be opened"), "{e}");
-        let _ = std::fs::remove_dir_all(&dir);
     }
 }

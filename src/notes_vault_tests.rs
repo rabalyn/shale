@@ -69,12 +69,10 @@ fn with_vault(tag: &str, check: impl FnOnce(&Path, &mut Vault)) {
         return;
     };
     let before = snapshot(&src);
-    let copy = std::env::temp_dir().join(format!("shale-notes-{tag}-{}", std::process::id()));
-    let _ = fs::remove_dir_all(&copy);
+    let copy = test_dir::TestDir::new(&format!("notes-{tag}"));
     copy_dir(&src, &copy);
     let mut v = Vault::open(&copy).unwrap();
     check(&copy, &mut v);
-    let _ = fs::remove_dir_all(&copy);
     assert_eq!(snapshot(&src), before, "the test vault itself was changed");
 }
 

@@ -2972,15 +2972,15 @@ mod tests {
     }
 
     /// A view whose store is open (in a temporary folder) with an account `a` that has the folders INBOX and Other.
-    fn view_with_store(tag: &str) -> (MailView, Config, Arc<MailStore>, Vec<FolderRow>) {
+    fn view_with_store(tag: &str) -> (MailView, Config, Arc<MailStore>, Vec<FolderRow>, test_dir::TestDir) {
         let root = temp(tag);
         let store = Arc::new(MailStore::open(&root).unwrap());
         let folders = vec![store.ensure_folder("a", "A", "INBOX", None, None, true).unwrap(), store.ensure_folder("a", "A", "Other", None, None, true).unwrap()];
-        let mut v = MailView::new(root);
+        let mut v = MailView::new(root.to_path_buf());
         v.store = StoreState::Ready(store.clone());
         v.reader = store.reader().ok();
         let cfg = Config { mail_accounts: vec![account("a")], ..Config::default() };
-        (v, cfg, store, folders)
+        (v, cfg, store, folders, root)
     }
 
     fn running_sync() -> SyncRun {
@@ -2990,7 +2990,7 @@ mod tests {
     // spec: USE-012
     #[test]
     fn the_mail_index_is_not_rebuilt_while_the_store_is_closed_or_a_sync_an_action_a_send_or_a_folder_check_runs() {
-        let (mut v, _cfg, store, _) = view_with_store("rebuild-blocked");
+        let (mut v, _cfg, store, _, _root) = view_with_store("rebuild-blocked");
         assert_eq!(v.rebuild_blocked(), None, "nothing runs: the rebuild may start");
         // the store is not open (still closed, opening, being rebuilt already)
         for state in [StoreState::Closed, StoreState::Opening, StoreState::Rebuilding(store.clone()), StoreState::Failed("x".into())] {
@@ -3022,7 +3022,7 @@ mod tests {
     // spec: USE-012
     #[test]
     fn a_refused_rebuild_leaves_the_store_ready_and_a_started_one_closes_the_message_and_hands_out_the_store_alone() {
-        let (mut v, _cfg, store, folders) = view_with_store("rebuild-begin");
+        let (mut v, _cfg, store, folders, _root) = view_with_store("rebuild-begin");
         let nm = store.save_message(&folders[0], 1, 1, b"From: a@x.de\r\nSubject: Hi\r\nMessage-ID: <1@x>\r\n\r\nbody\r\n", "", Some(1_794_657_600)).unwrap();
         store.commit(vec![crate::mail::db::Op::Message(Box::new(nm))]).unwrap();
         let msg = v.reader.as_ref().unwrap().list(folders[0].id, 10, 0).unwrap().remove(0);
@@ -3051,7 +3051,7 @@ mod tests {
     #[test]
     fn the_end_of_a_rebuild_makes_the_store_ready_again_keeps_the_shown_folder_or_selects_the_first_and_does_nothing_without_a_rebuild() {
         // no rebuild: nothing happens
-        let (mut v, cfg, _store, _) = view_with_store("rebuild-end");
+        let (mut v, cfg, _store, _, _root) = view_with_store("rebuild-end");
         let before = v.ready_store().unwrap();
         v.folder = Some(7);
         v.end_rebuild(&cfg);
@@ -3068,7 +3068,7 @@ mod tests {
         assert!(matches!(v.store, StoreState::Closed));
         assert!(v.folders.is_empty(), "nothing was read");
         // no folder shown: the first one is selected, and the reader is back
-        let (mut v, cfg, _store, folders) = view_with_store("rebuild-end-none");
+        let (mut v, cfg, _store, folders, _root) = view_with_store("rebuild-end-none");
         v.begin_rebuild().unwrap();
         v.reader = None;
         v.end_rebuild(&cfg);
@@ -3077,7 +3077,7 @@ mod tests {
         assert_eq!(v.folders.len(), 2);
         assert_eq!(v.folder, Some(folders[0].id), "the first folder of the first account");
         // a folder shown stays shown
-        let (mut v, cfg, _store, folders) = view_with_store("rebuild-end-keep");
+        let (mut v, cfg, _store, folders, _root) = view_with_store("rebuild-end-keep");
         v.folder = Some(folders[1].id);
         v.begin_rebuild().unwrap();
         v.end_rebuild(&cfg);
@@ -3086,10 +3086,11 @@ mod tests {
         assert!(v.rebuild_blocked().is_none(), "work may start again");
     }
 
-    fn compose_view(accounts: Vec<MailAccount>, draft: compose::Draft) -> (MailView, Config) {
-        let mut v = MailView::new(temp("compose-out"));
+    fn compose_view(accounts: Vec<MailAccount>, draft: compose::Draft) -> (MailView, Config, test_dir::TestDir) {
+        let root = temp("compose-out");
+        let mut v = MailView::new(root.to_path_buf());
         v.compose = Some(Compose::new(draft));
-        (v, Config { mail_accounts: accounts, ..Config::default() })
+        (v, Config { mail_accounts: accounts, ..Config::default() }, root)
     }
 
     fn att(name: &str, file: &str) -> Att {
@@ -3108,7 +3109,7 @@ mod tests {
         let a3 = MailAccount { pgp_key: "CCCC".into(), from_name: "Cy".into(), from_address: "cy@z.de".into(), ..account("a3") };
         let mut d = compose::new_draft("a1", "Ada", "ada@x.de", "");
         (d.standard, d.sign, d.encrypt) = (OpenPgp, false, true);
-        let (mut v, cfg) = compose_view(vec![a1, a2, a3], d);
+        let (mut v, cfg, _root) = compose_view(vec![a1, a2, a3], d);
         // a2 has no OpenPGP key: its own standard and sign default, and Encrypt is off
         v.apply_compose_out(&cfg, ComposeOut { account: Some("a2".into()), ..Default::default() });
         let c = v.compose.as_ref().unwrap();
@@ -3139,7 +3140,7 @@ mod tests {
     fn removing_an_attachment_by_index_or_a_missing_one_by_file_drops_its_alert_and_an_index_out_of_range_does_nothing() {
         let mut d = compose::new_draft("a", "Ada", "ada@x.de", "");
         d.attachments = vec![att("one.pdf", "0-1-one.pdf"), att("two.pdf", "1-2-two.pdf"), att("three.pdf", "2-3-three.pdf")];
-        let (mut v, cfg) = compose_view(vec![account("a")], d);
+        let (mut v, cfg, _root) = compose_view(vec![account("a")], d);
         v.compose.as_mut().unwrap().att_alerts = vec![alert("0-1-one.pdf"), alert("1-2-two.pdf")];
         let files = |v: &MailView| v.compose.as_ref().unwrap().draft.attachments.iter().map(|a| a.file.clone()).collect::<Vec<_>>();
         let alerts = |v: &MailView| v.compose.as_ref().unwrap().att_alerts.iter().map(|a| a.alert.file.clone()).collect::<Vec<_>>();
@@ -3165,7 +3166,7 @@ mod tests {
     fn dismissing_an_alert_hides_it_but_keeps_the_alert_and_the_attachment() {
         let mut d = compose::new_draft("a", "Ada", "ada@x.de", "");
         d.attachments = vec![att("one.pdf", "0-1-one.pdf"), att("two.pdf", "1-2-two.pdf")];
-        let (mut v, cfg) = compose_view(vec![account("a")], d);
+        let (mut v, cfg, _root) = compose_view(vec![account("a")], d);
         v.compose.as_mut().unwrap().att_alerts = vec![alert("0-1-one.pdf"), alert("1-2-two.pdf")];
         v.apply_compose_out(&cfg, ComposeOut { att_dismiss: Some("1-2-two.pdf".into()), ..Default::default() });
         let c = v.compose.as_ref().unwrap();
@@ -3175,7 +3176,7 @@ mod tests {
     }
 
     /// A compose view of a draft whose attachment replacement was cut off: its alert and its outbox.
-    fn view_with_cut_off_attachment(tag: &str, trash_gone: bool) -> (MailView, Config, String, PathBuf) {
+    fn view_with_cut_off_attachment(tag: &str, trash_gone: bool) -> (MailView, Config, String, test_dir::TestDir) {
         let (root, ob, d) = cut_off_replacement(tag, 2);
         let (back, _) = ob.load_draft("acct1", &d.id).unwrap();
         let al = ob.att_alerts("drafts", "acct1", &d.id, &back.attachments);
@@ -3185,7 +3186,7 @@ mod tests {
             std::fs::remove_file(&al[0].trash).unwrap();
         }
         let file = al[0].file.clone();
-        let (mut v, cfg) = compose_view(vec![account("acct1")], back);
+        let (mut v, cfg, _root) = compose_view(vec![account("acct1")], back);
         v.outbox = Some(Arc::new(ob));
         v.compose.as_mut().unwrap().att_alerts = al.into_iter().map(|alert| crate::mail::compose_ui::AttAlertState { alert, dismissed: false }).collect();
         (v, cfg, file, root)
@@ -3194,41 +3195,38 @@ mod tests {
     // spec: MAIL-217
     #[test]
     fn restoring_a_missing_attachment_puts_the_old_bytes_back_and_drops_the_alert() {
-        let (mut v, cfg, file, root) = view_with_cut_off_attachment("compose-restore", false);
+        let (mut v, cfg, file, _root) = view_with_cut_off_attachment("compose-restore", false);
         v.apply_compose_out(&cfg, ComposeOut { att_restore: Some(file), ..Default::default() });
         let c = v.compose.as_ref().unwrap();
         assert_eq!(c.draft.attachments[0].data.as_slice(), b"old-bytes");
         assert!(c.att_alerts.is_empty());
         assert!(c.error.is_none());
-        let _ = std::fs::remove_dir_all(root);
     }
 
     // spec: MAIL-217
     #[test]
     fn a_failed_restore_says_why_and_keeps_the_alert_and_the_empty_attachment() {
         // a file that has no record
-        let (mut v, cfg, _file, root) = view_with_cut_off_attachment("compose-restore-none", false);
+        let (mut v, cfg, _file, _root) = view_with_cut_off_attachment("compose-restore-none", false);
         v.apply_compose_out(&cfg, ComposeOut { att_restore: Some("no-such-file.pdf".into()), ..Default::default() });
         let c = v.compose.as_ref().unwrap();
         assert!(c.error.as_ref().is_some_and(|e| e.starts_with("The old file could not be restored: ") && e.contains("nothing to restore")), "{:?}", c.error);
         assert_eq!(c.att_alerts.len(), 1);
         assert!(c.draft.attachments[0].data.is_empty());
-        let _ = std::fs::remove_dir_all(root);
         // the trash copy is gone
-        let (mut v, cfg, file, root) = view_with_cut_off_attachment("compose-restore-gone", true);
+        let (mut v, cfg, file, _root) = view_with_cut_off_attachment("compose-restore-gone", true);
         v.apply_compose_out(&cfg, ComposeOut { att_restore: Some(file), ..Default::default() });
         let c = v.compose.as_ref().unwrap();
         assert!(c.error.as_ref().is_some_and(|e| e.contains("not in the trash any more")), "{:?}", c.error);
         assert_eq!(c.att_alerts.len(), 1, "the alert stays");
         assert!(c.draft.attachments[0].data.is_empty());
-        let _ = std::fs::remove_dir_all(root);
     }
 
     // spec: JOB-015
     #[test]
     fn job_015_the_store_opens_as_a_task_that_is_gone_before_the_store_is_ready_and_never_twice() {
         let root = temp("open-task");
-        let mut v = MailView::new(root.clone());
+        let mut v = MailView::new(root.to_path_buf());
         let cfg = Config::default();
         // an action with this key runs already: the store does not start to open
         let held = v.busy.begin(MAIL_INDEX, "Checking the mail index…").unwrap();
@@ -3244,7 +3242,6 @@ mod tests {
             std::thread::sleep(Duration::from_millis(2));
         }
         assert!(v.busy.info(&MAIL_INDEX).is_none(), "the view that sees the store ready finds no task");
-        let _ = std::fs::remove_dir_all(root);
     }
 
     // spec: JOB-015
@@ -3263,6 +3260,5 @@ mod tests {
             std::thread::sleep(Duration::from_millis(2));
         }
         assert!(v.busy.info(&MAIL_INDEX).is_none());
-        let _ = std::fs::remove_dir_all(root);
     }
 }

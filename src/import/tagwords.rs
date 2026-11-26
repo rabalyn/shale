@@ -487,19 +487,16 @@ mod tests {
         assert!(suggest(&tw, "Neue Leinwand und Projektor", &["av-technik".into()]).is_empty(), "tags already set are not suggested");
         assert!(suggest(&tw, "Nur ein Kabel", &[]).is_empty());
         // kept in the vault
-        let d = std::env::temp_dir().join(format!("shale-tagwords-{}", std::process::id()));
+        let d = test_dir::TestDir::new("tagwords");
         save(&d, &tw).unwrap();
         assert_eq!(load(&d), Some(tw));
-        let _ = std::fs::remove_dir_all(&d);
     }
 
     use crate::busy::{Busy, Cancel};
     use std::time::Duration;
 
-    fn vault_with_notes(tag: &str) -> (crate::vault::Vault, std::path::PathBuf) {
-        let d = std::env::temp_dir().join(format!("shale-tagwords-{tag}-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&d);
-        std::fs::create_dir_all(&d).unwrap();
+    fn vault_with_notes(tag: &str) -> (crate::vault::Vault, test_dir::TestDir) {
+        let d = test_dir::TestDir::new(&format!("tagwords-{tag}"));
         for (name, text) in [("A.md", "Beamer Projektor Leinwand #av"), ("B.md", "Projektor Leinwand Kabel #av")] {
             std::fs::write(d.join(name), text).unwrap();
         }
@@ -527,13 +524,12 @@ mod tests {
             std::thread::sleep(Duration::from_millis(2));
         }
         assert!(file_in(&d).exists(), "the words are written when the task has ended");
-        let _ = std::fs::remove_dir_all(&d);
     }
 
     // spec: TAG-003
     #[test]
     fn tag_003_words_are_learned_again_only_after_a_change_and_two_minutes() {
-        let (v, d) = vault_with_notes("interval");
+        let (v, _d) = vault_with_notes("interval");
         let mut learner = TagLearner::new();
         assert!(learner.due_at(&v, std::time::Instant::now()), "a vault not seen yet is learned at once");
         let started = std::time::Instant::now();
@@ -545,7 +541,6 @@ mod tests {
         assert!(!learner.due_at(&v, started + two_minutes - Duration::from_secs(1)), "changed, but the last job is younger than two minutes");
         assert!(!learner.due_at(&v, started + two_minutes), "two minutes are not yet more than two minutes");
         assert!(learner.due_at(&v, started + two_minutes + Duration::from_secs(1)), "changed and older than two minutes");
-        let _ = std::fs::remove_dir_all(&d);
     }
 
     // spec: TAG-003, JOB-006, JOB-023
@@ -569,7 +564,6 @@ mod tests {
         assert!(learner.tick(Some(&v), &busy).is_empty(), "no message for a Cancel the person asked for");
         assert!(learner.words.is_none() && !learner.running() && !busy.is_running(&TAG_LEARNING));
         assert!(!file_in(&d).exists(), "nothing is written");
-        let _ = std::fs::remove_dir_all(&d);
     }
 
     // spec: TAG-003, JOB-006, JOB-023

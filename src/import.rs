@@ -1116,11 +1116,9 @@ pub fn import(vault: &mut Vault, items: &[Item], o: &Options) -> Imported {
 mod tests {
     use super::*;
 
-    fn temp_vault(tag: &str) -> Vault {
-        let d = std::env::temp_dir().join(format!("shale-import-{tag}-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&d);
-        std::fs::create_dir_all(&d).unwrap();
-        Vault::open(&d).unwrap()
+    fn temp_vault(tag: &str) -> (Vault, test_dir::TestDir) {
+        let d = test_dir::TestDir::new(&format!("import-{tag}"));
+        (Vault::open(&d).unwrap(), d)
     }
 
     // spec: IMP-006, VAULT-018
@@ -1137,10 +1135,9 @@ mod tests {
     // spec: IMP-003, IMP-004, IMP-005, TAG-001, IMP-011, IMP-050, IMP-051
     #[test]
     fn an_email_becomes_a_tagged_note_with_its_attachments() {
-        let mut v = temp_vault("mail");
+        let (mut v, _d) = temp_vault("mail");
         let raw = crate::mail::tests::sample_eml();
-        let dir = v.root.join("..").join(format!("shale-import-src-{}", std::process::id()));
-        std::fs::create_dir_all(&dir).unwrap();
+        let dir = test_dir::TestDir::new("import-src");
         let eml = dir.join("Neubau Hörsaal B.eml");
         std::fs::write(&eml, &raw).unwrap();
         let (mut items, notes) = items_from_paths(std::slice::from_ref(&eml));
@@ -1185,13 +1182,12 @@ mod tests {
         mark_duplicates(&v, &mut items);
         assert_eq!(items[0].already.as_deref(), Some(made[0].as_path()));
         assert!(!items[0].include);
-        let _ = std::fs::remove_dir_all(&dir);
     }
 
     // spec: IMP-003, IMP-050
     #[test]
     fn events_and_files() {
-        let mut v = temp_vault("ev");
+        let (mut v, _d) = temp_vault("ev");
         let day = t::days_from_civil(2026, 12, 2);
         let e = Event {
             uid: "ev-1@x".into(),
@@ -1206,11 +1202,12 @@ mod tests {
         let mut items = vec![event_item(e.clone(), "Work".into(), Some(("x.ics".into(), ics::to_ics("", std::slice::from_ref(&e)).into_bytes())))];
         assert_eq!(items[0].title, "2026-12-02 Baubesprechung");
         // a file next to it
-        let src = v.root.join("..").join(format!("shale-import-plan-{}.pdf", std::process::id()));
+        let plan = test_dir::TestDir::new("import-plan");
+        let src = plan.join("plan.pdf");
         std::fs::write(&src, b"%PDF-1.4").unwrap();
         let (pdf, _) = items_from_paths(std::slice::from_ref(&src));
         assert_eq!(pdf[0].kind(), "PDF", "a PDF is a file of its own (IMP-031), not part of a Files note");
-        let txt = v.root.join("..").join(format!("shale-import-plan-{}.txt", std::process::id()));
+        let txt = plan.join("plan.txt");
         std::fs::write(&txt, b"plan").unwrap();
         let (more, _) = items_from_paths(std::slice::from_ref(&txt));
         items.extend(more);
@@ -1226,14 +1223,12 @@ mod tests {
         assert!(!ev.contains("**Where:**") && !ev.contains("## Notes") && !ev.contains("Calendar file:"), "{ev}");
         let f = std::fs::read_to_string(v.abs(&made[1])).unwrap();
         assert!(f.contains("type: files") && f.contains(".txt]]"), "{f}");
-        let _ = std::fs::remove_file(&src);
-        let _ = std::fs::remove_file(&txt);
     }
 
     // spec: IMP-005
     #[test]
     fn an_event_imported_before_is_marked_by_its_uid_and_its_date() {
-        let mut v = temp_vault("ev-dup");
+        let (mut v, _d) = temp_vault("ev-dup");
         let day = t::days_from_civil(2026, 12, 2);
         let mk = |rec: Option<i64>| Event { uid: "ev-9@x".into(), summary: "Jour fixe".into(), start: t::local_to_utc(day, 10 * 3600), end: t::local_to_utc(day, 11 * 3600), recurrence_id: rec, ..Default::default() };
         let first = event_item(mk(None), "Work".into(), None);
@@ -1348,7 +1343,7 @@ mod tests {
     #[test]
     fn a_saved_post_becomes_a_note_with_pictures_and_a_second_import_is_spotted() {
         use crate::social::demo;
-        let mut v = temp_vault("social");
+        let (mut v, _d) = temp_vault("social");
         let posts = demo::posts();
         let mut items = vec![social_item(demo::saved(&posts[4]), "Mastodon", false), social_item(demo::saved(&posts[3]), "Mastodon", false)];
         assert_eq!((items[0].kind().as_ref(), items[1].kind().as_ref()), ("Thread (3 posts)", "Post"));
@@ -1408,10 +1403,8 @@ mod tests {
     // spec: IMP-033, IMP-034
     #[test]
     fn markdown_files_become_notes_and_their_headings_are_lifted_when_the_box_is_ticked() {
-        let mut v = temp_vault("markdown");
-        let src = v.root.join("..").join(format!("shale-import-mdsrc-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&src);
-        std::fs::create_dir_all(&src).unwrap();
+        let (mut v, _d) = temp_vault("markdown");
+        let src = test_dir::TestDir::new("import-mdsrc");
         let deep = "---\ntitle: x\n---\n### Intro\ntext\n```\n### code\n```\n#### Part\n";
         for (n, t) in [("Deep.md", deep), ("Top notes.markdown", "# Top\n## Sub\n"), ("Plain.MD", "no headings\n"), ("other.txt", "t")] {
             std::fs::write(src.join(n), t).unwrap();
@@ -1440,16 +1433,13 @@ mod tests {
         items[0].title = "Deep again".into();
         let Imported { notes: made, .. } = import(&mut v, &items[..1], &o);
         assert_eq!(std::fs::read_to_string(v.abs(&made[0])).unwrap(), deep);
-        let _ = std::fs::remove_dir_all(&src);
     }
 
     // spec: IMP-031
     #[test]
     fn pictures_pdfs_and_audio_are_items_of_their_own_and_saved_as_files_without_a_note() {
-        let mut v = temp_vault("media");
-        let src = v.root.join("..").join(format!("shale-import-mediasrc-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&src);
-        std::fs::create_dir_all(&src).unwrap();
+        let (mut v, _d) = temp_vault("media");
+        let src = test_dir::TestDir::new("import-mediasrc");
         for (n, d) in [("Cat.PNG", &b"png"[..]), ("anim.gif", b"gif"), ("plan.pdf", b"%PDF"), ("song.flac", b"fl"), ("clip.MKV", b"mk"), ("notes.txt", b"t1"), ("more.dat", b"t2")] {
             std::fs::write(src.join(n), d).unwrap();
         }
@@ -1490,21 +1480,18 @@ mod tests {
         let mixed = vec![event_item(Event { uid: "u".into(), summary: "Termin".into(), start: 0, end: 3600, ..Default::default() }, "Work".into(), None), media_item(media::Kind::Pdf, "a.pdf".into(), MediaData::Bytes(b"%PDF".to_vec()))];
         let r = import(&mut v, &mixed, &o);
         assert_eq!((r.notes.len(), r.files.len()), (1, 1));
-        let _ = std::fs::remove_dir_all(&src);
     }
 
     // spec: VAULT-027
     #[test]
     fn imported_notes_and_files_get_portable_names_within_127_bytes() {
-        let mut v = temp_vault("portable");
+        let (mut v, _d) = temp_vault("portable");
         let day = t::days_from_civil(2026, 12, 2);
         let long_subject = format!("Re: Plan? {}", "wörter ".repeat(60));
         let e = |summary: &str| Event { uid: format!("ev-{}@x", summary.len()), summary: summary.into(), start: t::local_to_utc(day, 10 * 3600), end: t::local_to_utc(day, 11 * 3600), ..Default::default() };
         let mut mail = crate::mail::parse(&crate::mail::tests::sample_eml());
         mail.subject = long_subject;
-        let src = std::env::temp_dir().join(format!("shale-import-portable-src-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&src);
-        std::fs::create_dir_all(&src).unwrap();
+        let src = test_dir::TestDir::new("import-portable-src");
         let file = src.join("Notes: 1?.txt");
         std::fs::write(&file, b"x").unwrap();
         let mut items = vec![
@@ -1535,15 +1522,13 @@ mod tests {
         assert!(text(em).contains("_Mail- original-.eml]]"), "{}", text(em));
         let fl = notes.iter().find(|n| n.to_string_lossy().contains("Notes- 1-")).unwrap();
         assert!(text(fl).contains("_Notes- 1-.txt]]"), "{}", text(fl));
-        let _ = std::fs::remove_dir_all(&src);
     }
     // spec: MEDIA-019, MEDIA-020, IMP-031
     #[test]
     fn a_media_file_from_outside_is_copied_or_stays_where_it_is_and_the_title_does_not_rename_a_linked_one() {
         use crate::media::intake::Choice;
-        let mut v = temp_vault("link-media");
-        let src = v.root.join("..").join(format!("shale-import-linksrc-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&src);
+        let (mut v, _d) = temp_vault("link-media");
+        let src = test_dir::TestDir::new("import-linksrc");
         std::fs::create_dir_all(src.join("Lib")).unwrap();
         for n in ["cat.png", "Lib/song.mp3", "Plan.pdf"] {
             std::fs::write(src.join(n), n).unwrap();
@@ -1590,6 +1575,5 @@ mod tests {
         preset_how(&mut again, Choice::Link);
         assert!(matches!(again[0].source, Source::Media { how: Choice::Link, .. }) && matches!(again[1].source, Source::Media { how: Choice::Copy, .. }), "downloads have no choice");
         assert!(again[0].outside_media(&v.root) && !again[1].outside_media(&v.root));
-        let _ = std::fs::remove_dir_all(&src);
     }
 }

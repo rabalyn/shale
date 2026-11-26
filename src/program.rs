@@ -96,11 +96,8 @@ pub fn locate_chosen(chosen: &str, name: &str, dirs: &[PathBuf]) -> Option<PathB
 mod tests {
     use super::*;
 
-    fn temp(tag: &str) -> PathBuf {
-        let d = std::env::temp_dir().join(format!("shale-program-{tag}-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&d);
-        std::fs::create_dir_all(&d).unwrap();
-        d
+    fn temp(tag: &str) -> test_dir::TestDir {
+        test_dir::TestDir::new(&format!("program-{tag}"))
     }
 
     // spec: IMP-036
@@ -120,13 +117,12 @@ mod tests {
     fn a_program_is_found_in_a_folder_or_by_its_chosen_path() {
         let dir = temp("find");
         let name = if cfg!(windows) { "tool.exe" } else { "tool" };
-        assert_eq!(find_in("tool", std::slice::from_ref(&dir)), None);
+        assert_eq!(find_in("tool", &[dir.to_path_buf()]), None);
         crate::fsutil::create_new(&dir.join(name), b"x").unwrap();
-        assert_eq!(find_in("tool", &[PathBuf::from("/does/not/exist"), dir.clone()]), Some(dir.join(name)));
-        let dirs = [dir.clone()];
+        assert_eq!(find_in("tool", &[PathBuf::from("/does/not/exist"), dir.to_path_buf()]), Some(dir.join(name)));
+        let dirs = [dir.to_path_buf()];
         assert_eq!(locate_chosen("", "tool", &dirs), Some(dir.join(name)), "empty: search");
         assert_eq!(locate_chosen(&dir.join(name).to_string_lossy(), "tool", &[]), Some(dir.join(name)), "a chosen file is used");
         assert_eq!(locate_chosen(&dir.join("other").to_string_lossy(), "tool", &dirs), None, "a chosen path that is no file is not replaced by the search");
-        let _ = std::fs::remove_dir_all(&dir);
     }
 }

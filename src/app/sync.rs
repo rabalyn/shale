@@ -742,8 +742,7 @@ mod tests {
     fn sync_002_a_sync_starts_when_the_vault_opens_and_every_interval_but_only_while_enabled() {
         // this test saves the settings (`persist_config`): into a file of its own, never the real one (#685)
         let _cfg = crate::config::testing::TestConfig::new("sync-timer");
-        let root = std::env::temp_dir().join(format!("shale-app-sync-timer-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&root);
+        let root = test_dir::TestDir::new("app-sync-timer");
         let git = hermetic();
         let remote = root.join("remote.git");
         std::fs::create_dir_all(&remote).unwrap();
@@ -786,14 +785,12 @@ mod tests {
         app.sync_tick(&ctx);
         assert!(app.sync.running());
         wait(&mut app);
-        let _ = std::fs::remove_dir_all(&root);
     }
 
     // spec: SYNC-013, SYNC-014
     #[test]
     fn buffers_follow_the_sync_and_edits_made_meanwhile_become_copies() {
-        let root = std::env::temp_dir().join(format!("shale-app-sync-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&root);
+        let root = test_dir::TestDir::new("app-sync");
         let git = hermetic();
         let remote = root.join("remote.git");
         std::fs::create_dir_all(&remote).unwrap();
@@ -845,14 +842,12 @@ mod tests {
         wait(&mut app);
         gitsync::sync(&git, &a, &opts, &busy).unwrap();
         assert_eq!(crate::fsutil::read_to_string(a.join(&copies[0])).unwrap(), "typed during the sync\n");
-        let _ = std::fs::remove_dir_all(&root);
     }
 
     // spec: DATA-003, SYNC-013
     #[test]
     fn a_pull_under_unsaved_edits_gives_a_conflict_copy_even_if_autosave_comes_first() {
-        let root = std::env::temp_dir().join(format!("shale-app-sync-pull-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&root);
+        let root = test_dir::TestDir::new("app-sync-pull");
         let git = hermetic();
         let remote = root.join("remote.git");
         std::fs::create_dir_all(&remote).unwrap();
@@ -890,7 +885,6 @@ mod tests {
         assert_eq!(app.notes[Path::new("N.md")].text, "remote edit\n");
         let copies: Vec<_> = std::fs::read_dir(&b).unwrap().map(|e| e.unwrap().file_name().to_string_lossy().into_owned()).filter(|n| n.starts_with("N (conflict ")).collect();
         assert_eq!(copies.len(), 1, "{copies:?}");
-        let _ = std::fs::remove_dir_all(&root);
     }
 
     /// Headless frames of the settings section (like the calendar dialog tests).
@@ -972,8 +966,7 @@ mod tests {
     // spec: SYNC-004, SYNC-014, SYNC-015, SYNC-047
     #[test]
     fn settings_connect_a_remote_and_change_the_sync_settings() {
-        let root = std::env::temp_dir().join(format!("shale-app-sync-ui-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&root);
+        let root = test_dir::TestDir::new("app-sync-ui");
         let git = hermetic();
         let remote = root.join("remote.git");
         std::fs::create_dir_all(&remote).unwrap();
@@ -1008,14 +1001,12 @@ mod tests {
         wait(&mut app);
         let o = std::process::Command::new("git").arg("-C").arg(&remote).args(["log", "-1", "--format=%s", "main"]).envs(git.env.iter().cloned()).output().unwrap();
         assert!(String::from_utf8_lossy(&o.stdout).starts_with("[n] Sync from "), "{}", String::from_utf8_lossy(&o.stdout));
-        let _ = std::fs::remove_dir_all(&root);
     }
 
     // spec: SYNC-014
     #[test]
     fn sync_014_a_failed_sync_shows_gits_error_in_the_settings_and_once_as_a_message_and_a_good_one_shows_its_time() {
-        let root = std::env::temp_dir().join(format!("shale-app-sync-result-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&root);
+        let root = test_dir::TestDir::new("app-sync-result");
         let git = hermetic();
         let remote = root.join("remote.git");
         std::fs::create_dir_all(&remote).unwrap();
@@ -1044,14 +1035,12 @@ mod tests {
         wait(&mut app);
         let texts = h.texts(&mut app);
         assert!(has(&texts, "Last sync ") && has(&texts, "up to date with the remote") && !has(&texts, "failed"), "{texts:?}");
-        let _ = std::fs::remove_dir_all(&root);
     }
 
     // spec: JOB-011
     #[test]
     fn job_011_a_running_sync_is_a_task_the_button_waits_for_that_cannot_stop_and_that_ends_with_the_sync() {
-        let root = std::env::temp_dir().join(format!("shale-app-sync-task-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&root);
+        let root = test_dir::TestDir::new("app-sync-task");
         let mut git = hermetic();
         let remote = root.join("remote.git");
         std::fs::create_dir_all(&remote).unwrap();
@@ -1089,15 +1078,12 @@ mod tests {
         assert!(matches!(&app.sync.last, Some((_, Ok(_)))), "{:?}", app.sync.last);
         let o = std::process::Command::new("git").arg("-C").arg(&remote).args(["show", "main:Note.md"]).envs(app.sync.git.env.iter().cloned()).output().unwrap();
         assert_eq!(String::from_utf8_lossy(&o.stdout), "hi\n", "the sync did its work");
-        let _ = std::fs::remove_dir_all(&root);
     }
 
     // spec: SYNC-013
     #[test]
     fn autosave_waits_while_the_sync_changes_files() {
-        let root = std::env::temp_dir().join(format!("shale-app-sync-busy-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&root);
-        std::fs::create_dir_all(&root).unwrap();
+        let root = test_dir::TestDir::new("app-sync-busy");
         crate::fsutil::write_atomic(&root.join("N.md"), b"disk\n").unwrap();
         let mut app = app_on(&root);
         app.open(Path::new("N.md"), false);
@@ -1112,15 +1098,12 @@ mod tests {
         drop(guard);
         app.autosave();
         assert_eq!(crate::note_props::unstamped(&crate::fsutil::read_to_string(root.join("N.md")).unwrap()), "edited\n");
-        let _ = std::fs::remove_dir_all(&root);
     }
 
     // spec: SYNC-013
     #[test]
     fn autosave_skips_while_another_thread_holds_the_tree_and_saves_after_it_lets_go() {
-        let root = std::env::temp_dir().join(format!("shale-app-sync-lock-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&root);
-        std::fs::create_dir_all(&root).unwrap();
+        let root = test_dir::TestDir::new("app-sync-lock");
         crate::fsutil::write_atomic(&root.join("N.md"), b"disk\n").unwrap();
         let mut app = app_on(&root);
         app.open(Path::new("N.md"), false);
@@ -1145,7 +1128,6 @@ mod tests {
         app.autosave();
         assert_eq!(crate::note_props::unstamped(&crate::fsutil::read_to_string(root.join("N.md")).unwrap()), "edited\n");
         assert!(!app.notes[Path::new("N.md")].dirty);
-        let _ = std::fs::remove_dir_all(&root);
     }
 
     // spec: SYNC-013
@@ -1169,9 +1151,7 @@ mod tests {
     // spec: CFG-005, CFG-006, SYNC-015
     #[test]
     fn vault_settings_and_state_live_in_the_vault() {
-        let root = std::env::temp_dir().join(format!("shale-app-vdata-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&root);
-        std::fs::create_dir_all(&root).unwrap();
+        let root = test_dir::TestDir::new("app-vdata");
         crate::fsutil::write_atomic(&root.join("One.md"), b"1\n").unwrap();
         std::fs::create_dir_all(root.join(".shale")).unwrap();
         crate::fsutil::write_atomic(&root.join(".shale/settings.json"), br#"{"version": 1, "people_dir": "Kontakte", "sync": {"interval_minutes": 2}}"#).unwrap();
@@ -1185,15 +1165,12 @@ mod tests {
         app.vdata.save().unwrap();
         let text = crate::fsutil::read_to_string(root.join(".shale/state.json")).unwrap();
         assert!(text.contains("\"t\""), "{text}");
-        let _ = std::fs::remove_dir_all(&root);
     }
 
     // spec: SYNC-016
     #[test]
     fn the_settings_say_that_git_lfs_is_missing_and_offer_nothing() {
-        let root = std::env::temp_dir().join(format!("shale-app-lfs-missing-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&root);
-        std::fs::create_dir_all(&root).unwrap();
+        let root = test_dir::TestDir::new("app-lfs-missing");
         crate::fsutil::write_atomic(&root.join("Note.md"), b"hi\n").unwrap();
         let git = hermetic();
         assert!(std::process::Command::new("git").arg("-C").arg(&root).args(["init", "--quiet"]).envs(git.env.iter().cloned()).status().unwrap().success());
@@ -1203,15 +1180,13 @@ mod tests {
         assert_eq!(app.sync.lfs, lfs::Status::default());
         assert!(app.sync.rects.iter().any(|r| r.0 == "enabled"), "the other sync settings are there");
         assert!(!app.sync.rects.iter().any(|r| r.0 == "lfs-setup"), "{:?}", app.sync.rects);
-        let _ = std::fs::remove_dir_all(&root);
     }
 
     // spec: SYNC-016, SYNC-017, SYNC-018
     #[test]
     fn the_button_stores_media_with_git_lfs_and_the_sync_uploads_it() {
         let Some(git) = hermetic_lfs() else { return };
-        let root = std::env::temp_dir().join(format!("shale-app-lfs-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&root);
+        let root = test_dir::TestDir::new("app-lfs");
         let remote = root.join("remote.git");
         std::fs::create_dir_all(&remote).unwrap();
         assert!(std::process::Command::new("git").args(["init", "--quiet", "--bare"]).arg(&remote).envs(git.env.iter().cloned()).status().unwrap().success());
@@ -1239,7 +1214,6 @@ mod tests {
         let o = std::process::Command::new("git").arg("-C").arg(&remote).args(["show", "main:Song.mp3"]).envs(git.env.iter().cloned()).output().unwrap();
         assert!(String::from_utf8_lossy(&o.stdout).starts_with("version https://git-lfs"), "the remote holds a pointer");
         assert_eq!(std::fs::read(v.join("Song.mp3")).unwrap(), vec![200u8; 50]);
-        let _ = std::fs::remove_dir_all(&root);
     }
 
     /// Frames until no download runs and none waits.
@@ -1259,9 +1233,7 @@ mod tests {
     // spec: SYNC-020
     #[test]
     fn a_finished_sync_is_followed_by_a_pull_only_when_the_setting_is_always() {
-        let root = std::env::temp_dir().join(format!("shale-app-lfs-always-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&root);
-        std::fs::create_dir_all(&root).unwrap();
+        let root = test_dir::TestDir::new("app-lfs-always");
         crate::fsutil::write_atomic(&root.join(".gitattributes"), b"*.mp3 filter=lfs diff=lfs merge=lfs -text\n").unwrap();
         let git = hermetic();
         assert!(std::process::Command::new("git").arg("-C").arg(&root).args(["init", "--quiet"]).envs(git.env.iter().cloned()).status().unwrap().success());
@@ -1283,15 +1255,13 @@ mod tests {
         std::fs::remove_file(root.join(".gitattributes")).unwrap();
         app.after_sync(&root, Ok(Report::default()));
         assert!(app.sync.pulls.is_empty());
-        let _ = std::fs::remove_dir_all(&root);
     }
 
     // spec: SYNC-020
     #[test]
     fn a_download_the_player_asks_for_runs_in_the_background_and_hands_the_file_back() {
         let Some(git) = hermetic_lfs() else { return };
-        let root = std::env::temp_dir().join(format!("shale-app-lfs-pull-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&root);
+        let root = test_dir::TestDir::new("app-lfs-pull");
         let remote = root.join("remote.git");
         std::fs::create_dir_all(&remote).unwrap();
         assert!(std::process::Command::new("git").args(["init", "--quiet", "--bare"]).arg(&remote).envs(git.env.iter().cloned()).status().unwrap().success());
@@ -1321,15 +1291,12 @@ mod tests {
         looks.forget(&abs);
         assert!(looks.wait_for(&ctx, &abs).is_some_and(|f| f.pointer.is_none()), "the look-up sees the real file");
         assert_eq!(app.media.notice(&ctx, &abs), None);
-        let _ = std::fs::remove_dir_all(&root);
     }
 
     // spec: JOB-026
     #[test]
     fn job_026_the_lfs_download_queue_is_a_task_that_names_the_file_cannot_stop_and_shows_in_the_settings() {
-        let root = std::env::temp_dir().join(format!("shale-app-lfs-task-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&root);
-        std::fs::create_dir_all(&root).unwrap();
+        let root = test_dir::TestDir::new("app-lfs-task");
         let git = hermetic();
         assert!(std::process::Command::new("git").arg("-C").arg(&root).args(["init", "--quiet"]).envs(git.env.iter().cloned()).status().unwrap().success());
         let mut app = app_on(&root);
@@ -1364,6 +1331,5 @@ mod tests {
         drop(held);
         wait_pulls(&mut app);
         assert!(app.busy.list().is_empty());
-        let _ = std::fs::remove_dir_all(&root);
     }
 }

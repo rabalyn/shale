@@ -26,7 +26,7 @@ fn export(note: &str, kind_id: &str, lang: Language, given: &[(&str, &str)], toc
     let what = format!("kind {kind_id}, {}", lang.code());
     let assets = rich_assets();
     let files: Vec<(&str, &[u8])> = assets.iter().map(|(n, b)| (*n, b.as_slice())).collect();
-    let (v, dir) = temp_vault("env", &[&[("Rich sample note.md", note.as_bytes())][..], &files].concat());
+    let (v, _dir) = temp_vault("env", &[&[("Rich sample note.md", note.as_bytes())][..], &files].concat());
     let mut set = the_set();
     set.settings.language = lang;
     let kind = &set.kinds.iter().find(|(i, _)| i == kind_id).unwrap().1;
@@ -35,7 +35,6 @@ fn export(note: &str, kind_id: &str, lang: Language, given: &[(&str, &str)], toc
     let engine = container_engine(&mounted_root());
     let owned: Vec<(&str, &[u8])> = doc.files.iter().map(|(n, b)| (n.as_str(), b.as_slice())).collect();
     let out = compile_with_set(&engine, &set, "main.tex", &doc.tex, &owned, patient()).unwrap_or_else(|e| panic!("{what}: LuaLaTeX failed: {e}\n{}\n--- main.tex:\n{}", e.log_tail, doc.tex));
-    let _ = std::fs::remove_dir_all(dir);
     assert!(out.output.pdf.starts_with(b"%PDF"), "{what}: a PDF");
     (out.output.pdf, doc)
 }
@@ -136,7 +135,7 @@ fn tex_env_a_note_exported_with_a_department_logo_shows_it_in_every_kind_that_ha
     let note = "# A note\n\nSome text.\n\n## A part\n\nMore text.\n";
     let mut failed = vec![];
     for (id, kind) in &set.kinds {
-        let (v, dir) = temp_vault("dept", &[("Plan.md", note.as_bytes())]);
+        let (v, _dir) = temp_vault("dept", &[("Plan.md", note.as_bytes())]);
         let pictures = |wanted: bool| {
             let opts = ExportOptions { department_logo: wanted, ..ExportOptions::for_note() };
             let doc = write(&Request { vault: &v, rel: Path::new("Plan.md"), text: note, opts: &opts, set: &set, kind, fields: &fields(&[AUTHOR, &[("reviewer", "Prof. Grace Hopper")]].concat()), fonts: None })
@@ -154,7 +153,6 @@ fn tex_env_a_note_exported_with_a_department_logo_shows_it_in_every_kind_that_ha
             }
             (a, b) => failed.extend([a.err(), b.err()].into_iter().flatten()),
         }
-        let _ = std::fs::remove_dir_all(dir);
     }
     assert!(failed.is_empty(), "{} of {} kinds failed:\n{}", failed.len(), set.kinds.len(), failed.join("\n=====\n"));
 }
@@ -276,7 +274,7 @@ fn tex_env_media_cards_emoji_tags_and_quotes_compile_with_their_look() {
     let note = "# Plan\n\nA task 📅 2026-12-01 about #ideas.\n\n> quoted words\n\n![[tone-cover.mp3]]\n\n![[tone.wav]]\n";
     let media: Vec<(String, Vec<u8>)> = ["tone-cover.mp3", "tone.wav"].iter().map(|n| (n.to_string(), std::fs::read(crate::media::testdata::fixture(n)).unwrap())).collect();
     let files: Vec<(&str, &[u8])> = media.iter().map(|(n, b)| (n.as_str(), b.as_slice())).collect();
-    let (v, dir) = temp_vault("media", &[&[("Plan.md", note.as_bytes())][..], &files].concat());
+    let (v, _dir) = temp_vault("media", &[&[("Plan.md", note.as_bytes())][..], &files].concat());
     let set = the_set();
     let engine = container_engine(&mounted_root());
     for kind_id in ["pub", "thesis", "beamer"] {
@@ -294,7 +292,6 @@ fn tex_env_media_cards_emoji_tags_and_quotes_compile_with_their_look() {
         assert!(fills_with(&pdf, [149, 121, 215]), "{kind_id}: the bar of the quote");
         assert_eq!(pictures_drawn(pdf), 1, "{kind_id}: the cover of the sound");
     }
-    let _ = std::fs::remove_dir_all(dir);
 }
 
 // ---------------------------------------------------------------- fonts (TEX-054 to TEX-058, #658)
@@ -318,7 +315,7 @@ fn font_test_set() -> SetInfo {
 
 /// A vault with Liberation Serif in its `fonts/` (the font of `assets/fonts/`, with its licence file beside it),
 /// and the fonts it knows: never the machine's.
-fn font_vault(tag: &str, files: &[(&str, &[u8])]) -> (crate::vault::Vault, std::path::PathBuf, FontInput) {
+fn font_vault(tag: &str, files: &[(&str, &[u8])]) -> (crate::vault::Vault, test_dir::TestDir, FontInput) {
     let assets = Path::new(env!("CARGO_MANIFEST_DIR")).join("assets/fonts");
     let (v, dir) = temp_vault(tag, files);
     std::fs::create_dir_all(dir.join("fonts")).unwrap();
@@ -404,5 +401,4 @@ fn tex_env_a_vault_font_is_embedded_a_texlive_font_compiles_and_an_unknown_one_w
     assert!(doc.warnings.iter().any(|w| w.contains("sets its own font")), "{:?}", doc.warnings);
     let out = compile_font_doc(&doc, &set).unwrap_or_else(|e| panic!("{e}"));
     assert!(pdf_has(&out.output.pdf, "LiberationSerif") && !pdf_has(&out.output.pdf, "XCharter"), "{:?}", font_names(&out.output.pdf));
-    let _ = std::fs::remove_dir_all(dir);
 }

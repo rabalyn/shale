@@ -12,7 +12,7 @@
 use crate::app::{LeftPanel, Modal, Options, RightPanel, SettingsTab, ShaleApp, View};
 use crate::ui_test_support::Headless;
 use eframe::egui::{self, accesskit, Event, Pos2, Rect};
-use std::path::{Path, PathBuf};
+use std::path::Path;
 
 /// Where a click-sensing widget is, by design, not a button: `(label or part of it, why)`.
 const NOT_A_BUTTON: &[(&str, &str)] = &[
@@ -28,23 +28,15 @@ const RAW_CLICKABLE_LABELS: &[(&str, &str)] = &[("src/social/feed_ui.rs", "a pos
 struct W {
     app: ShaleApp,
     hl: Headless,
-    dir: PathBuf,
-}
-
-impl Drop for W {
-    fn drop(&mut self) {
-        let _ = std::fs::remove_dir_all(&self.dir);
-    }
+    dir: test_dir::TestDir,
 }
 
 impl W {
     fn new(tag: &str) -> W {
-        let dir = std::env::temp_dir().join(format!("shale-clickable-{tag}-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&dir);
-        std::fs::create_dir_all(&dir).unwrap();
+        let dir = test_dir::TestDir::new(&format!("clickable-{tag}"));
         crate::vault::write_sample_vault(&dir).unwrap();
         std::fs::write(dir.join("Tagged.md"), "# Tagged\n\n#alpha #beta #getting-started\n\nSee [[Welcome]] and [[Missing note]] and [[Ideas]].\n\n## A heading\n\ntext\n\n## Another heading\n").unwrap();
-        let mut app = ShaleApp::build(Options { screenshot: None, vault: Some(dir.clone()), view: None, keys: None }, false);
+        let mut app = ShaleApp::build(Options { screenshot: None, vault: Some(dir.to_path_buf()), view: None, keys: None }, false);
         app.cfg.cursor_blink = false;
         app.cfg.show_right = true;
         app.vault.as_mut().unwrap().rescan();
@@ -209,10 +201,10 @@ fn lay_038_the_dialogs_have_button_cursors_and_hover_looks() {
     check("data usage", |w| w.app.modal = Some(Modal::DataUsage));
     check("vault menu", |w| w.app.open_vault_menu());
     // Shale's own file picker (PICK-004): the shortcuts, the folders and files, the kinds, New folder
-    check("file picker folder", |w| w.app.pick.ask("t", crate::file_picker::Request::folder("Choose").start(w.dir.clone())));
+    check("file picker folder", |w| w.app.pick.ask("t", crate::file_picker::Request::folder("Choose").start(w.dir.to_path_buf())));
     check("file picker files", |w| {
         std::fs::write(w.dir.join("one.eml"), "x").unwrap();
-        w.app.pick.ask("t", crate::file_picker::Request::files("Add").start(w.dir.clone()).filters(crate::import::pick_filters()));
+        w.app.pick.ask("t", crate::file_picker::Request::files("Add").start(w.dir.to_path_buf()).filters(crate::import::pick_filters()));
     });
     for tab in [
         SettingsTab::Vault,

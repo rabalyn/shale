@@ -210,9 +210,7 @@ mod tests {
     // spec: BOOK-010, JOB-013
     #[test]
     fn cancel_stops_the_job_and_dropping_the_dialog_does_too() {
-        static N: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
-        let dir = std::env::temp_dir().join(format!("shale-book-cancel-{}-{}", std::process::id(), N.fetch_add(1, Ordering::SeqCst)));
-        let _ = std::fs::remove_dir_all(&dir);
+        let dir = test_dir::TestDir::new("book-cancel");
         std::fs::create_dir_all(dir.join("B")).unwrap();
         std::fs::write(dir.join("B/a.md"), "x\n").unwrap();
         let vault = Vault::open(&dir).unwrap();
@@ -220,7 +218,7 @@ mod tests {
         let mut book = BookExport::new(&vault, Path::new("B"), &busy);
         assert!(book.can_export() && !book.working() && book.progress().is_none());
         let gate = hold(&mut book);
-        assert!(book.start(dir.clone(), ExportOptions::for_note(), || {}));
+        assert!(book.start(dir.to_path_buf(), ExportOptions::for_note(), || {}));
         assert!(book.working() && !book.can_export(), "no second export beside the running one");
         let listed = busy.info(&PDF_EXPORT);
         assert!(listed.as_ref().is_some_and(|t| t.cancellable && t.label.starts_with("Exporting “") && t.label.ends_with("” to PDF…")), "{listed:?}");
@@ -232,7 +230,7 @@ mod tests {
         book.cancel();
         assert!(!book.working() && book.poll().is_none() && progress.cancel.is_cancelled(), "Cancel tells the job to stop");
         wait_until_idle(&busy);
-        assert!(book.start(dir.clone(), ExportOptions::for_note(), || {}));
+        assert!(book.start(dir.to_path_buf(), ExportOptions::for_note(), || {}));
         let progress = book.job.as_ref().unwrap().progress.clone();
         drop(book);
         assert!(progress.cancel.is_cancelled(), "a closed dialog stops it too");
@@ -241,7 +239,7 @@ mod tests {
         let mut book = BookExport::new(&vault, Path::new("B"), &busy);
         gate.store(true, Ordering::SeqCst);
         book.gate = Some(gate);
-        assert!(book.start(dir.clone(), ExportOptions::for_note(), || {}));
+        assert!(book.start(dir.to_path_buf(), ExportOptions::for_note(), || {}));
         let start = std::time::Instant::now();
         let made = loop {
             if let Some(m) = book.poll() {
@@ -251,6 +249,5 @@ mod tests {
             std::thread::sleep(std::time::Duration::from_millis(5));
         };
         assert!(made.unwrap().starts_with(b"%PDF") && book.poll().is_none() && !book.working());
-        let _ = std::fs::remove_dir_all(&dir);
     }
 }

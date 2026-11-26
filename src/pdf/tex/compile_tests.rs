@@ -168,8 +168,7 @@ fn a_font_that_cannot_be_loaded_is_a_font_problem_with_a_plain_words_line_and_a_
 // spec: TEX-004
 #[test]
 fn the_log_of_a_failed_compile_is_kept_under_a_unique_name_and_a_missing_log_or_a_bad_name_keeps_nothing() {
-    let root = std::env::temp_dir().join(format!("shale-failed-logs-{}", std::process::id()));
-    let _ = std::fs::remove_dir_all(&root);
+    let root = test_dir::TestDir::new("failed-logs");
     let folder = root.join("kept").join("logs");
     let work = WorkDir::new().unwrap();
     work.write("main.tex", b"x").unwrap();
@@ -186,7 +185,6 @@ fn the_log_of_a_failed_compile_is_kept_under_a_unique_name_and_a_missing_log_or_
     keep_failed_log(&folder, work.path(), "../main.tex");
     keep_failed_log(&root.join("kept").join("logs").join(&names[0]).join("sub"), work.path(), "main.tex");
     assert_eq!(std::fs::read_dir(&folder).unwrap().count(), 2);
-    let _ = std::fs::remove_dir_all(&root);
 }
 
 const FONT_MISSING: &str = "./main.tex:21: Package fontspec Error: The font \"Foo Serif\" cannot be found.\n! Emergency stop.\n";
@@ -244,7 +242,7 @@ pub(crate) mod fake {
 
     /// A folder with a fake `lualatex` and `biber`, and the state they keep in `state/`.
     pub struct Fake {
-        pub dir: PathBuf,
+        pub dir: test_dir::TestDir,
     }
 
     /// An executable script `name` in `dir` that can be started at once (`test_exec::write_script`).
@@ -254,8 +252,7 @@ pub(crate) mod fake {
 
     impl Fake {
         pub fn new(tag: &str) -> Fake {
-            let dir = std::env::temp_dir().join(format!("shale-fake-tex-{tag}-{}", std::process::id()));
-            let _ = std::fs::remove_dir_all(&dir);
+            let dir = test_dir::TestDir::new(&format!("fake-tex-{tag}"));
             std::fs::create_dir_all(dir.join("state")).unwrap();
             Fake { dir }
         }
@@ -317,12 +314,6 @@ if [ -f "$S/toc.$n" ]; then cp "$S/toc.$n" "$stem.toc"; fi"#,
         }
     }
 
-    impl Drop for Fake {
-        fn drop(&mut self) {
-            let _ = std::fs::remove_dir_all(&self.dir);
-        }
-    }
-
     const CITING_BCF: &str = "<bcf:controlfile><bcf:section number=\"0\"><bcf:citekey order=\"1\">shale</bcf:citekey></bcf:section></bcf:controlfile>";
 
     fn work_with_main() -> WorkDir {
@@ -339,11 +330,9 @@ if [ -f "$S/toc.$n" ]; then cp "$S/toc.$n" "$stem.toc"; fi"#,
         f.put("log.last", "clean log\n");
         // the work folder is behind a symlink, as the temp folder is on macOS (/var -> /private/var, #301):
         // the engine reports the resolved folder, so the test compares resolved paths
-        let tmp = std::env::temp_dir();
-        let real = tmp.join(format!("shale-tex-linked-real-{}", std::process::id()));
-        let link = tmp.join(format!("shale-tex-linked-{}", std::process::id()));
-        let _ = std::fs::remove_file(&link);
-        let _ = std::fs::remove_dir_all(&real);
+        let tmp = test_dir::TestDir::new("tex-linked");
+        let real = tmp.join("real");
+        let link = tmp.join("link");
         std::fs::create_dir_all(&real).unwrap();
         std::os::unix::fs::symlink(&real, &link).unwrap();
         let work = WorkDir::new_in(&link).unwrap();
@@ -367,8 +356,6 @@ if [ -f "$S/toc.$n" ]; then cp "$S/toc.$n" "$stem.toc"; fi"#,
         assert_eq!(inputs, format!("{}//:", templates.display()), "the folder, searched with its sub folders, then the default");
         assert!(!Path::new("pwned").exists() && !path.join("pwned").exists(), "nothing is run by a shell");
         assert!(!path.exists(), "the work folder is removed after the compile");
-        let _ = std::fs::remove_file(&link);
-        let _ = std::fs::remove_dir_all(&real);
     }
 
     // spec: TEX-004
@@ -749,8 +736,7 @@ if [ -f "$S/toc.$n" ]; then cp "$S/toc.$n" "$stem.toc"; fi"#,
     // spec: TEX-004
     #[test]
     fn a_failed_compile_keeps_its_log_when_a_folder_is_given_and_a_good_one_keeps_nothing() {
-        let kept = std::env::temp_dir().join(format!("shale-failed-logs-compile-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&kept);
+        let kept = test_dir::TestDir::new("failed-logs-compile");
         let f = Fake::new("keep");
         f.lualatex();
         f.put("log.last", MISSING_PACKAGE);
@@ -766,7 +752,6 @@ if [ -f "$S/toc.$n" ]; then cp "$S/toc.$n" "$stem.toc"; fi"#,
         f.put("log.last", "all done\n");
         compile_keeping_logs(&f.engine(), work_with_main(), "main.tex", &Options::default(), Some(&kept)).unwrap();
         assert_eq!(std::fs::read_dir(&kept).unwrap().count(), 1);
-        let _ = std::fs::remove_dir_all(&kept);
     }
 }
 
@@ -807,7 +792,7 @@ fn tex_env_a_small_article_compiles_to_a_pdf() {
 #[ignore = "needs the container: tests/tex-env/tex-env.sh build"]
 fn tex_env_a_work_folder_and_a_template_folder_with_spaces_work() {
     crate::env_lock::hold();
-    let parent = std::env::temp_dir().join(format!("shale tex space {}", std::process::id()));
+    let parent = test_dir::TestDir::new("tex space");
     let work = WorkDir::new_in(&parent).unwrap();
     let tpl = work.path().join("my templates");
     std::fs::create_dir_all(&tpl).unwrap();
@@ -817,7 +802,6 @@ fn tex_env_a_work_folder_and_a_template_folder_with_spaces_work() {
     let opts = Options { tex_inputs: vec![tpl], ..Options::default() };
     let out = compile(&engine, work, "main.tex", &opts).unwrap_or_else(|e| panic!("{e}\n{}", e.log_tail));
     assert!(out.pdf.starts_with(b"%PDF"));
-    let _ = std::fs::remove_dir_all(&parent);
 }
 
 // spec: TEX-004
@@ -855,7 +839,7 @@ fn tex_env_a_document_with_biblatex_runs_biber_and_resolves_the_citation() {
 fn tex_env_a_citation_and_a_section_reference_are_resolved_by_the_passes() {
     crate::env_lock::hold();
     let tex = "\\documentclass{article}\n\\usepackage[backend=biber]{biblatex}\n\\addbibresource{lit.bib}\n\\begin{document}\n\\section{Intro}\\label{sec:intro}\nAs Lovelace showed \\autocite{shale}, see Section~\\ref{sec:intro}.\n\\printbibliography\n\\end{document}\n";
-    let bib = std::env::temp_dir().join(format!("shale-tex-env-bib-{}", std::process::id()));
+    let bib = test_dir::TestDir::new("tex-env-bib");
     std::fs::create_dir_all(&bib).unwrap();
     std::fs::write(bib.join("lit.bib"), TEST_BIB).unwrap();
     let work = WorkDir::new().unwrap();
@@ -863,7 +847,6 @@ fn tex_env_a_citation_and_a_section_reference_are_resolved_by_the_passes() {
     let engine = container_engine(work.path());
     let opts = Options { bib_files: vec![bib.join("lit.bib")], ..Options::default() };
     let out = compile(&engine, work, "main.tex", &opts).unwrap_or_else(|e| panic!("{e}\n{}", e.log_tail));
-    let _ = std::fs::remove_dir_all(&bib);
     assert!((3..=4).contains(&out.runs), "LuaLaTeX, biber, LuaLaTeX, LuaLaTeX: {} runs", out.runs);
     assert!(out.warnings.is_empty(), "{:?}", out.warnings);
     let text = super::pdf_text::squashed(out.pdf);

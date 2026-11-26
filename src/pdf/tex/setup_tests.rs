@@ -88,7 +88,7 @@ fn the_details_are_kept_when_the_set_is_imported_again() {
         std::fs::create_dir_all(p.parent().unwrap()).unwrap();
         std::fs::write(p, text).unwrap();
     }
-    let request = |engine| Request { vault: v.clone(), what: What::Local(src.clone()), engine, tree: TreeLock::default(), tree_wait: Duration::from_secs(5) };
+    let request = |engine| Request { vault: v.to_path_buf(), what: What::Local(src.to_path_buf()), engine, tree: TreeLock::default(), tree_wait: Duration::from_secs(5) };
     let first = import(&request(None), &Handle::default(), &|| {}).unwrap();
     assert_eq!((first.id.as_str(), first.kinds, first.replaced), ("tuda", 11, false));
     let set = read_set("tuda", &sets_root(&v).join("tuda")).unwrap();

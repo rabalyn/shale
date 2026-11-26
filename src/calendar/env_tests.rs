@@ -117,10 +117,9 @@ fn dav_source(id: &str, name: &str) -> CalendarSource {
     CalendarSource { id: id.into(), name: name.into(), color: "#1971c2".into(), enabled: true, sync_minutes: DEFAULT_SYNC_MINUTES, kind: SourceKind::Caldav { url: cal(id), username: USER.into(), password: PASSWORD.into() } }
 }
 
-fn store(tag: &str) -> (PathBuf, CalendarStore) {
-    let dir = std::env::temp_dir().join(format!("shale-calenv-{tag}-{}", std::process::id()));
-    let _ = std::fs::remove_dir_all(&dir);
-    let store = CalendarStore::new(vec![dav_source("work", "Work"), dav_source("private", "Private"), dav_source("moves", "Moves")], dir.clone());
+fn store(tag: &str) -> (test_dir::TestDir, CalendarStore) {
+    let dir = test_dir::TestDir::new(&format!("calenv-{tag}"));
+    let store = CalendarStore::new(vec![dav_source("work", "Work"), dav_source("private", "Private"), dav_source("moves", "Moves")], dir.to_path_buf());
     (dir, store)
 }
 
@@ -190,7 +189,7 @@ fn caldav_env_discovers_and_loads_the_seeded_calendars() {
         assert!(st.tag.is_some() && st.read_only == Some(false), "{st:?}");
 
         // the same through the calendar store: the repeat is expanded with its skipped and changed date
-        let (dir, mut store) = store("load");
+        let (_dir, mut store) = store("load");
         load(&mut store);
         let today = t::today();
         let occ = store.occurrences(today - 30, today + 60);
@@ -198,7 +197,6 @@ fn caldav_env_discovers_and_loads_the_seeded_calendars() {
         assert_eq!(weekly.len(), 5, "6 weekly dates, one skipped, one of them changed but still there");
         assert_eq!(weekly.iter().filter(|o| store.event(o).unwrap().summary == "Weekly sync (moved)").count(), 1);
         assert!(store.status["work"].contains("events"), "{:?}", store.status);
-        let _ = std::fs::remove_dir_all(dir);
     });
     crate::dataflow::verify_flow(&forest, "caldav_discover", &crate::dataflow::doc("caldav-load.md"));
     crate::dataflow::verify_flow(&forest, "caldav_load", &crate::dataflow::doc("caldav-load.md"));
@@ -272,7 +270,7 @@ fn caldav_env_edits_and_removes_one_date_of_a_repeating_event() {
     assert_eq!((master_now.summary.as_str(), master_now.rrule.as_deref()), ("Daily test", Some("FREQ=DAILY;COUNT=5")));
 
     // remove the first date through the calendar store: the series gets an excluded date, the changed date stays
-    let (dir, mut store) = store("dates");
+    let (_dir, mut store) = store("dates");
     load(&mut store);
     let ev = store.find("work", &series.uid).expect("the series is loaded");
     assert!(ev.recurrence_id.is_none());
@@ -284,7 +282,6 @@ fn caldav_env_edits_and_removes_one_date_of_a_repeating_event() {
     let master_now = parts.iter().find(|p| p.recurrence_id.is_none()).unwrap();
     assert_eq!(master_now.exdates, [series.start]);
     assert!(parts.iter().any(|p| p.recurrence_id == Some(third)));
-    let _ = std::fs::remove_dir_all(dir);
 }
 
 // spec: CALENV-002
@@ -295,7 +292,7 @@ fn caldav_env_moves_an_event_to_another_calendar_and_deletes_it() {
     let forest = crate::dataflow::record(|| {
         let e = new_event("move", "Moving test");
         dav::put_event(&cal("work"), &acct("work"), std::slice::from_ref(&e), None, &[]).expect("create");
-        let (dir, mut store) = store("move");
+        let (_dir, mut store) = store("move");
         load(&mut store);
         let original = store.find("work", &e.uid).expect("loaded");
 
@@ -317,7 +314,6 @@ fn caldav_env_moves_an_event_to_another_calendar_and_deletes_it() {
         let msg = finish(&mut store, &job, &["moves"]).expect("delete");
         assert!(msg.starts_with("Event deleted"), "{msg}");
         assert!(find("moves", &e.uid).is_empty());
-        let _ = std::fs::remove_dir_all(dir);
     });
     crate::dataflow::verify_flow(&forest, "caldav_move", &crate::dataflow::doc("caldav-edit.md"));
 }

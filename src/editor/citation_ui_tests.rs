@@ -20,7 +20,7 @@ fn document(text: &str, bib: Option<&str>) -> Arc<View> {
 }
 
 /// An editor with focus whose document is that of `doc`, and a harness whose tooltips need no delay.
-fn setup(tag: &str, doc: &str, bib: Option<&str>) -> (NoteEditor, Harness, Vault, std::path::PathBuf) {
+fn setup(tag: &str, doc: &str, bib: Option<&str>) -> (NoteEditor, Harness, Vault, test_dir::TestDir) {
     let (v, d) = vault_for_tests(tag);
     let mut ed = NoteEditor::new(egui::Id::unique(tag.to_string()));
     ed.request_focus = true;

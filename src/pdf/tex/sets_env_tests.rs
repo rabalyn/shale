@@ -43,12 +43,10 @@ pub(super) fn imported_vault() -> &'static (PathBuf, Imported) {
     static VAULT: OnceLock<(PathBuf, Imported)> = OnceLock::new();
     VAULT.get_or_init(|| {
         let root = mounted_root();
-        let vault = root.join(format!("vault-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&vault);
-        std::fs::create_dir_all(&vault).unwrap();
+        let vault = test_dir::TestDir::new_in(&root, "vault");
         let archive = cached_archive();
         let got = import(&request(&vault, What::Local(archive), container_engine(&root)), &Handle::default(), &|| {}).unwrap_or_else(|e| panic!("the import failed: {e}"));
-        (vault, got)
+        (vault.keep(), got)
     })
 }
 
@@ -70,15 +68,14 @@ pub(super) fn the_set_with_a_department_logo() -> SetInfo {
     static VAULT: OnceLock<PathBuf> = OnceLock::new();
     let own = VAULT.get_or_init(|| {
         let (vault, _) = imported_vault();
-        let own = mounted_root().join(format!("vault-dept-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&own);
+        let own = test_dir::TestDir::new_in(&mounted_root(), "vault-dept");
         std::fs::create_dir_all(own.join("templates")).unwrap();
         crate::pdf::tex::archive::copy_folder(&vault.join("templates"), &own.join("templates")).unwrap();
         let logo = own.join("department-source.png");
         std::fs::write(&logo, a_department_logo_png()).unwrap();
         let set = read_set("tuda", &own.join("templates/tex/tuda")).unwrap();
         assert_eq!(choose_department_logo(&own, &set, &logo).unwrap(), "department_logo.png");
-        own
+        own.keep()
     });
     let set = read_set("tuda", &own.join("templates/tex/tuda")).unwrap();
     assert_eq!(set.department_logo.as_deref(), Some("department_logo.png"));
@@ -179,8 +176,7 @@ fn tex_env_every_kind_of_the_imported_tuda_set_compiles_with_a_logo_in_the_slot_
     // a copy of the vault's set with a logo, in German with another accent colour
     let (vault, _) = imported_vault();
     let root = mounted_root();
-    let own = root.join(format!("vault-logo-{}", std::process::id()));
-    let _ = std::fs::remove_dir_all(&own);
+    let own = test_dir::TestDir::new_in(&root, "vault-logo");
     std::fs::create_dir_all(own.join("templates")).unwrap();
     crate::pdf::tex::archive::copy_folder(&vault.join("templates"), &own.join("templates")).unwrap();
     let logo = own.join("logo-source.pdf");
@@ -191,7 +187,6 @@ fn tex_env_every_kind_of_the_imported_tuda_set_compiles_with_a_logo_in_the_slot_
     assert_eq!(set.logo, LogoStatus::Present("tuda_logo.pdf".into()));
     set.settings = SetSettings { accent: "3b".into(), language: Language::De, department: "Fachbereich Informatik & Co".into(), author: "Ada & Bob".into(), logo: set.settings.logo.clone(), department_logo: None, ..SetSettings::default() };
     compile_every_kind(&set, false);
-    let _ = std::fs::remove_dir_all(&own);
 }
 
 // spec: TEX-035, TEX-027
@@ -237,9 +232,7 @@ fn tex_env_every_kind_with_a_department_logo_compiles_and_the_pdf_shows_the_logo
 fn tex_env_a_re_import_of_the_cached_archive_keeps_the_logo_and_the_settings() {
     crate::env_lock::hold();
     let root = mounted_root();
-    let vault = root.join(format!("vault-again-{}", std::process::id()));
-    let _ = std::fs::remove_dir_all(&vault);
-    std::fs::create_dir_all(&vault).unwrap();
+    let vault = test_dir::TestDir::new_in(&root, "vault-again");
     let req = request(&vault, What::Local(cached_archive()), container_engine(&root));
     import(&req, &Handle::default(), &|| {}).unwrap();
     let dir = vault.join("templates/tex/tuda");
@@ -251,7 +244,6 @@ fn tex_env_a_re_import_of_the_cached_archive_keeps_the_logo_and_the_settings() {
     assert_eq!(std::fs::read_to_string(dir.join("settings.toml")).unwrap(), "accent = \"4c\"\nlanguage = \"de\"\n");
     assert_eq!(std::fs::read(dir.join("logo/tuda_logo.pdf")).unwrap(), a_real_logo());
     assert!(vault.join(".trash").is_dir(), "the old set is in the trash");
-    let _ = std::fs::remove_dir_all(&vault);
 }
 
 // spec: TEX-006
@@ -260,9 +252,7 @@ fn tex_env_a_re_import_of_the_cached_archive_keeps_the_logo_and_the_settings() {
 fn tex_import_the_pinned_preset_is_downloaded_from_github_checked_by_its_sha_and_laid_out() {
     crate::env_lock::hold();
     let root = mounted_root();
-    let vault = root.join(format!("vault-github-{}", std::process::id()));
-    let _ = std::fs::remove_dir_all(&vault);
-    std::fs::create_dir_all(&vault).unwrap();
+    let vault = test_dir::TestDir::new_in(&root, "vault-github");
     let got = import(&request(&vault, What::Catalogue(tuda()), container_engine(&root)), &Handle::default(), &|| {}).unwrap_or_else(|e| panic!("the preset import failed: {e}"));
     assert_eq!((got.id.as_str(), got.kinds, got.version.as_deref()), ("tuda", 11, Some("4.06")));
     let set = scan(&vault).remove(0).info.unwrap();
@@ -273,7 +263,6 @@ fn tex_import_the_pinned_preset_is_downloaded_from_github_checked_by_its_sha_and
     if let Some(c) = cached {
         assert_eq!(super::archive::sha256_hex(&c), tuda().upstream.sha256.clone().unwrap());
     }
-    let _ = std::fs::remove_dir_all(&vault);
 }
 
 // spec: TEX-006
@@ -282,9 +271,7 @@ fn tex_import_the_pinned_preset_is_downloaded_from_github_checked_by_its_sha_and
 fn tex_import_the_newest_tuda_ci_from_ctan_is_imported_and_its_test_page_compiles() {
     crate::env_lock::hold();
     let root = mounted_root();
-    let vault = root.join(format!("vault-ctan-{}", std::process::id()));
-    let _ = std::fs::remove_dir_all(&vault);
-    std::fs::create_dir_all(&vault).unwrap();
+    let vault = test_dir::TestDir::new_in(&root, "vault-ctan");
     let engine = container_engine(&root);
     let got = import(&request(&vault, What::Ctan, engine.clone()), &Handle::default(), &|| {}).unwrap_or_else(|e| panic!("the CTAN import failed: {e}"));
     assert_eq!((got.id.as_str(), got.kinds), ("tuda", 11));
@@ -295,7 +282,6 @@ fn tex_import_the_newest_tuda_ci_from_ctan_is_imported_and_its_test_page_compile
     let (id, kind) = test_kind(&set).unwrap();
     let out = compile_with_set(&engine, &set, "page.tex", &sample_document(kind, &set.settings, false), &[], patient()).unwrap_or_else(|e| panic!("kind {id}: {e}\n{}", e.log_tail));
     assert!(out.placeholder_logo && out.output.pdf.starts_with(b"%PDF"));
-    let _ = std::fs::remove_dir_all(&vault);
 }
 
 /// The TU Darmstadt entry of the catalogue: the pinned preset.

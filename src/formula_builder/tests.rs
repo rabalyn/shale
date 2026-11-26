@@ -12,13 +12,8 @@ fn place(text: &str, at: usize) -> Place {
     Place::at(Target::Note, text, at..at)
 }
 
-fn tmp(tag: &str) -> PathBuf {
-    static N: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
-    let n = N.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-    let d = std::env::temp_dir().join(format!("shale-fbuild-{tag}-{}-{n}", std::process::id()));
-    let _ = std::fs::remove_dir_all(&d);
-    std::fs::create_dir_all(&d).unwrap();
-    d
+fn tmp(tag: &str) -> test_dir::TestDir {
+    test_dir::TestDir::new(&format!("fbuild-{tag}"))
 }
 
 const DATE: (i32, u32, u32) = (2026, 11, 26);
@@ -231,7 +226,6 @@ fn edit_149_it_opens_on_the_embed_of_a_formula_svg_at_the_cursor_and_on_no_other
     let f = Place::on_file(file.to_path_buf(), svg::cached(&root.join(file)).unwrap());
     assert_eq!((f.tex().as_str(), f.svg_file()), ("a+b", Some(file)), "a file alone");
     assert!(edit(&f, "x", false).is_none() && embed_edit(&f, file, false).is_none(), "a file alone has no text to change");
-    let _ = std::fs::remove_dir_all(&root);
 }
 
 // spec: EDIT-149
@@ -260,7 +254,6 @@ fn edit_149_latex_writes_inline_and_display_math_on_lines_of_their_own_and_a_tog
     let p = on_embed(&root, "see ![[z_media/f.svg]] here", 8, file);
     assert_eq!(edit(&p, "a+b", false).unwrap().result, "see $a+b$ here");
     assert_eq!(edit(&p, "a+b", true).unwrap().result, "see\n\n$$\na+b\n$$\n\nhere");
-    let _ = std::fs::remove_dir_all(&root);
 }
 
 // spec: EDIT-149
@@ -295,7 +288,6 @@ fn edit_149_insert_as_svg_writes_a_new_file_with_the_name_of_the_note_and_the_em
     let second = insert(&root, note, &p, &req(How::Svg, "x", false), DATE).unwrap();
     assert_eq!(second.file.unwrap(), Path::new("z_media/2026/11/261126_Thesis formula 2.svg"));
     assert_eq!(second.edit.unwrap().result, "sum ![[z_media/2026/11/261126_Thesis formula 2.svg]]here");
-    let _ = std::fs::remove_dir_all(&root);
 }
 
 // spec: EDIT-149
@@ -322,7 +314,6 @@ fn edit_149_an_svg_that_was_opened_is_rewritten_in_place_without_a_second_embed_
     assert!(insert(&root, file, &alone, &req(How::Latex, "x", false), DATE).is_err());
     assert_eq!(insert(&root, file, &alone, &req(How::Svg, "x", false), DATE).unwrap().edit, None);
     assert_eq!(svg::read(&crate::fsutil::read(root.join(file)).unwrap()).unwrap().tex, "x");
-    let _ = std::fs::remove_dir_all(&root);
 }
 
 // spec: EDIT-149
@@ -351,7 +342,6 @@ fn edit_149_a_failed_write_changes_nothing_and_a_formula_that_cannot_be_rendered
     assert!(!root.join("z_media").exists(), "no folder, no file");
     // LaTeX is always allowed for what Shale cannot render
     assert!(insert(&root, Path::new("n.md"), &p, &req(How::Latex, "\\frac{a}", false), DATE).unwrap().edit.is_some());
-    let _ = std::fs::remove_dir_all(&dir);
 }
 
 // spec: EDIT-149
@@ -379,5 +369,4 @@ fn edit_149_which_insert_is_the_default_and_which_are_allowed() {
     assert_eq!((b.allowed(How::Latex), b.default_insert()), (false, Some(How::Svg)), "a file alone has no LaTeX");
     b.display = true;
     assert_eq!(b.request(How::Svg), req(How::Svg, "a+b", true));
-    let _ = std::fs::remove_dir_all(&root);
 }

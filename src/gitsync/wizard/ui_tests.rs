@@ -25,14 +25,13 @@ fn hermetic() -> Git {
 struct T {
     app: ShaleApp,
     hl: Headless,
-    root: PathBuf,
+    root: test_dir::TestDir,
     vault: PathBuf,
 }
 
 impl T {
     fn new(tag: &str) -> T {
-        let root = std::env::temp_dir().join(format!("shale-wizard-{tag}-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&root);
+        let root = test_dir::TestDir::new(&format!("wizard-{tag}"));
         let vault = root.join("vault");
         std::fs::create_dir_all(&vault).unwrap();
         crate::fsutil::write_atomic(&vault.join("Note.md"), b"hello\n").unwrap();
@@ -116,12 +115,6 @@ impl T {
         std::fs::create_dir_all(&p).unwrap();
         assert!(std::process::Command::new("git").args(["init", "--quiet", "--bare"]).arg(&p).envs(hermetic().env.iter().cloned()).status().unwrap().success());
         p
-    }
-}
-
-impl Drop for T {
-    fn drop(&mut self) {
-        let _ = std::fs::remove_dir_all(&self.root);
     }
 }
 
@@ -556,7 +549,7 @@ fn sync_062_a_vault_with_git_inside_a_cloud_folder_is_warned_and_offered_the_mov
     let git = hermetic();
     gitsync::connect(&git, &t.vault, t.bare().to_str().unwrap()).unwrap();
     t.app.sync.remote = Some("x".into());
-    t.app.sync.setup.detect.findings = vec![Finding { kind: Found::Cloud(Cloud::Dropbox), at: t.root.clone() }];
+    t.app.sync.setup.detect.findings = vec![Finding { kind: Found::Cloud(Cloud::Dropbox), at: t.root.to_path_buf() }];
     t.open_sync_settings();
     let text = t.painted().join("\n");
     assert!(text.contains("a Dropbox folder") && text.contains("half copied"), "{text}");
@@ -579,7 +572,6 @@ fn sync_062_a_vault_with_git_inside_a_cloud_folder_is_warned_and_offered_the_mov
     assert!(t.shows("The repository now lives on this computer"), "{:?}", t.painted());
     let id = crate::gitsync::history::vault_id(&t.vault).expect("the vault has an ID");
     assert!(t.app.usage.places.history.join(&id).join("HEAD").is_file(), "the repository is in the history place");
-    let _ = std::fs::remove_dir_all(t.app.usage.places.history.join(&id));
 }
 
 fn git_remote_remove(git: &Git, vault: &Path) {
@@ -825,7 +817,7 @@ fn job_027_moving_the_repository_out_is_a_task_that_cannot_stop_and_its_button_i
     let git = hermetic();
     gitsync::connect(&git, &t.vault, t.bare().to_str().unwrap()).unwrap();
     git_remote_remove(&git, &t.vault);
-    t.app.sync.setup.detect.findings = vec![Finding { kind: Found::Cloud(Cloud::Dropbox), at: t.root.clone() }];
+    t.app.sync.setup.detect.findings = vec![Finding { kind: Found::Cloud(Cloud::Dropbox), at: t.root.to_path_buf() }];
     t.open_sync_settings();
     assert!(t.has_button("Move the repository out"), "{:?}", t.painted());
     // the move waits for git, so it runs as long as the test wants
@@ -844,8 +836,7 @@ fn job_027_moving_the_repository_out_is_a_task_that_cannot_stop_and_its_button_i
         t.hl.frames(&mut t.app, 1);
     }
     assert!(t.app.busy.list().is_empty());
-    let id = crate::gitsync::history::vault_id(&t.vault).expect("the vault has an ID");
-    let _ = std::fs::remove_dir_all(t.app.usage.places.history.join(&id));
+    let _id = crate::gitsync::history::vault_id(&t.vault).expect("the vault has an ID");
 }
 
 // spec: JOB-027

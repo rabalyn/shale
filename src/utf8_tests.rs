@@ -92,9 +92,7 @@ fn text_functions_never_cut_a_character() {
 // spec: DATA-006
 #[test]
 fn reading_view_and_pdf_export_take_any_text() {
-    let d = std::env::temp_dir().join(format!("shale-utf8-{}", std::process::id()));
-    let _ = std::fs::remove_dir_all(&d);
-    std::fs::create_dir_all(&d).unwrap();
+    let d = test_dir::TestDir::new("utf8");
     std::fs::write(d.join("Müll.md"), "# Müll\n").unwrap();
     let v = crate::vault::Vault::open(&d).unwrap();
     let mut scenes = reader::SceneCache::default();
@@ -109,5 +107,4 @@ fn reading_view_and_pdf_export_take_any_text() {
         out.textures_delta.clear();
         let _ = crate::pdf::export::export_note(&v, Path::new("Müll.md"), &s, &opts);
     }
-    let _ = std::fs::remove_dir_all(&d);
 }

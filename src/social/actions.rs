@@ -572,12 +572,30 @@ pub(crate) mod tests {
         out.into_inner()
     }
 
-    pub fn file(name: &str, bytes: &[u8]) -> PathBuf {
-        let dir = std::env::temp_dir().join(format!("shale-pictures-{}", std::process::id()));
-        std::fs::create_dir_all(&dir).unwrap();
-        let p = dir.join(name);
-        std::fs::write(&p, bytes).unwrap();
-        p
+    /// A file in a folder of its own; the folder is removed when this is dropped.
+    pub struct TestFile {
+        _dir: test_dir::TestDir,
+        path: PathBuf,
+    }
+
+    impl std::ops::Deref for TestFile {
+        type Target = PathBuf;
+        fn deref(&self) -> &PathBuf {
+            &self.path
+        }
+    }
+
+    impl AsRef<Path> for TestFile {
+        fn as_ref(&self) -> &Path {
+            &self.path
+        }
+    }
+
+    pub fn file(name: &str, bytes: &[u8]) -> TestFile {
+        let dir = test_dir::TestDir::new("pictures");
+        let path = dir.join(name);
+        std::fs::write(&path, bytes).unwrap();
+        TestFile { _dir: dir, path }
     }
 
     // spec: SOC-053, SEC-026
@@ -631,7 +649,7 @@ pub(crate) mod tests {
         let src = file("copy-src.mp4", b"\0\0\0\x18ftypmp42video-bytes");
         let t = TempFile::copy_of(&src, "mp4").unwrap();
         let path = t.0.clone();
-        assert_ne!(path, src, "a copy of its own, not the file the person named");
+        assert_ne!(path, *src, "a copy of its own, not the file the person named");
         assert_eq!(crate::fsutil::read(&path).unwrap(), crate::fsutil::read(&src).unwrap());
         #[cfg(unix)]
         assert_eq!(std::os::unix::fs::PermissionsExt::mode(&std::fs::metadata(path.parent().unwrap()).unwrap().permissions()) & 0o777, 0o700);

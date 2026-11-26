@@ -29,6 +29,7 @@ pub(super) fn family(dir: &Path, name: &'static str, faces: &[(u16, bool)]) {
 pub(super) struct Env {
     pub root: PathBuf,
     pub system: PathBuf,
+    _base: test_dir::TestDir,
 }
 
 impl Env {
@@ -37,7 +38,7 @@ impl Env {
         let (root, system) = (base.join("vault"), base.join("system"));
         std::fs::create_dir_all(root.join("fonts")).unwrap();
         std::fs::create_dir_all(&system).unwrap();
-        Env { root, system }
+        Env { root, system, _base: base }
     }
 
     /// The font scan as it would be: the vault's fonts and the system folder's.

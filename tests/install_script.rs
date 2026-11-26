@@ -7,6 +7,7 @@ use std::fs;
 use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
+use test_dir::TestDir;
 
 #[path = "../src/test_exec.rs"]
 mod test_exec;
@@ -16,13 +17,12 @@ const SIZES: [u32; 8] = [16, 32, 48, 64, 128, 256, 512, 1024];
 
 /// A fresh temp folder with a package (`pkg/`), a `home/` and a `data/` folder.
 struct Env {
-    base: PathBuf,
+    base: TestDir,
 }
 
 impl Env {
     fn new(name: &str) -> Env {
-        let base = std::env::temp_dir().join(format!("shale-install-test-{}-{name}", std::process::id()));
-        let _ = fs::remove_dir_all(&base);
+        let base = TestDir::new(&format!("install-test-{name}"));
         let pkg = base.join("pkg");
         fs::create_dir_all(pkg.join("assets/icon")).unwrap();
         fs::create_dir_all(base.join("home")).unwrap();
@@ -60,12 +60,6 @@ impl Env {
     /// Runs the script from another working directory, with HOME and XDG_DATA_HOME set.
     fn run(&self, args: &[&str]) -> Output {
         Command::new("sh").arg(self.pkg().join("install.sh")).args(args).current_dir(&self.base).env("HOME", self.home()).env("XDG_DATA_HOME", self.data()).env("PATH", self.tools()).output().unwrap()
-    }
-}
-
-impl Drop for Env {
-    fn drop(&mut self) {
-        let _ = fs::remove_dir_all(&self.base);
     }
 }
 

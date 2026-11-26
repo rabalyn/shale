@@ -54,9 +54,8 @@ fn until_outcome(t: &mut T) {
 }
 
 /// A folder of templates that is recognised as the tuda set (the class file is there already).
-fn tuda_source(tag: &str) -> PathBuf {
-    let dir = std::env::temp_dir().join(format!("shale-setup-src-{tag}-{}", std::process::id()));
-    let _ = std::fs::remove_dir_all(&dir);
+fn tuda_source(tag: &str) -> test_dir::TestDir {
+    let dir = test_dir::TestDir::new(&format!("setup-src-{tag}"));
     for (name, text) in [
         ("tex/tudapub.cls", "\\ProvidesExplClass{tudapub}{2026-06-08}{4.06}{Publications}"),
         ("tex/tudacolors.def", "\\definecolor{TUDa-9c}{cmyk/RGB/HTML}{.3,1,.9,0/185,15,34/B90F22}\n\\definecolor{TUDa-1a}{cmyk/RGB/HTML}{.7,.4,0,0/93,133,195/5D85C3}\n"),
@@ -209,7 +208,6 @@ fn the_templates_step_offers_its_choices_and_imports_with_progress() {
     assert!(t.shows("Using “TU Darmstadt (tuda-ci)” ✓") && t.dir.join("templates/tex/tuda/kinds/pub.toml").is_file(), "{:?}", t.painted());
     t.click("Next");
     assert_eq!(step(&t), Step::Logo);
-    let _ = std::fs::remove_dir_all(src);
 }
 
 // spec: TEX-017, TEX-051
@@ -679,8 +677,7 @@ fn a_logo_dropped_on_the_logo_step_goes_into_the_set_and_not_into_the_vault() {
     let mut t = T::new("su-drop-logo", usable());
     let dir = tuda(&t, META);
     open(&mut t, Some(Step::Logo));
-    let outside = std::env::temp_dir().join(format!("shale-su-drop-{}", std::process::id()));
-    std::fs::create_dir_all(&outside).unwrap();
+    let outside = test_dir::TestDir::new("su-drop");
     let logo = a_logo(&outside, "tuda_logo.pdf");
     // dropped through the window system
     t.hl.frame_with(&mut t.app, vec![], |_, raw| raw.dropped_files.push(std::sync::Arc::new(crate::app::ScriptDrop(logo.clone()))));
@@ -710,7 +707,6 @@ fn a_logo_dropped_on_the_logo_step_goes_into_the_set_and_not_into_the_vault() {
         t.hl.frames(&mut t.app, 4);
         assert!(is_open(&t) && dir.join("logo/mylogo.pdf").is_file(), "the logo of the drop from another program is in the set");
     }
-    let _ = std::fs::remove_dir_all(outside);
 }
 
 // spec: TEX-017, TEX-028, TEX-035
@@ -723,8 +719,7 @@ fn a_second_logo_dropped_on_the_logo_step_is_the_department_logo_and_a_toast_say
     for want in ["Department logo (optional)", "Use this department logo", "Use this logo"] {
         assert!(t.shows(want), "{want:?} in {:?}", t.painted());
     }
-    let outside = std::env::temp_dir().join(format!("shale-su-drop-dept-{}", std::process::id()));
-    std::fs::create_dir_all(&outside).unwrap();
+    let outside = test_dir::TestDir::new("su-drop-dept");
     let drop = |t: &mut T, f: &Path| {
         let f = f.to_path_buf();
         t.hl.frame_with(&mut t.app, vec![], |_, raw| raw.dropped_files.push(std::sync::Arc::new(crate::app::ScriptDrop(f.clone()))));
@@ -769,7 +764,6 @@ fn a_second_logo_dropped_on_the_logo_step_is_the_department_logo_and_a_toast_say
     make_set(&t.dir, "plain", &META.replace("logo_file = \"mylogo\"\n", ""), &[("article", "name = \"A\"\nmapping = \"article\"\nclass = \"my\"\n")]);
     open(&mut t, Some(Step::Logo));
     assert!(t.shows("“Test set” needs no logo ✓") && t.shows("Department logo (optional)") && t.shows("Use this department logo"), "{:?}", t.painted());
-    let _ = std::fs::remove_dir_all(outside);
 }
 
 // spec: TEX-028
@@ -804,7 +798,7 @@ fn a_folder_dropped_on_the_templates_step_is_imported_as_a_set() {
     let mut t = T::new("su-drop-set", usable());
     open(&mut t, Some(Step::Templates));
     let src = tuda_source("drop");
-    t.hl.frame_with(&mut t.app, vec![], |_, raw| raw.dropped_files.push(std::sync::Arc::new(crate::app::ScriptDrop(src.clone()))));
+    t.hl.frame_with(&mut t.app, vec![], |_, raw| raw.dropped_files.push(std::sync::Arc::new(crate::app::ScriptDrop(src.to_path_buf()))));
     t.wait_for_job();
     t.hl.frames(&mut t.app, 3);
     assert!(is_open(&t) && t.app.tex.chosen_set().is_some_and(|s| s.id == "tuda"), "{:?}", t.painted());
@@ -820,7 +814,6 @@ fn a_folder_dropped_on_the_templates_step_is_imported_as_a_set() {
     t.hl.frame_with(&mut t.app, vec![], |_, raw| raw.dropped_files.push(std::sync::Arc::new(crate::app::ScriptDrop(junk.clone()))));
     t.hl.frames(&mut t.app, 3);
     assert!(is_open(&t) && t.app.toasts.iter().any(|(m, _)| m.contains("There is nothing to drop on this step")));
-    let _ = std::fs::remove_dir_all(src);
 }
 
 // spec: TEX-017, TEX-024, TEX-028, TEX-035
@@ -828,12 +821,13 @@ fn a_folder_dropped_on_the_templates_step_is_imported_as_a_set() {
 fn drops_on_settings_latex_import_an_archive_and_give_a_pdf_to_the_set_whose_logo_is_asked_for() {
     let mut t = T::new("su-drop-settings", usable());
     let src = tuda_source("settings");
-    t.hl.frame_with(&mut t.app, vec![], |_, raw| raw.dropped_files.push(std::sync::Arc::new(crate::app::ScriptDrop(src.clone()))));
+    t.hl.frame_with(&mut t.app, vec![], |_, raw| raw.dropped_files.push(std::sync::Arc::new(crate::app::ScriptDrop(src.to_path_buf()))));
     t.wait_for_job();
     assert!(matches!(t.app.modal, Some(Modal::Settings { .. })) && t.dir.join("templates/tex/tuda/set.toml").is_file(), "the folder was imported, no Import dialog");
     let dir = t.dir.join("templates/tex/tuda");
     // a logo goes to the only set that has a slot
-    let logo = a_logo(&std::env::temp_dir(), &format!("shale-su-settings-logo-{}.pdf", std::process::id()));
+    let logo_dir = test_dir::TestDir::new("su-settings-logo");
+    let logo = a_logo(&logo_dir, "settings-logo.pdf");
     t.hl.frame_with(&mut t.app, vec![], |_, raw| raw.dropped_files.push(std::sync::Arc::new(crate::app::ScriptDrop(logo.clone()))));
     t.hl.frames(&mut t.app, 3);
     assert!(dir.join("logo/tuda_logo.pdf").is_file(), "the logo is in the set");
@@ -862,7 +856,6 @@ fn drops_on_settings_latex_import_an_archive_and_give_a_pdf_to_the_set_whose_log
     t.hl.frame_with(&mut t.app, vec![], |_, raw| raw.dropped_files.push(std::sync::Arc::new(crate::app::ScriptDrop(junk.clone()))));
     t.hl.frames(&mut t.app, 3);
     assert!(t.app.toasts.iter().any(|(m, _)| m.contains("Drop a .zip or .tar.gz file or a folder of templates, or a logo")));
-    let _ = std::fs::remove_dir_all(src);
     let _ = std::fs::remove_file(logo);
 }
 

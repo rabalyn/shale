@@ -579,9 +579,8 @@ pub fn export_folder(folder: &Path, file: &Path) -> Result<(), String> {
 mod tests {
     use super::*;
 
-    fn vault(tag: &str, files: &[(&str, &str)]) -> (Vault, PathBuf) {
-        let dir = std::env::temp_dir().join(format!("shale-book-sec-{tag}-{}", std::process::id())).join("v");
-        let _ = std::fs::remove_dir_all(dir.parent().unwrap());
+    fn vault(tag: &str, files: &[(&str, &str)]) -> (Vault, test_dir::TestDir) {
+        let dir = test_dir::TestDir::with_name(&format!("book-sec-{tag}"), "v");
         for (name, text) in files {
             let path = dir.join(name);
             std::fs::create_dir_all(path.parent().unwrap()).unwrap();
@@ -593,7 +592,7 @@ mod tests {
     // spec: BOOK-006
     #[test]
     fn the_numbers_and_levels_of_the_sections_follow_the_reading_order() {
-        let (v, d) = vault("numbers", &[("T/index.md", "intro\n## A heading\n"), ("T/a.md", "# a\n\n## One\n### Two\n## Three\n"), ("T/P/index.md", "## Folder note heading\n"), ("T/P/x.md", "## X\n"), ("T/z.md", "### Deep first\n")]);
+        let (v, _d) = vault("numbers", &[("T/index.md", "intro\n## A heading\n"), ("T/a.md", "# a\n\n## One\n### Two\n## Three\n"), ("T/P/index.md", "## Folder note heading\n"), ("T/P/x.md", "## X\n"), ("T/z.md", "### Deep first\n")]);
         let plan = book::plan(&v, Path::new("T")).unwrap();
         let secs = sections(&v, &plan, true);
         let lines = plan.lines();
@@ -617,6 +616,5 @@ mod tests {
         let plain = sections(&v, &plan, false);
         assert!(plain.iter().all(|s| s.number.is_none() && s.numbers.is_empty()));
         assert_eq!(plain.iter().find(|s| s.title == "x").unwrap().heads[0].label, "X");
-        let _ = std::fs::remove_dir_all(d.parent().unwrap());
     }
 }

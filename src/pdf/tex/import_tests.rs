@@ -15,7 +15,6 @@ mod fake {
     use super::*;
     use crate::gitsync::TreeLock;
     use crate::pdf::tex::compile_tests::fake::{script, Fake};
-    use std::path::PathBuf;
     use std::time::Duration;
 
     /// Every file below `dir`, relative, sorted, folders with a trailing `/`.
@@ -80,7 +79,7 @@ mod fake {
         f.engine()
     }
 
-    fn tuda_folder(tag: &str) -> PathBuf {
+    fn tuda_folder(tag: &str) -> test_dir::TestDir {
         let d = vault(tag);
         tuda_sources(&d);
         d
@@ -96,7 +95,7 @@ mod fake {
         let f = Fake::new("imp-tuda");
         let src = tuda_folder("imp-tuda-src");
         let v = vault("imp-tuda");
-        let got = run(&request(&v, What::Local(src.clone()), Some(docstrip_engine(&f)))).unwrap();
+        let got = run(&request(&v, What::Local(src.to_path_buf()), Some(docstrip_engine(&f)))).unwrap();
         assert_eq!(got, Imported { id: "tuda".into(), name: "TU Darmstadt (tuda-ci)".into(), version: Some("4.06".into()), kinds: 11, replaced: false, logo_needed: true, packages: vec![] });
         let l = listing(&v.join("templates/tex/tuda"));
         let kinds: Vec<&String> = l.iter().filter(|n| n.starts_with("kinds/") && n.ends_with(".toml")).collect();
@@ -138,8 +137,6 @@ mod fake {
         assert!(got.notice().contains("imported: 11 document kinds") && got.notice().contains("logo is missing") && got.notice().contains("4.06"), "{}", got.notice());
         // nothing is left in the folder of the sets
         assert_eq!(std::fs::read_dir(v.join("templates/tex")).unwrap().count(), 1);
-        std::fs::remove_dir_all(&v).unwrap();
-        std::fs::remove_dir_all(&src).unwrap();
     }
 
     // spec: TEX-006
@@ -160,9 +157,7 @@ mod fake {
             assert_eq!((got.id.as_str(), got.kinds), ("tuda", 11), "{archive}");
             let l = listing(&v.join("templates/tex/tuda/tex"));
             assert_eq!(l, ["tudacolors.def", "tudafonts.sty", "tudaletter.cls", "tudapub.cls"], "{archive}");
-            std::fs::remove_dir_all(&v).unwrap();
         }
-        std::fs::remove_dir_all(&dl).unwrap();
     }
 
     // spec: TEX-006
@@ -179,7 +174,7 @@ mod fake {
         std::fs::write(src.join("examples/e.cls"), "no").unwrap();
         let v = vault("imp-unknown");
         // no TeX is needed: the class file is there
-        let got = run(&request(&v, What::Local(src.clone()), None)).unwrap();
+        let got = run(&request(&v, What::Local(src.to_path_buf()), None)).unwrap();
         assert_eq!((got.id.as_str(), got.name.as_str(), got.kinds, got.version.clone(), got.logo_needed), ("my-fancy-templates", "My Fancy Templates", 0, None, false));
         let dir = v.join("templates/tex/my-fancy-templates");
         assert_eq!(listing(&dir), ["README.md", "set.toml", "settings.toml", "tex/", "tex/fancy.cls", "tex/sty/", "tex/sty/fancy-extra.sty", "tex/sty/more/", "tex/sty/more/deep.def"], "the examples and the logo picture are left out");
@@ -190,8 +185,6 @@ mod fake {
         assert!(readme.contains("Add\na kind by hand") && readme.contains("kinds/<kind>.toml"), "{readme}");
         let s = scan(&v).remove(0).info.unwrap();
         assert!(s.kinds.is_empty() && s.settings.accent.is_empty() && s.logo == LogoStatus::NotNeeded);
-        std::fs::remove_dir_all(&v).unwrap();
-        std::fs::remove_dir_all(src.parent().unwrap()).unwrap();
     }
 
     // spec: TEX-006, TEX-035
@@ -201,7 +194,7 @@ mod fake {
         let engine = docstrip_engine(&f);
         let src = tuda_folder("imp-again-src");
         let v = vault("imp-again");
-        assert!(!run(&request(&v, What::Local(src.clone()), Some(engine.clone()))).unwrap().replaced);
+        assert!(!run(&request(&v, What::Local(src.to_path_buf()), Some(engine.clone()))).unwrap().replaced);
         let dir = v.join("templates/tex/tuda");
         // the person's work: settings, a logo, a changed kind, a changed class file
         let mine = "accent = \"3b\"\nlanguage = \"de\"\ndepartment = \"Mathematik\"\nlogo = \"tuda_logo.pdf\"\ndepartment_logo = \"department_logo.png\"\n# my note\n";
@@ -213,7 +206,7 @@ mod fake {
         std::fs::write(dir.join("tex/tudapub.cls"), "edited class").unwrap();
         // the source has a new file
         std::fs::write(src.join("tex/tudacolors.def"), "\\new colors").unwrap();
-        let got = run(&request(&v, What::Local(src.clone()), Some(engine))).unwrap();
+        let got = run(&request(&v, What::Local(src.to_path_buf()), Some(engine))).unwrap();
         assert!(got.replaced && got.kinds == 11, "{got:?}");
         assert!(got.notice().contains("updated") && got.notice().contains("settings and logo were kept"), "{}", got.notice());
         assert_eq!(std::fs::read_to_string(dir.join("settings.toml")).unwrap(), mine, "settings.toml is kept byte for byte");
@@ -232,10 +225,8 @@ mod fake {
         assert_eq!(std::fs::read(old.join("logo/tuda_logo.pdf")).unwrap(), b"my logo");
         assert_eq!(std::fs::read_dir(v.join("templates/tex")).unwrap().count(), 1, "no staging folder is left");
         // a second update the same day does not replace what is in the trash
-        run(&request(&v, What::Local(src.clone()), Some(docstrip_engine(&f)))).unwrap();
+        run(&request(&v, What::Local(src.to_path_buf()), Some(docstrip_engine(&f)))).unwrap();
         assert!(day.join("templates/tex/tuda (2)").is_dir() && old.is_dir());
-        std::fs::remove_dir_all(&v).unwrap();
-        std::fs::remove_dir_all(&src).unwrap();
     }
 
     // spec: TEX-006
@@ -250,7 +241,7 @@ mod fake {
         let before = listing(&v);
         f.put("sleep", "");
         let handle = Handle::default();
-        let req = request(&v, What::Local(src.clone()), Some(engine.clone()));
+        let req = request(&v, What::Local(src.to_path_buf()), Some(engine.clone()));
         let h = handle.clone();
         let job = std::thread::spawn(move || import(&req, &h, &|| {}));
         for _ in 0..500 {
@@ -268,14 +259,14 @@ mod fake {
         unchanged(&before, &v);
         // the same for an update: the set that is there is not touched
         std::fs::remove_file(f.state().join("sleep")).unwrap();
-        run(&request(&v, What::Local(src.clone()), Some(engine.clone()))).unwrap();
+        run(&request(&v, What::Local(src.to_path_buf()), Some(engine.clone()))).unwrap();
         let with_set = listing(&v);
         let dir = v.join("templates/tex/tuda");
         let settings = std::fs::read(dir.join("settings.toml")).unwrap();
         f.put("sleep", "");
         let _ = std::fs::remove_file(f.state().join("started"));
         let handle = Handle::default();
-        let req = request(&v, What::Local(src.clone()), Some(engine));
+        let req = request(&v, What::Local(src.to_path_buf()), Some(engine));
         let h = handle.clone();
         let job = std::thread::spawn(move || import(&req, &h, &|| {}));
         while !f.state().join("started").exists() {
@@ -285,8 +276,6 @@ mod fake {
         assert_eq!(job.join().unwrap(), Err("cancelled".into()));
         assert_eq!(listing(&v), with_set);
         assert_eq!(std::fs::read(dir.join("settings.toml")).unwrap(), settings);
-        std::fs::remove_dir_all(&v).unwrap();
-        std::fs::remove_dir_all(&src).unwrap();
     }
 
     // spec: TEX-006
@@ -298,10 +287,10 @@ mod fake {
         let v = vault("imp-fail");
         let before = listing(&v);
         f.put("exit", "1");
-        let e = run(&request(&v, What::Local(src.clone()), Some(engine.clone()))).unwrap_err();
+        let e = run(&request(&v, What::Local(src.to_path_buf()), Some(engine.clone()))).unwrap_err();
         assert!(e.contains("docstrip on tuda-ci.ins failed") && e.contains("docstrip says: bad"), "{e}");
         unchanged(&before, &v);
-        let e = run(&request(&v, What::Local(src.clone()), None)).unwrap_err();
+        let e = run(&request(&v, What::Local(src.to_path_buf()), None)).unwrap_err();
         assert!(e.contains("need docstrip") && e.contains("no TeX is usable"), "{e}");
         unchanged(&before, &v);
         let dl = vault("imp-fail-dl");
@@ -315,9 +304,6 @@ mod fake {
         assert!(run(&request(&v, What::Local(dl.join("missing.zip")), None)).unwrap_err().contains("cannot be read"));
         unchanged(&before, &v);
         assert!(run(&request(&dl.join("no-vault"), What::Catalogue(tuda()), None)).unwrap_err().contains("no vault"));
-        std::fs::remove_dir_all(&v).unwrap();
-        std::fs::remove_dir_all(&dl).unwrap();
-        std::fs::remove_dir_all(&src).unwrap();
     }
 
     // spec: TEX-006
@@ -327,7 +313,7 @@ mod fake {
         std::fs::write(src.join("a.cls"), "x").unwrap();
         let v = vault("imp-lock");
         let before = listing(&v);
-        let req = request(&v, What::Local(src.clone()), None);
+        let req = request(&v, What::Local(src.to_path_buf()), None);
         let _held = req.tree.try_hold().unwrap();
         let e = run(&req).unwrap_err();
         assert!(e.contains("sync is still changing files"), "{e}");
@@ -338,11 +324,9 @@ mod fake {
         std::fs::create_dir_all(v.join("templates/tex")).unwrap();
         std::fs::write(v.join("templates/tex").join(&id), "i am a file").unwrap();
         let before = listing(&v);
-        let e = run(&request(&v, What::Local(src.clone()), None)).unwrap_err();
+        let e = run(&request(&v, What::Local(src.to_path_buf()), None)).unwrap_err();
         assert!(e.contains("is not a set folder"), "{e}");
         unchanged(&before, &v);
-        std::fs::remove_dir_all(&v).unwrap();
-        std::fs::remove_dir_all(&src).unwrap();
     }
 
     // ------------------------------------------------------------ the catalogue (TEX-081)
@@ -475,7 +459,6 @@ mod fake {
         server2.join().unwrap();
         assert!(got.replaced && got.notice().contains("updated"), "{}", got.notice());
         assert_eq!(std::fs::read_to_string(dir.join("settings.toml")).unwrap(), "accent = \"1\"\n");
-        std::fs::remove_dir_all(&v).unwrap();
     }
 
     // spec: TEX-081
@@ -518,7 +501,6 @@ mod fake {
         let e = fails(clash, None, &bytes);
         assert!(e.contains("uni.cls could not be written"), "{e}");
         unchanged(&before, &v);
-        std::fs::remove_dir_all(&v).unwrap();
     }
 
     // spec: TEX-081
@@ -547,8 +529,6 @@ mod fake {
         let l = listing(&v.join("templates/tex/uni-test/tex"));
         assert_eq!(l, ["beamerthemeTUDa.sty", "tuda-a4paper.clo", "tudacolors.def", "tudafonts.sty", "tudaletter.cls", "tudapub.cls"]);
         assert_eq!(scan(&v).remove(0).info.unwrap().meta.logo_file.as_deref(), Some("tuda_logo"));
-        std::fs::remove_dir_all(&v).unwrap();
-        std::fs::remove_dir_all(&src).unwrap();
         // a TeX Live package: no download, only the wrapper and the kinds
         let tl = Entry { upstream: Upstream { zip: None, sha256: None, ctan: Some("uni".into()), ..base.upstream.clone() }, ..base.clone() };
         let v = vault("imp-entry-ctan");
@@ -556,7 +536,6 @@ mod fake {
         assert_eq!((got.id.as_str(), got.kinds, got.packages.len()), ("uni-test", 1, 2));
         assert_eq!(listing(&v.join("templates/tex/uni-test")), ["README.md", "kinds/", "kinds/thesis.toml", "set.toml", "settings.toml", "starters/", "starters/refs.bib", "starters/thesis.md", "tex/", "tex/uni-wrap.sty"]);
         assert!(matches!(scan(&v).remove(0).info.unwrap().meta.source, Source::Ctan { .. }));
-        std::fs::remove_dir_all(&v).unwrap();
     }
 }
 

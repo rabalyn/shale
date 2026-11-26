@@ -7,7 +7,7 @@ pub(super) const STAMP: &str = "2026-11-14 1200";
 
 /// A temporary folder with a hermetic git: no user or system configuration, branch `main`.
 pub(super) struct Env {
-    pub(super) root: PathBuf,
+    pub(super) root: test_dir::TestDir,
     pub(super) git: Git,
 }
 
@@ -28,9 +28,7 @@ impl Env {
     }
 
     pub(super) fn build(tag: &str, lfs: bool) -> Env {
-        let root = std::env::temp_dir().join(format!("shale-gitsync-{tag}-{}", std::process::id()));
-        let _ = fs::remove_dir_all(&root);
-        fs::create_dir_all(&root).unwrap();
+        let root = test_dir::TestDir::new(&format!("gitsync-{tag}"));
         let env = [
             ("GIT_CONFIG_GLOBAL", if cfg!(windows) { "NUL" } else { "/dev/null" }),
             ("GIT_CONFIG_NOSYSTEM", "1"),
@@ -92,12 +90,6 @@ impl Env {
 
     pub(super) fn try_sync(&self, vault: &Path) -> Result<Report, String> {
         sync(&self.git, vault, &self.opts("test"), &TreeLock::default())
-    }
-}
-
-impl Drop for Env {
-    fn drop(&mut self) {
-        let _ = fs::remove_dir_all(&self.root);
     }
 }
 
@@ -936,14 +928,13 @@ fn the_download_asks_for_one_file_and_the_path_stays_in_the_vault() {
     }
     assert!(args("../x").unwrap_err().contains("not a file in the vault"));
     // `always`: only when the vault says so and the repository uses LFS
-    let dir = std::env::temp_dir().join(format!("shale-pull-after-{}", std::process::id()));
+    let dir = test_dir::TestDir::new("pull-after");
     fs::create_dir_all(&dir).unwrap();
     use crate::vault_state::LfsDownload::{Always, OnDemand};
     assert!(!lfs::pull_after_sync(&Always, &dir), "no LFS lines, nothing to pull");
     write(&dir, ".gitattributes", "*.mp3 filter=lfs diff=lfs merge=lfs -text\n");
     assert!(lfs::pull_after_sync(&Always, &dir));
     assert!(!lfs::pull_after_sync(&OnDemand, &dir), "on demand is the default");
-    let _ = fs::remove_dir_all(&dir);
 }
 
 // spec: SYNC-020

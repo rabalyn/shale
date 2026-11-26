@@ -203,11 +203,8 @@ mod tests {
         Library { name: name.into(), path: PathBuf::from(path) }
     }
 
-    fn tmp(tag: &str) -> PathBuf {
-        let d = std::env::temp_dir().join(format!("shale-intake-{tag}-{}", std::process::id()));
-        let _ = fs::remove_dir_all(&d);
-        fs::create_dir_all(&d).unwrap();
-        d
+    fn tmp(tag: &str) -> test_dir::TestDir {
+        test_dir::TestDir::new(&format!("intake-{tag}"))
     }
 
     // spec: MEDIA-019, CFG-070
@@ -293,7 +290,6 @@ mod tests {
             }
             assert_eq!(found[0].embed, is_image(f) || is_media(f), "{text}");
         }
-        let _ = fs::remove_dir_all(&dir);
     }
 
     // spec: MEDIA-019, MEDIA-020, EDIT-003
@@ -337,7 +333,6 @@ mod tests {
         assert_eq!(note.link(), "[[z_media/2026/11/261122_notes.txt]]");
         // a file that is not there is an error, not a link
         assert!(bring(&vault, &libs, &outside.join("gone.mp4"), Choice::Link, date).is_err());
-        let _ = fs::remove_dir_all(&dir);
     }
 
     fn walk(dir: &Path) -> Vec<PathBuf> {
@@ -367,6 +362,5 @@ mod tests {
         assert!(!asks(&vault, &[dir.join("n.txt")]), "always copied");
         assert!(!asks(&vault, &[dir.join("gone.mp4")]), "not there: the copy will say so");
         assert!(!asks(&vault, &[]));
-        let _ = fs::remove_dir_all(&dir);
     }
 }

@@ -83,10 +83,8 @@ mod tests {
     use std::path::Path;
     use std::time::{Duration, Instant};
 
-    fn temp_vault(tag: &str) -> PathBuf {
-        let dir = std::env::temp_dir().join(format!("shale-note-export-{tag}-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&dir);
-        std::fs::create_dir_all(&dir).unwrap();
+    fn temp_vault(tag: &str) -> test_dir::TestDir {
+        let dir = test_dir::TestDir::new(&format!("note-export-{tag}"));
         image::RgbaImage::from_pixel(40, 20, image::Rgba([200, 30, 30, 255])).save(dir.join("a.png")).unwrap();
         std::fs::write(dir.join("Pics.md"), "# Pics\n\nBefore.\n\n![[a.png]]\n\n![[a.png]]\n\nAfter.\n").unwrap();
         dir
@@ -131,7 +129,6 @@ mod tests {
         let free = Cancel::default();
         let made = export::export_note_until(&v, Path::new("Pics.md"), &text, &ExportOptions::for_note(), Some(&free)).unwrap().bytes;
         assert!(made.starts_with(b"%PDF"));
-        let _ = std::fs::remove_dir_all(&dir);
     }
 
     // spec: PDF-001, JOB-017, JOB-005
@@ -163,6 +160,5 @@ mod tests {
         let live = Cancel::default();
         let gone = make(&Work { root: dir.join("Pics.md"), ..work(&dir, What::Drawing(Box::new(scene)), "Map") }, &live);
         assert!(gone.err().unwrap().starts_with("Could not read the vault"));
-        let _ = std::fs::remove_dir_all(&dir);
     }
 }

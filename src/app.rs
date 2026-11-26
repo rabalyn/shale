@@ -3681,11 +3681,10 @@ mod rescan_tests;
 pub(crate) mod tests {
     use super::*;
 
-    pub(crate) fn test_app(tag: &str) -> (ShaleApp, PathBuf) {
-        let d = std::env::temp_dir().join(format!("shale-app-{tag}-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&d);
+    pub(crate) fn test_app(tag: &str) -> (ShaleApp, test_dir::TestDir) {
+        let d = test_dir::TestDir::new(&format!("app-{tag}"));
         vault::write_sample_vault(&d).unwrap();
-        let mut app = ShaleApp::build(Options { screenshot: None, vault: Some(d.clone()), view: None, keys: None }, false);
+        let mut app = ShaleApp::build(Options { screenshot: None, vault: Some(d.to_path_buf()), view: None, keys: None }, false);
         // most tests name the notes they make; those of the prefix switch it on
         app.cfg.date_prefix_new_notes = false;
         (app, d)
@@ -3697,7 +3696,6 @@ pub(crate) mod tests {
         let (mut app, d) = test_app("dataflow-vault-open");
         let flow = crate::dataflow::record(|| app.open_vault(&d));
         crate::dataflow::verify(&std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("docs/dataflow/vault-open.md"), "vault_open", &crate::dataflow::render_mermaid(&flow));
-        let _ = std::fs::remove_dir_all(&d);
     }
 
     // spec: USE-001, USE-006, USE-012, USE-015, USE-003, USE-017
@@ -3768,14 +3766,13 @@ pub(crate) mod tests {
         assert_eq!(app.current_path(), Some(PathBuf::from("Ideas.md")));
         app.usage_ask(Ask::ShowFolder(PathBuf::from("Projects")));
         assert!(app.tree.expanded.contains(Path::new("Projects")));
-        let _ = std::fs::remove_dir_all(&d);
     }
 
     // spec: USE-012
     #[test]
     fn clearing_the_mail_index_hands_the_store_over_and_the_finished_clear_makes_it_ready_again() {
         use crate::data_usage::{dialog::Ask, CacheId};
-        let (mut app, d) = test_app("usage-mail-index");
+        let (mut app, _d) = test_app("usage-mail-index");
         app.ctx = Some(egui::Context::default());
         let mut n = 0;
         while app.mail.ready_store().is_none() && n < 500 {
@@ -3798,19 +3795,17 @@ pub(crate) mod tests {
         assert!(app.mail.ready_store().is_some(), "the finished clear gives the store back");
         assert!(app.mail.rebuild_blocked().is_none());
         assert!(!app.toasts.is_empty() && app.toasts.iter().all(|(t, _)| !t.contains("not now")), "a clear says what it did: {:?}", app.toasts);
-        let _ = std::fs::remove_dir_all(&d);
     }
 
     // spec: LINK-005, NAV-001
     #[test]
     fn blue_link_opens_existing_note() {
-        let (mut app, d) = test_app("open");
+        let (mut app, _d) = test_app("open");
         app.open_link("Ideas", None, Some(PathBuf::from("Welcome.md")), false);
         assert_eq!(app.current_path(), Some(PathBuf::from("Ideas.md")));
         // back goes to the previous note
         app.go_back();
         assert_eq!(app.current_path(), Some(PathBuf::from("Welcome.md")));
-        let _ = std::fs::remove_dir_all(&d);
     }
 
     // spec: LINK-015
@@ -3849,7 +3844,6 @@ pub(crate) mod tests {
         assert!(app.toasts.iter().any(|(t, _)| t == "No heading “Nope” in Roadmap"), "{:?}", app.toasts);
         assert_eq!(app.tabbar.tabs[tab(&app)].reader_line, None);
         assert_eq!(app.current_path(), Some(PathBuf::from("Roadmap.md")));
-        let _ = std::fs::remove_dir_all(&d);
     }
 
     // spec: VAULT-018
@@ -3863,7 +3857,6 @@ pub(crate) mod tests {
         assert!(!d.parent().unwrap().join("x.md").exists());
         app.rename(Path::new("Projects/Garden plan.md"), " Garden: v2 ").unwrap();
         assert!(d.join("Projects/Garden- v2.md").exists(), "renamed inside its folder");
-        let _ = std::fs::remove_dir_all(&d);
     }
 
     // spec: VAULT-018
@@ -3881,7 +3874,6 @@ pub(crate) mod tests {
         assert_eq!(std::fs::metadata(&outside).ok().map(|m| (m.is_dir(), m.modified().ok())), before, "nothing outside the vault is touched");
         assert_eq!(app.create_folder(Path::new("Projects"), "/a/ b ").unwrap(), PathBuf::from("Projects/a/b"));
         assert!(d.join("Projects/a/b").is_dir());
-        let _ = std::fs::remove_dir_all(&d);
     }
 
     // spec: VAULT-013, VAULT-016
@@ -3895,7 +3887,6 @@ pub(crate) mod tests {
         assert!(std::fs::read_to_string(d.join("Ideas.md")).unwrap().contains("[[Work/Garden plan|garden]]"));
         // `[[Garden plan]]` by name keeps working as it is
         assert!(std::fs::read_to_string(d.join("Daily log.md")).unwrap().contains("[[Garden plan]]"));
-        let _ = std::fs::remove_dir_all(&d);
     }
 
     // spec: LINK-012
@@ -3908,7 +3899,6 @@ pub(crate) mod tests {
         assert_eq!(app.notes[Path::new("Moved.md")].text, "See [[Projects/Garden plan]] and [[Archive/Nothing]]");
         assert_eq!(std::fs::read_to_string(d.join("Moved.md")).unwrap(), "See [[Projects/Garden plan]] and [[Archive/Nothing]]");
         assert!(app.toasts.iter().any(|(t, _)| t.contains("Fixed 1 link")));
-        let _ = std::fs::remove_dir_all(&d);
     }
 
     // spec: LINK-012
@@ -3925,7 +3915,6 @@ pub(crate) mod tests {
         app.process_actions();
         assert_eq!(app.notes[Path::new("Moved.md")].text, "[[Archive/Ideas]]");
         assert!(app.vault.as_ref().unwrap().exists("Archive/Ideas", None));
-        let _ = std::fs::remove_dir_all(&d);
     }
 
     // spec: LINK-010
@@ -3941,7 +3930,6 @@ pub(crate) mod tests {
         app.open_link("../../Outside", None, Some(PathBuf::from("Projects/Garden plan.md")), false);
         assert_eq!(app.vault.as_ref().unwrap().files.len(), files, "nothing is created outside");
         assert!(!d.parent().unwrap().join("Outside.md").exists());
-        let _ = std::fs::remove_dir_all(&d);
     }
 
     // spec: LINK-005
@@ -3959,7 +3947,6 @@ pub(crate) mod tests {
         // a red link to a drawing creates a drawing file
         app.open_link("Plan.excalidraw", None, None, false);
         assert!(d.join("Plan.excalidraw").exists());
-        let _ = std::fs::remove_dir_all(&d);
     }
 
     // spec: CFG-043, VAULT-025
@@ -3989,7 +3976,6 @@ pub(crate) mod tests {
         // off: the name as given
         app.cfg.date_prefix_new_notes = false;
         assert_eq!(app.create_note(Path::new(""), "Plain", false).unwrap(), PathBuf::from("Plain.md"));
-        let _ = std::fs::remove_dir_all(&d);
     }
 
     // spec: CFG-043, LINK-005
@@ -4026,7 +4012,6 @@ pub(crate) mod tests {
         app.open_link("Later", None, Some(PathBuf::from("Source.md")), false);
         assert!(d.join("Later.md").exists());
         assert_eq!(app.notes[Path::new("Source.md")].text, "[[Later]]\n");
-        let _ = std::fs::remove_dir_all(&d);
     }
 
     // spec: SEC-009
@@ -4070,7 +4055,6 @@ pub(crate) mod tests {
         app.log_input(&typed("visible-again"));
         assert!(read().contains("visible-again"));
         crate::config::INPUT_LOG_TEST_PATH.with(|c| *c.borrow_mut() = None);
-        let _ = std::fs::remove_dir_all(&d);
     }
 
     // spec: TASK-003
@@ -4088,7 +4072,6 @@ pub(crate) mod tests {
         app.flush_all();
         let ideas = std::fs::read_to_string(d.join("Ideas.md")).unwrap();
         assert!(ideas.contains("![[Drawing.excalidraw]]"));
-        let _ = std::fs::remove_dir_all(&d);
     }
 
     // spec: SOC-005
@@ -4134,14 +4117,13 @@ pub(crate) mod tests {
         // removing the account forgets it
         app.social_dialog_action(DialogAction::Remove(entry.account.id.clone()));
         assert!(app.cfg.social_accounts.is_empty() && !app.social.feeds.contains_key(&entry.account.id));
-        let _ = std::fs::remove_dir_all(&d);
     }
 
     // spec: SOC-043
     #[test]
     fn signing_in_again_replaces_only_the_secret_of_the_account() {
         use crate::social::accounts_ui::DialogAction;
-        let (mut app, d) = test_app("social-resign");
+        let (mut app, _d) = test_app("social-resign");
         let other = crate::social::SocialAccountEntry { account: crate::social::Account::new(crate::social::Network::Bluesky, "https://bsky.soc043.test", "bob.test", "Bob"), secret: Default::default() };
         let mut entry = crate::social::SocialAccountEntry::new(crate::social::demo::account().account, &crate::secret::Secret::new("old-token"));
         entry.account.server = "https://demo.soc043.test".into();
@@ -4165,14 +4147,13 @@ pub(crate) mod tests {
         assert!(app.cfg.social_accounts.iter().all(|e| e.account.id != entry.account.id), "not added again");
         assert_eq!(crate::secrets::social_lookup(&entry.account.server, &entry.account.handle), None);
         crate::secrets::social_clear(&other.account.server, &other.account.handle);
-        let _ = std::fs::remove_dir_all(&d);
     }
 
     pub(crate) const CANVAS: &str =
         r#"{"nodes":[{"id":"a","type":"text","text":"devices","x":0,"y":0,"width":250,"height":60},{"id":"b","type":"file","file":"Ideas.md","x":0,"y":200,"width":250,"height":60}],"edges":[{"id":"e","fromNode":"a","toNode":"b"}]}"#;
 
     /// The sample vault with `Maps/Map.canvas`.
-    pub(crate) fn app_with_canvas(tag: &str) -> (ShaleApp, PathBuf) {
+    pub(crate) fn app_with_canvas(tag: &str) -> (ShaleApp, test_dir::TestDir) {
         let (mut app, d) = test_app(tag);
         std::fs::create_dir_all(d.join("Maps")).unwrap();
         std::fs::write(d.join("Maps/Map.canvas"), CANVAS).unwrap();
@@ -4227,7 +4208,6 @@ pub(crate) mod tests {
         // renaming keeps it a canvas
         app.rename(canvas, "Network").unwrap();
         assert_eq!(std::fs::read_to_string(d.join("Maps/Network.canvas")).unwrap(), CANVAS);
-        let _ = std::fs::remove_dir_all(&d);
     }
 
     // spec: DRAW-013
@@ -4243,7 +4223,6 @@ pub(crate) mod tests {
             assert_eq!(app.current_path().as_deref(), Some(canvas));
             assert!(app.drawings[canvas].read_only.is_some(), "read-only, not converted (setting {auto})");
             assert!(!d.join("Maps/Map.excalidraw.md").exists(), "no copy made (setting {auto})");
-            let _ = std::fs::remove_dir_all(&d);
         }
     }
 
@@ -4260,14 +4239,12 @@ pub(crate) mod tests {
         assert!(shown.contains(&"see [[Thoughts]]".to_string()), "the open drawing shows the new link: {shown:?}");
         let msg = &app.toasts.last().unwrap().0;
         assert!(msg.contains("updated links in") && msg.contains("“Overview.canvas”") && msg.contains("canvases are never changed"), "{msg}");
-        let _ = std::fs::remove_dir_all(&d);
     }
 
     // spec: VAULT-006
     #[test]
     fn vault_006_the_vault_opened_last_is_reopened_at_start_when_its_folder_is_there() {
-        let base = std::env::temp_dir().join(format!("shale-last-vault-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&base);
+        let base = test_dir::TestDir::new("last-vault");
         let (one, two) = (base.join("one"), base.join("two"));
         std::fs::create_dir_all(&one).unwrap();
         std::fs::create_dir_all(&two).unwrap();
@@ -4281,15 +4258,13 @@ pub(crate) mod tests {
         std::fs::remove_dir_all(&two).unwrap();
         cfg.remember_vault(two);
         assert_eq!(last_vault(&cfg), None, "a folder that is gone is not made again");
-        let _ = std::fs::remove_dir_all(&base);
     }
 
     // spec: VAULT-006, CFG-083
     #[test]
     fn vault_006_with_the_setting_off_the_start_screen_shows_and_the_last_vault_is_kept() {
-        let base = std::env::temp_dir().join(format!("shale-last-vault-off-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&base);
-        std::fs::create_dir_all(&base).unwrap();
+        let guard = test_dir::TestDir::new("last-vault-off");
+        let base = guard.to_path_buf();
         let mut cfg = Config::default();
         assert!(cfg.reopen_last_vault, "on by default");
         cfg.remember_vault(base.clone());
@@ -4298,19 +4273,17 @@ pub(crate) mod tests {
         assert_eq!(last_vault(&cfg), None, "off: the start screen shows");
         assert_eq!(cfg.vault, Some(base.clone()), "the vault opened last is kept");
         assert_eq!(cfg.vaults.entries().len(), 1, "and stays in the list");
-        let _ = std::fs::remove_dir_all(&base);
     }
 
     // spec: VAULT-013, VAULT-042
     #[test]
     fn rename_keeps_open_buffers_in_step() {
-        let (mut app, d) = test_app("rename");
+        let (mut app, _d) = test_app("rename");
         app.open(Path::new("Welcome.md"), false);
         app.open(Path::new("Ideas.md"), true);
         app.rename(Path::new("Ideas.md"), "Thoughts").unwrap();
         assert_eq!(app.current_path(), Some(PathBuf::from("Thoughts.md")));
         assert!(app.notes[Path::new("Welcome.md")].text.contains("[[Thoughts]]"));
-        let _ = std::fs::remove_dir_all(&d);
     }
 }
 
@@ -4318,11 +4291,10 @@ pub(crate) mod tests {
 mod export_tests {
     use super::*;
 
-    fn test_app(tag: &str) -> (ShaleApp, PathBuf) {
-        let d = std::env::temp_dir().join(format!("shale-appexport-{tag}-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&d);
+    fn test_app(tag: &str) -> (ShaleApp, test_dir::TestDir) {
+        let d = test_dir::TestDir::new(&format!("appexport-{tag}"));
         vault::write_sample_vault(&d).unwrap();
-        (ShaleApp::build(Options { screenshot: None, vault: Some(d.clone()), view: None, keys: None }, false), d)
+        (ShaleApp::build(Options { screenshot: None, vault: Some(d.to_path_buf()), view: None, keys: None }, false), d)
     }
 
     /// Run the export of the dialog as the window does (a task) and wait for the file.
@@ -4368,14 +4340,13 @@ mod export_tests {
         let out = export_now(&mut app, &mut dialog).unwrap();
         assert!(dialog.fonts_wait.is_none() && out.is_file());
         assert!(app.toasts.iter().any(|(m, _)| m.contains("`print-font`") && m.contains("Nowhere Sans") && m.contains("was not found")), "{:?}", app.toasts);
-        let _ = std::fs::remove_dir_all(&d);
     }
 
     // spec: PDF-003
     #[test]
     fn export_menu_entry_opens_the_dialog_and_writes_a_pdf() {
         for (rel, tag) in [("Welcome.md", "note"), ("Sketch.excalidraw", "drawing")] {
-            let (mut app, d) = test_app(tag);
+            let (mut app, _d) = test_app(tag);
             app.actions.push(Action::Export(PathBuf::from(rel)));
             app.process_actions();
             let Some(Modal::Export(mut dialog)) = app.modal.take() else { panic!("export dialog should open for {rel}") };
@@ -4387,7 +4358,6 @@ mod export_tests {
             assert!(!pdf.pages().is_empty());
             // the export shows up in the vault and can be embedded in a note
             assert!(app.vault.as_ref().unwrap().exists(&format!("exports/{}.pdf", rel.split('.').next().unwrap()), None));
-            let _ = std::fs::remove_dir_all(&d);
         }
     }
 
@@ -4413,7 +4383,6 @@ mod export_tests {
         assert!((a / b - 2.0).abs() < 0.05, "half a 600 column is twice a quarter of a 1200 one: {a} {b}");
         let none = page_w(&mut app, None);
         assert!((none / a - 600.0 / 720.0).abs() < 0.05, "no column known: 720 is used: {none} {a}");
-        let _ = std::fs::remove_dir_all(&d);
     }
 
     // spec: PDF-013, PDF-019
@@ -4436,7 +4405,6 @@ mod export_tests {
         let out = export_now(&mut app, &mut dialog).unwrap();
         let bytes = std::fs::read(out).unwrap();
         assert!(String::from_utf8_lossy(&bytes).contains("/MediaBox [0 0 595.00 842.00]"));
-        let _ = std::fs::remove_dir_all(&d);
     }
 
     // spec: PDF-001
@@ -4448,7 +4416,6 @@ mod export_tests {
         // a file where a folder is needed: cannot be written on any system
         dialog.path = d.join("Ideas.md").join("x.pdf").to_string_lossy().into_owned();
         assert!(export_now(&mut app, &mut dialog).is_err());
-        let _ = std::fs::remove_dir_all(&d);
     }
 
     // spec: PDF-001, JOB-010, JOB-017
@@ -4494,7 +4461,6 @@ mod export_tests {
             Ok(out) => assert!(out.is_file()),
         }
         assert!(app.busy.list().is_empty());
-        let _ = std::fs::remove_dir_all(&d);
     }
 
     fn last_toast(app: &ShaleApp) -> String {
@@ -4525,7 +4491,6 @@ mod export_tests {
         app.cfg.date_prefix_new_notes = true;
         let rel = app.create_note(Path::new(""), "p?q", false).unwrap();
         assert_eq!(rel, PathBuf::from(format!("{}p-q.md", vault::date_prefix_today())));
-        let _ = std::fs::remove_dir_all(&d);
     }
 
     // spec: VAULT-027
@@ -4541,7 +4506,6 @@ mod export_tests {
         let text = app.notes[Path::new("Source.md")].text.clone();
         assert_eq!(text, "see [[Plan- v2|Plan: v2]] and [x](Plan-%20v2.md) and [[Other]]\n");
         assert!(app.vault.as_ref().unwrap().exists("Plan- v2", None), "the link reaches the note");
-        let _ = std::fs::remove_dir_all(&d);
     }
 
     // spec: VAULT-027
@@ -4562,7 +4526,6 @@ mod export_tests {
         assert!(last_toast(&app).starts_with("Renamed to `Work-`: `*` is not allowed"), "{}", last_toast(&app));
         app.rename(Path::new("Work-"), "Work").unwrap();
         assert!(last_toast(&app).starts_with("Renamed to “Work”"), "{}", last_toast(&app));
-        let _ = std::fs::remove_dir_all(&d);
     }
 
     // spec: VAULT-016, DATA-013
@@ -4583,7 +4546,6 @@ mod export_tests {
         }
         assert_eq!(std::fs::read_to_string(d.join("Mine.md")).unwrap(), "mine\n");
         assert!(app.vault.as_ref().unwrap().exists("Mine", None), "the vault knows it by its new name");
-        let _ = std::fs::remove_dir_all(&d);
     }
 
     // spec: VAULT-027
@@ -4597,7 +4559,6 @@ mod export_tests {
         let n = app.toasts.len();
         app.create_folder(Path::new(""), "Fine").unwrap();
         assert_eq!(app.toasts.len(), n, "no toast for a good name");
-        let _ = std::fs::remove_dir_all(&d);
     }
 
     // spec: VAULT-027
@@ -4615,6 +4576,5 @@ mod export_tests {
         let name = to.file_name().unwrap().to_string_lossy().into_owned();
         assert!(name.len() <= 127 && !name.contains(':') && name.ends_with(".excalidraw.md"), "{name}");
         assert!(d.join(&to).exists());
-        let _ = std::fs::remove_dir_all(&d);
     }
 }

@@ -11,7 +11,7 @@ struct W {
     app: ShaleApp,
     ctx: egui::Context,
     t: f64,
-    dir: PathBuf,
+    dir: test_dir::TestDir,
     texts: Vec<(String, Pos2)>,
 }
 
@@ -26,9 +26,7 @@ fn drawing_json() -> String {
 impl W {
     /// A vault of these files (a folder is made when the name has one), each with the time of its last change when given.
     fn new(tag: &str, files: &[(&str, &str, Option<&str>)]) -> W {
-        let dir = std::env::temp_dir().join(format!("shale-unlinkedui-{tag}-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&dir);
-        std::fs::create_dir_all(&dir).unwrap();
+        let dir = test_dir::TestDir::new(&format!("unlinkedui-{tag}"));
         for (name, text, time) in files {
             let f = dir.join(name);
             std::fs::create_dir_all(f.parent().unwrap()).unwrap();
@@ -37,7 +35,7 @@ impl W {
                 std::fs::File::options().write(true).open(&f).unwrap().set_modified(secs_of(t)).unwrap();
             }
         }
-        let app = ShaleApp::build(Options { screenshot: None, vault: Some(dir.clone()), view: None, keys: None }, false);
+        let app = ShaleApp::build(Options { screenshot: None, vault: Some(dir.to_path_buf()), view: None, keys: None }, false);
         let mut w = W { app, ctx: egui::Context::default(), t: 0.0, dir, texts: vec![] };
         crate::theme::apply(&w.ctx);
         // no file tree beside the list, so that the only names painted are the rows
@@ -95,12 +93,6 @@ impl W {
         let mut rows: Vec<&(String, Pos2)> = self.texts.iter().filter(|(t, _)| all.contains(&t.as_str())).collect();
         rows.sort_by(|a, b| a.1.y.total_cmp(&b.1.y));
         rows.into_iter().map(|r| r.0.clone()).collect()
-    }
-}
-
-impl Drop for W {
-    fn drop(&mut self) {
-        let _ = std::fs::remove_dir_all(&self.dir);
     }
 }
 

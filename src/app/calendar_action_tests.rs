@@ -19,7 +19,7 @@ const PLAIN: i64 = START + 2 * DAY;
 struct Cal {
     app: ShaleApp,
     src: CalendarSource,
-    dir: PathBuf,
+    dir: test_dir::TestDir,
 }
 
 /// A vault app with a local calendar holding "Standup": daily, four times, the second date

@@ -10,10 +10,8 @@ use std::path::{Path, PathBuf};
 use std::sync::atomic::Ordering;
 
 /// A vault in a temporary folder with these files (a name ending in `/` is an empty folder).
-fn vault_with(tag: &str, files: &[(&str, &str)]) -> (Vault, PathBuf) {
-    let dir = std::env::temp_dir().join(format!("shale-book-{tag}-{}", std::process::id())).join("vault");
-    let _ = std::fs::remove_dir_all(dir.parent().unwrap());
-    std::fs::create_dir_all(&dir).unwrap();
+fn vault_with(tag: &str, files: &[(&str, &str)]) -> (Vault, test_dir::TestDir) {
+    let dir = test_dir::TestDir::with_name(&format!("book-{tag}"), "vault");
     for (name, text) in files {
         let path = dir.join(name);
         if name.ends_with('/') {
@@ -24,10 +22,6 @@ fn vault_with(tag: &str, files: &[(&str, &str)]) -> (Vault, PathBuf) {
         }
     }
     (Vault::open(&dir).unwrap(), dir)
-}
-
-fn clean(dir: &Path) {
-    let _ = std::fs::remove_dir_all(dir.parent().unwrap());
 }
 
 /// The reading order as lines: `1 Title`, indented by depth; `- Title` for a note that is left out.
@@ -48,7 +42,7 @@ const HANDBOOK: &[(&str, &str)] = &[
     ("Outside.md", "Not in the book.\n"),
 ];
 
-fn handbook(tag: &str) -> (Vault, PathBuf) {
+fn handbook(tag: &str) -> (Vault, test_dir::TestDir) {
     vault_with(tag, HANDBOOK)
 }
 
@@ -59,16 +53,15 @@ fn opts() -> ExportOptions {
 // spec: BOOK-003
 #[test]
 fn the_links_of_the_folder_note_give_the_order_then_the_rest_by_name() {
-    let (v, d) = handbook("order-links");
+    let (v, _d) = handbook("order-links");
     let plan = book::plan(&v, Path::new("Handbook")).unwrap();
     assert_eq!(outline(&plan), ["1 Getting started", "2 Writing well", "  2.1 Lists", "  2.2 Tables", "3 Appendix", "- Draft"]);
-    clean(&d);
 }
 
 // spec: BOOK-003
 #[test]
 fn order_names_the_notes_and_folders_and_ignores_names_that_are_not_there() {
-    let (v, d) = vault_with(
+    let (v, _d) = vault_with(
         "order-prop",
         &[
             ("B/index.md", "---\norder: [Appendix, Writing, Not there, Getting started]\n---\nLinks that do not count: [[Getting started]] [[Appendix]]\n"),
@@ -83,13 +76,12 @@ fn order_names_the_notes_and_folders_and_ignores_names_that_are_not_there() {
     );
     assert_eq!(outline(&book::plan(&v, Path::new("B")).unwrap()), ["1 Appendix", "2 Writing", "  2.1 a", "3 Getting started", "4 Zebra"]);
     assert_eq!(outline(&book::plan(&v, Path::new("C")).unwrap()), ["1 Two", "2 One"], "a list on lines too");
-    clean(&d);
 }
 
 // spec: BOOK-003
 #[test]
 fn names_are_compared_naturally_notes_and_folders_mixed_and_a_note_is_printed_once() {
-    let (v, d) = vault_with(
+    let (v, _d) = vault_with(
         "natural",
         &[("N/10 Tables.md", "x\n"), ("N/2 Lists.md", "x\n"), ("N/b.md", "x\n"), ("N/A.md", "x\n"), ("N/3 Sub/x.md", "x\n"), ("L/index.md", "[[b]] [[A]] [[b]] [[A#heading]]\n"), ("L/A.md", "x\n"), ("L/b.md", "x\n"), ("L/c.md", "x\n")],
     );
@@ -101,34 +93,31 @@ fn names_are_compared_naturally_notes_and_folders_mixed_and_a_note_is_printed_on
     assert_eq!(natural_cmp("x002", "x10"), std::cmp::Ordering::Less, "numbers by value");
     assert_eq!(natural_cmp("a", "a1"), std::cmp::Ordering::Less);
     assert_ne!(natural_cmp("a", "A"), std::cmp::Ordering::Equal, "never equal for different names");
-    clean(&d);
 }
 
 // spec: BOOK-001
 #[test]
 fn hidden_and_underscore_folders_and_the_exports_and_templates_of_the_root_are_left_out() {
-    let (v, d) =
+    let (v, _d) =
         vault_with("reserved", &[("d.md", "x\n"), ("_drafts/b.md", "x\n"), ("exports/old.md", "x\n"), ("Templates/t.md", "x\n"), ("Real/c.md", "x\n"), ("Real/exports/e.md", "x\n"), ("Real/_hidden/h.md", "x\n"), (".git/g.md", "x\n")]);
     let plan = book::plan(&v, Path::new("")).unwrap();
     assert_eq!(outline(&plan), ["1 d", "2 Real", "  2.1 c", "  2.2 exports", "    2.2.1 e"]);
-    clean(&d);
 }
 
 // spec: BOOK-001
 #[test]
 fn folders_without_a_chapter_are_left_out_and_other_files_are_no_chapters() {
-    let (v, d) = vault_with("empty", &[("T/Empty/", ""), ("T/Media/pic.png", "x"), ("T/Drafts/d.md", "---\nexport: false\n---\n"), ("T/Keep/k.md", "x\n"), ("T/sketch.excalidraw", "{}"), ("T/doc.pdf", "x"), ("T/n.md", "x\n")]);
+    let (v, _d) = vault_with("empty", &[("T/Empty/", ""), ("T/Media/pic.png", "x"), ("T/Drafts/d.md", "---\nexport: false\n---\n"), ("T/Keep/k.md", "x\n"), ("T/sketch.excalidraw", "{}"), ("T/doc.pdf", "x"), ("T/n.md", "x\n")]);
     assert_eq!(outline(&book::plan(&v, Path::new("T")).unwrap()), ["1 Keep", "  1.1 k", "2 n"]);
     assert!(book::plan(&v, Path::new("T/Empty")).unwrap_err().contains("no notes"));
     assert!(book::plan(&v, Path::new("T/Drafts")).unwrap_err().contains("no notes"), "a folder with only left-out notes has no book");
     assert!(book::plan(&v, Path::new("Nothing")).unwrap_err().contains("no folder"));
-    clean(&d);
 }
 
 // spec: BOOK-001
 #[test]
 fn a_note_with_export_false_is_a_chapter_that_is_left_out() {
-    let (v, d) = handbook("left-out");
+    let (v, _d) = handbook("left-out");
     let plan = book::plan(&v, Path::new("Handbook")).unwrap();
     let draft = plan.items.iter().find_map(|i| match i {
         Item::Chapter(c) if c.title == "Draft" => Some(c),
@@ -136,13 +125,12 @@ fn a_note_with_export_false_is_a_chapter_that_is_left_out() {
     });
     assert!(draft.is_some_and(|c| c.left_out));
     assert!(!plan.notes().iter().any(|n| n.ends_with("Draft.md")));
-    clean(&d);
 }
 
 // spec: BOOK-002
 #[test]
 fn the_folder_note_is_index_then_readme_then_the_note_named_like_the_folder_then_folder_note_true() {
-    let (v, d) = vault_with(
+    let (v, _d) = vault_with(
         "folder-note",
         &[
             ("T/A/Index.md", "x\n"),
@@ -184,24 +172,22 @@ fn the_folder_note_is_index_then_readme_then_the_note_named_like_the_folder_then
     assert_eq!(titles("A"), ["1 A", "2 README", "3 z"], "the folder note (index.md) is no chapter of its own, the other notes are");
     assert_eq!(titles("E"), ["1 e1", "2 e2"]);
     assert_eq!(part("E").title, "E");
-    clean(&d);
 }
 
 // spec: BOOK-002
 #[test]
 fn a_folder_note_that_is_left_out_is_not_printed_but_still_orders() {
-    let (v, d) = vault_with("note-left-out", &[("T/P/index.md", "---\nexport: false\norder: [z, a]\n---\nsecret\n"), ("T/P/a.md", "x\n"), ("T/P/z.md", "x\n")]);
+    let (v, _d) = vault_with("note-left-out", &[("T/P/index.md", "---\nexport: false\norder: [z, a]\n---\nsecret\n"), ("T/P/a.md", "x\n"), ("T/P/z.md", "x\n")]);
     let plan = book::plan(&v, Path::new("T")).unwrap();
     let Item::Part(p) = &plan.items[0] else { panic!("a part") };
     assert_eq!(p.note, None);
     assert_eq!(outline(&Plan { items: p.items.clone(), ..plan.clone() }), ["1 z", "2 a"]);
-    clean(&d);
 }
 
 // spec: BOOK-004
 #[test]
 fn titles_come_from_front_matter_the_title_line_or_the_folder_name() {
-    let (v, d) = vault_with(
+    let (v, _d) = vault_with(
         "titles",
         &[("Shelf/261117_Plan.md", "x\n"), ("Shelf/Named.md", "---\ntitle: A better title\n---\n"), ("Shelf/Sub/Sub.md", "---\ntitle: Sub title\n---\n"), ("Shelf/Sub/a.md", "x\n"), ("Shelf/Plain/a.md", "x\n"), ("Bare/a.md", "x\n")],
     );
@@ -214,12 +200,10 @@ fn titles_come_from_front_matter_the_title_line_or_the_folder_name() {
     assert_eq!(book::plan(&v, Path::new("Bare")).unwrap().title, "Bare");
     let root = book::plan(&v, Path::new("")).unwrap();
     assert_eq!(root.title, "vault", "the vault's name for the vault itself");
-    let (h, d2) = handbook("book-title");
+    let (h, _d2) = handbook("book-title");
     let hb = book::plan(&h, Path::new("Handbook")).unwrap();
     assert_eq!((hb.title.as_str(), hb.subtitle.as_deref(), hb.author.as_deref(), hb.date.as_deref()), ("The Handbook", Some("A book about notes"), Some("Ada Example"), Some("2026-11-17")));
     assert_eq!(hb.intro.as_deref(), Some(Path::new("Handbook/index.md")));
-    clean(&d);
-    clean(&d2);
 }
 
 /// The titles of the bookmarks of a PDF, in order, with their object number and the one of their parent.
@@ -245,7 +229,7 @@ fn pages(bytes: &[u8]) -> usize {
 // spec: BOOK-005, BOOK-008
 #[test]
 fn the_book_has_a_title_page_with_the_title_subtitle_author_and_date_and_no_page_number() {
-    let (v, d) = handbook("title-page");
+    let (v, _d) = handbook("title-page");
     let bytes = export_book(&v, Path::new("Handbook"), &opts(), None).unwrap();
     let streams = page_streams(&bytes);
     for text in ["The Handbook", "A book about notes", "Ada Example", "2026-11-17"] {
@@ -262,13 +246,12 @@ fn the_book_has_a_title_page_with_the_title_subtitle_author_and_date_and_no_page
     let no_toc = export_book(&v, Path::new("Handbook"), &ExportOptions { toc: false, ..opts() }, None).unwrap();
     assert!(!contents(&no_toc).contains(&hex("Contents")));
     assert!(pages(&no_toc) < pages(&bytes));
-    clean(&d);
 }
 
 // spec: BOOK-005
 #[test]
 fn every_part_and_chapter_starts_on_a_new_page_unless_asked_otherwise() {
-    let (v, d) = handbook("new-pages");
+    let (v, _d) = handbook("new-pages");
     let on = export_book(&v, Path::new("Handbook"), &opts(), None).unwrap();
     let off = export_book(&v, Path::new("Handbook"), &ExportOptions { new_page_each: false, ..opts() }, None).unwrap();
     // title page, contents, the introduction, then Getting started, Writing well, Lists, Tables, Appendix
@@ -278,24 +261,22 @@ fn every_part_and_chapter_starts_on_a_new_page_unless_asked_otherwise() {
     for (i, word) in [(2, "Welcome"), (3, "First"), (4, "How"), (5, "Bullets"), (6, "Grid"), (7, "Extra.")] {
         assert!(streams[i].contains(&hex(word)), "page {} starts with {word}", i + 1);
     }
-    clean(&d);
 }
 
 // spec: BOOK-005
 #[test]
 fn the_paper_and_the_options_of_the_note_dialog_apply_to_the_whole_book() {
-    let (v, d) = handbook("paper");
+    let (v, _d) = handbook("paper");
     let o = ExportOptions { paper: crate::pdf::export::Paper::A5, landscape: true, page_numbers: false, ..opts() };
     let bytes = export_book(&v, Path::new("Handbook"), &o, None).unwrap();
     assert_eq!(String::from_utf8_lossy(&bytes).matches("/MediaBox [0 0 595.00 420.00]").count(), pages(&bytes), "A5 landscape on every page");
     assert!(!contents(&bytes).contains(&hex(" / ")), "page numbers off");
-    clean(&d);
 }
 
 // spec: BOOK-006, BOOK-007
 #[test]
 fn parts_chapters_and_headings_are_numbered_by_place_and_nested_in_the_bookmarks() {
-    let (v, d) = handbook("numbers");
+    let (v, _d) = handbook("numbers");
     let bytes = export_book(&v, Path::new("Handbook"), &opts(), None).unwrap();
     let marks = bookmarks(&bytes);
     let titles: Vec<&str> = marks.iter().map(|m| m.1.as_str()).collect();
@@ -319,22 +300,20 @@ fn parts_chapters_and_headings_are_numbered_by_place_and_nested_in_the_bookmarks
     let plain = export_book(&v, Path::new("Handbook"), &ExportOptions { numbered_headings: false, ..opts() }, None).unwrap();
     let titles: Vec<String> = bookmarks(&plain).into_iter().map(|m| m.1).collect();
     assert_eq!(titles, ["Getting started", "First steps", "Writing well", "Part heading", "Lists", "Bullets", "Nested", "Tables", "Grid", "Appendix"]);
-    clean(&d);
 }
 
 // spec: BOOK-006
 #[test]
 fn a_notes_own_numbering_switch_does_not_change_the_books() {
-    let (v, d) = vault_with("switch", &[("Bk/a.md", "---\nnumbered-headings: false\n---\n## One\n"), ("Bk/c.md", "## Two\n")]);
+    let (v, _d) = vault_with("switch", &[("Bk/a.md", "---\nnumbered-headings: false\n---\n## One\n"), ("Bk/c.md", "## Two\n")]);
     let titles: Vec<String> = bookmarks(&export_book(&v, Path::new("Bk"), &opts(), None).unwrap()).into_iter().map(|m| m.1).collect();
     assert_eq!(titles, ["1 a", "1.1 One", "2 c", "2.1 Two"]);
-    clean(&d);
 }
 
 // spec: BOOK-007
 #[test]
 fn the_contents_list_parts_chapters_and_first_level_headings_with_links_to_their_pages() {
-    let (v, d) = handbook("contents");
+    let (v, _d) = handbook("contents");
     let bytes = export_book(&v, Path::new("Handbook"), &opts(), None).unwrap();
     let streams = page_streams(&bytes);
     let toc = &streams[1];
@@ -350,13 +329,12 @@ fn the_contents_list_parts_chapters_and_first_level_headings_with_links_to_their
     assert!(targets.iter().all(|t| page_ids.contains(t)));
     // the contents link to the pages the chapters are on: the first eight links of the file
     assert_eq!(targets.iter().filter(|t| **t == page_ids[7]).count(), 1, "the appendix is linked from the contents only");
-    clean(&d);
 }
 
 // spec: BOOK-018
 #[test]
 fn the_introduction_follows_the_contents_on_a_new_page_unless_asked_otherwise() {
-    let (v, d) = handbook("tocbreak");
+    let (v, _d) = handbook("tocbreak");
     let page_of = |bytes: &[u8], word: &str| page_streams(bytes).iter().position(|p| p.contains(&hex(word))).unwrap_or_else(|| panic!("{word} is on no page"));
     let with = export_book(&v, Path::new("Handbook"), &opts(), None).unwrap();
     assert_eq!(page_of(&with, "Contents"), 1);
@@ -373,14 +351,13 @@ fn the_introduction_follows_the_contents_on_a_new_page_unless_asked_otherwise() 
     // without contents there is nothing to break after
     let none = export_book(&v, Path::new("Handbook"), &ExportOptions { toc: false, ..opts() }, None).unwrap();
     assert_eq!(page_of(&none, "Welcome"), 1);
-    clean(&d);
 }
 
 // spec: BOOK-008
 #[test]
 fn a_page_of_a_chapter_has_its_title_at_the_top_but_not_its_first_page() {
     let long: String = (1..=140).map(|n| format!("Line {n} of a long chapter that goes on and on.\n\n")).collect();
-    let (v, d) = vault_with("header", &[("Bk/Long.md", &long), ("Bk/Short.md", "short\n")]);
+    let (v, _d) = vault_with("header", &[("Bk/Long.md", &long), ("Bk/Short.md", "short\n")]);
     let bytes = export_book(&v, Path::new("Bk"), &opts(), None).unwrap();
     let n = pages(&bytes);
     let long_pages = n - 3; // the title page, the contents and the short chapter are the others
@@ -394,13 +371,12 @@ fn a_page_of_a_chapter_has_its_title_at_the_top_but_not_its_first_page() {
     assert!(streams[3].contains(&hex("1 Long")), "the second page of the chapter has it");
     let off = export_book(&v, Path::new("Bk"), &ExportOptions { title: false, toc: false, ..opts() }, None).unwrap();
     assert!(!page_streams(&off)[0].contains(&hex("1 Long")), "the first page of the first chapter has none");
-    clean(&d);
 }
 
 // spec: BOOK-009
 #[test]
 fn a_link_to_a_note_of_the_book_goes_to_its_page_or_heading_and_other_links_are_text() {
-    let (v, d) = handbook("links");
+    let (v, _d) = handbook("links");
     let bytes = export_book(&v, Path::new("Handbook"), &opts(), None).unwrap();
     let (page_ids, targets) = page_ids_and_link_targets(&bytes);
     let streams = page_streams(&bytes);
@@ -413,13 +389,12 @@ fn a_link_to_a_note_of_the_book_goes_to_its_page_or_heading_and_other_links_are_
     assert!(c.contains(&hex("the ")) && c.contains(&hex("Outside")), "a link to a note outside the book is its text");
     assert!(!c.contains(&hex("[[")), "no link is printed with its brackets");
     assert!(String::from_utf8_lossy(&bytes).contains("/URI (https://example.com)"), "web links stay web links");
-    clean(&d);
 }
 
 // spec: BOOK-010
 #[test]
 fn the_export_counts_the_notes_and_can_be_stopped() {
-    let (v, d) = handbook("progress");
+    let (v, _d) = handbook("progress");
     let p = Progress::default();
     export_book(&v, Path::new("Handbook"), &opts(), Some(&p)).unwrap();
     assert_eq!((p.done.load(Ordering::SeqCst), p.total.load(Ordering::SeqCst)), (6, 6), "the introduction, the parts and the chapters");
@@ -427,7 +402,6 @@ fn the_export_counts_the_notes_and_can_be_stopped() {
     stopped.cancel.cancel();
     let e = export_book(&v, Path::new("Handbook"), &opts(), Some(&stopped)).unwrap_err();
     assert!(e.contains("cancelled"), "{e}");
-    clean(&d);
 }
 
 // spec: BOOK-011
@@ -446,7 +420,6 @@ fn the_command_line_export_writes_a_pdf_and_says_why_it_cannot() {
     std::fs::create_dir_all(d.join("empty")).unwrap();
     assert!(export_folder(&d.join("empty"), &d.join("y.pdf")).unwrap_err().contains("no notes"));
     assert!(!d.join("y.pdf").exists());
-    clean(&d);
 }
 
 /// The text of a note that is code, inline or fenced: what is printed as written.
@@ -497,7 +470,7 @@ fn png(w: u32, h: u32) -> Vec<u8> {
 }
 
 /// A book `B` whose folder note has `logo: <logo>`; a PNG is written at `png_at` (a path in the vault).
-fn vault_with_logo(tag: &str, logo: Option<&str>, png_at: Option<&str>) -> (Vault, PathBuf) {
+fn vault_with_logo(tag: &str, logo: Option<&str>, png_at: Option<&str>) -> (Vault, test_dir::TestDir) {
     let front = logo.map_or(String::new(), |l| format!("logo: {l}\n"));
     let (_, dir) = vault_with(tag, &[("B/index.md", &format!("---\ntitle: Logo book\n{front}---\nHello.\n")), ("B/One.md", "x\n")]);
     if let Some(at) = png_at {
@@ -511,7 +484,7 @@ fn vault_with_logo(tag: &str, logo: Option<&str>, png_at: Option<&str>) -> (Vaul
 #[test]
 fn a_logo_of_the_folder_note_is_a_picture_centred_above_the_title_on_page_1() {
     for (value, at) in [("B/z_media/logo.png", "B/z_media/logo.png"), ("![[logo.png]]", "B/z_media/logo.png"), ("\"[[logo.png|the logo]]\"", "B/z_media/logo.png"), ("logo.png", "B/logo.png")] {
-        let (v, d) = vault_with_logo("logo", Some(value), Some(at));
+        let (v, _d) = vault_with_logo("logo", Some(value), Some(at));
         let bytes = export_book(&v, Path::new("B"), &opts(), None).unwrap();
         let boxes = logo_boxes(&bytes, "Logo book");
         assert_eq!(boxes.len(), 1, "{value}: one picture on the title page");
@@ -519,32 +492,28 @@ fn a_logo_of_the_folder_note_is_a_picture_centred_above_the_title_on_page_1() {
         assert!((h - 100.0).abs() < 0.1 && (w - 200.0).abs() < 0.1, "{value}: 100 pt high, the picture's shape: {w} x {h}");
         assert!((x + w / 2.0 - 595.28 / 2.0).abs() < 1.0, "{value}: centred, x = {x}");
         assert!(y > text_y(&bytes, "Logo book"), "{value}: above the title (the PDF's y goes up)");
-        clean(&d);
     }
 }
 
 // spec: BOOK-019
 #[test]
 fn no_logo_property_means_no_picture_and_no_title_page_means_none_either() {
-    let (v, d) = vault_with_logo("no-logo", None, Some("B/logo.png"));
+    let (v, _d) = vault_with_logo("no-logo", None, Some("B/logo.png"));
     assert!(logo_boxes(&export_book(&v, Path::new("B"), &opts(), None).unwrap(), "Logo book").is_empty());
-    clean(&d);
-    let (v, d) = vault_with_logo("no-title", Some("logo.png"), Some("B/logo.png"));
+    let (v, _d) = vault_with_logo("no-title", Some("logo.png"), Some("B/logo.png"));
     let bytes = export_book(&v, Path::new("B"), &ExportOptions { title: false, ..opts() }, None).unwrap();
     assert!(!String::from_utf8_lossy(&bytes).contains("/Subtype /Image"));
-    clean(&d);
 }
 
 // spec: BOOK-019
 #[test]
 fn a_missing_or_unreadable_logo_is_skipped_with_a_reason_and_the_export_goes_on() {
-    let (v, d) = vault_with_logo("missing", Some("nothing.png"), None);
+    let (v, _d) = vault_with_logo("missing", Some("nothing.png"), None);
     let plan = book::plan(&v, Path::new("B")).unwrap();
     let why = crate::pdf::book_export::logo_picture(&v, &plan).unwrap_err();
     assert!(why.contains("nothing.png") && why.contains("not a file of the vault"), "{why}");
     let bytes = export_book(&v, Path::new("B"), &opts(), None).unwrap();
     assert!(logo_boxes(&bytes, "Logo book").is_empty(), "the title page is there without the picture");
-    clean(&d);
     let (_, d) = vault_with_logo("broken", Some("logo.png"), None);
     std::fs::write(d.join("B/logo.png"), "not a picture").unwrap();
     let v = Vault::open(&d).unwrap();
@@ -552,7 +521,6 @@ fn a_missing_or_unreadable_logo_is_skipped_with_a_reason_and_the_export_goes_on(
     let why = crate::pdf::book_export::logo_picture(&v, &plan).unwrap_err();
     assert!(why.contains("cannot be read as a picture"), "{why}");
     assert!(logo_boxes(&export_book(&v, Path::new("B"), &opts(), None).unwrap(), "Logo book").is_empty());
-    clean(&d);
 }
 
 // spec: BOOK-012, BOOK-019, PDF-010
@@ -622,7 +590,7 @@ fn the_user_guide_is_a_book_with_every_note_once_in_the_order_of_start_here() {
 // spec: BOOK-006, PDF-011, PDF-012
 #[test]
 fn footnotes_link_within_their_own_chapter_and_math_is_drawn_in_a_book() {
-    let (v, d) = vault_with("notes", &[("Book/One.md", "# One\n\nfirst claim[^1]\n\n[^1]: firstdef\n\n$$\\frac{a}{b}$$\n"), ("Book/Two.md", "# Two\n\nsecond claim[^1]\n\n[^1]: seconddef\n")]);
+    let (v, _d) = vault_with("notes", &[("Book/One.md", "# One\n\nfirst claim[^1]\n\n[^1]: firstdef\n\n$$\\frac{a}{b}$$\n"), ("Book/Two.md", "# Two\n\nsecond claim[^1]\n\n[^1]: seconddef\n")]);
     let bytes = export_book(&v, Path::new("Book"), &ExportOptions { toc: false, ..opts() }, None).unwrap();
     let streams = page_streams(&bytes);
     let (ids, targets) = page_ids_and_link_targets(&bytes);
@@ -635,7 +603,6 @@ fn footnotes_link_within_their_own_chapter_and_math_is_drawn_in_a_book() {
     let c = streams[first].as_str();
     assert!(!c.contains(&hex("[^1")) && !c.contains(&hex("frac")), "no raw footnote or TeX text");
     assert!(c.matches(" f Q").count() >= 3, "the formula is drawn as outlines: {}", c.matches(" f Q").count());
-    clean(&d);
 }
 
 // spec: BOOK-002
@@ -654,11 +621,10 @@ fn dataflow_doc(name: &str) -> PathBuf {
 // spec: DEV-026, DEV-029
 #[test]
 fn dev_029_dataflow_of_a_book_export() {
-    let (v, d) = handbook("dataflow-book");
+    let (v, _d) = handbook("dataflow-book");
     let flow = crate::dataflow::record(|| {
         export_book(&v, Path::new("Handbook"), &opts(), None).unwrap();
     });
-    clean(&d);
     crate::dataflow::verify(&dataflow_doc("book-export.md"), "book_export", &crate::dataflow::render_mermaid(&flow));
 }
 
@@ -671,7 +637,6 @@ fn dev_029_dataflow_of_a_note_export() {
     let flow = crate::dataflow::record(|| {
         crate::pdf::export::export_note(&v, rel, &text, &opts()).unwrap();
     });
-    clean(&d);
     crate::dataflow::verify(&dataflow_doc("pdf-export.md"), "pdf_export", &crate::dataflow::render_mermaid(&flow));
 }
 
@@ -711,15 +676,14 @@ fn book_022_a_book_has_one_font_the_top_notes_and_a_chapters_own_is_ignored_with
 
 /// A three-chapter thesis: the top folder note holds the book's properties and cites `b`, each
 /// chapter has a figure and refers to the others, the last has a table, an equation and a section.
-fn thesis_book(tag: &str, top_properties: &str, extra: &[(&str, &str)]) -> (Vault, PathBuf) {
+fn thesis_book(tag: &str, top_properties: &str, extra: &[(&str, &str)]) -> (Vault, test_dir::TestDir) {
     let top = format!("---\norder: [One, Two, Three]\nbibliography: refs.bib\n{top_properties}---\nThe book starts with [@b].\n");
     let one = "# One {#sec:one}\n\n![[plot.png|First plot]]{#fig:one}\n\nSee @fig:two, and @tbl:t of @sec:three. Cited [@a].\n";
     let two = "# Two {#sec:two}\n\n![[plot.png|Second plot]]{#fig:two}\n\nBack to @fig:one and [-@fig:one], as [@a; @b] say.\n";
     let three = "# Three {#sec:three}\n\n## Method {#sec:method}\n\n| x | y |\n|---|---|\n| cellone | celltwo |\n: Runs of the day {#tbl:t}\n\n$$ E = mc^2 $$ {#eq:e}\n\nBack in @sec:two, @eq:e and @fig:two. See @sec:method.\n";
     let mut files = vec![("refs.bib", crate::pdf::thesis_tests::BIB), ("Thesis/Thesis.md", top.as_str()), ("Thesis/One.md", one), ("Thesis/Two.md", two), ("Thesis/Three.md", three)];
     files.extend_from_slice(extra);
-    let dir = std::env::temp_dir().join(format!("shale-book-thesis-{tag}-{}", std::process::id())).join("vault");
-    let _ = std::fs::remove_dir_all(dir.parent().unwrap());
+    let dir = test_dir::TestDir::with_name(&format!("book-thesis-{tag}"), "vault");
     std::fs::create_dir_all(dir.join("Thesis")).unwrap();
     image::RgbaImage::from_pixel(40, 30, image::Rgba([230, 20, 20, 255])).save(dir.join("plot.png")).unwrap();
     for (name, text) in files {
@@ -739,7 +703,7 @@ fn made(v: &Vault, opts: &ExportOptions) -> crate::pdf::export_fonts::Made {
 // spec: BOOK-020
 #[test]
 fn book_020_the_built_in_book_numbers_per_chapter_or_continuously_and_a_reference_finds_a_label_of_another_chapter() {
-    let (v, d) = thesis_book("numbers", "", &[]);
+    let (v, _d) = thesis_book("numbers", "", &[]);
     let m = made(&v, &thesis_opts());
     let t = crate::pdf::thesis_tests::drawn(&m.bytes);
     // per chapter (the default of a book): the chapter's number before the counter, in reading order
@@ -763,31 +727,28 @@ fn book_020_the_built_in_book_numbers_per_chapter_or_continuously_and_a_referenc
         assert!(links.contains(&pages[page]), "{why}: {links:?} {pages:?}");
     }
     // continuous: the top folder note says so
-    let (v2, d2) = thesis_book("continuous", "float-numbering: continuous\n", &[]);
+    let (v2, _d2) = thesis_book("continuous", "float-numbering: continuous\n", &[]);
     let t = crate::pdf::thesis_tests::drawn(&made(&v2, &thesis_opts()).bytes);
     for want in ["Figure 1: First plot", "Figure 2: Second plot", "Table 1: Runs of the day", "(1)", "See Figure 2, and Table 1 of Chapter 3."] {
         assert!(t.contains(want), "{want} in {t}");
     }
-    clean(&d);
-    clean(&d2);
 }
 
 // spec: BOOK-020
 #[test]
 fn book_020_a_chapters_own_numbering_and_caption_properties_are_ignored() {
     let three = "---\nfloat-numbering: continuous\ntable-caption: below\n---\n# Three {#sec:three}\n\n| x | y |\n|---|---|\n| cellone | celltwo |\n: Runs of the day {#tbl:t}\n\nSee @tbl:t.\n";
-    let (v, d) = thesis_book("own", "", &[("Thesis/Three.md", three)]);
+    let (v, _d) = thesis_book("own", "", &[("Thesis/Three.md", three)]);
     let t = crate::pdf::thesis_tests::drawn(&made(&v, &thesis_opts()).bytes);
     assert!(t.contains("Table 3.1: Runs of the day") && t.contains("Figure 2.1: Second plot"), "the top note's per chapter counts: {t}");
     assert!(t.find("Table 3.1").unwrap() < t.find("cellone").unwrap(), "the table's caption stays above it, as the book says: {t}");
-    clean(&d);
 }
 
 // spec: BOOK-020, BOOK-021
 #[test]
 fn book_020_what_does_not_resolve_in_the_book_is_a_warning_that_names_the_notes() {
     let two = "# Two\n\n![[plot.png|Second plot]]{#fig:one}\n\nSee @fig:nowhere and [@zzz].\n";
-    let (v, d) = thesis_book("warn", "", &[("Thesis/Two.md", two), ("Thesis/Three.md", "---\nbibliography: other.bib\n---\n# Three\n\nPlain.\n")]);
+    let (v, _d) = thesis_book("warn", "", &[("Thesis/Two.md", two), ("Thesis/Three.md", "---\nbibliography: other.bib\n---\n# Three\n\nPlain.\n")]);
     let w = made(&v, &thesis_opts()).warnings;
     for want in [
         "The label {#fig:one} is in “One” and again in “Two”: the first one counts",
@@ -797,13 +758,12 @@ fn book_020_what_does_not_resolve_in_the_book_is_a_warning_that_names_the_notes(
     ] {
         assert!(w.iter().any(|m| m.starts_with(want)), "{want} in {w:?}");
     }
-    clean(&d);
 }
 
 // spec: BOOK-021
 #[test]
 fn book_021_the_built_in_book_has_one_bibliography_at_the_end_and_in_the_contents() {
-    let (v, d) = thesis_book("bib", "citation-style: numeric\n", &[]);
+    let (v, _d) = thesis_book("bib", "citation-style: numeric\n", &[]);
     let opts = ExportOptions { toc: true, toc_break: false, ..thesis_opts() };
     let m = made(&v, &opts);
     let t = crate::pdf::thesis_tests::drawn(&m.bytes);
@@ -817,20 +777,18 @@ fn book_021_the_built_in_book_has_one_bibliography_at_the_end_and_in_the_content
     // a link from the citations to the entries, which are on the last page
     let (pages, links) = page_ids_and_link_targets(&m.bytes);
     assert!(links.contains(pages.last().unwrap()), "the citations link to the page of the bibliography: {links:?} {pages:?}");
-    clean(&d);
 }
 
 // spec: BOOK-021
 #[test]
 fn book_021_the_marker_of_a_chapter_puts_the_bibliography_there() {
     let two = "# Two {#sec:two}\n\n![[plot.png|Second plot]]{#fig:two}\n\nBack to @fig:one, as [@a; @b] say.\n\n<!-- shale: bibliography -->\n\nAfter the marker.\n";
-    let (v, d) = thesis_book("marker", "", &[("Thesis/Two.md", two)]);
+    let (v, _d) = thesis_book("marker", "", &[("Thesis/Two.md", two)]);
     let t = crate::pdf::thesis_tests::drawn(&made(&v, &thesis_opts()).bytes);
     assert_eq!(t.matches("References").count(), 1, "once: {t}");
     assert!(t.find("References").unwrap() < t.find("After the marker.").unwrap(), "{t}");
     assert!(t.find("After the marker.").unwrap() < t.find("Back in").unwrap(), "chapter three follows: {t}");
     assert!(!t.contains("shale: bibliography"), "{t}");
-    clean(&d);
 }
 
 // ---------------------------------------------------------------- front matter and appendix (#651)
@@ -849,7 +807,7 @@ fn pages_of(v: &Vault, opts: &ExportOptions) -> (Vec<String>, String) {
 // spec: PDF-033
 #[test]
 fn pdf_033_the_front_matter_comes_first_with_roman_page_numbers_and_chapter_1_is_page_1() {
-    let (v, d) = thesis_book("front", "", &FRONT);
+    let (v, _d) = thesis_book("front", "", &FRONT);
     let opts = ExportOptions { title: true, toc: true, page_numbers: true, ..ExportOptions::for_note() };
     let (pages, raw) = pages_of(&v, &opts);
     let page_of = |what: &str| pages.iter().position(|p| p.contains(what)).unwrap_or_else(|| panic!("{what:?} is on no page: {pages:?}"));
@@ -866,26 +824,24 @@ fn pdf_033_the_front_matter_comes_first_with_roman_page_numbers_and_chapter_1_is
     assert!(pages[contents].contains("Abstract") && pages[contents].contains("Declaration"), "{}", pages[contents]);
     // a reader's page labels say the same
     assert!(raw.contains(&format!("/PageLabels << /Nums [0 << /S /r >> {one} << /S /D >>] >>")), "front matter pages {one}");
-    clean(&d);
 }
 
 // spec: PDF-033
 #[test]
 fn pdf_033_front_matter_headings_are_not_numbered_and_the_chapters_after_them_count_from_1() {
-    let (v, d) = thesis_book("front-numbers", "", &FRONT);
+    let (v, _d) = thesis_book("front-numbers", "", &FRONT);
     let (pages, _) = pages_of(&v, &ExportOptions { title: false, toc: true, page_numbers: false, toc_break: false, ..ExportOptions::for_note() });
     let t = pages.concat();
     assert!(t.contains("Abstract") && t.contains("Declaration"), "{t}");
     assert!(!t.contains("1 Abstract") && !t.contains("1  Abstract") && !t.contains("1  Declaration"), "the front matter has no number: {t}");
     assert!(t.contains("1  One") && t.contains("2  Two") && t.contains("3  Three"), "the first chapter is 1: {t}");
     assert!(t.contains("Figure 1.1: First plot"), "{t}");
-    clean(&d);
 }
 
 // spec: PDF-033
 #[test]
 fn pdf_033_an_appendix_chapter_is_lettered_and_its_figures_are_a_1() {
-    let (v, d) = thesis_book("appendix", "", &[("Thesis/Notes.md", APPENDIX), ("Thesis/Notes B.md", "---\nthesis-part: appendix\n---\n# Notes B\n\n![[plot.png|Second extra]]{#fig:more}\n\nBack to @fig:extra.\n")]);
+    let (v, _d) = thesis_book("appendix", "", &[("Thesis/Notes.md", APPENDIX), ("Thesis/Notes B.md", "---\nthesis-part: appendix\n---\n# Notes B\n\n![[plot.png|Second extra]]{#fig:more}\n\nBack to @fig:extra.\n")]);
     let opts = ExportOptions { title: false, toc: true, toc_break: false, page_numbers: false, ..ExportOptions::for_note() };
     let (pages, raw) = pages_of(&v, &opts);
     let t = pages.concat();
@@ -900,16 +856,14 @@ fn pdf_033_an_appendix_chapter_is_lettered_and_its_figures_are_a_1() {
     // the reading order shows it with its letter, before it the chapters with theirs
     let plan = book::plan(&v, Path::new("Thesis")).unwrap();
     assert_eq!(outline(&plan), ["1 One", "2 Two", "3 Three", "A Notes", "B Notes B"]);
-    clean(&d);
 }
 
 // spec: PDF-033
 #[test]
 fn pdf_033_the_plan_puts_the_front_matter_first_without_a_number_and_the_appendix_last() {
-    let (v, d) = thesis_book("plan", "", &[("Thesis/Zz Abstract.md", ABSTRACT), ("Thesis/Notes.md", APPENDIX)]);
+    let (v, _d) = thesis_book("plan", "", &[("Thesis/Zz Abstract.md", ABSTRACT), ("Thesis/Notes.md", APPENDIX)]);
     let plan = book::plan(&v, Path::new("Thesis")).unwrap();
     assert_eq!(outline(&plan), ["– Zz Abstract", "1 One", "2 Two", "3 Three", "A Notes"]);
-    clean(&d);
 }
 
 // spec: PDF-041
@@ -917,7 +871,7 @@ fn pdf_033_the_plan_puts_the_front_matter_first_without_a_number_and_the_appendi
 fn pdf_041_the_built_in_book_has_one_list_of_the_abbreviations_of_all_its_chapters_at_the_marker() {
     let one = "# One {#sec:one}\n\n```abbreviations\nml: ML | Machine Learning\n```\n\nWe use @abbr:ml here.\n";
     let two = "# Two {#sec:two}\n\n![[plot.png|First plot]]{#fig:one}\n\n![[plot.png|Second plot]]{#fig:two}\n\n```abbreviations\ncpu: CPU | Central Processing Unit\n```\n\nSee @abbr:ml and @abbr:cpu.\n\n<!-- shale: list-of-abbreviations -->\n\nAfter the marker.\n";
-    let (v, d) = thesis_book("abbr", "", &[("Thesis/One.md", one), ("Thesis/Two.md", two)]);
+    let (v, _d) = thesis_book("abbr", "", &[("Thesis/One.md", one), ("Thesis/Two.md", two)]);
     let opts = ExportOptions { toc: true, toc_break: false, ..thesis_opts() };
     let m = made(&v, &opts);
     assert!(m.warnings.is_empty(), "{:?}", m.warnings);
@@ -928,7 +882,6 @@ fn pdf_041_the_built_in_book_has_one_list_of_the_abbreviations_of_all_its_chapte
     let list = &t[t.rfind("List of Abbreviations").unwrap()..];
     assert!(list.find("CPU").unwrap() < list.find("ML").unwrap() && list.find("ML").unwrap() < list.find("After the marker.").unwrap(), "both definitions in the one list: {list}");
     assert!(!t.contains("```") && !t.contains("shale: list"), "{t}");
-    clean(&d);
 }
 
 // spec: BOOK-023
@@ -939,7 +892,7 @@ fn book_023_a_comment_is_in_no_chapter_of_the_book_but_a_percent_sign_in_code_is
         ("Book/One.md", "# One\n\nFirst %%ONESECRET%% chapter\n\n%%\nBLOCKONE\n%%\n"),
         ("Book/Two.md", "# Two\n\nSecond chapter\n\n`%%CODESPAN%%`\n\n```\n%%CODEFENCE%%\n```\n\n%%TWOSECRET%%\n"),
     ];
-    let (v, d) = vault_with("comments", &files);
+    let (v, _d) = vault_with("comments", &files);
     let m = crate::pdf::book_export::export_book_made(&v, Path::new("Book"), &opts(), None).unwrap();
     let t = crate::pdf::thesis_tests::drawn(&m.bytes);
     for gone in ["INTROSECRET", "ONESECRET", "BLOCKONE", "TWOSECRET"] {
@@ -948,5 +901,4 @@ fn book_023_a_comment_is_in_no_chapter_of_the_book_but_a_percent_sign_in_code_is
     for kept in ["Intro", "First", "chapter", "CODESPAN", "CODEFENCE"] {
         assert!(t.contains(kept), "{kept} is not in the book: {t}");
     }
-    clean(&d);
 }

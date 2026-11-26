@@ -145,8 +145,7 @@ fn removing_an_account_removes_its_posts_from_the_index_and_the_search() {
 // spec: SOC-034
 #[test]
 fn the_index_file_keeps_posts_between_runs_and_a_broken_file_is_made_again() {
-    let dir = std::env::temp_dir().join(format!("shale-postindex-{}", std::process::id()));
-    let _ = std::fs::remove_dir_all(&dir);
+    let dir = test_dir::TestDir::new("postindex");
     let path = dir.join("nested").join("posts.db");
     let mut ix = PostIndex::open(&path).expect("opens, also in a folder that is not there yet");
     ix.add("a", "home", &[with_text("1", "x", ago(1), "remember me")]);
@@ -162,15 +161,13 @@ fn the_index_file_keeps_posts_between_runs_and_a_broken_file_is_made_again() {
     drop(ix);
     // a folder where the file should be: nothing can be done, the feeds go on without search
     assert!(PostIndex::open(&dir).is_none());
-    let _ = std::fs::remove_dir_all(&dir);
     assert!(default_path().ends_with("shale/social-posts.db"));
 }
 
 // spec: USE-011, USE-022
 #[test]
 fn the_data_usage_dialog_counts_empties_and_prunes_the_index_file_next_to_the_open_one() {
-    let dir = std::env::temp_dir().join(format!("shale-postindex-usage-{}", std::process::id()));
-    let _ = std::fs::remove_dir_all(&dir);
+    let dir = test_dir::TestDir::new("postindex-usage");
     let path = dir.join("posts.db");
     assert_eq!(stats_file(&path), Ok(Default::default()), "no file: nothing, and no file is made");
     assert!(!path.exists());
@@ -191,7 +188,6 @@ fn the_data_usage_dialog_counts_empties_and_prunes_the_index_file_next_to_the_op
     ix.add("a", "home", &[with_text("5", "x", ago(1), "after the clear")]);
     assert_eq!(ix.search_wild("clear", 5).len(), 1, "the feeds go on filling it");
     drop(ix);
-    let _ = std::fs::remove_dir_all(&dir);
 }
 
 // spec: NAV-023

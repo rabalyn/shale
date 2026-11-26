@@ -259,7 +259,8 @@ fn dev_026_a_span_site_first_reached_by_a_thread_without_a_recorder_is_still_rec
 // spec: DEV-026
 #[test]
 fn dev_026_two_flows_updated_in_one_doc_at_the_same_time_both_keep_their_block() {
-    let path = std::env::temp_dir().join(format!("shale-dataflow-update-{}.md", std::process::id()));
+    let dir = test_dir::TestDir::new("dataflow-update");
+    let path = dir.join("update.md");
     let doc = "<!-- dataflow:begin a -->\n```mermaid\nold\n```\n<!-- dataflow:end a -->\n<!-- dataflow:begin b -->\n```mermaid\nold\n```\n<!-- dataflow:end b -->\n";
     for round in 0..50 {
         std::fs::write(&path, doc).unwrap();
@@ -272,7 +273,6 @@ fn dev_026_two_flows_updated_in_one_doc_at_the_same_time_both_keep_their_block()
         assert_eq!(current_block(&got, "a"), Some(format!("```mermaid\n{one}```\n").as_str()), "round {round}");
         assert_eq!(current_block(&got, "b"), Some(format!("```mermaid\n{two}```\n").as_str()), "round {round}");
     }
-    std::fs::remove_file(&path).unwrap();
 }
 
 fn raw_flow(root: &str, children: Vec<Raw>) -> Raw {

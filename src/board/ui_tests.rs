@@ -28,22 +28,18 @@ const MAIN_LEFT: f32 = 305.0;
 struct W {
     app: ShaleApp,
     hl: Headless,
-    dir: PathBuf,
+    dir: test_dir::TestDir,
 }
 
 impl W {
     fn new(tag: &str, files: &[(&str, &str)]) -> W {
         // one directory per window: `cargo test` runs the tests as threads of one process, and many share a tag
-        static N: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
-        let n = N.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-        let dir = std::env::temp_dir().join(format!("shale-boards-{tag}-{}-{n}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&dir);
-        std::fs::create_dir_all(&dir).unwrap();
+        let dir = test_dir::TestDir::new(&format!("boards-{tag}"));
         for (name, text) in files {
             std::fs::create_dir_all(dir.join(name).parent().unwrap()).unwrap();
             std::fs::write(dir.join(name), text).unwrap();
         }
-        let mut app = ShaleApp::build(Options { screenshot: None, vault: Some(dir.clone()), view: None, keys: None }, false);
+        let mut app = ShaleApp::build(Options { screenshot: None, vault: Some(dir.to_path_buf()), view: None, keys: None }, false);
         app.cfg.date_prefix_new_notes = false;
         // a peek of this size fits to the right of a card in the window of the tests
         (app.cfg.link_preview_width, app.cfg.link_preview_height) = (400, 400);
@@ -175,12 +171,6 @@ impl W {
 
     fn open_tabs(&self) -> Vec<View> {
         self.app.tabbar.tabs.iter().map(|t| t.view.clone()).collect()
-    }
-}
-
-impl Drop for W {
-    fn drop(&mut self) {
-        let _ = std::fs::remove_dir_all(&self.dir);
     }
 }
 

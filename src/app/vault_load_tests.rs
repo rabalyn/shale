@@ -14,7 +14,7 @@ use std::time::{Duration, Instant};
 struct W {
     app: ShaleApp,
     hl: Headless,
-    base: PathBuf,
+    base: test_dir::TestDir,
     /// where the opener runs, once it has started (the thread that reads the vault)
     thread: Arc<std::sync::Mutex<Option<std::thread::ThreadId>>>,
     /// the opener waits for this to be set
@@ -26,8 +26,7 @@ struct W {
 impl W {
     /// A window with no vault, whose way to read a vault waits for `gate` and notes where it runs.
     fn new(tag: &str) -> W {
-        let base = std::env::temp_dir().join(format!("shale-vault-load-{tag}-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&base);
+        let base = test_dir::TestDir::new(&format!("vault-load-{tag}"));
         for name in ["one", "two"] {
             std::fs::create_dir_all(base.join(name)).unwrap();
             std::fs::write(base.join(name).join("Welcome.md"), format!("# {name}\n")).unwrap();
@@ -88,7 +87,6 @@ impl W {
 impl Drop for W {
     fn drop(&mut self) {
         self.release();
-        let _ = std::fs::remove_dir_all(&self.base);
     }
 }
 

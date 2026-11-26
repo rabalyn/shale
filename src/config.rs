@@ -782,14 +782,11 @@ pub(crate) mod testing {
 
     /// Points the settings file of this test thread at `dir/shale/config.toml`, and back at the
     /// end (also when the test fails).
-    pub(crate) struct TestConfig(PathBuf);
+    pub(crate) struct TestConfig(test_dir::TestDir);
 
     impl TestConfig {
         pub(crate) fn new(tag: &str) -> TestConfig {
-            static N: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
-            let dir = std::env::temp_dir().join(format!("shale-config-{tag}-{}-{}", std::process::id(), N.fetch_add(1, std::sync::atomic::Ordering::Relaxed)));
-            let _ = std::fs::remove_dir_all(&dir);
-            std::fs::create_dir_all(&dir).unwrap();
+            let dir = test_dir::TestDir::new(&format!("config-{tag}"));
             CONFIG_TEST_PATH.with(|c| *c.borrow_mut() = Some(dir.join("shale").join("config.toml")));
             TestConfig(dir)
         }
@@ -801,7 +798,6 @@ pub(crate) mod testing {
     impl Drop for TestConfig {
         fn drop(&mut self) {
             CONFIG_TEST_PATH.with(|c| *c.borrow_mut() = None);
-            let _ = std::fs::remove_dir_all(&self.0);
         }
     }
 }
@@ -1201,8 +1197,7 @@ mod tests {
     // spec: CFG-002, DATA-014
     #[test]
     fn private_files_are_owner_only_and_replaced_whole() {
-        let dir = std::env::temp_dir().join(format!("shale-private-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&dir);
+        let dir = test_dir::TestDir::new("private");
         let p = dir.join("sub").join("config.toml");
         write_private(&p, b"one").unwrap();
         write_private(&p, b"two").unwrap();
@@ -1214,7 +1209,6 @@ mod tests {
             assert_eq!(std::fs::metadata(&p).unwrap().permissions().mode() & 0o777, 0o600);
             assert_eq!(std::fs::metadata(p.parent().unwrap()).unwrap().permissions().mode() & 0o777, 0o700);
         }
-        let _ = std::fs::remove_dir_all(&dir);
     }
 
     // spec: MAIL-020
@@ -1278,8 +1272,7 @@ mod tests {
     // spec: CFG-004, CFG-007
     #[test]
     fn a_broken_config_is_kept_and_a_newer_one_is_not_overwritten() {
-        let dir = std::env::temp_dir().join(format!("shale-config-broken-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&dir);
+        let dir = test_dir::TestDir::new("config-broken");
         let p = dir.join("config.toml");
         write_private(&p, b"calendars = [oops").unwrap();
         let (c, problem) = Config::load_from(&p);
@@ -1293,7 +1286,6 @@ mod tests {
         assert!(c.read_only && problem.is_some());
         assert_eq!(c.toolbar_size, 20);
         assert_eq!(c.other.get("new_thing"), Some(&serde_json::Value::Bool(true)));
-        let _ = std::fs::remove_dir_all(&dir);
     }
 
     // spec: CFG-001

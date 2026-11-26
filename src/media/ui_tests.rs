@@ -8,7 +8,7 @@ use super::widget::BUTTON_RADIUS;
 use crate::app::{Options, SettingsTab, ShaleApp};
 use crate::ui_test_support::Headless;
 use eframe::egui::{self, Event, Key, Modifiers, PointerButton, Pos2, Rect};
-use std::path::{Path, PathBuf};
+use std::path::Path;
 use std::time::Duration;
 
 mod outside;
@@ -17,7 +17,7 @@ mod video;
 struct Fx {
     app: ShaleApp,
     hl: Headless,
-    dir: PathBuf,
+    dir: test_dir::TestDir,
 }
 
 impl Fx {
@@ -40,9 +40,7 @@ impl Fx {
 
     /// Like `new_in`, without waiting for the look-ups of the files (a test that holds them back).
     fn start(tag: &str, note: &str, sounds: &[&str], setup: impl FnOnce(&mut ShaleApp, &egui::Context)) -> Fx {
-        let dir = std::env::temp_dir().join(format!("shale-media-ui-{tag}-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&dir);
-        std::fs::create_dir_all(&dir).unwrap();
+        let dir = test_dir::TestDir::new(&format!("media-ui-{tag}"));
         for s in sounds {
             if s.starts_with("bad.") {
                 // not a sound at all
@@ -53,7 +51,7 @@ impl Fx {
             }
         }
         std::fs::write(dir.join("Player.md"), note).unwrap();
-        let mut app = ShaleApp::build(Options { screenshot: None, vault: Some(dir.clone()), view: None, keys: None }, false);
+        let mut app = ShaleApp::build(Options { screenshot: None, vault: Some(dir.to_path_buf()), view: None, keys: None }, false);
         app.media.use_silent_output();
         let mut hl = Headless::new();
         setup(&mut app, hl.ctx());
@@ -134,12 +132,6 @@ impl Fx {
     fn play(&mut self) {
         self.click_label("Play");
         self.until("the output is open", |a| a.media.position().is_some());
-    }
-}
-
-impl Drop for Fx {
-    fn drop(&mut self) {
-        let _ = std::fs::remove_dir_all(&self.dir);
     }
 }
 
@@ -459,12 +451,10 @@ fn closing_the_tab_stops_the_sound_and_so_does_switching_the_vault() {
     let mut fx = Fx::new("stop2", NOTE, &["tone-cover.mp3"]);
     fx.reading(true);
     fx.play();
-    let other = std::env::temp_dir().join(format!("shale-media-ui-other-{}", std::process::id()));
-    let _ = std::fs::remove_dir_all(&other);
+    let other = test_dir::TestDir::new("media-ui-other");
     crate::vault::write_sample_vault(&other).unwrap();
     fx.app.open_vault(&other);
     assert_eq!(fx.app.media.current(), None, "another vault was opened");
-    let _ = std::fs::remove_dir_all(&other);
 }
 
 // spec: MEDIA-008

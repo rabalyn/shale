@@ -8,12 +8,11 @@ use std::path::Path;
 
 const MAIL: &str = "---\ntype: email\nsubject: \"Plan\"\nfrom: \"Anna Müller <anna@x.de>\"\nto: \"Bob <bob@x.de>\"\ndate: 2026-11-12 14:30\nmessage-id: \"<abc@x.de>\"\ntags: [work]\n---\n\nBody text\n";
 
-fn vault(tag: &str) -> Vault {
-    let d = std::env::temp_dir().join(format!("shale-props-{tag}-{}", std::process::id()));
-    let _ = std::fs::remove_dir_all(&d);
+fn vault(tag: &str) -> (Vault, test_dir::TestDir) {
+    let d = test_dir::TestDir::new(&format!("props-{tag}"));
     crate::vault::write_sample_vault(&d).unwrap();
     std::fs::write(d.join("Anna Müller.md"), "Contact\n").unwrap();
-    Vault::open(&d).unwrap()
+    (Vault::open(&d).unwrap(), d)
 }
 
 fn walk(s: &egui::Shape, out: &mut Vec<(String, Rect)>) {
@@ -62,7 +61,7 @@ fn texts(p: &[(String, Rect)]) -> Vec<&str> {
 // spec: EDIT-063, EDIT-061
 #[test]
 fn a_mail_card_shows_the_header_and_no_raw_yaml_or_ids() {
-    let v = vault("mail");
+    let (v, _d) = vault("mail");
     let (painted, _) = run(&v, MAIL, PropertiesView::Card, &[]);
     let t = texts(&painted);
     for want in ["Anna Müller", "to", "Bob", "2026-11-12 14:30", "#work", "Body text"] {
@@ -77,7 +76,7 @@ fn a_mail_card_shows_the_header_and_no_raw_yaml_or_ids() {
 // spec: EDIT-063, CFG-052
 #[test]
 fn the_toggle_shows_all_raw_properties_and_hides_them_again() {
-    let v = vault("toggle");
+    let (v, _d) = vault("toggle");
     let (closed, _) = run(&v, MAIL, PropertiesView::Card, &[]);
     assert!(!texts(&closed).iter().any(|x| x.contains("message-id")));
     let (open, _) = run(&v, MAIL, PropertiesView::Card, &["▸"]);
@@ -88,7 +87,7 @@ fn the_toggle_shows_all_raw_properties_and_hides_them_again() {
 // spec: EDIT-063, CFG-052, EDIT-060
 #[test]
 fn the_folded_view_is_one_line_and_the_raw_view_all_lines() {
-    let v = vault("modes");
+    let (v, _d) = vault("modes");
     let (folded, _) = run(&v, MAIL, PropertiesView::Folded, &[]);
     let t = texts(&folded);
     assert!(t.contains(&"email · Anna Müller · 2026-11-12 · #work"), "{t:?}");
@@ -100,7 +99,7 @@ fn the_folded_view_is_one_line_and_the_raw_view_all_lines() {
 // spec: EDIT-063
 #[test]
 fn an_event_card_has_the_time_place_and_a_word_card_the_page_chip() {
-    let v = vault("kinds");
+    let (v, _d) = vault("kinds");
     let event = "---\ntype: event\ntitle: Standup\nstart: 2026-11-12 14:30\nend: 2026-11-12 15:00\nlocation: Room 4\nrepeats: weekly\nevent-uid: \"u1\"\n---\n";
     let (painted, _) = run(&v, event, PropertiesView::Card, &[]);
     let t = texts(&painted);
@@ -117,7 +116,7 @@ fn an_event_card_has_the_time_place_and_a_word_card_the_page_chip() {
 // spec: EDIT-064
 #[test]
 fn a_person_with_a_contact_note_is_a_link_and_one_without_is_text() {
-    let v = vault("people");
+    let (v, _d) = vault("people");
     let (_, action) = run(&v, MAIL, PropertiesView::Card, &["Anna Müller"]);
     match action {
         Some(ReaderAction::OpenLink { target, .. }) => assert_eq!(target, "Anna Müller"),
@@ -130,7 +129,7 @@ fn a_person_with_a_contact_note_is_a_link_and_one_without_is_text() {
 // spec: EDIT-108
 #[test]
 fn the_date_of_an_email_and_an_event_card_is_a_link_that_asks_for_that_day() {
-    let v = vault("dates");
+    let (v, _d) = vault("dates");
     let day = crate::calendar::time::days_from_civil(2026, 11, 12);
     let (_, action) = run(&v, MAIL, PropertiesView::Card, &["2026-11-12 14:30"]);
     assert!(matches!(action, Some(ReaderAction::OpenDay(d)) if d == day), "the email date");
@@ -159,7 +158,7 @@ fn the_open_day_action_selects_the_day_in_the_calendar_of_the_sidebar() {
 // spec: EDIT-086
 #[test]
 fn the_reading_view_draws_a_code_block_as_a_box_with_a_badge_at_its_top_right() {
-    let v = vault("code");
+    let (v, _d) = vault("code");
     let (painted, _) = run(&v, "```rust\nlet a = 1;\n```\n\n~~~\nplain\n~~~\n", PropertiesView::Raw, &[]);
     let at = |t: &str| painted.iter().find(|(p, _)| p == t).unwrap_or_else(|| panic!("{t:?} in {:?}", texts(&painted))).1;
     let (badge, code) = (at("rust"), at("let a = 1;"));
@@ -171,7 +170,7 @@ fn the_reading_view_draws_a_code_block_as_a_box_with_a_badge_at_its_top_right() 
 // spec: EDIT-093
 #[test]
 fn the_reading_view_has_a_copy_button_left_of_the_badge_that_copies_the_code() {
-    let v = vault("copy");
+    let (v, _d) = vault("copy");
     let text = "```rust\nlet a = 1;\nlet b = 2;\n```\n";
     let (mut scenes, media) = (SceneCache::default(), crate::media::MediaPlayer::default());
     let ctx = egui::Context::default();
@@ -205,7 +204,7 @@ fn the_reading_view_has_a_copy_button_left_of_the_badge_that_copies_the_code() {
 // spec: CFG-052
 #[test]
 fn the_folded_view_has_the_toggle_for_the_raw_lines_and_the_raw_view_has_none() {
-    let v = vault("modes-toggle");
+    let (v, _d) = vault("modes-toggle");
     let (folded, _) = run(&v, MAIL, PropertiesView::Folded, &[]);
     assert!(texts(&folded).contains(&"▸"), "{:?}", texts(&folded));
     let (open, _) = run(&v, MAIL, PropertiesView::Folded, &["▸"]);

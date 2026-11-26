@@ -55,14 +55,13 @@ pub(crate) fn make_token() -> Secret {
 
 /// A hermetic git whose askpass is the Shale executable and whose keyring is a pretend `secret-tool`.
 pub(crate) struct Stack {
-    pub(crate) root: PathBuf,
+    pub(crate) root: test_dir::TestDir,
     pub(crate) git: Git,
 }
 
 impl Stack {
     pub(crate) fn new(tag: &str) -> Stack {
-        let root = std::env::temp_dir().join(unique(&format!("shale-forgejo-{tag}")));
-        let _ = std::fs::remove_dir_all(&root);
+        let root = test_dir::TestDir::new(&format!("forgejo-{tag}"));
         std::fs::create_dir_all(root.join("bin")).unwrap();
         std::fs::create_dir_all(root.join("secrets")).unwrap();
         let fake = std::fs::read_to_string(Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/askpass/secret-tool")).unwrap();
@@ -90,12 +89,6 @@ impl Stack {
         let v = self.root.join(name);
         std::fs::create_dir_all(&v).unwrap();
         v
-    }
-}
-
-impl Drop for Stack {
-    fn drop(&mut self) {
-        let _ = std::fs::remove_dir_all(&self.root);
     }
 }
 

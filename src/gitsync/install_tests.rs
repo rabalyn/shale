@@ -10,17 +10,11 @@ use crate::pdf::tex::archive::sha256_hex;
 use crate::pdf::tex::archive_tests::{tar_entry, tar_gz, z, zip};
 use std::io::{Read, Write};
 use std::net::TcpListener;
-use std::path::PathBuf;
-use std::sync::atomic::{AtomicU32, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
-fn temp(tag: &str) -> PathBuf {
-    static N: AtomicU32 = AtomicU32::new(0);
-    let d = std::env::temp_dir().join(format!("shale-gitinstall-{tag}-{}-{}", std::process::id(), N.fetch_add(1, Ordering::SeqCst)));
-    let _ = std::fs::remove_dir_all(&d);
-    std::fs::create_dir_all(&d).unwrap();
-    d
+fn temp(tag: &str) -> test_dir::TestDir {
+    test_dir::TestDir::new(&format!("gitinstall-{tag}"))
 }
 
 // ---------------------------------------------------------------- a pretend GitHub
@@ -154,7 +148,7 @@ pub(super) fn publish(files: &Files, r: &Recipe, bytes: &[u8]) {
 /// A pretend world: a server, a data folder and a table of three platforms (Windows: MinGit and
 /// git-lfs as zips, macOS: git-lfs as a zip, Linux: git-lfs as a tar.gz), at the versions given.
 pub(super) struct World {
-    pub data: PathBuf,
+    pub data: test_dir::TestDir,
     pub files: Files,
     pub sources: Sources,
 }
@@ -184,7 +178,7 @@ impl World {
     }
 
     pub fn env(&self) -> Env {
-        Env { data: self.data.clone() }
+        Env { data: self.data.to_path_buf() }
     }
 
     /// Nothing is left but the managed folder (or nothing).
@@ -192,12 +186,6 @@ impl World {
         let mut v: Vec<String> = std::fs::read_dir(self.data.join("shale")).map(|d| d.flatten().map(|e| e.file_name().to_string_lossy().into_owned()).collect()).unwrap_or_default();
         v.sort();
         v
-    }
-}
-
-impl Drop for World {
-    fn drop(&mut self) {
-        let _ = std::fs::remove_dir_all(&self.data);
     }
 }
 
@@ -327,7 +315,8 @@ fn an_install_over_an_install_is_refused_and_changes_nothing() {
     assert_eq!(std::fs::read(managed_root(&w.data).join(MANIFEST)).unwrap(), before);
     assert_eq!(w.leftovers(), ["git"]);
     // an empty plan is an error too
-    assert!(install(&Env { data: temp("empty") }, &Plan { parts: vec![], allow_http: true }, &Handle::default(), &quiet).is_err());
+    let data = temp("empty");
+    assert!(install(&Env { data: data.to_path_buf() }, &Plan { parts: vec![], allow_http: true }, &Handle::default(), &quiet).is_err());
 }
 
 // spec: SYNC-025
@@ -446,7 +435,8 @@ fn a_failed_or_cancelled_update_leaves_the_working_install_as_it_was() {
     stopper.join().unwrap();
     intact(&w);
     // there is nothing to update
-    let e = update(&Env { data: temp("nothing") }, &plan, &Handle::default(), &quiet).unwrap_err();
+    let data = temp("nothing");
+    let e = update(&Env { data: data.to_path_buf() }, &plan, &Handle::default(), &quiet).unwrap_err();
     assert!(e.contains("nothing to update"), "{e}");
 }
 
@@ -458,12 +448,11 @@ fn only_the_exact_managed_folders_may_be_removed() {
     let data = temp("removable");
     std::fs::create_dir_all(managed_root(&data)).unwrap();
     assert!(removable(&data, &managed_root(&data)).is_ok());
-    for other in [data.join("shale"), data.join("shale").join("texlive"), data.join("shale").join("git").join("lfs"), data.join("git"), data.clone()] {
+    for other in [data.join("shale"), data.join("shale").join("texlive"), data.join("shale").join("git").join("lfs"), data.join("git"), data.to_path_buf()] {
         let e = removable(&data, &other).unwrap_err();
         assert!(e.contains("is not the folder of the managed git"), "{other:?}: {e}");
     }
     assert!(removable(&data, &partial_root(&data)).is_err(), "a twin that is not there is not a folder");
-    let _ = std::fs::remove_dir_all(&data);
 }
 
 // spec: SYNC-028
@@ -490,8 +479,6 @@ fn a_link_is_never_followed_out_of_the_data_folder() {
     symlink(&outside, managed_root(&data).join("lfs").join("linked")).unwrap();
     remove(&data).unwrap();
     assert!(outside.join("precious.txt").is_file(), "the target of a link inside the tree stays");
-    let _ = std::fs::remove_dir_all(&data);
-    let _ = std::fs::remove_dir_all(&outside);
 }
 
 // spec: SYNC-028
@@ -521,7 +508,7 @@ fn real_install_of_git_lfs_from_github_and_it_runs() {
     let lfs: Vec<&Recipe> = recipes.iter().filter(|r| r.kind == Kind::Lfs).collect();
     let data = temp("real-lfs");
     let handle = Handle::default();
-    let done = install(&Env { data: data.clone() }, &sources.pinned_plan(&lfs), &handle, &quiet).unwrap();
+    let done = install(&Env { data: data.to_path_buf() }, &sources.pinned_plan(&lfs), &handle, &quiet).unwrap();
     assert_eq!(done.installed.lfs.unwrap().version, "3.8.1");
     let program = managed_root(&data).join(&lfs[0].program);
     let out = std::process::Command::new(&program).arg("version").output().unwrap();
@@ -533,7 +520,6 @@ fn real_install_of_git_lfs_from_github_and_it_runs() {
     }
     remove(&data).unwrap();
     assert!(!managed_root(&data).exists());
-    let _ = std::fs::remove_dir_all(&data);
 }
 
 /// The real MinGit of Windows x86-64 downloaded, checked against its pinned SHA-256 and unpacked by the
@@ -555,5 +541,4 @@ fn real_mingit_zip_has_the_pinned_checksum_and_unpacks_with_its_program() {
     unpack(&part, &bytes, &partial, 0).unwrap();
     assert!(partial.join("cmd/git.exe").is_file() && partial.join("etc/gitconfig").is_file(), "{:?}", std::fs::read_dir(&partial).unwrap().flatten().map(|e| e.file_name()).collect::<Vec<_>>());
     assert!(crate::pdf::tex::engine::folder_bytes(&partial) > 90_000_000, "about {} bytes on disk", part.disk);
-    let _ = std::fs::remove_dir_all(&dir);
 }

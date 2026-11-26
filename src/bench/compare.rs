@@ -687,8 +687,7 @@ mod tests {
     // spec: BUILD-030, BUILD-031
     #[test]
     fn exit_codes_files_and_the_summary_line() {
-        let d = std::env::temp_dir().join(format!("shale-bench-cmp-{}", std::process::id()));
-        std::fs::create_dir_all(&d).unwrap();
+        let d = test_dir::TestDir::new("bench-cmp");
         let w = |n: &str, r: &Report| {
             std::fs::write(d.join(n), serde_json::to_string(r).unwrap()).unwrap();
             d.join(n)
@@ -719,6 +718,5 @@ mod tests {
         assert_eq!(run(&x, &quick, T, &[], &d.join("o6")), 2, "runs of two profiles are not compared");
         std::fs::write(d.join("junk.json"), "x").unwrap();
         assert_eq!(run(&x, &d.join("junk.json"), T, &[], &d.join("o5")), 2);
-        let _ = std::fs::remove_dir_all(&d);
     }
 }

@@ -4,13 +4,9 @@
 use super::*;
 use std::fs;
 use std::path::Path;
-use std::sync::atomic::{AtomicU32, Ordering};
 
-fn temp(tag: &str) -> PathBuf {
-    static N: AtomicU32 = AtomicU32::new(0);
-    let d = std::env::temp_dir().join(format!("shale-usage-{tag}-{}-{}", std::process::id(), N.fetch_add(1, Ordering::SeqCst)));
-    let _ = fs::remove_dir_all(&d);
-    fs::create_dir_all(&d).unwrap();
+fn temp(tag: &str) -> test_dir::TestDir {
+    let d = test_dir::TestDir::new(&format!("usage-{tag}"));
     d
 }
 
@@ -26,7 +22,7 @@ fn age(p: &Path, days: u64) {
 }
 
 /// A folder with a bit of every cache, and saved data next to them that must stay.
-fn places_with_caches(tag: &str) -> (Places, PathBuf) {
+fn places_with_caches(tag: &str) -> (Places, test_dir::TestDir) {
     let d = temp(tag);
     let mut p = Places::in_folder(&d);
     let vault = d.join("vault");
@@ -63,7 +59,7 @@ fn undo_names(p: &Places) -> Vec<String> {
 // spec: USE-017, USE-006
 #[test]
 fn the_undo_histories_are_counted_with_the_age_of_the_oldest_step() {
-    let (p, d) = places_with_caches("undo-stats");
+    let (p, _d) = places_with_caches("undo-stats");
     assert_eq!(stats(CacheId::UndoHistories, &p), Ok(CacheStats::default()), "no folder, no entries");
     undo_file(&p, "a", 1, &[5_000, 9_000]);
     undo_file(&p, "b", 1, &[7_000]);
@@ -77,13 +73,12 @@ fn the_undo_histories_are_counted_with_the_age_of_the_oldest_step() {
     none.vault = None;
     assert_eq!(stats(CacheId::UndoHistories, &none), Ok(CacheStats::default()));
     assert_eq!(none.location(CacheId::UndoHistories), "(no vault open)");
-    let _ = fs::remove_dir_all(&d);
 }
 
 // spec: USE-017, USE-022, EDIT-022
 #[test]
 fn the_undo_prune_drops_old_steps_empty_files_and_every_damaged_copy_and_spares_newer_files() {
-    let (p, d) = places_with_caches("undo-prune");
+    let (p, _d) = places_with_caches("undo-prune");
     let now = crate::calendar::time::now();
     let day = 86_400;
     let (fresh, old) = (now - day, now - 40 * day);
@@ -111,13 +106,12 @@ fn the_undo_prune_drops_old_steps_empty_files_and_every_damaged_copy_and_spares_
     let mut none = p.clone();
     none.vault = None;
     assert_eq!(prune(CacheId::UndoHistories, &none, &r, now), Ok(Freed::default()));
-    let _ = fs::remove_dir_all(&d);
 }
 
 // spec: USE-017, USE-007
 #[test]
 fn the_undo_clear_deletes_histories_and_damaged_copies_only_and_the_live_ones_forget() {
-    let (p, d) = places_with_caches("undo-clear");
+    let (p, _d) = places_with_caches("undo-clear");
     let now = crate::calendar::time::now();
     let dir = p.vault.as_ref().unwrap().join(".shale/undo");
     undo_file(&p, "a", 1, &[now]);
@@ -140,13 +134,12 @@ fn the_undo_clear_deletes_histories_and_damaged_copies_only_and_the_live_ones_fo
     let mut none = p.clone();
     none.vault = None;
     assert_eq!(clear(CacheId::UndoHistories, &none, None), Ok(Freed::default()));
-    let _ = fs::remove_dir_all(&d);
 }
 
 // spec: USE-007, USE-010, USE-013, USE-014, USE-015, USE-016
 #[test]
 fn each_clear_removes_only_its_own_files_and_never_saved_data() {
-    let (p, d) = places_with_caches("clear");
+    let (p, _d) = places_with_caches("clear");
     assert_eq!(clear(CacheId::SocialPictures, &p, None), Ok(Freed { bytes: 150, entries: 2 }));
     assert!(p.pictures.join("readme.txt").exists(), "a file that is not the cache's own stays");
     assert_eq!(clear(CacheId::MailBackups, &p, None), Ok(Freed { bytes: 20, entries: 2 }));
@@ -159,26 +152,24 @@ fn each_clear_removes_only_its_own_files_and_never_saved_data() {
     for id in CacheId::ALL.into_iter().filter(|id| *id != CacheId::MailIndex) {
         assert_eq!(clear(id, &p, None).map(|f| f.entries), Ok(0), "{id:?}: clearing an empty cache is fine");
     }
-    let _ = fs::remove_dir_all(&d);
 }
 
 // spec: USE-012
 #[test]
 fn the_mail_index_is_rebuilt_through_the_open_store() {
-    let (p, d) = places_with_caches("rebuild");
+    let (p, _d) = places_with_caches("rebuild");
     let store = crate::mail::store::MailStore::open(&p.mail_root).unwrap();
     assert_eq!(store.reader().unwrap().count_messages().unwrap(), 1, "the file was indexed at the start");
     let before = stats(CacheId::MailIndex, &p).unwrap();
     assert!(before.bytes > 0 && before.entries == 1, "{before:?}");
     assert_eq!(clear(CacheId::MailIndex, &p, Some((&store, &crate::busy::Cancel::default()))).map(|f| f.entries), Ok(1));
     drop(store);
-    let _ = fs::remove_dir_all(&d);
 }
 
 // spec: USE-022, USE-014
 #[test]
 fn each_prune_follows_its_retention_settings() {
-    let (p, d) = places_with_caches("prune");
+    let (p, _d) = places_with_caches("prune");
     let now = crate::calendar::time::now();
     age(&p.pictures.join("0123456789abcdef.png"), 40);
     let r = CacheRetention::default();
@@ -195,7 +186,6 @@ fn each_prune_follows_its_retention_settings() {
     for id in [CacheId::MailIndex, CacheId::TagWords] {
         assert_eq!(prune(id, &p, &tiny, now), Ok(Freed::default()), "{id:?} is kept current");
     }
-    let _ = fs::remove_dir_all(&d);
 }
 
 // spec: USE-020, USE-017
@@ -241,7 +231,6 @@ fn clear_asks_first_only_for_the_mail_index_the_damaged_copies_and_the_undo_hist
         assert_eq!(u.confirm == Some(id), slow);
         assert_eq!(id.confirm_text().is_some(), slow);
     }
-    let _ = fs::remove_dir_all(&d);
 }
 
 // spec: USE-023, USE-024
@@ -266,7 +255,6 @@ fn the_cleanup_runs_a_minute_after_the_start_then_daily_and_after_a_setting_sett
     again.record.last_run = Some(wall);
     assert!(again.due(again.started + START_DELAY, wall + 3_600).is_empty());
     assert!(!again.due(again.started + START_DELAY, wall + 86_400).is_empty());
-    let _ = fs::remove_dir_all(&d);
 }
 
 // spec: USE-007, USE-024
@@ -299,13 +287,12 @@ fn a_clear_runs_in_the_background_once_and_is_recorded_across_restarts() {
     assert!(broken.record.caches.is_empty() && broken.record.due(0));
     assert!(broken.problem.is_some());
     assert!(fs::read_dir(&d).unwrap().flatten().any(|e| e.file_name().to_string_lossy().starts_with("cache-cleanup.json.broken-")));
-    let _ = fs::remove_dir_all(&d);
 }
 
 // spec: USE-002, USE-003, USE-004, USE-005
 #[test]
 fn saved_counts_the_vault_by_kind_its_largest_parts_and_the_data_outside() {
-    let (mut p, d) = places_with_caches("scan");
+    let (mut p, _d) = places_with_caches("scan");
     let v = p.vault.clone().unwrap();
     write(&v.join("Projects/Plan.excalidraw.md"), &[b'x'; 300]);
     write(&v.join("Projects/pic.PNG"), &[0; 2_000]);
@@ -350,13 +337,12 @@ fn saved_counts_the_vault_by_kind_its_largest_parts_and_the_data_outside() {
     assert!(u.saved.as_ref().is_some_and(|s| s.is_ok()));
     assert_eq!(u.stats[&CacheId::SocialPictures], Ok(CacheStats { bytes: 150, entries: 2, oldest: u.stats[&CacheId::SocialPictures].as_ref().unwrap().oldest }));
     assert!(u.total().unwrap() >= 150 + 20 + 20 + 30);
-    let _ = fs::remove_dir_all(&d);
 }
 
 // spec: USE-003
 #[test]
 fn use_003_only_the_ten_largest_files_and_the_ten_largest_folders_are_listed_largest_first() {
-    let (p, d) = places_with_caches("largest-ten");
+    let (p, _d) = places_with_caches("largest-ten");
     let v = p.vault.clone().unwrap();
     for i in 1..=12usize {
         write(&v.join(format!("dir{i:02}/file.md")), &vec![b'x'; i * 100]);
@@ -369,7 +355,6 @@ fn use_003_only_the_ten_largest_files_and_the_ten_largest_folders_are_listed_lar
         assert!(list.windows(2).all(|w| w[0].1 >= w[1].1), "largest first: {list:?}");
     }
     assert!(!s.largest_files.iter().any(|f| f.0 == Path::new("dir01/file.md") || f.0 == Path::new("dir02/file.md")), "the two smallest are left out");
-    let _ = fs::remove_dir_all(&d);
 }
 
 #[test]
@@ -385,31 +370,29 @@ fn sizes_and_ages_read_well() {
 // spec: DEV-031
 #[test]
 fn dataflow_data_usage_scan() {
-    let (p, d) = places_with_caches("dataflow-scan");
+    let (p, _d) = places_with_caches("dataflow-scan");
     write(&p.vault.clone().unwrap().join("Projects/Plan.md"), b"# plan");
     write(&p.recovery.join("2026-11-15/Note.md"), b"saved");
     let flow = crate::dataflow::record(|| {
         assert!(!scan::saved(&p).vault.is_empty());
     });
     crate::dataflow::verify(&std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("docs/dataflow/data-usage.md"), "data_usage_scan", &crate::dataflow::render_mermaid(&flow));
-    let _ = fs::remove_dir_all(&d);
 }
 
 // spec: DEV-031
 #[test]
 fn dataflow_data_usage_clear() {
-    let (p, d) = places_with_caches("dataflow-clear");
+    let (p, _d) = places_with_caches("dataflow-clear");
     let flow = crate::dataflow::record(|| {
         assert_eq!(clear(CacheId::SocialPictures, &p, None).map(|f| f.entries), Ok(2));
     });
     crate::dataflow::verify(&std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("docs/dataflow/data-usage.md"), "data_usage_clear", &crate::dataflow::render_mermaid(&flow));
-    let _ = fs::remove_dir_all(&d);
 }
 
 // spec: DEV-031
 #[test]
 fn dataflow_data_usage_prune() {
-    let (p, d) = places_with_caches("dataflow-prune");
+    let (p, _d) = places_with_caches("dataflow-prune");
     let r = CacheRetention { picture_days: Some(30), ..CacheRetention::default() };
     age(&p.pictures.join("0123456789abcdef.png"), 90);
     let now = crate::calendar::time::now();
@@ -417,13 +400,12 @@ fn dataflow_data_usage_prune() {
         assert_eq!(prune(CacheId::SocialPictures, &p, &r, now).map(|f| f.entries), Ok(1));
     });
     crate::dataflow::verify(&std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("docs/dataflow/data-usage.md"), "data_usage_prune", &crate::dataflow::render_mermaid(&flow));
-    let _ = fs::remove_dir_all(&d);
 }
 
 // spec: USE-025
 #[test]
 fn saved_lists_the_file_history_of_a_vault_without_git_and_not_of_one_with_git() {
-    let (p, d) = places_with_caches("history-line");
+    let (p, _d) = places_with_caches("history-line");
     let v = p.vault.clone().unwrap();
     let line = |p: &Places| scan::saved(p).outside.into_iter().find(|l| l.label == "File history of this vault");
     // no history yet: an empty line
@@ -441,7 +423,6 @@ fn saved_lists_the_file_history_of_a_vault_without_git_and_not_of_one_with_git()
     // a vault with .git: its history is in .git, which the vault's own list counts (USE-002)
     write(&v.join(".git/HEAD"), b"ref");
     assert!(line(&p).is_none());
-    let _ = fs::remove_dir_all(&d);
 }
 
 // spec: USE-026, MEDIA-022
@@ -468,7 +449,6 @@ fn saved_counts_the_outside_media_the_vault_links_each_file_once_and_the_missing
     // all of them there: no problem line
     p.linked.links.retain(|(_, t)| !t.contains("gone") && !t.contains("Nowhere"));
     assert_eq!(scan::saved(&p).linked.unwrap().problem, None);
-    let _ = fs::remove_dir_all(&d);
 }
 
 /// Poll until every job of `u` has ended.
@@ -486,7 +466,7 @@ fn finish(u: &mut DataUsage) {
 // spec: USE-007, JOB-023
 #[test]
 fn a_clear_and_a_prune_are_tasks_with_a_text_each_and_a_prune_waits_to_be_listed() {
-    let (p, d) = places_with_caches("tasks");
+    let (p, _d) = places_with_caches("tasks");
     let busy = crate::busy::Busy::default();
     let mut u = DataUsage::new(p);
     u.busy = busy.clone();
@@ -507,13 +487,12 @@ fn a_clear_and_a_prune_are_tasks_with_a_text_each_and_a_prune_waits_to_be_listed
     assert!(busy.list_at(at + Duration::from_secs(60)).is_empty() && !busy.is_running(&CacheId::SocialPictures.key()), "the tasks end with their jobs");
     assert!(u.start(CacheId::SocialPictures, Kind::Clear, &retention, None, || {}), "free again");
     finish(&mut u);
-    let _ = fs::remove_dir_all(&d);
 }
 
 // spec: USE-005, JOB-023
 #[test]
 fn counting_is_two_tasks_listed_after_two_seconds_and_a_new_count_replaces_the_old_one() {
-    let (p, d) = places_with_caches("count-tasks");
+    let (p, _d) = places_with_caches("count-tasks");
     let busy = crate::busy::Busy::default();
     let mut u = DataUsage::new(p);
     u.busy = busy.clone();
@@ -525,5 +504,4 @@ fn counting_is_two_tasks_listed_after_two_seconds_and_a_new_count_replaces_the_o
     assert_eq!(tasks(now + LISTED_AFTER), ["Counting what Shale keeps on this computer…", "Measuring the caches…"], "one count of each kind, the second refresh took the place of the first");
     finish(&mut u);
     assert!(tasks(now + Duration::from_secs(60)).is_empty());
-    let _ = fs::remove_dir_all(&d);
 }
