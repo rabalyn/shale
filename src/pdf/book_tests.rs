@@ -894,7 +894,7 @@ fn guide_sample(tag: &str) -> (Vault, test_dir::TestDir) {
     (Vault::open(&dir).unwrap(), dir)
 }
 
-// spec: DEV-054
+// spec: DEV-054, BOOK-024
 #[test]
 fn dev_054_the_sample_thesis_of_the_guide_exports_as_a_book_without_a_warning() {
     let (v, _dir) = guide_sample("export");
@@ -934,6 +934,11 @@ fn dev_054_the_sample_thesis_of_the_guide_exports_as_a_book_without_a_warning() 
     ] {
         assert!(t.contains(want), "{want} is not in {t}");
     }
+    // the lists of figures and tables at the markers of the top note, with the floats of all chapters (BOOK-024)
+    let figures = &t[t.find("List of Figures").expect("the list of figures")..];
+    assert!(figures.contains("Figure 3.1: Writing speed of each writer"), "{figures}");
+    let tables = &t[t.find("List of Tables").expect("the list of tables")..];
+    assert!(tables.contains("Table 3.1: Writing speed in both conditions") && tables.contains("Table A.1: Writing speed of each writer"), "{tables}");
     assert_eq!(t.matches("Portable Document Format (PDF)").count(), 1, "the long form once: {t}");
     // the front matter comes first with roman page numbers, chapter 1 is page 1, the appendix follows the last chapter
     let page_of = |what: &str| pages.iter().position(|p| p.contains(what)).unwrap_or_else(|| panic!("{what:?} is on no page: {pages:?}"));
@@ -968,4 +973,26 @@ fn book_023_a_comment_is_in_no_chapter_of_the_book_but_a_percent_sign_in_code_is
     for kept in ["Intro", "First", "chapter", "CODESPAN", "CODEFENCE"] {
         assert!(t.contains(kept), "{kept} is not in the book: {t}");
     }
+}
+
+// spec: BOOK-024
+#[test]
+fn book_024_the_built_in_book_lists_the_figures_and_tables_of_all_chapters_at_the_markers() {
+    // chapter two holds the markers; its figures and the first and third chapter's are all in the lists
+    let two = "# Two {#sec:two}\n\n<!-- shale: list-of-figures -->\n\n<!-- shale: list-of-tables -->\n\n![[plot.png|Second plot]]{#fig:two}\n\n![[plot.png|Another plot]]{#fig:more}\n\nBack to @fig:one and [-@fig:one], as [@a; @b] say.\n";
+    let (v, _d) = thesis_book("lists", "", &[("Thesis/Two.md", two)]);
+    let opts = ExportOptions { toc: true, toc_break: false, ..thesis_opts() };
+    let m = made(&v, &opts);
+    assert!(m.warnings.is_empty(), "{:?}", m.warnings);
+    let t = crate::pdf::thesis_tests::drawn(&m.bytes);
+    // the headings with their line of the contents, and no marker left
+    assert!(t.matches("List of Figures").count() >= 1, "{t}");
+    assert!(t.matches("List of Tables").count() >= 1, "{t}");
+    assert!(!t.contains("shale: list"), "{t}");
+    // one line per float of every chapter, in the reading order, with the number of its chapter
+    let list = &t[t.rfind("List of Figures").unwrap()..];
+    let at = |s: &str| list.find(s).unwrap_or_else(|| panic!("{s} is not in {list}"));
+    assert!(at("Figure 1.1: First plot.") < at("Figure 2.1: Second plot.") && at("Figure 2.1: Second plot.") < at("Figure 2.2: Another plot."), "{list}");
+    let tables = &t[t.rfind("List of Tables").unwrap()..];
+    assert!(tables.contains("Table 3.1: Runs of the day. ."), "{tables}");
 }

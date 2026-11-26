@@ -372,6 +372,16 @@ impl View {
         self.labels.entries.iter().filter(|e| e.kind == kind && e.source == self.index).collect()
     }
 
+    /// The floats a list of figures or tables prints: those of the open note, and in a book those of
+    /// all its notes in the reading order (BOOK-024).
+    pub fn list_floats(&self, kind: Kind) -> Vec<&Entry> {
+        if self.book.is_some() {
+            self.labels.entries.iter().filter(|e| e.kind == kind).collect()
+        } else {
+            self.floats(kind)
+        }
+    }
+
     /// The entries cited in the document, as the style writes them; empty when none is.
     pub fn references(&self) -> &[Reference] {
         self.formatted.as_ref().map_or(&[], |f| &f.references)
@@ -379,8 +389,8 @@ impl View {
 
     /// Where the document prints its lists: the bibliography (at its marker, else at the end of
     /// `text`, given as the number of its lines), the list of figures and the list of tables (at
-    /// their markers). A list with nothing in it is left out. In a book the lists belong to the
-    /// book: a note has none, except the bibliography where its marker stands (BOOK-021).
+    /// their markers). A list with nothing in it is left out. In a book every list is the book's and is
+    /// printed where a note has its marker (BOOK-021, BOOK-024).
     pub fn blocks(&self, text: &str) -> Vec<Block> {
         let in_book = self.book.is_some();
         let lines = crate::markdown::lines_with_offsets(text);
@@ -388,16 +398,13 @@ impl View {
         let front = crate::markdown::front_matter_lines(text);
         let has = |m: Marker| match m {
             Marker::Bibliography => !self.references().is_empty(),
-            Marker::ListOfFigures => !self.floats(Kind::Figure).is_empty(),
-            Marker::ListOfTables => !self.floats(Kind::Table).is_empty(),
+            Marker::ListOfFigures => !self.list_floats(Kind::Figure).is_empty(),
+            Marker::ListOfTables => !self.list_floats(Kind::Table).is_empty(),
             Marker::ListOfAbbreviations => !self.glossary.list(Kind::Abbreviation).is_empty(),
             Marker::ListOfGlossary => !self.glossary.list(Kind::Glossary).is_empty(),
         };
-        // in a book the lists of figures and tables belong to the book; the bibliography and the lists of abbreviations
-        // and of the glossary are printed where a note has their marker (BOOK-021, PDF-041)
-        let at_marker = |m: Marker| !in_book || matches!(m, Marker::Bibliography | Marker::ListOfAbbreviations | Marker::ListOfGlossary);
         let marked = |n: usize, l: &str| Marker::of(l.trim()).filter(|_| n >= front && !fenced.get(n).copied().unwrap_or(false));
-        let mut out: Vec<Block> = lines.iter().enumerate().filter_map(|(n, (_, l))| marked(n, l).filter(|m| has(*m) && at_marker(*m)).map(|what| Block { line: n, what })).collect();
+        let mut out: Vec<Block> = lines.iter().enumerate().filter_map(|(n, (_, l))| marked(n, l).filter(|m| has(*m)).map(|what| Block { line: n, what })).collect();
         if !in_book && has(Marker::Bibliography) && !lines.iter().enumerate().any(|(n, (_, l))| marked(n, l) == Some(Marker::Bibliography)) {
             out.push(Block { line: lines.len(), what: Marker::Bibliography });
         }

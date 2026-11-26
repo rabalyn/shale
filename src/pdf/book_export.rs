@@ -369,10 +369,12 @@ pub(super) fn lay_out(vault: &Vault, plan: &Plan, opts: &ExportOptions, progress
         let at = secs[i].heads.partition_point(|h| h.line < line);
         secs[i].heads.insert(at, Head { line, level: 1, label: title.clone(), plain: title, listed: true });
     }
-    // the lists of abbreviations and of the glossary stand where a chapter has their markers, one list for the whole book (PDF-041)
+    // the lists of figures, of tables, of abbreviations and of the glossary stand where a chapter has their markers, one list for the whole book (BOOK-024, PDF-041)
     for (i, view) in views.iter().enumerate() {
         for b in view.blocks(&secs[i].raw) {
             let kind = match b.what {
+                Marker::ListOfFigures => FloatKind::Figure,
+                Marker::ListOfTables => FloatKind::Table,
                 Marker::ListOfAbbreviations => FloatKind::Abbreviation,
                 Marker::ListOfGlossary => FloatKind::Glossary,
                 _ => continue,
@@ -492,6 +494,8 @@ pub(super) fn lay_out(vault: &Vault, plan: &Plan, opts: &ExportOptions, progress
         }
         w.set_thesis(None);
     }
+    // the lists of figures and tables, now that the pages of all floats are known (BOOK-024)
+    w.draw_book_lists(&landings);
     // the references and citations of a chapter are links to their place, also in another chapter
     for (page, [x, y, width, height], label) in std::mem::take(&mut w.jumps) {
         if let Some(to) = landings.get(&label) {
