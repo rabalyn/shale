@@ -308,9 +308,16 @@ section of Settings → Keybindings that holds them.
 - **Template sets** (Settings → LaTeX) are the templates a LaTeX export is made with, kept in your vault
   (`templates/tex/<set>/`: the class files, one small manifest per document kind, your settings and the
   logo), so they are synced and backed up with your notes and a TeX Live update cannot change a document.
-  **Import TU Darmstadt templates** downloads the tested tuda-ci (checked by its checksum) and builds the
+  The **template catalogue** (#703, TEX-066 to TEX-069) lists one-click sets, each an entry of data (the
+  pinned commit of the upstream repository and its checksum when it has one, what to copy, the TeX Live packages it
+  needs, the document kinds and the wrapper Shale adds, the licence): **Import TU Darmstadt (tuda-ci)**
+  downloads the tested tuda-ci (checked by its checksum) and builds the
   11 document kinds (publication, report, exercise sheet, thesis, doctoral thesis, slides, letter,
-  poster, scientific poster, leaflet, announcement); the newest version from CTAN, a GitHub repository, a
+  poster, scientific poster, leaflet, announcement); the Hochschule Hannover (thesis and slides, with the
+  faculty chosen by name), the FH Hagenberg, DHBW Mannheim, kaobook, the Universität Stuttgart (cover and
+  dissertation), TU Dortmund, TU Dresden and the MIT thesis are entries of the same kind, and the upstream
+  files (licences, logos) are fetched when you import, never shipped with Shale. A set's **Install its TeX
+  packages** installs the TeX Live packages its templates need into Shale's own TeX Live. The newest version from CTAN, a GitHub repository, a
   zip, a `.tar.gz` or a folder can be imported too (a set Shale has no kinds for is imported without
   kinds, which are then added by hand). Importing runs as a job with progress and Cancel and never leaves
   half a set; **Update set** keeps your settings and logo and moves the old files to the vault's trash;
@@ -330,8 +337,8 @@ section of Settings → Keybindings that holds them.
   TeX but want to use their university's templates. Five steps with a step indicator, Back, Next and Cancel,
   and a green tick on what is done already: **TeX** (found, or installed after you agree: about 100 MB to
   download and 330 MB on disk, with progress and Cancel; the built-in export needs nothing of this),
-  **Templates** (TU Darmstadt, the tested version, the newest from CTAN, a file, a folder or GitHub, or a set
-  you have), **Logo** (the university's logo may not be shipped: the step says where members get it; give it
+  **Templates** (every entry of the catalogue, TU Darmstadt first and recommended, the newest tuda-ci from CTAN, a file, a folder or GitHub, or a set
+  you have; the details step asks for the accent in the set's words, such as the faculty of the Hochschule Hannover), **Logo** (the university's logo may not be shipped: the step says where members get it; give it
   by **dropping the file onto the window** or by its path, or choose Later and exports carry a placeholder; an
   optional second field takes your department's logo),
   **Your details** (the accent colour as swatches `0a` to `11d`, the language, your department and name, kept in

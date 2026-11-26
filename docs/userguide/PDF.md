@@ -277,8 +277,11 @@ Settings → LaTeX.
    anything. A bar shows the progress, **Cancel** stops it and removes what was downloaded. On
    Linux and macOS the installer needs `perl`; a computer without it is told so in words before anything is
    downloaded.
-2. **Templates.** **TU Darmstadt (tested version)** is the recommended choice (the version Shale was
-   tested with, its checksum is checked); **The newest version from CTAN**, **From a file or a folder**
+2. **Templates.** Every entry of the template catalogue is a choice, with a line about what it is, where it
+   comes from and its licence: **TU Darmstadt (tuda-ci)** is the recommended one (the version Shale was
+   tested with, its checksum is checked), then the Hochschule Hannover (thesis and slides), the
+   FH Hagenberg, DHBW Mannheim, kaobook, the Universität Stuttgart, TU Dortmund, TU Dresden and the MIT thesis.
+   The templates themselves are downloaded when you import, at the version Shale tested. **The newest version from CTAN**, **From a file or a folder**
    and **From a GitHub repository** are there for the others. A set that is in the vault already is
    offered first (**Use this set**). Importing shows its progress and can be cancelled.
 
@@ -418,12 +421,20 @@ templates/tex/tuda/
 source, number of document kinds and the state of the logo (and "department logo: department_logo.png"
 when there is one), and has these buttons:
 
-- **Import TU Darmstadt templates** imports the corporate design of the TU Darmstadt
+- The **Template catalogue** has an **Import …** button for every entry, one-click sets whose files
+  Shale fetches at a fixed version (a commit) when you press it, and never ships: the Hochschule
+  Hannover (**Abschlussarbeit** and **Folien**, in the colour and with the logo of your faculty), the FH
+  Oberösterreich in Hagenberg, DHBW Mannheim (iodhbwm), kaobook, the Universität Stuttgart (cover and
+  dissertation), TU Dortmund (tudothesis), TU Dresden (TUD-Script) and the MIT thesis. Each entry says what it
+  is and its licence. If its templates need TeX Live packages that Shale's own TeX Live does not have, the
+  notice of the import names them and **Install its TeX packages** on the set installs them. The first entry:
+  **Import TU Darmstadt (tuda-ci)** imports the corporate design of the TU Darmstadt
   ([tuda-ci](https://github.com/tudace/tuda_latex_templates), 11 kinds: publication, report,
   exercise sheet, thesis, doctoral thesis, slides, letter, poster, scientific poster, leaflet and
   announcement). It downloads the version Shale was tested with (4.06, a fixed commit whose
   checksum is checked: a different file is refused), makes the class files with docstrip using your
-  TeX, and puts the finished set into the vault in one step. A progress bar shows where it is, and
+  TeX, and puts the finished set into the vault in one step. Every entry is imported the same way (and
+  **Update set** fetches the same entry again). A progress bar shows where it is, and
   **Cancel** stops it; a cancelled or failed import leaves the vault as it was.
 - **Newest TU Darmstadt templates from CTAN** does the same with whatever version CTAN has today. It
   is not pinned and has no checksum, and the kinds were tested with 4.06 only; the page says so.

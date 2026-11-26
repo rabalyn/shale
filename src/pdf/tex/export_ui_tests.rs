@@ -4,8 +4,8 @@
 //! warning, the working state with Cancel, the error view with "Save the .tex", and the choices
 //! the dialog remembers. A fake LuaLaTeX (a script) stands in for TeX; the export job is the real one.
 
+use super::catalogue_tests::tuda_kinds;
 use super::engine::Kind;
-use super::import::TUDA;
 use super::settings_ui_tests::{found, good, nothing_found, T};
 use crate::app::Modal;
 use crate::pdf::export_dialog::{ExportDialog, ExportEngine};
@@ -17,7 +17,7 @@ use std::time::Duration;
 
 /// The imported set of the tuda kinds in the vault of the window.
 fn put_set(t: &T) {
-    let kinds: Vec<(&str, &str)> = TUDA.kinds.iter().map(|(id, text)| (*id, *text)).collect();
+    let kinds: Vec<(&str, &str)> = tuda_kinds().iter().map(|(id, text)| (*id, *text)).collect();
     super::sets_tests::make_set(&t.dir, "tuda", super::sets_tests::META, &kinds);
 }
 

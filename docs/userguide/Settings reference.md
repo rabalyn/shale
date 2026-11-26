@@ -262,7 +262,7 @@ The template sets of the vault ([[PDF]], "LaTeX export: template sets") have a s
 
 | Key | Default | Where |
 |---|---|---|
-| `accent` | `9c` for the TU Darmstadt set, empty for others (the accent colour of the templates) | `settings.toml` of the set, the guided setup |
+| `accent` | `9c` for the TU Darmstadt set, `4` for the Hochschule Hannover sets (the faculty: 0 grey, 1 to 5 the faculties I to V, 6 central units), empty for sets that have no accent (the accent colour of the templates, or what the set calls it) | `settings.toml` of the set, the guided setup (a list of the set's own choices, such as the faculties, when it has one) |
 | `language` | `en` (or `de`) | `settings.toml` of the set, the guided setup |
 | `department` | empty (used when a note gives no department) | `settings.toml` of the set, the guided setup (Settings → LaTeX → Set up LaTeX export…) |
 | `author` | empty (used for the author field when a note gives none) | `settings.toml` of the set, the guided setup |

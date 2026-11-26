@@ -3,7 +3,7 @@
 //! slides, letters, tables, colours, embeds and the fields. Against LuaLaTeX itself:
 //! `writer_env_tests.rs`.
 
-use super::import::TUDA;
+use super::catalogue_tests::tuda_kinds;
 use super::sets::*;
 use super::writer::*;
 use crate::pdf::export::ExportOptions;
@@ -38,8 +38,17 @@ pub(super) fn rich_assets() -> Vec<(&'static str, Vec<u8>)> {
 
 /// The set of the shipped tuda-ci kinds, as an imported one would be read (no folder on disk).
 pub(super) fn tuda_set(settings: SetSettings) -> SetInfo {
-    let kinds = TUDA.kinds.iter().map(|(id, text)| (id.to_string(), KindManifest::parse(text).unwrap())).collect();
-    let meta = SetMeta { name: "TU Darmstadt".into(), version: Some("4.06".into()), imported_at: "2026-11-17".into(), source: Source::Local { path: "x".into() }, logo_file: Some("tuda_logo".into()) };
+    let kinds = tuda_kinds().iter().map(|(id, text)| (id.to_string(), KindManifest::parse(text).unwrap())).collect();
+    let meta = SetMeta {
+        name: "TU Darmstadt".into(),
+        version: Some("4.06".into()),
+        imported_at: "2026-11-17".into(),
+        source: Source::Local { path: "x".into() },
+        logo_file: Some("tuda_logo".into()),
+        catalogue: None,
+        packages: vec![],
+        accent: None,
+    };
     SetInfo { id: "tuda".into(), dir: PathBuf::from("/nowhere/tuda"), meta, settings, kinds, problems: vec![], logo: LogoStatus::Missing, department_logo: None }
 }
 

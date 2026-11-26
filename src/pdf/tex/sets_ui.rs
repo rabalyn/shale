@@ -3,11 +3,13 @@
 //! and remove a set. Import and the test page are background jobs of the page (`TexState::start`);
 //! a removal goes through the window's own trash (VAULT-017), which the settings tab carries out.
 
+use super::catalogue;
 use super::compile::{CompileError, Options};
 use super::engine::{Engine, TexConfig};
 use super::import::{self, Request, What};
-use super::sets::{self, SetEntry, SetInfo, Source};
+use super::sets::{self, SetEntry, SetInfo, SetMeta, Source};
 use super::settings_ui::{Notice, TaskKind, TexState};
+use crate::clickable::CollapsingPointer;
 use crate::file_picker::{browse_button, Filter, Request as PickRequest};
 use crate::gitsync::TreeLock;
 use crate::theme;
@@ -124,13 +126,29 @@ impl SetsState {
     }
 }
 
-/// What to import to update a set: the place it came from.
-pub fn what_for(source: &Source) -> What {
+/// What to import to update a set: the catalogue entry it was made from, else the place it came
+/// from. None: the entry is not in the catalogue of this Shale any more.
+pub fn what_for(meta: &SetMeta) -> Option<What> {
+    if let Some(id) = &meta.catalogue {
+        return catalogue::entry(id).map(What::Catalogue);
+    }
+    match &meta.source {
+        // sets made before `catalogue` was recorded: a pinned and checked archive of an entry
+        source @ Source::Github { sha256: Some(_), .. } => match catalogue::entries().iter().find(|e| e.upstream.sha256.is_some() && e.source() == *source) {
+            Some(e) => Some(What::Catalogue(e)),
+            None => github_what(source),
+        },
+        source @ Source::Github { .. } => github_what(source),
+        Source::Ctan { .. } => Some(What::Ctan),
+        Source::Local { path } => Some(What::Local(PathBuf::from(path))),
+        Source::Archive { .. } => None,
+    }
+}
+
+fn github_what(source: &Source) -> Option<What> {
     match source {
-        Source::Github { repo, reference, sha256: Some(_) } if repo == import::PRESET_REPO && reference == import::PRESET_COMMIT => What::Preset,
-        Source::Github { repo, reference, .. } => What::Github { url: format!("https://github.com/{repo}"), reference: reference.clone() },
-        Source::Ctan { .. } => What::Ctan,
-        Source::Local { path } => What::Local(PathBuf::from(path)),
+        Source::Github { repo, reference, .. } => Some(What::Github { url: format!("https://github.com/{repo}"), reference: reference.clone() }),
+        _ => None,
     }
 }
 
@@ -219,6 +237,7 @@ enum SetAction {
     ChooseDepartmentLogo,
     RemoveDepartmentLogo,
     TestPage,
+    InstallPackages,
     Remove,
 }
 
@@ -263,12 +282,14 @@ fn set_row(ui: &mut Ui, e: &SetEntry, idle: bool, action: &mut Option<(String, S
                     ("Choose department logo…", "Copy the logo of your department or institution (PDF or PNG) into the set: documents show it under the university's logo", SetAction::ChooseDepartmentLogo),
                     ("Remove department logo", "Move the department logo to the vault's trash", SetAction::RemoveDepartmentLogo),
                     ("Test page", "Compile a small document of the set and open the PDF", SetAction::TestPage),
+                    ("Install its TeX packages", "Install the TeX Live packages these templates need into Shale's own TeX Live", SetAction::InstallPackages),
                     ("Remove set…", "Move the set to the vault's trash", SetAction::Remove),
                 ] {
                     let enabled = idle
                         && match a {
                             SetAction::ChooseLogo => s.meta.logo_file.is_some(),
                             SetAction::RemoveDepartmentLogo => s.department_logo.is_some(),
+                            SetAction::InstallPackages => !s.meta.packages.is_empty(),
                             _ => true,
                         };
                     if ui.add_enabled(enabled, egui::Button::new(label)).on_hover_text(tip).clicked() {
@@ -285,13 +306,24 @@ fn apply(st: &mut TexState, ctx: &Context, cfg: &TexConfig, entries: &[SetEntry]
     match action {
         SetAction::Update => {
             if let Some(s) = info {
-                st.start_import(ctx, cfg, what_for(&s.meta.source));
+                match what_for(&s.meta) {
+                    Some(what) => st.start_import(ctx, cfg, what),
+                    None => st.notice = Some(Notice::new(format!("“{}” cannot be updated: its entry is not in the catalogue of this Shale. Import it again from a file or a GitHub address.", s.meta.name), false)),
+                }
             }
         }
         SetAction::ChooseLogo => st.sets.form = Form::Logo { set: id.to_string(), slot: Slot::University, path: String::new() },
         SetAction::ChooseDepartmentLogo => st.sets.form = Form::Logo { set: id.to_string(), slot: Slot::Department, path: String::new() },
         SetAction::RemoveDepartmentLogo => st.notice = Some(st.sets.remove_department_logo_of(id)),
         SetAction::Remove => st.sets.form = Form::Remove(id.to_string()),
+        SetAction::InstallPackages => {
+            let Some(set) = info else { return };
+            if st.data.is_none() {
+                st.notice = Some(Notice::new("This computer has no data folder for Shale's own TeX Live, so no package can be installed into it.", false));
+            } else {
+                st.begin_packages(ctx, cfg, set.meta.packages.clone());
+            }
+        }
         SetAction::TestPage => {
             let Some(set) = info.cloned() else { return };
             match st.detection.as_ref().map(|d| d.selected(cfg.engine)) {
@@ -309,9 +341,6 @@ fn apply(st: &mut TexState, ctx: &Context, cfg: &TexConfig, entries: &[SetEntry]
 
 fn import_buttons(ui: &mut Ui, st: &mut TexState, ctx: &Context, cfg: &TexConfig, idle: bool) {
     ui.horizontal_wrapped(|ui| {
-        if ui.add_enabled(idle, egui::Button::new("Import TU Darmstadt templates")).on_hover_text("tuda-ci 4.06 from GitHub, the version Shale was tested with (checked by its checksum)").clicked() {
-            st.start_import(ctx, cfg, What::Preset);
-        }
         if ui.add_enabled(idle, egui::Button::new("Import from GitHub…")).on_hover_text("A repository of templates, at a branch, tag or commit").clicked() {
             st.sets.form = Form::Github { url: String::new(), reference: String::new() };
         }
@@ -324,6 +353,17 @@ fn import_buttons(ui: &mut Ui, st: &mut TexState, ctx: &Context, cfg: &TexConfig
             st.start_import(ctx, cfg, What::Ctan);
         }
         crate::theme::hint(ui, "Not pinned and without a checksum: whatever CTAN has today, which Shale was not tested with.");
+    });
+    // the catalogue (TEX-068): TU Darmstadt first, every entry the same way; closed until opened, so the page stays short
+    egui::CollapsingHeader::new("Template catalogue").id_salt("tex-catalogue").show_pointer(ui, |ui| {
+        for e in catalogue::entries() {
+            ui.horizontal_wrapped(|ui| {
+                if ui.add_enabled(idle, egui::Button::new(format!("Import {}", e.name()))).on_hover_text(format!("{} Licence: {}.", e.offer.description, e.offer.licence)).clicked() {
+                    st.start_import(ctx, cfg, What::Catalogue(e));
+                }
+                crate::theme::hint(ui, format!("{} ({})", e.offer.description, e.source().describe()));
+            });
+        }
     });
 }
 

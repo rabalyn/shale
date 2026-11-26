@@ -6,6 +6,7 @@
 //! the import of a set (`import`), the logo slot (`sets::choose_logo`) and the writer; there is no
 //! second way to do any of it.
 
+use super::catalogue;
 use super::dialog::{self, Failure, Job, Made};
 use super::engine::TexConfig;
 use super::import::What;
@@ -69,19 +70,25 @@ pub enum Return {
 }
 
 /// What the person picked on the templates step.
-#[derive(Clone, Debug, PartialEq, Eq, Default)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Choice {
     /// A set that is in the vault already (its folder name).
     Existing(String),
-    /// The tested TU Darmstadt version.
-    #[default]
-    Preset,
+    /// An entry of the catalogue (its id, TEX-066): the tested version of a university's templates.
+    Catalogue(String),
     /// The newest version from CTAN.
     Ctan,
     /// A `.zip`, `.tar.gz` or folder (the path is in `TexSetup::file`).
     File,
     /// A GitHub repository (`TexSetup::github_url` and `github_ref`).
     Github,
+}
+
+impl Default for Choice {
+    /// The first entry of the catalogue, the recommended one (TU Darmstadt).
+    fn default() -> Choice {
+        Choice::Catalogue(catalogue::entries().first().map(|e| e.id.clone()).unwrap_or_default())
+    }
 }
 
 /// What the test page made.
@@ -307,7 +314,7 @@ impl TexState {
             Step::Tex => matches!(self.tex_fact(cfg), TexFact::Found(_)),
             Step::Templates => set.is_some(),
             Step::Logo => set.is_some_and(|s| s.logo != LogoStatus::Missing),
-            Step::Details => set.is_some_and(|s| !s.settings.accent.is_empty()),
+            Step::Details => set.is_some_and(|s| !s.settings.accent.is_empty() || !s.uses_accent()),
             Step::Test => matches!(self.setup.outcome, Some(Outcome::Made { .. })),
         }
     }
@@ -408,7 +415,10 @@ impl TexState {
                 self.setup_use_set(&id);
                 return;
             }
-            Choice::Preset => What::Preset,
+            Choice::Catalogue(id) => match catalogue::entry(id) {
+                Some(entry) => What::Catalogue(entry),
+                None => return,
+            },
             Choice::Ctan => What::Ctan,
             Choice::File => What::Local(expand_home(&self.setup.file)),
             Choice::Github => What::Github { url: self.setup.github_url.clone(), reference: self.setup.github_ref.clone() },

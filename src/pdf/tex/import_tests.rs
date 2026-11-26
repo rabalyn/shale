@@ -97,7 +97,7 @@ mod fake {
         let src = tuda_folder("imp-tuda-src");
         let v = vault("imp-tuda");
         let got = run(&request(&v, What::Local(src.clone()), Some(docstrip_engine(&f)))).unwrap();
-        assert_eq!(got, Imported { id: "tuda".into(), name: "TU Darmstadt (tuda-ci)".into(), version: Some("4.06".into()), kinds: 11, replaced: false, logo_needed: true });
+        assert_eq!(got, Imported { id: "tuda".into(), name: "TU Darmstadt (tuda-ci)".into(), version: Some("4.06".into()), kinds: 11, replaced: false, logo_needed: true, packages: vec![] });
         let l = listing(&v.join("templates/tex/tuda"));
         let kinds: Vec<&String> = l.iter().filter(|n| n.starts_with("kinds/") && n.ends_with(".toml")).collect();
         assert_eq!(kinds.len(), 11, "{l:?}");
@@ -314,7 +314,7 @@ mod fake {
         assert!(run(&request(&v, What::Local(dl.join("empty.zip")), None)).unwrap_err().contains("no class or package files"));
         assert!(run(&request(&v, What::Local(dl.join("missing.zip")), None)).unwrap_err().contains("cannot be read"));
         unchanged(&before, &v);
-        assert!(run(&request(&dl.join("no-vault"), What::Preset, None)).unwrap_err().contains("no vault"));
+        assert!(run(&request(&dl.join("no-vault"), What::Catalogue(tuda()), None)).unwrap_err().contains("no vault"));
         std::fs::remove_dir_all(&v).unwrap();
         std::fs::remove_dir_all(&dl).unwrap();
         std::fs::remove_dir_all(&src).unwrap();
@@ -344,6 +344,194 @@ mod fake {
         std::fs::remove_dir_all(&v).unwrap();
         std::fs::remove_dir_all(&src).unwrap();
     }
+
+    // ------------------------------------------------------------ the catalogue (TEX-067)
+
+    use crate::pdf::tex::catalogue::{Entry, Expect, Offer, Upstream};
+    use crate::pdf::tex::sets::{AccentChoices, SetSettings};
+
+    const TEST_KIND: &str = "name = \"Thesis\"\nmapping = \"article\"\nclass = \"uni\"\n";
+
+    /// Serve `body` to one request on a local port; the address and the thread to join.
+    fn serve(body: Vec<u8>) -> (String, std::thread::JoinHandle<()>) {
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let url = format!("http://127.0.0.1:{}/templates.zip", listener.local_addr().unwrap().port());
+        let thread = std::thread::spawn(move || {
+            use std::io::{Read, Write};
+            let (mut s, _) = listener.accept().unwrap();
+            let _ = s.read(&mut [0u8; 2048]);
+            let _ = s.write_all(format!("HTTP/1.1 200 OK\r\nContent-Length: {}\r\nConnection: close\r\n\r\n", body.len()).as_bytes());
+            let _ = s.write_all(&body);
+        });
+        (url, thread)
+    }
+
+    /// The archive a test entry is made from: no folder around it, as a pinned zip has none.
+    fn uni_zip() -> Vec<u8> {
+        zip(&[z("templates/uni.cls", b"\\ProvidesClass{uni}"), z("templates/sub/uni-extra.sty", b"x"), z("figures/logo.png", b"\x89PNG logo"), z("docs/uni.ins", b"\\input docstrip.tex"), z("docs/uni.dtx", b"sources")])
+    }
+
+    /// An entry of a made-up university whose archive is at `url`.
+    fn uni_entry(url: &str, zip_bytes: &[u8], copy: &[[&str; 2]], ins: &[&str]) -> &'static Entry {
+        let upstream = Upstream {
+            name: "Uni Test: Thesis".into(),
+            repo: None,
+            commit: None,
+            zip: Some(url.into()),
+            sha256: Some(crate::pdf::tex::archive::sha256_hex(zip_bytes)),
+            ctan: None,
+            copy: copy.iter().map(|[a, b]| [a.to_string(), b.to_string()]).collect(),
+            ins: ins.iter().map(|i| i.to_string()).collect(),
+            packages: vec!["setspace".into(), "glossaries".into()],
+            expect: Expect::Pass,
+            reference_pdf: None,
+            notes: String::new(),
+        };
+        let accent = AccentChoices { label: "Faculty".into(), options: vec![["1".into(), "Faculty one".into()], ["2".into(), "Faculty two".into()]] };
+        let offer = Offer { description: "A made-up thesis".into(), licence: "MIT".into(), logo_file: None, signature: None, version_class: None, accent: Some(accent) };
+        let settings = SetSettings { accent: "2".into(), language: Language::De, ..SetSettings::default() };
+        Box::leak(Box::new(Entry { id: "uni-test".into(), upstream, offer, settings, kinds: vec![("thesis", TEST_KIND)], wrappers: vec![("uni-wrap.sty", "\\ProvidesPackage{uni-wrap}")], readme: None }))
+    }
+
+    const UNI_COPY: [[&str; 2]; 3] = [["templates", "tex/uni"], ["figures/logo.png", "tex/figures/logo.png"], ["docs/uni.ins", "tex/gen/uni.ins"]];
+
+    /// A plain `pdftex` that records where and how it ran and makes the class file the `.ins` makes.
+    fn pdftex_engine(f: &Fake) -> crate::pdf::tex::engine::Engine {
+        let st = f.state();
+        script(
+            &f.dir.join("bin"),
+            "pdftex",
+            &format!("S='{}'\npwd >> \"$S/pwd\"\necho \"$@\" >> \"$S/args\"\nenv >> \"$S/env\"\nif [ -f \"$S/exit\" ]; then echo 'pdftex says: bad'; exit 1; fi\necho '\\ProvidesClass{{uni-gen}}' > uni-gen.cls", st.display()),
+        );
+        f.engine()
+    }
+
+    // spec: TEX-067, TEX-006
+    #[test]
+    fn tex_067_an_entry_is_downloaded_checked_copied_wrapped_and_its_ins_files_are_run() {
+        let f = Fake::new("imp-entry");
+        let engine = pdftex_engine(&f);
+        let bytes = uni_zip();
+        let (url, server) = serve(bytes.clone());
+        let entry = uni_entry(&url, &bytes, &UNI_COPY, &["tex/gen/uni.ins"]);
+        let v = vault("imp-entry");
+        let got = run(&request(&v, What::Catalogue(entry), Some(engine.clone()))).unwrap();
+        server.join().unwrap();
+        assert_eq!(got, Imported { id: "uni-test".into(), name: "Uni Test: Thesis".into(), version: None, kinds: 1, replaced: false, logo_needed: false, packages: vec!["setspace".into(), "glossaries".into()] });
+        let dir = v.join("templates/tex/uni-test");
+        let l = listing(&dir);
+        for want in ["README.md", "set.toml", "settings.toml", "kinds/thesis.toml", "tex/uni-wrap.sty", "tex/uni/uni.cls", "tex/uni/sub/uni-extra.sty", "tex/figures/logo.png", "tex/gen/uni.ins", "tex/gen/uni-gen.cls"] {
+            assert!(l.contains(&want.to_string()), "{want} in {l:?}");
+        }
+        for not in ["tex/gen/uni.dtx", "tex/docs", "logo/"] {
+            assert!(!l.iter().any(|n| n.starts_with(not)), "{not} is not copied: {l:?}");
+        }
+        assert_eq!(std::fs::read(dir.join("tex/figures/logo.png")).unwrap(), b"\x89PNG logo", "an image is copied as it is");
+        assert_eq!(f.get("args").trim(), "-interaction=nonstopmode -halt-on-error -no-shell-escape uni.ins");
+        assert!(f.get("pwd").trim().ends_with("/out/tex/gen"), "docstrip ran in the folder of the .ins: {}", f.get("pwd"));
+        assert!(f.get("env").lines().any(|l| l == "openout_any=p"));
+        // what is written down
+        let s = scan(&v).remove(0).info.unwrap();
+        assert_eq!(s.meta.catalogue.as_deref(), Some("uni-test"));
+        assert_eq!(s.meta.packages, ["setspace", "glossaries"]);
+        assert_eq!(s.meta.accent.as_ref().map(|a| (a.label.as_str(), a.options.len())), Some(("Faculty", 2)));
+        assert_eq!(s.meta.source, Source::Archive { url: url.clone(), sha256: entry.upstream.sha256.clone().unwrap() });
+        assert_eq!((s.settings.accent.as_str(), s.settings.language, s.settings.author.as_str(), s.kinds.len(), s.problems.len(), s.logo), ("2", Language::De, "", 1, 0, LogoStatus::NotNeeded));
+        let readme = std::fs::read_to_string(dir.join("README.md")).unwrap();
+        assert!(readme.contains("A made-up thesis") && readme.contains("MIT") && readme.contains("faculty"), "{readme}");
+        let n = got.notice();
+        assert!(n.contains("imported: 1 document kinds") && n.contains("setspace, glossaries") && n.contains("Install its TeX packages"), "{n}");
+        // the same entry again updates it and keeps the person's settings
+        std::fs::write(dir.join("settings.toml"), "accent = \"1\"\n").unwrap();
+        let (url2, server2) = serve(bytes.clone());
+        let again = Entry { upstream: Upstream { zip: Some(url2), ..entry.upstream.clone() }, ..entry.clone() };
+        let got = run(&request(&v, What::Catalogue(Box::leak(Box::new(again))), Some(engine))).unwrap();
+        server2.join().unwrap();
+        assert!(got.replaced && got.notice().contains("updated"), "{}", got.notice());
+        assert_eq!(std::fs::read_to_string(dir.join("settings.toml")).unwrap(), "accent = \"1\"\n");
+        std::fs::remove_dir_all(&v).unwrap();
+    }
+
+    // spec: TEX-067
+    #[test]
+    fn tex_067_an_entry_that_cannot_be_laid_out_leaves_the_vault_as_it_was() {
+        let f = Fake::new("imp-entry-fail");
+        let engine = pdftex_engine(&f);
+        let bytes = uni_zip();
+        let v = vault("imp-entry-fail");
+        let before = listing(&v);
+        let fails = |entry: &'static Entry, engine: Option<crate::pdf::tex::engine::Engine>, serve_bytes: &[u8]| {
+            let (url, server) = serve(serve_bytes.to_vec());
+            let entry: &'static Entry = Box::leak(Box::new(Entry { upstream: Upstream { zip: Some(url), ..entry.upstream.clone() }, ..entry.clone() }));
+            let e = run(&request(&v, What::Catalogue(entry), engine)).unwrap_err();
+            server.join().unwrap();
+            e
+        };
+        // an archive with another checksum than the pinned one
+        let e = fails(uni_entry("http://unused.test/x.zip", &bytes, &UNI_COPY, &[]), None, b"another archive");
+        assert!(e.contains("checksum") && e.contains("was expected") && e.contains("not imported"), "{e}");
+        unchanged(&before, &v);
+        // a path that is not in the archive
+        let e = fails(uni_entry("http://unused.test/x.zip", &bytes, &[["templates/none.cls", "tex/none.cls"]], &[]), None, &bytes);
+        assert!(e.contains("templates/none.cls is not in the templates of “Uni Test: Thesis”"), "{e}");
+        unchanged(&before, &v);
+        // no TeX for the .ins files
+        let e = fails(uni_entry("http://unused.test/x.zip", &bytes, &UNI_COPY, &["tex/gen/uni.ins"]), None, &bytes);
+        assert!(e.contains("no TeX is usable"), "{e}");
+        unchanged(&before, &v);
+        // an .ins that is not in the set, and one that fails
+        let e = fails(uni_entry("http://unused.test/x.zip", &bytes, &UNI_COPY, &["tex/gen/other.ins"]), Some(engine.clone()), &bytes);
+        assert!(e.contains("tex/gen/other.ins cannot be run through docstrip"), "{e}");
+        f.put("exit", "1");
+        let e = fails(uni_entry("http://unused.test/x.zip", &bytes, &UNI_COPY, &["tex/gen/uni.ins"]), Some(engine), &bytes);
+        assert!(e.contains("docstrip on uni.ins failed") && e.contains("pdftex says: bad"), "{e}");
+        unchanged(&before, &v);
+        // a wrapper that clashes with a file of the archive
+        let clash = uni_entry("http://unused.test/x.zip", &bytes, &[["templates", "tex"]], &[]);
+        let clash: &'static Entry = Box::leak(Box::new(Entry { wrappers: vec![("uni.cls", "x")], ..clash.clone() }));
+        let e = fails(clash, None, &bytes);
+        assert!(e.contains("uni.cls could not be written"), "{e}");
+        unchanged(&before, &v);
+        std::fs::remove_dir_all(&v).unwrap();
+    }
+
+    // spec: TEX-067
+    #[test]
+    fn tex_067_an_entry_without_copy_finds_its_class_files_and_a_tex_live_entry_fetches_nothing() {
+        let f = Fake::new("imp-entry-find");
+        let engine = docstrip_engine(&f);
+        // like tuda-ci: only .dtx and .ins in the archive, the class files are made and found
+        let src = tuda_folder("imp-entry-find-src");
+        let mut entries = vec![];
+        let mut texts: Vec<(String, Vec<u8>)> = vec![];
+        for rel in ["tex/tuda-ci.ins", "tex/tuda-ci.dtx", "tex/tudacolors.def", "tex/beamerthemeTUDa.sty", "tex/tuda-a4paper.clo"] {
+            texts.push((rel.to_string(), std::fs::read(src.join(rel)).unwrap()));
+        }
+        for (n, d) in &texts {
+            entries.push(z(n, d));
+        }
+        let bytes = zip(&entries);
+        let (url, server) = serve(bytes.clone());
+        let base = uni_entry(&url, &bytes, &[], &[]);
+        let finds = Entry { offer: Offer { signature: Some("tudapub.cls".into()), version_class: Some("tudapub".into()), logo_file: Some("tuda_logo".into()), ..base.offer.clone() }, wrappers: vec![], ..base.clone() };
+        let v = vault("imp-entry-find");
+        let got = run(&request(&v, What::Catalogue(Box::leak(Box::new(finds))), Some(engine))).unwrap();
+        server.join().unwrap();
+        assert_eq!((got.id.as_str(), got.version.as_deref(), got.logo_needed), ("uni-test", Some("4.06"), true), "the version is read from the class the entry names");
+        let l = listing(&v.join("templates/tex/uni-test/tex"));
+        assert_eq!(l, ["beamerthemeTUDa.sty", "tuda-a4paper.clo", "tudacolors.def", "tudafonts.sty", "tudaletter.cls", "tudapub.cls"]);
+        assert_eq!(scan(&v).remove(0).info.unwrap().meta.logo_file.as_deref(), Some("tuda_logo"));
+        std::fs::remove_dir_all(&v).unwrap();
+        std::fs::remove_dir_all(&src).unwrap();
+        // a TeX Live package: no download, only the wrapper and the kinds
+        let tl = Entry { upstream: Upstream { zip: None, sha256: None, ctan: Some("uni".into()), ..base.upstream.clone() }, ..base.clone() };
+        let v = vault("imp-entry-ctan");
+        let got = run(&request(&v, What::Catalogue(Box::leak(Box::new(tl))), None)).unwrap();
+        assert_eq!((got.id.as_str(), got.kinds, got.packages.len()), ("uni-test", 1, 2));
+        assert_eq!(listing(&v.join("templates/tex/uni-test")), ["README.md", "kinds/", "kinds/thesis.toml", "set.toml", "settings.toml", "tex/", "tex/uni-wrap.sty"]);
+        assert!(matches!(scan(&v).remove(0).info.unwrap().meta.source, Source::Ctan { .. }));
+        std::fs::remove_dir_all(&v).unwrap();
+    }
 }
 
 // spec: TEX-006
@@ -357,15 +545,38 @@ fn an_archive_with_the_wrong_checksum_is_refused() {
     assert!(verify_sha256(b"other bytes", &right).is_err());
 }
 
-// spec: TEX-006
+/// The TU Darmstadt entry of the catalogue.
+fn tuda() -> &'static super::catalogue::Entry {
+    super::catalogue::entry("tuda").unwrap()
+}
+
+// spec: TEX-006, TEX-067
 #[test]
-fn the_preset_is_the_tested_commit_and_its_pin_is_the_one_of_the_test_stack() {
-    assert_eq!(PRESET_COMMIT.len(), 40);
-    assert!(PRESET_COMMIT.chars().all(|c| c.is_ascii_hexdigit()) && PRESET_SHA256.len() == 64 && PRESET_SHA256.chars().all(|c| c.is_ascii_hexdigit()));
+fn the_tuda_entry_is_the_tested_commit_and_its_pin_is_the_one_of_the_test_stack() {
+    let up = &tuda().upstream;
+    let (commit, sha) = (up.commit.as_deref().unwrap(), up.sha256.as_deref().unwrap());
+    assert_eq!((commit.len(), sha.len()), (40, 64));
     let script = std::fs::read_to_string(Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/tex-env/tex-env.sh")).unwrap();
-    assert!(script.contains(&format!("TUDA_COMMIT={PRESET_COMMIT}")) && script.contains(&format!("TUDA_SHA256={PRESET_SHA256}")), "the same pin in tex-env.sh");
-    assert_eq!(github_archive_url(PRESET_REPO, PRESET_COMMIT), format!("https://github.com/tudace/tuda_latex_templates/archive/{PRESET_COMMIT}.tar.gz"));
+    assert!(script.contains(&format!("TUDA_COMMIT={commit}")) && script.contains(&format!("TUDA_SHA256={sha}")), "the same pin in tex-env.sh");
+    assert_eq!(tuda().archive_url().unwrap(), format!("https://github.com/tudace/tuda_latex_templates/archive/{commit}.tar.gz"));
     assert!(CTAN_URL.starts_with("https://") && CTAN_URL.ends_with("/tuda-ci.zip"));
+}
+
+// spec: TEX-067
+#[test]
+fn tex_067_the_archive_of_an_entry_is_its_pinned_commit_and_checksum() {
+    use super::sets::Source;
+    let hsh = super::catalogue::entry("hsh-thesis").unwrap();
+    let commit = hsh.upstream.commit.clone().unwrap();
+    assert_eq!(hsh.archive_url().unwrap(), format!("https://github.com/hsh-elc/hsh-latex-templates/archive/{commit}.tar.gz"));
+    assert_eq!(hsh.source(), Source::Github { repo: "hsh-elc/hsh-latex-templates".into(), reference: commit.clone(), sha256: None });
+    assert_eq!(hsh.version().unwrap(), commit[..7]);
+    // the checksum of an entry that has one is part of the source Shale records (and of what the archive is checked against)
+    assert!(matches!(tuda().source(), Source::Github { sha256: Some(_), .. }));
+    // a TeX Live package has no archive
+    let mit = super::catalogue::entry("mitthesis").unwrap();
+    assert_eq!(mit.archive_url(), None);
+    assert!(matches!(mit.source(), Source::Ctan { url } if url.ends_with("/mitthesis")));
 }
 
 // spec: TEX-006

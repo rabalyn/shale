@@ -1,6 +1,7 @@
-//! Importing a template set into the vault (TEX-006): from the built-in preset (the TU Darmstadt
-//! templates tuda-ci at a pinned commit), from the newest version on CTAN, from a GitHub
-//! repository, or from a zip, a `.tar.gz` or a folder of this computer. The set is built whole in
+//! Importing a template set into the vault (TEX-006, TEX-067): from an entry of the catalogue
+//! (`catalogue.rs`: TU Darmstadt, HsH, ... at a pinned commit, laid out as the entry says), from the
+//! newest version on CTAN, from a GitHub repository, or from a zip, a `.tar.gz` or a folder of this
+//! computer. The set is built whole in
 //! a temporary folder (archive read, class files made with docstrip when the set ships only
 //! `.dtx`/`.ins`, files and manifests laid out as `sets.rs` says), copied next to its place in the
 //! vault, and moved into place in one step, so a vault never holds half a set. A set that is there
@@ -9,22 +10,16 @@
 //! import leaves the vault as it was.
 
 use super::archive;
+use super::catalogue::{self, Entry};
 use super::compile::WorkDir;
 use super::ctan;
 use super::engine::Engine;
 use super::install::{download, Handle, Stage};
 use super::proc::{self, Ending};
-use super::sets::{self, SetMeta, SetSettings, Source};
+use super::sets::{self, SetMeta, Source};
 use crate::gitsync::TreeLock;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
-
-/// The built-in preset: the tuda-ci tests were run against this commit of
-/// <https://github.com/tudace/tuda_latex_templates> (version 4.06; there is no tag), and the
-/// archive GitHub makes of it has this checksum (`tests/tex-env/tex-env.sh` pins the same).
-pub const PRESET_REPO: &str = "tudace/tuda_latex_templates";
-pub const PRESET_COMMIT: &str = "e933be93b07008edc9ce77e33b877d15489a476f";
-pub const PRESET_SHA256: &str = "477060aeb6e459d661baac1942e83a2bd45e7dd9cdfdff9c3c24f72006b5c6d3";
 
 /// The newest tuda-ci on CTAN: the redirector picks a mirror, the archive has the same layout.
 pub const CTAN_URL: &str = "https://mirrors.ctan.org/macros/latex/contrib/tuda-ci.zip";
@@ -35,48 +30,14 @@ const DOCSTRIP_TIMEOUT: Duration = Duration::from_secs(120);
 /// How long the tree lock of the vault is waited for when the set is moved into place.
 pub const TREE_WAIT: Duration = Duration::from_secs(30);
 
-/// A set Shale knows: its manifests are shipped with the program (`assets/tex/sets/`) and put into
-/// the vault when the files of the set are recognised.
-pub struct Builtin {
-    pub id: &'static str,
-    pub name: &'static str,
-    /// A file of `tex/` that only this set has (made by docstrip).
-    pub signature: &'static str,
-    /// The class that says the version: `\ProvidesExplClass{tudapub}{date}{version}`.
-    pub version_class: &'static str,
-    pub logo_file: &'static str,
-    pub accent: &'static str,
-    /// `(id, text of kinds/<id>.toml)`.
-    pub kinds: &'static [(&'static str, &'static str)],
-    pub readme: &'static str,
-}
-
-macro_rules! kind {
-    ($id:literal) => {
-        ($id, include_str!(concat!("../../../assets/tex/sets/tuda/kinds/", $id, ".toml")))
-    };
-}
-
-/// The TU Darmstadt templates (tuda-ci): 11 document kinds.
-pub const TUDA: Builtin = Builtin {
-    id: "tuda",
-    name: "TU Darmstadt (tuda-ci)",
-    signature: "tudapub.cls",
-    version_class: "tudapub",
-    logo_file: "tuda_logo",
-    accent: "9c",
-    kinds: &[kind!("pub"), kind!("report"), kind!("exercise"), kind!("thesis"), kind!("phd"), kind!("beamer"), kind!("letter"), kind!("poster"), kind!("sciposter"), kind!("leaflet"), kind!("announcement")],
-    readme: include_str!("../../../assets/tex/sets/tuda/README.md"),
-};
-
 /// The note of a set that has no manifests of Shale's.
 const UNKNOWN_README: &str = include_str!("../../../assets/tex/sets/unknown-README.md");
 
 /// What to import.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum What {
-    /// The built-in preset: tuda-ci at the pinned commit, checked by its checksum.
-    Preset,
+    /// An entry of the catalogue (TEX-066): its pinned archive, laid out as the entry says.
+    Catalogue(&'static Entry),
     /// The newest tuda-ci on CTAN (no checksum).
     Ctan,
     /// A GitHub repository (`https://github.com/owner/repo`) at a commit, tag or branch (empty: the default branch).
@@ -110,6 +71,8 @@ pub struct Imported {
     pub replaced: bool,
     /// The set needs a logo and has none yet.
     pub logo_needed: bool,
+    /// The TeX Live packages the templates need beyond Shale's list (TEX-069).
+    pub packages: Vec<String>,
 }
 
 impl Imported {
@@ -117,12 +80,14 @@ impl Imported {
     pub fn notice(&self) -> String {
         let what = format!("{}{}", self.name, self.version.as_ref().map(|v| format!(" {v}")).unwrap_or_default());
         let verb = if self.replaced { "updated (your settings and logo were kept; the old files are in the vault's .trash folder)" } else { "imported" };
+        let packages =
+            if self.packages.is_empty() { String::new() } else { format!(" The templates need these TeX Live packages: {}; the set's “Install its TeX packages” button installs them in Shale's own TeX Live.", self.packages.join(", ")) };
         if self.kinds == 0 {
             format!("{what} was {verb}, but Shale has no document kinds for it: the kinds must be added by hand in its kinds folder (see the README in the set's folder).")
         } else if self.logo_needed {
-            format!("{what} was {verb}: {} document kinds. The logo is missing: choose it, or exports use a placeholder and are not CI-conformant.", self.kinds)
+            format!("{what} was {verb}: {} document kinds. The logo is missing: choose it, or exports use a placeholder and are not CI-conformant.{packages}", self.kinds)
         } else {
-            format!("{what} was {verb}: {} document kinds.", self.kinds)
+            format!("{what} was {verb}: {} document kinds.{packages}", self.kinds)
         }
     }
 }
@@ -188,9 +153,11 @@ fn fetch(req: &Request, handle: &Handle, work: &WorkDir) -> Result<(PathBuf, Sou
         archive::extract(&bytes, &src)
     };
     match &req.what {
-        What::Preset => {
-            download_and_read(&github_archive_url(PRESET_REPO, PRESET_COMMIT), Some(PRESET_SHA256))?;
-            Ok((archive::single_root(&src), Source::Github { repo: PRESET_REPO.into(), reference: PRESET_COMMIT.into(), sha256: Some(PRESET_SHA256.into()) }, None))
+        What::Catalogue(entry) => {
+            // a TeX Live package has nothing to fetch; a repository's archive has one folder around everything, a pinned zip has none
+            let Some(url) = entry.archive_url() else { return Ok((src, entry.source(), None)) };
+            download_and_read(&url, entry.upstream.sha256.as_deref())?;
+            Ok((if entry.upstream.zip.is_some() { src } else { archive::single_root(&src) }, entry.source(), None))
         }
         What::Ctan => {
             handle.stage(Stage::Fetch);
@@ -251,9 +218,10 @@ fn valid_ins_name(name: &str) -> bool {
     name.ends_with(".ins") && !name.starts_with(['-', '.']) && name.chars().all(|c| c.is_ascii_alphanumeric() || "_-.".contains(c))
 }
 
-/// Run docstrip (LuaLaTeX on an `.ins` file) in the folder of the file.
-fn docstrip(engine: &Engine, handle: &Handle, dir: &Path, ins: &str) -> Result<(), String> {
-    let mut cmd = engine.command("lualatex");
+/// Run docstrip (`program` on an `.ins` file: LuaLaTeX for what is found in an archive, plain
+/// `pdftex` for a catalogue entry's `ins` list, as the test ground does) in the folder of the file.
+fn docstrip(engine: &Engine, program: &str, handle: &Handle, dir: &Path, ins: &str) -> Result<(), String> {
+    let mut cmd = engine.command(program);
     cmd.current_dir(dir).env("openout_any", "p").args(["-interaction=nonstopmode", "-halt-on-error", "-no-shell-escape", ins]);
     let run = proc::run(cmd, DOCSTRIP_TIMEOUT, Some(&handle.cancel), |_| {}).map_err(|e| format!("docstrip could not be started ({e}); check Settings → LaTeX"))?;
     match run.ending {
@@ -300,7 +268,67 @@ fn provided_version(class_file: &str, class: &str) -> Option<String> {
 
 /// Everything of the set in `out`: `tex/`, `kinds/`, `set.toml`, `settings.toml` (new sets) and `README.md`.
 fn build(src: &Path, out: &Path, source: Source, derived_name: Option<String>, req: &Request, handle: &Handle, notify: &dyn Fn()) -> Result<Imported, String> {
-    let cancelled = || if handle.cancel.load(std::sync::atomic::Ordering::SeqCst) { Err("cancelled".to_string()) } else { Ok(()) };
+    let tex = out.join("tex");
+    std::fs::create_dir_all(&tex).map_err(|e| e.to_string())?;
+    let asked = match &req.what {
+        What::Catalogue(entry) => Some(*entry),
+        _ => None,
+    };
+    match asked.filter(|e| e.is_adapter()) {
+        Some(entry) => lay_out(entry, src, out, req, handle, notify)?,
+        None => discover(src, &tex, req, handle, notify)?,
+    }
+    // the entry that was asked for, or the one these files are (a tuda-ci from CTAN, from a folder)
+    let known = asked.or_else(|| catalogue::recognise(&tex));
+    let (id, name, version, logo_file) = match known {
+        Some(e) => {
+            let class_version = e.offer.signature.as_ref().zip(e.offer.version_class.as_ref()).and_then(|(file, class)| crate::fsutil::read_to_string(tex.join(file)).ok().and_then(|t| provided_version(&t, class)));
+            (e.id.clone(), e.name().to_string(), class_version.or_else(|| e.version()), e.offer.logo_file.clone())
+        }
+        None => {
+            let derived = derived_name.unwrap_or_else(|| "templates".into());
+            (sets::id_from(&derived), sets::strip_archive_ext(&derived).to_string(), None, None)
+        }
+    };
+    let kinds = known.map_or(&[][..], |e| &e.kinds[..]);
+    if !kinds.is_empty() {
+        let dir = out.join("kinds");
+        std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
+        for (kind_id, text) in kinds {
+            crate::fsutil::create_new(&dir.join(format!("{kind_id}.toml")), text.as_bytes()).map_err(|e| e.to_string())?;
+        }
+    }
+    let packages = known.map(|e| e.upstream.packages.clone()).unwrap_or_default();
+    let meta = SetMeta {
+        name: name.clone(),
+        version: version.clone(),
+        imported_at: crate::mail::store::today_string(),
+        source,
+        logo_file: logo_file.clone(),
+        catalogue: asked.map(|e| e.id.clone()),
+        packages: packages.clone(),
+        accent: known.and_then(|e| e.offer.accent.clone()),
+    };
+    let meta_text = toml::to_string_pretty(&meta).map_err(|e| e.to_string())?;
+    crate::fsutil::create_new(&out.join("set.toml"), meta_text.as_bytes()).map_err(|e| e.to_string())?;
+    sets::save_settings(out, &known.map(|e| e.settings.clone()).unwrap_or_default())?;
+    let readme = known.map_or_else(|| UNKNOWN_README.to_string(), Entry::readme_text);
+    crate::fsutil::create_new(&out.join("README.md"), readme.as_bytes()).map_err(|e| e.to_string())?;
+    Ok(Imported { id, name, version, kinds: kinds.len(), replaced: false, logo_needed: logo_file.is_some(), packages })
+}
+
+fn check_cancelled(handle: &Handle) -> Result<(), String> {
+    if handle.cancel.load(std::sync::atomic::Ordering::SeqCst) {
+        Err("cancelled".to_string())
+    } else {
+        Ok(())
+    }
+}
+
+/// A set from an archive Shale knows nothing about, or the whole of tuda-ci: docstrip makes the
+/// class files when there are only `.dtx` and `.ins`, and the shallowest folder with class or
+/// package files is copied into `tex/`.
+fn discover(src: &Path, tex: &Path, req: &Request, handle: &Handle, notify: &dyn Fn()) -> Result<(), String> {
     // no class files, only .ins and .dtx: make them with docstrip
     let mut all = vec![];
     files_below(src, src, &mut all);
@@ -311,21 +339,19 @@ fn build(src: &Path, out: &Path, source: Source, derived_name: Option<String>, r
             handle.stage(Stage::Generate);
             notify();
             for ins in inses {
-                cancelled()?;
+                check_cancelled(handle)?;
                 let name = ins.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
                 if !valid_ins_name(&name) {
                     return Err(format!("{} cannot be run through docstrip (an odd file name)", ins.display()));
                 }
-                docstrip(engine, handle, &src.join(ins).parent().map(Path::to_path_buf).unwrap_or_else(|| src.to_path_buf()), &name)?;
+                docstrip(engine, "lualatex", handle, &src.join(ins).parent().map(Path::to_path_buf).unwrap_or_else(|| src.to_path_buf()), &name)?;
             }
         }
     }
-    cancelled()?;
+    check_cancelled(handle)?;
     let root = class_root(src).ok_or("no class or package files (.cls, .sty) were found in these templates")?;
     let mut files = vec![];
     files_below(&root, &root, &mut files);
-    let tex = out.join("tex");
-    std::fs::create_dir_all(&tex).map_err(|e| e.to_string())?;
     let mut copied = 0;
     for rel in files.iter().filter(|p| has_ext(p, &TEX_FILES)) {
         let to = tex.join(rel);
@@ -338,30 +364,47 @@ fn build(src: &Path, out: &Path, source: Source, derived_name: Option<String>, r
     if copied == 0 {
         return Err("no class or package files were found in these templates".into());
     }
-    let builtin = tex.join(TUDA.signature).is_file().then_some(&TUDA);
-    let (id, name, version, logo_file) = match builtin {
-        Some(b) => (b.id.to_string(), b.name.to_string(), crate::fsutil::read_to_string(tex.join(b.signature)).ok().and_then(|t| provided_version(&t, b.version_class)), Some(b.logo_file.to_string())),
-        None => {
-            let derived = derived_name.unwrap_or_else(|| "templates".into());
-            (sets::id_from(&derived), sets::strip_archive_ext(&derived).to_string(), None, None)
-        }
-    };
-    let kinds = builtin.map_or(&[][..], |b| b.kinds);
-    if !kinds.is_empty() {
-        let dir = out.join("kinds");
-        std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
-        for (kind_id, text) in kinds {
-            crate::fsutil::create_new(&dir.join(format!("{kind_id}.toml")), text.as_bytes()).map_err(|e| e.to_string())?;
+    Ok(())
+}
+
+/// A set of a catalogue entry that names what to copy (TEX-067): the pairs of `copy` from the
+/// fetched files into the set (files and folders of any type, logos included), Shale's wrapper
+/// files in `tex/`, and the entry's `.ins` files run with plain `pdftex` in their folders.
+fn lay_out(entry: &Entry, src: &Path, out: &Path, req: &Request, handle: &Handle, notify: &dyn Fn()) -> Result<(), String> {
+    for [from, to] in &entry.upstream.copy {
+        check_cancelled(handle)?;
+        let (from_path, to_path) = (src.join(from), out.join(to));
+        let meta = std::fs::symlink_metadata(&from_path).map_err(|_| format!("{from} is not in the templates of “{}”: it was not imported", entry.name()))?;
+        if meta.is_dir() {
+            std::fs::create_dir_all(&to_path).map_err(|e| format!("{to} could not be made ({e})"))?;
+            archive::copy_folder(&from_path, &to_path)?;
+        } else if meta.is_file() && meta.len() <= archive::MAX_FILE {
+            if let Some(parent) = to_path.parent() {
+                std::fs::create_dir_all(parent).map_err(|e| format!("{to} could not be made ({e})"))?;
+            }
+            crate::fsutil::copy_new(&from_path, &to_path).map_err(|e| format!("{from} could not be copied ({e})"))?;
+        } else {
+            return Err(format!("{from} is a link, a special file or larger than {} MB: refused", archive::MAX_FILE >> 20));
         }
     }
-    let meta = SetMeta { name: name.clone(), version: version.clone(), imported_at: crate::mail::store::today_string(), source, logo_file: logo_file.clone() };
-    let meta_text = toml::to_string_pretty(&meta).map_err(|e| e.to_string())?;
-    crate::fsutil::create_new(&out.join("set.toml"), meta_text.as_bytes()).map_err(|e| e.to_string())?;
-    let settings = SetSettings { accent: builtin.map(|b| b.accent.to_string()).unwrap_or_default(), ..SetSettings::default() };
-    sets::save_settings(out, &settings)?;
-    let readme = builtin.map_or(UNKNOWN_README, |b| b.readme);
-    crate::fsutil::create_new(&out.join("README.md"), readme.as_bytes()).map_err(|e| e.to_string())?;
-    Ok(Imported { id, name, version, kinds: kinds.len(), replaced: false, logo_needed: logo_file.is_some() })
+    for (name, text) in &entry.wrappers {
+        crate::fsutil::create_new(&out.join("tex").join(name), text.as_bytes()).map_err(|e| format!("{name} could not be written ({e})"))?;
+    }
+    if !entry.upstream.ins.is_empty() {
+        let engine = req.engine.as_ref().ok_or("these templates need docstrip to make their class files, and no TeX is usable: install or choose one in this page first")?;
+        handle.stage(Stage::Generate);
+        notify();
+        for ins in &entry.upstream.ins {
+            check_cancelled(handle)?;
+            let path = out.join(ins);
+            let name = path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
+            if !valid_ins_name(&name) || !path.is_file() {
+                return Err(format!("{ins} cannot be run through docstrip (it is not there, or an odd file name)"));
+            }
+            docstrip(engine, "pdftex", handle, path.parent().unwrap_or(out), &name)?;
+        }
+    }
+    Ok(())
 }
 
 // ---------------------------------------------------------------- placing it

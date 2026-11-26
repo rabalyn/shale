@@ -1,0 +1,6 @@
+name = "TU Darmstadt (tuda-ci)"
+repo = "https://github.com/tudace/tuda_latex_templates"
+commit = "e933be93b07008edc9ce77e33b877d15489a476f"
+sha256 = "477060aeb6e459d661baac1942e83a2bd45e7dd9cdfdff9c3c24f72006b5c6d3"
+expect = "pass"
+notes = "tuda-ci 4.06, the version Shale was tested with (tests/tex-env/tex-env.sh pins the same commit and checksum). No copy list: the class files are found in the archive, made with docstrip when there are only .dtx and .ins, and copied without sources, examples and docs."
