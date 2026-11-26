@@ -154,6 +154,8 @@ pub const CHECKED: &[(&str, &str)] = &[
     ("amsmath", "amsmath.sty"),
     ("amsfonts", "amssymb.sty"),
     ("xltabular", "xltabular.sty"),
+    // the abbreviations and the glossary of a thesis (TEX-050)
+    ("glossaries-extra", "glossaries-extra.sty"),
 ];
 
 /// The packages of `packages.txt` a document needs besides what every document has, by what it is:

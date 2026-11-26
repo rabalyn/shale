@@ -17,6 +17,8 @@ pub(crate) enum Peek {
     Citation(String),
     /// a label that exists
     Reference(Kind, String),
+    /// an abbreviation or a term of the glossary that a block defines: its name and its long form or description
+    Term { name: String, text: String },
     /// what is wrong with it
     Problem(String),
 }
@@ -31,7 +33,7 @@ pub(crate) struct CiteMark {
     pub peek: Peek,
 }
 
-/// The marks of `text` for the document `view` describes, in the order of the text. Nothing is
+/// The marks of `text` for the document `view` describes, in the order of the text (an abbreviation or a term is fine when a block defines it, TEX-050). Nothing is
 /// marked without a bibliography for the keys (the group is plain text then, ADR-0039 §4 rule 5);
 /// a bare `@word` that is no key is no citation and is not marked (rule 4).
 pub(crate) fn marks(text: &str, view: &View) -> Vec<CiteMark> {
@@ -55,7 +57,10 @@ pub(crate) fn marks(text: &str, view: &View) -> Vec<CiteMark> {
                                 out.push(CiteMark { range: item.range, ok: false, peek: Peek::Problem(format!("There is no label {{#{}:{id}}} in the document", kind.prefix())) });
                             }
                         }
-                        Target::Reference { .. } => {}
+                        Target::Reference { kind, id } => match view.glossary.get(kind, &id) {
+                            Some(term) => out.push(CiteMark { range: item.range, ok: true, peek: Peek::Term { name: term.name.clone(), text: term.text.clone() } }),
+                            None => out.push(CiteMark { range: item.range, ok: false, peek: Peek::Problem(format!("There is no entry {}:{id} in the abbreviations and glossary blocks", kind.prefix())) }),
+                        },
                     }
                 }
             }
@@ -134,6 +139,10 @@ pub(crate) fn peek_ui(ui: &mut Ui, mark: &CiteMark, view: &View) {
                     ui.label(egui::RichText::new(&entry.caption).color(palette.text));
                 }
             }
+        }
+        Peek::Term { name, text } => {
+            ui.label(egui::RichText::new(name).strong().color(palette.link));
+            ui.label(egui::RichText::new(text).color(palette.text));
         }
         Peek::Problem(why) => {
             ui.label(egui::RichText::new(why).color(palette.link_missing));

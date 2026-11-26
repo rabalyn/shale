@@ -54,6 +54,7 @@ fn with_links(view: &View, text: &str) -> String {
             Shown::Label => {}
             Shown::Citation { text, keys, .. } => out.push_str(&keys.first().map_or_else(|| super::body::escape(&html(text)), |k| link(cite_id(k), text))),
             Shown::Reference { text, targets, .. } => out.push_str(&targets.first().map_or_else(|| super::body::escape(&html(text)), |(k, id)| link(label_id(*k, id), text))),
+            Shown::Term { text, tip } => out.push_str(&format!("<abbr class=\"thesis-term\" title=\"{}\">{}</abbr>", super::body::escape(&html(tip)), super::body::escape(&html(text)))),
             Shown::Broken { .. } => out.push_str(&text[span.range.clone()]),
         }
         at = span.range.end;
@@ -106,6 +107,10 @@ fn wrapped(view: &View, text: &str) -> String {
     for e in view.labels.entries.iter().filter(|e| e.kind == Kind::Section && e.source == view.index) {
         edits.push(Replace { first: e.line, last: e.line, text: format!("\n<a id=\"{}\"></a>\n\n{}", label_id(Kind::Section, &e.id), lines[e.line]) });
     }
+    // the blocks that define the abbreviations and the glossary are no text: the lists print them (PDF-041)
+    for b in crate::thesis::glossary::blocks(text) {
+        edits.push(Replace { first: b.lines.start, last: b.lines.end - 1, text: String::new() });
+    }
     // the markers: the lists where they stand, and none for a list with nothing in it
     let blocks = view.blocks(text);
     let fenced = crate::markdown::fenced_code_lines(text);
@@ -139,6 +144,11 @@ fn list(view: &View, what: Marker) -> String {
                 .map(|r| format!("<p class=\"bib-entry\" id=\"{}\">{}{}</p>", cite_id(&r.key), r.label.as_ref().map_or(String::new(), |l| format!("<span class=\"bib-label\">{}</span> ", html(l))), html(&r.text)))
                 .collect();
             format!("\n## {}\n\n<div class=\"shale-bibliography\">\n{}\n</div>\n", view.lang.bibliography_heading(), entries.join("\n"))
+        }
+        Marker::ListOfAbbreviations | Marker::ListOfGlossary => {
+            let kind = if what == Marker::ListOfAbbreviations { Kind::Abbreviation } else { Kind::Glossary };
+            let items: Vec<String> = view.glossary.list(kind).into_iter().map(|t| format!("<dt>{}</dt><dd>{}</dd>", html(&t.name), html(&t.text))).collect();
+            format!("\n## {}\n\n<dl class=\"shale-list\">\n{}\n</dl>\n", view.lang.list_heading(kind), items.join("\n"))
         }
         Marker::ListOfFigures | Marker::ListOfTables => {
             let kind = if what == Marker::ListOfFigures { Kind::Figure } else { Kind::Table };

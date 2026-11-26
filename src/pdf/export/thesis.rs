@@ -72,11 +72,13 @@ impl Thesis {
                 Shown::Label => {}
                 Shown::Citation { text, keys, .. } => mark(text, keys.first().map(|k| format!("\u{1}cite:{k}"))),
                 Shown::Reference { text, targets, .. } => mark(text, targets.first().map(|(k, id)| landing_key(*k, id))),
+                Shown::Term { text, .. } => mark(text, None),
                 Shown::Broken { .. } => out.push_str(&text[span.range.clone()]),
             }
             at = span.range.end;
         }
         out.push_str(&text[at..]);
+        let out = without_glossary_blocks(out, text);
         (Thesis { view, marks, landings: HashMap::new(), float: Float::default(), lists: Vec::new(), boxes: Vec::new() }, out)
     }
 
@@ -98,6 +100,22 @@ impl Thesis {
     fn mark_at(&self, digits: &str) -> Option<&Mark> {
         digits.parse::<usize>().ok().and_then(|n| self.marks.get(n))
     }
+}
+
+/// `marked` (the note's `text` with the marks put in) with the lines of its abbreviations and glossary
+/// blocks emptied: the blocks define the lists and are no text of the document (PDF-041). Lines stay lines.
+fn without_glossary_blocks(marked: String, text: &str) -> String {
+    let blocks = crate::thesis::glossary::blocks(text);
+    if blocks.is_empty() {
+        return marked;
+    }
+    let mut lines: Vec<&str> = marked.split('\n').collect();
+    for n in blocks.iter().flat_map(|b| b.lines.clone()) {
+        if let Some(line) = lines.get_mut(n) {
+            *line = "";
+        }
+    }
+    lines.join("\n")
 }
 
 /// The key and the number of the numbered equation on `lines`: `(key, "(2.1)")`.
@@ -280,7 +298,60 @@ impl Writer<'_> {
             Marker::Bibliography => self.bibliography(&view, base),
             Marker::ListOfFigures => self.reserve_float_list(&view, Kind::Figure, base),
             Marker::ListOfTables => self.reserve_float_list(&view, Kind::Table, base),
+            Marker::ListOfAbbreviations => self.glossary_list(&view, Kind::Abbreviation, base),
+            Marker::ListOfGlossary => self.glossary_list(&view, Kind::Glossary, base),
         }
+    }
+
+    /// An unnumbered heading of a list in the size of a chapter's, for the contents to point at.
+    fn list_title(&mut self, title: &str, base: f32) -> Dest {
+        let opts = self.opts;
+        let scale = opts.heading_sizes.map_or_else(|| crate::editor::heading_scale(1), |s| s[0] / base);
+        if self.y > self.top + 0.5 {
+            self.y += base * 0.8;
+        }
+        self.need(base * scale * 2.0 + base * 3.0);
+        let at = Dest { page: self.page, y: self.y };
+        let mut head = Piece::plain(title, base * scale, opts.heading_color.unwrap_or(Rgba(0, 0, 0, 255)), opts.heading_bold).in_font(opts.headings());
+        head.bold = opts.heading_bold;
+        let (x, cw) = (self.left, self.cw());
+        self.paragraph(&[head], x, cw);
+        self.y += base * 0.4;
+        at
+    }
+
+    /// The list of abbreviations or the glossary (PDF-041): the heading of the document's language,
+    /// then every entry of the blocks sorted by name, the short form or the term in a column of its
+    /// own and the long form or the description beside it. A name too wide for the column makes the
+    /// entry one paragraph with the name in bold.
+    fn glossary_list(&mut self, view: &ThesisView, kind: Kind, base: f32) -> Option<Dest> {
+        let terms = view.glossary.list(kind);
+        if terms.is_empty() {
+            return None;
+        }
+        let at = self.list_title(view.lang.list_heading(kind), base);
+        let opts = self.opts;
+        let (x, cw) = (self.left, self.cw());
+        let widest = terms.iter().map(|t| crate::pdf::write::text_width(opts.font, base, &t.name)).fold(0.0, f32::max);
+        let columns = widest <= cw * 0.4;
+        let indent = if columns { widest + base * 0.9 } else { 0.0 };
+        let ink = Rgba(30, 30, 30, 255);
+        for t in terms {
+            let pieces = if columns {
+                vec![Piece::plain(&t.text, base, ink, false).in_font(opts.font)]
+            } else {
+                vec![Piece::plain(&t.name, base, ink, true).in_font(opts.font), Piece::plain(&format!(" – {}", t.text), base, ink, false).in_font(opts.font)]
+            };
+            let first = wrap_pieces(&pieces, cw - indent).first().map_or(base * 1.45, |l| self.line_height(l));
+            self.need(first);
+            if columns {
+                let y = self.y + base * 1.08;
+                self.p().text(TextStyle::plain(opts.font, base, ink), x, y, &t.name);
+            }
+            self.paragraph(&pieces, x + indent, cw - indent);
+            self.y += base * 0.3;
+        }
+        Some(at)
     }
 
     /// The bibliography: an unnumbered heading in the language of the document and the entries as
@@ -290,18 +361,9 @@ impl Writer<'_> {
         if refs.is_empty() {
             return None;
         }
+        let at = self.list_title(view.lang.bibliography_heading(), base);
         let opts = self.opts;
-        let scale = opts.heading_sizes.map_or_else(|| crate::editor::heading_scale(1), |s| s[0] / base);
-        if self.y > self.top + 0.5 {
-            self.y += base * 0.8;
-        }
-        self.need(base * scale * 2.0 + base * 3.0);
-        let at = Dest { page: self.page, y: self.y };
-        let mut head = Piece::plain(view.lang.bibliography_heading(), base * scale, opts.heading_color.unwrap_or(Rgba(0, 0, 0, 255)), opts.heading_bold).in_font(opts.headings());
-        head.bold = opts.heading_bold;
         let (x, cw) = (self.left, self.cw());
-        self.paragraph(&[head], x, cw);
-        self.y += base * 0.4;
         let label_w = refs.iter().filter_map(|r| r.label.as_deref()).map(|l| crate::pdf::write::text_width(opts.font, base, l)).fold(0.0, f32::max);
         let indent = if label_w > 0.0 { label_w + base * 0.6 } else { 0.0 };
         let ink = Rgba(30, 30, 30, 255);

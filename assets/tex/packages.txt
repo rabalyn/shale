@@ -75,3 +75,7 @@ pdfcol
 tikzfill
 urcls
 ulem
+glossaries
+glossaries-extra
+glossaries-english
+glossaries-german

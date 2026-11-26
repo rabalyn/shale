@@ -113,3 +113,13 @@ fn site_077_the_export_warns_of_what_does_not_resolve_and_a_note_without_the_syn
     let (p, warnings) = thesis_page("Mail ada@host.org costs $5.\n");
     assert!(p.contains("ada@host.org") && warnings.is_empty(), "{p} {warnings:?}");
 }
+
+// spec: PDF-041, SITE-077
+#[test]
+fn site_077_abbreviations_are_words_with_a_title_the_blocks_are_gone_and_the_marker_prints_the_list() {
+    let note = "---\nlanguage: de\n---\n```abbreviations\nml: ML | Maschinelles Lernen\ncpu: CPU | Central Processing Unit\n```\n\nErst @abbr:ml, dann @abbr:ml und [-@abbr:cpu].\n\n<!-- shale: list-of-abbreviations -->\n\nEnde.\n";
+    let (p, _) = thesis_page(note);
+    assert!(p.contains("Erst <abbr class=\"thesis-term\" title=\"Maschinelles Lernen\">Maschinelles Lernen (ML)</abbr>, dann <abbr class=\"thesis-term\" title=\"Maschinelles Lernen\">ML</abbr> und"), "{p}");
+    assert!(p.contains("## Abkürzungsverzeichnis") && p.find("<dt>CPU</dt><dd>Central Processing Unit</dd>").unwrap() < p.find("<dt>ML</dt>").unwrap(), "{p}");
+    assert!(!p.contains("```") && !p.contains("ml: ML") && !p.contains("shale: list"), "{p}");
+}
