@@ -1390,7 +1390,7 @@ key or a passphrase, never looks a key up on the network by itself, and tells yo
   most notes with the tag and rarely elsewhere) and suggests those tags when an import contains
   several of these words. It is plain counting: the same notes always give the same suggestions.
   It is learned again in the background now and then and kept in `.shale/tag-words.json` in the
-  vault.
+  vault (once the vault has a `.shale/` folder of its own; a folder that is only opened gets none).
 
 ## Settings that travel with the vault
 
