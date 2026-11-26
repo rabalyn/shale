@@ -165,6 +165,8 @@ fn templates_step(ui: &mut Ui, st: &mut TexState, acts: &mut Vec<Act>) {
     crate::theme::hint(ui, format!("tuda-ci 4.06 from GitHub ({PRESET_REPO} at {}), the version Shale was tested with.", PRESET_COMMIT.chars().take(7).collect::<String>()));
     crate::clickable::pointer(ui.radio_value(&mut st.setup.choice, Choice::Ctan, "The newest version from CTAN"));
     crate::theme::hint(ui, "Whatever CTAN has today: newer, but Shale was not tested with it.");
+    crate::clickable::pointer(ui.radio_value(&mut st.setup.choice, Choice::Thesis, "A thesis outside the TU Darmstadt (KOMA-Script)"));
+    crate::theme::hint(ui, "Shale's own templates for a thesis (book or report): no download, no logo needed.");
     crate::clickable::pointer(ui.radio_value(&mut st.setup.choice, Choice::File, "From a file or a folder (a .zip or .tar.gz, or a folder of templates)"));
     if st.setup.choice == Choice::File {
         ui.add(egui::TextEdit::singleline(&mut st.setup.file).hint_text("~/Downloads/templates.zip").desired_width(380.0));

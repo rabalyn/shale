@@ -189,6 +189,33 @@ fn a_folder_has_the_engine_choice_and_only_the_kinds_that_can_hold_a_book() {
     }
 }
 
+// spec: TEX-051, TEX-016, BOOK-013
+#[test]
+fn tex_051_the_kinds_of_the_thesis_set_are_in_the_export_dialog_of_a_note_and_of_a_folder_with_the_fields_of_the_title_page() {
+    let mut t = T::new("dlg-thesis-set", usable());
+    super::thesis_set_tests::import_thesis(&t.dir);
+    open_on(&mut t, "Plan.md", "---\nauthor: Ada\nsupervisor: Prof. Babbage\n---\n# Plan\n");
+    click(&mut t, "engine:latex");
+    let tex = dialog(&t).tex.as_ref().unwrap();
+    assert_eq!((tex.current_set().unwrap().id.as_str(), tex.kind.as_str()), ("thesis", "thesis-book"), "the only set, with its first kind");
+    assert_eq!((tex.values["author"].as_str(), tex.values["supervisor"].as_str()), ("Ada", "Prof. Babbage"), "the fields come from the note's properties");
+    for want in ["Template set", "Kind", "Title", "Subtitle", "Author", "Supervisor", "Institution (university, faculty, institute)", "Date (empty: today)"] {
+        assert!(t.shows(want), "{want:?} in {:?}", t.painted());
+    }
+    click(&mut t, "kind");
+    assert!(has(&t, "kind:thesis-book") && has(&t, "kind:thesis-report"), "both kinds are offered");
+    click(&mut t, "kind:thesis-report");
+    assert_eq!(dialog(&t).tex.as_ref().unwrap().kind, "thesis-report");
+    // a folder is a book: both kinds can hold it
+    open_on_folder(&mut t);
+    click(&mut t, "engine:latex");
+    for k in ["thesis-report", "thesis-book"] {
+        click(&mut t, "kind");
+        click(&mut t, &format!("kind:{k}"));
+        assert_eq!(dialog(&t).tex.as_ref().unwrap().kind, k, "{k} can hold a folder");
+    }
+}
+
 // spec: BOARD-031, BOOK-013
 #[test]
 fn a_board_has_the_engine_choice_and_only_the_kinds_that_can_hold_a_book() {

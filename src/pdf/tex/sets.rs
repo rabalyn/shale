@@ -67,6 +67,8 @@ pub enum Source {
     Ctan { url: String },
     /// A zip, a .tar.gz or a folder of this computer.
     Local { path: String },
+    /// The files Shale ships (`assets/tex/sets/`): nothing is downloaded (TEX-051).
+    Builtin,
 }
 
 impl Source {
@@ -79,6 +81,7 @@ impl Source {
             }
             Source::Ctan { .. } => "CTAN, the newest version (no checksum)".into(),
             Source::Local { path } => format!("from {path}"),
+            Source::Builtin => "built into Shale, nothing downloaded".into(),
         }
     }
 }
@@ -753,7 +756,8 @@ pub fn compile_with_set(engine: &Engine, set: &SetInfo, main_tex: &str, source: 
     Ok(SetOutput { output, placeholder_logo })
 }
 
-/// The kind the test page compiles: `pub`, else the first article-like one.
+/// The kind the test page compiles: `pub`, else the first article-like one, else the first book
+/// (the thesis set has no article, TEX-051).
 pub fn test_kind(set: &SetInfo) -> Option<&(String, KindManifest)> {
-    set.kinds.iter().find(|(id, _)| id == "pub").or_else(|| set.kinds.iter().find(|(_, k)| k.mapping == Mapping::Article))
+    set.kinds.iter().find(|(id, _)| id == "pub").or_else(|| set.kinds.iter().find(|(_, k)| k.mapping == Mapping::Article)).or_else(|| set.kinds.iter().find(|(_, k)| k.mapping == Mapping::Book))
 }

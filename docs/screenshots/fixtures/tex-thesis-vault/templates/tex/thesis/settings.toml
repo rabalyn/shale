@@ -1,0 +1,10 @@
+# The choices for this template set. Shale keeps this file when the set is updated.
+language = "en"
+accent = ""
+department = ""
+author = ""
+citation_style = "authoryear"
+table_caption = "above"
+figure_caption = "below"
+font = "XCharter"
+font_sans = "Roboto"

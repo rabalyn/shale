@@ -125,6 +125,33 @@ fn the_github_form_checks_its_address_and_the_ctan_and_preset_buttons_start_a_jo
     }
 }
 
+// spec: TEX-024, TEX-051
+#[test]
+fn tex_051_the_thesis_button_imports_shales_own_set_as_a_job_and_the_list_shows_it_and_its_update_works() {
+    let mut t = T::new("sets-thesis-button", nothing_found());
+    assert!(t.shows("Import thesis templates (KOMA-Script)"), "{:?}", t.painted());
+    t.click("Import thesis templates (KOMA-Script)");
+    t.wait_for_job();
+    let n = t.app.tex.notice.clone().unwrap();
+    assert!(n.ok && n.text.contains("Thesis (KOMA-Script) 1.0 was imported: 2 document kinds"), "{n:?}");
+    assert!(t.dir.join("templates/tex/thesis/kinds/thesis-book.toml").is_file());
+    t.app.tex.sets.dirty = true;
+    t.hl.frames(&mut t.app, 3);
+    for want in ["Thesis (KOMA-Script)", "built into Shale, nothing downloaded", "2 document kinds", "no logo needed"] {
+        assert!(t.shows(want), "{want:?} in {:?}", t.painted());
+    }
+    let before = t.app.tex.sets.form.clone();
+    t.click("Choose logo…");
+    assert_eq!(t.app.tex.sets.form, before, "a set that needs no logo has a disabled logo button");
+    // Update set imports it again from Shale: no download, the settings are kept
+    std::fs::write(t.dir.join("templates/tex/thesis/settings.toml"), "author = \"Ada\"\n").unwrap();
+    t.click("Update set");
+    t.wait_for_job();
+    let n = t.app.tex.notice.clone().unwrap();
+    assert!(n.ok && n.text.contains("was updated") && n.text.contains("settings and logo were kept"), "{n:?}");
+    assert_eq!(std::fs::read_to_string(t.dir.join("templates/tex/thesis/settings.toml")).unwrap(), "author = \"Ada\"\n");
+}
+
 // spec: TEX-024, TEX-006
 #[test]
 fn a_running_import_shows_its_progress_and_cancel_asks_the_job_to_stop() {
