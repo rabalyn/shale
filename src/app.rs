@@ -4165,8 +4165,7 @@ pub(crate) mod tests {
         crate::secrets::social_clear(&other.account.server, &other.account.handle);
     }
 
-    pub(crate) const CANVAS: &str =
-        r#"{"nodes":[{"id":"a","type":"text","text":"devices","x":0,"y":0,"width":250,"height":60},{"id":"b","type":"file","file":"Notes and links.md","x":0,"y":200,"width":250,"height":60}],"edges":[{"id":"e","fromNode":"a","toNode":"b"}]}"#;
+    pub(crate) const CANVAS: &str = r#"{"nodes":[{"id":"a","type":"text","text":"devices","x":0,"y":0,"width":250,"height":60},{"id":"b","type":"file","file":"Notes and links.md","x":0,"y":200,"width":250,"height":60}],"edges":[{"id":"e","fromNode":"a","toNode":"b"}]}"#;
 
     /// The user guide with `Maps/Map.canvas`.
     pub(crate) fn app_with_canvas(tag: &str) -> (ShaleApp, test_dir::TestDir) {
