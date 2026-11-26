@@ -1333,7 +1333,8 @@ mod tests {
     // spec: CAL-010
     #[test]
     fn calendar_dialog_controls() {
-        let store = CalendarStore::new(vec![], std::env::temp_dir().join(format!("shale-caldlg-{}", std::process::id())));
+        let dir = test_dir::TestDir::new("caldlg");
+        let store = CalendarStore::new(vec![], dir.to_path_buf());
         let mut d = CalendarDialog::new(vec![], true);
         let mut h = H { ctx: egui::Context::default(), t: 0.0 };
         h.frame(vec![], |ui| show_all(ui, &mut d, &store));
@@ -1401,20 +1402,22 @@ mod tests {
         h.frame(vec![], |ui| show_all(ui, d, store));
     }
 
-    fn edit_setup(sources: Vec<CalendarSource>) -> (CalendarDialog, CalendarStore, H) {
-        let store = CalendarStore::new(vec![], std::env::temp_dir().join(format!("shale-caledit-{}", std::process::id())));
+    fn edit_setup(sources: Vec<CalendarSource>) -> (CalendarDialog, CalendarStore, H, test_dir::TestDir) {
+        let dir = test_dir::TestDir::new("caledit");
+        let store = CalendarStore::new(vec![], dir.to_path_buf());
         let mut d = CalendarDialog::new(sources, true);
         let mut h = H { ctx: egui::Context::default(), t: 0.0 };
         h.frame(vec![], |ui| show_all(ui, &mut d, &store));
-        (d, store, h)
+        (d, store, h, dir)
     }
 
     // spec: CAL-032
     #[test]
     fn cal_032_the_edit_form_opens_and_cancel_changes_nothing_and_local_calendars_have_no_edit_button() {
-        let store0 = CalendarStore::new(vec![], std::env::temp_dir().join(format!("shale-caledit0-{}", std::process::id())));
+        let dir = test_dir::TestDir::new("caledit0");
+        let store0 = CalendarStore::new(vec![], dir.to_path_buf());
         let local = store0.new_local_source("Home", &[]);
-        let (mut d, store, mut h) = edit_setup(vec![local, dav_src("w", "https://dav.example.com/cal/w/", "ada", "old")]);
+        let (mut d, store, mut h, _dir) = edit_setup(vec![local, dav_src("w", "https://dav.example.com/cal/w/", "ada", "old")]);
         assert!(!d.rects.iter().any(|r| r.0 == "edit:0"), "a local calendar has no Edit button");
         assert!(!d.rects.iter().any(|r| r.0 == "edit-url"), "no form before Edit");
         h.click(rect(&d.rects, "edit:1"), |ui| show_all(ui, &mut d, &store));
@@ -1436,7 +1439,7 @@ mod tests {
     // spec: CAL-032
     #[test]
     fn cal_032_save_changes_address_user_and_password_and_an_empty_password_keeps_the_saved_one() {
-        let (mut d, store, mut h) = edit_setup(vec![dav_src("w", "https://dav.example.com/cal/w/", "ada", "old")]);
+        let (mut d, store, mut h, _dir) = edit_setup(vec![dav_src("w", "https://dav.example.com/cal/w/", "ada", "old")]);
         // empty password: the saved one stays; the address changes
         h.click(rect(&d.rects, "edit:0"), |ui| show_all(ui, &mut d, &store));
         h.frame(vec![], |ui| show_all(ui, &mut d, &store));
@@ -1466,7 +1469,7 @@ mod tests {
     // spec: CAL-032
     #[test]
     fn cal_032_a_changed_account_goes_to_the_calendars_of_the_same_server_and_user_only() {
-        let (mut d, store, mut h) = edit_setup(vec![
+        let (mut d, store, mut h, _dir) = edit_setup(vec![
             dav_src("a", "https://dav.example.com/cal/a/", "ada", "old"),
             dav_src("b", "https://DAV.example.com:443/cal/b/", "ada", "old"),
             dav_src("other-server", "https://dav.other.org/cal/c/", "ada", "old"),
@@ -1488,7 +1491,7 @@ mod tests {
     // spec: CAL-032
     #[test]
     fn cal_032_a_bad_address_is_refused_and_the_form_stays() {
-        let (mut d, store, mut h) = edit_setup(vec![dav_src("w", "https://dav.example.com/cal/w/", "ada", "old")]);
+        let (mut d, store, mut h, _dir) = edit_setup(vec![dav_src("w", "https://dav.example.com/cal/w/", "ada", "old")]);
         h.click(rect(&d.rects, "edit:0"), |ui| show_all(ui, &mut d, &store));
         h.frame(vec![], |ui| show_all(ui, &mut d, &store));
         retype(&mut h, &mut d, &store, "edit-url", "http://dav.example.com/cal/w/");
@@ -1546,9 +1549,8 @@ mod tests {
     // spec: CAL-005, CAL-008, CAL-031
     #[test]
     fn event_dialog_fields() {
-        let dir = std::env::temp_dir().join(format!("shale-evdlg-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&dir);
-        let mut store = CalendarStore::new(vec![], dir);
+        let dir = test_dir::TestDir::new("evdlg");
+        let mut store = CalendarStore::new(vec![], dir.to_path_buf());
         let src = store.new_local_source("Home", &[]);
         store.set_sources(vec![src.clone()]);
         let day = t::days_from_civil(2026, 11, 13);
@@ -1623,9 +1625,8 @@ mod tests {
             ("DELETE", _) => (204, String::new()),
             _ => (404, String::new()),
         });
-        let dir = std::env::temp_dir().join(format!("shale-evdlg-dav-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&dir);
-        let mut store = CalendarStore::new(vec![], dir);
+        let dir = test_dir::TestDir::new("evdlg-dav");
+        let mut store = CalendarStore::new(vec![], dir.to_path_buf());
         let local = store.new_local_source("Home", &[]);
         let dav = |id: &str, name: &str| CalendarSource {
             id: id.into(),
@@ -1699,9 +1700,8 @@ mod tests {
     // spec: CAL-013, CAL-007, CAL-014
     #[test]
     fn event_dialog_repeats_skipped_dates_reminders_and_the_other_fields() {
-        let dir = std::env::temp_dir().join(format!("shale-evdlg-series-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&dir);
-        let mut store = CalendarStore::new(vec![], dir);
+        let dir = test_dir::TestDir::new("evdlg-series");
+        let mut store = CalendarStore::new(vec![], dir.to_path_buf());
         let src = store.new_local_source("Home", &[]);
         store.set_sources(vec![src.clone()]);
         let day = t::days_from_civil(2026, 11, 13); // a Friday
@@ -1838,9 +1838,8 @@ mod tests {
     // spec: CAL-015
     #[test]
     fn date_fields_have_a_month_to_pick_from() {
-        let dir = std::env::temp_dir().join(format!("shale-evdlg-pick-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&dir);
-        let mut store = CalendarStore::new(vec![], dir);
+        let dir = test_dir::TestDir::new("evdlg-pick");
+        let mut store = CalendarStore::new(vec![], dir.to_path_buf());
         let src = store.new_local_source("Home", &[]);
         store.set_sources(vec![src.clone()]);
         let day = t::days_from_civil(2026, 11, 13);
@@ -1921,7 +1920,8 @@ mod tests {
         if std::process::Command::new("curl").arg("--version").output().is_err() {
             return;
         }
-        let store = CalendarStore::new(vec![], std::env::temp_dir().join(format!("shale-caldlg-unreachable-{}", std::process::id())));
+        let dir = test_dir::TestDir::new("caldlg-unreachable");
+        let store = CalendarStore::new(vec![], dir.to_path_buf());
         let mut d = CalendarDialog::new(vec![], true);
         // nothing listens on port 1 of this computer: the connection is refused
         d.dav_url = "http://127.0.0.1:1/".into();
@@ -1937,7 +1937,8 @@ mod tests {
         if std::process::Command::new("curl").arg("--version").output().is_err() {
             return;
         }
-        let store = CalendarStore::new(vec![], std::env::temp_dir().join(format!("shale-job034-{}", std::process::id())));
+        let dir = test_dir::TestDir::new("job034");
+        let store = CalendarStore::new(vec![], dir.to_path_buf());
         let busy = store.busy.clone();
         let (base, entered, release) = held_discovery();
         let mut d = CalendarDialog::new(vec![], true);
@@ -1969,7 +1970,8 @@ mod tests {
         if std::process::Command::new("curl").arg("--version").output().is_err() {
             return;
         }
-        let store = CalendarStore::new(vec![], std::env::temp_dir().join(format!("shale-job034-close-{}", std::process::id())));
+        let dir = test_dir::TestDir::new("job034-close");
+        let store = CalendarStore::new(vec![], dir.to_path_buf());
         let busy = store.busy.clone();
         let (base, entered, release) = held_discovery();
         let mut d = CalendarDialog::new(vec![], true);
@@ -1997,7 +1999,8 @@ mod tests {
             sync_minutes: 15,
             kind: SourceKind::Caldav { url: "https://dav.example.com/w/".into(), username: "ada".into(), password: Default::default() },
         };
-        let store = CalendarStore::new(vec![src.clone()], std::env::temp_dir().join(format!("shale-job033-view-{}", std::process::id())));
+        let dir = test_dir::TestDir::new("job033-view");
+        let store = CalendarStore::new(vec![src.clone()], dir.to_path_buf());
         let mut d = CalendarDialog::new(vec![src], true);
         let ctx = egui::Context::default();
         let mut t = 0.0;

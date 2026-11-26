@@ -1945,16 +1945,13 @@ mod tests {
         assert_eq!(KnownStamps::default().get(Path::new("a.md")), None);
     }
 
-    fn temp_vault(tag: &str) -> PathBuf {
-        let d = std::env::temp_dir().join(format!("shale-test-{tag}-{}", std::process::id()));
-        let _ = fs::remove_dir_all(&d);
-        fs::create_dir_all(&d).unwrap();
-        d
+    fn temp_vault(tag: &str) -> test_dir::TestDir {
+        test_dir::TestDir::new(&format!("test-{tag}"))
     }
 
     /// The sample vault plus `Plain.excalidraw` (label "see [[Ideas]]", a `link` field to the
     /// garden plan by path) and `Plugin.excalidraw.md` (the same, in the plugin's format).
-    fn vault_with_drawings(tag: &str) -> (PathBuf, Vault) {
+    fn vault_with_drawings(tag: &str) -> (test_dir::TestDir, Vault) {
         let d = temp_vault(tag);
         write_sample_vault(&d).unwrap();
         let mut scene = crate::drawing::Scene::parse(&crate::drawing::SAMPLE_SCENE.replace("\"Idea\"", "\"see [[Ideas]]\"")).unwrap();
@@ -1972,7 +1969,7 @@ mod tests {
     // spec: DRAW-007
     #[test]
     fn both_link_forms_of_the_plugin_resolve_to_its_drawing_also_as_embeds() {
-        let (d, v) = vault_with_drawings("plugin-link-forms");
+        let (_d, v) = vault_with_drawings("plugin-link-forms");
         let text = "[[Plugin.excalidraw]] [[Plugin.excalidraw.md]] ![[Plugin.excalidraw]] ![[Plugin.excalidraw.md|300]]";
         let links = crate::markdown::find_links(text);
         assert_eq!(links.iter().map(|l| l.embed).collect::<Vec<_>>(), [false, false, true, true]);
@@ -1980,7 +1977,6 @@ mod tests {
             assert_eq!(v.resolve(&l.target, Some(Path::new("Ideas.md"))), Some(PathBuf::from("Plugin.excalidraw.md")), "{}", l.target);
         }
         assert_eq!(v.resolve("Plain.excalidraw", None), Some(PathBuf::from("Plain.excalidraw")), "a plain drawing by its name");
-        let _ = fs::remove_dir_all(&d);
     }
 
     // spec: DRAW-016
@@ -2010,7 +2006,6 @@ mod tests {
         v.rescan();
         assert!(v.backlinks(Path::new("Daily log.md")).iter().any(|(p, _)| p == Path::new("Plain.excalidraw")));
         assert!(!v.backlinks(Path::new("Ideas.md")).iter().any(|(p, _)| p == Path::new("Plain.excalidraw")));
-        let _ = fs::remove_dir_all(&d);
     }
 
     // spec: DRAW-017
@@ -2040,7 +2035,6 @@ mod tests {
         assert_eq!(link("Plugin.excalidraw.md"), serde_json::json!("[[Archive/Garden plan]]"));
         assert_eq!(done.canvases, vec![PathBuf::from("Overview.canvas")]);
         assert_eq!(fs::read_to_string(d.join("Overview.canvas")).unwrap(), canvas_before);
-        let _ = fs::remove_dir_all(&d);
     }
 
     // spec: LINK-002, LINK-003, LINK-007, VAULT-002
@@ -2060,7 +2054,6 @@ mod tests {
         assert!(srcs.contains(&"Welcome.md".to_string()));
         assert!(srcs.contains(&"Daily log.md".to_string()));
         assert!(srcs.contains(&"Projects/Garden plan.md".to_string()));
-        let _ = fs::remove_dir_all(&d);
     }
 
     // spec: LINK-007
@@ -2085,7 +2078,6 @@ mod tests {
         assert_eq!(out[0].2, Some(PathBuf::from("Linked only.md")));
         assert_eq!(out[1].1, "Not there");
         assert_eq!(out[1].2, None);
-        let _ = fs::remove_dir_all(&d);
     }
 
     // spec: TASK-003
@@ -2098,7 +2090,6 @@ mod tests {
         assert!(tasks.len() >= 8);
         assert!(tasks.iter().any(|(_, t)| t.done));
         assert!(tasks.iter().any(|(_, t)| t.due.is_some()));
-        let _ = fs::remove_dir_all(&d);
     }
 
     // spec: VAULT-011, VAULT-013, VAULT-017
@@ -2126,7 +2117,6 @@ mod tests {
         assert!(!v.exists("Reading list", None));
         assert!(d.join(&gone).exists());
         assert_eq!(gone, Path::new(".trash").join(crate::mail::store::today_string()).join("Reading list.md"));
-        let _ = fs::remove_dir_all(&d);
     }
 
     // spec: VAULT-002
@@ -2148,10 +2138,9 @@ mod tests {
             assert_eq!(kind_of(Path::new(name)), kind, "{name}");
         }
         // and the vault lists every file with that kind
-        let (v, d) = vault_with("kinds", &[("a.md", "x"), ("b.excalidraw", "{}"), ("c.excalidraw.md", "x"), ("d.canvas", "{}"), ("e.pdf", "x")]);
+        let (v, _d) = vault_with("kinds", &[("a.md", "x"), ("b.excalidraw", "{}"), ("c.excalidraw.md", "x"), ("d.canvas", "{}"), ("e.pdf", "x")]);
         let kinds: Vec<(String, FileKind)> = v.files.iter().map(|f| (rel_to_string(&f.rel), f.kind)).collect();
         assert_eq!(kinds, vec![("a.md".into(), FileKind::Note), ("b.excalidraw".into(), FileKind::Drawing), ("c.excalidraw.md".into(), FileKind::Drawing), ("d.canvas".into(), FileKind::Drawing), ("e.pdf".into(), FileKind::Other)]);
-        let _ = fs::remove_dir_all(&d);
     }
 
     // spec: VAULT-011
@@ -2173,7 +2162,6 @@ mod tests {
         assert!(v.create_file(Path::new("Name.md"), "other").is_err());
         assert_eq!(fs::read_to_string(d.join("Name.md")).unwrap(), "note");
         assert_eq!(fs::read_to_string(d.join("Name 1.md")).unwrap(), "made");
-        let _ = fs::remove_dir_all(&d);
     }
 
     // spec: LINK-011
@@ -2185,11 +2173,10 @@ mod tests {
         let (nodes, edges) = v.graph(true);
         assert!(nodes.iter().any(|n| n.rel.is_none() && n.label == "Reading list"));
         assert!(edges.len() >= 5);
-        let _ = fs::remove_dir_all(&d);
     }
 
     /// A vault with a note linking outside media, a library folder next to it and a loose file.
-    fn outside_fixture(tag: &str) -> (Vault, PathBuf, PathBuf) {
+    fn outside_fixture(tag: &str) -> (Vault, test_dir::TestDir, PathBuf) {
         let d = temp_vault(tag);
         fs::create_dir_all(d.join("vault")).unwrap();
         fs::create_dir_all(d.join("Videos/2024")).unwrap();
@@ -2201,7 +2188,8 @@ mod tests {
         fs::write(d.join("vault/Real note.md"), "x").unwrap();
         let mut v = Vault::open(&d.join("vault")).unwrap();
         v.set_libraries(&[Library { name: "Videos".into(), path: d.join("Videos") }]);
-        (v, d.clone(), d.join("loose.png"))
+        let loose = d.join("loose.png");
+        (v, d, loose)
     }
 
     // spec: MEDIA-014, MEDIA-015
@@ -2227,7 +2215,6 @@ mod tests {
         assert!(matches!(v.resolve_media("@videos/2024/b.mp4", Some(from)), Shown::Outside(Outside::Missing { .. })));
         v.set_libraries(&[]);
         assert_eq!(v.resolve_media("@Videos/2024/b.mp4", Some(from)), Shown::Outside(Outside::NoLibrary("Videos".into())));
-        let _ = fs::remove_dir_all(&d);
     }
 
     // spec: MEDIA-024
@@ -2268,7 +2255,6 @@ mod tests {
         assert!(matches!(answered("@Videos/gone.mp3"), Shown::Outside(Outside::Missing { .. })));
         let uri = crate::media::testdata::file_address(&loose);
         assert_eq!(answered(&uri), Shown::Outside(Outside::Found { abs: loose, kind: crate::media::Kind::Image }));
-        let _ = fs::remove_dir_all(&d);
     }
 
     // spec: MEDIA-014
@@ -2286,7 +2272,6 @@ mod tests {
         assert_eq!((gone.file(&v), gone.notice()), (None, Some(format!("Not found: {}", d.join("Videos").join("gone.mp3").display()))));
         assert_eq!(v.resolve_media("@Music/a.mp3", from).notice().as_deref(), Some("Library “Music” is not set up on this device"));
         assert_eq!(v.resolve_media("nothing", from).notice(), None);
-        let _ = fs::remove_dir_all(&d);
     }
 
     // spec: MEDIA-018, LINK-004
@@ -2313,13 +2298,12 @@ mod tests {
         assert_eq!(edges.len(), 1, "only the link to the real note");
         // backlinks: nothing in the vault is linked by them
         assert!(v.backlinks(Path::new("Real note.md")).iter().all(|b| b.0 == Path::new("Links.md")));
-        let _ = fs::remove_dir_all(&d);
     }
 
     // spec: MEDIA-018, LINK-012
     #[test]
     fn an_outside_link_is_never_offered_for_the_automatic_fix_of_path_links() {
-        let (mut v, d, _) = outside_fixture("media-fix");
+        let (mut v, _d, _) = outside_fixture("media-fix");
         // a file of the same name elsewhere in the vault would be a candidate for a red path link
         fs::write(v.root.join("a.mp4"), b"x").unwrap();
         fs::write(v.root.join("Plan.md"), "x").unwrap();
@@ -2333,7 +2317,6 @@ mod tests {
         let fixed = v.auto_fix_links(Path::new("Fix.md")).unwrap();
         assert_eq!(fixed, 0, "two candidates for the one, none for the outside links");
         assert_eq!(fs::read_to_string(v.root.join("Fix.md")).unwrap(), "![[@Videos/2024/b.mp4]] [[Archive/Plan]]\n![[@Elsewhere/a.mp4]]");
-        let _ = fs::remove_dir_all(&d);
     }
 
     // spec: DEV-007
@@ -2350,7 +2333,6 @@ mod tests {
             let missing: Vec<&str> = nodes.iter().filter(|n| n.rel.is_none()).map(|n| n.label.as_str()).collect();
             assert_eq!(missing, ["Zeta", "Mu", "Alpha", "Kappa", "Beta"]);
         }
-        let _ = fs::remove_dir_all(&d);
     }
 
     // spec: NET-013, VAULT-005
@@ -2380,7 +2362,6 @@ mod tests {
         assert_eq!(scan.notes.keys().collect::<Vec<_>>(), vec![Path::new("Daily log.md")], "only the changed note is read");
         assert_eq!(v.apply_scan(scan), Some(vec![PathBuf::from("Daily log.md")]));
         assert_eq!(v.notes[Path::new("Daily log.md")].text, "changed [[New]]");
-        let _ = fs::remove_dir_all(&d);
     }
 
     // spec: NET-013
@@ -2400,7 +2381,6 @@ mod tests {
         let scan = v.scan_input().run();
         let mut other = Vault::open(&d).unwrap();
         assert!(other.apply_scan(scan).is_none(), "another vault of the same folder");
-        let _ = fs::remove_dir_all(&d);
     }
 
     // spec: NET-013
@@ -2418,7 +2398,6 @@ mod tests {
         assert!(changed.is_empty(), "the older read is not applied");
         assert_eq!(crate::note_props::unstamped(&v.notes[rel].text), "mine");
         assert!(v.rescan().is_empty(), "and the index agrees with the disk");
-        let _ = fs::remove_dir_all(&d);
     }
 
     // spec: VAULT-045, VAULT-046
@@ -2446,7 +2425,6 @@ mod tests {
         assert_eq!(prop("modified").unwrap(), before);
         assert_eq!(prop("priority").unwrap(), "high");
         assert_eq!(prop("created").unwrap(), created);
-        let _ = fs::remove_dir_all(&d);
     }
 
     // spec: VAULT-045
@@ -2469,7 +2447,6 @@ mod tests {
         // a drawing's text is not touched
         v.create_file(Path::new("D.excalidraw.md"), "---\ncreated: 2020\n---\n{}").unwrap();
         assert!(fs::read_to_string(d.join("D.excalidraw.md")).unwrap().contains("created: 2020"), "a drawing is written as it is");
-        let _ = fs::remove_dir_all(&d);
     }
 
     // spec: VAULT-045, VAULT-046
@@ -2488,7 +2465,6 @@ mod tests {
         let base = Stamp::of_bytes(&[0xff, 0xfe, b'x']);
         v.save_checked(Path::new("bin.md"), "text", base).unwrap();
         assert_eq!(fs::read_to_string(d.join("bin.md")).unwrap(), "text", "no disk text to compare: written as it is");
-        let _ = fs::remove_dir_all(&d);
     }
 
     // spec: DATA-002
@@ -2506,7 +2482,6 @@ mod tests {
         assert_eq!(fs::metadata(d.join("N.md")).unwrap().modified().unwrap(), before);
         assert_eq!(v.rescan(), vec![PathBuf::from("N.md")]);
         assert_eq!(v.notes[Path::new("N.md")].text, "bbbb");
-        let _ = fs::remove_dir_all(&d);
     }
 
     // spec: VAULT-005, DATA-002
@@ -2523,10 +2498,9 @@ mod tests {
         let changed = v.rescan();
         assert_eq!(changed, vec![PathBuf::from("Daily log.md")]);
         assert_eq!(v.notes[Path::new("Daily log.md")].links[0].target, "New");
-        let _ = fs::remove_dir_all(&d);
     }
     /// A vault made of `(path, text)` files.
-    fn vault_with(tag: &str, files: &[(&str, &str)]) -> (Vault, PathBuf) {
+    fn vault_with(tag: &str, files: &[(&str, &str)]) -> (Vault, test_dir::TestDir) {
         let d = temp_vault(tag);
         for (p, t) in files {
             let abs = d.join(p);
@@ -2547,11 +2521,10 @@ mod tests {
     // spec: LINK-002
     #[test]
     fn name_ties_prefer_same_folder_then_fewest_levels_then_path() {
-        let (v, d) = vault_with("ties", &[("b/Plan.md", ""), ("a/Plan.md", ""), ("x/y/Plan.md", ""), ("x/y/Note.md", ""), ("Top.md", ""), ("q/Note.md", "")]);
+        let (v, _d) = vault_with("ties", &[("b/Plan.md", ""), ("a/Plan.md", ""), ("x/y/Plan.md", ""), ("x/y/Note.md", ""), ("Top.md", ""), ("q/Note.md", "")]);
         assert_eq!(res(&v, "plan", "x/y/Note.md").as_deref(), Some("x/y/Plan.md"), "same folder first");
         assert_eq!(res(&v, "Plan", "Top.md").as_deref(), Some("a/Plan.md"), "then fewest levels, then path");
         assert_eq!(res(&v, "Plan.md", "Top.md").as_deref(), Some("a/Plan.md"), ".md is ignored");
-        let _ = fs::remove_dir_all(&d);
     }
 
     const NFC: &str = "Caf\u{e9}";
@@ -2560,7 +2533,7 @@ mod tests {
     // spec: NET-014
     #[test]
     fn net_014_a_link_in_one_normal_form_finds_a_file_named_in_the_other() {
-        let (v, d) = vault_with("nfc-find", &[(&format!("{NFD}.md"), ""), (&format!("Ge{}.md", "\u{e4}"), ""), (&format!("Dir/Na{NFC}.md"), ""), (&format!("{NFC}-dir/Plan.md"), ""), ("Top.md", "")]);
+        let (v, _d) = vault_with("nfc-find", &[(&format!("{NFD}.md"), ""), (&format!("Ge{}.md", "\u{e4}"), ""), (&format!("Dir/Na{NFC}.md"), ""), (&format!("{NFC}-dir/Plan.md"), ""), ("Top.md", "")]);
         assert_eq!(res(&v, NFC, "Top.md"), Some(format!("{NFD}.md")), "an NFC link, an NFD file");
         assert_eq!(res(&v, &NFC.to_uppercase(), "Top.md"), Some(format!("{NFD}.md")), "and the letter case is still ignored");
         assert_eq!(res(&v, &format!("{NFC}.md"), "Top.md"), Some(format!("{NFD}.md")), "also with its extension");
@@ -2570,61 +2543,55 @@ mod tests {
         assert!(v.exists(NFC, Some(Path::new("Top.md"))));
         assert!(v.files.iter().any(|f| f.rel == Path::new(&format!("{NFD}.md"))), "the name on disk is what it was");
         assert_eq!(v.ambiguity(NFC, None), None);
-        let _ = fs::remove_dir_all(&d);
     }
 
     // spec: NET-014
     #[test]
     fn net_014_backlinks_and_the_graph_see_a_link_in_the_other_normal_form() {
-        let (v, d) = vault_with("nfc-back", &[(&format!("{NFD}.md"), "x"), ("A.md", &format!("see [[{NFC}]]")), ("B.md", &format!("see [[{NFD}|b]] and [[{NFC}]]"))]);
+        let (v, _d) = vault_with("nfc-back", &[(&format!("{NFD}.md"), "x"), ("A.md", &format!("see [[{NFC}]]")), ("B.md", &format!("see [[{NFD}|b]] and [[{NFC}]]"))]);
         let back = v.backlinks(Path::new(&format!("{NFD}.md")));
         let from: Vec<_> = back.iter().map(|(p, _)| rel_to_string(p)).collect();
         assert_eq!(from, ["A.md", "B.md"]);
         assert_eq!(v.outgoing(Path::new("B.md")).len(), 1, "both spellings are one outgoing link");
         assert!(v.outgoing(Path::new("A.md"))[0].2.is_some());
-        let _ = fs::remove_dir_all(&d);
     }
 
     // spec: NET-014
     #[test]
     fn net_014_a_red_link_in_both_forms_is_one_missing_node_in_the_graph() {
-        let (v, d) = vault_with("nfc-graph", &[("A.md", &format!("[[{NFC}x]] [[{NFD}x]]"))]);
+        let (v, _d) = vault_with("nfc-graph", &[("A.md", &format!("[[{NFC}x]] [[{NFD}x]]"))]);
         let (nodes, _) = v.graph(true);
         assert_eq!(nodes.iter().filter(|n| n.rel.is_none()).count(), 1);
-        let _ = fs::remove_dir_all(&d);
     }
 
     // spec: NET-014
     #[test]
     fn net_014_a_rename_rewrites_links_written_in_the_other_normal_form() {
-        let (mut v, d) = vault_with("nfc-rename", &[(&format!("{NFD}.md"), ""), ("A.md", &format!("[[{NFC}]] and [[{NFD}#H|x]] and [[Other]]")), ("Other.md", "")]);
+        let (mut v, _d) = vault_with("nfc-rename", &[(&format!("{NFD}.md"), ""), ("A.md", &format!("[[{NFC}]] and [[{NFD}#H|x]] and [[Other]]")), ("Other.md", "")]);
         v.rename(Path::new(&format!("{NFD}.md")), Path::new("Kaffee.md"), true).unwrap();
         assert_eq!(text(&v, "A.md"), "[[Kaffee]] and [[Kaffee#H|x]] and [[Other]]");
         // and back: the new link text is the file's name as it is on disk
         v.rename(Path::new("Kaffee.md"), Path::new(&format!("{NFC}.md")), true).unwrap();
         assert_eq!(text(&v, "A.md"), format!("[[{NFC}]] and [[{NFC}#H|x]] and [[Other]]"));
-        let _ = fs::remove_dir_all(&d);
     }
 
     // spec: NET-014
     #[test]
     fn net_014_a_move_keeps_a_link_in_the_other_form_working() {
-        let (mut v, d) = vault_with("nfc-move", &[(&format!("{NFD}.md"), ""), ("Dir/Other.md", ""), ("A.md", &format!("[[{NFC}]]"))]);
+        let (mut v, _d) = vault_with("nfc-move", &[(&format!("{NFD}.md"), ""), ("Dir/Other.md", ""), ("A.md", &format!("[[{NFC}]]"))]);
         v.rename(Path::new(&format!("{NFD}.md")), Path::new(&format!("Dir/{NFD}.md")), true).unwrap();
         assert_eq!(res(&v, NFC, "A.md"), Some(format!("Dir/{NFD}.md")), "a name link still finds it");
         assert_eq!(text(&v, "A.md"), format!("[[{NFC}]]"), "and needs no rewrite");
-        let _ = fs::remove_dir_all(&d);
     }
 
     // spec: NET-014
     #[test]
     fn net_014_fixing_a_red_path_link_finds_the_file_named_in_the_other_form() {
-        let (mut v, d) = vault_with("nfc-fix", &[(&format!("Sub/{NFD}.md"), ""), ("A.md", &format!("[[Gone/{NFC}]]"))]);
+        let (mut v, _d) = vault_with("nfc-fix", &[(&format!("Sub/{NFD}.md"), ""), ("A.md", &format!("[[Gone/{NFC}]]"))]);
         assert_eq!(v.fix_candidates(&format!("Gone/{NFC}"), Some(Path::new("A.md"))), [PathBuf::from(format!("Sub/{NFD}.md"))]);
         assert_eq!(v.auto_fix_links(Path::new("A.md")).unwrap(), 1);
         assert_eq!(res(&v, &format!("Sub/{NFC}"), "A.md"), Some(format!("Sub/{NFD}.md")));
         assert!(text(&v, "A.md").starts_with("[[Sub/"));
-        let _ = fs::remove_dir_all(&d);
     }
 
     // spec: NET-014
@@ -2636,7 +2603,6 @@ mod tests {
         }
         if fs::read_dir(&d).unwrap().count() < 2 {
             println!("skipped: this file system keeps one file for both normal forms");
-            let _ = fs::remove_dir_all(&d);
             return;
         }
         let v = Vault::open(&d).unwrap();
@@ -2649,7 +2615,6 @@ mod tests {
         assert_eq!(res(&v, &format!("{NFC}.md"), "Top.md"), Some(format!("{NFD}.md")), "a path link too: the first in the list");
         assert_eq!(res(&v, &format!("/{NFC}"), "Top.md"), Some(format!("{NFD}.md")));
         assert!(v.link_hint(NFC, None).is_some_and(|h| h.contains("2 notes are called")));
-        let _ = fs::remove_dir_all(&d);
     }
 
     // spec: NET-014
@@ -2673,10 +2638,9 @@ mod tests {
     // spec: NET-014
     #[test]
     fn net_014_a_mention_in_the_other_normal_form_is_found() {
-        let (v, d) = vault_with("nfc-mention", &[(&format!("{NFD}.md"), ""), ("A.md", &format!("a {NFC} here")), ("B.md", &format!("link [[{NFC}]] only"))]);
+        let (v, _d) = vault_with("nfc-mention", &[(&format!("{NFD}.md"), ""), ("A.md", &format!("a {NFC} here")), ("B.md", &format!("link [[{NFC}]] only"))]);
         let m = v.unlinked_mentions(Path::new(&format!("{NFD}.md")));
         assert_eq!(m.iter().map(|(p, _)| rel_to_string(p)).collect::<Vec<_>>(), ["A.md"]);
-        let _ = fs::remove_dir_all(&d);
     }
 
     // spec: LINK-003, LINK-010
@@ -2696,13 +2660,12 @@ mod tests {
         // no fallback to the name: `Archive/Plan` is red although notes called Plan exist
         assert_eq!(res(&v, "Archive/Plan", "Top.md"), None);
         assert_eq!(res(&v, "/Sub/Plan", "Projects/Note.md"), None, "a leading / is the vault root only");
-        let _ = fs::remove_dir_all(&d);
     }
 
     // spec: LINK-003, LINK-010
     #[test]
     fn dot_paths_resolve_relative_to_the_linking_note() {
-        let (v, d) = vault_with("dots", &[("a/b/Note.md", ""), ("a/Other.md", ""), ("a/b/Same.md", ""), ("Same.md", ""), ("Root.md", "")]);
+        let (v, _d) = vault_with("dots", &[("a/b/Note.md", ""), ("a/Other.md", ""), ("a/b/Same.md", ""), ("Same.md", ""), ("Root.md", "")]);
         assert_eq!(res(&v, "../Other", "a/b/Note.md").as_deref(), Some("a/Other.md"));
         assert_eq!(res(&v, "./Same", "a/b/Note.md").as_deref(), Some("a/b/Same.md"));
         assert_eq!(res(&v, "../../Root.md", "a/b/Note.md").as_deref(), Some("Root.md"));
@@ -2710,26 +2673,24 @@ mod tests {
         assert_eq!(res(&v, "../../../Root", "a/b/Note.md"), None, "above the vault is red");
         assert_eq!(res(&v, "./Other", "a/b/Note.md"), None, "no fallback to the name");
         assert_eq!(normalize_path(Path::new("a/b"), "../../.."), None);
-        let _ = fs::remove_dir_all(&d);
     }
 
     // spec: LINK-008
     #[test]
     fn ambiguous_names_are_explained() {
-        let (v, d) = vault_with("ambig", &[("Projects/Plan.md", ""), ("Archive/Old/Plan.md", ""), ("Solo.md", ""), ("Top.md", "")]);
+        let (v, _d) = vault_with("ambig", &[("Projects/Plan.md", ""), ("Archive/Old/Plan.md", ""), ("Solo.md", ""), ("Top.md", "")]);
         let (n, opens) = v.ambiguity("plan", Some(Path::new("Top.md"))).unwrap();
         assert_eq!((n, rel_to_string(&opens).as_str()), (2, "Projects/Plan.md"));
         assert_eq!(v.link_hint("Plan", Some(Path::new("Top.md"))).unwrap(), "2 notes are called “Plan” – opens Projects/Plan");
         assert_eq!(v.ambiguity("Solo", None), None);
         assert_eq!(v.link_hint("Solo", None), None);
         assert_eq!(v.ambiguity("Projects/Plan", None), None, "a path is never ambiguous");
-        let _ = fs::remove_dir_all(&d);
     }
 
     // spec: VAULT-013, VAULT-016
     #[test]
     fn rename_rewrites_links_by_what_they_resolve_to() {
-        let (mut v, d) = vault_with("byres", &[("Projects/Old.md", ""), ("Archive/Old.md", ""), ("Projects/Index.md", "[[Old]] [[Archive/Old]] [[Projects/Old]] [[ÄRGER]]"), ("Ärger.md", ""), ("Top.md", "[[Projects/Old]] [[ärger|a]]")]);
+        let (mut v, _d) = vault_with("byres", &[("Projects/Old.md", ""), ("Archive/Old.md", ""), ("Projects/Index.md", "[[Old]] [[Archive/Old]] [[Projects/Old]] [[ÄRGER]]"), ("Ärger.md", ""), ("Top.md", "[[Projects/Old]] [[ärger|a]]")]);
         // `[[Old]]` in Projects/Index means Projects/Old (same folder); `[[Archive/Old]]` does not
         let changed = v.rename(Path::new("Projects/Old.md"), Path::new("Projects/New.md"), true).unwrap();
         assert_eq!(text(&v, "Projects/Index.md"), "[[New]] [[Archive/Old]] [[Projects/New]] [[ÄRGER]]");
@@ -2742,25 +2703,23 @@ mod tests {
         // the setting off: nothing is rewritten
         v.rename(Path::new("Groll.md"), Path::new("Wut.md"), false).unwrap();
         assert!(text(&v, "Top.md").contains("[[Groll|a]]"));
-        let _ = fs::remove_dir_all(&d);
     }
 
     // spec: VAULT-016, VAULT-041
     #[test]
     fn rename_keeps_folder_alias_heading_brackets_and_md() {
-        let (mut v, d) = vault_with("keep", &[("Projects/Old.md", ""), ("Top.md", "[[Projects/Old#Goal|the plan]] [[Projects/Old.md]] ![[Projects/Old]] [x](Projects/Old.md#Intro) [y](<Projects/Old.md>) [z](Projects/Old)")]);
+        let (mut v, _d) = vault_with("keep", &[("Projects/Old.md", ""), ("Top.md", "[[Projects/Old#Goal|the plan]] [[Projects/Old.md]] ![[Projects/Old]] [x](Projects/Old.md#Intro) [y](<Projects/Old.md>) [z](Projects/Old)")]);
         v.rename(Path::new("Projects/Old.md"), Path::new("Projects/New Plan.md"), true).unwrap();
         assert_eq!(text(&v, "Top.md"), "[[Projects/New Plan#Goal|the plan]] [[Projects/New Plan.md]] ![[Projects/New Plan]] [x](Projects/New%20Plan.md#Intro) [y](<Projects/New Plan.md>) [z](Projects/New%20Plan)");
         let n = &v.notes[Path::new("Top.md")];
         assert!(n.resolved.iter().all(|r| r.as_deref() == Some(Path::new("Projects/New Plan.md"))), "every link still finds the note");
-        let _ = fs::remove_dir_all(&d);
     }
 
     // spec: VAULT-013, VAULT-041
     #[test]
     fn rename_of_a_picture_pdf_or_attachment_rewrites_embeds_and_links_to_it() {
         let top = "![[img/pic.png]] ![[pic.png|300]] ![[img/pic.png|300x200]] [[pic.png]] ![[doc.pdf#page=2]] [[doc.pdf|the paper]] [a](img/pic.png) ![b](<img/pic.png>) [d](doc.pdf) ![[data.zip]]";
-        let (mut v, d) = vault_with("filelinks", &[("img/pic.png", ""), ("doc.pdf", ""), ("data.zip", ""), ("Top.md", top), ("sub/Deep.md", "![[../img/pic.png]] ![x](../img/pic.png) [y](../doc.pdf)")]);
+        let (mut v, _d) = vault_with("filelinks", &[("img/pic.png", ""), ("doc.pdf", ""), ("data.zip", ""), ("Top.md", top), ("sub/Deep.md", "![[../img/pic.png]] ![x](../img/pic.png) [y](../doc.pdf)")]);
         v.rename(Path::new("img/pic.png"), Path::new("img/photo 1.png"), true).unwrap();
         v.rename(Path::new("doc.pdf"), Path::new("paper.pdf"), true).unwrap();
         v.rename(Path::new("data.zip"), Path::new("data v2.zip"), true).unwrap();
@@ -2771,13 +2730,12 @@ mod tests {
         assert_eq!(text(&v, "sub/Deep.md"), "![[../img/photo 1.png]] ![x](../img/photo%201.png) [y](../paper.pdf)");
         let n = &v.notes[Path::new("Top.md")];
         assert!(n.resolved.iter().all(|r| r.is_some()), "every link and embed still finds its file: {:?}", n.resolved);
-        let _ = fs::remove_dir_all(&d);
     }
 
     // spec: VAULT-015, VAULT-041
     #[test]
     fn moving_a_picture_and_a_note_with_markdown_links_keeps_them_working() {
-        let (mut v, d) =
+        let (mut v, _d) =
             vault_with("mdmove", &[("a/Note.md", "![p](pic.png) ![q](./pic.png) [s](../Root.md) [t](./Sib.md) ![[pic.png]]"), ("a/pic.png", ""), ("Root.md", "![x](a/pic.png) ![[a/pic.png]] [[pic.png]]"), ("a/Sib.md", ""), ("b/x", "")]);
         v.move_into(Path::new("a/pic.png"), Path::new("b")).unwrap();
         // a link by name still finds the picture, so it stays a name; the relative one follows it
@@ -2787,14 +2745,13 @@ mod tests {
         assert_eq!(text(&v, "b/Note.md"), "![p](pic.png) ![q](../b/pic.png) [s](../Root.md) [t](../a/Sib.md) ![[pic.png]]");
         let n = &v.notes[Path::new("b/Note.md")];
         assert!(n.resolved.iter().all(|r| r.is_some()), "{:?}", n.resolved);
-        let _ = fs::remove_dir_all(&d);
     }
 
     // spec: VAULT-016, VAULT-041, LINK-001
     #[test]
     fn a_markdown_link_with_a_title_resolves_is_a_backlink_and_follows_a_rename_and_a_move() {
         let note = "[a](Target.md \"the title\") [b](<Target.md> 'it\\'s') [c](../Target.md (t)) ![p](pic.png \"pic\") [d](Target.md#Intro 't')";
-        let (mut v, d) = vault_with("mdtitle", &[("Target.md", "# Intro\n"), ("pic.png", ""), ("a/Src.md", note), ("Top.md", "[t](a/../Target.md \"x\")")]);
+        let (mut v, _d) = vault_with("mdtitle", &[("Target.md", "# Intro\n"), ("pic.png", ""), ("a/Src.md", note), ("Top.md", "[t](a/../Target.md \"x\")")]);
         // resolved, and so in the backlinks
         let n = &v.notes[Path::new("a/Src.md")];
         assert_eq!(n.links.len(), 5);
@@ -2810,19 +2767,17 @@ mod tests {
         v.move_into(Path::new("Goal Note.md"), Path::new("a")).unwrap();
         assert!(v.notes[Path::new("a/Src.md")].resolved.iter().all(|r| r.is_some()));
         assert!(text(&v, "a/Src.md").contains(" \"the title\")") && text(&v, "a/Src.md").contains(" 'it\\'s')"), "{}", text(&v, "a/Src.md"));
-        let _ = fs::remove_dir_all(&d);
     }
 
     // spec: VAULT-016, VAULT-041
     #[test]
     fn links_in_front_matter_properties_follow_a_rename_and_a_move() {
         let fm = "---\nrelated: \"[[Other]]\"\nlinks:\n  - \"[[Other|the other]]\"\n  - \"[[Sub/Third#Part]]\"\ncover: \"[[pic.png]]\"\nplain: [[Other]]\n---\nBody [[Other]]\n";
-        let (mut v, d) = vault_with("fmlinks", &[("Other.md", ""), ("Sub/Third.md", ""), ("pic.png", ""), ("Top.md", fm)]);
+        let (mut v, _d) = vault_with("fmlinks", &[("Other.md", ""), ("Sub/Third.md", ""), ("pic.png", ""), ("Top.md", fm)]);
         v.rename(Path::new("Other.md"), Path::new("Second.md"), true).unwrap();
         v.move_into(Path::new("Sub/Third.md"), Path::new("")).unwrap();
         v.rename(Path::new("pic.png"), Path::new("cover.png"), true).unwrap();
         assert_eq!(text(&v, "Top.md"), "---\nrelated: \"[[Second]]\"\nlinks:\n  - \"[[Second|the other]]\"\n  - \"[[Third#Part]]\"\ncover: \"[[cover.png]]\"\nplain: [[Second]]\n---\nBody [[Second]]\n");
-        let _ = fs::remove_dir_all(&d);
     }
 
     // spec: VAULT-016
@@ -2830,30 +2785,28 @@ mod tests {
     fn rename_keeps_other_links_pointing_where_they_did() {
         // renaming Projects/Draft to Plan would make `[[Plan]]` in Projects/ find it instead of
         // the top-level Plan: that link becomes a path
-        let (mut v, d) = vault_with("steal", &[("Plan.md", ""), ("Projects/Draft.md", ""), ("Projects/Index.md", "[[Plan]] [[Draft]]"), ("Top.md", "[[Draft]] [[Plan]]")]);
+        let (mut v, _d) = vault_with("steal", &[("Plan.md", ""), ("Projects/Draft.md", ""), ("Projects/Index.md", "[[Plan]] [[Draft]]"), ("Top.md", "[[Draft]] [[Plan]]")]);
         v.rename(Path::new("Projects/Draft.md"), Path::new("Projects/Plan.md"), true).unwrap();
         assert_eq!(text(&v, "Projects/Index.md"), "[[/Plan]] [[Plan]]");
         // from the top level, `Plan` still finds Plan.md; the renamed note needs its folder
         assert_eq!(text(&v, "Top.md"), "[[Projects/Plan]] [[Plan]]");
         assert_eq!(res(&v, "/Plan", "Projects/Index.md").as_deref(), Some("Plan.md"));
-        let _ = fs::remove_dir_all(&d);
     }
 
     // spec: VAULT-016
     #[test]
     fn folder_rename_rewrites_links_to_its_contents() {
-        let (mut v, d) = vault_with("folder", &[("Projects/Plan.md", "[[./Sub/Deep]]"), ("Projects/Sub/Deep.md", ""), ("Top.md", "[[Projects/Plan]] [[Plan]] [x](Projects/Sub/Deep.md) [[Projects]]")]);
+        let (mut v, _d) = vault_with("folder", &[("Projects/Plan.md", "[[./Sub/Deep]]"), ("Projects/Sub/Deep.md", ""), ("Top.md", "[[Projects/Plan]] [[Plan]] [x](Projects/Sub/Deep.md) [[Projects]]")]);
         let changed = v.rename(Path::new("Projects"), Path::new("Work"), true).unwrap();
         assert_eq!(text(&v, "Top.md"), "[[Work/Plan]] [[Plan]] [x](Work/Sub/Deep.md) [[Projects]]");
         assert_eq!(text(&v, "Work/Plan.md"), "[[./Sub/Deep]]", "relative links inside the folder still work");
         assert_eq!(changed.changed, vec![PathBuf::from("Top.md")]);
-        let _ = fs::remove_dir_all(&d);
     }
 
     // spec: VAULT-015, VAULT-016
     #[test]
     fn moving_a_note_keeps_its_relative_links_working() {
-        let (mut v, d) = vault_with("relmove", &[("a/Note.md", "[[../Root]] [[./Sib]] [[Sib]] [[a/Sib]]"), ("a/Sib.md", ""), ("Root.md", ""), ("b/Sib.md", "")]);
+        let (mut v, _d) = vault_with("relmove", &[("a/Note.md", "[[../Root]] [[./Sib]] [[Sib]] [[a/Sib]]"), ("a/Sib.md", ""), ("Root.md", ""), ("b/Sib.md", "")]);
         let (to, changed) = v.move_into(Path::new("a/Note.md"), Path::new("b")).unwrap();
         assert_eq!(to, PathBuf::from("b/Note.md"));
         // `[[Sib]]` would now find b/Sib: it keeps pointing at a/Sib with a path
@@ -2863,7 +2816,6 @@ mod tests {
         v.create_folder(&VaultPath::parse("c/d").unwrap()).unwrap();
         v.move_into(Path::new("b/Note.md"), Path::new("c/d")).unwrap();
         assert_eq!(text(&v, "c/d/Note.md"), "[[../../Root]] [[../../a/Sib]] [[a/Sib]] [[a/Sib]]");
-        let _ = fs::remove_dir_all(&d);
     }
 
     // spec: VAULT-014, VAULT-016
@@ -2876,7 +2828,6 @@ mod tests {
         assert!(v.rename(Path::new("A.md"), Path::new("Empty"), true).is_err());
         assert_eq!(fs::read_to_string(d.join("B.md")).unwrap(), "b");
         assert_eq!(fs::read_to_string(d.join("A.md")).unwrap(), "a");
-        let _ = fs::remove_dir_all(&d);
     }
 
     // spec: LINK-012
@@ -2890,13 +2841,12 @@ mod tests {
         assert_eq!(fs::read_to_string(d.join(rel)).unwrap(), text(&v, "Notes/Index.md"), "written to disk");
         assert_eq!(v.auto_fix_links(rel).unwrap(), 0, "nothing left to fix");
         assert!(fs::read_dir(d.join("Notes")).unwrap().all(|e| !e.unwrap().file_name().to_string_lossy().contains("shale-tmp")), "no temporary file left");
-        let _ = fs::remove_dir_all(&d);
     }
 
     // spec: LINK-012
     #[test]
     fn broken_path_links_with_several_candidates_are_left_for_the_user() {
-        let (mut v, d) = vault_with("fix2", &[("a/Plan.md", ""), ("b/Plan.md", ""), ("Index.md", "[[Archive/Plan]]")]);
+        let (mut v, _d) = vault_with("fix2", &[("a/Plan.md", ""), ("b/Plan.md", ""), ("Index.md", "[[Archive/Plan]]")]);
         let rel = Path::new("Index.md");
         assert_eq!(v.auto_fix_links(rel).unwrap(), 0);
         assert_eq!(text(&v, "Index.md"), "[[Archive/Plan]]");
@@ -2906,7 +2856,6 @@ mod tests {
         assert_eq!(v.fix_link(rel, "Archive/Plan", Path::new("b/Plan.md")).unwrap(), 1);
         assert_eq!(text(&v, "Index.md"), "[[b/Plan]]");
         assert_eq!(v.fix_candidates("b/Plan", Some(rel)), Vec::<PathBuf>::new());
-        let _ = fs::remove_dir_all(&d);
     }
 
     fn day() -> PathBuf {
@@ -2933,7 +2882,6 @@ mod tests {
         assert_eq!(fsutil::read_to_string(d.join(&ta)).unwrap(), "from a\n");
         assert_eq!(fsutil::read_to_string(d.join(&tb)).unwrap(), "from b\n");
         assert!(!d.join("a/Note.md").exists());
-        let _ = fs::remove_dir_all(&d);
     }
 
     // spec: VAULT-017
@@ -2948,7 +2896,6 @@ mod tests {
         assert_eq!(fsutil::read_to_string(d.join(&t).join("one.md")).unwrap(), "1\n");
         assert_eq!(fsutil::read_to_string(d.join(&t).join("deep/two.md")).unwrap(), "2\n");
         assert!(!d.join("proj").exists());
-        let _ = fs::remove_dir_all(&d);
     }
 
     // spec: VAULT-017
@@ -2980,7 +2927,6 @@ mod tests {
         v.trash(Path::new("Old.md")).unwrap();
         assert_eq!(fsutil::read_to_string(d.join(".trash/Old.md")).unwrap(), "old\n");
         assert_eq!(fsutil::read_to_string(d.join(day()).join("Old.md")).unwrap(), "new\n");
-        let _ = fs::remove_dir_all(&d);
     }
 
     // spec: VAULT-020, VAULT-019
@@ -3010,7 +2956,6 @@ mod tests {
         assert!(v.restore(Path::new("Note.md")).is_err());
         assert!(v.restore(Path::new(".trash/Old.md")).is_err());
         assert!(v.restore(&day().join("../../x")).is_err());
-        let _ = fs::remove_dir_all(&d);
     }
 
     /// Make the index believe `rel` is as before: write `text`, then put the old time stamp back,
@@ -3036,7 +2981,6 @@ mod tests {
         assert!(v.failed_rewrites[0].1.contains("another program"), "{:?}", v.failed_rewrites);
         assert_eq!(fsutil::read_to_string(d.join("B.md")).unwrap(), "see [[Target]] +\n", "the other program's text is kept");
         assert_eq!(fsutil::read_to_string(d.join("A.md")).unwrap(), "see [[Goal]]\n");
-        let _ = fs::remove_dir_all(&d);
     }
 
     // spec: VAULT-016
@@ -3054,7 +2998,6 @@ mod tests {
         assert_eq!(done.changed, vec![PathBuf::from("A.md")]);
         assert_eq!(v.failed_rewrites.iter().map(|f| f.0.clone()).collect::<Vec<_>>(), vec![PathBuf::from("B.md")]);
         assert_eq!(fsutil::read_to_string(d.join("B.md")).unwrap(), "see [[Target]]\n");
-        let _ = fs::remove_dir_all(&d);
     }
 
     // spec: VAULT-016
@@ -3077,7 +3020,6 @@ mod tests {
         assert!(!done.changed.contains(&PathBuf::from("Locked/Plain.excalidraw")));
         assert_eq!(v.failed_rewrites.iter().map(|f| f.0.clone()).collect::<Vec<_>>(), vec![PathBuf::from("Locked/Plain.excalidraw")]);
         assert!(texts(&v, "Locked/Plain.excalidraw").contains(&"see [[Ideas]]".to_string()), "the drawing is as it was");
-        let _ = fs::remove_dir_all(&d);
     }
 
     // spec: VAULT-017
@@ -3094,7 +3036,6 @@ mod tests {
         assert_eq!(fsutil::read_to_string(d.join(&first)).unwrap(), "one\n");
         assert_eq!(fsutil::read_to_string(d.join(&second)).unwrap(), "two\n");
         assert!(v.trash(Path::new("Gone.md")).is_err(), "a missing item is not silently ignored");
-        let _ = fs::remove_dir_all(&d);
     }
 
     // spec: VAULT-020
@@ -3106,7 +3047,6 @@ mod tests {
         let t = v.trash(Path::new("Note.md")).unwrap();
         v.restore(&t).unwrap();
         assert_eq!(v.restore(&t).unwrap_err().kind(), io::ErrorKind::NotFound, "the entry is gone after the first restore");
-        let _ = fs::remove_dir_all(&d);
     }
 
     // spec: VAULT-020
@@ -3118,7 +3058,6 @@ mod tests {
         let t = v.trash(Path::new("proj")).unwrap();
         assert_eq!(v.restore(&t).unwrap(), PathBuf::from("proj"));
         assert_eq!(fsutil::read_to_string(d.join("proj/deep/two.md")).unwrap(), "2\n");
-        let _ = fs::remove_dir_all(&d);
     }
 
     // spec: VAULT-001
@@ -3136,7 +3075,6 @@ mod tests {
         assert_eq!(v.files.len(), 1);
         // a path that cannot be made (below a file) is an error
         assert!(Vault::open(&root.join("A.md/inside")).is_err());
-        let _ = fs::remove_dir_all(&d);
     }
 
     // spec: VAULT-003
@@ -3154,7 +3092,6 @@ mod tests {
         files.sort();
         assert_eq!(files, ["Shown.md", "Visible/Shown too.md"]);
         assert_eq!(v.folders, [PathBuf::from("Visible")], "no folder starting with a dot is listed");
-        let _ = fs::remove_dir_all(&d);
     }
 
     // spec: VAULT-007
@@ -3177,8 +3114,6 @@ mod tests {
         files.sort();
         assert_eq!(files, ["Plain.md", "Real/Note.md"], "no link, to a file or a folder, is listed, and no link is followed");
         assert_eq!(v.folders, [PathBuf::from("Real")]);
-        let _ = fs::remove_dir_all(&d);
-        let _ = fs::remove_dir_all(&outside);
     }
 
     // spec: VAULT-010
@@ -3200,7 +3135,6 @@ mod tests {
         assert_eq!(at(""), PathBuf::from("Untitled.md"));
         assert_eq!(at(" . . "), PathBuf::from("Untitled.md"));
         assert_eq!(at("..."), PathBuf::from("Untitled.md"));
-        let _ = fs::remove_dir_all(&d);
     }
 
     // spec: VAULT-027, VAULT-010
@@ -3227,7 +3161,6 @@ mod tests {
         let second = v.new_note_path_max(Path::new(""), &long, 127);
         assert_ne!(first, second);
         assert!(name(second.clone()).len() <= 127 && name(second).ends_with(" 1.md"));
-        let _ = fs::remove_dir_all(&d);
     }
     // spec: PERF-002
     #[test]
@@ -3260,13 +3193,12 @@ mod tests {
         v.rescan();
         assert_eq!(v.generation, g);
         check(&v);
-        let _ = fs::remove_dir_all(&d);
     }
 
     // spec: PERF-002
     #[test]
     fn perf_002_the_file_list_and_the_lists_made_of_it_keep_their_order() {
-        let (v, d) = vault_with("perf2-order", &[("b.md", "- [ ] one\n- [x] two"), ("A.md", "- [ ] three"), ("Ä.md", "x"), ("c/D.md", "[[b]] [[A]]\n- [ ] four"), ("e.md", "[[b]]")]);
+        let (v, _d) = vault_with("perf2-order", &[("b.md", "- [ ] one\n- [x] two"), ("A.md", "- [ ] three"), ("Ä.md", "x"), ("c/D.md", "[[b]] [[A]]\n- [ ] four"), ("e.md", "[[b]]")]);
         let names: Vec<String> = v.files.iter().map(|f| rel_to_string(&f.rel)).collect();
         let mut expected = names.clone();
         expected.sort_by_key(|n| n.to_lowercase());
@@ -3275,7 +3207,6 @@ mod tests {
         assert_eq!(tasks, [("A.md".to_string(), 0, false), ("b.md".into(), 0, false), ("b.md".into(), 1, true), ("c/D.md".into(), 1, false)]);
         let back: Vec<String> = v.backlinks(Path::new("b.md")).into_iter().map(|(p, _)| rel_to_string(&p)).collect();
         assert_eq!(back, ["c/D.md", "e.md"]);
-        let _ = fs::remove_dir_all(&d);
     }
     // spec: PERF-008
     #[test]
@@ -3285,7 +3216,7 @@ mod tests {
             .map(|i| (format!("d{}/Note {i}.md", i % 5), format!("---\ntags: [t{}]\n---\n# Note {i}\nSee [[Note {}]] and [[Note {}|x]] #tag{} and [[Missing {i}]]\n- [ ] task {i}\n- [x] done {i}\n", i % 3, (i + 1) % n, (i * 7) % n, i % 11)))
             .collect();
         let refs: Vec<(&str, &str)> = files.iter().map(|(p, t)| (p.as_str(), t.as_str())).collect();
-        let (mut v, d) = vault_with("perf8-parse", &refs);
+        let (mut v, _d) = vault_with("perf8-parse", &refs);
         let snapshot = |v: &Vault| {
             let mut all: Vec<_> =
                 v.notes.iter().map(|(k, n)| (k.clone(), n.links.iter().map(|l| l.target.clone()).collect::<Vec<_>>(), n.resolved.clone(), n.tasks.iter().map(|t| (t.line, t.done)).collect::<Vec<_>>(), n.tags.clone())).collect();
@@ -3302,11 +3233,10 @@ mod tests {
             v.reparse(k);
         }
         assert_eq!(snapshot(&v), parallel);
-        let _ = fs::remove_dir_all(&d);
     }
 
     /// A vault with `Plan.md` and its Syncthing copy in `Work/`, an orphan copy, and a note linking `Plan`.
-    fn conflict_vault(tag: &str) -> (PathBuf, Vault) {
+    fn conflict_vault(tag: &str) -> (test_dir::TestDir, Vault) {
         let d = temp_vault(tag);
         fs::create_dir_all(d.join("Work")).unwrap();
         fs::write(d.join("Work/Plan.md"), "# Plan\n- [ ] ship #alpha\nzebrafish original\n").unwrap();
@@ -3342,13 +3272,12 @@ mod tests {
         let mut v = v;
         v.rescan();
         assert_eq!(v.conflict_of(copy).unwrap().original, None);
-        let _ = fs::remove_dir_all(d);
     }
 
     // spec: NET-015
     #[test]
     fn net_015_a_copy_with_an_original_is_left_out_of_links_graph_search_tasks_and_tags() {
-        let (d, v) = conflict_vault("net015-exclude");
+        let (_d, v) = conflict_vault("net015-exclude");
         let copy = Path::new("Work/Plan.sync-conflict-20261121-142440-7JJWLPP.md");
         // links name the original; a link to the copy's own name finds nothing
         assert_eq!(v.resolve("Plan", None), Some(PathBuf::from("Work/Plan.md")));
@@ -3370,7 +3299,6 @@ mod tests {
         let hits = crate::search_all::note_hits(&v, &crate::search_all::Query::picker("zebrafish"));
         assert_eq!(hits.len(), 1, "only the original is found");
         assert!(!crate::search_all::note_hits(&v, &crate::search_all::Query::picker("orphan")).is_empty());
-        let _ = fs::remove_dir_all(d);
     }
 
     // ---------------------------------------------------------------- VAULT-049: formula SVGs follow their note

@@ -13,17 +13,16 @@ use std::time::{Duration, Instant};
 struct W {
     app: ShaleApp,
     hl: Headless,
-    dir: PathBuf,
+    dir: test_dir::TestDir,
     t: TestConfig,
 }
 
 impl W {
     fn new(tag: &str) -> W {
         let t = TestConfig::new(tag);
-        let dir = std::env::temp_dir().join(format!("shale-settings-file-{tag}-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&dir);
+        let dir = test_dir::TestDir::new(&format!("settings-file-{tag}"));
         crate::vault::write_sample_vault(&dir).unwrap();
-        let mut app = ShaleApp::build(Options { screenshot: None, vault: Some(dir.clone()), view: None, keys: None }, false);
+        let mut app = ShaleApp::build(Options { screenshot: None, vault: Some(dir.to_path_buf()), view: None, keys: None }, false);
         app.persist_config = true;
         app.save_config();
         app.settings_file_baseline();
@@ -72,12 +71,6 @@ impl W {
     fn look(&mut self) {
         self.app.sf.checked = Instant::now() - Duration::from_secs(2);
         self.hl.frames(&mut self.app, 2);
-    }
-}
-
-impl Drop for W {
-    fn drop(&mut self) {
-        let _ = std::fs::remove_dir_all(&self.dir);
     }
 }
 

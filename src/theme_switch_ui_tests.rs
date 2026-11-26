@@ -6,27 +6,25 @@ use crate::app::{Options, ShaleApp};
 use crate::theme::{self, Palette};
 use crate::ui_test_support::Headless;
 use eframe::egui::{self, epaint::Shape, Color32};
-use std::path::{Path, PathBuf};
+use std::path::Path;
 
 const NOTE: &str = "plainwords here and a [[A]] link\n\n```rust\nfn main() { let x = 1; }\n```\n";
 
 struct W {
     app: ShaleApp,
     hl: Headless,
-    dir: PathBuf,
+    _dir: test_dir::TestDir,
 }
 
 impl W {
     fn new(tag: &str) -> W {
-        let dir = std::env::temp_dir().join(format!("shale-theme-switch-{tag}-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&dir);
-        std::fs::create_dir_all(&dir).unwrap();
+        let dir = test_dir::TestDir::new(&format!("theme-switch-{tag}"));
         std::fs::write(dir.join("A.md"), NOTE).unwrap();
-        let mut app = ShaleApp::build(Options { screenshot: None, vault: Some(dir.clone()), view: None, keys: None }, false);
+        let mut app = ShaleApp::build(Options { screenshot: None, vault: Some(dir.to_path_buf()), view: None, keys: None }, false);
         app.cfg.date_prefix_new_notes = false;
         app.cfg.cursor_blink = false;
         app.open(Path::new("A.md"), false);
-        let mut w = W { app, hl: Headless::new(), dir };
+        let mut w = W { app, hl: Headless::new(), _dir: dir };
         w.hl.settle(&mut w.app);
         w
     }
@@ -56,7 +54,6 @@ impl W {
 impl Drop for W {
     fn drop(&mut self) {
         theme::set_palette(Palette::shale());
-        let _ = std::fs::remove_dir_all(&self.dir);
     }
 }
 

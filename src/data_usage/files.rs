@@ -107,8 +107,7 @@ mod tests {
     // spec: USE-007
     #[test]
     fn only_the_files_a_cache_calls_its_own_are_listed_and_removed() {
-        let d = std::env::temp_dir().join(format!("shale-usefiles-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&d);
+        let d = test_dir::TestDir::new("usefiles");
         std::fs::create_dir_all(d.join("sub.png")).unwrap();
         std::fs::write(d.join("a.png"), b"12345").unwrap();
         std::fs::write(d.join("note.md"), b"keep").unwrap();
@@ -119,6 +118,5 @@ mod tests {
         assert_eq!(remove(&mine), Ok(Freed::default()), "a file already gone is fine");
         assert!(d.join("note.md").exists() && d.join("sub.png").is_dir());
         assert!(entries(&d.join("missing"), |_| true).is_empty());
-        let _ = std::fs::remove_dir_all(&d);
     }
 }

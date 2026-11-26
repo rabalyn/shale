@@ -7,9 +7,7 @@ use super::*;
 // spec: DEV-030
 #[test]
 fn dev_030_a_drop_from_another_program_is_a_dataflow_diagram() {
-    let dir = std::env::temp_dir().join(format!("shale-import-flow-programs-{}", std::process::id()));
-    let _ = std::fs::remove_dir_all(&dir);
-    std::fs::create_dir_all(&dir).unwrap();
+    let dir = test_dir::TestDir::new("import-flow-programs");
     let eml = dir.join("message.eml");
     std::fs::write(&eml, crate::mail::tests::sample_eml()).unwrap();
     let files = vec![("text/uri-list".to_string(), format!("{}\r\n", file_uri(&eml)).into_bytes())];
@@ -23,5 +21,4 @@ fn dev_030_a_drop_from_another_program_is_a_dataflow_diagram() {
     crate::dataflow::verify(&doc, "import_programs_web", &crate::dataflow::render_mermaid(&web_flow));
     // dropped text crosses no boundary, so it has no diagram
     assert_eq!(items_from_parts_in(&text, &[], &download).0.len(), 1);
-    let _ = std::fs::remove_dir_all(&dir);
 }

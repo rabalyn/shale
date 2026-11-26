@@ -285,11 +285,8 @@ mod tests {
     use crate::app::Options;
     use std::fs;
 
-    fn temp(tag: &str) -> PathBuf {
-        let d = std::env::temp_dir().join(format!("shale-vcheck-{tag}-{}", std::process::id()));
-        let _ = fs::remove_dir_all(&d);
-        fs::create_dir_all(&d).unwrap();
-        d
+    fn temp(tag: &str) -> test_dir::TestDir {
+        test_dir::TestDir::new(&format!("vcheck-{tag}"))
     }
 
     fn touch(root: &Path, rel: &str, text: &str) {
@@ -320,7 +317,6 @@ mod tests {
         listed.sort();
         let mut want: Vec<String> = wanted.iter().map(|n| n.to_string()).collect();
         want.sort();
-        let _ = fs::remove_dir_all(&d);
         made && listed == want
     }
 
@@ -397,7 +393,6 @@ mod tests {
             }
         }
         assert_eq!(check(&d, &Cancel::default()).unwrap(), walked);
-        let _ = fs::remove_dir_all(&d);
     }
 
     // spec: VAULT-028
@@ -426,7 +421,6 @@ mod tests {
             touch(&d, f, "x");
         }
         assert_eq!(check(&d, &Cancel::default()).unwrap(), names("", &root));
-        let _ = fs::remove_dir_all(&d);
     }
 
     // spec: VAULT-028
@@ -478,7 +472,6 @@ mod tests {
         assert_eq!(all.len(), 1, "{all:?}");
         assert_eq!(all[0].rel, PathBuf::from(format!("{a}/{b}/c")));
         assert_eq!(all[0].proposed, None);
-        let _ = (fs::remove_dir_all(&d), fs::remove_dir_all(&d2), fs::remove_dir_all(&d3));
     }
 
     // spec: VAULT-028
@@ -501,7 +494,6 @@ mod tests {
         #[cfg(not(unix))]
         assert_eq!(rels, vec![inside]);
         assert!(check(&d.join("missing"), &Cancel::default()).is_err());
-        let _ = fs::remove_dir_all(&d);
     }
 
     fn app_in(d: &Path) -> ShaleApp {
@@ -532,7 +524,6 @@ mod tests {
         assert_eq!(check(&d, &cancel).unwrap(), vec![]);
         cancel.cancel();
         assert_eq!(check(&d, &cancel).unwrap_err().kind(), io::ErrorKind::Interrupted);
-        let _ = fs::remove_dir_all(&d);
     }
 
     // spec: VAULT-028
@@ -562,7 +553,6 @@ mod tests {
             std::thread::sleep(std::time::Duration::from_millis(5));
         }
         assert_eq!(app.vault_check.result, Some(Ok(vec![])));
-        let _ = fs::remove_dir_all(&d);
     }
 
     // spec: VAULT-028
@@ -594,7 +584,6 @@ mod tests {
         app.rename_findings(&[0]);
         assert!(d.join(format!("{c}.md")).exists());
         assert!(app.vault_check.report.clone().unwrap().starts_with("Renamed 0 files and folders"));
-        let _ = fs::remove_dir_all(&d);
     }
 
     // spec: DEV-031
@@ -608,6 +597,5 @@ mod tests {
             check(&d, &Cancel::default()).unwrap();
         });
         crate::dataflow::verify(&std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("docs/dataflow/vault-check.md"), "vault_check", &crate::dataflow::render_mermaid(&flow));
-        let _ = fs::remove_dir_all(&d);
     }
 }

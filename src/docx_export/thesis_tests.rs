@@ -14,21 +14,36 @@ const PNG: &[u8] = &[
     0x0A, 0x2D, 0xB4, 0, 0, 0, 0, 0x49, 0x45, 0x4E, 0x44, 0xAE, 0x42, 0x60, 0x82,
 ];
 
-fn temp_dir(tag: &str) -> PathBuf {
-    static NEXT: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
-    let d = std::env::temp_dir().join(format!("shale-docxthesis-{tag}-{}-{}", std::process::id(), NEXT.fetch_add(1, std::sync::atomic::Ordering::SeqCst)));
-    let _ = std::fs::remove_dir_all(&d);
-    std::fs::create_dir_all(&d).unwrap();
-    d
+fn temp_dir(tag: &str) -> test_dir::TestDir {
+    test_dir::TestDir::new(&format!("docxthesis-{tag}"))
 }
 
 /// A vault with `refs.bib`, `plot.png` and the note `Thesis.md` of `text`.
-fn vault_with(tag: &str, text: &str) -> Vault {
+fn vault_with(tag: &str, text: &str) -> TempVault {
     let dir = temp_dir(tag);
     std::fs::write(dir.join("refs.bib"), BIB).unwrap();
     std::fs::write(dir.join("plot.png"), PNG).unwrap();
     std::fs::write(dir.join("Thesis.md"), text).unwrap();
-    Vault::open(&dir).unwrap()
+    TempVault { vault: Vault::open(&dir).unwrap(), _dir: dir }
+}
+
+/// A vault that keeps its folder until it is dropped.
+struct TempVault {
+    vault: Vault,
+    _dir: test_dir::TestDir,
+}
+
+impl std::ops::Deref for TempVault {
+    type Target = Vault;
+    fn deref(&self) -> &Vault {
+        &self.vault
+    }
+}
+
+impl std::ops::DerefMut for TempVault {
+    fn deref_mut(&mut self) -> &mut Vault {
+        &mut self.vault
+    }
 }
 
 fn note(front: &str, body: &str) -> String {

@@ -3,14 +3,11 @@
 //! The archives are built here, byte by byte, so hostile ones can be made too.
 
 use super::archive::*;
-use std::path::{Path, PathBuf};
+use std::path::Path;
+use test_dir::TestDir;
 
-fn temp(tag: &str) -> PathBuf {
-    static N: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
-    let d = std::env::temp_dir().join(format!("shale-archive-{tag}-{}-{}", std::process::id(), N.fetch_add(1, std::sync::atomic::Ordering::SeqCst)));
-    let _ = std::fs::remove_dir_all(&d);
-    std::fs::create_dir_all(&d).unwrap();
-    d
+fn temp(tag: &str) -> TestDir {
+    TestDir::new(&format!("archive-{tag}"))
 }
 
 /// One entry of a test zip, with the fields a hostile archive would lie in.
@@ -136,7 +133,6 @@ fn a_zip_with_stored_and_deflated_files_and_folders_is_unpacked() {
     assert_eq!(listing(&d), ["pkg/", "pkg/deep/", "pkg/deep/er/", "pkg/deep/er/b.sty", "pkg/readme.md", "pkg/tex/", "pkg/tex/a.cls"]);
     assert_eq!(std::fs::read_to_string(d.join("pkg/tex/a.cls")).unwrap(), big);
     assert_eq!(single_root(&d), d.join("pkg"), "the one folder everything is in");
-    std::fs::remove_dir_all(&d).unwrap();
 }
 
 // spec: TEX-006, TEX-025
@@ -165,7 +161,6 @@ fn a_tar_gz_of_github_with_its_global_header_and_long_names_is_unpacked() {
     assert_eq!(std::fs::read(d.join(&long)).unwrap(), b"long", "the pax path replaces the cut name");
     assert!(!l.iter().any(|n| n.contains("pax_global_header")));
     assert_eq!(single_root(&d), d.join("repo-abc"));
-    std::fs::remove_dir_all(&d).unwrap();
 }
 
 // spec: TEX-006, TEX-025
@@ -180,7 +175,6 @@ fn entries_that_climb_out_or_start_at_the_root_are_refused_and_nothing_is_writte
         let r = extract(&tar_gz(&[tar_entry("fine.txt", b'0', b"ok"), tar_entry(name, b'0', b"evil")]), &d);
         assert!(r.is_err(), "tar {name:?} was accepted");
         assert!(listing(&d).is_empty());
-        std::fs::remove_dir_all(&d).unwrap();
     }
     assert_eq!(safe_path("a/./b//c").unwrap(), Path::new("a/b/c"), "dots and double slashes are only skipped");
 }
@@ -202,7 +196,6 @@ fn links_and_special_files_are_refused() {
         assert!(r.unwrap_err().contains("link or a special file"), "type {}", kind as char);
         assert!(listing(&d2).is_empty());
     }
-    std::fs::remove_dir_all(&d).unwrap();
 }
 
 // spec: TEX-006, TEX-025
@@ -231,7 +224,6 @@ fn doubles_encryption_and_lies_about_sizes_are_refused() {
     let n = bad_tar.len();
     bad_tar[n - 8] ^= 1;
     assert!(extract(&bad_tar, &d).unwrap_err().contains("checksum"));
-    std::fs::remove_dir_all(&d).unwrap();
 }
 
 // spec: TEX-006, TEX-025
@@ -243,7 +235,6 @@ fn too_many_entries_are_refused() {
     assert!(extract(&zip(&entries), &d).unwrap_err().contains("more than"));
     let tars: Vec<Vec<u8>> = names.iter().map(|n| tar_entry(n, b'0', b"")).collect();
     assert!(extract(&tar_gz(&tars), &d).unwrap_err().contains("more than"));
-    std::fs::remove_dir_all(&d).unwrap();
 }
 
 // spec: TEX-025
@@ -263,12 +254,10 @@ fn an_archive_whose_files_add_up_to_more_than_the_total_limit_is_refused_and_not
     assert!(extract_with(&tar_gz(&[tar_entry("a", b'0', b"123456")]), &d, lim).is_err());
     let roomy = temp("total-roomy");
     assert!(extract_with(&tar_gz(&[tar_entry("a", b'0', b"123456")]), &roomy, Limits { total: 4096, file: 8 }).is_ok(), "the same tar goes through with room");
-    std::fs::remove_dir_all(&roomy).unwrap();
     // one file over the limit for a file
     let refused = extract_with(&zip(&[z("a", b"123456789")]), &d, lim).unwrap_err();
     assert!(refused.contains("larger than"), "{refused}");
     assert!(std::fs::read_dir(&d).unwrap().next().is_none(), "nothing was written");
-    std::fs::remove_dir_all(&d).unwrap();
 }
 
 // spec: TEX-006, TEX-025
@@ -287,10 +276,7 @@ fn a_folder_is_copied_and_a_link_in_it_is_refused() {
         std::os::unix::fs::symlink("/etc/passwd", src.join("tex/evil.sty")).unwrap();
         let dest2 = temp("copy-dest2");
         assert!(copy_folder(&src, &dest2).unwrap_err().contains("link or a special file"));
-        std::fs::remove_dir_all(&dest2).unwrap();
     }
-    std::fs::remove_dir_all(&src).unwrap();
-    std::fs::remove_dir_all(&dest).unwrap();
 }
 
 // spec: TEX-006, TEX-025
@@ -300,10 +286,8 @@ fn the_root_folder_of_an_archive_is_stepped_into_only_when_it_is_the_only_thing(
     std::fs::create_dir_all(d.join("only")).unwrap();
     assert_eq!(single_root(&d), d.join("only"));
     std::fs::write(d.join("file.txt"), "x").unwrap();
-    assert_eq!(single_root(&d), d, "a folder and a file: no root folder");
+    assert_eq!(single_root(&d), d.to_path_buf(), "a folder and a file: no root folder");
     let e = temp("root-tex");
     std::fs::create_dir_all(e.join("tex")).unwrap();
-    assert_eq!(single_root(&e), e, "a folder named tex is the set's own folder, not a wrapper");
-    std::fs::remove_dir_all(&d).unwrap();
-    std::fs::remove_dir_all(&e).unwrap();
+    assert_eq!(single_root(&e), e.to_path_buf(), "a folder named tex is the set's own folder, not a wrapper");
 }

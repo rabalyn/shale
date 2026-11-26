@@ -119,11 +119,8 @@ pub fn scan_with(inputs: &Inputs, is_dir: impl Fn(&Path) -> bool) -> Vec<Place> 
 mod tests {
     use super::*;
 
-    fn tmp(tag: &str) -> PathBuf {
-        let d = std::env::temp_dir().join(format!("shale-pick-places-{tag}-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&d);
-        std::fs::create_dir_all(&d).unwrap();
-        d
+    fn tmp(tag: &str) -> test_dir::TestDir {
+        test_dir::TestDir::new(&format!("pick-places-{tag}"))
     }
 
     // spec: PICK-006
@@ -148,7 +145,6 @@ mod tests {
         let got: Vec<(String, PathBuf)> = scan(&inputs).into_iter().map(|p| (p.label, p.path)).collect();
         let want = [("Home", "home"), ("Documents", "home/Documents"), ("Pictures", "home/Pictures"), ("Videos", "elsewhere/Videos")];
         assert_eq!(got, want.iter().map(|(l, p)| (l.to_string(), d.join(p))).collect::<Vec<_>>(), "Desktop is not there, Downloads is not set, Music is the home folder again");
-        let _ = std::fs::remove_dir_all(&d);
     }
 
     // spec: PICK-006
@@ -168,7 +164,6 @@ mod tests {
         };
         let got: Vec<(Group, String)> = scan(&inputs).into_iter().map(|p| (p.group, p.label)).collect();
         assert_eq!(got, [(Group::Vaults, "Garden".to_string()), (Group::Libraries, "@Videos".to_string()), (Group::Drives, "Backup".to_string()), (Group::Drives, "Stick".to_string())]);
-        let _ = std::fs::remove_dir_all(&d);
     }
 
     // spec: PICK-006

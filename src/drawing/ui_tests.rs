@@ -447,9 +447,8 @@ fn a_canvas_is_shown_read_only() {
 
 /// A vault on disk (the sample vault) for the `[[` helpers, and the sample drawing in edit mode
 /// on the label of the rectangle "Idea", with the cursor at the end.
-fn editing_label(tag: &str) -> (H, DrawingDoc, PathBuf) {
-    let dir = std::env::temp_dir().join(format!("shale-draw-links-{tag}-{}", std::process::id()));
-    let _ = std::fs::remove_dir_all(&dir);
+fn editing_label(tag: &str) -> (H, DrawingDoc, test_dir::TestDir) {
+    let dir = test_dir::TestDir::new(&format!("draw-links-{tag}"));
     crate::vault::write_sample_vault(&dir).unwrap();
     let (mut h, mut d) = setup();
     h.vault = crate::vault::Vault::open(&dir).unwrap();
@@ -465,7 +464,7 @@ fn editing_label(tag: &str) -> (H, DrawingDoc, PathBuf) {
 // spec: DRAW-014, DRAW-015
 #[test]
 fn double_brackets_in_a_drawing_suggest_notes_and_the_link_can_be_followed() {
-    let (mut h, mut d, dir) = editing_label("notes");
+    let (mut h, mut d, _dir) = editing_label("notes");
     h.type_text(&mut d, " [[Ide");
     assert!(d.assist.ac_active, "typing [[ in a label opens the suggestions");
     h.key(&mut d, egui::Key::Enter, Modifiers::NONE);
@@ -490,13 +489,12 @@ fn double_brackets_in_a_drawing_suggest_notes_and_the_link_can_be_followed() {
     h.click_at(&mut d, centre);
     h.mods = Modifiers::NONE;
     assert!(matches!(h.actions.as_slice(), [DrawingAction::Editor(crate::editor::EditorAction::OpenLink { target, .. })] if target == "Ideas"));
-    let _ = std::fs::remove_dir_all(dir);
 }
 
 // spec: DRAW-015
 #[test]
 fn draw_015_hovering_a_link_mark_shows_where_it_goes() {
-    let (mut h, mut d, dir) = editing_label("hover");
+    let (mut h, mut d, _dir) = editing_label("hover");
     h.type_text(&mut d, " [[Ide");
     h.key(&mut d, egui::Key::Enter, Modifiers::NONE);
     h.key(&mut d, egui::Key::Escape, Modifiers::NONE);
@@ -515,13 +513,12 @@ fn draw_015_hovering_a_link_mark_shows_where_it_goes() {
     }
     assert!(h.texts.iter().any(|t| t == "Open “Ideas”"), "{:?}", h.texts);
     assert!(h.texts.iter().any(|t| t.starts_with("Click to follow")), "{:?}", h.texts);
-    let _ = std::fs::remove_dir_all(dir);
 }
 
 // spec: DRAW-014
 #[test]
 fn people_and_the_file_picker_in_a_drawing() {
-    let (mut h, mut d, dir) = editing_label("people");
+    let (mut h, mut d, _dir) = editing_label("people");
     h.type_text(&mut d, " [[p Anna");
     assert!(d.assist.ac_labels.iter().any(|l| l.contains("New contact “Anna”")), "{:?}", d.assist.ac_labels);
     h.key(&mut d, egui::Key::Enter, Modifiers::NONE);
@@ -533,13 +530,12 @@ fn people_and_the_file_picker_in_a_drawing() {
     h.key(&mut d, egui::Key::Escape, Modifiers::NONE);
     assert!(!d.assist.picker_visible());
     assert!(d.editing_text.is_some(), "the first Esc only closes the picker");
-    let _ = std::fs::remove_dir_all(dir);
 }
 
 // spec: DRAW-014
 #[test]
 fn the_list_has_drawings_too_the_first_esc_closes_it_and_the_next_ends_editing_and_double_bracket_bang_opens_the_picker() {
-    let (mut h, mut d, dir) = editing_label("esc");
+    let (mut h, mut d, _dir) = editing_label("esc");
     h.type_text(&mut d, " [[Ske");
     assert!(d.assist.ac_active && d.assist.ac_labels.iter().any(|l| l.contains("Sketch")), "a drawing is listed: {:?}", d.assist.ac_labels);
     h.key(&mut d, egui::Key::Escape, Modifiers::NONE);
@@ -547,12 +543,10 @@ fn the_list_has_drawings_too_the_first_esc_closes_it_and_the_next_ends_editing_a
     assert!(d.editing_text.is_some(), "and keeps editing");
     h.key(&mut d, egui::Key::Escape, Modifiers::NONE);
     assert!(d.editing_text.is_none(), "the next one ends editing");
-    let _ = std::fs::remove_dir_all(dir);
     // [[! is the file picker as well
-    let (mut h, mut d, dir) = editing_label("bang");
+    let (mut h, mut d, _dir) = editing_label("bang");
     h.type_text(&mut d, " [[!");
     assert!(d.assist.picker_visible(), "[[! opens the file picker");
-    let _ = std::fs::remove_dir_all(dir);
 }
 
 #[path = "pointer_tests.rs"]

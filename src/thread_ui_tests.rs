@@ -5,7 +5,7 @@ use crate::app::{Modal, Options, RightPanel, ShaleApp, View};
 use crate::keys::{Action, Keymap, Scope};
 use crate::ui_test_support::Headless;
 use eframe::egui::{Event, Key, Modifiers, PointerButton, Pos2};
-use std::path::{Path, PathBuf};
+use std::path::Path;
 
 const CTRL_SHIFT: Modifiers = Modifiers { alt: false, ctrl: true, shift: true, mac_cmd: false, command: true };
 
@@ -16,22 +16,14 @@ fn mail(id: &str, date: &str, root: &str, from: &str) -> String {
 struct W {
     app: ShaleApp,
     hl: Headless,
-    dir: PathBuf,
-}
-
-impl Drop for W {
-    fn drop(&mut self) {
-        let _ = std::fs::remove_dir_all(&self.dir);
-    }
+    _dir: test_dir::TestDir,
 }
 
 impl W {
     /// Three mails of one thread (written out of order on purpose: the date decides), a mail of
     /// another thread and a note without a thread. The first mail is open.
     fn new(tag: &str) -> W {
-        let dir = std::env::temp_dir().join(format!("shale-thread-ui-{tag}-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&dir);
-        std::fs::create_dir_all(&dir).unwrap();
+        let dir = test_dir::TestDir::new(&format!("thread-ui-{tag}"));
         for (name, text) in [
             ("2026-11-17 Second.md", mail("b", "2026-11-17 09:30", "a", "Bob")),
             ("2026-11-16 First.md", mail("a", "2026-11-16 08:00", "a", "Ann")),
@@ -41,12 +33,12 @@ impl W {
         ] {
             std::fs::write(dir.join(name), text).unwrap();
         }
-        let mut app = ShaleApp::build(Options { screenshot: None, vault: Some(dir.clone()), view: None, keys: None }, false);
+        let mut app = ShaleApp::build(Options { screenshot: None, vault: Some(dir.to_path_buf()), view: None, keys: None }, false);
         app.cfg.cursor_blink = false;
         app.cfg.show_right = true;
         app.keymap = Keymap::from_overrides_for(&app.cfg.keybindings, false);
         app.open(Path::new("2026-11-16 First.md"), false);
-        let mut w = W { app, hl: Headless::new(), dir };
+        let mut w = W { app, hl: Headless::new(), _dir: dir };
         w.hl.frames(&mut w.app, 4);
         w
     }

@@ -4,8 +4,9 @@
 #![cfg(unix)]
 
 use std::fs;
-use std::path::{Path, PathBuf};
+use std::path::Path;
 use std::process::{Command, Output};
+use test_dir::TestDir;
 
 #[path = "../src/test_exec.rs"]
 mod test_exec;
@@ -131,13 +132,12 @@ fn build_026_update_script_uses_no_gnu_only_sed_in_place() {
 
 /// A copy of the script, Cargo.toml and PKGBUILD in a temp tree, and a PATH with fake tools.
 struct Env {
-    base: PathBuf,
+    base: TestDir,
 }
 
 impl Env {
     fn new(name: &str) -> Env {
-        let base = std::env::temp_dir().join(format!("shale-aur-test-{}-{name}", std::process::id()));
-        let _ = fs::remove_dir_all(&base);
+        let base = TestDir::new(&format!("aur-test-{name}"));
         let pkg = base.join("repo/packaging/aur/shale-bin");
         fs::create_dir_all(&pkg).unwrap();
         fs::create_dir_all(base.join("repo/scripts")).unwrap();
@@ -181,12 +181,6 @@ impl Env {
     }
     fn run(&self, args: &[&str]) -> Output {
         Command::new("sh").arg(self.base.join("repo/scripts/aur-update.sh")).args(args).env("PATH", self.base.join("tools")).output().unwrap()
-    }
-}
-
-impl Drop for Env {
-    fn drop(&mut self) {
-        let _ = fs::remove_dir_all(&self.base);
     }
 }
 

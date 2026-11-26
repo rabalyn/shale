@@ -1226,7 +1226,7 @@ mod tests {
         })
     }
 
-    fn mp4_clip(name: &str) -> std::path::PathBuf {
+    fn mp4_clip(name: &str) -> crate::social::actions::tests::TestFile {
         let mut b = vec![0, 0, 0, 24, b'f', b't', b'y', b'p', b'i', b's', b'o', b'm', 0, 0, 2, 0, b'i', b's', b'o', b'm', b'm', b'p', b'4', b'1'];
         b.extend_from_slice(&[9u8; 300]);
         crate::social::actions::tests::file(name, &b)
@@ -1245,7 +1245,8 @@ mod tests {
         api.video_service = base.clone();
         api.video_poll = std::time::Duration::from_millis(2);
         api.probe = |_| Some(crate::media::ffmpeg::Info { duration: Some(12.5), width: 720, height: 1280, fps: 30.0, has_audio: true });
-        let video = DraftVideo { path: mp4_clip("bsky-clip.mp4"), alt: " A clip ".into() };
+        let clip = mp4_clip("bsky-clip.mp4");
+        let video = DraftVideo { path: clip.to_path_buf(), alt: " A clip ".into() };
         send(&mut api, &Draft { video: Some(video), language: "de".into(), ..draft("Ein Video") }).unwrap();
         let seen = handle.join().unwrap();
         let order: Vec<&str> = seen.iter().map(|s| s.split('?').next().unwrap().rsplit('/').next().unwrap()).collect();
@@ -1289,7 +1290,8 @@ mod tests {
         if std::process::Command::new("curl").arg("--version").output().is_err() {
             return;
         }
-        let video = DraftVideo { path: mp4_clip("bsky-clip2.mp4"), alt: String::new() };
+        let clip = mp4_clip("bsky-clip2.mp4");
+        let video = DraftVideo { path: clip.to_path_buf(), alt: String::new() };
         // 409 "already exists": the answer names the job, whose status holds the blob
         let records = Arc::new(std::sync::Mutex::new(Vec::<Value>::new()));
         let (base, handle) = video_server(true, true, records.clone(), 8);
@@ -1315,7 +1317,8 @@ mod tests {
     // spec: SOC-067
     #[test]
     fn a_video_longer_than_the_apps_limit_is_refused_before_any_request_and_a_missing_ffprobe_leaves_it_to_the_service() {
-        let video = DraftVideo { path: mp4_clip("bsky-long.mp4"), alt: String::new() };
+        let clip = mp4_clip("bsky-long.mp4");
+        let video = DraftVideo { path: clip.to_path_buf(), alt: String::new() };
         let mut api = Api::new("http://127.0.0.1:9", "a", "pw");
         api.probe = |_| Some(crate::media::ffmpeg::Info { duration: Some(601.0), width: 1920, height: 1080, fps: 30.0, has_audio: true });
         let e = crate::social::video::bluesky_embed(&mut api, &video).unwrap_err().to_string();
@@ -1333,8 +1336,7 @@ mod tests {
     #[test]
     fn the_size_and_length_are_read_from_a_real_video_when_ffmpeg_is_installed() {
         let Some(tools) = crate::media::ffmpeg::locate() else { return };
-        let dir = std::env::temp_dir().join(format!("shale-probe-{}", std::process::id()));
-        std::fs::create_dir_all(&dir).unwrap();
+        let dir = test_dir::TestDir::new("probe");
         let file = dir.join("t.mp4");
         let made = std::process::Command::new(&tools.ffmpeg).args(["-v", "error", "-y", "-f", "lavfi", "-i", "testsrc=size=160x90:rate=10:duration=1", "-pix_fmt", "yuv420p"]).arg(&file).status();
         if !made.is_ok_and(|s| s.success()) {
@@ -1344,7 +1346,6 @@ mod tests {
         assert_eq!((info.width, info.height), (160, 90));
         assert!(info.duration.is_some_and(|d| (0.9..1.2).contains(&d)), "{:?}", info.duration);
         assert!(crate::social::video::probe_with(Some(&tools), &dir.join("missing.mp4")).is_none());
-        let _ = std::fs::remove_dir_all(&dir);
     }
 
     // spec: SOC-063, SOC-066, SOC-067, SEC-026
@@ -1411,7 +1412,7 @@ mod tests {
         });
         let mut api = Api::new(&base, "ada.test", "app-pw");
         let quoted = parse_post_view(&post_view("9", "did:plc:bob", "bob.test", "2024-05-17T10:30:00Z", None, "q")).unwrap();
-        let pictures = vec![DraftPicture { path: small, alt: " A small one ".into() }, DraftPicture { path: big, alt: String::new() }];
+        let pictures = vec![DraftPicture { path: small.to_path_buf(), alt: " A small one ".into() }, DraftPicture { path: big.to_path_buf(), alt: String::new() }];
         send(&mut api, &Draft { pictures: pictures.clone(), ..draft("with pictures") }).unwrap();
         let r = records.lock().unwrap()[0].clone();
         assert_eq!(r["embed"]["$type"], "app.bsky.embed.images");
@@ -1428,7 +1429,7 @@ mod tests {
         // nothing is uploaded for a refused picture
         let nothing = crate::social::actions::tests::file("bsky-text.png", b"words");
         let before = uploads.lock().unwrap().len();
-        let e = send(&mut api, &Draft { pictures: vec![DraftPicture { path: nothing, alt: String::new() }], ..draft("x") }).unwrap_err();
+        let e = send(&mut api, &Draft { pictures: vec![DraftPicture { path: nothing.to_path_buf(), alt: String::new() }], ..draft("x") }).unwrap_err();
         assert!(e.to_string().contains("not a JPEG, PNG, GIF or WebP"), "{e}");
         assert_eq!(uploads.lock().unwrap().len(), before);
         // too many pictures

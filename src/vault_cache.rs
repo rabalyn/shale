@@ -85,10 +85,8 @@ impl VaultCache {
 mod tests {
     use super::*;
 
-    fn vault(tag: &str, files: &[(&str, &str)]) -> (Vault, PathBuf) {
-        let dir = std::env::temp_dir().join(format!("shale-vcache-{tag}-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&dir);
-        std::fs::create_dir_all(&dir).unwrap();
+    fn vault(tag: &str, files: &[(&str, &str)]) -> (Vault, test_dir::TestDir) {
+        let dir = test_dir::TestDir::new(&format!("vcache-{tag}"));
         for (p, t) in files {
             std::fs::write(dir.join(p), t).unwrap();
         }
@@ -125,12 +123,10 @@ mod tests {
         v.trash(Path::new("C.md")).unwrap();
         assert_eq!((c.backlinks(&v, Path::new("Z.md")).len(), c.open_tasks(&v)), (0, 2));
         // another vault with the same generation is not the same state
-        let (v2, dir2) = vault("other", &[("Alpha.md", "# Alpha\n- [ ] x\n- [ ] y\n- [ ] z\n")]);
+        let (v2, _dir2) = vault("other", &[("Alpha.md", "# Alpha\n- [ ] x\n- [ ] y\n- [ ] z\n")]);
         let mut c2 = VaultCache::default();
         assert_eq!(c2.open_tasks(&v), 2);
         v.generation = v2.generation;
         assert_eq!(c2.open_tasks(&v2), 3, "the same generation of another vault");
-        let _ = std::fs::remove_dir_all(&dir);
-        let _ = std::fs::remove_dir_all(&dir2);
     }
 }

@@ -356,7 +356,7 @@ mod tests {
     use super::*;
     use std::os::unix::fs::PermissionsExt;
 
-    fn temp(tag: &str) -> PathBuf {
+    fn temp(tag: &str) -> test_dir::TestDir {
         super::super::logic_tests::temp(tag)
     }
 

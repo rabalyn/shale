@@ -12,12 +12,8 @@ use std::process::Command;
 use std::sync::atomic::AtomicBool;
 use std::time::Duration;
 
-fn temp_dir(tag: &str) -> PathBuf {
-    static NEXT: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
-    let d = std::env::temp_dir().join(format!("shale-docxexp-{tag}-{}-{}", std::process::id(), NEXT.fetch_add(1, std::sync::atomic::Ordering::SeqCst)));
-    let _ = std::fs::remove_dir_all(&d);
-    std::fs::create_dir_all(&d).unwrap();
-    d
+fn temp_dir(tag: &str) -> test_dir::TestDir {
+    test_dir::TestDir::new(&format!("docxexp-{tag}"))
 }
 
 fn fixture(name: &str) -> PathBuf {
@@ -64,11 +60,6 @@ fn share(original: &[String], exported: &[String]) -> f64 {
     found as f64 / original.len().max(1) as f64
 }
 
-/// A vault in a temp folder.
-fn temp_vault(tag: &str) -> Vault {
-    Vault::open(&temp_dir(tag)).unwrap()
-}
-
 /// The Word file imported into a new vault (the original kept), and the Word file exported from the note.
 struct Trip {
     /// the note's text
@@ -76,13 +67,16 @@ struct Trip {
     /// the exported file
     exported: PathBuf,
     bytes: Vec<u8>,
+    /// the folder of the vault and of the exported file, kept until the trip is dropped
+    _dir: test_dir::TestDir,
 }
 
 /// Import `file` into a new vault with the real pandoc (the original kept), export the note; None without pandoc, an
 /// error naming the step ("import: …", "export: …") when one fails.
 fn try_round_trip(tag: &str, file: &Path) -> Option<Result<Trip, String>> {
     let pandoc = real_pandoc()?;
-    let mut vault = temp_vault(tag);
+    let dir = temp_dir(tag);
+    let mut vault = Vault::open(&dir).unwrap();
     let item = docx::docx_item(file.to_path_buf(), Some(pandoc.clone()));
     let options = Options { folder: PathBuf::from("In"), tags: vec![], keep_original: false, keep_docx: true, people_dir: "Adressbuch".into(), header_list: false, cut: Default::default() };
     let note = match docx::import_item(&mut vault, &item, &options) {
@@ -99,7 +93,7 @@ fn try_round_trip(tag: &str, file: &Path) -> Option<Result<Trip, String>> {
     };
     let exported = vault.root.join("out.docx");
     std::fs::write(&exported, &bytes).unwrap();
-    Some(Ok(Trip { text, exported, bytes }))
+    Some(Ok(Trip { text, exported, bytes, _dir: dir }))
 }
 
 /// The same for a file that has to go through: None without pandoc.
@@ -213,7 +207,6 @@ fn the_original_is_the_word_file_the_source_property_links_to() {
     assert_eq!(of("\"\""), None);
     assert_eq!(original_of(&vault, rel, "No properties\n"), None);
     assert_eq!(original_of(&vault, rel, "---\ntitle: x\n---\n"), None);
-    let _ = std::fs::remove_dir_all(&dir);
 }
 
 // ---------------------------------------------------------------- the zip and the parts
@@ -878,7 +871,6 @@ fn a_check_without_the_schemas_is_skipped_and_what_is_no_word_file_is_invalid() 
     std::fs::write(empty.join("schemas/microsoft/wml-2010.xsd"), "<xsd/>").unwrap();
     assert!(matches!(schema_check::check_with(&docx_with_ppr(""), &empty), Outcome::Skipped(_)));
     assert!(matches!(schema_check::check_with(b"not a zip", &empty), Outcome::Invalid(why) if why.starts_with("not a Word file")));
-    let _ = std::fs::remove_dir_all(&empty);
 }
 
 // spec: DOCX-010, DEV-036
@@ -1028,7 +1020,6 @@ fn the_original_of_a_word_file_is_the_template_with_its_styles_and_the_styles_pa
             })
             .is_empty()
     );
-    let _ = std::fs::remove_dir_all(&dir);
 }
 
 // ---------------------------------------------------------------- DOCX-004 to DOCX-006: the filter
@@ -1055,9 +1046,8 @@ fn word(md: &str, toc: bool) -> Option<Made> {
     let dir = temp_dir("filter");
     put_picture(&dir, "a.png");
     put_picture(&dir, "B.PNG");
-    let job = Job { pandoc, root: dir.clone(), text: md.to_string(), look: PrintLook::default(), original: None, toc, timeout: TIMEOUT, thesis: None, warnings: vec![] };
+    let job = Job { pandoc, root: dir.to_path_buf(), text: md.to_string(), look: PrintLook::default(), original: None, toc, timeout: TIMEOUT, thesis: None, warnings: vec![] };
     let bytes = export_valid(&job);
-    let _ = std::fs::remove_dir_all(&dir);
     Some(Made { document: part(&bytes, "word/document.xml"), styles: part(&bytes, "word/styles.xml"), numbering: part(&bytes, "word/numbering.xml") })
 }
 
@@ -1223,7 +1213,6 @@ fn the_note_and_the_dialog_say_whether_the_table_of_contents_is_followed_by_a_pa
     // the dialog's box wins over the note, and there is no break without the contents
     assert_eq!((job(true, true, "x"), job(true, false, "x"), job(false, true, "x")), (Some(true), Some(false), Some(false)));
     assert_eq!(job(true, true, "---\nprint-toc-page-break: false\n---\nx"), Some(true));
-    let _ = std::fs::remove_dir_all(dir);
 }
 
 // spec: DOCX-013, DOCX-002
@@ -1234,9 +1223,8 @@ fn pandocs_table_of_contents_is_followed_by_a_page_break_by_default_and_not_when
     let run = |toc: bool, toc_break: bool| {
         let dir = temp_dir("tocbreak-run");
         let look = PrintLook { toc_page_break: Some(toc && toc_break), ..PrintLook::default() };
-        let job = Job { pandoc: pandoc.clone(), root: dir.clone(), text: md.to_string(), look, original: None, toc, timeout: TIMEOUT, thesis: None, warnings: vec![] };
+        let job = Job { pandoc: pandoc.clone(), root: dir.to_path_buf(), text: md.to_string(), look, original: None, toc, timeout: TIMEOUT, thesis: None, warnings: vec![] };
         let bytes = export_valid(&job);
-        let _ = std::fs::remove_dir_all(&dir);
         part(&bytes, "word/document.xml")
     };
     let on = run(true, true);
@@ -1366,7 +1354,6 @@ fn a_note_without_an_original_gets_a_reference_from_its_print_properties_and_the
     assert_eq!(attr(&styles, "rPrDefault", "rPr", "rFonts", "asciiTheme").as_deref(), Some("minorHAnsi"), "the theme font of pandoc's default");
     assert_eq!(attr(&styles, "Heading1", "rPr", "color", "themeColor").as_deref(), Some("accent1"));
     assert_eq!(attr(&styles, "pPrDefault", "pPr", "spacing", "line"), None);
-    let _ = std::fs::remove_dir_all(&dir);
 }
 
 // ---------------------------------------------------------------- DOCX-002: the run, the failures
@@ -1396,7 +1383,6 @@ fn a_pandoc_that_is_missing_is_an_error_and_so_is_an_original_that_is_no_word_fi
     assert!(export(&job, &AtomicBool::new(false)).unwrap_err().contains("original Word file cannot be the template"));
     job.original = Some(dir.join("gone.docx"));
     assert!(export(&job, &AtomicBool::new(false)).unwrap_err().contains("original Word file cannot be read"));
-    let _ = std::fs::remove_dir_all(&dir);
 }
 
 /// A docx that a fake pandoc hands over as its result: a part list that finishing accepts.
@@ -1471,7 +1457,6 @@ fn pandoc_runs_in_a_folder_of_its_own_with_the_arguments_and_a_failure_writes_no
     assert_eq!(export(&job_with(no_default, &dir, "x\n"), &AtomicBool::new(false)).unwrap_err(), "pandoc has no default reference document: no such data file");
     let no_message = fake_pandoc(&dir, "exit 1");
     assert!(export(&job_with(no_message, &dir, "x\n"), &AtomicBool::new(false)).unwrap_err().ends_with("it stopped without a message"));
-    let _ = std::fs::remove_dir_all(&dir);
 }
 
 // spec: DOCX-012, IMP-062
@@ -1502,7 +1487,6 @@ fn a_pandoc_that_needs_more_than_the_memory_limit_has_the_limit_and_the_export_s
     // the default reference document too
     let heavy_default = fake_pandoc(&dir, "echo 'pandoc: Heap exhausted;' >&2; exit 251");
     assert_eq!(export(&job_with(heavy_default, &dir, "x\n"), &AtomicBool::new(false)).unwrap_err(), "pandoc needed more than 2 GB of memory and was stopped");
-    let _ = std::fs::remove_dir_all(&dir);
 }
 
 // spec: DOCX-002
@@ -1530,7 +1514,6 @@ fn pandoc_is_killed_after_the_time_and_when_the_export_is_cancelled() {
     let hang = fake_pandoc(&dir, "sleep 30");
     cancel.store(true, std::sync::atomic::Ordering::SeqCst);
     assert_eq!(export(&job_with(hang, &dir, "x\n"), &cancel).unwrap_err(), "stopped");
-    let _ = std::fs::remove_dir_all(&dir);
 }
 
 // ---------------------------------------------------------------- DOCX-001: the dialog
@@ -1717,7 +1700,6 @@ mod dialog_tests {
         wait_idle(&busy);
         std::thread::sleep(Duration::from_millis(3500));
         assert!(!marker.exists(), "pandoc was killed with the dialog, and its task is gone");
-        let _ = std::fs::remove_dir_all(&dir);
     }
 }
 

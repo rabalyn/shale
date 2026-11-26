@@ -21,16 +21,15 @@ fn empty_space() -> Pos2 {
 struct W {
     app: ShaleApp,
     hl: Headless,
-    dir: PathBuf,
+    dir: test_dir::TestDir,
 }
 
 impl W {
     /// A window on the sample vault with the notes Welcome and Ideas open as tabs of one pane.
     fn new(tag: &str) -> W {
-        let dir = std::env::temp_dir().join(format!("shale-panes-{tag}-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&dir);
+        let dir = test_dir::TestDir::new(&format!("panes-{tag}"));
         crate::vault::write_sample_vault(&dir).unwrap();
-        let mut app = ShaleApp::build(Options { screenshot: None, vault: Some(dir.clone()), view: None, keys: None }, false);
+        let mut app = ShaleApp::build(Options { screenshot: None, vault: Some(dir.to_path_buf()), view: None, keys: None }, false);
         // these tests drive the Linux/Windows defaults; macOS has other keys for six actions (KEY-019)
         app.keymap = crate::keys::Keymap::from_overrides_for(&app.cfg.keybindings, false);
         app.open(Path::new("Ideas.md"), true);
@@ -71,12 +70,6 @@ impl W {
 
     fn pane_widths(&self) -> Vec<f32> {
         self.app.panes.rects.iter().map(|r| r.width()).collect()
-    }
-}
-
-impl Drop for W {
-    fn drop(&mut self) {
-        let _ = std::fs::remove_dir_all(&self.dir);
     }
 }
 
@@ -289,8 +282,8 @@ fn renaming_and_trashing_a_file_follows_the_tabs_of_all_panes() {
 }
 
 fn reopen(w: &W) -> ShaleApp {
-    let mut again = ShaleApp::build(Options { screenshot: None, vault: Some(w.dir.clone()), view: None, keys: None }, false);
-    again.open_vault(&w.dir.clone());
+    let mut again = ShaleApp::build(Options { screenshot: None, vault: Some(w.dir.to_path_buf()), view: None, keys: None }, false);
+    again.open_vault(&w.dir);
     again
 }
 

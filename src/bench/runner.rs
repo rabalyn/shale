@@ -339,8 +339,7 @@ mod tests {
     // spec: BUILD-036
     #[test]
     fn a_result_of_schema_1_is_still_read_with_its_missing_fields_as_they_were() {
-        let dir = std::env::temp_dir().join(format!("shale-bench-schema1-{}", std::process::id()));
-        std::fs::create_dir_all(&dir).unwrap();
+        let dir = test_dir::TestDir::new("bench-schema1");
         let f = dir.join("old.json");
         std::fs::write(
             &f,
@@ -349,14 +348,12 @@ mod tests {
         .unwrap();
         let r = read_report(&f).unwrap();
         assert_eq!((r.schema, r.repeats, r.scenarios[0].version, r.scenarios[0].run_medians_ns.len()), (1, 1, 1, 0));
-        let _ = std::fs::remove_dir_all(&dir);
     }
 
     // spec: BUILD-028
     #[test]
     fn a_result_of_another_schema_is_refused() {
-        let dir = std::env::temp_dir().join(format!("shale-bench-schema-{}", std::process::id()));
-        std::fs::create_dir_all(&dir).unwrap();
+        let dir = test_dir::TestDir::new("bench-schema");
         let f = dir.join("r.json");
         std::fs::write(&f, r#"{"schema":3}"#).unwrap();
         assert!(read_report(&f).unwrap_err().contains("not a benchmark result"));
@@ -378,7 +375,6 @@ mod tests {
         std::fs::write(&f, "not json").unwrap();
         assert!(read_report(&f).is_err());
         assert!(read_report(&dir.join("missing.json")).is_err());
-        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[cfg(target_os = "linux")]

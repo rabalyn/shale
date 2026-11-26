@@ -135,10 +135,8 @@ pub fn day_text(day: i64) -> String {
 mod tests {
     use super::*;
 
-    fn vault(tag: &str, files: &[(&str, &str)]) -> (Vault, PathBuf) {
-        let d = std::env::temp_dir().join(format!("shale-card-{tag}-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&d);
-        std::fs::create_dir_all(&d).unwrap();
+    fn vault(tag: &str, files: &[(&str, &str)]) -> (Vault, test_dir::TestDir) {
+        let d = test_dir::TestDir::new(&format!("card-{tag}"));
         for (name, text) in files {
             std::fs::write(d.join(name), text).unwrap();
         }
@@ -148,31 +146,29 @@ mod tests {
     // spec: BOARD-010
     #[test]
     fn board_010_a_card_has_the_chips_of_its_note() {
-        let (v, d) = vault("chips", &[("240101_Task.md", "---\nstatus: doing\npriority: high\ndue: 2026-12-01\n---\nBody #todo\n")]);
+        let (v, _d) = vault("chips", &[("240101_Task.md", "---\nstatus: doing\npriority: high\ndue: 2026-12-01\n---\nBody #todo\n")]);
         let c = Card::of(&v, Path::new("240101_Task.md")).unwrap();
         assert_eq!((c.title.as_str(), c.status.as_deref(), c.priority, c.due, c.drawing), ("Task", Some("doing"), Some(Priority::High), parse_ymd("2026-12-01"), false));
         assert!(c.tags.iter().any(|t| t == "todo"), "{:?}", c.tags);
         assert_eq!(day_text(c.due.unwrap()), "2026-12-01");
         assert_eq!(c.overdue(), c.due.unwrap() < time::today());
-        let _ = std::fs::remove_dir_all(d);
     }
 
     // spec: BOARD-030, BOARD-010
     #[test]
     fn board_030_the_chips_as_words_follow_card_shows_and_leave_out_what_the_card_has_not() {
-        let (v, d) = vault("chip-texts", &[("T.md", "---\nstatus: doing\npriority: high\ndue: 2026-12-01\n---\n#a #b #c #d #e\n"), ("Bare.md", "x\n")]);
+        let (v, _d) = vault("chip-texts", &[("T.md", "---\nstatus: doing\npriority: high\ndue: 2026-12-01\n---\n#a #b #c #d #e\n"), ("Bare.md", "x\n")]);
         let c = Card::of(&v, Path::new("T.md")).unwrap();
         assert_eq!(c.chip_texts(&Chip::ALL), ["2026-12-01", "doing", "high", "#a", "#b", "#c", "+2"]);
         assert_eq!(c.chip_texts(&[Chip::Tags, Chip::Status]), ["#a", "#b", "#c", "+2", "doing"], "in the order given");
         assert!(c.chip_texts(&[]).is_empty());
         assert!(Card::of(&v, Path::new("Bare.md")).unwrap().chip_texts(&Chip::ALL).is_empty());
-        let _ = std::fs::remove_dir_all(d);
     }
 
     // spec: BOARD-023, BOARD-027, BOARD-028
     #[test]
     fn board_027_the_chips_as_words_have_the_dependency_chips_first_and_start_when_shown() {
-        let (v, d) = vault("chip-deps", &[("T.md", "---\nstatus: doing\nstart: 2026-12-02\n---\n")]);
+        let (v, _d) = vault("chip-deps", &[("T.md", "---\nstatus: doing\nstart: 2026-12-02\n---\n")]);
         let mut c = Card::of(&v, Path::new("T.md")).unwrap();
         assert_eq!(c.chip_texts(&Chip::ALL), ["start 2026-12-02", "doing"]);
         assert_eq!(c.chip_texts(&[Chip::Status]), ["doing"], "start only when card-shows has it");
@@ -183,13 +179,12 @@ mod tests {
         assert_eq!(c.chip_texts(&[]), ["blocked", "circular"]);
         c.dep.step = Some(Step::Behind);
         assert_eq!(c.chip_texts(&[]), ["blocked"]);
-        let _ = std::fs::remove_dir_all(d);
     }
 
     // spec: BOARD-016
     #[test]
     fn board_016_due_is_the_property_else_the_earliest_open_task() {
-        let (v, d) = vault(
+        let (v, _d) = vault(
             "due",
             &[("A.md", "---\ndue: 2026-12-05\n---\n- [ ] later 📅 2026-12-01\n"), ("B.md", "- [x] done 📅 2026-01-01\n- [ ] second 📅 2026-12-09\n- [ ] first 📅 2026-12-02\n- [ ] none\n"), ("C.md", "- [x] done 📅 2026-01-01\nplain\n")],
         );
@@ -197,29 +192,26 @@ mod tests {
         assert_eq!(due("A.md").as_deref(), Some("2026-12-05"));
         assert_eq!(due("B.md").as_deref(), Some("2026-12-02"), "open tasks only, the earliest");
         assert_eq!(due("C.md"), None);
-        let _ = std::fs::remove_dir_all(d);
     }
 
     // spec: BOARD-016
     #[test]
     fn board_016_created_and_modified_fall_back_to_the_name_prefix_and_the_file() {
-        let (v, d) = vault("times", &[("240115_Dated.md", "x\n"), ("Plain.md", "---\ncreated: 2025-03-04T10:00:00+00:00\nmodified: 2025-03-05T10:00:00+00:00\n---\n"), ("Bare.md", "x\n")]);
+        let (v, _d) = vault("times", &[("240115_Dated.md", "x\n"), ("Plain.md", "---\ncreated: 2025-03-04T10:00:00+00:00\nmodified: 2025-03-05T10:00:00+00:00\n---\n"), ("Bare.md", "x\n")]);
         let c = |n: &str| Card::of(&v, Path::new(n)).unwrap();
         assert_eq!(c("Plain.md").created, note_props::parse_timestamp("2025-03-04T10:00:00+00:00"));
         assert_eq!(c("Plain.md").modified, note_props::parse_timestamp("2025-03-05T10:00:00+00:00"));
         assert_eq!(c("240115_Dated.md").created, note_props::created(Path::new("240115_Dated.md"), "", None), "the name prefix, not the file time");
         assert!(c("Bare.md").created.is_some() && c("Bare.md").modified.is_some(), "the file time");
-        let _ = std::fs::remove_dir_all(d);
     }
 
     // spec: BOARD-011
     #[test]
     fn board_011_a_drawing_is_a_card_with_a_title_and_no_fields() {
-        let (v, d) = vault("drawing", &[("Sketch.excalidraw", crate::drawing::SAMPLE_SCENE), ("Pic.png", "x")]);
+        let (v, _d) = vault("drawing", &[("Sketch.excalidraw", crate::drawing::SAMPLE_SCENE), ("Pic.png", "x")]);
         let c = Card::of(&v, Path::new("Sketch.excalidraw")).unwrap();
         assert!(c.drawing && c.title == "Sketch" && c.due.is_none() && c.status.is_none() && c.priority.is_none() && c.tags.is_empty());
         assert!(Card::of(&v, Path::new("Pic.png")).is_none(), "a picture is no card");
         assert!(Card::of(&v, Path::new("Nothing.md")).is_none());
-        let _ = std::fs::remove_dir_all(d);
     }
 }

@@ -371,11 +371,8 @@ pub fn generate(root: &Path, notes: usize, long_notes: usize, drawing_elements: 
 mod tests {
     use super::*;
 
-    fn tmp(tag: &str) -> PathBuf {
-        let d = std::env::temp_dir().join(format!("shale-bench-gen-{tag}-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&d);
-        std::fs::create_dir_all(&d).unwrap();
-        d
+    fn tmp(tag: &str) -> test_dir::TestDir {
+        test_dir::TestDir::new(&format!("bench-gen-{tag}"))
     }
 
     fn all_files(root: &Path) -> Vec<(PathBuf, Vec<u8>)> {
@@ -404,7 +401,6 @@ mod tests {
         assert_eq!(all_files(&a), all_files(&b));
         let (_, one) = &all_files(&a)[0];
         assert!(!one.is_empty());
-        let _ = (std::fs::remove_dir_all(&a), std::fs::remove_dir_all(&b));
     }
 
     // spec: BUILD-029
@@ -427,7 +423,6 @@ mod tests {
         assert_eq!(v.drawings.len(), 1);
         let popular = v.backlinks(&g.popular);
         assert!(popular.len() > 10, "the popular note has many backlinks, {}", popular.len());
-        let _ = std::fs::remove_dir_all(&d);
     }
 
     // spec: BUILD-029

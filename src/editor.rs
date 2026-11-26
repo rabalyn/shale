@@ -2957,9 +2957,8 @@ mod tests {
         vec![Event::PointerMoved(p), Event::PointerButton { pos: p, button: PointerButton::Primary, pressed, modifiers: Modifiers::NONE }]
     }
 
-    pub(super) fn vault_for_tests(tag: &str) -> (Vault, std::path::PathBuf) {
-        let d = std::env::temp_dir().join(format!("shale-ed-{tag}-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&d);
+    pub(super) fn vault_for_tests(tag: &str) -> (Vault, test_dir::TestDir) {
+        let d = test_dir::TestDir::new(&format!("ed-{tag}"));
         crate::vault::write_sample_vault(&d).unwrap();
         (Vault::open(&d).unwrap(), d)
     }
@@ -2994,7 +2993,7 @@ mod tests {
     // spec: EDIT-010, EDIT-011, EDIT-012, EDIT-013, EDIT-014
     #[test]
     fn vim_lite_in_the_real_editor() {
-        let (v, d) = vault_for_tests("vim");
+        let (v, _d) = vault_for_tests("vim");
         let ctx = egui::Context::default();
         let mut t = 0.0;
         let mut undo = crate::undo::Histories::default();
@@ -3057,7 +3056,6 @@ mod tests {
         vim_frame(&ctx, &mut t, &mut ed, &mut text, &v, &mut undo, typed("A"));
         vim_frame(&ctx, &mut t, &mut ed, &mut text, &v, &mut undo, vec![]);
         assert!(ed.assist.ac_active, "insert mode: the suggestions open");
-        let _ = std::fs::remove_dir_all(&d);
     }
 
     /// One frame of the editor alone in vim mode; returns the action it asked for.
@@ -3077,7 +3075,7 @@ mod tests {
     // spec: EDIT-023
     #[test]
     fn vim_gt_follows_the_link_under_the_cursor_like_a_click() {
-        let (v, d) = vault_for_tests("vim-gt");
+        let (v, _d) = vault_for_tests("vim-gt");
         let ctx = egui::Context::default();
         let mut t = 0.0;
         let mut undo = crate::undo::Histories::default();
@@ -3119,13 +3117,12 @@ mod tests {
         put_cursor(&ctx, &ed, at(&text, "here"));
         assert!(vim_action_frame(&ctx, &mut t, &mut ed, &mut text, &v, &mut undo, typed("gg")).is_none());
         assert_eq!(ed.vim.cursor, 0, "gg still goes to the first line");
-        let _ = std::fs::remove_dir_all(&d);
     }
 
     // spec: EDIT-020, EDIT-021
     #[test]
     fn dd_u_and_ctrl_r_in_the_real_editor() {
-        let (v, d) = vault_for_tests("vim-undo");
+        let (v, _d) = vault_for_tests("vim-undo");
         let ctx = egui::Context::default();
         let mut t = 0.0;
         let mut undo = crate::undo::Histories::default();
@@ -3160,7 +3157,6 @@ mod tests {
         assert_eq!(text, "one\ntwo\nthree");
         vim_frame(&ctx, &mut t, &mut ed, &mut text, &v, &mut undo, typed("u"));
         assert_eq!(ed.vim_status().as_deref(), Some("Already at oldest change"));
-        let _ = std::fs::remove_dir_all(&d);
     }
 
     // spec: EDIT-022
@@ -3194,13 +3190,12 @@ mod tests {
         assert_eq!(text, "one\nthree", "the x of the first session is undone");
         vim_frame(&ctx, &mut t, &mut ed, &mut text, &v, &mut undo, typed("u"));
         assert_eq!(text, "one\ntwo\nthree", "and the dd");
-        let _ = std::fs::remove_dir_all(&d);
     }
 
     // spec: EDIT-021
     #[test]
     fn two_editors_of_the_same_note_share_the_history() {
-        let (v, d) = vault_for_tests("vim-undo-tabs");
+        let (v, _d) = vault_for_tests("vim-undo-tabs");
         let mut undo = crate::undo::Histories::default();
         let mut text = String::from("one two");
         let typed = |s: &str| vec![Event::Text(s.into())];
@@ -3222,13 +3217,12 @@ mod tests {
         assert_eq!(text, "one two");
         vim_frame(&ctx1, &mut t1, &mut ed1, &mut text, &v, &mut undo, vec![Event::Key { key: Key::R, physical_key: None, pressed: true, repeat: false, modifiers: Modifiers::CTRL }]);
         assert_eq!(text, "ne two");
-        let _ = std::fs::remove_dir_all(&d);
     }
 
     // spec: LINK-005
     #[test]
     fn clicking_links_in_the_editor() {
-        let (v, d) = vault_for_tests("click");
+        let (v, _d) = vault_for_tests("click");
         let rel = Path::new("Welcome.md");
         let mut text = String::from("Go to [[Ideas]] or make [[Brand new]] now");
         let mut ed = NoteEditor::new(egui::Id::unique("t"));
@@ -3245,13 +3239,12 @@ mod tests {
         }
         // clicking plain text does not follow anything
         assert!(click_word(&mut h, &mut ed, &mut text, &v, rel, "make").is_none());
-        let _ = std::fs::remove_dir_all(&d);
     }
 
     // spec: EDIT-018
     #[test]
     fn edit_018_one_number_per_file_line_on_its_first_row() {
-        let (v, d) = vault_for_tests("gutter");
+        let (v, _d) = vault_for_tests("gutter");
         let rel = Path::new("Welcome.md");
         let long = "a long line that wraps ".repeat(30);
         let mut text = format!("# Title\n{long}\n\nlast");
@@ -3275,13 +3268,12 @@ mod tests {
             assert!(h.texts.iter().any(|t| t == n), "number {n} is painted: {:?}", h.texts);
         }
         assert!(!h.texts.iter().any(|t| t == "5"), "wrapped rows get no number");
-        let _ = std::fs::remove_dir_all(&d);
     }
 
     // spec: EDIT-018
     #[test]
     fn edit_018_the_gutter_moves_the_text_and_numbers_go_away_when_off() {
-        let (v, d) = vault_for_tests("gutter-off");
+        let (v, _d) = vault_for_tests("gutter-off");
         let rel = Path::new("Welcome.md");
         let mut text = String::from("one\ntwo\nthree");
         let mut ed = NoteEditor::new(egui::Id::unique("gutter-off"));
@@ -3302,13 +3294,12 @@ mod tests {
         h.frame(&mut ed, &mut text, &v, rel, vec![]);
         h.frame(&mut ed, &mut text, &v, rel, vec![Event::Text("!".into())]);
         assert_eq!(text, "one\ntwo\nthree!");
-        let _ = std::fs::remove_dir_all(&d);
     }
 
     // spec: EDIT-007
     #[test]
     fn clicking_a_checkbox_in_the_editor_ticks_it() {
-        let (v, d) = vault_for_tests("check");
+        let (v, _d) = vault_for_tests("check");
         let rel = Path::new("Welcome.md");
         let mut text = String::from("- [ ] buy milk");
         let mut ed = NoteEditor::new(egui::Id::unique("t2"));
@@ -3320,7 +3311,6 @@ mod tests {
         h.frame(&mut ed, &mut text, &v, rel, click_events(p, true));
         h.frame(&mut ed, &mut text, &v, rel, click_events(p, false));
         assert_eq!(text, "- [x] buy milk");
-        let _ = std::fs::remove_dir_all(&d);
     }
 
     /// The editor in the preview with the cursor at char `cursor`, drawn for a few frames; the boxes and dots of the last one.
@@ -3345,7 +3335,7 @@ mod tests {
     // spec: EDIT-016
     #[test]
     fn a_task_away_from_the_cursor_is_a_painted_box_and_raw_text_on_the_cursor_line() {
-        let (v, d) = vault_for_tests("task-box");
+        let (v, _d) = vault_for_tests("task-box");
         let mut text = String::from("first\n- [ ] buy milk\n1. [x] done\n  * [ ] child\n- plain");
         let before = text.clone();
         let mut ed = NoteEditor::new(egui::Id::unique("task-box"));
@@ -3366,14 +3356,13 @@ mod tests {
         // a plain list item has no box; the cursor line is raw: its box is gone
         let boxes = preview_boxes(&mut ed, &mut h, &mut text, &v, 8);
         assert_eq!(boxes.iter().map(|b| b.1).collect::<Vec<_>>(), [true, false], "the task under the cursor is raw");
-        let _ = std::fs::remove_dir_all(&d);
     }
 
     // spec: EDIT-016
     #[test]
     fn a_bullet_away_from_the_cursor_is_a_painted_dot_filled_and_hollow_by_level() {
         use crate::task_box::Kind;
-        let (v, d) = vault_for_tests("bullet-dot");
+        let (v, _d) = vault_for_tests("bullet-dot");
         let mut text = String::from("first\n- one\n    * two\n        + three\n1. numbered\n---\n**bold** start\n*italic* start\n- [ ] task\n```\n- in code\n```\n-no space");
         let before = text.clone();
         let mut ed = NoteEditor::new(egui::Id::unique("bullet-dot"));
@@ -3397,24 +3386,22 @@ mod tests {
         // the cursor in the first bullet: its line is raw, the other dot stays
         let kinds: Vec<_> = preview_painted(&mut ed, &mut h, &mut text, &v, 8).iter().map(|p| p.1).collect();
         assert_eq!(kinds, [Kind::Bullet { level: 1 }, Kind::Bullet { level: 2 }, Kind::Box { done: false }]);
-        let _ = std::fs::remove_dir_all(&d);
     }
 
     // spec: EDIT-016
     #[test]
     fn the_bullets_of_front_matter_are_not_dots() {
-        let (v, d) = vault_for_tests("bullet-front");
+        let (v, _d) = vault_for_tests("bullet-front");
         let mut text = String::from("---\ntags:\n  - a\n---\nbody\n- item");
         let mut ed = NoteEditor::new(egui::Id::unique("bullet-front"));
         let mut h = Harness { ctx: egui::Context::default(), time: 0.0, texts: vec![], rects: vec![] };
         assert_eq!(preview_painted(&mut ed, &mut h, &mut text, &v, 4).len(), 1, "the item below the front matter only");
-        let _ = std::fs::remove_dir_all(&d);
     }
 
     // spec: EDIT-007
     #[test]
     fn clicking_the_painted_box_in_the_preview_ticks_the_task() {
-        let (v, d) = vault_for_tests("task-box-click");
+        let (v, _d) = vault_for_tests("task-box-click");
         let rel = Path::new("Welcome.md");
         let mut text = String::from("first\n- [ ] buy milk\n2. [x] done");
         let mut ed = NoteEditor::new(egui::Id::unique("task-box-click"));
@@ -3440,13 +3427,12 @@ mod tests {
         h.frame(&mut ed, &mut text, &v, rel, click_events(p, true));
         h.frame(&mut ed, &mut text, &v, rel, click_events(p, false));
         assert_eq!(text, "first\n- [x] buy milk\n2. [ ] done");
-        let _ = std::fs::remove_dir_all(&d);
     }
 
     // spec: EDIT-005
     #[test]
     fn enter_and_tab_keep_lists_going() {
-        let (v, d) = vault_for_tests("lists");
+        let (v, _d) = vault_for_tests("lists");
         let rel = Path::new("Welcome.md");
         let mut text = String::new();
         let mut ed = NoteEditor::new(egui::Id::unique("t4"));
@@ -3473,13 +3459,12 @@ mod tests {
         assert!(text.ends_with("\n## Title"));
         h.frame(&mut ed, &mut text, &v, rel, vec![key(Key::Tab, Modifiers::SHIFT)]);
         assert!(text.ends_with("\n# Title"));
-        let _ = std::fs::remove_dir_all(&d);
     }
 
     // spec: EDIT-005
     #[test]
     fn alt_arrows_move_lines() {
-        let (v, d) = vault_for_tests("move");
+        let (v, _d) = vault_for_tests("move");
         let rel = Path::new("Welcome.md");
         let mut text = String::new();
         let mut ed = NoteEditor::new(egui::Id::unique("t6"));
@@ -3492,13 +3477,12 @@ mod tests {
         assert_eq!(text, "- b\n- a");
         h.frame(&mut ed, &mut text, &v, rel, vec![key(Key::ArrowDown, Modifiers::ALT)]);
         assert_eq!(text, "- a\n- b");
-        let _ = std::fs::remove_dir_all(&d);
     }
 
     // spec: EDIT-002
     #[test]
     fn file_picker_completes_paths_and_links_the_file() {
-        let (v, d) = vault_for_tests("picker");
+        let (v, _d) = vault_for_tests("picker");
         let rel = Path::new("Welcome.md");
         let mut text = String::new();
         let mut ed = NoteEditor::new(egui::Id::unique("t7"));
@@ -3518,13 +3502,12 @@ mod tests {
         let (_, a) = h.frame(&mut ed, &mut text, &v, rel, vec![key(Key::Enter)]);
         assert_eq!(text, "pic: [[Projects/Garden plan.md]]");
         assert!(matches!(a, Some(EditorAction::FilesChanged)));
-        let _ = std::fs::remove_dir_all(&d);
     }
 
     // spec: EDIT-002
     #[test]
     fn file_picker_arrows_and_tab_keep_working() {
-        let (v, d) = vault_for_tests("picker2");
+        let (v, _d) = vault_for_tests("picker2");
         let rel = Path::new("Welcome.md");
         let mut text = String::new();
         let mut ed = NoteEditor::new(egui::Id::unique("t8"));
@@ -3548,13 +3531,12 @@ mod tests {
         assert_eq!(text, "[!/Projects/");
         assert!(ed.assist.media.active, "picker should stay open after Tab");
         assert!(h.ctx.memory(|m| m.has_focus(ed.id)), "editor should keep focus after Tab");
-        let _ = std::fs::remove_dir_all(&d);
     }
 
     // spec: EDIT-002
     #[test]
     fn file_picker_ctrl_j_k_and_click() {
-        let (v, d) = vault_for_tests("picker-ctrl");
+        let (v, _d) = vault_for_tests("picker-ctrl");
         let rel = Path::new("Welcome.md");
         let mut text = String::new();
         let mut ed = NoteEditor::new(egui::Id::unique("picker-ctrl"));
@@ -3577,11 +3559,10 @@ mod tests {
         h.click_text(&mut ed, &mut text, &v, rel, &format!("▸ {folder}/"));
         assert_eq!(text, format!("[!/{folder}/"));
         assert!(h.ctx.memory(|m| m.has_focus(ed.id)), "the editor keeps the keyboard");
-        let _ = std::fs::remove_dir_all(&d);
     }
 
     /// The `[!` picker of an editor in a vault with the outside files of [`outside_files`], typed up to `file`.
-    fn picker_on(file: &str, tag: &str) -> (Harness, NoteEditor, String, Vault, std::path::PathBuf, std::path::PathBuf) {
+    fn picker_on(file: &str, tag: &str) -> (Harness, NoteEditor, String, Vault, test_dir::TestDir, test_dir::TestDir) {
         let (mut v, d) = vault_for_tests(tag);
         let out = outside_files(&d);
         v.set_libraries(&[crate::media::outside::Library { name: "Lib".into(), path: out.join("Lib") }]);
@@ -3639,9 +3620,7 @@ mod tests {
         ed.assist.outside = OutsideFiles::Link;
         h.frame(&mut ed, &mut text, &v, rel, vec![key_event(Key::Enter, Modifiers::NONE)]);
         assert_eq!(text, format!("see [[{stamp}notes.txt]]"));
-        for p in [out, out2, out3, out4, d, d3, d4] {
-            let _ = std::fs::remove_dir_all(p);
-        }
+        for _p in [out, out2, out3, out4, d, d3, d4] {}
     }
 
     // spec: MEDIA-019, EDIT-002
@@ -3649,7 +3628,7 @@ mod tests {
     fn alt_shift_l_in_the_file_picker_changes_copy_and_link_for_this_pick_only() {
         use crate::media::intake::{Choice, OutsideFiles};
         let rel = Path::new("Welcome.md");
-        let (mut h, mut ed, mut text, v, d, out) = picker_on("a b.mp4", "picker-alt-l");
+        let (mut h, mut ed, mut text, v, _d, out) = picker_on("a b.mp4", "picker-alt-l");
         ed.assist.outside = OutsideFiles::Copy;
         h.frame(&mut ed, &mut text, &v, rel, vec![]);
         h.frame(&mut ed, &mut text, &v, rel, vec![key_event(Key::L, Modifiers::ALT | Modifiers::SHIFT)]);
@@ -3676,8 +3655,6 @@ mod tests {
         h.frame(&mut ed, &mut text, &v, rel, vec![key_event(Key::L, Modifiers::ALT | Modifiers::SHIFT)]);
         h.frame(&mut ed, &mut text, &v, rel, vec![key_event(Key::Enter, Modifiers::NONE)]);
         assert!(text.starts_with("![](<file://") && ed.assist.media.asking.is_none(), "{text}");
-        let _ = std::fs::remove_dir_all(&out);
-        let _ = std::fs::remove_dir_all(&d);
     }
 
     // spec: MEDIA-019, EDIT-002
@@ -3752,8 +3729,6 @@ mod tests {
             assert_eq!(text, want);
             assert!(ed.assist.media.asking.is_none());
         }
-        let _ = std::fs::remove_dir_all(&out);
-        let _ = std::fs::remove_dir_all(&d);
     }
 
     /// Where the first embed of "intro\n![[…]]" is drawn.
@@ -3809,7 +3784,6 @@ mod tests {
             h.frame(&mut ed2, &mut broken, &v, rel, vec![]);
         }
         assert!(find(&h, "missing.png").is_none() && h.texts.iter().any(|t| t.contains("![[missing.png]]")));
-        let _ = std::fs::remove_dir_all(&d);
     }
 
     // spec: EDIT-052
@@ -3868,7 +3842,6 @@ mod tests {
         h.frame(&mut ed, &mut text, &v, rel, vec![esc]);
         assert!(ed.embeds.full.is_none(), "Escape closes it");
         assert_eq!(text, "intro\n![[pic.png|200]]\nafter");
-        let _ = std::fs::remove_dir_all(&d);
     }
 
     /// The editor's cursor as `(moving end, other end)` in chars.
@@ -3905,7 +3878,6 @@ mod tests {
         h.frame(&mut ed, &mut text, &v, rel, vec![]);
         // the text box drops a selection while the button has the mouse; `last_selection` is what it shows again (EDIT-042)
         let got = if sel.0 == sel.1 { cursor_of(&h, &ed) } else { ed.last_selection.unwrap() };
-        let _ = std::fs::remove_dir_all(&d);
         (text, got)
     }
 
@@ -3963,7 +3935,6 @@ mod tests {
         assert!(text.contains("|") && text.ends_with("]]\nafter"), "{text}");
         let start = text.chars().count() - "after".chars().count();
         assert_eq!(cursor_of(&h, &ed), (start, start), "{text:?}");
-        let _ = std::fs::remove_dir_all(&d);
     }
 
     // spec: MEDIA-012
@@ -4001,7 +3972,6 @@ mod tests {
         h.frame(&mut ed, &mut text, &v, rel, vec![press(fullscreen, true)]);
         h.frame(&mut ed, &mut text, &v, rel, vec![press(fullscreen, false)]);
         assert!(matches!(ed.embeds.full, Some(crate::media::embed::Full::Video(_))));
-        let _ = std::fs::remove_dir_all(&d);
     }
 
     // spec: EDIT-006
@@ -4031,7 +4001,6 @@ mod tests {
         let mut ed2 = NoteEditor::new(egui::Id::unique("t10"));
         h.frame(&mut ed2, &mut text, &v, rel, vec![]);
         assert!(ed2.last_layout.as_ref().unwrap().0.size().y < 100.0);
-        let _ = std::fs::remove_dir_all(&d);
     }
 
     // spec: EDIT-017
@@ -4070,13 +4039,12 @@ mod tests {
         settle(&mut ed, &mut text, 6);
         assert!(height(&ed) > 120.0, "with 0 the neighbouring embed is a picture, height {}", height(&ed));
         assert_eq!(text, "intro\n\n![[pic.png]]\nafter");
-        let _ = std::fs::remove_dir_all(&d);
     }
 
     // spec: EDIT-002
     #[test]
     fn escape_closes_the_file_picker() {
-        let (v, d) = vault_for_tests("esc");
+        let (v, _d) = vault_for_tests("esc");
         let rel = Path::new("Welcome.md");
         let mut text = String::new();
         let mut ed = NoteEditor::new(egui::Id::unique("t11"));
@@ -4107,7 +4075,6 @@ mod tests {
         h.frame(&mut ed, &mut text, &v, rel, vec![Event::Text(" [!/".into())]);
         h.frame(&mut ed, &mut text, &v, rel, vec![]);
         assert!(ed.picker_visible());
-        let _ = std::fs::remove_dir_all(&d);
     }
 
     // spec: EDIT-002
@@ -4115,7 +4082,7 @@ mod tests {
     fn picker_safety_net_when_keys_reach_the_text_box() {
         // On some desktops the keys arrive as plain typed text instead of key presses.
         // Then a tab or newline lands in the text: the picker must take it back and do its job.
-        let (v, d) = vault_for_tests("net");
+        let (v, _d) = vault_for_tests("net");
         let rel = Path::new("Welcome.md");
         let mut text = String::from("start\n");
         let mut ed = NoteEditor::new(egui::Id::unique("t12"));
@@ -4142,7 +4109,6 @@ mod tests {
         h.frame(&mut ed, &mut text, &v, rel, vec![enter]);
         h.frame(&mut ed, &mut text, &v, rel, vec![]);
         assert_eq!(text, "start\n[[Projects/Garden plan.md]]");
-        let _ = std::fs::remove_dir_all(&d);
     }
 
     // spec: EDIT-002
@@ -4151,7 +4117,7 @@ mod tests {
         // `[[!` must not also open the note suggestions (they took the keys away from the picker)
         assert_eq!(link_query("[[!../x", 7), None);
         assert_eq!(link_query("[[!", 3), None);
-        let (v, d) = vault_for_tests("bb");
+        let (v, _d) = vault_for_tests("bb");
         let rel = Path::new("Welcome.md");
         let mut text = String::new();
         let mut ed = NoteEditor::new(egui::Id::unique("t13"));
@@ -4186,7 +4152,6 @@ mod tests {
         h.frame(&mut ed, &mut text, &v, rel, vec![]);
         assert!(!ed.picker_visible());
         assert!(!ed.assist.ac_active);
-        let _ = std::fs::remove_dir_all(&d);
     }
 
     // spec: EDIT-006
@@ -4218,7 +4183,6 @@ mod tests {
             h.settle(&mut ed, &mut text, &v, rel);
             assert!(ed.last_layout.as_ref().unwrap().0.size().y < 100.0, "{what}: link text while editing it");
         }
-        let _ = std::fs::remove_dir_all(&d);
     }
 
     // spec: EDIT-006
@@ -4251,7 +4215,6 @@ mod tests {
         h.frame(&mut ed, &mut text, &v, rel, vec![Event::Text("Q".into())]);
         assert!(ed.last_layout.as_ref().unwrap().0.size().y > 120.0);
         assert!(text.starts_with("Qintro"));
-        let _ = std::fs::remove_dir_all(&d);
     }
 
     // spec: EDIT-006
@@ -4277,7 +4240,7 @@ mod tests {
     // spec: EDIT-001
     #[test]
     fn escape_closes_the_note_suggestions() {
-        let (v, d) = vault_for_tests("acesc");
+        let (v, _d) = vault_for_tests("acesc");
         let rel = Path::new("Welcome.md");
         let mut text = String::new();
         let mut ed = NoteEditor::new(egui::Id::unique("t-acesc"));
@@ -4303,11 +4266,10 @@ mod tests {
         h.frame(&mut ed, &mut text, &v, rel, vec![Event::Text(" [[We".into())]);
         h.frame(&mut ed, &mut text, &v, rel, vec![]);
         assert!(ed.assist.ac_active, "a new [[ opens the suggestions");
-        let _ = std::fs::remove_dir_all(&d);
     }
 
     /// A vault with tags `projects/shale`, `prj-x`, `alpha` and `my-projects`, and an editor with focus.
-    fn tag_vault(tag: &str) -> (Vault, std::path::PathBuf) {
+    fn tag_vault(tag: &str) -> (Vault, test_dir::TestDir) {
         let (_, d) = vault_for_tests(tag);
         std::fs::write(d.join("Tagged.md"), "#projects/shale #prj-x\n#alpha\n---\ntags: [my-projects]\n---\n").unwrap();
         std::fs::write(d.join("Tagged2.md"), "---\ntags: [my-projects]\n---\nbody\n").unwrap();
@@ -4317,7 +4279,7 @@ mod tests {
     // spec: EDIT-120
     #[test]
     fn edit_120_typing_a_tag_lists_the_matches_best_first_and_the_keys_choose_and_pick() {
-        let (v, d) = tag_vault("tagac");
+        let (v, _d) = tag_vault("tagac");
         let rel = Path::new("Welcome.md");
         let key = |key: Key| Event::Key { key, physical_key: Some(key), pressed: true, repeat: false, modifiers: Modifiers::NONE };
         let mut text = String::new();
@@ -4364,13 +4326,12 @@ mod tests {
         h.frame(&mut ed, &mut text, &v, rel, vec![]);
         h.frame(&mut ed, &mut text, &v, rel, vec![key(Key::Tab)]);
         assert_eq!(text, "see #projects/shale #alpha");
-        let _ = std::fs::remove_dir_all(&d);
     }
 
     // spec: EDIT-120
     #[test]
     fn edit_120_escape_closes_the_tag_list_for_that_tag_and_enter_is_a_new_line_again() {
-        let (v, d) = tag_vault("tagesc");
+        let (v, _d) = tag_vault("tagesc");
         let rel = Path::new("Welcome.md");
         let key = |key: Key| Event::Key { key, physical_key: Some(key), pressed: true, repeat: false, modifiers: Modifiers::NONE };
         let mut text = String::new();
@@ -4386,13 +4347,12 @@ mod tests {
         assert!(!ed.assist.tags.active, "Esc closes the list");
         h.frame(&mut ed, &mut text, &v, rel, vec![key(Key::Enter)]);
         assert_eq!(text, "#al\n", "no pick: a new line");
-        let _ = std::fs::remove_dir_all(&d);
     }
 
     // spec: EDIT-120
     #[test]
     fn edit_120_no_tag_list_in_code_in_a_url_on_a_heading_or_for_a_tag_nobody_has() {
-        let (v, d) = tag_vault("tagno");
+        let (v, _d) = tag_vault("tagno");
         let rel = Path::new("Welcome.md");
         for typed in ["```\n#al", "use `x #al", "https://example.com/#al", "# al", "## al", "#zzzz"] {
             let mut text = String::new();
@@ -4404,13 +4364,12 @@ mod tests {
             h.frame(&mut ed, &mut text, &v, rel, vec![]);
             assert!(!ed.assist.tags.active, "no list for {typed:?}");
         }
-        let _ = std::fs::remove_dir_all(&d);
     }
 
     // spec: EDIT-120
     #[test]
     fn edit_120_a_tags_property_in_the_front_matter_lists_tags_and_a_pick_completes_the_word() {
-        let (v, d) = tag_vault("tagfm");
+        let (v, _d) = tag_vault("tagfm");
         let rel = Path::new("Welcome.md");
         let key = |key: Key| Event::Key { key, physical_key: Some(key), pressed: true, repeat: false, modifiers: Modifiers::NONE };
         let mut text = String::new();
@@ -4428,13 +4387,12 @@ mod tests {
         h.frame(&mut ed, &mut text, &v, rel, vec![Event::Text("]\ntitle: alp".into())]);
         h.frame(&mut ed, &mut text, &v, rel, vec![]);
         assert!(!ed.assist.tags.active, "no list in another property");
-        let _ = std::fs::remove_dir_all(&d);
     }
 
     // spec: EDIT-009
     #[test]
     fn clicking_a_web_link_opens_the_browser_action() {
-        let (v, d) = vault_for_tests("web");
+        let (v, _d) = vault_for_tests("web");
         let rel = Path::new("Welcome.md");
         let mut text = String::from("see [this is google](https://google.com) ok");
         let mut ed = NoteEditor::new(egui::Id::unique("t5"));
@@ -4445,13 +4403,12 @@ mod tests {
             Some(EditorAction::OpenUrl(u)) => assert_eq!(u, "https://google.com"),
             _ => panic!("clicking a web link should open it"),
         }
-        let _ = std::fs::remove_dir_all(&d);
     }
 
     // spec: EDIT-001
     #[test]
     fn typing_double_brackets_suggests_and_completes() {
-        let (v, d) = vault_for_tests("ac");
+        let (v, _d) = vault_for_tests("ac");
         let rel = Path::new("Welcome.md");
         let mut text = String::new();
         let mut ed = NoteEditor::new(egui::Id::unique("t3"));
@@ -4464,13 +4421,12 @@ mod tests {
         let enter = Event::Key { key: Key::Enter, physical_key: None, pressed: true, repeat: false, modifiers: Modifiers::NONE };
         h.frame(&mut ed, &mut text, &v, rel, vec![enter]);
         assert_eq!(text, "See [[Ideas]]");
-        let _ = std::fs::remove_dir_all(&d);
     }
 
     // spec: EDIT-001
     #[test]
     fn clicking_or_ctrl_j_k_in_the_note_suggestions() {
-        let (v, d) = vault_for_tests("ac-click");
+        let (v, _d) = vault_for_tests("ac-click");
         let rel = Path::new("Welcome.md");
         let ctrl = |key: Key| Event::Key { key, physical_key: None, pressed: true, repeat: false, modifiers: Modifiers::CTRL };
         let mut text = String::new();
@@ -4502,7 +4458,6 @@ mod tests {
         assert!(h.ctx.memory(|m| m.has_focus(ed.id)), "the editor keeps the keyboard");
         h.frame(&mut ed, &mut text, &v, rel, vec![Event::Text("!".into())]);
         assert_eq!(text, format!("See [[{label}]]!"), "typing goes on after the link");
-        let _ = std::fs::remove_dir_all(&d);
     }
 
     // spec: PPL-001
@@ -4529,7 +4484,6 @@ mod tests {
         labels.sort();
         assert_eq!(labels, vec!["Hans Müller".to_string(), "Mücke Meier".into()], "the folder of the setting and below it, not Adressbuch");
         assert_eq!(new_contact, "＋ New contact “Mü” in Kontakte");
-        let _ = std::fs::remove_dir_all(&d);
     }
 
     // spec: PPL-001, EDIT-004
@@ -4564,7 +4518,6 @@ mod tests {
         let (_, act) = h.frame(&mut ed, &mut text, &v, rel, vec![enter]);
         assert_eq!(text, "[[Jörg Weiß]]");
         assert!(matches!(act, Some(EditorAction::CreatePerson(n)) if n == "Jörg Weiß"));
-        let _ = std::fs::remove_dir_all(&d);
     }
 
     // spec: LINK-016
@@ -4621,7 +4574,6 @@ mod tests {
         let mut text = String::new();
         let (ed, _) = list("[[Nowhere#", &mut text);
         assert!(ed.assist.ac_labels.is_empty());
-        let _ = std::fs::remove_dir_all(&d);
     }
 
     // spec: EDIT-001
@@ -4750,7 +4702,7 @@ mod tests {
     // spec: EDIT-016
     #[test]
     fn preview_links_still_work_and_typing_edits_the_text() {
-        let (v, d) = vault_for_tests("preview");
+        let (v, _d) = vault_for_tests("preview");
         let rel = Path::new("Welcome.md");
         let mut text = String::from("first line\nGo to [[Ideas|my idea]] now\nlast");
         let mut ed = NoteEditor::new(egui::Id::unique("preview-ed"));
@@ -4774,13 +4726,12 @@ mod tests {
         h.frame(&mut ed, &mut text, &v, rel, vec![]);
         h.frame(&mut ed, &mut text, &v, rel, vec![Event::Text(" **x**".into())]);
         assert_eq!(text, "first line\nGo to [[Ideas|my idea]] now\nlast **x**");
-        let _ = std::fs::remove_dir_all(&d);
     }
 
     // spec: EDIT-024
     #[test]
     fn a_table_away_from_the_cursor_is_a_grid_and_raw_text_when_the_cursor_is_in_it() {
-        let (v, d) = vault_for_tests("preview-table");
+        let (v, _d) = vault_for_tests("preview-table");
         let rel = Path::new("Welcome.md");
         let long = "many words in one cell ".repeat(30);
         let mut text = format!("before\n\n| Where | What |\n|:--|--:|\n| `a.json` | {long}|\n| [[Ideas]] | **b** |\n\nafter");
@@ -4829,13 +4780,12 @@ mod tests {
         ed.live_preview = false;
         h.frame(&mut ed, &mut text, &v, rel, vec![]);
         assert!(!h.texts.iter().any(|t| t == "Where") && !hidden(&ed, &text), "the preview off: raw");
-        let _ = std::fs::remove_dir_all(&d);
     }
 
     // spec: EDIT-018, EDIT-024
     #[test]
     fn the_hidden_lines_of_a_grid_get_no_line_number() {
-        let (v, d) = vault_for_tests("table-gutter");
+        let (v, _d) = vault_for_tests("table-gutter");
         let rel = Path::new("Welcome.md");
         let mut text = String::from("before\n\n| A | B |\n|---|---|\n| 1 | 2 |\n\nafter");
         let mut ed = NoteEditor::new(egui::Id::unique("table-gutter"));
@@ -4849,7 +4799,6 @@ mod tests {
         let (galley, _) = ed.last_layout.clone().unwrap();
         let numbers: Vec<usize> = gutter_numbers(&galley).iter().map(|(n, _)| *n).collect();
         assert_eq!(numbers, [1, 2, 3, 6, 7], "the delimiter row and the data row are one point tall: no number");
-        let _ = std::fs::remove_dir_all(&d);
     }
 
     /// An editor with a note, driven through input events, for the buttons of table grids.
@@ -4859,7 +4808,7 @@ mod tests {
         undo: crate::undo::Histories,
         ctx: egui::Context,
         v: Vault,
-        dir: std::path::PathBuf,
+        _dir: test_dir::TestDir,
         t: f64,
         /// where each text was painted in the last frame
         painted: Vec<(String, Rect)>,
@@ -4878,7 +4827,7 @@ mod tests {
             ed.live_preview = true;
             ed.vim_enabled = vim;
             ed.pending_cursor = Some(0);
-            let mut g = Grid { ed, text: text.to_string(), undo: Default::default(), ctx: egui::Context::default(), v, dir, t: 0.0, painted: vec![], buttons: vec![], changed: false };
+            let mut g = Grid { ed, text: text.to_string(), undo: Default::default(), ctx: egui::Context::default(), v, _dir: dir, t: 0.0, painted: vec![], buttons: vec![], changed: false };
             for _ in 0..4 {
                 g.frame(vec![]);
             }
@@ -4960,12 +4909,6 @@ mod tests {
 
         fn cursor_char(&self) -> usize {
             egui::text_edit::TextEditState::load(&self.ctx, self.ed.id).and_then(|st| st.cursor.char_range()).unwrap().primary.index.0
-        }
-    }
-
-    impl Drop for Grid {
-        fn drop(&mut self) {
-            let _ = std::fs::remove_dir_all(&self.dir);
         }
     }
 
@@ -5511,7 +5454,7 @@ mod tests {
     // spec: EDIT-038
     #[test]
     fn a_pasted_text_with_headings_none_of_them_h1_is_held_back_and_asked_about() {
-        let (v, d) = vault_for_tests("paste-lift");
+        let (v, _d) = vault_for_tests("paste-lift");
         let ctx = egui::Context::default();
         let mut t = 0.0;
         let mut ed = NoteEditor::new(egui::Id::unique("paste-lift-ed"));
@@ -5551,13 +5494,12 @@ mod tests {
             assert!(a.is_none(), "{plain:?} is pasted without asking");
             assert_eq!(text, format!("x{plain}"));
         }
-        let _ = std::fs::remove_dir_all(&d);
     }
 
     // spec: VAULT-045, EDIT-021
     #[test]
     fn properties_added_by_a_save_move_the_cursor_and_the_undo_points_and_are_no_step() {
-        let (v, d) = vault_for_tests("props-follow");
+        let (v, _d) = vault_for_tests("props-follow");
         let ctx = egui::Context::default();
         let mut t = 0.0;
         let mut ed = NoteEditor::new(egui::Id::unique("props-ed"));
@@ -5581,7 +5523,6 @@ mod tests {
         let back = undoer.undo(&now).expect("one step back").1.clone();
         assert!(back.starts_with(props), "{back:?}");
         assert!(back.len() < text.len(), "the typed words are what the step takes away: {back:?}");
-        let _ = std::fs::remove_dir_all(&d);
     }
 
     // spec: EDIT-019
@@ -5606,8 +5547,7 @@ mod tests {
         let saved = image::open(d.join(format!("{stamp}Pasted image.png"))).unwrap().to_rgba8();
         assert_eq!((saved.width(), saved.height(), saved.get_pixel(1, 0).0), (2, 1, [0, 255, 0, 255]));
         // copied files (a PDF, a video, a picture): one link per line; videos and PDFs are linked, pictures embedded
-        let src = d.join("..").join(format!("shale-paste-src-{}", std::process::id()));
-        std::fs::create_dir_all(&src).unwrap();
+        let src = test_dir::TestDir::new("paste-src");
         for n in ["a b.pdf", "clip.mp4", "p.png"] {
             std::fs::write(src.join(n), n).unwrap();
         }
@@ -5625,8 +5565,6 @@ mod tests {
         paste_frame(&ctx, &mut t, &mut ed, &mut text, &v, vec![]);
         let a = paste_frame(&ctx, &mut t, &mut ed, &mut text, &v, vec![Event::Paste("just text\nfile:///no/such.png".into())]);
         assert!(a.is_none() && text == "just text\nfile:///no/such.png", "{text}");
-        let _ = std::fs::remove_dir_all(&src);
-        let _ = std::fs::remove_dir_all(&d);
     }
 
     // spec: EDIT-019
@@ -5659,7 +5597,6 @@ mod tests {
         // a picture: saved, and the paste is the link
         assert_eq!(pasted_toast(paste(&mut ed, true)), "Saved the pasted picture to the media folder");
         assert!(d.join(format!("{stamp}Pasted image.png")).exists());
-        let _ = std::fs::remove_dir_all(&d);
     }
 
     // spec: EDIT-019
@@ -5687,7 +5624,8 @@ mod tests {
         assert_eq!(text, format!("alpha\n![[{stamp}Pasted image.png]]\nbeta"));
         assert!(!ed.vim.paste_pending && d.join(format!("{stamp}Pasted image.png")).exists());
         // p with copied files
-        let f = d.join("..").join(format!("shale-vimpaste-{}.pdf", std::process::id()));
+        let fdir = test_dir::TestDir::new("vimpaste");
+        let f = fdir.join("shale-vimpaste-x.pdf");
         std::fs::write(&f, b"%PDF").unwrap();
         paste_frame(&ctx, &mut t, &mut ed, &mut text, &v, vec![Event::Text("gg".into())]);
         paste_frame(&ctx, &mut t, &mut ed, &mut text, &v, vec![Event::Text("p".into())]);
@@ -5699,13 +5637,11 @@ mod tests {
         let a = paste_frame(&ctx, &mut t, &mut ed, &mut text, &v, vec![Event::Paste("ZZ".into())]);
         assert!(a.is_none() && text.contains("ZZ"), "{text}");
         let _ = std::fs::remove_file(&f);
-        let _ = std::fs::remove_dir_all(&d);
     }
 
     /// A folder next to the vault with a few media files in it: `a b.mp4`, `Lib/song.mp3` and `doc.pdf`.
-    fn outside_files(vault_dir: &Path) -> std::path::PathBuf {
-        let out = vault_dir.with_file_name(format!("{}-out", vault_dir.file_name().unwrap().to_string_lossy()));
-        let _ = std::fs::remove_dir_all(&out);
+    fn outside_files(vault_dir: &Path) -> test_dir::TestDir {
+        let out = test_dir::TestDir::new_in(vault_dir.parent().unwrap(), "ed-out");
         std::fs::create_dir_all(out.join("Lib")).unwrap();
         for f in ["a b.mp4", "Lib/song.mp3", "doc.pdf", "notes.txt"] {
             std::fs::write(out.join(f), f).unwrap();
@@ -5790,8 +5726,6 @@ mod tests {
         let a = paste_frame(&ctx, &mut t, &mut ed, &mut text, &v, vec![Event::Paste(mixed)]);
         assert_eq!(pasted_toast(a), "Saved 1 file to the media folder; Linked 1 file where it is");
         assert_eq!(text, format!("![[in.mp4]]\n[doc.pdf](<{}>)", crate::media::intake::file_uri(&abs.join("doc.pdf"))));
-        let _ = std::fs::remove_dir_all(&out);
-        let _ = std::fs::remove_dir_all(&d);
     }
 
     fn walk_files(dir: &Path) -> Vec<std::path::PathBuf> {
@@ -5834,7 +5768,7 @@ mod tests {
     // spec: LINK-014, CFG-042
     #[test]
     fn headings_show_their_numbers_before_the_text_and_the_buffer_stays_as_it_is() {
-        let (v, d) = vault_for_tests("numbers");
+        let (v, _d) = vault_for_tests("numbers");
         let rel = Path::new("Welcome.md");
         let original = "# Title\n## Plan\n### Step\n## Next\n";
         for preview in [false, true] {
@@ -5870,7 +5804,6 @@ mod tests {
             h.frame(&mut ed, &mut text, &v, rel, vec![]);
             assert!(!h.texts.iter().any(|t| t == "1"), "front matter turns them off: {:?}", h.texts);
         }
-        let _ = std::fs::remove_dir_all(&d);
     }
 
     // spec: LINK-014
@@ -6135,7 +6068,7 @@ mod tests {
     // spec: CFG-037
     #[test]
     fn cfg_037_raw_and_rendered_lines_of_the_preview_are_laid_out_at_their_own_sizes() {
-        let (v, d) = vault_for_tests("fonts-two");
+        let (v, _d) = vault_for_tests("fonts-two");
         let rel = Path::new("Welcome.md");
         let fonts = EditorFonts { raw: crate::fonts::AreaFont::shale(12.0), rendered: crate::fonts::AreaFont::shale(24.0) };
         let ctx = egui::Context::default();
@@ -6168,25 +6101,23 @@ mod tests {
         ed.live_preview = false;
         let h = rows(&mut ed, &mut text);
         assert!(h.iter().all(|x| *x < 22.0), "{h:?}");
-        let _ = std::fs::remove_dir_all(&d);
     }
 
     /// A vault of the sample notes, a library `Media` next to it with `a.png` (or not), for the outside embeds.
-    fn vault_with_library(tag: &str, picture: bool) -> (Vault, std::path::PathBuf) {
+    fn vault_with_library(tag: &str, picture: bool) -> (Vault, test_dir::TestDir, test_dir::TestDir) {
         let (mut v, d) = vault_for_tests(tag);
-        let lib = d.parent().unwrap().join(format!("shale-ed-{tag}-library-{}", std::process::id()));
-        std::fs::create_dir_all(&lib).unwrap();
+        let lib = test_dir::TestDir::new(&format!("ed-{tag}-library"));
         if picture {
             image::RgbaImage::from_pixel(200, 120, image::Rgba([200, 30, 30, 255])).save(lib.join("a.png")).unwrap();
         }
-        v.set_libraries(&[crate::media::outside::Library { name: "Media".into(), path: lib }]);
-        (v, d)
+        v.set_libraries(&[crate::media::outside::Library { name: "Media".into(), path: lib.to_path_buf() }]);
+        (v, d, lib)
     }
 
     // spec: MEDIA-021, EDIT-112, MEDIA-023
     #[test]
     fn the_caption_of_an_outside_picture_that_is_there_offers_to_copy_it_and_a_click_leaves_the_cursor_alone() {
-        let (v, d) = vault_with_library("copy-button", true);
+        let (v, _d, _lib) = vault_with_library("copy-button", true);
         let rel = Path::new("Welcome.md");
         let mut text = String::from("intro\n![[@Media/a.png|300]]\nafter\n![[a.png]]\n![[@Media/gone.png]]");
         let before = text.clone();
@@ -6215,13 +6146,12 @@ mod tests {
         h.frame(&mut ed, &mut text, &v, rel, vec![press(words, true)]);
         let (_, action) = h.frame(&mut ed, &mut text, &v, rel, vec![press(words, false)]);
         assert!(matches!(action, Some(EditorAction::OpenLink { ref target, .. }) if target == "@Media/a.png"));
-        let _ = std::fs::remove_dir_all(&d);
     }
 
     // spec: MEDIA-021
     #[test]
     fn a_copy_that_arrived_points_the_links_at_it_and_the_cursor_moves_with_the_text() {
-        let (v, d) = vault_with_library("relink", true);
+        let (v, _d, _lib) = vault_with_library("relink", true);
         let rel = Path::new("Welcome.md");
         let original = "intro\n![[@Media/a.png|300]]\nafter\n[[@Media/a.png]]\n![[z_media/b.png]]";
         let done = vec![("@Media/a.png".to_string(), PathBuf::from("z_media/2026/11/261122_a.png"))];
@@ -6256,6 +6186,5 @@ mod tests {
         assert!(!h.frame(&mut ed, &mut text, &v, rel, vec![]).0 && text == original && ed.pending_relink.is_none());
         ed.pending_relink = Some((rel.to_path_buf(), vec![("@Media/zzz.png".into(), PathBuf::from("z_media/z.png"))]));
         assert!(!h.frame(&mut ed, &mut text, &v, rel, vec![]).0 && text == original);
-        let _ = std::fs::remove_dir_all(&d);
     }
 }

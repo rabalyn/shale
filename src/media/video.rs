@@ -329,12 +329,10 @@ mod tests {
         let Some(_) = tools_or_skip() else { return };
         let l = look(&fixture("tone.wav"), locate);
         assert!(l.look.error.is_some() && !l.missing, "an audio file has no picture");
-        let dir = std::env::temp_dir().join(format!("shale-video-junk-{}", std::process::id()));
-        std::fs::create_dir_all(&dir).unwrap();
+        let dir = test_dir::TestDir::new("video-junk");
         std::fs::write(dir.join("junk.mp4"), vec![7u8; 4000]).unwrap();
         let l = look(&dir.join("junk.mp4"), locate);
         assert!(l.look.error.is_some(), "damaged: {:?}", l.look.error);
-        let _ = std::fs::remove_dir_all(&dir);
         let none = look(&fixture("clip.mp4"), || None);
         assert!(none.missing && none.look.error.is_none() && none.info.is_none(), "MEDIA-010: no ffmpeg is not an error");
     }
@@ -453,8 +451,7 @@ mod tests {
     fn the_clock_of_a_video_starts_with_its_first_picture_however_slow_ffmpeg_is() {
         let Some(real) = tools_or_skip() else { return };
         // an ffmpeg that takes 1.5 s to give pictures (a loaded machine), but not the sound
-        let dir = std::env::temp_dir().join(format!("shale-slow-ffmpeg-{}", std::process::id()));
-        std::fs::create_dir_all(&dir).unwrap();
+        let dir = test_dir::TestDir::new("slow-ffmpeg");
         let slow = dir.join("ffmpeg");
         let script = format!("#!/bin/sh\ncase \"$*\" in *rawvideo*) sleep 1.5;; esac\nexec '{}' \"$@\"\n", real.ffmpeg.display());
         crate::test_exec::write_script(&slow, &script);
@@ -470,6 +467,5 @@ mod tests {
                 assert!(wait_for(6.0, || shared.is_finished()), "{clip}: and the clip ends");
             });
         }
-        let _ = std::fs::remove_dir_all(&dir);
     }
 }

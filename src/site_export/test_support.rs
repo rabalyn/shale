@@ -8,17 +8,13 @@ use std::path::{Path, PathBuf};
 
 /// A vault in a temporary folder (and a sibling `out/` for the site); gone when it is dropped.
 pub struct Fixture {
-    pub root: PathBuf,
+    pub root: test_dir::TestDir,
     pub dir: PathBuf,
 }
 
 impl Fixture {
     pub fn new(tag: &str) -> Fixture {
-        // one folder per fixture: `cargo test` runs tests as threads of one process, and tests share a tag
-        static N: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
-        let n = N.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-        let root = std::env::temp_dir().join(format!("shale-site-{tag}-{}-{n}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&root);
+        let root = test_dir::TestDir::new(&format!("site-{tag}"));
         let dir = root.join("vault");
         std::fs::create_dir_all(&dir).unwrap();
         Fixture { root, dir }
@@ -62,12 +58,6 @@ impl Fixture {
         let mut vault = Vault::open(&self.dir).unwrap();
         vault.set_libraries(libraries);
         plan::build(&vault).unwrap()
-    }
-}
-
-impl Drop for Fixture {
-    fn drop(&mut self) {
-        let _ = std::fs::remove_dir_all(&self.root);
     }
 }
 

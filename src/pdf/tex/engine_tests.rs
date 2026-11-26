@@ -96,8 +96,7 @@ fn the_tex_settings_default_to_auto_and_ctan_load_from_old_files_and_round_trip(
 // spec: TEX-001
 #[test]
 fn the_managed_tree_is_found_by_its_lualatex_whatever_the_platform_folder_is_called() {
-    let data = std::env::temp_dir().join(format!("shale-tex-managed-{}", std::process::id()));
-    let _ = std::fs::remove_dir_all(&data);
+    let data = test_dir::TestDir::new("tex-managed");
     let root = managed_root(&data);
     assert_eq!(root, data.join("shale").join("texlive"));
     assert_eq!(partial_root(&data), data.join("shale").join("texlive.partial"));
@@ -111,7 +110,6 @@ fn the_managed_tree_is_found_by_its_lualatex_whatever_the_platform_folder_is_cal
     assert_eq!(find_in_path("lualatex", Some(&std::env::join_paths([Path::new("/nonexistent"), good.as_path()]).unwrap())), Some(good));
     assert_eq!(find_in_path("lualatex", Some("/nonexistent".as_ref())), None);
     assert_eq!(find_in_path("lualatex", None), None);
-    let _ = std::fs::remove_dir_all(&data);
 }
 
 #[cfg(unix)]

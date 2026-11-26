@@ -97,7 +97,7 @@ impl formula_menu::Clipboard for Recorder {
 struct W {
     app: ShaleApp,
     hl: Headless,
-    dir: PathBuf,
+    _dir: test_dir::TestDir,
     images: Recorder,
 }
 
@@ -121,21 +121,19 @@ fn svg(tex: &str, display: bool) -> Vec<u8> {
 
 impl W {
     fn new(tag: &str, note: &str, reading: bool) -> W {
-        let dir = std::env::temp_dir().join(format!("shale-formula-menu-{tag}-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&dir);
-        std::fs::create_dir_all(&dir).unwrap();
+        let dir = test_dir::TestDir::new(&format!("formula-menu-{tag}"));
         std::fs::write(dir.join("A.md"), note).unwrap();
         std::fs::write(dir.join("B.md"), "Inside $x^2$ the other note.\n").unwrap();
         std::fs::write(dir.join("fx.svg"), svg("x^2+1", false)).unwrap();
         std::fs::write(dir.join("fy.svg"), svg("\\frac{a}{b}", true)).unwrap();
-        let mut app = ShaleApp::build(Options { screenshot: None, vault: Some(dir.clone()), view: None, keys: None }, false);
+        let mut app = ShaleApp::build(Options { screenshot: None, vault: Some(dir.to_path_buf()), view: None, keys: None }, false);
         app.cfg.date_prefix_new_notes = false;
         app.cfg.cursor_blink = false;
         app.cfg.live_preview = true;
         app.open(Path::new("A.md"), false);
         let images = Recorder::default();
         app.formula_clipboard = Box::new(images.clone());
-        let mut w = W { app, hl: Headless::new(), dir, images };
+        let mut w = W { app, hl: Headless::new(), _dir: dir, images };
         w.hl.frames(&mut w.app, 4);
         if reading {
             let active = w.app.tabbar.active;
@@ -187,12 +185,6 @@ impl W {
             Some(Modal::Formula(f)) => Some(f.tex.clone()),
             _ => None,
         }
-    }
-}
-
-impl Drop for W {
-    fn drop(&mut self) {
-        let _ = std::fs::remove_dir_all(&self.dir);
     }
 }
 
@@ -424,8 +416,7 @@ fn edit_151_a_note_that_changed_says_so_instead_of_editing_something_else() {
 fn edit_151_a_reading_view_that_does_not_ask_for_the_menu_has_none() {
     // the preview of a link and a note embedded in another show the reading view without it
     for (asked, tag) in [(false, "off"), (true, "on")] {
-        let d = std::env::temp_dir().join(format!("shale-formula-menu-gate-{tag}-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&d);
+        let d = test_dir::TestDir::new(&format!("formula-menu-gate-{tag}"));
         crate::vault::write_sample_vault(&d).unwrap();
         let v = crate::vault::Vault::open(&d).unwrap();
         let (mut scenes, media) = (crate::reader::SceneCache::default(), crate::media::MediaPlayer::default());
@@ -453,7 +444,6 @@ fn edit_151_a_reading_view_that_does_not_ask_for_the_menu_has_none() {
             }
         }
         assert_eq!(formula_menu::is_open(&ctx), asked, "menu asked for: {asked}");
-        let _ = std::fs::remove_dir_all(&d);
     }
 }
 

@@ -786,23 +786,21 @@ fn record_shell_open(verb: &[u16], file: &[u16]) -> bool {
 #[cfg(test)]
 pub struct FakeXdgOpen {
     #[cfg(unix)]
-    dir: PathBuf,
+    _dir: test_dir::TestDir,
 }
 
 #[cfg(test)]
 impl FakeXdgOpen {
     #[cfg(unix)]
     pub fn install() -> FakeXdgOpen {
-        static N: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
-        let dir = std::env::temp_dir().join(format!("shale-fake-xdg-open-{}-{}", std::process::id(), N.fetch_add(1, std::sync::atomic::Ordering::SeqCst)));
-        let _ = std::fs::remove_dir_all(&dir);
+        let dir = test_dir::TestDir::new("fake-xdg-open");
         std::fs::create_dir_all(dir.join("calls")).unwrap();
         // one file per call (written whole, then renamed), one argument per line
         let script = dir.join("xdg-open");
         let text = format!("#!/bin/sh\nshift\nf=\"{d}/calls/$$.tmp\"\nprintf '%s\\n' \"$@\" > \"$f\" && mv \"$f\" \"{d}/calls/$$.call\"\n", d = dir.display());
         std::fs::write(&script, text).unwrap();
         FAKE_OPENER.with(|f| *f.borrow_mut() = Some(script));
-        FakeXdgOpen { dir }
+        FakeXdgOpen { _dir: dir }
     }
 
     #[cfg(windows)]
@@ -828,7 +826,7 @@ impl FakeXdgOpen {
     /// The calls so far (nothing is waited for): one argument list each, oldest first.
     #[cfg(unix)]
     pub fn recorded(&self) -> Vec<Vec<String>> {
-        let mut v: Vec<_> = std::fs::read_dir(self.dir.join("calls"))
+        let mut v: Vec<_> = std::fs::read_dir(self._dir.join("calls"))
             .unwrap()
             .flatten()
             .filter(|e| e.path().extension().is_some_and(|x| x == "call"))
@@ -848,8 +846,6 @@ impl FakeXdgOpen {
 impl Drop for FakeXdgOpen {
     fn drop(&mut self) {
         FAKE_OPENER.with(|f| *f.borrow_mut() = None);
-        #[cfg(unix)]
-        let _ = std::fs::remove_dir_all(&self.dir);
     }
 }
 
@@ -858,11 +854,8 @@ mod tests {
     use super::*;
     use std::fs;
 
-    fn tmp(tag: &str) -> PathBuf {
-        let d = std::env::temp_dir().join(format!("shale-opener-{tag}-{}", std::process::id()));
-        let _ = fs::remove_dir_all(&d);
-        fs::create_dir_all(&d).unwrap();
-        d
+    fn tmp(tag: &str) -> test_dir::TestDir {
+        test_dir::TestDir::new(&format!("opener-{tag}"))
     }
 
     // spec: SEC-006
@@ -923,8 +916,6 @@ mod tests {
             std::os::unix::fs::symlink(out.join("secret.txt"), root.join("link.txt")).unwrap();
             assert!(check_vault_file(&root.join("link.txt"), &root).is_err());
         }
-        let _ = fs::remove_dir_all(&root);
-        let _ = fs::remove_dir_all(&out);
     }
 
     // spec: SEC-006
@@ -965,7 +956,6 @@ mod tests {
             std::os::unix::fs::symlink(root.join("run.sh"), root.join("innocent.txt")).unwrap();
             assert!(check_vault_file(&root.join("innocent.txt"), &root).is_err());
         }
-        let _ = fs::remove_dir_all(&root);
     }
 
     // spec: SEC-006
@@ -980,7 +970,6 @@ mod tests {
             fs::set_permissions(&p, fs::Permissions::from_mode(0o755)).unwrap();
             assert_eq!(check_vault_file(&p, &root).is_ok(), ok, "{name}");
         }
-        let _ = fs::remove_dir_all(&root);
     }
 
     // spec: DOCX-002
@@ -994,7 +983,6 @@ mod tests {
         assert!(check_exported_docx(&d.join("a.pdf")).is_err());
         assert!(check_exported_docx(&d.join("b.sh")).is_err());
         assert!(check_exported_docx(&d.join("missing.docx")).is_err());
-        let _ = fs::remove_dir_all(&d);
     }
 
     // spec: SEC-006
@@ -1008,7 +996,6 @@ mod tests {
         assert!(check_exported_pdf(&d.join("a.txt")).is_err());
         assert!(check_exported_pdf(&d.join("b.sh")).is_err());
         assert!(check_exported_pdf(&d.join("missing.pdf")).is_err());
-        let _ = fs::remove_dir_all(&d);
     }
 
     // spec: SEC-006, MEDIA-017
@@ -1042,7 +1029,6 @@ mod tests {
         let opened = opened.lock().unwrap();
         assert_eq!(opened.len(), 1, "only the media file was handed over: {opened:?}");
         assert!(opened[0].ends_with("a.mp4"));
-        let _ = fs::remove_dir_all(&d);
     }
 
     // spec: SEC-006, MAIL-054, SEC-013
@@ -1068,7 +1054,6 @@ mod tests {
         let d = tmp("elsewhere");
         fs::write(d.join("a.pdf"), "x").unwrap();
         assert!(check_temp_file(&d.join("a.pdf")).is_err());
-        let _ = fs::remove_dir_all(&d);
         for f in [&p, &q, &s] {
             let _ = fs::remove_dir_all(f.parent().unwrap());
         }
@@ -1104,7 +1089,6 @@ mod tests {
             fs::write(root.join(name), "x").unwrap();
             assert!(check_vault_file(&root.join(name), &root).is_err(), "{name}");
         }
-        let _ = fs::remove_dir_all(&root);
     }
 
     // spec: MAIL-054
@@ -1258,12 +1242,8 @@ mod real_opener_tests {
     }
 
     /// A fresh folder of this test (counter, not only the process id).
-    fn folder(tag: &str) -> PathBuf {
-        static N: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
-        let d = std::env::temp_dir().join(format!("shale-opener-real-{tag}-{}-{}", std::process::id(), N.fetch_add(1, std::sync::atomic::Ordering::SeqCst)));
-        let _ = fs::remove_dir_all(&d);
-        fs::create_dir_all(&d).unwrap();
-        d
+    fn folder(tag: &str) -> test_dir::TestDir {
+        test_dir::TestDir::new(&format!("opener-real-{tag}"))
     }
 
     // spec: SEC-022
@@ -1271,7 +1251,8 @@ mod real_opener_tests {
     fn a_test_build_without_a_fake_starts_no_opener_and_answers_ok() {
         assert!(!fake_opener_installed());
         let _no_browser = no_test_browser();
-        let name = format!("shale-no-opener-{}.pdf", std::process::id());
+        // the copy lives in a folder of its own, so the name only has to be this test's
+        let name = "shale-no-opener.pdf".to_string();
         // with no fake the real `xdg-open` would start, open a viewer and fail once the copy is gone
         assert_eq!(open_temp_copy(&name, b"%PDF-1.4 x"), Ok(()));
         let noted = unfaked_opens().lock().unwrap().clone();
@@ -1350,22 +1331,23 @@ mod real_opener_tests {
             ("a path that climbs out of the vault", root.join("..").join(outside.file_name().unwrap()).join("secret.txt")),
             ("a script", root.join("run.sh")),
             ("a .desktop file", root.join("evil.desktop")),
-            ("a folder", root.clone()),
+            ("a folder", root.to_path_buf()),
             ("a missing file", root.join("missing.pdf")),
         ];
         // Unix only: the executable bit and links. The vault is then reached through a link: the argument is the real path
         #[cfg(unix)]
-        let (via, unix_only) = {
+        let (via, _via_dir, unix_only) = {
             fs::write(root.join("tool"), "x").unwrap();
             fs::set_permissions(root.join("tool"), fs::Permissions::from_mode(0o755)).unwrap();
             fs::set_permissions(root.join("scan.pdf"), fs::Permissions::from_mode(0o755)).unwrap();
             std::os::unix::fs::symlink(outside.join("secret.txt"), root.join("link.txt")).unwrap();
-            let via = folder("via-link").join("v");
+            let via_dir = folder("via-link");
+            let via = via_dir.join("v");
             std::os::unix::fs::symlink(&root, &via).unwrap();
-            (via, vec![("a link out of the vault", root.join("link.txt")), ("an executable file", root.join("tool"))])
+            (via, via_dir, vec![("a link out of the vault", root.join("link.txt")), ("an executable file", root.join("tool"))])
         };
         #[cfg(not(unix))]
-        let (via, unix_only): (PathBuf, Vec<(&str, PathBuf)>) = (root.clone(), vec![]);
+        let (via, _via_dir, unix_only): (PathBuf, (), Vec<(&str, PathBuf)>) = (root.to_path_buf(), (), vec![]);
 
         open_vault_file(&via.join("my doc.pdf"), &via).unwrap();
         let real = handed(&fs::canonicalize(root.join("my doc.pdf")).unwrap());
@@ -1378,11 +1360,6 @@ mod real_opener_tests {
             assert!(open_vault_file(&path, &root).is_err(), "{what} must be refused");
         }
         assert_eq!(fake.recorded().len(), 2, "the refused files never reached xdg-open: {:?}", fake.recorded());
-        for d in [&root, &outside] {
-            let _ = fs::remove_dir_all(d);
-        }
-        #[cfg(unix)]
-        let _ = fs::remove_dir_all(via.parent().unwrap());
     }
 
     // spec: SEC-006, MAIL-054
@@ -1409,10 +1386,10 @@ mod real_opener_tests {
         }
         assert_eq!(fake.recorded().len(), 2, "{:?}", fake.recorded());
         // ... and their copies are not left in the temp folder
-        // (the temp folder is shared by every process of the user, so the name is this run's own:
-        // another test process's refused copy, caught between written and removed, must not count)
+        // (the temp folder is shared by every process of the user, so the name is this run's own
+        // (the time): another test process's refused copy, caught between written and removed, must not count)
         let nanos = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_nanos();
-        let own = format!("only-in-this-test-{}-{nanos:x}.desktop", std::process::id());
+        let own = format!("only-in-this-test-{nanos:x}.desktop");
         assert!(open_temp_copy(&own, b"x").is_err());
         let left = fs::read_dir(temp_root().unwrap()).unwrap().flatten().filter(|e| e.path().join(&own).exists()).count();
         assert_eq!(left, 0, "a refused copy was removed");
@@ -1439,8 +1416,6 @@ mod real_opener_tests {
         assert!(open_recovery_folder(&recovery.join("missing"), &recovery).is_err());
         let calls = fake.calls(2);
         assert_eq!(calls[1], vec![rescued.to_string_lossy().into_owned()]);
-        let _ = fs::remove_dir_all(&d);
-        let _ = fs::remove_dir_all(&recovery);
     }
 
     // spec: SEC-006

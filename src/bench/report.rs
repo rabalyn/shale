@@ -270,7 +270,7 @@ mod tests {
     // spec: BUILD-032
     #[test]
     fn runs_are_read_from_the_results_folder_oldest_first() {
-        let d = std::env::temp_dir().join(format!("shale-bench-report-{}", std::process::id()));
+        let d = test_dir::TestDir::new("bench-report");
         std::fs::create_dir_all(d.join("results")).unwrap();
         for (l, date) in [("v2", "2026-02-01"), ("baseline-x", "2026-01-01")] {
             std::fs::write(d.join(format!("results/{l}.json")), serde_json::to_string(&run(l, date, 1).report).unwrap()).unwrap();
@@ -286,6 +286,5 @@ mod tests {
         write(&d, &d.join("index.html")).unwrap();
         let html = std::fs::read_to_string(d.join("index.html")).unwrap();
         assert!(html.contains("The worst case") && html.contains("v9"), "the worst runs have a section");
-        let _ = std::fs::remove_dir_all(&d);
     }
 }

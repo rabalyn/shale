@@ -3,7 +3,7 @@
 use crate::app::{Options, ShaleApp};
 use crate::ui_test_support::Headless;
 use eframe::egui::{Event, PointerButton};
-use std::path::{Path, PathBuf};
+use std::path::Path;
 
 const NOTE: &str = "Welcome.md";
 const WARN: &str = "Headings: ";
@@ -11,21 +11,20 @@ const WARN: &str = "Headings: ";
 struct Fx {
     app: ShaleApp,
     hl: Headless,
-    dir: PathBuf,
+    _dir: test_dir::TestDir,
 }
 
 impl Fx {
     fn new(tag: &str, text: &str) -> Fx {
-        let dir = std::env::temp_dir().join(format!("shale-hlevels-{tag}-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&dir);
+        let dir = test_dir::TestDir::new(&format!("hlevels-{tag}"));
         crate::vault::write_sample_vault(&dir).unwrap();
-        let mut app = ShaleApp::build(Options { screenshot: None, vault: Some(dir.clone()), view: None, keys: None }, false);
+        let mut app = ShaleApp::build(Options { screenshot: None, vault: Some(dir.to_path_buf()), view: None, keys: None }, false);
         app.open(Path::new(NOTE), false);
         let mut hl = Headless::new();
         hl.frames(&mut app, 4);
         app.notes.get_mut(Path::new(NOTE)).unwrap().text = text.to_string();
         hl.frames(&mut app, 3);
-        Fx { app, hl, dir }
+        Fx { app, hl, _dir: dir }
     }
 
     fn text(&self) -> String {
@@ -57,12 +56,6 @@ impl Fx {
     fn set_reading(&mut self, on: bool) {
         self.app.tabbar.tabs[self.app.tabbar.active].reading = on;
         self.hl.frames(&mut self.app, 3);
-    }
-}
-
-impl Drop for Fx {
-    fn drop(&mut self) {
-        let _ = std::fs::remove_dir_all(&self.dir);
     }
 }
 

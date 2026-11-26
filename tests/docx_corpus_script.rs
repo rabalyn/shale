@@ -4,8 +4,9 @@
 #![cfg(target_os = "linux")]
 
 use std::os::unix::fs::PermissionsExt;
-use std::path::{Path, PathBuf};
+use std::path::Path;
 use std::process::Command;
+use test_dir::TestDir;
 
 fn have(tool: &str) -> bool {
     Command::new("sh").arg("-c").arg(format!("command -v {tool}")).output().is_ok_and(|o| o.status.success())
@@ -26,9 +27,7 @@ fn dev_037_a_file_for_which_pandoc_gave_up_is_reported_and_the_run_goes_on() {
         return;
     }
     let root = Path::new(env!("CARGO_MANIFEST_DIR"));
-    let dir: PathBuf = std::env::temp_dir().join(format!("shale-corpus-test-{}", std::process::id()));
-    let _ = std::fs::remove_dir_all(&dir);
-    std::fs::create_dir_all(&dir).unwrap();
+    let dir = TestDir::new("corpus-test");
     // the stand-in: by the file it is given, it ends like the real test binary when pandoc was stopped by its memory limit
     // (Shale's message), by its time limit (the script's `timeout`), or works, or fails for another reason
     let bin = dir.join("fake-bin");
@@ -80,5 +79,4 @@ fn dev_037_a_file_for_which_pandoc_gave_up_is_reported_and_the_run_goes_on() {
     assert!(text.contains("4 files, 3 with a problem"), "{text}");
     let summary = std::fs::read_to_string(keep.join("summary.tsv")).unwrap();
     assert_eq!(summary.matches("pandoc gave up (memory or time)").count(), 2, "{summary}");
-    let _ = std::fs::remove_dir_all(&dir);
 }

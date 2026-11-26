@@ -31,9 +31,7 @@ impl Frame {
 /// `wide.png` (3000 x 30), a damaged `broken.png`, a drawing and a PDF; the events are for the
 /// frames after the first ones, which wait for the pictures.
 fn read(text: &str, frames: Vec<Vec<Event>>) -> Frame {
-    static N: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
-    let d = std::env::temp_dir().join(format!("shale-inline-picture-{}-{}", std::process::id(), N.fetch_add(1, std::sync::atomic::Ordering::Relaxed)));
-    let _ = std::fs::remove_dir_all(&d);
+    let d = test_dir::TestDir::new("inline-picture");
     crate::vault::write_sample_vault(&d).unwrap();
     image::RgbaImage::from_pixel(40, 30, image::Rgba([230, 20, 20, 255])).save(d.join("icon.png")).unwrap();
     image::RgbaImage::from_pixel(3000, 30, image::Rgba([20, 20, 230, 255])).save(d.join("wide.png")).unwrap();
@@ -75,7 +73,6 @@ fn read(text: &str, frames: Vec<Vec<Event>>) -> Frame {
     for events in frames.into_iter().chain(std::iter::repeat_with(Vec::new).take(10)) {
         last = run(events);
     }
-    let _ = std::fs::remove_dir_all(&d);
     last
 }
 
