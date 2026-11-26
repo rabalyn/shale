@@ -2988,7 +2988,7 @@ mod tests {
 
     pub(super) fn vault_for_tests(tag: &str) -> (Vault, test_dir::TestDir) {
         let d = test_dir::TestDir::new(&format!("ed-{tag}"));
-        crate::vault::write_sample_vault(&d).unwrap();
+        crate::userguide::write_demo_vault(&d).unwrap();
         (Vault::open(&d).unwrap(), d)
     }
 
@@ -3007,7 +3007,7 @@ mod tests {
         let raw = RawInput { screen_rect: Some(Rect::from_min_size(Pos2::ZERO, Vec2::new(900.0, 700.0))), time: Some(*t), events, ..Default::default() };
         let mut out = ctx.run_ui(raw, |ui| {
             egui::CentralPanel::default().show(ui, |ui| {
-                ed.show(ui, text, v, Note { rel: Path::new("Welcome.md"), undo }, &EditorFonts::uniform(15.0), false);
+                ed.show(ui, text, v, Note { rel: Path::new("Start here.md"), undo }, &EditorFonts::uniform(15.0), false);
             });
         });
         out.textures_delta.clear();
@@ -3094,7 +3094,7 @@ mod tests {
         let mut action = None;
         let mut out = ctx.run_ui(raw, |ui| {
             egui::CentralPanel::default().show(ui, |ui| {
-                action = ed.show(ui, text, v, Note { rel: Path::new("Welcome.md"), undo }, &EditorFonts::uniform(15.0), false).1;
+                action = ed.show(ui, text, v, Note { rel: Path::new("Start here.md"), undo }, &EditorFonts::uniform(15.0), false).1;
             });
         });
         out.textures_delta.clear();
@@ -3110,7 +3110,7 @@ mod tests {
         let mut undo = crate::undo::Histories::default();
         let mut ed = NoteEditor::new(egui::Id::unique("vim-gt"));
         ed.vim_enabled = true;
-        let mut text = String::from("plain [[Ideas#Top]] and [site](https://example.org/x) or https://bare.example\n\ngg here");
+        let mut text = String::from("plain [[Notes and links#Top]] and [site](https://example.org/x) or https://bare.example\n\ngg here");
         let typed = |s: &str| vec![Event::Text(s.into())];
         // the text box's cursor, as a click would leave it
         let put_cursor = |ctx: &egui::Context, ed: &NoteEditor, c: usize| {
@@ -3123,9 +3123,9 @@ mod tests {
         vim_action_frame(&ctx, &mut t, &mut ed, &mut text, &v, &mut undo, vec![]);
         vim_action_frame(&ctx, &mut t, &mut ed, &mut text, &v, &mut undo, vec![]);
         // a wiki link: the same action a click gives, heading included
-        put_cursor(&ctx, &ed, at(&text, "Ideas"));
+        put_cursor(&ctx, &ed, at(&text, "Notes and links"));
         match vim_action_frame(&ctx, &mut t, &mut ed, &mut text, &v, &mut undo, typed("gt")) {
-            Some(EditorAction::OpenLink { target, heading, new_tab }) => assert_eq!((target.as_str(), heading.as_deref(), new_tab), ("Ideas", Some("Top"), false)),
+            Some(EditorAction::OpenLink { target, heading, new_tab }) => assert_eq!((target.as_str(), heading.as_deref(), new_tab), ("Notes and links", Some("Top"), false)),
             _ => panic!("gt on a wiki link did not open it"),
         }
         // the markdown link and the bare URL
@@ -3252,14 +3252,14 @@ mod tests {
     #[test]
     fn clicking_links_in_the_editor() {
         let (v, _d) = vault_for_tests("click");
-        let rel = Path::new("Welcome.md");
-        let mut text = String::from("Go to [[Ideas]] or make [[Brand new]] now");
+        let rel = Path::new("Start here.md");
+        let mut text = String::from("Go to [[Notes and links]] or make [[Brand new]] now");
         let mut ed = NoteEditor::new(egui::Id::unique("t"));
         let mut h = Harness { ctx: egui::Context::default(), time: 0.0, texts: vec![], rects: vec![] };
         h.frame(&mut ed, &mut text, &v, rel, vec![]);
         h.frame(&mut ed, &mut text, &v, rel, vec![]);
-        match click_word(&mut h, &mut ed, &mut text, &v, rel, "Ideas") {
-            Some(EditorAction::OpenLink { target, .. }) => assert_eq!(target, "Ideas"),
+        match click_word(&mut h, &mut ed, &mut text, &v, rel, "Notes and links") {
+            Some(EditorAction::OpenLink { target, .. }) => assert_eq!(target, "Notes and links"),
             _ => panic!("clicking a blue link did nothing"),
         }
         match click_word(&mut h, &mut ed, &mut text, &v, rel, "Brand new") {
@@ -3274,7 +3274,7 @@ mod tests {
     #[test]
     fn edit_018_one_number_per_file_line_on_its_first_row() {
         let (v, _d) = vault_for_tests("gutter");
-        let rel = Path::new("Welcome.md");
+        let rel = Path::new("Start here.md");
         let long = "a long line that wraps ".repeat(30);
         let mut text = format!("# Title\n{long}\n\nlast");
         let mut ed = NoteEditor::new(egui::Id::unique("gutter-rows"));
@@ -3303,7 +3303,7 @@ mod tests {
     #[test]
     fn edit_018_the_gutter_moves_the_text_and_numbers_go_away_when_off() {
         let (v, _d) = vault_for_tests("gutter-off");
-        let rel = Path::new("Welcome.md");
+        let rel = Path::new("Start here.md");
         let mut text = String::from("one\ntwo\nthree");
         let mut ed = NoteEditor::new(egui::Id::unique("gutter-off"));
         let mut h = Harness { ctx: egui::Context::default(), time: 0.0, texts: vec![], rects: vec![] };
@@ -3329,7 +3329,7 @@ mod tests {
     #[test]
     fn clicking_a_checkbox_in_the_editor_ticks_it() {
         let (v, _d) = vault_for_tests("check");
-        let rel = Path::new("Welcome.md");
+        let rel = Path::new("Start here.md");
         let mut text = String::from("- [ ] buy milk");
         let mut ed = NoteEditor::new(egui::Id::unique("t2"));
         let mut h = Harness { ctx: egui::Context::default(), time: 0.0, texts: vec![], rects: vec![] };
@@ -3344,7 +3344,7 @@ mod tests {
 
     /// The editor in the preview with the cursor at char `cursor`, drawn for a few frames; the boxes and dots of the last one.
     fn preview_painted(ed: &mut NoteEditor, h: &mut Harness, text: &mut String, v: &Vault, cursor: usize) -> Vec<(Rect, crate::task_box::Kind)> {
-        let rel = Path::new("Welcome.md");
+        let rel = Path::new("Start here.md");
         ed.live_preview = true;
         ed.pending_cursor = Some(cursor);
         for _ in 0..3 {
@@ -3431,7 +3431,7 @@ mod tests {
     #[test]
     fn clicking_the_painted_box_in_the_preview_ticks_the_task() {
         let (v, _d) = vault_for_tests("task-box-click");
-        let rel = Path::new("Welcome.md");
+        let rel = Path::new("Start here.md");
         let mut text = String::from("first\n- [ ] buy milk\n2. [x] done");
         let mut ed = NoteEditor::new(egui::Id::unique("task-box-click"));
         let mut h = Harness { ctx: egui::Context::default(), time: 0.0, texts: vec![], rects: vec![] };
@@ -3462,7 +3462,7 @@ mod tests {
     #[test]
     fn enter_and_tab_keep_lists_going() {
         let (v, _d) = vault_for_tests("lists");
-        let rel = Path::new("Welcome.md");
+        let rel = Path::new("Start here.md");
         let mut text = String::new();
         let mut ed = NoteEditor::new(egui::Id::unique("t4"));
         ed.request_focus = true;
@@ -3494,7 +3494,7 @@ mod tests {
     #[test]
     fn alt_arrows_move_lines() {
         let (v, _d) = vault_for_tests("move");
-        let rel = Path::new("Welcome.md");
+        let rel = Path::new("Start here.md");
         let mut text = String::new();
         let mut ed = NoteEditor::new(egui::Id::unique("t6"));
         ed.request_focus = true;
@@ -3512,24 +3512,24 @@ mod tests {
     #[test]
     fn file_picker_completes_paths_and_links_the_file() {
         let (v, _d) = vault_for_tests("picker");
-        let rel = Path::new("Welcome.md");
+        let rel = Path::new("Start here.md");
         let mut text = String::new();
         let mut ed = NoteEditor::new(egui::Id::unique("t7"));
         ed.request_focus = true;
         let mut h = Harness { ctx: egui::Context::default(), time: 0.0, texts: vec![], rects: vec![] };
         let key = |key: Key| Event::Key { key, physical_key: None, pressed: true, repeat: false, modifiers: Modifiers::NONE };
         h.frame(&mut ed, &mut text, &v, rel, vec![]);
-        h.frame(&mut ed, &mut text, &v, rel, vec![Event::Text("pic: [!/Pro".into())]);
+        h.frame(&mut ed, &mut text, &v, rel, vec![Event::Text("pic: [!/Peo".into())]);
         h.frame(&mut ed, &mut text, &v, rel, vec![]);
         h.frame(&mut ed, &mut text, &v, rel, vec![key(Key::Tab)]);
-        assert_eq!(text, "pic: [!/Projects/");
-        h.frame(&mut ed, &mut text, &v, rel, vec![Event::Text("G".into())]);
+        assert_eq!(text, "pic: [!/People/");
+        h.frame(&mut ed, &mut text, &v, rel, vec![Event::Text("A".into())]);
         h.frame(&mut ed, &mut text, &v, rel, vec![]);
         h.frame(&mut ed, &mut text, &v, rel, vec![key(Key::Tab)]);
-        assert_eq!(text, "pic: [!/Projects/Garden plan.md");
+        assert_eq!(text, "pic: [!/People/Ada Example.md");
         h.frame(&mut ed, &mut text, &v, rel, vec![]);
         let (_, a) = h.frame(&mut ed, &mut text, &v, rel, vec![key(Key::Enter)]);
-        assert_eq!(text, "pic: [[Projects/Garden plan.md]]");
+        assert_eq!(text, "pic: [[People/Ada Example.md]]");
         assert!(matches!(a, Some(EditorAction::FilesChanged)));
     }
 
@@ -3537,7 +3537,7 @@ mod tests {
     #[test]
     fn file_picker_arrows_and_tab_keep_working() {
         let (v, _d) = vault_for_tests("picker2");
-        let rel = Path::new("Welcome.md");
+        let rel = Path::new("Start here.md");
         let mut text = String::new();
         let mut ed = NoteEditor::new(egui::Id::unique("t8"));
         ed.request_focus = true;
@@ -3557,7 +3557,7 @@ mod tests {
         // the picker stays open and the editor keeps focus
         h.frame(&mut ed, &mut text, &v, rel, vec![key(Key::Tab)]);
         h.frame(&mut ed, &mut text, &v, rel, vec![]);
-        assert_eq!(text, "[!/Projects/");
+        assert_eq!(text, "[!/People/");
         assert!(ed.assist.media.active, "picker should stay open after Tab");
         assert!(h.ctx.memory(|m| m.has_focus(ed.id)), "editor should keep focus after Tab");
     }
@@ -3566,7 +3566,7 @@ mod tests {
     #[test]
     fn file_picker_ctrl_j_k_and_click() {
         let (v, _d) = vault_for_tests("picker-ctrl");
-        let rel = Path::new("Welcome.md");
+        let rel = Path::new("Start here.md");
         let mut text = String::new();
         let mut ed = NoteEditor::new(egui::Id::unique("picker-ctrl"));
         ed.request_focus = true;
@@ -3599,7 +3599,7 @@ mod tests {
         ed.request_focus = true;
         let mut h = Harness { ctx: egui::Context::default(), time: 0.0, texts: vec![], rects: vec![] };
         let mut text = String::new();
-        let rel = Path::new("Welcome.md");
+        let rel = Path::new("Start here.md");
         h.frame(&mut ed, &mut text, &v, rel, vec![]);
         let typed = format!("see [!/../{}/{file}", out.file_name().unwrap().to_string_lossy());
         h.frame(&mut ed, &mut text, &v, rel, vec![Event::Text(typed)]);
@@ -3620,7 +3620,7 @@ mod tests {
     #[test]
     fn the_file_picker_copies_or_links_a_file_from_outside_as_the_setting_says() {
         use crate::media::intake::OutsideFiles;
-        let rel = Path::new("Welcome.md");
+        let rel = Path::new("Start here.md");
         let (y, m, day) = crate::media::local_date();
         let stamp = format!("z_media/{y:04}/{m:02}/{:02}{m:02}{day:02}_", y.rem_euclid(100));
         // Copy: as before
@@ -3656,7 +3656,7 @@ mod tests {
     #[test]
     fn alt_shift_l_in_the_file_picker_changes_copy_and_link_for_this_pick_only() {
         use crate::media::intake::{Choice, OutsideFiles};
-        let rel = Path::new("Welcome.md");
+        let rel = Path::new("Start here.md");
         let (mut h, mut ed, mut text, v, _d, out) = picker_on("a b.mp4", "picker-alt-l");
         ed.assist.outside = OutsideFiles::Copy;
         h.frame(&mut ed, &mut text, &v, rel, vec![]);
@@ -3689,7 +3689,7 @@ mod tests {
     // spec: MEDIA-019, EDIT-002
     #[test]
     fn with_ask_the_file_picker_asks_before_it_writes_and_c_l_esc_and_the_buttons_answer() {
-        let rel = Path::new("Welcome.md");
+        let rel = Path::new("Start here.md");
         let (y, m, day) = crate::media::local_date();
         let stamp = format!("z_media/{y:04}/{m:02}/{:02}{m:02}{day:02}_", y.rem_euclid(100));
         let (mut h, mut ed, mut text, v, d, out) = picker_on("a b.mp4", "picker-ask");
@@ -3779,7 +3779,7 @@ mod tests {
         image::RgbaImage::from_pixel(200, 120, image::Rgba([30, 30, 200, 255])).save(d.join("other.png")).unwrap();
         let mut v = v;
         v.rescan();
-        let rel = Path::new("Welcome.md");
+        let rel = Path::new("Start here.md");
         let mut text = String::from("intro\n![[pic.png]]\n![[other.png|Sea at dusk|200]]\nafter");
         let mut ed = NoteEditor::new(egui::Id::unique("caption"));
         ed.inline_images = true;
@@ -3822,7 +3822,7 @@ mod tests {
         image::RgbaImage::from_pixel(200, 120, image::Rgba([200, 30, 30, 255])).save(d.join("pic.png")).unwrap();
         let mut v = v;
         v.rescan();
-        let rel = Path::new("Welcome.md");
+        let rel = Path::new("Start here.md");
         let mut text = String::from("intro\n![[pic.png]]\nafter");
         let mut ed = NoteEditor::new(egui::Id::unique("resize"));
         ed.inline_images = true;
@@ -3886,7 +3886,7 @@ mod tests {
         image::RgbaImage::from_pixel(200, 120, image::Rgba([200, 30, 30, 255])).save(d.join("pic.png")).unwrap();
         let mut v = v;
         v.rescan();
-        let rel = Path::new("Welcome.md");
+        let rel = Path::new("Start here.md");
         let mut text = String::from("intro\n![[pic.png|80]]\nafter");
         let mut ed = NoteEditor::new(egui::Id::unique("resize-cursor"));
         ed.inline_images = true;
@@ -3940,7 +3940,7 @@ mod tests {
         image::RgbaImage::from_pixel(200, 120, image::Rgba([200, 30, 30, 255])).save(d.join("pic.png")).unwrap();
         let mut v = v;
         v.rescan();
-        let rel = Path::new("Welcome.md");
+        let rel = Path::new("Start here.md");
         let mut text = String::from("intro\n![[pic.png]]\nafter");
         let mut ed = NoteEditor::new(egui::Id::unique("resize-cursor-drag"));
         ed.inline_images = true;
@@ -3973,7 +3973,7 @@ mod tests {
         std::fs::write(d.join("clip.mp4"), b"not really a video").unwrap();
         let mut v = v;
         v.rescan();
-        let rel = Path::new("Welcome.md");
+        let rel = Path::new("Start here.md");
         let mut text = String::from("intro\n![[clip.mp4]]\nafter");
         let mut ed = NoteEditor::new(egui::Id::unique("resize-video"));
         ed.inline_images = true;
@@ -4010,7 +4010,7 @@ mod tests {
         image::RgbaImage::from_pixel(200, 120, image::Rgba([200, 30, 30, 255])).save(d.join("pic.png")).unwrap();
         let mut v = v;
         v.rescan();
-        let rel = Path::new("Welcome.md");
+        let rel = Path::new("Start here.md");
         let mut text = String::from("intro\n![[pic.png]]\nafter");
         let mut ed = NoteEditor::new(egui::Id::unique("t9"));
         ed.inline_images = true;
@@ -4039,7 +4039,7 @@ mod tests {
         image::RgbaImage::from_pixel(200, 120, image::Rgba([200, 30, 30, 255])).save(d.join("pic.png")).unwrap();
         let mut v = v;
         v.rescan();
-        let rel = Path::new("Welcome.md");
+        let rel = Path::new("Start here.md");
         let mut text = String::from("intro\n\n![[pic.png]]\nafter");
         let mut ed = NoteEditor::new(egui::Id::unique("preview-embed"));
         ed.inline_images = true;
@@ -4074,7 +4074,7 @@ mod tests {
     #[test]
     fn escape_closes_the_file_picker() {
         let (v, _d) = vault_for_tests("esc");
-        let rel = Path::new("Welcome.md");
+        let rel = Path::new("Start here.md");
         let mut text = String::new();
         let mut ed = NoteEditor::new(egui::Id::unique("t11"));
         ed.request_focus = true;
@@ -4112,32 +4112,32 @@ mod tests {
         // On some desktops the keys arrive as plain typed text instead of key presses.
         // Then a tab or newline lands in the text: the picker must take it back and do its job.
         let (v, _d) = vault_for_tests("net");
-        let rel = Path::new("Welcome.md");
+        let rel = Path::new("Start here.md");
         let mut text = String::from("start\n");
         let mut ed = NoteEditor::new(egui::Id::unique("t12"));
         ed.pending_cursor = Some(6);
         let mut h = Harness { ctx: egui::Context::default(), time: 0.0, texts: vec![], rects: vec![] };
         h.frame(&mut ed, &mut text, &v, rel, vec![]);
-        h.frame(&mut ed, &mut text, &v, rel, vec![Event::Text("[!/Pro".into())]);
+        h.frame(&mut ed, &mut text, &v, rel, vec![Event::Text("[!/Peo".into())]);
         h.frame(&mut ed, &mut text, &v, rel, vec![]);
         assert!(ed.picker_visible());
         h.frame(&mut ed, &mut text, &v, rel, vec![Event::Text("\t".into())]);
         h.frame(&mut ed, &mut text, &v, rel, vec![]);
-        assert_eq!(text, "start\n[!/Projects/", "a typed tab should complete, not stay in the text");
+        assert_eq!(text, "start\n[!/People/", "a typed tab should complete, not stay in the text");
         assert!(ed.picker_visible());
         h.frame(&mut ed, &mut text, &v, rel, vec![Event::Text("\t".into())]);
         h.frame(&mut ed, &mut text, &v, rel, vec![]);
-        assert_eq!(text, "start\n[!/Projects/Garden plan.md", "the only entry gets completed");
+        assert_eq!(text, "start\n[!/People/Ada Example.md", "the only entry gets completed");
         // a second tab with nothing left to complete changes nothing and doesn't finish the link
         h.frame(&mut ed, &mut text, &v, rel, vec![Event::Text("\t".into())]);
         h.frame(&mut ed, &mut text, &v, rel, vec![]);
-        assert_eq!(text, "start\n[!/Projects/Garden plan.md");
+        assert_eq!(text, "start\n[!/People/Ada Example.md");
         assert!(ed.picker_visible());
         // Enter picks the file
         let enter = Event::Key { key: Key::Enter, physical_key: Some(Key::Enter), pressed: true, repeat: false, modifiers: Modifiers::NONE };
         h.frame(&mut ed, &mut text, &v, rel, vec![enter]);
         h.frame(&mut ed, &mut text, &v, rel, vec![]);
-        assert_eq!(text, "start\n[[Projects/Garden plan.md]]");
+        assert_eq!(text, "start\n[[People/Ada Example.md]]");
     }
 
     // spec: EDIT-002
@@ -4147,7 +4147,7 @@ mod tests {
         assert_eq!(link_query("[[!../x", 7), None);
         assert_eq!(link_query("[[!", 3), None);
         let (v, _d) = vault_for_tests("bb");
-        let rel = Path::new("Welcome.md");
+        let rel = Path::new("Start here.md");
         let mut text = String::new();
         let mut ed = NoteEditor::new(egui::Id::unique("t13"));
         ed.request_focus = true;
@@ -4162,17 +4162,17 @@ mod tests {
         h.frame(&mut ed, &mut text, &v, rel, vec![]);
         assert_eq!(ed.assist.media.sel, 1);
         h.frame(&mut ed, &mut text, &v, rel, vec![key(Key::ArrowUp)]);
-        h.frame(&mut ed, &mut text, &v, rel, vec![Event::Text("Pro".into())]);
+        h.frame(&mut ed, &mut text, &v, rel, vec![Event::Text("Peo".into())]);
         h.frame(&mut ed, &mut text, &v, rel, vec![]);
         h.frame(&mut ed, &mut text, &v, rel, vec![key(Key::Tab)]);
         h.frame(&mut ed, &mut text, &v, rel, vec![]);
-        assert_eq!(text, "[[!/Projects/");
+        assert_eq!(text, "[[!/People/");
         h.frame(&mut ed, &mut text, &v, rel, vec![key(Key::Tab)]);
         h.frame(&mut ed, &mut text, &v, rel, vec![]);
-        assert_eq!(text, "[[!/Projects/Garden plan.md");
+        assert_eq!(text, "[[!/People/Ada Example.md");
         h.frame(&mut ed, &mut text, &v, rel, vec![key(Key::Enter)]);
         h.frame(&mut ed, &mut text, &v, rel, vec![]);
-        assert_eq!(text, "[[Projects/Garden plan.md]]");
+        assert_eq!(text, "[[People/Ada Example.md]]");
         // Esc closes it
         h.frame(&mut ed, &mut text, &v, rel, vec![Event::Text(" [[!/".into())]);
         h.frame(&mut ed, &mut text, &v, rel, vec![]);
@@ -4190,10 +4190,10 @@ mod tests {
         std::fs::write(d.join("doc.pdf"), crate::pdf::view::sample_pdf()).unwrap();
         let mut v = v;
         v.rescan();
-        let rel = Path::new("Welcome.md");
+        let rel = Path::new("Start here.md");
         let mut h = Harness { ctx: egui::Context::default(), time: 0.0, texts: vec![], rects: vec![] };
         crate::theme::install_fonts(&h.ctx);
-        for (text, what) in [("intro\n![[Sketch.excalidraw]]\nafter", "drawing"), ("intro\n![[doc.pdf]]\nafter", "pdf")] {
+        for (text, what) in [("intro\n![[How notes connect.excalidraw]]\nafter", "drawing"), ("intro\n![[doc.pdf]]\nafter", "pdf")] {
             let mut text = text.to_string();
             let mut ed = NoteEditor::new(egui::Id::unique(("inline-art", what)));
             ed.inline_images = true;
@@ -4223,7 +4223,7 @@ mod tests {
         image::RgbaImage::from_pixel(200, 120, image::Rgba([200, 30, 30, 255])).save(d.join("pic.png")).unwrap();
         let mut v = v;
         v.rescan();
-        let rel = Path::new("Welcome.md");
+        let rel = Path::new("Start here.md");
         let mut text = String::from("intro\n![[pic.png]]\nafter");
         let mut ed = NoteEditor::new(egui::Id::unique("t-noflicker"));
         ed.inline_images = true;
@@ -4270,7 +4270,7 @@ mod tests {
     #[test]
     fn escape_closes_the_note_suggestions() {
         let (v, _d) = vault_for_tests("acesc");
-        let rel = Path::new("Welcome.md");
+        let rel = Path::new("Start here.md");
         let mut text = String::new();
         let mut ed = NoteEditor::new(egui::Id::unique("t-acesc"));
         ed.request_focus = true;
@@ -4309,7 +4309,7 @@ mod tests {
     #[test]
     fn edit_120_typing_a_tag_lists_the_matches_best_first_and_the_keys_choose_and_pick() {
         let (v, _d) = tag_vault("tagac");
-        let rel = Path::new("Welcome.md");
+        let rel = Path::new("Start here.md");
         let key = |key: Key| Event::Key { key, physical_key: Some(key), pressed: true, repeat: false, modifiers: Modifiers::NONE };
         let mut text = String::new();
         let mut ed = NoteEditor::new(egui::Id::unique("t-tagac"));
@@ -4361,7 +4361,7 @@ mod tests {
     #[test]
     fn edit_120_escape_closes_the_tag_list_for_that_tag_and_enter_is_a_new_line_again() {
         let (v, _d) = tag_vault("tagesc");
-        let rel = Path::new("Welcome.md");
+        let rel = Path::new("Start here.md");
         let key = |key: Key| Event::Key { key, physical_key: Some(key), pressed: true, repeat: false, modifiers: Modifiers::NONE };
         let mut text = String::new();
         let mut ed = NoteEditor::new(egui::Id::unique("t-tagesc"));
@@ -4382,7 +4382,7 @@ mod tests {
     #[test]
     fn edit_120_no_tag_list_in_code_in_a_url_on_a_heading_or_for_a_tag_nobody_has() {
         let (v, _d) = tag_vault("tagno");
-        let rel = Path::new("Welcome.md");
+        let rel = Path::new("Start here.md");
         for typed in ["```\n#al", "use `x #al", "https://example.com/#al", "# al", "## al", "#zzzz"] {
             let mut text = String::new();
             let mut ed = NoteEditor::new(egui::Id::unique(("t-tagno", typed)));
@@ -4399,7 +4399,7 @@ mod tests {
     #[test]
     fn edit_120_a_tags_property_in_the_front_matter_lists_tags_and_a_pick_completes_the_word() {
         let (v, _d) = tag_vault("tagfm");
-        let rel = Path::new("Welcome.md");
+        let rel = Path::new("Start here.md");
         let key = |key: Key| Event::Key { key, physical_key: Some(key), pressed: true, repeat: false, modifiers: Modifiers::NONE };
         let mut text = String::new();
         let mut ed = NoteEditor::new(egui::Id::unique("t-tagfm"));
@@ -4422,7 +4422,7 @@ mod tests {
     #[test]
     fn clicking_a_web_link_opens_the_browser_action() {
         let (v, _d) = vault_for_tests("web");
-        let rel = Path::new("Welcome.md");
+        let rel = Path::new("Start here.md");
         let mut text = String::from("see [this is google](https://google.com) ok");
         let mut ed = NoteEditor::new(egui::Id::unique("t5"));
         let mut h = Harness { ctx: egui::Context::default(), time: 0.0, texts: vec![], rects: vec![] };
@@ -4438,25 +4438,25 @@ mod tests {
     #[test]
     fn typing_double_brackets_suggests_and_completes() {
         let (v, _d) = vault_for_tests("ac");
-        let rel = Path::new("Welcome.md");
+        let rel = Path::new("Start here.md");
         let mut text = String::new();
         let mut ed = NoteEditor::new(egui::Id::unique("t3"));
         ed.request_focus = true;
         let mut h = Harness { ctx: egui::Context::default(), time: 0.0, texts: vec![], rects: vec![] };
         h.frame(&mut ed, &mut text, &v, rel, vec![]);
-        h.frame(&mut ed, &mut text, &v, rel, vec![Event::Text("See [[Ide".into())]);
-        assert_eq!(text, "See [[Ide");
+        h.frame(&mut ed, &mut text, &v, rel, vec![Event::Text("See [[Notes and l".into())]);
+        assert_eq!(text, "See [[Notes and l");
         h.frame(&mut ed, &mut text, &v, rel, vec![]);
         let enter = Event::Key { key: Key::Enter, physical_key: None, pressed: true, repeat: false, modifiers: Modifiers::NONE };
         h.frame(&mut ed, &mut text, &v, rel, vec![enter]);
-        assert_eq!(text, "See [[Ideas]]");
+        assert_eq!(text, "See [[Notes and links]]");
     }
 
     // spec: EDIT-001
     #[test]
     fn clicking_or_ctrl_j_k_in_the_note_suggestions() {
         let (v, _d) = vault_for_tests("ac-click");
-        let rel = Path::new("Welcome.md");
+        let rel = Path::new("Start here.md");
         let ctrl = |key: Key| Event::Key { key, physical_key: None, pressed: true, repeat: false, modifiers: Modifiers::CTRL };
         let mut text = String::new();
         let mut ed = NoteEditor::new(egui::Id::unique("ac-click"));
@@ -4499,7 +4499,7 @@ mod tests {
         std::fs::write(d.join("Kontakte/Team/Mücke Meier.md"), "# Mücke\n").unwrap();
         std::fs::write(d.join("Adressbuch/Müller Alt.md"), "# Alt\n").unwrap();
         v.rescan();
-        let rel = Path::new("Welcome.md");
+        let rel = Path::new("Start here.md");
         let mut text = String::new();
         let mut ed = NoteEditor::new(egui::Id::unique("tps"));
         ed.assist.people_dir = " Kontakte/ ".into();
@@ -4524,7 +4524,7 @@ mod tests {
         std::fs::write(d.join("Adressbuch/Anna Schmidt.md"), "# Anna\n").unwrap();
         std::fs::write(d.join("Müllabfuhr.md"), "not a person\n").unwrap();
         v.rescan();
-        let rel = Path::new("Welcome.md");
+        let rel = Path::new("Start here.md");
         let enter = Event::Key { key: Key::Enter, physical_key: None, pressed: true, repeat: false, modifiers: Modifiers::NONE };
         let mut text = String::new();
         let mut ed = NoteEditor::new(egui::Id::unique("tp"));
@@ -4555,7 +4555,7 @@ mod tests {
         let (mut v, d) = vault_for_tests("heading-completion");
         std::fs::write(d.join("Roadmap.md"), "# Roadmap\n## **Plan** one\n### Step a\n### Step b\n## Review\n```\n## Not a heading\n```\n").unwrap();
         v.rescan();
-        let rel = Path::new("Welcome.md");
+        let rel = Path::new("Start here.md");
         let enter = Event::Key { key: Key::Enter, physical_key: None, pressed: true, repeat: false, modifiers: Modifiers::NONE };
         let list = |typed: &str, text: &mut String| {
             let mut ed = NoteEditor::new(egui::Id::unique("hc"));
@@ -4680,7 +4680,7 @@ mod tests {
     // spec: EDIT-016
     #[test]
     fn preview_hides_the_markup_of_lines_away_from_the_cursor() {
-        let text = "# Title\n**bold** and *it* and ~~gone~~ and `code`\nsee [[Ideas|my idea]] or [[Plain]] or [web](http://x.org)\nplain";
+        let text = "# Title\n**bold** and *it* and ~~gone~~ and `code`\nsee [[Notes and links|my idea]] or [[Plain]] or [web](http://x.org)\nplain";
         // the cursor is in the last line: the rest is rendered
         let m = hidden_map(text, Some(3..4));
         let lines: Vec<&str> = m.split('\n').collect();
@@ -4688,7 +4688,7 @@ mod tests {
         let (it, rest) = ("_.._", ".....");
         assert_eq!(lines[1], format!("__....__{rest}{it}{rest}__....__{rest}_...._"), "bold, italic, strike and code without their markers");
         let (h, v) = (|n: usize| "_".repeat(n), |n: usize| ".".repeat(n));
-        let expected = [v(4), h(8), v(7), h(2), v(4), h(2), v(5), h(2), v(4), h(1), v(3), h(15)].concat();
+        let expected = [v(4), h(18), v(7), h(2), v(4), h(2), v(5), h(2), v(4), h(1), v(3), h(15)].concat();
         assert_eq!(lines[2], expected, "links show only their text");
         assert_eq!(lines[3], ".....", "an ordinary line has nothing to hide");
         // no preview: nothing is hidden; the raw lines look exactly like the raw layout
@@ -4732,8 +4732,8 @@ mod tests {
     #[test]
     fn preview_links_still_work_and_typing_edits_the_text() {
         let (v, _d) = vault_for_tests("preview");
-        let rel = Path::new("Welcome.md");
-        let mut text = String::from("first line\nGo to [[Ideas|my idea]] now\nlast");
+        let rel = Path::new("Start here.md");
+        let mut text = String::from("first line\nGo to [[Notes and links|my idea]] now\nlast");
         let mut ed = NoteEditor::new(egui::Id::unique("preview-ed"));
         ed.live_preview = true;
         ed.pending_cursor = Some(0);
@@ -4741,29 +4741,29 @@ mod tests {
         h.frame(&mut ed, &mut text, &v, rel, vec![]);
         h.frame(&mut ed, &mut text, &v, rel, vec![]);
         h.frame(&mut ed, &mut text, &v, rel, vec![]);
-        // line 2 is rendered: "[[Ideas|" has no width, the alias is where the link starts
+        // line 2 is rendered: "[[Notes and links|" has no width, the alias is where the link starts
         let (galley, _) = ed.last_layout.clone().unwrap();
         let start = markdown::byte_to_char(&text, text.find("my idea").unwrap());
         let (a, b) = (galley.pos_from_cursor(CCursor::new(start - 8)), galley.pos_from_cursor(CCursor::new(start)));
         assert!(b.min.x - a.min.x < 12.0, "the hidden markup is narrow: {}", b.min.x - a.min.x);
         match click_word(&mut h, &mut ed, &mut text, &v, rel, "my idea") {
-            Some(EditorAction::OpenLink { target, .. }) => assert_eq!(target, "Ideas"),
+            Some(EditorAction::OpenLink { target, .. }) => assert_eq!(target, "Notes and links"),
             _ => panic!("clicking the rendered link did nothing"),
         }
         // typing goes into the buffer, markup and all
         ed.pending_cursor = Some(markdown::byte_to_char(&text, text.len()));
         h.frame(&mut ed, &mut text, &v, rel, vec![]);
         h.frame(&mut ed, &mut text, &v, rel, vec![Event::Text(" **x**".into())]);
-        assert_eq!(text, "first line\nGo to [[Ideas|my idea]] now\nlast **x**");
+        assert_eq!(text, "first line\nGo to [[Notes and links|my idea]] now\nlast **x**");
     }
 
     // spec: EDIT-024
     #[test]
     fn a_table_away_from_the_cursor_is_a_grid_and_raw_text_when_the_cursor_is_in_it() {
         let (v, _d) = vault_for_tests("preview-table");
-        let rel = Path::new("Welcome.md");
+        let rel = Path::new("Start here.md");
         let long = "many words in one cell ".repeat(30);
-        let mut text = format!("before\n\n| Where | What |\n|:--|--:|\n| `a.json` | {long}|\n| [[Ideas]] | **b** |\n\nafter");
+        let mut text = format!("before\n\n| Where | What |\n|:--|--:|\n| `a.json` | {long}|\n| [[Notes and links]] | **b** |\n\nafter");
         let mut ed = NoteEditor::new(egui::Id::unique("preview-table"));
         ed.live_preview = true;
         // the raw mode of EDIT-030: a click shows the markdown
@@ -4774,7 +4774,7 @@ mod tests {
             h.frame(&mut ed, &mut text, &v, rel, vec![]);
         }
         // the cursor is in the first line: the table is a grid; its cells are painted on their own
-        for cell in ["Where", "What", "a.json", "Ideas", "b"] {
+        for cell in ["Where", "What", "a.json", "Notes and links", "b"] {
             assert!(h.texts.iter().any(|t| t == cell), "cell {cell} is painted: {:?}", h.texts);
         }
         let hidden = |ed: &NoteEditor, text: &str| {
@@ -4815,7 +4815,7 @@ mod tests {
     #[test]
     fn the_hidden_lines_of_a_grid_get_no_line_number() {
         let (v, _d) = vault_for_tests("table-gutter");
-        let rel = Path::new("Welcome.md");
+        let rel = Path::new("Start here.md");
         let mut text = String::from("before\n\n| A | B |\n|---|---|\n| 1 | 2 |\n\nafter");
         let mut ed = NoteEditor::new(egui::Id::unique("table-gutter"));
         ed.live_preview = true;
@@ -4847,7 +4847,7 @@ mod tests {
         changed: bool,
     }
 
-    const REL: &str = "Welcome.md";
+    const REL: &str = "Start here.md";
 
     impl Grid {
         fn new(tag: &str, text: &str, vim: bool) -> Grid {
@@ -5456,7 +5456,7 @@ mod tests {
         let mut action = None;
         let mut out = ctx.run_ui(raw, |ui| {
             egui::CentralPanel::default().show(ui, |ui| {
-                action = ed.show(ui, text, v, Note { rel: Path::new("Welcome.md"), undo: &mut crate::undo::Histories::default() }, &EditorFonts::uniform(15.0), false).1;
+                action = ed.show(ui, text, v, Note { rel: Path::new("Start here.md"), undo: &mut crate::undo::Histories::default() }, &EditorFonts::uniform(15.0), false).1;
             });
         });
         out.textures_delta.clear();
@@ -5499,12 +5499,12 @@ mod tests {
         // the answer comes back as a paste at the cursor, one step of undo like any paste
         ed.pending_paste = Some("# A\ntext\n## B\n".into());
         let mut undo = crate::undo::Histories::default();
-        undo.of(Path::new("Welcome.md")).checkpoint(&text);
+        undo.of(Path::new("Start here.md")).checkpoint(&text);
         let raw = |time| RawInput { screen_rect: Some(Rect::from_min_size(Pos2::ZERO, Vec2::new(900.0, 700.0))), time: Some(time), ..Default::default() };
         t += 0.05;
         let mut out = ctx.run_ui(raw(t), |ui| {
             egui::CentralPanel::default().show(ui, |ui| {
-                let (changed, action) = ed.show(ui, &mut text, &v, Note { rel: Path::new("Welcome.md"), undo: &mut undo }, &EditorFonts::uniform(15.0), false);
+                let (changed, action) = ed.show(ui, &mut text, &v, Note { rel: Path::new("Start here.md"), undo: &mut undo }, &EditorFonts::uniform(15.0), false);
                 assert!(changed && action.is_none(), "pasted without asking again");
             });
         });
@@ -5512,7 +5512,7 @@ mod tests {
         assert_eq!(text, "ab# A\ntext\n## B\n cd");
         assert!(ed.pending_paste.is_none());
         let mut undone = text.clone();
-        assert!(undo.of(Path::new("Welcome.md")).undo(&mut undone).is_some());
+        assert!(undo.of(Path::new("Start here.md")).undo(&mut undone).is_some());
         assert_eq!(undone, "ab cd", "the paste is one step of undo");
         // text with a # heading, without headings, or with headings only in code: pasted at once
         for plain in ["# A\n## B\n", "just text", "```\n## not a heading\n```\n", "## A\n# B\n"] {
@@ -5828,7 +5828,7 @@ mod tests {
     #[test]
     fn headings_show_their_numbers_before_the_text_and_the_buffer_stays_as_it_is() {
         let (v, _d) = vault_for_tests("numbers");
-        let rel = Path::new("Welcome.md");
+        let rel = Path::new("Start here.md");
         let original = "# Title\n## Plan\n### Step\n## Next\n";
         for preview in [false, true] {
             let mut text = original.to_string();
@@ -6145,7 +6145,7 @@ mod tests {
     #[test]
     fn cfg_037_raw_and_rendered_lines_of_the_preview_are_laid_out_at_their_own_sizes() {
         let (v, _d) = vault_for_tests("fonts-two");
-        let rel = Path::new("Welcome.md");
+        let rel = Path::new("Start here.md");
         let fonts = EditorFonts { raw: crate::fonts::AreaFont::shale(12.0), rendered: crate::fonts::AreaFont::shale(24.0) };
         let ctx = egui::Context::default();
         crate::theme::install_fonts(&ctx);
@@ -6194,7 +6194,7 @@ mod tests {
     #[test]
     fn the_caption_of_an_outside_picture_that_is_there_offers_to_copy_it_and_a_click_leaves_the_cursor_alone() {
         let (v, _d, _lib) = vault_with_library("copy-button", true);
-        let rel = Path::new("Welcome.md");
+        let rel = Path::new("Start here.md");
         let mut text = String::from("intro\n![[@Media/a.png|300]]\nafter\n![[a.png]]\n![[@Media/gone.png]]");
         let before = text.clone();
         let mut ed = NoteEditor::new(egui::Id::unique("copy-button"));
@@ -6228,7 +6228,7 @@ mod tests {
     #[test]
     fn a_copy_that_arrived_points_the_links_at_it_and_the_cursor_moves_with_the_text() {
         let (v, _d, _lib) = vault_with_library("relink", true);
-        let rel = Path::new("Welcome.md");
+        let rel = Path::new("Start here.md");
         let original = "intro\n![[@Media/a.png|300]]\nafter\n[[@Media/a.png]]\n![[z_media/b.png]]";
         let done = vec![("@Media/a.png".to_string(), PathBuf::from("z_media/2026/11/261122_a.png"))];
         // (cursor before, selection end, where each is after): before the first link, between the links, behind both

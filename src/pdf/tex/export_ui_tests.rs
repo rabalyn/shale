@@ -125,7 +125,7 @@ fn the_engine_choice_starts_on_the_built_in_export_and_the_template_shows_its_ow
     click(&mut t, "engine:builtin");
     assert!(t.shows("Paper") && !t.shows("Template set"));
     // a drawing has the built-in export only
-    t.app.open_export_dialog(Path::new("Sketch.excalidraw"));
+    t.app.open_export_dialog(Path::new("How notes connect.excalidraw"));
     t.hl.frames(&mut t.app, 3);
     assert!(dialog(&t).tex.is_none() && !has(&t, "engine:latex") && !t.shows("LaTeX template"));
 }
@@ -848,7 +848,7 @@ mod fake {
         f.put("log.last", "./main.tex:21: Undefined control sequence.\nl.21 \\nosuchcommand\n! LaTeX Error: File `nosuch.sty' not found.\n");
         f.put("exit", "1");
         t.app.tex.detection = Some(found(Ok(f.engine()), Err("not installed"), None));
-        open_on(&mut t, "Plan.md", "---\nauthor: Ada\n---\n# Plan\n![[Sketch.excalidraw]]\n");
+        open_on(&mut t, "Plan.md", "---\nauthor: Ada\n---\n# Plan\n![[How notes connect.excalidraw]]\n");
         click(&mut t, "engine:latex");
         click(&mut t, "kind");
         click(&mut t, "kind:pub");

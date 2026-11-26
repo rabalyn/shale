@@ -5,7 +5,7 @@ use crate::ui_test_support::Headless;
 use eframe::egui::{Event, PointerButton};
 use std::path::Path;
 
-const NOTE: &str = "Welcome.md";
+const NOTE: &str = "Start here.md";
 const WARN: &str = "Headings: ";
 
 struct Fx {
@@ -17,7 +17,7 @@ struct Fx {
 impl Fx {
     fn new(tag: &str, text: &str) -> Fx {
         let dir = test_dir::TestDir::new(&format!("hlevels-{tag}"));
-        crate::vault::write_sample_vault(&dir).unwrap();
+        crate::userguide::write_demo_vault(&dir).unwrap();
         let mut app = ShaleApp::build(Options { screenshot: None, vault: Some(dir.to_path_buf()), view: None, keys: None }, false);
         app.open(Path::new(NOTE), false);
         let mut hl = Headless::new();
@@ -157,8 +157,8 @@ fn edit_117_the_cross_hides_the_bar_for_the_note_in_every_tab_and_view_and_it_st
     fx.app.open(Path::new(NOTE), true);
     assert_eq!(fx.bar(), None, "also in a new tab of the note");
     // another note has its own bar
-    fx.app.open(Path::new("Ideas.md"), false);
+    fx.app.open(Path::new("Notes and links.md"), false);
     fx.hl.frames(&mut fx.app, 3);
-    fx.app.notes.get_mut(Path::new("Ideas.md")).unwrap().text = "## X\n".into();
+    fx.app.notes.get_mut(Path::new("Notes and links.md")).unwrap().text = "## X\n".into();
     assert!(fx.bar().is_some(), "another note");
 }

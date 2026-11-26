@@ -199,7 +199,7 @@ mod tests {
     #[test]
     fn pictures_are_found_in_the_vault_or_the_scene() {
         let d = test_dir::TestDir::new("pictures");
-        crate::vault::write_sample_vault(&d).unwrap();
+        crate::userguide::write_demo_vault(&d).unwrap();
         std::fs::write(d.join("z_media/dot.png"), tiny_png()).unwrap();
         let v = Vault::open(&d).unwrap();
         let mut scene = Scene::parse(&format!(

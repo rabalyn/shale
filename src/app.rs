@@ -707,9 +707,9 @@ impl ShaleApp {
             }
             (None, Some(_)) => {
                 // one folder per run: pictures made at the same time must not wipe each other's vault
-                let d = std::env::temp_dir().join(format!("shale-demo-{}", std::process::id())).join("shale-demo-vault");
+                let d = std::env::temp_dir().join(format!("shale-demo-{}", std::process::id())).join("userguide");
                 let _ = std::fs::remove_dir_all(&d);
-                let _ = vault::write_sample_vault(&d);
+                let _ = crate::userguide::write_demo_vault(&d);
                 Some(d)
             }
             (None, None) => last_vault(&cfg),
@@ -877,8 +877,8 @@ impl ShaleApp {
         } else if let Some(p) = vault_path {
             // (the demo vault of a screenshot is nobody's vault)
             app.open_vault_as(&p, opts.vault.is_some());
-            if app.shot.path.is_some() && p.join("Welcome.md").is_file() {
-                app.open(Path::new("Welcome.md"), false);
+            if app.shot.path.is_some() && p.join("Start here.md").is_file() {
+                app.open(Path::new("Start here.md"), false);
             }
             // screenshots: two made-up tasks in the busy indicator (JOB-014)
             if app.shot.path.is_some() && std::env::var_os("SHALE_DEMO_BUSY").is_some() {
@@ -985,7 +985,7 @@ impl ShaleApp {
                     self.open_import(items, vec![], Some((PathBuf::from("Social"), None)));
                 }
             }
-            Some("drawing") => self.open(Path::new("Sketch.excalidraw"), false),
+            Some("drawing") => self.open(Path::new("How notes connect.excalidraw"), false),
             // any file of the vault, e.g. `--view "open:Excalidraw/Plan.excalidraw.md"`
             Some(v) if v.starts_with("open:") => self.open(Path::new(&v["open:".len()..]), false),
             // a canvas shown read-only without the question, e.g. `--view "read-only:Map.canvas"`
@@ -3715,8 +3715,10 @@ pub(crate) mod tests {
 
     pub(crate) fn test_app(tag: &str) -> (ShaleApp, test_dir::TestDir) {
         let d = test_dir::TestDir::new(&format!("app-{tag}"));
-        vault::write_sample_vault(&d).unwrap();
+        crate::userguide::write_demo_vault(&d).unwrap();
         let mut app = ShaleApp::build(Options { screenshot: None, vault: Some(d.to_path_buf()), view: None, keys: None }, false);
+        // the window opens the first note of the vault; the tests start on the start note of the guide
+        app.open(Path::new("Start here.md"), false);
         // most tests name the notes they make; those of the prefix switch it on
         app.cfg.date_prefix_new_notes = false;
         (app, d)
@@ -3772,8 +3774,8 @@ pub(crate) mod tests {
         assert!(app.toasts.iter().any(|(t, _)| t.starts_with("Tag words cleared")), "{:?}", app.toasts);
         // undo histories (USE-017): counted, and a clear empties the files and the loaded histories
         app.undo.open_vault(&d, unix_now());
-        app.undo.of(Path::new("Ideas.md")).checkpoint("one");
-        app.undo.of(Path::new("Ideas.md")).checkpoint("one two");
+        app.undo.of(Path::new("Notes and links.md")).checkpoint("one");
+        app.undo.of(Path::new("Notes and links.md")).checkpoint("one two");
         app.undo.flush_all();
         app.usage.refresh(|| {});
         let mut n = 0;
@@ -3793,11 +3795,11 @@ pub(crate) mod tests {
         assert!(app.toasts.iter().any(|(t, _)| t.starts_with("Undo histories cleared")), "{:?}", app.toasts);
         assert_eq!(crate::undo::stats_of_files(&d).entries, 0, "the files are deleted");
         let mut text = "one two".to_string();
-        assert_eq!(app.undo.of(Path::new("Ideas.md")).undo(&mut text), None, "u has nothing to undo after a clear");
-        assert!(app.usage_ask(Ask::Open(PathBuf::from("Ideas.md"))), "opening a file closes the dialog");
-        assert_eq!(app.current_path(), Some(PathBuf::from("Ideas.md")));
-        app.usage_ask(Ask::ShowFolder(PathBuf::from("Projects")));
-        assert!(app.tree.expanded.contains(Path::new("Projects")));
+        assert_eq!(app.undo.of(Path::new("Notes and links.md")).undo(&mut text), None, "u has nothing to undo after a clear");
+        assert!(app.usage_ask(Ask::Open(PathBuf::from("Notes and links.md"))), "opening a file closes the dialog");
+        assert_eq!(app.current_path(), Some(PathBuf::from("Notes and links.md")));
+        app.usage_ask(Ask::ShowFolder(PathBuf::from("Thesis sample")));
+        assert!(app.tree.expanded.contains(Path::new("Thesis sample")));
     }
 
     // spec: USE-012
@@ -3833,11 +3835,11 @@ pub(crate) mod tests {
     #[test]
     fn blue_link_opens_existing_note() {
         let (mut app, _d) = test_app("open");
-        app.open_link("Ideas", None, Some(PathBuf::from("Welcome.md")), false);
-        assert_eq!(app.current_path(), Some(PathBuf::from("Ideas.md")));
+        app.open_link("Notes and links", None, Some(PathBuf::from("Start here.md")), false);
+        assert_eq!(app.current_path(), Some(PathBuf::from("Notes and links.md")));
         // back goes to the previous note
         app.go_back();
-        assert_eq!(app.current_path(), Some(PathBuf::from("Welcome.md")));
+        assert_eq!(app.current_path(), Some(PathBuf::from("Start here.md")));
     }
 
     // spec: LINK-015
@@ -3846,7 +3848,7 @@ pub(crate) mod tests {
         let (mut app, d) = test_app("heading-link");
         std::fs::write(d.join("Roadmap.md"), "# Roadmap\nintro\n## **Plan** v2\ntext\n## Review\n").unwrap();
         app.vault.as_mut().unwrap().rescan();
-        let from = Some(PathBuf::from("Welcome.md"));
+        let from = Some(PathBuf::from("Start here.md"));
         let tab = |app: &ShaleApp| app.tabbar.active;
         fn active(app: &mut ShaleApp) -> &mut Tab {
             let i = app.tabbar.active;
@@ -3902,12 +3904,12 @@ pub(crate) mod tests {
     fn rename_refuses_names_that_leave_the_folder() {
         let (mut app, d) = test_app("escape");
         for bad in ["../../x", "/tmp/x", "..", "a/b", "   "] {
-            assert!(app.rename(Path::new("Ideas.md"), bad).is_err(), "{bad} must be refused");
+            assert!(app.rename(Path::new("Notes and links.md"), bad).is_err(), "{bad} must be refused");
         }
-        assert!(d.join("Ideas.md").exists());
+        assert!(d.join("Notes and links.md").exists());
         assert!(!d.parent().unwrap().join("x.md").exists());
-        app.rename(Path::new("Projects/Garden plan.md"), " Garden: v2 ").unwrap();
-        assert!(d.join("Projects/Garden- v2.md").exists(), "renamed inside its folder");
+        app.rename(Path::new("Thesis sample/Abstract.md"), " Garden: v2 ").unwrap();
+        assert!(d.join("Thesis sample/Garden- v2.md").exists(), "renamed inside its folder");
     }
 
     // spec: VAULT-018
@@ -3919,36 +3921,38 @@ pub(crate) mod tests {
         let outside = d.parent().unwrap().join("x");
         let before = std::fs::metadata(&outside).ok().map(|m| (m.is_dir(), m.modified().ok()));
         for bad in ["../x", "/../../x", "a/../../x", "~/x"] {
-            assert!(app.create_folder(Path::new("Projects"), bad).is_err(), "{bad} must be refused");
+            assert!(app.create_folder(Path::new("Thesis sample"), bad).is_err(), "{bad} must be refused");
         }
         assert!(!d.join("x").exists());
         assert_eq!(std::fs::metadata(&outside).ok().map(|m| (m.is_dir(), m.modified().ok())), before, "nothing outside the vault is touched");
-        assert_eq!(app.create_folder(Path::new("Projects"), "/a/ b ").unwrap(), PathBuf::from("Projects/a/b"));
-        assert!(d.join("Projects/a/b").is_dir());
+        assert_eq!(app.create_folder(Path::new("Thesis sample"), "/a/ b ").unwrap(), PathBuf::from("Thesis sample/a/b"));
+        assert!(d.join("Thesis sample/a/b").is_dir());
     }
 
     // spec: VAULT-013, VAULT-016
     #[test]
     fn folder_rename_updates_links() {
         let (mut app, d) = test_app("folderrename");
-        app.open(Path::new("Ideas.md"), false);
-        app.rename(Path::new("Projects"), "Work").unwrap();
-        // Ideas links `[[Projects/Garden plan|garden]]`; the open buffer follows
-        assert!(app.notes[Path::new("Ideas.md")].text.contains("[[Work/Garden plan|garden]]"));
-        assert!(std::fs::read_to_string(d.join("Ideas.md")).unwrap().contains("[[Work/Garden plan|garden]]"));
-        // `[[Garden plan]]` by name keeps working as it is
-        assert!(std::fs::read_to_string(d.join("Daily log.md")).unwrap().contains("[[Garden plan]]"));
+        std::fs::write(d.join("Links.md"), "see [[Thesis sample/Abstract|garden]] and [[Abstract]]\n").unwrap();
+        app.rescan();
+        app.open(Path::new("Links.md"), false);
+        app.rename(Path::new("Thesis sample"), "Work").unwrap();
+        // the note links `[[Thesis sample/Abstract|garden]]`; the open buffer follows
+        assert!(app.notes[Path::new("Links.md")].text.contains("[[Work/Abstract|garden]]"));
+        assert!(std::fs::read_to_string(d.join("Links.md")).unwrap().contains("[[Work/Abstract|garden]]"));
+        // `[[Abstract]]` by name keeps working as it is
+        assert!(std::fs::read_to_string(d.join("Links.md")).unwrap().contains("and [[Abstract]]"));
     }
 
     // spec: LINK-012
     #[test]
     fn opening_a_note_fixes_its_broken_path_links() {
         let (mut app, d) = test_app("autofix");
-        std::fs::write(d.join("Moved.md"), "See [[Archive/Garden plan]] and [[Archive/Nothing]]").unwrap();
+        std::fs::write(d.join("Moved.md"), "See [[Archive/Abstract]] and [[Archive/Nothing]]").unwrap();
         app.rescan();
         app.open(Path::new("Moved.md"), false);
-        assert_eq!(app.notes[Path::new("Moved.md")].text, "See [[Projects/Garden plan]] and [[Archive/Nothing]]");
-        assert_eq!(std::fs::read_to_string(d.join("Moved.md")).unwrap(), "See [[Projects/Garden plan]] and [[Archive/Nothing]]");
+        assert_eq!(app.notes[Path::new("Moved.md")].text, "See [[Thesis sample/Abstract]] and [[Archive/Nothing]]");
+        assert_eq!(std::fs::read_to_string(d.join("Moved.md")).unwrap(), "See [[Thesis sample/Abstract]] and [[Archive/Nothing]]");
         assert!(app.toasts.iter().any(|(t, _)| t.contains("Fixed 1 link")));
     }
 
@@ -3957,28 +3961,28 @@ pub(crate) mod tests {
     fn fix_link_action_points_the_link_at_the_chosen_file() {
         let (mut app, d) = test_app("fixaction");
         std::fs::create_dir_all(d.join("Archive")).unwrap();
-        std::fs::write(d.join("Archive/Ideas.md"), "").unwrap();
-        std::fs::write(d.join("Moved.md"), "[[Old/Ideas]]").unwrap();
+        std::fs::write(d.join("Archive/Notes and links.md"), "").unwrap();
+        std::fs::write(d.join("Moved.md"), "[[Old/Notes and links]]").unwrap();
         app.rescan();
         app.open(Path::new("Moved.md"), false);
-        assert_eq!(app.notes[Path::new("Moved.md")].text, "[[Old/Ideas]]", "two candidates: not fixed by itself");
-        app.actions.push(Action::FixLink { note: PathBuf::from("Moved.md"), target: "Old/Ideas".into(), to: PathBuf::from("Archive/Ideas.md") });
+        assert_eq!(app.notes[Path::new("Moved.md")].text, "[[Old/Notes and links]]", "two candidates: not fixed by itself");
+        app.actions.push(Action::FixLink { note: PathBuf::from("Moved.md"), target: "Old/Notes and links".into(), to: PathBuf::from("Archive/Notes and links.md") });
         app.process_actions();
-        assert_eq!(app.notes[Path::new("Moved.md")].text, "[[Archive/Ideas]]");
-        assert!(app.vault.as_ref().unwrap().exists("Archive/Ideas", None));
+        assert_eq!(app.notes[Path::new("Moved.md")].text, "[[Archive/Notes and links]]");
+        assert!(app.vault.as_ref().unwrap().exists("Archive/Notes and links", None));
     }
 
     // spec: LINK-010
     #[test]
     fn red_relative_link_creates_the_note_where_it_points() {
         let (mut app, d) = test_app("relcreate");
-        app.open_link("../Notes/Fresh", None, Some(PathBuf::from("Projects/Garden plan.md")), false);
+        app.open_link("../Notes/Fresh", None, Some(PathBuf::from("Thesis sample/Abstract.md")), false);
         assert!(d.join("Notes/Fresh.md").exists());
-        assert!(app.vault.as_ref().unwrap().exists("../Notes/Fresh", Some(Path::new("Projects/Garden plan.md"))));
-        app.open_link("./Sub", None, Some(PathBuf::from("Projects/Garden plan.md")), false);
-        assert!(d.join("Projects/Sub.md").exists());
+        assert!(app.vault.as_ref().unwrap().exists("../Notes/Fresh", Some(Path::new("Thesis sample/Abstract.md"))));
+        app.open_link("./Sub", None, Some(PathBuf::from("Thesis sample/Abstract.md")), false);
+        assert!(d.join("Thesis sample/Sub.md").exists());
         let files = app.vault.as_ref().unwrap().files.len();
-        app.open_link("../../Outside", None, Some(PathBuf::from("Projects/Garden plan.md")), false);
+        app.open_link("../../Outside", None, Some(PathBuf::from("Thesis sample/Abstract.md")), false);
         assert_eq!(app.vault.as_ref().unwrap().files.len(), files, "nothing is created outside");
         assert!(!d.parent().unwrap().join("Outside.md").exists());
     }
@@ -3987,14 +3991,16 @@ pub(crate) mod tests {
     #[test]
     fn red_link_creates_note_and_turns_blue() {
         let (mut app, d) = test_app("create");
+        std::fs::write(d.join("Linker.md"), "to read: [[Reading list]]\n").unwrap();
+        app.vault.as_mut().unwrap().rescan();
         assert!(!app.vault.as_ref().unwrap().exists("Reading list", None));
-        app.open_link("Reading list", None, Some(PathBuf::from("Welcome.md")), false);
+        app.open_link("Reading list", None, Some(PathBuf::from("Linker.md")), false);
         assert!(d.join("Reading list.md").exists());
         assert_eq!(app.current_path(), Some(PathBuf::from("Reading list.md")));
         assert!(app.vault.as_ref().unwrap().exists("Reading list", None));
-        // the welcome note now shows up as a backlink of the new note
+        // the note with the link now shows up as a backlink of the new note
         let bl = app.vault.as_ref().unwrap().backlinks(Path::new("Reading list.md"));
-        assert!(bl.iter().any(|(p, _)| p == Path::new("Welcome.md")));
+        assert!(bl.iter().any(|(p, _)| p == Path::new("Linker.md")));
         // a red link to a drawing creates a drawing file
         app.open_link("Plan.excalidraw", None, None, false);
         assert!(d.join("Plan.excalidraw").exists());
@@ -4008,10 +4014,10 @@ pub(crate) mod tests {
         assert!(today.len() == 7 && vault::date_prefix_of(&today).is_some(), "{today}");
         app.cfg.date_prefix_new_notes = true;
         // a new note, in a folder, twice (the second one gets the number)
-        let rel = app.create_note(Path::new("Projects"), "Plan", false).unwrap();
-        assert_eq!(rel, PathBuf::from(format!("Projects/{today}Plan.md")));
-        let second = app.create_note(Path::new("Projects"), "Plan", false).unwrap();
-        assert_eq!(second, PathBuf::from(format!("Projects/{today}Plan 1.md")));
+        let rel = app.create_note(Path::new("Thesis sample"), "Plan", false).unwrap();
+        assert_eq!(rel, PathBuf::from(format!("Thesis sample/{today}Plan.md")));
+        let second = app.create_note(Path::new("Thesis sample"), "Plan", false).unwrap();
+        assert_eq!(second, PathBuf::from(format!("Thesis sample/{today}Plan 1.md")));
         // the title line and the tab show the name without the prefix; the file list and links keep the full name
         let f = app.vault.as_ref().unwrap().file(&second).unwrap().clone();
         assert_eq!((f.title().as_str(), f.display_name()), ("Plan 1", format!("{today}Plan 1")));
@@ -4048,13 +4054,13 @@ pub(crate) mod tests {
         assert_eq!(crate::note_props::unstamped(&std::fs::read_to_string(d.join("Source.md")).unwrap()), want, "saved");
         assert!(app.vault.as_ref().unwrap().backlinks(Path::new(&format!("{today}Plan.md"))).iter().any(|(p, _)| p == Path::new("Source.md")), "a backlink");
         // a relative link (LINK-010) is made where it points, with the prefix, and rewritten alike
-        std::fs::write(d.join("Projects/Rel.md"), "x [[./Sub]] y\n").unwrap();
+        std::fs::write(d.join("Thesis sample/Rel.md"), "x [[./Sub]] y\n").unwrap();
         app.rescan();
-        app.open(Path::new("Projects/Rel.md"), false);
-        app.open_link("./Sub", None, Some(PathBuf::from("Projects/Rel.md")), false);
-        assert!(d.join(format!("Projects/{today}Sub.md")).exists());
-        assert_eq!(app.notes[Path::new("Projects/Rel.md")].text, format!("x [[./{today}Sub|./Sub]] y\n"));
-        assert!(app.vault.as_ref().unwrap().exists(&format!("./{today}Sub"), Some(Path::new("Projects/Rel.md"))));
+        app.open(Path::new("Thesis sample/Rel.md"), false);
+        app.open_link("./Sub", None, Some(PathBuf::from("Thesis sample/Rel.md")), false);
+        assert!(d.join(format!("Thesis sample/{today}Sub.md")).exists());
+        assert_eq!(app.notes[Path::new("Thesis sample/Rel.md")].text, format!("x [[./{today}Sub|./Sub]] y\n"));
+        assert!(app.vault.as_ref().unwrap().exists(&format!("./{today}Sub"), Some(Path::new("Thesis sample/Rel.md"))));
         // off: the link is left alone
         app.cfg.date_prefix_new_notes = false;
         std::fs::write(d.join("Source.md"), "[[Later]]\n").unwrap();
@@ -4118,10 +4124,10 @@ pub(crate) mod tests {
         let after = app.vault.as_ref().unwrap().all_tasks().iter().filter(|(_, t)| t.done).count();
         assert_eq!(after, before + 1);
         assert!(std::fs::read_to_string(d.join(&rel)).unwrap().contains("[x]"));
-        app.open(Path::new("Ideas.md"), false);
-        app.new_drawing(Path::new(""), Some(PathBuf::from("Ideas.md")));
+        app.open(Path::new("Notes and links.md"), false);
+        app.new_drawing(Path::new(""), Some(PathBuf::from("Notes and links.md")));
         app.flush_all();
-        let ideas = std::fs::read_to_string(d.join("Ideas.md")).unwrap();
+        let ideas = std::fs::read_to_string(d.join("Notes and links.md")).unwrap();
         assert!(ideas.contains("![[Drawing.excalidraw]]"));
     }
 
@@ -4200,10 +4206,9 @@ pub(crate) mod tests {
         crate::secrets::social_clear(&other.account.server, &other.account.handle);
     }
 
-    pub(crate) const CANVAS: &str =
-        r#"{"nodes":[{"id":"a","type":"text","text":"devices","x":0,"y":0,"width":250,"height":60},{"id":"b","type":"file","file":"Ideas.md","x":0,"y":200,"width":250,"height":60}],"edges":[{"id":"e","fromNode":"a","toNode":"b"}]}"#;
+    pub(crate) const CANVAS: &str = r#"{"nodes":[{"id":"a","type":"text","text":"devices","x":0,"y":0,"width":250,"height":60},{"id":"b","type":"file","file":"Notes and links.md","x":0,"y":200,"width":250,"height":60}],"edges":[{"id":"e","fromNode":"a","toNode":"b"}]}"#;
 
-    /// The sample vault with `Maps/Map.canvas`.
+    /// The user guide with `Maps/Map.canvas`.
     pub(crate) fn app_with_canvas(tag: &str) -> (ShaleApp, test_dir::TestDir) {
         let (mut app, d) = test_app(tag);
         std::fs::create_dir_all(d.join("Maps")).unwrap();
@@ -4244,7 +4249,7 @@ pub(crate) mod tests {
         // with the setting on: no question, the copy opens, no second copy
         app.modal = None;
         app.cfg.auto_convert_canvas = true;
-        app.open(Path::new("Welcome.md"), false);
+        app.open(Path::new("Start here.md"), false);
         app.open(canvas, false);
         assert!(app.modal.is_none());
         assert_eq!(app.current_path(), Some(to.clone()));
@@ -4281,11 +4286,12 @@ pub(crate) mod tests {
     #[test]
     fn rename_updates_an_open_drawing_and_names_the_canvas_left_behind() {
         let (mut app, d) = test_app("rename-drawing");
-        let scene = crate::drawing::SAMPLE_SCENE.replace("\"Idea\"", "\"see [[Ideas]]\"");
+        let scene = crate::drawing::SAMPLE_SCENE.replace("\"Idea\"", "\"see [[Notes and links]]\"");
         std::fs::write(d.join("Map.excalidraw"), scene).unwrap();
+        std::fs::write(d.join("Overview.canvas"), r#"{"nodes":[{"id":"a","type":"file","file":"Notes and links.md","x":0,"y":0,"width":240,"height":70}],"edges":[]}"#).unwrap();
         app.rescan();
         app.open(Path::new("Map.excalidraw"), false);
-        app.rename(Path::new("Ideas.md"), "Thoughts").unwrap();
+        app.rename(Path::new("Notes and links.md"), "Thoughts").unwrap();
         let shown: Vec<String> = app.drawings[Path::new("Map.excalidraw")].scene.live().filter_map(|e| e.text.clone()).collect();
         assert!(shown.contains(&"see [[Thoughts]]".to_string()), "the open drawing shows the new link: {shown:?}");
         let msg = &app.toasts.last().unwrap().0;
@@ -4330,11 +4336,11 @@ pub(crate) mod tests {
     #[test]
     fn rename_keeps_open_buffers_in_step() {
         let (mut app, _d) = test_app("rename");
-        app.open(Path::new("Welcome.md"), false);
-        app.open(Path::new("Ideas.md"), true);
-        app.rename(Path::new("Ideas.md"), "Thoughts").unwrap();
+        app.open(Path::new("Start here.md"), false);
+        app.open(Path::new("Notes and links.md"), true);
+        app.rename(Path::new("Notes and links.md"), "Thoughts").unwrap();
         assert_eq!(app.current_path(), Some(PathBuf::from("Thoughts.md")));
-        assert!(app.notes[Path::new("Welcome.md")].text.contains("[[Thoughts]]"));
+        assert!(app.notes[Path::new("Start here.md")].text.contains("[[Thoughts]]"));
     }
 }
 
@@ -4344,7 +4350,7 @@ mod export_tests {
 
     fn test_app(tag: &str) -> (ShaleApp, test_dir::TestDir) {
         let d = test_dir::TestDir::new(&format!("appexport-{tag}"));
-        vault::write_sample_vault(&d).unwrap();
+        crate::userguide::write_demo_vault(&d).unwrap();
         (ShaleApp::build(Options { screenshot: None, vault: Some(d.to_path_buf()), view: None, keys: None }, false), d)
     }
 
@@ -4396,7 +4402,7 @@ mod export_tests {
     // spec: PDF-003
     #[test]
     fn export_menu_entry_opens_the_dialog_and_writes_a_pdf() {
-        for (rel, tag) in [("Welcome.md", "note"), ("Sketch.excalidraw", "drawing")] {
+        for (rel, tag) in [("Start here.md", "note"), ("How notes connect.excalidraw", "drawing")] {
             let (mut app, _d) = test_app(tag);
             app.actions.push(Action::Export(PathBuf::from(rel)));
             app.process_actions();
@@ -4417,15 +4423,15 @@ mod export_tests {
     fn the_export_takes_the_text_column_of_the_editor_that_shows_the_note() {
         let (mut app, d) = test_app("column");
         image::RgbaImage::from_pixel(400, 200, image::Rgba([10, 120, 10, 255])).save(d.join("wide.png")).unwrap();
-        let note = d.join("Welcome.md");
+        let note = d.join("Start here.md");
         let text = std::fs::read_to_string(&note).unwrap();
         std::fs::write(&note, format!("{text}\n![[wide.png|300]]\n")).unwrap();
         app.vault.as_mut().unwrap().rescan();
-        app.open(Path::new("Welcome.md"), false);
+        app.open(Path::new("Start here.md"), false);
         let page_w = |app: &mut ShaleApp, column: Option<f32>| {
             let a = app.tabbar.active;
             app.tabbar.tabs[a].editor.column = column;
-            app.open_export_dialog(Path::new("Welcome.md"));
+            app.open_export_dialog(Path::new("Start here.md"));
             let Some(Modal::Export(mut dialog)) = app.modal.take() else { panic!("the export dialog opens") };
             let out = export_now(app, &mut dialog).unwrap();
             crate::pdf::export::tests::image_sizes(&std::fs::read(out).unwrap())[0].0
@@ -4448,7 +4454,7 @@ mod export_tests {
         let o = &dialog.opts;
         assert_eq!((o.paper, o.margins_mm, o.font_pt, o.title, o.toc), (crate::pdf::export::Paper::Letter, [30.0, 10.0, 25.0, 15.0], 12.0, false, false));
         // a note without properties gets the usual dialog
-        app.open_export_dialog(Path::new("Ideas.md"));
+        app.open_export_dialog(Path::new("Notes and links.md"));
         let Some(Modal::Export(plain)) = app.modal.take() else { panic!() };
         assert_eq!((plain.opts.paper, plain.opts.margins_mm, plain.opts.title, plain.opts.toc), (crate::pdf::export::Paper::A4, [20.0; 4], true, true));
         // what the dialog holds is what is exported: A4 chosen in it wins over the note's Letter
@@ -4462,10 +4468,10 @@ mod export_tests {
     #[test]
     fn export_reports_a_bad_path() {
         let (mut app, d) = test_app("badpath");
-        app.open_export_dialog(Path::new("Ideas.md"));
+        app.open_export_dialog(Path::new("Notes and links.md"));
         let Some(Modal::Export(mut dialog)) = app.modal.take() else { panic!() };
         // a file where a folder is needed: cannot be written on any system
-        dialog.path = d.join("Ideas.md").join("x.pdf").to_string_lossy().into_owned();
+        dialog.path = d.join("Notes and links.md").join("x.pdf").to_string_lossy().into_owned();
         assert!(export_now(&mut app, &mut dialog).is_err());
     }
 
@@ -4473,7 +4479,7 @@ mod export_tests {
     #[test]
     fn the_export_of_a_note_is_a_task_with_its_text_and_cancel_stops_it_and_writes_no_file() {
         let (mut app, d) = test_app("note-task");
-        let long: String = (0..30_000).map(|n| format!("Line {n} of a long note, with *words* and a [[Ideas]] link.\n\n")).collect();
+        let long: String = (0..30_000).map(|n| format!("Line {n} of a long note, with *words* and a [[Notes and links]] link.\n\n")).collect();
         std::fs::write(d.join("Long.md"), long).unwrap();
         app.vault.as_mut().unwrap().rescan();
         app.open_export_dialog(Path::new("Long.md"));
@@ -4567,12 +4573,12 @@ mod export_tests {
         std::fs::write(d.join("Linker.md"), "to [[Mine]]\n").unwrap();
         std::fs::write(d.join("Mine.md"), "mine\n").unwrap();
         app.rescan();
-        app.rename(Path::new("Mine.md"), "Ideas: 2026?").unwrap();
-        assert!(d.join("Ideas- 2026-.md").exists() && !d.join("Mine.md").exists());
-        assert_eq!(last_toast(&app), "Renamed to `Ideas- 2026-.md`: `:` `?` are not allowed on Windows and updated links in 1 file(s)");
-        assert_eq!(std::fs::read_to_string(d.join("Linker.md")).unwrap(), "to [[Ideas- 2026-]]\n", "the link has the real name");
+        app.rename(Path::new("Mine.md"), "Notes and links: 2026?").unwrap();
+        assert!(d.join("Notes and links- 2026-.md").exists() && !d.join("Mine.md").exists());
+        assert_eq!(last_toast(&app), "Renamed to `Notes and links- 2026-.md`: `:` `?` are not allowed on Windows and updated links in 1 file(s)");
+        assert_eq!(std::fs::read_to_string(d.join("Linker.md")).unwrap(), "to [[Notes and links- 2026-]]\n", "the link has the real name");
         // a folder, and a plain rename says nothing about portability
-        app.rename(Path::new("Projects"), "Work*").unwrap();
+        app.rename(Path::new("Thesis sample"), "Work*").unwrap();
         assert!(d.join("Work-").is_dir());
         assert!(last_toast(&app).starts_with("Renamed to `Work-`: `*` is not allowed"), "{}", last_toast(&app));
         app.rename(Path::new("Work-"), "Work").unwrap();

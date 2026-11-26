@@ -21,7 +21,7 @@ fn f1(hl: &mut Headless, app: &mut ShaleApp) {
 fn window(tag: &str) -> (ShaleApp, Headless, test_dir::TestDir) {
     let dir = test_dir::TestDir::new(&format!("userguide-ui-{tag}"));
     let vault = dir.join("vault");
-    crate::vault::write_sample_vault(&vault).unwrap();
+    crate::userguide::write_demo_vault(&vault).unwrap();
     let app = ShaleApp::build(Options { screenshot: None, vault: Some(vault), view: None, keys: None }, false);
     (app, Headless::new(), dir)
 }

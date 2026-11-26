@@ -1,0 +1,16 @@
+{
+	"nodes":[
+		{"id":"grp","type":"group","label":"This season","x":-40,"y":-60,"width":700,"height":300},
+		{"id":"plan","type":"file","file":"Projects/Garden plan.md","x":0,"y":0,"width":240,"height":70,"color":"4"},
+		{"id":"seeds","type":"text","text":"Order seeds\nby March","x":380,"y":0,"width":240,"height":70,"color":"3"},
+		{"id":"bed","type":"text","text":"Build raised bed","x":380,"y":140,"width":240,"height":70},
+		{"id":"ideas","type":"file","file":"Ideas.md","x":0,"y":320,"width":240,"height":70,"color":"6"},
+		{"id":"web","type":"link","url":"https://example.com","x":380,"y":320,"width":240,"height":70}
+	],
+	"edges":[
+		{"id":"e1","fromNode":"plan","fromSide":"right","toNode":"seeds","toSide":"left","label":"first"},
+		{"id":"e2","fromNode":"seeds","fromSide":"bottom","toNode":"bed","toSide":"top"},
+		{"id":"e3","fromNode":"ideas","fromSide":"top","toNode":"plan","toSide":"bottom","label":"grew from","color":"6"},
+		{"id":"e4","fromNode":"ideas","fromSide":"right","toNode":"web","toSide":"left","toEnd":"none"}
+	]
+}

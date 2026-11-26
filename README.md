@@ -286,7 +286,7 @@ the same three commands work in PowerShell, with `.\target\release\shale.exe` as
 
 Other options:
 
-- `--screenshot out.png` starts with a temporary demo vault, draws about 120 frames, saves a
+- `--screenshot out.png` starts with a temporary copy of the user guide as demo vault, draws about 120 frames, saves a
   picture of the window and exits. Automated checks use it.
 - `--view tasks|graph|unlinked|drawing|reading|calendar|mail|social|social-import|search|keybindings|keymap|keymap:<system>:<layer>|data-usage` (with `--screenshot`) chooses which
   view to capture; `mail` uses a made-up mail store (no server, no real mail), `social` and

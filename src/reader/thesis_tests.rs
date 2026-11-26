@@ -13,7 +13,7 @@ const BIB: &str = "@article{knuth1984, author = {Knuth, Donald E.}, title = {Lit
 /// A vault with a picture `a.png` in it.
 fn vault_with_picture(tag: &str) -> (Vault, test_dir::TestDir) {
     let d = test_dir::TestDir::new(&format!("reader-thesis-{tag}"));
-    crate::vault::write_sample_vault(&d).unwrap();
+    crate::userguide::write_demo_vault(&d).unwrap();
     image::RgbaImage::from_pixel(8, 8, image::Rgba([200, 0, 0, 255])).save(d.join("a.png")).unwrap();
     (Vault::open(&d).unwrap(), d)
 }
@@ -34,7 +34,7 @@ fn read_doc(v: &Vault, text: &str, view: Arc<View>) -> Vec<(String, Rect)> {
         let raw = RawInput { screen_rect: Some(Rect::from_min_size(Pos2::ZERO, egui::Vec2::new(700.0, 900.0))), time: Some(time), ..Default::default() };
         let mut out = ctx.run_ui(raw, |ui| {
             egui::ScrollArea::vertical().show(ui, |ui| {
-                show(ui, text, v, Path::new("Welcome.md"), &mut Caches { scenes: &mut scenes, media: &media }, (15.0, true), &Extras { thesis: Some(view.clone()), ..Default::default() });
+                show(ui, text, v, Path::new("Start here.md"), &mut Caches { scenes: &mut scenes, media: &media }, (15.0, true), &Extras { thesis: Some(view.clone()), ..Default::default() });
             });
         });
         out.textures_delta.clear();
