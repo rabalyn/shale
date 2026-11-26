@@ -676,6 +676,8 @@ impl ShaleApp {
         let mut open_usage = false;
         let mut open_history = false;
         let mut open_guide = false;
+        let mut open_restore = false;
+        let mut open_guide_in = false;
         let mut open_mail = false;
         let mut open_social = false;
         let mut open_tex_setup = false;
@@ -804,6 +806,39 @@ impl ShaleApp {
                         if ui.button(egui::RichText::new("Move to trash").color(theme::palette().link_missing)).clicked() {
                             let r = rel.clone();
                             self.trash(&r);
+                            keep = false;
+                        }
+                        if ui.button("Cancel").clicked() {
+                            keep = false;
+                        }
+                    });
+                });
+                if resp.should_close() {
+                    keep = false;
+                }
+            }
+            Modal::UserGuide(edits) => {
+                let resp = crate::dialog::Dialog::new("user-guide", "User guide").width(480.0).show(&ctx, |ui| {
+                    let n = |v: &[String]| v.len();
+                    crate::theme::paragraph(ui, format!("Your copy of the user guide has changes: {} changed, {} added, {} missing.", n(&edits.changed), n(&edits.added), n(&edits.missing)));
+                    let (names, more) = edits.summary(8);
+                    for name in names {
+                        crate::theme::hint(ui, name);
+                    }
+                    if more > 0 {
+                        crate::theme::hint(ui, format!("and {more} more"));
+                    }
+                    ui.add_space(6.0);
+                    crate::theme::hint(ui, "Restoring keeps your copy: it is moved aside in the same folder, with the date in its name, and the original is unpacked.");
+                    ui.add_space(6.0);
+                    let enter = ui.input(|i| i.key_pressed(Key::Enter));
+                    ui.horizontal(|ui| {
+                        if ui.button(egui::RichText::new("Open my copy").strong()).clicked() || enter {
+                            self.open_guide_copy();
+                            keep = false;
+                        }
+                        if ui.button("Restore the original").clicked() {
+                            self.restore_guide_original();
                             keep = false;
                         }
                         if ui.button("Cancel").clicked() {
@@ -1005,6 +1040,8 @@ impl ShaleApp {
                 open_usage |= asks.usage;
                 open_history |= asks.history_deleted;
                 open_guide |= asks.guide;
+                open_restore |= asks.restore_guide;
+                open_guide_in |= asks.guide_in;
                 open_tex_setup |= asks.tex_setup;
                 open_mail |= asks.mail;
                 open_social |= asks.social;
@@ -1040,6 +1077,14 @@ impl ShaleApp {
         }
         if open_guide {
             self.open_user_guide();
+            keep = false;
+        }
+        if open_restore {
+            self.restore_user_guide();
+            keep = false;
+        }
+        if open_guide_in {
+            self.ask_vault_folder(crate::vault_menu::Purpose::Guide);
             keep = false;
         }
         if let Modal::History = &modal {

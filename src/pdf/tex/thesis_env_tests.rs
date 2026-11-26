@@ -27,7 +27,7 @@ fn thesis_set_in(language: Language) -> SetInfo {
     SetInfo { id: "thesis".into(), dir: std::env::temp_dir().join("shale-thesis-test-set-never-read"), meta, settings, kinds: vec![("book".into(), kind)], problems: vec![], logo: LogoStatus::NotNeeded, department_logo: None }
 }
 
-// spec: TEX-048, TEX-044, TEX-045, TEX-046, TEX-047, TEX-043
+// spec: TEX-050, TEX-048, TEX-049, TEX-044, TEX-045, TEX-046, TEX-047, TEX-043
 #[test]
 #[ignore = "needs the container: tests/tex-env/tex-env.sh build"]
 fn tex_env_thesis_sample_compiles_and_every_reference_resolves() {
@@ -41,7 +41,8 @@ fn tex_env_thesis_sample_compiles_and_every_reference_resolves() {
     let owned: Vec<(&str, &[u8])> = doc.files.iter().map(|(n, b)| (n.as_str(), b.as_slice())).collect();
     let out = compile_with_set(&engine, &set, "main.tex", &doc.tex, &owned, patient()).unwrap_or_else(|e| panic!("LuaLaTeX failed: {e}\n{}\n--- main.tex:\n{}", e.log_tail, doc.tex));
     assert!(out.output.warnings.iter().all(|w| !w.contains("stale")), "the numbers settled: {:?}", out.output.warnings);
-    let text: String = page_texts(out.output.pdf).concat().chars().filter(|c| !c.is_whitespace()).collect();
+    let pages: Vec<String> = page_texts(out.output.pdf).iter().map(|p| p.chars().filter(|c| !c.is_whitespace()).collect()).collect();
+    let text: String = pages.concat();
     for want in [
         // numbers per chapter, in the language of the note
         "Abbildung1.1",
@@ -64,10 +65,35 @@ fn tex_env_thesis_sample_compiles_and_every_reference_resolves() {
         "ErgebnissedesLaufs",
         "Laufzeiten",
         "ada@host.org",
+        // the front matter and the appendix (TEX-049): the declaration's text, the appendix chapter and its figure
+        "Zusammenfassung",
+        "EidesstattlicheErklärung",
+        "Ichhabediese",
+        "AbbildungA.1",
+        "AnhangA",
+        "ZusätzlicheDaten",
+        // the abbreviations and the glossary (TEX-050): the long form with the short one at the first use, the lists of all the entries
+        "DasVerfahrenheißtMaschinellesLernen(ML)undläuftaufderCentralProcessingUnit(CPU);spätergenügtMLundCPU.DieEntropiesteigt.",
+        "Abkürzungsverzeichnis",
+        "CentralProcessingUnit",
+        "Glossar",
+        "EinMaßfürdieUnordnung",
     ] {
         assert!(text.contains(want), "{want} is not in the PDF text:\n{text}\n--- main.tex:\n{}", doc.tex);
     }
     assert!(!text.contains("??") && !text.contains("Rerun"), "an unresolved reference or citation:\n{text}");
+    assert_eq!(text.matches("MaschinellesLernen(ML)").count(), 1, "the long form with the short one only at the first use, not in the list:\n{text}");
+    assert_eq!(text.matches("Abkürzungsverzeichnis").count(), 2, "the heading and its line of the contents:\n{text}");
+    // roman page numbers before chapter 1 (the title page is i), and chapter 1 is page 1 (TEX-049)
+    let at = |what: &str| pages.iter().position(|p| p.contains(what)).unwrap_or_else(|| panic!("{what} is on no page:\n{pages:?}"));
+    let (summary, declaration) = (at("DieseArbeitzeigt"), at("Ichhabediese"));
+    // (the contents also name the chapter: the page that begins with it is the chapter's)
+    let intro = pages.iter().position(|p| p.starts_with("1.01Introduction")).unwrap_or_else(|| panic!("no page starts with chapter 1:\n{pages:?}"));
+    assert!(summary < intro && declaration < intro, "{summary} {declaration} {intro}");
+    for page in [summary, declaration] {
+        assert!(pages[page].ends_with(&crate::pdf::write::roman(page + 1)), "page {} ends with its roman number: {}", page + 1, pages[page]);
+    }
+    assert!(pages[intro].starts_with("1.01Introduction") && pages[intro].ends_with('1'), "chapter 1 is page 1: {}", pages[intro]);
 }
 
 // spec: BOOK-020, BOOK-021

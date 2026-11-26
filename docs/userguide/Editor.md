@@ -270,6 +270,10 @@ follow in the next parts of thesis writing.
   `[-@fig:results]` the number alone. The numbers are worked out, never written into the file: they run through the
   note, or start again in each chapter of a book (`float-numbering: continuous` or `chapter`). A table's caption
   stands above it and a figure's below it, unless `table-caption:` or `figure-caption:` says `above` or `below`.
+- **Front matter and appendix.** The property `thesis-part:` (`abstract`, `declaration`, `preface` or `appendix`) of a note of a
+  book makes it front matter, with roman page numbers before chapter 1, or an appendix chapter lettered A, B, …
+  ([[PDF]]); in a single note a heading takes the class after it: `# Abstract {.abstract}`, `# Declaration {.declaration}`,
+  `# Appendix {.appendix}`. Both exports (the built-in PDF and the LaTeX export) write them.
 - **Finding a key while you type.** After `[@`, `; @` or `@` the editor lists the keys that match, each with its
   authors, year and title; a word of the author or the title finds a key too. ↑ ↓ choose, Enter or Tab pick, Esc
   closes it. After `@fig:`, `@tbl:`, `@eq:` or `@sec:` it lists the labels of the document with their number and
@@ -289,12 +293,22 @@ follow in the next parts of thesis writing.
 
 ![[thesis-reading.png]]
 
+- **Abbreviations and a glossary.** Two fenced blocks, anywhere in the note or the book (usually one note of their
+  own), define them: in ```` ```abbreviations ```` a line is `key: short | long` (`ml: ML | Machine Learning`), in
+  ```` ```glossary ```` it is `key: name | description`. `@abbr:ml` writes the long form with the short one in
+  brackets at its first use ("Machine Learning (ML)") and the short form after that, `[-@abbr:ml]` is always the short
+  form, and `@gls:entropy` is the term's name. The editor draws a key a block defines like a link (hold the pointer on
+  it to see the long form or the description) and one it does not define red. The blocks themselves are not shown in
+  the reading view or in an export. `<!-- shale: list-of-abbreviations -->` and `<!-- shale: list-of-glossary -->` on a
+  line of their own print the lists where they stand: every entry of the blocks, sorted by name, under the heading of
+  the note's language ("Abkürzungsverzeichnis", "Glossar"); in a book all chapters share one list.
+
 - **The exports.** The built-in [[PDF]] export and the site ([[Publishing a vault]]) write the same without TeX: the
   citations as the style formats them (in the PDF and on the site a click on one goes to its entry), figures, tables
   and equations with their numbers and captions (a table's caption above and a figure's below unless
   `table-caption:` and `figure-caption:` say otherwise; a table's caption is its `: Caption {#tbl:x}` line, a figure's
   its alias), references as links to the place ("Figure 3"), and the bibliography at the end or at
-  `<!-- shale: bibliography -->`. In the export dialog of a note, the boxes **List of figures** and **List of tables** (off by default) print the lists after the contents, and **Citation style** chooses the style for this export instead of the note's `citation-style:`; a marker line puts its list where it stands and the box then adds no second one. Two more lines of their own, `<!-- shale: list-of-figures -->` and
+  `<!-- shale: bibliography -->`. In the export dialog of a note, the boxes **List of figures** and **List of tables** (off by default) print the lists after the contents (the LaTeX dialog has two more, **List of abbreviations** and **Glossary**), and **Citation style** chooses the style for this export instead of the note's `citation-style:`; a marker line puts its list where it stands and the box then adds no second one. Two more lines of their own, `<!-- shale: list-of-figures -->` and
   `<!-- shale: list-of-tables -->`, print the lists of figures and tables with their captions (the PDF with the pages)
   where they stand; a list with nothing in it prints nothing. A key the bibliography lacks, a reference to a label
   nobody has, a label used twice and citations without a bibliography are warnings of the export, and what does not

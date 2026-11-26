@@ -4,6 +4,7 @@
 //! (EDIT-127). [`View::build`] makes it from texts, so the built-in PDF and the site (#648) can
 //! take the same.
 
+use super::glossary::Glossary;
 use super::Lang;
 use crate::bibliography::format::{self, Reference, Style};
 use crate::bibliography::Effect;
@@ -111,13 +112,15 @@ pub struct View {
     pub captions: Captions,
     /// the bibliography in effect
     pub bib: Effect,
+    /// the abbreviations and the glossary of the document (ADR-0039 §8)
+    pub glossary: Arc<Glossary>,
     /// Set when the view was built for the reading view: the citations formatted.
     pub formatted: Option<Formatted>,
 }
 
 impl Default for View {
     fn default() -> Self {
-        View { book: None, index: 0, labels: labels::of_note(""), lang: Lang::En, captions: Captions::of(""), bib: Effect::default(), formatted: None }
+        View { book: None, index: 0, labels: labels::of_note(""), lang: Lang::En, captions: Captions::of(""), bib: Effect::default(), glossary: Arc::default(), formatted: None }
     }
 }
 
@@ -146,7 +149,7 @@ impl View {
         let lang = Lang::property(top).unwrap_or_default();
         let style = style.or_else(|| Style::property(top)).unwrap_or_default();
         let formatted = format.then(|| format_document(texts, index, &bib, style, lang));
-        View { book, index, labels, lang, captions: Captions::of(top), bib, formatted }
+        View { book, index, labels, lang, captions: Captions::of(top), bib, glossary: Arc::new(Glossary::of_texts(texts)), formatted }
     }
 
     /// The views of all the notes of a book as the exports lay it out (BOOK-020, BOOK-021): one
@@ -161,10 +164,20 @@ impl View {
         let style = style.or_else(|| Style::property(top)).unwrap_or_default();
         let texts: Vec<&str> = sources.iter().map(|s| s.text).collect();
         let (groups, references) = format_all(&texts, &bib, style, lang);
+        let glossary = Arc::new(Glossary::of_texts(&texts));
         groups
             .into_iter()
             .enumerate()
-            .map(|(index, groups)| View { book: Some(book.clone()), index, labels: labels.clone(), lang, captions: Captions::of(top), bib: bib.clone(), formatted: Some(Formatted { groups, references: references.clone() }) })
+            .map(|(index, groups)| View {
+                book: Some(book.clone()),
+                index,
+                labels: labels.clone(),
+                lang,
+                captions: Captions::of(top),
+                bib: bib.clone(),
+                glossary: glossary.clone(),
+                formatted: Some(Formatted { groups, references: references.clone() }),
+            })
             .collect()
     }
 
@@ -197,6 +210,9 @@ pub enum Shown {
     Citation { text: String, tip: String, keys: Vec<String> },
     /// a reference group: the word and number, the captions it names and the labels
     Reference { text: String, tip: String, targets: Vec<(Kind, String)> },
+    /// an abbreviation or a term of the glossary (`@abbr:ml`, `@gls:entropy`): the long form with the
+    /// short one at the first use of an abbreviation, else the short form or the name; the tip is the long form or the description
+    Term { text: String, tip: String },
     /// a group that does not resolve stays as written; the tip says why
     Broken { tip: String },
 }
@@ -214,6 +230,8 @@ pub enum Marker {
     Bibliography,
     ListOfFigures,
     ListOfTables,
+    ListOfAbbreviations,
+    ListOfGlossary,
 }
 
 impl Marker {
@@ -224,6 +242,8 @@ impl Marker {
             ["shale:", "bibliography"] => Some(Marker::Bibliography),
             ["shale:", "list-of-figures"] => Some(Marker::ListOfFigures),
             ["shale:", "list-of-tables"] => Some(Marker::ListOfTables),
+            ["shale:", "list-of-abbreviations"] => Some(Marker::ListOfAbbreviations),
+            ["shale:", "list-of-glossary"] => Some(Marker::ListOfGlossary),
             _ => None,
         }
     }
@@ -270,11 +290,30 @@ impl View {
                                 out.push(Span { range, shown: Shown::Broken { tip: missing.unwrap_or_default() } });
                             }
                         }
+                    } else if g.items.iter().any(|i| matches!(&i.target, Target::Reference { kind, .. } if !kind.is_labelled())) {
+                        out.push(Span { range, shown: self.term_group(&g) });
                     }
                 }
             }
         }
         out
+    }
+
+    /// What a group of `@abbr:key` and `@gls:key` is: the words of its items, or a broken group
+    /// when an item names a key no block defines (ADR-0039 §8).
+    pub(crate) fn term_group(&self, g: &Group) -> Shown {
+        let (mut shown, mut tips) = (Vec::new(), Vec::new());
+        for item in &g.items {
+            let Target::Reference { kind, id } = &item.target else { continue };
+            match self.glossary.written(*kind, id, item.suppress_author, self.index, item.range.start) {
+                Some((text, tip)) => {
+                    shown.push(text);
+                    tips.push(tip);
+                }
+                None => return Shown::Broken { tip: format!("There is no entry {}:{id} in the abbreviations and glossary blocks", kind.prefix()) },
+            }
+        }
+        Shown::Term { text: shown.join(", "), tip: tips.join("\n") }
     }
 
     /// The entries a citation group cites, as the style writes them, one to a line.
@@ -351,9 +390,14 @@ impl View {
             Marker::Bibliography => !self.references().is_empty(),
             Marker::ListOfFigures => !self.floats(Kind::Figure).is_empty(),
             Marker::ListOfTables => !self.floats(Kind::Table).is_empty(),
+            Marker::ListOfAbbreviations => !self.glossary.list(Kind::Abbreviation).is_empty(),
+            Marker::ListOfGlossary => !self.glossary.list(Kind::Glossary).is_empty(),
         };
+        // in a book the lists of figures and tables belong to the book; the bibliography and the lists of abbreviations
+        // and of the glossary are printed where a note has their marker (BOOK-021, PDF-041)
+        let at_marker = |m: Marker| !in_book || matches!(m, Marker::Bibliography | Marker::ListOfAbbreviations | Marker::ListOfGlossary);
         let marked = |n: usize, l: &str| Marker::of(l.trim()).filter(|_| n >= front && !fenced.get(n).copied().unwrap_or(false));
-        let mut out: Vec<Block> = lines.iter().enumerate().filter_map(|(n, (_, l))| marked(n, l).filter(|m| has(*m) && (!in_book || *m == Marker::Bibliography)).map(|what| Block { line: n, what })).collect();
+        let mut out: Vec<Block> = lines.iter().enumerate().filter_map(|(n, (_, l))| marked(n, l).filter(|m| has(*m) && at_marker(*m)).map(|what| Block { line: n, what })).collect();
         if !in_book && has(Marker::Bibliography) && !lines.iter().enumerate().any(|(n, (_, l))| marked(n, l) == Some(Marker::Bibliography)) {
             out.push(Block { line: lines.len(), what: Marker::Bibliography });
         }
@@ -371,11 +415,17 @@ impl View {
         for token in citations::scan(text, self.bib.in_effect().then_some(&has as &dyn Fn(&str) -> bool)) {
             let Token::Group(g) = token else { continue };
             for item in &g.items {
-                if let Target::Citation(key) = &item.target {
-                    cited = true;
-                    if item.known == Some(false) {
-                        out.push(format!("The key “{key}” is not in the bibliography"));
+                match &item.target {
+                    Target::Citation(key) => {
+                        cited = true;
+                        if item.known == Some(false) {
+                            out.push(format!("The key “{key}” is not in the bibliography"));
+                        }
                     }
+                    Target::Reference { kind, id } if !kind.is_labelled() && self.glossary.get(*kind, id).is_none() => {
+                        out.push(format!("There is no entry {}:{id} in the abbreviations and glossary blocks: it stays text", kind.prefix()));
+                    }
+                    Target::Reference { .. } => {}
                 }
             }
         }
@@ -506,5 +556,23 @@ mod tests {
     fn edit_127_the_captions_stand_where_the_properties_say_and_tables_above_figures_below_by_default() {
         assert_eq!(Captions::of(""), Captions { figure: CaptionAt::Below, table: CaptionAt::Above });
         assert_eq!(Captions::of("---\nfigure-caption: above\ntable-caption: below\n---\n"), Captions { figure: CaptionAt::Above, table: CaptionAt::Below });
+    }
+
+    // spec: PDF-041
+    #[test]
+    fn pdf_041_a_view_shows_a_use_as_the_term_and_a_use_without_a_block_as_broken_and_lists_the_markers() {
+        let text = "```abbreviations\nml: ML | Machine Learning\n```\n\n@abbr:ml and [-@abbr:ml] and @abbr:zz\n\n<!-- shale: list-of-abbreviations -->\n\n<!-- shale: list-of-glossary -->\n";
+        let v = View::build(None, &[text], 0, text, Effect::default(), false);
+        let spans = v.spans(text);
+        assert_eq!(spans.len(), 3);
+        assert_eq!(spans[0].shown, Shown::Term { text: "Machine Learning (ML)".into(), tip: "Machine Learning".into() });
+        assert_eq!(spans[1].shown, Shown::Term { text: "ML".into(), tip: "Machine Learning".into() });
+        assert!(matches!(&spans[2].shown, Shown::Broken { tip } if tip.contains("abbr:zz")), "{:?}", spans[2]);
+        // only the list that has entries is printed
+        let blocks = v.blocks(text);
+        assert_eq!(blocks.iter().map(|b| b.what).collect::<Vec<_>>(), [Marker::ListOfAbbreviations]);
+        assert_eq!(Marker::of("<!-- shale: list-of-glossary -->"), Some(Marker::ListOfGlossary));
+        let w = v.warnings(text);
+        assert!(w.iter().any(|w| w.contains("abbr:zz")), "{w:?}");
     }
 }

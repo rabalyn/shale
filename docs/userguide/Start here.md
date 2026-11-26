@@ -67,8 +67,15 @@ Keeping it safe and tidy:
 Press **F1** in Shale (or Settings → Help → **Open user guide**) to open it. The guide is built
 into the program, which unpacks it once per version into its data folder (on Linux
 `~/.local/share/shale/userguide-<version>/`; on macOS and Windows the "data" folder of the
-system) and opens that copy as a vault. Your notes, tabs and edits stay in the copy: the next
-version of Shale makes a new copy, and a copy that exists is never overwritten. The release
+system) and opens that copy as a vault. The start screen has the same as a button, **Open user
+guide**. Your notes, tabs and edits stay in the copy: the next version of Shale makes a new copy,
+and a copy that exists is never overwritten. When you changed, added or deleted a file of it, F1
+asks first: **Open my copy** (the default) or **Restore the original**, which keeps your copy,
+moved aside as `userguide-<version>.edited-<date>` next to it, and unpacks the original. Settings
+→ Help has **Restore user guide…** for the same, and **Open user guide in…**, which unpacks the
+guide into an empty folder of your choice and opens it there as one of your vaults. **Create vault
+with sample notes** on the start screen (and "Start with sample notes" of Create…) unpacks this
+guide too: the sample vault is the guide. The release
 also has the guide as `shale-userguide-<version>.zip`, to unpack anywhere and open as a vault,
 and as one PDF to print or read anywhere, `shale-userguide-<version>.pdf` (made from this vault
 as a book).

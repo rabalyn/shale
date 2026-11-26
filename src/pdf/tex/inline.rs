@@ -239,7 +239,7 @@ fn write_line(look: &Look, text: &str, in_cell: bool) -> String {
     let text = text.as_str();
     let _defined = markdown::DefinedFootnotes::set(look.notes.keys().cloned().collect());
     let links: Vec<(markdown::LinkSpan, bool)> = markdown::find_links(text).into_iter().map(|l| (look.vault.exists(&l.target, Some(look.rel)), l)).map(|(ok, l)| (l, ok)).collect();
-    // the formula SVGs of the line are written as math, and their files are not copied (TEX-061)
+    // the formula SVGs of the line are written as math, and their files are not copied (TEX-066)
     let _svgs = crate::math::svg::Scope::set(if look.embeds { crate::math::svg::embeds_of(&links, |t| look.vault.resolve(t, Some(look.rel)).map(|r| look.vault.abs(&r))) } else { Default::default() });
     let (job, spans, paints, maths) = if in_cell { crate::reader::cell_painted(text, &links, 14.0, theme::Palette::shale().text) } else { crate::reader::inline_painted(text, &links, 14.0, theme::Palette::shale().text, false) };
     let mut out = String::new();
@@ -254,7 +254,7 @@ fn write_line(look: &Look, text: &str, in_cell: bool) -> String {
         }
         // a formula that was typeset: its hidden TeX once, as math
         if let Some(m) = maths.iter().find(|m| m.range.start == r.start && m.formula.is_ok()) {
-            // a formula SVG (TEX-061) is written as the TeX in its file
+            // a formula SVG (TEX-066) is written as the TeX in its file
             out.push_str(&m.svg_tex.as_deref().map_or_else(|| math_tex(&job.text[m.range.clone()]), |tex| format!("\\({}\\)", one_line(tex))));
             skip_to = m.range.end;
             continue;

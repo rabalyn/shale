@@ -878,7 +878,8 @@ fn set_002_settings_open_on_a_short_page() {
     let rect = |l: &str| shown.iter().find(|(_, t, _)| t.starts_with(l)).map(|x| x.2).unwrap_or_else(|| panic!("no {l:?}"));
     let height = rect("Type [[p followed").bottom() - rect("Vault folder").top();
     // 200 points before the raster of NAV-042 (more room between the lines and the items)
-    assert!(height < 240.0, "the first page is {height} points high");
+    // (plus one line for each of the two boxes of the start screen and the file dialog, #686, #690)
+    assert!(height < 280.0, "the first page is {height} points high");
     p.app.open_settings(SettingsTab::Editor);
     let shown = p.look(Show::Modals);
     let rect = |l: &str| shown.iter().find(|(_, t, _)| t.starts_with(l)).map(|x| x.2).unwrap_or_else(|| panic!("no {l:?}"));
@@ -1159,6 +1160,26 @@ fn dev_020_the_help_button_in_settings_opens_the_user_guide_as_the_vault() {
         }
     });
     assert_eq!(p.app.vault.as_ref().map(|v| v.root.clone()), Some(copy));
+}
+
+// spec: DEV-050, DEV-051
+#[test]
+fn dev_050_the_help_tab_has_restore_and_open_in_buttons() {
+    let mut p = P::new("userguide-restore", &[]);
+    let root = p.dir.join("guide-data");
+    p.app.guide = crate::userguide::Places { files: crate::userguide::tests::SAMPLE, root: Some(root.clone()) };
+    let copy = crate::userguide::install(crate::userguide::tests::SAMPLE, &root, env!("CARGO_PKG_VERSION")).unwrap();
+    std::fs::write(copy.join("Other.md"), "edited\n").unwrap();
+    p.app.open_settings(SettingsTab::Help);
+    p.look(Show::Modals);
+    p.click(Show::Modals, "Restore user guide…");
+    assert!(matches!(&p.app.modal, Some(crate::app::Modal::UserGuide(e)) if e.changed == ["Other.md"]), "Settings closes and the question is asked");
+    p.app.modal = None;
+    p.app.open_settings(SettingsTab::Help);
+    p.look(Show::Modals);
+    p.click(Show::Modals, "Open user guide in…");
+    assert!(p.app.modal.is_none(), "Settings closes");
+    assert_eq!(p.app.vault_pick, Some(crate::vault_menu::Purpose::Guide), "the folder is asked for");
 }
 
 // spec: VAULT-028

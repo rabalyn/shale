@@ -591,6 +591,26 @@ pub struct Doc {
     pub title: String,
     /// the bookmarks, in document order (PDF-008)
     pub bookmarks: Vec<Bookmark>,
+    /// The pages before chapter 1 of a book with front matter (PDF-033): numbered i, ii, iii, …,
+    /// as the page labels say; page `front` is "1". 0: the pages count 1, 2, 3 from the first.
+    pub front: usize,
+}
+
+/// `iv` for 4: the number as lower case Roman numerals (the page numbers of the front matter);
+/// 0 and what is above 3999 are written as ordinary numbers.
+pub fn roman(n: usize) -> String {
+    if n == 0 || n > 3999 {
+        return n.to_string();
+    }
+    let mut n = n;
+    let mut out = String::new();
+    for (value, text) in [(1000, "m"), (900, "cm"), (500, "d"), (400, "cd"), (100, "c"), (90, "xc"), (50, "l"), (40, "xl"), (10, "x"), (9, "ix"), (5, "v"), (4, "iv"), (1, "i")] {
+        while n >= value {
+            out.push_str(text);
+            n -= value;
+        }
+    }
+    out
 }
 
 fn deflate(data: &[u8]) -> Vec<u8> {
@@ -655,6 +675,17 @@ fn text_string(s: &str) -> String {
 impl Doc {
     pub fn new(title: &str) -> Doc {
         Doc { title: title.to_string(), ..Default::default() }
+    }
+
+    /// The number printed for the page with this index: Roman in the front matter, then from 1 (PDF-033).
+    pub fn page_label(&self, page: usize) -> String {
+        if self.front == 0 {
+            (page + 1).to_string()
+        } else if page < self.front {
+            roman(page + 1)
+        } else {
+            (page - self.front + 1).to_string()
+        }
     }
 
     pub fn add_page(&mut self, width: f32, height: f32) -> usize {
@@ -867,7 +898,13 @@ impl Doc {
         }
         let outlines = self.outline_objects(&mut objs, &dest);
         let outlines = outlines.map(|id| format!(" /Outlines {id} 0 R")).unwrap_or_default();
-        objs[catalog - 1] = format!("<< /Type /Catalog /Pages {pages_id} 0 R{outlines} >>").into_bytes();
+        // the labels of the pages of a book with front matter: i, ii, … and then 1, 2, … (PDF-033)
+        let labels = match self.front {
+            0 => String::new(),
+            f if f >= self.pages.len() => " /PageLabels << /Nums [0 << /S /r >>] >>".to_string(),
+            f => format!(" /PageLabels << /Nums [0 << /S /r >> {f} << /S /D >>] >>"),
+        };
+        objs[catalog - 1] = format!("<< /Type /Catalog /Pages {pages_id} 0 R{outlines}{labels} >>").into_bytes();
         objs[pages_id - 1] = format!("<< /Type /Pages /Kids [{}] /Count {} >>", kids.join(" "), kids.len()).into_bytes();
         objs[info - 1] = format!("<< /Title ({}) /Producer (Shale) >>", esc(&self.title)).into_bytes();
         let mut out = b"%PDF-1.5\n%\xe2\xe3\xcf\xd3\n".to_vec();
@@ -897,6 +934,27 @@ pub fn inflate(data: &[u8]) -> Vec<u8> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    // spec: PDF-033
+    #[test]
+    fn pdf_033_roman_numbers_and_the_labels_of_the_pages_of_a_book_with_front_matter() {
+        assert_eq!([1, 4, 9, 14, 40, 49, 1994, 3999].map(roman), ["i", "iv", "ix", "xiv", "xl", "xlix", "mcmxciv", "mmmcmxcix"]);
+        assert_eq!([0, 4000].map(roman), ["0", "4000"]);
+        let book = |front: usize| {
+            let mut d = Doc::new("Book");
+            for _ in 0..5 {
+                d.add_page(300.0, 200.0);
+            }
+            d.front = front;
+            d
+        };
+        let labels = |d: &Doc| (0..5).map(|p| d.page_label(p)).collect::<Vec<_>>();
+        assert_eq!(labels(&book(0)), ["1", "2", "3", "4", "5"], "no front matter: counted from 1");
+        assert!(!String::from_utf8_lossy(&book(0).finish()).contains("/PageLabels"));
+        assert_eq!(labels(&book(2)), ["i", "ii", "1", "2", "3"]);
+        assert!(String::from_utf8_lossy(&book(2).finish()).contains("/PageLabels << /Nums [0 << /S /r >> 2 << /S /D >>] >>"));
+        assert!(String::from_utf8_lossy(&book(5).finish()).contains("/PageLabels << /Nums [0 << /S /r >>] >>"), "only front matter");
+    }
 
     // spec: PDF-001
     #[test]

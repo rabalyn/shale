@@ -1,0 +1,80 @@
+# netd-tud/teaching-thesis-template (TU Dresden, chair NetD): scrbook with tud-titlepage.sty (one-argument setters, \maketitle).
+# netd-shale.sty is the template's preamble.tex reduced to what the title page and the headings need. # is a \chapter.
+name = "Thesis"
+description = "Bachelor's and Master's theses of the chair NetD, TU Dresden (class scrbook, tud-titlepage)"
+mapping = "book"
+class = "scrbook"
+options = ["{language}", "twoside=false", "numbers=noenddot", "parskip=half*"]
+preamble = ["\\usepackage{netd-shale}"]
+
+[[fields]]
+key = "title"
+label = "Title"
+command = "title"
+required = true
+
+[[fields]]
+key = "subtitle"
+label = "Subtitle"
+command = "subtitle"
+
+[[fields]]
+key = "author"
+label = "Author"
+command = "author"
+required = true
+
+[[fields]]
+key = "matrikelnummer"
+label = "Matriculation number"
+command = "matriculationnumber"
+
+[[fields]]
+key = "email"
+label = "E-mail"
+command = "email"
+
+[[fields]]
+key = "faculty"
+label = "Faculty"
+command = "faculty"
+
+[[fields]]
+key = "institute"
+label = "Institute"
+command = "institute"
+
+[[fields]]
+key = "chair"
+label = "Chair"
+command = "chair"
+
+[[fields]]
+key = "type"
+label = "Kind of thesis (bachelor, master, diploma, phd)"
+command = "thesis"
+
+[[fields]]
+key = "degree"
+label = "Degree (long name)"
+command = "graduation"
+
+[[fields]]
+key = "supervisor"
+label = "Supervisors (separated by \\and)"
+command = "supervisor"
+
+[[fields]]
+key = "reviewer"
+label = "Professor"
+command = "professor"
+
+[[fields]]
+key = "second_reviewer"
+label = "Second reviewer"
+command = "reviewer"
+
+[[fields]]
+key = "date"
+label = "Date of submission"
+command = "date"

@@ -49,6 +49,7 @@ impl Entry {
 /// Every setting of the dialog, in the order of the tabs.
 pub const ENTRIES: &[Entry] = &[
     e("vault.folder", Vault, "Vault folder", &["vault"], "open switch directory path"),
+    e("vault.reopen_last", Vault, "Reopen the last vault at start", &["reopen_last_vault"], "start screen open last vault startup"),
     e("vault.system_file_dialog", Vault, "Use the system's file dialog", &["system_file_dialog"], "file picker folder chooser open dialog portal native browse new folder"),
     e("vault.close", Vault, "Close this vault", &[], "start screen"),
     e("vault.people_dir", Vault, "People folder", &[], "contacts people notes link [[p"),
@@ -151,6 +152,8 @@ pub const ENTRIES: &[Entry] = &[
     e("updates.mode", Updates, "When an update is found", &["updates.mode"], "release ask off notify download install automatic"),
     e("updates.check", Updates, "Check for updates now", &[], "new release version"),
     e("help.guide", Help, "Open user guide", &[], "F1 manual documentation"),
+    e("help.guide_restore", Help, "Restore user guide", &[], "original edited copy bring back reset"),
+    e("help.guide_in", Help, "Open user guide in", &[], "folder choose unpack sample vault"),
     e("help.input_log", Help, "Record keyboard input to a file", &["input_log"], "troubleshooting keyboard problems log"),
 ];
 

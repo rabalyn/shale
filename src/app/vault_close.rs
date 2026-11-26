@@ -153,6 +153,20 @@ impl ShaleApp {
     /// Close the vault in `path`: forget it (the notes stay where they are) and remove what `remove`
     /// names (VAULT-035). When it is the open vault, its buffers are saved and its sync waited for,
     /// it is closed, and the start screen shows the vault list (VAULT-036).
+    /// Leave the open vault, whose buffers are saved (`prepare_vault_switch`): remember its tabs,
+    /// save its state and drop everything the window keeps for it. The start screen shows.
+    pub(crate) fn drop_open_vault(&mut self) {
+        self.remember_open_files();
+        if self.persist_config {
+            if let Err(e) = self.vdata.save() {
+                self.toast(e);
+            }
+        }
+        self.drop_vault_state();
+        self.vault = None;
+        self.vdata = Default::default();
+    }
+
     pub(crate) fn close_vault(&mut self, path: &Path, remove: Remove) {
         let path = canonical(path);
         let is_open = self.vault.as_ref().is_some_and(|v| canonical(&v.root) == path);
@@ -160,15 +174,7 @@ impl ShaleApp {
             if self.defer_leave(Leave::Close(path.clone(), remove)) || !self.prepare_vault_switch() {
                 return;
             }
-            self.remember_open_files();
-            if self.persist_config {
-                if let Err(e) = self.vdata.save() {
-                    self.toast(e);
-                }
-            }
-            self.drop_vault_state();
-            self.vault = None;
-            self.vdata = Default::default();
+            self.drop_open_vault();
         }
         self.cfg.vaults.forget(&path);
         if self.cfg.vault.as_deref().is_some_and(|v| canonical(v) == path) {

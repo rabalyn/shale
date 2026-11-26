@@ -112,7 +112,9 @@ See **[docs/FEATURES.md](docs/FEATURES.md)** for all features with screenshots.
 **User guide**: `docs/userguide` is a Shale vault: it shows the features it explains. In Shale press **F1**
 (or Settings → Help → **Open user guide**): the guide is built into the program, which unpacks it once per
 version into its data folder (`~/.local/share/shale/userguide-<version>/` on Linux; a copy you edited is never
-overwritten) and opens it as a vault, at "Start here". Its glossary (`Glossary.md`) lists every feature with its keys. This works in every build, on every system. Each release also has `shale-userguide-<version>.zip` (with
+overwritten) and opens it as a vault, at "Start here". The start screen has a button **Open user guide** too,
+and the sample vault ("Create vault with sample notes") is the guide. If you edited your copy, F1 asks whether to open it or
+restore the original (your copy is kept, moved aside); Settings → Help has **Restore user guide…** and **Open user guide in…**. Its glossary (`Glossary.md`) lists every feature with its keys. This works in every build, on every system. Each release also has `shale-userguide-<version>.zip` (with
 its `.sha256` file) to unpack anywhere and open as a vault (`shale --vault <folder>`, or Settings → Vault folder),
 and `shale-userguide-<version>.pdf`, the same guide as one book to print or read anywhere (made by
 `scripts/userguide-pdf.sh`).

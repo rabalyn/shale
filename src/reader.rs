@@ -928,6 +928,8 @@ pub fn show(ui: &mut Ui, text: &str, vault: &Vault, rel: &Path, caches: &mut Cac
     let _formulas = crate::math::svg::Scope::set(crate::math::svg::embeds_of(&all_links, |t| vault.resolve(t, Some(rel)).map(|r| vault.abs(&r))));
     let fenced = markdown::fenced_code_lines(text);
     let lines = markdown::lines_with_offsets(text);
+    // the blocks that define abbreviations and terms are not text to read: the lists print them (TEX-050, PDF-041)
+    let glossary_blocks = crate::thesis::glossary::blocks(text);
     let mut i = 0;
     // front matter
     if lines.first().map(|(_, l)| l.trim() == "---").unwrap_or(false) {
@@ -1034,6 +1036,10 @@ pub fn show(ui: &mut Ui, text: &str, vault: &Vault, rel: &Path, caches: &mut Cac
                 })
                 .collect();
             // fenced code block
+            if let Some(block) = glossary_blocks.iter().find(|b| b.lines.start == i) {
+                i = block.lines.end;
+                break 'line;
+            }
             if fenced.get(i).copied().unwrap_or(false) {
                 let mut code = String::new();
                 let word = syntax::fence_language(line);

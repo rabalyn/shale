@@ -323,6 +323,8 @@ pub struct Config {
     pub ctrl_to_follow: bool,
     /// Notes created from a red link go next to the current note instead of the vault root.
     pub new_notes_next_to_current: bool,
+    /// Reopen the vault opened last at start (VAULT-006); off: the start screen shows every time.
+    pub reopen_last_vault: bool,
     /// Rewrite links in other notes when a note is renamed.
     pub update_links_on_rename: bool,
     /// Draw on a dark canvas.
@@ -501,6 +503,7 @@ impl Default for Config {
             vaults: Default::default(),
             ctrl_to_follow: false,
             new_notes_next_to_current: false,
+            reopen_last_vault: true,
             update_links_on_rename: true,
             dark_canvas: true,
             theme: ThemeCfg::default(),
@@ -854,7 +857,7 @@ mod tests {
         assert_eq!(Config::load().0.fonts, c.fonts);
     }
 
-    // spec: CFG-001, CFG-042, CFG-043, CFG-050, CFG-053, EDIT-016, EDIT-017, EDIT-018, EDIT-026, EDIT-030
+    // spec: CFG-001, CFG-083, CFG-042, CFG-043, CFG-050, CFG-053, EDIT-016, EDIT-017, EDIT-018, EDIT-026, EDIT-030
     #[test]
     fn old_config_files_still_load() {
         let (c, newer) = crate::vault_state::parse::<Config>(br#"{"vault": "/tmp/v"}"#).unwrap();
@@ -862,6 +865,7 @@ mod tests {
         assert_eq!(c.version, 3);
         assert_eq!(c.vault, Some(PathBuf::from("/tmp/v")));
         assert!(c.update_links_on_rename);
+        assert!(c.reopen_last_vault, "a file without the key reopens the last vault");
         assert!(!c.ctrl_to_follow);
         assert!(c.inline_images);
         assert!(c.line_numbers, "line numbers are on by default (EDIT-018)");

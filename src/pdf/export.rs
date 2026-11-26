@@ -871,7 +871,7 @@ impl<'a> Writer<'a> {
         let shallowest = entries.iter().map(|e| e.level).min().unwrap_or(1);
         for (e, (page, top)) in entries.iter().zip(slots) {
             let x = left + (e.level - shallowest) as f32 * size * 1.4;
-            let number = e.dest.map(|d| (d.page + 1).to_string()).unwrap_or_default();
+            let number = e.dest.map(|d| self.doc.page_label(d.page)).unwrap_or_default();
             let nw = crate::pdf::write::text_width(kind, size, &number);
             let style = |c| TextStyle { bold: e.bold, ..TextStyle::plain(kind, size, c) };
             let room = right - x - nw - size * 1.5;
@@ -1062,7 +1062,7 @@ impl<'a> Writer<'a> {
         // the pictures that stand inside lines are drawn there (PDF-030)
         let inline = if opts.embeds { self.inline_pictures(vault, rel, text) } else { HashMap::new() };
         let _pictures = crate::reader::InlinePictures::set(inline, f32::INFINITY);
-        // the formula SVGs are printed as the math of their TeX (PDF-041)
+        // the formula SVGs are printed as the math of their TeX (PDF-042)
         let formula_svgs = if opts.embeds { crate::math::svg::embeds_of(&Self::links_of(vault, rel, text), |t| vault.resolve(t, Some(rel)).map(|r| vault.abs(&r))) } else { HashMap::new() };
         let _formulas = crate::math::svg::Scope::set(formula_svgs);
         let mut footnote_places: HashMap<String, Dest> = HashMap::new();
@@ -1185,7 +1185,7 @@ impl<'a> Writer<'a> {
             // an embed on its own line
             let line_links = markdown::find_links(line);
             if line_links.len() == 1 && line_links[0].embed && trimmed.len() == line_links[0].range.len() {
-                // alone on its line a formula SVG is display math, centred (PDF-041)
+                // alone on its line a formula SVG is display math, centred (PDF-042)
                 if let Some(svg) = crate::math::svg::embedded(&line_links[0].target).filter(|_| opts.embeds) {
                     self.display_math(&svg.tex, base, None);
                     i += 1;
@@ -1872,7 +1872,10 @@ pub fn export_note_until(vault: &Vault, rel: &Path, text: &str, opts: &ExportOpt
 
 fn export_note_in_shale(vault: &Vault, rel: &Path, text: &str, opts: &ExportOptions, cancel: Option<&Cancel>) -> Result<Made, String> {
     // a carousel of images shows every image, with its caption (PDF-040)
-    let text = &*crate::carousel::flatten(text);
+    let flat = crate::carousel::flatten(text);
+    // the classes of the headings (`{.abstract}`, PDF-033) are not text: the headings that have one are numbered otherwise
+    let (stripped, classes) = markdown::labels::strip_heading_classes(&flat);
+    let text = stripped.as_str();
     let (opts, mut warnings) = crate::pdf::export_fonts::apply(&opts.clone().with_note_text_properties(text), &vault.root, crate::fonts::resolve::Values::of_note(text), None);
     let opts = &opts;
     // the title line's text: no `.md`, no date prefix (VAULT-025)
@@ -1913,6 +1916,8 @@ fn export_note_in_shale(vault: &Vault, rel: &Path, text: &str, opts: &ExportOpti
                 thesis::Marker::Bibliography => view.lang.bibliography_heading(),
                 thesis::Marker::ListOfFigures => view.lang.list_heading(thesis::Kind::Figure),
                 thesis::Marker::ListOfTables => view.lang.list_heading(thesis::Kind::Table),
+                thesis::Marker::ListOfAbbreviations => view.lang.list_heading(thesis::Kind::Abbreviation),
+                thesis::Marker::ListOfGlossary => view.lang.list_heading(thesis::Kind::Glossary),
             };
             (b.line, 1, title.to_string(), None)
         }));
@@ -1951,7 +1956,8 @@ fn export_note_in_shale(vault: &Vault, rel: &Path, text: &str, opts: &ExportOpti
         w.y += base * 0.6;
     }
     // the headings with their numbers (LINK-014); where they are is found while the text is laid out
-    let numbers = crate::reader::Extras::numbers_of(text, opts.numbered_headings);
+    let numbers =
+        if classes.is_empty() || !markdown::headings_numbered(text, opts.numbered_headings) { crate::reader::Extras::numbers_of(text, opts.numbered_headings) } else { markdown::labels::heading_numbers_with_classes(text, &classes) };
     let contents: Vec<&(usize, usize, String, Option<String>)> = heads.iter().filter(|h| opts.toc && (1..=3).contains(&h.1)).collect();
     let slots = if contents.is_empty() { vec![] } else { w.reserve_contents(contents.len()) };
     let places = tracing::info_span!("flow.pdf_export.layout", peer = "vault").in_scope(|| w.note_body(vault, rel, text, &numbers, None));
@@ -1998,7 +2004,14 @@ pub(super) fn finish_from(mut doc: Doc, opts: &ExportOptions, first: usize, mut 
         let n = doc.pages.len();
         for i in first..n {
             let (pw, ph) = (doc.pages[i].width, doc.pages[i].height);
-            let label = format!("{} / {n}", i + 1);
+            // front matter: i, ii, …; from chapter 1 on "1 / n" of the pages of the main matter (PDF-033)
+            let label = if doc.front == 0 {
+                format!("{} / {n}", i + 1)
+            } else if i < doc.front {
+                doc.page_label(i)
+            } else {
+                format!("{} / {}", doc.page_label(i), n - doc.front)
+            };
             let tw = crate::pdf::write::text_width(opts.headings(), 9.0, &label);
             doc.page(i).text(TextStyle::plain(opts.headings(), 9.0, Rgba(120, 120, 120, 255)), (pw - tw) / 2.0, ph - (opts.margins()[2] * 0.5).max(12.0), &label);
         }
@@ -3166,9 +3179,9 @@ pub(crate) mod tests {
         (Vault::open(&d).unwrap(), d)
     }
 
-    // spec: PDF-041, PDF-012
+    // spec: PDF-042, PDF-012
     #[test]
-    fn pdf_041_a_formula_svg_is_printed_as_the_math_of_its_tex_in_the_line_and_on_its_own_line() {
+    fn pdf_042_a_formula_svg_is_printed_as_the_math_of_its_tex_in_the_line_and_on_its_own_line() {
         let (v, d) = formula_vault(&[("e.svg", "E = mc^2"), ("f.svg", r"\frac{a}{b}")]);
         let rel = Path::new("Welcome.md");
         let o = ExportOptions::for_note();
@@ -3189,9 +3202,9 @@ pub(crate) mod tests {
         let _ = std::fs::remove_dir_all(&d);
     }
 
-    // spec: PDF-041
+    // spec: PDF-042
     #[test]
-    fn pdf_041_an_svg_that_is_no_formula_svg_is_not_printed_as_math() {
+    fn pdf_042_an_svg_that_is_no_formula_svg_is_not_printed_as_math() {
         let (v, d) = formula_vault(&[]);
         let rel = Path::new("Welcome.md");
         let c = page_streams(&export_note(&v, rel, "Here ![[plain.svg]] and\n\n![[plain.svg]]\n", &ExportOptions::for_note()).unwrap()).remove(0);

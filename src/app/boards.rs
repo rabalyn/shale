@@ -120,6 +120,7 @@ impl ShaleApp {
                         if let Some(lane) = b.lanes.last_mut() {
                             lane.set(Key::Query, preset.query);
                             lane.set(Key::Sort, preset.sort);
+                            lane.set_shared(preset.shared);
                         }
                     });
                 }
@@ -142,6 +143,13 @@ impl ShaleApp {
                 self.edit_board(|b| {
                     if let Some(l) = b.lanes.get_mut(i) {
                         l.set_done(done);
+                    }
+                });
+            }
+            Act::SetShared(i, shared) => {
+                self.edit_board(|b| {
+                    if let Some(l) = b.lanes.get_mut(i) {
+                        l.set_shared(shared);
                     }
                 });
             }

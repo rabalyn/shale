@@ -33,7 +33,11 @@ fn export(v: &Vault, name: &str, opts: &ExportOptions) -> (Vec<u8>, Vec<String>)
 
 /// Everything the PDF draws as text, in the order it is drawn.
 pub(super) fn drawn(bytes: &[u8]) -> String {
-    let c = contents(bytes);
+    drawn_in(&contents(bytes))
+}
+
+/// The text the content streams `c` draw.
+fn drawn_in(c: &str) -> String {
     let mut out = String::new();
     let mut from = 0;
     while let Some(at) = c[from..].find("> Tj").map(|i| i + from) {
@@ -42,6 +46,11 @@ pub(super) fn drawn(bytes: &[u8]) -> String {
         from = at + 4;
     }
     out
+}
+
+/// What each page draws as text (a page with no text is not in the list).
+pub(super) fn drawn_pages(bytes: &[u8]) -> Vec<String> {
+    crate::pdf::export::tests::page_streams(bytes).iter().map(|c| drawn_in(c)).collect()
 }
 
 fn clean(dir: &Path) {
@@ -227,4 +236,64 @@ fn pdf_032_the_citation_style_of_the_dialog_wins_over_the_property_of_the_note()
     let numeric = ExportOptions { citation_style: Some(crate::bibliography::format::Style::Numeric), ..plain() };
     assert!(drawn(&export(&v, "N.md", &numeric).0).contains("See [1]."), "the dialog's style");
     clean(&d);
+}
+
+// spec: PDF-033
+#[test]
+fn pdf_033_the_class_of_a_heading_makes_it_unnumbered_front_matter_or_a_lettered_appendix() {
+    let note = "# Abstract {.abstract}\n\nShort.\n\n# Declaration {.declaration}\n\nOwn work.\n\n# Intro\n\nText.\n\n## Detail\n\n# Notes {.appendix}\n\nMore.\n\n# Later {.appendix}\n\n## Sub\n\nEnd.\n";
+    let (v, d) = vault_with("classes", &[("N.md", note)]);
+    let (bytes, warnings) = export(&v, "N.md", &ExportOptions { toc: true, toc_break: false, ..plain() });
+    let t = drawn(&bytes);
+    // in the contents and as headings: no number for the front matter, 1 for the first real chapter, letters for the appendix
+    for want in ["Abstract", "Declaration", "1 Intro", "1.1 Detail", "A Notes", "B Later", "B.1 Sub"] {
+        assert!(t.contains(want), "{want} in {t}");
+    }
+    assert!(!t.contains("1 Abstract") && !t.contains("2 Intro") && !t.contains("{."), "{t}");
+    assert!(warnings.is_empty(), "{warnings:?}");
+    // numbering off: the classes are still not text
+    let t = drawn(&export(&v, "N.md", &ExportOptions { numbered_headings: false, ..plain() }).0);
+    assert!(t.contains("Abstract") && !t.contains("{."), "{t}");
+    clean(&d);
+}
+
+const TERMS: &str = "```abbreviations\nml: ML | Machine Learning\ncpu: CPU | Central Processing Unit\n```\n\n```glossary\nentropy: Entropy | A measure of disorder\n```\n";
+
+// spec: PDF-041
+#[test]
+fn pdf_041_a_use_writes_the_long_form_with_the_short_one_first_and_the_short_form_after() {
+    let note = format!("{TERMS}\nFirst @abbr:ml, then @abbr:ml and [-@abbr:cpu], later @abbr:cpu, and @gls:entropy.\n");
+    let (v, d) = vault_with("abbr-uses", &[("N.md", &note)]);
+    let (bytes, warnings) = export(&v, "N.md", &plain());
+    let t = drawn(&bytes);
+    assert!(t.contains("First Machine Learning (ML), then ML and CPU, later Central Processing Unit (CPU), and Entropy."), "{t}");
+    // the blocks are no text and no code
+    assert!(!t.contains("ml: ML") && !t.contains("```") && !t.contains("abbreviations"), "{t}");
+    assert!(warnings.is_empty(), "{warnings:?}");
+    clean(&d);
+}
+
+// spec: PDF-041
+#[test]
+fn pdf_041_the_marker_prints_the_list_sorted_with_the_heading_of_the_language_and_in_the_contents() {
+    let note = format!("---\nlanguage: de\n---\n# Einleitung\n\n{TERMS}\n<!-- shale: list-of-abbreviations -->\n\n<!-- shale: list-of-glossary -->\n\nUse @abbr:ml.\n");
+    let (v, d) = vault_with("abbr-list", &[("N.md", &note)]);
+    let opts = ExportOptions { toc: true, toc_break: false, ..plain() };
+    let (bytes, warnings) = export(&v, "N.md", &opts);
+    let t = drawn(&bytes);
+    assert!(warnings.is_empty(), "{warnings:?}");
+    assert_eq!(t.matches("Abkürzungsverzeichnis").count(), 2, "the heading and its line of the contents: {t}");
+    assert_eq!(t.matches("Glossar").count(), 2, "{t}");
+    let list = &t[t.find("Abkürzungsverzeichnis").unwrap()..];
+    assert!(list.find("CPU").unwrap() < list.find("ML").unwrap(), "sorted by the short form: {list}");
+    assert!(list.contains("Central Processing Unit") && list.contains("Machine Learning") && list.contains("A measure of disorder"), "{list}");
+    assert!(!t.contains("shale: list"), "{t}");
+    // a note whose blocks define nothing prints no list, and not its marker
+    let (v2, d2) = vault_with("abbr-empty", &[("E.md", "<!-- shale: list-of-abbreviations -->\n\nText @abbr:ml.\n")]);
+    let (bytes, warnings) = export(&v2, "E.md", &plain());
+    let t = drawn(&bytes);
+    assert!(!t.contains("List of Abbreviations") && !t.contains("shale:") && t.contains("@abbr:ml"), "{t}");
+    assert!(warnings.iter().any(|w| w.contains("abbr:ml")), "{warnings:?}");
+    clean(&d);
+    clean(&d2);
 }

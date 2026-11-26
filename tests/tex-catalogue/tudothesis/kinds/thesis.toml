@@ -1,0 +1,64 @@
+# TU Dortmund, tudothesis (wrapper around scrbook). \birthplace comes before \author because the class adds it to the author when \author is called.
+# # is a \chapter. The class option tucolor gives the TU green.
+name = "Abschlussarbeit"
+description = "Bachelor- und Masterarbeit der TU Dortmund (Klasse tudothesis)"
+mapping = "book"
+class = "tudothesis"
+options = ["tucolor", "BCOR=12mm", "parskip=half", "open=any", "cleardoublepage=plain"]
+preamble = ["\\usepackage{fontspec}", "\\usepackage[{language}]{babel}", "\\titlehead{\\includegraphics[height=1.5cm]{tu-logo.pdf}}"]
+
+[[fields]]
+key = "title"
+label = "Titel"
+command = "title"
+required = true
+
+[[fields]]
+key = "birthplace"
+label = "Geburtsort"
+command = "birthplace"
+required = true
+
+[[fields]]
+key = "author"
+label = "Verfasser:in"
+command = "author"
+required = true
+
+[[fields]]
+key = "chair"
+label = "Lehrstuhl"
+command = "chair"
+required = true
+
+[[fields]]
+key = "faculty"
+label = "Fakultät"
+command = "division"
+required = true
+
+[[fields]]
+key = "type"
+label = "Akademischer Grad"
+command = "thesisclass"
+required = true
+
+[[fields]]
+key = "submissiondate"
+label = "Abgabedatum"
+command = "submissiondate"
+
+[[fields]]
+key = "reviewer"
+label = "Erstgutachter:in"
+command = "firstcorrector"
+
+[[fields]]
+key = "second_reviewer"
+label = "Zweitgutachter:in"
+command = "secondcorrector"
+
+[[fields]]
+key = "date"
+label = "Jahr"
+command = "date"

@@ -13,3 +13,7 @@ Das Ergebnis zeigt @fig:plot, die Laufzeiten stehen in @tbl:runs und die Formel 
 : Laufzeiten {#tbl:runs}
 
 $$ E = mc^2 $$ {#eq:energy}
+
+Weitere Daten stehen im Anhang: @sec:extra und @fig:extra.
+
+Das Verfahren heißt @abbr:ml und läuft auf der @abbr:cpu; später genügt @abbr:ml und [-@abbr:cpu]. Die @gls:entropy steigt.

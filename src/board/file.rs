@@ -1,5 +1,5 @@
 //! The board file (BOARD-001…BOARD-006): a Markdown note with `type: board` in its front matter.
-//! A lane is a `##` heading; under it `key: value` lines (`query:`, `sort:`, `drop:`, `done:`)
+//! A lane is a `##` heading; under it `key: value` lines (`query:`, `sort:`, `drop:`, `done:`, `cards:`)
 //! and a list of `- [[links]]` for the pinned cards. [`Board`] reads such a text and writes it
 //! again; it keeps every line it does not know exactly where it was (BOARD-006), so reading a
 //! file and writing it gives the same bytes, and a change in the view (a lane added, removed,
@@ -90,10 +90,12 @@ pub enum Key {
     Sort,
     Drop,
     Done,
+    /// `cards: shared` (BOARD-047)
+    Cards,
 }
 
 impl Key {
-    const ALL: [Key; 4] = [Key::Query, Key::Sort, Key::Drop, Key::Done];
+    const ALL: [Key; 5] = [Key::Query, Key::Sort, Key::Drop, Key::Done, Key::Cards];
 
     fn word(self) -> &'static str {
         match self {
@@ -101,6 +103,7 @@ impl Key {
             Key::Sort => "sort",
             Key::Drop => "drop",
             Key::Done => "done",
+            Key::Cards => "cards",
         }
     }
 }
@@ -220,6 +223,11 @@ impl Lane {
         self.value(Key::Done).is_some_and(|v| v.eq_ignore_ascii_case("true"))
     }
 
+    /// Is the lane a shared one (`cards: shared`, BOARD-047)?
+    pub fn shared(&self) -> bool {
+        self.value(Key::Cards).is_some_and(|v| v.eq_ignore_ascii_case("shared"))
+    }
+
     /// The pinned cards as links (`[[Name]]`), in the order of the lines (BOARD-022).
     pub fn pins(&self) -> Vec<&str> {
         self.body.iter().filter_map(|l| pin_line(l)).collect()
@@ -245,6 +253,11 @@ impl Lane {
     /// Set `done: true`, or remove the line.
     pub fn set_done(&mut self, done: bool) {
         self.set(Key::Done, if done { "true" } else { "" });
+    }
+
+    /// Set `cards: shared`, or remove the line.
+    pub fn set_shared(&mut self, shared: bool) {
+        self.set(Key::Cards, if shared { "shared" } else { "" });
     }
 
     /// Replace the pinned cards by `pins` (links, see [`pin_item`]), at the place of the first
@@ -493,6 +506,22 @@ mod tests {
         assert!(text.contains("Note to self: keep this line") && text.contains("Some words about the sprint."));
     }
 
+    // spec: BOARD-047
+    #[test]
+    fn board_047_cards_shared_is_read_written_and_old_boards_are_unchanged() {
+        // a board without the line, or with another value, is not shared and is written back as it is
+        let old = "## A\nquery: #x\ncards: other\n## B\nquery: #y\n";
+        let mut b = Board::parse(old);
+        assert!(!b.lanes[0].shared() && !b.lanes[1].shared());
+        assert_eq!(b.write(), old);
+        b.lanes[1].set_shared(true);
+        assert_eq!(b.write(), "## A\nquery: #x\ncards: other\n## B\nquery: #y\ncards: shared\n");
+        assert!(Board::parse(&b.write()).lanes[1].shared());
+        b.lanes[1].set_shared(false);
+        assert_eq!(b.write(), old);
+        assert!(Board::parse("## A\ncards: Shared\n").lanes[0].shared(), "the value is not case sensitive");
+    }
+
     // spec: BOARD-006
     #[test]
     fn board_006_lanes_are_added_removed_and_moved_with_their_lines() {
@@ -561,6 +590,7 @@ mod tests {
             2 => "sort: [a-z ,]{0,10}",
             2 => "drop: [a-z: ]{0,10}",
             1 => Just("done: true".to_string()),
+            1 => Just("cards: shared".to_string()),
             3 => "- \\[\\[[A-Za-z ]{0,6}\\]\\]",
             2 => Just("".to_string()),
             3 => "[a-z: ]{0,10}",

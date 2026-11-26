@@ -1,4 +1,4 @@
-//! A formula SVG in the LaTeX export (TEX-061): the TeX it holds is written as math, and its file
+//! A formula SVG in the LaTeX export (TEX-066): the TeX it holds is written as math, and its file
 //! is not copied into the build folder.
 
 use super::writer_tests::{body_of, doc_with};
@@ -9,9 +9,9 @@ fn formula_svg(tex: &str) -> Vec<u8> {
     crate::math::svg::write(tex, false, "Plan.md").unwrap()
 }
 
-// spec: TEX-061
+// spec: TEX-066
 #[test]
-fn tex_061_a_formula_svg_is_written_as_its_tex_inline_and_on_its_own_line_and_its_file_is_not_copied() {
+fn tex_066_a_formula_svg_is_written_as_its_tex_inline_and_on_its_own_line_and_its_file_is_not_copied() {
     let (sum, frac) = (formula_svg(r"\sum_{i=1}^n i"), formula_svg(r"\frac{a}{b}"));
     let files: Vec<(&str, &[u8])> = vec![("sum.svg", &sum), ("frac.svg", &frac)];
     let note = "## S\nIn a line ![[sum.svg]] and again ![[frac.svg|300]] here.\n\n![[frac.svg]]\n\n| A |\n| --- |\n| cell ![[sum.svg]] |\n";
@@ -27,9 +27,9 @@ fn tex_061_a_formula_svg_is_written_as_its_tex_inline_and_on_its_own_line_and_it
     assert!(!body_of(&off.tex).contains("\\sum"), "{}", off.tex);
 }
 
-// spec: TEX-061
+// spec: TEX-066
 #[test]
-fn tex_061_an_svg_that_is_no_formula_svg_is_not_math_and_tex_that_cannot_be_typeset_is_never_written() {
+fn tex_066_an_svg_that_is_no_formula_svg_is_not_math_and_tex_that_cannot_be_typeset_is_never_written() {
     let plain = b"<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"4\" height=\"4\"/>";
     let out = doc_with("## S\n![[plain.svg]]\n", "pub", &ExportOptions::for_note(), &[("author", "A")], &[("plain.svg", plain)]).unwrap();
     assert!(!body_of(&out.tex).contains("\\["), "{}", out.tex);

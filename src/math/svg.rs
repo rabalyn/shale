@@ -290,7 +290,7 @@ thread_local! {
 
 /// The formula SVGs of a note by the target of their embed, in force while this value lives: the
 /// layout of a line ([`crate::reader`]) typesets an embed named here as the math of its TeX
-/// (EDIT-146, PDF-041) and shows every other as its link text. The ones before come back when it is
+/// (EDIT-146, PDF-042) and shows every other as its link text. The ones before come back when it is
 /// dropped.
 pub struct Scope(Embeds);
 

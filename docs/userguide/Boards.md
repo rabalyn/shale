@@ -71,7 +71,7 @@ the view follows.
 Each lane has a **⋯** menu: **Settings…**, **Rename**, **Move left**, **Move right** and **Delete lane…** (it asks first). **+ Add lane**
 (top right) adds one at the end and lets you name it at once. Every change is written to the board's note. A **double click on the
 heading** of a lane opens its settings: the same filter and sort form as in the search ([[Search and pickers]]), with
-the **drop** property (filled in from a query like `status:doing`) and "Cards here are done". The settings stay open until you close them: with the **✕** at the top right, with **Esc** (a list or menu that is open closes first), or with the **⋯** button again; a click outside does not close them. The tag and property fields suggest what is in your vault. What you type in a box (the Advanced text, the sort, the drop property) is kept exactly as typed, spaces included, and written to the board half a second after your last key, when you leave the box, and when you close the settings; a choice from a menu is written at once. The **Board** menu at the
+the **drop** property (filled in from a query like `status:doing`) "Cards here are done" and "Shared". The settings stay open until you close them: with the **✕** at the top right, with **Esc** (a list or menu that is open closes first), or with the **⋯** button again; a click outside does not close them. The tag and property fields suggest what is in your vault. What you type in a box (the Advanced text, the sort, the drop property) is kept exactly as typed, spaces included, and written to the board half a second after your last key, when you leave the box, and when you close the settings; a choice from a menu is written at once. The **Board** menu at the
 top right sets "A card in every lane it matches" and which chips the cards show.
 
 A lane whose query is wrong shows what is wrong in its heading and stays empty; the other lanes work. A lane asks for
@@ -171,8 +171,10 @@ the board (below).
   tells you, and the cards show **circular**. Names that `[[ ]]` cannot hold (a `#` in a mail note's name) are
   written as a markdown link, `[Mail #12](<Inbox/Mail %2312.md>)`, which `blocked-by:` reads too.
 - The **▾** menu next to **+ Add lane** has the preset **My dependency chain**: a lane with
-  `query: blocked OR blocking` and `sort: dependencies`. Put it as the last lane: a card is in the first lane that
-  matches it.
+  `query: blocked OR blocking`, `sort: dependencies` and `cards: shared`. A **shared** lane shows every card its query
+  matches, whatever the board's card mode is, and it neither takes cards away from the other lanes nor loses cards
+  to them, so it works wherever you put it. Any lane can be made shared with the checkbox "Shared: show every match,
+  whatever other lanes show" in its settings (or `cards: shared` under its heading).
 
 # Export as a PDF
 

@@ -583,7 +583,8 @@ always exported with the built-in engine.
   and so is **Page break after the table of contents** (on: the text starts on a new page after the contents);
   the box for embedded pictures stays. **Department logo** appears when the set has one (see "The
   department logo"): on by default, greyed out for a kind that does not show it.
-  The boxes **List of figures**, **List of tables** and **Bibliography** and the choice **Citation
+  The boxes **List of figures**, **List of tables**, **List of abbreviations**, **Glossary** and
+  **Bibliography** and the choice **Citation
   style** are for the thesis syntax (see "A thesis through LaTeX" below); the bibliography box is on
   when the note, or the vault in Settings, names a `.bib` file.
 - A line under the fields says which TeX is used, or **No TeX: install it in Settings → LaTeX**
@@ -634,6 +635,11 @@ is usually typeset with, for a publication, report, exercise sheet, thesis or do
   reference to a label that does not exist stays text, and the export warns.
 - **Lists** of figures and tables follow the contents when the boxes are on, or stand where
   `<!-- shale: list-of-figures -->` and `<!-- shale: list-of-tables -->` are.
+- **Abbreviations and a glossary** (the blocks and `@abbr:ml`, see [[Editor#The bibliography of a thesis]]): the long form with the short
+  one in brackets at the first use, the short form after it. The list of abbreviations and the glossary stand where
+  `<!-- shale: list-of-abbreviations -->` and `<!-- shale: list-of-glossary -->` are; in the LaTeX export the boxes
+  **List of abbreviations** and **Glossary** print them after the contents when no such line does. The blocks are
+  not printed.
 
 A folder with these properties in its top note is one thesis, and its export ([[PDF#A folder as one PDF]], and
 the LaTeX export of the folder) is **one document**:
@@ -652,6 +658,20 @@ the LaTeX export of the folder) is **one document**:
   ignored, and the export says so.
 - **The export warns** when a label is used in two notes (the first counts), when a reference has no label in
   any note, when a key is not in the bibliography, and names the notes it is about.
+- **Front matter and appendix.** A note of the folder with the property `thesis-part:` is not a chapter:
+  `abstract`, `declaration` (the "Eidesstattliche Erklärung") and `preface` are **front matter**, `appendix`
+  is an **appendix chapter**. The front matter comes before chapter 1 in the order of the notes among
+  themselves, with unnumbered titles; in the contents it has an entry. The pages before chapter 1 are
+  numbered **i, ii, iii, …** (the title page counts and prints none) and **chapter 1 is page 1** (the
+  built-in PDF writes "1 / 120" and the page labels of the PDF say the same, the LaTeX export uses
+  `\frontmatter` and `\mainmatter`; in an article kind the abstract is the class's own `abstract` environment).
+  The appendix notes come after the last chapter as chapters **A, B, …**, with their figures and tables
+  numbered `A.1`, and references to them read "Appendix A" or "Anhang A". Shale writes no wording of its own: the
+  heading of a declaration is the note's title and its text is the note's text. The notes of parts (subfolders) keep their place; put the
+  front matter and the appendix notes in the folder itself. A single note can do the same with the class of a
+  heading: `# Abstract {.abstract}`, `# Declaration {.declaration}`, `# Appendix {.appendix}` (next to a label:
+  `{.abstract} {#sec:abstract}`): front matter headings are not numbered and not counted, appendix headings are
+  lettered. A book without such notes has the page numbers it had before.
 
 The notes of the folder share the labels and the one bibliography. The packages `biblatex`, `caption` and `cleveref` come with the TeX Live of Shale (and
 `biblatex-apa` and `biblatex-ieee` for those two styles); a managed TeX Live installed earlier lists what

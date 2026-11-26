@@ -38,6 +38,10 @@ mod book_env_tests;
 #[cfg(test)]
 mod book_tests;
 #[cfg(test)]
+mod catalogue_env_tests;
+#[cfg(test)]
+mod catalogue_tests;
+#[cfg(test)]
 pub(crate) mod compile_tests;
 #[cfg(test)]
 mod ctan_tests;
@@ -47,6 +51,10 @@ mod engine_tests;
 mod env_tests;
 #[cfg(test)]
 mod export_ui_tests;
+#[cfg(test)]
+mod fit;
+#[cfg(test)]
+mod fit_tests;
 #[cfg(test)]
 mod fonts_tests;
 #[cfg(test)]
