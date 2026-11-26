@@ -67,7 +67,7 @@ pub fn plan(vault: &Vault, board: &Resolved) -> Plan {
 /// A card as a chapter: titled as a note of a book is (BOOK-004), left out with `export: false`.
 fn chapter(vault: &Vault, card: &Card) -> Chapter {
     let text = vault.notes.get(&card.rel).map(|n| n.text.as_str()).unwrap_or_default();
-    Chapter { rel: card.rel.clone(), title: book::property(text, "title").unwrap_or_else(|| card.title.clone()), left_out: book::left_out(text) }
+    Chapter { rel: card.rel.clone(), title: book::property(text, "title").unwrap_or_else(|| card.title.clone()), left_out: book::left_out(text), part: crate::markdown::labels::Role::of_note(text) }
 }
 
 /// The reading order of the board `rel`, or why there is no board.

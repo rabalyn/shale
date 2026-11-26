@@ -14,6 +14,9 @@ pub(super) const BIB: &str = include_str!("../../testdata/tex/thesis/refs.bib");
 const THESIS: &str = include_str!("../../testdata/tex/thesis/Thesis/Thesis.md");
 const INTRO: &str = include_str!("../../testdata/tex/thesis/Thesis/01 Introduction.md");
 const METHOD: &str = include_str!("../../testdata/tex/thesis/Thesis/02 Method.md");
+const SUMMARY: &str = include_str!("../../testdata/tex/thesis/Thesis/Zusammenfassung.md");
+const DECLARED: &str = include_str!("../../testdata/tex/thesis/Thesis/Erklaerung.md");
+const EXTRA: &str = include_str!("../../testdata/tex/thesis/Thesis/Anhang.md");
 
 /// A picture the sample's figures embed.
 pub(super) fn plot() -> Vec<u8> {
@@ -22,11 +25,20 @@ pub(super) fn plot() -> Vec<u8> {
     out.into_inner()
 }
 
-/// The sample thesis as a vault: a book of two chapters with a `.bib` file and a picture.
+/// The sample thesis as a vault: a book of two chapters with an abstract, a declaration and an appendix chapter, a `.bib` file and a picture.
 pub(super) fn sample_vault(tag: &str) -> (crate::vault::Vault, std::path::PathBuf) {
     let png = plot();
     let (_, dir) = temp_vault(tag, &[]);
-    for (name, bytes) in [("refs.bib", BIB.as_bytes()), ("plot.png", png.as_slice()), ("Thesis/Thesis.md", THESIS.as_bytes()), ("Thesis/01 Introduction.md", INTRO.as_bytes()), ("Thesis/02 Method.md", METHOD.as_bytes())] {
+    for (name, bytes) in [
+        ("refs.bib", BIB.as_bytes()),
+        ("plot.png", png.as_slice()),
+        ("Thesis/Thesis.md", THESIS.as_bytes()),
+        ("Thesis/01 Introduction.md", INTRO.as_bytes()),
+        ("Thesis/02 Method.md", METHOD.as_bytes()),
+        ("Thesis/Zusammenfassung.md", SUMMARY.as_bytes()),
+        ("Thesis/Erklaerung.md", DECLARED.as_bytes()),
+        ("Thesis/Anhang.md", EXTRA.as_bytes()),
+    ] {
         let path = dir.join(name);
         std::fs::create_dir_all(path.parent().unwrap()).unwrap();
         std::fs::write(path, bytes).unwrap();
@@ -338,4 +350,110 @@ fn tex_044_the_set_keys_are_checked_and_kept() {
     assert!(!toml::to_string(&SetSettings::default()).unwrap().contains("caption"));
     let s = SetSettings { figure_caption: "above".into(), ..SetSettings::default() };
     assert_eq!(toml::from_str::<SetSettings>(&toml::to_string(&s).unwrap()).unwrap(), s);
+}
+
+// ---------------------------------------------------------------- front matter and appendix (TEX-049, #651)
+
+const ABSTRACT: &str = "---\nthesis-part: abstract\n---\nThe abstract text.\n";
+const DECLARATION: &str = "---\nthesis-part: declaration\n---\nI wrote this myself.\n";
+const APPENDIX: &str = "---\nthesis-part: appendix\n---\n# Notes {#sec:notes}\n\n![[plot.png|Extra plot]]{#fig:extra}\n\nSee @fig:extra and @sec:notes.\n";
+
+/// The three-chapter thesis with these extra notes in `Thesis/`, as a kind of the tuda set.
+fn parts_as(kind_id: &str, extra: &[(&str, &str)]) -> String {
+    let (v, dir) = three_chapters("tex-049", "", extra);
+    let set = tuda_set(SetSettings::default());
+    let plan = crate::pdf::book::plan(&v, Path::new("Thesis")).unwrap();
+    let doc = write_book(&BookRequest { vault: &v, plan: &plan, opts: &ExportOptions::for_note(), set: &set, kind: kind(&set, kind_id), fields: &fields(&[("author", "Ada")]), fonts: None }).unwrap_or_else(|e| panic!("{e}"));
+    let _ = std::fs::remove_dir_all(dir);
+    assert!(doc.warnings.is_empty(), "{:?}", doc.warnings);
+    doc.tex
+}
+
+/// That these pieces of text are in the document in this order, each once.
+fn in_order(tex: &str, parts: &[&str]) {
+    let at: Vec<usize> = parts.iter().map(|p| tex.find(p).unwrap_or_else(|| panic!("{p:?} is not in\n{tex}"))).collect();
+    assert!(at.windows(2).all(|w| w[0] < w[1]), "in this order: {parts:?} at {at:?}\n{tex}");
+    for p in parts {
+        assert_eq!(tex.matches(p).count(), 1, "{p:?} once in\n{tex}");
+    }
+}
+
+// spec: TEX-049
+#[test]
+fn tex_049_a_book_class_has_the_front_matter_before_chapter_1_and_the_appendix_after_the_last() {
+    let tex = parts_as("thesis", &[("Thesis/Abstract.md", ABSTRACT), ("Thesis/Declaration.md", DECLARATION), ("Thesis/Notes.md", APPENDIX)]);
+    in_order(
+        &tex,
+        &[
+            "\\frontmatter\n\\maketitle",
+            "\\tableofcontents",
+            "\\chapter*{Abstract}",
+            "The abstract text.",
+            "\\chapter*{Declaration}",
+            "I wrote this myself.",
+            "\\mainmatter\n",
+            "\\chapter{One}",
+            "\\chapter{Three}",
+            "\\appendix\n\\chapter{Notes}",
+        ],
+    );
+    // the front matter is in the contents all the same, and its headings are no numbered chapters
+    assert!(tex.contains("\\addcontentsline{toc}{chapter}{Abstract}") && tex.contains("\\addcontentsline{toc}{chapter}{Declaration}"), "{tex}");
+    // a label of the appendix is referred to with the class's appendix counter
+    // (cleveref 0.21 does not find the appendix of a class itself, so the label says it)
+    assert!(tex.contains("\\crefname{appendix}") && tex.contains("\\label[appendix]{sec:notes}") && tex.contains("\\label{fig:extra}") && tex.contains("\\cref{sec:notes}"), "{tex}");
+}
+
+// spec: TEX-049
+#[test]
+fn tex_049_without_front_matter_the_book_has_no_frontmatter_and_without_an_appendix_no_appendix() {
+    let tex = parts_as("thesis", &[]);
+    for what in ["\\frontmatter", "\\mainmatter", "\\appendix"] {
+        assert!(!tex.contains(what), "{what} in\n{tex}");
+    }
+    // an appendix alone: lettered chapters, no change of the page numbers
+    let tex = parts_as("thesis", &[("Thesis/Notes.md", APPENDIX)]);
+    assert!(tex.contains("\\appendix\n\\chapter{Notes}") && !tex.contains("\\frontmatter") && !tex.contains("\\mainmatter"), "{tex}");
+    // the appendix is after the chapters whatever its name sorts like
+    let tex = parts_as("thesis", &[("Thesis/0 Notes.md", &APPENDIX.replace("appendix\n", "appendix\ntitle: Notes\n"))]);
+    in_order(&tex, &["\\chapter{Three}", "\\appendix\n\\chapter{Notes}"]);
+}
+
+// spec: TEX-049
+#[test]
+fn tex_049_an_article_class_has_roman_numbers_and_its_abstract_environment_and_lettered_sections() {
+    let tex = parts_as("report", &[("Thesis/Abstract.md", ABSTRACT), ("Thesis/Declaration.md", DECLARATION), ("Thesis/Notes.md", APPENDIX)]);
+    in_order(
+        &tex,
+        &[
+            "\\pagenumbering{roman}\n\\maketitle",
+            "\\begin{abstract}",
+            "The abstract text.",
+            "\\end{abstract}",
+            "\\section*{Declaration}",
+            "I wrote this myself.",
+            "\\clearpage\\pagenumbering{arabic}\n",
+            "\\section{One}",
+            "\\appendix\n\\section{Notes}",
+        ],
+    );
+    assert!(!tex.contains("\\frontmatter") && !tex.contains("\\mainmatter") && !tex.contains("\\chapter"), "{tex}");
+}
+
+/// A note with the classes of the headings.
+const CLASSES: &str = "# Abstract {.abstract}\n\nA short abstract.\n\n# Declaration {.declaration} {#sec:decl}\n\nOwn work.\n\n# Introduction\n\nBody, see @sec:decl.\n\n# Notes {.appendix}\n\nMore.\n";
+
+// spec: TEX-049
+#[test]
+fn tex_049_the_class_of_a_heading_makes_it_the_abstract_an_unnumbered_declaration_or_the_appendix() {
+    let t = note_as(CLASSES, "pub", &ExportOptions::for_note(), SetSettings::default()).tex;
+    in_order(&t, &["\\begin{abstract}", "A short abstract.", "\\end{abstract}", "\\section*{Declaration}", "Own work.", "\\section{Introduction}", "\\appendix\n\\section{Notes}"]);
+    assert!(t.contains("\\addcontentsline{toc}{section}{Declaration}") && t.contains("\\label{sec:decl}"), "{t}");
+    assert!(!t.contains("{.") && !t.contains("\\section{Abstract}"), "the class is not text: {t}");
+    // a book class: unnumbered chapters
+    let t = note_as(CLASSES, "thesis", &ExportOptions::for_note(), SetSettings::default()).tex;
+    in_order(&t, &["\\chapter*{Abstract}", "\\chapter*{Declaration}", "\\chapter{Introduction}", "\\appendix\n\\chapter{Notes}"]);
+    assert!(!t.contains("\\begin{abstract}"), "{t}");
+    // other braces stay text
+    assert!(note("# Setup {.special}\n\nText.\n").tex.contains("Setup \\{.special\\}"));
 }

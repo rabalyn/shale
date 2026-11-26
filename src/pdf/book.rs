@@ -3,6 +3,7 @@
 //! over the [`Vault`]; the PDF is laid out by `book_export`.
 
 use crate::markdown;
+use crate::markdown::labels::Role;
 use crate::vault::{FileKind, Vault};
 use std::cmp::Ordering;
 use std::collections::HashSet;
@@ -32,6 +33,9 @@ pub struct Chapter {
     pub title: String,
     /// `export: false`: not printed; the reading order shows it greyed.
     pub left_out: bool,
+    /// What `thesis-part:` makes of the note (ADR-0039 §7, PDF-033): front matter before the first
+    /// chapter, an appendix chapter after the last, else a chapter.
+    pub part: Role,
 }
 
 /// The book of a folder: what is in it, in what order (BOOK-001…BOOK-004).
@@ -53,6 +57,9 @@ pub struct Plan {
     pub items: Vec<Item>,
 }
 
+/// What the reading order shows in place of the number of a front matter note.
+pub const FRONT: &str = "–";
+
 /// A line of the reading order as the export dialog shows it.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Line {
@@ -70,10 +77,16 @@ impl Plan {
     /// out greyed in their place and without a number.
     pub fn lines(&self) -> Vec<Line> {
         fn walk(items: &[Item], depth: usize, prefix: &str, out: &mut Vec<Line>) {
-            let mut n = 0;
+            let (mut n, mut appendices) = (0, 0);
             for item in items {
                 match item {
                     Item::Chapter(c) if c.left_out => out.push(Line { depth, number: None, title: c.title.clone(), part: false, left_out: true }),
+                    // front matter has no number, an appendix chapter a letter (PDF-033)
+                    Item::Chapter(c) if c.part == Role::Front => out.push(Line { depth, number: Some(FRONT.to_string()), title: c.title.clone(), part: false, left_out: false }),
+                    Item::Chapter(c) if c.part == Role::Appendix => {
+                        appendices += 1;
+                        out.push(Line { depth, number: Some(markdown::labels::letter(appendices)), title: c.title.clone(), part: false, left_out: false });
+                    }
                     Item::Chapter(c) => {
                         n += 1;
                         out.push(Line { depth, number: Some(join(prefix, n)), title: c.title.clone(), part: false, left_out: false });
@@ -309,7 +322,7 @@ impl Ctx<'_> {
         self.ordered(dir, note)
             .into_iter()
             .filter_map(|e| match e {
-                Entry::Note(rel) => Some(Item::Chapter(Chapter { title: self.chapter_title(&rel), left_out: left_out(self.text(&rel)), rel })),
+                Entry::Note(rel) => Some(Item::Chapter(Chapter { title: self.chapter_title(&rel), left_out: left_out(self.text(&rel)), part: Role::of_note(self.text(&rel)), rel })),
                 Entry::Folder(f) => self.part(&f).map(Item::Part),
             })
             .collect()
@@ -323,6 +336,19 @@ fn has_chapter(items: &[Item]) -> bool {
     })
 }
 
+/// Front matter notes (`thesis-part: abstract`, `declaration`, `preface`) come before the first
+/// chapter and appendix notes (`thesis-part: appendix`) after the last, in the order they have among
+/// their own kind (ADR-0039 §7, PDF-033, TEX-049); the parts and chapters keep theirs. Only the
+/// notes directly in the top folder are moved.
+fn thesis_order(items: &mut [Item]) {
+    let rank = |i: &Item| match i {
+        Item::Chapter(c) if c.part == Role::Front => 0,
+        Item::Chapter(c) if c.part == Role::Appendix => 2,
+        _ => 1,
+    };
+    items.sort_by_key(rank);
+}
+
 /// The book of `dir` (a folder of the vault, `""` for the vault itself): its chapters and parts in
 /// reading order and its title page data. An error says why there is no book.
 pub fn plan(vault: &Vault, dir: &Path) -> Result<Plan, String> {
@@ -331,7 +357,8 @@ pub fn plan(vault: &Vault, dir: &Path) -> Result<Plan, String> {
     }
     let cx = Ctx { vault };
     let note = cx.folder_note(dir);
-    let items = cx.items(dir, note.as_deref());
+    let mut items = cx.items(dir, note.as_deref());
+    thesis_order(&mut items);
     let name = cx.folder_name(dir);
     if !has_chapter(&items) {
         return Err(format!("“{name}” has no notes to export"));
