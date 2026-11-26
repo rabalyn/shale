@@ -36,6 +36,7 @@ impl TabBar {
             editor: NoteEditor::new(egui::Id::unique(("note-editor", id))),
             title_buf: String::new(),
             title_for: None,
+            thesis_bar: false,
         });
         self.active = self.tabs.len() - 1;
     }

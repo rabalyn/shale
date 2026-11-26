@@ -124,6 +124,7 @@ size of the two editor areas when you updated.
 | `properties_in_reader` | Card | Appearance, "Properties in the reading view": the same choice for the reading view; a card is made for the type of the note (see [[Reading view]]) |
 | `numbered_headings` | on | Editor, "Number headings": `#` and deeper show 1, 1.1, 1.2 before their text; a note's front matter `numbered-headings: true` or `false` overrides it for that note (see [[Notes and links]]) |
 | `format_toolbar` | on | Settings → Editor → Editing, "Show formatting toolbar above the text of a note" |
+| `thesis_toolbar` | off | Editing, "Show thesis toolbar": the thesis bar (citations, references, labels, markers, parts, captions, the formula builder) under the formatting toolbar for every note; off, it still shows for a note with `bibliography:`, `thesis-part:`, `float-numbering:` or `latex-template:` in its properties, or on a tab switched on with the ⋯ menu ([[Editor#The thesis bar]]) |
 | `toolbar_size` | 110 | Editing, "Toolbar button size": the size of the toolbar's buttons in percent, 80 to 200 in steps of 10 |
 | `link_preview_width` | 640 (at least 240, at most the window) | Vim, "Link preview size", the first number; also set by dragging the preview's edges |
 | `link_preview_height` | 480 (at least 160, at most the window) | Editor, "Link preview size (Shift+K)", the second number; "Reset size" brings back 640 x 480 |
@@ -262,12 +263,15 @@ The template sets of the vault ([[PDF]], "LaTeX export: template sets") have a s
 
 | Key | Default | Where |
 |---|---|---|
-| `accent` | `9c` for the TU Darmstadt set, `4` for the Hochschule Hannover sets (the faculty: 0 grey, 1 to 5 the faculties I to V, 6 central units), empty for sets that have no accent (the accent colour of the templates, or what the set calls it) | `settings.toml` of the set, the guided setup (a list of the set's own choices, such as the faculties, when it has one) |
+| `accent` | `9c` for the TU Darmstadt set, `4` for the Hochschule Hannover sets (the faculty: 0 grey, 1 to 5 the faculties I to V, 6 central units), empty for sets that have no accent, such as the KOMA-Script thesis set (the accent colour of the templates, or what the set calls it) | `settings.toml` of the set, the guided setup (a list of the set's own choices, such as the faculties, when it has one) |
 | `language` | `en` (or `de`) | `settings.toml` of the set, the guided setup |
 | `department` | empty (used when a note gives no department) | `settings.toml` of the set, the guided setup (Settings → LaTeX → Set up LaTeX export…) |
 | `author` | empty (used for the author field when a note gives none) | `settings.toml` of the set, the guided setup |
 | `logo` | none, set by Settings → LaTeX → Template sets → Choose logo… | `settings.toml` of the set |
 | `department_logo` | none, set by Settings → LaTeX → Template sets → Choose department logo… (cleared by Remove department logo); the logo of your department, shown under the TU logo | `settings.toml` of the set, the guided setup (logo step) |
+| `citation_style` | empty (`authoryear`); `authoryear` in the KOMA-Script thesis set | `settings.toml` of the set |
+| `table_caption`, `figure_caption` | empty (tables above, figures below); `above` and `below` in the KOMA-Script thesis set | `settings.toml` of the set |
+| `font`, `font_sans`, `font_mono` | empty (the template's fonts); `XCharter` and `Roboto` in the KOMA-Script thesis set | `settings.toml` of the set |
 
 ## Updates ([[Updates]])
 

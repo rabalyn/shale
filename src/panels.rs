@@ -515,6 +515,8 @@ impl ShaleApp {
                                     (l, ok)
                                 })
                                 .collect();
+                            // a formula SVG in a heading is drawn as the math of its TeX (EDIT-146)
+                            let _svgs = crate::math::svg::Scope::set(crate::math::svg::embeds_of(&links, |t| v.resolve(t, Some(&rel)).map(|r| v.abs(&r))));
                             let job = crate::editor::outline_job(&title, &links, 14.0);
                             if crate::editor::outline_label(ui, job, 14.0).on_hover_cursor(egui::CursorIcon::PointingHand).clicked() {
                                 self.actions.push(Action::GotoHeading { rel: rel.clone(), line });
@@ -914,6 +916,49 @@ impl ShaleApp {
                         self.actions.push(Action::PasteFiles(std::mem::take(text), how));
                     }
                     keep = false;
+                }
+            }
+            Modal::Thesis(d) => match crate::thesis_bar::dialogs::show(&ctx, d, &self.keymap) {
+                crate::thesis_bar::dialogs::Outcome::Keep => {}
+                crate::thesis_bar::dialogs::Outcome::Close => {
+                    keep = false;
+                    self.focus_editor();
+                }
+                crate::thesis_bar::dialogs::Outcome::Apply(op) => {
+                    let d = d.clone();
+                    self.thesis_answer(&d, op);
+                    keep = false;
+                }
+            },
+            Modal::Formula(f) => {
+                let outcome = f.show(&ctx);
+                // the peek of a use is drawn over the dialog; a close of it counts the uses again (EDIT-152)
+                self.formula_use_peek(&ctx);
+                if std::mem::take(&mut self.boards.used_stale) {
+                    f.used = f.place.svg_file().and_then(|file| self.vault.as_ref().map(|v| crate::formula_builder::Used::new(v.embeds_of(file))));
+                }
+                match outcome {
+                    crate::formula_builder::Outcome::Keep => {}
+                    crate::formula_builder::Outcome::Close => {
+                        keep = false;
+                        self.close_peek();
+                        self.focus_editor();
+                    }
+                    crate::formula_builder::Outcome::Insert(req) => {
+                        let (rel, place) = (f.rel.clone(), f.place.clone());
+                        match self.formula_answer(&rel, &place, &req) {
+                            Ok(()) => {
+                                keep = false;
+                                self.close_peek();
+                            }
+                            Err(why) => f.error = Some(why),
+                        }
+                    }
+                    crate::formula_builder::Outcome::ShowUses => {
+                        if let Some(used) = f.used.clone() {
+                            self.open_formula_use(&ctx, used, 0);
+                        }
+                    }
                 }
             }
             Modal::Vaults(_)

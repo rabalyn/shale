@@ -224,8 +224,11 @@ fn write_book_in_shale(req: &BookRequest, board: Option<&Resolved>) -> Result<Do
     // the lists of figures and tables follow the contents (TEX-047)
     let lists = thesis.lists();
     main.push_str(&lists);
-    // the top folder note's text starts a page; a chapter starts one anyway and does not make a second (BOOK-018)
-    if (toc || !lists.is_empty()) && req.opts.toc_break {
+    // the top folder note's text starts a page; a chapter starts one anyway and does not make a second (BOOK-018).
+    // A top note that is only list markers (or nothing) has no text to start a page: the lists are chapters
+    // of their own, and a break before them would leave an empty page with a stray running head (TEX-051)
+    let intro_has_text = secs.iter().find(|s| s.role == Role::Intro).is_none_or(|s| s.blocks.iter().any(|b| !matches!(b, Block::Marker(_))));
+    if (toc || !lists.is_empty()) && req.opts.toc_break && intro_has_text {
         main.push_str(super::body::NEW_PAGE);
     }
     let (mut main_started, mut appendix_started) = (!has_front, false);

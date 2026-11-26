@@ -510,6 +510,36 @@ fn site_033_a_picture_embed_shows_its_picture_with_its_width_and_alias() {
     assert!(matches!(&e.files.iter().find(|f| f.path == "static/media/files/x.png").unwrap().content, Content::Copy(p) if p.ends_with("x.png")));
 }
 
+/// The size a page is told for a formula SVG: its descent and its height in em, as the exporter writes them.
+fn formula_size(svg: &[u8]) -> String {
+    let f = crate::math::svg::read(svg).unwrap();
+    let em = |v: f32| format!("{v:.4}").trim_end_matches('0').trim_end_matches('.').to_string();
+    format!("{}x{}", em(f.descent), em(f.height))
+}
+
+// spec: SITE-084, SITE-033
+#[test]
+fn site_084_a_formula_svg_is_copied_as_a_picture_inline_on_the_baseline_and_alone_as_a_block() {
+    let f = Fixture::with("s084", "\"all_notes\": true", &[("N.md", "In a line ![[f.svg]] and ![[f.svg|Alt text]] here.\n\n![[g.svg]]\n\nA plain ![[plain.svg]] and a link [[f.svg]].\n")]);
+    let (fsvg, gsvg) = (crate::math::svg::write("x^2", false, "N.md").unwrap(), crate::math::svg::write(r"\frac{a}{b}", true, "N.md").unwrap());
+    f.bytes("f.svg", &fsvg);
+    f.bytes("g.svg", &gsvg);
+    f.bytes("plain.svg", b"<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"4\" height=\"4\"/>");
+    let e = f.export();
+    let b = body(&page(&e, "n.md"));
+    let (fs, gs) = (formula_size(&fsvg), formula_size(&gsvg));
+    assert!(b.starts_with(&format!("In a line ![x^2](/media/files/f.svg \"shale:formula={fs};place=inline\") and ![Alt text](/media/files/f.svg \"shale:formula={fs};place=inline\") here.")), "alt text from the TeX, the alias wins: {b}");
+    assert!(b.contains(&format!("\n\n![\\\\frac{{a}}{{b}}](/media/files/g.svg \"shale:formula={gs};place=block\")\n\n")), "alone on its line it is a block: {b}");
+    let height = |s: &str| s.split('x').nth(1).unwrap().parse::<f32>().unwrap();
+    assert!(height(&gs) > height(&fs), "the fraction is taller: {gs} {fs}");
+    // an SVG that is no formula SVG is a link as before, and so is a link to a formula SVG
+    assert!(b.contains("A plain [plain.svg](/media/files/plain.svg) and a link [f.svg](/media/files/f.svg)."), "{b}");
+    // the file is copied as it is, with its metadata, and its TeX is not typeset again
+    assert_eq!(e.media, ["static/media/files/f.svg", "static/media/files/g.svg", "static/media/files/plain.svg"]);
+    assert!(matches!(&e.files.iter().find(|x| x.path == "static/media/files/f.svg").unwrap().content, Content::Copy(p) if p.ends_with("f.svg")));
+    assert!(!b.contains("<math") && !b.contains("$"), "no math is made of it: {b}");
+}
+
 // spec: SITE-083
 #[test]
 fn site_083_a_carousel_is_every_image_in_order_with_its_caption() {
@@ -674,4 +704,20 @@ fn site_046_every_tree_has_the_config_and_the_vendored_theme_of_a_complete_site(
     sources.sort();
     tree.sort();
     assert_eq!(sources, tree, "the files below assets/site/ and the theme the program carries are the same");
+}
+
+// spec: SITE-085
+#[test]
+fn site_085_a_comment_is_in_no_file_of_the_site_but_a_percent_sign_in_code_is() {
+    let f =
+        Fixture::with("s085", "\"all_notes\": true", &[("N.md", "Visible %%INLINESECRET%% text\n\n%%\nBLOCKSECRET\n\nmore BLOCKSECRET\n%%\n\n- item %%LISTSECRET%% kept\n\n`%%CODESPAN%%`\n\n```\n%%CODEFENCE%%\n```\n\nTail %% UNCLOSED\n")]);
+    let e = f.export();
+    let b = body(&page(&e, "n.md"));
+    let all = everything(&e);
+    for gone in ["INLINESECRET", "BLOCKSECRET", "LISTSECRET"] {
+        assert!(!all.contains(gone), "{gone} is in the site");
+    }
+    for kept in ["Visible", "kept", "`%%CODESPAN%%`", "%%CODEFENCE%%", "Tail %% UNCLOSED"] {
+        assert!(b.contains(kept), "{kept} is not in the page: {b}");
+    }
 }

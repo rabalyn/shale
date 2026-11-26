@@ -1062,6 +1062,9 @@ impl<'a> Writer<'a> {
         // the pictures that stand inside lines are drawn there (PDF-030)
         let inline = if opts.embeds { self.inline_pictures(vault, rel, text) } else { HashMap::new() };
         let _pictures = crate::reader::InlinePictures::set(inline, f32::INFINITY);
+        // the formula SVGs are printed as the math of their TeX (PDF-042)
+        let formula_svgs = if opts.embeds { crate::math::svg::embeds_of(&Self::links_of(vault, rel, text), |t| vault.resolve(t, Some(rel)).map(|r| vault.abs(&r))) } else { HashMap::new() };
+        let _formulas = crate::math::svg::Scope::set(formula_svgs);
         let mut footnote_places: HashMap<String, Dest> = HashMap::new();
         let first_jump = self.jumps.len();
         // the page-break markers (PDF-020)
@@ -1182,6 +1185,12 @@ impl<'a> Writer<'a> {
             // an embed on its own line
             let line_links = markdown::find_links(line);
             if line_links.len() == 1 && line_links[0].embed && trimmed.len() == line_links[0].range.len() {
+                // alone on its line a formula SVG is display math, centred (PDF-042)
+                if let Some(svg) = crate::math::svg::embedded(&line_links[0].target).filter(|_| opts.embeds) {
+                    self.display_math(&svg.tex, base, None);
+                    i += 1;
+                    continue;
+                }
                 // a picture, PDF or sound of a library or a file outside the vault is printed too (MEDIA-016)
                 let target = vault.resolve_media(&line_links[0].target, Some(rel)).file(vault);
                 if let (Some((t, abs)), true) = (target, opts.embeds) {
@@ -1862,8 +1871,8 @@ pub fn export_note_until(vault: &Vault, rel: &Path, text: &str, opts: &ExportOpt
 }
 
 fn export_note_in_shale(vault: &Vault, rel: &Path, text: &str, opts: &ExportOptions, cancel: Option<&Cancel>) -> Result<Made, String> {
-    // a carousel of images shows every image, with its caption (PDF-040)
-    let flat = crate::carousel::flatten(text);
+    // the comments are gone, a carousel of images shows every image, with its caption (PDF-043, PDF-040)
+    let flat = markdown::export_prep::prepare_for_export(text);
     // the classes of the headings (`{.abstract}`, PDF-033) are not text: the headings that have one are numbered otherwise
     let (stripped, classes) = markdown::labels::strip_heading_classes(&flat);
     let text = stripped.as_str();
@@ -2514,6 +2523,21 @@ pub(crate) mod tests {
         let _ = std::fs::remove_dir_all(&d);
     }
 
+    // spec: PDF-043
+    #[test]
+    fn pdf_043_a_comment_is_not_in_the_pdf_but_a_percent_sign_in_code_is() {
+        let (v, d) = vault();
+        let note = "VisibleOne %%INLINESECRET%% and\n\n%%\nBLOCKSECRET\n\nmore BLOCKSECRET\n%%\n\n- item %%LISTSECRET%% kept\n\n`%%CODESPAN%%`\n\n```\n%%CODEFENCE%%\n```\n\nVisibleTwo %% UNCLOSED\n";
+        let (_, c) = export_text(&v, note);
+        for gone in ["INLINESECRET", "BLOCKSECRET", "LISTSECRET"] {
+            assert!(!c.contains(&hex(gone)), "{gone} is in the PDF");
+        }
+        for kept in ["VisibleOne", "kept", "CODESPAN", "CODEFENCE", "VisibleTwo", "UNCLOSED"] {
+            assert!(c.contains(&hex(kept)), "{kept} is not in the PDF");
+        }
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
     /// The size (width, height) of every image drawn on the pages of `bytes`, in points.
     pub(crate) fn image_sizes(bytes: &[u8]) -> Vec<(f32, f32)> {
         let c = contents(bytes);
@@ -3157,6 +3181,49 @@ pub(crate) mod tests {
         assert!(c[..at].rfind("/F2").is_some_and(|f| c[f..at].contains(" Tf")), "in the code font");
         assert!(c.contains(&hex("\\frac{a}")), "a display formula as a code block");
         assert_eq!(render(&bytes).len(), page_streams(&bytes).len());
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    /// The sample vault with the formula SVGs `files` (name, TeX) and a plain SVG, `plain.svg`.
+    fn formula_vault(files: &[(&str, &str)]) -> (Vault, std::path::PathBuf) {
+        let (_, d) = vault();
+        for (name, tex) in files {
+            std::fs::write(d.join(name), crate::math::svg::write(tex, false, "Welcome.md").unwrap()).unwrap();
+        }
+        std::fs::write(d.join("plain.svg"), "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"4\" height=\"4\"/>").unwrap();
+        (Vault::open(&d).unwrap(), d)
+    }
+
+    // spec: PDF-042, PDF-012
+    #[test]
+    fn pdf_042_a_formula_svg_is_printed_as_the_math_of_its_tex_in_the_line_and_on_its_own_line() {
+        let (v, d) = formula_vault(&[("e.svg", "E = mc^2"), ("f.svg", r"\frac{a}{b}")]);
+        let rel = Path::new("Welcome.md");
+        let o = ExportOptions::for_note();
+        let streams = |text: &str| page_streams(&export_note(&v, rel, text, &o).unwrap()).remove(0);
+        // the same page as with the formula typed: the glyph outlines of the TeX, on the baseline, centred when alone
+        assert_eq!(streams("Energy ![[e.svg]] and here.\n\n![[f.svg]]\n"), streams("Energy $E = mc^2$ and here.\n\n$$\\frac{a}{b}$$\n"));
+        let c = streams("Energy ![[e.svg]] and here.\n\n![[f.svg]]\n");
+        assert!(!c.contains(&hex("e.svg")) && !c.contains(&hex("![[")) && !c.contains(&hex("mc^2")), "neither the link nor the TeX is printed as text");
+        assert!(c.contains(&hex("Energy ")) && c.contains(&hex("and ")) && c.contains(&hex("here.")), "the text around is text");
+        assert!(c.contains(" c "), "curves of glyph outlines");
+        assert!(image_boxes(&export_note(&v, rel, "Energy ![[e.svg]] and ![[f.svg]]\n\n![[f.svg]]\n", &o).unwrap()).is_empty(), "no picture is embedded");
+        // in a table cell, in its cell
+        let table = "| A | B |\n| --- | --- |\n| x | ![[e.svg]] |\n";
+        assert_eq!(streams(table), streams("| A | B |\n| --- | --- |\n| x | $E = mc^2$ |\n"));
+        // with embeds off an embed is its link text
+        let off = page_streams(&export_note(&v, rel, "Energy ![[e.svg]] and here.\n", &ExportOptions { embeds: false, ..ExportOptions::for_note() }).unwrap()).remove(0);
+        assert!(off.contains(&hex("e.svg")), "its link text");
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    // spec: PDF-042
+    #[test]
+    fn pdf_042_an_svg_that_is_no_formula_svg_is_not_printed_as_math() {
+        let (v, d) = formula_vault(&[]);
+        let rel = Path::new("Welcome.md");
+        let c = page_streams(&export_note(&v, rel, "Here ![[plain.svg]] and\n\n![[plain.svg]]\n", &ExportOptions::for_note()).unwrap()).remove(0);
+        assert!(c.contains(&hex("plain.svg")), "as before: its link text");
         let _ = std::fs::remove_dir_all(&d);
     }
 

@@ -67,8 +67,10 @@ pub enum Source {
     Ctan { url: String },
     /// A zip, a .tar.gz or a folder of this computer.
     Local { path: String },
-    /// A pinned archive of the catalogue (TEX-066) with the checksum it was checked against.
+    /// A pinned archive of the catalogue (TEX-080) with the checksum it was checked against.
     Archive { url: String, sha256: String },
+    /// The files Shale ships (`assets/tex/sets/`): nothing is downloaded (TEX-051).
+    Builtin,
 }
 
 impl Source {
@@ -82,6 +84,7 @@ impl Source {
             Source::Ctan { .. } => "CTAN, the newest version (no checksum)".into(),
             Source::Local { path } => format!("from {path}"),
             Source::Archive { url, .. } => format!("{url}, checksum checked"),
+            Source::Builtin => "built into Shale, nothing downloaded".into(),
         }
     }
 }
@@ -101,14 +104,14 @@ pub struct SetMeta {
     /// person supplies, in `logo/` (TEX-007). None: the set needs none.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub logo_file: Option<String>,
-    /// The id of the catalogue entry (TEX-066) the set was made from, so that "Update set" fetches
+    /// The id of the catalogue entry (TEX-080) the set was made from, so that "Update set" fetches
     /// the same entry again: two entries may share one repository.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub catalogue: Option<String>,
-    /// The TeX Live packages the templates need beyond Shale's own list (TEX-069).
+    /// The TeX Live packages the templates need beyond Shale's own list (TEX-083).
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub packages: Vec<String>,
-    /// What the accent setting is called and the values it may have (a faculty, TEX-068); none: a
+    /// What the accent setting is called and the values it may have (a faculty, TEX-082); none: a
     /// colour name of the templates.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub accent: Option<AccentChoices>,
@@ -787,7 +790,8 @@ pub fn compile_with_set(engine: &Engine, set: &SetInfo, main_tex: &str, source: 
     Ok(SetOutput { output, placeholder_logo })
 }
 
-/// The kind the test page compiles: `pub`, else the first article-like one.
+/// The kind the test page compiles: `pub`, else the first article-like one, else the first book
+/// (the thesis set has no article, TEX-051).
 pub fn test_kind(set: &SetInfo) -> Option<&(String, KindManifest)> {
-    set.kinds.iter().find(|(id, _)| id == "pub").or_else(|| set.kinds.iter().find(|(_, k)| k.mapping == Mapping::Article))
+    set.kinds.iter().find(|(id, _)| id == "pub").or_else(|| set.kinds.iter().find(|(_, k)| k.mapping == Mapping::Article)).or_else(|| set.kinds.iter().find(|(_, k)| k.mapping == Mapping::Book))
 }

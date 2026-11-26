@@ -142,6 +142,7 @@ pub fn what_for(meta: &SetMeta) -> Option<What> {
         Source::Ctan { .. } => Some(What::Ctan),
         Source::Local { path } => Some(What::Local(PathBuf::from(path))),
         Source::Archive { .. } => None,
+        Source::Builtin => Some(What::Thesis),
     }
 }
 
@@ -341,6 +342,9 @@ fn apply(st: &mut TexState, ctx: &Context, cfg: &TexConfig, entries: &[SetEntry]
 
 fn import_buttons(ui: &mut Ui, st: &mut TexState, ctx: &Context, cfg: &TexConfig, idle: bool) {
     ui.horizontal_wrapped(|ui| {
+        if ui.add_enabled(idle, egui::Button::new("Import thesis templates (KOMA-Script)")).on_hover_text("Shale's own set for a thesis: scrbook and scrreprt, nothing is downloaded").clicked() {
+            st.start_import(ctx, cfg, What::Thesis);
+        }
         if ui.add_enabled(idle, egui::Button::new("Import from GitHub…")).on_hover_text("A repository of templates, at a branch, tag or commit").clicked() {
             st.sets.form = Form::Github { url: String::new(), reference: String::new() };
         }
@@ -354,7 +358,7 @@ fn import_buttons(ui: &mut Ui, st: &mut TexState, ctx: &Context, cfg: &TexConfig
         }
         crate::theme::hint(ui, "Not pinned and without a checksum: whatever CTAN has today, which Shale was not tested with.");
     });
-    // the catalogue (TEX-068): TU Darmstadt first, every entry the same way; closed until opened, so the page stays short
+    // the catalogue (TEX-082): TU Darmstadt first, every entry the same way; closed until opened, so the page stays short
     egui::CollapsingHeader::new("Template catalogue").id_salt("tex-catalogue").show_pointer(ui, |ui| {
         for e in catalogue::entries() {
             ui.horizontal_wrapped(|ui| {

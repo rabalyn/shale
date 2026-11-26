@@ -345,7 +345,7 @@ mod fake {
         std::fs::remove_dir_all(&src).unwrap();
     }
 
-    // ------------------------------------------------------------ the catalogue (TEX-067)
+    // ------------------------------------------------------------ the catalogue (TEX-081)
 
     use crate::pdf::tex::catalogue::{Entry, Expect, Offer, Upstream};
     use crate::pdf::tex::sets::{AccentChoices, SetSettings};
@@ -415,9 +415,9 @@ mod fake {
         f.engine()
     }
 
-    // spec: TEX-067, TEX-006
+    // spec: TEX-081, TEX-006
     #[test]
-    fn tex_067_an_entry_is_downloaded_checked_copied_wrapped_and_its_ins_files_are_run() {
+    fn tex_081_an_entry_is_downloaded_checked_copied_wrapped_and_its_ins_files_are_run() {
         let f = Fake::new("imp-entry");
         let engine = pdftex_engine(&f);
         let bytes = uni_zip();
@@ -478,9 +478,9 @@ mod fake {
         std::fs::remove_dir_all(&v).unwrap();
     }
 
-    // spec: TEX-067
+    // spec: TEX-081
     #[test]
-    fn tex_067_an_entry_that_cannot_be_laid_out_leaves_the_vault_as_it_was() {
+    fn tex_081_an_entry_that_cannot_be_laid_out_leaves_the_vault_as_it_was() {
         let f = Fake::new("imp-entry-fail");
         let engine = pdftex_engine(&f);
         let bytes = uni_zip();
@@ -521,9 +521,9 @@ mod fake {
         std::fs::remove_dir_all(&v).unwrap();
     }
 
-    // spec: TEX-067
+    // spec: TEX-081
     #[test]
-    fn tex_067_an_entry_without_copy_finds_its_class_files_and_a_tex_live_entry_fetches_nothing() {
+    fn tex_081_an_entry_without_copy_finds_its_class_files_and_a_tex_live_entry_fetches_nothing() {
         let f = Fake::new("imp-entry-find");
         let engine = docstrip_engine(&f);
         // like tuda-ci: only .dtx and .ins in the archive, the class files are made and found
@@ -576,7 +576,7 @@ fn tuda() -> &'static super::catalogue::Entry {
     super::catalogue::entry("tuda").unwrap()
 }
 
-// spec: TEX-006, TEX-067
+// spec: TEX-006, TEX-081
 #[test]
 fn the_tuda_entry_is_the_tested_commit_and_its_pin_is_the_one_of_the_test_stack() {
     let up = &tuda().upstream;
@@ -588,9 +588,9 @@ fn the_tuda_entry_is_the_tested_commit_and_its_pin_is_the_one_of_the_test_stack(
     assert!(CTAN_URL.starts_with("https://") && CTAN_URL.ends_with("/tuda-ci.zip"));
 }
 
-// spec: TEX-067
+// spec: TEX-081
 #[test]
-fn tex_067_the_archive_of_an_entry_is_its_pinned_commit_and_checksum() {
+fn tex_081_the_archive_of_an_entry_is_its_pinned_commit_and_checksum() {
     use super::sets::Source;
     let hsh = super::catalogue::entry("hsh-thesis").unwrap();
     let commit = hsh.upstream.commit.clone().unwrap();

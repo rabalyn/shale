@@ -82,6 +82,7 @@ const DESCRIPTIONS: &[(&str, &str)] = &[
     ("properties_in_reader", "How the reading view shows the properties (front matter) of a note: Folded (one line), Card (the typed card of the reading view) or Raw."),
     ("numbered_headings", "true: the headings of a note (# and deeper) are shown with numbers 1, 1.1, 1.2; a note's front matter numbered-headings: true or false overrides it."),
     ("format_toolbar", "true: the formatting toolbar is shown above the text of a note."),
+    ("thesis_toolbar", "true: the thesis bar (citations, references, labels, markers, parts, captions and the formula builder) is shown under the formatting toolbar for every note; false: only for a note with bibliography, thesis-part, float-numbering or latex-template in its properties, or on a tab that switched it on."),
     ("toolbar_size", "The size of the toolbar's buttons in percent of the base size, 80 to 200."),
     ("link_preview_width", "The width of the link preview (Shift+K in vim-style editing) in points; dragging its edges changes it. At least 240, at most the window."),
     ("link_preview_height", "The height of the link preview in points; dragging its edges changes it. At least 160, at most the window."),

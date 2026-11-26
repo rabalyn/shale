@@ -161,7 +161,7 @@ fn templates_step(ui: &mut Ui, st: &mut TexState, acts: &mut Vec<Act>) {
     for (id, name) in existing {
         crate::clickable::pointer(ui.radio_value(&mut st.setup.choice, Choice::Existing(id), format!("Use “{name}” (already in your vault)")));
     }
-    // the catalogue (TEX-068): the first entry, TU Darmstadt, is the recommended one
+    // the catalogue (TEX-082): the first entry, TU Darmstadt, is the recommended one
     for (i, e) in catalogue::entries().iter().enumerate() {
         let name = if i == 0 { format!("{}  — recommended", e.name()) } else { e.name().to_string() };
         crate::clickable::pointer(ui.radio_value(&mut st.setup.choice, Choice::Catalogue(e.id.clone()), name));
@@ -172,6 +172,8 @@ fn templates_step(ui: &mut Ui, st: &mut TexState, acts: &mut Vec<Act>) {
     }
     crate::clickable::pointer(ui.radio_value(&mut st.setup.choice, Choice::Ctan, "The newest version from CTAN"));
     crate::theme::hint(ui, "Whatever CTAN has today: newer, but Shale was not tested with it.");
+    crate::clickable::pointer(ui.radio_value(&mut st.setup.choice, Choice::Thesis, "A thesis outside the TU Darmstadt (KOMA-Script)"));
+    crate::theme::hint(ui, "Shale's own templates for a thesis (book or report): no download, no logo needed.");
     crate::clickable::pointer(ui.radio_value(&mut st.setup.choice, Choice::File, "From a file or a folder (a .zip or .tar.gz, or a folder of templates)"));
     if st.setup.choice == Choice::File {
         ui.add(egui::TextEdit::singleline(&mut st.setup.file).hint_text("~/Downloads/templates.zip").desired_width(380.0));
@@ -279,7 +281,7 @@ fn details_step(ui: &mut Ui, st: &mut TexState) {
     crate::theme::paragraph(ui, "These choices are used for every PDF you make with these templates. You can run this setup again from Settings → LaTeX whenever you want to change them.");
     let (choices, uses_accent) = st.chosen_set().map(|s| (s.meta.accent.clone(), s.uses_accent())).unwrap_or_default();
     match choices {
-        // what the templates call the accent and the values they take (HsH: the faculty, TEX-068)
+        // what the templates call the accent and the values they take (HsH: the faculty, TEX-082)
         Some(choices) => {
             theme::section(ui, &choices.label);
             for [value, text] in &choices.options {

@@ -20,6 +20,10 @@ section of Settings → Keybindings that holds them.
   `![[photo.png|Sea at dusk]]`, else the file's link); a click on the caption opens the file.
   A picture embedded inside a line of text (`an icon ![[icon.png]] here`) is drawn in the line in the reading view and the
   PDF export, 0.9 of the line high and set a little below its baseline like a letter, as in the LaTeX export; the editor shows it as a picture of its own size.
+- **Comments** (#735, EDIT-154 to EDIT-157): `%%inline%%` and `%%` blocks over several lines (as in Obsidian) are not shown in the
+  reading view, dimmed in the editor, and in no export: the built-in PDF, LaTeX, Word, the Hugo site and a book all read the note
+  through one pass first (`prepare_for_export`: PDF-043, TEX-067, DOCX-020, SITE-085, BOOK-023). Code and a `%%` that is not closed stay
+  as text; a link in a comment is no link.
 - **Image carousel** (#711, EDIT-142, EDIT-143): a quote that starts `> [!carousel] Title` and whose other lines are each one
   picture (`> ![[a.png|Caption]]`, or `> ![alt](a.png)`) is shown in the reading view one picture at a time, at the size of its
   link, with its caption, the buttons *Previous image* and *Next image*, a dot per picture and "2 / 6"; ← and → go through
@@ -82,6 +86,22 @@ section of Settings → Keybindings that holds them.
   cursor between them, and the same key again just before the closing marker steps out behind it (an empty
   pair is taken off); a line button works on every line the selection touches. Each click is one undo
   step and the keyboard stays in the note, also with the Markdown preview and with vim-style editing.
+- **The thesis bar** (EDIT-130 to EDIT-132, EDIT-150, CFG-078, #656, #715): a second row of buttons under the formatting
+  toolbar for the syntax of a thesis, off by default (no button of the toolbar moves). It shows with the setting
+  **Show thesis toolbar** (Settings → Editor, `thesis_toolbar`), for a note with `bibliography:`, `thesis-part:`,
+  `float-numbering:` or `latex-template:` in its properties (a book: its folder's note), or on one tab through the
+  entry **Thesis tools** of the ⋯ menu or the action `note.thesis_bar`. **Insert citation** and **Insert reference**
+  open a filtered list (the keys of the bibliography; the labels of the note or book with word, number and caption)
+  and write `[@key]` (or `; @key` inside a group; a selection like `p. 12` goes after the key) and `@fig:x` (or
+  `[-@fig:x]`, the number only); **Label** asks for an id for the figure, table, equation or heading under the cursor
+  and writes `{#fig:id}` where ADR-0039 puts it; the menus **Insert** (the markers of the bibliography and the lists
+  of figures, tables, abbreviations and glossary, once each; the blocks `abbreviations` and `glossary`), **Part**
+  (`thesis-part:` of a note of a book, or `{.abstract}` and the like on the heading) and **Captions** (`table-caption:`
+  and `figure-caption:`); and **Formula…**, which opens the formula builder (EDIT-150) on the formula at the cursor or
+  the table cell being edited. Each button is a definable action with no default key.
+
+  ![The thesis bar with its Insert menu](userguide/z_media/screenshots/thesis-bar.png)
+
   Every button of the toolbar, the view header (edit / reading view, preview, ⋯ menu), the tab bar (New tab)
   and the ribbon has an Alt key (Alt+B bold, Alt+V reading view, Alt+1 … Alt+0 ribbon items, Alt+, and Alt+.
   sidebars, see Keyboard below), shown as a badge at the button while Alt is held; after a button or key that
@@ -109,6 +129,32 @@ section of Settings → Keybindings that holds them.
   with the bundled font STIX Two Math. It shows in the reading view, the editor's Markdown preview (the
   cursor line shows its TeX), table cells, the outline and the PDF export, where it is drawn as sharp
   vector outlines; a formula Shale cannot typeset stays as code, and says why when you point at it.
+  A formula can also be a **formula SVG**, a vector picture file in the vault (`z_media/…/261125_Note formula 1.svg`)
+  that holds its TeX in a `<shale:math>` element: the glyph outlines are paths, so it needs no font, it has a light
+  ink in a dark colour scheme, and the same TeX gives the same bytes. `![[…svg]]` of one is never drawn as the picture in
+  Shale: the reading view, the editor's preview, table cells and the outline typeset its TeX like `$…$` (in a line of
+  text on the baseline, alone on its line centred as display math); a file changed on disk is shown again. The exports use
+  the TeX; the search over everything (NAV-075) finds a formula SVG by its TeX (`\alpha`, `x^2`) and lists the notes that embed it; the PDF draws vector glyphs, the LaTeX export writes `\(…\)` and `\[…\]`, the Word export hands pandoc the
+  math (Word math you can edit), and the site copies the SVG as an image sized by its descent.
+  The **formula builder** (EDIT-147 to EDIT-149; the Formula… button of the thesis bar) is a dialog with a TeX field,
+  a large live preview and the reason when a formula cannot be typeset, an inline/display toggle, **palettes** in tabs
+  (Relations, Operators, Arrows, Greek, Other) built from the parser's own tables so that every tile is a symbol Shale
+  can render, and **structure buttons** (fraction, roots, scripts, sum, integral, limit, brackets, matrices, cases,
+  accents, `\text`, `\mathbb`, `\mathbf`, `\mathcal`) that insert a snippet with `□` placeholders: the first is
+  selected, Tab and Shift+Tab walk through them, and the parser refuses `□`, so a half-filled formula is no formula
+  anywhere. It opens on the `$…$` at the cursor, on the embed of a formula SVG, or empty with the selection as TeX.
+  **Insert as LaTeX** (always allowed, with a warning when Shale cannot render it) writes `$…$` or `$$…$$` on lines of
+  its own; **Insert as SVG** (only for a formula Shale can render) writes the file and its `![[…svg]]` embed, or, on a
+  formula SVG, rewrites that file in place so every link keeps working. One insert is one undo step; a failed write
+  changes nothing. On a formula SVG the builder shows **"N uses in M notes"** (or "Not used yet", EDIT-152); the line
+  opens the board's peek over the dialog on the first use, with the embed marked, and **Previous** and **Next** go
+  through all uses ("Use 2 of 5"), wrapping.
+  A **right click on a formula** (EDIT-151; `$…$`, `$$…$$` or a formula SVG, in the editor's preview, the reading view and
+  table cells) opens a menu: **Copy as text** (the TeX with its delimiters), **Copy as image** (a PNG at 4x the 16 px size,
+  black ink, a white background in a dark theme and a transparent one in a light theme; greyed out with the reason for a
+  formula that does not typeset) and **Edit formula…** (the builder on it).
+
+  ![The formula builder](userguide/z_media/screenshots/formula-builder.png)
 
   ![Math in the reading view](userguide/z_media/screenshots/math-reading.png)
   ![Math in the Markdown preview](userguide/z_media/screenshots/math-editor.png)
@@ -308,7 +354,7 @@ section of Settings → Keybindings that holds them.
 - **Template sets** (Settings → LaTeX) are the templates a LaTeX export is made with, kept in your vault
   (`templates/tex/<set>/`: the class files, one small manifest per document kind, your settings and the
   logo), so they are synced and backed up with your notes and a TeX Live update cannot change a document.
-  The **template catalogue** (#703, TEX-066 to TEX-069) lists one-click sets, each an entry of data (the
+  The **template catalogue** (#703, TEX-080 to TEX-083) lists one-click sets, each an entry of data (the
   pinned commit of the upstream repository and its checksum when it has one, what to copy, the TeX Live packages it
   needs, the document kinds and the wrapper Shale adds, the licence): **Import TU Darmstadt (tuda-ci)**
   downloads the tested tuda-ci (checked by its checksum) and builds the
@@ -319,7 +365,11 @@ section of Settings → Keybindings that holds them.
   files (licences, logos) are fetched when you import, never shipped with Shale. A set's **Install its TeX
   packages** installs the TeX Live packages its templates need into Shale's own TeX Live. The newest version from CTAN, a GitHub repository, a
   zip, a `.tar.gz` or a folder can be imported too (a set Shale has no kinds for is imported without
-  kinds, which are then added by hand). Importing runs as a job with progress and Cancel and never leaves
+  kinds, which are then added by hand). **Import thesis templates (KOMA-Script)** is Shale's own set for a
+  thesis at any university (no download, no logo): **Thesis (book)** (`scrbook`) and **Thesis (report)**
+  (`scrreprt`) with a title page (title, subtitle, author, supervisor, institution, date), roman front
+  matter, chapters from page 1, a lettered appendix, the lists in the contents, XCharter and Roboto, and
+  the caption places of the set's `settings.toml` (TEX-051). Importing runs as a job with progress and Cancel and never leaves
   half a set; **Update set** keeps your settings and logo and moves the old files to the vault's trash;
   **Test page** compiles a small document of the set and opens the PDF; **Remove set…** moves it to the
   trash. The university's logo may not be redistributed: **Choose logo…** copies yours into the set, and
@@ -331,13 +381,15 @@ section of Settings → Keybindings that holds them.
 
   ![Template sets in Settings → LaTeX](userguide/z_media/screenshots/settings-latex-sets.png)
 
+  ![The export dialog with the Thesis (KOMA-Script) set and its title page fields](userguide/z_media/screenshots/export-dialog-thesis-set.png)
+
 - **Guided setup of the LaTeX export** (Settings → LaTeX → **Set up LaTeX export…**, and by itself the first
   time you choose **LaTeX template** in the export dialog of a vault where something is missing; the dialog's
   hints for a missing TeX, template set or logo have a **Set up…** button too) is for people who are not firm in
   TeX but want to use their university's templates. Five steps with a step indicator, Back, Next and Cancel,
   and a green tick on what is done already: **TeX** (found, or installed after you agree: about 100 MB to
   download and 330 MB on disk, with progress and Cancel; the built-in export needs nothing of this),
-  **Templates** (every entry of the catalogue, TU Darmstadt first and recommended, the newest tuda-ci from CTAN, a file, a folder or GitHub, or a set
+  **Templates** (every entry of the catalogue, TU Darmstadt first and recommended, a thesis set of KOMA-Script that Shale ships, the newest tuda-ci from CTAN, a file, a folder or GitHub, or a set
   you have; the details step asks for the accent in the set's words, such as the faculty of the Hochschule Hannover), **Logo** (the university's logo may not be shipped: the step says where members get it; give it
   by **dropping the file onto the window** or by its path, or choose Later and exports carry a placeholder; an
   optional second field takes your department's logo),
@@ -1740,6 +1792,7 @@ The user guide's [glossary](userguide/Glossary.md) lists every feature from A to
 | Ctrl+Shift+M | Mail view (its keys are listed below) |
 | Alt+← / Alt+→ | Back / forward (macOS: Cmd+[ / Cmd+], because Option+← / → move by word in text) |
 | Alt+B, Alt+I, Alt+S, Alt+H, Alt+C, Alt+Y, Alt+F, Alt+Shift+Y, Alt+Shift+F, Alt+E, Alt+U, Alt+O, Alt+T, Alt+Q, Alt+K, Alt+R, Alt+J, Alt+A, Alt+L, Alt+W, Alt+M, Alt+X | The buttons of the formatting toolbar of a note, each doing what a click on it does (the keyboard stays in the text and nothing is typed): Bold, Italic, Strikethrough, Highlight, Inline code, Highlight colour and Font colour (apply the current colour: the main part of the split button; Alt+Shift+Y and Alt+Shift+F open the palette, the ▾ part, where the digits 1 to 8 pick a swatch and 0 picks none, shown as ⇧Y and ⇧F while Alt is held), Heading level (opens its menu), Bullet list, Numbered list, Task, Quote, Code block, Horizontal rule, Table, Link to a note, Web link, Embed, Clear formatting. A key whose button is not there (reading view) or is greyed out (in a table cell) does nothing |
+| (no key) | The buttons of the thesis bar, each doing what a click on it does, as definable actions of the scope Note view with no default key (Settings → Keybindings): `note.cite` (Insert citation), `note.reference` (Insert reference), `note.label` (Label), `note.thesis_insert` (the Insert menu), `note.thesis_part` (the Part menu), `note.thesis_captions` (the Captions menu), `note.formula` (Formula…, opens the formula builder), and `note.thesis_bar` (show or hide the thesis bar for this tab) |
 | Ctrl+Shift+K / Ctrl+Shift+J | Fold / unfold the block at the cursor (a heading section, quote, list item or list; again on a folded line folds the block around it); the cursor then goes to the block's first line |
 | Ctrl+Shift+O / Ctrl+Shift+I | Fold all / unfold all blocks of the note (also in the reading view) |
 | Ctrl+Shift+C | Copy the code of the code block at the cursor (no fences, no newline at the end) |

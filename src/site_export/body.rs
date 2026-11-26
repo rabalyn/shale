@@ -84,6 +84,8 @@ enum Target {
     File { url: String, kind: Option<Kind>, name: String },
     /// a drawing that is written as an SVG picture (SITE-037): its URL, its size and its name
     Drawing { url: String, size: (u32, u32) },
+    /// an embedded formula SVG (SITE-084), copied as it is: its URL and what it holds
+    Formula { url: String, svg: std::sync::Arc<crate::math::svg::FormulaSvg> },
     /// nothing that is written: the link becomes its text
     Plain,
     /// an off-vault file that does not resolve here (SITE-036): the name of the placeholder
@@ -108,8 +110,13 @@ fn resolve_target(env: &Env, st: &mut State, from: &Path, l: &LinkSpan) -> Targe
                 let url = format!("/{}", encode_url(&vault_media_path(&rel)));
                 let kind = media_kind(&rel);
                 let name = rel.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
+                // a formula SVG is copied like any picture; the page sizes it from what it holds (SITE-084)
+                let formula = (l.embed && crate::math::svg::is_svg_target(&name)).then(|| crate::math::svg::cached(&env.vault.abs(&rel))).flatten();
                 st.vault_media.insert(rel);
-                Target::File { url, kind, name }
+                match formula {
+                    Some(svg) => Target::Formula { url, svg },
+                    None => Target::File { url, kind, name },
+                }
             }
             // an embedded drawing is a picture (SITE-037); a link to one is its text
             Some(FileKind::Drawing) if l.embed && file_allowed(&rel) => drawing_target(env, st, from, &rel),
@@ -219,7 +226,7 @@ fn embed(alt: &str, url: &str, parts: &[String]) -> String {
 }
 
 /// The Markdown that stands for one link.
-fn render_link(env: &Env, st: &mut State, from: &Path, l: &LinkSpan) -> String {
+fn render_link(env: &Env, st: &mut State, from: &Path, l: &LinkSpan, in_line: bool) -> String {
     let (alt, width) = if l.embed { embed_parts(l) } else { (String::new(), None) };
     // the label of a `[text](…)` link is Markdown already; an alias of a wiki link is text
     let label = |s: &str| if l.markdown_style { s.to_string() } else { escape(s) };
@@ -245,6 +252,12 @@ fn render_link(env: &Env, st: &mut State, from: &Path, l: &LinkSpan) -> String {
             };
             let parts: Vec<String> = player.map(|p| format!("player={p}")).into_iter().chain(width.map(|w| format!("width={w}"))).collect();
             embed(&alt, &url, &parts)
+        }
+        Target::Formula { url, svg } => {
+            // the picture of the formula, its alt text the TeX; in a line it sits on the baseline (the descent), alone it is a block (SITE-084)
+            let em = |v: f32| format!("{v:.4}").trim_end_matches('0').trim_end_matches('.').to_string();
+            let parts = [format!("formula={}x{}", em(svg.descent), em(svg.height.max(svg.descent))), format!("place={}", if in_line { "inline" } else { "block" })];
+            embed(&if alt.is_empty() { svg.tex.clone() } else { alt }, &url, &parts)
         }
         Target::Drawing { url, size: (w, h) } => {
             let parts: Vec<String> = [format!("drawing={w}x{h}")].into_iter().chain(width.map(|w| format!("width={w}"))).collect();
@@ -351,8 +364,6 @@ fn neutralize_shortcodes(text: &str) -> String {
 
 /// The Markdown Hugo builds for the text `body` of the note `from` (without its front matter).
 pub fn convert(env: &Env, st: &mut State, from: &Path, body: &str) -> String {
-    // a carousel of images shows every image, with its caption (SITE-083)
-    let body = &*crate::carousel::flatten(body);
     let math = markdown::find_math(body);
     let lines = markdown::lines_with_offsets(body);
     let mut edits: Vec<(Range<usize>, String)> = Vec::new();
@@ -361,7 +372,8 @@ pub fn convert(env: &Env, st: &mut State, from: &Path, body: &str) -> String {
         if math.iter().any(|m| overlaps(&m.range, &l.range)) {
             continue;
         }
-        edits.push((l.range.clone(), render_link(env, st, from, &l)));
+        let in_line = crate::reader::embed_is_in_a_line(body, &l.range);
+        edits.push((l.range.clone(), render_link(env, st, from, &l, in_line)));
         keep.push(l.range);
     }
     // a page break leaves no trace (SITE-031)

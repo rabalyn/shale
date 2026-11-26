@@ -1,4 +1,4 @@
-//! The catalogue of one-click template sets (TEX-066): data, not code. An entry says where a
+//! The catalogue of one-click template sets (TEX-080): data, not code. An entry says where a
 //! template comes from (`upstream.toml`: repository and pinned commit, or a pinned archive, or a
 //! TeX Live package; what to copy into the set, which `.ins` files to run, which TeX Live packages
 //! it needs), what Shale adds (the document kinds, a wrapper `.sty`, the starting settings) and

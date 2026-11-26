@@ -143,7 +143,7 @@ fn tex_061_every_committed_fixture_is_a_readable_set_with_an_upstream_descriptio
     }
 }
 
-// spec: TEX-061, TEX-066
+// spec: TEX-061, TEX-080
 #[test]
 fn tex_061_an_upstream_description_with_an_unpinned_commit_or_an_escaping_path_is_refused() {
     let with = |extra: &str, commit: &str| format!("name = \"x\"\nrepo = \"https://example.test/a/b\"\ncommit = \"{commit}\"\nexpect = \"pass\"\n{extra}");
@@ -230,9 +230,9 @@ fn leaked(s: String) -> &'static str {
     Box::leak(s.into_boxed_str())
 }
 
-// spec: TEX-066
+// spec: TEX-080
 #[test]
-fn tex_066_every_entry_of_the_catalogue_parses_and_is_the_adapter_of_its_fixture() {
+fn tex_080_every_entry_of_the_catalogue_parses_and_is_the_adapter_of_its_fixture() {
     let (raws, entries) = (catalogue::raw(), catalogue::entries());
     let errors: Vec<String> = raws.iter().map(Entry::parse).filter_map(Result::err).collect();
     assert!(errors.is_empty() && entries.len() == raws.len(), "every entry parses: {errors:?}");
@@ -295,9 +295,9 @@ fn tex_066_every_entry_of_the_catalogue_parses_and_is_the_adapter_of_its_fixture
     assert!(packages.contains(&"glossaries") && packages.contains(&"mitthesis") && packages.windows(2).all(|w| w[0] < w[1]), "sorted, without duplicates: {packages:?}");
 }
 
-// spec: TEX-066
+// spec: TEX-080
 #[test]
-fn tex_066_a_set_with_a_signature_file_is_taken_for_its_entry() {
+fn tex_080_a_set_with_a_signature_file_is_taken_for_its_entry() {
     let dir = std::env::temp_dir().join(format!("shale-recognise-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);
     std::fs::create_dir_all(&dir).unwrap();
@@ -309,9 +309,9 @@ fn tex_066_a_set_with_a_signature_file_is_taken_for_its_entry() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
-// spec: TEX-066
+// spec: TEX-080
 #[test]
-fn tex_066_an_entry_that_is_broken_is_refused() {
+fn tex_080_an_entry_that_is_broken_is_refused() {
     let good = *catalogue::raw().iter().find(|r| r.id == "hsh-thesis").unwrap();
     assert!(Entry::parse(&good).is_ok());
     let upstream = good.upstream;

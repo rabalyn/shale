@@ -124,6 +124,33 @@ fn the_github_form_checks_its_address_and_the_ctan_and_preset_buttons_start_a_jo
     }
 }
 
+// spec: TEX-024, TEX-051
+#[test]
+fn tex_051_the_thesis_button_imports_shales_own_set_as_a_job_and_the_list_shows_it_and_its_update_works() {
+    let mut t = T::new("sets-thesis-button", nothing_found());
+    assert!(t.shows("Import thesis templates (KOMA-Script)"), "{:?}", t.painted());
+    t.click("Import thesis templates (KOMA-Script)");
+    t.wait_for_job();
+    let n = t.app.tex.notice.clone().unwrap();
+    assert!(n.ok && n.text.contains("Thesis (KOMA-Script) 1.0 was imported: 2 document kinds"), "{n:?}");
+    assert!(t.dir.join("templates/tex/thesis/kinds/thesis-book.toml").is_file());
+    t.app.tex.sets.dirty = true;
+    t.hl.frames(&mut t.app, 3);
+    for want in ["Thesis (KOMA-Script)", "built into Shale, nothing downloaded", "2 document kinds", "no logo needed"] {
+        assert!(t.shows(want), "{want:?} in {:?}", t.painted());
+    }
+    let before = t.app.tex.sets.form.clone();
+    t.click("Choose logo…");
+    assert_eq!(t.app.tex.sets.form, before, "a set that needs no logo has a disabled logo button");
+    // Update set imports it again from Shale: no download, the settings are kept
+    std::fs::write(t.dir.join("templates/tex/thesis/settings.toml"), "author = \"Ada\"\n").unwrap();
+    t.click("Update set");
+    t.wait_for_job();
+    let n = t.app.tex.notice.clone().unwrap();
+    assert!(n.ok && n.text.contains("was updated") && n.text.contains("settings and logo were kept"), "{n:?}");
+    assert_eq!(std::fs::read_to_string(t.dir.join("templates/tex/thesis/settings.toml")).unwrap(), "author = \"Ada\"\n");
+}
+
 // spec: TEX-024, TEX-006
 #[test]
 fn a_running_import_shows_its_progress_and_cancel_asks_the_job_to_stop() {
@@ -177,9 +204,9 @@ fn meta_of(catalogue: Option<&str>, source: Source) -> super::sets::SetMeta {
     super::sets::SetMeta { name: "x".into(), version: None, imported_at: "2026-11-26".into(), source, logo_file: None, catalogue: catalogue.map(String::from), packages: vec![], accent: None }
 }
 
-// spec: TEX-067
+// spec: TEX-081
 #[test]
-fn tex_067_update_imports_the_entry_a_set_was_made_from() {
+fn tex_081_update_imports_the_entry_a_set_was_made_from() {
     use super::import::What;
     let entry = |id: &str| super::catalogue::entry(id).unwrap();
     // two entries share a repository and a commit: the id says which one
@@ -214,9 +241,9 @@ fn tex_067_update_imports_the_entry_a_set_was_made_from() {
     assert!(t.app.tex.task.is_none());
 }
 
-// spec: TEX-068
+// spec: TEX-082
 #[test]
-fn tex_068_the_catalogue_has_an_import_button_for_every_entry() {
+fn tex_082_the_catalogue_has_an_import_button_for_every_entry() {
     let mut t = T::new("sets-catalogue", nothing_found());
     t.click("Template catalogue");
     // (the window of the test shows the first eight; the list is one loop over `entries()`)
@@ -232,9 +259,9 @@ fn tex_068_the_catalogue_has_an_import_button_for_every_entry() {
     t.wait_for_job();
 }
 
-// spec: TEX-069
+// spec: TEX-083
 #[test]
-fn tex_069_a_set_with_packages_has_a_button_that_installs_them() {
+fn tex_083_a_set_with_packages_has_a_button_that_installs_them() {
     let (mut t, dir) = with_set("sets-packages", &[("article", KIND)]);
     std::fs::write(dir.join("set.toml"), META.replace("logo_file = \"mylogo\"\n", "packages = [\"setspace\", \"glossaries\"]\n")).unwrap();
     t.app.tex.sets.dirty = true;

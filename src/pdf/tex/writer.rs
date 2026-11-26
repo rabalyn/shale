@@ -322,15 +322,18 @@ pub fn write(req: &Request) -> Result<Document, String> {
 }
 
 fn write_in_shale(req: &Request) -> Result<Document, String> {
+    // the comments are gone, a carousel of images shows every image, with its caption (TEX-067, TEX-060)
+    let prepared = markdown::export_prep::prepare_for_export(req.text);
+    let text = &*prepared;
     let (vault, kind) = (req.vault, req.kind);
     let family = family_of(kind);
-    let fm = markdown::front_matter_values(req.text);
+    let fm = markdown::front_matter_values(text);
     let title = note_title(vault, req.rel);
     let values = field_values(kind, &req.set.settings, &fm, &title, req.fields)?;
     let get = |key: &str| values.iter().find(|(f, _)| f.key == key).and_then(|(_, v)| v.clone());
 
     // the blocks, without the heading that only says the title again (PDF-008)
-    let mut blocks = blocks::parse(req.text);
+    let mut blocks = blocks::parse(text);
     drop_title_heading(&mut blocks, &title, false);
     // a page break means nothing in slides and boxes, where the frames and boxes are the pages (TEX-037)
     if matches!(family, Family::Beamer | Family::Boxes) {
@@ -338,7 +341,7 @@ fn write_in_shale(req: &Request) -> Result<Document, String> {
         // nor does an alignment wrapper, which could end in another frame than it began in (TEX-039)
         blocks.retain(|b| !matches!(b, Block::AlignStart(_) | Block::AlignEnd(_)));
     }
-    let numbered = markdown::headings_numbered(req.text, req.opts.numbered_headings);
+    let numbered = markdown::headings_numbered(text, req.opts.numbered_headings);
     let has_headings = blocks.iter().any(|b| matches!(b, Block::Heading { .. }));
     let toc = req.opts.toc && matches!(family, Family::Article | Family::Book) && has_headings;
     let long_tables = matches!(family, Family::Article | Family::Book | Family::Letter) || (family == Family::Poster && kind.columns <= 1);
@@ -346,19 +349,19 @@ fn write_in_shale(req: &Request) -> Result<Document, String> {
     let anchors: HashSet<usize> = blocks.iter().filter_map(|b| if let Block::Heading { line, .. } = b { Some(*line) } else { None }).collect();
     let files = RefCell::new(Files::default());
     let markers = blocks.iter().filter_map(|b| if let Block::Marker(m) = b { Some(*m) } else { None }).collect();
-    let (bib, bib_messages) = if req.text.contains('@') { thesis::load_bib(vault, Some((req.rel, req.text)), &req.opts.thesis.default_bibliography) } else { (None, Vec::new()) };
-    let thesis = Thesis::new(Input { top: req.text, opts: req.opts, set: req.set, kind, book: false, labels: labels::of_note(req.text), glossary: crate::thesis::glossary::Glossary::of_texts(&[req.text]), bib, bib_messages, markers });
+    let (bib, bib_messages) = if text.contains('@') { thesis::load_bib(vault, Some((req.rel, text)), &req.opts.thesis.default_bibliography) } else { (None, Vec::new()) };
+    let thesis = Thesis::new(Input { top: text, opts: req.opts, set: req.set, kind, book: false, labels: labels::of_note(text), glossary: crate::thesis::glossary::Glossary::of_texts(&[text]), bib, bib_messages, markers });
     let look = Look {
         vault,
         rel: req.rel,
-        text: req.text,
+        text,
         anchors: &anchors,
         embeds: req.opts.embeds,
         files: &files,
-        notes: blocks::footnote_texts(req.text),
+        notes: blocks::footnote_texts(text),
         deferred: RefCell::new(None),
         targets: None,
-        thesis: (!citations::is_foreign(req.text)).then_some(&thesis),
+        thesis: (!citations::is_foreign(text)).then_some(&thesis),
     };
     let body = Body::new(look, req.opts, long_tables);
     let plain = |t: &str| tex_escape(&markdown::heading_plain(&labels::without_labels(&labels::heading_class(t).1)));
@@ -453,7 +456,7 @@ fn write_in_shale(req: &Request) -> Result<Document, String> {
     }
 
     let head = class_and_preamble(kind, &req.set.settings, kind.shows_department_logo(req.set, req.opts.department_logo));
-    let font_lines = fonts::overrides(req.fonts, fonts::Source { vault, set: req.set, note: req.opts.font_note.clone().unwrap_or_else(|| Values::of_note(req.text)), book: false, chapters: Vec::new() });
+    let font_lines = fonts::overrides(req.fonts, fonts::Source { vault, set: req.set, note: req.opts.font_note.clone().unwrap_or_else(|| Values::of_note(text)), book: false, chapters: Vec::new() });
     let setup = Setup { fonts: &font_lines.fonts, thesis: thesis.preamble() };
     let tex = document(head, long_tables, family == Family::Poster && kind.columns > 1, toc.then(|| toc_depth(family == Family::Book)), &values, &setup, &main);
     drop(body);

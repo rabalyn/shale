@@ -9,7 +9,7 @@ mod citation_ui_tests;
 mod cite;
 mod format;
 
-pub(crate) use format::FormatCache;
+pub(crate) use format::{FormatCache, Marked};
 
 use crate::colour_tags;
 use crate::fonts::EditorFonts;
@@ -253,33 +253,55 @@ pub(crate) struct MathMark {
     /// it takes whole lines: centred in a row of its own
     pub block: bool,
     pub lines: Range<usize>,
+    /// the TeX without delimiters, whether it was written as display math (for a formula SVG: its flag) and whether it is the embed of a formula SVG: what a right click on it works with (EDIT-151)
+    pub tex: String,
+    pub display: bool,
+    pub svg: bool,
     /// the size of the text it stands in
     pub em: f32,
     pub color: Color32,
     pub formula: crate::math::Typeset,
 }
 
+/// The embed of a formula SVG that the preview draws as math (EDIT-146): its link in the text, the
+/// TeX the file holds, and whether the embed is alone on its line (display math, centred).
+#[derive(Clone, Debug, PartialEq)]
+pub(crate) struct EmbedFormula {
+    pub range: Range<usize>,
+    pub tex: String,
+    pub block: bool,
+    /// the `display` flag of the file (EDIT-145): the delimiters Copy as text of EDIT-151 gives it
+    pub display: bool,
+}
+
 /// The formulas that the preview draws (EDIT-048): those of the note whose lines are not raw (with
 /// `raw_lines` the preview is on; without it every line is raw), left alone where a table's grid or
 /// a picture takes the text's place. The size is that of the text of the line (a heading's is bigger).
-pub(crate) fn math_marks(text: &str, base: f32, images: &[(Range<usize>, f32)], raw_lines: Option<&Range<usize>>) -> Vec<MathMark> {
+/// `embeds` are the formula SVGs among the embeds of the note (EDIT-146): math like `$…$`, the one alone on
+/// its line like `$$…$$`.
+pub(crate) fn math_marks(text: &str, base: f32, images: &[(Range<usize>, f32)], raw_lines: Option<&Range<usize>>, embeds: &[EmbedFormula]) -> Vec<MathMark> {
     let Some(raw) = raw_lines else { return Vec::new() };
     let lines = markdown::lines_with_offsets(text);
     let mut out = Vec::new();
-    for m in markdown::find_math(text) {
-        if (m.lines.start < raw.end && raw.start < m.lines.end) || images.iter().any(|(r, _)| r.start < m.range.end && m.range.start < r.end) {
+    let found = markdown::find_math(text).into_iter().map(|m| (m.range, text[m.tex].to_string(), m.display, m.block, m.lines, (m.display, false))).chain(embeds.iter().filter(|e| e.range.end <= text.len()).map(|e| {
+        let line = lines.partition_point(|(o, _)| *o <= e.range.start).saturating_sub(1);
+        (e.range.clone(), e.tex.clone(), e.block, e.block, line..line + 1, (e.display, true))
+    }));
+    for (range, tex, display, block, mark_lines, (written, svg)) in found {
+        if (mark_lines.start < raw.end && raw.start < mark_lines.end) || images.iter().any(|(r, _)| r.start < range.end && range.start < r.end) {
             continue;
         }
-        let line = lines.get(m.lines.start).map_or("", |(_, l)| *l);
+        let line = lines.get(mark_lines.start).map_or("", |(_, l)| *l);
         let (em, color) = match markdown::heading_level(line) {
-            _ if m.block => (base * crate::math::DISPLAY_SCALE, theme::palette().text),
+            _ if block => (base * crate::math::DISPLAY_SCALE, theme::palette().text),
             Some(level) => (base * heading_scale(level as u8), theme::palette().heading),
             _ if line.trim_start().starts_with('>') => (base, theme::palette().quote),
             _ => (base, theme::palette().text),
         };
-        let formula = crate::math::typeset(&text[m.tex.clone()], em, m.display);
-        out.push(MathMark { range: m.range, block: m.block, lines: m.lines, em, color, formula });
+        let formula = crate::math::typeset(&tex, em, display);
+        out.push(MathMark { range, block, lines: mark_lines, tex, display: written, svg, em, color, formula });
     }
+    out.sort_by_key(|m| m.range.start);
     out
 }
 
@@ -398,6 +420,22 @@ fn paint_math(ui: &Ui, marks: &[MathMark], galley: &Galley, pos: Pos2, resp: &eg
     }
 }
 
+/// The formula of the preview under the point `p` of the screen (the galley is at `pos`, the column ends at `right`): where it is
+/// drawn, or for one that did not typeset, the code that shows it (EDIT-151).
+fn math_mark_hit(marks: &[MathMark], galley: &Galley, pos: Pos2, right: f32, p: Pos2) -> Option<crate::formula_menu::Hit> {
+    let text = &galley.job.text;
+    let under = char_under(galley, pos, p).map(|c| markdown::char_to_byte(text, c));
+    let m = marks.iter().filter(|m| m.range.end <= text.len()).find(|m| {
+        let at = markdown::byte_to_char(text, m.range.start);
+        match &m.formula {
+            Ok(f) if m.block => crate::math::paint::rect_block_in_galley(galley, pos, at, (pos.x, right), f).is_some_and(|r| r.contains(p)),
+            Ok(f) => crate::math::paint::rect_in_galley(galley, pos, at, f).is_some_and(|r| r.expand(1.0).contains(p)),
+            Err(_) => under.is_some_and(|b| m.range.contains(&b)),
+        }
+    })?;
+    Some(crate::formula_menu::Hit::new(&text[m.range.clone()], &m.tex, m.display, m.svg, m.range.clone(), 0))
+}
+
 /// Draw the page-break markers of the preview (EDIT-065) as the dashed rule with its label in the
 /// row their hidden HTML leaves; a marker on a raw line is the HTML as written.
 fn paint_page_breaks(ui: &Ui, galley: &Galley, pos: Pos2, right: f32, raw_lines: Option<&Range<usize>>) {
@@ -422,7 +460,11 @@ pub fn outline_job(title: &str, links: &[(LinkSpan, bool)], base: f32) -> Layout
 /// preview hides is left out of both). One line drawn as the preview draws a line away from the
 /// cursor: the outline and the hits of the search show their text this way (NAV-056).
 pub fn inline_job(title: &str, links: &[(LinkSpan, bool)], base: f32) -> (LayoutJob, Vec<Range<usize>>) {
-    let job = highlight_preview(title, links, &EditorFonts::uniform(base), &[], Some(1..1));
+    // the formula SVGs that the caller named (EDIT-146) are math in a heading, like $…$
+    let embeds: Vec<EmbedFormula> =
+        links.iter().filter(|(l, ok)| l.embed && *ok).filter_map(|(l, _)| crate::math::svg::embedded(&l.target).map(|f| EmbedFormula { range: l.range.clone(), tex: f.tex.clone(), block: false, display: f.display })).collect();
+    let fonts = EditorFonts::uniform(base);
+    let job = if embeds.is_empty() { highlight_preview(title, links, &fonts, &[], Some(1..1)) } else { FormatCache::default().highlight_marked(title, links, Marked { cites: &[], embeds: &embeds }, &fonts, &[], Some(1..1)).0 };
     let mut out = LayoutJob::default();
     let mut sources = Vec::new();
     for (n, s) in job.sections.iter().enumerate() {
@@ -480,7 +522,12 @@ pub fn outline_label(ui: &mut Ui, job: LayoutJob, base: f32) -> egui::Response {
     for (n, s) in sections.iter().enumerate().filter(|(n, s)| *n > 0 && s.leading_space > 0.0 && crate::math::paint::is_hidden_formula(&s.format)) {
         let start = sections[n - 1].byte_range.start.0;
         let shown = &galley.job.text[start..s.byte_range.end.0];
-        if let Ok(f) = crate::math::typeset(shown.trim_matches('$'), base, shown.starts_with("$$")) {
+        // the TeX of a formula SVG is in its file; the scope the caller set names it (EDIT-146)
+        let (tex, display) = match markdown::find_links(shown).first().filter(|l| l.embed && l.range.start == 0).and_then(|l| crate::math::svg::embedded(&l.target)) {
+            Some(svg) => (svg.tex.clone(), false),
+            None => (shown.trim_matches('$').to_string(), shown.starts_with("$$")),
+        };
+        if let Ok(f) = crate::math::typeset(&tex, base, display) {
             let at = markdown::byte_to_char(&galley.job.text, start);
             crate::math::paint::paint_in_galley(ui.painter(), &galley, rect.min, at, &f, theme::palette().text);
         }
@@ -687,6 +734,8 @@ pub struct NoteEditor {
     peeked: Option<(usize, Pos2)>,
     /// Put the cursor here (char index) on the next frame and scroll to it.
     pub pending_cursor: Option<usize>,
+    /// With `pending_cursor`: the end (char index) of a selection that starts there, so the text it covers is marked (EDIT-152).
+    pub pending_mark_end: Option<usize>,
     /// The next scroll to `pending_cursor` puts its line at the top of the view (a heading link, LINK-015).
     pub scroll_to_top: bool,
     /// Draw the numbers of the headings (LINK-014, CFG-042): the setting; a note's front matter overrides it.
@@ -747,6 +796,12 @@ pub struct NoteEditor {
     bar: crate::format_bar::FormatBar,
     /// A toolbar command to do to the text at the start of the next frame of the editor (EDIT-027)
     format_request: Option<crate::format::Cmd>,
+    /// The thesis bar under the formatting toolbar (EDIT-130)
+    thesis_bar: crate::thesis_bar::ThesisBar,
+    /// A thesis-bar change to do to the text at the start of the next frame, with the selection it was asked on (EDIT-131)
+    thesis_request: Option<(crate::thesis_bar::edit::Op, Range<usize>)>,
+    /// The change the formula builder's Insert made to the text of the note, done at the start of the next frame (EDIT-150)
+    formula_request: Option<crate::formula_builder::Edit>,
     /// The selection (char indices, as the text box has them) when the editor last had the keyboard:
     /// a press on the toolbar takes the keyboard away, and the text box then drops its selection
     last_selection: Option<(usize, usize)>,
@@ -791,6 +846,7 @@ impl NoteEditor {
             cite_cache: Default::default(),
             peeked: None,
             pending_cursor: None,
+            pending_mark_end: None,
             scroll_to_top: false,
             numbered_headings: false,
             request_focus: false,
@@ -827,6 +883,9 @@ impl NoteEditor {
             cursor_seen: None,
             bar: Default::default(),
             format_request: None,
+            thesis_bar: Default::default(),
+            thesis_request: None,
+            formula_request: None,
             last_selection: None,
             fm_seen: None,
             keep_selection: None,
@@ -950,6 +1009,67 @@ impl NoteEditor {
         }
     }
 
+    /// Draw the thesis bar (EDIT-130) under the formatting toolbar; the request a click made. While a table cell is
+    /// edited in the grid the bar works on the text of the cell, where only the formula button is on (EDIT-150).
+    pub fn thesis_toolbar(&mut self, ui: &mut Ui, text: &str, in_book: bool, captions_in: Option<crate::thesis_bar::TopNote>, look: crate::thesis_bar::Look) -> Option<crate::thesis_bar::Request> {
+        let in_cell = self.grid.cell.is_some();
+        let (shown, sel) = match &self.grid.cell {
+            Some(c) => (c.buf.as_str(), c.selection_bytes()),
+            None => (text, self.selection_bytes(ui.ctx(), text)),
+        };
+        let info = crate::thesis_bar::Info { text: shown, sel, cell: in_cell, in_book, note: text, captions_in };
+        let bar = ui.scope(|ui| self.thesis_bar.show(ui, &info, look));
+        // a press on this bar does not end the editing of the cell either
+        let pressed = ui.input(|i| i.pointer.any_down() || i.pointer.any_released());
+        self.grid.hold |= in_cell && pressed && (ui.rect_contains_pointer(bar.response.rect) || egui::Popup::is_any_open(ui.ctx()));
+        bar.inner
+    }
+
+    /// The key of a menu of the thesis bar (KEY-015): it opens; greyed out in a cell.
+    pub fn key_thesis_menu(&mut self, menu: crate::thesis_bar::Menu) {
+        if self.grid.cell.is_none() {
+            self.thesis_bar.open(menu);
+        }
+    }
+
+    /// Whether a table cell is edited in the grid (the thesis bar's buttons but the formula one are off then).
+    pub fn in_cell(&self) -> bool {
+        self.grid.cell.is_some()
+    }
+
+    /// The selection a button of the thesis bar was pressed on, as bytes of the note: where its question's answer goes.
+    pub fn button_selection(&self, ctx: &egui::Context, text: &str) -> Range<usize> {
+        self.selection_bytes(ctx, text)
+    }
+
+    /// Where the formula builder opens: the formula at the cursor of the note, or of the table cell being edited (EDIT-150).
+    pub fn formula_place(&self, ctx: &egui::Context, text: &str) -> crate::formula_builder::Place {
+        use crate::formula_builder::{Place, Target};
+        match &self.grid.cell {
+            Some(c) => Place::at(Target::Cell { table: c.table, row: c.row, col: c.col }, &c.buf, c.selection_bytes()),
+            None => Place::at(Target::Note, text, self.selection_bytes(ctx, text)),
+        }
+    }
+
+    /// Do a change of the thesis bar to the note's text at the next frame, as one undo step (EDIT-131); `at` is the selection it was asked on.
+    pub fn thesis_op(&mut self, op: crate::thesis_bar::edit::Op, at: Range<usize>) {
+        self.thesis_request = Some((op, at));
+    }
+
+    /// The Insert of the formula builder (EDIT-150): in the note it is done at the next frame as one undo step; in a cell
+    /// the cell's text is replaced (the cell stays edited when it still is).
+    pub fn insert_formula(&mut self, ctx: &egui::Context, e: crate::formula_builder::Edit) {
+        use crate::formula_builder::Target;
+        match e.target.clone() {
+            Target::Note => self.formula_request = Some(e),
+            Target::Cell { table, row, col } => {
+                self.grid.set_cell_text(ctx, self.id, (table, row, col), &e.result, e.range.start + e.with.len());
+                self.table_edit = Some((table, crate::table::Change::Cell { row, col, text: e.result }));
+            }
+        }
+        ctx.request_repaint();
+    }
+
     /// Does the note's text (or the cell being edited) have the keyboard, or does no text field
     /// have it? Then the Alt keys of the note view are for the note (KEY-014).
     pub fn owns_keyboard(&self, ctx: &egui::Context) -> bool {
@@ -962,9 +1082,20 @@ impl NoteEditor {
         self.request_focus = true;
         let sel = self.selection_bytes(ui.ctx(), text);
         let Some((new, r)) = crate::format::apply(cmd, text, sel) else { return false };
+        self.commit(ui, text, new, r, hist);
+        true
+    }
+
+    /// Put `new` in place of the text as one undo step, with `r` (bytes of `new`) selected and the keyboard back in the text box.
+    fn commit(&mut self, ui: &Ui, text: &mut String, new: String, r: Range<usize>, hist: &mut crate::undo::History) {
         hist.checkpoint(text);
         *text = new;
         hist.checkpoint(text);
+        self.select_after_change(ui, text, r);
+    }
+
+    /// Select `r` (bytes) after a change of the text by the program (vim-lite: its cursor goes to the start).
+    fn select_after_change(&mut self, ui: &Ui, text: &str, r: Range<usize>) {
         let (cs, ce) = (markdown::byte_to_char(text, r.start), markdown::byte_to_char(text, r.end));
         let normal = self.vim_enabled && self.vim.mode != crate::vim::Mode::Insert;
         // normal mode has a cursor, not a selection
@@ -975,6 +1106,31 @@ impl NoteEditor {
             self.vim.reset(text, cs);
             self.vim_apply_cursor(ui, text);
         }
+    }
+
+    /// Do a change of the thesis bar (EDIT-131, EDIT-132) as one undo step. A change that leaves the text as it is (the jump to an
+    /// existing block) only moves the selection. True when the text changed.
+    fn apply_thesis(&mut self, ui: &Ui, text: &mut String, op: &crate::thesis_bar::edit::Op, sel: Range<usize>, hist: &mut crate::undo::History) -> bool {
+        self.request_focus = true;
+        let Some((new, r)) = crate::thesis_bar::edit::apply(op, text, sel) else { return false };
+        if new == *text {
+            self.select_after_change(ui, text, r);
+            return false;
+        }
+        self.commit(ui, text, new, r, hist);
+        true
+    }
+
+    /// The Insert of the formula builder in the note (EDIT-150): one undo step, the cursor behind the formula.
+    fn apply_formula(&mut self, ui: &Ui, text: &mut String, e: &crate::formula_builder::Edit, hist: &mut crate::undo::History) -> bool {
+        self.request_focus = true;
+        if e.range.end > text.len() || !text.is_char_boundary(e.range.start) || !text.is_char_boundary(e.range.end) {
+            return false;
+        }
+        let mut new = text.clone();
+        new.replace_range(e.range.clone(), &e.with);
+        let at = e.range.start + e.with.len();
+        self.commit(ui, text, new, at..at, hist);
         true
     }
 
@@ -1684,6 +1840,18 @@ impl NoteEditor {
                 self.refresh_links(text, vault, rel);
             }
         }
+        if let Some((op, at)) = self.thesis_request.take() {
+            if self.apply_thesis(ui, text, &op, at, undo.of(rel)) {
+                changed = true;
+                self.refresh_links(text, vault, rel);
+            }
+        }
+        if let Some(e) = self.formula_request.take() {
+            if self.apply_formula(ui, text, &e, undo.of(rel)) {
+                changed = true;
+                self.refresh_links(text, vault, rel);
+            }
+        }
 
         // the selection a toolbar command left: the text box drops it while it has no keyboard
         if let Some(((a, b), left)) = self.keep_selection {
@@ -1786,7 +1954,11 @@ impl NoteEditor {
 
         if let Some(c) = self.pending_cursor {
             let mut state = egui::text_edit::TextEditState::load(ui.ctx(), self.id).unwrap_or_default();
-            state.cursor.set_char_range(Some(CCursorRange::one(CCursor::new(c))));
+            let range = match self.pending_mark_end.take() {
+                Some(end) => CCursorRange::two(CCursor::new(c), CCursor::new(end)),
+                None => CCursorRange::one(CCursor::new(c)),
+            };
+            state.cursor.set_char_range(Some(range));
             state.store(ui.ctx(), self.id);
             ui.ctx().memory_mut(|m| m.request_focus(self.id));
             // a note opened just now may not have the keyboard in the first frame: ask again
@@ -1833,6 +2005,11 @@ impl NoteEditor {
         let card_h = if fold.shows_card() { crate::properties_ui::card_height(ui, text, vault, rel, max_w) } else { None };
         // the raw lines of the markdown preview (EDIT-016, EDIT-017); embeds on them are raw too
         let preview = self.live_preview.then(|| self.preview_lines(ui, text));
+        // the formula SVGs among the embeds: the preview draws their TeX as math, never the picture (EDIT-146)
+        let svg_embeds = if preview.is_some() { crate::math::svg::embeds_of(&self.cache.links, |t| vault.resolve(t, Some(rel)).map(|r| vault.abs(&r))) } else { Default::default() };
+        let _formula_scope = crate::math::svg::Scope::set(svg_embeds.clone());
+        let (embed_keys, embed_tex): (Vec<_>, Vec<_>) =
+            self.cache.links.iter().filter(|(l, ok)| l.embed && *ok).filter_map(|(l, _)| svg_embeds.get(&l.target).map(|f| ((text[l.range.clone()].to_string(), 0.0), (f.tex.clone(), f.display)))).unzip();
         // the tables away from the cursor are drawn as grids (EDIT-024); their text is hidden
         let mut tables: Vec<Shown> = Vec::new();
         if let Some(raw) = &preview {
@@ -2014,7 +2191,10 @@ impl NoteEditor {
             let settled = crate::fonts::settled(ctx);
             let marks = cite_cache.get(s, &thesis);
             let cite_ranges = cite::ranges(&marks);
+            let embeds: Vec<EmbedFormula> =
+                remap_images(s, &embed_keys).into_iter().map(|(range, _, n)| EmbedFormula { block: !crate::reader::embed_is_in_a_line(s, &range), tex: embed_tex[n].0.clone(), display: embed_tex[n].1, range }).collect();
             let key = crate::editor_cache::LayoutKey {
+                embeds,
                 cites: crate::fold_ui::hash_of(&format!("{cite_ranges:?}")),
                 text: s.to_string(),
                 links: links_key,
@@ -2045,7 +2225,7 @@ impl NoteEditor {
                         .collect::<Vec<_>>();
                     &fresh
                 };
-                let (mut job, formulas) = formats.highlight_marked(s, use_links, &cite_ranges, fonts, &key.ranges, preview.clone());
+                let (mut job, formulas) = formats.highlight_marked(s, use_links, Marked { cites: &cite_ranges, embeds: &key.embeds }, fonts, &key.ranges, preview.clone());
                 let numbers = make_room_for_numbers(ui, &mut job, fonts, numbered_default, preview.as_ref());
                 job.wrap.max_width = wrap_width;
                 let galley = ctx.fonts_mut(|f| f.layout_job(job));
@@ -2112,6 +2292,11 @@ impl NoteEditor {
         };
         paint_numbers(ui, &number_marks.borrow(), (&output.galley, &index), output.galley_pos, &hidden_bytes);
         paint_math(ui, &formula_marks.borrow(), &output.galley, output.galley_pos, resp);
+        // a right click on a formula opens its menu (EDIT-151): at the press, the text box moves its cursor there and the line shows its text then
+        let right_click = ui.input(|i| i.pointer.button_pressed(egui::PointerButton::Secondary).then(|| i.pointer.interact_pos()).flatten()).filter(|p| resp.rect.contains(*p) && ui.ctx().layer_id_at(*p) == Some(ui.layer_id()));
+        if let Some(hit) = right_click.and_then(|p| math_mark_hit(&formula_marks.borrow(), &output.galley, output.galley_pos, resp.rect.right(), p).map(|h| (p, h))) {
+            crate::formula_menu::open(ui.ctx(), hit.0, rel, hit.1);
+        }
         paint_page_breaks(ui, &output.galley, output.galley_pos, resp.rect.right(), preview.as_ref());
         let task_boxes = crate::task_box::paint_in_galley(&ui.painter().with_clip_rect(ui.clip_rect()), (&output.galley, &index), output.galley_pos);
         if let Some(r) = output.cursor_range.filter(|_| resp.has_focus() && self.keep_selection.is_none() && !holding) {
@@ -2258,6 +2443,9 @@ impl NoteEditor {
                 let origin = output.galley_pos + Vec2::new(c.min.x, c.min.y + 1.0);
                 let t = &tables[g.key];
                 crate::table::paint(&painter, origin, &t.laid);
+                if let Some((p, hit)) = right_click.and_then(|p| crate::reader::table_math_hit(&t.laid, origin, p, &crate::table::byte_range(&now_text, &t.block.lines)).map(|h| (p, h))) {
+                    crate::formula_menu::open(ui.ctx(), p, rel, hit);
+                }
                 let shown = crate::table_grid::Shown { id: self.id, ordinal: g.ordinal, origin, laid: &t.laid, table: &t.block.table, meta: &t.block.meta, cells: t.cells };
                 self.grid.show(ui, &shown);
                 self.table_buttons(ui, origin, &t.laid, g.ordinal, &t.block.meta, t.cells);
@@ -5580,6 +5768,25 @@ mod tests {
     fn format_of<'a>(job: &'a LayoutJob, text: &str, needle: &str) -> &'a TextFormat {
         let at = text.find(needle).unwrap_or_else(|| panic!("{needle} is not in the text"));
         &job.sections.iter().find(|s| s.byte_range.start.0 <= at && at < s.byte_range.end.0).unwrap().format
+    }
+
+    // spec: EDIT-156
+    #[test]
+    fn edit_156_a_comment_is_dimmed_in_the_editor_and_the_text_is_not_changed() {
+        let text = "plain %%a [[Link]] #tag **bold**%% after\n%%\nover\n\nblank lines\n%%\n`%%code%%` and %% open\n";
+        let links = markdown::find_links(text).into_iter().map(|l| (l, true)).collect::<Vec<_>>();
+        assert!(links.is_empty(), "a link in a comment is no link");
+        let job = highlight(text, &links, 15.0);
+        assert_eq!(job.text, text, "the text is the note's text");
+        let faint = theme::palette().faint;
+        for inside in ["a [[Link]]", "#tag", "bold", "over", "blank lines"] {
+            let f = format_of(&job, text, inside);
+            assert_eq!(f.color, faint, "{inside} is dimmed");
+            assert!(f.background == Color32::TRANSPARENT, "{inside} has no mark");
+        }
+        for outside in ["plain", "after", "`%%code%%`", "and", "open"] {
+            assert_ne!(format_of(&job, text, outside).color, faint, "{outside} is not dimmed");
+        }
     }
 
     // spec: LINK-014, CFG-042

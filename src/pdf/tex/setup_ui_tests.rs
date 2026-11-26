@@ -212,6 +212,26 @@ fn the_templates_step_offers_its_choices_and_imports_with_progress() {
     let _ = std::fs::remove_dir_all(src);
 }
 
+// spec: TEX-017, TEX-051
+#[test]
+fn tex_051_the_templates_step_offers_the_thesis_set_without_a_download_and_the_logo_step_needs_nothing() {
+    let mut t = T::new("su-thesis", usable());
+    open(&mut t, None);
+    for want in ["A thesis outside the TU Darmstadt (KOMA-Script)", "Shale's own templates for a thesis (book or report): no download, no logo needed."] {
+        assert!(t.shows(want), "{want:?} in {:?}", t.painted());
+    }
+    t.click("A thesis outside the TU Darmstadt (KOMA-Script)");
+    assert_eq!(t.app.tex.setup.choice, Choice::Thesis);
+    t.click("Import");
+    t.wait_for_job();
+    t.hl.frames(&mut t.app, 3);
+    assert_eq!(t.app.tex.chosen_set().map(|s| s.id.as_str()), Some("thesis"), "{:?}", t.painted());
+    assert!(t.shows("Using “Thesis (KOMA-Script)” ✓") && t.dir.join("templates/tex/thesis/kinds/thesis-report.toml").is_file(), "{:?}", t.painted());
+    t.click("Next");
+    assert_eq!(step(&t), Step::Logo);
+    assert!(t.shows("“Thesis (KOMA-Script)” needs no logo ✓"), "{:?}", t.painted());
+}
+
 // spec: TEX-017
 #[test]
 fn a_running_import_shows_progress_and_cancel() {
@@ -422,9 +442,9 @@ fn set_of_entry(t: &T, id: &str) -> PathBuf {
     dir
 }
 
-// spec: TEX-068
+// spec: TEX-082
 #[test]
-fn tex_068_the_templates_step_offers_every_entry_of_the_catalogue_and_imports_the_chosen_one() {
+fn tex_082_the_templates_step_offers_every_entry_of_the_catalogue_and_imports_the_chosen_one() {
     let mut t = T::new("su-catalogue", usable());
     open(&mut t, None);
     assert_eq!(step(&t), Step::Templates);
@@ -448,9 +468,9 @@ fn tex_068_the_templates_step_offers_every_entry_of_the_catalogue_and_imports_th
     assert!(t.app.tex.chosen_set().is_none(), "a cancelled import chooses nothing");
 }
 
-// spec: TEX-068
+// spec: TEX-082
 #[test]
-fn tex_068_the_accent_is_asked_in_the_words_of_the_set() {
+fn tex_082_the_accent_is_asked_in_the_words_of_the_set() {
     let mut t = T::new("su-accent-words", usable());
     let dir = set_of_entry(&t, "hsh-thesis");
     std::fs::write(dir.join("settings.toml"), "accent = \"4\"\nlogo = \"x.pdf\"\n").unwrap();
@@ -467,9 +487,9 @@ fn tex_068_the_accent_is_asked_in_the_words_of_the_set() {
     assert_eq!(load_settings(&dir).unwrap().accent, "2", "the value goes into the settings, where the kinds' {{accent}} reads it");
 }
 
-// spec: TEX-068
+// spec: TEX-082
 #[test]
-fn tex_068_a_set_that_does_not_use_the_accent_does_not_ask_for_it() {
+fn tex_082_a_set_that_does_not_use_the_accent_does_not_ask_for_it() {
     let mut t = T::new("su-accent-none", usable());
     set_of_entry(&t, "tudothesis");
     open(&mut t, Some(Step::Details));

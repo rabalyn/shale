@@ -164,6 +164,27 @@ fn site_070_the_exported_tree_builds_and_the_pages_show_what_the_notes_say() {
     assert!(plan.contains("href=\"/%C3%BCn%C3%AF-note/\">Ünï Note</a>"), "{plan}");
 }
 
+// spec: SITE-084
+#[test]
+fn site_084_a_formula_svg_is_an_image_sized_from_its_descent_inline_and_a_centred_block_alone() {
+    if !hugo_here() {
+        return;
+    }
+    let f = Fixture::with("hugo-formula", "\"all_notes\": true", &[("N.md", "In a line ![[f.svg]] sits.\n\n![[f.svg]]\n")]);
+    let svg = crate::math::svg::write(r"\frac{a}{b}", true, "N.md").unwrap();
+    f.bytes("f.svg", &svg);
+    let info = crate::math::svg::read(&svg).unwrap();
+    let (public, _) = build(&f);
+    let page = html(&public, "n");
+    let em = |v: f32| format!("{v:.4}");
+    assert!(
+        page.contains(&format!("<img class=\"formula\" src=\"/media/files/f.svg\" alt=\"\\frac{{a}}{{b}}\" style=\"vertical-align: -{}em; height: {}em\" loading=\"lazy\">", em(info.descent), em(info.height))),
+        "inline: on the baseline by its descent: {page}"
+    );
+    assert!(page.contains(&format!("<img class=\"formula block\" src=\"/media/files/f.svg\" alt=\"\\frac{{a}}{{b}}\" style=\"height: {}em\" loading=\"lazy\">", em(info.height))), "alone: a block: {page}");
+    assert_eq!(std::fs::read(public.join("media/files/f.svg")).unwrap(), svg, "the file is copied as it is");
+}
+
 // spec: SITE-020
 #[test]
 fn site_020_every_heading_link_lands_on_an_anchor_that_hugo_made() {

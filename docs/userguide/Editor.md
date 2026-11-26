@@ -156,6 +156,7 @@ embed (it opens the `[!` file picker of [[Notes and links]]); and "Clear formatt
   Settings → Keybindings (scope Note view); on macOS they have no key until you set one.
 - Settings → Editor → Editing, "Show formatting toolbar" turns the toolbar off; "Toolbar button size"
   makes its buttons bigger or smaller (80 % to 200 %, 110 % by default).
+- For a thesis a second row can be switched on under the toolbar: [[#The thesis bar]].
 
 # Colours
 
@@ -236,6 +237,12 @@ Shale typesets formulas itself, with the bundled font STIX Two Math (SIL Open Fo
 
 With the Markdown preview on, a formula takes the place of its TeX; the line with the cursor shows the TeX, as with every other markup (the TeX stays in the note, so the cursor, selection and search work on it). The same formulas are drawn in the [[Reading view]], in table cells, in the headings of the outline and in the [[PDF]] export. A formula Shale cannot typeset (an unknown command, braces that do not match, `\left` without `\right`, more than 64 levels of nesting or more than 10 000 characters) stays as its TeX in the code style, and the reason shows when you point at it. Word files imported with pandoc bring their formulas as `$…$` and `$$…$$` (see [[Import]]).
 
+## A formula as an SVG file
+
+(The [[Formulas and the formula builder]] note shows how to make and change one with the formula builder.)
+
+A formula can also be a **formula SVG**: a picture file in the vault that other programs (a slide, a web page, a drawing program) show as a picture and that holds its TeX inside, so Shale can read it again. It is embedded like a picture, `![[261125_Thesis formula 1.svg]]`, and its file lives in the media folder, named after the note it was made in and a number (`z_media/2026/11/261125_Thesis formula 1.svg`; a long note name is cut, the ` formula 1.svg` never). Shale does not draw the picture: the preview, the [[Reading view]], table cells and the outline typeset the TeX stored in the file, as for `$…$`, in the colour of the theme and sharp at any size. An embed in a line of text sits on the line's baseline; an embed alone on its line is a display formula, centred. The line with the cursor shows the embed as text, as it does for every embed. When the file changes (another program, a sync tool, Shale itself) the formula is shown as the file now says. An SVG that holds no formula of Shale's (a picture from elsewhere, or a formula that Shale cannot typeset) is nothing special to Shale: it stays the link it was. Exports use the TeX and not the picture: the [[PDF]] draws it as vector glyphs, the LaTeX export writes it as math, the Word export hands it to pandoc as math (Word math, which you can edit in Word) and the published site copies the picture and sets it on the baseline of the line.
+
 # The bibliography of a thesis
 
 For a thesis or a paper, a note can name a **bibliography**: a BibLaTeX or BibTeX `.bib` file in the vault, as
@@ -307,6 +314,49 @@ follow in the next parts of thesis writing.
   nobody has, a label used twice and citations without a bibliography are warnings of the export, and what does not
   resolve is printed as written. The [[Import#Export to Word]] of a note takes the same syntax: pandoc formats the
   citations (`--citeproc`, with the same style as the PDF), Shale writes the numbers, captions and references. A book of several notes is exported as one document in a later phase.
+
+# The thesis bar
+
+![[thesis-bar.png]]
+
+A second row of buttons under the [[#Formatting toolbar]] for the syntax above. It is **off by default** and takes no room
+until it is on; no button of the formatting toolbar moves. It is shown when
+
+- the setting **Show thesis toolbar** (Settings → Editor → Editing, `thesis_toolbar`) is on, for every note,
+- the note has `bibliography:`, `thesis-part:`, `float-numbering:` or `latex-template:` in its properties (in a book:
+  the folder's note has one), or
+- you switched it on for this tab: the entry **Thesis tools** of the note's ⋯ menu, or the action `note.thesis_bar`.
+  That is not saved.
+
+With **Show formatting toolbar** off it is hidden too, as in the reading view. Its buttons are as big as the toolbar's
+(**Toolbar button size**) and work on the note, one undo step each, with the keyboard staying in the text:
+
+- **`[@]` Insert citation** opens a list of the keys of the bibliography (author, year, title; type to filter, ↑ ↓ and
+  Enter) and writes `[@key]` at the cursor, or adds `; @key` inside a group the cursor is in. A selection like `p. 12`
+  is written after the key. Without a bibliography it says so and opens Settings.
+- **`@¶` Insert reference** lists the labels of the note (of the whole book in a book) with their word, number and
+  caption and writes `@fig:results`; the box **Number only** writes `[-@fig:results]`.
+- **`{#}` Label** is on when the cursor is on a figure (an embed on a line of its own), a table, a `$$` equation or a
+  heading that has no label yet. It asks for an id (suggested from the caption or the heading, and refused when the
+  document has it) and writes `{#fig:id}`, `: Caption {#tbl:id}`, `{#eq:id}` or `{#sec:id}` where they belong.
+- **Insert** puts a marker line (`<!-- shale: bibliography -->`, `list-of-figures`, `list-of-tables`,
+  `list-of-abbreviations`, `list-of-glossary`; one of each, a marker the note has is greyed out) or a block
+  **Abbreviations** or **Glossary** with an example line after the cursor's line. A block that is there already is
+  jumped to.
+- **Part** marks the note as an abstract, a declaration, a preface, an appendix or a chapter: in a note of a book it
+  sets `thesis-part:` (Chapter takes it off), in a single note the class `{.abstract}` and the like on the heading the
+  cursor is on.
+- **Captions** sets `table-caption:` and `figure-caption:` of the note to above, below, or the default (the property
+  is taken out). In a chapter of a book it changes the folder's top note, whose properties count for every chapter; the
+  menu says which note that is.
+- **Σ Formula…** opens the **Formula builder** on the formula at the cursor, on the embed of a formula SVG there, or on
+  a new one. A table cell you edit in the grid takes it too, and then it works on the cell; the other buttons are
+  greyed out in a cell. The builder has a TeX field with a live preview, symbol palettes, structure buttons and two
+  inserts, as LaTeX (`$…$`) or as a formula SVG; see [[Formulas and the formula builder]].
+
+Every button is a definable action in Settings → Keybindings (scope Note view): `note.cite`, `note.reference`,
+`note.label`, `note.thesis_insert`, `note.thesis_part`, `note.thesis_captions` and `note.formula`, with no key at first
+(see [[Keyboard shortcuts]]); once bound, the key shows as a badge at the button while Alt is held.
 
 # Code
 

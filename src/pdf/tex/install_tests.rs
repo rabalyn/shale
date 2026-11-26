@@ -631,9 +631,9 @@ wr("$dir/bin/$plat/biber", "#!/bin/sh\nexit 0\n");
         assert!(install_missing(&env(&f.dir.join("empty"), &repo), &["geometry".to_string()], &Handle::default(), &|| {}).unwrap_err().contains("no TeX Live programs"));
     }
 
-    // spec: TEX-069
+    // spec: TEX-083
     #[test]
-    fn tex_069_the_packages_of_the_catalogue_may_be_installed_and_nothing_else() {
+    fn tex_083_the_packages_of_the_catalogue_may_be_installed_and_nothing_else() {
         let f = Fake::new("install-catalogue");
         let data = lacking_geometry(&f);
         let (repo, _) = serve(vec![]);

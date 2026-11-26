@@ -61,7 +61,7 @@ pub(super) fn fields(pairs: &[(&str, &str)]) -> BTreeMap<String, String> {
 }
 
 /// Write a note as a kind of the tuda set; the note is `Plan.md` of a vault that has `files` too.
-fn doc_with(text: &str, kind_id: &str, opts: &ExportOptions, given: &[(&str, &str)], files: &[(&str, &[u8])]) -> Result<Document, String> {
+pub(super) fn doc_with(text: &str, kind_id: &str, opts: &ExportOptions, given: &[(&str, &str)], files: &[(&str, &[u8])]) -> Result<Document, String> {
     let (v, dir) = temp_vault("doc", &[&[("Plan.md", text.as_bytes())][..], files].concat());
     let set = tuda_set(SetSettings { accent: "9c".into(), ..SetSettings::default() });
     let out = write(&Request { vault: &v, rel: Path::new("Plan.md"), text, opts, set: &set, kind: kind(&set, kind_id), fields: &fields(given), fonts: None });
@@ -74,7 +74,7 @@ pub(super) fn doc(text: &str, kind_id: &str) -> String {
 }
 
 /// The body of a document without the anchors of its headings (TEX-032, which has tests of its own).
-fn body_of(tex: &str) -> String {
+pub(super) fn body_of(tex: &str) -> String {
     let body = tex.split_once("\\begin{document}\n").unwrap().1.trim_end_matches("\\end{document}\n");
     without_anchors(body)
 }
@@ -1253,4 +1253,17 @@ fn tex_055_an_export_started_before_the_font_scan_is_in_still_gets_the_fonts_of_
     assert_eq!(out.files.len(), 4);
     assert!(out.warnings.is_empty(), "{:?}", out.warnings);
     let _ = std::fs::remove_dir_all(dir);
+}
+
+// spec: TEX-067
+#[test]
+fn tex_067_a_comment_is_not_in_the_tex_but_a_percent_sign_in_code_is() {
+    let note = "## S\n\nVisible %%INLINESECRET%% text\n\n%%\nBLOCKSECRET\n\nmore BLOCKSECRET\n%%\n\n- item %%LISTSECRET%% kept\n\n`%%CODESPAN%%`\n\n```\n%%CODEFENCE%%\n```\n\nTail %% UNCLOSED\n";
+    let b = body_of(&doc_with(note, "pub", &ExportOptions::for_note(), &[("author", "A")], &[]).unwrap().tex);
+    for gone in ["INLINESECRET", "BLOCKSECRET", "LISTSECRET"] {
+        assert!(!b.contains(gone), "{gone} is in the TeX: {b}");
+    }
+    for kept in ["Visible", "kept", "CODESPAN", "CODEFENCE", "UNCLOSED"] {
+        assert!(b.contains(kept), "{kept} is not in the TeX: {b}");
+    }
 }

@@ -70,6 +70,8 @@ pub struct LayoutKey {
     pub scope: HashSet<String>,
     /// the raw lines of the preview, none when it is off
     pub raw: Option<Range<usize>>,
+    /// the formula SVGs among the embeds, drawn as math by the preview (EDIT-146)
+    pub embeds: Vec<crate::editor::EmbedFormula>,
     /// the rows the embeds, tables and folds change: byte range and height
     pub ranges: Vec<(Range<usize>, f32)>,
     /// [`crate::syntax::generation`] for a text with a fenced code block, else 0: a layout with plain code is made
@@ -180,6 +182,7 @@ mod tests {
             cites: 0,
             scope: HashSet::new(),
             raw: Some(0..1),
+            embeds: vec![],
             ranges: vec![(0..1, 0.0)],
             syntax_gen: 0,
             palette_gen: 0,

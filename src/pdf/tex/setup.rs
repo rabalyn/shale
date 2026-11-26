@@ -74,10 +74,12 @@ pub enum Return {
 pub enum Choice {
     /// A set that is in the vault already (its folder name).
     Existing(String),
-    /// An entry of the catalogue (its id, TEX-066): the tested version of a university's templates.
+    /// An entry of the catalogue (its id, TEX-080): the tested version of a university's templates.
     Catalogue(String),
     /// The newest version from CTAN.
     Ctan,
+    /// Shale's own thesis set of KOMA-Script (TEX-051).
+    Thesis,
     /// A `.zip`, `.tar.gz` or folder (the path is in `TexSetup::file`).
     File,
     /// A GitHub repository (`TexSetup::github_url` and `github_ref`).
@@ -420,6 +422,7 @@ impl TexState {
                 None => return,
             },
             Choice::Ctan => What::Ctan,
+            Choice::Thesis => What::Thesis,
             Choice::File => What::Local(expand_home(&self.setup.file)),
             Choice::Github => What::Github { url: self.setup.github_url.clone(), reference: self.setup.github_ref.clone() },
         };
