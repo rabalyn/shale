@@ -68,24 +68,41 @@ impl Drop for W {
 fn without_a_vault_the_start_dialog_offers_open_and_create() {
     let w = W::new();
     assert!(w.app.vault.is_none());
-    for t in ["Shale", "Open a folder as vault", "Open folder", "Create vault with sample notes", "Create empty vault"] {
+    for t in ["Shale", "Open a folder as vault", "Open folder", "Create vault with sample notes", "Create empty vault", "Open user guide"] {
         assert!(w.painted(t).is_some(), "“{t}” is on the start dialog");
     }
     assert!(w.painted("Your vaults").is_none(), "no known vaults, no heading");
 }
 
-// spec: VAULT-021
+// spec: VAULT-021, DEV-020
 #[test]
-fn a_typed_folder_is_created_with_sample_notes_and_opened() {
+fn a_typed_folder_is_created_with_the_user_guide_as_sample_vault_and_opened() {
     let mut w = W::new();
     let vault = w.dir.join("my vault");
     w.type_path(&vault.to_string_lossy());
     w.click_text("Create vault with sample notes");
     w.settle();
-    assert!(vault.join("Welcome.md").is_file(), "the sample notes were written");
+    for (rel, bytes) in crate::userguide::EMBEDDED {
+        assert_eq!(&std::fs::read(vault.join(rel)).unwrap(), bytes, "{rel} is the guide's");
+    }
+    assert!(!vault.join("Welcome.md").exists(), "the old sample notes are gone");
     assert_eq!(w.app.vault.as_ref().map(|v| v.root.clone()), Some(vault.clone()), "the vault is open");
     assert!(w.painted("Open a folder as vault").is_none(), "the start dialog is gone");
     assert_eq!(w.app.cfg.vaults.entries().first().map(|e| e.path.clone()), Some(vault.clone()), "and it is the first of the known vaults");
+}
+
+// spec: VAULT-021, DEV-020
+#[test]
+fn vault_021_the_open_user_guide_button_opens_the_guide() {
+    let mut w = W::new();
+    let root = w.dir.join("data");
+    w.app.guide = crate::userguide::Places { files: crate::userguide::tests::SAMPLE, root: Some(root.clone()) };
+    w.click_text("Open user guide");
+    w.settle();
+    let copy = crate::userguide::copy_dir(&root, env!("CARGO_PKG_VERSION"));
+    assert_eq!(w.app.vault.as_ref().map(|v| v.root.clone()), Some(copy.clone()), "the copy is the open vault");
+    assert!(copy.join("Start here.md").is_file());
+    assert!(w.app.cfg.vaults.entries().is_empty(), "the guide is not one of the known vaults");
 }
 
 // spec: VAULT-021

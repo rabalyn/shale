@@ -634,13 +634,13 @@ Every layer of every system as a picture is in [KEYMAP.md](KEYMAP.md); the same 
 - A **board is a note** with `type: board` in its front matter, so it stays searchable, linkable and readable in other
   apps. Its lanes are `##` headings; under a heading `query:` (the query language of the search: `AND`, `OR`, `NOT`,
   `#tag`, `status:doing`, `due:`, `path:`), `sort:` (`priority desc, due asc`), `drop:` (`status: doing`) and
-  `done: true` lines, and `- [[Note]]` lines that pin cards in that order (a file name with `#`, `^`, `|` or brackets is pinned as a link with its path, and a pin that finds no note is named in its lane, #637). `cards: every-lane` shows a card in every lane
+  `done: true` and `cards: shared` (a lane that shows every match and takes no card from the other lanes, #726) lines, and `- [[Note]]` lines that pin cards in that order (a file name with `#`, `^`, `|` or brackets is pinned as a link with its path, and a pin that finds no note is named in its lane, #637). `cards: every-lane` shows a card in every lane
   it matches (else it is in the first), `card-shows: due, status, priority, tags` chooses the chips of the cards. Lines
   the board does not know stay as they are, and a hand edit of the file changes the view.
 - **Space b** (`main.boards`, definable) opens the boards, a main-area tab with a strip of every board of the vault and
   **+ New board**, which writes a note with one starter lane. Lanes are added, renamed, moved and deleted in the view
   (**⋯** menu of the lane), which rewrites the file; a double click on a lane's heading opens its settings: the filter and
-  sort form of the search, the `drop:` property and "Cards here are done".
+  sort form of the search, the `drop:` property, "Cards here are done" and "Shared".
 - A lane fills itself from its query on the background search worker, so the window keeps drawing; when a note changes
   only the lanes it can change ask again. A lane whose query is wrong shows the reason in its heading and stays empty.
 - A **card** is a note (or a drawing, with its picture) with chips: the due date (red when past), the status, the
@@ -778,7 +778,13 @@ The settings stay open until closed (✕, Esc or the ⋯ button; a click outside
   The guide is built into the program, which unpacks it once per version into its data folder (a
   copy you edited is not overwritten) and opens it at "Start here". This works in every build on
   every system; the release also has it as `shale-userguide-<version>.zip` and, to print or read
-  anywhere, as one PDF, `shale-userguide-<version>.pdf`.
+  anywhere, as one PDF, `shale-userguide-<version>.pdf`. The start screen has the same as a button,
+  **Open user guide**, and the sample vault ("Create vault with sample notes", the box of Create…) is this
+  guide, unpacked into the folder (DEV-020, VAULT-021). A copy you changed, added to or deleted from is found
+  by the SHA-256 of each file against the built-in table; F1 then asks **Open my copy** (default) or **Restore
+  the original**, which moves your copy aside as `userguide-<version>.edited-<date>` and unpacks the original
+  (DEV-050). Settings → Help also has **Restore user guide…** and **Open user guide in…**, which unpacks the guide
+  into an empty folder you choose and opens it there as a known vault (DEV-051, #687).
 
 ![The right sidebar split into two views: Backlinks above, Calendar below](userguide/z_media/screenshots/sidebar-split.png)
 
@@ -1662,7 +1668,7 @@ Whatever runs longer than a moment says what it does, cannot be started twice an
 - **Vault dropdown** (VAULT-030, VAULT-032 to VAULT-034, VAULT-038, VAULT-039, #583): the vault switcher, a framed dropdown button always at the bottom of the left sidebar (vault icon, name and ▾; an icon of the ribbon while the sidebar is hidden, #693), opens a list of the known vaults, the open one marked, then **Open…** and **Create…**. A click or Enter opens a vault; arrows, Enter and Esc work. A right-click on a vault offers **Rename** (an empty name is refused). Open… and Create… choose the folder with the file picker (PICK-001: the dialog of the system first, else Shale's own picker, ADR-0043); Create takes an empty folder (hidden files do not count; a new path is made), can start with sample notes, and offers to open a folder with content instead. A vault whose folder is missing is greyed out in the list and on the start screen with **Locate…** (pick the new folder, the name stays) and **Forget**, and Shale never makes that folder again by itself. A folder inside a known vault, or around one, is allowed and warned about once. A right-click on a vault also offers **Close** (VAULT-035, VAULT-044, #584): the vault is forgotten (its notes stay) and a question asks whether to remove `.shale/` and `.trash/` too (both off by default; there is no system trash, they are deleted for good; notes and `.git` are never touched). **Close current vault** is the last line of the list and the quick switcher has a "Switch vault" command that shows the list. Closing or switching saves all buffers, waits for a running sync without freezing the window (30 s at most, with Cancel), drops everything of the old vault (VAULT-036, VAULT-037) and keeps mail, calendar and the global settings.
 
   ![The vault switcher and its dropdown](userguide/z_media/screenshots/vault-switcher.png)
-- **Start screen** (VAULT-006, VAULT-022, CFG-083, #686): the setting **Reopen the last vault at start** (Settings → Vault, `reopen_last_vault`, on by default) decides whether Shale opens the vault opened last or always starts on the start screen. Below the box for opening or creating a vault, the start screen lists the known vaults, the one opened last first, each as a link with its name and its folder; one click opens it. A vault whose folder is missing is greyed out with "folder not found" and **Forget**; when it is the vault opened last, a line says "The vault opened last, ‹path›, was not found".
+- **Start screen** (VAULT-006, VAULT-022, CFG-083, #686): the setting **Reopen the last vault at start** (Settings → Vault, `reopen_last_vault`, on by default) decides whether Shale opens the vault opened last or always starts on the start screen. The box has **Open folder**, **Create vault with sample notes** (the sample vault is the user guide, DEV-020), **Create empty vault** and **Open user guide** (the same as F1, #687). Below it, the start screen lists the known vaults, the one opened last first, each as a link with its name and its folder; one click opens it. A vault whose folder is missing is greyed out with "folder not found" and **Forget**; when it is the vault opened last, a line says "The vault opened last, ‹path›, was not found".
 
   ![The start screen with the known vaults](userguide/z_media/screenshots/start-screen.png)
 - **File picker** (PICK-001 to PICK-011, #690, #688, ADR-0043): every place that needs a path asks one picker: Open…, Create… and Locate… for a vault, the library folders, the template sets and logos of the LaTeX export, the attachments of a mail, the place of a PDF, book or Word export (**Browse…**), the start screen (**Choose…**) and the Import dialog (**Add files…**, several files at once, the kinds of the import as filters). It opens the dialog of the system first (the xdg-desktop-portal on Linux, the native one on Windows and macOS; the window keeps drawing), and Shale's own picker where there is none or when **Settings → Vault → Use the system's file dialog** is off. Shale's own picker has a path field, shortcuts (home, Desktop, Documents, Downloads, Pictures, Videos, Music, your vaults, your library folders, the drives or mounted volumes), folders and files, several files, kinds of file and a **New folder** field that makes a folder inside the shown one and uses it (a name Windows would not take is refused with the reason; a name that exists offers **Use that folder**).

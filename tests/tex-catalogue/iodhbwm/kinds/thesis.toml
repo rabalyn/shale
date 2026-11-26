@@ -1,0 +1,83 @@
+# DHBW Mannheim, iodhbwm (scrreprt, load-dhbw-templates). The class prints the bibliography itself only with add-bibliography; Shale writes its own, so the option is left out.
+# # is a \chapter. iodhbwm-shale.sty has the one-argument setters for \dhbwsetup and a \maketitle with the DHBW title page and declaration.
+name = "Projektarbeit"
+description = "Praxisarbeit, Studienarbeit und Bachelorarbeit der DHBW Mannheim (Klasse iodhbwm)"
+mapping = "book"
+class = "iodhbwm"
+options = ["load-dhbw-templates", "mainlanguage={language}"]
+preamble = ["\\usepackage{iodhbwm-shale}"]
+
+[[fields]]
+key = "title"
+label = "Titel"
+command = "DhbwTitle"
+required = true
+
+[[fields]]
+key = "subtitle"
+label = "Zweiter Titel / Untertitel"
+command = "DhbwSecondTitle"
+
+[[fields]]
+key = "author"
+label = "Verfasser:in"
+command = "DhbwAuthor"
+required = true
+
+[[fields]]
+key = "type"
+label = "Art der Arbeit (BA, SA oder PA)"
+command = "DhbwType"
+default = "PA"
+choices = ["BA", "SA", "PA"]
+
+[[fields]]
+key = "matrikelnummer"
+label = "Matrikelnummer"
+command = "DhbwStudentId"
+required = true
+
+[[fields]]
+key = "location"
+label = "Ort"
+command = "DhbwLocation"
+required = true
+
+[[fields]]
+key = "company"
+label = "Ausbildungsbetrieb"
+command = "DhbwCompany"
+required = true
+
+[[fields]]
+key = "course_id"
+label = "Kurs (Kürzel)"
+command = "DhbwCourseId"
+required = true
+
+[[fields]]
+key = "course"
+label = "Studiengang"
+command = "DhbwCourse"
+
+[[fields]]
+key = "supervisor"
+label = "Betreuer:in"
+command = "DhbwSupervisor"
+required = true
+
+[[fields]]
+key = "reviewer"
+label = "Gutachter:in"
+command = "DhbwReviewer"
+
+[[fields]]
+key = "period"
+label = "Bearbeitungszeitraum"
+command = "DhbwPeriod"
+required = true
+
+[[fields]]
+key = "date"
+label = "Abgabedatum"
+command = "DhbwDate"

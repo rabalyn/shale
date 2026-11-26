@@ -1,0 +1,8 @@
+name = "Universitaet Stuttgart: Dissertation"
+version = "b201c76"
+imported_at = "2026-11-25"
+
+[source]
+kind = "github"
+repo = "latextemplates/uni-stuttgart-dissertation-template"
+reference = "b201c76fabe62c2faaa9c7bf11d01891469cb5a3"

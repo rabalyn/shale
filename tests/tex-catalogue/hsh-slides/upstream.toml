@@ -1,0 +1,7 @@
+name = "Hochschule Hannover: Folien"
+repo = "https://github.com/hsh-elc/hsh-latex-templates"
+commit = "650a5804bda34a368c26e7dcce55d42133a52169"
+copy = [["Präsentationen/tex", "tex/praesentationen/tex"], ["Präsentationen/hsh", "tex/praesentationen/hsh"]]
+packages = ["setspace", "glossaries", "mfirstuc", "xfor", "datatool", "tracklang", "listings", "circuitikz", "multirow", "appendixnumberbeamer", "colortbl"]
+expect = "pass"
+notes = "docs/hsh-templates.md: the wrapper hsh-slides.sty loads the template's packages, commands and colours; the faculty is the accent"

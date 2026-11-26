@@ -1,0 +1,18 @@
+% netd-shale.sty: the preamble of thesis.tex / preamble.tex of netd-tud/teaching-thesis-template
+% (the packages the title page and the headings need, without minted, svg, todonotes and the rest)
+% as one package, so that Shale can load it after \documentclass{scrbook}.
+\NeedsTeXFormat{LaTeX2e}
+\ProvidesPackage{netd-shale}[2026/11/25 netd-tud thesis template for Shale]
+\RequirePackage{iftex}
+\RequirePackage{noto}
+\RequirePackage{babel}
+\RequirePackage{isodate}
+\RequirePackage[onehalfspacing]{setspace}
+\RequirePackage{caption}
+\captionsetup{font=normalfont,labelfont=normalfont,labelsep=space}
+\RequirePackage[babel]{microtype}
+\RequirePackage[a4paper,inner=1.5cm,outer=3cm,top=1.5cm,bottom=25mm,includehead,twoside=semi]{geometry}
+\RequirePackage{tud-colors}
+\RequirePackage{tud-titlepage}
+\RequirePackage{tud-thesis}
+\endinput

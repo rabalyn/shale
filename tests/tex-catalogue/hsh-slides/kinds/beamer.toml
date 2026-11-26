@@ -1,0 +1,28 @@
+name = "Folien (HsH)"
+description = "Präsentation der Hochschule Hannover (beamer, 16:9)"
+mapping = "beamer"
+class = "beamer"
+options = ["ngerman", "hyperref={bookmarks}", "xcolor={table,dvipsnames}", "aspectratio=169", "usepdftitle=false"]
+preamble = ["\\usepackage{hsh-slides}", "\\HsHSlidesSetup{{accent}}"]
+
+[[fields]]
+key = "title"
+label = "Titel"
+command = "title"
+required = true
+
+[[fields]]
+key = "subtitle"
+label = "Untertitel"
+command = "subtitle"
+
+[[fields]]
+key = "author"
+label = "Autor:in"
+command = "author"
+required = true
+
+[[fields]]
+key = "date"
+label = "Datum"
+command = "date"

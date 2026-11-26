@@ -283,6 +283,8 @@ Settings → Updates is the table `[updates]` in the settings file. `SHALE_UPDAT
 
 ## Data and troubleshooting ([[Data usage and caches]])
 
+Settings → Help also has three buttons that keep nothing in the settings: **Open user guide** (F1), **Restore user guide…** (asks to put the original back and keeps your edited copy, moved aside as `userguide-<version>.edited-<date>`) and **Open user guide in…** (unpacks the guide into an empty folder you choose and opens it there as a vault); see [[Start here]].
+
 | Key | Default | Where |
 |---|---|---|
 | `input_log` | off | Settings → Help → Troubleshooting, "Record keyboard input to a file" |

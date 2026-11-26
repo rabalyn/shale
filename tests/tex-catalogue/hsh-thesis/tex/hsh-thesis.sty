@@ -1,0 +1,36 @@
+% hsh-thesis.sty: the thesis template of the Hochschule Hannover (hsh-elc/hsh-latex-templates,
+% folder Abschlussarbeiten) as a package, so that Shale can use it as a document kind.
+\NeedsTeXFormat{LaTeX2e}
+\ProvidesPackage{hsh-thesis}[2026/11/25 HsH thesis template for Shale]
+\input{tex/prae-com}
+% every value the title page prints, so a field left empty does not stop the export
+\Fakultaet{}\Fachgebiet{}\ArtDerArbeit{Abschlussarbeit}\Studiengang{}\Titel{}\Untertitel{}
+\VerfasserIn{}{}\DatumBeginn{}\DatumAbgabe{\today}\DatumVersion{\today}
+\BetreuerInA[Erstprüfer:in]{}\BetreuerInB[Zweitprüfer:in]{}\BetreuerInC{}
+% Shale writes every field as \command{value}: one argument each
+\newcommand{\HsHAutor}[1]{\def\VarVerfasserIn{#1}}
+\newcommand{\HsHMatrikelnummer}[1]{\def\VarVerfasserInMatNr{#1}}
+\newcommand{\HsHErstpruefer}[1]{\def\VarBetreuerInA{#1}}
+\newcommand{\HsHZweitpruefer}[1]{\def\VarBetreuerInB{#1}}
+\newcommand{\HsHBetreuer}[1]{\def\VarBetreuerInC{#1}\def\VarBezBetreuerInC{Betreuer:in}}
+% Shale's document starts with \maketitle: the HsH title page and the declaration
+\renewcommand{\maketitle}{%
+  \pagenumbering{Roman}%
+  \input{0a-Titelblatt}\cleardoublepage
+  \thispagestyle{plain.scrheadings}%
+  \section*{Eigenhändigkeitserklärung}
+  Ich versichere, dass ich meine am \VarDatumAbgabe{} vorgelegte \VarArtDerArbeit{} selbstständig verfasst und alle benutzten Hilfsmittel angegeben habe.\\[48pt]
+  Hannover, den \VarDatumAbgabe\\[40pt]
+  \begin{tabular}{@{}p{5cm}l}\hline\VarVerfasserIn, \VarVerfasserInMatNr\end{tabular}
+  \cleardoublepage
+  \pagestyle{scrheadings}%
+}
+% the text starts with arabic page 1 at its first chapter (Shale writes no \mainmatter); the
+% chapters of the contents and the lists before it keep the Roman numbers of the front matter
+\newif\ifHsHbody \newif\ifHsHlist
+\newcommand{\HsHStartBody}{\ifHsHbody\else\ifHsHlist\else\global\HsHbodytrue\pagenumbering{arabic}\fi\fi}
+\AddToHook{cmd/@chapter/before}{\HsHStartBody}
+\AddToHook{cmd/@schapter/before}{\HsHStartBody}
+\AddToHook{cmd/tableofcontents/before}{\HsHlisttrue}\AddToHook{cmd/tableofcontents/after}{\HsHlistfalse}
+\AddToHook{cmd/listoffigures/before}{\HsHlisttrue}\AddToHook{cmd/listoffigures/after}{\HsHlistfalse}
+\AddToHook{cmd/listoftables/before}{\HsHlisttrue}\AddToHook{cmd/listoftables/after}{\HsHlistfalse}

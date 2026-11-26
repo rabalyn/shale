@@ -1,0 +1,76 @@
+# Hochschule Hannover, Bachelor- oder Masterarbeit (scrbook, hsh-thesis.sty). # is a \chapter.
+name = "Abschlussarbeit (HsH)"
+description = "Bachelor- und Masterarbeit der Hochschule Hannover"
+mapping = "book"
+class = "scrbook"
+options = ["a4paper", "12pt", "parskip=half", "numbers=noendperiod", "DIV=15", "toc=chapterentrywithdots"]
+preamble = ["\\usepackage{hsh-thesis}", "\\LogoHsH{{accent}}"]
+
+[[fields]]
+key = "title"
+label = "Titel"
+command = "Titel"
+required = true
+
+[[fields]]
+key = "subtitle"
+label = "Untertitel"
+command = "Untertitel"
+
+[[fields]]
+key = "author"
+label = "Verfasser:in"
+command = "HsHAutor"
+required = true
+
+[[fields]]
+key = "matrikelnummer"
+label = "Matrikelnummer"
+command = "HsHMatrikelnummer"
+
+[[fields]]
+key = "type"
+label = "Art der Arbeit"
+command = "ArtDerArbeit"
+default = "Bachelorarbeit"
+
+[[fields]]
+key = "programme"
+label = "Studiengang"
+command = "Studiengang"
+
+[[fields]]
+key = "department"
+label = "Fakultät"
+command = "Fakultaet"
+
+[[fields]]
+key = "group"
+label = "Fachgebiet / Abteilung"
+command = "Fachgebiet"
+
+[[fields]]
+key = "startdate"
+label = "Bearbeitungsbeginn"
+command = "DatumBeginn"
+
+[[fields]]
+key = "submissiondate"
+label = "Abgabe"
+command = "DatumAbgabe"
+default = "\\today"
+
+[[fields]]
+key = "reviewer"
+label = "Erstprüfer:in"
+command = "HsHErstpruefer"
+
+[[fields]]
+key = "second_reviewer"
+label = "Zweitprüfer:in"
+command = "HsHZweitpruefer"
+
+[[fields]]
+key = "supervisor"
+label = "Betreuer:in (Firma)"
+command = "HsHBetreuer"
