@@ -1475,7 +1475,7 @@ mod tests {
         assert!(missing.is_empty(), "docs/userguide/Glossary.md does not name: {missing:#?}");
     }
 
-    // spec: NAV-006
+    // spec: NAV-006, EDIT-153
     #[test]
     fn the_docs_list_every_default_binding() {
         let k = linux();

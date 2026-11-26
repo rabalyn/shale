@@ -259,6 +259,9 @@ fn edit_153_the_guide_has_a_note_for_the_formula_builder_and_its_screenshot() {
     for part in ["Formula…", "note.formula", "Symbols", "Structures", "placeholder", "Tab", "Shift+Tab", "Insert as LaTeX", "Insert as SVG", "rewrites that file in place", "formula SVG", "ordinary image", "![[formula-builder.png]]"] {
         assert!(note.contains(part), "the note of the formula builder says {part:?}");
     }
+    for part in ["Copy as text", "Copy as image", "Edit formula…", "Used in", "Finding a formula in the search", "finds a formula SVG by the TeX inside it"] {
+        assert!(note.contains(part), "the note of the formula builder says {part:?}");
+    }
     assert!(fs::read_to_string(guide().join("Start here.md")).unwrap().contains("[[Formulas and the formula builder]]"), "the start note links it");
     assert!(fs::read_to_string(guide().join("Editor.md")).unwrap().contains("[[Formulas and the formula builder]]"), "the editor note links it");
     assert!(guide().join("z_media/screenshots/formula-builder.png").is_file(), "the picture of the open builder");
