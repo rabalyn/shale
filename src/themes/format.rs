@@ -224,7 +224,7 @@ mod tests {
         }
         assert!(p.slot_mut("dark").is_none() && p.slot_mut("nothing").is_none());
         let q = Palette::shale();
-        assert_eq!(Palette::SLOTS.len(), 45, "a new colour of the palette is a slot too (update this number)");
+        assert_eq!(Palette::SLOTS.len(), 47, "a new colour of the palette is a slot too (update this number)");
         assert_eq!(p.bg_primary, Color32::from_rgb(1, 2, 3));
         assert_eq!(p.graph_node_drawing, Color32::from_rgb(1, 2, 3));
         assert_eq!(p.dark, q.dark);

@@ -58,6 +58,9 @@ const HEADING: f32 = 0.5;
 const ACTIVE: f32 = 0.22;
 const TAG_BG: f32 = 0.2;
 const SELECTION: f32 = 0.4;
+/// The most opaque a find match and the current one are (EDIT-136).
+const FIND_MATCH_ALPHA: u8 = 80;
+const FIND_CURRENT_ALPHA: u8 = 170;
 const BANNER: f32 = 0.17;
 const STATUS_BG: f32 = 0.15;
 /// The greys of the graph's lines.
@@ -110,6 +113,14 @@ pub fn palette_of(file: &ThemeFile) -> Palette {
     // the highlight is less opaque when the text would not read through it
     let highlight = |a: u8| Color32::from_rgba_unmultiplied(n[YELLOW].r(), n[YELLOW].g(), n[YELLOW].b(), a);
     let highlight_bg = (0..=HIGHLIGHT_ALPHA).rev().step_by(5).map(highlight).find(|h| contrast(text, over(*h, bg)) >= TEXT_CONTRAST).unwrap_or_else(|| highlight(0));
+    // the matches of the find bar: the same, in the accent for all of them and the yellow for the current one
+    let faded = |c: Color32, top: u8| {
+        let at = |a: u8| Color32::from_rgba_unmultiplied(c.r(), c.g(), c.b(), a);
+        (0..=top).rev().step_by(5).map(at).find(|h| contrast(text, over(*h, bg)) >= TEXT_CONTRAST).unwrap_or_else(|| at(0))
+    };
+    // the current match first; the others are half as opaque at most, so it is stronger in every theme
+    let find_current_bg = faded(n[YELLOW], FIND_CURRENT_ALPHA);
+    let find_match_bg = faded(accent, FIND_MATCH_ALPHA.min(find_current_bg.a() / 2));
     let number = if b[RED] == n[RED] { n[YELLOW] } else { b[RED] };
     let m = |share: f32| mix(bg, fg, share);
     let mut p = Palette {
@@ -159,6 +170,8 @@ pub fn palette_of(file: &ThemeFile) -> Palette {
         graph_edge: m(EDGE),
         graph_node: m(QUOTE),
         graph_node_drawing: green,
+        find_match_bg,
+        find_current_bg,
     };
     // the author asked for these: no correction
     for (name, colour) in &file.slots {

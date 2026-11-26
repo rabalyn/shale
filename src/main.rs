@@ -65,6 +65,9 @@ mod env_lock;
 mod env_lock_tests;
 mod file_picker;
 mod find;
+mod find_bar;
+#[cfg(test)]
+mod find_bar_ui_tests;
 #[cfg(any(test, target_os = "macos"))]
 mod finder_path;
 mod fold;

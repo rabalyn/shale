@@ -1086,6 +1086,14 @@ impl ShaleApp {
                 }
             }
         }
+        // the find bar, between the toolbars and the text (EDIT-135)
+        if !self.tabbar.tabs[active].reading && self.notes.get(&rel).is_some_and(|d| d.unreadable.is_none()) {
+            let keys = crate::find_bar::Keys { find: self.keymap.display(crate::keys::Action::NoteFind), next: self.keymap.display(crate::keys::Action::NoteFindNext), prev: self.keymap.display(crate::keys::Action::NoteFindPrev) };
+            let keys_on = !self.shortcuts_blocked();
+            if let Some(doc) = self.notes.get(&rel) {
+                self.tabbar.tabs[active].editor.find_bar(ui, &doc.text, &keys, keys_on);
+            }
+        }
         // the bar for headings that skip levels, in both views (EDIT-115)
         if let Some(doc) = self.notes.get_mut(&rel).filter(|d| d.unreadable.is_none()) {
             ui.add_space(2.0);

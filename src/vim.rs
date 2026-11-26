@@ -699,7 +699,7 @@ mod tests {
         assert_eq!(run(T, 5, "vza").2.fold, None, "not in visual mode");
     }
 
-    // spec: EDIT-012
+    // spec: EDIT-012, EDIT-134
     #[test]
     fn colon_line_numbers_and_slash_search() {
         assert_eq!(at(T, 0, ":3<cr>"), 21);

@@ -42,6 +42,16 @@ impl GalleyIndex {
         (self.spans[row.saturating_sub(1)].0, self.spans[(row + 1).min(self.spans.len() - 1)].1)
     }
 
+    /// The chars of the rows that touch the heights `top` to `bottom` of the galley's coordinates.
+    pub fn chars_between(&self, top: f32, bottom: f32) -> std::ops::Range<usize> {
+        let first = self.spans.partition_point(|s| s.1 < top);
+        let last = self.spans.partition_point(|s| s.0 <= bottom);
+        if first >= last {
+            return 0..0;
+        }
+        self.starts[first]..self.starts.get(last).copied().unwrap_or(usize::MAX)
+    }
+
     /// Whether char `c` is surely not between the heights `top` and `bottom` of the galley's
     /// coordinates.
     pub fn off_screen(&self, c: usize, top: f32, bottom: f32) -> bool {

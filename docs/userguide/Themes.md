@@ -83,8 +83,8 @@ The names: `bg_primary`, `bg_secondary`, `bg_ribbon`, `bg_hover`, `bg_active`, `
 `heading`, `done`, `quote`, `syntax_keyword`, `syntax_string`, `syntax_number`, `syntax_comment`,
 `syntax_function`, `syntax_type`, `syntax_operator`, `faint_bg`, `selection_bg`, `widget_bg`,
 `widget_weak_bg`, `hover_stroke`, `highlight_bg`, `banner_error_bg`, `banner_notice_bg`, `ok_text`,
-`good`, `good_bg`, `warn`, `warn_bg`, `bad_bg`, `graph_edge_dim`, `graph_edge`, `graph_node` and
-`graph_node_drawing`. A name that is not on the list is an error of the file.
+`good`, `good_bg`, `warn`, `warn_bg`, `bad_bg`, `graph_edge_dim`, `graph_edge`, `graph_node`,
+`graph_node_drawing`, `find_match_bg` and `find_current_bg`. A name that is not on the list is an error of the file.
 
 # What a theme does not change
 

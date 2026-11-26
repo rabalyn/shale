@@ -60,6 +60,8 @@ fn drawn_pairs(p: &Palette) -> Vec<Pair> {
     add("link_missing/bad_bg", p.link_missing, p.bad_bg, TEXT);
     add("link_missing/banner_error_bg", p.link_missing, p.banner_error_bg, TEXT);
     add("text/highlight_bg", p.text, over(p.highlight_bg, p.bg_primary), TEXT);
+    add("text/find_match_bg", p.text, over(p.find_match_bg, p.bg_primary), TEXT);
+    add("text/find_current_bg", p.text, over(p.find_current_bg, p.bg_primary), TEXT);
     for (name, c) in [("keyword", p.syntax_keyword), ("string", p.syntax_string), ("number", p.syntax_number), ("comment", p.syntax_comment), ("function", p.syntax_function), ("type", p.syntax_type), ("operator", p.syntax_operator)] {
         add(&format!("syntax_{name}/code_bg"), c, p.code_bg, TEXT);
         add(&format!("syntax_{name}/bg_primary"), c, p.bg_primary, TEXT);
