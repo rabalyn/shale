@@ -55,6 +55,7 @@ pub enum ReaderAction {
 mod thesis;
 #[cfg(test)]
 mod thesis_tests;
+mod transclude;
 
 /// What the reading view shows besides the text: the numbers of the headings by line (LINK-014)
 /// and the line of a heading to scroll to (LINK-015).
@@ -1112,6 +1113,11 @@ pub fn show(ui: &mut Ui, text: &str, vault: &Vault, rel: &Path, caches: &mut Cac
             let caption_above = figure.is_some_and(|(t, _)| t.caption_above(markdown::citations::Kind::Figure));
             if alone {
                 let (l, ok) = real[0];
+                // a note embedded as text: the note, its section or its block (LINK-017)
+                if transclude::show(ui, vault, rel, l, caches, (base, dark_canvas), &mut out) {
+                    i += 1;
+                    break 'line;
+                }
                 if let Some(svg) = ok.then(|| crate::math::svg::embedded(&l.target)).flatten() {
                     // alone on its line, a formula SVG is display math, centred (EDIT-146)
                     let (range, display) = (off + l.range.start..off + l.range.end, svg.display);

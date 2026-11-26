@@ -14,6 +14,9 @@ mod comments_tests;
 mod comments_ui_tests;
 pub mod export_prep;
 pub mod labels;
+pub mod transclusion;
+#[cfg(test)]
+mod transclusion_tests;
 
 /// A link found in a note: `[[Target]]`, `[[Target|Alias]]`, `[[Target#Heading]]`,
 /// `![[Embed]]` or a markdown link `[text](Target.md)` that points inside the vault, or a `file://`
