@@ -177,13 +177,11 @@ fn cfg_085_every_type_reads_in_every_builtin_theme() {
 #[test]
 fn cfg_085_a_user_theme_gets_the_same_derivation() {
     // a loud terminal theme: pastel colours on a light background
-    let dir = std::env::temp_dir().join(format!("shale-callout-theme-{}", std::process::id()));
-    let _ = std::fs::remove_dir_all(&dir);
-    std::fs::create_dir_all(&dir).unwrap();
+    let guard = test_dir::TestDir::new("callout-theme");
+    let dir = guard.path().to_path_buf();
     let text = "[colors.primary]\nbackground = '#f6f0f0'\nforeground = '#6a5a6a'\n[colors.normal]\nblack = '#000000'\nred = '#ff9090'\ngreen = '#a0ff90'\nyellow = '#ffff90'\nblue = '#90a0ff'\nmagenta = '#ff80c0'\ncyan = '#90ffff'\nwhite = '#ffffff'\n";
     crate::fsutil::write_atomic(&dir.join("Loud.toml"), text.as_bytes()).unwrap();
     let themes = Themes::load(Some(&dir));
-    let _ = std::fs::remove_dir_all(&dir);
     assert!(themes.errors.is_empty(), "{:?}", themes.errors);
     let p = themes.get("Loud").expect("the user theme").palette;
     assert_eq!(palette_problems(&p), Vec::<String>::new());
