@@ -37,3 +37,29 @@ fn tex_063_a_note_made_for_a_kind_fits_it_and_a_note_without_a_field_or_heading_
     // other mappings ask nothing of the headings
     assert_eq!(fit(&deck("Text\n"), "hs", "a", &kind("article"), &s), Fit::Fits);
 }
+
+// spec: TEX-070
+#[test]
+fn tex_070_a_title_heading_over_frames_is_no_chapter_so_a_slides_note_is_no_book() {
+    let s = SetSettings::default();
+    let book = kind("book");
+    let slides = "---\nlatex-template: hs/slides\ntitle: <Talk>\nauthor: <A>\n---\n# <Talk>\n\n## Outline\n\n## Results\n";
+    assert_eq!(fit(slides, "hs", "thesis", &book, &s), Fit::Missing("# chapter headings".into()), "the first # only says the title again");
+    assert_eq!(fit(slides, "hs", "b", &kind("beamer"), &s), Fit::MadeForOther("hs/slides".into()), "it is still a deck");
+    // a # that is not the title is a chapter, also when it is the only one, and the title may differ in case
+    assert_eq!(fit("---\ntitle: T\nauthor: A\n---\n# One\n## Sec\n", "hs", "thesis", &book, &s), Fit::Fits);
+    assert_eq!(fit("---\ntitle: My Work\nauthor: A\n---\n# my work\n# One\n", "hs", "thesis", &book, &s), Fit::Fits);
+    assert_eq!(fit("---\ntitle: My Work\nauthor: A\n---\n## Sec\n# My Work\n", "hs", "thesis", &book, &s), Fit::Fits, "only the first heading is the title heading");
+    assert_eq!(fit("---\ntitle: My Work\nauthor: A\n---\n# My Work\n", "hs", "thesis", &book, &s), Fit::Missing("# chapter headings".into()));
+}
+
+// spec: TEX-064
+#[test]
+fn tex_064_every_fit_has_a_mark_and_a_hover_text_that_names_the_other_kind_or_what_is_missing() {
+    let marks: Vec<&str> = [Fit::MadeFor, Fit::Fits, Fit::MadeForOther("hs/b".into()), Fit::Missing("author".into())].iter().map(|f| f.mark()).collect();
+    assert_eq!(marks, ["\u{2605}", "\u{2713}", "\u{25cb}", "\u{26a0}"]);
+    assert_eq!(Fit::MadeFor.hover(), "The note was made for this kind");
+    assert_eq!(Fit::Fits.hover(), "The note has what this kind needs");
+    assert_eq!(Fit::MadeForOther("hs/b".into()).hover(), "The note was made for hs/b; it can still be exported with this kind");
+    assert_eq!(Fit::Missing("author".into()).hover(), "The note is missing: author");
+}

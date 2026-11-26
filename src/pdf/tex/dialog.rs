@@ -7,6 +7,7 @@
 use super::book::{holds_a_folder, ONLY_ARTICLES_AND_BOOKS};
 use super::compile::{CompileError, Options};
 use super::engine::Engine;
+use super::fit::{self, Fit};
 use super::sets::{self, KindManifest, LogoStatus, Mapping, SetInfo};
 use super::setup::Step;
 use super::writer::{self, Document};
@@ -100,6 +101,8 @@ pub struct TexExport {
     /// The note's name as a title and its properties: what the fields start from.
     title: String,
     props: Vec<(String, Vec<String>)>,
+    /// The note's text (a folder's top note): what the list of kinds is marked from (TEX-064).
+    text: String,
     /// What is in the field boxes, by key. A value is kept when the kind changes.
     pub values: BTreeMap<String, String>,
     pub status: TexStatus,
@@ -164,6 +167,7 @@ impl TexExport {
             kind: String::new(),
             title,
             props,
+            text: text.to_string(),
             values: BTreeMap::new(),
             status: TexStatus::default(),
             job: None,
@@ -207,6 +211,24 @@ impl TexExport {
                 let kind = s.kinds.iter().find(|(id, _)| *id == want_kind).map(|(_, k)| k)?;
                 (!self.allows(kind)).then(|| format!("The note's latex-template asks for “{}”, which takes a single note, not a folder: using {using} instead.", kind.name))
             }
+        }
+    }
+
+    /// How the note fits the kind `id` of the chosen set (TEX-064), for the mark in the list of kinds.
+    /// A folder's top note only says which kind it was made for: its headings are not the book's.
+    pub(super) fn fit_of(&self, id: &str, kind: &KindManifest) -> Option<Fit> {
+        let set = self.current_set()?;
+        match fit::fit(&self.text, &set.id, id, kind, &set.settings) {
+            Fit::Fits | Fit::Missing(_) if self.folder => None,
+            other => Some(other),
+        }
+    }
+
+    /// The name of a kind in the list, with the mark of its fit in front (TEX-064).
+    fn kind_label(&self, id: &str, kind: &KindManifest) -> String {
+        match self.fit_of(id, kind) {
+            Some(f) => format!("{} {}", f.mark(), kind.name),
+            None => kind.name.clone(),
         }
     }
 
@@ -438,12 +460,16 @@ impl TexExport {
 
                 ui.label(muted("Kind"));
                 let mut picked = None;
-                let shown = self.current_kind().map(|k| k.name.clone()).unwrap_or_else(|| "none".into());
+                let shown = self.current_kind().map(|k| self.kind_label(&self.kind, k)).unwrap_or_else(|| "none".into());
                 let combo = egui::ComboBox::from_id_salt("export-tex-kind").width(250.0).height(360.0).selected_text(shown).show_pointer(ui, |ui| {
                     for (id, k) in self.current_set().map(|s| s.kinds.clone()).unwrap_or_default() {
                         // a folder's dialog greys the kinds that cannot hold a folder, and says why
-                        let label = ui.add_enabled(self.allows(&k), egui::Button::selectable(self.kind == id, &k.name));
-                        if rec(&format!("kind:{id}"), label).on_hover_text(&k.description).on_disabled_hover_text(ONLY_ARTICLES_AND_BOOKS).clicked() {
+                        let label = ui.add_enabled(self.allows(&k), egui::Button::selectable(self.kind == id, self.kind_label(&id, &k)));
+                        let hover = match self.fit_of(&id, &k) {
+                            Some(f) => format!("{}\n{}", k.description, f.hover()),
+                            None => k.description.clone(),
+                        };
+                        if rec(&format!("kind:{id}"), label).on_hover_text(hover).on_disabled_hover_text(ONLY_ARTICLES_AND_BOOKS).clicked() {
                             picked = Some(id);
                         }
                     }

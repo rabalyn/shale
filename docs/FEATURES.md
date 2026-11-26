@@ -369,6 +369,20 @@ section of Settings → Keybindings that holds them.
 
   ![The export dialog with the LaTeX template engine](userguide/z_media/screenshots/pdf-export-dialog-latex.png)
 
+- **Which kinds fit the note, and new documents from a template** (TEX-064, TEX-070 to TEX-074, #707): in the kind list of the
+  export dialog every kind has a mark: ★ the note was made for this kind (its `latex-template: <set>/<kind>`), ✓ the note has what the kind
+  needs (the required fields have a value, a placeholder counts, and the headings suit the kind: a book needs a `#` chapter besides a first
+  `#` that only repeats the title, slides need `##` frames), ○ the note was made for another kind (its name on hover; the kind can still be
+  used), ⚠ something is missing (the hover names it). The dialog opens on the kind the note was made for. The file list's menus have
+  **New document from a template…** (below the list, or on a folder: **New document from a template here…**): a dialog lists the kinds
+  of every template set, with a dropdown for each field of the kind that lists its values (a type of thesis, a month), and **Create** makes a
+  note in the folder with `latex-template: <set>/<kind>`, every field of the kind in the properties (its label in angle brackets to
+  fill in, the first value of a list, your name for the author) and the headings the kind expects (chapters for a book, `##` frames for slides).
+  A set may ship its own `starters/<kind>.md`, which is used as it is, together with the other files of `starters/` (a `refs.bib`, kept
+  when the folder has one already).
+
+  ![The dialog that makes a new document from a template](userguide/z_media/screenshots/latex-new-document.png)
+
 - Every dialog is a window you can move by its title bar and resize from any edge or corner.
 
 ## Tabs

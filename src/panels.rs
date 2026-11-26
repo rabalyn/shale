@@ -138,6 +138,10 @@ impl ShaleApp {
                     self.actions.push(Action::NewDrawing { folder: PathBuf::new(), embed_into: None });
                     ui.close();
                 }
+                if ui.button("New document from a template…").clicked() {
+                    self.actions.push(Action::NewTexDocument { folder: PathBuf::new() });
+                    ui.close();
+                }
                 ui.separator();
                 if ui.button("Export to PDF…").clicked() {
                     self.actions.push(Action::ExportFolder(PathBuf::new()));
@@ -286,6 +290,10 @@ impl ShaleApp {
                 }
                 if ui.button("New drawing here").clicked() {
                     self.actions.push(Action::NewDrawing { folder: f.clone(), embed_into: None });
+                    ui.close();
+                }
+                if ui.button("New document from a template here…").clicked() {
+                    self.actions.push(Action::NewTexDocument { folder: f.clone() });
                     ui.close();
                 }
                 if ui.button("New folder here").clicked() {
@@ -910,6 +918,7 @@ impl ShaleApp {
             }
             Modal::Vaults(_)
             | Modal::TexSetup
+            | Modal::NewTexDocument(_)
             | Modal::Export(_)
             | Modal::ExportDocx(_)
             | Modal::Calendars(_)
@@ -1142,6 +1151,9 @@ impl ShaleApp {
         }
         if let Modal::TexSetup = &modal {
             keep = self.tex_setup_dialog(&ctx);
+        }
+        if let Modal::NewTexDocument(w) = &mut modal {
+            keep = self.new_tex_document_dialog(&ctx, w);
         }
         if let Modal::Import(d) = &mut modal {
             let folders = self.import_folders();

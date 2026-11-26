@@ -126,15 +126,7 @@ pub(super) fn starters(set_dir: &Path) -> Vec<(String, String)> {
     found
 }
 
-/// The other files of a fixture's `starters/` folder (a `refs.bib`, a picture): name and bytes, sorted.
-/// They go into the vault of the starter export, so what a starter names is found.
-pub(super) fn starter_files(set_dir: &Path) -> Vec<(String, Vec<u8>)> {
-    let mut found: Vec<(String, Vec<u8>)> = std::fs::read_dir(set_dir.join("starters"))
-        .map(|rd| rd.filter_map(|e| e.ok()).map(|e| e.path()).filter(|p| p.is_file() && p.extension().is_none_or(|x| x != "md")).filter_map(|p| Some((p.file_name()?.to_string_lossy().into_owned(), std::fs::read(&p).ok()?))).collect())
-        .unwrap_or_default();
-    found.sort();
-    found
-}
+pub(super) use super::newdoc::starter_files;
 
 /// The front matter keys the note gives; every other field of a kind is filled by [`fill_fields`].
 pub(super) const COMMON_KEYS: &[&str] = &["title", "subtitle", "author", "date"];

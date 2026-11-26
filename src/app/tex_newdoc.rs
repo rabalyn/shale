@@ -1,0 +1,68 @@
+//! "New document from a template…" in the window (TEX-071, TEX-074): opening the wizard from the file
+//! list, its dialog, and making the note and the files next to it in the vault. The note is made as
+//! a new note is (named, put in the folder, opened in the editor, with the date prefix of the vault
+//! when it has one).
+
+use super::{Modal, ShaleApp};
+use crate::pdf::tex::newdoc::{Starter, Wizard};
+use crate::pdf::tex::newdoc_ui::{self, Act};
+use crate::pdf::tex::setup::{Return, Step};
+use eframe::egui;
+use std::path::{Path, PathBuf};
+
+impl ShaleApp {
+    /// Open the wizard for a new document in `folder` (the vault's top when empty).
+    pub fn open_new_tex_document(&mut self, folder: &Path) {
+        let Some(v) = self.vault.as_ref() else { return };
+        self.modal = Some(Modal::NewTexDocument(Box::new(Wizard::new(&v.root, folder.to_path_buf()))));
+    }
+
+    /// The dialog of the wizard, one frame. Returns whether it stays open.
+    pub(crate) fn new_tex_document_dialog(&mut self, ctx: &egui::Context, w: &mut Wizard) -> bool {
+        match newdoc_ui::show(ctx, w) {
+            Some(Act::Create) => {
+                if let Some(starter) = w.starter() {
+                    let name = w.current_kind().map(|k| k.name.clone()).unwrap_or_default();
+                    self.create_tex_document(&w.folder, &name, &starter);
+                }
+                false
+            }
+            Some(Act::SetUp) => {
+                self.open_tex_setup(Some(Step::Templates), Return::Nothing);
+                false
+            }
+            Some(Act::Cancel) => false,
+            None => true,
+        }
+    }
+
+    /// Make the note called `name` from the starter in `folder`, and the files it names next to it
+    /// (a file that is there already stays as it is: the note's `bibliography:` may be that one).
+    /// Returns the note's path.
+    pub fn create_tex_document(&mut self, folder: &Path, name: &str, starter: &Starter) -> Option<PathBuf> {
+        let v = self.vault.as_mut()?;
+        let mut kept = vec![];
+        for (file, bytes) in &starter.files {
+            let rel = folder.join(file);
+            let made = v.abs_checked(&rel).and_then(|abs| {
+                if let Some(dir) = abs.parent() {
+                    std::fs::create_dir_all(dir)?;
+                }
+                crate::fsutil::create_new(&abs, bytes)
+            });
+            match made {
+                Ok(()) => {}
+                Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => kept.push(file.clone()),
+                Err(e) => {
+                    self.toast(format!("Could not create {file}: {e}"));
+                    return None;
+                }
+            }
+        }
+        let rel = self.create_note_with(folder, name, false, Some(&starter.text));
+        if rel.is_some() && !kept.is_empty() {
+            self.toast(format!("Kept the {} that is in the folder already", kept.join(", ")));
+        }
+        rel
+    }
+}

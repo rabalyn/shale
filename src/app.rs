@@ -200,6 +200,7 @@ mod screenshot;
 mod social;
 pub(crate) mod sync;
 mod tabs;
+mod tex_newdoc;
 mod tex_setup;
 mod thread_ui;
 #[cfg(all(test, target_os = "linux"))]
@@ -274,6 +275,8 @@ pub enum Modal {
     UserGuide(Box<crate::userguide::Edits>),
     /// the guided setup of the LaTeX export (TEX-017); its state is `ShaleApp::tex.setup`
     TexSetup,
+    /// the "New document from a template" wizard (TEX-071)
+    NewTexDocument(Box<crate::pdf::tex::newdoc::Wizard>),
     Calendars(Box<crate::calendar::dialog::CalendarDialog>),
     Event(Box<crate::calendar::dialog::EventDialog>),
     Import(Box<crate::import::dialog::ImportDialog>),
@@ -343,6 +346,10 @@ pub enum Action {
     NewDrawing {
         folder: PathBuf,
         embed_into: Option<PathBuf>,
+    },
+    /// "New document from a template…" in this folder (TEX-071)
+    NewTexDocument {
+        folder: PathBuf,
     },
     ToggleTask {
         rel: PathBuf,
@@ -1534,10 +1541,18 @@ impl ShaleApp {
     }
 
     pub fn create_note(&mut self, folder: &Path, typed: &str, new_tab: bool) -> Option<PathBuf> {
+        self.create_note_with(folder, typed, new_tab, None)
+    }
+
+    /// [`ShaleApp::create_note`] with the text the note starts with (a note made from a template,
+    /// TEX-074); without one, an empty note (a drawing: its empty scene).
+    pub fn create_note_with(&mut self, folder: &Path, typed: &str, new_tab: bool, text: Option<&str>) -> Option<PathBuf> {
         let name = self.with_date_prefix(typed);
         let v = self.vault.as_mut()?;
         let rel = v.new_note_path(folder, &name);
-        let content = if crate::drawing::excalidraw_md::is_plugin_file(&rel) {
+        let content = if let Some(text) = text {
+            text.to_string()
+        } else if crate::drawing::excalidraw_md::is_plugin_file(&rel) {
             crate::drawing::excalidraw_md::new_file(&crate::drawing::Scene::default())
         } else if crate::drawing::excalidraw_md::is_drawing_path(&rel) {
             crate::drawing::Scene::default().to_json()
@@ -2881,6 +2896,7 @@ impl ShaleApp {
                 Action::FixLink { note, target, to } => self.fix_link(&note, &target, &to),
                 Action::NewNote { folder } => self.new_untitled(&folder),
                 Action::NewDrawing { folder, embed_into } => self.new_drawing(&folder, embed_into),
+                Action::NewTexDocument { folder } => self.open_new_tex_document(&folder),
                 Action::ToggleTask { rel, offset } => self.toggle_task(&rel, offset),
                 Action::GotoLine { rel, line } => self.goto_line(&rel, line),
                 Action::GotoHeading { rel, line } => self.goto_heading(&rel, line),
