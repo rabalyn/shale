@@ -115,25 +115,39 @@ pub struct Caches<'a> {
     pub media: &'a crate::media::MediaPlayer,
 }
 
-/// Parsed drawings, re-read when the file changes.
+/// How long a drawing is trusted without asking the disk whether the file changed (MEDIA-024): a
+/// frame must not `stat` a file of a vault on a share, #516.
+const SCENE_RECHECK: std::time::Duration = std::time::Duration::from_secs(2);
+
+/// Parsed drawings, re-read when the file changes (looked at again after `SCENE_RECHECK`).
 #[derive(Default)]
 pub struct SceneCache {
-    map: HashMap<PathBuf, (Option<SystemTime>, Scene)>,
+    map: HashMap<PathBuf, (Option<SystemTime>, Scene, std::time::Instant)>,
 }
 
 impl SceneCache {
     pub fn get(&mut self, vault: &Vault, rel: &Path) -> Option<&Scene> {
-        let abs = vault.abs(rel);
-        let mtime = std::fs::metadata(&abs).and_then(|m| m.modified()).ok();
-        let stale = self.map.get(rel).map(|(m, _)| *m != mtime).unwrap_or(true);
-        if stale {
-            let scene = Scene::read_file(&abs).ok()?;
-            self.map.insert(rel.to_path_buf(), (mtime, scene));
+        self.get_at(vault, rel, std::time::Instant::now())
+    }
+
+    /// `get` at a given time, so that the interval can be tested without waiting for it.
+    fn get_at(&mut self, vault: &Vault, rel: &Path, now: std::time::Instant) -> Option<&Scene> {
+        let fresh = self.map.get(rel).is_some_and(|(_, _, at)| now.saturating_duration_since(*at) < SCENE_RECHECK);
+        if !fresh {
+            let abs = vault.abs(rel);
+            let mtime = std::fs::metadata(&abs).and_then(|m| m.modified()).ok();
+            let stale = self.map.get(rel).map(|(m, _, _)| *m != mtime).unwrap_or(true);
+            if stale {
+                let scene = Scene::read_file(&abs).ok()?;
+                self.map.insert(rel.to_path_buf(), (mtime, scene, now));
+            } else if let Some(e) = self.map.get_mut(rel) {
+                e.2 = now;
+            }
         }
-        self.map.get(rel).map(|(_, s)| s)
+        self.map.get(rel).map(|(_, s, _)| s)
     }
     pub fn put(&mut self, rel: &Path, scene: Scene) {
-        self.map.insert(rel.to_path_buf(), (None, scene));
+        self.map.insert(rel.to_path_buf(), (None, scene, std::time::Instant::now()));
     }
 }
 
@@ -1642,6 +1656,29 @@ fn embed(ui: &mut Ui, vault: &Vault, (target, abs, outside): (&Path, &Path, Opti
 mod tests {
     use super::*;
     use eframe::egui::{Event, Modifiers, PointerButton, Pos2, RawInput, Rect};
+
+    // spec: MEDIA-024
+    #[test]
+    fn a_drawing_is_not_asked_of_the_disk_in_every_frame_but_again_after_a_while() {
+        let d = test_dir::TestDir::new("scene-recheck");
+        let v = Vault::open(&d).unwrap();
+        let one = r#"{"type":"excalidraw","version":2,"elements":[]}"#;
+        std::fs::write(d.join("a.excalidraw"), one).unwrap();
+        let rel = Path::new("a.excalidraw");
+        let mut cache = SceneCache::default();
+        let t0 = std::time::Instant::now();
+        assert_eq!(cache.get_at(&v, rel, t0).unwrap().elements.len(), 0);
+        // the file now has an element (a longer file, so its time or size differs on any file system)
+        let two = drawing::SAMPLE_SCENE;
+        std::fs::write(d.join("a.excalidraw"), two).unwrap();
+        let more = Scene::parse(two).unwrap().elements.len();
+        assert!(more > 0);
+        assert_eq!(cache.get_at(&v, rel, t0 + std::time::Duration::from_millis(500)).unwrap().elements.len(), 0, "within the interval the disk is not asked");
+        let mtime_differs = std::fs::metadata(d.join("a.excalidraw")).and_then(|m| m.modified()).ok() != cache.map[rel].0;
+        if mtime_differs {
+            assert_eq!(cache.get_at(&v, rel, t0 + SCENE_RECHECK + std::time::Duration::from_millis(1)).unwrap().elements.len(), more, "after it the change is seen");
+        }
+    }
 
     // spec: EDIT-032
     #[test]
