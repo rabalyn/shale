@@ -339,6 +339,17 @@ command = "date"
 Tested: the HsH title slide (wordmark, big faculty-coloured H) and frames in the colour of the
 faculty. Not tested: the `table` option of `xcolor` (the test image has no `colortbl`).
 
+**The title slide's address block is the template's design** (#776). On the 16:9 title slide the word mark
+`HsH-Wortmarke-*.pdf` sits small in the top left corner: the template puts it in a column of 0.15 of the
+text width, 85 % of that for the image. The template's own `Präsentationen/main.tex`, compiled at
+`650a580`, gives the same slide, so the adapter keeps it.
+
+**ß in the thesis** (#776, TEX-106). The thesis template loads `fontenc` T1 and `lmodern`, for pdfLaTeX. Under
+LuaLaTeX a typed ß is read as the T1 slot of the capital sharp s, so a title "Größe" printed "GröSSe" (the
+template's own example does the same under LuaLaTeX; nothing is upper-cased, and the font has ß). The wrapper
+`hsh-thesis.sty` therefore loads `fontspec` with Latin Modern Roman, Sans and Mono (the same fonts as
+OpenType): the look is unchanged and ß prints. The slides load no T1 and were never affected.
+
 ## Limits
 
 - **Front and back matter.** Shale makes title, contents, lists, chapters and references. Foreword,
