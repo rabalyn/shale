@@ -235,6 +235,10 @@ impl Entry {
         if let Some(repo) = &upstream.repo {
             parse_github(repo, "").map_err(|e| fail("upstream.toml", e))?;
         }
+        // third-party TeX code goes into the person's runs: what is downloaded must be the checked archive
+        if upstream.ctan.is_none() && upstream.sha256.is_none() {
+            return Err(format!("{id}: an offered entry pins the sha256 of the archive it downloads"));
+        }
         let offer: Offer = toml::from_str(raw.catalogue).map_err(|e| fail("catalogue.toml", e.message().to_string()))?;
         if upstream.name.is_empty() || offer.description.is_empty() || offer.licence.is_empty() {
             return Err(format!("{id}: a name, a description and a licence are needed"));

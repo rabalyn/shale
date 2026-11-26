@@ -287,6 +287,10 @@ fn tex_066_every_entry_of_the_catalogue_parses_and_is_the_adapter_of_its_fixture
     assert_eq!((accent.label.as_str(), accent.options.len(), hsh.settings.accent.as_str(), hsh.offer.logo_file.is_none(), hsh.is_adapter()), ("Fakultät", 7, "4", true, true));
     assert!((hsh.settings.author.is_empty() && hsh.settings.department.is_empty()), "the fixture's Jane Doe is not shipped");
     assert!(hsh.readme_text().contains("Hochschule Hannover") && hsh.readme_text().contains("CC BY-SA") && hsh.readme_text().contains("fakultät"), "{}", hsh.readme_text());
+    // every archive an entry downloads is pinned by its checksum (a TeX Live package downloads none)
+    for e in entries {
+        assert!(e.upstream.ctan.is_some() || e.upstream.sha256.is_some(), "{} pins its archive", e.id);
+    }
     assert_eq!(catalogue::entry("mitthesis").unwrap().upstream.ctan.as_deref(), Some("mitthesis"));
     assert!(catalogue::entry("nothing").is_none());
     let packages = catalogue::packages();
@@ -316,6 +320,7 @@ fn tex_066_an_entry_that_is_broken_is_refused() {
     let refused: Vec<(&str, Raw)> = vec![
         ("a name that is no folder", Raw { id: "Bad Id", ..good }),
         ("a repository that is not on github.com", Raw { upstream: leaked(upstream.replace("https://github.com/", "https://gitlab.example/")), ..good }),
+        ("an archive without a pinned checksum", Raw { upstream: leaked(upstream.lines().filter(|l| !l.starts_with("sha256")).collect::<Vec<_>>().join("\n")), ..good }),
         ("an upstream.toml that does not parse", Raw { upstream: "name = \"x\"\n", ..good }),
         ("no description", Raw { catalogue: "licence = \"MIT\"\n", ..good }),
         ("an unknown key", Raw { catalogue: leaked(format!("{}\nunknown = 1\n", good.catalogue.replace("[accent]", "extra = 1\n[accent]"))), ..good }),

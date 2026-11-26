@@ -569,7 +569,7 @@ fn tex_067_the_archive_of_an_entry_is_its_pinned_commit_and_checksum() {
     let hsh = super::catalogue::entry("hsh-thesis").unwrap();
     let commit = hsh.upstream.commit.clone().unwrap();
     assert_eq!(hsh.archive_url().unwrap(), format!("https://github.com/hsh-elc/hsh-latex-templates/archive/{commit}.tar.gz"));
-    assert_eq!(hsh.source(), Source::Github { repo: "hsh-elc/hsh-latex-templates".into(), reference: commit.clone(), sha256: None });
+    assert_eq!(hsh.source(), Source::Github { repo: "hsh-elc/hsh-latex-templates".into(), reference: commit.clone(), sha256: hsh.upstream.sha256.clone() });
     assert_eq!(hsh.version().unwrap(), commit[..7]);
     // the checksum of an entry that has one is part of the source Shale records (and of what the archive is checked against)
     assert!(matches!(tuda().source(), Source::Github { sha256: Some(_), .. }));
