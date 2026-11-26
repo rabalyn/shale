@@ -10,7 +10,7 @@ const MAIL: &str = "---\ntype: email\nsubject: \"Plan\"\nfrom: \"Anna Müller <a
 
 fn vault(tag: &str) -> (Vault, test_dir::TestDir) {
     let d = test_dir::TestDir::new(&format!("props-{tag}"));
-    crate::vault::write_sample_vault(&d).unwrap();
+    crate::userguide::write_demo_vault(&d).unwrap();
     std::fs::write(d.join("Anna Müller.md"), "Contact\n").unwrap();
     (Vault::open(&d).unwrap(), d)
 }
@@ -35,7 +35,7 @@ fn run(v: &Vault, text: &str, view: PropertiesView, clicks: &[&str]) -> (Vec<(St
         let mut action = None;
         let mut painted: Vec<(String, Rect)> = vec![];
         let mut out = ctx.run_ui(raw, |ui| {
-            action = reader::show(ui, text, v, Path::new("Welcome.md"), &mut Caches { scenes: &mut scenes, media: &media }, (15.0, true), &Extras { properties: view, ..Default::default() });
+            action = reader::show(ui, text, v, Path::new("Start here.md"), &mut Caches { scenes: &mut scenes, media: &media }, (15.0, true), &Extras { properties: view, ..Default::default() });
         });
         out.textures_delta.clear();
         out.shapes.iter().for_each(|c| walk(&c.shape, &mut painted));
@@ -180,7 +180,7 @@ fn the_reading_view_has_a_copy_button_left_of_the_badge_that_copies_the_code() {
         let raw = RawInput { screen_rect: Some(Rect::from_min_size(Pos2::ZERO, Vec2::new(700.0, 500.0))), time: Some(time), events, ..Default::default() };
         let mut painted: Vec<(String, Rect)> = vec![];
         let mut out = ctx.run_ui(raw, |ui| {
-            reader::show(ui, text, &v, Path::new("Welcome.md"), &mut Caches { scenes: &mut scenes, media: &media }, (15.0, true), &Extras::default());
+            reader::show(ui, text, &v, Path::new("Start here.md"), &mut Caches { scenes: &mut scenes, media: &media }, (15.0, true), &Extras::default());
         });
         out.textures_delta.clear();
         out.shapes.iter().for_each(|c| walk(&c.shape, &mut painted));

@@ -2,7 +2,7 @@
 
 Shale is a notes app for the Linux, macOS and Windows desktop (what differs per system: the README, "Supported systems"). Your vault is a plain folder of markdown files,
 and notes link to each other with `[[wiki links]]`. The screenshots below come from the app's
-built-in demo vault (`shale --screenshot out.png`); `docs/screenshots/regen.sh` makes them all
+demo vault, a temporary copy of the user guide (`shale --screenshot out.png`); `docs/screenshots/regen.sh` makes them all
 again from the recipes in `docs/screenshots/recipes.conf`; the pictures live in the media folder of the
 [user guide](userguide/Start%20here.md), a vault you can open in Shale (`docs/userguide`), which explains every feature too; its [glossary](userguide/Glossary.md) lists the features from A to Z with their keys and the
 section of Settings → Keybindings that holds them.
@@ -24,6 +24,12 @@ section of Settings → Keybindings that holds them.
   reading view, dimmed in the editor, and in no export: the built-in PDF, LaTeX, Word, the Hugo site and a book all read the note
   through one pass first (`prepare_for_export`: PDF-043, TEX-067, DOCX-020, SITE-085, BOOK-023). Code and a `%%` that is not closed stay
   as text; a link, a `#tag` or a task in a comment is no link, tag or task.
+- **Callouts in the reading view** (#730, EDIT-158, EDIT-159): a quote that starts `> [!note]` (Obsidian's syntax; 13 types with their
+  aliases, an unknown type is a note) is one box with a bar and tint in the colour of its type, its icon, the bold title (no title: the
+  name of the type in the language of the note) and its body as note text, with callouts inside callouts. `-` after the type starts it
+  folded, `+` open; a click on the title, or Enter and Space with it focused, folds it, and that **writes the other mark into the
+  note** (one character, one undo step, saved like any edit). No mark: it cannot fold. A note that cannot be written (read-only, an
+  open conflict) folds in the view only and says so. The editor and the exports follow in the next phases.
 - **Image carousel** (#711, EDIT-142, EDIT-143): a quote that starts `> [!carousel] Title` and whose other lines are each one
   picture (`> ![[a.png|Caption]]`, or `> ![alt](a.png)`) is shown in the reading view one picture at a time, at the size of its
   link, with its caption, the buttons *Previous image* and *Next image*, a dot per picture and "2 / 6"; ← and → go through

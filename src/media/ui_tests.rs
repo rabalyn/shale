@@ -452,7 +452,7 @@ fn closing_the_tab_stops_the_sound_and_so_does_switching_the_vault() {
     fx.reading(true);
     fx.play();
     let other = test_dir::TestDir::new("media-ui-other");
-    crate::vault::write_sample_vault(&other).unwrap();
+    crate::userguide::write_demo_vault(&other).unwrap();
     fx.app.open_vault(&other);
     assert_eq!(fx.app.media.current(), None, "another vault was opened");
 }

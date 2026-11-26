@@ -33,6 +33,8 @@ markdown files. Notes link to each other with `[[wiki links]]`.
   formula copies it as text or as an image (PNG), or opens it in the builder.
 - **Comments**: `%%a remark%%` and `%%` blocks are hidden in the reading view, dimmed in the editor and left out of every export
   (PDF, LaTeX, Word, the Hugo site, a book), as in Obsidian.
+- **Callouts**: `> [!note] Title` and the other types are drawn as boxes in the reading view, with an icon, a colour per type and
+  folding (`-`, `+`) that is saved in the note.
 - **Image carousel**: a quote `> [!carousel] Title` with one picture per line is a carousel in the reading view (one
   picture at a time in the reading view and the editor, buttons, dots, caption, ← and → under the pointer); in other editors it is a quote with all the
   pictures, and the exports show every picture in order.
@@ -284,7 +286,7 @@ the same three commands work in PowerShell, with `.\target\release\shale.exe` as
 
 Other options:
 
-- `--screenshot out.png` starts with a temporary demo vault, draws about 120 frames, saves a
+- `--screenshot out.png` starts with a temporary copy of the user guide as demo vault, draws about 120 frames, saves a
   picture of the window and exits. Automated checks use it.
 - `--view tasks|graph|unlinked|drawing|reading|calendar|mail|social|social-import|search|keybindings|keymap|keymap:<system>:<layer>|data-usage` (with `--screenshot`) chooses which
   view to capture; `mail` uses a made-up mail store (no server, no real mail), `social` and

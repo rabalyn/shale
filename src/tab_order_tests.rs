@@ -12,14 +12,16 @@ struct W {
     dir: test_dir::TestDir,
 }
 
-const NOTES: [&str; 4] = ["Welcome", "Ideas", "Daily log", "Projects/Garden plan"];
+const NOTES: [&str; 4] = ["Start here", "Notes and links", "Tasks", "Thesis sample/Abstract"];
 
 impl W {
-    /// A window on the sample vault with four note tabs, in the order of `NOTES`.
+    /// A window on the user guide with four note tabs, in the order of `NOTES`.
     fn new(tag: &str) -> W {
         let dir = test_dir::TestDir::new(&format!("taborder-{tag}"));
-        crate::vault::write_sample_vault(&dir).unwrap();
+        crate::userguide::write_demo_vault(&dir).unwrap();
         let mut app = ShaleApp::build(Options { screenshot: None, vault: Some(dir.to_path_buf()), view: None, keys: None }, false);
+        // the window opens the first note of the vault; these tests start on the start note of the guide
+        app.open(Path::new("Start here.md"), false);
         for n in &NOTES[1..] {
             app.open(Path::new(&format!("{n}.md")), true);
         }
@@ -76,24 +78,24 @@ fn names(v: &[&str]) -> Vec<String> {
 #[test]
 fn dragging_a_tab_past_others_moves_it_and_shows_the_marker() {
     let mut w = W::new("drag");
-    assert_eq!(w.order(), names(&["Welcome", "Ideas", "Daily log", "Garden plan"]));
+    assert_eq!(w.order(), names(&["Start here", "Notes and links", "Tasks", "Abstract"]));
     assert!(w.app.tabbar.tab_marks.drop_marker.is_none(), "no marker without a drag");
-    // Welcome to the right half of the third tab: it lands after "Daily log"
+    // Start here to the right half of the third tab: it lands after "Tasks"
     let to = Pos2::new(w.tab(2).center().x + 30.0, w.tab(2).center().y);
     let right_of_third = w.tab(3).min.x;
     w.drag(0, to, |w| {
         let m = w.app.tabbar.tab_marks.drop_marker.expect("a marker while dragging");
         assert!((m.center().x - right_of_third).abs() < 4.0, "the marker is where the tab would land: {m:?} vs {right_of_third}");
-        assert_eq!(w.order()[0], "Welcome", "nothing moved yet");
+        assert_eq!(w.order()[0], "Start here", "nothing moved yet");
     });
-    assert_eq!(w.order(), names(&["Ideas", "Daily log", "Welcome", "Garden plan"]));
-    assert_eq!(w.active_name(), "Welcome", "the dragged tab is the open one");
+    assert_eq!(w.order(), names(&["Notes and links", "Tasks", "Start here", "Abstract"]));
+    assert_eq!(w.active_name(), "Start here", "the dragged tab is the open one");
     assert!(w.app.tabbar.tab_marks.drop_marker.is_none(), "the marker is gone after the drop");
-    assert_eq!(w.app.vdata.state.tabs.iter().map(|t| t.file.clone().unwrap()).collect::<Vec<_>>(), vec!["Ideas.md", "Daily log.md", "Welcome.md", "Projects/Garden plan.md"], "the order is kept for the next start");
+    assert_eq!(w.app.vdata.state.tabs.iter().map(|t| t.file.clone().unwrap()).collect::<Vec<_>>(), vec!["Notes and links.md", "Tasks.md", "Start here.md", "Thesis sample/Abstract.md"], "the order is kept for the next start");
     // and back to the left end
     let to = Pos2::new(w.tab(0).min.x + 5.0, w.tab(0).center().y);
     w.drag(2, to, |_| {});
-    assert_eq!(w.order(), names(&["Welcome", "Ideas", "Daily log", "Garden plan"]));
+    assert_eq!(w.order(), names(&["Start here", "Notes and links", "Tasks", "Abstract"]));
 }
 
 // spec: NAV-015
@@ -102,15 +104,15 @@ fn a_click_without_movement_selects_and_middle_click_closes() {
     let mut w = W::new("click");
     let p = w.tab(2).center();
     w.click_with(p, PointerButton::Primary);
-    assert_eq!(w.active_name(), "Daily log");
-    assert_eq!(w.order(), names(&["Welcome", "Ideas", "Daily log", "Garden plan"]), "a click does not reorder");
+    assert_eq!(w.active_name(), "Tasks");
+    assert_eq!(w.order(), names(&["Start here", "Notes and links", "Tasks", "Abstract"]), "a click does not reorder");
     let p = w.tab(1).center();
     w.click_with(p, PointerButton::Middle);
-    assert_eq!(w.order(), names(&["Welcome", "Daily log", "Garden plan"]));
+    assert_eq!(w.order(), names(&["Start here", "Tasks", "Abstract"]));
     // the ✕ of a tab
     let x = w.app.tabbar.tab_rects[0].1.center();
     w.click_with(x, PointerButton::Primary);
-    assert_eq!(w.order(), names(&["Daily log", "Garden plan"]));
+    assert_eq!(w.order(), names(&["Tasks", "Abstract"]));
 }
 
 // spec: NAV-016
@@ -119,21 +121,21 @@ fn pinning_moves_a_tab_to_the_left_with_a_pin_and_unpinning_puts_it_back() {
     let mut w = W::new("pin");
     assert!(w.app.tabbar.tab_marks.pinned.is_empty());
     w.pin_via_menu(2);
-    assert_eq!(w.order(), names(&["Daily log", "Welcome", "Ideas", "Garden plan"]));
+    assert_eq!(w.order(), names(&["Tasks", "Start here", "Notes and links", "Abstract"]));
     assert_eq!(w.app.tabbar.tab_marks.pinned, vec![0], "the pinned tab shows a pin");
     // a second pinned tab goes behind the first, the others keep their order
     w.pin_via_menu(3);
-    assert_eq!(w.order(), names(&["Daily log", "Garden plan", "Welcome", "Ideas"]));
+    assert_eq!(w.order(), names(&["Tasks", "Abstract", "Start here", "Notes and links"]));
     assert_eq!(w.app.tabbar.tab_marks.pinned, vec![0, 1]);
-    assert_eq!(w.app.vdata.state.tabs.iter().filter(|t| t.pinned).map(|t| t.file.clone().unwrap()).collect::<Vec<_>>(), vec!["Daily log.md", "Projects/Garden plan.md"]);
+    assert_eq!(w.app.vdata.state.tabs.iter().filter(|t| t.pinned).map(|t| t.file.clone().unwrap()).collect::<Vec<_>>(), vec!["Tasks.md", "Thesis sample/Abstract.md"]);
     // unpinning: the tab goes right of the pinned ones
     w.pin_via_menu(0);
-    assert_eq!(w.order(), names(&["Garden plan", "Daily log", "Welcome", "Ideas"]));
+    assert_eq!(w.order(), names(&["Abstract", "Tasks", "Start here", "Notes and links"]));
     assert_eq!(w.app.tabbar.tab_marks.pinned, vec![0]);
     // a pinned tab can still be closed without a question
     let x = w.app.tabbar.tab_rects[0].1.center();
     w.click_with(x, PointerButton::Primary);
-    assert_eq!(w.order(), names(&["Daily log", "Welcome", "Ideas"]));
+    assert_eq!(w.order(), names(&["Tasks", "Start here", "Notes and links"]));
     assert!(w.app.tabbar.tab_marks.pinned.is_empty());
 }
 
@@ -145,7 +147,7 @@ fn a_pinned_tab_is_closed_by_a_middle_click_and_by_ctrl_w_without_a_question() {
     w.pin_via_menu(0);
     let p = w.tab(0).center();
     w.click_with(p, PointerButton::Middle);
-    assert_eq!(w.order(), names(&["Ideas", "Daily log", "Garden plan"]));
+    assert_eq!(w.order(), names(&["Notes and links", "Tasks", "Abstract"]));
     assert!(w.app.modal.is_none(), "no question");
     w.pin_via_menu(0);
     w.app.tabbar.active = 0;
@@ -154,7 +156,7 @@ fn a_pinned_tab_is_closed_by_a_middle_click_and_by_ctrl_w_without_a_question() {
         w.hl.frame(&mut w.app, vec![Event::Key { key: Key::W, physical_key: None, pressed, repeat: false, modifiers: Modifiers::COMMAND }]);
     }
     w.frames(2);
-    assert_eq!(w.order(), names(&["Daily log", "Garden plan"]));
+    assert_eq!(w.order(), names(&["Tasks", "Abstract"]));
     assert!(w.app.modal.is_none(), "no question");
 }
 
@@ -164,7 +166,7 @@ fn a_drag_cannot_cross_the_border_between_pinned_and_unpinned_tabs() {
     let mut w = W::new("border");
     w.pin_via_menu(0);
     w.pin_via_menu(1);
-    assert_eq!(w.order(), names(&["Welcome", "Ideas", "Daily log", "Garden plan"]));
+    assert_eq!(w.order(), names(&["Start here", "Notes and links", "Tasks", "Abstract"]));
     assert_eq!(w.app.tabbar.tab_marks.pinned, vec![0, 1]);
     // an unpinned tab dragged to the far left stops right of the pinned ones; the marker too
     let border = w.tab(2).min.x;
@@ -173,16 +175,16 @@ fn a_drag_cannot_cross_the_border_between_pinned_and_unpinned_tabs() {
         let m = w.app.tabbar.tab_marks.drop_marker.expect("a marker");
         assert!((m.center().x - border).abs() < 4.0, "the marker stays inside the unpinned group: {m:?} vs {border}");
     });
-    assert_eq!(w.order(), names(&["Welcome", "Ideas", "Garden plan", "Daily log"]));
+    assert_eq!(w.order(), names(&["Start here", "Notes and links", "Abstract", "Tasks"]));
     // a pinned tab dragged to the far right stays among the pinned ones
     let to = Pos2::new(w.tab(3).max.x - 2.0, w.tab(3).center().y);
     w.drag(0, to, |_| {});
-    assert_eq!(w.order(), names(&["Ideas", "Welcome", "Garden plan", "Daily log"]));
+    assert_eq!(w.order(), names(&["Notes and links", "Start here", "Abstract", "Tasks"]));
     assert_eq!(w.app.tabbar.tab_marks.pinned, vec![0, 1]);
     // pinned tabs still reorder among themselves
     let to = Pos2::new(w.tab(0).min.x + 2.0, w.tab(0).center().y);
     w.drag(1, to, |_| {});
-    assert_eq!(w.order(), names(&["Welcome", "Ideas", "Garden plan", "Daily log"]));
+    assert_eq!(w.order(), names(&["Start here", "Notes and links", "Abstract", "Tasks"]));
 }
 
 // spec: NAV-016, NAV-026
@@ -192,17 +194,17 @@ fn pinned_tabs_are_restored_pinned_and_first() {
     w.pin_via_menu(3);
     let to = Pos2::new(w.tab(2).center().x + 30.0, w.tab(2).center().y);
     w.drag(1, to, |_| {});
-    assert_eq!(w.order(), names(&["Garden plan", "Ideas", "Welcome", "Daily log"]));
+    assert_eq!(w.order(), names(&["Abstract", "Notes and links", "Start here", "Tasks"]));
     w.app.vdata.save().unwrap();
     let mut again = ShaleApp::build(Options { screenshot: None, vault: Some(w.dir.to_path_buf()), view: None, keys: None }, false);
     again.open_vault(&w.dir);
     let got: Vec<(View, bool)> = again.tabbar.tabs.iter().map(|t| (t.view.clone(), t.pinned)).collect();
-    let want: Vec<(View, bool)> = ["Projects/Garden plan", "Ideas", "Welcome", "Daily log"].iter().enumerate().map(|(i, n)| (View::Note(PathBuf::from(format!("{n}.md"))), i == 0)).collect();
+    let want: Vec<(View, bool)> = ["Thesis sample/Abstract", "Notes and links", "Start here", "Tasks"].iter().enumerate().map(|(i, n)| (View::Note(PathBuf::from(format!("{n}.md"))), i == 0)).collect();
     assert_eq!(got, want);
 }
 
 impl W {
-    /// A window whose tab 0 (Welcome) is pinned and active, with notes `T1.md` … `T4.md` in the vault.
+    /// A window whose tab 0 (Start here) is pinned and active, with notes `T1.md` … `T4.md` in the vault.
     fn pinned_welcome(tag: &str) -> W {
         let mut w = W::new(tag);
         for i in 1..=4 {
@@ -215,9 +217,9 @@ impl W {
         w
     }
 
-    /// The pinned Welcome tab kept its note and `target` opened in a new tab, which is the open one.
+    /// The pinned Start here tab kept its note and `target` opened in a new tab, which is the open one.
     fn assert_opened_beside_the_pin(&self, target: &str, tabs_before: usize) {
-        assert_eq!(self.app.tabbar.tabs[0].view, View::Note(PathBuf::from("Welcome.md")), "the pinned tab keeps its note");
+        assert_eq!(self.app.tabbar.tabs[0].view, View::Note(PathBuf::from("Start here.md")), "the pinned tab keeps its note");
         assert!(self.app.tabbar.tabs[0].pinned);
         assert_eq!(self.app.tabbar.tabs.len(), tabs_before + 1, "a new tab holds the target");
         assert_eq!(self.app.current_path(), Some(PathBuf::from(target)));
@@ -236,7 +238,7 @@ fn a_pinned_tab_is_never_replaced_by_opening_a_note_whichever_way_it_is_opened()
     w.assert_opened_beside_the_pin("T1.md", n);
     // a followed link
     w.app.tabbar.active = 0;
-    w.app.open_link("T2", None, Some(PathBuf::from("Welcome.md")), false);
+    w.app.open_link("T2", None, Some(PathBuf::from("Start here.md")), false);
     w.assert_opened_beside_the_pin("T2.md", n + 1);
     // a line of the search panel
     w.app.tabbar.active = 0;
@@ -250,13 +252,13 @@ fn a_pinned_tab_is_never_replaced_by_opening_a_note_whichever_way_it_is_opened()
     // a view (a mail hit, a post hit, the calendar) too
     w.app.tabbar.active = 0;
     w.app.show_view(View::Calendar, false);
-    assert_eq!(w.app.tabbar.tabs[0].view, View::Note(PathBuf::from("Welcome.md")));
+    assert_eq!(w.app.tabbar.tabs[0].view, View::Note(PathBuf::from("Start here.md")));
     assert_eq!(w.app.tabbar.tabs[w.app.tabbar.active].view, View::Calendar);
     // a note that is open already is just made the open one
     w.app.tabbar.active = 0;
-    w.app.open(Path::new("Ideas.md"), false);
+    w.app.open(Path::new("Notes and links.md"), false);
     assert_eq!(w.app.tabbar.tabs.len(), n + 5);
-    assert_eq!(w.app.current_path(), Some(PathBuf::from("Ideas.md")));
+    assert_eq!(w.app.current_path(), Some(PathBuf::from("Notes and links.md")));
 }
 
 // spec: NAV-062
@@ -268,10 +270,10 @@ fn an_unpinned_tab_still_opens_a_note_in_place() {
     w.app.open(Path::new("T1.md"), false);
     assert_eq!(w.app.tabbar.tabs.len(), n, "no new tab");
     assert_eq!(w.app.tabbar.tabs[1].view, View::Note(PathBuf::from("T1.md")));
-    assert_eq!(w.app.tabbar.tabs[0].view, View::Note(PathBuf::from("Welcome.md")));
+    assert_eq!(w.app.tabbar.tabs[0].view, View::Note(PathBuf::from("Start here.md")));
     // and an unpinned tab keeps its history
     w.app.go_back();
-    assert_eq!(w.app.current_path(), Some(PathBuf::from("Ideas.md")));
+    assert_eq!(w.app.current_path(), Some(PathBuf::from("Notes and links.md")));
 }
 
 // spec: NAV-062
@@ -280,16 +282,16 @@ fn back_and_forward_of_a_pinned_tab_open_the_other_note_beside_it() {
     let mut w = W::new("pinned-history");
     std::fs::write(w.dir.join("T1.md"), "# T1\n").unwrap();
     w.app.vault.as_mut().unwrap().rescan();
-    w.app.open(Path::new("Projects/Garden plan.md"), true);
+    w.app.open(Path::new("Thesis sample/Abstract.md"), true);
     w.app.open(Path::new("T1.md"), false);
     let i = w.app.tabbar.active;
-    assert_eq!(w.app.tabbar.tabs[i].back.len(), 1, "the tab came from the Garden plan");
+    assert_eq!(w.app.tabbar.tabs[i].back.len(), 1, "the tab came from the Abstract");
     w.app.set_tab_pinned(i, true);
     let i = w.app.tabbar.active;
     let n = w.app.tabbar.tabs.len();
     w.app.go_back();
     assert_eq!(w.app.tabbar.tabs.len(), n + 1);
-    assert_eq!(w.app.current_path(), Some(PathBuf::from("Projects/Garden plan.md")));
+    assert_eq!(w.app.current_path(), Some(PathBuf::from("Thesis sample/Abstract.md")));
     assert_eq!(w.app.tabbar.tabs[i].view, View::Note(PathBuf::from("T1.md")), "the pinned tab stays where it is");
     assert_eq!(w.app.tabbar.tabs[i].back.len(), 1, "and keeps its history");
     // forward of a pinned tab with a forward step does the same

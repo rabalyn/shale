@@ -5,7 +5,7 @@ use crate::ui_test_support::Headless;
 use eframe::egui::{self, text::CCursor, text::CCursorRange, Event, PointerButton};
 use std::path::{Path, PathBuf};
 
-const NOTE: &str = "Welcome.md";
+const NOTE: &str = "Start here.md";
 
 struct Fx {
     app: ShaleApp,
@@ -22,11 +22,11 @@ impl Fx {
         Fx::with_files(tag, text, &[])
     }
 
-    /// A note with this text in the sample vault plus these files.
+    /// A note with this text in the user guide plus these files.
     fn with_files(tag: &str, text: &str, files: &[(&str, &str)]) -> Fx {
         // one directory per fixture: `cargo test` runs the tests as threads of one process
         let dir = test_dir::TestDir::new(&format!("fbar-{tag}"));
-        crate::vault::write_sample_vault(&dir).unwrap();
+        crate::userguide::write_demo_vault(&dir).unwrap();
         for (name, body) in files {
             std::fs::create_dir_all(dir.join(name).parent().unwrap()).unwrap();
             std::fs::write(dir.join(name), body).unwrap();
@@ -1843,10 +1843,10 @@ fn edit_149_insert_as_svg_writes_the_file_and_the_embed_and_a_later_insert_rewri
     let embeds = fx.svg_embeds();
     assert_eq!(embeds.len(), 1, "{}", fx.text());
     let file = embeds[0].clone();
-    assert!(file.starts_with("z_media/") && file.ends_with("_Welcome formula 1.svg"), "{file}");
+    assert!(file.starts_with("z_media/") && file.ends_with("_Start here formula 1.svg"), "{file}");
     assert_eq!(fx.text(), format!("Energy ![[{file}]]here\n"), "inline: in the line");
     let made = crate::math::svg::read(&std::fs::read(fx.dir.join(&file)).unwrap()).unwrap();
-    assert_eq!((made.tex.as_str(), made.display, made.source.as_str()), ("\\frac{a}{b}", false, "Welcome.md"));
+    assert_eq!((made.tex.as_str(), made.display, made.source.as_str()), ("\\frac{a}{b}", false, "Start here.md"));
     assert_eq!(fx.one_undo(), note, "one undo step takes the embed back");
     // opened on the embed it starts with the file's TeX and its default is the SVG
     fx.hl.settle(&mut fx.app);
@@ -1860,7 +1860,7 @@ fn edit_149_insert_as_svg_writes_the_file_and_the_embed_and_a_later_insert_rewri
     assert!(fx.app.modal.is_none());
     assert_eq!(fx.text(), before, "the note is not changed: no second embed");
     let again = crate::math::svg::read(&std::fs::read(fx.dir.join(&file)).unwrap()).unwrap();
-    assert_eq!((again.tex.as_str(), again.source.as_str()), ("a+b", "Welcome.md"), "the same file has the new TeX");
+    assert_eq!((again.tex.as_str(), again.source.as_str()), ("a+b", "Start here.md"), "the same file has the new TeX");
     let svgs = std::fs::read_dir(fx.dir.join(Path::new(&file).parent().unwrap())).unwrap().filter(|e| e.as_ref().unwrap().file_name().to_string_lossy().ends_with(".svg")).count();
     assert_eq!(svgs, 1, "no other file");
     // LaTeX over the SVG replaces the embed and leaves the file
@@ -1981,7 +1981,7 @@ fn nav_075_a_search_hit_on_a_formula_svg_opens_the_builder_and_a_new_svg_is_foun
 /// A window with the formula SVGs `Formulas/a.svg` (embedded three times in two notes) and `Formulas/b.svg` (once, in a
 /// third note), and `Formulas/c.svg` (nowhere).
 fn used_in_fx(tag: &str) -> Fx {
-    let svg = |tex: &str| String::from_utf8(crate::math::svg::write(tex, false, "Welcome.md").unwrap()).unwrap();
+    let svg = |tex: &str| String::from_utf8(crate::math::svg::write(tex, false, "Start here.md").unwrap()).unwrap();
     let (a, b, c) = (svg("a+b"), svg("c"), svg("d"));
     Fx::with_files(
         tag,

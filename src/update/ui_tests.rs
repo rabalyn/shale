@@ -26,8 +26,12 @@ impl T {
     /// Like `new`, with `prepare` run before the first frame (the first check starts in it).
     fn prepared(mode: UpdateMode, latest: Option<&str>, kind: InstallKind, prepare: impl FnOnce(&mut ShaleApp, &Counts)) -> T {
         let dir = temp("ui-vault");
-        crate::vault::write_sample_vault(&dir).unwrap();
+        crate::userguide::write_demo_vault(&dir).unwrap();
+        // the guide's notes mention Cancel, Test, Later and Next: these windows show a note without such words
+        std::fs::write(dir.join("Blank.md"), "# Blank\n").unwrap();
         let mut app = ShaleApp::build(Options { screenshot: None, vault: Some(dir.to_path_buf()), view: None, keys: None }, false);
+        // the window opens the first note of the vault; these tests start on a note without words that the checks look for
+        app.open(std::path::Path::new("Blank.md"), false);
         let (backend, counts) = fake(latest);
         app.update = state(kind, backend);
         app.update.busy = app.busy.clone();
