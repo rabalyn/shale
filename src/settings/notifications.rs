@@ -1,9 +1,13 @@
 //! The Notifications tab (NOTIF-061 to NOTIF-064): for each source that is built, an on/off box
-//! and the least time between two notifications.
+//! and the least time between two notifications; the sound of each source and do not disturb
+//! (NOTIF-141).
 
 use super::anchor::anchor;
 use crate::app::ShaleApp;
-use crate::notify::{Source, SourcePolicy};
+use crate::clickable::{pointer, ComboBoxPointer};
+use crate::file_picker::Host;
+use crate::focus_timer::config::SoundChoice;
+use crate::notify::{DndConfig, Source, SourcePolicy, SourceSound};
 use eframe::egui::{self, Ui};
 
 /// The box and the quiet time of one source.
@@ -20,6 +24,61 @@ fn row(ui: &mut Ui, source: Source, policy: &mut SourcePolicy) -> bool {
     .inner
 }
 
+/// The sound of one source: none, the chime or a file, its volume and a button to hear it (NOTIF-141).
+fn sound_row(ui: &mut Ui, pick: &Host, source: Source, sound: &mut SourceSound) -> bool {
+    let mut changed = false;
+    ui.horizontal_wrapped(|ui| {
+        ui.label(source.label());
+        egui::ComboBox::from_id_salt(("notify-sound", source.label())).selected_text(sound.sound.label()).width(100.0).show_pointer(ui, |ui| {
+            for s in [SoundChoice::None, SoundChoice::Chime, SoundChoice::File] {
+                changed |= pointer(ui.selectable_value(&mut sound.sound, s, s.label())).changed();
+            }
+        });
+        if sound.sound == SoundChoice::File {
+            changed |= crate::focus_timer::settings::path_field(ui, pick, &format!("notify-sound-{}", source.label()), &mut sound.sound_file, "Audio file", crate::focus_timer::settings::sound_request);
+        }
+        if sound.sound != SoundChoice::None {
+            let mut percent = (sound.gain() * 100.0).round();
+            if ui.add(egui::Slider::new(&mut percent, 0.0..=100.0).suffix(" %").integer()).changed() {
+                sound.volume = percent / 100.0;
+                changed = true;
+            }
+            if pointer(ui.button("Play")).on_hover_text("Plays this sound once").clicked() {
+                if let Some(tone) = sound.tone() {
+                    crate::media::chime::play(tone, sound.gain());
+                }
+            }
+        }
+    });
+    if sound.sound == SoundChoice::File && !sound.sound_file.as_ref().is_some_and(|p| p.is_file()) {
+        crate::theme::problem(ui, "Choose an audio file that exists; until then the chime plays");
+    }
+    changed
+}
+
+/// A time of day as typed text; a text that is no time says so (NOTIF-131).
+fn clock_field(ui: &mut Ui, text: &mut String) -> bool {
+    let changed = ui.add(egui::TextEdit::singleline(text).desired_width(52.0).hint_text("HH:MM")).changed();
+    if crate::notify::parse_clock(text).is_none() {
+        crate::theme::problem(ui, "not a time");
+    }
+    changed
+}
+
+fn dnd_section(ui: &mut Ui, dnd: &mut DndConfig) -> bool {
+    let mut changed = pointer(ui.checkbox(&mut dnd.manual, "Do not disturb now")).on_hover_text("The same switch as in the bell's list and on Ctrl+Shift+A").changed();
+    ui.horizontal(|ui| {
+        changed |= pointer(ui.checkbox(&mut dnd.schedule, "Do not disturb every day from")).changed();
+        ui.add_enabled_ui(dnd.schedule, |ui| {
+            changed |= clock_field(ui, &mut dnd.from);
+            ui.label("to");
+            changed |= clock_field(ui, &mut dnd.to);
+        });
+    });
+    changed |= pointer(ui.checkbox(&mut dnd.calendar_breaks_through, "Calendar reminders break through")).on_hover_text("They still get their banner and sound while do not disturb is on").changed();
+    changed
+}
+
 impl ShaleApp {
     /// Returns whether a setting changed. A source that is built adds one line to the list.
     pub(super) fn notifications_tab(&mut self, ui: &mut Ui) -> bool {
@@ -33,6 +92,16 @@ impl ShaleApp {
         changed |= anchor(ui, "notifications.feeds", |ui| row(ui, Source::Feeds, &mut n.feeds));
         changed |= anchor(ui, "notifications.timer", |ui| row(ui, Source::Timer, &mut n.timer));
         changed |= anchor(ui, "notifications.mail", |ui| row(ui, Source::Mail, &mut n.mail));
+        crate::theme::section(ui, "Sounds");
+        crate::theme::hint(ui, "A sound plays once for each notification that is shown, never for a bundle's items one by one and never more than once in 3 seconds. The focus timer plays its own sounds (Settings → Focus timer).");
+        let pick = &self.pick;
+        changed |= anchor(ui, "notifications.sound_tasks", |ui| sound_row(ui, pick, Source::Tasks, &mut n.sounds.tasks));
+        changed |= anchor(ui, "notifications.sound_calendar", |ui| sound_row(ui, pick, Source::Calendar, &mut n.sounds.calendar));
+        changed |= anchor(ui, "notifications.sound_feeds", |ui| sound_row(ui, pick, Source::Feeds, &mut n.sounds.feeds));
+        changed |= anchor(ui, "notifications.sound_mail", |ui| sound_row(ui, pick, Source::Mail, &mut n.sounds.mail));
+        crate::theme::section(ui, "Do not disturb");
+        crate::theme::hint(ui, "While it is on, notifications are only listed in the bell: no banner and no sound. The bell shows a mark.");
+        changed |= anchor(ui, "notifications.dnd", |ui| dnd_section(ui, &mut n.dnd));
         changed
     }
 }
