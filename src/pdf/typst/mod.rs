@@ -8,10 +8,14 @@ pub mod template;
 pub mod writer;
 
 #[cfg(feature = "typst")]
+pub mod book;
+#[cfg(feature = "typst")]
 pub mod compile;
 #[cfg(feature = "typst")]
 pub mod export;
 
+#[cfg(all(test, feature = "typst"))]
+mod book_tests;
 #[cfg(all(test, feature = "typst"))]
 mod compile_tests;
 #[cfg(test)]

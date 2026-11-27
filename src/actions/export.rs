@@ -80,10 +80,11 @@ pub fn pdf(inv: &Invocation, ctx: &Ctx) -> Result<Outcome, Failure> {
     if !from.exists() {
         return Err(Failure::failed(format!("{} is not a folder or a note", from.display())));
     }
-    if engine == Engine::Typst && from.is_dir() {
-        return Err(Failure::usage("--engine typst exports a note, not a folder: use --engine builtin or latex for a folder"));
-    }
     let typst = if engine == Engine::Typst { Some(typst_template(template)?) } else { None };
+    // slides take a single note (TYP-005)
+    if typst == Some("beamer") && from.is_dir() {
+        return Err(Failure::usage(format!("--template beamer (Slides) takes a note, not a folder: {}", crate::pdf::export_dialog::TYPST_SLIDES_ONE_NOTE)));
+    }
     if typst.is_some() && !cfg!(feature = "typst") {
         return Err(Failure::failed("This build of Shale has no Typst engine: use --engine builtin or latex"));
     }
@@ -96,7 +97,7 @@ pub fn pdf(inv: &Invocation, ctx: &Ctx) -> Result<Outcome, Failure> {
             crate::pdf::book_export::write_file(&file, &made.pdf)?;
             ("folder", made.warnings)
         } else {
-            ("folder", crate::pdf::book_export::export_folder(&root, &rel, &file, web_images)?)
+            ("folder", crate::pdf::book_export::export_folder(&root, &rel, &file, web_images, typst)?)
         }
     } else if from.is_file() && from.extension().is_some_and(|e| e.eq_ignore_ascii_case("md")) {
         let text = crate::fsutil::read_to_string(&from).map_err(|e| Failure::failed(format!("could not read {}: {e}", from.display())))?;
@@ -365,12 +366,34 @@ mod tests {
 
     // spec: CLI-037
     #[test]
-    fn cli_037_the_engine_typst_is_for_a_note_not_for_a_folder() {
+    fn cli_037_the_engine_typst_takes_a_folder_as_a_thesis_or_an_article_but_not_as_slides() {
         let d = vault("cli-engine-typst-folder");
-        let (code, _, err) = cli(&["export", "pdf", "Sub", "-o", "../book.pdf", "--engine", "typst"], at(&d));
+        let (code, _, err) = cli(&["export", "pdf", "Sub", "-o", "../book.pdf", "--engine", "typst", "--template", "Slides"], at(&d));
         assert_eq!(code, 2, "{err}");
-        assert!(err.contains("--engine typst exports a note, not a folder"), "{err}");
+        assert!(err.contains("takes a note, not a folder") && err.contains("slides take a single note"), "{err}");
         assert!(!d.join("book.pdf").exists());
+    }
+
+    // spec: CLI-037, TYP-005, BOOK-028
+    #[cfg(feature = "typst")]
+    #[test]
+    fn cli_037_the_engine_typst_makes_the_book_of_a_folder_with_its_chapters_in_order() {
+        let d = vault("cli-engine-typst-book");
+        std::fs::write(d.join("v/Sub/index.md"), "---\ntitle: The Book\nauthor: Ada\n---\n\nThe folder note.\n").unwrap();
+        std::fs::write(d.join("v/Sub/D.md"), "# D\n\n## Section\n\nMore text.\n").unwrap();
+        for (name, template) in [("default", None), ("pub", Some("pub"))] {
+            let file = format!("../{name}.pdf");
+            let mut args = vec!["export", "pdf", "Sub", "-o", file.as_str(), "--engine", "typst", "--json"];
+            if let Some(t) = template {
+                args.extend(["--template", t]);
+            }
+            let (code, out, err) = cli(&args, at(&d));
+            assert_eq!(code, 0, "{name}: {err}");
+            let outcome = &json(&out)["result"]["outcome"];
+            assert_eq!((outcome["engine"].as_str(), outcome["source"].as_str()), (Some("typst"), Some("folder")));
+            let pdf = std::fs::read(d.join(format!("{name}.pdf"))).unwrap();
+            assert!(pdf.starts_with(b"%PDF") && String::from_utf8_lossy(&pdf).contains("Typst"), "{name}: made by Typst");
+        }
     }
 
     // spec: CLI-037, TYP-004

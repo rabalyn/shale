@@ -2717,9 +2717,10 @@ impl ShaleApp {
         let top = top.map(|rel| crate::fonts::resolve::Values::of_note(&self.note_text(&rel))).unwrap_or_default();
         let Some(fonts) = self.export_fonts_ask(d, top) else { return Ok(()) };
         let font_note = d.font_values();
+        let (typst, opts) = (d.typst(), d.opts.clone());
         let book = d.book.as_mut().ok_or("This is not the export of a folder")?;
         let ctx = ctx.clone();
-        if !book.start(root, crate::pdf::export::ExportOptions { fonts: Some(fonts), font_note, ..d.opts.clone() }, move || ctx.request_repaint()) {
+        if !book.start(root, crate::pdf::export::ExportOptions { fonts: Some(fonts), font_note, typst, ..opts }, move || ctx.request_repaint()) {
             return Err("Another PDF export is still running".into());
         }
         self.remember_export_engine(false, d);

@@ -2,7 +2,7 @@
 
 - **Status**: Accepted (2026-11-27: the owner decided to ship it built in for now; extensions as packages are the epic #810)
 - **Date**: 2026-11-27
-- **Specs**: TYP-001 to TYP-004 ([`docs/spec/tex-export.md`](../spec/tex-export.md)), the prototype only
+- **Specs**: TYP-001 to TYP-005 ([`docs/spec/tex-export.md`](../spec/tex-export.md)), TYP-005 is the folder as a book
 - **Issues**: #705
 - **Report**: [`docs/typst-evaluation.md`](../typst-evaluation.md) (the numbers, the mapping tables, the gaps)
 - **Builds on**: [ADR-0001](0001-spec-driven-development.md) (spec-driven), [ADR-0019](0019-latex-export-managed-texlive.md) (PDF export through LaTeX templates), [ADR-0024](0024-gpl-licence.md) (GPL-3.0-or-later), [ADR-0039](0039-thesis-citations-and-references.md) (the thesis syntax)
@@ -36,7 +36,7 @@ the release build (default features) has it, and `cargo build --no-default-featu
 and 9 MB of fonts can still be left out for a quick build, for a test of the other engines, or when #810 moves the engine into an
 add-on. The gate costs a few `cfg`s (the compile and the export of a note; the writer and the templates are built in every
 build) and keeps the later move cheap, so it is kept. The user reaches the engine through the **PDF export dialog**: an engine choice
-**Typst** next to Built-in and LaTeX template, for a note, with the limits shown (TYP-004); the command line gets
+**Typst** next to Built-in and LaTeX template, for a note or a folder (TYP-005), with the limits shown (TYP-004); the command line gets
 `export pdf --engine typst` through the options field `ExportOptions::typst`. The prototype's `shale --typst-pdf` mode is removed.
 
 1. **One writer per target language, one block model.** The Typst writer reads the blocks of the

@@ -430,8 +430,23 @@ pub fn export_book(vault: &Vault, dir: &Path, opts: &ExportOptions, progress: Op
 /// [`export_book`] with the warnings about fonts (PDF-037, BOOK-022).
 pub fn export_book_made(vault: &Vault, dir: &Path, opts: &ExportOptions, progress: Option<&Progress>) -> Result<Made, String> {
     let _flow = tracing::info_span!("flow.book_export", peer = "export").entered();
+    // the engine Typst (TYP-005): its own writer and compile, in this process
+    if opts.typst.is_some() {
+        return typst_book(vault, dir, opts, progress);
+    }
     let plan = tracing::info_span!("flow.book_export.plan", peer = "vault").in_scope(|| book::plan_with(vault, dir, opts.include_books))?;
     lay_out(vault, &plan, opts, progress, None)
+}
+
+/// The book of a folder through Typst (TYP-005); a build without the feature says so.
+#[cfg(feature = "typst")]
+fn typst_book(vault: &Vault, dir: &Path, opts: &ExportOptions, progress: Option<&Progress>) -> Result<Made, String> {
+    crate::pdf::typst::book::export_book(vault, dir, opts, progress)
+}
+
+#[cfg(not(feature = "typst"))]
+fn typst_book(_: &Vault, _: &Path, _: &ExportOptions, _: Option<&Progress>) -> Result<Made, String> {
+    Err("This build of Shale has no Typst engine".to_string())
 }
 
 /// The PDF of `plan`, the book of a folder or of a board (BOARD-030): with a `board`, its landscape
@@ -693,13 +708,13 @@ pub(super) fn lay_out(vault: &Vault, plan: &Plan, opts: &ExportOptions, progress
 /// `shale export pdf <folder> -o <file.pdf>` (BOOK-011, CLI-021): the folder `dir` of the vault at `root`
 /// as one PDF with the default options (A4, numbered headings, title page, contents, each note on a new
 /// page); the warnings about fonts and about web images that could not be had are returned. `web_images` is `--web-images`: the
-/// images from the web are downloaded and printed (EDIT-186, CLI-036, #804).
-pub fn export_folder(root: &Path, dir: &Path, file: &Path, web_images: bool) -> Result<Vec<String>, String> {
+/// images from the web are downloaded and printed (EDIT-186, CLI-036, #804). `typst` is the id of the Typst template (`--engine typst`, TYP-005).
+pub fn export_folder(root: &Path, dir: &Path, file: &Path, web_images: bool, typst: Option<&'static str>) -> Result<Vec<String>, String> {
     if !root.is_dir() || !root.join(dir).is_dir() {
         return Err(format!("{} is not a folder", root.join(dir).display()));
     }
     let vault = Vault::open(root).map_err(|e| format!("could not open {}: {e}", root.display()))?;
-    let made = export_book_made(&vault, dir, &ExportOptions { web_images, ..ExportOptions::for_note() }, None)?;
+    let made = export_book_made(&vault, dir, &ExportOptions { web_images, typst, ..ExportOptions::for_note() }, None)?;
     write_file(file, &made.bytes)?;
     Ok(made.warnings)
 }

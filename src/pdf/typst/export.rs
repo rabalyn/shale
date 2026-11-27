@@ -31,6 +31,15 @@ pub fn export(text: &str, template: &Template, bib: Option<&str>, dir: &Path) ->
             Err(e) => warnings.push(format!("The picture {name} could not be read ({e})")),
         }
     }
+    // the pictures from the web that were fetched into the cache (EDIT-186)
+    for (name, uri) in &out.web {
+        match crate::media::file_uri_path(uri).map(crate::fsutil::read) {
+            Some(Ok(bytes)) => {
+                files.insert(name.clone(), bytes);
+            }
+            _ => warnings.push(format!("The picture {uri} could not be read")),
+        }
+    }
     let mut done = super::compile::pdf(out.source, files)?;
     warnings.append(&mut done.warnings);
     done.warnings = warnings;
