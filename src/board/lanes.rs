@@ -145,6 +145,8 @@ fn reads_other_notes(expr: &Expr) -> bool {
 struct Answer {
     notes: Vec<PathBuf>,
     partial: bool,
+    /// the lines under each note, for the queue of a query block (QUERY-049)
+    lines: crate::search_all::MatchLines,
 }
 
 /// One lane of the open board: its query text as checked and the search in flight or done.
@@ -174,6 +176,9 @@ pub struct Runs {
     /// the first queue of its queries; none: the lanes' own (`Slot::lane`). The query blocks of
     /// notes (QUERY-034) run through the same machinery in queues of their own.
     base: Option<u64>,
+    /// how many matching lines of each note the searches read too: the query blocks ask for them
+    /// (QUERY-049), the lanes of a board do not
+    per_note: usize,
     /// counts every answer taken in, so that a view that caches what it made of them knows
     pub version: u64,
     /// how many searches were asked for (tests)
@@ -184,7 +189,7 @@ pub struct Runs {
 impl Runs {
     /// Searches in the queues from `base` on, `base + i` for query `i` (QUERY-034).
     pub fn at(base: u64) -> Runs {
-        Runs { base: Some(base), ..Runs::default() }
+        Runs { base: Some(base), per_note: crate::search_all::SIDEBAR_NOTE_LINES, ..Runs::default() }
     }
 
     fn slot(&self, i: usize) -> Slot {
@@ -207,7 +212,7 @@ impl Runs {
             for i in 0..self.lanes.len() {
                 worker.cancel(self.slot(i));
             }
-            *self = Runs { board: Some(board.to_path_buf()), version: self.version + 1, base: self.base, ..Runs::default() };
+            *self = Runs { board: Some(board.to_path_buf()), version: self.version + 1, base: self.base, per_note: self.per_note, ..Runs::default() };
         }
         for i in queries.len()..self.lanes.len() {
             worker.cancel(self.slot(i));
@@ -242,7 +247,7 @@ impl Runs {
             if let Some(id) = lane.asked {
                 if let Some(found) = worker.take(slot, id) {
                     lane.asked = None;
-                    lane.answer = Some(Answer { notes: found.lane, partial: found.stopped_early });
+                    lane.answer = Some(Answer { notes: found.lane, partial: found.stopped_early, lines: found.lines });
                     self.version += 1;
                 }
             }
@@ -252,12 +257,12 @@ impl Runs {
     /// Ask the worker for lane `i`, unless its query is no query (a manual lane) or fails the
     /// check (QUERY-012): those have no search.
     fn ask(&mut self, worker: &mut SearchWorker, snapshot: &Arc<Snapshot>, i: usize) {
-        let slot = self.slot(i);
+        let (slot, per_note) = (self.slot(i), self.per_note);
         let lane = &mut self.lanes[i];
         if lane.checked.expr().is_none() {
             worker.cancel(slot);
             lane.asked = None;
-            lane.answer = Some(Answer { notes: Vec::new(), partial: false });
+            lane.answer = Some(Answer { notes: Vec::new(), partial: false, lines: Default::default() });
             return;
         }
         #[cfg(test)]
@@ -265,7 +270,8 @@ impl Runs {
             self.asked += 1;
         }
         let lane = &mut self.lanes[i];
-        lane.asked = Some(worker.submit(slot, Request::lane(snapshot.clone(), lane.checked.clone())));
+        let request = if per_note > 0 { Request::block(snapshot.clone(), lane.checked.clone(), per_note) } else { Request::lane(snapshot.clone(), lane.checked.clone()) };
+        lane.asked = Some(worker.submit(slot, request));
     }
 
     /// Can what changed change the result of lane `i`?
@@ -279,6 +285,11 @@ impl Runs {
         let never = AtomicBool::new(false);
         let mut run = Run::new(snapshot, &never, Budget::new(CHECK_CHARS, CHECK_TIME));
         changed.rels.iter().any(|rel| answer.notes.contains(rel) || index.get(rel).is_none_or(|n| run.note_matches(expr, *n).unwrap_or(true)))
+    }
+
+    /// The lines under the notes of query `i`'s last answer (QUERY-049): none for a lane of a board.
+    pub fn lines(&self, i: usize) -> Option<&crate::search_all::MatchLines> {
+        self.lanes.get(i).and_then(|l| l.answer.as_ref()).map(|a| &a.lines)
     }
 
     /// What lane `i` shows of its search.

@@ -9,7 +9,7 @@ use super::entries::{self, Listed};
 use super::{Source, Spec};
 use crate::board::file::{self, Board};
 use crate::board::lanes::{Runs, Search};
-use crate::search_all::SearchWorker;
+use crate::search_all::{MatchLines, SearchWorker};
 use crate::vault::Vault;
 use eframe::egui;
 use std::collections::{HashMap, HashSet};
@@ -218,7 +218,7 @@ impl Store {
                         match self.made.get(key) {
                             Some(m) if m.stamp == stamp && m.version == version && m.refreshing == refreshing => m.shown.clone(),
                             _ => {
-                                let s = Arc::new(shown_of(vault, ask, r, self.runs.search(i), refreshing));
+                                let s = Arc::new(shown_of(vault, ask, r, self.runs.search(i), self.runs.lines(i).filter(|_| matches!(ask.spec.source, Source::Obsidian(_))), refreshing));
                                 self.made.insert(*key, Made { stamp, version, refreshing, shown: s.clone() });
                                 s
                             }
@@ -238,11 +238,11 @@ impl Store {
     }
 }
 
-fn shown_of(vault: &Vault, ask: &Ask, r: &Resolved, search: Search, refreshing: bool) -> Shown {
+fn shown_of(vault: &Vault, ask: &Ask, r: &Resolved, search: Search, lines: Option<&MatchLines>, refreshing: bool) -> Shown {
     match search {
         Search::Waiting => Shown::Waiting,
         Search::Invalid(e) => Shown::Error(e.reason.clone()),
-        Search::Found { notes, partial } => match entries::arrange(vault, &ask.host, notes, &r.sort, &ask.spec, partial) {
+        Search::Found { notes, partial } => match entries::arrange(vault, &ask.host, notes, lines.unwrap_or(&MatchLines::new()), &r.sort, &ask.spec, partial) {
             Ok(listed) => Shown::Found { listed, table: ask.spec.table, columns: ask.spec.columns.clone(), refreshing, translated: r.translated.clone() },
             Err(why) => Shown::Error(why),
         },

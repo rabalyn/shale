@@ -80,7 +80,7 @@ is underlined with its reason below the box, nothing is searched and the last li
 | `line:(mix flour)` | notes that have **one line** with both words. A phrase in quotes counts as one word: `line:("mix it" flour)` |
 | `block:(mix flour)` | both words in one **block**: a paragraph (the lines up to a blank line), a list item, or a heading |
 | `section:(mix flour)` | both words in one **section**: the text from a heading to the next heading, the heading's own line included |
-| `task:buy` | notes with a task line (`- [ ]`, `- [x]`, any other mark) whose text has "buy". `task-todo:buy` is an open one (`[ ]`), `task-done:buy` a done one (`[x]`); a task with another mark such as `[/]` is found by `task:` only. The hits list the task lines |
+| `task:buy` | notes with a task line (`- [ ]`, `- [x]`, any other mark) whose text has "buy". `task-todo:buy` is an open one (`[ ]`, `[/]` in progress, or another custom mark such as `[?]`), `task-done:buy` a done one (`[x]`, a custom mark with a `✅ 2026-11-26` stamp, or `[-]` cancelled, which the task panel also lists with the done ones). The hits list the task lines |
 | `/\d{4}-\d{2}/` | a **regular expression** (the `regex` crate's flavour: JavaScript-like, without look-around), case ignored. It also works after a field: `path:/^Daily\//`, `file:/^\d{4}/`, `[status:/^do/]`. `match-case:x` and `match-case:/…/` match the case; `ignore-case:x` ignores it (the default). A pattern over 200 characters or too large is an error that shows the engine's reason |
 
 You do not have to type this: the **gear** form next to the search box builds the same queries from rows and

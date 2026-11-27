@@ -5,9 +5,10 @@
 
 use super::entries::{self, Listed};
 use super::store::resolve;
-use super::{find, Block, OBSIDIAN_FENCE};
+use super::{find, Block, Source, OBSIDIAN_FENCE};
 use crate::search_all::matcher::{Budget, Run, Stop};
 use crate::search_all::query::Checked;
+use crate::search_all::{match_lines, SIDEBAR_NOTE_LINES};
 use crate::search_sources::Prefixes;
 use crate::vault::Vault;
 use std::borrow::Cow;
@@ -61,8 +62,10 @@ fn written(vault: &Vault, host: &Path, block: &Block, snapshot: &crate::search_a
     let never = AtomicBool::new(false);
     let mut run = Run::new(snapshot, &never, Budget::standard());
     let notes = run.match_notes(expr);
+    // (the lines under the notes are those of an Obsidian search, QUERY-049)
+    let lines = if matches!(spec.source, Source::Obsidian(_)) && run.stopped.is_none() { match_lines(snapshot, expr, &notes, SIDEBAR_NOTE_LINES, &mut run) } else { Default::default() };
     let partial = run.stopped == Some(Stop::Budget);
-    match entries::arrange(vault, host, &notes, &resolved.sort, spec, partial) {
+    match entries::arrange(vault, host, &notes, &lines, &resolved.sort, spec, partial) {
         Ok(listed) => lines_of(&listed, spec.table, &spec.columns),
         Err(why) => failure(&why),
     }
@@ -81,7 +84,11 @@ fn lines_of(listed: &Listed, table: bool, columns: &[String]) -> Vec<String> {
             out.push(format!("| {} | {} |", escape(&e.title), e.cells.iter().map(|c| escape(c)).collect::<Vec<_>>().join(" | ")));
         }
     } else {
-        out.extend(listed.entries.iter().map(|e| format!("- {}", escape(&e.title))));
+        for e in &listed.entries {
+            out.push(format!("- {}", escape(&e.title)));
+            // the matching lines of an Obsidian search, under their note (QUERY-049)
+            out.extend(e.lines.iter().map(|l| format!("  - {}", escape(&l.text))));
+        }
     }
     if listed.more > 0 {
         out.push(String::new());
