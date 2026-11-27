@@ -227,37 +227,62 @@ impl ChatRt {
         flow.task = Some(Task(tokio::spawn(self.clone().follow(request))));
     }
 
-    /// The states of the request, then of the comparison it turns into.
+    /// The states of the request, then of the comparison it turns into (#803). This runs as a task of its own until the
+    /// request is done or cancelled, whatever happens to the command that began it. Once the request is ready, the other
+    /// side gets a moment to start the comparison, then this device starts it itself (Element X accepts and waits for
+    /// the requester, and a phone that requested may wait for this device); a start of the other side is followed at once.
     async fn follow(self: Arc<Self>, request: VerificationRequest) {
         let mut started = false;
+        let mut start_at: Option<tokio::time::Instant> = None;
         let mut changes = request.changes();
         let mut state = Some(request.state());
         loop {
-            if let Some(state) = state.take() {
-                match state {
-                    VerificationRequestState::Created { .. } => self.verify_state(Verify::Waiting { device: "your other device".into() }),
-                    VerificationRequestState::Requested { other_device_data, .. } => self.verify_state(Verify::Incoming { device: device_label(other_device_data.display_name(), other_device_data.device_id().as_str()) }),
-                    VerificationRequestState::Ready { other_device_data, .. } => {
-                        let device = device_label(other_device_data.display_name(), other_device_data.device_id().as_str());
-                        self.verify_state(Verify::Waiting { device });
-                        // whoever asked starts the comparison; the one that accepted waits for it
-                        if request.we_started() && !started {
-                            started = true;
-                            if let Err(e) = request.start_sas().await {
-                                self.tell(ChatUpdate::Error(format!("The comparison could not be started: {e}")));
-                            }
+            if let Some(sdk) = state.take() {
+                start_at = None;
+                match req_step(req_of(&sdk), started) {
+                    ReqStep::Tell(v) => self.verify_state(v),
+                    ReqStep::TellThenStart { verify, after } => {
+                        self.verify_state(verify);
+                        start_at = Some(tokio::time::Instant::now() + after);
+                    }
+                    ReqStep::FollowSas => {
+                        if let VerificationRequestState::Transitioned { verification: Verification::SasV1(sas) } = sdk {
+                            return self.follow_sas(sas).await;
                         }
                     }
-                    VerificationRequestState::Transitioned { verification: Verification::SasV1(sas) } => return self.follow_sas(sas).await,
-                    VerificationRequestState::Transitioned { .. } => {}
-                    VerificationRequestState::Done => return self.verified().await,
-                    VerificationRequestState::Cancelled(info) => return self.verify_state(Verify::Cancelled { reason: cancelled(&info) }),
+                    ReqStep::Verified => return self.verified().await,
+                    ReqStep::Ended(v) => return self.verify_state(v),
+                    ReqStep::Wait => {}
                 }
             }
-            match changes.next().await {
+            let next = match start_at {
+                Some(at) => match tokio::time::timeout_at(at, changes.next()).await {
+                    Ok(next) => next,
+                    Err(_) => {
+                        start_at = None;
+                        started = true;
+                        self.start_comparison(&request).await;
+                        continue;
+                    }
+                },
+                None => changes.next().await,
+            };
+            match next {
                 Some(next) => state = Some(next),
                 None => return,
             }
+        }
+    }
+
+    /// Start the comparison of the seven pictures on a ready request; the request's own changes tell what follows.
+    async fn start_comparison(&self, request: &VerificationRequest) {
+        match request.start_sas().await {
+            Ok(Some(_)) => {}
+            Ok(None) => {
+                let _ = request.cancel().await;
+                self.verify_state(Verify::Cancelled { reason: "the other device cannot compare pictures, and Shale compares pictures only".into() });
+            }
+            Err(e) => self.tell(ChatUpdate::Error(format!("The comparison could not be started: {e}"))),
         }
     }
 
@@ -265,26 +290,23 @@ impl ChatRt {
     async fn follow_sas(self: &Arc<Self>, sas: SasVerification) {
         lock(&self.flow).sas = Some(sas.clone());
         let device = device_label(sas.other_device().display_name(), sas.other_device().device_id().as_str());
-        if !sas.we_started() {
-            if let Err(e) = sas.accept().await {
-                self.tell(ChatUpdate::Error(format!("The comparison could not be accepted: {e}")));
-            }
-        }
         let mut changes = sas.changes();
+        // accepting does nothing unless the other device started the comparison (the SDK's `we_started` says who sent
+        // the request, not who sent the start, so it cannot tell)
+        if let Err(e) = sas.accept().await {
+            self.tell(ChatUpdate::Error(format!("The comparison could not be accepted: {e}")));
+        }
         while let Some(state) = changes.next().await {
-            match state {
-                SasState::KeysExchanged { .. } => match sas.emoji() {
-                    Some(emojis) => self.verify_state(Verify::Emoji { device: device.clone(), emoji: emoji_rows(emojis) }),
-                    None => {
-                        // Shale compares pictures only
-                        let _ = sas.cancel().await;
-                        return self.verify_state(Verify::Cancelled { reason: "the other device can only compare numbers, and Shale compares pictures".into() });
-                    }
-                },
-                SasState::Confirmed => self.verify_state(Verify::Confirmed),
-                SasState::Done { .. } => return self.verified().await,
-                SasState::Cancelled(info) => return self.verify_state(Verify::Cancelled { reason: cancelled(&info) }),
-                _ => {}
+            match sas_step(sas_of(&state, &sas), &device) {
+                SasStep::Tell(v) => self.verify_state(v),
+                SasStep::NoPictures => {
+                    // Shale compares pictures only
+                    let _ = sas.cancel().await;
+                    return self.verify_state(Verify::Cancelled { reason: "the other device can only compare numbers, and Shale compares pictures".into() });
+                }
+                SasStep::Verified => return self.verified().await,
+                SasStep::Ended(v) => return self.verify_state(v),
+                SasStep::Ignore => {}
             }
         }
     }
@@ -325,6 +347,112 @@ impl ChatRt {
         }
         self.tell(ChatUpdate::Trust(TrustUpdate::Recover(Recover::Done)));
         self.list_devices().await;
+    }
+}
+
+/// How long a device waits, once the request is ready, for the other side to start the comparison before it starts
+/// it itself (two devices that start at once stall: the SDK does not settle that).
+const START_GRACE: std::time::Duration = std::time::Duration::from_secs(3);
+
+/// A verification request as the state machine sees it (the SDK's state without the SDK's types).
+#[derive(Clone, Debug, PartialEq, Eq)]
+enum Req {
+    Created,
+    Requested {
+        device: String,
+    },
+    Ready {
+        device: String,
+    },
+    /// turned into the comparison of pictures
+    Sas,
+    /// turned into something else (a QR code: never offered, never started)
+    OtherMethod,
+    Done,
+    Cancelled(String),
+}
+
+/// What to do about a state of the request.
+#[derive(Debug, PartialEq, Eq)]
+enum ReqStep {
+    Tell(Verify),
+    /// tell, then start the comparison after this long unless the other side starts it first
+    TellThenStart {
+        verify: Verify,
+        after: std::time::Duration,
+    },
+    FollowSas,
+    Verified,
+    Ended(Verify),
+    Wait,
+}
+
+fn req_of(state: &VerificationRequestState) -> Req {
+    let label = |d: &matrix_sdk_base::crypto::DeviceData| device_label(d.display_name(), d.device_id().as_str());
+    match state {
+        VerificationRequestState::Created { .. } => Req::Created,
+        VerificationRequestState::Requested { other_device_data, .. } => Req::Requested { device: label(other_device_data) },
+        VerificationRequestState::Ready { other_device_data, .. } => Req::Ready { device: label(other_device_data) },
+        VerificationRequestState::Transitioned { verification: Verification::SasV1(_) } => Req::Sas,
+        VerificationRequestState::Transitioned { .. } => Req::OtherMethod,
+        VerificationRequestState::Done => Req::Done,
+        VerificationRequestState::Cancelled(info) => Req::Cancelled(cancelled(info)),
+    }
+}
+
+/// The next step for a state of the request. `started`: the comparison was
+/// started from here already.
+fn req_step(req: Req, started: bool) -> ReqStep {
+    match req {
+        Req::Created => ReqStep::Tell(Verify::Waiting { device: "your other device".into() }),
+        Req::Requested { device } => ReqStep::Tell(Verify::Incoming { device }),
+        Req::Ready { device } if started => ReqStep::Tell(Verify::Waiting { device }),
+        Req::Ready { device } => ReqStep::TellThenStart { verify: Verify::Waiting { device }, after: START_GRACE },
+        Req::Sas => ReqStep::FollowSas,
+        Req::OtherMethod => ReqStep::Wait,
+        Req::Done => ReqStep::Verified,
+        Req::Cancelled(reason) => ReqStep::Ended(Verify::Cancelled { reason }),
+    }
+}
+
+/// A state of the comparison without the SDK's types.
+#[derive(Clone, Debug, PartialEq, Eq)]
+enum SasSt {
+    /// the pictures are known (`None`: the other device only offers numbers)
+    Keys(Option<Vec<Emoji>>),
+    Confirmed,
+    Done,
+    Cancelled(String),
+    Other,
+}
+
+#[derive(Debug, PartialEq, Eq)]
+enum SasStep {
+    Tell(Verify),
+    NoPictures,
+    Verified,
+    Ended(Verify),
+    Ignore,
+}
+
+fn sas_of(state: &SasState, sas: &SasVerification) -> SasSt {
+    match state {
+        SasState::KeysExchanged { .. } => SasSt::Keys(sas.emoji().map(emoji_rows)),
+        SasState::Confirmed => SasSt::Confirmed,
+        SasState::Done { .. } => SasSt::Done,
+        SasState::Cancelled(info) => SasSt::Cancelled(cancelled(info)),
+        _ => SasSt::Other,
+    }
+}
+
+fn sas_step(st: SasSt, device: &str) -> SasStep {
+    match st {
+        SasSt::Keys(Some(emoji)) => SasStep::Tell(Verify::Emoji { device: device.to_string(), emoji }),
+        SasSt::Keys(None) => SasStep::NoPictures,
+        SasSt::Confirmed => SasStep::Tell(Verify::Confirmed),
+        SasSt::Done => SasStep::Verified,
+        SasSt::Cancelled(reason) => SasStep::Ended(Verify::Cancelled { reason }),
+        SasSt::Other => SasStep::Ignore,
     }
 }
 
@@ -406,6 +534,41 @@ mod tests {
             }
         }
         assert!(code(include_str!("chat_trust.rs")).contains("recovery.recover("), "the recovery key unlocks what is there");
+    }
+
+    // spec: CHAT-302, CHAT-303, CHAT-312
+    #[test]
+    fn a_request_that_is_ready_is_started_from_here_after_a_moment_unless_the_other_side_did() {
+        let ready = || Req::Ready { device: "Phone (AB)".into() };
+        let waiting = Verify::Waiting { device: "Phone (AB)".into() };
+        // whoever asked or accepted: the other side may start, else this one does
+        assert_eq!(req_step(ready(), false), ReqStep::TellThenStart { verify: waiting.clone(), after: START_GRACE });
+        // started already: only the state is told
+        assert_eq!(req_step(ready(), true), ReqStep::Tell(waiting));
+    }
+
+    // spec: CHAT-302, CHAT-303, CHAT-312
+    #[test]
+    fn the_other_states_of_a_request_are_told_followed_or_ended() {
+        assert_eq!(req_step(Req::Created, false), ReqStep::Tell(Verify::Waiting { device: "your other device".into() }));
+        assert_eq!(req_step(Req::Requested { device: "P".into() }, false), ReqStep::Tell(Verify::Incoming { device: "P".into() }));
+        assert_eq!(req_step(Req::Sas, false), ReqStep::FollowSas);
+        assert_eq!(req_step(Req::OtherMethod, false), ReqStep::Wait);
+        assert_eq!(req_step(Req::Done, true), ReqStep::Verified);
+        assert_eq!(req_step(Req::Cancelled("you cancelled it".into()), true), ReqStep::Ended(Verify::Cancelled { reason: "you cancelled it".into() }));
+        assert!(START_GRACE > std::time::Duration::ZERO);
+    }
+
+    // spec: CHAT-302, CHAT-312
+    #[test]
+    fn the_comparison_shows_the_pictures_confirms_and_ends_in_words() {
+        let pics = vec![Emoji { symbol: "x".into(), name: "X".into() }];
+        assert_eq!(sas_step(SasSt::Keys(Some(pics.clone())), "P"), SasStep::Tell(Verify::Emoji { device: "P".into(), emoji: pics }));
+        assert_eq!(sas_step(SasSt::Keys(None), "P"), SasStep::NoPictures);
+        assert_eq!(sas_step(SasSt::Confirmed, "P"), SasStep::Tell(Verify::Confirmed));
+        assert_eq!(sas_step(SasSt::Done, "P"), SasStep::Verified);
+        assert_eq!(sas_step(SasSt::Cancelled("r".into()), "P"), SasStep::Ended(Verify::Cancelled { reason: "r".into() }));
+        assert_eq!(sas_step(SasSt::Other, "P"), SasStep::Ignore);
     }
 
     // spec: CHAT-301

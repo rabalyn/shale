@@ -30,8 +30,10 @@ the first saved room, and what to know about other Matrix servers. Back to [[Sta
 A new device cannot read what was written before it existed. Under the account in Settings → Matrix, and in
 a banner above a room, Shale says **This device is not verified**. Choose one of the two ways:
 
-- **Use another device**: in Element start the verification of the new session (or accept the request that
-  Shale started), compare the **seven pictures** on both sides, and confirm on both if they are the same.
+- **Use another device**: Shale sends the request to your other devices. In Element or Element X **accept**
+  the request on the other device (Shale then starts the comparison itself; you do not scan a QR code, Shale
+  does not use one), compare the **seven pictures** on both sides, and confirm on both if they are the same.
+  If you start the verification on the other device instead, accept it in Shale and compare the same way.
 - **Enter recovery key or passphrase**: type or paste it into the masked field.
 
 Shale then says **This device is verified**.

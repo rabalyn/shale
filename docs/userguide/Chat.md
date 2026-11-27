@@ -49,7 +49,7 @@ in **Settings → Matrix**, and in a banner above a room, Shale says whether **t
 and whether the **key backup** is on, and offers two ways:
 
 - **Use another device**: another device that is signed in to the same account shows a request; accept
-  it there. Both devices show **seven pictures with their names**. If they are the same, in the same
+  it there (Shale starts the comparison by itself, no QR code needed). Both devices show **seven pictures with their names**. If they are the same, in the same
   order, click **They match** (otherwise **They do not match**, which stops everything and warns you).
   A request that another device of yours makes pops up in Shale the same way: **Accept** or **Decline**.
 - **Enter recovery key or passphrase**: the key (letters and numbers in groups of four) or the

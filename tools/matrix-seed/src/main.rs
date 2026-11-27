@@ -51,12 +51,22 @@ enum Command {
         user: String,
         #[arg(long, default_value_t = 600)]
         timeout_secs: u64,
+        /// `start`: start the comparison once ready; `accept-only`: announce Element X's methods and wait for the
+        /// other side to start it
+        #[arg(long, value_enum, default_value = "start")]
+        mode: verify::Mode,
     },
     /// Test helper: a fresh device of the user requests verification from its other devices
     /// (against a running `verify-responder`) and runs the SAS flow
     VerifyRequest {
         #[arg(long, default_value = "alice")]
         user: String,
+        /// `start`: start the comparison once the other device accepted; `accept-only`: wait for it to start
+        #[arg(long, value_enum, default_value = "start")]
+        mode: verify::Mode,
+        /// seconds to wait after signing in before asking, so that the other devices know this one
+        #[arg(long, default_value_t = 0)]
+        delay_secs: u64,
     },
     /// A fresh device restores from the key backup with the recovery key and decrypts the history
     CheckRestore {
@@ -94,8 +104,8 @@ async fn main() -> Result<()> {
     match cli.command {
         Command::Status => status(&dirs),
         Command::Seed { force } => seed::seed(&envfile::Env::load(&env_file)?, &dirs, force).await,
-        Command::VerifyResponder { user, timeout_secs } => verify::responder(&envfile::Env::load(&env_file)?, &dirs, &user, Duration::from_secs(timeout_secs)).await,
-        Command::VerifyRequest { user } => verify::request(&envfile::Env::load(&env_file)?, &dirs, &user).await,
+        Command::VerifyResponder { user, timeout_secs, mode } => verify::responder(&envfile::Env::load(&env_file)?, &dirs, &user, Duration::from_secs(timeout_secs), mode).await,
+        Command::VerifyRequest { user, mode, delay_secs } => verify::request(&envfile::Env::load(&env_file)?, &dirs, &user, mode, Duration::from_secs(delay_secs)).await,
         Command::CheckRestore { user } => verify::check_restore(&envfile::Env::load(&env_file)?, &dirs, &user).await,
     }
 }
