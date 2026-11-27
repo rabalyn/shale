@@ -191,6 +191,16 @@ fn query_046_a_base_embed_on_a_line_of_its_own_and_a_base_fence_are_blocks() {
     assert!(find("a base is a word\n").is_empty());
 }
 
+// spec: QUERY-047
+#[test]
+fn query_047_groups_summaries_and_error_cells_are_written_out_in_the_table() {
+    let base =
+        "formulas:\n  bad: nope(due)\nviews:\n  - type: table\n    name: G\n    order:\n      - file.name\n      - price\n      - formula.bad\n    groupBy:\n      property: kind\n      direction: ASC\n    summaries:\n      price: Sum\n";
+    let (v, _d) = vault("base-groups-export", &[("A.md", "---\nkind: x\nprice: 2\n---\n"), ("B.md", "---\nkind: y\nprice: 3\n---\n"), ("G.base", base), ("Host.md", "host\n")]);
+    let out = super::export::expand(&v, Path::new("Host.md"), "![[G.base]]\n");
+    assert!(out.contains("| Note | Group | price | bad |\n|---|---|---|---|\n| A | x | 2 | error: There is no function “nope” |\n| B | y | 3 | error: There is no function “nope” |\n| *Summary* | | 5 |  |"), "{out}");
+}
+
 // spec: QUERY-046
 #[test]
 fn query_046_a_base_is_written_out_as_a_table() {
@@ -205,11 +215,11 @@ fn query_046_a_base_is_written_out_as_a_table() {
             ("Host.md", "host\n"),
         ],
     );
-    let text = "before\n\n![[Open.base#Open]]\n\n```base\nviews:\n  - type: cards\n```\n\n![[Nowhere.base]]\n\nafter\n";
+    let text = "before\n\n![[Open.base#Open]]\n\n```base\nviews:\n  - type: list\n```\n\n![[Nowhere.base]]\n\nafter\n";
     let out = super::export::expand(&v, Path::new("Host.md"), text);
     assert!(out.contains("| Note | due | Urgency |\n|---|---|---|\n| Alpha | 2026-12-03 | high |\n| Beta | 2026-12-01 | low |\n"), "{out}");
     assert!(!out.contains("| Gamma"), "the filter of the base: {out}");
-    assert!(out.contains("*A cards view is not supported yet*"), "{out}");
+    assert!(out.contains("*A list view is not supported yet*"), "{out}");
     assert!(out.contains("*No base “Nowhere.base”*"), "{out}");
     assert!(out.starts_with("before\n") && out.ends_with("after\n"), "{out}");
 }

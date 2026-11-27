@@ -263,8 +263,18 @@ fn base_view(text: &str, view: Option<&str>) -> Result<Resolved, String> {
     if !plan::is_drawn(&plan.kind) {
         return Err(format!("A {} view is not supported yet", plan.kind));
     }
-    if !plan.residual.is_empty() {
-        return Err(format!("This view needs a filter that is not read yet: {}", plan.residual.join("; ")));
+    // the filters the query cannot say are run per note (QUERY-044, QUERY-048); one that is not read, or
+    // that calls a function there is none of, is named
+    let unread: Vec<String> = plan
+        .residual
+        .iter()
+        .filter_map(|text| match crate::bases::expr::parse(text) {
+            Ok(e) => crate::bases::eval::check(&e).err().map(|why| format!("{text} ({why})")),
+            Err(_) => Some(text.clone()),
+        })
+        .collect();
+    if !unread.is_empty() {
+        return Err(format!("This view has a filter that is not read: {}", unread.join("; ")));
     }
     Ok(Resolved { query: plan.query.clone(), sort: String::new(), translated: None, plan: Some(plan) })
 }

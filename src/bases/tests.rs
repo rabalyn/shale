@@ -61,7 +61,7 @@ fn query_044_a_base_is_read_into_filters_formulas_properties_and_views() {
     assert_eq!((v.kind.as_str(), v.name.as_str(), v.limit), ("table", "Open projects", Some(10)));
     assert_eq!(v.order, vec!["file.name", "status", "formula.total"]);
     assert_eq!(v.sort, vec![Sort { property: "file.mtime".into(), descending: true }, Sort { property: "status".into(), descending: false }]);
-    assert_eq!(v.group_by, Some(GroupBy { property: "status".into(), descending: true }));
+    assert_eq!(v.group_by, Some(GroupBy { property: "status".into(), descending: true, order: None }));
     assert_eq!(v.summaries, vec![("formula.total".to_string(), "Sum".to_string())]);
     assert!(matches!(v.filters, Some(Filter::Or(_))));
     let cards = &base.views[1];

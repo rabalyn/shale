@@ -60,8 +60,29 @@ fn expression_conjunction(e: &Expr, original: Option<&str>, parts: &mut Vec<Stri
     }
 }
 
-/// `f` as one query that finds exactly what it says, or its text when it cannot be written as one.
+/// `f` as one query that finds exactly what it says, or its text when it cannot be written as one. The
+/// text of a group is the whole group as one expression (`(a || b)`), so that evaluating it is the same
+/// as the filter (QUERY-044, QUERY-048); a group that cannot be turned into one says why (`or:` with no filter).
 fn exact(f: &Filter) -> Result<String, String> {
+    exact_parts(f).map_err(|why| match f {
+        Filter::Expr(_) => why,
+        Filter::And(c) | Filter::Or(c) | Filter::Not(c) if c.is_empty() => why,
+        group => expression_text(group),
+    })
+}
+
+/// A filter as one expression: its parts joined by `&&`, `||` or `!(… || …)`.
+fn expression_text(f: &Filter) -> String {
+    let join = |children: &[Filter], op: &str| children.iter().map(|c| format!("({})", expression_text(c))).collect::<Vec<_>>().join(op);
+    match f {
+        Filter::Expr(text) => text.clone(),
+        Filter::And(c) => join(c, " && "),
+        Filter::Or(c) => join(c, " || "),
+        Filter::Not(c) => format!("!({})", join(c, " || ")),
+    }
+}
+
+fn exact_parts(f: &Filter) -> Result<String, String> {
     match f {
         Filter::Expr(text) => match expr::parse(text) {
             Ok(e) => query_of(&e).map_err(|()| text.clone()),
@@ -227,6 +248,15 @@ mod tests {
         assert!(t.residual.is_empty());
         assert_eq!(first("views:\n  - type: table\n").query, ALL);
         assert_eq!(of("'file.hasTag(\"a\") && status == \"b\"'").query, "#a AND [status:b]");
+    }
+
+    // spec: QUERY-044, QUERY-048
+    #[test]
+    fn query_044_a_group_that_does_not_translate_is_handed_back_whole_so_that_evaluating_it_is_the_filter() {
+        let t = first("filters:\n  or:\n    - file.hasTag(\"a\")\n    - not:\n        - due < today()\n        - 'price * 2 > 3'\nviews:\n  - type: table\n");
+        assert_eq!(t.query, ALL);
+        assert_eq!(t.residual, vec!["(file.hasTag(\"a\")) || (!((due < today()) || (price * 2 > 3)))".to_string()]);
+        assert!(expr::parse(&t.residual[0]).is_ok());
     }
 
     // spec: QUERY-044

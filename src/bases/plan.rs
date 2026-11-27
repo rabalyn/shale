@@ -1,17 +1,22 @@
 //! A view of a base as what the query block draws (QUERY-045): the query for the search worker, the
 //! columns with their headers, the order and the limit, and the value of a cell.
 
-use super::translate;
-use super::{Base, Sort};
+use super::{eval, translate};
+use super::{Base, GroupBy, Sort};
 use crate::board::card::day_text;
 use crate::markdown;
 use crate::vault::Vault;
 use std::cmp::Ordering;
 use std::path::Path;
 
-/// The view types that are drawn (QUERY-045).
+/// The view types that are drawn (QUERY-045, QUERY-047): a table and cards. A list and a map are not.
 pub fn is_drawn(kind: &str) -> bool {
-    kind.eq_ignore_ascii_case("table")
+    kind.eq_ignore_ascii_case("table") || is_cards(kind)
+}
+
+/// Is it a cards view?
+pub fn is_cards(kind: &str) -> bool {
+    kind.eq_ignore_ascii_case("cards")
 }
 
 /// What one view of a base asks for.
@@ -30,6 +35,15 @@ pub struct Plan {
     /// (property, descending)
     pub sort: Vec<(String, bool)>,
     pub limit: Option<usize>,
+    /// the formulas of the base: name and expression (QUERY-048)
+    pub formulas: Vec<(String, String)>,
+    /// the groups (QUERY-047)
+    pub group: Option<GroupBy>,
+    /// (property, the name of its summary) of the view, and the custom summaries of the base (QUERY-047)
+    pub summaries: Vec<(String, String)>,
+    pub summary_defs: Vec<(String, String)>,
+    /// the property of a card's cover image
+    pub image: Option<String>,
 }
 
 /// The plan of the view `at` of `base`; none when the base has no such view.
@@ -40,7 +54,20 @@ pub fn plan(base: &Base, at: usize) -> Option<Plan> {
     let columns: Vec<String> = view.order.iter().filter(|p| p.as_str() != "file.name" && p.as_str() != "file.basename").cloned().collect();
     let headers = columns.iter().map(|p| base.header(p)).collect();
     let sort = view.sort.iter().map(|Sort { property, descending }| (property.clone(), *descending)).collect();
-    Some(Plan { kind: view.kind.clone(), query: translated.query, residual: translated.residual, columns, headers, sort, limit: view.limit })
+    Some(Plan {
+        kind: view.kind.clone(),
+        query: translated.query,
+        residual: translated.residual,
+        columns,
+        headers,
+        sort,
+        limit: view.limit,
+        formulas: base.formulas.clone(),
+        group: view.group_by.clone(),
+        summaries: view.summaries.clone(),
+        summary_defs: base.summaries.clone(),
+        image: view.image.clone(),
+    })
 }
 
 /// The value of the property `key` (as a view names it: `file.path`, `note.status`, `status`) of the
@@ -55,6 +82,18 @@ pub fn value(vault: &Vault, rel: &Path, key: &str) -> String {
     }
     let name = key.strip_prefix("note.").unwrap_or(key).to_lowercase();
     vault.notes.get(rel).and_then(|n| markdown::front_matter_values(&n.text).into_iter().find(|(k, _)| *k == name)).map(|(_, v)| v.join(", ")).unwrap_or_default()
+}
+
+/// The cell of the column `key` for the file `rel`: its text, and the reason when a formula could not
+/// be evaluated (the error cell of QUERY-048).
+pub fn cell(ctx: &eval::Ctx, key: &str) -> (String, Option<String>) {
+    if key.trim().starts_with("formula.") {
+        return match eval::key_value(ctx, key) {
+            Ok(v) => (eval::show(&v), None),
+            Err(why) => (String::new(), Some(why)),
+        };
+    }
+    (value(ctx.vault, ctx.file, key), None)
 }
 
 fn file_value(vault: &Vault, rel: &Path, name: &str) -> String {

@@ -163,8 +163,12 @@ fn view(v: &Value, at: usize) -> Result<View, String> {
     }
     if let Some(Value::Mapping(g)) = get(m, "groupBy") {
         if let Some(property) = get(g, "property").and_then(scalar) {
-            view.group_by = Some(GroupBy { property, descending: direction(g) });
+            view.group_by = Some(GroupBy { property, descending: direction(g), order: None });
         }
+    }
+    // `groupOrder` is a key of the view: the groups to show and their order, `null` for no value
+    if let (Some(Value::Sequence(items)), Some(g)) = (get(m, "groupOrder"), view.group_by.as_mut()) {
+        g.order = Some(items.iter().map(scalar).collect());
     }
     view.limit = get(m, "limit").and_then(|l| l.as_u64()).map(|n| n as usize);
     view.summaries = pairs(get(m, "summaries"), "summaries")?;

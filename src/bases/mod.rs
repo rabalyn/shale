@@ -10,6 +10,7 @@
 
 use std::collections::HashMap;
 
+pub mod eval;
 pub mod expr;
 pub mod plan;
 pub mod read;
@@ -43,11 +44,13 @@ pub struct Sort {
     pub descending: bool,
 }
 
-/// How a view is grouped.
-#[derive(Clone, Debug, PartialEq)]
+/// How a view is grouped (`groupBy`, and `groupOrder` when the file has one).
+#[derive(Clone, Debug, Eq, Hash, PartialEq)]
 pub struct GroupBy {
     pub property: String,
     pub descending: bool,
+    /// the groups to show, in this order; none stands for the notes with no value (`null` in the file)
+    pub order: Option<Vec<Option<String>>>,
 }
 
 /// One view of a base.
@@ -118,3 +121,5 @@ impl Base {
 mod tests;
 #[cfg(test)]
 mod ui_tests;
+#[cfg(test)]
+mod view_tests;
