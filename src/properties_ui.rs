@@ -11,6 +11,7 @@ use eframe::egui::{self, Align, CornerRadius, Layout, RichText, Ui};
 use std::path::Path;
 
 mod edit;
+pub use edit::set_week_monday;
 
 /// The filled, rounded box the front matter is drawn in.
 fn boxed<R>(ui: &mut Ui, add: impl FnOnce(&mut Ui) -> R) -> R {

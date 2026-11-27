@@ -17,7 +17,7 @@ mod type_tests;
 mod types;
 mod write;
 
-pub use types::{is_number, Declared, PropType, MAX_TYPES_BYTES};
+pub use types::{is_date, is_datetime, is_number, Declared, PropType, MAX_TYPES_BYTES};
 pub use write::{editable, write, Value};
 
 /// What a note's front matter describes (EDIT-062).

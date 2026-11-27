@@ -3596,6 +3596,7 @@ impl ShaleApp {
     pub(crate) fn run_frame(&mut self, ui: &mut Ui) {
         // the open vault's own callout types are the ones every parse resolves a word through (EDIT-162)
         crate::callout::custom::set(&self.vdata.settings.callout_types);
+        crate::properties_ui::set_week_monday(ui.ctx(), self.cfg.week_starts_monday);
         crate::overlay::begin_frame(ui.ctx());
         self.drag.drop_zones.clear();
         self.drag.calendar_areas.clear();
