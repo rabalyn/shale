@@ -192,3 +192,25 @@ fn chat_151_the_settings_sign_in_sends_what_is_typed_follows_the_clients_answers
     assert!(app.cfg.chat_accounts.is_empty());
     assert!(app.chat.accounts.is_empty(), "its chat is gone with it");
 }
+
+// spec: CHAT-419
+#[test]
+fn chat_419_opening_a_found_message_shows_its_room_as_a_click_does_and_asks_for_the_scroll() {
+    let (mut app, _d) = test_app("chat-open-message");
+    let ctx = Context::default();
+    app.cfg.chat_accounts = vec![fake::entry()];
+    app.chat_tick(&ctx);
+    tick_until_rooms(&mut app, &ctx);
+    let chat = demo_chat(&fake::entry().id, fake::DEV);
+    let tabs = app.tabbar.tabs.len();
+    app.actions.push(Action::OpenChatMessage { chat: chat.clone(), event: "$e1".into(), thread: None });
+    app.process_actions();
+    assert_eq!(app.tabbar.tabs.len(), tabs + 1);
+    assert_eq!(app.tabbar.tabs[app.tabbar.active].view, View::Chat(Some(chat.clone())));
+    assert!(app.chat.jumps.iter().any(|j| j.event == "$e1" && j.id == crate::chat::TimelineId::room(fake::DEV)));
+    // in a chat tab: that tab again, and a reply opens its thread
+    app.actions.push(Action::OpenChatMessage { chat: chat.clone(), event: "$e2".into(), thread: Some(fake::THREAD_ROOT.into()) });
+    app.process_actions();
+    assert_eq!(app.tabbar.tabs.len(), tabs + 1);
+    assert_eq!(app.chat.open_threads.get(&(chat.account, chat.room)).map(String::as_str), Some(fake::THREAD_ROOT));
+}

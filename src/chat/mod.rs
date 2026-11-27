@@ -10,6 +10,7 @@
 //!
 //! - `mod.rs` (this file): the data model and the source's interface.
 //! - `rooms`: the room list and its tree (spaces, direct messages, other rooms).
+//! - `jump`: a search hit's request to show a message, and its highlight (CHAT-419).
 //! - `timeline`: a room's or a thread's items and the reducer that applies diffs to them.
 //! - `state`: [`state::ChatState`], the sub-state of the window: the accounts, their sources,
 //!   what they delivered and the media cache.
@@ -23,6 +24,7 @@ pub mod archive;
 pub mod backend;
 pub mod fake;
 pub mod item_ui;
+pub mod jump;
 pub mod media;
 pub mod rooms;
 pub mod sidebar_pane;

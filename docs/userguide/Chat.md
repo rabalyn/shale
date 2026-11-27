@@ -103,5 +103,7 @@ already written stay. Nothing is written before the consent.
   (`type:chat-archive room:Development`). **Search messages** in the **⋯** menu looks through the messages
   this window has loaded (nothing is indexed on disk). The search of everything (Ctrl+Shift+F, Space f g) lists these
 
-  messages too, as the source **Chat** (prefix `c:`, fields `from:` and `in:`); a click opens the room.
+  messages too, as the source **Chat** (prefix `c:`, fields `from:` and `in:`). A click on a hit, here or in the room's own search, opens the room
+  scrolled to the message and marks it for a moment; a message further back is loaded first (a few pages
+  at most, else Shale says it is not loaded), and a reply in a thread opens the thread.
 Related: [[Settings reference]] lists what Settings → Matrix keeps.

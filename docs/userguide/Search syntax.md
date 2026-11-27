@@ -157,7 +157,8 @@ find them.
 | `c:"plan b"` | with the prefix `c:`, only chat, only that phrase |
 
 The hit shows the start of the message and under it the sender, the room and how long ago. A click
-opens the room (it does not scroll to the message yet). The fields are **`from:`** and **`in:`**.
+opens the room scrolled to the message, which is marked for a moment (a reply opens its thread; a message further
+back is loaded first). The fields are **`from:`** and **`in:`**.
 
 # Fields belong to mail, posts and chat
 

@@ -7,6 +7,7 @@
 use super::archive::state::{Request, Select, Then, What};
 use super::archive::ui as aui;
 use super::item_ui::{self, Cx, Out};
+use super::jump;
 use super::media::MediaCache;
 use super::sidebar_pane;
 use super::state::{AccountRt, ChatState};
@@ -34,6 +35,27 @@ pub struct ViewMem {
     adjust: HashMap<(String, TimelineId), f32>,
     /// what is typed in the filter above the rooms (CHAT-160)
     pub(crate) filter: String,
+    /// by timeline: the event to scroll to the next time it is drawn (CHAT-419)
+    pub(crate) scroll_to: HashMap<(String, TimelineId), String>,
+    /// the message that is highlighted, and when it was first drawn (CHAT-419)
+    pub(crate) highlight: Option<Highlight>,
+}
+
+/// The message a search hit led to, drawn on a background that fades.
+#[derive(Clone, Debug, PartialEq)]
+pub(crate) struct Highlight {
+    pub(crate) key: (String, TimelineId),
+    pub(crate) event: String,
+    pub(crate) since: Option<f64>,
+}
+
+impl ViewMem {
+    /// Scroll to this event and highlight it (CHAT-419).
+    pub(crate) fn show_event(&mut self, account: &str, id: &TimelineId, event: &str) {
+        let key = (account.to_string(), id.clone());
+        self.scroll_to.insert(key.clone(), event.into());
+        self.highlight = Some(Highlight { key, event: event.into(), since: None });
+    }
 }
 
 /// What the tab shows.
@@ -238,6 +260,7 @@ fn room_view(ui: &mut Ui, st: &mut ChatState, entries: &[ChatAccountEntry], chat
     }
     if st.archive.search_open {
         if let Some(hit) = aui::search_panel(ui, st, chat, &mut out.rects) {
+            st.jump_to(&hit.chat, &hit.event_id, hit.thread.as_deref());
             asks.push(Ask::Open { chat: hit.chat, new_tab: false });
         }
     }
@@ -322,15 +345,17 @@ fn timeline(ui: &mut Ui, a: &AccountRt, id: &TimelineId, media: &MediaCache, mem
     if let Some(offset) = mem.adjust.remove(&key) {
         area = area.vertical_scroll_offset(offset);
     }
+    let mut scrolled = false;
     let res = area.show(ui, |ui| {
         ui.spacing_mut().item_spacing.y = 8.0;
         history_row(ui, tl, &mut cx);
-        draw_items(ui, tl, mem, &mut cx, width);
+        scrolled = draw_items(ui, tl, mem, &mut cx, width, &key);
     });
     // older items put in front must not move what was on screen: the offset grows by the new height
     let (height, offset) = (res.content_size.y, res.state.clamped_offset().y);
     if let Some((prepends, before)) = mem.scroll.get(&key).copied() {
-        if prepends != tl.prepends && height > before {
+        // (a scroll to a message is not undone by the older items that were put in front of it)
+        if prepends != tl.prepends && height > before && !scrolled {
             mem.adjust.insert(key.clone(), offset + height - before);
             ui.ctx().request_repaint();
         }
@@ -357,22 +382,44 @@ fn history_row(ui: &mut Ui, tl: &TimelineState, cx: &mut Cx) {
     }
 }
 
-/// The items; one that was drawn before and is far off screen is only a space of its old height.
-fn draw_items(ui: &mut Ui, tl: &TimelineState, mem: &mut ViewMem, cx: &mut Cx, width: f32) {
+/// The items; one that was drawn before and is far off screen is only a space of its old height,
+/// except the one a search hit leads to: it is drawn, scrolled to (CHAT-419) and highlighted while
+/// it fades. True when the scroll was done in this frame.
+fn draw_items(ui: &mut Ui, tl: &TimelineState, mem: &mut ViewMem, cx: &mut Cx, width: f32, key: &(String, TimelineId)) -> bool {
     let clip = ui.clip_rect();
+    let mut scrolled = false;
     for item in &tl.items {
         let TimelineItem::Event(e) = item else {
             item_ui::show(ui, item, cx);
             continue;
         };
+        let target = mem.scroll_to.get(key).is_some_and(|t| *t == e.event_id);
         let top = ui.cursor().min.y;
         if let Some((w, h)) = mem.heights.get(&e.event_id).copied().filter(|(w, _)| (w - width).abs() < 0.5) {
-            if top + h < clip.min.y - FAR || top > clip.max.y + FAR {
+            if !target && (top + h < clip.min.y - FAR || top > clip.max.y + FAR) {
                 ui.allocate_space(Vec2::new(w, h));
                 continue;
             }
         }
+        let shade = ui.painter().add(egui::Shape::Noop);
         let r = ui.scope(|ui| item_ui::show(ui, item, cx)).response;
         mem.heights.insert(e.event_id.clone(), (width, r.rect.height()));
+        if target {
+            ui.scroll_to_rect(r.rect, Some(egui::Align::Center));
+            mem.scroll_to.remove(key);
+            scrolled = true;
+        }
+        if let Some(h) = mem.highlight.as_mut().filter(|h| h.key == *key && h.event == e.event_id) {
+            let now = ui.input(|i| i.time);
+            let strength = jump::highlight_strength(now - *h.since.get_or_insert(now));
+            if strength > 0.0 {
+                let fill = theme::palette().accent.gamma_multiply(0.3 * strength);
+                ui.painter().set(shade, egui::Shape::rect_filled(r.rect.expand(2.0), 4.0, fill));
+                ui.ctx().request_repaint();
+            } else {
+                mem.highlight = None;
+            }
+        }
     }
+    scrolled
 }

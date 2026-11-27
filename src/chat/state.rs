@@ -58,6 +58,8 @@ pub struct ChatState {
     pub signin: SignInState,
     /// archiving into the vault: the selection, the consent prompt, what waits (CHAT-403)
     pub archive: super::archive::state::ArchiveState,
+    /// messages to bring into view once their timeline has them (CHAT-419)
+    pub(crate) jumps: Vec<super::jump::Jump>,
     ctx: Arc<Mutex<Option<egui::Context>>>,
     wake: Waker,
     /// the Matrix client (CHAT-150), started on first use when `real` allows it
@@ -93,6 +95,7 @@ impl ChatState {
             saves: HashMap::new(),
             signin: SignInState::default(),
             archive: Default::default(),
+            jumps: vec![],
             ctx: cell,
             wake,
             backend: None,
@@ -248,6 +251,7 @@ impl ChatState {
                 }
             }
         }
+        self.resolve_jumps();
         any
     }
 
