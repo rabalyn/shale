@@ -378,10 +378,10 @@ impl Model {
     /// defaults.
     pub fn new(live: &Keymap, system: System) -> Model {
         let other;
-        let km = if live.is_mac() == system.is_mac() {
+        let km = if live.is_mac() == system.is_mac() && live.is_windows() == (system == System::Windows) {
             live
         } else {
-            other = Keymap::from_overrides_for(&live.overrides(), system.is_mac());
+            other = Keymap::from_overrides_on(&live.overrides(), system.is_mac(), system == System::Windows);
             &other
         };
         let mut entries = vec![];

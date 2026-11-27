@@ -323,8 +323,8 @@ actions! {
     NoteUnfoldAll => "note.unfold_all", "Unfold every block of the note", NoteView, ["Ctrl+Shift+I"];
     // KEY-035…KEY-037
     NoteCopyCode => "note.copy_code", "Copy the code of the code block at the cursor", NoteView, ["Ctrl+Shift+C"];
-    // Paste as Markdown (CLIP-056): no default key, because Ctrl+Shift+V is a paste of its own in the text box
-    NotePasteMarkdown => "note.paste_markdown", "Paste as Markdown (the web page on the clipboard, as Markdown at the cursor)", NoteView, [];
+    // Paste as Markdown (CLIP-056): Ctrl+Alt+V (Cmd+Option+V on macOS), because Ctrl+Shift+V is a paste of its own in the text box
+    NotePasteMarkdown => "note.paste_markdown", "Paste as Markdown (the web page on the clipboard, as Markdown at the cursor)", NoteView, ["Ctrl+Alt+V"];
     // find in the note (KEY-054, EDIT-135)
     NoteFind => "note.find", "Find in the note (opens the find bar)", NoteView, ["Ctrl+F"];
     NoteFindNext => "note.find_next", "Go to the next match of the find bar", NoteView, ["F3"];
@@ -410,9 +410,10 @@ impl Action {
         DEFS.iter().find(|d| d.action == self).expect("every action has a row in DEFS")
     }
 
-    /// The default keys on Linux and Windows, or on macOS when `mac`.
-    fn defaults_for(self, mac: bool) -> Vec<Binding> {
-        if mac && self.is_alt_key() {
+    /// The default keys on Linux and Windows, or on macOS when `mac`; none on Windows (`windows`) for an action that
+    /// has no key there.
+    fn defaults_for(self, mac: bool, windows: bool) -> Vec<Binding> {
+        if (mac && self.is_alt_key()) || (windows && self.is_unbound_on_windows()) {
             return vec![];
         }
         let texts = if mac { self.mac_defaults().unwrap_or(self.def().defaults) } else { self.def().defaults };
@@ -443,6 +444,12 @@ impl Action {
     pub fn is_alt_key(self) -> bool {
         let d = self.def();
         (d.scope == Scope::NoteView && !d.defaults.is_empty() && d.defaults.iter().all(|k| k.starts_with("Alt+"))) || d.id.starts_with("global.ribbon_") || d.id.starts_with("global.sidebar_") || d.id.starts_with("mail.button_")
+    }
+
+    /// The actions with no default key on Windows (KEY-019, CLIP-056): their key on the other systems is a Ctrl+Alt chord
+    /// with a character, which Windows reserves for AltGr, so the person binds one in Settings → Keybindings.
+    pub fn is_unbound_on_windows(self) -> bool {
+        self == Action::NotePasteMarkdown
     }
 
     /// The actions of the thesis bar (EDIT-130 to EDIT-132, EDIT-150): none has a default key.
@@ -502,6 +509,8 @@ pub struct Keymap {
     custom: BTreeMap<Action, Vec<Binding>>,
     /// Whose defaults the keymap starts from: macOS has none for the Alt keys of the buttons (KEY-015).
     mac: bool,
+    /// Windows: an action that has no default key there starts unbound (`Action::is_unbound_on_windows`).
+    windows: bool,
     /// The chords typed so far of an unfinished sequence, per scope, and the time (egui seconds)
     /// of the last one (KEY-009).
     pending: HashMap<Scope, (Vec<Chord>, f64)>,
@@ -511,25 +520,42 @@ pub struct Keymap {
 
 impl Default for Keymap {
     fn default() -> Self {
-        Keymap::for_os(cfg!(target_os = "macos"))
+        Keymap::from_overrides(&BTreeMap::new())
     }
 }
 
 impl Keymap {
     /// The keymap with the defaults of macOS (`mac`) or of Linux and Windows, and no changes.
+    #[cfg(test)]
     pub fn for_os(mac: bool) -> Keymap {
-        Keymap { custom: BTreeMap::new(), mac, pending: HashMap::new(), recording: false }
+        Keymap::on(mac, false)
+    }
+
+    /// The keymap with the defaults of Windows, and no changes.
+    #[cfg(test)]
+    pub fn for_windows() -> Keymap {
+        Keymap::on(false, true)
+    }
+
+    fn on(mac: bool, windows: bool) -> Keymap {
+        Keymap { custom: BTreeMap::new(), mac, windows, pending: HashMap::new(), recording: false }
     }
 
     /// The keymap for the saved changes (`"id" -> ["binding", …]`). What is unknown, unreadable
     /// or in conflict is ignored (KEY-007).
     pub fn from_overrides(saved: &BTreeMap<String, Vec<String>>) -> Keymap {
-        Keymap::from_overrides_for(saved, cfg!(target_os = "macos"))
+        Keymap::from_overrides_on(saved, cfg!(target_os = "macos"), cfg!(target_os = "windows"))
     }
 
     /// `from_overrides` on the given system (the defaults differ, KEY-015).
+    #[cfg(test)]
     pub fn from_overrides_for(saved: &BTreeMap<String, Vec<String>>, mac: bool) -> Keymap {
-        let mut k = Keymap::for_os(mac);
+        Keymap::from_overrides_on(saved, mac, false)
+    }
+
+    /// `from_overrides` on macOS (`mac`), Windows (`windows`) or Linux (neither).
+    pub fn from_overrides_on(saved: &BTreeMap<String, Vec<String>>, mac: bool, windows: bool) -> Keymap {
+        let mut k = Keymap::on(mac, windows);
         for d in DEFS {
             let Some(texts) = saved.get(d.id) else { continue };
             // an empty list is an action the user cleared: it stays unbound
@@ -553,7 +579,7 @@ impl Keymap {
     }
 
     pub fn bindings(&self, a: Action) -> Vec<Binding> {
-        self.custom.get(&a).cloned().unwrap_or_else(|| a.defaults_for(self.mac))
+        self.custom.get(&a).cloned().unwrap_or_else(|| a.defaults_for(self.mac, self.windows))
     }
 
     /// The single-chord Alt key of `a` (Alt without Ctrl or Shift), the one the badges and underlines show
@@ -573,6 +599,11 @@ impl Keymap {
     /// Does the keymap start from the defaults of macOS (KEY-019).
     pub fn is_mac(&self) -> bool {
         self.mac
+    }
+
+    /// Does the keymap start from the defaults of Windows.
+    pub fn is_windows(&self) -> bool {
+        self.windows
     }
 
     pub fn is_default(&self, a: Action) -> bool {
@@ -725,7 +756,7 @@ impl Keymap {
 
     /// Keep these bindings of `a` as a change, or forget the change when they are the defaults.
     fn store(&mut self, a: Action, all: Vec<Binding>) {
-        if a.defaults_for(self.mac) == all {
+        if a.defaults_for(self.mac, self.windows) == all {
             self.custom.remove(&a);
         } else {
             self.custom.insert(a, all);
@@ -825,12 +856,12 @@ mod tests {
     #[test]
     fn every_default_parses_and_has_no_conflict() {
         // on macOS the Alt defaults are simply not bound, but their strings still parse and check
-        let keymaps = [Keymap::for_os(false), Keymap::for_os(true)];
+        let keymaps = [Keymap::for_os(false), Keymap::for_os(true), Keymap::for_windows()];
         let mut ids = std::collections::HashSet::new();
         for d in DEFS {
             assert!(ids.insert(d.id), "double id {}", d.id);
-            // the buttons of the thesis bar (EDIT-130), the carousel button (EDIT-169) and Paste as Markdown (CLIP-056) have no default key
-            assert!(!d.defaults.is_empty() || d.action.is_thesis_button() || matches!(d.action, Action::NoteCarousel | Action::NotePasteMarkdown), "{} has no default", d.id);
+            // the buttons of the thesis bar (EDIT-130), the carousel button (EDIT-169) have no default key
+            assert!(!d.defaults.is_empty() || d.action.is_thesis_button() || d.action == Action::NoteCarousel, "{} has no default", d.id);
             for text in d.defaults.iter().chain(d.action.mac_defaults().unwrap_or(&[])) {
                 let bind = Binding::parse(text).unwrap_or_else(|e| panic!("{}: {e}", d.id));
                 assert_eq!(bind.to_text(), *text, "defaults are written the way they are stored");
@@ -1218,7 +1249,7 @@ mod tests {
         let k2 = Keymap::from_overrides_for(&loaded.keybindings, false);
         assert_eq!(k2.bindings(Action::FocusSidebar), vec![b("Ctrl+Alt+B")]);
         assert_eq!(k2.bindings(Action::TreeToggleFolder), vec![b("Space f f")]);
-        assert_eq!(k2.bindings(Action::FocusEditor), Action::FocusEditor.defaults_for(false));
+        assert_eq!(k2.bindings(Action::FocusEditor), Action::FocusEditor.defaults_for(false, false));
         // a file without the field means all defaults
         cfg.keybindings.clear();
         assert!(Keymap::from_overrides_for(&cfg.keybindings, false).overrides().is_empty());
@@ -1631,7 +1662,7 @@ mod tests {
     #[test]
     fn no_default_key_is_one_the_system_reserves_on_linux_windows_or_macos() {
         for (os, mac) in [(Os::Linux, false), (Os::Windows, false), (Os::Mac, true)] {
-            let k = Keymap::for_os(mac);
+            let k = if matches!(os, Os::Windows) { Keymap::for_windows() } else { Keymap::for_os(mac) };
             let mut checked = 0;
             for d in DEFS {
                 for bind in k.bindings(d.action) {
@@ -1709,6 +1740,31 @@ mod tests {
         let mut l = Keymap::for_os(false);
         assert_eq!(l.set(Action::PrevPane, b("Ctrl+Alt+Left")), Ok(()));
         assert_eq!(l.overrides().get("global.prev_pane"), Some(&vec!["Ctrl+Alt+Left".to_string()]));
+    }
+
+    // spec: CLIP-056, KEY-005
+    #[test]
+    fn clip_056_ctrl_alt_v_is_the_default_key_of_paste_as_markdown() {
+        let a = Action::NotePasteMarkdown;
+        let chord = Modifiers::COMMAND | Modifiers::ALT;
+        let mut k = linux();
+        assert_eq!(k.bindings(a), vec![b("Ctrl+Alt+V")]);
+        assert_eq!(frame(&mut k, Scope::NoteView, vec![key_event(Key::V, chord)]), Some(a));
+        assert_eq!(frame(&mut k, Scope::NoteView, vec![key_event(Key::V, Modifiers::COMMAND)]), None, "Ctrl+V stays the plain paste");
+        // macOS: Ctrl is Cmd there, so the same chord is Cmd+Option+V; it is no Alt key of the buttons, so it is bound there too
+        let mut m = Keymap::for_os(true);
+        assert_eq!(m.bindings(a), vec![b("Ctrl+Alt+V")]);
+        assert_eq!(frame(&mut m, Scope::NoteView, vec![key_event(Key::V, chord)]), Some(a));
+        // Windows reserves Ctrl+Alt+<character> for AltGr (KEY-019): no default there, and the person can still bind one
+        let mut w = Keymap::for_windows();
+        assert_eq!(w.bindings(a), vec![]);
+        assert!(w.is_default(a) && w.is_windows() && !k.is_windows());
+        assert_eq!(frame(&mut w, Scope::NoteView, vec![key_event(Key::V, chord)]), None);
+        assert_eq!(w.set(a, b("Ctrl+Alt+V")), Ok(()));
+        assert_eq!(frame(&mut w, Scope::NoteView, vec![key_event(Key::V, chord)]), Some(a), "a key the person binds works");
+        // it stays rebindable
+        k.set(a, b("Ctrl+Alt+M")).unwrap();
+        assert_eq!(frame(&mut k, Scope::NoteView, vec![key_event(Key::V, chord)]), None);
     }
 
     // spec: KEY-051
