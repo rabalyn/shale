@@ -75,6 +75,8 @@ cannot do without is `required = true`; no default is a year; links have no fram
 colours them; no blank page after a cover unless the template's print layout asks for it (the HsH thesis keeps the blank back
 side of its title page).
 
+**The ß check** (TEX-108, #784): the text of every page of every export (sample, required-only and starter) is searched for a ß turned into SS ("GröSSe", "MaSSe", "StraSSe", TEX-106). The sample note has ß words in its last heading and in a cited bibliography entry, so a font that is wrong only in a later part is found.
+
 The sample note is `SAMPLE_NOTE` of `src/pdf/tex/catalogue_tests.rs`; the fields of a kind that its front
 matter (title, subtitle, author, date) does not give are filled with the first of their `choices` (TEX-065), else with
 `Sample <label>`; an optional field with a default keeps it. The other files of `starters/` (a `refs.bib`) go into the vault of the

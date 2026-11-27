@@ -83,6 +83,13 @@ pub(super) fn empty_field_problems(text: &str, this_year: u32) -> Vec<String> {
     found
 }
 
+/// A text that prints the sample's "Größe", "Maße" or "Straße" with a capital SS (a T1 font under LuaLaTeX), TEX-106, TEX-108.
+pub(super) fn sharp_s_problems(text: &str) -> Vec<String> {
+    // the text comes in glyph runs with a space after each: compare with the white space taken out
+    let compact: String = text.split_whitespace().collect();
+    ["GröSSe", "MaSSe", "StraSSe"].iter().filter(|w| compact.contains(**w)).map(|w| format!("\"{w}\" for a ß")).collect()
+}
+
 /// The current year (UTC), from the clock, without a date library.
 pub(super) fn current_year() -> u32 {
     let days = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs() / 86_400).unwrap_or(0) as i64;
@@ -97,8 +104,9 @@ pub(super) fn current_year() -> u32 {
     (yoe + era * 400 + i64::from(month <= 2)) as u32
 }
 
-/// The `.bib` file of the sample note: the one of the sample thesis (`src/testdata/tex/thesis/`).
-pub(super) const SAMPLE_BIB: &str = include_str!("../../testdata/tex/thesis/refs.bib");
+/// The `.bib` file of the sample note: the one of the sample thesis (`src/testdata/tex/thesis/`)
+/// and a third entry with ß words (TEX-108), which the last chapter cites.
+pub(super) const SAMPLE_BIB: &str = include_str!("../../testdata/tex/catalogue/refs.bib");
 
 /// The one thesis-shaped note every template is exported with: headings of three levels,
 /// paragraphs, a list, a table, a figure and an equation with labels, references, citations, a
@@ -148,6 +156,10 @@ fn main() {
 # Schluss
 
 Zum Schluss: Käse macht glücklich.
+
+# Anhang: Größe und Maße {#sec:appendix}
+
+Zur Straße der Größe siehe [@weiss2020].
 
 [^note]: Eine Fußnote mit Größe und Übermut.
 ";
@@ -414,6 +426,20 @@ fn tex_100_a_page_that_says_an_error_text_or_a_fixed_year_is_found() {
     assert!(empty_field_problems("Year of submission: 2029", 2029).is_empty());
     assert_eq!(empty_field_problems("Thema B:", 2026).len(), 1);
     assert!((2026..2200).contains(&current_year()));
+}
+
+// spec: TEX-108
+#[test]
+fn tex_108_the_sample_has_a_sharp_s_in_its_last_heading_and_in_the_bibliography_and_a_capital_ss_is_found() {
+    let last = SAMPLE_NOTE.lines().rfind(|l| l.starts_with("# ")).unwrap();
+    assert!(last.contains("Größe") && last.contains("Maße"), "the last heading: {last}");
+    assert!(SAMPLE_NOTE.contains("[@weiss2020]") && SAMPLE_BIB.contains("@book{weiss2020"), "the cited entry");
+    assert!(SAMPLE_BIB.contains("Größe der Maße") && SAMPLE_BIB.contains("Straßenkunde"));
+    assert!(sharp_s_problems("Die Größe, die Maße").is_empty());
+    assert_eq!(sharp_s_problems("Gr\u{f6} SSe der Ma SSe").len(), 2, "a word split by the glyph runs is found");
+    for (page, word) in [("Anhang: GröSSe", "GröSSe"), ("Die MaSSe", "MaSSe"), ("StraSSenkunde", "StraSSe")] {
+        assert_eq!(sharp_s_problems(page), vec![format!("\"{word}\" for a ß")], "{page}");
+    }
 }
 
 /// The kind `kind_id` of the fixture `id`, read from `tests/tex-catalogue/`.
