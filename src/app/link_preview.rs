@@ -262,7 +262,15 @@ impl ShaleApp {
             }
         }
         if let Some((a, from)) = clicked {
-            let toggles = matches!(a, crate::reader::ReaderAction::ToggleTask(_) | crate::reader::ReaderAction::ToggleCallout { .. } | crate::reader::ReaderAction::SetProperty { .. });
+            let toggles = matches!(
+                a,
+                crate::reader::ReaderAction::ToggleTask(_)
+                    | crate::reader::ReaderAction::ToggleCallout { .. }
+                    | crate::reader::ReaderAction::SetProperty { .. }
+                    | crate::reader::ReaderAction::RemoveProperty(_)
+                    | crate::reader::ReaderAction::AddProperty { .. }
+                    | crate::reader::ReaderAction::DeclareType { .. }
+            );
             handle_reader_action(&mut self.actions, a, &from);
             if !toggles {
                 self.link_preview_outcome(Outcome::Close);

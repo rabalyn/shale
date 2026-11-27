@@ -396,6 +396,22 @@ pub enum Action {
         key: String,
         value: crate::properties::Value,
     },
+    /// A property of the edited card was deleted: take it out of the note (EDIT-182).
+    RemoveProperty {
+        rel: PathBuf,
+        key: String,
+    },
+    /// A property was added in the edited card: write it into the note without a value, and declare its type (EDIT-182).
+    AddProperty {
+        rel: PathBuf,
+        key: String,
+        ty: crate::properties::PropType,
+    },
+    /// A type was chosen for a property name in the edited card: declare it in the vault's settings (EDIT-183).
+    DeclareType {
+        key: String,
+        ty: crate::properties::PropType,
+    },
     /// A heading of the Outline: scroll to it in the tab's mode (LINK-015).
     GotoHeading {
         rel: PathBuf,
@@ -3035,6 +3051,9 @@ impl ShaleApp {
                 Action::AddBlockId { from, note, line, text, id } => self.add_block_id(&from, &note, line, &text, &id),
                 Action::FoldCallout { rel, offset, to } => self.fold_callout(&rel, offset, to),
                 Action::SetProperty { rel, key, value } => self.set_property(&rel, &key, &value),
+                Action::RemoveProperty { rel, key } => self.remove_property(&rel, &key),
+                Action::AddProperty { rel, key, ty } => self.add_property(&rel, &key, ty),
+                Action::DeclareType { key, ty } => self.declare_type(&key, ty),
                 Action::GotoLine { rel, line } => self.goto_line(&rel, line),
                 Action::GotoHeading { rel, line } => self.goto_heading(&rel, line),
                 Action::GotoMatch { rel, line, col } => self.goto_match(&rel, line, col),
@@ -3597,6 +3616,9 @@ impl ShaleApp {
         // the open vault's own callout types are the ones every parse resolves a word through (EDIT-162)
         crate::callout::custom::set(&self.vdata.settings.callout_types);
         crate::properties_ui::set_week_monday(ui.ctx(), self.cfg.week_starts_monday);
+        if let Some(v) = self.vault.as_mut() {
+            v.prop_types.set_own(&self.vdata.settings.property_types);
+        }
         crate::overlay::begin_frame(ui.ctx());
         self.drag.drop_zones.clear();
         self.drag.calendar_areas.clear();
@@ -3790,6 +3812,7 @@ pub fn handle_editor_action(app_actions: &mut Vec<Action>, a: EditorAction, from
         EditorAction::AskOutsideFiles(text) => app_actions.push(Action::AskOutsideFiles(text)),
         EditorAction::CopyOutside(target) => app_actions.push(Action::CopyOutside { rel: from.to_path_buf(), target: Some(target) }),
         EditorAction::OpenVaultSettings => app_actions.push(Action::OpenVaultSettings),
+        EditorAction::Property(a) => handle_reader_action(app_actions, a, from),
     }
 }
 
@@ -3798,6 +3821,9 @@ pub fn handle_reader_action(app_actions: &mut Vec<Action>, a: ReaderAction, from
         ReaderAction::OpenLink { target, heading, new_tab } => app_actions.push(Action::OpenLink { target, heading, from: Some(from.to_path_buf()), new_tab }),
         ReaderAction::ToggleTask(offset) => app_actions.push(Action::ToggleTask { rel: from.to_path_buf(), offset }),
         ReaderAction::SetProperty { key, value } => app_actions.push(Action::SetProperty { rel: from.to_path_buf(), key, value }),
+        ReaderAction::RemoveProperty(key) => app_actions.push(Action::RemoveProperty { rel: from.to_path_buf(), key }),
+        ReaderAction::AddProperty { key, ty } => app_actions.push(Action::AddProperty { rel: from.to_path_buf(), key, ty }),
+        ReaderAction::DeclareType { key, ty } => app_actions.push(Action::DeclareType { key, ty }),
         ReaderAction::ToggleCallout { offset, to } => app_actions.push(Action::FoldCallout { rel: from.to_path_buf(), offset, to }),
         ReaderAction::OpenFile(rel) => app_actions.push(Action::Open { rel, new_tab: false }),
         ReaderAction::OpenUrl(url) => app_actions.push(Action::OpenUrl(url)),

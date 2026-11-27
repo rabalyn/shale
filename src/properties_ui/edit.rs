@@ -55,8 +55,102 @@ pub fn rows(ui: &mut Ui, c: &Card, text: &str, vault: &Vault, rel: &Path, out: &
             if action.is_some() {
                 *out = action;
             }
+            if let Some(a) = type_button(ui, key, vault.prop_types.get(key).unwrap_or(ty), vault.prop_types.by_obsidian(key)).or_else(|| delete_menu(ui, key)) {
+                *out = Some(a);
+            }
         });
     }
+    let present: Vec<&str> = c.edit_rows().map(|(k, _, _)| k).collect();
+    add_property(ui, vault, rel, &present, out);
+}
+
+/// The button with the type of a row, which opens the six types (EDIT-182). A name that Obsidian's `types.json` types
+/// cannot be typed here.
+fn type_button(ui: &mut Ui, key: &str, ty: PropType, by_obsidian: bool) -> Option<ReaderAction> {
+    let mut chosen = None;
+    let r = ui.menu_button(RichText::new(ty.label()).small().color(theme::palette().muted), |ui| {
+        for t in PropType::ALL {
+            if ui.add_enabled(!by_obsidian, egui::Button::selectable(t == ty, t.label())).clicked() {
+                chosen = Some(ReaderAction::DeclareType { key: key.to_string(), ty: t });
+                ui.close();
+            }
+        }
+    });
+    r.response.on_hover_text(if by_obsidian { "Typed by .obsidian/types.json, which Shale does not change" } else { "The type of this property" });
+    chosen
+}
+
+/// The menu of a row: delete the property (EDIT-182).
+fn delete_menu(ui: &mut Ui, key: &str) -> Option<ReaderAction> {
+    let mut gone = None;
+    ui.menu_button(RichText::new("⋯").color(theme::palette().muted), |ui| {
+        if ui.button("Delete property").clicked() {
+            gone = Some(ReaderAction::RemoveProperty(key.to_string()));
+            ui.close();
+        }
+    })
+    .response
+    .on_hover_text("More");
+    gone
+}
+
+/// **Add property** (EDIT-182): a name field that completes from the names the notes of the vault use, the type, and the
+/// button. Enter in the field adds as the button does.
+fn add_property(ui: &mut Ui, vault: &Vault, rel: &Path, present: &[&str], out: &mut Option<ReaderAction>) {
+    let name_id = Id::unique((ui.scope_id(), "shale-property-new", rel));
+    let type_id = Id::unique((ui.scope_id(), "shale-property-new-type", rel));
+    let names_id = Id::unique((ui.scope_id(), "shale-property-names", rel));
+    ui.horizontal_wrapped(|ui| {
+        let mut name: String = ui.ctx().data(|d| d.get_temp(name_id)).unwrap_or_default();
+        let mut chosen: PropType = ui.ctx().data(|d| d.get_temp(type_id)).unwrap_or(PropType::Text);
+        let r = ui.add(egui::TextEdit::singleline(&mut name).id(name_id).hint_text("Add property").desired_width(140.0));
+        // the names of the vault: gathered once while the field is in use
+        let active = r.has_focus() || !name.trim().is_empty();
+        let names: std::sync::Arc<Vec<String>> = if active {
+            let cached: Option<std::sync::Arc<Vec<String>>> = ui.ctx().data(|d| d.get_temp(names_id));
+            cached.unwrap_or_else(|| {
+                let names = std::sync::Arc::new(properties::names_in(vault.notes.values().map(|n| n.text.as_str())));
+                ui.ctx().data_mut(|d| d.insert_temp(names_id, names.clone()));
+                names
+            })
+        } else {
+            ui.ctx().data_mut(|d| d.remove_temp::<std::sync::Arc<Vec<String>>>(names_id));
+            Default::default()
+        };
+        let typed = name.trim().to_lowercase();
+        let ok = properties::valid_name(&name, present);
+        if active {
+            for n in names.iter().filter(|n| !present.contains(&n.as_str()) && n.contains(&typed) && **n != typed).take(5) {
+                if crate::clickable::clickable(ui, egui::Label::new(RichText::new(n).small().color(theme::palette().tag))).on_hover_text("Use this name").clicked() {
+                    name = n.clone();
+                }
+            }
+        }
+        // a name that has a type takes it
+        let declared = vault.prop_types.get(&typed);
+        let ty = declared.unwrap_or(chosen);
+        ui.add_enabled_ui(declared.is_none(), |ui| {
+            egui::ComboBox::from_id_salt(type_id).selected_text(ty.label()).width(110.0).show_ui(ui, |ui| {
+                for t in PropType::ALL {
+                    ui.selectable_value(&mut chosen, t, t.label());
+                }
+            });
+        });
+        let enter = r.lost_focus() && ui.input(|i| i.key_pressed(Key::Enter));
+        let add = ui.add_enabled(ok, egui::Button::new("Add")).clicked() || (enter && ok);
+        if add {
+            *out = Some(ReaderAction::AddProperty { key: name.trim().to_string(), ty });
+            name.clear();
+        }
+        ui.ctx().data_mut(|d| {
+            d.insert_temp(type_id, chosen);
+            if name.is_empty() {
+                d.remove_temp::<String>(name_id);
+            } else {
+                d.insert_temp(name_id, name);
+            }
+        });
+    });
 }
 
 /// The setting "weeks start on Monday", for the month picker: the window sets it each frame.
@@ -108,7 +202,7 @@ fn checkbox(ui: &mut Ui, key: &str, mut on: bool) -> Option<ReaderAction> {
 /// A one-line field: it shows `current` until it has the focus, and gives back what was typed when it loses it (Enter
 /// or a click elsewhere) and `valid` accepts it and it is not what the property holds. Escape drops the typing.
 fn field(ui: &mut Ui, rel: &Path, key: &str, current: &str, valid: impl Fn(&str) -> bool) -> Option<String> {
-    let id = Id::unique(("shale-property-field", rel, key));
+    let id = Id::unique((ui.scope_id(), "shale-property-field", rel, key));
     let mut buf: String = ui.ctx().data(|d| d.get_temp(id)).unwrap_or_else(|| current.to_string());
     let r = ui.add(egui::TextEdit::singleline(&mut buf).id(id).desired_width(160.0));
     let escaped = (r.has_focus() || r.lost_focus()) && ui.input(|i| i.key_pressed(Key::Escape));
@@ -151,7 +245,7 @@ fn list(ui: &mut Ui, rel: &Path, key: &str, values: &[String]) -> Option<ReaderA
             out = set(key, Value::List(rest));
         }
     }
-    let id = Id::unique(("shale-property-add", rel, key));
+    let id = Id::unique((ui.scope_id(), "shale-property-add", rel, key));
     let mut buf: String = ui.ctx().data(|d| d.get_temp(id)).unwrap_or_default();
     let was_empty = buf.is_empty();
     let r = ui.add(egui::TextEdit::singleline(&mut buf).id(id).hint_text("add").desired_width(80.0));

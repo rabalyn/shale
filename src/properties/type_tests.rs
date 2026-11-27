@@ -148,6 +148,35 @@ fn edit_179_numbers_checkboxes_and_lists_are_written_in_the_form_the_property_ha
     assert_eq!(write("A\r\n", "l", &Value::List(v(&["a", "b"]))), "---\r\nl:\r\n  - a\r\n  - b\r\n---\r\nA\r\n");
 }
 
+// spec: EDIT-183
+#[test]
+fn edit_183_shales_own_declarations_fill_in_what_types_json_lacks_and_never_overrule_it() {
+    let mut d = Declared::from_obsidian(r#"{"types": {"due": "date"}}"#);
+    let own: std::collections::BTreeMap<String, String> = [("Due", "text"), ("flag", "checkbox"), ("n", "bogus"), ("", "text"), ("many", "multitext")].iter().map(|(k, v)| (k.to_string(), v.to_string())).collect();
+    d.set_own(&own);
+    assert_eq!((d.get("due"), d.get("FLAG"), d.get("n"), d.get("many")), (Some(PropType::Date), Some(PropType::Checkbox), None, Some(PropType::List)));
+    assert!(d.by_obsidian("Due") && !d.by_obsidian("flag"));
+    assert_eq!(d.type_of("flag", &v(&["true"]), true), PropType::Checkbox);
+    assert_eq!(d.type_of("flag", &v(&["x"]), true), PropType::Text, "a value that does not fit is text");
+    d.set_own(&Default::default());
+    assert_eq!((d.get("flag"), d.get("due")), (None, Some(PropType::Date)), "own declarations are replaced as a whole");
+    for t in PropType::ALL {
+        assert_eq!(PropType::from_obsidian(t.name()), Some(t), "{t:?}");
+    }
+}
+
+// spec: EDIT-182
+#[test]
+fn edit_182_names_for_completion_come_from_the_notes_most_used_first_and_a_new_name_must_be_a_name() {
+    use super::{names_in, valid_name};
+    let notes = ["---\nstatus: a\nDue: 2026-01-01\nmessage-id: x\n---\n", "---\nstatus: b\n---\nbody: not a property\n", "no front matter\nstatus: x\n", "---\nalpha: 1\n---\n"];
+    assert_eq!(names_in(notes.iter().copied()), ["status", "alpha", "due"], "lower case, technical keys left out, the most used first, then by name");
+    assert!(valid_name("due date", &["status"]) && valid_name("Ünï", &[]));
+    for bad in ["", "  ", "a: b", "#a", "- a", "[a]", "a\nb", "status", "STATUS "] {
+        assert!(!valid_name(bad, &["status"]), "{bad:?}");
+    }
+}
+
 // spec: EDIT-181
 #[test]
 fn edit_181_a_date_is_written_as_iso_and_what_is_no_date_is_written_as_text() {

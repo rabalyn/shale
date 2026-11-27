@@ -48,6 +48,18 @@ pub enum ReaderAction {
         key: String,
         value: crate::properties::Value,
     },
+    /// The edited card: take this property out of the note (EDIT-182).
+    RemoveProperty(String),
+    /// The edited card: add the property `key` with no value, of this type (EDIT-182).
+    AddProperty {
+        key: String,
+        ty: crate::properties::PropType,
+    },
+    /// The edited card: this property name has this type from now on, in the vault's settings (EDIT-183).
+    DeclareType {
+        key: String,
+        ty: crate::properties::PropType,
+    },
     /// A click on the title of a foldable callout: write this fold mark over the other at the byte offset (EDIT-159).
     ToggleCallout {
         offset: usize,

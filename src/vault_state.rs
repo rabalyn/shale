@@ -269,6 +269,11 @@ pub struct VaultSettings {
     /// out of the file while the list is empty.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub callout_types: Vec<crate::callout::custom::CustomType>,
+    /// The types Shale declares for property names (EDIT-183): the name in lower case and the word of Obsidian's
+    /// `types.json` (`text`, `multitext`, `number`, `checkbox`, `date`, `datetime`). A name that `.obsidian/types.json` types
+    /// is not changed. Left out of the file while empty.
+    #[serde(skip_serializing_if = "std::collections::BTreeMap::is_empty")]
+    pub property_types: std::collections::BTreeMap<String, String>,
     /// What is published as a Hugo site (SITE-052); left out of the file while it is all default.
     #[serde(skip_serializing_if = "PublishSettings::is_default")]
     pub publish: PublishSettings,
@@ -290,6 +295,7 @@ impl Default for VaultSettings {
             print_font_mono: String::new(),
             sync: SyncSettings::default(),
             callout_types: Vec::new(),
+            property_types: Default::default(),
             publish: PublishSettings::default(),
             clipper: Default::default(),
             other: Map::new(),

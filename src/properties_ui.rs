@@ -48,7 +48,8 @@ pub fn show(ui: &mut Ui, text: &str, raw: &[&str], (view, lines): (PropertiesVie
         let open: bool = ui.ctx().data(|d| d.get_temp(open_id)).unwrap_or(false);
         let editing = card.is_some() && view != PropertiesView::Raw && edit::is_on(ui.ctx(), rel);
         let (mut toggled, mut edit_toggled) = (false, false);
-        let height = Some(clip_height(ui, lines) - 16.0);
+        // an edited card is as high as its rows: the menus and the add field must not scroll out of reach
+        let height = (!editing).then(|| clip_height(ui, lines) - 16.0);
         match (view, &card) {
             (PropertiesView::Raw, _) | (_, None) => raw_lines(ui, raw),
             (PropertiesView::Folded, Some(c)) => {
@@ -89,7 +90,20 @@ pub fn show(ui: &mut Ui, text: &str, raw: &[&str], (view, lines): (PropertiesVie
 /// A card higher than `max` (its whole height with the box's margins) scrolls inside it (EDIT-084, CFG-088).
 pub fn card(ui: &mut Ui, text: &str, vault: &Vault, rel: &Path, max: Option<f32>, out: &mut Option<ReaderAction>) -> bool {
     let Some(c) = Card::parse(text) else { return false };
-    boxed(ui, |ui| scrolling(ui, max.map(|m| m - 16.0), rel, |ui| card_body(ui, &c, vault, rel, out)));
+    let editing = edit::is_on(ui.ctx(), rel);
+    boxed(ui, |ui| {
+        scrolling(ui, max.map(|m| m - 16.0), rel, |ui| {
+            if editing {
+                edit::rows(ui, &c, text, vault, rel, out);
+            } else {
+                card_body(ui, &c, vault, rel, out);
+            }
+            // the same toggle as the reading view's card has (EDIT-187)
+            if edit::toggle(ui, editing) {
+                edit::set_on(ui.ctx(), rel, !editing);
+            }
+        });
+    });
     true
 }
 
