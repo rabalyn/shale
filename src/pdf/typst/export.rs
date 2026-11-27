@@ -33,6 +33,15 @@ pub fn export(text: &str, template: &Template, bib: Option<&str>, dir: &Path, fo
             Err(e) => warnings.push(format!("The picture {name} could not be read ({e})")),
         }
     }
+    // the pictures from the web that were fetched into the cache (EDIT-186)
+    for (name, uri) in &out.web {
+        match crate::media::file_uri_path(uri).map(crate::fsutil::read) {
+            Some(Ok(bytes)) => {
+                files.insert(name.clone(), bytes);
+            }
+            _ => warnings.push(format!("The picture {uri} could not be read")),
+        }
+    }
     let source = fonts::insert_rules(&out.source, &fonts.rules(!template.source.is_empty()));
     let mut done = super::compile::pdf(source, files, &fonts.files)?;
     warnings.append(&mut done.warnings);
