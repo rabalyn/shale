@@ -1580,7 +1580,7 @@ key or a passphrase, never looks a key up on the network by itself, and tells yo
 - **Which vault**: `--vault <folder>`, else the vault that holds the path of the command (a folder with a `.shale` or
   `.obsidian` folder), else the one holding the current folder; a command that changes a vault never takes the vault opened last.
 - **Windows**: `shale.com` next to `shale.exe` makes `cmd.exe` wait for it and pass its exit code on.
-- **A running Shale** (CLI-011, CLI-013, CLI-015, CLI-016): the window listens on a socket only the same user can use (a Unix
+- **A running Shale** (CLI-011, CLI-013, CLI-015, CLI-016; `--instance start` opens the window when none runs, #754; the setting **Start Shale when I log in**, CFG-090): the window listens on a socket only the same user can use (a Unix
   socket in `$XDG_RUNTIME_DIR/shale`, a named pipe on Windows; the TCP port of the second-start hand-over is gone). A second
   start, the web clipper's native host and the command line talk to it in JSON-RPC lines. `--instance require` needs a
   running Shale (exit 5 otherwise), `never` ignores it, `auto` uses the vault it has open. A vault has a lock in the data

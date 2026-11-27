@@ -22,6 +22,7 @@ mod actions;
 #[cfg(test)]
 mod align_ui_tests;
 mod app;
+mod autostart;
 #[cfg(feature = "bench")]
 mod bench;
 mod bibliography;

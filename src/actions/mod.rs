@@ -32,6 +32,8 @@ pub struct Env {
     pub base: PathBuf,
     /// the data folder of the user (`instance.lock`, the socket, the vault locks)
     pub data_dir: PathBuf,
+    /// how `--instance start` opens the window; none: this program (CLI-011)
+    pub window: Option<crate::cli::instance::WindowStart>,
     /// `SHALE_UPDATES=off` is set (UPD-002)
     pub updates_off: bool,
     pub update_source: Source,
@@ -50,6 +52,7 @@ impl Env {
             git,
             base: crate::device_local::default_base(),
             data_dir: crate::instance::default_dir(),
+            window: None,
             updates_off: crate::update::env_off(std::env::var(crate::update::ENV).ok().as_deref()),
             update_source: Source::github(),
             running_vault: None,
@@ -190,7 +193,7 @@ pub(crate) mod test_support {
     use super::*;
 
     pub fn env(cwd: &Path) -> Env {
-        Env { cwd: cwd.to_path_buf(), config: Config::default(), git: Git::default(), base: cwd.join("device-local"), data_dir: cwd.join("data"), updates_off: false, update_source: Source::github(), running_vault: None }
+        Env { cwd: cwd.to_path_buf(), config: Config::default(), git: Git::default(), base: cwd.join("device-local"), data_dir: cwd.join("data"), window: None, updates_off: false, update_source: Source::github(), running_vault: None }
     }
 
     /// A git without the settings of this computer, branch `main` (as the git tests have it).

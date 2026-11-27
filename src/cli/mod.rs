@@ -65,7 +65,8 @@ fn fail(out: &mut dyn Write, err: &mut dyn Write, json: bool, failure: &actions:
 fn execute(inv: &Invocation, mut env: Env, out: &mut dyn Write, err: &mut dyn Write) -> i32 {
     let (global, id) = (&inv.global, inv.command.id);
     // a running Shale is found first (CLI-011); the vault it has open is the last choice of CLI-004
-    match instance::reach(global.instance, &env.data_dir) {
+    let window = env.window.clone().unwrap_or_else(|| instance::WindowStart::real(global.vault.as_deref()));
+    match instance::reach(global.instance, &env.data_dir, &window) {
         Ok(running) => env.running_vault = running.and_then(|r| r.vault),
         Err(failure) => return fail(out, err, global.json, &failure, None),
     }

@@ -156,6 +156,16 @@ fn cfg_072_ctrl_f_and_slash_focus_the_field_and_the_slash_is_not_typed() {
     assert_eq!(w.query(), "cur/");
 }
 
+// spec: CFG-090
+#[test]
+fn cfg_090_the_start_at_login_setting_is_found_by_its_words() {
+    let w = W::new("autostart", TALL);
+    for word in ["login", "autostart", "startup"] {
+        let hits = registry::search(word, &w.app.keymap);
+        assert!(hits.iter().any(|h| h.id == "vault.autostart"), "{word}: {hits:?}");
+    }
+}
+
 // spec: CFG-072
 #[test]
 fn cfg_072_the_arrow_keys_and_enter_choose_a_result_and_go_to_its_tab() {
