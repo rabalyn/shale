@@ -19,8 +19,16 @@ struct W {
 
 impl W {
     fn new(tag: &str, note: &str) -> W {
+        W::with_files(tag, note, &[])
+    }
+
+    /// Like `new`, with more files in the vault (a drawing, say).
+    fn with_files(tag: &str, note: &str, files: &[(&str, &str)]) -> W {
         let dir = test_dir::TestDir::new(&format!("linkpreview-{tag}"));
         std::fs::write(dir.join("A.md"), note).unwrap();
+        for (name, text) in files {
+            std::fs::write(dir.join(name), text).unwrap();
+        }
         let mut ideas = String::from("# First\nfirst text\n\n## Second\n");
         for n in 1..=80 {
             ideas.push_str(&format!("line {n} of the second part\n\n"));
@@ -608,6 +616,16 @@ fn edit_168_a_click_outside_closes_a_hover_peek_and_a_click_in_it_or_shift_k_mak
     w.hl.frame(&mut w.app, vec![Event::PointerMoved(Pos2::new(1480.0, 880.0))]);
     w.wait(1.0);
     assert!(w.open().is_some(), "it does not close by the pointer's leaving");
+    // the same with a whole click, press and release (the release must not close it)
+    let mut w = W::new("hover-click-whole", NOTE);
+    w.pointer_on("Ideas");
+    w.wait(1.3);
+    let frame = w.open().and_then(|o| o.rect).expect("open");
+    w.hl.click(&mut w.app, frame.left_center() + egui::vec2(3.0, 0.0), egui::PointerButton::Primary);
+    assert!(w.open().is_some_and(|o| !o.by_hover), "a clicked peek after press and release");
+    w.hl.frame(&mut w.app, vec![Event::PointerMoved(Pos2::new(1480.0, 880.0))]);
+    w.wait(1.0);
+    assert!(w.open().is_some(), "it stays when the pointer leaves");
     // Shift+K on a hover peek
     let mut w = W::new("hover-shift-k", NOTE);
     w.pointer_on("Ideas");
@@ -618,4 +636,114 @@ fn edit_168_a_click_outside_closes_a_hover_peek_and_a_click_in_it_or_shift_k_mak
     w.hl.frame(&mut w.app, vec![Event::PointerMoved(Pos2::new(1480.0, 880.0))]);
     w.wait(1.0);
     assert!(w.open().is_some());
+}
+
+// ---- EDIT-168 in the reading view and in a drawing of the window
+
+const READ_NOTE: &str = "[[Ideas#Second]] is the first line\n\n[[Nothing]] is the second line\n";
+
+impl W {
+    /// The reading view of the note, with the pointer on the first character of the paragraph that holds `line`.
+    fn reading_pointer_on(&mut self, line: &str) {
+        let tab = self.app.tabbar.active;
+        self.app.tabbar.tabs[tab].reading = true;
+        self.settle();
+        let at = self.hl.text.iter().find(|(t, _)| t.contains(line)).unwrap_or_else(|| panic!("no paragraph with {line:?}: {:?}", self.hl.text)).1;
+        self.hl.frame(&mut self.app, vec![Event::PointerMoved(at + egui::vec2(4.0, 8.0))]);
+    }
+}
+
+// spec: EDIT-168, CFG-086
+#[test]
+fn edit_168_the_pointer_resting_on_a_note_link_of_the_reading_view_opens_the_preview_after_the_delay() {
+    let mut w = W::new("read-hover", READ_NOTE);
+    w.reading_pointer_on("first line");
+    w.wait(0.6);
+    assert!(w.open().is_none(), "before the delay nothing opens");
+    w.wait(0.7);
+    let open = w.open().expect("after the delay the preview opens");
+    assert!(open.by_hover);
+    assert!(matches!(&open.target, Target::Link { target, heading, from } if target == "Ideas" && heading.as_deref() == Some("Second") && from == Path::new("A.md")));
+    w.wait(1.0);
+    assert!(w.open().is_some(), "the reading view keeps it while the pointer rests on the link");
+}
+
+// spec: EDIT-168
+#[test]
+fn edit_168_a_missing_note_and_the_setting_off_open_nothing_in_the_reading_view() {
+    let mut w = W::new("read-missing", READ_NOTE);
+    w.reading_pointer_on("second line");
+    w.wait(2.0);
+    assert!(w.open().is_none(), "a link to a note that does not exist opens nothing");
+    let mut w = W::new("read-off", READ_NOTE);
+    w.app.cfg.peek_hover_delay_ms = 0;
+    w.reading_pointer_on("first line");
+    w.wait(2.0);
+    assert!(w.open().is_none(), "0 is off");
+}
+
+// spec: EDIT-168, KEY-062
+#[test]
+fn edit_168_in_the_reading_view_leaving_closes_it_esc_closes_it_and_a_click_in_it_keeps_it() {
+    let mut w = W::new("read-close", READ_NOTE);
+    w.reading_pointer_on("first line");
+    w.wait(1.3);
+    let frame = w.open().and_then(|o| o.rect).expect("open");
+    w.hl.frame(&mut w.app, vec![Event::PointerMoved(frame.center())]);
+    w.wait(1.0);
+    assert!(w.open().is_some(), "the pointer in the frame keeps it");
+    w.hl.frame(&mut w.app, vec![Event::PointerMoved(Pos2::new(1480.0, 880.0))]);
+    w.wait(0.2);
+    assert!(w.open().is_some(), "not at once");
+    w.wait(0.6);
+    assert!(w.open().is_none(), "after 0.4 s away");
+    // Esc, and one stay opens one peek
+    let mut w = W::new("read-esc", READ_NOTE);
+    w.reading_pointer_on("first line");
+    w.wait(1.3);
+    assert!(w.open().is_some());
+    w.plain(Key::Escape, "");
+    assert!(w.open().is_none(), "Esc closes it");
+    w.wait(2.0);
+    assert!(w.open().is_none(), "one stay opens one peek");
+    // a click in the frame (press and release) keeps it when the pointer leaves
+    let mut w = W::new("read-click", READ_NOTE);
+    w.reading_pointer_on("first line");
+    w.wait(1.3);
+    let frame = w.open().and_then(|o| o.rect).expect("open");
+    w.hl.click(&mut w.app, frame.left_center() + egui::vec2(3.0, 0.0), egui::PointerButton::Primary);
+    assert!(w.open().is_some_and(|o| !o.by_hover), "a clicked peek now");
+    w.hl.frame(&mut w.app, vec![Event::PointerMoved(Pos2::new(1480.0, 880.0))]);
+    w.wait(1.0);
+    assert!(w.open().is_some(), "it does not close by the pointer's leaving");
+    // a click elsewhere closes it
+    w.hl.click(&mut w.app, Pos2::new(1480.0, 880.0), egui::PointerButton::Primary);
+    assert!(w.open().is_none(), "a click outside closes it");
+}
+
+/// The sample drawing with a link to the note `Ideas` on its rectangle (the mark `↗` shows it).
+fn linked_drawing() -> String {
+    crate::drawing::SAMPLE_SCENE.replacen("\"link\":null", "\"link\":\"Ideas\"", 1)
+}
+
+// spec: EDIT-168
+#[test]
+fn edit_168_the_pointer_resting_on_the_mark_of_a_link_of_a_drawing_in_the_window_opens_the_preview() {
+    let drawing = linked_drawing();
+    let mut w = W::with_files("draw-hover", NOTE, &[("D.excalidraw", &drawing)]);
+    w.app.open(Path::new("D.excalidraw"), false);
+    w.settle();
+    let mark = w.hl.text.iter().find(|(t, _)| t == "↗").expect("the mark of the link is painted").1;
+    w.hl.frame(&mut w.app, vec![Event::PointerMoved(mark)]);
+    w.wait(0.6);
+    assert!(w.open().is_none(), "before the delay nothing opens");
+    w.wait(0.7);
+    let open = w.open().expect("after the delay the preview opens");
+    assert!(open.by_hover);
+    assert!(matches!(&open.target, Target::Link { target, .. } if target == "Ideas"));
+    assert!(open.anchor.contains(mark), "it hangs at the mark");
+    // away from the mark and the frame it closes
+    w.hl.frame(&mut w.app, vec![Event::PointerMoved(Pos2::new(1480.0, 880.0))]);
+    w.wait(0.8);
+    assert!(w.open().is_none());
 }
