@@ -575,7 +575,12 @@ impl ShaleApp {
             "notification-mail" => Some(Source::Mail),
             _ => None,
         };
-        if view == "notifications" {
+        if view == "notifications" || view == "notification-dnd" {
+            if view == "notification-dnd" {
+                // do not disturb is on: the bell has its mark and the box in the list is ticked (NOTIF-134)
+                self.cfg.notifications.dnd.manual = true;
+                self.notify.policy.dnd.manual = true;
+            }
             self.notify.banners.clear();
             self.notify.popup_open = true;
         } else {

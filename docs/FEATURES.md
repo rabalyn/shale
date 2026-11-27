@@ -1541,6 +1541,7 @@ key or a passphrase, never looks a key up on the network by itself, and tells yo
   ![A banner](userguide/z_media/screenshots/notification-banner.png)
   ![The banner of a calendar reminder](userguide/z_media/screenshots/notification-calendar.png)
   ![The banner of five new mails](userguide/z_media/screenshots/notification-mail.png)
+  ![Do not disturb: the bell with its mark and the box in the list](userguide/z_media/screenshots/notification-dnd.png)
   ![Settings, Notifications](userguide/z_media/screenshots/settings-notifications.png)
 
 - **Not too many**: a source can be switched off in **Settings → Notifications** and given a quiet time ("at most every N

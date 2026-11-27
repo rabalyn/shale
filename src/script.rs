@@ -400,6 +400,7 @@ mod tests {
                     "notification-banner",
                     "notification-calendar",
                     "notification-mail",
+                    "notification-dnd",
                     "graph",
                     "unlinked",
                     "boards",

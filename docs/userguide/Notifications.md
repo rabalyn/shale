@@ -52,7 +52,11 @@ no sound here: it plays its own, set in its settings.
 Tick **Do not disturb** at the top of the bell's list, press `Ctrl+Shift+A`, or set times in Settings →
 Notifications → **Do not disturb** (for example every day from 22:00 to 07:00, local time; a window may cross midnight).
 While it is on, new notifications are only **listed** in the bell, unread: no banner and no sound, and the bell shows
-a small red mark. Switching it off brings back banners and sounds for what comes next; what was listed stays unread
+a small red mark.
+
+![[notification-dnd.png]]
+
+Switching it off brings back banners and sounds for what comes next; what was listed stays unread
 until you read it. **Calendar reminders break through** lets reminders ring anyway. The sounds of the focus timer
 are not touched.
 
