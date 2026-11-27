@@ -1285,14 +1285,23 @@ fn lay_033_the_pane_shows_the_month_with_today_and_busy_days_and_the_agenda_of_t
 #[test]
 fn lay_033_all_day_events_come_before_the_timed_ones_of_their_day() {
     use crate::calendar::time as t;
-    let mut w = W::with_calendar("cal-allday");
-    w.copy_right(Item::Calendar);
-    // the three days of the conference: on a weekday the team standup (09:00) is there too
-    let weekday = (7..=9).map(|n| t::today() + n).find(|d| t::weekday(*d) < 5).expect("three days have a weekday");
-    w.click_at(w.cal_pane(&format!("calpane:day:{weekday}")).center());
-    w.frames(2);
-    let (conf, standup) = (w.cal_pane(&format!("calpane:event:Conference:{weekday}")), w.cal_pane(&format!("calpane:event:Team standup:{weekday}")));
-    assert!(conf.min.y < standup.min.y, "all day first, though the standup is at 09:00");
+    // on any date: near the end of a month or of the year the conference days are in the next month (#824)
+    for (y, m, d) in [(2026, 11, 28), (2026, 1, 31), (2026, 2, 25), (2026, 12, 29), (2026, 3, 3)] {
+        let _clock = t::pin_now(t::days_from_civil(y, m, d) * 86_400 + 43_200);
+        let mut w = W::with_calendar("cal-allday");
+        w.copy_right(Item::Calendar);
+        // the three days of the conference: on a weekday the team standup (09:00) is there too
+        let weekday = (7..=9).map(|n| t::today() + n).find(|d| t::weekday(*d) < 5).expect("three days have a weekday");
+        // the day may be in the next month: move the pane there first, a cell is drawn only for the shown month's grid
+        while w.app.side.panes.calendar.shown_month() != weekday - t::civil_from_days(weekday).2 as i64 + 1 {
+            w.click_at(w.cal_pane("calpane:next").center());
+            w.frames(2);
+        }
+        w.click_at(w.cal_pane(&format!("calpane:day:{weekday}")).center());
+        w.frames(2);
+        let (conf, standup) = (w.cal_pane(&format!("calpane:event:Conference:{weekday}")), w.cal_pane(&format!("calpane:event:Team standup:{weekday}")));
+        assert!(conf.min.y < standup.min.y, "all day first, though the standup is at 09:00 ({y}-{m}-{d})");
+    }
 }
 
 // spec: LAY-033
