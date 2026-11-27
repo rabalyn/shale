@@ -21,7 +21,7 @@ pub const CHROMIUM_EXTENSION_ID: &str = "gnledefjkhlpbppbhegggahkpcmopolp";
 
 /// The fixed ID of the extension in Firefox (`browser_specific_settings.gecko.id`), the second argument Firefox
 /// passes (CLIP-002).
-pub const FIREFOX_EXTENSION_ID: &str = "web-clipper@shale.invalid";
+pub const FIREFOX_EXTENSION_ID: &str = "web-clipper@shale.rabalyn.de";
 
 /// The origin Chromium passes for the extension.
 fn chromium_origin() -> String {
