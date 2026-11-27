@@ -251,6 +251,9 @@ cannot use are shown with the reason in Settings → Search, and read as `f`, `m
 
 ## Web clipper
 
+Settings → Import → "Browsers for the web clipper" is not a setting of the file: it writes (or removes) one small manifest per browser, `app.shale.clipper.json`, in the folder
+that browser reads native-messaging hosts from, and on Windows a registry value that names it. See the limits for Flatpak and Snap browsers in the settings window.
+
 The clip target: where web pages saved with the browser extension become notes. One table, `clipper` (`[clipper]` in the settings file); global,
 never written into a vault. Settings → Import → Web clipper changes it, and so does the browser extension (it only asks, and Shale applies the request).
 
@@ -352,6 +355,7 @@ Shale itself writes `created` and `modified` (full ISO 8601 times) into every Ma
 | `publish.exclude_folders`, `publish.exclude_tags` | empty lists (never published, they win over the include rules) | Settings → Publishing, "Never publish the notes in these folders" and "… with these tags" |
 | `publish.private_types` | empty (`email`, `event`, `post`, `person` notes stay out of "all notes" unless named here) | Settings → Publishing, "Also publish" |
 | `publish.site_address` | empty (the public address of the built site, for the `sitemap.xml`, the `robots.txt` and links below a path; only `http://` or `https://`, no password) | Settings → Publishing, "Address of the site" |
+| `publish.web_images` | off (on: the images from the web, `![alt](https://…)`, that published notes show are downloaded and published with the site; one that cannot be had stays a link and is a warning of the build) | Settings → Publishing, "Include images from the web" |
 | `publish.url`, `publish.branch` | empty (the repository the site is pushed to, and its branch, `main` when empty; an address with a password is not kept) | Settings → Publishing, "Address of the publish repository" and "Branch" |
 
 Settings → Sync starts with **Turn on sync…** ([[Turn on sync]]), which sets up the history, a folder another app syncs, or a git server; the

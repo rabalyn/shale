@@ -5,7 +5,8 @@
 //! same checked download, no login, a size limit, on worker threads, the window never waits) into
 //! the folder of its own cache (USE-027). With the setting off (the default) nothing is
 //! fetched: a box says where the image would come from, and a click loads that one image. With
-//! the setting on every such image loads when it is shown. The exports keep the link.
+//! the setting on every such image loads when it is shown. The exports keep the link unless their own box "Include images from the web"
+//! is ticked: then they fetch it here ([`for_export`], EDIT-186, #793).
 
 use crate::lists::find_web_links;
 use crate::social::images::ImageCache;
@@ -81,8 +82,78 @@ fn shared(ctx: &egui::Context) -> Shared {
     ctx.data_mut(|d| d.get_temp_mut_or_insert_with(egui::Id::unique("shale-web-images"), Shared::default).clone())
 }
 
+/// The cache folder as the last frame set it, for the exports, which run on threads that have no window context (EDIT-186).
+static JOB_DIR: Mutex<Option<PathBuf>> = Mutex::new(None);
+
+/// The folder of the cache of pictures from the web, for a job (an export): the window's, else (the command line `shale export-site`) the default place of the cache.
+pub fn job_dir() -> PathBuf {
+    JOB_DIR.lock().unwrap_or_else(|e| e.into_inner()).clone().unwrap_or_else(|| crate::userdirs::cache_dir().unwrap_or_else(std::env::temp_dir).join("shale").join("web-pictures"))
+}
+
+/// What an export makes of the web images of a text (EDIT-186).
+#[derive(Debug, Default, PartialEq, Eq)]
+pub struct Included {
+    /// the text with each image that was downloaded written as a picture of the cache's file
+    pub text: String,
+    /// one line for each image that could not be had: it was written as a link instead
+    pub warnings: Vec<String>,
+}
+
+/// The `file://` address of a file, for a link destination in `<…>`.
+fn file_address(path: &std::path::Path) -> String {
+    let p: String = path.to_string_lossy().replace('\\', "/").chars().flat_map(|c| if matches!(c, ' ' | '%' | '<' | '>' | '#' | '(' | ')') { format!("%{:02X}", c as u32).chars().collect::<Vec<_>>() } else { vec![c] }).collect();
+    if p.starts_with('/') {
+        format!("file://{p}")
+    } else {
+        format!("file:///{p}")
+    }
+}
+
+/// The web images of `text` for an export (EDIT-186, #793). `include` is the box of the export dialog: off, the text is
+/// returned as it is (the images stay links). On, each image `![alt](https://…)` is fetched into the cache folder `dir` (None:
+/// the folder of the window, [`job_dir`]) and written as a picture of a file outside the vault, `![alt](<file://…>)`, which every export
+/// prints (MEDIA-016); one that cannot be had (offline, too big, refused, no picture) is written as the link `[alt](https://…)`
+/// and named in `warnings`. Blocking: for the thread of an export, never for a frame.
+pub fn for_export(text: &str, include: bool, dir: Option<&std::path::Path>) -> Included {
+    let found = if include { images(text) } else { Vec::new() };
+    if found.is_empty() {
+        return Included { text: text.to_string(), warnings: Vec::new() };
+    }
+    let dir = dir.map(std::path::Path::to_path_buf).unwrap_or_else(job_dir);
+    let mut fetched: std::collections::HashMap<String, Result<PathBuf, String>> = std::collections::HashMap::new();
+    let mut out = text.to_string();
+    let mut warnings: Vec<String> = Vec::new();
+    // from the end, so that the ranges before stay right
+    for f in found.iter().rev() {
+        let got = fetched.entry(f.url.clone()).or_insert_with(|| crate::social::images::fetch(&dir, &f.url));
+        let written = match got {
+            Ok(path) => format!("![{}](<{}>)", f.alt, file_address(path)),
+            Err(e) => {
+                let w = format!("The image {} could not be included ({e}): it is a link", f.url);
+                if !warnings.contains(&w) {
+                    warnings.push(w);
+                }
+                format!("[{}]({})", if f.alt.is_empty() { &f.url } else { &f.alt }, f.url)
+            }
+        };
+        out.replace_range(f.range.clone(), &written);
+    }
+    warnings.reverse();
+    Included { text: out, warnings }
+}
+
+/// Word: the web images of a text as plain links, so that pandoc, which would fetch them itself, does not (EDIT-186; the box is off).
+pub fn as_links(text: &str) -> String {
+    let mut out = text.to_string();
+    for f in images(text).iter().rev() {
+        out.replace_range(f.range.clone(), &format!("[{}]({})", if f.alt.is_empty() { &f.url } else { &f.alt }, f.url));
+    }
+    out
+}
+
 /// Tell the loader the setting and the cache folder (every frame; cheap).
 pub fn configure(ctx: &egui::Context, enabled: bool, dir: PathBuf) {
+    *JOB_DIR.lock().unwrap_or_else(|e| e.into_inner()) = Some(dir.clone());
     let shared = shared(ctx);
     let mut st = shared.lock().unwrap_or_else(|e| e.into_inner());
     st.enabled = enabled;
@@ -121,9 +192,55 @@ pub fn look(ctx: &egui::Context, url: &str) -> Web {
     }
 }
 
+/// Tests of the exports: the cache folder a job (an export) uses, and a picture in it for an address (what a download would have made).
+#[cfg(test)]
+pub(crate) mod testing {
+    use super::*;
+
+    pub fn set_job_dir(dir: &std::path::Path) {
+        *JOB_DIR.lock().unwrap_or_else(|e| e.into_inner()) = Some(dir.to_path_buf());
+    }
+
+    /// A real PNG of 40 by 30 pixels in the cache `dir` as the file of `url`, so that no download is made.
+    pub fn cache_picture(dir: &std::path::Path, url: &str) -> PathBuf {
+        std::fs::create_dir_all(dir).unwrap();
+        let file = dir.join(format!("{:016x}.png", crate::social::images::fnv(url)));
+        image::RgbaImage::from_pixel(40, 30, image::Rgba([20, 20, 230, 255])).save(&file).unwrap();
+        file
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    // spec: EDIT-186
+    #[test]
+    fn edit_186_with_the_box_off_the_text_is_as_it_was_and_word_gets_plain_links() {
+        let text = "a ![Sea](https://example.invalid/a.png) b\n\n![](https://example.invalid/b.png)\n";
+        assert_eq!(for_export(text, false, None), Included { text: text.to_string(), warnings: vec![] });
+        assert_eq!(as_links(text), "a [Sea](https://example.invalid/a.png) b\n\n[https://example.invalid/b.png](https://example.invalid/b.png)\n");
+        assert_eq!(as_links("![local](pic.png) and `![c](https://e.org/d.png)`\n"), "![local](pic.png) and `![c](https://e.org/d.png)`\n", "a picture of the vault and code are left alone");
+    }
+
+    // spec: EDIT-186
+    #[test]
+    fn edit_186_a_picture_of_the_cache_is_written_as_a_file_and_one_that_fails_as_a_link_with_a_warning() {
+        let dir = test_dir::TestDir::new("web-images-export");
+        let cache = dir.join("pictures");
+        let (hit, miss) = ("https://example.invalid/hit.png", "https://example.invalid/miss.png");
+        let file = testing::cache_picture(&cache, hit);
+        let text = format!("![Sea]({hit}) and ![Gone]({miss}) and ![]({miss}) and ![Sea again]({hit})\n");
+        let got = for_export(&text, true, Some(&cache));
+        let address = file_address(&file);
+        assert_eq!(got.text, format!("![Sea](<{address}>) and [Gone]({miss}) and [{miss}]({miss}) and ![Sea again](<{address}>)\n"));
+        // one line for the address, though it was in the text twice; the export goes on
+        assert_eq!(got.warnings.len(), 1, "{:?}", got.warnings);
+        assert!(got.warnings[0].starts_with(&format!("The image {miss} could not be included")) && got.warnings[0].ends_with(": it is a link"), "{:?}", got.warnings);
+        // the address of a file is one that the media links read back, spaces and brackets included
+        let odd = std::path::Path::new("/tmp/a b/c(1)#.png");
+        assert_eq!(crate::media::file_uri_path(&file_address(odd)), Some(odd.to_path_buf()));
+    }
 
     // spec: EDIT-176
     #[test]

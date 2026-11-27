@@ -477,6 +477,8 @@ impl TexExport {
                     crate::pdf::export_dialog::toc_break_box(ui, opts, on, rec);
                     crate::pdf::export_dialog::break_before_box(ui, opts, toc, rec);
                     rec("embeds", crate::clickable::pointer(ui.checkbox(&mut opts.embeds, "Embedded pictures, drawings and PDFs")));
+                    rec("web-images", crate::clickable::pointer(ui.checkbox(&mut opts.web_images, "Include images from the web")))
+                        .on_hover_text("Downloads the images that the note links from the web and prints them. Off: they stay links.");
                     self.thesis_boxes(ui, opts, rec);
                     // the set's department logo (TEX-035): off and greyed for a kind that has no place for it
                     if self.current_set().is_some_and(|s| s.department_logo.is_some()) {

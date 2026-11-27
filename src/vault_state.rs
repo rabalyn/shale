@@ -231,6 +231,9 @@ pub struct PublishSettings {
     /// The public address of the built site (SITE-080, SITE-081): with it the site has a
     /// `sitemap.xml` and a `robots.txt`; empty for none.
     pub site_address: String,
+    /// Download the images from the web that a published note shows (`![alt](https://…)`) through the cache of #741 and publish them
+    /// with the site (EDIT-186, #793); off: they stay links.
+    pub web_images: bool,
     #[serde(flatten)]
     pub other: Map<String, Value>,
 }

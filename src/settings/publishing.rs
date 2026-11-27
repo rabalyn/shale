@@ -48,6 +48,11 @@ impl ShaleApp {
         changed |= self.publishing_rules_ui(ui);
         changed |= self.publishing_target_ui(ui);
         changed |= self.publishing_site_address_ui(ui);
+        changed |= anchor(ui, "publishing.web_images", |ui| {
+            crate::clickable::pointer(ui.checkbox(&mut self.vdata.settings.publish.web_images, "Include images from the web"))
+                .on_hover_text("Downloads the images that the published notes link from the web and puts them into the site. Off: they stay links.")
+                .changed()
+        });
         self.publishing_run_ui(ui);
         theme::hint(
             ui,
