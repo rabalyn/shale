@@ -835,6 +835,13 @@ impl Vault {
         }
     }
 
+    /// Whether the link name `target` finds its note only as an alias of it (LINK-020), not as a
+    /// file name or a path: the exports then print the name as it was written (LINK-024).
+    pub fn is_alias_link(&self, target: &str) -> bool {
+        let t = target.trim();
+        !t.is_empty() && !t.contains('/') && matches!(self.named(&name_key(t)), Some((_, true)))
+    }
+
     fn rebuild_name_index(&mut self) {
         self.snapshot.clear();
         self.name_index.clear();
@@ -2726,6 +2733,8 @@ mod tests {
         assert_eq!(v.resolve("Q4 Ideas", top), Some(PathBuf::from("Projects/Plan.md")));
         assert_eq!(v.resolve("Projects/Roadmap", top), None, "an alias is a name, never a path");
         assert_eq!(v.resolve("Plan b", top), Some(PathBuf::from("Plan b.md")), "a note named like the link wins over an alias");
+        assert!(v.is_alias_link("roadmap") && v.is_alias_link(" Only one "), "found by an alias");
+        assert!(!v.is_alias_link("Plan b") && !v.is_alias_link("Projects/Roadmap") && !v.is_alias_link("Nothing") && !v.is_alias_link(""), "a name, a path, nothing");
         assert!(v.exists("Roadmap", top));
         assert_eq!(v.backlinks(Path::new("Projects/Plan.md")).len(), 1, "a link by an alias is a backlink");
         let out = v.outgoing(Path::new("Top.md"));

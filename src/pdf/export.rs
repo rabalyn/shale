@@ -2316,6 +2316,20 @@ pub(crate) mod tests {
         assert_eq!(images("![[doc.pdf#page=9]]\n") * 3, all, "a page after the last is the last");
     }
 
+    // spec: LINK-024
+    #[test]
+    fn link_024_an_alias_link_shows_the_alias_in_the_pdf() {
+        let (v, _d) = vault();
+        // `Note linking` is an alias of the guide's note "Notes and links"
+        let (_, c) = export_text(&v, "see [[Note linking]] and [[Note linking#Links]] and [[Notes and links|Text]].\n");
+        // the words of a line are drawn one by one
+        assert!(c.contains(&hex("linking")), "the alias as written");
+        assert!(c.contains(&hex("Text")), "a written text stays");
+        assert!(!c.contains(&hex("Notes")), "not the title of the note");
+        let (_, only_alias) = export_text(&v, "[[Note linking]]\n");
+        assert!(only_alias.contains(&hex("linking")) && !only_alias.contains(&hex("Notes")));
+    }
+
     /// A vault with a picture, a sound with a cover, a sound without one, a video and a drawing.
     fn media_vault() -> (Vault, test_dir::TestDir) {
         let (_, d) = vault();

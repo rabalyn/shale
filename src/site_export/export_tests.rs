@@ -389,6 +389,15 @@ fn site_019_a_resolved_link_is_a_standard_markdown_link_with_the_alias_or_the_ti
     assert!(b.contains("[Plan](/261117-plan/) [go](/261117-plan/) [A better title](/titled/) [Möller & Söhne](/m%C3%B6ller-s%C3%B6hne/)"), "{b}");
 }
 
+// spec: LINK-024
+#[test]
+fn link_024_an_alias_link_shows_the_alias_in_the_site() {
+    let f = Fixture::with("l023", "\"all_notes\": true", &[("Start.md", "[[Roadmap]] [[roadmap#Goals]] [[Roadmap|go]] [[261117_Plan]]\n"), ("261117_Plan.md", "---\naliases: Roadmap, Q4\n---\n## Goals\n")]);
+    let e = f.export();
+    let b = body(&page(&e, "start.md"));
+    assert!(b.contains("[Roadmap](/261117-plan/) [roadmap > Goals](/261117-plan/#goals) [go](/261117-plan/) [Plan](/261117-plan/)"), "{b}");
+}
+
 // spec: SITE-020
 #[test]
 fn site_020_a_heading_link_points_to_the_anchor_hugo_makes() {

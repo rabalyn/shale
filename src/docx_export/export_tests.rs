@@ -1134,6 +1134,13 @@ fn a_tag_without_its_end_is_left_out_and_a_link_to_a_note_is_its_words() {
     assert!(!m.document.contains("<w:highlight") && !t.contains("[[") && !t.contains("<u>"), "{t}");
 }
 
+// spec: LINK-024
+#[test]
+fn link_024_an_alias_link_shows_the_alias_in_the_word_file() {
+    let Some(m) = word("see [[Roadmap]] and [[Roadmap#Goals]] and [[Plan|Text]]\n", false) else { return };
+    assert_eq!(text_of(&m.document), "see Roadmap and Roadmap > Goals and Text", "the link as written, never a note's title");
+}
+
 // spec: DOCX-004
 #[test]
 fn footnotes_tables_lists_tasks_quotes_code_math_and_web_links_are_pandocs_own() {
