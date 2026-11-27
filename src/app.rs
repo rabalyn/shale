@@ -4375,7 +4375,7 @@ pub(crate) mod tests {
         (app, d)
     }
 
-    // spec: DRAW-011, DRAW-012, DRAW-013
+    // spec: DRAW-011, DRAW-012, DRAW-013, EDIT-184
     #[test]
     fn opening_a_canvas_asks_converts_and_never_changes_it() {
         let (mut app, d) = app_with_canvas("canvas");

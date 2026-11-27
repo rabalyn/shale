@@ -736,7 +736,9 @@ Every layer of every system as a picture is in [KEYMAP.md](KEYMAP.md); the same 
 ![A canvas shown read-only](userguide/z_media/screenshots/canvas.png)
 
 - Obsidian Canvas files (`.canvas`) open in the drawing view: cards with their colours, groups,
-  file and web cards (click them to follow), and the arrows between cards with their labels.
+  file and web cards (click them to follow), and the arrows between cards with their labels. A file
+  card shows the note's title and first lines (or the section it names), a picture card the picture,
+  and the cards are drawn in the order of the file (EDIT-184).
 - Opening one asks whether to convert it. **Convert** makes an editable drawing
   `Name.excalidraw.md` next to it (Obsidian opens it with the Excalidraw plugin); **Open
   read-only** just shows it. The canvas file itself is never changed. Opening the canvas again

@@ -118,6 +118,8 @@ impl Base {
 }
 
 #[cfg(test)]
+mod links_tests;
+#[cfg(test)]
 mod tests;
 #[cfg(test)]
 mod ui_tests;
