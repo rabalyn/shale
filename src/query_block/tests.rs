@@ -53,7 +53,7 @@ fn query_032_a_line_that_is_not_read_or_a_value_out_of_range_says_what_is_wrong(
     assert!(Spec::parse("sort: due\n").unwrap_err().contains("no query"));
 }
 
-// spec: QUERY-032
+// spec: QUERY-032, QUERY-050
 #[test]
 fn query_032_a_block_can_name_the_lane_of_a_board_and_not_both_that_and_a_query() {
     let spec = Spec::parse("board: [[Sprint]]\nlane: Doing\nshow: table\n").unwrap();
