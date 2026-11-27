@@ -709,6 +709,30 @@ Every layer of every system as a picture is in [KEYMAP.md](KEYMAP.md); the same 
 - Filter by text or `#tag`, show done tasks, or only tasks with a due date
   (`📅 2026-12-01` or `due:2026-12-01`).
 
+## Focus timer
+
+![The focus timer](userguide/z_media/screenshots/focus-timer.png)
+
+- **A pomodoro-style timer** in the right sidebar (#799, FOCUS-007): pick a preset, press **Start**, and the phases run one
+  after the other (25 min work, 5 min break, endless; also *50/10* and *10 min with a break of 30 s*). The widget shows
+  the phase, the time left, the round and the next phase, with Pause / Resume, Skip and Reset; while it runs the status bar
+  has "Focus 24:10 · Write", and a click on it shows the widget (FOCUS-008). **Ctrl+Shift+P** starts, pauses or goes on,
+  **Ctrl+Shift+S** skips (FOCUS-014). The timer keeps its time over a restart, on this computer, outside the vault
+  (FOCUS-006).
+- **At the end of a phase** one notification says what ended and what comes next (the notification center, NOTIF-111,
+  FOCUS-016; a click shows the widget), a sound plays (Shale's chime, an audio file of yours, or none: FOCUS-009, FOCUS-013), and a
+  phase with the overlay on **dims the whole window** with the phase, the time left, an optional picture of yours and
+  **Skip break** (Esc too; FOCUS-010). The overlay only covers the window: autosave runs and typing is not lost
+  (FOCUS-011).
+
+  ![The break overlay](userguide/z_media/screenshots/focus-break.png)
+
+- **Settings → Focus timer** (FOCUS-012): the sound and its volume, and the presets: any number of named phases (down to
+  seconds), each work or break, with its own sound (none, the chime, or a file chosen with the one file picker), the
+  overlay on or off and a picture for it; a number of rounds or endless.
+
+  ![Settings, Focus timer](userguide/z_media/screenshots/settings-focus-timer.png)
+
 ## Kanban boards
 
 ![Boards](userguide/z_media/screenshots/boards.png)
@@ -812,7 +836,7 @@ The settings stay open until closed (✕, Esc or the ⋯ button; a click outside
   between two icons shows where the icon lands; Esc, or letting go anywhere else, cancels. The
   sidebar toggles at the top and bottom and the settings button stay where they are.
 - The right sidebar is a stack of **views**. Each view has its own menubar of panel icons
-  (Backlinks, Outgoing links, Outline, Graph, Calendar, History, Thread) and shows the panel of the selected
+  (Backlinks, Outgoing links, Outline, Graph, Calendar, History, Thread, Focus timer) and shows the panel of the selected
   icon, so several panels can be open at once.
 - Drag a panel icon over the content of the right sidebar: the area lights up ("Drop to open
   this icon in a new view") and dropping makes a new view below it. Drag icons from one
@@ -894,8 +918,8 @@ The settings stay open until closed (✕, Esc or the ⋯ button; a click outside
 - The event dialog sets how an event **repeats** (daily, weekly on the days you pick, monthly,
   yearly; every N; ending never, on a date or after N times), the dates it **skips**,
   **reminders** (minutes, hours or days before), its status, whether it shows as busy or free,
-  categories and the time zone its times are stored in. Shale stores and edits reminders but
-  does not ring itself; your phone or another calendar program does. Every date can be typed or
+  categories and the time zone its times are stored in. A reminder rings in Shale as a
+  notification at its time (see Notifications), also while the Calendar view is closed. Every date can be typed or
   picked from a small month.
 - **Nothing is lost when you save.** Shale writes back every line of an event that it read and
   you did not change: reminders and repeat rules made in other programs, who accepted an
@@ -1497,6 +1521,33 @@ key or a passphrase, never looks a key up on the network by itself, and tells yo
   day ago) and then daily, and 2 seconds after you change a setting. It never touches your notes,
   files or mail.
 
+## Notifications
+
+- **One place that says what happened** (#798, ADR-0046): every part of the app that has something to tell posts to one
+  bus. A notification names where it happened (the source, the account, the note, folder or feed, the sender) and a title
+  at most, never what a message says (NOTIF-011 to NOTIF-014). The first source is **Tasks due**: when a vault is opened
+  and when the day changes, the open tasks due today or earlier make one notification, or one "3 tasks due today, 1
+  overdue" for several (NOTIF-071 to NOTIF-075). The **Focus timer** posts the end of each phase (NOTIF-111). **Calendar reminders** is the second: every occurrence with a reminder notifies at its start
+  minus the reminder, with the event's summary and the calendar's name, also with the Calendar view closed; one that came
+  due while Shale was closed rings when it opens, if it is less than 10 minutes late; a click opens that occurrence
+  (NOTIF-081 to NOTIF-086, NOTIF-045). **Feeds** is the third: each Mastodon or Bluesky account's Notifications feed is checked in the background every "Look for new posts" minutes, also with no Feeds tab open, and each new notification (a mention, a reply, a boost, a follow, …) makes one notification with the person's name and what they did, never the post's text; new posts waiting in a feed that is open in a tab make one "3 new posts" notification for that feed. A click opens the post, or the feed's tab (NOTIF-101 to NOTIF-104, NOTIF-044). On by default, at most one notification an hour per feed. **New mail** is the fourth: an unread message that a sync or the watch of a folder stores in a chosen folder (each account's Inbox, or the folders ticked **Notify** in the account's folder list) is notified with its folder, account, sender and subject (no subject for an encrypted mail, never the body), also without the Mail tab; mail that was already there when Shale started or when an account was first synced is not announced; several mails in the quiet time (15 minutes) become one "5 new mails in INBOX (Work)" that opens the folder (NOTIF-043, NOTIF-091 to NOTIF-097).
+- **The bell** in the status bar counts the unread notifications; a click opens the list of the recent ones (newest
+  first, unread in bold; a click on one opens its item and reads it; **Mark all read**, **Clear**). The list is kept on
+  this computer only, for all vaults, 200 entries or 30 days, and is not part of a vault (NOTIF-021 to NOTIF-028).
+  A **banner** in the bottom right corner shows a new notification for 8 seconds; a click opens the item, the × dismisses
+  the banner only (NOTIF-031 to NOTIF-034).
+
+  ![The list of notifications](userguide/z_media/screenshots/notifications.png)
+  ![A banner](userguide/z_media/screenshots/notification-banner.png)
+
+- **Not too many**: a source can be switched off in **Settings → Notifications** and given a quiet time ("at most every N
+  minutes"); what arrives in the quiet time is held and becomes one notification per place. An item that was notified
+  before is not notified again, and one for a place that is open in the active tab of the focused window is dropped
+  (NOTIF-003 to NOTIF-009, NOTIF-061 to NOTIF-065).
+- **Keys** (definable): Ctrl+Shift+N opens the newest unread notification, Ctrl+Shift+X the next unread one (it cycles),
+  Ctrl+Shift+R dismisses all. An item opens in the open tab of its view when there is one, else in a new tab
+  (NOTIF-041, NOTIF-042, NOTIF-051 to NOTIF-054).
+
 ## Updates
 
 - **Settings → Updates** (#421, ADR-0023): Shale looks on GitHub for a newer release a short while after it starts and
@@ -1781,10 +1832,12 @@ The user guide's [glossary](userguide/Glossary.md) lists every feature from A to
 | Ctrl+O | Quick switcher (find or create a note) |
 | Ctrl+E | Edit / reading view |
 | Ctrl+, | Settings |
+| Ctrl+Shift+N / Ctrl+Shift+X / Ctrl+Shift+R | Notifications: open the newest unread one / the next unread one (cycles) / dismiss all (definable; see Notifications) |
 | Ctrl+Shift+D | Data usage: what Shale keeps on disk, and its caches |
 | Ctrl+Shift+Y | Keymap: the keyboard drawn with every shortcut, by system and layer of modifiers (a main-area tab, also the keyboard icon of the ribbon; the same keyboard is in Settings → Keybindings → Keyboard). Change on a key goes to its row. Definable (macOS: Cmd+Shift+Y) |
 | Ctrl+Shift+PageUp / Ctrl+Shift+PageDown | Previous / next message of the thread of the note (the mails with the same thread-id, by date; nothing happens at the ends, without a thread or in a dialog) |
 | Ctrl+Shift+T | Thread overview: opens the Thread view in the right sidebar and gives it the keyboard (↑ ↓ move, Enter jumps, Esc returns to the note) |
+| Ctrl+Shift+P / Ctrl+Shift+S | Focus timer: start the chosen preset, pause or go on / skip the phase that is on (Esc skips a break while the overlay is up) |
 | F1 | Open the user guide (built into Shale, unpacked into its data folder and opened as a vault) |
 | Ctrl+S | Save now (notes also save automatically) |
 | Ctrl+W | Close tab |

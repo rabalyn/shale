@@ -1,0 +1,571 @@
+//! The notification center (NOTIF, ADR-0046, #798): one bus every part of the app posts to.
+//!
+//! A source builds an [`Incoming`] and calls [`ShaleApp::notify_post`] (which asks the source's
+//! `showing` question and then [`Notifier::post`]). The bus drops what is switched off, what was
+//! seen before (dedup) and what the person is looking at already; holds what a source's quiet time
+//! (`min_minutes`) says to hold and bundles it per place when the time is over; and hands what
+//! stays to the single `deliver` step: the recent list (a device-local file) and the banner. A
+//! backend of the system (D-Bus, macOS, Windows) hooks in at `deliver` later and gets the same
+//! [`Notification`], which never holds message text (NOTIF-011).
+//!
+//! To add a source: a variant of [`Source`] (with its `label`, `plural`, `bundle_target`
+//! and `policy`), a field of [`NotifyConfig`] (its default policy), a row in the Settings tab, the
+//! registry and the descriptions of the settings file, a `showing` arm in [`showing`], and a
+//! poster that calls `notify_post`.
+
+pub(crate) mod calendar;
+#[cfg(test)]
+mod calendar_tests;
+pub(crate) mod feeds;
+#[cfg(test)]
+mod feeds_tests;
+pub(crate) mod mail;
+#[cfg(test)]
+mod mail_tests;
+mod store;
+pub(crate) mod tasks;
+#[cfg(test)]
+mod tests;
+mod ui;
+
+use crate::app::{ShaleApp, View};
+use eframe::egui;
+use serde::{Deserialize, Serialize};
+use std::collections::HashMap;
+use std::path::PathBuf;
+use std::time::Duration;
+pub use store::{default_path, Recent};
+
+/// How long a key blocks the same item again, and how long an entry of the list is kept (NOTIF-003, NOTIF-022).
+pub const KEEP_SECS: i64 = 30 * 86_400;
+/// The most entries of the list (NOTIF-022).
+pub const MAX_ENTRIES: usize = 200;
+/// How long a banner stays (NOTIF-032).
+pub const BANNER_SECS: i64 = 8;
+/// The longest title, sender or place name shown (NOTIF-012).
+pub const MAX_TEXT: usize = 80;
+
+/// Where a notification comes from. One variant per source that is built and posts.
+#[derive(Serialize, Deserialize, Clone, Copy, Debug, PartialEq, Eq, Hash)]
+#[serde(rename_all = "lowercase")]
+pub enum Source {
+    Tasks,
+    Calendar,
+    Feeds,
+    /// the end of a phase of the focus timer (FOCUS-016)
+    Timer,
+    Mail,
+}
+
+impl Source {
+    /// Every source, in the order of the Settings tab.
+    pub const ALL: [Source; 5] = [Source::Tasks, Source::Calendar, Source::Feeds, Source::Mail, Source::Timer];
+
+    /// The name shown to the person.
+    pub fn label(self) -> &'static str {
+        match self {
+            Source::Tasks => "Tasks due",
+            Source::Calendar => "Calendar reminders",
+            Source::Feeds => "Feeds",
+            Source::Timer => "Focus timer",
+            Source::Mail => "New mail",
+        }
+    }
+
+    /// What a bundle of this source's items is called: "5 <plural> in <place>".
+    fn plural(self) -> &'static str {
+        match self {
+            Source::Tasks => "tasks due",
+            Source::Calendar => "reminders",
+            Source::Feeds => "new posts",
+            Source::Timer => "phase ends",
+            Source::Mail => "new mails",
+        }
+    }
+
+    /// What a click on a bundle of this source's items in `place` opens.
+    fn bundle_target(self, _place: &Place, items: &[Incoming]) -> Target {
+        match self {
+            Source::Tasks => Target::Tasks,
+            Source::Calendar => Target::Calendar,
+            Source::Feeds => feeds::bundle_target(&items[0].target),
+            Source::Mail => match items.first().map(|i| &i.target) {
+                Some(Target::Mail { account, folder, .. } | Target::MailFolder { account, folder }) => Target::MailFolder { account: account.clone(), folder: folder.clone() },
+                _ => Target::Tasks,
+            },
+            Source::Timer => Target::Timer,
+        }
+    }
+
+    /// The source's policy in the settings.
+    pub fn policy(self, cfg: &NotifyConfig) -> SourcePolicy {
+        match self {
+            Source::Tasks => cfg.tasks,
+            Source::Calendar => cfg.calendar,
+            Source::Feeds => cfg.feeds,
+            Source::Timer => cfg.timer,
+            Source::Mail => cfg.mail,
+        }
+    }
+}
+
+/// The rules of one source (NOTIF-004, NOTIF-005).
+#[derive(Serialize, Deserialize, Clone, Copy, Debug, PartialEq, Eq)]
+#[serde(default)]
+pub struct SourcePolicy {
+    /// Off: nothing of the source is delivered.
+    pub enabled: bool,
+    /// The least time between two deliveries of the source, in minutes; 0 delivers every item at once.
+    pub min_minutes: u32,
+}
+
+impl SourcePolicy {
+    /// On, with `min_minutes` (the default of a source is made with this).
+    pub const fn on(min_minutes: u32) -> SourcePolicy {
+        SourcePolicy { enabled: true, min_minutes }
+    }
+}
+
+impl Default for SourcePolicy {
+    fn default() -> Self {
+        SourcePolicy::on(0)
+    }
+}
+
+/// The settings `notifications` of the settings file (NOTIF-061 to NOTIF-064): one field per source.
+#[derive(Serialize, Deserialize, Clone, Copy, Debug, PartialEq, Eq)]
+#[serde(default)]
+pub struct NotifyConfig {
+    pub tasks: SourcePolicy,
+    pub calendar: SourcePolicy,
+    pub feeds: SourcePolicy,
+    pub timer: SourcePolicy,
+    pub mail: SourcePolicy,
+}
+
+impl Default for NotifyConfig {
+    fn default() -> Self {
+        NotifyConfig { tasks: SourcePolicy::on(0), calendar: SourcePolicy::on(0), feeds: SourcePolicy::on(60), mail: SourcePolicy::on(15), timer: SourcePolicy::on(0) }
+    }
+}
+
+/// Where something arrived: the account (a mail account, a feed account) and the folder, feed,
+/// calendar or note.
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Eq, Hash)]
+pub struct Place {
+    pub account: Option<String>,
+    pub name: String,
+}
+
+impl Place {
+    /// "name (account)", or the name alone.
+    pub fn label(&self) -> String {
+        match &self.account {
+            Some(a) => format!("{} ({a})", self.name),
+            None => self.name.clone(),
+        }
+    }
+}
+
+/// What a click on a notification opens (NOTIF-041 to NOTIF-046).
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Eq)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+pub enum Target {
+    /// the task list
+    Tasks,
+    /// a line of a note: `rel` is the path in the vault with `/`
+    NoteLine { rel: String, line: usize },
+    /// the Calendar view
+    Calendar,
+    /// one occurrence of an event: the calendar's id, the event's uid and the occurrence's start
+    CalendarEvent { source: String, uid: String, start: i64 },
+    /// a feed of an account (its id and the feed's id)
+    Feed { account: String, feed: String },
+    /// one post of a feed, looked up again in the feed when it is opened (NOTIF-044)
+    FeedPost { account: String, feed: String, post: String },
+    /// the focus timer's widget (FOCUS-016)
+    Timer,
+    /// a mail: its account's id, its folder as the server spells it, and its local id in the index
+    Mail { account: String, folder: String, message: i64 },
+    /// the folder of a bundle of mails
+    MailFolder { account: String, folder: String },
+}
+
+/// What a source hands to the bus.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Incoming {
+    pub source: Source,
+    pub place: Place,
+    /// The sender or author, if the source has one.
+    pub who: Option<String>,
+    /// A title at most (NOTIF-011): a subject, an event's summary, a task's text, never a body.
+    pub title: Option<String>,
+    /// How many items this stands for (a bundle the source made itself has more than one).
+    pub count: usize,
+    pub target: Target,
+    /// The dedup keys of the items it stands for (NOTIF-003): ids, dates and hashes, never text.
+    /// The item is dropped when every key was seen in the last 30 days.
+    pub keys: Vec<String>,
+}
+
+/// What the bus delivered: one entry of the recent list and one banner (NOTIF-011, NOTIF-013).
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Eq)]
+pub struct Notification {
+    pub id: u64,
+    pub source: Source,
+    pub place: Place,
+    pub who: Option<String>,
+    pub title: Option<String>,
+    pub count: usize,
+    pub target: Target,
+    /// UTC seconds.
+    pub time: i64,
+    pub read: bool,
+}
+
+impl Notification {
+    /// The line the banner and the list show.
+    pub fn headline(&self) -> String {
+        match (&self.title, &self.who) {
+            (Some(t), Some(w)) => format!("{w}: {t}"),
+            (Some(t), None) => t.clone(),
+            (None, Some(w)) => w.clone(),
+            (None, None) => format!("{} in {}", self.source.label(), self.place.label()),
+        }
+    }
+}
+
+/// A banner that is showing.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Banner {
+    pub id: u64,
+    /// UTC seconds at which it goes.
+    pub until: i64,
+}
+
+/// What a source holds while its quiet time lasts.
+#[derive(Default)]
+struct Quiet {
+    last: Option<i64>,
+    held: Vec<Incoming>,
+}
+
+/// The bus: the policy, the held items, the recent list and the banners (NOTIF-001).
+pub struct Notifier {
+    /// The settings; the app copies them in every frame.
+    pub policy: NotifyConfig,
+    /// The window has the system's focus (the app sets it every frame, NOTIF-008).
+    pub window_focused: bool,
+    recent: Recent,
+    path: Option<PathBuf>,
+    writable: bool,
+    dirty: bool,
+    quiet: HashMap<Source, Quiet>,
+    pub(crate) banners: Vec<Banner>,
+    pub(crate) popup_open: bool,
+    /// Where the bell was drawn, so that a click on it does not count as one outside the popup.
+    pub(crate) bell: Option<egui::Rect>,
+    /// The entry the cycle shortcut opened last (NOTIF-052).
+    cycled: Option<u64>,
+    /// What the Tasks source looked at last.
+    pub(crate) tasks_seen: tasks::TasksSeen,
+    /// What the Calendar source looked at last.
+    pub(crate) calendar_seen: calendar::CalendarSeen,
+    /// What the Feeds source has seen in the feeds it watches.
+    pub(crate) feeds_seen: feeds::FeedsSeen,
+    clock: Box<dyn Fn() -> i64 + Send>,
+}
+
+impl Notifier {
+    /// A bus whose list lives in `path` (None: nowhere, as in a test or a screenshot). The
+    /// problem of an unreadable file comes back to be shown.
+    pub fn new(path: Option<PathBuf>) -> (Notifier, Option<String>) {
+        let (recent, writable, problem) = match &path {
+            Some(p) => store::load(p),
+            None => (Recent::default(), true, None),
+        };
+        let n = Notifier {
+            policy: NotifyConfig::default(),
+            window_focused: true,
+            recent,
+            path,
+            writable,
+            dirty: false,
+            quiet: HashMap::new(),
+            banners: Vec::new(),
+            popup_open: false,
+            bell: None,
+            cycled: None,
+            tasks_seen: Default::default(),
+            calendar_seen: Default::default(),
+            feeds_seen: Default::default(),
+            clock: Box::new(crate::calendar::time::now),
+        };
+        (n, problem)
+    }
+
+    /// Tests: the clock the bus reads, so that a quiet time needs no sleeping.
+    #[cfg(test)]
+    pub fn set_clock(&mut self, clock: impl Fn() -> i64 + Send + 'static) {
+        self.clock = Box::new(clock);
+    }
+
+    pub(crate) fn now(&self) -> i64 {
+        (self.clock)()
+    }
+
+    /// Has this key not been seen in the last 30 days? A source asks before it builds a bundle.
+    pub fn is_new(&self, key: &str) -> bool {
+        self.recent.seen.get(key).is_none_or(|t| self.now() - t >= KEEP_SECS)
+    }
+
+    /// The one entry point (NOTIF-001). `in_view`: the item's place is showing in the active tab
+    /// while the window has the focus (NOTIF-008): it is dropped.
+    pub fn post(&mut self, inc: Incoming, in_view: bool) {
+        let source = inc.source;
+        let policy = source.policy(&self.policy);
+        if !policy.enabled {
+            return;
+        }
+        if !inc.keys.is_empty() && inc.keys.iter().all(|k| !self.is_new(k)) {
+            return;
+        }
+        let now = self.now();
+        for k in &inc.keys {
+            self.recent.seen.insert(k.clone(), now);
+        }
+        self.dirty = true;
+        if in_view {
+            return;
+        }
+        let inc = clean(inc);
+        let quiet = self.quiet.entry(source).or_default();
+        let free = quiet.held.is_empty() && (policy.min_minutes == 0 || quiet.last.is_none_or(|l| now - l >= i64::from(policy.min_minutes) * 60));
+        if free {
+            quiet.last = Some(now);
+            self.deliver(inc);
+        } else {
+            quiet.held.push(inc);
+        }
+    }
+
+    /// Releases the items whose quiet time is over (bundled per place), drops the held items of a
+    /// source that was switched off, forgets the old, and saves. Returns how long until the next
+    /// release or banner end, so that the caller asks for a repaint (NOTIF-009).
+    pub fn tick(&mut self) -> Option<Duration> {
+        let now = self.now();
+        let mut wait: Option<i64> = None;
+        for source in Source::ALL {
+            let policy = source.policy(&self.policy);
+            let Some(quiet) = self.quiet.get_mut(&source).filter(|q| !q.held.is_empty()) else { continue };
+            if !policy.enabled {
+                quiet.held.clear();
+                continue;
+            }
+            let due = quiet.last.unwrap_or(now) + i64::from(policy.min_minutes) * 60;
+            if now >= due {
+                let held = std::mem::take(&mut quiet.held);
+                quiet.last = Some(now);
+                for n in bundle(source, held) {
+                    self.deliver(n);
+                }
+            } else {
+                wait = Some(wait.map_or(due - now, |w| w.min(due - now)));
+            }
+        }
+        self.banners.retain(|b| b.until > now);
+        if let Some(b) = self.banners.iter().map(|b| b.until - now).min() {
+            wait = Some(wait.map_or(b, |w| w.min(b)));
+        }
+        self.recent.prune(now);
+        if self.dirty {
+            self.dirty = false;
+            if let Some(p) = &self.path {
+                // a file that cannot be written loses history only (ADR-0005)
+                let _ = crate::vault_state::save(p, &self.recent, self.writable);
+            }
+        }
+        wait.map(|s| Duration::from_secs(s.max(0) as u64 + 1))
+    }
+
+    /// The single delivery step (NOTIF-014): the recent list and the in-app banner. A backend of
+    /// the system plugs in here later, with the same `Notification` and the same privacy rule.
+    fn deliver(&mut self, inc: Incoming) {
+        let now = self.now();
+        let id = self.recent.next_id;
+        self.recent.next_id += 1;
+        let n = Notification { id, source: inc.source, place: inc.place, who: inc.who, title: inc.title, count: inc.count.max(1), target: inc.target, time: now, read: false };
+        self.recent.entries.push(n);
+        self.banners.push(Banner { id, until: now + BANNER_SECS });
+        self.recent.prune(now);
+        self.dirty = true;
+    }
+
+    /// The entries, newest first (NOTIF-026).
+    pub fn entries(&self) -> impl Iterator<Item = &Notification> {
+        self.recent.entries.iter().rev()
+    }
+
+    pub fn entry(&self, id: u64) -> Option<&Notification> {
+        self.recent.entries.iter().find(|n| n.id == id)
+    }
+
+    /// How many entries are unread (NOTIF-025).
+    pub fn unread(&self) -> usize {
+        self.recent.entries.iter().filter(|n| !n.read).count()
+    }
+
+    pub fn mark_read(&mut self, id: u64) {
+        if let Some(n) = self.recent.entries.iter_mut().find(|n| n.id == id && !n.read) {
+            n.read = true;
+            self.dirty = true;
+        }
+    }
+
+    /// "Mark all read" (NOTIF-028).
+    pub fn mark_all_read(&mut self) {
+        for n in self.recent.entries.iter_mut().filter(|n| !n.read) {
+            n.read = true;
+            self.dirty = true;
+        }
+    }
+
+    /// "Clear" (NOTIF-028): the entries go, the keys stay, so that a cleared item does not come back.
+    pub fn clear(&mut self) {
+        self.recent.entries.clear();
+        self.banners.clear();
+        self.cycled = None;
+        self.dirty = true;
+    }
+
+    /// The newest unread entry (NOTIF-051).
+    pub fn newest_unread(&self) -> Option<u64> {
+        self.entries().find(|n| !n.read).map(|n| n.id)
+    }
+
+    /// The next unread entry after the one the cycle shortcut opened last, going to older ones and
+    /// then back to the newest (NOTIF-052).
+    pub fn next_unread(&mut self) -> Option<u64> {
+        let unread: Vec<u64> = self.entries().filter(|n| !n.read).map(|n| n.id).collect();
+        let next = match self.cycled.and_then(|c| unread.iter().position(|&u| u < c)) {
+            Some(i) => unread[i],
+            None => *unread.first()?,
+        };
+        self.cycled = Some(next);
+        Some(next)
+    }
+
+    /// "Dismiss all" (NOTIF-053): the banners go and every entry is read.
+    pub fn dismiss_all(&mut self) {
+        self.banners.clear();
+        self.mark_all_read();
+    }
+}
+
+/// The text limits of NOTIF-012.
+fn clean(mut inc: Incoming) -> Incoming {
+    inc.title = inc.title.map(|t| cut(&t));
+    inc.who = inc.who.map(|w| cut(&w));
+    inc.place.name = cut(&inc.place.name);
+    inc.place.account = inc.place.account.map(|a| cut(&a));
+    inc
+}
+
+/// `text` cut to [`MAX_TEXT`] characters, with an ellipsis (NOTIF-012).
+pub fn cut(text: &str) -> String {
+    let text = text.trim();
+    if text.chars().count() <= MAX_TEXT {
+        return text.to_string();
+    }
+    let mut s: String = text.chars().take(MAX_TEXT - 1).collect();
+    s.push('…');
+    s
+}
+
+/// The held items as notifications: those of one place become one, a single item stays itself (NOTIF-006).
+fn bundle(source: Source, held: Vec<Incoming>) -> Vec<Incoming> {
+    let mut places: Vec<(Place, Vec<Incoming>)> = Vec::new();
+    for inc in held {
+        match places.iter_mut().find(|(p, _)| *p == inc.place) {
+            Some((_, v)) => v.push(inc),
+            None => places.push((inc.place.clone(), vec![inc])),
+        }
+    }
+    places
+        .into_iter()
+        .map(|(place, mut items)| {
+            if items.len() == 1 {
+                return items.remove(0);
+            }
+            let count: usize = items.iter().map(|i| i.count.max(1)).sum();
+            let title = Some(format!("{count} {} in {}", source.plural(), place.label()));
+            Incoming { source, target: source.bundle_target(&place, &items), place, who: None, title, count, keys: Vec::new() }
+        })
+        .collect()
+}
+
+/// Is the place of `inc` showing in the active tab (NOTIF-008)? Each source says what that means.
+fn showing(app: &ShaleApp, inc: &Incoming) -> bool {
+    let Some(tab) = app.tabbar.tabs.get(app.tabbar.active) else { return false };
+    match (&inc.target, &tab.view) {
+        (Target::Tasks, View::Tasks) => true,
+        // the Calendar view in the active tab shows every reminder (NOTIF-086)
+        (Target::Calendar | Target::CalendarEvent { .. }, View::Calendar) => true,
+        (Target::NoteLine { rel, .. }, View::Note(open)) => crate::vault::rel_to_string(open) == *rel,
+        // the Feeds tab of that feed in the active tab shows its new posts (NOTIF-044)
+        (Target::Feed { account, feed } | Target::FeedPost { account, feed, .. }, View::Social(Some(f))) => f.account == *account && f.feed == *feed,
+        (Target::Mail { account, folder, .. } | Target::MailFolder { account, folder }, View::Mail) => app.mail.shows_folder(account, folder),
+        // the timer is never "showing" in a tab: the break overlay and the status bar item are no
+        // reason to keep the end of a phase from being told (FOCUS-016)
+        _ => false,
+    }
+}
+
+impl ShaleApp {
+    /// Made-up notifications for the pictures of the user guide: `list` opens the list of the bell,
+    /// otherwise the newest one stays as a banner.
+    pub(crate) fn notify_demo(&mut self, list: bool) {
+        let item = |place: &str, title: &str, target: Target| Incoming { source: Source::Tasks, place: Place { account: None, name: place.into() }, who: None, title: Some(title.into()), count: 1, target, keys: Vec::new() };
+        let demo = [
+            item("Garden plan", "Order the seeds", Target::NoteLine { rel: "Projects/Garden plan.md".into(), line: 4 }),
+            item("Rust", "Write about ownership", Target::NoteLine { rel: "Rust.md".into(), line: 2 }),
+            Incoming { count: 3, ..item("Tasks", "3 tasks due today, 1 overdue", Target::Tasks) },
+        ];
+        for d in demo {
+            self.notify.post(d, false);
+        }
+        if let Some(id) = self.notify.entries().last().map(|e| e.id) {
+            self.notify.mark_read(id);
+        }
+        if list {
+            self.notify.banners.clear();
+            self.notify.popup_open = true;
+        } else if let Some(newest) = self.notify.banners.pop() {
+            self.notify.banners = vec![newest];
+        }
+    }
+
+    /// What every source calls to post (NOTIF-001): the focus rule (NOTIF-008), then the bus.
+    pub(crate) fn notify_post(&mut self, inc: Incoming) {
+        let in_view = self.notify.window_focused && showing(self, &inc);
+        self.notify.post(inc, in_view);
+    }
+
+    /// Once per frame: the settings and the window's focus go to the bus, the sources look for
+    /// something new, held items are released, and the banners are drawn.
+    pub(crate) fn notify_tick(&mut self, ctx: &egui::Context) {
+        self.notify.policy = self.cfg.notifications;
+        self.notify.window_focused = ctx.input(|i| i.focused);
+        self.tasks_notify_tick();
+        self.feeds_notify_tick();
+        if let Some(sleep) = self.calendar_notify_check(self.notify.now()) {
+            ctx.request_repaint_after(sleep);
+        }
+        self.mail_notify_tick();
+        if let Some(wait) = self.notify.tick() {
+            ctx.request_repaint_after(wait);
+        }
+        self.paint_banners(ctx);
+        self.paint_notify_popup(ctx);
+    }
+}

@@ -214,7 +214,10 @@ impl ShaleApp {
         self.social.week_monday = self.cfg.week_starts_monday;
         // a code that is no code (a hand-edited settings file) is the system's language
         self.social.post_language = if crate::social::language::is_code(&self.cfg.social_post_language) { self.cfg.social_post_language.clone() } else { crate::social::language::system() };
-        let (accounts, open) = (self.cfg.social_accounts.clone(), self.open_feed_refs());
+        // the Notifications feeds are checked too while the Feeds source of the notifications is on (NOTIF-103)
+        let mut open = self.open_feed_refs();
+        open.extend(self.feeds_notify_refs(ctx));
+        let accounts = self.cfg.social_accounts.clone();
         self.social.tick(ctx, &accounts, &open, Instant::now());
         self.social.start_fetches(ctx, &accounts);
         let free = matches!(self.modal, None | Some(Modal::Import(_)));

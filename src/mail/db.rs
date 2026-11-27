@@ -653,6 +653,20 @@ pub fn message_by_id(c: &Connection, id: i64) -> Result<Option<MessageSummary>> 
     Ok(c.query_row(&format!("SELECT {MSG_COLS} FROM messages m JOIN folders f ON f.id = m.folder WHERE m.id = ?1"), [id], summary_from).optional()?)
 }
 
+/// The newest local id of each folder that has a message (NOTIF-097: what was there at the start).
+pub fn max_ids(c: &Connection) -> Result<HashMap<i64, i64>> {
+    let mut st = c.prepare("SELECT folder, MAX(id) FROM messages GROUP BY folder")?;
+    let rows = st.query_map([], |r| Ok((r.get::<_, i64>(0)?, r.get::<_, i64>(1)?)))?.collect::<rusqlite::Result<HashMap<_, _>>>()?;
+    Ok(rows)
+}
+
+/// The messages of a folder stored after local id `after`, oldest first (NOTIF-091).
+pub fn messages_after(c: &Connection, folder: i64, after: i64, limit: usize) -> Result<Vec<MessageSummary>> {
+    let mut st = c.prepare(&format!("SELECT {MSG_COLS} FROM messages m JOIN folders f ON f.id = m.folder WHERE m.folder = ?1 AND m.id > ?2 ORDER BY m.id LIMIT ?3"))?;
+    let rows = st.query_map(params![folder, after, limit as i64], summary_from)?.collect::<rusqlite::Result<Vec<_>>>()?;
+    Ok(rows)
+}
+
 /// One message by folder, UIDVALIDITY and UID.
 pub fn message_at(c: &Connection, folder: i64, uidvalidity: u32, uid: u32) -> Result<Option<MessageSummary>> {
     Ok(c.query_row(&format!("SELECT {MSG_COLS} FROM messages m JOIN folders f ON f.id = m.folder WHERE m.folder = ?1 AND m.uidvalidity = ?2 AND m.uid = ?3"), params![folder, uidvalidity, uid], summary_from).optional()?)

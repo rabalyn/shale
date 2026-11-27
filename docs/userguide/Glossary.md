@@ -56,6 +56,7 @@ the settings themselves in [[Settings reference]].
 
 | Feature | What it does | Keys | Section |
 |---|---|---|---|
+| Focus timer | A timer for work and breaks in the right sidebar: presets of phases, a sound and a break overlay ([[Focus timer]]) | `Ctrl+Shift+P` `Ctrl+Shift+S` | Everywhere |
 | Feeds | Read Mastodon and Bluesky, save posts to the vault ([[Feeds]]) | none | none |
 | File history | Earlier versions of a note, and a deleted note back ([[File history]]) | none | none |
 | File list | The files of the vault, with the keyboard in it ([[Window layout]]): `j` `k` or `↓` `↑` next and previous file, `Enter` opens, `Esc` back | `Ctrl+Shift+B`; `j` `↓` `k` `↑` `Ctrl+J` `Ctrl+K` `Space` | Everywhere; File list (Ctrl+Shift+B) |
@@ -123,6 +124,7 @@ the settings themselves in [[Settings reference]].
 |---|---|---|---|
 | New note | A new note ([[Notes and links]]) | `Ctrl+N` | Everywhere |
 | New tab | A new tab ([[Tabs]]) | `Alt+N` | Note view |
+| Notifications | The bell in the status bar, the banner and the list of what happened (tasks due today so far), per source on/off and how often ([[Notifications]]) | `Ctrl+Shift+N` `Ctrl+Shift+X` `Ctrl+Shift+R` | Everywhere |
 | Notes and links | A vault is a folder of markdown files that link with `[[wiki links]]` ([[Notes and links]]) | none | none |
 
 # P

@@ -30,6 +30,7 @@ Writing and finding:
 Organising:
 
 - [[Tasks]]: every to-do of the vault in one list.
+- [[Focus timer]]: a pomodoro-style timer for work and breaks, with a sound and a break overlay.
 - [[Unlinked notes]]: the notes and drawings no link connects.
 - [[Boards]]: Kanban boards, lanes made from queries, cards that are notes.
 - [[Drawings]]: sketches, Obsidian drawings and canvases.
@@ -57,6 +58,7 @@ Keeping it safe and tidy:
 - [[Vaults in cloud and network folders]]: Nextcloud, Dropbox, OneDrive, network drives: what is safe.
 - [[Vault settings]]: what travels with a vault.
 - [[Data usage and caches]]: what Shale keeps on disk.
+- [[Notifications]]: the bell, the banner and the list of what happened, and which sources notify.
 - [[Updates]]: new releases: notify, download or install, and what is checked.
 - [[Settings reference]]: every setting, its default, and where it lives.
 - [[Fonts]]: the font and text size of the editor, dialogs, mail, calendar and feeds.
