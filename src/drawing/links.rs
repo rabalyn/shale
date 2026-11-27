@@ -198,6 +198,10 @@ impl DrawingDoc {
     /// The view of a drawing that can't be edited (an Obsidian canvas): pan, zoom, follow links.
     pub(super) fn ui_read_only(&mut self, ui: &mut Ui, dark: bool, vault: &Vault) -> Option<DrawingAction> {
         let mut action = None;
+        if !self.decorated {
+            self.decorated = true;
+            crate::drawing::canvas::decorate(&mut self.scene, vault, &self.rel);
+        }
         self.ui_rects.clear();
         let (rect, resp) = ui.allocate_exact_size(ui.available_size(), Sense::click_and_drag());
         self.ui_rects.push(("canvas".into(), rect));

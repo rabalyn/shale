@@ -848,6 +848,8 @@ pub struct DrawingDoc {
     plugin_file: Option<String>,
     /// the first frame (which tidies bindings without counting as an edit) is done
     settled: bool,
+    /// a read-only canvas has been given what it shows of the vault (EDIT-184, `canvas::decorate`)
+    decorated: bool,
     /// shown but never edited or written (an Obsidian canvas); the reason is shown on screen
     pub read_only: Option<String>,
     /// `[[`, `[[p ` and `[!` helpers while a text is edited
@@ -868,6 +870,7 @@ impl DrawingDoc {
             assist: crate::link_assist::LinkAssist::new(egui::Id::unique("draw-text")),
             plugin_file,
             settled: false,
+            decorated: false,
             rel,
             scene,
             error,

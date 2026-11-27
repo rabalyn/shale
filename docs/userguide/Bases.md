@@ -31,6 +31,10 @@ views:
 
 Both are drawn in the reading view, in the editor with the preview on ([[Editor]]), and written as a table of the notes at the moment of the export in the PDF, the Word file, the LaTeX export and the site ([[PDF]], [[Publishing a vault]]). A base or a view that is not there, or a base that cannot be read, is said in the frame; the rest of the note is drawn.
 
+# Renaming a base
+
+A `.base` file is a file like any other for links: renaming or moving it rewrites `![[Tasks.base]]`, `![[Tasks.base#Open projects]]` and `[[Tasks.base]]` in your notes (when "update links" is on), and the base lists the notes that embed it among its backlinks. A canvas that has the base as a file card is named in the message and keeps the old name, as for any file ([[Drawings]]).
+
 # What is read
 
 | Part of the file | Read as |

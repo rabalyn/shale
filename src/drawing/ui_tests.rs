@@ -400,7 +400,7 @@ const CANVAS: &str = r#"{
   "edges":[{"id":"e","fromNode":"a","fromSide":"bottom","toNode":"b","toSide":"top"}]
 }"#;
 
-// spec: DRAW-011, DRAW-012, DRAW-015
+// spec: DRAW-011, DRAW-012, DRAW-015, EDIT-184
 #[test]
 fn a_canvas_is_shown_read_only() {
     let mut h = H::new();
