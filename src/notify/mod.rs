@@ -16,6 +16,9 @@
 pub(crate) mod calendar;
 #[cfg(test)]
 mod calendar_tests;
+pub(crate) mod feeds;
+#[cfg(test)]
+mod feeds_tests;
 mod store;
 pub(crate) mod tasks;
 #[cfg(test)]
@@ -45,17 +48,19 @@ pub const MAX_TEXT: usize = 80;
 pub enum Source {
     Tasks,
     Calendar,
+    Feeds,
 }
 
 impl Source {
     /// Every source, in the order of the Settings tab.
-    pub const ALL: [Source; 2] = [Source::Tasks, Source::Calendar];
+    pub const ALL: [Source; 3] = [Source::Tasks, Source::Calendar, Source::Feeds];
 
     /// The name shown to the person.
     pub fn label(self) -> &'static str {
         match self {
             Source::Tasks => "Tasks due",
             Source::Calendar => "Calendar reminders",
+            Source::Feeds => "Feeds",
         }
     }
 
@@ -64,14 +69,16 @@ impl Source {
         match self {
             Source::Tasks => "tasks due",
             Source::Calendar => "reminders",
+            Source::Feeds => "new posts",
         }
     }
 
     /// What a click on a bundle of this source's items in `place` opens.
-    fn bundle_target(self, _place: &Place) -> Target {
+    fn bundle_target(self, _place: &Place, first: &Target) -> Target {
         match self {
             Source::Tasks => Target::Tasks,
             Source::Calendar => Target::Calendar,
+            Source::Feeds => feeds::bundle_target(first),
         }
     }
 
@@ -80,6 +87,7 @@ impl Source {
         match self {
             Source::Tasks => cfg.tasks,
             Source::Calendar => cfg.calendar,
+            Source::Feeds => cfg.feeds,
         }
     }
 }
@@ -113,11 +121,12 @@ impl Default for SourcePolicy {
 pub struct NotifyConfig {
     pub tasks: SourcePolicy,
     pub calendar: SourcePolicy,
+    pub feeds: SourcePolicy,
 }
 
 impl Default for NotifyConfig {
     fn default() -> Self {
-        NotifyConfig { tasks: SourcePolicy::on(0), calendar: SourcePolicy::on(0) }
+        NotifyConfig { tasks: SourcePolicy::on(0), calendar: SourcePolicy::on(0), feeds: SourcePolicy::on(60) }
     }
 }
 
@@ -151,6 +160,10 @@ pub enum Target {
     Calendar,
     /// one occurrence of an event: the calendar's id, the event's uid and the occurrence's start
     CalendarEvent { source: String, uid: String, start: i64 },
+    /// a feed of an account (its id and the feed's id)
+    Feed { account: String, feed: String },
+    /// one post of a feed, looked up again in the feed when it is opened (NOTIF-044)
+    FeedPost { account: String, feed: String, post: String },
 }
 
 /// What a source hands to the bus.
@@ -233,6 +246,8 @@ pub struct Notifier {
     pub(crate) tasks_seen: tasks::TasksSeen,
     /// What the Calendar source looked at last.
     pub(crate) calendar_seen: calendar::CalendarSeen,
+    /// What the Feeds source has seen in the feeds it watches.
+    pub(crate) feeds_seen: feeds::FeedsSeen,
     clock: Box<dyn Fn() -> i64 + Send>,
 }
 
@@ -258,6 +273,7 @@ impl Notifier {
             cycled: None,
             tasks_seen: Default::default(),
             calendar_seen: Default::default(),
+            feeds_seen: Default::default(),
             clock: Box::new(crate::calendar::time::now),
         };
         (n, problem)
@@ -458,7 +474,7 @@ fn bundle(source: Source, held: Vec<Incoming>) -> Vec<Incoming> {
             }
             let count: usize = items.iter().map(|i| i.count.max(1)).sum();
             let title = Some(format!("{count} {} in {}", source.plural(), place.label()));
-            Incoming { source, target: source.bundle_target(&place), place, who: None, title, count, keys: Vec::new() }
+            Incoming { source, target: source.bundle_target(&place, &items[0].target), place, who: None, title, count, keys: Vec::new() }
         })
         .collect()
 }
@@ -471,6 +487,8 @@ fn showing(app: &ShaleApp, inc: &Incoming) -> bool {
         // the Calendar view in the active tab shows every reminder (NOTIF-086)
         (Target::Calendar | Target::CalendarEvent { .. }, View::Calendar) => true,
         (Target::NoteLine { rel, .. }, View::Note(open)) => crate::vault::rel_to_string(open) == *rel,
+        // the Feeds tab of that feed in the active tab shows its new posts (NOTIF-044)
+        (Target::Feed { account, feed } | Target::FeedPost { account, feed, .. }, View::Social(Some(f))) => f.account == *account && f.feed == *feed,
         _ => false,
     }
 }
@@ -511,6 +529,7 @@ impl ShaleApp {
         self.notify.policy = self.cfg.notifications;
         self.notify.window_focused = ctx.input(|i| i.focused);
         self.tasks_notify_tick();
+        self.feeds_notify_tick();
         if let Some(sleep) = self.calendar_notify_check(self.notify.now()) {
             ctx.request_repaint_after(sleep);
         }

@@ -1485,6 +1485,7 @@ impl W {
         use crate::social::state::Timeline;
         let mut w = W::new(tag);
         let entry = crate::social::demo::account();
+        w.app.cfg.notifications.feeds.enabled = false;
         w.app.cfg.social_accounts = vec![entry.clone()];
         w.app.social.load_demo(&entry);
         for (f, p) in [("home", "h"), ("list:1", "l")] {

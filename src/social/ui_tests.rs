@@ -177,6 +177,8 @@ impl W {
         let dir = test_dir::TestDir::new(&format!("socialui-{tag}"));
         std::fs::write(dir.join("Welcome.md"), "# Welcome\n").unwrap();
         let mut app = ShaleApp::build(Options { screenshot: None, vault: Some(dir.to_path_buf()), view: None, keys: None }, false);
+        // the Feeds source of the notifications loads the Notifications feed of its own (NOTIF-103); the tests of the feed view start without it
+        app.cfg.notifications.feeds.enabled = false;
         let entry = demo::account();
         app.cfg.social_accounts = vec![entry.clone()];
         app.social.load_demo(&entry);

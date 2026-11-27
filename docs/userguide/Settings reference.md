@@ -275,7 +275,7 @@ The template sets of the vault ([[PDF]], "LaTeX export: template sets") have a s
 
 ## Notifications ([[Notifications]])
 
-Settings → Notifications is the table `[notifications]` in the settings file: one table per source that notifies (Tasks and Calendar).
+Settings → Notifications is the table `[notifications]` in the settings file: one table per source that notifies (Tasks, Calendar and Feeds).
 
 | Key | Default | Where |
 |---|---|---|
@@ -286,6 +286,9 @@ Settings → Notifications is the table `[notifications]` in the settings file: 
 | `notifications.calendar` | the group of the two keys below | Settings → Notifications, "Calendar reminders" |
 | `notifications.calendar.enabled` | `true` | Settings → Notifications, the box of "Calendar reminders" |
 | `notifications.calendar.min_minutes` | `0` (every reminder at once; 0 to 1440) | Settings → Notifications, "at most every N minutes" |
+| `notifications.feeds` | the group of the two keys below | Settings → Notifications, "Feeds" |
+| `notifications.feeds.enabled` | `true` | Settings → Notifications, the box of "Feeds" |
+| `notifications.feeds.min_minutes` | `60` (0 to 1440) | Settings → Notifications, "at most every N minutes" |
 
 The list of recent notifications is not a setting: it is `notifications.json` in Shale's data folder (this computer, all vaults).
 

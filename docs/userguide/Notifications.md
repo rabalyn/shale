@@ -9,7 +9,7 @@ place. Back to [[Start here]]; every key is in [[Settings reference]] (`notifica
 
 # What a notification says
 
-A notification says **where** something happened: the source (**Tasks due**, **Calendar reminders**), the account, the
+A notification says **where** something happened: the source (**Tasks due**, **Calendar reminders**, **Feeds**), the account, the
 note, folder or feed, and a title at most (a task's text, cut to 80 characters). It never says what a
 message says, and Shale never writes a message's text, a post's text or decrypted text into the list.
 
@@ -25,7 +25,7 @@ message says, and Shale never writes a message's text, a post's text or decrypte
 - The list belongs to this computer, not to a vault: it holds the last 200 notifications of the last 30
   days, for all vaults. Losing it loses nothing but history.
 - An item opens in the open tab of its view when there is one, else in a new tab. A task opens its note at its
-  line; several tasks open the task list ([[Tasks]]). A calendar reminder opens the Calendar with that occurrence of the event ([[Calendar]]).
+  line; several tasks open the task list ([[Tasks]]). A calendar reminder opens the Calendar with that occurrence of the event ([[Calendar]]). A feed notification opens that post in a Feeds tab (the feed when the post is gone), several new posts open their feed in the tab that shows it ([[Feeds]]).
 
 # Keys
 
@@ -61,4 +61,20 @@ the items of one place become one notification ("5 tasks due in Tasks"). An item
 is not notified again, and nothing is notified for a place that is open in the active tab of the focused window
 (the task list is open: no ping about tasks).
 
-More sources follow: mail and feeds.
+# Feeds
+
+Each Mastodon or Bluesky account's **Notifications** feed ([[Feeds]]) is checked in the background every "Look for new
+posts" minutes (Settings → Feeds, 5 by default), also when no Feeds tab is open, as long as the source is on in Settings →
+Notifications. Every new notification makes one item: the place is "Notifications" with the account, the sender is the
+person who did it ("Ada and Bo" for several) and the title says what they did: "mentioned you", "replied to you", "boosted
+your post", "followed you". It never shows the text of a post. What was in the feed when Shale looked at it first (when it
+started, or when you switched the source on) is the backlog and is not announced; only what arrives later is. A
+notification the server counts as read already is not announced. Each one is announced once.
+
+A feed that is open in a tab (Home, a list, …) also notifies: new posts that wait behind its **N new posts** button make one
+notification, "3 new posts" in that feed. Nothing is announced for a feed that is the open tab of the focused window, because
+you see its button there. The Feeds source is limited to once an hour at first ("at most every 60 minutes"): what arrives in
+between is held and becomes one notification per feed. Set it to 0 for every item at once, or switch it off to stop the
+background checks of the Notifications feeds.
+
+More sources follow: mail.
