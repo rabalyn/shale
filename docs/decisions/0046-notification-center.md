@@ -86,3 +86,14 @@ notifications without every source learning about them.
   while it is on (on by default); switching it off stops that.
 - Left open: sounds for notifications, "do not disturb" times (a
   later issue each: #807; system notifications #806; the Matrix source #805).
+
+## Addendum (#807): sounds and do not disturb
+
+Both live at the single `deliver` step, so every source gets them and an OS backend (#806) obeys the
+same answers. `deliver` asks `Notifier::hushed(source)` (do not disturb is on: the manual switch, or
+the time window that may cross midnight, read from the bus clock in local time, with calendar
+reminders optionally breaking through) and, when not hushed, shows the banner and plays the
+source's sound (`Notifier::sound_for`, the chime or an audio file through `media::chime`, never more
+than one within 3 seconds). A hushed notification is still listed and unread. The focus timer has
+no notification sound: it plays its own phase sounds and they are not touched by do not disturb. The
+manual switch is a setting (it survives a restart), so a forgotten switch shows as the bell's mark.

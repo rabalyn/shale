@@ -228,6 +228,29 @@ const DESCRIPTIONS: &[(&str, &str)] = &[
     ("notifications.tasks", "Open tasks that are due today or overdue."),
     ("notifications.tasks.enabled", "Notify about tasks that are due today or overdue (true) or not (false). Looked at once when a vault is opened and once a day."),
     ("notifications.tasks.min_minutes", "The least time between two notifications about tasks, in minutes (0 to 1440). Tasks that come in sooner are held and become one notification; 0 notifies every time."),
+    ("notifications.sounds", "The sounds that play with notifications, one group per source (tasks, calendar, feeds, mail). The focus timer plays its own sounds, set under focus_timer."),
+    ("notifications.sounds.tasks", "The sound that plays with a notification of tasks that are due."),
+    ("notifications.sounds.tasks.sound", "none, chime (Shale's own) or file (the file of sound_file). Played once for each notification that is shown, never more than once in 3 seconds."),
+    ("notifications.sounds.tasks.sound_file", "The audio file that plays when sound is file (mp3, ogg, opus, m4a, aac, wav or flac). Without it the chime plays."),
+    ("notifications.sounds.tasks.volume", "How loud the sound is, 0.0 to 1.0."),
+    ("notifications.sounds.calendar", "The sound that plays with a notification of calendar reminders."),
+    ("notifications.sounds.calendar.sound", "none, chime (Shale's own) or file (the file of sound_file). Played once for each notification that is shown, never more than once in 3 seconds."),
+    ("notifications.sounds.calendar.sound_file", "The audio file that plays when sound is file (mp3, ogg, opus, m4a, aac, wav or flac). Without it the chime plays."),
+    ("notifications.sounds.calendar.volume", "How loud the sound is, 0.0 to 1.0."),
+    ("notifications.sounds.feeds", "The sound that plays with a notification of feed notifications."),
+    ("notifications.sounds.feeds.sound", "none, chime (Shale's own) or file (the file of sound_file). Played once for each notification that is shown, never more than once in 3 seconds."),
+    ("notifications.sounds.feeds.sound_file", "The audio file that plays when sound is file (mp3, ogg, opus, m4a, aac, wav or flac). Without it the chime plays."),
+    ("notifications.sounds.feeds.volume", "How loud the sound is, 0.0 to 1.0."),
+    ("notifications.sounds.mail", "The sound that plays with a notification of new mail."),
+    ("notifications.sounds.mail.sound", "none, chime (Shale's own) or file (the file of sound_file). Played once for each notification that is shown, never more than once in 3 seconds."),
+    ("notifications.sounds.mail.sound_file", "The audio file that plays when sound is file (mp3, ogg, opus, m4a, aac, wav or flac). Without it the chime plays."),
+    ("notifications.sounds.mail.volume", "How loud the sound is, 0.0 to 1.0."),
+    ("notifications.dnd", "Do not disturb: notifications are only listed in the bell, with no banner and no sound, and the bell shows a mark. The focus timer's own sounds are not touched."),
+    ("notifications.dnd.manual", "true: do not disturb is on now, whatever the time (the box in the bell's list, Settings and the command global.notify_dnd)."),
+    ("notifications.dnd.schedule", "true: do not disturb is on every day from `from` to `to`, local time."),
+    ("notifications.dnd.from", "When the daily do-not-disturb time starts, as HH:MM (22:00). Later than `to`: it crosses midnight."),
+    ("notifications.dnd.to", "When the daily do-not-disturb time ends, as HH:MM (07:00)."),
+    ("notifications.dnd.calendar_breaks_through", "true: calendar reminders still get their banner and sound while do not disturb is on."),
     ("notifications.calendar", "The reminders (alarms) of calendar events."),
     ("notifications.calendar.enabled", "Notify when the reminder of a calendar event is due (true) or not (false). Works with the Calendar view closed; a reminder that came due while Shale was closed rings when it is opened, if it is less than 10 minutes late."),
     ("notifications.calendar.min_minutes", "The least time between two notifications about reminders, in minutes (0 to 1440). Reminders that come due sooner are held and become one notification per calendar; 0 notifies every time."),
@@ -469,6 +492,14 @@ mod tests {
         use crate::calendar::store::{CalendarSource, SourceKind};
         let mut c = Config {
             vault: Some("/v".into()),
+            // a file for every notification sound, which is not written without one
+            notifications: crate::notify::NotifyConfig {
+                sounds: {
+                    let with = |f: &str| crate::notify::SourceSound { sound_file: Some(f.into()), ..Default::default() };
+                    crate::notify::NotifySounds { tasks: with("/s/a.wav"), calendar: with("/s/b.wav"), feeds: with("/s/c.wav"), mail: with("/s/d.wav") }
+                },
+                ..Default::default()
+            },
             vaults: serde_json::from_str(r#"[{"name":"V","path":"/v"},{"name":"w","path":"/w"}]"#).unwrap(),
             fonts: crate::fonts::FontsCfg {
                 same_everywhere: false,

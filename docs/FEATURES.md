@@ -1547,6 +1547,12 @@ key or a passphrase, never looks a key up on the network by itself, and tells yo
 - **Keys** (definable): Ctrl+Shift+N opens the newest unread notification, Ctrl+Shift+X the next unread one (it cycles),
   Ctrl+Shift+R dismisses all. An item opens in the open tab of its view when there is one, else in a new tab
   (NOTIF-041, NOTIF-042, NOTIF-051 to NOTIF-054).
+- **Sounds and do not disturb** (#807): each source but the focus timer can play the chime or an audio file when its
+  notification is shown (once per notification, a bundle once, never more than one in 3 seconds; only calendar reminders
+  chime by default). **Do not disturb**, a box in the bell's list, Ctrl+Shift+A (definable) or a daily time window that may
+  cross midnight (22:00 to 07:00), lists notifications without a banner or sound and puts a mark on the bell; calendar
+  reminders can break through. Settings → Notifications has the sound rows and the do-not-disturb section
+  (NOTIF-121 to NOTIF-125, NOTIF-131 to NOTIF-137, NOTIF-141, NOTIF-142).
 
 ## Updates
 
@@ -1832,7 +1838,7 @@ The user guide's [glossary](userguide/Glossary.md) lists every feature from A to
 | Ctrl+O | Quick switcher (find or create a note) |
 | Ctrl+E | Edit / reading view |
 | Ctrl+, | Settings |
-| Ctrl+Shift+N / Ctrl+Shift+X / Ctrl+Shift+R | Notifications: open the newest unread one / the next unread one (cycles) / dismiss all (definable; see Notifications) |
+| Ctrl+Shift+N / Ctrl+Shift+X / Ctrl+Shift+R / Ctrl+Shift+A | Notifications: open the newest unread one / the next unread one (cycles) / dismiss all / do not disturb on or off (definable; see Notifications) |
 | Ctrl+Shift+D | Data usage: what Shale keeps on disk, and its caches |
 | Ctrl+Shift+Y | Keymap: the keyboard drawn with every shortcut, by system and layer of modifiers (a main-area tab, also the keyboard icon of the ribbon; the same keyboard is in Settings → Keybindings → Keyboard). Change on a key goes to its row. Definable (macOS: Cmd+Shift+Y) |
 | Ctrl+Shift+PageUp / Ctrl+Shift+PageDown | Previous / next message of the thread of the note (the mails with the same thread-id, by date; nothing happens at the ends, without a thread or in a dialog) |

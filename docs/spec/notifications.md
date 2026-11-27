@@ -4,6 +4,7 @@
 **SHOULD BE** = agreed target. Format: [ADR-0001](../decisions/0001-spec-driven-development.md).
 Design: [ADR-0046](../decisions/0046-notification-center.md). The Matrix chat source follows once `dev/matrix` has landed (#797, #805).
 Chat (Matrix) and the focus timer are sources too; they are specced with their own work.
+Sounds and do not disturb (#807) are at the end.
 
 ## Bus (NOTIF)
 
@@ -128,3 +129,32 @@ Chat (Matrix) and the focus timer are sources too; they are specced with their o
 | ID | Rule | Status | Code | Test |
 |---|---|---|---|---|
 | NOTIF-111 | The end of a phase of the focus timer (#799, FOCUS-016) is one item of the source *Timer* ("Focus timer" in Settings → Notifications, on by default, 0 minutes): the place is the preset's name, the title "‹phase› ended — next: ‹phase›" or "‹preset› done" when the preset is through, the key the preset, the phase, the round and the second it ended at (so each end is told once, never text). A click shows the timer's widget. The timer is never "showing" in a tab (NOTIF-008): the item is always delivered. A skip posts nothing. | IS NOW | `focus_timer/ui.rs` (`notification_of`, `focus_phase_ended`), `notify/mod.rs` (`Source::Timer`, `Target::Timer`) | `focus_timer/ui_tests.rs::focus_016_a_phase_end_posts_one_notification_naming_the_preset_and_both_phases_even_with_the_sound_off`, `focus_timer/ui_tests.rs::focus_016_a_click_on_the_notification_shows_the_widget` |
+
+## Sounds (NOTIF, #807)
+
+| ID | Rule | Status | Code | Test |
+|---|---|---|---|---|
+| NOTIF-121 | Each source except the focus timer can play a sound when one of its notifications is delivered: `notifications.sounds.<source>` (tasks, calendar, feeds, mail) with `sound` (`none`, `chime` or `file`), `sound_file` (an audio file, picked with the one file picker) and `volume` (0.0 to 1.0, default 0.6). The defaults: calendar reminders play the chime, every other source plays nothing. The sound is the chime of `media::chime` or the file, played on a thread of its own; a missing key falls back to its default. | IS NOW | `notify/sound.rs`, `media::chime::play` | `notify/sound_tests.rs::notif_121_every_source_but_the_timer_has_a_sound_setting_and_only_calendar_rings_by_default` |
+| NOTIF-122 | The sound is played once per delivered notification, in `Notifier::deliver`: a bundle is one sound, and an item that is dropped (source off, dedup, the focus rule NOTIF-008) or still held in a quiet time makes none. | IS NOW | `Notifier::deliver` | `notify/sound_tests.rs::notif_122_a_delivered_item_plays_once_a_bundle_once_and_a_dropped_one_never` |
+| NOTIF-123 | `sound = "file"` without a file, or with a file that does not exist, plays the chime; a file that cannot be decoded, or a machine without a sound card, plays nothing and says nothing. | IS NOW | `notify::sound::tone_of`, `media::chime::play` | `notify/sound_tests.rs::notif_123_a_file_choice_without_a_file_plays_the_chime_and_with_one_the_file` |
+| NOTIF-124 | At most one sound is played within 3 seconds of the bus clock, for all sources together; a notification inside that time is still delivered, silently. | IS NOW | `Notifier::deliver` | `notify/sound_tests.rs::notif_124_never_more_than_one_sound_within_three_seconds` |
+| NOTIF-125 | The focus timer has no notification sound: it plays its own phase sounds (FOCUS-009, FOCUS-013), so its notification never chimes a second time. The Settings tab shows no sound row for it. | IS NOW | `notify::Source::sound`, `notify/sound.rs` | `notify/sound_tests.rs::notif_125_the_timer_notification_never_plays_a_sound_of_its_own` |
+
+## Do not disturb (NOTIF, #807)
+
+| ID | Rule | Status | Code | Test |
+|---|---|---|---|---|
+| NOTIF-131 | A do-not-disturb time window: `notifications.dnd.schedule` (default false) with `from` and `to` as local "HH:MM" (defaults 22:00 and 07:00). A window whose `from` is later than its `to` crosses midnight (22:00 to 07:00 holds 23:30 and 06:59, not 07:00 or 12:00); `from` equal to `to`, or a text that is no time, is an empty window. The time is read from the bus clock in local time. | IS NOW | `notify::sound::DndConfig::window_contains`, `Notifier::dnd_on` | `notify/sound_tests.rs::notif_131_a_window_crossing_midnight_holds_its_ends_and_an_empty_or_bad_one_holds_nothing` |
+| NOTIF-132 | A manual switch `notifications.dnd.manual` (default false) turns do not disturb on whatever the time. It is a box in the bell's popup and in Settings → Notifications, and the command `global.notify_dnd` (Ctrl+Shift+A, definable, KEY-002). Do not disturb is on when the switch is on or the window is on and contains the time. | IS NOW | `ShaleApp::notify_toggle_dnd`, `keys::Action::NotifyDnd` | `notify/sound_tests.rs::notif_132_the_command_and_the_box_of_the_popup_switch_do_not_disturb`, `notify/sound_tests.rs::notif_131_the_window_and_the_switch_make_do_not_disturb` |
+| NOTIF-133 | While do not disturb is on, a delivered notification is listed (unread, counted by the bell) but gets no banner and no sound. Policy, dedup, quiet times and bundles work as before; banners that are showing when it turns on stay until they end. | IS NOW | `Notifier::deliver`, `Notifier::hushed` | `notify/sound_tests.rs::notif_133_while_do_not_disturb_is_on_a_notification_is_only_listed` |
+| NOTIF-134 | While do not disturb is on, the bell shows a small mark and its tooltip says so. | IS NOW | `ShaleApp::notify_bell` | `notify/sound_tests.rs::notif_134_the_bell_shows_a_mark_and_the_popup_a_ticked_box_while_do_not_disturb_is_on` |
+| NOTIF-135 | `notifications.dnd.calendar_breaks_through` (default false): when true, calendar reminders get their banner and sound also while do not disturb is on. | IS NOW | `Notifier::hushed` | `notify/sound_tests.rs::notif_135_calendar_reminders_can_break_through` |
+| NOTIF-136 | Do not disturb concerns notifications only: the sounds of the focus timer's phases (FOCUS-009) and the break overlay are its own settings and stay. | IS NOW | `notify::Source::sound` | `notify/sound_tests.rs::notif_125_the_timer_notification_never_plays_a_sound_of_its_own` |
+| NOTIF-137 | A backend of the system (#806) asks the bus, in `deliver`, the same two questions as the banner and the sound: `Notifier::hushed(source)` (do not disturb holds it) and, for a sound of its own, `Notifier::sound_for(source)`; it never decides by itself. | IS NOW | `Notifier::hushed`, `Notifier::sound_for` | `notify/sound_tests.rs::notif_133_while_do_not_disturb_is_on_a_notification_is_only_listed` |
+
+## Settings of sounds and do not disturb (NOTIF, #807)
+
+| ID | Rule | Status | Code | Test |
+|---|---|---|---|---|
+| NOTIF-141 | Settings → Notifications has, for each source but the timer, a sound row (none, chime or audio file with Browse… and a path, volume, Play), and a "Do not disturb" section with the manual box, the window box with "from" and "to", and "Calendar reminders break through". A change takes effect at once. | IS NOW | `settings/notifications.rs` | `notify/sound_tests.rs::notif_141_the_tab_has_a_sound_row_for_four_sources_and_the_dnd_section` |
+| NOTIF-142 | The settings file holds `notifications.sounds.<source>.{sound,sound_file,volume}` and `notifications.dnd.{manual,schedule,from,to,calendar_breaks_through}`, all with descriptions and registry entries. | IS NOW | `notify::NotifyConfig`, `config/text.rs`, `settings/registry.rs` | `notify/sound_tests.rs::notif_142_the_settings_are_notifications_sounds_and_dnd_with_defaults` |

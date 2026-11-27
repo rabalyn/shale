@@ -34,8 +34,27 @@ message says, and Shale never writes a message's text, a post's text or decrypte
 | `Ctrl+Shift+N` | open the newest unread notification |
 | `Ctrl+Shift+X` | open the next unread one, from the newest to older ones and round again |
 | `Ctrl+Shift+R` | dismiss all: the banners go and every notification is read |
+| `Ctrl+Shift+A` | switch do not disturb on or off |
 
 They can be changed in Settings → Keybindings ([[Keyboard shortcuts]]).
+
+# Sounds
+
+A source can play a sound with each notification that is shown: Settings → Notifications → **Sounds** has a row
+for tasks, calendar reminders, feeds and mail with **No sound**, **Chime** or **Audio file** (Browse…, the same
+formats as the [[Focus timer]]), a volume and **Play** to hear it. Only calendar reminders chime by default. A
+bundle ("5 new mails") is one sound, and a notification that is dropped (the source is off, you have seen it
+before, you are looking at it) makes none. Never more than one sound plays within 3 seconds. The focus timer has
+no sound here: it plays its own, set in its settings.
+
+# Do not disturb
+
+Tick **Do not disturb** at the top of the bell's list, press `Ctrl+Shift+A`, or set times in Settings →
+Notifications → **Do not disturb** (for example every day from 22:00 to 07:00, local time; a window may cross midnight).
+While it is on, new notifications are only **listed** in the bell, unread: no banner and no sound, and the bell shows
+a small red mark. Switching it off brings back banners and sounds for what comes next; what was listed stays unread
+until you read it. **Calendar reminders break through** lets reminders ring anyway. The sounds of the focus timer
+are not touched.
 
 # Tasks due
 

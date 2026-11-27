@@ -14,7 +14,7 @@ use std::sync::Arc;
 const START: i64 = 1_800_000_000;
 
 /// A bus with a clock the test moves, and no file.
-fn bus() -> (Notifier, Arc<AtomicI64>) {
+pub(super) fn bus() -> (Notifier, Arc<AtomicI64>) {
     let (mut n, _) = Notifier::new(None);
     let clock = Arc::new(AtomicI64::new(START));
     let c = clock.clone();
@@ -35,7 +35,7 @@ fn place(name: &str) -> Place {
     Place { account: None, name: name.into() }
 }
 
-fn inc(place_name: &str, title: &str, key: &str) -> Incoming {
+pub(super) fn inc(place_name: &str, title: &str, key: &str) -> Incoming {
     Incoming {
         source: Source::Tasks,
         place: place(place_name),

@@ -22,6 +22,9 @@ mod feeds_tests;
 pub(crate) mod mail;
 #[cfg(test)]
 mod mail_tests;
+mod sound;
+#[cfg(test)]
+mod sound_tests;
 mod store;
 pub(crate) mod tasks;
 #[cfg(test)]
@@ -31,6 +34,7 @@ mod ui;
 use crate::app::{ShaleApp, View};
 use eframe::egui;
 use serde::{Deserialize, Serialize};
+pub use sound::{parse_clock, DndConfig, NotifySounds, SourceSound};
 use std::collections::HashMap;
 use std::path::PathBuf;
 use std::time::Duration;
@@ -132,8 +136,9 @@ impl Default for SourcePolicy {
     }
 }
 
-/// The settings `notifications` of the settings file (NOTIF-061 to NOTIF-064): one field per source.
-#[derive(Serialize, Deserialize, Clone, Copy, Debug, PartialEq, Eq)]
+/// The settings `notifications` of the settings file (NOTIF-061 to NOTIF-064): one field per source,
+/// the sounds (NOTIF-121) and do not disturb (NOTIF-131).
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
 #[serde(default)]
 pub struct NotifyConfig {
     pub tasks: SourcePolicy,
@@ -141,11 +146,13 @@ pub struct NotifyConfig {
     pub feeds: SourcePolicy,
     pub timer: SourcePolicy,
     pub mail: SourcePolicy,
+    pub sounds: NotifySounds,
+    pub dnd: DndConfig,
 }
 
 impl Default for NotifyConfig {
     fn default() -> Self {
-        NotifyConfig { tasks: SourcePolicy::on(0), calendar: SourcePolicy::on(0), feeds: SourcePolicy::on(60), mail: SourcePolicy::on(15), timer: SourcePolicy::on(0) }
+        NotifyConfig { tasks: SourcePolicy::on(0), calendar: SourcePolicy::on(0), feeds: SourcePolicy::on(60), mail: SourcePolicy::on(15), timer: SourcePolicy::on(0), sounds: NotifySounds::default(), dnd: DndConfig::default() }
     }
 }
 
@@ -274,6 +281,10 @@ pub struct Notifier {
     /// What the Feeds source has seen in the feeds it watches.
     pub(crate) feeds_seen: feeds::FeedsSeen,
     clock: Box<dyn Fn() -> i64 + Send>,
+    /// What plays a sound (NOTIF-121); a test puts a recorder here.
+    player: Box<dyn Fn(crate::media::chime::Tone, f32) + Send>,
+    /// When the last sound played (NOTIF-124).
+    last_sound: Option<i64>,
 }
 
 impl Notifier {
@@ -300,6 +311,9 @@ impl Notifier {
             calendar_seen: Default::default(),
             feeds_seen: Default::default(),
             clock: Box::new(crate::calendar::time::now),
+            // a test never makes a sound
+            player: if cfg!(test) { Box::new(|_, _| {}) } else { Box::new(crate::media::chime::play) },
+            last_sound: None,
         };
         (n, problem)
     }
@@ -388,15 +402,21 @@ impl Notifier {
         wait.map(|s| Duration::from_secs(s.max(0) as u64 + 1))
     }
 
-    /// The single delivery step (NOTIF-014): the recent list and the in-app banner. A backend of
-    /// the system plugs in here later, with the same `Notification` and the same privacy rule.
+    /// The single delivery step (NOTIF-014): the recent list always; the in-app banner and the
+    /// source's sound unless do not disturb holds them (NOTIF-122, NOTIF-133). A backend of the
+    /// system plugs in here, with the same `Notification`, the same privacy rule and the same
+    /// answer of `hushed` (NOTIF-137).
     fn deliver(&mut self, inc: Incoming) {
         let now = self.now();
         let id = self.recent.next_id;
         self.recent.next_id += 1;
         let n = Notification { id, source: inc.source, place: inc.place, who: inc.who, title: inc.title, count: inc.count.max(1), target: inc.target, time: now, read: false };
+        let source = n.source;
         self.recent.entries.push(n);
-        self.banners.push(Banner { id, until: now + BANNER_SECS });
+        if !self.hushed(source) {
+            self.banners.push(Banner { id, until: now + BANNER_SECS });
+            self.ring(source);
+        }
         self.recent.prune(now);
         self.dirty = true;
     }
@@ -554,7 +574,7 @@ impl ShaleApp {
     /// Once per frame: the settings and the window's focus go to the bus, the sources look for
     /// something new, held items are released, and the banners are drawn.
     pub(crate) fn notify_tick(&mut self, ctx: &egui::Context) {
-        self.notify.policy = self.cfg.notifications;
+        self.notify.policy.clone_from(&self.cfg.notifications);
         self.notify.window_focused = ctx.input(|i| i.focused);
         self.tasks_notify_tick();
         self.feeds_notify_tick();
