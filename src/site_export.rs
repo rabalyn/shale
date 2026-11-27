@@ -12,6 +12,7 @@ pub(crate) mod address;
 pub(crate) mod anchor;
 pub(crate) mod boards;
 pub(crate) mod body;
+pub(crate) mod callout;
 pub(crate) mod cli;
 pub(crate) mod front;
 pub(crate) mod job;

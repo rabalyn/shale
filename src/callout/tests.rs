@@ -281,3 +281,42 @@ fn edit_161_a_dot_is_a_filled_circle_and_the_rectangle_scales_the_shape() {
     assert_eq!(counts[0].0, counts[1].0);
     assert!(counts[1].1 > counts[0].1 * 3.0, "{counts:?}");
 }
+
+// spec: PDF-044
+#[test]
+fn pdf_044_the_quote_marks_of_the_bodies_come_off_and_the_heads_are_empty_lines() {
+    use super::export::unquoted;
+    let text = "Intro\n> [!note] T\n> body\n>\n> > [!tip]\n> > inner\n\nafter\n> plain quote\n";
+    let flat = unquoted(text, &find(text));
+    assert_eq!(flat, "Intro\n\nbody\n\n\ninner\n\nafter\n> plain quote\n", "the same lines, a head is empty, a plain quote stays");
+    assert_eq!(flat.lines().count(), text.lines().count());
+    assert_eq!(unquoted("no callout", &[]), "no callout");
+    assert_eq!(unquoted("> [!note]\n> x", &find("> [!note]\n> x")), "\nx", "no end of line is added");
+}
+
+// spec: PDF-044, DOCX-021, SITE-086
+#[test]
+fn pdf_044_the_print_palette_is_the_same_in_every_theme_and_reads_on_white() {
+    use super::palette::{hex, print, site_dark};
+    for kind in Kind::BUILTIN {
+        let t = print(kind);
+        assert!(contrast(Color32::BLACK, t.tint) >= TEXT_CONTRAST, "{kind:?}: the black text reads on the tint");
+        assert!(contrast(t.title, t.tint) >= TEXT_CONTRAST, "{kind:?}: the title reads on the tint");
+        assert!(contrast(t.bar, Color32::WHITE) >= BAR_CONTRAST, "{kind:?}: the bar reads on white");
+        assert_ne!(site_dark(kind).tint, t.tint, "the dark scheme of the site has its own colours");
+        assert_eq!(hex(t.bar).len(), 7);
+    }
+}
+
+// spec: DOCX-021
+#[test]
+fn docx_021_a_callout_is_a_div_of_pandoc_with_the_title_in_bold_and_a_nested_one_a_level_deeper() {
+    use super::export::pandoc_divs;
+    let out = pandoc_divs("Before\n\n> [!warning]- Mind\n> Body\n>\n> > [!tip]\n> > Deep\n\nAfter\n", Lang::De);
+    let styles: Vec<&str> = out.lines().filter(|l| l.starts_with(":::") && l.len() > 3).collect();
+    assert_eq!(styles.len(), 2, "{out}");
+    assert!(styles[0].ends_with("level 1\"}") && styles[1].ends_with("level 2\"}"), "{styles:?}");
+    assert!(out.contains("**Mind**\n\nBody") && out.contains("**Tipp**\n\nDeep"), "no title is the name of the type in the language of the note: {out}");
+    assert!(!out.contains("[!") && out.starts_with("Before\n") && out.trim_end().ends_with("After"), "{out}");
+    assert_eq!(pandoc_divs("> plain\n", Lang::En), "> plain\n");
+}

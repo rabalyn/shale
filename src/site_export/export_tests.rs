@@ -563,6 +563,26 @@ fn site_083_a_carousel_is_every_image_in_order_with_its_caption() {
     assert_eq!(e.media, ["static/media/files/img/z.png", "static/media/files/x.png", "static/media/files/y.png"]);
 }
 
+// spec: SITE-086
+#[test]
+fn site_086_a_callout_is_the_html_of_obsidian_publish_with_its_body_as_markdown_and_a_fold_is_a_details() {
+    let text = "---\nlanguage: de\n---\nBefore\n\n> [!TLDR] My *title*\n> Body with **bold** and a list:\n> - one\n>\n> > [!warning]-\n> > folded **inner**\n\n> [!info]+ Open one\n\nAfter\n";
+    let f = Fixture::with("s086", "\"all_notes\": true", &[("N.md", text)]);
+    let e = f.export();
+    let b = body(&page(&e, "n.md"));
+    assert!(b.contains("<div class=\"callout\" data-callout=\"tldr\">\n<div class=\"callout-title\"><div class=\"callout-icon\"><svg"), "{b}");
+    assert!(b.contains("<div class=\"callout-title-inner\">My *title*</div>"), "the title as written, escaped: {b}");
+    assert!(
+        b.contains("<div class=\"callout-content\">\n\nBody with **bold** and a list:\n- one\n\n<details class=\"callout\" data-callout=\"warning\" data-callout-fold=\"-\">\n"),
+        "the body stays Markdown between blank lines, with the inner callout: {b}"
+    );
+    assert!(b.contains("<div class=\"callout-title-inner\">Warnung</div>"), "no title is the name of the type in the language of the note: {b}");
+    assert!(b.contains("<details class=\"callout\" data-callout=\"info\" data-callout-fold=\"+\" open>\n<summary class=\"callout-title\">") && b.contains("Open one</div></summary>"), "{b}");
+    assert!(b.contains("</details>") && !b.contains("[!") && b.trim_end().ends_with("After"), "{b}");
+    let css = super::theme::files("Site", None).into_iter().find(|(p, _)| p.ends_with("shale-site.css")).map(|(_, t)| t).unwrap_or_default();
+    assert!(css.contains("data-callout=\"tldr\"") && css.contains("--callout-bar") && css.contains("prefers-color-scheme: dark"), "the default stylesheet colours each type and word");
+}
+
 // spec: SITE-035, SITE-034
 #[test]
 fn site_035_audio_video_and_pdf_embeds_show_a_player_and_a_link_is_a_link() {

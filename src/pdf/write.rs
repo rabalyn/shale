@@ -362,6 +362,19 @@ impl Page {
         self.height - y
     }
 
+    /// Where the next drawing goes in the page's content: for [`Page::behind`].
+    pub fn mark(&self) -> usize {
+        self.ops.len()
+    }
+
+    /// What `draw` draws goes behind what was drawn after `at` (a [`Page::mark`]): the tint of a box is drawn when its end is known (PDF-044).
+    pub fn behind(&mut self, at: usize, draw: impl FnOnce(&mut Page)) {
+        let end = self.ops.len();
+        draw(self);
+        let drawn = self.ops.split_off(end);
+        self.ops.insert_str(at.min(end), &drawn);
+    }
+
     fn set_alpha(&mut self, a: u8) {
         self.alphas.insert(a);
         let _ = write!(self.ops, "/GA{a} gs ");

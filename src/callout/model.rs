@@ -223,7 +223,7 @@ impl Body {
 }
 
 /// How many bytes the `n` quote marks (with the blanks before them and one after each) take off the start of `line`.
-fn marks_len(line: &str, n: usize) -> usize {
+pub(super) fn marks_len(line: &str, n: usize) -> usize {
     let mut at = 0;
     for _ in 0..n {
         let rest = &line[at..];

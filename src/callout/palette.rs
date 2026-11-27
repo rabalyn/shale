@@ -55,3 +55,24 @@ pub fn tokens_of_hue(p: &Palette, hue: Color32) -> Tokens {
     let title = lift_all(bar, &[tint], toward, TEXT_CONTRAST);
     Tokens { bar, tint, title }
 }
+
+/// The palette the print colours are derived from: the built-in light theme, the same whatever the theme of the window is.
+fn print_palette() -> &'static Palette {
+    static P: std::sync::OnceLock<Palette> = std::sync::OnceLock::new();
+    P.get_or_init(|| crate::themes::Themes::load(None).get("GitHub Light").map_or_else(Palette::shale, |t| t.palette))
+}
+
+/// The print palette of ADR-0044 (PDF-044, SITE-086, DOCX-021, TEX-068): the colours of `kind` on white paper, the same in every theme.
+pub fn print(kind: Kind) -> Tokens {
+    tokens(print_palette(), kind)
+}
+
+/// The colours of `kind` for the dark scheme of the site's stylesheet (SITE-086): derived from the theme Shale.
+pub fn site_dark(kind: Kind) -> Tokens {
+    tokens(&Palette::shale(), kind)
+}
+
+/// A colour as `#rrggbb`.
+pub fn hex(c: Color32) -> String {
+    format!("#{:02x}{:02x}{:02x}", c.r(), c.g(), c.b())
+}
