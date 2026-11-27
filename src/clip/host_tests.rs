@@ -55,7 +55,7 @@ impl Home {
         Home { dir: TestDir::new(tag) }
     }
     fn paths(&self) -> Paths {
-        Paths { spool: Some(self.dir.join("data/clips")), config: Some(self.dir.join("config/config.toml")) }
+        Paths { spool: Some(self.dir.join("data/clips")), config: Some(self.dir.join("config/config.toml")), instance: None }
     }
     fn spooled(&self) -> Vec<std::path::PathBuf> {
         match fs::read_dir(self.dir.join("data/clips")) {
@@ -223,6 +223,43 @@ fn clip_008_the_host_needs_no_running_shale_no_vault_and_no_settings_file() {
     assert!(reply["target"].is_null(), "no vault is known yet: {reply}");
     assert_eq!(home.spooled().len(), 1, "the clip waits for Shale");
     assert!(!home.dir.join("config").exists(), "no settings file is made");
+}
+
+/// The listener of the running Shale answers first and then queues the news: wait a moment for it.
+fn told(running: &crate::instance::Handover) -> bool {
+    (0..100).any(|_| {
+        std::thread::sleep(std::time::Duration::from_millis(10));
+        running.take_clips()
+    })
+}
+
+// spec: CLIP-067, CLIP-008
+#[test]
+fn clip_067_the_host_tells_a_running_shale_after_it_stored_a_clip_and_needs_none() {
+    let home = Home::new("host-ping");
+    let instance = home.dir.join("instance");
+    fs::create_dir_all(&instance).unwrap();
+    let paths = Paths { instance: Some(instance.clone()), ..home.paths() };
+    let caller = args(&[&origin()]);
+    // nobody runs: the reply is the same and comes at once
+    let start = std::time::Instant::now();
+    assert_eq!(talk(&caller, framed(clip_message().as_bytes()), &paths)["ok"], true);
+    assert!(start.elapsed() < std::time::Duration::from_secs(2));
+    assert_eq!(home.spooled().len(), 1);
+    // a Shale runs: it is told after the clip is stored, and a hello (nothing stored) tells it nothing
+    let running = crate::instance::listen(&instance).unwrap();
+    assert_eq!(talk(&caller, framed(br#"{"version":1,"type":"hello"}"#), &paths)["ok"], true);
+    assert!(!running.take_clips(), "nothing was stored");
+    assert_eq!(talk(&caller, framed(clip_message().as_bytes()), &paths)["ok"], true);
+    assert!(told(&running), "the running Shale was told");
+    assert!(!running.take_clips(), "once");
+    // a request to change the clip target is a spool file too
+    let request = r#"{"version":1,"type":"set_target","vault":"v","folder":"F","rev":0}"#;
+    assert_eq!(talk(&caller, framed(request.as_bytes()), &paths)["ok"], true);
+    assert!(told(&running));
+    // a refused message stores nothing and tells nobody
+    assert_eq!(talk(&caller, framed(b"{not json"), &paths)["ok"], false);
+    assert!(!running.take_clips());
 }
 
 // spec: CLIP-074, CLIP-060

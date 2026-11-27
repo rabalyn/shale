@@ -56,6 +56,10 @@ impl W {
         self.app.clip_import.look_now();
     }
 
+    fn spooled_files(&self) -> usize {
+        std::fs::read_dir(&self.spool).map_or(0, |d| d.flatten().filter(|e| e.path().is_file()).count())
+    }
+
     /// Frames until the spool holds no request and the import is done.
     fn until_handled(&mut self) {
         poll_until("the request is handled", || {
@@ -138,20 +142,48 @@ fn clip_067_the_import_is_a_task_that_is_listed_while_it_runs_refuses_a_second_a
 
 // spec: CLIP-067, CLIP-009
 #[test]
-fn clip_067_the_watch_looks_when_the_folder_changes_and_otherwise_every_few_seconds() {
-    use std::time::{Duration, Instant, SystemTime};
-    let mut watch = super::clip_import::ClipImport::default();
+fn clip_067_without_a_ping_the_spool_is_looked_at_at_start_and_every_few_seconds() {
+    use std::time::{Duration, Instant};
+    let mut look = super::clip_import::ClipImport::default();
     let t0 = Instant::now();
-    let at = |s: u64| SystemTime::UNIX_EPOCH + Duration::from_secs(s);
     let ms = Duration::from_millis;
-    assert!(watch.due(t0, || Some(at(1))), "at start");
-    assert!(!watch.due(t0 + ms(100), || panic!("the folder is asked about twice a second at most")));
-    assert!(!watch.due(t0 + ms(600), || Some(at(1))), "nothing changed");
-    assert!(watch.due(t0 + ms(1200), || Some(at(2))), "a new file: at once, long before the next look");
-    assert!(!watch.due(t0 + ms(1800), || Some(at(2))));
-    assert!(!watch.due(t0 + ms(3000), || Some(at(2))));
-    assert!(watch.due(t0 + ms(4300), || Some(at(2))), "a missed change is caught by the look every few seconds");
-    assert!(watch.due(t0 + ms(5000), || None), "the folder is gone: that is a change too");
+    assert!(look.due(t0), "at start");
+    assert!(!look.due(t0 + ms(100)) && !look.due(t0 + ms(2900)), "not between the looks: an idle window wakes no more often than before");
+    assert!(look.due(t0 + ms(3000)), "the fallback when no ping came");
+    look.look_now();
+    assert!(look.due(t0 + ms(3100)), "a ping makes the next look due at once");
+}
+
+// spec: CLIP-067
+#[test]
+fn clip_067_a_ping_of_the_native_host_starts_the_import_at_once_not_at_the_next_look() {
+    let mut w = W::new("ping");
+    let dir = w._dir.join("instance");
+    std::fs::create_dir_all(&dir).unwrap();
+    w.app.handover = Some(crate::instance::listen(&dir).unwrap());
+    // a look has just been made: the next one is three seconds away
+    w.hl.frames(&mut w.app, 2);
+    let text = r#"{"version":1,"scope":"page","url":"https://e.org/x","title":"Pinged","html":"<p>hello</p>"}"#;
+    receive(&w.spool, text.as_bytes()).unwrap();
+    assert!(crate::instance::ping_clips(&dir), "the running Shale answers the ping");
+    let start = std::time::Instant::now();
+    while w.spooled_files() > 0 {
+        w.hl.frame(&mut w.app, vec![]);
+        assert!(start.elapsed() < std::time::Duration::from_millis(2500), "imported long before the look every three seconds");
+        std::thread::sleep(std::time::Duration::from_millis(10));
+    }
+}
+
+// spec: CLIP-067
+#[test]
+fn clip_067_a_ping_that_cannot_be_delivered_is_false_and_quick_and_the_look_every_few_seconds_remains() {
+    let dir = TestDir::new("clip-ping-none");
+    let start = std::time::Instant::now();
+    assert!(!crate::instance::ping_clips(dir.path()), "no Shale runs: no instance file");
+    // a file that a crash left behind names a port nobody listens on
+    std::fs::write(dir.join("instance.port"), "9\nsecret\n").unwrap();
+    assert!(!crate::instance::ping_clips(dir.path()));
+    assert!(start.elapsed() < std::time::Duration::from_secs(2), "the host must not make its browser wait");
 }
 
 // spec: CLIP-012, CLIP-009, CLIP-066

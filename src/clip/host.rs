@@ -1,7 +1,8 @@
 //! `shale --native-host`, the program a browser starts for the clipper extension (CLIP-001, CLIP-002, CLIP-007,
 //! CLIP-008, CLIP-074, CLIP-075, ADR-0036): it reads one native-messaging message from standard input (4 bytes
 //! of length in the machine's byte order, then JSON), answers it on standard output and ends. It opens no
-//! socket and no window, needs no running Shale and writes one file at most, into the spool (CLIP-004).
+//! socket of its own and no window, needs no running Shale and writes one file at most, into the spool (CLIP-004); a
+//! Shale that runs is told after that (CLIP-067, by the loopback message of DATA-015) and the host does not wait for it.
 
 use super::target::{self, View};
 use super::{receive, spool_dir, MAX_MESSAGE};
@@ -54,6 +55,8 @@ pub fn caller_ok(caller: &[String]) -> bool {
 pub struct Paths {
     pub spool: Option<PathBuf>,
     pub config: Option<PathBuf>,
+    /// The folder where a running Shale says how to reach it (DATA-015); None: nobody is told.
+    pub instance: Option<PathBuf>,
 }
 
 /// What stdin held.
@@ -111,6 +114,12 @@ fn answer(frame: Frame, paths: &Paths) -> Map<String, Value> {
         Ok(stored) => {
             let mut reply = Map::new();
             reply.insert("ok".into(), json!(true));
+            // a file was stored: a running Shale is told at once, and finds it at its next look if not (CLIP-067)
+            if stored.is_some() {
+                if let Some(dir) = paths.instance.as_deref() {
+                    let _ = crate::instance::ping_clips(dir);
+                }
+            }
             // nothing stored: it was a hello, which also wants the known vaults
             reply.extend(view.fields(stored.is_none()));
             reply
@@ -137,7 +146,7 @@ pub fn serve(caller: &[String], input: &mut impl Read, output: &mut impl Write, 
 /// returns the exit code: 0 when a reply was written (also a refusal), 1 when there was nobody to talk to.
 pub fn run(args: &[String]) -> i32 {
     let caller = if args.first().is_some_and(|a| a == FLAG) { &args[1..] } else { args };
-    let paths = Paths { spool: spool_dir(), config: crate::config::config_path() };
+    let paths = Paths { spool: spool_dir(), config: crate::config::config_path(), instance: Some(crate::instance::default_dir()) };
     let served = serve(caller, &mut io::stdin().lock(), &mut io::stdout().lock(), &paths);
     i32::from(!served)
 }
