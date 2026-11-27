@@ -9,8 +9,8 @@ use std::path::Path;
 use std::process::{Command, Output, Stdio};
 use test_dir::TestDir;
 
-/// The fixed IDs of the extension (src/clip/host.rs); the extension (#616) must use the same.
-const CHROMIUM_ID: &str = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
+/// The fixed IDs of the extension (src/clip/host.rs, extension/manifest.json).
+const CHROMIUM_ID: &str = "gnledefjkhlpbppbhegggahkpcmopolp";
 const FIREFOX_ID: &str = "web-clipper@shale.invalid";
 
 const CLIP: &str = r#"{"version":1,"scope":"page","url":"https://example.org/a#top","title":"A","html":"<p>x</p>"}"#;

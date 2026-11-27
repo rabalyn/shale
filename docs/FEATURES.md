@@ -1213,6 +1213,15 @@ key or a passphrase, never looks a key up on the network by itself, and tells yo
   Cancel (or Esc) discards it with the notice "Clip discarded – clip it again in the browser to bring it back". Several pages are asked one after the other. The first
   page for a vault that has no answer yet asks once whether to show the dialog or save without it, and the answer is kept in that vault's own settings. The dialog
   writes into the open vault, so a page for another vault waits in the spool, and a notice with an **Open vault** button switches to that vault and then shows the dialog; several pages are asked in the order they arrived.
+- **The web clipper's browser extension** (CLIP-016 to CLIP-031, CLIP-033, CLIP-041, CLIP-042, rabalyn/shale#616): the extension in `extension/` (Manifest V3, one
+  `manifest.json` for Firefox and Chromium-based browsers; permissions `activeTab`, `scripting`, `contextMenus` and `nativeMessaging`, all sites only as an optional permission) has
+  four entries in its toolbar popup and in the page's context menu: **Save page to vault**, **Save selection to vault**, **Save page to Shale with Import dialog** and
+  **Save selection to Shale with Import dialog**. A click injects one script into that tab, which walks what the page shows now and writes only a fixed list of elements
+  (headings, paragraphs, links, pictures, lists, tables, code, quotes, emphasis, a video as its title, link and poster) and attributes (`href`, `src`, `alt`, `title`); hidden text,
+  scripts, styles, frames, canvas and everything typed into a form field or editable area is never taken, by construction. The pictures that the page lets the extension read
+  (same origin, CORS, `data:`, `blob:`) travel with the clip; with the optional all-sites permission the extension also fetches the other pictures that the page showed. The result
+  is shown in the popup and on the toolbar button (saved, or why not: Shale's browser integration missing, the host's refusal, a full spool). The IDs the native host checks are fixed now
+  (the Chromium one follows from the `key` of the manifest). Its tests run in a real Chromium in a podman image (`tests/ext-env/`); the extension's settings page and first-run page come with rabalyn/shale#618.
 - **Paste as Markdown** (CLIP-056, rabalyn/shale#619): the action `note.paste_markdown` (Settings → Keybindings, no default key) pastes the web page that is on the
   clipboard (a selection copied in a browser has `text/html`) as Markdown at the cursor: the same allowlist and converter as a saved web page keep headings, lists,
   tables, links, code and emphasis and drop scripts, styles and everything else; nothing is fetched, a `data:` picture becomes a file of the media folder

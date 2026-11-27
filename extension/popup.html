@@ -1,0 +1,23 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <title>Shale Web Clipper</title>
+  <link rel="stylesheet" href="popup.css">
+</head>
+<body>
+  <h1>Shale Web Clipper</h1>
+  <section>
+    <h2>Save to vault</h2>
+    <button id="save-page" class="main" type="button">Save page to vault</button>
+    <button id="save-selection" type="button" disabled>Save selection to vault</button>
+  </section>
+  <section>
+    <h2>Save to Shale with Import dialog</h2>
+    <button id="dialog-page" type="button">Save page to Shale with Import dialog</button>
+    <button id="dialog-selection" type="button" disabled>Save selection to Shale with Import dialog</button>
+  </section>
+  <p id="result" role="status" aria-live="polite"></p>
+  <script src="popup.js"></script>
+</body>
+</html>

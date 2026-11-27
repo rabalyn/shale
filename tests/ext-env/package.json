@@ -1,0 +1,10 @@
+{
+  "name": "shale-ext-env",
+  "private": true,
+  "version": "0.0.0",
+  "description": "Test environment of the Shale web clipper extension (tests/ext-env/README.md). One dependency, pinned exactly; the lockfile pins its integrity hash.",
+  "type": "module",
+  "dependencies": {
+    "playwright-core": "1.65.1"
+  }
+}
