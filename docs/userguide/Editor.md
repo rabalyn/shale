@@ -556,10 +556,10 @@ status bar. The key is one of the definable ones (Settings → Keybindings → V
 mode): you can give it, for example, **Space P**.
 
 **Preview on hover.** Rest the mouse pointer on a link to a note for a second and the same preview opens
-below the link, in a note and on the mark of a link in a drawing. The preview closes by itself when the
+below the link, in a note, in the [[Reading view]] and on the mark of a link in a drawing. The preview closes by itself when the
 pointer has left both the link and the preview for a moment, on **Esc** or on a click elsewhere; a click
-inside it, or **Shift+K**, makes it stay like one opened by the keyboard. Links to a note that does not
-exist, web links and the reading view show no hover preview. Settings → Editor → "Preview a link on
+inside it, or **Shift+K** (in the editor), makes it stay like one opened by the keyboard. Links to a note that does not
+exist and web links show no hover preview. Settings → Editor → "Preview a link on
 hover" sets the time in milliseconds; 0 turns it off.
 
 The preview's size can be changed: drag one of its four edges or four corners (the mouse pointer

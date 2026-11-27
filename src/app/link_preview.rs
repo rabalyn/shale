@@ -153,9 +153,11 @@ impl ShaleApp {
 
     /// Does the preview still belong to what the editor shows: the same tab, text and cursor, normal mode, the keyboard?
     fn link_preview_current(&self, ctx: &egui::Context, open: &Open) -> bool {
-        if open.by_hover {
-            // a hover has no cursor or text of its own: it goes with the tab it was opened in, and a dialog closes it
-            return self.modal.is_none() && self.tabbar.tabs.get(self.tabbar.active).is_some_and(|t| t.id == open.tab);
+        let tab = self.tabbar.tabs.get(self.tabbar.active);
+        // a hover has no cursor or text of its own, and neither has the reading view (its state is `(tab, 0, 0)`, which no
+        // note text hashes to): the preview goes with the tab it was opened in, and a dialog closes it
+        if open.by_hover || (open.text_hash == 0 && tab.is_some_and(|t| t.reading)) {
+            return self.modal.is_none() && tab.is_some_and(|t| t.id == open.tab);
         }
         let Some((_, tab_id, text)) = self.editing_note() else { return false };
         let ed = &self.tabbar.tabs[self.tabbar.active].editor;
@@ -172,9 +174,11 @@ impl ShaleApp {
         self.link_preview_hover(&ctx);
         crate::link_preview::set_open(&ctx, self.link_preview.open.is_some());
         let Some(open) = self.link_preview.open.as_ref() else { return };
-        let press = ctx.input(|i| if i.pointer.any_pressed() { i.pointer.interact_pos() } else { None });
-        // (the handles of the edges reach a little out of the frame)
-        let inside = press.zip(open.rect).is_some_and(|(p, r)| r.expand(GRAB).contains(p));
+        let (press, release) = ctx.input(|i| (if i.pointer.any_pressed() { i.pointer.interact_pos() } else { None }, if i.pointer.any_released() { i.pointer.interact_pos() } else { None }));
+        // (the handles of the edges reach a little out of the frame; the release of a click in it gives the editor its focus back,
+        // for its text box drops the focus on a click that was not on it)
+        let near = |p: Option<Pos2>| p.zip(open.rect).is_some_and(|(p, r)| r.expand(GRAB).contains(p));
+        let inside = near(press) || near(release);
         if inside {
             // a click in the preview: it has the keyboard, and the editor keeps its focus (the press took it);
             // a preview the pointer opened is a clicked one from now on

@@ -87,7 +87,7 @@ const DESCRIPTIONS: &[(&str, &str)] = &[
     ("toolbar_size", "The size of the toolbar's buttons in percent of the base size, 80 to 200."),
     ("link_preview_width", "The width of the link preview (Shift+K in vim-style editing) in points; dragging its edges changes it. At least 240, at most the window."),
     ("link_preview_height", "The height of the link preview in points; dragging its edges changes it. At least 160, at most the window."),
-    ("peek_hover_delay_ms", "How long the pointer rests on a link to a note, in a note or a drawing, until the preview of the note opens, in milliseconds (default 1000); 0 turns it off."),
+    ("peek_hover_delay_ms", "How long the pointer rests on a link to a note, in a note, the reading view or a drawing, until the preview of the note opens, in milliseconds (default 1000); 0 turns it off."),
     ("settings_tab_width", "The width of the tab list of the Settings window in points; dragging its border changes it. At least 60, at most half of the window. Left out: as wide as the longest tab name."),
     ("left_sidebar_width", "The width of the left sidebar in points; dragging its border changes it (at least 170, at most 520). Left out: 260."),
     ("right_sidebar_width", "The width of the right sidebar in points; dragging its border changes it (at least 200, at most 560). Left out: 290."),
