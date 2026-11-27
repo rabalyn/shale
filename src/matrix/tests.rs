@@ -179,7 +179,7 @@ fn chat_423_the_sdks_cache_of_media_follows_the_retention_policy_from_the_moment
 /// The databases of a store that are not the cache of media, by name with their bytes (not their `-wal` and `-shm`
 /// files: the SDK's locks write there whenever the store is asked for anything).
 fn store_files_but_media(dir: &std::path::Path) -> std::collections::BTreeMap<String, Vec<u8>> {
-    std::fs::read_dir(dir).unwrap().flatten().map(|e| (e.file_name().to_string_lossy().into_owned(), e.path())).filter(|(n, _)| n.ends_with(".sqlite3") && !n.starts_with("matrix-sdk-media")).map(|(n, p)| (n, std::fs::read(p).unwrap())).collect()
+    std::fs::read_dir(dir).unwrap().flatten().map(|e| (e.file_name().to_string_lossy().into_owned(), e.path())).filter(|(n, _)| n.ends_with(".sqlite3") && !n.starts_with("matrix-sdk-media")).map(|(n, p)| (n, crate::fsutil::read(p).unwrap())).collect()
 }
 
 // spec: CHAT-426

@@ -538,7 +538,7 @@ fn chat_427_the_chat_archive_is_its_notes_and_the_media_files_they_link_each_cou
     assert_eq!(scan::saved(&other).chat_archive, None);
 }
 
-// spec: CHAT-427
+// spec: CHAT-427, CHAT-426
 #[cfg(feature = "matrix")]
 #[test]
 fn chat_427_the_stores_of_the_matrix_accounts_are_lines_outside_the_vault_and_a_clear_is_one_task_per_account() {

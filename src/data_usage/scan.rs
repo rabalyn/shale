@@ -125,11 +125,11 @@ fn chat_archive(root: &Path, notes: &[(PathBuf, u64)], sizes: &HashMap<PathBuf, 
     for (rel, len) in notes {
         // a look at the first bytes only: the whole note is read when it is an archive note
         let mut head = Vec::new();
-        let looked = std::fs::File::open(root.join(rel)).and_then(|f| std::io::Read::read_to_end(&mut std::io::Read::take(f, 600), &mut head));
+        let looked = crate::fsutil::open_read(root.join(rel)).and_then(|f| std::io::Read::read_to_end(&mut std::io::Read::take(f, 600), &mut head));
         if looked.is_err() || !crate::chat::archive::index::looks_like_archive(&String::from_utf8_lossy(&head)) {
             continue;
         }
-        let Ok(text) = std::fs::read_to_string(root.join(rel)) else { continue };
+        let Ok(text) = crate::fsutil::read_to_string(root.join(rel)) else { continue };
         line.files += 1;
         line.bytes += len;
         let mut rest = text.as_str();
