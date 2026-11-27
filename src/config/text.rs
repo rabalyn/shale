@@ -144,6 +144,7 @@ const DESCRIPTIONS: &[(&str, &str)] = &[
     ("mail_accounts.smime_key", "The fingerprint of this account's S/MIME certificate in GnuPG; empty: none."),
     ("mail_accounts.sign_by_default", "true: new mail is signed by default."),
     ("mail_accounts.preferred_standard", "The standard a new mail uses to sign and encrypt: OpenPgp or Smime."),
+    ("mail_accounts.notify_folders", "Folders of this account whose new mail the notification center announces, such as [\"INBOX\", \"Work\"] (names as the server spells them or as they read). Empty: the Inbox only; a single empty name: no folder. Set by the Notify boxes of the account dialog."),
     ("mail_sync_minutes", "The mail view fetches new mail every this many minutes; 0: only with the Sync button."),
     ("mail_mark_read", "true: opening a message in the mail view marks it read on the server."),
     ("mail_mark_read_secs", "... after this many seconds; 0: at once."),
@@ -236,6 +237,9 @@ const DESCRIPTIONS: &[(&str, &str)] = &[
     ("notifications.feeds", "Feeds: the notifications of your Mastodon and Bluesky accounts, and new posts in the feeds open in a tab."),
     ("notifications.feeds.enabled", "Notify about new notifications of your feed accounts (who mentioned, replied to, boosted or followed you; never the post text) and about new posts waiting in feeds open in a tab (true) or not (false). With it on, each account's Notifications feed is checked in the background every `social_check_minutes`, also with no Feeds tab open."),
     ("notifications.feeds.min_minutes", "The least time between two notifications about feeds, in minutes (0 to 1440). Items that come in sooner are held and become one notification per account's feed; 0 notifies every time."),
+    ("notifications.mail", "New unread mail in the folders chosen per account (mail_accounts[].notify_folders; the Inbox by default)."),
+    ("notifications.mail.enabled", "Notify about new unread mail (true) or not (false). It works without the Mail tab: the sync every mail_sync_minutes finds the mail."),
+    ("notifications.mail.min_minutes", "The least time between two notifications about mail, in minutes (0 to 1440). Mail that comes in sooner is held and becomes one notification per folder; 0 notifies every time."),
     ("keybindings", "Keys you changed: the id of an action and its keys. An empty list unbinds the action; an action not listed keeps its default."),
     ("keybindings.*", "The keys of this action, such as [\"Ctrl+Shift+P\"]; an empty list leaves the action without a key."),
 ];

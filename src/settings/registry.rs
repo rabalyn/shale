@@ -152,6 +152,7 @@ pub const ENTRIES: &[Entry] = &[
     e("tex.managed", Latex, "Shale's own TeX Live", &[], "install update remove download"),
     e("tex.sets", Latex, "Template sets", &[], "latex templates import vault"),
     e("tex.repository", Latex, "Download address of TeX Live", &["tex.repository"], "repository mirror"),
+    e("notifications.mail", Notifications, "Notifications of new mail", &["notifications.mail.enabled", "notifications.mail.min_minutes"], "mail inbox new unread bell banner how often quiet minutes folders"),
     e("notifications.tasks", Notifications, "Notifications of tasks due", &["notifications.tasks.enabled", "notifications.tasks.min_minutes"], "tasks due today overdue bell banner how often quiet minutes"),
     e("notifications.timer", Notifications, "Notifications of the focus timer", &["notifications.timer.enabled", "notifications.timer.min_minutes"], "focus timer pomodoro phase end break bell banner how often quiet minutes"),
     e("notifications.feeds", Notifications, "Notifications of feeds", &["notifications.feeds.enabled", "notifications.feeds.min_minutes"], "feeds mastodon bluesky mentions replies new posts bell banner how often quiet minutes"),

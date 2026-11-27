@@ -9,7 +9,7 @@ place. Back to [[Start here]]; every key is in [[Settings reference]] (`notifica
 
 # What a notification says
 
-A notification says **where** something happened: the source (**Tasks due**, **Calendar reminders**, **Feeds**, **Focus timer**), the account, the
+A notification says **where** something happened: the source (**Tasks due**, **Calendar reminders**, **Feeds**, **New mail**, **Focus timer**), the account, the
 note, folder or feed, and a title at most (a task's text, cut to 80 characters). It never says what a
 message says, and Shale never writes a message's text, a post's text or decrypted text into the list.
 
@@ -25,7 +25,7 @@ message says, and Shale never writes a message's text, a post's text or decrypte
 - The list belongs to this computer, not to a vault: it holds the last 200 notifications of the last 30
   days, for all vaults. Losing it loses nothing but history.
 - An item opens in the open tab of its view when there is one, else in a new tab. A task opens its note at its
-  line; several tasks open the task list ([[Tasks]]). A calendar reminder opens the Calendar with that occurrence of the event ([[Calendar]]). A feed notification opens that post in a Feeds tab (the feed when the post is gone), several new posts open their feed in the tab that shows it ([[Feeds]]).
+  line; several tasks open the task list ([[Tasks]]). A calendar reminder opens the Calendar with that occurrence of the event ([[Calendar]]). A feed notification opens that post in a Feeds tab (the feed when the post is gone), several new posts open their feed in the tab that shows it ([[Feeds]]). A mail opens that message in the [[Mail]] view; several mails of one folder open the folder.
 
 # Keys
 
@@ -52,6 +52,17 @@ calendars. Each reminder rings once. If Shale was closed or busy at that time, a
 late still rings when Shale is back; an older one does not. A reminder of an occurrence that you moved or deleted
 does not ring at the old time. While the Calendar is the open tab of the focused window nothing is notified for it,
 because you see the event there. Reminders reach from 7 days before an event to 2 days after its start.
+
+# New mail
+
+An unread message that arrives while Shale runs makes a notification: "Anna Meier: Lunch?" in **INBOX (Work)**.
+It is found by the regular sync ([[Mail]]: every 10 minutes by default) and by the watch of the folders
+that are open, so it works **without the Mail tab**. For an encrypted mail the subject is left out; the body
+is never shown. Mail that was already there when Shale started, the old mail of a new account and mail you
+have read elsewhere are not notified, and a mail is notified once. A mail in the folder you are looking at in
+the Mail tab is not notified. By default each account's **Inbox** notifies; to choose other folders tick **Notify** next to them in the account's
+folder list (Mail → Accounts…, after the first sync or **Test connection**).
+
 
 # Settings → Notifications
 
@@ -84,4 +95,4 @@ you see its button there. The Feeds source is limited to once an hour at first (
 between is held and becomes one notification per feed. Set it to 0 for every item at once, or switch it off to stop the
 background checks of the Notifications feeds.
 
-More sources follow: mail.
+Mail waits 15 minutes by default ("5 new mails in INBOX (Work)", which opens the folder).

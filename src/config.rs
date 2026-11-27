@@ -186,6 +186,9 @@ pub struct MailAccount {
     pub smime_key: String,
     pub sign_by_default: bool,
     pub preferred_standard: CryptoStandard,
+    /// Folders whose new mail the notification center announces (NOTIF-091): names as the server spells them
+    /// or as they read. Empty: the Inbox.
+    pub notify_folders: Vec<String>,
 }
 
 impl Default for MailAccount {
@@ -215,6 +218,7 @@ impl Default for MailAccount {
             smime_key: String::new(),
             sign_by_default: false,
             preferred_standard: CryptoStandard::OpenPgp,
+            notify_folders: Vec::new(),
         }
     }
 }

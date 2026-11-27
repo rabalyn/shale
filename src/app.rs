@@ -407,6 +407,11 @@ pub enum Action {
     OpenPost(Box<crate::social::post_index::PostHit>),
     /// open a mail found by the search in the mail view (NAV-025)
     OpenMail(Box<crate::mail::db::MessageSummary>),
+    /// open a folder in the mail view, as the server spells it (NOTIF-043)
+    OpenMailFolder {
+        account: String,
+        folder: String,
+    },
     CloseTab(usize),
     /// open tab `tab` of pane `pane` in a new pane to its right (NAV-033)
     SplitTabRight {
@@ -2970,6 +2975,7 @@ impl ShaleApp {
                 Action::OpenFeed(feed) => self.open_feed_reusing_tab(feed),
                 Action::OpenFeedPost { feed, post } => self.open_feed_post(feed, &post),
                 Action::OpenMail(msg) => self.open_mail_hit(*msg),
+                Action::OpenMailFolder { account, folder } => self.open_mail_folder(&account, &folder),
                 Action::OpenCalendarEvent(occ) => self.open_calendar_event(*occ),
                 Action::CloseTab(i) => self.close_tab(i),
                 Action::SplitTabRight { pane, tab } => {

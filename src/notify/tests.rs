@@ -47,7 +47,7 @@ fn inc(place_name: &str, title: &str, key: &str) -> Incoming {
     }
 }
 
-fn titles(n: &Notifier) -> Vec<String> {
+pub(super) fn titles(n: &Notifier) -> Vec<String> {
     n.entries().map(|e| e.title.clone().unwrap_or_default()).collect()
 }
 
@@ -271,6 +271,16 @@ fn notif_063_the_settings_are_notifications_source_enabled_and_min_minutes_with_
     assert!(text.contains("[notifications.tasks]") && text.contains("min_minutes = 0"), "{text}");
 }
 
+// spec: NOTIF-062
+#[test]
+fn notif_062_every_source_is_on_by_default_with_its_own_quiet_time() {
+    let d = crate::config::Config::default().notifications;
+    let by = |s: Source| s.policy(&d);
+    assert_eq!(Source::ALL.len(), 5);
+    assert_eq!((by(Source::Calendar), by(Source::Tasks), by(Source::Mail), by(Source::Feeds), by(Source::Timer)), (SourcePolicy::on(0), SourcePolicy::on(0), SourcePolicy::on(15), SourcePolicy::on(60), SourcePolicy::on(0)));
+    assert!(Source::ALL.iter().all(|s| by(*s).enabled));
+}
+
 // spec: NOTIF-046, NOTIF-074, NOTIF-075
 #[test]
 fn notif_074_tasks_due_today_or_overdue_make_one_item_or_one_bundle_and_done_ones_none() {
@@ -303,7 +313,7 @@ fn notif_073_the_key_of_a_task_holds_the_note_a_hash_the_due_date_and_the_day_an
 }
 
 /// A window on a vault with these notes, settled, with a clock the test moves.
-fn window(tag: &str, notes: &[(&str, &str)]) -> (ShaleApp, Headless, test_dir::TestDir, Arc<AtomicI64>) {
+pub(super) fn window(tag: &str, notes: &[(&str, &str)]) -> (ShaleApp, Headless, test_dir::TestDir, Arc<AtomicI64>) {
     let d = test_dir::TestDir::new(&format!("notify-{tag}"));
     crate::vault::write_sample_vault(&d).unwrap();
     for (name, text) in notes {

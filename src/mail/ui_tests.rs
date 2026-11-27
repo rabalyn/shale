@@ -432,7 +432,7 @@ fn the_folder_and_the_open_message_come_back_after_a_restart_and_a_gone_folder_f
     assert!(w.app.mail.open.is_none());
 }
 
-// spec: MAIL-040, MAIL-041, MAIL-042, MAIL-043
+// spec: MAIL-040, MAIL-041, MAIL-042, MAIL-043, NOTIF-098
 #[test]
 fn an_account_is_added_in_the_dialog_tested_and_saved_with_its_password_in_the_keyring() {
     let mut w = W::new("dialog", false);
@@ -491,6 +491,22 @@ fn an_account_is_added_in_the_dialog_tested_and_saved_with_its_password_in_the_k
     assert!(!w.app.mail.reader_for_tests().unwrap().folders(None).unwrap().iter().find(|f| f.id == sent).unwrap().sync_enabled, "the index has it");
     w.click(&format!("md:folder:{sent}"));
     assert!(by_name(&w, "Sent").sync_enabled);
+
+    // NOTIF-098: the Notify box of each folder; the Inbox is ticked while the list is empty
+    let notify_list = |w: &W| match &w.app.modal {
+        Some(Modal::MailAccounts(d)) => d.accounts[0].notify_folders.clone(),
+        _ => panic!("no dialog"),
+    };
+    let inbox = by_name(&w, "INBOX").id;
+    assert!(notify_list(&w).is_empty() && w.has(&format!("md:notify:{inbox}")), "the default is the Inbox, shown ticked");
+    w.click(&format!("md:notify:{sent}"));
+    assert_eq!(notify_list(&w), ["INBOX", "Sent"]);
+    w.click(&format!("md:notify:{inbox}"));
+    assert_eq!(notify_list(&w), ["Sent"]);
+    w.click(&format!("md:notify:{sent}"));
+    assert_eq!(notify_list(&w), [""], "no folder at all");
+    w.click(&format!("md:notify:{inbox}"));
+    assert!(notify_list(&w).is_empty(), "the Inbox alone is the default again");
 
     w.click("md:done");
     assert!(w.app.modal.is_none());
