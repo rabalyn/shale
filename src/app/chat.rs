@@ -52,6 +52,22 @@ impl ShaleApp {
     /// are shown as toasts.
     pub fn chat_tick(&mut self, ctx: &Context) {
         self.chat.set_ctx(ctx);
+        // what the Matrix client said about the accounts (CHAT-151): the list in the settings follows it
+        let mut changed = false;
+        for change in self.chat.pump_accounts() {
+            let (did, notice) = crate::chat::accounts_ui::apply_change(&mut self.cfg.chat_accounts, change);
+            changed |= did;
+            if let Some(n) = notice {
+                self.toast(n);
+            }
+        }
+        if changed {
+            // the first account brings the Chat icon to the ribbon (CHAT-109)
+            if !self.cfg.chat_accounts.is_empty() && self.side.layout.restore(crate::sidebar::Item::Chat) {
+                self.side.layout.store(&mut self.cfg);
+            }
+            self.save_config();
+        }
         self.chat.sync_accounts(&self.cfg.chat_accounts);
         if self.chat.poll() {
             ctx.request_repaint();
@@ -60,6 +76,14 @@ impl ShaleApp {
             self.toast(m);
         }
         self.archive_tick(ctx);
+    }
+
+    /// `--view chat-settings`: Settings → Matrix with the made-up client (`chat::fake::DemoBackend`, CHAT-151): three
+    /// accounts that come back at start (one fine, one that cannot be restored, one whose session the server ended)
+    /// and a sign-in that can be tried.
+    pub(crate) fn show_chat_settings_demo(&mut self) {
+        self.chat = crate::chat::state::ChatState::new().with_demo_client();
+        self.open_settings(super::SettingsTab::Chat);
     }
 
     /// `--view chat…`: the made-up account, its rooms (`chat-rooms`), a room (`chat`), or a room

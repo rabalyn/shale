@@ -451,8 +451,8 @@ jobs:
             echo "Container engine: $engine"
           fi
 
+      # also where no container engine is found: the matrix_env suite below is built from the whole crate
       - name: Libraries for the window (Wayland, X11, OpenGL)
-        if: steps.engine.outputs.engine == 'podman' || steps.engine.outputs.engine == 'docker'
         run: |
           apt-get install -y -qq --no-install-recommends pkg-config libasound2-dev libwayland-dev libxkbcommon-dev \
             libx11-dev libxcursor-dev libxrandr-dev libxi-dev libgl-dev libegl-dev >/dev/null
@@ -492,6 +492,15 @@ jobs:
               exit 2 ;;
           esac
           sh .forgejo/scripts/env-tests.sh run "${{ steps.engine.outputs.engine }}"
+
+      # The Matrix suite (matrix_env, CHAT-240) signs in to the test stack on the homelab: it needs no container
+      # engine, so where the step above did not run (no engine), it runs here on its own. With an engine it ran
+      # in the step above with the others. Without the test accounts it says SKIPPED (the stack is on the LAN).
+      - name: Matrix tests against the homelab stack
+        if: steps.engine.outputs.engine == 'none'
+        env:
+          SHALE_ENV_TESTS_SUITES: matrix_env
+        run: sh .forgejo/scripts/env-tests.sh run
 
       # the storage is kept between runs (ADR-0022): drop the images nothing is tagged as any more (the
       # TeX image a --refresh replaced, older test images), so it does not grow run by run

@@ -35,15 +35,15 @@ fn rust_files(dir: &Path, out: &mut Vec<PathBuf>) {
     }
 }
 
-// spec: CHAT-001
+// spec: CHAT-001, CHAT-150
 #[test]
 fn chat_001_the_matrix_client_is_a_cargo_feature_that_the_dev_build_leaves_out() {
     let cargo = read("Cargo.toml");
     let features = table(&cargo, "features");
-    assert!(features.contains("matrix = [\"dep:matrix-sdk\", \"dep:tokio\"]"), "{features}");
+    assert!(features.contains("matrix = [\"dep:matrix-sdk\", \"dep:matrix-sdk-base\", \"dep:matrix-sdk-ui\", \"dep:futures-util\", \"dep:tokio\"]"), "{features}");
     assert!(!features.lines().any(|l| l.starts_with("default")), "no feature is on by default");
     let deps = table(&cargo, "dependencies");
-    for krate in ["matrix-sdk", "tokio"] {
+    for krate in ["matrix-sdk", "matrix-sdk-base", "matrix-sdk-ui", "futures-util", "tokio"] {
         let line = declaration(&deps, krate);
         assert!(line.contains("optional = true") && line.contains("default-features = false"), "{line}");
     }
@@ -51,6 +51,9 @@ fn chat_001_the_matrix_client_is_a_cargo_feature_that_the_dev_build_leaves_out()
     for wanted in ["e2e-encryption", "sqlite", "rustls-aws-lc-rs"] {
         assert!(sdk.contains(&format!("\"{wanted}\"")), "matrix-sdk needs {wanted}: {sdk}");
     }
+    // the timelines come from matrix-sdk-ui, with TLS from aws-lc-rs only (CHAT-150)
+    let ui = declaration(&deps, "matrix-sdk-ui");
+    assert!(ui.contains("\"rustls-aws-lc-rs\""), "{ui}");
     // the module exists only with the feature
     let main = read("src/main.rs");
     assert!(main.contains("#[cfg(feature = \"matrix\")]\nmod matrix;"));
@@ -85,12 +88,12 @@ fn chat_002_aws_lc_rs_is_the_one_crypto_implementation_and_ring_is_gone() {
     }
 }
 
-// spec: CHAT-008
+// spec: CHAT-008, CHAT-242
 #[test]
 fn chat_008_every_check_and_every_release_build_covers_the_feature() {
     let land = read("scripts/land.sh");
     assert!(land.contains("cargo clippy -q --all-targets --locked --features matrix -- -D warnings"));
-    assert!(land.contains("cargo test -q --locked --features matrix matrix::"));
+    assert!(land.contains("cargo test -q --locked --features matrix -- matrix:: chat::"));
     assert!(land.contains("cargo test -q --release --locked --features matrix"), "a release landing tests the release build with the feature");
     let cross = read("scripts/cross-check.sh");
     for target in ["x86_64-pc-windows-gnu", "aarch64-apple-darwin"] {
@@ -110,6 +113,9 @@ fn chat_008_every_check_and_every_release_build_covers_the_feature() {
     for step in ["cargo clippy --all-targets --locked --features matrix -- -D warnings", "cargo build --release --locked --features matrix", "cargo test --release --locked --features matrix", "cargo llvm-cov --locked --features matrix"] {
         assert!(ci.contains(step), "{step}");
     }
+    // the Matrix suite runs on its own where the job finds no container engine (CHAT-242)
+    assert!(ci.contains("name: Matrix tests against the homelab stack\n        if: steps.engine.outputs.engine == 'none'"));
+    assert!(ci.contains("SHALE_ENV_TESTS_SUITES: matrix_env"));
     // cargo-machete reads the optional dependencies against the sources, which hold the module whatever the feature
     assert!(ci.contains("run: cargo machete"));
 }

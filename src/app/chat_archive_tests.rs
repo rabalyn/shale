@@ -125,7 +125,7 @@ fn chat_401_withdrawing_the_consent_stops_the_automatic_archive() {
     let before = s.archive_notes();
     assert_eq!(before.len(), 1);
     let account = chat.account.clone();
-    assert!(crate::chat::accounts_ui::apply(&mut s.app.cfg.chat_accounts, crate::chat::accounts_ui::Action::Withdraw(account)));
+    assert!(crate::chat::accounts_ui::apply(&mut s.app.cfg.chat_accounts, &mut s.app.chat, crate::chat::accounts_ui::Action::Withdraw(account)));
     assert!(s.app.cfg.chat_accounts[0].auto_archive.is_empty() && !consent::given(&s.app.cfg.chat_accounts[0]));
     // a message that arrives, a frame later: nothing is written
     s.app.chat.archive.dirty.insert(chat.clone());

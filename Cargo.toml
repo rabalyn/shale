@@ -49,10 +49,17 @@ hayagriva = { version = "0.10", default-features = false, features = ["biblatex"
 unicode-segmentation = "1"
 # The Matrix client (CHAT, ADR-0045): only in a build with `--features matrix`. matrix-sdk with end-to-end
 # encryption and its SQLite stores (bundled, as rusqlite), TLS by rustls with aws-lc-rs (no OpenSSL, no native-tls);
-# its OAuth 2.0 sign-in is part of the crate. matrix-sdk-ui (timelines) joins with the timeline view (#761).
+# its OAuth 2.0 sign-in is part of the crate.
 matrix-sdk = { version = "0.20", default-features = false, features = ["e2e-encryption", "automatic-room-key-forwarding", "sqlite", "bundled-sqlite", "rustls-aws-lc-rs"], optional = true }
 # the one async runtime of Shale, on the one thread of `matrix::MatrixHandle` (ADR-0045)
 tokio = { version = "1", default-features = false, features = ["rt", "sync"], optional = true }
+# the room list service, the sync service and the timelines that the Chat view reads (CHAT-150, #761); aws-lc-rs only
+matrix-sdk-ui = { version = "0.20", default-features = false, features = ["rustls-aws-lc-rs"], optional = true }
+# the SDK's base types: the reason a message cannot be decrypted (`crypto::types::events::UtdCause`), which the SDK's
+# own crates do not re-export
+matrix-sdk-base = { version = "0.20", default-features = false, features = ["e2e-encryption"], optional = true }
+# the streams of the room list and of the timelines (`StreamExt`)
+futures-util = { version = "0.3", default-features = false, optional = true }
 
 [features]
 # The benchmark harness (BUILD-038): `shale --bench`, scenarios, a counting allocator, comparison and
@@ -61,7 +68,7 @@ bench = []
 # The embedded Matrix client (CHAT-001, ADR-0045). Off in the dev build (it adds minutes to a clean build);
 # on in the release builds (`.github/workflows/build.yml`, `scripts/land.sh --release`) and in every check that
 # compiles or tests the module (`scripts/land.sh`, `scripts/cross-check.sh`, the CI jobs; CHAT-008).
-matrix = ["dep:matrix-sdk", "dep:tokio"]
+matrix = ["dep:matrix-sdk", "dep:matrix-sdk-base", "dep:matrix-sdk-ui", "dep:futures-util", "dep:tokio"]
 
 [dev-dependencies]
 # unique temp folders for tests (DEV-052)
