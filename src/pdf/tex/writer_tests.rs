@@ -618,6 +618,18 @@ fn a_footnote_reference_is_the_definitions_text_and_the_definition_is_not_writte
     assert!(b.contains("After."), "{b}");
 }
 
+// spec: EDIT-167, TEX-029
+#[test]
+fn edit_167_an_inline_footnote_is_a_latex_footnote() {
+    let b = body_of(&doc("Claim^[The *source* [here](https://example.com)] and[^1] and `^[code]`.\n\n[^1]: Named\n", "pub")).to_string();
+    let inline = b.find("\\footnote{The \\textit{source}").unwrap_or_else(|| panic!("{b}"));
+    let named = b.find("\\footnote{Named}").unwrap_or_else(|| panic!("{b}"));
+    assert!(inline < named, "in the order of the text: {b}");
+    assert_eq!(b.matches("\\footnote{").count(), 2, "{b}");
+    assert!(!b.contains("shale-inline"), "{b}");
+    assert!(b.contains("\\textasciicircum{}[code]"), "in code it is text: {b}");
+}
+
 // spec: TEX-029
 #[test]
 fn a_footnote_in_a_table_cell_is_a_mark_and_its_text_comes_after_the_table() {

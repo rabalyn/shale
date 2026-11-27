@@ -124,6 +124,21 @@ fn site() -> Fixture {
     f
 }
 
+// spec: EDIT-167, SITE-029
+#[test]
+fn edit_167_an_inline_footnote_is_a_footnote_of_the_page() {
+    if !hugo_here() {
+        return;
+    }
+    let f = Fixture::with("hugo-inline", "\"include_tags\": [\"pub\"]", &[("index.md", "#pub\nHome.\n"), ("Plan.md", "#pub\nA^[inline note] and B[^1] and C^[second *one*].\n\n[^1]: Named\n")]);
+    let (public, _) = build(&f);
+    let plan = html(&public, "plan");
+    assert_eq!(plan.matches("<li id=\"fn:").count(), 3, "{plan}");
+    let at = |s: &str| plan.find(s).unwrap_or_else(|| panic!("{s} is missing: {plan}"));
+    assert!(at("inline note") < at("Named") && at("Named") < at("second <em>one</em>"), "numbered in the order of the text: {plan}");
+    assert!(!plan.contains("^[") && !plan.contains("shale-inline"), "{plan}");
+}
+
 // spec: SITE-020, SITE-021, SITE-022, SITE-025, SITE-027, SITE-028, SITE-029, SITE-030, SITE-031, SITE-032, SITE-033, SITE-034, SITE-046, SITE-047, SITE-070
 #[test]
 fn site_070_the_exported_tree_builds_and_the_pages_show_what_the_notes_say() {

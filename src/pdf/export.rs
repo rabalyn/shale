@@ -2875,6 +2875,24 @@ pub(crate) mod tests {
         assert_eq!(render(&bytes).len(), pages.len());
     }
 
+    // spec: EDIT-167, PDF-011
+    #[test]
+    fn edit_167_an_inline_footnote_in_the_pdf_is_a_numbered_mark_and_its_text_is_printed() {
+        let (v, _d) = vault();
+        let text = "Claim^[The inline source] and[^n] here\n\n[^n]: Named body\n\nlast `^[code]`\n";
+        let bytes = export_note(&v, Path::new("Start here.md"), text, &ExportOptions::for_note()).unwrap();
+        let pages = page_streams(&bytes);
+        let all = pages.join("\n");
+        assert!(!all.contains(&hex("shale-inline")) && !all.contains(&hex("[^")), "no raw markup");
+        assert!(all.contains(&hex("inline")) && all.contains(&hex("Named")), "both texts are printed");
+        assert!(all.contains(&hex("^[code]")), "in code it is text");
+        // the mark of the inline footnote is raised and small; both marks link to their texts
+        assert!(pages[0].contains(&format!("{:.2} Tf", 11.0 * crate::editor::SCRIPT_SCALE)));
+        assert!(y_of(&pages[0], "1") > y_of(&pages[0], "Claim"), "the mark is raised");
+        let (_, links) = page_ids_and_link_targets(&bytes);
+        assert_eq!(links.len(), 2, "a link per footnote mark");
+    }
+
     // spec: PDF-009, PDF-011, EDIT-050
     #[test]
     fn a_footnote_definition_is_not_joined_into_the_paragraph_before_or_after_it() {
