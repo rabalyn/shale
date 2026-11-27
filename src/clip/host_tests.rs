@@ -327,7 +327,7 @@ fn clip_075_set_target_is_stored_as_a_request_and_nothing_is_changed() {
     let files = home.spooled();
     assert_eq!(files.len(), 1);
     assert_eq!(fs::read(&files[0]).unwrap(), request.as_bytes());
-    assert_eq!(check_spool_file(&files[0]), Ok(Message::SetTarget), "Shale reads the file again as a request");
+    assert_eq!(check_spool_file(&files[0]), Ok(Message::SetTarget(super::SetTarget { vault: target::vault_id(&vault), folder: "Web/Clips".into(), rev: 4 })), "Shale reads the file again as a request");
     assert_eq!(fs::read_to_string(home.dir.join("config/config.toml")).unwrap(), text, "no setting was written");
     #[cfg(unix)]
     {

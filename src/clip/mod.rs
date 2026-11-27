@@ -9,16 +9,20 @@ mod convert;
 mod host;
 mod image;
 pub mod import;
+mod setting;
 mod spool;
 mod target;
 mod url;
 
 pub use host::{requested, run};
+pub use setting::{check_folder, ClipperConfig, DEFAULT_FOLDER};
 pub use spool::check_spool_file;
 pub use spool::{receive, spool_dir};
 #[cfg(test)]
 pub use spool::{SpoolError, MAX_PENDING};
 pub use target::import_target;
+#[cfg(test)]
+pub use target::{read as read_target, vault_id};
 pub use url::clean_source_url;
 
 #[cfg(test)]
@@ -29,6 +33,8 @@ mod convert_tests;
 mod host_tests;
 #[cfg(test)]
 mod import_tests;
+#[cfg(test)]
+mod setting_tests;
 
 /// The clip format version this Shale reads (CLIP-003).
 pub const VERSION: u64 = 1;
@@ -118,7 +124,18 @@ pub enum Message {
     Hello,
     /// A request to change the clip target (CLIP-062): `vault` (an id of `hello`), `folder` and the revision the
     /// extension saw last. Stored like a clip; Shale checks and applies it.
-    SetTarget,
+    SetTarget(SetTarget),
+}
+
+/// The request of the browser to change the clip target (CLIP-062), as the host stored it (CLIP-075).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct SetTarget {
+    /// The id of a vault of the `hello` reply.
+    pub vault: String,
+    /// The folder as typed; Shale checks it (CLIP-063).
+    pub folder: String,
+    /// The revision the browser saw last.
+    pub rev: u64,
 }
 
 /// The longest vault id and folder a `set_target` may carry; Shale checks the folder itself (VAULT-018).
@@ -138,17 +155,17 @@ fn only_fields<'a>(value: &'a serde_json::Value, allowed: &[&str]) -> Result<&'a
     }
 }
 
-fn set_target_shape(value: &serde_json::Value) -> Result<(), Reject> {
+fn set_target_shape(value: &serde_json::Value) -> Result<SetTarget, Reject> {
     let object = only_fields(value, &["version", "type", "vault", "folder", "rev"])?;
     let text = |key: &str, max: usize, may_be_empty: bool| match object.get(key).and_then(serde_json::Value::as_str) {
-        Some(s) if s.len() <= max && (may_be_empty || !s.is_empty()) => Ok(()),
+        Some(s) if s.len() <= max && (may_be_empty || !s.is_empty()) => Ok(s.to_string()),
         Some(_) => Err(shape(format!("`{key}` is empty or too long"))),
         None => Err(shape(format!("`{key}` is missing or not text"))),
     };
-    text("vault", MAX_VAULT_ID, false)?;
-    text("folder", MAX_FOLDER, true)?;
+    let vault = text("vault", MAX_VAULT_ID, false)?;
+    let folder = text("folder", MAX_FOLDER, true)?;
     match object.get("rev").and_then(serde_json::Value::as_u64) {
-        Some(_) => Ok(()),
+        Some(rev) => Ok(SetTarget { vault, folder, rev }),
         None => Err(shape("`rev` is missing or not a number")),
     }
 }
@@ -171,7 +188,7 @@ pub fn parse_message(bytes: &[u8]) -> Result<Message, Reject> {
             Ok(Message::Clip(clip))
         }
         Some(serde_json::Value::String(kind)) if kind == "hello" => only_fields(&value, &["version", "type"]).map(|_| Message::Hello),
-        Some(serde_json::Value::String(kind)) if kind == "set_target" => set_target_shape(&value).map(|_| Message::SetTarget),
+        Some(serde_json::Value::String(kind)) if kind == "set_target" => set_target_shape(&value).map(Message::SetTarget),
         Some(_) => Err(shape("unknown message type")),
     }
 }

@@ -5,7 +5,7 @@
 
 use super::convert::{escape, to_markdown};
 use super::image::{reencode, Skip};
-use super::{check_spool_file, Action, Clip, Message};
+use super::{check_spool_file, Action, Clip, Message, SetTarget};
 use crate::calendar::time as t;
 use crate::import::{front, safe_title, yaml};
 use crate::media::MEDIA_DIR;
@@ -193,7 +193,7 @@ pub struct Report {
     /// Why clips stay in the spool (CLIP-012): the target is missing or cannot be written.
     pub waiting: Option<String>,
     /// Requests to change the clip target, left in the spool for their own handling (CLIP-062).
-    pub requests: Vec<PathBuf>,
+    pub requests: Vec<(PathBuf, SetTarget)>,
 }
 
 /// The spool files, oldest name first, never the quarantine.
@@ -211,10 +211,12 @@ pub fn import_spool(spool: &Path, target: &dyn Fn() -> Option<Target>, now: i64)
     for file in files(spool) {
         let clip = match check_spool_file(&file) {
             Ok(Message::Clip(clip)) => clip,
-            Ok(_) => {
-                report.requests.push(file);
+            Ok(Message::SetTarget(request)) => {
+                report.requests.push((file, request));
                 continue;
             }
+            // a `hello` is never stored; check_spool_file refuses it before this
+            Ok(Message::Hello) => continue,
             Err(e) => {
                 let _ = quarantine(spool, &file);
                 report.quarantined.push((file, e.to_string()));

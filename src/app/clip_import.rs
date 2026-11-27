@@ -34,6 +34,12 @@ impl ClipImport {
         ClipImport { spool: if cfg!(test) { None } else { crate::clip::spool_dir() }, ..Default::default() }
     }
 
+    /// The next frame looks at the spool, not after the pause (tests).
+    #[cfg(test)]
+    pub fn look_now(&mut self) {
+        self.looked = None;
+    }
+
     /// For the list of running jobs that a test waits for (DEV-041).
     #[cfg(test)]
     pub fn running(&self) -> bool {
@@ -76,6 +82,22 @@ impl ShaleApp {
         self.clip_import.job = Some((rx, task));
     }
 
+    /// A request of the browser to change the clip target (CLIP-062, CLIP-063): Shale is the one writer of the
+    /// settings, so it applies the request here, once, and deletes the file whatever came of it (a dropped request
+    /// is not retried).
+    fn clip_apply_request(&mut self, file: &std::path::Path, request: &crate::clip::SetTarget) {
+        let result = if self.cfg.read_only { Err("the settings file is from a newer Shale and is not changed".to_string()) } else { self.cfg.clipper.apply(&self.cfg.vaults, request).map_err(|why| why.to_string()) };
+        let _ = std::fs::remove_file(file);
+        match result {
+            Ok(()) => {
+                self.save_config();
+                let vault = self.cfg.clipper.vault_path(&self.cfg.vaults).map(|v| self.cfg.vaults.label_of(&v)).unwrap_or_default();
+                self.toast(format!("The browser changed the clip target to {vault}, folder {}", self.cfg.clipper.folder()));
+            }
+            Err(why) => self.toast(format!("A change of the clip target from the browser was dropped: {why}")),
+        }
+    }
+
     fn clip_import_done(&mut self, result: Result<Report, String>) {
         let report = match result {
             Ok(r) => r,
@@ -88,6 +110,9 @@ impl ShaleApp {
             [] => {}
             [one] => self.toast(format!("Saved web page: {}", crate::vault::rel_to_string(&one.note))),
             many => self.toast(format!("Saved {} web pages", many.len())),
+        }
+        for (file, request) in &report.requests {
+            self.clip_apply_request(file, request);
         }
         for (file, why) in &report.quarantined {
             let name = file.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();

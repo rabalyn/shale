@@ -246,6 +246,17 @@ cannot use are shown with the reason in Settings → Search, and read as `f`, `m
 | `import_leave_out_quoted` | off | Settings → Import, "Leave out quoted mails": the start value of the box of the same name in the Import dialog; an imported e-mail keeps only the text its sender wrote, not the earlier mails it quotes |
 | `pandoc_path` | empty (search `PATH`, then `/opt/homebrew/bin`, `/usr/local/bin`, `/usr/bin`, and on Windows `%LOCALAPPDATA%\Pandoc` and `%ProgramFiles%\Pandoc`) | Settings → Import, "pandoc program" (the Word export looks for pandoc the same way) |
 
+## Web clipper
+
+The clip target: where web pages saved with the browser extension become notes. One table, `clipper` (`[clipper]` in the settings file); global,
+never written into a vault. Settings → Import → Web clipper changes it, and so does the browser extension (it only asks, and Shale applies the request).
+
+| Setting | Default | What it does |
+| --- | --- | --- |
+| `clipper.vault` | left out (the vault opened last) | the folder of the clip vault, one of the known vaults, picked in the Settings window by the vault's name; a vault that Shale forgot (Close) stays set and is shown as "missing", and clips wait until another is picked or the vault is known again |
+| `clipper.folder` | `Clips` | the folder in the clip vault; no `..`, no drive, not empty; changed when the field is left |
+| `clipper.rev` | 0 | counts every change of the clip target; the browser extension asks for a change with the number it last saw, and a request on an old number is dropped |
+
 To set it up: install pandoc (Linux `sudo pacman -S pandoc-cli` or `sudo apt install pandoc`, macOS `brew install pandoc`,
 Windows `winget install JohnMacFarlane.Pandoc`), tick the box and press Check again. The export of a note to Word (the note's ⋯ menu) needs pandoc too, but not the box.
 

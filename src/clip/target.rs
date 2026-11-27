@@ -6,9 +6,6 @@ use crate::known_vaults::{canonical, KnownVaults};
 use serde_json::{json, Value};
 use std::path::{Path, PathBuf};
 
-/// The folder in the clip vault when the settings name none (CLIP-057).
-const DEFAULT_FOLDER: &str = "Clips";
-
 /// A vault's own settings are small; a file larger than this is not read.
 const MAX_SETTINGS: u64 = 4 * 1024 * 1024;
 
@@ -78,18 +75,17 @@ pub fn import_target(config: Option<&Path>) -> Option<super::import::Target> {
 
 fn locate(config: Option<&Path>) -> (View, Option<PathBuf>) {
     let text = config.and_then(|p| crate::fsutil::read_to_string(p).ok()).unwrap_or_default();
-    let known = crate::config::Config::parse_text(&text).map(|(c, _newer)| c.vaults).unwrap_or_default();
-    let clipper = text.parse::<toml::Table>().ok().and_then(|t| t.get("clipper").and_then(toml::Value::as_table).cloned()).unwrap_or_default();
-    let rev = clipper.get("rev").and_then(toml::Value::as_integer).and_then(|n| u64::try_from(n).ok()).unwrap_or(0);
-    let folder = clipper.get("folder").and_then(toml::Value::as_str).filter(|f| !f.is_empty()).unwrap_or(DEFAULT_FOLDER).to_string();
+    let cfg = crate::config::Config::parse_text(&text).map(|(c, _newer)| c).unwrap_or_default();
+    let known = cfg.vaults;
     // unset: the vault opened last, the first of the known vaults (CLIP-057)
-    let path: Option<PathBuf> = clipper.get("vault").and_then(toml::Value::as_str).filter(|v| !v.is_empty()).map(PathBuf::from).or_else(|| known.entries().first().map(|e| e.path.clone()));
+    let path = cfg.clipper.vault_path(&known);
+    let folder = cfg.clipper.folder().to_string();
     let target = path.as_deref().map(|p| Target { vault: vault_ref(&known, p), folder, missing: !known.contains(p) });
     let show = match &target {
         Some(t) if !t.missing => path.as_deref().is_none_or(show_import_dialog),
         _ => true,
     };
-    (View { target, rev, show_import_dialog: show, vaults: known.entries().iter().map(|e| vault_ref(&known, &e.path)).collect() }, path)
+    (View { target, rev: cfg.clipper.rev, show_import_dialog: show, vaults: known.entries().iter().map(|e| vault_ref(&known, &e.path)).collect() }, path)
 }
 
 impl View {
