@@ -1,9 +1,7 @@
 //! `sync now` (CLI-034) and `sync status` (CLI-024): the sync of SYNC-013 run from the command
 //! line under the vault lock, and what a sync would do, read without a git lock (CLI-014).
 
-use super::lock::VaultLock;
 use super::{Ctx, Failure, Outcome};
-use crate::cli::exit::Exit;
 use crate::gitsync::{self, TreeLock};
 use serde_json::json;
 
@@ -19,16 +17,7 @@ pub fn now(ctx: &Ctx) -> Result<Outcome, Failure> {
     if !gitsync::is_repo(&vault) {
         return Err(Failure::failed(format!("{} is not a git repository: there is nothing to sync.", vault.display())));
     }
-    let lock_failed = |e: std::io::Error| Failure::failed(format!("the lock of the vault could not be taken: {e}"));
-    let mut lock = VaultLock::acquire(&ctx.env.data_dir, &vault, false, None).map_err(lock_failed)?;
-    if lock.is_none() {
-        if !ctx.global.wait {
-            return Err(Failure::new(Exit::Busy, format!("{} is in use: a Shale window has it open or another sync of it runs. Use --wait to wait for it.", vault.display())));
-        }
-        (ctx.say)("the vault is in use; waiting for it");
-        lock = VaultLock::acquire_until_cancelled(&ctx.env.data_dir, &vault, false, &ctx.cancel).map_err(lock_failed)?;
-    }
-    let Some(lock) = lock else { return Err(Failure::new(Exit::Interrupted, "interrupted while waiting for the vault")) };
+    let lock = ctx.exclusive_lock(&vault)?;
     let settings = crate::vault_state::load::<crate::vault_state::VaultSettings>(&crate::vault_state::VaultData::settings_path(&vault)).value.sync;
     let opts = gitsync::Options { commit_prefix: settings.commit_prefix, commit_suffix: settings.commit_suffix, host: gitsync::host_name(), stamp: gitsync::stamp_now() };
     (ctx.say)(&format!("syncing {}", vault.display()));

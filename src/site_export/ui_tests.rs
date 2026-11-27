@@ -125,7 +125,7 @@ fn site_058_the_page_counts_the_notes_the_rules_choose_and_a_button_lists_the_sa
     assert!(!t.shows("Hidden.md"));
     // the same notes, in the same order, as the dry run of the command
     let (mut out, mut err) = (Vec::new(), Vec::new());
-    crate::site_export::cli::export(&crate::site_export::cli::Args { vault: t.f.dir.clone(), out: t.f.root.join("site"), dry_run: true }, &[], &mut out, &mut err).unwrap();
+    crate::site_export::cli::export(&crate::site_export::cli::Args { vault: t.f.dir.clone(), out: t.f.root.join("site"), dry_run: true }, &[], false, &mut out, &mut err).unwrap();
     let dry: Vec<String> = String::from_utf8(out).unwrap().lines().filter_map(|l| l.strip_prefix("note ")).map(|l| l.split(" -> ").next().unwrap().to_string()).collect();
     let listed: Vec<String> = t.app.publish_chosen().iter().map(|p| crate::vault::rel_to_string(p)).collect();
     assert_eq!(listed, dry);

@@ -1,17 +1,33 @@
-//! `vault check` (CLI-022, VAULT-028): the names that would break on another system.
+//! `vault check` (CLI-022, VAULT-028) and `vault check --fix` (CLI-032): the names that would break
+//! on another system, and renaming them through the routine of VAULT-016.
 
 use super::{Ctx, Failure, Outcome};
 use crate::cli::exit::Exit;
+use crate::cli::parse::Invocation;
+use crate::vault_check::Finding;
 use serde_json::json;
+use std::path::Path;
 
-/// List the findings of the check; ends 0 with none and 3 (partly done) with findings.
-pub fn check(ctx: &Ctx) -> Result<Outcome, Failure> {
+fn rel(p: &Path) -> String {
+    p.to_string_lossy().replace('\\', "/")
+}
+
+/// List the findings of the check; ends 0 with none and 3 (partly done) with findings. With `--fix`
+/// the names are renamed under the exclusive vault lock (CLI-013, CLI-032).
+pub fn check(inv: &Invocation, ctx: &Ctx) -> Result<Outcome, Failure> {
     let vault = ctx.vault(None)?;
+    let fix = inv.flag("fix");
+    // a rename takes the lock before it looks, so that no window opens the vault between the two
+    let lock = if fix { Some(ctx.exclusive_lock(&vault)?) } else { None };
     let findings = crate::vault_check::check(&vault, &ctx.cancel).map_err(|e| match e.kind() {
         std::io::ErrorKind::Interrupted => Failure::new(Exit::Interrupted, "interrupted"),
         _ => Failure::failed(format!("could not read {}: {e}", vault.display())),
     })?;
-    let rel = |p: &std::path::Path| p.to_string_lossy().replace('\\', "/");
+    if fix {
+        let outcome = rename_all(ctx, &vault, &findings);
+        drop(lock);
+        return outcome;
+    }
     let mut text = String::new();
     for f in &findings {
         let slash = if f.is_dir { "/" } else { "" };
@@ -29,8 +45,53 @@ pub fn check(ctx: &Ctx) -> Result<Outcome, Failure> {
     Ok(Outcome { failed, exit: Some(exit), ..Outcome::new(text, json!({ "vault": vault, "findings": listed })) })
 }
 
+/// Rename what the check found, the deepest first so that a path above stays where it was, each to
+/// its proposed name or the next free one (as the window's "Rename all" does). Ends 3 when a name could
+/// not be fixed (no name fits, or the rename failed).
+fn rename_all(ctx: &Ctx, vault: &Path, findings: &[Finding]) -> Result<Outcome, Failure> {
+    let mut v = crate::vault::Vault::open(vault).map_err(|e| Failure::failed(format!("could not open {}: {e}", vault.display())))?;
+    let mut todo: Vec<&Finding> = findings.iter().collect();
+    todo.sort_by_key(|f| std::cmp::Reverse(f.rel.components().count()));
+    let (mut text, mut renamed, mut failed, mut links) = (String::new(), Vec::new(), Vec::new(), 0);
+    for f in todo {
+        if ctx.cancel.is_cancelled() {
+            return Err(Failure::new(Exit::Interrupted, "interrupted"));
+        }
+        let shown = rel(&f.rel);
+        let Some(proposed) = f.proposed.as_deref() else {
+            text.push_str(&format!("{shown}: no name fits; shorten the folders above it\n"));
+            failed.push(shown);
+            continue;
+        };
+        let parent = f.rel.parent().unwrap_or(Path::new(""));
+        let taken: std::collections::HashSet<String> = std::fs::read_dir(vault.join(parent)).map(|d| d.flatten().map(|e| crate::vault::name_key(&e.file_name().to_string_lossy())).collect()).unwrap_or_default();
+        let name = crate::vault_check::free_name(proposed, f.is_dir, |n| taken.contains(&crate::vault::name_key(n)));
+        let to = parent.join(&name);
+        match v.rename(&f.rel, &to, ctx.env.config.update_links_on_rename) {
+            Ok(done) => {
+                links += done.changed.len();
+                text.push_str(&format!("{shown} -> {}\n", rel(&to)));
+                renamed.push(json!({ "from": shown, "to": rel(&to) }));
+            }
+            Err(e) => {
+                text.push_str(&format!("{shown}: not renamed: {e}\n"));
+                failed.push(shown);
+            }
+        }
+    }
+    let n = renamed.len();
+    text.push_str(&format!("Renamed {n} {}", if n == 1 { "file or folder" } else { "files and folders" }));
+    if links > 0 {
+        text.push_str(&format!(", updated links in {links} file(s)"));
+    }
+    text.push('.');
+    let exit = if failed.is_empty() { Exit::Done } else { Exit::Partly };
+    Ok(Outcome { failed, exit: Some(exit), ..Outcome::new(text, json!({ "vault": vault, "renamed": renamed, "linksUpdated": links })) })
+}
+
 #[cfg(test)]
 mod tests {
+    use crate::actions::lock::VaultLock;
     use crate::actions::test_support::{cli, env};
 
     // spec: CLI-022
@@ -66,5 +127,69 @@ mod tests {
         let mut e = env(&d);
         e.cwd = vault.join("Sub");
         assert_eq!(cli(&["vault", "check"], e).0, 3);
+    }
+
+    // spec: CLI-032, VAULT-016, CLI-013
+    #[test]
+    fn cli_032_fix_renames_through_the_link_routine_under_the_exclusive_vault_lock() {
+        let d = test_dir::TestDir::new("cli-vault-fix");
+        std::fs::create_dir_all(d.join("v/.shale")).unwrap();
+        let vault = d.join("v");
+        let at = vault.to_str().unwrap();
+        // a note with a name Windows refuses (a colon), and a note that links to it
+        std::fs::write(vault.join("Plan: draft.md"), "text\n").unwrap();
+        std::fs::write(vault.join("Index.md"), "see [[Plan: draft]]\n").unwrap();
+        // a window has the vault open: busy, nothing renamed
+        let window = VaultLock::acquire(&d.join("data"), &vault, true, None).unwrap().unwrap();
+        let (code, out, err) = cli(&["vault", "check", "--fix", "--vault", at], env(&d));
+        assert_eq!((code, out.as_str()), (6, ""));
+        assert!(err.contains("is in use") && err.contains("--wait"), "{err}");
+        assert!(vault.join("Plan: draft.md").exists());
+        drop(window);
+        // --dry-run is not offered
+        assert_eq!(cli(&["vault", "check", "--fix", "--dry-run", "--vault", at], env(&d)).0, 2);
+        let (code, out, err) = cli(&["vault", "check", "--fix", "--json", "--vault", at], env(&d));
+        assert_eq!(code, 0, "{err}");
+        let doc: serde_json::Value = serde_json::from_str(&out).unwrap();
+        let o = &doc["result"]["outcome"];
+        assert_eq!(o["renamed"].as_array().unwrap().len(), 1, "{out}");
+        assert_eq!(o["renamed"][0]["from"], "Plan: draft.md");
+        let to = o["renamed"][0]["to"].as_str().unwrap().to_string();
+        assert!(vault.join(&to).is_file() && !vault.join("Plan: draft.md").exists(), "{to}");
+        // the link follows the file (VAULT-016)
+        let index = std::fs::read_to_string(vault.join("Index.md")).unwrap();
+        assert!(!index.contains("Plan: draft") && index.contains(to.trim_end_matches(".md")), "{index}");
+        assert_eq!(o["linksUpdated"], 1);
+        // nothing is left to fix
+        let (code, out, _) = cli(&["vault", "check", "--fix", "--vault", at], env(&d));
+        assert_eq!((code, out.as_str()), (0, "Renamed 0 files and folders.\n"));
+    }
+
+    // spec: CLI-032
+    #[test]
+    fn cli_032_a_path_that_is_too_long_is_fixed_by_a_shorter_name_and_a_failed_rename_is_partly_done() {
+        let d = test_dir::TestDir::new("cli-vault-fix-deep");
+        std::fs::create_dir_all(d.join("v/.shale")).unwrap();
+        let folders = ["a".repeat(100), "b".repeat(100)].join("/");
+        std::fs::create_dir_all(d.join("v").join(&folders)).unwrap();
+        let long = format!("{}.md", "x".repeat(60));
+        std::fs::write(d.join("v").join(&folders).join(&long), "x").unwrap();
+        let at = d.join("v");
+        let (code, out, err) = cli(&["vault", "check", "--fix", "--json", "--vault", at.to_str().unwrap()], env(&d));
+        assert_eq!(code, 0, "{out}{err}");
+        let doc: serde_json::Value = serde_json::from_str(&out).unwrap();
+        let to = doc["result"]["outcome"]["renamed"][0]["to"].as_str().unwrap();
+        assert!(to.len() <= 240 && at.join(to).is_file() && !at.join(&folders).join(&long).exists(), "{to}");
+        // a rename that fails (the target is a folder that cannot be made: the file is gone meanwhile) is partly done
+        let long2 = format!("{}.md", "y".repeat(210));
+        std::fs::write(at.join(&long2), "y").unwrap();
+        let findings = crate::vault_check::check(&at, &crate::busy::Cancel::default()).unwrap();
+        assert_eq!(findings.len(), 1);
+        std::fs::remove_file(at.join(&long2)).unwrap();
+        let (world, global, say) = (env(&d), crate::cli::parse::Global::default(), |_: &str| {});
+        let ctx = crate::actions::Ctx { env: &world, global: &global, say: &say, cancel: Default::default() };
+        let done = super::rename_all(&ctx, &at, &findings).unwrap();
+        assert_eq!((done.exit(), done.failed.len()), (crate::cli::exit::Exit::Partly, 1), "{}", done.text);
+        assert!(done.text.contains("not renamed"), "{}", done.text);
     }
 }

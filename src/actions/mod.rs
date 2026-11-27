@@ -4,9 +4,11 @@
 //! returns what it did; printing it and the exit code are the CLI's (`cli/mod.rs`).
 
 mod export;
+mod import;
 pub mod lock;
+pub mod mail;
 mod sync;
-mod update;
+pub mod update;
 mod vault;
 
 use crate::busy::Cancel;
@@ -39,6 +41,10 @@ pub struct Env {
     pub update_source: Source,
     /// the vault the running Shale has open (CLI-004): none until a command can ask it
     pub running_vault: Option<PathBuf>,
+    /// how this program was installed and where a download goes; none: found from the running program (CLI-033)
+    pub installing: Option<update::Installing>,
+    /// the mail store of this device and how an account connects (CLI-025)
+    pub mail: mail::MailWorld,
 }
 
 impl Env {
@@ -56,6 +62,8 @@ impl Env {
             updates_off: crate::update::env_off(std::env::var(crate::update::ENV).ok().as_deref()),
             update_source: Source::github(),
             running_vault: None,
+            installing: None,
+            mail: mail::MailWorld::real(),
         }
     }
 }
@@ -77,6 +85,39 @@ impl Ctx<'_> {
             crate::cli::vault::NoVault::NotAFolder(_) => Failure::failed(e.message()),
             crate::cli::vault::NoVault::None => Failure::usage(e.message()),
         })
+    }
+
+    /// The vault lock, exclusive (CLI-013): a window that has the vault open, or another command that changes it, holds it, and the
+    /// command ends with exit 6, or with `--wait` waits for it.
+    pub fn exclusive_lock(&self, vault: &Path) -> Result<lock::VaultLock, Failure> {
+        let lock_failed = |e: std::io::Error| Failure::failed(format!("the lock of the vault could not be taken: {e}"));
+        let mut lock = lock::VaultLock::acquire(&self.env.data_dir, vault, false, None).map_err(lock_failed)?;
+        if lock.is_none() {
+            if !self.global.wait {
+                return Err(Failure::new(Exit::Busy, format!("{} is in use: a Shale window has it open or another command of it runs. Use --wait to wait for it.", vault.display())));
+            }
+            (self.say)("the vault is in use; waiting for it");
+            lock = lock::VaultLock::acquire_until_cancelled(&self.env.data_dir, vault, false, &self.cancel).map_err(lock_failed)?;
+        }
+        lock.ok_or_else(|| Failure::new(Exit::Interrupted, "interrupted while waiting for the vault"))
+    }
+
+    /// `instance.lock` of the user (CLI-014), for a command that changes per-user state (`what`: the mail store, the program). A
+    /// running Shale holds it: exit 6, or a wait with `--wait`. Until the command goes to the window (CLI-035) that is all there is.
+    pub fn instance_lock(&self, what: &str) -> Result<std::fs::File, Failure> {
+        let lock_failed = |e: std::io::Error| Failure::failed(format!("the lock of Shale could not be taken: {e}"));
+        loop {
+            if let Some(lock) = crate::instance::acquire(&self.env.data_dir, std::time::Duration::ZERO).map_err(lock_failed)? {
+                return Ok(lock);
+            }
+            if !self.global.wait {
+                return Err(Failure::new(Exit::Busy, format!("a Shale window is running: it holds {what}. Do it in the window, close it first, or use --wait to wait for it.")));
+            }
+            if self.cancel.is_cancelled() {
+                return Err(Failure::new(Exit::Interrupted, "interrupted while waiting for Shale"));
+            }
+            std::thread::sleep(std::time::Duration::from_millis(100));
+        }
     }
 
     /// `path` as typed, made absolute from the folder of the command.
@@ -140,13 +181,25 @@ pub fn run(inv: &Invocation, ctx: &Ctx) -> Result<Outcome, Failure> {
     match inv.command.id {
         "export.site" => export::site(inv, ctx),
         "export.pdf" => export::pdf(inv, ctx),
+        "export.docx" => export::docx(inv, ctx),
         "publish.site" => export::publish(inv, ctx),
-        "vault.check" => vault::check(ctx),
+        "vault.check" => vault::check(inv, ctx),
+        "import.files" => import::files(inv, ctx),
+        "mail.fetch" => mail::fetch(inv, ctx),
+        "completions" => completions(inv),
         "update.check" => update::check(ctx),
+        "update.install" => update::install(ctx),
         "sync.now" => sync::now(ctx),
         "sync.status" => sync::status(ctx),
         other => Err(Failure::failed(format!("{other} has no action"))),
     }
+}
+
+/// `completions <shell>` (CLI-027): the completion script, made from the table, as the result on stdout.
+fn completions(inv: &Invocation) -> Result<Outcome, Failure> {
+    let shell = inv.arg(0).unwrap_or_default();
+    let script = crate::cli::completions::script(shell).ok_or_else(|| Failure::usage(format!("completions: {shell:?} is not a shell with a script; the shells are {}", crate::cli::completions::SHELLS.join(", "))))?;
+    Ok(Outcome::new(script.trim_end(), serde_json::json!({ "shell": shell, "script": script })))
 }
 
 /// The standard-error stream of a core that writes `shale: warning: …` and `shale: <step>` lines
@@ -193,7 +246,19 @@ pub(crate) mod test_support {
     use super::*;
 
     pub fn env(cwd: &Path) -> Env {
-        Env { cwd: cwd.to_path_buf(), config: Config::default(), git: Git::default(), base: cwd.join("device-local"), data_dir: cwd.join("data"), window: None, updates_off: false, update_source: Source::github(), running_vault: None }
+        Env {
+            cwd: cwd.to_path_buf(),
+            config: Config::default(),
+            git: Git::default(),
+            base: cwd.join("device-local"),
+            data_dir: cwd.join("data"),
+            window: None,
+            updates_off: false,
+            update_source: Source::github(),
+            running_vault: None,
+            installing: None,
+            mail: mail::MailWorld { root: cwd.join("mail"), factory: crate::mail::imap_sync::real_factory() },
+        }
     }
 
     /// A git without the settings of this computer, branch `main` (as the git tests have it).

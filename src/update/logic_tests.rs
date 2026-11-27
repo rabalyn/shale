@@ -596,11 +596,11 @@ fn upd_016_a_failed_second_rename_of_a_swap_puts_the_old_version_back_even_when_
 
 // ---------------------------------------------------------------- the whole way, against a pretend GitHub
 
-const OLD_PROGRAM: &[u8] = b"#!/bin/sh\necho old\n";
-const NEW_PROGRAM: &[u8] = b"#!/bin/sh\necho new\n";
+pub(crate) const OLD_PROGRAM: &[u8] = b"#!/bin/sh\necho old\n";
+pub(crate) const NEW_PROGRAM: &[u8] = b"#!/bin/sh\necho new\n";
 
 /// The Linux download of a version: the program, the real `install.sh` and some files.
-fn tarball(program: &[u8]) -> Vec<u8> {
+pub(crate) fn tarball(program: &[u8]) -> Vec<u8> {
     tar_gz(&[
         tar_entry("shale/", b'5', b""),
         tar_entry("shale/shale", b'0', program),
@@ -616,7 +616,7 @@ fn pretend_backend(github: &FakeGithub, staging: &Path) -> Backend {
 }
 
 /// A portable folder: the old program, `install.sh` next to it and an old README.
-fn portable(tag: &str) -> (test_dir::TestDir, InstallKind) {
+pub(crate) fn portable(tag: &str) -> (test_dir::TestDir, InstallKind) {
     let dir = temp(tag);
     std::fs::write(dir.join("shale"), OLD_PROGRAM).unwrap();
     std::fs::write(dir.join("install.sh"), b"old install.sh").unwrap();
