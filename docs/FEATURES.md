@@ -1497,6 +1497,30 @@ key or a passphrase, never looks a key up on the network by itself, and tells yo
   day ago) and then daily, and 2 seconds after you change a setting. It never touches your notes,
   files or mail.
 
+## Notifications
+
+- **One place that says what happened** (#798, ADR-0046): every part of the app that has something to tell posts to one
+  bus. A notification names where it happened (the source, the account, the note, folder or feed, the sender) and a title
+  at most, never what a message says (NOTIF-011 to NOTIF-014). The first source is **Tasks due**: when a vault is opened
+  and when the day changes, the open tasks due today or earlier make one notification, or one "3 tasks due today, 1
+  overdue" for several (NOTIF-071 to NOTIF-075). Calendar reminders, mail and feeds follow.
+- **The bell** in the status bar counts the unread notifications; a click opens the list of the recent ones (newest
+  first, unread in bold; a click on one opens its item and reads it; **Mark all read**, **Clear**). The list is kept on
+  this computer only, for all vaults, 200 entries or 30 days, and is not part of a vault (NOTIF-021 to NOTIF-028).
+  A **banner** in the bottom right corner shows a new notification for 8 seconds; a click opens the item, the × dismisses
+  the banner only (NOTIF-031 to NOTIF-034).
+
+  ![The list of notifications](userguide/z_media/screenshots/notifications.png)
+  ![A banner](userguide/z_media/screenshots/notification-banner.png)
+
+- **Not too many**: a source can be switched off in **Settings → Notifications** and given a quiet time ("at most every N
+  minutes"); what arrives in the quiet time is held and becomes one notification per place. An item that was notified
+  before is not notified again, and one for a place that is open in the active tab of the focused window is dropped
+  (NOTIF-003 to NOTIF-009, NOTIF-061 to NOTIF-065).
+- **Keys** (definable): Ctrl+Shift+N opens the newest unread notification, Ctrl+Shift+X the next unread one (it cycles),
+  Ctrl+Shift+R dismisses all. An item opens in the open tab of its view when there is one, else in a new tab
+  (NOTIF-041, NOTIF-042, NOTIF-051 to NOTIF-054).
+
 ## Updates
 
 - **Settings → Updates** (#421, ADR-0023): Shale looks on GitHub for a newer release a short while after it starts and
@@ -1781,6 +1805,7 @@ The user guide's [glossary](userguide/Glossary.md) lists every feature from A to
 | Ctrl+O | Quick switcher (find or create a note) |
 | Ctrl+E | Edit / reading view |
 | Ctrl+, | Settings |
+| Ctrl+Shift+N / Ctrl+Shift+X / Ctrl+Shift+R | Notifications: open the newest unread one / the next unread one (cycles) / dismiss all (definable; see Notifications) |
 | Ctrl+Shift+D | Data usage: what Shale keeps on disk, and its caches |
 | Ctrl+Shift+Y | Keymap: the keyboard drawn with every shortcut, by system and layer of modifiers (a main-area tab, also the keyboard icon of the ribbon; the same keyboard is in Settings → Keybindings → Keyboard). Change on a key goes to its row. Definable (macOS: Cmd+Shift+Y) |
 | Ctrl+Shift+PageUp / Ctrl+Shift+PageDown | Previous / next message of the thread of the note (the mails with the same thread-id, by date; nothing happens at the ends, without a thread or in a dialog) |

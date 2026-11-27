@@ -393,6 +393,8 @@ mod tests {
             if let Some(view) = k("view") {
                 let known = [
                     "tasks",
+                    "notifications",
+                    "notification-banner",
                     "graph",
                     "unlinked",
                     "boards",

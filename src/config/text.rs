@@ -209,6 +209,10 @@ const DESCRIPTIONS: &[(&str, &str)] = &[
     ("updates.skipped_version", "The version you chose Skip this version for; it is not announced again (empty: none)."),
     ("updates.last_check", "When the last check for a new release succeeded, in seconds since 1970 (0: never)."),
     ("updates.install_on_start", "A downloaded version that is installed at the next start (empty: none)."),
+    ("notifications", "The notification center (the bell in the status bar): which sources tell you that something happened, and how often. A notification names where it happened, never what a message says."),
+    ("notifications.tasks", "Open tasks that are due today or overdue."),
+    ("notifications.tasks.enabled", "Notify about tasks that are due today or overdue (true) or not (false). Looked at once when a vault is opened and once a day."),
+    ("notifications.tasks.min_minutes", "The least time between two notifications about tasks, in minutes (0 to 1440). Tasks that come in sooner are held and become one notification; 0 notifies every time."),
     ("keybindings", "Keys you changed: the id of an action and its keys. An empty list unbinds the action; an action not listed keeps its default."),
     ("keybindings.*", "The keys of this action, such as [\"Ctrl+Shift+P\"]; an empty list leaves the action without a key."),
 ];
