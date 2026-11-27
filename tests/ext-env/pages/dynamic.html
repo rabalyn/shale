@@ -1,0 +1,24 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <title>Built By Script</title>
+</head>
+<body>
+  <div id="root"></div>
+  <script>
+    // nothing of this is in the source of the page: only the live DOM has it (CLIP-018)
+    const root = document.getElementById("root");
+    const p = document.createElement("p");
+    p.textContent = "TEXT-BUILT-BY-SCRIPT";
+    root.appendChild(p);
+    const host = document.createElement("div");
+    host.attachShadow({ mode: "open" }).innerHTML = "<p>OPEN-SHADOW-TEXT</p><slot></slot>";
+    host.innerHTML = "<em>SLOTTED-TEXT</em>";
+    root.appendChild(host);
+    const closed = document.createElement("div");
+    closed.attachShadow({ mode: "closed" }).innerHTML = "<p>CLOSED-SHADOW-TEXT</p>";
+    root.appendChild(closed);
+  </script>
+</body>
+</html>

@@ -2,6 +2,7 @@
 # Tests the retry of `.forgejo/scripts/env-tests.sh tex-suite` (spec DEV-011, DEV-035, #327): a fake `cargo`
 # prints what each run of the tex_env suite says, a fake `tex-env.sh` records what is asked of it.
 # It also tests that `suites` picks forgejo_env for the sync wizard, the git credentials, the publish of a vault and tests/forgejo-env (SYNC-066, SITE-062).
+# It also tests the extension suite (extension_env, CLIP-016 to CLIP-031): `suites` names it for extension/ and tests/ext-env/, `run` sets up and runs it without cargo.
 #   bash scripts/test-env-tests.sh
 set -u
 SCRIPT="$(cd "$(dirname "$0")/.." && pwd)/.forgejo/scripts/env-tests.sh"
@@ -144,6 +145,8 @@ suites_case "the SMB storage checks" "smb_fuse_env" src/netshare_env_tests.rs
 suites_case "the atomic save code" "smb_fuse_env" src/fsutil.rs
 suites_case "the vault code" "smb_fuse_env" src/vault.rs
 suites_case "the Samba environment" "smb_fuse_env" tests/smb-env/smb-env.sh
+suites_case "the extension" "extension_env" extension/background.js
+suites_case "the extension's test environment" "extension_env" tests/ext-env/lib.mjs
 suites_case "the NFS environment needs none (kernel mount, by hand)" "" tests/nfs-env/nfs-env.sh
 suites_case "the CI workflow runs all five" "$ALL" .forgejo/workflows/ci.yml
 suites_case "env-tests.sh itself runs all five" "$ALL" .forgejo/scripts/env-tests.sh
@@ -224,6 +227,30 @@ run_case "tex_install and tex_import ask for the image, and run on top of the li
   "SHALE_ENV_TESTS_SUITES=mail_env" SHALE_ENV_TESTS_TEX_INSTALL=yes SHALE_ENV_TESTS_TEX_IMPORT=yes
 run_case "the refresh flag reaches the image build" \
   "$WARM,tex build --refresh,$TEX_RUN" "SHALE_ENV_TESTS_SUITES=tex_env" SHALE_ENV_TESTS_TEX_REFRESH=yes
+# the extension suite (CLIP-016 to CLIP-031): `ext-env.sh setup`, then `ext-env.sh test`; no cargo, no stack, so no warm-up either
+cat > "$TMP/runbin/ext-env.sh" <<'ENVSH'
+#!/bin/sh
+echo "ext $*" >> "$SCENARIO/calls"
+if [ "$1" = test ]; then
+  echo "TAP version 13"
+  echo "# tests 3"
+  echo "# pass ${FAKE_EXT_PASS:-3}"
+  echo "# fail ${FAKE_EXT_FAIL:-0}"
+  [ "${FAKE_EXT_FAIL:-0}" = 0 ]
+fi
+ENVSH
+chmod +x "$TMP/runbin/ext-env.sh"
+export SHALE_EXT_ENV_SH="$TMP/runbin/ext-env.sh"
+run_case "an extension list runs the environment's setup and its tests, and neither a stack nor cargo" \
+  "ext setup,ext test" "SHALE_ENV_TESTS_SUITES=extension_env"
+run_case "the extension suite runs beside another one and the warm-up is for the other" \
+  "$WARM,$MAIL_DOWN,$MAIL_UP,$MAIL_RUN,$MAIL_DOWN,ext setup,ext test" "SHALE_ENV_TESTS_SUITES=mail_env extension_env"
+# a failing extension test fails the suite, a run with no passed test too
+mkdir -p "$TMP/x1"
+OUT=$(SCENARIO="$TMP/x1" FAKE_EXT_FAIL=1 sh "$SCRIPT" ext-suite 2>&1); CODE=$?
+if [ "$CODE" = 1 ] && printf '%s' "$OUT" | grep -q "no extension_env test passed, or one failed"; then echo "ok - dev_011: ext-suite: a failed test fails the suite"; else echo "not ok - dev_011: ext-suite failed test (exit $CODE): $OUT"; FAILED=1; fi
+OUT=$(SCENARIO="$TMP/x1" FAKE_EXT_PASS=0 sh "$SCRIPT" ext-suite 2>&1); CODE=$?
+if [ "$CODE" = 1 ]; then echo "ok - dev_011: ext-suite: a run that passed no test fails the suite"; else echo "not ok - dev_011: ext-suite no test (exit $CODE): $OUT"; FAILED=1; fi
 
 # run_fails <name> <needle> [VAR=value…]: `run` fails at once, starting nothing
 run_fails() {

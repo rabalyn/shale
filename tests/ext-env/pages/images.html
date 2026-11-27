@@ -1,0 +1,34 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <title>Images</title>
+  <style>
+    #bg { width: 40px; height: 40px; background-image: url("{{OTHER}}/img/bg-only.png"); }
+  </style>
+</head>
+<body>
+  <p>Pictures of every kind.</p>
+  <p>
+    <img id="same" src="/img/same-origin.png" alt="same origin">
+    <img id="cors" src="{{OTHER}}/img/cors-readable.png" alt="cors readable">
+    <img id="plain" src="{{OTHER}}/img/plain-cross.png" alt="cross origin without cors">
+    <img id="private" src="{{OTHER}}/img/private-cookie.png" alt="needs the cookie">
+    <img id="huge" src="/img/huge-one.png" alt="too big">
+    <img id="data" alt="a data picture" src="data:image/png;base64,{{DATAPNG}}">
+    <img id="hidden" src="{{OTHER}}/img/hidden-image.png" alt="hidden" style="display:none">
+    <img id="missing" src="{{OTHER}}/img/missing-one.png" alt="a picture that never loaded">
+  </p>
+  <div id="bg"></div>
+  <script>
+    // a blob: picture made by the page itself
+    fetch("/img/blob-made.png").then((r) => r.blob()).then((b) => {
+      const i = document.createElement("img");
+      i.id = "blob";
+      i.alt = "a blob picture";
+      i.src = URL.createObjectURL(b);
+      document.body.insertBefore(i, document.getElementById("bg"));
+    });
+  </script>
+</body>
+</html>

@@ -8,8 +8,12 @@
 #       prints the suites the change from <base> to <head> needs, space separated (empty: none):
 #       `smb_fuse_env` for `src/netshare_env_tests.rs`, `src/fsutil.rs`, `src/vault.rs` and `tests/smb-env/` (NET-018),
 #       `calendar::env_tests` for `src/calendar/` and `tests/caldav-env/`, `mail_env` for `src/mail*` and
-#       `tests/mail-env/`, `tex_env` for `src/pdf/tex`, `assets/tex/` and `tests/tex-env/`; all three when
-#       `.forgejo/workflows/ci.yml` or this script changes (all five); scripts/land.sh runs those suites locally
+#       `tests/mail-env/`, `tex_env` for `src/pdf/tex`, `assets/tex/` and `tests/tex-env/`, `extension_env` for `extension/` and
+#       `tests/ext-env/` (the Playwright tests of the browser extension, CLIP-016 to CLIP-031, in the pinned image with no network:
+#       `run` calls `tests/ext-env/ext-env.sh setup`, which fetches the image and the one npm package on the first run only, then
+#       `ext-suite`), not part of the "all" of the CI (the Forgejo runner has not been tried with the Chromium of the image; land.sh runs it
+#       whenever those files change); all five of the others when
+#       `.forgejo/workflows/ci.yml` or this script changes; scripts/land.sh runs those suites locally
 #       (FORGE-011, #447)
 #   env-tests.sh wanted <base> <head>
 #       prints "yes" or "no": whether `suites` names any suite for the same change
@@ -84,6 +88,7 @@ case "${1:-}" in
     if printf '%s\n' "$files" | grep -Eq '^(src/pdf/tex|assets/tex/|tests/tex-env/)'; then out="$out tex_env"; fi
     if printf '%s\n' "$files" | grep -Eq '^(src/gitsync/wizard/|src/gitsync/credentials\.rs|src/gitsync/lfs\.rs|src/site_export/publish|tests/forgejo-env/|tests/askpass)'; then out="$out forgejo_env"; fi
     if printf '%s\n' "$files" | grep -Eq '^(src/netshare_env_tests\.rs|src/fsutil\.rs|src/vault\.rs|tests/smb-env/)'; then out="$out smb_fuse_env"; fi
+    if printf '%s\n' "$files" | grep -Eq '^(extension/|tests/ext-env/)'; then out="$out extension_env"; fi
     echo "${out# }"
     ;;
 
@@ -146,6 +151,18 @@ case "${1:-}" in
     exit 1
     ;;
 
+  ext-suite)
+    # the `extension_env` suite as `run` runs it: the TAP summary of `ext-env.sh test` must name at least one passed test
+    # and no failed one (a run that found no test file "passes" with 0, so that is not enough)
+    ext_sh=${SHALE_EXT_ENV_SH:-tests/ext-env/ext-env.sh}
+    log=$(mktemp)
+    trap 'rm -f "$log"' EXIT
+    sh "$ext_sh" test 2>&1 | tee "$log" || true
+    if grep -Eq '^# pass [1-9][0-9]*$' "$log" && grep -Eq '^# fail 0$' "$log"; then exit 0; fi
+    echo "no extension_env test passed, or one failed" >&2
+    exit 1
+    ;;
+
   run)
     # checked first: a typo must not cost the start of the stacks
     tex_threads=${SHALE_ENV_TESTS_TEX_THREADS:-4}
@@ -155,10 +172,11 @@ case "${1:-}" in
 
     # the suites to run: the list of `suites` (land.sh), unset = all (the tag CI)
     suites=${SHALE_ENV_TESTS_SUITES-calendar::env_tests mail_env tex_env forgejo_env smb_fuse_env}
-    need_caldav=no; need_mail=no; need_tex=no; need_forgejo=no; need_smb=no
+    need_caldav=no; need_mail=no; need_tex=no; need_forgejo=no; need_smb=no; need_ext=no
     for suite in $suites; do
       case $suite in
         smb_fuse_env) need_smb=yes ;;
+        extension_env) need_ext=yes ;;
         calendar::env_tests) need_caldav=yes ;;
         mail_env) need_mail=yes ;;
         forgejo_env) need_forgejo=yes ;;
@@ -185,6 +203,7 @@ case "${1:-}" in
     forgejo_sh=${SHALE_FORGEJO_ENV_SH:-tests/forgejo-env/forgejo-env.sh}
     smb_sh=${SHALE_SMB_ENV_SH:-tests/smb-env/smb-env.sh}
     texenv=${SHALE_TEX_ENV_SH:-tests/tex-env/tex-env.sh}
+    ext_sh=${SHALE_EXT_ENV_SH:-tests/ext-env/ext-env.sh}
 
     # a second `podman info` right after the first can fail where the first worked: trust the
     # engine the detect step found, and let the stacks themselves show a real problem
@@ -198,7 +217,8 @@ case "${1:-}" in
         SHALE_MAIL_ENV_ENGINE=docker
         SHALE_TEX_ENV_ENGINE=docker
         SHALE_SMB_ENV_ENGINE=docker
-        export SHALE_CALDAV_ENV_COMPOSE SHALE_MAIL_ENV_COMPOSE SHALE_FORGEJO_ENV_COMPOSE SHALE_MAIL_ENV_ENGINE SHALE_TEX_ENV_ENGINE SHALE_SMB_ENV_ENGINE
+        SHALE_EXT_ENV_ENGINE=docker
+        export SHALE_CALDAV_ENV_COMPOSE SHALE_MAIL_ENV_COMPOSE SHALE_FORGEJO_ENV_COMPOSE SHALE_MAIL_ENV_ENGINE SHALE_TEX_ENV_ENGINE SHALE_SMB_ENV_ENGINE SHALE_EXT_ENV_ENGINE
         ;;
       *) echo "no container engine is usable here" >&2; exit 1 ;;
     esac
@@ -294,6 +314,9 @@ case "${1:-}" in
     if [ "$need_smb" = yes ]; then start_job up-smb smb_up; stacks="$stacks up-smb"; fi
     prepare=$stacks
     if [ "$need_tex" = yes ]; then start_job tex-build sh "$texenv" build $refresh; prepare="$prepare tex-build"; fi
+    # the extension tests (CLIP-016 to CLIP-031, tests/ext-env/): the pinned image and the one npm package, fetched on the
+    # first run only (`setup` does nothing when both are there); the tests themselves run with no network
+    if [ "$need_ext" = yes ]; then start_job ext-setup sh "$ext_sh" setup; prepare="$prepare ext-setup"; fi
     # shellcheck disable=SC2086 # the names are words
     collect $prepare
     # shellcheck disable=SC2086
@@ -310,15 +333,22 @@ case "${1:-}" in
       echo "the TeX image could not be built" >&2
       exit 1
     fi
+    if [ "$need_ext" = yes ] && [ -n "$(failed_of ext-setup)" ]; then
+      echo "the extension test environment could not be set up (tests/ext-env/ext-env.sh setup)" >&2
+      exit 1
+    fi
 
     # the warm-up (DEV-035, #462): ONE cargo before the suites go at the same time. In a fresh container the toolchain of
     # rust-toolchain.toml is not installed yet, and several cargo calls at once make rustup install it at the same time
     # (they fail renaming the downloaded files); this one installs it and builds the test binary once, so the suites only run it
-    echo "Warming up cargo: cargo test --locked --no-run"
-    if ! cargo test --locked --no-run > "$wd/warmup.log" 2>&1; then
-      cat "$wd/warmup.log"
-      echo "the cargo warm-up (cargo test --locked --no-run) failed: no suite was started" >&2
-      exit 1
+    # (the extension suite needs no cargo)
+    if [ "$suites" != extension_env ]; then
+      echo "Warming up cargo: cargo test --locked --no-run"
+      if ! cargo test --locked --no-run > "$wd/warmup.log" 2>&1; then
+        cat "$wd/warmup.log"
+        echo "the cargo warm-up (cargo test --locked --no-run) failed: no suite was started" >&2
+        exit 1
+      fi
     fi
 
     # one suite as `cargo test` runs it, with the check that it really ran: a filter that matches nothing "passes"
@@ -353,6 +383,11 @@ case "${1:-}" in
           start_job tex_env sh "$0" tex-suite "$tex_threads"
           names="$names tex_env"
           ;;
+        extension_env)
+          # the Playwright tests of the browser extension, in the pinned image with no network (tests/ext-env/)
+          start_job extension_env sh "$0" ext-suite
+          names="$names extension_env"
+          ;;
         tex_install|tex_import) serial="$serial $suite" ;;
         *)
           start_job "$suite" run_suites "$suite"
@@ -385,7 +420,7 @@ case "${1:-}" in
     ;;
 
   *)
-    echo "usage: $0 suites <base> <head> | wanted <base> <head> | install-wanted <base> <head> | import-wanted <base> <head> | detect | tex-suite [threads] | run [podman|docker]" >&2
+    echo "usage: $0 suites <base> <head> | wanted <base> <head> | install-wanted <base> <head> | import-wanted <base> <head> | detect | tex-suite [threads] | ext-suite | run [podman|docker]" >&2
     exit 2
     ;;
 esac
