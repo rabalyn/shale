@@ -9,7 +9,7 @@ place. Back to [[Start here]]; every key is in [[Settings reference]] (`notifica
 
 # What a notification says
 
-A notification says **where** something happened: the source (**Tasks due**, **Calendar reminders**, **Feeds**, **New mail**), the account, the
+A notification says **where** something happened: the source (**Tasks due**, **Calendar reminders**, **Feeds**, **New mail**, **Focus timer**), the account, the
 note, folder or feed, and a title at most (a task's text, cut to 80 characters). It never says what a
 message says, and Shale never writes a message's text, a post's text or decrypted text into the list.
 
@@ -71,6 +71,13 @@ once. With a number the first item comes at once; items that arrive in the quiet
 the items of one place become one notification ("5 tasks due in Tasks"). An item that was notified before
 is not notified again, and nothing is notified for a place that is open in the active tab of the focused window
 (the task list is open: no ping about tasks).
+
+# Focus timer
+
+When a phase of the [[Focus timer]] ends by itself, one notification says which preset it was and what comes next ("Focus
+ended — next: Break", or "Pomodoro 25/5 done" when a preset with a number of rounds is through). A click on it shows the
+timer in the right sidebar. It is notified also when the sound is switched off, and nothing is notified for a phase you
+skip. Switch it off with the **Focus timer** box in Settings → Notifications.
 
 # Feeds
 

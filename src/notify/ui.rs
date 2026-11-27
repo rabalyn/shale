@@ -31,6 +31,7 @@ impl ShaleApp {
                 None => vec![Action::ShowView(View::Calendar)],
             },
             Target::Feed { .. } | Target::FeedPost { .. } => self.feeds_open_actions(target),
+            Target::Timer => vec![Action::ShowFocusTimer],
             // the message when the index still has it, else its folder (NOTIF-043)
             Target::Mail { account, folder, message } => {
                 let open = match self.mail.message_by_id(*message) {

@@ -52,12 +52,14 @@ pub enum Source {
     Tasks,
     Calendar,
     Feeds,
+    /// the end of a phase of the focus timer (FOCUS-016)
+    Timer,
     Mail,
 }
 
 impl Source {
     /// Every source, in the order of the Settings tab.
-    pub const ALL: [Source; 4] = [Source::Tasks, Source::Calendar, Source::Feeds, Source::Mail];
+    pub const ALL: [Source; 5] = [Source::Tasks, Source::Calendar, Source::Feeds, Source::Mail, Source::Timer];
 
     /// The name shown to the person.
     pub fn label(self) -> &'static str {
@@ -65,6 +67,7 @@ impl Source {
             Source::Tasks => "Tasks due",
             Source::Calendar => "Calendar reminders",
             Source::Feeds => "Feeds",
+            Source::Timer => "Focus timer",
             Source::Mail => "New mail",
         }
     }
@@ -75,6 +78,7 @@ impl Source {
             Source::Tasks => "tasks due",
             Source::Calendar => "reminders",
             Source::Feeds => "new posts",
+            Source::Timer => "phase ends",
             Source::Mail => "new mails",
         }
     }
@@ -89,6 +93,7 @@ impl Source {
                 Some(Target::Mail { account, folder, .. } | Target::MailFolder { account, folder }) => Target::MailFolder { account: account.clone(), folder: folder.clone() },
                 _ => Target::Tasks,
             },
+            Source::Timer => Target::Timer,
         }
     }
 
@@ -98,6 +103,7 @@ impl Source {
             Source::Tasks => cfg.tasks,
             Source::Calendar => cfg.calendar,
             Source::Feeds => cfg.feeds,
+            Source::Timer => cfg.timer,
             Source::Mail => cfg.mail,
         }
     }
@@ -133,12 +139,13 @@ pub struct NotifyConfig {
     pub tasks: SourcePolicy,
     pub calendar: SourcePolicy,
     pub feeds: SourcePolicy,
+    pub timer: SourcePolicy,
     pub mail: SourcePolicy,
 }
 
 impl Default for NotifyConfig {
     fn default() -> Self {
-        NotifyConfig { tasks: SourcePolicy::on(0), calendar: SourcePolicy::on(0), feeds: SourcePolicy::on(60), mail: SourcePolicy::on(15) }
+        NotifyConfig { tasks: SourcePolicy::on(0), calendar: SourcePolicy::on(0), feeds: SourcePolicy::on(60), mail: SourcePolicy::on(15), timer: SourcePolicy::on(0) }
     }
 }
 
@@ -176,6 +183,8 @@ pub enum Target {
     Feed { account: String, feed: String },
     /// one post of a feed, looked up again in the feed when it is opened (NOTIF-044)
     FeedPost { account: String, feed: String, post: String },
+    /// the focus timer's widget (FOCUS-016)
+    Timer,
     /// a mail: its account's id, its folder as the server spells it, and its local id in the index
     Mail { account: String, folder: String, message: i64 },
     /// the folder of a bundle of mails
@@ -506,6 +515,8 @@ fn showing(app: &ShaleApp, inc: &Incoming) -> bool {
         // the Feeds tab of that feed in the active tab shows its new posts (NOTIF-044)
         (Target::Feed { account, feed } | Target::FeedPost { account, feed, .. }, View::Social(Some(f))) => f.account == *account && f.feed == *feed,
         (Target::Mail { account, folder, .. } | Target::MailFolder { account, folder }, View::Mail) => app.mail.shows_folder(account, folder),
+        // the timer is never "showing" in a tab: the break overlay and the status bar item are no
+        // reason to keep the end of a phase from being told (FOCUS-016)
         _ => false,
     }
 }

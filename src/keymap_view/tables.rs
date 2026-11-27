@@ -75,6 +75,8 @@ pub const SHORT: &[(&str, &str)] = &[
     ("global.thread_previous", "Prev in thread"),
     ("global.thread_next", "Next in thread"),
     ("global.thread_overview", "Thread overview"),
+    ("global.focus_toggle", "Focus timer"),
+    ("global.focus_skip", "Focus: skip"),
     ("global.sidebar_left", "Left sidebar"),
     ("global.sidebar_right", "Right sidebar"),
     ("note.code", "Inline code"),

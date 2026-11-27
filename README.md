@@ -360,6 +360,7 @@ The user guide's [glossary](docs/userguide/Glossary.md) lists every feature from
 | Ctrl+Shift+Y | Keymap: the keyboard drawn with every shortcut, by system and layer of modifiers (a main-area tab, also the keyboard icon of the ribbon; the same keyboard is in Settings → Keybindings → Keyboard). Change on a key goes to its row. Definable (macOS: Cmd+Shift+Y) |
 | Ctrl+Shift+PageUp / Ctrl+Shift+PageDown | Previous / next message of the thread of the note (the mails with the same thread-id, by date; nothing happens at the ends, without a thread or in a dialog) |
 | Ctrl+Shift+T | Thread overview: opens the Thread view in the right sidebar and gives it the keyboard (↑ ↓ move, Enter jumps, Esc returns to the note) |
+| Ctrl+Shift+P / Ctrl+Shift+S | Focus timer: start the chosen preset, pause or go on / skip the phase that is on (Esc skips a break while the overlay is up) |
 | F1 | Open the user guide (built into Shale, unpacked into its data folder and opened as a vault) |
 | Click on a link | Open it (or create it if it's red) |
 | Ctrl+click on a link | Put the cursor in it so you can edit it (you can swap this in Settings) |

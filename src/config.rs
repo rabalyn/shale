@@ -474,6 +474,9 @@ pub struct Config {
     /// What Shale does about new releases (UPD-001).
     #[serde(deserialize_with = "lenient")]
     pub updates: crate::update::UpdateConfig,
+    /// The focus timer: its sound and its presets of work and break phases (FOCUS-001).
+    #[serde(deserialize_with = "lenient")]
+    pub focus_timer: crate::focus_timer::FocusTimerConfig,
     /// Which sources of the notification center notify, and how often (NOTIF-061 to NOTIF-064).
     #[serde(deserialize_with = "lenient")]
     pub notifications: crate::notify::NotifyConfig,
@@ -574,6 +577,7 @@ impl Default for Config {
             git: Default::default(),
             history: Default::default(),
             updates: Default::default(),
+            focus_timer: Default::default(),
             notifications: Default::default(),
             search: Default::default(),
             keybindings: Default::default(),

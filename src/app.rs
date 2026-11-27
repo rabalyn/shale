@@ -167,6 +167,8 @@ pub enum RightPanel {
     History,
     /// the thread of the note: its mails, oldest first (NAV-070)
     Thread,
+    /// the focus timer: presets of work and break phases (FOCUS-007)
+    FocusTimer,
 }
 
 pub(crate) mod bib;
@@ -311,6 +313,8 @@ pub enum Modal {
 
 #[derive(Clone)]
 pub enum Action {
+    /// show the focus timer's widget in the right sidebar (FOCUS-008, FOCUS-016)
+    ShowFocusTimer,
     /// put the keyboard into the editor of the open note (after opening it)
     FocusEditor,
     /// open the "Export to PDF" dialog for a note or drawing
@@ -555,6 +559,8 @@ pub struct ShaleApp {
     pub tex: crate::pdf::tex::settings_ui::TexState,
     /// the check for new releases, their download and install (UPD)
     pub update: crate::update::UpdateState,
+    /// the focus timer: the timer that runs and its break overlay (FOCUS)
+    pub focus: crate::focus_timer::FocusTimer,
     /// the notification center: the bus, the recent list, the banners (NOTIF)
     pub notify: crate::notify::Notifier,
     /// Where pandoc is, for Settings → Import (IMP-036).
@@ -773,6 +779,10 @@ impl ShaleApp {
             }
             places
         };
+        let (focus, focus_problem) = match persist.then(crate::focus_timer::state_path).flatten() {
+            Some(path) => crate::focus_timer::FocusTimer::restore(path, crate::calendar::time::now()),
+            None => Default::default(),
+        };
         let mut app = ShaleApp {
             keymap: crate::keys::Keymap::from_overrides(&cfg.keybindings),
             cfg: cfg.clone(),
@@ -855,6 +865,7 @@ impl ShaleApp {
             tex: crate::pdf::tex::settings_ui::TexState::new(persist, &tag),
             notify: crate::notify::Notifier::new(if persist { crate::notify::default_path() } else { None }).0,
             update: if persist { crate::update::UpdateState::for_running_program() } else { Default::default() },
+            focus,
             word: Default::default(),
             guide: if persist { crate::userguide::Places::system() } else { crate::userguide::Places::none() },
             handover: None,
@@ -877,6 +888,9 @@ impl ShaleApp {
         }
         app.recovery.notice = crate::recovery::unseen(&app.recovery.root);
         if let Some(p) = cfg_problem {
+            app.toast(p);
+        }
+        if let Some(p) = focus_problem {
             app.toast(p);
         }
         if let (Some(p), Some(ctx)) = (&vault_path, window) {
@@ -948,6 +962,8 @@ impl ShaleApp {
                 self.social.index.add(&demo.account.id, "home", &crate::social::demo::posts());
             }
             Some("tasks") => self.show_view(View::Tasks, false),
+            // the focus timer: its widget with a timer that runs, the break overlay with a picture, and its page of the settings
+            Some(v @ ("focus-timer" | "focus-break" | "focus-settings")) => self.show_focus_demo(v),
             // made-up notifications (a screenshot run only): the list opened, or the newest as a banner
             Some(v @ ("notifications" | "notification-banner")) => {
                 self.notify_demo(v == "notifications");
@@ -2950,6 +2966,7 @@ impl ShaleApp {
                 Action::GotoLine { rel, line } => self.goto_line(&rel, line),
                 Action::GotoHeading { rel, line } => self.goto_heading(&rel, line),
                 Action::GotoMatch { rel, line, col } => self.goto_match(&rel, line, col),
+                Action::ShowFocusTimer => self.show_focus_timer(),
                 Action::ShowView(v) => self.show_view(v, false),
                 Action::ShowViewInNewTab(v) => self.show_view(v, true),
                 Action::OpenCalendarDay(day) => self.open_calendar_day(day),
@@ -3067,6 +3084,9 @@ impl ShaleApp {
             Some(KeyAction::ThreadPrevious) => self.step_thread(-1),
             Some(KeyAction::ThreadNext) => self.step_thread(1),
             Some(KeyAction::ThreadOverview) => self.show_thread_overview(ui.ctx()),
+            // the focus timer (FOCUS-014)
+            Some(KeyAction::FocusToggle) => self.focus_toggle(),
+            Some(KeyAction::FocusSkip) => self.focus_skip(),
             _ => {}
         }
         self.notify_keys(action);
@@ -3517,6 +3537,7 @@ impl ShaleApp {
         }
         self.keyboard_guard(ui.ctx());
         self.search_worker.begin_frame(ui.ctx());
+        self.focus_overlay_keys(ui.ctx());
         self.shortcuts(ui);
         self.autosave();
         self.state_tick();
@@ -3543,6 +3564,7 @@ impl ShaleApp {
         self.tex.poll(&ctx);
         self.git_tick(&ctx);
         self.update_tick(&ctx);
+        self.focus_tick(&ctx);
         self.take_handover(&ctx);
         self.sync_tick(&ctx);
         self.publish_tick(&ctx);
@@ -3599,6 +3621,7 @@ impl ShaleApp {
         self.learn_tags_tick();
         self.bib_tick(ui.ctx());
         self.usage_tick();
+        self.paint_focus_overlay(ui);
         self.paint_toasts(ui);
         self.paint_recovery_notice(ui);
         self.paint_update_notice(ui);

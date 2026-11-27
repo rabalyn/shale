@@ -271,6 +271,16 @@ fn notif_063_the_settings_are_notifications_source_enabled_and_min_minutes_with_
     assert!(text.contains("[notifications.tasks]") && text.contains("min_minutes = 0"), "{text}");
 }
 
+// spec: NOTIF-062
+#[test]
+fn notif_062_every_source_is_on_by_default_with_its_own_quiet_time() {
+    let d = crate::config::Config::default().notifications;
+    let by = |s: Source| s.policy(&d);
+    assert_eq!(Source::ALL.len(), 5);
+    assert_eq!((by(Source::Calendar), by(Source::Tasks), by(Source::Mail), by(Source::Feeds), by(Source::Timer)), (SourcePolicy::on(0), SourcePolicy::on(0), SourcePolicy::on(15), SourcePolicy::on(60), SourcePolicy::on(0)));
+    assert!(Source::ALL.iter().all(|s| by(*s).enabled));
+}
+
 // spec: NOTIF-046, NOTIF-074, NOTIF-075
 #[test]
 fn notif_074_tasks_due_today_or_overdue_make_one_item_or_one_bundle_and_done_ones_none() {

@@ -56,6 +56,7 @@ the settings themselves in [[Settings reference]].
 
 | Feature | What it does | Keys | Section |
 |---|---|---|---|
+| Focus timer | A timer for work and breaks in the right sidebar: presets of phases, a sound and a break overlay ([[Focus timer]]) | `Ctrl+Shift+P` `Ctrl+Shift+S` | Everywhere |
 | Feeds | Read Mastodon and Bluesky, save posts to the vault ([[Feeds]]) | none | none |
 | File history | Earlier versions of a note, and a deleted note back ([[File history]]) | none | none |
 | File list | The files of the vault, with the keyboard in it ([[Window layout]]): `j` `k` or `↓` `↑` next and previous file, `Enter` opens, `Esc` back | `Ctrl+Shift+B`; `j` `↓` `k` `↑` `Ctrl+J` `Ctrl+K` `Space` | Everywhere; File list (Ctrl+Shift+B) |
