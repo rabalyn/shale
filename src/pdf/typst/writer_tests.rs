@@ -154,7 +154,7 @@ fn typ_001_markers_footnotes_embeds_that_are_no_pictures_and_what_has_no_counter
     assert!(b.contains("#outline(title: \"List of Figures\", target: figure.where(kind: image))"), "{b}");
     assert!(b.contains("#bibliography(\"refs.bib\", title: \"References\")"), "{b}");
     assert!(b.contains("other note"), "{b}");
-    assert!(o.warnings.iter().any(|w| w.contains("no picture")) && o.warnings.iter().any(|w| w.contains("glossarium")), "{:?}", o.warnings);
+    assert!(o.warnings.iter().any(|w| w.contains("no picture")) && o.warnings.iter().any(|w| w.contains("no entries")), "{:?}", o.warnings);
     // German notes get German titles
     let o = typst("---\nlanguage: de\n---\n# T\n\n<!-- shale: list-of-tables -->\n", &template::THESIS, None);
     assert!(o.source.contains("lang: \"de\"") && body(&o).contains("title: \"Tabellenverzeichnis\""), "{}", o.source);
@@ -191,4 +191,44 @@ fn typ_002_the_three_kinds_of_the_latex_sets_are_here_by_name_and_each_has_its_f
     }
     assert!(template::named("letter").is_none());
     assert_eq!(template::named("thesis-lite").unwrap().id, "thesis-lite");
+}
+
+// spec: TYP-005
+#[test]
+fn typ_005_a_callout_has_the_print_colours_of_its_type_and_only_the_used_types_are_defined() {
+    use crate::callout::{palette, Kind};
+    let o = typst("# T\n\n> [!warning] Careful\n> body\n\n> [!tip]\n> nested\n>\n> > [!bug] In\n> > deeper\n", &template::THESIS, None);
+    let rgb = |k: Kind, f: fn(palette::Tokens) -> eframe::egui::Color32| format!("rgb(\"{}\")", palette::hex(f(palette::print(k))));
+    for (word, kind) in [("warning", Kind::Warning), ("tip", Kind::Tip), ("bug", Kind::Bug)] {
+        let line = format!("  {word}: (bar: {}, tint: {}, title: {}),", rgb(kind, |t| t.bar), rgb(kind, |t| t.tint), rgb(kind, |t| t.title));
+        assert!(o.source.contains(&line), "{word}: {}", o.source);
+    }
+    assert!(!o.source.contains("  danger:") && !o.source.contains("  note:"), "a type the note does not use is not defined: {}", o.source);
+    assert_eq!(o.source.matches("#let shale-callout(").count(), 1);
+    assert!(o.source.contains("fill: c.tint") && o.source.contains("3pt + c.bar") && o.source.contains("fill: c.title"), "{}", o.source);
+    // a type written twice is defined once
+    let o = typst("# T\n\n> [!info] A\n> a\n\n> [!info] B\n> b\n", &template::PUB, None);
+    assert_eq!(o.source.matches("  info: (").count(), 1);
+}
+
+// spec: TYP-006
+#[test]
+fn typ_006_abbreviations_and_terms_are_written_out_at_the_first_use_and_the_lists_print_the_blocks() {
+    let terms = "```abbreviations\nml: ML | Machine Learning\ncpu: CPU | Central Processing Unit\n```\n\n```glossary\nentropy: Entropy | A measure of disorder\n```\n";
+    let note = format!("# T\n\n{terms}\nUse @abbr:ml and @abbr:ml, then [-@abbr:cpu] and [@gls:entropy; @abbr:cpu].\n\nAlso @abbr:nope.\n\n<!-- shale: list-of-abbreviations -->\n\n<!-- shale: list-of-glossary -->\n");
+    let o = typst(&note, &template::THESIS, None);
+    let b = body(&o);
+    assert!(b.contains("Use Machine Learning (ML) and ML, then CPU and Entropy, Central Processing Unit (CPU)."), "{b}");
+    assert!(!b.contains("abbreviations") || b.contains("List of Abbreviations"), "the blocks are no text: {b}");
+    assert!(b.contains("Also @abbr:nope") || b.contains("Also \\@abbr:nope"), "{b}");
+    assert!(o.warnings.iter().any(|w| w.contains("@abbr:nope")), "{:?}", o.warnings);
+    // the lists: sorted by name, with the heading of the language
+    let abbr = b.find("#heading(numbering: none)[List of Abbreviations]").expect("the list of abbreviations");
+    assert!(b[abbr..].contains("[#strong[CPU]], [Central Processing Unit],\n  [#strong[ML]], [Machine Learning],"), "{b}");
+    assert!(b.contains("#heading(numbering: none)[Glossary]\n#grid(columns: (auto, 1fr), column-gutter: 1em, row-gutter: 0.6em,\n  [#strong[Entropy]], [A measure of disorder],"), "{b}");
+    // German heading; a marker without blocks is a warning and prints nothing
+    let de = typst("---\nlanguage: de\n---\n# T\n\n<!-- shale: list-of-glossary -->\n", &template::THESIS, None);
+    assert!(!body(&de).contains("heading") && de.warnings.iter().any(|w| w.contains("Glossar") && w.contains("no entries")), "{:?}", de.warnings);
+    let de = typst(&format!("---\nlanguage: de\n---\n# T\n\n{terms}\n<!-- shale: list-of-abbreviations -->\n"), &template::THESIS, None);
+    assert!(body(&de).contains("#heading(numbering: none)[Abkürzungsverzeichnis]"), "{}", body(&de));
 }

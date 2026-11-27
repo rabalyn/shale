@@ -70,7 +70,7 @@ build) and keeps the later move cheap, so it is kept. The user reaches the engin
   `toml` and `quick-xml` at other versions than the vendored and patched ones Shale uses (BUILD-044,
   #646); a Typst build compiles two PDF readers.
 - **A second set of known gaps** next to the LaTeX writer's: abbreviations and the glossary
-  (`glossarium` is a package), callouts (the prototype has one box), CSL styles (Typst reads `.csl` files, so
+  (written by Shale without a package, TYP-006, #815) and callout colours (TYP-005) were gaps of the prototype and are closed; CSL styles (Typst reads `.csl` files, so
   Shale's styles could be passed), fonts (ADR-0040 would need a second resolver).
 - **Maintenance**: Typst releases often and has broken its Rust API between minor versions (0.15 here:
   `World`, `FileId`, `RootedPath` are new); the engine follows its releases like `hayro` does.

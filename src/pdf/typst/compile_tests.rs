@@ -54,3 +54,19 @@ fn typ_004_a_note_of_the_vault_is_exported_through_the_option_with_its_bibliogra
     let Err(err) = crate::pdf::export::export_note_until(&vault, std::path::Path::new("Note.md"), note, &opts("nope"), None) else { panic!("an error") };
     assert!(err.contains("no Typst template"), "{err}");
 }
+
+// spec: TYP-005
+// spec: TYP-006
+#[test]
+fn typ_005_callouts_of_every_kind_and_the_lists_of_terms_compile() {
+    let dir = TestDir::new("typst-terms");
+    let mut note = String::from(
+        "---\ntitle: Terms\nauthor: Ada\n---\n# Terms\n\n## One\n\n```abbreviations\nml: ML | Machine Learning\n```\n\n```glossary\nentropy: Entropy | A measure of disorder\n```\n\nUse @abbr:ml and @abbr:ml and @gls:entropy.\n\n",
+    );
+    for kind in crate::callout::Kind::BUILTIN {
+        note.push_str(&format!("> [!{}] A title\n> body\n\n", kind.shape().label(crate::thesis::Lang::En).to_lowercase()));
+    }
+    note.push_str("<!-- shale: list-of-abbreviations -->\n\n<!-- shale: list-of-glossary -->\n");
+    let done = export(&note, &template::THESIS, None, dir.path()).unwrap_or_else(|e| panic!("{e:?}"));
+    assert!(done.pdf.starts_with(b"%PDF-") && done.warnings.is_empty(), "{:?}", done.warnings);
+}

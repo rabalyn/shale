@@ -9,10 +9,12 @@
 //! and a font set, so the prototype does not reuse it (see the report, "what a real writer would share").
 
 use super::template::{Kind, Template};
+use crate::callout::palette;
 use crate::markdown::citations::{self, Group, Kind as RefKind, Target, Token};
 use crate::markdown::{self, Align};
 use crate::pdf::tex::blocks::{self, Block, Item, ListLine, Marker, QuoteLine};
 use crate::table::Col;
+use crate::thesis::glossary::Glossary;
 use crate::thesis::Lang;
 use std::collections::HashSet;
 
@@ -39,7 +41,7 @@ pub fn write(text: &str, opts: &Options) -> Output {
     let lang = Lang::property(text).unwrap_or_default();
     let fm = markdown::front_matter_values(text);
     let mut blocks = blocks::parse_anchored(text, &Default::default());
-    let mut w = Writer { opts, lang, notes: blocks::footnote_texts(text), out: Output::default(), used_callout: false };
+    let mut w = Writer { opts, lang, notes: blocks::footnote_texts(text), out: Output::default(), callouts: Vec::new(), glossary: Glossary::of_texts(&[text]), seen: HashSet::new() };
     // the title: the property, else the first `#` heading, which then does not repeat it (PDF-008)
     let first_h1 = blocks.iter().position(|b| matches!(b, Block::Heading { .. })).filter(|i| matches!(blocks[*i], Block::Heading { level: 1, .. }));
     let title = fm.iter().find(|(k, _)| k == "title").and_then(|(_, v)| v.first().cloned()).or_else(|| first_h1.and_then(|i| if let Block::Heading { text, .. } = &blocks[i] { Some(markdown::heading_plain(text)) } else { None }));
@@ -51,24 +53,39 @@ pub fn write(text: &str, opts: &Options) -> Output {
     let body = w.blocks(&blocks);
     let mut head = String::new();
     head.push_str(&opts.template.call(&fm, title.as_deref(), lang, &mut w.out.warnings));
-    if w.used_callout {
-        head.push_str(CALLOUT_HELPER);
+    if !w.callouts.is_empty() {
+        head.push_str(&callout_helper(&w.callouts));
     }
     w.out.source = format!("{head}\n{body}");
     w.out
 }
 
-/// The function that draws a callout: a bar and a tint, the title in bold (TYP-001). The print colours
-/// of ADR-0044 are per type in the LaTeX export; the prototype has one grey-blue box.
-const CALLOUT_HELPER: &str =
-    "#let shale-callout(kind, title, body) = block(width: 100%, inset: 8pt, radius: 2pt, fill: luma(245), stroke: (left: 2pt + rgb(\"#4a6fa5\")), breakable: true)[#text(weight: \"bold\")[#title] #parbreak() #body]\n";
+/// The functions that draw a callout (TYP-005): the three print colours of each type the note uses, from the
+/// fixed print palette of ADR-0044 (the one of the LaTeX export, TEX-068), and a box with a bar at the left,
+/// the tint and the title in bold in the colour of its type.
+fn callout_helper(kinds: &[crate::callout::Kind]) -> String {
+    let colour = |c| format!("rgb(\"{}\")", palette::hex(c));
+    let mut out = String::from("#let shale-callout-colours = (\n");
+    for kind in kinds {
+        let t = palette::print(*kind);
+        out.push_str(&format!("  {}: (bar: {}, tint: {}, title: {}),\n", kind_word(*kind), colour(t.bar), colour(t.tint), colour(t.title)));
+    }
+    out.push_str(")\n");
+    out.push_str("#let shale-callout(kind, title, body) = {\n  let c = shale-callout-colours.at(kind)\n  block(width: 100%, inset: 8pt, radius: 2pt, fill: c.tint, stroke: (left: 3pt + c.bar), breakable: true)[#text(weight: \"bold\", fill: c.title)[#title] #parbreak() #body]\n}\n");
+    out
+}
 
 struct Writer<'a> {
     opts: &'a Options<'a>,
     lang: Lang,
     notes: std::collections::HashMap<String, String>,
     out: Output,
-    used_callout: bool,
+    /// the types of the callouts the note has (drawn as), in the order of their first use
+    callouts: Vec<crate::callout::Kind>,
+    /// the abbreviations and the terms of the note's blocks (TYP-006)
+    glossary: Glossary,
+    /// the abbreviations that were written out in full already
+    seen: HashSet<String>,
 }
 
 impl Writer<'_> {
@@ -133,7 +150,9 @@ impl Writer<'_> {
             },
             Block::AlignEnd(_) => "]\n\n".into(),
             Block::CalloutStart { kind, title } => {
-                self.used_callout = true;
+                if !self.callouts.contains(kind) {
+                    self.callouts.push(*kind);
+                }
                 format!("#shale-callout({}, [{}])[\n", string(&kind_word(*kind)), self.inline(title))
             }
             Block::CalloutEnd(_) => "]\n\n".into(),
@@ -146,11 +165,21 @@ impl Writer<'_> {
             Marker::Bibliography => format!("#bibliography({}, title: {})\n\n", string(self.opts.bib_file), string(self.lang.bibliography_heading())),
             Marker::ListOfFigures => format!("#outline(title: {}, target: figure.where(kind: image))\n\n", string(title(RefKind::Figure))),
             Marker::ListOfTables => format!("#outline(title: {}, target: figure.where(kind: table))\n\n", string(title(RefKind::Table))),
-            Marker::ListOfAbbreviations | Marker::ListOfGlossary => {
-                self.warn("Abbreviations and the glossary are not written for Typst (no counterpart without a package such as glossarium)".into());
-                String::new()
-            }
+            Marker::ListOfAbbreviations => self.list_of(RefKind::Abbreviation),
+            Marker::ListOfGlossary => self.list_of(RefKind::Glossary),
         }
+    }
+
+    /// The list of the abbreviations or of the glossary (TYP-006): an unnumbered heading in the document's language and a
+    /// two column grid of every entry of the blocks, sorted by name; no entry is a warning and nothing.
+    fn list_of(&mut self, kind: RefKind) -> String {
+        let entries: Vec<(String, String)> = self.glossary.list(kind).iter().map(|t| (escape(&t.name), escape(&t.text))).collect();
+        if entries.is_empty() {
+            self.warn(format!("The {} has no entries: the abbreviations and glossary blocks define none", self.lang.list_heading(kind)));
+            return String::new();
+        }
+        let cells: Vec<String> = entries.iter().map(|(name, text)| format!("  [#strong[{name}]], [{text}],\n")).collect();
+        format!("#heading(numbering: none)[{}]\n#grid(columns: (auto, 1fr), column-gutter: 1em, row-gutter: 0.6em,\n{})\n\n", escape(self.lang.list_heading(kind)), cells.concat())
     }
 
     fn quote(&mut self, lines: &[QuoteLine]) -> String {
@@ -332,8 +361,28 @@ impl Writer<'_> {
             let refs: Vec<String> = g.items.iter().filter_map(|i| if let Target::Reference { kind, id } = &i.target { Some(format!("#ref(<{}:{id}>)", kind.prefix())) } else { None }).collect();
             return Some(refs.join(", "));
         }
-        self.warn("A reference to an abbreviation or a term stays text in Typst".into());
+        if g.items.iter().all(|i| matches!(&i.target, Target::Reference { kind, .. } if !kind.is_labelled())) {
+            return self.terms(g);
+        }
         None
+    }
+
+    /// `@abbr:ml` and `@gls:entropy` (TYP-006): the long form with the short one in brackets at the first use of an
+    /// abbreviation, then the short form; `[-@abbr:ml]` is always the short form; a term is its name. A key no block
+    /// defines stays text, with a warning.
+    fn terms(&mut self, g: &Group) -> Option<String> {
+        let mut out = Vec::new();
+        for i in &g.items {
+            let Target::Reference { kind, id } = &i.target else { return None };
+            let Some(term) = self.glossary.get(*kind, id) else {
+                self.warn(format!("The reference @{}:{id} has no entry in the abbreviations and glossary blocks: it stays text", kind.prefix()));
+                return None;
+            };
+            let first = *kind == RefKind::Abbreviation && !i.suppress_author && self.seen.insert(id.clone());
+            let shown = if first { format!("{} ({})", term.text, term.name) } else { term.name.clone() };
+            out.push(escape(&shown));
+        }
+        Some(out.join(", "))
     }
 
     /// A piece of markup at the start of `rest`: its Typst and how many bytes it used.
