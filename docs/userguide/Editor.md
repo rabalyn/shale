@@ -58,10 +58,10 @@ A note whose first line is `---` has properties (the front matter, see [[Notes a
 editor folds them to one muted line, `▸ Properties · email · Anna Müller · 2026-11-12 · #work`, so that an imported mail
 or a Word import starts with its text, not with a block of YAML. Click the line, or move the cursor into it (arrow
 keys, `gg`, Ctrl+Home), and the properties open as raw, editable lines; when the cursor leaves them again they fold
-again. If you opened them with the ▸ marker, the badge or a fold key, they stay open. **Settings → Appearance →
+again, whoever opened them: the raw lines are for editing, the line or the card is what the note shows. **Settings → Appearance →
 Properties in the editor** is `Folded` (the default: the one line), `Card` (the folded properties are drawn as the same
 card as in the reading view, a mail header for a mail, the time and place for an event, and so on; a click on the card
-opens the lines, and a person with a note or a date in it works as in the reading view) or `Raw`, which opens a note
+opens the lines, and a person with a note or a date in it works as in the reading view; a card with many properties is cut off after a few lines, and the ▸ / ▾ marker left of it switches between the short card and the whole one) or `Raw`, which opens a note
 with its properties unfolded.
 
 ### Created, modified and priority
