@@ -173,7 +173,7 @@ fn pandoc_is_started_with_an_argument_list_for_the_note_the_filter_the_folder_an
     let base = [
         "/t/note.md",
         "-f",
-        "commonmark+pipe_tables+strikeout+footnotes+tex_math_dollars+wikilinks_title_after_pipe+autolink_bare_uris+task_lists",
+        "commonmark+pipe_tables+strikeout+footnotes+tex_math_dollars+fenced_divs+wikilinks_title_after_pipe+autolink_bare_uris+task_lists",
         "-t",
         "docx",
         "--lua-filter=/t/filter.lua",

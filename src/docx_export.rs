@@ -37,7 +37,7 @@ const FILTER: &str = include_str!("../assets/export/shale-docx-export.lua");
 pub const TIMEOUT: Duration = Duration::from_secs(120);
 
 /// What pandoc reads a note as: Shale's Markdown, `==mark==` left to the filter (DOCX-002).
-const READER: &str = "commonmark+pipe_tables+strikeout+footnotes+tex_math_dollars+wikilinks_title_after_pipe+autolink_bare_uris+task_lists";
+const READER: &str = "commonmark+pipe_tables+strikeout+footnotes+tex_math_dollars+fenced_divs+wikilinks_title_after_pipe+autolink_bare_uris+task_lists";
 
 /// The start of a code fence: the character and how many there are (DOCX-003).
 fn fence(line: &str) -> Option<(char, usize)> {
@@ -211,7 +211,8 @@ impl Job {
             let abs = crate::math::svg::is_svg_target(target).then(|| vault.resolve(target, Some(rel)).map(|p| vault.abs(&p))).flatten()?;
             crate::math::svg::cached(&abs).map(|f| f.tex.clone())
         };
-        let prepared = prepare_text_with(&thesis.text, &|target| vault.resolve(target, Some(rel)).map(|p| rel_to_string(&p)), &svg_tex);
+        let with_callouts = crate::callout::export::pandoc_divs(&thesis.text, crate::thesis::Lang::property(text).unwrap_or_default());
+        let prepared = prepare_text_with(&with_callouts, &|target| vault.resolve(target, Some(rel)).map(|p| rel_to_string(&p)), &svg_tex);
         // the dialog's box says whether the table of contents is followed by a page break (DOCX-013)
         let look = PrintLook { toc_page_break: Some(toc && toc_break), ..PrintLook::of(text) };
         Job { pandoc, root: vault.root.clone(), text: prepared, look, original: original.map(|o| vault.abs(o)), toc, timeout: TIMEOUT, thesis: thesis.setup, warnings: thesis.warnings }

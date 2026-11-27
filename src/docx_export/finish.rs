@@ -32,7 +32,9 @@ pub fn finish(docx: &[u8], look: &PrintLook) -> Result<Vec<u8>, String> {
     let mut edits = alignment(&document, &doc);
     edits.extend(page(&document, &doc, look));
     let sty = crate::xml_limits::parse(&styles).map_err(|e| broken(STYLES, e))?;
-    let new_styles = apply(&styles, colour_styles(&styles, &sty));
+    let mut style_edits = colour_styles(&styles, &sty);
+    style_edits.extend(callout_styles(&styles, &sty));
+    let new_styles = apply(&styles, style_edits);
     if let Some(text) = new_styles {
         file.set(STYLES, text);
     }
@@ -163,6 +165,31 @@ fn colour_styles(src: &str, doc: &Document) -> Vec<Edit> {
             ops.push(Op::Set("shd", format!("<w:shd w:val=\"clear\" w:color=\"auto\" w:fill=\"{}\"/>", c.to_uppercase())));
         }
         edits.extend(xml::edit_holder(src, style, "rPr", xml::RPR, &ops));
+    }
+    edits
+}
+
+/// The bar colour, the tint and the depth a callout style of the export stands for (DOCX-021): `Shale callout RRGGBB on RRGGBB level N`.
+fn callout_look(name: &str) -> Option<(&str, &str, usize)> {
+    let (bar, rest) = name.strip_prefix("Shale callout ")?.split_once(" on ")?;
+    let (tint, level) = rest.split_once(" level ")?;
+    let rgb = |c: &str| c.len() == 6 && c.chars().all(|ch| ch.is_ascii_hexdigit());
+    let level: usize = level.parse().ok().filter(|n| (1..=9).contains(n))?;
+    (rgb(bar) && rgb(tint)).then_some((bar, tint, level))
+}
+
+/// The border at the left, the shading and the indent of the paragraph styles that stand for callouts (DOCX-021): a box in the
+/// colours of its type, a nested one indented once more for each level.
+fn callout_styles(src: &str, doc: &Document) -> Vec<Edit> {
+    let mut edits = Vec::new();
+    for style in doc.root_element().children().filter(|n| is_w(*n, "style") && val(*n, "type") == Some("paragraph")) {
+        let Some((bar, tint, level)) = child(style, "name").and_then(|n| val(n, "val")).and_then(callout_look) else { continue };
+        let ops = [
+            Op::Set("pBdr", format!("<w:pBdr><w:left w:val=\"single\" w:sz=\"24\" w:space=\"8\" w:color=\"{}\"/></w:pBdr>", bar.to_uppercase())),
+            Op::Set("shd", format!("<w:shd w:val=\"clear\" w:color=\"auto\" w:fill=\"{}\"/>", tint.to_uppercase())),
+            Op::Set("ind", format!("<w:ind w:left=\"{}\" w:right=\"113\"/>", 227 + 400 * (level - 1))),
+        ];
+        edits.extend(xml::edit_holder(src, style, "pPr", xml::PPR, &ops));
     }
     edits
 }

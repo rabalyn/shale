@@ -39,6 +39,10 @@ section of Settings → Keybindings that holds them.
   Settings → Vault → Callout types: a name, a colour (adjusted in every theme until it reads), the shape of a built-in type and
   aliases. A built-in word always wins; a bad entry is skipped with the reason shown under its row. The reading view and the editor
   draw them like the built-in types; the exports follow with their callouts.
+- **Callouts in the built-in PDF, the site and Word** (#730, PDF-044, SITE-086, DOCX-021): the exports draw a callout as a box in the
+  colours of its type (one light print palette, the same in every theme), with its title in bold and its body laid out as text; a
+  folded callout is printed open. The PDF and the site draw the icon; the site uses the classes of Obsidian Publish and `<details>`
+  for a callout with a fold mark. LaTeX follows.
 ![Callouts in the reading view, one folded](userguide/z_media/screenshots/callouts-reading.png)
 ![Callouts in the editor, with chevrons and a folded callout](userguide/z_media/screenshots/callouts-editor.png)
 - **Image carousel** (#711, EDIT-142, EDIT-143): a quote that starts `> [!carousel] Title` and whose other lines are each one

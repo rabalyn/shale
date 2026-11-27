@@ -332,3 +332,39 @@ fn docx_014_abbreviations_are_written_out_the_blocks_are_gone_and_the_marker_is_
     let alone = prepared("abbr-alone", "# T\n\n```abbreviations\nml: ML | Machine Learning\n```\n\nText.\n");
     assert!(!alone.text.contains("```") && alone.setup.is_none(), "{:?}", alone.text);
 }
+
+// spec: DOCX-021
+#[test]
+fn docx_021_a_callout_is_a_shaded_group_with_a_bar_the_title_in_bold_and_a_nested_one_is_indented() {
+    use crate::callout::palette::{hex, print, Tokens};
+    use crate::callout::Kind;
+    let text = "Before\n\n> [!warning]- Mind this\n> Careful.\n>\n> > [!tip]\n> > Inner.\n\nAfter\n";
+    let Some(pandoc) = real_pandoc() else { return };
+    let vault = vault_with("callout", text);
+    let job = Job::new(pandoc, &vault, Path::new("Thesis.md"), text, None, false, true);
+    let (warning, tip) = (print(Kind::Warning), print(Kind::Tip));
+    let rgb = |c: eframe::egui::Color32| hex(c).trim_start_matches('#').to_string();
+    let name = |t: &Tokens, level: usize| format!("Shale callout {} on {} level {level}", rgb(t.bar), rgb(t.tint));
+    assert!(job.text.contains(&format!("::: {{custom-style=\"{}\"}}\n**Mind this**\n\nCareful.", name(&warning, 1))), "{}", job.text);
+    assert!(job.text.contains(&format!("::: {{custom-style=\"{}\"}}\n**Tip**\n\nInner.", name(&tip, 2))), "the title is the name of the type: {}", job.text);
+    assert!(!job.text.contains("[!"), "no marker: {}", job.text);
+    let bytes = export(&job, &AtomicBool::new(false)).unwrap_or_else(|e| panic!("{e}\n{}", job.text));
+    let package = Package::read(&bytes).unwrap();
+    let (styles, document) = (package.text("word/styles.xml").unwrap().to_string(), package.text("word/document.xml").unwrap().to_string());
+    for (t, level, indent) in [(&warning, 1, 227), (&tip, 2, 627)] {
+        let at = styles
+            .find(&format!("<w:name w:val=\"{}\"", name(t, level)))
+            .unwrap_or_else(|| panic!("the style of level {level}: {:?}", styles.match_indices("callout").map(|(i, _)| &styles[i.saturating_sub(40)..(i + 60).min(styles.len())]).collect::<Vec<_>>()));
+        let style = &styles[at..at + styles[at..].find("</w:style>").unwrap()];
+        assert!(
+            style.contains("<w:pBdr><w:left")
+                && style.contains(&format!("w:color=\"{}\"", rgb(t.bar).to_uppercase()))
+                && style.contains(&format!("w:fill=\"{}\"", rgb(t.tint).to_uppercase()))
+                && style.contains(&format!("w:left=\"{indent}\"")),
+            "{style}"
+        );
+    }
+    for w in ["Before", "Mind this", "Careful.", "Inner.", "After"] {
+        assert!(document.contains(w), "{w} is in the file");
+    }
+}

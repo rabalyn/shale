@@ -1,0 +1,3 @@
+### Added
+
+- **Callouts in the built-in PDF, the site and Word** (phase 4 of #730): a callout is a box with a bar and a tint in the colour of its type, its title in bold (the PDF and the site with the icon) and its body laid out as any text, with callouts inside callouts. The PDF and Word use one light print palette that is the same in every theme; a folded callout is printed open. On the site a callout is the HTML of Obsidian Publish (`callout`, `data-callout`, `callout-title`, `callout-content`), one with a fold mark a `<details>`, and the default stylesheet colours every type in a light and a dark scheme.

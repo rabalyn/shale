@@ -13,6 +13,7 @@ mod custom_tests;
 pub mod editor;
 #[cfg(test)]
 mod editor_tests;
+pub mod export;
 #[cfg(test)]
 mod fold_tests;
 pub mod icons;
@@ -53,7 +54,7 @@ pub enum Fold {
 }
 
 /// The words of every type, lower case: the name first, then the aliases (EDIT-158).
-const WORDS: &[(Kind, &[&str])] = &[
+pub const WORDS: &[(Kind, &[&str])] = &[
     (Kind::Note, &["note"]),
     (Kind::Abstract, &["abstract", "summary", "tldr"]),
     (Kind::Info, &["info"]),

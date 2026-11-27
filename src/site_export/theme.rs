@@ -42,7 +42,12 @@ pub fn files(site_title: &str, address: Option<&str>) -> Vec<(String, String)> {
     THEME
         .iter()
         .map(|(path, text)| {
-            let text = if *path == "hugo.toml" { format!("{head}{text}") } else { text.to_string() };
+            let text = match *path {
+                "hugo.toml" => format!("{head}{text}"),
+                // the colours of the callouts come from the palette in code (SITE-086)
+                "themes/shale/static/shale-site.css" => format!("{text}{}", crate::callout::export::site_css()),
+                _ => text.to_string(),
+            };
             (path.to_string(), text)
         })
         .collect()

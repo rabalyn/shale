@@ -40,6 +40,8 @@ pub struct State {
     /// (page, note it links) between published notes: the backlinks and the graph (SITE-039, SITE-040)
     pub edges: BTreeSet<(PathBuf, PathBuf)>,
     anchors: HashMap<PathBuf, Vec<Anchor>>,
+    /// the language of the page converted (the words of a callout without a title, SITE-086)
+    pub lang: crate::thesis::Lang,
 }
 
 /// Where a vault file is copied to, below `static/`, and its URL (SITE-036 says `stable path`).
@@ -373,6 +375,8 @@ fn neutralize_shortcodes(text: &str) -> String {
 
 /// The Markdown Hugo builds for the text `body` of the note `from` (without its front matter).
 pub fn convert(env: &Env, st: &mut State, from: &Path, body: &str) -> String {
+    let expanded = super::callout::expand(body, st.lang);
+    let body = expanded.as_str();
     let math = markdown::find_math(body);
     let lines = markdown::lines_with_offsets(body);
     let mut edits: Vec<(Range<usize>, String)> = Vec::new();

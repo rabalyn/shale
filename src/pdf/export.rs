@@ -18,6 +18,7 @@ use std::collections::HashMap;
 use std::collections::HashSet;
 use std::path::{Path, PathBuf};
 
+mod callout;
 mod thesis;
 pub(super) use thesis::{landing_key, namespaced, Thesis};
 
@@ -1090,6 +1091,14 @@ impl<'a> Writer<'a> {
         let base = opts.font_pt;
         let ink = Color32::from_rgb(30, 30, 30);
         let mut places: HashMap<usize, Dest> = HashMap::new();
+        // the callouts (PDF-044): a box each; their bodies are laid out as the text they hold, with the quote marks taken off
+        let callouts = crate::callout::model::find(text);
+        let unquoted = crate::callout::export::unquoted(text, &callouts);
+        let text = unquoted.as_str();
+        let lang = crate::thesis::Lang::property(text).unwrap_or_default();
+        let heads: HashMap<usize, &crate::callout::model::Callout> = callouts.iter().map(|c| (c.lines.start, c)).collect();
+        let edges: HashSet<usize> = callouts.iter().flat_map(|c| [c.lines.start, c.lines.end]).collect();
+        let mut open: Vec<callout::OpenBox> = Vec::new();
         // the thesis syntax (PDF-032): its numbers, captions, lists and the bibliography
         let view = self.thesis_view();
         let blocks = view.as_ref().map(|v| v.blocks(text)).unwrap_or_default();
@@ -1127,7 +1136,7 @@ impl<'a> Writer<'a> {
         let continues = |j: usize| -> bool {
             let Some((_, l)) = lines.get(j) else { return false };
             let t = l.trim();
-            if t.is_empty() || fenced.get(j).copied().unwrap_or(false) || tables.iter().any(|b| b.lines.contains(&j)) {
+            if t.is_empty() || fenced.get(j).copied().unwrap_or(false) || tables.iter().any(|b| b.lines.contains(&j)) || edges.contains(&j) {
                 return false;
             }
             // a footnote definition, its continuation and a formula on lines of its own are blocks (PDF-011, PDF-012)
@@ -1169,6 +1178,16 @@ impl<'a> Writer<'a> {
         while i < lines.len() {
             extra = 0;
             self.reset_float();
+            while open.last().is_some_and(|b| i >= b.end) {
+                if let Some(b) = open.pop() {
+                    self.close_callout(b);
+                }
+            }
+            if let Some(c) = heads.get(&i) {
+                open.push(self.open_callout(vault, rel, c, lang));
+                i += 1;
+                continue;
+            }
             if breaks.contains(&i) {
                 pending |= self.y > self.top + 0.5;
                 i += 1;
@@ -1440,6 +1459,10 @@ impl<'a> Writer<'a> {
             }
             let _ = off;
             i += 1 + extra;
+        }
+        // a callout that is the end of the note
+        while let Some(b) = open.pop() {
+            self.close_callout(b);
         }
         // the bibliography at the end of the note, when no marker put it elsewhere (PDF-032)
         if let Some(at) = blocks.iter().find(|b| b.line >= lines.len()).and_then(|b| self.thesis_block(b.what, base)) {
@@ -2594,6 +2617,29 @@ pub(crate) mod tests {
         let at = |s: &str| c.find(&hex(s)).unwrap_or_else(|| panic!("{s:?} is not in the page"));
         assert!(at("Layers") < at("First") && at("First") < at("Second") && at("Second") < at("Third"), "title and captions in order");
         assert!(!c.contains(&hex("carousel")), "the callout word is not printed");
+    }
+
+    // spec: PDF-044
+    #[test]
+    fn pdf_044_a_callout_is_a_box_with_the_colours_of_its_type_the_title_and_the_body_and_a_folded_one_prints_open() {
+        use crate::callout::{palette::print, Kind};
+        let (v, _d) = vault();
+        let text = "Before\n\n> [!warning]- Mindthis\n> Carefulbody\n>\n> > [!tip] Innertitle\n> > innerbody\n\nAfter\n";
+        let (_b, c) = export_text(&v, text);
+        for w in ["Before", "Mindthis", "Carefulbody", "Innertitle", "innerbody", "After"] {
+            assert!(c.contains(&hex(w)), "{w} is printed");
+        }
+        assert!(!c.contains(&hex("[!")), "no marker is printed");
+        let (warning, tip) = (print(Kind::Warning), print(Kind::Tip));
+        assert_ne!(warning.tint, tip.tint, "each type has its colour");
+        // the tint and the bar are drawn before the text of the box (behind it)
+        let at = |s: &str| c.find(s).unwrap_or_else(|| panic!("{s} is not in the page"));
+        assert!(at(&rg(warning.tint)) < at(&hex("Mindthis")) && at(&rg(warning.bar)) < at(&hex("Mindthis")), "the box is behind the title");
+        assert!(at(&rg(tip.tint)) < at(&hex("Innertitle")), "so is the inner box");
+        assert_eq!(colour_of(&c, "Mindthis"), rg(warning.title), "the title has the colour of its type");
+        // the body is laid out in the box: further right than the text outside, and the inner one further than the outer
+        let (outside, outer, inner) = (x_of(&c, "Before"), x_of(&c, "Carefulbody"), x_of(&c, "innerbody"));
+        assert!(outer > outside + 5.0 && inner > outer + 5.0, "{outside} {outer} {inner}");
     }
 
     // spec: PDF-043

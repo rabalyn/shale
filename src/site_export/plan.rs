@@ -172,6 +172,7 @@ pub fn build(vault: &Vault) -> Result<Export, String> {
             st.warnings.extend(view.warnings(text).into_iter().map(|w| format!("{}: {w}", rel_to_string(rel))));
             super::thesis::apply(view, text)
         });
+        st.lang = crate::thesis::Lang::property(text).unwrap_or_default();
         let converted = body::convert(&env, &mut st, rel, if is_board { &intro } else { body_of(marked.as_deref().unwrap_or(text)) });
         if is_board {
             let (snap, warnings) = boards::snapshot(&env, rel);
