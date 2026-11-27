@@ -2026,7 +2026,7 @@ impl ShaleApp {
         } else {
             let shown = to.file_name().map(|n| markdown::strip_md_ext(&n.to_string_lossy()).to_string()).unwrap_or_default();
             let head = notice.unwrap_or_else(|| format!("Renamed to “{shown}”"));
-            self.toast(format!("{head}{}{}", links_message(&changed, "name"), formula_problems(&changed)));
+            self.toast(format!("{head}{}{}", links_message(&changed), formula_problems(&changed)));
         }
         Ok(())
     }
@@ -2221,7 +2221,7 @@ impl ShaleApp {
         }
         let name = rel.file_name().map(|n| markdown::strip_md_ext(&n.to_string_lossy()).to_string()).unwrap_or_default();
         let place = if into.as_os_str().is_empty() { "the vault".to_string() } else { format!("“{}”", rel_to_string(into)) };
-        self.toast(format!("Moved “{name}” to {place}{}{}", links_message(&changed, "place"), formula_problems(&changed)));
+        self.toast(format!("Moved “{name}” to {place}{}{}", links_message(&changed), formula_problems(&changed)));
         self.remember_open_files();
         Ok(to)
     }
@@ -3802,15 +3802,11 @@ fn formula_problems(u: &crate::vault::LinkUpdate) -> String {
     format!(". Formula SVGs that could not follow the note: {}", list.join(", "))
 }
 
-/// The end of a rename / move message: which files got new links, which canvases did not.
-fn links_message(u: &crate::vault::LinkUpdate, old: &str) -> String {
+/// The end of a rename / move message: how many files got new links (canvases included, EDIT-190).
+fn links_message(u: &crate::vault::LinkUpdate) -> String {
     let mut out = String::new();
     if !u.changed.is_empty() {
         out.push_str(&format!(" and updated links in {} file(s)", u.changed.len()));
-    }
-    if !u.canvases.is_empty() {
-        let names: Vec<String> = u.canvases.iter().map(|c| format!("“{}”", rel_to_string(c))).collect();
-        out.push_str(&format!(". Still linking to the old {old} (canvases are never changed): {}", names.join(", ")));
     }
     out
 }
@@ -4444,7 +4440,7 @@ pub(crate) mod tests {
 
     // spec: DRAW-017
     #[test]
-    fn rename_updates_an_open_drawing_and_names_the_canvas_left_behind() {
+    fn rename_updates_an_open_drawing_and_the_canvas_and_says_so() {
         let (mut app, d) = test_app("rename-drawing");
         let scene = crate::drawing::SAMPLE_SCENE.replace("\"Idea\"", "\"see [[Notes and links]]\"");
         std::fs::write(d.join("Map.excalidraw"), scene).unwrap();
@@ -4455,7 +4451,33 @@ pub(crate) mod tests {
         let shown: Vec<String> = app.drawings[Path::new("Map.excalidraw")].scene.live().filter_map(|e| e.text.clone()).collect();
         assert!(shown.contains(&"see [[Thoughts]]".to_string()), "the open drawing shows the new link: {shown:?}");
         let msg = &app.toasts.last().unwrap().0;
-        assert!(msg.contains("updated links in") && msg.contains("“Overview.canvas”") && msg.contains("canvases are never changed"), "{msg}");
+        assert!(msg.contains("updated links in") && !msg.contains("never changed"), "the drawing and the canvas: {msg}");
+        assert_eq!(std::fs::read_to_string(d.join("Overview.canvas")).unwrap(), r#"{"nodes":[{"id":"a","type":"file","file":"Thoughts.md","x":0,"y":0,"width":240,"height":70}],"edges":[]}"#, "the canvas follows, byte for byte otherwise");
+    }
+
+    // spec: EDIT-190, DRAW-017
+    #[test]
+    fn edit_190_a_rename_with_update_links_off_leaves_the_canvas_and_an_open_canvas_shows_the_new_name_otherwise() {
+        for update in [false, true] {
+            let (mut app, d) = test_app(&format!("rename-canvas-{update}"));
+            let canvas = r#"{"nodes":[{"id":"a","type":"file","file":"Notes and links.md","x":0,"y":0,"width":240,"height":70}],"edges":[]}"#;
+            std::fs::write(d.join("Overview.canvas"), canvas).unwrap();
+            app.rescan();
+            app.cfg.update_links_on_rename = update;
+            app.open_canvas_read_only(Path::new("Overview.canvas"), false);
+            app.rename(Path::new("Notes and links.md"), "Thoughts").unwrap();
+            let msg = &app.toasts.last().unwrap().0;
+            let file = std::fs::read_to_string(d.join("Overview.canvas")).unwrap();
+            let card = app.drawings[Path::new("Overview.canvas")].scene.live().find_map(|e| e.extra.get("link").and_then(|l| l.as_str()).map(str::to_string));
+            if update {
+                assert!(msg.contains("updated links in"), "{msg}");
+                assert_eq!(file, canvas.replace("Notes and links.md", "Thoughts.md"));
+                assert_eq!(card.as_deref(), Some("[[Thoughts.md]]"), "the open canvas shows the new link");
+            } else {
+                assert!(!msg.contains("updated links"), "update {update}: {msg}");
+                assert_eq!(file, canvas, "update links is off: the canvas is not written");
+            }
+        }
     }
 
     // spec: VAULT-006
