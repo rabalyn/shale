@@ -514,7 +514,7 @@ fn site_033_a_picture_embed_shows_its_picture_with_its_width_and_alias() {
     f.bytes("img/y.png", b"png");
     let e = f.export();
     let b = body(&page(&e, "n.md"));
-    assert!(b.starts_with("![](/media/files/x.png) ![](/media/files/x.png \"shale:width=300\") ![Sea at dusk](/media/files/x.png \"shale:width=450\") ![Only alt](/media/files/x.png) ![](/media/files/x.png) ![Alt text](/media/files/img/y.png) ![](/media/files/x.png \"shale:width=300\")"), "{b}");
+    assert!(b.starts_with("![](/media/files/x.png) ![](/media/files/x.png \"shale:width=300\") ![Sea at dusk](/media/files/x.png \"shale:width=450\") ![Only alt](/media/files/x.png) ![](/media/files/x.png) ![Alt text](/media/files/img/y.png) ![](/media/files/x.png \"shale:width=300;height=200\")"), "{b}");
     assert_eq!(e.media, ["static/media/files/img/y.png", "static/media/files/x.png"]);
     assert!(matches!(&e.files.iter().find(|f| f.path == "static/media/files/x.png").unwrap().content, Content::Copy(p) if p.ends_with("x.png")));
 }
@@ -579,6 +579,33 @@ fn site_035_audio_video_and_pdf_embeds_show_a_player_and_a_link_is_a_link() {
     );
     assert_eq!(e.media, ["static/media/files/clip.mp4", "static/media/files/data.csv", "static/media/files/doc.pdf", "static/media/files/song.mp3"], "only the files a note names are written (SITE-006), once each");
     assert_eq!(e.links, 3, "a player is not a link");
+}
+
+// spec: SITE-087
+#[test]
+fn site_087_an_embed_keeps_its_height_and_a_pdf_its_page() {
+    let f = Fixture::with(
+        "s087",
+        "\"all_notes\": true",
+        &[("N.md", "![[x.png|300x200]] ![[x.png|Sea|300X150]] ![[x.png#height=90]] ![[clip.mp4|320x180]] ![[song.mp3|300x50]] ![[doc.pdf#page=3]] ![[doc.pdf#height=400]] ![[doc.pdf#height=400&page=2|500]] ![[doc.pdf#page=0]]\n")],
+    );
+    for n in ["x.png", "clip.mp4", "song.mp3", "doc.pdf"] {
+        f.bytes(n, b"data");
+    }
+    let e = f.export();
+    let b = body(&page(&e, "n.md"));
+    let want = [
+        "![](/media/files/x.png \"shale:width=300;height=200\")",
+        "![Sea](/media/files/x.png \"shale:width=300;height=150\")",
+        "![](/media/files/x.png)",
+        "![](/media/files/clip.mp4 \"shale:player=video;width=320;height=180\")",
+        "![](/media/files/song.mp3 \"shale:player=audio;width=300\")",
+        "![](/media/files/doc.pdf \"shale:player=pdf;page=3\")",
+        "![](/media/files/doc.pdf \"shale:player=pdf;height=400\")",
+        "![](/media/files/doc.pdf \"shale:player=pdf;width=500;height=400;page=2\")",
+        "![](/media/files/doc.pdf \"shale:player=pdf\")",
+    ];
+    assert_eq!(b.trim(), want.join(" "), "a picture and a video: the height only with a width; a PDF: its page and height; a sound has none; a page of 0 is no page");
 }
 
 // spec: SITE-036

@@ -604,7 +604,7 @@ impl ShaleApp {
                     let mut current_note: Option<&PathBuf> = None;
                     let mut list: Vec<_> = all
                         .iter()
-                        .filter(|(_, t)| self.tasks.show_done || !t.done)
+                        .filter(|(_, t)| self.tasks.show_done || t.open())
                         .filter(|(_, t)| !self.tasks.only_due || t.due.is_some())
                         .filter(|(p, t)| q.is_empty() || t.text.to_lowercase().contains(&q) || rel_to_string(p).to_lowercase().contains(&q))
                         .collect();
@@ -642,13 +642,19 @@ impl ShaleApp {
                         ui.push_id((rel, t.line), |ui| {
                             let row = ui.horizontal(|ui| {
                                 ui.add_space(t.indent as f32 * 8.0);
-                                let mut d = t.done;
-                                if crate::clickable::pointer(ui.checkbox(&mut d, "")).on_hover_text("Tick off (saved to the note)").clicked() {
+                                // a cancelled task is listed with the done ones (TASK-007)
+                                let finished = !t.open();
+                                let mut d = finished;
+                                let hint = if t.kind == markdown::TaskKind::Cancelled { "Cancelled; click to stamp it done (saved to the note)" } else { "Tick off (saved to the note)" };
+                                if crate::clickable::pointer(ui.checkbox(&mut d, "")).on_hover_text(hint).clicked() {
                                     actions.push(Action::ToggleTask { rel: rel.clone(), offset: t.check_offset });
+                                }
+                                if t.kind == markdown::TaskKind::InProgress && !t.done {
+                                    ui.label(egui::RichText::new("◐").color(theme::palette().accent)).on_hover_text("In progress");
                                 }
                                 let shown = strip_due(&t.text);
                                 let text_from = ui.cursor().min.x;
-                                let (link, plain) = crate::reader::inline_line(ui, &shown, v, rel, 14.0, t.done);
+                                let (link, plain) = crate::reader::inline_line(ui, &shown, v, rel, 14.0, finished);
                                 // a click on the text goes to its line: the pointing hand all over it
                                 let text = Rect::from_min_max(Pos2::new(text_from, ui.min_rect().min.y), ui.min_rect().max);
                                 if ui.rect_contains_pointer(text) {
@@ -660,7 +666,7 @@ impl ShaleApp {
                                     actions.push(Action::GotoLine { rel: rel.clone(), line: t.line });
                                 }
                                 if let Some(due) = &t.due {
-                                    let overdue = today().map(|d| due.as_str() < d.as_str()).unwrap_or(false) && !t.done;
+                                    let overdue = today().map(|d| due.as_str() < d.as_str()).unwrap_or(false) && t.open();
                                     ui.label(egui::RichText::new(format!("due {due}")).size(12.0).color(if overdue { theme::palette().link_missing } else { theme::palette().accent }));
                                 }
                                 if only_due {

@@ -73,7 +73,7 @@ impl VaultCache {
             Some((s, t, open)) if *s == state(v) => (t.clone(), *open),
             _ => {
                 let t = Arc::new(v.all_tasks());
-                let open = t.iter().filter(|(_, t)| !t.done).count();
+                let open = t.iter().filter(|(_, t)| t.open()).count();
                 self.tasks = Some((state(v), t.clone(), open));
                 (t, open)
             }

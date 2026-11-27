@@ -1,11 +1,13 @@
-{{- /* The embeds of a note (SITE-033 to SITE-037). The exporter's title says how the file is shown: `shale:` and `;`-separated `width=N`, `player=audio|video|pdf`, `drawing=WxH`, `formula=<descent>x<height>` in em with `place=inline|block` (a formula SVG, SITE-084). */ -}}
+{{- /* The embeds of a note (SITE-033 to SITE-037). The exporter's title says how the file is shown: `shale:` and `;`-separated `width=N`, `height=N`, `page=N` (a PDF, SITE-087), `player=audio|video|pdf`, `drawing=WxH`, `formula=<descent>x<height>` in em with `place=inline|block` (a formula SVG, SITE-084). */ -}}
 {{- $d := .Destination -}}{{- if and (strings.HasPrefix $d "/") (not (strings.HasPrefix $d "//")) }}{{ $d = relURL (strings.TrimPrefix "/" $d) }}{{ end -}}
-{{- $title := .Title -}}{{- $w := 0 -}}{{- $player := "" -}}{{- $drawing := "" -}}{{- $formula := "" -}}{{- $place := "" -}}
+{{- $title := .Title -}}{{- $w := 0 -}}{{- $h := 0 -}}{{- $page := 0 -}}{{- $player := "" -}}{{- $drawing := "" -}}{{- $formula := "" -}}{{- $place := "" -}}
 {{- if strings.HasPrefix $title "shale:" }}
 {{- range split (strings.TrimPrefix "shale:" $title) ";" }}
 {{- $kv := split . "=" }}
 {{- if eq (len $kv) 2 }}
 {{- if eq (index $kv 0) "width" }}{{ $w = int (index $kv 1) }}{{ end }}
+{{- if eq (index $kv 0) "height" }}{{ $h = int (index $kv 1) }}{{ end }}
+{{- if eq (index $kv 0) "page" }}{{ $page = int (index $kv 1) }}{{ end }}
 {{- if eq (index $kv 0) "player" }}{{ $player = index $kv 1 }}{{ end }}
 {{- if eq (index $kv 0) "drawing" }}{{ $drawing = index $kv 1 }}{{ end }}
 {{- if eq (index $kv 0) "formula" }}{{ $formula = index $kv 1 }}{{ end }}
@@ -18,9 +20,9 @@
 {{- if eq $player "audio" -}}
 <audio class="player" controls preload="none" src="{{ $d | safeURL }}"{{ with $w }} style="width: {{ . }}px"{{ end }}><a href="{{ $d | safeURL }}">{{ $label }}</a></audio>
 {{- else if eq $player "video" -}}
-<video class="player" controls preload="metadata" src="{{ $d | safeURL }}"{{ with $w }} width="{{ . }}"{{ end }}><a href="{{ $d | safeURL }}">{{ $label }}</a></video>
+<video class="player" controls preload="metadata" src="{{ $d | safeURL }}"{{ with $w }} width="{{ . }}"{{ end }}{{ with $h }} height="{{ . }}"{{ end }}><a href="{{ $d | safeURL }}">{{ $label }}</a></video>
 {{- else if eq $player "pdf" -}}
-<object class="player pdf" data="{{ $d | safeURL }}" type="application/pdf"{{ with $w }} style="width: {{ . }}px"{{ end }}><a href="{{ $d | safeURL }}" download>{{ $label }}</a></object>
+<object class="player pdf" data="{{ $d | safeURL }}{{ with $page }}#page={{ . }}{{ end }}" type="application/pdf"{{ if or $w $h }} style="{{ with $w }}width: {{ . }}px{{ end }}{{ with $h }}{{ if $w }}; {{ end }}height: {{ . }}px; aspect-ratio: auto{{ end }}"{{ end }}><a href="{{ $d | safeURL }}" download>{{ $label }}</a></object>
 {{- else if $formula -}}
 {{- $f := split $formula "x" -}}
 {{- /* the alt text is the TeX: the exporter escaped its backslashes and Markdown characters, which goldmark hands on as written */ -}}
@@ -31,6 +33,6 @@
 {{- $shown := $w | default $dw -}}
 <object class="drawing" data="{{ $d | safeURL }}" type="image/svg+xml" width="{{ $shown }}" height="{{ div (mul $shown $dh) (cond (gt $dw 0) $dw 1) }}"><img src="{{ $d | safeURL }}" alt="{{ .PlainText }}" loading="lazy"></object>
 {{- else -}}
-<img src="{{ $d | safeURL }}" alt="{{ .PlainText }}"{{ with $w }} width="{{ . }}"{{ end }}{{ with $title }} title="{{ . }}"{{ end }} loading="lazy">
+<img src="{{ $d | safeURL }}" alt="{{ .PlainText }}"{{ with $w }} width="{{ . }}"{{ end }}{{ with $h }} height="{{ . }}"{{ end }}{{ with $title }} title="{{ . }}"{{ end }} loading="lazy">
 {{- end -}}
 {{- /* no space after the embed */ -}}

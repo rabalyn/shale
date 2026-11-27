@@ -68,7 +68,7 @@ Changing a rule changes no note. Shale reads the rules and your notes and never 
   on the baseline of its line, or as a centred block when it stands alone on its line. Page-break lines are left out, and a `<div align="center">` block stays aligned.
 - A picture keeps its width and its alias (`![[sea.png|Sea at dusk|300]]`). An embedded sound, video or PDF
   (`![[song.mp3]]`, `![[clip.mp4|480]]`, `![[paper.pdf]]`) is shown with a player in the page, the PDF in a frame, and
-  a link to the file inside for a browser that cannot show it; the width works for them too. A plain link
+  a link to the file inside for a browser that cannot show it; the width works for them too. A picture or a video with a width and a height (`![[sea.png|300x200]]`) is shown exactly that size, and a PDF with `#page=3` opens at that page and with `#height=400` is that high, as in the editor. A plain link
   (`[[song.mp3]]`) stays a link.
 - A drawing (`.excalidraw`, `.excalidraw.md` or an Obsidian `.canvas`) that a note **embeds** (`![[Map.excalidraw]]`)
   is drawn to a picture (SVG) in the site, with the width and alias of a picture. A link in the drawing to a note that

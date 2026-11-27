@@ -34,6 +34,24 @@ fn site_035_the_pages_show_a_player_for_a_sound_a_video_and_a_pdf_with_a_link_in
     assert!(!page.contains("src=\"http") && !page.contains("<iframe"), "nothing from another site");
 }
 
+// spec: SITE-087
+#[test]
+fn site_087_the_pages_show_the_height_of_an_embed_and_the_page_of_a_pdf() {
+    if !hugo_here() {
+        return;
+    }
+    let f = Fixture::with("h087", "\"all_notes\": true", &[("Sized.md", "![[pic.png|300x200]]\n\n![[clip.mp4|320x180]]\n\n![[doc.pdf#page=3]]\n\n![[doc.pdf#height=400&page=2|500]]\n")]);
+    for n in ["pic.png", "clip.mp4", "doc.pdf"] {
+        f.bytes(n, b"data");
+    }
+    let (public, _) = build(&f);
+    let page = html(&public, "sized");
+    assert!(page.contains("<img src=\"/media/files/pic.png\" alt=\"\" width=\"300\" height=\"200\" loading=\"lazy\">"), "{page}");
+    assert!(page.contains("src=\"/media/files/clip.mp4\" width=\"320\" height=\"180\""), "{page}");
+    assert!(page.contains("<object class=\"player pdf\" data=\"/media/files/doc.pdf#page=3\" type=\"application/pdf\">"), "{page}");
+    assert!(page.contains("data=\"/media/files/doc.pdf#page=2\" type=\"application/pdf\" style=\"width: 500px; height: 400px; aspect-ratio: auto\""), "{page}");
+}
+
 // spec: SITE-037, SITE-007, SITE-006
 #[test]
 fn site_037_a_drawing_is_a_picture_on_the_page_and_its_svg_is_in_the_site() {

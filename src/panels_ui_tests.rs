@@ -951,6 +951,19 @@ fn panel_task_list_filters_ticks_and_opens() {
     assert!(p.actions().iter().any(|a| matches!(a, Action::GotoLine { rel, line } if rel == Path::new("Plan.md") && *line == 5)));
 }
 
+// spec: TASK-007
+#[test]
+fn task_007_the_panel_lists_a_cancelled_task_with_the_done_ones_and_marks_one_in_progress() {
+    let text = "- [-] dropped plan\n- [/] half written\n- [?] ask Ann\n- [x] book the room\n- [!] stamped ✅ 2026-11-26\n";
+    let mut p = P::with_files("tasks-states", &[("Plan.md", text)]);
+    assert!(p.shows(Show::Tasks, "2 open · 3 done"), "a cancelled task and a stamped one are done, the rest open");
+    assert!(p.shows(Show::Tasks, "half written") && p.shows(Show::Tasks, "ask Ann"), "in progress and a custom mark are open");
+    assert!(p.shows(Show::Tasks, "◐"), "a task in progress has a marker");
+    assert!(!p.shows(Show::Tasks, "dropped plan") && !p.shows(Show::Tasks, "stamped"), "cancelled and stamped tasks are with the done ones");
+    p.click(Show::Tasks, "Show done");
+    assert!(p.shows(Show::Tasks, "dropped plan") && p.shows(Show::Tasks, "stamped") && p.shows(Show::Tasks, "book the room"));
+}
+
 // spec: PERF-001
 #[test]
 fn perf_001_the_task_view_of_a_big_vault_draws_only_the_rows_in_view() {

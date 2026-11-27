@@ -175,7 +175,8 @@ proptest! {
             prop_assert!(t.line < line_count);
             prop_assert!(text.is_char_boundary(t.check_offset));
             let c = text.as_bytes().get(t.check_offset).copied();
-            prop_assert_eq!(c.map(|c| c == b'x' || c == b'X'), Some(t.done), "{:?}", t);
+            // `x` is done, a space is open, a custom mark is done with the stamp only (TASK-007)
+            prop_assert!(c.is_none_or(|c| (c != b'x' && c != b'X') || t.done) && c.is_none_or(|c| c != b' ' || !t.done), "{:?}", t);
             prop_assert!(c.is_some_and(|c| check_state(c).is_some()));
         }
         prop_assert!(tasks.windows(2).all(|w| w[0].line < w[1].line && w[0].check_offset < w[1].check_offset));
@@ -187,12 +188,12 @@ proptest! {
             if changed {
                 prop_assert!(toggle_task_at(&mut t, off));
             }
-            // (a `[X]` comes back as `[x]`, a custom mark as a space: it is ticked, then unticked, TASK-006)
-            let mut expected = text.clone();
-            if changed && expected.as_bytes().get(off).is_some_and(|c| !matches!(c, b' ' | b'x' | b'X')) {
-                expected.replace_range(off..off + 1, " ");
+            // (a `[X]` comes back as `[x]`; a custom mark keeps its mark, and its stamp comes back with a
+            // new date when it had one: ticked, then unticked, TASK-007)
+            let stamped = tasks.iter().any(|k| k.check_offset == off && k.done && !matches!(text.as_bytes()[off], b'x' | b'X'));
+            if !stamped {
+                prop_assert!(t.eq_ignore_ascii_case(&text), "{:?} -> {:?}", text, t);
             }
-            prop_assert!(t.eq_ignore_ascii_case(&expected), "{:?} -> {:?}", text, t);
             t = text.clone();
         }
         for t in &tasks {
@@ -874,6 +875,48 @@ fn edit_164_a_footnote_continues_on_lines_indented_by_two_spaces_or_more() {
     assert!(is_footnote_continuation("  x") && !is_footnote_continuation(" x") && !is_footnote_continuation("  "));
 }
 
+// spec: TASK-007
+#[test]
+fn task_007_a_tick_keeps_a_custom_mark_and_stamps_it_done_and_an_untick_takes_the_stamp_away() {
+    let _pin = crate::calendar::time::pin_now(1_795_694_400); // 2026-11-26
+    let text = "- [?] ask\n- [!] urgent  \r\n- [-] dropped 📅 2026-12-01\n- [/] half\n- [x] done\n- [ ] open\n- [?] last";
+    let tasks = find_tasks(text);
+    let state: Vec<_> = tasks.iter().map(|t| (t.done, t.kind, t.open())).collect();
+    use TaskKind::{Cancelled, InProgress, Open};
+    assert_eq!(state, [(false, Open, true), (false, Open, true), (false, Cancelled, false), (false, InProgress, true), (true, Open, false), (false, Open, true), (false, Open, true)], "`-` is cancelled, `/` in progress, the rest open");
+    let mut t = text.to_string();
+    for (i, want) in [(0, "- [?] ask ✅ 2026-11-26\n"), (1, "- [!] urgent ✅ 2026-11-26  \r\n"), (2, "- [-] dropped 📅 2026-12-01 ✅ 2026-11-26\n"), (3, "- [/] half ✅ 2026-11-26\n"), (6, "- [?] last ✅ 2026-11-26")] {
+        let at = find_tasks(&t)[i].check_offset; // the earlier ticks moved the later offsets
+        assert!(toggle_task_at(&mut t, at), "{i}");
+        assert!(t.contains(want), "{i}: {t}");
+    }
+    let done = find_tasks(&t);
+    assert_eq!(done.iter().map(|t| t.done).collect::<Vec<_>>(), [true, true, true, true, true, false, true], "a custom mark with the stamp is done, the mark stays");
+    assert_eq!((done[2].kind, done[3].kind), (Cancelled, InProgress), "the mark still says what it said");
+    assert_eq!(done[0].text, "ask ✅ 2026-11-26");
+    // an untick takes the stamp away and keeps the mark
+    for i in [0, 1, 2, 3, 6] {
+        let at = find_tasks(&t)[i].check_offset;
+        assert!(toggle_task_at(&mut t, at));
+    }
+    assert_eq!(t, text, "back to what it was, also the blanks at the end of a line");
+    // `x` and a space as before; a stamp after a space does not make it done
+    let mut t = "- [ ] a\n- [x] b\n- [ ] c ✅ 2026-01-01".to_string();
+    assert!(!find_tasks(&t)[2].done);
+    let ats: Vec<usize> = find_tasks(&t).iter().map(|t| t.check_offset).collect();
+    assert!(toggle_task_at(&mut t, ats[0]) && toggle_task_at(&mut t, ats[1]));
+    assert!(t.starts_with("- [x] a\n- [ ] b\n"), "{t}");
+    // the stamp without a date, and a stamp somewhere in the middle
+    let (s, d) = ("- [?] a ✅ b", "- [?] a ✅ 2026-02-03 #tag");
+    assert_eq!((find_tasks(s)[0].done, find_tasks(d)[0].done), (true, true));
+    let mut m = d.to_string();
+    assert!(toggle_task_at(&mut m, 3));
+    assert_eq!(m, "- [?] a #tag", "the stamp with its date and the blank before it go");
+    let mut m = s.to_string();
+    assert!(toggle_task_at(&mut m, 3));
+    assert_eq!(m, "- [?] a b");
+}
+
 // spec: TASK-006
 #[test]
 fn task_006_a_custom_mark_is_an_open_task_and_a_tick_makes_it_done() {
@@ -881,11 +924,6 @@ fn task_006_a_custom_mark_is_an_open_task_and_a_tick_makes_it_done() {
     let tasks = find_tasks(text);
     let got: Vec<_> = tasks.iter().map(|t| (t.line, t.done, t.text.as_str())).collect();
     assert_eq!(got, [(0, false, "ask"), (1, false, "urgent"), (2, false, "dropped"), (3, false, "half"), (7, true, "done"), (8, false, "open")], "punctuation marks are tasks, letters, numbers and brackets are not");
-    let mut t = text.to_string();
-    assert!(toggle_task_at(&mut t, tasks[0].check_offset));
-    assert!(t.starts_with("- [x] ask\n"), "{t}");
-    assert!(toggle_task_at(&mut t, tasks[0].check_offset));
-    assert!(t.starts_with("- [ ] ask\n"), "ticked again: unticked");
     let mut t = "- [1] Smith".to_string();
     assert!(!toggle_task_at(&mut t, 3), "not a task: not touched");
     assert_eq!(crate::lists::list_prefix("- [?] a").map(|p| p.task), Some(Some(false)));

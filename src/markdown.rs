@@ -127,11 +127,56 @@ pub struct Task {
     pub line: usize,
     /// Byte offset of the character inside the brackets (` `, `x` or a custom mark, TASK-006).
     pub check_offset: usize,
+    /// Mark `x`, or a custom mark with a done stamp (TASK-007).
     pub done: bool,
+    /// What the mark says: open, in progress (`/`) or cancelled (`-`) (TASK-007).
+    pub kind: TaskKind,
     pub text: String,
     pub indent: usize,
     /// `📅 2026-01-31` or `due:2026-01-31`, if present.
     pub due: Option<String>,
+}
+
+impl Task {
+    /// Whether the task still has to be done: not done and not cancelled (TASK-007).
+    pub fn open(&self) -> bool {
+        !self.done && self.kind != TaskKind::Cancelled
+    }
+}
+
+/// The states a task mark can say besides done (TASK-007): `/` is in progress, `-` is cancelled, any
+/// other mark (a space, `?`, `!`, `>`, …) is plain open.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum TaskKind {
+    Open,
+    InProgress,
+    Cancelled,
+}
+
+/// The state a task mark says (TASK-007).
+pub fn task_kind(mark: u8) -> TaskKind {
+    match mark {
+        b'/' => TaskKind::InProgress,
+        b'-' => TaskKind::Cancelled,
+        _ => TaskKind::Open,
+    }
+}
+
+/// What a tick on a custom mark appends (TASK-007): ` ✅ 2026-11-26`, the stamp of Obsidian's Tasks plugin.
+pub const DONE_STAMP: &str = "✅";
+
+/// Where the done stamp is in the text of a task (TASK-007): the `✅`, the blank before it and the date
+/// after it (`✅ 2026-11-26`), as a byte range of `text`.
+pub fn done_stamp(text: &str) -> Option<Range<usize>> {
+    let at = text.find(DONE_STAMP)?;
+    let start = text[..at].trim_end_matches([' ', '\t']).len();
+    let mut end = at + DONE_STAMP.len();
+    let rest = &text[end..];
+    let after_blank = rest.trim_start_matches([' ', '\t']);
+    if let Some(d) = after_blank.get(..10).filter(|d| d.bytes().enumerate().all(|(i, c)| if i == 4 || i == 7 { c == b'-' } else { c.is_ascii_digit() })) {
+        end += rest.len() - after_blank.len() + d.len();
+    }
+    Some(start..end)
 }
 
 /// Byte ranges of lines that are inside fenced code blocks (``` or ~~~), fences included.
@@ -418,7 +463,8 @@ pub fn find_tasks(text: &str) -> Vec<Task> {
         if let Some((check_rel, done, rest, indent)) = parse_task_line(line) {
             let text = rest.trim().to_string();
             let due = find_due(&text);
-            out.push(Task { line: li, check_offset: off + check_rel, done, text, indent, due });
+            let kind = task_kind(line.as_bytes()[check_rel]);
+            out.push(Task { line: li, check_offset: off + check_rel, done, kind, text, indent, due });
         }
     }
     out
@@ -454,8 +500,9 @@ pub fn parse_task_line(line: &str) -> Option<(usize, bool, &str, usize)> {
     let rest = &t[after_marker..];
     let rb = rest.as_bytes();
     if rb.len() >= 3 && rb[0] == b'[' && rb[2] == b']' && (rb.len() == 3 || rb[3] == b' ') {
-        let done = check_state(rb[1])?;
         let text = if rest.len() > 4 { &rest[4..] } else { "" };
+        // a custom mark with a done stamp is done (TASK-007); a space with one is not
+        let done = check_state(rb[1])? || (rb[1] != b' ' && done_stamp(text).is_some());
         return Some((indent + after_marker + 1, done, text, indent));
     }
     None
@@ -488,9 +535,21 @@ pub fn toggle_task_at(text: &mut String, check_offset: usize) -> bool {
             text.replace_range(check_offset..check_offset + 1, " ");
             true
         }
-        // a custom mark is open, so a tick makes it done (TASK-006)
+        // a custom mark stays; a tick puts a done stamp at the end of the line, an untick takes it away (TASK-007)
         Some(c) if check_state(*c).is_some() => {
-            text.replace_range(check_offset..check_offset + 1, "x");
+            let line_start = check_offset - text[..check_offset].rfind('\n').map_or(check_offset, |n| check_offset - n - 1);
+            let line_end = text[check_offset..].find('\n').map_or(text.len(), |n| check_offset + n);
+            let line = &text[line_start..line_end];
+            let body = line.strip_suffix('\r').unwrap_or(line);
+            let from = check_offset - line_start + 1;
+            match body.get(from..).and_then(done_stamp) {
+                Some(stamp) => text.replace_range(line_start + from + stamp.start..line_start + from + stamp.end, ""),
+                None => {
+                    let end = line_start + body.trim_end().len();
+                    let today = crate::panels::today().unwrap_or_default();
+                    text.insert_str(end, &format!(" {DONE_STAMP} {today}"));
+                }
+            }
             true
         }
         _ => false,

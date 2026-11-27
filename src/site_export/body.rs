@@ -254,7 +254,12 @@ fn render_link(env: &Env, st: &mut State, from: &Path, l: &LinkSpan, in_line: bo
                 Kind::Video => Some("video"),
                 Kind::Pdf => Some("pdf"),
             };
-            let parts: Vec<String> = player.map(|p| format!("player={p}")).into_iter().chain(width.map(|w| format!("width={w}"))).collect();
+            // a height and, for a PDF, a page (SITE-087); a sound has no height
+            let ask = l.embed_ask();
+            // (a picture or a video has one only with a width, `|300x200`; a PDF also by `#height=400`)
+            let height = ask.height.filter(|_| kind == Kind::Pdf || (kind != Kind::Audio && width.is_some())).map(|h| h as u32);
+            let page = ask.page.filter(|_| kind == Kind::Pdf);
+            let parts: Vec<String> = player.map(|p| format!("player={p}")).into_iter().chain(width.map(|w| format!("width={w}"))).chain(height.map(|h| format!("height={h}"))).chain(page.map(|p| format!("page={p}"))).collect();
             embed(&alt, &url, &parts)
         }
         Target::Formula { url, svg } => {
