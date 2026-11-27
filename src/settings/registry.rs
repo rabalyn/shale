@@ -151,6 +151,8 @@ pub const ENTRIES: &[Entry] = &[
     e("tex.repository", Latex, "Download address of TeX Live", &["tex.repository"], "repository mirror"),
     e("notifications.mail", Notifications, "Notifications of new mail", &["notifications.mail.enabled", "notifications.mail.min_minutes"], "mail inbox new unread bell banner how often quiet minutes folders"),
     e("notifications.tasks", Notifications, "Notifications of tasks due", &["notifications.tasks.enabled", "notifications.tasks.min_minutes"], "tasks due today overdue bell banner how often quiet minutes"),
+    e("notifications.feeds", Notifications, "Notifications of feeds", &["notifications.feeds.enabled", "notifications.feeds.min_minutes"], "feeds mastodon bluesky mentions replies new posts bell banner how often quiet minutes"),
+    e("notifications.calendar", Notifications, "Notifications of calendar reminders", &["notifications.calendar.enabled", "notifications.calendar.min_minutes"], "calendar event reminder alarm bell banner how often quiet minutes"),
     e("updates.mode", Updates, "When an update is found", &["updates.mode"], "release ask off notify download install automatic"),
     e("updates.check", Updates, "Check for updates now", &[], "new release version"),
     e("help.guide", Help, "Open user guide", &[], "F1 manual documentation"),

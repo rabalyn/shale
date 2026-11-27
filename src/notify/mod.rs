@@ -13,6 +13,12 @@
 //! registry and the descriptions of the settings file, a `showing` arm in [`showing`], and a
 //! poster that calls `notify_post`.
 
+pub(crate) mod calendar;
+#[cfg(test)]
+mod calendar_tests;
+pub(crate) mod feeds;
+#[cfg(test)]
+mod feeds_tests;
 pub(crate) mod mail;
 #[cfg(test)]
 mod mail_tests;
@@ -44,17 +50,21 @@ pub const MAX_TEXT: usize = 80;
 #[serde(rename_all = "lowercase")]
 pub enum Source {
     Tasks,
+    Calendar,
+    Feeds,
     Mail,
 }
 
 impl Source {
     /// Every source, in the order of the Settings tab.
-    pub const ALL: [Source; 2] = [Source::Tasks, Source::Mail];
+    pub const ALL: [Source; 4] = [Source::Tasks, Source::Calendar, Source::Feeds, Source::Mail];
 
     /// The name shown to the person.
     pub fn label(self) -> &'static str {
         match self {
             Source::Tasks => "Tasks due",
+            Source::Calendar => "Calendar reminders",
+            Source::Feeds => "Feeds",
             Source::Mail => "New mail",
         }
     }
@@ -63,6 +73,8 @@ impl Source {
     fn plural(self) -> &'static str {
         match self {
             Source::Tasks => "tasks due",
+            Source::Calendar => "reminders",
+            Source::Feeds => "new posts",
             Source::Mail => "new mails",
         }
     }
@@ -71,6 +83,8 @@ impl Source {
     fn bundle_target(self, _place: &Place, items: &[Incoming]) -> Target {
         match self {
             Source::Tasks => Target::Tasks,
+            Source::Calendar => Target::Calendar,
+            Source::Feeds => feeds::bundle_target(&items[0].target),
             Source::Mail => match items.first().map(|i| &i.target) {
                 Some(Target::Mail { account, folder, .. } | Target::MailFolder { account, folder }) => Target::MailFolder { account: account.clone(), folder: folder.clone() },
                 _ => Target::Tasks,
@@ -82,6 +96,8 @@ impl Source {
     pub fn policy(self, cfg: &NotifyConfig) -> SourcePolicy {
         match self {
             Source::Tasks => cfg.tasks,
+            Source::Calendar => cfg.calendar,
+            Source::Feeds => cfg.feeds,
             Source::Mail => cfg.mail,
         }
     }
@@ -115,12 +131,14 @@ impl Default for SourcePolicy {
 #[serde(default)]
 pub struct NotifyConfig {
     pub tasks: SourcePolicy,
+    pub calendar: SourcePolicy,
+    pub feeds: SourcePolicy,
     pub mail: SourcePolicy,
 }
 
 impl Default for NotifyConfig {
     fn default() -> Self {
-        NotifyConfig { tasks: SourcePolicy::on(0), mail: SourcePolicy::on(15) }
+        NotifyConfig { tasks: SourcePolicy::on(0), calendar: SourcePolicy::on(0), feeds: SourcePolicy::on(60), mail: SourcePolicy::on(15) }
     }
 }
 
@@ -150,6 +168,14 @@ pub enum Target {
     Tasks,
     /// a line of a note: `rel` is the path in the vault with `/`
     NoteLine { rel: String, line: usize },
+    /// the Calendar view
+    Calendar,
+    /// one occurrence of an event: the calendar's id, the event's uid and the occurrence's start
+    CalendarEvent { source: String, uid: String, start: i64 },
+    /// a feed of an account (its id and the feed's id)
+    Feed { account: String, feed: String },
+    /// one post of a feed, looked up again in the feed when it is opened (NOTIF-044)
+    FeedPost { account: String, feed: String, post: String },
     /// a mail: its account's id, its folder as the server spells it, and its local id in the index
     Mail { account: String, folder: String, message: i64 },
     /// the folder of a bundle of mails
@@ -234,6 +260,10 @@ pub struct Notifier {
     cycled: Option<u64>,
     /// What the Tasks source looked at last.
     pub(crate) tasks_seen: tasks::TasksSeen,
+    /// What the Calendar source looked at last.
+    pub(crate) calendar_seen: calendar::CalendarSeen,
+    /// What the Feeds source has seen in the feeds it watches.
+    pub(crate) feeds_seen: feeds::FeedsSeen,
     clock: Box<dyn Fn() -> i64 + Send>,
 }
 
@@ -258,6 +288,8 @@ impl Notifier {
             bell: None,
             cycled: None,
             tasks_seen: Default::default(),
+            calendar_seen: Default::default(),
+            feeds_seen: Default::default(),
             clock: Box::new(crate::calendar::time::now),
         };
         (n, problem)
@@ -269,7 +301,7 @@ impl Notifier {
         self.clock = Box::new(clock);
     }
 
-    fn now(&self) -> i64 {
+    pub(crate) fn now(&self) -> i64 {
         (self.clock)()
     }
 
@@ -468,7 +500,11 @@ fn showing(app: &ShaleApp, inc: &Incoming) -> bool {
     let Some(tab) = app.tabbar.tabs.get(app.tabbar.active) else { return false };
     match (&inc.target, &tab.view) {
         (Target::Tasks, View::Tasks) => true,
+        // the Calendar view in the active tab shows every reminder (NOTIF-086)
+        (Target::Calendar | Target::CalendarEvent { .. }, View::Calendar) => true,
         (Target::NoteLine { rel, .. }, View::Note(open)) => crate::vault::rel_to_string(open) == *rel,
+        // the Feeds tab of that feed in the active tab shows its new posts (NOTIF-044)
+        (Target::Feed { account, feed } | Target::FeedPost { account, feed, .. }, View::Social(Some(f))) => f.account == *account && f.feed == *feed,
         (Target::Mail { account, folder, .. } | Target::MailFolder { account, folder }, View::Mail) => app.mail.shows_folder(account, folder),
         _ => false,
     }
@@ -510,6 +546,10 @@ impl ShaleApp {
         self.notify.policy = self.cfg.notifications;
         self.notify.window_focused = ctx.input(|i| i.focused);
         self.tasks_notify_tick();
+        self.feeds_notify_tick();
+        if let Some(sleep) = self.calendar_notify_check(self.notify.now()) {
+            ctx.request_repaint_after(sleep);
+        }
         self.mail_notify_tick();
         if let Some(wait) = self.notify.tick() {
             ctx.request_repaint_after(wait);

@@ -44,8 +44,7 @@ folder you left is closed. The regular sync every 10 minutes still looks at all 
 
 # New mail in the bell
 
-New unread mail in the Inbox of each account (or in the folders of `notify_folders` in the account's entry of the
-settings file) is announced by the bell in the status bar, also while you work in a note: the regular sync finds
+New unread mail in the Inbox of each account (or in the folders ticked **Notify** in the account dialog's folder list) is announced by the bell in the status bar, also while you work in a note: the regular sync finds
 it. See [[Notifications]].
 
 # Reading and keys

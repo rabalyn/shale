@@ -148,6 +148,27 @@ fn notif_093_an_encrypted_mail_has_no_subject_and_neither_has_one_whose_file_is_
     assert_eq!(got, [(Some("S".into()), None), (Some("S".into()), None), (Some("P".into()), Some("Plain subject".into()))]);
 }
 
+// spec: NOTIF-096, NOTIF-098
+#[test]
+fn notif_098_ticking_folders_writes_the_list_and_the_default_stays_the_inbox() {
+    use super::notice::{chosen, set_chosen};
+    let fx = fixture("tick");
+    let inbox = fx.folder("INBOX", true);
+    let sent = fx.folder("Sent", true);
+    let mut a = fx.account.clone();
+    assert!(chosen(&a, &inbox) && !chosen(&a, &sent), "an empty list is the Inbox");
+    set_chosen(&mut a, &sent, true);
+    assert_eq!(a.notify_folders, ["INBOX", "Sent"]);
+    set_chosen(&mut a, &inbox, false);
+    assert_eq!(a.notify_folders, ["Sent"]);
+    assert!(!chosen(&a, &inbox) && chosen(&a, &sent));
+    set_chosen(&mut a, &sent, false);
+    assert_eq!(a.notify_folders, [""], "no folder at all");
+    assert!(!chosen(&a, &inbox) && !chosen(&a, &sent), "one empty name matches nothing");
+    set_chosen(&mut a, &inbox, true);
+    assert!(a.notify_folders.is_empty(), "the Inbox alone is stored as the default");
+}
+
 // spec: NOTIF-091
 #[test]
 fn notif_091_a_look_before_the_snapshot_finds_nothing() {

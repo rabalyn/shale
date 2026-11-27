@@ -397,6 +397,8 @@ pub enum Action {
         feed: crate::social::FeedRef,
         post: Box<crate::social::Post>,
     },
+    /// show a feed in the tab that shows it, else in a new tab (a notification of a feed, NOTIF-044)
+    OpenFeed(crate::social::FeedRef),
     /// open a post found by the search in its feed, in a new tab (SOC-035)
     OpenPost(Box<crate::social::post_index::PostHit>),
     /// open a mail found by the search in the mail view (NAV-025)
@@ -2953,6 +2955,7 @@ impl ShaleApp {
                 Action::OpenCalendarDay(day) => self.open_calendar_day(day),
                 Action::OpenVaultSettings => self.open_settings(SettingsTab::Vault),
                 Action::OpenPost(hit) => self.open_post_hit(&hit),
+                Action::OpenFeed(feed) => self.open_feed_reusing_tab(feed),
                 Action::OpenFeedPost { feed, post } => self.open_feed_post(feed, &post),
                 Action::OpenMail(msg) => self.open_mail_hit(*msg),
                 Action::OpenMailFolder { account, folder } => self.open_mail_folder(&account, &folder),

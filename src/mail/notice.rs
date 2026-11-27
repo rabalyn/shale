@@ -59,6 +59,23 @@ pub fn chosen(account: &MailAccount, folder: &FolderRow) -> bool {
     account.notify_folders.iter().any(|n| n.eq_ignore_ascii_case(&folder.name) || n.eq_ignore_ascii_case(&shown))
 }
 
+/// Ticks or unticks `folder` in the account's list of chosen folders (NOTIF-098). An empty list means
+/// the Inbox, so it is written out first; a list that is only the Inbox is stored as empty again, and
+/// "no folder at all" is stored as one empty name, which matches nothing.
+pub fn set_chosen(account: &mut MailAccount, folder: &FolderRow, on: bool) {
+    let mut list: Vec<String> = if account.notify_folders.is_empty() { vec!["INBOX".into()] } else { account.notify_folders.iter().filter(|n| !n.is_empty()).cloned().collect() };
+    let shown = decode_mutf7(&folder.name);
+    list.retain(|n| !(n.eq_ignore_ascii_case(&folder.name) || n.eq_ignore_ascii_case(&shown)));
+    if on {
+        list.push(folder.name.clone());
+    }
+    account.notify_folders = match list.as_slice() {
+        [] => vec![String::new()],
+        [only] if only.eq_ignore_ascii_case("INBOX") => vec![],
+        _ => list,
+    };
+}
+
 /// The key of a message (NOTIF-092): the account and its Message-ID, else the folder and UID.
 pub fn key(m: &MessageSummary) -> String {
     if m.message_id.is_empty() {

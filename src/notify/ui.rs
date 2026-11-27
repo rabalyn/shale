@@ -21,6 +21,16 @@ impl ShaleApp {
                 let shown = self.tabbar.tabs.iter().any(|t| t.view == View::Tasks);
                 vec![if shown { Action::ShowView(View::Tasks) } else { Action::ShowViewInNewTab(View::Tasks) }]
             }
+            Target::Calendar => {
+                let shown = self.tabbar.tabs.iter().any(|t| t.view == View::Calendar);
+                vec![if shown { Action::ShowView(View::Calendar) } else { Action::ShowViewInNewTab(View::Calendar) }]
+            }
+            // the occurrence is found again in the current store; when it moved or is gone, the view opens
+            Target::CalendarEvent { source, uid, start } => match self.calendar_occurrence(source, uid, *start) {
+                Some(occ) => vec![Action::OpenCalendarEvent(Box::new(occ))],
+                None => vec![Action::ShowView(View::Calendar)],
+            },
+            Target::Feed { .. } | Target::FeedPost { .. } => self.feeds_open_actions(target),
             // the message when the index still has it, else its folder (NOTIF-043)
             Target::Mail { account, folder, message } => {
                 let open = match self.mail.message_by_id(*message) {
