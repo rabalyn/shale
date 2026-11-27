@@ -197,6 +197,19 @@ pub fn split_cells(line: &str) -> Vec<String> {
     raw_line(line).cells.iter().map(|r| cell_text(&line[r.clone()])).collect()
 }
 
+/// Where the text of each cell of a table line starts in the line, and whether the text of the cell is the line's text as it is
+/// (`\|` and `\`` in a cell are shown as `|` and a backtick, which moves what follows: the cell has no offset then).
+pub fn cell_starts(line: &str) -> Vec<Option<usize>> {
+    raw_line(line)
+        .cells
+        .iter()
+        .map(|r| {
+            let raw = &line[r.clone()];
+            (cell_text(raw) == raw.trim()).then(|| r.start + raw.len() - raw.trim_start().len())
+        })
+        .collect()
+}
+
 /// The alignments of a delimiter row (`|---|:---:|--:|`), or none when the line is not one.
 pub fn delimiter_row(line: &str) -> Option<Vec<Col>> {
     if !line.contains('|') {
@@ -652,13 +665,21 @@ pub fn stored_widths(cols: &[f32], ncols: usize, avail: f32) -> Option<Vec<f32>>
 /// together when they do not fit, every column at least `MIN_COL`, a row never shorter than its
 /// text.
 pub fn layout(ctx: &egui::Context, table: &Table, sizes: &Sizes, base: f32, avail: f32, exists: &dyn Fn(&LinkSpan) -> bool) -> Laid {
+    layout_with(ctx, table, sizes, base, avail, exists, &|_, _, links| links)
+}
+
+/// [`layout`] with `more`, which gets the links of the cell in row `r` (0 is the header) and column `c` and returns the ones to draw:
+/// the reading view adds the citations, references and hidden labels of the thesis syntax (EDIT-127, #667).
+pub fn layout_with(ctx: &egui::Context, table: &Table, sizes: &Sizes, base: f32, avail: f32, exists: &dyn Fn(&LinkSpan) -> bool, more: &dyn Fn(usize, usize, Vec<(LinkSpan, bool)>) -> Vec<(LinkSpan, bool)>) -> Laid {
     let ncols = table.header.len();
     let mut jobs: Vec<Vec<(LayoutJob, Spans, Vec<crate::reader::MathAt>)>> = Vec::new();
     for (r, row) in std::iter::once(&table.header).chain(&table.rows).enumerate() {
         jobs.push(
             row.iter()
-                .map(|cell| {
+                .enumerate()
+                .map(|(c, cell)| {
                     let links: Vec<(LinkSpan, bool)> = markdown::find_links(cell).into_iter().map(|l| (l.clone(), exists(&l))).collect();
+                    let links = more(r, c, links);
                     cell_job(cell, &links, base, r == 0)
                 })
                 .collect(),

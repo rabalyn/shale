@@ -195,3 +195,15 @@ fn book_025_the_reading_view_numbers_a_chapters_headings_as_the_export_does_and_
     let own = Extras::numbers_in(two, true, &alone);
     assert_eq!((own.get(&0).map(String::as_str), own.get(&2).map(String::as_str)), (Some("1"), Some("1.1")), "{own:?}");
 }
+
+// spec: EDIT-127
+#[test]
+fn edit_127_the_cells_of_a_table_draw_citations_and_references_and_hide_labels() {
+    let (v, _d) = vault_with_picture("cells");
+    let text = "See the table.\n\n| Who | Source |\n|---|---|\n| Knuth | [@knuth1984, p. 3] |\n| Both | @lamport1994 and @fig:plot, see [a](b) |\n\n![[a.png|Results]]{#fig:plot}\n";
+    let painted = read_doc(&v, text, document(text, Some(BIB)));
+    let all: String = painted.iter().map(|(t, _)| t.as_str()).collect::<Vec<_>>().join("\n");
+    assert!(all.contains("(Knuth 1984, 3)"), "a citation in a cell is formatted: {all}");
+    assert!(all.contains("Lamport (1994) and Figure 1"), "a citation and a reference in a cell: {all}");
+    assert!(!all.contains("[@") && !all.contains("@lamport") && !all.contains("@fig"), "no markup is left in the cells: {all}");
+}
