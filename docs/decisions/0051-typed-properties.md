@@ -1,6 +1,6 @@
-# ADR-0046: Typed properties: widgets for the front matter, edited in place, the YAML kept as written
+# ADR-0051: Typed properties: widgets for the front matter, edited in place, the YAML kept as written
 
-- **Status**: Proposed (2026-11-27; a plan for the owner, no code yet)
+- **Status**: Proposed (2026-11-27; the owner's decisions of 2026-11-27 are in; Accepted with the last phase)
 - **Date**: 2026-11-27
 - **Specs**: EDIT-178 to EDIT-183, all SHOULD BE ([`docs/spec/links-and-editor.md`](../spec/links-and-editor.md))
 - **Issues**: #742
@@ -30,12 +30,12 @@ date without opening YAML, and expect that Shale never rewrites the YAML they wr
    a time is a date and time, a YAML list (flow or block) is a list, the rest is text. A value that
    does not fit its declared type (`due: soon` as a date) is shown and edited as text and is not
    changed. Nested maps and multi-line text blocks are shown as read-only text.
-2. **Where declared types live.** *Open for the owner, see below.* Recommended: Shale **reads**
+2. **Where declared types live** (owner decision 2026-11-27): Shale **reads**
    Obsidian's `.obsidian/types.json` (`{"types": {"due": "date"}}`, one type per name for the
    whole vault) when it is there, and keeps its own declarations, for names Obsidian does not have,
    in the vault's device-independent settings (ADR-0005), never in `.obsidian/`. A type chosen in
    Shale for a name that `types.json` already types is **not** written back to it: Shale never edits
-   another program's settings file.
+   another program's settings file. No other place is read or written for types.
 3. **The YAML stays as written.** A change writes **only the lines of the changed key**: the same
    key spelling and case, the same place in the front matter, the same line ends (`\r\n` or `\n`),
    every other line byte for byte, comments and blank lines included. A list keeps its form (flow
@@ -57,11 +57,13 @@ date without opening YAML, and expect that Shale never rewrites the YAML they wr
    (a new action like the task box's); the window applies `properties::write` to the text of the open
    note buffer, as one undo step, and the normal save writes it (ADR-0044 §4 does the same for a
    fold mark). A note that cannot be written still shows the change and says it was not saved. Editing
-   a property does **not** make `modified:` newer than the property edit itself: the stamp (VAULT-046)
-   is set as for any other change of the note's text.
-6. **The editor keeps its raw lines.** In the editor the front matter stays a fold with the card
-   (EDIT-081, EDIT-084); the raw text is the editor's way. Opening the card's Edit toggle in the
-   editor is a follow-up (phase 4), because a card inside the text box needs the folding code of EDIT-071.
+   a property updates `modified:` like any other edit of the note (owner decision 2026-11-27): the
+   stamp (VAULT-046) is set as for any other change of the note's text.
+6. **The Edit toggle is on both cards** (owner decision 2026-11-27): the reading view's card and the
+   editor's folded card (EDIT-081, EDIT-084), which is drawn in the text box by the folding code
+   (EDIT-071, `fold_ui.rs`). The raw lines stay the editor's way to the text; the toggle is a second way
+   to the same change, and both write through `properties::write`. A card changed in the editor edits the
+   note's text in the buffer (one undo step); the editor draws the card again from the new text.
 7. **Not in this decision:** a vault-wide properties view or a table over properties (that is the
    Bases of #744), renaming a property in every note, Dataview inline fields (`key:: value`), and
    YAML anchors and nested maps.
@@ -73,7 +75,7 @@ date without opening YAML, and expect that Shale never rewrites the YAML they wr
 2. **The card edits**: Edit toggle, checkbox, number, text and list widgets, `SetProperty`, undo.
    EDIT-180.
 3. **Dates**: the date and time widgets. EDIT-181.
-4. **Add, delete, rename, type menu, name completion**; the toggle in the editor's fold. EDIT-182.
+4. **Add, delete, type menu, name completion**; the toggle on the editor's folded card. EDIT-182, EDIT-180.
 
 Each phase lands with its tests, its user guide section and its changelog entry.
 
@@ -94,13 +96,10 @@ checkbox flips only that line in the buffer; a chip is added and removed; a date
 - The writer is the risk: a bug there damages a user's front matter. Hence the property test, the
   rule that only one key's lines change, and that nothing is ever rewritten when the value did not change.
 
-## Open questions for the owner
+## Decisions of the owner (2026-11-27)
 
-1. **Where declared types live** (§2): read `.obsidian/types.json` and keep Shale's own in the vault's
-   settings (recommended), or read and write `types.json`, or infer only and declare nothing?
-2. **Does editing a property in the card bump `modified:`?** Recommended: yes, as any change of the
-   note does, so that sync and the board sort by modification see it.
-3. **Is the editor's fold (phase 4) wanted, or is the reading view the only place?**
-4. **Dates in the picker:** week starts as in the calendar setting (`week_starts_monday`), and the
-   format written is always ISO (`2026-11-12`, `2026-11-12T14:30`); a date written another way is
-   shown as text and not changed. Agreed?
+1. Declared types: read `.obsidian/types.json`, keep Shale's own in the vault settings, never write `types.json`.
+2. A card edit updates `modified:` like any other edit.
+3. The Edit toggle is on the reading view's card and on the editor's folded card.
+4. Dates are always ISO (`2026-11-12`, `2026-11-12T14:30`); a date written another way is shown as text and left alone.
+5. Go to build (2026-11-27): four phases, each on a branch of its own, the last turns this ADR into Accepted.
