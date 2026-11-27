@@ -327,6 +327,9 @@ fn write_in_shale(req: &Request) -> Result<Document, String> {
     // the comments are gone, a carousel of images shows every image, with its caption (TEX-067, TEX-060)
     // the embedded notes are written out first (LINK-019, #766)
     let embedded = markdown::export_embeds::expand(req.vault, req.rel, req.text);
+    // the images from the web are fetched into the cache and printed, or stay links (EDIT-186, #793)
+    let web = crate::web_images::for_export(&embedded, req.opts.web_images, None);
+    let embedded = web.text;
     let prepared = markdown::export_prep::prepare_for_export(&embedded);
     let text = &*prepared;
     let (vault, kind) = (req.vault, req.kind);
@@ -472,6 +475,7 @@ fn write_in_shale(req: &Request) -> Result<Document, String> {
     let mut files = files.into_inner();
     files.list.extend(thesis.bib_files());
     files.warnings.extend(thesis.warnings());
+    files.warnings.extend(web.warnings);
     Ok(Document::new(tex, files, font_lines))
 }
 

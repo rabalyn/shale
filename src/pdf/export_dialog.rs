@@ -415,6 +415,7 @@ pub fn show(ui: &mut Ui, d: &mut ExportDialog) {
                 }
                 rec("pagenumbers", crate::clickable::pointer(ui.checkbox(&mut d.opts.page_numbers, "Page numbers")));
                 rec("embeds", crate::clickable::pointer(ui.checkbox(&mut d.opts.embeds, "Embedded pictures, drawings, PDFs, videos and sounds")));
+                rec("web-images", crate::clickable::pointer(ui.checkbox(&mut d.opts.web_images, "Include images from the web"))).on_hover_text("Downloads the images that the note links from the web and prints them. Off: they stay links.");
                 rec("plain-tables", crate::clickable::pointer(ui.checkbox(&mut d.opts.plain_tables, "Export plain text (tables as raw text lines)")));
             });
             ui.end_row();
@@ -543,11 +544,13 @@ mod tests {
         h.click_at(&mut d, Pos2::new(f.min.x + 3.0, f.center().y));
         assert!(d.opts.font_pt < 9.0, "text size slider: {}", d.opts.font_pt);
         assert!(!d.opts.plain_tables, "tables are a grid unless asked otherwise");
+        // EDIT-186: the box "Include images from the web" is off until it is ticked
+        assert!(!d.opts.web_images);
         assert!(d.opts.toc, "a note gets a table of contents unless asked otherwise (PDF-008)");
-        for (key, get) in [("title", 0), ("pagenumbers", 1), ("embeds", 2), ("plain-tables", 3), ("toc", 4)] {
-            let before = [d.opts.title, d.opts.page_numbers, d.opts.embeds, d.opts.plain_tables, d.opts.toc][get];
+        for (key, get) in [("title", 0), ("pagenumbers", 1), ("embeds", 2), ("plain-tables", 3), ("toc", 4), ("web-images", 5)] {
+            let before = [d.opts.title, d.opts.page_numbers, d.opts.embeds, d.opts.plain_tables, d.opts.toc, d.opts.web_images][get];
             h.click(&mut d, key);
-            assert_ne!([d.opts.title, d.opts.page_numbers, d.opts.embeds, d.opts.plain_tables, d.opts.toc][get], before, "checkbox {key}");
+            assert_ne!([d.opts.title, d.opts.page_numbers, d.opts.embeds, d.opts.plain_tables, d.opts.toc, d.opts.web_images][get], before, "checkbox {key}");
         }
         h.click(&mut d, "open-after");
         assert!(d.open_after);

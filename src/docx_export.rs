@@ -219,9 +219,24 @@ pub struct Job {
     pub thesis: Option<thesis::Setup>,
     /// what the export has to say about the thesis syntax (DOCX-016)
     pub warnings: Vec<String>,
+    /// the dialog's box "Include images from the web" (EDIT-186, #793): the export downloads them through the cache; off, they are links
+    pub web_images: bool,
+    /// the images that could not be had, written by the export when it ran, for the dialog to say
+    pub web_warnings: std::sync::Arc<std::sync::Mutex<Vec<String>>>,
 }
 
 impl Job {
+    /// The text pandoc reads, with the images from the web fetched and written as files (the box is ticked) or as plain links (it is not:
+    /// pandoc would fetch them itself); the ones that could not be had are in `web_warnings` afterwards (EDIT-186). Blocking: for the export's thread.
+    pub fn note_text(&self) -> String {
+        if !self.web_images {
+            return crate::web_images::as_links(&self.text);
+        }
+        let included = crate::web_images::for_export(&self.text, true, None);
+        *self.web_warnings.lock().unwrap_or_else(|e| e.into_inner()) = included.warnings;
+        included.text
+    }
+
     /// The export of `text`, the text of the note `rel` as the window has it. `original`: the template, as [`original_of`] gives it; `toc_break`: a page break after the table of contents.
     pub fn new(pandoc: PathBuf, vault: &Vault, rel: &Path, text: &str, original: Option<&Path>, toc: bool, toc_break: bool) -> Job {
         // the comments are gone, a carousel of images shows every image, with its caption (DOCX-020, DOCX-018)
@@ -237,7 +252,7 @@ impl Job {
         let prepared = prepare_text_with(&with_callouts, &|target| vault.resolve(target, Some(rel)).map(|p| rel_to_string(&p)), &svg_tex);
         // the dialog's box says whether the table of contents is followed by a page break (DOCX-013)
         let look = PrintLook { toc_page_break: Some(toc && toc_break), ..PrintLook::of(text) };
-        Job { pandoc, root: vault.root.clone(), text: prepared, look, original: original.map(|o| vault.abs(o)), toc, timeout: TIMEOUT, thesis: thesis.setup, warnings: thesis.warnings }
+        Job { pandoc, root: vault.root.clone(), text: prepared, look, original: original.map(|o| vault.abs(o)), toc, timeout: TIMEOUT, thesis: thesis.setup, warnings: thesis.warnings, web_images: false, web_warnings: Default::default() }
     }
 }
 
@@ -259,7 +274,9 @@ pub fn export(job: &Job, cancel: &AtomicBool) -> Result<Vec<u8>, String> {
     let work = WorkDir::new().map_err(|e| format!("could not make a temporary folder: {e}"))?;
     let write = |name: &str, bytes: &[u8]| work.write(name, bytes).map_err(|e| format!("could not write {name} to the temporary folder: {e}"));
     write("filter.lua", FILTER.as_bytes())?;
-    write("note.md", job.text.as_bytes())?;
+    // the images from the web: fetched into the cache and written as files, or plain links that pandoc leaves alone (EDIT-186)
+    let note = job.note_text();
+    write("note.md", note.as_bytes())?;
     if let Some(t) = &job.thesis {
         write(thesis::DATA_FILE, t.data.as_bytes())?;
         for (name, bytes) in &t.bibliography {

@@ -157,6 +157,10 @@ pub fn build(vault: &Vault) -> Result<Export, String> {
         // (a block that has an ID gets an anchor where the marker was, LINK-009)
         // the embedded notes are written out first (LINK-019, #766)
         let embedded = markdown::export_embeds::expand(vault, rel, text_of(rel));
+        // the images from the web are fetched into the cache and published with the site, or stay links (EDIT-186, #793)
+        let web = crate::web_images::for_export(&embedded, settings.publish.web_images, None);
+        st.warnings.extend(web.warnings.into_iter().map(|w| format!("{}: {w}", rel_to_string(rel))));
+        let embedded = web.text;
         let prepared = markdown::export_prep::prepare_with_block_marks(&embedded, &|id| format!("<a id=\"{}\"></a>", anchor::block_id(id)));
         let text = &*prepared;
         let place = &layout.notes[rel];

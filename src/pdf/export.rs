@@ -84,6 +84,8 @@ pub struct ExportOptions {
     pub page_numbers: bool,
     /// notes: include embedded pictures, drawings and PDF pages
     pub embeds: bool,
+    /// notes: download the images from the web (`![alt](https://…)`) through the cache of #741 and print them; off: they stay links (EDIT-186, #793)
+    pub web_images: bool,
     /// notes, LaTeX template: show the set's department logo (TEX-035)
     pub department_logo: bool,
     /// notes: print tables as plain text lines instead of a grid (EDIT-024)
@@ -165,6 +167,7 @@ impl ExportOptions {
             title: true,
             page_numbers: true,
             embeds: true,
+            web_images: false,
             department_logo: true,
             plain_tables: false,
             toc: true,
@@ -205,6 +208,7 @@ impl ExportOptions {
             title: false,
             page_numbers: false,
             embeds: true,
+            web_images: false,
             department_logo: false,
             plain_tables: false,
             toc: false,
@@ -1956,11 +1960,15 @@ fn export_note_in_shale(vault: &Vault, rel: &Path, text: &str, opts: &ExportOpti
     // the comments are gone, a carousel of images shows every image, with its caption (PDF-043, PDF-040)
     // the embedded notes are written out first (LINK-019, #766), then the comments are gone, a carousel of images shows every image, with its caption
     let embedded = markdown::export_embeds::expand(vault, rel, text);
+    // the images from the web are fetched into the cache and printed, or stay links (EDIT-186, #793)
+    let web = crate::web_images::for_export(&embedded, opts.web_images, None);
+    let embedded = web.text;
     let flat = markdown::export_prep::prepare_for_export(&embedded);
     // the classes of the headings (`{.abstract}`, PDF-033) are not text: the headings that have one are numbered otherwise
     let (stripped, classes) = markdown::labels::strip_heading_classes(&flat);
     let text = stripped.as_str();
     let (opts, mut warnings) = crate::pdf::export_fonts::apply(&opts.clone().with_note_text_properties(text), &vault.root, crate::fonts::resolve::Values::of_note(text), None);
+    warnings.extend(web.warnings);
     let opts = &opts;
     // the title line's text: no `.md`, no date prefix (VAULT-025)
     let name = vault.file(rel).map(|f| f.title()).unwrap_or_else(|| crate::vault::title_of(&rel.to_string_lossy()).to_string());
@@ -2717,6 +2725,27 @@ pub(crate) mod tests {
         assert_eq!(sized(&v, &format!("![]({})", crate::media::testdata::file_address(&lib.join("doc.pdf")))).len(), sized(&v, "![[@Media/doc.pdf]]").len());
         let card = export_text(&v, "![[@Media/tone.wav]]\n").1;
         assert!(card.contains(&hex("tone.wav")), "the card of the sound has its name");
+    }
+
+    // spec: EDIT-186
+    #[test]
+    fn edit_186_the_pdf_prints_a_web_image_of_the_cache_with_the_box_ticked_and_its_link_and_a_warning_when_it_fails() {
+        let (v, d) = media_vault();
+        let cache = d.join("web-cache");
+        crate::web_images::testing::set_job_dir(&cache);
+        let (hit, miss) = ("https://example.invalid/hit.png", "https://example.invalid/miss.png");
+        crate::web_images::testing::cache_picture(&cache, hit);
+        let note = format!("![Sea]({hit})\n\n![Gone]({miss})\n\nand inline ![Sea]({hit}) text\n");
+        let made = |web_images: bool| export_note_until(&v, Path::new("Start here.md"), &note, &ExportOptions { web_images, ..ExportOptions::for_note() }, None).unwrap();
+        // ticked: the picture of the cache is printed (twice: alone and in the line), the failed one is its link text and a warning, the export finishes
+        let on = made(true);
+        assert_eq!(image_sizes(&on.bytes).len(), 2, "the pictures");
+        assert!(contents(&on.bytes).contains(&hex("Gone")), "the failed image is its alt text");
+        assert_eq!(on.warnings.iter().filter(|w| w.contains(miss)).count(), 1, "{:?}", on.warnings);
+        assert!(!on.warnings.iter().any(|w| w.contains(hit)));
+        // not ticked: nothing is fetched, no picture, no warning
+        let off = made(false);
+        assert!(image_sizes(&off.bytes).is_empty() && !off.warnings.iter().any(|w| w.contains("could not be included")), "{:?}", off.warnings);
     }
 
     // spec: MEDIA-016
