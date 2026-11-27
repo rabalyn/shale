@@ -749,9 +749,29 @@ fn math_atom(c: &[char], pos: &mut usize, unknown: &mut Vec<String>) -> String {
                 d => d.to_string(),
             }
         }
-        "begin" | "end" => {
+        "begin" => {
             let env = text_argument(c, pos);
-            unknown.push(format!("{name}{{{env}}}"));
+            environment(c, pos, &env, unknown)
+        }
+        "end" => {
+            let env = text_argument(c, pos);
+            unknown.push(format!("end{{{env}}}"));
+            String::new()
+        }
+        // the number of an equation: the label as text at the end of the line (the numbers of Typst are the figure's, `<eq:id>`)
+        "tag" => {
+            let starred = c.get(*pos) == Some(&'*');
+            *pos += usize::from(starred);
+            let label = text_argument(c, pos).replace('\\', "\\\\").replace('"', "\\\"");
+            if starred {
+                format!("quad \"{label}\"")
+            } else {
+                format!("quad \"({label})\"")
+            }
+        }
+        "nonumber" | "notag" => String::new(),
+        "label" => {
+            text_argument(c, pos);
             String::new()
         }
         n if font_of(n).is_some() => format!("{}({})", font_of(n).unwrap_or(""), argument(c, pos, unknown).unwrap_or_default()),
@@ -760,6 +780,108 @@ fn math_atom(c: &[char], pos: &mut usize, unknown: &mut Vec<String>) -> String {
         n => {
             unknown.push(n.to_string());
             format!("\"\\\\{n}\"")
+        }
+    }
+}
+
+/// The position of the `\end{name}` that closes the `\begin{name}` whose body starts at `from`, and the position after it.
+fn env_end(c: &[char], from: usize, name: &str) -> Option<(usize, usize)> {
+    let tags: [(Vec<char>, i32); 2] = [(format!("\\begin{{{name}}}").chars().collect(), 1), (format!("\\end{{{name}}}").chars().collect(), -1)];
+    let (mut depth, mut i) = (1, from);
+    while i < c.len() {
+        if let Some((tag, step)) = tags.iter().find(|(t, _)| c[i..].starts_with(t)) {
+            depth += step;
+            if depth == 0 {
+                return Some((i, i + tag.len()));
+            }
+            i += tag.len();
+        } else {
+            i += 1;
+        }
+    }
+    None
+}
+
+/// The body of an environment as rows (`\\`) of cells (`&`) of its own level: what is inside a group or a nested environment is not
+/// split. A last row with nothing in it (a `\\` before the `\end`) is no row.
+fn cells(body: &[char]) -> Vec<Vec<Vec<char>>> {
+    let (mut rows, mut row, mut cell) = (Vec::new(), Vec::new(), Vec::new());
+    let (mut braces, mut envs, mut i) = (0i32, 0i32, 0);
+    let starts = |at: usize, w: &str| body[at..].starts_with(&w.chars().collect::<Vec<_>>());
+    while i < body.len() {
+        if starts(i, "\\begin{") {
+            envs += 1;
+        } else if starts(i, "\\end{") {
+            envs -= 1;
+        }
+        match body[i] {
+            '{' => braces += 1,
+            '}' => braces -= 1,
+            _ => {}
+        }
+        let top = braces == 0 && envs == 0;
+        if top && starts(i, "\\\\") {
+            row.push(std::mem::take(&mut cell));
+            rows.push(std::mem::take(&mut row));
+            i += 2;
+        } else if top && body[i] == '&' {
+            row.push(std::mem::take(&mut cell));
+            i += 1;
+        } else {
+            cell.push(body[i]);
+            i += 1;
+        }
+    }
+    if !(row.is_empty() && cell.iter().all(|x| x.is_whitespace())) {
+        row.push(cell);
+        rows.push(row);
+    }
+    rows
+}
+
+/// A piece of a formula as Typst math.
+fn math_part(c: &[char], unknown: &mut Vec<String>) -> String {
+    let mut pos = 0;
+    math_run(c, &mut pos, false, unknown).split_whitespace().collect::<Vec<_>>().join(" ")
+}
+
+/// `\begin{env}` to `\end{env}`, the opening read already (#815, EDIT-177): the matrices are `mat(…)`, `cases` is `cases(…)`, the
+/// environments that stack lines (`aligned`, `align`, `gather`, `split`, `equation`, `multline`: how Shale's math draws them) are
+/// their lines with Typst's own `&` and `\`. Any other environment is a warning and its body.
+fn environment(c: &[char], pos: &mut usize, env: &str, unknown: &mut Vec<String>) -> String {
+    let name = env.trim_end_matches('*');
+    if name == "alignat" {
+        // the number of column pairs: `\begin{alignat}{2}`
+        text_argument(c, pos);
+    }
+    let Some((end, after)) = env_end(c, *pos, env) else {
+        unknown.push(format!("begin{{{env}}}"));
+        return String::new();
+    };
+    let body = &c[*pos..end];
+    *pos = after;
+    let delim = match name {
+        "matrix" => Some("#none"),
+        "pmatrix" => Some("\"(\""),
+        "bmatrix" => Some("\"[\""),
+        "Bmatrix" => Some("\"{\""),
+        "vmatrix" => Some("\"|\""),
+        "Vmatrix" => Some("\"||\""),
+        _ => None,
+    };
+    if let Some(delim) = delim {
+        let rows: Vec<String> = cells(body).iter().map(|r| r.iter().map(|x| math_part(x, unknown)).collect::<Vec<_>>().join(", ")).collect();
+        return format!("mat(delim: {delim}, {})", rows.join("; "));
+    }
+    match name {
+        "cases" => {
+            let rows: Vec<String> = cells(body).iter().map(|r| r.iter().map(|x| math_part(x, unknown)).collect::<Vec<_>>().join(" quad ")).collect();
+            format!("cases({})", rows.join(", "))
+        }
+        "aligned" | "align" | "alignat" | "gather" | "equation" | "split" | "multline" => math_part(body, unknown),
+        _ => {
+            unknown.push(format!("begin{{{env}}}"));
+            math_part(body, unknown)
         }
     }
 }

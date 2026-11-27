@@ -146,6 +146,39 @@ fn typ_001_tex_math_becomes_typst_math_with_the_letters_apart_and_says_what_it_c
 
 // spec: TYP-001
 #[test]
+fn typ_001_math_environments_tags_and_labels_are_translated() {
+    let ok = |tex: &str| {
+        let (typst, unknown) = math_of(tex);
+        assert!(unknown.is_empty(), "{tex}: {unknown:?}");
+        typst
+    };
+    assert_eq!(ok("\\begin{pmatrix} a & b \\\\ c & d \\end{pmatrix}"), "mat(delim: \"(\", a, b; c, d)");
+    assert_eq!(ok("\\begin{matrix} 1 & 2 \\\\ 3 & 4 \\\\ \\end{matrix}"), "mat(delim: #none, 1, 2; 3, 4)");
+    assert_eq!(ok("\\begin{bmatrix} x \\end{bmatrix}"), "mat(delim: \"[\", x)");
+    assert_eq!(ok("\\begin{vmatrix} a & b \\\\ c & d \\end{vmatrix}"), "mat(delim: \"|\", a, b; c, d)");
+    assert_eq!(ok("\\begin{Vmatrix} a \\end{Vmatrix}"), "mat(delim: \"||\", a)");
+    assert_eq!(ok("f(x) = \\begin{cases} x & x > 0 \\\\ -x & \\text{else} \\end{cases}"), "f ( x ) = cases(x quad x > 0, - x quad \"else\")");
+    // the environments that stack lines: their lines with & and \
+    assert_eq!(ok("\\begin{aligned} a &= b \\\\ c &= d \\end{aligned}"), "a & = b \\ c & = d");
+    assert_eq!(ok("\\begin{align*} a &= b \\end{align*}"), "a & = b");
+    assert_eq!(ok("\\begin{gather} a \\\\ b \\end{gather}"), "a \\ b");
+    assert_eq!(ok("\\begin{alignat}{2} a &= b \\end{alignat}"), "a & = b");
+    // a nested environment is one cell
+    assert_eq!(ok("\\begin{align} A &= \\begin{pmatrix} 1 & 2 \\end{pmatrix} \\\\ b &= c \\end{align}"), "A & = mat(delim: \"(\", 1, 2) \\ b & = c");
+    // numbers: \tag is the label as text, \nonumber, \notag and \label are gone
+    assert_eq!(ok("a = b \\tag{1}"), "a = b quad \"(1)\"");
+    assert_eq!(ok("a = b \\tag*{A}"), "a = b quad \"A\"");
+    assert_eq!(ok("a = b \\nonumber \\label{x} \\notag"), "a = b");
+    // an environment that is not known is a warning and its body is kept; an end without a begin and a begin without an end too
+    let (typst, unknown) = math_of("\\begin{array}{cc} a & b \\end{array}");
+    assert_eq!(unknown, ["begin{array}"]);
+    assert!(typst.contains('a'), "{typst}");
+    assert_eq!(math_of("a \\end{matrix}").1, ["end{matrix}"]);
+    assert_eq!(math_of("\\begin{matrix} a").1, ["begin{matrix}"]);
+}
+
+// spec: TYP-001
+#[test]
 fn typ_001_markers_footnotes_embeds_that_are_no_pictures_and_what_has_no_counterpart() {
     let note = "# T\n\nA note[^1] here.\n\n[^1]: The *footnote*.\n\n<!-- shale: list-of-figures -->\n\n<!-- shale: bibliography -->\n\n![[other note]]\n\n<!-- shale: list-of-glossary -->\n";
     let o = typst(note, &template::THESIS, Some(&keys(&["k"])));

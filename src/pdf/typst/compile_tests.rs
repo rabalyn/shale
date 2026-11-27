@@ -25,6 +25,15 @@ fn typ_003_a_thesis_note_compiles_in_the_process_to_a_pdf_with_its_citations_fig
     assert!(text.contains("Typst"), "the creator");
 }
 
+// spec: TYP-001
+#[test]
+fn typ_001_formulas_with_environments_compile() {
+    let dir = TestDir::new("typst-math-env");
+    let note = "---\ntitle: Math\nauthor: Ada\n---\n# Math\n\n## One\n\n$$\n\\begin{aligned} a &= b + c \\\\ d &= \\begin{pmatrix} 1 & 2 \\\\ 3 & 4 \\end{pmatrix} \\tag{1} \\end{aligned}\n$$\n\n$$\nf(x) = \\begin{cases} x & x > 0 \\\\ -x & \\text{else} \\end{cases}\n$$ {#eq:f}\n\nSee @eq:f.\n";
+    let done = export(note, &template::THESIS, None, dir.path()).unwrap_or_else(|e| panic!("{e:?}"));
+    assert!(done.pdf.starts_with(b"%PDF-") && done.warnings.is_empty(), "{:?}", done.warnings);
+}
+
 // spec: TYP-003
 #[test]
 fn typ_003_the_article_and_the_slides_template_compile_and_a_bad_source_gives_the_message_of_the_compiler() {
