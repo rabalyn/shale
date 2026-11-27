@@ -366,6 +366,8 @@ pub struct Config {
     pub link_preview_width: u32,
     /// The height of the link preview in points (EDIT-037).
     pub link_preview_height: u32,
+    /// How long the pointer rests on a link to a note until its preview opens, in milliseconds; 0: off (EDIT-168, CFG-086).
+    pub peek_hover_delay_ms: u32,
     /// The width of the tab list of the Settings dialog in points (CFG-041); none: as wide as its
     /// longest name.
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -524,6 +526,7 @@ impl Default for Config {
             toolbar_size: 110,
             link_preview_width: crate::link_preview::DEFAULT_WIDTH,
             link_preview_height: crate::link_preview::DEFAULT_HEIGHT,
+            peek_hover_delay_ms: crate::link_preview::DEFAULT_HOVER_DELAY_MS,
             settings_tab_width: None,
             left_sidebar_width: None,
             right_sidebar_width: None,

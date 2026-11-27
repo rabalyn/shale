@@ -167,6 +167,16 @@ impl DrawingDoc {
             painter.text(r.center(), Align2::CENTER_CENTER, "↗", FontId::proportional(12.0), Color32::WHITE);
             if hot {
                 on_mark = true;
+                // a note that is there: the pointer's stay on the mark opens the preview below it (EDIT-168)
+                if let ElementLink::Note { target, heading } = &link {
+                    if vault.exists(target, Some(&self.rel)) {
+                        let target = crate::link_preview::Target::Link { target: target.clone(), heading: heading.clone(), from: self.rel.clone() };
+                        crate::link_preview::report_hover(ui.ctx(), crate::link_preview::Hover { target, anchor: r });
+                    }
+                }
+                if crate::link_preview::is_open(ui.ctx()) {
+                    continue;
+                }
                 let hint = if self.read_only.is_some() { "Click to follow · Shift opens a new tab" } else { "Click to follow · Shift opens a new tab · Ctrl+click on the shape works too" };
                 resp.clone().on_hover_ui_at_pointer(|ui| {
                     ui.label(egui::RichText::new(&tip).color(colour));

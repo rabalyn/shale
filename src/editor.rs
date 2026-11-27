@@ -2739,8 +2739,14 @@ impl NoteEditor {
             // a painted task box (EDIT-016): a click ticks the task
             let box_ticked = crate::task_box::check_under(&task_boxes, hp).filter(|_| resp.clicked()).is_some_and(|check| markdown::toggle_task_at(text, check));
             changed |= box_ticked;
-            if let Some(byte) = char_under(&output.galley, output.galley_pos, hp).map(|c| markdown::char_to_byte(text, c)) {
+            if let Some((under, byte)) = char_under(&output.galley, output.galley_pos, hp).map(|c| (c, markdown::char_to_byte(text, c))) {
                 let (link, web) = self.link_at(text, byte, &|r| images.iter().any(|(i, ..)| i == r));
+                // a note that is there: the pointer's stay on its link opens the preview (EDIT-168), below the row of the link
+                if let Some((l, true)) = &link {
+                    let row = output.galley.pos_from_cursor(CCursor::new(under));
+                    let anchor = Rect::from_min_max(Pos2::new(hp.x, output.galley_pos.y + row.min.y), Pos2::new(hp.x, output.galley_pos.y + row.max.y));
+                    crate::link_preview::report_hover(ui.ctx(), crate::link_preview::Hover { target: crate::link_preview::Target::Link { target: l.target.clone(), heading: l.heading.clone(), from: rel.to_path_buf() }, anchor });
+                }
                 // a citation or a reference: its entry or number in a tooltip, and Ctrl+click keeps it open (EDIT-125)
                 if let Some(mark) = cite::at(&cite_marks_now, byte) {
                     let (shown, view) = (mark.clone(), self.thesis.clone());
@@ -2769,16 +2775,19 @@ impl NoteEditor {
                     let image = vault.look_media(ui.ctx(), &l.target, Some(rel)).file(vault).filter(|(p, _)| crate::media::is_image(p)).map(|(_, abs)| abs);
                     // several files share the name, or a red path has several candidates (LINK-008, LINK-012)
                     let note = vault.link_hint(&l.target, Some(rel));
-                    resp.clone().on_hover_ui_at_pointer(|ui| {
-                        if let Some(img) = image.as_ref().and_then(|p| crate::media::image_widget(ui.ctx(), p, 320.0, 240.0)) {
-                            ui.add(img);
-                        }
-                        ui.label(egui::RichText::new(tip).color(colour));
-                        if let Some(n) = &note {
-                            ui.label(egui::RichText::new(n).small().color(theme::palette().text));
-                        }
-                        ui.label(egui::RichText::new(hint).small().color(theme::palette().muted));
-                    });
+                    // (the tooltip gives way to an open preview, EDIT-168)
+                    if !crate::link_preview::is_open(ui.ctx()) {
+                        resp.clone().on_hover_ui_at_pointer(|ui| {
+                            if let Some(img) = image.as_ref().and_then(|p| crate::media::image_widget(ui.ctx(), p, 320.0, 240.0)) {
+                                ui.add(img);
+                            }
+                            ui.label(egui::RichText::new(tip).color(colour));
+                            if let Some(n) = &note {
+                                ui.label(egui::RichText::new(n).small().color(theme::palette().text));
+                            }
+                            ui.label(egui::RichText::new(hint).small().color(theme::palette().muted));
+                        });
+                    }
                 }
                 if resp.clicked() && (link.is_some() || web.is_some()) {
                     // Plain click follows (unless the setting asks for Ctrl); with the default

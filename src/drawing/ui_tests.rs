@@ -515,6 +515,27 @@ fn draw_015_hovering_a_link_mark_shows_where_it_goes() {
     assert!(h.texts.iter().any(|t| t.starts_with("Click to follow")), "{:?}", h.texts);
 }
 
+// spec: EDIT-168
+#[test]
+fn edit_168_the_pointer_on_the_mark_of_a_link_to_a_note_reports_the_hover_and_off_the_mark_it_does_not() {
+    let (mut h, mut d, _dir) = editing_label("hover-peek");
+    h.type_text(&mut d, " [[Notes and l");
+    h.key(&mut d, egui::Key::Enter, Modifiers::NONE);
+    h.key(&mut d, egui::Key::Escape, Modifiers::NONE);
+    h.settle(&mut d);
+    let view = View { origin: H::rect(&d, "canvas").min, offset: d.offset, zoom: d.zoom };
+    let mark = d.links_on_screen(&view).into_iter().find(|l| l.0 == "s1").expect("a link mark on the shape").2;
+    let corner = H::rect(&d, "canvas").min + Vec2::new(2.0, 2.0);
+    h.frame(&mut d, vec![Event::PointerMoved(corner)]);
+    h.settle(&mut d);
+    assert!(crate::link_preview::take_hover(&h.ctx).is_none(), "off the mark nothing is reported");
+    h.frame(&mut d, vec![Event::PointerMoved(mark.center())]);
+    h.frame(&mut d, vec![]);
+    let hover = crate::link_preview::take_hover(&h.ctx).expect("on the mark the link is reported");
+    assert!(matches!(&hover.target, crate::link_preview::Target::Link { target, .. } if target == "Notes and links"), "{hover:?}");
+    assert!(hover.anchor.contains(mark.center()), "the preview hangs at the mark");
+}
+
 // spec: DRAW-014
 #[test]
 fn people_and_the_file_picker_in_a_drawing() {

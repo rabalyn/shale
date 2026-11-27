@@ -71,6 +71,18 @@ impl ShaleApp {
                 .inner
             });
         });
+        changed |= anchor(ui, "editor.peek_hover_delay", |ui| {
+            ui.horizontal(|ui| {
+                ui.label("Preview a link on hover after");
+                let changed = ui
+                    .add(egui::DragValue::new(&mut self.cfg.peek_hover_delay_ms).range(0..=10_000).speed(50.0).suffix(" ms"))
+                    .on_hover_text("How long the pointer rests on a link to a note, in a note or a drawing, until the preview of the note opens; 0 turns it off")
+                    .changed();
+                crate::theme::hint(ui, "0 = off");
+                changed
+            })
+            .inner
+        });
         changed |= anchor(ui, "editor.font_colours", |ui| crate::format_bar::preset_editor(ui, "Font colours", &mut self.cfg.font_colours, &crate::config::DEFAULT_FONT_COLOURS));
         changed |= anchor(ui, "editor.highlight_colours", |ui| crate::format_bar::preset_editor(ui, "Highlight colours", &mut self.cfg.highlight_colours, &crate::config::DEFAULT_HIGHLIGHT_COLOURS));
         crate::theme::hint(ui, "The colours of the toolbar's palettes. Colours are saved in the note as <span style=\"color: #RRGGBB;\"> and <mark style=\"background: #RRGGBB;\">.");

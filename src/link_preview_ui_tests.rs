@@ -496,3 +496,126 @@ fn key_062_esc_closes_a_fullscreen_picture_over_the_preview_first_and_the_previe
     w.plain(Key::Escape, "");
     assert!(w.open().is_none(), "the second Esc closes the preview");
 }
+
+// ---- EDIT-168: the pointer resting on a link to a note
+
+impl W {
+    /// The pointer on the first character of `word` (the cursor is put there so the editor tells where it is).
+    fn pointer_on(&mut self, word: &str) -> Pos2 {
+        self.cursor_at(word);
+        let r = self.ed().vim_cursor_rect.expect("the cursor row is known");
+        let p = r.center();
+        self.hl.frame(&mut self.app, vec![Event::PointerMoved(p)]);
+        p
+    }
+
+    /// `secs` of frames with the pointer where it is (a frame is 0.05 s).
+    fn wait(&mut self, secs: f64) {
+        self.hl.frames(&mut self.app, (secs / 0.05).round() as usize);
+    }
+}
+
+// spec: EDIT-168
+#[test]
+fn edit_168_the_pointer_resting_on_a_note_link_opens_the_preview_after_the_delay_and_not_before() {
+    let mut w = W::new("hover", NOTE);
+    assert_eq!(w.app.cfg.peek_hover_delay_ms, 1000, "the default is one second");
+    w.pointer_on("Ideas");
+    w.wait(0.6);
+    assert!(w.open().is_none(), "before the delay nothing opens");
+    w.wait(0.7);
+    let open = w.open().expect("after the delay the preview opens");
+    assert!(open.by_hover);
+    assert!(matches!(&open.target, Target::Link { target, heading, .. } if target == "Ideas" && heading.as_deref() == Some("Second")));
+    assert!(!open.focused, "the keyboard stays in the editor");
+}
+
+// spec: EDIT-168, CFG-086
+#[test]
+fn cfg_086_a_delay_of_zero_turns_the_hover_off_and_the_delay_is_the_setting() {
+    let mut w = W::new("hover-off", NOTE);
+    w.app.cfg.peek_hover_delay_ms = 0;
+    w.pointer_on("Ideas");
+    w.wait(2.0);
+    assert!(w.open().is_none(), "0 is off");
+    w.app.cfg.peek_hover_delay_ms = 200;
+    w.hl.frame(&mut w.app, vec![Event::PointerMoved(Pos2::new(1480.0, 880.0))]);
+    w.pointer_on("Ideas");
+    w.wait(0.5);
+    assert!(w.open().is_some(), "a delay of 200 ms opens it within half a second");
+}
+
+// spec: EDIT-168
+#[test]
+fn edit_168_only_a_note_that_is_there_has_a_hover_peek() {
+    let mut w = W::new("hover-missing", NOTE);
+    w.pointer_on("Nothing");
+    w.wait(2.0);
+    assert!(w.open().is_none(), "a link to a note that does not exist opens nothing");
+}
+
+// spec: EDIT-168
+#[test]
+fn edit_168_leaving_the_link_and_the_frame_closes_a_hover_peek_after_a_moment_and_the_frame_keeps_it() {
+    let mut w = W::new("hover-leave", NOTE);
+    w.pointer_on("Ideas");
+    w.wait(1.3);
+    let frame = w.open().and_then(|o| o.rect).expect("open");
+    // into the frame: it stays
+    w.hl.frame(&mut w.app, vec![Event::PointerMoved(frame.center())]);
+    w.wait(1.0);
+    assert!(w.open().is_some(), "the pointer in the frame keeps it");
+    // away from both: it closes after the grace time, not at once
+    w.hl.frame(&mut w.app, vec![Event::PointerMoved(Pos2::new(1480.0, 880.0))]);
+    w.wait(0.2);
+    assert!(w.open().is_some(), "not at once");
+    w.wait(0.6);
+    assert!(w.open().is_none(), "after 0.4 s away");
+}
+
+// spec: EDIT-168, KEY-062
+#[test]
+fn edit_168_esc_closes_a_hover_peek_and_it_does_not_come_back_while_the_pointer_stays() {
+    let mut w = W::new("hover-esc", NOTE);
+    w.pointer_on("Ideas");
+    w.wait(1.3);
+    assert!(w.open().is_some());
+    w.plain(Key::Escape, "");
+    assert!(w.open().is_none(), "Esc closes it");
+    w.wait(2.0);
+    assert!(w.open().is_none(), "one stay opens one peek");
+}
+
+// spec: EDIT-168
+#[test]
+fn edit_168_a_click_outside_closes_a_hover_peek_and_a_click_in_it_or_shift_k_makes_it_a_clicked_one() {
+    let mut w = W::new("hover-click", NOTE);
+    w.pointer_on("Ideas");
+    w.wait(1.3);
+    assert!(w.open().is_some());
+    w.hl.click(&mut w.app, Pos2::new(1480.0, 880.0), egui::PointerButton::Primary);
+    assert!(w.open().is_none(), "a click outside closes it");
+    // a click in it: it stays when the pointer leaves
+    let mut w = W::new("hover-click-in", NOTE);
+    w.pointer_on("Ideas");
+    w.wait(1.3);
+    let frame = w.open().and_then(|o| o.rect).expect("open");
+    // (the press is what counts; the release is a click of the reader, whatever it hit)
+    let c = frame.left_center() + egui::vec2(3.0, 0.0);
+    w.hl.frame(&mut w.app, vec![Event::PointerMoved(c)]);
+    w.hl.frame(&mut w.app, vec![crate::ui_test_support::Headless::button(c, egui::PointerButton::Primary, true)]);
+    assert!(w.open().is_some_and(|o| !o.by_hover), "a clicked peek now");
+    w.hl.frame(&mut w.app, vec![Event::PointerMoved(Pos2::new(1480.0, 880.0))]);
+    w.wait(1.0);
+    assert!(w.open().is_some(), "it does not close by the pointer's leaving");
+    // Shift+K on a hover peek
+    let mut w = W::new("hover-shift-k", NOTE);
+    w.pointer_on("Ideas");
+    w.wait(1.3);
+    assert!(w.open().is_some_and(|o| o.by_hover));
+    w.shift_k();
+    assert!(w.open().is_some_and(|o| !o.by_hover && o.focused), "Shift+K: a clicked peek with the keyboard");
+    w.hl.frame(&mut w.app, vec![Event::PointerMoved(Pos2::new(1480.0, 880.0))]);
+    w.wait(1.0);
+    assert!(w.open().is_some());
+}
