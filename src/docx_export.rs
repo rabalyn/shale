@@ -149,6 +149,26 @@ pub fn prepare_text_with(text: &str, resolve: &dyn Fn(&str) -> Option<String>, f
             },
         }
     }
+    amsmath_for_pandoc(out)
+}
+
+/// What a formula has that the math of Shale draws as `aligned` or leaves out (EDIT-177): an environment, `\tag`,
+/// `\nonumber` and `\notag`.
+const AMSMATH: [&str; 4] = ["\\begin{", "\\tag", "\\nonumber", "\\notag"];
+
+/// The formulas with `align`, `gather`, `equation`, `\tag`, `\nonumber` or `\notag` written as the LaTeX export writes them,
+/// `math::latex_of` (DOCX-022): pandoc reads `aligned` as an equation array and drops a `\tag`.
+fn amsmath_for_pandoc(text: String) -> String {
+    if !AMSMATH.iter().any(|w| text.contains(w)) {
+        return text;
+    }
+    let mut out = text.clone();
+    for m in crate::markdown::find_math(&text).into_iter().rev() {
+        let tex = &text[m.tex.clone()];
+        if AMSMATH.iter().any(|w| tex.contains(w)) {
+            out.replace_range(m.tex, &crate::math::latex_of(tex));
+        }
+    }
     out
 }
 
