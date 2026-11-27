@@ -35,6 +35,13 @@ downloaded and included (the box "Include images from the web" of the export dia
 image that cannot be downloaded stays a link with its alt text and is one warning; the export still finishes. For
 `export pdf` of a folder (a book) the flag includes the images of all its notes.
 
+`export pdf` takes `--engine builtin|latex|typst`, the engine choice of the export dialog ([[PDF]]); without it the
+built-in engine makes the PDF. `--template` names the template: for `latex` a set and kind of the vault's template sets
+(`set/kind`, or a set or a kind alone; without it the note's `latex-template:` property, else the set's own kind), for `typst`
+`thesis`, `pub` or `beamer` (Thesis, Article, Slides; Thesis without it). `latex` needs a TeX (the settings of Settings →
+LaTeX decide which) and takes a folder as a book too; `typst` takes a note only, and a folder with it is a usage error (exit
+2). A Shale build without Typst ends `--engine typst` with exit 1 and says so.
+
 While a Shale window runs, these commands are done **by the window** (see below): `shale sync now` and `shale import files`
 when the window has that vault open, and `shale publish site`, `shale update install` and `shale mail fetch` always. Without
 a window they run in the command's own process: the first two under the lock of the vault, the other three under the lock
