@@ -37,6 +37,8 @@ pub enum View {
     Empty,
     Note(PathBuf),
     Drawing(PathBuf),
+    /// an Obsidian base, read-only (QUERY-045); its state is `ShaleApp::base_tabs`
+    Base(PathBuf),
     Tasks,
     Graph,
     /// the Kanban boards of the vault (BOARD-007); the board shown is `ShaleApp::boards.current`
@@ -56,7 +58,7 @@ pub enum View {
 impl View {
     pub fn path(&self) -> Option<&Path> {
         match self {
-            View::Note(p) | View::Drawing(p) => Some(p),
+            View::Note(p) | View::Drawing(p) | View::Base(p) => Some(p),
             _ => None,
         }
     }
@@ -540,6 +542,8 @@ pub struct ShaleApp {
     /// The undo history of every note that vim-lite edited, by vault path (EDIT-021).
     pub undo: crate::undo::Histories,
     pub drawings: HashMap<PathBuf, DrawingDoc>,
+    /// What the tabs of bases remember: the view each shows (QUERY-045)
+    pub base_tabs: HashMap<PathBuf, crate::bases::tab::BaseTab>,
     /// The icons of the ribbon and the right sidebar, and a drag of one of them (LAY-001).
     pub side: crate::sidebar_ui::SideState,
     /// the file list: the open folders and the row the keyboard is on
@@ -849,6 +853,7 @@ impl ShaleApp {
             notes: HashMap::new(),
             undo: crate::undo::Histories::default(),
             drawings: HashMap::new(),
+            base_tabs: HashMap::new(),
             side: crate::sidebar_ui::SideState::new(crate::sidebar::Layout::from_config(&cfg)),
             tree: FileTree::default(),
             search: SearchBox::default(),
@@ -1422,6 +1427,7 @@ impl ShaleApp {
                 }
                 self.show_view(View::Drawing(rel.to_path_buf()), new_tab);
             }
+            FileKind::Base => self.show_view(View::Base(rel.to_path_buf()), new_tab),
             FileKind::Other => {
                 let abs = v.abs(rel);
                 let opened = crate::opener::open_vault_file(&abs, &v.root);
@@ -2152,7 +2158,7 @@ impl ShaleApp {
         for t in self.all_tabs_mut() {
             for view in std::iter::once(&mut t.view).chain(t.back.iter_mut()).chain(t.fwd.iter_mut()) {
                 match view {
-                    View::Note(p) | View::Drawing(p) => {
+                    View::Note(p) | View::Drawing(p) | View::Base(p) => {
                         if let Some(np) = remap(p) {
                             *p = np;
                         }

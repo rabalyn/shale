@@ -186,7 +186,7 @@ pub fn tree(vault: &Vault, board_rel: &Path, board: &Board, lanes: &[LaneView], 
         return folder(vault, board_rel, board, lanes, path, &name, target);
     }
     let Some(file) = vault.file(path) else { return refused(format!("“{name}” is not in the vault")) };
-    if file.kind == FileKind::Other {
+    if !file.kind.is_note_or_drawing() {
         return refused(format!("“{name}” is not a note or a drawing"));
     }
     let title = file.title();

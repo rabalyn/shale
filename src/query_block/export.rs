@@ -5,7 +5,7 @@
 
 use super::entries::{self, Listed};
 use super::store::resolve;
-use super::{find, Block, Source, OBSIDIAN_FENCE};
+use super::{find, Block, Source};
 use crate::search_all::matcher::{Budget, Run, Stop};
 use crate::search_all::query::Checked;
 use crate::search_all::{match_lines, SIDEBAR_NOTE_LINES};
@@ -17,7 +17,7 @@ use std::sync::atomic::AtomicBool;
 
 /// `text`, the text of the note `host`, with each query block written out. The same text when there is none.
 pub fn expand<'a>(vault: &Vault, host: &Path, text: &'a str) -> Cow<'a, str> {
-    if !text.contains(OBSIDIAN_FENCE) {
+    if !super::may_hold_blocks(text) {
         return Cow::Borrowed(text);
     }
     let blocks = find(text);
@@ -65,6 +65,10 @@ fn written(vault: &Vault, host: &Path, block: &Block, snapshot: &crate::search_a
     // (the lines under the notes are those of an Obsidian search, QUERY-049)
     let lines = if matches!(spec.source, Source::Obsidian(_)) && run.stopped.is_none() { match_lines(snapshot, expr, &notes, SIDEBAR_NOTE_LINES, &mut run) } else { Default::default() };
     let partial = run.stopped == Some(Stop::Budget);
+    if let Some(plan) = &resolved.plan {
+        let listed = entries::arrange_base(vault, host, &notes, plan, partial);
+        return lines_of(&listed, true, &plan.headers);
+    }
     match entries::arrange(vault, host, &notes, &lines, &resolved.sort, spec, partial) {
         Ok(listed) => lines_of(&listed, spec.table, &spec.columns),
         Err(why) => failure(&why),

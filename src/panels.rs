@@ -341,7 +341,7 @@ impl ShaleApp {
                     self.actions.push(Action::Open { rel: rel.clone(), new_tab: true });
                     ui.close();
                 }
-                if kind != FileKind::Other && ui.button("Export to PDF…").clicked() {
+                if kind.is_note_or_drawing() && ui.button("Export to PDF…").clicked() {
                     self.actions.push(Action::Export(rel.clone()));
                     ui.close();
                 }

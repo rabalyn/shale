@@ -1858,7 +1858,7 @@ fn embed(ui: &mut Ui, vault: &Vault, (target, abs, outside): (&Path, &Path, Opti
                     }
                 }
             }
-            FileKind::Other => {
+            FileKind::Base | FileKind::Other => {
                 ui.label(egui::RichText::new("This kind of file can't be shown here yet.").color(theme::palette().muted));
             }
         }

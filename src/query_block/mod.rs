@@ -27,6 +27,8 @@ mod tests;
 pub const FENCE: &str = "shale-query";
 /// The info string of Obsidian's search embed (QUERY-049): the body is an Obsidian search.
 pub const OBSIDIAN_FENCE: &str = "query";
+/// The info string of Obsidian's base block (QUERY-046): the body is the YAML of a base.
+pub const BASE_FENCE: &str = "base";
 
 /// The most notes a block lists (QUERY-032).
 pub const MAX_LIMIT: usize = 200;
@@ -44,6 +46,10 @@ pub enum Source {
     Obsidian(String),
     /// the query of a lane of a board, followed as the board file changes
     Lane { board: String, lane: String },
+    /// a view of a `.base` file (QUERY-045, QUERY-046): the file as a link names it, and the view's name (none: the first)
+    Base { target: String, view: Option<String> },
+    /// a view of the base a `base` block holds (QUERY-046): the YAML, and the view's name (none: the first)
+    BaseText { yaml: String, view: Option<String> },
 }
 
 /// What the lines of a block say.
@@ -129,6 +135,21 @@ impl Spec {
     }
 }
 
+impl Spec {
+    /// A view of the base file `target`: what `![[x.base#View]]` and the tab of a base draw (QUERY-045, QUERY-046).
+    pub fn base(target: &str, view: Option<&str>) -> Spec {
+        Spec { source: Source::Base { target: target.to_string(), view: view.map(str::to_string) }, sort: None, table: true, columns: Vec::new(), limit: MAX_LIMIT }
+    }
+
+    /// The body of a `base` block (QUERY-046): a base, of which the first view is drawn.
+    pub fn base_text(body: &str) -> Result<Spec, String> {
+        if body.trim().is_empty() {
+            return Err("The block has no base: write the YAML of a base in it".into());
+        }
+        Ok(Spec { source: Source::BaseText { yaml: body.to_string(), view: None }, sort: None, table: true, columns: Vec::new(), limit: MAX_LIMIT })
+    }
+}
+
 /// `[[Name]]` → `Name`.
 fn strip_brackets(value: &str) -> String {
     value.trim().trim_start_matches("[[").trim_end_matches("]]").trim().to_string()
@@ -147,32 +168,70 @@ pub struct Block {
 /// stay code (the rest of the note is not swallowed while the closing fence is being typed).
 pub fn find(text: &str) -> Vec<Block> {
     // ("query" is in "shale-query" too)
-    if !text.contains(OBSIDIAN_FENCE) {
+    if !may_hold_blocks(text) {
         return Vec::new();
     }
     let lines = markdown::lines_with_offsets(text);
     let mut out = Vec::new();
-    let mut open: Option<(usize, Option<bool>)> = None;
+    // (what the block holds: lines of keys, an Obsidian search, or a base)
+    #[derive(Clone, Copy)]
+    enum Holds {
+        Lines,
+        Search,
+        Base,
+    }
+    let mut open: Option<(usize, Option<Holds>)> = None;
     for (i, (_, line)) in lines.iter().enumerate() {
         let t = line.trim_start();
         if !(t.starts_with("```") || t.starts_with("~~~")) {
+            // an embed of a base on a line of its own, outside any fence (QUERY-046)
+            if open.is_none() {
+                if let Some((target, view)) = base_embed(t) {
+                    out.push(Block { lines: i..i + 1, spec: Ok(Spec::base(&target, view.as_deref())) });
+                }
+            }
             continue;
         }
         match open.take() {
-            // (the flag says whether the block holds an Obsidian search)
             None => {
                 let language = crate::syntax::fence_language(line);
-                open = Some((i, (language == FENCE).then_some(false).or_else(|| (language == OBSIDIAN_FENCE).then_some(true))));
+                open = Some((i, [(FENCE, Holds::Lines), (OBSIDIAN_FENCE, Holds::Search), (BASE_FENCE, Holds::Base)].into_iter().find(|(f, _)| *f == language).map(|(_, h)| h)));
             }
-            Some((start, Some(obsidian))) => {
+            Some((start, Some(holds))) => {
                 let body: Vec<&str> = lines[start + 1..i].iter().map(|(_, l)| *l).collect();
                 let body = body.join("\n");
-                out.push(Block { lines: start..i + 1, spec: if obsidian { Spec::obsidian(&body) } else { Spec::parse(&body) } });
+                let spec = match holds {
+                    Holds::Lines => Spec::parse(&body),
+                    Holds::Search => Spec::obsidian(&body),
+                    Holds::Base => Spec::base_text(&body),
+                };
+                out.push(Block { lines: start..i + 1, spec });
             }
             Some((_, None)) => {}
         }
     }
     out
+}
+
+/// Can the text hold a block? A cheap look before the lines are read: the word of a fence, or `.base`.
+pub(crate) fn may_hold_blocks(text: &str) -> bool {
+    text.contains(OBSIDIAN_FENCE) || text.contains(".base") || text.contains("```base") || text.contains("~~~base") || text.contains("``` base") || text.contains("~~~ base")
+}
+
+/// `![[x.base]]` or `![[x.base#View name]]` (a line of its own, the text after `|` is a size or a caption
+/// and is left out): the file as a link names it, and the view.
+pub fn base_embed(line: &str) -> Option<(String, Option<String>)> {
+    let inner = line.trim().strip_prefix("![[")?.strip_suffix("]]")?;
+    if inner.contains("[[") || inner.contains("]]") {
+        return None;
+    }
+    let inner = inner.split('|').next().unwrap_or(inner);
+    let (target, view) = match inner.split_once('#') {
+        Some((t, v)) => (t.trim(), Some(v.trim().to_string()).filter(|v| !v.is_empty())),
+        None => (inner.trim(), None),
+    };
+    let named = target.len() > ".base".len() && target.get(target.len() - ".base".len()..).is_some_and(|e| e.eq_ignore_ascii_case(".base"));
+    named.then(|| (target.to_string(), view))
 }
 
 /// The link target of a note of the vault for a link that opens it: its path with `/`.

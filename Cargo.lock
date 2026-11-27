@@ -4232,6 +4232,7 @@ dependencies = [
  "security-framework-sys",
  "serde",
  "serde_json",
+ "serde_yaml",
  "skrifa 0.49.0",
  "symphonia",
  "syntect",

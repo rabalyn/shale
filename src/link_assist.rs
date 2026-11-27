@@ -649,12 +649,8 @@ impl LinkAssist {
                 labels.push(format!("＋ New contact “{}” in {}", markdown::link_safe_name(qt), self.people_dir.trim().trim_matches('/')));
             }
         } else {
-            let mut items: Vec<(i32, String, String, String)> = vault
-                .files
-                .iter()
-                .filter(|f| f.kind != crate::vault::FileKind::Other || q.contains('.'))
-                .filter_map(|f| markdown::fuzzy_score(q, &f.link_name).map(|s| (s, f.link_name.clone(), f.link_name.clone(), f.link_name.clone())))
-                .collect();
+            let mut items: Vec<(i32, String, String, String)> =
+                vault.files.iter().filter(|f| f.kind.is_note_or_drawing() || q.contains('.')).filter_map(|f| markdown::fuzzy_score(q, &f.link_name).map(|s| (s, f.link_name.clone(), f.link_name.clone(), f.link_name.clone()))).collect();
             // the aliases of the notes (LINK-020): `Alias → Note`, written `[[Note|Alias]]`
             for (alias, rel) in vault.all_aliases() {
                 if let (Some(s), Some(f)) = (markdown::fuzzy_score(q, alias), vault.file(rel)) {
