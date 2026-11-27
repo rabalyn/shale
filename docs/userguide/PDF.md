@@ -167,7 +167,7 @@ folder in the file list (or the empty space under the tree, for the whole vault)
 **Export to PDF…**. The PDF has a title page, one **Contents** page, and every note one after the other,
 each on a new page, with a running header (the chapter's title, small and grey, top right) from the
 first chapter on. The paper, margins, text size, embeds, plain tables and page numbers of the dialog apply
-to the whole book; **Title page**, **Table of contents**, **Page break after the table of contents** (the introduction starts a new page after the
+to the whole book, **Include images from the web** too (a failed download is a link with its alt text and one warning, as for a note); **Title page**, **Table of contents**, **Page break after the table of contents** (the introduction starts a new page after the
 contents) and **Each note on a new page** are boxes of the
 dialog, and the folded **Reading order** shows the tree as it will be printed (the notes left out are
 greyed), so you can check it before you export. The export runs in the background, with **Cancel**.

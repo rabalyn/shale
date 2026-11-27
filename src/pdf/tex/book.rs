@@ -88,19 +88,23 @@ impl Section {
 /// folder's own are 0) has the rank `d` from `\part` in a book and from `\section` in an article;
 /// a note is one rank below its folder's part, and directly in the top folder a `\chapter` in a
 /// book, a `\section` in an article.
-fn sections(vault: &Vault, plan: &Plan, book: bool) -> (Vec<Section>, Vec<Option<PathBuf>>) {
-    let mut s = Sections { vault, book, out: Vec::new(), seg: 0, books: Vec::new() };
+fn sections(vault: &Vault, plan: &Plan, book: bool, web_images: bool) -> (Vec<Section>, Vec<Option<PathBuf>>, Vec<String>) {
+    let mut s = Sections { vault, book, web_images, warnings: Vec::new(), out: Vec::new(), seg: 0, books: Vec::new() };
     if let Some(rel) = &plan.intro {
         s.push(Role::Intro, s.chapter_at(0), plan.title.clone(), Some(rel.clone()));
     }
     s.walk(&plan.items, 0);
-    (s.out, s.books)
+    (s.out, s.books, s.warnings)
 }
 
 /// The sections of a plan as they are found.
 struct Sections<'v> {
     vault: &'v Vault,
     book: bool,
+    /// the box of the dialog: the images from the web are fetched and printed (EDIT-186, #804)
+    web_images: bool,
+    /// the images from the web that could not be had, once each
+    warnings: Vec<String>,
     out: Vec<Section>,
     /// the book of its own that the walk is in (BOOK-026): 0 is the exported book
     seg: usize,
@@ -130,11 +134,20 @@ impl Sections<'_> {
             Some(r) => format!("![[{}]]", r.to_string_lossy()),
             // the class of a heading (`{.abstract}`) is not text; a chapter of a book says what it is by `thesis-part:` (TEX-049)
             // (the comments and the ID markers are not text, EDIT-154, LINK-009)
-            None => rel
-                .as_deref()
-                .and_then(|r| self.vault.notes.get(r))
-                .map(|n| markdown::labels::strip_heading_classes(&markdown::export_prep::prepare_for_export(&markdown::export_embeds::expand(self.vault, rel.as_deref().unwrap_or(std::path::Path::new("")), &n.text))).0)
-                .unwrap_or_default(),
+            None => match rel.as_deref().and_then(|r| self.vault.notes.get(r)) {
+                Some(n) => {
+                    let embedded = markdown::export_embeds::expand(self.vault, rel.as_deref().unwrap_or(std::path::Path::new("")), &n.text);
+                    // the images from the web are fetched into the cache and printed, or stay links (EDIT-186, #804)
+                    let web = crate::web_images::for_export(&embedded, self.web_images, None);
+                    for w in web.warnings {
+                        if !self.warnings.contains(&w) {
+                            self.warnings.push(w);
+                        }
+                    }
+                    markdown::labels::strip_heading_classes(&markdown::export_prep::prepare_for_export(&web.text)).0
+                }
+                None => String::new(),
+            },
         };
         let anchor = format!("shale-{}", self.out.len() + 1);
         let found = match (drawing, rel.as_deref().and_then(|r| self.vault.notes.get(r))) {
@@ -239,7 +252,7 @@ fn write_book_in_shale(req: &BookRequest, board: Option<&Resolved>) -> Result<Do
     // the fields: the dialog, else the top folder note's front matter, else the book's title (BOOK-015)
     let front = plan.note.as_deref().and_then(|n| vault.notes.get(n)).map(|n| markdown::front_matter_values(&n.text)).unwrap_or_default();
     let values = field_values(kind, &req.set.settings, &front, &plan.title, req.fields)?;
-    let (secs, nested_tops) = sections(vault, plan, book);
+    let (secs, nested_tops, web_warnings) = sections(vault, plan, book, req.opts.web_images);
     let targets = targets(&secs);
     // the thesis syntax of the whole book: one bibliography (the top folder note's), the labels of all its notes (ADR-0039);
     // a book of its own that is printed as a part has a thesis document of its own (BOOK-026, #773)
@@ -273,6 +286,7 @@ fn write_book_in_shale(req: &BookRequest, board: Option<&Resolved>) -> Result<Do
     let plain = |t: &str| tex_escape(&markdown::heading_plain(&labels::without_labels(t)));
     // one list of files for all notes: the work folder's files are named by it, so they never collide
     let files = RefCell::new(Files::default());
+    files.borrow_mut().warnings.extend(web_warnings);
     // the headings have the book's anchors, not those of a single note (TEX-032)
     let no_anchors = HashSet::new();
     let no_blocks = HashMap::new();

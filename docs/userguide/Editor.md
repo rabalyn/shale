@@ -277,7 +277,8 @@ The exports ([[PDF]], LaTeX, [[Import#Export to Word|Word]], the site) have a bo
 images from the web**, off by default and independent of that setting. Ticked, the export downloads every
 image of the note through the same cache (inside a line too) and puts it in; an image that cannot be had
 (offline, too large, refused) is printed as a link with its alt text, named in the export's warnings, and the
-export still finishes. Not ticked, the images stay links.
+export still finishes. Not ticked, the images stay links. A book (a folder as one PDF, also through a LaTeX
+template) has the same box and does the same for all its notes.
 
 # Footnotes, underline, subscript and superscript
 

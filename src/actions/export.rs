@@ -48,12 +48,7 @@ pub fn pdf(inv: &Invocation, ctx: &Ctx) -> Result<Outcome, Failure> {
     let rel = from.strip_prefix(&root).unwrap_or(Path::new("")).to_path_buf();
     let web_images = inv.flag("web-images");
     let (kind, warnings) = if from.is_dir() {
-        let mut warnings = crate::pdf::book_export::export_folder(&root, &rel, &file)?;
-        if web_images {
-            // the books keep the links for now (EDIT-186)
-            warnings.push("--web-images: a book keeps the links to images from the web".to_string());
-        }
-        ("folder", warnings)
+        ("folder", crate::pdf::book_export::export_folder(&root, &rel, &file, web_images)?)
     } else if from.is_file() && from.extension().is_some_and(|e| e.eq_ignore_ascii_case("md")) {
         let text = crate::fsutil::read_to_string(&from).map_err(|e| Failure::failed(format!("could not read {}: {e}", from.display())))?;
         let name = from.file_stem().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
@@ -206,11 +201,24 @@ mod tests {
         assert!(err.contains("shale: warning:") && err.contains(miss), "{err}");
         let (on, off) = (std::fs::read(d.join("on.pdf")).unwrap(), std::fs::read(d.join("off.pdf")).unwrap());
         assert!(on.starts_with(b"%PDF") && on.len() > off.len(), "the picture is in the PDF only with the flag: {} {}", on.len(), off.len());
-        // a book keeps the links and says so
-        let (code, out, _) = cli(&["export", "pdf", "Sub", "-o", "../book.pdf", "--web-images", "--json"], at(&d));
-        assert_eq!(code, 0);
-        let doc: serde_json::Value = serde_json::from_str(&out).unwrap();
-        assert!(doc["result"]["warnings"].as_array().unwrap().iter().any(|w| w.as_str().unwrap().contains("a book keeps the links")), "{doc}");
+        std::fs::create_dir_all(d.join("v/Folder")).unwrap();
+        std::fs::write(d.join("v/Folder/W.md"), format!("# W\n\n![Sea]({hit})\n\n![Gone]({miss})\n")).unwrap();
+        // a folder (a book) has the same flag: the picture is in the book, a failed one is one warning
+        let book = |name: &str, flag: bool| {
+            let mut args = vec!["export", "pdf", "Folder", "-o", name, "--json"];
+            if flag {
+                args.push("--web-images");
+            }
+            let (code, out, err) = cli(&args, at(&d));
+            assert_eq!(code, 0, "{err}");
+            serde_json::from_str::<serde_json::Value>(&out).unwrap()
+        };
+        let (book_on, book_off) = (book("../book-on.pdf", true), book("../book-off.pdf", false));
+        let warnings = book_on["result"]["warnings"].as_array().unwrap();
+        assert!(warnings.len() == 1 && warnings[0].as_str().unwrap().contains(miss) && !warnings[0].as_str().unwrap().contains("keeps the links"), "{book_on}");
+        assert_eq!(book_off["result"]["warnings"], serde_json::json!([]), "{book_off}");
+        let (on, off) = (std::fs::read(d.join("book-on.pdf")).unwrap(), std::fs::read(d.join("book-off.pdf")).unwrap());
+        assert!(on.len() > off.len(), "the picture is in the book only with the flag: {} {}", on.len(), off.len());
     }
 
     // spec: CLI-036, EDIT-186

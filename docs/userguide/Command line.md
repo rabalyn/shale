@@ -30,7 +30,8 @@ like a command is opened as `shale ./export`.
 
 `export pdf`, `export docx` and `export site` take `--web-images`: the images that a note links from the web are then
 downloaded and included (the box "Include images from the web" of the export dialogs). Without it they stay links. An
-image that cannot be downloaded stays a link with its alt text and is one warning; the export still finishes.
+image that cannot be downloaded stays a link with its alt text and is one warning; the export still finishes. For
+`export pdf` of a folder (a book) the flag includes the images of all its notes.
 
 `shale import files`, `shale vault check --fix` and `shale sync now` need the vault alone, `shale mail fetch` and
 `shale update install` need Shale not to run: while a window runs they end with exit code 6 (`--wait` waits).
