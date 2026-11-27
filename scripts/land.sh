@@ -8,7 +8,7 @@
 #
 # A branch is a local branch if one has the name, else `origin/<branch>`, else any commit.
 # The checks: every new commit names an issue (FORGE-008), a changed or removed property test changes
-# its spec row too or a commit says `rule-unchanged: ID why` (DEV-043), `cargo fmt --check`, clippy with
+# its spec row too or a commit says `rule-unchanged: ID why` (DEV-043), `cargo fmt --check` (also of `tools/matrix-seed`, whose clippy runs when the change touches it), clippy with
 # `-D warnings` for Linux (also with `--features bench` and `--features matrix`), and for macOS and Windows (`scripts/cross-check.sh`), the Word schemas of the docx tests fetched into their cache (`scripts/validate-docx.sh --fetch`, DEV-036), `cargo nextest run --locked --no-fail-fast` (#451; cargo-nextest is required, a landing without it stops at the start; `--test-threads` from RUST_TEST_THREADS or the cargo config's [env], because nextest does not read it itself; also `cargo test --features bench bench::` when the change touches the harness or the build, `scripts/bench-tests-wanted.sh` (BUILD-035, #449), or with --release, and also `cargo test --release --features matrix` with --release; also always `cargo test --features matrix -- matrix:: chat::` (the chat's tests that depend on the feature too), CHAT-008), and the real-server
 # suites of tests/caldav-env, tests/mail-env and tests/forgejo-env, the LuaLaTeX suite of tests/tex-env and the suite `matrix_env` against the
 # Matrix test stack on the homelab (CHAT-240; no podman stack, the LAN and ~/.config/shale-test/matrix-env.env), each only when the
@@ -258,6 +258,12 @@ run_checks() {
   step "commits name an issue (FORGE-008)" sh .forgejo/scripts/check-commit-issues.sh "$base" HEAD || return 1
   step "property tests change with their rule (DEV-043)" sh .forgejo/scripts/check-property-rules.sh "$base" HEAD || return 1
   step "cargo fmt --check" cargo fmt --check || return 1
+  # the Matrix seeding tool is a crate of its own (tools/matrix-seed, not a workspace member): its format always, its clippy
+  # (a build of the whole SDK) only when the change touches it
+  step "cargo fmt --check (tools/matrix-seed)" cargo fmt --check --manifest-path tools/matrix-seed/Cargo.toml || return 1
+  if git diff --name-only "$base" HEAD | command grep -q '^tools/matrix-seed/'; then
+    step "cargo clippy (tools/matrix-seed)" cargo clippy -q --all-targets --locked --manifest-path tools/matrix-seed/Cargo.toml --target-dir "${SHALE_MATRIX_SEED_TARGET:-$HOME/.cache/shale-test/matrix-seed-target}" -- -D warnings || return 1
+  fi
   step "cargo clippy" cargo clippy -q --all-targets --locked -- -D warnings || return 1
   # the benchmark harness is a cargo feature that no shipped build has: it must not rot (BUILD-035)
   step "cargo clippy --features bench" cargo clippy -q --all-targets --locked --features bench -- -D warnings || return 1

@@ -6,7 +6,10 @@
 # the Forgejo stack for it (SHALE_FORGEJO_ENV_SH) and takes it down again. The sixth suite, `matrix_env` (CHAT-240), signs in to
 # the real Matrix test stack on the homelab (Synapse, MAS, Keycloak; ADR-0045): it needs NO podman stack, only the LAN and the
 # variables of `matrix-env.env`, which `run` sources from `/etc/shale-test/` (the CI job container) or `~/.config/shale-test/`
-# (a developer), together with the seed variables, and it is built and run with `--features matrix`. Usage:
+# (a developer), together with the seed variables, and it is built and run with `--features matrix`; `run` also builds the seeding
+# tool `tools/matrix-seed` (its own manifest and lock file, `cargo build --locked`, into SHALE_MATRIX_SEED_TARGET, default
+# ~/.cache/shale-test/matrix-seed-target) and sets SHALE_MATRIX_TEST_SEED_BIN to it, which the verification test with another
+# device (`matrix_env_trust_*`) starts and which otherwise says SKIPPED (a SHALE_MATRIX_TEST_SEED_BIN already set is kept). Usage:
 #   env-tests.sh suites <base> <head>
 #       prints the suites the change from <base> to <head> needs, space separated (empty: none):
 #       `smb_fuse_env` for `src/netshare_env_tests.rs`, `src/fsutil.rs`, `src/vault.rs` and `tests/smb-env/` (NET-018),
@@ -367,6 +370,19 @@ case "${1:-}" in
         cat "$wd/warmup-matrix.log"
         echo "the cargo warm-up (cargo test --locked --features matrix --no-run) failed: no suite was started" >&2
         exit 1
+      fi
+      # the seeding tool (tools/matrix-seed, its own manifest and lock file) is what the verification test with another device
+      # starts: built once here, unless SHALE_MATRIX_TEST_SEED_BIN already names one (the test says SKIPPED without it, CHAT-240)
+      if [ -z "${SHALE_MATRIX_TEST_SEED_BIN:-}" ]; then
+        seed_target=${SHALE_MATRIX_SEED_TARGET:-${HOME:-/nonexistent}/.cache/shale-test/matrix-seed-target}
+        echo "Building the seeding tool: cargo build --locked --manifest-path tools/matrix-seed/Cargo.toml"
+        if ! cargo build --locked --manifest-path tools/matrix-seed/Cargo.toml --target-dir "$seed_target" > "$wd/seed-build.log" 2>&1; then
+          cat "$wd/seed-build.log"
+          echo "the build of tools/matrix-seed failed: no suite was started" >&2
+          exit 1
+        fi
+        SHALE_MATRIX_TEST_SEED_BIN="$seed_target/debug/matrix-seed"
+        export SHALE_MATRIX_TEST_SEED_BIN
       fi
     fi
 

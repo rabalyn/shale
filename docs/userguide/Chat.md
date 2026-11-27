@@ -10,7 +10,9 @@ a Matrix account has been added in **Settings → Matrix**. Back to [[Start here
 This version is read-only: it shows rooms, threads, replies, edits, deleted messages, reactions,
 pictures and files, and sends nothing you wrote to the server (no messages, no reactions, no "read"
 marks, no typing notice). Messages can be saved into the vault as notes
-(see **Saving chats into the vault** below). Related: [[Feeds]] (Mastodon and Bluesky), [[Mail]].
+(see **Saving chats into the vault** below). New to it? [[Matrix at TU Darmstadt]] walks through the first
+sign-in, the verification and the first archived room (for any server, not only the TU's).
+Related: [[Feeds]] (Mastodon and Bluesky), [[Mail]].
 
 # Accounts
 
@@ -92,7 +94,7 @@ told so; set them up in another Matrix client. A QR code is not offered, the pic
 
 Pictures load when they come into view. A file shows its name and size; **Download** fetches it
 (decrypted), then **Save to…** copies it to a place you choose. Files of 25 MB or more say "Large
-file" first. Decrypted files stay in memory (a bounded cache, nothing is written to disk) until you save one. Formatted messages keep bold, italic, code and code blocks.
+file" first. Decrypted files stay in memory (a bounded cache; nothing decrypted is written to disk by Shale) until you save one. Formatted messages keep bold, italic, code and code blocks.
 
 Try it without an account: `shale --screenshot out.png --view chat` shows made-up rooms.
 
