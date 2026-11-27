@@ -1,9 +1,9 @@
-# ADR-0047: Obsidian's search embeds, Bases and Canvas: read what a vault has, on the query worker and the renderer of #664
+# ADR-0052: Obsidian's search embeds, Bases and Canvas: read what a vault has, on the query worker and the renderer of #664
 
 - **Status**: Proposed (2026-11-27; a plan for the owner, no code yet)
 - **Date**: 2026-11-27
 - **Specs**: QUERY-039 to QUERY-046 ([`docs/spec/search-queries.md`](../spec/search-queries.md)), EDIT-184 and EDIT-185 ([`docs/spec/links-and-editor.md`](../spec/links-and-editor.md)), all SHOULD BE
-- **Issues**: #744 (planned here), #664 (the `shale-query` block; its rows are QUERY-032 to QUERY-038, built first), #742 (typed properties, ADR-0046)
+- **Issues**: #744 (planned here), #664 (the `shale-query` block; its rows are QUERY-032 to QUERY-038, built first), #742 (typed properties, ADR-0051)
 - **Builds on**: [ADR-0001](0001-spec-driven-development.md); the query language and the search worker
   (QUERY-001 to QUERY-031); boards and lanes (BOARD-003, BOARD-015); ADR-0004 (link rewriting)
 
@@ -76,7 +76,7 @@ phases; nothing is guessed: a part that Shale cannot translate is named, never s
    a view in a note, and a fenced block `base` holds a base inline; both are drawn in the editor's
    preview, the reading view and the PDF export (as a table of the result). The file is never
    changed by Shale in these phases; editing a cell would write the property through the writer of
-   ADR-0046 (`properties::write`, EDIT-179) and is phase 4.
+   ADR-0051 (`properties::write`, EDIT-179) and is phase 4.
 7. **Canvas: a read-only picture first, in-place editing only if the owner wants it.** A `.canvas` file
    (JSON Canvas) opens in a tab as a pan and zoom view built on the drawing module: text nodes as
    cards with their Markdown text, file nodes as cards with the note's title and its first lines (a
@@ -102,7 +102,7 @@ phases; nothing is guessed: a part that Shale cannot translate is named, never s
 2. **Bases, read-only**: the YAML reader, the filter translation, `FileKind::Base`, the table view
    in a tab, `![[x.base]]` and the `base` block, the PDF. QUERY-043 to QUERY-045.
 3. **Cards, grouping, summaries, small formulas** (QUERY-046) and the canvas viewer (EDIT-184).
-4. **Links and rename for canvases and base embeds** (EDIT-185); editing a cell (needs ADR-0046);
+4. **Links and rename for canvases and base embeds** (EDIT-185); editing a cell (needs ADR-0051);
    saving a view as a lane; canvas editing if wanted.
 
 Each phase lands with its tests (a corpus of real `.base` and `.canvas` files and Obsidian search
