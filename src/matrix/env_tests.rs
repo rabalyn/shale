@@ -470,6 +470,10 @@ struct Watch {
     timelines: std::collections::HashMap<crate::chat::TimelineId, crate::chat::timeline::TimelineState>,
     media: std::collections::HashMap<crate::chat::MediaKey, Result<Vec<u8>, String>>,
     errors: Vec<String>,
+    /// every state of the verification and of the recovery, in order, and the devices of the account (CHAT-300)
+    verifies: Vec<crate::chat::trust::Verify>,
+    recovers: Vec<crate::chat::trust::Recover>,
+    devices: Vec<crate::chat::trust::DeviceRow>,
 }
 
 impl Watch {
@@ -482,6 +486,11 @@ impl Watch {
             ChatUpdate::Media { key, result } => {
                 self.media.insert(key, result);
             }
+            ChatUpdate::Trust(t) => match t {
+                crate::chat::trust::TrustUpdate::Verify(v) => self.verifies.push(v),
+                crate::chat::trust::TrustUpdate::Recover(r) => self.recovers.push(r),
+                crate::chat::trust::TrustUpdate::Devices(d) => self.devices = d,
+            },
             ChatUpdate::Error(e) => self.errors.push(e),
         }
     }
@@ -670,4 +679,276 @@ fn matrix_env_chat_a_file_that_is_not_on_the_server_is_an_error_in_words() {
     assert!(a.contains("could not be loaded"), "{a}");
     assert!(w.media[&junk].clone().unwrap_err().contains("not the address of a file"));
     signed.sign_out(&bob.id);
+}
+
+// ---- trust (CHAT-300 to CHAT-322, #760): a new device of alice's against the seeded account -------------------------
+
+/// The recovery key of alice, read from the file the seeder wrote (never printed).
+fn alice_recovery_key() -> Option<crate::chat::trust::Secret> {
+    let Some(path) = var("SHALE_MATRIX_TEST_ALICE_RECOVERY_KEY_FILE") else {
+        eprintln!("SKIPPED: matrix_env needs SHALE_MATRIX_TEST_ALICE_RECOVERY_KEY_FILE (source ~/.config/shale-test/matrix-seed.env): the recovery key was NOT tested");
+        return None;
+    };
+    let text = std::fs::read_to_string(&path).unwrap_or_else(|e| panic!("the recovery key file cannot be read: {e}"));
+    Some(crate::chat::trust::Secret::new(text.trim().to_string()))
+}
+
+impl Signed {
+    /// Open a room's timeline and page back to its start; the events are in `w` afterwards.
+    fn load_room(&mut self, w: &mut Watch, account: &str, room: &str) -> crate::chat::TimelineId {
+        use crate::chat::{ChatCommand, Pagination, TimelineId};
+        let id = TimelineId::room(room);
+        self.watch(w, "the room in the list", |w| w.rooms.get(room).is_some());
+        self.chat(account, ChatCommand::OpenRoom { room: room.to_string() });
+        self.watch(w, "the first items of the room", |w| w.timelines.get(&id).is_some_and(|t| t.loaded));
+        for _ in 0..40 {
+            if w.timelines[&id].pagination == Pagination::Done {
+                break;
+            }
+            w.timelines.get_mut(&id).unwrap().pagination = Pagination::Loading;
+            self.chat(account, ChatCommand::Paginate(id.clone()));
+            self.watch(w, "a page of older items", |w| w.timelines[&id].pagination != Pagination::Loading);
+        }
+        assert_eq!(w.timelines[&id].pagination, Pagination::Done, "the start of the room was reached; errors: {:?}", w.errors);
+        id
+    }
+
+    fn trust(&self, account: &str, cmd: crate::chat::trust::TrustCmd) {
+        self.chat(account, crate::chat::ChatCommand::Trust(cmd));
+    }
+}
+
+/// The text of every readable message of a timeline, and how many cannot be read.
+fn bodies(events: &[crate::chat::EventItem]) -> (Vec<String>, usize) {
+    use crate::chat::Content;
+    let readable = events.iter().filter_map(|e| if let Content::Message(m) = &e.content { Some(m.body.clone()) } else { None }).collect();
+    (readable, events.iter().filter(|e| matches!(e.content, Content::Undecryptable(_))).count())
+}
+
+/// What the seeder says a message of a room said.
+fn said(seed: &serde_json::Value, room: &str, key: &str) -> String {
+    seed["rooms"][room]["events"][key]["body"].as_str().unwrap_or_else(|| panic!("the manifest has no {room}/{key}")).to_string()
+}
+
+// spec: CHAT-300, CHAT-305, CHAT-306, CHAT-307, CHAT-308, CHAT-310, CHAT-320, CHAT-321, CHAT-322
+#[test]
+#[ignore = "needs the Matrix test stack on the homelab (src/matrix/env_tests.rs)"]
+fn matrix_env_trust_a_new_device_cannot_read_the_history_until_the_recovery_key_unlocks_it() {
+    use crate::chat::trust::{Recover, Secret, TrustCmd};
+    use crate::chat::{ChatCommand, Content, RoomKind, TimelineId, TrustState, UtdReason};
+    let Some(stack) = Stack::up() else { return };
+    let Some(seed) = seed_manifest() else { return };
+    let Some(key) = alice_recovery_key() else { return };
+    let dir = TestDir::new("matrix-env-trust-recovery");
+    let mut signed = Signed::open(&dir);
+    let alice = stack.sign_in(&mut signed, &stack.env.alice, None, false);
+    signed.window.handle.send(Command::ChatStart { account: alice.id.clone() });
+    let mut w = Watch::default();
+    let (group, dm, only) = (seed_room(&seed, "group"), seed_room(&seed, "dm"), seed_room(&seed, "backup_only"));
+    signed.watch(&mut w, "the seeded rooms", |w| w.rooms.get(&group).is_some() && w.rooms.get(&dm).is_some() && w.rooms.get(&only).is_some());
+
+    // (a) a new device is not verified, and says so; the old messages say why they cannot be read (CHAT-310)
+    signed.watch(&mut w, "the connection", |w| w.syncing());
+    assert_eq!(w.info.as_ref().map(|i| i.trust), Some(TrustState::Unverified), "{:?}", w.info);
+    // the seeded direct chat is marked in m.direct of alice (the seeder's fix)
+    signed.watch(&mut w, "the direct chat as a direct chat", |w| w.rooms.get(&dm).is_some_and(|r| r.kind == RoomKind::Direct));
+    // the room list shows what cannot be read as "Encrypted message" (CHAT-320)
+    signed.watch(&mut w, "the previews of the encrypted rooms", |w| [&group, &dm, &only].iter().all(|r| w.rooms.get(r.as_str()).is_some_and(|r| r.last_message == "Encrypted message")));
+    let id = signed.load_room(&mut w, &alice.id, &group);
+    let events = w.events(&id);
+    let unreadable: Vec<&Content> = events.iter().map(|e| &e.content).filter(|c| matches!(c, Content::Undecryptable(_))).collect();
+    assert!(unreadable.len() >= 8, "{events:#?}");
+    assert!(unreadable.iter().all(|c| matches!(c, Content::Undecryptable(UtdReason::Historical))), "sent before this device was added, and the device is not verified: {unreadable:?}");
+
+    // (d) a wrong key says so in words and changes nothing; the typed text is not in the answer
+    let wrong = "EsTg 1111 2222 3333 4444 5555 6666 7777 8888 9999 aaaa bbbb cccc";
+    signed.trust(&alice.id, TrustCmd::Recover(Secret::new(wrong.into())));
+    signed.watch(&mut w, "the answer to a wrong key", |w| matches!(w.recovers.last(), Some(Recover::Failed(_))));
+    let Some(Recover::Failed(why)) = w.recovers.last().cloned() else { unreachable!() };
+    assert!(why.contains("not the recovery key or passphrase"), "{why}");
+    assert!(!why.contains(wrong) && !format!("{:?}", w.recovers).contains("EsTg"), "the typed key is nowhere in the answer");
+    let wrong_pass = "a passphrase that is not hers";
+    signed.trust(&alice.id, TrustCmd::Recover(Secret::new(wrong_pass.into())));
+    signed.watch(&mut w, "the answer to a wrong passphrase", |w| w.recovers.iter().filter(|r| matches!(r, Recover::Failed(_))).count() == 2);
+    let Some(Recover::Failed(why)) = w.recovers.last().cloned() else { unreachable!() };
+    assert!(!why.contains(wrong_pass) && !why.is_empty(), "{why}");
+    eprintln!("answer to a wrong passphrase: {why}");
+    assert_eq!(w.info.as_ref().map(|i| i.trust), Some(TrustState::Unverified), "nothing changed");
+    assert!(w.events(&id).iter().any(|e| matches!(e.content, Content::Undecryptable(_))), "the history is still locked");
+
+    // (b) the right key: verified, the backup comes down, and the open timeline turns readable by itself
+    signed.trust(&alice.id, TrustCmd::Recover(key));
+    signed.watch(&mut w, "the end of the recovery", |w| w.recovers.last() == Some(&Recover::Done));
+    assert!(w.recovers.iter().any(|r| matches!(r, Recover::Working)) && w.recovers.iter().any(|r| matches!(r, Recover::Restoring { .. })), "{:?}", w.recovers);
+    signed.watch(&mut w, "a verified device", |w| w.info.as_ref().is_some_and(|i| i.trust == TrustState::Verified));
+    signed.watch(&mut w, "the old messages in the open timeline", |w| !w.events(&id).iter().any(|e| matches!(e.content, Content::Undecryptable(_))));
+    let events = w.events(&id);
+    let (readable, utd) = bodies(&events);
+    assert_eq!(utd, 0);
+    for k in ["plain", "formatted", "reply", "thread-root"] {
+        assert!(readable.contains(&said(&seed, "group", k)), "{k}: {readable:?}");
+    }
+    // an edit shows the latest text, once
+    let edited = seed["rooms"]["group"]["events"]["to-edit"]["event_id"].as_str().unwrap();
+    let item = events.iter().find(|e| e.event_id == edited).expect("the edited message");
+    assert!(matches!(&item.content, Content::Message(m) if m.body == "This message was edited." && m.edited), "{item:?}");
+    assert!(!readable.contains(&"This message will be edited.".to_string()));
+    // the picture's bytes are fetched and decode; the PDF and the large file are described
+    let attached = |name: &str| events.iter().find_map(|e| if let Content::Message(m) = &e.content { m.attachment.clone().filter(|a| a.name == name) } else { None }).unwrap_or_else(|| panic!("no attachment {name}: {events:#?}"));
+    let (image, pdf, large) = (attached("seed-image.png"), attached("seed-document.pdf"), attached("seed-large-20mb.bin"));
+    assert_eq!((image.mime.as_str(), pdf.mime.as_str()), ("image/png", "application/pdf"));
+    assert_eq!(large.size, 20 * 1024 * 1024, "the large file: its size is known without downloading it");
+    for att in [&image, &pdf] {
+        signed.chat(&alice.id, ChatCommand::FetchMedia(att.source.clone()));
+    }
+    signed.watch(&mut w, "the picture and the PDF", |w| [&image.source, &pdf.source].iter().all(|k| w.media.contains_key(*k)));
+    let png = w.media[&image.source].clone().expect("the picture's bytes");
+    let decoded = image::load_from_memory(&png).expect("the picture decodes");
+    assert_eq!((decoded.width(), decoded.height()), (64, 64));
+    assert!(w.media[&pdf.source].clone().expect("the PDF's bytes").starts_with(b"%PDF"));
+    // the thread's replies, the direct chat, a space's child and the room only the backup has
+    let root = seed["rooms"]["group"]["events"]["thread-root"]["event_id"].as_str().unwrap().to_string();
+    signed.chat(&alice.id, ChatCommand::OpenThread { room: group.clone(), root: root.clone() });
+    let tid = TimelineId::thread(&group, &root);
+    signed.watch(&mut w, "the thread", |w| w.events(&tid).len() >= 5 && !w.events(&tid).iter().any(|e| matches!(e.content, Content::Undecryptable(_))));
+    let (replies, _) = bodies(&w.events(&tid));
+    for i in 1..=4 {
+        assert!(replies.contains(&said(&seed, "group", &format!("thread-reply-{i}"))), "{replies:?}");
+    }
+    for (room_key, keys) in [("dm", vec!["dm-1", "dm-2", "dm-3"]), ("backup_only", vec!["first", "second", "third"]), ("space_child_1", vec!["first", "second"])] {
+        let room = seed_room(&seed, room_key);
+        let tid = signed.load_room(&mut w, &alice.id, &room);
+        signed.watch(&mut w, "the room readable", |w| !w.events(&tid).iter().any(|e| matches!(e.content, Content::Undecryptable(_))) && !w.events(&tid).is_empty());
+        let (readable, _) = bodies(&w.events(&tid));
+        for k in keys {
+            let want = said(&seed, room_key, k);
+            assert!(readable.contains(&want), "{room_key}/{k}: {readable:?}");
+        }
+    }
+    // the previews turn into what was said, without a restart
+    signed.watch(&mut w, "the previews of the rooms", |w| {
+        w.rooms.get(&only).is_some_and(|r| r.last_message == said(&seed, "backup_only", "third")) && w.rooms.get(&dm).is_some_and(|r| r.last_message == said(&seed, "dm", "dm-3")) && w.rooms.get(&group).is_some_and(|r| r.last_message == "seed-large-20mb.bin")
+    });
+    assert!(w.info.as_ref().is_some_and(|i| i.backup == crate::chat::trust::BackupStatus::On), "the backup is on: {:?}", w.info);
+    signed.sign_out(&alice.id);
+}
+
+/// A program of the seeding tool that runs in the background and prints lines.
+struct Helper {
+    child: std::process::Child,
+    lines: std::sync::mpsc::Receiver<String>,
+}
+
+impl Helper {
+    fn spawn(bin: &std::path::Path, args: &[&str]) -> Helper {
+        let mut child = std::process::Command::new(bin).args(args).stdout(std::process::Stdio::piped()).stderr(std::process::Stdio::inherit()).spawn().unwrap_or_else(|e| panic!("{} cannot start: {e}", bin.display()));
+        let out = child.stdout.take().unwrap();
+        let (tx, lines) = std::sync::mpsc::channel();
+        std::thread::spawn(move || {
+            use std::io::BufRead;
+            for line in std::io::BufReader::new(out).lines().map_while(Result::ok) {
+                if tx.send(line).is_err() {
+                    break;
+                }
+            }
+        });
+        Helper { child, lines }
+    }
+
+    /// The first line that has this text in it (what came before is dropped).
+    fn wait_for(&self, part: &str, within: Duration) -> String {
+        let end = Instant::now() + within;
+        while let Some(left) = end.checked_duration_since(Instant::now()) {
+            match self.lines.recv_timeout(left) {
+                Ok(line) if line.contains(part) => return line,
+                Ok(_) => {}
+                Err(_) => break,
+            }
+        }
+        panic!("the helper did not say {part:?} within {within:?}");
+    }
+}
+
+impl Drop for Helper {
+    fn drop(&mut self) {
+        let _ = self.child.kill();
+        let _ = self.child.wait();
+    }
+}
+
+/// The seeding tool of `tools/matrix-seed`, built by the playbook (`SHALE_MATRIX_TEST_SEED_BIN` names another).
+fn seed_tool() -> Option<std::path::PathBuf> {
+    let path = var("SHALE_MATRIX_TEST_SEED_BIN").map(std::path::PathBuf::from).or_else(|| std::env::var_os("HOME").map(|h| std::path::PathBuf::from(h).join(".cache/shale-test/matrix-seed-target/debug/matrix-seed")));
+    match path.filter(|p| p.is_file()) {
+        Some(p) => Some(p),
+        None => {
+            eprintln!("SKIPPED: matrix_env needs the seeding tool (SHALE_MATRIX_TEST_SEED_BIN, or the playbook's build): the verification with another device was NOT tested");
+            None
+        }
+    }
+}
+
+/// The symbols of the seven pictures, in order, as the helper prints them.
+fn symbols(emoji: &[crate::chat::trust::Emoji]) -> String {
+    emoji.iter().map(|e| e.symbol.as_str()).collect::<Vec<_>>().join(" ")
+}
+
+// spec: CHAT-301, CHAT-302, CHAT-303, CHAT-304, CHAT-300
+#[test]
+#[ignore = "needs the Matrix test stack on the homelab (src/matrix/env_tests.rs)"]
+fn matrix_env_trust_a_new_device_is_verified_with_the_seeding_device_by_comparing_seven_pictures() {
+    use crate::chat::trust::{TrustCmd, Verify};
+    use crate::chat::TrustState;
+    let Some(stack) = Stack::up() else { return };
+    let Some(seed) = seed_manifest() else { return };
+    let Some(tool) = seed_tool() else { return };
+    // the seeding device answers in the background, and says READY when it listens
+    let responder = Helper::spawn(&tool, &["verify-responder", "--user", "alice", "--timeout-secs", "600"]);
+    responder.wait_for("READY", Duration::from_secs(180));
+    let dir = TestDir::new("matrix-env-trust-sas");
+    let mut signed = Signed::open(&dir);
+    let alice = stack.sign_in(&mut signed, &stack.env.alice, None, false);
+    signed.window.handle.send(Command::ChatStart { account: alice.id.clone() });
+    let mut w = Watch::default();
+    signed.watch(&mut w, "the connection", |w| w.syncing());
+    assert_eq!(w.info.as_ref().map(|i| i.trust), Some(TrustState::Unverified));
+    // the devices of the account: this one is not verified, the seeding one is
+    signed.trust(&alice.id, TrustCmd::ListDevices);
+    let seeding = seed["users"]["alice"]["device_id"].as_str().unwrap().to_string();
+    signed.watch(&mut w, "the devices", |w| w.devices.iter().any(|d| d.id == seeding));
+    assert!(w.devices.iter().any(|d| d.this && d.id == alice.device_id && !d.verified), "{:?}", w.devices);
+    assert!(w.devices.iter().any(|d| d.id == seeding && d.verified && !d.this), "{:?}", w.devices);
+
+    // this device asks; the seven pictures are the same on both devices (compared here, as a person would)
+    signed.trust(&alice.id, TrustCmd::Request { device: None });
+    signed.watch(&mut w, "the pictures", |w| matches!(w.verifies.last(), Some(Verify::Emoji { .. })));
+    let Some(Verify::Emoji { emoji, device }) = w.verifies.last().cloned() else { unreachable!() };
+    assert_eq!(emoji.len(), 7);
+    assert!(emoji.iter().all(|e| !e.symbol.is_empty() && !e.name.is_empty()), "{emoji:?}");
+    assert!(device.contains(&seeding), "{device}");
+    let theirs = responder.wait_for("EMOJI", Duration::from_secs(60));
+    assert!(theirs.ends_with(&symbols(&emoji)), "the pictures differ: here {:?}, there {theirs:?}", symbols(&emoji));
+    signed.trust(&alice.id, TrustCmd::Confirm);
+    signed.watch(&mut w, "the end of the verification", |w| w.verifies.last().is_some_and(Verify::finished));
+    assert_eq!(w.verifies.last(), Some(&Verify::Done), "{:?}", w.verifies);
+    responder.wait_for("DONE", Duration::from_secs(60));
+    signed.watch(&mut w, "a verified device", |w| w.info.as_ref().is_some_and(|i| i.trust != TrustState::Unverified));
+    signed.watch(&mut w, "the device list after it", |w| w.devices.iter().any(|d| d.this && d.verified));
+    eprintln!("trust after the comparison: {:?}", w.info.as_ref().map(|i| (i.trust, i.backup)));
+    assert_eq!(w.info.as_ref().map(|i| i.trust), Some(TrustState::Verified));
+    drop(responder);
+
+    // the other way round: a new device of alice's asks this one (CHAT-303); this one accepts and compares
+    let asker = Helper::spawn(&tool, &["verify-request", "--user", "alice"]);
+    signed.watch(&mut w, "the request of another device", |w| matches!(w.verifies.last(), Some(Verify::Incoming { .. })));
+    signed.trust(&alice.id, TrustCmd::Accept);
+    signed.watch(&mut w, "the pictures of the other device", |w| matches!(w.verifies.last(), Some(Verify::Emoji { .. })));
+    let Some(Verify::Emoji { emoji, .. }) = w.verifies.last().cloned() else { unreachable!() };
+    let theirs = asker.wait_for("EMOJI", Duration::from_secs(60));
+    assert!(theirs.ends_with(&symbols(&emoji)), "the pictures differ: here {:?}, there {theirs:?}", symbols(&emoji));
+    signed.trust(&alice.id, TrustCmd::Confirm);
+    signed.watch(&mut w, "the end of the second verification", |w| w.verifies.last().is_some_and(Verify::finished));
+    assert_eq!(w.verifies.last(), Some(&Verify::Done), "{:?}", w.verifies);
+    asker.wait_for("DONE", Duration::from_secs(60));
+    signed.sign_out(&alice.id);
 }

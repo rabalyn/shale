@@ -2,6 +2,7 @@
 //! item, answering on a background thread like the real source will (CHAT-105). Tests, the demo
 //! account and the screenshots use it; nothing touches the network.
 
+use super::trust::{BackupStatus, DeviceRow, Emoji, Recover, TrustCmd, TrustUpdate, Verify};
 use super::*;
 use crate::calendar::time as t;
 use std::collections::HashMap;
@@ -182,6 +183,9 @@ impl FakeData {
         r.add(base, D + 2 * H, CARLA, Content::Undecryptable(UtdReason::Historical), |_| {});
         r.add(base, D, BEN, Content::Undecryptable(UtdReason::UnverifiedSender), |_| {});
         r.add(base, 6 * H, BEN, Content::Undecryptable(UtdReason::Unknown), |_| {});
+        for (ago, reason) in [(5 * H, UtdReason::NoBackup), (4 * H + 40 * 60, UtdReason::SentBeforeJoin), (4 * H + 20 * 60, UtdReason::WithheldUnverified), (4 * H, UtdReason::Withheld)] {
+            r.add(base, ago, CARLA, Content::Undecryptable(reason), |_| {});
+        }
         r.text(base, 3 * H, ADA, "I will redo the icons.");
         events.insert("!design:demo.test".into(), r.events);
 
@@ -219,7 +223,14 @@ impl FakeData {
         let mut live = Room { id: DEV, next: 100, events: vec![] };
         live.add(base, 30 * 60, BEN, Content::State("Ben Weber changed the topic".into()), |_| {});
         live.add(base, 20, CARLA, Content::Message(message(MsgKind::Text, "Anyone free for a quick review?")), |_| {});
-        FakeData { account: AccountInfo { display_name: "Ada Demo".into(), avatar: None, sync: SyncState::Syncing, trust: TrustState::Verified }, rooms, events, live: live.events }
+        FakeData { account: AccountInfo { display_name: "Ada Demo".into(), avatar: None, sync: SyncState::Syncing, trust: TrustState::Verified, backup: BackupStatus::On }, rooms, events, live: live.events }
+    }
+
+    /// The same account on a device that is not verified yet: it needs the recovery key or another device (CHAT-300).
+    pub fn unverified(mut self) -> FakeData {
+        self.account.trust = TrustState::Unverified;
+        self.account.backup = BackupStatus::Unknown;
+        self
     }
 
     /// The items of a timeline for these events, with a divider before each new day.
@@ -303,6 +314,7 @@ impl FakeSource {
             std::thread::sleep(delay);
             send(ChatUpdate::Account(data.account.clone()));
             send(ChatUpdate::Rooms(vec![RoomDiff::Reset(data.rooms.clone())]));
+            let mut account = data.account.clone();
             // where each open timeline's loaded part starts, in its list of events
             let mut starts: HashMap<TimelineId, usize> = HashMap::new();
             // ends when the window drops the source
@@ -355,6 +367,11 @@ impl FakeSource {
                         send(ChatUpdate::Timeline { id: id.clone(), diffs });
                         send(ChatUpdate::Pagination { id, state: if from == 0 { Pagination::Done } else { Pagination::Idle } });
                     }
+                    ChatCommand::Trust(cmd) => {
+                        for u in trust_answer(cmd, &mut account) {
+                            send(u);
+                        }
+                    }
                     ChatCommand::FetchMedia(key) => {
                         let result = match key.0.as_str() {
                             MISSING => Err("The file is not on the server any more (404)".to_string()),
@@ -368,6 +385,52 @@ impl FakeSource {
             }
         });
         FakeSource { commands, updates }
+    }
+}
+
+/// The recovery key of the made-up account (the demo accepts this one, with or without the spaces).
+pub const DEMO_RECOVERY_KEY: &str = "EsDm 0Ke9 Y123 4567 89ab cdef";
+
+fn demo_devices(verified: bool) -> Vec<DeviceRow> {
+    vec![
+        DeviceRow { id: "ADADEMO1".into(), name: "Shale on this computer".into(), verified, this: true },
+        DeviceRow { id: "ADAPHONE".into(), name: "Phone".into(), verified: true, this: false },
+        DeviceRow { id: "ADAOLD".into(), name: "Old tablet".into(), verified: false, this: false },
+    ]
+}
+
+/// The seven pictures the made-up phone shows.
+fn demo_emoji() -> Vec<Emoji> {
+    [("🐶", "Dog"), ("🔑", "Key"), ("🌹", "Rose"), ("🎸", "Guitar"), ("🍄", "Mushroom"), ("📌", "Pin"), ("🔒", "Lock")].iter().map(|(s, n)| Emoji { symbol: (*s).into(), name: (*n).into() }).collect()
+}
+
+/// What the made-up source answers to a command of trust, and what it makes of the account (CHAT-300).
+fn trust_answer(cmd: TrustCmd, account: &mut AccountInfo) -> Vec<ChatUpdate> {
+    let phone = "Phone (ADAPHONE)".to_string();
+    let verify = |v: Verify| ChatUpdate::Trust(TrustUpdate::Verify(v));
+    match cmd {
+        TrustCmd::ListDevices => vec![ChatUpdate::Trust(TrustUpdate::Devices(demo_devices(account.trust == TrustState::Verified)))],
+        TrustCmd::Request { .. } => vec![verify(Verify::Waiting { device: phone.clone() }), verify(Verify::Emoji { device: phone, emoji: demo_emoji() })],
+        TrustCmd::Accept => vec![verify(Verify::Emoji { device: phone, emoji: demo_emoji() })],
+        TrustCmd::Confirm => {
+            account.trust = TrustState::Verified;
+            account.backup = BackupStatus::On;
+            vec![verify(Verify::Confirmed), verify(Verify::Done), ChatUpdate::Account(account.clone()), ChatUpdate::Trust(TrustUpdate::Devices(demo_devices(true)))]
+        }
+        TrustCmd::Mismatch => vec![verify(Verify::Cancelled { reason: "the pictures did not match, so nothing was verified. If you did not start this yourself, someone may be trying to get at your keys.".into() })],
+        TrustCmd::Cancel => vec![verify(Verify::Cancelled { reason: "it was cancelled".into() })],
+        TrustCmd::Recover(secret) => {
+            let squeeze = |s: &str| s.split_whitespace().collect::<String>();
+            if squeeze(secret.expose()) == squeeze(DEMO_RECOVERY_KEY) {
+                account.trust = TrustState::Verified;
+                account.backup = BackupStatus::Restoring;
+                let restoring = ChatUpdate::Account(account.clone());
+                account.backup = BackupStatus::On;
+                vec![ChatUpdate::Trust(TrustUpdate::Recover(Recover::Working)), ChatUpdate::Trust(TrustUpdate::Recover(Recover::Restoring { done: 1, total: 2 })), restoring, ChatUpdate::Trust(TrustUpdate::Recover(Recover::Done)), ChatUpdate::Account(account.clone())]
+            } else {
+                vec![ChatUpdate::Trust(TrustUpdate::Recover(Recover::Failed("This is not the recovery key or passphrase of this account. Nothing was changed.".into())))]
+            }
+        }
     }
 }
 
@@ -526,7 +589,7 @@ mod tests {
         assert!(has(&|e| e.thread.is_some()) && has(&|e| e.thread_root.is_some()), "thread");
         assert!(has(&|e| matches!(&e.content, Content::Message(m) if m.attachment.as_ref().is_some_and(|a| a.size > 100_000_000))), "a large file");
         let reasons: Vec<UtdReason> = a.events["!design:demo.test"].iter().filter_map(|e| if let Content::Undecryptable(r) = e.content { Some(r) } else { None }).collect();
-        assert_eq!(reasons.len(), 3);
+        assert_eq!(reasons.len(), 7, "every reason a message cannot be read has an example (CHAT-310)");
         assert!(a.rooms.iter().any(|r| r.kind == RoomKind::Space) && a.rooms.iter().any(|r| r.kind == RoomKind::Direct));
         assert!(dev.iter().all(|e| e.room_id == DEV && e.event_id.starts_with('$')), "ids on every item");
         assert!(dev.len() > 3 * PAGE, "more history than a page");
@@ -626,11 +689,55 @@ mod tests {
         for c in &reads {
             match c {
                 ChatCommand::OpenRoom { .. } | ChatCommand::OpenThread { .. } | ChatCommand::CloseTimeline(_) | ChatCommand::Paginate(_) | ChatCommand::FetchMedia(_) => {}
+                // the one command that is more than a read: verification and the recovery key (CHAT-300), tested on its own
+                ChatCommand::Trust(_) => unreachable!("not in the list of reads"),
             }
             s.command(c.clone());
         }
         let got = collect(&mut s, |g| g.iter().filter(|u| matches!(u, ChatUpdate::Media { .. })).count() == 1);
         assert!(got.iter().all(|u| matches!(u, ChatUpdate::Account(_) | ChatUpdate::Rooms(_) | ChatUpdate::Timeline { .. } | ChatUpdate::Pagination { .. } | ChatUpdate::Media { .. })), "{got:?}");
+    }
+
+    // spec: CHAT-300, CHAT-301, CHAT-302, CHAT-305, CHAT-306
+    #[test]
+    fn the_made_up_source_verifies_with_seven_pictures_and_unlocks_only_with_its_recovery_key() {
+        use super::super::trust::{Recover, TrustCmd, TrustUpdate, Verify};
+        let mut s = FakeSource::new(FakeData::demo(BASE).unverified(), Arc::new(|| {}), Duration::ZERO);
+        let first = collect(&mut s, |g| g.iter().any(|u| matches!(u, ChatUpdate::Rooms(_))));
+        assert!(matches!(first.iter().rev().find_map(|u| if let ChatUpdate::Account(i) = u { Some(i) } else { None }), Some(AccountInfo { trust: TrustState::Unverified, backup: BackupStatus::Unknown, .. })), "the device starts unverified");
+        let ask = |s: &mut FakeSource, cmd: TrustCmd, n: usize| -> Vec<ChatUpdate> {
+            s.command(ChatCommand::Trust(cmd));
+            collect(s, |g| g.len() >= n)
+        };
+        let devices = ask(&mut s, TrustCmd::ListDevices, 1);
+        assert!(matches!(&devices[0], ChatUpdate::Trust(TrustUpdate::Devices(d)) if d.len() == 3 && d[0].this && !d[0].verified && d[1].verified));
+        // a mismatch ends it with the warning
+        let got = ask(&mut s, TrustCmd::Request { device: None }, 2);
+        assert!(matches!(&got[0], ChatUpdate::Trust(TrustUpdate::Verify(Verify::Waiting { .. }))));
+        assert!(matches!(&got[1], ChatUpdate::Trust(TrustUpdate::Verify(Verify::Emoji { emoji, .. })) if emoji.len() == 7));
+        let got = ask(&mut s, TrustCmd::Mismatch, 1);
+        assert!(matches!(&got[0], ChatUpdate::Trust(TrustUpdate::Verify(Verify::Cancelled { reason })) if reason.contains("did not match")));
+        // accepting a request of the phone, then cancelling
+        let got = ask(&mut s, TrustCmd::Accept, 1);
+        assert!(matches!(&got[0], ChatUpdate::Trust(TrustUpdate::Verify(Verify::Emoji { .. }))));
+        let got = ask(&mut s, TrustCmd::Cancel, 1);
+        assert!(matches!(&got[0], ChatUpdate::Trust(TrustUpdate::Verify(Verify::Cancelled { reason })) if reason == "it was cancelled"));
+        // a wrong key changes nothing; the right one (typed with other spacing) verifies and restores
+        let got = ask(&mut s, TrustCmd::Recover(super::super::trust::Secret::new("not the key".into())), 1);
+        assert!(matches!(&got[0], ChatUpdate::Trust(TrustUpdate::Recover(Recover::Failed(why))) if why.contains("Nothing was changed")));
+        let key = DEMO_RECOVERY_KEY.replace(' ', "  ");
+        let got = ask(&mut s, TrustCmd::Recover(super::super::trust::Secret::new(key)), 5);
+        assert!(matches!(&got[0], ChatUpdate::Trust(TrustUpdate::Recover(Recover::Working))));
+        assert!(matches!(&got[1], ChatUpdate::Trust(TrustUpdate::Recover(Recover::Restoring { done: 1, total: 2 }))));
+        assert!(matches!(&got[2], ChatUpdate::Account(AccountInfo { trust: TrustState::Verified, backup: BackupStatus::Restoring, .. })));
+        assert!(matches!(&got[3], ChatUpdate::Trust(TrustUpdate::Recover(Recover::Done))));
+        assert!(matches!(&got[4], ChatUpdate::Account(AccountInfo { trust: TrustState::Verified, backup: BackupStatus::On, .. })));
+        // on a fresh unverified device the comparison verifies it
+        let mut s = FakeSource::new(FakeData::demo(BASE).unverified(), Arc::new(|| {}), Duration::ZERO);
+        collect(&mut s, |g| g.iter().any(|u| matches!(u, ChatUpdate::Rooms(_))));
+        let got = ask(&mut s, TrustCmd::Confirm, 4);
+        assert!(matches!(&got[0], ChatUpdate::Trust(TrustUpdate::Verify(Verify::Confirmed))) && matches!(&got[1], ChatUpdate::Trust(TrustUpdate::Verify(Verify::Done))));
+        assert!(matches!(&got[2], ChatUpdate::Account(AccountInfo { trust: TrustState::Verified, .. })) && matches!(&got[3], ChatUpdate::Trust(TrustUpdate::Devices(d)) if d.iter().all(|d| !d.this || d.verified)));
     }
 
     // spec: CHAT-105

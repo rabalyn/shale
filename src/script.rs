@@ -413,6 +413,8 @@ mod tests {
                     "chat-rooms",
                     "chat-thread",
                     "chat-settings",
+                    "chat-verify",
+                    "chat-recovery",
                     "search",
                     "start",
                 ];

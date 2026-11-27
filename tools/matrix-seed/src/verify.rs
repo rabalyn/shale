@@ -9,7 +9,7 @@ use matrix_sdk::Client;
 use matrix_sdk::config::SyncSettings;
 use matrix_sdk::deserialized_responses::TimelineEventKind;
 use matrix_sdk::encryption::verification::SasState;
-use matrix_sdk::encryption::verification::{Verification, VerificationRequestState};
+use matrix_sdk::encryption::verification::{SasVerification, Verification, VerificationRequestState};
 use matrix_sdk::room::MessagesOptions;
 use matrix_sdk::ruma::OwnedUserId;
 use matrix_sdk::ruma::events::key::verification::VerificationMethod;
@@ -21,6 +21,16 @@ use crate::envfile::Env;
 use crate::manifest::Manifest;
 use crate::mas::Mas;
 use crate::seed::DEVICES;
+
+/// The symbols of a comparison, a space between them ("none" when the other side only does numbers): the line the
+/// test that drives the other device reads and compares with its own.
+fn symbols_line(symbols: Option<Vec<&str>>) -> String {
+    symbols.map(|s| s.join(" ")).unwrap_or_else(|| "none".to_string())
+}
+
+fn emoji_line(sas: &SasVerification) -> String {
+    symbols_line(sas.emoji().map(|e| e.iter().map(|e| e.symbol).collect()))
+}
 
 /// Logs in as the seeding device of `user`, waits for a verification request of another device of
 /// the same user, accepts it and confirms the emoji match without comparing (test-only!).
@@ -55,7 +65,9 @@ pub async fn responder(env: &Env, dirs: &Dirs, user: &str, timeout: Duration) ->
                     while let Some(sas_state) = sas_changes.next().await {
                         match sas_state {
                             SasState::KeysExchanged { .. } => {
-                                println!("verify-responder: keys exchanged, confirming the emoji (test-only: not compared)");
+                                // printed for the test that drives the other device, which compares them with its own
+                                println!("verify-responder: EMOJI {}", emoji_line(&sas));
+                                println!("verify-responder: keys exchanged, confirming the emoji (test-only: not compared here)");
                                 sas.confirm().await?;
                             }
                             SasState::Done { .. } => {
@@ -181,7 +193,10 @@ async fn request_flow(client: &Client) -> Result<()> {
                     let mut sas_changes = sas.changes();
                     while let Some(sas_state) = sas_changes.next().await {
                         match sas_state {
-                            SasState::KeysExchanged { .. } => sas.confirm().await?,
+                            SasState::KeysExchanged { .. } => {
+                                println!("verify-request: EMOJI {}", emoji_line(&sas));
+                                sas.confirm().await?
+                            }
                             SasState::Done { .. } => {
                                 println!("verify-request: DONE, this device is verified");
                                 return Ok(());
@@ -200,4 +215,15 @@ async fn request_flow(client: &Client) -> Result<()> {
     .await;
     sync_task.abort();
     result.unwrap_or_else(|_| bail!("no answer to the verification request within 60s"))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::symbols_line;
+
+    #[test]
+    fn the_emoji_line_has_the_symbols_in_order_and_none_for_a_numbers_only_comparison() {
+        assert_eq!(symbols_line(Some(vec!["🐶", "🔑", "🌹"])), "🐶 🔑 🌹");
+        assert_eq!(symbols_line(None), "none");
+    }
 }

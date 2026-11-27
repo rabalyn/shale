@@ -21,6 +21,8 @@ pub struct AccountRt {
     source: Option<Box<dyn ChatSource>>,
     pub problem: Option<String>,
     pub info: AccountInfo,
+    /// the devices, the verification and the recovery key of the account (CHAT-300)
+    pub trust: super::trust::TrustRt,
     pub rooms: RoomList,
     pub timelines: HashMap<TimelineId, TimelineState>,
 }
@@ -67,6 +69,8 @@ pub struct ChatState {
     real: bool,
     /// `Restore` was sent: the accounts of earlier runs are on their way
     restored: bool,
+    /// the made-up account starts with a device that is not verified (`--view chat-verify`, CHAT-300)
+    pub demo_unverified: bool,
     /// how long the fake source takes for each answer (the demo shows real-source timing in tests)
     pub demo_delay: Duration,
 }
@@ -99,6 +103,7 @@ impl ChatState {
             backend_problem: None,
             real: false,
             restored: false,
+            demo_unverified: false,
             demo_delay: Duration::ZERO,
         }
     }
@@ -183,6 +188,11 @@ impl ChatState {
         self.accounts.iter().find(|a| a.entry.id == id)
     }
 
+    /// The trust of an account, for the dialogs.
+    pub fn account_trust_mut(&mut self, id: &str) -> Option<&mut super::trust::TrustRt> {
+        self.account_mut(id).map(|a| &mut a.trust)
+    }
+
     fn account_mut(&mut self, id: &str) -> Option<&mut AccountRt> {
         self.accounts.iter_mut().find(|a| a.entry.id == id)
     }
@@ -199,12 +209,22 @@ impl ChatState {
                 Some(a) => a.entry = e.clone(),
                 None => {
                     let source: Result<Box<dyn ChatSource>, String> =
-                        if e.demo { Ok(Box::new(FakeSource::new(FakeData::demo(crate::calendar::time::now()), self.wake.clone(), self.demo_delay))) } else { self.backend().map(|b| b.connect(e)) };
+                        if e.demo { Ok(Box::new(FakeSource::new(self.demo_data(), self.wake.clone(), self.demo_delay))) } else { self.backend().map(|b| b.connect(e)) };
                     self.attach(e.clone(), source);
                 }
             }
         }
         self.accounts.sort_by_key(|a| entries.iter().position(|e| e.id == a.entry.id));
+    }
+
+    /// What the made-up account holds: a verified device, or one that is not (the views of the verification).
+    fn demo_data(&self) -> FakeData {
+        let data = FakeData::demo(crate::calendar::time::now());
+        if self.demo_unverified {
+            data.unverified()
+        } else {
+            data
+        }
     }
 
     /// Start an account with this source (or the reason it has none).
@@ -215,7 +235,7 @@ impl ChatState {
             Err(e) => (None, Some(e)),
         };
         let info = AccountInfo { display_name: entry.display_name.clone(), ..Default::default() };
-        self.accounts.push(AccountRt { entry, source, problem, info, rooms: RoomList::default(), timelines: HashMap::new() });
+        self.accounts.push(AccountRt { entry, source, problem, info, trust: Default::default(), rooms: RoomList::default(), timelines: HashMap::new() });
     }
 
     /// Collect what the sources delivered and apply it. True when anything came.
@@ -227,6 +247,7 @@ impl ChatState {
                 any = true;
                 match u {
                     ChatUpdate::Account(i) => a.info = i,
+                    ChatUpdate::Trust(t) => a.trust.apply(t),
                     ChatUpdate::Rooms(d) => a.rooms.apply(d),
                     // an update for a timeline the window closed is dropped
                     ChatUpdate::Timeline { id, diffs } => {
@@ -258,6 +279,29 @@ impl ChatState {
             a.timelines.insert(id, TimelineState::default());
             a.send(ChatCommand::OpenRoom { room: room.into() });
         }
+    }
+
+    /// Open a dialog of an account's trust (CHAT-301, CHAT-305): the list of the account's devices is asked for too.
+    pub fn open_trust_dialog(&mut self, account: &str, dialog: super::trust::Dialog) {
+        let Some(a) = self.account_mut(account) else { return };
+        a.trust.dialog = dialog;
+        a.send(ChatCommand::Trust(super::trust::TrustCmd::ListDevices));
+    }
+
+    /// Ask the account's source for something of its trust. A recovery key goes out as it is typed and the field is
+    /// emptied (CHAT-305).
+    pub fn trust_cmd(&mut self, account: &str, cmd: super::trust::TrustCmd) {
+        let Some(a) = self.account_mut(account) else { return };
+        use super::trust::{Recover, TrustCmd, Verify};
+        match &cmd {
+            TrustCmd::Recover(_) => a.trust.recover = Recover::Working,
+            TrustCmd::Request { .. } => {
+                a.trust.verify = Verify::Waiting { device: "your other device".into() };
+                a.trust.dialog = super::trust::Dialog::None;
+            }
+            _ => {}
+        }
+        a.send(ChatCommand::Trust(cmd));
     }
 
     #[cfg(test)]
@@ -456,7 +500,7 @@ mod tests {
         let (mut st, s) = state_with("ada");
         let id = st.accounts[0].entry.id.clone();
         assert!(!st.poll(), "nothing came");
-        s.push(ChatUpdate::Account(AccountInfo { display_name: "Ada".into(), sync: SyncState::Syncing, trust: TrustState::Verified, avatar: None }));
+        s.push(ChatUpdate::Account(AccountInfo { display_name: "Ada".into(), sync: SyncState::Syncing, trust: TrustState::Verified, avatar: None, backup: Default::default() }));
         s.push(ChatUpdate::Rooms(vec![RoomDiff::Reset(vec![room("!a", "A", RoomKind::Room, 5)])]));
         s.push(ChatUpdate::Timeline { id: TimelineId::room("!a"), diffs: vec![TimelineDiff::Reset(vec![text_event("$1", 1, "x")])] });
         assert!(st.poll());

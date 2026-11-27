@@ -70,6 +70,7 @@ impl H {
         let mut asks = vec![];
         let mut out = self.ctx.run_ui(raw, |ui| {
             egui::CentralPanel::default().show(ui, |ui| asks = view::show(ui, &mut self.st, &self.entries, &tab));
+            super::trust_ui::dialogs(ui.ctx(), &mut self.st);
         });
         out.textures_delta.clear();
         for c in &out.platform_output.commands {
@@ -301,7 +302,7 @@ fn chat_110_the_state_of_the_connection_and_of_the_device_is_shown() {
     let (mut h, s) = H::scripted("chat-trust");
     let room = |id: &str| RoomDiff::Reset(vec![super::rooms::room(id, "Room A", RoomKind::Room, 5)]);
     s.push(ChatUpdate::Rooms(vec![room("!a")]));
-    let info = |sync, trust| ChatUpdate::Account(AccountInfo { display_name: "Ada".into(), avatar: None, sync, trust });
+    let info = |sync, trust| ChatUpdate::Account(AccountInfo { display_name: "Ada".into(), avatar: None, sync, trust, ..Default::default() });
     s.push(info(SyncState::Connecting, TrustState::Unverified));
     h.frame(vec![]);
     assert!(h.has("Ada · Connecting…") && h.has(TrustState::Unverified.label()), "{:?}", h.text);
@@ -590,4 +591,275 @@ fn chat_414_a_right_click_on_the_text_of_a_message_opens_its_menu_and_copy_text_
     assert!(h.rect(&format!("menu-copy:{a}")).is_some(), "the menu opened: {:?}", h.text);
     h.click(&format!("menu-copy:{a}"));
     assert_eq!(h.copied.as_deref(), Some("Back from lunch."));
+}
+
+/// The seven pictures of a comparison, for the tests of the dialogs.
+fn seven_pictures() -> Vec<super::trust::Emoji> {
+    ["Dog", "Key", "Rose", "Guitar", "Mushroom", "Pin", "Lock"].iter().map(|n| super::trust::Emoji { symbol: "*".into(), name: (*n).into() }).collect()
+}
+
+/// A tab on a scripted account whose device is `trust`, with one room `!a` and one message that cannot be read.
+fn trusting(tag: &str, trust: TrustState, reason: UtdReason) -> (H, Script) {
+    let (mut h, s) = H::scripted(tag);
+    s.push(ChatUpdate::Rooms(vec![RoomDiff::Reset(vec![super::rooms::room("!a", "Room A", RoomKind::Room, 5)])]));
+    s.push(ChatUpdate::Account(AccountInfo { display_name: "Ada".into(), sync: SyncState::Syncing, trust, ..Default::default() }));
+    h.frame(vec![]);
+    let event = TimelineItem::Event(Box::new(EventItem { content: Content::Undecryptable(reason), ..match super::timeline::text_event("$u", 60, "x") {
+        TimelineItem::Event(e) => *e,
+        TimelineItem::DayDivider(_) => unreachable!(),
+    } }));
+    s.push(ChatUpdate::Timeline { id: TimelineId::room("!a"), diffs: vec![TimelineDiff::Reset(vec![event])] });
+    s.push(ChatUpdate::Pagination { id: TimelineId::room("!a"), state: Pagination::Done });
+    h.frame(vec![]);
+    (h, s)
+}
+
+fn trust_commands(s: &Script) -> Vec<super::trust::TrustCmd> {
+    s.commands().into_iter().filter_map(|c| if let ChatCommand::Trust(t) = c { Some(t) } else { None }).collect()
+}
+
+// spec: CHAT-301, CHAT-302
+#[test]
+fn chat_301_a_device_that_is_not_verified_shows_a_banner_with_two_ways_and_the_comparison_of_seven_pictures() {
+    use super::trust::{Dialog, TrustCmd, TrustUpdate, Verify};
+    let (mut h, s) = trusting("chat-trust-banner", TrustState::Unverified, UtdReason::MissingKeys);
+    assert!(h.has_part("This device is not verified. Until it is") && h.rect("banner-verify").is_some() && h.rect("banner-recovery").is_some(), "{:?}", h.text);
+    h.click("banner-verify");
+    assert_eq!(h.st.accounts[0].trust.dialog, Dialog::Choose);
+    assert_eq!(trust_commands(&s), [TrustCmd::ListDevices], "the devices are asked for when the dialog opens");
+    assert!(h.has("Verify this device") && h.has("Use another device") && h.has("Enter recovery key or passphrase"), "{:?}", h.text);
+    // cancelling closes it without asking anything
+    h.click("verify-cancel");
+    assert_eq!(h.st.accounts[0].trust.dialog, Dialog::None);
+    h.click("banner-verify");
+    h.click("verify-other");
+    assert_eq!(trust_commands(&s).last(), Some(&TrustCmd::Request { device: None }));
+    assert!(matches!(h.st.accounts[0].trust.verify, Verify::Waiting { .. }) && h.has("Verify with another device"), "{:?}", h.text);
+    // the pictures: seven, with their names; "They match" confirms
+    s.push(ChatUpdate::Trust(TrustUpdate::Verify(Verify::Emoji { device: "Phone (ADAPHONE)".into(), emoji: seven_pictures() })));
+    h.frame(vec![]);
+    for name in ["Dog", "Key", "Rose", "Guitar", "Mushroom", "Pin", "Lock"] {
+        assert!(h.has(name), "{name}: {:?}", h.text);
+    }
+    assert!(h.has_part("Compare these pictures with the ones on Phone (ADAPHONE)"));
+    h.click("verify-match");
+    assert_eq!(trust_commands(&s).last(), Some(&TrustCmd::Confirm));
+    s.push(ChatUpdate::Trust(TrustUpdate::Verify(Verify::Confirmed)));
+    h.frame(vec![]);
+    assert!(h.has_part("Waiting for the other device to confirm") && h.rect("verify-stop").is_some());
+    s.push(ChatUpdate::Trust(TrustUpdate::Verify(Verify::Done)));
+    s.push(ChatUpdate::Account(AccountInfo { display_name: "Ada".into(), sync: SyncState::Syncing, trust: TrustState::Verified, ..Default::default() }));
+    h.frame(vec![]);
+    assert!(h.has_part("This device is verified: it can read") && h.rect("verify-close").is_some());
+    assert!(h.rect("banner-verify").is_none() || h.has_part("Done."), "the banner is gone once the device is verified");
+    h.click("verify-close");
+    assert_eq!(h.st.accounts[0].trust.verify, Verify::Idle);
+    assert!(h.rect("banner-verify").is_none() && !h.has_part("This device is not verified"), "{:?}", h.text);
+}
+
+// spec: CHAT-302
+#[test]
+fn chat_302_a_mismatch_and_a_cancel_are_sent_and_the_end_is_told_with_its_reason() {
+    use super::trust::{TrustCmd, TrustUpdate, Verify};
+    let (mut h, s) = trusting("chat-trust-mismatch", TrustState::Unverified, UtdReason::MissingKeys);
+    s.push(ChatUpdate::Trust(TrustUpdate::Verify(Verify::Emoji { device: "Phone".into(), emoji: seven_pictures() })));
+    h.frame(vec![]);
+    h.click("verify-mismatch");
+    assert_eq!(trust_commands(&s).last(), Some(&TrustCmd::Mismatch));
+    s.push(ChatUpdate::Trust(TrustUpdate::Verify(Verify::Cancelled { reason: "the pictures did not match".into() })));
+    h.frame(vec![]);
+    assert!(h.has("The verification stopped: the pictures did not match"), "{:?}", h.text);
+    h.click("verify-close");
+    assert_eq!(h.st.accounts[0].trust.verify, Verify::Idle);
+    // a request that is waiting for the other device can be cancelled
+    s.push(ChatUpdate::Trust(TrustUpdate::Verify(Verify::Waiting { device: "your other device".into() })));
+    h.frame(vec![]);
+    h.click("verify-stop");
+    assert_eq!(trust_commands(&s).last(), Some(&TrustCmd::Cancel));
+}
+
+// spec: CHAT-303
+#[test]
+fn chat_303_a_request_of_another_device_pops_a_dialog_up_that_accepts_or_declines() {
+    use super::trust::{TrustCmd, TrustUpdate, Verify};
+    // a device that is verified already gets the dialog too: the person may have asked on the other device
+    let (mut h, s) = trusting("chat-trust-incoming", TrustState::Verified, UtdReason::Unknown);
+    assert!(h.rect("verify-accept").is_none());
+    s.push(ChatUpdate::Trust(TrustUpdate::Verify(Verify::Incoming { device: "Phone (ADAPHONE)".into() })));
+    h.frame(vec![]);
+    assert!(h.has("Verify with another device") && h.has_part("Phone (ADAPHONE) wants to verify this device. Accept only if you started this yourself."), "{:?}", h.text);
+    h.click("verify-accept");
+    assert_eq!(trust_commands(&s).last(), Some(&TrustCmd::Accept));
+    s.push(ChatUpdate::Trust(TrustUpdate::Verify(Verify::Incoming { device: "Phone (ADAPHONE)".into() })));
+    h.frame(vec![]);
+    h.click("verify-decline");
+    assert_eq!(trust_commands(&s).last(), Some(&TrustCmd::Cancel));
+}
+
+// spec: CHAT-305, CHAT-306, CHAT-307, CHAT-005
+#[test]
+fn chat_305_the_recovery_key_is_typed_in_a_masked_field_sent_once_forgotten_and_a_wrong_one_is_told_in_words() {
+    use super::trust::{Dialog, Recover, TrustCmd, TrustUpdate};
+    let (mut h, s) = trusting("chat-trust-recovery", TrustState::Unverified, UtdReason::Historical);
+    h.click("banner-recovery");
+    assert_eq!(h.st.accounts[0].trust.dialog, Dialog::Recovery);
+    assert!(h.has("Enter recovery key or passphrase") && h.has_part("Shale does not keep it"));
+    // nothing typed: Recover cannot be clicked
+    let go = h.rect("recovery-go").unwrap().center();
+    h.click_at(go, PointerButton::Primary, Modifiers::NONE);
+    assert!(trust_commands(&s).iter().all(|c| !matches!(c, TrustCmd::Recover(_))));
+    // type: the field shows no text
+    let field = h.rect("recovery-field").unwrap().center();
+    h.click_at(field, PointerButton::Primary, Modifiers::NONE);
+    h.frame(vec![Event::Text(" EsDm 0Ke9 Y123 ".into())]);
+    h.frame(vec![]);
+    assert_eq!(h.st.accounts[0].trust.typed.as_str(), " EsDm 0Ke9 Y123 ");
+    assert!(!h.has_part("EsDm") && !h.has_part("0Ke9"), "the key is masked: {:?}", h.text);
+    h.click("recovery-go");
+    let sent: Vec<TrustCmd> = trust_commands(&s).into_iter().filter(|c| matches!(c, TrustCmd::Recover(_))).collect();
+    assert_eq!(sent.len(), 1);
+    assert!(matches!(&sent[0], TrustCmd::Recover(k) if k.expose() == "EsDm 0Ke9 Y123"), "trimmed");
+    assert!(h.st.accounts[0].trust.typed.is_empty(), "the field is empty once the key is sent");
+    assert!(!format!("{:?}", s.commands()).contains("EsDm"), "the logged commands do not show the key");
+    assert!(h.st.accounts[0].trust.recover.busy() && h.has("Checking the key…"), "{:?}", h.text);
+    // a wrong key: told in words, the dialog stays for another try
+    s.push(ChatUpdate::Trust(TrustUpdate::Recover(Recover::Failed("This is not the recovery key or passphrase of this account. Nothing was changed.".into()))));
+    h.frame(vec![]);
+    assert!(h.has_part("This is not the recovery key or passphrase of this account. Nothing was changed.") && h.rect("recovery-go").is_some());
+    // the rooms are restored with their progress, then it is done and the dialog closes
+    s.push(ChatUpdate::Trust(TrustUpdate::Recover(Recover::Restoring { done: 1, total: 3 })));
+    h.frame(vec![]);
+    assert!(h.has("Restoring the keys of older messages… (1 of 3 rooms)"), "{:?}", h.text);
+    s.push(ChatUpdate::Trust(TrustUpdate::Recover(Recover::Done)));
+    h.frame(vec![]);
+    assert_eq!(h.st.accounts[0].trust.dialog, Dialog::None);
+    assert!(h.rect("recovery-go").is_none());
+    // Cancel closes and forgets what was typed
+    h.click("banner-recovery");
+    h.click_at(h.rect("recovery-field").unwrap().center(), PointerButton::Primary, Modifiers::NONE);
+    h.frame(vec![Event::Text("half a key".into())]);
+    h.click("recovery-cancel");
+    assert!(h.st.accounts[0].trust.typed.is_empty() && h.st.accounts[0].trust.dialog == Dialog::None);
+}
+
+// spec: CHAT-310, CHAT-311
+#[test]
+fn chat_311_a_message_that_cannot_be_read_says_why_and_offers_what_helps() {
+    use super::trust::Dialog;
+    let cases = [
+        (TrustState::Unverified, UtdReason::Historical, Some(Dialog::Recovery)),
+        (TrustState::NeedsRecoveryKey, UtdReason::Historical, Some(Dialog::Recovery)),
+        (TrustState::Unverified, UtdReason::WithheldUnverified, Some(Dialog::Choose)),
+        (TrustState::Unverified, UtdReason::MissingKeys, Some(Dialog::Choose)),
+        (TrustState::Verified, UtdReason::MissingKeys, None),
+        (TrustState::Unverified, UtdReason::NoBackup, None),
+        (TrustState::Unverified, UtdReason::SentBeforeJoin, None),
+        (TrustState::Unverified, UtdReason::UnverifiedSender, None),
+        (TrustState::Unverified, UtdReason::Withheld, None),
+        (TrustState::Unverified, UtdReason::Unknown, None),
+    ];
+    for (i, (trust, reason, opens)) in cases.into_iter().enumerate() {
+        let (mut h, _s) = trusting(&format!("chat-utd-{i}"), trust, reason);
+        assert!(h.has(reason.text()), "{reason:?}: {:?}", h.text);
+        match opens {
+            None => assert!(h.rect_starting("utd-help:").is_none(), "{trust:?} {reason:?}: no button"),
+            Some(dialog) => {
+                let key = h.st.rects.iter().find(|r| r.0.starts_with("utd-help:")).map(|r| r.0.clone()).unwrap_or_else(|| panic!("{trust:?} {reason:?}: a button; {:?}", h.text));
+                h.click(&key);
+                assert_eq!(h.st.accounts[0].trust.dialog, dialog, "{trust:?} {reason:?}");
+            }
+        }
+    }
+}
+
+// spec: CHAT-310
+#[test]
+fn chat_310_every_reason_has_its_own_words_and_the_help_follows_the_device() {
+    use super::UtdHelp;
+    let all = [UtdReason::MissingKeys, UtdReason::Historical, UtdReason::NoBackup, UtdReason::SentBeforeJoin, UtdReason::UnverifiedSender, UtdReason::WithheldUnverified, UtdReason::Withheld, UtdReason::Unknown];
+    let mut texts: Vec<&str> = all.iter().map(|r| r.text()).collect();
+    texts.sort();
+    texts.dedup();
+    assert_eq!(texts.len(), all.len(), "each reason says something of its own");
+    assert!(texts.iter().all(|t| t.starts_with("Unable to decrypt")));
+    assert_eq!(UtdReason::Historical.help(TrustState::Unverified), Some(UtdHelp::RecoveryKey));
+    assert_eq!(UtdReason::MissingKeys.help(TrustState::Unverified), Some(UtdHelp::Verify));
+    assert_eq!(UtdReason::MissingKeys.help(TrustState::NeedsRecoveryKey), None);
+    assert_eq!(UtdReason::NoBackup.help(TrustState::Unverified), None);
+}
+
+// spec: CHAT-300, CHAT-301, CHAT-308
+#[test]
+fn chat_300_settings_say_what_the_state_means_the_backup_and_the_devices_and_offer_the_ways() {
+    use super::trust::{BackupStatus, DeviceRow, Dialog, TrustCmd, TrustUpdate};
+    /// The trust section of the settings, one frame at a time.
+    struct Settings {
+        ctx: egui::Context,
+        t: f64,
+        st: ChatState,
+        entry: ChatAccountEntry,
+        rects: Vec<(String, Rect)>,
+        text: Vec<String>,
+    }
+    impl Settings {
+        fn frame(&mut self, events: Vec<Event>) {
+            self.t += 0.05;
+            self.st.poll();
+            let raw = RawInput { screen_rect: Some(Rect::from_min_size(Pos2::ZERO, Vec2::new(900.0, 900.0))), time: Some(self.t), events, ..Default::default() };
+            let (st, entry, rects) = (&mut self.st, &self.entry, &mut self.rects);
+            rects.clear();
+            let mut out = self.ctx.run_ui(raw, |ui| {
+                egui::CentralPanel::default().show(ui, |ui| super::trust_ui::settings(ui, st, entry, rects));
+            });
+            out.textures_delta.clear();
+            self.text.clear();
+            for sh in &out.shapes {
+                collect_text(&sh.shape, &mut self.text);
+            }
+        }
+        fn has(&self, part: &str) -> bool {
+            self.text.iter().any(|t| t.contains(part))
+        }
+        fn click(&mut self, key: &str) {
+            let p = self.rects.iter().find(|r| r.0 == key).unwrap_or_else(|| panic!("no {key}: {:?}", self.rects.iter().map(|r| &r.0).collect::<Vec<_>>())).1.center();
+            let b = |pressed| Event::PointerButton { pos: p, button: PointerButton::Primary, pressed, modifiers: Modifiers::NONE };
+            self.frame(vec![Event::PointerMoved(p)]);
+            self.frame(vec![b(true)]);
+            self.frame(vec![b(false)]);
+        }
+    }
+    let (st, s) = super::state::testing::state_with("ada");
+    let ctx = egui::Context::default();
+    crate::theme::install_fonts(&ctx);
+    st.set_ctx(&ctx);
+    let entry = st.accounts[0].entry.clone();
+    let mut w = Settings { ctx, t: 0.0, st, entry, rects: vec![], text: vec![] };
+    let info = |trust, backup| ChatUpdate::Account(AccountInfo { display_name: "Ada".into(), sync: SyncState::Syncing, trust, backup, ..Default::default() });
+    s.push(info(TrustState::Unverified, BackupStatus::Unknown));
+    w.frame(vec![]);
+    assert!(w.has("This device is not verified") && w.has("Key backup: not used by this device yet"), "{:?}", w.text);
+    w.click("verify:matrix:@ada:x");
+    assert_eq!(w.st.accounts[0].trust.dialog, Dialog::Choose);
+    w.st.accounts[0].trust.dialog = Dialog::None;
+    w.click("recovery:matrix:@ada:x");
+    assert_eq!(w.st.accounts[0].trust.dialog, Dialog::Recovery);
+    // the devices, with their trust, and a refresh
+    assert!(w.has("Not loaded yet."));
+    s.push(ChatUpdate::Trust(TrustUpdate::Devices(vec![DeviceRow { id: "D1".into(), name: "Laptop".into(), verified: false, this: true }, DeviceRow { id: "D2".into(), name: String::new(), verified: true, this: false }])));
+    w.frame(vec![]);
+    assert!(w.has("Laptop (D1) (this device)") && w.has("D2") && w.has("not verified") && w.has("verified"), "{:?}", w.text);
+    w.click("devices-refresh:matrix:@ada:x");
+    assert_eq!(trust_commands(&s).last(), Some(&TrustCmd::ListDevices));
+    // restoring: its progress; verified with the backup on: nothing is left to ask for
+    s.push(info(TrustState::Verified, BackupStatus::Restoring));
+    w.frame(vec![]);
+    assert!(w.has("This device is verified") && w.has("Key backup: restoring the keys of older messages"), "{:?}", w.text);
+    assert!(w.rects.iter().all(|r| !r.0.starts_with("verify:")), "a verified device needs no verification");
+    s.push(info(TrustState::Verified, BackupStatus::On));
+    w.frame(vec![]);
+    assert!(w.has("Key backup: on") && w.rects.iter().all(|r| !r.0.starts_with("recovery:")), "{:?}", w.text);
+    // a device that is verified but lacks the keys is told so, and only the recovery key is offered
+    s.push(info(TrustState::NeedsRecoveryKey, BackupStatus::Unknown));
+    w.frame(vec![]);
+    assert!(w.has("Enter the recovery key to read them") && w.rects.iter().all(|r| !r.0.starts_with("verify:")) && w.rects.iter().any(|r| r.0.starts_with("recovery:")));
 }

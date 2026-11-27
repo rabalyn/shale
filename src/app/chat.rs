@@ -72,6 +72,8 @@ impl ShaleApp {
         if self.chat.poll() {
             ctx.request_repaint();
         }
+        // the verification and recovery dialogs, and an incoming request of another device (CHAT-303)
+        crate::chat::trust_ui::dialogs(ctx, &mut self.chat);
         for m in std::mem::take(&mut self.chat.messages) {
             self.toast(m);
         }
@@ -87,12 +89,19 @@ impl ShaleApp {
     }
 
     /// `--view chat…`: the made-up account, its rooms (`chat-rooms`), a room (`chat`), or a room
-    /// with a thread beside it (`chat-thread`).
+    /// with a thread beside it (`chat-thread`); `chat-verify` and `chat-recovery` show the room of a device that is
+    /// not verified (the recipes click "Verify this device…" and "Enter recovery key…", CHAT-301).
     pub(crate) fn show_chat_demo(&mut self, view: &str) {
+        self.chat.demo_unverified = matches!(view, "chat-verify" | "chat-recovery");
         self.cfg.chat_accounts = vec![fake::entry()];
         self.chat.sync_accounts(&self.cfg.chat_accounts);
         self.side.layout.restore(crate::sidebar::Item::Chat);
         let id = fake::entry().id;
+        if view == "chat-verify" || view == "chat-recovery" {
+            self.chat.open_room(&id, "!design:demo.test");
+            self.show_view(View::Chat(Some(ChatRef { account: id, room: "!design:demo.test".into() })), false);
+            return;
+        }
         if view == "chat-rooms" {
             self.show_view(View::Chat(None), false);
             return;

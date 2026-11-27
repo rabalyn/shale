@@ -134,13 +134,32 @@ pub fn preview(text: &str) -> String {
     format!("{}…", cut.trim_end())
 }
 
-/// Why a message cannot be read, as the window says it (CHAT-011).
+/// Why a message cannot be read, as the window says it (CHAT-310).
 pub fn utd_reason(cause: UtdCause) -> UtdReason {
     match cause {
-        UtdCause::HistoricalMessageAndBackupIsDisabled | UtdCause::HistoricalMessageAndDeviceIsUnverified => UtdReason::Historical,
+        UtdCause::HistoricalMessageAndDeviceIsUnverified => UtdReason::Historical,
+        UtdCause::HistoricalMessageAndBackupIsDisabled => UtdReason::NoBackup,
+        UtdCause::SentBeforeWeJoined => UtdReason::SentBeforeJoin,
         UtdCause::VerificationViolation | UtdCause::UnsignedDevice | UtdCause::UnknownDevice => UtdReason::UnverifiedSender,
-        UtdCause::WithheldForUnverifiedOrInsecureDevice | UtdCause::WithheldBySender => UtdReason::MissingKeys,
-        UtdCause::SentBeforeWeJoined | UtdCause::Malformed | UtdCause::Unknown => UtdReason::Unknown,
+        UtdCause::WithheldForUnverifiedOrInsecureDevice => UtdReason::WithheldUnverified,
+        UtdCause::WithheldBySender => UtdReason::Withheld,
+        // the SDK has no better guess: the key has not come yet, and it keeps asking
+        UtdCause::Unknown => UtdReason::MissingKeys,
+        UtdCause::Malformed => UtdReason::Unknown,
+    }
+}
+
+/// What the room list shows of a room's latest event (CHAT-320): the first line of a message, "Encrypted message"
+/// while it cannot be read, "Message deleted", and nothing for what has no line.
+pub fn latest_preview(content: &RawContent) -> String {
+    match content {
+        RawContent::Message(m) => match &m.attachment {
+            Some(a) if m.body.is_empty() => a.name.clone(),
+            _ => preview(&m.body),
+        },
+        RawContent::Undecryptable(_) => "Encrypted message".to_string(),
+        RawContent::Redacted => "Message deleted".to_string(),
+        RawContent::Membership(..) | RawContent::Hidden => String::new(),
     }
 }
 
@@ -466,18 +485,32 @@ mod tests {
         assert_eq!(
             got,
             [
-                UtdReason::Unknown,
-                UtdReason::Unknown,
-                UtdReason::UnverifiedSender,
-                UtdReason::UnverifiedSender,
-                UtdReason::UnverifiedSender,
-                UtdReason::Historical,
                 UtdReason::MissingKeys,
-                UtdReason::MissingKeys,
+                UtdReason::SentBeforeJoin,
+                UtdReason::UnverifiedSender,
+                UtdReason::UnverifiedSender,
+                UtdReason::UnverifiedSender,
+                UtdReason::NoBackup,
+                UtdReason::WithheldUnverified,
+                UtdReason::Withheld,
                 UtdReason::Historical,
                 UtdReason::Unknown
             ]
         );
+    }
+
+    // spec: CHAT-320
+    #[test]
+    fn the_room_lists_preview_is_the_text_encrypted_message_or_deleted_and_nothing_for_the_rest() {
+        let msg = |body: &str, attachment| RawContent::Message(RawMessage { kind: MsgKind::Text, body: body.into(), html: None, edited: false, attachment });
+        assert_eq!(latest_preview(&msg("  First line\nsecond", None)), "First line");
+        assert_eq!(latest_preview(&msg(&"x".repeat(300), None)).chars().count(), 121, "cut like a quote");
+        let file = RawAttachment { name: "plan.pdf".into(), mime: String::new(), size: 1, source: MediaKey("mxc://x/p".into()), thumbnail: None, width: 0, height: 0 };
+        assert_eq!(latest_preview(&msg("", Some(file))), "plan.pdf", "a file without a caption: its name");
+        assert_eq!(latest_preview(&RawContent::Undecryptable(UtdReason::Historical)), "Encrypted message");
+        assert_eq!(latest_preview(&RawContent::Redacted), "Message deleted");
+        assert_eq!(latest_preview(&RawContent::Membership(person("ben"), RawMembership::Joined)), "");
+        assert_eq!(latest_preview(&RawContent::Hidden), "");
     }
 
     // spec: CHAT-154

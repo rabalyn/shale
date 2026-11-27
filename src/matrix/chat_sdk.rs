@@ -8,7 +8,7 @@ use matrix_sdk::ruma::events::room::message::MessageType;
 use matrix_sdk::ruma::events::room::MediaSource;
 use matrix_sdk::ruma::{OwnedMxcUri, UserId};
 use matrix_sdk::Room;
-use matrix_sdk_ui::timeline::{EmbeddedEvent, EncryptedMessage, MembershipChange, MsgLikeContent, MsgLikeKind, Profile, TimelineDetails, TimelineItem, TimelineItemContent, TimelineItemKind, VirtualTimelineItem};
+use matrix_sdk_ui::timeline::{EmbeddedEvent, EncryptedMessage, LatestEventValue, RoomExt, MembershipChange, MsgLikeContent, MsgLikeKind, Profile, TimelineDetails, TimelineItem, TimelineItemContent, TimelineItemKind, VirtualTimelineItem};
 
 /// The key of a media source (CHAT-107): the `mxc://` address of a plain file, the JSON of an encrypted file's
 /// description (its address, key and hashes). `source_of` is the way back.
@@ -225,7 +225,15 @@ pub async fn room(room: &Room) -> RawRoom {
         encrypted: room.encryption_state().is_encrypted(),
         last_ms: room.latest_event_timestamp().map(millis),
         avatar: room.avatar_url().map(|u| u.to_string()),
-        last_message: String::new(),
+        last_message: last_message(room).await,
+    }
+}
+
+/// The preview of the room's latest event: its text, "Encrypted message" while it cannot be read (CHAT-320).
+async fn last_message(room: &Room) -> String {
+    match RoomExt::latest_event(room).await {
+        LatestEventValue::Remote { content: c, .. } | LatestEventValue::Local { content: c, .. } => super::chat_map::latest_preview(&content(&c)),
+        LatestEventValue::None | LatestEventValue::RemoteInvite { .. } => String::new(),
     }
 }
 

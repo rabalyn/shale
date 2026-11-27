@@ -18,6 +18,8 @@ use matrix_sdk::encryption::recovery::RecoveryState;
 use matrix_sdk::encryption::VerificationState;
 use matrix_sdk::media::{MediaFormat, MediaRequestParameters};
 use matrix_sdk::ruma::{EventId, OwnedRoomId, RoomId};
+use matrix_sdk::event_handler::EventHandlerHandle;
+use matrix_sdk::ruma::events::key::verification::request::ToDeviceKeyVerificationRequestEvent;
 use matrix_sdk::Client;
 use matrix_sdk_ui::eyeball_im::VectorDiff;
 use matrix_sdk_ui::room_list_service::filters::new_filter_all;
@@ -31,7 +33,7 @@ use std::sync::{Arc, Mutex};
 use tokio::task::JoinHandle;
 
 /// A task that ends when its owner lets go of it.
-struct Task(JoinHandle<()>);
+pub(super) struct Task(pub(super) JoinHandle<()>);
 
 impl Drop for Task {
     fn drop(&mut self) {
@@ -54,7 +56,7 @@ struct Open {
 pub(super) struct ChatRt {
     account: String,
     out: Out,
-    client: Client,
+    pub(super) client: Client,
     sync: Arc<SyncService>,
     spaces: SpaceService,
     info: Mutex<AccountInfo>,
@@ -62,9 +64,12 @@ pub(super) struct ChatRt {
     /// the rooms that are open: their sync subscription gives them full timelines
     subscribed: Mutex<HashSet<OwnedRoomId>>,
     tasks: Mutex<Vec<Task>>,
+    /// the verification that is going on (CHAT-302), and the handler that hears the requests of other devices (CHAT-303)
+    pub(super) flow: Mutex<super::chat_trust::Flow>,
+    handler: Mutex<Option<EventHandlerHandle>>,
 }
 
-fn lock<T>(m: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
+pub(super) fn lock<T>(m: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
     m.lock().unwrap_or_else(|e| e.into_inner())
 }
 
@@ -84,7 +89,7 @@ impl Hub {
         }
         let failed = |why: String| {
             lock(&self.chats).remove(account);
-            self.tell(account, ChatUpdate::Account(AccountInfo { display_name: String::new(), avatar: None, sync: SyncState::Error(why), trust: TrustState::default() }));
+            self.tell(account, ChatUpdate::Account(AccountInfo { display_name: String::new(), avatar: None, sync: SyncState::Error(why), trust: TrustState::default(), backup: Default::default() }));
         };
         let record = match self.record(account) {
             Ok(r) => r,
@@ -156,7 +161,7 @@ fn sync_state(service: &SyncServiceState, list: &ListState) -> SyncState {
     }
 }
 
-/// What the device can do with encrypted history (CHAT-011; the recovery key itself is #760).
+/// What the device can do with encrypted history (CHAT-300).
 fn trust_of(verification: &VerificationState, recovery: RecoveryState) -> TrustState {
     match (verification, recovery) {
         (VerificationState::Verified, RecoveryState::Incomplete) => TrustState::NeedsRecoveryKey,
@@ -170,16 +175,27 @@ impl ChatRt {
         let sync = SyncService::builder(client.clone()).with_offline_mode().build().await.map_err(|e| format!("The sync could not be set up: {e}"))?;
         let spaces = SpaceService::new(client.clone()).await;
         let display_name = client.user_id().map(|u| u.localpart().to_string()).unwrap_or_default();
-        let info = AccountInfo { display_name, avatar: None, sync: SyncState::Connecting, trust: TrustState::Unverified };
-        let rt = Arc::new(ChatRt { account: account.to_string(), out, client, sync: Arc::new(sync), spaces, info: Mutex::new(info), timelines: Mutex::new(HashMap::new()), subscribed: Mutex::new(HashSet::new()), tasks: Mutex::new(vec![]) });
+        let info = AccountInfo { display_name, avatar: None, sync: SyncState::Connecting, trust: TrustState::Unverified, backup: Default::default() };
+        let rt = Arc::new(ChatRt { account: account.to_string(), out, client, sync: Arc::new(sync), spaces, info: Mutex::new(info), timelines: Mutex::new(HashMap::new()), subscribed: Mutex::new(HashSet::new()), tasks: Mutex::new(vec![]), flow: Mutex::new(Default::default()), handler: Mutex::new(None) });
         rt.publish_info(|_| {});
+        // another device of the account asks to verify this one (CHAT-303); the handler does not keep the chat alive
+        let weak = Arc::downgrade(&rt);
+        let handle = rt.client.add_event_handler(move |event: ToDeviceKeyVerificationRequestEvent| {
+            let weak = weak.clone();
+            async move {
+                if let Some(rt) = weak.upgrade() {
+                    rt.incoming(event.sender, event.content.transaction_id.to_string()).await;
+                }
+            }
+        });
+        *lock(&rt.handler) = Some(handle);
         let tasks = vec![Task(tokio::spawn(rt.clone().watch_sync())), Task(tokio::spawn(rt.clone().watch_trust())), Task(tokio::spawn(rt.clone().watch_rooms()))];
         *lock(&rt.tasks) = tasks;
         rt.sync.start().await;
         Ok(rt)
     }
 
-    fn tell(&self, update: ChatUpdate) {
+    pub(super) fn tell(&self, update: ChatUpdate) {
         self.out.send(Event::Chat { account: self.account.clone(), update: Box::new(update) });
     }
 
@@ -194,6 +210,10 @@ impl ChatRt {
     }
 
     async fn stop(&self) {
+        if let Some(handle) = lock(&self.handler).take() {
+            self.client.remove_event_handler(handle);
+        }
+        *lock(&self.flow) = Default::default();
         lock(&self.tasks).clear();
         lock(&self.timelines).clear();
         self.sync.stop().await;
@@ -214,17 +234,24 @@ impl ChatRt {
         }
     }
 
-    /// Whether this device is verified and whether it still lacks the message keys.
+    /// Whether this device is verified, whether it still lacks the message keys, and what the key backup is doing.
     async fn watch_trust(self: Arc<Self>) {
         let encryption = self.client.encryption();
         let verification = encryption.verification_state();
         let recovery = encryption.recovery();
-        let both = futures_util::stream::select(verification.clone().map(|_| ()), recovery.state_stream().map(|_| ()));
-        futures_util::pin_mut!(both);
+        let backups = encryption.backups();
+        let all = futures_util::stream::select(
+            futures_util::stream::select(verification.clone().map(|_| ()), recovery.state_stream().map(|_| ())),
+            backups.state_stream().map(|_| ()),
+        );
+        futures_util::pin_mut!(all);
         loop {
-            let trust = trust_of(&verification.get(), recovery.state());
-            self.publish_info(|i| i.trust = trust);
-            if both.next().await.is_none() {
+            let (trust, backup) = (trust_of(&verification.get(), recovery.state()), super::chat_trust::backup_of(backups.state()));
+            self.publish_info(|i| {
+                i.trust = trust;
+                i.backup = backup;
+            });
+            if all.next().await.is_none() {
                 break;
             }
         }
@@ -296,6 +323,7 @@ impl ChatRt {
             ChatCommand::FetchMedia(key) => {
                 tokio::spawn(async move { rt.fetch(key).await });
             }
+            ChatCommand::Trust(cmd) => rt.trust_command(cmd),
         }
     }
 

@@ -13,6 +13,8 @@
 //! - `timeline`: a room's or a thread's items and the reducer that applies diffs to them.
 //! - `state`: [`state::ChatState`], the sub-state of the window: the accounts, their sources,
 //!   what they delivered and the media cache.
+//! - `trust` and `trust_ui`: whether the device is verified, the key backup, the verification with another
+//!   device and the recovery key (CHAT-300…), as plain types and the dialogs that show them.
 //! - `media`: decrypted attachments and pictures, cached in memory, shown as textures.
 //! - `view` (the tab), `item_ui` (one timeline item), `sidebar_pane`, `accounts_ui` (settings).
 //!
@@ -29,6 +31,8 @@ pub mod sidebar_pane;
 pub mod signin_ui;
 pub mod state;
 pub mod timeline;
+pub mod trust;
+pub mod trust_ui;
 pub mod view;
 #[cfg(test)]
 mod view_tests;
@@ -96,7 +100,7 @@ impl SyncState {
     }
 }
 
-/// Whether this device can read old encrypted messages (#760 fills it; the window shows it).
+/// Whether this device can read old encrypted messages (CHAT-300).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
 pub enum TrustState {
     #[default]
@@ -123,6 +127,8 @@ pub struct AccountInfo {
     pub avatar: Option<MediaKey>,
     pub sync: SyncState,
     pub trust: TrustState,
+    /// what the key backup is doing (CHAT-300)
+    pub backup: trust::BackupStatus,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -223,25 +229,57 @@ pub struct Message {
     pub attachment: Option<Attachment>,
 }
 
-/// Why a message cannot be read.
+/// Why a message cannot be read (CHAT-310).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum UtdReason {
-    /// the sender's device has not shared the key with this one (yet)
+    /// the sender's device has not shared the key with this one (yet): the SDK keeps asking
     MissingKeys,
-    /// sent before this device was added: its keys are in the key backup
+    /// sent before this device was added, and this device is not verified: its key is in the key backup, which
+    /// the recovery key (or another device) unlocks
     Historical,
+    /// sent before this device was added, and the account has no key backup: no key can come
+    NoBackup,
+    /// sent before this account joined the room
+    SentBeforeJoin,
     /// the sender's device is not verified, so its keys are not trusted
     UnverifiedSender,
+    /// the sender kept the key back because this device is not verified
+    WithheldUnverified,
+    /// the sender kept the key back from this device on purpose, or could not share it
+    Withheld,
     Unknown,
+}
+
+/// What helps with a message that cannot be read: the button next to it (CHAT-311).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum UtdHelp {
+    /// open "Enter recovery key or passphrase"
+    RecoveryKey,
+    /// open "Verify this device" (another device, or the recovery key)
+    Verify,
 }
 
 impl UtdReason {
     pub fn text(self) -> &'static str {
         match self {
             UtdReason::MissingKeys => "Unable to decrypt: the sender has not shared the key for this message with this device yet",
-            UtdReason::Historical => "Unable to decrypt: this message was sent before this device was added; its key is in the key backup",
+            UtdReason::Historical => "Unable to decrypt: this message was sent before this device was added. Its key is in the key backup; enter the recovery key to read it",
+            UtdReason::NoBackup => "Unable to decrypt: this message was sent before this device was added, and the account has no key backup, so its key is gone",
+            UtdReason::SentBeforeJoin => "Unable to decrypt: this message was sent before you joined the room",
             UtdReason::UnverifiedSender => "Unable to decrypt: the sender's device is not verified",
+            UtdReason::WithheldUnverified => "Unable to decrypt: the sender did not share the key because this device is not verified",
+            UtdReason::Withheld => "Unable to decrypt: the sender did not share the key for this message with this device",
             UtdReason::Unknown => "Unable to decrypt this message",
+        }
+    }
+
+    /// The action that can turn this message readable (None: nothing a person here can do, or the device has
+    /// what it needs already).
+    pub fn help(self, trust: TrustState) -> Option<UtdHelp> {
+        match (self, trust) {
+            (UtdReason::Historical, _) => Some(UtdHelp::RecoveryKey),
+            (UtdReason::WithheldUnverified | UtdReason::MissingKeys, TrustState::Unverified) => Some(UtdHelp::Verify),
+            _ => None,
         }
     }
 }
@@ -354,6 +392,9 @@ pub enum ChatCommand {
     Paginate(TimelineId),
     /// the decrypted bytes of a picture or a file
     FetchMedia(MediaKey),
+    /// verify this device, enter the recovery key (CHAT-300): the one thing besides the sign-in that writes to the
+    /// server, and only what verification and the key backup need
+    Trust(trust::TrustCmd),
 }
 
 /// What a source delivers.
@@ -374,6 +415,8 @@ pub enum ChatUpdate {
         key: MediaKey,
         result: Result<Vec<u8>, String>,
     },
+    /// the devices of the account, the verification and the recovery key (CHAT-300)
+    Trust(trust::TrustUpdate),
     /// something went wrong that the person should hear about
     Error(String),
 }
@@ -399,6 +442,7 @@ impl std::fmt::Debug for ChatUpdate {
                 let shown = result.as_ref().map(|b| format!("{} bytes", b.len()));
                 f.debug_struct("Media").field("key", key).field("result", &shown).finish()
             }
+            ChatUpdate::Trust(t) => f.debug_tuple("Trust").field(t).finish(),
             ChatUpdate::Error(e) => f.debug_tuple("Error").field(e).finish(),
         }
     }
