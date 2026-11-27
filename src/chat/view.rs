@@ -242,6 +242,7 @@ fn room_view(ui: &mut Ui, st: &mut ChatState, entries: &[ChatAccountEntry], chat
         sidebar_pane::status(ui, a);
         ui.separator();
     }
+    super::trust_ui::banner(ui, st, &chat.account);
     // the archive's line, the bar of a selection and the search (CHAT-414)
     if let Some(saved) = st.archive.saved.clone() {
         match aui::saved_strip(ui, &saved, &mut out.rects) {
@@ -286,6 +287,15 @@ fn room_view(ui: &mut Ui, st: &mut ChatState, entries: &[ChatAccountEntry], chat
     }
     if let Some(root) = out.thread.take() {
         st.open_thread(&chat.account, &chat.room, &root);
+    }
+    if let Some(help) = out.help.take() {
+        st.open_trust_dialog(
+            &chat.account,
+            match help {
+                UtdHelp::RecoveryKey => trust::Dialog::Recovery,
+                UtdHelp::Verify => trust::Dialog::Choose,
+            },
+        );
     }
     if close_thread {
         st.close_thread(&chat.account, &chat.room);
@@ -344,7 +354,7 @@ fn timeline(ui: &mut Ui, a: &AccountRt, id: &TimelineId, media: &MediaCache, mem
         return false;
     };
     let width = ui.available_width();
-    let mut cx = Cx { account: &a.entry.id, media, in_thread: sel.in_thread, selected: sel.ids, start: sel.start, out };
+    let mut cx = Cx { account: &a.entry.id, trust: a.info.trust, media, in_thread: sel.in_thread, selected: sel.ids, start: sel.start, out };
     let key = (a.entry.id.clone(), id.clone());
     let mut area = egui::ScrollArea::vertical().id_salt(("chat-timeline", &key.0, &id.room, &id.thread)).stick_to_bottom(true).auto_shrink([false, false]);
     if let Some(offset) = mem.adjust.remove(&key) {

@@ -55,7 +55,7 @@ markdown files. Notes link to each other with `[[wiki links]]`.
 - **Feeds**: read your Mastodon and Bluesky timelines in Shale and save a post (or a whole
   thread by one author) as a note, with its pictures and a link back to the post; like, boost, reply,
   quote and write posts with pictures and alt text (a question comes before anything is posted).
-- **Chat** (first part, read-only): a Chat view for Matrix rooms with a room list of spaces and direct messages, threads, replies, edits, reactions, pictures and files saved on request. Sign in to your Matrix account in Settings (OAuth 2.0 in the browser, several accounts); rooms, spaces, threads and attachments are read live, read-only. Reading old encrypted history with the recovery key is next.
+- **Chat** (read-only): a Matrix client with end-to-end encryption: a Chat view with a room list of spaces and direct messages, threads, replies, edits, reactions, pictures and files. Sign in to your Matrix account in Settings (OAuth 2.0 or single sign-on in the browser, several accounts), verify the device with another device or the recovery key to read the old encrypted history, and save messages, threads and files into the vault or archive a room month by month (after a typed consent, searchable). Nothing is sent to the server: sending messages is a later phase. Release builds have it; from source build with `cargo build --features matrix`. The guide walks through [Matrix at TU Darmstadt](docs/userguide/Matrix%20at%20TU%20Darmstadt.md).
 - **Linked notes**: backlinks, unlinked mentions, outgoing links, outline, a local graph per note
   and a graph of the whole vault. Headings can be numbered (1, 1.1, 1.2), a note's title line hides a `YYMMDD_` date prefix, links to a heading
   scroll to it, and the PDF export has a table of contents and bookmarks, and a note's `print-*` properties set its paper, margins, font, spacing and more; a folder, or the whole vault, exports as one PDF, a book, with a title page, contents, running headers and links between the chapters (`shale --export-pdf <folder> <file.pdf>` does it without a window). A note, or a folder as a thesis or report, can also be
@@ -274,6 +274,8 @@ cargo build --release
 ./target/release/shale                    # opens the last vault, or the start screen
 ./target/release/shale --vault ~/Notes    # opens a folder as vault
 ```
+
+The Matrix chat is the cargo feature `matrix` (the release builds have it; it adds a minute or two of build time and a C compiler): `cargo build --release --features matrix`.
 
 You need a Rust toolchain (1.89 or newer; CI uses the version in `rust-toolchain.toml`). On Linux also
 the usual desktop libraries (Wayland or X11, plus OpenGL/Vulkan drivers, and a C compiler for the

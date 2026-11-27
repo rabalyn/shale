@@ -71,7 +71,7 @@ pub fn show(ui: &mut Ui, entries: &[ChatAccountEntry], st: &mut ChatState, archi
     actions
 }
 
-fn account(ui: &mut Ui, e: &ChatAccountEntry, st: &ChatState, rects: &mut Vec<(String, Rect)>, actions: &mut Vec<Action>) {
+fn account(ui: &mut Ui, e: &ChatAccountEntry, st: &mut ChatState, rects: &mut Vec<(String, Rect)>, actions: &mut Vec<Action>) {
     let known = e.demo || st.signin.known(&e.id);
     let busy = st.signin.busy(&e.id);
     let broken = st.signin.broken(&e.id).map(str::to_string);
@@ -113,9 +113,17 @@ fn account(ui: &mut Ui, e: &ChatAccountEntry, st: &ChatState, rects: &mut Vec<(S
             actions.push(Action::SignInAgain(e.id.clone()));
         }
     }
+    if known && broken_none(st, &e.id) {
+        super::trust_ui::settings(ui, st, e, rects);
+    }
     if !known {
         theme::hint(ui, "The sign-in of this account is not on this computer (its data was removed). Sign in again below, or remove it.");
     }
+}
+
+/// The account has a session that works (nothing ended it).
+fn broken_none(st: &ChatState, id: &str) -> bool {
+    st.signin.broken(id).is_none()
 }
 
 fn sign_in(ui: &mut Ui, st: &mut ChatState, rects: &mut Vec<(String, Rect)>, actions: &mut Vec<Action>) {

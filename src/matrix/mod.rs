@@ -31,6 +31,7 @@ mod browser_tests;
 mod chat_map;
 mod chat_rt;
 mod chat_sdk;
+mod chat_trust;
 pub mod cli;
 #[cfg(test)]
 mod env_tests;

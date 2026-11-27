@@ -26,6 +26,8 @@ pub struct Out {
     pub save: Vec<(Attachment, std::sync::Arc<Vec<u8>>)>,
     /// a click on a thread summary: the root's event id
     pub thread: Option<String>,
+    /// a click on the button of an undecryptable message (CHAT-311)
+    pub help: Option<UtdHelp>,
     /// what the menu of a message or a click with Shift asked for (CHAT-414)
     pub archive: Vec<super::archive::ui::Act>,
     /// controls drawn, by name (for the UI tests)
@@ -34,6 +36,8 @@ pub struct Out {
 
 pub struct Cx<'a> {
     pub account: &'a str,
+    /// what this device lacks, which decides what helps with an undecryptable message
+    pub trust: TrustState,
     pub media: &'a MediaCache,
     /// drawn in a thread's panel: no thread summary to open
     pub in_thread: bool,
@@ -192,6 +196,17 @@ fn body(ui: &mut Ui, e: &EventItem, cx: &mut Cx) {
         }
         Content::Undecryptable(reason) => {
             ui.add(egui::Label::new(RichText::new(reason.text()).italics().color(pal.warn)).wrap());
+            if let Some(help) = reason.help(cx.trust) {
+                let label = match help {
+                    UtdHelp::RecoveryKey => "Enter recovery key…",
+                    UtdHelp::Verify => "Verify this device…",
+                };
+                let r = ui.small_button(label);
+                cx.out.rects.push((format!("utd-help:{}", e.event_id), r.rect));
+                if r.clicked() {
+                    cx.out.help = Some(help);
+                }
+            }
         }
         Content::State(text) => {
             ui.label(RichText::new(text).color(pal.faint));

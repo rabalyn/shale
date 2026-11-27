@@ -101,6 +101,12 @@ fn chat_105_the_demo_views_show_the_made_up_account() {
     assert!(app.chat.open_threads.is_empty());
     app.show_chat_demo("chat-thread");
     assert_eq!(app.chat.open_threads.values().next().map(String::as_str), Some(fake::THREAD_ROOT));
+    // the views of the trust dialogs: a device that is not verified, or a request of the phone (CHAT-323)
+    app.show_chat_demo("chat-verify");
+    assert!(app.chat.demo_unverified && !app.chat.demo_incoming);
+    assert!(matches!(&app.tabbar.tabs[app.tabbar.active].view, View::Chat(Some(c)) if c.room == "!design:demo.test"));
+    app.show_chat_demo("chat-incoming");
+    assert!(app.chat.demo_incoming && !app.chat.demo_unverified);
 }
 
 // spec: CHAT-104
