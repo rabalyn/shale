@@ -12,6 +12,14 @@
 use crate::import::people;
 use crate::markdown;
 
+#[cfg(test)]
+mod type_tests;
+mod types;
+mod write;
+
+pub use types::{Declared, PropType, MAX_TYPES_BYTES};
+pub use write::{write, Value};
+
 /// What a note's front matter describes (EDIT-062).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Kind {
@@ -67,22 +75,34 @@ pub struct Card {
     pub kind: Kind,
     /// every property in file order: key in lower case, values
     entries: Vec<(String, Vec<String>)>,
+    /// for each entry: its value was written as one plain string, not as a list (EDIT-178)
+    plain: Vec<bool>,
 }
 
 impl Card {
     /// The card of `text`'s front matter; `None` when the note has none or it holds no property.
     pub fn parse(text: &str) -> Option<Card> {
-        let entries = markdown::front_matter_values(text);
-        if entries.is_empty() {
+        let found = markdown::front_matter_entries(text);
+        if found.is_empty() {
             return None;
         }
+        let plain: Vec<bool> = found.iter().map(|(_, _, p)| *p).collect();
+        let entries: Vec<(String, Vec<String>)> = found.into_iter().map(|(k, v, _)| (k, v)).collect();
         let kind = match entries.iter().find(|(k, _)| k == "type").and_then(|(_, v)| v.first()).map(|v| v.trim().to_lowercase()).as_deref() {
             Some("email") => Kind::Email,
             Some("event") => Kind::Event,
             _ if entries.iter().any(|(k, _)| k.starts_with("print-")) => Kind::Word,
             _ => Kind::Generic,
         };
-        Some(Card { kind, entries })
+        Some(Card { kind, entries, plain })
+    }
+
+    /// The type of a property of the card (EDIT-178): what the vault declares for its name when the value fits,
+    /// else what its value is (`key` in lower case).
+    pub fn type_of(&self, key: &str, declared: &Declared) -> PropType {
+        let at = self.entries.iter().position(|(k, _)| k == key);
+        let (values, plain) = at.map_or((&[][..], true), |i| (self.entries[i].1.as_slice(), self.plain[i]));
+        declared.type_of(key, values, plain)
     }
 
     /// The values of a property (`key` in lower case).
@@ -305,5 +325,18 @@ mod tests {
         let c = Card::parse("---\ntype: recipe\nserves: 4\nsource: web\nnote:\naliases: [a, b]\ntags: [x]\n---\n").unwrap();
         assert_eq!(c.rows(), vec![("serves".to_string(), "4".to_string()), ("aliases".to_string(), "a, b".to_string())]);
         assert_eq!(c.tags(), ["x"]);
+    }
+
+    // spec: EDIT-178
+    #[test]
+    fn edit_178_a_card_knows_the_type_of_each_of_its_properties() {
+        let c = Card::parse("---\ndone: true\nn: 5\nwhen: 2026-11-12\ntitle: Plan\nlist: [a, b]\nblock:\n  - x\ndue: soon\n---\n").unwrap();
+        let none = Declared::default();
+        let types: Vec<PropType> = ["done", "n", "when", "title", "list", "block", "due", "missing"].iter().map(|k| c.type_of(k, &none)).collect();
+        assert_eq!(types, [PropType::Checkbox, PropType::Number, PropType::Date, PropType::Text, PropType::List, PropType::List, PropType::Text, PropType::Text]);
+        let declared = Declared::from_obsidian(r#"{"types": {"due": "date", "title": "multitext", "n": "checkbox"}}"#);
+        assert_eq!(c.type_of("due", &declared), PropType::Text, "soon is no date");
+        assert_eq!(c.type_of("title", &declared), PropType::List, "one item is a list when declared");
+        assert_eq!(c.type_of("n", &declared), PropType::Text, "5 is no checkbox");
     }
 }

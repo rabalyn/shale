@@ -1219,7 +1219,7 @@ pub fn front_matter_values(text: &str) -> Vec<(String, Vec<String>)> {
 
 /// `front_matter_values` plus, per key, whether its value was written as one plain string
 /// (`key: a, b`), not as a list, a flow list or a block.
-fn front_matter_entries(text: &str) -> Vec<(String, Vec<String>, bool)> {
+pub(crate) fn front_matter_entries(text: &str) -> Vec<(String, Vec<String>, bool)> {
     let unquote = yaml_scalar;
     if front_matter_lines(text) == 0 {
         return vec![];
