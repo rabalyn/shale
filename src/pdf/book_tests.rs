@@ -2,8 +2,8 @@
 //! book is laid out as (`book_export`).
 
 use crate::pdf::book::{self, natural_cmp, Item, Plan};
-use crate::pdf::book_export::{export_book, export_folder, Progress};
-use crate::pdf::export::tests::{contents, hex, page_ids_and_link_targets, page_streams};
+use crate::pdf::book_export::{export_book, export_book_made, export_folder, Progress};
+use crate::pdf::export::tests::{contents, hex, image_sizes, page_ids_and_link_targets, page_streams};
 use crate::pdf::export::ExportOptions;
 use crate::vault::{rel_to_string, Vault};
 use std::path::{Path, PathBuf};
@@ -409,7 +409,7 @@ fn the_export_counts_the_notes_and_can_be_stopped() {
 fn the_command_line_export_writes_a_pdf_and_says_why_it_cannot() {
     let (_, d) = handbook("cli");
     let out = d.join("out/book.pdf");
-    export_folder(&d.join("Handbook"), std::path::Path::new(""), &out).unwrap();
+    export_folder(&d.join("Handbook"), std::path::Path::new(""), &out, false).unwrap();
     let bytes = std::fs::read(&out).unwrap();
     assert!(bytes.starts_with(b"%PDF"));
     // the folder is the vault: its notes are the chapters
@@ -417,13 +417,13 @@ fn the_command_line_export_writes_a_pdf_and_says_why_it_cannot() {
     assert!(bookmarks(&bytes).iter().any(|m| m.1 == "1 Getting started"));
     // the folder inside a vault that holds it (CLI-021)
     let inside = d.join("out/inside.pdf");
-    export_folder(&d, std::path::Path::new("Handbook"), &inside).unwrap();
+    export_folder(&d, std::path::Path::new("Handbook"), &inside, false).unwrap();
     assert!(bookmarks(&std::fs::read(&inside).unwrap()).iter().any(|m| m.1 == "1 Getting started"));
-    assert!(export_folder(&d, std::path::Path::new("Missing"), &d.join("z.pdf")).unwrap_err().contains("not a folder"));
-    assert!(export_folder(&d.join("nothing"), std::path::Path::new(""), &d.join("x.pdf")).unwrap_err().contains("not a folder"));
+    assert!(export_folder(&d, std::path::Path::new("Missing"), &d.join("z.pdf"), false).unwrap_err().contains("not a folder"));
+    assert!(export_folder(&d.join("nothing"), std::path::Path::new(""), &d.join("x.pdf"), false).unwrap_err().contains("not a folder"));
     assert!(!d.join("nothing").exists(), "a folder that is not there is not made");
     std::fs::create_dir_all(d.join("empty")).unwrap();
-    assert!(export_folder(&d.join("empty"), std::path::Path::new(""), &d.join("y.pdf")).unwrap_err().contains("no notes"));
+    assert!(export_folder(&d.join("empty"), std::path::Path::new(""), &d.join("y.pdf"), false).unwrap_err().contains("no notes"));
     assert!(!d.join("y.pdf").exists());
 }
 
@@ -1023,4 +1023,24 @@ fn link_009_a_link_to_a_block_of_a_chapter_goes_to_the_page_where_the_block_is()
     let to_block_page = |ids: &[usize], t: &[usize]| t.iter().filter(|x| **x == ids[block_page]).count();
     assert_eq!(to_block_page(&page_ids, &targets), to_block_page(&page_ids2, &targets2) + 2, "the two words of the link go to the page of the block");
     assert!(!contents(&bytes).contains(&hex("^tgt")), "the marker is not printed");
+}
+
+// spec: EDIT-186, BOOK-011
+#[test]
+fn edit_186_a_book_prints_the_web_images_of_the_cache_with_the_box_ticked_and_a_failed_one_is_its_link_and_one_warning() {
+    let cache = test_dir::TestDir::new("book-web-cache");
+    let (hit, miss) = ("https://example.invalid/hit.png", "https://example.invalid/miss.png");
+    crate::web_images::testing::set_job_dir(&cache);
+    crate::web_images::testing::cache_picture(&cache, hit);
+    let one = format!("# One\n\n![Sea]({hit})\n\n![Gone]({miss})\n");
+    let two = format!("# Two\n\nagain ![Sea]({hit}) and ![Gone]({miss})\n");
+    let (v, _d) = vault_with("web", &[("B/One.md", &one), ("B/Two.md", &two)]);
+    let made = |web_images: bool| export_book_made(&v, Path::new("B"), &ExportOptions { web_images, ..opts() }, None).unwrap();
+    let on = made(true);
+    assert_eq!(image_sizes(&on.bytes).len(), 2, "the picture is printed in both chapters");
+    assert!(contents(&on.bytes).contains(&hex("Gone")), "the failed image is its alt text");
+    assert_eq!(on.warnings.iter().filter(|w| w.contains(miss)).count(), 1, "one warning for the address, though two chapters have it: {:?}", on.warnings);
+    assert!(!on.warnings.iter().any(|w| w.contains(hit)));
+    let off = made(false);
+    assert!(image_sizes(&off.bytes).is_empty() && !off.warnings.iter().any(|w| w.contains("could not be included")), "{:?}", off.warnings);
 }

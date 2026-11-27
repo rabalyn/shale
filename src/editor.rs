@@ -216,6 +216,22 @@ fn colour_pairs(line: &str, off: usize, fmts: &mut [Fmt]) {
     }
 }
 
+/// The tags of a `<details>` block (EDIT-188): `<details>`, `<summary>` and their closing tags are markup, hidden as the
+/// tags of `<kbd>` are (EDIT-173), and the title between the summary tags is bold.
+fn details_pairs(line: &str, off: usize, fmts: &mut [Fmt]) {
+    let (tags, title) = markdown::details::tags_in_line(line);
+    for t in tags {
+        set(fmts, off + t.start..off + t.end, |f| {
+            f.dim = true;
+            f.syn = true;
+            f.ctag = true
+        });
+    }
+    if let Some(t) = title {
+        set(fmts, off + t.start..off + t.end, |f| f.bold = true);
+    }
+}
+
 /// Footnotes in a line (EDIT-050, EDIT-167): `[^` and `]` of a reference to a defined footnote are markup,
 /// its label is a footnote mark; the marker of a definition is the same with `]:`, and the text after
 /// it (and the indented lines that go on with it) is footnote text. `defined` are the labels that
@@ -6319,6 +6335,20 @@ mod tests {
         assert!(is_hidden(format_of(&job, text, "<kbd>")) && is_hidden(format_of(&job, text, "</kbd>")));
         assert_eq!(format_of(&job, text, "Ctrl").font_id.family, FontFamily::Monospace);
         assert_ne!(format_of(&job, text, "now").font_id.family, FontFamily::Monospace);
+    }
+
+    // spec: EDIT-188
+    #[test]
+    fn edit_188_the_tags_of_a_details_block_are_hidden_and_its_title_is_bold() {
+        let text = "<details open>\n<summary>The title</summary>\n\nbody text\n</details>\n";
+        let fonts = EditorFonts::uniform(15.0);
+        let at = text.find("body text").unwrap();
+        let job = highlight_preview(text, &[], &fonts, &[], Some(at..at));
+        for tag in ["<details open>", "<summary>", "</summary>", "</details>"] {
+            assert!(is_hidden(format_of(&job, text, tag)), "{tag}");
+        }
+        assert!(format_of(&job, text, "The title").extra_letter_spacing > 0.0, "the title is bold");
+        assert!(format_of(&job, text, "body text").extra_letter_spacing == 0.0 && !is_hidden(format_of(&job, text, "body text")));
     }
 
     // spec: EDIT-171

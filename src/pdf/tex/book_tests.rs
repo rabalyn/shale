@@ -457,3 +457,22 @@ fn book_026_the_tex_book_prints_a_book_of_its_own_as_a_part_with_a_refsection_la
     assert!(open < at(t, "Nested appendix text.") && at(t, "Nested appendix text.") < close && close < at(t, "After the thesis."), "{t}");
     assert!(d.warnings.is_empty(), "{:?}", d.warnings);
 }
+
+// spec: EDIT-186, BOOK-013
+#[test]
+fn edit_186_a_latex_book_has_the_web_images_of_the_cache_as_files_with_the_box_ticked_and_a_failed_one_a_link_and_one_warning() {
+    let cache = TestDir::new("texbook-web-cache");
+    let (hit, miss) = ("https://example.invalid/hit.png", "https://example.invalid/miss.png");
+    crate::web_images::testing::set_job_dir(&cache);
+    crate::web_images::testing::cache_picture(&cache, hit);
+    let one = format!("## One\n\n![Sea]({hit})\n\n![Gone]({miss})\n");
+    let two = format!("## Two\n\nagain ![Sea]({hit}) and ![Gone]({miss})\n");
+    let (v, _d) = vault("web", &[("Book/One.md", one.as_bytes()), ("Book/Two.md", two.as_bytes())]);
+    let write = |web_images: bool| write_as(&v, "pub", &ExportOptions { web_images, ..ExportOptions::for_note() }, &[("author", "Ada")]).unwrap_or_else(|e| panic!("{e}"));
+    let on = write(true);
+    assert!(on.tex.matches("\\includegraphics").count() >= 2 && on.files.len() == 1, "the picture of both chapters is one file: {}", on.tex);
+    assert!(on.tex.contains("\\href{https://example.invalid/miss.png}{Gone}"), "the failed image is a link with its alt text: {}", on.tex);
+    assert_eq!(on.warnings.iter().filter(|w| w.contains(miss)).count(), 1, "{:?}", on.warnings);
+    let off = write(false);
+    assert!(!off.tex.contains("\\includegraphics") && off.files.is_empty() && !off.warnings.iter().any(|w| w.contains("could not be included")), "{:?}", off.warnings);
+}

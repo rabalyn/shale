@@ -126,11 +126,21 @@ impl Section {
 }
 
 /// The sections of a plan in reading order, with the numbers of the headings worked out (BOOK-006).
-fn sections(vault: &Vault, plan: &Plan, numbered: bool) -> Vec<Section> {
+fn sections(vault: &Vault, plan: &Plan, numbered: bool, web_images: bool, warnings: &mut Vec<String>) -> Vec<Section> {
+    let web_warnings = std::cell::RefCell::new(Vec::<String>::new());
     // (a drawing is no note: a board's drawing card is printed as the picture it embeds, BOARD-030)
     let text_of = |rel: &Path| match vault.notes.get(rel) {
         // the comments are gone (BOOK-023), a carousel shows every image (PDF-040); the class of a heading (`{.abstract}`) is not text, a chapter of a book says what it is by `thesis-part:` (PDF-033)
-        Some(n) => markdown::labels::strip_heading_classes(&markdown::export_prep::prepare_for_export(&markdown::export_embeds::expand(vault, rel, &n.text))).0,
+        Some(n) => {
+            // the images from the web are fetched into the cache and printed, or stay links (EDIT-186, #804)
+            let web = crate::web_images::for_export(&markdown::export_embeds::expand(vault, rel, &n.text), web_images, None);
+            for w in web.warnings {
+                if !web_warnings.borrow().contains(&w) {
+                    web_warnings.borrow_mut().push(w);
+                }
+            }
+            markdown::labels::strip_heading_classes(&markdown::export_prep::prepare_for_export(&web.text)).0
+        }
         None if vault.file(rel).is_some_and(|f| f.kind == FileKind::Drawing) => format!("![[{}]]\n", rel.to_string_lossy()),
         None => String::new(),
     };
@@ -194,6 +204,7 @@ fn sections(vault: &Vault, plan: &Plan, numbered: bool) -> Vec<Section> {
         }
     }
     walk(&mut Walk { numbered, text_of: &text_of, books: 0 }, &plan.items, 1, "", 0, &mut out);
+    warnings.extend(web_warnings.into_inner());
     out
 }
 
@@ -433,7 +444,7 @@ pub(super) fn lay_out(vault: &Vault, plan: &Plan, opts: &ExportOptions, progress
     let top = top.map(|rel| Values::of_note(note_of(rel))).unwrap_or_default();
     let (opts, mut warnings) = crate::pdf::export_fonts::apply(opts, &vault.root, top, Some(chapters));
     let opts = &opts;
-    let mut secs = tracing::info_span!("flow.book_export.read_notes", peer = "vault").in_scope(|| sections(vault, plan, opts.numbered_headings));
+    let mut secs = tracing::info_span!("flow.book_export.read_notes", peer = "vault").in_scope(|| sections(vault, plan, opts.numbered_headings, opts.web_images, &mut warnings));
     // the thesis syntax of the whole book: the numbers, the citations and the bibliography are the book's (BOOK-020, BOOK-021)
     let BookThesis { views, local, warnings: thesis_warnings } = thesis_views(vault, plan, &secs, opts);
     warnings.extend(thesis_warnings);
@@ -681,13 +692,14 @@ pub(super) fn lay_out(vault: &Vault, plan: &Plan, opts: &ExportOptions, progress
 
 /// `shale export pdf <folder> -o <file.pdf>` (BOOK-011, CLI-021): the folder `dir` of the vault at `root`
 /// as one PDF with the default options (A4, numbered headings, title page, contents, each note on a new
-/// page); the warnings about fonts are returned.
-pub fn export_folder(root: &Path, dir: &Path, file: &Path) -> Result<Vec<String>, String> {
+/// page); the warnings about fonts and about web images that could not be had are returned. `web_images` is `--web-images`: the
+/// images from the web are downloaded and printed (EDIT-186, CLI-036, #804).
+pub fn export_folder(root: &Path, dir: &Path, file: &Path, web_images: bool) -> Result<Vec<String>, String> {
     if !root.is_dir() || !root.join(dir).is_dir() {
         return Err(format!("{} is not a folder", root.join(dir).display()));
     }
     let vault = Vault::open(root).map_err(|e| format!("could not open {}: {e}", root.display()))?;
-    let made = export_book_made(&vault, dir, &ExportOptions::for_note(), None)?;
+    let made = export_book_made(&vault, dir, &ExportOptions { web_images, ..ExportOptions::for_note() }, None)?;
     write_file(file, &made.bytes)?;
     Ok(made.warnings)
 }
@@ -719,7 +731,7 @@ mod tests {
     fn the_numbers_and_levels_of_the_sections_follow_the_reading_order() {
         let (v, _d) = vault("numbers", &[("T/index.md", "intro\n## A heading\n"), ("T/a.md", "# a\n\n## One\n### Two\n## Three\n"), ("T/P/index.md", "## Folder note heading\n"), ("T/P/x.md", "## X\n"), ("T/z.md", "### Deep first\n")]);
         let plan = book::plan(&v, Path::new("T")).unwrap();
-        let secs = sections(&v, &plan, true);
+        let secs = sections(&v, &plan, true, false, &mut Vec::new());
         let lines = plan.lines();
         let printed: Vec<(usize, Option<String>)> = secs.iter().filter(|s| s.kind != Kind::Intro).map(|s| (s.level, s.number.clone())).collect();
         let want: Vec<(usize, Option<String>)> = lines.iter().map(|l| (l.depth + 1, l.number.clone())).collect();
@@ -738,7 +750,7 @@ mod tests {
         let intro = secs.iter().find(|s| s.kind == Kind::Intro).unwrap();
         assert_eq!((intro.heads[0].label.as_str(), intro.heads[0].level), ("A heading", 2), "below the chapters: smaller than a chapter title");
         // numbering off: no numbers anywhere
-        let plain = sections(&v, &plan, false);
+        let plain = sections(&v, &plan, false, false, &mut Vec::new());
         assert!(plain.iter().all(|s| s.number.is_none() && s.numbers.is_empty()));
         assert_eq!(plain.iter().find(|s| s.title == "x").unwrap().heads[0].label, "X");
     }

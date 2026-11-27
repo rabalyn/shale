@@ -74,6 +74,9 @@ pub enum ReaderAction {
     CopyOutside(String),
 }
 
+mod details;
+#[cfg(test)]
+mod details_tests;
 mod thesis;
 #[cfg(test)]
 mod thesis_tests;
@@ -1081,6 +1084,7 @@ pub fn show(ui: &mut Ui, text: &str, vault: &Vault, rel: &Path, caches: &mut Cac
     let carousels = crate::carousel::find(text);
     let query_blocks = crate::query_block::find(text);
     let callouts: Vec<_> = crate::callout::model::find(text).into_iter().filter(|c| c.depth == 0).collect();
+    let detail_blocks: Vec<_> = markdown::details::find(text).into_iter().filter(|d| d.depth == 0).collect();
     let lang = nested.map_or_else(|| crate::thesis::Lang::property(text).unwrap_or_default(), |n| n.lang);
     let formulas = markdown::find_math(text);
     let page_breaks = markdown::page_break_lines(text);
@@ -1153,6 +1157,34 @@ pub fn show(ui: &mut Ui, text: &str, vault: &Vault, rel: &Path, caches: &mut Cac
                     }
                 });
                 i = c.lines.end;
+                break 'line;
+            }
+            // a `<details>` block: a title with a chevron, its body drawn as the note text it is (EDIT-188)
+            if let Some(d) = detail_blocks.iter().find(|d| d.lines.start == i) {
+                let id = nested.map_or_else(|| ui.scope_id(), |n| n.id).with(("details", rel, i));
+                // the body is a piece of the note: what it asks for is told in the offsets of the note
+                let from = lines[d.body.start].0;
+                let body = &text[from..lines[d.body.end].0.saturating_sub(1).max(from)];
+                let inner = Extras { properties: extras.properties, thesis: extras.thesis.clone(), nested: Some(Nested { lang, id }), ..Default::default() };
+                let (mut from_title, mut from_body) = (None, None);
+                details::show(
+                    ui,
+                    id,
+                    d,
+                    base,
+                    |ui| {
+                        let (action, plain_click) = inline_line(ui, &format!("**{}**", d.summary), vault, rel, base, false);
+                        from_title = action;
+                        plain_click
+                    },
+                    |ui| from_body = show(ui, body, vault, rel, caches, look, &inner),
+                );
+                out = match from_body {
+                    Some(ReaderAction::ToggleTask(o)) => Some(ReaderAction::ToggleTask(from + o)),
+                    Some(ReaderAction::ToggleCallout { offset, to }) => Some(ReaderAction::ToggleCallout { offset: from + offset, to }),
+                    other => other.or(from_title).or(out.take()),
+                };
+                i = d.lines.end;
                 break 'line;
             }
             // a callout: a box with its title, its body drawn as the note text it is (EDIT-159)
