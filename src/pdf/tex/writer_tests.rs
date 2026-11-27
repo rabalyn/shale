@@ -947,6 +947,35 @@ fn tex_042_a_quote_has_the_bar_and_a_note_with_print_properties_the_plain_indent
     assert!(body_of(&paper.tex).contains("\\begin{quote}\nquoted\n\\end{quote}"), "{}", paper.tex);
 }
 
+// spec: TEX-068
+#[test]
+fn tex_068_a_callout_is_a_box_of_the_style_of_its_type_with_its_title_and_a_nested_one_a_box_in_it() {
+    let t = doc("## S\n> [!warning]- Mind *this* & that\n> Careful body.\n>\n> > [!tip]\n> > Inner text.\n\nAfter\n", "pub");
+    let b = body_of(&t);
+    assert!(b.contains("\\begin{shalecallwarning}{Mind \\textit{this} \\& that}\nCareful body.\n\n\\begin{shalecalltip}"), "{b}");
+    assert!(b.contains("\\begin{shalecalltip}{Tip}\nInner text.\n\n\\end{shalecalltip}\n\n\\end{shalecallwarning}\n\nAfter"), "{b}");
+    assert!(!b.contains("[!") && !b.contains("shalequote"), "no marker and no quote: {b}");
+    // a style for every type, once, in the preamble, with the print palette and the icon as a TikZ path
+    for kind in crate::callout::Kind::BUILTIN {
+        let n = super::callout::name(kind);
+        assert_eq!(t.matches(&format!("\\newtcolorbox{{shalecall{n}}}[1]{{enhanced,breakable,")).count(), 1, "{n}");
+        assert_eq!(t.matches(&format!("\\newcommand{{\\shalecallicon{n}}}")).count(), 1, "{n}");
+        let c = crate::callout::palette::print(kind);
+        assert!(t.contains(&format!("\\definecolor{{shalecallbar{n}}}{{RGB}}{{{},{},{}}}", c.bar.r(), c.bar.g(), c.bar.b())), "{n}");
+    }
+    assert!(t.contains("\\draw[color=shalecallbarwarning] (12,3) -- (22,20) -- (2,20) -- cycle"), "the warning triangle: {t}");
+    assert!(t.contains(".. controls (3,7.03) and (7.03,3) .. (12,3)"), "a curve of the circle: {t}");
+}
+
+// spec: TEX-068
+#[test]
+fn tex_068_the_name_of_the_type_is_the_title_without_one_in_german() {
+    let t = doc("---\nlanguage: de\n---\n## S\n> [!danger]\n> Body\n\n> [!caution]+\n> Open\n", "pub");
+    let b = body_of(&t);
+    assert!(b.contains("\\begin{shalecalldanger}{Gefahr}") && b.contains("\\begin{shalecallwarning}{Warnung}"), "{b}");
+    assert_eq!(super::callout::env(crate::callout::Kind::Quote), "shalecallquote");
+}
+
 // ---------------------------------------------------------------- fonts (TEX-054 to TEX-059, #658)
 
 use super::fonts::FontInput;
