@@ -96,6 +96,17 @@ fn clip_012_a_bad_folder_or_a_missing_vault_is_a_reason_to_wait() {
     assert!(matches!(write_clip(vault.path(), "Clips", &c, NOW), Err(Cannot::Folder(_))));
 }
 
+// spec: CLIP-057, CLIP-012
+#[test]
+fn clip_057_a_clip_with_an_empty_folder_goes_to_the_default_folder_and_never_to_the_top_of_the_vault() {
+    let vault = TestDir::new("clip-top");
+    for folder in ["", "/", "."] {
+        let written = write_clip(vault.path(), folder, &clip("Top", "<p>t</p>", json!({})), NOW).unwrap();
+        assert_eq!(written.note.parent().unwrap(), Path::new("webclipper"), "{folder:?}");
+    }
+    assert!(files(vault.path()).is_empty(), "no note in the top folder");
+}
+
 // spec: CLIP-046, CLIP-047, CLIP-048
 #[test]
 fn clip_046_47_48_a_picture_is_a_file_named_by_its_hash_and_a_failed_one_is_a_link() {

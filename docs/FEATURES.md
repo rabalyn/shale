@@ -1181,7 +1181,7 @@ key or a passphrase, never looks a key up on the network by itself, and tells yo
   ![The Import tab of Settings](userguide/z_media/screenshots/settings-import.png)
 - **Clip target of the web clipper** (CLIP-057, CLIP-058, CLIP-062, CLIP-063, rabalyn/shale#614): **Settings → Import → Web clipper**
   picks the vault (from the known vaults; one that was forgotten stays chosen and is shown as "missing" until another is picked) and the folder in it
-  (default `Clips`, checked by the vault path rules) where web pages saved with the browser extension become notes. The choice is global and
+  (default `webclipper`, checked by the vault path rules; empty means the default, never the top folder) where web pages saved with the browser extension become notes. The choice is global and
   device-local (`[clipper]` in `config.toml`), never written into a vault, and counted by `clipper.rev`, which every change raises by one. The browser
   extension can ask for a change through the native host (`set_target`); Shale is the only writer of the settings, so it applies the request when it
   sees the file, only when the extension saw the current revision and named a known vault and a good folder, and otherwise drops it with a message.
