@@ -93,6 +93,7 @@ impl ShaleApp {
         self.tag_learner = crate::import::tagwords::TagLearner::new();
         self.bib.reset();
         self.vault_check = Default::default();
+        self.vault_lock = None;
         self.publishing.stop();
         self.publishing = Default::default();
         self.history.drop_vault();

@@ -3,7 +3,7 @@
 //! Usage:
 //!   shale                       open the last vault (or the start screen)
 //!   shale --vault <folder>      open a specific folder as vault
-//!   shale <group> <verb> …      a command without a window (CLI-001): `shale help` lists them (export pdf, export site, publish site, vault check, update check, sync status)
+//!   shale <group> <verb> …      a command without a window (CLI-001): `shale help` lists them (export pdf, export site, publish site, vault check, update check, sync now, sync status)
 //!   shale --screenshot out.png  start with a demo vault, draw ~120 frames, save a picture, exit
 //!   shale --screenshot out.png --view tasks|graph|drawing|reading|calendar|mail   (same, other view)
 //!   shale --screenshot out.png --keys 'click:@Sync|waitfor:@Compose'   (scripted input, see script.rs)

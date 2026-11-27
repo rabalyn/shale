@@ -497,6 +497,8 @@ pub struct ShaleApp {
     pub vault: Option<Vault>,
     /// the vault being read on a worker thread, behind the start screen's spinner (NET-019)
     pub vault_load: vault_load::VaultLoad,
+    /// the lock the window holds on the open vault, shared (CLI-013): a sync from the command line waits for it
+    pub vault_lock: Option<crate::actions::lock::VaultLock>,
     /// which known vaults have their folder (VAULT-038), looked up off the UI thread
     pub presence: crate::vault_menu::Presence,
     /// answers the asks for a path (PICK-001): the system's dialog first, Shale's own picker as the fallback
@@ -663,6 +665,10 @@ impl ShaleApp {
     /// What later starts of Shale handed over (DATA-015): come forward, open a folder as the vault
     /// or a file of the open vault in a tab.
     pub(crate) fn take_handover(&mut self, ctx: &egui::Context) {
+        // the command line asks which vault is open (CLI-004, CLI-016)
+        if let Some(h) = &self.handover {
+            h.set_vault(self.vault.as_ref().map(|v| v.root.as_path()));
+        }
         // the native host stored a clip: the next frame looks at the spool (CLIP-067)
         if self.handover.as_ref().is_some_and(|h| h.take_clips()) {
             self.clip_import.look_now();
@@ -805,7 +811,8 @@ impl ShaleApp {
             thread: Default::default(),
             sync: sync::SyncState::with_managed(crate::gitsync::install_ui::ManagedState::new(persist, &tag)),
             vault: None,
-            vault_load: Default::default(),
+            vault_load: vault_load::VaultLoad::new(persist.then(crate::instance::default_dir)),
+            vault_lock: None,
             presence: Default::default(),
             pick: Default::default(),
             vault_pick: None,

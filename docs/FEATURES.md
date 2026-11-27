@@ -1565,7 +1565,7 @@ key or a passphrase, never looks a key up on the network by itself, and tells yo
 ## Command line
 
 - **`shale <group> <verb>`** (#662, ADR-0050, CLI-001 to CLI-009) runs an action without a window: `export pdf <note|folder> -o <file>`,
-  `export site <out>`, `publish site`, `vault check`, `update check` and `sync status`; `shale help [<command>]` shows them,
+  `export site <out>`, `publish site`, `vault check`, `update check`, `sync now` and `sync status`; `shale help [<command>]` shows them,
   all read from one table. `shale <folder>` and the window's own options (`--screenshot`, `--size`) are as before.
   The old `shale --export-pdf` and `shale export-site` still work for two releases and say what replaced them on stderr.
 - **Streams and codes**: the result is on stdout; progress, warnings and errors on stderr (`-q` silences progress and warnings);
@@ -1575,6 +1575,12 @@ key or a passphrase, never looks a key up on the network by itself, and tells yo
 - **Which vault**: `--vault <folder>`, else the vault that holds the path of the command (a folder with a `.shale` or
   `.obsidian` folder), else the one holding the current folder; a command that changes a vault never takes the vault opened last.
 - **Windows**: `shale.com` next to `shale.exe` makes `cmd.exe` wait for it and pass its exit code on.
+- **A running Shale** (CLI-011, CLI-013, CLI-015, CLI-016): the window listens on a socket only the same user can use (a Unix
+  socket in `$XDG_RUNTIME_DIR/shale`, a named pipe on Windows; the TCP port of the second-start hand-over is gone). A second
+  start, the web clipper's native host and the command line talk to it in JSON-RPC lines. `--instance require` needs a
+  running Shale (exit 5 otherwise), `never` ignores it, `auto` uses the vault it has open. A vault has a lock in the data
+  folder: the window holds it while the vault is open, `sync now` takes it alone (exit 6, or `--wait`), and a window that
+  opens a vault in the middle of such a sync waits for it.
 
 ## Updates
 

@@ -4,6 +4,7 @@
 //! returns what it did; printing it and the exit code are the CLI's (`cli/mod.rs`).
 
 mod export;
+pub mod lock;
 mod sync;
 mod update;
 mod vault;
@@ -29,6 +30,8 @@ pub struct Env {
     pub git: Git,
     /// the device-local folder (DATA-xxx) that a publish keeps its repository in
     pub base: PathBuf,
+    /// the data folder of the user (`instance.lock`, the socket, the vault locks)
+    pub data_dir: PathBuf,
     /// `SHALE_UPDATES=off` is set (UPD-002)
     pub updates_off: bool,
     pub update_source: Source,
@@ -46,6 +49,7 @@ impl Env {
             config,
             git,
             base: crate::device_local::default_base(),
+            data_dir: crate::instance::default_dir(),
             updates_off: crate::update::env_off(std::env::var(crate::update::ENV).ok().as_deref()),
             update_source: Source::github(),
             running_vault: None,
@@ -136,6 +140,7 @@ pub fn run(inv: &Invocation, ctx: &Ctx) -> Result<Outcome, Failure> {
         "publish.site" => export::publish(inv, ctx),
         "vault.check" => vault::check(ctx),
         "update.check" => update::check(ctx),
+        "sync.now" => sync::now(ctx),
         "sync.status" => sync::status(ctx),
         other => Err(Failure::failed(format!("{other} has no action"))),
     }
@@ -185,7 +190,7 @@ pub(crate) mod test_support {
     use super::*;
 
     pub fn env(cwd: &Path) -> Env {
-        Env { cwd: cwd.to_path_buf(), config: Config::default(), git: Git::default(), base: cwd.join("device-local"), updates_off: false, update_source: Source::github(), running_vault: None }
+        Env { cwd: cwd.to_path_buf(), config: Config::default(), git: Git::default(), base: cwd.join("device-local"), data_dir: cwd.join("data"), updates_off: false, update_source: Source::github(), running_vault: None }
     }
 
     /// A git without the settings of this computer, branch `main` (as the git tests have it).

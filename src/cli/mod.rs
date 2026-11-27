@@ -4,6 +4,7 @@
 //! command (a vault folder, the window's own options) is none of its business.
 
 pub mod exit;
+pub mod instance;
 pub mod legacy;
 pub mod output;
 pub mod parse;
@@ -13,7 +14,7 @@ pub mod vault;
 use crate::actions::{self, Ctx, Env};
 use crate::busy::Cancel;
 use exit::Exit;
-use parse::{InstanceMode, Invocation, Parsed};
+use parse::{Invocation, Parsed};
 use std::cell::RefCell;
 use std::io::Write;
 
@@ -45,7 +46,7 @@ pub fn run_in(args: &[String], env: impl FnOnce() -> Env, version: &str, out: &m
             Some(Exit::Done.code())
         }
         Parsed::Usage(u) => Some(fail(out, err, json, &actions::Failure::usage(u.message), u.command)),
-        Parsed::Command(inv) => Some(execute(&inv, &env(), out, err)),
+        Parsed::Command(inv) => Some(execute(&inv, env(), out, err)),
     }
 }
 
@@ -61,12 +62,14 @@ fn fail(out: &mut dyn Write, err: &mut dyn Write, json: bool, failure: &actions:
     failure.exit.code()
 }
 
-fn execute(inv: &Invocation, env: &Env, out: &mut dyn Write, err: &mut dyn Write) -> i32 {
+fn execute(inv: &Invocation, mut env: Env, out: &mut dyn Write, err: &mut dyn Write) -> i32 {
     let (global, id) = (&inv.global, inv.command.id);
-    if matches!(global.instance, InstanceMode::Require | InstanceMode::Start) {
-        let failure = actions::Failure::new(Exit::NoInstance, "no running Shale to send the command to: this version cannot reach one yet");
-        return fail(out, err, global.json, &failure, None);
+    // a running Shale is found first (CLI-011); the vault it has open is the last choice of CLI-004
+    match instance::reach(global.instance, &env.data_dir) {
+        Ok(running) => env.running_vault = running.and_then(|r| r.vault),
+        Err(failure) => return fail(out, err, global.json, &failure, None),
     }
+    let env = &env;
     let err = RefCell::new(err);
     let say = |line: &str| {
         if !global.quiet {
@@ -169,14 +172,5 @@ mod tests {
         assert_eq!(run(&["/some/vault"]), None);
         assert_eq!(run(&["--vault", "/v", "--screenshot", "a.png"]), None);
         assert_eq!(run(&[]), None);
-    }
-
-    // spec: CLI-011
-    #[test]
-    fn cli_011_require_without_a_running_shale_is_exit_5() {
-        let d = test_dir::TestDir::new("cli-require");
-        let (code, out, err) = cli(&["vault", "check", "--instance", "require"], env(&d));
-        assert_eq!((code, out.as_str()), (5, ""));
-        assert!(err.contains("no running Shale"), "{err}");
     }
 }

@@ -20,7 +20,7 @@ use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 
 #[cfg(windows)]
-mod winacl;
+pub(crate) mod winacl;
 
 /// Permission bits of a new file before the umask is applied (what `fs::write` uses).
 #[cfg(unix)]
@@ -229,6 +229,13 @@ pub fn private_temp_root(prefix: &str) -> io::Result<PathBuf> {
 /// (or another open of the file) holds it. Any other problem is an error.
 /// (`flock` on Linux and macOS, `LockFileEx` on Windows, through the standard library.)
 pub fn try_lock_file(path: &Path) -> io::Result<Option<File>> {
+    try_lock_file_as(path, false)
+}
+
+/// [`try_lock_file`] for a lock that many may hold together (`shared`) while no exclusive one is
+/// held, as the vault lock needs it (CLI-013): the window holds it shared while a vault is open,
+/// a sync takes it exclusive.
+pub fn try_lock_file_as(path: &Path, shared: bool) -> io::Result<Option<File>> {
     if let Some(dir) = path.parent() {
         ensure_private_dir(dir)?;
     }
@@ -242,10 +249,32 @@ pub fn try_lock_file(path: &Path) -> io::Result<Option<File>> {
     let f = o.open(path).map_err(|e| named(path, e))?;
     #[cfg(windows)]
     winacl::restrict_to_owner(path, false).map_err(|e| named(path, e))?;
-    match f.try_lock() {
+    match if shared { f.try_lock_shared() } else { f.try_lock() } {
         Ok(()) => Ok(Some(f)),
         Err(fs::TryLockError::WouldBlock) => Ok(None),
         Err(fs::TryLockError::Error(e)) => Err(named(path, e)),
+    }
+}
+
+/// Change the lock `file` holds (taken by [`try_lock_file_as`]) to shared or exclusive without
+/// opening the file again: `flock` locks of two opens conflict even in one process, so a holder
+/// that wants the other kind must convert its own. `Ok(true)`: it holds the new kind now.
+/// `Ok(false)`: another holder is in the way and the old kind is held again (the conversion is not
+/// atomic: the old lock goes first, so it is taken back, which can fail when someone got between;
+/// that is an error).
+pub fn convert_lock(file: &File, shared: bool) -> io::Result<bool> {
+    // (Windows cannot convert a lock: it lets go first)
+    #[cfg(windows)]
+    file.unlock()?;
+    let take = |shared: bool| if shared { file.try_lock_shared() } else { file.try_lock() };
+    match take(shared) {
+        Ok(()) => Ok(true),
+        Err(fs::TryLockError::Error(e)) => Err(e),
+        Err(fs::TryLockError::WouldBlock) => match take(!shared) {
+            Ok(()) => Ok(false),
+            Err(fs::TryLockError::WouldBlock) => Err(io::Error::new(io::ErrorKind::WouldBlock, "the lock was taken by another process meanwhile")),
+            Err(fs::TryLockError::Error(e)) => Err(e),
+        },
     }
 }
 
@@ -807,6 +836,24 @@ mod tests {
         let folder = long.canonicalize().unwrap();
         let leftovers = fs::read_dir("/tmp").unwrap().flatten().filter(|e| e.file_name().to_string_lossy().starts_with(&format!("shale-s{}-", std::process::id())) && fs::read_link(e.path()).is_ok_and(|to| to == folder)).count();
         assert_eq!(leftovers, 0, "the link is gone");
+    }
+
+    // spec: CLI-013
+    #[test]
+    fn cli_013_a_shared_lock_is_shared_and_conflicts_with_an_exclusive_one_and_can_be_converted() {
+        let dir = test_dir::TestDir::new("lock-shared-test");
+        let path = dir.join("sub").join("vault.lock");
+        let a = try_lock_file_as(&path, true).unwrap().expect("a shared lock");
+        let b = try_lock_file_as(&path, true).unwrap().expect("another shared lock beside it");
+        assert!(try_lock_file_as(&path, false).unwrap().is_none(), "no exclusive lock beside shared ones");
+        assert!(try_lock_file(&path).unwrap().is_none(), "try_lock_file is the exclusive one");
+        // a holder converts its own lock; with the other shared one in the way it cannot, and keeps what it had
+        assert!(!convert_lock(&a, false).unwrap());
+        drop(b);
+        assert!(eventually(|| convert_lock(&a, false).unwrap()), "alone, it takes the exclusive lock");
+        assert!(try_lock_file_as(&path, true).unwrap().is_none(), "exclusive: no shared lock beside it");
+        assert!(convert_lock(&a, true).unwrap());
+        assert!(try_lock_file_as(&path, true).unwrap().is_some(), "and shared again");
     }
 
     // spec: DATA-012
