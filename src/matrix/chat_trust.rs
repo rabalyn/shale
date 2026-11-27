@@ -21,7 +21,7 @@ use matrix_sdk::encryption::secret_storage::SecretStorageError;
 use matrix_sdk::encryption::verification::{CancelInfo, SasState, SasVerification, Verification, VerificationRequest, VerificationRequestState};
 use matrix_sdk::ruma::events::key::verification::cancel::CancelCode;
 use matrix_sdk::ruma::events::key::verification::VerificationMethod;
-use matrix_sdk::ruma::{OwnedUserId, UserId};
+use matrix_sdk::ruma::OwnedUserId;
 use std::sync::Arc;
 
 /// The verification that is going on (one at a time): its request, its comparison, the task that follows it and
@@ -67,7 +67,9 @@ pub(super) fn cancel_words(by_us: bool, code: &CancelCode, reason: &str) -> Stri
 /// Why the recovery key did not work, in words. Nothing of what was typed is in them.
 pub(super) fn recover_words(error: &RecoveryError) -> String {
     match error {
-        RecoveryError::SecretStorage(SecretStorageError::SecretStorageKey(_)) => "This is not the recovery key or passphrase of this account. Nothing was changed. Check it for a typing mistake (the key has groups of four letters and numbers).".to_string(),
+        RecoveryError::SecretStorage(SecretStorageError::SecretStorageKey(_)) => {
+            "This is not the recovery key or passphrase of this account. Nothing was changed. Check it for a typing mistake (the key has groups of four letters and numbers).".to_string()
+        }
         RecoveryError::SecretStorage(SecretStorageError::MissingKeyInfo { .. }) => "This account has no recovery key set up, so there is nothing to unlock with it. Verify this device with another device instead.".to_string(),
         RecoveryError::SecretStorage(SecretStorageError::InconsistentBackupDecryptionKey | SecretStorageError::MissingOrInvalidBackupDecryptionKey) => {
             "The recovery key is right, but it does not unlock the key backup that is on the server now (the backup was probably replaced). Older messages may stay unreadable.".to_string()
@@ -103,36 +105,32 @@ impl ChatRt {
         tokio::spawn(async move { rt.trust_run(cmd).await });
     }
 
-
     async fn trust_run(self: Arc<Self>, cmd: TrustCmd) {
         match cmd {
             TrustCmd::ListDevices => self.list_devices().await,
             TrustCmd::Request { device } => self.request_verification(device).await,
             TrustCmd::Accept => {
                 let request = lock(&self.flow).request.clone();
-                if let Some(Err(e)) = match request {
-                    Some(r) => Some(r.accept_with_methods(vec![VerificationMethod::SasV1]).await),
-                    None => None,
-                } {
-                    self.tell(ChatUpdate::Error(format!("The request could not be accepted: {e}")));
+                if let Some(r) = request {
+                    if let Err(e) = r.accept_with_methods(vec![VerificationMethod::SasV1]).await {
+                        self.tell(ChatUpdate::Error(format!("The request could not be accepted: {e}")));
+                    }
                 }
             }
             TrustCmd::Confirm => {
                 let sas = lock(&self.flow).sas.clone();
-                if let Some(Err(e)) = match sas {
-                    Some(s) => Some(s.confirm().await),
-                    None => None,
-                } {
-                    self.tell(ChatUpdate::Error(format!("The comparison could not be confirmed: {e}")));
+                if let Some(s) = sas {
+                    if let Err(e) = s.confirm().await {
+                        self.tell(ChatUpdate::Error(format!("The comparison could not be confirmed: {e}")));
+                    }
                 }
             }
             TrustCmd::Mismatch => {
                 let sas = lock(&self.flow).sas.clone();
-                if let Some(Err(e)) = match sas {
-                    Some(s) => Some(s.mismatch().await),
-                    None => None,
-                } {
-                    self.tell(ChatUpdate::Error(format!("The verification could not be stopped: {e}")));
+                if let Some(s) = sas {
+                    if let Err(e) = s.mismatch().await {
+                        self.tell(ChatUpdate::Error(format!("The verification could not be stopped: {e}")));
+                    }
                 }
             }
             TrustCmd::Cancel => self.cancel_flow().await,
@@ -168,7 +166,7 @@ impl ChatRt {
         };
         let me = self.client.device_id().map(ToOwned::to_owned);
         let mut rows: Vec<DeviceRow> =
-            devices.devices().map(|d| DeviceRow { id: d.device_id().to_string(), name: d.display_name().unwrap_or_default().to_string(), verified: d.is_verified(), this: me.as_deref() == Some(d.device_id()) }).collect();
+            devices.devices().map(|d| DeviceRow { id: d.device_id().to_string(), name: d.display_name().unwrap_or_default().to_string(), verified: d.is_verified_with_cross_signing(), this: me.as_deref() == Some(d.device_id()) }).collect();
         sort_devices(&mut rows);
         self.tell(ChatUpdate::Trust(TrustUpdate::Devices(rows)));
     }
@@ -205,7 +203,7 @@ impl ChatRt {
 
     /// A request of another device of the account arrived (CHAT-303); requests of other people are not answered here.
     pub(super) async fn incoming(self: &Arc<Self>, sender: OwnedUserId, flow_id: String) {
-        if self.client.user_id() != Some(<&UserId>::from(sender.as_ref())) {
+        if self.client.user_id() != Some(sender.as_ref()) {
             return;
         }
         if let Some(request) = self.client.encryption().get_verification_request(&sender, &flow_id).await {
@@ -294,6 +292,17 @@ impl ChatRt {
     /// The verification is done: the window hears it, and the devices are listed again.
     async fn verified(&self) {
         self.verify_state(Verify::Done);
+        // the other device signs this one and uploads the signature a moment after the comparison ended: ask the server
+        // again until this device is signed (the SDK then counts it as verified), for half a minute at most
+        if let Some(own) = self.client.user_id().map(ToOwned::to_owned) {
+            for _ in 0..15 {
+                let _ = self.client.encryption().request_user_identity(&own).await;
+                if matches!(self.client.encryption().get_own_device().await, Ok(Some(d)) if d.is_cross_signed_by_owner()) {
+                    break;
+                }
+                tokio::time::sleep(std::time::Duration::from_secs(2)).await;
+            }
+        }
         self.list_devices().await;
     }
 

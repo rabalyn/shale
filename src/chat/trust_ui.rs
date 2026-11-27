@@ -242,17 +242,19 @@ fn verification(ctx: &egui::Context, st: &mut ChatState, id: &str, who: &str, v:
 }
 
 fn recovery(ctx: &egui::Context, st: &mut ChatState, id: &str, who: &str, rects: &mut Vec<(String, Rect)>) {
-    let field = egui::Id::unique(("chat-trust-key", id.to_string()));
     let (mut send, mut cancel) = (false, false);
     let Some(recover) = st.account(id).map(|a| a.trust.recover.clone()) else { return };
     let Some(trust) = st.account_trust_mut(id) else { return };
     window("Enter recovery key or passphrase", id, "recovery").show(ctx, |ui| {
         ui.set_max_width(460.0);
         theme::hint(ui, who.to_string());
-        ui.add(egui::Label::new("The recovery key (a row of letters and numbers in groups of four) or the passphrase unlocks the key backup of this account. Shale does not keep it: it is used once to unlock the keys and then forgotten.").wrap());
+        ui.add(
+            egui::Label::new("The recovery key (a row of letters and numbers in groups of four) or the passphrase unlocks the key backup of this account. Shale does not keep it: it is used once to unlock the keys and then forgotten.")
+                .wrap(),
+        );
         ui.add_space(6.0);
         let busy = recover.busy();
-        let edit = ui.add_enabled(!busy, egui::TextEdit::singleline(&mut *trust.typed).id(field).password(true).desired_width(360.0).hint_text("recovery key or passphrase"));
+        let edit = ui.add_enabled_ui(!busy, |ui| crate::secrets::password_edit(ui, &mut trust.typed, "recovery key or passphrase", 360.0)).inner;
         rects.push(("recovery-field".into(), edit.rect));
         let enter = edit.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter));
         if let Some(text) = trust::recover_text(&recover) {
@@ -266,23 +268,20 @@ fn recovery(ctx: &egui::Context, st: &mut ChatState, id: &str, who: &str, rects:
             }
         }
         ui.horizontal(|ui| {
-            let go = ui.add_enabled(!busy && !trust.typed.trim().is_empty(), egui::Button::new("Recover"));
+            let go = ui.add_enabled(!busy && !trust.typed.expose().trim().is_empty(), egui::Button::new("Recover"));
             rects.push(("recovery-go".into(), go.rect));
             let stop = ui.button(if busy { "Close" } else { "Cancel" });
             rects.push(("recovery-cancel".into(), stop.rect));
-            send = go.clicked() || (enter && !busy && !trust.typed.trim().is_empty());
+            send = go.clicked() || (enter && !busy && !trust.typed.expose().trim().is_empty());
             cancel = stop.clicked();
         });
     });
     if send {
         if let Some(secret) = trust.take_secret() {
-            // the text edit keeps a copy in its undo history: the state of the field goes with it
-            ctx.data_mut(|d| d.remove::<egui::text_edit::TextEditState>(field));
             st.trust_cmd(id, TrustCmd::Recover(secret));
         }
     } else if cancel {
         trust.close();
-        ctx.data_mut(|d| d.remove::<egui::text_edit::TextEditState>(field));
     }
 }
 

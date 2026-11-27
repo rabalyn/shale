@@ -465,7 +465,7 @@ mod tests {
         assert_eq!(item(RawItem::Hidden, &CTX), None);
     }
 
-    // spec: CHAT-011, CHAT-150, CHAT-154
+    // spec: CHAT-011, CHAT-150, CHAT-154, CHAT-310
     #[test]
     fn every_reason_the_sdk_gives_for_a_message_that_cannot_be_read_is_worded() {
         use UtdCause::*;

@@ -1411,6 +1411,8 @@ key or a passphrase, never looks a key up on the network by itself, and tells yo
   ![A device that is not verified: the comparison of seven pictures](userguide/z_media/screenshots/chat-verify.png)
 
   ![The recovery key in a masked field](userguide/z_media/screenshots/chat-recovery.png)
+
+  ![A request of another device pops up](userguide/z_media/screenshots/chat-incoming.png)
 - A message that starts a **thread** says how many replies it has; a click opens the thread beside
   the room, **Close** shuts it (CHAT-108).
 - **Pictures** appear in the message when they have arrived. **Files** show name and size and are

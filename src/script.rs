@@ -415,6 +415,7 @@ mod tests {
                     "chat-settings",
                     "chat-verify",
                     "chat-recovery",
+                    "chat-incoming",
                     "search",
                     "start",
                 ];

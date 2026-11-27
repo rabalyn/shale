@@ -71,6 +71,8 @@ pub struct ChatState {
     restored: bool,
     /// the made-up account starts with a device that is not verified (`--view chat-verify`, CHAT-300)
     pub demo_unverified: bool,
+    /// the phone of the made-up account asks to verify this device (`--view chat-incoming`, CHAT-303)
+    pub demo_incoming: bool,
     /// how long the fake source takes for each answer (the demo shows real-source timing in tests)
     pub demo_delay: Duration,
 }
@@ -104,6 +106,7 @@ impl ChatState {
             real: false,
             restored: false,
             demo_unverified: false,
+            demo_incoming: false,
             demo_delay: Duration::ZERO,
         }
     }
@@ -208,8 +211,7 @@ impl ChatState {
             match self.accounts.iter_mut().find(|a| a.entry.id == e.id) {
                 Some(a) => a.entry = e.clone(),
                 None => {
-                    let source: Result<Box<dyn ChatSource>, String> =
-                        if e.demo { Ok(Box::new(FakeSource::new(self.demo_data(), self.wake.clone(), self.demo_delay))) } else { self.backend().map(|b| b.connect(e)) };
+                    let source: Result<Box<dyn ChatSource>, String> = if e.demo { Ok(Box::new(FakeSource::new(self.demo_data(), self.wake.clone(), self.demo_delay))) } else { self.backend().map(|b| b.connect(e)) };
                     self.attach(e.clone(), source);
                 }
             }
@@ -220,6 +222,7 @@ impl ChatState {
     /// What the made-up account holds: a verified device, or one that is not (the views of the verification).
     fn demo_data(&self) -> FakeData {
         let data = FakeData::demo(crate::calendar::time::now());
+        let data = if self.demo_incoming { data.with_incoming_request() } else { data };
         if self.demo_unverified {
             data.unverified()
         } else {

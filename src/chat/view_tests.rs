@@ -606,10 +606,13 @@ fn trusting(tag: &str, trust: TrustState, reason: UtdReason) -> (H, Script) {
     s.push(ChatUpdate::Rooms(vec![RoomDiff::Reset(vec![super::rooms::room("!a", "Room A", RoomKind::Room, 5)])]));
     s.push(ChatUpdate::Account(AccountInfo { display_name: "Ada".into(), sync: SyncState::Syncing, trust, ..Default::default() }));
     h.frame(vec![]);
-    let event = TimelineItem::Event(Box::new(EventItem { content: Content::Undecryptable(reason), ..match super::timeline::text_event("$u", 60, "x") {
-        TimelineItem::Event(e) => *e,
-        TimelineItem::DayDivider(_) => unreachable!(),
-    } }));
+    let event = TimelineItem::Event(Box::new(EventItem {
+        content: Content::Undecryptable(reason),
+        ..match super::timeline::text_event("$u", 60, "x") {
+            TimelineItem::Event(e) => *e,
+            TimelineItem::DayDivider(_) => unreachable!(),
+        }
+    }));
     s.push(ChatUpdate::Timeline { id: TimelineId::room("!a"), diffs: vec![TimelineDiff::Reset(vec![event])] });
     s.push(ChatUpdate::Pagination { id: TimelineId::room("!a"), state: Pagination::Done });
     h.frame(vec![]);
@@ -725,7 +728,7 @@ fn chat_305_the_recovery_key_is_typed_in_a_masked_field_sent_once_forgotten_and_
     h.click_at(field, PointerButton::Primary, Modifiers::NONE);
     h.frame(vec![Event::Text(" EsDm 0Ke9 Y123 ".into())]);
     h.frame(vec![]);
-    assert_eq!(h.st.accounts[0].trust.typed.as_str(), " EsDm 0Ke9 Y123 ");
+    assert_eq!(h.st.accounts[0].trust.typed.expose(), " EsDm 0Ke9 Y123 ");
     assert!(!h.has_part("EsDm") && !h.has_part("0Ke9"), "the key is masked: {:?}", h.text);
     h.click("recovery-go");
     let sent: Vec<TrustCmd> = trust_commands(&s).into_iter().filter(|c| matches!(c, TrustCmd::Recover(_))).collect();
@@ -800,7 +803,7 @@ fn chat_310_every_reason_has_its_own_words_and_the_help_follows_the_device() {
     assert_eq!(UtdReason::NoBackup.help(TrustState::Unverified), None);
 }
 
-// spec: CHAT-300, CHAT-301, CHAT-308
+// spec: CHAT-011, CHAT-300, CHAT-301, CHAT-308
 #[test]
 fn chat_300_settings_say_what_the_state_means_the_backup_and_the_devices_and_offer_the_ways() {
     use super::trust::{BackupStatus, DeviceRow, Dialog, TrustCmd, TrustUpdate};

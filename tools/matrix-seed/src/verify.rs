@@ -22,6 +22,9 @@ use crate::manifest::Manifest;
 use crate::mas::Mas;
 use crate::seed::DEVICES;
 
+/// How long a device keeps syncing after a verification, so that the signature it made is uploaded.
+const SETTLE: Duration = Duration::from_secs(8);
+
 /// The symbols of a comparison, a space between them ("none" when the other side only does numbers): the line the
 /// test that drives the other device reads and compares with its own.
 fn symbols_line(symbols: Option<Vec<&str>>) -> String {
@@ -71,6 +74,8 @@ pub async fn responder(env: &Env, dirs: &Dirs, user: &str, timeout: Duration) ->
                                 sas.confirm().await?;
                             }
                             SasState::Done { .. } => {
+                                // the signature of the other device is uploaded by the sync that goes on: give it a moment
+                                tokio::time::sleep(SETTLE).await;
                                 println!("verify-responder: DONE, device verified");
                                 return Ok(());
                             }
@@ -198,6 +203,7 @@ async fn request_flow(client: &Client) -> Result<()> {
                                 sas.confirm().await?
                             }
                             SasState::Done { .. } => {
+                                tokio::time::sleep(SETTLE).await;
                                 println!("verify-request: DONE, this device is verified");
                                 return Ok(());
                             }

@@ -16,10 +16,10 @@ use crate::chat::{AccountInfo, ChatCommand, ChatUpdate, MediaKey, Pagination, Ro
 use futures_util::StreamExt;
 use matrix_sdk::encryption::recovery::RecoveryState;
 use matrix_sdk::encryption::VerificationState;
-use matrix_sdk::media::{MediaFormat, MediaRequestParameters};
-use matrix_sdk::ruma::{EventId, OwnedRoomId, RoomId};
 use matrix_sdk::event_handler::EventHandlerHandle;
+use matrix_sdk::media::{MediaFormat, MediaRequestParameters};
 use matrix_sdk::ruma::events::key::verification::request::ToDeviceKeyVerificationRequestEvent;
+use matrix_sdk::ruma::{EventId, OwnedRoomId, RoomId};
 use matrix_sdk::Client;
 use matrix_sdk_ui::eyeball_im::VectorDiff;
 use matrix_sdk_ui::room_list_service::filters::new_filter_all;
@@ -176,7 +176,19 @@ impl ChatRt {
         let spaces = SpaceService::new(client.clone()).await;
         let display_name = client.user_id().map(|u| u.localpart().to_string()).unwrap_or_default();
         let info = AccountInfo { display_name, avatar: None, sync: SyncState::Connecting, trust: TrustState::Unverified, backup: Default::default() };
-        let rt = Arc::new(ChatRt { account: account.to_string(), out, client, sync: Arc::new(sync), spaces, info: Mutex::new(info), timelines: Mutex::new(HashMap::new()), subscribed: Mutex::new(HashSet::new()), tasks: Mutex::new(vec![]), flow: Mutex::new(Default::default()), handler: Mutex::new(None) });
+        let rt = Arc::new(ChatRt {
+            account: account.to_string(),
+            out,
+            client,
+            sync: Arc::new(sync),
+            spaces,
+            info: Mutex::new(info),
+            timelines: Mutex::new(HashMap::new()),
+            subscribed: Mutex::new(HashSet::new()),
+            tasks: Mutex::new(vec![]),
+            flow: Mutex::new(Default::default()),
+            handler: Mutex::new(None),
+        });
         rt.publish_info(|_| {});
         // another device of the account asks to verify this one (CHAT-303); the handler does not keep the chat alive
         let weak = Arc::downgrade(&rt);
@@ -240,10 +252,7 @@ impl ChatRt {
         let verification = encryption.verification_state();
         let recovery = encryption.recovery();
         let backups = encryption.backups();
-        let all = futures_util::stream::select(
-            futures_util::stream::select(verification.clone().map(|_| ()), recovery.state_stream().map(|_| ())),
-            backups.state_stream().map(|_| ()),
-        );
+        let all = futures_util::stream::select(futures_util::stream::select(verification.clone().map(|_| ()), recovery.state_stream().map(|_| ())), backups.state_stream().map(|_| ()));
         futures_util::pin_mut!(all);
         loop {
             let (trust, backup) = (trust_of(&verification.get(), recovery.state()), super::chat_trust::backup_of(backups.state()));
@@ -277,8 +286,10 @@ impl ChatRt {
                 last = rooms.clone();
                 self.tell(ChatUpdate::Rooms(vec![RoomDiff::Reset(rooms)]));
             }
-            // a change of the list, of a room (its unread count, its name) or of a space
-            if changes.next().await.is_none() {
+            // a change of the list, of a room (its unread count, its name) or of a space; the previews also change
+            // without the list changing (a key arrives, the latest event is worked out later), so it is looked at again
+            // every few seconds (CHAT-320)
+            if let Ok(None) = tokio::time::timeout(std::time::Duration::from_secs(3), changes.next()).await {
                 break;
             }
         }
@@ -295,7 +306,12 @@ impl ChatRt {
             }
         }
         let mut rooms = vec![];
+        let latest = self.client.latest_events().await;
         for room in self.client.joined_rooms() {
+            // the SDK works out a room's latest event only for the rooms it is told to listen to (the preview, CHAT-320)
+            if let Some(latest) = latest {
+                let _ = latest.listen_to_room(room.room_id()).await;
+            }
             let raw = chat_sdk::room(&room).await;
             let kids = children.get(&raw.id).cloned().unwrap_or_default();
             rooms.push(chat_map::room_summary(raw, &kids));

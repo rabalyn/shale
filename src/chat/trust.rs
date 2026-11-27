@@ -3,33 +3,11 @@
 //! recovery key. No SDK type is here (the module is always compiled): the source maps the SDK's verification,
 //! recovery and backup onto these plain types, and `trust_ui` draws them.
 //!
-//! The recovery key or passphrase is typed into a masked field, travels as a [`Secret`] (which prints nothing and is
+//! The recovery key or passphrase is typed into a masked field, travels as a [`Secret`] (the locked buffer of `secret.rs`: it prints nothing and is
 //! wiped when it is dropped) to the Matrix thread, and is never stored by Shale: the SDK keeps what it needs in the
 //! account's encrypted store. Everything the person is told is in words.
 
-use zeroize::Zeroizing;
-
-/// A recovery key or passphrase on its way to the SDK. It prints nothing (`Debug`, CHAT-005) and its memory is
-/// overwritten when it is dropped.
-#[derive(Clone, PartialEq, Eq)]
-pub struct Secret(Zeroizing<String>);
-
-impl Secret {
-    pub fn new(text: String) -> Secret {
-        Secret(Zeroizing::new(text))
-    }
-
-    /// The text, for the one call that hands it to the SDK.
-    pub fn expose(&self) -> &str {
-        self.0.as_str()
-    }
-}
-
-impl std::fmt::Debug for Secret {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.write_str("Secret(…)")
-    }
-}
+pub use crate::secret::Secret;
 
 /// One of the seven pictures of the short authentication string.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -92,16 +70,25 @@ pub enum Verify {
     #[default]
     Idle,
     /// the other device asks: Accept, or Cancel
-    Incoming { device: String },
+    Incoming {
+        device: String,
+    },
     /// waiting for the other device (it has to answer the request, or to start the comparison)
-    Waiting { device: String },
+    Waiting {
+        device: String,
+    },
     /// the seven pictures: they have to be the same on both devices
-    Emoji { device: String, emoji: Vec<Emoji> },
+    Emoji {
+        device: String,
+        emoji: Vec<Emoji>,
+    },
     /// "They match" was clicked; the other device has to confirm too
     Confirmed,
     Done,
     /// stopped, by whom and why in words
-    Cancelled { reason: String },
+    Cancelled {
+        reason: String,
+    },
 }
 
 impl Verify {
@@ -124,7 +111,10 @@ pub enum Recover {
     /// the key is being checked and the secrets read from the server
     Working,
     /// the keys of older messages are being downloaded from the backup (rooms done of rooms in all)
-    Restoring { done: u32, total: u32 },
+    Restoring {
+        done: u32,
+        total: u32,
+    },
     Done,
     /// in words; nothing was changed
     Failed(String),
@@ -182,7 +172,7 @@ pub struct TrustRt {
     pub recover: Recover,
     pub dialog: Dialog,
     /// what is typed in the masked field; emptied (and its memory wiped) when it is sent or the dialog closes
-    pub typed: Zeroizing<String>,
+    pub typed: Secret,
 }
 
 impl TrustRt {
@@ -208,7 +198,7 @@ impl TrustRt {
     /// Close what is open and forget what was typed.
     pub fn close(&mut self) {
         self.dialog = Dialog::None;
-        self.typed = Zeroizing::default();
+        self.typed.clear();
         if self.verify.finished() {
             self.verify = Verify::Idle;
         }
@@ -219,12 +209,10 @@ impl TrustRt {
 
     /// Take what is typed as a secret for the source (the field is empty afterwards). None: nothing typed.
     pub fn take_secret(&mut self) -> Option<Secret> {
-        let typed = std::mem::take(&mut self.typed);
-        let text = typed.trim();
-        if text.is_empty() {
-            return None;
-        }
-        Some(Secret::new(text.to_string()))
+        let text = self.typed.expose().trim();
+        let secret = (!text.is_empty()).then(|| Secret::new(text));
+        self.typed.clear();
+        secret
     }
 }
 
@@ -258,13 +246,13 @@ mod tests {
     // spec: CHAT-005, CHAT-305
     #[test]
     fn a_secret_prints_nothing_and_a_command_with_it_prints_nothing_either() {
-        let s = Secret::new("EsTc 1234 abcd".into());
-        assert_eq!(format!("{s:?}"), "Secret(…)");
+        let s = Secret::new("EsTc 1234 abcd");
+        assert_eq!(format!("{s:?}"), "Secret(***)");
         let cmd = TrustCmd::Recover(s.clone());
         let shown = format!("{cmd:?} {:?}", crate::chat::ChatCommand::Trust(cmd.clone()));
         assert!(!shown.contains("EsTc") && !shown.contains("1234"), "{shown}");
         assert_eq!(s.expose(), "EsTc 1234 abcd");
-        assert_eq!(cmd, TrustCmd::Recover(Secret::new("EsTc 1234 abcd".into())));
+        assert_eq!(cmd, TrustCmd::Recover(Secret::new("EsTc 1234 abcd")));
     }
 
     // spec: CHAT-305
@@ -272,12 +260,12 @@ mod tests {
     fn what_is_typed_is_taken_once_trimmed_and_the_field_is_empty_afterwards() {
         let mut t = TrustRt::default();
         assert!(t.take_secret().is_none());
-        *t.typed = "   ".to_string();
+        t.typed = Secret::new("   ");
         assert!(t.take_secret().is_none(), "blanks are no key");
-        *t.typed = "  EsTc abcd \n".to_string();
+        t.typed = Secret::new("  EsTc abcd \n");
         assert_eq!(t.take_secret().unwrap().expose(), "EsTc abcd");
         assert!(t.typed.is_empty());
-        *t.typed = "left over".to_string();
+        t.typed = Secret::new("left over");
         t.dialog = Dialog::Recovery;
         t.close();
         assert!(t.typed.is_empty() && t.dialog == Dialog::None);

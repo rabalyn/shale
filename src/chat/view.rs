@@ -202,10 +202,13 @@ fn room_view(ui: &mut Ui, st: &mut ChatState, entries: &[ChatAccountEntry], chat
         st.open_thread(&chat.account, &chat.room, &root);
     }
     if let Some(help) = out.help.take() {
-        st.open_trust_dialog(&chat.account, match help {
-            UtdHelp::RecoveryKey => trust::Dialog::Recovery,
-            UtdHelp::Verify => trust::Dialog::Choose,
-        });
+        st.open_trust_dialog(
+            &chat.account,
+            match help {
+                UtdHelp::RecoveryKey => trust::Dialog::Recovery,
+                UtdHelp::Verify => trust::Dialog::Choose,
+            },
+        );
     }
     if close_thread {
         st.close_thread(&chat.account, &chat.room);
