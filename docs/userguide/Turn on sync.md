@@ -53,6 +53,8 @@ keeps the notes safe, and the warning says what to do if the repository breaks (
      does not keep a token at all and recommends an SSH key.
    - *SSH key.* Shale lists the keys of `~/.ssh` and can **Make a new key** (ed25519, without a passphrase, `~/.ssh/shale_<server>`; it never
      overwrites a file). The wizard shows the public key with **Copy the public key** and opens the provider's page where you add it.
+     The **SSH port** field says 22, or the port of an `ssh://` address you typed. A Forgejo or Gitea server often listens for SSH on
+     another port than its web page: enter the port of its SSH clone address there.
      **A server you have not used before asks first.** Before Shale connects, it shows the server's fingerprints (the short code that
      identifies the server) and waits. Compare one with the fingerprint your provider publishes (GitHub, GitLab and Codeberg list theirs;
      for your own server ask whoever runs it) and press **Trust this server and continue** only if it matches; **Don't trust** connects to
