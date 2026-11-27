@@ -1,21 +1,27 @@
-//! The web clipper's clip and its spool (CLIP-003 to CLIP-006, CLIP-011, CLIP-032, CLIP-072, ADR-0036): the
-//! format a browser extension sends, the checks on it (the native host and the importer make the same ones),
-//! the cleaned source address, and the spool folder where a clip waits until Shale imports it. Nothing here
-//! opens a socket or reads a page.
+//! The web clipper's clip, its spool and its native host (CLIP-001 to CLIP-008, CLIP-011, CLIP-032, CLIP-072,
+//! ADR-0036): the format a browser extension sends, the checks on it (the native host and the importer make
+//! the same ones), the cleaned source address, the spool folder where a clip waits until Shale imports it,
+//! and `shale --native-host`, the program the browser starts. Nothing here opens a socket or reads a page.
 //!
-//! This module is compiled for tests only until the native host (#613) and the importer (#615) call it: an
-//! app build would flag all of it as dead code (DEV-002).
+//! The importer (#615) is not there yet: what only it will call is compiled for tests until then (DEV-002).
 
 use serde::Deserialize;
 
+mod host;
 mod spool;
+mod target;
 mod url;
 
-pub use spool::{check_clip_file, spool_dir, store, SpoolError, MAX_PENDING};
+pub use host::{requested, run};
+#[cfg(test)]
+pub use spool::{check_spool_file, SpoolError, MAX_PENDING};
+pub use spool::{receive, spool_dir};
 pub use url::clean_source_url;
 
 #[cfg(test)]
 mod clip_tests;
+#[cfg(test)]
+mod host_tests;
 
 /// The clip format version this Shale reads (CLIP-003).
 pub const VERSION: u64 = 1;
@@ -74,7 +80,7 @@ pub struct Clip {
     pub images: Vec<Image>,
 }
 
-/// Why a message is not a clip.
+/// Why a message is not one the clipper takes.
 #[derive(Debug, PartialEq, Eq)]
 pub enum Reject {
     TooLarge,
@@ -91,15 +97,59 @@ impl std::fmt::Display for Reject {
             Reject::TooLarge => write!(f, "message too large"),
             Reject::NotJson => write!(f, "not JSON"),
             Reject::Version => write!(f, "unknown clip version"),
-            Reject::Shape(why) => write!(f, "not a clip: {why}"),
+            Reject::Shape(why) => write!(f, "not a message of the clipper: {why}"),
         }
     }
 }
 
-/// Check a message and read the clip in it (CLIP-003): at most [`MAX_MESSAGE`] bytes, JSON, a known `version`,
-/// the clip format. The source address is cleaned (CLIP-032). The host calls it on what the browser sent, the
-/// importer on every spool file again (CLIP-011).
-pub fn parse(bytes: &[u8]) -> Result<Clip, Reject> {
+/// What a message of the browser is. A clip has no `type`; the two others have one (CLIP-060, CLIP-062).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Message {
+    Clip(Clip),
+    /// The settings page or the popup asks for the clip target and the known vaults (CLIP-060). It is answered
+    /// and never stored.
+    Hello,
+    /// A request to change the clip target (CLIP-062): `vault` (an id of `hello`), `folder` and the revision the
+    /// extension saw last. Stored like a clip; Shale checks and applies it.
+    SetTarget,
+}
+
+/// The longest vault id and folder a `set_target` may carry; Shale checks the folder itself (VAULT-018).
+const MAX_VAULT_ID: usize = 128;
+const MAX_FOLDER: usize = 1024;
+
+fn shape(why: impl Into<String>) -> Reject {
+    Reject::Shape(why.into())
+}
+
+/// The fields of an object, and an error for one that is not in `allowed` (no field the format does not have).
+fn only_fields<'a>(value: &'a serde_json::Value, allowed: &[&str]) -> Result<&'a serde_json::Map<String, serde_json::Value>, Reject> {
+    let object = value.as_object().ok_or_else(|| shape("not an object"))?;
+    match object.keys().find(|k| !allowed.contains(&k.as_str())) {
+        Some(extra) => Err(shape(format!("unknown field `{extra}`"))),
+        None => Ok(object),
+    }
+}
+
+fn set_target_shape(value: &serde_json::Value) -> Result<(), Reject> {
+    let object = only_fields(value, &["version", "type", "vault", "folder", "rev"])?;
+    let text = |key: &str, max: usize, may_be_empty: bool| match object.get(key).and_then(serde_json::Value::as_str) {
+        Some(s) if s.len() <= max && (may_be_empty || !s.is_empty()) => Ok(()),
+        Some(_) => Err(shape(format!("`{key}` is empty or too long"))),
+        None => Err(shape(format!("`{key}` is missing or not text"))),
+    };
+    text("vault", MAX_VAULT_ID, false)?;
+    text("folder", MAX_FOLDER, true)?;
+    match object.get("rev").and_then(serde_json::Value::as_u64) {
+        Some(_) => Ok(()),
+        None => Err(shape("`rev` is missing or not a number")),
+    }
+}
+
+/// Check a message (CLIP-003): at most [`MAX_MESSAGE`] bytes, JSON, a known `version`, and the format of a clip
+/// (the source address is cleaned, CLIP-032), of a `hello` or of a `set_target`. The host calls it on what the
+/// browser sent, the importer on every spool file again (CLIP-011).
+pub fn parse_message(bytes: &[u8]) -> Result<Message, Reject> {
     if bytes.len() > MAX_MESSAGE {
         return Err(Reject::TooLarge);
     }
@@ -107,7 +157,14 @@ pub fn parse(bytes: &[u8]) -> Result<Clip, Reject> {
     if value.get("version").and_then(serde_json::Value::as_u64) != Some(VERSION) {
         return Err(Reject::Version);
     }
-    let mut clip: Clip = serde_json::from_value(value).map_err(|e| Reject::Shape(e.to_string()))?;
-    clip.url = clean_source_url(&clip.url);
-    Ok(clip)
+    match value.get("type") {
+        None => {
+            let mut clip: Clip = serde_json::from_value(value).map_err(|e| shape(e.to_string()))?;
+            clip.url = clean_source_url(&clip.url);
+            Ok(Message::Clip(clip))
+        }
+        Some(serde_json::Value::String(kind)) if kind == "hello" => only_fields(&value, &["version", "type"]).map(|_| Message::Hello),
+        Some(serde_json::Value::String(kind)) if kind == "set_target" => set_target_shape(&value).map(|_| Message::SetTarget),
+        Some(_) => Err(shape("unknown message type")),
+    }
 }

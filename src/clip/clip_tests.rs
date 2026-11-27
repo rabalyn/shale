@@ -2,7 +2,28 @@
 
 use super::*;
 use std::fs;
+use std::path::{Path, PathBuf};
 use test_dir::TestDir;
+
+/// The clip in a message; any other message is a failure of the test.
+fn parse(bytes: &[u8]) -> Result<Clip, Reject> {
+    match parse_message(bytes)? {
+        Message::Clip(clip) => Ok(clip),
+        other => panic!("not a clip: {other:?}"),
+    }
+}
+
+/// A clip into the spool: the file it is in.
+fn store(dir: &Path, message: &[u8]) -> Result<PathBuf, SpoolError> {
+    receive(dir, message).map(|file| file.expect("a clip is stored"))
+}
+
+fn check_clip_file(path: &Path) -> Result<Clip, SpoolError> {
+    match check_spool_file(path)? {
+        Message::Clip(clip) => Ok(clip),
+        other => panic!("not a clip: {other:?}"),
+    }
+}
 
 fn clip_json(extra: &str) -> String {
     format!(r#"{{"version":1,"scope":"page","url":"https://example.org/a","title":"A","html":"<p>x</p>"{extra}}}"#)

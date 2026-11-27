@@ -11,6 +11,7 @@
 //!   shale --screenshot out.png --keys 'click:@Sync|waitfor:@Compose'   (scripted input, see script.rs)
 //!   shale --record out.webm --keys '…'   (the same run as a short video, encoded by ffmpeg; docs/screenshots/regen-clips.sh)
 //!   shale --screenshot out.png --size 1400x900   (window size; docs/screenshots/regen.sh makes all pictures)
+//!   shale --native-host         the web clipper's native messaging host (CLIP-001): one message on stdin, one reply on stdout, no window (a browser starts it with its own arguments too)
 //!
 //! A release build on Windows has no console window of its own (BUILD-042): it attaches to the one of the terminal it was started from, if any.
 //!
@@ -37,8 +38,7 @@ mod cite_assist;
 mod clickable;
 #[cfg(test)]
 mod clickable_ui_tests;
-// the web clipper's clip format and spool (CLIP-003 to CLIP-006): the native host (#613) and the importer (#615) are the callers
-#[cfg(test)]
+// the web clipper's clip format, spool and native host (CLIP-001 to CLIP-008)
 mod clip;
 mod code_box;
 mod colour_tags;
@@ -352,6 +352,14 @@ fn main() -> eframe::Result {
     // first of all: nothing below prints before the streams point at the terminal (BUILD-042)
     #[cfg(windows)]
     console::attach_parent();
+    // the web clipper's native host, started by a browser (CLIP-001): before anything else of the app, so no
+    // window, vault or instance lock is ever touched; the browser's pipes have handles, so the attach left them alone
+    {
+        let args: Vec<String> = std::env::args().skip(1).collect();
+        if clip::requested(&args) {
+            std::process::exit(clip::run(&args));
+        }
+    }
     // the benchmark harness (BUILD-038): modes of their own, before the process is hardened (perf cannot attach to an undumpable one)
     #[cfg(feature = "bench")]
     if let Some(parsed) = bench::cli::parse(&std::env::args().skip(1).collect::<Vec<_>>()) {

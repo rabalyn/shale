@@ -1,7 +1,9 @@
 //! The spool folder (CLIP-004 to CLIP-006, CLIP-011): where a clip waits between the native host that wrote it
 //! and the importer that reads it. It is in the data folder, never in a vault (CLIP-066).
 
-use super::{parse, Clip, Reject, MAX_MESSAGE};
+#[cfg(test)]
+use super::MAX_MESSAGE;
+use super::{parse_message, Message, Reject};
 use std::fs::{self, Metadata};
 use std::io;
 use std::path::{Path, PathBuf};
@@ -69,8 +71,8 @@ pub(super) fn dir_problem(meta: &Metadata, euid: u32) -> Option<&'static str> {
 }
 
 /// What is wrong with a spool file (CLIP-011): not a plain file, another owner, or readable or writable by
-/// group or others (the host makes it 0600).
-#[cfg(unix)]
+/// group or others (the host makes it 0600). The importer (#615) will be the caller.
+#[cfg(all(test, unix))]
 pub(super) fn file_problem(meta: &Metadata, euid: u32) -> Option<&'static str> {
     use std::os::unix::fs::{MetadataExt, PermissionsExt};
     if !meta.is_file() {
@@ -104,7 +106,7 @@ fn dir_problem(meta: &Metadata) -> Option<&'static str> {
     }
 }
 
-#[cfg(windows)]
+#[cfg(all(test, windows))]
 fn file_problem(meta: &Metadata) -> Option<&'static str> {
     if reparse_point(meta) {
         Some("the file is a symlink")
@@ -162,23 +164,28 @@ fn uuid_name() -> String {
     format!("{}-{}-4{}-{variant}{}-{}", &hex[0..8], &hex[8..12], &hex[13..16], &hex[17..20], &hex[20..32])
 }
 
-/// Check a message and put it into the spool `dir` as `<uuid>.json` (CLIP-003, CLIP-004, CLIP-006): the folder
-/// is made and checked first, a full spool refuses, and the file is written as a temporary name with mode 0600
-/// and renamed into place, so a reader never sees half of it. Returns the file.
-pub fn store(dir: &Path, message: &[u8]) -> Result<PathBuf, SpoolError> {
-    parse(message).map_err(SpoolError::Rejected)?;
+/// Check a message from the browser and keep it (CLIP-003, CLIP-004, CLIP-006). A `hello` is only answered:
+/// `Ok(None)`. A clip or a `set_target` goes into the spool `dir` as `<uuid>.json`: the folder is made and
+/// checked first, a full spool refuses, and the file is written as a temporary name with mode 0600 and renamed
+/// into place, so a reader never sees half of it. Returns that file.
+pub fn receive(dir: &Path, message: &[u8]) -> Result<Option<PathBuf>, SpoolError> {
+    if parse_message(message).map_err(SpoolError::Rejected)? == Message::Hello {
+        return Ok(None);
+    }
     ensure_dir(dir)?;
     if pending(dir)? >= MAX_PENDING {
         return Err(SpoolError::Full);
     }
     let path = dir.join(format!("{}.json", uuid_name()));
     crate::fsutil::write_atomic_private(&path, message)?;
-    Ok(path)
+    Ok(Some(path))
 }
 
 /// Read a spool file the way the host checked it (CLIP-011): the file is the person's own and private, small
-/// enough, and a clip of the format. A file that fails is the importer's to quarantine (CLIP-010).
-pub fn check_clip_file(path: &Path) -> Result<Clip, SpoolError> {
+/// enough, and a clip or a `set_target` of the format (a `hello` is never stored, so it is no spool file). A file
+/// that fails is the importer's to quarantine (CLIP-010). Only the importer (#615) will call it.
+#[cfg(test)]
+pub fn check_spool_file(path: &Path) -> Result<Message, SpoolError> {
     let meta = fs::symlink_metadata(path)?;
     #[cfg(unix)]
     let problem = file_problem(&meta, euid());
@@ -190,5 +197,8 @@ pub fn check_clip_file(path: &Path) -> Result<Clip, SpoolError> {
     if meta.len() > MAX_MESSAGE as u64 {
         return Err(SpoolError::Rejected(Reject::TooLarge));
     }
-    parse(&crate::fsutil::read(path)?).map_err(SpoolError::Rejected)
+    match parse_message(&crate::fsutil::read(path)?).map_err(SpoolError::Rejected)? {
+        Message::Hello => Err(SpoolError::Rejected(Reject::Shape("a hello is no spool file".into()))),
+        other => Ok(other),
+    }
 }
