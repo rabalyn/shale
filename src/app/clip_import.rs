@@ -147,8 +147,8 @@ impl ShaleApp {
             let name = file.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
             self.toast(format!("A saved web page was refused and set aside ({name}): {why}"));
         }
-        let elsewhere = self.clip_dialog_collect(report.for_dialog, report.undecided);
-        let waiting = report.waiting.map(|why| format!("Saved web pages wait in the spool: {why}")).or(elsewhere);
+        self.clip_dialog_collect(report.for_dialog, report.undecided);
+        let waiting = report.waiting.map(|why| format!("Saved web pages wait in the spool: {why}"));
         if waiting != self.clip_import.said {
             if let Some(w) = &waiting {
                 self.toast(w.clone());

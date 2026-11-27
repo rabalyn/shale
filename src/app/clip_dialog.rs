@@ -23,8 +23,17 @@ pub struct Question {
     pub name: String,
 }
 
+/// The vault that clips wait for.
+pub struct Waiting {
+    pub root: PathBuf,
+    pub name: String,
+    pub clips: usize,
+}
+
 #[derive(Default)]
 pub struct ClipDialog {
+    /// Clips that wait for a vault that is not open (CLIP-071, CLIP-073): the notice has a button that opens it.
+    pub waiting: Option<Waiting>,
     /// The clips that wait for their dialog, in the order they came.
     pub queue: VecDeque<Pending>,
     /// The spool file of the clip whose dialog is open.
@@ -40,18 +49,22 @@ impl ClipDialog {
 
 impl ShaleApp {
     /// What a pass of the importer left for the person: clips for the dialog (queued) and clips that wait for the
-    /// first answer of their vault (the question opens). Says why clips of other vaults wait, if any: the dialog
-    /// writes into the open vault.
-    pub(super) fn clip_dialog_collect(&mut self, for_dialog: Vec<Pending>, undecided: Vec<Pending>) -> Option<String> {
+    /// first answer of their vault (the question opens). Clips of a vault that is not open wait, and the notice
+    /// offers to open it: the dialog writes into the open vault.
+    pub(super) fn clip_dialog_collect(&mut self, for_dialog: Vec<Pending>, undecided: Vec<Pending>) {
         let open = self.vault.as_ref().map(|v| canonical(&v.root));
         let is_open = |p: &Pending| Some(canonical(&p.target.root)) == open;
-        let mut elsewhere: Vec<String> = Vec::new();
+        let mut elsewhere: Option<Waiting> = None;
         for pending in for_dialog.iter().chain(&undecided).filter(|p| !is_open(p)) {
-            let name = self.cfg.vaults.label_of(&pending.target.root);
-            if !elsewhere.contains(&name) {
-                elsewhere.push(name);
+            let root = canonical(&pending.target.root);
+            match &mut elsewhere {
+                // one vault at a time: the first one that waits, in the order the clips came
+                Some(w) if w.root == root => w.clips += 1,
+                Some(_) => {}
+                None => elsewhere = Some(Waiting { name: self.cfg.vaults.label_of(&root), root, clips: 1 }),
             }
         }
+        self.clip_import.dialog.waiting = elsewhere;
         if let Some(first) = undecided.iter().find(|p| is_open(p)) {
             if self.clip_import.dialog.question.is_none() {
                 let root = canonical(&first.target.root);
@@ -64,12 +77,41 @@ impl ShaleApp {
                 self.clip_import.dialog.queue.push_back(pending);
             }
         }
-        (!elsewhere.is_empty()).then(|| format!("Saved web pages wait for the Import dialog: open {}", elsewhere.join(", ")))
+    }
+
+    /// The notice of clips that wait for a vault that is not open, with the button that opens it (CLIP-071). The
+    /// clips stay in the spool; once the vault is open the next look hands them to the dialog or the question.
+    fn clip_waiting_ui(&mut self, ctx: &egui::Context) {
+        let Some(w) = &self.clip_import.dialog.waiting else { return };
+        let (root, name, clips) = (w.root.clone(), w.name.clone(), w.clips);
+        if self.vault.as_ref().is_some_and(|v| canonical(&v.root) == root) {
+            self.clip_import.dialog.waiting = None;
+            self.clip_import.look_now();
+            return;
+        }
+        let mut open = false;
+        egui::Window::new("Saved web pages").collapsible(false).resizable(false).anchor(egui::Align2::RIGHT_BOTTOM, egui::vec2(-12.0, -40.0)).show(ctx, |ui| {
+            ui.set_max_width(360.0);
+            let pages = if clips == 1 { "1 saved web page waits".to_string() } else { format!("{clips} saved web pages wait") };
+            ui.label(format!("{pages} for the vault “{name}”. The Import dialog writes into the open vault."));
+            open = ui.button("Open vault").clicked();
+        });
+        if open {
+            self.clip_open_waiting_vault();
+        }
+    }
+
+    /// What the **Open vault** button does: switch to the vault the clips wait for. The next look at the spool then
+    /// hands them to the dialog or the question.
+    pub(crate) fn clip_open_waiting_vault(&mut self) {
+        let Some(root) = self.clip_import.dialog.waiting.as_ref().map(|w| w.root.clone()) else { return };
+        self.open_vault_in_background(&root, super::vault_load::After::Nothing);
     }
 
     /// Every frame: the question, the dialog that was cancelled, the next clip's dialog (CLIP-071, CLIP-073).
     pub(super) fn clip_dialog_tick(&mut self, ctx: &egui::Context) {
         self.clip_question_ui(ctx);
+        self.clip_waiting_ui(ctx);
         if let Some(file) = self.clip_import.dialog.asking.clone() {
             if !matches!(self.modal, Some(Modal::Import(_))) {
                 // closed without Import: the clip is discarded, it does not come back at the next start

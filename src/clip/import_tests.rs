@@ -309,6 +309,29 @@ fn clip_049_the_poster_of_a_video_is_a_picture_in_the_vault_and_the_video_stays_
     assert_eq!(fs::read_dir(vault.path().join(written.images[0].parent().unwrap())).unwrap().count(), 1);
 }
 
+// spec: CLIP-073, CLIP-009
+#[test]
+fn clip_073_the_spool_is_read_in_the_order_the_files_arrived_not_by_name() {
+    let dir = TestDir::new("clip-order");
+    let spool = spool_with(dir.path(), &[message("A", "<p>a</p>", json!({})), message("B", "<p>b</p>", json!({})), message("C", "<p>c</p>", json!({}))]);
+    let titles = |dir: &Path| -> Vec<String> {
+        let vault = dir.join("vault");
+        fs::create_dir_all(&vault).unwrap();
+        let report = import_spool(dir.join("spool").as_path(), &|| Some(target(&vault, true)), NOW);
+        report.for_dialog.iter().map(|p| p.clip.title.clone()).collect()
+    };
+    // give the files times in the order of the names, then against it: the order follows the times
+    for (reverse, want) in [(false, ["A", "B", "C"]), (true, ["C", "B", "A"])] {
+        let mut by_title: Vec<(String, PathBuf)> = files(&spool).into_iter().map(|p| (serde_json::from_slice::<serde_json::Value>(&fs::read(&p).unwrap()).unwrap()["title"].as_str().unwrap().to_string(), p)).collect();
+        by_title.sort();
+        for (n, (_, path)) in by_title.iter().enumerate() {
+            let rank = if reverse { 2 - n } else { n } as u64;
+            fs::File::options().write(true).open(path).unwrap().set_modified(std::time::UNIX_EPOCH + std::time::Duration::from_secs(1_700_000_000 + rank * 10)).unwrap();
+        }
+        assert_eq!(titles(dir.path()), want, "reverse: {reverse}");
+    }
+}
+
 // spec: CLIP-066
 #[test]
 fn clip_066_a_vault_gets_the_note_and_the_pictures_and_nothing_else() {
