@@ -315,6 +315,18 @@ line in the cell, where the table is drawn as a grid; the cell editor keeps the 
 
 `<img src="pic.png" alt="text" width="300">` shows the picture like `![[pic.png|text|300]]` does (an address on the web stays text for now). `<iframe src="https://…"></iframe>` shows no web content; it is a link to the address. `<kbd>Ctrl</kbd>` is a key: it is drawn as code in the preview, the [[Reading view]] and the PDF.
 
+`<details>` is a block you can fold:
+
+```
+<details>
+<summary>The title</summary>
+
+Any Markdown, also a list or another block.
+</details>
+```
+
+The [[Reading view]] shows the bold title with a chevron; click it to show or hide the body (`<details open>` starts open; the click is not written into the note). The editor preview hides the tags and makes the title bold. The exports (PDF, LaTeX, Word, the site) print the block open, with the title as a bold line. The tags must stand on lines of their own, as above; `</details>` alone on its line, or the block stays text.
+
 All of this also shows in the heading titles of the outline, in table cells, and in the [[PDF]]
 export, where a footnote reference links to its definition. Word notes imported with pandoc use
 exactly these forms (see [[Import]]).

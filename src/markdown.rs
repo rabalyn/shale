@@ -12,6 +12,9 @@ pub mod comments;
 mod comments_tests;
 #[cfg(test)]
 mod comments_ui_tests;
+pub mod details;
+#[cfg(test)]
+mod details_tests;
 pub mod export_embeds;
 #[cfg(test)]
 mod export_embeds_tests;

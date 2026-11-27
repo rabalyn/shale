@@ -513,6 +513,7 @@ fn format_chunk(text: &str, input: &Input, defined: &HashSet<String>, fonts: &Ed
         }
         inline_pairs(line, off, &mut fmts, &local_code);
         colour_pairs(line, off, &mut fmts);
+        details_pairs(line, off, &mut fmts);
         footnote_pairs(line, off, &mut fmts, defined, notes.is_continuation(li));
         code_ranges.extend(local_code);
     }

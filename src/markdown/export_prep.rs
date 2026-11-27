@@ -29,6 +29,11 @@ pub fn prepare_with_block_marks<'a>(text: &'a str, mark: &dyn Fn(&str) -> String
         Cow::Borrowed(_) => None,
     };
     let flat = flat.map_or(stripped, Cow::Owned);
+    // a `<details>` block is printed open, its title a bold line (EDIT-188)
+    let flat = match super::details::flatten(&flat) {
+        Cow::Owned(s) => Cow::Owned(s),
+        Cow::Borrowed(_) => flat,
+    };
     // the inline footnotes `^[text]` become references with definitions at the end (EDIT-167)
     match super::inline_notes_as_definitions(&flat) {
         Cow::Owned(s) => Cow::Owned(s),
