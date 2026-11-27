@@ -81,6 +81,7 @@ asked to be told about.
   press `.`), the list does not move, and the tab's title counts the unread ones. They are read when
   you show them.
 - The posts in your notifications can be found with the search ([[Search syntax]]).
+- With **Settings → Notifications → Feeds** on, Shale checks this feed in the background, also with no Feeds tab open, and tells you about new mentions, replies, boosts and follows in the notification center ([[Notifications]]), never with the post's text.
 
 ![[social-notifications.png]]
 

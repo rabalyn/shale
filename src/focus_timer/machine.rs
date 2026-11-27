@@ -23,6 +23,10 @@ pub struct PhaseEnd {
     /// the name of the preset
     pub preset: String,
     pub ended: Phase,
+    /// the index of the phase that ended, the round it was in and the time it ended at
+    pub phase: usize,
+    pub round: u32,
+    pub at: i64,
     /// the phase that runs now; none: the preset is through and the timer stops
     pub next: Option<Phase>,
 }
@@ -123,29 +127,35 @@ impl Machine {
             return None;
         }
         let mut at = ends_at;
-        let mut ended = self.current().clone();
+        let mut ended = (self.current().clone(), self.phase, self.round, at);
         loop {
             if !self.step() {
-                return Some(PhaseEnd { preset: self.preset.name.clone(), ended, next: None });
+                return Some(self.end(ended, None));
             }
             at += self.current().secs();
             if at > now {
                 break;
             }
-            ended = self.current().clone();
+            ended = (self.current().clone(), self.phase, self.round, at);
         }
         self.clock = Clock::Running { ends_at: at };
-        Some(PhaseEnd { preset: self.preset.name.clone(), ended, next: Some(self.current().clone()) })
+        let next = Some(self.current().clone());
+        Some(self.end(ended, next))
+    }
+
+    /// A `PhaseEnd` of the phase `(phase, its index, its round, the time it ended at)`.
+    fn end(&self, (ended, phase, round, at): (Phase, usize, u32, i64), next: Option<Phase>) -> PhaseEnd {
+        PhaseEnd { preset: self.preset.name.clone(), ended, phase, round, at, next }
     }
 
     /// Skip the phase that is on: the next one starts in full (paused if the timer was paused).
     pub fn skip(&mut self, now: i64) -> PhaseEnd {
-        let ended = self.current().clone();
+        let ended = (self.current().clone(), self.phase, self.round, now);
         let running = self.running();
         let next = self.step().then(|| self.current().clone());
         if let Some(n) = &next {
             self.clock = if running { Clock::Running { ends_at: now + n.secs() } } else { Clock::Paused { left: n.secs() } };
         }
-        PhaseEnd { preset: self.preset.name.clone(), ended, next }
+        self.end(ended, next)
     }
 }

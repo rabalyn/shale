@@ -473,6 +473,9 @@ pub struct Config {
     /// The focus timer: its sound and its presets of work and break phases (FOCUS-001).
     #[serde(deserialize_with = "lenient")]
     pub focus_timer: crate::focus_timer::FocusTimerConfig,
+    /// Which sources of the notification center notify, and how often (NOTIF-061 to NOTIF-064).
+    #[serde(deserialize_with = "lenient")]
+    pub notifications: crate::notify::NotifyConfig,
     /// The search over notes, mail and posts: the letters of the source prefixes and the default
     /// selection of the sources (NAV-050…NAV-054, CFG-067).
     #[serde(deserialize_with = "lenient")]
@@ -571,6 +574,7 @@ impl Default for Config {
             history: Default::default(),
             updates: Default::default(),
             focus_timer: Default::default(),
+            notifications: Default::default(),
             search: Default::default(),
             keybindings: Default::default(),
             legacy_open_files: None,

@@ -58,6 +58,7 @@ Keeping it safe and tidy:
 - [[Vaults in cloud and network folders]]: Nextcloud, Dropbox, OneDrive, network drives: what is safe.
 - [[Vault settings]]: what travels with a vault.
 - [[Data usage and caches]]: what Shale keeps on disk.
+- [[Notifications]]: the bell, the banner and the list of what happened, and which sources notify.
 - [[Updates]]: new releases: notify, download or install, and what is checked.
 - [[Settings reference]]: every setting, its default, and where it lives.
 - [[Fonts]]: the font and text size of the editor, dialogs, mail, calendar and feeds.

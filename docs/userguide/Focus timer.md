@@ -22,6 +22,8 @@ every setting is in [[Settings reference]] (`focus_timer`).
 
 # When a phase ends
 
+- A **notification** says that the phase ended and what comes next (the bell and a banner, see [[Notifications]]; Settings →
+  Notifications → **Focus timer** switches it off). It does not depend on the sound.
 - A **sound** plays: Shale's chime, an audio file of yours, or nothing, as the phase says (Settings → Focus timer). The
   switch in the widget (or the setting `focus_timer.sound`) turns all of them off; **Volume** is in Settings.
 - A phase can **dim the window** (the break overlay): the whole window goes dark and shows the name of the phase, the time

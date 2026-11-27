@@ -1,6 +1,6 @@
 Every setting you can change, its default, and where it lives. Back to [[Start here]]; how the
 files work is in [[Vault settings]]. Open the Settings window with **Ctrl+,** or the settings
-button of the ribbon; it has a tab per domain (Vault, Editor, Appearance, Fonts, Sync, Publishing, Calendar, Mail, Feeds, Search, Focus timer, Import, Data, LaTeX, Updates, Help) and **Keybindings**, and the button
+button of the ribbon; it has a tab per domain (Vault, Editor, Appearance, Fonts, Sync, Publishing, Calendar, Mail, Feeds, Notifications, Search, Focus timer, Import, Data, LaTeX, Updates, Help) and **Keybindings**, and the button
 **Open settings file** at the top right (see below). The tab list is as wide as its longest name at any font size; drag its border to change the width, double-click the border to make it automatic again.
 
 Two files hold settings:
@@ -272,6 +272,28 @@ The template sets of the vault ([[PDF]], "LaTeX export: template sets") have a s
 | `citation_style` | empty (`authoryear`); `authoryear` in the KOMA-Script thesis set | `settings.toml` of the set |
 | `table_caption`, `figure_caption` | empty (tables above, figures below); `above` and `below` in the KOMA-Script thesis set | `settings.toml` of the set |
 | `font`, `font_sans`, `font_mono` | empty (the template's fonts); `XCharter` and `Roboto` in the KOMA-Script thesis set | `settings.toml` of the set |
+
+## Notifications ([[Notifications]])
+
+Settings → Notifications is the table `[notifications]` in the settings file: one table per source that notifies (Tasks, Calendar, Feeds and the Focus timer).
+
+| Key | Default | Where |
+|---|---|---|
+| `notifications` | the group of the keys below | Settings → Notifications |
+| `notifications.tasks` | the group of the two keys below | Settings → Notifications, "Tasks due" |
+| `notifications.tasks.enabled` | `true` | Settings → Notifications, the box of "Tasks due" |
+| `notifications.tasks.min_minutes` | `0` (every item at once; 0 to 1440) | Settings → Notifications, "at most every N minutes" |
+| `notifications.calendar` | the group of the two keys below | Settings → Notifications, "Calendar reminders" |
+| `notifications.calendar.enabled` | `true` | Settings → Notifications, the box of "Calendar reminders" |
+| `notifications.calendar.min_minutes` | `0` (every reminder at once; 0 to 1440) | Settings → Notifications, "at most every N minutes" |
+| `notifications.feeds` | the group of the two keys below | Settings → Notifications, "Feeds" |
+| `notifications.feeds.enabled` | `true` | Settings → Notifications, the box of "Feeds" |
+| `notifications.feeds.min_minutes` | `60` (0 to 1440) | Settings → Notifications, "at most every N minutes" |
+| `notifications.timer` | the group of the two keys below | Settings → Notifications, "Focus timer" |
+| `notifications.timer.enabled` | `true` (the end of a phase of the focus timer is notified; a skip is not) | Settings → Notifications, the box of "Focus timer" |
+| `notifications.timer.min_minutes` | `0` (every phase end; 0 to 1440) | Settings → Notifications, "at most every N minutes" |
+
+The list of recent notifications is not a setting: it is `notifications.json` in Shale's data folder (this computer, all vaults).
 
 ## Updates ([[Updates]])
 

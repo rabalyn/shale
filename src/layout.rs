@@ -1249,6 +1249,7 @@ impl ShaleApp {
                 ui.label(egui::RichText::new("● recording keys").size(11.5).color(theme::palette().link_missing)).on_hover_text(crate::config::input_log_path().to_string_lossy());
             }
             ui.label(small(format!("Shale {} · build {}", env!("CARGO_PKG_VERSION"), crate::config::build_stamp())));
+            self.notify_bell(ui);
         });
     }
 

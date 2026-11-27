@@ -9,6 +9,7 @@ use crate::app::{muted, RightPanel, ShaleApp};
 use crate::calendar::time::now;
 use crate::clickable::{pointer, ComboBoxPointer};
 use crate::media::chime::Tone;
+use crate::notify::{Incoming, Place, Source, Target};
 use crate::settings::SettingsTab;
 use crate::sidebar::EQUAL;
 use crate::theme;
@@ -45,6 +46,25 @@ impl super::FocusTimer {
     }
 }
 
+/// The notification of the end of a phase (FOCUS-016): the preset is the place, the title says
+/// what ended and what comes next. The key is the phase, the round and the second it ended at, so
+/// each end is told once.
+pub fn notification_of(end: &PhaseEnd) -> Incoming {
+    let title = match &end.next {
+        Some(next) => format!("{} ended — next: {}", end.ended.name, next.name),
+        None => format!("{} done", end.preset),
+    };
+    Incoming {
+        source: Source::Timer,
+        place: Place { account: None, name: end.preset.clone() },
+        who: None,
+        title: Some(title),
+        count: 1,
+        target: Target::Timer,
+        keys: vec![format!("timer:{}:{}:{}:{}", end.preset, end.phase, end.round, end.at)],
+    }
+}
+
 /// What is played when `phase` ends, if anything: the person's file when it is chosen and set,
 /// else the chime.
 pub fn tone_of(phase: &Phase) -> Option<Tone> {
@@ -68,10 +88,11 @@ impl ShaleApp {
         }
     }
 
-    /// A phase ended by itself (not skipped): the sound plays here, and the notification of the
-    /// notification center is posted here (FOCUS-016, #798): `end` says which preset and phase
-    /// ended and which one runs now.
+    /// A phase ended by itself (not skipped): the notification is posted and the sound plays
+    /// (FOCUS-016, FOCUS-009). `end` says which preset and phase ended and which one runs now.
     fn focus_phase_ended(&mut self, end: &PhaseEnd) {
+        let incoming = notification_of(end);
+        self.notify_post(incoming);
         if !self.cfg.focus_timer.sound {
             return;
         }

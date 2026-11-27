@@ -460,3 +460,82 @@ fn focus_013_the_sound_file_and_the_picture_are_picked_with_the_one_file_picker_
     let text = w.app.cfg.file_text();
     assert!(text.contains(&format!("sound_file = {:?}", sound.to_string_lossy())) || text.contains("sound_file ="), "{text}");
 }
+
+fn timer_entries(w: &W) -> Vec<(String, Option<String>, crate::notify::Target)> {
+    w.app.notify.entries().filter(|n| n.source == crate::notify::Source::Timer).map(|n| (n.place.name.clone(), n.title.clone(), n.target.clone())).collect()
+}
+
+// spec: FOCUS-016
+#[test]
+fn focus_016_a_phase_end_posts_one_notification_naming_the_preset_and_both_phases_even_with_the_sound_off() {
+    let mut w = W::new("notify");
+    w.app.cfg.focus_timer.sound = false;
+    w.app.focus.start(&w.app.cfg.focus_timer, T0);
+    w.at(T0 + 9);
+    w.frames(3);
+    assert!(timer_entries(&w).is_empty(), "not before the end");
+    w.at(T0 + 10);
+    w.frames(4);
+    assert_eq!(timer_entries(&w), [("Study".to_string(), Some("Write ended — next: Look away".to_string()), crate::notify::Target::Timer)]);
+    assert!(played().is_empty(), "the sound is off, the notification is not");
+    w.frames(5);
+    assert_eq!(timer_entries(&w).len(), 1, "once");
+    // the break ends: the next notification
+    w.at(T0 + 40);
+    w.frames(4);
+    assert_eq!(timer_entries(&w).len(), 2);
+    assert_eq!(timer_entries(&w)[1].1.as_deref(), Some("Look away ended — next: Write"));
+}
+
+// spec: FOCUS-016
+#[test]
+fn focus_016_the_end_of_the_last_phase_says_the_preset_is_done_and_a_skip_or_a_switched_off_source_posts_nothing() {
+    let mut w = W::new("notify-last");
+    w.app.cfg.focus_timer.presets[0].loops = Some(1);
+    w.app.focus.start(&w.app.cfg.focus_timer, T0);
+    w.app.focus.skip(T0 + 1);
+    w.frames(3);
+    assert!(timer_entries(&w).is_empty(), "a skip posts nothing");
+    w.at(T0 + 31);
+    w.frames(4);
+    assert_eq!(timer_entries(&w).iter().map(|e| e.1.clone()).collect::<Vec<_>>(), [Some("Study done".to_string())]);
+    assert!(w.app.focus.machine.is_none());
+    // switched off in Settings -> Notifications: nothing, but the sound still plays
+    let mut w = W::new("notify-off");
+    w.app.cfg.notifications.timer.enabled = false;
+    w.app.focus.start(&w.app.cfg.focus_timer, T0);
+    w.at(T0 + 10);
+    w.frames(4);
+    assert!(timer_entries(&w).is_empty());
+    assert_eq!(played().len(), 1);
+}
+
+// spec: FOCUS-016
+#[test]
+fn focus_016_every_phase_end_has_its_own_key_and_the_key_holds_no_text_but_the_preset_name() {
+    use super::machine::Machine;
+    let preset = study();
+    let mut m = Machine::start(&preset, T0).unwrap();
+    let a = super::ui::notification_of(&m.tick(T0 + 10).unwrap());
+    let b = super::ui::notification_of(&m.tick(T0 + 40).unwrap());
+    let c = super::ui::notification_of(&m.tick(T0 + 50).unwrap());
+    assert!(a.keys != b.keys && b.keys != c.keys && a.keys != c.keys, "{:?} {:?} {:?}", a.keys, b.keys, c.keys);
+    assert_eq!(a.keys, [format!("timer:Study:0:0:{}", T0 + 10)]);
+    assert_eq!((a.source, a.count, a.who.clone()), (crate::notify::Source::Timer, 1, None));
+}
+
+// spec: FOCUS-016
+#[test]
+fn focus_016_a_click_on_the_notification_shows_the_widget() {
+    let mut w = W::new("notify-open");
+    assert!(matches!(w.app.notify_open_actions(&crate::notify::Target::Timer).as_slice(), [crate::app::Action::ShowFocusTimer]));
+    w.app.focus.start(&w.app.cfg.focus_timer, T0);
+    w.at(T0 + 10);
+    w.frames(4);
+    let id = w.app.notify.entries().find(|n| n.source == crate::notify::Source::Timer).expect("posted").id;
+    assert_ne!(w.app.side.layout.views[0].active, crate::sidebar::Item::Panel(RightPanel::FocusTimer));
+    w.app.notify_open(id);
+    w.frames(3);
+    assert_eq!(w.app.side.layout.views[0].active, crate::sidebar::Item::Panel(RightPanel::FocusTimer));
+    assert_eq!(w.app.notify.unread(), 0);
+}

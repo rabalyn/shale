@@ -313,6 +313,8 @@ pub enum Modal {
 
 #[derive(Clone)]
 pub enum Action {
+    /// show the focus timer's widget in the right sidebar (FOCUS-008, FOCUS-016)
+    ShowFocusTimer,
     /// put the keyboard into the editor of the open note (after opening it)
     FocusEditor,
     /// open the "Export to PDF" dialog for a note or drawing
@@ -399,6 +401,8 @@ pub enum Action {
         feed: crate::social::FeedRef,
         post: Box<crate::social::Post>,
     },
+    /// show a feed in the tab that shows it, else in a new tab (a notification of a feed, NOTIF-044)
+    OpenFeed(crate::social::FeedRef),
     /// open a post found by the search in its feed, in a new tab (SOC-035)
     OpenPost(Box<crate::social::post_index::PostHit>),
     /// open a mail found by the search in the mail view (NAV-025)
@@ -552,6 +556,8 @@ pub struct ShaleApp {
     pub update: crate::update::UpdateState,
     /// the focus timer: the timer that runs and its break overlay (FOCUS)
     pub focus: crate::focus_timer::FocusTimer,
+    /// the notification center: the bus, the recent list, the banners (NOTIF)
+    pub notify: crate::notify::Notifier,
     /// Where pandoc is, for Settings → Import (IMP-036).
     pub word: crate::settings::import::WordProbe,
     /// where the user guide comes from and where its copy goes (DEV-020)
@@ -852,6 +858,7 @@ impl ShaleApp {
             vault_check: Default::default(),
             publishing: Default::default(),
             tex: crate::pdf::tex::settings_ui::TexState::new(persist, &tag),
+            notify: crate::notify::Notifier::new(if persist { crate::notify::default_path() } else { None }).0,
             update: if persist { crate::update::UpdateState::for_running_program() } else { Default::default() },
             focus,
             word: Default::default(),
@@ -952,6 +959,10 @@ impl ShaleApp {
             Some("tasks") => self.show_view(View::Tasks, false),
             // the focus timer: its widget with a timer that runs, the break overlay with a picture, and its page of the settings
             Some(v @ ("focus-timer" | "focus-break" | "focus-settings")) => self.show_focus_demo(v),
+            // made-up notifications (a screenshot run only): the list opened, or the newest as a banner
+            Some(v @ ("notifications" | "notification-banner")) => {
+                self.notify_demo(v == "notifications");
+            }
             // the settings file tab with the text of the settings in use (a screenshot run keeps no file, so there is nothing to read)
             Some("settings-file") => {
                 self.sf.text = self.cfg.file_text();
@@ -2950,11 +2961,13 @@ impl ShaleApp {
                 Action::GotoLine { rel, line } => self.goto_line(&rel, line),
                 Action::GotoHeading { rel, line } => self.goto_heading(&rel, line),
                 Action::GotoMatch { rel, line, col } => self.goto_match(&rel, line, col),
+                Action::ShowFocusTimer => self.show_focus_timer(),
                 Action::ShowView(v) => self.show_view(v, false),
                 Action::ShowViewInNewTab(v) => self.show_view(v, true),
                 Action::OpenCalendarDay(day) => self.open_calendar_day(day),
                 Action::OpenVaultSettings => self.open_settings(SettingsTab::Vault),
                 Action::OpenPost(hit) => self.open_post_hit(&hit),
+                Action::OpenFeed(feed) => self.open_feed_reusing_tab(feed),
                 Action::OpenFeedPost { feed, post } => self.open_feed_post(feed, &post),
                 Action::OpenMail(msg) => self.open_mail_hit(*msg),
                 Action::OpenCalendarEvent(occ) => self.open_calendar_event(*occ),
@@ -3070,6 +3083,7 @@ impl ShaleApp {
             Some(KeyAction::FocusSkip) => self.focus_skip(),
             _ => {}
         }
+        self.notify_keys(action);
         // the alternate view from every view, also mail and drawings (KEY-011)
         if is(KeyAction::AlternateView) && self.modal.is_none() {
             self.swap_alternate();
@@ -3551,6 +3565,7 @@ impl ShaleApp {
         self.vault_leave_tick();
         self.history_tick(&ctx);
         self.mail_tick(&ctx);
+        self.notify_tick(&ctx);
         if self.calendar.poll() {
             ui.ctx().request_repaint();
         }

@@ -396,6 +396,8 @@ mod tests {
                     "focus-timer",
                     "focus-break",
                     "focus-settings",
+                    "notifications",
+                    "notification-banner",
                     "graph",
                     "unlinked",
                     "boards",

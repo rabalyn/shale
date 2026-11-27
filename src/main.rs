@@ -124,6 +124,7 @@ mod netshare_env_tests;
 mod note_props;
 #[cfg(test)]
 mod notes_vault_tests;
+mod notify;
 mod opener;
 #[cfg(test)]
 mod page_break_ui_tests;
