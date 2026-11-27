@@ -3093,7 +3093,9 @@ fn encryption_layouts(height: f32) -> [Vec<(String, Rect)>; 3] {
     let pending = settings_layout(&w);
     assert!(pending.iter().any(|r| r.0 == "md:enc-detect") && pending.iter().any(|r| r.0 == "md:done"));
     std::fs::write(&gate, "").unwrap();
-    w.until("GnuPG was looked at", |a| a.mail.gnupg_info.is_some());
+    // the dialog says "Looking…" for each of its two reads (the keys, and the cache times of the agent): both are waited for,
+    // the second one may take longer than the first on a loaded machine (DEV-058, #808)
+    w.until("GnuPG and its agent were looked at", |a| a.mail.gnupg_info.is_some() && a.mail.agent.info.is_some());
     w.settle();
     assert!(!w.shows("Looking…") && w.shows("OpenPGP (gpg)"));
     let arrived = settings_layout(&w);
