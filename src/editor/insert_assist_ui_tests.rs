@@ -60,8 +60,20 @@ fn edit_170_a_bang_at_the_start_of_a_line_or_after_blanks_opens_the_menu_and_it_
 
 // spec: EDIT-170
 #[test]
+fn edit_170_a_bang_right_after_a_list_marker_a_task_box_or_quote_marks_opens_the_menu() {
+    for (tag, before) in [("m170a", "- "), ("m170b", "* "), ("m170c", "+ "), ("m170d", "1. "), ("m170e", "- [ ] "), ("m170f", "- [x] "), ("m170g", "> "), ("m170h", "> > "), ("m170i", "> - ")] {
+        let (mut ed, mut h, v, _d, mut text) = setup(tag);
+        type_text(&mut ed, &mut h, &v, &mut text, &format!("{before}!"));
+        assert!(ed.assist.bang.active && ed.assist.is_open(), "{before:?}: the menu opens");
+        type_text(&mut ed, &mut h, &v, &mut text, "car");
+        assert_eq!(labels(&ed.assist.bang), ["Image carousel"], "{before:?}: it filters");
+    }
+}
+
+// spec: EDIT-170
+#[test]
 fn edit_170_an_exclamation_mark_after_a_letter_a_digit_or_punctuation_never_opens_the_menu() {
-    for (tag, typed) in [("n170a", "Done!"), ("n170b", "a!"), ("n170c", "wow!!"), ("n170d", "Is it 2!"), ("n170e", "(yes)!"), ("n170f", "see !"), ("n170g", "- !"), ("n170h", "> !")] {
+    for (tag, typed) in [("n170a", "Done!"), ("n170b", "a!"), ("n170c", "wow!!"), ("n170d", "Is it 2!"), ("n170e", "(yes)!"), ("n170f", "see !"), ("n170g", "-!"), ("n170h", ">!"), ("n170i", "- a !"), ("n170j", "1!")] {
         let (mut ed, mut h, v, _d, mut text) = setup(tag);
         type_text(&mut ed, &mut h, &v, &mut text, typed);
         assert!(!ed.assist.bang.active && !ed.assist.is_open(), "{typed:?} opens nothing");
