@@ -38,22 +38,22 @@ fn again(c: &Config) -> Config {
 // spec: CLIP-057
 #[test]
 fn clip_057_the_target_has_defaults_an_old_file_loads_and_a_bad_folder_name_is_refused() {
-    assert_eq!(Config::default().clipper, ClipperConfig { vault: None, folder: "Clips".into(), rev: 0 });
+    assert_eq!(Config::default().clipper, ClipperConfig { vault: None, folder: "webclipper".into(), rev: 0 });
     // an old file has no such table, a new one may miss fields, a broken one is the defaults
     assert_eq!(Config::parse_text("version = 3\n").unwrap().0.clipper, ClipperConfig::default());
     let part = Config::parse_text("[clipper]\nrev = 2\n").unwrap().0.clipper;
-    assert_eq!((part.vault.as_deref(), part.folder(), part.rev), (None, "Clips", 2));
+    assert_eq!((part.vault.as_deref(), part.folder(), part.rev), (None, "webclipper", 2));
     let empty = Config::parse_text("[clipper]\nfolder = \"\"\n").unwrap().0.clipper;
-    assert_eq!(empty.folder(), "Clips", "an empty folder is the default");
+    assert_eq!(empty.folder(), "webclipper", "an empty folder is the default");
     assert_eq!(Config::parse_text("clipper = 7\n").unwrap().0.clipper, ClipperConfig::default());
     // the file says what it holds, with its description
     let text = Config::default().file_text();
-    assert!(text.contains("[clipper]\n# ") && text.contains("\nfolder = \"Clips\"\n") && text.contains("\nrev = 0\n") && !text.contains("\nvault = \"\""), "{text}");
+    assert!(text.contains("[clipper]\n# ") && text.contains("\nfolder = \"webclipper\"\n") && text.contains("\nrev = 0\n") && !text.contains("\nvault = \"\""), "{text}");
 
     assert_eq!(check_folder("Web/Clips"), Ok("Web/Clips".into()));
     assert_eq!(check_folder("  A / B "), Ok("A/B".into()));
     assert_eq!(check_folder("A\\B"), Ok("A/B".into()), "both separators work");
-    for bad in ["", "  ", "..", "a/../b", "C:\\Clips", "~/Clips", "..."] {
+    for bad in ["..", "a/../b", "C:\\Clips", "~/Clips", "..."] {
         assert!(check_folder(bad).is_err(), "{bad:?}");
     }
 
@@ -100,7 +100,7 @@ fn clip_058_every_change_raises_the_revision_by_one_and_an_unchanged_choice_does
     let (_dir, a, b) = two("clip-058");
     let vaults = known(&[&a, &b]);
     let mut c = ClipperConfig::default();
-    assert_eq!(c.choose(&vaults, a.clone(), "Clips"), Ok(false), "the vault opened last and the default folder are what it is");
+    assert_eq!(c.choose(&vaults, a.clone(), "webclipper"), Ok(false), "the vault opened last and the default folder are what it is");
     assert_eq!(c.rev, 0);
     assert_eq!(c.choose(&vaults, b.clone(), "Clips"), Ok(true));
     assert_eq!(c.choose(&vaults, b.clone(), "Clips"), Ok(false));
@@ -144,9 +144,34 @@ fn clip_063_a_stale_request_an_unknown_vault_and_a_bad_folder_are_dropped_and_ch
     let unknown = SetTarget { vault: "0123456789abcdef0123456789abcdef".into(), folder: "Other".into(), rev: 1 };
     assert_eq!(c.apply(&vaults, &unknown), Err(Dropped::UnknownVault));
     assert!(matches!(c.apply(&vaults, &request(&a, "../Other", 1)), Err(Dropped::Folder(_))));
-    assert!(matches!(c.apply(&vaults, &request(&a, "", 1)), Err(Dropped::Folder(_))));
     assert_eq!(c, before);
     for why in [Dropped::Stale, Dropped::UnknownVault, Dropped::Folder("x".into())] {
         assert!(!why.to_string().is_empty());
+    }
+}
+
+// spec: CLIP-057, CLIP-062
+#[test]
+fn clip_057_an_empty_folder_is_the_default_webclipper_folder_never_the_top_folder_of_the_vault() {
+    assert_eq!(super::DEFAULT_FOLDER, "webclipper");
+    for empty in ["", "  ", "/", ".", " ./ "] {
+        assert_eq!(check_folder(empty), Ok("webclipper".into()), "{empty:?}");
+    }
+    let (dir, a, b) = two("clip-057-empty");
+    let vaults = known(&[&a, &b]);
+    // the field of the Settings dialog
+    let mut c = ClipperConfig::default();
+    c.choose(&vaults, a.clone(), "Mine").unwrap();
+    assert_eq!(c.choose(&vaults, a.clone(), ""), Ok(true));
+    assert_eq!((c.folder(), c.rev), ("webclipper", 2));
+    // a request of the browser with an empty folder
+    assert_eq!(c.apply(&vaults, &request(&b, "", 2)), Ok(()));
+    assert_eq!((c.vault_path(&vaults), c.folder(), c.rev), (Some(b.clone()), "webclipper", 3));
+    // the settings file with an empty folder, or none, means the default too, for the host and the importer
+    for text in ["[clipper]\nfolder = \"\"\n", "[clipper]\nrev = 1\n", ""] {
+        let file = dir.join("config.toml");
+        std::fs::write(&file, format!("{text}\n[[vaults]]\nname = \"a\"\npath = {:?}\n", a.to_string_lossy())).unwrap();
+        assert_eq!(target::read(Some(&file)).target.unwrap().folder, "webclipper", "{text:?}");
+        assert_eq!(target::import_target(Some(&file)).unwrap().folder, "webclipper");
     }
 }

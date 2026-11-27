@@ -256,7 +256,7 @@ never written into a vault. Settings → Import → Web clipper changes it, and 
 | Setting | Default | What it does |
 | --- | --- | --- |
 | `clipper.vault` | left out (the vault opened last) | the folder of the clip vault, one of the known vaults, picked in the Settings window by the vault's name; a vault that Shale forgot (Close) stays set and is shown as "missing", and clips wait until another is picked or the vault is known again |
-| `clipper.folder` | `Clips` | the folder in the clip vault; no `..`, no drive, not empty; changed when the field is left |
+| `clipper.folder` | `webclipper` | the folder in the clip vault; no `..`, no drive; an empty field (or `/`) is the default folder, never the top folder of the vault; changed when the field is left |
 | `clipper.rev` | 0 | counts every change of the clip target; the browser extension asks for a change with the number it last saw, and a request on an old number is dropped |
 
 To set it up: install pandoc (Linux `sudo pacman -S pandoc-cli` or `sudo apt install pandoc`, macOS `brew install pandoc`,

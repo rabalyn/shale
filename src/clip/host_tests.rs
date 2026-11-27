@@ -265,7 +265,7 @@ fn clip_074_without_a_clip_target_it_is_the_vault_opened_last_and_a_forgotten_va
     let reply = hello();
     assert_eq!(
         (reply["target"]["vault"].as_str(), reply["target"]["folder"].as_str(), reply["target"]["missing"].as_bool(), reply["rev"].as_u64(), reply["show_import_dialog"].as_bool()),
-        (Some("First"), Some("Clips"), Some(false), Some(0), Some(true)),
+        (Some("First"), Some("webclipper"), Some(false), Some(0), Some(true)),
         "{reply}"
     );
     // a stored vault that is not known any more stays the target, shown as missing

@@ -77,7 +77,8 @@ pub fn write_clip(root: &Path, folder: &str, clip: &Clip, now: i64) -> Result<Wr
     if !root.is_dir() {
         return Err(Cannot::NoVault);
     }
-    let folder = crate::vault_path::VaultPath::parse(folder).map_err(|e| Cannot::Folder(e.to_string()))?;
+    // an empty folder is the default one: a clip never lands in the top folder (CLIP-057)
+    let folder = crate::vault_path::VaultPath::parse(&super::check_folder(folder).map_err(Cannot::Folder)?).map_err(|e| Cannot::Folder(e.to_string()))?;
     let (day, secs) = t::utc_to_local(now);
     let date = t::civil_from_days(day);
     let media_dir = PathBuf::from(MEDIA_DIR).join(format!("{:04}", date.0)).join(format!("{:02}", date.1));

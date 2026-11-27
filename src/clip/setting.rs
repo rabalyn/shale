@@ -9,7 +9,7 @@ use serde::{Deserialize, Serialize};
 use std::path::PathBuf;
 
 /// The folder in the clip vault when the settings name none (CLIP-057).
-pub const DEFAULT_FOLDER: &str = "Clips";
+pub const DEFAULT_FOLDER: &str = "webclipper";
 
 /// The `[clipper]` table of `config.toml` (CLIP-057). Missing fields take their defaults, so older files load.
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Eq)]
@@ -51,11 +51,12 @@ impl std::fmt::Display for Dropped {
 }
 
 /// A clip folder as the vault path rules take it (VAULT-018), in the form that is stored: `/` between the parts.
-/// The vault's top folder is no clip folder: that would be nameless.
+/// An empty folder (or one that names the vault's top folder, `/` or `.`) is the default folder: a clip never
+/// lands in the top folder of a vault (CLIP-057).
 pub fn check_folder(typed: &str) -> Result<String, String> {
     let path = crate::vault_path::VaultPath::parse(typed).map_err(|e| e.to_string())?;
     if path.as_path().as_os_str().is_empty() {
-        return Err("give a folder".into());
+        return Ok(DEFAULT_FOLDER.into());
     }
     Ok(crate::vault::rel_to_string(path.as_path()))
 }
