@@ -43,6 +43,7 @@
 set -euo pipefail
 
 REMOTE=${LAND_REMOTE:-origin}
+LAND_SCRIPTS=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
 RELEASE=no
 ENV_TESTS=yes
 BRANCHES=()
@@ -224,7 +225,7 @@ nextest_in_private_tmp() {
   local test_tmp rc=0
   test_tmp=$(mktemp -d "${TMPDIR:-/tmp}/shale-land-tmp-XXXXXX") || return 1
   env TMPDIR="$test_tmp" cargo nextest run --locked --no-fail-fast --status-level fail "$@" || rc=1
-  find "$test_tmp" -maxdepth 1 -type d -name 'shale-test-home-*' -exec rm -rf {} +
+  sh "$LAND_SCRIPTS/clean-test-homes.sh" --grace 0 "$test_tmp"
   sh scripts/check-temp-leftovers.sh "$test_tmp" || rc=1
   rm -rf "$test_tmp"
   return $rc
@@ -247,19 +248,13 @@ checks() {
   return $rc
 }
 
-# Every test process makes its own folder `shale-test-home-<pid>` in the temp folder when it saves
-# something (`src/userdirs.rs`); nothing else deletes them. After the checks, the ones made since
-# they started and whose process is gone are removed (a live one belongs to someone else's run).
+# Every test process makes its own folder `shale-test-home-<pid>-<n>` in the temp folder when it saves
+# something (`src/userdirs.rs`) and removes it when it ends normally. After the checks, the ones made since
+# they started and whose process is gone are removed by `scripts/clean-test-homes.sh`; a live one belongs to
+# someone else's run, and it is told by the lock its process holds (right across PID namespaces, where
+# `kill -0` is not; DEV-047, #808).
 drop_test_homes() {
-  local d pid
-  for d in $(find "${TMPDIR:-/tmp}" -maxdepth 1 -type d -name 'shale-test-home-*' -newer "$XDG_SANDBOX/started" 2>/dev/null); do
-    # `shale-test-home-<pid>-<n>` (DEV-052's counter after the process ID); the old `shale-test-home-<pid>` too.
-    # Taking the last number as the process ID made `kill -0 1` (not allowed: false) of the live `-1` homes
-    # of other runs, which were removed under their tests (#751)
-    pid=${d##*/shale-test-home-}
-    pid=${pid%%-*}
-    kill -0 "$pid" 2>/dev/null || rm -rf "$d"
-  done
+  sh "$LAND_SCRIPTS/clean-test-homes.sh" --grace 0 --newer "$XDG_SANDBOX/started" "${TMPDIR:-/tmp}"
 }
 
 # The checks of FORGE-011 on the merged tree in the current folder. LAND_CHECK_CMD replaces them

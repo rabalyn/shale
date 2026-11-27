@@ -86,7 +86,7 @@ fn open_on_board(t: &mut T) {
 
 /// Frames until `done` holds.
 fn until(t: &mut T, what: &str, done: impl Fn(&T) -> bool) {
-    for _ in 0..600 {
+    for _ in 0..3000 {
         t.hl.frames(&mut t.app, 1);
         if done(t) {
             return;

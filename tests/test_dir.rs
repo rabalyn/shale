@@ -85,3 +85,38 @@ fn dev_055_for_process_folder_is_removed_when_the_process_ends() {
     assert!(path.contains("shale-selftest-process-"), "{path}");
     assert!(!std::path::Path::new(path).exists(), "{path} is still there after the child ended");
 }
+
+/// The child of the test below: makes a process folder, says where it is and stays until its input is closed.
+#[test]
+fn dev_047_process_lock_child() {
+    if std::env::var_os("SHALE_TEST_DIR_LOCK_CHILD").is_none() {
+        return;
+    }
+    let path = TestDir::for_process("selftest-lock");
+    println!("PROCESS-FOLDER={}", path.display());
+    let mut rest = String::new();
+    let _ = std::io::Read::read_to_string(&mut std::io::stdin(), &mut rest);
+}
+
+// spec: DEV-047
+#[test]
+fn dev_047_a_process_folder_is_locked_while_its_process_runs_and_free_once_it_ended() {
+    use std::io::BufRead;
+    let mut child = std::process::Command::new(std::env::current_exe().unwrap())
+        .args(["--exact", "dev_047_process_lock_child", "--nocapture", "--test-threads=1"])
+        .env("SHALE_TEST_DIR_LOCK_CHILD", "1")
+        .stdin(std::process::Stdio::piped())
+        .stdout(std::process::Stdio::piped())
+        .spawn()
+        .expect("the test binary runs");
+    let mut lines = std::io::BufReader::new(child.stdout.take().unwrap()).lines();
+    let path = lines.by_ref().map_while(Result::ok).find_map(|l| l.split_once("PROCESS-FOLDER=").map(|(_, p)| p.to_string())).expect("the child said where its folder is");
+    let alive = std::path::Path::new(&path).join(test_dir::ALIVE_FILE);
+    let file = std::fs::File::open(&alive).expect("the folder has its lock file");
+    assert!(matches!(file.try_lock(), Err(std::fs::TryLockError::WouldBlock)), "the running process holds the lock");
+    // the child ends (its input is closed): the folder is removed, and a lock that is left is free
+    drop(child.stdin.take());
+    assert!(child.wait().unwrap().success());
+    assert!(!std::path::Path::new(&path).exists(), "{path} is still there after the child ended");
+    assert!(file.try_lock().is_ok(), "the lock of an ended process is free");
+}
