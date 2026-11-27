@@ -246,6 +246,12 @@ impl Vim {
         matches!(self.mode, Mode::Visual | Mode::VisualLine)
     }
 
+    /// A key has started a command that the next one finishes (`g`, `d`, `z`, a paste): the next key
+    /// belongs to it (QUERY-036).
+    pub fn pending(&self) -> bool {
+        self.pending_g || self.pending_d || self.pending_z || self.paste_pending
+    }
+
     /// The selection as a char range (start, end exclusive) in visual mode.
     pub fn selection(&self, text: &str) -> (usize, usize) {
         let c: Vec<char> = text.chars().collect();

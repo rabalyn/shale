@@ -38,6 +38,8 @@ markdown files. Notes link to each other with `[[wiki links]]`.
 - **Image carousel**: a quote `> [!carousel] Title` with one picture per line is a carousel in the reading view (one
   picture at a time in the reading view and the editor, buttons, dots, caption, ← and → under the pointer); in other editors it is a quote with all the
   pictures, and the exports show every picture in order.
+- **Query blocks**: a fenced block `shale-query` shows the notes a query finds as a list or a table (with `sort:`, `columns:`,
+  `limit:`, or the lane of a board) and follows the vault; a hover or a click peeks a note, and the exports write the list out.
 - **Themes**: nine built-in light and dark colour themes (Shale, Dracula, Nord, Catppuccin, Gruvbox, Solarized,
   GitHub), one that follows the system's light or dark mode, and any Alacritty terminal theme file you put into
   the themes folder.

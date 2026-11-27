@@ -18,6 +18,16 @@ pub const MAX_DEPTH: usize = 3;
 
 /// `text`, the text of the note `rel`, with each embedded note written out. The same text when there is none.
 pub fn expand<'a>(vault: &Vault, rel: &Path, text: &'a str) -> Cow<'a, str> {
+    // the query blocks first: the notes they match are written out where they stand (QUERY-037)
+    let blocks = crate::query_block::export::expand(vault, rel, text);
+    let embedded = expand_embeds(vault, rel, &blocks);
+    if let Cow::Owned(s) = embedded {
+        return Cow::Owned(s);
+    }
+    blocks
+}
+
+fn expand_embeds<'a>(vault: &Vault, rel: &Path, text: &'a str) -> Cow<'a, str> {
     if !text.contains("![") {
         return Cow::Borrowed(text);
     }

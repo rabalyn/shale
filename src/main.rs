@@ -154,6 +154,9 @@ mod properties_ui;
 mod properties_ui_tests;
 #[cfg(test)]
 mod property_test_support;
+mod query_block;
+#[cfg(test)]
+mod query_block_ui_tests;
 mod reader;
 mod reader_find;
 #[cfg(test)]

@@ -14,6 +14,7 @@ mod find_ui;
 mod format;
 #[cfg(test)]
 mod insert_assist_ui_tests;
+mod query_ui;
 #[cfg(test)]
 mod web_image_ui_tests;
 
@@ -890,6 +891,8 @@ pub struct NoteEditor {
     keep_selection: Option<((usize, usize), u8)>,
     /// the painted task boxes of the last frame (rect, byte of the check), for the press that ticks one (EDIT-007)
     task_boxes: Vec<(Rect, usize)>,
+    /// the query blocks drawn as their result, and the keys of normal mode in them (QUERY-033, QUERY-036)
+    query: query_ui::QueryUi,
     /// a press on a painted task box is on: the selection the text box had before it, put back each frame (EDIT-007)
     box_hold: Option<BoxHold>,
     /// a button of a table grid was clicked: the table (by its number in the note) and the change
@@ -976,6 +979,7 @@ impl NoteEditor {
             fm_seen: None,
             keep_selection: None,
             task_boxes: Vec::new(),
+            query: Default::default(),
             box_hold: None,
             find: Default::default(),
             find_scroll: None,
@@ -1291,6 +1295,13 @@ impl NoteEditor {
         self.vim_enabled && self.vim.mode == crate::vim::Mode::Normal && !self.vim.typing_command() && ctx.memory(|m| m.has_focus(self.id))
     }
 
+    /// The note of the entry vim's keys are on in a query block that keeps its result drawn, and the row of it: what
+    /// Shift+K peeks (QUERY-036).
+    pub fn query_peek(&self, text: &str, rel: &Path) -> Option<(crate::link_preview::Target, Rect)> {
+        let line = crate::editor_preview::line_of(text, markdown::char_to_byte(text, self.vim.cursor));
+        self.query.peek_target(text, line, rel)
+    }
+
     /// The vim mode (or command) for the status bar, while this editor has the keyboard.
     pub fn vim_status(&self) -> Option<String> {
         (self.vim_enabled && self.vim_was_focused).then(|| self.vim.status())
@@ -1420,6 +1431,21 @@ impl NoteEditor {
                     typed_after.push(ch);
                 }
                 continue;
+            }
+            // the block of a query the cursor is in stays drawn: j, k and Enter go along its entries (QUERY-036)
+            if !self.vim.visual() && !self.vim.pending() && !self.vim.typing_command() {
+                let line = crate::editor_preview::line_of(text, markdown::char_to_byte(text, self.vim.cursor));
+                match self.query.key(&k, text, line) {
+                    query_ui::Key::Pass => {}
+                    query_ui::Key::Taken => continue,
+                    query_ui::Key::Leave(down) => {
+                        if let Some(c) = self.query.leave(text, line, down) {
+                            self.vim.set_cursor(text, c);
+                            fx.moved = true;
+                        }
+                        continue;
+                    }
+                }
             }
             self.vim.key(k, text, hist, &mut fx);
         }
@@ -2150,6 +2176,14 @@ impl NoteEditor {
             }
         }
         let table_keys: Vec<(String, f32)> = tables.iter().map(|t| (t.src.clone(), t.height)).collect();
+        // the query blocks away from the cursor, and the one vim's cursor is in (normal mode), are drawn as their result (QUERY-033, QUERY-036)
+        let vim_line =
+            (focused && self.vim_enabled && self.vim.mode == crate::vim::Mode::Normal && !self.vim.visual() && !self.vim.typing_command()).then(|| crate::editor_preview::line_of(text, markdown::char_to_byte(text, self.vim.cursor)));
+        let planned = match &preview {
+            Some(raw) => self.query.plan(ui.ctx(), text, rel, (raw, &fold.view, vim_line), base_size),
+            None => Vec::new(),
+        };
+        let query_keys = query_ui::keys(&planned);
         if self.inline_images {
             let focused = ui.ctx().memory(|m| m.has_focus(self.id));
             let sel = egui::text_edit::TextEditState::load(ui.ctx(), self.id).and_then(|st| st.cursor.char_range()).map(|r| {
@@ -2339,6 +2373,7 @@ impl NoteEditor {
             if let Some(raw) = &preview {
                 ranges.extend(table_rows(s, &parse.tables(s), &table_keys, raw, &folds.view).into_iter().flat_map(|g| g.rows));
             }
+            ranges.extend(query_ui::hidden(s, &query_keys).into_iter().flat_map(|(_, rows)| rows));
             ranges.extend(folds.view.byte_ranges(s).into_iter().map(|r| (r, 0.0)));
             // the first line of a folded callout's body keeps its row: the "…" is painted over it (EDIT-160)
             ranges.extend(folds.view.veiled_bytes(s).into_iter().map(|r| (r, -1.0)));
@@ -2413,7 +2448,7 @@ impl NoteEditor {
             .layouter(&mut layouter);
         // egui's pipe is not drawn: the one cursor is painted below, in the chosen shape (EDIT-039)
         // a press on a painted task box ticks the task and leaves the cursor and selection where they were (EDIT-007)
-        if ui.input(|i| i.pointer.primary_pressed()) && ui.input(|i| i.pointer.interact_pos()).is_some_and(|p| crate::task_box::check_under(&self.task_boxes, p).is_some()) {
+        if ui.input(|i| i.pointer.primary_pressed()) && ui.input(|i| i.pointer.interact_pos()).is_some_and(|p| crate::task_box::check_under(&self.task_boxes, p).is_some() || self.query.rows.iter().any(|r| r.contains(p))) {
             let before = egui::text_edit::TextEditState::load(ui.ctx(), self.id).and_then(|st| st.cursor.char_range());
             self.box_hold = Some((before, self.last_selection));
         }
@@ -2640,6 +2675,13 @@ impl NoteEditor {
             }
         }
         self.grid.end_frame();
+        // the result of the query blocks, over their hidden lines (QUERY-033)
+        if let Some((note, new_tab)) = self.query.paint(ui, (&output.galley, output.galley_pos), rel, &planned, max_w) {
+            action = Some(EditorAction::OpenLink { target: crate::query_block::target_of(&note), heading: None, new_tab });
+        }
+        if let Some((note, new_tab)) = self.query.open.take() {
+            action = Some(EditorAction::OpenLink { target: crate::query_block::target_of(&note), heading: None, new_tab });
+        }
         self.embeds.show_full(self.id, ui.ctx(), &self.media, rel);
         if gutter > 0.0 {
             let now_text = &output.galley.job.text;
@@ -2677,7 +2719,9 @@ impl NoteEditor {
         // the one cursor, in the shape of the mode (EDIT-039, EDIT-040), blinking (EDIT-041)
         self.vim_cursor_rect = None;
         let normal = self.vim_enabled && self.vim.mode == crate::vim::Mode::Normal;
-        let at = if normal { Some(self.vim.cursor) } else { output.cursor_range.map(|r| r.primary.index.0) };
+        // (a query block that keeps its result drawn has the cursor on its entries, not on its hidden lines)
+        let in_block = vim_line.is_some_and(|l| self.query.is_active(&output.galley.job.text, l));
+        let at = if normal { Some(self.vim.cursor) } else { output.cursor_range.map(|r| r.primary.index.0) }.filter(|_| !in_block);
         if let Some(c) = at.filter(|_| resp.has_focus()) {
             let here = output.galley.pos_from_cursor(CCursor::new(c));
             let next = output.galley.pos_from_cursor(CCursor::new(c + 1));
@@ -2732,7 +2776,7 @@ impl NoteEditor {
         self.fold.follow_cursor(rel, &fold, cursor_line, typed);
         // the boxes of the code blocks (EDIT-080)
         if let Some(slot) = box_slot {
-            let shapes = crate::code_box::shapes(ui, &shown_folds, (&output.galley, &index), output.galley_pos, resp.rect.right(), base_size);
+            let shapes = crate::code_box::shapes(ui, &query_ui::without_boxes(&shown_folds, &planned), (&output.galley, &index), output.galley_pos, resp.rect.right(), base_size);
             ui.painter().set(slot, Shape::Vec(shapes));
         }
         // the markers and the badges of the folds (EDIT-071, EDIT-074)
@@ -2767,7 +2811,7 @@ impl NoteEditor {
             }
         }
         if box_slot.is_some() {
-            for (line, rect) in crate::code_box::buttons(ui, &shown_folds, &painted, cursor_line) {
+            for (line, rect) in crate::code_box::buttons(ui, &query_ui::without_boxes(&shown_folds, &planned), &painted, cursor_line) {
                 match self.fold.widgets.iter_mut().find(|w| w.line == line) {
                     Some(w) => w.copy = Some(rect),
                     None => self.fold.widgets.push(crate::fold_ui::Widget { line, marker: None, badge: None, copy: Some(rect) }),

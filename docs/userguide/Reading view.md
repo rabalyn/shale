@@ -35,6 +35,10 @@ Callouts (`> [!note] Title`) are drawn as boxes in the colour of their type, and
 
 The note stays plain Markdown: Obsidian and GitHub show the same lines as a quote with all the pictures, and Shale's exports (PDF, LaTeX, Word and the Hugo site, see [[PDF]] and [[Publishing a vault]]) print or publish every picture in order, the title in bold and each caption below its picture. A `[!carousel]` line with no picture after it, is a callout of the type note, and any other quote stays an ordinary quote. The editor has the same carousel in its rendered state: one picture with the buttons below it. While the cursor is in the quote its lines are shown as written so you can edit them, and ← and → work under the pointer only while the text does not have the keyboard.
 
+# Query blocks
+
+A fenced block `shale-query` is drawn as the list or the table of the notes its query finds; the lines of the query stay in the note and are not shown. Let the pointer rest on an entry, or click it, to preview the note; double-click it to open it. See [[Query blocks]]. The editor draws the same block when the Markdown preview is on ([[Editor]]).
+
 # Comments
 
 Text between two percent-sign pairs is a **comment**, a remark for yourself, as in Obsidian: `%%like this%%` inside a line, or a block over several lines with the two marks on lines of their own:
