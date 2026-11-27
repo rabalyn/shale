@@ -1,0 +1,160 @@
+//! The edited card (EDIT-180, ADR-0051): each row of the front matter as the widget of its type. A change is a
+//! [`ReaderAction::SetProperty`]; the window writes it into the note. The card keeps no value of its own beyond the
+//! text a field holds while it has the focus.
+
+use crate::properties::{self, Card, PropType, Value};
+use crate::reader::ReaderAction;
+use crate::theme;
+use crate::vault::Vault;
+use eframe::egui::{self, CornerRadius, Id, Key, RichText, Ui};
+use std::path::Path;
+
+/// Whether the card of the note `rel` is being edited (not saved, per note).
+pub fn is_on(ctx: &egui::Context, rel: &Path) -> bool {
+    ctx.data(|d| d.get_temp(open_id(rel))).unwrap_or(false)
+}
+
+pub fn set_on(ctx: &egui::Context, rel: &Path, on: bool) {
+    ctx.data_mut(|d| d.insert_temp(open_id(rel), on));
+}
+
+fn open_id(rel: &Path) -> Id {
+    Id::unique(("shale-properties-edit", rel))
+}
+
+/// The "Edit" / "Done" button of a card; true when it was clicked.
+pub fn toggle(ui: &mut Ui, on: bool) -> bool {
+    let t = RichText::new(if on { "Done" } else { "Edit" }).small().color(theme::palette().muted);
+    let r = crate::clickable::clickable(ui, egui::Label::new(t));
+    r.on_hover_text(if on { "Stop editing the properties" } else { "Edit the properties" }).clicked()
+}
+
+fn set(key: &str, value: Value) -> Option<ReaderAction> {
+    Some(ReaderAction::SetProperty { key: key.to_string(), value })
+}
+
+/// The rows of `c` as widgets. `text` is the note, which says which rows may be changed (a text block or a nested
+/// map is shown and left alone).
+pub fn rows(ui: &mut Ui, c: &Card, text: &str, vault: &Vault, rel: &Path, out: &mut Option<ReaderAction>) {
+    for (key, values, plain) in c.edit_rows() {
+        let ty = c.type_of(key, &vault.prop_types);
+        // text that is not one plain string (a list under a declared text type) is not flattened
+        let free = properties::editable(text, key) && (ty != PropType::Text || plain || values.is_empty());
+        ui.horizontal_wrapped(|ui| {
+            ui.label(RichText::new(format!("{key}:")).color(theme::palette().muted));
+            let one = values.first().map_or("", |v| v.trim());
+            let action = match ty {
+                _ if !free => read_only(ui, values),
+                PropType::Checkbox => checkbox(ui, key, one == "true"),
+                PropType::Number => field(ui, rel, key, one, number_or_blank).and_then(|n| set(key, if n.is_empty() { Value::Raw(n) } else { Value::Number(n) })),
+                PropType::Text => field(ui, rel, key, one, |_| true).and_then(|t| set(key, Value::Text(t))),
+                PropType::List => list(ui, rel, key, values),
+                // dates come with their picker (EDIT-181)
+                PropType::Date | PropType::DateTime => read_only(ui, values),
+            };
+            if action.is_some() {
+                *out = action;
+            }
+        });
+    }
+}
+
+fn number_or_blank(s: &str) -> bool {
+    s.is_empty() || properties::is_number(s)
+}
+
+fn read_only(ui: &mut Ui, values: &[String]) -> Option<ReaderAction> {
+    ui.label(RichText::new(values.join(", ")).color(theme::palette().text));
+    None
+}
+
+fn checkbox(ui: &mut Ui, key: &str, mut on: bool) -> Option<ReaderAction> {
+    let r = ui.add(egui::Checkbox::without_text(&mut on));
+    r.widget_info(|| egui::WidgetInfo::selected(egui::Role::CheckBox, true, on, key));
+    r.changed().then(|| set(key, Value::Checkbox(on))).flatten()
+}
+
+/// A one-line field: it shows `current` until it has the focus, and gives back what was typed when it loses it (Enter
+/// or a click elsewhere) and `valid` accepts it and it is not what the property holds. Escape drops the typing.
+fn field(ui: &mut Ui, rel: &Path, key: &str, current: &str, valid: fn(&str) -> bool) -> Option<String> {
+    let id = Id::unique(("shale-property-field", rel, key));
+    let mut buf: String = ui.ctx().data(|d| d.get_temp(id)).unwrap_or_else(|| current.to_string());
+    let r = ui.add(egui::TextEdit::singleline(&mut buf).id(id).desired_width(160.0));
+    let escaped = (r.has_focus() || r.lost_focus()) && ui.input(|i| i.key_pressed(Key::Escape));
+    if r.lost_focus() || escaped {
+        ui.ctx().data_mut(|d| d.remove_temp::<String>(id));
+        if escaped {
+            r.surrender_focus();
+            return None;
+        }
+        let buf = buf.trim().to_string();
+        return (buf != current && valid(&buf)).then_some(buf);
+    }
+    if r.has_focus() || r.changed() {
+        ui.ctx().data_mut(|d| d.insert_temp(id, buf));
+    }
+    None
+}
+
+/// Chips with a ✕ each and a field to add one: Enter or a comma adds, Backspace in the empty field takes the last
+/// one back.
+fn list(ui: &mut Ui, rel: &Path, key: &str, values: &[String]) -> Option<ReaderAction> {
+    let items: Vec<String> = values.iter().map(|v| v.trim().to_string()).filter(|v| !v.is_empty()).collect();
+    let mut out = None;
+    for (i, item) in items.iter().enumerate() {
+        let gone = egui::Frame::new()
+            .fill(theme::palette().tag_bg)
+            .corner_radius(CornerRadius::same(8))
+            .inner_margin(egui::Margin::symmetric(7, 1))
+            .show(ui, |ui| {
+                ui.horizontal(|ui| {
+                    ui.label(RichText::new(item).small().color(theme::palette().tag));
+                    crate::clickable::clickable(ui, egui::Label::new(RichText::new("✕").small().color(theme::palette().muted))).on_hover_text("Remove").clicked()
+                })
+                .inner
+            })
+            .inner;
+        if gone {
+            let mut rest = items.clone();
+            rest.remove(i);
+            out = set(key, Value::List(rest));
+        }
+    }
+    let id = Id::unique(("shale-property-add", rel, key));
+    let mut buf: String = ui.ctx().data(|d| d.get_temp(id)).unwrap_or_default();
+    let was_empty = buf.is_empty();
+    let r = ui.add(egui::TextEdit::singleline(&mut buf).id(id).hint_text("add").desired_width(80.0));
+    let enter = r.lost_focus() && ui.input(|i| i.key_pressed(Key::Enter));
+    let escaped = (r.has_focus() || r.lost_focus()) && ui.input(|i| i.key_pressed(Key::Escape));
+    let backspace = r.has_focus() && was_empty && buf.is_empty() && ui.input(|i| i.key_pressed(Key::Backspace));
+    // a comma ends an item as Enter does
+    let ended = buf.contains(',') || enter || r.lost_focus();
+    if escaped {
+        buf.clear();
+        r.surrender_focus();
+    } else if ended {
+        let mut next = items.clone();
+        for new in buf.split(',').map(str::trim).filter(|n| !n.is_empty()) {
+            if !next.iter().any(|i| i == new) {
+                next.push(new.to_string());
+            }
+        }
+        buf.clear();
+        if next != items {
+            out = set(key, Value::List(next));
+        }
+        if enter || r.has_focus() {
+            r.request_focus();
+        }
+    } else if backspace && !items.is_empty() {
+        out = set(key, Value::List(items[..items.len() - 1].to_vec()));
+    }
+    ui.ctx().data_mut(|d| {
+        if buf.is_empty() {
+            d.remove_temp::<String>(id);
+        } else {
+            d.insert_temp(id, buf);
+        }
+    });
+    out
+}

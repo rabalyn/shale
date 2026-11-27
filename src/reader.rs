@@ -43,6 +43,11 @@ pub enum ReaderAction {
         new_tab: bool,
     },
     ToggleTask(usize),
+    /// The card of the front matter, edited: set this property of the note to this value (EDIT-180).
+    SetProperty {
+        key: String,
+        value: crate::properties::Value,
+    },
     /// A click on the title of a foldable callout: write this fold mark over the other at the byte offset (EDIT-159).
     ToggleCallout {
         offset: usize,

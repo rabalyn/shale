@@ -8,6 +8,11 @@ use crate::markdown;
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Value {
     Text(String),
+    /// the digits as written (`12`, `-3.5`); anything that is no number is written as text
+    Number(String),
+    Checkbox(bool),
+    /// the items; a flow list stays flow, a block list stays a block list, a new one is a block list
+    List(Vec<String>),
     /// the text after `key: ` exactly as given (a form of YAML that has no type here)
     Raw(String),
 }
@@ -52,11 +57,24 @@ pub fn scalar(s: &str) -> String {
     out
 }
 
-/// The value as it is written after `key: `.
-fn inline(value: &Value) -> String {
-    match value {
+/// The value of a one-line property as it is written after `key: `; `None` for a list.
+fn inline(value: &Value) -> Option<String> {
+    Some(match value {
         Value::Text(t) => scalar(t),
+        Value::Number(n) if is_number(n) => n.clone(),
+        Value::Number(n) => scalar(n),
+        Value::Checkbox(b) => b.to_string(),
         Value::Raw(r) => r.clone(),
+        Value::List(_) => return None,
+    })
+}
+
+/// An item of a flow list: quoted when it holds a character that ends an item.
+fn flow_item(s: &str) -> String {
+    if s.contains([',', '[', ']', '{', '}']) {
+        format!("\"{}\"", s.replace('\\', "\\\\").replace('"', "\\\""))
+    } else {
+        scalar(s)
     }
 }
 
@@ -83,6 +101,37 @@ fn trailing_comment(rest: &str) -> &str {
         prev = c;
     }
     ""
+}
+
+/// Whether the card may change the property `key` of `text` (EDIT-180): one value on its line, a flow list
+/// that closes on it, or a block list of `- ` items. A text block (`|`, `>`), a nested map, a flow list or
+/// map over several lines, an anchor or a tag, and a value with a comment after it (the reader keeps the
+/// comment in the value) are shown as text and left alone. A key that is not there can be added.
+pub fn editable(text: &str, key: &str) -> bool {
+    let n = markdown::front_matter_lines(text);
+    let lines: Vec<&str> = text.split_inclusive('\n').collect();
+    let Some(i) = (1..n.saturating_sub(1)).find(|&i| {
+        let l = lines[i];
+        !l.starts_with([' ', '\t']) && l.split_once(':').is_some_and(|(k, _)| k.trim_end().eq_ignore_ascii_case(key.trim()) && !k.is_empty())
+    }) else {
+        return true;
+    };
+    let rest = lines[i].split_once(':').map_or("", |(_, r)| r.trim_end_matches(['\r', '\n'])).trim();
+    let under = || (i + 1..n.saturating_sub(1)).take_while(|&j| continues(lines[j]));
+    if rest.is_empty() {
+        return under().all(|j| {
+            let l = lines[j].trim();
+            l == "-" || (l.starts_with("- ") && trailing_comment(l).is_empty())
+        });
+    }
+    if !trailing_comment(rest).is_empty() || under().next().is_some() {
+        return false;
+    }
+    match rest.chars().next() {
+        Some('|' | '>' | '&' | '*' | '!' | '{' | '#') => false,
+        Some('[') => rest.ends_with(']'),
+        _ => true,
+    }
 }
 
 /// Whether a line belongs to the value of the key above it: indented, or an item of a block list.
@@ -119,7 +168,24 @@ pub fn write(text: &str, key: &str, value: &Value) -> String {
             nl
         }
     });
-    let block = format!("{key_text}: {}{}{eol}", inline(value), trailing_comment(old_rest));
+    let block = match value {
+        Value::List(items) if items.is_empty() => format!("{key_text}: []{eol}"),
+        Value::List(items) if old_rest.trim_start().starts_with('[') => format!("{key_text}: [{}]{eol}", items.iter().map(|i| flow_item(i)).collect::<Vec<_>>().join(", ")),
+        Value::List(items) => {
+            // a list that is there keeps the indent of its items
+            let indent = (start + 1..end).find_map(|j| lines.get(j).filter(|l| l.trim_start().starts_with('-')).map(|l| &l[..l.len() - l.trim_start().len()])).filter(|_| found.is_some()).unwrap_or("  ");
+            let mut out = format!("{key_text}:{eol}");
+            for i in items {
+                out.push_str(&format!("{indent}- {}{eol}", scalar(i)));
+            }
+            out
+        }
+        other => {
+            let v = inline(other).unwrap_or_default();
+            let blank = if v.is_empty() { "" } else { " " };
+            format!("{key_text}:{blank}{v}{}{eol}", trailing_comment(old_rest))
+        }
+    };
     if n == 0 {
         return format!("---{nl}{block}---{nl}{text}");
     }

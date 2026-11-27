@@ -1,0 +1,212 @@
+//! Editing a property in the card of the reading view (EDIT-180, headless): the widget writes the property into the
+//! note as one undo step of its own, stamps `modified:`, and a note that cannot be written says so.
+
+use super::property_edit::{changed, NOT_SAVED};
+use super::{Options, ShaleApp};
+use crate::properties::Value;
+use crate::ui_test_support::{poll_until, Headless};
+use eframe::egui::{Event, Key, Modifiers, PointerButton, Pos2};
+use std::path::Path;
+
+const NOTE: &str = "Props.md";
+const OLD: &str = "2026-01-01T10:00:00+00:00";
+
+fn text_of(stamp: &str) -> String {
+    format!("---\ncreated: {OLD}\nmodified: {stamp}\ndone: false\nn: 5\ntitle: Plan\ntags: [a]\n---\n\nBody\n")
+}
+
+struct W {
+    app: ShaleApp,
+    hl: Headless,
+    root: test_dir::TestDir,
+}
+
+impl W {
+    fn new(tag: &str, extra: &[(&str, &str)]) -> W {
+        let root = test_dir::TestDir::new(&format!("prop-edit-{tag}"));
+        std::fs::write(root.join(NOTE), text_of(OLD)).unwrap();
+        for (name, text) in extra {
+            std::fs::write(root.join(name), text).unwrap();
+        }
+        let app = ShaleApp::build(Options { screenshot: None, vault: Some(root.to_path_buf()), view: None, keys: None }, false);
+        let mut w = W { app, hl: Headless::new(), root };
+        w.hl.settle(&mut w.app);
+        w.app.open(Path::new(NOTE), false);
+        w.app.tabbar.tabs[w.app.tabbar.active].reading = true;
+        w.hl.frames(&mut w.app, 4);
+        w
+    }
+
+    fn text(&self) -> String {
+        self.app.notes.get(Path::new(NOTE)).unwrap().text.clone()
+    }
+
+    fn file(&self) -> String {
+        std::fs::read_to_string(self.root.join(NOTE)).unwrap()
+    }
+
+    /// Click the widget with this accessibility label.
+    fn click(&mut self, label: &str) {
+        let r = self.hl.find_label(&mut self.app, label);
+        self.hl.click(&mut self.app, r.center(), PointerButton::Primary);
+    }
+
+    /// Click the text painted as `shown`.
+    fn click_text(&mut self, shown: &str) {
+        self.hl.frames(&mut self.app, 2);
+        let at = self.at(shown);
+        self.hl.click(&mut self.app, at, PointerButton::Primary);
+    }
+
+    /// Where the text painted last starts (a field shows its value as text).
+    fn at(&self, shown: &str) -> Pos2 {
+        let (_, p) = self.hl.text.iter().find(|(t, _)| t == shown).unwrap_or_else(|| panic!("{shown:?} is painted: {:?}", self.hl.text));
+        *p + eframe::egui::vec2(3.0, 6.0)
+    }
+
+    fn key(&mut self, key: Key) {
+        let ev = |pressed| Event::Key { key, physical_key: None, pressed, repeat: false, modifiers: Modifiers::NONE };
+        self.hl.frame(&mut self.app, vec![ev(true)]);
+        self.hl.frame(&mut self.app, vec![ev(false)]);
+        self.hl.frames(&mut self.app, 3);
+    }
+
+    fn type_text(&mut self, s: &str) {
+        self.hl.frame(&mut self.app, vec![Event::Text(s.to_string())]);
+        self.hl.frames(&mut self.app, 2);
+    }
+
+    fn undo(&mut self) -> String {
+        let mut text = self.text();
+        assert!(self.app.undo.of(Path::new(NOTE)).undo(&mut text).is_some(), "a step to undo");
+        text
+    }
+
+    fn toasted(&self) -> bool {
+        self.app.toasts.iter().any(|(m, _)| m == NOT_SAVED)
+    }
+
+    /// The note's text with `modified:` back at its old value.
+    fn unmoved(&self) -> String {
+        let text = self.text();
+        let line = text.lines().find(|l| l.starts_with("modified: ")).unwrap().to_string();
+        text.replace(&line, &format!("modified: {OLD}"))
+    }
+}
+
+// spec: EDIT-180
+#[test]
+fn edit_180_a_stamp_and_a_write_are_one_function_that_changes_nothing_when_the_value_is_the_same() {
+    let old = text_of(OLD);
+    let new = changed(&old, "done", &Value::Checkbox(true), 1_800_000_000).unwrap();
+    assert_eq!(new.replace("done: true", "done: false").lines().filter(|l| !l.starts_with("modified")).collect::<Vec<_>>(), old.lines().filter(|l| !l.starts_with("modified")).collect::<Vec<_>>());
+    assert_eq!(crate::note_props::modified(&new, None), Some(1_800_000_000), "modified is now");
+    assert_eq!(changed(&old, "done", &Value::Checkbox(false), 1_800_000_000), None, "the same value: no write, no stamp");
+    // a card that edits `modified:` itself keeps what was typed
+    let typed = changed(&old, "modified", &Value::Text("yesterday".into()), 1_800_000_000).unwrap();
+    assert!(typed.contains("modified: yesterday\n"), "{typed}");
+    // a note without front matter gets one with the property and the stamp
+    let fresh = changed("Body\n", "done", &Value::Checkbox(true), 1_800_000_000).unwrap();
+    assert!(fresh.starts_with("---\ndone: true\nmodified: ") && fresh.ends_with("---\nBody\n"), "{fresh}");
+}
+
+// spec: EDIT-180
+#[test]
+fn edit_180_a_click_on_a_checkbox_writes_the_property_stamps_modified_and_is_one_undo_step() {
+    let mut w = W::new("check", &[]);
+    w.click_text("Edit");
+    w.click("done");
+    let now = w.text();
+    assert_eq!(w.unmoved(), text_of(OLD).replace("done: false", "done: true"), "only the line of the property and the stamp");
+    assert_ne!(crate::note_props::modified(&now, None), crate::note_props::parse_timestamp(OLD), "modified is the time of the edit");
+    poll_until("the note is saved", || w.file() == w.text());
+    assert!(!w.app.notes.get(Path::new(NOTE)).unwrap().dirty);
+    // one step back is the note as it was, with its old stamp
+    assert_eq!(w.undo(), text_of(OLD));
+}
+
+// spec: EDIT-180
+#[test]
+fn edit_180_a_number_and_a_text_are_written_when_the_field_loses_the_focus_and_escape_drops_the_typing() {
+    let mut w = W::new("fields", &[]);
+    w.click_text("Edit");
+    // the number: replace 5 by 12 and leave with Enter
+    let at = w.at("5");
+    w.hl.click(&mut w.app, at, PointerButton::Primary);
+    w.key(Key::End);
+    w.key(Key::Backspace);
+    w.type_text("12");
+    assert_eq!(w.unmoved(), text_of(OLD), "nothing is written while the field is typed in");
+    w.key(Key::Enter);
+    assert_eq!(w.unmoved(), text_of(OLD).replace("n: 5", "n: 12"));
+    // text that is no number is not written into a number
+    let at = w.at("12");
+    w.hl.click(&mut w.app, at, PointerButton::Primary);
+    w.key(Key::End);
+    w.type_text("x");
+    w.key(Key::Enter);
+    assert_eq!(w.unmoved(), text_of(OLD).replace("n: 5", "n: 12"));
+    // the title: typing and Escape change nothing; typing and Enter write it, quoted where YAML needs it
+    let at = w.at("Plan");
+    w.hl.click(&mut w.app, at, PointerButton::Primary);
+    w.key(Key::End);
+    w.type_text(": two");
+    w.key(Key::Escape);
+    assert_eq!(w.unmoved(), text_of(OLD).replace("n: 5", "n: 12"));
+    let at = w.at("Plan");
+    w.hl.click(&mut w.app, at, PointerButton::Primary);
+    w.key(Key::End);
+    w.type_text(": two");
+    w.key(Key::Enter);
+    assert_eq!(w.unmoved(), text_of(OLD).replace("n: 5", "n: 12").replace("title: Plan", "title: \"Plan: two\""));
+    // each write was a step of its own
+    let mut text = w.text();
+    let mut steps = 0;
+    while w.app.undo.of(Path::new(NOTE)).undo(&mut text).is_some() {
+        steps += 1;
+    }
+    assert!(steps >= 2, "{steps}");
+    assert_eq!(text, text_of(OLD));
+}
+
+// spec: EDIT-180
+#[test]
+fn edit_180_a_list_adds_on_enter_and_on_comma_removes_with_the_cross_and_takes_the_last_back_on_backspace() {
+    let mut w = W::new("list", &[]);
+    w.click_text("Edit");
+    let at = w.at("add");
+    w.hl.click(&mut w.app, at, PointerButton::Primary);
+    w.type_text("b, c");
+    w.key(Key::Enter);
+    assert_eq!(w.unmoved(), text_of(OLD).replace("tags: [a]", "tags: [a, b, c]"), "a flow list stays a flow list");
+    // the field has the focus still: Backspace on an empty field takes the last chip back
+    w.key(Key::Backspace);
+    assert_eq!(w.unmoved(), text_of(OLD).replace("tags: [a]", "tags: [a, b]"));
+    // the cross of the first chip
+    let at = w.hl.text.iter().find(|(t, _)| t == "✕").map(|(_, p)| *p + eframe::egui::vec2(2.0, 4.0)).unwrap();
+    w.hl.click(&mut w.app, at, PointerButton::Primary);
+    assert_eq!(w.unmoved(), text_of(OLD).replace("tags: [a]", "tags: [b]"));
+}
+
+// spec: EDIT-180
+#[test]
+fn edit_180_a_note_with_an_open_conflict_or_that_could_not_be_read_is_not_written_and_says_so() {
+    let mut w = W::new("conflict", &[("Props (conflict 2026-11-21 1424).md", "# Other\n")]);
+    w.click_text("Edit");
+    w.click("done");
+    assert!(w.toasted(), "the hint");
+    w.hl.frames(&mut w.app, 10);
+    assert_eq!(w.text(), text_of(OLD));
+    assert_eq!(w.file(), text_of(OLD));
+    assert!(w.app.undo.of(Path::new(NOTE)).undo(&mut text_of(OLD)).is_none(), "no step");
+    // a note that was read wrongly is never written
+    let mut w = W::new("unreadable", &[]);
+    w.app.notes.get_mut(Path::new(NOTE)).unwrap().unreadable = Some("no access".into());
+    w.app.set_property(Path::new(NOTE), "done", &Value::Checkbox(true));
+    assert_eq!(w.text(), text_of(OLD));
+    assert!(w.toasted());
+    // and a note that changed since the card was drawn is changed by the new text only
+    w.app.notes.get_mut(Path::new(NOTE)).unwrap().unreadable = None;
+    w.app.set_property(Path::new(NOTE), "done", &Value::Checkbox(false));
+    assert_eq!(w.text(), text_of(OLD), "the same value writes nothing");
+}
