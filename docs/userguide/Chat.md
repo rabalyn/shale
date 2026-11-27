@@ -92,6 +92,7 @@ already written stay. Nothing is written before the consent.
   [[Publishing a vault|publishing]]: "all notes" leaves them out unless "chats" is ticked.
 - **Search**: the notes are found by the search of the vault, also by their properties
   (`type:chat-archive room:Development`). **Search messages** in the **⋯** menu looks through the messages
-  this window has loaded (nothing is indexed on disk).
+  this window has loaded (nothing is indexed on disk). The search of everything (Ctrl+Shift+F, Space f g) lists these
 
+  messages too, as the source **Chat** (prefix `c:`, fields `from:` and `in:`); a click opens the room.
 Related: [[Settings reference]] lists what Settings → Matrix keeps.

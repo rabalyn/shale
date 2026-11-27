@@ -617,10 +617,10 @@ Every layer of every system as a picture is in [KEYMAP.md](KEYMAP.md); the same 
   this tab showed just before, and again to come back, like vim's alternate file. Space is the
   leader key of its own list in the Keybindings tab; **Space f f** (and Space f g) work in every main view, not only in normal mode: the editor in normal mode, the reading view, mail, calendar, Feeds, tasks, graph; not while a text field has the keyboard, under a dialog or in a drawing (scope "Main views" of the Keybindings tab; in the mail view the mark of a message is **x**, Space is the leader); **Space f f** opens a window to find a file by its
   name (it never creates a note, unlike Ctrl+O); **Space f g** searches the text of notes, mail
-  and posts in one list grouped by source (`*` and `?` are wildcards); the vim keys themselves cannot be rebound.
+  and posts (and the chat messages the window has loaded) in one list grouped by source (`*` and `?` are wildcards); the vim keys themselves cannot be rebound.
 - **Choose the sources of the search** (the sidebar search, Ctrl+Shift+F, and `Space f g`): a prefix at the start of
-  the query limits it (`f:` notes, `m:` mail, `s:` posts, also combined: `fm:`), and a button per source with its
-  count (**Notes 12 · Mail 20+ · Posts 4**, a switched-off source is counted, in grey) lists only that source on a
+  the query limits it (`f:` notes, `m:` mail, `s:` posts, `c:` chat, also combined: `fm:`), and a button per source with its
+  count (**Notes 12 · Mail 20+ · Posts 4 · Chat 3**, a switched-off source is counted, in grey) lists only that source on a
   click (again: back), or goes in and out of the default selection on Shift+click. Tab / Shift+Tab step through the
   sources. The default selection is saved; the letters are in Settings → Search.
 - **Query language** (#597, user guide: *Search syntax*): the search over everything reads what you type as one language:
@@ -1414,7 +1414,8 @@ key or a passphrase, never looks a key up on the network by itself, and tells yo
   `Chat/<account>/<room>/YYYY-MM.md`, appended as messages arrive, edits and deletions changing the message in place.
   Nothing is written before you type the same consent as for decrypted mail (once per account, Settings → Matrix, where it
   is withdrawn and the folder is set). The notes are found by the normal search (`type:chat-messages`, `network:matrix`), and
-  **Search messages** in the ⋯ menu searches what is loaded, in memory only; the notes are private for a published site.
+  **Search messages** in the ⋯ menu searches what is loaded, in memory only, and so do the sidebar search and the picker
+  (a fourth source Chat: prefix `c:`, fields `from:` and `in:`; a click opens the room, #775); the notes are private for a published site.
 - Open tabs come back with the others after a restart (CHAT-111). Try it without an account:
   `shale --screenshot out.png --view chat` (also `chat-rooms`, `chat-thread`).
 

@@ -293,7 +293,7 @@ fn chat_413_archived_messages_are_found_by_the_search_of_the_vault_with_their_fr
     let vault = s.app.vault.as_ref().unwrap();
     let snap = Snapshot::of(vault);
     let found = |q: &str| -> Vec<std::path::PathBuf> {
-        let r = search_in(&snap, None, None, &Query::picker(q), &std::sync::atomic::AtomicBool::new(false)).unwrap();
+        let r = search_in(&snap, None, None, None, &Query::picker(q), &std::sync::atomic::AtomicBool::new(false)).unwrap();
         r.hits
             .iter()
             .filter_map(|h| match &h.action {
