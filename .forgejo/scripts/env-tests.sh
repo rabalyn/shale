@@ -8,7 +8,7 @@
 #       prints the suites the change from <base> to <head> needs, space separated (empty: none):
 #       `smb_fuse_env` for `src/netshare_env_tests.rs`, `src/fsutil.rs`, `src/vault.rs` and `tests/smb-env/` (NET-018),
 #       `calendar::env_tests` for `src/calendar/` and `tests/caldav-env/`, `mail_env` for `src/mail*` and
-#       `tests/mail-env/`, `tex_env` for `src/pdf/tex`, `assets/tex/` and `tests/tex-env/`, `extension_env` for `extension/` and
+#       `tests/mail-env/`, `tex_env` for `src/pdf/tex`, `assets/tex/` and `tests/tex-env/`, `extension_env` for `extension/`, `scripts/extension-crx.mjs` and
 #       `tests/ext-env/` (the Playwright tests of the browser extension, CLIP-016 to CLIP-031, in the pinned image with no network:
 #       `run` calls `tests/ext-env/ext-env.sh setup`, which fetches the image and the one npm package on the first run only, then
 #       `ext-suite`), not part of the "all" of the CI (the Forgejo runner has not been tried with the Chromium of the image; land.sh runs it
@@ -88,7 +88,7 @@ case "${1:-}" in
     if printf '%s\n' "$files" | grep -Eq '^(src/pdf/tex|assets/tex/|tests/tex-env/)'; then out="$out tex_env"; fi
     if printf '%s\n' "$files" | grep -Eq '^(src/gitsync/wizard/|src/gitsync/credentials\.rs|src/gitsync/lfs\.rs|src/site_export/publish|tests/forgejo-env/|tests/askpass)'; then out="$out forgejo_env"; fi
     if printf '%s\n' "$files" | grep -Eq '^(src/netshare_env_tests\.rs|src/fsutil\.rs|src/vault\.rs|tests/smb-env/)'; then out="$out smb_fuse_env"; fi
-    if printf '%s\n' "$files" | grep -Eq '^(extension/|tests/ext-env/)'; then out="$out extension_env"; fi
+    if printf '%s\n' "$files" | grep -Eq '^(extension/|tests/ext-env/|scripts/extension-crx\.mjs)'; then out="$out extension_env"; fi
     echo "${out# }"
     ;;
 

@@ -256,6 +256,22 @@ size_report() {
 
 # tag_and_push <kind: check|release> <version> <issue|""> <dry-run: yes|no>
 # The whole run of FORGE-013 / FORGE-014 once the version is known.
+# extension_version_check <commit>: the web clipper extension (extension/) has a higher manifest version than in the last
+# release when it changed since then (BUILD-049, #620): a store takes an upload only under a new version, and a release
+# carries the packages of the extension. Nothing to check without an earlier release or an extension in it.
+extension_version_check() {
+  local main=$1 last old new
+  last=$(last_release)
+  [ -n "$last" ] || return 0
+  git cat-file -e "refs/tags/v$last:extension/manifest.json" 2>/dev/null || return 0
+  git cat-file -e "$main:extension/manifest.json" 2>/dev/null || return 0
+  git diff --quiet "refs/tags/v$last" "$main" -- extension && return 0
+  old=$(git show "refs/tags/v$last:extension/manifest.json" | sed -n 's/^  "version": "\(.*\)",$/\1/p' | head -1)
+  new=$(git show "$main:extension/manifest.json" | sed -n 's/^  "version": "\(.*\)",$/\1/p' | head -1)
+  [ "$old" != "$new" ] && [ "$(printf '%s\n%s\n' "$old" "$new" | sort -V | tail -n 1)" = "$new" ] && return 0
+  die "the extension changed since v$last but its version in extension/manifest.json is $new (v$last had $old): raise it, a store takes an upload only with a higher version"
+}
+
 tag_and_push() {
   local kind=$1 v=$2 issue=$3 dry=$4 tag="v$2" common wt branch base bump_commit merge tip msg note bench_rc
   is_semver "$v" || die "$v is not a semver version (x.y.z or x.y.z-rc.n)"
@@ -288,6 +304,7 @@ tag_and_push() {
     fi
   fi
   has_entries "$main" || die "$NEEDS_UPDATE ([Unreleased] and docs/changelog-pending/ are empty)"
+  if [ "$kind" = release ]; then extension_version_check "$main"; fi
   echo "$kind tag: $tag"
   if [ "$dry" = yes ]; then
     echo "(--dry-run: nothing was changed)"

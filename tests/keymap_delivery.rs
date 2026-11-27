@@ -40,10 +40,10 @@ fn build_046_the_pages_workflow_deploys_the_checked_in_page_with_pinned_actions_
 fn build_047_every_release_carries_the_keymap_page_with_its_checksum_and_attestation() {
     let gh = read(".github/workflows/build.yml");
     assert!(gh.contains(r#"KEYMAP="shale-keymap-${LABEL}.html""#) && gh.contains(r#"cp docs/keymap/index.html "release/$KEYMAP""#), "the page is not versioned");
-    assert!(gh.contains(r#"for f in "$ASSET" "$GUIDE" "$PDF" "$KEYMAP"; do sha256sum"#), "the page has no checked .sha256 file");
+    assert!(gh.contains(r#"for f in "$ASSET" "$GUIDE" "$PDF" "$KEYMAP" "$EXT_CHROMIUM" "$EXT_FIREFOX"; do sha256sum"#), "the page has no checked .sha256 file");
     assert!(gh.contains(r#"echo "keymap=shale-keymap-${LABEL}.html" >> "$GITHUB_OUTPUT""#), "its name is not passed on to the release job");
     assert!(gh.contains("outputs.pdf }} ${{ steps.files.outputs.keymap }}"), "the release job does not check the file");
-    assert!(gh.contains(r#"test "$(ls | wc -l)" = 12"#), "the release holds twelve files");
+    assert!(gh.contains(r#"test "$(ls | wc -l)" = 16"#), "the release holds sixteen files (BUILD-048 added the extension packages)");
     assert!(gh.contains("release/${{ steps.files.outputs.keymap }}\n") && gh.contains("release/${{ steps.files.outputs.keymap }}.sha256\n"), "the page and its checksum are not attested");
     assert!(gh.contains(r#""$KEYMAP" "$KEYMAP.sha256"; do"#), "the page and its checksum are not verified against the attestation");
     assert_eq!(gh.matches("KEYMAP: ${{ steps.files.outputs.keymap }}").count(), 2, "the verify and publish steps do not know the page");

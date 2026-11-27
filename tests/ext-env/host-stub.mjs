@@ -24,9 +24,10 @@ process.stdin.on("data", (chunk) => {
 function answer(message) {
   appendFileSync(join(dir, "received.jsonl"), JSON.stringify({ caller: process.argv.slice(2), message }) + "\n");
   const file = join(dir, "reply.json");
-  const reply = existsSync(file)
-    ? JSON.parse(readFileSync(file, "utf8"))
-    : { ok: true, target: { vault: "Test vault", vault_id: "0".repeat(32), folder: "webclipper", missing: false }, rev: 0, show_import_dialog: true };
+  const fallback = { ok: true, target: { vault: "Test vault", vault_id: "0".repeat(32), folder: "webclipper", missing: false }, rev: 0, show_import_dialog: true };
+  // a hello also carries the known vaults (CLIP-074)
+  if (message.type === "hello") fallback.vaults = [{ id: "0".repeat(32), name: "Test vault" }, { id: "1".repeat(32), name: "Second vault" }];
+  const reply = existsSync(file) ? JSON.parse(readFileSync(file, "utf8")) : fallback;
   const body = Buffer.from(JSON.stringify(reply));
   const head = Buffer.alloc(4);
   head.writeUInt32LE(body.length, 0);

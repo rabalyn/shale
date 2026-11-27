@@ -122,13 +122,14 @@ export async function launch({ images = "readable", host = true, pageOrigin }) {
   const profile = join(root, "profile");
   const hostDir = join(root, "host");
   mkdirSync(hostDir);
-  if (host) {
+  const installHost = () => {
     mkdirSync(join(profile, "NativeMessagingHosts"), { recursive: true });
     writeFileSync(
       join(profile, "NativeMessagingHosts", `${HOST_NAME}.json`),
       JSON.stringify({ name: HOST_NAME, description: "test stand-in", path: join(here, "host-stub.mjs"), type: "stdio", allowed_origins: [`chrome-extension://${id}/`] }),
     );
-  }
+  };
+  if (host) installHost();
   const context = await chromium.launchPersistentContext(profile, {
     channel: "chromium",
     headless: true,
@@ -139,13 +140,28 @@ export async function launch({ images = "readable", host = true, pageOrigin }) {
   const loaded = new URL(worker.url()).host;
   if (loaded !== id) throw new Error(`the extension has ID ${loaded}, the key of its manifest says ${id}`);
 
-  const received = () => {
+  // "all" is the person's choice of the mode "all images" on the settings page, with the permission of the manifest copy
+  if (images === "all") await worker.evaluate(() => kvSet("mode", "all"));
+
+  const all = () => {
     try {
       return readFileSync(join(hostDir, "received.jsonl"), "utf8").trim().split("\n").filter(Boolean).map((l) => JSON.parse(l));
     } catch (e) {
       return [];
     }
   };
+  // the popup and the settings page ask `hello` on their own (CLIP-060): `received` is what the tests of a save count,
+  // `hellos` the greetings
+  const received = () => all().filter((r) => r.message.type !== "hello");
+  const hellos = () => all().filter((r) => r.message.type === "hello");
+
+  // an extension that is just installed opens its settings page (CLIP-050): `firstTab` is that tab. It stays open (a
+  // browser that has closed it sends no cookie of a test to a second site any more); its `hello` is not a clip
+  let firstTab = null;
+  for (let i = 0; i < 100 && !firstTab; i++) {
+    firstTab = context.pages().find((p) => p.url().startsWith(`chrome-extension://${id}/settings.html`)) || null;
+    if (!firstTab) await new Promise((resolve) => setTimeout(resolve, 50));
+  }
   const tabId = (page) => worker.evaluate(async (url) => (await chrome.tabs.query({})).find((t) => t.url === url).id, page.url());
 
   return {
@@ -153,6 +169,9 @@ export async function launch({ images = "readable", host = true, pageOrigin }) {
     worker,
     id,
     received,
+    hellos,
+    firstTab,
+    installHost,
     setReply: (reply) => writeFileSync(join(hostDir, "reply.json"), JSON.stringify(reply)),
     tabId,
     /** The walker's result for a page, through the same injection a save uses. */

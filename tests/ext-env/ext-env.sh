@@ -17,6 +17,8 @@ set -eu
 cd "$(dirname "$0")"
 here=$(pwd)
 extension=$(cd ../../extension && pwd)
+# the script that makes the signed CRX (BUILD-048): its test needs no browser, only node
+crx=$(cd ../../scripts && pwd)/extension-crx.mjs
 
 ENGINE=${SHALE_EXT_ENV_ENGINE:-podman}
 # the image, pinned by the digest of its manifest list (both architectures), and the version of playwright-core that
@@ -33,8 +35,8 @@ image_there() { "$ENGINE" image exists "$IMAGE" 2>/dev/null || "$ENGINE" image i
 in_image() {
   net=$1; shift
   "$ENGINE" run --rm --init --network "$net" --shm-size=1g \
-    -v "$here:/work:ro,Z" -v "$extension:/extension:ro,Z" -w /work \
-    -e SHALE_EXTENSION_DIR=/extension \
+    -v "$here:/work:ro,Z" -v "$extension:/extension:ro,Z" -v "$crx:/crx/extension-crx.mjs:ro,Z" -w /work \
+    -e SHALE_EXTENSION_DIR=/extension -e SHALE_CRX_SCRIPT=/crx/extension-crx.mjs \
     "$IMAGE" "$@"
 }
 

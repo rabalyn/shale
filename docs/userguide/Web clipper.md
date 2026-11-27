@@ -1,0 +1,72 @@
+Save the web page you are reading, or just your selection, as a note in your vault, from a browser extension. Back to [[Start here]].
+
+![[clipper-settings.png]]
+
+# What it does
+
+- You click the toolbar button of the extension (or an entry of the page's context menu) and the page, or the text you selected, arrives in Shale as a Markdown note with its pictures. Shale does not have to be running: the page waits in a folder on this computer and is imported when Shale starts (see [[Background work]] for the "Importing saved web pages…" task).
+- Nothing leaves your computer. The extension has no server: it hands the page to the Shale program on this computer through the browser's own way of talking to local programs (native messaging).
+- It works in Firefox and in Chromium-based browsers (Chrome, Chromium, Brave, Edge, Vivaldi). It reads a page only after you click, never in the background.
+
+# Installing it
+
+Two parts, both needed:
+
+1. **The extension.** Each release has two packages, `shale-web-clipper-<version>-chromium.zip` (Chrome, Chromium, Brave, Edge, Vivaldi) and `shale-web-clipper-<version>-firefox.zip`; the store listings are the way to install it when they exist. Without a listing: in a Chromium browser unzip the package, open the extensions page, turn on developer mode and choose **Load unpacked**; in Firefox open `about:debugging`, **This Firefox**, **Load Temporary Add-on** (Firefox forgets it when it quits). When it is installed, the extension opens its own settings page.
+2. **The integration in Shale.** In **Settings → Import**, under **Browsers for the web clipper**, tick the browser. Shale writes one small file that lets that browser start Shale for the extension; nothing else changes, and unticking removes it. After moving or updating Shale, press **Update** next to the browser. On Windows Shale also writes a registry entry; Vivaldi reads the one of Chrome, so tick Chrome there.
+
+The extension's settings page says **Shale connected** when it can reach Shale, and otherwise says what to do (usually: tick the browser in Settings → Import).
+
+# The four entries
+
+The toolbar popup and the context menu have the same four entries:
+
+- **Save page to vault** and **Save selection to vault**: the note is written at once, or shows the Import dialog, as you chose for the vault (see below).
+- **Save page to Shale with Import dialog** and **Save selection to Shale with Import dialog**: always opens the Import dialog (see [[Import]]), where you change the folder, the tags and the file name by hand. Cancelling it discards that clip.
+
+The popup shows where a save goes ("Saves to Notes, folder webclipper") and what **Save to vault** will do. The first clip that arrives for a vault asks once whether to show the Import dialog for it; each vault keeps its own answer (**Settings → Import → Web clipper → Show the Import dialog**).
+
+**Firefox and Chrome differ in the context menu.** The two selection entries are greyed out in Firefox while nothing is selected, and hidden in Chromium-based browsers, which cannot grey an entry.
+
+# Where clips go
+
+**Settings → Import → Web clipper** has the **clip vault** (one of the vaults Shale knows) and the **clip folder** in it (`webclipper` unless you change it; it is never the top folder of the vault). It is a setting of this computer and is never written into a vault. The extension only shows what Shale says and can ask for a change on its settings page ("requested, Shale applies it when it runs"). A vault that Shale forgot stays the target and is shown as **missing**; clips wait until you pick another vault or open it again.
+
+# What a clip contains
+
+![[web-clip-note.png]]
+
+- The note starts with properties: `type: web-clip`, the address of the page (without its fragment and without query parameters that look like a token or a password), its title, the date and time, and `selection: true` for a selection. Then the title as a heading and the text.
+- **Kept:** headings, paragraphs, links, lists, tables, code, quotes, bold and italic, line breaks, rules and pictures with their alt text. A video becomes its title, a link and its poster picture; the video file is never fetched.
+- **Left out, always:** scripts, styles, frames, forms, text fields and everything typed into them (a password never leaves the browser), text that the page hides, and everything that is not on the list. A link that is not `http`, `https` or `mailto` becomes plain text, and the text of the page cannot add Markdown or wiki-link syntax of its own.
+- **Pictures** are checked and written again by Shale into the media folder under a name made from the picture's content; SVG is never taken, a picture over 10 MB (or 40 MB for the whole page) stays a link. A picture that fails any check stays a link and the rest of the clip is saved.
+- Shale itself never fetches anything from the page's site when it imports.
+
+# Two image modes
+
+Chosen on the extension's settings page, kept in the browser, never sent to Shale:
+
+- **Readable images only** (the start value): pictures the extension can read without a special permission (the page's own, pictures the other site allows, pictures embedded in the page) are saved into your vault; every other picture stays a link.
+- **All images**: the extension also fetches the pictures that the page showed, with your cookies, so pictures behind a login and on other sites are saved as well. The browser asks you for the permission to access all websites when you choose it; if you say no, the mode stays on readable images. You can take the permission back in the browser (Firefox: the add-on manager), and each save checks it again and uses readable images only when it is gone.
+
+# What affects the result
+
+- **Login state.** You save what your browser shows, so a page behind a login is saved as you see it; its pictures need the **All images** mode.
+- **Lazy-loaded images.** A picture the page has not loaded yet (it waits until you scroll to it) is not saved: scroll through the page first.
+- **Content from other sites.** Without **All images**, a picture from another site that does not allow it stays a link.
+
+# Known limits
+
+- Frames from another site (iframes), `canvas` drawings and closed shadow roots are not saved.
+- Browsers installed as **Flatpak** cannot reach Shale (a limit of the browser's sandbox), so the clipper does not work with them; Settings → Import says so next to such a browser. **Firefox as a Snap** works through the desktop portal after you turn on `widget.use-xdg-desktop-portal.native-messaging` in `about:config` and restart Firefox; other Snap browsers are not tested.
+- Form fields are never saved, but a keypad that shows its digits as ordinary text in a `<span>` is saved like any other visible text: do not clip a page that shows a code you must keep private.
+- A clip that is too large for the browser's way of talking to Shale (64 MB) is sent without its pictures; a page that is larger still is refused.
+- The spool folder holds at most 100 waiting clips; a clip over that limit is refused and the extension says so.
+
+# Paste a web page as Markdown
+
+Without the extension: copy a selection in a browser, then use the action **Paste as Markdown** (**Settings → Keybindings**, no key at first) in the editor. It uses the same list of kept elements; nothing is fetched and a picture stays a link (an embedded `data:` picture is saved). See [[Editor]].
+
+# Settings and keys
+
+The keys `clipper.vault`, `clipper.folder`, `clipper.rev` and the vault key `clipper.show_import_dialog` are in the [[Settings reference]]. The tick boxes are in **Settings → Import**.

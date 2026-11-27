@@ -36,11 +36,13 @@ After `setup`, `test` and `lint` run with `--network none`.
 The toolbar button and the browser's context menu cannot be clicked from Playwright, and a click is what gives an extension a tab
 (`activeTab`). So `lib.mjs` starts Chromium (new headless, `--load-extension`) with a **copy** of the manifest that adds `host_permissions`:
 the page's own origin for "no all-sites permission" (CLIP-041), `<all_urls>` for "all sites" (CLIP-042). Nothing else of the extension is
-changed. A save is then pressed in the popup page opened in a tab of its own (`popup.html?tab=<id>`), or through the handler of the menu
+changed (with `images: "all"` the mode of the extension is "all images" too). The tab that the install opens (CLIP-050) is `ext.firstTab` and stays open; the `hello` that the settings page and the popup send
+(CLIP-060) is not counted by `ext.received()` (clips and `set_target` only), `ext.hellos()` lists them, and `ext.installHost()` installs the stand-in host later in a test.
+The stand-in host answers every message with `reply.json` when that file is there (`ext.setReply`). A save is then pressed in the popup page opened in a tab of its own (`popup.html?tab=<id>`), or through the handler of the menu
 (`handleMenuClick`), or the walker is run through the same injection a save uses (`ext.capture`). The native-messaging manifest of the
 stand-in sits in the profile folder of the browser, for the extension's fixed ID (so the test also proves the `key` in the manifest gives that ID).
 
-What this does not check, and is tested by hand: Firefox (Playwright's Firefox cannot load an extension; CLIP-021), the browser's own context menu
+What this does not check, and is tested by hand: the browser's own permission prompt for "all sites" (a test grants it through the manifest copy, or stubs `permissions.request` to deny, CLIP-052) and the revoking of it in the browser (CLIP-054 starts a browser that never had it), Firefox (Playwright's Firefox cannot load an extension; CLIP-021), the browser's own context menu
 (CLIP-019, CLIP-022), the toolbar button, and the real store listings.
 
 ## The test pages (`pages/`)

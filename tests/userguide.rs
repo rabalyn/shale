@@ -406,3 +406,60 @@ fn edit_162_the_guide_explains_the_custom_types_and_the_settings_reference_lists
     assert!(note("Settings reference.md").contains("`callout_types`") && note("Settings reference.md").contains("[[Callouts#Your own types]]"));
     assert!(link_targets(&note("Vault settings.md")).iter().any(|t| t == "Callouts"));
 }
+
+// spec: CLIP-069
+#[test]
+fn clip_069_the_guide_has_a_web_clipper_note_with_its_pictures_and_the_settings_reference_lists_the_keys() {
+    let note = fs::read_to_string(guide().join("Web clipper.md")).unwrap();
+    for part in [
+        "Installing it",
+        "Browsers for the web clipper",
+        "Readable images only",
+        "All images",
+        "Where clips go",
+        "clip vault",
+        "clip folder",
+        "What a clip contains",
+        "Left out, always",
+        "Firefox and Chrome differ in the context menu",
+        "greyed out in Firefox",
+        "hidden in Chromium-based browsers",
+        "Save page to Shale with Import dialog",
+        "Show the Import dialog",
+        "Paste as Markdown",
+        "![[clipper-settings.png]]",
+        "![[web-clip-note.png]]",
+    ] {
+        assert!(note.contains(part), "the note Web clipper says {part:?}");
+    }
+    // linked from where people start, from the notes it builds on, and by the glossary
+    for from in ["Start here.md", "Import.md", "Background work.md", "Glossary.md", "Settings reference.md"] {
+        assert!(link_targets(&fs::read_to_string(guide().join(from)).unwrap()).iter().any(|t| t == "Web clipper"), "{from} links the note Web clipper");
+    }
+    // the settings reference lists the clip target, its revision and the per-vault setting
+    let reference = fs::read_to_string(guide().join("Settings reference.md")).unwrap();
+    for key in ["`clipper.vault`", "`clipper.folder`", "`clipper.rev`", "`clipper.show_import_dialog`", "Browsers for the web clipper"] {
+        assert!(reference.contains(key), "the settings reference lists {key}");
+    }
+    // the pictures: their files, their recipes and FEATURES.md show them
+    let recipes = fs::read_to_string(root().join("docs/screenshots/recipes.conf")).unwrap();
+    let features = fs::read_to_string(root().join("docs/FEATURES.md")).unwrap();
+    for picture in ["clipper-settings", "web-clip-note"] {
+        assert!(guide().join(format!("z_media/screenshots/{picture}.png")).is_file(), "the picture {picture}.png");
+        assert!(recipes.contains(&format!("[{picture}]")), "a recipe makes {picture}");
+        assert!(features.contains(&format!("screenshots/{picture}.png")), "FEATURES shows {picture}");
+    }
+}
+
+// spec: CLIP-070
+#[test]
+fn clip_070_the_known_limits_are_in_the_guide_and_on_the_settings_page_of_the_extension() {
+    let note = fs::read_to_string(guide().join("Web clipper.md")).unwrap();
+    let page = fs::read_to_string(root().join("extension/settings.html")).unwrap();
+    for limit in ["iframes", "canvas", "closed shadow roots", "Flatpak", "Snap", "keypad that shows its digits as ordinary text", "Form fields are never saved"] {
+        assert!(note.contains(limit), "the guide names the limit {limit:?}");
+        assert!(page.contains(limit), "the settings page names the limit {limit:?}");
+    }
+    // the way to make Firefox as a Snap work is in the guide (the preference), the page only says that it works
+    assert!(note.contains("widget.use-xdg-desktop-portal.native-messaging"));
+}
