@@ -23,7 +23,7 @@ pub(crate) const PASSWORD: &str = "shale-forgejo-test-1";
 pub(crate) const PASSPHRASE: &str = "correct horse battery staple";
 
 pub(crate) fn server() -> Server {
-    Server { kind: Kind::Forgejo, scheme: "http".into(), host: format!("127.0.0.1:{PORT}") }
+    Server { kind: Kind::Forgejo, scheme: "http".into(), host: format!("127.0.0.1:{PORT}"), ssh_port: None }
 }
 
 /// The Shale executable that cargo built for the tests: a bin target is built in a folder above the
@@ -169,7 +169,7 @@ fn forgejo_env_a_wrong_token_a_missing_repository_and_no_server_are_told_in_plai
 
     // no server: a port nothing listens on
     let closed = closed_port();
-    let dead = Server { kind: Kind::Forgejo, scheme: "http".into(), host: format!("127.0.0.1:{}", closed.port) };
+    let dead = Server { kind: Kind::Forgejo, scheme: "http".into(), host: format!("127.0.0.1:{}", closed.port), ssh_port: None };
     let v5 = st.vault("dead");
     let err = connect_and_inspect(&st.git, &v5, &dead.https_remote("shale", "shale", "x"), super::Ssh::default(), &st.root.join("history"), &TreeLock::default(), &crate::busy::Cancel::default()).unwrap_err();
     assert_eq!(err, Problem::NoNetwork.words(), "{err}");
@@ -322,6 +322,10 @@ fn forgejo_env_ssh_a_host_that_was_not_confirmed_and_a_host_with_a_changed_key_a
     git.env.push(("GIT_SSH_COMMAND".into(), ssh::ssh_command(Some(&key), Some(&known_hosts)).unwrap().into()));
     let host = hostkey::host_of(&url).unwrap();
     assert_eq!(host, Host { name: "127.0.0.1".into(), port: Some(SSH_PORT) });
+    // the wizard reads the address and builds the same remote again, with the port (#791)
+    let parsed = super::provider::parse(&url, super::provider::Kind::Forgejo).unwrap();
+    let name = url.rsplit('/').next().unwrap().trim_end_matches(".git");
+    assert_eq!(parsed.server.ssh_remote("shale", name), url);
     let v = st.connected(&git, "v", &url);
     let told = |git: &Git| {
         let raw = test_sync::inspect(git, &v).unwrap_err();

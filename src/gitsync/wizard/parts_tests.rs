@@ -11,7 +11,27 @@ use crate::secret::Secret;
 use std::path::Path;
 
 fn server(kind: Kind, host: &str, scheme: &str) -> Server {
-    Server { kind, scheme: scheme.into(), host: host.into() }
+    Server { kind, scheme: scheme.into(), host: host.into(), ssh_port: None }
+}
+
+// spec: SYNC-084
+#[test]
+fn sync_084_the_ssh_port_of_a_typed_address_is_kept_in_the_remote_the_wizard_builds() {
+    use super::hostkey::{host_of, Host};
+    let p = provider::parse("ssh://git@127.0.0.1:2222/ada/notes.git", Kind::Forgejo).unwrap();
+    assert_eq!((p.server.host.as_str(), p.server.ssh_port, p.repo.clone(), p.ssh), ("127.0.0.1", Some(2222), Some(("ada".into(), "notes".into())), true));
+    let remote = p.server.ssh_remote("ada", "notes");
+    assert_eq!(remote, "ssh://git@127.0.0.1:2222/ada/notes.git");
+    assert_eq!(host_of(&remote), Some(Host { name: "127.0.0.1".into(), port: Some(2222) }), "the host question names the port");
+    assert_eq!(super::remote_for(&p.server, super::Method::Ssh, "ada", "ada", "notes"), remote);
+    // no port, port 22 and the `git@host:path` form keep the short address
+    for text in ["ssh://git@git.example.org/ada/notes.git", "ssh://git@git.example.org:22/ada/notes.git", "git@git.example.org:ada/notes.git"] {
+        let p = provider::parse(text, Kind::Forgejo).unwrap();
+        assert_eq!((p.server.ssh_remote("ada", "notes"), p.repo), ("git@git.example.org:ada/notes.git".to_string(), Some(("ada".into(), "notes".into()))), "{text}");
+    }
+    // a port that is no number is told, an address of a web server has no SSH port
+    assert!(provider::parse("ssh://git@git.example.org:abc/ada/notes.git", Kind::Forgejo).is_err());
+    assert_eq!(provider::parse("https://git.example.org:8443/ada/notes", Kind::Forgejo).unwrap().server.ssh_remote("ada", "notes"), "git@git.example.org:ada/notes.git");
 }
 
 // spec: SYNC-051
