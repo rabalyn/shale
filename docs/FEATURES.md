@@ -1593,6 +1593,7 @@ key or a passphrase, never looks a key up on the network by itself, and tells yo
 - **More commands** (CLI-025, CLI-027, CLI-031 to CLI-033, CLI-036): `import files <files…> --folder <f> [--tag <t>]`,
   `vault check --fix`, `update install`, `mail fetch [<account>]`, `export docx <note> -o <file>` and
   `completions <bash|zsh|fish|powershell>`; `--web-images` on the three exports includes images from the web (off by default).
+  `shale status` says what the running Shale is doing.
 - **Streams and codes**: the result is on stdout; progress, warnings and errors on stderr (`-q` silences progress and warnings);
   `--json` prints one document (`{"result": {…}}` or `{"error": {…}}`). Exit codes: 0 done, 1 failed, 2 usage, 3 partly done
   (`vault check` with findings), 4 needs a sign-in, 5 no running Shale, 6 busy, 7 refused (`update check` with
@@ -1603,9 +1604,18 @@ key or a passphrase, never looks a key up on the network by itself, and tells yo
 - **A running Shale** (CLI-011, CLI-013, CLI-015, CLI-016; `--instance start` opens the window when none runs, #754; the setting **Start Shale when I log in**, CFG-090): the window listens on a socket only the same user can use (a Unix
   socket in `$XDG_RUNTIME_DIR/shale`, a named pipe on Windows; the TCP port of the second-start hand-over is gone). A second
   start, the web clipper's native host and the command line talk to it in JSON-RPC lines. `--instance require` needs a
-  running Shale (exit 5 otherwise), `never` ignores it, `auto` uses the vault it has open. A vault has a lock in the data
-  folder: the window holds it while the vault is open, `sync now` takes it alone (exit 6, or `--wait`), and a window that
-  opens a vault in the middle of such a sync waits for it.
+  running Shale (exit 5 otherwise) and sends every command to it, `never` ignores it, `auto` sends `mail fetch`,
+  `publish site` and `update install` to it, and `sync now` and `import files` when it has that vault open. A vault has a
+  lock in the data folder: the window holds it while the vault is open, a command that changes it from another process takes
+  it alone (exit 6, or `--wait`), and a window that opens a vault in the middle of such a sync waits for it.
+- **Commands in the window** (CLI-010, CLI-012, CLI-018, CLI-035; `shale status`, CLI-026): a command that goes to the window
+  saves unsaved typing first and runs as a task of the window (in the list of background work, with Cancel), in the window's
+  settings, git, vault and mail store and under its own locks; `sync now` is the window's own sync. It prints what it would
+  without a window, and Ctrl-C stops it there, too. `vault check --fix` is refused (exit 7): **Settings → Vault → Rename all**.
+  `shale status` shows the running Shale's version, vault and tasks.
+- **AI tools** (CLI-028 to CLI-030; the setting **Let AI tools use Shale (MCP)** in Settings → Vault, off by default):
+  `shale mcp` serves the commands as MCP tools over standard input and output (no network port). A tool that changes things is
+  confirmed in the Shale window each time (Allow or Deny), and refused when no window runs; the status bar shows "AI tool connected".
 
 ## Updates
 

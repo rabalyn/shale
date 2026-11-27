@@ -51,6 +51,7 @@ pub const ENTRIES: &[Entry] = &[
     e("vault.folder", Vault, "Vault folder", &["vault"], "open switch directory path"),
     e("vault.reopen_last", Vault, "Reopen the last vault at start", &["reopen_last_vault"], "start screen open last vault startup"),
     e("vault.autostart", Vault, "Start Shale when I log in", &[], "autostart login startup boot start-up session launch at login"),
+    e("vault.mcp", Vault, "Let AI tools use Shale (MCP)", &["mcp_enabled"], "mcp model context protocol ai agent claude assistant tools llm"),
     e("vault.system_file_dialog", Vault, "Use the system's file dialog", &["system_file_dialog"], "file picker folder chooser open dialog portal native browse new folder"),
     e("vault.close", Vault, "Close this vault", &[], "start screen"),
     e("vault.people_dir", Vault, "People folder", &[], "contacts people notes link [[p"),

@@ -7,14 +7,16 @@ mod export;
 mod import;
 pub mod lock;
 pub mod mail;
-mod sync;
+pub mod remote;
+mod status;
+pub mod sync;
 pub mod update;
 mod vault;
 
 use crate::busy::Cancel;
 use crate::cli::exit::Exit;
 use crate::cli::parse::{Global, Invocation};
-use crate::cli::vault::{absolute, resolve};
+use crate::cli::vault::{absolute, resolve, same_folder};
 use crate::config::Config;
 use crate::gitsync::Git;
 use crate::update::check::Source;
@@ -52,8 +54,24 @@ impl Env {
     pub fn real() -> Env {
         let config = crate::config::config_path().map(|p| Config::load_from(&p).0).unwrap_or_default();
         let git = crate::site_export::cli::device_git(config.git.choice);
+        Env::real_with(std::env::current_dir().unwrap_or_default(), config, git)
+    }
+}
+
+impl Env {
+    /// The world of a command that the running window runs (CLI-035): the settings and the git the window uses,
+    /// the vault it has open, the mail store it has open, and the folder the command was typed in.
+    pub fn of_window(cwd: PathBuf, config: Config, git: Git, data_dir: PathBuf, vault: Option<PathBuf>, mail_store: Option<std::sync::Arc<crate::mail::store::MailStore>>) -> Env {
+        let mut env = Env::real_with(cwd, config, git);
+        env.data_dir = data_dir;
+        env.running_vault = vault;
+        env.mail.store = mail_store;
+        env
+    }
+
+    fn real_with(cwd: PathBuf, config: Config, git: Git) -> Env {
         Env {
-            cwd: std::env::current_dir().unwrap_or_default(),
+            cwd,
             config,
             git,
             base: crate::device_local::default_base(),
@@ -75,6 +93,24 @@ pub struct Ctx<'a> {
     /// one line of progress (stderr, silenced by `-q`)
     pub say: &'a dyn Fn(&str),
     pub cancel: Cancel,
+    /// set in the window: what it holds itself (CLI-035), so that its own locks are no "busy"
+    pub window: Option<&'a remote::WindowHold>,
+}
+
+/// The vault lock, exclusive, held by a command (CLI-013). In the window it is the window's own lock converted, and goes
+/// back to shared when this ends.
+pub struct Exclusive {
+    lock: lock::VaultLock,
+    back_to_shared: bool,
+}
+
+impl Drop for Exclusive {
+    fn drop(&mut self) {
+        if self.back_to_shared {
+            // (a failure to take the shared lock back is not the command's)
+            let _ = self.lock.convert(true);
+        }
+    }
 }
 
 impl Ctx<'_> {
@@ -89,26 +125,51 @@ impl Ctx<'_> {
 
     /// The vault lock, exclusive (CLI-013): a window that has the vault open, or another command that changes it, holds it, and the
     /// command ends with exit 6, or with `--wait` waits for it.
-    pub fn exclusive_lock(&self, vault: &Path) -> Result<lock::VaultLock, Failure> {
+    ///
+    /// In the window (CLI-035) the vault that the window has open is not "busy" because of the window itself: its own
+    /// lock is converted for the command, and given back as shared at the end.
+    pub fn exclusive_lock(&self, vault: &Path) -> Result<Exclusive, Failure> {
         let lock_failed = |e: std::io::Error| Failure::failed(format!("the lock of the vault could not be taken: {e}"));
+        let busy = || Failure::new(Exit::Busy, format!("{} is in use: a Shale window has it open or another command of it runs. Use --wait to wait for it.", vault.display()));
+        if let Some((_, own)) = self.window.and_then(|w| w.vault.as_ref()).filter(|(root, _)| same_folder(root, vault)) {
+            let mut said = false;
+            loop {
+                if own.convert(false).map_err(lock_failed)? {
+                    return Ok(Exclusive { lock: own.handle().map_err(lock_failed)?, back_to_shared: true });
+                }
+                if !self.global.wait {
+                    return Err(busy());
+                }
+                if self.cancel.is_cancelled() {
+                    return Err(Failure::new(Exit::Interrupted, "interrupted while waiting for the vault"));
+                }
+                if !std::mem::replace(&mut said, true) {
+                    (self.say)("the vault is in use; waiting for it");
+                }
+                std::thread::sleep(std::time::Duration::from_millis(100));
+            }
+        }
         let mut lock = lock::VaultLock::acquire(&self.env.data_dir, vault, false, None).map_err(lock_failed)?;
         if lock.is_none() {
             if !self.global.wait {
-                return Err(Failure::new(Exit::Busy, format!("{} is in use: a Shale window has it open or another command of it runs. Use --wait to wait for it.", vault.display())));
+                return Err(busy());
             }
             (self.say)("the vault is in use; waiting for it");
             lock = lock::VaultLock::acquire_until_cancelled(&self.env.data_dir, vault, false, &self.cancel).map_err(lock_failed)?;
         }
-        lock.ok_or_else(|| Failure::new(Exit::Interrupted, "interrupted while waiting for the vault"))
+        lock.map(|lock| Exclusive { lock, back_to_shared: false }).ok_or_else(|| Failure::new(Exit::Interrupted, "interrupted while waiting for the vault"))
     }
 
     /// `instance.lock` of the user (CLI-014), for a command that changes per-user state (`what`: the mail store, the program). A
-    /// running Shale holds it: exit 6, or a wait with `--wait`. Until the command goes to the window (CLI-035) that is all there is.
-    pub fn instance_lock(&self, what: &str) -> Result<std::fs::File, Failure> {
+    /// running Shale holds it: exit 6, or a wait with `--wait`. A command that runs in the window has it: the window holds it.
+    pub fn instance_lock(&self, what: &str) -> Result<Option<std::fs::File>, Failure> {
+        if self.window.is_some() {
+            return Ok(None);
+        }
         let lock_failed = |e: std::io::Error| Failure::failed(format!("the lock of Shale could not be taken: {e}"));
         loop {
             if let Some(lock) = crate::instance::acquire(&self.env.data_dir, std::time::Duration::ZERO).map_err(lock_failed)? {
-                return Ok(lock);
+                return Ok(Some(lock));
             }
             if !self.global.wait {
                 return Err(Failure::new(Exit::Busy, format!("a Shale window is running: it holds {what}. Do it in the window, close it first, or use --wait to wait for it.")));
@@ -191,6 +252,7 @@ pub fn run(inv: &Invocation, ctx: &Ctx) -> Result<Outcome, Failure> {
         "update.install" => update::install(ctx),
         "sync.now" => sync::now(ctx),
         "sync.status" => sync::status(ctx),
+        "status" => status::status(ctx),
         other => Err(Failure::failed(format!("{other} has no action"))),
     }
 }
@@ -257,7 +319,67 @@ pub(crate) mod test_support {
             update_source: Source::github(),
             running_vault: None,
             installing: None,
-            mail: mail::MailWorld { root: cwd.join("mail"), factory: crate::mail::imap_sync::real_factory() },
+            mail: mail::MailWorld { root: cwd.join("mail"), factory: crate::mail::imap_sync::real_factory(), store: None },
+        }
+    }
+
+    /// A Shale window that runs what the command line sends it, as the real one does (CLI-035) but off any frame: the
+    /// core of the action in a task of its own busy registry, in the world of the folder the command was typed in.
+    pub struct FakeWindow {
+        handover: std::sync::Arc<std::sync::Mutex<crate::instance::Handover>>,
+        pub busy: crate::busy::Busy,
+        vault: std::sync::Arc<std::sync::Mutex<Option<PathBuf>>>,
+        ran: std::sync::Arc<std::sync::Mutex<Vec<String>>>,
+        stop: std::sync::Arc<std::sync::atomic::AtomicBool>,
+        thread: Option<std::thread::JoinHandle<()>>,
+    }
+
+    impl FakeWindow {
+        pub fn start(data: &Path) -> FakeWindow {
+            use std::sync::{atomic::Ordering, Arc, Mutex};
+            let handover = Arc::new(Mutex::new(crate::instance::listen(data).unwrap()));
+            let busy = crate::busy::Busy::default();
+            handover.lock().unwrap().attach_busy(&busy);
+            let (vault, ran, stop) = (Arc::new(Mutex::new(None::<PathBuf>)), Arc::new(Mutex::new(Vec::new())), Arc::new(std::sync::atomic::AtomicBool::new(false)));
+            let thread = {
+                let (handover, vault, ran, stop, busy) = (handover.clone(), vault.clone(), ran.clone(), stop.clone(), busy.clone());
+                std::thread::spawn(move || {
+                    let mut runs = remote::Runs::default();
+                    while !stop.load(Ordering::SeqCst) {
+                        let calls = handover.lock().unwrap().take_calls();
+                        for call in calls {
+                            ran.lock().unwrap().push(call.request.id.clone());
+                            let mut world = env(&call.request.cwd);
+                            world.running_vault = vault.lock().unwrap().clone();
+                            world.updates_off = true;
+                            runs.start(call, world, remote::WindowHold { vault: None }, &busy, || {});
+                        }
+                        runs.poll();
+                        std::thread::sleep(std::time::Duration::from_millis(5));
+                    }
+                })
+            };
+            FakeWindow { handover, busy, vault, ran, stop, thread: Some(thread) }
+        }
+
+        /// The vault this window has open (what `shale/hello` says).
+        pub fn set_vault(&self, vault: Option<&Path>) {
+            self.handover.lock().unwrap().set_vault(vault);
+            *self.vault.lock().unwrap() = vault.map(Path::to_path_buf);
+        }
+
+        /// The ids of the commands it was sent.
+        pub fn ran(&self) -> Vec<String> {
+            self.ran.lock().unwrap().clone()
+        }
+    }
+
+    impl Drop for FakeWindow {
+        fn drop(&mut self) {
+            self.stop.store(true, std::sync::atomic::Ordering::SeqCst);
+            if let Some(thread) = self.thread.take() {
+                let _ = thread.join();
+            }
         }
     }
 

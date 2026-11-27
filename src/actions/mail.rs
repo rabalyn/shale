@@ -11,17 +11,20 @@ use serde_json::json;
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{channel, RecvTimeoutError};
+use std::sync::Arc;
 use std::time::Duration;
 
 /// Where the mail of this device is kept and how an account connects (the real thing; a test hands over a pretend server).
 pub struct MailWorld {
     pub root: PathBuf,
     pub factory: ConnectorFactory,
+    /// the store that the window has open: a command in the window fetches into it and opens no second one (CLI-035)
+    pub store: Option<Arc<MailStore>>,
 }
 
 impl MailWorld {
     pub fn real() -> MailWorld {
-        MailWorld { root: crate::mail::store::default_root(), factory: imap_sync::real_factory() }
+        MailWorld { root: crate::mail::store::default_root(), factory: imap_sync::real_factory(), store: None }
     }
 }
 
@@ -41,7 +44,10 @@ pub fn fetch(inv: &Invocation, ctx: &Ctx) -> Result<Outcome, Failure> {
         return Err(Failure::failed(message));
     }
     let _lock = ctx.instance_lock("the mail store")?;
-    let store = MailStore::open(&ctx.env.mail.root).map_err(|e| Failure::failed(format!("could not open the mail store {}: {}", ctx.env.mail.root.display(), e.0)))?;
+    let store = match &ctx.env.mail.store {
+        Some(open) => open.clone(),
+        None => Arc::new(MailStore::open(&ctx.env.mail.root).map_err(|e| Failure::failed(format!("could not open the mail store {}: {}", ctx.env.mail.root.display(), e.0)))?),
+    };
     let (mut text, mut accounts, mut failed, mut added, mut signed_out) = (String::new(), Vec::new(), Vec::new(), 0, 0);
     for account in wanted {
         if ctx.cancel.is_cancelled() {
@@ -140,7 +146,7 @@ mod tests {
     fn world(d: &test_dir::TestDir, server: &FakeServer, ok: &'static str, accounts: &[&str]) -> crate::actions::Env {
         let mut e = env(d);
         e.config.mail_accounts = accounts.iter().map(|a| account(a)).collect();
-        e.mail = crate::actions::mail::MailWorld { root: d.join("mail"), factory: factory(server, ok) };
+        e.mail = crate::actions::mail::MailWorld { root: d.join("mail"), factory: factory(server, ok), store: None };
         e
     }
 

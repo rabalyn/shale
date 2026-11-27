@@ -46,6 +46,14 @@ impl ShaleApp {
                 crate::theme::hint(ui, why);
             }
         });
+        changed |= anchor(ui, "vault.mcp", |ui| {
+            let hover = "On: an AI tool that runs the command `shale mcp` can read and, with your OK, change things through Shale's commands (MCP, over standard input and output; no network port). Tools that change things ask you in this window each time. Off by default.";
+            let changed = crate::clickable::pointer(ui.checkbox(&mut self.cfg.mcp_enabled, "Let AI tools use Shale (MCP)")).on_hover_text(hover).changed();
+            if self.remote.mcp_clients() > 0 {
+                crate::theme::hint(ui, "An AI tool is connected.");
+            }
+            changed
+        });
         changed |= anchor(ui, "vault.system_file_dialog", |ui| {
             crate::clickable::pointer(ui.checkbox(&mut self.cfg.system_file_dialog, "Use the system's file dialog"))
                 .on_hover_text("On: choosing a file or folder opens the dialog of your system (the xdg-desktop-portal on Linux), which has its own shortcuts, search and New folder button. Off, or when there is none: Shale's own picker")

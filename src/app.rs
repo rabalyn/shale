@@ -214,6 +214,9 @@ mod outside_copy;
 mod property_edit;
 #[cfg(test)]
 mod property_edit_tests;
+mod remote;
+#[cfg(test)]
+mod remote_tests;
 pub(crate) use outside_copy::OUTSIDE_COPY;
 mod outside_open;
 pub mod panes;
@@ -613,6 +616,8 @@ pub struct ShaleApp {
     pub guide: crate::userguide::Places,
     /// paths that a second start of Shale hands over (DATA-015); none in tests and screenshots
     pub handover: Option<crate::instance::Handover>,
+    /// the commands of the command line that this window runs (CLI-035)
+    pub(crate) remote: remote::RemoteState,
     /// a close or switch of the vault that waits for the running sync (VAULT-036, VAULT-037)
     pub(crate) pending_leave: Option<vault_close::PendingLeave>,
     pub modal: Option<Modal>,
@@ -922,6 +927,7 @@ impl ShaleApp {
             word: Default::default(),
             guide: if persist { crate::userguide::Places::system() } else { crate::userguide::Places::none() },
             handover: None,
+            remote: Default::default(),
             pending_leave: None,
         };
         // the mail view's check of the index is a task of the window's registry (JOB-015)
@@ -3136,7 +3142,7 @@ impl ShaleApp {
     /// own keys (Enter, Tab, text, Esc, the key capture of the Keybindings tab) are no keymap
     /// action and are not affected.
     pub(crate) fn shortcuts_blocked(&self) -> bool {
-        self.modal.is_some() || self.repo_ask_shown() || self.publish_ask_shown()
+        self.modal.is_some() || self.repo_ask_shown() || self.publish_ask_shown() || self.remote_confirm_shown()
     }
 
     fn shortcuts(&mut self, ui: &Ui) {
@@ -3674,6 +3680,7 @@ impl ShaleApp {
         self.git_tick(&ctx);
         self.update_tick(&ctx);
         self.take_handover(&ctx);
+        self.remote_tick(&ctx);
         self.sync_tick(&ctx);
         self.publish_tick(&ctx);
         self.vault_leave_tick();

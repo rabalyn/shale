@@ -349,6 +349,8 @@ pub struct Config {
     pub new_notes_next_to_current: bool,
     /// Reopen the vault opened last at start (VAULT-006); off: the start screen shows every time.
     pub reopen_last_vault: bool,
+    /// AI tools may use Shale through `shale mcp` (CLI-029); off by default.
+    pub mcp_enabled: bool,
     /// Rewrite links in other notes when a note is renamed.
     pub update_links_on_rename: bool,
     /// Draw on a dark canvas.
@@ -539,6 +541,7 @@ impl Default for Config {
             ctrl_to_follow: false,
             new_notes_next_to_current: false,
             reopen_last_vault: true,
+            mcp_enabled: false,
             update_links_on_rename: true,
             dark_canvas: true,
             theme: ThemeCfg::default(),

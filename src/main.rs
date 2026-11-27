@@ -530,6 +530,16 @@ mod tests {
         assert!(at < main.find("eframe::run_native").expect("the window"), "hardened before the window opens");
     }
 
+    // spec: CLI-020
+    #[test]
+    fn cli_020_the_process_is_hardened_before_a_command_is_dispatched() {
+        let source = include_str!("main.rs");
+        let code = source.split("\nmod tests {").next().expect("the program part");
+        let main = &code[code.find("fn main() -> eframe::Result {").expect("main")..];
+        let hardened = main.find("secret::harden_process(").expect("main hardens the process");
+        assert!(hardened < main.find("cli::run(").expect("main dispatches the commands"), "a command (mail fetch, MCP) reads secrets: the hardening comes first");
+    }
+
     // spec: UPD-019
     #[test]
     fn upd_019_restarted_is_a_flag_that_changes_nothing_else() {

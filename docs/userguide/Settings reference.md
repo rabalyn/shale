@@ -150,6 +150,7 @@ size of the two editor areas when you updated.
 | `version` | the format version of the file (3) | written by Shale |
 | `vault` | none | the vault opened last; Settings → Vault → Vault folder |
 | `reopen_last_vault` | on (Shale opens the vault opened last at start, when its folder is there; off: it always starts on the start screen) | Settings → Vault → "Reopen the last vault at start" |
+| `mcp_enabled` | off | Settings → Vault, "Let AI tools use Shale (MCP)": on, an AI tool that runs `shale mcp` can use Shale's commands as tools; the ones that change things ask you in the window each time ([[Command line]]) |
 | `system_file_dialog` | on | Settings → Vault, "Use the system's file dialog": on, choosing a file or folder opens the dialog of the system first (the portal on Linux, the native dialog of Windows and macOS) and Shale's own picker only where there is none; off, Shale's own picker always (see [[Vault settings]]) |
 | `vaults` | empty | the known vaults, the one opened last first: a `[[vaults]]` table each, with `name` and `path`; the start screen lists them. Shale adds a vault when it has opened it. An empty `name` becomes the folder's name. Replaces the old `recent` list, which is turned into `vaults` at the first start |
 | `vaults.name` | the folder's name | what the vault is called in the list and in the window title; only on this computer, never in the vault |
