@@ -235,6 +235,7 @@ mod vault_path_tests;
 mod vault_state;
 mod vim;
 mod virtual_list;
+mod web_images;
 mod xml_limits;
 #[cfg(test)]
 mod xml_limits_tests;

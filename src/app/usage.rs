@@ -154,6 +154,11 @@ impl ShaleApp {
                     c.forget_all();
                 }
             }
+            (CacheId::WebPictures, _) => {
+                if let Some(c) = &self.ctx {
+                    crate::web_images::forget(c);
+                }
+            }
             (CacheId::TagWords, Kind::Clear) => {
                 // learn again at once (USE-015)
                 self.tag_learner.forget();

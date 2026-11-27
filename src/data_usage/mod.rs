@@ -30,6 +30,7 @@ use std::time::{Duration, Instant};
 #[serde(rename_all = "snake_case")]
 pub enum CacheId {
     SocialPictures,
+    WebPictures,
     PostIndex,
     MailIndex,
     MailBackups,
@@ -40,11 +41,12 @@ pub enum CacheId {
 }
 
 impl CacheId {
-    pub const ALL: [CacheId; 8] = [CacheId::SocialPictures, CacheId::PostIndex, CacheId::MailIndex, CacheId::MailBackups, CacheId::MailBroken, CacheId::TagWords, CacheId::UndoHistories, CacheId::DebugLog];
+    pub const ALL: [CacheId; 9] = [CacheId::SocialPictures, CacheId::WebPictures, CacheId::PostIndex, CacheId::MailIndex, CacheId::MailBackups, CacheId::MailBroken, CacheId::TagWords, CacheId::UndoHistories, CacheId::DebugLog];
 
     pub fn name(self) -> &'static str {
         match self {
             CacheId::SocialPictures => "Social pictures",
+            CacheId::WebPictures => "Pictures from the web",
             CacheId::PostIndex => "Social post index",
             CacheId::MailIndex => "Mail index",
             CacheId::MailBackups => "Mail index backups",
@@ -122,6 +124,8 @@ pub struct Freed {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Places {
     pub pictures: PathBuf,
+    /// `<cache folder>/web-pictures`: the images of notes that were fetched from the web (EDIT-176, USE-027)
+    pub web_pictures: PathBuf,
     /// None: the post index lives in memory (tests)
     pub post_index: Option<PathBuf>,
     pub mail_root: PathBuf,
@@ -144,6 +148,7 @@ impl Places {
     pub fn in_folder(root: &std::path::Path) -> Places {
         Places {
             pictures: root.join("social"),
+            web_pictures: root.join("web-pictures"),
             post_index: Some(root.join("social-posts.db")),
             mail_root: root.join("mail"),
             debug_log: root.join("input-debug.log"),
@@ -161,6 +166,7 @@ impl Places {
     pub fn location(&self, id: CacheId) -> String {
         let p = match id {
             CacheId::SocialPictures => self.pictures.clone(),
+            CacheId::WebPictures => self.web_pictures.clone(),
             CacheId::PostIndex => self.post_index.clone().unwrap_or_else(|| PathBuf::from("(in memory)")),
             CacheId::MailIndex => self.mail_root.join("index.sqlite"),
             CacheId::MailBackups => self.mail_root.join("index.backup-<date>.sqlite"),
@@ -182,6 +188,7 @@ fn file_entry(path: &std::path::Path) -> Vec<files::FileEntry> {
 pub fn stats(id: CacheId, places: &Places) -> Result<CacheStats, String> {
     Ok(match id {
         CacheId::SocialPictures => files::stats(&crate::social::images::cache_files(&places.pictures)),
+        CacheId::WebPictures => files::stats(&crate::social::images::cache_files(&places.web_pictures)),
         CacheId::PostIndex => match &places.post_index {
             Some(p) => crate::social::post_index::stats_file(p)?,
             None => CacheStats::default(),
@@ -213,6 +220,7 @@ pub fn clear(id: CacheId, places: &Places, mail: Option<(&MailStore, &Cancel)>) 
     let _step = tracing::info_span!("flow.data_usage_clear.remove_files", peer = "disk").entered();
     match id {
         CacheId::SocialPictures => files::remove(&crate::social::images::cache_files(&places.pictures)),
+        CacheId::WebPictures => files::remove(&crate::social::images::cache_files(&places.web_pictures)),
         CacheId::PostIndex => match &places.post_index {
             Some(p) => crate::social::post_index::clear_file(p),
             None => Ok(Freed::default()),
@@ -260,6 +268,10 @@ pub fn prune(id: CacheId, places: &Places, r: &CacheRetention, now: i64) -> Resu
         CacheId::SocialPictures => {
             let all = crate::social::images::cache_files(&places.pictures);
             files::remove(&files::over_limits(&all, now, r.picture_days, mb(r.picture_mb), None))
+        }
+        CacheId::WebPictures => {
+            let all = crate::social::images::cache_files(&places.web_pictures);
+            files::remove(&files::over_limits(&all, now, r.web_picture_days, mb(r.web_picture_mb), None))
         }
         CacheId::PostIndex => match &places.post_index {
             Some(p) => crate::social::post_index::prune_file(p, r.post_days, r.posts_per_account, now),

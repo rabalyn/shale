@@ -19,6 +19,11 @@ impl ShaleApp {
             }
         });
         changed |= anchor(ui, "editor.line_numbers", |ui| crate::clickable::pointer(ui.checkbox(&mut self.cfg.line_numbers, "Show line numbers in the editor")).changed());
+        changed |= anchor(ui, "editor.web_images", |ui| {
+            crate::clickable::pointer(ui.checkbox(&mut self.cfg.web_images, "Load images from the web"))
+                .on_hover_text("Off: an image written ![](https://…) shows a box with the address it comes from, and a click loads that one image. On: every such image loads when it is shown, which tells its server that you read the note. The pictures are kept in their own cache (Data usage, Pictures from the web). The exports keep the link.")
+                .changed()
+        });
         changed |= anchor(ui, "editor.numbered_headings", |ui| {
             crate::clickable::pointer(ui.checkbox(&mut self.cfg.numbered_headings, "Number headings"))
                 .on_hover_text(

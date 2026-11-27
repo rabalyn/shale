@@ -758,6 +758,7 @@ impl ShaleApp {
         let places = if persist {
             crate::data_usage::Places {
                 pictures: social_dir.clone(),
+                web_pictures: crate::userdirs::cache_dir().unwrap_or_else(std::env::temp_dir).join("shale").join("web-pictures"),
                 post_index: Some(crate::social::post_index::default_path()),
                 mail_root: mail_root.clone(),
                 debug_log: crate::config::input_log_path(),
@@ -3651,6 +3652,7 @@ impl ShaleApp {
         }
         ui.ctx().request_repaint_after(Duration::from_secs(3));
 
+        crate::web_images::configure(ui.ctx(), self.cfg.web_images, self.usage.places.web_pictures.clone());
         if self.vault.is_none() || self.vault_load.is_loading() {
             self.welcome(ui);
         } else {

@@ -293,6 +293,10 @@ pub struct CacheRetention {
     pub picture_days: Option<u32>,
     /// Social pictures: the size of the folder in MB.
     pub picture_mb: Option<u32>,
+    /// Pictures from the web (EDIT-176): days since an image was fetched.
+    pub web_picture_days: Option<u32>,
+    /// Pictures from the web: the size of the folder in MB.
+    pub web_picture_mb: Option<u32>,
     /// Social post index: days by the date of the post (SOC-032).
     pub post_days: Option<u32>,
     /// Social post index: posts per account (SOC-032).
@@ -309,7 +313,18 @@ pub struct CacheRetention {
 
 impl Default for CacheRetention {
     fn default() -> Self {
-        CacheRetention { picture_days: Some(30), picture_mb: Some(500), post_days: Some(365), posts_per_account: Some(10_000), mail_backups: Some(3), broken_days: None, debug_log_mb: Some(10), undo_days: Some(30) }
+        CacheRetention {
+            picture_days: Some(30),
+            picture_mb: Some(500),
+            web_picture_days: Some(30),
+            web_picture_mb: Some(200),
+            post_days: Some(365),
+            posts_per_account: Some(10_000),
+            mail_backups: Some(3),
+            broken_days: None,
+            debug_log_mb: Some(10),
+            undo_days: Some(30),
+        }
     }
 }
 
@@ -414,6 +429,8 @@ pub struct Config {
     pub outside_files: crate::media::intake::OutsideFiles,
     /// Choosing a file or folder opens the system's own dialog first (PICK-002, CFG-084); off: Shale's own picker.
     pub system_file_dialog: bool,
+    /// Images from the web, `![](https://…)`, load when they are shown (EDIT-176, CFG-089); off: a box to click.
+    pub web_images: bool,
     /// Calendars shown in the calendar panel (local .ics files and CalDAV calendars).
     pub calendars: Vec<crate::calendar::store::CalendarSource>,
     /// Calendar weeks start on Monday (otherwise Sunday).
@@ -557,6 +574,7 @@ impl Default for Config {
             media_libraries: vec![],
             outside_files: Default::default(),
             system_file_dialog: true,
+            web_images: false,
             calendars: vec![],
             week_starts_monday: true,
             input_log: false,
@@ -1081,6 +1099,17 @@ mod tests {
         let text = text::to_toml(&Config { import_skip_signatures: false, ..Config::default() });
         assert!(text.contains("import_skip_signatures = false"), "{text}");
         assert!(!Config::parse_text(&text).unwrap().0.import_skip_signatures);
+    }
+
+    // spec: CFG-089
+    #[test]
+    fn cfg_089_the_web_images_setting_is_off_by_default_loads_from_old_files_and_round_trips() {
+        let (c, _) = crate::vault_state::parse::<Config>(br#"{"toolbar_size": 120}"#).unwrap();
+        assert!(!c.web_images, "an old file: off");
+        assert!(!Config::default().web_images);
+        let text = text::to_toml(&Config { web_images: true, ..Config::default() });
+        assert!(text.contains("web_images = true"), "{text}");
+        assert!(Config::parse_text(&text).unwrap().0.web_images);
     }
 
     // spec: CFG-084, CFG-001

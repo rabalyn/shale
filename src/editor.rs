@@ -14,6 +14,8 @@ mod find_ui;
 mod format;
 #[cfg(test)]
 mod insert_assist_ui_tests;
+#[cfg(test)]
+mod web_image_ui_tests;
 
 pub(crate) use format::{FormatCache, Marked};
 
@@ -724,6 +726,10 @@ enum Art {
     Loading(String, bool),
     /// a slide of a carousel that is not the one shown: nothing is painted, its line is hidden (EDIT-144)
     Hidden,
+    /// an image from the web (#741, EDIT-176): its picture, drawn as it is, without the handles of a file's
+    Web(egui::TextureHandle),
+    /// an image from the web that waits for a click: its address and the words of the box
+    WebClick(String, String),
 }
 
 /// The name of a file, for the strip that stands in for it.
@@ -2260,6 +2266,33 @@ impl NoteEditor {
                     }
                 }
             }
+            // images from the web alone in their line (#741, EDIT-176): a box to click, or the picture
+            for w in crate::web_images::images(text) {
+                let line = crate::editor_preview::line_of(text, w.range.start);
+                let inside = focused && sel.as_ref().is_some_and(|s| s.start <= w.range.end && s.end >= w.range.start);
+                if inside || preview.as_ref().is_some_and(|r| r.contains(&line)) || fold.view.is_hidden(line) || text.lines().nth(line).is_none_or(|l| l.trim() != &text[w.range.clone()]) {
+                    continue;
+                }
+                let strip = crate::embed_size::not_downloaded(max_w);
+                let (art, size) = match crate::web_images::look(ui.ctx(), &w.url) {
+                    crate::web_images::Web::Click => {
+                        let host = crate::web_images::host_of(&w.url);
+                        let words = if w.alt.is_empty() { format!("Click to load the image from {host}") } else { format!("Click to load the image “{}” from {host}", w.alt) };
+                        (Art::WebClick(w.url.clone(), words), strip)
+                    }
+                    crate::web_images::Web::Loading => (Art::Loading(crate::web_images::host_of(&w.url), false), strip),
+                    crate::web_images::Web::Failed(why) => (Art::Notice(why), strip),
+                    crate::web_images::Web::Ready(abs) => match crate::media::picture(ui.ctx(), &abs) {
+                        crate::media::look::Pic::Ready(tex) => {
+                            let size = crate::embed_size::picture_asked(tex.size_vec2(), None, None, max_w);
+                            (Art::Web(tex), size)
+                        }
+                        crate::media::look::Pic::Loading(_) => (Art::Loading(crate::web_images::host_of(&w.url), false), strip),
+                        crate::media::look::Pic::Broken => (Art::Notice("This picture can't be shown (unsupported or damaged file).".to_string()), strip),
+                    },
+                };
+                images.push((w.range.clone(), size.y + 6.0, art, size));
+            }
         }
         // the image shown of a carousel has the row of its buttons below it: (the embed's number, the carousel's)
         let mut bars: Vec<(usize, usize)> = Vec::new();
@@ -2500,6 +2533,17 @@ impl NoteEditor {
                     }
                     Art::Notice(text) => {
                         ui.scope_builder(egui::UiBuilder::new().max_rect(rect), |ui| crate::media::widget::show_notice(ui, text));
+                    }
+                    Art::Web(tex) => {
+                        painter.image(tex.id(), rect, uv, Color32::WHITE);
+                    }
+                    Art::WebClick(url, words) => {
+                        painter.rect_filled(rect, egui::CornerRadius::same(4), theme::palette().bg_hover);
+                        let resp = ui.interact(rect, id.with("web-click"), egui::Sense::click_and_drag());
+                        painter.text(rect.center(), egui::Align2::CENTER_CENTER, words, egui::FontId::proportional(base_size * 0.9), theme::palette().link);
+                        if crate::clickable::pointer(resp.on_hover_text(url)).clicked() {
+                            crate::web_images::allow(ui.ctx(), url);
+                        }
                     }
                     Art::Loading(name, sized) => {
                         if *sized {
@@ -2956,12 +3000,16 @@ fn remap_images(text: &str, keys: &[(String, f32)]) -> Vec<(Range<usize>, f32, u
     }
     let mut out = Vec::new();
     let mut j = 0;
-    for l in markdown::find_links(text).into_iter().filter(|l| l.embed) {
+    // the embeds, and the images from the web (#741), in the order of the text
+    let mut found: Vec<Range<usize>> = markdown::find_links(text).into_iter().filter(|l| l.embed).map(|l| l.range).collect();
+    found.extend(crate::web_images::images(text).into_iter().map(|w| w.range));
+    found.sort_by_key(|r| r.start);
+    for range in found {
         if j >= keys.len() {
             break;
         }
         // (the label of a figure after the embed is part of it, EDIT-127)
-        let range = cite::with_label(text, l.range.clone());
+        let range = cite::with_label(text, range);
         let here = &text[range.clone()];
         // skip keys whose link was removed by the edit
         if let Some(k) = keys[j..].iter().position(|(t, _)| t == here) {

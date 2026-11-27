@@ -1234,6 +1234,12 @@ pub fn show(ui: &mut Ui, text: &str, vault: &Vault, rel: &Path, caches: &mut Cac
             };
             let figure = labelled.and_then(|t| t.label_on(markdown::citations::Kind::Figure, i).map(|e| (t, e)));
             let caption_above = figure.is_some_and(|(t, _)| t.caption_above(markdown::citations::Kind::Figure));
+            // an image from the web alone on its line: a box to click, or the picture (#741, EDIT-176)
+            if let Some(w) = crate::web_images::alone(line).filter(|_| real.is_empty()) {
+                web_image_block(ui, &w, &mut out);
+                i += 1;
+                break 'line;
+            }
             if alone {
                 let (l, ok) = real[0];
                 // a note embedded as text: the note, its section or its block (LINK-017)
@@ -1596,6 +1602,48 @@ fn block_embed(ui: &mut Ui, (vault, rel): (&Vault, &Path), (target, ask): (&str,
         return Block::Strip;
     }
     Block::Nothing
+}
+
+/// An image from the web as a block of its own (#741, EDIT-176): with the setting off a box that says where
+/// it comes from and loads it on a click, else the picture (a click on it opens the address), or a strip
+/// while it loads or when it cannot be.
+fn web_image_block(ui: &mut Ui, w: &crate::web_images::Found, out: &mut Option<ReaderAction>) {
+    use crate::web_images::Web;
+    match crate::web_images::look(ui.ctx(), &w.url) {
+        Web::Click => {
+            let host = crate::web_images::host_of(&w.url);
+            let label = if w.alt.is_empty() { format!("Click to load the image from {host}") } else { format!("Click to load the image “{}” from {host}", w.alt) };
+            let resp = egui::Frame::new()
+                .fill(theme::palette().bg_secondary)
+                .stroke(Stroke::new(1.0, theme::palette().border))
+                .corner_radius(CornerRadius::same(8))
+                .inner_margin(8)
+                .show(ui, |ui| {
+                    ui.set_width(ui.available_width());
+                    crate::clickable::clickable(ui, egui::Label::new(egui::RichText::new(label).color(theme::palette().link)))
+                })
+                .inner;
+            if resp.on_hover_text(&w.url).clicked() {
+                crate::web_images::allow(ui.ctx(), &w.url);
+            }
+            ui.add_space(6.0);
+        }
+        Web::Loading => embed_loading(ui, Path::new(&w.url)),
+        Web::Failed(why) => embed_notice(ui, &why),
+        Web::Ready(abs) => match crate::media::picture(ui.ctx(), &abs) {
+            crate::media::look::Pic::Ready(tex) => {
+                let size = tex.size_vec2();
+                let k = (ui.available_width() / size.x).min(1.0);
+                let resp = ui.add(egui::Image::from_texture(egui::load::SizedTexture::new(tex.id(), size * k)).sense(Sense::click()));
+                if resp.on_hover_text(format!("{} · click to open in your browser", w.url)).clicked() {
+                    *out = Some(ReaderAction::OpenUrl(w.url.clone()));
+                }
+                ui.add_space(6.0);
+            }
+            crate::media::look::Pic::Loading(_) => embed_loading(ui, Path::new(&w.url)),
+            crate::media::look::Pic::Broken => embed_notice(ui, "This picture can't be shown (unsupported or damaged file)."),
+        },
+    }
 }
 
 /// The strip that stands in place of an outside file that cannot be shown (MEDIA-016).
@@ -2094,6 +2142,51 @@ mod tests {
         assert_eq!(br_len("<bro>"), None);
         assert_eq!(br_len("<br"), None);
         assert_eq!(br_len("é<br>"), None);
+    }
+
+    // spec: EDIT-176, CFG-089
+    #[test]
+    fn edit_176_a_web_image_is_a_box_that_loads_that_image_on_a_click_or_loads_at_once_with_the_setting_on() {
+        let d = test_dir::TestDir::new("reader-web-image");
+        crate::userguide::write_demo_vault(&d).unwrap();
+        let v = Vault::open(&d).unwrap();
+        let text = "Intro\n\n![Sea](https://example.invalid/a.png)\n\n![](https://example.invalid/b.png)\n\ninline ![x](https://example.invalid/c.png) stays a link\n";
+        let (mut scenes, media) = (SceneCache::default(), crate::media::MediaPlayer::default());
+        let ctx = egui::Context::default();
+        let mut time = 0.0;
+        let mut frame = |events: Vec<Event>, n: usize| {
+            let mut last = vec![];
+            for k in 0..n {
+                time += 0.05;
+                let raw = RawInput { screen_rect: Some(Rect::from_min_size(Pos2::ZERO, egui::Vec2::new(700.0, 500.0))), time: Some(time), events: if k == 0 { events.clone() } else { vec![] }, ..Default::default() };
+                let mut out = ctx.run_ui(raw, |ui| {
+                    egui::ScrollArea::vertical().show(ui, |ui| {
+                        show(ui, text, &v, Path::new("Start here.md"), &mut Caches { scenes: &mut scenes, media: &media }, (15.0, true), &Extras::default());
+                    });
+                });
+                out.textures_delta.clear();
+                last = shapes_text(&out.shapes);
+            }
+            last
+        };
+        let click = |at: egui::Pos2, pressed| vec![Event::PointerMoved(at), Event::PointerButton { pos: at, button: PointerButton::Primary, pressed, modifiers: Modifiers::NONE }];
+        let find = |p: &[(String, Rect)], t: &str| p.iter().find(|(s, _)| s.contains(t)).map(|(_, r)| *r);
+        frame(vec![], 3);
+        let before = frame(vec![], 1);
+        // the setting is off: a box with the address' host for each image alone on its line, and nothing fetched
+        let sea = find(&before, "Click to load the image “Sea” from example.invalid").unwrap_or_else(|| panic!("{before:?}"));
+        assert!(find(&before, "Click to load the image from example.invalid").is_some(), "{before:?}");
+        assert!(!before.iter().any(|(t, _)| t.contains("![Sea]")), "the markup is not shown: {before:?}");
+        // a click loads that one image: its box goes (here the loader has no folder, which it says), the other stays
+        frame(click(sea.center(), true), 1);
+        let after = frame(click(sea.center(), false), 3);
+        assert!(find(&after, "“Sea”").is_none(), "{after:?}");
+        assert!(find(&after, "no folder").is_some(), "{after:?}");
+        assert!(find(&after, "Click to load the image from example.invalid").is_some(), "the other image still waits: {after:?}");
+        // with the setting on both load without a click
+        crate::web_images::configure(&ctx, true, d.join("pictures"));
+        let on = frame(vec![], 3);
+        assert!(find(&on, "Click to load").is_none(), "{on:?}");
     }
 
     // spec: EDIT-050

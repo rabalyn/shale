@@ -60,6 +60,7 @@ pub const ENTRIES: &[Entry] = &[
     e("editor.cursor_shape", Editor, "Cursor while typing", &["cursor_shape"], "caret bar block underline"),
     e("editor.cursor_blink", Editor, "Blinking cursor", &["cursor_blink"], "caret blink"),
     e("editor.line_numbers", Editor, "Show line numbers in the editor", &["line_numbers"], "gutter"),
+    e("editor.web_images", Editor, "Load images from the web", &["web_images"], "pictures internet https remote privacy click to load network"),
     e("editor.numbered_headings", Editor, "Number headings", &["numbered_headings"], "chapters 1.1"),
     e("editor.date_prefix", Editor, "Date prefix for new notes", &["date_prefix_new_notes"], "YYMMDD file name new note"),
     e("editor.live_preview", Editor, "Markdown preview in the editor", &["live_preview"], "live preview rendered raw"),

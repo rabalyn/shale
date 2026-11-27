@@ -118,6 +118,7 @@ loading the entries on screen once you stop scrolling.
 
 Inside each of these tables: `family` and `size`. The old `font_size` of earlier versions became the
 size of the two editor areas when you updated.
+| `web_images` | off | Editor, "Load images from the web": on, an image written `![](https://…)` alone on a line loads when the editor preview or the reading view shows it; off, a box says where it comes from and a click loads that one image (EDIT-176) |
 | `line_numbers` | on | Editor, "Show line numbers in the editor" |
 | `date_prefix_new_notes` | on | Editor, "Date prefix for new notes": a note Shale makes (new note, red link, quick switcher, new drawing) is named `YYMMDD_name.md` with today's date; the title line shows the name without the prefix (see [[Editor]]) |
 | `properties_in_editor` | Folded | Appearance, "Properties in the editor": how the properties (the lines between the two `---` at the top of a note) show: `Folded` (one line), `Card` or `Raw` (all lines). In the editor `Folded` and `Card` start a note with its properties folded, `Folded` to a summary line and `Card` to the card of the reading view, `Raw` opens it unfolded (see [[Editor]]) |
@@ -308,6 +309,8 @@ Settings → Help also has three buttons that keep nothing in the settings: **Op
 | `caches` | the values below; each can be "forever" or "no limit" | Settings → Data → How long caches are kept; Data usage… rows |
 | `caches.picture_days` | 30 (social pictures and videos, days) | same |
 | `caches.picture_mb` | 500 (social pictures and videos, MB) | same |
+| `caches.web_picture_days` | 30 (pictures from the web, days) | same |
+| `caches.web_picture_mb` | 200 (pictures from the web, MB) | same |
 | `caches.post_days` | 365 (social post index, days) | same |
 | `caches.posts_per_account` | 10 000 | same |
 | `caches.mail_backups` | 3 (newest mail index backups kept) | same |

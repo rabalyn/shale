@@ -211,6 +211,17 @@ A backslash before punctuation makes the character plain text, as in Markdown: `
 `\# not a tag`, `1\. not a list`, `\\` for a backslash. The reading view and the [[PDF]] show the
 character without the backslash; the Markdown preview hides it. In code a backslash stays.
 
+# Images from the web
+
+An image written `![alt](https://example.org/pic.png)` alone on its line is not loaded by default,
+so that a note cannot tell a server that you read it: a box says "Click to load the image from
+example.org", and a click loads that one image. **Settings → Editor → Load images from the web**
+loads every such image when the preview or the [[Reading view]] shows it. Shale fetches it with
+the system's `curl` (no login is sent, a very large file is refused) into its own cache, "Pictures from the web", which
+you find under Data usage; PNG, JPEG, WebP, GIF and BMP pictures work. In the reading view a click on
+the picture opens its address in the browser. An image inside a line of text stays a link, and the
+exports (PDF, LaTeX, Word, site) keep the link for now.
+
 # Footnotes, underline, subscript and superscript
 
 A footnote is a reference in the text and a definition anywhere in the note:

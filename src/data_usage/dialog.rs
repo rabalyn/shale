@@ -41,6 +41,9 @@ const MB: RangeInclusive<u32> = 1..=100_000;
 pub fn fields(id: CacheId) -> Vec<Field> {
     match id {
         CacheId::SocialPictures => vec![Field { label: "Keep for", unit: "days", none: "forever", range: DAYS, get: |r| &mut r.picture_days }, Field { label: "At most", unit: "MB", none: "no limit", range: MB, get: |r| &mut r.picture_mb }],
+        CacheId::WebPictures => {
+            vec![Field { label: "Keep for", unit: "days", none: "forever", range: DAYS, get: |r| &mut r.web_picture_days }, Field { label: "At most", unit: "MB", none: "no limit", range: MB, get: |r| &mut r.web_picture_mb }]
+        }
         CacheId::PostIndex => vec![
             Field { label: "Keep for", unit: "days", none: "forever", range: DAYS, get: |r| &mut r.post_days },
             Field { label: "At most", unit: "posts per account", none: "no limit", range: 1..=1_000_000, get: |r| &mut r.posts_per_account },
