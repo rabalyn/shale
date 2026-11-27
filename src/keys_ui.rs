@@ -534,6 +534,8 @@ mod tests {
     #[test]
     fn a_binding_that_breaks_a_rule_is_refused_with_its_message_and_no_dialog() {
         let mut w = W::new("double");
+        // tall, so that the whole list of actions is in view
+        w.size = Vec2::new(900.0, 3000.0);
         w.open_dialog();
         // a plain key is no global shortcut
         w.click("key:global.back");

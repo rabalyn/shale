@@ -548,6 +548,8 @@ pub struct ShaleApp {
     pub tex: crate::pdf::tex::settings_ui::TexState,
     /// the check for new releases, their download and install (UPD)
     pub update: crate::update::UpdateState,
+    /// the notification center: the bus, the recent list, the banners (NOTIF)
+    pub notify: crate::notify::Notifier,
     /// Where pandoc is, for Settings → Import (IMP-036).
     pub word: crate::settings::import::WordProbe,
     /// where the user guide comes from and where its copy goes (DEV-020)
@@ -844,6 +846,7 @@ impl ShaleApp {
             vault_check: Default::default(),
             publishing: Default::default(),
             tex: crate::pdf::tex::settings_ui::TexState::new(persist, &tag),
+            notify: crate::notify::Notifier::new(if persist { crate::notify::default_path() } else { None }).0,
             update: if persist { crate::update::UpdateState::for_running_program() } else { Default::default() },
             word: Default::default(),
             guide: if persist { crate::userguide::Places::system() } else { crate::userguide::Places::none() },
@@ -938,6 +941,10 @@ impl ShaleApp {
                 self.social.index.add(&demo.account.id, "home", &crate::social::demo::posts());
             }
             Some("tasks") => self.show_view(View::Tasks, false),
+            // made-up notifications (a screenshot run only): the list opened, or the newest as a banner
+            Some(v @ ("notifications" | "notification-banner")) => {
+                self.notify_demo(v == "notifications");
+            }
             // the settings file tab with the text of the settings in use (a screenshot run keeps no file, so there is nothing to read)
             Some("settings-file") => {
                 self.sf.text = self.cfg.file_text();
@@ -3053,6 +3060,7 @@ impl ShaleApp {
             Some(KeyAction::ThreadOverview) => self.show_thread_overview(ui.ctx()),
             _ => {}
         }
+        self.notify_keys(action);
         // the alternate view from every view, also mail and drawings (KEY-011)
         if is(KeyAction::AlternateView) && self.modal.is_none() {
             self.swap_alternate();
@@ -3532,6 +3540,7 @@ impl ShaleApp {
         self.vault_leave_tick();
         self.history_tick(&ctx);
         self.mail_tick(&ctx);
+        self.notify_tick(&ctx);
         if self.calendar.poll() {
             ui.ctx().request_repaint();
         }

@@ -1,0 +1,121 @@
+# Spec: Notification center (NOTIF)
+
+**IS NOW** = true of the code today (⚠ = known defect, described as it behaves) ·
+**SHOULD BE** = agreed target. Format: [ADR-0001](../decisions/0001-spec-driven-development.md).
+Design: [ADR-0046](../decisions/0046-notification-center.md). The rows that are still SHOULD BE wait for the sources that are not built yet (calendar reminders, mail, feeds: #798).
+Chat (Matrix) and the focus timer are sources too; they are specced with their own work.
+
+## Bus (NOTIF)
+
+| ID | Rule | Status | Code | Test |
+|---|---|---|---|---|
+| NOTIF-001 | Every notification enters through the single entry point `Notifier::post`; no other code creates one. | IS NOW | `Notifier::post` | `notify/tests.rs::notif_001_a_posted_item_is_delivered_to_the_list_and_the_banner_with_its_fields` |
+| NOTIF-002 | An incoming item carries its source, its place (account and folder, feed, calendar, note or room name), an optional sender, an optional title, a target and a dedup key. | IS NOW | `Incoming` | `notify/tests.rs::notif_001_a_posted_item_is_delivered_to_the_list_and_the_banner_with_its_fields` |
+| NOTIF-003 | An item whose key was seen in the last 30 days is dropped, also after a restart. | IS NOW | `Notifier::post`, `notify/store.rs` | `notify/tests.rs::notif_003_a_key_seen_in_the_last_30_days_is_dropped_also_after_a_restart` |
+| NOTIF-004 | An item of a source whose `enabled` is off is dropped. | IS NOW | `Notifier::post` | `notify/tests.rs::notif_004_an_item_of_a_source_that_is_off_is_dropped` |
+| NOTIF-005 | With `min_minutes` 0 every item is delivered at once; with N more than 0 the first item is delivered at once and later items of that source are held until N minutes have passed since the last delivery. | IS NOW | `Notifier::post`, `Notifier::tick` | `notify/tests.rs::notif_005_the_first_item_comes_at_once_and_later_ones_wait_for_the_quiet_time`, `notify/tests.rs::notif_005_zero_minutes_delivers_every_item_at_once` |
+| NOTIF-006 | The items held during a quiet time that belong to one place are delivered as one notification that names the count and the place ("5 new mails in INBOX (Work)"); one held item is delivered as itself. | IS NOW | `notify::bundle` | `notify/tests.rs::notif_006_held_items_of_one_place_become_one_notification_and_a_single_one_stays_single` |
+| NOTIF-007 | The quiet time of one source never holds back another source. | SHOULD BE (#798) | — | — |
+| NOTIF-008 | An item whose place is showing in the active tab while the window has the system's focus is dropped: it is neither delivered nor listed; with the window unfocused or another tab active it is delivered. | IS NOW | `ShaleApp::notify_post`, `notify::showing` | `notify/tests.rs::notif_008_an_item_in_view_with_the_window_focused_is_dropped_and_listed_nowhere`, `notify/tests.rs::notif_008_the_task_list_shown_in_the_focused_window_gets_no_ping_for_tasks` |
+| NOTIF-009 | While items are held, the bus requests a repaint at the end of the quiet time, so they are delivered without input. | IS NOW | `Notifier::tick`, `ShaleApp::notify_tick` | `notify/tests.rs::notif_005_the_first_item_comes_at_once_and_later_ones_wait_for_the_quiet_time` |
+
+## Privacy (NOTIF)
+
+| ID | Rule | Status | Code | Test |
+|---|---|---|---|---|
+| NOTIF-011 | A notification and its list entry hold only the source, account, place, sender or author name and a title; never a message body, post text or decrypted text. | IS NOW | `Notification`, `notify::clean` | `notify/tests.rs::notif_011_an_entry_holds_only_its_fields_and_the_text_is_cut_to_80_characters` |
+| NOTIF-012 | A title is cut to 80 characters. | IS NOW | `notify::cut` | `notify/tests.rs::notif_011_an_entry_holds_only_its_fields_and_the_text_is_cut_to_80_characters` |
+| NOTIF-013 | The recent list's file holds only the fields of NOTIF-011 plus the time, the read flag and the dedup key; a key is built from ids, dates and hashes, never from message, post or task text. | IS NOW | `notify/store.rs` | `notify/tests.rs::notif_011_an_entry_holds_only_its_fields_and_the_text_is_cut_to_80_characters` |
+| NOTIF-014 | Every delivered notification goes through the single `deliver` step, the one place where a backend of the system can be added later under NOTIF-011. | IS NOW | `Notifier::deliver` | `notify/tests.rs::notif_001_a_posted_item_is_delivered_to_the_list_and_the_banner_with_its_fields` |
+
+## Recent list (NOTIF)
+
+| ID | Rule | Status | Code | Test |
+|---|---|---|---|---|
+| NOTIF-021 | Delivered notifications are kept in a list in `notifications.json` in the device-local data dir, shared by all vaults and never inside a vault. | IS NOW | `notify/store.rs` | `notify/tests.rs::notif_021_the_list_is_a_file_in_the_data_dir_that_keeps_the_read_state_and_survives_a_bad_file` |
+| NOTIF-022 | The list holds at most 200 entries and drops entries older than 30 days; the oldest go first. | IS NOW | `Recent::prune` | `notify/tests.rs::notif_022_the_list_keeps_200_entries_and_30_days` |
+| NOTIF-023 | The file is versioned and written atomically; a missing or unreadable file gives an empty list without an error. | IS NOW | `notify/store.rs` | `notify/tests.rs::notif_021_the_list_is_a_file_in_the_data_dir_that_keeps_the_read_state_and_survives_a_bad_file` |
+| NOTIF-024 | A new entry is unread; opening it or "Mark all read" marks it read, and the state survives a restart. | IS NOW | `Notifier::mark_read` | `notify/tests.rs::notif_021_the_list_is_a_file_in_the_data_dir_that_keeps_the_read_state_and_survives_a_bad_file` |
+| NOTIF-025 | The status bar shows a bell with the number of unread notifications; with none unread it shows no count. | IS NOW | `ShaleApp::notify_bell` | `notify/tests.rs::notif_025_the_bell_counts_the_unread_and_its_popup_opens_the_item_and_reads_it` |
+| NOTIF-026 | A click on the bell opens a popup listing the entries newest first, unread ones in bold. | IS NOW | `ShaleApp::paint_notify_popup` | `notify/tests.rs::notif_025_the_bell_counts_the_unread_and_its_popup_opens_the_item_and_reads_it` |
+| NOTIF-027 | A click on an entry in the popup opens its target and marks it read. | IS NOW | `ShaleApp::notify_open` | `notify/tests.rs::notif_025_the_bell_counts_the_unread_and_its_popup_opens_the_item_and_reads_it` |
+| NOTIF-028 | "Mark all read" in the popup marks every entry read; "Clear" removes every entry. | IS NOW | `Notifier::mark_all_read`, `Notifier::clear` | `notify/tests.rs::notif_028_mark_all_read_reads_everything_and_clear_empties_the_list` |
+
+## Banner (NOTIF)
+
+| ID | Rule | Status | Code | Test |
+|---|---|---|---|---|
+| NOTIF-031 | A delivered notification shows a card in the bottom right corner above the toasts. | IS NOW | `ShaleApp::paint_banners` | `notify/tests.rs::notif_031_a_banner_shows_for_eight_seconds_opens_on_a_click_and_a_cross_only_dismisses_it` |
+| NOTIF-032 | The card disappears by itself after about 8 seconds. | IS NOW | `ShaleApp::paint_banners` | `notify/tests.rs::notif_031_a_banner_shows_for_eight_seconds_opens_on_a_click_and_a_cross_only_dismisses_it` |
+| NOTIF-033 | A click on the card opens the target and marks the entry read; the cross dismisses the card and leaves the entry in the list. | IS NOW | `ShaleApp::paint_banners` | `notify/tests.rs::notif_031_a_banner_shows_for_eight_seconds_opens_on_a_click_and_a_cross_only_dismisses_it` |
+| NOTIF-034 | Several cards stack and none covers the status bar's bell. | IS NOW | `ShaleApp::paint_banners` | `notify/tests.rs::notif_031_a_banner_shows_for_eight_seconds_opens_on_a_click_and_a_cross_only_dismisses_it` |
+
+## Opening (NOTIF)
+
+| ID | Rule | Status | Code | Test |
+|---|---|---|---|---|
+| NOTIF-041 | Opening a notification goes through the existing actions of the app, not through code of its own per source. | IS NOW | `ShaleApp::notify_open_actions` | `notify/tests.rs::notif_025_the_bell_counts_the_unread_and_its_popup_opens_the_item_and_reads_it`, `notify/tests.rs::notif_042_an_open_tab_of_the_target_is_reused_and_else_a_new_one_opens` |
+| NOTIF-042 | When a tab of the target's view is open it is reused; otherwise a new tab opens. | IS NOW | `ShaleApp::notify_open_actions` | `notify/tests.rs::notif_042_an_open_tab_of_the_target_is_reused_and_else_a_new_one_opens` |
+| NOTIF-043 | A mail notification opens that message in its folder; a bundle of mails opens the folder. | SHOULD BE (#798) | — | — |
+| NOTIF-044 | A feed notification opens that post; a bundle opens the feed. | SHOULD BE (#798) | — | — |
+| NOTIF-045 | A calendar notification opens that occurrence of the event. | SHOULD BE (#798) | — | — |
+| NOTIF-046 | A task notification opens the note at the task's line; a bundle of tasks opens the Tasks view. | IS NOW | `ShaleApp::notify_open_actions` | `notify/tests.rs::notif_025_the_bell_counts_the_unread_and_its_popup_opens_the_item_and_reads_it`, `notify/tests.rs::notif_074_tasks_due_today_or_overdue_make_one_item_or_one_bundle_and_done_ones_none` |
+
+## Shortcuts (NOTIF)
+
+| ID | Rule | Status | Code | Test |
+|---|---|---|---|---|
+| NOTIF-051 | A global shortcut opens the newest unread notification and marks it read; with none unread nothing happens. | IS NOW | `ShaleApp::notify_keys` | `notify/tests.rs::notif_051_the_newest_unread_the_cycle_and_dismiss_all`, `notify/tests.rs::notif_054_the_three_shortcuts_are_commands_with_free_keys_and_do_their_work` |
+| NOTIF-052 | A global shortcut cycles to the next unread notification, from the newest to older ones, then back to the newest. | IS NOW | `Notifier::next_unread` | `notify/tests.rs::notif_051_the_newest_unread_the_cycle_and_dismiss_all` |
+| NOTIF-053 | A global shortcut dismisses every banner and marks every entry read. | IS NOW | `Notifier::dismiss_all` | `notify/tests.rs::notif_051_the_newest_unread_the_cycle_and_dismiss_all`, `notify/tests.rs::notif_054_the_three_shortcuts_are_commands_with_free_keys_and_do_their_work` |
+| NOTIF-054 | The three shortcuts are rebindable commands, listed in the keymap, and clash with no other binding. | IS NOW | `keys::Action::NotifyOpenNewest`, `NotifyNext`, `NotifyDismissAll` | `notify/tests.rs::notif_054_the_three_shortcuts_are_commands_with_free_keys_and_do_their_work` |
+
+## Settings (NOTIF)
+
+| ID | Rule | Status | Code | Test |
+|---|---|---|---|---|
+| NOTIF-061 | Settings has a tab "Notifications" with, for every source, an on/off box and "at most every N minutes". | IS NOW | `settings/notifications.rs` | `notify/tests.rs::notif_061_the_notifications_tab_lists_every_source_and_a_change_applies_at_once` |
+| NOTIF-062 | The defaults are: calendar 0 minutes, tasks 0, mail 15, feeds 60, timer 0, all on. | SHOULD BE (#798) | — | — |
+| NOTIF-063 | The settings are stored in the config as `notifications.<source>` with `enabled` and `min_minutes`; an unknown or missing key falls back to the default. | IS NOW | `notify::NotifyConfig` | `notify/tests.rs::notif_063_the_settings_are_notifications_source_enabled_and_min_minutes_with_defaults` |
+| NOTIF-064 | A change in the tab takes effect at once, without a restart. | IS NOW | `ShaleApp::notify_tick` | `notify/tests.rs::notif_061_the_notifications_tab_lists_every_source_and_a_change_applies_at_once` |
+| NOTIF-065 | The Tasks source is on by default, with 0 minutes. | IS NOW | `notify::NotifyConfig` | `notify/tests.rs::notif_063_the_settings_are_notifications_source_enabled_and_min_minutes_with_defaults` |
+
+## Tasks (NOTIF)
+
+| ID | Rule | Status | Code | Test |
+|---|---|---|---|---|
+| NOTIF-071 | On opening a vault and when the local day changes, every open task with a due date of today or earlier posts one item. | IS NOW | `notify/tasks.rs` | `notify/tests.rs::notif_071_opening_a_vault_posts_its_tasks_due_today_in_local_time_once_a_day`, `notify/tests.rs::notif_071_one_due_task_is_posted_as_itself` |
+| NOTIF-072 | The day is the local day, not UTC. | IS NOW | `notify/tasks.rs` | `notify/tests.rs::notif_071_opening_a_vault_posts_its_tasks_due_today_in_local_time_once_a_day` |
+| NOTIF-073 | The key of a task item holds the note path, a hash of the task text, the due date and the day, so a task pings once a day at most. | IS NOW | `notify::tasks::items` | `notify/tests.rs::notif_073_the_key_of_a_task_holds_the_note_a_hash_the_due_date_and_the_day_and_never_its_text` |
+| NOTIF-074 | Tasks that came in together on one day are bundled as "N tasks due today, M overdue" targeting the Tasks view; a single task targets its line. | IS NOW | `notify::tasks::items` | `notify/tests.rs::notif_074_tasks_due_today_or_overdue_make_one_item_or_one_bundle_and_done_ones_none` |
+| NOTIF-075 | A done task posts nothing. | IS NOW | `notify::tasks::items` | `notify/tests.rs::notif_074_tasks_due_today_or_overdue_make_one_item_or_one_bundle_and_done_ones_none` |
+
+## Calendar reminders (NOTIF)
+
+| ID | Rule | Status | Code | Test |
+|---|---|---|---|---|
+| NOTIF-081 | An occurrence with an alarm posts one item at its start minus the alarm's `before`. | SHOULD BE (#798) | — | — |
+| NOTIF-082 | A reminder that is due less than 10 minutes ago when Shale checks (also after it was closed) posts; an older one does not. | SHOULD BE (#798) | — | — |
+| NOTIF-083 | The key holds the calendar, the event uid, the occurrence start and the alarm, so a reminder rings once. | SHOULD BE (#798) | — | — |
+| NOTIF-084 | The title is the event's summary and the place is its calendar; the description and attendees are not shown. | SHOULD BE (#798) | — | — |
+| NOTIF-085 | A moved or deleted occurrence posts no reminder for its old time. | SHOULD BE (#798) | — | — |
+| NOTIF-086 | Reminders ring while the Calendar view is closed. | SHOULD BE (#798) | — | — |
+
+## Mail (NOTIF)
+
+| ID | Rule | Status | Code | Test |
+|---|---|---|---|---|
+| NOTIF-091 | New unseen messages found by a sync or IDLE in a chosen folder post one item each; the default chosen folder is each account's INBOX. | SHOULD BE (#798) | — | — |
+| NOTIF-092 | The key holds the account and the message id (or the uid), so a message pings once. | SHOULD BE (#798) | — | — |
+| NOTIF-093 | The item shows the folder and account as its place, the sender's name and the subject; for an encrypted mail the subject is left out. | SHOULD BE (#798) | — | — |
+| NOTIF-094 | Mail that was already seen, or that sits in a folder not chosen, posts nothing. | SHOULD BE (#798) | — | — |
+| NOTIF-095 | Mail notifications arrive without the Mail tab being open. | SHOULD BE (#798) | — | — |
+
+## Feeds (NOTIF)
+
+| ID | Rule | Status | Code | Test |
+|---|---|---|---|---|
+| NOTIF-101 | New entries of each account's notifications feed (mentions, replies, follows) post one item each, showing its kind and author but never the post text. | SHOULD BE (#798) | — | — |
+| NOTIF-102 | New posts waiting in a feed that is open in a tab post as a bundle of that feed. | SHOULD BE (#798) | — | — |
+| NOTIF-103 | With the source on, each account's notifications feed is checked in the background every `social_check_minutes`, also without a tab; with it off nothing is fetched for notifications. | SHOULD BE (#798) | — | — |
+| NOTIF-104 | The key holds the account and the post id, so a post pings once. | SHOULD BE (#798) | — | — |
