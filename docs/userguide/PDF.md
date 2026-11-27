@@ -92,7 +92,7 @@ when you export. Every key is optional, and a value Shale cannot read is ignored
 | `print-heading-sizes` | six sizes in points for the levels 1 to 6, such as `"16 13 12 11 11 11"` (each 4 to 72; spaces or commas) | the usual proportions of the body size | The size of each heading level. Fewer or more than six numbers, or one out of range, and the whole value is ignored. |
 | `print-title` | `true`, `false` | `true` | Whether the note's name is printed as a title. |
 | `print-toc` | `true`, `false` | `true` | Whether a *Contents* page is printed. |
-| `print-include-books` | `true`, `false` | `false` | A book's top folder note: print the books of their own inside it as parts (the box "Include the books of their own as parts") and number their notes on the screen as that export does (BOOK-026). |
+| `print-include-books` | `true`, `false` | `false` | A book's top folder note: print the books of their own inside it as parts (the box "Include the books of their own as parts") and number their notes on the screen as that export does (BOOK-026); the box writes it, you do not have to. |
 | `print-toc-page-break` | `true`, `false` | `true` | Whether the text starts on a new page after the contents (the box "Page break after the table of contents"). It holds for the LaTeX export, the Word export and a folder book too; a book reads it from its top folder note. |
 | `print-break-before` | a heading level, `1` to `6` | none | Every heading up to that level starts a new page: `1` is every `#` heading, `2` every `#` and `##`. The export dialog shows it as the box "Start each # heading on a new page" with the level next to it. |
 
@@ -211,7 +211,7 @@ Handbook/                     the book: its title is the folder note's `title`, 
   (a thesis in a guide, for example). Exporting the folder around it leaves it out, greyed in the **Reading order** as "a book
   of its own, left out", so its citations and its bibliography stay out of the other book. The box **Include the books of
   their own as parts** prints it as a part instead, with its own front matter first, its appendix last and its own
-  bibliography after the part (the built-in PDF and the LaTeX export). A label or a citation key inside the part links to the part's own place, and the same label in two books is two labels. The property `print-include-books: true` on the enclosing book's folder note starts the box on, and the numbers on the screen then are those of that export. `export: false` on a folder note is not
+  bibliography after the part (the built-in PDF and the LaTeX export). A label or a citation key inside the part links to the part's own place, and the same label in two books is two labels. The box remembers itself: when you change it, Shale writes `print-include-books: true` into the enclosing book's folder note (and takes the line away again when the box is off), so the numbers on the screen are always those of the next export. If that note cannot be saved, nothing changes and a message says why. `export: false` on a folder note is not
   this: it only hides that note's own text. A book whose top note has no `bibliography:`, in a vault with no default in Settings, uses the only `.bib` file of its folder, and the dialog says
   so.
 - **Links between chapters** are links in the PDF: a wiki link to a note of the book (`[[Tables]]`,

@@ -1324,6 +1324,9 @@ impl ShaleApp {
                 crate::pdf::export_dialog::DialogResult::Cancel => keep = false,
                 crate::pdf::export_dialog::DialogResult::Open => {}
             }
+            if let Some(on) = d.include_books_asked.take() {
+                self.write_include_books(d, on);
+            }
             if d.tex.as_ref().is_some_and(|t| t.save_requested) {
                 self.save_failed_tex(d);
             }
