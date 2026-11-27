@@ -19,6 +19,9 @@ mod calendar_tests;
 pub(crate) mod feeds;
 #[cfg(test)]
 mod feeds_tests;
+pub(crate) mod mail;
+#[cfg(test)]
+mod mail_tests;
 mod store;
 pub(crate) mod tasks;
 #[cfg(test)]
@@ -49,11 +52,12 @@ pub enum Source {
     Tasks,
     Calendar,
     Feeds,
+    Mail,
 }
 
 impl Source {
     /// Every source, in the order of the Settings tab.
-    pub const ALL: [Source; 3] = [Source::Tasks, Source::Calendar, Source::Feeds];
+    pub const ALL: [Source; 4] = [Source::Tasks, Source::Calendar, Source::Feeds, Source::Mail];
 
     /// The name shown to the person.
     pub fn label(self) -> &'static str {
@@ -61,6 +65,7 @@ impl Source {
             Source::Tasks => "Tasks due",
             Source::Calendar => "Calendar reminders",
             Source::Feeds => "Feeds",
+            Source::Mail => "New mail",
         }
     }
 
@@ -70,15 +75,20 @@ impl Source {
             Source::Tasks => "tasks due",
             Source::Calendar => "reminders",
             Source::Feeds => "new posts",
+            Source::Mail => "new mails",
         }
     }
 
     /// What a click on a bundle of this source's items in `place` opens.
-    fn bundle_target(self, _place: &Place, first: &Target) -> Target {
+    fn bundle_target(self, _place: &Place, items: &[Incoming]) -> Target {
         match self {
             Source::Tasks => Target::Tasks,
             Source::Calendar => Target::Calendar,
-            Source::Feeds => feeds::bundle_target(first),
+            Source::Feeds => feeds::bundle_target(&items[0].target),
+            Source::Mail => match items.first().map(|i| &i.target) {
+                Some(Target::Mail { account, folder, .. } | Target::MailFolder { account, folder }) => Target::MailFolder { account: account.clone(), folder: folder.clone() },
+                _ => Target::Tasks,
+            },
         }
     }
 
@@ -88,6 +98,7 @@ impl Source {
             Source::Tasks => cfg.tasks,
             Source::Calendar => cfg.calendar,
             Source::Feeds => cfg.feeds,
+            Source::Mail => cfg.mail,
         }
     }
 }
@@ -122,11 +133,12 @@ pub struct NotifyConfig {
     pub tasks: SourcePolicy,
     pub calendar: SourcePolicy,
     pub feeds: SourcePolicy,
+    pub mail: SourcePolicy,
 }
 
 impl Default for NotifyConfig {
     fn default() -> Self {
-        NotifyConfig { tasks: SourcePolicy::on(0), calendar: SourcePolicy::on(0), feeds: SourcePolicy::on(60) }
+        NotifyConfig { tasks: SourcePolicy::on(0), calendar: SourcePolicy::on(0), feeds: SourcePolicy::on(60), mail: SourcePolicy::on(15) }
     }
 }
 
@@ -164,6 +176,10 @@ pub enum Target {
     Feed { account: String, feed: String },
     /// one post of a feed, looked up again in the feed when it is opened (NOTIF-044)
     FeedPost { account: String, feed: String, post: String },
+    /// a mail: its account's id, its folder as the server spells it, and its local id in the index
+    Mail { account: String, folder: String, message: i64 },
+    /// the folder of a bundle of mails
+    MailFolder { account: String, folder: String },
 }
 
 /// What a source hands to the bus.
@@ -474,7 +490,7 @@ fn bundle(source: Source, held: Vec<Incoming>) -> Vec<Incoming> {
             }
             let count: usize = items.iter().map(|i| i.count.max(1)).sum();
             let title = Some(format!("{count} {} in {}", source.plural(), place.label()));
-            Incoming { source, target: source.bundle_target(&place, &items[0].target), place, who: None, title, count, keys: Vec::new() }
+            Incoming { source, target: source.bundle_target(&place, &items), place, who: None, title, count, keys: Vec::new() }
         })
         .collect()
 }
@@ -489,6 +505,7 @@ fn showing(app: &ShaleApp, inc: &Incoming) -> bool {
         (Target::NoteLine { rel, .. }, View::Note(open)) => crate::vault::rel_to_string(open) == *rel,
         // the Feeds tab of that feed in the active tab shows its new posts (NOTIF-044)
         (Target::Feed { account, feed } | Target::FeedPost { account, feed, .. }, View::Social(Some(f))) => f.account == *account && f.feed == *feed,
+        (Target::Mail { account, folder, .. } | Target::MailFolder { account, folder }, View::Mail) => app.mail.shows_folder(account, folder),
         _ => false,
     }
 }
@@ -533,6 +550,7 @@ impl ShaleApp {
         if let Some(sleep) = self.calendar_notify_check(self.notify.now()) {
             ctx.request_repaint_after(sleep);
         }
+        self.mail_notify_tick();
         if let Some(wait) = self.notify.tick() {
             ctx.request_repaint_after(wait);
         }
