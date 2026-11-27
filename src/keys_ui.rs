@@ -1862,13 +1862,13 @@ mod tests {
         space_f_g(&mut w);
         search_for(&mut w, "banana");
         shift_click_source(&mut w, "Mail");
-        assert_eq!(w.app.cfg.search.sources, ["notes", "posts"], "Mail is out of the default selection");
+        assert_eq!(w.app.cfg.search.sources, ["notes", "posts", "chat"], "Mail is out of the default selection");
         assert_eq!(groups_of(picker_rows(&w)), ["Notes", "Posts"]);
         assert_eq!(button_texts(&w), ["Notes 1", "Mail 1", "Posts 1"], "a switched-off source is counted");
         shift_click_source(&mut w, "Notes");
-        assert_eq!(w.app.cfg.search.sources, ["posts"]);
+        assert_eq!(w.app.cfg.search.sources, ["posts", "chat"], "chat has no button without an account: it stays");
         shift_click_source(&mut w, "Posts");
-        assert_eq!(w.app.cfg.search.sources, ["posts"], "the last one cannot be switched off");
+        assert_eq!(w.app.cfg.search.sources, ["posts", "chat"], "the last one with a button cannot be switched off");
         assert_eq!(groups_of(picker_rows(&w)), ["Posts"]);
         // the sidebar search uses the same selection
         w.press(Key::Escape, Modifiers::NONE);
@@ -1880,7 +1880,7 @@ mod tests {
         assert_eq!(button_texts(&w), ["Notes 1", "Mail 1", "Posts 1"]);
         // …and Shift+click there changes it for the picker too
         shift_click_source(&mut w, "Notes");
-        assert_eq!(w.app.cfg.search.sources, ["notes", "posts"]);
+        assert_eq!(w.app.cfg.search.sources, ["notes", "posts", "chat"]);
         assert_eq!(groups_of(sidebar_rows(&w)), ["Notes", "Posts"]);
         w.app.side.left = crate::app::LeftPanel::Files;
         w.app.focus_editor();
@@ -2027,12 +2027,15 @@ mod tests {
         type_into(&mut w, "n", "i");
         assert_eq!(w.app.cfg.search.prefix_mail, "m", "the same letter as notes");
         assert!(w.texts.iter().any(|t| t.contains("prefix of notes and of mail")), "{:?}", w.texts);
+        // chat has a source and a letter of its own (CHAT-417)
+        assert_eq!(w.text_pos.iter().filter(|(t, _)| t == "Chat").count(), 2, "the checkbox and the label of the letter: {:?}", w.texts);
+        assert!(w.text_pos.iter().any(|(t, _)| t == "c"), "the field of the letter of chat: {:?}", w.texts);
         // the sources: the last one cannot be unchecked
         let boxes = |w: &W| ["Notes", "Mail", "Posts"].map(|n| w.text_pos.iter().filter(|(t, _)| t == n).map(|(_, p)| *p).next().unwrap_or_else(|| panic!("no {n}")));
         let [notes, mail, _] = boxes(&w);
         click_at(&mut w, notes + Vec2::new(3.0, 5.0));
         click_at(&mut w, mail + Vec2::new(3.0, 5.0));
-        assert!(w.app.cfg.search.sources.len() <= 2);
+        assert!(!w.app.cfg.search.sources.contains(&"notes".to_string()) && w.app.cfg.search.sources.contains(&"chat".to_string()), "{:?}", w.app.cfg.search.sources);
     }
 
     // spec: NAV-022, NAV-007

@@ -134,7 +134,7 @@ pub const ENTRIES: &[Entry] = &[
     e("chat.accounts", Chat, "Matrix accounts and saving chats", &["chat_accounts", "chat_archive_folder"], "chat matrix element rooms demo add remove archive save consent plain text notes folder automatic month"),
     e("search.sources", Search, "Sources a search looks in", &["search.sources"], "notes mail posts default selection"),
     e("search.hit_display", Search, "Hits of notes", &["search.hit_display"], "results rendered raw follow lines"),
-    e("search.prefixes", Search, "Prefixes of a query", &["search.prefix_notes", "search.prefix_mail", "search.prefix_posts"], "letters f: m: s: colon"),
+    e("search.prefixes", Search, "Prefixes of a query", &["search.prefix_notes", "search.prefix_mail", "search.prefix_posts", "search.prefix_chat"], "letters f: m: s: c: colon"),
     e("import.outside_files", Import, "Files from outside the vault", &["outside_files"], "copy link ask picture pdf sound video paste pick"),
     e("import.libraries", Import, "Library folders", &["media_libraries"], "media videos @name folder computer"),
     e("import.header_list", Import, "Header list in the note body", &["import_header_list"], "e-mails events posts properties"),

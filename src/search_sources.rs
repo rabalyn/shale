@@ -1,15 +1,15 @@
-//! Which sources the search over everything looks at (NAV-050…NAV-056, #478): notes, mail and
-//! posts. The pieces both views of the search (the `Space f g` picker and the sidebar) share:
+//! Which sources the search over everything looks at (NAV-050…NAV-056, #478): notes, mail, posts and
+//! chat. The pieces both views of the search (the `Space f g` picker and the sidebar) share:
 //!
 //! - [`Kind`] and [`Selection`]: a source and a non-empty set of them;
-//! - [`Prefixes`]: the letters of `f:`, `m:`, `s:` and `fm:` at the start of a query, parsed in
+//! - [`Prefixes`]: the letters of `f:`, `m:`, `s:`, `c:` and `fm:` at the start of a query, parsed in
 //!   the engine (`search_all::Query`) and set in Settings → Search ([`SearchConfig`]);
 //! - [`Filter`]: the solo of the count buttons, which is not saved;
 //! - [`SearchConfig`]: the letters and the default selection, which are (global settings);
 //! - [`bar`]: the row of count buttons in the header of both views.
 
 use crate::search_all::query::{Cache, QueryError};
-use crate::search_all::{MAIL, NOTES, POSTS};
+use crate::search_all::{CHAT, MAIL, NOTES, POSTS};
 use eframe::egui::{self, RichText, Ui};
 use serde::{Deserialize, Serialize};
 use std::sync::Arc;
@@ -20,11 +20,12 @@ pub enum Kind {
     Notes,
     Mail,
     Posts,
+    Chat,
 }
 
 impl Kind {
     /// The sources in the order they are listed and counted.
-    pub const ALL: [Kind; 3] = [Kind::Notes, Kind::Mail, Kind::Posts];
+    pub const ALL: [Kind; 4] = [Kind::Notes, Kind::Mail, Kind::Posts, Kind::Chat];
 
     /// The name of the group of this source's hits (and of its button).
     pub fn group(self) -> &'static str {
@@ -32,6 +33,7 @@ impl Kind {
             Kind::Notes => NOTES,
             Kind::Mail => MAIL,
             Kind::Posts => POSTS,
+            Kind::Chat => CHAT,
         }
     }
 
@@ -41,6 +43,7 @@ impl Kind {
             Kind::Notes => "notes",
             Kind::Mail => "mail",
             Kind::Posts => "posts",
+            Kind::Chat => "chat",
         }
     }
 
@@ -60,8 +63,8 @@ impl Kind {
 pub struct Selection(u8);
 
 impl Selection {
-    /// Notes, mail and posts.
-    pub const ALL: Selection = Selection(0b111);
+    /// Notes, mail, posts and chat.
+    pub const ALL: Selection = Selection(0b1111);
 
     pub fn only(kind: Kind) -> Selection {
         Selection(1 << kind.index())
@@ -87,6 +90,13 @@ impl Selection {
         (toggled.0 != 0).then_some(toggled)
     }
 
+    /// [`Selection::toggled`], where the last selected source among `available` stays: a source
+    /// without a button (mail while its store is closed, chat without an account) does not count,
+    /// or the list could be left with sources that cannot be seen.
+    pub fn toggled_among(self, kind: Kind, available: &[Kind]) -> Option<Selection> {
+        self.toggled(kind).filter(|t| available.iter().any(|k| t.contains(*k)))
+    }
+
     /// The selection a list of words of the settings file stands for; words that are not a source
     /// are left out, and a list with none is every source (NAV-054).
     pub fn from_ids(ids: &[String]) -> Selection {
@@ -103,18 +113,19 @@ impl Selection {
     }
 }
 
-/// The letters that start a query with the sources it is for: `f:` notes, `m:` mail, `s:` posts
+/// The letters that start a query with the sources it is for: `f:` notes, `m:` mail, `s:` posts, `c:` chat
 /// (NAV-050).
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub struct Prefixes {
     pub notes: char,
     pub mail: char,
     pub posts: char,
+    pub chat: char,
 }
 
 impl Default for Prefixes {
     fn default() -> Self {
-        Prefixes { notes: 'f', mail: 'm', posts: 's' }
+        Prefixes { notes: 'f', mail: 'm', posts: 's', chat: 'c' }
     }
 }
 
@@ -129,7 +140,7 @@ pub struct Parsed<'a> {
 impl Prefixes {
     fn kind_of(&self, c: char) -> Option<Kind> {
         let c = c.to_lowercase().next().unwrap_or(c);
-        [(self.notes, Kind::Notes), (self.mail, Kind::Mail), (self.posts, Kind::Posts)].into_iter().find(|(l, _)| *l == c).map(|(_, k)| k)
+        [(self.notes, Kind::Notes), (self.mail, Kind::Mail), (self.posts, Kind::Posts), (self.chat, Kind::Chat)].into_iter().find(|(l, _)| *l == c).map(|(_, k)| k)
     }
 
     /// Cut a prefix off the start of `query` (NAV-050): the letters of the sources, each at most
@@ -152,15 +163,15 @@ impl Prefixes {
     }
 }
 
-/// The words that limit a term of a mail or post search to a field (MAIL-012, SOC-031).
+/// The words that limit a term of a mail, post or chat search to a field (MAIL-012, SOC-031, CHAT-417).
 fn field_words() -> impl Iterator<Item = &'static str> {
-    crate::mail::db::FIELDS.iter().map(|(w, _)| *w).chain(crate::social::post_index::FIELDS.iter().map(|(w, _)| *w))
+    crate::mail::db::FIELDS.iter().map(|(w, _)| *w).chain(crate::social::post_index::FIELDS.iter().map(|(w, _)| *w)).chain(crate::chat::archive::search::FIELDS.iter().map(|(w, _)| *w))
 }
 
-/// The prefixes the three letters make, or why they cannot be used (NAV-051): each is one letter,
-/// no two are the same, and no field word of mail or posts (`from`, `to`, `in`, …) can be spelled
-/// with them, because `fm:` is a prefix too and must not be `from:` in disguise.
-pub fn check_prefixes(notes: &str, mail: &str, posts: &str) -> Result<Prefixes, String> {
+/// The prefixes the four letters make, or why they cannot be used (NAV-051): each is one letter,
+/// no two are the same, and no field word of mail, posts or chat (`from`, `to`, `in`, …) can be
+/// spelled with them, because `fm:` is a prefix too and must not be `from:` in disguise.
+pub fn check_prefixes(notes: &str, mail: &str, posts: &str, chat: &str) -> Result<Prefixes, String> {
     let letter = |what: &str, s: &str| -> Result<char, String> {
         let mut it = s.trim().chars();
         match (it.next(), it.next()) {
@@ -168,18 +179,19 @@ pub fn check_prefixes(notes: &str, mail: &str, posts: &str) -> Result<Prefixes, 
             _ => Err(format!("The prefix for {what} is one letter.")),
         }
     };
-    let p = Prefixes { notes: letter("notes", notes)?, mail: letter("mail", mail)?, posts: letter("posts", posts)? };
-    for (a, b, wa, wb) in [(p.notes, p.mail, "notes", "mail"), (p.notes, p.posts, "notes", "posts"), (p.mail, p.posts, "mail", "posts")] {
-        if a == b {
+    let p = Prefixes { notes: letter("notes", notes)?, mail: letter("mail", mail)?, posts: letter("posts", posts)?, chat: letter("chat", chat)? };
+    let all = [(p.notes, "notes"), (p.mail, "mail"), (p.posts, "posts"), (p.chat, "chat")];
+    for (i, (a, wa)) in all.iter().enumerate() {
+        if let Some((_, wb)) = all[i + 1..].iter().find(|(b, _)| b == a) {
             return Err(format!("“{a}” is the prefix of {wa} and of {wb}."));
         }
     }
-    let letters = [p.notes, p.mail, p.posts];
+    let letters = [p.notes, p.mail, p.posts, p.chat];
     for word in field_words() {
         let chars: Vec<char> = word.chars().collect();
         let spelled = chars.iter().all(|c| letters.contains(c)) && chars.iter().enumerate().all(|(i, c)| !chars[..i].contains(c));
         if spelled {
-            return Err(format!("“{word}:” is a field of the mail and post search, and these letters would spell it."));
+            return Err(format!("“{word}:” is a field of the mail, post and chat search, and these letters would spell it."));
         }
     }
     Ok(p)
@@ -195,8 +207,10 @@ pub struct SearchConfig {
     pub prefix_mail: String,
     /// The one letter of the prefix for posts (`s:`).
     pub prefix_posts: String,
+    /// The one letter of the prefix for chat (`c:`); a file from before has the default.
+    pub prefix_chat: String,
     /// The default selection: the sources a query without prefix looks in and lists, as words
-    /// (`notes`, `mail`, `posts`); empty or unknown reads as all.
+    /// (`notes`, `mail`, `posts`, `chat`); empty or unknown reads as all.
     pub sources: Vec<String>,
     /// How a hit of a note is shown, as a word (`follow`, `raw`, `rendered`); an unknown word
     /// reads as `follow` (NAV-058, CFG-068).
@@ -208,7 +222,7 @@ pub struct SearchConfig {
 
 impl Default for SearchConfig {
     fn default() -> Self {
-        SearchConfig { prefix_notes: "f".into(), prefix_mail: "m".into(), prefix_posts: "s".into(), sources: Selection::ALL.ids(), hit_display: HitDisplay::Follow.id().into(), advanced: false }
+        SearchConfig { prefix_notes: "f".into(), prefix_mail: "m".into(), prefix_posts: "s".into(), prefix_chat: "c".into(), sources: Selection::ALL.ids(), hit_display: HitDisplay::Follow.id().into(), advanced: false }
     }
 }
 
@@ -265,7 +279,7 @@ impl HitDisplay {
 impl SearchConfig {
     /// The prefixes; the default letters when the settings file holds letters that [`check_prefixes`] refuses.
     pub fn prefixes(&self) -> Prefixes {
-        check_prefixes(&self.prefix_notes, &self.prefix_mail, &self.prefix_posts).unwrap_or_default()
+        check_prefixes(&self.prefix_notes, &self.prefix_mail, &self.prefix_posts, &self.prefix_chat).unwrap_or_default()
     }
 
     pub fn selection(&self) -> Selection {
@@ -311,7 +325,7 @@ impl Filter {
 
 /// How many hits each source found (at most the view's limit each); the sources not listed are counted too.
 #[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]
-pub struct Counts(pub [usize; 3]);
+pub struct Counts(pub [usize; 4]);
 
 impl Counts {
     pub fn get(&self, kind: Kind) -> usize {
@@ -337,6 +351,8 @@ pub struct Bar<'a> {
     pub counts: Option<&'a Counts>,
     pub limit: usize,
     pub mail_open: bool,
+    /// at least one chat account is set up: the Chat source has a button
+    pub chat_open: bool,
     /// the sources the list shows now (the prefix, the solo or the default selection)
     pub listed: Selection,
     /// the query has a prefix: it decides, the buttons wait
@@ -346,9 +362,9 @@ pub struct Bar<'a> {
 }
 
 impl Bar<'_> {
-    /// The sources that have a button: mail only while its store is open.
-    pub fn available(mail_open: bool) -> Vec<Kind> {
-        Kind::ALL.into_iter().filter(|k| *k != Kind::Mail || mail_open).collect()
+    /// The sources that have a button: mail only while its store is open, chat only with a chat account.
+    pub fn available(mail_open: bool, chat_open: bool) -> Vec<Kind> {
+        Kind::ALL.into_iter().filter(|k| (*k != Kind::Mail || mail_open) && (*k != Kind::Chat || chat_open)).collect()
     }
 }
 
@@ -402,12 +418,13 @@ pub fn bar(ui: &mut Ui, bar: &Bar, filter: &mut Filter, cfg: &mut SearchConfig) 
     let mut changed = false;
     let default = cfg.selection();
     ui.horizontal_wrapped(|ui| {
-        for kind in Bar::available(bar.mail_open) {
+        let available = Bar::available(bar.mail_open, bar.chat_open);
+        for &kind in &available {
             let label = bar.counts.map_or_else(|| kind.group().to_string(), |c| c.text(kind, bar.limit));
             let on = bar.listed.contains(kind);
             let text = RichText::new(label).size(12.0).color(if on { crate::theme::palette().text_strong } else { crate::theme::palette().muted });
             let mut tip = format!("Click: list only {}, again: back. Shift+click: switch {} in or out of the default selection.", kind.group(), kind.group());
-            if default.toggled(kind).is_none() {
+            if default.toggled_among(kind, &available).is_none() {
                 tip.push_str(" The last selected source cannot be switched off.");
             }
             if bar.prefixed {
@@ -416,7 +433,7 @@ pub fn bar(ui: &mut Ui, bar: &Bar, filter: &mut Filter, cfg: &mut SearchConfig) 
             let resp = ui.add_enabled(!bar.prefixed, egui::Button::new(text).selected(on)).on_hover_text(tip);
             if resp.clicked() {
                 if ui.input(|i| i.modifiers.shift) {
-                    if let Some(sel) = default.toggled(kind) {
+                    if let Some(sel) = default.toggled_among(kind, &available) {
                         cfg.set_selection(sel);
                         changed = true;
                     }
@@ -514,12 +531,12 @@ mod tests {
     // spec: NAV-050, CFG-067, NAV-051
     #[test]
     fn the_letters_are_the_configured_ones() {
-        let q = Prefixes { notes: 'n', mail: 'e', posts: 'p' };
+        let q = Prefixes { notes: 'n', mail: 'e', posts: 'p', chat: 'h' };
         assert_eq!(q.parse("n:x").prefix, Some(Selection::only(Kind::Notes)));
         assert_eq!(q.parse("ep:x").prefix.map(|s| s.kinds().collect::<Vec<_>>()), Some(vec![Kind::Mail, Kind::Posts]));
         assert_eq!(q.parse("f:x").prefix, None, "the old letters are text now");
-        let mut c = SearchConfig { prefix_notes: "n".into(), prefix_mail: "E".into(), prefix_posts: "p".into(), ..Default::default() };
-        assert_eq!(c.prefixes(), Prefixes { notes: 'n', mail: 'e', posts: 'p' }, "read as lower case");
+        let mut c = SearchConfig { prefix_notes: "n".into(), prefix_mail: "E".into(), prefix_posts: "p".into(), prefix_chat: "h".into(), ..Default::default() };
+        assert_eq!(c.prefixes(), Prefixes { notes: 'n', mail: 'e', posts: 'p', chat: 'h' }, "read as lower case");
         c.prefix_posts = "n".into();
         assert_eq!(c.prefixes(), Prefixes::default(), "letters that are refused: the defaults");
     }
@@ -527,19 +544,19 @@ mod tests {
     // spec: NAV-051
     #[test]
     fn letters_that_clash_or_spell_a_field_are_refused() {
-        assert_eq!(check_prefixes("f", "m", "s"), Ok(Prefixes::default()));
-        assert!(check_prefixes("f", "f", "s").unwrap_err().contains("prefix of notes and of mail"));
-        assert!(check_prefixes("f", "m", "m").is_err());
-        assert!(check_prefixes("", "m", "s").is_err(), "one letter, not none");
-        assert!(check_prefixes("fm", "m", "s").is_err(), "one letter, not two");
-        assert!(check_prefixes("1", "m", "s").is_err(), "a letter");
+        assert_eq!(check_prefixes("f", "m", "s", "c"), Ok(Prefixes::default()));
+        assert!(check_prefixes("f", "f", "s", "c").unwrap_err().contains("prefix of notes and of mail"));
+        assert!(check_prefixes("f", "m", "m", "c").is_err());
+        assert!(check_prefixes("", "m", "s", "c").is_err(), "one letter, not none");
+        assert!(check_prefixes("fm", "m", "s", "c").is_err(), "one letter, not two");
+        assert!(check_prefixes("1", "m", "s", "c").is_err(), "a letter");
         // letters combine (fm:), so two of them can spell a field: i and n make in:, t and o make to:
-        assert!(check_prefixes("i", "n", "s").unwrap_err().contains("“in:”"), "{:?}", check_prefixes("i", "n", "s"));
-        assert!(check_prefixes("t", "o", "s").unwrap_err().contains("“to:”"));
-        assert!(check_prefixes("f", "r", "o").is_ok(), "from: needs four letters, and there are three");
-        assert!(check_prefixes("n", "i", "z").is_err(), "the order does not matter");
-        assert_eq!(check_prefixes("c", "e", "z"), Ok(Prefixes { notes: 'c', mail: 'e', posts: 'z' }), "cc has a letter twice: no clash");
-        assert!(check_prefixes("x", "t", "e").is_ok(), "text has t twice: no clash");
+        assert!(check_prefixes("i", "n", "s", "c").unwrap_err().contains("“in:”"), "{:?}", check_prefixes("i", "n", "s", "c"));
+        assert!(check_prefixes("t", "o", "s", "c").unwrap_err().contains("“to:”"));
+        assert!(check_prefixes("f", "r", "o", "c").is_ok(), "from: needs four letters, and there are three");
+        assert!(check_prefixes("n", "i", "z", "c").is_err(), "the order does not matter");
+        assert_eq!(check_prefixes("c", "e", "z", "q"), Ok(Prefixes { notes: 'c', mail: 'e', posts: 'z', chat: 'q' }), "cc has a letter twice: no clash");
+        assert!(check_prefixes("x", "t", "e", "c").is_ok(), "text has t twice: no clash");
     }
 
     // spec: NAV-052
@@ -562,11 +579,12 @@ mod tests {
     #[test]
     fn the_default_selection_cannot_become_empty() {
         let all = Selection::ALL;
-        let two = all.toggled(Kind::Mail).unwrap();
-        assert_eq!(two.kinds().collect::<Vec<_>>(), [Kind::Notes, Kind::Posts]);
-        assert_eq!(two.toggled(Kind::Mail), Some(all), "and in again");
-        let one = two.toggled(Kind::Notes).unwrap();
-        assert_eq!(one.toggled(Kind::Posts), None, "the last one stays");
+        let three = all.toggled(Kind::Mail).unwrap();
+        assert_eq!(three.kinds().collect::<Vec<_>>(), [Kind::Notes, Kind::Posts, Kind::Chat]);
+        assert_eq!(three.toggled(Kind::Mail), Some(all), "and in again");
+        let one = three.toggled(Kind::Notes).unwrap().toggled(Kind::Posts).unwrap();
+        assert_eq!(one.kinds().collect::<Vec<_>>(), [Kind::Chat]);
+        assert_eq!(one.toggled(Kind::Chat), None, "the last one stays");
         assert_eq!(one.toggled(Kind::Notes).map(|s| s.kinds().count()), Some(2));
     }
 
@@ -574,21 +592,23 @@ mod tests {
     #[test]
     fn tab_steps_through_the_sources_and_back_to_the_default() {
         let mut f = Filter::default();
-        let a = Bar::available(true);
+        let a = Bar::available(true, true);
         let mut seen = vec![];
-        for _ in 0..4 {
+        for _ in 0..5 {
             f.step(true, &a);
             seen.push(f.solo);
         }
-        assert_eq!(seen, [Some(Kind::Notes), Some(Kind::Mail), Some(Kind::Posts), None], "Notes, Mail, Posts, then the default again");
+        assert_eq!(seen, [Some(Kind::Notes), Some(Kind::Mail), Some(Kind::Posts), Some(Kind::Chat), None], "Notes, Mail, Posts, Chat, then the default again");
         seen.clear();
-        for _ in 0..4 {
+        for _ in 0..5 {
             f.step(false, &a);
             seen.push(f.solo);
         }
-        assert_eq!(seen, [Some(Kind::Posts), Some(Kind::Mail), Some(Kind::Notes), None], "the same backwards");
+        assert_eq!(seen, [Some(Kind::Chat), Some(Kind::Posts), Some(Kind::Mail), Some(Kind::Notes), None], "the same backwards");
+        // no chat account: no chat stop
+        assert_eq!(Bar::available(true, false), [Kind::Notes, Kind::Mail, Kind::Posts]);
         // no mail store: no mail stop
-        let a = Bar::available(false);
+        let a = Bar::available(false, false);
         assert_eq!(a, [Kind::Notes, Kind::Posts]);
         f.step(true, &a);
         f.step(true, &a);
@@ -616,8 +636,33 @@ mod tests {
 
     #[test]
     fn counts_have_a_plus_at_the_limit() {
-        let c = Counts([12, 20, 0]);
-        assert_eq!((c.text(Kind::Notes, 20), c.text(Kind::Mail, 20), c.text(Kind::Posts, 20)), ("Notes 12".to_string(), "Mail 20+".to_string(), "Posts 0".to_string()));
+        let c = Counts([12, 20, 0, 3]);
+        assert_eq!((c.text(Kind::Notes, 20), c.text(Kind::Mail, 20), c.text(Kind::Posts, 20), c.text(Kind::Chat, 20)), ("Notes 12".to_string(), "Mail 20+".to_string(), "Posts 0".to_string(), "Chat 3".to_string()));
         assert_eq!(c.text(Kind::Mail, 200), "Mail 20");
+    }
+
+    // spec: CHAT-417
+    #[test]
+    fn chat_417_the_chat_prefix_button_and_selection_word() {
+        assert_eq!(p().parse("c:release").prefix, Some(Selection::only(Kind::Chat)));
+        assert_eq!(p().parse("fc: release").prefix.map(|s| s.kinds().collect::<Vec<_>>()), Some(vec![Kind::Notes, Kind::Chat]), "letters combine");
+        assert_eq!(p().parse("cc:x").prefix, None, "a letter once: text");
+        assert_eq!(Kind::of_group("Chat"), Some(Kind::Chat));
+        // the setting: a word in the list, a letter of its own
+        let mut c = SearchConfig::default();
+        assert_eq!((c.prefix_chat.as_str(), c.sources.last().map(String::as_str)), ("c", Some("chat")));
+        c.set_selection(Selection::only(Kind::Chat));
+        assert_eq!(c.sources, ["chat"]);
+        c.prefix_chat = "m".into();
+        assert_eq!(c.prefixes(), Prefixes::default(), "clashing with mail: the defaults");
+        // `from` and `in` are fields of chat too: letters that spell them are refused
+        assert!(check_prefixes("f", "r", "o", "m").unwrap_err().contains("“from:”"));
+        assert!(check_prefixes("a", "b", "i", "n").unwrap_err().contains("“in:”"));
+        // a source without a button does not count as the last one that stays
+        let only_hidden = Selection::only(Kind::Chat).with(Kind::Notes);
+        assert_eq!(only_hidden.toggled_among(Kind::Notes, &Bar::available(true, false)), None, "chat has no button: notes is the last");
+        assert_eq!(only_hidden.toggled_among(Kind::Notes, &Bar::available(true, true)), Some(Selection::only(Kind::Chat)));
+        // the button is there only with a chat account
+        assert!(!Bar::available(true, false).contains(&Kind::Chat) && Bar::available(false, true).contains(&Kind::Chat));
     }
 }

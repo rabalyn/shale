@@ -4,12 +4,13 @@ Back to [[Start here]].
 
 **Ctrl+O** finds a note by name, or creates it when nothing matches. A hint under the field shows the keys that move, open and close, as they are bound now. Typing part of "Switch vault" lists that command too: it shows the list of your vaults (the same as the vault switcher at the bottom of the left sidebar, see [[Vault settings]]).
 
-# Search notes, mail and posts
+# Search notes, mail, posts and chat
 
 **Ctrl+Shift+F** opens the search of the left sidebar. It is the same search as **Space f g**
 (below), shown in the sidebar: it stays open while you work, is narrow, and lists up to 20 lines
 of each note (the picker lists 3). The results are grouped under **Notes**, **Mail** (only while
-your mail is set up and open) and **Posts** (the posts of your feeds that Shale loaded), each
+your mail is set up and open), **Posts** (the posts of your feeds that Shale loaded) and **Chat** (the
+chat messages the window has loaded, only with a Matrix account set up, see [[Chat]]), each
 group with its count (`200+` when there are more). What you can type (wildcards, every word of mail and posts as a word start, `"phrases"`,
 the fields `from:`, `subject:`, `in:`, `date:` of mail and posts) is in [[Search syntax]].
 
@@ -62,17 +63,17 @@ Keybindings**, "List windows" and "Search results"), **Tab** walks through its w
 
 ## Choosing the sources: prefixes and buttons
 
-A search looks in **notes, mail and posts**, and a generic word finds a lot in mail and posts. Two
+A search looks in **notes, mail, posts and chat**, and a generic word finds a lot in mail and posts. Two
 things choose what is *listed*:
 
-- **A prefix** at the very start of the query: `f:` notes, `m:` mail, `s:` posts, with or without a
+- **A prefix** at the very start of the query: `f:` notes, `m:` mail, `s:` posts, `c:` chat, with or without a
   space after the colon (`f:banana`, `f: banana`). Letters combine: `fm:banana` looks in notes and
   mail. The prefix is for this query only and wins over the buttons. A word before the colon that
   is not made of these letters is just text: `from:ann` is still the field of the mail and post
-  search. The letters are set in **Settings → Search** (one letter each; letters that clash with
+  search (chat has `from:` and `in:` too). The letters are set in **Settings → Search** (one letter each; letters that clash with
   each other or that would spell a field such as `to:` or `in:` are refused).
-- **The buttons** in the header, one per source with its count: **Notes 12 · Mail 20+ · Posts 4**
-  (Mail only while your mail is open; `+` when there are more than the list holds). A source that
+- **The buttons** in the header, one per source with its count: **Notes 12 · Mail 20+ · Posts 4 · Chat 3**
+  (Mail only while your mail is open, Chat only with a chat account; `+` when there are more than the list holds). A source that
   is switched off is still counted, in grey, so you can see there is more. **Click** a button to
   list only that source; click it again to go back; click another to look at that one instead. So
   you can look at "what notes", then "what posts", without retyping. **Shift+click** adds a source
@@ -82,7 +83,7 @@ things choose what is *listed*:
 The default selection is kept for the next time (also after a restart), and is the same in the sidebar
 and in the picker; what a click soloes is not kept. **Tab** lists only the next source (Notes, Mail,
 Posts, then back to the default selection) and **Shift+Tab** the previous one, in the box, while you
-browse the sidebar results, and in the picker; the hint shows the keys, and they can be changed in
+browse the sidebar results, and in the picker (Notes, Mail, Posts, Chat); the hint shows the keys, and they can be changed in
 **Settings → Keybindings** (see [[Keyboard shortcuts]]).
 
 ## How a hit of a note looks
@@ -118,10 +119,10 @@ be changed in Settings → Keybindings ("Main views").
 - **Space f f**: "Find a file" by its **name**. The letters you type must appear in order,
   ignoring case; ↓ / ↑ or Ctrl+J / Ctrl+K select, Enter opens the file in this tab, Esc closes.
   It never creates a note, unlike Ctrl+O.
-- **Space f g**: "Search notes, mail and posts" in one list (the same search as the sidebar's), grouped under Notes, Mail and
-  Posts with their counts; the syntax and the query language are in [[Search syntax]]. Enter
+- **Space f g**: "Search notes, mail and posts" in one list (the same search as the sidebar's), grouped under Notes, Mail, Posts and
+  Chat with their counts; the syntax and the query language are in [[Search syntax]]. Enter
   opens the hit where it belongs: the note at the found line, the mail in the mail view, the post
-  in a Feeds tab.
+  in a Feeds tab, the chat message by opening its room.
 
 ![[picker-search.png]]
 
