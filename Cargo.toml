@@ -120,6 +120,8 @@ libc = "0.2"
 [target.'cfg(windows)'.dependencies]
 # named time zones (CalDAV TZID): Windows has no zoneinfo files, so the database is compiled in
 jiff-tzdb = "1"
+# system notifications of macOS and Windows (NOTIF-155); without the D-Bus code, which only Linux needs
+notify-rust = { version = "4.19", default-features = false }
 # the few Win32 calls Shale needs: no-replace rename, VirtualLock, local time zone, opening files, the parent console, owner-only access lists
 windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_Networking_WinSock", "Win32_Security", "Win32_Security_Authorization", "Win32_Security_Credentials", "Win32_Storage_FileSystem", "Win32_System_Com", "Win32_System_Console", "Win32_System_Memory", "Win32_System_SystemInformation", "Win32_System_Threading", "Win32_System_Time", "Win32_UI_Shell", "Win32_UI_WindowsAndMessaging"] }
 
@@ -128,6 +130,8 @@ windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_Network
 winit = "0.30"
 wayland-client = "0.31"
 wayland-backend = { version = "0.3", features = ["client_system"] }
+# the freedesktop notification service (NOTIF-151): Notify and the ActionInvoked signal; the version the window toolkit's accessibility bridge already uses
+zbus = "5"
 
 [target.'cfg(target_os = "linux")'.dev-dependencies]
 # a fake compositor in the tests of the drop glue (DEV-022)
@@ -138,6 +142,8 @@ winit = "0.30"
 # the Keychain (secrets/keychain.rs); the versions the TLS stack already pulls in
 security-framework = "3.7"
 security-framework-sys = "2.17"
+# system notifications of macOS and Windows (NOTIF-155); without the D-Bus code, which only Linux needs
+notify-rust = { version = "4.19", default-features = false }
 
 # PDF rendering (hayro) needs crates that are not in the offline build cache;
 # their unmodified sources are kept in vendor/ (licences: MIT / Apache-2.0 / BSD-3-Clause).

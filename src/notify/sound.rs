@@ -152,6 +152,12 @@ impl Notifier {
         }
     }
 
+    /// Tests: what tells the system instead of the operating system (NOTIF-151).
+    #[cfg(test)]
+    pub fn set_system(&mut self, system: impl FnMut(super::SystemNote) + Send + 'static) {
+        self.system = Box::new(system);
+    }
+
     /// Tests: what plays instead of the sound card.
     #[cfg(test)]
     pub fn set_player(&mut self, player: impl Fn(Tone, f32) + Send + 'static) {

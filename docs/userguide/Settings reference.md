@@ -296,6 +296,7 @@ Settings → Notifications is the table `[notifications]` in the settings file: 
 | `notifications.mail` | the group of the two keys below | Settings → Notifications, "New mail" |
 | `notifications.mail.enabled` | `true` | Settings → Notifications, the box of "New mail" |
 | `notifications.mail.min_minutes` | `15` (0 to 1440) | Settings → Notifications, "at most every N minutes" |
+| `notifications.system` | `background` (`off`; `background` = only while Shale's window does not have the focus; `always`) | Settings → Notifications → System notifications |
 | `notifications.sounds.tasks` | the group of the three keys below | Settings → Notifications → Sounds, "Tasks due" |
 | `notifications.sounds.tasks.sound` | `none` (`none`, `chime` or `file`) | the list of "Tasks due" |
 | `notifications.sounds.tasks.sound_file` | none (the audio file of `file`; without it the chime plays) | Browse… of "Tasks due" |

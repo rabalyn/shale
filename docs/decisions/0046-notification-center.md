@@ -97,3 +97,29 @@ source's sound (`Notifier::sound_for`, the chime or an audio file through `media
 than one within 3 seconds). A hushed notification is still listed and unread. The focus timer has
 no notification sound: it plays its own phase sounds and they are not touched by do not disturb. The
 manual switch is a setting (it survives a restart), so a forgotten switch shows as the bell's mark.
+
+## Addendum (#806): system notifications
+
+The OS backends plug in at `deliver`, inside the `!hushed(source)` block next to the banner and the
+sound, so do not disturb holds them too (NOTIF-137). A setting `notifications.system` (`off`,
+`background` by default, `always`) decides: "background" is the window not having the system's
+focus, the same `window_focused` the focus rule uses. The text is the privacy rule again (summary:
+the source; body: place, sender, title; NOTIF-152). The system notification is silent, because
+Shale's own sound is the one sound. A click brings the window forward and opens the item through
+`notify_open`, the path of the banner; the thread of the service sends only the id back over a
+channel and wakes the window.
+
+*Why no trait:* the seam is one boxed function `FnMut(SystemNote)` (as the sound's `player` is), so
+a test puts a recorder there; the per-system part is one `send` function chosen by `cfg`. A
+further backend is a further `send`, not a further abstraction.
+
+*Crates:* Linux talks D-Bus itself through `zbus` 5, which is in the build already through the
+window toolkit's accessibility bridge (no new crate): `Notify`, the action `default`, and the
+signal `ActionInvoked`. `notify-rust` (MIT or Apache-2.0, maintained, 4.19 of 2026-11) would bring
+a second major version of `zbus` to Linux, so it is used only for macOS (`mac-notification-sys`)
+and Windows (`tauri-winrt-notification`), without its D-Bus code; there it is the one maintained
+wrapper and it reports the click. Both are checked only by compiling and clippy from Linux
+(`scripts/cross-check.sh`); running them on real systems is #811 (NOTIF-158).
+
+*Sending off the interface thread:* one worker thread takes the notes from a channel, so a slow or
+missing service never stalls a frame; a failure is logged once and the next note tries again.
