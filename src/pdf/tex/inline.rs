@@ -242,11 +242,9 @@ pub fn math_tex(hidden: &str) -> String {
         Some(rest) => (true, rest.strip_suffix("$$").unwrap_or(rest)),
         None => (false, hidden.strip_prefix('$').map_or(hidden, |r| r.strip_suffix('$').unwrap_or(r))),
     };
-    let inner = one_line(inner);
+    let inner = crate::math::latex_of(inner);
     format!("\\({}{inner}\\)", if display { "\\displaystyle " } else { "" })
 }
-
-pub use crate::math::one_line;
 
 fn write_line(look: &Look, text: &str, in_cell: bool) -> String {
     let text = text.trim();
@@ -274,7 +272,7 @@ fn write_line(look: &Look, text: &str, in_cell: bool) -> String {
         // a formula that was typeset: its hidden TeX once, as math
         if let Some(m) = maths.iter().find(|m| m.range.start == r.start && m.formula.is_ok()) {
             // a formula SVG (TEX-066) is written as the TeX in its file
-            out.push_str(&m.svg_tex.as_deref().map_or_else(|| math_tex(&job.text[m.range.clone()]), |tex| format!("\\({}\\)", one_line(tex))));
+            out.push_str(&m.svg_tex.as_deref().map_or_else(|| math_tex(&job.text[m.range.clone()]), |tex| format!("\\({}\\)", crate::math::latex_of(tex))));
             skip_to = m.range.end;
             continue;
         }

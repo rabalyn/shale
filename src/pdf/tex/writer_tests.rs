@@ -1302,3 +1302,12 @@ fn link_009_a_link_to_a_block_of_the_note_is_a_hyperlink_to_an_anchor_where_the_
     assert!(tex.contains("\\hyperlink{shale-b-para1}{") && tex.contains("\\hyperlink{shale-b-it2}{"), "{tex}");
     assert!(!tex.contains("shale-b-nope"), "a block that is not there is no link: {tex}");
 }
+
+// spec: EDIT-177, TEX-029
+#[test]
+fn edit_177_an_align_environment_is_written_as_aligned_with_its_tag_and_no_nonumber() {
+    let b = body_of(&doc("$$\n\\begin{align*}\na &= b \\tag{1} \\\\\nc &= d \\nonumber\n\\end{align*}\n$$\n\nInline $\\begin{gather}x\\end{gather}$ too.\n", "pub")).to_string();
+    assert!(b.contains("\\begin{aligned}") && b.contains("\\end{aligned}"), "{b}");
+    assert!(!b.contains("align*") && !b.contains("gather") && !b.contains("\\nonumber") && !b.contains("\\tag"), "{b}");
+    assert!(b.contains("\\qquad\\text{(1)}"), "{b}");
+}

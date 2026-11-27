@@ -5,7 +5,7 @@ use super::font::font;
 use super::layout::{layout, Item, Layout};
 use super::parse::{parse, Class, Env, Limits, Node, CAPITALS, FUNCTIONS, GREEK, MAX_CHARS, MAX_DEPTH, SYMBOLS};
 use super::raster::rasterise;
-use super::typeset;
+use super::{latex_of, typeset};
 use skrifa::GlyphId;
 use std::sync::Arc;
 
@@ -675,4 +675,45 @@ fn the_mask_has_ink_where_the_formula_is_and_none_far_away() {
     let huge = Layout { width: 30_000.0, ascent: 3000.0, descent: 3000.0, items: vec![Item::Rule { x: 0.0, y: -10.0, w: 30_000.0, h: 20.0 }] };
     let big = rasterise(&huge, 2.0);
     assert!(big.scale < 0.2 && big.width * big.height <= 6_500_000, "{} {}x{}", big.scale, big.width, big.height);
+}
+
+// spec: EDIT-177
+#[test]
+fn edit_177_the_amsmath_environments_that_stack_lines_are_drawn_as_aligned() {
+    let rows = |tex: &str| match &node(tex)[0] {
+        Node::Matrix { env, rows } => (*env, rows.iter().map(Vec::len).collect::<Vec<_>>()),
+        other => panic!("{other:?}"),
+    };
+    for name in ["align", "align*", "alignat", "gather", "gather*", "equation", "equation*", "split", "multline*"] {
+        assert_eq!(rows(&format!(r"\begin{{{name}}} a &= b \\ c &= d \end{{{name}}}")), (Env::Aligned, vec![2, 2]), "{name}");
+    }
+    assert!(why(r"\begin{align} a \end{gather}").contains("closed by"), "the names must match");
+    assert!(why(r"\begin{tabular} a \end{tabular}").contains("not supported"));
+}
+
+// spec: EDIT-177
+#[test]
+fn edit_177_nonumber_and_notag_draw_nothing_and_tag_is_a_label_at_the_end() {
+    let shown = |tex: &str| node(tex).into_iter().filter(|n| !matches!(n, Node::Group(g) if g.is_empty())).count();
+    assert_eq!(shown(r"a \nonumber b \notag"), 2, "a and b; the commands leave nothing");
+    let tagged = node(r"x \tag{1.2}");
+    assert!(matches!(tagged.last(), Some(Node::Group(g)) if matches!(g.as_slice(), [Node::Space(_), Node::Text(t)] if t == "(1.2)")), "{tagged:?}");
+    let starred = node(r"x \tag*{A}");
+    assert!(matches!(starred.last(), Some(Node::Group(g)) if matches!(g.as_slice(), [Node::Space(_), Node::Text(t)] if t == "A")), "{starred:?}");
+    assert!(why(r"x \tag").contains("needs"));
+    assert!(parse(r"x \tag{50%}").is_err(), "a label is text as \\text is: a bare % is refused");
+    // every one of them typesets
+    for tex in [r"\begin{align} a &= b \tag{1} \\ c &= d \nonumber \end{align}", r"x \tag*{A}"] {
+        assert!(typeset(tex, 16.0, true).is_ok(), "{tex}");
+    }
+}
+
+// spec: EDIT-177
+#[test]
+fn edit_177_the_latex_export_writes_what_works_inside_a_formula() {
+    assert_eq!(latex_of("a +\n b"), "a + b", "one line");
+    assert_eq!(latex_of(r"\begin{align*} a &= b \tag{1} \\ c &= d \nonumber \end{align*}"), r"\begin{aligned} a &= b \qquad\text{(1)} \\ c &= d  \end{aligned}");
+    assert_eq!(latex_of(r"\begin{gather}x\end{gather} \tag*{A}"), r"\begin{aligned}x\end{aligned} \qquad\text{A}");
+    assert_eq!(latex_of(r"\begin{pmatrix} 1 \end{pmatrix} \\ \{ \notag"), r"\begin{pmatrix} 1 \end{pmatrix} \\ \{ ", "other environments and commands are as written");
+    assert_eq!(latex_of(r"\tagged \tag"), r"\tagged \tag", "no argument, no change");
 }

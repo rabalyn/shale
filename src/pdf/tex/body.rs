@@ -4,7 +4,7 @@
 //! (`writer.rs`): what a heading becomes depends on the kind.
 
 use super::blocks::{Block, Item, ListLine, QuoteLine};
-use super::inline::{cell, inline, lead, one_line, picture_file, Look};
+use super::inline::{cell, inline, lead, picture_file, Look};
 use super::sets::tex_escape;
 use super::thesis::Thesis;
 use crate::drawing::Scene;
@@ -63,7 +63,7 @@ impl<'a> Body<'a> {
             Block::List(lines) => self.list(lines),
             Block::Code { lang, lines } => code(lang, lines),
             Block::Table(t) => self.table(t, false),
-            Block::Math(tex) => format!("\\[\n{}\n\\]\n\n", one_line(tex)),
+            Block::Math(tex) => format!("\\[\n{}\n\\]\n\n", crate::math::latex_of(tex)),
             Block::Equation { tex, id } => self.equation(tex, id),
             Block::Embed(link) => self.embed(link, None),
             Block::Figure { link, id } => self.embed(link, Some(id)),
@@ -255,7 +255,7 @@ impl<'a> Body<'a> {
         // a formula SVG is display math of its TeX, not a picture, and its file is not copied (TEX-066)
         let svgs = crate::math::svg::embeds_of(&[(link.clone(), true)], |t| self.look.vault.resolve(t, Some(self.look.rel)).map(|r| self.look.vault.abs(&r)));
         if let Some(svg) = svgs.get(&link.target) {
-            return format!("\\[\n{}\n\\]\n\n", one_line(&svg.tex));
+            return format!("\\[\n{}\n\\]\n\n", crate::math::latex_of(&svg.tex));
         }
         let caption = tex_escape(&crate::caption::text(link));
         let float = label.zip(self.look.thesis).filter(|(_, t)| t.has_floats());
@@ -351,8 +351,8 @@ impl<'a> Body<'a> {
     /// display without a number.
     fn equation(&self, tex: &str, id: &str) -> String {
         match self.look.thesis.and_then(|t| t.label(Kind::Equation, id)) {
-            Some(label) => format!("\\begin{{equation}}\n{label}\n{}\n\\end{{equation}}\n\n", one_line(tex)),
-            None => format!("\\[\n{}\n\\]\n\n", one_line(tex)),
+            Some(label) => format!("\\begin{{equation}}\n{label}\n{}\n\\end{{equation}}\n\n", crate::math::latex_of(tex)),
+            None => format!("\\[\n{}\n\\]\n\n", crate::math::latex_of(tex)),
         }
     }
 
