@@ -182,6 +182,8 @@ pub(crate) mod callout_fold;
 #[cfg(test)]
 mod callout_ui_tests;
 mod clip_import;
+#[cfg(test)]
+mod clip_import_tests;
 pub mod conflict;
 #[cfg(test)]
 mod conflict_ui_tests;

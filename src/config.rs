@@ -476,6 +476,9 @@ pub struct Config {
     /// selection of the sources (NAV-050…NAV-054, CFG-067).
     #[serde(deserialize_with = "lenient")]
     pub search: crate::search_sources::SearchConfig,
+    /// The web clipper's clip target: the clip vault, the folder in it and the revision (CLIP-057, CLIP-058).
+    #[serde(deserialize_with = "lenient")]
+    pub clipper: crate::clip::ClipperConfig,
     /// Keybindings the user changed: action id -> bindings as text (KEY-007). Missing = defaults.
     #[serde(skip_serializing_if = "std::collections::BTreeMap::is_empty")]
     pub keybindings: std::collections::BTreeMap<String, Vec<String>>,
@@ -571,6 +574,7 @@ impl Default for Config {
             history: Default::default(),
             updates: Default::default(),
             search: Default::default(),
+            clipper: Default::default(),
             keybindings: Default::default(),
             legacy_open_files: None,
             legacy_last_import_folder: None,

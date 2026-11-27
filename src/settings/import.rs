@@ -5,6 +5,7 @@
 use super::anchor::anchor;
 use crate::app::{muted, ShaleApp};
 use crate::busy::{Busy, Key, Task};
+use crate::clickable::ComboBoxPointer;
 use crate::file_picker::Request;
 use crate::import::docx;
 use crate::theme;
@@ -177,8 +178,61 @@ impl ShaleApp {
         changed
     }
 
+    /// "Web clipper" (CLIP-057): the vault and the folder in it where the clips of the browser extension go. The
+    /// vault is picked from the known vaults; the folder is taken when its field is left, and only when the vault
+    /// path rules (VAULT-018) take it.
+    fn clip_target_ui(&mut self, ui: &mut Ui) -> bool {
+        let mut changed = false;
+        crate::theme::section(ui, "Web clipper");
+        crate::theme::hint(ui, "Web pages saved with the browser extension become notes in this vault and folder. The choice is for this computer and is not kept in any vault.");
+        anchor(ui, "import.clip_target", |ui| {
+            let known = self.cfg.vaults.clone();
+            let current = self.cfg.clipper.vault_path(&known);
+            let shown = match &current {
+                Some(v) if self.cfg.clipper.missing(&known) => format!("{} (missing)", crate::known_vaults::folder_name(v)),
+                Some(v) => known.label_of(v),
+                None => "no vault is known".into(),
+            };
+            let mut picked = None;
+            ui.horizontal(|ui| {
+                ui.label("Clip vault");
+                egui::ComboBox::from_id_salt("clip-vault").selected_text(shown).show_pointer(ui, |ui| {
+                    for entry in known.entries() {
+                        let on = current.as_deref().is_some_and(|c| crate::known_vaults::canonical(c) == entry.path);
+                        if crate::clickable::pointer(ui.selectable_label(on, known.label(entry))).clicked() {
+                            picked = Some(entry.path.clone());
+                        }
+                    }
+                });
+            });
+            let id = ui.make_persistent_id("clip-folder");
+            let mut typed: String = ui.data_mut(|d| d.get_temp(id)).unwrap_or_else(|| self.cfg.clipper.folder().to_string());
+            let (mut left, mut focused) = (false, false);
+            ui.horizontal(|ui| {
+                ui.label("Clip folder");
+                let r = ui.add(egui::TextEdit::singleline(&mut typed).hint_text(crate::clip::DEFAULT_FOLDER).desired_width(240.0));
+                (left, focused) = (r.lost_focus(), r.has_focus());
+            });
+            let problem = crate::clip::check_folder(&typed).err();
+            if let Some(p) = &problem {
+                crate::theme::problem(ui, p.clone());
+            }
+            if let Some(vault) = picked.or_else(|| current.clone().filter(|_| left && problem.is_none())) {
+                // a bad folder keeps the typed text in the field and the target as it was
+                let folder = if problem.is_none() { typed.clone() } else { self.cfg.clipper.folder().to_string() };
+                changed |= self.cfg.clipper.choose(&known, vault, &folder).unwrap_or(false);
+            }
+            if problem.is_none() && !focused {
+                typed = self.cfg.clipper.folder().to_string();
+            }
+            ui.data_mut(|d| d.insert_temp(id, typed));
+        });
+        changed
+    }
+
     pub(super) fn import_tab(&mut self, ui: &mut Ui) -> bool {
         let mut changed = self.outside_files_ui(ui);
+        changed |= self.clip_target_ui(ui);
         crate::theme::section(ui, "E-mails, events and posts");
         changed |= anchor(ui, "import.header_list", |ui| {
             crate::clickable::pointer(ui.checkbox(&mut self.cfg.import_header_list, "Header list in the note body"))

@@ -241,6 +241,24 @@ fn clip_009_a_target_request_is_left_in_the_spool() {
     assert_eq!(files(&spool).len(), 1);
 }
 
+// spec: CLIP-063, CLIP-010
+#[test]
+fn clip_063_a_request_file_that_does_not_parse_is_quarantined_and_a_good_one_is_handed_on() {
+    let dir = TestDir::new("clip-request-bad");
+    let spool = spool_with(dir.path(), &[br#"{"version":1,"type":"set_target","vault":"abc","folder":"Web","rev":3}"#.to_vec()]);
+    fs::write(spool.join("0-broken.json"), br#"{"version":1,"type":"set_target","vault":"abc"}"#).unwrap();
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        fs::set_permissions(spool.join("0-broken.json"), fs::Permissions::from_mode(0o600)).unwrap();
+    }
+    let report = import_spool(&spool, &|| None, NOW);
+    assert_eq!(report.quarantined.len(), 1);
+    assert_eq!(report.requests.len(), 1);
+    assert_eq!(report.requests[0].1, super::SetTarget { vault: "abc".into(), folder: "Web".into(), rev: 3 });
+    assert_eq!(files(&spool.join(QUARANTINE)).len(), 1);
+}
+
 // spec: CLIP-066
 #[test]
 fn clip_066_a_vault_gets_the_note_and_the_pictures_and_nothing_else() {
