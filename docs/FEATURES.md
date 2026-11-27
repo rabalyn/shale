@@ -69,7 +69,7 @@ section of Settings → Keybindings that holds them.
   are never written into the file. Also foldable (EDIT-080 to EDIT-085): **code blocks**, the **front matter** and a
   **signature** (a line `-- ` up to the next heading). A note's front matter starts folded to one muted line
   `▸ Properties · email · Anna Müller · 2026-11-12` (the setting "Properties in the editor": folded, or card, which draws the reading view's typed card there instead of the line; raw leaves it
-  open); the cursor moving into it opens the YAML and folds it again when it leaves. In a **mail note**
+  open); the cursor moving into it opens the YAML and folds it again when it leaves, whoever opened it (no fold marker: the raw lines are for editing). A tall card is clipped after a few lines; its marker switches between the clipped and the full card (EDIT-084). In a **mail note**
   (`type: email`) the quotes (`… n quoted lines`) and the signature start folded too.
 - **Folding in the reading view** (EDIT-095 to EDIT-099, rabalyn/shale#364): the reading view folds the same blocks with
   the same folds as the editor of the note (fold in one, it is folded in the other; kept across restarts, never written into the note).

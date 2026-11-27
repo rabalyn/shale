@@ -86,6 +86,15 @@ pub fn card_height(ui: &mut Ui, text: &str, vault: &Vault, rel: &Path, width: f3
     card(&mut child, text, vault, rel, &mut None).then(|| child.min_rect().height())
 }
 
+/// How many lines of the card show before it is clipped (EDIT-084). #789 makes it a setting.
+pub const CARD_LINES: usize = 6;
+
+/// The height of a card of `lines` lines of text: the rows with the gaps between them and the box's margins.
+pub fn clip_height(ui: &Ui, lines: usize) -> f32 {
+    let row = ui.text_style_height(&egui::TextStyle::Body) + ui.spacing().item_spacing.y;
+    lines as f32 * row + 16.0
+}
+
 /// The ▸/▾ button; true when it was clicked.
 fn toggle(ui: &mut Ui, open: bool) -> bool {
     let r = crate::clickable::clickable(ui, egui::Label::new(RichText::new(if open { "▾" } else { "▸" }).color(theme::palette().muted)));

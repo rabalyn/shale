@@ -112,9 +112,18 @@ pub struct Painted<'a> {
     pub base: f32,
     /// the vault, for the people of a card
     pub vault: &'a Vault,
-    /// the width and the height the card of a folded front matter was measured at (EDIT-081); none
-    /// when there is no card
-    pub card: Option<(f32, f32)>,
+    /// the card of a folded front matter as the editor measured it (EDIT-081); none when there is no card
+    pub card: Option<CardBox>,
+}
+
+/// The size of the card of a folded front matter (EDIT-081, EDIT-084): the width it was measured at, the
+/// height it is drawn at, the height it would have in full and the height of the clip (the line limit).
+#[derive(Clone, Copy, Debug)]
+pub struct CardBox {
+    pub width: f32,
+    pub shown: f32,
+    pub full: f32,
+    pub limit: f32,
 }
 
 /// The room between a card and the text under it.
@@ -148,8 +157,8 @@ pub struct FoldUi {
     initial: HashMap<PathBuf, NoteFolds>,
     /// the notes whose folds came from the vault state (EDIT-079): they are written back as they are
     restored: HashSet<PathBuf>,
-    /// the notes whose front matter the cursor opened and that fold it again when it leaves (EDIT-081)
-    auto: HashSet<PathBuf>,
+    /// the notes whose card is shown in full, not clipped at the line limit (EDIT-084); a session state
+    full: HashSet<PathBuf>,
     /// per note: was the cursor in the front matter in the last frame that had the keyboard
     in_front: HashMap<PathBuf, bool>,
     /// a click on the summary line asks the editor for the cursor in this line
@@ -171,6 +180,11 @@ pub struct ReaderFolds<'a> {
 
 /// The ▸ / ▾ marker in `rect`: drawn, with its hand cursor and its hint; true when it was clicked.
 pub fn marker_button(ui: &mut Ui, id: egui::Id, rect: Rect, folded: bool) -> bool {
+    marker_with_tip(ui, id, rect, folded, if folded { "Unfold" } else { "Fold" })
+}
+
+/// [`marker_button`] with a hint of its own.
+fn marker_with_tip(ui: &mut Ui, id: egui::Id, rect: Rect, folded: bool, tip: &str) -> bool {
     let painter = ui.painter().with_clip_rect(ui.clip_rect());
     // it takes drags too: a button that only senses clicks leaves the drag to the text box under it, which then
     // moves its cursor to the pointer for as long as the button is held (EDIT-112)
@@ -183,7 +197,7 @@ pub fn marker_button(ui: &mut Ui, id: egui::Id, rect: Rect, folded: bool) -> boo
     if resp.hovered() {
         ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
     }
-    resp.on_hover_text(if folded { "Unfold" } else { "Fold" }).clicked()
+    resp.on_hover_text(tip).clicked()
 }
 
 impl FoldUi {
@@ -288,7 +302,7 @@ impl FoldUi {
         rekey(&mut self.in_front, &remap);
         rekey_set(&mut self.seen, &remap);
         rekey_set(&mut self.restored, &remap);
-        rekey_set(&mut self.auto, &remap);
+        rekey_set(&mut self.full, &remap);
         // (the cached frames are made again from the text)
         self.last.clear();
     }
@@ -296,8 +310,6 @@ impl FoldUi {
     /// Do a command with the cursor in `line`; the answer is the line the cursor has to go to when
     /// the command hid the one it was in.
     pub fn apply(&mut self, rel: &Path, frame: &Frame, cmd: FoldCmd, line: usize) -> Option<usize> {
-        // what the user asks for is theirs: the cursor leaving the front matter does not fold it again
-        self.auto.remove(rel);
         let folds = self.notes.entry(rel.to_path_buf()).or_default();
         let moved = folds.apply(&frame.blocks, cmd, line);
         if folds.is_empty() {
@@ -331,20 +343,17 @@ impl FoldUi {
             return false;
         }
         let Some(folds) = self.notes.get_mut(rel) else { return false };
-        let opens_front = frame.front_summary().is_some_and(|b| b.body().contains(&line));
         let changed = folds.reveal(&frame.blocks, line);
         if folds.is_empty() {
             self.notes.remove(rel);
         }
-        if changed && opens_front {
-            self.auto.insert(rel.to_path_buf());
-        }
         changed
     }
 
-    /// The cursor and the folded front matter (EDIT-081): the cursor entering it (from outside, or a
-    /// key pressed with the cursor in it) opens it, and the cursor leaving it folds it again when
-    /// the cursor opened it. `line` is the cursor's line while the editor has the keyboard.
+    /// The cursor and the front matter (EDIT-084): the cursor entering a folded front matter (from outside,
+    /// or a key pressed with the cursor in it) opens it to its raw lines, and the cursor leaving it folds
+    /// it again, whoever opened it: the raw lines are for editing, the card or the summary is what a note
+    /// shows. `line` is the cursor's line while the editor has the keyboard.
     pub fn follow_cursor(&mut self, rel: &Path, frame: &Frame, line: Option<usize>, typed: bool) {
         let Some(fi) = frame.blocks.iter().position(|b| b.kind == FoldKind::Front).filter(|_| frame.props != PropertiesView::Raw) else { return };
         let Some(line) = line else {
@@ -355,10 +364,26 @@ impl FoldUi {
         let was = self.in_front.insert(rel.to_path_buf(), inside);
         let folded = frame.folded.contains(&fi);
         if inside && folded && (was == Some(false) || typed) {
-            self.auto.insert(rel.to_path_buf());
             self.set(rel, frame, fi, false);
-        } else if !inside && !folded && was == Some(true) && self.auto.remove(rel) {
+        } else if !inside && !folded {
             self.set(rel, frame, fi, true);
+        }
+    }
+
+    /// The height a card of `full` height is drawn at: the whole of it when the user switched to the full
+    /// card (EDIT-084), else at most `limit`.
+    pub fn card_height(&self, rel: &Path, full: f32, limit: f32) -> f32 {
+        if self.full.contains(rel) {
+            full
+        } else {
+            full.min(limit)
+        }
+    }
+
+    /// Switch the card of `rel` between clipped and full (EDIT-084).
+    fn toggle_card(&mut self, rel: &Path) {
+        if !self.full.remove(rel) {
+            self.full.insert(rel.to_path_buf());
         }
     }
 
@@ -392,7 +417,10 @@ impl FoldUi {
         let folded_lines: HashSet<usize> = frame.folded.iter().map(|&i| frame.blocks[i].header).collect();
         let mut last = None;
         for b in frame.blocks.iter() {
-            if last == Some(b.header) || frame.view.is_hidden(b.header) || b.header >= lines.len() {
+            // a front matter shown as a card or a summary has no fold marker: its raw lines are reached by
+            // editing it, and the card has a marker of its own (EDIT-084)
+            let own = b.kind == FoldKind::Front && frame.props != PropertiesView::Raw;
+            if own || last == Some(b.header) || frame.view.is_hidden(b.header) || b.header >= lines.len() {
                 continue;
             }
             last = Some(b.header);
@@ -453,8 +481,18 @@ impl FoldUi {
             let row = row_of(b.header, 0);
             if row.max.y >= clip.min.y && row.min.y <= clip.max.y {
                 let open = match card {
-                    Some((width, height)) => {
-                        let rect = Rect::from_min_size(Pos2::new(pos.x, row.min.y), Vec2::new(width, height));
+                    Some(cb) => {
+                        let rect = Rect::from_min_size(Pos2::new(pos.x, row.min.y), Vec2::new(cb.width, cb.shown));
+                        // the marker switches between the clipped card and the full one; it shows in both states (EDIT-084)
+                        if cb.full > cb.limit {
+                            let m = Rect::from_center_size(Pos2::new(pos.x - MARKER / 2.0 - 2.0, row.min.y + MARKER), Vec2::splat(MARKER));
+                            let whole = self.full.contains(rel);
+                            if marker_with_tip(ui, id.with("card-marker"), m, !whole, if whole { "Show less of the properties" } else { "Show all the properties" }) {
+                                self.toggle_card(rel);
+                                ui.ctx().request_repaint();
+                            }
+                            self.widgets.push(Widget { line: b.header, marker: Some(m), badge: None, copy: None });
+                        }
                         // under the card, so that its own links and dates take the click first; it takes drags too (EDIT-112)
                         let resp = ui.interact(rect, id.with("fold-card"), Sense::click_and_drag());
                         let resp = crate::clickable::pointer(resp);
@@ -485,7 +523,6 @@ impl FoldUi {
                     }
                 };
                 if open {
-                    self.auto.insert(rel.to_path_buf());
                     if let Some(i) = frame.blocks.iter().position(|x| x.kind == FoldKind::Front) {
                         self.set(rel, &frame, i, false);
                     }

@@ -2093,7 +2093,10 @@ impl NoteEditor {
         let max_w = (ui.available_width() - gutter - 8.0).max(80.0);
         self.column = Some(max_w);
         // a folded front matter drawn as a card: the room its row has to give it (EDIT-081)
-        let card_h = if fold.shows_card() { crate::properties_ui::card_height(ui, text, vault, rel, max_w) } else { None };
+        let card_full = if fold.shows_card() { crate::properties_ui::card_height(ui, text, vault, rel, max_w) } else { None };
+        // clipped at the line limit, or in full when the user switched to that (EDIT-084)
+        let card_limit = crate::properties_ui::clip_height(ui, crate::properties_ui::CARD_LINES);
+        let card_h = card_full.map(|full| self.fold.card_height(rel, full, card_limit));
         // the raw lines of the markdown preview (EDIT-016, EDIT-017); embeds on them are raw too
         let preview = self.live_preview.then(|| self.preview_lines(ui, text));
         // the formula SVGs among the embeds: the preview draws their TeX as math, never the picture (EDIT-146)
@@ -2666,7 +2669,17 @@ impl NoteEditor {
             ui.painter().set(slot, Shape::Vec(shapes));
         }
         // the markers and the badges of the folds (EDIT-071, EDIT-074)
-        let painted = crate::fold_ui::Painted { id: self.id, index: &index, rel, galley: &output.galley, pos: output.galley_pos, area: resp.rect, base: base_size, vault, card: card_h.map(|h| (max_w, h)) };
+        let painted = crate::fold_ui::Painted {
+            id: self.id,
+            index: &index,
+            rel,
+            galley: &output.galley,
+            pos: output.galley_pos,
+            area: resp.rect,
+            base: base_size,
+            vault,
+            card: card_h.zip(card_full).map(|(shown, full)| crate::fold_ui::CardBox { width: max_w, shown, full, limit: card_limit }),
+        };
         match self.fold.paint(ui, &fold, &painted) {
             Some(crate::reader::ReaderAction::OpenLink { target, heading, new_tab }) => action = Some(EditorAction::OpenLink { target, heading, new_tab }),
             Some(crate::reader::ReaderAction::OpenDay(day)) => action = Some(EditorAction::OpenDay(day)),
