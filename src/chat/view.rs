@@ -75,9 +75,11 @@ pub fn show(ui: &mut Ui, st: &mut ChatState, entries: &[ChatAccountEntry], tab: 
         // the room list on the left, the chosen room on the right (CHAT-162)
         rooms_panel(ui, st, entries, shown, &mut asks);
         let frame = egui::Frame::new().inner_margin(egui::Margin { left: 8, ..Default::default() });
-        egui::CentralPanel::default().frame(frame).show(ui, |ui| match shown {
-            Some(chat) => room_view(ui, st, entries, chat, &mut asks),
-            None => none_chosen(ui, st, chat),
+        // the thread is a panel of the view, next to the list: the room is what is left
+        let side = shown.map(|c| thread_panel(ui, st, c));
+        egui::CentralPanel::default().frame(frame).show(ui, |ui| match (shown, side) {
+            (Some(chat), Some(side)) => room_view(ui, st, entries, chat, &mut asks, side),
+            _ => none_chosen(ui, st, chat),
         });
     }
     if let Some((account, typed, then, aui::PromptAsk::Allow)) = aui::prompt(ui.ctx(), st, entries) {
@@ -143,34 +145,46 @@ fn rooms_panel(ui: &mut Ui, st: &mut ChatState, entries: &[ChatAccountEntry], sh
     });
 }
 
-fn room_view(ui: &mut Ui, st: &mut ChatState, entries: &[ChatAccountEntry], chat: &ChatRef, asks: &mut Vec<Ask>) {
+/// What the thread's panel found out while it was drawn; the room's drawing adds to it.
+#[derive(Default)]
+struct Side {
+    out: Out,
+    close_thread: bool,
+    want_pages: Vec<TimelineId>,
+}
+
+/// The thread beside the room: a panel of the whole view (drawn before the room's own space, which
+/// is what is left of it), when the room has a thread open.
+fn thread_panel(ui: &mut Ui, st: &mut ChatState, chat: &ChatRef) -> Side {
     st.open_room(&chat.account, &chat.room);
+    let mut side = Side::default();
+    let Some(root) = st.open_threads.get(&(chat.account.clone(), chat.room.clone())).cloned() else { return side };
     let no_ids = HashSet::new();
+    let id = TimelineId::thread(&chat.room, &root);
+    egui::Panel::right("chat-thread").resizable(true).default_size(340.0).size_range(240.0..=640.0).show(ui, |ui| {
+        ui.horizontal(|ui| {
+            ui.label(RichText::new("Thread").strong());
+            let close = crate::clickable::pointer(ui.small_button("Close"));
+            side.out.rects.push(("thread-close".into(), close.rect));
+            if close.clicked() {
+                side.close_thread = true;
+            }
+        });
+        ui.separator();
+        if let Some(a) = find(&st.accounts, &chat.account) {
+            if timeline(ui, a, &id, &st.media, &mut st.view, &mut side.out, Sel { ids: &no_ids, start: None, in_thread: true }) {
+                side.want_pages.push(id.clone());
+            }
+        }
+    });
+    side
+}
+
+fn room_view(ui: &mut Ui, st: &mut ChatState, entries: &[ChatAccountEntry], chat: &ChatRef, asks: &mut Vec<Ask>, side: Side) {
     let (selected, start) = (super::archive::state::selected_ids(st, chat), st.archive.selection.get(chat).filter(|s| s.to.is_none()).map(|s| s.from.clone()));
     let auto_on = entries.iter().find(|e| e.id == chat.account).is_some_and(|e| super::archive::consent::auto_since(e, &chat.room).is_some());
     let thread = st.open_threads.get(&(chat.account.clone(), chat.room.clone())).cloned();
-    let mut out = Out::default();
-    let mut close_thread = false;
-    let mut want_pages: Vec<TimelineId> = vec![];
-    if let Some(root) = &thread {
-        let id = TimelineId::thread(&chat.room, root);
-        egui::Panel::right("chat-thread").resizable(true).default_size(340.0).size_range(240.0..=640.0).show(ui, |ui| {
-            ui.horizontal(|ui| {
-                ui.label(RichText::new("Thread").strong());
-                let close = crate::clickable::pointer(ui.small_button("Close"));
-                out.rects.push(("thread-close".into(), close.rect));
-                if close.clicked() {
-                    close_thread = true;
-                }
-            });
-            ui.separator();
-            if let Some(a) = find(&st.accounts, &chat.account) {
-                if timeline(ui, a, &id, &st.media, &mut st.view, &mut out, Sel { ids: &no_ids, start: None, in_thread: true }) {
-                    want_pages.push(id.clone());
-                }
-            }
-        });
-    }
+    let Side { mut out, close_thread, mut want_pages } = side;
     let id = TimelineId::room(&chat.room);
     if let Some(a) = find(&st.accounts, &chat.account) {
         if let Some(r) = a.rooms.get(&chat.room) {

@@ -46,7 +46,7 @@ fn chat_111_a_chat_tab_is_saved_with_its_room_and_comes_back_only_while_its_acco
     assert_eq!(app.tabbar.tabs.len(), before + 1);
 }
 
-// spec: CHAT-109
+// spec: CHAT-109, CHAT-162
 #[test]
 fn chat_109_the_title_is_the_room_and_a_room_of_the_sidebar_opens_in_a_chat_tab() {
     let (mut app, _d) = test_app("chat-open");

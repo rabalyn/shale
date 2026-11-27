@@ -687,6 +687,7 @@ fn chat_160_the_sidebar_pane_has_the_same_filter_and_scrolls() {
     assert!(rect(&pane, "room:!r000").unwrap().top() < before - 500.0, "the pane scrolled");
     // the filter
     pane.filter = "BENEDICTE".into();
+    pane_frame(&ctx, &mut t, &mut pane, &st, &entries, vec![]);
     let (_, text) = pane_frame(&ctx, &mut t, &mut pane, &st, &entries, vec![]);
     assert!(text.iter().any(|s| s == "@ Bénédicte") && rect(&pane, "room:!r000").is_none(), "{text:?}");
     assert!(rect(&pane, "chatpane:filter").is_some());
