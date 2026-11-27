@@ -125,7 +125,7 @@ fn indent_of(line: &str) -> usize {
 
 /// The lines of the note below its front matter as blocks. `plain_tables` is the built-in
 /// export's switch and not used here: tables are always tables.
-#[cfg(test)]
+#[cfg(any(test, feature = "bench"))]
 pub fn parse(text: &str) -> Vec<Block> {
     parse_anchored(text, &HashMap::new())
 }
