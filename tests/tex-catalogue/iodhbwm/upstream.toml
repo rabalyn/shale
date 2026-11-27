@@ -1,6 +1,7 @@
 name = "DHBW Mannheim: iodhbwm"
 repo = "https://github.com/faltfe/iodhbwm"
 commit = "aa941d199812e5f790bb224054049e6b9760a715"
+sha256 = "c752c73d5d092f832f2725b591ca8d6bbb1fd3995aa0d26ee8a2b1a996336686"
 copy = [["source", "tex/iodhbwm"]]
 packages = ["blindtext", "colortbl", "lipsum", "listings", "multirow", "pgfopts", "scrhack", "setspace", "setspaceenhanced", "totalcount", "xstring"]
 expect = "pass"

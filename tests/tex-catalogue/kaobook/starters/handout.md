@@ -2,7 +2,6 @@
 latex-template: kaobook/handout
 title: Title of the Thesis
 author: First Last
-date: 31 March 2027
 publisher: Example Press
 bibliography: refs.bib
 ---

@@ -41,10 +41,10 @@ fn edit_185_renaming_or_moving_a_base_rewrites_its_embeds_and_links_in_notes() {
     assert!(done.changed.contains(&PathBuf::from("Host.md")), "{done:?}");
     let host = std::fs::read_to_string(d.join("Host.md")).unwrap();
     assert_eq!(host, "# Host\n\n![[Projects.base]]\n\nand ![[Projects.base#Open]] and [[Projects.base|the base]] and [Open](Projects.base)\n", "the embed, the heading, the alias and the markdown link keep their shape");
-    assert_eq!(linkers(&v, "Projects.base"), [PathBuf::from("Host.md")], "the index follows");
-    // a canvas is never written: it is named, and keeps the old name (DRAW-017)
-    assert_eq!(done.canvases, [PathBuf::from("Overview.canvas")]);
-    assert_eq!(std::fs::read_to_string(d.join("Overview.canvas")).unwrap(), CANVAS);
+    assert_eq!(linkers(&v, "Projects.base"), [PathBuf::from("Host.md"), PathBuf::from("Overview.canvas")], "the index follows, the canvas too");
+    // a canvas follows too: its file card and its [[link]] (EDIT-190, DRAW-017)
+    assert!(done.changed.contains(&PathBuf::from("Overview.canvas")), "{done:?}");
+    assert_eq!(std::fs::read_to_string(d.join("Overview.canvas")).unwrap(), CANVAS.replace("Tasks.base", "Projects.base"));
     assert!(std::fs::read_to_string(d.join("Plan.md")).unwrap().contains("![[Gone.base]]"), "a link that was red is left alone");
     // moving it into a folder: a name that still finds the file stays a name
     let (to, done) = v.move_into(Path::new("Projects.base"), Path::new("Archive")).unwrap();

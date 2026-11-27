@@ -24,4 +24,7 @@
 \AddToHook{env/table/begin}[kaobook-shale]{\kaoshale@copycaption}
 \DeclareHookRule{env/figure/begin}{kaobook-shale}{before}{kao}
 \DeclareHookRule{env/table/begin}{kaobook-shale}{before}{kao}
+% 4. kao.sty lists the table of contents in itself (\setuptoc{toc}{totoc}, kaohandt undoes it with \unsettoc): "Contents" would be the first
+%    entry of its own list.
+\AddToHook{package/kao/after}{\unsettoc{toc}{totoc}}
 \endinput

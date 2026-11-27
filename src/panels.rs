@@ -138,6 +138,10 @@ impl ShaleApp {
                     self.actions.push(Action::NewDrawing { folder: PathBuf::new(), embed_into: None });
                     ui.close();
                 }
+                if ui.button("New document from a template…").clicked() {
+                    self.actions.push(Action::NewTexDocument { folder: PathBuf::new() });
+                    ui.close();
+                }
                 ui.separator();
                 if ui.button("Export to PDF…").clicked() {
                     self.actions.push(Action::ExportFolder(PathBuf::new()));
@@ -292,6 +296,10 @@ impl ShaleApp {
                     self.actions.push(Action::NewDrawing { folder: f.clone(), embed_into: None });
                     ui.close();
                 }
+                if ui.button("New document from a template here…").clicked() {
+                    self.actions.push(Action::NewTexDocument { folder: f.clone() });
+                    ui.close();
+                }
                 if ui.button("New folder here").clicked() {
                     self.actions.push(Action::NewFolder(f.clone()));
                     ui.close();
@@ -418,6 +426,10 @@ impl ShaleApp {
             self.thread_panel_body(ui);
             return;
         }
+        if panel == RightPanel::FocusTimer {
+            self.focus_panel_body(ui);
+            return;
+        }
         let Some(rel) = self.current_path() else {
             ui.label(muted("Open a note to see its links."));
             return;
@@ -532,7 +544,7 @@ impl ShaleApp {
                     }
                 });
             }
-            RightPanel::Calendar | RightPanel::History | RightPanel::Thread => {}
+            RightPanel::Calendar | RightPanel::History | RightPanel::Thread | RightPanel::FocusTimer => {}
             RightPanel::LocalGraph => {
                 ui.horizontal(|ui| {
                     ui.label(muted("Depth"));
@@ -976,6 +988,7 @@ impl ShaleApp {
             }
             Modal::Vaults(_)
             | Modal::TexSetup
+            | Modal::NewTexDocument(_)
             | Modal::Export(_)
             | Modal::ExportDocx(_)
             | Modal::Calendars(_)
@@ -1208,6 +1221,9 @@ impl ShaleApp {
         }
         if let Modal::TexSetup = &modal {
             keep = self.tex_setup_dialog(&ctx);
+        }
+        if let Modal::NewTexDocument(w) = &mut modal {
+            keep = self.new_tex_document_dialog(&ctx, w);
         }
         if let Modal::Import(d) = &mut modal {
             let folders = self.import_folders();

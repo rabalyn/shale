@@ -8,8 +8,11 @@ use std::path::{Path, PathBuf};
 use std::time::Instant;
 
 pub(crate) mod canvas;
+pub(crate) mod canvas_rewrite;
 mod connect;
 use connect::*;
+#[cfg(test)]
+mod canvas_rewrite_tests;
 pub(crate) mod excalidraw_md;
 mod layout;
 mod links;

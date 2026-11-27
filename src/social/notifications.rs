@@ -77,7 +77,7 @@ impl Kind {
     }
 
     /// What the people did, after their names.
-    fn verb(self, network: Network) -> &'static str {
+    pub(crate) fn verb(self, network: Network) -> &'static str {
         let m = network == Network::Mastodon;
         match self {
             Kind::Mention => "mentioned you",

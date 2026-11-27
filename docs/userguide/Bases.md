@@ -33,7 +33,7 @@ Both are drawn in the reading view, in the editor with the preview on ([[Editor]
 
 # Renaming a base
 
-A `.base` file is a file like any other for links: renaming or moving it rewrites `![[Tasks.base]]`, `![[Tasks.base#Open projects]]` and `[[Tasks.base]]` in your notes (when "update links" is on), and the base lists the notes that embed it among its backlinks. A canvas that has the base as a file card is named in the message and keeps the old name, as for any file ([[Drawings]]).
+A `.base` file is a file like any other for links: renaming or moving it rewrites `![[Tasks.base]]`, `![[Tasks.base#Open projects]]` and `[[Tasks.base]]` in your notes (when "update links" is on), and the base lists the notes that embed it among its backlinks. A canvas that has the base as a file card follows too, as for any file ([[Drawings]]).
 
 # What is read
 

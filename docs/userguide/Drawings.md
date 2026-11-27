@@ -48,8 +48,10 @@ whether to convert it:
 ![[canvas-convert.png]]
 
 **Convert** makes an editable `Name.excalidraw.md` next to it; **Open read-only** just shows
-it. The canvas file itself is never changed: if you rename a note that a canvas links to, the message
-names the canvas, which keeps the old name. Settings → Editor → Drawings ("Convert Obsidian
+it. Shale never edits a canvas, with one exception: when you rename or move a note that a
+canvas links to (and "update links" is on), the canvas's file cards and the `[[links]]` in its text
+cards follow, as in Obsidian, and the message counts the canvas among the files with new links. Only those
+names change; every other byte of the canvas file stays as it was. Settings → Editor → Drawings ("Convert Obsidian
 canvases … instead of asking") skips the question. "Dark drawing canvas" is in Appearance.
 
 #userguide #drawings

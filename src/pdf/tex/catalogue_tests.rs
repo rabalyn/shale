@@ -3,107 +3,12 @@
 //! is exported with, and the filling of the fields of a kind. `catalogue_env_tests.rs` runs the
 //! export against the real LuaLaTeX.
 
+use super::catalogue::{self, Entry, Raw};
 use super::sets::*;
-use serde::Deserialize;
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
-/// Whether the export of a fixture must work.
-#[derive(Deserialize, Clone, Copy, Debug, PartialEq, Eq)]
-pub(super) enum Expect {
-    #[serde(rename = "pass")]
-    Pass,
-    #[serde(rename = "known-fail")]
-    KnownFail,
-}
-
-/// `tests/tex-catalogue/<id>/upstream.toml`: where the template comes from and what of it is copied
-/// into the set. The files of the template are fetched by `scripts/tex-catalogue.sh fetch`, never
-/// committed.
-#[derive(Deserialize, Debug)]
-#[serde(deny_unknown_fields)]
-pub(super) struct Upstream {
-    pub name: String,
-    /// A git repository at a pinned commit ...
-    pub repo: Option<String>,
-    pub commit: Option<String>,
-    /// ... or a pinned archive (latextemplates.com serves its templates so) with its sha256;
-    /// `copy` paths are then relative to the unzipped root.
-    pub zip: Option<String>,
-    pub sha256: Option<String>,
-    /// ... or none of them: the template is a TeX Live package of this name (listed in `packages`).
-    pub ctan: Option<String>,
-    /// Pairs of a path in the repository and a path in the set: files or folders of any type.
-    #[serde(default)]
-    pub copy: Vec<[String; 2]>,
-    /// `.ins` files (paths in the set after the copy) that docstrip runs in their folder.
-    #[serde(default)]
-    pub ins: Vec<String>,
-    /// TeX Live packages the template needs beyond the image.
-    #[serde(default)]
-    pub packages: Vec<String>,
-    pub expect: Expect,
-    /// The template's own sample PDF: a URL or a path in the repository.
-    #[serde(default)]
-    pub reference_pdf: Option<String>,
-    #[serde(default)]
-    pub notes: String,
-}
-
-/// A path that stays inside the folder it is joined to: not absolute, no `..`.
-fn stays_inside(path: &str) -> bool {
-    !path.is_empty() && !path.starts_with('/') && !path.contains('\\') && Path::new(path).components().all(|c| matches!(c, std::path::Component::Normal(_) | std::path::Component::CurDir))
-}
-
-impl Upstream {
-    pub(super) fn parse(text: &str) -> Result<Upstream, String> {
-        let u: Upstream = toml::from_str(text).map_err(|e| e.message().to_string())?;
-        let hex = |s: &str, len: usize| s.len() == len && s.chars().all(|c| matches!(c, '0'..='9' | 'a'..='f'));
-        let address = |s: &str| s.starts_with("https://") || s.starts_with("http://");
-        match (&u.repo, &u.commit, &u.zip, &u.sha256, &u.ctan) {
-            // the class comes from TeX Live (`packages`): nothing is fetched and nothing copied
-            (None, None, None, None, Some(name)) => {
-                if name.is_empty() || !name.chars().all(|c| c.is_ascii_alphanumeric() || "-_.+".contains(c)) {
-                    return Err(format!("ctan {name:?} is not a package name"));
-                }
-                if !u.copy.is_empty() || !u.ins.is_empty() {
-                    return Err("a ctan fixture has nothing to copy: the package comes from TeX Live".into());
-                }
-            }
-            (Some(repo), Some(commit), None, None, None) => {
-                if !address(repo) {
-                    return Err(format!("repo {repo:?} is not an address"));
-                }
-                if !hex(commit, 40) {
-                    return Err(format!("commit {commit:?} is not a full, pinned sha (40 lower-case hex digits)"));
-                }
-            }
-            (None, None, Some(zip), Some(sha), _) => {
-                if !address(zip) {
-                    return Err(format!("zip {zip:?} is not an address"));
-                }
-                if !hex(sha, 64) {
-                    return Err(format!("sha256 {sha:?} is not a checksum (64 lower-case hex digits)"));
-                }
-            }
-            _ => return Err("give either repo and commit, or zip and sha256 (the archive's checksum, which may name a CTAN zip), or only ctan (a TeX Live package)".into()),
-        }
-        for [from, to] in &u.copy {
-            if !stays_inside(from) || !stays_inside(to) {
-                return Err(format!("copy {from:?} -> {to:?}: a path is absolute or has .."));
-            }
-        }
-        for p in u.ins.iter().chain(u.reference_pdf.iter().filter(|r| !r.contains("://"))) {
-            if !stays_inside(p) {
-                return Err(format!("path {p:?} is absolute or has .."));
-            }
-        }
-        if let Some(p) = u.packages.iter().find(|p| p.is_empty() || !p.chars().all(|c| c.is_ascii_alphanumeric() || "-_.+".contains(c))) {
-            return Err(format!("package {p:?} is not a TeX Live package name"));
-        }
-        Ok(u)
-    }
-}
+pub(super) use super::catalogue::{Expect, Upstream};
 
 /// `tests/tex-catalogue/`: the committed adapters.
 pub(super) fn fixtures_dir() -> PathBuf {
@@ -126,15 +31,7 @@ pub(super) fn starters(set_dir: &Path) -> Vec<(String, String)> {
     found
 }
 
-/// The other files of a fixture's `starters/` folder (a `refs.bib`, a picture): name and bytes, sorted.
-/// They go into the vault of the starter export, so what a starter names is found.
-pub(super) fn starter_files(set_dir: &Path) -> Vec<(String, Vec<u8>)> {
-    let mut found: Vec<(String, Vec<u8>)> = std::fs::read_dir(set_dir.join("starters"))
-        .map(|rd| rd.filter_map(|e| e.ok()).map(|e| e.path()).filter(|p| p.is_file() && p.extension().is_none_or(|x| x != "md")).filter_map(|p| Some((p.file_name()?.to_string_lossy().into_owned(), std::fs::read(&p).ok()?))).collect())
-        .unwrap_or_default();
-    found.sort();
-    found
-}
+pub(super) use super::newdoc::starter_files;
 
 /// The front matter keys the note gives; every other field of a kind is filled by [`fill_fields`].
 pub(super) const COMMON_KEYS: &[&str] = &["title", "subtitle", "author", "date"];
@@ -159,8 +56,57 @@ pub(super) fn fill_fields(kind: &KindManifest) -> BTreeMap<String, String> {
         .collect()
 }
 
-/// The `.bib` file of the sample note: the one of the sample thesis (`src/testdata/tex/thesis/`).
-pub(super) const SAMPLE_BIB: &str = include_str!("../../testdata/tex/thesis/refs.bib");
+/// The values of the fields of `kind` that the front matter does not give and that are required, and
+/// nothing else: every optional field stays empty and keeps only the default of the kind (TEX-100).
+pub(super) fn fill_required_fields(kind: &KindManifest) -> BTreeMap<String, String> {
+    let required: Vec<&str> = kind.fields.iter().filter(|f| f.required).map(|f| f.key.as_str()).collect();
+    fill_fields(kind).into_iter().filter(|(k, _)| required.contains(&k.as_str())).collect()
+}
+
+/// The sample note with only a title and an author in its front matter: no subtitle and no date (TEX-100).
+pub(super) fn required_note() -> String {
+    SAMPLE_NOTE.lines().filter(|l| !l.starts_with("subtitle:") && !l.starts_with("date:")).collect::<Vec<_>>().join("\n") + "\n"
+}
+
+/// What a page must not say when only the required fields are set (TEX-100): a template's own error
+/// text for a field left empty, a label with nothing after it, a year that is neither this one nor the next.
+/// `text` is the text of a page.
+pub(super) fn empty_field_problems(text: &str, this_year: u32) -> Vec<String> {
+    let flat: String = text.chars().filter(|c| !c.is_whitespace()).collect();
+    let mut found: Vec<String> = ["notspecified", "required!", "ThemaB"].iter().filter(|w| flat.contains(*w)).map(|w| format!("the text has {w:?}")).collect();
+    // a year that is neither this one nor the next (a degree date may roll over) was written into the adapter
+    for year in 2024..=2040u32 {
+        if year != this_year && year != this_year + 1 && flat.contains(&year.to_string()) {
+            found.push(format!("the text has the fixed year {year}"));
+        }
+    }
+    found
+}
+
+/// A text that prints the sample's "Größe", "Maße" or "Straße" with a capital SS (a T1 font under LuaLaTeX), TEX-106, TEX-108.
+pub(super) fn sharp_s_problems(text: &str) -> Vec<String> {
+    // the text comes in glyph runs with a space after each: compare with the white space taken out
+    let compact: String = text.split_whitespace().collect();
+    ["GröSSe", "MaSSe", "StraSSe"].iter().filter(|w| compact.contains(**w)).map(|w| format!("\"{w}\" for a ß")).collect()
+}
+
+/// The current year (UTC), from the clock, without a date library.
+pub(super) fn current_year() -> u32 {
+    let days = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs() / 86_400).unwrap_or(0) as i64;
+    // civil-from-days (Howard Hinnant): the year of a day count since 1970-01-01
+    let z = days + 719_468;
+    let era = z.div_euclid(146_097);
+    let doe = z.rem_euclid(146_097);
+    let yoe = (doe - doe / 1460 + doe / 36_524 - doe / 146_096) / 365;
+    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
+    let mp = (5 * doy + 2) / 153;
+    let month = if mp < 10 { mp + 3 } else { mp - 9 };
+    (yoe + era * 400 + i64::from(month <= 2)) as u32
+}
+
+/// The `.bib` file of the sample note: the one of the sample thesis (`src/testdata/tex/thesis/`)
+/// and a third entry with ß words (TEX-108), which the last chapter cites.
+pub(super) const SAMPLE_BIB: &str = include_str!("../../testdata/tex/catalogue/refs.bib");
 
 /// The one thesis-shaped note every template is exported with: headings of three levels,
 /// paragraphs, a list, a table, a figure and an equation with labels, references, citations, a
@@ -211,6 +157,10 @@ fn main() {
 
 Zum Schluss: Käse macht glücklich.
 
+# Anhang: Größe und Maße {#sec:appendix}
+
+Zur Straße der Größe siehe [@weiss2020].
+
 [^note]: Eine Fußnote mit Größe und Übermut.
 ";
 
@@ -246,7 +196,7 @@ fn tex_061_every_committed_fixture_is_a_readable_set_with_an_upstream_descriptio
     }
 }
 
-// spec: TEX-061
+// spec: TEX-061, TEX-080
 #[test]
 fn tex_061_an_upstream_description_with_an_unpinned_commit_or_an_escaping_path_is_refused() {
     let with = |extra: &str, commit: &str| format!("name = \"x\"\nrepo = \"https://example.test/a/b\"\ncommit = \"{commit}\"\nexpect = \"pass\"\n{extra}");
@@ -256,6 +206,8 @@ fn tex_061_an_upstream_description_with_an_unpinned_commit_or_an_escaping_path_i
     assert_eq!(Upstream::parse(&with("", sha).replace("pass", "known-fail")).unwrap().expect, Expect::KnownFail);
     // the other source form: a pinned archive with its checksum
     let sum = "a".repeat(64);
+    // a repository may name the checksum of its archive too (TU Darmstadt does)
+    assert_eq!(Upstream::parse(&with(&format!("sha256 = \"{sum}\"\n"), sha)).unwrap().sha256.as_deref(), Some(sum.as_str()));
     let zipped = |extra: &str| format!("name = \"x\"\nexpect = \"pass\"\nzip = \"https://latextemplates.com/downloads/a.zip\"\nsha256 = \"{sum}\"\n{extra}");
     let z = Upstream::parse(&zipped("copy = [[\"main.tex\", \"tex/main.tex\"]]\n")).unwrap();
     assert_eq!((z.repo.is_none(), z.zip.is_some(), z.copy.len()), (true, true, 1));
@@ -272,7 +224,7 @@ fn tex_061_an_upstream_description_with_an_unpinned_commit_or_an_escaping_path_i
     assert!(Upstream::parse(&ctan("").replace("mitthesis\"\npackages", "a b\"\npackages")).is_err(), "a name with a space");
     assert!(Upstream::parse(&with("", "main")).is_err(), "a branch is not pinned");
     assert!(Upstream::parse(&with("", &sha[..7])).is_err(), "a short sha is not pinned");
-    for bad in ["copy = [[\"../a\", \"tex/a\"]]", "copy = [[\"a\", \"/etc\"]]", "copy = [[\"a\", \"tex/../../b\"]]", "ins = [\"../x.ins\"]", "reference_pdf = \"/etc/passwd\"", "packages = [\"a b\"]", "unknown = 1"] {
+    for bad in ["copy = [[\"../a\", \"tex/a\"]]", "copy = [[\"a\", \"/etc\"]]", "copy = [[\"a\", \"tex/../../b\"]]", "ins = [\"../x.ins\"]", "reference_pdf = \"/etc/passwd\"", "packages = [\"a b\"]", "sha256 = \"abc\"", "unknown = 1"] {
         assert!(Upstream::parse(&with(bad, sha)).is_err(), "{bad} is refused");
     }
 }
@@ -308,7 +260,16 @@ fn tex_062_the_files_next_to_the_starter_notes_are_found_for_the_vault_of_the_st
     assert!(starter_files(&dir.join("none")).is_empty());
 }
 
-// spec: TEX-061, TEX-063
+/// A starter with every placeholder value of its front matter (`key: <Label>`) filled in (TEX-090).
+pub(super) fn filled(text: &str) -> String {
+    let line = |l: &str| match l.split_once(": ") {
+        Some((key, value)) if super::fit::is_placeholder(value) => format!("{key}: Filled in"),
+        _ => l.to_string(),
+    };
+    text.lines().map(line).collect::<Vec<_>>().join("\n") + "\n"
+}
+
+// spec: TEX-061, TEX-063, TEX-090
 #[test]
 fn tex_061_every_starter_note_of_a_fixture_is_made_for_its_own_kind() {
     let root = fixtures_dir();
@@ -317,9 +278,310 @@ fn tex_061_every_starter_note_of_a_fixture_is_made_for_its_own_kind() {
         let set = read_set(&id, &root.join(&id)).unwrap();
         for (kind_id, text) in starters(&root.join(&id)) {
             let kind = &set.kinds.iter().find(|(k, _)| *k == kind_id).unwrap_or_else(|| panic!("{id}: starters/{kind_id}.md has no kind {kind_id}")).1;
-            assert_eq!(super::fit::fit(&text, &id, &kind_id, kind, &set.settings), super::fit::Fit::MadeFor, "{id}/{kind_id}: the starter is made for its kind");
+            // its placeholders are still to be filled in (TEX-090); filled in, it is made for its kind
+            assert_eq!(super::fit::fit(&filled(&text), &id, &kind_id, kind, &set.settings), super::fit::Fit::MadeFor, "{id}/{kind_id}: the starter is made for its kind");
             seen += 1;
         }
     }
     assert!(seen >= 2, "the HsH fixtures have a starter each");
+}
+
+/// A string that lives as long as the program, for a broken entry of a test.
+fn leaked(s: String) -> &'static str {
+    Box::leak(s.into_boxed_str())
+}
+
+// spec: TEX-080
+#[test]
+fn tex_080_every_entry_of_the_catalogue_parses_and_is_the_adapter_of_its_fixture() {
+    let (raws, entries) = (catalogue::raw(), catalogue::entries());
+    let errors: Vec<String> = raws.iter().map(Entry::parse).filter_map(Result::err).collect();
+    assert!(errors.is_empty() && entries.len() == raws.len(), "every entry parses: {errors:?}");
+    assert_eq!(entries[0].id, "tuda", "TU Darmstadt is the first entry");
+    let mut ids: Vec<&str> = entries.iter().map(|e| e.id.as_str()).collect();
+    ids.sort_unstable();
+    ids.dedup();
+    assert_eq!(ids.len(), entries.len(), "the ids are unique");
+    // the entries after TU Darmstadt are the fixtures that have a catalogue.toml, and their files are the fixture's
+    let root = fixtures_dir();
+    let offered: Vec<String> = fixture_ids(&root).into_iter().filter(|id| root.join(id).join("catalogue.toml").is_file()).collect();
+    let mut from_fixtures: Vec<String> = entries.iter().skip(1).map(|e| e.id.clone()).collect();
+    from_fixtures.sort();
+    assert_eq!(from_fixtures, offered, "an adapter is offered when it has a catalogue.toml");
+    assert!(!offered.iter().any(|id| id == "netd-tud" || id == "ut-thesis"), "no licence, no offer (#729)");
+    let names_in = |dir: &Path| -> Vec<String> {
+        let mut names: Vec<String> = std::fs::read_dir(dir).map(|rd| rd.filter_map(|e| e.ok()).map(|e| e.file_name().to_string_lossy().into_owned()).collect()).unwrap_or_default();
+        names.sort();
+        names
+    };
+    for e in entries.iter().skip(1) {
+        let dir = root.join(&e.id);
+        let mut kind_files: Vec<String> = e.kinds.iter().map(|(k, _)| format!("{k}.toml")).collect();
+        kind_files.sort();
+        assert_eq!(names_in(&dir.join("kinds")), kind_files, "{}: the kinds of the folder", e.id);
+        for (k, text) in &e.kinds {
+            assert_eq!(std::fs::read_to_string(dir.join("kinds").join(format!("{k}.toml"))).unwrap(), *text, "{}/{k}", e.id);
+        }
+        let mut wrapper_files: Vec<String> = e.wrappers.iter().map(|(w, _)| w.to_string()).collect();
+        wrapper_files.sort();
+        assert_eq!(names_in(&dir.join("tex")), wrapper_files, "{}: the wrapper files of the folder", e.id);
+        for (w, text) in &e.wrappers {
+            assert_eq!(std::fs::read_to_string(dir.join("tex").join(w)).unwrap(), *text, "{}/{w}", e.id);
+        }
+        let mut starter_files: Vec<String> = e.starters.iter().map(|(n, _)| n.to_string()).collect();
+        starter_files.sort();
+        assert_eq!(names_in(&dir.join("starters")), starter_files, "{}: the starters of the folder", e.id);
+        for (n, text) in &e.starters {
+            assert_eq!(std::fs::read_to_string(dir.join("starters").join(n)).unwrap(), *text, "{}/starters/{n}", e.id);
+        }
+        assert_eq!(Upstream::parse(&std::fs::read_to_string(dir.join("upstream.toml")).unwrap()).unwrap(), e.upstream, "{}: upstream.toml", e.id);
+        assert!(e.upstream.expect == Expect::Pass, "{}: only an adapter that exports is offered", e.id);
+    }
+    // what a person is shown and what a set starts with
+    let tuda = catalogue::entry("tuda").unwrap();
+    assert_eq!((tuda.kinds.len(), tuda.offer.logo_file.as_deref(), tuda.offer.signature.as_deref(), tuda.settings.accent.as_str(), tuda.is_adapter()), (11, Some("tuda_logo"), Some("tudapub.cls"), "9c", false));
+    assert!(tuda.upstream.sha256.is_some() && tuda.readme_text().contains("corporate design portal"));
+    let hsh = catalogue::entry("hsh-thesis").unwrap();
+    let accent = hsh.offer.accent.as_ref().unwrap();
+    assert_eq!((accent.label.as_str(), accent.options.len(), hsh.settings.accent.as_str(), hsh.offer.logo_file.is_none(), hsh.is_adapter()), ("Fakultät", 7, "4", true, true));
+    assert!((hsh.settings.author.is_empty() && hsh.settings.department.is_empty()), "the fixture's Jane Doe is not shipped");
+    assert!(hsh.readme_text().contains("Hochschule Hannover") && hsh.readme_text().contains("CC BY-SA") && hsh.readme_text().contains("fakultät"), "{}", hsh.readme_text());
+    // every archive an entry downloads is pinned by its checksum (a TeX Live package downloads none)
+    for e in entries {
+        assert!(e.upstream.ctan.is_some() || e.upstream.sha256.is_some(), "{} pins its archive", e.id);
+    }
+    assert_eq!(catalogue::entry("mitthesis").unwrap().upstream.ctan.as_deref(), Some("mitthesis"));
+    assert!(catalogue::entry("nothing").is_none());
+    let packages = catalogue::packages();
+    assert!(packages.contains(&"glossaries") && packages.contains(&"mitthesis") && packages.windows(2).all(|w| w[0] < w[1]), "sorted, without duplicates: {packages:?}");
+}
+
+// spec: TEX-080
+#[test]
+fn tex_080_a_set_with_a_signature_file_is_taken_for_its_entry() {
+    let dir = test_dir::TestDir::new("recognise");
+    assert!(catalogue::recognise(&dir).is_none());
+    std::fs::write(dir.join("fancy.cls"), "x").unwrap();
+    assert!(catalogue::recognise(&dir).is_none(), "another class is no entry");
+    std::fs::write(dir.join("tudapub.cls"), "x").unwrap();
+    assert_eq!(catalogue::recognise(&dir).map(|e| e.id.as_str()), Some("tuda"));
+}
+
+// spec: TEX-080
+#[test]
+fn tex_080_an_entry_that_is_broken_is_refused() {
+    let good = *catalogue::raw().iter().find(|r| r.id == "hsh-thesis").unwrap();
+    assert!(Entry::parse(&good).is_ok());
+    let upstream = good.upstream;
+    let refused: Vec<(&str, Raw)> = vec![
+        ("a name that is no folder", Raw { id: "Bad Id", ..good }),
+        ("a repository that is not on github.com", Raw { upstream: leaked(upstream.replace("https://github.com/", "https://gitlab.example/")), ..good }),
+        ("an archive without a pinned checksum", Raw { upstream: leaked(upstream.lines().filter(|l| !l.starts_with("sha256")).collect::<Vec<_>>().join("\n")), ..good }),
+        ("an upstream.toml that does not parse", Raw { upstream: "name = \"x\"\n", ..good }),
+        ("no description", Raw { catalogue: "licence = \"MIT\"\n", ..good }),
+        ("an unknown key", Raw { catalogue: leaked(format!("{}\nunknown = 1\n", good.catalogue.replace("[accent]", "extra = 1\n[accent]"))), ..good }),
+        ("an accent that is not one of the options", Raw { settings: "accent = \"9\"\n", ..good }),
+        ("kinds that use the accent and no accent to start with", Raw { catalogue: "description = \"d\"\nlicence = \"l\"\n", settings: "accent = \"\"\n", ..good }),
+        ("no document kind", Raw { kinds: &[], ..good }),
+        ("a kind that does not parse", Raw { kinds: &[("thesis", "name = 1")], ..good }),
+        ("a wrapper in a folder", Raw { wrappers: &[("tex/a.sty", "x")], ..good }),
+        ("a wrapper that upstream also copies", Raw { upstream: leaked(upstream.replace("tex/abschlussarbeiten/tex\"", "tex/hsh-thesis.sty\"")), ..good }),
+        ("a logo file that is no name", Raw { catalogue: leaked(format!("logo_file = \"a b\"\n{}", good.catalogue)), ..good }),
+        ("settings that do not check", Raw { settings: "accent = \"4 4\"\n", ..good }),
+    ];
+    for (what, raw) in refused {
+        assert!(Entry::parse(&raw).is_err(), "{what} is refused");
+    }
+    // the person's name and department never ship
+    let with_name = Entry::parse(&Raw { settings: "accent = \"4\"\nauthor = \"Jane Doe\"\ndepartment = \"X\"\n", ..good }).unwrap();
+    assert!(with_name.settings.author.is_empty() && with_name.settings.department.is_empty());
+}
+
+/// The 11 kinds of the TU Darmstadt entry, for tests of the writer, the sets and the dialogs.
+pub(super) fn tuda_kinds() -> &'static [(&'static str, &'static str)] {
+    &catalogue::entry("tuda").unwrap().kinds
+}
+
+// spec: TEX-100
+#[test]
+fn tex_100_the_required_only_run_sets_only_the_required_fields_and_gives_no_subtitle_or_date() {
+    let kind = KindManifest::parse(
+        "name = \"x\"\nmapping = \"book\"\nclass = \"scrbook\"\n[[fields]]\nkey = \"title\"\ncommand = \"title\"\nrequired = true\n[[fields]]\nkey = \"betreuer\"\ncommand = \"Betreuer\"\nrequired = true\n[[fields]]\nkey = \"matr\"\ncommand = \"Matr\"\n[[fields]]\nkey = \"type\"\ncommand = \"Type\"\nchoices = [\"BA\", \"SA\"]\n",
+    )
+    .unwrap();
+    let filled = fill_required_fields(&kind);
+    assert_eq!(filled.keys().map(String::as_str).collect::<Vec<_>>(), vec!["betreuer"], "only the required field the front matter does not give");
+    let note = required_note();
+    assert!(note.contains("title: ") && note.contains("author: ") && !note.contains("subtitle:") && !note.contains("date:"));
+    assert!(note.contains("# Einleitung"), "the body is the sample's");
+}
+
+// spec: TEX-100
+#[test]
+fn tex_100_a_page_that_says_an_error_text_or_a_fixed_year_is_found() {
+    assert!(empty_field_problems("Master thesis, Hagenberg", 2026).is_empty());
+    assert_eq!(empty_field_problems("Place of study not specified!", 2026).len(), 1);
+    assert_eq!(empty_field_problems("Year of submission: 2029", 2026).len(), 1);
+    assert!(empty_field_problems("Year of submission: 2027", 2026).is_empty(), "the next year may come from a rolled-over date");
+    assert!(empty_field_problems("Year of submission: 2029", 2029).is_empty());
+    assert_eq!(empty_field_problems("Thema B:", 2026).len(), 1);
+    assert!((2026..2200).contains(&current_year()));
+}
+
+// spec: TEX-108
+#[test]
+fn tex_108_the_sample_has_a_sharp_s_in_its_last_heading_and_in_the_bibliography_and_a_capital_ss_is_found() {
+    let last = SAMPLE_NOTE.lines().rfind(|l| l.starts_with("# ")).unwrap();
+    assert!(last.contains("Größe") && last.contains("Maße"), "the last heading: {last}");
+    assert!(SAMPLE_NOTE.contains("[@weiss2020]") && SAMPLE_BIB.contains("@book{weiss2020"), "the cited entry");
+    assert!(SAMPLE_BIB.contains("Größe der Maße") && SAMPLE_BIB.contains("Straßenkunde"));
+    assert!(sharp_s_problems("Die Größe, die Maße").is_empty());
+    assert_eq!(sharp_s_problems("Gr\u{f6} SSe der Ma SSe").len(), 2, "a word split by the glyph runs is found");
+    for (page, word) in [("Anhang: GröSSe", "GröSSe"), ("Die MaSSe", "MaSSe"), ("StraSSenkunde", "StraSSe")] {
+        assert_eq!(sharp_s_problems(page), vec![format!("\"{word}\" for a ß")], "{page}");
+    }
+}
+
+/// The kind `kind_id` of the fixture `id`, read from `tests/tex-catalogue/`.
+fn fixture_kind(id: &str, kind_id: &str) -> KindManifest {
+    let root = fixtures_dir();
+    read_set(id, &root.join(id)).unwrap().kinds.into_iter().find(|(k, _)| k == kind_id).unwrap_or_else(|| panic!("{id} has no kind {kind_id}")).1
+}
+
+// spec: TEX-101, TEX-102
+#[test]
+fn tex_101_no_kind_of_the_catalogue_has_a_default_that_is_a_year() {
+    let root = fixtures_dir();
+    let mut seen = 0;
+    for id in fixture_ids(&root) {
+        for (kind_id, kind) in read_set(&id, &root.join(&id)).unwrap().kinds {
+            for f in &kind.fields {
+                let chars: Vec<char> = f.default.chars().collect();
+                let year = chars.windows(4).any(|w| w.iter().all(char::is_ascii_digit) && (w[0] == '1' || w[0] == '2'));
+                assert!(!year, "{id}/{kind_id}: the default of {} ({:?}) has a fixed year", f.key, f.default);
+                seen += 1;
+            }
+        }
+    }
+    assert!(seen > 50, "the fields of every fixture were looked at");
+}
+
+// spec: TEX-101
+#[test]
+fn tex_101_the_fields_a_template_cannot_do_without_are_required() {
+    // the templates print an error text, a lone label or a broken sentence for each of these
+    let needed: &[(&str, &[&str])] = &[
+        ("hagenberg", &["programme", "place", "reviewer"]),
+        ("hsh-thesis", &["department", "programme"]),
+        ("mitthesis", &["department", "degree", "reviewer", "reviewer_title"]),
+        ("iodhbwm", &["course"]),
+        ("uni-stuttgart-dissertation", &["birthplace", "faculty", "department", "reviewer", "second_reviewer", "examdate"]),
+    ];
+    for (id, keys) in needed {
+        let kind = fixture_kind(id, "thesis");
+        for key in *keys {
+            let field = kind.fields.iter().find(|f| f.key == *key).unwrap_or_else(|| panic!("{id}: no field {key}"));
+            assert!(field.required, "{id}: {key} is required");
+        }
+    }
+    // and the ones that may stay empty are not
+    for (id, key) in [("hsh-thesis", "group"), ("hsh-thesis", "matrikelnummer"), ("mitthesis", "acceptor"), ("hagenberg", "subtitle")] {
+        let kind = fixture_kind(id, "thesis");
+        if let Some(field) = kind.fields.iter().find(|f| f.key == key) {
+            assert!(!field.required, "{id}: {key} may stay empty");
+        }
+    }
+}
+
+// spec: TEX-102
+#[test]
+fn tex_102_iodhbwm_has_a_subtitle_and_its_own_second_topic() {
+    let kind = fixture_kind("iodhbwm", "thesis");
+    let command = |key: &str| kind.fields.iter().find(|f| f.key == key).and_then(|f| f.command.clone());
+    assert_eq!(command("subtitle").as_deref(), Some("DhbwSubtitle"), "the subtitle follows the title");
+    assert_eq!(command("second_title").as_deref(), Some("DhbwSecondTitle"), "Thema B is a field of its own");
+}
+
+// spec: TEX-103
+#[test]
+fn tex_103_the_kinds_whose_class_loads_hyperref_without_options_hide_the_frames_of_links() {
+    for id in ["tudothesis", "scientific-thesis", "tudscr", "uni-stuttgart-dissertation"] {
+        let kind = fixture_kind(id, "thesis");
+        assert!(kind.before_class.iter().any(|l| l.contains("PassOptionsToPackage{hidelinks}{hyperref}")), "{id}: links have no frames");
+    }
+}
+
+// spec: TEX-104
+#[test]
+fn tex_104_the_wrappers_that_end_a_cover_with_a_blank_page_or_list_the_contents_in_themselves_say_otherwise() {
+    let wrapper = |id: &str, file: &str| std::fs::read_to_string(fixtures_dir().join(id).join("tex").join(file)).unwrap();
+    assert!(wrapper("scientific-thesis", "sthesis-shale.sty").contains("\\vskip 2cm"), "the affirmation is not pushed to a page of its own");
+    assert!(wrapper("kaobook", "kaobook-shale.sty").contains("\\unsettoc{toc}{totoc}"), "the contents are not listed in themselves");
+    assert!(wrapper("hagenberg", "hgb-shale.sty").contains("\\AtBeginDocument{\\frontmatter}"), "the affidavit is front matter");
+    let dissertation = fixture_kind("uni-stuttgart-dissertation", "thesis");
+    assert!(dissertation.preamble.iter().any(|l| l.contains("\\let\\cleardoublepage\\clearpage")), "no blank page after the title page");
+    assert!(!fixture_kind("mitthesis", "thesis").options.iter().any(|o| o == "twoside"), "MIT's thesis is one-sided");
+}
+
+// spec: TEX-106
+#[test]
+fn tex_106_the_hsh_thesis_wrapper_loads_the_latin_modern_fonts_as_opentype_so_that_the_sharp_s_prints() {
+    let wrapper = std::fs::read_to_string(fixtures_dir().join("hsh-thesis").join("tex").join("hsh-thesis.sty")).unwrap();
+    assert!(wrapper.contains("\\usepackage{fontspec}"), "fontspec is not loaded");
+    assert!(wrapper.contains("\\setmainfont{Latin Modern Roman}"), "the main font is T1's");
+    assert!(wrapper.contains("\\setsansfont{Latin Modern Sans}") && wrapper.contains("\\setmonofont{Latin Modern Mono}"), "the sans or mono font is T1's");
+}
+
+/// The manifest of the tuda kind `id`.
+fn tuda_kind(id: &str) -> (String, KindManifest) {
+    let text = tuda_kinds().iter().find(|(k, _)| *k == id).unwrap_or_else(|| panic!("tuda has no kind {id}")).1;
+    (text.to_string(), KindManifest::parse(text).unwrap_or_else(|e| panic!("{id}: {e}")))
+}
+
+// spec: TEX-093, TEX-094
+#[test]
+fn tex_093_the_one_page_kinds_of_tuda_have_limits_and_the_others_have_none() {
+    for (id, pages) in [("poster", 1), ("sciposter", 1), ("announcement", 1), ("leaflet", 2)] {
+        let (_, k) = tuda_kind(id);
+        assert!(k.max_words >= 100, "{id}: a word limit");
+        assert_eq!(k.max_pages, pages, "{id}");
+    }
+    for id in ["pub", "report", "exercise", "thesis", "phd", "beamer", "letter"] {
+        let (_, k) = tuda_kind(id);
+        assert_eq!((k.max_words, k.max_pages), (0, 0), "{id}: no limit");
+    }
+}
+
+// spec: TEX-095
+#[test]
+fn tex_095_the_contents_of_the_tuda_documents_with_sections_have_a_number_column_that_grows() {
+    for id in ["pub", "report", "exercise", "thesis", "phd"] {
+        let (_, k) = tuda_kind(id);
+        let line = k.preamble.iter().find(|l| l.contains("DeclareTOCStyleEntries[dynnumwidth]")).unwrap_or_else(|| panic!("{id}: dynnumwidth"));
+        assert!(line.contains("section,subsection,subsubsection"), "{id}: {line}");
+        assert_eq!(line.contains("chapter,"), k.mapping == Mapping::Book, "{id}: a chapter entry only where there are chapters");
+    }
+}
+
+// spec: TEX-096
+#[test]
+fn tex_096_the_doctoral_cover_follows_the_language_of_the_document() {
+    let (_, k) = tuda_kind("phd");
+    let joined = k.preamble.join("\n");
+    // only an English document gets the English cover: `{lang}` is `en` or `de` from the settings
+    assert!(joined.contains("\\str_if_eq:nnT {{lang}} {en}"), "{joined}");
+    assert!(joined.contains("cmd/maketitle/before") && joined.contains("\\bool_gset_false:N\\g__ptxcd_dr_bool") && joined.contains("cmd/maketitle/after") && joined.contains("Doctor~of~Natural~Sciences"), "{joined}");
+    let english = SetSettings { language: Language::En, ..SetSettings::default() };
+    let german = SetSettings { language: Language::De, ..SetSettings::default() };
+    let line = k.preamble.iter().find(|l| l.contains("str_if_eq")).unwrap();
+    assert!(k.preamble_lines(&english).iter().any(|l| l.contains("\\str_if_eq:nnT {en} {en}")), "{line}");
+    assert!(k.preamble_lines(&german).iter().any(|l| l.contains("\\str_if_eq:nnT {de} {en}")), "{line}");
+}
+
+// spec: TEX-097
+#[test]
+fn tex_097_the_tuda_poster_has_its_logo_in_the_head_and_makes_room_for_the_department_logo() {
+    let (_, k) = tuda_kind("poster");
+    assert!(k.options.contains(&"logo=head".to_string()) && !k.options.iter().any(|o| o == "logo=body"), "{:?}", k.options);
+    assert!(k.department_logo.iter().any(|l| l.contains("cmd/maketitle/after") && l.contains("\\vspace*{\\c_ptxcd_logoheight_dim}")), "{:?}", k.department_logo);
 }

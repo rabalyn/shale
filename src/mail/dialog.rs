@@ -544,6 +544,13 @@ fn account_form(ui: &mut Ui, d: &mut MailDialog, i: usize, mail: &MailView, rect
                 if r.changed() {
                     *out = Some(MailDialogAction::ToggleFolder { folder: f.id, enabled: on });
                 }
+                // whether new mail of the folder is announced by the bell (NOTIF-098)
+                let mut notify = crate::mail::notice::chosen(&d.accounts[i], f);
+                let r = crate::clickable::pointer(ui.checkbox(&mut notify, "Notify"));
+                rects.push((format!("md:notify:{}", f.id), r.rect));
+                if r.changed() {
+                    crate::mail::notice::set_chosen(&mut d.accounts[i], f, notify);
+                }
                 match kind {
                     FolderKind::Trash | FolderKind::Junk => {
                         crate::theme::prose(ui, muted("never synced automatically; loaded when you open it").size(12.0));

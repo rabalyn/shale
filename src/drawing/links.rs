@@ -88,10 +88,10 @@ pub fn link_lines(scene: &Scene) -> String {
 
 /// Apply `edit` to every text of a drawing file that can hold a link (shown, original and raw
 /// text, `link` field). Returns the new file text in the file's own format, or None if nothing
-/// changed. Canvases are never rewritten (an error).
+/// changed. Canvases are not rewritten here (an error); they go through `canvas_rewrite` (EDIT-190).
 pub fn rewrite_link_texts(rel: &std::path::Path, file_text: &str, edit: &dyn Fn(&str) -> String) -> Result<Option<String>, String> {
     if crate::drawing::canvas::is_canvas_path(rel) {
-        return Err("canvases are never written".into());
+        return Err("a canvas is rewritten by canvas_rewrite, not here".into());
     }
     let mut scene = Scene::from_file_text(rel, file_text)?;
     let mut any = false;

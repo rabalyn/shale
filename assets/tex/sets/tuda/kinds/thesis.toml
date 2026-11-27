@@ -3,13 +3,14 @@
 # ### to \subsection, #### to \subsubsection (mapping "book").
 # type=bachelor can be master, diplom, ... (see the tuda-ci documentation).
 # The department logo (Settings → LaTeX) goes into the title box, under the TU logo (\addTitleBoxLogo*).
+# The number column of the contents grows with the numbers (dynnumwidth), so "13.12" does not run into its title (TEX-095).
 name = "Thesis"
 description = "Bachelor's and Master's theses (class tudapub, thesis)"
 mapping = "book"
 class = "tudapub"
 before_class = ["\\RequirePackage{pdfmanagement}", "\\SetKeys[document/metadata]{pdfstandard=a-2b,pdfversion=1.7,lang={lang}}"]
 options = ["{language}", "accentcolor={accent}", "ruledheaders=section", "class=report", "thesis={type=bachelor}", "fontsize=11pt", "parskip=half-", "custommargins=true", "marginpar=false"]
-preamble = ["\\usepackage[{language}]{babel}", "\\usepackage[autostyle]{csquotes}"]
+preamble = ["\\usepackage[{language}]{babel}", "\\usepackage[autostyle]{csquotes}", "\\DeclareTOCStyleEntries[dynnumwidth]{tocline}{chapter,section,subsection,subsubsection}"]
 logo = true
 department_logo = ["\\ExplSyntaxOn", "\\addTitleBoxLogo*{\\includegraphics[height=\\c_ptxcd_logoheight_dim]{{department_logo}}}", "\\ExplSyntaxOff"]
 

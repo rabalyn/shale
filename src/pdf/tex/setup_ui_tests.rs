@@ -4,8 +4,8 @@
 //! it, and the way back. The TeX is a fake (a detection written into the state, a script for
 //! LuaLaTeX); the jobs, the import, the files and the writer are the real ones.
 
+use super::catalogue_tests::tuda_kinds;
 use super::engine::Kind;
-use super::import::TUDA;
 use super::install::{Handle, Progress, Stage};
 use super::sets::load_settings;
 use super::sets_tests::{make_set, META, PNG};
@@ -23,7 +23,7 @@ fn usable() -> super::engine::Detection {
 
 /// The tuda set (its kinds) in the vault, with this `set.toml`.
 fn tuda(t: &T, meta: &str) -> PathBuf {
-    let kinds: Vec<(&str, &str)> = TUDA.kinds.iter().map(|(id, text)| (*id, *text)).collect();
+    let kinds: Vec<(&str, &str)> = tuda_kinds().iter().map(|(id, text)| (*id, *text)).collect();
     make_set(&t.dir, "tuda", meta, &kinds)
 }
 
@@ -172,8 +172,8 @@ fn the_templates_step_offers_its_choices_and_imports_with_progress() {
     assert_eq!(step(&t), Step::Templates, "TeX is done, so the setup starts at the templates");
     for want in [
         "The templates give your PDFs the look of your university",
-        "TU Darmstadt (tested version)  — recommended",
-        "tuda-ci 4.06 from GitHub",
+        "TU Darmstadt (tuda-ci)  — recommended",
+        "GitHub tudace/tuda_latex_templates at e933be9, checksum checked",
         "The newest version from CTAN",
         "From a file or a folder",
         "From a GitHub repository",
@@ -181,7 +181,7 @@ fn the_templates_step_offers_its_choices_and_imports_with_progress() {
     ] {
         assert!(t.shows(want), "{want:?} in {:?}", t.painted());
     }
-    assert_eq!(t.app.tex.setup.choice, Choice::Preset, "the tested version is the recommended and chosen one");
+    assert_eq!(t.app.tex.setup.choice, Choice::Catalogue("tuda".into()), "the tested version is the recommended and chosen one");
     t.click("Next");
     assert_eq!(step(&t), Step::Templates, "Next waits for a set");
     // the file or folder choice asks for a path
@@ -420,6 +420,83 @@ mod fake {
         t.click("Finish");
         assert!(!is_open(&t), "Finish closes the setup");
     }
+}
+
+/// A set of the catalogue as an import makes it: its kinds and the `set.toml` of the entry, in the vault of `t`.
+fn set_of_entry(t: &T, id: &str) -> PathBuf {
+    let entry = crate::pdf::tex::catalogue::entry(id).unwrap();
+    let meta = crate::pdf::tex::sets::SetMeta {
+        name: entry.name().to_string(),
+        version: None,
+        imported_at: "2026-11-26".into(),
+        source: entry.source(),
+        logo_file: entry.offer.logo_file.clone(),
+        catalogue: Some(id.into()),
+        packages: entry.upstream.packages.clone(),
+        accent: entry.offer.accent.clone(),
+    };
+    let dir = make_set(&t.dir, id, &toml::to_string_pretty(&meta).unwrap(), &entry.kinds);
+    std::fs::write(dir.join("settings.toml"), toml::to_string_pretty(&entry.settings).unwrap()).unwrap();
+    dir
+}
+
+// spec: TEX-082
+#[test]
+fn tex_082_the_templates_step_offers_every_entry_of_the_catalogue_and_imports_the_chosen_one() {
+    let mut t = T::new("su-catalogue", usable());
+    open(&mut t, None);
+    assert_eq!(step(&t), Step::Templates);
+    for e in crate::pdf::tex::catalogue::entries() {
+        assert!(t.shows(e.name()), "{} in {:?}", e.name(), t.painted());
+    }
+    // the chosen entry says what it is and its licence
+    let tuda = crate::pdf::tex::catalogue::entry("tuda").unwrap();
+    assert!(t.shows(&format!("licence: {}.", tuda.offer.licence)), "{:?}", t.painted());
+    t.click("Hochschule Hannover: Abschlussarbeit");
+    let hsh = crate::pdf::tex::catalogue::entry("hsh-thesis").unwrap();
+    assert!(t.shows("Bachelor and master thesis of the Hochschule Hannover") && t.shows(&format!("licence: {}.", hsh.offer.licence)) && !t.shows("licence: LPPL 1.3c; the university"), "{:?}", t.painted());
+    // the first entry is recommended, and only the first
+    assert!(t.shows("TU Darmstadt (tuda-ci)  — recommended") && t.painted().iter().filter(|l| l.contains("recommended")).count() == 1);
+    // another entry is chosen like the first and its import is a job
+    assert_eq!(t.app.tex.setup.choice, Choice::Catalogue("hsh-thesis".into()));
+    t.click("Import");
+    assert!(t.app.tex.task.as_ref().is_some_and(|k| k.kind == TaskKind::Import), "the import of the entry runs");
+    t.app.tex.task.as_ref().unwrap().handle.cancel();
+    t.wait_for_job();
+    assert!(t.app.tex.chosen_set().is_none(), "a cancelled import chooses nothing");
+}
+
+// spec: TEX-082
+#[test]
+fn tex_082_the_accent_is_asked_in_the_words_of_the_set() {
+    let mut t = T::new("su-accent-words", usable());
+    let dir = set_of_entry(&t, "hsh-thesis");
+    std::fs::write(dir.join("settings.toml"), "accent = \"4\"\nlogo = \"x.pdf\"\n").unwrap();
+    open(&mut t, Some(Step::Details));
+    // the faculties of the HsH, not colour swatches
+    for want in ["Fakultät", "Fakultät II – Maschinenbau und Bioverfahrenstechnik", "Fakultät IV – Wirtschaft und Informatik", "Zentrale Einrichtungen (gelb)"] {
+        assert!(t.shows(want), "{want:?} in {:?}", t.painted());
+    }
+    assert!(!t.shows("Accent colour") && !t.shows("Chosen: "), "{:?}", t.painted());
+    assert_eq!(t.app.tex.setup.details.accent, "4");
+    t.click("Fakultät II – Maschinenbau und Bioverfahrenstechnik");
+    assert_eq!(t.app.tex.setup.details.accent, "2");
+    t.click("Next");
+    assert_eq!(load_settings(&dir).unwrap().accent, "2", "the value goes into the settings, where the kinds' {{accent}} reads it");
+}
+
+// spec: TEX-082
+#[test]
+fn tex_082_a_set_that_does_not_use_the_accent_does_not_ask_for_it() {
+    let mut t = T::new("su-accent-none", usable());
+    set_of_entry(&t, "tudothesis");
+    open(&mut t, Some(Step::Details));
+    assert!(t.shows("Language of your documents") && !t.shows("Accent colour") && !t.shows("the name of a colour"), "{:?}", t.painted());
+    assert!(t.shows("✓ Your details"), "no accent is needed to be done: {:?}", t.painted());
+    // the logo step of a set without a slot says it needs none
+    t.click("Back");
+    assert_eq!(step(&t), Step::Logo);
+    assert!(t.shows("needs no logo ✓"), "{:?}", t.painted());
 }
 
 // spec: TEX-017

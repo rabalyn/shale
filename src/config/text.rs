@@ -148,6 +148,7 @@ const DESCRIPTIONS: &[(&str, &str)] = &[
     ("mail_accounts.smime_key", "The fingerprint of this account's S/MIME certificate in GnuPG; empty: none."),
     ("mail_accounts.sign_by_default", "true: new mail is signed by default."),
     ("mail_accounts.preferred_standard", "The standard a new mail uses to sign and encrypt: OpenPgp or Smime."),
+    ("mail_accounts.notify_folders", "Folders of this account whose new mail the notification center announces, such as [\"INBOX\", \"Work\"] (names as the server spells them or as they read). Empty: the Inbox only; a single empty name: no folder. Set by the Notify boxes of the account dialog."),
     ("mail_sync_minutes", "The mail view fetches new mail every this many minutes; 0: only with the Sync button."),
     ("mail_mark_read", "true: opening a message in the mail view marks it read on the server."),
     ("mail_mark_read_secs", "... after this many seconds; 0: at once."),
@@ -219,6 +220,36 @@ const DESCRIPTIONS: &[(&str, &str)] = &[
     ("updates.skipped_version", "The version you chose Skip this version for; it is not announced again (empty: none)."),
     ("updates.last_check", "When the last check for a new release succeeded, in seconds since 1970 (0: never)."),
     ("updates.install_on_start", "A downloaded version that is installed at the next start (empty: none)."),
+    ("focus_timer", "The focus timer (Settings > Focus timer): a pomodoro-style timer that runs presets of work and break phases."),
+    ("focus_timer.sound", "true: a sound plays when a phase ends (each phase says which); false: none."),
+    ("focus_timer.volume", "How loud the sound is, 0.0 to 1.0."),
+    ("focus_timer.presets", "The presets of the timer. A preset runs its phases one after the other, round after round. An empty list means the three built-in presets (25/5, 50/10 and 10 minutes with a break of 30 seconds)."),
+    ("focus_timer.presets.name", "What the preset is called in the widget."),
+    ("focus_timer.presets.loops", "How many rounds the phases run, then the timer stops. Left out: round after round until you reset it."),
+    ("focus_timer.presets.phases", "The phases of the preset, in the order they run."),
+    ("focus_timer.presets.phases.name", "What the phase is called in the widget, the status bar and the overlay."),
+    ("focus_timer.presets.phases.seconds", "How long the phase lasts, in seconds (1500 is 25 minutes)."),
+    ("focus_timer.presets.phases.kind", "work or break."),
+    ("focus_timer.presets.phases.sound", "What plays when the phase ends: chime (Shale's own), file (the file of sound_file) or none."),
+    ("focus_timer.presets.phases.sound_file", "The audio file that plays when sound is file (mp3, ogg, opus, m4a, aac, wav or flac). Without it the chime plays."),
+    ("focus_timer.presets.phases.overlay", "true: the window is dimmed while the phase runs (the break overlay, with a Skip button; Esc skips too)."),
+    ("focus_timer.presets.phases.image", "A picture (png, jpg, webp, gif or bmp) that the overlay shows."),
+    ("notifications", "The notification center (the bell in the status bar): which sources tell you that something happened, and how often. A notification names where it happened, never what a message says."),
+    ("notifications.tasks", "Open tasks that are due today or overdue."),
+    ("notifications.tasks.enabled", "Notify about tasks that are due today or overdue (true) or not (false). Looked at once when a vault is opened and once a day."),
+    ("notifications.tasks.min_minutes", "The least time between two notifications about tasks, in minutes (0 to 1440). Tasks that come in sooner are held and become one notification; 0 notifies every time."),
+    ("notifications.calendar", "The reminders (alarms) of calendar events."),
+    ("notifications.calendar.enabled", "Notify when the reminder of a calendar event is due (true) or not (false). Works with the Calendar view closed; a reminder that came due while Shale was closed rings when it is opened, if it is less than 10 minutes late."),
+    ("notifications.calendar.min_minutes", "The least time between two notifications about reminders, in minutes (0 to 1440). Reminders that come due sooner are held and become one notification per calendar; 0 notifies every time."),
+    ("notifications.timer", "The end of a phase of the focus timer."),
+    ("notifications.timer.enabled", "Notify when a phase of the focus timer ends (true) or not (false); skipping a phase makes no notification."),
+    ("notifications.timer.min_minutes", "The least time between two notifications about the focus timer, in minutes (0 to 1440). 0 notifies at every phase end."),
+    ("notifications.feeds", "Feeds: the notifications of your Mastodon and Bluesky accounts, and new posts in the feeds open in a tab."),
+    ("notifications.feeds.enabled", "Notify about new notifications of your feed accounts (who mentioned, replied to, boosted or followed you; never the post text) and about new posts waiting in feeds open in a tab (true) or not (false). With it on, each account's Notifications feed is checked in the background every `social_check_minutes`, also with no Feeds tab open."),
+    ("notifications.feeds.min_minutes", "The least time between two notifications about feeds, in minutes (0 to 1440). Items that come in sooner are held and become one notification per account's feed; 0 notifies every time."),
+    ("notifications.mail", "New unread mail in the folders chosen per account (mail_accounts[].notify_folders; the Inbox by default)."),
+    ("notifications.mail.enabled", "Notify about new unread mail (true) or not (false). It works without the Mail tab: the sync every mail_sync_minutes finds the mail."),
+    ("notifications.mail.min_minutes", "The least time between two notifications about mail, in minutes (0 to 1440). Mail that comes in sooner is held and becomes one notification per folder; 0 notifies every time."),
     ("keybindings", "Keys you changed: the id of an action and its keys. An empty list unbinds the action; an action not listed keeps its default."),
     ("keybindings.*", "The keys of this action, such as [\"Ctrl+Shift+P\"]; an empty list leaves the action without a key."),
 ];
@@ -478,6 +509,22 @@ mod tests {
             media_volume: 0.8,
             outside_files: crate::media::intake::OutsideFiles::Link,
             media_libraries: vec![Library { name: "Videos".into(), path: "/media/ada/Videos".into() }, Library { name: "Pictures".into(), path: "/home/ada/Pictures".into() }],
+            focus_timer: crate::focus_timer::FocusTimerConfig {
+                presets: vec![crate::focus_timer::Preset {
+                    name: "Study".into(),
+                    loops: Some(3),
+                    phases: vec![crate::focus_timer::config::Phase {
+                        name: "Read".into(),
+                        seconds: 90,
+                        kind: crate::focus_timer::config::Kind::Break,
+                        sound: crate::focus_timer::config::SoundChoice::File,
+                        sound_file: Some("/home/ada/Music/bell.ogg".into()),
+                        overlay: true,
+                        image: Some("/home/ada/Pictures/sea.png".into()),
+                    }],
+                }],
+                ..Default::default()
+            },
             ..Config::default()
         };
         c.keybindings.insert("some.action".into(), vec!["Ctrl+K".into()]);
@@ -489,7 +536,7 @@ mod tests {
         serde_json::to_value(c).unwrap()
     }
 
-    // spec: CFG-009, CFG-020, CFG-030, CFG-069, CFG-070, UPD-001
+    // spec: CFG-009, CFG-020, CFG-030, CFG-069, CFG-070, UPD-001, FOCUS-001
     #[test]
     fn cfg_009_every_key_of_the_file_has_a_description() {
         let (text, missing, keys) = render(&full());

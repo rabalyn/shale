@@ -77,6 +77,7 @@ mod find_bar;
 mod find_bar_ui_tests;
 #[cfg(any(test, target_os = "macos"))]
 mod finder_path;
+mod focus_timer;
 mod fold;
 mod fold_ui;
 #[cfg(test)]
@@ -135,6 +136,7 @@ mod netshare_env_tests;
 mod note_props;
 #[cfg(test)]
 mod notes_vault_tests;
+mod notify;
 mod opener;
 mod overlay;
 #[cfg(test)]

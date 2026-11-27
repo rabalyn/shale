@@ -4,8 +4,8 @@
 //! warning, the working state with Cancel, the error view with "Save the .tex", and the choices
 //! the dialog remembers. A fake LuaLaTeX (a script) stands in for TeX; the export job is the real one.
 
+use super::catalogue_tests::tuda_kinds;
 use super::engine::Kind;
-use super::import::TUDA;
 use super::settings_ui_tests::{found, good, nothing_found, T};
 use crate::app::Modal;
 use crate::pdf::export_dialog::{ExportDialog, ExportEngine};
@@ -17,7 +17,7 @@ use std::time::Duration;
 
 /// The imported set of the tuda kinds in the vault of the window.
 fn put_set(t: &T) {
-    let kinds: Vec<(&str, &str)> = TUDA.kinds.iter().map(|(id, text)| (*id, *text)).collect();
+    let kinds: Vec<(&str, &str)> = tuda_kinds().iter().map(|(id, text)| (*id, *text)).collect();
     super::sets_tests::make_set(&t.dir, "tuda", super::sets_tests::META, &kinds);
 }
 
@@ -387,14 +387,14 @@ fn without_a_tex_the_status_says_so_and_export_is_off_while_looking_it_is_off_to
     assert_eq!(dialog(&t).engine, ExportEngine::Builtin, "the built-in export was the last");
 }
 
-// spec: TEX-016, TEX-007
+// spec: TEX-016, TEX-007, TEX-092
 #[test]
 fn the_logo_warning_is_shown_while_the_set_has_no_logo() {
     let mut t = T::new("dlg-logo", usable());
     put_set(&t);
     open_on(&mut t, "Plan.md", "# Plan\n");
     click(&mut t, "engine:latex");
-    assert!(has(&t, "logo-warning") && t.shows("The set's logo is missing"), "{:?}", t.painted());
+    assert!(has(&t, "logo-warning") && t.shows("The set's logo is missing") && t.shows("flat grey rectangle") && t.shows("Choose logo…"), "{:?}", t.painted());
     // a logo in the slot: no warning
     std::fs::create_dir_all(t.dir.join("templates/tex/tuda/logo")).unwrap();
     std::fs::write(t.dir.join("templates/tex/tuda/logo/mylogo.pdf"), super::sets::placeholder_logo_pdf()).unwrap();
@@ -698,6 +698,29 @@ mod fake {
         assert_eq!(dialog(&t).engine, ExportEngine::Builtin);
     }
 
+    // spec: TEX-107, TEX-094
+    #[test]
+    fn tex_107_an_export_of_a_one_page_kind_that_draws_text_below_the_page_says_the_note_is_too_long() {
+        use crate::pdf::tex::compile_tests::fake::{script, Fake};
+        for (tag, text_y, said) in [("below", -3000.0, true), ("on", 50.0, false)] {
+            let mut t = T::new(&format!("dlg-over-{tag}"), usable());
+            put_set(&t);
+            let f = Fake::new(&format!("over-{tag}"));
+            let pdf = f.state().join("made.pdf");
+            std::fs::write(&pdf, crate::pdf::tex::overflow_tests::pdf_with_text(&[("The end of the note", 20.0, text_y)])).unwrap();
+            script(&f.dir.join("bin"), "lualatex", &format!("echo ok > main.log; cp '{}' main.pdf", pdf.display()));
+            t.app.tex.detection = Some(found(Ok(f.engine()), Err("not installed"), None));
+            open_on(&mut t, "Poster.md", "---\nauthor: Ada\n---\n# Poster\n## Intro\nText\n");
+            click(&mut t, "engine:latex");
+            click(&mut t, "kind");
+            click(&mut t, "kind:sciposter");
+            click(&mut t, "export");
+            until(&mut t, "the export is done", |t| t.app.modal.is_none());
+            let toast = t.app.toasts.iter().map(|(m, _)| m.clone()).find(|m| m.starts_with("Exported through LaTeX")).unwrap_or_else(|| panic!("{:?}", t.app.toasts));
+            assert_eq!(toast.contains("too long for this kind"), said, "{tag}: {toast}");
+        }
+    }
+
     // spec: TEX-016, TEX-035
     #[test]
     fn export_writes_the_department_logo_lines_only_while_the_box_is_on_and_the_slot_is_filled() {
@@ -920,6 +943,100 @@ fn a_note_that_names_its_template_is_exported_through_it_whatever_was_chosen_las
     let tex = d.tex.as_ref().unwrap();
     assert_eq!((tex.current_set().unwrap().id.as_str(), tex.kind.as_str()), ("tuda", "beamer"));
     assert!(tex.template_warning.is_none() && !has(&t, "template-warning"), "a template that is there needs no warning");
+}
+
+/// A set whose kinds the note of a test fits in different ways: a thesis (book), a talk (beamer) and a
+/// paper (article) that needs a field no note has.
+fn put_fit_set(t: &T) {
+    let field = |key: &str, required: bool| format!("[[fields]]\nkey = \"{key}\"\ncommand = \"{key}\"\nrequired = {required}\n");
+    let kind = |name: &str, mapping: &str, fields: &str| format!("name = \"{name}\"\nmapping = \"{mapping}\"\nclass = \"my\"\n{fields}");
+    let base = field("title", true) + &field("author", true);
+    super::sets_tests::make_set(
+        &t.dir,
+        "hs",
+        super::sets_tests::META,
+        &[("thesis", &kind("Thesis", "book", &base)), ("talk", &kind("Talk", "beamer", &base)), ("paper", &kind("Paper", "article", &(base.clone() + &field("institute", true))))],
+    );
+}
+
+// spec: TEX-064
+#[test]
+fn tex_064_the_kind_list_marks_the_kinds_by_how_the_note_fits_and_opens_on_the_one_it_was_made_for() {
+    let mut t = T::new("dlg-fit", usable());
+    put_fit_set(&t);
+    open_on(&mut t, "Work.md", "---\nlatex-template: hs/thesis\ntitle: T\nauthor: A\n---\n# One\n");
+    let tex = dialog(&t).tex.as_ref().unwrap();
+    assert_eq!(tex.kind, "thesis", "the dialog opens on the kind the note was made for");
+    assert!(t.shows("\u{2605} Thesis"), "the chosen kind with its mark: {:?}", t.painted());
+    click(&mut t, "kind");
+    for want in ["\u{2605} Thesis", "\u{25cb} Talk", "\u{26a0} Paper"] {
+        assert!(t.shows(want), "{want:?} in {:?}", t.painted());
+    }
+    // a note of the right shape that names no template fits; a slides-shaped one is no book
+    open_on(&mut t, "Plain.md", "---\ntitle: T\nauthor: A\n---\n# One\n## Two\n");
+    click(&mut t, "engine:latex");
+    click(&mut t, "kind");
+    for want in ["\u{2713} Thesis", "\u{2713} Talk", "\u{26a0} Paper"] {
+        assert!(t.shows(want), "{want:?} in {:?}", t.painted());
+    }
+    open_on(&mut t, "Deck.md", "---\ntitle: T\nauthor: A\n---\n# T\n## Frame\n");
+    click(&mut t, "engine:latex");
+    click(&mut t, "kind");
+    assert!(t.shows("\u{26a0} Thesis") && t.shows("\u{2713} Talk"), "{:?}", t.painted());
+    // a folder's dialog marks only what its top note was made for
+    open_on_folder(&mut t);
+    click(&mut t, "engine:latex");
+    click(&mut t, "kind");
+    assert!(!t.shows("\u{2713}") && !t.shows("\u{26a0}"), "{:?}", t.painted());
+}
+
+// spec: TEX-091
+#[test]
+fn tex_091_the_dialog_names_the_fields_that_still_hold_a_placeholder_and_export_stays_possible() {
+    let mut t = T::new("dlg-placeholder", usable());
+    put_fit_set(&t);
+    open_on(&mut t, "Work.md", "---\nlatex-template: hs/thesis\ntitle: <Title>\nauthor: <Author (the name)>\n---\n# One\n");
+    assert!(has(&t, "placeholders") && t.shows("Still a placeholder: title, author."), "{:?}", t.painted());
+    let tex = dialog(&t).tex.as_ref().unwrap();
+    assert_eq!(tex.placeholder_fields(), ["title", "author"]);
+    assert!(tex.can_export(&t.app.busy), "a placeholder warns, it does not block");
+    // the kind marks it missing (TEX-063)
+    assert!(t.shows("\u{26a0} Thesis"), "{:?}", t.painted());
+    // typing the value into its box takes it off the line
+    dialog_mut(&mut t).tex.as_mut().unwrap().values.insert("title".into(), "Real".into());
+    t.hl.frames(&mut t.app, 2);
+    assert!(t.shows("Still a placeholder: author."), "{:?}", t.painted());
+    // a note with every value has no line
+    open_on(&mut t, "Done.md", "---\nlatex-template: hs/thesis\ntitle: T\nauthor: A\n---\n# One\n");
+    assert!(!has(&t, "placeholders") && !t.shows("Still a placeholder"), "{:?}", t.painted());
+}
+
+// spec: TEX-093
+#[test]
+fn tex_093_the_dialog_says_when_the_note_is_too_long_for_the_kind() {
+    let mut t = T::new("dlg-toolong", usable());
+    let kind = "name = \"Poster\"\nmapping = \"poster\"\nclass = \"my\"\nmax_words = 6\n[[fields]]\nkey = \"title\"\ncommand = \"title\"\n";
+    super::sets_tests::make_set(&t.dir, "hs", super::sets_tests::META, &[("poster", kind)]);
+    open_on(&mut t, "Short.md", "---\nlatex-template: hs/poster\ntitle: T\n---\none two three\n");
+    assert!(!has(&t, "too-long") && t.shows("\u{2605} Poster"), "{:?}", t.painted());
+    open_on(&mut t, "Long.md", "---\nlatex-template: hs/poster\ntitle: T\n---\none two three four five six seven eight\n");
+    assert!(has(&t, "too-long") && t.shows("The note has 8 words, too long for this kind"), "{:?}", t.painted());
+    assert!(t.shows("\u{26a0} Poster"));
+    assert!(dialog(&t).tex.as_ref().unwrap().can_export(&t.app.busy), "it warns, it does not block");
+}
+
+// spec: TEX-094
+#[test]
+fn tex_094_a_pdf_with_more_pages_than_the_kind_has_gets_a_warning() {
+    use super::dialog::{page_count, too_many_pages};
+    let one = super::sets::placeholder_logo_pdf();
+    assert_eq!(page_count(&one), Some(1));
+    assert_eq!(page_count(b"not a pdf"), None);
+    let said = too_many_pages(Some(12), 1).unwrap();
+    assert!(said.contains("12 pages") && said.contains("has 1") && said.contains("too long"), "{said}");
+    assert_eq!(too_many_pages(Some(1), 1), None, "as many as it has");
+    assert_eq!(too_many_pages(Some(30), 0), None, "a kind without a limit");
+    assert_eq!(too_many_pages(None, 1), None, "a PDF that cannot be read says nothing");
 }
 
 // spec: TEX-033

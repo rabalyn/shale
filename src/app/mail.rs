@@ -37,6 +37,12 @@ impl ShaleApp {
         self.mail.show_hit(&self.cfg, msg);
     }
 
+    /// Open a folder in the mail view (NOTIF-043).
+    pub fn open_mail_folder(&mut self, account: &str, folder: &str) {
+        self.show_view(View::Mail, false);
+        self.mail.show_folder_named(&self.cfg, account, folder);
+    }
+
     pub fn open_mail_settings(&mut self) {
         for a in self.cfg.mail_accounts.clone() {
             self.mail.probe_sign_in(&a);

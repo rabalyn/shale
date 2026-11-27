@@ -22,7 +22,7 @@ fn tex_051_the_thesis_set_is_imported_from_the_assets_without_a_download() {
     let v = vault("tex051-import");
     // no TeX is needed and nothing is fetched: the files are Shale's own
     let (got, set) = import_thesis(&v);
-    assert_eq!(got, super::import::Imported { id: "thesis".into(), name: "Thesis (KOMA-Script)".into(), version: Some("1.0".into()), kinds: 2, replaced: false, logo_needed: false });
+    assert_eq!(got, super::import::Imported { id: "thesis".into(), name: "Thesis (KOMA-Script)".into(), version: Some("1.0".into()), kinds: 2, replaced: false, logo_needed: false, packages: vec![] });
     assert!(got.notice().contains("imported: 2 document kinds") && !got.notice().contains("logo"), "{}", got.notice());
     let dir = v.join("templates/tex/thesis");
     for file in ["set.toml", "settings.toml", "README.md", "tex/shale-thesis.sty", "kinds/thesis-book.toml", "kinds/thesis-report.toml"] {
@@ -36,7 +36,7 @@ fn tex_051_the_thesis_set_is_imported_from_the_assets_without_a_download() {
     assert!(set.problems.is_empty(), "{:?}", set.problems);
     assert_eq!(set.kinds.iter().map(|(id, k)| (id.as_str(), k.class.as_str(), k.mapping)).collect::<Vec<_>>(), [("thesis-book", "scrbook", Mapping::Book), ("thesis-report", "scrreprt", Mapping::Book)]);
     assert!(Source::Builtin.describe().contains("built into Shale"));
-    assert_eq!(super::sets_ui::what_for(&set.meta.source), What::Thesis, "Update set imports it again from Shale");
+    assert_eq!(super::sets_ui::what_for(&set.meta), Some(What::Thesis), "Update set imports it again from Shale");
     // a set that is there is updated: the person's settings stay, the old files go to the trash
     std::fs::write(dir.join("settings.toml"), "language = \"de\"\nauthor = \"Ada\"\n").unwrap();
     std::fs::write(dir.join("tex/shale-thesis.sty"), "% changed by hand\n").unwrap();
