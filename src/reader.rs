@@ -654,21 +654,13 @@ pub(crate) fn footnote_text_painted(line: &str, links: &[(LinkSpan, bool)], size
 /// Paint an inline job as a wrapped block and handle link clicks; its formulas are drawn in the
 /// room they have in the text (EDIT-048), and one that failed says why on hover (EDIT-049).
 /// `hint` gives an extra tooltip line for a link target (LINK-008, LINK-012).
-fn inline_block(ui: &mut Ui, job: LayoutJob, spans: &[(Range<usize>, LinkSpan, bool)], maths: &[MathAt], hint: &dyn Fn(&str) -> Option<String>, site: Option<&Site>, out: &mut Option<ReaderAction>) -> egui::Response {
-    inline_block_aligned(ui, job, spans, maths, hint, (site, None), out)
+fn inline_block(ui: &mut Ui, job: LayoutJob, spans: &[(Range<usize>, LinkSpan, bool)], maths: &[MathAt], links: &Links, site: Option<&Site>, out: &mut Option<ReaderAction>) -> egui::Response {
+    inline_block_aligned(ui, job, spans, maths, links, (site, None), out)
 }
 
 /// [`inline_block`] laid out centred, to the right or justified over the width of the column when
 /// `align` says so (PDF-028, EDIT-110).
-fn inline_block_aligned(
-    ui: &mut Ui,
-    job: LayoutJob,
-    spans: &[(Range<usize>, LinkSpan, bool)],
-    maths: &[MathAt],
-    hint: &dyn Fn(&str) -> Option<String>,
-    (site, align): (Option<&Site>, Option<markdown::Align>),
-    out: &mut Option<ReaderAction>,
-) -> egui::Response {
+fn inline_block_aligned(ui: &mut Ui, job: LayoutJob, spans: &[(Range<usize>, LinkSpan, bool)], maths: &[MathAt], links: &Links, (site, align): (Option<&Site>, Option<markdown::Align>), out: &mut Option<ReaderAction>) -> egui::Response {
     let mut job = job;
     job.wrap.max_width = ui.available_width();
     match align {
@@ -703,7 +695,7 @@ fn inline_block_aligned(
             if let Some(Err(why)) = maths.iter().find(|m| m.range.contains(&byte)).map(|m| &m.formula) {
                 resp.clone().on_hover_text(format!("This formula cannot be typeset: {why}"));
             }
-            follow_span(ui, &resp, byte, spans, hint, out);
+            follow_span(ui, &resp, (byte, row_at(&galley, anchor, c, hp.x)), spans, links, out);
         }
     }
     resp
@@ -827,9 +819,22 @@ fn math_block(ui: &mut Ui, tex: &str, base: f32, number: Option<&str>, menu: Opt
     }
 }
 
+/// What the links of a block need: the extra tooltip line for a target (LINK-008, LINK-012) and the path of the note the block is
+/// drawn from, which the preview of a hovered link resolves its target against.
+struct Links<'a> {
+    hint: &'a dyn Fn(&str) -> Option<String>,
+    from: &'a Path,
+}
+
+/// The row of the text at character `c` of a laid-out block, as a rect on the screen at the pointer's `x`: where a preview hangs.
+fn row_at(galley: &Galley, anchor: Pos2, c: usize, x: f32) -> Rect {
+    let row = galley.pos_from_cursor(egui::text::CCursor::new(c));
+    Rect::from_min_max(Pos2::new(x, anchor.y + row.min.y), Pos2::new(x, anchor.y + row.max.y))
+}
+
 /// Hover and click on the link at byte `byte` of a block's text (if there is one): the pointer,
 /// the tooltip and the action (web links open the browser, notes open or are created).
-fn follow_span(ui: &Ui, resp: &egui::Response, byte: usize, spans: &[(Range<usize>, LinkSpan, bool)], hint: &dyn Fn(&str) -> Option<String>, out: &mut Option<ReaderAction>) {
+fn follow_span(ui: &Ui, resp: &egui::Response, (byte, row): (usize, Rect), spans: &[(Range<usize>, LinkSpan, bool)], links: &Links, out: &mut Option<ReaderAction>) {
     if let Some(tip) = spans.iter().find(|(r, ..)| r.contains(&byte)).and_then(|(_, l, _)| thesis::tip_of(l)) {
         // a citation or a reference: its entry or caption, and nothing to follow (EDIT-127)
         if !tip.is_empty() {
@@ -856,13 +861,21 @@ fn follow_span(ui: &Ui, resp: &egui::Response, byte: usize, spans: &[(Range<usiz
         ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
         let tip = if *ok { format!("Open “{}”", l.target) } else { format!("Create note “{}”", l.target) };
         let colour = if *ok { theme::palette().link } else { theme::palette().link_missing };
-        let note = hint(&l.target);
-        resp.clone().on_hover_ui_at_pointer(|ui| {
-            ui.label(egui::RichText::new(tip).color(colour));
-            if let Some(n) = &note {
-                ui.label(egui::RichText::new(n).small().color(theme::palette().text));
-            }
-        });
+        let note = (links.hint)(&l.target);
+        // a note that is there: the pointer's stay on its link opens the preview below the row of the link (EDIT-168)
+        if *ok {
+            let target = crate::link_preview::Target::Link { target: l.target.clone(), heading: l.heading.clone(), from: links.from.to_path_buf() };
+            crate::link_preview::report_hover(ui.ctx(), crate::link_preview::Hover { target, anchor: row });
+        }
+        // (the tooltip gives way to an open preview)
+        if !crate::link_preview::is_open(ui.ctx()) {
+            resp.clone().on_hover_ui_at_pointer(|ui| {
+                ui.label(egui::RichText::new(tip).color(colour));
+                if let Some(n) = &note {
+                    ui.label(egui::RichText::new(n).small().color(theme::palette().text));
+                }
+            });
+        }
         if resp.clicked() || resp.middle_clicked() {
             let new_tab = resp.middle_clicked() || ui.input(|i| i.modifiers.command);
             *out = Some(ReaderAction::OpenLink { target: l.target.clone(), heading: l.heading.clone(), new_tab });
@@ -886,7 +899,7 @@ pub fn inline_line(ui: &mut Ui, text: &str, vault: &Vault, from: &Path, base: f3
         .collect();
     let (job, spans, maths) = inline_job(text, &links, base, theme::palette().text, done);
     let mut out = None;
-    let resp = inline_block(ui, job, &spans, &maths, &|t| vault.link_hint(t, Some(from)), None, &mut out);
+    let resp = inline_block(ui, job, &spans, &maths, &Links { hint: &|t| vault.link_hint(t, Some(from)), from }, None, &mut out);
     let plain_click = resp.clicked() && out.is_none();
     (out, plain_click)
 }
@@ -990,6 +1003,7 @@ pub fn show(ui: &mut Ui, text: &str, vault: &Vault, rel: &Path, caches: &mut Cac
         }
     }
     let hint = |t: &str| vault.link_hint(t, Some(rel));
+    let links = Links { hint: &hint, from: rel };
     let all_links: Vec<(LinkSpan, bool)> = markdown::find_links(text)
         .into_iter()
         .map(|l| {
@@ -1103,7 +1117,7 @@ pub fn show(ui: &mut Ui, text: &str, vault: &Vault, rel: &Path, caches: &mut Cac
                     thesis::caption(ui, e, t, base);
                 }
                 let region = extras.formula_menu.then(|| crate::table::byte_range(text, &b.lines));
-                table_block(ui, b, (vault, rel, base), (text, &thesis_spans), &hint, region.as_ref(), &mut out);
+                table_block(ui, b, (vault, rel, base), (text, &thesis_spans), &links, region.as_ref(), &mut out);
                 if let Some((t, e)) = caption.filter(|_| !above) {
                     thesis::caption(ui, e, t, base);
                 }
@@ -1303,12 +1317,12 @@ pub fn show(ui: &mut Ui, text: &str, vault: &Vault, rel: &Path, caches: &mut Cac
             } else if let Some(def) = notes.def_at(i) {
                 // a footnote definition: its label raised, its text a little smaller (EDIT-050)
                 let (job, spans, _, maths) = footnote_def_painted(line, &def.label, &def.marker, &line_links, base, theme::palette().text);
-                inline_block(ui, job, &spans, &maths, &hint, site.as_ref(), &mut out);
+                inline_block(ui, job, &spans, &maths, &links, site.as_ref(), &mut out);
             } else if notes.is_continuation(i) {
                 let (job, spans, _, maths) = footnote_text_painted(line, &line_links, base, theme::palette().text);
                 ui.horizontal_top(|ui| {
                     ui.add_space(base * 1.2);
-                    inline_block(ui, job, &spans, &maths, &hint, site.as_ref(), &mut out);
+                    inline_block(ui, job, &spans, &maths, &links, site.as_ref(), &mut out);
                 });
             } else if let Some(level) = markdown::heading_level(line) {
                 ui.add_space(base * 0.5);
@@ -1318,7 +1332,7 @@ pub fn show(ui: &mut Ui, text: &str, vault: &Vault, rel: &Path, caches: &mut Cac
                     if let Some(n) = extras.numbers.get(&i) {
                         ui.label(egui::RichText::new(n).size(size).color(theme::palette().muted));
                     }
-                    inline_block_aligned(ui, job, &spans, &maths, &hint, (site.as_ref(), align), &mut out)
+                    inline_block_aligned(ui, job, &spans, &maths, &links, (site.as_ref(), align), &mut out)
                 });
                 if extras.scroll_to == Some(i) {
                     shown.response.scroll_to_me(Some(egui::Align::TOP));
@@ -1338,7 +1352,7 @@ pub fn show(ui: &mut Ui, text: &str, vault: &Vault, rel: &Path, caches: &mut Cac
                         out = Some(ReaderAction::ToggleTask(off + check));
                     }
                     let (job, spans, maths) = inline_job(rest, &shift(&line_links, rest_off), base, theme::palette().text, done);
-                    inline_block(ui, job, &spans, &maths, &hint, site.as_ref(), &mut out);
+                    inline_block(ui, job, &spans, &maths, &links, site.as_ref(), &mut out);
                 });
                 if nested.is_none() && ui.rect_contains_pointer(row.response.rect) {
                     note_hovered_task(ui.ctx(), None, off + check);
@@ -1348,7 +1362,7 @@ pub fn show(ui: &mut Ui, text: &str, vault: &Vault, rel: &Path, caches: &mut Cac
                     ui.add_space(indent + 4.0);
                     ui.label(egui::RichText::new(marker).size(base).color(theme::palette().accent));
                     let (job, spans, maths) = inline_job(&line[rest_off..], &shift(&line_links, rest_off), base, theme::palette().text, false);
-                    inline_block(ui, job, &spans, &maths, &hint, site.as_ref(), &mut out);
+                    inline_block(ui, job, &spans, &maths, &links, site.as_ref(), &mut out);
                 });
             } else if trimmed.starts_with('>') {
                 let content_off = line.find('>').unwrap() + 1;
@@ -1356,13 +1370,13 @@ pub fn show(ui: &mut Ui, text: &str, vault: &Vault, rel: &Path, caches: &mut Cac
                 let lead = content.len() - content.trim_start().len();
                 egui::Frame::new().inner_margin(egui::Margin { left: 12, right: 4, top: 2, bottom: 2 }).show(ui, |ui| {
                     let (job, spans, maths) = inline_job(content.trim_start(), &shift(&line_links, content_off + lead), base, theme::palette().quote, false);
-                    inline_block(ui, job, &spans, &maths, &hint, site.as_ref(), &mut out);
+                    inline_block(ui, job, &spans, &maths, &links, site.as_ref(), &mut out);
                     let r = ui.min_rect();
                     ui.painter().line_segment([r.left_top() - Vec2::new(10.0, 0.0), r.left_bottom() - Vec2::new(10.0, 0.0)], Stroke::new(3.0, theme::palette().accent.gamma_multiply(0.7)));
                 });
             } else {
                 let (job, spans, maths) = inline_job(line, &line_links, base, theme::palette().text, false);
-                inline_block_aligned(ui, job, &spans, &maths, &hint, (site.as_ref(), align), &mut out);
+                inline_block_aligned(ui, job, &spans, &maths, &links, (site.as_ref(), align), &mut out);
             }
             i += 1;
         }
@@ -1461,26 +1475,23 @@ fn fold_widgets(ui: &mut Ui, folds: &mut FoldUi, rel: &Path, frame: &Frame, at: 
 
 /// A table drawn as a grid (EDIT-024); links in its cells work as everywhere in the reading view.
 /// The table's comment line (EDIT-030) is not shown; its sizes (EDIT-031) are used.
-fn table_block(
-    ui: &mut Ui,
-    b: &crate::table::Block,
-    (vault, rel, base): (&Vault, &Path, f32),
-    (text, thesis): (&str, &[(LinkSpan, bool)]),
-    hint: &dyn Fn(&str) -> Option<String>,
-    region: Option<&Range<usize>>,
-    out: &mut Option<ReaderAction>,
-) {
+fn table_block(ui: &mut Ui, b: &crate::table::Block, (vault, rel, base): (&Vault, &Path, f32), (text, thesis): (&str, &[(LinkSpan, bool)]), links: &Links, region: Option<&Range<usize>>, out: &mut Option<ReaderAction>) {
     // the citations, references and hidden labels of the cells: the spans of the note that lie in a cell, moved to the cell's own text (#667)
-    let starts: Vec<Vec<Option<usize>>> = if thesis.is_empty() {
+    let maps: Vec<Vec<Vec<usize>>> = if thesis.is_empty() {
         Vec::new()
     } else {
         let lines = markdown::lines_with_offsets(text);
         let first = b.table_lines().start;
-        (0..=b.table.rows.len()).map(|r| lines.get(first + if r == 0 { 0 } else { r + 1 }).map(|(off, line)| crate::table::cell_starts(line).into_iter().map(|s| s.map(|s| off + s)).collect()).unwrap_or_default()).collect()
+        (0..=b.table.rows.len())
+            .map(|r| lines.get(first + if r == 0 { 0 } else { r + 1 }).map(|(off, line)| crate::table::cell_maps(line).into_iter().map(|m| m.into_iter().map(|at| off + at).collect()).collect()).unwrap_or_default())
+            .collect()
     };
     let more = |r: usize, c: usize, links: Vec<(LinkSpan, bool)>| {
-        let (Some(start), Some(cell)) = (starts.get(r).and_then(|row| row.get(c)).copied().flatten(), if r == 0 { b.table.header.get(c) } else { b.table.rows.get(r - 1).and_then(|row| row.get(c)) }) else { return links };
-        let inside: Vec<(LinkSpan, bool)> = thesis.iter().filter(|(s, _)| s.range.start >= start && s.range.end <= start + cell.len()).map(|(s, ok)| (shifted(s, start), *ok)).collect();
+        let Some(map) = maps.get(r).and_then(|row| row.get(c)) else { return links };
+        let (first, last) = (map.first().copied().unwrap_or(0), map.last().copied().unwrap_or(0));
+        // a place of the note as a place in the text of the cell: where `\|` was one byte more than the text has
+        let place = |at: usize| Some(map.partition_point(|m| *m < at)).filter(|i| map.get(*i) == Some(&at));
+        let inside: Vec<(LinkSpan, bool)> = thesis.iter().filter(|(s, _)| s.range.start >= first && s.range.end <= last).filter_map(|(s, ok)| Some((moved(s, place(s.range.start)?..place(s.range.end)?), *ok))).collect();
         thesis::merge(links, inside)
     };
     let laid = crate::table::layout_with(ui.ctx(), &b.table, &b.meta.sizes, base, ui.available_width(), &|l| vault.exists(&l.target, Some(rel)), &more);
@@ -1507,17 +1518,17 @@ fn table_block(
                 if let Some(Err(why)) = cell.maths.iter().find(|m| m.range.contains(&byte)).map(|m| &m.formula) {
                     resp.clone().on_hover_text(format!("This formula cannot be typeset: {why}"));
                 }
-                follow_span(ui, &resp, byte, &cell.spans, hint, out);
+                follow_span(ui, &resp, (byte, row_at(&cell.galley, anchor, ch, hp.x)), &cell.spans, links, out);
             }
         }
     }
     ui.add_space(base * 0.4);
 }
 
-/// A span of the note moved by `by` bytes towards the start (into the text of a cell).
-fn shifted(span: &LinkSpan, by: usize) -> LinkSpan {
+/// A span of the note as a span of the text of a cell, where it is `range`.
+fn moved(span: &LinkSpan, range: Range<usize>) -> LinkSpan {
     let mut s = span.clone();
-    s.range = s.range.start - by..s.range.end - by;
+    s.range = range;
     s.target_range = s.range.clone();
     s
 }
@@ -1714,9 +1725,11 @@ fn embed(ui: &mut Ui, vault: &Vault, (target, abs, outside): (&Path, &Path, Opti
                 }
             }
             FileKind::Note => {
-                let text = vault.notes.get(target).map(|n| n.text.clone()).unwrap_or_default();
-                let preview: String = text.lines().take(12).collect::<Vec<_>>().join("\n");
-                ui.label(egui::RichText::new(preview).size(base * 0.95).color(theme::palette().text));
+                // a note on a slide of a carousel: its name, which opens it (a note embedded on a line of its own is drawn by `transclude`, LINK-019)
+                let name = vault.file(target).map(|f| f.display_name()).unwrap_or_default();
+                if crate::clickable::clickable(ui, egui::Label::new(egui::RichText::new(name).size(base * 0.95).color(theme::palette().link))).on_hover_text("Open the note").clicked() {
+                    *out = Some(open());
+                }
             }
             FileKind::Other if crate::pdf::view::is_pdf(target) => {
                 let w = ui.available_width();

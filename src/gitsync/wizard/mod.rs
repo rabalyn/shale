@@ -133,6 +133,8 @@ pub struct Wizard {
     pub kind: Kind,
     pub address: String,
     pub server: Option<Server>,
+    /// The SSH port of the server, as typed in the sign-in step (SYNC-084): 22, or the port of a typed SSH address.
+    pub ssh_port: String,
     /// A repository named by the pasted address, or picked.
     pub repo_named: Option<(String, String)>,
     /// A folder or file address (no sign-in).
@@ -170,6 +172,7 @@ impl Default for Wizard {
             kind: Kind::Other,
             address: String::new(),
             server: None,
+            ssh_port: "22".into(),
             repo_named: None,
             local_remote: None,
             method: Method::Token,

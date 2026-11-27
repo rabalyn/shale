@@ -225,6 +225,7 @@ impl ShaleApp {
                 w.repo_named = p.repo;
                 w.method = if p.ssh { Method::Ssh } else { Method::Token };
                 w.kind = p.server.kind;
+                w.ssh_port = p.server.ssh_port.unwrap_or(22).to_string();
                 w.server = Some(p.server);
                 w.signed_in = false;
                 w.repos.clear();
@@ -259,7 +260,16 @@ impl ShaleApp {
 
     /// "Next" of the repository step: set `origin`, ask the server.
     fn wizard_repo_next(&mut self, w: &mut Wizard, ctx: &egui::Context) {
-        let Some(server) = w.server.clone() else { return };
+        let Some(mut server) = w.server.clone() else { return };
+        if w.method == Method::Ssh {
+            match w.ssh_port.trim().parse::<u16>() {
+                Ok(port) if port > 0 => server.ssh_port = Some(port),
+                _ => {
+                    w.say("The SSH port must be a number from 1 to 65535 (22 unless the server says otherwise)", false);
+                    return;
+                }
+            }
+        }
         match Self::wizard_repo_choice(w) {
             Ok((owner, repo)) => {
                 let url = super::remote_for(&server, w.method, &w.user, &owner, &repo);
@@ -678,6 +688,11 @@ fn body(ui: &mut Ui, w: &mut Wizard, cx: &Cx, managed: &mut ManagedState, gitcfg
                 }
                 Method::Ssh => {
                     theme::hint(ui, "An SSH key is a pair of files: you keep the private one on this computer and put the public one on the server.");
+                    ui.horizontal(|ui| {
+                        ui.label("SSH port");
+                        ui.add(egui::TextEdit::singleline(&mut w.ssh_port).desired_width(60.0).hint_text("22"));
+                    });
+                    theme::hint(ui, "22 for most servers. A Forgejo or Gitea server often listens for SSH on another port (look at its SSH clone address).");
                     for (i, k) in w.keys.clone().iter().enumerate() {
                         if crate::clickable::pointer(ui.radio(w.key == Some(i), k.name())).clicked() {
                             w.key = Some(i);

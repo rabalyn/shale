@@ -14,12 +14,6 @@ thread_local! {
     static OPEN: RefCell<Vec<PathBuf>> = const { RefCell::new(Vec::new()) };
 }
 
-/// Whether an embed of `target` is a note and not a file: no extension, or `.md`.
-fn names_a_note(target: &str) -> bool {
-    let t = target.trim();
-    t.is_empty() || t.ends_with(".md") || !Path::new(t).file_name().is_some_and(|n| n.to_string_lossy().contains('.'))
-}
-
 /// What may stop an embed: Some(reason) when `note` cannot be drawn inside `host`.
 fn blocked(host: &Path, note: &Path) -> Option<&'static str> {
     OPEN.with(|o| {
@@ -48,7 +42,7 @@ pub(super) fn show(ui: &mut Ui, vault: &Vault, host: &Path, l: &LinkSpan, caches
     let part = l.heading.as_deref();
     let label = format!("{}{}", l.target.trim(), part.map(|p| format!("#{p}")).unwrap_or_default());
     let Some(rel) = vault.resolve(&l.target, Some(host)).filter(|r| vault.file(r).is_some_and(|f| f.kind == FileKind::Note)) else {
-        if l.target.trim().is_empty() || !names_a_note(&l.target) || vault.resolve_media(&l.target, Some(host)).file(vault).is_some() {
+        if l.target.trim().is_empty() || !markdown::transclusion::names_a_note(&l.target) || vault.resolve_media(&l.target, Some(host)).file(vault).is_some() {
             return false;
         }
         placeholder(ui, &format!("Note “{}” does not exist", l.target.trim()));

@@ -325,7 +325,9 @@ pub fn write(req: &Request) -> Result<Document, String> {
 
 fn write_in_shale(req: &Request) -> Result<Document, String> {
     // the comments are gone, a carousel of images shows every image, with its caption (TEX-067, TEX-060)
-    let prepared = markdown::export_prep::prepare_for_export(req.text);
+    // the embedded notes are written out first (LINK-019, #766)
+    let embedded = markdown::export_embeds::expand(req.vault, req.rel, req.text);
+    let prepared = markdown::export_prep::prepare_for_export(&embedded);
     let text = &*prepared;
     let (vault, kind) = (req.vault, req.kind);
     let family = family_of(kind);
@@ -336,7 +338,7 @@ fn write_in_shale(req: &Request) -> Result<Document, String> {
 
     // the blocks, without the heading that only says the title again (PDF-008)
     // the blocks that have an ID are places a link can go to (LINK-009): the IDs are read from the note as it is, its lines are those of the prepared text
-    let block_names = super::inline::block_anchors(req.text, "shale");
+    let block_names = super::inline::block_anchors(&embedded, "shale");
     let block_lines: HashMap<usize, String> = block_names.iter().map(|(line, _, name)| (*line, name.clone())).collect();
     let block_anchors: HashMap<String, String> = block_names.into_iter().map(|(_, id, name)| (id, name)).collect();
     let mut blocks = blocks::parse_anchored(text, &block_lines);

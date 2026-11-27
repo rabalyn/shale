@@ -69,6 +69,8 @@ const REACH: Duration = Duration::from_secs(2);
 /// What the running Shale listens to: the paths that later starts handed over, one list per start.
 pub struct Handover {
     rx: Receiver<Vec<PathBuf>>,
+    /// the pings of the native host: a clip was stored in the spool (CLIP-067)
+    clips: Receiver<()>,
     /// set by the window on its first frame, so a message can wake it
     wake: Arc<OnceLock<eframe::egui::Context>>,
 }
@@ -77,6 +79,11 @@ impl Handover {
     /// The lists of paths that arrived since the last call (an empty list: just "come forward").
     pub fn take(&self) -> Vec<Vec<PathBuf>> {
         self.rx.try_iter().collect()
+    }
+
+    /// Whether the native host told this Shale since the last call that a clip waits in the spool (CLIP-067).
+    pub fn take_clips(&self) -> bool {
+        self.clips.try_iter().count() > 0
     }
 
     /// Give the listener the window to wake.
@@ -98,12 +105,17 @@ pub fn listen(dir: &Path) -> std::io::Result<Handover> {
     let token = secret();
     crate::fsutil::write_atomic_private(&dir.join(HANDOVER_FILE), format!("{port}\n{token}\n").as_bytes())?;
     let (tx, rx) = channel();
+    let (clips_tx, clips) = channel();
     let wake: Arc<OnceLock<eframe::egui::Context>> = Arc::new(OnceLock::new());
     let wake_in = wake.clone();
     std::thread::spawn(move || {
         for stream in listener.incoming().flatten() {
-            if let Some(paths) = read_message(stream, &token) {
-                if tx.send(paths).is_err() {
+            if let Some(message) = read_message(stream, &token) {
+                let sent = match message {
+                    Incoming::Paths(paths) => tx.send(paths).is_ok(),
+                    Incoming::Clips => clips_tx.send(()).is_ok(),
+                };
+                if !sent {
                     return;
                 }
                 if let Some(ctx) = wake_in.get() {
@@ -112,12 +124,20 @@ pub fn listen(dir: &Path) -> std::io::Result<Handover> {
             }
         }
     });
-    Ok(Handover { rx, wake })
+    Ok(Handover { rx, clips, wake })
 }
 
-/// One message: a line of JSON `{"token": …, "paths": […]}`. Anything else (wrong secret, too
-/// long, too slow, not JSON) is dropped without an answer.
-fn read_message(mut stream: TcpStream, token: &str) -> Option<Vec<PathBuf>> {
+/// What a message says.
+enum Incoming {
+    /// the paths a later start hands over (DATA-015)
+    Paths(Vec<PathBuf>),
+    /// the native host stored a clip in the spool (CLIP-067)
+    Clips,
+}
+
+/// One message: a line of JSON `{"token": …, "paths": […]}`, or `{"token": …, "clips": true}` from the native
+/// host. Anything else (wrong secret, too long, too slow, not JSON) is dropped without an answer.
+fn read_message(mut stream: TcpStream, token: &str) -> Option<Incoming> {
     stream.set_read_timeout(Some(Duration::from_secs(2))).ok()?;
     let mut line = String::new();
     BufReader::new((&stream).take(MAX_MESSAGE)).read_line(&mut line).ok()?;
@@ -125,9 +145,9 @@ fn read_message(mut stream: TcpStream, token: &str) -> Option<Vec<PathBuf>> {
     if v.get("token")?.as_str()? != token {
         return None;
     }
-    let paths = v.get("paths")?.as_array()?.iter().filter_map(|p| p.as_str().map(PathBuf::from)).collect();
+    let message = if v.get("clips").and_then(serde_json::Value::as_bool) == Some(true) { Incoming::Clips } else { Incoming::Paths(v.get("paths")?.as_array()?.iter().filter_map(|p| p.as_str().map(PathBuf::from)).collect()) };
     stream.write_all(b"ok\n").ok()?;
-    Some(paths)
+    Some(message)
 }
 
 /// Hand `paths` (made absolute here, the other Shale has another working folder) to the Shale
@@ -148,13 +168,30 @@ pub fn hand_over(dir: &Path, paths: &[PathBuf]) -> bool {
 }
 
 fn try_hand_over(dir: &Path, paths: &[String]) -> bool {
+    try_send(dir, &|token| serde_json::json!({ "token": token, "paths": paths }), HAND_OVER_WAIT)
+}
+
+/// Tell the running Shale that a clip waits in the spool (CLIP-067), by the same way a second start hands over its
+/// paths: one try, quickly (the native host must answer its browser at once), `true` when it was told. A Shale
+/// that is not running, or does not answer, is not an error: it finds the clip at its next look at the spool.
+pub fn ping_clips(dir: &Path) -> bool {
+    try_send(dir, &|token| serde_json::json!({ "token": token, "clips": true }), PING_WAIT)
+}
+
+/// How long one try waits to connect and for the answer: (connect, answer).
+type Wait = (Duration, Duration);
+const HAND_OVER_WAIT: Wait = (Duration::from_secs(1), Duration::from_secs(2));
+const PING_WAIT: Wait = (Duration::from_millis(300), Duration::from_millis(500));
+
+/// One try to send the message that `make` builds from the secret of the running Shale to its socket.
+fn try_send(dir: &Path, make: &dyn Fn(&str) -> serde_json::Value, wait: Wait) -> bool {
     let Ok(text) = crate::fsutil::read_to_string(dir.join(HANDOVER_FILE)) else { return false };
     let mut lines = text.lines();
     let (Some(Ok(port)), Some(token)) = (lines.next().map(str::parse::<u16>), lines.next()) else { return false };
     let addr = SocketAddr::from((Ipv4Addr::LOCALHOST, port));
-    let Ok(mut stream) = TcpStream::connect_timeout(&addr, Duration::from_secs(1)) else { return false };
-    let _ = stream.set_read_timeout(Some(Duration::from_secs(2)));
-    let msg = serde_json::json!({ "token": token, "paths": paths }).to_string();
+    let Ok(mut stream) = TcpStream::connect_timeout(&addr, wait.0) else { return false };
+    let _ = stream.set_read_timeout(Some(wait.1));
+    let msg = make(token).to_string();
     if stream.write_all(format!("{msg}\n").as_bytes()).is_err() {
         return false;
     }

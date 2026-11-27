@@ -227,6 +227,20 @@ impl ShaleApp {
             }
             ui.data_mut(|d| d.insert_temp(id, typed));
         });
+        // the vault's own preference (CLIP-071): it can be changed while the clip vault is the open vault
+        let known = self.cfg.vaults.clone();
+        let is_open = self.vault.as_ref().is_some_and(|v| self.cfg.clipper.vault_path(&known).is_some_and(|c| crate::known_vaults::canonical(&c) == crate::known_vaults::canonical(&v.root)));
+        anchor(ui, "import.clip_dialog", |ui| {
+            let mut show = self.vdata.settings.clipper.show();
+            let r = crate::clickable::pointer(ui.add_enabled(is_open, egui::Checkbox::new(&mut show, "Show the Import dialog"))).on_hover_text("On: a page saved with “Save to vault” opens the Import dialog, where you can change the folder, the tags and the file name. Off: it is written at once. “Save to Shale with Import dialog” always opens it. This is kept in the clip vault, so each vault has its own answer");
+            if r.changed() {
+                self.vdata.settings.clipper.show_import_dialog = Some(show);
+                changed = true;
+            }
+            if !is_open {
+                crate::theme::hint(ui, "Open the clip vault to change this.");
+            }
+        });
         changed
     }
 

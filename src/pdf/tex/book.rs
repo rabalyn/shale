@@ -130,11 +130,15 @@ impl Sections<'_> {
             Some(r) => format!("![[{}]]", r.to_string_lossy()),
             // the class of a heading (`{.abstract}`) is not text; a chapter of a book says what it is by `thesis-part:` (TEX-049)
             // (the comments and the ID markers are not text, EDIT-154, LINK-009)
-            None => rel.as_deref().and_then(|r| self.vault.notes.get(r)).map(|n| markdown::labels::strip_heading_classes(&markdown::export_prep::prepare_for_export(&n.text)).0).unwrap_or_default(),
+            None => rel
+                .as_deref()
+                .and_then(|r| self.vault.notes.get(r))
+                .map(|n| markdown::labels::strip_heading_classes(&markdown::export_prep::prepare_for_export(&markdown::export_embeds::expand(self.vault, rel.as_deref().unwrap_or(std::path::Path::new("")), &n.text))).0)
+                .unwrap_or_default(),
         };
         let anchor = format!("shale-{}", self.out.len() + 1);
         let found = match (drawing, rel.as_deref().and_then(|r| self.vault.notes.get(r))) {
-            (None, Some(n)) => super::inline::block_anchors(&n.text, &anchor),
+            (None, Some(n)) => super::inline::block_anchors(&markdown::export_embeds::expand(self.vault, rel.as_deref().unwrap_or(std::path::Path::new("")), &n.text), &anchor),
             _ => Vec::new(),
         };
         let lines: HashMap<usize, String> = found.iter().map(|(line, _, name)| (*line, name.clone())).collect();

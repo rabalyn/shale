@@ -181,6 +181,9 @@ mod calendar_action_tests;
 pub(crate) mod callout_fold;
 #[cfg(test)]
 mod callout_ui_tests;
+mod clip_dialog;
+#[cfg(test)]
+mod clip_dialog_tests;
 mod clip_import;
 #[cfg(test)]
 mod clip_import_tests;
@@ -658,6 +661,11 @@ impl ShaleApp {
     /// What later starts of Shale handed over (DATA-015): come forward, open a folder as the vault
     /// or a file of the open vault in a tab.
     pub(crate) fn take_handover(&mut self, ctx: &egui::Context) {
+        // the native host stored a clip: the next frame looks at the spool (CLIP-067)
+        if self.handover.as_ref().is_some_and(|h| h.take_clips()) {
+            self.clip_import.look_now();
+            ctx.request_repaint();
+        }
         let Some(batches) = self.handover.as_ref().map(|h| h.take()) else { return };
         for paths in batches {
             ctx.send_viewport_cmd(egui::ViewportCommand::Minimized(false));

@@ -31,6 +31,28 @@ impl Default for ClipperConfig {
     }
 }
 
+/// The `clipper` key of a vault's own settings file (CLIP-071): the one preference of the clipper that belongs to
+/// the vault.
+#[derive(Serialize, Deserialize, Clone, Debug, Default, PartialEq, Eq)]
+#[serde(default)]
+pub struct ClipperVault {
+    /// Whether a clip made with **Save to vault** opens the Import dialog; unset until the first clip asked.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub show_import_dialog: Option<bool>,
+}
+
+impl ClipperVault {
+    /// Left out of the file while nothing is set.
+    pub fn is_default(&self) -> bool {
+        self.show_import_dialog.is_none()
+    }
+
+    /// The setting: on unless the vault says otherwise (CLIP-071).
+    pub fn show(&self) -> bool {
+        self.show_import_dialog.unwrap_or(true)
+    }
+}
+
 /// Why a request to change the clip target is dropped (CLIP-063): nothing is changed and it is not retried.
 #[derive(Debug, PartialEq, Eq)]
 pub enum Dropped {

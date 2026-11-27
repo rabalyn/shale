@@ -198,6 +198,18 @@ fn book_025_the_reading_view_numbers_a_chapters_headings_as_the_export_does_and_
 
 // spec: EDIT-127
 #[test]
+fn edit_127_a_cell_with_an_escaped_pipe_gets_its_citations_and_references_like_any_cell_and_shows_the_pipe() {
+    let (v, _d) = vault_with_picture("cells-pipe");
+    let text = "| Who | Source |\n|---|---|\n| a \\| b | [@knuth1984, p. 3] \\| @lamport1994 |\n| `c \\| d` | @fig:plot \\| `x` |\n\n![[a.png|Results]]{#fig:plot}\n";
+    let painted = read_doc(&v, text, document(text, Some(BIB)));
+    let all: String = painted.iter().map(|(t, _)| t.as_str()).collect::<Vec<_>>().join("\n");
+    assert!(all.contains("(Knuth 1984, 3) | Lamport (1994)"), "the citations after and before an escaped pipe are formatted and the pipe is shown as one: {all}");
+    assert!(all.contains("Figure 1 | x") || all.contains("Figure 1 |"), "a reference next to an escaped pipe: {all}");
+    assert!(all.contains("a | b") && !all.contains("[@") && !all.contains("@fig"), "{all}");
+}
+
+// spec: EDIT-127
+#[test]
 fn edit_127_the_cells_of_a_table_draw_citations_and_references_and_hide_labels() {
     let (v, _d) = vault_with_picture("cells");
     let text = "See the table.\n\n| Who | Source |\n|---|---|\n| Knuth | [@knuth1984, p. 3] |\n| Both | @lamport1994 and @fig:plot, see [a](b) |\n\n![[a.png|Results]]{#fig:plot}\n";
