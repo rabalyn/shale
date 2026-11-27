@@ -19,10 +19,12 @@ pub enum Kind {
     Sub,
     /// `<sup>`: raised, smaller text
     Sup,
+    /// `<kbd>`: a key, drawn as code (#740)
+    Kbd,
 }
 
 impl Kind {
-    /// Whether the tag carries a colour (`<mark>` and `<span>`), as opposed to `<u>`, `<sub>`, `<sup>`.
+    /// Whether the tag carries a colour (`<mark>` and `<span>`), as opposed to `<u>`, `<sub>`, `<sup>`, `<kbd>`.
     pub fn is_colour(self) -> bool {
         matches!(self, Kind::Mark | Kind::Font)
     }
@@ -113,6 +115,8 @@ fn tag_name(s: &str) -> Option<(Kind, usize)> {
         Kind::Sub
     } else if name.eq_ignore_ascii_case("sup") {
         Kind::Sup
+    } else if name.eq_ignore_ascii_case("kbd") {
+        Kind::Kbd
     } else {
         return None;
     };
@@ -239,6 +243,11 @@ pub fn style_at(runs: &[Run], at: usize) -> (bool, Option<Kind>) {
     let under = runs.iter().filter(|r| r.kind == Kind::Underline).any(|r| r.inner().contains(&at));
     let script = runs.iter().filter(|r| matches!(r.kind, Kind::Sub | Kind::Sup)).filter(inside).min_by_key(|r| r.inner().len()).map(|r| r.kind);
     (under, script)
+}
+
+/// Whether byte `at` of a line is inside `<kbd>` (#740): drawn as code.
+pub fn kbd_at(runs: &[Run], at: usize) -> bool {
+    runs.iter().any(|r| r.kind == Kind::Kbd && r.inner().contains(&at))
 }
 
 /// The colour (background, font) that applies at byte `at` of a line: the innermost run of each kind.
@@ -375,6 +384,16 @@ mod tests {
         assert_eq!(style_at(&runs, at("b<sub>")), (true, Some(Kind::Sup)));
         assert_eq!(style_at(&runs, at("c</sub>")), (true, Some(Kind::Sub)), "the innermost of sub and sup counts");
         assert_eq!(style_at(&runs, 0), (false, None));
+    }
+
+    // spec: EDIT-173
+    #[test]
+    fn edit_173_kbd_is_read_like_the_other_tags() {
+        let line = "press <kbd>Ctrl</KBD> and <kbd >C</kbd >";
+        let runs = find(line);
+        assert_eq!(runs.iter().map(|r| (r.kind, &line[r.inner()])).collect::<Vec<_>>(), [(Kind::Kbd, "Ctrl"), (Kind::Kbd, "C")]);
+        assert!(kbd_at(&runs, line.find("Ctrl").unwrap()) && !kbd_at(&runs, 0) && !kbd_at(&runs, line.find("and").unwrap()));
+        assert!(find("a <kbd>x").is_empty(), "an unclosed tag is text");
     }
 
     // spec: EDIT-051

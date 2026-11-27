@@ -324,6 +324,25 @@ pub fn find_web_links(text: &str) -> Vec<WebLink> {
             taken.push(start..end);
             i = end;
         }
+        // <iframe src="https://…"></iframe>: no web content in the app, a link to the address (#740)
+        let mut i = 0;
+        while let Some(p) = line[i..].to_ascii_lowercase().find("<iframe") {
+            let s = i + p;
+            i = s + 7;
+            let Some(gt) = line[s..].find('>').map(|e| s + e + 1) else { break };
+            let mut end = gt;
+            if line[gt..].to_ascii_lowercase().starts_with("</iframe>") {
+                end = gt + "</iframe>".len();
+            }
+            let Some((_, src)) = crate::markdown::html_attr(&line[s..gt], "src").filter(|(_, v)| is_web_url(v.trim()) && v.trim().to_ascii_lowercase().starts_with("http")) else { continue };
+            let label = crate::markdown::html_attr(&line[s..gt], "title").map(|(_, t)| t.trim().to_string()).filter(|t| !t.is_empty()).unwrap_or_else(|| src.trim().to_string());
+            if in_code(s) || taken.iter().any(|r| r.contains(&s)) {
+                continue;
+            }
+            out.push(WebLink { range: off + s..off + end, label_range: off + s..off + end, label, url: src.trim().to_string() });
+            taken.push(s..end);
+            i = end;
+        }
         // bare URLs
         for scheme in ["https://", "http://"] {
             let mut i = 0;
@@ -597,6 +616,15 @@ mod tests {
         assert_eq!(&t[w[0].range.clone()], "[this is google](https://google.com)");
         assert_eq!(&t[w[0].label_range.clone()], "this is google");
         assert_eq!(w[1].url, "https://example.org/x");
+    }
+
+    // spec: EDIT-175
+    #[test]
+    fn edit_175_an_iframe_is_a_link_to_its_address() {
+        let t = "a <iframe src=\"https://e.org/v?x=1\" width=\"5\"></iframe> b <IFRAME title=\"A video\" src='http://e.org/w'> c <iframe src=\"file:///x\"></iframe> `<iframe src=\"https://c.org\">`";
+        let w = find_web_links(t);
+        let got: Vec<(&str, &str, &str)> = w.iter().map(|l| (&t[l.range.clone()], l.label.as_str(), l.url.as_str())).collect();
+        assert_eq!(got, [("<iframe src=\"https://e.org/v?x=1\" width=\"5\"></iframe>", "https://e.org/v?x=1", "https://e.org/v?x=1"), ("<IFRAME title=\"A video\" src='http://e.org/w'>", "A video", "http://e.org/w")]);
     }
 
     // spec: LINK-001

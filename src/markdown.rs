@@ -354,6 +354,25 @@ pub fn find_links(text: &str) -> Vec<LinkSpan> {
                     }
                 }
             }
+            // <img src="pic.png" alt="text" width="300">: a picture of the vault, as `![[pic.png|text|300]]` (#740)
+            if b[i] == b'<' && line.get(i..i + 4).is_some_and(|t| t.eq_ignore_ascii_case("<img")) && b.get(i + 4).is_some_and(|c| c.is_ascii_whitespace() || *c == b'/') {
+                if let Some(end) = line[i..].find('>').map(|e| i + e + 1) {
+                    let tag = &line[i..end];
+                    if let Some((src_at, src)) = html_attr(tag, "src").filter(|(_, v)| !v.trim().is_empty() && (!is_external(v.trim()) || crate::media::outside::is_file_link(v.trim()))) {
+                        let alt = html_attr(tag, "alt").map(|(_, v)| v).filter(|v| !v.trim().is_empty());
+                        let width = html_attr(tag, "width").and_then(|(_, v)| v.trim().trim_end_matches("px").parse::<u32>().ok()).filter(|w| *w > 0);
+                        let alias = match (alt, width) {
+                            (Some(a), Some(w)) => Some(format!("{}|{w}", a.trim())),
+                            (Some(a), None) => Some(a.trim().to_string()),
+                            (None, Some(w)) => Some(w.to_string()),
+                            (None, None) => None,
+                        };
+                        out.push(LinkSpan { range: off + i..off + end, target_range: off + i + src_at..off + i + src_at + src.len(), target: percent_decode(src.trim()), heading: None, alias, embed: true, markdown_style: false });
+                        i = end;
+                        continue;
+                    }
+                }
+            }
             i += 1;
         }
     }
@@ -363,6 +382,28 @@ pub fn find_links(text: &str) -> Vec<LinkSpan> {
         out.retain(|l| !comments::contains(&comments, l.range.start));
     }
     out
+}
+
+/// The value of the attribute `name` in an HTML tag, quoted with `"` or `'` (any case of the name), and
+/// where the value starts in the tag.
+pub(crate) fn html_attr<'a>(tag: &'a str, name: &str) -> Option<(usize, &'a str)> {
+    let lower = tag.to_ascii_lowercase();
+    let mut from = 0;
+    while let Some(p) = lower[from..].find(name) {
+        let at = from + p;
+        from = at + name.len();
+        if !tag.as_bytes()[at - 1].is_ascii_whitespace() {
+            continue;
+        }
+        let rest = tag[at + name.len()..].trim_start();
+        let Some(rest) = rest.strip_prefix('=') else { continue };
+        let rest = rest.trim_start();
+        let Some(q) = rest.chars().next().filter(|c| *c == '"' || *c == '\'') else { continue };
+        let start = tag.len() - rest.len() + 1;
+        let close = tag[start..].find(q)?;
+        return Some((start, &tag[start..start + close]));
+    }
+    None
 }
 
 /// Where a markdown link's destination and its end are: `rest` is the text after `](`, the result
@@ -2172,6 +2213,21 @@ a
         // an indented line after a definition in fenced code is no continuation
         let f = find_footnotes("[^1]: a\n```\n    x\n```\n");
         assert_eq!(f.defs[0].lines, 0..1);
+    }
+
+    // spec: EDIT-174
+    #[test]
+    fn edit_174_an_img_tag_is_a_picture_embed_with_its_alt_text_and_width() {
+        let text = "a <img src=\"My%20pic.png\" alt=\"Sea at dusk\" width=\"300\"> b <IMG SRC='x.png'/> c <img src=\"https://e.org/x.png\"> d `<img src=\"c.png\">` <img alt=\"none\">\n";
+        let links = find_links(text);
+        assert_eq!(links.len(), 2, "{links:?}");
+        let (l, m) = (&links[0], &links[1]);
+        assert_eq!((&text[l.range.clone()], l.target.as_str(), l.alias.as_deref(), l.embed), ("<img src=\"My%20pic.png\" alt=\"Sea at dusk\" width=\"300\">", "My pic.png", Some("Sea at dusk|300"), true));
+        assert_eq!(&text[l.target_range.clone()], "My%20pic.png");
+        assert_eq!(l.embed_width(), Some(300.0));
+        assert_eq!((m.target.as_str(), m.alias.clone()), ("x.png", None));
+        let w = find_links("<img src=\"a.png\" width=\"120px\">");
+        assert_eq!(w[0].embed_width(), Some(120.0));
     }
 
     // spec: EDIT-050

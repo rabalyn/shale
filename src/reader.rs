@@ -429,6 +429,7 @@ fn painted(line: &str, links: &[(LinkSpan, bool)], size: f32, base_color: Color3
         }
         (st.bg, st.fg) = colour_tags::colours_at(&runs, i);
         (st.under, st.script) = colour_tags::style_at(&runs, i);
+        st.code = colour_tags::kbd_at(&runs, i);
         prev = (job.text.len(), st.bg, st.fg);
         if let Some((r, label)) = notes.iter().find(|(r, _)| r.start == i) {
             // the mark of a footnote: its label, raised, in the colour of links
@@ -1953,6 +1954,16 @@ mod tests {
         let (job, spans, _, _) = inline_painted(line, &[], 15.0, theme::palette().text, false);
         assert_eq!(job.text, "Note[^1] and[^2] and [^1]");
         assert!(spans.is_empty());
+    }
+
+    // spec: EDIT-173
+    #[test]
+    fn edit_173_kbd_is_drawn_as_code_and_its_tags_are_not_shown() {
+        let (job, _, _, _) = inline_painted("press <kbd>Ctrl</kbd> now", &[], 15.0, theme::palette().text, false);
+        assert_eq!(job.text, "press Ctrl now");
+        assert_eq!(format_at(&job, "Ctrl").font_id.family, FontFamily::Monospace);
+        assert_eq!(format_at(&job, "Ctrl").background, theme::palette().code_bg);
+        assert_ne!(format_at(&job, "now").font_id.family, FontFamily::Monospace);
     }
 
     // spec: EDIT-171

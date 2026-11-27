@@ -206,6 +206,7 @@ fn colour_pairs(line: &str, off: usize, fmts: &mut [Fmt]) {
             colour_tags::Kind::Underline => set(fmts, inner, |f| f.under = true),
             colour_tags::Kind::Sub => set(fmts, inner, |f| f.script = 1),
             colour_tags::Kind::Sup => set(fmts, inner, |f| f.script = 2),
+            colour_tags::Kind::Kbd => set(fmts, inner, |f| f.code = true),
         }
     }
 }
@@ -6118,6 +6119,16 @@ mod tests {
         let job = highlight_preview(code, &[], &fonts, &[], Some(0..0));
         let in_code = format_of(&job, code, "[^1]");
         assert!(!is_hidden(in_code) && in_code.valign == egui::Align::BOTTOM, "a reference in code is plain");
+    }
+
+    // spec: EDIT-173
+    #[test]
+    fn edit_173_kbd_is_code_in_the_preview_and_its_tags_are_hidden() {
+        let text = "press <kbd>Ctrl</kbd> now\n";
+        let job = highlight_preview(text, &[], &EditorFonts::uniform(15.0), &[], Some(0..0));
+        assert!(is_hidden(format_of(&job, text, "<kbd>")) && is_hidden(format_of(&job, text, "</kbd>")));
+        assert_eq!(format_of(&job, text, "Ctrl").font_id.family, FontFamily::Monospace);
+        assert_ne!(format_of(&job, text, "now").font_id.family, FontFamily::Monospace);
     }
 
     // spec: EDIT-171
