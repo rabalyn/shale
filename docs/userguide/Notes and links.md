@@ -49,7 +49,7 @@ Back to [[Start here]].
 - Type `[[` to get matching notes; the last entry creates a new note. Esc closes the list. With
   "Date prefix for new notes" on, the new note is named `YYMMDD_<name>` and the link you followed is
   rewritten to `[[261117_Plan|Plan]]` so it still reaches the note.
-- Type `[!` to pick a file: `/` starts at the vault, `~/` at your home folder, and Tab
+- Type `[!` to pick a file (at the start of a quote it lists the callout types instead, see [[Editor]]): `/` starts at the vault, `~/` at your home folder, and Tab
   completes like a shell. A file from outside the vault is copied to `z_media/<year>/<month>/` or, for a
   picture, PDF, sound or video, linked where it is, as **Settings → Import → Files from outside the
   vault** says; with **Ask** (the start value) the picker asks "Copy into the vault" (C or Enter) or

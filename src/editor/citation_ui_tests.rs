@@ -242,8 +242,11 @@ fn edit_125_ctrl_click_keeps_the_peek_open_until_escape() {
     h.frame(&mut ed, &mut text, &v, rel, vec![Event::PointerMoved(Pos2::new(700.0, 600.0))]);
     h.frame(&mut ed, &mut text, &v, rel, vec![]);
     assert!(h.texts.iter().any(|t| t == "Knuth (1984): Literate Programming. The Computer Journal"), "pinned: {:?}", h.texts);
-    h.frame(&mut ed, &mut text, &v, rel, vec![key(Key::Escape)]);
-    h.frame(&mut ed, &mut text, &v, rel, vec![]);
+    // the list of keys that the click opened at the cursor is the innermost layer: the first Esc closes it, the next one the peek (KEY-062)
+    for _ in 0..2 {
+        h.frame(&mut ed, &mut text, &v, rel, vec![key(Key::Escape)]);
+        h.frame(&mut ed, &mut text, &v, rel, vec![]);
+    }
     assert!(!h.texts.iter().any(|t| t.starts_with("Knuth (1984)")), "Esc closes it: {:?}", h.texts);
     let _ = std::fs::remove_dir_all(&d);
 }

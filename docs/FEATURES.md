@@ -207,7 +207,12 @@ section of Settings → Keybindings that holds them.
   tags that match, best match first: `#prj` finds `projects/shale`, nested tags included; ↑/↓ or
   Ctrl+J/Ctrl+K choose, Enter, Tab or a click picks, Esc closes. Nothing opens in code, in a link, in
   a URL or on a heading (EDIT-120).
-- Type `[!` to pick a file: `/` starts at the vault, `~/` at your home folder, and Tab completes
+- At the start of a quote line, `[!` lists the callout types (the built-in ones with their aliases, the
+  carousel and the vault's own), filtered as you type; Enter or Tab writes the type and the `]`
+  (EDIT-169). A `!` at the start of a line (after blanks only) opens a menu of insert actions: image
+  carousel, callout, embed a file; never for the `!` at the end of a sentence (EDIT-170). The toolbar
+  has an image carousel button (`note.carousel`, no default key).
+- Type `[!` (outside a quote) to pick a file: `/` starts at the vault, `~/` at your home folder, and Tab completes
   like a shell; ↑/↓ or Ctrl+J/Ctrl+K choose, Enter or a click picks. A file from outside the vault is
   copied to `z_media/<year>/<month>/`, or (a picture, PDF, sound or video) linked where it is, or
   asked about, as Settings → Import → Files from outside the vault says; the last line of the picker
