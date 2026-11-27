@@ -5,6 +5,7 @@
 use super::Spec;
 use crate::board::card::{day_text, Card};
 use crate::board::deps::{self, Graph};
+use crate::search_all::{MatchLine, MatchLines};
 use crate::search_form::sort::{self, Field};
 use crate::vault::Vault;
 use std::collections::{HashMap, HashSet};
@@ -18,6 +19,8 @@ pub struct Entry {
     pub drawing: bool,
     /// the value of each column, empty where the note has none
     pub cells: Vec<String>,
+    /// the lines of the note that match, listed under it (QUERY-049)
+    pub lines: Vec<MatchLine>,
 }
 
 /// What a block lists: the entries, how many more matched than the limit lets show, and whether the
@@ -46,8 +49,8 @@ fn cell(vault: &Vault, card: &Card, name: &str) -> String {
 
 /// The entries of `notes` (what the search found) for the block of the note `host`, ordered by `sort`
 /// (the text of a `sort:` line) and cut at `spec.limit`. The note itself is never one of them
-/// (QUERY-034). An error says why the sort is not read.
-pub fn arrange(vault: &Vault, host: &Path, notes: &[PathBuf], sort_text: &str, spec: &Spec, partial: bool) -> Result<Listed, String> {
+/// (QUERY-034). `lines` are the matching lines of the notes (QUERY-049). An error says why the sort is not read.
+pub fn arrange(vault: &Vault, host: &Path, notes: &[PathBuf], lines: &MatchLines, sort_text: &str, spec: &Spec, partial: bool) -> Result<Listed, String> {
     let keys = sort::parse(sort_text)?;
     let mut cards: Vec<Card> = notes.iter().filter(|r| r.as_path() != host).filter_map(|r| Card::of(vault, r)).collect();
     let mut places = HashMap::new();
@@ -60,6 +63,7 @@ pub fn arrange(vault: &Vault, host: &Path, notes: &[PathBuf], sort_text: &str, s
     crate::board::sort::sort(&mut cards, &keys, &places);
     let more = cards.len().saturating_sub(spec.limit);
     cards.truncate(spec.limit);
-    let entries = cards.iter().map(|c| Entry { rel: c.rel.clone(), title: c.title.clone(), drawing: c.drawing, cells: spec.columns.iter().map(|n| cell(vault, c, n)).collect() }).collect();
+    let entries =
+        cards.iter().map(|c| Entry { rel: c.rel.clone(), title: c.title.clone(), drawing: c.drawing, cells: spec.columns.iter().map(|n| cell(vault, c, n)).collect(), lines: lines.get(&c.rel).cloned().unwrap_or_default() }).collect();
     Ok(Listed { entries, more, partial })
 }

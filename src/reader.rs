@@ -1159,7 +1159,7 @@ pub fn show(ui: &mut Ui, text: &str, vault: &Vault, rel: &Path, caches: &mut Cac
             }
             // a query block: the notes its query matches, drawn and never written into the note (QUERY-033)
             if let Some(b) = query_blocks.iter().find(|b| b.lines.start == i) {
-                let qlook = crate::query_block::ui::Look { shown: crate::query_block::ui::shown(ui.ctx(), rel, b), base };
+                let qlook = crate::query_block::ui::Look::of(ui.ctx(), rel, b, base);
                 let drawn = crate::query_block::ui::draw(ui, rel, b, &qlook, None, None);
                 if let Some((note, new_tab)) = drawn.open {
                     out = Some(ReaderAction::OpenLink { target: crate::query_block::target_of(&note), heading: None, new_tab });

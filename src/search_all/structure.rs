@@ -4,6 +4,8 @@
 
 use std::ops::Range;
 
+use crate::markdown;
+
 /// The first line of a note's text that is not its front matter (the `---` block at the top).
 pub fn body_start(lines: &[&str]) -> usize {
     if lines.first().is_none_or(|l| l.trim_end() != "---") {
@@ -86,8 +88,9 @@ pub fn sections(lines: &[&str]) -> Vec<Range<usize>> {
     out
 }
 
-/// A task line: whether it is done, and the byte where its text starts. `- [ ] x` is open, `- [x] x`
-/// (any case) done; a line with another mark (`- [/] x`) is a task that is neither.
+/// A task line: whether it is done, and the byte where its text starts. Done is what TASK-007 says:
+/// the mark `x` or `X`, a custom mark with the done stamp, or `-` (cancelled, listed with the done
+/// ones); `[ ]`, `[/]` (in progress) and any other custom mark are open.
 pub fn task_of(line: &str) -> Option<(Mark, usize)> {
     let rest = line.trim_start().trim_start_matches('>').trim_start();
     let after = item_start(rest)?;
@@ -104,20 +107,20 @@ pub fn task_of(line: &str) -> Option<(Mark, usize)> {
     if !tail.is_empty() && !tail.starts_with(char::is_whitespace) {
         return None;
     }
-    let mark = match mark {
-        ' ' => Mark::Open,
-        'x' | 'X' => Mark::Done,
-        _ => Mark::Other,
+    let mark = u8::try_from(mark).ok()?;
+    // (the one definition of done is TASK-007's: `x`, or a custom mark with the stamp)
+    let done = match markdown::check_state(mark)? {
+        true => true,
+        false => mark != b' ' && (markdown::done_stamp(tail).is_some() || markdown::task_kind(mark) == markdown::TaskKind::Cancelled),
     };
-    Some((mark, line.len() - tail.len()))
+    Some((if done { Mark::Done } else { Mark::Open }, line.len() - tail.len()))
 }
 
-/// The mark of a task line.
+/// Whether a task line is open or done (a cancelled task counts as done, TASK-007).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Mark {
     Open,
     Done,
-    Other,
 }
 
 #[cfg(test)]
@@ -153,7 +156,11 @@ mod tests {
         assert_eq!(text("- [ ] buy milk"), Some((Mark::Open, "buy milk".into())));
         assert_eq!(text("  * [x] done thing"), Some((Mark::Done, "done thing".into())));
         assert_eq!(text("1. [X] numbered"), Some((Mark::Done, "numbered".into())));
-        assert_eq!(text("- [/] half"), Some((Mark::Other, "half".into())));
+        assert_eq!(text("- [/] half"), Some((Mark::Open, "half".into())), "in progress is open");
+        assert_eq!(text("- [-] gone"), Some((Mark::Done, "gone".into())), "cancelled is listed with done");
+        assert_eq!(text("- [?] ask ✅ 2026-11-26"), Some((Mark::Done, "ask ✅ 2026-11-26".into())), "a custom mark with the stamp is done");
+        assert_eq!(text("- [?] ask"), Some((Mark::Open, "ask".into())));
+        assert_eq!(text("- [1] Smith"), None, "a digit is no mark");
         assert_eq!(text("> - [ ] quoted"), Some((Mark::Open, "quoted".into())));
         assert_eq!(text("- [ ]"), Some((Mark::Open, String::new())));
         assert_eq!(text("- [ ]x"), None, "the box needs a space after it");

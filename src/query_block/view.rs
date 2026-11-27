@@ -8,8 +8,12 @@
 
 use super::entries::Entry;
 use super::store::Shown;
+use crate::search_all::MatchLine;
 use crate::theme;
 use eframe::egui::{self, CornerRadius, FontId, Id, Pos2, Rect, Sense, Stroke, Ui, Vec2};
+use std::collections::HashSet;
+use std::path::PathBuf;
+use std::sync::Arc;
 
 /// Room between the frame and what is in it.
 const PAD: f32 = 8.0;
@@ -25,6 +29,8 @@ pub struct Options {
     pub selected: Option<usize>,
     /// a line of words at the end of the frame, in the muted colour ("i edits the query")
     pub hint: Option<String>,
+    /// the notes whose lines are folded away (QUERY-049)
+    pub folded: Arc<HashSet<PathBuf>>,
 }
 
 /// What the pointer did on the entries of a drawn result.
@@ -40,6 +46,8 @@ pub struct Drawn {
     pub opened: Option<(usize, bool)>,
     /// the area of every entry drawn (a press there is on the entry, not on the text under it)
     pub rows: Vec<Rect>,
+    /// the entry whose fold arrow was clicked (QUERY-049): its note
+    pub fold: Option<PathBuf>,
 }
 
 /// The height of one row.
@@ -70,18 +78,28 @@ fn footer(shown: &Shown) -> Option<String> {
     (!parts.is_empty()).then(|| parts.join(" – "))
 }
 
+/// The lines drawn under an entry: all of its matching lines, none while its note is folded
+/// (QUERY-049).
+fn shown_lines<'a>(entry: &'a Entry, folded: &HashSet<PathBuf>) -> &'a [MatchLine] {
+    if folded.contains(&entry.rel) {
+        &[]
+    } else {
+        &entry.lines
+    }
+}
+
 /// The number of rows of the frame: the lines of words, the header of a table and the entries.
-fn rows(shown: &Shown, hint: bool) -> usize {
+fn rows(shown: &Shown, hint: bool, folded: &HashSet<PathBuf>) -> usize {
     let hint = usize::from(hint);
     match shown {
         Shown::Waiting | Shown::Error(_) | Shown::Missing(_) => 1 + hint,
-        Shown::Found { listed, table, .. } => usize::from(*table && !listed.entries.is_empty()) + listed.entries.len() + usize::from(footer(shown).is_some()) + hint,
+        Shown::Found { listed, table, .. } => usize::from(*table && !listed.entries.is_empty()) + listed.entries.iter().map(|e| 1 + shown_lines(e, folded).len()).sum::<usize>() + usize::from(footer(shown).is_some()) + hint,
     }
 }
 
 /// The height of the frame of a result, with a hint or without.
-pub fn height(shown: &Shown, base: f32, hint: bool) -> f32 {
-    2.0 * PAD + rows(shown, hint) as f32 * row_height(base)
+pub fn height(shown: &Shown, base: f32, hint: bool, folded: &HashSet<PathBuf>) -> f32 {
+    2.0 * PAD + rows(shown, hint, folded) as f32 * row_height(base)
 }
 
 fn text(ui: &Ui, at: Pos2, clip: Rect, s: &str, size: f32, colour: egui::Color32) {
@@ -95,7 +113,7 @@ pub fn show(ui: &mut Ui, id: Id, shown: &Shown, opts: &Options) -> Drawn {
     let base = opts.base.max(8.0);
     let row_h = row_height(base);
     let width = ui.available_width();
-    let (frame, _) = ui.allocate_exact_size(Vec2::new(width, height(shown, base, hint.is_some())), Sense::hover());
+    let (frame, _) = ui.allocate_exact_size(Vec2::new(width, height(shown, base, hint.is_some(), &opts.folded)), Sense::hover());
     let palette = theme::palette();
     let painter = ui.painter().clone();
     painter.rect(frame, CornerRadius::same(6), palette.code_bg, Stroke::new(1.0, palette.border), egui::StrokeKind::Inside);
@@ -136,7 +154,12 @@ pub fn show(ui: &mut Ui, id: Id, shown: &Shown, opts: &Options) -> Drawn {
             for (i, entry) in listed.entries.iter().enumerate() {
                 let r = line(next);
                 next += 1;
-                row(ui, id.with(i), (i, r), entry, &Cols { title_w, col_w, base, table: *table }, opts.selected == Some(i), &mut drawn);
+                row(ui, id.with(i), (i, r), entry, &Cols { title_w, col_w, base, table: *table }, (opts.selected == Some(i), opts.folded.contains(&entry.rel)), &mut drawn);
+                for (k, l) in shown_lines(entry, &opts.folded).iter().enumerate() {
+                    let r = line(next);
+                    next += 1;
+                    line_row(ui, id.with((i, k)), (i, r), l, base, &mut drawn);
+                }
             }
             if let Some(f) = footer(shown) {
                 words(ui, next, &f, palette.muted);
@@ -158,8 +181,49 @@ struct Cols {
     table: bool,
 }
 
+/// The room of the fold arrow in front of a title, and the indent of the lines under it.
+const FOLD_W: f32 = 16.0;
+
+/// One matching line under its note (QUERY-049): the text, the found part marked. The pointer on it
+/// counts as the pointer on its entry `i`.
+fn line_row(ui: &mut Ui, id: Id, (i, r): (usize, Rect), l: &MatchLine, base: f32, drawn: &mut Drawn) {
+    let palette = theme::palette();
+    let area = r.expand2(Vec2::new(4.0, 0.0));
+    drawn.rows.push(area);
+    let resp = ui.interact(area, id, Sense::click());
+    resp.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, &l.text));
+    if resp.hovered() {
+        ui.painter().rect_filled(area, CornerRadius::same(3), palette.bg_hover);
+        ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
+        drawn.hover = Some((i, r));
+    }
+    let size = base * 0.9;
+    let mut job = egui::text::LayoutJob::default();
+    let mut at = 0;
+    for m in &l.marks {
+        if m.start < at || m.end > l.text.len() || !l.text.is_char_boundary(m.start) || !l.text.is_char_boundary(m.end) {
+            continue;
+        }
+        let plain = egui::TextFormat { font_id: FontId::proportional(size), color: palette.muted, ..Default::default() };
+        job.append(&l.text[at..m.start], 0.0, plain);
+        let found = egui::TextFormat { font_id: FontId::proportional(size), color: palette.text, background: palette.selection_bg, ..Default::default() };
+        job.append(&l.text[m.clone()], 0.0, found);
+        at = m.end;
+    }
+    job.append(&l.text[at..], 0.0, egui::TextFormat { font_id: FontId::proportional(size), color: palette.muted, ..Default::default() });
+    let g = ui.painter().layout_job(job);
+    let x = r.left() + FOLD_W;
+    ui.painter().with_clip_rect(r).galley(Pos2::new(x, r.center().y - g.size().y / 2.0), g, palette.muted);
+    let new_tab = resp.middle_clicked() || ui.input(|input| input.modifiers.command);
+    if resp.double_clicked() || resp.middle_clicked() {
+        drawn.opened = Some((i, new_tab));
+    } else if resp.clicked() {
+        drawn.clicked = Some((i, r));
+    }
+}
+
 /// One entry: the title, in a table the cells, and what the pointer did on it.
-fn row(ui: &mut Ui, id: Id, (i, r): (usize, Rect), entry: &Entry, cols: &Cols, selected: bool, drawn: &mut Drawn) {
+fn row(ui: &mut Ui, id: Id, (i, r): (usize, Rect), entry: &Entry, cols: &Cols, (selected, folded): (bool, bool), drawn: &mut Drawn) {
     let palette = theme::palette();
     let area = r.expand2(Vec2::new(4.0, 0.0));
     drawn.rows.push(area);
@@ -174,7 +238,25 @@ fn row(ui: &mut Ui, id: Id, (i, r): (usize, Rect), entry: &Entry, cols: &Cols, s
         ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
         drawn.hover = Some((i, r));
     }
-    text(ui, Pos2::new(r.left(), r.center().y), Rect::from_min_size(r.min, Vec2::new((cols.title_w - 8.0).max(0.0), r.height())), &entry.title, cols.base, palette.link);
+    // a note with matching lines has an arrow that folds them away (QUERY-049)
+    let shift = if entry.lines.is_empty() { 0.0 } else { FOLD_W };
+    if !entry.lines.is_empty() {
+        let hit = Rect::from_min_size(Pos2::new(r.left() - 2.0, r.top()), Vec2::new(FOLD_W, r.height()));
+        let arrow = ui.interact(hit, id.with("fold"), Sense::click());
+        arrow.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, if folded { "Show the lines" } else { "Fold the lines" }));
+        let c = Pos2::new(r.left() + 5.0, r.center().y);
+        let s = cols.base * 0.28;
+        let points =
+            if folded { vec![Pos2::new(c.x - s * 0.6, c.y - s), Pos2::new(c.x - s * 0.6, c.y + s), Pos2::new(c.x + s, c.y)] } else { vec![Pos2::new(c.x - s, c.y - s * 0.6), Pos2::new(c.x + s, c.y - s * 0.6), Pos2::new(c.x, c.y + s)] };
+        ui.painter().add(egui::Shape::convex_polygon(points, palette.muted, Stroke::NONE));
+        if arrow.hovered() {
+            ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
+        }
+        if arrow.clicked() {
+            drawn.fold = Some(entry.rel.clone());
+        }
+    }
+    text(ui, Pos2::new(r.left() + shift, r.center().y), Rect::from_min_size(Pos2::new(r.left() + shift, r.top()), Vec2::new((cols.title_w - 8.0 - shift).max(0.0), r.height())), &entry.title, cols.base, palette.link);
     if cols.table {
         for (c, cell) in entry.cells.iter().enumerate() {
             let x = r.left() + cols.title_w + c as f32 * cols.col_w;

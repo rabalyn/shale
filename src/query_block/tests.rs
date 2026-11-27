@@ -105,17 +105,17 @@ fn query_034_the_entries_are_ordered_by_the_sort_cut_at_the_limit_and_leave_out_
     let (v, _d) = deck();
     let spec = Spec::parse("query: x\nlimit: 2\ncolumns: due, status, priority, owner, missing\n").unwrap();
     let all = paths(&["Alpha.md", "Beta.md", "Gamma.md", "Host.md"]);
-    let by_due = arrange(&v, Path::new("Host.md"), &all, "due asc", &spec, false).unwrap();
+    let by_due = arrange(&v, Path::new("Host.md"), &all, &Default::default(), "due asc", &spec, false).unwrap();
     let titles: Vec<&str> = by_due.entries.iter().map(|e| e.title.as_str()).collect();
     assert_eq!(titles, ["Beta", "Alpha"], "by due, the note itself is none of them, a note with no due comes last");
     assert_eq!(by_due.more, 1, "Gamma was cut");
     assert_eq!(by_due.entries[0].cells, ["2026-12-01", "doing", "low", "", ""]);
     assert_eq!(by_due.entries[1].cells, ["2026-12-03", "doing", "high", "Ann", ""]);
     // no sort: by title; a sort that is not read is an error
-    let by_title = arrange(&v, Path::new("Host.md"), &all, "", &spec, true).unwrap();
+    let by_title = arrange(&v, Path::new("Host.md"), &all, &Default::default(), "", &spec, true).unwrap();
     assert_eq!(by_title.entries.iter().map(|e| e.title.as_str()).collect::<Vec<_>>(), ["Alpha", "Beta"]);
     assert!(by_title.partial);
-    assert!(arrange(&v, Path::new("Host.md"), &all, "colour asc", &spec, false).is_err());
+    assert!(arrange(&v, Path::new("Host.md"), &all, &Default::default(), "colour asc", &spec, false).is_err());
 }
 
 // spec: QUERY-037

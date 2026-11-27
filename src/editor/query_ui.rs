@@ -79,7 +79,7 @@ impl QueryUi {
                 if folds.hides_any(&block.lines) || (lines_overlap(&block.lines, raw) && !active) {
                     return None;
                 }
-                let look = Look { shown: block_ui::shown(ctx, rel, &block), base };
+                let look = Look::of(ctx, rel, &block, base);
                 let height = block_ui::height(&look, active) + GAP;
                 let src = text[crate::table::byte_range(text, &block.lines)].to_string();
                 Some(Planned { block, src, height, look, active })

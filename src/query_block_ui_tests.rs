@@ -238,6 +238,29 @@ fn query_049_an_obsidian_query_block_lists_the_notes_and_says_what_it_searched_f
     assert!(w.painted("after the blocks"));
 }
 
+// spec: QUERY-049
+#[test]
+fn query_049_an_obsidian_query_block_lists_the_matching_lines_under_each_note_and_the_arrow_folds_them() {
+    let host = "# Host\n\n```query\nflour\n```\n\nafter the blocks\n";
+    let bread = "# Bread\nmix flour and water\nbake the loaf\nmore flour\n";
+    let mut w = W::with("lines", host, false, &[("Bread.md", bread)]);
+    w.reading();
+    w.shows("Bread");
+    assert!(w.painted("mix flour and water") && w.painted("more flour"), "the matching lines are under the note: {:?}", w.hl.text);
+    assert!(!w.painted("bake the loaf"), "the line without the word is not");
+    assert!(w.at("mix flour and water").y > w.at("Bread").y, "under the title");
+    // the arrow folds the lines, and again unfolds them
+    let arrow = w.at("Bread") + egui::vec2(-11.0, 6.0);
+    w.hl.click(&mut w.app, arrow, PointerButton::Primary);
+    w.hl.frames(&mut w.app, 3);
+    assert!(w.painted("Bread") && !w.painted("mix flour and water"), "folded: {:?}", w.hl.text);
+    assert!(w.painted("after the blocks"), "the text under the block moved up");
+    let arrow = w.at("Bread") + egui::vec2(-11.0, 6.0);
+    w.hl.click(&mut w.app, arrow, PointerButton::Primary);
+    w.hl.frames(&mut w.app, 3);
+    assert!(w.painted("mix flour and water"), "unfolded: {:?}", w.hl.text);
+}
+
 // spec: QUERY-035, CFG-086
 #[test]
 fn query_035_the_pointer_resting_on_an_entry_peeks_the_note_and_a_click_makes_it_stay() {

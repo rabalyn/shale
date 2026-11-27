@@ -475,7 +475,10 @@ mod tests {
         let (v, d) = vault(
             tag,
             &[
-                ("Meeting Notes.md", "---\nstatus: doing\nn: 7\nwhen: 2026-12-01\nempty:\n---\n# Agenda\nmix flour and water\n\n## Later\nbake the bread\n- [ ] buy yeast\n- [x] buy salt\n- [/] weigh flour\n"),
+                (
+                    "Meeting Notes.md",
+                    "---\nstatus: doing\nn: 7\nwhen: 2026-12-01\nempty:\n---\n# Agenda\nmix flour and water\n\n## Later\nbake the bread\n- [ ] buy yeast\n- [x] buy salt\n- [/] weigh flour\n- [-] drop the oven\n- [?] check ✅ 2026-11-26\n",
+                ),
                 ("Daily/2026-11-20.md", "---\nstatus: done\nn: 12\nwhen: 2026-11-01\n---\nmix\n\nflour\nHTML and html\n"),
                 ("Other.md", "plain text with 2026-11-20 inside\n"),
             ],
@@ -518,7 +521,13 @@ mod tests {
         assert_eq!(names(&snap, "task-todo:salt"), Vec::<String>::new(), "that one is done");
         assert_eq!(names(&snap, "task-done:salt"), ["Meeting Notes.md"]);
         assert_eq!(names(&snap, "task:weigh"), ["Meeting Notes.md"], "any mark");
-        assert_eq!(names(&snap, "task-todo:weigh"), Vec::<String>::new());
+        // spec: TASK-007 (done is the mark x, a custom mark with the stamp, or a cancelled one)
+        assert_eq!(names(&snap, "task-todo:weigh"), ["Meeting Notes.md"], "in progress is open");
+        assert_eq!(names(&snap, "task-done:weigh"), Vec::<String>::new());
+        assert_eq!(names(&snap, "task-done:oven"), ["Meeting Notes.md"], "cancelled is listed with done");
+        assert_eq!(names(&snap, "task-todo:oven"), Vec::<String>::new());
+        assert_eq!(names(&snap, "task-done:check"), ["Meeting Notes.md"], "a custom mark with the stamp is done");
+        assert_eq!(names(&snap, "task-todo:check"), Vec::<String>::new());
         assert_eq!(names(&snap, "task:bread"), Vec::<String>::new(), "bread is no task");
     }
 
@@ -563,6 +572,31 @@ mod tests {
         assert_eq!(lines("task-todo:buy"), ["- [ ] buy yeast"]);
         assert_eq!(lines("line:(mix flour)"), ["mix flour", "flour only"], "the lines that have a word of the term");
         assert_eq!(lines("/fl.ur/"), ["mix flour", "flour only"]);
+    }
+
+    // spec: QUERY-049
+    #[test]
+    fn query_049_the_lines_under_a_note_are_those_of_the_notes_found_and_at_most_per_note() {
+        let (snap, _d) = structured("block-lines");
+        let lines_of = |q: &str, per_note: usize| {
+            let checked = Checked::lane(q, Prefixes::default());
+            let expr = checked.expr().expect("the query passes");
+            let cancel = AtomicBool::new(false);
+            let mut run = Run::new(&snap, &cancel, Budget::standard());
+            let found = run.match_notes(expr);
+            let lines = crate::search_all::match_lines(&snap, expr, &found, per_note, &mut run);
+            assert_eq!(run.stopped, None);
+            lines
+        };
+        let flour = lines_of("flour", 20);
+        let meeting = &flour[std::path::Path::new("Meeting Notes.md")];
+        assert_eq!(meeting.iter().map(|l| (l.line, l.text.as_str())).collect::<Vec<_>>(), [(7, "mix flour and water"), (13, "- [/] weigh flour")]);
+        assert_eq!(&meeting[0].text[meeting[0].marks[0].clone()], "flour", "the found text is marked");
+        assert_eq!(flour.len(), 2, "the other notes have no flour: {flour:?}");
+        assert_eq!(lines_of("flour", 1)[std::path::Path::new("Meeting Notes.md")].len(), 1, "at most per_note lines");
+        assert!(lines_of("[status:doing]", 20).is_empty(), "a query with no text has no lines");
+        let tasks = lines_of("task-done:oven", 20);
+        assert_eq!(tasks[std::path::Path::new("Meeting Notes.md")][0].text, "- [-] drop the oven", "the lines of a task term are the task lines");
     }
 
     // spec: QUERY-001, QUERY-004

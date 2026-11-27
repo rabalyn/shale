@@ -8,6 +8,7 @@ use super::view::{self, Options};
 use super::Block;
 use crate::link_preview::{report_click, report_hover, Hover, Target};
 use eframe::egui::{self, Rect, Ui};
+use std::collections::HashSet;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
@@ -15,6 +16,8 @@ use std::sync::Arc;
 pub struct Look {
     pub shown: Arc<Shown>,
     pub base: f32,
+    /// the notes whose lines are folded away (QUERY-049)
+    pub folded: Arc<HashSet<PathBuf>>,
 }
 
 /// What the view of a block gives back.
@@ -28,6 +31,19 @@ pub struct Outcome {
     pub entries: usize,
 }
 
+fn folded_id(host: &Path, block: &Block) -> egui::Id {
+    egui::Id::unique("query-block-folded").with((host, block.lines.start))
+}
+
+impl Look {
+    /// What a view draws of the block of the note `host`: what it shows now and which notes' lines
+    /// are folded away (QUERY-049; kept while the window runs, not in the note).
+    pub fn of(ctx: &egui::Context, host: &Path, block: &Block, base: f32) -> Look {
+        let folded = ctx.data(|d| d.get_temp::<Arc<HashSet<PathBuf>>>(folded_id(host, block))).unwrap_or_default();
+        Look { shown: shown(ctx, host, block), base, folded }
+    }
+}
+
 /// What the block shows now: its lines read, or the error of its lines.
 pub fn shown(ctx: &egui::Context, host: &Path, block: &Block) -> Arc<Shown> {
     match &block.spec {
@@ -38,13 +54,13 @@ pub fn shown(ctx: &egui::Context, host: &Path, block: &Block) -> Arc<Shown> {
 
 /// The height the block needs (the editor reserves it in its text).
 pub fn height(look: &Look, hint: bool) -> f32 {
-    view::height(&look.shown, look.base, hint)
+    view::height(&look.shown, look.base, hint, &look.folded)
 }
 
 /// Draw the block of the note `host`, the entry `selected` marked, and report what the pointer did.
 pub fn draw(ui: &mut Ui, host: &Path, block: &Block, look: &Look, selected: Option<usize>, hint: Option<&str>) -> Outcome {
     let id = ui.scope_id().with(("query-block", host, block.lines.start));
-    let drawn = view::show(ui, id, &look.shown, &Options { base: look.base, selected, hint: hint.map(str::to_string) });
+    let drawn = view::show(ui, id, &look.shown, &Options { base: look.base, selected, hint: hint.map(str::to_string), folded: look.folded.clone() });
     let mut out = Outcome::default();
     let Shown::Found { listed, .. } = &*look.shown else { return out };
     out.entries = listed.entries.len();
@@ -57,5 +73,13 @@ pub fn draw(ui: &mut Ui, host: &Path, block: &Block, look: &Look, selected: Opti
     }
     out.open = drawn.opened.map(|(i, new_tab)| (listed.entries[i].rel.clone(), new_tab));
     out.rows = drawn.rows;
+    if let Some(rel) = drawn.fold {
+        let mut folded = (*look.folded).clone();
+        if !folded.remove(&rel) {
+            folded.insert(rel);
+        }
+        ui.ctx().data_mut(|d| d.insert_temp(folded_id(host, block), Arc::new(folded)));
+        ui.ctx().request_repaint();
+    }
     out
 }

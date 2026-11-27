@@ -288,6 +288,56 @@ fn note_lines(s: &snapshot::SnapNote, texts: &[Needle], query: &Query, run: &mut
     Ok(())
 }
 
+/// One line of a note that a query block lists under it (QUERY-049): its text as the search lists
+/// it (trimmed and cut), the found text marked in it, and where it is in the note.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct MatchLine {
+    /// 0-based line number
+    pub line: usize,
+    /// the byte of the line where the found text starts
+    pub col: usize,
+    pub text: String,
+    /// the found text: byte ranges of `text`
+    pub marks: Vec<Range<usize>>,
+}
+
+/// The matching lines of the notes a query block found, by note.
+pub type MatchLines = std::collections::HashMap<std::path::PathBuf, Vec<MatchLine>>;
+
+/// The lines of the text terms of `expr` in each of the notes `found` (the notes it matched as a
+/// whole, [`Run::match_notes`]), at most `per_note` of each (QUERY-049). Only these notes are read
+/// again, by the worker after the match, so a block over a large vault costs what it lists. The
+/// budget of `run` is shared with the match: when it ends, the notes left have no lines and
+/// `run.stopped` says why.
+pub fn match_lines(snapshot: &Snapshot, expr: &Expr, found: &[std::path::PathBuf], per_note: usize, run: &mut Run) -> MatchLines {
+    let index: std::collections::HashMap<&std::path::PathBuf, usize> = snapshot.notes.iter().enumerate().map(|(i, n)| (&n.file.rel, i)).collect();
+    let texts = expr.needles();
+    let query = Query { text: "", note_lines: per_note, limit: usize::MAX, prefixes: Prefixes::default(), shown: Selection::ALL, checked: None };
+    let mut out = MatchLines::new();
+    if texts.is_empty() {
+        return out;
+    }
+    for rel in found {
+        let Some(&idx) = index.get(rel) else { continue };
+        let mut hits = Vec::new();
+        if let Err(stop) = run.begin_note().and_then(|()| note_lines(&snapshot.notes[idx], &texts, &query, run, &mut hits, false)) {
+            run.stopped = Some(stop);
+            break;
+        }
+        let lines: Vec<MatchLine> = hits
+            .into_iter()
+            .filter_map(|h| match h.action {
+                Action::GotoMatch { line, col, .. } => Some(MatchLine { line, col, text: h.title, marks: h.marks }),
+                _ => None,
+            })
+            .collect();
+        if !lines.is_empty() {
+            out.insert(rel.clone(), lines);
+        }
+    }
+    out
+}
+
 /// The hits of a formula SVG that matches (NAV-075): the file, listed with its TeX (the found text
 /// marked), and under it the notes that embed it, each at the line of the embed (at most
 /// `query.note_lines`). A click on the file opens it as a formula, a click on a note opens the note
@@ -382,6 +432,8 @@ pub struct Found {
     /// The notes a board lane matched, in the order of the vault (QUERY-019); a lane asks for these
     /// and gets no hits.
     pub lane: Vec<std::path::PathBuf>,
+    /// The lines under each of those notes, when the request asked for them (a query block, QUERY-049).
+    pub lines: MatchLines,
     /// the sources the query was not asked of, because it has a field they lack (QUERY-006)
     pub skipped: Vec<Skipped>,
     /// The tags and properties of the notes, for a vocabulary request (QUERY-030); no hits.
@@ -463,7 +515,7 @@ pub fn search_within(notes: &Snapshot, mail: Option<&Connection>, posts: Option<
             Err(what) => skipped.push(Skipped { kind: Kind::Posts, what }),
         }
     }
-    (!cancel.load(Ordering::Relaxed)).then_some(Found { hits, counts: Some(counts), stopped_early: run.stopped == Some(Stop::Budget), lane: Vec::new(), skipped, vocab: None })
+    (!cancel.load(Ordering::Relaxed)).then_some(Found { hits, counts: Some(counts), stopped_early: run.stopped == Some(Stop::Budget), lane: Vec::new(), lines: MatchLines::new(), skipped, vocab: None })
 }
 
 /// [`search_in`] of what a [`Ctx`] reads, here and now (tests).
