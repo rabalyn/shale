@@ -60,7 +60,8 @@ pub(super) fn counts(verb: &str, notes: usize, media: usize, links: usize, plain
 }
 
 /// Run the export: the plan, then the listing or the files. Says what it did on `out`, the warnings on `err`.
-pub fn export(args: &Args, libraries: &[Library], out: &mut dyn Write, err: &mut dyn Write) -> Result<Counts, String> {
+/// `web_images` includes the images from the web whatever `publish.web_images` of the vault says: the command line's `--web-images` (EDIT-186, CLI-036).
+pub fn export(args: &Args, libraries: &[Library], web_images: bool, out: &mut dyn Write, err: &mut dyn Write) -> Result<Counts, String> {
     if !args.vault.is_dir() {
         return Err(format!("{} is not a folder", args.vault.display()));
     }
@@ -70,7 +71,7 @@ pub fn export(args: &Args, libraries: &[Library], out: &mut dyn Write, err: &mut
     }
     let mut vault = Vault::open(&vault_dir).map_err(|e| format!("could not open {}: {e}", args.vault.display()))?;
     vault.set_libraries(libraries);
-    let export = plan::build(&vault)?;
+    let export = plan::build_with(&vault, web_images)?;
     for w in &export.warnings {
         let _ = writeln!(err, "shale: warning: {w}");
     }

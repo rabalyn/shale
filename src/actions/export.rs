@@ -10,13 +10,13 @@ use crate::site_export::cli::{self as site, Args, PublishArgs};
 use serde_json::json;
 use std::path::Path;
 
-/// `export site <out> [--dry-run]` (SITE-009, SITE-011).
+/// `export site <out> [--dry-run] [--web-images]` (SITE-009, SITE-011, EDIT-186, CLI-036).
 pub fn site(inv: &Invocation, ctx: &Ctx) -> Result<Outcome, Failure> {
     let vault = ctx.vault(None)?;
     let args = Args { vault, out: ctx.path(inv.arg(0).unwrap_or_default()), dry_run: ctx.global.dry_run };
     let mut text = Vec::new();
     let mut sink = LineSink::new(ctx.say);
-    let counts = site::export(&args, &ctx.env.config.media_libraries, &mut text, &mut sink)?;
+    let counts = site::export(&args, &ctx.env.config.media_libraries, inv.flag("web-images"), &mut text, &mut sink)?;
     let data = json!({ "notes": counts.notes, "media": counts.media, "links": counts.links, "plainLinks": counts.plain, "out": args.out });
     Ok(Outcome { warnings: sink.warnings, ..Outcome::new(String::from_utf8_lossy(&text).trim_end(), data) })
 }
@@ -46,12 +46,18 @@ pub fn pdf(inv: &Invocation, ctx: &Ctx) -> Result<Outcome, Failure> {
     }
     let root = ctx.vault(Some(source))?;
     let rel = from.strip_prefix(&root).unwrap_or(Path::new("")).to_path_buf();
+    let web_images = inv.flag("web-images");
     let (kind, warnings) = if from.is_dir() {
-        ("folder", crate::pdf::book_export::export_folder(&root, &rel, &file)?)
+        let mut warnings = crate::pdf::book_export::export_folder(&root, &rel, &file)?;
+        if web_images {
+            // the books keep the links for now (EDIT-186)
+            warnings.push("--web-images: a book keeps the links to images from the web".to_string());
+        }
+        ("folder", warnings)
     } else if from.is_file() && from.extension().is_some_and(|e| e.eq_ignore_ascii_case("md")) {
         let text = crate::fsutil::read_to_string(&from).map_err(|e| Failure::failed(format!("could not read {}: {e}", from.display())))?;
         let name = from.file_stem().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
-        let work = Work { root, rel, name, opts: ExportOptions::for_note(), what: What::Note(text) };
+        let work = Work { root, rel, name, opts: ExportOptions { web_images, ..ExportOptions::for_note() }, what: What::Note(text) };
         let made = note_export::make(&work, &ctx.cancel)?;
         crate::pdf::book_export::write_file(&file, &made.bytes)?;
         ("note", made.warnings)
@@ -62,6 +68,37 @@ pub fn pdf(inv: &Invocation, ctx: &Ctx) -> Result<Outcome, Failure> {
         return Err(Failure::new(Exit::Interrupted, "interrupted"));
     }
     Ok(Outcome { warnings, ..Outcome::new(format!("Wrote {}.", file.display()), json!({ "file": file, "source": kind })) })
+}
+
+/// `export docx <note> -o <file>` (CLI-031, DOCX-001, DOCX-002): the Word file of a note as the export dialog makes it, from the
+/// text on disk; the table of contents, the numbered headings and the original Word file as the template are what the dialog starts
+/// with. Needs pandoc (exit 1 without). `--web-images` is the dialog's box "Include images from the web" (EDIT-186).
+pub fn docx(inv: &Invocation, ctx: &Ctx) -> Result<Outcome, Failure> {
+    let file = inv.value("out").unwrap_or_default();
+    if !file.to_lowercase().ends_with(".docx") {
+        return Err(Failure::usage(format!("export docx needs a file name ending in .docx, not {file}")));
+    }
+    let source = inv.arg(0).unwrap_or_default();
+    let (file, from) = (ctx.path(file), ctx.path(source));
+    if !from.is_file() || !from.extension().is_some_and(|e| e.eq_ignore_ascii_case("md")) {
+        return Err(Failure::failed(format!("{} is not a note (.md)", from.display())));
+    }
+    let root = ctx.vault(Some(source))?;
+    let rel = from.strip_prefix(&root).map_err(|_| Failure::failed(format!("{} is not in the vault {}", from.display(), root.display())))?.to_path_buf();
+    let pandoc = crate::import::docx::locate(&ctx.env.config.pandoc_path).ok_or_else(|| Failure::failed(format!("{}. Word files are made by pandoc.", crate::import::docx::MISSING)))?;
+    let text = crate::fsutil::read_to_string(&from).map_err(|e| Failure::failed(format!("could not read {}: {e}", from.display())))?;
+    let mut vault = crate::vault::Vault::open(&root).map_err(|e| Failure::failed(format!("could not open {}: {e}", root.display())))?;
+    vault.set_libraries(&ctx.env.config.media_libraries);
+    let original = crate::docx_export::original_of(&vault, &rel, &text);
+    let opts = ExportOptions { numbered_headings: ctx.env.config.numbered_headings, ..ExportOptions::for_note() }.with_note_properties(&text);
+    let mut job = crate::docx_export::Job::new(pandoc, &vault, &rel, &text, original.as_deref(), opts.toc, opts.toc_break);
+    job.web_images = inv.flag("web-images");
+    (ctx.say)(&format!("writing {}", file.display()));
+    let bytes = crate::docx_export::export(&job, &ctx.cancel.flag()).map_err(|e| if ctx.cancel.is_cancelled() { Failure::new(Exit::Interrupted, "interrupted") } else { Failure::failed(e) })?;
+    crate::pdf::book_export::write_file(&file, &bytes)?;
+    let mut warnings = job.warnings.clone();
+    warnings.extend(job.web_warnings.lock().unwrap_or_else(|e| e.into_inner()).iter().cloned());
+    Ok(Outcome { warnings, ..Outcome::new(format!("Wrote {}.", file.display()), json!({ "file": file, "source": "note" })) })
 }
 
 #[cfg(test)]
@@ -134,5 +171,103 @@ mod tests {
         assert_eq!(code, 1);
         assert!(err.contains("is not a folder or a note"), "{err}");
         assert!(!d.join("x.txt").exists() && !d.join("m.pdf").exists());
+    }
+
+    /// A vault whose note has a web image that the cache holds and one that cannot be had.
+    fn web_vault(tag: &str) -> (test_dir::TestDir, &'static str, &'static str) {
+        let (hit, miss) = ("https://example.invalid/hit.png", "https://example.invalid/miss.png");
+        let d = vault(tag);
+        std::fs::write(d.join("v/Web.md"), format!("# Web\n\n![Sea]({hit})\n\n![Gone]({miss})\n")).unwrap();
+        let cache = d.join("web-cache");
+        crate::web_images::testing::set_job_dir(&cache);
+        crate::web_images::testing::cache_picture(&cache, hit);
+        (d, hit, miss)
+    }
+
+    fn at(d: &test_dir::TestDir) -> crate::actions::Env {
+        let mut e = env(d);
+        e.cwd = d.join("v");
+        e
+    }
+
+    // spec: CLI-036, EDIT-186
+    #[test]
+    fn cli_036_export_pdf_prints_web_images_only_with_the_flag_and_a_failed_one_is_a_warning_and_the_export_finishes() {
+        let (d, hit, miss) = web_vault("cli-web-pdf");
+        let (code, out, err) = cli(&["export", "pdf", "Web.md", "-o", "../off.pdf", "--json"], at(&d));
+        assert_eq!(code, 0, "{err}");
+        let off: serde_json::Value = serde_json::from_str(&out).unwrap();
+        assert_eq!(off["result"]["warnings"], serde_json::json!([]), "nothing is fetched without the flag: {off}");
+        let (code, out, err) = cli(&["export", "pdf", "Web.md", "-o", "../on.pdf", "--web-images", "--json"], at(&d));
+        assert_eq!(code, 0, "{err}");
+        let on: serde_json::Value = serde_json::from_str(&out).unwrap();
+        let warnings = on["result"]["warnings"].as_array().unwrap();
+        assert!(warnings.len() == 1 && warnings[0].as_str().unwrap().contains(miss) && !warnings[0].as_str().unwrap().contains(hit), "{on}");
+        assert!(err.contains("shale: warning:") && err.contains(miss), "{err}");
+        let (on, off) = (std::fs::read(d.join("on.pdf")).unwrap(), std::fs::read(d.join("off.pdf")).unwrap());
+        assert!(on.starts_with(b"%PDF") && on.len() > off.len(), "the picture is in the PDF only with the flag: {} {}", on.len(), off.len());
+        // a book keeps the links and says so
+        let (code, out, _) = cli(&["export", "pdf", "Sub", "-o", "../book.pdf", "--web-images", "--json"], at(&d));
+        assert_eq!(code, 0);
+        let doc: serde_json::Value = serde_json::from_str(&out).unwrap();
+        assert!(doc["result"]["warnings"].as_array().unwrap().iter().any(|w| w.as_str().unwrap().contains("a book keeps the links")), "{doc}");
+    }
+
+    // spec: CLI-036, EDIT-186
+    #[test]
+    fn cli_036_export_site_includes_web_images_with_the_flag_and_without_it_they_stay_links() {
+        let (d, _hit, miss) = web_vault("cli-web-site");
+        let (code, out, err) = cli(&["export", "site", "../off", "--json"], at(&d));
+        assert_eq!(code, 0, "{err}");
+        let doc: serde_json::Value = serde_json::from_str(&out).unwrap();
+        assert!(!doc["result"]["warnings"].as_array().unwrap().iter().any(|w| w.as_str().unwrap().contains("could not be included")), "{doc}");
+        let off_media = doc["result"]["outcome"]["media"].clone();
+        let (code, out, err) = cli(&["export", "site", "../on", "--web-images", "--json"], at(&d));
+        assert_eq!(code, 0, "{err}");
+        let doc: serde_json::Value = serde_json::from_str(&out).unwrap();
+        assert!(doc["result"]["warnings"].as_array().unwrap().iter().any(|w| w.as_str().unwrap().contains(miss)), "{doc}");
+        assert_eq!((doc["result"]["outcome"]["media"].clone(), off_media), (1.into(), 0.into()), "the picture is published with the site only with the flag");
+        // the flag is the same on a dry run, which writes nothing
+        let (code, _, err) = cli(&["export", "site", "../dry", "--web-images", "--dry-run"], at(&d));
+        assert_eq!(code, 0, "{err}");
+        assert!(!d.join("dry").exists());
+    }
+
+    // spec: CLI-031, DOCX-002, CLI-036
+    #[test]
+    fn cli_031_export_docx_writes_the_word_file_of_a_note_with_web_images_only_on_request() {
+        let (d, _hit, miss) = web_vault("cli-docx");
+        let (code, out, err) = cli(&["export", "docx", "Web.md", "-o", "../x.txt"], at(&d));
+        assert_eq!((code, out.as_str()), (2, ""));
+        assert!(err.contains("ending in .docx, not ../x.txt"), "{err}");
+        let (code, _, err) = cli(&["export", "docx", "Sub", "-o", "../s.docx"], at(&d));
+        assert_eq!(code, 1);
+        assert!(err.contains("is not a note"), "{err}");
+        // without pandoc: the reason, and nothing is written
+        let mut gone = at(&d);
+        gone.config.pandoc_path = d.join("no-pandoc").to_string_lossy().into_owned();
+        let (code, _, err) = cli(&["export", "docx", "Web.md", "-o", "../w.docx"], gone);
+        assert_eq!(code, 1);
+        assert!(err.contains("pandoc was not found") && !d.join("w.docx").exists(), "{err}");
+        // with the real pandoc
+        let Some(pandoc) = crate::import::docx::locate("") else {
+            eprintln!("skipping: pandoc is not installed here");
+            return;
+        };
+        let world = || {
+            let mut e = at(&d);
+            e.config.pandoc_path = pandoc.to_string_lossy().into_owned();
+            e
+        };
+        let (code, out, err) = cli(&["export", "docx", "Web.md", "-o", "../off.docx"], world());
+        assert_eq!(code, 0, "{err}");
+        assert!(out.starts_with("Wrote ") && out.trim_end().ends_with("off.docx."), "{out}");
+        let off = std::fs::read(d.join("off.docx")).unwrap();
+        assert!(off.starts_with(b"PK") && !String::from_utf8_lossy(&off).contains("word/media/"), "no picture without the flag");
+        let (code, out, err) = cli(&["export", "docx", "Web.md", "-o", "../on.docx", "--web-images", "--json"], world());
+        assert_eq!(code, 0, "{err}");
+        let doc: serde_json::Value = serde_json::from_str(&out).unwrap();
+        assert!(doc["result"]["warnings"].as_array().unwrap().iter().any(|w| w.as_str().unwrap().contains(miss)), "{doc}");
+        assert!(String::from_utf8_lossy(&std::fs::read(d.join("on.docx")).unwrap()).contains("word/media/"), "the picture is in the file with the flag");
     }
 }

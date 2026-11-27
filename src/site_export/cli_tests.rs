@@ -13,7 +13,7 @@ fn args(f: &Fixture, dry_run: bool) -> Args {
 
 fn run(a: &Args) -> (Result<(), String>, Vec<String>, String) {
     let (mut out, mut err) = (Vec::new(), Vec::new());
-    let r = export(a, &[], &mut out, &mut err).map(|_| ());
+    let r = export(a, &[], false, &mut out, &mut err).map(|_| ());
     (r, String::from_utf8(out).unwrap().lines().map(String::from).collect(), String::from_utf8(err).unwrap())
 }
 

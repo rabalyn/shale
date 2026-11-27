@@ -3,6 +3,7 @@
 //! this file prints what they return and ends with the exit code. A command line that is no
 //! command (a vault folder, the window's own options) is none of its business.
 
+pub mod completions;
 pub mod exit;
 pub mod instance;
 pub mod legacy;
@@ -126,7 +127,7 @@ mod tests {
         let d = test_dir::TestDir::new("cli-usage");
         let (code, out, err) = cli(&["export", "site"], env(&d));
         assert_eq!((code, out.as_str()), (2, ""));
-        assert!(err.contains("shale: export site needs <out>") && err.contains("usage: shale export site <out> [--dry-run]"), "{err}");
+        assert!(err.contains("shale: export site needs <out>") && err.contains("usage: shale export site <out> [--web-images] [--dry-run]"), "{err}");
         let (code, _, err) = cli(&["export", "nonsense"], env(&d));
         assert_eq!(code, 2);
         assert!(err.contains("unknown command export nonsense") && err.contains("usage: shale help"), "{err}");
@@ -147,7 +148,7 @@ mod tests {
         let d = test_dir::TestDir::new("cli-help");
         let (code, out, err) = cli(&["help", "export", "site"], env(&d));
         assert_eq!((code, err.as_str()), (0, ""));
-        assert!(out.starts_with("shale export site <out> [--dry-run]\n"), "{out}");
+        assert!(out.starts_with("shale export site <out> [--web-images] [--dry-run]\n"), "{out}");
         let (code, out, _) = cli(&["help"], env(&d));
         assert!(code == 0 && out.contains("vault check") && out.contains("exit codes"), "{out}");
     }

@@ -15,7 +15,7 @@ mod ui;
 #[cfg(all(test, unix))]
 pub(crate) mod fake_github;
 #[cfg(all(test, unix))]
-mod logic_tests;
+pub(crate) mod logic_tests;
 #[cfg(all(test, unix))]
 mod ui_tests;
 

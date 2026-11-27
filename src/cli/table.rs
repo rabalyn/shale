@@ -52,9 +52,13 @@ pub const GLOBALS: &[Opt] = &[
 
 const OUT: Opt = Opt { long: "out", short: Some('o'), value: Some("file"), help: "the file to write", required: true };
 
+/// `--web-images` (EDIT-186, CLI-036): the exports' box "Include images from the web", off by default.
+const WEB_IMAGES: Opt = Opt { long: "web-images", short: None, value: None, help: "download the images that notes link from the web and include them (off: they stay links)", required: false };
+
 pub const COMMANDS: &[Command] = &[
-    Command { id: "export.site", words: &["export", "site"], help: "write the site of the vault (Hugo) to a folder, without pushing it", args: &[Arg { name: "out", required: true, many: false }], options: &[], dry_run: true },
-    Command { id: "export.pdf", words: &["export", "pdf"], help: "write a note, or a folder as one book, as a PDF", args: &[Arg { name: "source", required: true, many: false }], options: &[OUT], dry_run: false },
+    Command { id: "export.site", words: &["export", "site"], help: "write the site of the vault (Hugo) to a folder, without pushing it", args: &[Arg { name: "out", required: true, many: false }], options: &[WEB_IMAGES], dry_run: true },
+    Command { id: "export.pdf", words: &["export", "pdf"], help: "write a note, or a folder as one book, as a PDF", args: &[Arg { name: "source", required: true, many: false }], options: &[OUT, WEB_IMAGES], dry_run: false },
+    Command { id: "export.docx", words: &["export", "docx"], help: "write a note as a Word file (needs pandoc)", args: &[Arg { name: "note", required: true, many: false }], options: &[OUT, WEB_IMAGES], dry_run: false },
     Command {
         id: "publish.site",
         words: &["publish", "site"],
@@ -63,8 +67,36 @@ pub const COMMANDS: &[Command] = &[
         options: &[Opt { long: "take-over", short: None, value: None, help: "take over a target that another vault published to", required: false }],
         dry_run: false,
     },
-    Command { id: "vault.check", words: &["vault", "check"], help: "list the files and folders whose names break on another system", args: &[], options: &[], dry_run: false },
+    Command {
+        id: "import.files",
+        words: &["import", "files"],
+        help: "import mails, events, notes, pictures, PDFs, sounds, videos and other files as the Import dialog does",
+        args: &[Arg { name: "files", required: true, many: true }],
+        options: &[
+            Opt { long: "folder", short: None, value: Some("folder"), help: "the vault folder for the new notes (/ is the vault itself)", required: true },
+            Opt { long: "tag", short: None, value: Some("tag"), help: "a tag for the new notes (repeat it, or separate tags with commas)", required: false },
+        ],
+        dry_run: true,
+    },
+    Command {
+        id: "vault.check",
+        words: &["vault", "check"],
+        help: "list the files and folders whose names break on another system; --fix renames them and updates the links",
+        args: &[],
+        options: &[Opt { long: "fix", short: None, value: None, help: "rename what the check found to portable names, with the links to it (needs the vault lock)", required: false }],
+        dry_run: false,
+    },
+    Command {
+        id: "mail.fetch",
+        words: &["mail", "fetch"],
+        help: "fetch new IMAP mail into the local mail store (all accounts, or the one named)",
+        args: &[Arg { name: "account", required: false, many: false }],
+        options: &[],
+        dry_run: false,
+    },
+    Command { id: "completions", words: &["completions"], help: "print the completion script of a shell (bash, zsh, fish or powershell)", args: &[Arg { name: "shell", required: true, many: false }], options: &[], dry_run: false },
     Command { id: "update.check", words: &["update", "check"], help: "ask whether a newer Shale was released", args: &[], options: &[], dry_run: false },
+    Command { id: "update.install", words: &["update", "install"], help: "download, verify and install the newest Shale over this one", args: &[], options: &[], dry_run: true },
     Command { id: "sync.now", words: &["sync", "now"], help: "sync the vault with git now: commit, fetch, merge and push", args: &[], options: &[], dry_run: false },
     Command { id: "sync.status", words: &["sync", "status"], help: "say whether the vault is a git repository, its remote and what a sync would do", args: &[], options: &[], dry_run: false },
 ];
@@ -164,8 +196,8 @@ mod tests {
     #[test]
     fn cli_002_usage_and_help_are_made_from_the_table() {
         let c = find(&["export", "pdf"]).unwrap();
-        assert_eq!(c.usage(), "shale export pdf <source> -o <file>");
-        assert_eq!(find(&["export", "site"]).unwrap().usage(), "shale export site <out> [--dry-run]");
+        assert_eq!(c.usage(), "shale export pdf <source> -o <file> [--web-images]");
+        assert_eq!(find(&["export", "site"]).unwrap().usage(), "shale export site <out> [--web-images] [--dry-run]");
         let help = c.long_help();
         assert!(help.contains("a PDF") && help.contains("-o, --out <file>") && help.contains("--json"), "{help}");
         assert!(!help.contains("--dry-run"), "a command without a dry run does not offer one: {help}");
@@ -179,6 +211,6 @@ mod tests {
             assert!(is_group(g), "{g}");
         }
         assert!(!is_group("notes") && !is_group("--vault"));
-        assert_eq!(of_group("export").len(), 2);
+        assert_eq!(of_group("export").len(), 3);
     }
 }

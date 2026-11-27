@@ -118,6 +118,11 @@ pub fn chosen_notes(vault: &Vault, settings: &crate::vault_state::VaultSettings)
 
 /// Work out the site of `vault`, whose libraries (MEDIA-014) are set. Reads the vault, never writes it.
 pub fn build(vault: &Vault) -> Result<Export, String> {
+    build_with(vault, false)
+}
+
+/// [`build`], with the images from the web included also when the vault's `publish.web_images` is off (`web_images`: the command line's `--web-images`, EDIT-186).
+pub fn build_with(vault: &Vault, web_images: bool) -> Result<Export, String> {
     let settings = rules::read_settings(&vault.root)?;
     let address = super::address::check(&settings.publish.site_address).map_err(|e| format!("{e} (publish.site_address in .shale/settings.json)"))?;
     if !settings.publish.enabled {
@@ -158,7 +163,7 @@ pub fn build(vault: &Vault) -> Result<Export, String> {
         // the embedded notes are written out first (LINK-019, #766)
         let embedded = markdown::export_embeds::expand(vault, rel, text_of(rel));
         // the images from the web are fetched into the cache and published with the site, or stay links (EDIT-186, #793)
-        let web = crate::web_images::for_export(&embedded, settings.publish.web_images, None);
+        let web = crate::web_images::for_export(&embedded, web_images || settings.publish.web_images, None);
         st.warnings.extend(web.warnings.into_iter().map(|w| format!("{}: {w}", rel_to_string(rel))));
         let embedded = web.text;
         let prepared = markdown::export_prep::prepare_with_block_marks(&embedded, &|id| format!("<a id=\"{}\"></a>", anchor::block_id(id)));

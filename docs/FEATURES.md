@@ -1577,6 +1577,9 @@ key or a passphrase, never looks a key up on the network by itself, and tells yo
   `export site <out>`, `publish site`, `vault check`, `update check`, `sync now` and `sync status`; `shale help [<command>]` shows them,
   all read from one table. `shale <folder>` and the window's own options (`--screenshot`, `--size`) are as before.
   The old `shale --export-pdf` and `shale export-site` still work for two releases and say what replaced them on stderr.
+- **More commands** (CLI-025, CLI-027, CLI-031 to CLI-033, CLI-036): `import files <files…> --folder <f> [--tag <t>]`,
+  `vault check --fix`, `update install`, `mail fetch [<account>]`, `export docx <note> -o <file>` and
+  `completions <bash|zsh|fish|powershell>`; `--web-images` on the three exports includes images from the web (off by default).
 - **Streams and codes**: the result is on stdout; progress, warnings and errors on stderr (`-q` silences progress and warnings);
   `--json` prints one document (`{"result": {…}}` or `{"error": {…}}`). Exit codes: 0 done, 1 failed, 2 usage, 3 partly done
   (`vault check` with findings), 4 needs a sign-in, 5 no running Shale, 6 busy, 7 refused (`update check` with

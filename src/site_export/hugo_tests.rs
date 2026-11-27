@@ -50,7 +50,7 @@ pub(super) fn unpack(path: &Path) -> Vec<u8> {
 /// Export `f` to its `out/` and build it; the folder `public/` and Hugo's messages.
 pub(super) fn build(f: &Fixture) -> (PathBuf, String) {
     let args = Args { vault: f.dir.clone(), out: f.out(), dry_run: false };
-    export(&args, &[], &mut Vec::new(), &mut Vec::new()).unwrap();
+    export(&args, &[], false, &mut Vec::new(), &mut Vec::new()).unwrap();
     let public = f.root.join("public");
     let run = crate::program::command("hugo").arg("--source").arg(f.out()).arg("--destination").arg(&public).arg("--noBuildLock").env("HUGO_CACHEDIR", f.root.join("hugo-cache")).output().unwrap();
     let said = format!("{}{}", String::from_utf8_lossy(&run.stdout), String::from_utf8_lossy(&run.stderr));

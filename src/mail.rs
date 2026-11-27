@@ -16,7 +16,7 @@ mod env_tests;
 pub(crate) mod gpg;
 pub(crate) mod imap_client;
 #[cfg(test)]
-mod imap_fake_tests;
+pub(crate) mod imap_fake_tests;
 pub(crate) mod imap_sync;
 pub(crate) mod keys;
 pub(crate) mod oauth;

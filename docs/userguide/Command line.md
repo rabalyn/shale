@@ -13,15 +13,27 @@ the help, the usage lines and the error messages always match.
 | Command | What it does |
 |---|---|
 | `shale export pdf <note or folder> -o <file.pdf>` | a note as a PDF, or a folder as a book ([[PDF]]) |
+| `shale export docx <note> -o <file.docx>` | a note as a Word file; needs pandoc |
 | `shale export site <output folder> [--dry-run]` | the vault as a Hugo site, without pushing it ([[Publishing a vault]]) |
+| `shale import files <files…> --folder <folder> [--tag <tag>]` | imports mails, events, notes, pictures, PDFs and other files into the vault as the Import dialog does; what was imported before is skipped |
+| `shale mail fetch [<account>]` | fetches new mail into the local mail store; never signs in (exit code 4 without a stored sign-in) |
+| `shale update install` | downloads, verifies and installs the newest Shale |
+| `shale completions <bash\|zsh\|fish\|powershell>` | prints the completion script of a shell, made from the same table as the help |
 | `shale publish site [--take-over]` | the site, pushed to the publish remote of the vault ([[Publishing a vault]]) |
-| `shale vault check` | the files and folders whose names break on another system |
+| `shale vault check [--fix]` | the files and folders whose names break on another system; `--fix` renames them and updates the links (needs the vault alone) |
 | `shale update check` | whether a newer Shale was released ([[Updates]]) |
 | `shale sync now` | syncs the vault with git: commit, fetch, merge and push, like **Sync now** in the window ([[Git sync]]) |
 | `shale sync status` | whether the vault is a git repository, and what a sync would do ([[Git sync]]) |
 
 `shale <folder>` and the window's own options (`--screenshot`, `--size`) work as before. A folder that is named
 like a command is opened as `shale ./export`.
+
+`export pdf`, `export docx` and `export site` take `--web-images`: the images that a note links from the web are then
+downloaded and included (the box "Include images from the web" of the export dialogs). Without it they stay links. An
+image that cannot be downloaded stays a link with its alt text and is one warning; the export still finishes.
+
+`shale import files`, `shale vault check --fix` and `shale sync now` need the vault alone, `shale mail fetch` and
+`shale update install` need Shale not to run: while a window runs they end with exit code 6 (`--wait` waits).
 
 # Which vault
 
