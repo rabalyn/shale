@@ -57,7 +57,7 @@ fn deleted_body(ui: &mut Ui, dlg: &mut DeletedList) -> Option<Deleted> {
 /// The line of Settings → Sync that says what happens to old versions (SYNC-071, #479).
 pub(crate) fn thinning_note(local_only: bool) -> &'static str {
     if local_only {
-        "Older versions are thinned: all of today, one per hour for a month, one per day before that"
+        "Older versions are thinned: all of today, one per hour for a month, one per day for six months, one per week for two years, one per month after that"
     } else {
         "Versions in this vault's repository are kept as they are"
     }

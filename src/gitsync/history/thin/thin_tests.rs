@@ -56,6 +56,61 @@ fn keep_takes_the_newest_of_each_hour_up_to_30_days_and_the_newest_of_each_day_a
     assert_eq!(kept(&commits), ["newest", "z", "y", "root"]);
 }
 
+/// The time of `hour` o'clock on the `day`-th day since 1970.
+fn at(day: i64, hour: i64) -> i64 {
+    day * DAY + hour * HOUR
+}
+
+/// A commit made at `time`.
+fn made(id: &str, time: i64) -> Commit {
+    Commit { id: id.into(), time, reason: None, deletes: false }
+}
+
+/// The Monday (1970-01-01 was a Thursday) of the week of day `near`.
+fn monday(near: i64) -> i64 {
+    near - (near + 3).rem_euclid(7)
+}
+
+// spec: SYNC-067
+#[test]
+fn keep_takes_the_newest_of_each_day_up_to_six_months_and_of_each_iso_week_up_to_two_years() {
+    let (young, old) = (monday(20_000 - 100), monday(20_000 - 300));
+    // younger than 6 months: every day keeps its newest, so the days of one week stay
+    let commits = [made("newest", NOW), made("tue", at(young + 1, 20)), made("tue-old", at(young + 1, 8)), made("mon", at(young, 5)), made("sun", at(young - 1, 23)), made("root", at(young - 400, 0))];
+    assert_eq!(kept(&commits), ["newest", "tue", "mon", "sun", "root"]);
+    // older than 6 months: one per ISO week (Monday to Sunday): the Tuesday stays, the Monday of its week goes,
+    // the Sunday and the Saturday are of the week before, whose newest is the Sunday
+    let commits = [made("newest", NOW), made("tue", at(old + 1, 10)), made("mon", at(old, 5)), made("sun", at(old - 1, 23)), made("sat", at(old - 2, 8)), made("root", at(old - 400, 0))];
+    assert_eq!(kept(&commits), ["newest", "tue", "sun", "root"]);
+    // a second inside the 183 days is still a day of its own
+    let commits = [made("newest", NOW), made("a", NOW - HALF_YEAR + 1), made("root", NOW - 900 * DAY)];
+    assert_eq!(keep(&commits, NOW), [true, true, true]);
+    assert_eq!(HALF_YEAR, 183 * DAY);
+}
+
+// spec: SYNC-067
+#[test]
+fn keep_takes_the_newest_of_each_calendar_month_after_two_years() {
+    use crate::calendar::time::days_from_civil as day;
+    let d = |y, m, d| day(y, m, d);
+    let commits = [
+        made("newest", NOW),
+        made("sep", at(d(2022, 9, 1), 1)),
+        made("aug-new", at(d(2022, 8, 31), 23)),
+        made("aug-mid", at(d(2022, 8, 20), 12)),
+        made("aug-old", at(d(2022, 8, 5), 12)),
+        made("jul", at(d(2022, 7, 15), 12)),
+        made("root", at(d(2021, 12, 31), 12)),
+    ];
+    assert!(commits[1..].iter().all(|c| NOW - c.time >= TWO_YEARS), "all of them are older than two years");
+    assert_eq!(kept(&commits), ["newest", "sep", "aug-new", "jul", "root"]);
+    // a year before now it is still weeks: two weeks of one month both stay
+    let week = monday(20_000 - 400);
+    let commits = [made("newest", NOW), made("w2", at(week + 8, 10)), made("w1", at(week + 1, 10)), made("root", at(week - 400, 0))];
+    assert_eq!(kept(&commits), ["newest", "w2", "w1", "root"]);
+    assert_eq!(TWO_YEARS, 730 * DAY);
+}
+
 // spec: SYNC-067
 #[test]
 fn keep_always_takes_the_newest_and_the_root_and_copes_with_nothing_and_one() {

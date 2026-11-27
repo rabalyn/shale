@@ -1,7 +1,7 @@
 //! Thinning a local-only file history (SYNC-067…SYNC-071, ADR-0028 amendment of 2026-11-22, #479).
 //!
 //! A history in the data folder keeps every snapshot of the last day, the newest of each hour up to
-//! 30 days, and the newest of each day before that. The rewrite builds a new linear history of the
+//! 30 days, of each day up to 6 months, of each ISO week up to 2 years and of each month after that. The rewrite builds a new linear history of the
 //! kept commits (`git commit-tree`), moves `refs/heads/main` to it in one compare-and-swap
 //! (`git update-ref <new> <old>`) and then lets git forget the old commits. The vault's own `.git`
 //! is never rewritten (SYNC-012): [`thin`] refuses a [`Repo`] without a git directory.
@@ -21,6 +21,10 @@ const HOUR: i64 = 3600;
 const DAY: i64 = 24 * HOUR;
 /// Where the hourly versions end and the daily ones start.
 const MONTH: i64 = 30 * DAY;
+/// Where the daily versions end and the weekly ones start (183 days).
+const HALF_YEAR: i64 = 183 * DAY;
+/// Where the weekly versions end and the monthly ones start (730 days).
+const TWO_YEARS: i64 = 730 * DAY;
 /// The file of a git directory that holds the unix time of the last run (next to `worktree`).
 pub(crate) const STAMP_FILE: &str = "thinned";
 /// How long thinning waits before it runs again (SYNC-070).
@@ -39,21 +43,33 @@ pub struct Commit {
 
 /// Which of `commits` (newest first) stay, as flags in the same order (SYNC-067, SYNC-068).
 ///
-/// By age (UTC buckets): younger than 24 h all; then the newest of each hour up to 30 days; then
-/// the newest of each day. Always: the newest and the oldest commit, snapshots of the reasons
+/// By age (UTC buckets): younger than 24 h all; then the newest of each hour up to 30 days; the newest
+/// of each day up to 183 days; the newest of each ISO week (Monday to Sunday) up to 730 days; then the
+/// newest of each calendar month. Always: the newest and the oldest commit, snapshots of the reasons
 /// restore, delete and rename, every commit that deletes a path, and the commit before one that
 /// deletes (the deleted note's last text, SYNC-040).
 pub fn keep(commits: &[Commit], now: i64) -> Vec<bool> {
     let mut kept = vec![false; commits.len()];
-    let mut seen: HashSet<(bool, i64)> = HashSet::new();
+    let mut seen: HashSet<(u8, i64)> = HashSet::new();
     for (i, c) in commits.iter().enumerate() {
         let age = now - c.time;
         if age < DAY {
             kept[i] = true;
-        } else if age < MONTH {
-            kept[i] |= seen.insert((false, c.time.div_euclid(HOUR)));
         } else {
-            kept[i] |= seen.insert((true, c.time.div_euclid(DAY)));
+            let day = c.time.div_euclid(DAY);
+            // the bucket of the commit: its class and the number of its hour, day, week or month
+            let bucket = if age < MONTH {
+                (0, c.time.div_euclid(HOUR))
+            } else if age < HALF_YEAR {
+                (1, day)
+            } else if age < TWO_YEARS {
+                // 1970-01-01 was a Thursday: weeks start on a Monday, three days before day 0 + 3
+                (2, (day + 3).div_euclid(7))
+            } else {
+                let (y, m, _) = crate::calendar::time::civil_from_days(day);
+                (3, i64::from(y) * 12 + i64::from(m))
+            };
+            kept[i] |= seen.insert(bucket);
         }
         let deleting = c.deletes || c.reason == Some(Reason::Delete);
         if deleting || matches!(c.reason, Some(Reason::Restore | Reason::Rename)) {
