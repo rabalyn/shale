@@ -591,3 +591,152 @@ fn chat_414_a_right_click_on_the_text_of_a_message_opens_its_menu_and_copy_text_
     h.click(&format!("menu-copy:{a}"));
     assert_eq!(h.copied.as_deref(), Some("Back from lunch."));
 }
+
+/// `n` rooms "Room 000" … in one list, plus a café, on a scripted account.
+fn many_rooms(s: &Script, n: usize) {
+    let mut rooms: Vec<RoomSummary> = (0..n).map(|i| super::rooms::room(&format!("!r{i:03}"), &format!("Room {i:03}"), RoomKind::Room, 1000 - i as i64)).collect();
+    rooms.push(super::rooms::room("!cafe", "Café Plaudern", RoomKind::Room, 1));
+    s.push(ChatUpdate::Rooms(vec![RoomDiff::Reset(rooms)]));
+}
+
+fn key(k: egui::Key) -> Event {
+    Event::Key { key: k, physical_key: Some(k), pressed: true, repeat: false, modifiers: Modifiers::NONE }
+}
+
+fn wheel(dy: f32) -> Event {
+    Event::MouseWheel { unit: egui::MouseWheelUnit::Line, delta: Vec2::new(0.0, dy), modifiers: Modifiers::NONE, phase: egui::TouchPhase::Move, source: egui::MouseWheelSource::Wheel }
+}
+
+// spec: CHAT-160
+#[test]
+fn chat_160_the_room_list_of_a_big_account_scrolls() {
+    let (mut h, s) = H::scripted("chat-scroll");
+    h.chat = None;
+    many_rooms(&s, 300);
+    h.frame(vec![]);
+    h.frame(vec![]);
+    let (first, last) = ("room:!r000", "room:!cafe");
+    let (top0, last0) = (h.rect(first).unwrap().top(), h.rect(last).unwrap().top());
+    assert!(last0 > 4000.0, "the end of 300 rooms is below the window: {last0}");
+    // the wheel over the list moves it
+    h.frame(vec![Event::PointerMoved(Pos2::new(100.0, 300.0))]);
+    for _ in 0..30 {
+        h.frame(vec![wheel(-40.0)]);
+    }
+    let (top1, last1) = (h.rect(first).unwrap().top(), h.rect(last).unwrap().top());
+    assert!(top1 < top0 - 500.0 && last1 < last0 - 500.0, "scrolled: {top0} -> {top1}, {last0} -> {last1}");
+}
+
+// spec: CHAT-160
+#[test]
+fn chat_160_the_filter_narrows_the_rooms_by_name_ignoring_case_and_accents_escape_clears_it_and_slash_focuses_it() {
+    let (mut h, s) = H::scripted("chat-filter");
+    h.chat = None;
+    many_rooms(&s, 40);
+    h.frame(vec![]);
+    h.frame(vec![]);
+    assert!(h.rect("room:!r007").is_some() && h.rect("room:!cafe").is_some());
+    // nothing has the keyboard: "/" goes to the filter and is not typed into it
+    h.frame(vec![key(egui::Key::Slash), Event::Text("/".into())]);
+    h.frame(vec![Event::Text("CAFE".into())]);
+    h.frame(vec![]);
+    assert_eq!(h.st.view.filter, "CAFE");
+    assert!(h.rect("room:!cafe").is_some() && h.rect("room:!r007").is_none(), "{:?}", h.text);
+    assert!(h.has("# Café Plaudern"));
+    // a name that matches several, a name that matches none
+    h.st.view.filter = "room 03".into();
+    h.frame(vec![]);
+    assert!(h.rect("room:!r030").is_some() && h.rect("room:!r039").is_some() && h.rect("room:!r007").is_none() && h.rect("room:!cafe").is_none());
+    h.st.view.filter = "zzz".into();
+    h.frame(vec![]);
+    assert!(h.has("No room matches."), "{:?}", h.text);
+    // Escape in the field clears it
+    h.click("rooms-filter");
+    h.frame(vec![key(egui::Key::Escape)]);
+    h.frame(vec![]);
+    assert_eq!(h.st.view.filter, "");
+    assert!(h.rect("room:!r007").is_some());
+    // a click on a found room opens it, like without the filter
+    h.st.view.filter = "cafe".into();
+    h.frame(vec![]);
+    let asks = h.click("room:!cafe");
+    assert_eq!(asks, [Ask::Open { chat: ChatRef { account: h.entries[0].id.clone(), room: "!cafe".into() }, new_tab: false }]);
+}
+
+// spec: CHAT-160
+#[test]
+fn chat_160_the_sidebar_pane_has_the_same_filter_and_scrolls() {
+    let ctx = egui::Context::default();
+    crate::theme::install_fonts(&ctx);
+    let (mut st, s) = super::state::testing::state_with("ada");
+    st.set_ctx(&ctx);
+    let entries = [st.accounts[0].entry.clone()];
+    let mut rooms: Vec<RoomSummary> = (0..200).map(|i| super::rooms::room(&format!("!r{i:03}"), &format!("Room {i:03}"), RoomKind::Room, 1000 - i as i64)).collect();
+    rooms.push(super::rooms::room("!ben", "Bénédicte", RoomKind::Direct, 1));
+    s.push(ChatUpdate::Rooms(vec![RoomDiff::Reset(rooms)]));
+    st.poll();
+    let (mut pane, mut t) = (ChatPane::default(), 0.0);
+    pane_frame(&ctx, &mut t, &mut pane, &st, &entries, vec![]);
+    let rect = |pane: &ChatPane, k: &str| pane.rects.iter().find(|r| r.0 == k).map(|r| r.1);
+    let (before, end) = (rect(&pane, "room:!r000").unwrap().top(), rect(&pane, "room:!r199").unwrap().top());
+    assert!(end > 900.0, "the end is below the pane: {end}");
+    pane_frame(&ctx, &mut t, &mut pane, &st, &entries, vec![Event::PointerMoved(Pos2::new(100.0, 400.0))]);
+    for _ in 0..20 {
+        pane_frame(&ctx, &mut t, &mut pane, &st, &entries, vec![wheel(-40.0)]);
+    }
+    assert!(rect(&pane, "room:!r000").unwrap().top() < before - 500.0, "the pane scrolled");
+    // the filter
+    pane.filter = "BENEDICTE".into();
+    let (_, text) = pane_frame(&ctx, &mut t, &mut pane, &st, &entries, vec![]);
+    assert!(text.iter().any(|s| s == "@ Bénédicte") && rect(&pane, "room:!r000").is_none(), "{text:?}");
+    assert!(rect(&pane, "chatpane:filter").is_some());
+}
+
+// spec: CHAT-162
+#[test]
+fn chat_162_the_view_shows_the_room_list_and_the_chosen_room_and_a_click_switches_the_room() {
+    let mut h = H::demo("chat-layout", Some(DEV));
+    h.settle("the room and the list", |h| h.has("Merged. The release candidate is on its way.") && h.has("Direct messages"));
+    assert!(h.has("# Development") && h.has("# Design") && h.has("Development"), "the list and the room side by side: {:?}", h.text);
+    let (list, timeline) = (h.rect(&format!("room:{DEV}")).unwrap(), h.rect_starting("item:").unwrap());
+    assert!(list.right() < timeline.left(), "the list is left of the timeline: {list:?} {timeline:?}");
+    // a click on another room asks to show it in this view; Shift asks for a tab of its own
+    let other = h.st.accounts[0].rooms.tree("").iter().flat_map(|g| g.rooms.clone()).find(|r| r != DEV).unwrap();
+    let account = h.entries[0].id.clone();
+    let asks = h.click(&format!("room:{other}"));
+    assert_eq!(asks, [Ask::Open { chat: ChatRef { account: account.clone(), room: other.clone() }, new_tab: false }]);
+    let asks = h.click_with(&format!("room:{other}"), PointerButton::Primary, Modifiers::SHIFT);
+    assert_eq!(asks, [Ask::Open { chat: ChatRef { account, room: other.clone() }, new_tab: true }]);
+    // the window switches the tab's room: the view then shows that room
+    h.chat = Some(ChatRef { account: h.entries[0].id.clone(), room: other.clone() });
+    h.settle("the other room", |h| !h.has("Merged. The release candidate is on its way.") && h.rect(&format!("room:{DEV}")).is_some());
+    // no room chosen
+    h.chat = None;
+    h.frame(vec![]);
+    assert!(h.has("Choose a room.") && h.rect(&format!("room:{DEV}")).is_some());
+}
+
+// spec: CHAT-161
+#[test]
+fn chat_161_save_to_vault_on_a_selected_message_saves_the_selection_and_on_another_only_that_message() {
+    use super::archive::state::{Request, What};
+    let mut h = H::demo("chat-save-selection", Some(DEV));
+    h.settle("the last message", |h| h.has("Merged. The release candidate is on its way."));
+    h.settle_pictures();
+    let tl = TimelineId::room(DEV);
+    let (a, b, outside) = (h.event_id(&tl, said("Back from lunch")), h.event_id(&tl, said("Merged")), h.event_id(&tl, said("Standup is at")));
+    let chat = h.chat.clone().unwrap();
+    h.click_until(&format!("item:{a}"), PointerButton::Primary, Modifiers::SHIFT, |h| h.st.archive.selection.contains_key(&chat));
+    h.click_until(&format!("item:{b}"), PointerButton::Primary, Modifiers::SHIFT, |h| h.st.archive.selection.get(&chat).is_some_and(|s| s.to.is_some()));
+    h.settle("the bar", |h| h.has("2 messages selected"));
+    // inside the selection: the entry names it and saves the range
+    h.click_until(&format!("item:{b}"), PointerButton::Secondary, Modifiers::NONE, |h| h.rect(&format!("menu-save:{b}")).is_some());
+    assert!(h.has("Save 2 selected messages to vault"), "{:?}", h.text);
+    let asks = h.click(&format!("menu-save:{b}"));
+    assert!(asks.iter().any(|k| matches!(k, Ask::Archive(Request { what: What::Range { from, to }, in_thread: None, .. }) if *from == a && *to == b)), "{asks:?}");
+    // outside it: that message alone, and the entry says so
+    h.click_until(&format!("item:{outside}"), PointerButton::Secondary, Modifiers::NONE, |h| h.rect(&format!("menu-save:{outside}")).is_some());
+    assert!(h.has("Save only this message to vault"), "{:?}", h.text);
+    let asks = h.click(&format!("menu-save:{outside}"));
+    assert!(asks.iter().any(|k| matches!(k, Ask::Archive(Request { what: What::Range { from, to }, .. }) if *from == outside && *to == outside)), "{asks:?}");
+}

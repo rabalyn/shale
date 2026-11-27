@@ -48,27 +48,43 @@ impl RoomList {
     /// The tree: every space with its rooms (a room of two spaces is in both), then the direct
     /// messages, then the rooms that are in no space. Spaces by name (an empty space stays),
     /// rooms by activity; no direct messages or other rooms: no such group.
-    pub fn tree(&self) -> Vec<Group> {
+    ///
+    /// Only the rooms whose name has `query` in it (CHAT-160): upper and lower case and accents do
+    /// not matter. A space whose name matches keeps all its rooms; otherwise it shows the rooms that
+    /// match and is left out when none does. Nothing typed: the whole tree.
+    pub fn tree(&self, query: &str) -> Vec<Group> {
+        let q = fold(query.trim());
+        let hit = |r: &RoomSummary| q.is_empty() || fold(&r.name).contains(&q);
         let mut spaces: Vec<&RoomSummary> = self.rooms.iter().filter(|r| r.kind == RoomKind::Space).collect();
         spaces.sort_by_key(|s| s.name.to_lowercase());
         let group = |title: &str, rooms: Vec<&RoomSummary>| Group { title: title.into(), unread: rooms.iter().map(|r| r.unread).sum(), rooms: rooms.iter().map(|r| r.id.clone()).collect() };
         let mut out = vec![];
         let mut in_space = std::collections::HashSet::new();
         for s in spaces {
-            let kids: Vec<&RoomSummary> = self.rooms.iter().filter(|r| r.kind == RoomKind::Room && s.children.contains(&r.id)).collect();
-            in_space.extend(kids.iter().map(|r| r.id.clone()));
-            out.push(group(&s.name, kids));
+            let all: Vec<&RoomSummary> = self.rooms.iter().filter(|r| r.kind == RoomKind::Room && s.children.contains(&r.id)).collect();
+            in_space.extend(all.iter().map(|r| r.id.clone()));
+            let named = hit(s);
+            let kids: Vec<&RoomSummary> = all.into_iter().filter(|r| named || hit(r)).collect();
+            if named || !kids.is_empty() {
+                out.push(group(&s.name, kids));
+            }
         }
-        let dms: Vec<&RoomSummary> = self.rooms.iter().filter(|r| r.kind == RoomKind::Direct).collect();
+        let dms: Vec<&RoomSummary> = self.rooms.iter().filter(|r| r.kind == RoomKind::Direct && hit(r)).collect();
         if !dms.is_empty() {
             out.push(group("Direct messages", dms));
         }
-        let rest: Vec<&RoomSummary> = self.rooms.iter().filter(|r| r.kind == RoomKind::Room && !in_space.contains(&r.id)).collect();
+        let rest: Vec<&RoomSummary> = self.rooms.iter().filter(|r| r.kind == RoomKind::Room && !in_space.contains(&r.id) && hit(r)).collect();
         if !rest.is_empty() {
             out.push(group("Rooms", rest));
         }
         out
     }
+}
+
+/// Lower case without accents, to compare names ("Café" and "cafe" are one).
+fn fold(s: &str) -> String {
+    use unicode_normalization::UnicodeNormalization;
+    s.nfd().filter(|c| !unicode_normalization::char::is_combining_mark(*c)).flat_map(char::to_lowercase).collect()
 }
 
 #[cfg(test)]
@@ -112,10 +128,26 @@ mod tests {
         dev.unread = 2;
         let mut l = RoomList::default();
         l.apply(vec![RoomDiff::Reset(vec![work, fun, empty, dev, room("!ops", "Ops", RoomKind::Room, 200), room("!ben", "Ben", RoomKind::Direct, 150), room("!misc", "Misc", RoomKind::Room, 5)])]);
-        let tree = l.tree();
+        let tree = l.tree("");
         let shape: Vec<(&str, Vec<&str>)> = tree.iter().map(|g| (g.title.as_str(), g.rooms.iter().map(String::as_str).collect())).collect();
         assert_eq!(shape, [("Fun", vec!["!ops"]), ("work", vec!["!ops", "!dev"]), ("Zzz", vec![]), ("Direct messages", vec!["!ben"]), ("Rooms", vec!["!misc"])]);
         assert_eq!(tree[1].unread, 2);
-        assert!(RoomList::default().tree().is_empty());
+        assert!(RoomList::default().tree("").is_empty());
+    }
+
+    // spec: CHAT-160
+    #[test]
+    fn the_filter_ignores_case_and_accents_and_keeps_the_rooms_of_a_matching_space() {
+        let mut work = room("!work", "Arbeit", RoomKind::Space, 1);
+        work.children = vec!["!dev".into(), "!cafe".into()];
+        let mut l = RoomList::default();
+        l.apply(vec![RoomDiff::Reset(vec![work, room("!dev", "Development", RoomKind::Room, 9), room("!cafe", "Café Plaudern", RoomKind::Room, 8), room("!ben", "Bénédicte", RoomKind::Direct, 7), room("!misc", "Misc", RoomKind::Room, 5)])]);
+        let shape = |q: &str| -> Vec<(String, Vec<String>)> { l.tree(q).into_iter().map(|g| (g.title, g.rooms)).collect() };
+        assert_eq!(shape("").len(), 3, "nothing typed: everything");
+        assert_eq!(shape("CAFE"), [("Arbeit".to_string(), vec!["!cafe".to_string()])], "a child matches: its space stays, with the matching rooms only");
+        assert_eq!(shape("benedicte"), [("Direct messages".to_string(), vec!["!ben".to_string()])]);
+        assert_eq!(shape("  arb ")[0].1.len(), 2, "the space matches: all its rooms");
+        assert_eq!(shape("mis"), [("Rooms".to_string(), vec!["!misc".to_string()])]);
+        assert!(shape("zzz").is_empty());
     }
 }

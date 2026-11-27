@@ -165,8 +165,8 @@ fn message(ui: &mut Ui, e: &EventItem, cx: &mut Cx) {
     if resp.container_clicked() && ui.input(|i| i.modifiers.shift) && !cx.in_thread {
         cx.out.archive.push(super::archive::ui::Act::Extend(e.event_id.clone()));
     }
-    let (start, in_thread) = (cx.start, cx.in_thread);
-    resp.container_context_menu(|ui| super::archive::ui::message_menu(ui, e, in_thread, start, &mut cx.out.archive, &mut cx.out.rects));
+    let (start, in_thread, selected) = (cx.start, cx.in_thread, cx.selected);
+    resp.container_context_menu(|ui| super::archive::ui::message_menu(ui, e, in_thread, start, selected, &mut cx.out.archive, &mut cx.out.rects));
     cx.out.rects.push((format!("item:{}", e.event_id), Rect::from_min_max(egui::pos2(ui.min_rect().left(), top), egui::pos2(ui.min_rect().right(), ui.cursor().min.y))));
 }
 
