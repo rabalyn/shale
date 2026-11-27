@@ -257,3 +257,97 @@ fn cli_029_the_window_shows_that_an_ai_tool_is_connected_for_as_long_as_it_holds
         w.app.remote.mcp_clients() == 0
     });
 }
+
+// spec: CLI-035, CLI-013
+#[test]
+fn cli_035_the_windows_own_sync_does_not_start_while_a_command_holds_the_vault_lock_exclusive() {
+    let mut w = W::new("sync-guard", |v| {
+        std::fs::create_dir_all(v.join(".shale")).unwrap();
+        git(&hermetic_git(), v, &["init", "--quiet"]);
+    });
+    // another process holds the vault shared too, so the import (with --wait) waits for the exclusive lock and keeps running
+    let other = VaultLock::acquire(&w.data, &w.vault, true, None).unwrap().unwrap();
+    std::fs::write(w.base.join("Notes.md"), "# Imported\n").unwrap();
+    let (notes, at) = (w.base.join("Notes.md").to_string_lossy().into_owned(), w.vault.to_string_lossy().into_owned());
+    let importing = w.start(&["import", "files", &notes, "--folder", "Inbox", "--wait", "--instance", "require", "--vault", &at], false);
+    poll_until("the import that waits for the lock", || {
+        w.hl.frame(&mut w.app, vec![]);
+        w.app.remote_changes_vault()
+    });
+    assert!(!w.app.start_sync_with(w.app.sync.git.clone()), "no sync of the window beside the command");
+    assert!(!w.app.sync.running());
+    // the command line's own `sync now` is told why, and the window's sync is not started for it either
+    let (_, sent) = w.send(&["sync", "now", "--instance", "require", "--vault", &at]);
+    let failure = sent.unwrap().unwrap_err();
+    assert_eq!(failure.exit, crate::cli::exit::Exit::Busy);
+    assert!(failure.message.contains("changes the vault"), "{}", failure.message);
+    assert!(!w.app.sync.running());
+    drop(other);
+    assert_eq!(w.wait_for(importing).1.unwrap().unwrap().exit(), crate::cli::exit::Exit::Done);
+    assert!(!w.app.remote_changes_vault(), "the guard ends with the command");
+    assert!(w.app.start_sync_with(w.app.sync.git.clone()), "and the window syncs again");
+}
+
+// spec: CLI-035, CLI-033
+#[cfg(unix)]
+#[test]
+fn cli_035_update_install_is_the_windows_own_update_and_the_window_shows_the_new_version() {
+    use crate::update::logic_tests::{fake, portable_kind, state, Counts};
+    use crate::update::{Phase, UpdateMode};
+    let mut w = W::new("update", |v| std::fs::create_dir_all(v.join(".shale")).unwrap());
+    let (backend, counts) = fake(Some("99.0.0"));
+    w.app.update = state(portable_kind(), backend);
+    w.app.update.busy = w.app.busy.clone();
+    w.app.cfg.updates.mode = UpdateMode::Notify;
+    let (lines, sent) = w.send(&["update", "install", "--instance", "require"]);
+    let done = sent.unwrap().unwrap();
+    assert!(done.text.starts_with("Updated to Shale 99.0.0."), "{}", done.text);
+    assert_eq!((done.data["installed"].clone(), done.data["latest"].clone()), (true.into(), "99.0.0".into()));
+    assert!(lines.iter().any(|l| l.contains("asking for the newest release")), "{lines:?}");
+    // the window's UpdateState did it: it holds the installed version, ready for Restart now, and counted each step once
+    assert!(matches!(&w.app.update.phase, Phase::Installed(i) if i.version == "99.0.0"), "{:?}", w.app.update.phase);
+    assert_eq!((Counts::n(&counts.fetches), Counts::n(&counts.installs)), (1, 1));
+    // a newest release that is not newer says so and installs nothing
+    let (backend, counts) = fake(Some("0.0.1"));
+    w.app.update = state(portable_kind(), backend);
+    w.app.update.busy = w.app.busy.clone();
+    let (_, sent) = w.send(&["update", "install", "--instance", "require"]);
+    let done = sent.unwrap().unwrap();
+    assert_eq!((done.text.as_str(), done.data["installed"].clone()), ("Shale 0.6.6 is up to date.", false.into()));
+    assert_eq!(Counts::n(&counts.installs), 0);
+    // a failed download is the command's failure; updates off are refused as in a process of their own
+    let (backend, counts) = fake(Some("99.0.0"));
+    *counts.fetch_error.lock().unwrap() = Some("the download broke".into());
+    w.app.update = state(portable_kind(), backend);
+    w.app.update.busy = w.app.busy.clone();
+    let failure = w.send(&["update", "install", "--instance", "require"]).1.unwrap().unwrap_err();
+    assert_eq!((failure.exit, failure.message.as_str()), (crate::cli::exit::Exit::Failed, "the download broke"));
+    w.app.cfg.updates.mode = UpdateMode::Off;
+    let failure = w.send(&["update", "install", "--instance", "require"]).1.unwrap().unwrap_err();
+    assert_eq!(failure.exit, crate::cli::exit::Exit::Refused);
+    assert!(failure.message.contains("updates are off in the settings"), "{}", failure.message);
+}
+
+// spec: CLI-035
+#[test]
+fn cli_035_publish_site_is_the_windows_own_publish_task_so_settings_and_the_command_never_run_together() {
+    let mut w = W::new("publish-key", |v| std::fs::create_dir_all(v.join(".shale")).unwrap());
+    let at = w.vault.to_string_lossy().into_owned();
+    // the publish of Settings runs: the command is busy, and it did not start
+    let settings = w.app.busy.begin(crate::site_export::job::PUBLISH, "Publishing the site…").unwrap();
+    let failure = w.send(&["publish", "site", "--instance", "require", "--vault", &at]).1.unwrap().unwrap_err();
+    assert_eq!(failure.exit, crate::cli::exit::Exit::Busy);
+    assert!(failure.message.contains("runs already"), "{}", failure.message);
+    assert_eq!(w.app.busy.list().len(), 1, "only the task of Settings");
+    drop(settings);
+    // reading the target in Settings is no time for a publish either
+    let look = w.app.busy.begin(crate::site_export::job::PUBLISH_LOOK, "Reading the publishing target…").unwrap();
+    let failure = w.send(&["publish", "site", "--instance", "require", "--vault", &at]).1.unwrap().unwrap_err();
+    assert_eq!(failure.exit, crate::cli::exit::Exit::Busy);
+    assert!(failure.message.contains("reading the publishing target"), "{}", failure.message);
+    drop(look);
+    // free: the command runs as the task of the window's publish, and says why it cannot publish (nothing is set up)
+    let failure = w.send(&["publish", "site", "--instance", "require", "--vault", &at]).1.unwrap().unwrap_err();
+    assert!(!failure.message.contains("runs already"), "{}", failure.message);
+    assert!(w.app.busy.list().is_empty());
+}

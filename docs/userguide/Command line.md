@@ -39,6 +39,9 @@ While a Shale window runs, these commands are done **by the window** (see below)
 when the window has that vault open, and `shale publish site`, `shale update install` and `shale mail fetch` always. Without
 a window they run in the command's own process: the first two under the lock of the vault, the other three under the lock
 of Shale itself, so a second command (or a window that starts meanwhile) ends with exit code 6 (`--wait` waits).
+The window does them with its own flows: `shale update install` is the window's update (it shows the new version and
+**Restart now**), `shale publish site` and the **Publish** button of the settings never run together, and the window's own
+sync waits while `shale import files` or `shale vault check` changes the vault.
 `shale vault check --fix` renames files of the vault: it needs the vault alone, and a window that has the vault open
 refuses it with exit code 7 (**Settings → Vault → Rename all** does the same inside the window).
 

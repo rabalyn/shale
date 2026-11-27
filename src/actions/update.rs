@@ -28,14 +28,21 @@ impl Installing {
     }
 }
 
+/// Why no request is made: updates are off in the environment or in the settings (UPD-002).
+pub fn off_reason(mode: UpdateMode, env_off: bool) -> Option<String> {
+    if update::effective_mode(mode, env_off) != UpdateMode::Off {
+        return None;
+    }
+    let why = if env_off { format!("{} is off in the environment", update::ENV) } else { "updates are off in the settings".to_string() };
+    Some(format!("no request was made: {why} (UPD-002)"))
+}
+
 /// No request is made with updates off (the setting or `SHALE_UPDATES=off`): the command is refused (exit 7, UPD-002).
 fn refuse_when_off(ctx: &Ctx) -> Result<(), Failure> {
-    let env = ctx.env;
-    if update::effective_mode(env.config.updates.mode, env.updates_off) == UpdateMode::Off {
-        let why = if env.updates_off { format!("{} is off in the environment", update::ENV) } else { "updates are off in the settings".to_string() };
-        return Err(Failure::new(Exit::Refused, format!("no request was made: {why} (UPD-002)")));
+    match off_reason(ctx.env.config.updates.mode, ctx.env.updates_off) {
+        Some(why) => Err(Failure::new(Exit::Refused, why)),
+        None => Ok(()),
     }
-    Ok(())
 }
 
 /// `update install` (CLI-033): the newest release, if it is newer, is downloaded, verified (SHA-256 and
