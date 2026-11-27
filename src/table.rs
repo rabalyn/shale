@@ -668,9 +668,13 @@ pub fn layout(ctx: &egui::Context, table: &Table, sizes: &Sizes, base: f32, avai
     layout_with(ctx, table, sizes, base, avail, exists, &|_, _, links| links)
 }
 
+/// The links of a cell with those a caller adds to them.
+pub trait MoreLinks: Fn(usize, usize, Vec<(LinkSpan, bool)>) -> Vec<(LinkSpan, bool)> {}
+impl<F: Fn(usize, usize, Vec<(LinkSpan, bool)>) -> Vec<(LinkSpan, bool)>> MoreLinks for F {}
+
 /// [`layout`] with `more`, which gets the links of the cell in row `r` (0 is the header) and column `c` and returns the ones to draw:
 /// the reading view adds the citations, references and hidden labels of the thesis syntax (EDIT-127, #667).
-pub fn layout_with(ctx: &egui::Context, table: &Table, sizes: &Sizes, base: f32, avail: f32, exists: &dyn Fn(&LinkSpan) -> bool, more: &dyn Fn(usize, usize, Vec<(LinkSpan, bool)>) -> Vec<(LinkSpan, bool)>) -> Laid {
+pub fn layout_with(ctx: &egui::Context, table: &Table, sizes: &Sizes, base: f32, avail: f32, exists: &dyn Fn(&LinkSpan) -> bool, more: &dyn MoreLinks) -> Laid {
     let ncols = table.header.len();
     let mut jobs: Vec<Vec<(LayoutJob, Spans, Vec<crate::reader::MathAt>)>> = Vec::new();
     for (r, row) in std::iter::once(&table.header).chain(&table.rows).enumerate() {

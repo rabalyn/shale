@@ -1047,7 +1047,7 @@ pub fn show(ui: &mut Ui, text: &str, vault: &Vault, rel: &Path, caches: &mut Cac
                     thesis::caption(ui, e, t, base);
                 }
                 let region = extras.formula_menu.then(|| crate::table::byte_range(text, &b.lines));
-                table_block(ui, b, (vault, rel), (text, &thesis_spans), base, &hint, region.as_ref(), &mut out);
+                table_block(ui, b, (vault, rel, base), (text, &thesis_spans), &hint, region.as_ref(), &mut out);
                 if let Some((t, e)) = caption.filter(|_| !above) {
                     thesis::caption(ui, e, t, base);
                 }
@@ -1402,9 +1402,8 @@ fn fold_widgets(ui: &mut Ui, folds: &mut FoldUi, rel: &Path, frame: &Frame, at: 
 fn table_block(
     ui: &mut Ui,
     b: &crate::table::Block,
-    (vault, rel): (&Vault, &Path),
+    (vault, rel, base): (&Vault, &Path, f32),
     (text, thesis): (&str, &[(LinkSpan, bool)]),
-    base: f32,
     hint: &dyn Fn(&str) -> Option<String>,
     region: Option<&Range<usize>>,
     out: &mut Option<ReaderAction>,
