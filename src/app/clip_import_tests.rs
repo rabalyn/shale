@@ -179,9 +179,9 @@ fn clip_067_a_ping_of_the_native_host_starts_the_import_at_once_not_at_the_next_
 fn clip_067_a_ping_that_cannot_be_delivered_is_false_and_quick_and_the_look_every_few_seconds_remains() {
     let dir = TestDir::new("clip-ping-none");
     let start = std::time::Instant::now();
-    assert!(!crate::instance::ping_clips(dir.path()), "no Shale runs: no instance file");
-    // a file that a crash left behind names a port nobody listens on
-    std::fs::write(dir.join("instance.port"), "9\nsecret\n").unwrap();
+    assert!(!crate::instance::ping_clips(dir.path()), "no Shale runs: no socket");
+    // the socket that a crash left behind has nobody behind it
+    drop(crate::instance::listen(dir.path()).unwrap());
     assert!(!crate::instance::ping_clips(dir.path()));
     assert!(start.elapsed() < std::time::Duration::from_secs(2), "the host must not make its browser wait");
 }

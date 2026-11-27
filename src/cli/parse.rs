@@ -23,6 +23,8 @@ pub struct Global {
     pub quiet: bool,
     pub dry_run: bool,
     pub instance: InstanceMode,
+    /// wait for a lock instead of ending with exit 6 (CLI-003, CLI-013)
+    pub wait: bool,
 }
 
 /// A command with what was typed after it.
@@ -182,7 +184,7 @@ pub fn parse(args: &[String]) -> Parsed {
             ("json", _) => global.json = true,
             ("quiet", _) => global.quiet = true,
             ("dry-run", _) => global.dry_run = true,
-            ("wait", _) => {} // nothing can be busy yet: the vault lock brings its meaning (CLI-013)
+            ("wait", _) => global.wait = true,
             ("instance", Some(v)) => match instance_mode(&v) {
                 Some(m) => global.instance = m,
                 None => return usage(format!("--instance takes auto, require, never or start, not {v}"), command),
@@ -285,7 +287,7 @@ mod tests {
     #[test]
     fn cli_003_the_global_options_stand_before_or_after_the_command() {
         let i = inv(&["--json", "-q", "export", "site", "o", "--vault", "/v", "--dry-run", "--instance=never", "--wait"]);
-        assert_eq!(i.global, Global { vault: Some("/v".into()), json: true, quiet: true, dry_run: true, instance: InstanceMode::Never });
+        assert_eq!(i.global, Global { vault: Some("/v".into()), json: true, quiet: true, dry_run: true, instance: InstanceMode::Never, wait: true });
         assert_eq!(inv(&["vault", "check"]).global, Global::default());
         for (word, mode) in [("auto", InstanceMode::Auto), ("require", InstanceMode::Require), ("start", InstanceMode::Start)] {
             assert_eq!(inv(&["vault", "check", "--instance", word]).global.instance, mode);

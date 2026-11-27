@@ -65,6 +65,7 @@ pub const COMMANDS: &[Command] = &[
     },
     Command { id: "vault.check", words: &["vault", "check"], help: "list the files and folders whose names break on another system", args: &[], options: &[], dry_run: false },
     Command { id: "update.check", words: &["update", "check"], help: "ask whether a newer Shale was released", args: &[], options: &[], dry_run: false },
+    Command { id: "sync.now", words: &["sync", "now"], help: "sync the vault with git now: commit, fetch, merge and push", args: &[], options: &[], dry_run: false },
     Command { id: "sync.status", words: &["sync", "status"], help: "say whether the vault is a git repository, its remote and what a sync would do", args: &[], options: &[], dry_run: false },
 ];
 

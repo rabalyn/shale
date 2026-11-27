@@ -16,9 +16,10 @@ use windows_sys::core::PWSTR;
 use windows_sys::Win32::Foundation::{CloseHandle, LocalFree, ERROR_INVALID_FUNCTION, ERROR_NOT_SUPPORTED, ERROR_SUCCESS, HANDLE};
 use windows_sys::Win32::Security::Authorization::{ConvertSidToStringSidW, ConvertStringSecurityDescriptorToSecurityDescriptorW, GetNamedSecurityInfoW, SetNamedSecurityInfoW, SDDL_REVISION_1, SE_FILE_OBJECT};
 use windows_sys::Win32::Security::{
-    GetSecurityDescriptorControl, GetSecurityDescriptorDacl, GetTokenInformation, TokenUser, DACL_SECURITY_INFORMATION, PROTECTED_DACL_SECURITY_INFORMATION, PSECURITY_DESCRIPTOR, PSID, SE_DACL_PROTECTED, TOKEN_QUERY, TOKEN_USER,
+    GetSecurityDescriptorControl, GetSecurityDescriptorDacl, GetTokenInformation, TokenUser, DACL_SECURITY_INFORMATION, PROTECTED_DACL_SECURITY_INFORMATION, PSECURITY_DESCRIPTOR, PSID, SECURITY_ATTRIBUTES, SE_DACL_PROTECTED, TOKEN_QUERY,
+    TOKEN_USER,
 };
-use windows_sys::Win32::System::Threading::{GetCurrentProcess, OpenProcessToken};
+use windows_sys::Win32::System::Threading::{GetCurrentProcess, OpenProcess, OpenProcessToken, PROCESS_QUERY_LIMITED_INFORMATION};
 
 fn wide(s: impl AsRef<std::ffi::OsStr>) -> Vec<u16> {
     s.as_ref().encode_wide().chain(Some(0)).collect()
@@ -45,12 +46,13 @@ unsafe fn sid_string(sid: PSID) -> io::Result<String> {
     }
 }
 
-fn query_user_sid() -> io::Result<String> {
+/// The user of the token of `process` (a handle that may query it).
+fn token_user_sid(process: HANDLE) -> io::Result<String> {
     let mut token: HANDLE = null_mut();
     // SAFETY: the calls get valid pointers; the token is closed again and the buffer outlives the
     // `TOKEN_USER` read from it (a `u64` buffer is aligned for it)
     unsafe {
-        if OpenProcessToken(GetCurrentProcess(), TOKEN_QUERY, &mut token) == 0 {
+        if OpenProcessToken(process, TOKEN_QUERY, &mut token) == 0 {
             return Err(io::Error::last_os_error());
         }
         let mut len = 0u32;
@@ -59,6 +61,57 @@ fn query_user_sid() -> io::Result<String> {
         let result = if GetTokenInformation(token, TokenUser, buf.as_mut_ptr().cast(), len, &mut len) == 0 { Err(io::Error::last_os_error()) } else { sid_string((*buf.as_ptr().cast::<TOKEN_USER>()).User.Sid) };
         CloseHandle(token);
         result
+    }
+}
+
+fn query_user_sid() -> io::Result<String> {
+    // SAFETY: the pseudo handle of this process needs no closing
+    token_user_sid(unsafe { GetCurrentProcess() })
+}
+
+/// The SID of the user that process `pid` runs as: what the two ends of the socket check about
+/// each other (CLI-015).
+pub fn process_user_sid(pid: u32) -> io::Result<String> {
+    // SAFETY: a handle that is closed again after the query
+    unsafe {
+        let process = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, 0, pid);
+        if process.is_null() {
+            return Err(io::Error::last_os_error());
+        }
+        let sid = token_user_sid(process);
+        CloseHandle(process);
+        sid
+    }
+}
+
+/// A security descriptor that gives the user of this process, and nobody else, full access: for
+/// the named pipe of the socket (CLI-015). It is freed when dropped.
+pub struct OwnerOnly(PSECURITY_DESCRIPTOR);
+
+// SAFETY: the descriptor is only read after it was made
+unsafe impl Send for OwnerOnly {}
+
+impl OwnerOnly {
+    pub fn new() -> io::Result<OwnerOnly> {
+        let sddl = wide(format!("D:P(A;;GA;;;{})", user_sid()?));
+        let mut sd: PSECURITY_DESCRIPTOR = null_mut();
+        // SAFETY: valid pointers; the descriptor the call allocates is ours until `drop`
+        if unsafe { ConvertStringSecurityDescriptorToSecurityDescriptorW(sddl.as_ptr(), SDDL_REVISION_1, &mut sd, null_mut()) } == 0 {
+            return Err(io::Error::last_os_error());
+        }
+        Ok(OwnerOnly(sd))
+    }
+
+    /// The attributes to hand to a call that creates an object; they borrow `self`.
+    pub fn attributes(&self) -> SECURITY_ATTRIBUTES {
+        SECURITY_ATTRIBUTES { nLength: std::mem::size_of::<SECURITY_ATTRIBUTES>() as u32, lpSecurityDescriptor: self.0, bInheritHandle: 0 }
+    }
+}
+
+impl Drop for OwnerOnly {
+    fn drop(&mut self) {
+        // SAFETY: allocated by the conversion call, freed once
+        unsafe { LocalFree(self.0) };
     }
 }
 

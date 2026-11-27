@@ -39,7 +39,7 @@ the settings themselves in [[Settings reference]].
 | Close a tab | Close the tab ([[Tabs]]) | `Ctrl+W` | Everywhere |
 | Code block | The code block button, and copying the code of the block at the cursor ([[Editor]]) | `Alt+K` `Ctrl+Shift+C` | Note view |
 | Colours of text | Highlight colour and font colour, apply the current one or open the palette ([[Editor]]) | `Alt+Y` `Alt+F`; palettes `Alt+Shift+Y` `Alt+Shift+F` | Note view |
-| Command line | `shale export pdf`, `export site`, `publish site`, `vault check`, `update check`, `sync status` without a window; `--json`, exit codes ([[Command line]]) | none | none |
+| Command line | `shale export pdf`, `export site`, `publish site`, `vault check`, `update check`, `sync now`, `sync status` without a window; `--json`, exit codes ([[Command line]]) | none | none |
 
 # D
 

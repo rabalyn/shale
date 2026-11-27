@@ -1,13 +1,16 @@
 //! Only one Shale runs per user: a second one would send a queued mail again, undo the first
 //! one's "sending" state and overwrite its settings. A second start does not just fail: it hands
-//! its folder or file to the running Shale (DATA-015) over a socket on the loopback interface.
+//! its folder or file to the running Shale (DATA-015) over the user-only socket of
+//! [`socket`] (CLI-015), which also answers the command line (CLI-016).
+
+pub mod socket;
 
 use std::fs::File;
 use std::io::{BufRead, BufReader, Read, Write};
-use std::net::{Ipv4Addr, SocketAddr, TcpListener, TcpStream};
 use std::path::{Path, PathBuf};
-use std::sync::mpsc::{channel, Receiver};
-use std::sync::{Arc, OnceLock};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+use std::sync::mpsc::{channel, Receiver, Sender};
+use std::sync::{Arc, Mutex, OnceLock, PoisonError};
 use std::time::{Duration, Instant};
 
 /// How long a start that finds the lock taken keeps trying before it says "already running". A
@@ -59,20 +62,39 @@ pub fn default_dir() -> std::path::PathBuf {
     crate::userdirs::data_dir().unwrap_or_else(std::env::temp_dir).join("shale")
 }
 
-/// Where the running Shale says how to reach it: its port and a secret, owner-only (DATA-014).
-const HANDOVER_FILE: &str = "instance.port";
-/// What a message may be at most: a handful of paths.
-const MAX_MESSAGE: u64 = 64 * 1024;
+/// The version of the protocol of the socket (CLI-016): `shale/hello` tells it, and a command line
+/// of another version says "restart Shale" instead of talking past it.
+pub const PROTOCOL: u32 = 1;
+/// What a line may be at most (CLI-016): a handful of paths.
+const MAX_LINE: usize = 64 * 1024;
+/// How long a connection may take to send a line (CLI-016).
+const READ_TIMEOUT: Duration = Duration::from_secs(5);
+/// How many connections are served at once (CLI-016); more are closed.
+const MAX_CONNECTIONS: usize = 8;
 /// How long a second start keeps trying to reach the first (which may just be starting up).
 const REACH: Duration = Duration::from_secs(2);
+
+/// What the window shares with the threads of the socket.
+#[derive(Default)]
+struct Shared {
+    /// the vault that is open, for `shale/hello` (CLI-004)
+    vault: Mutex<Option<PathBuf>>,
+    /// set by the window on its first frame, so a message can wake it
+    wake: OnceLock<eframe::egui::Context>,
+    /// the `Handover` was dropped: the thread of the socket ends
+    closed: AtomicBool,
+}
 
 /// What the running Shale listens to: the paths that later starts handed over, one list per start.
 pub struct Handover {
     rx: Receiver<Vec<PathBuf>>,
     /// the pings of the native host: a clip was stored in the spool (CLIP-067)
     clips: Receiver<()>,
-    /// set by the window on its first frame, so a message can wake it
-    wake: Arc<OnceLock<eframe::egui::Context>>,
+    shared: Arc<Shared>,
+    /// where the socket is, so that the end of this value can wake the thread that waits on it
+    dir: PathBuf,
+    /// the thread that accepts connections
+    thread: Option<std::thread::JoinHandle<()>>,
 }
 
 impl Handover {
@@ -88,76 +110,183 @@ impl Handover {
 
     /// Give the listener the window to wake.
     pub fn attach(&self, ctx: &eframe::egui::Context) {
-        let _ = self.wake.set(ctx.clone());
+        let _ = self.shared.wake.set(ctx.clone());
+    }
+
+    /// Say which vault is open (`None`: none), for the commands that ask (`shale/hello`, CLI-004).
+    pub fn set_vault(&self, vault: Option<&Path>) {
+        let mut open = self.shared.vault.lock().unwrap_or_else(PoisonError::into_inner);
+        if open.as_deref() != vault {
+            *open = vault.map(Path::to_path_buf);
+        }
     }
 }
 
-/// A secret for this run: eight random words from the system-seeded hasher, no dependency needed.
-fn secret() -> String {
-    use std::hash::{BuildHasher, Hasher};
-    (0..4).map(|_| format!("{:016x}", std::collections::hash_map::RandomState::new().build_hasher().finish())).collect()
+impl Drop for Handover {
+    fn drop(&mut self) {
+        self.shared.closed.store(true, Ordering::SeqCst);
+        // the thread waits for a connection: this one lets it see that it is over, and the socket is closed when this ends
+        if let Some(thread) = self.thread.take() {
+            for _ in 0..20 {
+                let _ = socket::connect(&self.dir, Duration::from_millis(100));
+                if thread.is_finished() {
+                    let _ = thread.join();
+                    return;
+                }
+                std::thread::sleep(Duration::from_millis(5));
+            }
+        }
+    }
+}
+
+/// What the threads of the socket send to the window.
+#[derive(Clone)]
+struct Outbox {
+    paths: Sender<Vec<PathBuf>>,
+    clips: Sender<()>,
+    shared: Arc<Shared>,
 }
 
 /// Start listening in `dir` (the owner calls this once, after it took the lock).
 pub fn listen(dir: &Path) -> std::io::Result<Handover> {
-    let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0))?;
-    let port = listener.local_addr()?.port();
-    let token = secret();
-    crate::fsutil::write_atomic_private(&dir.join(HANDOVER_FILE), format!("{port}\n{token}\n").as_bytes())?;
-    let (tx, rx) = channel();
+    let mut listener = socket::bind(dir)?;
+    let (paths, rx) = channel();
     let (clips_tx, clips) = channel();
-    let wake: Arc<OnceLock<eframe::egui::Context>> = Arc::new(OnceLock::new());
-    let wake_in = wake.clone();
-    std::thread::spawn(move || {
-        for stream in listener.incoming().flatten() {
-            if let Some(message) = read_message(stream, &token) {
-                let sent = match message {
-                    Incoming::Paths(paths) => tx.send(paths).is_ok(),
-                    Incoming::Clips => clips_tx.send(()).is_ok(),
-                };
-                if !sent {
-                    return;
+    let shared = Arc::new(Shared::default());
+    let outbox = Outbox { paths, clips: clips_tx, shared: shared.clone() };
+    let thread = std::thread::spawn(move || {
+        let live = Arc::new(AtomicUsize::new(0));
+        while !outbox.shared.closed.load(Ordering::SeqCst) {
+            match listener.accept() {
+                Ok(Some(stream)) => {
+                    if live.fetch_add(1, Ordering::SeqCst) >= MAX_CONNECTIONS {
+                        live.fetch_sub(1, Ordering::SeqCst);
+                        continue;
+                    }
+                    let (outbox, live) = (outbox.clone(), live.clone());
+                    std::thread::spawn(move || {
+                        serve(stream, &outbox);
+                        live.fetch_sub(1, Ordering::SeqCst);
+                    });
                 }
-                if let Some(ctx) = wake_in.get() {
-                    ctx.request_repaint();
-                }
+                // a connection of another user
+                Ok(None) => {}
+                Err(_) => std::thread::sleep(Duration::from_millis(100)),
             }
         }
     });
-    Ok(Handover { rx, clips, wake })
+    Ok(Handover { rx, clips, shared, dir: dir.to_path_buf(), thread: Some(thread) })
 }
 
-/// What a message says.
-enum Incoming {
-    /// the paths a later start hands over (DATA-015)
-    Paths(Vec<PathBuf>),
-    /// the native host stored a clip in the spool (CLIP-067)
-    Clips,
+/// One connection: lines of JSON-RPC until it ends, is too slow or sends what is not (CLI-016).
+fn serve(stream: socket::Stream, outbox: &Outbox) {
+    let mut reader = BufReader::new(stream);
+    if reader.get_mut().set_read_timeout(Some(READ_TIMEOUT)).is_err() {
+        return;
+    }
+    while let Some(line) = read_line(&mut reader) {
+        match outbox.handle(&line) {
+            Reply::Drop => return,
+            Reply::Nothing => {}
+            Reply::Send(v) => {
+                if reader.get_mut().write_all(format!("{v}\n").as_bytes()).is_err() {
+                    return;
+                }
+            }
+        }
+    }
 }
 
-/// One message: a line of JSON `{"token": …, "paths": […]}`, or `{"token": …, "clips": true}` from the native
-/// host. Anything else (wrong secret, too long, too slow, not JSON) is dropped without an answer.
-fn read_message(mut stream: TcpStream, token: &str) -> Option<Incoming> {
-    stream.set_read_timeout(Some(Duration::from_secs(2))).ok()?;
-    let mut line = String::new();
-    BufReader::new((&stream).take(MAX_MESSAGE)).read_line(&mut line).ok()?;
-    let v: serde_json::Value = serde_json::from_str(&line).ok()?;
-    if v.get("token")?.as_str()? != token {
+/// The next line without its end, `None` at the end of the connection, when it is slower than
+/// the read timeout, or when the line is longer than [`MAX_LINE`] or not text.
+fn read_line(reader: &mut impl BufRead) -> Option<String> {
+    let mut line = Vec::new();
+    reader.by_ref().take(MAX_LINE as u64 + 1).read_until(b'\n', &mut line).ok()?;
+    if line.pop() != Some(b'\n') {
         return None;
     }
-    let message = if v.get("clips").and_then(serde_json::Value::as_bool) == Some(true) { Incoming::Clips } else { Incoming::Paths(v.get("paths")?.as_array()?.iter().filter_map(|p| p.as_str().map(PathBuf::from)).collect()) };
-    stream.write_all(b"ok\n").ok()?;
-    Some(message)
+    String::from_utf8(line).ok()
+}
+
+/// What to do after a line.
+enum Reply {
+    /// close the connection without an answer
+    Drop,
+    /// a notification: no answer
+    Nothing,
+    Send(serde_json::Value),
+}
+
+impl Outbox {
+    fn handle(&self, line: &str) -> Reply {
+        let Ok(request) = serde_json::from_str::<serde_json::Value>(line) else { return Reply::Drop };
+        let (Some("2.0"), Some(method)) = (request.get("jsonrpc").and_then(serde_json::Value::as_str), request.get("method").and_then(serde_json::Value::as_str)) else { return Reply::Drop };
+        let result = self.call(method, request.get("params"));
+        let Some(id) = request.get("id") else { return Reply::Nothing };
+        Reply::Send(match result {
+            Ok(result) => serde_json::json!({ "jsonrpc": "2.0", "id": id, "result": result }),
+            Err((code, message)) => serde_json::json!({ "jsonrpc": "2.0", "id": id, "error": { "code": code, "message": message } }),
+        })
+    }
+
+    fn call(&self, method: &str, params: Option<&serde_json::Value>) -> Result<serde_json::Value, (i64, &'static str)> {
+        let sent = match method {
+            "shale/hello" => {
+                let vault = self.shared.vault.lock().unwrap_or_else(PoisonError::into_inner).clone();
+                return Ok(serde_json::json!({ "protocol": PROTOCOL, "version": crate::update::CURRENT, "vault": vault }));
+            }
+            "window/open" => {
+                let paths = params.and_then(|p| p.get("paths")).and_then(serde_json::Value::as_array).ok_or((-32602, "paths must be a list of strings"))?;
+                self.paths.send(paths.iter().filter_map(|p| p.as_str().map(PathBuf::from)).collect()).is_ok()
+            }
+            "clips/notify" => self.clips.send(()).is_ok(),
+            _ => return Err((-32601, "method not found")),
+        };
+        if !sent {
+            return Err((-32000, "the window is closing"));
+        }
+        if let Some(ctx) = self.shared.wake.get() {
+            ctx.request_repaint();
+        }
+        Ok(serde_json::json!({ "ok": true }))
+    }
+}
+
+/// Why a call did not get its answer.
+#[derive(Debug, PartialEq, Eq)]
+pub enum CallError {
+    /// nobody listens: no Shale runs (or it is another user's)
+    NotRunning,
+    /// the other end answered with an error, or not at all, or not in the protocol
+    Failed(String),
+}
+
+/// What `shale/hello` tells about the running Shale (CLI-016).
+#[derive(Debug, PartialEq, Eq)]
+pub struct Running {
+    pub protocol: u32,
+    pub version: String,
+    /// the vault the window has open
+    pub vault: Option<PathBuf>,
+}
+
+/// Ask the Shale of `dir` who it is.
+pub fn hello(dir: &Path) -> Result<Running, CallError> {
+    let v = call(dir, "shale/hello", serde_json::json!({}), HAND_OVER_WAIT)?;
+    let (Some(protocol), Some(version)) = (v.get("protocol").and_then(serde_json::Value::as_u64), v.get("version").and_then(serde_json::Value::as_str)) else {
+        return Err(CallError::Failed("the answer of Shale is not understood".into()));
+    };
+    Ok(Running { protocol: u32::try_from(protocol).unwrap_or(u32::MAX), version: version.to_string(), vault: v.get("vault").and_then(serde_json::Value::as_str).map(PathBuf::from) })
 }
 
 /// Hand `paths` (made absolute here, the other Shale has another working folder) to the Shale
 /// that runs. `true` when it took them. Tries for a moment: the first Shale may not have opened
-/// its socket yet, and a file left by a crash names a port nobody listens on.
+/// its socket yet, and a socket left by a crash has nobody behind it.
 pub fn hand_over(dir: &Path, paths: &[PathBuf]) -> bool {
     let paths: Vec<String> = paths.iter().map(|p| std::path::absolute(p).unwrap_or_else(|_| p.clone()).to_string_lossy().into_owned()).collect();
     let start = Instant::now();
     loop {
-        if try_hand_over(dir, &paths) {
+        if call(dir, "window/open", serde_json::json!({ "paths": paths }), HAND_OVER_WAIT).is_ok() {
             return true;
         }
         if start.elapsed() >= REACH {
@@ -167,15 +296,12 @@ pub fn hand_over(dir: &Path, paths: &[PathBuf]) -> bool {
     }
 }
 
-fn try_hand_over(dir: &Path, paths: &[String]) -> bool {
-    try_send(dir, &|token| serde_json::json!({ "token": token, "paths": paths }), HAND_OVER_WAIT)
-}
-
-/// Tell the running Shale that a clip waits in the spool (CLIP-067), by the same way a second start hands over its
-/// paths: one try, quickly (the native host must answer its browser at once), `true` when it was told. A Shale
-/// that is not running, or does not answer, is not an error: it finds the clip at its next look at the spool.
+/// Tell the running Shale that a clip waits in the spool (CLIP-067), by the same socket a second start
+/// hands over its paths on: one try, quickly (the native host must answer its browser at once), `true`
+/// when it was told. A Shale that is not running, or does not answer, is not an error: it finds the
+/// clip at its next look at the spool.
 pub fn ping_clips(dir: &Path) -> bool {
-    try_send(dir, &|token| serde_json::json!({ "token": token, "clips": true }), PING_WAIT)
+    call(dir, "clips/notify", serde_json::json!({}), PING_WAIT).is_ok()
 }
 
 /// How long one try waits to connect and for the answer: (connect, answer).
@@ -183,20 +309,19 @@ type Wait = (Duration, Duration);
 const HAND_OVER_WAIT: Wait = (Duration::from_secs(1), Duration::from_secs(2));
 const PING_WAIT: Wait = (Duration::from_millis(300), Duration::from_millis(500));
 
-/// One try to send the message that `make` builds from the secret of the running Shale to its socket.
-fn try_send(dir: &Path, make: &dyn Fn(&str) -> serde_json::Value, wait: Wait) -> bool {
-    let Ok(text) = crate::fsutil::read_to_string(dir.join(HANDOVER_FILE)) else { return false };
-    let mut lines = text.lines();
-    let (Some(Ok(port)), Some(token)) = (lines.next().map(str::parse::<u16>), lines.next()) else { return false };
-    let addr = SocketAddr::from((Ipv4Addr::LOCALHOST, port));
-    let Ok(mut stream) = TcpStream::connect_timeout(&addr, wait.0) else { return false };
-    let _ = stream.set_read_timeout(Some(wait.1));
-    let msg = make(token).to_string();
-    if stream.write_all(format!("{msg}\n").as_bytes()).is_err() {
-        return false;
+/// One request to the socket of the running Shale and its answer.
+fn call(dir: &Path, method: &str, params: serde_json::Value, wait: Wait) -> Result<serde_json::Value, CallError> {
+    let mut stream = socket::connect(dir, wait.0).map_err(|e| if e.kind() == std::io::ErrorKind::PermissionDenied { CallError::Failed(e.to_string()) } else { CallError::NotRunning })?;
+    let failed = |e: std::io::Error| CallError::Failed(e.to_string());
+    stream.set_read_timeout(Some(wait.1)).map_err(failed)?;
+    let request = serde_json::json!({ "jsonrpc": "2.0", "id": 1, "method": method, "params": params });
+    stream.write_all(format!("{request}\n").as_bytes()).map_err(failed)?;
+    let line = read_line(&mut BufReader::new(stream)).ok_or_else(|| CallError::Failed("Shale did not answer".into()))?;
+    let mut answer: serde_json::Value = serde_json::from_str(&line).map_err(|e| CallError::Failed(format!("the answer of Shale is not understood: {e}")))?;
+    if let Some(e) = answer.get("error") {
+        return Err(CallError::Failed(e.get("message").and_then(serde_json::Value::as_str).unwrap_or("an error").to_string()));
     }
-    let mut answer = String::new();
-    BufReader::new(&stream).read_line(&mut answer).is_ok() && answer.trim() == "ok"
+    answer.get_mut("result").map(serde_json::Value::take).ok_or_else(|| CallError::Failed("the answer of Shale has no result".into()))
 }
 
 pub const ALREADY_RUNNING: &str = "Shale is already running. Only one Shale can run at a time, so that mail is never sent twice and settings are not overwritten. Switch to the window that is open.";
@@ -335,6 +460,31 @@ mod tests {
         }
     }
 
+    /// A connection to the socket of `dir` that talks lines, for what the client functions do not send.
+    struct Raw(BufReader<socket::Stream>);
+
+    impl Raw {
+        fn new(dir: &Path) -> Raw {
+            Raw::try_new(dir, Duration::from_secs(1)).expect("a connection")
+        }
+
+        fn try_new(dir: &Path, wait: Duration) -> Option<Raw> {
+            let mut s = socket::connect(dir, wait).ok()?;
+            s.set_read_timeout(Some(Duration::from_secs(10))).unwrap();
+            Some(Raw(BufReader::new(s)))
+        }
+
+        fn send(&mut self, line: &str) {
+            // (a connection that was closed on us refuses the write: the missing answer says it)
+            let _ = self.0.get_mut().write_all(format!("{line}\n").as_bytes());
+        }
+
+        /// The next answer, `None` when the connection was closed without one.
+        fn answer(&mut self) -> Option<serde_json::Value> {
+            read_line(&mut self.0).map(|l| serde_json::from_str(&l).unwrap())
+        }
+    }
+
     // spec: DATA-015
     #[test]
     fn a_second_start_hands_its_paths_to_the_running_one_in_order() {
@@ -356,47 +506,176 @@ mod tests {
     #[test]
     fn a_relative_path_is_made_absolute_by_the_sender() {
         let dir = new_dir();
-        let _h = listen(&dir).unwrap_or_else(|_| {
-            std::fs::create_dir_all(&dir).unwrap();
-            listen(&dir).unwrap()
-        });
+        let h = listen(&dir).unwrap();
         assert!(hand_over(&dir, &[PathBuf::from("notes/x.md")]));
-        let got = wait_for(&_h);
+        let got = wait_for(&h);
         assert!(got[0][0].is_absolute() && got[0][0].ends_with("notes/x.md"), "{got:?}");
     }
 
-    // spec: DATA-015
+    // spec: DATA-015, CLIP-067
     #[test]
-    fn a_message_with_the_wrong_secret_or_garbage_is_dropped() {
+    fn a_ping_of_the_native_host_reaches_the_window_once() {
         let dir = new_dir();
-        std::fs::create_dir_all(&dir).unwrap();
         let h = listen(&dir).unwrap();
-        let port: u16 = std::fs::read_to_string(dir.join(HANDOVER_FILE)).unwrap().lines().next().unwrap().parse().unwrap();
-        for msg in ["{\"token\":\"nope\",\"paths\":[\"/x\"]}\n", "not json\n", "{\"paths\":[\"/x\"]}\n"] {
-            let mut s = TcpStream::connect((Ipv4Addr::LOCALHOST, port)).unwrap();
-            s.write_all(msg.as_bytes()).unwrap();
-            let mut answer = String::new();
-            BufReader::new(&s).read_line(&mut answer).unwrap();
-            assert_eq!(answer, "", "no answer for {msg:?}");
+        assert!(!h.take_clips());
+        assert!(ping_clips(&dir));
+        let t = Instant::now();
+        while !h.take_clips() {
+            assert!(t.elapsed() < Duration::from_secs(3), "the ping arrived");
+            std::thread::sleep(Duration::from_millis(5));
         }
+        assert!(!h.take_clips(), "once");
+        assert!(h.take().is_empty(), "a ping is no hand-over");
+    }
+
+    // spec: CLI-016
+    #[test]
+    fn cli_016_hello_tells_the_protocol_the_version_and_the_open_vault() {
+        let dir = new_dir();
+        let h = listen(&dir).unwrap();
+        let none = hello(&dir).unwrap();
+        assert_eq!((none.protocol, none.version.as_str(), none.vault.clone()), (PROTOCOL, crate::update::CURRENT, None));
+        let vault = std::path::absolute("/some/vault").unwrap();
+        h.set_vault(Some(&vault));
+        assert_eq!(hello(&dir).unwrap().vault, Some(vault));
+        h.set_vault(None);
+        assert_eq!(hello(&dir).unwrap().vault, None);
+    }
+
+    // spec: CLI-016
+    #[test]
+    fn cli_016_requests_are_answered_in_order_on_one_connection_and_a_notification_gets_no_answer() {
+        let dir = new_dir();
+        let _h = listen(&dir).unwrap();
+        let mut c = Raw::new(&dir);
+        c.send(r#"{"jsonrpc":"2.0","id":7,"method":"shale/hello"}"#);
+        c.send(r#"{"jsonrpc":"2.0","method":"clips/notify"}"#);
+        c.send(r#"{"jsonrpc":"2.0","id":"x","method":"nope"}"#);
+        c.send(r#"{"jsonrpc":"2.0","id":9,"method":"window/open","params":{"paths":"not a list"}}"#);
+        let a = c.answer().unwrap();
+        assert_eq!((&a["id"], &a["result"]["protocol"]), (&7.into(), &PROTOCOL.into()));
+        let a = c.answer().unwrap();
+        assert_eq!((&a["id"], &a["error"]["code"]), (&"x".into(), &(-32601).into()));
+        let a = c.answer().unwrap();
+        assert_eq!((&a["id"], &a["error"]["code"]), (&9.into(), &(-32602).into()));
+    }
+
+    // spec: CLI-016
+    #[test]
+    fn cli_016_a_line_that_is_not_json_rpc_closes_the_connection_without_an_answer() {
+        let dir = new_dir();
+        let h = listen(&dir).unwrap();
+        for line in ["not json", r#"{"paths":["/x"]}"#, r#"{"jsonrpc":"1.0","id":1,"method":"clips/notify"}"#, r#"{"jsonrpc":"2.0","id":1}"#, r#"[1,2]"#] {
+            let mut c = Raw::new(&dir);
+            c.send(line);
+            assert_eq!(c.answer(), None, "no answer for {line}");
+        }
+        assert!(h.take().is_empty() && !h.take_clips(), "nothing reached the window");
+    }
+
+    // spec: CLI-016
+    #[test]
+    fn cli_016_a_line_over_64_kib_is_dropped_and_one_of_that_size_is_taken() {
+        let dir = new_dir();
+        let h = listen(&dir).unwrap();
+        // the longest line: exactly MAX_LINE bytes of JSON
+        let head = r#"{"jsonrpc":"2.0","id":1,"method":"window/open","params":{"paths":["/x"],"pad":""#;
+        let tail = r#""}}"#;
+        let pad = "p".repeat(MAX_LINE - head.len() - tail.len());
+        let mut c = Raw::new(&dir);
+        c.send(&format!("{head}{pad}{tail}"));
+        assert_eq!(c.answer().unwrap()["result"]["ok"], true);
+        assert_eq!(wait_for(&h).len(), 1);
+        // one byte more
+        let mut c = Raw::new(&dir);
+        c.send(&format!("{head}{pad}p{tail}"));
+        assert_eq!(c.answer(), None);
         assert!(h.take().is_empty());
+    }
+
+    // spec: CLI-016
+    #[test]
+    fn cli_016_a_connection_that_sends_nothing_is_closed_after_the_read_timeout() {
+        let dir = new_dir();
+        let _h = listen(&dir).unwrap();
+        let mut c = Raw::new(&dir);
+        let t = Instant::now();
+        assert_eq!(c.answer(), None, "closed without an answer");
+        assert!(t.elapsed() >= READ_TIMEOUT - Duration::from_millis(500) && t.elapsed() < READ_TIMEOUT + Duration::from_secs(3), "{:?}", t.elapsed());
+    }
+
+    // spec: CLI-016
+    #[test]
+    fn cli_016_a_ninth_connection_is_refused_and_one_is_free_again_when_another_ends() {
+        let dir = new_dir();
+        let _h = listen(&dir).unwrap();
+        let hello = r#"{"jsonrpc":"2.0","id":1,"method":"shale/hello"}"#;
+        let mut held: Vec<Raw> = (0..MAX_CONNECTIONS).map(|_| Raw::new(&dir)).collect();
+        // every one of them is served (the answer proves the thread runs)
+        for c in &mut held {
+            c.send(hello);
+            assert!(c.answer().is_some());
+        }
+        let served = |dir: &Path| {
+            Raw::try_new(dir, Duration::from_millis(300)).is_some_and(|mut c| {
+                c.send(hello);
+                c.answer().is_some()
+            })
+        };
+        // the ninth is closed without an answer (or, with a pipe, finds no instance to connect to)
+        assert!(!served(&dir), "a ninth connection is not served");
+        held.pop();
+        let t = Instant::now();
+        while !served(&dir) {
+            assert!(t.elapsed() < Duration::from_secs(3), "a place came free");
+            std::thread::sleep(Duration::from_millis(20));
+        }
     }
 
     // spec: DATA-015
     #[test]
-    fn a_port_file_nobody_listens_to_means_the_hand_over_fails() {
+    fn a_data_folder_nobody_listens_in_means_the_hand_over_fails_and_a_leftover_socket_too() {
         let dir = new_dir();
         std::fs::create_dir_all(&dir).unwrap();
-        // nothing at all
-        assert!(!try_hand_over(&dir, &[]));
-        // a crashed Shale's file: a port that is free now
-        // (held closed, not a released port that a parallel test could be handed, #659)
-        let free = crate::calendar::dav::tests::closed_port();
-        std::fs::write(dir.join(HANDOVER_FILE), format!("{}\nsecret\n", free.port)).unwrap();
-        assert!(!try_hand_over(&dir, &[]));
-        drop(free);
-        std::fs::write(dir.join(HANDOVER_FILE), "garbage").unwrap();
-        assert!(!try_hand_over(&dir, &[]));
+        assert_eq!(hello(&dir), Err(CallError::NotRunning));
+        assert!(!ping_clips(&dir));
+        // what a crash leaves: the socket of a Shale that is gone
+        drop(listen(&dir).unwrap());
+        let t = Instant::now();
+        assert_eq!(hello(&dir), Err(CallError::NotRunning));
+        assert!(!ping_clips(&dir));
+        assert!(t.elapsed() < Duration::from_secs(2), "the host must not make its browser wait");
+    }
+
+    // spec: CLI-017
+    #[test]
+    fn cli_017_no_method_takes_or_gives_a_secret_and_there_is_no_file_with_one() {
+        let dir = new_dir();
+        let h = listen(&dir).unwrap();
+        h.set_vault(Some(Path::new("/v")));
+        let mut c = Raw::new(&dir);
+        c.send(r#"{"jsonrpc":"2.0","id":1,"method":"shale/hello"}"#);
+        let keys = |a: &serde_json::Value| -> Vec<String> {
+            let mut k: Vec<String> = a["result"].as_object().unwrap().keys().cloned().collect();
+            k.sort();
+            k
+        };
+        assert_eq!(keys(&c.answer().unwrap()), ["protocol", "vault", "version"]);
+        // a token in the parameters is not looked at, and no method answers with more than it did
+        c.send(r#"{"jsonrpc":"2.0","id":2,"method":"window/open","params":{"paths":[],"token":"x"}}"#);
+        assert_eq!(keys(&c.answer().unwrap()), ["ok"]);
+        c.send(r#"{"jsonrpc":"2.0","id":3,"method":"clips/notify","params":{"token":"x"}}"#);
+        assert_eq!(keys(&c.answer().unwrap()), ["ok"]);
+        let names: Vec<String> = std::fs::read_dir(&dir).unwrap().flatten().map(|e| e.file_name().to_string_lossy().into_owned()).collect();
+        assert!(names.iter().all(|n| n == "ctl.sock"), "the folder holds the socket and nothing else: {names:?}");
+    }
+
+    // spec: DATA-015
+    #[test]
+    fn no_file_of_a_port_or_a_secret_is_made() {
+        let dir = new_dir();
+        let _h = listen(&dir).unwrap();
+        assert!(!dir.join("instance.port").exists());
     }
 
     // spec: DATA-012
