@@ -61,9 +61,19 @@ not contain `tex_env`, so the `tex_env` suite that `scripts/land.sh` runs never 
 ## Results
 
 Written to `target/tex-catalogue-out/`: `summary.md` (set, kind, ok or fail, pages, first error) and, per set,
-`<kind>.pdf`, `<kind>.tex`, `<kind>.log-tail.txt`, `<kind>-1.png` to `-3.png` (first pages at 50 dpi, when
+`<kind>.pdf`, `<kind>.tex`, `<kind>.log-tail.txt`, `<kind>-1.png` to `-3.png` (and the same with `.required` and `.starter` after the kind) (first pages at 50 dpi, when
 `pdftoppm` is installed) and `reference-1.png`. The test fails only when a set with `expect = "pass"` fails in some kind;
 sets with `expect = "known-fail"` are reported.
+
+**Only the required fields** (TEX-100, #768, #769): every kind is exported a second time with a note that has a title and an
+author in its front matter (no subtitle, no date) and only the kind's `required` fields set, so that every optional
+field is empty (`<kind>.required.pdf`, row `required` of `summary.md`). That export fails for a set with `expect = "pass"`
+when LuaLaTeX stops or a page of the first six has a template's own error text for an empty field (`not specified`,
+`required!`), a label the checks know to be lone (`Thema B`) or a year that is neither this one nor the next. The rule for
+an adapter: an optional field left empty prints no error text, no lone label and no dangling separator; a field the template
+cannot do without is `required = true`; no default is a year; links have no frames (`hidelinks`) unless the template
+colours them; no blank page after a cover unless the template's print layout asks for it (the HsH thesis keeps the blank back
+side of its title page).
 
 The sample note is `SAMPLE_NOTE` of `src/pdf/tex/catalogue_tests.rs`; the fields of a kind that its front
 matter (title, subtitle, author, date) does not give are filled with the first of their `choices` (TEX-065), else with

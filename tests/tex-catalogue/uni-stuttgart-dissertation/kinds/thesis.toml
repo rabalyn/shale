@@ -1,11 +1,12 @@
 # Universität Stuttgart, dissertation template: scrbook with ustutt-titlepage.sty (one-argument setters, \maketitle redefined, German title page text).
-# # is a \chapter.
+# # is a \chapter. The title page ends with \cleardoublepage, which leaves a blank page after it; \maketitle is wrapped so that it does not.
 name = "Dissertation"
 description = "Dissertation der Universität Stuttgart (scrbook, ustutt-titlepage)"
 mapping = "book"
 class = "scrbook"
-options = ["fontsize=11pt", "numbers=noenddot", "{language}", "bibliography=totoc", "captions=tableheading", "listof=totoc"]
-preamble = ["\\usepackage{xspace}", "\\usepackage{setspace}", "\\usepackage{babel}", "\\usepackage{ustutt-titlepage}"]
+before_class = ["\\PassOptionsToPackage{hidelinks}{hyperref}"]
+options = ["fontsize=11pt", "numbers=noenddot", "{language}", "bibliography=totoc", "captions=tableheading", "listof=totoc", "twoside=false"]
+preamble = ["\\usepackage{xspace}", "\\usepackage{setspace}", "\\usepackage{babel}", "\\usepackage{ustutt-titlepage}", "\\let\\ustuttMakeTitle\\maketitle\\renewcommand{\\maketitle}{{\\let\\cleardoublepage\\clearpage\\ustuttMakeTitle}}"]
 
 [[fields]]
 key = "title"
@@ -23,16 +24,19 @@ required = true
 key = "birthplace"
 label = "Geburtsort"
 command = "placeofbirth"
+required = true
 
 [[fields]]
 key = "faculty"
 label = "Fakultät"
 command = "faculty"
+required = true
 
 [[fields]]
 key = "department"
 label = "Institut / Abteilung"
 command = "department"
+required = true
 
 [[fields]]
 key = "degree"
@@ -43,16 +47,19 @@ command = "degree"
 key = "reviewer"
 label = "Hauptberichter:in"
 command = "firstexaminer"
+required = true
 
 [[fields]]
 key = "second_reviewer"
 label = "Mitberichter:in"
 command = "secondexaminer"
+required = true
 
 [[fields]]
 key = "examdate"
 label = "Tag der mündlichen Prüfung"
 command = "dateofexamination"
+required = true
 
 [[fields]]
 key = "keywords"

@@ -9,6 +9,8 @@ class = "tudaposter"
 options = ["{language}", "accentcolor={accent}", "paper=a4", "type=announcement", "footer=true"]
 preamble = ["\\usepackage[{language}]{babel}", "\\usepackage[autostyle]{csquotes}"]
 logo = true
+max_words = 250
+max_pages = 1
 
 [[fields]]
 key = "title"

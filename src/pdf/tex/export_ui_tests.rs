@@ -387,14 +387,14 @@ fn without_a_tex_the_status_says_so_and_export_is_off_while_looking_it_is_off_to
     assert_eq!(dialog(&t).engine, ExportEngine::Builtin, "the built-in export was the last");
 }
 
-// spec: TEX-016, TEX-007
+// spec: TEX-016, TEX-007, TEX-092
 #[test]
 fn the_logo_warning_is_shown_while_the_set_has_no_logo() {
     let mut t = T::new("dlg-logo", usable());
     put_set(&t);
     open_on(&mut t, "Plan.md", "# Plan\n");
     click(&mut t, "engine:latex");
-    assert!(has(&t, "logo-warning") && t.shows("The set's logo is missing"), "{:?}", t.painted());
+    assert!(has(&t, "logo-warning") && t.shows("The set's logo is missing") && t.shows("flat grey rectangle") && t.shows("Choose logo…"), "{:?}", t.painted());
     // a logo in the slot: no warning
     std::fs::create_dir_all(t.dir.join("templates/tex/tuda/logo")).unwrap();
     std::fs::write(t.dir.join("templates/tex/tuda/logo/mylogo.pdf"), super::sets::placeholder_logo_pdf()).unwrap();
@@ -965,6 +965,55 @@ fn tex_064_the_kind_list_marks_the_kinds_by_how_the_note_fits_and_opens_on_the_o
     click(&mut t, "engine:latex");
     click(&mut t, "kind");
     assert!(!t.shows("\u{2713}") && !t.shows("\u{26a0}"), "{:?}", t.painted());
+}
+
+// spec: TEX-091
+#[test]
+fn tex_091_the_dialog_names_the_fields_that_still_hold_a_placeholder_and_export_stays_possible() {
+    let mut t = T::new("dlg-placeholder", usable());
+    put_fit_set(&t);
+    open_on(&mut t, "Work.md", "---\nlatex-template: hs/thesis\ntitle: <Title>\nauthor: <Author (the name)>\n---\n# One\n");
+    assert!(has(&t, "placeholders") && t.shows("Still a placeholder: title, author."), "{:?}", t.painted());
+    let tex = dialog(&t).tex.as_ref().unwrap();
+    assert_eq!(tex.placeholder_fields(), ["title", "author"]);
+    assert!(tex.can_export(&t.app.busy), "a placeholder warns, it does not block");
+    // the kind marks it missing (TEX-063)
+    assert!(t.shows("\u{26a0} Thesis"), "{:?}", t.painted());
+    // typing the value into its box takes it off the line
+    dialog_mut(&mut t).tex.as_mut().unwrap().values.insert("title".into(), "Real".into());
+    t.hl.frames(&mut t.app, 2);
+    assert!(t.shows("Still a placeholder: author."), "{:?}", t.painted());
+    // a note with every value has no line
+    open_on(&mut t, "Done.md", "---\nlatex-template: hs/thesis\ntitle: T\nauthor: A\n---\n# One\n");
+    assert!(!has(&t, "placeholders") && !t.shows("Still a placeholder"), "{:?}", t.painted());
+}
+
+// spec: TEX-093
+#[test]
+fn tex_093_the_dialog_says_when_the_note_is_too_long_for_the_kind() {
+    let mut t = T::new("dlg-toolong", usable());
+    let kind = "name = \"Poster\"\nmapping = \"poster\"\nclass = \"my\"\nmax_words = 6\n[[fields]]\nkey = \"title\"\ncommand = \"title\"\n";
+    super::sets_tests::make_set(&t.dir, "hs", super::sets_tests::META, &[("poster", kind)]);
+    open_on(&mut t, "Short.md", "---\nlatex-template: hs/poster\ntitle: T\n---\none two three\n");
+    assert!(!has(&t, "too-long") && t.shows("\u{2605} Poster"), "{:?}", t.painted());
+    open_on(&mut t, "Long.md", "---\nlatex-template: hs/poster\ntitle: T\n---\none two three four five six seven eight\n");
+    assert!(has(&t, "too-long") && t.shows("The note has 8 words, too long for this kind"), "{:?}", t.painted());
+    assert!(t.shows("\u{26a0} Poster"));
+    assert!(dialog(&t).tex.as_ref().unwrap().can_export(&t.app.busy), "it warns, it does not block");
+}
+
+// spec: TEX-094
+#[test]
+fn tex_094_a_pdf_with_more_pages_than_the_kind_has_gets_a_warning() {
+    use super::dialog::{page_count, too_many_pages};
+    let one = super::sets::placeholder_logo_pdf();
+    assert_eq!(page_count(&one), Some(1));
+    assert_eq!(page_count(b"not a pdf"), None);
+    let said = too_many_pages(Some(12), 1).unwrap();
+    assert!(said.contains("12 pages") && said.contains("has 1") && said.contains("too long"), "{said}");
+    assert_eq!(too_many_pages(Some(1), 1), None, "as many as it has");
+    assert_eq!(too_many_pages(Some(30), 0), None, "a kind without a limit");
+    assert_eq!(too_many_pages(None, 1), None, "a PDF that cannot be read says nothing");
 }
 
 // spec: TEX-033

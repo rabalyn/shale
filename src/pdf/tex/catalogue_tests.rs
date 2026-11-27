@@ -56,6 +56,47 @@ pub(super) fn fill_fields(kind: &KindManifest) -> BTreeMap<String, String> {
         .collect()
 }
 
+/// The values of the fields of `kind` that the front matter does not give and that are required, and
+/// nothing else: every optional field stays empty and keeps only the default of the kind (TEX-100).
+pub(super) fn fill_required_fields(kind: &KindManifest) -> BTreeMap<String, String> {
+    let required: Vec<&str> = kind.fields.iter().filter(|f| f.required).map(|f| f.key.as_str()).collect();
+    fill_fields(kind).into_iter().filter(|(k, _)| required.contains(&k.as_str())).collect()
+}
+
+/// The sample note with only a title and an author in its front matter: no subtitle and no date (TEX-100).
+pub(super) fn required_note() -> String {
+    SAMPLE_NOTE.lines().filter(|l| !l.starts_with("subtitle:") && !l.starts_with("date:")).collect::<Vec<_>>().join("\n") + "\n"
+}
+
+/// What a page must not say when only the required fields are set (TEX-100): a template's own error
+/// text for a field left empty, a label with nothing after it, a year that is neither this one nor the next.
+/// `text` is the text of a page.
+pub(super) fn empty_field_problems(text: &str, this_year: u32) -> Vec<String> {
+    let flat: String = text.chars().filter(|c| !c.is_whitespace()).collect();
+    let mut found: Vec<String> = ["notspecified", "required!", "ThemaB"].iter().filter(|w| flat.contains(*w)).map(|w| format!("the text has {w:?}")).collect();
+    // a year that is neither this one nor the next (a degree date may roll over) was written into the adapter
+    for year in 2024..=2040u32 {
+        if year != this_year && year != this_year + 1 && flat.contains(&year.to_string()) {
+            found.push(format!("the text has the fixed year {year}"));
+        }
+    }
+    found
+}
+
+/// The current year (UTC), from the clock, without a date library.
+pub(super) fn current_year() -> u32 {
+    let days = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs() / 86_400).unwrap_or(0) as i64;
+    // civil-from-days (Howard Hinnant): the year of a day count since 1970-01-01
+    let z = days + 719_468;
+    let era = z.div_euclid(146_097);
+    let doe = z.rem_euclid(146_097);
+    let yoe = (doe - doe / 1460 + doe / 36_524 - doe / 146_096) / 365;
+    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
+    let mp = (5 * doy + 2) / 153;
+    let month = if mp < 10 { mp + 3 } else { mp - 9 };
+    (yoe + era * 400 + i64::from(month <= 2)) as u32
+}
+
 /// The `.bib` file of the sample note: the one of the sample thesis (`src/testdata/tex/thesis/`).
 pub(super) const SAMPLE_BIB: &str = include_str!("../../testdata/tex/thesis/refs.bib");
 
@@ -207,7 +248,16 @@ fn tex_062_the_files_next_to_the_starter_notes_are_found_for_the_vault_of_the_st
     assert!(starter_files(&dir.join("none")).is_empty());
 }
 
-// spec: TEX-061, TEX-063
+/// A starter with every placeholder value of its front matter (`key: <Label>`) filled in (TEX-090).
+pub(super) fn filled(text: &str) -> String {
+    let line = |l: &str| match l.split_once(": ") {
+        Some((key, value)) if super::fit::is_placeholder(value) => format!("{key}: Filled in"),
+        _ => l.to_string(),
+    };
+    text.lines().map(line).collect::<Vec<_>>().join("\n") + "\n"
+}
+
+// spec: TEX-061, TEX-063, TEX-090
 #[test]
 fn tex_061_every_starter_note_of_a_fixture_is_made_for_its_own_kind() {
     let root = fixtures_dir();
@@ -216,7 +266,8 @@ fn tex_061_every_starter_note_of_a_fixture_is_made_for_its_own_kind() {
         let set = read_set(&id, &root.join(&id)).unwrap();
         for (kind_id, text) in starters(&root.join(&id)) {
             let kind = &set.kinds.iter().find(|(k, _)| *k == kind_id).unwrap_or_else(|| panic!("{id}: starters/{kind_id}.md has no kind {kind_id}")).1;
-            assert_eq!(super::fit::fit(&text, &id, &kind_id, kind, &set.settings), super::fit::Fit::MadeFor, "{id}/{kind_id}: the starter is made for its kind");
+            // its placeholders are still to be filled in (TEX-090); filled in, it is made for its kind
+            assert_eq!(super::fit::fit(&filled(&text), &id, &kind_id, kind, &set.settings), super::fit::Fit::MadeFor, "{id}/{kind_id}: the starter is made for its kind");
             seen += 1;
         }
     }
@@ -337,4 +388,174 @@ fn tex_080_an_entry_that_is_broken_is_refused() {
 /// The 11 kinds of the TU Darmstadt entry, for tests of the writer, the sets and the dialogs.
 pub(super) fn tuda_kinds() -> &'static [(&'static str, &'static str)] {
     &catalogue::entry("tuda").unwrap().kinds
+}
+
+// spec: TEX-100
+#[test]
+fn tex_100_the_required_only_run_sets_only_the_required_fields_and_gives_no_subtitle_or_date() {
+    let kind = KindManifest::parse(
+        "name = \"x\"\nmapping = \"book\"\nclass = \"scrbook\"\n[[fields]]\nkey = \"title\"\ncommand = \"title\"\nrequired = true\n[[fields]]\nkey = \"betreuer\"\ncommand = \"Betreuer\"\nrequired = true\n[[fields]]\nkey = \"matr\"\ncommand = \"Matr\"\n[[fields]]\nkey = \"type\"\ncommand = \"Type\"\nchoices = [\"BA\", \"SA\"]\n",
+    )
+    .unwrap();
+    let filled = fill_required_fields(&kind);
+    assert_eq!(filled.keys().map(String::as_str).collect::<Vec<_>>(), vec!["betreuer"], "only the required field the front matter does not give");
+    let note = required_note();
+    assert!(note.contains("title: ") && note.contains("author: ") && !note.contains("subtitle:") && !note.contains("date:"));
+    assert!(note.contains("# Einleitung"), "the body is the sample's");
+}
+
+// spec: TEX-100
+#[test]
+fn tex_100_a_page_that_says_an_error_text_or_a_fixed_year_is_found() {
+    assert!(empty_field_problems("Master thesis, Hagenberg", 2026).is_empty());
+    assert_eq!(empty_field_problems("Place of study not specified!", 2026).len(), 1);
+    assert_eq!(empty_field_problems("Year of submission: 2029", 2026).len(), 1);
+    assert!(empty_field_problems("Year of submission: 2027", 2026).is_empty(), "the next year may come from a rolled-over date");
+    assert!(empty_field_problems("Year of submission: 2029", 2029).is_empty());
+    assert_eq!(empty_field_problems("Thema B:", 2026).len(), 1);
+    assert!((2026..2200).contains(&current_year()));
+}
+
+/// The kind `kind_id` of the fixture `id`, read from `tests/tex-catalogue/`.
+fn fixture_kind(id: &str, kind_id: &str) -> KindManifest {
+    let root = fixtures_dir();
+    read_set(id, &root.join(id)).unwrap().kinds.into_iter().find(|(k, _)| k == kind_id).unwrap_or_else(|| panic!("{id} has no kind {kind_id}")).1
+}
+
+// spec: TEX-101, TEX-102
+#[test]
+fn tex_101_no_kind_of_the_catalogue_has_a_default_that_is_a_year() {
+    let root = fixtures_dir();
+    let mut seen = 0;
+    for id in fixture_ids(&root) {
+        for (kind_id, kind) in read_set(&id, &root.join(&id)).unwrap().kinds {
+            for f in &kind.fields {
+                let chars: Vec<char> = f.default.chars().collect();
+                let year = chars.windows(4).any(|w| w.iter().all(char::is_ascii_digit) && (w[0] == '1' || w[0] == '2'));
+                assert!(!year, "{id}/{kind_id}: the default of {} ({:?}) has a fixed year", f.key, f.default);
+                seen += 1;
+            }
+        }
+    }
+    assert!(seen > 50, "the fields of every fixture were looked at");
+}
+
+// spec: TEX-101
+#[test]
+fn tex_101_the_fields_a_template_cannot_do_without_are_required() {
+    // the templates print an error text, a lone label or a broken sentence for each of these
+    let needed: &[(&str, &[&str])] = &[
+        ("hagenberg", &["programme", "place", "reviewer"]),
+        ("hsh-thesis", &["department", "programme"]),
+        ("mitthesis", &["department", "degree", "reviewer", "reviewer_title"]),
+        ("iodhbwm", &["course"]),
+        ("uni-stuttgart-dissertation", &["birthplace", "faculty", "department", "reviewer", "second_reviewer", "examdate"]),
+    ];
+    for (id, keys) in needed {
+        let kind = fixture_kind(id, "thesis");
+        for key in *keys {
+            let field = kind.fields.iter().find(|f| f.key == *key).unwrap_or_else(|| panic!("{id}: no field {key}"));
+            assert!(field.required, "{id}: {key} is required");
+        }
+    }
+    // and the ones that may stay empty are not
+    for (id, key) in [("hsh-thesis", "group"), ("hsh-thesis", "matrikelnummer"), ("mitthesis", "acceptor"), ("hagenberg", "subtitle")] {
+        let kind = fixture_kind(id, "thesis");
+        if let Some(field) = kind.fields.iter().find(|f| f.key == key) {
+            assert!(!field.required, "{id}: {key} may stay empty");
+        }
+    }
+}
+
+// spec: TEX-102
+#[test]
+fn tex_102_iodhbwm_has_a_subtitle_and_its_own_second_topic() {
+    let kind = fixture_kind("iodhbwm", "thesis");
+    let command = |key: &str| kind.fields.iter().find(|f| f.key == key).and_then(|f| f.command.clone());
+    assert_eq!(command("subtitle").as_deref(), Some("DhbwSubtitle"), "the subtitle follows the title");
+    assert_eq!(command("second_title").as_deref(), Some("DhbwSecondTitle"), "Thema B is a field of its own");
+}
+
+// spec: TEX-103
+#[test]
+fn tex_103_the_kinds_whose_class_loads_hyperref_without_options_hide_the_frames_of_links() {
+    for id in ["tudothesis", "scientific-thesis", "tudscr", "uni-stuttgart-dissertation"] {
+        let kind = fixture_kind(id, "thesis");
+        assert!(kind.before_class.iter().any(|l| l.contains("PassOptionsToPackage{hidelinks}{hyperref}")), "{id}: links have no frames");
+    }
+}
+
+// spec: TEX-104
+#[test]
+fn tex_104_the_wrappers_that_end_a_cover_with_a_blank_page_or_list_the_contents_in_themselves_say_otherwise() {
+    let wrapper = |id: &str, file: &str| std::fs::read_to_string(fixtures_dir().join(id).join("tex").join(file)).unwrap();
+    assert!(wrapper("scientific-thesis", "sthesis-shale.sty").contains("\\vskip 2cm"), "the affirmation is not pushed to a page of its own");
+    assert!(wrapper("kaobook", "kaobook-shale.sty").contains("\\unsettoc{toc}{totoc}"), "the contents are not listed in themselves");
+    assert!(wrapper("hagenberg", "hgb-shale.sty").contains("\\AtBeginDocument{\\frontmatter}"), "the affidavit is front matter");
+    let dissertation = fixture_kind("uni-stuttgart-dissertation", "thesis");
+    assert!(dissertation.preamble.iter().any(|l| l.contains("\\let\\cleardoublepage\\clearpage")), "no blank page after the title page");
+    assert!(!fixture_kind("mitthesis", "thesis").options.iter().any(|o| o == "twoside"), "MIT's thesis is one-sided");
+}
+
+// spec: TEX-106
+#[test]
+fn tex_106_the_hsh_thesis_wrapper_loads_the_latin_modern_fonts_as_opentype_so_that_the_sharp_s_prints() {
+    let wrapper = std::fs::read_to_string(fixtures_dir().join("hsh-thesis").join("tex").join("hsh-thesis.sty")).unwrap();
+    assert!(wrapper.contains("\\usepackage{fontspec}"), "fontspec is not loaded");
+    assert!(wrapper.contains("\\setmainfont{Latin Modern Roman}"), "the main font is T1's");
+    assert!(wrapper.contains("\\setsansfont{Latin Modern Sans}") && wrapper.contains("\\setmonofont{Latin Modern Mono}"), "the sans or mono font is T1's");
+}
+
+/// The manifest of the tuda kind `id`.
+fn tuda_kind(id: &str) -> (String, KindManifest) {
+    let text = tuda_kinds().iter().find(|(k, _)| *k == id).unwrap_or_else(|| panic!("tuda has no kind {id}")).1;
+    (text.to_string(), KindManifest::parse(text).unwrap_or_else(|e| panic!("{id}: {e}")))
+}
+
+// spec: TEX-093, TEX-094
+#[test]
+fn tex_093_the_one_page_kinds_of_tuda_have_limits_and_the_others_have_none() {
+    for (id, pages) in [("poster", 1), ("sciposter", 1), ("announcement", 1), ("leaflet", 2)] {
+        let (_, k) = tuda_kind(id);
+        assert!(k.max_words >= 100, "{id}: a word limit");
+        assert_eq!(k.max_pages, pages, "{id}");
+    }
+    for id in ["pub", "report", "exercise", "thesis", "phd", "beamer", "letter"] {
+        let (_, k) = tuda_kind(id);
+        assert_eq!((k.max_words, k.max_pages), (0, 0), "{id}: no limit");
+    }
+}
+
+// spec: TEX-095
+#[test]
+fn tex_095_the_contents_of_the_tuda_documents_with_sections_have_a_number_column_that_grows() {
+    for id in ["pub", "report", "exercise", "thesis", "phd"] {
+        let (_, k) = tuda_kind(id);
+        let line = k.preamble.iter().find(|l| l.contains("DeclareTOCStyleEntries[dynnumwidth]")).unwrap_or_else(|| panic!("{id}: dynnumwidth"));
+        assert!(line.contains("section,subsection,subsubsection"), "{id}: {line}");
+        assert_eq!(line.contains("chapter,"), k.mapping == Mapping::Book, "{id}: a chapter entry only where there are chapters");
+    }
+}
+
+// spec: TEX-096
+#[test]
+fn tex_096_the_doctoral_cover_follows_the_language_of_the_document() {
+    let (_, k) = tuda_kind("phd");
+    let joined = k.preamble.join("\n");
+    // only an English document gets the English cover: `{lang}` is `en` or `de` from the settings
+    assert!(joined.contains("\\str_if_eq:nnT {{lang}} {en}"), "{joined}");
+    assert!(joined.contains("cmd/maketitle/before") && joined.contains("\\bool_gset_false:N\\g__ptxcd_dr_bool") && joined.contains("cmd/maketitle/after") && joined.contains("Doctor~of~Natural~Sciences"), "{joined}");
+    let english = SetSettings { language: Language::En, ..SetSettings::default() };
+    let german = SetSettings { language: Language::De, ..SetSettings::default() };
+    let line = k.preamble.iter().find(|l| l.contains("str_if_eq")).unwrap();
+    assert!(k.preamble_lines(&english).iter().any(|l| l.contains("\\str_if_eq:nnT {en} {en}")), "{line}");
+    assert!(k.preamble_lines(&german).iter().any(|l| l.contains("\\str_if_eq:nnT {de} {en}")), "{line}");
+}
+
+// spec: TEX-097
+#[test]
+fn tex_097_the_tuda_poster_has_its_logo_in_the_head_and_makes_room_for_the_department_logo() {
+    let (_, k) = tuda_kind("poster");
+    assert!(k.options.contains(&"logo=head".to_string()) && !k.options.iter().any(|o| o == "logo=body"), "{:?}", k.options);
+    assert!(k.department_logo.iter().any(|l| l.contains("cmd/maketitle/after") && l.contains("\\vspace*{\\c_ptxcd_logoheight_dim}")), "{:?}", k.department_logo);
 }

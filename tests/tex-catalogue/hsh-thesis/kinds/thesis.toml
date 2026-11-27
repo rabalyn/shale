@@ -38,11 +38,13 @@ default = "Bachelorarbeit"
 key = "programme"
 label = "Studiengang"
 command = "Studiengang"
+required = true
 
 [[fields]]
 key = "department"
 label = "Fakultät"
 command = "Fakultaet"
+required = true
 
 [[fields]]
 key = "group"

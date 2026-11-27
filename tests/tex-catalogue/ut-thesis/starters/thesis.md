@@ -4,8 +4,6 @@ title: Title of the Thesis
 author: First Last
 degree: Doctor of Philosophy
 department: Computer Science
-year: 2027
-copyright: Copyright 2027 by First Last
 bibliography: refs.bib
 ---
 

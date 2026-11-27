@@ -6,10 +6,8 @@ author: Vorname Nachname
 chair: Lehrstuhl für Beispiele
 faculty: Fakultät für Informatik
 type: Master of Science
-submissiondate: 31. März 2027
 reviewer: Prof. Dr. Erstgutachter
 second_reviewer: Prof. Dr. Zweitgutachter
-date: 2027
 bibliography: refs.bib
 ---
 

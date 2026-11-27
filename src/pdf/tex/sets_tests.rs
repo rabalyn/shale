@@ -419,7 +419,8 @@ fn the_department_logo_lines_are_written_after_the_preamble_only_when_asked_for_
     assert!(!without.contains("department_logo"), "{without}");
     let at = with.find("\\ExplSyntaxOn\n").unwrap();
     assert!(
-        with[..at].ends_with("\\usepackage[autostyle]{csquotes}\n") && with[at..].starts_with("\\ExplSyntaxOn\n\\addTitleBoxLogo*{\\includegraphics[height=\\c_ptxcd_logoheight_dim]{department_logo}}\n\\ExplSyntaxOff\n\\title"),
+        with[..at].ends_with("\\usepackage[autostyle]{csquotes}\n\\DeclareTOCStyleEntries[dynnumwidth]{tocline}{section,subsection,subsubsection}\n")
+            && with[at..].starts_with("\\ExplSyntaxOn\n\\addTitleBoxLogo*{\\includegraphics[height=\\c_ptxcd_logoheight_dim]{department_logo}}\n\\ExplSyntaxOff\n\\title"),
         "{with}"
     );
     // a kind without a place does not get one, and a manifest without the key is as before

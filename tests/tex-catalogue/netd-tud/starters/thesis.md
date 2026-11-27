@@ -13,7 +13,6 @@ degree: Master of Science
 supervisor: First Supervisor
 reviewer: Prof. Dr. First Reviewer
 second_reviewer: Prof. Dr. Second Reviewer
-date: 31 March 2027
 bibliography: refs.bib
 ---
 
