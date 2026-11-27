@@ -37,7 +37,7 @@ pub fn settings(ui: &mut Ui, st: &mut ChatState, entry: &ChatAccountEntry, rects
     }
     let mut ask = None;
     ui.horizontal_wrapped(|ui| {
-        if trust != TrustState::Verified {
+        if trust == TrustState::Unverified {
             let r = ui.button("Verify this device…");
             rects.push((format!("verify:{}", entry.id), r.rect));
             if r.clicked() {

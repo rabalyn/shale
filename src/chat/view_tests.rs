@@ -37,6 +37,7 @@ impl H {
         let dir = test_dir::TestDir::new(tag);
         let ctx = egui::Context::default();
         crate::theme::install_fonts(&ctx);
+        ctx.options_mut(|o| o.max_passes = std::num::NonZeroUsize::new(3).unwrap());
         let mut st = ChatState::new();
         st.set_ctx(&ctx);
         st.demo_delay = delay;
@@ -55,6 +56,7 @@ impl H {
         let dir = test_dir::TestDir::new(tag);
         let ctx = egui::Context::default();
         crate::theme::install_fonts(&ctx);
+        ctx.options_mut(|o| o.max_passes = std::num::NonZeroUsize::new(3).unwrap());
         let (st, script) = super::state::testing::state_with("ada");
         st.set_ctx(&ctx);
         let e = st.accounts[0].entry.clone();
@@ -633,10 +635,13 @@ fn chat_301_a_device_that_is_not_verified_shows_a_banner_with_two_ways_and_the_c
     assert_eq!(h.st.accounts[0].trust.dialog, Dialog::None);
     h.click("banner-verify");
     h.click("verify-other");
+    h.frame(vec![]);
+    h.frame(vec![]);
     assert_eq!(trust_commands(&s).last(), Some(&TrustCmd::Request { device: None }));
     assert!(matches!(h.st.accounts[0].trust.verify, Verify::Waiting { .. }) && h.has("Verify with another device"), "{:?}", h.text);
     // the pictures: seven, with their names; "They match" confirms
     s.push(ChatUpdate::Trust(TrustUpdate::Verify(Verify::Emoji { device: "Phone (ADAPHONE)".into(), emoji: seven_pictures() })));
+    h.frame(vec![]);
     h.frame(vec![]);
     for name in ["Dog", "Key", "Rose", "Guitar", "Mushroom", "Pin", "Lock"] {
         assert!(h.has(name), "{name}: {:?}", h.text);
@@ -646,9 +651,11 @@ fn chat_301_a_device_that_is_not_verified_shows_a_banner_with_two_ways_and_the_c
     assert_eq!(trust_commands(&s).last(), Some(&TrustCmd::Confirm));
     s.push(ChatUpdate::Trust(TrustUpdate::Verify(Verify::Confirmed)));
     h.frame(vec![]);
+    h.frame(vec![]);
     assert!(h.has_part("Waiting for the other device to confirm") && h.rect("verify-stop").is_some());
     s.push(ChatUpdate::Trust(TrustUpdate::Verify(Verify::Done)));
     s.push(ChatUpdate::Account(AccountInfo { display_name: "Ada".into(), sync: SyncState::Syncing, trust: TrustState::Verified, ..Default::default() }));
+    h.frame(vec![]);
     h.frame(vec![]);
     assert!(h.has_part("This device is verified: it can read") && h.rect("verify-close").is_some());
     assert!(h.rect("banner-verify").is_none() || h.has_part("Done."), "the banner is gone once the device is verified");
@@ -664,15 +671,18 @@ fn chat_302_a_mismatch_and_a_cancel_are_sent_and_the_end_is_told_with_its_reason
     let (mut h, s) = trusting("chat-trust-mismatch", TrustState::Unverified, UtdReason::MissingKeys);
     s.push(ChatUpdate::Trust(TrustUpdate::Verify(Verify::Emoji { device: "Phone".into(), emoji: seven_pictures() })));
     h.frame(vec![]);
+    h.frame(vec![]);
     h.click("verify-mismatch");
     assert_eq!(trust_commands(&s).last(), Some(&TrustCmd::Mismatch));
     s.push(ChatUpdate::Trust(TrustUpdate::Verify(Verify::Cancelled { reason: "the pictures did not match".into() })));
+    h.frame(vec![]);
     h.frame(vec![]);
     assert!(h.has("The verification stopped: the pictures did not match"), "{:?}", h.text);
     h.click("verify-close");
     assert_eq!(h.st.accounts[0].trust.verify, Verify::Idle);
     // a request that is waiting for the other device can be cancelled
     s.push(ChatUpdate::Trust(TrustUpdate::Verify(Verify::Waiting { device: "your other device".into() })));
+    h.frame(vec![]);
     h.frame(vec![]);
     h.click("verify-stop");
     assert_eq!(trust_commands(&s).last(), Some(&TrustCmd::Cancel));
@@ -687,10 +697,12 @@ fn chat_303_a_request_of_another_device_pops_a_dialog_up_that_accepts_or_decline
     assert!(h.rect("verify-accept").is_none());
     s.push(ChatUpdate::Trust(TrustUpdate::Verify(Verify::Incoming { device: "Phone (ADAPHONE)".into() })));
     h.frame(vec![]);
-    assert!(h.has("Verify with another device") && h.has_part("Phone (ADAPHONE) wants to verify this device. Accept only if you started this yourself."), "{:?}", h.text);
+    h.frame(vec![]);
+    assert!(h.has("Verify with another device") && h.has_part("Phone (ADAPHONE) wants to verify this device. Accept only if you started this yourself."), "{:?} {:?} {:?}", h.text, h.st.accounts[0].trust, h.st.rects);
     h.click("verify-accept");
     assert_eq!(trust_commands(&s).last(), Some(&TrustCmd::Accept));
     s.push(ChatUpdate::Trust(TrustUpdate::Verify(Verify::Incoming { device: "Phone (ADAPHONE)".into() })));
+    h.frame(vec![]);
     h.frame(vec![]);
     h.click("verify-decline");
     assert_eq!(trust_commands(&s).last(), Some(&TrustCmd::Cancel));
