@@ -59,10 +59,12 @@ section of Settings → Keybindings that holds them.
   search that is translated and listed like a query block (the matching lines are not drawn yet); the language gained `file:`
   (file names, everywhere), `[prop]`, `[prop:null]`, `prop:>5`, `line:()`, `block:()`, `section:()`, `task:`, `task-todo:`,
   `task-done:`, `/regular expressions/` and `match-case:`.
-- **Bases, read-only** (#744, QUERY-044 to QUERY-046): a `.base` file opens in a tab as a table of each of its views (filters, display names,
-  columns, sort and limit), with a switcher; `![[x.base]]`, `![[x.base#View]]` and a fenced block `base` draw a view in a note and in the
-  exports. A filter that cannot be said as a search is named in a notice for its view (until the formula evaluator, QUERY-048); Shale
-  never writes a `.base` file.
+- **Bases, read-only** (#744, QUERY-044 to QUERY-048): a `.base` file opens in a tab as a table or as cards of each of its views
+  (filters, display names, columns, sort, limit, groups and summaries), with a switcher; `![[x.base]]`, `![[x.base#View]]` and a
+  fenced block `base` draw a view in a note and in the exports. Formulas and the filters a search cannot say are run by a small
+  evaluator of Obsidian's expression language (an unknown function or a failing formula is an error cell); cards show a cover image
+  (a picture of the vault, or from the web as the setting "Load images from the web" says). A list or map view says it is not
+  supported yet. Shale never writes a `.base` file.
 - **Query block** (#664, QUERY-032 to QUERY-038): a fenced block `shale-query` lists the notes a query finds, as a list or a
   table, in the reading view, in the editor's Markdown preview and in a peek. Its lines are those of a board lane: `query:`,
   `sort:`, `show: list|table`, `columns:` (default `due, status, priority`) and `limit:` (1 to 200, default 50), or `board:` and

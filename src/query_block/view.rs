@@ -6,7 +6,7 @@
 //! reserves it in the text). What the pointer did comes back in [`Drawn`]; what to do with it is the
 //! caller's.
 
-use super::entries::Entry;
+use super::entries::{Cover, Entry, Listed};
 use super::store::Shown;
 use crate::search_all::MatchLine;
 use crate::theme;
@@ -93,8 +93,29 @@ fn rows(shown: &Shown, hint: bool, folded: &HashSet<PathBuf>) -> usize {
     let hint = usize::from(hint);
     match shown {
         Shown::Waiting | Shown::Error(_) | Shown::Missing(_) => 1 + hint,
-        Shown::Found { listed, table, .. } => usize::from(*table && !listed.entries.is_empty()) + listed.entries.iter().map(|e| 1 + shown_lines(e, folded).len()).sum::<usize>() + usize::from(footer(shown).is_some()) + hint,
+        Shown::Found { listed, table, .. } => {
+            let head = usize::from(*table && !listed.cards && !listed.entries.is_empty());
+            let body = if listed.cards { listed.entries.len() * CARD_ROWS } else { listed.entries.iter().map(|e| 1 + shown_lines(e, folded).len()).sum::<usize>() };
+            head + group_headings(listed) + body + usize::from(has_summaries(listed)) + usize::from(footer(shown).is_some()) + hint
+        }
     }
+}
+
+/// The rows a card is tall (QUERY-047).
+const CARD_ROWS: usize = 4;
+
+/// Does the group of entry `i` start there: it has a group and the entry before it has another?
+fn starts_group(listed: &Listed, i: usize) -> bool {
+    listed.entries[i].group.is_some() && (i == 0 || listed.entries[i - 1].group != listed.entries[i].group)
+}
+
+/// How many group headings the entries have (QUERY-047).
+fn group_headings(listed: &Listed) -> usize {
+    (0..listed.entries.len()).filter(|i| starts_group(listed, *i)).count()
+}
+
+fn has_summaries(listed: &Listed) -> bool {
+    !listed.cards && listed.summaries.iter().any(|s| !s.is_empty())
 }
 
 /// The height of the frame of a result, with a hint or without.
@@ -141,7 +162,7 @@ pub fn show(ui: &mut Ui, id: Id, shown: &Shown, opts: &Options) -> Drawn {
         Shown::Found { listed, table, columns, .. } => {
             let title_w = if *table && !columns.is_empty() { (inner.width() * TITLE_SHARE).max(120.0).min(inner.width()) } else { inner.width() };
             let col_w = if *table && !columns.is_empty() { ((inner.width() - title_w) / columns.len() as f32).max(0.0) } else { 0.0 };
-            if *table && !listed.entries.is_empty() {
+            if *table && !listed.cards && !listed.entries.is_empty() {
                 let r = line(next);
                 text(ui, Pos2::new(r.left(), r.center().y), Rect::from_min_size(r.min, Vec2::new(title_w, row_h)), "Note", base * 0.85, palette.muted);
                 for (c, name) in columns.iter().enumerate() {
@@ -152,6 +173,20 @@ pub fn show(ui: &mut Ui, id: Id, shown: &Shown, opts: &Options) -> Drawn {
                 next += 1;
             }
             for (i, entry) in listed.entries.iter().enumerate() {
+                // a heading where a group starts (QUERY-047)
+                if starts_group(listed, i) {
+                    let r = line(next);
+                    next += 1;
+                    let name = entry.group.as_deref().filter(|g| !g.is_empty()).unwrap_or("No value");
+                    text(ui, Pos2::new(r.left(), r.center().y), r, name, base * 0.95, palette.text);
+                    painter.hline(inner.x_range(), r.bottom(), Stroke::new(1.0, palette.border));
+                }
+                if listed.cards {
+                    let r = Rect::from_min_size(line(next).min, Vec2::new(inner.width(), row_h * CARD_ROWS as f32));
+                    next += CARD_ROWS;
+                    card(ui, id.with(i), (i, r), entry, columns, (base, opts.selected == Some(i)), &mut drawn);
+                    continue;
+                }
                 let r = line(next);
                 next += 1;
                 row(ui, id.with(i), (i, r), entry, &Cols { title_w, col_w, base, table: *table }, (opts.selected == Some(i), opts.folded.contains(&entry.rel)), &mut drawn);
@@ -159,6 +194,16 @@ pub fn show(ui: &mut Ui, id: Id, shown: &Shown, opts: &Options) -> Drawn {
                     let r = line(next);
                     next += 1;
                     line_row(ui, id.with((i, k)), (i, r), l, base, &mut drawn);
+                }
+            }
+            if has_summaries(listed) {
+                let r = line(next);
+                next += 1;
+                painter.hline(inner.x_range(), r.top(), Stroke::new(1.0, palette.border));
+                text(ui, Pos2::new(r.left(), r.center().y), Rect::from_min_size(r.min, Vec2::new(title_w, row_h)), "Summary", base * 0.85, palette.muted);
+                for (c, s) in listed.summaries.iter().enumerate() {
+                    let x = r.left() + title_w + c as f32 * col_w;
+                    text(ui, Pos2::new(x, r.center().y), Rect::from_min_size(Pos2::new(x, r.top()), Vec2::new((col_w - 8.0).max(0.0), row_h)), s, base * 0.9, palette.text);
                 }
             }
             if let Some(f) = footer(shown) {
@@ -260,7 +305,15 @@ fn row(ui: &mut Ui, id: Id, (i, r): (usize, Rect), entry: &Entry, cols: &Cols, (
     if cols.table {
         for (c, cell) in entry.cells.iter().enumerate() {
             let x = r.left() + cols.title_w + c as f32 * cols.col_w;
-            text(ui, Pos2::new(x, r.center().y), Rect::from_min_size(Pos2::new(x, r.top()), Vec2::new((cols.col_w - 8.0).max(0.0), r.height())), cell, cols.base * 0.9, palette.text);
+            let area = Rect::from_min_size(Pos2::new(x, r.top()), Vec2::new((cols.col_w - 8.0).max(0.0), r.height()));
+            // an error cell (QUERY-048): muted, the reason on hover
+            match entry.cell_errors.get(c).and_then(|e| e.as_ref()) {
+                Some(why) => {
+                    text(ui, Pos2::new(x, r.center().y), area, "error", cols.base * 0.9, palette.faint);
+                    ui.interact(area, id.with(("error", c)), Sense::hover()).on_hover_text(format!("error: {why}"));
+                }
+                None => text(ui, Pos2::new(x, r.center().y), area, cell, cols.base * 0.9, palette.text),
+            }
         }
     }
     let new_tab = resp.middle_clicked() || ui.input(|input| input.modifiers.command);
@@ -268,5 +321,93 @@ fn row(ui: &mut Ui, id: Id, (i, r): (usize, Rect), entry: &Entry, cols: &Cols, (
         drawn.opened = Some((i, new_tab));
     } else if resp.clicked() {
         drawn.clicked = Some((i, r));
+    }
+}
+
+/// A card (QUERY-047): the cover image at the left, the title and the properties of the view beside it.
+fn card(ui: &mut Ui, id: Id, (i, r): (usize, Rect), entry: &Entry, columns: &[String], (base, selected): (f32, bool), drawn: &mut Drawn) {
+    let palette = theme::palette();
+    let area = r.shrink2(Vec2::new(0.0, 2.0));
+    drawn.rows.push(area);
+    let resp = ui.interact(area, id, Sense::click());
+    resp.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, &entry.title));
+    let fill = if selected {
+        palette.selection_bg
+    } else if resp.hovered() {
+        palette.bg_hover
+    } else {
+        palette.bg_secondary
+    };
+    ui.painter().rect(area, CornerRadius::same(6), fill, Stroke::new(1.0, palette.border), egui::StrokeKind::Inside);
+    if resp.hovered() {
+        ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
+        drawn.hover = Some((i, area));
+    }
+    let side = area.height() - 8.0;
+    let cover_box = Rect::from_min_size(area.min + Vec2::splat(4.0), Vec2::splat(side));
+    let mut left = area.left() + 8.0;
+    if let Some(cover) = &entry.cover {
+        cover_art(ui, id.with("cover"), cover_box, cover, base);
+        left = cover_box.right() + 8.0;
+    }
+    let width = (area.right() - left - 8.0).max(0.0);
+    let row_h = row_height(base);
+    let at = |n: usize| Rect::from_min_size(Pos2::new(left, area.top() + 2.0 + n as f32 * row_h), Vec2::new(width, row_h));
+    text(ui, Pos2::new(left, at(0).center().y), at(0), &entry.title, base, palette.link);
+    let mut n = 1;
+    for (c, cell) in entry.cells.iter().enumerate() {
+        let error = entry.cell_errors.get(c).and_then(|e| e.as_ref());
+        if (cell.is_empty() && error.is_none()) || n >= CARD_ROWS {
+            continue;
+        }
+        let name = columns.get(c).map(String::as_str).unwrap_or_default();
+        let (shown, colour) = if error.is_some() { ("error".to_string(), palette.faint) } else { (cell.clone(), palette.text) };
+        let r = at(n);
+        text(ui, Pos2::new(left, r.center().y), r, &format!("{name}: {shown}"), base * 0.85, colour);
+        if let Some(why) = error {
+            ui.interact(r, id.with(("error", c)), Sense::hover()).on_hover_text(format!("error: {why}"));
+        }
+        n += 1;
+    }
+    let new_tab = resp.middle_clicked() || ui.input(|input| input.modifiers.command);
+    if resp.double_clicked() || resp.middle_clicked() {
+        drawn.opened = Some((i, new_tab));
+    } else if resp.clicked() {
+        drawn.clicked = Some((i, area));
+    }
+}
+
+/// The cover of a card in the square `into`: a picture of the vault as an embed shows it, a picture from
+/// the web as the setting of CFG-089 says (with it off, a box to click that loads that one picture).
+fn cover_art(ui: &mut Ui, id: Id, into: Rect, cover: &Cover, base: f32) {
+    let palette = theme::palette();
+    let placeholder = |ui: &Ui, words: &str| {
+        ui.painter().rect_filled(into, CornerRadius::same(4), palette.code_bg);
+        text(ui, Pos2::new(into.left() + 4.0, into.center().y), into.shrink2(Vec2::new(2.0, 0.0)), words, base * 0.75, palette.muted);
+    };
+    let path = match cover {
+        Cover::Local(abs) => abs.clone(),
+        Cover::Web(url) => match crate::web_images::look(ui.ctx(), url) {
+            crate::web_images::Web::Click => {
+                placeholder(ui, &format!("Load from {}", crate::web_images::host_of(url)));
+                if ui.interact(into, id, Sense::click()).on_hover_text(format!("Click to load the image from {url}")).clicked() {
+                    crate::web_images::allow(ui.ctx(), url);
+                }
+                return;
+            }
+            crate::web_images::Web::Loading => return placeholder(ui, "…"),
+            crate::web_images::Web::Failed(why) => return placeholder(ui, &why),
+            crate::web_images::Web::Ready(path) => path,
+        },
+    };
+    match crate::media::picture(ui.ctx(), &path) {
+        crate::media::look::Pic::Ready(tex) => {
+            let size = tex.size_vec2();
+            let k = (into.width() / size.x.max(1.0)).min(into.height() / size.y.max(1.0));
+            let shown = Rect::from_center_size(into.center(), size * k);
+            ui.painter().image(tex.id(), shown, Rect::from_min_max(Pos2::ZERO, Pos2::new(1.0, 1.0)), egui::Color32::WHITE);
+        }
+        crate::media::look::Pic::Loading(_) => placeholder(ui, "…"),
+        crate::media::look::Pic::Broken => placeholder(ui, "no picture"),
     }
 }

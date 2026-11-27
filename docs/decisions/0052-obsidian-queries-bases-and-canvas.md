@@ -191,3 +191,23 @@ only. A property test (QUERY-011) feeds it hostile text.
 5. Cards show cover images: local ones always, web ones as the setting of #741 says.
 6. The `.base` syntax is checked against Obsidian's public help (named above); the rows are corrected.
 7. Lane C builds #744 right after #664.
+
+## The keys checked for phase 3 (2026-11-27)
+
+The syntax page (`obsidian.md/help/bases/syntax`) and the views page (`obsidian.md/help/bases/views`) were read again for the
+keys that the plan marked "check". **Documented there**: a view's `type`, `name`, `limit`, `filters`, `order`, `summaries`
+(a property to the name of a summary), `groupBy` (`property` and `direction`) and `groupOrder` (the groups shown, in order; `null`
+for the notes with no value); the top-level `summaries` (a name to a formula over `values`). **Not documented there**: how a view
+is sorted and which key holds a card's cover. They were checked in public examples of `.base` files instead: a post of the
+Obsidian forum ("Bases: Can't get card view images to be displayed", `forum.obsidian.md/t/…/103264`) writes `image: yamlimage`
+and `image: formula.name` (a property by its bare name, or a formula) on a `cards` view, and a public guide
+(`systemsculpt.com/blog/obsidian-bases`) writes `image: note.cover` and `sort:` as a list of `property` and `direction`
+(`ASC` or `DESC`). Those are the keys Shale reads. `cardSize`, `imageFit` and `imageAspectRatio` are named in public posts only as
+hearsay and are **not verified**: `cardSize` is read and ignored, the other two are not read. A card's cover may be a vault
+picture (`cover.png`, `[[cover.png]]`), an address, or (the same posts) a hex colour; a colour is not drawn.
+
+**What the evaluator does where the pages are silent** (all of it written in the user guide): a missing property is `null`, a
+comparison with `null` is false, `&&` and `||` give a boolean, a date has no time zone, a duration in months is a calendar one
+when added to a date (and 30.44 days when compared), `file.name` is the name without `.md` as the title column shows it, and
+`file.tags` holds the tags without `#`. Cards are drawn as one card per row, each with its cover at the left (a grid needs the
+width before the editor reserves the block's height, QUERY-035); a `list` and a `map` view keep their "not supported yet" notice.

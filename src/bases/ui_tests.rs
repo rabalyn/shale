@@ -6,7 +6,7 @@ use crate::ui_test_support::{poll_until, Headless};
 use eframe::egui::{self, PointerButton, Pos2};
 use std::path::Path;
 
-const TASK_ONE: &str = "---\nstatus: doing\ndue: 2026-12-01\npriority: high\n---\nOne\n";
+const TASK_ONE: &str = "---\nstatus: doing\ndue: 2026-12-01\npriority: high\ncover: https://example.test/one.png\n---\nOne\n";
 const TASK_TWO: &str = "---\nstatus: doing\ndue: 2026-12-05\npriority: low\n---\nTwo\n";
 const DONE: &str = "---\nstatus: done\n---\nFinished\n";
 
@@ -30,7 +30,7 @@ views:
     name: Where
   - type: table
     name: Hard
-    filters: 'file.ext == \"md\"'
+    filters: 'nonsense(file.name)'
 ";
 
 /// Is a text painted at `p` in the middle of the window, where the note is?
@@ -117,8 +117,8 @@ fn query_045_the_switcher_shows_a_view_that_is_not_drawn_with_its_type_and_a_fil
     assert!(!w.painted("Task Two"));
     let to = w.at("Hard") + egui::vec2(4.0, 6.0);
     w.hl.click(&mut w.app, to, PointerButton::Primary);
-    w.shows("file.ext == ");
-    assert!(w.painted("This view needs a filter that is not read yet"), "{:?}", w.hl.text);
+    w.shows("nonsense");
+    assert!(w.painted("This view has a filter that is not read"), "{:?}", w.hl.text);
     let to = w.at("Open") + egui::vec2(4.0, 6.0);
     w.hl.click(&mut w.app, to, PointerButton::Primary);
     w.shows("Task Two");
@@ -148,6 +148,40 @@ fn query_046_an_embed_and_a_base_block_draw_a_view_in_the_note_and_the_note_keep
     assert!(w.painted("Finished") || w.painted("Done Task"), "the base block holds a base with no filter: every note: {:?}", w.hl.text);
     assert!(w.painted("between") && w.painted("after"));
     assert_eq!(w.app.notes[Path::new("Host.md")].text, host, "nothing is written into the note");
+}
+
+// spec: QUERY-047, QUERY-048, QUERY-044
+#[test]
+fn query_047_a_table_draws_group_headings_a_summary_row_and_an_error_cell() {
+    let host = "# Host\n\n```base\nfilters: 'status == \"doing\" && due < date(\"2030-01-01\")'\nformulas:\n  bad: nope(due)\nviews:\n  - type: table\n    name: Grouped\n    order:\n      - file.name\n      - priority\n      - formula.bad\n    groupBy:\n      property: priority\n      direction: DESC\n    summaries:\n      priority: Unique\n```\n";
+    let mut w = W::new("table", host);
+    w.reading();
+    w.shows("Task Two");
+    // (the filter with a date is run per note: it is no notice)
+    assert!(!w.painted("is not read"), "{:?}", w.hl.text);
+    assert!(w.painted("Summary"), "{:?}", w.hl.text);
+    assert!(w.painted("error"), "the formula that fails is an error cell: {:?}", w.hl.text);
+    // DESC: the group `low` comes before `high`, each with its heading above its notes
+    let heading = w.hl.text.iter().filter(|(t, p)| in_main(p) && t == "low").map(|(_, p)| p.y).fold(f32::MAX, f32::min);
+    let high = w.hl.text.iter().filter(|(t, p)| in_main(p) && t == "high").map(|(_, p)| p.y).fold(f32::MAX, f32::min);
+    assert!(heading < high, "{:?}", w.hl.text);
+}
+
+// spec: QUERY-047
+#[test]
+fn query_047_a_cards_view_draws_a_card_per_note_and_the_cover_from_the_web_is_a_box_to_click() {
+    let host = "# Host\n\n```base\nfilters: 'status == \"doing\"'\nviews:\n  - type: cards\n    name: Gallery\n    image: cover\n    order:\n      - file.name\n      - priority\n```\n";
+    let mut w = W::new("cards", host);
+    w.reading();
+    w.shows("Task Two");
+    assert!(w.painted("Task One") && w.painted("priority: low"), "a card has the title and the properties: {:?}", w.hl.text);
+    assert!(!w.painted("Note"), "cards have no table header");
+    // the setting is off: nothing is fetched, and the box says where the picture is
+    assert!(w.painted("Load from example.test"), "{:?}", w.hl.text);
+    let to = w.at("Load from example.test") + egui::vec2(4.0, 4.0);
+    w.hl.click(&mut w.app, to, PointerButton::Primary);
+    w.hl.frames(&mut w.app, 3);
+    assert!(!w.painted("Load from example.test"), "a click loads that one picture: {:?}", w.hl.text);
 }
 
 // spec: QUERY-046

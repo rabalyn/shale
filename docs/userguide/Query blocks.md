@@ -66,4 +66,4 @@ The frame ends with a line "Searches for: …", the text the search was translat
 
 # Obsidian's bases
 
-A `.base` file and a fenced block `base` are drawn in the same frame as a table; see [[Bases]].
+A `.base` file and a fenced block `base` are drawn in the same frame, as a table (with groups, a summary row and formula columns) or as cards with cover images; see [[Bases]].

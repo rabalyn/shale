@@ -82,10 +82,27 @@ fn lines_of(listed: &Listed, table: bool, columns: &[String]) -> Vec<String> {
         return failure("No notes match");
     }
     if table {
-        out.push(format!("| Note | {} |", columns.iter().map(|c| escape(c)).collect::<Vec<_>>().join(" | ")));
-        out.push(format!("|---|{}", "---|".repeat(columns.len())));
+        // a view with groups has the group as a column of its own; summaries are a row at the end (QUERY-047)
+        let grouped = listed.entries.iter().any(|e| e.group.is_some());
+        let group_head = if grouped { " Group |" } else { "" };
+        out.push(format!("| Note |{group_head} {} |", columns.iter().map(|c| escape(c)).collect::<Vec<_>>().join(" | ")));
+        out.push(format!("|---|{}{}", if grouped { "---|" } else { "" }, "---|".repeat(columns.len())));
         for e in &listed.entries {
-            out.push(format!("| {} | {} |", escape(&e.title), e.cells.iter().map(|c| escape(c)).collect::<Vec<_>>().join(" | ")));
+            let cells: Vec<String> = e
+                .cells
+                .iter()
+                .enumerate()
+                .map(|(i, c)| match e.cell_errors.get(i).and_then(|x| x.as_ref()) {
+                    Some(why) => format!("error: {}", escape(why)),
+                    None => escape(c),
+                })
+                .collect();
+            let group = if grouped { format!(" {} |", escape(e.group.as_deref().unwrap_or_default())) } else { String::new() };
+            out.push(format!("| {} |{group} {} |", escape(&e.title), cells.join(" | ")));
+        }
+        if listed.summaries.iter().any(|s| !s.is_empty()) {
+            let group = if grouped { " |" } else { "" };
+            out.push(format!("| *Summary* |{group} {} |", listed.summaries.iter().map(|c| escape(c)).collect::<Vec<_>>().join(" | ")));
         }
     } else {
         for e in &listed.entries {
