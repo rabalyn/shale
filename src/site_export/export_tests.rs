@@ -670,6 +670,26 @@ fn site_036_off_vault_media_are_copied_when_they_resolve_here_and_a_placeholder_
     assert_eq!(e.media, other.media);
 }
 
+// spec: EDIT-186
+#[test]
+fn edit_186_a_web_image_is_published_with_the_site_when_the_setting_is_on_and_stays_a_link_when_it_fails_or_is_off() {
+    let (hit, miss) = ("https://example.invalid/hit.png", "https://example.invalid/miss.png");
+    let note = format!("![Sea]({hit})\n\n![Gone]({miss})\n");
+    let f = Fixture::with("e186", "\"all_notes\": true, \"web_images\": true", &[("N.md", &note)]);
+    let cache = f.root.join("web-cache");
+    crate::web_images::testing::set_job_dir(&cache);
+    crate::web_images::testing::cache_picture(&cache, hit);
+    let e = f.export();
+    let b = body(&page(&e, "n.md"));
+    assert!(e.media.iter().any(|m| m.starts_with("static/media/outside/") && m.ends_with(".png")), "the picture is published with the site: {:?}", e.media);
+    assert!(b.contains(&format!("[Gone]({miss})")) && !b.contains("![Gone]"), "the failed image is its link: {b}");
+    assert!(!everything(&e).contains(cache.to_str().unwrap()), "no path of this computer is written");
+    assert_eq!(e.warnings.iter().filter(|w| w.contains(miss)).count(), 1, "{:?}", e.warnings);
+    // off (the default): nothing is fetched, the images stay as they were
+    let off = Fixture::with("e186-off", "\"all_notes\": true", &[("N.md", &note)]).export();
+    assert!(off.media.is_empty() && !off.warnings.iter().any(|w| w.contains("could not be included")), "{:?} {:?}", off.media, off.warnings);
+}
+
 // spec: SITE-038
 #[test]
 fn site_038_a_plugin_drawing_is_never_a_note_and_has_no_page_backlink_or_graph_entry() {

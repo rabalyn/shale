@@ -31,9 +31,13 @@ pub struct DocxDialog {
     pub toc: bool,
     /// a page break after the table of contents (DOCX-013)
     pub toc_break: bool,
+    /// the box "Include images from the web" (EDIT-186, #793)
+    pub web_images: bool,
     pub open_after: bool,
     /// what the running export says about the thesis syntax of the note (DOCX-016), told when the file is saved
     pub warnings: Vec<String>,
+    /// the images from the web that could not be included, filled in by the export when it has run (EDIT-186)
+    pub web_warnings: std::sync::Arc<std::sync::Mutex<Vec<String>>>,
     pub error: Option<String>,
     job: Option<Running>,
     busy: Busy,
@@ -59,8 +63,10 @@ impl DocxDialog {
             original,
             toc,
             toc_break,
+            web_images: false,
             open_after: false,
             warnings: Vec::new(),
+            web_warnings: Default::default(),
             error: None,
             job: None,
             busy: Busy::default(),
@@ -89,6 +95,7 @@ impl DocxDialog {
     pub fn start(&mut self, job: Job, notify: impl FnOnce() + Send + 'static) -> bool {
         let Some(mut task) = self.busy.begin(DOCX_EXPORT, format!("Exporting “{}” to Word…", self.name)) else { return false };
         self.warnings = job.warnings.clone();
+        self.web_warnings = job.web_warnings.clone();
         let cancel = task.cancellable().flag();
         self.job = Some(Running(task.run(move || super::export(&job, &cancel), notify)));
         true
@@ -136,6 +143,7 @@ pub fn show(ui: &mut Ui, d: &mut DocxDialog) {
             });
             ui.end_row();
         });
+        rec("web-images", crate::clickable::pointer(ui.checkbox(&mut d.web_images, "Include images from the web"))).on_hover_text("Downloads the images that the note links from the web and puts them into the file. Off: they stay links.");
         rec("open-after", crate::clickable::pointer(ui.checkbox(&mut d.open_after, "Open the file afterwards")));
     });
     match &d.pandoc {

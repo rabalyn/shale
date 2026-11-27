@@ -1055,7 +1055,7 @@ fn word(md: &str, toc: bool) -> Option<Made> {
     let dir = temp_dir("filter");
     put_picture(&dir, "a.png");
     put_picture(&dir, "B.PNG");
-    let job = Job { pandoc, root: dir.to_path_buf(), text: md.to_string(), look: PrintLook::default(), original: None, toc, timeout: TIMEOUT, thesis: None, warnings: vec![] };
+    let job = Job { pandoc, root: dir.to_path_buf(), text: md.to_string(), look: PrintLook::default(), original: None, toc, timeout: TIMEOUT, thesis: None, warnings: vec![], web_images: false, web_warnings: Default::default() };
     let bytes = export_valid(&job);
     Some(Made { document: part(&bytes, "word/document.xml"), styles: part(&bytes, "word/styles.xml"), numbering: part(&bytes, "word/numbering.xml") })
 }
@@ -1239,7 +1239,7 @@ fn pandocs_table_of_contents_is_followed_by_a_page_break_by_default_and_not_when
     let run = |toc: bool, toc_break: bool| {
         let dir = temp_dir("tocbreak-run");
         let look = PrintLook { toc_page_break: Some(toc && toc_break), ..PrintLook::default() };
-        let job = Job { pandoc: pandoc.clone(), root: dir.to_path_buf(), text: md.to_string(), look, original: None, toc, timeout: TIMEOUT, thesis: None, warnings: vec![] };
+        let job = Job { pandoc: pandoc.clone(), root: dir.to_path_buf(), text: md.to_string(), look, original: None, toc, timeout: TIMEOUT, thesis: None, warnings: vec![], web_images: false, web_warnings: Default::default() };
         let bytes = export_valid(&job);
         part(&bytes, "word/document.xml")
     };
@@ -1337,6 +1337,38 @@ fn the_title_block_the_import_writes_is_words_title_and_subtitle() {
     }
 }
 
+// ---------------------------------------------------------------- EDIT-186: images from the web
+
+// spec: EDIT-186
+#[test]
+fn edit_186_a_web_image_is_a_picture_in_the_word_file_with_the_box_ticked_and_a_link_when_it_fails_or_the_box_is_off() {
+    let dir = temp_dir("web-images");
+    let cache = dir.join("web-cache");
+    let (hit, miss) = ("https://example.invalid/hit.png", "https://example.invalid/miss.png");
+    crate::web_images::testing::set_job_dir(&cache);
+    crate::web_images::testing::cache_picture(&cache, hit);
+    let text = format!("# Head\n\n![Sea]({hit})\n\n![Gone]({miss})\n");
+    std::fs::write(dir.join("Web.md"), &text).unwrap();
+    let vault = Vault::open(&dir).unwrap();
+    let mut job = Job::new(PathBuf::from("pandoc"), &vault, Path::new("Web.md"), &text, None, false, true);
+    // off (the default): plain links for pandoc, which would fetch a picture itself
+    assert!(!job.note_text().contains("!["), "{}", job.note_text());
+    // on: the picture of the cache is written as a file, the failed one as a link, and the dialog is told which
+    job.web_images = true;
+    let note = job.note_text();
+    assert!(note.contains("![Sea](<file://") && note.contains(&format!("[Gone]({miss})")) && !note.contains("![Gone]"), "{note}");
+    let told = job.web_warnings.lock().unwrap().clone();
+    assert!(told.len() == 1 && told[0].contains(miss), "{told:?}");
+    // the Word file of the real pandoc: the picture is in it
+    let Some(pandoc) = real_pandoc() else { return };
+    job.pandoc = pandoc.clone();
+    let bytes = export_valid(&job);
+    assert!(Package::read(&bytes).unwrap().names().any(|n| n.starts_with("word/media/")), "the picture is in the file");
+    let off = Job::new(pandoc, &vault, Path::new("Web.md"), &text, None, false, true);
+    let bytes = export_valid(&off);
+    assert!(!Package::read(&bytes).unwrap().names().any(|n| n.starts_with("word/media/")), "no picture when the box is off");
+}
+
 // ---------------------------------------------------------------- DOCX-008: a note without an original
 
 // spec: DOCX-008, DOCX-009
@@ -1383,7 +1415,19 @@ fn fake_pandoc(dir: &Path, body: &str) -> PathBuf {
 }
 
 fn job_with(pandoc: PathBuf, root: &Path, text: &str) -> Job {
-    Job { pandoc, root: root.to_path_buf(), text: text.to_string(), look: PrintLook::default(), original: None, toc: false, timeout: Duration::from_secs(30), thesis: None, warnings: vec![] }
+    Job {
+        pandoc,
+        root: root.to_path_buf(),
+        text: text.to_string(),
+        look: PrintLook::default(),
+        original: None,
+        toc: false,
+        timeout: Duration::from_secs(30),
+        thesis: None,
+        warnings: vec![],
+        web_images: false,
+        web_warnings: Default::default(),
+    }
 }
 
 // spec: DOCX-002

@@ -32,7 +32,8 @@ impl ShaleApp {
         let pandoc = d.pandoc.clone().ok_or(crate::import::docx::MISSING)?;
         let v = self.vault.as_ref().ok_or("No vault is open")?;
         let original = d.original.as_deref().filter(|_| d.use_original);
-        let job = crate::docx_export::Job::new(pandoc, v, &d.rel, &self.note_text(&d.rel), original, d.toc, d.toc_break);
+        let mut job = crate::docx_export::Job::new(pandoc, v, &d.rel, &self.note_text(&d.rel), original, d.toc, d.toc_break);
+        job.web_images = d.web_images;
         let ctx = ctx.clone();
         if !d.start(job, move || ctx.request_repaint()) {
             return Err("Another Word export is still running".into());
@@ -58,7 +59,8 @@ impl ShaleApp {
         let (close_asked, result) = (resp.should_close(), st.1);
         match finished {
             Some(Ok(out)) => {
-                let said = if d.warnings.is_empty() { String::new() } else { format!(" ({} warning(s): {})", d.warnings.len(), d.warnings.join(", ")) };
+                let all: Vec<String> = d.warnings.iter().cloned().chain(d.web_warnings.lock().unwrap_or_else(|e| e.into_inner()).iter().cloned()).collect();
+                let said = if all.is_empty() { String::new() } else { format!(" ({} warning(s): {})", all.len(), all.join(", ")) };
                 self.toast(format!("Exported to {}{said}", out.display()));
                 if d.open_after {
                     if let Err(e) = crate::opener::open_exported_docx(&out) {

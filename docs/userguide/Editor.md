@@ -219,8 +219,14 @@ example.org", and a click loads that one image. **Settings → Editor → Load i
 loads every such image when the preview or the [[Reading view]] shows it. Shale fetches it with
 the system's `curl` (no login is sent, a very large file is refused) into its own cache, "Pictures from the web", which
 you find under Data usage; PNG, JPEG, WebP, GIF and BMP pictures work. In the reading view a click on
-the picture opens its address in the browser. An image inside a line of text stays a link, and the
-exports (PDF, LaTeX, Word, site) keep the link for now.
+the picture opens its address in the browser. An image inside a line of text stays a link in the editor
+and the reading view.
+
+The exports ([[PDF]], LaTeX, [[Import#Export to Word|Word]], the site) have a box of their own, **Include
+images from the web**, off by default and independent of that setting. Ticked, the export downloads every
+image of the note through the same cache (inside a line too) and puts it in; an image that cannot be had
+(offline, too large, refused) is printed as a link with its alt text, named in the export's warnings, and the
+export still finishes. Not ticked, the images stay links.
 
 # Footnotes, underline, subscript and superscript
 

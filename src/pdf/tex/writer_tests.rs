@@ -992,6 +992,26 @@ fn tex_068_a_callout_is_a_box_of_the_style_of_its_type_with_its_title_and_a_nest
     assert!(t.contains(".. controls (3,7.03) and (7.03,3) .. (12,3)"), "a curve of the circle: {t}");
 }
 
+// spec: EDIT-186
+#[test]
+fn edit_186_a_web_image_of_the_cache_is_a_picture_file_with_the_box_ticked_and_a_failed_one_a_link_and_a_warning() {
+    let cache = TestDir::new("writer-web-cache");
+    let (hit, miss) = ("https://example.invalid/hit.png", "https://example.invalid/miss.png");
+    crate::web_images::testing::set_job_dir(&cache);
+    crate::web_images::testing::cache_picture(&cache, hit);
+    let note = format!("## S\n\n![Sea]({hit})\n\n![Gone]({miss})\n\nA line with ![Sea]({hit}) in it.\n");
+    let tex_of = |web_images: bool| doc_with(&note, "pub", &ExportOptions { web_images, ..ExportOptions::for_note() }, &[("author", "Ada")], &[]).unwrap_or_else(|e| panic!("{e}"));
+    let on = tex_of(true);
+    let b = body_of(&on.tex);
+    assert!(b.contains("\\includegraphics") && b.matches("picture-1.png").count() == 2, "the picture is one file, used alone and in the line: {b}");
+    assert_eq!(on.files.len(), 1, "one file for the one address");
+    assert!(b.contains("\\href{https://example.invalid/miss.png}{Gone}"), "the failed image is a link with its alt text: {b}");
+    assert_eq!(on.warnings.iter().filter(|w| w.contains(miss)).count(), 1, "{:?}", on.warnings);
+    // not ticked: no picture, no file, no warning of this kind
+    let off = tex_of(false);
+    assert!(!off.tex.contains("\\includegraphics") && off.files.is_empty() && !off.warnings.iter().any(|w| w.contains("could not be included")), "{:?}", off.warnings);
+}
+
 // spec: TEX-068
 #[test]
 fn tex_068_the_name_of_the_type_is_the_title_without_one_in_german() {

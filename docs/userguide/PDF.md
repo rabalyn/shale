@@ -38,7 +38,9 @@ same look): a picture you made half as
 wide (`![[photo.png|300]]`, see [[Notes and links]]) is about as wide in the PDF in proportion to
 the text, a picture that is wider than the text fills the text width, and a sound or video is
 drawn as its player (cover or first frame, name, bar and length) as big as it is in the editor. The checkbox "Embedded pictures, drawings,
-PDFs, videos and sounds" in the dialog switches all of this off.
+PDFs, videos and sounds" in the dialog switches all of this off. Pictures from the web (`![alt](https://…)`) stay links unless you tick **Include
+images from the web**: the export then downloads them (through the cache of [[Editor#Images from the web]]) and prints them, and an image that cannot be
+downloaded is printed as a link and listed in the warnings.
 
 Tables are exported as real tables: a bordered grid with a filled bold header row, aligned
 columns and long cell text wrapping inside its column. A table that runs over a page break goes
