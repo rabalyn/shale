@@ -70,7 +70,7 @@ fn notif_095_new_mail_posts_without_the_mail_tab_and_the_old_inbox_posts_nothing
     assert_eq!(m.app.notify.entries().count(), 1);
 }
 
-// spec: NOTIF-091
+// spec: NOTIF-091, NOTIF-097
 #[test]
 fn notif_091_with_the_source_off_mail_that_arrives_is_not_held_back_for_later() {
     let mut m = mailbox("off");
@@ -127,7 +127,7 @@ fn notif_043_a_mail_notification_opens_that_message_and_falls_back_to_its_folder
     assert!(matches!(m.app.notify_open_actions(&gone).as_slice(), [crate::app::Action::OpenMailFolder { folder, .. }] if folder == "INBOX"));
 }
 
-// spec: NOTIF-008
+// spec: NOTIF-008, NOTIF-095
 #[test]
 fn notif_008_mail_of_the_folder_that_is_open_in_the_active_mail_tab_gets_no_ping() {
     let mut m = mailbox("focus");

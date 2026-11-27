@@ -88,7 +88,7 @@ fn notif_092_a_mail_without_a_message_id_is_keyed_by_its_folder_and_uid() {
     assert_eq!(key(&m), format!("mail:a:{}:1:7", inbox.id));
 }
 
-// spec: NOTIF-091
+// spec: NOTIF-091, NOTIF-096
 #[test]
 fn notif_091_the_chosen_folders_of_an_account_replace_the_inbox() {
     let fx = fixture("chosen");
