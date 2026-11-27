@@ -238,6 +238,8 @@ pub struct Vault {
     /// Notes the last rename or move could not update: (path after the change, reason). Reset by
     /// every rename and move; the notes that were updated are the call's result (VAULT-016).
     pub failed_rewrites: Vec<(PathBuf, String)>,
+    /// The types of properties the vault declares (EDIT-183, ADR-0051): Obsidian's `.obsidian/types.json`, read with every scan
+    pub prop_types: crate::properties::Declared,
     /// The library folders of this device (`@Videos/…` links, MEDIA-014): not part of the vault but
     /// of the global settings, which the app hands over each frame ([`Vault::set_libraries`]).
     libraries: Vec<Library>,
@@ -534,6 +536,8 @@ pub struct Scan {
     notes: HashMap<PathBuf, ReadNote>,
     drawings: HashMap<PathBuf, ReadDrawing>,
     formulas: HashMap<PathBuf, ReadFormula>,
+    /// The types of properties the vault declares (EDIT-183), read from `.obsidian/types.json`
+    prop_types: crate::properties::Declared,
     /// How long the walk, the stats and the reads took
     pub took: Duration,
 }
@@ -594,7 +598,8 @@ impl ScanInput {
                 _ => {}
             }
         }
-        Scan { uid: self.uid, epoch: self.epoch, files, folders, folder_times, notes, drawings, formulas, took: began.elapsed() }
+        let prop_types = read_prop_types(&self.root);
+        Scan { uid: self.uid, epoch: self.epoch, files, folders, folder_times, notes, drawings, formulas, prop_types, took: began.elapsed() }
     }
 }
 
@@ -608,6 +613,16 @@ fn read_drawing(root: &Path, rel: &Path, known: Option<FileStamp>) -> Option<Rea
     // an unreadable drawing simply has no links
     let links = fsutil::read_to_string(&abs).ok().and_then(|t| crate::drawing::Scene::from_file_text(rel, &t).ok()).map(|s| crate::drawing::link_lines(&s)).unwrap_or_default();
     Some(ReadDrawing { known, stamp, links })
+}
+
+/// The types of properties a vault declares: Obsidian's `.obsidian/types.json` (EDIT-183). A file that is missing,
+/// too big or no such file declares nothing.
+fn read_prop_types(root: &Path) -> crate::properties::Declared {
+    let path = root.join(".obsidian").join("types.json");
+    match fs::metadata(&path) {
+        Ok(m) if m.is_file() && m.len() <= crate::properties::MAX_TYPES_BYTES as u64 => crate::fsutil::read_to_string(&path).map(|t| crate::properties::Declared::from_obsidian(&t)).unwrap_or_default(),
+        _ => Default::default(),
+    }
 }
 
 /// How long to wait before the next rescan after one that took `last`: the 3 s of DATA-002, or
@@ -688,6 +703,7 @@ impl Vault {
         let files = std::mem::take(&mut scan.files);
         let folders = std::mem::take(&mut scan.folders);
         self.folder_times = std::mem::take(&mut scan.folder_times);
+        self.prop_types = std::mem::take(&mut scan.prop_types);
         let mut changed = Vec::new();
         let mut seen = HashSet::new();
         let mut drawings_changed = Vec::new();
@@ -3617,5 +3633,26 @@ mod tests {
         assert!(v.abs(Path::new(SVG1)).is_file(), "the formula name has no date prefix of the note");
         assert_eq!(source_of(&v, SVG1), "270202_Thesis.md");
         let _ = fs::remove_dir_all(&d);
+    }
+
+    // spec: EDIT-183
+    #[test]
+    fn edit_183_the_vault_reads_types_json_with_every_scan() {
+        use crate::properties::PropType;
+        let d = test_dir::TestDir::new("vault-types");
+        let mut v = Vault::open(&d).unwrap();
+        assert_eq!(v.prop_types.get("due"), None, "no file: nothing declared");
+        fs::create_dir_all(d.join(".obsidian")).unwrap();
+        fs::write(d.join(".obsidian/types.json"), r#"{"types": {"due": "date", "n": "number"}}"#).unwrap();
+        v.rescan();
+        assert_eq!((v.prop_types.get("due"), v.prop_types.get("N")), (Some(PropType::Date), Some(PropType::Number)));
+        fs::write(d.join(".obsidian/types.json"), r#"{"types": {"due": "checkbox"}}"#).unwrap();
+        v.rescan();
+        assert_eq!((v.prop_types.get("due"), v.prop_types.get("n")), (Some(PropType::Checkbox), None), "the new file replaces the old declarations");
+        fs::write(d.join(".obsidian/types.json"), "not json").unwrap();
+        v.rescan();
+        assert_eq!(v.prop_types.get("due"), None, "a file that is no types.json declares nothing");
+        // `.obsidian` is no part of the vault's files
+        assert!(v.files.iter().all(|f| !f.rel.starts_with(".obsidian")));
     }
 }

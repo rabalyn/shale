@@ -3,7 +3,7 @@
 //! `properties`; this file only draws it.
 
 use crate::config::PropertiesView;
-use crate::properties::{self, Card, Kind, Person};
+use crate::properties::{self, Card, Declared, Kind, Person, PropType};
 use crate::reader::ReaderAction;
 use crate::theme;
 use crate::vault::Vault;
@@ -29,8 +29,8 @@ fn card_body(ui: &mut Ui, c: &Card, vault: &Vault, rel: &Path, out: &mut Option<
     match c.kind {
         Kind::Email => email(ui, c, vault, rel, out),
         Kind::Event => event(ui, c, vault, rel, out),
-        Kind::Word => word(ui, c),
-        Kind::Generic => generic(ui, c),
+        Kind::Word => word(ui, c, &vault.prop_types),
+        Kind::Generic => generic(ui, c, &vault.prop_types),
     }
     tags(ui, c);
 }
@@ -252,21 +252,29 @@ fn event(ui: &mut Ui, c: &Card, vault: &Vault, rel: &Path, out: &mut Option<Read
     }
 }
 
-fn word(ui: &mut Ui, c: &Card) {
+fn word(ui: &mut Ui, c: &Card, declared: &Declared) {
     ui.horizontal_wrapped(|ui| {
         muted(ui, "Word document");
         if let Some(p) = c.page_chip() {
             chip(ui, &p, theme::palette().text, theme::palette().bg_hover);
         }
     });
-    for (k, v) in c.rows() {
-        row(ui, &k, &v);
-    }
+    rows(ui, c, declared);
 }
 
-fn generic(ui: &mut Ui, c: &Card) {
+fn generic(ui: &mut Ui, c: &Card, declared: &Declared) {
+    rows(ui, c, declared);
+}
+
+/// The rows of a card; a checkbox is drawn as a box, ticked or not (EDIT-178).
+fn rows(ui: &mut Ui, c: &Card, declared: &Declared) {
     for (k, v) in c.rows() {
-        row(ui, &k, &v);
+        let shown = match (c.type_of(&k, declared), v.as_str()) {
+            (PropType::Checkbox, "true") => "☑",
+            (PropType::Checkbox, "false") => "☐",
+            _ => v.as_str(),
+        };
+        row(ui, &k, shown);
     }
 }
 

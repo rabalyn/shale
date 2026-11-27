@@ -247,3 +247,19 @@ fn cfg_088_the_card_of_the_reading_view_is_as_high_as_the_setting_and_scrolls_be
     // 0 is the default; a card never takes the whole note
     assert!(after(0) < after(40), "{} {}", after(0), after(40));
 }
+
+// spec: EDIT-178, EDIT-183
+#[test]
+fn edit_178_a_checkbox_is_a_box_in_the_card_by_its_value_or_by_what_the_vault_declares() {
+    let d = test_dir::TestDir::new("props-types");
+    std::fs::create_dir_all(d.join(".obsidian")).unwrap();
+    std::fs::write(d.join(".obsidian/types.json"), r#"{"types": {"flag": "checkbox", "label": "text"}}"#).unwrap();
+    let v = Vault::open(&d).unwrap();
+    assert_eq!(v.prop_types.get("flag"), Some(crate::properties::PropType::Checkbox));
+    let note = "---\ndone: true\nopen: false\nflag: false\nlabel: true\nn: 5\nname: true story\n---\n";
+    let (painted, _) = run(&v, note, PropertiesView::Card, &[]);
+    let t = texts(&painted);
+    let row = |key: &str| painted.iter().position(|(s, _)| s == &format!("{key}:")).and_then(|i| painted.get(i + 1)).map(|(s, _)| s.as_str());
+    assert_eq!((row("done"), row("open"), row("flag")), (Some("☑"), Some("☐"), Some("☐")), "{t:?}");
+    assert_eq!((row("label"), row("n"), row("name")), (Some("true"), Some("5"), Some("true story")), "declared text, a number and a text stay as written: {t:?}");
+}
