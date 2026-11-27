@@ -652,6 +652,58 @@ fn sync_084_not_trusting_a_new_server_writes_nothing_connects_nothing_and_a_know
     assert_eq!(gitsync::remote_url(&t.app.sync.git, &t.vault).as_deref(), Some("ssh://git@127.0.0.1:2222/ada/notes.git"), "the port is in the remote");
 }
 
+// spec: SYNC-084
+#[test]
+fn sync_084_the_ssh_port_field_is_prefilled_and_a_web_address_with_ssh_on_another_port_gets_it() {
+    if !keygen_available() {
+        eprintln!("skipping: ssh-keygen is not installed here");
+        return;
+    }
+    let mut t = T::new("ssh-port-field");
+    let scan = FakeScan::new(&t.root);
+    scan.attach(&mut t.app.sync.git);
+    t.open_wizard();
+    t.click("Sync with a server");
+    t.click("Next");
+    // a server given by its web address: SSH key chosen, the port field shows 22
+    type_address(&mut t, "http://127.0.0.1:3000/ada/notes");
+    t.click("Next");
+    assert_eq!(t.wizard().step, Step::SignIn);
+    assert_eq!(t.wizard().ssh_port, "22");
+    t.wizard().method = super::Method::Ssh;
+    t.hl.frames(&mut t.app, 2);
+    assert!(t.shows("SSH port"), "{:?}", t.painted());
+    t.click("Make a new key");
+    t.settle();
+    // a port that is no number is told and nothing connects
+    t.wizard().ssh_port = "abc".into();
+    t.click("Next");
+    t.settle();
+    assert!(t.shows("The SSH port must be a number"), "{:?}", t.painted());
+    assert!(!gitsync::is_repo(&t.vault) && scan.calls() == 0);
+    // the typed port is in the host question, the scan and the remote
+    t.wizard().ssh_port = "2222".into();
+    t.click("Next");
+    t.settle();
+    assert!(t.shows("127.0.0.1 (port 2222) is new to this computer"), "{:?}", t.painted());
+    assert!(std::fs::read_to_string(&scan.args).unwrap().contains("-T 10 -p 2222 127.0.0.1"));
+    t.click("Trust this server and continue");
+    t.settle();
+    assert_eq!(gitsync::remote_url(&t.app.sync.git, &t.vault).as_deref(), Some("ssh://git@127.0.0.1:2222/ada/notes.git"));
+}
+
+// spec: SYNC-084
+#[test]
+fn sync_084_the_port_of_a_typed_ssh_address_prefills_the_field() {
+    let mut t = T::new("ssh-port-prefill");
+    t.open_wizard();
+    t.click("Sync with a server");
+    t.click("Next");
+    type_address(&mut t, "ssh://git@127.0.0.1:2222/ada/notes.git");
+    t.click("Next");
+    assert_eq!((t.wizard().step, t.wizard().ssh_port.as_str()), (Step::SignIn, "2222"));
+}
+
 // spec: SYNC-061, SYNC-062, NET-017
 #[test]
 fn sync_062_a_vault_with_git_inside_a_cloud_folder_is_warned_and_offered_the_move_when_it_has_no_server() {
