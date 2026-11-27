@@ -201,6 +201,12 @@ other editors and renderers show them too:
 tag, or inside inline code, is just text. Colours show in the editor (the tags dimmed; the
 Markdown preview hides them), in the [[Reading view]], in table cells and in the [[PDF]] export.
 
+# Escapes
+
+A backslash before punctuation makes the character plain text, as in Markdown: `\*not italic\*`,
+`\# not a tag`, `1\. not a list`, `\\` for a backslash. The reading view and the [[PDF]] show the
+character without the backslash; the Markdown preview hides it. In code a backslash stays.
+
 # Footnotes, underline, subscript and superscript
 
 A footnote is a reference in the text and a definition anywhere in the note:
@@ -233,6 +239,8 @@ the size. They follow the rules of the colour tags above: any letter case, they 
 `<span>` and each other, and a tag without its partner or inside inline code is plain text. The tags
 are hidden by the Markdown preview. In a table cell, `<br>` (also `<br/>` and `<br />`) starts a new
 line in the cell, where the table is drawn as a grid; the cell editor keeps the tag as you wrote it.
+
+`<img src="pic.png" alt="text" width="300">` shows the picture like `![[pic.png|text|300]]` does (an address on the web stays text for now). `<iframe src="https://…"></iframe>` shows no web content; it is a link to the address. `<kbd>Ctrl</kbd>` is a key: it is drawn as code in the preview, the [[Reading view]] and the PDF.
 
 All of this also shows in the heading titles of the outline, in table cells, and in the [[PDF]]
 export, where a footnote reference links to its definition. Word notes imported with pandoc use
