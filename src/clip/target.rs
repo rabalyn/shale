@@ -64,6 +64,19 @@ fn show_import_dialog(vault: &Path) -> bool {
 /// Read the target, its revision and the known vaults from the settings file `config` (CLIP-057, CLIP-058).
 /// A missing, unreadable or broken file is a Shale that knows no vault yet.
 pub fn read(config: Option<&Path>) -> View {
+    locate(config).0
+}
+
+/// Where a clip lands for the importer: the clip vault's folder, the clip folder and the vault's setting
+/// (CLIP-012). None when Shale knows no clip vault, or the clip vault is missing (the clips wait, CLIP-057).
+pub fn import_target(config: Option<&Path>) -> Option<super::import::Target> {
+    let (view, path) = locate(config);
+    let target = view.target?;
+    (!target.missing).then_some(())?;
+    Some(super::import::Target { root: path?, folder: target.folder, show_dialog: view.show_import_dialog })
+}
+
+fn locate(config: Option<&Path>) -> (View, Option<PathBuf>) {
     let text = config.and_then(|p| crate::fsutil::read_to_string(p).ok()).unwrap_or_default();
     let known = crate::config::Config::parse_text(&text).map(|(c, _newer)| c.vaults).unwrap_or_default();
     let clipper = text.parse::<toml::Table>().ok().and_then(|t| t.get("clipper").and_then(toml::Value::as_table).cloned()).unwrap_or_default();
@@ -76,7 +89,7 @@ pub fn read(config: Option<&Path>) -> View {
         Some(t) if !t.missing => path.as_deref().is_none_or(show_import_dialog),
         _ => true,
     };
-    View { target, rev, show_import_dialog: show, vaults: known.entries().iter().map(|e| vault_ref(&known, &e.path)).collect() }
+    (View { target, rev, show_import_dialog: show, vaults: known.entries().iter().map(|e| vault_ref(&known, &e.path)).collect() }, path)
 }
 
 impl View {

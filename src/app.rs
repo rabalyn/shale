@@ -181,6 +181,7 @@ mod calendar_action_tests;
 pub(crate) mod callout_fold;
 #[cfg(test)]
 mod callout_ui_tests;
+mod clip_import;
 pub mod conflict;
 #[cfg(test)]
 mod conflict_ui_tests;
@@ -552,6 +553,8 @@ pub struct ShaleApp {
     pub usage: crate::data_usage::DataUsage,
     /// the files of a note's outside links being copied into the vault (MEDIA-021)
     pub(crate) outside_copy: Option<outside_copy::OutsideCopy>,
+    /// the import of the web clipper's spool (CLIP-009, CLIP-067)
+    pub(crate) clip_import: clip_import::ClipImport,
     /// outside files a click is opening, in background jobs (MEDIA-017, MEDIA-024)
     pub(crate) outside_opens: Vec<outside_open::Opening>,
     /// what runs in the background: the registry behind the busy states and the corner indicator (JOB-003)
@@ -855,6 +858,7 @@ impl ShaleApp {
             link_preview: Default::default(),
             usage: crate::data_usage::DataUsage::new(places),
             outside_copy: None,
+            clip_import: clip_import::ClipImport::new(),
             outside_opens: Vec::new(),
             busy: Default::default(),
             vault_check: Default::default(),
@@ -3599,6 +3603,7 @@ impl ShaleApp {
         let ctx = ui.ctx().clone();
         self.media_tick(&ctx);
         self.outside_copy_tick();
+        self.clip_import_tick(&ctx);
         self.outside_open_tick();
         self.tex.poll(&ctx);
         self.git_tick(&ctx);

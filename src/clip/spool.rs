@@ -1,9 +1,7 @@
 //! The spool folder (CLIP-004 to CLIP-006, CLIP-011): where a clip waits between the native host that wrote it
 //! and the importer that reads it. It is in the data folder, never in a vault (CLIP-066).
 
-#[cfg(test)]
-use super::MAX_MESSAGE;
-use super::{parse_message, Message, Reject};
+use super::{parse_message, Message, Reject, MAX_MESSAGE};
 use std::fs::{self, Metadata};
 use std::io;
 use std::path::{Path, PathBuf};
@@ -71,8 +69,8 @@ pub(super) fn dir_problem(meta: &Metadata, euid: u32) -> Option<&'static str> {
 }
 
 /// What is wrong with a spool file (CLIP-011): not a plain file, another owner, or readable or writable by
-/// group or others (the host makes it 0600). The importer (#615) will be the caller.
-#[cfg(all(test, unix))]
+/// group or others (the host makes it 0600). The importer calls it.
+#[cfg(unix)]
 pub(super) fn file_problem(meta: &Metadata, euid: u32) -> Option<&'static str> {
     use std::os::unix::fs::{MetadataExt, PermissionsExt};
     if !meta.is_file() {
@@ -106,7 +104,7 @@ fn dir_problem(meta: &Metadata) -> Option<&'static str> {
     }
 }
 
-#[cfg(all(test, windows))]
+#[cfg(windows)]
 fn file_problem(meta: &Metadata) -> Option<&'static str> {
     if reparse_point(meta) {
         Some("the file is a symlink")
@@ -183,8 +181,7 @@ pub fn receive(dir: &Path, message: &[u8]) -> Result<Option<PathBuf>, SpoolError
 
 /// Read a spool file the way the host checked it (CLIP-011): the file is the person's own and private, small
 /// enough, and a clip or a `set_target` of the format (a `hello` is never stored, so it is no spool file). A file
-/// that fails is the importer's to quarantine (CLIP-010). Only the importer (#615) will call it.
-#[cfg(test)]
+/// that fails is the importer's to quarantine (CLIP-010).
 pub fn check_spool_file(path: &Path) -> Result<Message, SpoolError> {
     let meta = fs::symlink_metadata(path)?;
     #[cfg(unix)]

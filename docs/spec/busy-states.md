@@ -67,7 +67,7 @@ would leave a mess (JOB-006).
 | Import dialog: converting Word files with pandoc (IMP-035) | thread | yes (flag) | spinner and "Converting the Word files with pandoc… Cancel stops it.", Import off | **IS NOW** (JOB-020); the dialog keeps Cancel (JOB-010) |
 | Import of mails, events, files into notes (`import_action`) | UI thread | no | nothing (usually quick) | not moved: it needs the vault and the sync tree held, and writes one history snapshot (IMP-070…IMP-074, JOB-020); planned as a thread only when it proves slow |
 | Mail import from the mail view (MAIL-070) | thread (`app/mail.rs`) | no | nothing until the dialog opens | **IS NOW** (JOB-023): "Reading the mails…" (the same read as a drop) |
-| Import of saved web pages from the spool of the browser extension (CLIP-009, CLIP-067, #427) | none yet | no (a half-written clip is worse than a late one; the rest waits in the spool) | not built | planned with the clipper: a task "Importing saved web pages…" on a worker thread (SHOULD BE, CLIP-067) |
+| Import of saved web pages from the spool of the browser extension (CLIP-009, CLIP-067, #427) | thread (`app/clip_import.rs`), looked at every 3 s | no (a half-written clip is worse than a late one; the rest waits in the spool) | a toast per import, a refused file and a waiting clip | task `clip-import`, "Importing saved web pages…" (CLIP-067 stays SHOULD BE until the watch on the folder and the Import dialog of CLIP-073 are there) |
 | Pandoc probe, TeX probe (settings) | thread | no | the task's spinner and text | **IS NOW** (JOB-023): tasks `pandoc-probe` ("Looking for pandoc…") and `tex-probe` ("Looking for TeX on this computer…"); no Cancel |
 
 ## TeX, updates

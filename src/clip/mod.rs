@@ -2,26 +2,33 @@
 //! ADR-0036): the format a browser extension sends, the checks on it (the native host and the importer make
 //! the same ones), the cleaned source address, the spool folder where a clip waits until Shale imports it,
 //! and `shale --native-host`, the program the browser starts. Nothing here opens a socket or reads a page.
-//!
-//! The importer (#615) is not there yet: what only it will call is compiled for tests until then (DEV-002).
 
 use serde::Deserialize;
 
+mod convert;
 mod host;
+mod image;
+pub mod import;
 mod spool;
 mod target;
 mod url;
 
 pub use host::{requested, run};
-#[cfg(test)]
-pub use spool::{check_spool_file, SpoolError, MAX_PENDING};
+pub use spool::check_spool_file;
 pub use spool::{receive, spool_dir};
+#[cfg(test)]
+pub use spool::{SpoolError, MAX_PENDING};
+pub use target::import_target;
 pub use url::clean_source_url;
 
 #[cfg(test)]
 mod clip_tests;
 #[cfg(test)]
+mod convert_tests;
+#[cfg(test)]
 mod host_tests;
+#[cfg(test)]
+mod import_tests;
 
 /// The clip format version this Shale reads (CLIP-003).
 pub const VERSION: u64 = 1;
