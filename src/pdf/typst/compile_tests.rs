@@ -1,6 +1,12 @@
-use super::export::export;
+use super::export::export as export_with;
+use super::fonts::Selection;
 use super::template;
 use test_dir::TestDir;
+
+/// A note through Typst in the default fonts.
+fn export(text: &str, template: &template::Template, bib: Option<&str>, dir: &std::path::Path) -> Result<super::compile::Compiled, Vec<String>> {
+    export_with(text, template, bib, dir, &Selection::default())
+}
 
 const BIB: &str = "@book{knuth84,\n  author = {Donald E. Knuth},\n  title = {The TeXbook},\n  publisher = {Addison-Wesley},\n  year = {1984},\n}\n";
 
@@ -25,6 +31,88 @@ fn typ_003_a_thesis_note_compiles_in_the_process_to_a_pdf_with_its_citations_fig
     assert!(text.contains("Typst"), "the creator");
 }
 
+/// The names of the fonts of a PDF of Typst, whose font dictionaries are in compressed object streams: the `FontName`s and `BaseFont`s of the file and of
+/// every stream that inflates.
+fn base_fonts(pdf: &[u8]) -> Vec<String> {
+    let mut texts = vec![String::from_utf8_lossy(pdf).into_owned()];
+    let mut at = 0;
+    while let Some(start) = pdf[at..].windows(7).position(|w| w == b"stream\n") {
+        let from = at + start + 7;
+        let Some(len) = pdf[from..].windows(9).position(|w| w == b"endstream") else { break };
+        if let Ok(inflated) = miniz_oxide::inflate::decompress_to_vec_zlib(&pdf[from..from + len]) {
+            texts.push(String::from_utf8_lossy(&inflated).into_owned());
+        }
+        at = from + len;
+    }
+    let mut names: Vec<String> = Vec::new();
+    for text in &texts {
+        for key in ["/BaseFont", "/FontName"] {
+            for part in text.split(key).skip(1) {
+                let name: String = part.trim_start().strip_prefix('/').unwrap_or("").chars().take_while(|c| !c.is_whitespace() && !"/>[]".contains(*c)).collect();
+                if !name.is_empty() && !names.contains(&name) {
+                    names.push(name);
+                }
+            }
+        }
+    }
+    names
+}
+
+/// Export `note` through Typst in the fonts the environment has (ADR-0040): the PDF and its warnings.
+fn typst_made(e: &crate::pdf::export_fonts_tests::Env, note: &str) -> crate::pdf::export_fonts::Made {
+    let opts = crate::pdf::export::ExportOptions { typst: Some("thesis"), ..e.opts(crate::fonts::resolve::Values::default()) };
+    e.export(note, &opts)
+}
+
+// spec: TYP-008
+#[test]
+fn typ_008_the_fonts_of_the_export_are_set_and_only_the_bundled_ones_are_embedded_otherwise() {
+    use crate::pdf::export_fonts_tests::{family, Env, FOUR};
+    // nothing asked: Libertinus Serif for the text (Typst's own default), the math font of Shale for the formula, Hack for code; no New Computer Modern, no DejaVu
+    let e = Env::new("typst-default");
+    let note = "---\ntitle: T\nauthor: A\n---\n# T\n\n## One\n\nText **bold** and `code` and $x^2$.\n\n```\nlet a = 1;\n```\n";
+    let made = typst_made(&e, note);
+    assert!(made.warnings.is_empty(), "{:?}", made.warnings);
+    let names = base_fonts(&made.bytes);
+    assert!(names.iter().any(|n| n.contains("Libertinus")), "{names:?}");
+    assert!(names.iter().any(|n| n.contains("STIXTwoMath")), "{names:?}");
+    assert!(!names.iter().any(|n| n.contains("NewCM") || n.contains("DejaVu")), "{names:?}");
+    // the text, the headings and the code font of the note, from the vault: the faces come from the family
+    let e = Env::new("typst-chosen");
+    family(&e.root.join("fonts"), "Test Serif", &FOUR);
+    family(&e.system, "Test Sans", &[(400, false), (700, false)]);
+    family(&e.root.join("fonts"), "Test Mono", &[(400, false)]);
+    let note = "---\ntitle: T\nauthor: A\nprint-font: Test Serif\nprint-font-sans: Test Sans\nprint-font-mono: Test Mono\n---\n# T\n\n## One\n\nZplain **Zbold** *Zslant* and `Zcode`.\n";
+    let made = typst_made(&e, note);
+    assert!(made.warnings.is_empty(), "{:?}", made.warnings);
+    let names = base_fonts(&made.bytes);
+    for ps in ["TestSerif-400", "TestSerif-700", "TestSerif-400It", "TestSans-700", "TestMono-400"] {
+        assert!(names.iter().any(|n| n.ends_with(ps)), "{ps} is embedded: {names:?}");
+    }
+    // a font that is not there is a warning of the resolver and the default is used
+    let made = typst_made(&e, "---\ntitle: T\nauthor: A\nprint-font: No Such Font\n---\n# T\n\n## One\n\ntext\n");
+    assert!(made.warnings.iter().any(|w| w.contains("No Such Font")), "{:?}", made.warnings);
+    assert!(base_fonts(&made.bytes).iter().any(|n| n.contains("Libertinus")));
+    // the words of the built-in PDF: serif is Liberation Serif
+    let made = typst_made(&e, "---\ntitle: T\nauthor: A\nprint-font: serif\n---\n# T\n\n## One\n\ntext\n");
+    assert!(base_fonts(&made.bytes).iter().any(|n| n.contains("LiberationSerif")), "{:?}", base_fonts(&made.bytes));
+}
+
+// spec: TYP-008
+#[test]
+fn typ_008_the_rules_come_behind_the_templates_show_rule_and_a_package_keeps_its_code_font() {
+    use super::fonts::{insert_rules, Selection};
+    let sel = Selection { text: Some("A".into()), sans: Some("B".into()), mono: Some("C".into()), ..Default::default() };
+    let rules = sel.rules(true);
+    assert!(rules.contains("#set text(font: (\"A\", \"Libertinus Serif\"))") && rules.contains("#show heading: set text(font: (\"B\", \"Libertinus Serif\"))"), "{rules}");
+    assert!(rules.contains("#show raw: set text(font: (\"C\", \"Hack\"))") && rules.contains("#show math.equation: set text(font: (\"STIX Two Math\""), "{rules}");
+    assert_eq!(insert_rules("#import \"t.typ\": t\n#show: t.with(\n  a: 1,\n)\nBody\n", "#set x\n"), "#import \"t.typ\": t\n#show: t.with(\n  a: 1,\n)\n#set x\n\nBody\n");
+    // no role asked: the file templates of Shale set code in Hack, a package's own choice stays
+    let none = Selection::default();
+    assert!(none.rules(true).contains("#show raw: set text(font: \"Hack\")") && !none.rules(false).contains("raw"), "{}", none.rules(false));
+    assert!(!none.rules(true).contains("#set text") && !none.rules(true).contains("heading"));
+}
+
 // spec: TYP-001
 #[test]
 fn typ_001_formulas_with_environments_compile() {
@@ -44,7 +132,7 @@ fn typ_003_the_article_and_the_slides_template_compile_and_a_bad_source_gives_th
         assert!(done.pdf.starts_with(b"%PDF-"), "{}", t.id);
     }
     // a package of Typst Universe is not fetched: the compile says so
-    let errors = super::compile::pdf("#import \"@preview/none:0.1.0\": x\n".into(), Default::default()).err().expect("an error");
+    let errors = super::compile::pdf("#import \"@preview/none:0.1.0\": x\n".into(), Default::default(), &[]).err().expect("an error");
     assert!(!errors.is_empty());
 }
 
@@ -64,10 +152,10 @@ fn typ_004_a_note_of_the_vault_is_exported_through_the_option_with_its_bibliogra
     assert!(err.contains("no Typst template"), "{err}");
 }
 
-// spec: TYP-005
 // spec: TYP-006
+// spec: TYP-007
 #[test]
-fn typ_005_callouts_of_every_kind_and_the_lists_of_terms_compile() {
+fn typ_006_callouts_of_every_kind_and_the_lists_of_terms_compile() {
     let dir = TestDir::new("typst-terms");
     let mut note = String::from(
         "---\ntitle: Terms\nauthor: Ada\n---\n# Terms\n\n## One\n\n```abbreviations\nml: ML | Machine Learning\n```\n\n```glossary\nentropy: Entropy | A measure of disorder\n```\n\nUse @abbr:ml and @abbr:ml and @gls:entropy.\n\n",

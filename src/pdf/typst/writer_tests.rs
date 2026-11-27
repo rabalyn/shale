@@ -226,9 +226,9 @@ fn typ_002_the_three_kinds_of_the_latex_sets_are_here_by_name_and_each_has_its_f
     assert_eq!(template::named("thesis-lite").unwrap().id, "thesis-lite");
 }
 
-// spec: TYP-005
+// spec: TYP-006
 #[test]
-fn typ_005_a_callout_has_the_print_colours_of_its_type_and_only_the_used_types_are_defined() {
+fn typ_006_a_callout_has_the_print_colours_of_its_type_and_only_the_used_types_are_defined() {
     use crate::callout::{palette, Kind};
     let o = typst("# T\n\n> [!warning] Careful\n> body\n\n> [!tip]\n> nested\n>\n> > [!bug] In\n> > deeper\n", &template::THESIS, None);
     let rgb = |k: Kind, f: fn(palette::Tokens) -> eframe::egui::Color32| format!("rgb(\"{}\")", palette::hex(f(palette::print(k))));
@@ -244,9 +244,9 @@ fn typ_005_a_callout_has_the_print_colours_of_its_type_and_only_the_used_types_a
     assert_eq!(o.source.matches("  info: (").count(), 1);
 }
 
-// spec: TYP-006
+// spec: TYP-007
 #[test]
-fn typ_006_abbreviations_and_terms_are_written_out_at_the_first_use_and_the_lists_print_the_blocks() {
+fn typ_007_abbreviations_and_terms_are_written_out_at_the_first_use_and_the_lists_print_the_blocks() {
     let terms = "```abbreviations\nml: ML | Machine Learning\ncpu: CPU | Central Processing Unit\n```\n\n```glossary\nentropy: Entropy | A measure of disorder\n```\n";
     let note = format!("# T\n\n{terms}\nUse @abbr:ml and @abbr:ml, then [-@abbr:cpu] and [@gls:entropy; @abbr:cpu].\n\nAlso @abbr:nope.\n\n<!-- shale: list-of-abbreviations -->\n\n<!-- shale: list-of-glossary -->\n");
     let o = typst(&note, &template::THESIS, None);

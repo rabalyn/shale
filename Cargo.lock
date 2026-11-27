@@ -4985,7 +4985,6 @@ dependencies = [
  "tracing-subscriber",
  "two-face 0.5.2+bat-0.26.1",
  "typst",
- "typst-assets",
  "typst-layout",
  "typst-pdf",
  "unicode-normalization",

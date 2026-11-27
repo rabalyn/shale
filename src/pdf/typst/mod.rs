@@ -11,6 +11,8 @@ pub mod writer;
 pub mod compile;
 #[cfg(feature = "typst")]
 pub mod export;
+#[cfg(feature = "typst")]
+pub mod fonts;
 
 #[cfg(all(test, feature = "typst"))]
 mod compile_tests;

@@ -60,7 +60,7 @@ pub fn write(text: &str, opts: &Options) -> Output {
     w.out
 }
 
-/// The functions that draw a callout (TYP-005): the three print colours of each type the note uses, from the
+/// The functions that draw a callout (TYP-006): the three print colours of each type the note uses, from the
 /// fixed print palette of ADR-0044 (the one of the LaTeX export, TEX-068), and a box with a bar at the left,
 /// the tint and the title in bold in the colour of its type.
 fn callout_helper(kinds: &[crate::callout::Kind]) -> String {
@@ -82,7 +82,7 @@ struct Writer<'a> {
     out: Output,
     /// the types of the callouts the note has (drawn as), in the order of their first use
     callouts: Vec<crate::callout::Kind>,
-    /// the abbreviations and the terms of the note's blocks (TYP-006)
+    /// the abbreviations and the terms of the note's blocks (TYP-007)
     glossary: Glossary,
     /// the abbreviations that were written out in full already
     seen: HashSet<String>,
@@ -170,7 +170,7 @@ impl Writer<'_> {
         }
     }
 
-    /// The list of the abbreviations or of the glossary (TYP-006): an unnumbered heading in the document's language and a
+    /// The list of the abbreviations or of the glossary (TYP-007): an unnumbered heading in the document's language and a
     /// two column grid of every entry of the blocks, sorted by name; no entry is a warning and nothing.
     fn list_of(&mut self, kind: RefKind) -> String {
         let entries: Vec<(String, String)> = self.glossary.list(kind).iter().map(|t| (escape(&t.name), escape(&t.text))).collect();
@@ -367,7 +367,7 @@ impl Writer<'_> {
         None
     }
 
-    /// `@abbr:ml` and `@gls:entropy` (TYP-006): the long form with the short one in brackets at the first use of an
+    /// `@abbr:ml` and `@gls:entropy` (TYP-007): the long form with the short one in brackets at the first use of an
     /// abbreviation, then the short form; `[-@abbr:ml]` is always the short form; a term is its name. A key no block
     /// defines stays text, with a warning.
     fn terms(&mut self, g: &Group) -> Option<String> {

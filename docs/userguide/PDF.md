@@ -640,13 +640,18 @@ and a drawing have no Typst choice.
 - What is carried over: headings, lists, tasks, quotes, code, tables with captions, pictures, labelled figures,
   tables and equations with their references (`@fig:id`), footnotes, citations from the note's `.bib` file
   (`bibliography:` in the properties, or the vault's default) and the bibliography, the contents and the lists of
-  figures and tables, callouts (as one box), `<details>` blocks (printed open) and formulas (the common TeX
-  is translated; one that is not is a warning).
-- **Limits**: the paper, margins, text size and fonts of the built-in export and the `print-…` properties are
-  not used; the abbreviations and the glossary are not printed (a warning says so); callouts have one colour
-  for all types; Typst Universe packages are not fetched, so only the three templates are there. For a
+  figures and tables, callouts (with the print colours of their type, as in the LaTeX export), the
+  abbreviations and the glossary (`@abbr:key`, `@gls:key` and the markers `list-of-abbreviations` and
+  `list-of-glossary`), `<details>` blocks (printed open) and formulas (the common TeX including matrices,
+  `cases` and `align` is translated; one that is not is a warning).
+- **Fonts**: the **Fonts** row of the dialog and the properties `print-font`, `print-font-sans` and
+  `print-font-mono` (also the vault's setting) work as in the built-in export: a family of the vault's `fonts`
+  folder or of the system, with its real bold and italic faces, or the words `serif`, `sans`, `mono`. Without
+  them the text is set in Libertinus Serif, code in Hack. A font that cannot be used is a warning.
+- **Limits**: the paper, margins and text size of the built-in export and the other `print-…` properties are
+  not used; Typst Universe packages are not fetched, so only the three templates are there. For a
   university's own template use **LaTeX template** (below).
-- The release is about 40 MB larger because Typst is built in; the decision is in the Typst record
+- The release is about 30 MB larger because Typst is built in; the decision is in the Typst record
   (ADR-0053).
 
 # LaTeX export: a note through a template

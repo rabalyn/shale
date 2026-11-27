@@ -120,7 +120,7 @@ here (the LaTeX writer reads the styled runs of the reading view's painter, whic
 | Display and inline math, `{#eq:id}` | `\[…\]`, `\(…\)` | `$ … $`, `<eq:id>` | **subset only**: letters, scripts, `\frac`, `\sqrt`, Greek, operators, relations, fonts; matrices, `cases`, `align`, `aligned`, `gather` and `\tag` too (#815); other environments are warnings |
 | Citations `[@k, p. 12]`, `-@k`, `@k` | biblatex `\parencite` etc. | `#cite(<k>, supplement:, form:)` | done; style is the template's (`#bibliography(style:)` not set; Typst reads `.csl`, so Shale's CSL styles could be passed) |
 | Bibliography, lists of figures and tables | `\printbibliography`, `\listof…` | `#bibliography`, `#outline(target: …)` | done |
-| Abbreviations and glossary | `glossaries-extra` | written by Shale as text and a grid, no package (TYP-006) | `glossarium` would add links and a back-reference list |
+| Abbreviations and glossary | `glossaries-extra` | written by Shale as text and a grid, no package (TYP-007) | `glossarium` would add links and a back-reference list |
 | Footnotes | `\footnote` | `#footnote[…]` | done |
 | Callouts | `tcolorbox` per type with icons | one `#shale-callout` box | box only; types, colours (ADR-0044) and icons not |
 | Alignment wrappers, page breaks, rules | environments, `\newpage` | `#align`, `#pagebreak`, `#line` | done |
