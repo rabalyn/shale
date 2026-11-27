@@ -282,7 +282,7 @@ fn typst_choices(ui: &mut Ui, d: &mut ExportDialog, muted: &dyn Fn(&str) -> egui
 }
 
 /// What the engine Typst does not do, shown in its choices (TYP-004).
-pub const TYPST_LIMITS: &str = "Typst makes the PDF in Shale, without TeX. The three templates are Shale's own plain ones: the paper, fonts and look of the built-in export are not used. The fonts of the Fonts row are used; without one the text is Libertinus Serif. The lists of abbreviations and of the glossary are printed where a marker line puts them. A formula that Typst cannot read is a warning.";
+pub const TYPST_LIMITS: &str = "Typst makes the PDF in Shale, without TeX. The three templates are Shale's own plain ones: the paper and look of the built-in export are not used. The fonts of the Fonts row are used; without one the text is Libertinus Serif. The lists of abbreviations and of the glossary are printed where a marker line puts them. A formula that Typst cannot read is a warning.";
 
 /// Why Slides are not a template of a folder (TYP-005).
 pub const TYPST_SLIDES_ONE_NOTE: &str = "A folder is printed as a thesis or an article: slides take a single note";

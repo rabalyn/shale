@@ -662,7 +662,7 @@ and a drawing have no Typst choice.
   so the books of their own share the one at the end (a key that two of their `.bib` files define differently is an error that
   names it), and a link to another note prints its text instead of jumping to the chapter. From the command line:
   `shale export pdf Thesis -o thesis.pdf --engine typst`.
-- The release is about 30 MB larger because Typst is built in; the decision is in the Typst record
+- The release is about 33 MB larger because Typst is built in; the decision is in the Typst record
   (ADR-0053).
 
 # LaTeX export: a note through a template
