@@ -479,3 +479,20 @@ fn media_024_the_preview_of_an_outside_link_says_loading_while_the_drive_does_no
     assert!(matches!(w.open().map(|o| &o.content), Some(Content::Outside(Outside::Found { abs, .. })) if *abs == lib.join("a.png")));
     assert!(!w.painted("Loading a.png…"));
 }
+
+// spec: KEY-062, EDIT-033
+#[test]
+fn key_062_esc_closes_a_fullscreen_picture_over_the_preview_first_and_the_preview_with_the_second_press() {
+    let mut w = W::new("esc-layers", NOTE);
+    w.cursor_at("Ideas");
+    w.shift_k();
+    assert!(w.open().is_some(), "the preview is open");
+    let tab = w.app.tabbar.active;
+    w.app.tabbar.tabs[tab].editor.embeds.full = Some(crate::media::embed::Full::Video(std::path::PathBuf::from("clip.mp4")));
+    w.settle();
+    w.plain(Key::Escape, "");
+    assert!(w.app.tabbar.tabs[tab].editor.embeds.full.is_none(), "the first Esc closes the fullscreen view");
+    assert!(w.open().is_some(), "and leaves the preview open");
+    w.plain(Key::Escape, "");
+    assert!(w.open().is_none(), "the second Esc closes the preview");
+}

@@ -34,7 +34,9 @@ impl ShaleApp {
     /// The keys of the open preview, before the editor sees them (EDIT-035).
     pub(super) fn link_preview_keys(&mut self, ui: &Ui) {
         let Some(open) = self.link_preview.open.as_mut() else { return };
-        let outcome = ui.input_mut(|i| open.keys(i));
+        // Esc goes to the innermost layer: a picture shown fullscreen in the preview closes first (KEY-062)
+        let esc = crate::overlay::may_take_esc(ui.ctx(), open.id);
+        let outcome = ui.input_mut(|i| open.keys(i, esc));
         self.link_preview_outcome(outcome);
     }
 

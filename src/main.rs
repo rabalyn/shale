@@ -133,6 +133,7 @@ mod note_props;
 #[cfg(test)]
 mod notes_vault_tests;
 mod opener;
+mod overlay;
 #[cfg(test)]
 mod page_break_ui_tests;
 mod pandoc_limit;

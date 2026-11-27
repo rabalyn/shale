@@ -159,7 +159,7 @@ impl Embeds {
                 close = true;
             }
         });
-        if ctx.input_mut(|i| i.consume_key(egui::Modifiers::NONE, egui::Key::Escape)) {
+        if crate::overlay::take_esc(ctx, id.with("fullscreen")) {
             close = true;
         }
         if close {

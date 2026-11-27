@@ -571,12 +571,16 @@ impl Open {
 
     /// Take the keys of this frame. Not focused: only Esc, which closes. Focused: every key and typed
     /// character is taken (Ctrl / Alt chords stay for the shortcuts of the window).
-    pub fn keys(&mut self, input: &mut InputState) -> Outcome {
+    pub fn keys(&mut self, input: &mut InputState, esc: bool) -> Outcome {
         let mut out = Outcome::Stay;
         let focused = self.focused;
         let mut moves = Vec::new();
         input.events.retain(|e| match e {
             Event::Key { key, pressed, modifiers, .. } if focused || *key == Key::Escape => {
+                // (a layer above has the Esc: it stays in the input)
+                if *key == Key::Escape && !esc {
+                    return true;
+                }
                 let ctrl = modifiers.command || modifiers.ctrl;
                 if ctrl && !modifiers.alt && matches!(key, Key::D | Key::U) {
                     if *pressed {

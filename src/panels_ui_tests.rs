@@ -98,6 +98,7 @@ impl P {
         let raw = RawInput { screen_rect: Some(Rect::from_min_size(Pos2::ZERO, self.size)), time: Some(self.t), events, ..Default::default() };
         let app = &mut self.app;
         let mut out = self.ctx.run_ui(raw, |ui| {
+            crate::overlay::begin_frame(ui.ctx());
             egui::CentralPanel::default().show(ui, |ui| match show {
                 Show::Modals => app.modals(ui),
                 Show::Tasks => app.tasks_view(ui),

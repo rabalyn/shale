@@ -1316,7 +1316,8 @@ impl NoteEditor {
         }
         if self.vim.mode == Mode::Insert {
             // Esc back to normal mode (an open popup took its Esc already, above)
-            if !self.assist.is_open() && !self.assist.picker_visible() && ui.input_mut(|i| i.consume_key(Modifiers::NONE, Key::Escape)) {
+            // (a picture shown fullscreen takes this Esc first, KEY-062)
+            if !self.assist.is_open() && !self.assist.picker_visible() && self.embeds.full.is_none() && ui.input_mut(|i| i.consume_key(Modifiers::NONE, Key::Escape)) {
                 let cur = self.text_cursor(ui).map(|c| c.0).unwrap_or(0);
                 self.vim.leave_insert(text, cur, self.esc_cursor);
                 self.vim_apply_cursor(ui, text);
@@ -1337,9 +1338,12 @@ impl NoteEditor {
         // take every key that would type or move in the text box; Ctrl/Alt chords stay
         let paste_pending = self.vim.paste_pending;
         let typing_command = self.vim.typing_command();
+        // a picture shown fullscreen takes the Esc (KEY-062)
+        let fullscreen = self.embeds.full.is_some();
         let (keys, pastes) = ui.input_mut(|i| {
             let (mut keys, mut pastes) = (Vec::new(), Vec::new());
             i.events.retain(|e| match e {
+                egui::Event::Key { key: Key::Escape, .. } if fullscreen => true,
                 egui::Event::Text(t) => {
                     keys.extend(t.chars().map(VimKey::Char));
                     false
@@ -1946,7 +1950,7 @@ impl NoteEditor {
         // Keys for the `[[` list and the `[!` picker must be taken before the text box sees them.
         self.assist.id = self.id;
         // Esc closes the peek that Ctrl+click pinned before it closes anything else (EDIT-125)
-        if self.peeked.is_some() && ui.input_mut(|i| i.consume_key(Modifiers::NONE, Key::Escape)) {
+        if self.peeked.is_some() && crate::overlay::take_esc(ui.ctx(), self.id.with("pinned-peek")) {
             self.peeked = None;
         }
         let mut keys = self.assist.take_keys(ui, text, vault);
