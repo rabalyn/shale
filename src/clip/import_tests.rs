@@ -41,7 +41,7 @@ fn read(root: &Path, rel: &Path) -> String {
 }
 
 fn target(root: &Path, show_dialog: bool) -> Target {
-    Target { root: root.to_path_buf(), folder: "Clips".into(), show_dialog }
+    Target { root: root.to_path_buf(), folder: "Clips".into(), show_dialog: Some(show_dialog) }
 }
 
 // spec: CLIP-036
@@ -182,7 +182,7 @@ fn clip_009_the_setting_and_the_action_decide_whether_a_clip_waits_for_the_dialo
     // the setting is off: save is written at once, dialog still waits
     let report = import_spool(&spool, &|| Some(target(&vault, false)), NOW);
     assert_eq!((report.imported.len(), report.for_dialog.len()), (1, 1));
-    assert_eq!(report.for_dialog[0].1.title, "Dialog");
+    assert_eq!(report.for_dialog[0].clip.title, "Dialog");
     assert_eq!(files(&spool).len(), 1, "a clip for the dialog stays in the spool until it is confirmed");
     // the setting is on: both wait, nothing is written
     let again = import_spool(&spool, &|| Some(target(&vault, true)), NOW);

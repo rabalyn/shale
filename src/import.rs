@@ -97,6 +97,12 @@ pub enum Source {
         network: &'static str,
         replies: bool,
     },
+    /// a web page saved by the browser extension (CLIP-073): `file` is its spool file, deleted after the note is
+    /// written or when the person cancels
+    Clip {
+        clip: Box<crate::clip::Clip>,
+        file: PathBuf,
+    },
 }
 
 /// Where the bytes of a media item come from.
@@ -327,6 +333,7 @@ impl Item {
             Source::Media { kind, .. } => kind.label().into(),
             #[cfg(target_os = "linux")]
             Source::Text(_) => "Text".into(),
+            Source::Clip { .. } => "Web page".into(),
             Source::Social { saved, .. } if saved.thread.len() > 1 => format!("Thread ({} posts)", saved.thread.len()).into(),
             Source::Social { .. } => "Post".into(),
         }
@@ -341,6 +348,7 @@ impl Item {
             Source::Files(p) => p.iter().map(|p| p.file_stem().map(|s| s.to_string_lossy().into_owned()).unwrap_or_default()).collect::<Vec<_>>().join(" "),
             Source::Media { name, .. } => name.clone(),
             Source::Markdown { text, .. } => text.clone(),
+            Source::Clip { clip, .. } => format!("{}\n{}", clip.title, clip.url),
             Source::Docx { path, .. } => path.file_stem().map(|s| s.to_string_lossy().into_owned()).unwrap_or_default(),
             #[cfg(target_os = "linux")]
             Source::Text(t) => t.clone(),
@@ -368,6 +376,7 @@ impl Item {
                 MediaData::Bytes(b) => format!("{name} · {}", dialog::size_text(b.len())),
             },
             Source::Markdown { name, text, .. } => format!("{name} · {} characters", text.chars().count()),
+            Source::Clip { clip, .. } => format!("{} · {} picture{}", clip.url, clip.images.len(), if clip.images.len() == 1 { "" } else { "s" }),
             Source::Docx { name, path, .. } => format!("{name} · from {}", path.parent().map(|d| d.display().to_string()).unwrap_or_default()),
             #[cfg(target_os = "linux")]
             Source::Text(s) => format!("{} characters of text", s.chars().count()),
@@ -557,6 +566,12 @@ pub fn markdown_item(name: String, text: String) -> Item {
     let title = safe_title(&Path::new(&name).file_stem().map(|s| s.to_string_lossy().into_owned()).unwrap_or_else(|| name.clone()));
     let lift = crate::markdown::lift_headings(&text).is_some();
     Item { source: Source::Markdown { name, text, lift }, include: true, title, att_on: vec![], already: None, people: vec![], continues: None }
+}
+
+/// An item for a web page of the spool (CLIP-073): its name is the one the importer would give the note.
+pub fn clip_item(file: PathBuf, clip: crate::clip::Clip) -> Item {
+    let title = crate::clip::import::stem(&clip, crate::calendar::time::now());
+    Item { source: Source::Clip { clip: Box::new(clip), file }, include: true, title, att_on: vec![], already: None, people: vec![], continues: None }
 }
 
 /// An item for a picture, PDF or audio file; its title is the file name the file is saved under.
@@ -1055,6 +1070,8 @@ pub fn import(vault: &mut Vault, items: &[Item], o: &Options) -> Imported {
                     s
                 }
                 Source::Media { .. } => unreachable!("media items are saved above"),
+                // the pictures are written now, after the person confirmed; the file name and the tags are the dialog's (CLIP-073)
+                Source::Clip { clip, .. } => crate::clip::import::prepare(&root, clip, crate::calendar::time::now(), &o.tags).map_err(|e| e.to_string())?.0,
                 Source::Social { saved, replies, .. } => {
                     // only the ticked files are saved; the others stay links to their web address
                     let date = crate::social::note::media_date(saved);

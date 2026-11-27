@@ -1187,6 +1187,12 @@ key or a passphrase, never looks a key up on the network by itself, and tells yo
   device-local (`[clipper]` in `config.toml`), never written into a vault, and counted by `clipper.rev`, which every change raises by one. The browser
   extension can ask for a change through the native host (`set_target`); Shale is the only writer of the settings, so it applies the request when it
   sees the file, only when the extension saw the current revision and named a known vault and a good folder, and otherwise drops it with a message.
+- **Saved web pages and the Import dialog** (CLIP-009, CLIP-071, CLIP-073, rabalyn/shale#792): a page saved with **Save to Shale with Import dialog**, or with
+  **Save to vault** while the vault's setting **Show the Import dialog** is on (Settings → Import, on until answered), opens the Import dialog with the
+  note, its proposed folder (the clip target), tags and file name, all editable; the page stays in the spool until Import is pressed, and
+  Cancel (or Esc) discards it with the notice "Clip discarded – clip it again in the browser to bring it back". Several pages are asked one after the other. The first
+  page for a vault that has no answer yet asks once whether to show the dialog or save without it, and the answer is kept in that vault's own settings. The dialog
+  writes into the open vault, so a page for another vault waits until that vault is open.
 - **Export to Word** (DOCX-001 to DOCX-010, rabalyn/shale#487): a note's ⋯ menu and its context menu in the file list have **Export to Word…**,
   the reverse of the Word import, by the same `pandoc` (the Word import setting need not be on). The dialog saves to `<vault>/exports/<name>.docx`
   and has the boxes **Use the original Word file as the template** (for a note imported with its original kept, its `source:` property),

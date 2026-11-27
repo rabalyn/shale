@@ -81,6 +81,35 @@ pub fn write_clip(root: &Path, folder: &str, clip: &Clip, now: i64) -> Result<Wr
     }
     // an empty folder is the default one: a clip never lands in the top folder (CLIP-057)
     let folder = crate::vault_path::VaultPath::parse(&super::check_folder(folder).map_err(Cannot::Folder)?).map_err(|e| Cannot::Folder(e.to_string()))?;
+    let (text, images) = prepare(root, clip, now, &[])?;
+    let dir = root.join(folder.as_path());
+    std::fs::create_dir_all(&dir).map_err(|e| Cannot::Folder(e.to_string()))?;
+    let stem = stem(clip, now);
+    let mut n = 1;
+    loop {
+        let name = if n == 1 { format!("{stem}.md") } else { format!("{stem} {n}.md") };
+        match crate::fsutil::create_new(&dir.join(&name), text.as_bytes()) {
+            Ok(()) => return Ok(Written { root: root.to_path_buf(), note: folder.as_path().join(name), images }),
+            Err(e) if e.kind() == io::ErrorKind::AlreadyExists => n += 1,
+            Err(e) => return Err(e.into()),
+        }
+    }
+}
+
+/// The name a clip's note gets unless the person changes it: `YYYY-MM-DD <page title>`, like an imported mail
+/// (CLIP-012), made portable.
+pub fn stem(clip: &Clip, now: i64) -> String {
+    let date = t::civil_from_days(t::utc_to_local(now).0);
+    let title: String = clip.title.split_whitespace().collect::<Vec<_>>().join(" ");
+    let name = safe_title(&title);
+    let name = if name.is_empty() { "Web clip".to_string() } else { name };
+    crate::fsutil::portable_name(&format!("{:04}-{:02}-{:02} {name}", date.0, date.1, date.2), crate::fsutil::MADE_NAME_MAX - 3)
+}
+
+/// Write the pictures of `clip` below `root` and make the text of its note, with `tags` in the front matter
+/// (CLIP-046, CLIP-068). The note itself is the caller's: the importer writes it at once, the Import dialog after
+/// the person confirmed (CLIP-073).
+pub fn prepare(root: &Path, clip: &Clip, now: i64, tags: &[String]) -> Result<(String, Vec<PathBuf>), Cannot> {
     let (day, secs) = t::utc_to_local(now);
     let date = t::civil_from_days(day);
     let media_dir = PathBuf::from(MEDIA_DIR).join(format!("{:04}", date.0)).join(format!("{:02}", date.1));
@@ -134,30 +163,14 @@ pub fn write_clip(root: &Path, folder: &str, clip: &Clip, now: i64) -> Result<Wr
     if clip.scope == super::Scope::Selection {
         lines.push(("selection", "true".into()));
     }
-    let mut text = front(&lines, &[]);
+    let mut text = front(&lines, tags);
     text.push('\n');
     if !title.is_empty() {
         text.push_str(&format!("# {}\n\n", escape(&title)));
     }
     text.push_str(&body);
     text.push('\n');
-
-    let dir = root.join(folder.as_path());
-    std::fs::create_dir_all(&dir).map_err(|e| Cannot::Folder(e.to_string()))?;
-    let stem = {
-        let name = safe_title(&title);
-        let name = if name.is_empty() { "Web clip".to_string() } else { name };
-        crate::fsutil::portable_name(&format!("{:04}-{:02}-{:02} {name}", date.0, date.1, date.2), crate::fsutil::MADE_NAME_MAX - 3)
-    };
-    let mut n = 1;
-    loop {
-        let name = if n == 1 { format!("{stem}.md") } else { format!("{stem} {n}.md") };
-        match crate::fsutil::create_new(&dir.join(&name), text.as_bytes()) {
-            Ok(()) => return Ok(Written { root: root.to_path_buf(), note: folder.as_path().join(name), images }),
-            Err(e) if e.kind() == io::ErrorKind::AlreadyExists => n += 1,
-            Err(e) => return Err(e.into()),
-        }
-    }
+    Ok((text, images))
 }
 
 /// Move a spool file that cannot be a clip to the quarantine, never to be read again (CLIP-010).
@@ -181,7 +194,16 @@ pub fn quarantine(spool: &Path, file: &Path) -> io::Result<()> {
 pub struct Target {
     pub root: PathBuf,
     pub folder: String,
-    pub show_dialog: bool,
+    /// The vault's answer to "Show the Import dialog"; None while it has not been asked (CLIP-071).
+    pub show_dialog: Option<bool>,
+}
+
+/// A clip that stays in the spool for the person: the file, the clip and where it would land.
+#[derive(Debug, PartialEq, Eq)]
+pub struct Pending {
+    pub file: PathBuf,
+    pub clip: Clip,
+    pub target: Target,
 }
 
 /// What one pass over the spool did (CLIP-009).
@@ -190,7 +212,10 @@ pub struct Report {
     /// Clips written at once.
     pub imported: Vec<Written>,
     /// Spool files for the Import dialog (CLIP-073): the file and its clip, still in the spool.
-    pub for_dialog: Vec<(PathBuf, Clip)>,
+    pub for_dialog: Vec<Pending>,
+    /// Clips made with **Save to vault** for a vault that was not asked yet whether to show the Import dialog
+    /// (CLIP-071): they wait for the answer.
+    pub undecided: Vec<Pending>,
     /// Files moved to the quarantine, each with the reason (CLIP-010).
     pub quarantined: Vec<(PathBuf, String)>,
     /// Why clips stay in the spool (CLIP-012): the target is missing or cannot be written.
@@ -230,9 +255,16 @@ pub fn import_spool(spool: &Path, target: &dyn Fn() -> Option<Target>, now: i64)
             report.waiting = Some("no clip vault is set".into());
             continue;
         };
-        if clip.action == Action::Dialog || target.show_dialog {
-            report.for_dialog.push((file, clip));
-            continue;
+        match (clip.action, target.show_dialog) {
+            (Action::Dialog, _) | (_, Some(true)) => {
+                report.for_dialog.push(Pending { file, clip, target });
+                continue;
+            }
+            (Action::Save, None) => {
+                report.undecided.push(Pending { file, clip, target });
+                continue;
+            }
+            (Action::Save, Some(false)) => {}
         }
         let run = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| write_clip(&target.root, &target.folder, &clip, now)));
         match run {

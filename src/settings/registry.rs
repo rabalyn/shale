@@ -144,6 +144,7 @@ pub const ENTRIES: &[Entry] = &[
     e("import.skip_signatures", Import, "Skip signatures", &["import_skip_signatures"], "e-mails signature smime pgp logo picture attachments"),
     e("import.leave_out_quoted", Import, "Leave out quoted mails", &["import_leave_out_quoted"], "e-mails thread reply quote history wrote original message"),
     e("import.clip_target", Import, "Clip target of the web clipper", &["clipper.vault", "clipper.folder"], "web clipper browser extension saved pages clip vault folder"),
+    e("import.clip_dialog", Import, "Show the Import dialog for saved web pages", &[], "web clipper browser extension save to vault dialog folder tags file name"),
     e("import.docx", Import, "Import Word files as notes", &["docx_import"], "docx pandoc attachment"),
     e("import.pandoc", Import, "pandoc program", &["pandoc_path"], "docx word check again"),
     e("data.usage", Data, "Data usage", &[], "disk space caches what Shale keeps"),

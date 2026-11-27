@@ -269,6 +269,9 @@ pub struct VaultSettings {
     /// What is published as a Hugo site (SITE-052); left out of the file while it is all default.
     #[serde(skip_serializing_if = "PublishSettings::is_default")]
     pub publish: PublishSettings,
+    /// The web clipper's preference for this vault (CLIP-071); left out of the file while unset.
+    #[serde(skip_serializing_if = "crate::clip::ClipperVault::is_default")]
+    pub clipper: crate::clip::ClipperVault,
     #[serde(flatten)]
     pub other: Map<String, Value>,
 }
@@ -285,6 +288,7 @@ impl Default for VaultSettings {
             sync: SyncSettings::default(),
             callout_types: Vec::new(),
             publish: PublishSettings::default(),
+            clipper: Default::default(),
             other: Map::new(),
         }
     }
