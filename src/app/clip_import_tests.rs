@@ -26,6 +26,11 @@ impl W {
         let (a, b) = (dir.join("a"), dir.join("b"));
         std::fs::create_dir(&a).unwrap();
         std::fs::create_dir(&b).unwrap();
+        // the clips are written at once, without the Import dialog (CLIP-071)
+        for vault in [&a, &b] {
+            std::fs::create_dir_all(vault.join(".shale")).unwrap();
+            std::fs::write(vault.join(".shale").join("settings.json"), r#"{"clipper":{"show_import_dialog":false}}"#).unwrap();
+        }
         let mut app = ShaleApp::build(Options { screenshot: None, vault: Some(a.clone()), view: None, keys: None }, false);
         app.persist_config = true;
         app.cfg.vaults.add(&b);
@@ -34,8 +39,15 @@ impl W {
         app.clip_import.spool = Some(spool.clone());
         let (a, b) = (crate::known_vaults::canonical(&a), crate::known_vaults::canonical(&b));
         let mut w = W { app, hl: Headless::new(), spool, a, b, _dir: dir, _config: config };
+        w.app.save_config();
         w.hl.settle(&mut w.app);
         w
+    }
+
+    fn clip(&mut self, title: &str) {
+        let text = format!(r#"{{"version":1,"scope":"page","url":"https://e.org/x","title":"{title}","html":"<p>hello</p>"}}"#);
+        receive(&self.spool, text.as_bytes()).unwrap();
+        self.app.clip_import.look_now();
     }
 
     fn ask(&mut self, vault: &Path, folder: &str, rev: u64) {
@@ -57,7 +69,7 @@ impl W {
     }
 }
 
-// spec: CLIP-062, CLIP-058
+// spec: CLIP-062, CLIP-058, CLIP-066
 #[test]
 fn clip_062_the_window_applies_a_request_of_the_browser_raises_the_revision_and_saves_the_settings() {
     let mut w = W::new("apply");
@@ -106,4 +118,68 @@ fn clip_063_the_window_drops_a_stale_request_with_a_message_and_changes_nothing(
     w.until_handled();
     assert!(w.said("the clip folder can't be used"), "{:?}", w.app.toasts);
     assert_eq!(w.app.cfg.clipper, crate::clip::ClipperConfig::default());
+}
+
+// spec: CLIP-067
+#[test]
+fn clip_067_the_import_is_a_task_that_is_listed_while_it_runs_refuses_a_second_and_is_gone_with_its_result() {
+    use super::clip_import::CLIP_IMPORT;
+    let mut w = W::new("task");
+    w.clip("One");
+    w.app.clip_import_tick(w.hl.ctx());
+    let task = w.app.busy.info(&CLIP_IMPORT).expect("the import is a task of the registry");
+    assert_eq!((task.label.as_str(), task.cancellable), ("Importing saved web pages…", false));
+    assert!(w.app.busy.list().iter().any(|t| t.label == "Importing saved web pages…"), "it is listed in the indicator");
+    assert!(w.app.busy.begin(CLIP_IMPORT, "a second one").is_none(), "a second start is refused");
+    assert!(w.app.busy_jobs().contains(&"the import of saved web pages"));
+    w.until_handled();
+    assert!(!w.app.busy.is_running(&CLIP_IMPORT), "gone when the result is taken");
+}
+
+// spec: CLIP-067, CLIP-009
+#[test]
+fn clip_067_the_watch_looks_when_the_folder_changes_and_otherwise_every_few_seconds() {
+    use std::time::{Duration, Instant, SystemTime};
+    let mut watch = super::clip_import::ClipImport::default();
+    let t0 = Instant::now();
+    let at = |s: u64| SystemTime::UNIX_EPOCH + Duration::from_secs(s);
+    let ms = Duration::from_millis;
+    assert!(watch.due(t0, || Some(at(1))), "at start");
+    assert!(!watch.due(t0 + ms(100), || panic!("the folder is asked about twice a second at most")));
+    assert!(!watch.due(t0 + ms(600), || Some(at(1))), "nothing changed");
+    assert!(watch.due(t0 + ms(1200), || Some(at(2))), "a new file: at once, long before the next look");
+    assert!(!watch.due(t0 + ms(1800), || Some(at(2))));
+    assert!(!watch.due(t0 + ms(3000), || Some(at(2))));
+    assert!(watch.due(t0 + ms(4300), || Some(at(2))), "a missed change is caught by the look every few seconds");
+    assert!(watch.due(t0 + ms(5000), || None), "the folder is gone: that is a change too");
+}
+
+// spec: CLIP-012, CLIP-009, CLIP-066
+#[test]
+fn clip_012_a_clip_for_the_open_vault_is_in_its_index_and_one_for_another_vault_is_only_a_file() {
+    let mut w = W::new("targets");
+    w.clip("Into the open vault");
+    w.until_handled();
+    let notes: Vec<_> = w.app.vault.as_ref().unwrap().notes.keys().filter(|p| p.starts_with("webclipper")).cloned().collect();
+    assert_eq!(notes.len(), 1, "{notes:?}");
+    assert!(w.a.join(&notes[0]).is_file());
+    // the spool is empty after
+    assert_eq!(std::fs::read_dir(&w.spool).unwrap().flatten().filter(|e| e.path().is_file()).count(), 0);
+    // another vault is the target: the file is written there and the open vault is untouched
+    let b = w.b.clone();
+    w.app.cfg.clipper.change(b.clone(), "Web".into());
+    w.app.save_config();
+    w.clip("Into the other vault");
+    w.until_handled();
+    assert_eq!(std::fs::read_dir(b.join("Web")).unwrap().flatten().count(), 1);
+    assert!(w.app.vault.as_ref().unwrap().notes.keys().all(|p| !p.starts_with("Web")));
+    // CLIP-066: nothing of the target or the spool is in either vault's own folder, only the one preference
+    for vault in [&w.a, &w.b] {
+        for entry in std::fs::read_dir(vault.join(".shale")).unwrap().flatten() {
+            let text = std::fs::read_to_string(entry.path()).unwrap_or_default();
+            assert!(!text.contains("\"rev\"") && !text.contains("\"folder\"") && !text.contains("Web"), "{:?}: {text}", entry.path());
+        }
+        let settings: serde_json::Value = serde_json::from_slice(&std::fs::read(vault.join(".shale/settings.json")).unwrap()).unwrap();
+        assert_eq!(settings["clipper"], serde_json::json!({"show_import_dialog": false}), "the one preference stays, nothing else of the clipper");
+    }
 }

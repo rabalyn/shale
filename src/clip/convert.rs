@@ -10,7 +10,7 @@ const MAX_DEPTH: usize = 64;
 /// More nodes than this are cut off.
 const MAX_NODES: usize = 200_000;
 
-const ALLOWED: &[&str] = &["h1", "h2", "h3", "h4", "h5", "h6", "p", "a", "img", "ul", "ol", "li", "table", "thead", "tbody", "tfoot", "tr", "th", "td", "pre", "code", "blockquote", "em", "strong", "del", "br", "hr"];
+const ALLOWED: &[&str] = &["h1", "h2", "h3", "h4", "h5", "h6", "p", "a", "img", "ul", "ol", "li", "table", "thead", "tbody", "tfoot", "tr", "th", "td", "pre", "code", "blockquote", "em", "strong", "del", "br", "hr", "video"];
 const VOID: &[&str] = &["br", "hr", "img"];
 /// Elements whose content is never text of the page.
 const OPAQUE: &[&str] = &["script", "style", "template", "noscript", "textarea", "title", "head", "iframe", "object", "svg", "math", "select"];
@@ -175,7 +175,7 @@ fn raw_text(nodes: &[Node], out: &mut String) {
 }
 
 fn is_block(n: &Node) -> bool {
-    matches!(n, Node::El { name, .. } if matches!(*name, "h1" | "h2" | "h3" | "h4" | "h5" | "h6" | "p" | "ul" | "ol" | "li" | "table" | "thead" | "tbody" | "tfoot" | "tr" | "th" | "td" | "pre" | "blockquote" | "hr"))
+    matches!(n, Node::El { name, .. } if matches!(*name, "h1" | "h2" | "h3" | "h4" | "h5" | "h6" | "p" | "ul" | "ol" | "li" | "table" | "thead" | "tbody" | "tfoot" | "tr" | "th" | "td" | "pre" | "blockquote" | "hr" | "video"))
 }
 
 fn fence(text: &str, marker: char, min: usize) -> String {
@@ -305,6 +305,10 @@ fn blocks(nodes: &[Node], sink: &mut ImageSink) -> Vec<String> {
                 }
             }
             "hr" => out.push("---".to_string()),
+            "video" => {
+                let Node::El { src, alt, title, .. } = n else { continue };
+                out.extend(video(kids, src.as_deref(), alt, title, sink));
+            }
             "table" | "thead" | "tbody" | "tfoot" | "tr" | "th" | "td" => {
                 let t = table(n, sink);
                 if !t.is_empty() {
@@ -315,6 +319,31 @@ fn blocks(nodes: &[Node], sink: &mut ImageSink) -> Vec<String> {
         }
     }
     flush(&mut run, &mut out, sink);
+    out
+}
+
+/// A `video` element (CLIP-049): its poster picture (an `img` inside it, through the normal image path), then a
+/// line with the title as a link to the address the page gave, and the duration when the `alt` attribute holds
+/// it as whole seconds. The video itself is never fetched or kept.
+fn video(kids: &[Node], src: Option<&str>, alt: &str, title: &str, sink: &mut ImageSink) -> Vec<String> {
+    let mut out = Vec::new();
+    if let Some(Node::El { src: Some(poster), .. }) = kids.iter().find(|k| matches!(k, Node::El { name: "img", .. })) {
+        let picture = sink(poster, "", "");
+        if !picture.trim().is_empty() {
+            out.push(picture);
+        }
+    }
+    let title = escape(&squash(title));
+    let title = if title.trim().is_empty() { "video".to_string() } else { title.trim().to_string() };
+    let mut line = match src.and_then(md_url) {
+        Some(url) => format!("[{title}]({url})"),
+        None => title,
+    };
+    if let Ok(secs) = alt.trim().parse::<u64>() {
+        let (h, m, s) = (secs / 3600, secs / 60 % 60, secs % 60);
+        line.push_str(&if h > 0 { format!(" ({h}:{m:02}:{s:02})") } else { format!(" ({m}:{s:02})") });
+    }
+    out.push(line);
     out
 }
 

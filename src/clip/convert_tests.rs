@@ -153,3 +153,17 @@ fn clip_043_an_image_over_10_mb_or_over_40_mb_with_the_others_is_not_taken() {
     assert_eq!(reencode(&nine, &mut used), Err(Skip::ClipFull));
     assert!(used <= MAX_CLIP);
 }
+
+// spec: CLIP-049
+#[test]
+fn clip_049_a_video_becomes_its_poster_a_titled_link_and_the_duration_and_nothing_is_fetched() {
+    let html = "<p>before</p><video src=\"https://e.org/v.mp4\" title=\"A talk\" alt=\"205\" controls autoplay><img src=\"https://e.org/p.png\"><source src=\"https://e.org/x.webm\"></video><p>after</p>";
+    assert_eq!(md(html), "before\n\n<img https://e.org/p.png >\n\n[A talk](https://e.org/v.mp4) (3:25)\n\nafter");
+    // an hour and more, no poster
+    assert_eq!(md("<video src=\"https://e.org/v\" title=\"Long\" alt=\"3725\"></video>"), "[Long](https://e.org/v) (1:02:05)");
+    // no address, or one that is no link (CLIP-037), no title, a duration that is no number
+    assert_eq!(md("<video src=\"javascript:x\" title=\"T\" alt=\"soon\"></video>"), "T");
+    assert_eq!(md("<video></video>"), "video");
+    // the page's own words cannot add syntax
+    assert_eq!(md("<video title=\"a [[b]] *c*\"></video>"), md("<p>a [[b]] *c*</p>"));
+}

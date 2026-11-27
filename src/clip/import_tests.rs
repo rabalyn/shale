@@ -270,6 +270,45 @@ fn clip_063_a_request_file_that_does_not_parse_is_quarantined_and_a_good_one_is_
     assert_eq!(files(&spool.join(QUARANTINE)).len(), 1);
 }
 
+// spec: CLIP-068, IMP-050, IMP-058
+#[test]
+fn clip_068_a_clip_note_writes_its_header_once_as_front_matter_like_an_imported_post() {
+    let vault = TestDir::new("clip-shape");
+    let written = write_clip(vault.path(), "Clips", &clip("A: \"quoted\" #title", "<p>text</p>", json!({"scope": "selection"})), NOW).unwrap();
+    let note = read(vault.path(), &written.note);
+    // the front matter is the one record of the header, read by the reader every note goes through
+    let values = crate::markdown::front_matter_values(&note);
+    let get = |k: &str| values.iter().find(|(key, _)| key == k).map(|(_, v)| v.clone());
+    assert_eq!(get("type"), Some(vec!["web-clip".to_string()]));
+    assert_eq!(get("url"), Some(vec!["https://example.org/a?x=1".to_string()]));
+    assert_eq!(get("title"), Some(vec!["A: \"quoted\" #title".to_string()]));
+    assert_eq!(get("selection"), Some(vec!["true".to_string()]));
+    assert!(get("date").is_some());
+    // below it come the title and the text, with no list that repeats the header
+    let body: Vec<&str> = note.lines().skip(crate::markdown::front_matter_lines(&note)).collect();
+    assert_eq!(body[0], "");
+    assert!(body[1].starts_with("# A: ") && body.last() == Some(&"text"), "{body:?}");
+    assert!(!note.contains("- **") && !note.contains("## "), "{note}");
+    // the name is made by the same rules as an imported mail's (IMP-003, VAULT-012, VAULT-026)
+    let name = written.note.file_name().unwrap().to_string_lossy().into_owned();
+    assert!(name.starts_with("20") && name.ends_with(".md") && !name.contains('#') && !name.contains(':') && !name.contains('"'), "{name}");
+}
+
+// spec: CLIP-049
+#[test]
+fn clip_049_the_poster_of_a_video_is_a_picture_in_the_vault_and_the_video_stays_a_link() {
+    let vault = TestDir::new("clip-video");
+    let html = "<video src=\"https://e.org/v.mp4\" title=\"Talk\" alt=\"65\"><img src=\"https://e.org/poster.png\"></video>";
+    let c = clip("V", html, json!({"images": [{"src": "https://e.org/poster.png", "mime": "image/png", "data": png(3)}]}));
+    let written = write_clip(vault.path(), "Clips", &c, NOW).unwrap();
+    assert_eq!(written.images.len(), 1);
+    let note = read(vault.path(), &written.note);
+    let path = written.images[0].to_string_lossy().replace('\\', "/");
+    assert!(note.contains(&format!("![[{path}]]\n\n[Talk](https://e.org/v.mp4) (1:05)")), "{note}");
+    // only the poster is a file: no video, nothing else was made
+    assert_eq!(fs::read_dir(vault.path().join(written.images[0].parent().unwrap())).unwrap().count(), 1);
+}
+
 // spec: CLIP-066
 #[test]
 fn clip_066_a_vault_gets_the_note_and_the_pictures_and_nothing_else() {

@@ -14,8 +14,13 @@ use std::time::{Duration, Instant};
 /// The task of the import of clips (CLIP-067): it cannot be cancelled, what it has not reached waits in the spool.
 pub const CLIP_IMPORT: Key = Key::new("clip-import");
 
-/// How often the spool is looked at while no import runs (CLIP-009).
+/// How often the spool is looked at while no import runs, whatever the watch saw (CLIP-009): a missed change is
+/// caught by this.
 const LOOK_EVERY: Duration = Duration::from_secs(3);
+
+/// How often the watch asks the folder when it last changed (CLIP-067). A file that is stored in the spool changes
+/// the folder's time, so the import starts within this, not within [`LOOK_EVERY`]; no file is listed for it.
+const WATCH_EVERY: Duration = Duration::from_millis(500);
 
 /// The state of the importer.
 #[derive(Default)]
@@ -24,6 +29,9 @@ pub struct ClipImport {
     pub spool: Option<PathBuf>,
     job: Option<(Receiver<Result<Report, String>>, Task)>,
     looked: Option<Instant>,
+    /// The watch of the folder: when it last asked, and the change time it saw.
+    watched: Option<Instant>,
+    stamp: Option<std::time::SystemTime>,
     /// What the person was last told about clips that wait, so the same words are not said every few seconds.
     said: Option<String>,
 }
@@ -38,12 +46,33 @@ impl ClipImport {
     #[cfg(test)]
     pub fn look_now(&mut self) {
         self.looked = None;
+        self.watched = None;
     }
 
     /// For the list of running jobs that a test waits for (DEV-041).
     #[cfg(test)]
     pub fn running(&self) -> bool {
         self.job.is_some()
+    }
+}
+
+impl ClipImport {
+    /// Whether the spool is to be looked at now: every [`LOOK_EVERY`], and as soon as the watch sees the folder
+    /// change (a new file, CLIP-009, CLIP-067). `changed` is the change time of the folder, asked for only when
+    /// [`WATCH_EVERY`] has passed.
+    pub(super) fn due(&mut self, now: Instant, changed: impl FnOnce() -> Option<std::time::SystemTime>) -> bool {
+        let mut seen = false;
+        if self.watched.is_none_or(|t| now.duration_since(t) >= WATCH_EVERY) {
+            self.watched = Some(now);
+            let stamp = changed();
+            seen = stamp != self.stamp;
+            self.stamp = stamp;
+        }
+        let by_time = self.looked.is_none_or(|t| now.duration_since(t) >= LOOK_EVERY);
+        if seen || by_time {
+            self.looked = Some(now);
+        }
+        seen || by_time
     }
 }
 
@@ -66,12 +95,10 @@ impl ShaleApp {
             return;
         }
         let Some(spool) = self.clip_import.spool.clone() else { return };
-        if self.clip_import.looked.is_some_and(|t| t.elapsed() < LOOK_EVERY) {
-            ctx.request_repaint_after(LOOK_EVERY);
+        ctx.request_repaint_after(WATCH_EVERY);
+        if !self.clip_import.due(Instant::now(), || std::fs::metadata(&spool).and_then(|m| m.modified()).ok()) {
             return;
         }
-        self.clip_import.looked = Some(Instant::now());
-        ctx.request_repaint_after(LOOK_EVERY);
         if !has_files(&spool) {
             return;
         }
@@ -80,6 +107,21 @@ impl ShaleApp {
         let config = crate::config::config_path();
         let rx = crate::jobs::spawn(move || crate::clip::import::import_spool(&spool, &|| crate::clip::import_target(config.as_deref()), crate::calendar::time::now()), move || repaint.request_repaint());
         self.clip_import.job = Some((rx, task));
+    }
+
+    /// The notes and pictures that clips made in the open vault are made known to it (CLIP-012): the index and the
+    /// file list see them at once, not at the next look at the folder, and they are one history snapshot (IMP-072).
+    /// A clip for another vault changes nothing here.
+    pub(crate) fn clip_register(&mut self, written: &[crate::clip::import::Written]) {
+        let Some(root) = self.vault.as_ref().map(|v| crate::known_vaults::canonical(&v.root)) else { return };
+        let mine: Vec<&crate::clip::import::Written> = written.iter().filter(|w| crate::known_vaults::canonical(&w.root) == root).collect();
+        if mine.is_empty() {
+            return;
+        }
+        self.rescan();
+        // the history keeps notes and drawings, not pictures
+        let paths: Vec<std::path::PathBuf> = mine.iter().map(|w| w.note.clone()).collect();
+        self.history_imported(&paths, &[]);
     }
 
     /// A request of the browser to change the clip target (CLIP-062, CLIP-063): Shale is the one writer of the
@@ -106,6 +148,7 @@ impl ShaleApp {
                 return;
             }
         };
+        self.clip_register(&report.imported);
         match report.imported.as_slice() {
             [] => {}
             [one] => self.toast(format!("Saved web page: {}", crate::vault::rel_to_string(&one.note))),
