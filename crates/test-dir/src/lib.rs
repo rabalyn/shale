@@ -6,10 +6,16 @@
 //! counter to the name, so every call gets its own folder, and removes the folder when it is
 //! dropped. A separate crate, so unit tests in `src/` and the integration tests in `tests/` use
 //! the same code without dead-code warnings.
+//!
+//! `cargo nextest` runs a process per test, so a folder kept for the life of a process (`keep()`) is
+//! left behind once per test: the first [`TestDir`] of a process removes the folders of finished
+//! processes (DEV-054, #802).
 
 use std::ops::Deref;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::Once;
+use std::time::Duration;
 
 /// Makes the names of the folders unique within this process (threads of one test binary).
 static COUNTER: AtomicUsize = AtomicUsize::new(0);
@@ -34,6 +40,11 @@ impl TestDir {
     /// The same below `parent` instead of the temp folder, for a folder that has to be where
     /// something else can see it (a container's mount).
     pub fn new_in(parent: &Path, tag: &str) -> TestDir {
+        // the first folder of the process clears what finished processes left behind (DEV-054)
+        static SWEEP: Once = Once::new();
+        SWEEP.call_once(|| {
+            sweep_in(parent, STALE_AGE, KEPT_AGE);
+        });
         let n = COUNTER.fetch_add(1, Ordering::Relaxed);
         let path = parent.join(format!("shale-{tag}-{}-{n}", std::process::id()));
         let _ = std::fs::remove_dir_all(&path);
@@ -86,10 +97,98 @@ impl AsRef<std::ffi::OsStr> for TestDir {
 
 impl Drop for TestDir {
     fn drop(&mut self) {
-        if self.keep || std::thread::panicking() {
+        if self.keep {
+            return;
+        }
+        if std::thread::panicking() {
+            // kept for a look, for a day (DEV-054)
+            let _ = std::fs::write(self.root.join(PANIC_MARKER), b"");
             return;
         }
         // errors are ignored: Windows may still hold a handle
         let _ = std::fs::remove_dir_all(&self.root);
     }
+}
+
+/// A folder kept on purpose when its test panicked has this file in it (written by `Drop`), so the
+/// sweep leaves it for [`KEPT_AGE`] instead of [`STALE_AGE`] (DEV-054).
+pub const PANIC_MARKER: &str = ".kept-on-panic";
+
+/// A folder of a finished process younger than this is left alone (DEV-054).
+pub const STALE_AGE: Duration = Duration::from_secs(10 * 60);
+
+/// A folder marked [`PANIC_MARKER`] is left alone for this long, to look at a failed test (DEV-054).
+pub const KEPT_AGE: Duration = Duration::from_secs(24 * 60 * 60);
+
+/// Removes the folders of finished processes below `parent` (DEV-054): the name is
+/// `shale-<tag>-<pid>-<n>`, the process `pid` is gone, and the folder is older than `stale_age`
+/// (`kept_age` when it holds [`PANIC_MARKER`]). Never touches a folder of this process, of a live
+/// one, or with another name; when the parent cannot be read, a folder's age is unknown or the
+/// process cannot be looked up, nothing is removed. Errors are ignored. Returns how many folders
+/// were removed.
+pub fn sweep_in(parent: &Path, stale_age: Duration, kept_age: Duration) -> usize {
+    let Ok(entries) = std::fs::read_dir(parent) else { return 0 };
+    let me = std::process::id();
+    let mut removed = 0;
+    for entry in entries.flatten() {
+        let Some(pid) = entry.file_name().to_str().and_then(pid_of) else { continue };
+        if pid == me || !entry.file_type().map(|t| t.is_dir()).unwrap_or(false) {
+            continue;
+        }
+        let dir = entry.path();
+        let marker = dir.join(PANIC_MARKER);
+        let (limit, stamp) = if marker.exists() { (kept_age, marker) } else { (stale_age, dir.clone()) };
+        let old = std::fs::metadata(&stamp)
+            .and_then(|m| m.modified())
+            .ok()
+            .and_then(|t| t.elapsed().ok())
+            .is_some_and(|age| age > limit);
+        if old && !alive(pid) && std::fs::remove_dir_all(&dir).is_ok() {
+            removed += 1;
+        }
+    }
+    removed
+}
+
+/// The process ID in a name `shale-<tag>-<pid>-<n>`, when it is one.
+fn pid_of(name: &str) -> Option<u32> {
+    let rest = name.strip_prefix("shale-")?;
+    let mut parts = rest.rsplitn(3, '-');
+    parts.next()?.parse::<u64>().ok()?;
+    let pid = parts.next()?.parse::<u32>().ok()?;
+    (!parts.next()?.is_empty()).then_some(pid)
+}
+
+/// Whether the process exists. Unknown counts as alive: a folder is only removed when it is sure.
+#[cfg(unix)]
+fn alive(pid: u32) -> bool {
+    let Ok(pid) = libc::pid_t::try_from(pid) else { return true };
+    // SAFETY: signal 0 only checks that the process exists and may be signalled.
+    if unsafe { libc::kill(pid, 0) } == 0 {
+        return true;
+    }
+    std::io::Error::last_os_error().raw_os_error() != Some(libc::ESRCH)
+}
+
+#[cfg(windows)]
+fn alive(pid: u32) -> bool {
+    use windows_sys::Win32::Foundation::{CloseHandle, GetLastError, ERROR_INVALID_PARAMETER};
+    use windows_sys::Win32::System::Threading::{GetExitCodeProcess, OpenProcess, PROCESS_QUERY_LIMITED_INFORMATION};
+    const STILL_ACTIVE: u32 = 259;
+    // SAFETY: plain Win32 calls; the handle is closed before returning.
+    unsafe {
+        let h = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, 0, pid);
+        if h.is_null() {
+            return GetLastError() != ERROR_INVALID_PARAMETER;
+        }
+        let mut code = 0u32;
+        let ok = GetExitCodeProcess(h, &mut code) != 0;
+        CloseHandle(h);
+        !ok || code == STILL_ACTIVE
+    }
+}
+
+#[cfg(not(any(unix, windows)))]
+fn alive(_pid: u32) -> bool {
+    true
 }

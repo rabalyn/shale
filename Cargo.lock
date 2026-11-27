@@ -4758,6 +4758,10 @@ dependencies = [
 [[package]]
 name = "test-dir"
 version = "0.1.0"
+dependencies = [
+ "libc",
+ "windows-sys 0.61.2",
+]
 
 [[package]]
 name = "thiserror"

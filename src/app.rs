@@ -718,6 +718,7 @@ impl ShaleApp {
         // tests: one folder per process (and app; the calendar folder per app too, because a window deletes
         // it when dropped and local calendar ids are the second they were made in, #659); screenshots: a fixed name, emptied first, because
         // the data usage dialog shows these paths and two runs must give the same picture
+        // (`shale-<tag>-<pid>-<n>` below: the sweep of `test-dir` removes these when the process is gone, DEV-054)
         let tag = if screenshot.is_some() { "screenshot".to_string() } else { std::process::id().to_string() };
         let mail_root = if persist {
             crate::mail::store::default_root()
