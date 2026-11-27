@@ -51,3 +51,15 @@ Each entry is the title of a note, and a table adds its columns.
 # Exports
 
 The PDF, the Word file, the LaTeX export and the site ([[PDF]], [[Publishing a vault]]) write a block as a list or a table of the notes it finds **at the moment of the export**, with their titles as text. A block that cannot be read is written as one line of words saying why.
+
+# Obsidian's `query` blocks
+
+A fenced block whose first line says `query` is an **Obsidian search embed**, and Shale draws it too: the search is translated into Shale's query language ([[Search syntax]]) and the notes it finds are listed in the same frame, with the same preview, keys and exports as a `shale-query` block.
+
+````
+```query
+tag:#project file:meeting -path:Archive/
+```
+````
+
+The frame ends with a line "Searches for: …", the text the search was translated into, which you can copy into the search box. What is read: `tag:#x` (as `#x`), `path:`, `file:`, `content:`, `line:(…)`, `block:(…)`, `section:(…)`, `task:`, `task-todo:`, `task-done:`, `match-case:`, `ignore-case:`, `/regular expressions/`, `[property]`, `[property:value]` and `[property:null]`, quotes, `OR`, `-` and parentheses. Two plain words are **two** terms (both must be in the note), as in Obsidian. Something that cannot be read (a quote or a bracket that is not closed) is said in the frame and the rest of the note is drawn. The block lists the notes; the matching lines Obsidian shows under each note are not drawn yet. Differences from Obsidian are named in [[Search syntax]].

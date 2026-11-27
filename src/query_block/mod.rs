@@ -25,6 +25,8 @@ mod tests;
 
 /// The info string of the fence.
 pub const FENCE: &str = "shale-query";
+/// The info string of Obsidian's search embed (QUERY-049): the body is an Obsidian search.
+pub const OBSIDIAN_FENCE: &str = "query";
 
 /// The most notes a block lists (QUERY-032).
 pub const MAX_LIMIT: usize = 200;
@@ -38,6 +40,8 @@ pub const DEFAULT_COLUMNS: [&str; 3] = ["due", "status", "priority"];
 pub enum Source {
     /// the block's own query (a plain body is one too)
     Query(String),
+    /// the text of an Obsidian `query` block: an Obsidian search, translated when it is asked (QUERY-049)
+    Obsidian(String),
     /// the query of a lane of a board, followed as the board file changes
     Lane { board: String, lane: String },
 }
@@ -114,6 +118,17 @@ impl Spec {
     }
 }
 
+impl Spec {
+    /// The body of a `query` block (QUERY-049): an Obsidian search, listed as notes.
+    pub fn obsidian(body: &str) -> Result<Spec, String> {
+        let text = body.lines().map(str::trim).filter(|l| !l.is_empty()).collect::<Vec<_>>().join(" ");
+        if text.is_empty() {
+            return Err("The block has no search: write the search in it".into());
+        }
+        Ok(Spec { source: Source::Obsidian(text), sort: None, table: false, columns: DEFAULT_COLUMNS.iter().map(|c| c.to_string()).collect(), limit: DEFAULT_LIMIT })
+    }
+}
+
 /// `[[Name]]` → `Name`.
 fn strip_brackets(value: &str) -> String {
     value.trim().trim_start_matches("[[").trim_end_matches("]]").trim().to_string()
@@ -131,24 +146,30 @@ pub struct Block {
 /// The `shale-query` blocks of the text, in order. A block that is not closed is no block: the lines
 /// stay code (the rest of the note is not swallowed while the closing fence is being typed).
 pub fn find(text: &str) -> Vec<Block> {
-    if !text.contains(FENCE) {
+    // ("query" is in "shale-query" too)
+    if !text.contains(OBSIDIAN_FENCE) {
         return Vec::new();
     }
     let lines = markdown::lines_with_offsets(text);
     let mut out = Vec::new();
-    let mut open: Option<(usize, bool)> = None;
+    let mut open: Option<(usize, Option<bool>)> = None;
     for (i, (_, line)) in lines.iter().enumerate() {
         let t = line.trim_start();
         if !(t.starts_with("```") || t.starts_with("~~~")) {
             continue;
         }
         match open.take() {
-            None => open = Some((i, crate::syntax::fence_language(line) == FENCE)),
-            Some((start, true)) => {
-                let body: Vec<&str> = lines[start + 1..i].iter().map(|(_, l)| *l).collect();
-                out.push(Block { lines: start..i + 1, spec: Spec::parse(&body.join("\n")) });
+            // (the flag says whether the block holds an Obsidian search)
+            None => {
+                let language = crate::syntax::fence_language(line);
+                open = Some((i, (language == FENCE).then_some(false).or_else(|| (language == OBSIDIAN_FENCE).then_some(true))));
             }
-            Some((_, false)) => {}
+            Some((start, Some(obsidian))) => {
+                let body: Vec<&str> = lines[start + 1..i].iter().map(|(_, l)| *l).collect();
+                let body = body.join("\n");
+                out.push(Block { lines: start..i + 1, spec: if obsidian { Spec::obsidian(&body) } else { Spec::parse(&body) } });
+            }
+            Some((_, None)) => {}
         }
     }
     out

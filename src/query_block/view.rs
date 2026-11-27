@@ -49,8 +49,12 @@ pub fn row_height(base: f32) -> f32 {
 
 /// The line under the entries that says what is left out or still going on.
 fn footer(shown: &Shown) -> Option<String> {
-    let Shown::Found { listed, refreshing, .. } = shown else { return None };
+    let Shown::Found { listed, refreshing, translated, .. } = shown else { return None };
     let mut parts = Vec::new();
+    // an Obsidian search says what it was read as, so that it can be copied into the search (QUERY-039)
+    if let Some(q) = translated {
+        parts.push(format!("Searches for: {q}"));
+    }
     if listed.entries.is_empty() {
         parts.push("No notes match".to_string());
     }

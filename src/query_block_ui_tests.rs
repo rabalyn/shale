@@ -225,6 +225,19 @@ fn query_032_a_block_of_a_board_lane_follows_the_lane_and_a_missing_one_says_so(
     assert!(!w.painted("Task Two") && !w.painted("Task One"), "{:?}", w.hl.text);
 }
 
+// spec: QUERY-049, QUERY-039
+#[test]
+fn query_049_an_obsidian_query_block_lists_the_notes_and_says_what_it_searched_for() {
+    let host = "# Host\n\n```query\n[status:doing] -file:one\n```\n\n```query\n\"open\n```\n\nafter the blocks\n";
+    let mut w = W::new("obsidian", host, false);
+    w.reading();
+    w.shows("Task Two");
+    assert!(!w.painted("Task One") && !w.painted("Done Task"), "{:?}", w.hl.text);
+    assert!(w.painted("Searches for: [status:doing] AND NOT file:one"), "the translation is in the frame: {:?}", w.hl.text);
+    assert!(w.painted("This Obsidian search is not read: the quote is not closed"), "{:?}", w.hl.text);
+    assert!(w.painted("after the blocks"));
+}
+
 // spec: QUERY-035, CFG-086
 #[test]
 fn query_035_the_pointer_resting_on_an_entry_peeks_the_note_and_a_click_makes_it_stay() {
