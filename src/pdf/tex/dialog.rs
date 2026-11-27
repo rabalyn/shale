@@ -8,6 +8,7 @@ use super::book::{holds_a_folder, ONLY_ARTICLES_AND_BOOKS};
 use super::compile::{CompileError, Options};
 use super::engine::Engine;
 use super::fit::{self, Fit};
+use super::overflow::{glyphs_outside_the_page, text_outside_the_page};
 use super::sets::{self, KindManifest, LogoStatus, Mapping, SetInfo};
 use super::setup::Step;
 use super::writer::{self, Document};
@@ -627,7 +628,10 @@ fn compile_job(engine: &Engine, set: &SetInfo, doc: &Arc<Document>, cancel: Arc<
     match sets::compile_with_set(engine, set, "main.tex", &doc.tex, &files, Options { cancel: Some(cancel), fonts: doc.fonts.clone(), ..Options::default() }) {
         Ok(out) => {
             let mut warnings: Vec<String> = doc.warnings.iter().cloned().chain(out.output.warnings).collect();
-            warnings.extend(too_many_pages(page_count(&out.output.pdf), doc.max_pages));
+            let too_many = too_many_pages(page_count(&out.output.pdf), doc.max_pages);
+            // a page count that is fine can still hide text below the page (TEX-107)
+            let cut_off = if too_many.is_some() { None } else { text_outside_the_page(glyphs_outside_the_page(&out.output.pdf), doc.max_pages) };
+            warnings.extend(too_many.into_iter().chain(cut_off));
             Ok(Made { pdf: out.output.pdf, placeholder_logo: out.placeholder_logo, warnings })
         }
         Err(e) => Err(Box::new(fail(e))),
