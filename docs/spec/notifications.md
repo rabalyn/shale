@@ -25,7 +25,7 @@ Chat (Matrix) and the focus timer are sources too; they are specced with their o
 |---|---|---|---|---|
 | NOTIF-011 | A notification and its list entry hold only the source, account, place, sender or author name and a title; never a message body, post text or decrypted text. | SHOULD BE (#798) | — | — |
 | NOTIF-012 | A title is cut to 80 characters. | SHOULD BE (#798) | — | — |
-| NOTIF-013 | The recent list's file contains no field beyond those of NOTIF-011. | SHOULD BE (#798) | — | — |
+| NOTIF-013 | The recent list's file holds only the fields of NOTIF-011 plus the time, the read flag and the dedup key; a key is built from ids, dates and hashes, never from message, post or task text. | SHOULD BE (#798) | — | — |
 | NOTIF-014 | Every delivered notification goes through the single `deliver` step, the one place where a backend of the system can be added later under NOTIF-011. | SHOULD BE (#798) | — | — |
 
 ## Recent list (NOTIF)
@@ -85,7 +85,7 @@ Chat (Matrix) and the focus timer are sources too; they are specced with their o
 |---|---|---|---|---|
 | NOTIF-071 | On opening a vault and when the local day changes, every open task with a due date of today or earlier posts one item. | SHOULD BE (#798) | — | — |
 | NOTIF-072 | The day is the local day, not UTC. | SHOULD BE (#798) | — | — |
-| NOTIF-073 | The key of a task item holds the note, the task text, the due date and the day, so a task pings once a day at most. | SHOULD BE (#798) | — | — |
+| NOTIF-073 | The key of a task item holds the note path, a hash of the task text, the due date and the day, so a task pings once a day at most. | SHOULD BE (#798) | — | — |
 | NOTIF-074 | Tasks that came in together on one day are bundled as "N tasks due today, M overdue" targeting the Tasks view; a single task targets its line. | SHOULD BE (#798) | — | — |
 | NOTIF-075 | A done task posts nothing. | SHOULD BE (#798) | — | — |
 

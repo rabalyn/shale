@@ -4,7 +4,7 @@
 - **Date**: 2026-11-27
 - **Specs**: NOTIF-001 to NOTIF-104 ([`docs/spec/notifications.md`](../spec/notifications.md)); the reminder half of OPEN-010 is decided here
 - **Issues**: #798 (the notification center), #797 (Matrix: the per-room "should notify" decision), #799 (the focus timer, a source)
-- **Builds on**: [ADR-0001](0001-spec-driven-development.md) (spec-driven), [ADR-0005](0005-state-and-settings-location.md) (where state lives), [ADR-0038](0038-main-views-as-sidebar-companions.md) (views that open as tabs)
+- **Builds on**: [ADR-0001](0001-spec-driven-development.md) (spec-driven), [ADR-0005](0005-where-state-lives.md) (where state lives), [ADR-0038](0038-main-views-as-sidebar-companions.md) (views that open as tabs)
 
 ## Context
 
@@ -65,7 +65,7 @@ notifications without every source learning about them.
     closed still rings when it is less than 10 minutes late), mail (new unseen messages in the
     folders the user picks, default each account's INBOX), feeds (new items of each account's
     notifications feed, also in the background every `social_check_minutes` when the source is on, and
-    the waiting posts of open feeds), and the focus timer (#799, its own ADR and spec).
+    the waiting posts of open feeds), and the focus timer (#799, specced in its own file, `docs/spec/focus-timer.md`).
 11. **Calendar reminders ring in the app.** This decides the reminder half of OPEN-010: a stored
     alarm now posts a notification through the bus. The dragging half of OPEN-010 stays open.
 12. **The Matrix source comes later.** When `dev/matrix` has landed, chat is one more `Source`
