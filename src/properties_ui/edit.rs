@@ -58,6 +58,13 @@ pub fn rows(ui: &mut Ui, c: &Card, text: &str, vault: &Vault, rel: &Path, out: &
             if let Some(a) = type_button(ui, key, vault.prop_types.get(key).unwrap_or(ty), vault.prop_types.by_obsidian(key)).or_else(|| delete_menu(ui, key)) {
                 *out = Some(a);
             }
+            // a value that does not read as the type of its row stays as written (a type change converts only what is
+            // safe, EDIT-182): the row says why
+            if let Some(declared) = vault.prop_types.get(key).filter(|d| *d != ty) {
+                if let properties::Conversion::Left(why) = properties::convert(values, plain, declared) {
+                    ui.label(RichText::new(why).small().color(theme::palette().muted));
+                }
+            }
         });
     }
     let present: Vec<&str> = c.edit_rows().map(|(k, _, _)| k).collect();
