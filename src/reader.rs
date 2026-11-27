@@ -1477,16 +1477,21 @@ fn fold_widgets(ui: &mut Ui, folds: &mut FoldUi, rel: &Path, frame: &Frame, at: 
 /// The table's comment line (EDIT-030) is not shown; its sizes (EDIT-031) are used.
 fn table_block(ui: &mut Ui, b: &crate::table::Block, (vault, rel, base): (&Vault, &Path, f32), (text, thesis): (&str, &[(LinkSpan, bool)]), links: &Links, region: Option<&Range<usize>>, out: &mut Option<ReaderAction>) {
     // the citations, references and hidden labels of the cells: the spans of the note that lie in a cell, moved to the cell's own text (#667)
-    let starts: Vec<Vec<Option<usize>>> = if thesis.is_empty() {
+    let maps: Vec<Vec<Vec<usize>>> = if thesis.is_empty() {
         Vec::new()
     } else {
         let lines = markdown::lines_with_offsets(text);
         let first = b.table_lines().start;
-        (0..=b.table.rows.len()).map(|r| lines.get(first + if r == 0 { 0 } else { r + 1 }).map(|(off, line)| crate::table::cell_starts(line).into_iter().map(|s| s.map(|s| off + s)).collect()).unwrap_or_default()).collect()
+        (0..=b.table.rows.len())
+            .map(|r| lines.get(first + if r == 0 { 0 } else { r + 1 }).map(|(off, line)| crate::table::cell_maps(line).into_iter().map(|m| m.into_iter().map(|at| off + at).collect()).collect()).unwrap_or_default())
+            .collect()
     };
     let more = |r: usize, c: usize, links: Vec<(LinkSpan, bool)>| {
-        let (Some(start), Some(cell)) = (starts.get(r).and_then(|row| row.get(c)).copied().flatten(), if r == 0 { b.table.header.get(c) } else { b.table.rows.get(r - 1).and_then(|row| row.get(c)) }) else { return links };
-        let inside: Vec<(LinkSpan, bool)> = thesis.iter().filter(|(s, _)| s.range.start >= start && s.range.end <= start + cell.len()).map(|(s, ok)| (shifted(s, start), *ok)).collect();
+        let Some(map) = maps.get(r).and_then(|row| row.get(c)) else { return links };
+        let (first, last) = (map.first().copied().unwrap_or(0), map.last().copied().unwrap_or(0));
+        // a place of the note as a place in the text of the cell: where `\|` was one byte more than the text has
+        let place = |at: usize| Some(map.partition_point(|m| *m < at)).filter(|i| map.get(*i) == Some(&at));
+        let inside: Vec<(LinkSpan, bool)> = thesis.iter().filter(|(s, _)| s.range.start >= first && s.range.end <= last).filter_map(|(s, ok)| Some((moved(s, place(s.range.start)?..place(s.range.end)?), *ok))).collect();
         thesis::merge(links, inside)
     };
     let laid = crate::table::layout_with(ui.ctx(), &b.table, &b.meta.sizes, base, ui.available_width(), &|l| vault.exists(&l.target, Some(rel)), &more);
@@ -1520,10 +1525,10 @@ fn table_block(ui: &mut Ui, b: &crate::table::Block, (vault, rel, base): (&Vault
     ui.add_space(base * 0.4);
 }
 
-/// A span of the note moved by `by` bytes towards the start (into the text of a cell).
-fn shifted(span: &LinkSpan, by: usize) -> LinkSpan {
+/// A span of the note as a span of the text of a cell, where it is `range`.
+fn moved(span: &LinkSpan, range: Range<usize>) -> LinkSpan {
     let mut s = span.clone();
-    s.range = s.range.start - by..s.range.end - by;
+    s.range = range;
     s.target_range = s.range.clone();
     s
 }
