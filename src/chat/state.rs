@@ -2,9 +2,11 @@
 //! delivered, the open timelines), the media cache and what the view needs between frames.
 //! Nothing here waits: commands go out at once, `poll` collects what has come (CHAT-101).
 
+use super::backend::{AccountCmd, RealBackend};
 use super::fake::{FakeData, FakeSource};
 use super::media::{MediaCache, MediaState};
 use super::rooms::RoomList;
+use super::signin_ui::{Change, SignInState};
 use super::timeline::TimelineState;
 use super::*;
 use eframe::egui::{self, Rect};
@@ -52,10 +54,19 @@ pub struct ChatState {
     pub view: super::view::ViewMem,
     /// files being saved: the key of the picker's ask, and the bytes to write
     pub(crate) saves: HashMap<String, Arc<Vec<u8>>>,
+    /// the settings' sign-in: what is typed, how far it is, the accounts the client has
+    pub signin: SignInState,
     /// archiving into the vault: the selection, the consent prompt, what waits (CHAT-403)
     pub archive: super::archive::state::ArchiveState,
     ctx: Arc<Mutex<Option<egui::Context>>>,
     wake: Waker,
+    /// the Matrix client (CHAT-150), started on first use when `real` allows it
+    backend: Option<Arc<dyn RealBackend>>,
+    backend_problem: Option<String>,
+    /// this window may start the client: false in tests and screenshots, whose accounts are made up
+    real: bool,
+    /// `Restore` was sent: the accounts of earlier runs are on their way
+    restored: bool,
     /// how long the fake source takes for each answer (the demo shows real-source timing in tests)
     pub demo_delay: Duration,
 }
@@ -80,11 +91,88 @@ impl ChatState {
             rects: vec![],
             view: Default::default(),
             saves: HashMap::new(),
+            signin: SignInState::default(),
             archive: Default::default(),
             ctx: cell,
             wake,
+            backend: None,
+            backend_problem: None,
+            real: false,
+            restored: false,
             demo_delay: Duration::ZERO,
         }
+    }
+
+    /// Let this window start the Matrix client (the real application does; tests and screenshots do not, so they
+    /// never touch the accounts of the person who runs them).
+    pub fn with_real(mut self, real: bool) -> ChatState {
+        self.real = real;
+        self
+    }
+
+    /// Give this window the made-up client (`--view chat-settings`, CHAT-151): the settings can be shown and tried without a server.
+    pub fn with_demo_client(mut self) -> ChatState {
+        self.backend = Some(Arc::new(super::fake::DemoBackend::new(self.wake.clone())));
+        self.real = true;
+        self
+    }
+
+    /// The client of this window, started the first time it is asked for. The reason when there is none.
+    fn backend(&mut self) -> Result<Arc<dyn RealBackend>, String> {
+        if let Some(b) = &self.backend {
+            return Ok(b.clone());
+        }
+        if let Some(p) = &self.backend_problem {
+            return Err(p.clone());
+        }
+        let started = if self.real {
+            super::backend::start_real(self.wake.clone())
+        } else if cfg!(feature = "matrix") {
+            Err("The Matrix client is not started in this window".into())
+        } else {
+            Err(super::backend::NO_SUPPORT.into())
+        };
+        match started {
+            Ok(b) => {
+                self.backend = Some(b.clone());
+                Ok(b)
+            }
+            Err(e) => {
+                self.backend_problem = Some(e.clone());
+                Err(e)
+            }
+        }
+    }
+
+    /// Is there a client the settings can sign in with? (Starts it when the window may.)
+    pub fn has_backend(&mut self) -> bool {
+        self.backend().is_ok()
+    }
+
+    /// Why there is no client, once that is known.
+    pub fn backend_problem(&self) -> Option<&str> {
+        self.backend_problem.as_deref()
+    }
+
+    /// Send the client a command of the settings (nothing happens without a client).
+    pub fn account_cmd(&mut self, cmd: AccountCmd) {
+        if let Ok(b) = self.backend() {
+            b.account(cmd);
+        }
+    }
+
+    /// Every frame: start the client and ask it for the accounts of earlier runs (once), and collect what it
+    /// said about the accounts. The settings file has to change as the result says.
+    pub fn pump_accounts(&mut self) -> Vec<Change> {
+        if !self.real {
+            return vec![];
+        }
+        let Ok(b) = self.backend() else { return vec![] };
+        if !self.restored {
+            self.restored = true;
+            b.account(AccountCmd::Restore);
+        }
+        b.poll_accounts().into_iter().flat_map(|e| self.signin.handle(e)).collect()
     }
 
     pub fn set_ctx(&self, ctx: &egui::Context) {
@@ -110,7 +198,8 @@ impl ChatState {
             match self.accounts.iter_mut().find(|a| a.entry.id == e.id) {
                 Some(a) => a.entry = e.clone(),
                 None => {
-                    let source: Result<Box<dyn ChatSource>, String> = if e.demo { Ok(Box::new(FakeSource::new(FakeData::demo(crate::calendar::time::now()), self.wake.clone(), self.demo_delay))) } else { connect_real(e, self.wake.clone()) };
+                    let source: Result<Box<dyn ChatSource>, String> =
+                        if e.demo { Ok(Box::new(FakeSource::new(FakeData::demo(crate::calendar::time::now()), self.wake.clone(), self.demo_delay))) } else { self.backend().map(|b| b.connect(e)) };
                     self.attach(e.clone(), source);
                 }
             }
@@ -290,6 +379,56 @@ pub(crate) mod testing {
         }
     }
 
+    /// A client the test drives: it logs the commands of the settings and hands out the events put into it; the
+    /// source of each account is a [`Script`].
+    #[derive(Clone, Default)]
+    pub struct FakeBackend {
+        pub commands: Arc<Mutex<Vec<AccountCmd>>>,
+        pub events: Arc<Mutex<Vec<super::super::backend::AccountEvent>>>,
+        pub script: Script,
+        pub connected: Arc<Mutex<Vec<String>>>,
+    }
+
+    impl FakeBackend {
+        pub fn push(&self, e: super::super::backend::AccountEvent) {
+            self.events.lock().unwrap().push(e);
+        }
+        pub fn commands(&self) -> Vec<AccountCmd> {
+            self.commands.lock().unwrap().clone()
+        }
+    }
+
+    impl RealBackend for FakeBackend {
+        fn account(&self, cmd: AccountCmd) {
+            self.commands.lock().unwrap().push(cmd);
+        }
+        fn poll_accounts(&self) -> Vec<super::super::backend::AccountEvent> {
+            std::mem::take(&mut *self.events.lock().unwrap())
+        }
+        fn connect(&self, entry: &ChatAccountEntry) -> Box<dyn ChatSource> {
+            self.connected.lock().unwrap().push(entry.id.clone());
+            Box::new(self.script.clone())
+        }
+    }
+
+    impl ChatState {
+        /// A window whose client is this one (and may be started: `real`).
+        pub fn with_backend(mut self, backend: FakeBackend) -> ChatState {
+            self.backend = Some(Arc::new(backend));
+            self.real = true;
+            self
+        }
+    }
+
+    /// What a window without a running client says about a real account (CHAT-157).
+    pub fn no_client() -> &'static str {
+        if cfg!(feature = "matrix") {
+            "The Matrix client is not started in this window"
+        } else {
+            crate::chat::backend::NO_SUPPORT
+        }
+    }
+
     pub fn entry(n: &str) -> ChatAccountEntry {
         ChatAccountEntry { id: format!("matrix:@{n}:x"), user_id: format!("@{n}:x"), homeserver: "https://x".into(), display_name: n.to_uppercase(), ..Default::default() }
     }
@@ -418,7 +557,7 @@ mod tests {
         st.take_saves(&ctx);
     }
 
-    // spec: CHAT-104
+    // spec: CHAT-104, CHAT-157
     #[test]
     fn accounts_follow_the_settings_a_demo_one_gets_the_fake_source_and_a_real_one_says_why_not() {
         let mut st = ChatState::new();
@@ -426,7 +565,7 @@ mod tests {
         let real = entry("ben");
         st.sync_accounts(&[real.clone(), demo.clone()]);
         assert_eq!(st.accounts.iter().map(|a| a.entry.id.as_str()).collect::<Vec<_>>(), [real.id.as_str(), demo.id.as_str()], "the settings' order");
-        assert_eq!(st.account(&real.id).unwrap().sync(), SyncState::Error("This build has no Matrix support".into()));
+        assert_eq!(st.account(&real.id).unwrap().sync(), SyncState::Error(no_client().into()));
         let end = std::time::Instant::now() + Duration::from_secs(10);
         while !st.account(&demo.id).unwrap().rooms.loaded && std::time::Instant::now() < end {
             st.poll();

@@ -28,6 +28,8 @@ pub struct Document {
     /// The font lines of the document (TEX-054): the compile takes one out when TeX cannot find
     /// its font (TEX-057).
     pub fonts: Vec<FontOverride>,
+    /// The most pages the kind has (0: no limit): the compile says when the PDF has more (TEX-094).
+    pub max_pages: usize,
 }
 
 /// What `main.tex` says when a run of emoji is in the text (TEX-041).
@@ -47,7 +49,7 @@ impl Document {
             list.push((EMOJI_FONT_FILE.to_string(), emoji_font().to_vec()));
         }
         list.extend(fonts.files);
-        Document { tex, files: list, warnings: fonts.warnings.into_iter().chain(files.warnings).collect(), fonts: fonts.fonts }
+        Document { tex, files: list, warnings: fonts.warnings.into_iter().chain(files.warnings).collect(), fonts: fonts.fonts, max_pages: 0 }
     }
 }
 
@@ -71,7 +73,7 @@ fn note_title(vault: &Vault, rel: &Path) -> String {
 }
 
 /// What separates the lines of a field's value: `\\` for an address, `\and` for authors.
-fn joiner(f: &Field) -> &'static str {
+pub(super) fn joiner(f: &Field) -> &'static str {
     if f.komavar.is_some() || f.command.is_none() {
         "\\\\"
     } else {
@@ -463,7 +465,7 @@ fn write_in_shale(req: &Request) -> Result<Document, String> {
     let mut files = files.into_inner();
     files.list.extend(thesis.bib_files());
     files.warnings.extend(thesis.warnings());
-    Ok(Document::new(tex, files, font_lines))
+    Ok(Document { max_pages: kind.max_pages, ..Document::new(tex, files, font_lines) })
 }
 
 /// Slides: `#` is a section for the navigation and `##` a frame; deeper headings are bold lines

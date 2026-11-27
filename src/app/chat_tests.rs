@@ -129,3 +129,66 @@ fn chat_104_the_first_demo_account_brings_the_chat_icon_and_the_settings_list_it
     assert!(app.side.layout.on_left(Item::Chat) && !app.side.layout.hidden.contains(&Item::Chat));
     assert!(app.cfg.sidebars.ribbon.iter().any(|i| i == "chat"), "stored with the layout");
 }
+
+// spec: CHAT-151, CHAT-010, CHAT-157
+#[test]
+fn chat_151_the_settings_sign_in_sends_what_is_typed_follows_the_clients_answers_and_signs_out() {
+    use crate::chat::backend::{AccountCmd, AccountEvent, AccountRow, SignInStep};
+    use crate::chat::state::testing::FakeBackend;
+    use crate::sidebar::Item;
+    let (mut app, _d) = test_app("chat-signin");
+    let fake = FakeBackend::default();
+    app.chat = crate::chat::state::ChatState::new().with_backend(fake.clone());
+    let ctx = Context::default();
+    let size = Vec2::new(900.0, 700.0);
+    let run = |events: Vec<Event>, app: &mut ShaleApp| {
+        let raw = RawInput { screen_rect: Some(Rect::from_min_size(Pos2::ZERO, size)), events, ..Default::default() };
+        let mut changed = false;
+        let mut out = ctx.run_ui(raw, |ui| changed = app.chat_tab(ui));
+        out.textures_delta.clear();
+        changed
+    };
+    let center = |app: &ShaleApp, name: &str| app.chat.rects.iter().find(|r| r.0 == name).unwrap_or_else(|| panic!("no control {name}")).1.center();
+    let click = |app: &mut ShaleApp, name: &str| {
+        let pos = center(app, name);
+        run(vec![Event::PointerMoved(pos)], app);
+        run(vec![Event::PointerButton { pos, button: PointerButton::Primary, pressed: true, modifiers: Modifiers::NONE }], app);
+        run(vec![Event::PointerButton { pos, button: PointerButton::Primary, pressed: false, modifiers: Modifiers::NONE }], app)
+    };
+    // the first frame asks the client for the accounts of earlier runs
+    app.chat_tick(&ctx);
+    assert_eq!(fake.commands(), [AccountCmd::Restore]);
+    run(vec![], &mut app);
+    assert!(app.chat.rects.iter().all(|r| r.0 != "add-demo"), "the demo account is under Advanced when there is a client");
+    assert!(app.chat.rects.iter().any(|r| r.0 == "signin-target"));
+    // nothing typed: nothing to send
+    click(&mut app, "signin");
+    assert_eq!(fake.commands().len(), 1);
+    // type a user ID and sign in
+    click(&mut app, "signin-target");
+    run(vec![Event::Text("@ada:x.org".into())], &mut app);
+    run(vec![], &mut app);
+    click(&mut app, "signin");
+    assert_eq!(fake.commands()[1], AccountCmd::SignIn { target: "@ada:x.org".into(), legacy: false });
+    // the client reports a step, then the account
+    fake.push(AccountEvent::Progress(SignInStep::WaitingForBrowser { url: "https://auth.x.org/authorize?x=1".into() }));
+    app.chat_tick(&ctx);
+    run(vec![], &mut app);
+    assert!(app.chat.signin.running() && app.chat.rects.iter().any(|r| r.0 == "signin-cancel"), "Cancel is there while it waits");
+    let row = AccountRow { id: "id-ada".into(), user_id: "@ada:x.org".into(), device_id: "D".into(), homeserver: "https://x.org".into(), oauth: true };
+    fake.push(AccountEvent::SignedIn { account: row.clone(), restored: false });
+    app.chat_tick(&ctx);
+    assert_eq!(app.cfg.chat_accounts, vec![row.entry()], "the account is in the settings");
+    assert!(app.side.layout.on_left(Item::Chat), "the first account brings the Chat icon");
+    assert_eq!(fake.connected.lock().unwrap().as_slice(), ["id-ada"], "its chat was started once");
+    assert!(!app.chat.signin.running());
+    // Sign out is asked from the list; the settings change when the client says it is done
+    run(vec![], &mut app);
+    click(&mut app, "signout:id-ada");
+    assert_eq!(fake.commands().last(), Some(&AccountCmd::SignOut { account: "id-ada".into() }));
+    assert_eq!(app.cfg.chat_accounts.len(), 1, "still there until the server has ended the device");
+    fake.push(AccountEvent::SignedOut(row));
+    app.chat_tick(&ctx);
+    assert!(app.cfg.chat_accounts.is_empty());
+    assert!(app.chat.accounts.is_empty(), "its chat is gone with it");
+}

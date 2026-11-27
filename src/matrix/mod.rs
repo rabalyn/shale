@@ -25,8 +25,12 @@
 //! runtime's blocking pool and is cancelled when the handle is dropped.
 
 pub mod accounts;
+pub mod backend;
 #[cfg(test)]
 mod browser_tests;
+mod chat_map;
+mod chat_rt;
+mod chat_sdk;
 pub mod cli;
 #[cfg(test)]
 mod env_tests;
@@ -38,6 +42,7 @@ mod target;
 #[cfg(test)]
 mod tests;
 
+use crate::chat::{ChatCommand, ChatUpdate};
 use accounts::{Layout, Method, Record};
 use hub::{Hub, Out};
 use std::fmt;
@@ -72,6 +77,14 @@ pub enum Command {
     SignOut { account: String },
     /// Remove an account here only, when the server cannot be asked (CHAT-227): [`Event::Forgotten`].
     ForgetLocally { account: String },
+    /// Start the chat of an account (CHAT-150): its sync, its room list and its spaces; the answers are
+    /// [`Event::Chat`]. The account is restored first when it is not running (the keyring and the store, no browser).
+    ChatStart { account: String },
+    /// Stop the chat of an account (its sync and its timelines); the account stays signed in.
+    ChatStop { account: String },
+    /// A command of the chat view for an account's chat (read-only, CHAT-100): it waits for [`Command::ChatStart`]
+    /// to be through when that is still under way.
+    Chat { account: String, command: ChatCommand },
 }
 
 /// An account as the window shows it: no secret in it.
@@ -144,6 +157,8 @@ pub enum Event {
     Forgotten { account: AccountInfo },
     /// The server ended a running account's session (signed out elsewhere, or the server forgot it): the person has to sign in again.
     SessionEnded { account: String, message: String },
+    /// What an account's chat delivers (CHAT-150): a change of its connection, rooms, timelines, media.
+    Chat { account: String, update: Box<ChatUpdate> },
 }
 
 impl Command {
@@ -158,6 +173,9 @@ impl Command {
             Command::WhoAmI { .. } => "who am I",
             Command::SignOut { .. } => "sign out",
             Command::ForgetLocally { .. } => "forget locally",
+            Command::ChatStart { .. } => "start chat",
+            Command::ChatStop { .. } => "stop chat",
+            Command::Chat { .. } => "chat",
         }
     }
 }
@@ -211,6 +229,11 @@ impl MatrixHandle {
     /// Queue a command. It never blocks; a command sent after the thread has ended is dropped.
     pub fn send(&self, command: Command) {
         let _ = self.input.send(Input::Command(command));
+    }
+
+    /// The next event if there is one now: the window collects them in its frame and never waits.
+    pub fn try_recv(&self) -> Option<Event> {
+        self.events.try_recv().ok()
     }
 
     /// The next event, waiting at most `timeout` (the way a program without a window waits for an answer).
@@ -270,8 +293,11 @@ async fn run(hub: &Hub, command: Command) {
             },
             Err(message) => hub.out.failed(name, message),
         },
+        Command::ChatStart { account } => hub.chat_start(&account).await,
+        Command::ChatStop { account } => hub.chat_stop(&account).await,
+        Command::Chat { account, command } => hub.chat_command(&account, command).await,
         Command::ForgetLocally { account } => match hub.record(&account) {
-            Ok(record) => match hub.forget(&record) {
+            Ok(record) => match hub.forget_with_chat(&record).await {
                 Ok(()) => hub.out.send(Event::Forgotten { account: AccountInfo::of(&record) }),
                 Err(message) => hub.out.failed(name, message),
             },

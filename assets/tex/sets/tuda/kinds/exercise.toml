@@ -2,12 +2,13 @@
 # writer maps the headings by nesting: # to \section, ## to \subsection (mapping "article").
 # No department logo (Settings → LaTeX): the class has no place for a second logo under the TU logo, so this
 # kind does not show it.
+# The number column of the contents grows with the numbers (dynnumwidth), so "13.12" does not run into its title (TEX-095).
 name = "Exercise sheet"
 description = "Exercise sheets (class tudaexercise)"
 mapping = "article"
 class = "tudaexercise"
 options = ["{language}", "accentcolor={accent}"]
-preamble = ["\\usepackage[{language}]{babel}", "\\usepackage[autostyle]{csquotes}"]
+preamble = ["\\usepackage[{language}]{babel}", "\\usepackage[autostyle]{csquotes}", "\\DeclareTOCStyleEntries[dynnumwidth]{tocline}{section,subsection,subsubsection}"]
 logo = true
 
 [[fields]]

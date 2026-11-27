@@ -330,6 +330,14 @@ pub struct KindManifest {
     /// Poster kinds: the text of the note is set in this many columns (0 and 1: one).
     #[serde(default)]
     pub columns: u8,
+    /// A kind of one or a few pages (a poster, a leaflet, an announcement): about this many words
+    /// of a note fit it (0: no limit). A longer note is marked ⚠ in the dialog (TEX-093).
+    #[serde(default, skip_serializing_if = "is_zero")]
+    pub max_words: usize,
+    /// The most pages the document of this kind has (0: no limit). A PDF with more says the note
+    /// is too long for the kind (TEX-094).
+    #[serde(default, skip_serializing_if = "is_zero")]
+    pub max_pages: usize,
     /// The values of the kind and where they go.
     #[serde(default)]
     pub fields: Vec<Field>,
@@ -339,6 +347,10 @@ pub struct KindManifest {
     pub table_caption: String,
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub figure_caption: String,
+}
+
+fn is_zero(n: &usize) -> bool {
+    *n == 0
 }
 
 /// The text of a manifest line with `{accent}`, `{language}` and `{lang}` filled in; none when

@@ -1,0 +1,257 @@
+//! The one place that reads the SDK's timeline and room types (CHAT-150): they become the plain raw types of
+//! `chat_map`, which decide what the window shows. Nothing here writes to a server: it only reads what the SDK
+//! already holds, and what the sync delivered.
+
+use super::chat_map::{RawAttachment, RawContent, RawEvent, RawItem, RawMembership, RawMessage, RawPerson, RawReply, RawRoom, RawThread};
+use crate::chat::{MediaKey, MsgKind, UtdReason};
+use matrix_sdk::ruma::events::room::message::MessageType;
+use matrix_sdk::ruma::events::room::MediaSource;
+use matrix_sdk::ruma::{OwnedMxcUri, UserId};
+use matrix_sdk::Room;
+use matrix_sdk_ui::timeline::{EmbeddedEvent, EncryptedMessage, MembershipChange, MsgLikeContent, MsgLikeKind, Profile, TimelineDetails, TimelineItem, TimelineItemContent, TimelineItemKind, VirtualTimelineItem};
+
+/// The key of a media source (CHAT-107): the `mxc://` address of a plain file, the JSON of an encrypted file's
+/// description (its address, key and hashes). `source_of` is the way back.
+pub fn media_key(source: &MediaSource) -> MediaKey {
+    match source {
+        MediaSource::Plain(uri) => MediaKey(uri.to_string()),
+        // the description of an encrypted file is the key of its decryption: it stays in memory and in the
+        // messages' items, and is never printed (the items' `Debug` is not logged)
+        MediaSource::Encrypted(_) => MediaKey(serde_json::to_string(source).unwrap_or_default()),
+    }
+}
+
+/// The media source a key stands for.
+pub fn source_of(key: &MediaKey) -> Result<MediaSource, String> {
+    if key.0.starts_with('{') {
+        serde_json::from_str::<MediaSource>(&key.0).map_err(|e| format!("The address of this file is damaged: {e}"))
+    } else if key.0.starts_with("mxc://") {
+        Ok(MediaSource::Plain(OwnedMxcUri::from(key.0.as_str())))
+    } else {
+        Err("This is not the address of a file on the server.".to_string())
+    }
+}
+
+fn person(user: &UserId, profile: Option<&Profile>) -> RawPerson {
+    RawPerson { user_id: user.to_string(), name: profile.and_then(|p| p.display_name.clone()), avatar: profile.and_then(|p| p.avatar_url.as_ref()).map(ToString::to_string) }
+}
+
+fn ready<T>(details: &TimelineDetails<T>) -> Option<&T> {
+    match details {
+        TimelineDetails::Ready(v) => Some(v),
+        _ => None,
+    }
+}
+
+fn millis(ts: matrix_sdk::ruma::MilliSecondsSinceUnixEpoch) -> i64 {
+    i64::try_from(u64::from(ts.0)).unwrap_or(i64::MAX)
+}
+
+/// The text of a quoted or summarised message, when it has one.
+fn text_of(content: &TimelineItemContent) -> Option<String> {
+    match content {
+        TimelineItemContent::MsgLike(MsgLikeContent { kind: MsgLikeKind::Message(m), .. }) => Some(super::chat_map::preview(m.body())),
+        _ => None,
+    }
+}
+
+fn embedded(e: &EmbeddedEvent) -> (String, Option<String>) {
+    let name = RawPerson { user_id: e.sender.to_string(), name: ready(&e.sender_profile).and_then(|p| p.display_name.clone()), avatar: None }.shown();
+    (name, text_of(&e.content))
+}
+
+fn attachment(name: &str, mime: Option<&String>, size: Option<u64>, source: &MediaSource, thumbnail: Option<&MediaSource>, width: Option<u64>, height: Option<u64>) -> RawAttachment {
+    RawAttachment {
+        name: name.to_string(),
+        mime: mime.cloned().unwrap_or_default(),
+        size: size.unwrap_or(0),
+        source: media_key(source),
+        thumbnail: thumbnail.map(media_key),
+        width: width.and_then(|w| u32::try_from(w).ok()).unwrap_or(0),
+        height: height.and_then(|h| u32::try_from(h).ok()).unwrap_or(0),
+    }
+}
+
+fn caption_or_name<'a>(caption: Option<&'a str>, name: &'a str) -> String {
+    caption.filter(|c| !c.trim().is_empty()).unwrap_or(name).to_string()
+}
+
+fn html(formatted: Option<&matrix_sdk::ruma::events::room::message::FormattedBody>) -> Option<String> {
+    use matrix_sdk::ruma::events::room::message::MessageFormat;
+    formatted.filter(|f| f.format == MessageFormat::Html).map(|f| f.body.clone())
+}
+
+fn message(msgtype: &MessageType, edited: bool) -> RawMessage {
+    let plain = |kind: MsgKind, body: &str, formatted| RawMessage { kind, body: body.to_string(), html: html(formatted), edited, attachment: None };
+    match msgtype {
+        MessageType::Text(t) => plain(MsgKind::Text, &t.body, t.formatted.as_ref()),
+        MessageType::Emote(t) => plain(MsgKind::Emote, &t.body, t.formatted.as_ref()),
+        MessageType::Notice(t) => plain(MsgKind::Notice, &t.body, t.formatted.as_ref()),
+        MessageType::ServerNotice(t) => plain(MsgKind::Notice, &t.body, None),
+        MessageType::Image(i) => {
+            let info = i.info.as_deref();
+            RawMessage {
+                kind: MsgKind::Image,
+                body: caption_or_name(i.caption(), i.filename()),
+                html: html(i.formatted_caption()),
+                edited,
+                attachment: Some(attachment(
+                    i.filename(),
+                    info.and_then(|i| i.mimetype.as_ref()),
+                    info.and_then(|i| i.size).map(u64::from),
+                    &i.source,
+                    info.and_then(|i| i.thumbnail_source.as_ref()),
+                    info.and_then(|i| i.width).map(u64::from),
+                    info.and_then(|i| i.height).map(u64::from),
+                )),
+            }
+        }
+        MessageType::File(f) => {
+            let info = f.info.as_deref();
+            RawMessage {
+                kind: MsgKind::File,
+                body: caption_or_name(f.caption(), f.filename()),
+                html: html(f.formatted_caption()),
+                edited,
+                attachment: Some(attachment(f.filename(), info.and_then(|i| i.mimetype.as_ref()), info.and_then(|i| i.size).map(u64::from), &f.source, info.and_then(|i| i.thumbnail_source.as_ref()), None, None)),
+            }
+        }
+        MessageType::Video(v) => {
+            let info = v.info.as_deref();
+            RawMessage {
+                kind: MsgKind::File,
+                body: caption_or_name(v.caption(), v.filename()),
+                html: html(v.formatted_caption()),
+                edited,
+                attachment: Some(attachment(v.filename(), info.and_then(|i| i.mimetype.as_ref()), info.and_then(|i| i.size).map(u64::from), &v.source, info.and_then(|i| i.thumbnail_source.as_ref()), None, None)),
+            }
+        }
+        MessageType::Audio(a) => {
+            let info = a.info.as_deref();
+            RawMessage {
+                kind: MsgKind::File,
+                body: caption_or_name(a.caption(), a.filename()),
+                html: html(a.formatted_caption()),
+                edited,
+                attachment: Some(attachment(a.filename(), info.and_then(|i| i.mimetype.as_ref()), info.and_then(|i| i.size).map(u64::from), &a.source, None, None, None)),
+            }
+        }
+        other => plain(MsgKind::Text, other.body(), None),
+    }
+}
+
+fn membership(change: Option<MembershipChange>) -> RawMembership {
+    match change {
+        Some(MembershipChange::Joined) => RawMembership::Joined,
+        Some(MembershipChange::Left) => RawMembership::Left,
+        Some(MembershipChange::Invited) => RawMembership::Invited,
+        Some(MembershipChange::InvitationAccepted) => RawMembership::InvitationAccepted,
+        Some(MembershipChange::InvitationRejected) => RawMembership::InvitationRejected,
+        Some(MembershipChange::InvitationRevoked) => RawMembership::InvitationRevoked,
+        Some(MembershipChange::Kicked | MembershipChange::KickedAndBanned) => RawMembership::Kicked,
+        Some(MembershipChange::Banned) => RawMembership::Banned,
+        Some(MembershipChange::Unbanned) => RawMembership::Unbanned,
+        Some(MembershipChange::Knocked) => RawMembership::Knocked,
+        _ => RawMembership::Other,
+    }
+}
+
+fn content(content: &TimelineItemContent) -> RawContent {
+    match content {
+        TimelineItemContent::MsgLike(m) => match &m.kind {
+            MsgLikeKind::Message(msg) => RawContent::Message(message(msg.msgtype(), msg.is_edited())),
+            MsgLikeKind::Redacted => RawContent::Redacted,
+            MsgLikeKind::UnableToDecrypt(enc) => RawContent::Undecryptable(match enc {
+                EncryptedMessage::MegolmV1AesSha2 { cause, .. } => super::chat_map::utd_reason(*cause),
+                _ => UtdReason::Unknown,
+            }),
+            MsgLikeKind::Sticker(s) => RawContent::Message(RawMessage { kind: MsgKind::Text, body: format!("[Sticker] {}", s.content().body), html: None, edited: false, attachment: None }),
+            MsgLikeKind::Poll(_) | MsgLikeKind::Other(_) | MsgLikeKind::LiveLocation(_) => {
+                RawContent::Message(RawMessage { kind: MsgKind::Notice, body: "This kind of message is not shown yet.".into(), html: None, edited: false, attachment: None })
+            }
+        },
+        TimelineItemContent::MembershipChange(m) => {
+            let person = RawPerson { user_id: m.user_id().to_string(), name: m.display_name(), avatar: None };
+            RawContent::Membership(person, membership(m.change()))
+        }
+        _ => RawContent::Hidden,
+    }
+}
+
+/// One item of the timeline.
+pub fn item(item: &TimelineItem) -> RawItem {
+    match item.kind() {
+        TimelineItemKind::Virtual(VirtualTimelineItem::DateDivider(ts)) => RawItem::DayDivider(millis(*ts)),
+        TimelineItemKind::Virtual(_) => RawItem::Hidden,
+        TimelineItemKind::Event(e) => {
+            let profile = ready(e.sender_profile());
+            let msglike = e.content().as_msglike();
+            let reactions = e.reactions().iter().map(|(key, by)| (key.clone(), by.keys().map(|u| person(u, None)).collect())).collect();
+            RawItem::Event(Box::new(RawEvent {
+                // a local echo has no event ID yet; nothing is sent, so the unique ID of the item stands in
+                event_id: e.event_id().map(ToString::to_string).unwrap_or_else(|| item.unique_id().0.clone()),
+                sender: person(e.sender(), profile),
+                ts_ms: millis(e.timestamp()),
+                content: content(e.content()),
+                reactions,
+                in_reply_to: msglike.and_then(|m| m.in_reply_to.as_ref()).map(|r| {
+                    let (sender, preview) = ready(&r.event).map(|e| embedded(e)).unwrap_or_default();
+                    RawReply { event_id: r.event_id.to_string(), sender, preview }
+                }),
+                thread_root: msglike.and_then(|m| m.thread_root.as_ref()).map(ToString::to_string),
+                thread: msglike.and_then(|m| m.thread_summary.as_ref()).map(|t| {
+                    let (latest_sender, latest_preview) = ready(&t.latest_event).map(|e| embedded(e)).unwrap_or_default();
+                    RawThread { replies: t.num_replies, latest_sender, latest_preview: latest_preview.unwrap_or_default() }
+                }),
+            }))
+        }
+    }
+}
+
+/// What the SDK knows of a room, for the room list. `children` is not here (the space service knows).
+pub async fn room(room: &Room) -> RawRoom {
+    let name = match room.display_name().await {
+        Ok(n) => n.to_string(),
+        Err(_) => room.cached_display_name().map(|n| n.to_string()).unwrap_or_default(),
+    };
+    RawRoom {
+        id: room.room_id().to_string(),
+        name,
+        topic: room.topic(),
+        is_space: room.is_space(),
+        is_direct: room.is_direct().await.unwrap_or(false),
+        unread: room.num_unread_messages(),
+        mentions: room.num_unread_mentions(),
+        encrypted: room.encryption_state().is_encrypted(),
+        last_ms: room.latest_event_timestamp().map(millis),
+        avatar: room.avatar_url().map(|u| u.to_string()),
+        last_message: String::new(),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    // spec: CHAT-107, CHAT-150, CHAT-155
+    #[test]
+    fn a_plain_files_key_is_its_address_and_an_encrypted_ones_is_its_description_and_both_come_back() {
+        let plain = MediaSource::Plain(OwnedMxcUri::from("mxc://x.org/abc"));
+        let key = media_key(&plain);
+        assert_eq!(key.0, "mxc://x.org/abc");
+        assert!(matches!(source_of(&key), Ok(MediaSource::Plain(u)) if u.as_str() == "mxc://x.org/abc"));
+        let sample = r#"{"file":{"url":"mxc://x.org/enc","key":{"kty":"oct","key_ops":["encrypt","decrypt"],"alg":"A256CTR","k":"ZmFrZWtleWZha2VrZXlmYWtla2V5ZmFrZWtleWZha2U","ext":true},"iv":"AAAAAAAAAAAAAAAAAAAAAA","hashes":{"sha256":"AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA"},"v":"v2"}}"#;
+        let encrypted: MediaSource = serde_json::from_str(sample).expect("a description of an encrypted file");
+        let key = media_key(&encrypted);
+        assert!(key.0.starts_with('{') && key.0.contains("mxc://x.org/enc"));
+        assert!(matches!(source_of(&key), Ok(MediaSource::Encrypted(f)) if f.url.as_str() == "mxc://x.org/enc"));
+    }
+
+    // spec: CHAT-107, CHAT-155
+    #[test]
+    fn a_key_that_is_no_address_is_refused_in_words() {
+        assert!(source_of(&MediaKey("https://evil.example/x".into())).unwrap_err().contains("not the address of a file"));
+        assert!(source_of(&MediaKey("{\"nope\":1}".into())).unwrap_err().contains("damaged"));
+        assert!(source_of(&MediaKey(String::new())).is_err());
+    }
+}

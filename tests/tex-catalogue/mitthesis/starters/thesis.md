@@ -5,8 +5,6 @@ author: First Last
 department: Department of Physics
 degree: Master of Science in Physics
 degree_month: June
-degree_year: 2027
-date: May 18, 2027
 reviewer: Prof. Dr. First Reviewer
 reviewer_title: Professor of Physics
 acceptor: First Last

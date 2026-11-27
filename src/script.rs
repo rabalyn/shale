@@ -412,6 +412,7 @@ mod tests {
                     "chat",
                     "chat-rooms",
                     "chat-thread",
+                    "chat-settings",
                     "search",
                     "start",
                 ];

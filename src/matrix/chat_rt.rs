@@ -1,0 +1,424 @@
+//! The running chat of one account (CHAT-150, #761): the sync, the room list with its spaces, the timelines the window
+//! opened, the media it asked for, all on the one Matrix thread. What it finds goes to the window as
+//! [`Event::Chat`] with `ChatUpdate`s of the `chat` model (the conversion is `chat_map`, the reading of the SDK
+//! `chat_sdk`).
+//!
+//! **Read-only** (CHAT-100): nothing here sends a message, a reaction, a read receipt or a typing notice, and the
+//! timelines are built with the read-receipt tracking off, so the SDK sends none by itself either. What the sync
+//! itself writes is what end-to-end encryption needs (its device keys, one-time keys). Sending would be new
+//! commands next to [`ChatCommand`]; the seam is `ChatRt::command`.
+
+use super::chat_map::{self, Ctx, DiffMapper};
+use super::chat_sdk;
+use super::hub::{Hub, Out};
+use super::Event;
+use crate::chat::{AccountInfo, ChatCommand, ChatUpdate, MediaKey, Pagination, RoomDiff, RoomSummary, SyncState, TimelineId, TrustState};
+use futures_util::StreamExt;
+use matrix_sdk::encryption::recovery::RecoveryState;
+use matrix_sdk::encryption::VerificationState;
+use matrix_sdk::media::{MediaFormat, MediaRequestParameters};
+use matrix_sdk::ruma::{EventId, OwnedRoomId, RoomId};
+use matrix_sdk::Client;
+use matrix_sdk_ui::eyeball_im::VectorDiff;
+use matrix_sdk_ui::room_list_service::filters::new_filter_all;
+use matrix_sdk_ui::room_list_service::State as ListState;
+use matrix_sdk_ui::spaces::SpaceService;
+use matrix_sdk_ui::sync_service::{State as SyncServiceState, SyncService};
+use matrix_sdk_ui::timeline::{TimelineBuilder, TimelineFocus, TimelineReadReceiptTracking};
+use matrix_sdk_ui::Timeline;
+use std::collections::{HashMap, HashSet};
+use std::sync::{Arc, Mutex};
+use tokio::task::JoinHandle;
+
+/// A task that ends when its owner lets go of it.
+struct Task(JoinHandle<()>);
+
+impl Drop for Task {
+    fn drop(&mut self) {
+        self.0.abort();
+    }
+}
+
+/// An account's chat: still starting (commands wait here), or running.
+pub(super) enum Slot {
+    Starting(Vec<ChatCommand>),
+    Running(Arc<ChatRt>),
+}
+
+/// An open timeline: the SDK's, and the task that turns its changes into updates.
+struct Open {
+    timeline: Arc<Timeline>,
+    _task: Task,
+}
+
+pub(super) struct ChatRt {
+    account: String,
+    out: Out,
+    client: Client,
+    sync: Arc<SyncService>,
+    spaces: SpaceService,
+    info: Mutex<AccountInfo>,
+    timelines: Mutex<HashMap<TimelineId, Open>>,
+    /// the rooms that are open: their sync subscription gives them full timelines
+    subscribed: Mutex<HashSet<OwnedRoomId>>,
+    tasks: Mutex<Vec<Task>>,
+}
+
+fn lock<T>(m: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
+    m.lock().unwrap_or_else(|e| e.into_inner())
+}
+
+impl Hub {
+    fn tell(&self, account: &str, update: ChatUpdate) {
+        self.out.send(Event::Chat { account: account.to_string(), update: Box::new(update) });
+    }
+
+    /// The account's chat comes up: its client (restored when it is not running), its sync, its room list.
+    pub(super) async fn chat_start(&self, account: &str) {
+        {
+            let mut chats = lock(&self.chats);
+            if chats.contains_key(account) {
+                return;
+            }
+            chats.insert(account.to_string(), Slot::Starting(vec![]));
+        }
+        let failed = |why: String| {
+            lock(&self.chats).remove(account);
+            self.tell(account, ChatUpdate::Account(AccountInfo { display_name: String::new(), avatar: None, sync: SyncState::Error(why), trust: TrustState::default() }));
+        };
+        let record = match self.record(account) {
+            Ok(r) => r,
+            Err(why) => return failed(why),
+        };
+        let client = match self.client_of(&record).await {
+            Ok(c) => c,
+            Err(why) => return failed(why),
+        };
+        let rt = match ChatRt::start(account, client, self.out.clone()).await {
+            Ok(rt) => rt,
+            Err(why) => return failed(why),
+        };
+        let waiting = match lock(&self.chats).insert(account.to_string(), Slot::Running(rt.clone())) {
+            Some(Slot::Starting(commands)) => commands,
+            _ => vec![],
+        };
+        for command in waiting {
+            rt.command(command);
+        }
+    }
+
+    /// The account's chat ends: its timelines and its sync stop. The account stays signed in.
+    pub(super) async fn chat_stop(&self, account: &str) {
+        let slot = lock(&self.chats).remove(account);
+        if let Some(Slot::Running(rt)) = slot {
+            rt.stop().await;
+        }
+    }
+
+    pub(super) async fn chat_command(&self, account: &str, command: ChatCommand) {
+        let rt = {
+            let mut chats = lock(&self.chats);
+            match chats.get_mut(account) {
+                Some(Slot::Starting(waiting)) => {
+                    waiting.push(command);
+                    return;
+                }
+                Some(Slot::Running(rt)) => rt.clone(),
+                None => {
+                    drop(chats);
+                    self.tell(account, ChatUpdate::Error("This account's chat is not running.".into()));
+                    return;
+                }
+            }
+        };
+        rt.command(command);
+    }
+
+    /// Forget an account here: its chat first, then the files.
+    pub(super) async fn forget_with_chat(&self, record: &super::accounts::Record) -> Result<(), String> {
+        self.chat_stop(&record.id).await;
+        self.forget(record)
+    }
+}
+
+/// How the sync services' states read to the person.
+fn sync_state(service: &SyncServiceState, list: &ListState) -> SyncState {
+    match service {
+        SyncServiceState::Idle | SyncServiceState::Terminated => SyncState::Offline,
+        SyncServiceState::Offline => SyncState::Error("the server cannot be reached; trying again".into()),
+        SyncServiceState::Error(e) => SyncState::Error(e.to_string()),
+        SyncServiceState::Running => match list {
+            ListState::Running => SyncState::Syncing,
+            ListState::Error { .. } => SyncState::Error("the room list could not be synced".into()),
+            ListState::Terminated { .. } => SyncState::Offline,
+            _ => SyncState::Connecting,
+        },
+    }
+}
+
+/// What the device can do with encrypted history (CHAT-011; the recovery key itself is #760).
+fn trust_of(verification: &VerificationState, recovery: RecoveryState) -> TrustState {
+    match (verification, recovery) {
+        (VerificationState::Verified, RecoveryState::Incomplete) => TrustState::NeedsRecoveryKey,
+        (VerificationState::Verified, _) => TrustState::Verified,
+        _ => TrustState::Unverified,
+    }
+}
+
+impl ChatRt {
+    async fn start(account: &str, client: Client, out: Out) -> Result<Arc<ChatRt>, String> {
+        let sync = SyncService::builder(client.clone()).with_offline_mode().build().await.map_err(|e| format!("The sync could not be set up: {e}"))?;
+        let spaces = SpaceService::new(client.clone()).await;
+        let display_name = client.user_id().map(|u| u.localpart().to_string()).unwrap_or_default();
+        let info = AccountInfo { display_name, avatar: None, sync: SyncState::Connecting, trust: TrustState::Unverified };
+        let rt = Arc::new(ChatRt { account: account.to_string(), out, client, sync: Arc::new(sync), spaces, info: Mutex::new(info), timelines: Mutex::new(HashMap::new()), subscribed: Mutex::new(HashSet::new()), tasks: Mutex::new(vec![]) });
+        rt.publish_info(|_| {});
+        let tasks = vec![Task(tokio::spawn(rt.clone().watch_sync())), Task(tokio::spawn(rt.clone().watch_trust())), Task(tokio::spawn(rt.clone().watch_rooms()))];
+        *lock(&rt.tasks) = tasks;
+        rt.sync.start().await;
+        Ok(rt)
+    }
+
+    fn tell(&self, update: ChatUpdate) {
+        self.out.send(Event::Chat { account: self.account.clone(), update: Box::new(update) });
+    }
+
+    /// Change what is known of the account and tell the window the new whole.
+    fn publish_info(&self, change: impl FnOnce(&mut AccountInfo)) {
+        let snapshot = {
+            let mut info = lock(&self.info);
+            change(&mut info);
+            info.clone()
+        };
+        self.tell(ChatUpdate::Account(snapshot));
+    }
+
+    async fn stop(&self) {
+        lock(&self.tasks).clear();
+        lock(&self.timelines).clear();
+        self.sync.stop().await;
+    }
+
+    /// The state of the connection, as long as the chat runs.
+    async fn watch_sync(self: Arc<Self>) {
+        let rls = self.sync.room_list_service();
+        let (service, list) = (self.sync.state(), rls.state());
+        let both = futures_util::stream::select(service.clone().map(|_| ()), list.clone().map(|_| ()));
+        futures_util::pin_mut!(both);
+        loop {
+            let state = sync_state(&service.get(), &list.get());
+            self.publish_info(|i| i.sync = state);
+            if both.next().await.is_none() {
+                break;
+            }
+        }
+    }
+
+    /// Whether this device is verified and whether it still lacks the message keys.
+    async fn watch_trust(self: Arc<Self>) {
+        let encryption = self.client.encryption();
+        let verification = encryption.verification_state();
+        let recovery = encryption.recovery();
+        let both = futures_util::stream::select(verification.clone().map(|_| ()), recovery.state_stream().map(|_| ()));
+        futures_util::pin_mut!(both);
+        loop {
+            let trust = trust_of(&verification.get(), recovery.state());
+            self.publish_info(|i| i.trust = trust);
+            if both.next().await.is_none() {
+                break;
+            }
+        }
+    }
+
+    /// The room list: every joined room, with the children of the spaces, told whole when it changed.
+    async fn watch_rooms(self: Arc<Self>) {
+        let rls = self.sync.room_list_service();
+        let list = match rls.all_rooms().await {
+            Ok(l) => l,
+            Err(e) => return self.tell(ChatUpdate::Error(format!("The room list could not be set up: {e}"))),
+        };
+        // the whole list is wanted, not a page of it
+        let (changes, controller) = list.entries_with_dynamic_adapters(5000);
+        controller.set_filter(Box::new(new_filter_all(vec![])));
+        futures_util::pin_mut!(changes);
+        let mut last: Vec<RoomSummary> = vec![];
+        let mut first = true;
+        loop {
+            let rooms = self.rooms().await;
+            if first || rooms != last {
+                first = false;
+                last = rooms.clone();
+                self.tell(ChatUpdate::Rooms(vec![RoomDiff::Reset(rooms)]));
+            }
+            // a change of the list, of a room (its unread count, its name) or of a space
+            if changes.next().await.is_none() {
+                break;
+            }
+        }
+    }
+
+    async fn rooms(&self) -> Vec<RoomSummary> {
+        let mut children: HashMap<String, Vec<String>> = HashMap::new();
+        for filter in self.spaces.space_filters().await {
+            let kids = children.entry(filter.space_room.room_id.to_string()).or_default();
+            for d in &filter.descendants {
+                if !kids.contains(&d.to_string()) {
+                    kids.push(d.to_string());
+                }
+            }
+        }
+        let mut rooms = vec![];
+        for room in self.client.joined_rooms() {
+            let raw = chat_sdk::room(&room).await;
+            let kids = children.get(&raw.id).cloned().unwrap_or_default();
+            rooms.push(chat_map::room_summary(raw, &kids));
+        }
+        rooms.sort_by(|a, b| a.id.cmp(&b.id));
+        rooms
+    }
+
+    /// What the window asks (read-only, CHAT-100). Each request is a task of its own: a slow one holds up no other.
+    pub(super) fn command(self: &Arc<Self>, command: ChatCommand) {
+        let rt = self.clone();
+        match command {
+            ChatCommand::OpenRoom { room } => {
+                tokio::spawn(async move { rt.open(TimelineId::room(&room)).await });
+            }
+            ChatCommand::OpenThread { room, root } => {
+                tokio::spawn(async move { rt.open(TimelineId::thread(&room, &root)).await });
+            }
+            ChatCommand::CloseTimeline(id) => {
+                lock(&self.timelines).remove(&id);
+            }
+            ChatCommand::Paginate(id) => {
+                tokio::spawn(async move { rt.paginate(id).await });
+            }
+            ChatCommand::FetchMedia(key) => {
+                tokio::spawn(async move { rt.fetch(key).await });
+            }
+        }
+    }
+
+    /// Open the timeline of a room or of a thread: the items so far arrive as a `Reset`, then every change.
+    async fn open(self: Arc<Self>, id: TimelineId) {
+        if lock(&self.timelines).contains_key(&id) {
+            return;
+        }
+        match self.build(&id).await {
+            Ok(open) => {
+                lock(&self.timelines).insert(id, open);
+            }
+            Err(why) => {
+                // an empty timeline that says why, so the window does not wait for it
+                self.tell(ChatUpdate::Timeline { id, diffs: vec![crate::chat::TimelineDiff::Reset(vec![])] });
+                self.tell(ChatUpdate::Error(why));
+            }
+        }
+    }
+
+    async fn build(self: &Arc<Self>, id: &TimelineId) -> Result<Open, String> {
+        let room_id = RoomId::parse(&id.room).map_err(|_| "This is not the address of a room.".to_string())?;
+        let room = self.client.get_room(&room_id).ok_or_else(|| "This room is not known to the account (any more).".to_string())?;
+        let focus = match &id.thread {
+            Some(root) => TimelineFocus::Thread { thread_id: EventId::parse(root).map_err(|_| "This is not the address of a message.".to_string())?.to_owned() },
+            None => TimelineFocus::Live { hide_threaded_events: true },
+        };
+        // an open room gets its full sync (a longer timeline of recent events)
+        let wanted: Vec<OwnedRoomId> = {
+            let mut subscribed = lock(&self.subscribed);
+            subscribed.insert(room_id.clone());
+            subscribed.iter().cloned().collect()
+        };
+        let refs: Vec<&RoomId> = wanted.iter().map(|r| r.as_ref()).collect();
+        self.sync.room_list_service().set_room_subscriptions(&refs).await;
+        let timeline = TimelineBuilder::new(&room).with_focus(focus).track_read_marker_and_receipts(TimelineReadReceiptTracking::Disabled).build().await.map_err(|e| format!("The timeline could not be opened: {e}"))?;
+        let (items, changes) = timeline.subscribe().await;
+        let (rt, id, room_id) = (self.clone(), id.clone(), room_id.to_string());
+        let own = self.client.user_id().map(ToString::to_string).unwrap_or_default();
+        let task = tokio::spawn(async move {
+            let ctx = Ctx { room_id: &room_id, own_user: &own };
+            let convert = |item: Arc<matrix_sdk_ui::timeline::TimelineItem>| chat_map::item(chat_sdk::item(&item), &ctx);
+            let mut mapper = DiffMapper::default();
+            let first = mapper.apply(VectorDiff::Reset { values: items.into_iter().map(convert).collect() });
+            rt.tell(ChatUpdate::Timeline { id: id.clone(), diffs: first });
+            futures_util::pin_mut!(changes);
+            while let Some(batch) = changes.next().await {
+                let diffs: Vec<_> = batch.into_iter().flat_map(|d| mapper.apply(d.map(convert))).collect();
+                if !diffs.is_empty() {
+                    rt.tell(ChatUpdate::Timeline { id: id.clone(), diffs });
+                }
+            }
+        });
+        Ok(Open { timeline: Arc::new(timeline), _task: Task(task) })
+    }
+
+    /// A page of older items: they arrive as a `Prepend`, then the state of the pagination.
+    async fn paginate(self: Arc<Self>, id: TimelineId) {
+        let timeline = lock(&self.timelines).get(&id).map(|o| o.timeline.clone());
+        let Some(timeline) = timeline else { return self.tell(ChatUpdate::Pagination { id, state: Pagination::Idle }) };
+        let state = match timeline.paginate_backwards(30).await {
+            Ok(true) => Pagination::Done,
+            Ok(false) => Pagination::Idle,
+            Err(e) => {
+                self.tell(ChatUpdate::Error(format!("Older messages could not be loaded: {e}")));
+                Pagination::Idle
+            }
+        };
+        self.tell(ChatUpdate::Pagination { id, state });
+    }
+
+    /// A picture or a file, decrypted by the SDK (the SDK's own cache of it is in the account's encrypted store).
+    async fn fetch(self: Arc<Self>, key: MediaKey) {
+        let result = async {
+            let source = chat_sdk::source_of(&key)?;
+            self.client.media().get_media_content(&MediaRequestParameters { source, format: MediaFormat::File }, true).await.map_err(|e| format!("The file could not be loaded: {e}"))
+        }
+        .await;
+        self.tell(ChatUpdate::Media { key, result });
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    /// The sources of the chat, without their tests and without comments.
+    fn code(source: &str) -> String {
+        let end = source.find("#[cfg(test)]").unwrap_or(source.len());
+        source[..end].lines().filter(|l| !l.trim_start().starts_with("//")).collect::<Vec<_>>().join("\n")
+    }
+
+    // spec: CHAT-100, CHAT-150
+    #[test]
+    fn the_chat_calls_nothing_that_writes_to_a_room_and_keeps_the_read_receipts_off() {
+        let files = [("chat_rt.rs", include_str!("chat_rt.rs")), ("chat_sdk.rs", include_str!("chat_sdk.rs")), ("chat_map.rs", include_str!("chat_map.rs")), ("backend.rs", include_str!("backend.rs"))];
+        // what sends something a person did: a message, a reaction, a receipt, a typing notice, a room change
+        let writes = [
+            "send_single_receipt",
+            "send_multiple_receipts",
+            "mark_as_read",
+            "typing_notice",
+            "toggle_reaction",
+            "send_attachment",
+            "send_reply",
+            "send_gallery",
+            "send_location",
+            "send_queue",
+            "set_unread_flag",
+            "edit_with_attachment",
+            "retry_send",
+            ".redact(",
+            "join_room_by_id",
+            "create_room",
+            "invite_user",
+            "set_account_data",
+            "TimelineReadReceiptTracking::AllEvents",
+            "TimelineReadReceiptTracking::MessageLikeEvents",
+        ];
+        for (name, source) in files {
+            let code = code(source);
+            for w in writes {
+                assert!(!code.contains(w), "{name} uses {w}: the chat is read-only (CHAT-100)");
+            }
+        }
+        assert!(code(include_str!("chat_rt.rs")).contains("TimelineReadReceiptTracking::Disabled"), "the timelines track no read receipts, so the SDK sends none");
+    }
+}

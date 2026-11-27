@@ -51,6 +51,36 @@ fn the_package_list_is_the_file_of_assets_tex_without_comments() {
     assert!(list.iter().all(|p| !p.contains('#') && !p.contains(' ')));
 }
 
+// spec: TEX-105
+#[test]
+fn only_the_default_repository_is_asked_again_and_only_a_failed_connection_counts() {
+    assert_eq!(resolve_tries(super::engine::DEFAULT_REPOSITORY), MIRROR_TRIES);
+    assert_eq!(resolve_tries(&format!(" {}/ ", super::engine::DEFAULT_REPOSITORY)), MIRROR_TRIES);
+    for own in ["https://texlive.home.rabalyn.de/tlnet", "http://127.0.0.1:8080/tlnet"] {
+        assert_eq!(resolve_tries(own), 1, "{own}: one server, asking again changes nothing");
+    }
+    for yes in [
+        "the repository https://mirror.ctan.org/x could not be reached: curl: (7) Failed to connect to ctan.ebinger.cc port 443",
+        "curl: (6) Could not resolve host: a.example",
+        "curl: (28) Connection timed out",
+        "curl: (22) The requested URL returned error: 503",
+        "the repository https://mirror.ctan.org/x did not answer",
+        "tlmgr: ... Failed to connect to a.example",
+    ] {
+        assert!(is_unreachable(yes), "{yes}");
+    }
+    for no in ["curl: (22) The requested URL returned error: 404", "tlmgr: package foo not present in repository", "tlmgr failed (exit code 1): no space left", "older than the local installation"] {
+        assert!(!is_unreachable(no), "{no}");
+    }
+}
+
+// spec: TEX-105
+#[test]
+fn the_error_after_several_tries_says_that_trying_again_may_help() {
+    assert!(after_tries("it failed".into(), 3).contains("tried 3 times") && after_tries("it failed".into(), 3).contains("trying again may help"));
+    assert_eq!(after_tries("it failed".into(), 1), "it failed", "a repository that is not asked again gets no such hint");
+}
+
 // spec: TEX-002
 #[test]
 fn only_https_and_http_repositories_are_accepted() {
@@ -777,6 +807,69 @@ wr("$dir/bin/$plat/biber", "#!/bin/sh\nexit 0\n");
         script(&bin, "tlmgr", &format!("echo run >> '{}'\necho 'tlmgr: no space left' >&2\nexit 1", runs.display()));
         assert!(update(&env(&data, &new), &Handle::default(), &|| {}).unwrap_err().contains("no space left"));
         assert_eq!(std::fs::read_to_string(&runs).unwrap().lines().count(), 1);
+    }
+
+    // spec: TEX-105
+    #[test]
+    fn a_redirector_that_sends_us_to_a_dead_mirror_is_asked_again() {
+        use crate::calendar::dav::tests::closed_port;
+        let held = closed_port();
+        let dead = format!("http://127.0.0.1:{}/tlnet", held.port);
+        let (good, _) = serve(vec![]);
+        let (redirect, asked) = redirector(vec![dead.clone(), dead.clone(), good.clone()]);
+        assert_eq!(resolve_mirror_tries(&Handle::default(), &redirect, MIRROR_TRIES), Ok(good.clone()), "the third mirror was alive");
+        assert_eq!(paths(&asked).len(), MIRROR_TRIES);
+        // asked once only: the dead mirror is the answer, without the hint of several tries
+        let (redirect, asked) = redirector(vec![dead.clone(), good.clone()]);
+        let e = resolve_mirror_tries(&Handle::default(), &redirect, 1).unwrap_err();
+        assert!(e.contains("could not be reached") && !e.contains("trying again may help"), "{e}");
+        assert_eq!(paths(&asked).len(), 1);
+        // only dead mirrors: every try is used, then the error says that trying again may help
+        let (redirect, asked) = redirector(vec![dead]);
+        let e = resolve_mirror_tries(&Handle::default(), &redirect, MIRROR_TRIES).unwrap_err();
+        assert!(e.contains("could not be reached") && e.contains("trying again may help"), "{e}");
+        assert_eq!(paths(&asked).len(), MIRROR_TRIES);
+        // a repository that is not there (404) is no connection failure: not asked again
+        let (nothing, asked) = serve_with(|_| Reply::NotFound);
+        assert!(resolve_mirror_tries(&Handle::default(), &nothing, MIRROR_TRIES).is_err());
+        assert_eq!(paths(&asked).len(), 1);
+    }
+
+    // spec: TEX-105
+    #[test]
+    fn a_tlmgr_that_cannot_connect_is_run_again_on_a_fresh_mirror_but_an_unknown_package_is_not() {
+        let f = Fake::new("unreachable-tlmgr");
+        let data = lacking_geometry(&f);
+        let bin = managed_root(&data).join("bin").join("x86_64-linux");
+        let (good, _) = serve(vec![]);
+        let (other, _) = serve(vec![]);
+        let runs = f.dir.join("runs");
+        let connect = "echo 'tlmgr: the repository could not be reached: curl: (7) Failed to connect to ctan.example port 443' >&2\nexit 1";
+        // the first mirror cannot be connected to by tlmgr, the second can
+        script(&bin, "tlmgr", &format!("echo run >> '{}'\ncase \"$*\" in *{other}*) {connect} ;; esac\necho \"$@\" >> '{}/calls'", runs.display(), f.dir.display()));
+        let (redirect, _) = redirector(vec![other.clone(), good.clone()]);
+        let done = install_missing(&env(&data, &redirect), &["geometry".to_string()], &Handle::default(), &|| {}).unwrap();
+        assert_eq!(done.mirrors, vec![other, good.clone()]);
+        assert_eq!(std::fs::read_to_string(&runs).unwrap().lines().count(), 2, "one failed run, one that worked");
+        assert_eq!(calls(&f), [format!("--repository {good} install geometry")]);
+        // an unknown package is tlmgr's answer, not a mirror's: one run
+        std::fs::remove_file(&runs).unwrap();
+        script(&bin, "tlmgr", &format!("echo run >> '{}'\necho 'tlmgr: package geometry not present in repository' >&2\nexit 1", runs.display()));
+        let (redirect, _) = redirector(vec![good.clone()]);
+        let e = install_missing(&env(&data, &redirect), &["geometry".to_string()], &Handle::default(), &|| {}).unwrap_err();
+        assert!(e.contains("not present") && !e.contains("trying again may help"), "{e}");
+        assert_eq!(std::fs::read_to_string(&runs).unwrap().lines().count(), 1);
+        // a repository that is its own mirror is not asked again
+        std::fs::remove_file(&runs).unwrap();
+        script(&bin, "tlmgr", &format!("echo run >> '{}'\n{connect}", runs.display()));
+        assert!(install_missing(&env(&data, &good), &["geometry".to_string()], &Handle::default(), &|| {}).is_err());
+        assert_eq!(std::fs::read_to_string(&runs).unwrap().lines().count(), 1);
+        // a redirector whose every mirror cannot be connected to: all tries, then the hint
+        std::fs::remove_file(&runs).unwrap();
+        let (redirect, _) = redirector(vec![good.clone()]);
+        let e = install_missing(&env(&data, &redirect), &["geometry".to_string()], &Handle::default(), &|| {}).unwrap_err();
+        assert!(e.contains("Failed to connect") && e.contains("trying again may help"), "{e}");
+        assert_eq!(std::fs::read_to_string(&runs).unwrap().lines().count(), MIRROR_TRIES);
     }
 
     /// What `tlmgr` prints for packages a mirror in the middle of a sync gave damaged, and exits 0 (#362).

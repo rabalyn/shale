@@ -62,12 +62,14 @@ brings things Shale did not have until now:
 4. **`matrix-sdk` 0.20 is behind the cargo feature `matrix`.** Features of the SDK, chosen on purpose and without
    defaults: `e2e-encryption`, `automatic-room-key-forwarding`, `sqlite` and `bundled-sqlite` (the stores, SQLite
    compiled in as `rusqlite` does), `rustls-aws-lc-rs` (TLS; no OpenSSL, no native-tls). OAuth 2.0 is part of the
-   crate in 0.20 (the `experimental-oidc` feature of older versions is gone). `matrix-sdk-ui` (timelines)
-   is not a dependency yet: nothing in the groundwork would use it, and an unused dependency is not allowed
-   (`cargo machete`, DEV rules); it joins with the Chat view (#761). The feature is **off in a dev build** (the build
+   crate in 0.20 (the `experimental-oidc` feature of older versions is gone). `matrix-sdk-ui` 0.20
+   (the sync service, the room list, the space service and the timelines, with its `rustls-aws-lc-rs` feature
+   and no default features) joined with the Chat view (#761, CHAT-150), together with `futures-util` for its
+   streams; `cargo tree -i ring` still finds nothing. One `MatrixHandle` serves all accounts (one thread, one
+   runtime): the chat of each account is tasks on it, so a second account costs no thread. The feature is **off in a dev build** (the build
    time below) and **on** wherever something ships or is checked: the `dist` builds of
    `.github/workflows/build.yml`, the checks of `main-check.yml`, the Forgejo CI (clippy, build, test, coverage),
-   `scripts/land.sh` (clippy and `cargo test --features matrix matrix::` on every landing, the release test
+   `scripts/land.sh` (clippy and `cargo test --features matrix -- matrix:: chat::` on every landing, the release test
    with the feature) and `scripts/cross-check.sh` (clippy for Windows and macOS with and without it): CHAT-008.
 5. **The test stack is on the homelab, not a podman stack in `tests/`.** An exception to DEV-005 ("external
    behaviour is tested against a real server in a podman test stack"). The stack (Synapse, MAS, Keycloak, with
@@ -126,3 +128,11 @@ by about 30 MB** with the Matrix client, the price of the SDK, its encryption an
   stop compiling (the deref coercion needs one impl). Shale's code writes `string + other.as_str()` where it adds
   strings (a dozen places, mostly tests), and a new one fails clippy with `--features matrix` on every landing.
 - Later pieces add commands and events to `src/matrix/` and a Chat view that owns a `MatrixHandle` (#759 to #762).
+- The Chat view reads through `matrix-sdk-ui` and stays read-only (#761, CHAT-100, CHAT-150): its timelines track no
+  read receipts, nothing is sent that a person did; the sync sends what end-to-end encryption needs. The SDK's types
+  are read in one file (`src/matrix/chat_sdk.rs`) into plain ones, so the conversion onto the chat model is tested
+  without a server (`chat_map.rs`). Spaces: 0.20 has a `SpaceService` that builds the space graph from the
+  `m.space.child` state the sliding sync already delivers, so no `/hierarchy` request is needed for the rooms
+  the account has joined. The `matrix_env` tests of the Chat view run as bob, whose new device cannot decrypt what was seeded
+  before it existed (the recovery key of alice is #760's test); the CI runs the suite even where it finds no
+  container engine (CHAT-242).
