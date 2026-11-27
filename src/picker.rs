@@ -125,7 +125,7 @@ pub struct Picker {
     pub query: String,
     pub sel: usize,
     /// the list made for the query; made again when the typing has settled (NAV-024)
-    results: Results,
+    results: Box<Results>,
     /// the check of the text, made again only when the text changes (QUERY-013)
     check: Box<search_all::query::Cache>,
     /// the solo of the count buttons (NAV-052); the default selection is in the settings
@@ -137,7 +137,7 @@ pub struct Picker {
 
 impl Picker {
     pub fn new(source: Source) -> Picker {
-        Picker { source, query: String::new(), sel: 0, results: Results::default(), check: Default::default(), filter: Filter::default(), form: Default::default(), form_open: false }
+        Picker { source, query: String::new(), sel: 0, results: Box::default(), check: Default::default(), filter: Filter::default(), form: Default::default(), form_open: false }
     }
 
     /// Make the list for the query when it is not the one the list is for and either the source

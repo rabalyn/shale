@@ -2005,7 +2005,7 @@ mod tests {
         assert_eq!(views(&w), ["mail"], "Enter opens the hit of the soloed source");
     }
 
-    // spec: NAV-051, CFG-067
+    // spec: NAV-051, CFG-067, CHAT-417
     #[test]
     fn nav_051_the_search_settings_refuse_clashing_letters_and_keep_the_old_ones() {
         let mut w = W::new("search-settings");

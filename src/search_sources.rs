@@ -641,7 +641,7 @@ mod tests {
         assert_eq!(c.text(Kind::Mail, 200), "Mail 20");
     }
 
-    // spec: CHAT-417
+    // spec: CHAT-417, NAV-053
     #[test]
     fn chat_417_the_chat_prefix_button_and_selection_word() {
         assert_eq!(p().parse("c:release").prefix, Some(Selection::only(Kind::Chat)));
