@@ -43,6 +43,13 @@ impl ShaleApp {
         self.remember_open_files();
     }
 
+    /// Show a message a search found: its room as a click on the room does (this tab when it is a chat
+    /// tab), then the timeline scrolls to it and highlights it; a reply opens its thread (CHAT-419).
+    pub fn open_chat_message(&mut self, chat: ChatRef, event: &str, thread: Option<&str>) {
+        self.open_chat_room(chat.clone(), false);
+        self.chat.jump_to(&chat, event, thread);
+    }
+
     /// The title of a chat tab: the name of its room, "Chat" while it is not known.
     pub fn chat_title(&self, chat: Option<&ChatRef>) -> String {
         chat.and_then(|c| self.chat.account(&c.account)?.rooms.get(&c.room)).map(|r| r.name.clone()).unwrap_or_else(|| "Chat".into())

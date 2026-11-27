@@ -371,7 +371,7 @@ pub fn post_hits(index: &PostIndex, query: &Query) -> Vec<Hit> {
 
 /// The loaded chat messages that match the text, newest first (CHAT-417): the words of the text
 /// must be in the message or its sender, `from:` and `in:` limit the sender and the room. A hit
-/// opens the room.
+/// opens the room scrolled to the message (CHAT-419).
 pub fn chat_hits(chat: &ChatSnapshot, query: &Query) -> Vec<Hit> {
     let now = crate::calendar::time::now();
     chat.search(query.text, query.limit)
@@ -379,7 +379,7 @@ pub fn chat_hits(chat: &ChatSnapshot, query: &Query) -> Vec<Hit> {
         .map(|h| {
             let age = crate::social::feed_ui::age_text(h.ts, now);
             let marks = crate::search_render::word_marks(&h.snippet, query.text);
-            Hit::new(CHAT, h.snippet.clone(), format!("{}  ·  {}  ·  {age}", h.sender, h.room_name), Action::OpenChat { chat: h.chat, new_tab: false }).marked(marks)
+            Hit::new(CHAT, h.snippet.clone(), format!("{}  ·  {}  ·  {age}", h.sender, h.room_name), Action::OpenChatMessage { chat: h.chat, event: h.event_id, thread: h.thread }).marked(marks)
         })
         .collect()
 }
@@ -1149,7 +1149,7 @@ mod tests {
         st
     }
 
-    // spec: CHAT-417, NAV-050, NAV-052, QUERY-006
+    // spec: CHAT-417, CHAT-419, NAV-050, NAV-052, QUERY-006
     #[test]
     fn chat_417_loaded_chat_messages_are_the_fourth_source_with_prefix_count_from_and_in() {
         let (v, _dir) = fixture();
@@ -1163,7 +1163,7 @@ mod tests {
         let first = hits.iter().find(|h| h.title.starts_with("Release plan")).unwrap();
         assert!(first.detail.starts_with("Ben Weber  ·  Development  ·  "), "{}", first.detail);
         assert_eq!(first.marks.first().map(|r| &first.title[r.clone()]), Some("Release"), "the found word is marked");
-        assert!(matches!(&first.action, Action::OpenChat { chat, new_tab: false } if chat.room == crate::chat::fake::DEV));
+        assert!(matches!(&first.action, Action::OpenChatMessage { chat, event, thread: None } if chat.room == crate::chat::fake::DEV && !event.is_empty()));
         // the fields: from: the sender, in: the room, a phrase in quotes
         let titles = |q: &str| all_hits(&ctx, &Query::picker(q)).into_iter().filter(|h| h.group == CHAT).map(|h| h.detail).collect::<Vec<_>>();
         assert!(titles("c:from:carla").iter().all(|d| d.starts_with("Carla Ruiz")) && !titles("c:from:carla").is_empty());

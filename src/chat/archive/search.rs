@@ -26,6 +26,8 @@ pub struct Hit {
     pub chat: ChatRef,
     pub room_name: String,
     pub event_id: String,
+    /// the root of the thread the message is in, when it is a reply (CHAT-419)
+    pub thread: Option<String>,
     pub sender: String,
     pub ts: i64,
     /// the start of the text, on one line
@@ -107,6 +109,7 @@ struct Message {
     chat: ChatRef,
     room_name: String,
     event_id: String,
+    thread: Option<String>,
     sender: String,
     /// the sender's name and Matrix id, folded, which `from:` and plain words look in
     who: String,
@@ -139,7 +142,7 @@ pub fn snapshot(st: &ChatState, only: Option<&ChatRef>) -> Snapshot {
                 // (a message of a thread is in the timeline of the room and in that of the thread)
                 if seen.insert((chat.clone(), e.event_id.clone())) {
                     let who = fold(&format!("{} {}", e.sender.name, e.sender.user_id));
-                    messages.push(Message { chat: chat.clone(), room_name: room_name.clone(), event_id: e.event_id.clone(), sender: e.sender.name.clone(), who, ts: e.ts, text });
+                    messages.push(Message { chat: chat.clone(), room_name: room_name.clone(), event_id: e.event_id.clone(), thread: e.thread_root.clone(), sender: e.sender.name.clone(), who, ts: e.ts, text });
                 }
             }
         }
@@ -161,7 +164,7 @@ impl Snapshot {
             }
             let hay = fold(&m.text);
             if q.words.iter().all(|w| hay.contains(w.as_str()) || m.who.contains(w.as_str())) {
-                hits.push(Hit { chat: m.chat.clone(), room_name: m.room_name.clone(), event_id: m.event_id.clone(), sender: m.sender.clone(), ts: m.ts, snippet: crate::social::feed_ui::short(&m.text, 140) });
+                hits.push(Hit { chat: m.chat.clone(), room_name: m.room_name.clone(), event_id: m.event_id.clone(), thread: m.thread.clone(), sender: m.sender.clone(), ts: m.ts, snippet: crate::social::feed_ui::short(&m.text, 140) });
             }
         }
         hits.sort_by(|a, b| b.ts.cmp(&a.ts).then_with(|| a.event_id.cmp(&b.event_id)));

@@ -412,6 +412,13 @@ pub enum Action {
         chat: crate::chat::ChatRef,
         new_tab: bool,
     },
+    /// open a chat message found by the search: its room, scrolled to the message (a reply: its
+    /// thread beside the room) and highlighted (CHAT-419)
+    OpenChatMessage {
+        chat: crate::chat::ChatRef,
+        event: String,
+        thread: Option<String>,
+    },
     /// open a mail found by the search in the mail view (NAV-025)
     OpenMail(Box<crate::mail::db::MessageSummary>),
     CloseTab(usize),
@@ -2964,6 +2971,7 @@ impl ShaleApp {
                 Action::OpenVaultSettings => self.open_settings(SettingsTab::Vault),
                 Action::OpenPost(hit) => self.open_post_hit(&hit),
                 Action::OpenChat { chat, new_tab } => self.open_chat_room(chat, new_tab),
+                Action::OpenChatMessage { chat, event, thread } => self.open_chat_message(chat, &event, thread.as_deref()),
                 Action::OpenFeedPost { feed, post } => self.open_feed_post(feed, &post),
                 Action::OpenMail(msg) => self.open_mail_hit(*msg),
                 Action::OpenCalendarEvent(occ) => self.open_calendar_event(*occ),

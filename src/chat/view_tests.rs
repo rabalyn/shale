@@ -766,3 +766,129 @@ fn chat_162_with_a_thread_open_in_a_narrow_window_the_timeline_keeps_its_own_col
     let timeline = panel_left - list_right;
     assert!(timeline >= 180.0, "{timeline}");
 }
+
+fn jump_chat(h: &H) -> ChatRef {
+    h.chat.clone().unwrap()
+}
+
+fn paginations(s: &Script) -> usize {
+    s.commands().iter().filter(|c| matches!(c, ChatCommand::Paginate(_))).count()
+}
+
+/// A scripted room `!a` with two messages and no older ones.
+fn scripted_room(tag: &str) -> (H, Script) {
+    let (mut h, s) = H::scripted(tag);
+    s.push(ChatUpdate::Rooms(vec![RoomDiff::Reset(vec![super::rooms::room("!a", "Room A", RoomKind::Room, 5)])]));
+    h.st.open_room(&h.entries[0].id, "!a");
+    s.push(ChatUpdate::Timeline { id: TimelineId::room("!a"), diffs: vec![TimelineDiff::Reset(vec![text_event("$5", 50, "five"), text_event("$6", 60, "six")])] });
+    s.push(ChatUpdate::Pagination { id: TimelineId::room("!a"), state: Pagination::Done });
+    h.frame(vec![]);
+    (h, s)
+}
+
+// spec: CHAT-419
+#[test]
+fn chat_419_a_message_of_the_loaded_timeline_is_scrolled_to_and_highlighted_and_the_highlight_fades() {
+    let (mut h, s) = scripted_room("chat-jump-loaded");
+    let (chat, key) = (jump_chat(&h), (h.entries[0].id.clone(), TimelineId::room("!a")));
+    h.st.jump_to(&chat, "$5", None);
+    h.frame(vec![]);
+    assert!(h.st.view.scroll_to.is_empty() && h.st.jumps.is_empty(), "the scroll was done in the frame that had the message");
+    let hl = h.st.view.highlight.clone().expect("highlighted");
+    assert_eq!((hl.key, hl.event.as_str()), (key, "$5"));
+    assert!(hl.since.is_some(), "the fade started when it was drawn");
+    assert_eq!(paginations(&s), 0, "nothing older was asked for");
+    assert!(h.st.messages.is_empty());
+    // it fades and goes
+    h.t += 10.0;
+    h.frame(vec![]);
+    assert!(h.st.view.highlight.is_none());
+    assert!(super::jump::highlight_strength(0.0) == 1.0 && super::jump::highlight_strength(2.0) < 1.0 && super::jump::highlight_strength(3.5) == 0.0);
+}
+
+// spec: CHAT-419
+#[test]
+fn chat_419_a_message_that_is_not_loaded_asks_for_older_pages_and_is_scrolled_to_when_it_arrives() {
+    let (mut h, s) = H::scripted("chat-jump-pages");
+    let tl = TimelineId::room("!a");
+    s.push(ChatUpdate::Rooms(vec![RoomDiff::Reset(vec![super::rooms::room("!a", "Room A", RoomKind::Room, 5)])]));
+    h.st.open_room(&h.entries[0].id, "!a");
+    s.push(ChatUpdate::Timeline { id: tl.clone(), diffs: vec![TimelineDiff::Reset(vec![text_event("$5", 50, "five"), text_event("$6", 60, "six")])] });
+    s.push(ChatUpdate::Pagination { id: tl.clone(), state: Pagination::Loading });
+    let chat = jump_chat(&h);
+    h.st.jump_to(&chat, "$1", None);
+    h.frame(vec![]);
+    assert_eq!(paginations(&s), 0, "a page is on its way");
+    s.push(ChatUpdate::Timeline { id: tl.clone(), diffs: vec![TimelineDiff::Prepend(vec![text_event("$3", 30, "three"), text_event("$4", 40, "four")])] });
+    s.push(ChatUpdate::Pagination { id: tl.clone(), state: Pagination::Idle });
+    h.frame(vec![]);
+    assert_eq!(paginations(&s), 1, "not in it: the next page is asked for");
+    assert!(h.st.view.highlight.is_none());
+    s.push(ChatUpdate::Timeline { id: tl.clone(), diffs: vec![TimelineDiff::Prepend(vec![text_event("$1", 10, "one"), text_event("$2", 20, "two")])] });
+    s.push(ChatUpdate::Pagination { id: tl, state: Pagination::Idle });
+    h.frame(vec![]);
+    h.frame(vec![]);
+    assert_eq!(h.st.view.highlight.as_ref().map(|x| x.event.as_str()), Some("$1"));
+    assert!(h.st.jumps.is_empty() && h.st.view.scroll_to.is_empty() && h.st.messages.is_empty());
+}
+
+// spec: CHAT-419
+#[test]
+fn chat_419_a_message_that_is_not_found_says_so_at_the_start_of_the_history_and_after_the_page_limit() {
+    // the start of the history
+    let (mut h, s) = scripted_room("chat-jump-start");
+    let chat = jump_chat(&h);
+    h.st.jump_to(&chat, "$nothing", None);
+    h.frame(vec![]);
+    assert_eq!(paginations(&s), 0);
+    assert_eq!(h.st.messages.len(), 1, "{:?}", h.st.messages);
+    assert!(h.st.messages[0].contains("not loaded") && h.st.jumps.is_empty() && h.st.view.highlight.is_none());
+    // a history that never ends: a bounded number of pages
+    let (mut h, s) = H::scripted("chat-jump-limit");
+    let tl = TimelineId::room("!a");
+    s.push(ChatUpdate::Rooms(vec![RoomDiff::Reset(vec![super::rooms::room("!a", "Room A", RoomKind::Room, 5)])]));
+    h.st.open_room(&h.entries[0].id, "!a");
+    s.push(ChatUpdate::Timeline { id: tl.clone(), diffs: vec![TimelineDiff::Reset(vec![text_event("$5", 50, "five")])] });
+    s.push(ChatUpdate::Pagination { id: tl.clone(), state: Pagination::Idle });
+    let chat = jump_chat(&h);
+    h.st.jump_to(&chat, "$nothing", None);
+    for n in 0..super::jump::MAX_PAGES + 3 {
+        h.frame(vec![]);
+        if !h.st.messages.is_empty() {
+            break;
+        }
+        s.push(ChatUpdate::Timeline { id: tl.clone(), diffs: vec![TimelineDiff::Prepend(vec![text_event(&format!("$p{n}"), 1, "older")])] });
+        s.push(ChatUpdate::Pagination { id: tl.clone(), state: Pagination::Idle });
+    }
+    // (the view itself asks for one more page at the top of a timeline that has none on its way)
+    let asked = paginations(&s);
+    assert!((super::jump::MAX_PAGES as usize..=super::jump::MAX_PAGES as usize + 1).contains(&asked), "{asked}");
+    assert!(h.st.messages.iter().any(|m| m.contains("not loaded")) && h.st.jumps.is_empty());
+}
+
+// spec: CHAT-419
+#[test]
+fn chat_419_a_reply_of_a_thread_opens_the_thread_and_scrolls_there_and_the_room_search_routes_through_it() {
+    let mut h = H::demo("chat-jump-thread", Some(DEV));
+    h.settle("the room", |h| h.has("Merged. The release candidate is on its way."));
+    assert!(h.st.open_threads.is_empty());
+    let chat = jump_chat(&h);
+    let reply = fake::FakeData::demo(1_800_000_000).events[DEV].iter().find(|e| e.thread_root.is_some()).unwrap().event_id.clone();
+    h.st.jump_to(&chat, &reply, Some(THREAD_ROOT));
+    assert_eq!(h.st.open_threads.get(&(chat.account.clone(), DEV.into())).map(String::as_str), Some(THREAD_ROOT));
+    h.settle("the highlight in the thread", |h| h.st.view.highlight.as_ref().is_some_and(|x| x.event == reply));
+    assert_eq!(h.st.view.highlight.as_ref().unwrap().key.1, TimelineId::thread(DEV, THREAD_ROOT));
+    assert!(h.st.view.scroll_to.is_empty());
+    // a hit of the room's own search: the same request, and the room is asked for
+    let mut h = H::demo("chat-jump-search", Some(DEV));
+    h.settle("the last message", |h| h.has("Merged. The release candidate is on its way."));
+    h.click("room-menu");
+    h.click("menu-search");
+    h.st.archive.search = "release candidate".into();
+    h.settle("a hit", |h| h.rect_starting("hit:").is_some());
+    let key = h.st.rects.iter().rev().find(|r| r.0.starts_with("hit:")).unwrap().0.clone();
+    let event = key.trim_start_matches("hit:").to_string();
+    let asks = h.click(&key);
+    assert!(asks.iter().any(|k| matches!(k, Ask::Open { chat, new_tab: false } if chat.room == DEV)), "{asks:?}");
+    h.settle("the message is highlighted", |h| h.st.view.highlight.as_ref().is_some_and(|x| x.event == event));
+}
