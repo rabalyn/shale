@@ -12,7 +12,8 @@ Shale keeps earlier versions of your notes and drawings, so that you can go back
 - Notes and drawings are kept; sounds, videos and pictures are not (they are big, and they do not change).
   Temporary files of cloud folders and network shares are never kept.
 - A history kept on this computer is **thinned** once a day: every version of the last day stays, of the
-  last month one per hour (the newest of each hour), and before that one per day. Versions that you restored,
+  last month one per hour (the newest of each hour), of the six months before that one per day, up to two years
+  one per week (the newest of each week) and before that one per month. Versions that you restored,
   the version before a deleted note's deletion, and renames always stay, so a deleted note can still be
   restored and a restored text never disappears. The start of the history and the newest version stay too.
   Days and hours are counted in UTC. Thinning makes the history smaller ([[Data usage and caches]]) and never

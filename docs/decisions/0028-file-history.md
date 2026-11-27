@@ -109,10 +109,13 @@ is kept for a day, hourly ones for a month, daily ones after that. A vault's own
 default above.
 
 - **Which commits stay** (`history::keep`, pure: commits newest first with time and message, plus "now"):
-  younger than 24 h: all; 24 h up to 30 days: the newest of each hour; older: the newest of each day; always
+  younger than 24 h: all; 24 h up to 30 days: the newest of each hour; 30 days up to 6 months (183 days): the
+  newest of each day; up to 2 years (730 days): the newest of each ISO week; older: the newest of each calendar
+  month (#752, owner go 2026-11-26: a staircase hour, day, week, month, no setting); always
   the newest commit and the root ("Start of the history"). **Buckets are UTC**: the same result on every
   machine and in every test, no daylight-saving hours with 0 or 2 slots; the cost is that a "day" starts
-  at another hour than the person's midnight, which nobody sees in a thinned history older than a month.
+  at another hour than the person's midnight, which nobody sees in a thinned history older than a month. The
+  weeks are ISO weeks (Monday first) of the UTC days.
 - **Never dropped**: snapshots with `Shale-Reason: restore`, `delete` or `rename` (a restored version
   must not vanish, a rename keeps `git log --follow` working), every commit that deletes a path (the sync's
   and other tools' too), and **the commit before a deleting commit**: the deleted note's last text is the

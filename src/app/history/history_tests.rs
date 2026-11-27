@@ -428,7 +428,7 @@ fn settings_text(t: &mut T) -> Vec<String> {
 // spec: SYNC-071
 #[test]
 fn the_settings_say_whether_old_versions_are_thinned() {
-    let thinned = "Older versions are thinned: all of today, one per hour for a month, one per day before that";
+    let thinned = "Older versions are thinned: all of today, one per hour for a month, one per day for six months, one per week for two years, one per month after that";
     let kept = "Versions in this vault's repository are kept as they are";
     assert_eq!(crate::app::history_ui::thinning_note(true), thinned);
     assert_eq!(crate::app::history_ui::thinning_note(false), kept);
