@@ -249,13 +249,16 @@ cannot use are shown with the reason in Settings → Search, and read as `f`, `m
 | `import_leave_out_quoted` | off | Settings → Import, "Leave out quoted mails": the start value of the box of the same name in the Import dialog; an imported e-mail keeps only the text its sender wrote, not the earlier mails it quotes |
 | `pandoc_path` | empty (search `PATH`, then `/opt/homebrew/bin`, `/usr/local/bin`, `/usr/bin`, and on Windows `%LOCALAPPDATA%\Pandoc` and `%ProgramFiles%\Pandoc`) | Settings → Import, "pandoc program" (the Word export looks for pandoc the same way) |
 
-## Web clipper
+To set it up: install pandoc (Linux `sudo pacman -S pandoc-cli` or `sudo apt install pandoc`, macOS `brew install pandoc`,
+Windows `winget install JohnMacFarlane.Pandoc`), tick the box and press Check again. The export of a note to Word (the note's ⋯ menu) needs pandoc too, but not the box.
+
+## Web clipper ([[Web clipper]])
 
 Settings → Import → "Browsers for the web clipper" is not a setting of the file: it writes (or removes) one small manifest per browser, `app.shale.clipper.json`, in the folder
 that browser reads native-messaging hosts from, and on Windows a registry value that names it. See the limits for Flatpak and Snap browsers in the settings window.
 
 The clip target: where web pages saved with the browser extension become notes. One table, `clipper` (`[clipper]` in the settings file); global,
-never written into a vault. Settings → Import → Web clipper changes it, and so does the browser extension (it only asks, and Shale applies the request).
+never written into a vault. Settings → Import → Web clipper changes it, and so does the browser extension (it only asks, and Shale applies the request). The settings that exist only in the browser, the image mode and its permission for all websites, stay in the extension and are never sent to Shale (see [[Web clipper]]).
 
 | Setting | Default | What it does |
 | --- | --- | --- |
@@ -263,9 +266,6 @@ never written into a vault. Settings → Import → Web clipper changes it, and 
 | `clipper.folder` | `webclipper` | the folder in the clip vault; no `..`, no drive; an empty field (or `/`) is the default folder, never the top folder of the vault; changed when the field is left |
 | `clipper.rev` | 0 | counts every change of the clip target; the browser extension asks for a change with the number it last saw, and a request on an old number is dropped |
 | `clipper.show_import_dialog` | on (until the first clip of the vault asks) | in the clip vault's own settings file, not in `config.toml`; Settings → Import, "Show the Import dialog" (changeable while the clip vault is the open vault): on, a page saved with Save to vault opens the Import dialog, where the folder, the tags and the file name can be changed; off, it is written at once. Save to Shale with Import dialog always opens it. The first clip for a vault that has no answer yet asks the question once |
-
-To set it up: install pandoc (Linux `sudo pacman -S pandoc-cli` or `sudo apt install pandoc`, macOS `brew install pandoc`,
-Windows `winget install JohnMacFarlane.Pandoc`), tick the box and press Check again. The export of a note to Word (the note's ⋯ menu) needs pandoc too, but not the box.
 
 ## LaTeX ([[PDF]])
 

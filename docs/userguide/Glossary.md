@@ -136,6 +136,7 @@ the settings themselves in [[Settings reference]].
 | Feature | What it does | Keys | Section |
 |---|---|---|---|
 | Panes | Split right, and move through the panes ([[Window layout]]) | `Ctrl+\` `F6` `Shift+F6` | Everywhere |
+| Paste as Markdown | Paste the web page on the clipboard as Markdown at the cursor ([[Web clipper]]) | none (bind one in Settings → Keybindings) | Format |
 | PDF | Export notes, read PDFs ([[PDF]]) | none | none |
 | People | Contact notes ([[Tags and people]]) | none | none |
 
@@ -197,6 +198,7 @@ the settings themselves in [[Settings reference]].
 
 | Feature | What it does | Keys | Section |
 |---|---|---|---|
+| Web clipper | A browser extension saves the page or the selection you are reading as a note, with its pictures ([[Web clipper]]) | none | none |
 | Wiki links | Link to a note by name, with suggestions ([[Notes and links]]) | `Alt+L` | Note view |
 | Window layout | Ribbon, sidebars and dialogs ([[Window layout]]) | see Ribbon, Sidebars, Panes | Everywhere |
 | Writing a thesis | Chapters as notes, citations, numbered figures, tables and equations, front matter, the lists and the exports ([[Writing a thesis]]) | none | none |

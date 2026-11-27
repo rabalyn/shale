@@ -1229,6 +1229,9 @@ key or a passphrase, never looks a key up on the network by itself, and tells yo
   it) and shows it in the popup together with whether **Save to vault** opens the Import dialog. The page can ask Shale for another vault and folder (`set_target`); it then shows "requested,
   Shale applies it when it runs", and the next check shows the real value. The image mode (**readable images only**, or **all images**, which asks the browser for the all-sites permission from
   that click and stays on readable when it is refused) stays in the browser and is never sent to Shale; every save checks the permission again and falls back to readable images when it was taken back.
+  The user guide's note "Web clipper" (CLIP-069, CLIP-070) explains installing it, the entries, the clip target, what a clip contains and leaves out and the known limits.
+  ![The web clipper settings of Shale](userguide/z_media/screenshots/clipper-settings.png)
+  ![A saved web page as a note](userguide/z_media/screenshots/web-clip-note.png)
 - **The web clipper extension in the release** (BUILD-048, BUILD-049, rabalyn/shale#620): every release carries `shale-web-clipper-<version>-chromium.zip` and `shale-web-clipper-<version>-firefox.zip`
   (the second without the Chromium-only `key`), made by `scripts/extension-pack.sh` from `extension/` with the same bytes on every run, with checksums and the build attestation like the other files.
   The stores sign what they publish (accounts and uploads are the owner's); a signed Chromium file for download outside the store is made only on the owner's computer from a private key

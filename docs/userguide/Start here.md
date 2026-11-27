@@ -49,6 +49,7 @@ Your other data:
 - [[Mail]]: IMAP, writing, signing and encrypting.
 - [[Feeds]]: Mastodon and Bluesky.
 - [[Import]]: mails, events and files become notes, and notes become Word files.
+- [[Web clipper]]: save the web page or the selection you are reading in a browser as a note.
 - [[Thread view]]: the mails of one conversation, in date order, and keys to step through them.
 - [[PDF]]: export notes, read PDFs.
 - [[Publishing a vault]]: your notes as a website, built with Hugo; [[Publishing to a server]]: how a server builds and serves it.

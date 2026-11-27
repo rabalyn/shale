@@ -8,7 +8,8 @@ Turn mails, events and files into notes. Back to [[Start here]].
 
 - Drag e-mails from Thunderbird, events from a calendar, `.eml` or `.ics` files, or any other
   files (plans, PDFs, …) onto the window. The ribbon's Import button opens the same dialog; so
-  do **Import to vault** in [[Mail]] and **Save to vault** in [[Feeds]].
+  do **Import to vault** in [[Mail]] and **Save to vault** in [[Feeds]]. A web page saved with the browser
+  extension ([[Web clipper]]) comes to the same dialog when you ask for it (or when the vault is set to show it).
 - **Add files…** (below the list) opens the file picker: choose one file or several at once; the
   kinds of the import are the filters (mail, events, notes, pictures, PDFs, sounds and videos, Word
   files). Your system's own dialog opens first; see [[Vault settings]] for the picker. You can still
