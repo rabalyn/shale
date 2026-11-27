@@ -216,6 +216,8 @@ fn helpers(long_tables: bool, columns: bool, emoji: bool, fonts: &[FontOverride]
         QUOTE_INK.2,
         if long_tables { "breakable," } else { "" }
     ));
+    // callouts (TEX-068): a box for each type, with the print palette and the icon of the type
+    t.push_str(&super::callout::preamble(long_tables));
     // emoji (TEX-041): a run of them is set in the emoji font that travels in the work folder
     if emoji || !fonts.is_empty() {
         t.push_str("\\IfPackageLoadedTF{fontspec}{}{\\usepackage{fontspec}}\n");

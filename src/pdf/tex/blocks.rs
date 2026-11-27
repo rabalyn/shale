@@ -83,6 +83,13 @@ pub enum Block {
     /// is the blocks in between.
     AlignStart(markdown::Align),
     AlignEnd(markdown::Align),
+    /// The head of a callout (TEX-068): the type it is drawn as and its title (the one written, else the name of the type in the
+    /// language of the note). The blocks of its body follow, up to its [`Block::CalloutEnd`].
+    CalloutStart {
+        kind: crate::callout::Kind,
+        title: String,
+    },
+    CalloutEnd(crate::callout::Kind),
 }
 
 /// What a marker line `<!-- shale: … -->` asks for (ADR-0039 §5, §8).
@@ -126,6 +133,12 @@ pub fn parse(text: &str) -> Vec<Block> {
 /// [`parse`], with an anchor in front of the block that starts on each line of `anchors` (a block
 /// that has an ID, LINK-009): a list item has it in front of its list.
 pub fn parse_anchored(text: &str, anchors: &HashMap<usize, String>) -> Vec<Block> {
+    // the callouts (TEX-068): their bodies are read as the blocks they hold, with the quote marks taken off (the lines stay where they were)
+    let callouts = crate::callout::model::find(text);
+    let unquoted = crate::callout::export::unquoted(text, &callouts);
+    let text = unquoted.as_str();
+    let lang = crate::thesis::Lang::property(text).unwrap_or_default();
+    let mut open_callouts: Vec<(usize, crate::callout::Kind)> = Vec::new();
     let lines = markdown::lines_with_offsets(text);
     let fenced = markdown::fenced_code_lines(text);
     let tables = crate::table::find_tables(text);
@@ -164,6 +177,19 @@ pub fn parse_anchored(text: &str, anchors: &HashMap<usize, String>) -> Vec<Block
         };
     }
     while i < lines.len() {
+        // a callout ends where its quote ends, and one starts at its head line (TEX-068)
+        while open_callouts.last().is_some_and(|(end, _)| i >= *end) {
+            close!();
+            let Some((_, kind)) = open_callouts.pop() else { break };
+            out.push(Block::CalloutEnd(kind));
+        }
+        if let Some(c) = callouts.iter().find(|c| c.lines.start == i) {
+            close!();
+            out.push(Block::CalloutStart { kind: c.drawn_kind(), title: c.shown_title(lang) });
+            open_callouts.push((c.lines.end, c.drawn_kind()));
+            i += 1;
+            continue;
+        }
         // the lines of an alignment wrapper are blocks of their own (TEX-039)
         if let Some(b) = wrappers.iter().find(|b| b.is_edge(i)) {
             close!();
@@ -288,6 +314,7 @@ pub fn parse_anchored(text: &str, anchors: &HashMap<usize, String>) -> Vec<Block
         i += 1;
     }
     close!();
+    out.extend(open_callouts.iter().rev().map(|(_, kind)| Block::CalloutEnd(*kind)));
     out
 }
 

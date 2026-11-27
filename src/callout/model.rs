@@ -51,8 +51,7 @@ impl Callout {
 }
 
 impl Kind {
-    /// The 13 built-in types, in the order of the specification (for the tests that go through them).
-    #[cfg(test)]
+    /// The 13 built-in types, in the order of the specification (the LaTeX export defines a box for each, TEX-068).
     pub const BUILTIN: [Kind; 13] = [Kind::Note, Kind::Abstract, Kind::Info, Kind::Todo, Kind::Tip, Kind::Success, Kind::Question, Kind::Warning, Kind::Failure, Kind::Danger, Kind::Bug, Kind::Example, Kind::Quote];
 
     /// The name of the type as a title, in the language of the note.

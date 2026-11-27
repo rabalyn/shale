@@ -74,6 +74,9 @@ impl<'a> Body<'a> {
             Block::PageBreak => NEW_PAGE.into(),
             Block::AlignStart(a) => align_env(*a).map_or(String::new(), |e| format!("\\begin{{{e}}}\n")),
             Block::AlignEnd(a) => align_env(*a).map_or(String::new(), |e| format!("\\end{{{e}}}\n\n")),
+            // a callout is a box of the style of its type; the title is text (TEX-068)
+            Block::CalloutStart { kind, title } => format!("\\begin{{{}}}{{{}}}\n", super::callout::env(*kind), inline(&self.look, title)),
+            Block::CalloutEnd(kind) => format!("\\end{{{}}}\n\n", super::callout::env(*kind)),
         }
     }
 

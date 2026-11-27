@@ -42,7 +42,9 @@ section of Settings → Keybindings that holds them.
 - **Callouts in the built-in PDF, the site and Word** (#730, PDF-044, SITE-086, DOCX-021): the exports draw a callout as a box in the
   colours of its type (one light print palette, the same in every theme), with its title in bold and its body laid out as text; a
   folded callout is printed open. The PDF and the site draw the icon; the site uses the classes of Obsidian Publish and `<details>`
-  for a callout with a fold mark. LaTeX follows.
+  for a callout with a fold mark.
+- **Callouts in the LaTeX export** (#730, TEX-068): a box of the style of its type in every set (`tcolorbox`, the print palette, the icon as a
+  TikZ path in the title), a nested callout a box in the box, a folded callout printed open.
 ![Callouts in the reading view, one folded](userguide/z_media/screenshots/callouts-reading.png)
 ![Callouts in the editor, with chevrons and a folded callout](userguide/z_media/screenshots/callouts-editor.png)
 - **Image carousel** (#711, EDIT-142, EDIT-143): a quote that starts `> [!carousel] Title` and whose other lines are each one
