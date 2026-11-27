@@ -150,6 +150,7 @@ pub const ENTRIES: &[Entry] = &[
     e("tex.sets", Latex, "Template sets", &[], "latex templates import vault"),
     e("tex.repository", Latex, "Download address of TeX Live", &["tex.repository"], "repository mirror"),
     e("notifications.tasks", Notifications, "Notifications of tasks due", &["notifications.tasks.enabled", "notifications.tasks.min_minutes"], "tasks due today overdue bell banner how often quiet minutes"),
+    e("notifications.calendar", Notifications, "Notifications of calendar reminders", &["notifications.calendar.enabled", "notifications.calendar.min_minutes"], "calendar event reminder alarm bell banner how often quiet minutes"),
     e("updates.mode", Updates, "When an update is found", &["updates.mode"], "release ask off notify download install automatic"),
     e("updates.check", Updates, "Check for updates now", &[], "new release version"),
     e("help.guide", Help, "Open user guide", &[], "F1 manual documentation"),

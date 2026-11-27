@@ -2,7 +2,7 @@
 
 **IS NOW** = true of the code today (⚠ = known defect, described as it behaves) ·
 **SHOULD BE** = agreed target. Format: [ADR-0001](../decisions/0001-spec-driven-development.md).
-Design: [ADR-0046](../decisions/0046-notification-center.md). The rows that are still SHOULD BE wait for the sources that are not built yet (calendar reminders, mail, feeds: #798).
+Design: [ADR-0046](../decisions/0046-notification-center.md). The rows that are still SHOULD BE wait for the sources that are not built yet (mail, feeds: #798).
 Chat (Matrix) and the focus timer are sources too; they are specced with their own work.
 
 ## Bus (NOTIF)
@@ -15,7 +15,7 @@ Chat (Matrix) and the focus timer are sources too; they are specced with their o
 | NOTIF-004 | An item of a source whose `enabled` is off is dropped. | IS NOW | `Notifier::post` | `notify/tests.rs::notif_004_an_item_of_a_source_that_is_off_is_dropped` |
 | NOTIF-005 | With `min_minutes` 0 every item is delivered at once; with N more than 0 the first item is delivered at once and later items of that source are held until N minutes have passed since the last delivery. | IS NOW | `Notifier::post`, `Notifier::tick` | `notify/tests.rs::notif_005_the_first_item_comes_at_once_and_later_ones_wait_for_the_quiet_time`, `notify/tests.rs::notif_005_zero_minutes_delivers_every_item_at_once` |
 | NOTIF-006 | The items held during a quiet time that belong to one place are delivered as one notification that names the count and the place ("5 new mails in INBOX (Work)"); one held item is delivered as itself. | IS NOW | `notify::bundle` | `notify/tests.rs::notif_006_held_items_of_one_place_become_one_notification_and_a_single_one_stays_single` |
-| NOTIF-007 | The quiet time of one source never holds back another source. | SHOULD BE (#798) | — | — |
+| NOTIF-007 | The quiet time of one source never holds back another source. | IS NOW | `Notifier::post` | `notify/calendar_tests.rs::notif_007_the_quiet_time_of_tasks_never_holds_back_a_calendar_reminder` |
 | NOTIF-008 | An item whose place is showing in the active tab while the window has the system's focus is dropped: it is neither delivered nor listed; with the window unfocused or another tab active it is delivered. | IS NOW | `ShaleApp::notify_post`, `notify::showing` | `notify/tests.rs::notif_008_an_item_in_view_with_the_window_focused_is_dropped_and_listed_nowhere`, `notify/tests.rs::notif_008_the_task_list_shown_in_the_focused_window_gets_no_ping_for_tasks` |
 | NOTIF-009 | While items are held, the bus requests a repaint at the end of the quiet time, so they are delivered without input. | IS NOW | `Notifier::tick`, `ShaleApp::notify_tick` | `notify/tests.rs::notif_005_the_first_item_comes_at_once_and_later_ones_wait_for_the_quiet_time` |
 
@@ -58,7 +58,7 @@ Chat (Matrix) and the focus timer are sources too; they are specced with their o
 | NOTIF-042 | When a tab of the target's view is open it is reused; otherwise a new tab opens. | IS NOW | `ShaleApp::notify_open_actions` | `notify/tests.rs::notif_042_an_open_tab_of_the_target_is_reused_and_else_a_new_one_opens` |
 | NOTIF-043 | A mail notification opens that message in its folder; a bundle of mails opens the folder. | SHOULD BE (#798) | — | — |
 | NOTIF-044 | A feed notification opens that post; a bundle opens the feed. | SHOULD BE (#798) | — | — |
-| NOTIF-045 | A calendar notification opens that occurrence of the event. | SHOULD BE (#798) | — | — |
+| NOTIF-045 | A calendar notification opens that occurrence of the event. | IS NOW | `ShaleApp::notify_open_actions`, `ShaleApp::calendar_occurrence` | `notify/calendar_tests.rs::notif_045_a_calendar_notification_opens_that_occurrence_and_a_moved_one_opens_the_view` |
 | NOTIF-046 | A task notification opens the note at the task's line; a bundle of tasks opens the Tasks view. | IS NOW | `ShaleApp::notify_open_actions` | `notify/tests.rs::notif_025_the_bell_counts_the_unread_and_its_popup_opens_the_item_and_reads_it`, `notify/tests.rs::notif_074_tasks_due_today_or_overdue_make_one_item_or_one_bundle_and_done_ones_none` |
 
 ## Shortcuts (NOTIF)
@@ -94,12 +94,12 @@ Chat (Matrix) and the focus timer are sources too; they are specced with their o
 
 | ID | Rule | Status | Code | Test |
 |---|---|---|---|---|
-| NOTIF-081 | An occurrence with an alarm posts one item at its start minus the alarm's `before`. | SHOULD BE (#798) | — | — |
-| NOTIF-082 | A reminder that is due less than 10 minutes ago when Shale checks (also after it was closed) posts; an older one does not. | SHOULD BE (#798) | — | — |
-| NOTIF-083 | The key holds the calendar, the event uid, the occurrence start and the alarm, so a reminder rings once. | SHOULD BE (#798) | — | — |
-| NOTIF-084 | The title is the event's summary and the place is its calendar; the description and attendees are not shown. | SHOULD BE (#798) | — | — |
-| NOTIF-085 | A moved or deleted occurrence posts no reminder for its old time. | SHOULD BE (#798) | — | — |
-| NOTIF-086 | Reminders ring while the Calendar view is closed. | SHOULD BE (#798) | — | — |
+| NOTIF-081 | An occurrence with an alarm posts one item at its start minus the alarm's `before` (an all-day event: from its local midnight), looked up from the current store from 2 days after to 7 days before the start; a cancelled event posts nothing. Shale wakes at the next due reminder, and looks again when the events or the minute change, not in every frame. | IS NOW | `notify::calendar::reminders` | `notify/calendar_tests.rs::notif_081_an_occurrence_with_an_alarm_posts_at_its_start_minus_the_before`, `notify/calendar_tests.rs::notif_086_reminders_ring_while_the_calendar_view_is_closed_and_wake_at_the_exact_time` |
+| NOTIF-082 | A reminder that is due less than 10 minutes ago when Shale checks (also after it was closed) posts; an older one does not. | IS NOW | `notify::calendar::reminders` | `notify/calendar_tests.rs::notif_082_a_reminder_less_than_ten_minutes_late_posts_and_an_older_one_does_not`, `notify/calendar_tests.rs::notif_082_a_late_reminder_found_at_the_start_of_the_app_posts_once` |
+| NOTIF-083 | The key holds the calendar, the event uid, the occurrence start and the alarm, so a reminder rings once. | IS NOW | `notify::calendar::reminders` | `notify/calendar_tests.rs::notif_083_the_key_holds_the_calendar_the_uid_the_start_and_the_alarm_and_never_text` |
+| NOTIF-084 | The title is the event's summary and the place is its calendar; the description and attendees are not shown. | IS NOW | `notify::calendar::reminders` | `notify/calendar_tests.rs::notif_084_the_title_is_the_summary_the_place_the_calendar_and_nothing_else_is_shown` |
+| NOTIF-085 | A moved or deleted occurrence posts no reminder for its old time. | IS NOW | `notify::calendar::reminders` | `notify/calendar_tests.rs::notif_085_a_moved_or_deleted_occurrence_posts_nothing_for_its_old_time` |
+| NOTIF-086 | Reminders ring while the Calendar view is closed. While the Calendar view is the active tab of the focused window it shows them, so they are not posted (NOTIF-008). | IS NOW | `ShaleApp::calendar_notify_check`, `ShaleApp::notify_tick`, `notify::showing` | `notify/calendar_tests.rs::notif_086_reminders_ring_while_the_calendar_view_is_closed_and_wake_at_the_exact_time`, `notify/calendar_tests.rs::notif_086_the_calendar_view_active_in_the_focused_window_shows_the_reminder_so_it_is_not_posted` |
 
 ## Mail (NOTIF)
 
