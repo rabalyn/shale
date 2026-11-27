@@ -542,14 +542,26 @@ fn showing(app: &ShaleApp, inc: &Incoming) -> bool {
 }
 
 impl ShaleApp {
-    /// Made-up notifications for the pictures of the user guide: `list` opens the list of the bell,
-    /// otherwise the newest one stays as a banner.
-    pub(crate) fn notify_demo(&mut self, list: bool) {
-        let item = |place: &str, title: &str, target: Target| Incoming { source: Source::Tasks, place: Place { account: None, name: place.into() }, who: None, title: Some(title.into()), count: 1, target, keys: Vec::new() };
+    /// Made-up notifications for the pictures of the user guide (a screenshot run only): the view
+    /// `notifications` opens the list of the bell, the others keep one banner (of the calendar, of
+    /// the mail, else the newest).
+    pub(crate) fn notify_demo(&mut self, view: &str) {
+        let item = |source: Source, account: Option<&str>, place: &str, title: &str, target: Target| Incoming {
+            source,
+            place: Place { account: account.map(String::from), name: place.into() },
+            who: None,
+            title: Some(title.into()),
+            count: 1,
+            target,
+            keys: Vec::new(),
+        };
+        let task = |place: &str, title: &str, target: Target| item(Source::Tasks, None, place, title, target);
         let demo = [
-            item("Garden plan", "Order the seeds", Target::NoteLine { rel: "Projects/Garden plan.md".into(), line: 4 }),
-            item("Rust", "Write about ownership", Target::NoteLine { rel: "Rust.md".into(), line: 2 }),
-            Incoming { count: 3, ..item("Tasks", "3 tasks due today, 1 overdue", Target::Tasks) },
+            task("Garden plan", "Order the seeds", Target::NoteLine { rel: "Projects/Garden plan.md".into(), line: 4 }),
+            task("Rust", "Write about ownership", Target::NoteLine { rel: "Rust.md".into(), line: 2 }),
+            item(Source::Calendar, None, "Work", "Team meeting", Target::Calendar),
+            Incoming { count: 5, ..item(Source::Mail, Some("Work"), "INBOX", "5 new mails in INBOX (Work)", Target::MailFolder { account: "work".into(), folder: "INBOX".into() }) },
+            Incoming { count: 3, ..task("Tasks", "3 tasks due today, 1 overdue", Target::Tasks) },
         ];
         for d in demo {
             self.notify.post(d, false);
@@ -557,11 +569,18 @@ impl ShaleApp {
         if let Some(id) = self.notify.entries().last().map(|e| e.id) {
             self.notify.mark_read(id);
         }
-        if list {
+        // the banner of a view of a single source is its newest entry, else the very newest
+        let banner_source = match view {
+            "notification-calendar" => Some(Source::Calendar),
+            "notification-mail" => Some(Source::Mail),
+            _ => None,
+        };
+        if view == "notifications" {
             self.notify.banners.clear();
             self.notify.popup_open = true;
-        } else if let Some(newest) = self.notify.banners.pop() {
-            self.notify.banners = vec![newest];
+        } else {
+            let id = banner_source.and_then(|s| self.notify.entries().find(|e| e.source == s).map(|e| e.id)).or_else(|| self.notify.banners.last().map(|b| b.id));
+            self.notify.banners.retain(|b| Some(b.id) == id);
         }
     }
 

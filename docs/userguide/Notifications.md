@@ -64,6 +64,8 @@ several as one: "3 tasks due today, 1 overdue". A task is notified once a day. T
 
 # Calendar reminders
 
+![[notification-calendar.png]]
+
 Every event with a reminder (set in the event dialog, see [[Calendar]]) notifies at its start minus the reminder:
 a reminder of 15 minutes before an event at 10:00 rings at 9:45. The notification names the event's title and the
 calendar, never its description or who is invited. It works with the Calendar view closed, for local and CalDAV
@@ -73,6 +75,8 @@ does not ring at the old time. While the Calendar is the open tab of the focused
 because you see the event there. Reminders reach from 7 days before an event to 2 days after its start.
 
 # New mail
+
+![[notification-mail.png]]
 
 An unread message that arrives while Shale runs makes a notification: "Anna Meier: Lunch?" in **INBOX (Work)**.
 It is found by the regular sync ([[Mail]]: every 10 minutes by default) and by the watch of the folders
@@ -84,6 +88,8 @@ folder list (Mail → Accounts…, after the first sync or **Test connection**).
 
 
 # Settings → Notifications
+
+![[settings-notifications.png]]
 
 For each source: a box to switch it off, and **at most every N minutes**. With 0 every item is notified at
 once. With a number the first item comes at once; items that arrive in the quiet time are held, and when it is over
