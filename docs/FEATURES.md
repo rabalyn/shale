@@ -358,7 +358,7 @@ section of Settings → Keybindings that holds them.
   `folder-note: true`) introduces a folder, the reading order is its `order:` list, else the order of its
   links, then the rest by name with numbers by value. The dialog has a folded **Reading order** to check the
   tree; the export is a background job with Cancel.
-  `shale --export-pdf <folder> <file.pdf>` does it without a window, and `scripts/userguide-pdf.sh` makes the PDF of this
+  `shale export pdf <folder> -o <file.pdf>` does it without a window, and `scripts/userguide-pdf.sh` makes the PDF of this
   user guide (BOOK-001 to BOOK-012, BOOK-019), which every release has as `shale-userguide-<version>.pdf`. A subfolder whose folder
   note has `bibliography:`, `thesis-part:` or `latex-template:` is a book of its own: the enclosing book leaves it out unless the dialog's box
   prints it as a part with its own bibliography, front matter and appendix, in the built-in PDF and in the LaTeX export, its labels and keys its own, and the editor and the reading view number its notes as that export does when the folder note says `print-include-books: true`, which the dialog's box writes (BOOK-026); a book with no bibliography named uses the only `.bib` file
@@ -1547,6 +1547,20 @@ key or a passphrase, never looks a key up on the network by itself, and tells yo
   day ago) and then daily, and 2 seconds after you change a setting. It never touches your notes,
   files or mail.
 
+## Command line
+
+- **`shale <group> <verb>`** (#662, ADR-0050, CLI-001 to CLI-009) runs an action without a window: `export pdf <note|folder> -o <file>`,
+  `export site <out>`, `publish site`, `vault check`, `update check` and `sync status`; `shale help [<command>]` shows them,
+  all read from one table. `shale <folder>` and the window's own options (`--screenshot`, `--size`) are as before.
+  The old `shale --export-pdf` and `shale export-site` still work for two releases and say what replaced them on stderr.
+- **Streams and codes**: the result is on stdout; progress, warnings and errors on stderr (`-q` silences progress and warnings);
+  `--json` prints one document (`{"result": {…}}` or `{"error": {…}}`). Exit codes: 0 done, 1 failed, 2 usage, 3 partly done
+  (`vault check` with findings), 4 needs a sign-in, 5 no running Shale, 6 busy, 7 refused (`update check` with
+  `SHALE_UPDATES=off`), 130 interrupted.
+- **Which vault**: `--vault <folder>`, else the vault that holds the path of the command (a folder with a `.shale` or
+  `.obsidian` folder), else the one holding the current folder; a command that changes a vault never takes the vault opened last.
+- **Windows**: `shale.com` next to `shale.exe` makes `cmd.exe` wait for it and pass its exit code on.
+
 ## Updates
 
 - **Settings → Updates** (#421, ADR-0023): Shale looks on GitHub for a newer release a short while after it starts and
@@ -1572,7 +1586,7 @@ key or a passphrase, never looks a key up on the network by itself, and tells yo
 
 ## A vault as a website (Hugo)
 
-- **`shale export-site <vault> <out>`** (#630, SITE-011 to SITE-016) writes the notes a vault chooses to publish as a
+- **`shale export site <out>`** (#630, SITE-011 to SITE-016; before #662 `shale export-site <vault> <out>`, CLI-005) writes the notes a vault chooses to publish as a
   complete [Hugo](https://gohugo.io) site tree (content, data files, config and the Shale theme) and exits without a
   window; `--dry-run` lists every note and media file it would write and writes nothing. The tree is made next to
   `<out>` and moved in when it is whole, only the files an earlier export wrote (`.shale-export.json`) are replaced or
@@ -1587,7 +1601,7 @@ key or a passphrase, never looks a key up on the network by itself, and tells yo
   with audio and video in Git LFS (not sent again when the server has them). It signs in as git sync does (a token through
   the keyring, one for each server and user, or an SSH key; the problems are told in the same words), refuses an address with
   a password or the one the vault syncs with, and asks before it replaces a branch that another vault published to
-  (`--take-over` on the command line). `shale export-site --publish <vault>` does the same without a window. A recipe in the
+  (`--take-over` on the command line). `shale publish site` does the same without a window. A recipe in the
   user guide (a Forgejo Actions workflow, a post-receive hook) builds and serves the site on your own server; access control
   is the web server's.
 

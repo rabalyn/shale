@@ -411,6 +411,7 @@ impl Writer<'_> {
 }
 
 /// The PDF of the book of `dir` (BOOK-005…BOOK-009). `progress` counts the notes laid out and can stop it.
+#[cfg(test)]
 pub fn export_book(vault: &Vault, dir: &Path, opts: &ExportOptions, progress: Option<&Progress>) -> Result<Vec<u8>, String> {
     export_book_made(vault, dir, opts, progress).map(|m| m.bytes)
 }
@@ -678,18 +679,25 @@ pub(super) fn lay_out(vault: &Vault, plan: &Plan, opts: &ExportOptions, progress
     tracing::info_span!("flow.book_export.write_pdf", peer = "pdf").in_scope(|| finish_from(w.doc, opts, usize::from(opts.title), warnings))
 }
 
-/// `shale --export-pdf <folder> <file.pdf>` (BOOK-011): the folder, opened as a vault, as one PDF with the
-/// default options (A4, numbered headings, title page, contents, each note on a new page).
-pub fn export_folder(folder: &Path, file: &Path) -> Result<(), String> {
-    if !folder.is_dir() {
-        return Err(format!("{} is not a folder", folder.display()));
+/// `shale export pdf <folder> -o <file.pdf>` (BOOK-011, CLI-021): the folder `dir` of the vault at `root`
+/// as one PDF with the default options (A4, numbered headings, title page, contents, each note on a new
+/// page); the warnings about fonts are returned.
+pub fn export_folder(root: &Path, dir: &Path, file: &Path) -> Result<Vec<String>, String> {
+    if !root.is_dir() || !root.join(dir).is_dir() {
+        return Err(format!("{} is not a folder", root.join(dir).display()));
     }
-    let vault = Vault::open(folder).map_err(|e| format!("could not open {}: {e}", folder.display()))?;
-    let bytes = export_book(&vault, Path::new(""), &ExportOptions::for_note(), None)?;
+    let vault = Vault::open(root).map_err(|e| format!("could not open {}: {e}", root.display()))?;
+    let made = export_book_made(&vault, dir, &ExportOptions::for_note(), None)?;
+    write_file(file, &made.bytes)?;
+    Ok(made.warnings)
+}
+
+/// Write `bytes` to `file`, with its folders, all or nothing.
+pub fn write_file(file: &Path, bytes: &[u8]) -> Result<(), String> {
     if let Some(dir) = file.parent().filter(|d| !d.as_os_str().is_empty()) {
         std::fs::create_dir_all(dir).map_err(|e| format!("could not create {}: {e}", dir.display()))?;
     }
-    crate::fsutil::write_atomic(file, &bytes).map_err(|e| format!("could not write {}: {e}", file.display()))
+    crate::fsutil::write_atomic(file, bytes).map_err(|e| format!("could not write {}: {e}", file.display()))
 }
 
 #[cfg(test)]

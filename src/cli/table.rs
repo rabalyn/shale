@@ -1,0 +1,183 @@
+//! The one table of commands (CLI-002): their words, arguments, options, help texts and `--dry-run`
+//! support. The parser, `shale help` and `--help` (later also the completions and the list of actions
+//! over IPC) are read from it; nothing else names a command. Where a command runs (CLI-010) joins
+//! the table with the socket.
+
+/// An option of a command (or a global one).
+#[derive(Debug, PartialEq, Eq)]
+pub struct Opt {
+    /// the name after `--`, which is also its key in an invocation
+    pub long: &'static str,
+    pub short: Option<char>,
+    /// the name of its value, `None` for a flag
+    pub value: Option<&'static str>,
+    pub help: &'static str,
+    /// the command cannot do without it
+    pub required: bool,
+}
+
+/// A positional argument of a command.
+#[derive(Debug, PartialEq, Eq)]
+pub struct Arg {
+    pub name: &'static str,
+    pub required: bool,
+    /// takes all the rest (only the last argument)
+    pub many: bool,
+}
+
+/// A command.
+#[derive(Debug, PartialEq, Eq)]
+pub struct Command {
+    /// the action's id everywhere (`export.site`)
+    pub id: &'static str,
+    /// what is typed (`export site`)
+    pub words: &'static [&'static str],
+    pub help: &'static str,
+    pub args: &'static [Arg],
+    pub options: &'static [Opt],
+    /// whether `--dry-run` means something here (CLI-003)
+    pub dry_run: bool,
+}
+
+/// The options every command takes (CLI-003). `--dry-run` is among them in the parser but only
+/// valid for a command whose `dry_run` is set.
+pub const GLOBALS: &[Opt] = &[
+    Opt { long: "vault", short: None, value: Some("folder"), help: "the vault to act on (default: the vault of the source path, of the current folder, or of the running Shale)", required: false },
+    Opt { long: "json", short: None, value: None, help: "print one JSON document instead of text", required: false },
+    Opt { long: "quiet", short: Some('q'), value: None, help: "no progress and no warnings on stderr (errors stay)", required: false },
+    Opt { long: "dry-run", short: None, value: None, help: "say what would be done and change nothing (only commands that say so)", required: false },
+    Opt { long: "instance", short: None, value: Some("mode"), help: "auto (default), require, never or start: whether to use a running Shale", required: false },
+    Opt { long: "wait", short: None, value: None, help: "wait for a busy task or lock instead of ending with exit 6", required: false },
+];
+
+const OUT: Opt = Opt { long: "out", short: Some('o'), value: Some("file"), help: "the file to write", required: true };
+
+pub const COMMANDS: &[Command] = &[
+    Command { id: "export.site", words: &["export", "site"], help: "write the site of the vault (Hugo) to a folder, without pushing it", args: &[Arg { name: "out", required: true, many: false }], options: &[], dry_run: true },
+    Command { id: "export.pdf", words: &["export", "pdf"], help: "write a note, or a folder as one book, as a PDF", args: &[Arg { name: "source", required: true, many: false }], options: &[OUT], dry_run: false },
+    Command {
+        id: "publish.site",
+        words: &["publish", "site"],
+        help: "publish the site of the vault to its publish remote",
+        args: &[],
+        options: &[Opt { long: "take-over", short: None, value: None, help: "take over a target that another vault published to", required: false }],
+        dry_run: false,
+    },
+    Command { id: "vault.check", words: &["vault", "check"], help: "list the files and folders whose names break on another system", args: &[], options: &[], dry_run: false },
+    Command { id: "update.check", words: &["update", "check"], help: "ask whether a newer Shale was released", args: &[], options: &[], dry_run: false },
+    Command { id: "sync.status", words: &["sync", "status"], help: "say whether the vault is a git repository, its remote and what a sync would do", args: &[], options: &[], dry_run: false },
+];
+
+/// The commands named by `words` (one or two words).
+pub fn find(words: &[&str]) -> Option<&'static Command> {
+    COMMANDS.iter().find(|c| c.words == words)
+}
+
+/// The words that start a command: a first argument that is one of them is a command and not a vault folder.
+pub fn is_group(word: &str) -> bool {
+    word == "help" || COMMANDS.iter().any(|c| c.words[0] == word)
+}
+
+/// The subcommands of a group, in table order.
+pub fn of_group(group: &str) -> Vec<&'static Command> {
+    COMMANDS.iter().filter(|c| c.words[0] == group).collect()
+}
+
+impl Command {
+    /// `export site <out>`: the words and the arguments as the usage line shows them.
+    pub fn usage(&self) -> String {
+        let mut s = format!("shale {}", self.words.join(" "));
+        for a in self.args {
+            let name = if a.many { format!("{}…", a.name) } else { a.name.to_string() };
+            s.push_str(&if a.required { format!(" <{name}>") } else { format!(" [<{name}>]") });
+        }
+        for o in self.options {
+            let flag = match (o.short, o.value) {
+                (Some(c), Some(v)) => format!("-{c} <{v}>"),
+                (None, Some(v)) => format!("--{} <{v}>", o.long),
+                (Some(c), None) => format!("-{c}"),
+                (None, None) => format!("--{}", o.long),
+            };
+            s.push_str(&if o.required { format!(" {flag}") } else { format!(" [{flag}]") });
+        }
+        if self.dry_run {
+            s.push_str(" [--dry-run]");
+        }
+        s
+    }
+
+    /// The help of one command: its usage line, what it does, its options and the global ones.
+    pub fn long_help(&self) -> String {
+        let mut s = format!("{}\n\n{}\n", self.usage(), self.help);
+        let globals = GLOBALS.iter().filter(|o| o.long != "dry-run" || self.dry_run);
+        let rows: Vec<&Opt> = self.options.iter().chain(globals).collect();
+        s.push_str("\noptions:\n");
+        for o in rows {
+            let names = match o.short {
+                Some(c) => format!("-{c}, --{}", o.long),
+                None => format!("    --{}", o.long),
+            };
+            let names = match o.value {
+                Some(v) => format!("{names} <{v}>"),
+                None => names,
+            };
+            s.push_str(&format!("  {names:<28} {}\n", o.help));
+        }
+        s
+    }
+}
+
+/// The help of `shale help` and `shale --help`: every command once.
+pub fn overview() -> String {
+    let mut s = String::from("usage: shale [<folder>]                    open a vault\n       shale <command> [<arguments>] [<options>]\n\ncommands:\n");
+    for c in COMMANDS {
+        s.push_str(&format!("  {:<14} {}\n", c.words.join(" "), c.help));
+    }
+    s.push_str("  help [<command>]   show this, or the help of one command\n\noptions of every command: --vault <folder>, --json, -q, --dry-run (where it makes sense),\n--instance auto|require|never|start, --wait\n\nexit codes:\n");
+    for e in crate::cli::exit::Exit::ALL {
+        s.push_str(&format!("  {:<4} {}\n", e.code(), e.meaning()));
+    }
+    s
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    // spec: CLI-002
+    #[test]
+    fn cli_002_every_command_has_a_unique_id_that_is_its_words_with_dots() {
+        for c in COMMANDS {
+            assert_eq!(c.id, c.words.join("."), "{}", c.id);
+            assert_eq!(COMMANDS.iter().filter(|o| o.id == c.id).count(), 1, "{} is listed once", c.id);
+            assert!(!c.help.is_empty());
+            // a many-argument is the last one
+            assert!(c.args.iter().rev().skip(1).all(|a| !a.many), "{}", c.id);
+            for o in c.options {
+                assert!(GLOBALS.iter().all(|g| g.long != o.long && (o.short.is_none() || g.short != o.short)), "{} --{} shadows a global option", c.id, o.long);
+            }
+        }
+    }
+
+    // spec: CLI-002
+    #[test]
+    fn cli_002_usage_and_help_are_made_from_the_table() {
+        let c = find(&["export", "pdf"]).unwrap();
+        assert_eq!(c.usage(), "shale export pdf <source> -o <file>");
+        assert_eq!(find(&["export", "site"]).unwrap().usage(), "shale export site <out> [--dry-run]");
+        let help = c.long_help();
+        assert!(help.contains("a PDF") && help.contains("-o, --out <file>") && help.contains("--json"), "{help}");
+        assert!(!help.contains("--dry-run"), "a command without a dry run does not offer one: {help}");
+        assert!(overview().contains("export site") && overview().contains("exit codes"));
+    }
+
+    // spec: CLI-001
+    #[test]
+    fn cli_001_the_groups_are_words_and_not_vault_folders() {
+        for g in ["export", "publish", "vault", "update", "sync", "help"] {
+            assert!(is_group(g), "{g}");
+        }
+        assert!(!is_group("notes") && !is_group("--vault"));
+        assert_eq!(of_group("export").len(), 2);
+    }
+}

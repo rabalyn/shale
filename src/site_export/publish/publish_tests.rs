@@ -388,16 +388,24 @@ fn site_069_media_go_to_lfs_are_uploaded_once_and_without_git_lfs_the_publish_sa
 // spec: SITE-066, SITE-076
 #[test]
 fn site_066_the_command_line_names_one_vault_and_the_confirmation_of_a_takeover() {
-    use crate::site_export::cli::{parse_command, Command, PublishArgs};
+    use crate::cli::parse::{parse, Parsed};
     let words = |v: &[&str]| v.iter().map(|s| s.to_string()).collect::<Vec<_>>();
-    assert_eq!(parse_command(words(&["--publish", "v"])).unwrap(), Command::Publish(PublishArgs { vault: "v".into(), take_over: false }));
-    assert_eq!(parse_command(words(&["v", "--take-over", "--publish"])).unwrap(), Command::Publish(PublishArgs { vault: "v".into(), take_over: true }));
-    assert!(matches!(parse_command(words(&["v", "o", "--dry-run"])).unwrap(), Command::Export(_)));
-    // one vault, never several and never an output folder: there is no publishing of all vaults at once (SITE-076)
-    assert!(parse_command(words(&["--publish", "a", "b"])).unwrap_err().contains("takes one vault folder, not 2"));
-    assert!(parse_command(words(&["--publish"])).unwrap_err().contains("not 0"));
-    assert!(parse_command(words(&["--publish", "v", "--dry-run"])).unwrap_err().contains("unknown option --dry-run"));
-    assert!(parse_command(words(&["v", "o", "--take-over"])).unwrap_err().contains("unknown option --take-over"));
+    let command = |v: &[&str]| match parse(&words(v)) {
+        Parsed::Command(i) => i,
+        other => panic!("{v:?}: {other:?}"),
+    };
+    let message = |v: &[&str]| match parse(&words(v)) {
+        Parsed::Usage(u) => u.message,
+        other => panic!("{v:?}: {other:?}"),
+    };
+    let i = command(&["publish", "site", "--vault", "v"]);
+    assert_eq!((i.command.id, i.global.vault.as_deref(), i.flag("take-over")), ("publish.site", Some(std::path::Path::new("v")), false));
+    assert!(command(&["publish", "site", "--take-over", "--vault", "v"]).flag("take-over"));
+    // one vault, never an output folder: there is no publishing of all vaults at once (SITE-076)
+    assert_eq!(message(&["publish", "site", "o"]), "publish site takes 0 arguments, not o as well");
+    assert_eq!(message(&["publish", "site", "--vault", "a", "--vault", "b"]), "one vault folder only, got a and b");
+    assert_eq!(message(&["publish", "site", "--dry-run"]), "publish site has no --dry-run");
+    assert_eq!(message(&["export", "site", "o", "--take-over"]), "unknown option --take-over");
 }
 
 // spec: SITE-066, SITE-074
@@ -499,6 +507,12 @@ fn site_078_the_command_says_why_on_stderr_and_exits_with_1() {
     let why = r.unwrap_err();
     assert!(why.contains("Another publish of this vault is running") && out.is_empty() && err.is_empty(), "{why}");
     assert_eq!(st.remote_tip(), tip);
-    // `run` turns an Err into "shale: <reason>" on stderr and exit code 1 (SITE-066)
-    assert_eq!(crate::site_export::cli::run(["--publish".to_string(), st.f.dir.join("missing").to_string_lossy().into_owned()]), 1);
+    // the command turns an Err into "shale: <reason>" on stderr and exit code 1 (SITE-066)
+    let mut world = crate::actions::test_support::env(&st.f.root);
+    world.git = st.git.clone();
+    world.base = st.base.clone();
+    let missing = st.f.dir.join("missing");
+    let (code, _, err) = crate::actions::test_support::cli(&["publish", "site", "--vault", missing.to_str().unwrap()], world);
+    assert_eq!(code, 1);
+    assert!(err.starts_with("shale: ") && err.contains("is not a folder"), "{err}");
 }

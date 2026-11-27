@@ -409,16 +409,21 @@ fn the_export_counts_the_notes_and_can_be_stopped() {
 fn the_command_line_export_writes_a_pdf_and_says_why_it_cannot() {
     let (_, d) = handbook("cli");
     let out = d.join("out/book.pdf");
-    export_folder(&d.join("Handbook"), &out).unwrap();
+    export_folder(&d.join("Handbook"), std::path::Path::new(""), &out).unwrap();
     let bytes = std::fs::read(&out).unwrap();
     assert!(bytes.starts_with(b"%PDF"));
     // the folder is the vault: its notes are the chapters
     assert!(page_streams(&bytes)[0].contains(&hex("Handbook")), "the title: the folder's name");
     assert!(bookmarks(&bytes).iter().any(|m| m.1 == "1 Getting started"));
-    assert!(export_folder(&d.join("nothing"), &d.join("x.pdf")).unwrap_err().contains("not a folder"));
+    // the folder inside a vault that holds it (CLI-021)
+    let inside = d.join("out/inside.pdf");
+    export_folder(&d, std::path::Path::new("Handbook"), &inside).unwrap();
+    assert!(bookmarks(&std::fs::read(&inside).unwrap()).iter().any(|m| m.1 == "1 Getting started"));
+    assert!(export_folder(&d, std::path::Path::new("Missing"), &d.join("z.pdf")).unwrap_err().contains("not a folder"));
+    assert!(export_folder(&d.join("nothing"), std::path::Path::new(""), &d.join("x.pdf")).unwrap_err().contains("not a folder"));
     assert!(!d.join("nothing").exists(), "a folder that is not there is not made");
     std::fs::create_dir_all(d.join("empty")).unwrap();
-    assert!(export_folder(&d.join("empty"), &d.join("y.pdf")).unwrap_err().contains("no notes"));
+    assert!(export_folder(&d.join("empty"), std::path::Path::new(""), &d.join("y.pdf")).unwrap_err().contains("no notes"));
     assert!(!d.join("y.pdf").exists());
 }
 
