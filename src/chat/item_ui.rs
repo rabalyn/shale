@@ -74,6 +74,48 @@ pub fn clock(ts: i64) -> String {
     t::hhmm(t::utc_to_local(ts).1)
 }
 
+/// "12 Nov", and "12 Nov 2025" in another year than this one.
+fn short_date(day: i64) -> String {
+    let (y, m, d) = t::civil_from_days(day);
+    let name = &t::MONTHS[m as usize - 1][..3];
+    if y == t::civil_from_days(t::today()).0 {
+        format!("{d} {name}")
+    } else {
+        format!("{d} {name} {y}")
+    }
+}
+
+/// The time at a message (CHAT-163): the clock of today's messages, the day and the clock of the others
+/// ("12 Nov, 14:05"), so that a message says its day even when its divider has scrolled away.
+pub fn stamp(ts: i64) -> String {
+    let (day, secs) = t::utc_to_local(ts);
+    if day == t::today() {
+        t::hhmm(secs)
+    } else {
+        format!("{}, {}", short_date(day), t::hhmm(secs))
+    }
+}
+
+/// "Thu, 12 Nov 2026, 14:05": the full date and time, shown on hover (CHAT-163).
+pub fn full_time(ts: i64) -> String {
+    let (day, secs) = t::utc_to_local(ts);
+    format!("{}, {}", t::long_date(day), t::hhmm(secs))
+}
+
+/// The last activity of a room in the list (CHAT-163): the clock today, the weekday within the last six days,
+/// else the date; nothing for a room without a message (0).
+pub fn activity(ts: i64) -> String {
+    if ts <= 0 {
+        return String::new();
+    }
+    let (day, secs) = t::utc_to_local(ts);
+    match t::today() - day {
+        0 => t::hhmm(secs),
+        1..=6 => t::WEEKDAYS[t::weekday(day) as usize].to_string(),
+        _ => short_date(day),
+    }
+}
+
 pub fn show(ui: &mut Ui, item: &TimelineItem, cx: &mut Cx) {
     let pal = theme::palette();
     match item {
@@ -135,7 +177,7 @@ fn message(ui: &mut Ui, e: &EventItem, cx: &mut Cx) {
                     ui.spacing_mut().item_spacing.y = 3.0;
                     ui.horizontal(|ui| {
                         ui.label(RichText::new(&e.sender.name).strong().color(if e.own { pal.accent } else { hue(&e.sender.user_id) }));
-                        ui.label(RichText::new(clock(e.ts)).size(11.5).color(pal.faint));
+                        ui.label(RichText::new(stamp(e.ts)).size(11.5).color(pal.faint)).on_hover_text(full_time(e.ts));
                     });
                     if let Some(r) = &e.in_reply_to {
                         reply_quote(ui, r);
@@ -341,5 +383,21 @@ mod tests {
         assert_eq!((c.len(), c.as_bytes()[2]), (5, b':'), "{c}");
         assert_eq!(hue("@a:x"), hue("@a:x"));
         assert_ne!(hue("@a:x"), hue("@b:x"));
+    }
+
+    // spec: CHAT-163
+    #[test]
+    fn chat_163_a_message_says_its_day_and_the_hover_and_the_room_list_say_the_date() {
+        // a fixed moment: Thursday 12 Nov 2026, 14:05 local time
+        let at = |days_ago: i64| t::local_to_utc(t::days_from_civil(2026, 11, 12) - days_ago, 14 * 3600 + 5 * 60);
+        let _clock = t::pin_now(at(0) + 3600);
+        assert_eq!(stamp(at(0)), "14:05", "today: the clock only");
+        assert_eq!(stamp(at(1)), "11 Nov, 14:05");
+        assert_eq!(stamp(at(400)), "8 Oct 2025, 14:05", "another year: with the year");
+        assert_eq!(full_time(at(0)), "Thu, 12 Nov 2026, 14:05");
+        assert_eq!(full_time(at(3)), "Mon, 9 Nov 2026, 14:05");
+        assert_eq!((activity(at(0)), activity(at(1)), activity(at(6))), ("14:05".to_string(), "Wed".to_string(), "Fri".to_string()));
+        assert_eq!((activity(at(7)), activity(at(20)), activity(at(400))), ("5 Nov".to_string(), "23 Oct".to_string(), "8 Oct 2025".to_string()));
+        assert_eq!((activity(0), activity(at(-2))), (String::new(), "14 Nov".to_string()), "no message: nothing; a time ahead: the date");
     }
 }

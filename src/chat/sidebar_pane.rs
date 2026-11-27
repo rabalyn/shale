@@ -109,6 +109,10 @@ pub fn tree(ui: &mut Ui, a: &AccountRt, selected: Option<&str>, filter: &str, re
                     if r.unread > 0 {
                         ui.label(RichText::new(r.unread.to_string()).size(11.5).color(if r.mentions > 0 { theme::palette().warn } else { theme::palette().muted }));
                     }
+                    let when = super::item_ui::activity(r.last_activity);
+                    if !when.is_empty() {
+                        ui.label(RichText::new(when).size(11.0).color(theme::palette().faint));
+                    }
                     resp
                 });
                 let resp = crate::clickable::pointer(if r.encrypted { resp.inner.on_hover_text("End-to-end encrypted") } else { resp.inner });

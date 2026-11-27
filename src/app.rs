@@ -769,6 +769,8 @@ impl ShaleApp {
                 cleanup_file: crate::data_usage::cleanup::default_path(),
                 vault: None,
                 linked: Default::default(),
+                #[cfg(feature = "matrix")]
+                matrix_root: crate::matrix::accounts::Layout::default_root(),
             }
         } else {
             let mut places = crate::data_usage::Places {

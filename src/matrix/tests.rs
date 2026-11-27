@@ -175,3 +175,59 @@ fn chat_423_the_sdks_cache_of_media_follows_the_retention_policy_from_the_moment
     assert_eq!((policy.max_cache_size, policy.max_file_size), (Some(1 << 30), Some(64 << 20)));
     assert_eq!((policy.last_access_expiry, policy.cleanup_frequency), (Some(30 * day), Some(day)));
 }
+
+/// The databases of a store that are not the cache of media, by name with their bytes (not their `-wal` and `-shm`
+/// files: the SDK's locks write there whenever the store is asked for anything).
+fn store_files_but_media(dir: &std::path::Path) -> std::collections::BTreeMap<String, Vec<u8>> {
+    std::fs::read_dir(dir)
+        .unwrap()
+        .flatten()
+        .map(|e| (e.file_name().to_string_lossy().into_owned(), e.path()))
+        .filter(|(n, _)| n.ends_with(".sqlite3") && !n.starts_with("matrix-sdk-media"))
+        .map(|(n, p)| (n, crate::fsutil::read(p).unwrap()))
+        .collect()
+}
+
+// spec: CHAT-426
+#[test]
+fn chat_426_clearing_the_media_cache_empties_that_cache_only_and_keeps_the_store_and_the_policy() {
+    use matrix_sdk::media::{MediaFormat, MediaRequestParameters};
+    use matrix_sdk::ruma::events::room::MediaSource;
+    use matrix_sdk_base::media::store::IgnoreMediaRetentionPolicy;
+    let dir = test_dir::TestDir::new("matrix-media-clear");
+    let store = dir.join("account");
+    let rt = tokio::runtime::Builder::new_current_thread().enable_all().build().unwrap();
+    let request = |n: u32| MediaRequestParameters { source: MediaSource::Plain(format!("mxc://x.org/file{n}").into()), format: MediaFormat::File };
+    let (before_files, freed, cached_after, kept, policy) = rt.block_on(async {
+        let client = hub::build_client(hub::Source::Homeserver("http://127.0.0.1:9"), &store, "a passphrase").await.unwrap();
+        {
+            let media = client.media_store().lock().await.unwrap();
+            for n in 0..3 {
+                media.add_media_content(&request(n), vec![7u8; 300_000], IgnoreMediaRetentionPolicy::No).await.unwrap();
+            }
+            // the SDK's send queue keeps its files whatever the policy says
+            media.add_media_content(&request(9), vec![8u8; 1_000], IgnoreMediaRetentionPolicy::Yes).await.unwrap();
+        }
+        let before = client.get_store_sizes().await.unwrap().media_store.unwrap();
+        assert!(before > 900_000, "the files are in the cache: {before}");
+        let before_files = store_files_but_media(&store);
+        let freed = hub::clear_media_cache(&client).await.unwrap();
+        let media = client.media_store().lock().await.unwrap();
+        let mut cached_after = vec![];
+        for n in [0, 1, 2] {
+            cached_after.push(media.get_media_content(&request(n)).await.unwrap().is_some());
+        }
+        let kept = media.get_media_content(&request(9)).await.unwrap().is_some();
+        drop(media);
+        (before_files, freed, cached_after, kept, client.media().media_retention_policy().await.unwrap())
+    });
+    assert!(freed > 800_000, "the file of the cache got smaller: {freed}");
+    assert_eq!(cached_after, [false, false, false], "every cached file is gone");
+    assert!(kept, "a file the send queue needs stays");
+    assert_eq!(policy, hub::media_policy(), "the retention policy of CHAT-423 is back");
+    // the state, the event cache and the crypto store (when there is one) are byte for byte what they were
+    let after_files = store_files_but_media(&store);
+    assert!(after_files.keys().any(|n| n.starts_with("matrix-sdk-state")) && after_files.keys().any(|n| n.starts_with("matrix-sdk-event-cache")), "{:?}", after_files.keys());
+    let changed: Vec<(&String, usize, usize)> = after_files.iter().filter(|(n, bytes)| before_files.get(*n) != Some(*bytes)).map(|(n, b)| (n, before_files.get(n).map_or(0, Vec::len), b.len())).collect();
+    assert!(changed.is_empty(), "files of the store that changed (name, bytes before, after): {changed:?}");
+}

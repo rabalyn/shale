@@ -25,6 +25,9 @@ pub enum Change {
     Remove(String),
     /// a sentence for the person (a toast)
     Notice(String),
+    /// the client emptied (or could not empty) the media cache of an account: Data usage tells the person (CHAT-426)
+    #[cfg(feature = "matrix")]
+    MediaCleared { account: String, result: Result<u64, String> },
 }
 
 #[derive(Clone, Debug, Default)]
@@ -155,6 +158,8 @@ impl SignInState {
                 self.broken.insert(account, message);
                 vec![]
             }
+            #[cfg(feature = "matrix")]
+            AccountEvent::MediaCacheCleared { account, result } => vec![Change::MediaCleared { account, result }],
             AccountEvent::Failed { command, message } => {
                 match command.as_str() {
                     "sign in" => {
