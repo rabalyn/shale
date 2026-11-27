@@ -224,11 +224,13 @@ pub struct Report {
     pub requests: Vec<(PathBuf, SetTarget)>,
 }
 
-/// The spool files, oldest name first, never the quarantine.
+/// The spool files in the order they arrived: oldest file time first, the name for files of the same time (the
+/// names are random). Never the quarantine.
 fn files(spool: &Path) -> Vec<PathBuf> {
-    let mut out: Vec<PathBuf> = std::fs::read_dir(spool).map(|d| d.flatten().map(|e| e.path()).filter(|p| p.extension().is_some_and(|e| e == "json") && p.is_file()).collect()).unwrap_or_default();
+    let mut out: Vec<(Option<std::time::SystemTime>, PathBuf)> =
+        std::fs::read_dir(spool).map(|d| d.flatten().map(|e| e.path()).filter(|p| p.extension().is_some_and(|e| e == "json") && p.is_file()).map(|p| (std::fs::metadata(&p).and_then(|m| m.modified()).ok(), p)).collect()).unwrap_or_default();
     out.sort();
-    out
+    out.into_iter().map(|(_, p)| p).collect()
 }
 
 /// Import what waits in `spool` (CLIP-009). `target` is read once per file (the clip target is read when the

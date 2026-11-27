@@ -139,15 +139,55 @@ fn clip_071_the_first_clip_of_a_vault_asks_which_default_it_wants_once_and_store
     assert_eq!(w.notes_in("webclipper"), 2);
 }
 
-// spec: CLIP-071
+// spec: CLIP-071, CLIP-073
 #[test]
-fn clip_071_a_clip_for_a_vault_that_is_not_open_waits_in_the_spool_and_says_which_vault_to_open() {
+fn clip_071_a_clip_for_a_vault_that_is_not_open_waits_and_the_open_vault_button_opens_it_and_then_the_dialog() {
     let mut w = W::new("not-open");
     let b = w.b.clone();
-    w.app.cfg.clipper.change(b, "Web".into());
+    w.app.cfg.clipper.change(b.clone(), "Web".into());
     w.app.save_config();
     std::fs::write(w.b.join(".shale").join("settings.json"), r#"{"clipper":{"show_import_dialog":true}}"#).unwrap();
     w.clip("Elsewhere");
-    w.until("the notice", |app| app.toasts.iter().any(|(t, _)| t.contains("open b")));
+    w.until("the notice", |app| app.clip_import.dialog.waiting.is_some());
+    {
+        let waiting = w.app.clip_import.dialog.waiting.as_ref().unwrap();
+        assert_eq!((waiting.name.as_str(), waiting.clips), ("b", 1));
+    }
     assert_eq!((w.spooled(), dialog_is_open(&w.app), w.app.clip_import.dialog.question.is_none()), (1, false, true));
+    // the button switches to that vault, and then the dialog for the clip opens
+    // the notice has the button (what it does is `clip_open_waiting_vault`)
+    w.hl.frames(&mut w.app, 2);
+    assert!(w.hl.text.iter().any(|(t, _)| t == "Open vault"), "{:?}", w.hl.text);
+    w.app.clip_open_waiting_vault();
+    w.until("the vault b and the dialog", |app| dialog_is_open(app) && app.vault.as_ref().is_some_and(|v| crate::known_vaults::canonical(&v.root) == b));
+    assert!(w.app.clip_import.dialog.waiting.is_none(), "the notice is gone");
+    w.confirm();
+    assert_eq!(std::fs::read_dir(b.join("Web")).unwrap().flatten().count(), 1, "the note is in the vault that was opened");
+    assert_eq!(w.spooled(), 0);
+}
+
+// spec: CLIP-073
+#[test]
+fn clip_073_several_clips_are_asked_in_the_order_they_arrived() {
+    let mut w = W::new("order");
+    w.show_dialog(Some(true));
+    // the names of the spool files are random: the file times say which came first
+    for (n, title) in ["Third", "First", "Second"].iter().enumerate() {
+        w.clip(title);
+        let newest = std::fs::read_dir(&w.spool).unwrap().flatten().map(|e| e.path()).find(|p| p.is_file() && std::fs::read_to_string(p).is_ok_and(|t| t.contains(title))).unwrap();
+        let at = std::time::UNIX_EPOCH + std::time::Duration::from_secs(1_700_000_000 + [30, 10, 20][n]);
+        std::fs::File::options().write(true).open(&newest).unwrap().set_modified(at).unwrap();
+    }
+    let mut asked = vec![];
+    for _ in 0..3 {
+        w.until("a dialog", dialog_is_open);
+        if let Some(Modal::Import(d)) = &w.app.modal {
+            if let crate::import::Source::Clip { clip, .. } = &d.items[0].source {
+                asked.push(clip.title.clone());
+            }
+        }
+        w.confirm();
+        w.app.clip_import.look_now();
+    }
+    assert_eq!(asked, ["First", "Second", "Third"]);
 }
