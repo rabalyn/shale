@@ -469,7 +469,13 @@ fn chat_425_a_file_an_interrupted_save_left_behind_is_linked_and_not_written_aga
     // the report of an earlier run that died before it linked it, and another file of the picture's name
     std::fs::write(dir.join("270114_report.pdf"), b"%PDF-1.4 a made-up report").unwrap();
     std::fs::write(dir.join("270114_build-graph.png"), b"not the picture").unwrap();
-    s.archive_with_files();
+    s.consent();
+    let chat = s.chat.clone();
+    s.app.archive_auto(&chat, true);
+    s.run_until("the files", |a| {
+        let note = a.vault.as_ref().unwrap().notes.values().find(|n| n.text.contains("type: chat-archive\n")).map(|n| n.text.clone()).unwrap_or_default();
+        note.contains("270114_report.pdf]]") && note.contains("270114_build-graph 1.png]]") && a.chat.archive.files.counts(&chat.account, None).waiting == 0
+    });
     let text = s.month_note();
     assert!(text.contains("270114_report.pdf]]"), "the orphan is linked: {text}");
     assert!(text.contains("270114_build-graph 1.png]]"), "a different file of the name gets a number: {text}");
