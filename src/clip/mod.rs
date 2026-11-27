@@ -9,6 +9,7 @@ mod convert;
 mod host;
 mod image;
 pub mod import;
+pub mod manifest;
 mod setting;
 mod spool;
 mod target;
@@ -33,6 +34,8 @@ mod convert_tests;
 mod host_tests;
 #[cfg(test)]
 mod import_tests;
+#[cfg(test)]
+mod manifest_tests;
 #[cfg(test)]
 mod setting_tests;
 

@@ -244,9 +244,71 @@ impl ShaleApp {
         changed
     }
 
+    /// "Browsers" (CLIP-013, CLIP-014, CLIP-015): the browsers whose host manifest is installed; ticking one installs
+    /// it, unticking removes what Shale wrote. What is there is looked at every two seconds, not every frame.
+    fn clip_browsers_ui(&mut self, ui: &mut Ui) {
+        use crate::clip::manifest as m;
+        crate::theme::section(ui, "Browsers for the web clipper");
+        crate::theme::hint(ui, "Tick a browser to let the Shale extension in it hand saved pages to Shale. Shale writes a small file for that browser (and on Windows a registry entry), naming this program; unticking removes it. After moving or updating Shale, press Update.");
+        let Some(env) = m::Env::current() else {
+            crate::theme::problem(ui, "This computer has no home folder to put the files in.");
+            return;
+        };
+        let cache = ui.make_persistent_id("clip-browser-status");
+        let known: Option<(std::time::Instant, Vec<m::Status>)> = ui.data_mut(|d| d.get_temp(cache));
+        let mut registry = m::system_registry();
+        let mut statuses = match known {
+            Some((at, s)) if at.elapsed() < Duration::from_secs(2) => s,
+            _ => m::BROWSERS.iter().map(|b| m::status(&env, &*registry, b)).collect(),
+        };
+        let mut done = false;
+        anchor(ui, "import.clip_browsers", |ui| {
+            for (b, st) in m::BROWSERS.iter().zip(statuses.iter_mut()) {
+                if !m::supported(env.os, b) {
+                    crate::theme::hint(ui, format!("{}: on Windows it reads the entry of Chrome; tick Chrome.", b.name));
+                    continue;
+                }
+                let mut on = matches!(st, m::Status::Current | m::Status::Outdated);
+                ui.horizontal(|ui| {
+                    let r = crate::clickable::pointer(ui.add_enabled(*st != m::Status::Foreign, egui::Checkbox::new(&mut on, b.name)));
+                    if r.changed() {
+                        let result = if on { m::install(&env, &mut *registry, b) } else { m::remove(&env, &mut *registry, b) };
+                        if let Err(e) = result {
+                            self.toast(format!("{}: {e}", b.name));
+                        }
+                        done = true;
+                    }
+                    match st {
+                        m::Status::Current => ui.label(muted("installed")),
+                        m::Status::Outdated => {
+                            if crate::clickable::pointer(ui.button("Update")).on_hover_text("The manifest names another Shale or an older extension: write it again").clicked() {
+                                if let Err(e) = m::install(&env, &mut *registry, b) {
+                                    self.toast(format!("{}: {e}", b.name));
+                                }
+                                done = true;
+                            }
+                            ui.label(muted("installed, but out of date"))
+                        }
+                        m::Status::Foreign => ui.label(muted("a file of another program is in the way; it is left alone")),
+                        m::Status::NotInstalled => ui.label(""),
+                    };
+                });
+                if let Some(s) = m::sandbox(&env, b) {
+                    crate::theme::hint(ui, s.words());
+                }
+            }
+        });
+        if done {
+            statuses = m::BROWSERS.iter().map(|b| m::status(&env, &*registry, b)).collect();
+        }
+        ui.data_mut(|d| d.insert_temp(cache, (std::time::Instant::now(), statuses)));
+        ui.ctx().request_repaint_after(Duration::from_secs(2));
+    }
+
     pub(super) fn import_tab(&mut self, ui: &mut Ui) -> bool {
         let mut changed = self.outside_files_ui(ui);
         changed |= self.clip_target_ui(ui);
+        self.clip_browsers_ui(ui);
         crate::theme::section(ui, "E-mails, events and posts");
         changed |= anchor(ui, "import.header_list", |ui| {
             crate::clickable::pointer(ui.checkbox(&mut self.cfg.import_header_list, "Header list in the note body"))
