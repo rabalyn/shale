@@ -615,6 +615,29 @@ fn edit_084_the_marker_of_a_tall_card_switches_between_the_clipped_card_and_the_
     assert!(w.editor().fold.widgets.iter().all(|x| x.line != 0 || x.marker.is_none()));
 }
 
+// spec: CFG-088, EDIT-084
+#[test]
+fn cfg_088_the_setting_sets_the_height_of_the_clipped_card() {
+    let note = tall_card();
+    let height = |lines: usize| {
+        let w = W::new_with(&format!("card-lines-{lines}"), &note, true, move |app| {
+            card_on(app);
+            app.cfg.properties_card_lines = lines;
+        });
+        w.row_of("---").height()
+    };
+    let (three, ten) = (height(3), height(10));
+    assert!(three < ten - 40.0, "more lines, a higher card: {three} {ten}");
+    // a value out of the range is kept in it
+    assert_eq!(height(0), three, "at least three lines");
+    // a card that fits in the limit has no marker
+    let w = W::new_with("card-lines-fits", &note, true, |app| {
+        card_on(app);
+        app.cfg.properties_card_lines = 40;
+    });
+    assert!(w.editor().fold.widgets.iter().all(|x| x.line != 0 || x.marker.is_none()));
+}
+
 // spec: EDIT-082, EDIT-083
 #[test]
 fn edit_082_a_mail_note_opens_with_its_quotes_and_signature_folded_and_other_notes_do_not() {

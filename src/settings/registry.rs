@@ -87,6 +87,7 @@ pub const ENTRIES: &[Entry] = &[
     e("appearance.readable_width", Appearance, "Readable line length", &["readable_width"], "column width text"),
     e("appearance.dark_canvas", Appearance, "Dark drawing canvas", &["dark_canvas"], "drawings background"),
     e("appearance.properties_editor", Appearance, "Properties in the editor", &["properties_in_editor"], "front matter folded card raw"),
+    e("appearance.properties_card_lines", Appearance, "Longest properties card", &["properties_card_lines"], "front matter card lines height scroll clip"),
     e("appearance.properties_reader", Appearance, "Properties in the reading view", &["properties_in_reader"], "front matter folded card raw"),
     e("appearance.inline_images", Appearance, "Show embedded images and players inside the editor", &["inline_images"], "pictures media"),
     e("appearance.play_button", Appearance, "Play button over the artwork of a sound or video", &["media_play_button_opacity"], "opacity media player"),

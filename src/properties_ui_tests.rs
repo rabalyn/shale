@@ -213,3 +213,37 @@ fn the_folded_view_has_the_toggle_for_the_raw_lines_and_the_raw_view_has_none() 
     let (raw, _) = run(&v, MAIL, PropertiesView::Raw, &[]);
     assert!(!texts(&raw).contains(&"▸") && !texts(&raw).contains(&"▾"), "{:?}", texts(&raw));
 }
+
+/// A note with many generic rows, the last one a long list.
+fn tall_note() -> String {
+    let rows: String = (1..=20).map(|i| format!("key{i}: value {i}\n")).collect();
+    let list: Vec<String> = (1..=60).map(|i| format!("item{i}")).collect();
+    format!("---\n{rows}list: [{}]\n---\nAfter\n", list.join(", "))
+}
+
+// spec: CFG-088
+#[test]
+fn cfg_088_the_card_of_the_reading_view_is_as_high_as_the_setting_and_scrolls_beyond() {
+    let (v, _d) = vault("card-lines");
+    let note = tall_note();
+    let after = |lines: usize| {
+        let (mut scenes, media) = (SceneCache::default(), crate::media::MediaPlayer::default());
+        let ctx = egui::Context::default();
+        let mut found = None;
+        for t in 0..3 {
+            let raw = RawInput { screen_rect: Some(Rect::from_min_size(Pos2::ZERO, Vec2::new(700.0, 900.0))), time: Some(f64::from(t) * 0.05), ..Default::default() };
+            let mut out = ctx.run_ui(raw, |ui| {
+                reader::show(ui, &note, &v, Path::new("Start here.md"), &mut Caches { scenes: &mut scenes, media: &media }, (15.0, true), &Extras { properties: PropertiesView::Card, card_lines: lines, ..Default::default() });
+            });
+            out.textures_delta.clear();
+            let mut painted = vec![];
+            out.shapes.iter().for_each(|c| walk(&c.shape, &mut painted));
+            found = painted.iter().find(|(t, _)| t == "After").map(|(_, r)| r.min.y);
+        }
+        found.expect("the body is painted")
+    };
+    let (short, long) = (after(3), after(12));
+    assert!(short < long - 60.0, "the body starts higher under a shorter card: {short} {long}");
+    // 0 is the default; a card never takes the whole note
+    assert!(after(0) < after(40), "{} {}", after(0), after(40));
+}

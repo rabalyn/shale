@@ -1169,6 +1169,7 @@ impl ShaleApp {
                             numbers: reader::Extras::numbers_in(&text, self.cfg.numbered_headings, &thesis),
                             scroll_to: tab.reader_line.take(),
                             properties: self.cfg.properties_in_reader,
+                            card_lines: self.cfg.properties_card_lines,
                             folds: Some(std::cell::RefCell::new(crate::fold_ui::ReaderFolds { ui: &mut tab.editor.fold, props: self.cfg.properties_in_editor })),
                             thesis: Some(thesis.clone()),
                             formula_menu: true,

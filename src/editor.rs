@@ -899,6 +899,8 @@ pub struct NoteEditor {
     /// a folded front matter shows a summary line, and a note opens with it folded: the setting
     /// "properties in the editor" is not Raw (EDIT-081, set from the app's settings)
     pub properties_view: crate::config::PropertiesView,
+    /// the most lines of the properties card before it is clipped (CFG-088)
+    pub card_lines: usize,
     /// The find bar of this tab (EDIT-135) and the match to scroll to after the next layout (EDIT-136)
     pub find: crate::find_bar::FindBar,
     find_scroll: Option<Range<usize>>,
@@ -950,6 +952,7 @@ impl NoteEditor {
             focus_before_press: false,
             fold: Default::default(),
             properties_view: crate::config::PropertiesView::Folded,
+            card_lines: crate::config::DEFAULT_CARD_LINES,
             vim_follow: false,
             vim_cursor_rect: None,
             cursor_style: crate::cursor_style::CursorStyle::default(),
@@ -1815,6 +1818,7 @@ impl NoteEditor {
         self.live_preview = cfg.live_preview;
         self.preview_raw_lines = cfg.preview_raw_lines;
         self.properties_view = cfg.properties_in_editor;
+        self.card_lines = cfg.properties_card_lines;
         self.table_cell_edit = cfg.table_cell_edit;
         self.vim_enabled = cfg.vim_mode;
         self.cursor_style = crate::cursor_style::CursorStyle { shape: cfg.cursor_shape, normal_shape: cfg.normal_cursor_shape, blink: cfg.cursor_blink };
@@ -2112,7 +2116,7 @@ impl NoteEditor {
         // a folded front matter drawn as a card: the room its row has to give it (EDIT-081)
         let card_full = if fold.shows_card() { crate::properties_ui::card_height(ui, text, vault, rel, max_w) } else { None };
         // clipped at the line limit, or in full when the user switched to that (EDIT-084)
-        let card_limit = crate::properties_ui::clip_height(ui, crate::properties_ui::CARD_LINES);
+        let card_limit = crate::properties_ui::clip_height(ui, self.card_lines);
         let card_h = card_full.map(|full| self.fold.card_height(rel, full, card_limit));
         // the raw lines of the markdown preview (EDIT-016, EDIT-017); embeds on them are raw too
         let preview = self.live_preview.then(|| self.preview_lines(ui, text));

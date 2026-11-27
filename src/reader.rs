@@ -70,6 +70,8 @@ pub struct Extras<'a> {
     pub scroll_to: Option<usize>,
     /// how the front matter is drawn (CFG-050)
     pub properties: crate::config::PropertiesView,
+    /// the most lines of the properties card before it scrolls (CFG-088); 0: the default
+    pub card_lines: usize,
     /// the folds of the note, shared with its editor (EDIT-095)
     pub folds: Option<RefCell<ReaderFolds<'a>>>,
     /// the document of the note: its numbers, and its citations formatted (EDIT-127)
@@ -1039,7 +1041,7 @@ pub fn show(ui: &mut Ui, text: &str, vault: &Vault, rel: &Path, caches: &mut Cac
     if nested.is_none() && lines.first().map(|(_, l)| l.trim() == "---").unwrap_or(false) {
         if let Some(end) = lines.iter().skip(1).position(|(_, l)| l.trim() == "---") {
             let raw: Vec<&str> = lines[1..end + 1].iter().map(|(_, l)| *l).collect();
-            crate::properties_ui::show(ui, text, &raw, extras.properties, vault, rel, &mut out);
+            crate::properties_ui::show(ui, text, &raw, (extras.properties, if extras.card_lines == 0 { crate::config::DEFAULT_CARD_LINES } else { extras.card_lines }), vault, rel, &mut out);
             ui.add_space(8.0);
             i = end + 2;
         }
@@ -1883,8 +1885,16 @@ mod tests {
             let mut out = ctx.run_ui(raw, |ui| {
                 egui::ScrollArea::vertical().show(ui, |ui| {
                     // the target is asked for in the first frame only, as the app does
-                    let e =
-                        Extras { numbers: extras.numbers.clone(), scroll_to: extras.scroll_to.filter(|_| n == 0), properties: extras.properties, folds: None, thesis: extras.thesis.clone(), formula_menu: extras.formula_menu, nested: None };
+                    let e = Extras {
+                        numbers: extras.numbers.clone(),
+                        scroll_to: extras.scroll_to.filter(|_| n == 0),
+                        properties: extras.properties,
+                        card_lines: extras.card_lines,
+                        folds: None,
+                        thesis: extras.thesis.clone(),
+                        formula_menu: extras.formula_menu,
+                        nested: None,
+                    };
                     action = show(ui, text, v, Path::new("Start here.md"), &mut Caches { scenes: &mut scenes, media: &media }, (15.0, true), &e);
                 });
             });
