@@ -55,6 +55,15 @@ impl PropertiesView {
     }
 }
 
+/// How many lines the card of the properties shows before it is clipped or scrolls (CFG-088).
+pub const DEFAULT_CARD_LINES: usize = 8;
+/// The fewest and the most lines the setting takes.
+pub const CARD_LINES_RANGE: std::ops::RangeInclusive<usize> = 3..=40;
+
+fn card_lines() -> usize {
+    DEFAULT_CARD_LINES
+}
+
 fn folded() -> PropertiesView {
     PropertiesView::Folded
 }
@@ -352,6 +361,10 @@ pub struct Config {
     /// How the reading view shows the properties of a note (CFG-050); a card by default.
     #[serde(default)]
     pub properties_in_reader: PropertiesView,
+    /// The most lines of text the card of the properties is high before it is clipped (editor) or scrolls
+    /// (editor and reading view), 3 to 40 (CFG-088, EDIT-084).
+    #[serde(default = "card_lines")]
+    pub properties_card_lines: usize,
     /// Number the headings of a note: `#` and deeper, as 1, 1.1, 1.2 (LINK-014, CFG-042).
     pub numbered_headings: bool,
     /// Name new notes `YYMMDD_<name>` with today's date (VAULT-025, CFG-043).
@@ -522,6 +535,7 @@ impl Default for Config {
             line_numbers: true,
             properties_in_editor: PropertiesView::Folded,
             properties_in_reader: PropertiesView::Card,
+            properties_card_lines: DEFAULT_CARD_LINES,
             numbered_headings: true,
             date_prefix_new_notes: true,
             format_toolbar: true,
@@ -860,7 +874,7 @@ mod tests {
         assert_eq!(Config::load().0.fonts, c.fonts);
     }
 
-    // spec: CFG-001, CFG-083, CFG-042, CFG-043, CFG-050, CFG-053, EDIT-016, EDIT-017, EDIT-018, EDIT-026, EDIT-030
+    // spec: CFG-001, CFG-083, CFG-088, CFG-042, CFG-043, CFG-050, CFG-053, EDIT-016, EDIT-017, EDIT-018, EDIT-026, EDIT-030
     #[test]
     fn old_config_files_still_load() {
         let (c, newer) = crate::vault_state::parse::<Config>(br#"{"vault": "/tmp/v"}"#).unwrap();
@@ -878,6 +892,7 @@ mod tests {
         assert!(!c.numbered_headings);
         // spec: CFG-050, CFG-053
         assert_eq!((c.properties_in_editor, c.properties_in_reader), (PropertiesView::Folded, PropertiesView::Card));
+        assert_eq!(c.properties_card_lines, DEFAULT_CARD_LINES, "a file without the key gets the default (CFG-088)");
         let c: Config = serde_json::from_str(r#"{"properties_in_editor": "Raw", "properties_in_reader": "Folded"}"#).unwrap();
         let back: Config = serde_json::from_str(&serde_json::to_string(&c).unwrap()).unwrap();
         assert_eq!((back.properties_in_editor, back.properties_in_reader), (PropertiesView::Raw, PropertiesView::Folded));

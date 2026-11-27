@@ -14,6 +14,15 @@ impl ShaleApp {
         changed |= anchor(ui, "appearance.dark_canvas", |ui| crate::clickable::pointer(ui.checkbox(&mut self.cfg.dark_canvas, "Dark drawing canvas")).changed());
         changed |= anchor(ui, "appearance.properties_editor", |ui| properties_combo(ui, "Properties in the editor", "properties-editor", &mut self.cfg.properties_in_editor));
         changed |= anchor(ui, "appearance.properties_reader", |ui| properties_combo(ui, "Properties in the reading view", "properties-reader", &mut self.cfg.properties_in_reader));
+        changed |= anchor(ui, "appearance.properties_card_lines", |ui| {
+            ui.horizontal(|ui| {
+                ui.label("Longest properties card (lines)");
+                ui.add(egui::Slider::new(&mut self.cfg.properties_card_lines, crate::config::CARD_LINES_RANGE))
+                    .on_hover_text("A card of the properties with more lines is clipped in the editor (its marker shows all of it) and scrolls in the reading view")
+                    .changed()
+            })
+            .inner
+        });
         changed |=
             anchor(ui, "appearance.inline_images", |ui| crate::clickable::pointer(ui.checkbox(&mut self.cfg.inline_images, "Show embedded images and players inside the editor (the link text appears while the cursor is on it)")).changed());
         changed |= anchor(ui, "appearance.play_button", |ui| {

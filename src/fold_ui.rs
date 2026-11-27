@@ -501,7 +501,7 @@ impl FoldUi {
                         }
                         let mut child = ui.new_child(egui::UiBuilder::new().id_salt("fold-card").max_rect(rect));
                         child.set_clip_rect(clip.intersect(rect));
-                        crate::properties_ui::card(&mut child, text, vault, rel, &mut action);
+                        crate::properties_ui::card(&mut child, text, vault, rel, (cb.shown < cb.full).then_some(cb.shown), &mut action);
                         resp.clicked()
                     }
                     None => {

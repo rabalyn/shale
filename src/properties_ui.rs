@@ -36,7 +36,8 @@ fn card_body(ui: &mut Ui, c: &Card, vault: &Vault, rel: &Path, out: &mut Option<
 }
 
 /// Draw the front matter of `text`; `raw` are its property lines (between the two `---`).
-pub fn show(ui: &mut Ui, text: &str, raw: &[&str], view: PropertiesView, vault: &Vault, rel: &Path, out: &mut Option<ReaderAction>) {
+/// `look` is the view and the most lines a card of the reading view is high before it scrolls (CFG-088).
+pub fn show(ui: &mut Ui, text: &str, raw: &[&str], (view, lines): (PropertiesView, usize), vault: &Vault, rel: &Path, out: &mut Option<ReaderAction>) {
     let card = Card::parse(text);
     let view = if card.is_none() { PropertiesView::Raw } else { view };
     boxed(ui, |ui| {
@@ -52,7 +53,7 @@ pub fn show(ui: &mut Ui, text: &str, raw: &[&str], view: PropertiesView, vault: 
                 });
             }
             (PropertiesView::Card, Some(c)) => {
-                card_body(ui, c, vault, rel, out);
+                scrolling(ui, Some(clip_height(ui, lines) - 16.0), rel, |ui| card_body(ui, c, vault, rel, out));
                 ui.horizontal(|ui| {
                     toggled = toggle(ui, open);
                     ui.label(RichText::new("All properties").small().color(theme::palette().muted));
@@ -72,10 +73,25 @@ pub fn show(ui: &mut Ui, text: &str, raw: &[&str], view: PropertiesView, vault: 
 /// The card of the front matter of `text` alone, as the editor draws it for a folded front matter
 /// (EDIT-081): the same body as in [`show`] without the "All properties" toggle. False, and nothing
 /// drawn, when the front matter has no property and so no card.
-pub fn card(ui: &mut Ui, text: &str, vault: &Vault, rel: &Path, out: &mut Option<ReaderAction>) -> bool {
+/// A card higher than `max` (its whole height with the box's margins) scrolls inside it (EDIT-084, CFG-088).
+pub fn card(ui: &mut Ui, text: &str, vault: &Vault, rel: &Path, max: Option<f32>, out: &mut Option<ReaderAction>) -> bool {
     let Some(c) = Card::parse(text) else { return false };
-    boxed(ui, |ui| card_body(ui, &c, vault, rel, out));
+    boxed(ui, |ui| scrolling(ui, max.map(|m| m - 16.0), rel, |ui| card_body(ui, &c, vault, rel, out)));
     true
+}
+
+/// `add` in a scroll area that is at most `max` high (none: not in one). Only down and up: the rows wrap, so
+/// a long list value stays readable.
+fn scrolling(ui: &mut Ui, max: Option<f32>, rel: &Path, add: impl FnOnce(&mut Ui)) {
+    match max {
+        Some(h) => {
+            egui::ScrollArea::vertical().id_salt(("card-scroll", rel)).max_height(h).auto_shrink([false, true]).show(ui, |ui| {
+                ui.set_width(ui.available_width());
+                add(ui);
+            });
+        }
+        None => add(ui),
+    }
 }
 
 /// How high [`card`] is when it is `width` wide: a sizing pass in an invisible child of `ui` that
@@ -83,14 +99,13 @@ pub fn card(ui: &mut Ui, text: &str, vault: &Vault, rel: &Path, out: &mut Option
 pub fn card_height(ui: &mut Ui, text: &str, vault: &Vault, rel: &Path, width: f32) -> Option<f32> {
     let rect = egui::Rect::from_min_size(ui.max_rect().min, egui::vec2(width, 10_000.0));
     let mut child = ui.new_child(egui::UiBuilder::new().id_salt("card-height").max_rect(rect).sizing_pass().invisible());
-    card(&mut child, text, vault, rel, &mut None).then(|| child.min_rect().height())
+    card(&mut child, text, vault, rel, None, &mut None).then(|| child.min_rect().height())
 }
 
-/// How many lines of the card show before it is clipped (EDIT-084). #789 makes it a setting.
-pub const CARD_LINES: usize = 6;
-
-/// The height of a card of `lines` lines of text: the rows with the gaps between them and the box's margins.
+/// The height of a card of `lines` lines of text (the setting `properties_card_lines`, CFG-088, kept in
+/// its range): the rows with the gaps between them and the box's margins.
 pub fn clip_height(ui: &Ui, lines: usize) -> f32 {
+    let lines = lines.clamp(*crate::config::CARD_LINES_RANGE.start(), *crate::config::CARD_LINES_RANGE.end());
     let row = ui.text_style_height(&egui::TextStyle::Body) + ui.spacing().item_spacing.y;
     lines as f32 * row + 16.0
 }

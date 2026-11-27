@@ -61,7 +61,7 @@ keys, `gg`, Ctrl+Home), and the properties open as raw, editable lines; when the
 again, whoever opened them: the raw lines are for editing, the line or the card is what the note shows. **Settings → Appearance →
 Properties in the editor** is `Folded` (the default: the one line), `Card` (the folded properties are drawn as the same
 card as in the reading view, a mail header for a mail, the time and place for an event, and so on; a click on the card
-opens the lines, and a person with a note or a date in it works as in the reading view; a card with many properties is cut off after a few lines, and the ▸ / ▾ marker left of it switches between the short card and the whole one) or `Raw`, which opens a note
+opens the lines, and a person with a note or a date in it works as in the reading view; a card with many properties is cut off after the number of lines of **Longest properties card** (8 by default) and scrolls inside that height, and the ▸ / ▾ marker left of it switches between the short card and the whole one) or `Raw`, which opens a note
 with its properties unfolded.
 
 ### Created, modified and priority
