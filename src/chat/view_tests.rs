@@ -28,6 +28,8 @@ struct H {
     chat: Option<ChatRef>,
     text: Vec<String>,
     dir: test_dir::TestDir,
+    /// the width of the window
+    width: f32,
     /// the last text a frame put on the clipboard
     copied: Option<String>,
 }
@@ -41,7 +43,7 @@ impl H {
         st.set_ctx(&ctx);
         st.demo_delay = delay;
         st.sync_accounts(&entries);
-        H { ctx, t: 0.0, st, entries, chat, text: vec![], dir, copied: None }
+        H { ctx, t: 0.0, st, entries, chat, text: vec![], dir, copied: None, width: 1100.0 }
     }
 
     fn demo(tag: &str, room: Option<&str>) -> H {
@@ -59,13 +61,13 @@ impl H {
         st.set_ctx(&ctx);
         let e = st.accounts[0].entry.clone();
         let chat = Some(ChatRef { account: e.id.clone(), room: "!a".into() });
-        (H { ctx, t: 0.0, st, entries: vec![e], chat, text: vec![], dir, copied: None }, script)
+        (H { ctx, t: 0.0, st, entries: vec![e], chat, text: vec![], dir, copied: None, width: 1100.0 }, script)
     }
 
     fn frame(&mut self, events: Vec<Event>) -> Vec<Ask> {
         self.t += 0.05;
         self.st.poll();
-        let raw = RawInput { screen_rect: Some(Rect::from_min_size(Pos2::ZERO, Vec2::new(1100.0, 4000.0))), time: Some(self.t), events, ..Default::default() };
+        let raw = RawInput { screen_rect: Some(Rect::from_min_size(Pos2::ZERO, Vec2::new(self.width, 4000.0))), time: Some(self.t), events, ..Default::default() };
         let tab = TabCtx { chat: self.chat.clone() };
         let mut asks = vec![];
         let mut out = self.ctx.run_ui(raw, |ui| {
@@ -740,4 +742,27 @@ fn chat_161_save_to_vault_on_a_selected_message_saves_the_selection_and_on_anoth
     assert!(h.has("Save only this message to vault"), "{:?}", h.text);
     let asks = h.click(&format!("menu-save:{outside}"));
     assert!(asks.iter().any(|k| matches!(k, Ask::Archive(Request { what: What::Range { from, to }, .. }) if *from == outside && *to == outside)), "{asks:?}");
+}
+
+// spec: CHAT-162
+#[test]
+fn chat_162_with_a_thread_open_in_a_narrow_window_the_timeline_keeps_its_own_column() {
+    let mut h = H::demo("chat-narrow", Some(DEV));
+    h.width = 720.0;
+    h.settle("the thread root", |h| h.rect(&format!("thread:{THREAD_ROOT}")).is_some());
+    h.settle_pictures();
+    h.click_until(&format!("thread:{THREAD_ROOT}"), PointerButton::Primary, Modifiers::NONE, |h| !h.st.open_threads.is_empty());
+    h.settle("the replies", |h| h.has("Please also look at the cache keys."));
+    let panel_left = h.rect("thread-close").unwrap().left();
+    let list_right = h.rect("rooms-filter").unwrap().right();
+    assert!(list_right < panel_left, "the list is left of the thread");
+    let ids: Vec<String> = h.st.timeline(&h.entries[0].id, &TimelineId::room(DEV)).unwrap().events().map(|e| e.event_id.clone()).collect();
+    let rects: Vec<(String, Rect)> = h.st.rects.iter().filter_map(|(k, r)| k.strip_prefix("item:").filter(|id| *id != THREAD_ROOT && ids.iter().any(|i| i == id)).map(|id| (id.to_string(), *r))).collect();
+    assert!(rects.len() > 5, "the room's items are drawn: {}", rects.len());
+    for (id, r) in rects {
+        assert!(r.right() <= panel_left + 1.0 && r.left() >= list_right, "{id} is inside the timeline column ({list_right}..{panel_left}): {r:?}");
+    }
+    // the column keeps a usable width: the room's header and the thread share what the list leaves
+    let timeline = panel_left - list_right;
+    assert!(timeline >= 180.0, "{timeline}");
 }

@@ -238,7 +238,8 @@ fn picture(ui: &mut Ui, cx: &mut Cx, a: &Attachment) {
     let pal = theme::palette();
     let key = a.thumbnail.clone().unwrap_or_else(|| a.source.clone());
     let (w, h) = if a.width > 0 && a.height > 0 { (a.width as f32, a.height as f32) } else { (PIC_W, PIC_H * 0.6) };
-    let scale = (PIC_W / w).min(PIC_H / h).min(1.0);
+    // (also no wider than the column it is in: a narrow window or a thread beside the room, CHAT-162)
+    let scale = (PIC_W / w).min(PIC_H / h).min(ui.available_width().max(40.0) / w).min(1.0);
     let size = Vec2::new(w * scale, h * scale);
     match cx.media(&key) {
         MediaState::Ready => match cx.media.texture(ui.ctx(), cx.account, &key) {

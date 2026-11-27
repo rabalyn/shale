@@ -73,13 +73,20 @@ pub fn show(ui: &mut Ui, st: &mut ChatState, entries: &[ChatAccountEntry], tab: 
         no_account(ui, st, &mut asks);
     } else {
         // the room list on the left, the chosen room on the right (CHAT-162)
-        rooms_panel(ui, st, entries, shown, &mut asks);
-        let frame = egui::Frame::new().inner_margin(egui::Margin { left: 8, ..Default::default() });
-        // the thread is a panel of the view, next to the list: the room is what is left
-        let side = shown.map(|c| thread_panel(ui, st, c));
-        egui::CentralPanel::default().frame(frame).show(ui, |ui| match (shown, side) {
-            (Some(chat), Some(side)) => room_view(ui, st, entries, chat, &mut asks, side),
-            _ => none_chosen(ui, st, chat),
+        let width = ui.available_width();
+        rooms_panel(ui, st, entries, shown, width, &mut asks);
+        // the thread is a panel of the view, next to the list: the room is what is left of both
+        let side = shown.map(|c| thread_panel(ui, st, c, width));
+        let mut rect = ui.available_rect_before_wrap();
+        // (a panel on the right only moves the cursor's edge, the room must not reach under it)
+        rect.max.x = ui.cursor().max.x.min(rect.max.x);
+        rect.min.x = (rect.min.x + 8.0).min(rect.max.x);
+        ui.scope_builder(egui::UiBuilder::new().max_rect(rect), |ui| {
+            ui.set_clip_rect(rect.intersect(ui.clip_rect()));
+            match (shown, side) {
+                (Some(chat), Some(side)) => room_view(ui, st, entries, chat, &mut asks, side),
+                _ => none_chosen(ui, st, chat),
+            }
         });
     }
     if let Some((account, typed, then, aui::PromptAsk::Allow)) = aui::prompt(ui.ctx(), st, entries) {
@@ -118,8 +125,9 @@ fn none_chosen(ui: &mut Ui, st: &ChatState, gone: Option<&ChatRef>) {
 
 /// The rooms of every account, with the filter above (CHAT-160); a click shows the room in this view.
 /// `/` focuses the filter while nothing else has the keyboard.
-fn rooms_panel(ui: &mut Ui, st: &mut ChatState, entries: &[ChatAccountEntry], shown: Option<&ChatRef>, asks: &mut Vec<Ask>) {
-    egui::Panel::left("chat-rooms").resizable(true).default_size(260.0).size_range(180.0..=480.0).show(ui, |ui| {
+fn rooms_panel(ui: &mut Ui, st: &mut ChatState, entries: &[ChatAccountEntry], shown: Option<&ChatRef>, width: f32, asks: &mut Vec<Ask>) {
+    // a quarter of the view, never more than 30 %: the room keeps its width
+    egui::Panel::left("chat-rooms").resizable(true).default_size((width * 0.25).clamp(150.0, 280.0)).size_range(150.0..=(width * 0.3).max(150.0)).show(ui, |ui| {
         let id = egui::Id::unique("chat-room-filter");
         if ui.memory(|m| m.focused().is_none()) && ui.input_mut(|i| i.consume_key(egui::Modifiers::NONE, egui::Key::Slash)) {
             // the key's own text must not land in the field
@@ -155,13 +163,14 @@ struct Side {
 
 /// The thread beside the room: a panel of the whole view (drawn before the room's own space, which
 /// is what is left of it), when the room has a thread open.
-fn thread_panel(ui: &mut Ui, st: &mut ChatState, chat: &ChatRef) -> Side {
+fn thread_panel(ui: &mut Ui, st: &mut ChatState, chat: &ChatRef, width: f32) -> Side {
     st.open_room(&chat.account, &chat.room);
     let mut side = Side::default();
     let Some(root) = st.open_threads.get(&(chat.account.clone(), chat.room.clone())).cloned() else { return side };
     let no_ids = HashSet::new();
     let id = TimelineId::thread(&chat.room, &root);
-    egui::Panel::right("chat-thread").resizable(true).default_size(340.0).size_range(240.0..=640.0).show(ui, |ui| {
+    // about a third of the view at first, never more than half of it
+    egui::Panel::right("chat-thread").resizable(true).default_size((width * 0.33).clamp(220.0, 420.0)).size_range(200.0..=(width * 0.5).max(200.0)).show(ui, |ui| {
         ui.horizontal(|ui| {
             ui.label(RichText::new("Thread").strong());
             let close = crate::clickable::pointer(ui.small_button("Close"));
@@ -188,7 +197,7 @@ fn room_view(ui: &mut Ui, st: &mut ChatState, entries: &[ChatAccountEntry], chat
     let id = TimelineId::room(&chat.room);
     if let Some(a) = find(&st.accounts, &chat.account) {
         if let Some(r) = a.rooms.get(&chat.room) {
-            ui.horizontal(|ui| {
+            ui.horizontal_wrapped(|ui| {
                 ui.label(RichText::new(&r.name).size(18.0).strong());
                 if r.encrypted {
                     ui.label(RichText::new("Encrypted").size(12.0).color(theme::palette().faint)).on_hover_text("End-to-end encrypted");
