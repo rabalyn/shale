@@ -715,7 +715,7 @@ impl ShaleApp {
             Modal::Picker(p) => {
                 let rendered = self.search_rendered();
                 if let Some(v) = &self.vault {
-                    let data = crate::search_all::Ctx { vault: v, mail: self.mail.index(), posts: &self.social.index };
+                    let data = crate::search_all::Ctx { vault: v, mail: self.mail.index(), posts: &self.social.index, chat: Some(&self.chat) };
                     let out = crate::picker::show(&ctx, p, &data, &mut self.search_worker, &self.keymap, &mut self.cfg.search, rendered);
                     if out.save {
                         self.save_config();

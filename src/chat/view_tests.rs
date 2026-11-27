@@ -28,6 +28,8 @@ struct H {
     chat: Option<ChatRef>,
     text: Vec<String>,
     dir: test_dir::TestDir,
+    /// the width of the window
+    width: f32,
     /// the last text a frame put on the clipboard
     copied: Option<String>,
 }
@@ -42,7 +44,7 @@ impl H {
         st.set_ctx(&ctx);
         st.demo_delay = delay;
         st.sync_accounts(&entries);
-        H { ctx, t: 0.0, st, entries, chat, text: vec![], dir, copied: None }
+        H { ctx, t: 0.0, st, entries, chat, text: vec![], dir, copied: None, width: 1100.0 }
     }
 
     fn demo(tag: &str, room: Option<&str>) -> H {
@@ -61,13 +63,13 @@ impl H {
         st.set_ctx(&ctx);
         let e = st.accounts[0].entry.clone();
         let chat = Some(ChatRef { account: e.id.clone(), room: "!a".into() });
-        (H { ctx, t: 0.0, st, entries: vec![e], chat, text: vec![], dir, copied: None }, script)
+        (H { ctx, t: 0.0, st, entries: vec![e], chat, text: vec![], dir, copied: None, width: 1100.0 }, script)
     }
 
     fn frame(&mut self, events: Vec<Event>) -> Vec<Ask> {
         self.t += 0.05;
         self.st.poll();
-        let raw = RawInput { screen_rect: Some(Rect::from_min_size(Pos2::ZERO, Vec2::new(1100.0, 4000.0))), time: Some(self.t), events, ..Default::default() };
+        let raw = RawInput { screen_rect: Some(Rect::from_min_size(Pos2::ZERO, Vec2::new(self.width, 4000.0))), time: Some(self.t), events, ..Default::default() };
         let tab = TabCtx { chat: self.chat.clone() };
         let mut asks = vec![];
         let mut out = self.ctx.run_ui(raw, |ui| {
@@ -593,6 +595,304 @@ fn chat_414_a_right_click_on_the_text_of_a_message_opens_its_menu_and_copy_text_
     assert!(h.rect(&format!("menu-copy:{a}")).is_some(), "the menu opened: {:?}", h.text);
     h.click(&format!("menu-copy:{a}"));
     assert_eq!(h.copied.as_deref(), Some("Back from lunch."));
+}
+
+fn many_rooms(s: &Script, n: usize) {
+    let mut rooms: Vec<RoomSummary> = (0..n).map(|i| super::rooms::room(&format!("!r{i:03}"), &format!("Room {i:03}"), RoomKind::Room, 1000 - i as i64)).collect();
+    rooms.push(super::rooms::room("!cafe", "Café Plaudern", RoomKind::Room, 1));
+    s.push(ChatUpdate::Rooms(vec![RoomDiff::Reset(rooms)]));
+}
+
+fn key(k: egui::Key) -> Event {
+    Event::Key { key: k, physical_key: Some(k), pressed: true, repeat: false, modifiers: Modifiers::NONE }
+}
+
+fn wheel(dy: f32) -> Event {
+    Event::MouseWheel { unit: egui::MouseWheelUnit::Line, delta: Vec2::new(0.0, dy), modifiers: Modifiers::NONE, phase: egui::TouchPhase::Move, source: egui::MouseWheelSource::Wheel }
+}
+
+// spec: CHAT-160
+#[test]
+fn chat_160_the_room_list_of_a_big_account_scrolls() {
+    let (mut h, s) = H::scripted("chat-scroll");
+    h.chat = None;
+    many_rooms(&s, 300);
+    h.frame(vec![]);
+    h.frame(vec![]);
+    let (first, last) = ("room:!r000", "room:!cafe");
+    let (top0, last0) = (h.rect(first).unwrap().top(), h.rect(last).unwrap().top());
+    assert!(last0 > 4000.0, "the end of 300 rooms is below the window: {last0}");
+    // the wheel over the list moves it
+    h.frame(vec![Event::PointerMoved(Pos2::new(100.0, 300.0))]);
+    for _ in 0..30 {
+        h.frame(vec![wheel(-40.0)]);
+    }
+    let (top1, last1) = (h.rect(first).unwrap().top(), h.rect(last).unwrap().top());
+    assert!(top1 < top0 - 500.0 && last1 < last0 - 500.0, "scrolled: {top0} -> {top1}, {last0} -> {last1}");
+}
+
+// spec: CHAT-160
+#[test]
+fn chat_160_the_filter_narrows_the_rooms_by_name_ignoring_case_and_accents_escape_clears_it_and_slash_focuses_it() {
+    let (mut h, s) = H::scripted("chat-filter");
+    h.chat = None;
+    many_rooms(&s, 40);
+    h.frame(vec![]);
+    h.frame(vec![]);
+    assert!(h.rect("room:!r007").is_some() && h.rect("room:!cafe").is_some());
+    // nothing has the keyboard: "/" goes to the filter and is not typed into it
+    h.frame(vec![key(egui::Key::Slash), Event::Text("/".into())]);
+    h.frame(vec![Event::Text("CAFE".into())]);
+    h.frame(vec![]);
+    assert_eq!(h.st.view.filter, "CAFE");
+    assert!(h.rect("room:!cafe").is_some() && h.rect("room:!r007").is_none(), "{:?}", h.text);
+    assert!(h.has("# Café Plaudern"));
+    // a name that matches several, a name that matches none
+    h.st.view.filter = "room 03".into();
+    h.frame(vec![]);
+    assert!(h.rect("room:!r030").is_some() && h.rect("room:!r039").is_some() && h.rect("room:!r007").is_none() && h.rect("room:!cafe").is_none());
+    h.st.view.filter = "zzz".into();
+    h.frame(vec![]);
+    assert!(h.has("No room matches."), "{:?}", h.text);
+    // Escape in the field clears it
+    h.click("rooms-filter");
+    h.frame(vec![key(egui::Key::Escape)]);
+    h.frame(vec![]);
+    assert_eq!(h.st.view.filter, "");
+    assert!(h.rect("room:!r007").is_some());
+    // a click on a found room opens it, like without the filter
+    h.st.view.filter = "cafe".into();
+    h.frame(vec![]);
+    let asks = h.click("room:!cafe");
+    assert_eq!(asks, [Ask::Open { chat: ChatRef { account: h.entries[0].id.clone(), room: "!cafe".into() }, new_tab: false }]);
+}
+
+// spec: CHAT-160
+#[test]
+fn chat_160_the_sidebar_pane_has_the_same_filter_and_scrolls() {
+    let ctx = egui::Context::default();
+    crate::theme::install_fonts(&ctx);
+    let (mut st, s) = super::state::testing::state_with("ada");
+    st.set_ctx(&ctx);
+    let entries = [st.accounts[0].entry.clone()];
+    let mut rooms: Vec<RoomSummary> = (0..200).map(|i| super::rooms::room(&format!("!r{i:03}"), &format!("Room {i:03}"), RoomKind::Room, 1000 - i as i64)).collect();
+    rooms.push(super::rooms::room("!ben", "Bénédicte", RoomKind::Direct, 1));
+    s.push(ChatUpdate::Rooms(vec![RoomDiff::Reset(rooms)]));
+    st.poll();
+    let (mut pane, mut t) = (ChatPane::default(), 0.0);
+    pane_frame(&ctx, &mut t, &mut pane, &st, &entries, vec![]);
+    let rect = |pane: &ChatPane, k: &str| pane.rects.iter().find(|r| r.0 == k).map(|r| r.1);
+    let (before, end) = (rect(&pane, "room:!r000").unwrap().top(), rect(&pane, "room:!r199").unwrap().top());
+    assert!(end > 900.0, "the end is below the pane: {end}");
+    pane_frame(&ctx, &mut t, &mut pane, &st, &entries, vec![Event::PointerMoved(Pos2::new(100.0, 400.0))]);
+    for _ in 0..20 {
+        pane_frame(&ctx, &mut t, &mut pane, &st, &entries, vec![wheel(-40.0)]);
+    }
+    assert!(rect(&pane, "room:!r000").unwrap().top() < before - 500.0, "the pane scrolled");
+    // the filter
+    pane.filter = "BENEDICTE".into();
+    pane_frame(&ctx, &mut t, &mut pane, &st, &entries, vec![]);
+    let (_, text) = pane_frame(&ctx, &mut t, &mut pane, &st, &entries, vec![]);
+    assert!(text.iter().any(|s| s == "@ Bénédicte") && rect(&pane, "room:!r000").is_none(), "{text:?}");
+    assert!(rect(&pane, "chatpane:filter").is_some());
+}
+
+// spec: CHAT-162
+#[test]
+fn chat_162_the_view_shows_the_room_list_and_the_chosen_room_and_a_click_switches_the_room() {
+    let mut h = H::demo("chat-layout", Some(DEV));
+    h.settle("the room and the list", |h| h.has("Merged. The release candidate is on its way.") && h.has("Direct messages"));
+    assert!(h.has("# Development") && h.has("# Design") && h.has("Development"), "the list and the room side by side: {:?}", h.text);
+    let (list, timeline) = (h.rect(&format!("room:{DEV}")).unwrap(), h.rect_starting("item:").unwrap());
+    assert!(list.right() < timeline.left(), "the list is left of the timeline: {list:?} {timeline:?}");
+    // a click on another room asks to show it in this view; Shift asks for a tab of its own
+    let other = h.st.accounts[0].rooms.tree("").iter().flat_map(|g| g.rooms.clone()).find(|r| r != DEV).unwrap();
+    let account = h.entries[0].id.clone();
+    let asks = h.click(&format!("room:{other}"));
+    assert_eq!(asks, [Ask::Open { chat: ChatRef { account: account.clone(), room: other.clone() }, new_tab: false }]);
+    let asks = h.click_with(&format!("room:{other}"), PointerButton::Primary, Modifiers::SHIFT);
+    assert_eq!(asks, [Ask::Open { chat: ChatRef { account, room: other.clone() }, new_tab: true }]);
+    // the window switches the tab's room: the view then shows that room
+    h.chat = Some(ChatRef { account: h.entries[0].id.clone(), room: other.clone() });
+    h.settle("the other room", |h| !h.has("Merged. The release candidate is on its way.") && h.rect(&format!("room:{DEV}")).is_some());
+    // no room chosen
+    h.chat = None;
+    h.frame(vec![]);
+    assert!(h.has("Choose a room.") && h.rect(&format!("room:{DEV}")).is_some());
+}
+
+// spec: CHAT-161
+#[test]
+fn chat_161_save_to_vault_on_a_selected_message_saves_the_selection_and_on_another_only_that_message() {
+    use super::archive::state::{Request, What};
+    let mut h = H::demo("chat-save-selection", Some(DEV));
+    h.settle("the last message", |h| h.has("Merged. The release candidate is on its way."));
+    h.settle_pictures();
+    let tl = TimelineId::room(DEV);
+    let (a, b, outside) = (h.event_id(&tl, said("Back from lunch")), h.event_id(&tl, said("Merged")), h.event_id(&tl, said("Standup is at")));
+    let chat = h.chat.clone().unwrap();
+    h.click_until(&format!("item:{a}"), PointerButton::Primary, Modifiers::SHIFT, |h| h.st.archive.selection.contains_key(&chat));
+    h.click_until(&format!("item:{b}"), PointerButton::Primary, Modifiers::SHIFT, |h| h.st.archive.selection.get(&chat).is_some_and(|s| s.to.is_some()));
+    h.settle("the bar", |h| h.has("2 messages selected"));
+    // inside the selection: the entry names it and saves the range
+    h.click_until(&format!("item:{b}"), PointerButton::Secondary, Modifiers::NONE, |h| h.rect(&format!("menu-save:{b}")).is_some());
+    assert!(h.has("Save 2 selected messages to vault"), "{:?}", h.text);
+    let asks = h.click(&format!("menu-save:{b}"));
+    assert!(asks.iter().any(|k| matches!(k, Ask::Archive(Request { what: What::Range { from, to }, in_thread: None, .. }) if *from == a && *to == b)), "{asks:?}");
+    // outside it: that message alone, and the entry says so
+    h.click_until(&format!("item:{outside}"), PointerButton::Secondary, Modifiers::NONE, |h| h.rect(&format!("menu-save:{outside}")).is_some());
+    assert!(h.has("Save only this message to vault"), "{:?}", h.text);
+    let asks = h.click(&format!("menu-save:{outside}"));
+    assert!(asks.iter().any(|k| matches!(k, Ask::Archive(Request { what: What::Range { from, to }, .. }) if *from == outside && *to == outside)), "{asks:?}");
+}
+
+// spec: CHAT-162
+#[test]
+fn chat_162_with_a_thread_open_in_a_narrow_window_the_timeline_keeps_its_own_column() {
+    let mut h = H::demo("chat-narrow", Some(DEV));
+    h.width = 720.0;
+    h.settle("the thread root", |h| h.rect(&format!("thread:{THREAD_ROOT}")).is_some());
+    h.settle_pictures();
+    h.click_until(&format!("thread:{THREAD_ROOT}"), PointerButton::Primary, Modifiers::NONE, |h| !h.st.open_threads.is_empty());
+    h.settle("the replies", |h| h.has("Please also look at the cache keys."));
+    let panel_left = h.rect("thread-close").unwrap().left();
+    let list_right = h.rect("rooms-filter").unwrap().right();
+    assert!(list_right < panel_left, "the list is left of the thread");
+    let ids: Vec<String> = h.st.timeline(&h.entries[0].id, &TimelineId::room(DEV)).unwrap().events().map(|e| e.event_id.clone()).collect();
+    let rects: Vec<(String, Rect)> = h.st.rects.iter().filter_map(|(k, r)| k.strip_prefix("item:").filter(|id| *id != THREAD_ROOT && ids.iter().any(|i| i == id)).map(|id| (id.to_string(), *r))).collect();
+    assert!(rects.len() > 5, "the room's items are drawn: {}", rects.len());
+    for (id, r) in rects {
+        assert!(r.right() <= panel_left + 1.0 && r.left() >= list_right, "{id} is inside the timeline column ({list_right}..{panel_left}): {r:?}");
+    }
+    // the column keeps a usable width: the room's header and the thread share what the list leaves
+    let timeline = panel_left - list_right;
+    assert!(timeline >= 180.0, "{timeline}");
+}
+
+fn jump_chat(h: &H) -> ChatRef {
+    h.chat.clone().unwrap()
+}
+
+fn paginations(s: &Script) -> usize {
+    s.commands().iter().filter(|c| matches!(c, ChatCommand::Paginate(_))).count()
+}
+
+/// A scripted room `!a` with two messages and no older ones.
+fn scripted_room(tag: &str) -> (H, Script) {
+    let (mut h, s) = H::scripted(tag);
+    s.push(ChatUpdate::Rooms(vec![RoomDiff::Reset(vec![super::rooms::room("!a", "Room A", RoomKind::Room, 5)])]));
+    h.st.open_room(&h.entries[0].id, "!a");
+    s.push(ChatUpdate::Timeline { id: TimelineId::room("!a"), diffs: vec![TimelineDiff::Reset(vec![text_event("$5", 50, "five"), text_event("$6", 60, "six")])] });
+    s.push(ChatUpdate::Pagination { id: TimelineId::room("!a"), state: Pagination::Done });
+    h.frame(vec![]);
+    (h, s)
+}
+
+// spec: CHAT-419
+#[test]
+fn chat_419_a_message_of_the_loaded_timeline_is_scrolled_to_and_highlighted_and_the_highlight_fades() {
+    let (mut h, s) = scripted_room("chat-jump-loaded");
+    let (chat, key) = (jump_chat(&h), (h.entries[0].id.clone(), TimelineId::room("!a")));
+    h.st.jump_to(&chat, "$5", None);
+    h.frame(vec![]);
+    assert!(h.st.view.scroll_to.is_empty() && h.st.jumps.is_empty(), "the scroll was done in the frame that had the message");
+    let hl = h.st.view.highlight.clone().expect("highlighted");
+    assert_eq!((hl.key, hl.event.as_str()), (key, "$5"));
+    assert!(hl.since.is_some(), "the fade started when it was drawn");
+    assert_eq!(paginations(&s), 0, "nothing older was asked for");
+    assert!(h.st.messages.is_empty());
+    // it fades and goes
+    h.t += 10.0;
+    h.frame(vec![]);
+    assert!(h.st.view.highlight.is_none());
+    assert!(super::jump::highlight_strength(0.0) == 1.0 && super::jump::highlight_strength(2.0) < 1.0 && super::jump::highlight_strength(3.5) == 0.0);
+}
+
+// spec: CHAT-419
+#[test]
+fn chat_419_a_message_that_is_not_loaded_asks_for_older_pages_and_is_scrolled_to_when_it_arrives() {
+    let (mut h, s) = H::scripted("chat-jump-pages");
+    let tl = TimelineId::room("!a");
+    s.push(ChatUpdate::Rooms(vec![RoomDiff::Reset(vec![super::rooms::room("!a", "Room A", RoomKind::Room, 5)])]));
+    h.st.open_room(&h.entries[0].id, "!a");
+    s.push(ChatUpdate::Timeline { id: tl.clone(), diffs: vec![TimelineDiff::Reset(vec![text_event("$5", 50, "five"), text_event("$6", 60, "six")])] });
+    s.push(ChatUpdate::Pagination { id: tl.clone(), state: Pagination::Loading });
+    let chat = jump_chat(&h);
+    h.st.jump_to(&chat, "$1", None);
+    h.frame(vec![]);
+    assert_eq!(paginations(&s), 0, "a page is on its way");
+    s.push(ChatUpdate::Timeline { id: tl.clone(), diffs: vec![TimelineDiff::Prepend(vec![text_event("$3", 30, "three"), text_event("$4", 40, "four")])] });
+    s.push(ChatUpdate::Pagination { id: tl.clone(), state: Pagination::Idle });
+    h.frame(vec![]);
+    assert_eq!(paginations(&s), 1, "not in it: the next page is asked for");
+    assert!(h.st.view.highlight.is_none());
+    s.push(ChatUpdate::Timeline { id: tl.clone(), diffs: vec![TimelineDiff::Prepend(vec![text_event("$1", 10, "one"), text_event("$2", 20, "two")])] });
+    s.push(ChatUpdate::Pagination { id: tl, state: Pagination::Idle });
+    h.frame(vec![]);
+    h.frame(vec![]);
+    assert_eq!(h.st.view.highlight.as_ref().map(|x| x.event.as_str()), Some("$1"));
+    assert!(h.st.jumps.is_empty() && h.st.view.scroll_to.is_empty() && h.st.messages.is_empty());
+}
+
+// spec: CHAT-419
+#[test]
+fn chat_419_a_message_that_is_not_found_says_so_at_the_start_of_the_history_and_after_the_page_limit() {
+    // the start of the history
+    let (mut h, s) = scripted_room("chat-jump-start");
+    let chat = jump_chat(&h);
+    h.st.jump_to(&chat, "$nothing", None);
+    h.frame(vec![]);
+    assert_eq!(paginations(&s), 0);
+    assert_eq!(h.st.messages.len(), 1, "{:?}", h.st.messages);
+    assert!(h.st.messages[0].contains("not loaded") && h.st.jumps.is_empty() && h.st.view.highlight.is_none());
+    // a history that never ends: a bounded number of pages
+    let (mut h, s) = H::scripted("chat-jump-limit");
+    let tl = TimelineId::room("!a");
+    s.push(ChatUpdate::Rooms(vec![RoomDiff::Reset(vec![super::rooms::room("!a", "Room A", RoomKind::Room, 5)])]));
+    h.st.open_room(&h.entries[0].id, "!a");
+    s.push(ChatUpdate::Timeline { id: tl.clone(), diffs: vec![TimelineDiff::Reset(vec![text_event("$5", 50, "five")])] });
+    s.push(ChatUpdate::Pagination { id: tl.clone(), state: Pagination::Idle });
+    let chat = jump_chat(&h);
+    h.st.jump_to(&chat, "$nothing", None);
+    for n in 0..super::jump::MAX_PAGES + 3 {
+        h.frame(vec![]);
+        if !h.st.messages.is_empty() {
+            break;
+        }
+        s.push(ChatUpdate::Timeline { id: tl.clone(), diffs: vec![TimelineDiff::Prepend(vec![text_event(&format!("$p{n}"), 1, "older")])] });
+        s.push(ChatUpdate::Pagination { id: tl.clone(), state: Pagination::Idle });
+    }
+    // (the view itself asks for one more page at the top of a timeline that has none on its way)
+    let asked = paginations(&s);
+    assert!((super::jump::MAX_PAGES as usize..=super::jump::MAX_PAGES as usize + 1).contains(&asked), "{asked}");
+    assert!(h.st.messages.iter().any(|m| m.contains("not loaded")) && h.st.jumps.is_empty());
+}
+
+// spec: CHAT-419
+#[test]
+fn chat_419_a_reply_of_a_thread_opens_the_thread_and_scrolls_there_and_the_room_search_routes_through_it() {
+    let mut h = H::demo("chat-jump-thread", Some(DEV));
+    h.settle("the room", |h| h.has("Merged. The release candidate is on its way."));
+    assert!(h.st.open_threads.is_empty());
+    let chat = jump_chat(&h);
+    let reply = fake::FakeData::demo(1_800_000_000).events[DEV].iter().find(|e| e.thread_root.is_some()).unwrap().event_id.clone();
+    h.st.jump_to(&chat, &reply, Some(THREAD_ROOT));
+    assert_eq!(h.st.open_threads.get(&(chat.account.clone(), DEV.into())).map(String::as_str), Some(THREAD_ROOT));
+    h.settle("the highlight in the thread", |h| h.st.view.highlight.as_ref().is_some_and(|x| x.event == reply));
+    assert_eq!(h.st.view.highlight.as_ref().unwrap().key.1, TimelineId::thread(DEV, THREAD_ROOT));
+    assert!(h.st.view.scroll_to.is_empty());
+    // a hit of the room's own search: the same request, and the room is asked for
+    let mut h = H::demo("chat-jump-search", Some(DEV));
+    h.settle("the last message", |h| h.has("Merged. The release candidate is on its way."));
+    h.click("room-menu");
+    h.click("menu-search");
+    h.st.archive.search = "release candidate".into();
+    h.settle("a hit", |h| h.rect_starting("hit:").is_some());
+    let key = h.st.rects.iter().rev().find(|r| r.0.starts_with("hit:")).unwrap().0.clone();
+    let event = key.trim_start_matches("hit:").to_string();
+    let asks = h.click(&key);
+    assert!(asks.iter().any(|k| matches!(k, Ask::Open { chat, new_tab: false } if chat.room == DEV)), "{asks:?}");
+    h.settle("the message is highlighted", |h| h.st.view.highlight.as_ref().is_some_and(|x| x.event == event));
 }
 
 /// The seven pictures of a comparison, for the tests of the dialogs.

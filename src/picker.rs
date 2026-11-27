@@ -125,7 +125,7 @@ pub struct Picker {
     pub query: String,
     pub sel: usize,
     /// the list made for the query; made again when the typing has settled (NAV-024)
-    results: Results,
+    results: Box<Results>,
     /// the check of the text, made again only when the text changes (QUERY-013)
     check: Box<search_all::query::Cache>,
     /// the solo of the count buttons (NAV-052); the default selection is in the settings
@@ -137,7 +137,7 @@ pub struct Picker {
 
 impl Picker {
     pub fn new(source: Source) -> Picker {
-        Picker { source, query: String::new(), sel: 0, results: Results::default(), check: Default::default(), filter: Filter::default(), form: Default::default(), form_open: false }
+        Picker { source, query: String::new(), sel: 0, results: Box::default(), check: Default::default(), filter: Filter::default(), form: Default::default(), form_open: false }
     }
 
     /// Make the list for the query when it is not the one the list is for and either the source
@@ -311,7 +311,7 @@ pub fn show(ctx: &Context, p: &mut Picker, data: &Ctx, worker: &mut SearchWorker
             }
             let source_keys = if everything && !in_form { SourceKeys::take(ui, keymap) } else { SourceKeys { next: false, prev: false } };
             let prefixed = cfg.prefixes().parse(&f.p.query).prefix.is_some();
-            let available = Bar::available(data.mail.is_some());
+            let available = Bar::available(data.mail.is_some(), data.chat_open());
             if !prefixed && (source_keys.next || source_keys.prev) {
                 f.p.filter.step(source_keys.next, &available);
             }
@@ -329,7 +329,7 @@ pub fn show(ctx: &Context, p: &mut Picker, data: &Ctx, worker: &mut SearchWorker
             theme::prose(ui, RichText::new(hint).color(theme::palette().muted).size(11.5));
             if everything {
                 let listed = Query::picker(&f.p.query).with_sources(cfg.prefixes(), f.p.filter.shown(cfg.selection())).listed();
-                let bar = Bar { counts: f.p.results.counts(), limit: search_all::GROUP_LIMIT, mail_open: data.mail.is_some(), listed, prefixed, searching: f.p.results.is_pending() };
+                let bar = Bar { counts: f.p.results.counts(), limit: search_all::GROUP_LIMIT, mail_open: data.mail.is_some(), chat_open: data.chat_open(), listed, prefixed, searching: f.p.results.is_pending() };
                 let before = f.p.filter;
                 if search_sources::bar(ui, &bar, &mut f.p.filter, cfg) {
                     f.save = true;
@@ -411,7 +411,7 @@ mod tests {
         std::fs::write(dir.join("Road trip.md"), "x\n").unwrap();
         let v = Vault::open(&dir).unwrap();
         let posts = PostIndex::in_memory();
-        let ctx = Ctx { vault: &v, mail: None, posts: &posts };
+        let ctx = Ctx { vault: &v, mail: None, posts: &posts, chat: None };
         let titles = |q: &str| Source::FileNames.hits(&ctx, q).into_iter().map(|h| h.title).collect::<Vec<_>>();
         assert_eq!(titles("road"), ["Roadmap", "Road trip"], "names starting with it, the shorter first");
         assert_eq!(titles("rdmp"), ["Roadmap"], "fuzzy: letters in order");
@@ -433,7 +433,7 @@ mod tests {
         }
         let v = Vault::open(&dir).unwrap();
         let posts = PostIndex::in_memory();
-        let ctx = Ctx { vault: &v, mail: None, posts: &posts };
+        let ctx = Ctx { vault: &v, mail: None, posts: &posts, chat: None };
         assert_eq!(Source::FileNames.hits(&ctx, "plan").len(), 14, "at most 14 names");
         // two sources, one kind of hit: the window and the keys do not depend on the source
         let names = Source::FileNames.hits(&ctx, "plan 01").remove(0);
@@ -463,7 +463,7 @@ mod tests {
         std::fs::write(dir.join("A.md"), "banana\nberry\n").unwrap();
         let v = Vault::open(&dir).unwrap();
         let posts = PostIndex::in_memory();
-        let ctx = Ctx { vault: &v, mail: None, posts: &posts };
+        let ctx = Ctx { vault: &v, mail: None, posts: &posts, chat: None };
         let cfg = SearchConfig::default();
         let mut w = SearchWorker::default();
         let mut p = Picker::new(Source::Everything);
@@ -507,7 +507,7 @@ mod tests {
         std::fs::write(dir.join("A.md"), "banana\n").unwrap();
         let v = Vault::open(&dir).unwrap();
         let posts = PostIndex::in_memory();
-        let ctx = Ctx { vault: &v, mail: None, posts: &posts };
+        let ctx = Ctx { vault: &v, mail: None, posts: &posts, chat: None };
         let cfg = SearchConfig::default();
         let mut w = SearchWorker::default();
         let mut p = Picker::new(Source::Everything);
@@ -540,7 +540,7 @@ mod tests {
         std::fs::write(dir.join("A.md"), "---\nstatus: doing\n---\nbanana\nberry\n").unwrap();
         let v = Vault::open(&dir).unwrap();
         let posts = PostIndex::in_memory();
-        let ctx = Ctx { vault: &v, mail: None, posts: &posts };
+        let ctx = Ctx { vault: &v, mail: None, posts: &posts, chat: None };
         let cfg = SearchConfig::default();
         let mut w = SearchWorker::default();
         let mut p = Picker::new(Source::Everything);

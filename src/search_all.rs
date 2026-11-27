@@ -17,6 +17,7 @@
 //! of the mail and post indexes) and [`Results`] takes the list when it arrives.
 
 use crate::app::Action;
+use crate::chat::archive::search::Snapshot as ChatSnapshot;
 use crate::markdown;
 use crate::picker::Hit;
 use crate::search_sources::{Counts, Kind, Prefixes, Selection};
@@ -116,6 +117,7 @@ impl<'a> Query<'a> {
 pub const NOTES: &str = "Notes";
 pub const MAIL: &str = "Mail";
 pub const POSTS: &str = "Posts";
+pub const CHAT: &str = "Chat";
 
 /// A line is only looked at up to this many characters (a minified file is one huge line).
 const MAX_LINE_CHARS: usize = 2000;
@@ -126,14 +128,27 @@ pub struct Ctx<'a> {
     /// the mail index, when the mail store is open
     pub mail: Option<&'a Connection>,
     pub posts: &'a PostIndex,
+    /// the chat state, whose loaded messages are the fourth source (CHAT-417)
+    pub chat: Option<&'a crate::chat::state::ChatState>,
 }
 
 impl Ctx<'_> {
     /// The state of the data the sources read: it changes when a note is edited, added or
     /// removed (or the vault is another). The mail and post indexes do not count their changes,
-    /// so a new mail or post shows when the text is typed again.
+    /// so a new mail or post (and a chat message that was loaded) shows when the text is typed again.
     pub fn stamp(&self) -> (u64, u64) {
         (self.vault.uid, self.vault.generation)
+    }
+
+    /// Is a chat account set up? Then Chat has a button and its loaded messages are searched.
+    pub fn chat_open(&self) -> bool {
+        self.chat.is_some_and(|c| !c.accounts.is_empty())
+    }
+
+    /// The messages the window has loaded, copied for the search worker (CHAT-417); none while no
+    /// chat account is set up.
+    pub fn chat_snapshot(&self) -> Option<ChatSnapshot> {
+        self.chat.filter(|c| !c.accounts.is_empty()).map(|c| crate::chat::archive::search::snapshot(c, None))
     }
 }
 
@@ -354,6 +369,21 @@ pub fn post_hits(index: &PostIndex, query: &Query) -> Vec<Hit> {
         .collect()
 }
 
+/// The loaded chat messages that match the text, newest first (CHAT-417): the words of the text
+/// must be in the message or its sender, `from:` and `in:` limit the sender and the room. A hit
+/// opens the room scrolled to the message (CHAT-419).
+pub fn chat_hits(chat: &ChatSnapshot, query: &Query) -> Vec<Hit> {
+    let now = crate::calendar::time::now();
+    chat.search(query.text, query.limit)
+        .into_iter()
+        .map(|h| {
+            let age = crate::social::feed_ui::age_text(h.ts, now);
+            let marks = crate::search_render::word_marks(&h.snippet, query.text);
+            Hit::new(CHAT, h.snippet.clone(), format!("{}  ·  {}  ·  {age}", h.sender, h.room_name), Action::OpenChatMessage { chat: h.chat, event: h.event_id, thread: h.thread }).marked(marks)
+        })
+        .collect()
+}
+
 /// A source that does not take the query, and what in it keeps it out (QUERY-006).
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Skipped {
@@ -413,12 +443,12 @@ fn foreign_text(checked: &Checked, expr: &Expr, fields: &[(&str, &str)]) -> Resu
 /// Search every source for the query, without its prefix: notes, then mail (while the mail
 /// store is open), then posts. Which of them are listed is [`Query::listed`]'s to say. None when
 /// `cancel` was set: the search was given up and its hits are not to be used (QUERY-017).
-pub fn search_in(notes: &Snapshot, mail: Option<&Connection>, posts: Option<&PostIndex>, query: &Query, cancel: &AtomicBool) -> Option<Found> {
-    search_within(notes, mail, posts, query, cancel, Budget::standard())
+pub fn search_in(notes: &Snapshot, mail: Option<&Connection>, posts: Option<&PostIndex>, chat: Option<&ChatSnapshot>, query: &Query, cancel: &AtomicBool) -> Option<Found> {
+    search_within(notes, mail, posts, chat, query, cancel, Budget::standard())
 }
 
 /// [`search_in`] with the work budget of the notes given (QUERY-010).
-pub fn search_within(notes: &Snapshot, mail: Option<&Connection>, posts: Option<&PostIndex>, query: &Query, cancel: &AtomicBool, budget: Budget) -> Option<Found> {
+pub fn search_within(notes: &Snapshot, mail: Option<&Connection>, posts: Option<&PostIndex>, chat: Option<&ChatSnapshot>, query: &Query, cancel: &AtomicBool, budget: Budget) -> Option<Found> {
     let checked = &*query.check();
     // (a query that did not pass the check is not run: the view shows the error, QUERY-008)
     let Some(expr) = checked.expr() else { return Some(Found::default()) };
@@ -454,13 +484,26 @@ pub fn search_within(notes: &Snapshot, mail: Option<&Connection>, posts: Option<
             Err(what) => skipped.push(Skipped { kind: Kind::Posts, what }),
         }
     }
+    if let Some(chat) = chat {
+        if cancel.load(Ordering::Relaxed) {
+            return None;
+        }
+        match foreign_text(checked, expr, &crate::chat::archive::search::FIELDS) {
+            Ok(text) => {
+                let chat = tracing::info_span!("flow.vault_search.search_chat", peer = "chat_state").in_scope(|| chat_hits(chat, &Query { text: &text, ..*query }));
+                counts.0[3] = chat.len();
+                hits.extend(chat);
+            }
+            Err(what) => skipped.push(Skipped { kind: Kind::Chat, what }),
+        }
+    }
     (!cancel.load(Ordering::Relaxed)).then_some(Found { hits, counts: Some(counts), stopped_early: run.stopped == Some(Stop::Budget), lane: Vec::new(), skipped, vocab: None })
 }
 
 /// [`search_in`] of what a [`Ctx`] reads, here and now (tests).
 #[cfg(test)]
 pub fn search(ctx: &Ctx, query: &Query) -> Found {
-    search_in(&Snapshot::of(ctx.vault), ctx.mail, Some(ctx.posts), query, &AtomicBool::new(false)).expect("nothing cancels it")
+    search_in(&Snapshot::of(ctx.vault), ctx.mail, Some(ctx.posts), ctx.chat_snapshot().as_ref(), query, &AtomicBool::new(false)).expect("nothing cancels it")
 }
 
 /// The hits of the sources the query lists: notes, then mail, then posts (tests).
@@ -905,7 +948,7 @@ mod tests {
         let (v, _dir) = properties_fixture();
         let db = mail_db_with(&[("Banana order".into(), 10)]);
         let posts = PostIndex::in_memory();
-        let ctx = Ctx { vault: &v, mail: Some(&db), posts: &posts };
+        let ctx = Ctx { vault: &v, mail: Some(&db), posts: &posts, chat: None };
         let q = Query::picker("f:status:doing banana");
         assert_eq!(q.listed(), Selection::only(Kind::Notes));
         let hits = all_hits(&ctx, &q);
@@ -922,7 +965,7 @@ mod tests {
         let mut p = post("p1", "ada", crate::calendar::time::now() - 3600, None);
         p.text_markdown = "banana republic".into();
         posts.add("acct", "home", &[p]);
-        let ctx = Ctx { vault: &v, mail: Some(&db), posts: &posts };
+        let ctx = Ctx { vault: &v, mail: Some(&db), posts: &posts, chat: None };
         let skipped = |q: &str| search(&ctx, &Query::picker(q)).skipped.iter().map(Skipped::message).collect::<Vec<_>>();
         assert_eq!(skipped("status:doing banana"), ["Mail: `status:` not supported", "Posts: `status:` not supported"]);
         let found = search(&ctx, &Query::picker("status:doing banana"));
@@ -942,7 +985,7 @@ mod tests {
         let mails = |q: &str| search(&ctx, &Query::picker(q)).hits.iter().filter(|h| h.group == MAIL).count();
         assert_eq!((mails("from:ann banana"), mails("from:zed banana")), (1, 0), "from: limits the mail to its sender");
         // no mail store: it is not skipped, it is not there
-        let ctx = Ctx { vault: &v, mail: None, posts: &posts };
+        let ctx = Ctx { vault: &v, mail: None, posts: &posts, chat: None };
         assert_eq!(search(&ctx, &Query::picker("status:doing")).skipped.iter().map(Skipped::message).collect::<Vec<_>>(), ["Posts: `status:` not supported"]);
         // the views name only the sources they list
         let mut r = Results::default();
@@ -961,9 +1004,9 @@ mod tests {
         let snap = Snapshot::of(&Vault::open(&dir).unwrap());
         let q = Query::picker("banana");
         let go = AtomicBool::new(false);
-        let normal = search_within(&snap, None, None, &q, &go, Budget::standard()).unwrap();
+        let normal = search_within(&snap, None, None, None, &q, &go, Budget::standard()).unwrap();
         assert!(!normal.stopped_early && !normal.hits.is_empty());
-        let tight = |text: &str| search_within(&snap, None, None, &Query::picker(text), &go, Budget::new(5_000, Duration::from_secs(60))).unwrap();
+        let tight = |text: &str| search_within(&snap, None, None, None, &Query::picker(text), &go, Budget::new(5_000, Duration::from_secs(60))).unwrap();
         let found = tight("*a*a*a*a*a*a*a*b");
         assert!(found.stopped_early, "the wildcards over a long line cost more than the budget");
         assert!(found.hits.is_empty());
@@ -993,7 +1036,7 @@ mod tests {
         // a query on its way, for a text that was valid, is not given up
         let (v, _dir) = fixture();
         let posts = PostIndex::in_memory();
-        let ctx = Ctx { vault: &v, mail: None, posts: &posts };
+        let ctx = Ctx { vault: &v, mail: None, posts: &posts, chat: None };
         let queue = |w: &mut SearchWorker| Start::Queued(w.submit(Slot::PICKER, Request::new(&ctx, &Query::picker("b"))));
         assert_eq!(r.refresh(&mut w, &ask("b", (1, 1), false, true, Selection::ALL), queue), Refreshed::Waits);
         assert!(r.is_pending());
@@ -1017,7 +1060,7 @@ mod tests {
         r.refresh(&mut w, &ask("a", (1, 1), false, false, Selection::ALL), here(hits));
         let (v, _dir) = fixture();
         let posts = PostIndex::in_memory();
-        let ctx = Ctx { vault: &v, mail: None, posts: &posts };
+        let ctx = Ctx { vault: &v, mail: None, posts: &posts, chat: None };
         let asked = std::cell::Cell::new(0);
         let queue = |w: &mut SearchWorker| {
             asked.set(asked.get() + 1);
@@ -1063,7 +1106,7 @@ mod tests {
         let mut p = post("p1", "ada", crate::calendar::time::now() - 3600, None);
         p.text_markdown = "banana republic".into();
         posts.add("acct", "home", &[p]);
-        let ctx = Ctx { vault: &v, mail: Some(&db), posts: &posts };
+        let ctx = Ctx { vault: &v, mail: Some(&db), posts: &posts, chat: None };
         let hits = all_hits(&ctx, &Query::picker("banana"));
         let groups: Vec<&str> = hits.iter().map(|h| h.group).collect();
         let mut sorted = groups.clone();
@@ -1082,14 +1125,70 @@ mod tests {
         assert_eq!(subjects("banana*"), ["Bananas again", "Banana order"]);
         assert_eq!(subjects("\"banana\""), ["Banana order"], "a phrase stays exact");
         // no mail store open: no mail group, no error
-        let ctx = Ctx { vault: &v, mail: None, posts: &posts };
+        let ctx = Ctx { vault: &v, mail: None, posts: &posts, chat: None };
         assert!(all_hits(&ctx, &Query::picker("banana")).iter().all(|h| h.group != MAIL));
         assert!(all_hits(&ctx, &Query::picker("  ")).is_empty());
         // bounded: a group never lists more than its limit
         let many: Vec<(String, i64)> = (0..30).map(|i| (format!("banana {i}"), i)).collect();
         let db = mail_db_with(&many);
-        let ctx = Ctx { vault: &v, mail: Some(&db), posts: &posts };
+        let ctx = Ctx { vault: &v, mail: Some(&db), posts: &posts, chat: None };
         assert_eq!(all_hits(&ctx, &Query::picker("banana")).iter().filter(|h| h.group == MAIL).count(), GROUP_LIMIT);
+    }
+
+    /// A chat state with the demo room `Development` loaded (messages by Ben, Carla and Ada).
+    fn loaded_chat() -> crate::chat::state::ChatState {
+        use crate::chat::fake::{FakeData, DEV};
+        use crate::chat::{ChatUpdate, RoomDiff, TimelineDiff, TimelineId};
+        let (mut st, s) = crate::chat::state::testing::state_with("ada");
+        let id = st.accounts[0].entry.id.clone();
+        st.open_room(&id, DEV);
+        let demo = FakeData::demo(1_800_000_000);
+        s.push(ChatUpdate::Rooms(vec![RoomDiff::Reset(demo.rooms.clone())]));
+        s.push(ChatUpdate::Timeline { id: TimelineId::room(DEV), diffs: vec![TimelineDiff::Reset(FakeData::items(&demo.events[DEV]))] });
+        st.poll();
+        st
+    }
+
+    // spec: CHAT-417, CHAT-419, NAV-050, NAV-052, QUERY-006
+    #[test]
+    fn chat_417_loaded_chat_messages_are_the_fourth_source_with_prefix_count_from_and_in() {
+        let (v, _dir) = fixture();
+        let posts = PostIndex::in_memory();
+        let st = loaded_chat();
+        let ctx = Ctx { vault: &v, mail: None, posts: &posts, chat: Some(&st) };
+        assert!(ctx.chat_open());
+        // the prefix lists chat only; a hit says who, where and when, and opens the room
+        let hits = all_hits(&ctx, &Query::picker("c:release"));
+        assert!(hits.len() >= 2 && hits.iter().all(|h| h.group == CHAT), "{:?}", hits.iter().map(|h| (h.group, &h.title)).collect::<Vec<_>>());
+        let first = hits.iter().find(|h| h.title.starts_with("Release plan")).unwrap();
+        assert!(first.detail.starts_with("Ben Weber  ·  Development  ·  "), "{}", first.detail);
+        assert_eq!(first.marks.first().map(|r| &first.title[r.clone()]), Some("Release"), "the found word is marked");
+        assert!(matches!(&first.action, Action::OpenChatMessage { chat, event, thread: None } if chat.room == crate::chat::fake::DEV && !event.is_empty()));
+        // the fields: from: the sender, in: the room, a phrase in quotes
+        let titles = |q: &str| all_hits(&ctx, &Query::picker(q)).into_iter().filter(|h| h.group == CHAT).map(|h| h.detail).collect::<Vec<_>>();
+        assert!(titles("c:from:carla").iter().all(|d| d.starts_with("Carla Ruiz")) && !titles("c:from:carla").is_empty());
+        assert_eq!(titles("c:from:@ben:demo.test merged").len(), 1, "the Matrix id counts");
+        assert!(titles("c:in:nothing release").is_empty() && !titles("c:in:develop release").is_empty());
+        assert_eq!(titles("c:\"release candidate\"").len(), 1);
+        assert!(titles("c:joined").is_empty() && titles("c:deleted").is_empty(), "a state line and a deleted message are not searched");
+        // listed with the others when the selection has it, counted when it has not, and each source on its own
+        let all = search(&ctx, &Query::picker("release"));
+        assert!(all.hits.iter().any(|h| h.group == CHAT) && all.counts.unwrap().get(Kind::Chat) >= 2);
+        let notes_only = Query::picker("f:release");
+        assert!(all_hits(&ctx, &notes_only).iter().all(|h| h.group != CHAT), "the prefix of notes does not list chat");
+        assert!(search(&ctx, &notes_only).counts.unwrap().get(Kind::Chat) >= 2, "but it is counted");
+        let default_without = Query::picker("release").with_sources(Prefixes::default(), Selection::only(Kind::Notes));
+        assert!(all_hits(&ctx, &default_without).iter().all(|h| h.group != CHAT));
+        // a field chat lacks: skipped with a notice, not counted
+        let skipped = search(&ctx, &Query::picker("status:doing release"));
+        assert!(skipped.skipped.iter().any(|s| s.message() == "Chat: `status:` not supported"), "{:?}", skipped.skipped.iter().map(Skipped::message).collect::<Vec<_>>());
+        assert_eq!(skipped.counts.unwrap().get(Kind::Chat), 0);
+        // no chat state or no account: no chat source at all, and nothing to skip
+        let none = Ctx { vault: &v, mail: None, posts: &posts, chat: None };
+        let found = search(&none, &Query::picker("status:doing release"));
+        assert!(!none.chat_open() && found.skipped.iter().all(|s| s.kind != Kind::Chat) && found.counts.unwrap().get(Kind::Chat) == 0);
+        let empty = crate::chat::state::ChatState::new();
+        assert!(!Ctx { chat: Some(&empty), ..none }.chat_open() && Ctx { chat: Some(&empty), ..none }.chat_snapshot().is_none());
     }
 
     // spec: NAV-050, NAV-052
@@ -1101,7 +1200,7 @@ mod tests {
         let mut p = post("p1", "ada", crate::calendar::time::now() - 3600, None);
         p.text_markdown = "banana republic".into();
         posts.add("acct", "home", &[p]);
-        let ctx = Ctx { vault: &v, mail: Some(&db), posts: &posts };
+        let ctx = Ctx { vault: &v, mail: Some(&db), posts: &posts, chat: None };
         let sel = |kinds: &[Kind]| kinds.iter().fold(None, |acc: Option<Selection>, k| Some(acc.map_or(Selection::only(*k), |a| a.toggled(*k).unwrap_or(a)))).unwrap();
         let groups = |text: &str, shown: Selection| {
             let q = Query::picker(text).with_sources(Prefixes::default(), shown);
@@ -1128,7 +1227,7 @@ mod tests {
         assert_eq!((none.get(Kind::Notes), none.get(Kind::Mail), none.get(Kind::Posts)), (0, 0, 0), "a source with no hit is counted: 0");
         assert!(search(&ctx, &Query::picker("  ")).counts.is_none(), "nothing typed: no counts");
         // no mail store: no mail count, and a mail prefix lists nothing
-        let ctx2 = Ctx { vault: &v, mail: None, posts: &posts };
+        let ctx2 = Ctx { vault: &v, mail: None, posts: &posts, chat: None };
         assert_eq!(search(&ctx2, &Query::picker("banana")).counts.unwrap().get(Kind::Mail), 0);
         assert!(all_hits(&ctx2, &Query::picker("m:banana")).is_empty());
     }
@@ -1148,11 +1247,11 @@ mod tests {
     fn another_selection_lists_the_kept_hits_without_a_new_search() {
         let mut r = Results::default();
         let mut w = SearchWorker::default();
-        let hits = || Found { hits: vec![hit(NOTES, "a"), hit(NOTES, "b"), hit(MAIL, ""), hit(POSTS, "")], counts: Some(Counts([2, 1, 1])), ..Default::default() };
+        let hits = || Found { hits: vec![hit(NOTES, "a"), hit(NOTES, "b"), hit(MAIL, ""), hit(POSTS, "")], counts: Some(Counts([2, 1, 1, 0])), ..Default::default() };
         let groups = |r: &Results| r.hits().iter().map(|h| h.group).collect::<Vec<_>>();
         assert_eq!(r.refresh(&mut w, &ask("x", (1, 1), false, false, Selection::only(Kind::Mail)), here(hits)), Refreshed::Made);
         assert_eq!(groups(&r), [MAIL]);
-        assert_eq!(r.counts(), Some(&Counts([2, 1, 1])), "the others are counted");
+        assert_eq!(r.counts(), Some(&Counts([2, 1, 1, 0])), "the others are counted");
         assert_eq!(r.refresh(&mut w, &ask("x", (1, 1), false, false, Selection::ALL), |_| panic!("no new search")), Refreshed::Relisted);
         assert_eq!(groups(&r), [NOTES, NOTES, MAIL, POSTS], "back in the order of the sources");
         let two = Selection::only(Kind::Posts).toggled(Kind::Notes).unwrap();
@@ -1174,7 +1273,7 @@ mod tests {
         let mut p = post("p1", "ada", crate::calendar::time::now() - 3600, None);
         p.text_markdown = "banana republic".into();
         posts.add("acct", "home", &[p]);
-        let ctx = Ctx { vault: &v, mail: Some(&db), posts: &posts };
+        let ctx = Ctx { vault: &v, mail: Some(&db), posts: &posts, chat: None };
         let flow = crate::dataflow::record(|| {
             assert!(!all_hits(&ctx, &Query::picker("banana")).is_empty());
         });
@@ -1229,7 +1328,7 @@ mod tests {
         // the same hits otherwise: one engine
         let db = mail_db_with(&[("Banana order".into(), 10)]);
         let posts = PostIndex::in_memory();
-        let ctx = Ctx { vault: &v, mail: Some(&db), posts: &posts };
+        let ctx = Ctx { vault: &v, mail: Some(&db), posts: &posts, chat: None };
         let groups = |q: Query| all_hits(&ctx, &q).iter().map(|h| h.group).collect::<std::collections::BTreeSet<_>>();
         assert_eq!(groups(Query::picker("ban*")), groups(Query::sidebar("ban*")));
     }
@@ -1336,7 +1435,7 @@ mod tests {
     fn nav_075_the_count_of_the_notes_counts_the_formula_hits() {
         let (v, dir) = formula_fixture();
         let posts = PostIndex::in_memory();
-        let ctx = Ctx { vault: &v, mail: None, posts: &posts };
+        let ctx = Ctx { vault: &v, mail: None, posts: &posts, chat: None };
         let found = search(&ctx, &Query::picker("alpha"));
         assert_eq!(found.counts.map(|c| c.get(Kind::Notes)), Some(3));
         assert_eq!(group_headers(&found.hits, GROUP_LIMIT), [(NOTES, "Notes  3".to_string())]);

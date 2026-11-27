@@ -70,9 +70,16 @@ told so; set them up in another Matrix client. A QR code is not offered, the pic
 
 ![[chat-thread.png]]
 
-- Without a room, a Chat tab lists the rooms of every account: spaces with their rooms, direct
-  messages, other rooms, with unread counts (a tooltip says which are encrypted). A click opens a room in the
-  tab; Shift or middle click in a new tab. Tabs come back after a restart.
+- The Chat view works like a chat app: the **rooms** of every account are on the left (spaces with their
+  rooms, direct messages, other rooms, with unread counts; a tooltip says which are encrypted; the list scrolls
+  and its width can be dragged), the **chosen room** is on the right. A click on a room shows it in the same
+  tab; Shift or middle click opens it in a tab of its own. Without a room the right side says "Choose a room."
+  Tabs come back after a restart with their room.
+- **Find a room**: type in the **Filter rooms** field above the list. It narrows the list to the rooms
+  and direct messages whose name contains what you typed; upper and lower case and accents do not matter
+  ("cafe" finds "Café"), and a space stays in the list when one of its rooms matches. **Esc** clears the field,
+  and **/** jumps to it while you are not typing somewhere else. The Chat pane in the sidebar has the same
+  field; a click there opens the room in the chat view.
 - The header shows the room, its topic, whether the connection is up to date, and what the device
   still needs to read old encrypted messages. The room list shows the beginning of each room's last
   message ("Encrypted message" while it cannot be read).
@@ -101,7 +108,9 @@ Matrix → Saving chats into the vault**, that you type the sentence `I agree to
 for it in a small window if you have not. **Withdraw consent** there stops the automatic archive; notes
 already written stay. Nothing is written before the consent.
 
-- **Right-click a message** (anywhere on it, also on its text): **Copy text**, **Save to vault** (the message), **Save thread to vault** (on a thread's
+- **Right-click a message** (anywhere on it, also on its text): **Copy text**, **Save to vault** (the message; on a message of a selection
+  it reads **Save N selected messages to vault** and saves the whole selection, on one outside the selection
+  **Save only this message to vault**), **Save thread to vault** (on a thread's
   root or a reply), **Save *file* to vault** (the file goes into `z_media/`, linked in the note).
 - **A range**: right-click the first message and choose **Select from here**, then right-click the last
   and choose **Select up to here** (or Shift-click both). A bar above the timeline says how many messages
@@ -121,6 +130,9 @@ already written stay. Nothing is written before the consent.
   [[Publishing a vault|publishing]]: "all notes" leaves them out unless "chats" is ticked.
 - **Search**: the notes are found by the search of the vault, also by their properties
   (`type:chat-archive room:Development`). **Search messages** in the **⋯** menu looks through the messages
-  this window has loaded (nothing is indexed on disk).
+  this window has loaded (nothing is indexed on disk). The search of everything (Ctrl+Shift+F, Space f g) lists these
 
+  messages too, as the source **Chat** (prefix `c:`, fields `from:` and `in:`). A click on a hit, here or in the room's own search, opens the room
+  scrolled to the message and marks it for a moment; a message further back is loaded first (a few pages
+  at most, else Shale says it is not loaded), and a reply in a thread opens the thread.
 Related: [[Settings reference]] lists what Settings → Matrix keeps.

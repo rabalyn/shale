@@ -11,6 +11,7 @@ use crate::chat::state::ChatState;
 use crate::chat::{ChatAccountEntry, ChatRef, EventItem};
 use crate::theme;
 use eframe::egui::{self, Color32, Rect, RichText, Ui};
+use std::collections::HashSet;
 use std::path::PathBuf;
 
 /// What a click on a message asked for.
@@ -18,6 +19,8 @@ use std::path::PathBuf;
 pub enum Act {
     /// save this message
     Save { event: String, in_thread: bool },
+    /// save the selected messages (CHAT-161)
+    SaveSelection,
     /// save the file of this message (with the message)
     Attachment { event: String, in_thread: bool },
     /// save the thread of this root
@@ -30,8 +33,19 @@ pub enum Act {
     Extend(String),
 }
 
-/// The menu of a message (a right click). `start`: the message the selection starts at, when it does.
-pub fn message_menu(ui: &mut Ui, e: &EventItem, in_thread: bool, start: Option<&str>, acts: &mut Vec<Act>, rects: &mut Vec<(String, Rect)>) {
+/// What "Save to vault" of a message's menu says, and whether it saves the selection (CHAT-161):
+/// inside a selection it saves the selection, outside it the message alone and says so.
+pub fn save_entry(event: &str, selected: &HashSet<String>) -> (String, bool) {
+    match selected.len() {
+        0 => ("Save to vault".into(), false),
+        n if selected.contains(event) => (format!("Save {n} selected {} to vault", if n == 1 { "message" } else { "messages" }), true),
+        _ => ("Save only this message to vault".into(), false),
+    }
+}
+
+/// The menu of a message (a right click). `start`: the message the selection starts at, when it does;
+/// `selected`: the messages of the finished selection.
+pub fn message_menu(ui: &mut Ui, e: &EventItem, in_thread: bool, start: Option<&str>, selected: &HashSet<String>, acts: &mut Vec<Act>, rects: &mut Vec<(String, Rect)>) {
     let mut item = |ui: &mut Ui, name: &str, label: &str| -> bool {
         let r = crate::clickable::pointer(ui.button(label));
         rects.push((format!("{name}:{}", e.event_id), r.rect));
@@ -44,8 +58,9 @@ pub fn message_menu(ui: &mut Ui, e: &EventItem, in_thread: bool, start: Option<&
         ui.label(muted("Room changes are not saved"));
         return;
     }
-    if item(ui, "menu-save", "Save to vault") {
-        acts.push(Act::Save { event: e.event_id.clone(), in_thread });
+    let (label, whole) = if in_thread { ("Save to vault".to_string(), false) } else { save_entry(&e.event_id, selected) };
+    if item(ui, "menu-save", &label) {
+        acts.push(if whole { Act::SaveSelection } else { Act::Save { event: e.event_id.clone(), in_thread } });
     }
     if let Some(a) = super::save::attachment_of(e) {
         if item(ui, "menu-attachment", &format!("Save {} to vault", crate::social::feed_ui::short(&a.name, 30))) {
@@ -295,6 +310,18 @@ mod tests {
         out.textures_delta.clear();
     }
 
+    // spec: CHAT-161
+    #[test]
+    fn save_to_vault_in_a_selection_saves_the_selection_and_outside_it_the_message_alone() {
+        let none = HashSet::new();
+        assert_eq!(save_entry("$a", &none), ("Save to vault".to_string(), false));
+        let sel: HashSet<String> = ["$a", "$b", "$c"].iter().map(|s| s.to_string()).collect();
+        assert_eq!(save_entry("$b", &sel), ("Save 3 selected messages to vault".to_string(), true));
+        assert_eq!(save_entry("$z", &sel), ("Save only this message to vault".to_string(), false));
+        let one: HashSet<String> = ["$a".to_string()].into();
+        assert_eq!(save_entry("$a", &one).0, "Save 1 selected message to vault");
+    }
+
     // spec: CHAT-414, CHAT-403
     #[test]
     fn the_menu_of_a_message_offers_what_the_message_has_and_a_room_change_offers_nothing() {
@@ -302,7 +329,7 @@ mod tests {
         let mut acts = vec![];
         run(|ui| {
             let mut rects = vec![];
-            message_menu(ui, &demo_event("report.pdf"), false, None, &mut acts, &mut rects);
+            message_menu(ui, &demo_event("report.pdf"), false, None, &HashSet::new(), &mut acts, &mut rects);
             names = rects.iter().map(|r| r.0.split(':').next().unwrap().to_string()).collect();
         });
         assert_eq!(names, ["menu-save", "menu-attachment", "menu-copy", "menu-from"], "a file, no thread, no start yet");
@@ -310,14 +337,14 @@ mod tests {
         run(|ui| {
             let mut rects = vec![];
             let root = crate::chat::fake::FakeData::demo(1_800_000_000).events[crate::chat::fake::DEV].iter().find(|e| e.event_id == crate::chat::fake::THREAD_ROOT).unwrap().clone();
-            message_menu(ui, &root, false, Some("$start"), &mut acts, &mut rects);
+            message_menu(ui, &root, false, Some("$start"), &HashSet::new(), &mut acts, &mut rects);
             names = rects.iter().map(|r| r.0.split(':').next().unwrap().to_string()).collect();
         });
         assert_eq!(names, ["menu-save", "menu-copy", "menu-thread", "menu-from", "menu-to"]);
         let mut names = vec![];
         run(|ui| {
             let mut rects = vec![];
-            message_menu(ui, &demo_event("Back from lunch"), true, Some("$start"), &mut acts, &mut rects);
+            message_menu(ui, &demo_event("Back from lunch"), true, Some("$start"), &HashSet::new(), &mut acts, &mut rects);
             names = rects.iter().map(|r| r.0.split(':').next().unwrap().to_string()).collect();
         });
         assert_eq!(names, ["menu-save", "menu-copy"], "in a thread panel there is no selection");

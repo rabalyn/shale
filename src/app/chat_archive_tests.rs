@@ -183,7 +183,7 @@ fn chat_403_a_selected_range_is_saved_from_the_bar_and_the_note_opens_from_the_l
     let (a, b) = (s.event("Release plan"), s.event("Standup"));
     s.app.chat.archive.selection.insert(s.chat.clone(), crate::chat::archive::state::Select { from: a.clone(), to: Some(b.clone()) });
     // the window draws the room: the bar, then a click on Save to vault
-    let size = Vec2::new(1100.0, 4000.0);
+    let size = Vec2::new(1700.0, 4000.0); // wide: the room list takes a quarter of the width (CHAT-162)
     let mut t = 0.0;
     let chat = s.chat.clone();
     let mut run = |s: &mut Setup, events: Vec<Event>| {
@@ -293,7 +293,7 @@ fn chat_413_archived_messages_are_found_by_the_search_of_the_vault_with_their_fr
     let vault = s.app.vault.as_ref().unwrap();
     let snap = Snapshot::of(vault);
     let found = |q: &str| -> Vec<std::path::PathBuf> {
-        let r = search_in(&snap, None, None, &Query::picker(q), &std::sync::atomic::AtomicBool::new(false)).unwrap();
+        let r = search_in(&snap, None, None, None, &Query::picker(q), &std::sync::atomic::AtomicBool::new(false)).unwrap();
         r.hits
             .iter()
             .filter_map(|h| match &h.action {

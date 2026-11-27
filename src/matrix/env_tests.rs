@@ -571,7 +571,7 @@ fn matrix_env_chat_bob_syncs_the_seeded_rooms_and_the_space_with_its_two_childre
     assert_eq!(kids, want, "the space has its two children");
     assert_eq!((r(&child1).name.as_str(), r(&child2).name.as_str()), ("Seed: Space child 1", "Seed: Space child 2"));
     // the tree of the sidebar: the space with its children, the direct messages, the rooms that are in no space
-    let tree = w.rooms.tree();
+    let tree = w.rooms.tree("");
     let shape: Vec<(String, usize)> = tree.iter().map(|g| (g.title.clone(), g.rooms.len())).collect();
     assert!(shape.contains(&("Seed: Space".to_string(), 2)), "{shape:?}");
     assert!(tree.iter().any(|g| g.title == "Rooms" && g.rooms.contains(&group)) && tree.iter().any(|g| g.title == "Direct messages" && g.rooms.contains(&dm)), "{shape:?}");
