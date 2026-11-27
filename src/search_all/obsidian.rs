@@ -85,14 +85,18 @@ fn pieces(text: &str) -> Result<Vec<Piece>, String> {
             i += 1;
         } else {
             let (negated, start) = if c == '-' && text[i + 1..].chars().next().is_some_and(|n| !n.is_whitespace()) { (true, i + 1) } else { (false, i) };
+            // (the operator is the word OR in upper case, on its own)
+            let word_end = text[start..].find(|c: char| c.is_whitespace() || c == '(' || c == ')').map_or(text.len(), |p| start + p);
+            if !negated && &text[start..word_end] == "OR" {
+                out.push(Piece::Or);
+                i = word_end;
+                continue;
+            }
             let (end, atom) = term(text, start)?;
             if negated {
                 out.push(Piece::Not);
             }
-            match atom.as_str() {
-                "OR" if !negated => out.push(Piece::Or),
-                _ => out.push(Piece::Atom(atom)),
-            }
+            out.push(Piece::Atom(atom));
             i = end;
         }
     }

@@ -18,7 +18,6 @@
 
 use crate::calendar::time::parse_ymd;
 use crate::search_sources::{Prefixes, Selection};
-pub use super::obsidian::from_obsidian;
 use std::ops::Range;
 
 /// A regular expression has at most this many characters (QUERY-042, QUERY-009).
@@ -183,7 +182,10 @@ pub enum TermKind {
     /// `file:x`: the file name contains the wildcard pattern, in lower case (QUERY-040)
     File(String),
     /// `/…/`, `path:/…/`, `file:/…/`, `[prop:/…/]` (QUERY-042)
-    Regex { target: ReTarget, re: Re },
+    Regex {
+        target: ReTarget,
+        re: Re,
+    },
     /// `match-case:x`: the text, with the case it was written in (QUERY-042)
     Case(String),
     /// `[prop]`: the note has the property (QUERY-043)
@@ -191,11 +193,21 @@ pub enum TermKind {
     /// `[prop:null]`: the note has the property, with no value (QUERY-043)
     Empty(String),
     /// `prop:>5` (QUERY-043); the value as written
-    Compare { key: String, op: Op, value: String },
+    Compare {
+        key: String,
+        op: Op,
+        value: String,
+    },
     /// `line:(a b)`, `block:(a b)`, `section:(a b)`: the words, wildcard patterns in lower case (QUERY-041)
-    Within { part: Part, words: Vec<String> },
+    Within {
+        part: Part,
+        words: Vec<String>,
+    },
     /// `task:x`, `task-todo:x`, `task-done:x`: a task line whose text has the wildcard pattern (QUERY-041)
-    Task { state: TaskState, pat: String },
+    Task {
+        state: TaskState,
+        pat: String,
+    },
 }
 
 impl TermKind {
@@ -693,7 +705,9 @@ impl Parser<'_> {
     fn run(&mut self) -> Result<Expr, QueryError> {
         let tok = self.take_word();
         let kind = self.classify(&tok)?;
-        if !matches!(kind, TermKind::Text(_)) {
+        // (`ignore-case:x` is text that is not the word as typed: it stands alone)
+        let own_text = matches!(&kind, TermKind::Text(p) if *p != word_text(&tok).to_lowercase());
+        if !matches!(kind, TermKind::Text(_)) || own_text {
             self.count(&tok.span)?;
             return Ok(Expr::Term(Term { kind, src: tok.span }));
         }

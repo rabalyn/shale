@@ -237,7 +237,11 @@ impl<'a> Run<'a> {
                     self.shape = Some((idx, Shape { blocks: structure::blocks(&lines), sections: structure::sections(&lines) }));
                 }
                 let shape = &self.shape.as_ref().expect("a shape was made").1;
-                if part == Part::Block { shape.blocks.clone() } else { shape.sections.clone() }
+                if part == Part::Block {
+                    shape.blocks.clone()
+                } else {
+                    shape.sections.clone()
+                }
             }
         };
         for group in groups {
