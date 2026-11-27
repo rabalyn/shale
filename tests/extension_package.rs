@@ -76,7 +76,7 @@ fn build_048_the_two_packages_hold_the_files_of_the_extension_and_only_the_firef
     assert!(with.contains("\"key\": \"") && !without.contains("\"key\""));
     let stripped: String = with.lines().filter(|l| !l.starts_with("  \"key\": ")).map(|l| format!("{l}\n")).collect();
     assert_eq!(without, stripped);
-    assert!(without.contains("\"id\": \"web-clipper@shale.invalid\""), "the Firefox ID stays");
+    assert!(without.contains("\"id\": \"web-clipper@shale.rabalyn.de\""), "the Firefox ID stays");
     // both manifests are JSON and the store packages have no CRX without a key
     for m in [&with, &without] {
         assert!(m.trim_start().starts_with('{') && m.trim_end().ends_with('}'));
