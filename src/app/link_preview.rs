@@ -3,7 +3,7 @@
 //! what its keys ask for ([`ShaleApp::link_preview_outcome`]).
 
 use super::{handle_editor_action, handle_reader_action, ShaleApp, View};
-use crate::link_preview::{clamp_size, content_for, size_of, take_hover, target_at, Content, Grip, Open, Outcome, Target, GRAB, HOVER_GRACE};
+use crate::link_preview::{clamp_size, content_for, size_of, take_click, take_hover, target_at, Content, Grip, Open, Outcome, Target, GRAB, HOVER_GRACE};
 use crate::{markdown, theme};
 use eframe::egui::{self, Align2, Pos2, Rect, Ui, Vec2};
 use std::hash::{Hash, Hasher};
@@ -80,13 +80,19 @@ impl ShaleApp {
         let Some((rel, tab_id, text)) = self.editing_note() else { return };
         let tab = &self.tabbar.tabs[self.tabbar.active];
         let cursor = tab.editor.vim.cursor;
-        let Some(target) = target_at(text, markdown::char_to_byte(text, cursor), &rel) else {
-            let tab = &mut self.tabbar.tabs[self.tabbar.active];
-            tab.editor.vim.message = Some("No link under the cursor".into());
-            return;
+        // the entry of a query block the keys are on, or the link under the cursor
+        let (target, anchor) = match tab.editor.query_peek(text, &rel) {
+            Some(entry) => entry,
+            None => {
+                let Some(target) = target_at(text, markdown::char_to_byte(text, cursor), &rel) else {
+                    let tab = &mut self.tabbar.tabs[self.tabbar.active];
+                    tab.editor.vim.message = Some("No link under the cursor".into());
+                    return;
+                };
+                (target, tab.editor.vim_cursor_rect.unwrap_or_else(|| Rect::from_min_size(ctx.content_rect().center(), Vec2::ZERO)))
+            }
         };
         let state = (tab_id, cursor, hash_text(text));
-        let anchor = tab.editor.vim_cursor_rect.unwrap_or_else(|| Rect::from_min_size(ctx.content_rect().center(), Vec2::ZERO));
         self.open_preview(ctx, target, state, anchor, false);
     }
 
@@ -136,6 +142,16 @@ impl ShaleApp {
                 } else {
                     ctx.request_repaint_after(Duration::from_millis(100));
                 }
+            }
+        }
+        // a single click on an entry of a query block opens its preview at once, and it stays (QUERY-035)
+        if let Some(click) = take_click(ctx).filter(|_| self.modal.is_none()) {
+            if let Some(tab) = self.tabbar.tabs.get(self.tabbar.active) {
+                let id = tab.id;
+                self.open_preview(ctx, click.target, (id, 0, 0), click.anchor, true);
+                self.keep_hover_peek();
+                self.link_preview.hover.step(None, now, delay);
+                return;
             }
         }
         let (fire, wait) = self.link_preview.hover.step(seen, now, delay);

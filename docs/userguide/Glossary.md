@@ -143,6 +143,7 @@ the settings themselves in [[Settings reference]].
 
 | Feature | What it does | Keys | Section |
 |---|---|---|---|
+| Query block | A fenced block `shale-query` lists the notes a query finds, as a list or a table, and follows the vault ([[Query blocks]]) | in vim normal mode `j` `k` `Shift+K` `Enter` `i` | Vim-style editing, normal mode |
 | Quick switcher | Find or create a note by typing a few letters ([[Search and pickers]]) | `Ctrl+O` | Everywhere |
 | Quote | The quote button ([[Editor]]) | `Alt+Q` | Note view |
 

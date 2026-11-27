@@ -154,6 +154,20 @@ pub fn take_hover(ctx: &egui::Context) -> Option<Hover> {
     ctx.data_mut(|d| d.remove_temp::<Option<Hover>>(hover_id()).flatten())
 }
 
+fn click_id() -> egui::Id {
+    egui::Id::unique("link-preview-click")
+}
+
+/// Say that a single click was on this note (an entry of a query block, QUERY-035): its preview opens as a clicked one.
+pub fn report_click(ctx: &egui::Context, click: Hover) {
+    ctx.data_mut(|d| d.insert_temp::<Option<Hover>>(click_id(), Some(click)));
+}
+
+/// The click on a note that was reported while the views were drawn, once.
+pub fn take_click(ctx: &egui::Context) -> Option<Hover> {
+    ctx.data_mut(|d| d.remove_temp::<Option<Hover>>(click_id()).flatten())
+}
+
 /// Is a preview open (as of the last frame)? The tooltip of a link gives way to it.
 pub fn is_open(ctx: &egui::Context) -> bool {
     ctx.data(|d| d.get_temp::<bool>(open_id())).unwrap_or(false)
