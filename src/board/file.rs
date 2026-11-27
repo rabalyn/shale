@@ -315,13 +315,16 @@ impl Board {
         let front = front_matter_lines(text);
         let mut head = Vec::new();
         let mut lanes: Vec<Lane> = Vec::new();
-        let mut fenced = false;
+        let mut fence: Option<crate::markdown::FenceMark> = None;
         for (i, line) in body.split('\n').enumerate() {
-            let t = line.trim_start();
-            if i >= front && (t.starts_with("```") || t.starts_with("~~~")) {
-                fenced = !fenced;
+            if i >= front {
+                match fence {
+                    Some(mark) if mark.closes(line) => fence = None,
+                    Some(_) => {}
+                    None => fence = crate::markdown::FenceMark::open(line),
+                }
             }
-            let heading = if i >= front && !fenced { line.strip_prefix("## ") } else { None };
+            let heading = if i >= front && fence.is_none() { line.strip_prefix("## ") } else { None };
             match (heading, lanes.last_mut()) {
                 (Some(name), _) => lanes.push(Lane { heading: line.to_string(), name: name.trim().to_string(), body: Vec::new(), crlf }),
                 (None, Some(lane)) => lane.body.push(line.to_string()),
@@ -422,6 +425,14 @@ mod tests {
 
     fn summary(b: &Board) -> Vec<(String, String, String, String, bool, Vec<String>)> {
         b.lanes.iter().map(|l| (l.name.clone(), l.query().into(), l.sort().into(), l.drop().into(), l.done(), l.pins().into_iter().map(String::from).collect())).collect()
+    }
+
+    // spec: EDIT-189
+    #[test]
+    fn edit_189_a_lane_heading_in_a_long_fence_is_code() {
+        let b = Board::parse("---\ntype: board\n---\n## One\n````md\n```\n## Not a lane\n```\n## Still code\n````\n## Two\n");
+        assert_eq!(b.lanes.iter().map(|l| l.name.as_str()).collect::<Vec<_>>(), ["One", "Two"]);
+        assert_eq!(b.lanes[0].body.len(), 6, "the long fence is the body of the first lane");
     }
 
     // spec: BOARD-001

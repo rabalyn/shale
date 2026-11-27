@@ -254,7 +254,8 @@ pub fn parse_anchored(text: &str, anchors: &HashMap<usize, String>) -> Vec<Block
             let mut code = Vec::new();
             let open = i;
             i += 1;
-            while i < lines.len() && !(lines[i].1.trim_start().starts_with("```") || lines[i].1.trim_start().starts_with("~~~")) {
+            let close = crate::markdown::fence_close_line(lines.len(), i - 1, |k| lines[k].1);
+            while i < close {
                 code.push(lines[i].1.to_string());
                 i += 1;
             }

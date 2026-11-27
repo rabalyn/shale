@@ -39,21 +39,6 @@ pub const TIMEOUT: Duration = Duration::from_secs(120);
 /// What pandoc reads a note as: Shale's Markdown, `==mark==` left to the filter (DOCX-002).
 const READER: &str = "commonmark+pipe_tables+strikeout+footnotes+tex_math_dollars+fenced_divs+wikilinks_title_after_pipe+autolink_bare_uris+task_lists";
 
-/// The start of a code fence: the character and how many there are (DOCX-003).
-fn fence(line: &str) -> Option<(char, usize)> {
-    let line = line.trim_start_matches(' ');
-    let c = line.chars().next().filter(|c| matches!(c, '`' | '~'))?;
-    let n = line.chars().take_while(|x| *x == c).count();
-    // the info string of a backtick fence has no backtick: ``` a ``` is code in a line
-    (n >= 3 && !(c == '`' && line[n..].contains('`'))).then_some((c, n))
-}
-
-/// Whether `line` ends the fence of `n` times `c`.
-fn fence_end(line: &str, (c, n): (char, usize)) -> bool {
-    let line = line.trim_start_matches(' ').trim_end();
-    line.len() >= n && line.chars().all(|x| x == c)
-}
-
 /// Where the code span of `run` backticks that `rest` starts with ends: after the next run of as many.
 fn code_span_end(rest: &str, run: usize) -> Option<usize> {
     let mut at = run;
@@ -131,16 +116,16 @@ pub fn prepare_text(text: &str, resolve: &dyn Fn(&str) -> Option<String>) -> Str
 /// pandoc makes Word math of (DOCX-019).
 pub fn prepare_text_with(text: &str, resolve: &dyn Fn(&str) -> Option<String>, formula: &dyn Fn(&str) -> Option<String>) -> String {
     let mut out = String::with_capacity(text.len());
-    let mut open: Option<(char, usize)> = None;
+    let mut open: Option<crate::markdown::FenceMark> = None;
     for line in text.split_inclusive('\n').skip(crate::markdown::front_matter_lines(text)) {
         match open {
             Some(f) => {
-                if fence_end(line, f) {
+                if f.closes(line) {
                     open = None;
                 }
                 out.push_str(line);
             }
-            None => match fence(line) {
+            None => match crate::markdown::FenceMark::open(line) {
                 Some(f) => {
                     open = Some(f);
                     out.push_str(line);

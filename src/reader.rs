@@ -1247,7 +1247,8 @@ pub fn show(ui: &mut Ui, text: &str, vault: &Vault, rel: &Path, caches: &mut Cac
                 let word = syntax::fence_language(line);
                 let open = i;
                 i += 1;
-                while i < lines.len() && !(lines[i].1.trim_start().starts_with("```") || lines[i].1.trim_start().starts_with("~~~")) {
+                let close = markdown::fence_close_line(lines.len(), i - 1, |k| lines[k].1);
+                while i < close {
                     code.push_str(lines[i].1);
                     code.push('\n');
                     i += 1;

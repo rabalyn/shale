@@ -174,6 +174,16 @@ mod tests {
         assert!(blocks("---\ntype: email\n---\n```glossary\na: A | b\n```\n").is_empty());
     }
 
+    // spec: EDIT-189
+    #[test]
+    fn edit_189_a_glossary_block_in_a_long_fence_is_read_to_its_end() {
+        let found = blocks("````glossary\na: A | first\n```\nb: B | second\n````\n");
+        assert_eq!(found.len(), 1);
+        assert_eq!(found[0].lines, 0..5, "the long fence closes it");
+        assert_eq!(found[0].terms.len(), 2);
+        assert!(blocks("````md\n```glossary\na: A | b\n```\n````\n").is_empty(), "a glossary written as an example in a long fence is code");
+    }
+
     // spec: PDF-041
     #[test]
     fn pdf_041_the_long_form_stands_at_the_first_use_in_the_reading_order_and_the_short_form_after() {

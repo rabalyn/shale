@@ -1248,7 +1248,8 @@ impl<'a> Writer<'a> {
                 let word = crate::syntax::fence_language(line);
                 let mut code = Vec::new();
                 i += 1;
-                while i < lines.len() && !(lines[i].1.trim_start().starts_with("```") || lines[i].1.trim_start().starts_with("~~~")) {
+                let close = markdown::fence_close_line(lines.len(), i - 1, |k| lines[k].1);
+                while i < close {
                     code.push(lines[i].1);
                     i += 1;
                 }
@@ -3223,6 +3224,21 @@ pub(crate) mod tests {
         let c = contents(&export_note(&v, rel, &long, &o).unwrap());
         assert!(c.contains(&format!("<{}> Tj", hex("    "))), "the tab is four spaces");
         assert!(c.matches(&rg(theme::Palette::shale().syntax(Kind::String))).count() >= 2, "the string goes on in its colour on the next row");
+    }
+
+    // spec: EDIT-189
+    #[test]
+    fn edit_189_a_long_fence_holds_a_short_one_in_the_pdf() {
+        let (v, _d) = vault();
+        let o = ExportOptions { title: false, page_numbers: false, ..ExportOptions::for_note() };
+        let c = contents(&export_note(&v, Path::new("Notes and links.md"), "````\n```\nconst x = 1;\n```\nafter inner\n````\n\noutside text\n", &o).unwrap());
+        let code = rg(theme::Palette::shale().code);
+        for line in ["```", "const x = 1;", "after inner"] {
+            assert_eq!(colour_of(&c, line), code, "{line}: in the code block");
+        }
+        let at = c.find(&hex("outside")).expect("the text after the long fence is drawn");
+        let fill = c[..at].rfind(" rg").map(|e| c[..e].rsplit(' ').take(3).collect::<Vec<_>>());
+        assert_ne!(fill.map(|f| format!("{} {} {} rg", f[2], f[1], f[0])), Some(code), "the text after the long fence is text, not code");
     }
 
     // spec: PDF-007, EDIT-032

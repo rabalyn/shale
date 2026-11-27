@@ -162,6 +162,15 @@ fn nothing_in_code_is_changed() {
     assert_eq!(prepare_text("   ```\nx\n   ```\n![[a b.png]]\n", &resolver), "   ```\nx\n   ```\n![[z_media/a b.png]]\n", "a fence may be indented");
 }
 
+// spec: EDIT-189
+#[test]
+fn edit_189_the_word_export_leaves_everything_in_a_long_fence_alone() {
+    let code = "````md\n```\n![[a b.png]]\n```\n![[a b.png]]\n````\n";
+    assert_eq!(prepare_text(code, &resolver), code, "the short fence inside does not end the block");
+    assert_eq!(prepare_text(&format!("{code}![[a b.png]]\n"), &resolver), format!("{code}![[z_media/a b.png]]\n"), "after the long fence it is text again");
+    assert_eq!(prepare_text("~~~\n```\n![[a b.png]]\n~~~\n", &resolver), "~~~\n```\n![[a b.png]]\n~~~\n", "backticks do not close a tilde fence");
+}
+
 // ---------------------------------------------------------------- DOCX-002: the arguments
 
 // spec: EDIT-167, DOCX-004
