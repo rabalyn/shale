@@ -4,7 +4,8 @@ name = "Abschlussarbeit"
 description = "Bachelor- und Masterarbeit der Universität Stuttgart (scrbook, scientific-thesis-cover)"
 mapping = "book"
 class = "scrbook"
-options = ["{language}", "numbers=noenddot", "bibliography=totoc"]
+before_class = ["\\PassOptionsToPackage{hidelinks}{hyperref}"]
+options = ["{language}", "numbers=noenddot", "bibliography=totoc", "twoside=false", "open=any"]
 preamble = ["\\usepackage{sthesis-shale}", "\\SthLanguage{german}"]
 
 [[fields]]

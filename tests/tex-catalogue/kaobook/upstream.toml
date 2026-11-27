@@ -1,6 +1,7 @@
 name = "kaobook"
 repo = "https://github.com/fmarotta/kaobook"
 commit = "22225a174f1b667a50c0a80afb48c498e8126dc1"
+sha256 = "b155c65c085a6e7b3174d2f93b5e540730ebc96b28408f74c40dd7e0a54f0bbc"
 copy = [["kaobook.cls", "tex/kaobook/kaobook.cls"], ["kaohandt.cls", "tex/kaobook/kaohandt.cls"], ["kao.sty", "tex/kaobook/kao.sty"], ["kaobiblio.sty", "tex/kaobook/kaobiblio.sty"], ["kaorefs.sty", "tex/kaobook/kaorefs.sty"], ["kaotheorems.sty", "tex/kaobook/kaotheorems.sty"]]
 packages = ["abstract", "floatbytocbasic", "floatrowbytocbasic", "lscapeenhanced", "setspaceenhanced", "algorithm2e", "bera", "bigfoot", "ccicons", "changepage", "chngcntr", "colortbl", "datatool", "dblfloatfix", "emptypage", "enumitem", "eso-pic", "etoc", "fancyvrb", "floatrow", "fontsetup", "footmisc", "footnotebackref", "glossaries", "grffile", "hyphenat", "ifmtarg", "ifoddpage", "imakeidx", "import", "libertinus-fonts", "libertinus-otf", "libertinus-type1", "listings", "marginfix", "marginnote", "mfirstuc", "multirow", "needspace", "newpx", "nomencl", "options", "pdflscape", "pdfpages", "placeins", "relsize", "scrhack", "sectsty", "setspace", "sidenotes", "snotez", "subfiles", "substr", "tikz-cd", "tikzpagenodes", "titlesec", "tocloft", "todonotes", "tracklang", "xfor", "xifthen", "xstring"]
 expect = "pass"

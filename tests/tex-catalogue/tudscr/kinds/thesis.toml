@@ -4,7 +4,7 @@ name = "Thesis"
 description = "Bachelor's, Master's and doctoral theses (class tudscrreprt)"
 mapping = "book"
 class = "tudscrreprt"
-before_class = ["\\RequirePackage{tudscr-koma-compat}"]
+before_class = ["\\RequirePackage{tudscr-koma-compat}", "\\PassOptionsToPackage{hidelinks}{hyperref}"]
 options = ["{language}"]
 preamble = ["\\usepackage{babel}"]
 

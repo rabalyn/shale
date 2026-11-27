@@ -1,6 +1,7 @@
-name = "Universitaet Stuttgart: Dissertation"
+name = "Universität Stuttgart: Dissertation"
 repo = "https://github.com/latextemplates/uni-stuttgart-dissertation-template"
 commit = "b201c76fabe62c2faaa9c7bf11d01891469cb5a3"
+sha256 = "293d94a787a2590f1024fbc9aa9f71a6f56164e4af7a6d31a03b170eb3b519b1"
 copy = [["ustutt-titlepage.sty", "tex/ustutt-titlepage.sty"], ["ustutt-logo.pdf", "tex/ustutt-logo.pdf"]]
 packages = ["setspace"]
 expect = "pass"

@@ -67,6 +67,8 @@ pub enum Source {
     Ctan { url: String },
     /// A zip, a .tar.gz or a folder of this computer.
     Local { path: String },
+    /// A pinned archive of the catalogue (TEX-080) with the checksum it was checked against.
+    Archive { url: String, sha256: String },
     /// The files Shale ships (`assets/tex/sets/`): nothing is downloaded (TEX-051).
     Builtin,
 }
@@ -81,6 +83,7 @@ impl Source {
             }
             Source::Ctan { .. } => "CTAN, the newest version (no checksum)".into(),
             Source::Local { path } => format!("from {path}"),
+            Source::Archive { url, .. } => format!("{url}, checksum checked"),
             Source::Builtin => "built into Shale, nothing downloaded".into(),
         }
     }
@@ -101,6 +104,27 @@ pub struct SetMeta {
     /// person supplies, in `logo/` (TEX-007). None: the set needs none.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub logo_file: Option<String>,
+    /// The id of the catalogue entry (TEX-080) the set was made from, so that "Update set" fetches
+    /// the same entry again: two entries may share one repository.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub catalogue: Option<String>,
+    /// The TeX Live packages the templates need beyond Shale's own list (TEX-083).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub packages: Vec<String>,
+    /// What the accent setting is called and the values it may have (a faculty, TEX-082); none: a
+    /// colour name of the templates.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub accent: Option<AccentChoices>,
+}
+
+/// The accent setting of a set as its templates mean it: HsH's faculties 0 to 6, for example.
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Eq)]
+#[serde(deny_unknown_fields)]
+pub struct AccentChoices {
+    /// "Fakultät": what the choice is called.
+    pub label: String,
+    /// `[value, text]` pairs: the value goes into the kinds' `{accent}`, the text is shown.
+    pub options: Vec<[String; 2]>,
 }
 
 // ---------------------------------------------------------------- settings.toml
@@ -306,6 +330,14 @@ pub struct KindManifest {
     /// Poster kinds: the text of the note is set in this many columns (0 and 1: one).
     #[serde(default)]
     pub columns: u8,
+    /// A kind of one or a few pages (a poster, a leaflet, an announcement): about this many words
+    /// of a note fit it (0: no limit). A longer note is marked ⚠ in the dialog (TEX-093).
+    #[serde(default, skip_serializing_if = "is_zero")]
+    pub max_words: usize,
+    /// The most pages the document of this kind has (0: no limit). A PDF with more says the note
+    /// is too long for the kind (TEX-094).
+    #[serde(default, skip_serializing_if = "is_zero")]
+    pub max_pages: usize,
     /// The values of the kind and where they go.
     #[serde(default)]
     pub fields: Vec<Field>,
@@ -315,6 +347,10 @@ pub struct KindManifest {
     pub table_caption: String,
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub figure_caption: String,
+}
+
+fn is_zero(n: &usize) -> bool {
+    *n == 0
 }
 
 /// The text of a manifest line with `{accent}`, `{language}` and `{lang}` filled in; none when
@@ -352,6 +388,11 @@ impl KindManifest {
             }
         }
         Ok(k)
+    }
+
+    /// Whether a line of the kind has `{accent}`: the setting matters for this kind.
+    pub fn uses_accent(&self) -> bool {
+        self.before_class.iter().chain(&self.options).chain(&self.preamble).chain(&self.department_logo).any(|l| l.contains("{accent}"))
     }
 
     /// The options of `\documentclass[…]` with the settings filled in.
@@ -566,6 +607,11 @@ impl SetInfo {
     /// (which is no warning).
     pub fn department_logo_text(&self) -> Option<String> {
         self.department_logo.as_ref().map(|f| format!("department logo: {f}"))
+    }
+
+    /// Whether any kind of the set uses the accent setting: the guided setup asks for it only then.
+    pub fn uses_accent(&self) -> bool {
+        self.kinds.iter().any(|(_, k)| k.uses_accent())
     }
 }
 

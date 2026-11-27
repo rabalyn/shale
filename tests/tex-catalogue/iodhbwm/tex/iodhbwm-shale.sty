@@ -4,6 +4,16 @@
 \NeedsTeXFormat{LaTeX2e}
 \ProvidesPackage{iodhbwm-shale}[2026/11/25 iodhbwm setters for Shale]
 \newcommand{\DhbwTitle}[1]{\dhbwsetup{thesis title={#1}}}
+% the template has no subtitle (its "second title" is the second topic, "Thema B", of a work with two
+% topics): the subtitle follows the title, after a colon
+\makeatletter
+\newcommand{\DhbwSubtitle}[1]{\gdef\dhbw@subtitle{#1}}
+\gdef\dhbw@subtitle{}
+\newcommand{\dhbw@addsubtitle}{%
+  \ifdefempty{\dhbw@subtitle}{}{%
+    \edef\dhbw@setup{\noexpand\dhbwsetup{thesis title={\unexpanded\expandafter{\iodhbwm@thesis@title}: \unexpanded\expandafter{\dhbw@subtitle}}}}%
+    \dhbw@setup
+    \gdef\dhbw@subtitle{}}}
 \newcommand{\DhbwSecondTitle}[1]{\dhbwsetup{thesis second title={#1}}}
 \newcommand{\DhbwAuthor}[1]{\dhbwsetup{author={#1}}}
 \newcommand{\DhbwType}[1]{\dhbwsetup{thesis type={#1}}}
@@ -16,7 +26,8 @@
 \newcommand{\DhbwReviewer}[1]{\dhbwsetup{reviewer={#1}}}
 \newcommand{\DhbwPeriod}[1]{\dhbwsetup{processing period={#1}}}
 \newcommand{\DhbwDate}[1]{\dhbwsetup{date={#1}}}
-\renewcommand{\maketitle}{\dhbwfrontmatter\dhbwtitlepage\dhbwdeclaration\dhbwabstract}
+\renewcommand{\maketitle}{\dhbw@addsubtitle\dhbwfrontmatter\dhbwtitlepage\dhbwdeclaration\dhbwabstract}
+\makeatother
 % the text starts with arabic page 1 at its first chapter (Shale writes no \dhbwmainmatter); the
 % contents and the lists before it keep the front matter's numbering
 \makeatletter

@@ -15,7 +15,12 @@ required = true
 
 [[fields]]
 key = "subtitle"
-label = "Zweiter Titel / Untertitel"
+label = "Untertitel"
+command = "DhbwSubtitle"
+
+[[fields]]
+key = "second_title"
+label = "Thema B (nur bei einer Arbeit mit zwei Themen)"
 command = "DhbwSecondTitle"
 
 [[fields]]
@@ -59,6 +64,7 @@ required = true
 key = "course"
 label = "Studiengang"
 command = "DhbwCourse"
+required = true
 
 [[fields]]
 key = "supervisor"

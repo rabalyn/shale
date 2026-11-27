@@ -9,6 +9,8 @@ class = "tudasciposter"
 options = ["{language}", "accentcolor={accent}"]
 preamble = ["\\usepackage[{language}]{babel}", "\\usepackage[autostyle]{csquotes}"]
 logo = true
+max_words = 500
+max_pages = 1
 department_logo = ["\\ExplSyntaxOn", "\\titlegraphic{\\includegraphics[height=\\c_ptxcd_logoheight_dim]{{department_logo}}}", "\\ExplSyntaxOff"]
 
 [[fields]]

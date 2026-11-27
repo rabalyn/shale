@@ -11,8 +11,7 @@ course_id: TINF24A
 course: Informatik
 supervisor: Vorname Betreuer
 reviewer: Prof. Dr. Erstgutachter
-period: 01.04.2026 -- 30.09.2026
-date: 31.03.2027
+period: <Bearbeitungszeitraum>
 bibliography: refs.bib
 ---
 

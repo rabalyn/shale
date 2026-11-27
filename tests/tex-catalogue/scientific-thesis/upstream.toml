@@ -1,6 +1,7 @@
-name = "Universitaet Stuttgart: scientific-thesis-template"
+name = "Universität Stuttgart: scientific-thesis"
 repo = "https://github.com/latextemplates/scientific-thesis-template"
 commit = "e85114a038a9227464f1c6eca2e54a8b513cf5f9"
+sha256 = "6d6eddcf17ee9c881ca72c8baec7d3b2364f6de52a5ade42aac8d2368c9afbff"
 copy = [["scientific-thesis-cover.sty", "tex/scientific-thesis-cover.sty"]]
 packages = []
 expect = "pass"

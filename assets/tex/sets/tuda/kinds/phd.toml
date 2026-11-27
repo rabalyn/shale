@@ -1,13 +1,16 @@
 # TU Darmstadt, doctoral thesis (class tudapub with the option thesis, dr). Mapping "book" as for
 # the thesis: # is a \chapter. dr=rernat is the Dr. rer. nat.; others are ing, phil, ... (see the tuda-ci documentation).
 # The department logo (Settings → LaTeX) goes into the title box, under the TU logo (\addTitleBoxLogo*).
+# The number column of the contents grows with the numbers (dynnumwidth), so "13.12" does not run into its title (TEX-095).
+# An English document gets an English cover: the class sets the cover of a doctoral thesis in German whatever the language is, so for
+# `en` the cover is made without the doctoral flag and with the English wording of the degree line (TEX-096).
 name = "Doctoral thesis"
 description = "Doctoral theses (class tudapub, thesis type dr)"
 mapping = "book"
 class = "tudapub"
 before_class = ["\\RequirePackage{pdfmanagement}", "\\SetKeys[document/metadata]{pdfstandard=a-2b,pdfversion=1.7,lang={lang}}"]
 options = ["{language}", "accentcolor={accent}", "ruledheaders=chapter", "class=book", "thesis={type=dr,dr=rernat}", "fontsize=11pt", "parskip=half-", "custommargins=true", "marginpar=false"]
-preamble = ["\\usepackage[{language}]{babel}", "\\usepackage[autostyle]{csquotes}"]
+preamble = ["\\usepackage[{language}]{babel}", "\\usepackage[autostyle]{csquotes}", "\\DeclareTOCStyleEntries[dynnumwidth]{tocline}{chapter,section,subsection,subsubsection}", "\\ExplSyntaxOn", "\\str_if_eq:nnT {{lang}} {en} {\\AddToHook{cmd/maketitle/before}{\\bool_gset_false:N\\g__ptxcd_dr_bool \\tl_gset:Nn \\g_ptxcd_thesis_drtext_tl{In~fulfilment~of~the~requirements~for~the~degree~of~Doctor~of~Natural~Sciences~(Dr.\\,rer.\\,nat.)}}\\AddToHook{cmd/maketitle/after}{\\bool_gset_true:N\\g__ptxcd_dr_bool}}", "\\ExplSyntaxOff"]
 logo = true
 department_logo = ["\\ExplSyntaxOn", "\\addTitleBoxLogo*{\\includegraphics[height=\\c_ptxcd_logoheight_dim]{{department_logo}}}", "\\ExplSyntaxOff"]
 

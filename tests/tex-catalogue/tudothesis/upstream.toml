@@ -1,6 +1,7 @@
 name = "TU Dortmund: tudothesis"
 repo = "https://github.com/maxnoe/tudothesis"
 commit = "210a400bf94fc04f8c14e078c93c7f155bdb2a8d"
+sha256 = "96b06813688001ed7ba9996067d2827c13cbd8168797446e5be162738d522039"
 copy = [["tudothesis.cls", "tex/tudothesis.cls"], ["logos/tu-logo.pdf", "tex/tu-logo.pdf"]]
 packages = []
 expect = "pass"

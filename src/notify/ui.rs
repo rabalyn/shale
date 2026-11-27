@@ -1,0 +1,242 @@
+//! What the person sees of the center: the banner (NOTIF-031 to NOTIF-034), the bell in the
+//! status bar with the popup of the recent list (NOTIF-025 to NOTIF-028), opening an item
+//! (NOTIF-041, NOTIF-042) and the three shortcuts (NOTIF-051 to NOTIF-054).
+
+use super::{Notification, Target};
+use crate::app::{Action, ShaleApp, View};
+use crate::keys::Action as KeyAction;
+use crate::theme;
+use eframe::egui::{self, Align2, Color32, CornerRadius, Pos2, Rect, Sense, Stroke, Ui, Vec2};
+use std::path::PathBuf;
+
+/// The width of a banner card and of the popup, in points.
+const CARD_WIDTH: f32 = 320.0;
+
+impl ShaleApp {
+    /// The actions that open what `target` names (NOTIF-041): the open tab of the view when one
+    /// shows it, else a new tab (NOTIF-042).
+    pub(crate) fn notify_open_actions(&self, target: &Target) -> Vec<Action> {
+        match target {
+            Target::Tasks => {
+                let shown = self.tabbar.tabs.iter().any(|t| t.view == View::Tasks);
+                vec![if shown { Action::ShowView(View::Tasks) } else { Action::ShowViewInNewTab(View::Tasks) }]
+            }
+            Target::Calendar => {
+                let shown = self.tabbar.tabs.iter().any(|t| t.view == View::Calendar);
+                vec![if shown { Action::ShowView(View::Calendar) } else { Action::ShowViewInNewTab(View::Calendar) }]
+            }
+            // the occurrence is found again in the current store; when it moved or is gone, the view opens
+            Target::CalendarEvent { source, uid, start } => match self.calendar_occurrence(source, uid, *start) {
+                Some(occ) => vec![Action::OpenCalendarEvent(Box::new(occ))],
+                None => vec![Action::ShowView(View::Calendar)],
+            },
+            Target::Feed { .. } | Target::FeedPost { .. } => self.feeds_open_actions(target),
+            Target::Timer => vec![Action::ShowFocusTimer],
+            // the message when the index still has it, else its folder (NOTIF-043)
+            Target::Mail { account, folder, message } => {
+                let open = match self.mail.message_by_id(*message) {
+                    Some(m) => Action::OpenMail(Box::new(m)),
+                    None => Action::OpenMailFolder { account: account.clone(), folder: folder.clone() },
+                };
+                self.in_mail_tab(open)
+            }
+            Target::MailFolder { account, folder } => self.in_mail_tab(Action::OpenMailFolder { account: account.clone(), folder: folder.clone() }),
+            Target::NoteLine { rel, line } => {
+                let rel = PathBuf::from(rel);
+                let shown = self.tabbar.tabs.iter().any(|t| t.view == View::Note(rel.clone()));
+                let mut out = Vec::new();
+                if !shown {
+                    out.push(Action::Open { rel: rel.clone(), new_tab: true });
+                }
+                out.push(Action::GotoLine { rel, line: *line });
+                out
+            }
+        }
+    }
+
+    /// `open` in the Mail tab: a new tab first when none shows the mail view (NOTIF-042).
+    fn in_mail_tab(&self, open: Action) -> Vec<Action> {
+        if self.tabbar.tabs.iter().any(|t| t.view == View::Mail) {
+            vec![open]
+        } else {
+            vec![Action::ShowViewInNewTab(View::Mail), open]
+        }
+    }
+
+    /// Opens the entry's item and marks it read (NOTIF-027, NOTIF-033).
+    pub(crate) fn notify_open(&mut self, id: u64) {
+        let Some(target) = self.notify.entry(id).map(|n| n.target.clone()) else { return };
+        self.notify.mark_read(id);
+        self.notify.banners.retain(|b| b.id != id);
+        self.notify.popup_open = false;
+        let actions = self.notify_open_actions(&target);
+        self.actions.extend(actions);
+    }
+
+    /// The three shortcuts (NOTIF-051 to NOTIF-053).
+    pub(crate) fn notify_keys(&mut self, action: Option<KeyAction>) {
+        match action {
+            Some(KeyAction::NotifyOpenNewest) => {
+                if let Some(id) = self.notify.newest_unread() {
+                    self.notify_open(id);
+                }
+            }
+            Some(KeyAction::NotifyNext) => {
+                if let Some(id) = self.notify.next_unread() {
+                    self.notify_open(id);
+                }
+            }
+            Some(KeyAction::NotifyDismissAll) => self.notify.dismiss_all(),
+            _ => {}
+        }
+    }
+
+    /// The cards in the bottom right corner above the toasts (NOTIF-031 to NOTIF-034).
+    pub(crate) fn paint_banners(&mut self, ctx: &egui::Context) {
+        if self.notify.banners.is_empty() {
+            return;
+        }
+        let screen = ctx.content_rect();
+        // above the toasts, which stand at the bottom
+        let mut y = screen.max.y - 46.0 - 46.0 * self.toasts.len() as f32;
+        let (mut open, mut close) = (None, None);
+        for b in self.notify.banners.clone().into_iter().rev() {
+            let Some(n) = self.notify.entry(b.id).cloned() else { continue };
+            let pos = Pos2::new(screen.max.x - CARD_WIDTH - 20.0, y - 64.0);
+            let area = egui::Area::new(egui::Id::unique(("notify-banner", b.id))).order(egui::Order::Tooltip).fixed_pos(pos).show(ctx, |ui| {
+                egui::Frame::new().fill(theme::palette().banner_notice_bg).stroke(Stroke::new(1.0, theme::palette().accent.gamma_multiply(0.6))).corner_radius(CornerRadius::same(8)).inner_margin(egui::Margin::symmetric(12, 8)).show(
+                    ui,
+                    |ui| {
+                        ui.set_width(CARD_WIDTH - 24.0);
+                        let mut dismissed = false;
+                        ui.horizontal(|ui| {
+                            ui.label(egui::RichText::new(n.source.label()).size(11.0).color(theme::palette().muted));
+                            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                                dismissed = crate::clickable::pointer(ui.small_button("×")).on_hover_text("Dismiss").clicked();
+                            });
+                        });
+                        let line = crate::clickable::clickable(ui, egui::Label::new(egui::RichText::new(n.headline()).color(theme::palette().text)).wrap());
+                        ui.label(egui::RichText::new(n.place.label()).size(11.0).color(theme::palette().muted));
+                        (line, dismissed)
+                    },
+                )
+            });
+            let (line, dismissed) = area.inner.inner;
+            if dismissed {
+                close = Some(b.id);
+            } else if line.clicked() {
+                open = Some(b.id);
+            }
+            y -= area.response.rect.height() + 8.0;
+        }
+        if let Some(id) = close {
+            self.notify.banners.retain(|b| b.id != id);
+        }
+        if let Some(id) = open {
+            self.notify_open(id);
+        }
+    }
+
+    /// The bell with the number of unread entries, in the status bar (NOTIF-025); a click opens
+    /// or closes the popup.
+    pub(crate) fn notify_bell(&mut self, ui: &mut Ui) {
+        let unread = self.notify.unread();
+        let colour = if unread > 0 { theme::palette().accent } else { theme::palette().muted };
+        let text = if unread > 0 { unread.to_string() } else { String::new() };
+        let galley = ui.painter().layout_no_wrap(text, egui::FontId::proportional(11.5), colour);
+        let size = Vec2::new(16.0 + if galley.size().x > 0.0 { 4.0 + galley.size().x } else { 0.0 }, 18.0);
+        let (rect, resp) = ui.allocate_exact_size(size, Sense::click());
+        paint_bell(ui, Rect::from_min_size(rect.min, Vec2::splat(16.0)).translate(Vec2::new(0.0, 1.0)), colour);
+        if galley.size().x > 0.0 {
+            ui.painter().galley(Pos2::new(rect.min.x + 20.0, rect.center().y - galley.size().y / 2.0), galley, colour);
+        }
+        let resp = crate::clickable::button_like(ui, resp).on_hover_text(if unread > 0 { format!("{unread} unread notification{}", if unread == 1 { "" } else { "s" }) } else { "Notifications".to_string() });
+        self.notify.bell = Some(rect);
+        if resp.clicked() {
+            self.notify.popup_open = !self.notify.popup_open;
+        }
+    }
+
+    /// The popup of the recent list (NOTIF-026 to NOTIF-028).
+    pub(crate) fn paint_notify_popup(&mut self, ctx: &egui::Context) {
+        if !self.notify.popup_open {
+            return;
+        }
+        let entries: Vec<Notification> = self.notify.entries().cloned().collect();
+        let (mut open, mut read_all, mut clear) = (None, false, false);
+        let area = egui::Area::new(egui::Id::unique("notify-popup")).order(egui::Order::Foreground).anchor(Align2::RIGHT_BOTTOM, Vec2::new(-12.0, -30.0)).show(ctx, |ui| {
+            egui::Frame::popup(ui.style()).show(ui, |ui| {
+                ui.set_width(CARD_WIDTH + 40.0);
+                ui.horizontal(|ui| {
+                    ui.label(egui::RichText::new("Notifications").strong());
+                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                        clear = crate::clickable::pointer(ui.small_button("Clear")).clicked();
+                        read_all = crate::clickable::pointer(ui.small_button("Mark all read")).clicked();
+                    });
+                });
+                ui.separator();
+                if entries.is_empty() {
+                    theme::hint(ui, "Nothing yet.");
+                }
+                egui::ScrollArea::vertical().max_height(320.0).show(ui, |ui| {
+                    for n in &entries {
+                        let mut headline = egui::RichText::new(n.headline()).color(if n.read { theme::palette().muted } else { theme::palette().text });
+                        if !n.read {
+                            headline = headline.strong();
+                        }
+                        let inner = ui.scope(|ui| {
+                            ui.label(headline);
+                            ui.label(egui::RichText::new(format!("{} · {} · {}", n.source.label(), n.place.label(), when(n.time))).size(11.0).color(theme::palette().muted));
+                        });
+                        let resp = ui.interact(inner.response.rect, egui::Id::unique(("notify-row", n.id)), Sense::click());
+                        if crate::clickable::button_like(ui, resp).clicked() {
+                            open = Some(n.id);
+                        }
+                        ui.add_space(4.0);
+                    }
+                });
+            });
+        });
+        if read_all {
+            self.notify.mark_all_read();
+        }
+        if clear {
+            self.notify.clear();
+        }
+        if let Some(id) = open {
+            self.notify_open(id);
+        }
+        // a click anywhere else, or Escape, closes it
+        let outside = ctx.input(|i| i.pointer.any_pressed()) && ctx.pointer_interact_pos().is_some_and(|p| !area.response.rect.contains(p) && !self.notify.bell.is_some_and(|b| b.contains(p)));
+        if outside || ctx.input(|i| i.key_pressed(egui::Key::Escape)) {
+            self.notify.popup_open = false;
+        }
+    }
+}
+
+/// "12:05" for today, the date for another day, in the local time.
+fn when(time: i64) -> String {
+    use crate::calendar::time;
+    let (day, secs) = time::utc_to_local(time);
+    if day == time::today() {
+        format!("{:02}:{:02}", secs / 3600, secs % 3600 / 60)
+    } else {
+        let (y, m, d) = time::civil_from_days(day);
+        format!("{y:04}-{m:02}-{d:02}")
+    }
+}
+
+/// A small bell in `rect`.
+fn paint_bell(ui: &Ui, rect: Rect, colour: Color32) {
+    let p = ui.painter();
+    let c = rect.center();
+    let s = rect.width() / 16.0;
+    let at = |x: f32, y: f32| Pos2::new(c.x + x * s, c.y + y * s);
+    let stroke = Stroke::new(1.3, colour);
+    // the dome and the flared rim
+    let outline = vec![at(-5.5, 4.0), at(-4.5, 3.0), at(-4.0, -1.0), at(-2.8, -4.2), at(0.0, -5.2), at(2.8, -4.2), at(4.0, -1.0), at(4.5, 3.0), at(5.5, 4.0)];
+    p.add(egui::Shape::line(outline, stroke));
+    p.line_segment([at(-5.5, 4.0), at(5.5, 4.0)], stroke);
+    p.circle_filled(at(0.0, 6.2), 1.4 * s, colour);
+    p.line_segment([at(0.0, -5.2), at(0.0, -6.6)], stroke);
+}

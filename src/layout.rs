@@ -46,6 +46,8 @@ pub enum Icon {
     CalendarPanel,
     History,
     Thread,
+    /// the focus timer: a stopwatch (FOCUS-007)
+    FocusTimer,
     Keymap,
     Unlinked,
     /// the vault switcher (VAULT-030)
@@ -290,6 +292,14 @@ pub fn paint_icon(p: &egui::Painter, r: Rect, icon: Icon, c: Color32) {
             for dy in [-0.3f32, 0.0, 0.3] {
                 p.circle_filled(cx + Vec2::new(0.0, w * dy), w * 0.09, c);
             }
+        }
+        Icon::FocusTimer => {
+            // a stopwatch: a ring, a button on top and one hand
+            let c = cx + Vec2::new(0.0, w * 0.04);
+            p.circle_stroke(c, w * 0.3, s);
+            p.line_segment([c + Vec2::new(0.0, -w * 0.3), c + Vec2::new(0.0, -w * 0.4)], s);
+            p.line_segment([c + Vec2::new(-w * 0.07, -w * 0.4), c + Vec2::new(w * 0.07, -w * 0.4)], s);
+            p.line_segment([c, c + Vec2::new(w * 0.14, -w * 0.12)], s);
         }
         Icon::Sort => {
             for (k, len) in [0.62f32, 0.44, 0.26].iter().enumerate() {
@@ -1230,6 +1240,8 @@ impl ShaleApp {
             if let Some(status) = self.tabbar.tabs.get(self.tabbar.active).and_then(|t| t.editor.vim_status()) {
                 ui.label(egui::RichText::new(status).size(11.5).monospace().color(theme::palette().accent));
             }
+            // the focus timer, while it runs or is paused (FOCUS-008)
+            self.focus_status(ui);
             if let (Some(rel), Some(v)) = (self.current_path(), &self.vault) {
                 if let Some(doc) = self.notes.get(&rel) {
                     let (chars, words) = self.status.counts(&rel, &doc.text);
@@ -1267,6 +1279,7 @@ impl ShaleApp {
                 ui.label(egui::RichText::new("● recording keys").size(11.5).color(theme::palette().link_missing)).on_hover_text(crate::config::input_log_path().to_string_lossy());
             }
             ui.label(small(format!("Shale {} · build {}", env!("CARGO_PKG_VERSION"), crate::config::build_stamp())));
+            self.notify_bell(ui);
         });
     }
 
