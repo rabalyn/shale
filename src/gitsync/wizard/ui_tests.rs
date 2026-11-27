@@ -623,9 +623,9 @@ fn sync_084_not_trusting_a_new_server_writes_nothing_connects_nothing_and_a_know
     assert!(t.wizard().chosen_key().is_some());
     t.click("Next");
     t.settle();
-    assert!(t.shows("127.0.0.1 is new to this computer") && t.shows(&scan.fingerprint), "{:?}", t.painted());
+    assert!(t.shows("127.0.0.1 (port 2222) is new to this computer") && t.shows(&scan.fingerprint), "{:?}", t.painted());
     assert_eq!(scan.calls(), 1);
-    assert!(std::fs::read_to_string(&scan.args).unwrap().contains("-T 10 127.0.0.1"));
+    assert!(std::fs::read_to_string(&scan.args).unwrap().contains("-T 10 -p 2222 127.0.0.1"));
     // Next is off while the question is open; "Don't trust" closes it, and nothing was written or set up
     assert!(t.wizard().host_ask.is_some());
     t.click("Don't trust");
@@ -640,7 +640,7 @@ fn sync_084_not_trusting_a_new_server_writes_nothing_connects_nothing_and_a_know
     assert!(t.wizard().host_ask.is_none() && !known_hosts.exists());
     // a server that is in known_hosts is not asked about again
     std::fs::create_dir_all(known_hosts.parent().unwrap()).unwrap();
-    std::fs::write(&known_hosts, format!("{}\n", scan.line("127.0.0.1"))).unwrap();
+    std::fs::write(&known_hosts, format!("{}\n", scan.line("[127.0.0.1]:2222"))).unwrap();
     let before = scan.calls();
     t.wizard().step = Step::SignIn;
     t.hl.frames(&mut t.app, 2);
@@ -649,6 +649,7 @@ fn sync_084_not_trusting_a_new_server_writes_nothing_connects_nothing_and_a_know
     assert_eq!(scan.calls(), before, "no scan for a known host");
     assert!(t.wizard().host_ask.is_none());
     assert!(gitsync::is_repo(&t.vault), "it went on to connect");
+    assert_eq!(gitsync::remote_url(&t.app.sync.git, &t.vault).as_deref(), Some("ssh://git@127.0.0.1:2222/ada/notes.git"), "the port is in the remote");
 }
 
 // spec: SYNC-061, SYNC-062, NET-017
