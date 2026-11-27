@@ -18,7 +18,7 @@ pub struct Index {
 }
 
 /// A note that may be an archive note: its front matter says so (a quick look before it is read).
-fn looks_like_archive(text: &str) -> bool {
+pub(crate) fn looks_like_archive(text: &str) -> bool {
     if !text.starts_with("---") {
         return false;
     }

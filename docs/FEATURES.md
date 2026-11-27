@@ -1406,6 +1406,9 @@ TU Darmstadt (`matrix.tu-darmstadt.de`, login through `login.tu-darmstadt.de`): 
   (upper and lower case and accents do not matter; a space with a matching room stays; Escape clears it; `/`
   focuses it). The sidebar pane has the same list and filter and opens the room in the chat view
   (CHAT-109, CHAT-110, CHAT-160, CHAT-162).
+- **Dates** (CHAT-163): the room list shows each room's last activity after its name (the time today, the weekday
+  within six days, else the date); a message's time is the clock for today and the day and clock for older
+  messages ("11 Nov, 14:05"), with the full date and time on hover; the dividers are in rooms and threads.
 - A **timeline** has a divider per day, and per message the sender, time and text (links open in the
   browser), **replies** with the quoted message, "(edited)", "Message deleted", reactions with their
   counts (who reacted on hover), emotes, notices, short lines for joins and room changes, and
@@ -1557,7 +1560,12 @@ TU Darmstadt (`matrix.tu-darmstadt.de`, login through `login.tu-darmstadt.de`): 
   calendars, calendar trash, recovered notes and the file history of a vault that has no `.git` (with `.git` it is
   counted in the vault's `.git/`), and, when notes link media from outside the vault, **Outside media linked by this
   vault**: the files that are there, each once, with their size, and how many are not found or not set up (USE-026).
-  Nothing in this part can be deleted here.
+  In a build with Matrix support, each Matrix account has **Matrix store of @you:server** (its encrypted store: room
+  state, the cache of events, the keys and the cache of media), and a vault with saved chats shows **Chat archive:
+  notes and the files they link** (the `type: chat-…` notes and the `z_media/` files they link, part of the vault's
+  lines, CHAT-424, CHAT-427). Nothing in this part can be deleted here.
+- With Matrix support, each account has a **Matrix media cache** row among the caches (size, **Clear**): Clear empties
+  the Matrix client's cache of pictures and files only, never the keys, the rooms or the sign-in (CHAT-426, CHAT-427).
 - **Caches** are what Shale can build or fetch again: social pictures, the social post index,
   the mail index, its daily backups, damaged copies of the mail index, the learned tag words, the
   undo histories of the notes of the open vault and the keyboard debug log. Each row shows its size, entries, oldest entry and last cleanup, and

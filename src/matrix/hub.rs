@@ -89,6 +89,28 @@ pub(super) fn media_policy() -> matrix_sdk::media::MediaRetentionPolicy {
     matrix_sdk::media::MediaRetentionPolicy::empty().with_max_cache_size(Some(1024 * 1024 * 1024)).with_max_file_size(Some(64 * 1024 * 1024)).with_last_access_expiry(Some(30 * DAY)).with_cleanup_frequency(Some(DAY))
 }
 
+/// Empty the SDK's cache of media of one account and give the disk back (CHAT-426): every cached file goes (the ones
+/// the SDK must keep for its send queue stay), the policy of [`media_policy`] is set again whatever happened, and
+/// the file of the cache is vacuumed so that its size on disk falls. Nothing else is touched: not the crypto store
+/// (the keys), not the state, not the event cache, not the session. Returns the bytes the store gave back.
+pub(super) async fn clear_media_cache(client: &Client) -> Result<u64, String> {
+    async fn size(client: &Client) -> u64 {
+        client.get_store_sizes().await.ok().and_then(|s| s.media_store).unwrap_or(0) as u64
+    }
+    let before = size(client).await;
+    let media = client.media();
+    // "nothing was looked at for longer than no time": every file has expired
+    let everything = matrix_sdk::media::MediaRetentionPolicy::empty().with_last_access_expiry(Some(Duration::ZERO));
+    media.set_media_retention_policy(everything).await.map_err(|e| format!("The cache of media could not be emptied: {}", words(e)))?;
+    let cleaned = media.clean().await;
+    let restored = media.set_media_retention_policy(media_policy()).await;
+    cleaned.map_err(|e| format!("The cache of media could not be emptied: {}", words(e)))?;
+    restored.map_err(|e| format!("The cache of media could not be set up again: {}", words(e)))?;
+    let vacuumed: Result<(), String> = async { client.media_store().lock().await.map_err(words)?.optimize().await.map_err(words) }.await;
+    vacuumed.map_err(|e| format!("The cache of media is empty, but its file could not be made smaller: {e}"))?;
+    Ok(before.saturating_sub(size(client).await))
+}
+
 /// A client for one account with its encrypted store in `dir`. The folder is owner-only (DATA-014). Its cache of
 /// media follows [`media_policy`].
 pub(super) async fn build_client(source: Source<'_>, dir: &std::path::Path, key: &str) -> Result<Client, String> {
@@ -181,6 +203,12 @@ impl Hub {
         let client = self.restore(record).await?;
         self.adopt(&record.id, client.clone());
         Ok(client)
+    }
+
+    /// Empty the cache of media of an account (CHAT-426), with its client (restored from the store when it is not running).
+    pub(super) async fn clear_media(&self, record: &Record) -> Result<u64, String> {
+        let client = self.client_of(record).await?;
+        clear_media_cache(&client).await
     }
 
     /// Restore an account from the keyring and the store, without the browser and without the network (CHAT-224).

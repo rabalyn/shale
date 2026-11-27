@@ -31,6 +31,12 @@ pub struct Saved {
     pub outside: Vec<Line>,
     /// the media that the vault's notes link from outside the vault (USE-026); None when it links none
     pub linked: Option<Line>,
+    /// the notes the chat archive wrote (`type: chat-…`) and the files in `z_media/` they link, each counted once
+    /// (CHAT-427): part of the lines above, shown apart; None when the vault has no such note
+    pub chat_archive: Option<Line>,
+    /// the stores of the Matrix accounts (CHAT-427)
+    #[cfg(feature = "matrix")]
+    pub matrix: Vec<crate::matrix::usage::StoreUsage>,
 }
 
 /// The kinds of the vault, in the order they are listed.
@@ -99,12 +105,58 @@ fn walk(root: &Path) -> (Vec<(PathBuf, u64)>, Option<String>) {
 /// The biggest files or folders with their sizes in bytes.
 type Largest = Vec<(PathBuf, u64)>;
 
-/// Count the vault (USE-002, USE-003).
+/// Count the vault (USE-002, USE-003): the lines, the largest files and folders (the tests' view of [`count`]).
+#[cfg(test)]
 pub fn vault(root: &Path) -> (Vec<Line>, Largest, Largest) {
+    let (lines, files, folders, _) = count(root);
+    (lines, files, folders)
+}
+
+/// The label of the line of the chat archive.
+pub const CHAT_ARCHIVE_LABEL: &str = "Chat archive: notes and the files they link";
+
+/// What the notes of the chat archive and the files they link take (CHAT-427): the notes whose front matter says
+/// `type: chat-…` (the quick look of the archive's own index, CHAT-406) and, each once, the files of the media folder
+/// that those notes link by their path in the vault. `notes` are the vault's notes (relative path and size), `sizes`
+/// every file by its relative path.
+fn chat_archive(root: &Path, notes: &[(PathBuf, u64)], sizes: &HashMap<PathBuf, u64>) -> Option<Line> {
+    let mut line = Line { label: CHAT_ARCHIVE_LABEL.to_string(), ..Default::default() };
+    let mut linked: std::collections::HashSet<PathBuf> = std::collections::HashSet::new();
+    for (rel, len) in notes {
+        // a look at the first bytes only: the whole note is read when it is an archive note
+        let mut head = Vec::new();
+        let looked = std::fs::File::open(root.join(rel)).and_then(|f| std::io::Read::read_to_end(&mut std::io::Read::take(f, 600), &mut head));
+        if looked.is_err() || !crate::chat::archive::index::looks_like_archive(&String::from_utf8_lossy(&head)) {
+            continue;
+        }
+        let Ok(text) = std::fs::read_to_string(root.join(rel)) else { continue };
+        line.files += 1;
+        line.bytes += len;
+        let mut rest = text.as_str();
+        while let Some(start) = rest.find("[[") {
+            let after = &rest[start + 2..];
+            let Some(end) = after.find("]]") else { break };
+            let target = after[..end].split(['|', '#']).next().unwrap_or_default().trim();
+            let target = Path::new(target);
+            if target.starts_with(crate::media::MEDIA_DIR) && linked.insert(target.to_path_buf()) {
+                if let Some(size) = sizes.get(target) {
+                    line.files += 1;
+                    line.bytes += size;
+                }
+            }
+            rest = &after[end + 2..];
+        }
+    }
+    (line.files > 0).then_some(line)
+}
+
+/// [`vault`] and the chat archive's line, from one walk.
+fn count(root: &Path) -> (Vec<Line>, Largest, Largest, Option<Line>) {
     let (files, problem) = walk(root);
     let mut lines: Vec<Line> = KINDS.iter().map(|k| Line { label: (*k).to_string(), ..Default::default() }).collect();
     let mut folders: HashMap<PathBuf, u64> = HashMap::new();
     let mut rels = vec![];
+    let (mut notes, mut media) = (vec![], HashMap::new());
     for (abs, len) in files {
         let Ok(rel) = abs.strip_prefix(root) else { continue };
         let k = kind(rel);
@@ -118,13 +170,19 @@ pub fn vault(root: &Path) -> (Vec<Line>, Largest, Largest) {
             *folders.entry(d.to_path_buf()).or_default() += len;
             p = d.parent();
         }
+        if k == 0 && !rel.starts_with(crate::media::MEDIA_DIR) && !rel.components().any(|c| c.as_os_str().to_string_lossy().starts_with('.')) {
+            notes.push((rel.to_path_buf(), len));
+        } else if rel.starts_with(crate::media::MEDIA_DIR) {
+            media.insert(rel.to_path_buf(), len);
+        }
         rels.push((rel.to_path_buf(), len));
     }
     if let Some(p) = problem {
         lines[0].problem = Some(p);
     }
     lines.retain(|l| l.files > 0 || l.problem.is_some() || KINDS[..5].contains(&l.label.as_str()));
-    (lines, largest(rels), largest(folders.into_iter().collect()))
+    let archive = chat_archive(root, &notes, &media);
+    (lines, largest(rels), largest(folders.into_iter().collect()), archive)
 }
 
 fn largest(mut v: Vec<(PathBuf, u64)>) -> Vec<(PathBuf, u64)> {
@@ -183,9 +241,44 @@ pub const LINKED_LABEL: &str = "Outside media linked by this vault";
 /// Everything "Saved" shows (a background job).
 pub fn saved(p: &Places) -> Saved {
     let _flow = tracing::info_span!("flow.data_usage_scan", peer = "app").entered();
-    let (vault, largest_files, largest_folders) = match &p.vault {
-        Some(v) => vault(v),
-        None => (vec![], vec![], vec![]),
+    let (vault, largest_files, largest_folders, chat_archive) = match &p.vault {
+        Some(v) => count(v),
+        None => (vec![], vec![], vec![], None),
     };
-    Saved { vault, largest_files, largest_folders, outside: outside(p), linked: linked(p) }
+    // (only a build with the Matrix client adds its stores)
+    #[cfg(feature = "matrix")]
+    let (elsewhere, matrix) = {
+        let mut lines = outside(p);
+        let stores = matrix_stores(p, &mut lines);
+        (lines, stores)
+    };
+    #[cfg(not(feature = "matrix"))]
+    let elsewhere = outside(p);
+    Saved {
+        vault,
+        largest_files,
+        largest_folders,
+        outside: elsewhere,
+        linked: linked(p),
+        chat_archive,
+        #[cfg(feature = "matrix")]
+        matrix,
+    }
+}
+
+/// The stores of the Matrix accounts (CHAT-427): each is a line outside the vault, with its folder (the SDK's
+/// encrypted SQLite store: room state, the cache of events, the end-to-end keys and the cache of media); the
+/// usage itself is kept for the lines of the caches. A damaged list of accounts is the problem of a line of its own.
+#[cfg(feature = "matrix")]
+fn matrix_stores(p: &Places, lines: &mut Vec<Line>) -> Vec<crate::matrix::usage::StoreUsage> {
+    match crate::matrix::usage::measure(&p.matrix_root) {
+        Ok(stores) => {
+            lines.extend(stores.iter().map(|s| Line { label: format!("Matrix store of {}", s.user_id), path: Some(s.dir.clone()), files: s.files, bytes: s.bytes, problem: s.problem.clone() }));
+            stores
+        }
+        Err(e) => {
+            lines.push(Line { label: "Matrix accounts".into(), path: Some(p.matrix_root.clone()), problem: Some(e), ..Default::default() });
+            vec![]
+        }
+    }
 }

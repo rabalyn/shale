@@ -338,6 +338,9 @@ pub fn apply_change(entries: &mut Vec<ChatAccountEntry>, change: Change) -> (boo
             (entries.len() != before, None)
         }
         Change::Notice(n) => (false, Some(n)),
+        // Data usage's (CHAT-426), taken out before this is called
+        #[cfg(feature = "matrix")]
+        Change::MediaCleared { .. } => (false, None),
     }
 }
 

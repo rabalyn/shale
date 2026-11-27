@@ -656,6 +656,103 @@ fn matrix_env_chat_bob_opens_the_old_history_and_is_told_why_it_cannot_be_read()
     signed.sign_out(&bob.id);
 }
 
+// spec: CHAT-163, CHAT-154
+#[test]
+#[ignore = "needs the Matrix test stack on the homelab (src/matrix/env_tests.rs)"]
+fn matrix_env_chat_alice_sees_a_day_divider_before_every_day_of_the_group_room_and_its_thread() {
+    use crate::calendar::time as t;
+    use crate::chat::{ChatCommand, Pagination, TimelineId, TimelineItem};
+    let Some(stack) = Stack::up() else { return };
+    let Some(seed) = seed_manifest() else { return };
+    let dir = TestDir::new("matrix-env-chat-days");
+    let mut signed = Signed::open(&dir);
+    let alice = stack.sign_in(&mut signed, &stack.env.alice, None, false);
+    signed.window.handle.send(Command::ChatStart { account: alice.id.clone() });
+    let mut w = Watch::default();
+    let group = seed_room(&seed, "group");
+    signed.watch(&mut w, "the group room", |w| w.rooms.get(&group).is_some());
+    let id = TimelineId::room(&group);
+    signed.chat(&alice.id, ChatCommand::OpenRoom { room: group.clone() });
+    signed.watch(&mut w, "the first items of the room", |w| w.timelines.get(&id).is_some_and(|t| t.loaded));
+    for _ in 0..40 {
+        if w.timelines[&id].pagination == Pagination::Done {
+            break;
+        }
+        w.timelines.get_mut(&id).unwrap().pagination = Pagination::Loading;
+        signed.chat(&alice.id, ChatCommand::Paginate(id.clone()));
+        signed.watch(&mut w, "a page of older items", |w| w.timelines[&id].pagination != Pagination::Loading);
+    }
+    assert_eq!(w.timelines[&id].pagination, Pagination::Done, "the start of the room was reached; errors: {:?}", w.errors);
+    // the days of the items as they are in the window: a divider comes before the first event of every local day, and says that day
+    let days_ok = |items: &[TimelineItem]| {
+        let mut shown: Option<i64> = None;
+        let mut events = 0;
+        for item in items {
+            match item {
+                TimelineItem::DayDivider(ts) => shown = Some(t::utc_to_local(*ts).0),
+                TimelineItem::Event(e) => {
+                    events += 1;
+                    if shown != Some(t::utc_to_local(e.ts).0) {
+                        return Err(format!("the event {} of day {} has the divider {shown:?}", e.event_id, t::utc_to_local(e.ts).0));
+                    }
+                }
+            }
+        }
+        if events == 0 {
+            Err("no event".to_string())
+        } else {
+            Ok(())
+        }
+    };
+    let items = &w.timelines[&id].items;
+    assert!(matches!(items.first(), Some(TimelineItem::DayDivider(_))), "the room starts with a divider: {items:#?}");
+    days_ok(items).unwrap();
+
+    // a thread has its dividers too
+    let root = seed["rooms"]["group"]["events"]["thread-root"]["event_id"].as_str().unwrap().to_string();
+    let tid = TimelineId::thread(&group, &root);
+    signed.chat(&alice.id, ChatCommand::OpenThread { room: group.clone(), root });
+    signed.watch(&mut w, "the first items of the thread", |w| w.timelines.get(&tid).is_some_and(|t| t.loaded && t.items.len() > 1));
+    let items = &w.timelines[&tid].items;
+    assert!(matches!(items.first(), Some(TimelineItem::DayDivider(_))), "the thread starts with a divider: {items:#?}");
+    days_ok(items).unwrap();
+    signed.sign_out(&alice.id);
+}
+
+// spec: CHAT-426, CHAT-427
+#[test]
+#[ignore = "needs the Matrix test stack on the homelab (src/matrix/env_tests.rs)"]
+fn matrix_env_chat_alice_clears_the_media_cache_and_keeps_her_keys_and_her_sign_in() {
+    let Some(stack) = Stack::up() else { return };
+    let dir = TestDir::new("matrix-env-clear-media");
+    let mut signed = Signed::open(&dir);
+    let layout = root_of(&dir);
+    let alice = stack.sign_in(&mut signed, &stack.env.alice, None, false);
+    signed.window.handle.send(Command::ChatStart { account: alice.id.clone() });
+    let mut w = Watch::default();
+    signed.watch(&mut w, "the connection", |w| w.syncing());
+    // Data usage's numbers: the store is there and the media cache is a part of it
+    let before = crate::matrix::usage::measure(layout.root()).unwrap();
+    let store = before.iter().find(|s| s.account == alice.id).expect("the account has a store");
+    assert!(store.bytes > 0 && store.bytes >= store.media_bytes, "{store:?}");
+    let crypto = layout.store_dir(&alice.id).join("matrix-sdk-crypto.sqlite3");
+    let keys = std::fs::metadata(&crypto).expect("the crypto store is there").len();
+    assert!(keys > 0);
+    // empty the media cache of the running account
+    signed.window.handle.send(Command::ClearMediaCache { account: alice.id.clone() });
+    let (account, result) = signed.window.until(|e| if let Event::MediaCacheCleared { account, result } = e { Some((account, result)) } else { None });
+    assert_eq!(account, alice.id);
+    result.unwrap_or_else(|e| panic!("the cache was not emptied: {e}"));
+    // the keys and the sign-in are as they were: the crypto store is still there and not smaller, the server still knows the device, and the chat goes on
+    assert!(std::fs::metadata(&crypto).expect("the crypto store is still there").len() >= keys, "the keys stay");
+    let session = session_of(&layout, &alice.id);
+    assert!(token_works(&stack.env.homeserver, session).unwrap(), "the session stays");
+    signed.window.handle.send(Command::WhoAmI { account: alice.id.clone() });
+    signed.window.until(|e| matches!(e, Event::WhoAmI { .. }).then_some(()));
+    assert!(w.syncing() && w.errors.is_empty(), "{:?}", w.errors);
+    signed.sign_out(&alice.id);
+}
+
 // spec: CHAT-107, CHAT-150, CHAT-155
 #[test]
 #[ignore = "needs the Matrix test stack on the homelab (src/matrix/env_tests.rs)"]
