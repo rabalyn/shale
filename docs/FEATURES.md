@@ -1558,11 +1558,11 @@ key or a passphrase, never looks a key up on the network by itself, and tells yo
   reminders can break through. Settings → Notifications has the sound rows and the do-not-disturb section
   (NOTIF-121 to NOTIF-125, NOTIF-131 to NOTIF-137, NOTIF-141, NOTIF-142).
 - **System notifications** (#806): a notification also shows in your system's notification service (freedesktop D-Bus
-  on Linux, the notification center of macOS, a toast on Windows) while Shale's window does not have the focus; Settings →
+  on Linux, a toast on Windows; macOS follows) while Shale's window does not have the focus; Settings →
   Notifications → System notifications chooses Off, "When Shale is in the background" (default) or Always. It shows the
   source, the place, the sender and the title only, is silent (Shale's own sound is the one), is held by do not disturb,
   and a click brings Shale forward and opens the item like the banner. Without a service Shale logs it once and keeps the
-  banner. The macOS and Windows parts are compile-checked only so far (#811)
+  banner. The Windows part is compile-checked only so far, and macOS has none yet (#811)
   (NOTIF-151 to NOTIF-160).
 
 ## Updates

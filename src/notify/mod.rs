@@ -29,7 +29,7 @@ mod store;
 mod system;
 #[cfg(target_os = "linux")]
 mod system_linux;
-#[cfg(any(target_os = "macos", target_os = "windows"))]
+#[cfg(target_os = "windows")]
 mod system_native;
 #[cfg(test)]
 mod system_tests;
@@ -309,7 +309,7 @@ pub struct Notifier {
     /// The ids of system notifications that were clicked (NOTIF-153).
     clicked: std::sync::mpsc::Receiver<u64>,
     /// Tests: where a click comes from.
-    #[cfg(test)]
+    #[cfg(all(test, any(target_os = "linux", target_os = "windows")))]
     click_tx: std::sync::mpsc::Sender<u64>,
     /// The context a click wakes, set by the first frame.
     wake: std::sync::Arc<std::sync::OnceLock<egui::Context>>,
@@ -326,7 +326,7 @@ impl Notifier {
         let (click_tx, clicked) = std::sync::mpsc::channel();
         let wake = std::sync::Arc::new(std::sync::OnceLock::new());
         let tells_system = path.is_some();
-        #[cfg(test)]
+        #[cfg(all(test, any(target_os = "linux", target_os = "windows")))]
         let test_tx = click_tx.clone();
         let n = Notifier {
             policy: NotifyConfig::default(),
@@ -348,9 +348,9 @@ impl Notifier {
             player: if cfg!(test) { Box::new(|_, _| {}) } else { Box::new(crate::media::chime::play) },
             last_sound: None,
             // a test and a run without a list file (the pictures of the user guide) tell no system
-            system: if cfg!(test) || !tells_system { Box::new(|_| {}) } else { system::real(system::Clicks::new(click_tx, wake.clone()), system::Failures::stderr()) },
+            system: if cfg!(test) || !tells_system { Box::new(|_| {}) } else { system::real(click_tx, wake.clone(), system::Failures::stderr()) },
             clicked,
-            #[cfg(test)]
+            #[cfg(all(test, any(target_os = "linux", target_os = "windows")))]
             click_tx: test_tx,
             wake,
         };
@@ -368,7 +368,7 @@ impl Notifier {
     }
 
     /// Tests: the way a click on a system notification arrives.
-    #[cfg(test)]
+    #[cfg(all(test, any(target_os = "linux", target_os = "windows")))]
     pub fn clicks(&self) -> system::Clicks {
         system::Clicks::new(self.click_tx.clone(), self.wake.clone())
     }

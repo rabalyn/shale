@@ -59,12 +59,11 @@ disturb** holds it too. A click on it brings Shale forward and opens the item, l
 - **Linux**: the freedesktop notification service of your desktop (GNOME, KDE, dunst, mako, ...). A click is
   reported by the service; some of them only show the notification and do not report it. Without a service Shale
   writes one line to its log and keeps showing the banner.
-- **macOS**: the notification center. Allow Shale in System Settings → Notifications.
 - **Windows**: a toast. For now it carries the identity of Windows PowerShell and not Shale's icon, until Shale's
-  installer registers its own.
+  installer registers its own. Not yet tried on a real system.
+- **macOS**: not yet. Notifications show in Shale (the banner and the bell) only; Shale writes one line to its log.
 
-macOS and Windows are built and checked, but not yet tried on a real system; if a click or a notification does
-not work there, please tell us (#811).
+If a click or a notification does not work on Windows, or you want it on macOS, see #811.
 
 # Do not disturb
 

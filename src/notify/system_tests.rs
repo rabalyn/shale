@@ -25,7 +25,7 @@ fn count(t: &Told) -> usize {
 
 const WAIT: Duration = Duration::from_secs(10);
 
-// spec: NOTIF-151, NOTIF-137
+// spec: NOTIF-151, NOTIF-137, NOTIF-159
 #[test]
 fn notif_151_the_setting_and_the_focus_of_the_window_decide_what_reaches_the_system() {
     // off / background / always, with the window focused and not
@@ -102,10 +102,10 @@ fn notif_152_the_system_notification_has_the_source_as_summary_and_only_the_fiel
     assert_eq!(note_of(&Notification { title: None, ..e.clone() }).body, "INBOX (me@example.org)\nAda Lovelace");
     assert_eq!(note_of(&Notification { title: None, who: None, ..e.clone() }).body, "INBOX (me@example.org)");
     assert_eq!(note_of(&e).id, e.id);
-    assert_eq!(system::APP_NAME, "Shale");
 }
 
 // spec: NOTIF-153
+#[cfg(any(target_os = "linux", target_os = "windows"))]
 #[test]
 fn notif_153_a_click_on_the_system_notification_opens_the_item_like_its_banner_and_reads_it() {
     let (mut app, mut hl, _d, _) = window("sys-click", &[]);
@@ -114,7 +114,7 @@ fn notif_153_a_click_on_the_system_notification_opens_the_item_like_its_banner_a
     app.notify.set_system(move |note| t.lock().unwrap().push(note));
     app.cfg.notifications.system = SystemMode::Always;
     hl.frames(&mut app, 1);
-    app.notify_post(inc("Garden plan", "Order the seeds", "g1"));
+    app.notify_post(inc("Ideas", "Order the seeds", "g1"));
     hl.frames(&mut app, 1);
     let id = told.lock().unwrap()[0].id;
     assert_eq!(app.notify.unread(), 1);
@@ -185,7 +185,7 @@ fn notif_154_a_failing_system_leaves_the_banner_and_the_list_as_they_are() {
     });
     let log: Arc<Mutex<Vec<String>>> = Arc::default();
     let l = log.clone();
-    let mut tell = spawn_sender(send, Failures::new(move |m| l.lock().unwrap().push(m.to_string())));
+    let tell = spawn_sender(send, Failures::new(move |m| l.lock().unwrap().push(m.to_string())));
     n.set_system(tell);
     n.post(inc("Plan", "a", "k1"), false);
     n.post(inc("Plan", "b", "k2"), false);
@@ -289,7 +289,7 @@ mod bus_linux {
         Some(Daemon(child, address))
     }
 
-    // spec: NOTIF-153, NOTIF-155, NOTIF-157
+    // spec: NOTIF-152, NOTIF-153, NOTIF-155, NOTIF-157
     #[test]
     fn notif_155_a_note_reaches_a_notification_service_on_a_real_bus_and_its_default_action_is_a_click() {
         let Some(bus) = daemon() else {

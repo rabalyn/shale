@@ -116,10 +116,12 @@ further backend is a further `send`, not a further abstraction.
 *Crates:* Linux talks D-Bus itself through `zbus` 5, which is in the build already through the
 window toolkit's accessibility bridge (no new crate): `Notify`, the action `default`, and the
 signal `ActionInvoked`. `notify-rust` (MIT or Apache-2.0, maintained, 4.19 of 2026-11) would bring
-a second major version of `zbus` to Linux, so it is used only for macOS (`mac-notification-sys`)
-and Windows (`tauri-winrt-notification`), without its D-Bus code; there it is the one maintained
-wrapper and it reports the click. Both are checked only by compiling and clippy from Linux
-(`scripts/cross-check.sh`); running them on real systems is #811 (NOTIF-158).
+a second major version of `zbus` to Linux, so it is used only for Windows (`tauri-winrt-notification`,
+which reports the click), without its D-Bus code; `scripts/cross-check.sh windows` compiles it. macOS
+has no backend yet: `notify-rust`'s macOS part (`mac-notification-sys`) compiles Objective-C against
+the Apple SDK, which a Linux machine does not have, so the macOS check of `cross-check.sh` could
+not pass, and the real API wants an app bundle. macOS and the first run on a real Windows are #811
+(NOTIF-158); until then macOS shows the banner and the list only.
 
 *Sending off the interface thread:* one worker thread takes the notes from a channel, so a slow or
 missing service never stalls a frame; a failure is logged once and the next note tries again.

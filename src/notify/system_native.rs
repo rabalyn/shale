@@ -1,9 +1,8 @@
-//! System notifications on macOS and Windows (NOTIF-155, NOTIF-158) through `notify-rust`: the
-//! user notification center of macOS, the toast of Windows. A click is the "default" response of
+//! System notifications on Windows (NOTIF-158) through `notify-rust`: the toast. A click is the "default" response of
 //! the notification, which the crate reports after `show`, on a thread of its own per notification
 //! (the call waits for the answer).
 
-use super::system::{Clicks, Failures, Send1, SystemNote, APP_NAME};
+use super::system::{Clicks, Failures, Send1, APP_NAME};
 use notify_rust::{Notification, NotificationResponse};
 
 /// The sender; each note is shown, then waited for on a thread of its own, which tells a failure to `failures`.

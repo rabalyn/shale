@@ -6,7 +6,7 @@
 //! its own so that the interface never waits for the service ([`spawn_sender`]), says once when the
 //! service is not there ([`Once`]) and passes a click back as the id of the notification ([`Clicks`]).
 //! The per-system part is one `send` function: freedesktop D-Bus on Linux (`system_linux.rs`),
-//! `notify-rust` on macOS and Windows (`system_native.rs`), nothing elsewhere.
+//! `notify-rust` on Windows (`system_native.rs`), nothing elsewhere (macOS: #811).
 
 use super::Notification;
 use serde::{Deserialize, Serialize};
@@ -69,16 +69,19 @@ pub fn note_of(n: &Notification) -> SystemNote {
 }
 
 /// The name the system shows for Shale (NOTIF-152).
+#[cfg(any(target_os = "linux", target_os = "windows"))]
 pub const APP_NAME: &str = "Shale";
 
 /// Where a click on a system notification goes: the id of the notification, to the interface
 /// thread, which is woken (NOTIF-153).
+#[cfg(any(target_os = "linux", target_os = "windows"))]
 #[derive(Clone)]
 pub struct Clicks {
     tx: Sender<u64>,
     wake: Arc<OnceLock<eframe::egui::Context>>,
 }
 
+#[cfg(any(target_os = "linux", target_os = "windows"))]
 impl Clicks {
     pub(super) fn new(tx: Sender<u64>, wake: Arc<OnceLock<eframe::egui::Context>>) -> Clicks {
         Clicks { tx, wake }
@@ -156,23 +159,23 @@ pub fn spawn_sender(mut send: Send1, failures: Failures) -> Box<dyn FnMut(System
     }
 }
 
-/// The sender of this system.
-pub fn real(clicks: Clicks, failures: Failures) -> Box<dyn FnMut(SystemNote) + Send> {
-    spawn_sender(platform_sender(clicks, failures.clone()), failures)
+/// The sender of this system: clicks go to `tx` and wake the window through `wake`.
+pub fn real(tx: Sender<u64>, wake: Arc<OnceLock<eframe::egui::Context>>, failures: Failures) -> Box<dyn FnMut(SystemNote) + Send> {
+    spawn_sender(platform_sender(tx, wake, failures.clone()), failures)
 }
 
 #[cfg(target_os = "linux")]
-fn platform_sender(clicks: Clicks, _: Failures) -> Send1 {
-    super::system_linux::sender(clicks)
+fn platform_sender(tx: Sender<u64>, wake: Arc<OnceLock<eframe::egui::Context>>, _: Failures) -> Send1 {
+    super::system_linux::sender(Clicks::new(tx, wake))
 }
 
-#[cfg(any(target_os = "macos", target_os = "windows"))]
-fn platform_sender(clicks: Clicks, failures: Failures) -> Send1 {
-    super::system_native::sender(clicks, failures)
+#[cfg(target_os = "windows")]
+fn platform_sender(tx: Sender<u64>, wake: Arc<OnceLock<eframe::egui::Context>>, failures: Failures) -> Send1 {
+    super::system_native::sender(Clicks::new(tx, wake), failures)
 }
 
-/// No service on this system that Shale knows (NOTIF-156).
-#[cfg(not(any(target_os = "linux", target_os = "macos", target_os = "windows")))]
-fn platform_sender(_: Clicks, _: Failures) -> Send1 {
-    Box::new(|_| Err("this system has no notification service that Shale knows".into()))
+/// No service that Shale talks to on this system (macOS, others; NOTIF-156, NOTIF-158).
+#[cfg(not(any(target_os = "linux", target_os = "windows")))]
+fn platform_sender(_: Sender<u64>, _: Arc<OnceLock<eframe::egui::Context>>, _: Failures) -> Send1 {
+    Box::new(|_| Err("Shale has no system notifications for this operating system yet".into()))
 }
