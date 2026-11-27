@@ -251,6 +251,9 @@ cannot use are shown with the reason in Settings → Search, and read as `f`, `m
 
 ## Web clipper
 
+Settings → Import → "Browsers for the web clipper" is not a setting of the file: it writes (or removes) one small manifest per browser, `app.shale.clipper.json`, in the folder
+that browser reads native-messaging hosts from, and on Windows a registry value that names it. See the limits for Flatpak and Snap browsers in the settings window.
+
 The clip target: where web pages saved with the browser extension become notes. One table, `clipper` (`[clipper]` in the settings file); global,
 never written into a vault. Settings → Import → Web clipper changes it, and so does the browser extension (it only asks, and Shale applies the request).
 
