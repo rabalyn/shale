@@ -29,9 +29,10 @@ pub(crate) struct ThesisState {
 }
 
 /// What the book of a note depends on: the note, the size of the vault's file tree and the
-/// properties of the note itself (it may be the top folder note, which is edited).
+/// properties of the note itself and of the folder notes above it, whose properties (`bibliography:`, `print-include-books:`)
+/// decide whether and how it is in a book (#781).
 #[derive(PartialEq)]
-struct BookKey(PathBuf, usize, usize, u64);
+struct BookKey(PathBuf, usize, usize, u64, u64);
 
 /// What a [`Thesis`] view is made for: the note, its text, the vault's state, the bibliography in
 /// effect and whether the citations are formatted.
@@ -61,7 +62,18 @@ impl ShaleApp {
     pub(crate) fn thesis_book(&self, rel: &Path) -> Option<Arc<Book>> {
         let vault = self.vault.as_ref()?;
         let own = self.notes.get(rel).map_or(0, |d| crate::fold_ui::hash_of(&format!("{:?}", crate::markdown::front_matter_values(&d.text))));
-        let key = BookKey(rel.to_path_buf(), vault.files.len(), vault.folders.len(), own);
+        // the front matter of the notes that can be the folder note of a folder above (BOOK-002): `index`, `README` and the folder's own name
+        let above: Vec<String> = rel
+            .ancestors()
+            .skip(1)
+            .filter(|d| !d.as_os_str().is_empty())
+            .flat_map(|dir| {
+                let name = dir.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
+                ["index", "Index", "README", "readme", "Readme"].into_iter().map(str::to_string).chain([name]).map(move |stem| dir.join(format!("{stem}.md")))
+            })
+            .filter_map(|p| self.notes.get(&p).map(|d| d.text.clone()).or_else(|| vault.notes.get(&p).map(|n| n.text.clone())).map(|t| format!("{}{:?}", p.display(), crate::markdown::front_matter_values(&t))))
+            .collect();
+        let key = BookKey(rel.to_path_buf(), vault.files.len(), vault.folders.len(), own, crate::fold_ui::hash_of(&above.join("\u{1}")));
         let mut cache = self.thesis.book.lock().unwrap_or_else(|e| e.into_inner());
         if let Some((_, book)) = cache.as_ref().filter(|(k, _)| *k == key) {
             return book.clone();

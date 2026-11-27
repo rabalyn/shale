@@ -197,6 +197,9 @@ mod git_ask_tests;
 mod handover_tests;
 pub(crate) mod history;
 mod history_ui;
+mod include_books;
+#[cfg(test)]
+mod include_books_tests;
 mod link_preview;
 mod mail;
 mod outside_copy;

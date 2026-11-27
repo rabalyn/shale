@@ -47,6 +47,8 @@ pub struct ExportDialog {
     /// Since when the export waits for the font scan to finish (PDF-037, ADR-0040 §8); none when it does not.
     pub fonts_wait: Option<std::time::Instant>,
     busy: Busy,
+    /// the box "Include the books of their own as parts" was clicked: the new state, for the window to write into the top folder note (BOOK-026, #781)
+    pub include_books_asked: Option<bool>,
     /// screen rect of every control (used by the UI tests)
     pub rects: Vec<(String, Rect)>,
 }
@@ -157,6 +159,7 @@ impl ExportDialog {
             font_fields: FontFields::default(),
             fonts_wait: None,
             busy: Busy::default(),
+            include_books_asked: None,
             rects: vec![],
         }
     }
@@ -401,7 +404,10 @@ pub fn show(ui: &mut Ui, d: &mut ExportDialog) {
                 }
                 if d.book.as_ref().is_some_and(|b| b.has_nested_books()) {
                     // a folder that is a book of its own (BOOK-026) is left out unless this box prints it as a part, in both engines
-                    rec("include-books", crate::clickable::pointer(ui.checkbox(&mut d.opts.include_books, "Include the books of their own as parts (each with its bibliography)")));
+                    let r = rec("include-books", crate::clickable::pointer(ui.checkbox(&mut d.opts.include_books, "Include the books of their own as parts (each with its bibliography)")));
+                    if r.changed() {
+                        d.include_books_asked = Some(d.opts.include_books);
+                    }
                 }
                 if d.book.is_none() {
                     break_before_box(ui, &mut d.opts, true, &mut rec);
@@ -733,10 +739,13 @@ mod tests {
         assert!(d.book.as_ref().unwrap().has_nested_books(), "{:?}", d.book.as_ref().unwrap().plan.as_ref().map(|p| p.lines()));
         assert!(has(&d, "include-books") && !d.opts.include_books, "there, and off: the book of its own is left out: {:?}", d.rects.iter().map(|r| &r.0).collect::<Vec<_>>());
         assert!(d.book.as_ref().unwrap().has_nested_books());
+        assert_eq!(d.include_books_asked, None);
         h.click(&mut d, "include-books");
         assert!(d.opts.include_books);
+        assert_eq!(d.include_books_asked.take(), Some(true), "the window is told, to write it into the folder note (#781)");
         h.click(&mut d, "include-books");
         assert!(!d.opts.include_books);
+        assert_eq!(d.include_books_asked.take(), Some(false));
         // a folder with no book of its own in it has no such box
         let mut d = ExportDialog::new(PathBuf::from("P"), false, "P".into(), ExportOptions::for_note(), PathBuf::from("/tmp/p.pdf")).with_book(BookExport::new(&vault, std::path::Path::new("P"), &busy));
         h.frame(&mut d, vec![]);
