@@ -243,10 +243,10 @@ the ones above.
 
 This guide is such a book (its thesis sample is a book of its own and is not in it): "Start here" is its folder note, and `scripts/userguide-pdf.sh` makes its PDF
 (every release has it as `shale-userguide-<version>.pdf`).
-On the command line, `shale --export-pdf <folder> <file.pdf>` writes the book of a folder without opening
-a window (A4, numbered headings, title page, contents, each note on a new page); it ends with 0, or with 1
-and the reason on stderr. On Windows `shale.exe` has no console of its own, so `cmd.exe` does not wait for it: use
-`start /wait shale.exe --export-pdf …` (PowerShell: `Start-Process -Wait`) when you need the exit code.
+On the command line, `shale export pdf <folder> -o <file.pdf>` writes the book of a folder without opening
+a window (A4, numbered headings, title page, contents, each note on a new page), and `shale export pdf <note.md> -o <file.pdf>`
+writes one note; it ends with 0, or with 1 and the reason on stderr (all commands: [[Command line]]). On Windows the
+`shale.com` next to `shale.exe` makes `cmd.exe` wait for it, so the exit code is right.
 
 # A board as one PDF
 

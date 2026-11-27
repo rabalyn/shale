@@ -8,9 +8,9 @@ root=$(cd "$(dirname "$0")/.." && pwd)
 out=${1:-$root/target/userguide.pdf}
 test -f "$root/docs/userguide/Start here.md" || { echo "userguide-pdf.sh: no guide at $root/docs/userguide" >&2; exit 1; }
 if [ -n "${SHALE:-}" ]; then
-    "$SHALE" --export-pdf "$root/docs/userguide" "$out"
+    "$SHALE" export pdf "$root/docs/userguide" -o "$out" >/dev/null
 else
     cd "$root"
-    cargo run --release --quiet -- --export-pdf docs/userguide "$out"
+    cargo run --release --quiet -- export pdf docs/userguide -o "$out" >/dev/null
 fi
 echo "$out"

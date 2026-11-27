@@ -123,7 +123,7 @@ Open **Settings → Publishing**. With the switch off the page shows only the sw
 - **Publish** writes the site and pushes it, in the background, with the step it is at and **Cancel**. When it is
   done the page says how many notes and media files were published and how many links became plain text, and lists
   every warning, for example each file outside the vault that was not found on this computer. A publish that is
-  cancelled or fails leaves the repository as it was. The same is `shale export-site --publish <vault folder>` on
+  cancelled or fails leaves the repository as it was. The same is `shale publish site --vault <vault folder>` on
   the command line (it prints the same summary; see below). Only one publish of a vault runs at a time: a second
   one (the button, the command line or another Shale) stops (after at most half a second) with "Another publish of this vault is running"
   and changes nothing.
@@ -151,12 +151,12 @@ id>/publish`), never in the vault; the vault gets one small file, `.shale/histor
 # Write the site and build it
 
 ```
-shale export-site <vault folder> <output folder>
-shale export-site --dry-run <vault folder> <output folder>
-shale export-site --publish <vault folder> [--take-over]
+shale export site <output folder> --vault <vault folder>
+shale export site --dry-run <output folder> --vault <vault folder>
+shale publish site --vault <vault folder> [--take-over]
 ```
 
-The first writes the site; the second only lists every note and media file it would write. The last line says how
+Without `--vault` the vault is the folder you are in ([[Command line]]). The first writes the site; the second only lists every note and media file it would write. The last line says how
 many notes, media files and links were written and how many links became plain text; a problem goes to the error
 output with a warning or a reason and the exit code 1. The third form publishes the vault, with the settings of
 the vault (switch, rules, address and branch) and the sign-in of this computer; it names one vault, never all of them. The folder is written next to the output folder first and

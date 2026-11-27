@@ -60,17 +60,21 @@ markdown files. Notes link to each other with `[[wiki links]]`.
   quote and write posts with pictures and alt text (a question comes before anything is posted).
 - **Linked notes**: backlinks, unlinked mentions, outgoing links, outline, a local graph per note
   and a graph of the whole vault. Headings can be numbered (1, 1.1, 1.2), a note's title line hides a `YYMMDD_` date prefix, links to a heading
-  scroll to it, and the PDF export has a table of contents and bookmarks, and a note's `print-*` properties set its paper, margins, font, spacing and more; a folder, or the whole vault, exports as one PDF, a book, with a title page, contents, running headers and links between the chapters (`shale --export-pdf <folder> <file.pdf>` does it without a window). A note, or a folder as a thesis or report, can also be
+  scroll to it, and the PDF export has a table of contents and bookmarks, and a note's `print-*` properties set its paper, margins, font, spacing and more; a folder, or the whole vault, exports as one PDF, a book, with a title page, contents, running headers and links between the chapters (`shale export pdf <folder> -o <file.pdf>` does it without a window). A note, or a folder as a thesis or report, can also be
   exported through LaTeX templates (the TU Darmstadt classes, or Shale's own KOMA-Script set for a thesis anywhere): a guided setup finds or
   installs the TeX, imports the templates and asks for your logo and details. The built-in export needs
   nothing; the LaTeX export needs a TeX, which Shale installs for you only when you agree (about 100 MB to
   download, 330 MB on disk) unless your computer has one, and the university's logo is not part of the templates
   and must be supplied by you.
-- **A vault as a website**: `shale export-site <vault> <out>` writes the notes your publishing rules choose (off until you turn
+- **A vault as a website**: `shale export site <out>` (run in the vault, or with `--vault <folder>`) writes the notes your publishing rules choose (off until you turn
   them on in `.shale/settings.json`) as a Hugo site with the Shale theme, links, backlinks, tags, typeset math and a Pagefind
   search box, and `--dry-run` lists what it would write. Nothing of a note you did not choose, and no hidden file, is written; the
-  vault is never changed. `hugo` builds the tree (0.158 or newer, see the user guide). Settings → Publishing (or `shale export-site
-  --publish <vault>`) pushes the site to a repository of your own as one snapshot, with a recipe for building and serving it on a server.
+  vault is never changed. `hugo` builds the tree (0.158 or newer, see the user guide). Settings → Publishing (or `shale publish site`)
+  pushes the site to a repository of your own as one snapshot, with a recipe for building and serving it on a server.
+- **A command line**: `shale help` lists the commands that run without a window (`export pdf`, `export site`, `publish site`,
+  `vault check`, `update check`, `sync status`). The result is on stdout, progress and errors on stderr, `--json` prints one
+  document, and the exit code says how it went (0 done, 1 failed, 2 usage, 3 partly done, 6 busy, 7 refused). The vault is
+  `--vault <folder>`, the one that holds the path you name, or the one you are in. `shale <folder>` still opens a vault.
 - **Mail**: read your IMAP mail next to your notes, search it, mark it read, flag, move or delete
   it, write, reply, forward and send mail (plain text, attachments, drafts, an outbox with "undo
   send"), and turn a mail into a note with one key. Shale keeps a local copy of the mail; syncing never
@@ -134,7 +138,7 @@ and `shale-userguide-<version>.pdf`, the same guide as one book to print or read
 
 What differs from Linux:
 
-- **No console window**: `shale.exe` opens only its window. Started from a terminal it still prints there (`-h`, errors), but `cmd.exe` does not wait for it; for the exit code of `--export-pdf` use `start /wait shale.exe …` (PowerShell: `Start-Process -Wait`).
+- **No console window**: `shale.exe` opens only its window. Started from a terminal it still prints there (`-h`, errors), and the console launcher `shale.com` next to it makes `cmd.exe` wait for it and pass its exit code on, so `shale export pdf …` in a console has the right `%ERRORLEVEL%`.
 - **Passwords** and tokens go to the macOS Keychain and the Windows Credential Manager (on Linux to
   the Secret Service through `secret-tool`). If the store cannot be used, or you cancel its unlock
   prompt, Shale says so: they are then kept in the settings file, which only you can read, or for this run only.

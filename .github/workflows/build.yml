@@ -276,6 +276,7 @@ jobs:
           esac
           mkdir -p dist/shale release
           cp target/dist/shale.exe LICENSE README.md CHANGELOG.md dist/shale/
+          cp target/dist/shale-com.exe dist/shale/shale.com
           mkdir -p dist/shale/assets/icon
           cp assets/icon/shale.svg assets/icon/shale-512.png dist/shale/assets/icon/
           cp -r docs dist/shale/
