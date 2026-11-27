@@ -34,6 +34,18 @@ pub struct TestDir {
     keep: bool,
 }
 
+/// Removes the folder `path`, again and again for about two seconds while it is still there: a thread of the process that
+/// writes into it while it is removed (a mail index, a history folder of a test app that is still shutting down) makes one
+/// `remove_dir_all` fail with "not empty" and leave the rest behind (#808).
+pub fn remove_retrying(path: &Path) {
+    for _ in 0..200 {
+        if std::fs::remove_dir_all(path).is_ok() || !path.exists() {
+            return;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(10));
+    }
+}
+
 impl TestDir {
     /// Creates `<temp>/shale-<tag>-<pid>-<n>`: `n` counts the calls in this process, the folder is
     /// removed first when it exists (a left-over of an earlier run with the same process ID).
@@ -78,7 +90,7 @@ impl TestDir {
             }
             if let Ok(paths) = AT_EXIT.lock() {
                 for p in paths.iter() {
-                    let _ = std::fs::remove_dir_all(p);
+                    remove_retrying(p);
                 }
             }
         }

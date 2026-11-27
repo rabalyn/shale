@@ -120,3 +120,25 @@ fn dev_047_a_process_folder_is_locked_while_its_process_runs_and_free_once_it_en
     assert!(!std::path::Path::new(&path).exists(), "{path} is still there after the child ended");
     assert!(file.try_lock().is_ok(), "the lock of an ended process is free");
 }
+
+// spec: DEV-055
+#[test]
+fn dev_055_a_folder_that_a_thread_still_writes_into_is_removed_once_it_stops() {
+    let dir = TestDir::new("selftest-retry");
+    let path = dir.path().to_path_buf();
+    let writer = path.clone();
+    let busy = std::thread::spawn(move || {
+        let end = std::time::Instant::now() + std::time::Duration::from_millis(300);
+        let mut n = 0;
+        while std::time::Instant::now() < end {
+            let _ = std::fs::create_dir_all(writer.join("sub"));
+            let _ = std::fs::write(writer.join("sub").join(format!("f{n}")), "x");
+            n += 1;
+        }
+    });
+    test_dir::remove_retrying(&path);
+    busy.join().unwrap();
+    // the writer may have made the folder again after the last try: the removal is over once it has stopped
+    test_dir::remove_retrying(&path);
+    assert!(!path.exists(), "{} is still there", path.display());
+}
