@@ -21,6 +21,15 @@ impl ShaleApp {
                 let shown = self.tabbar.tabs.iter().any(|t| t.view == View::Tasks);
                 vec![if shown { Action::ShowView(View::Tasks) } else { Action::ShowViewInNewTab(View::Tasks) }]
             }
+            // the message when the index still has it, else its folder (NOTIF-043)
+            Target::Mail { account, folder, message } => {
+                let open = match self.mail.message_by_id(*message) {
+                    Some(m) => Action::OpenMail(Box::new(m)),
+                    None => Action::OpenMailFolder { account: account.clone(), folder: folder.clone() },
+                };
+                self.in_mail_tab(open)
+            }
+            Target::MailFolder { account, folder } => self.in_mail_tab(Action::OpenMailFolder { account: account.clone(), folder: folder.clone() }),
             Target::NoteLine { rel, line } => {
                 let rel = PathBuf::from(rel);
                 let shown = self.tabbar.tabs.iter().any(|t| t.view == View::Note(rel.clone()));
@@ -31,6 +40,15 @@ impl ShaleApp {
                 out.push(Action::GotoLine { rel, line: *line });
                 out
             }
+        }
+    }
+
+    /// `open` in the Mail tab: a new tab first when none shows the mail view (NOTIF-042).
+    fn in_mail_tab(&self, open: Action) -> Vec<Action> {
+        if self.tabbar.tabs.iter().any(|t| t.view == View::Mail) {
+            vec![open]
+        } else {
+            vec![Action::ShowViewInNewTab(View::Mail), open]
         }
     }
 

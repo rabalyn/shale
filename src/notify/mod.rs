@@ -13,6 +13,9 @@
 //! registry and the descriptions of the settings file, a `showing` arm in [`showing`], and a
 //! poster that calls `notify_post`.
 
+pub(crate) mod mail;
+#[cfg(test)]
+mod mail_tests;
 mod store;
 pub(crate) mod tasks;
 #[cfg(test)]
@@ -41,16 +44,18 @@ pub const MAX_TEXT: usize = 80;
 #[serde(rename_all = "lowercase")]
 pub enum Source {
     Tasks,
+    Mail,
 }
 
 impl Source {
     /// Every source, in the order of the Settings tab.
-    pub const ALL: [Source; 1] = [Source::Tasks];
+    pub const ALL: [Source; 2] = [Source::Tasks, Source::Mail];
 
     /// The name shown to the person.
     pub fn label(self) -> &'static str {
         match self {
             Source::Tasks => "Tasks due",
+            Source::Mail => "New mail",
         }
     }
 
@@ -58,13 +63,18 @@ impl Source {
     fn plural(self) -> &'static str {
         match self {
             Source::Tasks => "tasks due",
+            Source::Mail => "new mails",
         }
     }
 
     /// What a click on a bundle of this source's items in `place` opens.
-    fn bundle_target(self, _place: &Place) -> Target {
+    fn bundle_target(self, _place: &Place, items: &[Incoming]) -> Target {
         match self {
             Source::Tasks => Target::Tasks,
+            Source::Mail => match items.first().map(|i| &i.target) {
+                Some(Target::Mail { account, folder, .. } | Target::MailFolder { account, folder }) => Target::MailFolder { account: account.clone(), folder: folder.clone() },
+                _ => Target::Tasks,
+            },
         }
     }
 
@@ -72,6 +82,7 @@ impl Source {
     pub fn policy(self, cfg: &NotifyConfig) -> SourcePolicy {
         match self {
             Source::Tasks => cfg.tasks,
+            Source::Mail => cfg.mail,
         }
     }
 }
@@ -104,11 +115,12 @@ impl Default for SourcePolicy {
 #[serde(default)]
 pub struct NotifyConfig {
     pub tasks: SourcePolicy,
+    pub mail: SourcePolicy,
 }
 
 impl Default for NotifyConfig {
     fn default() -> Self {
-        NotifyConfig { tasks: SourcePolicy::on(0) }
+        NotifyConfig { tasks: SourcePolicy::on(0), mail: SourcePolicy::on(15) }
     }
 }
 
@@ -138,6 +150,10 @@ pub enum Target {
     Tasks,
     /// a line of a note: `rel` is the path in the vault with `/`
     NoteLine { rel: String, line: usize },
+    /// a mail: its account's id, its folder as the server spells it, and its local id in the index
+    Mail { account: String, folder: String, message: i64 },
+    /// the folder of a bundle of mails
+    MailFolder { account: String, folder: String },
 }
 
 /// What a source hands to the bus.
@@ -442,7 +458,7 @@ fn bundle(source: Source, held: Vec<Incoming>) -> Vec<Incoming> {
             }
             let count: usize = items.iter().map(|i| i.count.max(1)).sum();
             let title = Some(format!("{count} {} in {}", source.plural(), place.label()));
-            Incoming { source, target: source.bundle_target(&place), place, who: None, title, count, keys: Vec::new() }
+            Incoming { source, target: source.bundle_target(&place, &items), place, who: None, title, count, keys: Vec::new() }
         })
         .collect()
 }
@@ -453,6 +469,7 @@ fn showing(app: &ShaleApp, inc: &Incoming) -> bool {
     match (&inc.target, &tab.view) {
         (Target::Tasks, View::Tasks) => true,
         (Target::NoteLine { rel, .. }, View::Note(open)) => crate::vault::rel_to_string(open) == *rel,
+        (Target::Mail { account, folder, .. } | Target::MailFolder { account, folder }, View::Mail) => app.mail.shows_folder(account, folder),
         _ => false,
     }
 }
@@ -493,6 +510,7 @@ impl ShaleApp {
         self.notify.policy = self.cfg.notifications;
         self.notify.window_focused = ctx.input(|i| i.focused);
         self.tasks_notify_tick();
+        self.mail_notify_tick();
         if let Some(wait) = self.notify.tick() {
             ctx.request_repaint_after(wait);
         }

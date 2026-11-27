@@ -28,6 +28,8 @@ impl ShaleApp {
             "A notification says where something happened, never what a message says. Items that come in during the quiet time of a source are held and become one notification when it ends. 0 minutes: every item at once.",
         );
         let n = &mut self.cfg.notifications;
-        anchor(ui, "notifications.tasks", |ui| row(ui, Source::Tasks, &mut n.tasks))
+        let tasks = anchor(ui, "notifications.tasks", |ui| row(ui, Source::Tasks, &mut n.tasks));
+        let mail = anchor(ui, "notifications.mail", |ui| row(ui, Source::Mail, &mut n.mail));
+        tasks | mail
     }
 }

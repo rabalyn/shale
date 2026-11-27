@@ -47,7 +47,7 @@ fn inc(place_name: &str, title: &str, key: &str) -> Incoming {
     }
 }
 
-fn titles(n: &Notifier) -> Vec<String> {
+pub(super) fn titles(n: &Notifier) -> Vec<String> {
     n.entries().map(|e| e.title.clone().unwrap_or_default()).collect()
 }
 
@@ -303,7 +303,7 @@ fn notif_073_the_key_of_a_task_holds_the_note_a_hash_the_due_date_and_the_day_an
 }
 
 /// A window on a vault with these notes, settled, with a clock the test moves.
-fn window(tag: &str, notes: &[(&str, &str)]) -> (ShaleApp, Headless, test_dir::TestDir, Arc<AtomicI64>) {
+pub(super) fn window(tag: &str, notes: &[(&str, &str)]) -> (ShaleApp, Headless, test_dir::TestDir, Arc<AtomicI64>) {
     let d = test_dir::TestDir::new(&format!("notify-{tag}"));
     crate::vault::write_sample_vault(&d).unwrap();
     for (name, text) in notes {

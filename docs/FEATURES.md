@@ -1503,7 +1503,12 @@ key or a passphrase, never looks a key up on the network by itself, and tells yo
   bus. A notification names where it happened (the source, the account, the note, folder or feed, the sender) and a title
   at most, never what a message says (NOTIF-011 to NOTIF-014). The first source is **Tasks due**: when a vault is opened
   and when the day changes, the open tasks due today or earlier make one notification, or one "3 tasks due today, 1
-  overdue" for several (NOTIF-071 to NOTIF-075). Calendar reminders, mail and feeds follow.
+  overdue" for several (NOTIF-071 to NOTIF-075). **New mail** is the second source: an unread message that a sync or the
+  watch of a folder stores in a chosen folder (each account's Inbox, or the folders of `notify_folders` in the account's
+  settings) is notified with its folder, account, sender and subject (no subject for an encrypted mail, never the body),
+  also without the Mail tab; mail that was already there when Shale started or when an account was first synced is not
+  announced; several mails in the quiet time (15 minutes) become one "5 new mails in INBOX (Work)" that opens the folder
+  (NOTIF-043, NOTIF-091 to NOTIF-097). Calendar reminders and feeds follow.
 - **The bell** in the status bar counts the unread notifications; a click opens the list of the recent ones (newest
   first, unread in bold; a click on one opens its item and reads it; **Mark all read**, **Clear**). The list is kept on
   this computer only, for all vaults, 200 entries or 30 days, and is not part of a vault (NOTIF-021 to NOTIF-028).

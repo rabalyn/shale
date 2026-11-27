@@ -206,6 +206,7 @@ system keyring, never in this file):
 | `mail_accounts[].pgp_key`, `mail_accounts[].smime_key` | empty (fingerprints of your GnuPG keys) |
 | `mail_accounts[].sign_by_default` | off |
 | `mail_accounts[].preferred_standard` | `OpenPgp`; or `Smime` |
+| `mail_accounts[].notify_folders` | empty (the Inbox); a list such as `["INBOX", "Work"]` of the folders whose new mail the bell announces ([[Notifications]]) |
 
 ## Feeds ([[Feeds]])
 
@@ -275,7 +276,7 @@ The template sets of the vault ([[PDF]], "LaTeX export: template sets") have a s
 
 ## Notifications ([[Notifications]])
 
-Settings → Notifications is the table `[notifications]` in the settings file: one table per source that notifies (so far Tasks).
+Settings → Notifications is the table `[notifications]` in the settings file: one table per source that notifies (so far Tasks and Mail).
 
 | Key | Default | Where |
 |---|---|---|
@@ -283,6 +284,12 @@ Settings → Notifications is the table `[notifications]` in the settings file: 
 | `notifications.tasks` | the group of the two keys below | Settings → Notifications, "Tasks due" |
 | `notifications.tasks.enabled` | `true` | Settings → Notifications, the box of "Tasks due" |
 | `notifications.tasks.min_minutes` | `0` (every item at once; 0 to 1440) | Settings → Notifications, "at most every N minutes" |
+
+| `notifications.mail` | the group of the two keys below | Settings → Notifications, "New mail" |
+| `notifications.mail.enabled` | `true` | Settings → Notifications, the box of "New mail" |
+| `notifications.mail.min_minutes` | `15` (0 to 1440) | Settings → Notifications, "at most every N minutes" |
+
+Which folders notify is set per mail account: `mail_accounts[].notify_folders` (see [[Mail]]).
 
 The list of recent notifications is not a setting: it is `notifications.json` in Shale's data folder (this computer, all vaults).
 
