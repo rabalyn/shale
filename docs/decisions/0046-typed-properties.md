@@ -1,4 +1,4 @@
-# ADR-0045: Typed properties: widgets for the front matter, edited in place, the YAML kept as written
+# ADR-0046: Typed properties: widgets for the front matter, edited in place, the YAML kept as written
 
 - **Status**: Proposed (2026-11-27; a plan for the owner, no code yet)
 - **Date**: 2026-11-27
