@@ -1373,6 +1373,12 @@ key or a passphrase, never looks a key up on the network by itself, and tells yo
 
 ## Chat: read Matrix rooms (read-only)
 
+Matrix chat in one feature: sign in (any homeserver with a browser login, OAuth or older single sign-on), verify the
+device and unlock the old encrypted history with the recovery key, read spaces, rooms, threads, pictures and files,
+save messages and archive rooms into the vault, and search them. Phase 1 is read-only. It is the cargo feature `matrix`
+(on in the release builds; `cargo build --features matrix` from source, CHAT-001). The guide has a walk-through for
+TU Darmstadt (`matrix.tu-darmstadt.de`, login through `login.tu-darmstadt.de`): *Matrix at TU Darmstadt*.
+
 ![The rooms of a Matrix account](userguide/z_media/screenshots/chat-rooms.png)
 
 ![A room with a thread beside it](userguide/z_media/screenshots/chat-thread.png)

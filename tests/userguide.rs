@@ -273,6 +273,19 @@ fn edit_153_the_guide_has_a_note_for_the_formula_builder_and_its_screenshot() {
     assert!(fs::read_to_string(guide().join("Keyboard shortcuts.md")).unwrap().contains("`note.formula`"), "the keys reference lists the action");
 }
 
+// spec: CHAT-014
+#[test]
+fn chat_014_the_guide_has_a_page_for_matrix_at_tu_darmstadt_that_chat_and_start_here_link() {
+    let page = fs::read_to_string(guide().join("Matrix at TU Darmstadt.md")).unwrap();
+    for part in ["matrix.tu-darmstadt.de", "login.tu-darmstadt.de", "recovery key", "Never choose \"reset\"", "Archive this room automatically", "Sign out", "Matrix in general", "Sign in with the older single", "Read-only", "--features matrix"] {
+        assert!(page.contains(part), "the page says {part:?}");
+    }
+    for note in ["Chat.md", "Start here.md", "Glossary.md"] {
+        assert!(fs::read_to_string(guide().join(note)).unwrap().contains("[[Matrix at TU Darmstadt]]"), "{note} links the page");
+    }
+    assert!(fs::read_to_string(root().join("README.md")).unwrap().contains("--features matrix"), "the README names the cargo feature");
+}
+
 // spec: DEV-048
 #[test]
 fn dev_048_the_glossary_links_every_note_that_names_a_feature() {

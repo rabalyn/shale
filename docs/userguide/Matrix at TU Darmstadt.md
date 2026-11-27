@@ -1,0 +1,101 @@
+The step-by-step first run of the [[Chat]] view with a TU Darmstadt account, from the first sign-in to
+the first saved room, and what to know about other Matrix servers. Back to [[Start here]].
+
+# Before you start
+
+- Use a Shale with Matrix support. The released builds have it; a build from source needs
+  `cargo build --features matrix` (without the feature Settings → Matrix offers only the made-up demo
+  account).
+- Your account is `@<your TU-ID>:tu-darmstadt.de`, the server `matrix.tu-darmstadt.de`. You sign in with
+  your normal TU login in the browser, so Shale never sees your password.
+- Have the **recovery key** of your Matrix account at hand (or its passphrase), the one that was shown
+  when the key backup was set up, usually in Element. Without it the encrypted history from before this
+  sign-in stays unreadable. Also useful: Element (or another Matrix client) on a device that is already
+  signed in.
+
+# Sign in
+
+1. Open **Settings → Matrix**, type `@<your TU-ID>:tu-darmstadt.de` or `matrix.tu-darmstadt.de` and press
+   **Sign in**.
+2. The browser opens `auth.matrix.tu-darmstadt.de`, which hands you on to `login.tu-darmstadt.de`. Log
+   in there as you always do (with the second factor, if you use one).
+3. Back in Shale the account says **Up to date** and the rooms appear in the **Chat** view (the speech
+   bubble in the ribbon). If the browser did not open, the settings show the address as a link to click or
+   copy; **Cancel** gives up.
+
+![[chat-settings.png]]
+
+# Verify this device
+
+A new device cannot read what was written before it existed. Under the account in Settings → Matrix, and in
+a banner above a room, Shale says **This device is not verified**. Choose one of the two ways:
+
+- **Use another device**: in Element start the verification of the new session (or accept the request that
+  Shale started), compare the **seven pictures** on both sides, and confirm on both if they are the same.
+- **Enter recovery key or passphrase**: type or paste it into the masked field.
+
+Shale then says **This device is verified**.
+
+![[chat-verify.png]]
+
+**Never choose "reset" in Element** for cross-signing, the key backup or the recovery key: a reset creates new
+keys and makes your old history unreadable for good. Shale itself never creates or resets any of them; an
+account without a recovery key or key backup is told so.
+
+# The recovery key
+
+If the older messages' keys are still missing after the verification, Shale says **Enter the recovery key to
+read older encrypted messages**. Enter the key or passphrase (it is used once and not stored). The settings
+then show **Key backup: restoring the keys of older messages…** with the progress ("n of m rooms") and end with
+**Key backup: on**.
+
+![[chat-recovery.png]]
+
+# Read the past history
+
+Open a room you have been in for a long time and scroll up: messages from before this sign-in are text now.
+A message may still say **Unable to decrypt**: it says why. That is normal only where Element cannot read
+the message either (it was sent before you joined, or its key was never backed up). Everything else
+means something is wrong: check that the device is verified and the key backup is on.
+
+# Look around
+
+Spaces and their rooms, direct messages, a thread (it opens beside the room), a picture, a file (**Download**,
+then **Save to…**). **Filter rooms** narrows the list. See [[Chat]].
+
+# Archive a room
+
+Nothing of the chat is written to your vault until you agree to it, because an encrypted room's messages
+are decrypted when they are saved and then lie in your vault as plain text.
+
+1. Right-click a message and choose **Save to vault**. Shale asks once for this account that you type the
+   sentence `I agree to decrypted local storage`. The note appears (`type: chat-messages`).
+2. For a room you want kept up to date: the room's **⋯** menu, **Archive this room automatically**. The
+   notes `Chat/<account>/<room>/YYYY-MM.md` fill with this month's messages, one note per month.
+3. Search finds them: `network:matrix` in the search of the vault, and `c:` in the picker for the messages
+   that are loaded.
+
+**Withdraw consent** in Settings → Matrix stops the automatic archive; the notes stay.
+
+# Sign out
+
+**Settings → Matrix → Sign out** ends this device at the server and removes the account from this
+computer. Element's list of sessions no longer shows the Shale session. (If the server cannot be reached,
+nothing is removed and **Forget locally** removes the account here only.)
+
+# Matrix in general
+
+Other homeservers work the same way: type `@you:example.org` or just `example.org`.
+
+- **Servers with an account service (OAuth, Matrix Authentication Service)**, like the TU's: the browser opens
+  the server's login, Shale registers itself with the server once and remembers it.
+- **Older servers with single sign-on (SSO) only**: open **Advanced** and tick **Sign in with the older single
+  sign-on**; the browser then shows the homeserver's own login page. A server that only knows passwords
+  (no browser login) cannot be used.
+- Several accounts can be signed in at once.
+- **Read-only**: this version writes nothing to a server except what signing in, verifying and the key backup
+  need: no messages, reactions, read marks or typing notices. Sending comes in a later version.
+- A server without a key backup or recovery key still works; its encrypted history from before this
+  device cannot be read, and Shale says so per message.
+
+Related: [[Settings reference]] (what Settings → Matrix keeps), [[Mail]].

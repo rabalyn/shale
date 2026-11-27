@@ -171,6 +171,11 @@ done
 printf '#!/bin/sh\n' > "$TMP/runbin/fusermount3"
 chmod +x "$TMP/runbin/"*
 
+# the seeding tool of the Matrix suite is built into this folder (CHAT-240); the fakes below only log the call
+export SHALE_MATRIX_SEED_TARGET=/seed-target
+unset SHALE_MATRIX_TEST_SEED_BIN
+SEED_BUILD="cargo build --locked --manifest-path tools/matrix-seed/Cargo.toml --target-dir /seed-target"
+
 # run_case <name> <expected calls, comma separated> [VAR=value…]: `run` with those variables
 run_case() {
   local name=$1 want=$2 got code
@@ -211,11 +216,11 @@ WARM="cargo test --locked --no-run"
 WARM_MATRIX="cargo test --locked --features matrix --no-run"
 MATRIX_RUN="cargo test --locked --features matrix -- --ignored matrix_env --test-threads=1"
 run_case "unset runs all six suites on the four stacks and builds the image" \
-  "$WARM,$WARM_MATRIX,caldav reset,mail reset,$FJ_DOWN,$SMB_DOWN,$CAL_UP,$MAIL_UP,$FJ_UP,$SMB_UP,tex build,$CAL_RUN,$MAIL_RUN,$FJ_RUN,$SMB_RUN,$TEX_RUN,$MATRIX_RUN,$CAL_DOWN,$MAIL_DOWN,$FJ_DOWN,$SMB_DOWN"
-run_case "a Matrix list starts no stack and no image, and builds and runs with the feature (CHAT-240)" \
-  "$WARM,$WARM_MATRIX,$MATRIX_RUN" "SHALE_ENV_TESTS_SUITES=matrix_env"
+  "$WARM,$WARM_MATRIX,$SEED_BUILD,caldav reset,mail reset,$FJ_DOWN,$SMB_DOWN,$CAL_UP,$MAIL_UP,$FJ_UP,$SMB_UP,tex build,$CAL_RUN,$MAIL_RUN,$FJ_RUN,$SMB_RUN,$TEX_RUN,$MATRIX_RUN,$CAL_DOWN,$MAIL_DOWN,$FJ_DOWN,$SMB_DOWN"
+run_case "a Matrix list starts no stack and no image, builds the seeding tool, and builds and runs with the feature (CHAT-240)" \
+  "$WARM,$WARM_MATRIX,$SEED_BUILD,$MATRIX_RUN" "SHALE_ENV_TESTS_SUITES=matrix_env"
 run_case "Matrix and mail: the mail stack only, the feature build for Matrix only" \
-  "$WARM,$WARM_MATRIX,$MAIL_DOWN,$MAIL_UP,$MAIL_RUN,$MATRIX_RUN,$MAIL_DOWN" "SHALE_ENV_TESTS_SUITES=mail_env matrix_env"
+  "$WARM,$WARM_MATRIX,$SEED_BUILD,$MAIL_DOWN,$MAIL_UP,$MAIL_RUN,$MATRIX_RUN,$MAIL_DOWN" "SHALE_ENV_TESTS_SUITES=mail_env matrix_env"
 run_case "a Samba list starts only the Samba server and its FUSE mount (NET-018), no image" \
   "$WARM,$SMB_DOWN,$SMB_UP,$SMB_RUN,$SMB_DOWN" "SHALE_ENV_TESTS_SUITES=smb_fuse_env"
 run_case "without /dev/fuse the Samba suite is skipped and the others still run" \
@@ -287,6 +292,12 @@ mkdir -p "$TMP/pbin"
 cat > "$TMP/pbin/cargo" <<'CARGO'
 #!/bin/sh
 # cargo test --locked [--features matrix] -- --ignored <suite> --test-threads=<n>: three lines of output, FAKE_SLEEP apart; FAKE_FAIL names a suite that fails
+# cargo build (the seeding tool of the Matrix suite): logged, FAKE_FAIL_SEED makes it fail
+if [ "$1" = build ]; then
+  echo "seed build" >> "$SCENARIO/events"
+  if [ -n "${FAKE_FAIL_SEED:-}" ]; then echo "seed broke" >&2; exit 101; fi
+  exit 0
+fi
 if [ "$3" = --features ]; then set -- "$1" "$2" "$5" "$6" "$7" "$8"; fi
 if [ "$3" = --no-run ]; then
   echo "warmup begin" >> "$SCENARIO/events"
@@ -404,6 +415,18 @@ check "run: a failing warm-up fails the run, names the warm-up, shows its log an
   [ "$CODE" = 1 ] && printf "%s\n" "$OUT" | grep -q "the cargo warm-up (cargo test --locked --no-run) failed" &&
   printf "%s\n" "$OUT" | grep -q "warmup broke" && ! grep -q "^start " "$EVENTS"'
 check "run: and the stacks are taken down after a failing warm-up" '[ "$(grep -c "^begin caldav reset" "$EVENTS")" = 2 ] && [ "$(grep -c "^begin mail reset" "$EVENTS")" = 2 ]'
+
+# the seeding tool of the Matrix suite (CHAT-240) is built once before the suites, so the verification test does not say SKIPPED
+par_run "seed build" SHALE_ENV_TESTS_SUITES="matrix_env"
+check "run: the seeding tool is built once, before the Matrix suite starts" '
+  [ "$CODE" = 0 ] && [ "$(grep -c "^seed build$" "$EVENTS")" = 1 ] && [ "$(nopos "seed build")" -lt "$(nopos "start matrix_env --test-threads=1")" ]'
+par_run "seed build kept" SHALE_ENV_TESTS_SUITES="matrix_env" SHALE_MATRIX_TEST_SEED_BIN=/somewhere/matrix-seed
+check "run: a seeding tool that SHALE_MATRIX_TEST_SEED_BIN names is not built again" '[ "$CODE" = 0 ] && ! grep -q "^seed build$" "$EVENTS"'
+par_run "seed build skipped" SHALE_ENV_TESTS_SUITES="mail_env"
+check "run: a run without the Matrix suite builds no seeding tool" '[ "$CODE" = 0 ] && ! grep -q "^seed build$" "$EVENTS"'
+par_run "seed build failing" SHALE_ENV_TESTS_SUITES="matrix_env" FAKE_FAIL_SEED=yes
+check "run: a failing build of the seeding tool fails the run, shows its log and starts no suite" '
+  [ "$CODE" = 1 ] && printf "%s\n" "$OUT" | grep -q "the build of tools/matrix-seed failed" && printf "%s\n" "$OUT" | grep -q "seed broke" && ! grep -q "^start " "$EVENTS"'
 
 # tex_install and tex_import share one install of TeX Live: one after the other, but beside the other suites
 par_run "install and import" FAKE_SLEEP=0.1 SHALE_ENV_TESTS_SUITES="mail_env" SHALE_ENV_TESTS_TEX_INSTALL=yes SHALE_ENV_TESTS_TEX_IMPORT=yes
