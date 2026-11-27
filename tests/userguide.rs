@@ -277,7 +277,7 @@ fn edit_153_the_guide_has_a_note_for_the_formula_builder_and_its_screenshot() {
 #[test]
 fn chat_014_the_guide_has_a_page_for_matrix_at_tu_darmstadt_that_chat_and_start_here_link() {
     let page = fs::read_to_string(guide().join("Matrix at TU Darmstadt.md")).unwrap();
-    for part in ["matrix.tu-darmstadt.de", "login.tu-darmstadt.de", "recovery key", "Never choose \"reset\"", "Archive this room automatically", "Sign out", "Matrix in general", "single\nsign-on", "Read-only", "--features matrix"] {
+    for part in ["matrix.tu-darmstadt.de", "login.tu-darmstadt.de", "recovery key", "Never choose \"reset\"", "Archive this room automatically", "Sign out", "Matrix in general", "Sign in with the older single", "Read-only", "--features matrix"] {
         assert!(page.contains(part), "the page says {part:?}");
     }
     for note in ["Chat.md", "Start here.md", "Glossary.md"] {
