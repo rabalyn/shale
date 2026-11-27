@@ -810,6 +810,8 @@ pub struct NoteEditor {
     peeked: Option<(usize, Pos2)>,
     /// Put the cursor here (char index) on the next frame and scroll to it.
     pub pending_cursor: Option<usize>,
+    /// The key "Paste as Markdown" was pressed: the next frame pastes the clipboard's web page as Markdown (CLIP-056).
+    paste_markdown: bool,
     /// With `pending_cursor`: the end (char index) of a selection that starts there, so the text it covers is marked (EDIT-152).
     pub pending_mark_end: Option<usize>,
     /// The next scroll to `pending_cursor` puts its line at the top of the view (a heading link, LINK-015).
@@ -933,6 +935,7 @@ impl NoteEditor {
             cite_cache: Default::default(),
             peeked: None,
             pending_cursor: None,
+            paste_markdown: false,
             pending_mark_end: None,
             scroll_to_top: false,
             numbered_headings: false,
@@ -1075,6 +1078,11 @@ impl NoteEditor {
     /// The key of a fold command (KEY-030…KEY-033): done to the folds at the start of the next frame.
     pub fn key_fold(&mut self, cmd: crate::fold::FoldCmd) {
         self.fold.request = Some(cmd);
+    }
+
+    /// The key "Paste as Markdown" (CLIP-056): done at the next frame.
+    pub fn key_paste_markdown(&mut self) {
+        self.paste_markdown = true;
     }
 
     /// The key "copy the code block at the cursor" (KEY-035): done at the next frame (EDIT-092).
@@ -1481,7 +1489,28 @@ impl NoteEditor {
     /// (EDIT-019): the paste event is turned into a paste of the link, so the text box (or vim's `p`)
     /// puts it in as any other paste. Other pastes are left alone.
     fn paste_media(&mut self, ui: &mut Ui, vault: &Vault) -> Option<EditorAction> {
-        self.paste_media_with(ui, vault, crate::media::clipboard_image)
+        let said = if std::mem::take(&mut self.paste_markdown) { self.paste_markdown_now(ui, vault, crate::media::clipboard_html) } else { None };
+        self.paste_media_with(ui, vault, crate::media::clipboard_image).or(said)
+    }
+
+    /// Paste as Markdown (CLIP-056): the clipboard's web page, through the converter of the clips, is pasted at the
+    /// cursor as text (a paste event, so the text box, undo and vim's `p` treat it as any other paste). Says what is
+    /// wrong when there is no web page on the clipboard.
+    fn paste_markdown_now(&mut self, ui: &mut Ui, vault: &Vault, clipboard_html: impl Fn() -> Option<String>) -> Option<EditorAction> {
+        if !ui.ctx().memory(|m| m.has_focus(self.id)) {
+            return None;
+        }
+        let Some(html) = clipboard_html().filter(|h| !h.trim().is_empty()) else {
+            return Some(EditorAction::Pasted("The clipboard has no web page text to paste as Markdown".into()));
+        };
+        match crate::clip::paste_markdown(&html, &vault.root, crate::calendar::time::now()) {
+            Ok(md) if md.is_empty() => Some(EditorAction::Pasted("The clipboard's web page has no text to paste".into())),
+            Ok(md) => {
+                ui.input_mut(|i| i.events.push(egui::Event::Paste(md)));
+                None
+            }
+            Err(e) => Some(EditorAction::Pasted(format!("Could not paste as Markdown: {e}"))),
+        }
     }
 
     /// `paste_media` with the clipboard's picture given: a pasted text that is only an `<img>` tag
@@ -5820,6 +5849,45 @@ mod tests {
         // a picture: saved, and the paste is the link
         assert_eq!(pasted_toast(paste(&mut ed, true)), "Saved the pasted picture to the media folder");
         assert!(d.join(format!("{stamp}Pasted image.png")).exists());
+    }
+
+    // spec: CLIP-056
+    #[test]
+    fn clip_056_paste_as_markdown_pastes_the_clipboards_web_page_as_markdown_at_the_cursor() {
+        let (v, _d) = vault_for_tests("paste-md");
+        let ctx = egui::Context::default();
+        let mut t = 0.0;
+        let mut ed = NoteEditor::new(egui::Id::unique("paste-md-ed"));
+        let mut text = String::from("ab");
+        ed.pending_cursor = Some(1);
+        paste_frame(&ctx, &mut t, &mut ed, &mut text, &v, vec![]);
+        paste_frame(&ctx, &mut t, &mut ed, &mut text, &v, vec![]);
+        // what the clipboard holds, the editor's answer and the events the text box then sees
+        let mut run = |ed: &mut NoteEditor, html: Option<&str>| {
+            t += 0.05;
+            let raw = RawInput { screen_rect: Some(Rect::from_min_size(Pos2::ZERO, Vec2::new(900.0, 700.0))), time: Some(t), events: vec![], ..Default::default() };
+            let mut out = (None, vec![]);
+            let _ = ctx.run_ui(raw, |ui| {
+                egui::CentralPanel::default().show(ui, |ui| {
+                    ui.memory_mut(|m| m.request_focus(ed.id));
+                    let action = ed.paste_markdown_now(ui, &v, || html.map(str::to_string));
+                    out = (action, ui.input(|i| i.events.clone()));
+                });
+            });
+            out
+        };
+        let (action, events) = run(&mut ed, Some("<h2>Hi</h2><p>a <strong>b</strong></p><script>x</script>"));
+        assert!(action.is_none());
+        assert!(events.iter().any(|e| matches!(e, Event::Paste(p) if p == "## Hi\n\na **b**")), "{events:?}");
+        // no web page on the clipboard, or no text in it: nothing is pasted and the person is told
+        for html in [None, Some("  "), Some("<script>x</script>")] {
+            let (action, events) = run(&mut ed, html);
+            assert!(matches!(action, Some(EditorAction::Pasted(_))), "{html:?}");
+            assert!(!events.iter().any(|e| matches!(e, Event::Paste(_))));
+        }
+        // the key sets the flag the next frame uses
+        ed.key_paste_markdown();
+        assert!(ed.paste_markdown);
     }
 
     // spec: EDIT-019

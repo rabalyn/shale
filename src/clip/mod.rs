@@ -9,12 +9,14 @@ mod convert;
 mod host;
 mod image;
 pub mod import;
+mod paste;
 mod setting;
 mod spool;
 mod target;
 mod url;
 
 pub use host::{requested, run};
+pub use paste::paste_markdown;
 pub use setting::{check_folder, ClipperConfig, ClipperVault, DEFAULT_FOLDER};
 pub use spool::check_spool_file;
 pub use spool::{receive, spool_dir};
@@ -33,6 +35,8 @@ mod convert_tests;
 mod host_tests;
 #[cfg(test)]
 mod import_tests;
+#[cfg(test)]
+mod paste_tests;
 #[cfg(test)]
 mod setting_tests;
 

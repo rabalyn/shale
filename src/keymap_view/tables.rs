@@ -95,6 +95,7 @@ pub const SHORT: &[(&str, &str)] = &[
     ("note.fold_all", "Fold all"),
     ("note.unfold_all", "Unfold all"),
     ("note.copy_code", "Copy code"),
+    ("note.paste_markdown", "Paste as Markdown"),
     ("note.find", "Find"),
     ("note.find_next", "Find next"),
     ("note.find_prev", "Find previous"),
