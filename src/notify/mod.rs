@@ -13,6 +13,9 @@
 //! registry and the descriptions of the settings file, a `showing` arm in [`showing`], and a
 //! poster that calls `notify_post`.
 
+pub(crate) mod calendar;
+#[cfg(test)]
+mod calendar_tests;
 mod store;
 pub(crate) mod tasks;
 #[cfg(test)]
@@ -41,16 +44,18 @@ pub const MAX_TEXT: usize = 80;
 #[serde(rename_all = "lowercase")]
 pub enum Source {
     Tasks,
+    Calendar,
 }
 
 impl Source {
     /// Every source, in the order of the Settings tab.
-    pub const ALL: [Source; 1] = [Source::Tasks];
+    pub const ALL: [Source; 2] = [Source::Tasks, Source::Calendar];
 
     /// The name shown to the person.
     pub fn label(self) -> &'static str {
         match self {
             Source::Tasks => "Tasks due",
+            Source::Calendar => "Calendar reminders",
         }
     }
 
@@ -58,6 +63,7 @@ impl Source {
     fn plural(self) -> &'static str {
         match self {
             Source::Tasks => "tasks due",
+            Source::Calendar => "reminders",
         }
     }
 
@@ -65,6 +71,7 @@ impl Source {
     fn bundle_target(self, _place: &Place) -> Target {
         match self {
             Source::Tasks => Target::Tasks,
+            Source::Calendar => Target::Calendar,
         }
     }
 
@@ -72,6 +79,7 @@ impl Source {
     pub fn policy(self, cfg: &NotifyConfig) -> SourcePolicy {
         match self {
             Source::Tasks => cfg.tasks,
+            Source::Calendar => cfg.calendar,
         }
     }
 }
@@ -104,11 +112,12 @@ impl Default for SourcePolicy {
 #[serde(default)]
 pub struct NotifyConfig {
     pub tasks: SourcePolicy,
+    pub calendar: SourcePolicy,
 }
 
 impl Default for NotifyConfig {
     fn default() -> Self {
-        NotifyConfig { tasks: SourcePolicy::on(0) }
+        NotifyConfig { tasks: SourcePolicy::on(0), calendar: SourcePolicy::on(0) }
     }
 }
 
@@ -138,6 +147,10 @@ pub enum Target {
     Tasks,
     /// a line of a note: `rel` is the path in the vault with `/`
     NoteLine { rel: String, line: usize },
+    /// the Calendar view
+    Calendar,
+    /// one occurrence of an event: the calendar's id, the event's uid and the occurrence's start
+    CalendarEvent { source: String, uid: String, start: i64 },
 }
 
 /// What a source hands to the bus.
@@ -218,6 +231,8 @@ pub struct Notifier {
     cycled: Option<u64>,
     /// What the Tasks source looked at last.
     pub(crate) tasks_seen: tasks::TasksSeen,
+    /// What the Calendar source looked at last.
+    pub(crate) calendar_seen: calendar::CalendarSeen,
     clock: Box<dyn Fn() -> i64 + Send>,
 }
 
@@ -242,6 +257,7 @@ impl Notifier {
             bell: None,
             cycled: None,
             tasks_seen: Default::default(),
+            calendar_seen: Default::default(),
             clock: Box::new(crate::calendar::time::now),
         };
         (n, problem)
@@ -253,7 +269,7 @@ impl Notifier {
         self.clock = Box::new(clock);
     }
 
-    fn now(&self) -> i64 {
+    pub(crate) fn now(&self) -> i64 {
         (self.clock)()
     }
 
@@ -452,6 +468,8 @@ fn showing(app: &ShaleApp, inc: &Incoming) -> bool {
     let Some(tab) = app.tabbar.tabs.get(app.tabbar.active) else { return false };
     match (&inc.target, &tab.view) {
         (Target::Tasks, View::Tasks) => true,
+        // the Calendar view in the active tab shows every reminder (NOTIF-086)
+        (Target::Calendar | Target::CalendarEvent { .. }, View::Calendar) => true,
         (Target::NoteLine { rel, .. }, View::Note(open)) => crate::vault::rel_to_string(open) == *rel,
         _ => false,
     }
@@ -493,6 +511,9 @@ impl ShaleApp {
         self.notify.policy = self.cfg.notifications;
         self.notify.window_focused = ctx.input(|i| i.focused);
         self.tasks_notify_tick();
+        if let Some(sleep) = self.calendar_notify_check(self.notify.now()) {
+            ctx.request_repaint_after(sleep);
+        }
         if let Some(wait) = self.notify.tick() {
             ctx.request_repaint_after(wait);
         }

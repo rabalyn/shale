@@ -894,8 +894,8 @@ The settings stay open until closed (✕, Esc or the ⋯ button; a click outside
 - The event dialog sets how an event **repeats** (daily, weekly on the days you pick, monthly,
   yearly; every N; ending never, on a date or after N times), the dates it **skips**,
   **reminders** (minutes, hours or days before), its status, whether it shows as busy or free,
-  categories and the time zone its times are stored in. Shale stores and edits reminders but
-  does not ring itself; your phone or another calendar program does. Every date can be typed or
+  categories and the time zone its times are stored in. A reminder rings in Shale as a
+  notification at its time (see Notifications), also while the Calendar view is closed. Every date can be typed or
   picked from a small month.
 - **Nothing is lost when you save.** Shale writes back every line of an event that it read and
   you did not change: reminders and repeat rules made in other programs, who accepted an
@@ -1503,7 +1503,10 @@ key or a passphrase, never looks a key up on the network by itself, and tells yo
   bus. A notification names where it happened (the source, the account, the note, folder or feed, the sender) and a title
   at most, never what a message says (NOTIF-011 to NOTIF-014). The first source is **Tasks due**: when a vault is opened
   and when the day changes, the open tasks due today or earlier make one notification, or one "3 tasks due today, 1
-  overdue" for several (NOTIF-071 to NOTIF-075). Calendar reminders, mail and feeds follow.
+  overdue" for several (NOTIF-071 to NOTIF-075). **Calendar reminders** is the second: every occurrence with a reminder notifies at its start
+  minus the reminder, with the event's summary and the calendar's name, also with the Calendar view closed; one that came
+  due while Shale was closed rings when it opens, if it is less than 10 minutes late; a click opens that occurrence
+  (NOTIF-081 to NOTIF-086, NOTIF-045). Mail and feeds follow.
 - **The bell** in the status bar counts the unread notifications; a click opens the list of the recent ones (newest
   first, unread in bold; a click on one opens its item and reads it; **Mark all read**, **Clear**). The list is kept on
   this computer only, for all vaults, 200 entries or 30 days, and is not part of a vault (NOTIF-021 to NOTIF-028).

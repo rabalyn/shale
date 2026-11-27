@@ -213,6 +213,9 @@ const DESCRIPTIONS: &[(&str, &str)] = &[
     ("notifications.tasks", "Open tasks that are due today or overdue."),
     ("notifications.tasks.enabled", "Notify about tasks that are due today or overdue (true) or not (false). Looked at once when a vault is opened and once a day."),
     ("notifications.tasks.min_minutes", "The least time between two notifications about tasks, in minutes (0 to 1440). Tasks that come in sooner are held and become one notification; 0 notifies every time."),
+    ("notifications.calendar", "The reminders (alarms) of calendar events."),
+    ("notifications.calendar.enabled", "Notify when the reminder of a calendar event is due (true) or not (false). Works with the Calendar view closed; a reminder that came due while Shale was closed rings when it is opened, if it is less than 10 minutes late."),
+    ("notifications.calendar.min_minutes", "The least time between two notifications about reminders, in minutes (0 to 1440). Reminders that come due sooner are held and become one notification per calendar; 0 notifies every time."),
     ("keybindings", "Keys you changed: the id of an action and its keys. An empty list unbinds the action; an action not listed keeps its default."),
     ("keybindings.*", "The keys of this action, such as [\"Ctrl+Shift+P\"]; an empty list leaves the action without a key."),
 ];
