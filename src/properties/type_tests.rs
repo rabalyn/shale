@@ -124,6 +124,40 @@ fn edit_179_text_is_quoted_only_where_yaml_needs_it_and_reads_back() {
     }
 }
 
+// spec: EDIT-179
+#[test]
+fn edit_179_numbers_checkboxes_and_lists_are_written_in_the_form_the_property_has() {
+    assert_eq!(write(NOTE, "done", &Value::Checkbox(true)), NOTE.replace("done: false", "done: true"));
+    assert_eq!(write(NOTE, "done", &Value::Checkbox(false)), NOTE, "unchanged: nothing is written");
+    assert_eq!(write(NOTE, "n", &Value::Number("-3.5".into())), NOTE.replace("done: false\n", "done: false\nn: -3.5\n"));
+    assert_eq!(write(NOTE, "n", &Value::Number("abc".into())), NOTE.replace("done: false\n", "done: false\nn: abc\n"), "no number: text");
+    assert_eq!(write(NOTE, "n", &Value::Number("007".into())), NOTE.replace("done: false\n", "done: false\nn: 007\n"));
+    // a cleared number is an empty value, which has no trailing blank; the comment stays
+    assert_eq!(write("---\nn: 5 # five\n---\n", "n", &Value::Raw(String::new())), "---\nn: # five\n---\n");
+    assert_eq!(write("---\nn: 5\n---\n", "n", &Value::Raw(String::new())), "---\nn:\n---\n");
+    // a flow list stays flow, a block list keeps its indent, an empty list is []
+    assert_eq!(write(NOTE, "tags", &Value::List(v(&["a", "b", "c d"]))), NOTE.replace("[a, b]", "[a, b, c d]"));
+    assert_eq!(write(NOTE, "tags", &Value::List(v(&["a,b", "x"]))), NOTE.replace("[a, b]", "[\"a,b\", x]"));
+    assert_eq!(write(NOTE, "list", &Value::List(v(&["one", "x"]))), NOTE.replace("  - two", "  - x"));
+    assert_eq!(write(NOTE, "list", &Value::List(v(&["one", "two", "3"]))), NOTE.replace("  - two\n", "  - two\n  - \"3\"\n"));
+    assert_eq!(write("---\nlist:\n    - a\n---\n", "list", &Value::List(v(&["a", "b"]))), "---\nlist:\n    - a\n    - b\n---\n");
+    assert_eq!(write(NOTE, "list", &Value::List(vec![])), NOTE.replace("list:\n  - one\n  - two\n", "list: []\n"));
+    assert_eq!(write(NOTE, "tags", &Value::List(vec![])), NOTE.replace("[a, b]", "[]"));
+    assert_eq!(write(NOTE, "new", &Value::List(v(&["x"]))), NOTE.replace("done: false\n", "done: false\nnew:\n  - x\n"));
+    assert_eq!(write("---\nk: x\n---\n", "k", &Value::List(v(&["a"]))), "---\nk:\n  - a\n---\n", "a plain value becomes a block list");
+    assert_eq!(write("A\r\n", "l", &Value::List(v(&["a", "b"]))), "---\r\nl:\r\n  - a\r\n  - b\r\n---\r\nA\r\n");
+}
+
+// spec: EDIT-180
+#[test]
+fn edit_180_only_a_one_line_value_or_a_list_is_editable() {
+    use super::write::editable;
+    let note = "---\na: 1\nb: [x, y]\nc:\n  - x\n  - y\nd: |\n  text\ne:\n  f: 1\ng: [x,\n  y]\nh: 5 # five\ni: &anchor x\nj:\nk: {a: 1}\nl: \"q # not a comment\"\n---\nm: 1\n";
+    for (key, want) in [("a", true), ("B", true), ("c", true), ("d", false), ("e", false), ("g", false), ("h", false), ("i", false), ("j", true), ("k", false), ("l", true), ("new", true), ("m", true)] {
+        assert_eq!(editable(note, key), want, "{key}");
+    }
+}
+
 const KEYS: [&str; 5] = ["alpha", "Beta", "gamma", "tags", "delta"];
 
 fn front() -> impl Strategy<Value = String> {
@@ -171,5 +205,22 @@ proptest! {
         prop_assert_eq!(read, Some(vec![value.clone()]), "{:?}", after);
         // writing it again changes nothing
         prop_assert_eq!(write(&after, key, &Value::Text(value)), after);
+    }
+
+    // spec: EDIT-179
+    #[test]
+    fn edit_179_property_test_lists_numbers_and_checkboxes_leave_every_other_line_as_it_was(front in front(), key in 0usize..5, pick in 0usize..3, items in proptest::collection::vec("[a-z0-9 ,\\[\\]]{1,6}", 0..4), n in -1000i32..1000, on in any::<bool>()) {
+        let key = KEYS[key];
+        let items: Vec<String> = items.into_iter().map(|i| i.trim().to_string()).filter(|i| !i.is_empty()).collect();
+        let (value, want) = match pick {
+            0 => (Value::List(items.clone()), items),
+            1 => (Value::Number(n.to_string()), vec![n.to_string()]),
+            _ => (Value::Checkbox(on), vec![on.to_string()]),
+        };
+        let after = write(&front, key, &value);
+        prop_assert_eq!(without_block(&front, key), without_block(&after, key), "{:?} -> {:?}", front, after);
+        let read = markdown::front_matter_values(&after).into_iter().find(|(k, _)| k.eq_ignore_ascii_case(key)).map(|(_, v)| v).unwrap_or_default();
+        prop_assert_eq!(read, want, "{:?}", after);
+        prop_assert_eq!(write(&after, key, &value), after);
     }
 }

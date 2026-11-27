@@ -17,8 +17,8 @@ mod type_tests;
 mod types;
 mod write;
 
-pub use types::{Declared, PropType, MAX_TYPES_BYTES};
-pub use write::{write, Value};
+pub use types::{is_number, Declared, PropType, MAX_TYPES_BYTES};
+pub use write::{editable, write, Value};
 
 /// What a note's front matter describes (EDIT-062).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -162,6 +162,12 @@ impl Card {
             .filter(|(k, v)| !is_technical(k) && k != "type" && k != "tags" && k != "tag" && v.iter().any(|x| !x.trim().is_empty()))
             .map(|(k, v)| (k.clone(), v.iter().map(|x| x.trim()).filter(|x| !x.is_empty()).collect::<Vec<_>>().join(", ")))
             .collect()
+    }
+
+    /// The properties the edited card has a widget for (EDIT-180), in file order: key in lower case, values, and
+    /// whether the value was written as one plain string. Technical keys (EDIT-061) are not among them.
+    pub fn edit_rows(&self) -> impl Iterator<Item = (&str, &[String], bool)> {
+        self.entries.iter().zip(&self.plain).filter(|((k, _), _)| !is_technical(k)).map(|((k, v), p)| (k.as_str(), v.as_slice(), *p))
     }
 
     /// The type as written (`email`, `event`, …) or `word` for a Word import without a type.

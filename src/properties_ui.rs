@@ -10,6 +10,8 @@ use crate::vault::Vault;
 use eframe::egui::{self, Align, CornerRadius, Layout, RichText, Ui};
 use std::path::Path;
 
+mod edit;
+
 /// The filled, rounded box the front matter is drawn in.
 fn boxed<R>(ui: &mut Ui, add: impl FnOnce(&mut Ui) -> R) -> R {
     egui::Frame::new()
@@ -43,25 +45,35 @@ pub fn show(ui: &mut Ui, text: &str, raw: &[&str], (view, lines): (PropertiesVie
     boxed(ui, |ui| {
         let open_id = egui::Id::unique(("shale-properties-open", rel));
         let open: bool = ui.ctx().data(|d| d.get_temp(open_id)).unwrap_or(false);
-        let mut toggled = false;
+        let editing = card.is_some() && view != PropertiesView::Raw && edit::is_on(ui.ctx(), rel);
+        let (mut toggled, mut edit_toggled) = (false, false);
+        let height = Some(clip_height(ui, lines) - 16.0);
         match (view, &card) {
             (PropertiesView::Raw, _) | (_, None) => raw_lines(ui, raw),
-            (PropertiesView::Folded, Some(_)) => {
+            (PropertiesView::Folded, Some(c)) => {
                 ui.horizontal(|ui| {
                     toggled = toggle(ui, open);
                     ui.label(RichText::new(properties::summary(text).unwrap_or_else(|| "Properties".into())).color(theme::palette().muted));
+                    edit_toggled = edit::toggle(ui, editing);
                 });
+                if editing {
+                    scrolling(ui, height, rel, |ui| edit::rows(ui, c, text, vault, rel, out));
+                }
             }
             (PropertiesView::Card, Some(c)) => {
-                scrolling(ui, Some(clip_height(ui, lines) - 16.0), rel, |ui| card_body(ui, c, vault, rel, out));
+                scrolling(ui, height, rel, |ui| if editing { edit::rows(ui, c, text, vault, rel, out) } else { card_body(ui, c, vault, rel, out) });
                 ui.horizontal(|ui| {
                     toggled = toggle(ui, open);
                     ui.label(RichText::new("All properties").small().color(theme::palette().muted));
+                    edit_toggled = edit::toggle(ui, editing);
                 });
             }
         }
         if toggled {
             ui.ctx().data_mut(|d| d.insert_temp(open_id, !open));
+        }
+        if edit_toggled {
+            edit::set_on(ui.ctx(), rel, !editing);
         }
         if open && view != PropertiesView::Raw && card.is_some() {
             ui.add_space(4.0);

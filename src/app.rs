@@ -209,6 +209,9 @@ mod include_books_tests;
 mod link_preview;
 mod mail;
 mod outside_copy;
+mod property_edit;
+#[cfg(test)]
+mod property_edit_tests;
 pub(crate) use outside_copy::OUTSIDE_COPY;
 mod outside_open;
 pub mod panes;
@@ -386,6 +389,12 @@ pub enum Action {
         rel: PathBuf,
         offset: usize,
         to: crate::callout::Fold,
+    },
+    /// A property of the card was edited: write it into the note (EDIT-180).
+    SetProperty {
+        rel: PathBuf,
+        key: String,
+        value: crate::properties::Value,
     },
     /// A heading of the Outline: scroll to it in the tab's mode (LINK-015).
     GotoHeading {
@@ -3025,6 +3034,7 @@ impl ShaleApp {
                 Action::ToggleTask { rel, offset } => self.toggle_task(&rel, offset),
                 Action::AddBlockId { from, note, line, text, id } => self.add_block_id(&from, &note, line, &text, &id),
                 Action::FoldCallout { rel, offset, to } => self.fold_callout(&rel, offset, to),
+                Action::SetProperty { rel, key, value } => self.set_property(&rel, &key, &value),
                 Action::GotoLine { rel, line } => self.goto_line(&rel, line),
                 Action::GotoHeading { rel, line } => self.goto_heading(&rel, line),
                 Action::GotoMatch { rel, line, col } => self.goto_match(&rel, line, col),
@@ -3786,6 +3796,7 @@ pub fn handle_reader_action(app_actions: &mut Vec<Action>, a: ReaderAction, from
     match a {
         ReaderAction::OpenLink { target, heading, new_tab } => app_actions.push(Action::OpenLink { target, heading, from: Some(from.to_path_buf()), new_tab }),
         ReaderAction::ToggleTask(offset) => app_actions.push(Action::ToggleTask { rel: from.to_path_buf(), offset }),
+        ReaderAction::SetProperty { key, value } => app_actions.push(Action::SetProperty { rel: from.to_path_buf(), key, value }),
         ReaderAction::ToggleCallout { offset, to } => app_actions.push(Action::FoldCallout { rel: from.to_path_buf(), offset, to }),
         ReaderAction::OpenFile(rel) => app_actions.push(Action::Open { rel, new_tab: false }),
         ReaderAction::OpenUrl(url) => app_actions.push(Action::OpenUrl(url)),

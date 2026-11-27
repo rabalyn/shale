@@ -68,11 +68,39 @@ card as in the reading view, a mail header for a mail, the time and place for an
 opens the lines, and a person with a note or a date in it works as in the reading view; a card with many properties is cut off after the number of lines of **Longest properties card** (8 by default) and scrolls inside that height, and the ▸ / ▾ marker left of it switches between the short card and the whole one) or `Raw`, which opens a note
 with its properties unfolded.
 
+### Editing properties in the card
+
+The card of the [[Reading view]] (and the properties line of the reading view, when the setting is `Folded`) has an **Edit**
+button next to **All properties**. It turns each row into the widget of its type, and **Done** turns the card back:
+
+- **Checkbox** (`done: true` or `false`): a box; a click writes `true` or `false`.
+- **Number** (`12`, `-3.5`): a one-line field. The number is written when you press Enter or click elsewhere; text that is
+  no number is not written, and an empty field writes an empty value. Escape drops what you typed.
+- **Text**: a one-line field that works the same way. Text is put in quotes only where YAML needs them (`a: b`, a
+  leading `[`, or text that would read as a number, a date or `true`).
+- **List** (`tags`, `aliases`, any `[a, b]` or `- a` list): a chip for each item with a **✕** that removes it, and an
+  **add** field: Enter or a comma adds the item, Backspace in the empty field takes the last chip back.
+
+A property has the type its **value** shows: `true` / `false` a checkbox, a number a number, a list a list, the rest text
+(`tags` and `aliases` are always lists). If your vault has Obsidian's `.obsidian/types.json`, the type it names for a
+property wins, as long as the value fits it; a value that does not fit (`due: soon` for a date) is shown and edited as
+text and is never changed. A date is shown, not yet edited, in the card. A text block (`key: |`), a nested map, a list over
+several lines in `[ ]`, an anchor, and a value with a `# comment` after it are shown as they are and cannot be edited in
+the card; edit their lines in the editor. Mail and event cards keep their look; **Edit** lists all of their properties as rows.
+
+**A change writes the note.** Only the lines of that property change: the key keeps its spelling and its place, a
+list stays in the form it had (`[a, b]` stays a flow list, a `- a` list stays a block list), a comment after a value
+stays, the line ends of the note stay, and every other line is the same as before. It is one undo step (Ctrl+Z in
+the editor brings the old value back) and it is saved like typing. **A card edit is an edit of the note**, so it sets
+`modified:` to the time of the change. A note that cannot be written (it could not be read, or has a conflict copy that
+is not settled yet) is left as it is and a message says that the property was not saved.
+
 ### Created, modified and priority
 
 Shale keeps two properties in every Markdown note it saves. `created:` is the time of the first save, written once
 and never changed afterwards. `modified:` is the time of the last save that changed the **text** of the note;
-changing only its properties (a priority, a tag, a card moved on a board) does not move it. Both are full ISO 8601
+changing only its properties (a priority, a card moved on a board) does not move it; a property you change in the
+properties card does, because that is an edit of the note. Both are full ISO 8601
 times with the time zone, for example `2026-11-23T14:05:09+01:00`. A note without properties gets them at the top
 when you save it; an empty note stays empty, and drawings and other files are never touched. Notes that carry no
 `created:` (made before, or by another program) are dated by the `YYMMDD_` prefix of their name and then by the file

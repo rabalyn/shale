@@ -263,3 +263,30 @@ fn edit_178_a_checkbox_is_a_box_in_the_card_by_its_value_or_by_what_the_vault_de
     assert_eq!((row("done"), row("open"), row("flag")), (Some("☑"), Some("☐"), Some("☐")), "{t:?}");
     assert_eq!((row("label"), row("n"), row("name")), (Some("true"), Some("5"), Some("true story")), "declared text, a number and a text stay as written: {t:?}");
 }
+
+// spec: EDIT-180
+#[test]
+fn edit_180_the_edit_button_turns_the_rows_into_widgets_and_done_back() {
+    let (v, _d) = vault("edit");
+    let note = "---\ndone: true\nn: 5\ntitle: Plan\ntags: [a, b]\nd: |\n  block\n---\n";
+    let (painted, _) = run(&v, note, PropertiesView::Card, &[]);
+    let t = texts(&painted);
+    assert!(t.contains(&"Edit") && t.contains(&"☑") && !t.contains(&"Done"), "{t:?}");
+    let (painted, action) = run(&v, note, PropertiesView::Card, &["Edit"]);
+    let t = texts(&painted);
+    assert!(action.is_none(), "the toggle writes nothing");
+    assert!(t.contains(&"Done") && !t.contains(&"Edit") && !t.contains(&"☑"), "a checkbox is a widget now, not a box glyph: {t:?}");
+    for want in ["done:", "n:", "5", "title:", "Plan", "tags:", "a", "b", "d:"] {
+        assert!(t.contains(&want), "{want:?} in {t:?}");
+    }
+    assert_eq!(t.iter().filter(|s| **s == "✕").count(), 2, "a cross on each chip of the list: {t:?}");
+    // Done: back to the card
+    let (painted, _) = run(&v, note, PropertiesView::Card, &["Edit", "Done"]);
+    assert!(texts(&painted).contains(&"☑"), "{:?}", texts(&painted));
+    // the folded view has the button too
+    let (painted, _) = run(&v, note, PropertiesView::Folded, &["Edit"]);
+    assert!(texts(&painted).contains(&"Done") && texts(&painted).contains(&"title:"), "{:?}", texts(&painted));
+    // the raw view has none
+    let (painted, _) = run(&v, note, PropertiesView::Raw, &[]);
+    assert!(!texts(&painted).contains(&"Edit"));
+}
