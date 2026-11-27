@@ -7,6 +7,7 @@ pub mod completions;
 pub mod exit;
 pub mod instance;
 pub mod legacy;
+pub mod mcp;
 pub mod output;
 pub mod parse;
 pub mod table;
@@ -15,9 +16,10 @@ pub mod vault;
 use crate::actions::{self, Ctx, Env};
 use crate::busy::Cancel;
 use exit::Exit;
-use parse::{Invocation, Parsed};
+use parse::{InstanceMode, Invocation, Parsed};
 use std::cell::RefCell;
 use std::io::Write;
+use table::Placement;
 
 /// Run the command of the arguments after the program name, with the real device and streams.
 /// `None`: they are no command, and the window starts.
@@ -47,6 +49,7 @@ pub fn run_in(args: &[String], env: impl FnOnce() -> Env, version: &str, out: &m
             Some(Exit::Done.code())
         }
         Parsed::Usage(u) => Some(fail(out, err, json, &actions::Failure::usage(u.message), u.command)),
+        Parsed::Command(inv) if inv.command.id == "mcp" => Some(mcp::run(env(), err)),
         Parsed::Command(inv) => Some(execute(&inv, env(), out, err)),
     }
 }
@@ -63,14 +66,49 @@ fn fail(out: &mut dyn Write, err: &mut dyn Write, json: bool, failure: &actions:
     failure.exit.code()
 }
 
+/// Whether the command goes to the running Shale (CLI-010, CLI-035). `--instance require` and `start` send everything that
+/// has anything to do with the window; `auto` follows the placement of the command: one of the vault only when the window
+/// has that vault open.
+fn goes_to_window(inv: &Invocation, running: Option<&crate::instance::Running>, ctx: &Ctx) -> bool {
+    let Some(running) = running else { return false };
+    match (inv.global.instance, inv.command.placement) {
+        (_, Placement::Local) | (InstanceMode::Never, _) => false,
+        (InstanceMode::Require | InstanceMode::Start, _) | (InstanceMode::Auto, Placement::App) => true,
+        (InstanceMode::Auto, Placement::Vault) => match (running.vault.as_deref(), ctx.vault(None)) {
+            (Some(open), Ok(vault)) => vault::same_folder(open, &vault),
+            _ => false,
+        },
+        (InstanceMode::Auto, Placement::Cli) => false,
+    }
+}
+
+/// Run the command in the running Shale and wait for it, its progress on stderr as it comes (CLI-035).
+fn send(inv: &Invocation, env: &Env, say: &dyn Fn(&str)) -> Result<actions::Outcome, actions::Failure> {
+    let request = actions::remote::Request::of(inv, &env.cwd);
+    match crate::instance::run_action(&env.data_dir, &request, &mut |line| say(line)) {
+        Ok(done) => done,
+        Err(e) => Err(actions::Failure::new(
+            Exit::NoInstance,
+            format!(
+                "the running Shale could not run the command: {}",
+                match e {
+                    crate::instance::CallError::NotRunning => "it ended".to_string(),
+                    crate::instance::CallError::Failed(why) => why,
+                }
+            ),
+        )),
+    }
+}
+
 fn execute(inv: &Invocation, mut env: Env, out: &mut dyn Write, err: &mut dyn Write) -> i32 {
     let (global, id) = (&inv.global, inv.command.id);
     // a running Shale is found first (CLI-011); the vault it has open is the last choice of CLI-004
     let window = env.window.clone().unwrap_or_else(|| instance::WindowStart::real(global.vault.as_deref()));
-    match instance::reach(global.instance, &env.data_dir, &window) {
-        Ok(running) => env.running_vault = running.and_then(|r| r.vault),
+    let running = match instance::reach(global.instance, &env.data_dir, &window) {
+        Ok(running) => running,
         Err(failure) => return fail(out, err, global.json, &failure, None),
-    }
+    };
+    env.running_vault = running.as_ref().and_then(|r| r.vault.clone());
     let env = &env;
     let err = RefCell::new(err);
     let say = |line: &str| {
@@ -78,8 +116,9 @@ fn execute(inv: &Invocation, mut env: Env, out: &mut dyn Write, err: &mut dyn Wr
             let _ = writeln!(err.borrow_mut(), "shale: {line}");
         }
     };
-    let ctx = Ctx { env, global, say: &say, cancel: Cancel::default() };
-    let result = actions::run(inv, &ctx);
+    let ctx = Ctx { env, global, say: &say, cancel: Cancel::default(), window: None };
+    // where it runs (CLI-010): the running Shale, or this process (a guard of the mutex of the output is not held across this)
+    let result = if goes_to_window(inv, running.as_ref(), &ctx) { send(inv, env, &say) } else { actions::run(inv, &ctx) };
     let err = err.into_inner();
     match result {
         Ok(outcome) => {

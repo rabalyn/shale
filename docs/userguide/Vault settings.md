@@ -115,4 +115,11 @@ off here too. Shale opens the vault opened last (see **Reopen the last vault at 
 not available yet. `shale --instance start …` opens the window when none runs, for a command that wants one
 ([[Command line]]).
 
+# AI tools
+
+**Let AI tools use Shale (MCP)** (Settings → Vault, off by default) lets an AI tool that runs the command `shale mcp`
+use Shale's commands as tools. While it is off, `shale mcp` ends with exit code 7. A tool that only reads runs at once;
+one that changes things (an export, publish, import, sync) asks you in the Shale window each time, and is refused when no
+window runs. The status bar shows "AI tool connected" while one is. See [[Command line]].
+
 #userguide #settings

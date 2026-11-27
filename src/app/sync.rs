@@ -316,6 +316,7 @@ impl ShaleApp {
             };
             let root = root.clone();
             self.sync.job = None;
+            self.remote_sync_done(&r);
             self.after_sync(&root, r);
             return;
         }

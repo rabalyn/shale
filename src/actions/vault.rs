@@ -187,7 +187,7 @@ mod tests {
         assert_eq!(findings.len(), 1);
         std::fs::remove_file(at.join(&long2)).unwrap();
         let (world, global, say) = (env(&d), crate::cli::parse::Global::default(), |_: &str| {});
-        let ctx = crate::actions::Ctx { env: &world, global: &global, say: &say, cancel: Default::default() };
+        let ctx = crate::actions::Ctx { env: &world, global: &global, say: &say, cancel: Default::default(), window: None };
         let done = super::rename_all(&ctx, &at, &findings).unwrap();
         assert_eq!((done.exit(), done.failed.len()), (crate::cli::exit::Exit::Partly, 1), "{}", done.text);
         assert!(done.text.contains("not renamed"), "{}", done.text);

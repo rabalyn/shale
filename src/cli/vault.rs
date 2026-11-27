@@ -28,6 +28,11 @@ pub fn holding(path: &Path) -> Option<PathBuf> {
     path.ancestors().find(|dir| MARKERS.iter().any(|m| dir.join(m).is_dir())).map(Path::to_path_buf)
 }
 
+/// Whether two paths are the same folder (links followed, as far as they exist).
+pub fn same_folder(a: &Path, b: &Path) -> bool {
+    a == b || std::fs::canonicalize(a).ok().is_some_and(|a| std::fs::canonicalize(b).ok() == Some(a))
+}
+
 /// `path` made absolute and with `.`/`..` removed, as a command run in `cwd` means it. A link is not followed.
 pub fn absolute(path: &Path, cwd: &Path) -> PathBuf {
     let joined = if path.is_absolute() { path.to_path_buf() } else { cwd.join(path) };

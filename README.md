@@ -78,6 +78,8 @@ markdown files. Notes link to each other with `[[wiki links]]`.
   `vault check`, `update check`, `sync status`). The result is on stdout, progress and errors on stderr, `--json` prints one
   document, and the exit code says how it went (0 done, 1 failed, 2 usage, 3 partly done, 6 busy, 7 refused). The vault is
   `--vault <folder>`, the one that holds the path you name, or the one you are in. `shale <folder>` still opens a vault.
+  A running window can do the commands for you (`--instance require`, `shale status`), and `shale mcp` offers them to an AI
+  tool (off until you turn it on in Settings, and every change is confirmed in the window).
 - **Mail**: read your IMAP mail next to your notes, search it, mark it read, flag, move or delete
   it, write, reply, forward and send mail (plain text, attachments, drafts, an outbox with "undo
   send"), and turn a mail into a note with one key. Shale keeps a local copy of the mail; syncing never

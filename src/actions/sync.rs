@@ -23,9 +23,15 @@ pub fn now(ctx: &Ctx) -> Result<Outcome, Failure> {
     (ctx.say)(&format!("syncing {}", vault.display()));
     let report = gitsync::sync(&ctx.env.git, &vault, &opts, &TreeLock::default()).map_err(Failure::failed)?;
     drop(lock);
+    Ok(outcome_of_report(&vault, &report))
+}
+
+/// What a finished sync of `vault` says: the same for the command in this process and for the window's own sync that
+/// a command sent to the window waits for (CLI-035).
+pub fn outcome_of_report(vault: &std::path::Path, report: &gitsync::Report) -> Outcome {
     let updated = report.changed.len() - report.conflicts.len();
     let data = json!({ "vault": vault, "committed": report.committed, "updated": updated, "conflicts": report.conflicts.len(), "remote": report.remote, "pushed": report.pushed });
-    Ok(Outcome::new(report.summary(), data))
+    Outcome::new(report.summary(), data)
 }
 
 pub fn status(ctx: &Ctx) -> Result<Outcome, Failure> {

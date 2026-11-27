@@ -24,6 +24,8 @@ the help, the usage lines and the error messages always match.
 | `shale update check` | whether a newer Shale was released ([[Updates]]) |
 | `shale sync now` | syncs the vault with git: commit, fetch, merge and push, like **Sync now** in the window ([[Git sync]]) |
 | `shale sync status` | whether the vault is a git repository, and what a sync would do ([[Git sync]]) |
+| `shale status` | what the running Shale says of itself: its version, the vault it has open and what it is busy with; or that none runs |
+| `shale mcp` | serves the commands as tools to an AI tool over standard input and output; off until **Let AI tools use Shale (MCP)** is on in Settings → Vault (see below) |
 
 `shale <folder>` and the window's own options (`--screenshot`, `--size`) work as before. A folder that is named
 like a command is opened as `shale ./export`.
@@ -32,8 +34,12 @@ like a command is opened as `shale ./export`.
 downloaded and included (the box "Include images from the web" of the export dialogs). Without it they stay links. An
 image that cannot be downloaded stays a link with its alt text and is one warning; the export still finishes.
 
-`shale import files`, `shale vault check --fix` and `shale sync now` need the vault alone, `shale mail fetch` and
-`shale update install` need Shale not to run: while a window runs they end with exit code 6 (`--wait` waits).
+While a Shale window runs, these commands are done **by the window** (see below): `shale sync now` and `shale import files`
+when the window has that vault open, and `shale publish site`, `shale update install` and `shale mail fetch` always. Without
+a window they run in the command's own process: the first two under the lock of the vault, the other three under the lock
+of Shale itself, so a second command (or a window that starts meanwhile) ends with exit code 6 (`--wait` waits).
+`shale vault check --fix` renames files of the vault: it needs the vault alone, and a window that has the vault open
+refuses it with exit code 7 (**Settings → Vault → Rename all** does the same inside the window).
 
 # Which vault
 
@@ -55,15 +61,44 @@ runtime folder, a named pipe on Windows; no network port is opened). `--instance
 
 | `--instance` | What it does |
 |---|---|
-| `auto` (the default) | uses the window where it helps (today: the vault it has open, rule 4 above) and works without one. It never starts a window, so cron and ssh never open a GUI. |
-| `require` | needs a running Shale: exit code 5 when none runs, or when it is another version of the protocol ("restart Shale") |
+| `auto` (the default) | uses the window where it helps (the vault it has open, rule 4 above, and the commands listed above) and works without one. It never starts a window, so cron and ssh never open a GUI. |
+| `require` | needs a running Shale and sends every command to it (only `status` and `completions` answer by themselves): exit code 5 when none runs, or when it is another version of the protocol ("restart Shale") |
 | `start` | opens the window when none runs (the way a double click does, with the `--vault` folder if you gave one), waits for it and goes on as `require`. Needs a desktop session; exit code 5 when it cannot be started. See also **Start Shale when I log in** in [[Vault settings]]. |
 | `never` | ignores a running Shale |
 
 A vault has a lock that lives in your data folder, never in the vault. The window holds it while the vault is open,
-and `sync now` needs it alone. So `shale sync now` while the window has the vault open ends with exit code 6 (busy);
-with `--wait` it waits until the window lets go. In the other direction a window that opens a vault while a sync from
+and a command that changes the vault (`sync now`, `import files`, `vault check --fix`) needs it alone. Run from another
+terminal while the window has the vault open, `shale vault check --fix` ends with exit code 6 (busy); with `--wait` it
+waits until the window lets go. In the other direction a window that opens a vault while a sync from
 the command line runs waits for it ("Opening … (waiting for a sync from the command line)"), and Cancel stops the wait.
+
+# Commands that the window does
+
+A command that is sent to the window runs there, in the window's world: **unsaved typing is saved first**, then it runs as a
+task of the window ("Running “shale import files” from the command line…" in the list of background work, with **Cancel** where
+the command can be stopped), with the settings, git and mail store of the window. `shale sync now` is the window's own sync:
+the same task as **Sync now**, with its progress in the window, and the command prints what it did. A command that is sent
+to the window gives exactly what it would give without one: the same text on standard output, the same progress on
+standard error and the same exit code. Ctrl-C in the terminal stops the command in the window, too.
+
+`shale status` shows the other side: the version of the running Shale, its vault and its tasks, or "No Shale is running."
+(exit code 5 with `--instance require`).
+
+# AI tools (MCP)
+
+`shale mcp` lets an AI tool (an assistant or an agent that speaks the Model Context Protocol) use Shale's commands as
+tools: point the tool at the command `shale mcp` (a local server over standard input and output; Shale opens no network
+port and has no MCP over HTTP). It is **off by default**: turn on **Let AI tools use Shale (MCP)** in
+[[Vault settings]], or `shale mcp` ends with exit code 7 and says so.
+
+- Every command of the table is a tool, with the arguments and options as its schema (`tools/list`), except
+  `completions` and `mcp` itself. `vault check --fix` is not offered: renaming is done in the app only.
+- A tool that only reads (`vault check`, `sync status`, `update check`, `status`, `mail fetch`) runs at once.
+- A tool that changes things (the exports, `publish site`, `import files`, `sync now`, `update install`) is marked
+  destructive, and **Shale asks you in its window each time** ("Let an AI tool run this?", showing the command, with Allow and
+  Deny). The question is in the window, never in the chat: an AI tool can pretend you said yes, and text in a note can steer it.
+- **Without a Shale window** such a tool is refused; only the tools that read run.
+- While an AI tool is connected the status bar says "AI tool connected" and Settings → Vault says so too.
 
 # Output, `--json` and exit codes
 

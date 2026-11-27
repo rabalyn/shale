@@ -1259,6 +1259,9 @@ impl ShaleApp {
             if let Some(t) = self.mail.status(&self.cfg) {
                 ui.label(small(t));
             }
+            if self.remote.mcp_clients() > 0 {
+                ui.label(egui::RichText::new("● AI tool connected").size(11.5).color(theme::palette().accent)).on_hover_text("An AI tool uses Shale through `shale mcp`. Tools that change things ask you first (Settings → Vault).");
+            }
             if self.cfg.input_log {
                 ui.label(egui::RichText::new("● recording keys").size(11.5).color(theme::palette().link_missing)).on_hover_text(crate::config::input_log_path().to_string_lossy());
             }

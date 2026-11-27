@@ -57,9 +57,8 @@ impl WindowStart {
 
 /// The Shale that runs for the user of `data_dir` as `mode` wants it: `Ok(None)` when none is
 /// to be used (`never`, or `auto` with none that this version can talk to). An error is exit 5.
-/// `start` opens the window when none runs and waits for it. What `require` and `start` do with
-/// the Shale beyond finding it (the command is sent to it, CLI-035) is not there yet: the command
-/// runs in this process.
+/// `start` opens the window when none runs and waits for it. What is done with the Shale that was
+/// found (the command is sent to it, CLI-035) is `cli/mod.rs`'s.
 pub fn reach(mode: InstanceMode, data_dir: &Path, window: &WindowStart) -> Result<Option<Running>, Failure> {
     let no = |message: String| Failure::new(Exit::NoInstance, message);
     let usable = |r: Running| {
@@ -98,7 +97,7 @@ pub fn reach(mode: InstanceMode, data_dir: &Path, window: &WindowStart) -> Resul
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::actions::test_support::{cli, env};
+    use crate::actions::test_support::{cli, env, FakeWindow};
     use std::io::{BufRead, BufReader, Write};
 
     /// A Shale of another version: it answers `shale/hello` with this protocol number.
@@ -143,7 +142,7 @@ mod tests {
         let v = d.join("v");
         std::fs::create_dir_all(v.join(".shale")).unwrap();
         let data = d.join("data");
-        let running = instance::listen(&data).unwrap();
+        let running = FakeWindow::start(&data);
         running.set_vault(Some(&v));
         // no --vault and the current folder holds no vault: the window's vault is used, in auto and in require
         for mode in ["auto", "require"] {
@@ -151,6 +150,8 @@ mod tests {
             assert_eq!(code, 0, "{mode}: {err}");
             assert_eq!(serde_json::from_str::<serde_json::Value>(&out).unwrap()["result"]["action"], "vault.check");
         }
+        // (require sent the command to the window, auto ran it here: CLI-010)
+        assert_eq!(running.ran(), ["vault.check"]);
         // never does not ask the window
         let (code, _, err) = cli(&["vault", "check", "--instance", "never"], env(&d));
         assert_eq!(code, 2, "{err}");
@@ -207,7 +208,7 @@ mod tests {
     #[test]
     fn helper_that_runs_a_shale() {
         if let Some(dir) = std::env::var_os("SHALE_TEST_START_DIR") {
-            let _running = instance::listen(Path::new(&dir)).unwrap();
+            let _running = FakeWindow::start(Path::new(&dir));
             std::thread::sleep(Duration::from_secs(6));
         }
     }
@@ -229,6 +230,110 @@ mod tests {
         assert_eq!(code, 5, "{err}");
         assert!(err.contains("did not answer within 1 seconds"), "{err}");
         assert_eq!(reach(InstanceMode::Never, &d.join("data"), &WindowStart::real(None)).unwrap().map(|r| r.version), None);
+    }
+
+    /// A vault folder with one name that breaks on another system.
+    fn vault_with_a_finding(d: &test_dir::TestDir, name: &str) -> PathBuf {
+        let v = d.join(name);
+        std::fs::create_dir_all(v.join(".shale")).unwrap();
+        std::fs::write(v.join(format!("{}.md", "x".repeat(201))), "x").unwrap();
+        v
+    }
+
+    // spec: CLI-012, CLI-035
+    #[test]
+    fn cli_012_a_command_in_the_window_gives_the_stdout_stderr_and_exit_of_the_headless_run() {
+        let d = test_dir::TestDir::new("cli-contract");
+        let v = vault_with_a_finding(&d, "v");
+        let window = FakeWindow::start(&d.join("data"));
+        let at = v.to_str().unwrap();
+        let none = d.join("none");
+        let runs: [&[&str]; 4] = [&["vault", "check"], &["vault", "check", "--json"], &["vault", "check", "-q"], &["vault", "check", "--vault", none.to_str().unwrap(), "--json"]];
+        for (i, args) in runs.iter().enumerate() {
+            let with = |mode: &str| {
+                let mut a: Vec<&str> = args.to_vec();
+                a.extend(["--instance", mode]);
+                if !a.contains(&"--vault") {
+                    a.extend(["--vault", at]);
+                }
+                cli(&a, env(&d))
+            };
+            let (headless, sent) = (with("never"), with("require"));
+            assert_eq!(headless, sent, "{args:?}");
+            assert_eq!(window.ran().len(), i + 1, "the command went to the window");
+        }
+        // the one with findings is partly done (3), the one with no folder failed (1): both exits crossed the socket
+        assert_eq!((cli(&["vault", "check", "--instance", "require", "--vault", at], env(&d)).0, cli(&["vault", "check", "--instance", "require", "--vault", none.to_str().unwrap()], env(&d)).0), (3, 1));
+    }
+
+    // spec: CLI-035
+    #[test]
+    fn cli_035_a_window_refuses_vault_check_fix_with_exit_7_and_a_pointer_to_the_settings() {
+        let d = test_dir::TestDir::new("cli-fix-refused");
+        let v = vault_with_a_finding(&d, "v");
+        let _window = FakeWindow::start(&d.join("data"));
+        let (code, _, err) = cli(&["vault", "check", "--fix", "--instance", "require", "--vault", v.to_str().unwrap()], env(&d));
+        assert_eq!(code, 7, "{err}");
+        assert!(err.contains("Settings → Vault → Rename all"), "{err}");
+        assert!(v.join(format!("{}.md", "x".repeat(201))).is_file(), "nothing was renamed");
+    }
+
+    // spec: CLI-010
+    #[test]
+    fn cli_010_auto_sends_what_the_placement_says_and_require_sends_all_but_the_local_commands() {
+        let d = test_dir::TestDir::new("cli-placement");
+        let (v, other) = (vault_with_a_finding(&d, "v"), vault_with_a_finding(&d, "other"));
+        let window = FakeWindow::start(&d.join("data"));
+        window.set_vault(Some(&v));
+        let run = |args: &[&str]| cli(args, env(&d)).0;
+        let (at, elsewhere) = (v.to_str().unwrap(), other.to_str().unwrap());
+        // auto: exports and checks run here, `sync now` goes to the window only for the vault it has open, `mail fetch` always
+        assert_eq!(run(&["vault", "check", "--vault", at]), 3);
+        assert_eq!(run(&["sync", "now", "--vault", elsewhere]), 1);
+        assert_eq!(window.ran(), Vec::<String>::new());
+        assert_eq!(run(&["sync", "now", "--vault", at]), 1, "not a git repository, said by the window");
+        assert_eq!(run(&["mail", "fetch"]), 1, "no account, said by the window");
+        assert_eq!(window.ran(), ["sync.now", "mail.fetch"]);
+        // `never` sends nothing, and the commands that only talk to the socket or print are never sent
+        assert_eq!(run(&["mail", "fetch", "--instance", "never"]), 1);
+        assert_eq!(run(&["status", "--instance", "require"]), 0);
+        assert_eq!(run(&["completions", "bash", "--instance", "require"]), 0);
+        assert_eq!(window.ran().len(), 2);
+        // require and start send the rest
+        assert_eq!(run(&["vault", "check", "--vault", at, "--instance", "require"]), 3);
+        assert_eq!(run(&["sync", "now", "--vault", elsewhere, "--instance", "start"]), 1);
+        assert_eq!(window.ran(), ["sync.now", "mail.fetch", "vault.check", "sync.now"]);
+    }
+
+    // spec: CLI-026
+    #[test]
+    fn cli_026_status_says_that_none_runs_or_the_version_the_vault_and_what_is_busy() {
+        let d = test_dir::TestDir::new("cli-status");
+        let (code, out, err) = cli(&["status"], env(&d));
+        assert_eq!((code, out.as_str(), err.as_str()), (0, "No Shale is running.\n", ""));
+        let (code, out, _) = cli(&["status", "--json"], env(&d));
+        assert_eq!((code, serde_json::from_str::<serde_json::Value>(&out).unwrap()["result"]["outcome"]["running"].clone()), (0, false.into()));
+        let (code, _, err) = cli(&["status", "--instance", "require"], env(&d));
+        assert_eq!(code, 5, "{err}");
+        let v = d.join("v");
+        std::fs::create_dir_all(&v).unwrap();
+        let window = FakeWindow::start(&d.join("data"));
+        window.set_vault(Some(&v));
+        let (code, out, _) = cli(&["status"], env(&d));
+        assert_eq!(code, 0);
+        assert!(out.contains(&format!("Shale {} is running", crate::update::CURRENT)) && out.contains(&format!("Vault: {}", v.display())) && out.ends_with("Nothing is busy.\n"), "{out}");
+        let mut task = window.busy.begin(crate::busy::Key::new("test"), "Syncing with git…").unwrap();
+        let cancel = task.cancellable();
+        let (_, out, _) = cli(&["status"], env(&d));
+        assert!(out.contains("Busy with 1 task:") && out.contains("Syncing with git… (for 0 s, can be cancelled)"), "{out}");
+        let (_, out, _) = cli(&["status", "--json"], env(&d));
+        let doc: serde_json::Value = serde_json::from_str(&out).unwrap();
+        let t = &doc["result"]["outcome"]["tasks"][0];
+        assert_eq!((&t["label"], &t["cancellable"], &doc["result"]["outcome"]["vault"]), (&"Syncing with git…".into(), &true.into(), &v.to_str().into()));
+        assert!(!cancel.is_cancelled());
+        drop(task);
+        let (_, out, _) = cli(&["status"], env(&d));
+        assert!(out.ends_with("Nothing is busy.\n"), "{out}");
     }
 
     // spec: CLI-011

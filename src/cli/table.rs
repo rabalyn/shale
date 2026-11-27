@@ -1,7 +1,6 @@
 //! The one table of commands (CLI-002): their words, arguments, options, help texts and `--dry-run`
-//! support. The parser, `shale help` and `--help` (later also the completions and the list of actions
-//! over IPC) are read from it; nothing else names a command. Where a command runs (CLI-010) joins
-//! the table with the socket.
+//! support and where it runs (CLI-010). The parser, `shale help` and `--help`, the completions and the list of actions
+//! over IPC (`actions/list`) are read from it; nothing else names a command.
 
 /// An option of a command (or a global one).
 #[derive(Debug, PartialEq, Eq)]
@@ -37,6 +36,36 @@ pub struct Command {
     pub options: &'static [Opt],
     /// whether `--dry-run` means something here (CLI-003)
     pub dry_run: bool,
+    /// where it runs when a Shale window runs too (CLI-010)
+    pub placement: Placement,
+    /// whether an AI tool may call it through `shale mcp` (CLI-028, CLI-029)
+    pub tool: Tool,
+}
+
+/// What `shale mcp` makes of a command (CLI-029).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Tool {
+    /// not a tool: it is of no use to an AI tool (the completion scripts, the server itself)
+    No,
+    /// a tool that only reads, or fetches what Shale fetches on its own (mail): it runs at once
+    Read,
+    /// a tool that writes files, the vault, the remote or the program (marked destructive in the catalogue): the Shale
+    /// window asks the person first, and without a window it is refused
+    Confirm,
+}
+
+/// Where a command runs when a Shale window runs (CLI-010, CLI-035). `--instance require` and `start` send every
+/// command to the window; `never` none.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Placement {
+    /// only in the command's own process: it asks nothing of the window and needs nothing from it (`status`, `completions`)
+    Local,
+    /// in the command's own process: it reads files, and the window is not in its way (`--instance require` sends it)
+    Cli,
+    /// in the window when it has the vault of the command open, else in the command's process under the vault lock
+    Vault,
+    /// in the window whenever one runs, else in the command's process under `instance.lock`
+    App,
 }
 
 /// The options every command takes (CLI-003). `--dry-run` is among them in the parser but only
@@ -56,9 +85,36 @@ const OUT: Opt = Opt { long: "out", short: Some('o'), value: Some("file"), help:
 const WEB_IMAGES: Opt = Opt { long: "web-images", short: None, value: None, help: "download the images that notes link from the web and include them (off: they stay links)", required: false };
 
 pub const COMMANDS: &[Command] = &[
-    Command { id: "export.site", words: &["export", "site"], help: "write the site of the vault (Hugo) to a folder, without pushing it", args: &[Arg { name: "out", required: true, many: false }], options: &[WEB_IMAGES], dry_run: true },
-    Command { id: "export.pdf", words: &["export", "pdf"], help: "write a note, or a folder as one book, as a PDF", args: &[Arg { name: "source", required: true, many: false }], options: &[OUT, WEB_IMAGES], dry_run: false },
-    Command { id: "export.docx", words: &["export", "docx"], help: "write a note as a Word file (needs pandoc)", args: &[Arg { name: "note", required: true, many: false }], options: &[OUT, WEB_IMAGES], dry_run: false },
+    Command {
+        id: "export.site",
+        words: &["export", "site"],
+        help: "write the site of the vault (Hugo) to a folder, without pushing it",
+        args: &[Arg { name: "out", required: true, many: false }],
+        options: &[WEB_IMAGES],
+        dry_run: true,
+        placement: Placement::Cli,
+        tool: Tool::Confirm,
+    },
+    Command {
+        id: "export.pdf",
+        words: &["export", "pdf"],
+        help: "write a note, or a folder as one book, as a PDF",
+        args: &[Arg { name: "source", required: true, many: false }],
+        options: &[OUT, WEB_IMAGES],
+        dry_run: false,
+        placement: Placement::Cli,
+        tool: Tool::Confirm,
+    },
+    Command {
+        id: "export.docx",
+        words: &["export", "docx"],
+        help: "write a note as a Word file (needs pandoc)",
+        args: &[Arg { name: "note", required: true, many: false }],
+        options: &[OUT, WEB_IMAGES],
+        dry_run: false,
+        placement: Placement::Cli,
+        tool: Tool::Confirm,
+    },
     Command {
         id: "publish.site",
         words: &["publish", "site"],
@@ -66,6 +122,8 @@ pub const COMMANDS: &[Command] = &[
         args: &[],
         options: &[Opt { long: "take-over", short: None, value: None, help: "take over a target that another vault published to", required: false }],
         dry_run: false,
+        placement: Placement::App,
+        tool: Tool::Confirm,
     },
     Command {
         id: "import.files",
@@ -77,6 +135,8 @@ pub const COMMANDS: &[Command] = &[
             Opt { long: "tag", short: None, value: Some("tag"), help: "a tag for the new notes (repeat it, or separate tags with commas)", required: false },
         ],
         dry_run: true,
+        placement: Placement::Vault,
+        tool: Tool::Confirm,
     },
     Command {
         id: "vault.check",
@@ -85,6 +145,8 @@ pub const COMMANDS: &[Command] = &[
         args: &[],
         options: &[Opt { long: "fix", short: None, value: None, help: "rename what the check found to portable names, with the links to it (needs the vault lock)", required: false }],
         dry_run: false,
+        placement: Placement::Cli,
+        tool: Tool::Read,
     },
     Command {
         id: "mail.fetch",
@@ -93,12 +155,34 @@ pub const COMMANDS: &[Command] = &[
         args: &[Arg { name: "account", required: false, many: false }],
         options: &[],
         dry_run: false,
+        placement: Placement::App,
+        tool: Tool::Read,
     },
-    Command { id: "completions", words: &["completions"], help: "print the completion script of a shell (bash, zsh, fish or powershell)", args: &[Arg { name: "shell", required: true, many: false }], options: &[], dry_run: false },
-    Command { id: "update.check", words: &["update", "check"], help: "ask whether a newer Shale was released", args: &[], options: &[], dry_run: false },
-    Command { id: "update.install", words: &["update", "install"], help: "download, verify and install the newest Shale over this one", args: &[], options: &[], dry_run: true },
-    Command { id: "sync.now", words: &["sync", "now"], help: "sync the vault with git now: commit, fetch, merge and push", args: &[], options: &[], dry_run: false },
-    Command { id: "sync.status", words: &["sync", "status"], help: "say whether the vault is a git repository, its remote and what a sync would do", args: &[], options: &[], dry_run: false },
+    Command {
+        id: "completions",
+        words: &["completions"],
+        help: "print the completion script of a shell (bash, zsh, fish or powershell)",
+        args: &[Arg { name: "shell", required: true, many: false }],
+        options: &[],
+        dry_run: false,
+        placement: Placement::Local,
+        tool: Tool::No,
+    },
+    Command { id: "update.check", words: &["update", "check"], help: "ask whether a newer Shale was released", args: &[], options: &[], dry_run: false, placement: Placement::Cli, tool: Tool::Read },
+    Command { id: "update.install", words: &["update", "install"], help: "download, verify and install the newest Shale over this one", args: &[], options: &[], dry_run: true, placement: Placement::App, tool: Tool::Confirm },
+    Command { id: "sync.now", words: &["sync", "now"], help: "sync the vault with git now: commit, fetch, merge and push", args: &[], options: &[], dry_run: false, placement: Placement::Vault, tool: Tool::Confirm },
+    Command { id: "sync.status", words: &["sync", "status"], help: "say whether the vault is a git repository, its remote and what a sync would do", args: &[], options: &[], dry_run: false, placement: Placement::Cli, tool: Tool::Read },
+    Command {
+        id: "mcp",
+        words: &["mcp"],
+        help: "serve the tools of Shale to an AI tool over stdin and stdout (MCP; off until Settings → Data → AI tools is on)",
+        args: &[],
+        options: &[],
+        dry_run: false,
+        placement: Placement::Local,
+        tool: Tool::No,
+    },
+    Command { id: "status", words: &["status"], help: "say what the running Shale is doing: its version, its vault and its busy tasks", args: &[], options: &[], dry_run: false, placement: Placement::Local, tool: Tool::Read },
 ];
 
 /// The commands named by `words` (one or two words).
@@ -117,6 +201,21 @@ pub fn of_group(group: &str) -> Vec<&'static Command> {
 }
 
 impl Command {
+    /// The entry of this command in the catalogue over the socket (`actions/list`, CLI-016) and for MCP (CLI-028).
+    pub fn catalogue(&self) -> serde_json::Value {
+        let option = |o: &Opt| serde_json::json!({ "name": o.long, "short": o.short.map(String::from), "value": o.value, "help": o.help, "required": o.required });
+        serde_json::json!({
+            "id": self.id,
+            "words": self.words,
+            "help": self.help,
+            "args": self.args.iter().map(|a| serde_json::json!({ "name": a.name, "required": a.required, "many": a.many })).collect::<Vec<_>>(),
+            "options": self.options.iter().map(option).collect::<Vec<_>>(),
+            "dryRun": self.dry_run,
+            "placement": format!("{:?}", self.placement).to_lowercase(),
+            "tool": format!("{:?}", self.tool).to_lowercase(),
+        })
+    }
+
     /// `export site <out>`: the words and the arguments as the usage line shows them.
     pub fn usage(&self) -> String {
         let mut s = format!("shale {}", self.words.join(" "));
@@ -202,6 +301,40 @@ mod tests {
         assert!(help.contains("a PDF") && help.contains("-o, --out <file>") && help.contains("--json"), "{help}");
         assert!(!help.contains("--dry-run"), "a command without a dry run does not offer one: {help}");
         assert!(overview().contains("export site") && overview().contains("exit codes"));
+    }
+
+    // spec: CLI-010
+    #[test]
+    fn cli_010_the_placement_of_every_command_is_the_one_of_the_spec() {
+        let of = |id: &str| COMMANDS.iter().find(|c| c.id == id).unwrap().placement;
+        for id in ["export.site", "export.pdf", "export.docx", "vault.check", "update.check", "sync.status"] {
+            assert_eq!(of(id), Placement::Cli, "{id} runs in the CLI process");
+        }
+        for id in ["sync.now", "import.files"] {
+            assert_eq!(of(id), Placement::Vault, "{id} goes to the window that has the vault open");
+        }
+        for id in ["publish.site", "update.install", "mail.fetch"] {
+            assert_eq!(of(id), Placement::App, "{id} goes to the window whenever one runs");
+        }
+        for id in ["status", "completions", "mcp"] {
+            assert_eq!(of(id), Placement::Local, "{id} is never sent");
+        }
+        assert_eq!(COMMANDS.len(), 14, "a new command names its placement here");
+        // the catalogue over the socket says it too
+        assert_eq!(find(&["sync", "now"]).unwrap().catalogue()["placement"], "vault");
+    }
+
+    // spec: CLI-019
+    #[test]
+    fn cli_019_no_command_is_a_sign_in_a_wizard_or_the_creation_of_a_key() {
+        for c in COMMANDS {
+            for word in c.words {
+                assert!(!["login", "signin", "sign-in", "auth", "oauth", "wizard", "keygen", "connect", "token"].contains(word), "{} would start a sign-in: that is the app's (exit 7)", c.id);
+            }
+            for o in c.options {
+                assert!(!["password", "token", "key", "secret"].contains(&o.long), "{} --{} would put a secret on the command line (CLI-017)", c.id, o.long);
+            }
+        }
     }
 
     // spec: CLI-001
