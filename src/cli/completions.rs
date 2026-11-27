@@ -7,6 +7,8 @@ use super::table::{Arg, Command, Opt, COMMANDS, GLOBALS};
 /// The shells there is a script for.
 pub const SHELLS: [&str; 4] = ["bash", "zsh", "fish", "powershell"];
 
+/// What `--engine` takes (CLI-037).
+const ENGINES: [&str; 3] = ["builtin", "latex", "typst"];
 /// What `--instance` takes.
 const INSTANCE_MODES: [&str; 4] = ["auto", "require", "never", "start"];
 
@@ -34,6 +36,7 @@ fn value_of(o: &Opt) -> Option<Value> {
         "folder" => Value::Dir,
         "file" => Value::File,
         "mode" => Value::Fixed(&INSTANCE_MODES),
+        "engine" => Value::Fixed(&ENGINES),
         _ => Value::Other,
     })
 }
@@ -403,7 +406,7 @@ mod tests {
         }
     }
 
-    // spec: CLI-027
+    // spec: CLI-027, CLI-037
     #[cfg(unix)]
     #[test]
     fn cli_027_bash_completes_groups_verbs_options_and_values_as_the_table_has_them() {
@@ -432,6 +435,21 @@ mod tests {
         assert!(opts.iter().any(|o| o == "--fix"), "{opts:?}");
         assert_eq!(complete(&["shale", "sync", "now", "--instance", "re"]).unwrap(), ["require"]);
         assert_eq!(complete(&["shale", "completions", "p"]).unwrap(), ["powershell"]);
+        // the engines of `export pdf` (CLI-037)
+        assert_eq!(complete(&["shale", "export", "pdf", "A.md", "-o", "a.pdf", "--engine", ""]).unwrap(), ["builtin", "latex", "typst"]);
+        assert_eq!(complete(&["shale", "export", "pdf", "A.md", "--engine", "ty"]).unwrap(), ["typst"]);
+        let opts = complete(&["shale", "export", "pdf", "--"]).unwrap();
+        assert!(opts.iter().any(|o| o == "--engine") && opts.iter().any(|o| o == "--template"), "{opts:?}");
+    }
+
+    // spec: CLI-037, CLI-027
+    #[test]
+    fn cli_027_the_engines_of_export_pdf_are_in_every_script() {
+        for shell in SHELLS {
+            let text = script(shell).unwrap();
+            assert!(text.contains("builtin") && text.contains("latex") && text.contains("typst"), "{shell} lists the engines");
+            assert!(text.contains("--engine") || text.contains("-l engine"), "{shell} knows the option");
+        }
     }
 
     // spec: CLI-027

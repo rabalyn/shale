@@ -4,6 +4,7 @@
 //! returns what it did; printing it and the exit code are the CLI's (`cli/mod.rs`).
 
 mod export;
+mod export_tex;
 mod import;
 pub mod lock;
 pub mod mail;
@@ -47,6 +48,10 @@ pub struct Env {
     pub installing: Option<update::Installing>,
     /// the mail store of this device and how an account connects (CLI-025)
     pub mail: mail::MailWorld,
+    /// where the managed TeX Live is kept (`export pdf --engine latex`, CLI-037); none: only the TeX of `tex_path`
+    pub tex_data: Option<PathBuf>,
+    /// the `PATH` the system's `lualatex` is looked for in
+    pub tex_path: Option<std::ffi::OsString>,
 }
 
 impl Env {
@@ -82,6 +87,8 @@ impl Env {
             running_vault: None,
             installing: None,
             mail: mail::MailWorld::real(),
+            tex_data: crate::userdirs::data_dir(),
+            tex_path: std::env::var_os("PATH"),
         }
     }
 }
@@ -320,6 +327,8 @@ pub(crate) mod test_support {
             running_vault: None,
             installing: None,
             mail: mail::MailWorld { root: cwd.join("mail"), factory: crate::mail::imap_sync::real_factory(), store: None },
+            tex_data: None,
+            tex_path: None,
         }
     }
 
