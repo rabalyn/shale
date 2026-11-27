@@ -130,7 +130,7 @@ size of the two editor areas when you updated.
 | `toolbar_size` | 110 | Editing, "Toolbar button size": the size of the toolbar's buttons in percent, 80 to 200 in steps of 10 |
 | `link_preview_width` | 640 (at least 240, at most the window) | Vim, "Link preview size", the first number; also set by dragging the preview's edges |
 | `link_preview_height` | 480 (at least 160, at most the window) | Editor, "Link preview size (Shift+K)", the second number; "Reset size" brings back 640 x 480 |
-| `peek_hover_delay_ms` | 1000 (0 = off) | Editor, "Preview a link on hover": how long the pointer rests on a link to a note until its preview opens, in milliseconds |
+| `peek_hover_delay_ms` | 1000 (0 = off) | Editor, "Preview a link on hover": how long the pointer rests on a link to a note, or on an entry of a query block ([[Query blocks]]), until its preview opens, in milliseconds |
 | `font_colours` | red, orange, blue, green, purple (`[[229,62,62], …]`, RGB, up to 8) | Editing, "Font colours": the swatches of the toolbar's font colour palette |
 | `highlight_colours` | neon yellow, green, cyan, magenta (RGB, up to 8) | Editing, "Highlight colours": the swatches of the toolbar's highlight palette |
 | `live_preview` | off | Editor, "Markdown preview in the editor"; the eye icon of the editor |

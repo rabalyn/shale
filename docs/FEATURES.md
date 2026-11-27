@@ -55,6 +55,15 @@ section of Settings → Keybindings that holds them.
   picture in order with its caption (PDF-040, TEX-060, DOCX-018, SITE-083). The editor's rendered state has the same carousel (EDIT-144): one picture
   with the buttons below it; the cursor in the quote shows its lines as written, and ← and → work under the pointer while the text has no keyboard.
 
+- **Query block** (#664, QUERY-032 to QUERY-038): a fenced block `shale-query` lists the notes a query finds, as a list or a
+  table, in the reading view, in the editor's Markdown preview and in a peek. Its lines are those of a board lane: `query:`,
+  `sort:`, `show: list|table`, `columns:` (default `due, status, priority`) and `limit:` (1 to 200, default 50), or `board:` and
+  `lane:` to follow the query of a lane of a board (a board or a lane that is missing is said to be). A body with no such line is
+  one plain query. The list is only drawn, never written into the note, and follows the vault through the search worker. The pointer
+  resting on an entry (`peek_hover_delay_ms`) or a click peeks the note, a double click opens it; in vim-style normal mode the block
+  stays drawn: `j`/`k` move along the entries, Shift+K peeks, Enter opens, `i`/`a`/`o` edit the query. The exports write the notes
+  the block finds at that moment as a list or a table (QUERY-037).
+
 ![A picture with its resize buttons](userguide/z_media/screenshots/image-resize.png)
 
 - **Syntax highlighting**: a fenced code block is coloured by the language on its opening fence

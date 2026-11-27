@@ -519,6 +519,8 @@ pub struct ShaleApp {
     pub search: SearchBox,
     /// the thread that searches for the picker and the sidebar (QUERY-014)
     pub search_worker: crate::search_all::SearchWorker,
+    /// the query blocks of the notes on show and their searches (QUERY-034)
+    pub query_blocks: crate::query_block::store::Store,
     /// the Kanban boards view: the open board, the selected card and the peek (BOARD-007)
     pub boards: crate::board::Boards,
     /// The keyboard view of the Keymap tab (KEY-058).
@@ -816,6 +818,7 @@ impl ShaleApp {
             tree: FileTree::default(),
             search: SearchBox::default(),
             search_worker: Default::default(),
+            query_blocks: Default::default(),
             boards: Default::default(),
             keymap_view: Default::default(),
             unlinked: Default::default(),
@@ -3661,6 +3664,8 @@ impl ShaleApp {
         ui.ctx().request_repaint_after(Duration::from_secs(3));
 
         crate::web_images::configure(ui.ctx(), self.cfg.web_images, self.usage.places.web_pictures.clone());
+        // the query blocks drawn last frame are searched and followed before they are drawn again (QUERY-034)
+        self.query_blocks.tick(ui.ctx(), &mut self.search_worker, self.vault.as_ref());
         if self.vault.is_none() || self.vault_load.is_loading() {
             self.welcome(ui);
         } else {

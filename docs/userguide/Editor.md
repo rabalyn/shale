@@ -115,6 +115,8 @@ not change size when the colours arrive. Exports are always fully coloured.
 
 ![[editor-code-box.png]]
 
+A code block whose first line says `shale-query` is a **query block**: with the preview on it is drawn as the list or the table of the notes its query finds, and the cursor in it shows its lines. In vim-style normal mode it stays drawn: `j` and `k` move along its entries, Shift+K previews one, Enter opens it and `i` edits the query. See [[Query blocks]].
+
 # The title line and pasting
 
 Above the first line a note shows its **title line**: the file name without `.md` and without a

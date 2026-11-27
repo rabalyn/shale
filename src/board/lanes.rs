@@ -171,6 +171,9 @@ pub struct Runs {
     stamp: Option<(u64, u64)>,
     snapshot: Option<Arc<Snapshot>>,
     lanes: Vec<LaneRun>,
+    /// the first queue of its queries; none: the lanes' own (`Slot::lane`). The query blocks of
+    /// notes (QUERY-034) run through the same machinery in queues of their own.
+    base: Option<u64>,
     /// counts every answer taken in, so that a view that caches what it made of them knows
     pub version: u64,
     /// how many searches were asked for (tests)
@@ -179,6 +182,20 @@ pub struct Runs {
 }
 
 impl Runs {
+    /// Searches in the queues from `base` on, `base + i` for query `i` (QUERY-034).
+    pub fn at(base: u64) -> Runs {
+        Runs { base: Some(base), ..Runs::default() }
+    }
+
+    fn slot(&self, i: usize) -> Slot {
+        self.base.map_or_else(|| Slot::lane(i), |b| Slot(b + i as u64))
+    }
+
+    /// Is a search for query `i` on its way, so that what is shown of it is the last answer still?
+    pub fn pending(&self, i: usize) -> bool {
+        self.lanes.get(i).is_some_and(|l| l.asked.is_some())
+    }
+
     /// Bring the searches in step with the board `board` whose lanes have the queries `queries`
     /// and with the vault as it is now; take in the answers that arrived. A lane asks the worker
     /// when its query is new, and when a note that changed can change its result: the note was
@@ -188,12 +205,12 @@ impl Runs {
         // (another board, or another vault: what the lanes knew is not about this one)
         if self.board.as_deref() != Some(board) || self.stamp.is_some_and(|(uid, _)| uid != vault.uid) {
             for i in 0..self.lanes.len() {
-                worker.cancel(Slot::lane(i));
+                worker.cancel(self.slot(i));
             }
-            *self = Runs { board: Some(board.to_path_buf()), version: self.version + 1, ..Runs::default() };
+            *self = Runs { board: Some(board.to_path_buf()), version: self.version + 1, base: self.base, ..Runs::default() };
         }
         for i in queries.len()..self.lanes.len() {
-            worker.cancel(Slot::lane(i));
+            worker.cancel(self.slot(i));
         }
         self.lanes.truncate(queries.len());
         let stamp = (vault.uid, vault.generation);
@@ -220,9 +237,10 @@ impl Runs {
             } else if changed.as_ref().is_some_and(|c| self.affected(i, c, &snapshot, &index)) {
                 self.ask(worker, &snapshot, i);
             }
+            let slot = self.slot(i);
             let lane = &mut self.lanes[i];
             if let Some(id) = lane.asked {
-                if let Some(found) = worker.take(Slot::lane(i), id) {
+                if let Some(found) = worker.take(slot, id) {
                     lane.asked = None;
                     lane.answer = Some(Answer { notes: found.lane, partial: found.stopped_early });
                     self.version += 1;
@@ -234,9 +252,10 @@ impl Runs {
     /// Ask the worker for lane `i`, unless its query is no query (a manual lane) or fails the
     /// check (QUERY-012): those have no search.
     fn ask(&mut self, worker: &mut SearchWorker, snapshot: &Arc<Snapshot>, i: usize) {
+        let slot = self.slot(i);
         let lane = &mut self.lanes[i];
         if lane.checked.expr().is_none() {
-            worker.cancel(Slot::lane(i));
+            worker.cancel(slot);
             lane.asked = None;
             lane.answer = Some(Answer { notes: Vec::new(), partial: false });
             return;
@@ -246,7 +265,7 @@ impl Runs {
             self.asked += 1;
         }
         let lane = &mut self.lanes[i];
-        lane.asked = Some(worker.submit(Slot::lane(i), Request::lane(snapshot.clone(), lane.checked.clone())));
+        lane.asked = Some(worker.submit(slot, Request::lane(snapshot.clone(), lane.checked.clone())));
     }
 
     /// Can what changed change the result of lane `i`?

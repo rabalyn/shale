@@ -1062,6 +1062,7 @@ pub fn show(ui: &mut Ui, text: &str, vault: &Vault, rel: &Path, caches: &mut Cac
     }
     let tables = crate::table::find_tables(text);
     let carousels = crate::carousel::find(text);
+    let query_blocks = crate::query_block::find(text);
     let callouts: Vec<_> = crate::callout::model::find(text).into_iter().filter(|c| c.depth == 0).collect();
     let lang = nested.map_or_else(|| crate::thesis::Lang::property(text).unwrap_or_default(), |n| n.lang);
     let formulas = markdown::find_math(text);
@@ -1154,6 +1155,17 @@ pub fn show(ui: &mut Ui, text: &str, vault: &Vault, rel: &Path, caches: &mut Cac
                     out = Some(ReaderAction::ToggleCallout { offset: lines[i].0 + mark, to });
                 }
                 i = c.lines.end;
+                break 'line;
+            }
+            // a query block: the notes its query matches, drawn and never written into the note (QUERY-033)
+            if let Some(b) = query_blocks.iter().find(|b| b.lines.start == i) {
+                let qlook = crate::query_block::ui::Look { shown: crate::query_block::ui::shown(ui.ctx(), rel, b), base };
+                let drawn = crate::query_block::ui::draw(ui, rel, b, &qlook, None, None);
+                if let Some((note, new_tab)) = drawn.open {
+                    out = Some(ReaderAction::OpenLink { target: crate::query_block::target_of(&note), heading: None, new_tab });
+                }
+                ui.add_space(6.0);
+                i = b.lines.end;
                 break 'line;
             }
             // a formula on lines of its own: `$$` lines, a `math` fence, `$$…$$` alone (EDIT-046)

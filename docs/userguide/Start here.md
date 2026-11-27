@@ -26,6 +26,7 @@ Writing and finding:
 - [[Callouts]]: highlighted boxes (note, tip, warning, …) that can fold.
 - [[Search and pickers]]: find notes, text, mail and posts.
 - [[Search syntax]]: what you can type in a search, for notes, mail and posts.
+- [[Query blocks]]: a list or table of the notes a query finds, inside a note, that follows the vault.
 - [[Tabs]]: reorder, pin, come back later.
 - [[Tags and people]]: tags, tag suggestions and contact notes.
 - [[Sounds and videos]]: players for audio and video in your notes.
