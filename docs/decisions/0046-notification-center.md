@@ -81,7 +81,8 @@ notifications without every source learning about them.
 - Rate limits are per source, not global: a busy mailbox cannot hide a calendar reminder.
 - The in-app banner and list work without any system support, so the feature is the same on every
   platform; system notifications are an addition, not a prerequisite.
-- The mail and feeds posters need background checks that run without their tab; this adds
-  network use only when the owner switched the source on.
-- Left open: sounds for notifications, "do not disturb" times and per-folder mail ticks (a
+- Mail needs no extra network use: it reads what the automatic sync (MAIL-058) brings. The feeds
+  source checks each account's Notifications feed without a tab every `social_check_minutes`
+  while it is on (on by default); switching it off stops that.
+- Left open: sounds for notifications, "do not disturb" times (a
   later issue each).
