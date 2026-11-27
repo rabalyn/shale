@@ -1499,3 +1499,32 @@ fn edit_112_a_click_held_on_a_fold_marker_or_badge_leaves_the_cursor_where_it_wa
     assert_eq!(w.hidden(), 0, "the badge unfolded it");
     assert_eq!(w.selection(), at, "the badge did not move the cursor");
 }
+
+const CARD_TASKS: &str = "---\ncreated: 2026-01-01T10:00:00+00:00\nmodified: 2026-01-01T10:00:00+00:00\ndone: false\ntags: [a]\n---\nHello\n\nWorld";
+
+// spec: EDIT-187
+#[test]
+fn edit_187_the_folded_card_of_the_editor_has_the_edit_toggle_and_the_widgets_change_the_note_in_one_undo_step() {
+    let mut w = W::new_with("card-edit", CARD_TASKS, true, card_on);
+    assert!(w.painted("Edit") && !w.painted("Done"), "{:?}", w.hl.text);
+    let p = at(&w, "Edit") + egui::vec2(3.0, 4.0);
+    w.click(p);
+    w.hl.frames(&mut w.app, 3);
+    assert!(w.painted("Done") && w.painted("done:") && w.painted("Add property"), "the rows are widgets: {:?}", w.hl.text);
+    // a click on the box of `done` writes the property into the text of the buffer, and the card follows
+    let r = w.hl.find_label(&mut w.app, "done");
+    w.click(r.center());
+    w.hl.frames(&mut w.app, 3);
+    let text = w.text();
+    assert!(text.contains("\ndone: true\n") && text.ends_with("---\nHello\n\nWorld"), "{text}");
+    assert_ne!(text.lines().find(|l| l.starts_with("modified: ")), Some("modified: 2026-01-01T10:00:00+00:00"), "a card edit is an edit: modified moves");
+    // the editor shows the new text, and one step of undo brings the old one back
+    let mut undone = w.text();
+    assert!(w.app.undo.of(Path::new(NOTE)).undo(&mut undone).is_some());
+    assert_eq!(undone, CARD_TASKS);
+    // the toggle is off again with Done
+    let p = at(&w, "Done") + egui::vec2(3.0, 4.0);
+    w.click(p);
+    w.hl.frames(&mut w.app, 3);
+    assert!(w.painted("Edit"), "{:?}", w.hl.text);
+}

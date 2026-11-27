@@ -30,6 +30,7 @@ impl W {
         let root = test_dir::TestDir::new(&format!("prop-edit-{tag}"));
         std::fs::write(root.join(NOTE), note).unwrap();
         for (name, text) in extra {
+            std::fs::create_dir_all(root.join(name).parent().unwrap()).unwrap();
             std::fs::write(root.join(name), text).unwrap();
         }
         let app = ShaleApp::build(Options { screenshot: None, vault: Some(root.to_path_buf()), view: None, keys: None }, false);
@@ -213,6 +214,63 @@ fn edit_180_a_note_with_an_open_conflict_or_that_could_not_be_read_is_not_writte
     w.app.notes.get_mut(Path::new(NOTE)).unwrap().unreadable = None;
     w.app.set_property(Path::new(NOTE), "done", &Value::Checkbox(false));
     assert_eq!(w.text(), text_of(OLD), "the same value writes nothing");
+}
+
+fn settings_file(w: &W) -> String {
+    std::fs::read_to_string(w.root.join(".shale/settings.json")).unwrap_or_default()
+}
+
+// spec: EDIT-182
+#[test]
+fn edit_182_a_name_typed_in_the_add_field_is_added_empty_at_the_end_and_the_menu_deletes_a_row() {
+    let mut w = W::new("add", &[]);
+    w.click_text("Edit");
+    // the name completes from the names the notes of the vault use: `tags` is in this note, so it is not offered
+    let at = w.at("Add property");
+    w.hl.click(&mut w.app, at, PointerButton::Primary);
+    w.type_text("due");
+    w.key(Key::Enter);
+    assert_eq!(w.unmoved(), text_of(OLD).replace("tags: [a]\n", "tags: [a]\ndue:\n"), "a text with no value is a bare key");
+    assert!(!settings_file(&w).contains("property_types"), "text is what an empty value is: nothing is declared");
+    assert_ne!(crate::note_props::modified(&w.text(), None), crate::note_props::parse_timestamp(OLD));
+    // a name that is in the note already (case ignored) is not added again
+    w.app.add_property(Path::new(NOTE), "DUE", crate::properties::PropType::Number);
+    w.app.add_property(Path::new(NOTE), "bad: name", crate::properties::PropType::Number);
+    assert_eq!(w.unmoved(), text_of(OLD).replace("tags: [a]\n", "tags: [a]\ndue:\n"));
+    // a number is added empty and its type is declared in the vault's settings, which the card follows
+    w.app.add_property(Path::new(NOTE), "Count", crate::properties::PropType::Number);
+    w.hl.frames(&mut w.app, 4);
+    assert!(w.text().contains("\nCount:\n"), "{}", w.text());
+    assert!(settings_file(&w).contains("\"count\": \"number\""), "{}", settings_file(&w));
+    assert!(w.hl.text.iter().any(|(t, _)| t == "Number"), "the row's type button: {:?}", w.hl.text);
+    // delete: the menu of the row `done`
+    let mut menus: Vec<_> = w.hl.text.iter().filter(|(s, _)| s == "⋯").map(|(_, p)| *p).collect();
+    let done_y = w.at("done:").y;
+    menus.sort_by(|a, b| (a.y - done_y).abs().total_cmp(&(b.y - done_y).abs()));
+    let before = w.text();
+    w.hl.click(&mut w.app, menus[0] + eframe::egui::vec2(3.0, 6.0), PointerButton::Primary);
+    w.click_text("Delete property");
+    assert_eq!(w.text().replace(w.text().lines().find(|l| l.starts_with("modified: ")).unwrap(), "M"), before.replace(before.lines().find(|l| l.starts_with("modified: ")).unwrap(), "M").replace("done: false\n", ""));
+    // and it is one step of undo
+    assert_eq!(w.undo(), before);
+}
+
+// spec: EDIT-183
+#[test]
+fn edit_183_a_type_chosen_for_a_name_is_kept_in_the_vault_settings_and_never_in_types_json() {
+    use crate::properties::PropType;
+    let types = r#"{"types": {"due": "date"}}"#;
+    let mut w = W::new("declare", &[(".obsidian/types.json", types)]);
+    w.app.declare_type("Flag", PropType::Checkbox);
+    w.app.declare_type("due", PropType::Text);
+    assert!(settings_file(&w).contains("\"flag\": \"checkbox\"") && !settings_file(&w).contains("\"due\""), "{}", settings_file(&w));
+    assert_eq!(std::fs::read_to_string(w.root.join(".obsidian/types.json")).unwrap(), types, "Obsidian's file is never written");
+    let prop_types = &w.app.vault.as_ref().unwrap().prop_types;
+    assert_eq!((prop_types.get("flag"), prop_types.get("due")), (Some(PropType::Checkbox), Some(PropType::Date)), "types.json wins for a name both type");
+    assert!(w.app.toasts.iter().any(|(m, _)| m.contains("types.json")), "{:?}", w.app.toasts);
+    // the declaration is read again when the vault is opened
+    let again = ShaleApp::build(Options { screenshot: None, vault: Some(w.root.to_path_buf()), view: None, keys: None }, false);
+    assert_eq!(again.vdata.settings.property_types.get("flag").map(String::as_str), Some("checkbox"));
 }
 
 fn dates() -> String {

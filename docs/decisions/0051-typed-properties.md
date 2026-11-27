@@ -1,8 +1,8 @@
 # ADR-0051: Typed properties: widgets for the front matter, edited in place, the YAML kept as written
 
-- **Status**: Proposed (2026-11-27; the owner's decisions of 2026-11-27 are in; Accepted with the last phase)
+- **Status**: Accepted (2026-11-27; built in four phases, all rows IS NOW)
 - **Date**: 2026-11-27
-- **Specs**: EDIT-178 to EDIT-183, all SHOULD BE ([`docs/spec/links-and-editor.md`](../spec/links-and-editor.md))
+- **Specs**: EDIT-178 to EDIT-183 and EDIT-187, all IS NOW ([`docs/spec/links-and-editor.md`](../spec/links-and-editor.md))
 - **Issues**: #742
 - **Builds on**: [ADR-0001](0001-spec-driven-development.md) (spec-driven), EDIT-060 to EDIT-063 and
   EDIT-081 to EDIT-084 (the card and the folded front matter), ADR-0034 (`created`, `modified`,
@@ -33,7 +33,7 @@ date without opening YAML, and expect that Shale never rewrites the YAML they wr
 2. **Where declared types live** (owner decision 2026-11-27): Shale **reads**
    Obsidian's `.obsidian/types.json` (`{"types": {"due": "date"}}`, one type per name for the
    whole vault) when it is there, and keeps its own declarations, for names Obsidian does not have,
-   in the vault's device-independent settings (ADR-0005), never in `.obsidian/`. A type chosen in
+   in the vault's device-independent settings (ADR-0005, the `property_types` table of `.shale/settings.json`), never in `.obsidian/`. A type chosen in
    Shale for a name that `types.json` already types is **not** written back to it: Shale never edits
    another program's settings file. No other place is read or written for types.
 3. **The YAML stays as written.** A change writes **only the lines of the changed key**: the same
@@ -75,7 +75,7 @@ date without opening YAML, and expect that Shale never rewrites the YAML they wr
 2. **The card edits**: Edit toggle, checkbox, number, text and list widgets, `SetProperty`, undo.
    EDIT-180.
 3. **Dates**: the date and time widgets. EDIT-181.
-4. **Add, delete, type menu, name completion**; the toggle on the editor's folded card. EDIT-182, EDIT-180.
+4. **Add, delete, type menu, name completion**; the toggle on the editor's folded card. EDIT-182, EDIT-187.
 
 Each phase lands with its tests, its user guide section and its changelog entry.
 

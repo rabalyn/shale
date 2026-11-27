@@ -18,6 +18,33 @@ pub enum PropType {
 }
 
 impl PropType {
+    /// The six, in the order a menu lists them.
+    pub const ALL: [PropType; 6] = [PropType::Text, PropType::List, PropType::Number, PropType::Checkbox, PropType::Date, PropType::DateTime];
+
+    /// The word of Obsidian's `types.json` (and of Shale's own declarations) for the type.
+    pub fn name(self) -> &'static str {
+        match self {
+            PropType::Text => "text",
+            PropType::List => "multitext",
+            PropType::Number => "number",
+            PropType::Checkbox => "checkbox",
+            PropType::Date => "date",
+            PropType::DateTime => "datetime",
+        }
+    }
+
+    /// What a menu says for the type.
+    pub fn label(self) -> &'static str {
+        match self {
+            PropType::Text => "Text",
+            PropType::List => "List",
+            PropType::Number => "Number",
+            PropType::Checkbox => "Checkbox",
+            PropType::Date => "Date",
+            PropType::DateTime => "Date and time",
+        }
+    }
+
     /// The type an Obsidian `types.json` names (`text`, `multitext`, `number`, `checkbox`, `date`,
     /// `datetime`, and `tags` and `aliases`, which are lists).
     pub fn from_obsidian(name: &str) -> Option<PropType> {
@@ -140,10 +167,12 @@ pub fn fits(ty: PropType, values: &[String], plain: bool) -> bool {
 }
 
 /// The types a vault declares, by property name in lower case (EDIT-183): the ones of Obsidian's
-/// `.obsidian/types.json`.
+/// `.obsidian/types.json`, and Shale's own for the names Obsidian does not type (the vault's settings). A name
+/// that both type is the Obsidian one's: Shale never overrules another program's file.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Declared {
     obsidian: HashMap<String, PropType>,
+    own: HashMap<String, PropType>,
 }
 
 /// The most bytes of a `types.json` that are read.
@@ -164,9 +193,24 @@ impl Declared {
         d
     }
 
-    /// The declared type of `key`.
+    /// The declared type of `key`: Obsidian's, else Shale's own.
     pub fn get(&self, key: &str) -> Option<PropType> {
-        self.obsidian.get(&key.trim().to_lowercase()).copied()
+        let k = key.trim().to_lowercase();
+        self.obsidian.get(&k).or_else(|| self.own.get(&k)).copied()
+    }
+
+    /// Whether Obsidian's `types.json` types `key`: Shale does not change that type.
+    pub fn by_obsidian(&self, key: &str) -> bool {
+        self.obsidian.contains_key(&key.trim().to_lowercase())
+    }
+
+    /// Take Shale's own declarations from the vault settings (`name` to a type word, as `types.json` has them); a name
+    /// or a word that is none is skipped. Nothing is assigned when they are the ones already held.
+    pub fn set_own(&mut self, own: &std::collections::BTreeMap<String, String>) {
+        let parsed: HashMap<String, PropType> = own.iter().filter_map(|(k, v)| Some((k.trim().to_lowercase(), PropType::from_obsidian(v)?))).filter(|(k, _)| !k.is_empty()).collect();
+        if parsed != self.own {
+            self.own = parsed;
+        }
     }
 
     /// The type of a property (EDIT-178): the declared one when its value fits, text when it does not,

@@ -95,6 +95,20 @@ text and is never changed. A text block (`key: |`), a nested map, a list over
 several lines in `[ ]`, an anchor, and a value with a `# comment` after it are shown as they are and cannot be edited in
 the card; edit their lines in the editor. Mail and event cards keep their look; **Edit** lists all of their properties as rows.
 
+**Types, adding and deleting.** Each row ends with a button that names its type (**Text**, **List**, **Number**, **Checkbox**,
+**Date**, **Date and time**); a click opens the six, and the one you choose is the type of that property name from then on
+in this vault. Shale keeps your choices in the vault's `.shale/settings.json` (`property_types`, [[Settings reference]]),
+and never writes Obsidian's `.obsidian/types.json`: a name that file types keeps its type, and its button is greyed. The
+**⋯** button of a row has **Delete property**, which takes the property and its lines out of the note. **Add property** at
+the end has a name field that suggests the property names your notes already use (the most used first; click one to take
+it), a type and **Add** (or Enter). A new property has no value yet: a box not ticked, an empty list, or a bare `name:`.
+A name that is in the note already, or that YAML cannot take (`a: b`, `#a`), is not added. While you edit, the card shows
+every property of the note and is as high as its rows.
+
+**In the editor too.** With **Settings → Appearance → Properties in the editor** set to `Card`, the folded card of the
+editor has the same **Edit** button at its end and the same widgets. A change edits the note's text (one undo step, saved
+like typing), and the card is drawn again from the new text. The raw lines stay the way to edit YAML by hand.
+
 **A change writes the note.** Only the lines of that property change: the key keeps its spelling and its place, a
 list stays in the form it had (`[a, b]` stays a flow list, a `- a` list stays a block list), a comment after a value
 stays, the line ends of the note stay, and every other line is the same as before. It is one undo step (Ctrl+Z in

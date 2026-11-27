@@ -17,7 +17,7 @@ mod type_tests;
 mod types;
 mod write;
 
-pub use types::{is_date, is_datetime, is_number, Declared, PropType, MAX_TYPES_BYTES};
+pub use types::{infer, is_date, is_datetime, is_number, Declared, PropType, MAX_TYPES_BYTES};
 pub use write::{editable, write, Value};
 
 /// What a note's front matter describes (EDIT-062).
@@ -174,6 +174,29 @@ impl Card {
     pub fn type_name(&self) -> Option<String> {
         self.get("type").map(str::to_lowercase).or_else(|| (self.kind == Kind::Word).then(|| "word".to_string()))
     }
+}
+
+/// The property names the notes `texts` use (EDIT-182), in lower case, the most used first and then by name, each once;
+/// technical keys (EDIT-061) are left out. They complete the name of a new property.
+pub fn names_in<'a>(texts: impl Iterator<Item = &'a str>) -> Vec<String> {
+    let mut count: std::collections::HashMap<String, usize> = std::collections::HashMap::new();
+    for t in texts.filter(|t| t.starts_with("---")) {
+        for (k, _, _) in markdown::front_matter_entries(t) {
+            if !is_technical(&k) {
+                *count.entry(k).or_default() += 1;
+            }
+        }
+    }
+    let mut names: Vec<(String, usize)> = count.into_iter().collect();
+    names.sort_by(|a, b| b.1.cmp(&a.1).then_with(|| a.0.cmp(&b.0)));
+    names.into_iter().map(|(n, _)| n).collect()
+}
+
+/// Whether `name` can be the name of a new property: not empty, one line, no `:` or `#` in it, not starting with a
+/// character YAML gives a meaning (`- [ { & * ! | > ' " % @` or a backtick), and the same as none of `present` (case ignored).
+pub fn valid_name(name: &str, present: &[&str]) -> bool {
+    let n = name.trim();
+    !n.is_empty() && !n.contains([':', '#', '\n', '\r']) && !n.starts_with(['-', '[', ']', '{', '}', '&', '*', '!', '|', '>', '\'', '"', '%', '@', '`', ',', '?']) && !present.iter().any(|p| p.trim().eq_ignore_ascii_case(n))
 }
 
 /// The one line of a folded front matter (EDIT-060): the type first, then the most telling

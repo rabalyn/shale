@@ -749,6 +749,9 @@ pub enum EditorAction {
     OpenUrl(String),
     /// A date of the front matter's card: show this day (a day number, `calendar::time`) in the calendar (EDIT-081)
     OpenDay(i64),
+    /// The folded front matter's edited card (EDIT-187): a change of a property or of a type, which the window applies
+    /// as the reading view's card does (EDIT-180)
+    Property(crate::reader::ReaderAction),
     /// A file was copied into the vault; the file list should be refreshed.
     FilesChanged,
     /// `[[p Name` picked "new contact": make a contact note in the people folder
@@ -2823,6 +2826,9 @@ impl NoteEditor {
         match self.fold.paint(ui, &fold, &painted) {
             Some(crate::reader::ReaderAction::OpenLink { target, heading, new_tab }) => action = Some(EditorAction::OpenLink { target, heading, new_tab }),
             Some(crate::reader::ReaderAction::OpenDay(day)) => action = Some(EditorAction::OpenDay(day)),
+            Some(a @ (crate::reader::ReaderAction::SetProperty { .. } | crate::reader::ReaderAction::RemoveProperty(_) | crate::reader::ReaderAction::AddProperty { .. } | crate::reader::ReaderAction::DeclareType { .. })) => {
+                action = Some(EditorAction::Property(a))
+            }
             _ => {}
         }
         // the callouts: bar, tint, icon, chevron and the "…" of a folded body (EDIT-160)
