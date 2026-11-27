@@ -65,6 +65,9 @@ fn tex_073_the_skeleton_has_the_headings_the_mapping_expects_and_the_note_is_mad
         let k = kind(mapping, FIELDS);
         let text = generate("hs", "thesis", &k, &settings, &BTreeMap::new());
         assert!(text.contains(&format!("---\n{headings}")), "{mapping}: {text}");
+        // its placeholders are no values (TEX-090): filled in, it is made for its kind
+        assert_eq!(fit(&text, "hs", "thesis", &k, &settings), Fit::Missing("title, author".into()), "{mapping}: a placeholder is missing");
+        let text = text.replace("<Title of the work>", "A Title").replace("<Author>", "Ada");
         assert_eq!(fit(&text, "hs", "thesis", &k, &settings), Fit::MadeFor, "{mapping}: the starter is made for its kind");
         // and for no other kind of another set
         assert_eq!(fit(&text, "other", "thesis", &k, &settings), Fit::MadeForOther("hs/thesis".into()));
@@ -121,4 +124,20 @@ fn tex_071_the_wizard_lists_the_kinds_of_the_sets_that_have_some_and_starts_on_t
     // a vault without sets: nothing chosen, no starter
     let none = Wizard::new(&v.join("nowhere"), PathBuf::new());
     assert!(none.sets.is_empty() && none.current_kind().is_none() && none.starter().is_none() && !none.has_hand_written());
+}
+
+// spec: TEX-090
+#[test]
+fn tex_090_the_placeholder_of_a_list_field_has_no_separator_in_it_so_the_split_into_lines_keeps_it_whole() {
+    let k = kind("book", "[[fields]]\nkey = \"reviewer\"\nlabel = \"Reviewers (separated by \\\\and)\"\ncommand = \"reviewer\"\n[[fields]]\nkey = \"department\"\nlabel = \"Department (a short name such as ce, or the full name)\"\ncommand = \"department\"\n[[fields]]\nkey = \"address\"\nlabel = \"Address (one line, then \\\\\\\\)\"\nkomavar = \"fromaddress\"\n");
+    assert_eq!(k.fields[0].label, "Reviewers (separated by \\and)");
+    let text = generate("tuda", "thesis", &k, &SetSettings::default(), &BTreeMap::new());
+    assert!(text.contains("reviewer: <Reviewers>\n"), "{text}");
+    assert!(text.contains("department: <Department (a short name such as ce, or the full name)>\n"), "a hint without a separator stays: {text}");
+    assert!(text.contains("address: <Address>\n"), "the line separator of an address too: {text}");
+    // the value reaches the writer as one value, and is a placeholder
+    let props = crate::markdown::front_matter_values(&text);
+    let reviewer = &props.iter().find(|(k, _)| k == "reviewer").unwrap().1;
+    assert_eq!(reviewer, &["<Reviewers>".to_string()]);
+    assert!(super::fit::is_placeholder(&reviewer[0]));
 }

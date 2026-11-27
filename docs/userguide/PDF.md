@@ -386,7 +386,9 @@ the TeX and checks it:
   The redirector sends each request to some mirror near you, so an install or update first asks it
   once which mirror to use and then downloads everything from that one mirror. If that mirror is
   behind your installation (mirrors catch up within a day or two), the update tries another mirror,
-  three times at most.
+  three times at most. If the redirector sends Shale to a mirror that is down, Shale asks it for
+  another one, three times at most; only then does the message say that the repository could not
+  be reached and that trying again may help. An address of your own (a local mirror) is tried once.
 - After an install or update Shale builds TeX's font list once and compiles the test document. If
   that fails because a font cannot be loaded (a mirror that handed out a package incompletely),
   Shale installs the font packages again from another mirror and tries once more. The message that
@@ -429,7 +431,10 @@ when there is one), and has these buttons:
   Oberösterreich in Hagenberg, DHBW Mannheim (iodhbwm), kaobook, the Universität Stuttgart (cover and
   dissertation), TU Dortmund (tudothesis), TU Dresden (TUD-Script) and the MIT thesis. Each entry says what it
   is and its licence. If its templates need TeX Live packages that Shale's own TeX Live does not have, the
-  notice of the import names them and **Install its TeX packages** on the set installs them. The first entry:
+  notice of the import names them and **Install its TeX packages** on the set installs them. A field that
+  a template cannot do without (the degree programme of a Hagenberg thesis, the faculty of an HsH one, …) is marked
+  required in the export dialog; every other field may stay empty, and then its line is left out of the title
+  page. The first entry:
   **Import TU Darmstadt (tuda-ci)** imports the corporate design of the TU Darmstadt
   ([tuda-ci](https://github.com/tudace/tuda_latex_templates), 11 kinds: publication, report,
   exercise sheet, thesis, doctoral thesis, slides, letter, poster, scientific poster, leaflet and
@@ -603,6 +608,8 @@ does not know you write them yourself (the README of the set has an example):
 | `logo` | `true` when the kind needs the set's logo |
 | `department_logo` | lines of LaTeX written after the preamble, only when the set has a department logo and the export dialog's **Department logo** box is on; `{department_logo}` stands for the file's name without extension (`logo/` is searched). Without the key the kind does not show a department logo |
 | `columns` | `poster` kinds: the text of the note in this many columns (the poster has 2) |
+| `max_words` | about how many words of a note the kind holds (0: no limit): a longer note is marked with a warning sign in the dialog, which says so |
+| `max_pages` | the most pages the kind has (0: no limit): a PDF with more gets a warning after the export |
 | `[[fields]]` | one table per value: `key` (the property of the note), `label`, `command` (the LaTeX command that gets it, `title` for `\title{…}`) or `komavar` (`\setkomavar{…}` of a letter), `required`, `choices` (the values the template accepts: the new-document dialog offers them as a list; a `default` must be one of them), `default` (LaTeX code used when the note has none) |
 
 A kind that cannot be read is shown in red in the list of sets with the reason.
@@ -632,8 +639,9 @@ always exported with the built-in engine.
   style** are for the thesis syntax (see "A thesis through LaTeX" below); the bibliography box is on
   when the note, or the vault in Settings, names a `.bib` file.
 - A line under the fields says which TeX is used, or **No TeX: install it in Settings → LaTeX**
-  (**Export** is off then). A red warning says that the set's logo is missing: the PDF then has a grey
-  placeholder where the logo goes and is not CI-conformant (see "The logo"). Next to the hints for a
+  (**Export** is off then). A red warning says that the set's logo is missing: the PDF then has a flat grey
+  rectangle where the university's logo goes and is not CI-conformant; it says to choose the logo in
+  Settings → LaTeX → Template sets → **Choose logo…** (see "The logo"). Next to the hints for a
   missing TeX, missing templates and a missing logo is a **Set up…** button that opens the guided setup
   (above) at that step.
 - **Export** writes the note as a LaTeX document and compiles it in the background: the dialog shows
@@ -657,8 +665,10 @@ always exported with the built-in engine.
   the note was made for this kind (its `latex-template`), a **check mark** that the note has what the kind
   needs, a **hollow circle** that the note was made for another kind (hover the kind to see which; you
   can still export with this one), and a **warning sign** that something is missing (the hover says what:
-  a field without a value, or headings of the wrong shape).
-  A placeholder such as `<Title of the work>` counts as a value. A book needs a `#` chapter besides a
+  a field without a value, or headings of the wrong shape), or that the note is too long for a kind of one page (see "Poster, announcement and leaflet" below).
+  A placeholder such as `<Title of the work>`, as a new document from a template has it until you fill it in, is **no value**: the field counts as
+  missing, and under the fields a red line names every field that still holds a placeholder. It only warns: you can still export, and the
+  placeholder is printed as it stands. A book needs a `#` chapter besides a
   first `#` that only repeats the title, so a slides note, which is a title over `##` frames, is not
   a book; slides need `##` frames (or only `#` headings). In the dialog of a folder only the star and the hollow circle show.
 
@@ -676,7 +686,8 @@ template here…**, the document goes into it), and choose **New document from a
 - **Create** makes the note in the folder, named after the kind, and opens it. Its properties are
   `latex-template: <set>/<kind>` and **every field of the kind**: the label in angle brackets for you
   to replace (`title: <Title of the work>`), the chosen value for a list, and for the author and the
-  department what you gave in the guided setup. Below stand the headings the kind expects: chapters
+  department what you gave in the guided setup. Replace the placeholders in the properties (until you do, the export dialog names them and
+  the kind is marked with a warning sign; a list of values such as the reviewers has a single `<Reviewers>`: write one name per line instead). Below stand the headings the kind expects: chapters
   (`#`) for a thesis, `##` frames for slides, sections for a paper or a poster. The note is made for
   its kind: the export dialog opens on it with a star.
 - A set can ship its own starter notes, `starters/<kind>.md` in the set's folder, written by hand for
@@ -804,6 +815,10 @@ contents list the `#` to `###` headings, and the PDF's bookmarks have all levels
 - **Poster, announcement and leaflet:** the note's text with headings in the same nesting but without
   numbers; the poster sets its text in two columns. A **scientific poster** makes a box for every
   heading of the top level of the note, with its title and what is below it, in two columns.
+  These kinds hold one page (the leaflet a folded sheet), so a long note does not fit: the poster holds about 800 words, the scientific poster
+  500, the announcement 250 and the leaflet 1000. The dialog marks a longer note with a warning sign and says how many words it has;
+  exporting is still possible, and when the PDF comes out with more pages than the kind has (or TeX stops with "Dimension too large"), the
+  export says that the note is too long for the kind instead of leaving it to you to find out.
 
 Also exported: emphasis, strong, ~~strike-through~~, inline code, block quotes, lists, task lists
 (a box, with a cross when done), rules, tables (with the alignment of their columns, a bold header and

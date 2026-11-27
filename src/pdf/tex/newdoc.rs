@@ -39,13 +39,24 @@ pub fn hand_written(set_dir: &Path, kind_id: &str) -> Option<String> {
 
 /// What a field holds in a starter (TEX-072): its choice (the one picked, else the default when it is
 /// one of the choices, else the first), else what the set's settings give (the author, the
-/// department), else its label as a placeholder in angle brackets.
+/// department), else its placeholder, the label in angle brackets (TEX-090).
 fn value_of(field: &Field, settings: &SetSettings, picks: &BTreeMap<String, String>) -> String {
     if !field.choices.is_empty() {
         let pick = picks.get(&field.key).filter(|p| field.choices.contains(p));
         return pick.or_else(|| field.choices.iter().find(|c| **c == field.default)).unwrap_or(&field.choices[0]).clone();
     }
-    writer::settings_default(settings, &field.key).unwrap_or_else(|| format!("<{}>", if field.label.is_empty() { &field.key } else { &field.label }))
+    writer::settings_default(settings, &field.key).unwrap_or_else(|| format!("<{}>", placeholder_name(field)))
+}
+
+/// The name inside a field's placeholder: its label (its key without one). A list-valued field
+/// writes its separator in the label ("Reviewers (separated by \and)"), which the split of the
+/// value into lines would cut in two, so that label goes without its parenthesis (TEX-090).
+fn placeholder_name(field: &Field) -> &str {
+    let label = if field.label.is_empty() { &field.key } else { &field.label };
+    match label.split_once(" (") {
+        Some((name, _)) if label.contains(writer::joiner(field)) => name,
+        _ => label,
+    }
 }
 
 /// A front matter value, quoted when plain YAML would read it as something else.

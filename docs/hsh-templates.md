@@ -94,7 +94,9 @@ swatches are those of the TU Darmstadt, so edit the file instead of using them. 
 ### 4. `tex/hsh-thesis.sty`: the wrapper
 
 Shale writes every field as `\command{value}` and starts the document with `\maketitle`. The
-wrapper loads the template's preamble and title page **unchanged** and adds only that:
+wrapper loads the template's preamble and title page **unchanged** (it reads `0a-Titelblatt.tex` and takes only the ", " out
+of an empty Matrikelnummer) and adds only that. A field left empty must not stop the export (a line with nothing in it cannot be
+ended with `\\`, so an empty Fachgebiet or subtitle gets an empty box) and must not leave a lone label:
 
 ```latex
 % hsh-thesis.sty: the thesis template of the Hochschule Hannover (hsh-elc/hsh-latex-templates,
@@ -112,18 +114,43 @@ wrapper loads the template's preamble and title page **unchanged** and adds only
 \newcommand{\HsHErstpruefer}[1]{\def\VarBetreuerInA{#1}}
 \newcommand{\HsHZweitpruefer}[1]{\def\VarBetreuerInB{#1}}
 \newcommand{\HsHBetreuer}[1]{\def\VarBetreuerInC{#1}\def\VarBezBetreuerInC{Betreuer:in}}
-% Shale's document starts with \maketitle: the HsH title page and the declaration
+% Shale's document starts with \maketitle: the HsH title page and the declaration. A field left empty
+% must not stop the page or leave a lone label: an empty line gets an empty box (a line of nothing
+% cannot be ended with \\), the label of an empty supervisor or date goes with its value, and the
+% title page is read as it is and loses only the ", " before an empty Matrikelnummer.
+\makeatletter
+\newcommand{\hsh@ifempty}[2]{\ifdefempty{#1}{#2}{}}
+\def\hsh@authorcomma{\VarVerfasserIn, \VarVerfasserInMatNr}
+\ExplSyntaxOn
+\tl_new:N \l__hsh_titlepage_tl
+\cs_generate_variant:Nn \tl_replace_once:Nnn { NVn }
+\cs_new_protected:Npn \hsh@titlepage {
+  \file_get:nnN { 0a-Titelblatt.tex } { \ExplSyntaxOff } \l__hsh_titlepage_tl
+  \hsh@ifempty \VarVerfasserInMatNr { \tl_replace_once:NVn \l__hsh_titlepage_tl \hsh@authorcomma { \VarVerfasserIn } }
+  \tl_use:N \l__hsh_titlepage_tl
+}
+\ExplSyntaxOff
+\newcommand{\hsh@tidy}{%
+  \hsh@ifempty\VarFakultaet{\def\VarFakultaet{\mbox{}}}%
+  \hsh@ifempty\VarFachgebiet{\def\VarFachgebiet{\mbox{}}}%
+  \hsh@ifempty\VarUntertitel{\def\VarUntertitel{\mbox{}}}%
+  \hsh@ifempty\VarBetreuerInA{\def\VarBezBetreuerInA{}}%
+  \hsh@ifempty\VarBetreuerInB{\def\VarBezBetreuerInB{}}%
+  \hsh@ifempty\VarBetreuerInC{\def\VarBezBetreuerInC{}}%
+  \hsh@ifempty\VarDatumBeginn{\def\VarBezDatumBeginn{}}%
+}
 \renewcommand{\maketitle}{%
   \pagenumbering{Roman}%
-  \input{0a-Titelblatt}\cleardoublepage
+  \hsh@tidy\hsh@titlepage\cleardoublepage
   \thispagestyle{plain.scrheadings}%
   \section*{Eigenhändigkeitserklärung}
   Ich versichere, dass ich meine am \VarDatumAbgabe{} vorgelegte \VarArtDerArbeit{} selbstständig verfasst und alle benutzten Hilfsmittel angegeben habe.\\[48pt]
   Hannover, den \VarDatumAbgabe\\[40pt]
-  \begin{tabular}{@{}p{5cm}l}\hline\VarVerfasserIn, \VarVerfasserInMatNr\end{tabular}
+  \begin{tabular}{@{}p{5cm}l}\hline\VarVerfasserIn\ifdefempty{\VarVerfasserInMatNr}{}{, \VarVerfasserInMatNr}\end{tabular}
   \cleardoublepage
   \pagestyle{scrheadings}%
 }
+\makeatother
 % the text starts with arabic page 1 at its first chapter (Shale writes no \mainmatter); the
 % chapters of the contents and the lists before it keep the Roman numbers of the front matter
 \newif\ifHsHbody \newif\ifHsHlist
@@ -180,11 +207,13 @@ default = "Bachelorarbeit"
 key = "programme"
 label = "Studiengang"
 command = "Studiengang"
+required = true
 
 [[fields]]
 key = "department"
 label = "Fakultät"
 command = "Fakultaet"
+required = true
 
 [[fields]]
 key = "group"
@@ -309,6 +338,17 @@ command = "date"
 
 Tested: the HsH title slide (wordmark, big faculty-coloured H) and frames in the colour of the
 faculty. Not tested: the `table` option of `xcolor` (the test image has no `colortbl`).
+
+**The title slide's address block is the template's design** (#776). On the 16:9 title slide the word mark
+`HsH-Wortmarke-*.pdf` sits small in the top left corner: the template puts it in a column of 0.15 of the
+text width, 85 % of that for the image. The template's own `Präsentationen/main.tex`, compiled at
+`650a580`, gives the same slide, so the adapter keeps it.
+
+**ß in the thesis** (#776, TEX-106). The thesis template loads `fontenc` T1 and `lmodern`, for pdfLaTeX. Under
+LuaLaTeX a typed ß is read as the T1 slot of the capital sharp s, so a title "Größe" printed "GröSSe" (the
+template's own example does the same under LuaLaTeX; nothing is upper-cased, and the font has ß). The wrapper
+`hsh-thesis.sty` therefore loads `fontspec` with Latin Modern Roman, Sans and Mono (the same fonts as
+OpenType): the look is unchanged and ß prints. The slides load no T1 and were never affected.
 
 ## Limits
 

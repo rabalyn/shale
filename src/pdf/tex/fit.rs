@@ -4,6 +4,14 @@
 
 use super::sets::{KindManifest, Mapping, SetSettings};
 
+/// Whether a front matter value is still a placeholder (TEX-090): text in angle brackets as a
+/// starter writes it (`<Title>`, `<Titel der Arbeit>`), with no bracket inside. A person has not
+/// filled it in; it counts as missing, though it is exported as it stands.
+pub(super) fn is_placeholder(value: &str) -> bool {
+    let t = value.trim();
+    t.len() > 2 && t.starts_with('<') && t.ends_with('>') && !t[1..t.len() - 1].contains(['<', '>'])
+}
+
 /// What a note is to a kind.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(super) enum Fit {
@@ -16,6 +24,9 @@ pub(super) enum Fit {
     MadeForOther(String),
     /// What is missing: the keys of the fields, or the headings the mapping needs.
     Missing(String),
+    /// The note has more words than a kind of one or a few pages holds (TEX-093): the words of the
+    /// note and the words the kind holds.
+    TooLong(usize, usize),
 }
 
 impl Fit {
@@ -26,7 +37,7 @@ impl Fit {
             Fit::MadeFor => "\u{2605}",
             Fit::Fits => "\u{2713}",
             Fit::MadeForOther(_) => "\u{25cb}",
-            Fit::Missing(_) => "\u{26a0}",
+            Fit::Missing(_) | Fit::TooLong(..) => "\u{26a0}",
         }
     }
 
@@ -37,6 +48,15 @@ impl Fit {
             Fit::Fits => "The note has what this kind needs".into(),
             Fit::MadeForOther(name) => format!("The note was made for {name}; it can still be exported with this kind"),
             Fit::Missing(what) => format!("The note is missing: {what}"),
+            Fit::TooLong(..) => self.too_long().unwrap_or_default(),
+        }
+    }
+
+    /// The sentence for a note that is too long for its kind (TEX-093), shown in the dialog.
+    pub(super) fn too_long(&self) -> Option<String> {
+        match self {
+            Fit::TooLong(words, max) => Some(format!("The note has {words} words, too long for this kind, which holds about {max}: the rest is cut off or the export fails. Use a shorter note, or a kind of several pages.")),
+            _ => None,
         }
     }
 
@@ -48,8 +68,14 @@ impl Fit {
             Fit::Fits => "fits".into(),
             Fit::MadeForOther(name) => format!("made for {name}"),
             Fit::Missing(what) => format!("missing: {what}"),
+            Fit::TooLong(words, max) => format!("too long: {words} words, at most {max}"),
         }
     }
+}
+
+/// The words of a note's body: the front matter is not counted.
+fn words(text: &str) -> usize {
+    text.lines().skip(crate::markdown::front_matter_lines(text)).map(|l| l.split_whitespace().count()).sum()
 }
 
 /// The headings of a note's body (the front matter and fenced code are skipped): level and text.
@@ -72,8 +98,8 @@ fn headings(text: &str) -> Vec<(usize, String)> {
 }
 
 /// The fit of the note `text` to the kind `kind_id` of the set `set_id`. A required field has a value
-/// when the front matter gives one (a placeholder counts), the field has a default, or the set's
-/// settings fill it (`author`, `department`). The headings must have the shape the mapping expects
+/// when the front matter gives one (a placeholder does not, TEX-090), the field has a default, or the
+/// set's settings fill it (`author`, `department`). The headings must have the shape the mapping expects
 /// (TEX-070): a book needs a `#` chapter besides a first `#` that only repeats the title, so a slides
 /// note (a title `#` over `##` frames) is not a book.
 pub(super) fn fit(text: &str, set_id: &str, kind_id: &str, kind: &KindManifest, settings: &SetSettings) -> Fit {
@@ -82,7 +108,7 @@ pub(super) fn fit(text: &str, set_id: &str, kind_id: &str, kind: &KindManifest, 
         .fields
         .iter()
         .filter(|f| f.required && f.default.is_empty())
-        .filter(|f| !props.iter().any(|(k, v)| *k == f.key.to_lowercase() && v.iter().any(|x| !x.trim().is_empty())))
+        .filter(|f| !props.iter().any(|(k, v)| *k == f.key.to_lowercase() && v.iter().any(|x| !x.trim().is_empty() && !is_placeholder(x))))
         .filter(|f| !(f.key == "author" && !settings.author.is_empty()) && !(f.key == "department" && !settings.department.is_empty()))
         .map(|f| f.key.clone())
         .collect();
@@ -99,6 +125,10 @@ pub(super) fn fit(text: &str, set_id: &str, kind_id: &str, kind: &KindManifest, 
     }
     if !missing.is_empty() {
         return Fit::Missing(missing.join(", "));
+    }
+    let words = words(text);
+    if kind.max_words > 0 && words > kind.max_words {
+        return Fit::TooLong(words, kind.max_words);
     }
     match super::dialog::note_choice(&props) {
         Some((s, k)) if s == set_id && k == kind_id => Fit::MadeFor,

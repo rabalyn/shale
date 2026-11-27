@@ -288,3 +288,22 @@ fn tex_import_the_newest_tuda_ci_from_ctan_is_imported_and_its_test_page_compile
 fn tuda() -> &'static super::catalogue::Entry {
     super::catalogue::entry("tuda").unwrap()
 }
+
+// spec: TEX-096
+#[test]
+#[ignore = "needs the container: tests/tex-env/tex-env.sh build"]
+fn tex_env_the_doctoral_cover_of_the_imported_tuda_set_is_english_for_an_english_set_and_german_for_a_german_one() {
+    crate::env_lock::hold();
+    let set = the_set();
+    let kind = &set.kinds.iter().find(|(id, _)| id == "phd").unwrap().1;
+    let engine = container_engine(&mounted_root());
+    let cover = |language: Language| -> String {
+        let settings = SetSettings { language, ..set.settings.clone() };
+        let out = compile_with_set(&engine, &set, "page.tex", &sample_document(kind, &settings, false), &[], patient()).unwrap_or_else(|e| panic!("{e}\n{}", e.log_tail));
+        super::pdf_text::page_texts(out.output.pdf).into_iter().next().unwrap().chars().filter(|c| !c.is_whitespace()).collect()
+    };
+    let english = cover(Language::En);
+    assert!(english.contains("Submitteddoctoralthesis") && english.contains("Dateofsubmission") && !english.contains("Vorgelegte") && !english.contains("Erlangung"), "{english}");
+    let german = cover(Language::De);
+    assert!(german.contains("Vorgelegte") && german.contains("Erlangung"), "{german}");
+}

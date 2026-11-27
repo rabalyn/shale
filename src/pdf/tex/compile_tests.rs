@@ -878,3 +878,14 @@ fn tex_env_write18_stays_disabled_and_output_stays_in_the_work_folder() {
     assert!(e.problems.iter().any(|p| p.message.contains("can't write on file")), "{e}");
     assert!(!std::env::temp_dir().join("escaped.txt").exists());
 }
+
+// spec: TEX-094
+#[test]
+fn tex_094_tex_dimension_too_large_says_the_note_is_probably_too_long_for_the_kind() {
+    let p = problems("./main.tex:1171: Dimension too large.\n");
+    assert_eq!(p.len(), 1);
+    let text = p[0].text();
+    assert!(text.starts_with("main.tex:1171: Dimension too large.") && text.contains("too long for this kind"), "{text}");
+    // other messages are as TeX says them
+    assert_eq!(problems("! Undefined control sequence.\n")[0].message, "Undefined control sequence.");
+}

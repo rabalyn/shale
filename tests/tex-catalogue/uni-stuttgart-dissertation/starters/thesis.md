@@ -8,7 +8,7 @@ department: Fachbereich Informatik
 degree: Doktors der Naturwissenschaften (Dr. rer. nat.)
 reviewer: Prof. Dr. Erstgutachter
 second_reviewer: Prof. Dr. Zweitgutachter
-examdate: 30. April 2027
+examdate: <Tag der mündlichen Prüfung>
 keywords: Stichwort, Stichwort
 bibliography: refs.bib
 ---
