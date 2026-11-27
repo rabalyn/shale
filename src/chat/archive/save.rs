@@ -91,7 +91,7 @@ fn plural(n: usize) -> &'static str {
 }
 
 /// The local date of an event, for the media folder.
-fn day_of(e: &EventItem) -> (i32, u32, u32) {
+pub fn day_of(e: &EventItem) -> (i32, u32, u32) {
     t::civil_from_days(t::utc_to_local(e.ts).0)
 }
 

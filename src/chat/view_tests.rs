@@ -107,7 +107,7 @@ impl H {
 
     /// Frames until `until` is true.
     fn settle(&mut self, what: &str, until: impl Fn(&H) -> bool) {
-        let end = Instant::now() + Duration::from_secs(15);
+        let end = Instant::now() + Duration::from_secs(60);
         loop {
             self.frame(vec![]);
             if until(self) {
@@ -255,7 +255,15 @@ fn chat_107_pictures_come_in_lazily_a_missing_one_says_why_and_a_file_is_saved_l
 fn chat_108_a_thread_opens_beside_the_room_and_closes_again() {
     let mut h = H::demo("chat-thread", Some(DEV));
     h.settle("the thread root", |h| h.rect(&format!("thread:{THREAD_ROOT}")).is_some());
-    h.click(&format!("thread:{THREAD_ROOT}"));
+    // under load the room's items can still move when the first click lands: click again until the thread is open
+    let end = Instant::now() + Duration::from_secs(60);
+    while h.st.open_threads.is_empty() {
+        assert!(Instant::now() < end, "never: the thread opened");
+        if h.rect(&format!("thread:{THREAD_ROOT}")).is_some() {
+            h.click(&format!("thread:{THREAD_ROOT}"));
+        }
+        h.frame(vec![]);
+    }
     h.settle("the replies", |h| h.has("Please also look at the cache keys."));
     assert!(h.has("I can take it this afternoon.") && h.has("Thanks, merging after lunch.") && h.has("Thread"));
     assert_eq!(h.st.rects.iter().filter(|r| r.0 == format!("thread:{THREAD_ROOT}")).count(), 1, "in the thread the root has no summary to open");

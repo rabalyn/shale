@@ -81,7 +81,16 @@ pub(super) fn words(e: impl std::fmt::Display) -> String {
     e.to_string()
 }
 
-/// A client for one account with its encrypted store in `dir`. The folder is owner-only (DATA-014).
+/// What the SDK's cache of media (in the account's encrypted store) keeps (CHAT-423): 1 GiB in all, no file above
+/// 64 MiB, nothing that was not looked at for 30 days, a cleanup once a day. The pictures and files that the
+/// window shows go through it; the files of the automatic archive do not (CHAT-420).
+pub(super) fn media_policy() -> matrix_sdk::media::MediaRetentionPolicy {
+    const DAY: Duration = Duration::from_secs(24 * 60 * 60);
+    matrix_sdk::media::MediaRetentionPolicy::empty().with_max_cache_size(Some(1024 * 1024 * 1024)).with_max_file_size(Some(64 * 1024 * 1024)).with_last_access_expiry(Some(30 * DAY)).with_cleanup_frequency(Some(DAY))
+}
+
+/// A client for one account with its encrypted store in `dir`. The folder is owner-only (DATA-014). Its cache of
+/// media follows [`media_policy`].
 pub(super) async fn build_client(source: Source<'_>, dir: &std::path::Path, key: &str) -> Result<Client, String> {
     fsutil::ensure_private_dir(dir).map_err(|e| format!("the folder of the account's local data cannot be made: {e}"))?;
     let builder = Client::builder().sqlite_store(dir, Some(key)).handle_refresh_tokens();
@@ -89,7 +98,9 @@ pub(super) async fn build_client(source: Source<'_>, dir: &std::path::Path, key:
         Source::Discover(server) => (builder.server_name_or_homeserver_url(server), server),
         Source::Homeserver(url) => (builder.homeserver_url(url), url),
     };
-    builder.build().await.map_err(|e| format!("Could not reach a Matrix server at “{what}”: {}", words(e)))
+    let client = builder.build().await.map_err(|e| format!("Could not reach a Matrix server at “{what}”: {}", words(e)))?;
+    client.media().set_media_retention_policy(media_policy()).await.map_err(|e| format!("The cache of media could not be set up: {}", words(e)))?;
+    Ok(client)
 }
 
 impl Hub {

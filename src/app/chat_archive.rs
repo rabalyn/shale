@@ -7,6 +7,7 @@
 
 use super::ShaleApp;
 use crate::chat::archive::auto::{self, Room};
+use crate::chat::archive::files;
 use crate::chat::archive::save::{self, Job};
 use crate::chat::archive::state::{self, Pending, Prompt, Request, Step, Then, What};
 use crate::chat::archive::{consent, NoteIo};
@@ -19,6 +20,10 @@ use std::time::{Duration, Instant};
 
 /// The automatic archive looks at the rooms that have news once a second at most.
 const AUTO_EVERY: Duration = Duration::from_secs(1);
+
+/// While files of the automatic archive are on their way, the window looks at them this often (the source
+/// and the writing thread wake it, too).
+const FILES_EVERY: Duration = Duration::from_millis(500);
 
 /// What the archive writes through in the window: the vault, and the buffers of the notes that are open.
 pub(crate) struct AppIo<'a> {
@@ -171,6 +176,19 @@ impl ShaleApp {
         for (account, room) in &rooms {
             self.chat.open_room(account, room);
         }
+        // a changed setting for the files looks at every room again (CHAT-420)
+        let files_cfg = (self.cfg.chat_archive_attachments, self.cfg.chat_archive_max_file_mb);
+        if self.chat.archive.files_cfg != Some(files_cfg) {
+            self.chat.archive.files_cfg = Some(files_cfg);
+            self.chat.archive.dirty.extend(rooms.iter().map(|(account, room)| ChatRef { account: account.clone(), room: room.clone() }));
+        }
+        self.archive_sync(ctx);
+        self.archive_files(ctx, &rooms);
+    }
+
+    /// The rooms that have news are brought to match their notes (CHAT-409), and the files they are
+    /// missing are queued (CHAT-420).
+    fn archive_sync(&mut self, ctx: &eframe::egui::Context) {
         if self.chat.archive.dirty.is_empty() || self.vault.is_none() {
             return;
         }
@@ -188,6 +206,7 @@ impl ShaleApp {
             }
         };
         let mut told = vec![];
+        let (with_files, limit) = (self.cfg.chat_archive_attachments, files::limit_bytes(self.cfg.chat_archive_max_file_mb));
         for chat in std::mem::take(&mut self.chat.archive.dirty) {
             let Some(entry) = self.cfg.chat_accounts.iter().find(|e| e.id == chat.account).cloned() else { continue };
             let Some(since) = consent::auto_since(&entry, &chat.room).filter(|_| consent::given(&entry)) else { continue };
@@ -197,12 +216,75 @@ impl ShaleApp {
             let mut io = AppIo { vault, notes: &mut self.notes, undo: &mut self.undo };
             let room = Room { entry: &entry, room_id: &chat.room, room_name: &room_name, folder: &folder, since };
             match auto::sync_room(&mut io, &room, &events) {
-                Ok(written) => told.extend(written.into_iter().filter(|w| w.created).map(|w| format!("Archiving “{room_name}” into {}", crate::markdown::strip_md_ext(&crate::vault::rel_to_string(&w.path))))),
+                Ok(written) => {
+                    told.extend(written.into_iter().filter(|w| w.created).map(|w| format!("Archiving “{room_name}” into {}", crate::markdown::strip_md_ext(&crate::vault::rel_to_string(&w.path)))));
+                    if with_files {
+                        self.chat.archive.files.enqueue(files::wanted(&io, &entry, &chat, since, limit, &events));
+                    }
+                }
                 Err(e) => told.push(e),
             }
         }
         for t in told {
             self.toast(t);
+        }
+    }
+
+    /// The files of the automatic archive, in the background (CHAT-420…CHAT-422): what no longer belongs in
+    /// the queue goes, the next files are asked of the source (no more than the bound allows), a file that
+    /// arrived is written into `z_media/` on a thread of its own and then linked in its message's block.
+    fn archive_files(&mut self, ctx: &eframe::egui::Context, rooms: &[(String, String)]) {
+        let on = self.cfg.chat_archive_attachments && self.vault.is_some();
+        let limit = files::limit_bytes(self.cfg.chat_archive_max_file_mb);
+        let active: Vec<ChatRef> = rooms.iter().map(|(account, room)| ChatRef { account: account.clone(), room: room.clone() }).collect();
+        self.chat.archive.files.retain(|w| on && w.size <= limit && active.contains(&w.chat));
+        if self.chat.archive.files.is_idle() {
+            return;
+        }
+        if on {
+            self.chat.pump_archive_files();
+        }
+        // a write that ended: link the file in its block
+        if let Some((w, result)) = self.chat.archive.files.poll_write() {
+            match result {
+                Ok(rel) => self.archive_link_file(&w, &rel),
+                Err(why) => self.chat.archive.files.failed(&w, &format!("Could not save {}: {why}", w.name)),
+            }
+        }
+        // the next file that arrived is written
+        while on && self.chat.archive.files.can_write() {
+            let Some(_tree) = self.hold_sync_tree() else { break };
+            let Some((w, bytes)) = self.chat.archive.files.next_write() else { break };
+            let Some(entry) = self.cfg.chat_accounts.iter().find(|e| e.id == w.chat.account).cloned() else { continue };
+            let event = state::loaded_events(&self.chat, &w.chat).into_iter().find(|e| e.event_id == w.event_id && save::attachment_of(e).is_some_and(|a| a.source == w.key));
+            let Some(vault) = self.vault.as_mut() else { break };
+            let root = vault.root.clone();
+            let io = AppIo { vault, notes: &mut self.notes, undo: &mut self.undo };
+            // the message changed meanwhile (deleted, or its file saved by hand): the file is not needed
+            let Some(event) = event.filter(|e| files::still_needed(&io, &entry, &e.event_id)) else {
+                self.chat.archive.files.done(&w);
+                continue;
+            };
+            let (name, day, wake) = (w.name.clone(), save::day_of(&event), ctx.clone());
+            let rx = crate::jobs::spawn(move || crate::media::save_bytes_reusing(&root, &name, &bytes, day).map(|r| r.0).map_err(|e| e.to_string()), move || wake.request_repaint());
+            self.chat.archive.files.begin_write(&w, rx);
+            break;
+        }
+        if !self.chat.archive.files.is_idle() {
+            ctx.request_repaint_after(FILES_EVERY);
+        }
+    }
+
+    /// Put the link of a file that was written into its message's block.
+    fn archive_link_file(&mut self, w: &files::Want, rel: &Path) {
+        let Some(entry) = self.cfg.chat_accounts.iter().find(|e| e.id == w.chat.account).cloned() else { return };
+        let event = state::loaded_events(&self.chat, &w.chat).into_iter().find(|e| e.event_id == w.event_id);
+        let Some(_tree) = self.hold_sync_tree() else { return self.chat.archive.files.failed(w, "The sync was changing files.") };
+        let (Some(event), Some(vault)) = (event, self.vault.as_mut()) else { return self.chat.archive.files.failed(w, "The message is not loaded any more.") };
+        let mut io = AppIo { vault, notes: &mut self.notes, undo: &mut self.undo };
+        match files::link(&mut io, &entry, &event, rel) {
+            Ok(_) => self.chat.archive.files.done(w),
+            Err(e) => self.chat.archive.files.failed(w, &e),
         }
     }
 }

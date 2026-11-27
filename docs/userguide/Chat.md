@@ -126,8 +126,17 @@ already written stay. Nothing is written before the consent.
   deleted or could not be decrypted.
 - **Archive this room automatically** (the **⋯** menu of the room): one note per room and month in
   `Chat/<account>/<room>/` (`2026-11.md`), written as messages arrive, starting with this month. A later
-  edit, deletion or reaction changes the message in its note. Files are not fetched by themselves: save
-  one from its message. **Stop** in Settings → Matrix ends it.
+  edit, deletion or reaction changes the message in its note. **Stop** in Settings → Matrix ends it.
+- **Attachments of an automatically archived room** are saved too, by themselves and in the background
+  (Settings → Matrix → **Also save attachments of automatically archived rooms**, on by default): a picture or
+  file goes into `z_media/` like one you save by hand and is linked in its message; until then, and for good
+  when it failed, the message says `Attachment not saved`. A file larger than **Largest file saved by itself**
+  (250 MB by default), or one whose size the message does not give, is left alone; save it by hand from its
+  message, whatever its size. The room's header and Settings → Matrix say how many files are still being
+  saved and which ones could not be, with **Retry**. A file is saved once: restarting Shale or the sync
+  never fetches it again. Switch the setting off and nothing is fetched.
+
+![[chat-archive-settings.png]]
 - The folder (`Chat` by default) is set in Settings → Matrix. Chat notes are private for
   [[Publishing a vault|publishing]]: "all notes" leaves them out unless "chats" is ticked.
 - **Search**: the notes are found by the search of the vault, also by their properties

@@ -232,6 +232,11 @@ fn room_view(ui: &mut Ui, st: &mut ChatState, entries: &[ChatAccountEntry], chat
                     Some(aui::Menu::ToggleSearch) => st.archive.search_open = !st.archive.search_open,
                     None => {}
                 }
+                if auto_on {
+                    if let Some(t) = aui::files_hint(st.archive.files.counts(&chat.account, Some(&chat.room))) {
+                        ui.label(muted(&t));
+                    }
+                }
             });
         }
         sidebar_pane::status(ui, a);

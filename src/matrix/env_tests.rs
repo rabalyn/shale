@@ -483,7 +483,7 @@ impl Watch {
             ChatUpdate::Rooms(d) => self.rooms.apply(d),
             ChatUpdate::Timeline { id, diffs } => self.timelines.entry(id).or_default().apply(diffs),
             ChatUpdate::Pagination { id, state } => self.timelines.entry(id).or_default().pagination = state,
-            ChatUpdate::Media { key, result } => {
+            ChatUpdate::Media { key, result } | ChatUpdate::ArchiveFile { key, result } => {
                 self.media.insert(key, result);
             }
             ChatUpdate::Trust(t) => match t {

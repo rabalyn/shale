@@ -451,6 +451,10 @@ pub struct Config {
     pub chat_accounts: Vec<crate::chat::ChatAccountEntry>,
     /// The folder of the vault that saved and archived chats go into, one folder per account and room below it (CHAT-412).
     pub chat_archive_folder: String,
+    /// Also save the attachments of rooms that are archived automatically into `z_media/` (CHAT-420).
+    pub chat_archive_attachments: bool,
+    /// The largest file, in megabytes, the automatic archive saves by itself (CHAT-420); a larger one can be saved by hand.
+    pub chat_archive_max_file_mb: u32,
     /// The account and feed shown last in the feed view.
     pub social_last: Option<(String, String)>,
     /// Include replies from other people when saving a post (the last choice in the Import dialog).
@@ -564,6 +568,8 @@ impl Default for Config {
             social_accounts: vec![],
             chat_accounts: vec![],
             chat_archive_folder: "Chat".into(),
+            chat_archive_attachments: true,
+            chat_archive_max_file_mb: crate::chat::archive::files::DEFAULT_LIMIT_MB,
             social_last: None,
             social_replies: false,
             social_check_minutes: 5,

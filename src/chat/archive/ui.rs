@@ -150,6 +150,21 @@ pub fn saved_strip(ui: &mut Ui, saved: &(PathBuf, String), rects: &mut Vec<(Stri
     out
 }
 
+/// "1 file" or "3 files".
+pub fn files_text(n: usize) -> String {
+    format!("{n} {}", if n == 1 { "file" } else { "files" })
+}
+
+/// What a room says of the files of its automatic archive (CHAT-422): how many wait and how many failed.
+pub fn files_hint(c: super::files::Counts) -> Option<String> {
+    match (c.waiting, c.failed) {
+        (0, 0) => None,
+        (w, 0) => Some(format!("saving {}…", files_text(w))),
+        (0, f) => Some(format!("{} not saved", files_text(f))),
+        (w, f) => Some(format!("saving {}…, {} not saved", files_text(w), files_text(f))),
+    }
+}
+
 /// What the room's menu asked for.
 #[derive(Debug, PartialEq, Eq)]
 pub enum Menu {
@@ -349,6 +364,18 @@ mod tests {
         });
         assert_eq!(names, ["menu-save", "menu-copy"], "in a thread panel there is no selection");
         assert!(acts.is_empty());
+    }
+
+    // spec: CHAT-422
+    #[test]
+    fn a_room_says_how_many_files_wait_and_how_many_failed() {
+        use super::super::files::Counts;
+        let hint = |waiting, failed| files_hint(Counts { waiting, failed });
+        assert_eq!(hint(0, 0), None);
+        assert_eq!(hint(1, 0).as_deref(), Some("saving 1 file…"));
+        assert_eq!(hint(3, 0).as_deref(), Some("saving 3 files…"));
+        assert_eq!(hint(0, 1).as_deref(), Some("1 file not saved"));
+        assert_eq!(hint(2, 4).as_deref(), Some("saving 2 files…, 4 files not saved"));
     }
 
     // spec: CHAT-414

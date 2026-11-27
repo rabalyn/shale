@@ -72,6 +72,11 @@ are decrypted when they are saved and then lie in your vault as plain text.
    sentence `I agree to decrypted local storage`. The note appears (`type: chat-messages`).
 2. For a room you want kept up to date: the room's **⋯** menu, **Archive this room automatically**. The
    notes `Chat/<account>/<room>/YYYY-MM.md` fill with this month's messages, one note per month.
+   Pictures and files of such a room are saved too, by themselves and in the background, into `z_media/`
+   and linked in their message: Settings → Matrix → **Also save attachments of automatically archived
+   rooms** (on by default) with **Largest file saved by itself** (250 MB by default). A larger file, or one
+   whose size the message does not give, is not fetched; the note says `Attachment not saved` and you can
+   save it from the message by hand.
 3. Search finds them: `network:matrix` in the search of the vault, and `c:` in the picker for the messages
    that are loaded.
 

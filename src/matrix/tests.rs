@@ -159,3 +159,19 @@ fn chat_007_the_versions_of_a_server_come_back_and_a_dead_server_is_reported_in_
         other => panic!("{other:?}"),
     }
 }
+
+// spec: CHAT-423
+#[test]
+fn chat_423_the_sdks_cache_of_media_follows_the_retention_policy_from_the_moment_the_client_is_built() {
+    let dir = test_dir::TestDir::new("matrix-media-policy");
+    let rt = tokio::runtime::Builder::new_current_thread().enable_all().build().unwrap();
+    // no server is asked: the homeserver is only an address
+    let policy = rt.block_on(async {
+        let client = hub::build_client(hub::Source::Homeserver("http://127.0.0.1:9"), &dir.join("account"), "a passphrase").await.unwrap();
+        client.media().media_retention_policy().await.unwrap()
+    });
+    assert_eq!(policy, hub::media_policy());
+    let day = Duration::from_secs(24 * 60 * 60);
+    assert_eq!((policy.max_cache_size, policy.max_file_size), (Some(1 << 30), Some(64 << 20)));
+    assert_eq!((policy.last_access_expiry, policy.cleanup_frequency), (Some(30 * day), Some(day)));
+}

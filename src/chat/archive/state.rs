@@ -84,6 +84,10 @@ pub struct ArchiveState {
     /// the search box of the room tab: its text, and whether it is open
     pub search: String,
     pub search_open: bool,
+    /// the files of the automatic archive that wait, are fetched or failed (CHAT-420…CHAT-422)
+    pub files: super::files::Files,
+    /// the settings of the files (on, megabytes) the archive looked at last: a change looks at every room again
+    pub files_cfg: Option<(bool, u32)>,
 }
 
 /// What a request needs to be written.

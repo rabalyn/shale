@@ -339,6 +339,9 @@ impl ChatRt {
             ChatCommand::FetchMedia(key) => {
                 tokio::spawn(async move { rt.fetch(key).await });
             }
+            ChatCommand::ArchiveFile(key) => {
+                tokio::spawn(async move { rt.fetch_for_archive(key).await });
+            }
             ChatCommand::Trust(cmd) => rt.trust_command(cmd),
         }
     }
@@ -419,6 +422,18 @@ impl ChatRt {
         }
         .await;
         self.tell(ChatUpdate::Media { key, result });
+    }
+
+    /// A file for the automatic archive (CHAT-420): decrypted by the SDK like any, but **not** put into its
+    /// cache of media (`use_cache` is false), so a large file leaves no second copy in the encrypted store.
+    /// The SDK has no streaming call, so the whole file is in memory until the window writes it to the vault.
+    async fn fetch_for_archive(self: Arc<Self>, key: MediaKey) {
+        let result = async {
+            let source = chat_sdk::source_of(&key)?;
+            self.client.media().get_media_content(&MediaRequestParameters { source, format: MediaFormat::File }, false).await.map_err(|e| format!("The file could not be loaded: {e}"))
+        }
+        .await;
+        self.tell(ChatUpdate::ArchiveFile { key, result });
     }
 }
 

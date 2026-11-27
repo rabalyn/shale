@@ -16,6 +16,7 @@
 
 pub mod auto;
 pub mod consent;
+pub mod files;
 pub mod index;
 pub mod notes;
 pub mod render;
