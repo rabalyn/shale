@@ -14,13 +14,9 @@ use std::time::{Duration, Instant};
 /// The task of the import of clips (CLIP-067): it cannot be cancelled, what it has not reached waits in the spool.
 pub const CLIP_IMPORT: Key = Key::new("clip-import");
 
-/// How often the spool is looked at while no import runs, whatever the watch saw (CLIP-009): a missed change is
-/// caught by this.
+/// How often the spool is looked at while no import runs (CLIP-009): the fallback when the ping of the native host
+/// (CLIP-067) did not arrive or no Shale was running when the clip was stored.
 const LOOK_EVERY: Duration = Duration::from_secs(3);
-
-/// How often the watch asks the folder when it last changed (CLIP-067). A file that is stored in the spool changes
-/// the folder's time, so the import starts within this, not within [`LOOK_EVERY`]; no file is listed for it.
-const WATCH_EVERY: Duration = Duration::from_millis(500);
 
 /// The state of the importer.
 #[derive(Default)]
@@ -29,9 +25,6 @@ pub struct ClipImport {
     pub spool: Option<PathBuf>,
     job: Option<(Receiver<Result<Report, String>>, Task)>,
     looked: Option<Instant>,
-    /// The watch of the folder: when it last asked, and the change time it saw.
-    watched: Option<Instant>,
-    stamp: Option<std::time::SystemTime>,
     /// What the person was last told about clips that wait, so the same words are not said every few seconds.
     said: Option<String>,
 }
@@ -42,11 +35,9 @@ impl ClipImport {
         ClipImport { spool: if cfg!(test) { None } else { crate::clip::spool_dir() }, ..Default::default() }
     }
 
-    /// The next frame looks at the spool, not after the pause (tests).
-    #[cfg(test)]
+    /// The next frame looks at the spool, not after the pause (the ping of the native host, CLIP-067).
     pub fn look_now(&mut self) {
         self.looked = None;
-        self.watched = None;
     }
 
     /// For the list of running jobs that a test waits for (DEV-041).
@@ -57,22 +48,14 @@ impl ClipImport {
 }
 
 impl ClipImport {
-    /// Whether the spool is to be looked at now: every [`LOOK_EVERY`], and as soon as the watch sees the folder
-    /// change (a new file, CLIP-009, CLIP-067). `changed` is the change time of the folder, asked for only when
-    /// [`WATCH_EVERY`] has passed.
-    pub(super) fn due(&mut self, now: Instant, changed: impl FnOnce() -> Option<std::time::SystemTime>) -> bool {
-        let mut seen = false;
-        if self.watched.is_none_or(|t| now.duration_since(t) >= WATCH_EVERY) {
-            self.watched = Some(now);
-            let stamp = changed();
-            seen = stamp != self.stamp;
-            self.stamp = stamp;
-        }
+    /// Whether the spool is to be looked at now: at start and then every [`LOOK_EVERY`]; the ping of the native host
+    /// makes it due at once ([`ClipImport::look_now`], CLIP-067).
+    pub(super) fn due(&mut self, now: Instant) -> bool {
         let by_time = self.looked.is_none_or(|t| now.duration_since(t) >= LOOK_EVERY);
-        if seen || by_time {
+        if by_time {
             self.looked = Some(now);
         }
-        seen || by_time
+        by_time
     }
 }
 
@@ -95,8 +78,8 @@ impl ShaleApp {
             return;
         }
         let Some(spool) = self.clip_import.spool.clone() else { return };
-        ctx.request_repaint_after(WATCH_EVERY);
-        if !self.clip_import.due(Instant::now(), || std::fs::metadata(&spool).and_then(|m| m.modified()).ok()) {
+        ctx.request_repaint_after(LOOK_EVERY);
+        if !self.clip_import.due(Instant::now()) {
             return;
         }
         if !has_files(&spool) {
