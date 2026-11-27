@@ -316,3 +316,53 @@ fn edit_181_a_date_is_typed_as_iso_or_picked_from_the_month_and_a_time_is_its_ow
     assert!(w.text().contains("at: 2026-11-12T14:35\n"), "914:35 is no time: {}", w.text());
     assert!(w.text().contains("when: 12.11.2026\n"), "a date written another way is left alone");
 }
+
+fn typed(rows: &str) -> String {
+    format!("---\ncreated: {OLD}\nmodified: {OLD}\n{rows}---\n\nBody\n")
+}
+
+// spec: EDIT-182
+#[test]
+fn edit_182_a_type_chosen_for_a_row_converts_its_value_where_that_is_safe_in_one_undo_step() {
+    use crate::properties::PropType;
+    let note = typed("count: \"3\"\nyes: yes\nno: No\nsingle: one\nday: 2026-11-12\nstamp: 2026-11-12T14:30\nitems: [a, b]\n");
+    let mut w = W::with("convert", &note, &[]);
+    for (key, ty, want) in [
+        ("count", PropType::Number, "count: 3\n"),
+        ("yes", PropType::Checkbox, "yes: true\n"),
+        ("no", PropType::Checkbox, "no: false\n"),
+        ("single", PropType::List, "single:\n  - one\n"),
+        ("day", PropType::Date, "day: 2026-11-12\n"),
+        ("stamp", PropType::DateTime, "stamp: 2026-11-12T14:30\n"),
+    ] {
+        let before = w.text();
+        w.app.set_property_type(Path::new(NOTE), key, ty);
+        assert!(w.text().contains(want), "{key} as {ty:?}: {}", w.text());
+        assert_eq!(w.app.vdata.settings.property_types.get(key).map(String::as_str), Some(ty.name()), "the type is declared too");
+        if before != w.text() {
+            // each conversion is one undo step of the note, and the stamp is part of it
+            assert_eq!(w.undo(), before, "{key}");
+        }
+    }
+    // a list of several items is not made text
+    let before = w.text();
+    w.app.set_property_type(Path::new(NOTE), "items", PropType::Text);
+    assert_eq!(w.text(), before, "several items stay a list");
+}
+
+// spec: EDIT-182
+#[test]
+fn edit_182_a_value_that_does_not_read_as_the_chosen_type_is_left_and_the_row_says_why() {
+    use crate::properties::PropType;
+    let note = typed("word: hello\nday: 2026-11-12\nitems: [a, b]\n");
+    let mut w = W::with("left", &note, &[]);
+    for (key, ty) in [("word", PropType::Checkbox), ("word", PropType::Date), ("day", PropType::DateTime), ("items", PropType::Number)] {
+        w.app.set_property_type(Path::new(NOTE), key, ty);
+        assert_eq!(w.text(), note, "{key} as {ty:?} is left as written");
+    }
+    // the row of a declared type that the value does not fit says so
+    w.app.set_property_type(Path::new(NOTE), "word", PropType::Number);
+    w.click_text("Edit");
+    w.hl.frames(&mut w.app, 3);
+    assert!(w.hl.text.iter().any(|(t, _)| t.contains("it is not a number")), "{:?}", w.hl.text);
+}

@@ -97,7 +97,7 @@ the card; edit their lines in the editor. Mail and event cards keep their look; 
 
 **Types, adding and deleting.** Each row ends with a button that names its type (**Text**, **List**, **Number**, **Checkbox**,
 **Date**, **Date and time**); a click opens the six, and the one you choose is the type of that property name from then on
-in this vault. Shale keeps your choices in the vault's `.shale/settings.json` (`property_types`, [[Settings reference]]),
+in this vault, and the value of the open note is changed to that type where nothing is lost: `3` becomes a number, `yes` or `true` a checked box (`no` or `false` an empty one), a single value a list of one item, a list of one item text, and a date like `2026-11-12` a date (with a time, a date and time). Anything else stays as you wrote it, and the row says why in a short note (`kept as written: it is not a number`). One undo step takes the change back. Shale keeps your choices in the vault's `.shale/settings.json` (`property_types`, [[Settings reference]]),
 and never writes Obsidian's `.obsidian/types.json`: a name that file types keeps its type, and its button is greyed. The
 **⋯** button of a row has **Delete property**, which takes the property and its lines out of the note. **Add property** at
 the end has a name field that suggests the property names your notes already use (the most used first; click one to take
