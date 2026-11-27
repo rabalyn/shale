@@ -4,11 +4,14 @@
 //! locks. `sync now` is the window's own sync, so that a command-line sync is the same task as **Sync now**.
 
 use super::ShaleApp;
-use crate::actions::remote::{Call, Runs, WindowHold};
-use crate::actions::{Ctx, Env, Failure};
+use crate::actions::remote::{Call, Runs, WindowHold, CHANGES_VAULT};
+use crate::actions::{Ctx, Env, Failure, Outcome};
 use crate::cli::exit::Exit;
 use crate::cli::table::Tool;
+use crate::update::kind::Capability;
+use crate::update::{Action, CheckResult, Phase};
 use eframe::egui;
+use serde_json::json;
 use std::path::PathBuf;
 use std::time::Duration;
 
@@ -22,6 +25,19 @@ pub struct RemoteState {
     confirm: Vec<Call>,
     /// how many AI tools are connected through `shale mcp` (CLI-029)
     mcp: usize,
+    /// `update install` calls that wait for the window's own update (download, install), which is the one of the notice
+    updating: Vec<Call>,
+    /// where that update is for these calls; none until the first frame looks at it
+    update_stage: Option<UpdateStage>,
+}
+
+/// What `update install` from the command line waits for in the window.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum UpdateStage {
+    /// the check for the newest release
+    Checking,
+    /// the download and the install of the window's `UpdateState`
+    Working,
 }
 
 impl RemoteState {
@@ -56,6 +72,7 @@ impl ShaleApp {
         self.remote.mcp = connected;
         // whoever waits for a sync and has gone (the command was stopped) is not waited for
         self.remote.syncing.retain(|(_, call)| !call.cancel.is_cancelled());
+        self.remote_update_step(ctx);
         for id in self.remote.runs.poll() {
             match id.as_str() {
                 "mail.fetch" => self.mail.mark_dirty(),
@@ -63,7 +80,7 @@ impl ShaleApp {
                 _ => {}
             }
         }
-        if self.remote.runs.any() || !self.remote.syncing.is_empty() {
+        if self.remote.runs.any() || !self.remote.syncing.is_empty() || !self.remote.updating.is_empty() {
             ctx.request_repaint_after(Duration::from_millis(100));
         }
     }
@@ -131,6 +148,13 @@ impl ShaleApp {
         if id == "sync.now" {
             return self.remote_sync(call, env);
         }
+        // a dry run changes nothing and is the core's; the install itself is the window's own update (CLI-035)
+        if id == "update.install" && !call.request.dry_run {
+            return self.remote_update_install(call);
+        }
+        if id == "publish.site" && self.busy.is_running(&crate::site_export::job::PUBLISH_LOOK) {
+            return call.done(Err(Failure::new(Exit::Busy, "Shale is reading the publishing target at this moment: try again when it is done")));
+        }
         if id == "mail.fetch" && self.mail.ready_store().is_none() {
             return call.done(Err(Failure::new(Exit::Busy, "the mail store of Shale is not open yet: try again in a moment")));
         }
@@ -139,7 +163,7 @@ impl ShaleApp {
         }
         // the window's own lock of its vault, as another handle, for the commands that change the vault (CLI-013)
         let vault = self.vault.as_ref().zip(self.vault_lock.as_ref()).and_then(|(v, lock)| Some((v.root.clone(), lock.handle().ok()?)));
-        if vault.is_some() && matches!(id.as_str(), "import.files" | "vault.check") && self.busy.is_running(&super::sync::GIT_SYNC) {
+        if vault.is_some() && CHANGES_VAULT.contains(&id.as_str()) && self.busy.is_running(&super::sync::GIT_SYNC) {
             return call.done(Err(Failure::new(Exit::Busy, "Shale is syncing the vault at this moment: try again when it is done")));
         }
         let ctx = self.ctx.clone();
@@ -175,11 +199,114 @@ impl ShaleApp {
         if !crate::gitsync::is_repo(&vault) {
             return call.done(Err(Failure::failed(format!("{} is not a git repository: there is nothing to sync.", vault.display()))));
         }
+        if self.remote_changes_vault() {
+            return call.done(Err(Failure::new(Exit::Busy, "a command from the command line changes the vault at this moment: try again when it is done")));
+        }
         if !self.sync.running() && !self.start_sync_with(self.sync.git.clone()) {
             return call.done(Err(Failure::new(Exit::Busy, "Shale cannot sync the vault at this moment (another job holds the repository): try again in a moment")));
         }
         call.progress(&format!("syncing {}", vault.display()));
         self.remote.syncing.push((vault, call));
+    }
+
+    /// Whether a command from the command line holds the vault lock exclusive: the window's own sync does not start
+    /// beside it (the guard of the other way is in `run_remote`).
+    pub(crate) fn remote_changes_vault(&self) -> bool {
+        self.remote.runs.changes_vault()
+    }
+
+    /// `update install` is the window's own update (CLI-035): the check, the download and the install of its
+    /// `UpdateState`, shown in its notice, so the window shows the new version and **Restart now**. The command waits for it.
+    fn remote_update_install(&mut self, call: Call) {
+        if let Some(why) = crate::actions::update::off_reason(self.cfg.updates.mode, self.update.env_off) {
+            return call.done(Err(Failure::new(Exit::Refused, why)));
+        }
+        if !self.update.enabled {
+            return call.done(Err(Failure::new(Exit::Refused, "this Shale does not look for updates")));
+        }
+        match self.update.capability() {
+            Capability::Install => self.remote.updating.push(call),
+            Capability::DownloadOnly(why) | Capability::NotifyOnly(why) => call.done(Err(Failure::new(Exit::Refused, why))),
+        }
+    }
+
+    /// Every frame: take the window's update one step further for the `update install` calls that wait, and answer them
+    /// when it is installed, failed or stopped.
+    fn remote_update_step(&mut self, ctx: &egui::Context) {
+        self.remote.updating.retain(|c| !c.cancel.is_cancelled());
+        if self.remote.updating.is_empty() {
+            self.remote.update_stage = None;
+            return;
+        }
+        let current = self.update.current.clone();
+        let stage = match self.remote.update_stage {
+            Some(stage) => stage,
+            None => {
+                // the first look: what the window does already is joined, else the newest release is asked for
+                if matches!(self.update.phase, Phase::Failed(_)) {
+                    self.update.phase = Phase::Idle;
+                }
+                let stage = if self.update.phase == Phase::Idle {
+                    self.update.check_now();
+                    for c in &self.remote.updating {
+                        c.progress("asking for the newest release");
+                    }
+                    UpdateStage::Checking
+                } else {
+                    UpdateStage::Working
+                };
+                self.remote.update_stage = Some(stage);
+                stage
+            }
+        };
+        let phase = self.update.phase.clone();
+        let end: Option<Box<dyn Fn() -> Result<Outcome, Failure>>> = match (stage, phase) {
+            (_, Phase::Installed(done)) => {
+                let text = format!("Updated to Shale {}. Restart Shale to use it (Restart now, in the window).", done.version);
+                let data = json!({ "current": current, "latest": done.version, "installed": true });
+                Some(Box::new(move || Ok(Outcome::new(text.clone(), data.clone()))))
+            }
+            (_, Phase::Failed(e)) => Some(Box::new(move || Err(Failure::failed(e.clone())))),
+            (_, Phase::Ready(_)) => {
+                // downloaded, and the window waits for the person (or the download mode): install it
+                self.update.act(ctx, &mut self.cfg.updates, Action::Install);
+                self.remote.update_stage = Some(UpdateStage::Working);
+                None
+            }
+            (_, Phase::Downloading { .. } | Phase::Installing) => {
+                if stage == UpdateStage::Checking {
+                    self.remote.update_stage = Some(UpdateStage::Working);
+                }
+                None
+            }
+            (UpdateStage::Checking, Phase::Idle) if self.update.result.is_some() && !self.update.busy() => match self.update.result.clone() {
+                Some(CheckResult::Available(_)) => match self.update.found.as_ref().and_then(|f| f.no_file.clone()) {
+                    Some(why) => Some(Box::new(move || Err(Failure::failed(why.clone())))),
+                    None => {
+                        self.update.hidden = false;
+                        self.update.act(ctx, &mut self.cfg.updates, Action::Install);
+                        self.remote.update_stage = Some(UpdateStage::Working);
+                        for c in &self.remote.updating {
+                            c.progress("downloading and installing");
+                        }
+                        None
+                    }
+                },
+                Some(CheckResult::Failed(e)) => Some(Box::new(move || Err(Failure::failed(format!("could not ask for the newest release: {e}"))))),
+                _ => {
+                    let (text, data) = (format!("Shale {current} is up to date."), json!({ "current": current, "installed": false }));
+                    Some(Box::new(move || Ok(Outcome::new(text.clone(), data.clone()))))
+                }
+            },
+            (UpdateStage::Working, Phase::Idle) => Some(Box::new(|| Err(Failure::new(Exit::Interrupted, "the update was stopped in the window")))),
+            _ => None,
+        };
+        if let Some(end) = end {
+            self.remote.update_stage = None;
+            for call in std::mem::take(&mut self.remote.updating) {
+                call.done(end());
+            }
+        }
     }
 
     /// The window's sync ended: whoever waited for it gets its report (called where the sync is collected).

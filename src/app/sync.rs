@@ -355,6 +355,11 @@ impl ShaleApp {
         if self.sync.running() || self.sync.lfs_job.is_some() || self.history.busy() || self.sync.repo_ask.is_some() {
             return false;
         }
+        // `import files` or `vault check` from the command line holds the vault lock exclusive: the timer and the
+        // wizard try again on the next frame, the button says why nothing started (CLI-035)
+        if self.remote_changes_vault() {
+            return false;
+        }
         let Some(root) = self.vault.as_ref().map(|v| v.root.clone()) else { return false };
         self.sync.last_start = Some(Instant::now());
         self.flush_all();
@@ -652,7 +657,11 @@ impl ShaleApp {
             let b = busy::ui::button(ui, &self.busy, &[&GIT_SYNC, &LFS_SETUP], egui::Button::new("Sync now"));
             self.sync.rects.push(("sync-now", b.rect));
             if b.clicked() {
-                self.start_sync();
+                if self.remote_changes_vault() {
+                    self.toast("A command from the command line is changing the vault: sync when it is done.");
+                } else {
+                    self.start_sync();
+                }
             }
             if !busy::ui::status(ui, &self.busy, &GIT_SYNC) {
                 let problem = match &self.sync.last {

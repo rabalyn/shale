@@ -165,12 +165,19 @@ pub struct Runs {
     running: Vec<(&'static str, Sender<Event>, Job<Done>)>,
 }
 
+/// The actions that take the window's vault lock exclusive while they run.
+pub const CHANGES_VAULT: [&str; 2] = ["import.files", "vault.check"];
+
 /// What a command in the window returns.
 type Done = Result<Outcome, Failure>;
 
-/// The key of a command that the command line sent: one of the same command at a time.
+/// The key of a command that the command line sent: one of the same command at a time. `publish site` is the
+/// window's own publish task (CLI-035), so a publish from Settings and one from the command line never run together.
 fn task_key(id: &str) -> Key {
-    Key::new("cli-command").with(id)
+    match id {
+        "publish.site" => crate::site_export::job::PUBLISH,
+        _ => Key::new("cli-command").with(id),
+    }
 }
 
 impl Runs {
@@ -225,6 +232,12 @@ impl Runs {
     /// Whether a command runs.
     pub fn any(&self) -> bool {
         !self.running.is_empty()
+    }
+
+    /// Whether a command runs that holds the vault lock exclusive (`import files`, `vault check`): the window's own
+    /// sync must not start beside it (CLI-035, CLI-013).
+    pub fn changes_vault(&self) -> bool {
+        self.running.iter().any(|(id, ..)| CHANGES_VAULT.contains(id))
     }
 }
 
