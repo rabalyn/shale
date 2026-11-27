@@ -201,6 +201,12 @@ other editors and renderers show them too:
 tag, or inside inline code, is just text. Colours show in the editor (the tags dimmed; the
 Markdown preview hides them), in the [[Reading view]], in table cells and in the [[PDF]] export.
 
+# Escapes
+
+A backslash before punctuation makes the character plain text, as in Markdown: `\*not italic\*`,
+`\# not a tag`, `1\. not a list`, `\\` for a backslash. The reading view and the [[PDF]] show the
+character without the backslash; the Markdown preview hides it. In code a backslash stays.
+
 # Footnotes, underline, subscript and superscript
 
 A footnote is a reference in the text and a definition anywhere in the note:

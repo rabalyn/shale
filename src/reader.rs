@@ -458,6 +458,13 @@ fn painted(line: &str, links: &[(LinkSpan, bool)], size: f32, base_color: Color3
             i = m.range.end;
             continue;
         }
+        // a backslash before punctuation: the character is text, the backslash is not shown (EDIT-171); where a
+        // link or a formula starts after it, the backslash stays as it was
+        if b[i] == b'\\' && b.get(i + 1).is_some_and(u8::is_ascii_punctuation) && !formulas.iter().any(|m| m.range.start == i + 1) && !links.iter().chain(web.iter()).any(|(l, _)| l.range.start == i + 1) {
+            job.append(&line[i + 1..i + 2], 0.0, fmt(&st, base_color));
+            i += 2;
+            continue;
+        }
         if breaks {
             if let Some(len) = br_len(&line[i..]) {
                 job.append("\n", 0.0, fmt(&st, base_color));
@@ -1946,6 +1953,17 @@ mod tests {
         let (job, spans, _, _) = inline_painted(line, &[], 15.0, theme::palette().text, false);
         assert_eq!(job.text, "Note[^1] and[^2] and [^1]");
         assert!(spans.is_empty());
+    }
+
+    // spec: EDIT-171
+    #[test]
+    fn edit_171_a_backslash_before_punctuation_makes_the_character_text() {
+        let line = r"a \*b\* c \# d \\ e 1\. f `\*` g \q";
+        let (job, _, _, _) = inline_painted(line, &[], 15.0, theme::palette().text, false);
+        assert_eq!(job.text, r"a *b* c # d \ e 1. f \* g \q", "the backslash goes, in code and before a letter it stays");
+        // the same without the backslashes is italic, and the stars are gone
+        let (job, _, _, _) = inline_painted("*b*", &[], 15.0, theme::palette().text, false);
+        assert_eq!(job.text, "b");
     }
 
     // spec: EDIT-050

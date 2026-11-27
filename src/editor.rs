@@ -108,7 +108,15 @@ fn set(fmts: &mut [Fmt], r: Range<usize>, f: impl Fn(&mut Fmt)) {
 /// Toggle-style inline markers inside one line (`**bold**`, `*it*`, `~~s~~`, `==h==`).
 fn inline_pairs(line: &str, off: usize, fmts: &mut [Fmt], code: &[Range<usize>]) {
     let b = line.as_bytes();
-    let in_code = |i: usize| code.iter().any(|r| r.contains(&(off + i)));
+    // a marker after a backslash is text (EDIT-171); the backslash is markup
+    let escaped = |i: usize| i > 0 && b[i - 1] == b'\\' && !(i > 1 && b[i - 2] == b'\\');
+    let in_code = |i: usize| code.iter().any(|r| r.contains(&(off + i))) || escaped(i);
+    for (i, _) in line.bytes().enumerate().filter(|(i, c)| *c == b'\\' && b.get(i + 1).is_some_and(u8::is_ascii_punctuation) && !escaped(*i) && !code.iter().any(|r| r.contains(&(off + i)))) {
+        set(fmts, off + i..off + i + 1, |f| {
+            f.dim = true;
+            f.syn = true
+        });
+    }
     for (marker, kind) in [("**", 0u8), ("__", 0), ("~~", 1), ("==", 2)] {
         let mut i = 0;
         while let Some(p) = line[i..].find(marker) {
@@ -144,7 +152,7 @@ fn inline_pairs(line: &str, off: usize, fmts: &mut [Fmt], code: &[Range<usize>])
     for m in *b"*_" {
         let mut i = 0;
         while i < b.len() {
-            let is_single = |j: usize| b[j] == m && (j == 0 || b[j - 1] != m) && (j + 1 >= b.len() || b[j + 1] != m);
+            let is_single = |j: usize| b[j] == m && !escaped(j) && (j == 0 || b[j - 1] != m) && (j + 1 >= b.len() || b[j + 1] != m);
             if is_single(i) && !in_code(i) && i + 1 < b.len() && b[i + 1] != b' ' {
                 if m == b'_' && i > 0 && b[i - 1].is_ascii_alphanumeric() {
                     i += 1;
@@ -6110,6 +6118,21 @@ mod tests {
         let job = highlight_preview(code, &[], &fonts, &[], Some(0..0));
         let in_code = format_of(&job, code, "[^1]");
         assert!(!is_hidden(in_code) && in_code.valign == egui::Align::BOTTOM, "a reference in code is plain");
+    }
+
+    // spec: EDIT-171
+    #[test]
+    fn edit_171_an_escaped_marker_is_text_and_its_backslash_is_markup() {
+        let text = "\\*plain\\* and *it* and \\\\*also*\n";
+        let fonts = EditorFonts::uniform(15.0);
+        let job = highlight_preview(text, &[], &fonts, &[], Some(0..0));
+        // the backslash before `*` is hidden, the star after it is shown
+        assert!(is_hidden(format_of(&job, text, "\\*plain")));
+        assert!(!is_hidden(format_of(&job, text, "*plain")));
+        // an unescaped pair has its stars hidden
+        assert!(is_hidden(format_of(&job, text, "*it")));
+        // an escaped backslash does not escape the star after it: that pair is markup again
+        assert!(is_hidden(format_of(&job, text, "*also")));
     }
 
     // spec: EDIT-050, EDIT-051, LINK-013
