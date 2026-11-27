@@ -95,6 +95,10 @@ pub struct LinkAssist {
     pub(crate) tags: crate::tag_assist::ListAssist,
     /// the list of citation keys and labels after `@` (EDIT-124)
     pub(crate) cites: crate::tag_assist::ListAssist,
+    /// the callout types after `[!` in a quote (EDIT-169)
+    pub(crate) callouts: crate::tag_assist::ListAssist,
+    /// the `!` menu of insert actions (EDIT-170)
+    pub(crate) bang: crate::tag_assist::ListAssist,
     /// the document of the note, which the list of citations reads from
     pub(crate) thesis: std::sync::Arc<crate::thesis::View>,
     /// this frame: the `[[` entry picked by keyboard
@@ -133,6 +137,8 @@ impl LinkAssist {
             media: MediaPicker::default(),
             tags: Default::default(),
             cites: Default::default(),
+            callouts: Default::default(),
+            bang: Default::default(),
             thesis: Default::default(),
             ac_pick: None,
             text_before: String::new(),
@@ -147,7 +153,7 @@ impl LinkAssist {
 
     /// Is a suggestion list or the file picker open?
     pub fn is_open(&self) -> bool {
-        self.media.active || self.ac_active || self.tags.active || self.cites.is_open()
+        self.media.active || self.ac_active || self.tags.active || self.cites.is_open() || self.callouts.is_open() || self.bang.is_open()
     }
 
     /// Short description of the picker state (testing aid).
@@ -199,9 +205,11 @@ impl LinkAssist {
                 }
             });
         }
-        self.tags.take_keys(ui);
-        self.cites.take_keys(ui);
-        out.picking = self.ac_pick.is_some() || self.tags.pick.is_some() || self.cites.pick.is_some();
+        self.tags.take_keys(ui, self.id.with("tags"));
+        self.cites.take_keys(ui, self.id.with("cites"));
+        self.callouts.take_keys(ui, self.id.with("callout-types"));
+        self.bang.take_keys(ui, self.id.with("bang-menu"));
+        out.picking = self.ac_pick.is_some() || self.tags.pick.is_some() || self.cites.pick.is_some() || self.callouts.pick.is_some() || self.bang.pick.is_some();
 
         // `[!path` file picker: Tab completes, arrows choose, Enter picks, Esc closes.
         let home = crate::userdirs::home_dir().unwrap_or_default();
@@ -525,6 +533,9 @@ impl LinkAssist {
         changed |= self.tags.after(ui, self.id, text, &crate::tag_assist::Tags(vault), output, typing);
         // --- citation keys and labels after `@` (EDIT-124)
         changed |= self.cites.after(ui, self.id, text, &crate::cite_assist::Cites(&self.thesis), output, typing);
+        // --- callout types after `[!` in a quote (EDIT-169) and the `!` menu (EDIT-170)
+        changed |= self.callouts.after(ui, self.id, text, &crate::insert_assist::CalloutTypes, output, typing);
+        changed |= self.bang.after(ui, self.id, text, &crate::insert_assist::Bang, output, typing);
         if self.cites.notice_clicked {
             action = Some(EditorAction::OpenVaultSettings);
         }

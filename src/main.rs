@@ -103,6 +103,7 @@ mod history;
 mod import;
 #[cfg(test)]
 mod inline_picture_ui_tests;
+mod insert_assist;
 mod instance;
 mod jobs;
 mod key_badges;

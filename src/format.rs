@@ -29,6 +29,8 @@ pub enum Cmd {
     /// starts the `[!` file picker
     Embed,
     Table,
+    /// a carousel callout with an embed to fill: `> [!carousel]` and `> ![[]]` (EDIT-169)
+    Carousel,
     /// a highlight colour; `None` takes the highlight off
     HighlightColour(Option<[u8; 3]>),
     /// a font colour; `None` takes it off
@@ -63,6 +65,7 @@ pub fn apply(cmd: Cmd, text: &str, sel: Range<usize>) -> Option<Out> {
         Cmd::Align(a) => align(text, sel, a),
         Cmd::Embed => Some(insert(text, sel.end, "[!", 2..2)),
         Cmd::Table => table(text, sel),
+        Cmd::Carousel => Some(block_after(text, sel.end, CAROUSEL, Some(CAROUSEL.find("]]").unwrap_or(0)..CAROUSEL.find("]]").unwrap_or(0)))),
         Cmd::Clear => clear(text, sel),
     }
 }
@@ -902,6 +905,9 @@ fn rule(text: &str, sel: Range<usize>) -> Option<Out> {
     Some(block_after(text, sel.end, "---\n", None))
 }
 
+/// The block of the carousel button: the callout line and a line with an empty embed, which the cursor goes into.
+const CAROUSEL: &str = "> [!carousel]\n> ![[]]\n";
+
 /// The marker line of a page break, in the form Obsidian writes (PDF-020).
 const PAGE_BREAK: &str = "<div style=\"page-break-after: always;\"></div>\n";
 
@@ -1045,6 +1051,19 @@ fn clear(text: &str, sel: Range<usize>) -> Option<Out> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    // spec: EDIT-169
+    #[test]
+    fn edit_169_the_carousel_button_inserts_the_callout_and_an_empty_embed_and_the_cursor_goes_into_it() {
+        let (text, sel) = apply(Cmd::Carousel, "", 0..0).unwrap();
+        assert_eq!(text, "> [!carousel]\n> ![[]]\n");
+        assert_eq!(sel, 19..19, "between the brackets of the embed");
+        // after a paragraph it is a block of its own
+        let (text, sel) = apply(Cmd::Carousel, "Intro", 5..5).unwrap();
+        assert_eq!(text, "Intro\n\n> [!carousel]\n> ![[]]\n");
+        assert_eq!(&text[sel.start - 3..sel.start], "![[");
+        assert!(!works_in_a_cell(Cmd::Carousel));
+    }
 
     /// Apply with the selection marked in `src` by `[` and `]` (a cursor by `|`); the result in the same notation.
     fn run(cmd: Cmd, src: &str) -> String {

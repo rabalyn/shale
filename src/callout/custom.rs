@@ -156,6 +156,11 @@ pub(super) fn from_word(word: &str) -> Option<Kind> {
     list.iter().position(|r| r.words.iter().any(|w| w.eq_ignore_ascii_case(word))).map(|i| Kind::Custom(i as u8))
 }
 
+/// The custom types of the open vault, in the order of the list (for the list of types after `[!`, EDIT-169).
+pub fn all() -> Vec<Resolved> {
+    LIST.read().unwrap_or_else(|e| e.into_inner()).clone()
+}
+
 /// The entry behind `Custom(i)`; `None` when the list is shorter now than when the note was read.
 pub(super) fn get<T>(i: u8, f: impl FnOnce(&Resolved) -> T) -> Option<T> {
     LIST.read().unwrap_or_else(|e| e.into_inner()).get(i as usize).map(f)

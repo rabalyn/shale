@@ -112,6 +112,8 @@ pub(crate) struct Candidate {
     pub insert: String,
     pub label: String,
     pub detail: String,
+    /// how many characters from the end of `insert` the cursor goes to (0: the end)
+    pub back: usize,
 }
 
 /// What a completion list is a list of: tags (EDIT-120), or the keys and labels of a thesis (EDIT-124).
@@ -145,7 +147,7 @@ impl Source for Tags<'_> {
     }
 
     fn load(&self) -> Vec<Candidate> {
-        self.0.all_tags().into_iter().map(|(t, _)| Candidate { insert: t.clone(), label: format!("#{t}"), detail: String::new() }).collect()
+        self.0.all_tags().into_iter().map(|(t, _)| Candidate { insert: t.clone(), label: format!("#{t}"), detail: String::new(), back: 0 }).collect()
     }
 
     fn rank(&self, query: &str, all: &[Candidate]) -> Vec<Candidate> {
@@ -182,22 +184,22 @@ pub(crate) struct ListAssist {
 
 impl ListAssist {
     /// Before the text box: ↑↓ (Ctrl+J/K) choose, Enter or Tab pick, Esc closes.
-    pub(crate) fn take_keys(&mut self, ui: &mut Ui) {
+    pub(crate) fn take_keys(&mut self, ui: &mut Ui, layer: egui::Id) {
         self.pick = None;
         self.notice_clicked = false;
         if self.notice.is_some() {
-            ui.input_mut(|i| {
-                if i.consume_key(Modifiers::NONE, Key::Escape) {
-                    self.dismissed = self.start;
-                    self.notice = None;
-                }
-            });
+            if crate::overlay::take_esc(ui.ctx(), layer) {
+                self.dismissed = self.start;
+                self.notice = None;
+            }
             return;
         }
         if !self.active || self.items.is_empty() {
             return;
         }
         let n = self.items.len();
+        // Esc closes the innermost layer only (KEY-062)
+        let esc = crate::overlay::take_esc(ui.ctx(), layer);
         ui.input_mut(|i| {
             if down_key(i) {
                 self.sel = (self.sel + 1) % n;
@@ -208,7 +210,7 @@ impl ListAssist {
             if i.consume_key(Modifiers::NONE, Key::Enter) || i.consume_key(Modifiers::NONE, Key::Tab) {
                 self.pick = Some(self.sel.min(n - 1));
             }
-            if i.consume_key(Modifiers::NONE, Key::Escape) {
+            if esc {
                 self.active = false;
                 self.dismissed = self.start;
             }
@@ -281,12 +283,14 @@ impl ListAssist {
         let Some(item) = picked.and_then(|i| self.items.get(i).cloned()) else { return false };
         let cur = markdown::char_to_byte(text, cursor.unwrap_or(0));
         text.replace_range(start..cur, &item.insert);
-        let c = markdown::byte_to_char(text, start + item.insert.len());
+        let c = markdown::byte_to_char(text, start + item.insert.len()) - item.back;
         let mut state = egui::text_edit::TextEditState::load(ui.ctx(), id).unwrap_or_default();
         state.cursor.set_char_range(Some(CCursorRange::one(CCursor::new(c))));
         state.store(ui.ctx(), id);
         self.active = false;
         self.ranked_for = None;
+        // what was written may open the next list (`> [!` after the menu's "Callout")
+        ui.ctx().request_repaint();
         true
     }
 

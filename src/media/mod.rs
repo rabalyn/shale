@@ -318,6 +318,10 @@ pub fn media_query(text: &str, cursor_byte: usize) -> Option<(usize, String)> {
     let line_start = text[..cursor_byte].rfind('\n').map(|p| p + 1).unwrap_or(0);
     let before = &text[line_start..cursor_byte];
     let open = before.rfind("[!")?;
+    // in a quote, `[!` starts a callout, and the list of its types opens (EDIT-169)
+    if crate::insert_assist::callout_query(text, cursor_byte).is_some() {
+        return None;
+    }
     // `![` image syntax is not a trigger, only `[!`
     let typed = &before[open + 2..];
     if typed.contains(']') || typed.contains('[') || typed.chars().count() > 300 {

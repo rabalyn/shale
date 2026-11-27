@@ -301,6 +301,7 @@ actions! {
     NoteWikiLink => "note.wiki_link", "Note: Link to a note button", NoteView, ["Alt+L"];
     NoteWebLink => "note.web_link", "Note: Web link button", NoteView, ["Alt+W"];
     NoteEmbed => "note.embed", "Note: Embed button (opens the file picker)", NoteView, ["Alt+M"];
+    NoteCarousel => "note.carousel", "Note: Image carousel button (a carousel callout with a picture)", NoteView, [];
     NoteClear => "note.clear", "Note: Clear formatting button", NoteView, ["Alt+X"];
     // The buttons of the thesis bar (EDIT-130 to EDIT-132, EDIT-150): definable, with no default key
     NoteCite => "note.cite", "Note: Insert citation button (thesis bar; opens the picker of keys)", NoteView, [];
@@ -826,8 +827,8 @@ mod tests {
         let mut ids = std::collections::HashSet::new();
         for d in DEFS {
             assert!(ids.insert(d.id), "double id {}", d.id);
-            // the buttons of the thesis bar have no default key (EDIT-130)
-            assert!(!d.defaults.is_empty() || d.action.is_thesis_button(), "{} has no default", d.id);
+            // the buttons of the thesis bar (EDIT-130) and the carousel button (EDIT-169) have no default key
+            assert!(!d.defaults.is_empty() || d.action.is_thesis_button() || d.action == Action::NoteCarousel, "{} has no default", d.id);
             for text in d.defaults.iter().chain(d.action.mac_defaults().unwrap_or(&[])) {
                 let bind = Binding::parse(text).unwrap_or_else(|e| panic!("{}: {e}", d.id));
                 assert_eq!(bind.to_text(), *text, "defaults are written the way they are stored");
@@ -855,8 +856,8 @@ mod tests {
             };
             assert_eq!(mac.display(d.action), on_mac, "{}", d.id);
         }
-        assert_eq!(DEFS.iter().filter(|d| d.scope == Scope::NoteView).count(), 26 + 5 + 8 + 3);
-        assert_eq!(DEFS.len(), 33 + 37 + 7 + 12 + 7 + 26 + 5 + 8 + 4 + 2 + 3 + 1);
+        assert_eq!(DEFS.iter().filter(|d| d.scope == Scope::NoteView).count(), 27 + 5 + 8 + 3);
+        assert_eq!(DEFS.len(), 33 + 37 + 7 + 12 + 7 + 27 + 5 + 8 + 4 + 2 + 3 + 1);
     }
 
     // spec: KEY-014

@@ -50,6 +50,10 @@ All types, aliases and the details of folding are in [[Callouts]].
 
 A quote that starts with `> [!note]` (also `info`, `tip`, `warning`, `bug`, … and their aliases) is a **callout**, as in Obsidian. The editor draws it as a box: a bar at the left in the colour of its type, a tint behind its lines, and the title in bold with the type's icon (no title: the name of the type). While the cursor is not in the title line the `[!type]` marker is hidden; put the cursor in the line and it shows as written, so you can change the type or type the fold mark by hand.
 
+Typing `[!` at the start of a quote line lists the callout types (the built-in ones with their aliases, `carousel` and your own types from [[Callouts]]); keep typing to filter, **Enter** or **Tab** writes the type and the `]`, **Esc** closes the list. Outside a quote, `[!` still opens the file picker.
+
+**The `!` menu.** Type `!` at the start of a line (or after only spaces) and a small menu offers *Image carousel*, *Callout* and *Embed a file*; keep typing to filter (`!car`), **Enter** runs the action. It never opens for an exclamation mark after a word, a number or punctuation (`Done!`), and not in code, math or the properties. A space or **Esc** closes it and leaves what you typed; `![[` still starts an embed. In vim-style editing it works in insert mode only.
+
 A callout with a fold mark, `> [!tip]- Title` (starts folded) or `> [!tip]+ Title` (starts open), has a chevron at the start of its title line. A click on it, or on the muted `…` that stands for a folded body, flips the mark and hides or shows the body. **Folding a callout changes the note**: the mark `-` or `+` is the fold state and Shale writes it, one character, as one undo step (Ctrl+Z brings the other mark back), saved like typing. A callout with no mark has no chevron and cannot fold. The arrow keys jump over a folded body, so you cannot type into it; selecting across it selects its hidden lines, and copy and cut take them along. Find, and `:` + a line number in vim-lite, open a folded callout that holds the match or the line (which writes `+`). Select all leaves it folded. The [[Reading view]] draws the same boxes and folds them with the same mark.
 
 ## Properties
@@ -150,7 +154,7 @@ A row of buttons centred above the text of a note (not in the reading view): **B
 split buttons (apply the current colour, ▾ for the palette); a **H** menu for headings (Normal text, Heading 1 to 6); bullet list, numbered list,
 task, quote; left, centre and right alignment of the paragraphs under the cursor (see [[PDF#Aligned paragraphs]]); code block, horizontal rule, page break (a dashed rule in the preview and the reading
 view, a new page in the PDF, see [[PDF]]), table; `[[ ]]` note link, `[ ]( )` web link, `![[ ]]`
-embed (it opens the `[!` file picker of [[Notes and links]]); and "Clear formatting".
+embed (it opens the `[!` file picker of [[Notes and links]]); an **image carousel** button (a carousel callout with an empty embed to fill, see [[Callouts]]); and "Clear formatting". The carousel button has no key until you give it one (Settings → Keybindings, "Note: Image carousel button").
 
 - With text selected, an inline button wraps it in the markers; click it again and they come
   off. With nothing selected it puts the markers in and the cursor between them.

@@ -12,6 +12,8 @@ mod citation_ui_tests;
 mod cite;
 mod find_ui;
 mod format;
+#[cfg(test)]
+mod insert_assist_ui_tests;
 
 pub(crate) use format::{FormatCache, Marked};
 
@@ -3032,6 +3034,7 @@ mod tests {
             let mut changed = false;
             let mut action = None;
             let mut out = self.ctx.run_ui(raw, |ui| {
+                crate::overlay::begin_frame(ui.ctx());
                 egui::CentralPanel::default().show(ui, |ui| {
                     // another focusable widget, like the real app's title box and sidebars
                     let mut other = String::from("title");
