@@ -103,11 +103,28 @@ fn typ_001_quotes_code_rules_page_breaks_alignment_and_callouts() {
     let b = body(&o);
     assert!(b.contains("#quote(block: true)[\none \\\ntwo\n#quote(block: true)[\ndeeper\n]\n\n]\n"), "{b}");
     assert!(b.contains("```rust\nlet a = 1;\n```\n"), "{b}");
+    // a four-backtick fence holding a three-backtick one is one code block (EDIT-189)
+    let o2 = typst("# T\n\n````md\n```\ninner\n```\n````\n", &template::THESIS, None);
+    let nested = body(&o2);
+    assert!(nested.contains("````md\n```\ninner\n```\n````\n"), "{nested}");
     assert!(b.contains("#line(length: 100%, stroke: 0.5pt)"), "{b}");
     assert!(b.contains("#shale-callout(\"warning\", [Careful])[\nbody #strong[text]\n\n]"), "{b}");
     assert!(o.source.contains("#let shale-callout("), "the helper is defined once the note has a callout");
     // no callout, no helper
     assert!(!typst("# T\n\ntext\n", &template::THESIS, None).source.contains("shale-callout"));
+}
+
+// spec: EDIT-189
+#[test]
+fn edit_189_a_long_fence_with_a_short_one_inside_is_one_raw_block_in_typst() {
+    let o = typst("# T\n\n````\n```\nlet x = 1;\n```\nafter inner\n````\n\noutside *text*\n", &template::THESIS, None);
+    let b = body(&o);
+    assert!(b.contains("````\n```\nlet x = 1;\n```\nafter inner\n````\n"), "{b}");
+    assert!(b.contains("outside #emph[text]") || b.contains("outside #strong[text]") || b.contains("outside _text_"), "the text after the fence is text: {b}");
+    // a tilde fence does not close a backtick one, and an unclosed one runs to the end
+    let o = typst("# T\n\n```\na\n~~~\nb\n", &template::THESIS, None);
+    let b = body(&o);
+    assert!(b.starts_with("```\na\n~~~\nb\n") && b.trim_end().ends_with("```"), "{b}");
 }
 
 // spec: TYP-001
