@@ -76,6 +76,17 @@ fn query_033_the_blocks_of_a_note_are_found_by_their_fences_and_nothing_else_is(
     assert!(find("no block here\n").is_empty());
 }
 
+// spec: QUERY-049
+#[test]
+fn query_049_a_query_fence_is_an_obsidian_search_over_the_lines_of_its_body() {
+    let blocks = find("```query\ntag:#a\nfile:b\n```\n\n```shale-query\nstatus:done\n```\n\n```query\n```\n");
+    assert_eq!(blocks.len(), 3, "{blocks:?}");
+    assert_eq!(blocks[0].spec.as_ref().unwrap().source, Source::Obsidian("tag:#a file:b".into()), "the lines are one search");
+    assert_eq!(blocks[1].spec.as_ref().unwrap().source, Source::Query("status:done".into()));
+    assert!(blocks[2].spec.as_ref().unwrap_err().contains("no search"));
+    assert!(find("a query in a sentence\n").is_empty());
+}
+
 fn deck() -> (Vault, test_dir::TestDir) {
     vault(
         "deck",

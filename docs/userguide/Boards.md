@@ -45,7 +45,8 @@ drop: status: doing
 
 - `query:` is the query of the lane, in the language of [[Search syntax]] (`AND`, `OR`, `NOT`, `#tag`, `status:doing`,
   `due:`, `path:` and more). A lane matches whole notes, not lines. A lane without a query, with links, is a manual
-  lane.
+  lane. `file:x` finds notes whose **file name** has x (it used to read the property `file`; a lane that used it says so in
+  its header until you save its query again, and `[file:x]` is the property).
 - `sort:` orders the cards: `priority desc, due asc`. The keys are `created`, `modified`, `due`, `priority` and `title`, each
   `asc` (the default) or `desc`, and `dependencies` (see "Dependencies" below). A note without a value for a key comes last, in either direction. Without a
   `sort:` line the cards come by title. `due` is the `due:` property, else the earliest open task date of the note;

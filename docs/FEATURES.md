@@ -55,6 +55,10 @@ section of Settings → Keybindings that holds them.
   picture in order with its caption (PDF-040, TEX-060, DOCX-018, SITE-083). The editor's rendered state has the same carousel (EDIT-144): one picture
   with the buttons below it; the cursor in the quote shows its lines as written, and ← and → work under the pointer while the text has no keyboard.
 
+- **Obsidian searches and more query terms** (#744, QUERY-039 to QUERY-043, QUERY-049): a fenced block `query` holds an Obsidian
+  search that is translated and listed like a query block (the matching lines are not drawn yet); the language gained `file:`
+  (file names, everywhere), `[prop]`, `[prop:null]`, `prop:>5`, `line:()`, `block:()`, `section:()`, `task:`, `task-todo:`,
+  `task-done:`, `/regular expressions/` and `match-case:`.
 - **Query block** (#664, QUERY-032 to QUERY-038): a fenced block `shale-query` lists the notes a query finds, as a list or a
   table, in the reading view, in the editor's Markdown preview and in a peek. Its lines are those of a board lane: `query:`,
   `sort:`, `show: list|table`, `columns:` (default `due, status, priority`) and `limit:` (1 to 200, default 50), or `board:` and

@@ -5,7 +5,7 @@
 
 use super::entries::{self, Listed};
 use super::store::resolve;
-use super::{find, Block, FENCE};
+use super::{find, Block, OBSIDIAN_FENCE};
 use crate::search_all::matcher::{Budget, Run, Stop};
 use crate::search_all::query::Checked;
 use crate::search_sources::Prefixes;
@@ -16,7 +16,7 @@ use std::sync::atomic::AtomicBool;
 
 /// `text`, the text of the note `host`, with each query block written out. The same text when there is none.
 pub fn expand<'a>(vault: &Vault, host: &Path, text: &'a str) -> Cow<'a, str> {
-    if !text.contains(FENCE) {
+    if !text.contains(OBSIDIAN_FENCE) {
         return Cow::Borrowed(text);
     }
     let blocks = find(text);

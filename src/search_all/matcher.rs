@@ -11,7 +11,8 @@
 //! of a board list the notes ([`Run::match_notes`]).
 
 use super::deps::{link_key, Deps};
-use super::query::{Cmp, Day, Due, Expr, TermKind};
+use super::query::{Cmp, Day, Due, Expr, Needle, Op, Part, ReTarget, TaskState, TermKind};
+use super::structure::{self, Mark};
 use super::{find_wild, Snapshot, CHAR_BUDGET, TIME_BUDGET};
 use crate::calendar::time;
 use crate::markdown;
@@ -66,13 +67,21 @@ pub struct Run<'a> {
     deps: Option<Deps>,
     /// how often the run was checked: the clock is read every 64th time, not per line
     ticks: std::cell::Cell<u32>,
+    /// the blocks and sections of the note last looked at, for all the terms of a query (QUERY-041)
+    shape: Option<(usize, Shape)>,
     /// why the search ended early, once it did
     pub stopped: Option<Stop>,
 }
 
+/// The line ranges of the blocks and the sections of one note.
+struct Shape {
+    blocks: Vec<Range<usize>>,
+    sections: Vec<Range<usize>>,
+}
+
 impl<'a> Run<'a> {
     pub fn new(snapshot: &'a Snapshot, cancel: &'a AtomicBool, budget: Budget) -> Run<'a> {
-        Run { snapshot, cancel, budget, today: None, deps: None, ticks: std::cell::Cell::new(0), stopped: None }
+        Run { snapshot, cancel, budget, today: None, deps: None, ticks: std::cell::Cell::new(0), shape: None, stopped: None }
     }
 
     /// Stop here when a newer query came or the budget is used up.
@@ -164,20 +173,144 @@ impl<'a> Run<'a> {
         }
     }
 
+    /// The first place of `needle` in `line` (QUERY-004, QUERY-041, QUERY-042); what it costs is
+    /// paid from the budget as for a wildcard pattern.
+    pub fn find_needle(&mut self, line: &str, needle: Needle) -> Result<Option<Range<usize>>, Stop> {
+        match needle {
+            Needle::Wild(pat) => self.find(line, pat),
+            Needle::Case(pat) => {
+                self.check()?;
+                self.spend(line.len() as u64);
+                let found = line.find(pat).map(|s| s..s + pat.len());
+                if self.budget.chars == 0 {
+                    return Err(Stop::Budget);
+                }
+                Ok(found)
+            }
+            Needle::Re(re) => {
+                self.check()?;
+                self.spend(line.len() as u64);
+                let found = re.re.find(line).map(|m| m.range());
+                if self.budget.chars == 0 {
+                    return Err(Stop::Budget);
+                }
+                Ok(found)
+            }
+            Needle::Task(state, pat) => {
+                let Some((mark, at)) = structure::task_of(line) else { return Ok(None) };
+                let wanted = match state {
+                    TaskState::Any => true,
+                    TaskState::Todo => mark == Mark::Open,
+                    TaskState::Done => mark == Mark::Done,
+                };
+                if !wanted {
+                    return Ok(None);
+                }
+                Ok(self.find(&line[at..], pat)?.map(|r| r.start + at..r.end + at))
+            }
+        }
+    }
+
+    /// Does the text of the note, or its name, have the needle?
+    fn text_has(&mut self, idx: usize, needle: Needle) -> Result<bool, Stop> {
+        let snapshot = self.snapshot;
+        let note = &snapshot.notes[idx];
+        // (the TeX of a formula SVG is its text, NAV-075)
+        for line in note.note.iter().flat_map(|n| n.text.lines()).chain(note.formula.iter().flat_map(|f| f.tex.lines())) {
+            if self.find_needle(line, needle)?.is_some() {
+                return Ok(true);
+            }
+        }
+        let name = note.file.display_name();
+        Ok(self.find_needle(&name, needle)?.is_some())
+    }
+
+    /// Does one line, block or section of the note have every word (QUERY-041)?
+    fn within(&mut self, idx: usize, part: Part, words: &[String]) -> Result<bool, Stop> {
+        let snapshot = self.snapshot;
+        let Some(index) = snapshot.notes[idx].note.as_deref() else { return Ok(false) };
+        let lines: Vec<&str> = index.text.lines().collect();
+        let groups: Vec<Range<usize>> = match part {
+            Part::Line => (0..lines.len()).map(|i| i..i + 1).collect(),
+            Part::Block | Part::Section => {
+                if self.shape.as_ref().is_none_or(|(at, _)| *at != idx) {
+                    self.shape = Some((idx, Shape { blocks: structure::blocks(&lines), sections: structure::sections(&lines) }));
+                }
+                let shape = &self.shape.as_ref().expect("a shape was made").1;
+                if part == Part::Block {
+                    shape.blocks.clone()
+                } else {
+                    shape.sections.clone()
+                }
+            }
+        };
+        for group in groups {
+            let mut all = true;
+            for word in words {
+                let mut found = false;
+                for line in &lines[group.clone()] {
+                    if self.find(line, word)?.is_some() {
+                        found = true;
+                        break;
+                    }
+                }
+                if !found {
+                    all = false;
+                    break;
+                }
+            }
+            if all {
+                return Ok(true);
+            }
+        }
+        Ok(false)
+    }
+
     fn term(&mut self, kind: &TermKind, idx: usize) -> Result<bool, Stop> {
         let snapshot = self.snapshot;
         let note = &snapshot.notes[idx];
         let index = note.note.as_deref();
         Ok(match kind {
-            TermKind::Text(pat) => {
-                // (the TeX of a formula SVG is its text, NAV-075)
-                for line in index.iter().flat_map(|n| n.text.lines()).chain(note.formula.iter().flat_map(|f| f.tex.lines())) {
-                    if self.find(line, pat)?.is_some() {
+            TermKind::Text(pat) => return self.text_has(idx, Needle::Wild(pat)),
+            TermKind::Case(pat) => return self.text_has(idx, Needle::Case(pat)),
+            TermKind::Regex { target: ReTarget::Text, re } => return self.text_has(idx, Needle::Re(re)),
+            TermKind::Regex { target: ReTarget::Path, re } => {
+                self.spend(note.file.rel.as_os_str().len() as u64);
+                re.re.is_match(&note.file.rel.to_string_lossy().replace('\\', "/"))
+            }
+            TermKind::Regex { target: ReTarget::File, re } => {
+                let name = note.file.display_name();
+                self.spend(name.len() as u64);
+                re.re.is_match(&name)
+            }
+            TermKind::Regex { target: ReTarget::Prop(key), re } => {
+                self.spend(FIELD_COST);
+                index.is_some_and(|n| markdown::front_matter_values(&n.text).iter().any(|(k, values)| k == key && values.iter().any(|v| re.re.is_match(v.trim()))))
+            }
+            TermKind::File(pat) => {
+                let name = note.file.display_name();
+                self.find(&name, pat)?.is_some()
+            }
+            TermKind::Has(key) => {
+                self.spend(FIELD_COST);
+                index.is_some_and(|n| markdown::front_matter_values(&n.text).iter().any(|(k, _)| k == key))
+            }
+            TermKind::Empty(key) => {
+                self.spend(FIELD_COST);
+                index.is_some_and(|n| markdown::front_matter_values(&n.text).iter().any(|(k, values)| k == key && values.iter().all(|v| v.trim().is_empty())))
+            }
+            TermKind::Compare { key, op, value } => {
+                self.spend(FIELD_COST);
+                index.is_some_and(|n| markdown::front_matter_values(&n.text).iter().any(|(k, values)| k == key && values.iter().any(|v| compare_values(v.trim(), *op, value))))
+            }
+            TermKind::Within { part, words } => return self.within(idx, *part, words),
+            TermKind::Task { state, pat } => {
+                for line in index.iter().flat_map(|n| n.text.lines()) {
+                    if self.find_needle(line, Needle::Task(*state, pat))?.is_some() {
                         return Ok(true);
                     }
                 }
-                let name = note.file.display_name();
-                self.find(&name, pat)?.is_some()
+                false
             }
             TermKind::Tag(tag) => index.is_some_and(|n| {
                 n.tags.iter().any(|t| {
@@ -212,6 +345,28 @@ impl<'a> Run<'a> {
                 }
             }
         })
+    }
+}
+
+/// Does the value of a property compare with `operand` as `op` says (QUERY-043)? As numbers when
+/// both are numbers, as dates when both start with an ISO date, else as text, ignoring case.
+fn compare_values(value: &str, op: Op, operand: &str) -> bool {
+    use std::cmp::Ordering;
+    let day = |s: &str| time::parse_ymd(s.get(..10).unwrap_or(s));
+    let order = match (value.parse::<f64>(), operand.parse::<f64>()) {
+        (Ok(a), Ok(b)) => a.partial_cmp(&b),
+        _ => match (day(value), day(operand)) {
+            (Some(a), Some(b)) => Some(a.cmp(&b)),
+            _ => Some(value.to_lowercase().cmp(&operand.to_lowercase())),
+        },
+    };
+    let Some(order) = order else { return false };
+    match op {
+        Op::Ne => order != Ordering::Equal,
+        Op::Lt => order == Ordering::Less,
+        Op::Le => order != Ordering::Greater,
+        Op::Gt => order == Ordering::Greater,
+        Op::Ge => order != Ordering::Less,
     }
 }
 
@@ -314,6 +469,100 @@ mod tests {
         assert_eq!(names(&snap, "links:[[Beta]]"), ["Projects/Delta.md", "Projects/Gamma.md"], "a link of the front matter counts");
         assert_eq!(names(&snap, "links:[[missing]]"), ["Projects/Gamma.md"], "a link to a note that does not exist counts");
         assert_eq!(names(&snap, "salt"), ["Alpha.md", "Beta.md"].map(String::from));
+    }
+
+    fn structured(tag: &str) -> (Snapshot, test_dir::TestDir) {
+        let (v, d) = vault(
+            tag,
+            &[
+                ("Meeting Notes.md", "---\nstatus: doing\nn: 7\nwhen: 2026-12-01\nempty:\n---\n# Agenda\nmix flour and water\n\n## Later\nbake the bread\n- [ ] buy yeast\n- [x] buy salt\n- [/] weigh flour\n"),
+                ("Daily/2026-11-20.md", "---\nstatus: done\nn: 12\nwhen: 2026-11-01\n---\nmix\n\nflour\nHTML and html\n"),
+                ("Other.md", "plain text with 2026-11-20 inside\n"),
+            ],
+        );
+        (Snapshot::of(&v), d)
+    }
+
+    // spec: QUERY-040
+    #[test]
+    fn query_040_file_matches_the_file_name_and_not_a_property_of_that_name() {
+        let (snap, _d) = structured("file");
+        assert_eq!(names(&snap, "file:meeting"), ["Meeting Notes.md"]);
+        assert_eq!(names(&snap, "file:2026-11"), ["Daily/2026-11-20.md"], "the folder is not the name");
+        assert_eq!(names(&snap, "file:daily"), Vec::<String>::new());
+        assert_eq!(names(&snap, "file:*notes"), ["Meeting Notes.md"]);
+        assert_eq!(names(&snap, "file:/^other$/"), ["Other.md"], "a regular expression over the name");
+        assert_eq!(names(&snap, "[file:x]"), Vec::<String>::new(), "the property file: nobody has");
+    }
+
+    // spec: QUERY-041
+    #[test]
+    fn query_041_line_block_and_section_need_every_word_in_one_part() {
+        let (snap, _d) = structured("parts");
+        assert_eq!(names(&snap, "line:(mix flour)"), ["Meeting Notes.md"], "the two words are on one line of the first note only");
+        assert_eq!(names(&snap, "block:(mix flour)"), ["Meeting Notes.md"]);
+        assert_eq!(names(&snap, "block:(mix flour) OR line:(mix flour)").len(), 1);
+        assert_eq!(names(&snap, "section:(mix bread)"), Vec::<String>::new(), "bread is in another section");
+        assert_eq!(names(&snap, "section:(agenda flour)"), ["Meeting Notes.md"], "the heading line is part of its section");
+        assert_eq!(names(&snap, "section:(later bread)"), ["Meeting Notes.md"]);
+        assert_eq!(names(&snap, "block:(mix flour) -line:(water)"), Vec::<String>::new());
+        assert_eq!(names(&snap, "line:(\"flour and\")"), ["Meeting Notes.md"], "a quoted phrase is one word");
+    }
+
+    // spec: QUERY-041
+    #[test]
+    fn query_041_task_terms_look_at_task_lines_and_their_marks() {
+        let (snap, _d) = structured("tasks");
+        assert_eq!(names(&snap, "task:buy"), ["Meeting Notes.md"]);
+        assert_eq!(names(&snap, "task-todo:yeast"), ["Meeting Notes.md"]);
+        assert_eq!(names(&snap, "task-todo:salt"), Vec::<String>::new(), "that one is done");
+        assert_eq!(names(&snap, "task-done:salt"), ["Meeting Notes.md"]);
+        assert_eq!(names(&snap, "task:weigh"), ["Meeting Notes.md"], "any mark");
+        assert_eq!(names(&snap, "task-todo:weigh"), Vec::<String>::new());
+        assert_eq!(names(&snap, "task:bread"), Vec::<String>::new(), "bread is no task");
+    }
+
+    // spec: QUERY-042
+    #[test]
+    fn query_042_regular_expressions_and_case() {
+        let (snap, _d) = structured("regex");
+        assert_eq!(names(&snap, "/m[a-z]x fl/"), ["Meeting Notes.md"]);
+        assert_eq!(names(&snap, "/^FLOUR$/"), ["Daily/2026-11-20.md"], "case is ignored by default");
+        assert_eq!(names(&snap, "match-case:/^FLOUR$/"), Vec::<String>::new());
+        assert_eq!(names(&snap, "match-case:HTML"), ["Daily/2026-11-20.md"]);
+        assert_eq!(names(&snap, "match-case:Html"), Vec::<String>::new());
+        assert_eq!(names(&snap, "ignore-case:html"), ["Daily/2026-11-20.md"]);
+        assert_eq!(names(&snap, "path:/^Daily\\/\\d{4}/"), ["Daily/2026-11-20.md"]);
+        assert_eq!(names(&snap, "[status:/^doi/]"), ["Meeting Notes.md"]);
+    }
+
+    // spec: QUERY-043
+    #[test]
+    fn query_043_exists_empty_and_comparisons() {
+        let (snap, _d) = structured("props");
+        assert_eq!(names(&snap, "[status]"), ["Daily/2026-11-20.md", "Meeting Notes.md"]);
+        assert_eq!(names(&snap, "[empty]"), ["Meeting Notes.md"]);
+        assert_eq!(names(&snap, "[empty:null]"), ["Meeting Notes.md"]);
+        assert_eq!(names(&snap, "[status:null]"), Vec::<String>::new(), "it has a value");
+        assert_eq!(names(&snap, "n:>8"), ["Daily/2026-11-20.md"], "numbers, not text: 12 is more than 8");
+        assert_eq!(names(&snap, "n:<=7"), ["Meeting Notes.md"]);
+        assert_eq!(names(&snap, "n:!=7"), ["Daily/2026-11-20.md"]);
+        assert_eq!(names(&snap, "[n:>=7]").len(), 2);
+        assert_eq!(names(&snap, "when:>2026-11-15"), ["Meeting Notes.md"], "dates");
+        assert_eq!(names(&snap, "status:>c"), ["Daily/2026-11-20.md", "Meeting Notes.md"], "text order");
+        assert_eq!(names(&snap, "status:>doing"), ["Daily/2026-11-20.md"]);
+        assert_eq!(names(&snap, "NOT [status]"), ["Other.md"]);
+    }
+
+    // spec: QUERY-004, QUERY-041
+    #[test]
+    fn query_041_the_lines_of_a_hit_are_those_of_the_words_and_the_tasks() {
+        let (v, _d) = vault("hits", &[("A.md", "intro buy\n- [ ] buy yeast\n- [x] buy salt\n- [ ] sell\n\nmix flour\nwater\nflour only\n")]);
+        let lines = |q: &str| -> Vec<String> { crate::search_all::note_hits(&v, &crate::search_all::Query::sidebar(q)).into_iter().map(|h| h.title).collect() };
+        assert_eq!(lines("task:buy"), ["- [ ] buy yeast", "- [x] buy salt"], "the task lines, not the line that only has the word");
+        assert_eq!(lines("task-todo:buy"), ["- [ ] buy yeast"]);
+        assert_eq!(lines("line:(mix flour)"), ["mix flour", "flour only"], "the lines that have a word of the term");
+        assert_eq!(lines("/fl.ur/"), ["mix flour", "flour only"]);
     }
 
     // spec: QUERY-001, QUERY-004

@@ -226,7 +226,7 @@ fn after_colon(s: &str) -> &str {
 }
 
 /// The row a term is. The value keeps the case it was typed in.
-fn row_of(checked: &Checked, term: &Term, not: bool) -> Row {
+fn row_of(checked: &Checked, term: &Term, not: bool) -> Option<Row> {
     let src = unquoted(checked, term);
     let what = match &term.kind {
         TermKind::Text(_) => What::Text(src),
@@ -253,16 +253,18 @@ fn row_of(checked: &Checked, term: &Term, not: bool) -> Row {
         TermKind::Blocking => What::Blocking,
         TermKind::Orphan => What::Orphan,
         TermKind::NoBacklinks => What::NoBacklinks,
+        // (terms the rows of the form do not have: the text box keeps them, QUERY-025)
+        TermKind::File(_) | TermKind::Regex { .. } | TermKind::Case(_) | TermKind::Has(_) | TermKind::Empty(_) | TermKind::Compare { .. } | TermKind::Within { .. } | TermKind::Task { .. } => return None,
     };
-    Row { not, what }
+    Some(Row { not, what })
 }
 
 /// The row of a node of the tree: a term, or a NOT of one.
 fn row_of_node(checked: &Checked, e: &Expr) -> Option<Row> {
     match e {
-        Expr::Term(t) => Some(row_of(checked, t, false)),
+        Expr::Term(t) => row_of(checked, t, false),
         Expr::Not(inner) => match &**inner {
-            Expr::Term(t) => Some(row_of(checked, t, true)),
+            Expr::Term(t) => row_of(checked, t, true),
             _ => None,
         },
         _ => None,

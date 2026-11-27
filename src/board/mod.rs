@@ -16,6 +16,7 @@ pub mod card;
 pub mod deps;
 pub mod drag;
 pub mod file;
+pub mod file_notice;
 pub mod lanes;
 pub mod links;
 pub mod peek;
@@ -71,13 +72,20 @@ pub struct LaneView {
     pub pinned: usize,
     /// the pinned links that point to no note of the vault, as written (BOARD-004): the lane says so
     pub missing: Vec<String>,
+    /// the lane used `file:` as a property before it meant file names (QUERY-040)
+    pub notice: Option<String>,
 }
 
 /// The lanes of `board` as they are shown now: the matches of every lane placed (BOARD-009,
 /// BOARD-032) and the cards of each sorted (BOARD-015, BOARD-018).
 pub fn lane_views(vault: &Vault, rel: &Path, board: &Board, every_lane: bool, runs: &lanes::Runs) -> Vec<LaneView> {
     let searches: Vec<Search> = (0..board.lanes.len()).map(|i| runs.search(i)).collect();
-    arrange(vault, rel, board, every_lane, &searches)
+    let mut views = arrange(vault, rel, board, every_lane, &searches);
+    // (QUERY-040: a lane that used `file:` as a property says that it now means file names)
+    for (view, marked) in views.iter_mut().zip(file_notice::marked(&vault.root, rel, board)) {
+        view.notice = marked.then(|| file_notice::NOTICE.to_string());
+    }
+    views
 }
 
 /// The lanes of `board` from what each lane's search answered, `searches[i]` for lane `i`: the
@@ -143,6 +151,7 @@ pub(crate) fn arrange(vault: &Vault, rel: &Path, board: &Board, every_lane: bool
                 cards: pinned,
                 pinned: count,
                 missing,
+                notice: None,
             }
         })
         .collect()

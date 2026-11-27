@@ -32,6 +32,8 @@ pub enum Shown {
         columns: Vec<String>,
         /// a newer search is on its way: this is the last answer (QUERY-018)
         refreshing: bool,
+        /// the query an Obsidian search was translated into (QUERY-039, QUERY-049)
+        translated: Option<String>,
     },
 }
 
@@ -97,6 +99,8 @@ pub(super) const KEEP_TICKS: u32 = 300;
 pub(super) struct Resolved {
     pub(super) query: String,
     pub(super) sort: String,
+    /// the query as translated from an Obsidian search, shown in the frame (QUERY-039)
+    pub(super) translated: Option<String>,
 }
 
 /// The state of the window's query blocks.
@@ -127,14 +131,17 @@ impl Default for Store {
 /// The query and the sort of a block, or why there is none (a board or a lane that is not there).
 pub(super) fn resolve(vault: &Vault, host: &Path, spec: &Spec) -> Result<Resolved, String> {
     match &spec.source {
-        Source::Query(q) => Ok(Resolved { query: q.clone(), sort: spec.sort.clone().unwrap_or_default() }),
+        Source::Query(q) => Ok(Resolved { query: q.clone(), sort: spec.sort.clone().unwrap_or_default(), translated: None }),
+        Source::Obsidian(text) => {
+            crate::search_all::obsidian::from_obsidian(text).map(|q| Resolved { translated: Some(q.clone()), query: q, sort: spec.sort.clone().unwrap_or_default() }).map_err(|e| format!("This Obsidian search is not read: {e}"))
+        }
         Source::Lane { board, lane } => {
             let rel = vault.resolve(board, Some(host)).filter(|r| vault.notes.get(r).is_some_and(|n| file::is_board(&n.text))).ok_or_else(|| format!("No board “{board}”"))?;
             let text = vault.notes.get(&rel).map(|n| n.text.as_str()).unwrap_or_default();
             let parsed = Board::parse(text);
             let wanted = lane.trim().to_lowercase();
             let found = parsed.lanes.iter().find(|l| l.name.trim().to_lowercase() == wanted).ok_or_else(|| format!("No lane “{lane}” in “{board}”"))?;
-            Ok(Resolved { query: found.query().to_string(), sort: spec.sort.clone().unwrap_or_else(|| found.sort().to_string()) })
+            Ok(Resolved { query: found.query().to_string(), sort: spec.sort.clone().unwrap_or_else(|| found.sort().to_string()), translated: None })
         }
     }
 }
@@ -236,7 +243,7 @@ fn shown_of(vault: &Vault, ask: &Ask, r: &Resolved, search: Search, refreshing: 
         Search::Waiting => Shown::Waiting,
         Search::Invalid(e) => Shown::Error(e.reason.clone()),
         Search::Found { notes, partial } => match entries::arrange(vault, &ask.host, notes, &r.sort, &ask.spec, partial) {
-            Ok(listed) => Shown::Found { listed, table: ask.spec.table, columns: ask.spec.columns.clone(), refreshing },
+            Ok(listed) => Shown::Found { listed, table: ask.spec.table, columns: ask.spec.columns.clone(), refreshing, translated: r.translated.clone() },
             Err(why) => Shown::Error(why),
         },
     }

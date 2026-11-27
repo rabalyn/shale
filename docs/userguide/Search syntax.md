@@ -72,6 +72,16 @@ is underlined with its reason below the box, nothing is searched and the last li
 | `orphan` | a note or drawing with no link in or out: a link must reach a note or drawing of the vault, so a link to itself, a red link, and a link to an image, a PDF or other media do not count |
 | `no-backlinks` | a note or drawing that no other note or drawing links to (it may link out; a link to itself does not count). `orphan AND NOT no-backlinks` is empty, and `no-backlinks AND NOT orphan` finds the notes that only link out |
 | `"AND"` | a quoted word is text: `"AND"`, `"#not a tag"`, `"blocked"`, `"orphan"` |
+| `file:meeting` | notes whose **file name** (without `.md`, any case) contains "meeting"; `*` and `?` work. The folder is not part of it: use `path:` for that. A property named `file` is found by `[file:x]` |
+| `[status]` | notes that have the property `status` (any value) |
+| `[status:null]` | notes that have the property with no value |
+| `[status:done]` | the same as `status:done`; the brackets let you name a property that is also a field word (`[path:x]`, `[file:x]`) |
+| `n:>5`, `n:<=3.5`, `n:!=x` | compare a property: as numbers when both sides are numbers, as dates (`2026-11-20`) when both are dates, else as text, ignoring case. A list property matches when one of its items does. `due:` keeps its own rules |
+| `line:(mix flour)` | notes that have **one line** with both words. A phrase in quotes counts as one word: `line:("mix it" flour)` |
+| `block:(mix flour)` | both words in one **block**: a paragraph (the lines up to a blank line), a list item, or a heading |
+| `section:(mix flour)` | both words in one **section**: the text from a heading to the next heading, the heading's own line included |
+| `task:buy` | notes with a task line (`- [ ]`, `- [x]`, any other mark) whose text has "buy". `task-todo:buy` is an open one (`[ ]`), `task-done:buy` a done one (`[x]`); a task with another mark such as `[/]` is found by `task:` only. The hits list the task lines |
+| `/\d{4}-\d{2}/` | a **regular expression** (the `regex` crate's flavour: JavaScript-like, without look-around), case ignored. It also works after a field: `path:/^Daily\//`, `file:/^\d{4}/`, `[status:/^do/]`. `match-case:x` and `match-case:/…/` match the case; `ignore-case:x` ignores it (the default). A pattern over 200 characters or too large is an error that shows the engine's reason |
 
 You do not have to type this: the **gear** form next to the search box builds the same queries from rows and
 reads them back (see [[Search and pickers]]); a query with more than one level of `AND` and `OR` is shown as text.
@@ -85,6 +95,16 @@ the notes that are `doing`; `status:doing` alone lists the notes. A text under `
 shows no lines. Mail and posts understand text and their own fields only (`from:`, `subject:`, …), side
 by side: for a query with `#tag`, `status:`, `OR` or the like the search skips them and says so under the
 source buttons ("Mail: `status:` not supported"), it does not show them as empty.
+
+**`file:` changed** (#744). Before, `file:x` looked for the front matter property `file`; now it looks at file
+names, as in Obsidian, in the search, the picker and the board lanes. A board lane whose query has a `file:` term
+shows "This lane searched the property file; it now searches file names" in its header the first time the board is opened;
+it goes away when you save the lane's query again. Write `[file:x]` if you meant the property.
+
+**Obsidian's search.** A search typed in Obsidian reads a little differently: `milk run` is two words (both in the note),
+not one phrase. The `query` blocks of notes that come from Obsidian are translated for you (see [[Query blocks]]); the
+translation is shown in the block's header so you can copy it into this search. `path:` is a prefix here (Obsidian:
+anywhere in the path), and `#a` finds `#a/b` too (Obsidian's `tag:#a` does not).
 
 **Limits.** A query has at most 500 characters, 32 terms, 8 levels of parentheses and `NOT`, and a text has at most 8
 `*`. A search also has a budget of work and time: a pattern such as `*a*a*a*a*b` over a long line is
