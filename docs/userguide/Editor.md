@@ -227,6 +227,13 @@ written. In the [[Reading view]] a click on a reference scrolls to its definitio
 the label of a definition scrolls back to the first reference. Links, `#tags` and formatting work
 inside a definition. Footnotes in inline or fenced code are just text.
 
+A footnote can also be written where it belongs, as in Obsidian: `The claim^[The source of the
+claim] is old.` The text in the brackets is the footnote (brackets inside it must be balanced, it
+stays on one line), and it is numbered together with the `[^1]` footnotes in the order they appear
+in the note. The Markdown preview hides the brackets and shows the text raised and small; the
+[[Reading view]] shows its number raised, and the text when you point at it. The [[PDF]] export,
+the LaTeX export, the site and the Word export write it as a real footnote.
+
 `<u>…</u>` underlines, `<sub>…</sub>` lowers and `<sup>…</sup>` raises its text, both at about 70% of
 the size. They follow the rules of the colour tags above: any letter case, they nest with `<mark>`,
 `<span>` and each other, and a tag without its partner or inside inline code is plain text. The tags

@@ -211,7 +211,7 @@ fn colour_pairs(line: &str, off: usize, fmts: &mut [Fmt]) {
     }
 }
 
-/// Footnotes in a line (EDIT-050): `[^` and `]` of a reference to a defined footnote are markup,
+/// Footnotes in a line (EDIT-050, EDIT-167): `[^` and `]` of a reference to a defined footnote are markup,
 /// its label is a footnote mark; the marker of a definition is the same with `]:`, and the text after
 /// it (and the indented lines that go on with it) is footnote text. `defined` are the labels that
 /// have a definition; `continuation` says the whole line goes on with a definition.
@@ -222,8 +222,16 @@ fn footnote_pairs(line: &str, off: usize, fmts: &mut [Fmt], defined: &std::colle
             f.syn = true
         })
     };
+    // an inline footnote `^[text]` (EDIT-167): its brackets are markup, its text a footnote mark; what is
+    // inside it is no reference
+    let inline = if continuation || markdown::footnote_def_marker(line).is_some() { Vec::new() } else { markdown::inline_notes_in_line(line) };
+    for (r, text) in &inline {
+        markup(fmts, off + r.start..off + text.start);
+        markup(fmts, off + text.end..off + r.end);
+        set(fmts, off + text.start..off + text.end, |f| f.fnote = 1);
+    }
     for (r, label) in markdown::footnote_refs_in_line(line) {
-        if !defined.contains(&label) {
+        if !defined.contains(&label) || inline.iter().any(|(n, _)| n.contains(&r.start)) {
             continue;
         }
         markup(fmts, off + r.start..off + r.start + 2);
@@ -6144,6 +6152,26 @@ mod tests {
         assert!(is_hidden(format_of(&job, text, "*it")));
         // an escaped backslash does not escape the star after it: that pair is markup again
         assert!(is_hidden(format_of(&job, text, "*also")));
+    }
+
+    // spec: EDIT-167
+    #[test]
+    fn edit_167_an_inline_footnote_is_markup_around_a_footnote_mark_in_the_preview() {
+        let text = "A^[see [[x]]] b `^[code]` c[^9]^[in [^1] it]\n\n[^1]: d\n    more ^[plain]\n";
+        let fonts = EditorFonts::uniform(15.0);
+        let job = highlight_preview(text, &[], &fonts, &[], Some(0..0));
+        // `^[` and the closing `]` are hidden, the text is a mark: raised, smaller, in the link colour
+        assert!(is_hidden(format_of(&job, text, "^[see")) && is_hidden(format_of(&job, text, "] b")));
+        let mark = format_of(&job, text, "see");
+        assert_eq!((mark.valign, mark.font_id.size, mark.color), (egui::Align::TOP, 15.0 * SCRIPT_SCALE, theme::palette().link));
+        // in code it is plain; in a definition and its continuation it is text; a reference inside it is no mark
+        let code = format_of(&job, text, "^[code]");
+        assert!(!is_hidden(code) && code.valign != egui::Align::TOP);
+        assert!(!is_hidden(format_of(&job, text, "^[plain]")));
+        assert!(!is_hidden(format_of(&job, text, "[^1] it")), "a reference inside an inline footnote is part of its text");
+        // with the cursor in the line the raw text shows (EDIT-016)
+        let raw = highlight_preview(text, &[], &fonts, &[], Some(0..1));
+        assert!(!is_hidden(format_of(&raw, text, "^[see")));
     }
 
     // spec: EDIT-050, EDIT-051, LINK-013

@@ -16,7 +16,7 @@ fn span(range: Range<usize>, shown: String, tip: String) -> LinkSpan {
 
 /// The tooltip of a span that stands for a citation, a reference or a label, if it is one.
 pub(super) fn tip_of(l: &LinkSpan) -> Option<&str> {
-    (l.heading.as_deref() == Some(MARK)).then_some(l.target.as_str())
+    matches!(l.heading.as_deref(), Some(MARK) | Some(super::INLINE_NOTE)).then_some(l.target.as_str())
 }
 
 /// The spans of the citations, references and labels of the note, to be drawn in the place of their

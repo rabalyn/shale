@@ -186,7 +186,7 @@ impl FormatCache {
         let cuts = cuts(text, links, self.min_block);
         let end_of = |n: usize| cuts.get(n + 1).map_or(text.len(), |c| c.byte);
         // the labels the note defines: a block with a footnote mark is formatted for them
-        let with_notes: Vec<bool> = (0..cuts.len()).map(|n| text[cuts[n].byte..end_of(n)].contains("[^")).collect();
+        let with_notes: Vec<bool> = (0..cuts.len()).map(|n| text[cuts[n].byte..end_of(n)].contains("[^") || text[cuts[n].byte..end_of(n)].contains("^[")).collect();
         let mut defined = HashSet::new();
         if with_notes.iter().any(|w| *w) {
             defined = markdown::defined_footnotes_in_scope();

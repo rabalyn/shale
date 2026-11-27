@@ -190,6 +190,36 @@ pub(crate) enum Foot {
     Definition,
 }
 
+/// The mark of a span that stands for an inline footnote `^[text]` (EDIT-167): its `alias` is the
+/// number it shows and its `target` the text, which is its tooltip.
+pub(crate) const INLINE_NOTE: &str = "\u{1}inline-footnote";
+
+/// The spans of the inline footnotes of a note (EDIT-167), each drawn in the place of its text as its
+/// number, raised, with the text as its tooltip.
+fn inline_note_spans(text: &str, notes: &markdown::Footnotes) -> Vec<(LinkSpan, bool)> {
+    let lines = markdown::lines_with_offsets(text);
+    notes
+        .inline
+        .iter()
+        .map(|n| {
+            let at = lines[n.line].0;
+            let range = at + n.range.start..at + n.range.end;
+            (
+                LinkSpan {
+                    target_range: range.clone(),
+                    range,
+                    target: text[at + n.text.start..at + n.text.end].trim().to_string(),
+                    heading: Some(INLINE_NOTE.to_string()),
+                    alias: Some(n.number.to_string()),
+                    embed: false,
+                    markdown_style: false,
+                },
+                true,
+            )
+        })
+        .collect()
+}
+
 const FOOT_REF: &str = "\u{1}footnote-reference";
 const FOOT_DEF: &str = "\u{1}footnote-definition";
 
@@ -436,7 +466,7 @@ fn painted(line: &str, links: &[(LinkSpan, bool)], size: f32, base_color: Color3
             let start = job.text.len();
             let mut f = fmt(&st, theme::palette().link);
             f.color = theme::palette().link;
-            job.append(label, 0.0, script_format(f, true));
+            job.append(markdown::footnote_mark_text(label), 0.0, script_format(f, true));
             link_spans.push((start..job.text.len(), footnote_span(r.clone(), label, Foot::Reference), true));
             i = r.end;
             continue;
@@ -483,7 +513,12 @@ fn painted(line: &str, links: &[(LinkSpan, bool)], size: f32, base_color: Color3
                 i = l.range.end;
                 continue;
             }
-            if let Some((pic, max_width)) = l.embed.then(|| inline_picture(&l.target)).flatten() {
+            if l.heading.as_deref() == Some(INLINE_NOTE) {
+                // an inline footnote: its number, raised, in the colour of links (EDIT-167)
+                let mut f = fmt(&st, theme::palette().link);
+                f.color = theme::palette().link;
+                job.append(&shown, 0.0, script_format(f, true));
+            } else if let Some((pic, max_width)) = l.embed.then(|| inline_picture(&l.target)).flatten() {
                 // a picture inside the line: its link text stays, hidden, with room for the picture before it (EDIT-114)
                 append_picture_room(&mut job, &shown, inline_picture_size(pic.size, size * 1.5, max_width).x, size * 1.5);
             } else {
@@ -594,7 +629,8 @@ pub(crate) fn footnote_def_painted(line: &str, label: &str, marker: &Range<usize
     let mark = TextFormat { font_id: FontId::new(size * FOOTNOTE_TEXT, crate::fonts::styled(false, false).family), color: theme::palette().link, ..Default::default() };
     let gap = mark.clone();
     let mut out = LayoutJob::default();
-    out.append(label, 0.0, script_format(mark, true));
+    let shown = markdown::footnote_mark_text(label);
+    out.append(shown, 0.0, script_format(mark, true));
     out.append(" ", 0.0, gap);
     let head = out.text.len();
     let at = |r: &Range<usize>| r.start + head..r.end + head;
@@ -602,7 +638,7 @@ pub(crate) fn footnote_def_painted(line: &str, label: &str, marker: &Range<usize
     for sec in job.sections {
         out.sections.push(egui::text::LayoutSection { leading_space: sec.leading_space, byte_range: egui::text::ByteIndex(sec.byte_range.start.0 + head)..egui::text::ByteIndex(sec.byte_range.end.0 + head), format: sec.format });
     }
-    let mut all = vec![(0..label.len(), footnote_span(0..label.len(), label, Foot::Definition), true)];
+    let mut all = vec![(0..shown.len(), footnote_span(0..shown.len(), label, Foot::Definition), true)];
     all.extend(spans.into_iter().map(|(r, l, ok)| (at(&r), l, ok)));
     (out, all, paints.into_iter().map(|(r, bg, fg)| (at(&r), bg, fg)).collect(), maths.into_iter().map(|m| MathAt { range: at(&m.range), ..m }).collect())
 }
@@ -966,6 +1002,16 @@ pub fn show(ui: &mut Ui, text: &str, vault: &Vault, rel: &Path, caches: &mut Cac
     let thesis_spans = match thesis {
         Some(view) if text.contains('@') || text.contains("{#") => thesis::spans(text, view),
         _ => Vec::new(),
+    };
+    // the inline footnotes `^[text]` are drawn as their numbers; what lies in their text is not drawn (EDIT-167)
+    let inline_spans = inline_note_spans(text, &notes);
+    let (all_links, thesis_spans) = if inline_spans.is_empty() {
+        (all_links, thesis_spans)
+    } else {
+        let inside = |r: &Range<usize>| inline_spans.iter().any(|(n, _)| n.range.start < r.end && r.start < n.range.end);
+        let mut spans: Vec<(LinkSpan, bool)> = thesis_spans.into_iter().filter(|(s, _)| !inside(&s.range)).collect();
+        spans.extend(inline_spans.iter().cloned());
+        (all_links.into_iter().filter(|(l, _)| !inside(&l.range)).collect(), spans)
     };
     let all_links = if thesis_spans.is_empty() { all_links } else { thesis::merge(all_links, thesis_spans.clone()) };
     let mut bibliography_drawn = false;
@@ -1975,6 +2021,26 @@ mod tests {
         // the same without the backslashes is italic, and the stars are gone
         let (job, _, _, _) = inline_painted("*b*", &[], 15.0, theme::palette().text, false);
         assert_eq!(job.text, "b");
+    }
+
+    // spec: EDIT-167
+    #[test]
+    fn edit_167_an_inline_footnote_is_its_number_raised_with_its_text_as_the_tooltip() {
+        let text = "A^[see [[x]] here] b[^1] c^[two]\n\n[^1]: d\n";
+        let notes = markdown::find_footnotes(text);
+        let spans = inline_note_spans(text, &notes);
+        assert_eq!(spans.len(), 2);
+        assert_eq!((spans[0].0.range.clone(), spans[0].0.display()), (1..18, "1".to_string()));
+        assert_eq!((thesis::tip_of(&spans[0].0), thesis::tip_of(&spans[1].0)), (Some("see [[x]] here"), Some("two")));
+        assert_eq!(spans[1].0.display(), "3", "numbered with the reference between them");
+        let line = text.lines().next().unwrap();
+        let _defined = markdown::DefinedFootnotes::set(notes.defined());
+        let (job, drawn, _, _) = inline_painted(line, &spans, 15.0, theme::palette().text, false);
+        assert_eq!(job.text, "A1 b1 c3", "the number is drawn in the place of the text, a reference shows its label");
+        let mark = format_at(&job, "1 b");
+        assert_eq!((mark.valign, mark.font_id.size, mark.color, mark.line_height), (egui::Align::TOP, 15.0 * SCRIPT_SCALE, theme::palette().link, None));
+        assert_eq!(drawn.len(), 3);
+        assert_eq!(drawn[0].0, 1..2, "the span is the number in the layout");
     }
 
     // spec: EDIT-050

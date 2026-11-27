@@ -699,6 +699,32 @@ pub struct FootnoteDef {
 pub struct Footnotes {
     pub refs: Vec<FootnoteRef>,
     pub defs: Vec<FootnoteDef>,
+    /// the inline footnotes `^[text]` (EDIT-167), numbered together with the references
+    pub inline: Vec<InlineNote>,
+}
+
+/// An inline footnote `^[text]` in a note (EDIT-167): a footnote that carries its own text.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct InlineNote {
+    /// 0-based line number
+    pub line: usize,
+    /// byte range of the whole `^[text]` in the line
+    pub range: Range<usize>,
+    /// byte range of the text inside the brackets, in the line
+    pub text: Range<usize>,
+    /// its number: its place among the footnote marks of the note (a label counts at its first
+    /// reference), starting at 1
+    pub number: usize,
+}
+
+/// The start of the label that stands for an inline footnote where an export turns it into a
+/// definition (EDIT-167): `shale-inline-<number>`.
+pub const INLINE_LABEL_PREFIX: &str = "shale-inline-";
+
+/// What a footnote mark shows for `label`: the label, and for the label of an inline footnote that an
+/// export wrote (EDIT-167) its number.
+pub fn footnote_mark_text(label: &str) -> &str {
+    label.strip_prefix(INLINE_LABEL_PREFIX).filter(|n| !n.is_empty() && n.bytes().all(|b| b.is_ascii_digit())).unwrap_or(label)
 }
 
 impl Footnotes {
@@ -770,8 +796,63 @@ pub fn footnote_refs_in_line(line: &str) -> Vec<(Range<usize>, String)> {
     out
 }
 
-/// The footnotes of a note (EDIT-050). Fenced code and front matter hold none.
+/// The inline footnotes `^[text]` in one line, as the range of the whole footnote and the range of
+/// its text (EDIT-167). The text ends at the `]` that matches the `[` (brackets inside are balanced;
+/// a backtick span inside is skipped; `\]` is no bracket). Not in inline code, not in math, not
+/// after a backslash, not empty, and one that does not close in the line is none. A `^[` inside the
+/// text is plain text.
+pub fn inline_notes_in_line(line: &str) -> Vec<(Range<usize>, Range<usize>)> {
+    if !line.contains("^[") {
+        return Vec::new();
+    }
+    let code = inline_code_ranges(line);
+    let math: Vec<Range<usize>> = if line.contains('$') { find_math(line).into_iter().map(|m| m.range).collect() } else { Vec::new() };
+    let b = line.as_bytes();
+    let mut out = Vec::new();
+    let mut from = 0;
+    while let Some(p) = line[from..].find("^[") {
+        let at = from + p;
+        from = at + 2;
+        if in_ranges(at, &code) || in_ranges(at, &math) || (at > 0 && b[at - 1] == b'\\') {
+            continue;
+        }
+        let mut depth = 1;
+        let mut i = at + 2;
+        let mut end = None;
+        while i < b.len() {
+            match b[i] {
+                b'\\' => i += 1,
+                b'`' => {
+                    if let Some(e) = line[i + 1..].find('`') {
+                        i += e + 1;
+                    }
+                }
+                b'[' => depth += 1,
+                b']' => {
+                    depth -= 1;
+                    if depth == 0 {
+                        end = Some(i);
+                        break;
+                    }
+                }
+                _ => {}
+            }
+            i += 1;
+        }
+        let Some(end) = end else { continue };
+        if line[at + 2..end].trim().is_empty() {
+            continue;
+        }
+        out.push((at..end + 1, at + 2..end));
+        from = end + 1;
+    }
+    out
+}
+
+/// The footnotes of a note (EDIT-050, EDIT-167). Fenced code and front matter hold none.
 pub fn find_footnotes(text: &str) -> Footnotes {
+    // what a comment holds is no footnote (EDIT-154): its characters are spaces, every offset stays
+    let text = &*comments::mask(text);
     let code = fenced_code_lines(text);
     let front = front_matter_lines(text);
     let lines = lines_with_offsets(text);
@@ -783,8 +864,16 @@ pub fn find_footnotes(text: &str) -> Footnotes {
             li += 1;
             continue;
         }
+        let is_def = footnote_def_marker(line).is_some();
+        let inside = if is_def { Vec::new() } else { inline_notes_in_line(line) };
+        for (range, text) in &inside {
+            out.inline.push(InlineNote { line: li, range: range.clone(), text: text.clone(), number: 0 });
+        }
         for (range, label) in footnote_refs_in_line(line) {
-            out.refs.push(FootnoteRef { line: li, range, label });
+            // a reference inside an inline footnote is part of its text
+            if !inside.iter().any(|(r, _)| r.contains(&range.start)) {
+                out.refs.push(FootnoteRef { line: li, range, label });
+            }
         }
         if let Some((label, marker)) = footnote_def_marker(line) {
             let mut end = li + 1;
@@ -800,7 +889,66 @@ pub fn find_footnotes(text: &str) -> Footnotes {
         }
         li += 1;
     }
+    out.number_inline();
     out
+}
+
+impl Footnotes {
+    /// Give the inline footnotes their numbers: the marks of the note in the order of the text, a
+    /// reference to a defined label counted at its first place only (EDIT-167).
+    fn number_inline(&mut self) {
+        if self.inline.is_empty() {
+            return;
+        }
+        let defined = self.defined();
+        let mut marks: Vec<(usize, usize, Option<&str>)> = self.refs.iter().filter(|r| defined.contains(&r.label)).map(|r| (r.line, r.range.start, Some(r.label.as_str()))).collect();
+        marks.extend(self.inline.iter().map(|n| (n.line, n.range.start, None)));
+        marks.sort_by_key(|m| (m.0, m.1));
+        let mut seen = std::collections::HashSet::new();
+        let mut next = 0;
+        let mut numbers = Vec::new();
+        for (line, start, label) in marks {
+            match label {
+                Some(l) => next += usize::from(seen.insert(l)),
+                None => {
+                    next += 1;
+                    numbers.push(((line, start), next));
+                }
+            }
+        }
+        for n in &mut self.inline {
+            n.number = numbers.iter().find(|(k, _)| *k == (n.line, n.range.start)).map_or(0, |(_, v)| *v);
+        }
+    }
+}
+
+/// The text of a note with every inline footnote `^[text]` turned into a reference
+/// `[^shale-inline-N]` and a definition `[^shale-inline-N]: text` at the end of the note (EDIT-167),
+/// so that the exports, which know references and definitions, write it as a footnote. Lines
+/// that hold no inline footnote stay where they are.
+pub fn inline_notes_as_definitions(text: &str) -> std::borrow::Cow<'_, str> {
+    if !text.contains("^[") {
+        return std::borrow::Cow::Borrowed(text);
+    }
+    let notes = find_footnotes(text);
+    if notes.inline.is_empty() {
+        return std::borrow::Cow::Borrowed(text);
+    }
+    let lines = lines_with_offsets(text);
+    let mut out = text.to_string();
+    for n in notes.inline.iter().rev() {
+        let at = lines[n.line].0;
+        out.replace_range(at + n.range.start..at + n.range.end, &format!("[^{INLINE_LABEL_PREFIX}{}]", n.number));
+    }
+    if !out.ends_with('\n') {
+        out.push('\n');
+    }
+    out.push('\n');
+    for n in &notes.inline {
+        let at = lines[n.line].0;
+        out.push_str(&format!("[^{INLINE_LABEL_PREFIX}{}]: {}\n", n.number, text[at + n.text.start..at + n.text.end].trim()));
+    }
+    std::borrow::Cow::Owned(out)
 }
 
 thread_local! {
@@ -2205,7 +2353,7 @@ a
     // spec: EDIT-050
     #[test]
     fn footnotes_in_code_front_matter_and_with_odd_labels_are_none() {
-        for text in ["`a[^1]b`", "```\n[^1]\n[^1]: x\n```", "---\nk: [^1]\n---\n", "[^]", "[^a b]", "[^1", "[1]", "^[inline]"] {
+        for text in ["`a[^1]b`", "```\n[^1]\n[^1]: x\n```", "---\nk: [^1]\n---\n", "[^]", "[^a b]", "[^1", "[1]", "^[]", "^[ ]", "^[open"] {
             assert_eq!(find_footnotes(text), Footnotes::default(), "{text}");
         }
         // the code ends at its backticks; a reference after it is one
@@ -2228,6 +2376,79 @@ a
         assert_eq!((m.target.as_str(), m.alias.clone()), ("x.png", None));
         let w = find_links("<img src=\"a.png\" width=\"120px\">");
         assert_eq!(w[0].embed_width(), Some(120.0));
+    }
+
+    fn inline_texts(line: &str) -> Vec<&str> {
+        inline_notes_in_line(line).into_iter().map(|(_, t)| &line[t]).collect()
+    }
+
+    // spec: EDIT-167
+    #[test]
+    fn edit_167_an_inline_footnote_ends_at_the_matching_bracket() {
+        assert_eq!(inline_texts("a^[one] b^[two]"), ["one", "two"]);
+        assert_eq!(inline_texts("a^[see [[Note]] and [x](u)] b"), ["see [[Note]] and [x](u)"], "brackets inside are balanced");
+        assert_eq!(inline_texts("a^[x ^[y] z] b"), ["x ^[y] z"], "a ^[ inside is plain text");
+        assert_eq!(inline_texts("a^[a `]` b] c"), ["a `]` b"], "a bracket in code inside does not end it");
+        assert_eq!(inline_texts(r"a^[a \] b] c"), [r"a \] b"], "an escaped bracket does not end it");
+        let line = "x ^[é ü] y";
+        let (whole, text) = inline_notes_in_line(line).remove(0);
+        assert_eq!((&line[whole], &line[text]), ("^[é ü]", "é ü"));
+        // none: in inline code, math, after a backslash, empty, unclosed, or a reference
+        for none in ["`a^[x]`", "$a^[x]$", r"a\^[x]", "a^[]", "a^[  ]", "a^[x", "a[^x]", "a^ [x]"] {
+            assert!(inline_notes_in_line(none).is_empty(), "{none}");
+        }
+        assert_eq!(inline_texts("`c` a^[x]"), ["x"], "after code it is one");
+        // none in fenced code and front matter
+        assert!(find_footnotes("```\na^[x]\n```\n").inline.is_empty());
+        assert!(find_footnotes("---\nk: a^[x]\n---\n").inline.is_empty());
+        // in a definition and its continuation it is text; a reference inside one is part of its text
+        let f = find_footnotes("[^1]: d^[x]\n  more^[y]\n\nt^[a [^1] b][^1]\n");
+        assert_eq!(f.inline.len(), 1, "only the one in the text");
+        assert_eq!(f.refs.iter().map(|r| r.line).collect::<Vec<_>>(), [3], "the [^1] inside the text is no reference");
+    }
+
+    // spec: EDIT-167, EDIT-171, EDIT-172
+    #[test]
+    fn edit_167_a_backslash_or_a_comment_makes_it_no_inline_footnote() {
+        let f = find_footnotes("a \\^[x] b <!-- c^[y] d[^1] --> e %% f^[z] %% g^[w]\n\n[^1]: d\n");
+        assert_eq!(f.inline.len(), 1, "{:?}", f.inline);
+        assert_eq!(f.inline[0].number, 1, "a comment holds no footnote mark, so the first mark is this one");
+        assert!(f.refs.is_empty(), "the reference in the comment is none: {:?}", f.refs);
+    }
+
+    // spec: EDIT-167
+    #[test]
+    fn edit_167_inline_footnotes_are_numbered_with_the_references() {
+        let text = "a^[one] b[^x] c^[two] d[^x] e[^none] f[^y] g^[three]\n\n[^x]: X\n[^y]: Y\n";
+        let f = find_footnotes(text);
+        // marks in order: inline(1), x(2), inline(3), x again, [^none] is undefined, y(4), inline(5)
+        assert_eq!(f.inline.iter().map(|n| n.number).collect::<Vec<_>>(), [1, 3, 5]);
+        assert_eq!(f.inline.iter().map(|n| (n.line, &text[n.text.clone()])).collect::<Vec<_>>(), [(0, "one"), (0, "two"), (0, "three")]);
+        // lines count too
+        let f = find_footnotes("a^[p]\nb[^1]\nc^[q]\n[^1]: d\n");
+        assert_eq!(f.inline.iter().map(|n| (n.line, n.number)).collect::<Vec<_>>(), [(0, 1), (2, 3)]);
+        // a note with no inline footnote has none
+        assert!(find_footnotes("a[^1]\n[^1]: d").inline.is_empty());
+        assert_eq!(footnote_mark_text("shale-inline-12"), "12");
+        for same in ["note", "shale-inline-", "shale-inline-x", "1"] {
+            assert_eq!(footnote_mark_text(same), same);
+        }
+    }
+
+    // spec: EDIT-167
+    #[test]
+    fn edit_167_an_inline_footnote_is_written_as_a_reference_and_a_definition_for_the_exports() {
+        assert!(matches!(inline_notes_as_definitions("no notes [^1]\n[^1]: d"), std::borrow::Cow::Borrowed(_)));
+        assert!(matches!(inline_notes_as_definitions("`^[x]` only"), std::borrow::Cow::Borrowed(_)));
+        let out = inline_notes_as_definitions("A^[one] and B[^1] and C^[two [[L]]]\nnext line\n\n[^1]: d\n");
+        assert_eq!(out, "A[^shale-inline-1] and B[^1] and C[^shale-inline-3]\nnext line\n\n[^1]: d\n\n[^shale-inline-1]: one\n[^shale-inline-3]: two [[L]]\n");
+        // the lines of the note stay where they were
+        assert_eq!(out.lines().take(4).count(), 4);
+        // no final newline: one is added; the result is read as footnotes with a definition each
+        let out = inline_notes_as_definitions("x^[y]");
+        assert_eq!(out, "x[^shale-inline-1]\n\n[^shale-inline-1]: y\n");
+        let f = find_footnotes(&out);
+        assert_eq!((f.refs.len(), f.defs.len(), f.inline.len()), (1, 1, 0));
     }
 
     // spec: EDIT-050

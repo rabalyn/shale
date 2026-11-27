@@ -164,6 +164,15 @@ fn nothing_in_code_is_changed() {
 
 // ---------------------------------------------------------------- DOCX-002: the arguments
 
+// spec: EDIT-167, DOCX-004
+#[test]
+fn edit_167_an_inline_footnote_is_a_word_footnote() {
+    let md = crate::markdown::export_prep::prepare_for_export("Claim^[The inline source] and B[^1].\n\n[^1]: Named\n");
+    let Some(m) = word(&md, false) else { return };
+    assert_eq!(m.document.matches("<w:footnoteReference").count(), 2, "{}", m.document);
+    assert!(!text_of(&m.document).contains("^["), "{}", text_of(&m.document));
+}
+
 // spec: DOCX-002
 #[test]
 fn pandoc_is_started_with_an_argument_list_for_the_note_the_filter_the_folder_and_the_reference() {

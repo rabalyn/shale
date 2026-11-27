@@ -133,7 +133,8 @@ section of Settings → Keybindings that holds them.
 - **Footnotes, underline, sub and superscript.** A footnote reference `[^1]` with a definition
   `[^1]: text` (continuation lines indented by four spaces or a tab) is a small raised label in the
   link colour, the definition shows its label raised and its text a little smaller; in the reading
-  view a click on a reference jumps to its definition and back. `<u>text</u>` underlines,
+  view a click on a reference jumps to its definition and back. A footnote written in place, `^[text]`, is
+  numbered with them and shown in the editor, the reading view, the PDF, the LaTeX, the site and the Word export (EDIT-167). `<u>text</u>` underlines,
   `<sub>…</sub>` lowers and `<sup>…</sup>` raises, and `<br>` in a table cell starts a new line.
   All of it shows in the Markdown preview, the reading view, the outline, table cells and the PDF
   export (a reference links to its definition) and is what pandoc writes for a Word document.
