@@ -19,6 +19,8 @@ pub const QUARANTINE: &str = "quarantine";
 /// The files a clip made, vault-relative.
 #[derive(Debug, PartialEq, Eq)]
 pub struct Written {
+    /// The vault folder the files are in.
+    pub root: PathBuf,
     pub note: PathBuf,
     pub images: Vec<PathBuf>,
 }
@@ -151,7 +153,7 @@ pub fn write_clip(root: &Path, folder: &str, clip: &Clip, now: i64) -> Result<Wr
     loop {
         let name = if n == 1 { format!("{stem}.md") } else { format!("{stem} {n}.md") };
         match crate::fsutil::create_new(&dir.join(&name), text.as_bytes()) {
-            Ok(()) => return Ok(Written { note: folder.as_path().join(name), images }),
+            Ok(()) => return Ok(Written { root: root.to_path_buf(), note: folder.as_path().join(name), images }),
             Err(e) if e.kind() == io::ErrorKind::AlreadyExists => n += 1,
             Err(e) => return Err(e.into()),
         }
