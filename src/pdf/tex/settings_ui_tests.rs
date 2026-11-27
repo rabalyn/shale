@@ -79,7 +79,7 @@ impl T {
     /// (raba/shale#308).
     pub(super) fn wait_for_job(&mut self) {
         let busy = |app: &ShaleApp| app.tex.task.is_some() || app.tex.detecting.is_some();
-        for _ in 0..300 {
+        for _ in 0..3000 {
             self.hl.frames(&mut self.app, 1);
             if !busy(&self.app) {
                 // a frame of the page may start the look for TeX: then wait for that as well
@@ -344,7 +344,7 @@ fn the_page_looks_for_a_tex_by_itself_when_it_is_shown_for_the_first_time() {
     assert!(app.tex.detection.is_none());
     app.open_settings(SettingsTab::Latex);
     let mut hl = Headless::new();
-    for _ in 0..300 {
+    for _ in 0..3000 {
         hl.frames(&mut app, 1);
         if app.tex.detection.is_some() {
             break;

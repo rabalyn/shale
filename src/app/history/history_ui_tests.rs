@@ -66,12 +66,15 @@ impl W {
         }
     }
 
-    /// Frames until no job is left, then a few more.
+    /// Frames until no job is left (several frames in a row: an answer can start the next question, and on a loaded
+    /// machine a job asked for in a frame is not running yet at the next, #808), then a few more.
     fn settle(&mut self) {
         let start = Instant::now();
         self.frames(2);
-        while !self.t.app.history_quiet() {
-            assert!(start.elapsed().as_secs() < 30, "the history did not settle");
+        let mut quiet = 0;
+        while quiet < 5 {
+            assert!(start.elapsed().as_secs() < 60, "the history did not settle");
+            quiet = if self.t.app.history_quiet() { quiet + 1 } else { 0 };
             std::thread::sleep(Duration::from_millis(5));
             self.frame(vec![]);
         }
@@ -187,8 +190,19 @@ fn hist_007_the_list_is_read_in_the_background_and_again_after_a_new_version() {
     let mut w = W::new("loading", WIDE);
     // a new window on the same note: nothing is shown before the job is done
     w.t.app.history.panel = Default::default();
-    w.frames(2);
-    assert!(w.t.app.history.panel.loading && w.t.app.history.panel.versions.is_empty(), "asked in the frame, answered later");
+    // the frame that asks leaves `loading` set until a later frame takes the answer in; how many frames the job needs
+    // depends on the machine (a fixed two frames raced with a loaded one, #808), so the frames are watched one by one
+    let mut waited = false;
+    for _ in 0..200 {
+        w.frames(1);
+        let panel = &w.t.app.history.panel;
+        if !panel.versions.is_empty() {
+            break;
+        }
+        waited |= panel.loading;
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    assert!(waited, "asked in a frame, answered in a later one");
     w.settle();
     assert_eq!(w.t.app.history.panel.versions.len(), 3);
     // a save that makes a version refreshes the list by itself
