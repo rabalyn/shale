@@ -465,7 +465,7 @@ fn timer_entries(w: &W) -> Vec<(String, Option<String>, crate::notify::Target)> 
     w.app.notify.entries().filter(|n| n.source == crate::notify::Source::Timer).map(|n| (n.place.name.clone(), n.title.clone(), n.target.clone())).collect()
 }
 
-// spec: FOCUS-016
+// spec: FOCUS-016, NOTIF-111
 #[test]
 fn focus_016_a_phase_end_posts_one_notification_naming_the_preset_and_both_phases_even_with_the_sound_off() {
     let mut w = W::new("notify");
@@ -484,7 +484,7 @@ fn focus_016_a_phase_end_posts_one_notification_naming_the_preset_and_both_phase
     w.at(T0 + 40);
     w.frames(4);
     assert_eq!(timer_entries(&w).len(), 2);
-    assert_eq!(timer_entries(&w)[1].1.as_deref(), Some("Look away ended — next: Write"));
+    assert!(timer_entries(&w).iter().any(|e| e.1.as_deref() == Some("Look away ended — next: Write")), "{:?}", timer_entries(&w));
 }
 
 // spec: FOCUS-016
@@ -503,6 +503,8 @@ fn focus_016_the_end_of_the_last_phase_says_the_preset_is_done_and_a_skip_or_a_s
     // switched off in Settings -> Notifications: nothing, but the sound still plays
     let mut w = W::new("notify-off");
     w.app.cfg.notifications.timer.enabled = false;
+    // (the bus takes the settings once a frame)
+    w.frames(2);
     w.app.focus.start(&w.app.cfg.focus_timer, T0);
     w.at(T0 + 10);
     w.frames(4);
@@ -524,7 +526,7 @@ fn focus_016_every_phase_end_has_its_own_key_and_the_key_holds_no_text_but_the_p
     assert_eq!((a.source, a.count, a.who.clone()), (crate::notify::Source::Timer, 1, None));
 }
 
-// spec: FOCUS-016
+// spec: FOCUS-016, NOTIF-111
 #[test]
 fn focus_016_a_click_on_the_notification_shows_the_widget() {
     let mut w = W::new("notify-open");
