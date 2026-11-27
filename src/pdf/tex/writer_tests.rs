@@ -959,6 +959,19 @@ fn tex_042_a_quote_has_the_bar_and_a_note_with_print_properties_the_plain_indent
     assert!(body_of(&paper.tex).contains("\\begin{quote}\nquoted\n\\end{quote}"), "{}", paper.tex);
 }
 
+// spec: LINK-019
+#[test]
+fn link_019_the_latex_export_writes_out_an_embedded_note_and_the_block_ids_of_the_host_keep_their_places() {
+    let host = "## S\n\n![[Other#Part B]]\n\nTarget paragraph ^tp\n\nSee [[Plan#^tp]].\n";
+    let other = "# Top\n\n## Part B\nbeta line one\n\nbeta two\n";
+    let t = doc_with(host, "pub", &ExportOptions::for_note(), &[("author", "Ada")], &[("Other.md", other.as_bytes())]).unwrap().tex;
+    let b = body_of(&t);
+    assert!(b.contains("beta line one") && b.contains("beta two") && !b.contains("![["), "{b}");
+    // the anchor is where the paragraph is, after the lines the embed added
+    let (two, anchor, para) = (b.find("beta two").unwrap(), b.find("\\shaleanchor{shale-b-tp}").unwrap_or_else(|| panic!("{b}")), b.find("Target paragraph").unwrap());
+    assert!(two < anchor && anchor < para, "{b}");
+}
+
 // spec: TEX-068
 #[test]
 fn tex_068_a_callout_is_a_box_of_the_style_of_its_type_with_its_title_and_a_nested_one_a_box_in_it() {

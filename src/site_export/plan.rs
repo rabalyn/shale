@@ -155,7 +155,9 @@ pub fn build(vault: &Vault) -> Result<Export, String> {
     for rel in &published {
         // the comments are gone, a carousel of images shows every image, with its caption (SITE-085, SITE-083)
         // (a block that has an ID gets an anchor where the marker was, LINK-009)
-        let prepared = markdown::export_prep::prepare_with_block_marks(text_of(rel), &|id| format!("<a id=\"{}\"></a>", anchor::block_id(id)));
+        // the embedded notes are written out first (LINK-019, #766)
+        let embedded = markdown::export_embeds::expand(vault, rel, text_of(rel));
+        let prepared = markdown::export_prep::prepare_with_block_marks(&embedded, &|id| format!("<a id=\"{}\"></a>", anchor::block_id(id)));
         let text = &*prepared;
         let place = &layout.notes[rel];
         let lastmod = crate::note_props::modified(text, secs(vault.file(rel).and_then(|f| f.modified))).map(crate::note_props::format_timestamp);

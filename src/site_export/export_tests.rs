@@ -583,6 +583,16 @@ fn site_086_a_callout_is_the_html_of_obsidian_publish_with_its_body_as_markdown_
     assert!(css.contains("data-callout=\"tldr\"") && css.contains("--callout-bar") && css.contains("prefers-color-scheme: dark"), "the default stylesheet colours each type and word");
 }
 
+// spec: LINK-019
+#[test]
+fn link_019_a_page_has_the_text_of_the_notes_it_embeds_and_not_the_embed_line() {
+    let f = Fixture::with("l019", "\"all_notes\": true", &[("N.md", "Intro\n\n![[Other#Part B]]\n\nTarget ^tp\n"), ("Other.md", "# Top\n\n## Part B\nbeta **bold**\n")]);
+    let e = f.export();
+    let b = body(&page(&e, "n.md"));
+    assert!(b.contains("## Part B\nbeta **bold**") && !b.contains("![[") && b.contains("Intro"), "{b}");
+    assert!(b.contains("<a id=\"") && b.find("beta").unwrap() < b.find("<a id=\"").unwrap(), "the block anchor stands after the embedded lines: {b}");
+}
+
 // spec: SITE-035, SITE-034
 #[test]
 fn site_035_audio_video_and_pdf_embeds_show_a_player_and_a_link_is_a_link() {

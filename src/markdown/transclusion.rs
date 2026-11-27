@@ -23,6 +23,12 @@ pub fn excerpt(text: &str, part: Option<&str>) -> Option<String> {
     Some(blocks::strip(&joined).trim_matches('\n').to_string())
 }
 
+/// Whether an embed of `target` is a note and not a file: no extension, or `.md`.
+pub fn names_a_note(target: &str) -> bool {
+    let t = target.trim();
+    t.is_empty() || t.ends_with(".md") || !std::path::Path::new(t).file_name().is_some_and(|n| n.to_string_lossy().contains('.'))
+}
+
 pub(super) fn is_item(line: &str) -> bool {
     let t = line.trim_start();
     let digits = t.chars().take_while(char::is_ascii_digit).count();

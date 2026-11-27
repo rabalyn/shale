@@ -205,7 +205,9 @@ impl Job {
     /// The export of `text`, the text of the note `rel` as the window has it. `original`: the template, as [`original_of`] gives it; `toc_break`: a page break after the table of contents.
     pub fn new(pandoc: PathBuf, vault: &Vault, rel: &Path, text: &str, original: Option<&Path>, toc: bool, toc_break: bool) -> Job {
         // the comments are gone, a carousel of images shows every image, with its caption (DOCX-020, DOCX-018)
-        let text = &*crate::markdown::export_prep::prepare_for_export(text);
+        // the embedded notes are written out first (LINK-019, #766)
+        let embedded = crate::markdown::export_embeds::expand(vault, rel, text);
+        let text = &*crate::markdown::export_prep::prepare_for_export(&embedded);
         let thesis = thesis::prepare(vault, rel, text);
         let svg_tex = |target: &str| {
             let abs = crate::math::svg::is_svg_target(target).then(|| vault.resolve(target, Some(rel)).map(|p| vault.abs(&p))).flatten()?;

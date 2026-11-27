@@ -1736,9 +1736,11 @@ fn embed(ui: &mut Ui, vault: &Vault, (target, abs, outside): (&Path, &Path, Opti
                 }
             }
             FileKind::Note => {
-                let text = vault.notes.get(target).map(|n| n.text.clone()).unwrap_or_default();
-                let preview: String = text.lines().take(12).collect::<Vec<_>>().join("\n");
-                ui.label(egui::RichText::new(preview).size(base * 0.95).color(theme::palette().text));
+                // a note on a slide of a carousel: its name, which opens it (a note embedded on a line of its own is drawn by `transclude`, LINK-019)
+                let name = vault.file(target).map(|f| f.display_name()).unwrap_or_default();
+                if crate::clickable::clickable(ui, egui::Label::new(egui::RichText::new(name).size(base * 0.95).color(theme::palette().link))).on_hover_text("Open the note").clicked() {
+                    *out = Some(open());
+                }
             }
             FileKind::Other if crate::pdf::view::is_pdf(target) => {
                 let w = ui.available_width();

@@ -1,0 +1,80 @@
+//! Embedded notes in the exports (LINK-019, #766): the text the exports start from, and each export.
+
+use super::export_embeds::expand;
+use crate::vault::Vault;
+use std::path::Path;
+
+const OTHER: &str = "---\ntitle: x\n---\n# Top\nintro ^i1\n\n## Part A\nalpha line\n\n## Part B\nbeta\n";
+
+fn vault(tag: &str, notes: &[(&str, &str)]) -> (Vault, test_dir::TestDir) {
+    let d = test_dir::TestDir::new(tag);
+    for (n, t) in notes {
+        std::fs::write(d.join(n), t).unwrap();
+    }
+    (Vault::open(&d).unwrap(), d)
+}
+
+// spec: LINK-019
+#[test]
+fn link_019_an_export_writes_out_the_note_its_section_or_its_block_where_the_embed_stands() {
+    let host = "before\n\n![[Other]]\n\n![[Other#Part B]]\n\n![[Other#^i1]]\n\nafter\n";
+    let (v, _d) = vault("embeds-expand", &[("Other.md", OTHER), ("Host.md", host)]);
+    let out = expand(&v, Path::new("Host.md"), host);
+    assert_eq!(out, "before\n\n\n# Top\nintro\n\n## Part A\nalpha line\n\n## Part B\nbeta\n\n\n\n## Part B\nbeta\n\n\n\nintro\n\n\nafter\n");
+    assert!(!out.contains("![[") && !out.contains("title: x") && !out.contains("^i1"), "no embed, no properties, no marker: {out}");
+    // a text with no embed of a note is the same text, and not copied
+    assert!(matches!(expand(&v, Path::new("Host.md"), "plain ![[pic.png]] text\n"), std::borrow::Cow::Borrowed(_)));
+}
+
+// spec: LINK-019
+#[test]
+fn link_019_a_picture_an_embed_in_a_line_and_one_in_code_stay_as_they_were() {
+    let host = "![[pic.png]]\n\ntext ![[Other]] more\n\n```\n![[Other]]\n```\n\n> ![[Other]]\n";
+    let (v, _d) = vault("embeds-stay", &[("Other.md", OTHER), ("pic.png", "png"), ("Host.md", host)]);
+    assert_eq!(expand(&v, Path::new("Host.md"), host), host);
+}
+
+// spec: LINK-019
+#[test]
+fn link_019_embeds_nest_three_levels_and_a_note_that_embeds_itself_or_is_too_deep_is_a_line_of_words() {
+    let notes = [
+        ("A.md", "a-text\n\n![[B]]\n"),
+        ("B.md", "b-text\n\n![[C]]\n"),
+        ("C.md", "c-text\n\n![[D]]\n"),
+        ("D.md", "d-text\n\n![[E]]\n"),
+        ("E.md", "e-text\n"),
+        ("Loop.md", "loop-text\n\n![[Host]]\n"),
+        ("Host.md", "![[A]]\n\n![[Host]]\n\n![[Loop]]\n\n![[Gone]]\n\n![[A#Nope]]\n\n![[A#^nope]]\n"),
+    ];
+    let (v, _d) = vault("embeds-nest", &notes);
+    let out = expand(&v, Path::new("Host.md"), notes[6].1).into_owned();
+    for w in ["a-text", "b-text", "c-text"] {
+        assert!(out.contains(w), "{w}: {out}");
+    }
+    assert!(out.contains("*“E” is nested too deep*") || out.contains("*“D” is nested too deep*"), "the fourth level: {out}");
+    assert!(out.contains("*“Host” embeds itself*"), "{out}");
+    assert!(out.contains("loop-text"), "a note that embeds the host is written until it does: {out}");
+    assert!(out.contains("*Note “Gone” does not exist*") && out.contains("*No heading “Nope” in “A”*") && out.contains("*No block “^nope” in “A”*"), "{out}");
+    assert!(!out.contains("e-text"), "{out}");
+}
+
+// spec: LINK-019, PDF-043
+#[test]
+fn link_019_the_built_in_pdf_prints_the_embedded_note() {
+    let host = "Host intro\n\n![[Other#Part B]]\n";
+    let (v, _d) = vault("embeds-pdf", &[("Other.md", OTHER), ("Host.md", host)]);
+    let bytes = crate::pdf::export::export_note(&v, Path::new("Host.md"), host, &crate::pdf::export::ExportOptions::for_note()).unwrap();
+    let all = crate::pdf::export::tests::contents(&bytes);
+    let hex = crate::pdf::export::tests::hex;
+    assert!(all.contains(&hex("beta")) && all.contains(&hex("Host")), "the section is in the PDF");
+    assert!(!all.contains(&hex("![[")), "the embed line is not printed");
+}
+
+// spec: LINK-019
+#[test]
+fn link_019_the_word_file_has_the_embedded_note_in_the_text_pandoc_reads() {
+    let host = "Host intro\n\n![[Other#Part B]]\n";
+    let (v, _d) = vault("embeds-docx", &[("Other.md", OTHER), ("Host.md", host)]);
+    let job = crate::docx_export::Job::new(std::path::PathBuf::from("pandoc"), &v, Path::new("Host.md"), host, None, false, true);
+    assert!(job.text.contains("## Part B\nbeta") && !job.text.contains("![["), "{}", job.text);
+}

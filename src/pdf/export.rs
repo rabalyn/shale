@@ -1954,7 +1954,9 @@ pub fn export_note_until(vault: &Vault, rel: &Path, text: &str, opts: &ExportOpt
 
 fn export_note_in_shale(vault: &Vault, rel: &Path, text: &str, opts: &ExportOptions, cancel: Option<&Cancel>) -> Result<Made, String> {
     // the comments are gone, a carousel of images shows every image, with its caption (PDF-043, PDF-040)
-    let flat = markdown::export_prep::prepare_for_export(text);
+    // the embedded notes are written out first (LINK-019, #766), then the comments are gone, a carousel of images shows every image, with its caption
+    let embedded = markdown::export_embeds::expand(vault, rel, text);
+    let flat = markdown::export_prep::prepare_for_export(&embedded);
     // the classes of the headings (`{.abstract}`, PDF-033) are not text: the headings that have one are numbered otherwise
     let (stripped, classes) = markdown::labels::strip_heading_classes(&flat);
     let text = stripped.as_str();
