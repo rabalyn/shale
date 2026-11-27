@@ -1390,11 +1390,14 @@ key or a passphrase, never looks a key up on the network by itself, and tells yo
   the right sidebar like Mail and Feeds) (CHAT-104).
 - The real account's rooms, spaces (with their rooms), direct messages and timelines come from the Matrix server
   by sync, read-only: no message, reaction, read receipt or typing notice is sent (CHAT-100, CHAT-150).
-- The **Chat** tab shows one room: its name, topic and "Encrypted", the connection ("Up to
-  date", "Sync problem: …") and what the device still needs ("This device is not verified"). Without a
-  room it lists the rooms of every account: spaces with their rooms, then direct messages, then the
-  other rooms, with unread counts. The sidebar pane has the same tree; Shift or middle click opens a
-  room in a tab of its own (CHAT-109, CHAT-110).
+- The **Chat** view is laid out like a chat app: the rooms of every account on the left (spaces with their
+  rooms, then direct messages, then the other rooms, with unread counts; a resizable panel that scrolls), the
+  chosen room on the right with its name, topic and "Encrypted", the connection ("Up to date", "Sync problem: …")
+  and what the device still needs ("This device is not verified"). A click on a room shows it in the same tab;
+  Shift or middle click opens a tab of its own. A **filter** field above the list narrows the rooms by name
+  (upper and lower case and accents do not matter; a space with a matching room stays; Escape clears it; `/`
+  focuses it). The sidebar pane has the same list and filter and opens the room in the chat view
+  (CHAT-109, CHAT-110, CHAT-160, CHAT-162).
 - A **timeline** has a divider per day, and per message the sender, time and text (links open in the
   browser), **replies** with the quoted message, "(edited)", "Message deleted", reactions with their
   counts (who reacted on hover), emotes, notices, short lines for joins and room changes, and
@@ -1407,7 +1410,8 @@ key or a passphrase, never looks a key up on the network by itself, and tells yo
   to the server: the chat is read-only (CHAT-100, CHAT-107). Formatted messages keep bold, italic, code and code blocks (SOC-080).
 - **Saving chats into the vault** (CHAT-400 … CHAT-416): the right-click menu of a message has **Save to vault**,
   **Save thread to vault**, **Save … to vault** (a file, into `z_media/`) and **Select from here** / **Select up to here**
-  (or Shift-click), and a bar above the timeline saves the selected range. Messages become notes (`type: chat-messages`,
+  (or Shift-click), and a bar above the timeline saves the selected range; **Save to vault** on a selected message
+  saves the whole selection (and says "Save only this message" on one outside it, CHAT-161). Messages become notes (`type: chat-messages`,
   `chat-thread`) with the network, account, room, event ids and senders in the front matter, replies quoted and linked,
   reactions summarized, edits as their latest text; a message is written once, saving it again or an overlapping range
   adds only what is new. A room's **⋯** menu has **Archive this room automatically**: one note per room and month,

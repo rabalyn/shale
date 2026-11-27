@@ -1,5 +1,6 @@
-//! The chat tab: the room's header, its timeline (older items load when the top is reached), a
-//! thread beside it, and, before a room is chosen, the room tree (CHAT-106, CHAT-108, CHAT-109).
+//! The chat view: the room list with its filter on the left, and on the right the chosen room's
+//! header, its timeline (older items load when the top is reached) and a thread beside it
+//! (CHAT-106, CHAT-108, CHAT-109, CHAT-160, CHAT-162).
 //! Read-only: there is no composer. Nothing waits: a timeline that has not arrived shows a
 //! spinner, and everything a click asks for is sent to the source after the frame.
 
@@ -31,6 +32,8 @@ pub struct ViewMem {
     scroll: HashMap<(String, TimelineId), (u32, f32)>,
     /// by timeline: the offset to set in the next frame, after older items were put in front
     adjust: HashMap<(String, TimelineId), f32>,
+    /// what is typed in the filter above the rooms (CHAT-160)
+    pub(crate) filter: String,
 }
 
 /// What the tab shows.
@@ -64,9 +67,27 @@ pub fn show(ui: &mut Ui, st: &mut ChatState, entries: &[ChatAccountEntry], tab: 
     st.take_saves(ui.ctx());
     let mut asks = vec![];
     let known = |c: &ChatRef| entries.iter().any(|e| e.id == c.account);
-    match tab.chat.as_ref().filter(|c| known(c)) {
-        Some(chat) if find(&st.accounts, &chat.account).is_some_and(|a| !a.rooms.loaded || a.rooms.get(&chat.room).is_some()) => room_view(ui, st, entries, chat, &mut asks),
-        other => start(ui, st, entries, other.map(|c| c.account.as_str()), &mut asks),
+    let chat = tab.chat.as_ref().filter(|c| known(c));
+    let shown = chat.filter(|c| find(&st.accounts, &c.account).is_some_and(|a| !a.rooms.loaded || a.rooms.get(&c.room).is_some()));
+    if entries.is_empty() {
+        no_account(ui, st, &mut asks);
+    } else {
+        // the room list on the left, the chosen room on the right (CHAT-162)
+        let width = ui.available_width();
+        rooms_panel(ui, st, entries, shown, width, &mut asks);
+        // the thread is a panel of the view, next to the list: the room is what is left of both
+        let side = shown.map(|c| thread_panel(ui, st, c, width));
+        let mut rect = ui.available_rect_before_wrap();
+        // (a panel on the right only moves the cursor's edge, the room must not reach under it)
+        rect.max.x = ui.cursor().max.x.min(rect.max.x);
+        rect.min.x = (rect.min.x + 8.0).min(rect.max.x);
+        ui.scope_builder(egui::UiBuilder::new().max_rect(rect), |ui| {
+            ui.set_clip_rect(rect.intersect(ui.clip_rect()));
+            match (shown, side) {
+                (Some(chat), Some(side)) => room_view(ui, st, entries, chat, &mut asks, side),
+                _ => none_chosen(ui, st, chat),
+            }
+        });
     }
     if let Some((account, typed, then, aui::PromptAsk::Allow)) = aui::prompt(ui.ctx(), st, entries) {
         asks.push(Ask::Consent { account, typed, then });
@@ -74,71 +95,109 @@ pub fn show(ui: &mut Ui, st: &mut ChatState, entries: &[ChatAccountEntry], tab: 
     asks
 }
 
-/// No room chosen (or the room is gone): the accounts' rooms to choose from.
-fn start(ui: &mut Ui, st: &mut ChatState, entries: &[ChatAccountEntry], account: Option<&str>, asks: &mut Vec<Ask>) {
+/// Without an account: it says so and offers to add one.
+fn no_account(ui: &mut Ui, st: &mut ChatState, asks: &mut Vec<Ask>) {
     ui.add_space(24.0);
     ui.vertical_centered(|ui| {
-        ui.set_max_width(520.0);
         ui.heading("Chat");
-        if entries.is_empty() {
-            ui.add_space(8.0);
-            ui.label(muted("No Matrix account yet."));
-            let r = ui.button("Add account…");
-            st.rects.push(("add-account".into(), r.rect));
-            if r.clicked() {
-                asks.push(Ask::Accounts);
-            }
-            return;
+        ui.add_space(8.0);
+        ui.label(muted("No Matrix account yet."));
+        let r = ui.button("Add account…");
+        st.rects.push(("add-account".into(), r.rect));
+        if r.clicked() {
+            asks.push(Ask::Accounts);
         }
-        if account.is_some_and(|a| find(&st.accounts, a).is_some_and(|a| a.rooms.loaded)) {
+    });
+}
+
+/// No room chosen, or the room is gone: the right side says so.
+fn none_chosen(ui: &mut Ui, st: &ChatState, gone: Option<&ChatRef>) {
+    ui.add_space(24.0);
+    ui.vertical_centered(|ui| {
+        ui.heading("Chat");
+        if gone.is_some_and(|c| find(&st.accounts, &c.account).is_some_and(|a| a.rooms.loaded)) {
             ui.label(muted("This room is not in the list any more. Choose another."));
+        } else {
+            ui.label(muted("Choose a room."));
+        }
+    });
+}
+
+/// The rooms of every account, with the filter above (CHAT-160); a click shows the room in this view.
+/// `/` focuses the filter while nothing else has the keyboard.
+fn rooms_panel(ui: &mut Ui, st: &mut ChatState, entries: &[ChatAccountEntry], shown: Option<&ChatRef>, width: f32, asks: &mut Vec<Ask>) {
+    // a quarter of the view, never more than 30 %: the room keeps its width
+    egui::Panel::left("chat-rooms").resizable(true).default_size((width * 0.25).clamp(150.0, 280.0)).size_range(150.0..=(width * 0.3).max(150.0)).show(ui, |ui| {
+        let id = egui::Id::unique("chat-room-filter");
+        if ui.memory(|m| m.focused().is_none()) && ui.input_mut(|i| i.consume_key(egui::Modifiers::NONE, egui::Key::Slash)) {
+            // the key's own text must not land in the field
+            ui.input_mut(|i| i.events.retain(|e| !matches!(e, egui::Event::Text(t) if t == "/")));
+            ui.memory_mut(|m| m.request_focus(id));
         }
         let mut rects = vec![];
-        for e in entries {
-            let Some(a) = find(&st.accounts, &e.id) else { continue };
-            ui.add_space(8.0);
-            ui.label(RichText::new(&e.user_id).strong());
-            sidebar_pane::status(ui, a);
-            if let Some(p) = sidebar_pane::tree(ui, a, None, &mut rects) {
-                asks.push(Ask::Open { chat: p.chat, new_tab: p.new_tab });
+        sidebar_pane::filter_box(ui, id, &mut st.view.filter, "rooms-filter", &mut rects);
+        let filter = st.view.filter.clone();
+        egui::ScrollArea::vertical().id_salt("chat-view-rooms").auto_shrink([false, false]).show(ui, |ui| {
+            for e in entries {
+                let Some(a) = find(&st.accounts, &e.id) else { continue };
+                ui.add_space(8.0);
+                ui.label(RichText::new(&e.user_id).strong());
+                sidebar_pane::status(ui, a);
+                let selected = shown.filter(|c| c.account == e.id).map(|c| c.room.as_str());
+                if let Some(p) = sidebar_pane::tree(ui, a, selected, &filter, &mut rects) {
+                    asks.push(Ask::Open { chat: p.chat, new_tab: p.new_tab });
+                }
             }
-        }
+        });
         st.rects.extend(rects);
     });
 }
 
-fn room_view(ui: &mut Ui, st: &mut ChatState, entries: &[ChatAccountEntry], chat: &ChatRef, asks: &mut Vec<Ask>) {
+/// What the thread's panel found out while it was drawn; the room's drawing adds to it.
+#[derive(Default)]
+struct Side {
+    out: Out,
+    close_thread: bool,
+    want_pages: Vec<TimelineId>,
+}
+
+/// The thread beside the room: a panel of the whole view (drawn before the room's own space, which
+/// is what is left of it), when the room has a thread open.
+fn thread_panel(ui: &mut Ui, st: &mut ChatState, chat: &ChatRef, width: f32) -> Side {
     st.open_room(&chat.account, &chat.room);
+    let mut side = Side::default();
+    let Some(root) = st.open_threads.get(&(chat.account.clone(), chat.room.clone())).cloned() else { return side };
     let no_ids = HashSet::new();
+    let id = TimelineId::thread(&chat.room, &root);
+    // about a third of the view at first, never more than half of it
+    egui::Panel::right("chat-thread").resizable(true).default_size((width * 0.33).clamp(220.0, 420.0)).size_range(200.0..=(width * 0.5).max(200.0)).show(ui, |ui| {
+        ui.horizontal(|ui| {
+            ui.label(RichText::new("Thread").strong());
+            let close = crate::clickable::pointer(ui.small_button("Close"));
+            side.out.rects.push(("thread-close".into(), close.rect));
+            if close.clicked() {
+                side.close_thread = true;
+            }
+        });
+        ui.separator();
+        if let Some(a) = find(&st.accounts, &chat.account) {
+            if timeline(ui, a, &id, &st.media, &mut st.view, &mut side.out, Sel { ids: &no_ids, start: None, in_thread: true }) {
+                side.want_pages.push(id.clone());
+            }
+        }
+    });
+    side
+}
+
+fn room_view(ui: &mut Ui, st: &mut ChatState, entries: &[ChatAccountEntry], chat: &ChatRef, asks: &mut Vec<Ask>, side: Side) {
     let (selected, start) = (super::archive::state::selected_ids(st, chat), st.archive.selection.get(chat).filter(|s| s.to.is_none()).map(|s| s.from.clone()));
     let auto_on = entries.iter().find(|e| e.id == chat.account).is_some_and(|e| super::archive::consent::auto_since(e, &chat.room).is_some());
     let thread = st.open_threads.get(&(chat.account.clone(), chat.room.clone())).cloned();
-    let mut out = Out::default();
-    let mut close_thread = false;
-    let mut want_pages: Vec<TimelineId> = vec![];
-    if let Some(root) = &thread {
-        let id = TimelineId::thread(&chat.room, root);
-        egui::Panel::right("chat-thread").resizable(true).default_size(340.0).size_range(240.0..=640.0).show(ui, |ui| {
-            ui.horizontal(|ui| {
-                ui.label(RichText::new("Thread").strong());
-                let close = crate::clickable::pointer(ui.small_button("Close"));
-                out.rects.push(("thread-close".into(), close.rect));
-                if close.clicked() {
-                    close_thread = true;
-                }
-            });
-            ui.separator();
-            if let Some(a) = find(&st.accounts, &chat.account) {
-                if timeline(ui, a, &id, &st.media, &mut st.view, &mut out, Sel { ids: &no_ids, start: None, in_thread: true }) {
-                    want_pages.push(id.clone());
-                }
-            }
-        });
-    }
+    let Side { mut out, close_thread, mut want_pages } = side;
     let id = TimelineId::room(&chat.room);
     if let Some(a) = find(&st.accounts, &chat.account) {
         if let Some(r) = a.rooms.get(&chat.room) {
-            ui.horizontal(|ui| {
+            ui.horizontal_wrapped(|ui| {
                 ui.label(RichText::new(&r.name).size(18.0).strong());
                 if r.encrypted {
                     ui.label(RichText::new("Encrypted").size(12.0).color(theme::palette().faint)).on_hover_text("End-to-end encrypted");
@@ -223,6 +282,11 @@ fn room_view(ui: &mut Ui, st: &mut ChatState, entries: &[ChatAccountEntry], chat
                     st.archive.selection.insert(chat.clone(), Select { from: id, to: None });
                 }
             },
+            aui::Act::SaveSelection => {
+                if let Some(Select { from, to: Some(to) }) = st.archive.selection.get(chat).cloned() {
+                    asks.push(Ask::Archive(request(What::Range { from, to }, false)));
+                }
+            }
             aui::Act::Save { event, in_thread } => asks.push(Ask::Archive(request(What::Range { from: event.clone(), to: event }, in_thread))),
             aui::Act::Attachment { event, in_thread } => asks.push(Ask::Archive(request(What::Attachment { event }, in_thread))),
             aui::Act::Thread { root } => asks.push(Ask::Archive(request(What::Thread { root }, false))),

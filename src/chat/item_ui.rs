@@ -165,8 +165,8 @@ fn message(ui: &mut Ui, e: &EventItem, cx: &mut Cx) {
     if resp.container_clicked() && ui.input(|i| i.modifiers.shift) && !cx.in_thread {
         cx.out.archive.push(super::archive::ui::Act::Extend(e.event_id.clone()));
     }
-    let (start, in_thread) = (cx.start, cx.in_thread);
-    resp.container_context_menu(|ui| super::archive::ui::message_menu(ui, e, in_thread, start, &mut cx.out.archive, &mut cx.out.rects));
+    let (start, in_thread, selected) = (cx.start, cx.in_thread, cx.selected);
+    resp.container_context_menu(|ui| super::archive::ui::message_menu(ui, e, in_thread, start, selected, &mut cx.out.archive, &mut cx.out.rects));
     cx.out.rects.push((format!("item:{}", e.event_id), Rect::from_min_max(egui::pos2(ui.min_rect().left(), top), egui::pos2(ui.min_rect().right(), ui.cursor().min.y))));
 }
 
@@ -238,7 +238,8 @@ fn picture(ui: &mut Ui, cx: &mut Cx, a: &Attachment) {
     let pal = theme::palette();
     let key = a.thumbnail.clone().unwrap_or_else(|| a.source.clone());
     let (w, h) = if a.width > 0 && a.height > 0 { (a.width as f32, a.height as f32) } else { (PIC_W, PIC_H * 0.6) };
-    let scale = (PIC_W / w).min(PIC_H / h).min(1.0);
+    // (also no wider than the column it is in: a narrow window or a thread beside the room, CHAT-162)
+    let scale = (PIC_W / w).min(PIC_H / h).min(ui.available_width().max(40.0) / w).min(1.0);
     let size = Vec2::new(w * scale, h * scale);
     match cx.media(&key) {
         MediaState::Ready => match cx.media.texture(ui.ctx(), cx.account, &key) {

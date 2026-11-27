@@ -183,7 +183,7 @@ fn chat_403_a_selected_range_is_saved_from_the_bar_and_the_note_opens_from_the_l
     let (a, b) = (s.event("Release plan"), s.event("Standup"));
     s.app.chat.archive.selection.insert(s.chat.clone(), crate::chat::archive::state::Select { from: a.clone(), to: Some(b.clone()) });
     // the window draws the room: the bar, then a click on Save to vault
-    let size = Vec2::new(1100.0, 4000.0);
+    let size = Vec2::new(1700.0, 4000.0); // wide: the room list takes a quarter of the width (CHAT-162)
     let mut t = 0.0;
     let chat = s.chat.clone();
     let mut run = |s: &mut Setup, events: Vec<Event>| {
