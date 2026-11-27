@@ -208,7 +208,7 @@ check tag (`.github/workflows/main-check.yml`). To try an unreleased
 version, build it from source (below).
 
 Each download has a `.sha256` file next to it; to check the download, put both files in one folder and run
-`sha256sum -c shale-<version>-linux-x86_64.tar.gz.sha256` (the same for `shale-userguide-<version>.zip` and `shale-userguide-<version>.pdf`).
+`sha256sum -c shale-<version>-linux-x86_64.tar.gz.sha256` (the same for `shale-userguide-<version>.zip`, `shale-userguide-<version>.pdf` and the two `shale-web-clipper-<version>-*.zip` packages of the browser extension).
 On macOS use `shasum -a 256 -c shale-<version>-macos-arm64.dmg.sha256`; on Windows run
 `certutil -hashfile shale-<version>-windows-x86_64.zip SHA256` (or PowerShell `Get-FileHash`) and compare the hash with the
 one in the `.sha256` file.

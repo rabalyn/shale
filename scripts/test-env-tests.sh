@@ -147,6 +147,8 @@ suites_case "the vault code" "smb_fuse_env" src/vault.rs
 suites_case "the Samba environment" "smb_fuse_env" tests/smb-env/smb-env.sh
 suites_case "the extension" "extension_env" extension/background.js
 suites_case "the extension's test environment" "extension_env" tests/ext-env/lib.mjs
+suites_case "the script that makes the signed CRX" "extension_env" scripts/extension-crx.mjs
+suites_case "the pack script needs no suite (its Rust test runs anyway)" "" scripts/extension-pack.sh
 suites_case "the NFS environment needs none (kernel mount, by hand)" "" tests/nfs-env/nfs-env.sh
 suites_case "the CI workflow runs all five" "$ALL" .forgejo/workflows/ci.yml
 suites_case "env-tests.sh itself runs all five" "$ALL" .forgejo/scripts/env-tests.sh
