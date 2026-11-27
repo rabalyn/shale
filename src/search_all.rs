@@ -30,12 +30,14 @@ use std::time::{Duration, Instant};
 
 pub mod deps;
 pub mod matcher;
+pub mod obsidian;
 pub mod query;
 mod snapshot;
+pub mod structure;
 pub mod worker;
 
 use matcher::{Budget, Run, Stop};
-use query::{Checked, Expr, Term, TermKind};
+use query::{Checked, Expr, Needle, Term, TermKind};
 pub use snapshot::{SnapCache, Snapshot};
 pub use worker::{Lease, Request, SearchWorker, Slot};
 
@@ -218,7 +220,7 @@ pub fn note_hits(vault: &Vault, query: &Query) -> Vec<Hit> {
 /// NOT. The scan ends at the next line once `run` says stop, the flag of a newer query
 /// (QUERY-017) or the budget (QUERY-010); what it found so far is returned and `run.stopped` says why.
 pub fn scan_notes(notes: &Snapshot, query: &Query, expr: &Expr, run: &mut Run) -> Vec<Hit> {
-    let texts = expr.positive_texts();
+    let texts = expr.needles();
     // one text term alone: a note matches when a line or its name does, which is what its hits are
     // looked for with anyway, so the note is read once, not once to match and once for its hits
     let only_text = matches!(expr, Expr::Term(Term { kind: TermKind::Text(_), .. }));
@@ -244,7 +246,7 @@ pub fn scan_notes(notes: &Snapshot, query: &Query, expr: &Expr, run: &mut Run) -
 /// The hits of one note that matches: the lines of its text terms, else its name when a text
 /// term matches it, else the note itself. With `unmatched` it is not known yet that the note
 /// matches: when neither a line nor its name has the text, it has no hit.
-fn note_lines(s: &snapshot::SnapNote, texts: &[&str], query: &Query, run: &mut Run, out: &mut Vec<Hit>, unmatched: bool) -> Result<(), Stop> {
+fn note_lines(s: &snapshot::SnapNote, texts: &[Needle], query: &Query, run: &mut Run, out: &mut Vec<Hit>, unmatched: bool) -> Result<(), Stop> {
     let f = &s.file;
     let name = f.display_name();
     let before = out.len();
@@ -253,7 +255,7 @@ fn note_lines(s: &snapshot::SnapNote, texts: &[&str], query: &Query, run: &mut R
             let mut found = None;
             for pat in texts {
                 if found.is_none() {
-                    found = run.find(line, pat)?;
+                    found = run.find_needle(line, *pat)?;
                 }
             }
             if let Some(found) = found {
@@ -273,7 +275,7 @@ fn note_lines(s: &snapshot::SnapNote, texts: &[&str], query: &Query, run: &mut R
         let mut found = None;
         for pat in texts {
             if found.is_none() {
-                found = run.find(&name, pat)?;
+                found = run.find_needle(&name, *pat)?;
             }
         }
         let open = Action::Open { rel: f.rel.clone(), new_tab: false };
@@ -290,13 +292,13 @@ fn note_lines(s: &snapshot::SnapNote, texts: &[&str], query: &Query, run: &mut R
 /// marked), and under it the notes that embed it, each at the line of the embed (at most
 /// `query.note_lines`). A click on the file opens it as a formula, a click on a note opens the note
 /// at the embed. An SVG that no note embeds is the file alone.
-fn formula_hits(s: &snapshot::SnapNote, formula: &crate::math::svg::FormulaSvg, texts: &[&str], query: &Query, run: &mut Run, out: &mut Vec<Hit>) -> Result<(), Stop> {
+fn formula_hits(s: &snapshot::SnapNote, formula: &crate::math::svg::FormulaSvg, texts: &[Needle], query: &Query, run: &mut Run, out: &mut Vec<Hit>) -> Result<(), Stop> {
     let name = s.file.display_name();
     let mut found = None;
     for (i, line) in formula.tex.lines().enumerate() {
         for pat in texts {
             if found.is_none() {
-                found = run.find(line, pat)?.map(|r| (i, r));
+                found = run.find_needle(line, *pat)?.map(|r| (i, r));
             }
         }
     }
@@ -404,6 +406,13 @@ fn foreign_text(checked: &Checked, expr: &Expr, fields: &[(&str, &str)]) -> Resu
             TermKind::Blocking => return Err("blocking".into()),
             TermKind::Orphan => return Err("orphan".into()),
             TermKind::NoBacklinks => return Err("no-backlinks".into()),
+            TermKind::File(_) => return Err("file:".into()),
+            TermKind::Regex { .. } => return Err("/regular expression/".into()),
+            TermKind::Case(_) => return Err("match-case:".into()),
+            TermKind::Has(_) | TermKind::Empty(_) => return Err("[property]".into()),
+            TermKind::Compare { key, .. } => return Err(format!("{key}:")),
+            TermKind::Within { part, .. } => return Err(format!("{}:", crate::search_all::query::part_word(*part))),
+            TermKind::Task { .. } => return Err("task:".into()),
         }
         parts.push(checked.source(term));
     }

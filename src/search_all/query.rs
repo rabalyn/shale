@@ -18,8 +18,15 @@
 
 use crate::calendar::time::parse_ymd;
 use crate::search_sources::{Prefixes, Selection};
+pub use super::obsidian::from_obsidian;
 use std::ops::Range;
 
+/// A regular expression has at most this many characters (QUERY-042, QUERY-009).
+pub const MAX_REGEX_CHARS: usize = 200;
+/// The compiled size a regular expression may have (QUERY-042): what the find bar allows too.
+const REGEX_SIZE_LIMIT: usize = 256 * 1024;
+/// A `line:`, `block:` or `section:` has at most this many words.
+pub const MAX_GROUP_WORDS: usize = 8;
 /// A query has at most this many characters (QUERY-009).
 pub const MAX_QUERY_CHARS: usize = 500;
 /// A query has at most this many terms.
@@ -69,6 +76,87 @@ pub enum Due {
     Is(Cmp, Day),
 }
 
+/// A compiled regular expression of a query (QUERY-042). Two are equal when their source and case are.
+#[derive(Clone, Debug)]
+pub struct Re {
+    pub re: regex::Regex,
+    pub case: bool,
+}
+
+impl PartialEq for Re {
+    fn eq(&self, other: &Re) -> bool {
+        self.re.as_str() == other.re.as_str() && self.case == other.case
+    }
+}
+
+impl Re {
+    /// Compile `src` (the text between the slashes) within the limits (QUERY-042); the case of the
+    /// letters is ignored unless `case`.
+    fn new(src: &str, case: bool) -> Result<Re, String> {
+        if src.is_empty() {
+            return Err("the regular expression is empty".into());
+        }
+        if src.chars().count() > MAX_REGEX_CHARS {
+            return Err(format!("a regular expression has at most {MAX_REGEX_CHARS} characters"));
+        }
+        let re = regex::RegexBuilder::new(src).case_insensitive(!case).size_limit(REGEX_SIZE_LIMIT).dfa_size_limit(REGEX_SIZE_LIMIT).build().map_err(|e| {
+            // (the engine's reason, its first line: the rest repeats the pattern)
+            let reason = e.to_string();
+            let last = reason.lines().rev().find(|l| l.trim_start().starts_with("error:")).map(|l| l.trim_start().trim_start_matches("error:").trim().to_string());
+            format!("the regular expression is not valid: {}", last.unwrap_or_else(|| reason.lines().next().unwrap_or("").to_string()))
+        })?;
+        Ok(Re { re, case })
+    }
+}
+
+/// What a regular expression is matched against (QUERY-042).
+#[derive(Clone, Debug, PartialEq)]
+pub enum ReTarget {
+    /// the lines of the note and its name
+    Text,
+    /// the path of the note, with `/`
+    Path,
+    /// the file name, without its extension
+    File,
+    /// a value of the front matter property (the lower-case key)
+    Prop(String),
+}
+
+/// How `prop:>5` compares (QUERY-043).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Op {
+    Ne,
+    Lt,
+    Le,
+    Gt,
+    Ge,
+}
+
+/// The part of a note `line:`, `block:` and `section:` look in (QUERY-041).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Part {
+    Line,
+    Block,
+    Section,
+}
+
+/// The word that names a part in a query.
+pub fn part_word(part: Part) -> &'static str {
+    match part {
+        Part::Line => "line",
+        Part::Block => "block",
+        Part::Section => "section",
+    }
+}
+
+/// Which task lines `task:` takes (QUERY-041).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum TaskState {
+    Any,
+    Todo,
+    Done,
+}
+
 /// One thing a query looks for (QUERY-002).
 #[derive(Clone, Debug, PartialEq)]
 pub enum TermKind {
@@ -92,6 +180,41 @@ pub enum TermKind {
     Orphan,
     /// no other note links to it (QUERY-031)
     NoBacklinks,
+    /// `file:x`: the file name contains the wildcard pattern, in lower case (QUERY-040)
+    File(String),
+    /// `/…/`, `path:/…/`, `file:/…/`, `[prop:/…/]` (QUERY-042)
+    Regex { target: ReTarget, re: Re },
+    /// `match-case:x`: the text, with the case it was written in (QUERY-042)
+    Case(String),
+    /// `[prop]`: the note has the property (QUERY-043)
+    Has(String),
+    /// `[prop:null]`: the note has the property, with no value (QUERY-043)
+    Empty(String),
+    /// `prop:>5` (QUERY-043); the value as written
+    Compare { key: String, op: Op, value: String },
+    /// `line:(a b)`, `block:(a b)`, `section:(a b)`: the words, wildcard patterns in lower case (QUERY-041)
+    Within { part: Part, words: Vec<String> },
+    /// `task:x`, `task-todo:x`, `task-done:x`: a task line whose text has the wildcard pattern (QUERY-041)
+    Task { state: TaskState, pat: String },
+}
+
+impl TermKind {
+    /// Does matching it read the text of the notes (the costly terms, which go last)?
+    pub fn reads_text(&self) -> bool {
+        matches!(self, TermKind::Text(_) | TermKind::Case(_) | TermKind::Regex { target: ReTarget::Text, .. } | TermKind::Within { .. } | TermKind::Task { .. })
+    }
+}
+
+/// What a line is looked for with (see [`Expr::needles`]).
+#[derive(Clone, Copy, Debug)]
+pub enum Needle<'a> {
+    /// a wildcard pattern in lower case, case ignored
+    Wild(&'a str),
+    /// a text with its case
+    Case(&'a str),
+    Re(&'a Re),
+    /// a task line (`- [ ] …`) of the state, whose text has the wildcard pattern
+    Task(TaskState, &'a str),
 }
 
 /// A term and the bytes of the query it was read from.
@@ -116,23 +239,40 @@ impl Expr {
         match self {
             Expr::And(v) | Expr::Or(v) => v.iter().any(Expr::has_text),
             Expr::Not(e) => e.has_text(),
-            Expr::Term(t) => matches!(t.kind, TermKind::Text(_)),
+            Expr::Term(t) => t.kind.reads_text(),
         }
     }
 
-    /// The text patterns that are not under a NOT: the ones whose lines a hit shows.
-    pub fn positive_texts(&self) -> Vec<&str> {
+    /// Does a term of the query, also under a NOT, satisfy `f`?
+    pub fn any_term(&self, f: &dyn Fn(&TermKind) -> bool) -> bool {
+        match self {
+            Expr::And(v) | Expr::Or(v) => v.iter().any(|e| e.any_term(f)),
+            Expr::Not(e) => e.any_term(f),
+            Expr::Term(t) => f(&t.kind),
+        }
+    }
+
+    /// What the lines a hit shows are looked for with: the text terms, the words of `line:`,
+    /// `block:` and `section:`, the regular expressions of text and the task terms, none of them
+    /// under a NOT (QUERY-004, QUERY-041, QUERY-042).
+    pub fn needles(&self) -> Vec<Needle<'_>> {
         let mut out = Vec::new();
-        self.collect_texts(&mut out);
+        self.collect_needles(&mut out);
         out
     }
 
-    fn collect_texts<'a>(&'a self, out: &mut Vec<&'a str>) {
+    fn collect_needles<'a>(&'a self, out: &mut Vec<Needle<'a>>) {
         match self {
-            Expr::And(v) | Expr::Or(v) => v.iter().for_each(|e| e.collect_texts(out)),
+            Expr::And(v) | Expr::Or(v) => v.iter().for_each(|e| e.collect_needles(out)),
             Expr::Not(_) => {}
-            Expr::Term(Term { kind: TermKind::Text(p), .. }) => out.push(p),
-            Expr::Term(_) => {}
+            Expr::Term(t) => match &t.kind {
+                TermKind::Text(p) => out.push(Needle::Wild(p)),
+                TermKind::Case(p) => out.push(Needle::Case(p)),
+                TermKind::Regex { target: ReTarget::Text, re } => out.push(Needle::Re(re)),
+                TermKind::Within { words, .. } => out.extend(words.iter().map(|w| Needle::Wild(w))),
+                TermKind::Task { state, pat } => out.push(Needle::Task(*state, pat)),
+                _ => {}
+            },
         }
     }
 
@@ -272,8 +412,30 @@ fn tokenize(text: &str, body: usize) -> Result<Vec<Token>, QueryError> {
             let mut word = String::new();
             while i < text.len() {
                 let c = text[i..].chars().next().expect("inside the text");
+                if c == '(' && group_key(&word) {
+                    // `line:(a b)`: the words stay in the word, with their quotes
+                    let end = group_end(text, i).ok_or_else(|| QueryError::new(i..text.len(), "the ( is not closed"))?;
+                    word.push_str(&text[i..end]);
+                    i = end;
+                    continue;
+                }
                 if c.is_whitespace() || c == '(' || c == ')' {
                     break;
+                }
+                // a regular expression, alone or after a field: `/…/`, `path:/…/`
+                if c == '/' && (word.is_empty() || word == "-" || (word.ends_with(':') && !text[i + 1..].starts_with('/'))) {
+                    if let Some(end) = regex_end(text, i) {
+                        word.push_str(&text[i..end]);
+                        i = end;
+                        continue;
+                    }
+                }
+                // a property term: `[status:done]`, `[due]`
+                if c == '[' && (word.is_empty() || word == "-") && !text[i..].starts_with("[[") {
+                    let end = bracket_end(text, i).ok_or_else(|| QueryError::new(i..text.len(), "the [ is not closed"))?;
+                    word.push_str(&text[i..end]);
+                    i = end;
+                    continue;
                 }
                 if c == '"' {
                     let Some(len) = text[i + 1..].find('"') else {
@@ -294,6 +456,80 @@ fn tokenize(text: &str, body: usize) -> Result<Vec<Token>, QueryError> {
         }
     }
     Ok(out)
+}
+
+/// Is the word so far the start of `line:`, `block:` or `section:` (also under a minus), whose
+/// words are in parentheses?
+fn group_key(word: &str) -> bool {
+    let key = word.strip_prefix('-').unwrap_or(word).to_lowercase();
+    ["line:", "block:", "section:"].contains(&key.as_str())
+}
+
+/// The byte after the `)` that closes the `(` at `open`, a quote hiding the parentheses in it.
+fn group_end(text: &str, open: usize) -> Option<usize> {
+    let mut quoted = false;
+    for (i, c) in text[open + 1..].char_indices() {
+        match c {
+            '"' => quoted = !quoted,
+            ')' if !quoted => return Some(open + 1 + i + 1),
+            _ => {}
+        }
+    }
+    None
+}
+
+/// The byte after the closing `/` of the regular expression that starts at `open`, when white
+/// space, a parenthesis or the end of the text follows it; `\` hides the next character.
+fn regex_end(text: &str, open: usize) -> Option<usize> {
+    let mut chars = text[open + 1..].char_indices();
+    while let Some((i, c)) = chars.next() {
+        match c {
+            '\\' => {
+                chars.next();
+            }
+            '/' => {
+                let end = open + 1 + i + 1;
+                return text[end..].chars().next().is_none_or(|n| n.is_whitespace() || n == '(' || n == ')').then_some(end);
+            }
+            _ => {}
+        }
+    }
+    None
+}
+
+/// The byte after the `]` that closes the `[` at `open`; a regular expression after a colon may
+/// hold a `]`.
+fn bracket_end(text: &str, open: usize) -> Option<usize> {
+    let mut chars = text[open + 1..].char_indices().peekable();
+    while let Some((i, c)) = chars.next() {
+        match c {
+            ']' => return Some(open + 1 + i + 1),
+            ':' if text[open + 1 + i + 1..].starts_with('/') => {
+                // skip the regular expression to its closing slash
+                let start = open + 1 + i + 1;
+                let mut inner = text[start + 1..].char_indices();
+                let mut close = None;
+                while let Some((j, d)) = inner.next() {
+                    match d {
+                        '\\' => {
+                            inner.next();
+                        }
+                        '/' => {
+                            close = Some(start + 1 + j + 1);
+                            break;
+                        }
+                        _ => {}
+                    }
+                }
+                let Some(close) = close else { continue };
+                while chars.peek().is_some_and(|(k, _)| open + 1 + k < close) {
+                    chars.next();
+                }
+            }
+            _ => {}
+        }
+    }
+    None
 }
 
 /// Parse and check the language part of `text`, which starts at byte `body`.
@@ -547,18 +783,144 @@ fn classify(word: &str, starts_quoted: bool, span: &Range<usize>) -> Result<Term
     if let Some(tag) = word.strip_prefix('#') {
         return if tag.chars().next().is_some_and(char::is_alphanumeric) { Ok(TermKind::Tag(tag.to_lowercase())) } else { text() };
     }
+    if let Some(inner) = word.strip_prefix('[').and_then(|w| w.strip_suffix(']')).filter(|_| !word.starts_with("[[")) {
+        return bracket(inner, span);
+    }
+    if let Some(re) = regex_text(word) {
+        return Re::new(&re, false).map(|re| TermKind::Regex { target: ReTarget::Text, re }).map_err(|e| QueryError::new(span.clone(), e));
+    }
     let Some((key, value)) = word.split_once(':') else { return text() };
-    let key_ok = key.chars().next().is_some_and(|c| c.is_ascii_alphabetic()) && key.chars().all(|c| c.is_ascii_alphanumeric() || c == '_' || c == '-');
-    if !key_ok {
+    if !key_ok(key) {
         return text();
     }
+    field(&key.to_lowercase(), value, word, span, false)
+}
+
+/// Is `key` the name of a property or a field of the language?
+fn key_ok(key: &str) -> bool {
+    key.chars().next().is_some_and(|c| c.is_ascii_alphabetic()) && key.chars().all(|c| c.is_ascii_alphanumeric() || c == '_' || c == '-')
+}
+
+/// The text between the slashes of `/…/`, the escaped slashes unescaped.
+fn regex_text(value: &str) -> Option<String> {
+    let inner = value.strip_prefix('/')?.strip_suffix('/')?;
+    (value.len() >= 2 && !inner.ends_with('\\')).then(|| inner.replace("\\/", "/"))
+}
+
+/// A regular expression term over `target` for `value` (`/…/`), if the value is one (QUERY-042).
+fn regex_term(target: ReTarget, value: &str, case: bool, span: &Range<usize>) -> Option<Result<TermKind, QueryError>> {
+    let src = regex_text(value)?;
+    Some(Re::new(&src, case).map(|re| TermKind::Regex { target, re }).map_err(|e| QueryError::new(span.clone(), e)))
+}
+
+/// The terms in square brackets, with the text between them (QUERY-043): `[prop]`, `[prop:null]`
+/// and `[prop:value]`, which is `prop:value`.
+fn bracket(inner: &str, span: &Range<usize>) -> Result<TermKind, QueryError> {
+    let inner = inner.trim();
+    let (key, value) = inner.split_once(':').map_or((inner, None), |(k, v)| (k.trim(), Some(v.trim())));
+    if !key_ok(key) {
+        return Err(QueryError::new(span.clone(), "a property in [ ] is a name: [status] or [status:done]"));
+    }
     let key = key.to_lowercase();
-    let known = matches!(key.as_str(), "path" | "due" | "links" | "priority");
+    match value {
+        None => Ok(TermKind::Has(key)),
+        Some("") => Err(QueryError::new(span.clone(), format!("[{key}:] needs a value, or write [{key}]"))),
+        Some(v) if v.eq_ignore_ascii_case("null") => Ok(TermKind::Empty(key)),
+        Some(v) => field(&key, v, &format!("{key}:{v}"), span, true),
+    }
+}
+
+/// The comparison a value starts with (`>5`, `<=3.5`, `!=x`) and what it compares with.
+fn compare(value: &str) -> Option<(Op, &str)> {
+    [("<=", Op::Le), (">=", Op::Ge), ("!=", Op::Ne), ("<", Op::Lt), (">", Op::Gt)].into_iter().find_map(|(p, op)| value.strip_prefix(p).map(|rest| (op, rest.trim())))
+}
+
+/// The words of a `line:`, `block:` or `section:` value: `(a b "c d")` or one word.
+fn group_words(value: &str, span: &Range<usize>) -> Result<Vec<String>, QueryError> {
+    let inner = value.strip_prefix('(').and_then(|v| v.strip_suffix(')')).unwrap_or(value);
+    let mut words = Vec::new();
+    let mut current = String::new();
+    let (mut quoted, mut had) = (false, false);
+    for c in inner.chars() {
+        match c {
+            '"' => {
+                quoted = !quoted;
+                had = true;
+            }
+            c if c.is_whitespace() && !quoted => {
+                if had || !current.is_empty() {
+                    words.push(std::mem::take(&mut current));
+                    had = false;
+                }
+            }
+            c => current.push(c),
+        }
+    }
+    if had || !current.is_empty() {
+        words.push(current);
+    }
+    words.retain(|w| !w.is_empty());
+    if words.is_empty() {
+        return Err(QueryError::new(span.clone(), "the parentheses hold no word"));
+    }
+    if words.len() > MAX_GROUP_WORDS {
+        return Err(QueryError::new(span.clone(), format!("at most {MAX_GROUP_WORDS} words in the parentheses")));
+    }
+    words
+        .iter()
+        .map(|w| match text_kind(w, span)? {
+            TermKind::Text(p) => Ok(p),
+            _ => unreachable!("text_kind makes text"),
+        })
+        .collect()
+}
+
+/// A field `key:value` (the key in lower case, `word` the text of the whole term).
+fn field(key: &str, value: &str, word: &str, span: &Range<usize>, bracketed: bool) -> Result<TermKind, QueryError> {
+    let text = || text_kind(word, span);
+    let key = key.to_string();
+    let known = matches!(key.as_str(), "path" | "due" | "links" | "priority" | "file" | "line" | "block" | "section" | "task" | "task-todo" | "task-done" | "match-case" | "ignore-case");
     if value.is_empty() {
         return if known { Err(QueryError::new(span.clone(), format!("{key}: needs a value"))) } else { text() };
     }
-    match key.as_str() {
+    let wild = |v: &str| match text_kind(v, span) {
+        Ok(TermKind::Text(p)) => Ok(p),
+        Ok(_) => unreachable!("text_kind makes text"),
+        Err(e) => Err(e),
+    };
+    // (in brackets a name is a property, whatever it is: `[file:x]`, `[path:x]`)
+    let special = if bracketed && !matches!(key.as_str(), "due" | "links" | "priority") { "" } else { key.as_str() };
+    match special {
+        "file" => regex_term(ReTarget::File, value, false, span).unwrap_or_else(|| wild(value).map(TermKind::File)),
+        "match-case" => regex_term(ReTarget::Text, value, true, span).unwrap_or_else(|| wild(value).map(|_| TermKind::Case(value.to_string()))),
+        "ignore-case" => regex_term(ReTarget::Text, value, false, span).unwrap_or_else(|| text_kind(value, span)),
+        "line" | "block" | "section" => {
+            let part = match key.as_str() {
+                "line" => Part::Line,
+                "block" => Part::Block,
+                _ => Part::Section,
+            };
+            group_words(value, span).map(|words| TermKind::Within { part, words })
+        }
+        "task" | "task-todo" | "task-done" => {
+            let state = match key.as_str() {
+                "task" => TaskState::Any,
+                "task-todo" => TaskState::Todo,
+                _ => TaskState::Done,
+            };
+            wild(value).map(|pat| TermKind::Task { state, pat })
+        }
+        "path" if regex_text(value).is_some() => regex_term(ReTarget::Path, value, false, span).expect("a regular expression"),
         "path" => Ok(TermKind::Path(value.to_lowercase())),
+        _ if regex_text(value).is_some() && !matches!(key.as_str(), "due" | "links" | "priority") => regex_term(ReTarget::Prop(key), value, false, span).expect("a regular expression"),
+        _ if compare(value).is_some() && !matches!(key.as_str(), "due" | "links" | "priority") => {
+            let (op, operand) = compare(value).expect("a comparison");
+            if operand.is_empty() {
+                Err(QueryError::new(span.clone(), format!("{key}:{} needs a value to compare with", &value[..value.len() - operand.len()])))
+            } else {
+                Ok(TermKind::Compare { key, op, value: operand.to_string() })
+            }
+        }
         "due" => due(value).map(TermKind::Due).ok_or_else(|| QueryError::new(span.clone(), "due: takes a date (2026-12-01), today, overdue, or <, <=, > or >= with a date or +7d, -3d")),
         "links" => {
             let name = value.strip_prefix("[[").and_then(|v| v.strip_suffix("]]")).filter(|n| !n.trim().is_empty());
@@ -648,6 +1010,14 @@ mod tests {
                 TermKind::Blocking => "blocking".into(),
                 TermKind::Orphan => "orphan".into(),
                 TermKind::NoBacklinks => "no-backlinks".into(),
+                TermKind::File(p) => format!("file={p}"),
+                TermKind::Regex { target, re } => format!("re[{target:?}{}]={}", if re.case { ",case" } else { "" }, re.re.as_str()),
+                TermKind::Case(p) => format!("case={p}"),
+                TermKind::Has(k) => format!("has={k}"),
+                TermKind::Empty(k) => format!("empty={k}"),
+                TermKind::Compare { key, op, value } => format!("{key}{op:?}{value}"),
+                TermKind::Within { part, words } => format!("{}=({})", part_word(*part), words.join(",")),
+                TermKind::Task { state, pat } => format!("task[{state:?}]={pat}"),
             },
         }
     }
@@ -880,6 +1250,69 @@ mod tests {
                 }
             }
         }
+    }
+
+    // spec: QUERY-040
+    #[test]
+    fn query_040_file_is_the_file_name_and_a_property_of_that_name_is_in_brackets() {
+        assert_eq!(sh("file:Meeting"), "file=meeting");
+        assert_eq!(sh("file:*notes"), "file=*notes");
+        assert_eq!(sh("[file:x]"), "file=x", "a property of that name: the front matter key, not the name");
+        assert_eq!(tree("[file:x]"), Expr::Term(Term { kind: TermKind::Prop { key: "file".into(), value: "x".into() }, src: 0..8 }));
+        assert_eq!(err("file:").reason, "file: needs a value");
+    }
+
+    // spec: QUERY-041
+    #[test]
+    fn query_041_line_block_section_and_task_terms() {
+        assert_eq!(sh("line:(Mix flour)"), "line=(mix,flour)");
+        assert_eq!(sh("section:(a \"b c\")"), "section=(a,b c)");
+        assert_eq!(sh("block:salt"), "block=(salt)");
+        assert_eq!(sh("-line:(a b)"), "(not line=(a,b))");
+        assert_eq!(sh("task:buy"), "task[Any]=buy");
+        assert_eq!(sh("task-todo:buy"), "task[Todo]=buy");
+        assert_eq!(sh("task-done:buy"), "task[Done]=buy");
+        assert_eq!(sh("line:(a b) c"), "(and line=(a,b) 'c')");
+        assert!(err("line:()").reason.contains("no word"));
+        assert!(err("line:(a b").reason.contains("not closed"));
+        assert!(err("line:(1 2 3 4 5 6 7 8 9)").reason.contains("at most"));
+    }
+
+    // spec: QUERY-042
+    #[test]
+    fn query_042_regular_expressions_and_case() {
+        assert_eq!(sh("/a+b/"), "re[Text]=a+b");
+        assert_eq!(sh("/a b/ c"), "(and re[Text]=a b 'c')", "a regular expression may hold a space");
+        assert_eq!(sh("path:/\\d{4}/"), "re[Path]=\\d{4}");
+        assert_eq!(sh("file:/^A/"), "re[File]=^A");
+        assert_eq!(sh("[n:/[0-9]/]"), "re[Prop(\"n\")]=[0-9]");
+        assert_eq!(sh("match-case:/Ab/"), "re[Text,case]=Ab");
+        assert_eq!(sh("match-case:HTML"), "case=HTML");
+        assert_eq!(sh("ignore-case:HTML"), "'html'");
+        assert_eq!(sh("/a\\/b/"), "re[Text]=a/b");
+        assert_eq!(sh("http://x.y"), "'http://x.y'", "a URL is text");
+        assert!(err("/(/").reason.starts_with("the regular expression is not valid"));
+        assert!(err("//").reason.contains("empty"));
+        let long = format!("/{}/", "a".repeat(MAX_REGEX_CHARS + 1));
+        assert!(err(&long).reason.contains("at most"));
+        assert!(err("/(a{1000}){1000}/").reason.contains("not valid"), "over the size limit");
+    }
+
+    // spec: QUERY-043
+    #[test]
+    fn query_043_property_terms_exist_empty_and_compare() {
+        assert_eq!(sh("[status]"), "has=status");
+        assert_eq!(sh("[Status:null]"), "empty=status");
+        assert_eq!(sh("[status:Done]"), "status=done");
+        assert_eq!(sh("n:>5"), "nGt5");
+        assert_eq!(sh("n:<=3.5"), "nLe3.5");
+        assert_eq!(sh("[duration:<5]"), "durationLt5");
+        assert_eq!(sh("n:!=x"), "nNex");
+        assert_eq!(sh("due:<+7d"), "due=Is(Before, FromToday(7))", "due keeps its own meaning");
+        assert!(err("n:>").reason.contains("compare"));
+        assert!(err("[").reason.contains("not closed"));
+        assert!(err("[a b]").reason.contains("name"));
+        assert!(err("[a:]").reason.contains("needs a value"));
     }
 
     fn terms_in(e: &Expr) -> usize {
