@@ -47,15 +47,15 @@ fn vault_ref(vaults: &KnownVaults, path: &Path) -> VaultRef {
     VaultRef { id: vault_id(path), name: vaults.label_of(path) }
 }
 
-/// `clipper.show_import_dialog` of the vault's `.shale/settings.json` (CLIP-071); true (the default) when the
-/// file or the key is not there or cannot be read.
-fn show_import_dialog(vault: &Path) -> bool {
+/// `clipper.show_import_dialog` of the vault's own settings file (CLIP-071); None when the file or the key is not
+/// there or cannot be read (the person has not answered yet).
+fn stored_choice(vault: &Path) -> Option<bool> {
     let file = vault.join(".shale").join(crate::vault_state::SETTINGS_FILE);
     if std::fs::metadata(&file).map_or(true, |m| m.len() > MAX_SETTINGS) {
-        return true;
+        return None;
     }
     let value: Option<Value> = crate::fsutil::read(&file).ok().and_then(|bytes| serde_json::from_slice(&bytes).ok());
-    value.and_then(|v| v.get("clipper")?.get("show_import_dialog")?.as_bool()).unwrap_or(true)
+    value.and_then(|v| v.get("clipper")?.get("show_import_dialog")?.as_bool())
 }
 
 /// Read the target, its revision and the known vaults from the settings file `config` (CLIP-057, CLIP-058).
@@ -70,7 +70,9 @@ pub fn import_target(config: Option<&Path>) -> Option<super::import::Target> {
     let (view, path) = locate(config);
     let target = view.target?;
     (!target.missing).then_some(())?;
-    Some(super::import::Target { root: path?, folder: target.folder, show_dialog: view.show_import_dialog })
+    let root = path?;
+    let show_dialog = stored_choice(&root);
+    Some(super::import::Target { root, folder: target.folder, show_dialog })
 }
 
 fn locate(config: Option<&Path>) -> (View, Option<PathBuf>) {
@@ -82,7 +84,7 @@ fn locate(config: Option<&Path>) -> (View, Option<PathBuf>) {
     let folder = cfg.clipper.folder().to_string();
     let target = path.as_deref().map(|p| Target { vault: vault_ref(&known, p), folder, missing: !known.contains(p) });
     let show = match &target {
-        Some(t) if !t.missing => path.as_deref().is_none_or(show_import_dialog),
+        Some(t) if !t.missing => path.as_deref().and_then(stored_choice).unwrap_or(true),
         _ => true,
     };
     (View { target, rev: cfg.clipper.rev, show_import_dialog: show, vaults: known.entries().iter().map(|e| vault_ref(&known, &e.path)).collect() }, path)

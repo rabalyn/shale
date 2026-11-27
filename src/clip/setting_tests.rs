@@ -175,3 +175,32 @@ fn clip_057_an_empty_folder_is_the_default_webclipper_folder_never_the_top_folde
         assert_eq!(target::import_target(Some(&file)).unwrap().folder, "webclipper");
     }
 }
+
+// spec: CLIP-071
+#[test]
+fn clip_071_a_vault_without_the_key_is_not_asked_yet_and_the_key_is_left_out_of_the_file_while_unset() {
+    use crate::vault_state::VaultSettings;
+    // an old file has no such key: on by default, but not answered
+    let old: VaultSettings = serde_json::from_str(r#"{"version":1,"people_dir":"People"}"#).unwrap();
+    assert_eq!((old.clipper.show_import_dialog, old.clipper.show()), (None, true));
+    assert!(!serde_json::to_string(&old).unwrap().contains("clipper"), "left out while unset");
+    for (text, answer) in [(r#"{"clipper":{"show_import_dialog":false}}"#, Some(false)), (r#"{"clipper":{"show_import_dialog":true}}"#, Some(true)), (r#"{"clipper":{}}"#, None), (r#"{"clipper":{"show_import_dialog":"yes"}}"#, None)] {
+        let parsed: Result<VaultSettings, _> = serde_json::from_str(text);
+        // a wrong type is a file that does not load; it is the loader's to keep (CFG-004), the host reads None
+        if let Ok(v) = parsed {
+            assert_eq!(v.clipper.show_import_dialog, answer, "{text}");
+            assert!(serde_json::to_string(&v).unwrap().contains("clipper") == answer.is_some(), "{text}");
+        }
+    }
+    // the host and the importer read the same key from the file of the vault
+    let (dir, a, _b) = two("clip-071-key");
+    let config = dir.join("config.toml");
+    std::fs::write(&config, format!("[[vaults]]\nname = \"a\"\npath = {:?}\n", a.to_string_lossy())).unwrap();
+    assert_eq!(target::import_target(Some(&config)).unwrap().show_dialog, None, "no file: not asked yet");
+    std::fs::create_dir_all(a.join(".shale")).unwrap();
+    for (text, answer) in [(r#"{"clipper":{"show_import_dialog":false}}"#, Some(false)), (r#"{"clipper":{"show_import_dialog":true}}"#, Some(true)), (r#"{"people_dir":"P"}"#, None), ("{broken", None)] {
+        std::fs::write(a.join(".shale").join("settings.json"), text).unwrap();
+        assert_eq!(target::import_target(Some(&config)).unwrap().show_dialog, answer, "{text}");
+        assert_eq!(target::read(Some(&config)).show_import_dialog, answer.unwrap_or(true), "{text}");
+    }
+}

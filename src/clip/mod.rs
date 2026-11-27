@@ -15,7 +15,7 @@ mod target;
 mod url;
 
 pub use host::{requested, run};
-pub use setting::{check_folder, ClipperConfig, DEFAULT_FOLDER};
+pub use setting::{check_folder, ClipperConfig, ClipperVault, DEFAULT_FOLDER};
 pub use spool::check_spool_file;
 pub use spool::{receive, spool_dir};
 #[cfg(test)]

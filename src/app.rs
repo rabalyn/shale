@@ -181,6 +181,9 @@ mod calendar_action_tests;
 pub(crate) mod callout_fold;
 #[cfg(test)]
 mod callout_ui_tests;
+mod clip_dialog;
+#[cfg(test)]
+mod clip_dialog_tests;
 mod clip_import;
 #[cfg(test)]
 mod clip_import_tests;

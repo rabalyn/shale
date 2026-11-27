@@ -8,19 +8,19 @@ use crate::ui_test_support::{poll_until, Headless};
 use std::path::Path;
 use test_dir::TestDir;
 
-struct W {
-    app: ShaleApp,
-    hl: Headless,
-    spool: std::path::PathBuf,
-    a: std::path::PathBuf,
-    b: std::path::PathBuf,
+pub(super) struct W {
+    pub(super) app: ShaleApp,
+    pub(super) hl: Headless,
+    pub(super) spool: std::path::PathBuf,
+    pub(super) a: std::path::PathBuf,
+    pub(super) b: std::path::PathBuf,
     _dir: TestDir,
     _config: TestConfig,
 }
 
 impl W {
     /// A window that knows two vaults and has its own spool and settings file.
-    fn new(tag: &str) -> W {
+    pub(super) fn new(tag: &str) -> W {
         let config = TestConfig::new(tag);
         let dir = TestDir::new(&format!("clip-window-{tag}"));
         let (a, b) = (dir.join("a"), dir.join("b"));
@@ -44,7 +44,7 @@ impl W {
         w
     }
 
-    fn clip(&mut self, title: &str) {
+    pub(super) fn clip(&mut self, title: &str) {
         let text = format!(r#"{{"version":1,"scope":"page","url":"https://e.org/x","title":"{title}","html":"<p>hello</p>"}}"#);
         receive(&self.spool, text.as_bytes()).unwrap();
         self.app.clip_import.look_now();
@@ -61,7 +61,7 @@ impl W {
     }
 
     /// Frames until the spool holds no request and the import is done.
-    fn until_handled(&mut self) {
+    pub(super) fn until_handled(&mut self) {
         poll_until("the request is handled", || {
             self.hl.frame(&mut self.app, vec![]);
             !self.app.clip_import.running() && std::fs::read_dir(&self.spool).map_or(true, |d| d.flatten().all(|e| e.path().is_dir()))

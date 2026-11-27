@@ -25,6 +25,8 @@ pub struct ClipImport {
     pub spool: Option<PathBuf>,
     job: Option<(Receiver<Result<Report, String>>, Task)>,
     looked: Option<Instant>,
+    /// The clips that go through the Import dialog and the first-clip question (CLIP-071, CLIP-073).
+    pub(super) dialog: super::clip_dialog::ClipDialog,
     /// What the person was last told about clips that wait, so the same words are not said every few seconds.
     said: Option<String>,
 }
@@ -67,6 +69,7 @@ fn has_files(spool: &std::path::Path) -> bool {
 impl ShaleApp {
     /// Every frame: collect a finished import, and start one when the spool holds files (CLIP-009).
     pub(crate) fn clip_import_tick(&mut self, ctx: &egui::Context) {
+        self.clip_dialog_tick(ctx);
         if let Some((rx, _)) = &self.clip_import.job {
             let result = match rx.try_recv() {
                 Ok(r) => r,
@@ -144,7 +147,8 @@ impl ShaleApp {
             let name = file.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
             self.toast(format!("A saved web page was refused and set aside ({name}): {why}"));
         }
-        let waiting = report.waiting.map(|why| format!("Saved web pages wait in the spool: {why}")).or_else(|| (!report.for_dialog.is_empty()).then(|| format!("{} saved web page(s) wait for the Import dialog", report.for_dialog.len())));
+        let elsewhere = self.clip_dialog_collect(report.for_dialog, report.undecided);
+        let waiting = report.waiting.map(|why| format!("Saved web pages wait in the spool: {why}")).or(elsewhere);
         if waiting != self.clip_import.said {
             if let Some(w) = &waiting {
                 self.toast(w.clone());
