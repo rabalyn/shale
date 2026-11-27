@@ -86,6 +86,8 @@ pub struct ExportOptions {
     pub embeds: bool,
     /// notes: download the images from the web (`![alt](https://…)`) through the cache of #741 and print them; off: they stay links (EDIT-186, #793)
     pub web_images: bool,
+    /// notes: make the PDF with Typst and the template of this id (`thesis`, `pub`, `beamer`) instead of the built-in writer (TYP-004, ADR-0053)
+    pub typst: Option<&'static str>,
     /// notes, LaTeX template: show the set's department logo (TEX-035)
     pub department_logo: bool,
     /// notes: print tables as plain text lines instead of a grid (EDIT-024)
@@ -168,6 +170,7 @@ impl ExportOptions {
             page_numbers: true,
             embeds: true,
             web_images: false,
+            typst: None,
             department_logo: true,
             plain_tables: false,
             toc: true,
@@ -209,6 +212,7 @@ impl ExportOptions {
             page_numbers: false,
             embeds: true,
             web_images: false,
+            typst: None,
             department_logo: false,
             plain_tables: false,
             toc: false,
@@ -1948,10 +1952,25 @@ pub fn export_note(vault: &Vault, rel: &Path, text: &str, opts: &ExportOptions) 
 /// What an export that was stopped says (a book's export says the same).
 pub const CANCELLED: &str = "The export was cancelled";
 
+/// The note through Typst (TYP-004); a build without the feature says so.
+#[cfg(feature = "typst")]
+fn typst_export(vault: &Vault, rel: &Path, text: &str, opts: &ExportOptions) -> Result<Made, String> {
+    crate::pdf::typst::export::export_note(vault, rel, text, opts)
+}
+
+#[cfg(not(feature = "typst"))]
+fn typst_export(_: &Vault, _: &Path, _: &str, _: &ExportOptions) -> Result<Made, String> {
+    Err("This build of Shale has no Typst engine".to_string())
+}
+
 /// [`export_note`] as a task: `cancel` is looked at before each picture, and a note that was stopped
 /// is an error, never a half-made PDF (JOB-017).
 pub fn export_note_until(vault: &Vault, rel: &Path, text: &str, opts: &ExportOptions, cancel: Option<&Cancel>) -> Result<Made, String> {
     let _flow = tracing::info_span!("flow.pdf_export", peer = "export").entered();
+    // the engine Typst (TYP-004): its own writer and compile, in this process
+    if opts.typst.is_some() {
+        return typst_export(vault, rel, text, opts);
+    }
     // the paper always has Shale's colours, whatever the theme of the window (CFG-061, PDF-007)
     theme::with_palette(theme::Palette::shale(), || export_note_in_shale(vault, rel, text, opts, cancel))
 }

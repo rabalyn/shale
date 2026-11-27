@@ -1,0 +1,747 @@
+//! A note as Typst markup (TYP-001, ADR-0053, #705): the same blocks the LaTeX writer reads
+//! (`pdf::tex::blocks::parse_anchored`), written as Typst instead of TeX. Headings, emphasis, lists,
+//! quotes, code, tables, equations with labels, figures, citations through a `.bib` file, references
+//! and callouts; what a kind of template needs around them comes from `template`.
+//!
+//! This is pure text in, text out: no vault, no window, no Typst compiler (`compile.rs` runs that, under
+//! the cargo feature `typst`). The inline reader is a small scanner of its own: the LaTeX writer takes
+//! its styled pieces from the reading view's painter (`reader::inline_painted`), which needs a vault
+//! and a font set, so the prototype does not reuse it (see the report, "what a real writer would share").
+
+use super::template::{Kind, Template};
+use crate::markdown::citations::{self, Group, Kind as RefKind, Target, Token};
+use crate::markdown::{self, Align};
+use crate::pdf::tex::blocks::{self, Block, Item, ListLine, Marker, QuoteLine};
+use crate::table::Col;
+use crate::thesis::Lang;
+use std::collections::HashSet;
+
+/// What the writer needs to know besides the note.
+pub struct Options<'a> {
+    pub template: &'a Template,
+    /// The name of the `.bib` file in the compile's file set (`refs.bib`), written into `#bibliography`.
+    pub bib_file: &'a str,
+    /// The keys of the bibliography in effect; `None`: there is none, and `[@key]` stays text (ADR-0039 §4).
+    pub bib_keys: Option<&'a HashSet<String>>,
+}
+
+/// The Typst document and what went wrong without stopping it.
+#[derive(Debug, Default, PartialEq)]
+pub struct Output {
+    pub source: String,
+    pub warnings: Vec<String>,
+    /// The files of the vault the document includes (images), by the name it writes them with.
+    pub files: Vec<String>,
+}
+
+/// Write `text` (a note with its front matter) for `opts.template`.
+pub fn write(text: &str, opts: &Options) -> Output {
+    let lang = Lang::property(text).unwrap_or_default();
+    let fm = markdown::front_matter_values(text);
+    let mut blocks = blocks::parse_anchored(text, &Default::default());
+    let mut w = Writer { opts, lang, notes: blocks::footnote_texts(text), out: Output::default(), used_callout: false };
+    // the title: the property, else the first `#` heading, which then does not repeat it (PDF-008)
+    let first_h1 = blocks.iter().position(|b| matches!(b, Block::Heading { .. })).filter(|i| matches!(blocks[*i], Block::Heading { level: 1, .. }));
+    let title = fm.iter().find(|(k, _)| k == "title").and_then(|(_, v)| v.first().cloned()).or_else(|| first_h1.and_then(|i| if let Block::Heading { text, .. } = &blocks[i] { Some(markdown::heading_plain(text)) } else { None }));
+    if let (Some(i), Some(t)) = (first_h1, &title) {
+        if matches!(&blocks[i], Block::Heading { text, .. } if markdown::heading_plain(text).to_lowercase() == t.to_lowercase()) {
+            blocks.remove(i);
+        }
+    }
+    let body = w.blocks(&blocks);
+    let mut head = String::new();
+    head.push_str(&opts.template.call(&fm, title.as_deref(), lang, &mut w.out.warnings));
+    if w.used_callout {
+        head.push_str(CALLOUT_HELPER);
+    }
+    w.out.source = format!("{head}\n{body}");
+    w.out
+}
+
+/// The function that draws a callout: a bar and a tint, the title in bold (TYP-001). The print colours
+/// of ADR-0044 are per type in the LaTeX export; the prototype has one grey-blue box.
+const CALLOUT_HELPER: &str =
+    "#let shale-callout(kind, title, body) = block(width: 100%, inset: 8pt, radius: 2pt, fill: luma(245), stroke: (left: 2pt + rgb(\"#4a6fa5\")), breakable: true)[#text(weight: \"bold\")[#title] #parbreak() #body]\n";
+
+struct Writer<'a> {
+    opts: &'a Options<'a>,
+    lang: Lang,
+    notes: std::collections::HashMap<String, String>,
+    out: Output,
+    used_callout: bool,
+}
+
+impl Writer<'_> {
+    fn warn(&mut self, m: String) {
+        if !self.out.warnings.contains(&m) {
+            self.out.warnings.push(m);
+        }
+    }
+
+    fn blocks(&mut self, blocks: &[Block]) -> String {
+        // the depth of each heading by nesting from `#`, as the LaTeX writer counts it
+        let levels: Vec<usize> = blocks.iter().filter_map(|b| if let Block::Heading { level, .. } = b { Some(*level) } else { None }).collect();
+        let mut depths = nested_levels(&levels);
+        // slides: a slide is a heading of depth 2 (the template starts a page at it); a note whose slides are `#` headings gets them one deeper, as the LaTeX writer's frames are H1 when there is no H2
+        if self.opts.template.kind == Kind::Beamer && !depths.contains(&2) {
+            depths.iter_mut().for_each(|d| *d += 1);
+        }
+        let mut depths = depths.into_iter();
+        let mut out = String::new();
+        for b in blocks {
+            match b {
+                Block::Heading { text, .. } => {
+                    let depth = depths.next().unwrap_or(1);
+                    out.push_str(&self.heading(depth, text));
+                }
+                b => out.push_str(&self.block(b)),
+            }
+        }
+        out
+    }
+
+    /// `= Title <sec:id>`: a label `{#sec:id}` at the end of the heading becomes the Typst label. In slides, a level 2 heading is one slide
+    /// (the template starts a page at it) and a level 1 heading is a section.
+    fn heading(&mut self, depth: usize, text: &str) -> String {
+        let (plain, label) = split_label(text, RefKind::Section);
+        let marks = "=".repeat(depth);
+        let label = label.map(|id| format!(" <{}:{id}>", RefKind::Section.prefix())).unwrap_or_default();
+        format!("{marks} {}{label}\n\n", self.inline(&plain))
+    }
+
+    fn block(&mut self, b: &Block) -> String {
+        match b {
+            Block::Heading { .. } => String::new(),
+            Block::Para(lines) => format!("{}\n\n", lines.iter().map(|l| self.inline(l)).collect::<Vec<_>>().join(" \\\n")),
+            Block::Quote(lines) => self.quote(lines),
+            Block::List(lines) => self.list(lines),
+            Block::Code { lang, lines } => code(lang, lines),
+            Block::Table(t) => self.table(&t.table, None),
+            Block::Math(tex) => format!("$ {} $\n\n", self.math(tex)),
+            Block::Equation { tex, id } => format!("$ {} $ <{}:{id}>\n\n", self.math(tex), RefKind::Equation.prefix()),
+            Block::Embed(link) => self.embed(link, None),
+            Block::Figure { link, id } => self.embed(link, Some(id)),
+            Block::CaptionedTable { table, caption, id } => self.table(&table.table, Some((caption, id))),
+            Block::Marker(m) => self.marker(*m),
+            Block::Anchor(name) => format!("#metadata(none) <{name}>\n"),
+            Block::Rule => "#line(length: 100%, stroke: 0.5pt)\n\n".into(),
+            Block::PageBreak => "#pagebreak()\n\n".into(),
+            Block::AlignStart(a) => match a {
+                Align::Center => "#align(center)[\n".into(),
+                Align::Right => "#align(right)[\n".into(),
+                Align::Left | Align::Justify => "#[\n".into(),
+            },
+            Block::AlignEnd(_) => "]\n\n".into(),
+            Block::CalloutStart { kind, title } => {
+                self.used_callout = true;
+                format!("#shale-callout({}, [{}])[\n", string(&kind_word(*kind)), self.inline(title))
+            }
+            Block::CalloutEnd(_) => "]\n\n".into(),
+        }
+    }
+
+    fn marker(&mut self, m: Marker) -> String {
+        let title = |k| self.lang.list_heading(k);
+        match m {
+            Marker::Bibliography => format!("#bibliography({}, title: {})\n\n", string(self.opts.bib_file), string(self.lang.bibliography_heading())),
+            Marker::ListOfFigures => format!("#outline(title: {}, target: figure.where(kind: image))\n\n", string(title(RefKind::Figure))),
+            Marker::ListOfTables => format!("#outline(title: {}, target: figure.where(kind: table))\n\n", string(title(RefKind::Table))),
+            Marker::ListOfAbbreviations | Marker::ListOfGlossary => {
+                self.warn("Abbreviations and the glossary are not written for Typst (no counterpart without a package such as glossarium)".into());
+                String::new()
+            }
+        }
+    }
+
+    fn quote(&mut self, lines: &[QuoteLine]) -> String {
+        let (mut out, mut depth) = (String::new(), 0);
+        let mut first = true;
+        for q in lines {
+            while depth < q.depth {
+                if !out.is_empty() && !out.ends_with('\n') {
+                    out.push('\n');
+                }
+                out.push_str("#quote(block: true)[\n");
+                depth += 1;
+                first = true;
+            }
+            while depth > q.depth {
+                out.push_str("\n]\n");
+                depth -= 1;
+                first = false;
+            }
+            if q.text.is_empty() {
+                out.push_str("\n\n");
+                first = true;
+            } else {
+                if !first {
+                    out.push_str(" \\\n");
+                }
+                out.push_str(&self.inline(&q.text));
+                first = false;
+            }
+        }
+        for _ in 0..depth {
+            out.push_str("\n]\n");
+        }
+        out.push('\n');
+        out
+    }
+
+    /// Nested lists by the indentation of their lines; a Typst list item is a marker at the column of its text.
+    fn list(&mut self, lines: &[ListLine]) -> String {
+        let mut out = String::new();
+        // the indentations of the open lists
+        let mut open: Vec<usize> = Vec::new();
+        for l in lines {
+            while open.last().is_some_and(|i| *i > l.indent) {
+                open.pop();
+            }
+            if open.last().is_none_or(|i| *i < l.indent) {
+                open.push(l.indent);
+            }
+            let pad = "  ".repeat(open.len() - 1);
+            let text = self.inline(&l.text);
+            let line = match l.item {
+                Item::Bullet => format!("{pad}- {text}"),
+                Item::Number(n) => format!("{pad}{n}. {text}"),
+                Item::Task(done) => format!("{pad}- {} {text}", if done { "☒" } else { "☐" }),
+            };
+            out.push_str(&line);
+            out.push('\n');
+        }
+        out.push('\n');
+        out
+    }
+
+    /// A pipe table as `#table(…)`; with a caption and a label, a `#figure` of it that the references and the list of tables find.
+    fn table(&mut self, t: &crate::table::Table, caption: Option<(&String, &String)>) -> String {
+        let align = |c: &Col| match c {
+            Col::Left => "left",
+            Col::Center => "center",
+            Col::Right => "right",
+        };
+        let cols = t.aligns.len().max(t.header.len());
+        let mut out =
+            format!("table(\n  columns: {cols},\n  align: ({}),\n  table.header({}),\n", t.aligns.iter().map(align).collect::<Vec<_>>().join(", "), t.header.iter().map(|c| format!("[{}]", self.inline(c))).collect::<Vec<_>>().join(", "));
+        for row in &t.rows {
+            out.push_str(&format!("  {},\n", row.iter().map(|c| format!("[{}]", self.inline(c))).collect::<Vec<_>>().join(", ")));
+        }
+        out.push(')');
+        match caption {
+            Some((caption, id)) => format!("#figure(\n{out},\n  caption: [{}],\n  kind: table,\n) <{}:{id}>\n\n", self.inline(caption), RefKind::Table.prefix()),
+            None => format!("#{out}\n\n"),
+        }
+    }
+
+    /// An embed alone on its line: a picture, centred; with a label a `#figure` with the alias as its caption. Another note is no picture and stays its link text.
+    fn embed(&mut self, link: &markdown::LinkSpan, id: Option<&String>) -> String {
+        if !crate::media::is_image(std::path::Path::new(&link.target)) {
+            self.warn(format!("The embed of {} is no picture: it stays text", link.target));
+            return format!("{}\n\n", escape(&link.display()));
+        }
+        if !self.out.files.contains(&link.target) {
+            self.out.files.push(link.target.clone());
+        }
+        let image = format!("image({}, width: 80%)", string(&link.target));
+        match id {
+            Some(id) => {
+                let caption = link.alias.as_deref().map(|a| format!(",\n  caption: [{}]", self.inline(a))).unwrap_or_default();
+                format!("#figure(\n  {image}{caption},\n) <{}:{id}>\n\n", RefKind::Figure.prefix())
+            }
+            None => format!("#align(center, {image})\n\n"),
+        }
+    }
+
+    /// TeX math as Typst math (the subset of `math_of`); what it cannot read is a warning and text.
+    fn math(&mut self, tex: &str) -> String {
+        let (typst, unknown) = math_of(&crate::math::one_line(tex));
+        for u in unknown {
+            self.warn(format!("The formula uses \\{u}, which is not translated to Typst"));
+        }
+        typst
+    }
+
+    // ------------------------------------------------------------ inline
+
+    fn inline(&mut self, text: &str) -> String {
+        let text = text.trim();
+        let pred = |k: &str| self.opts.bib_keys.is_some_and(|b| b.contains(k));
+        let pred: Option<&dyn Fn(&str) -> bool> = self.opts.bib_keys.is_some().then_some(&pred);
+        // the groups and labels of the line by their place; a label is not text
+        let tokens: Vec<Token> = citations::scan(text, pred);
+        let mut out = String::new();
+        let (mut at, mut start_of_line) = (0, true);
+        while at < text.len() {
+            if let Some(t) = tokens.iter().find(|t| t.range().start == at) {
+                match t {
+                    Token::Label(_) => {}
+                    Token::Group(g) => match self.group(g) {
+                        Some(s) => out.push_str(&s),
+                        None => out.push_str(&escape(&text[g.range.clone()])),
+                    },
+                }
+                at = t.range().end;
+                start_of_line = false;
+                continue;
+            }
+            let rest = &text[at..];
+            let (piece, used) = self.span(rest).unwrap_or_else(|| {
+                let c = rest.chars().next().unwrap_or(' ');
+                (escape_char(c, start_of_line, rest.chars().nth(1), out.chars().next_back()), c.len_utf8())
+            });
+            // a call written in front of `(` or `[` would take it as more arguments
+            if piece.starts_with('#') && !piece.starts_with("#footnote") && text[at + used..].starts_with(['(', '[']) {
+                out.push_str(&piece);
+                out.push_str("#[]");
+            } else {
+                out.push_str(&piece);
+            }
+            at += used;
+            start_of_line = false;
+        }
+        out
+    }
+
+    /// The Typst of a group of citations or references; none when it stays text.
+    fn group(&mut self, g: &Group) -> Option<String> {
+        if g.items.iter().all(|i| matches!(i.target, Target::Citation(_))) {
+            if g.items.iter().any(|i| i.known == Some(false)) || self.opts.bib_keys.is_none() {
+                if self.opts.bib_keys.is_some() {
+                    self.warn("A citation names a key that the bibliography does not hold: it stays text".into());
+                }
+                return None;
+            }
+            let mut parts = Vec::new();
+            for i in &g.items {
+                let Target::Citation(key) = &i.target else { return None };
+                let form = if !g.bracketed {
+                    ", form: \"prose\""
+                } else if i.suppress_author {
+                    ", form: \"year\""
+                } else {
+                    ""
+                };
+                let supplement = if i.suffix.is_empty() { String::new() } else { format!(", supplement: [{}]", self.inline(&i.suffix)) };
+                let prefix = if i.prefix.is_empty() { String::new() } else { format!("{} ", self.inline(&i.prefix)) };
+                parts.push(format!("{prefix}#cite(<{key}>{form}{supplement})"));
+            }
+            return Some(parts.join(" "));
+        }
+        if g.items.iter().all(|i| matches!(&i.target, Target::Reference { kind, .. } if kind.is_labelled())) {
+            let refs: Vec<String> = g.items.iter().filter_map(|i| if let Target::Reference { kind, id } = &i.target { Some(format!("#ref(<{}:{id}>)", kind.prefix())) } else { None }).collect();
+            return Some(refs.join(", "));
+        }
+        self.warn("A reference to an abbreviation or a term stays text in Typst".into());
+        None
+    }
+
+    /// A piece of markup at the start of `rest`: its Typst and how many bytes it used.
+    fn span(&mut self, rest: &str) -> Option<(String, usize)> {
+        // inline code: the text as it is, in a raw span long enough to hold it
+        if let Some(r) = rest.strip_prefix('`') {
+            let end = r.find('`').filter(|e| *e > 0)?;
+            return Some((raw(&r[..end]), end + 2));
+        }
+        // a formula `$…$` or `$$…$$` in the line
+        if rest.starts_with('$') {
+            let (open, display) = if rest.starts_with("$$") { (2, true) } else { (1, false) };
+            let end = rest[open..].find(&rest[..open])?;
+            let tex = rest[open..open + end].trim();
+            if tex.is_empty() || (!display && rest[open..open + end].starts_with(' ')) {
+                return None;
+            }
+            let body = self.math(tex);
+            return Some((if display { format!("$ {body} $") } else { format!("${body}$") }, open + end + open));
+        }
+        // an embed or a link of the vault: `![[a.png]]`, `[[note|text]]`
+        if rest.starts_with("![[") || rest.starts_with("[[") {
+            let links = markdown::find_links(rest);
+            let l = links.into_iter().find(|l| l.range.start == 0)?;
+            let used = l.range.end;
+            if l.embed && crate::media::is_image(std::path::Path::new(&l.target)) {
+                if !self.out.files.contains(&l.target) {
+                    self.out.files.push(l.target.clone());
+                }
+                return Some((format!("#box(height: 1em, image({}))", string(&l.target)), used));
+            }
+            return Some((escape(&l.display()), used));
+        }
+        // a footnote `[^label]`: its text is where its mark is
+        if let Some(r) = rest.strip_prefix("[^") {
+            let end = r.find(']')?;
+            let note = self.notes.get(&r[..end]).cloned()?;
+            let inner = self.inline(&note);
+            return Some((format!("#footnote[{inner}]"), end + 3));
+        }
+        // `[text](url)`
+        if rest.starts_with('[') {
+            let close = rest.find("](")?;
+            let url_end = rest[close + 2..].find(')')?;
+            let (label, url) = (&rest[1..close], &rest[close + 2..close + 2 + url_end]);
+            if url.is_empty() || url.contains(' ') {
+                return None;
+            }
+            return Some((format!("#link({})[{}]", string(url), self.inline(label)), close + 2 + url_end + 1));
+        }
+        // `**strong**`, `*emphasis*`, `_emphasis_`, `~~strike~~`, `==highlight==`
+        for (mark, call) in [("**", "strong"), ("__", "strong"), ("~~", "strike"), ("==", "highlight"), ("*", "emph"), ("_", "emph")] {
+            let Some(r) = rest.strip_prefix(mark) else { continue };
+            let end = r.find(mark).filter(|e| *e > 0)?;
+            let inner = &r[..end];
+            if inner.starts_with(char::is_whitespace) || inner.ends_with(char::is_whitespace) {
+                return None;
+            }
+            return Some((format!("#{call}[{}]", self.inline(inner)), mark.len() * 2 + end));
+        }
+        None
+    }
+}
+
+/// The depth of each heading by nesting from `#`: a heading below a shallower one is one level down from it, however many marks it has.
+fn nested_levels(levels: &[usize]) -> Vec<usize> {
+    let mut open: Vec<usize> = Vec::new();
+    levels
+        .iter()
+        .map(|&l| {
+            while open.last().is_some_and(|&o| o >= l) {
+                open.pop();
+            }
+            open.push(l);
+            open.len()
+        })
+        .collect()
+}
+
+/// The text of a heading without its label `{#sec:id}`, and the id.
+fn split_label(text: &str, kind: RefKind) -> (String, Option<String>) {
+    if let Some(at) = text.rfind("{#") {
+        if let Some((k, id, len)) = citations::parse_label(&text[at..]) {
+            if k == kind && at + len == text.trim_end().len() {
+                return (text[..at].trim_end().to_string(), Some(id));
+            }
+        }
+    }
+    (text.to_string(), None)
+}
+
+/// The type of a callout as the word the helper gets: the English name of the built-in type it is drawn as.
+fn kind_word(kind: crate::callout::Kind) -> String {
+    kind.shape().label(Lang::En).to_lowercase()
+}
+
+/// A fenced block as a raw block: a fence longer than any run of backticks inside.
+fn code(lang: &str, lines: &[String]) -> String {
+    let longest = lines.iter().map(|l| l.chars().fold((0, 0), |(run, max), c| if c == '`' { (run + 1, max.max(run + 1)) } else { (0, max) }).1).max().unwrap_or(0);
+    let fence = "`".repeat(longest.max(2) + 1);
+    format!("{fence}{}\n{}\n{fence}\n\n", lang.trim(), lines.join("\n"))
+}
+
+/// Inline code as a raw span; one with a backtick inside gets a longer fence.
+fn raw(code: &str) -> String {
+    let fence = "`".repeat(code.chars().filter(|c| *c == '`').count().max(1) + usize::from(code.contains('`')));
+    format!("{fence}{code}{fence}")
+}
+
+/// A Typst string literal: `"…"` with `\` and `"` escaped.
+pub fn string(s: &str) -> String {
+    let mut out = String::from("\"");
+    for c in s.chars() {
+        match c {
+            '\\' | '"' => {
+                out.push('\\');
+                out.push(c);
+            }
+            '\n' => out.push_str("\\n"),
+            c => out.push(c),
+        }
+    }
+    out.push('"');
+    out
+}
+
+/// Text for markup mode: nothing of it is read as a command, a label, a reference, a list or a comment.
+pub fn escape(text: &str) -> String {
+    let mut out = String::new();
+    let mut prev = None;
+    let chars: Vec<char> = text.chars().collect();
+    for (i, c) in chars.iter().enumerate() {
+        out.push_str(&escape_char(*c, i == 0, chars.get(i + 1).copied(), prev));
+        prev = Some(*c);
+    }
+    out
+}
+
+/// One character of text; `start` is the first of its line (where `=`, `-`, `+`, `/` and `1.` start a block), `next` the one after it, `prev` the one before.
+fn escape_char(c: char, start: bool, next: Option<char>, prev: Option<char>) -> String {
+    let plain = match c {
+        '\\' | '#' | '$' | '*' | '_' | '`' | '<' | '>' | '@' | '[' | ']' | '~' | '/' => false,
+        '-' => !(next == Some('-') || prev == Some('-')) && !(start && next.is_none_or(char::is_whitespace)),
+        '=' | '+' => !start,
+        '.' | ':' | '\'' | '"' => true,
+        _ => true,
+    };
+    if plain {
+        c.to_string()
+    } else {
+        format!("\\{c}")
+    }
+}
+
+// ---------------------------------------------------------------- math
+
+/// The Typst of a TeX formula for the commands most notes use, and the names of the commands that were not translated. Letters stand
+/// apart (`xy` is a variable named `xy` in Typst, two in TeX); `\frac`, `\sqrt`, `^`, `_`, the Greek letters, the big operators, the
+/// relations and the font commands are covered; the rest is a warning. A real engine would take a converter (`mitex`, `tex2typst-rs`).
+pub fn math_of(tex: &str) -> (String, Vec<String>) {
+    let mut unknown = Vec::new();
+    let chars: Vec<char> = tex.chars().collect();
+    let mut pos = 0;
+    let typst = math_run(&chars, &mut pos, false, &mut unknown);
+    (typst.split_whitespace().collect::<Vec<_>>().join(" "), unknown)
+}
+
+fn word_of(name: &str) -> Option<&'static str> {
+    Some(match name {
+        "alpha" => "alpha",
+        "beta" => "beta",
+        "gamma" => "gamma",
+        "delta" => "delta",
+        "epsilon" | "varepsilon" => "epsilon",
+        "zeta" => "zeta",
+        "eta" => "eta",
+        "theta" => "theta",
+        "lambda" => "lambda",
+        "mu" => "mu",
+        "nu" => "nu",
+        "xi" => "xi",
+        "pi" => "pi",
+        "rho" => "rho",
+        "sigma" => "sigma",
+        "tau" => "tau",
+        "phi" | "varphi" => "phi",
+        "chi" => "chi",
+        "psi" => "psi",
+        "omega" => "omega",
+        "Gamma" => "Gamma",
+        "Delta" => "Delta",
+        "Theta" => "Theta",
+        "Lambda" => "Lambda",
+        "Sigma" => "Sigma",
+        "Phi" => "Phi",
+        "Psi" => "Psi",
+        "Omega" => "Omega",
+        "sum" => "sum",
+        "prod" => "product",
+        "int" => "integral",
+        "oint" => "integral.cont",
+        "infty" => "infinity",
+        "partial" => "partial",
+        "nabla" => "nabla",
+        "cdot" => "dot",
+        "times" => "times",
+        "pm" => "plus.minus",
+        "leq" | "le" => "<=",
+        "geq" | "ge" => ">=",
+        "neq" | "ne" => "!=",
+        "approx" => "approx",
+        "sim" => "tilde.op",
+        "equiv" => "equiv",
+        "to" | "rightarrow" => "->",
+        "leftarrow" => "<-",
+        "Rightarrow" => "=>",
+        "Leftrightarrow" => "<=>",
+        "in" => "in",
+        "subset" => "subset",
+        "cup" => "union",
+        "cap" => "inter",
+        "forall" => "forall",
+        "exists" => "exists",
+        "ldots" | "dots" | "cdots" => "...",
+        _ => return None,
+    })
+}
+
+/// A named function of TeX that Typst writes as itself.
+fn is_function(name: &str) -> bool {
+    matches!(name, "sin" | "cos" | "tan" | "log" | "ln" | "exp" | "min" | "max" | "lim" | "det" | "sup" | "inf")
+}
+
+fn font_of(name: &str) -> Option<&'static str> {
+    Some(match name {
+        "mathbf" | "boldsymbol" | "bm" => "bold",
+        "mathit" => "italic",
+        "mathrm" => "upright",
+        "mathbb" => "bb",
+        "mathcal" => "cal",
+        "mathfrak" => "frak",
+        "mathsf" => "sans",
+        "mathtt" => "mono",
+        "vec" => "arrow",
+        "hat" => "hat",
+        "bar" | "overline" => "overline",
+        "tilde" => "tilde",
+        "dot" => "dot",
+        "ddot" => "dot.double",
+        _ => return None,
+    })
+}
+
+/// One group `{…}` or a single token after a command, as an argument (`None` at the end).
+fn argument(c: &[char], pos: &mut usize, unknown: &mut Vec<String>) -> Option<String> {
+    while c.get(*pos).is_some_and(|x| x.is_whitespace()) {
+        *pos += 1;
+    }
+    match c.get(*pos)? {
+        '{' => {
+            *pos += 1;
+            let inner = math_run(c, pos, true, unknown);
+            Some(inner)
+        }
+        _ => Some(math_atom(c, pos, unknown)),
+    }
+}
+
+/// The text inside `\text{…}`, as written.
+fn text_argument(c: &[char], pos: &mut usize) -> String {
+    while c.get(*pos).is_some_and(|x| x.is_whitespace()) {
+        *pos += 1;
+    }
+    if c.get(*pos) != Some(&'{') {
+        return String::new();
+    }
+    *pos += 1;
+    let mut depth = 1;
+    let mut s = String::new();
+    while let Some(&x) = c.get(*pos) {
+        *pos += 1;
+        match x {
+            '{' => depth += 1,
+            '}' => {
+                depth -= 1;
+                if depth == 0 {
+                    break;
+                }
+            }
+            _ => {}
+        }
+        s.push(x);
+    }
+    s
+}
+
+/// One atom: a command with its arguments, a letter, a digit run or a symbol.
+fn math_atom(c: &[char], pos: &mut usize, unknown: &mut Vec<String>) -> String {
+    let x = c[*pos];
+    *pos += 1;
+    if x.is_ascii_digit() {
+        let mut s = x.to_string();
+        while c.get(*pos).is_some_and(|d| d.is_ascii_digit() || (*d == '.' && c.get(*pos + 1).is_some_and(|n| n.is_ascii_digit()))) {
+            s.push(c[*pos]);
+            *pos += 1;
+        }
+        return s;
+    }
+    if x.is_alphabetic() {
+        return x.to_string();
+    }
+    if x != '\\' {
+        return match x {
+            '{' | '}' => String::new(),
+            '&' | '|' | '(' | ')' | '[' | ']' | '=' | '<' | '>' | '+' | '-' | '/' | ',' | ';' | '!' | '\'' | '.' => x.to_string(),
+            ':' => ":".into(),
+            '*' => "*".into(),
+            _ => format!("\"{x}\""),
+        };
+    }
+    // a command: letters, or one symbol
+    let mut name = String::new();
+    while c.get(*pos).is_some_and(|l| l.is_ascii_alphabetic()) {
+        name.push(c[*pos]);
+        *pos += 1;
+    }
+    if name.is_empty() {
+        let s = c.get(*pos).copied().unwrap_or(' ');
+        *pos += 1;
+        return match s {
+            '\\' => "\\".into(),
+            ',' | ';' | ':' | '!' | ' ' => "thin".into(),
+            '{' | '}' | '%' | '&' | '#' | '_' | '$' => format!("\\{s}"),
+            _ => format!("\"{s}\""),
+        };
+    }
+    match name.as_str() {
+        "frac" | "dfrac" | "tfrac" => {
+            let (a, b) = (argument(c, pos, unknown).unwrap_or_default(), argument(c, pos, unknown).unwrap_or_default());
+            format!("frac({a}, {b})")
+        }
+        "binom" => {
+            let (a, b) = (argument(c, pos, unknown).unwrap_or_default(), argument(c, pos, unknown).unwrap_or_default());
+            format!("binom({a}, {b})")
+        }
+        "sqrt" => {
+            if c.get(*pos) == Some(&'[') {
+                let end = c[*pos..].iter().position(|x| *x == ']').map_or(c.len(), |e| *pos + e);
+                let n: String = c[*pos + 1..end].iter().collect();
+                *pos = (end + 1).min(c.len());
+                let a = argument(c, pos, unknown).unwrap_or_default();
+                return format!("root({n}, {a})");
+            }
+            format!("sqrt({})", argument(c, pos, unknown).unwrap_or_default())
+        }
+        "text" | "mbox" | "textrm" | "operatorname" => format!("\"{}\"", text_argument(c, pos).replace('\\', "\\\\").replace('"', "\\\"")),
+        "left" | "right" => {
+            // the delimiter that follows; `\left.` is none
+            let d = c.get(*pos).copied().unwrap_or(' ');
+            *pos += 1;
+            match d {
+                '.' => String::new(),
+                '\\' => math_atom(c, &mut (*pos - 1), unknown),
+                d => d.to_string(),
+            }
+        }
+        "begin" | "end" => {
+            let env = text_argument(c, pos);
+            unknown.push(format!("{name}{{{env}}}"));
+            String::new()
+        }
+        n if font_of(n).is_some() => format!("{}({})", font_of(n).unwrap_or(""), argument(c, pos, unknown).unwrap_or_default()),
+        n if is_function(n) => n.to_string(),
+        n if word_of(n).is_some() => word_of(n).unwrap_or("").to_string(),
+        n => {
+            unknown.push(n.to_string());
+            format!("\"\\\\{n}\"")
+        }
+    }
+}
+
+/// A run of atoms up to the `}` that closes the group (when `group`), with the scripts `^` and `_` attached to the atom before them.
+fn math_run(c: &[char], pos: &mut usize, group: bool, unknown: &mut Vec<String>) -> String {
+    let mut parts: Vec<String> = Vec::new();
+    while *pos < c.len() {
+        match c[*pos] {
+            '}' if group => {
+                *pos += 1;
+                break;
+            }
+            w if w.is_whitespace() => *pos += 1,
+            '^' | '_' => {
+                let script = c[*pos];
+                *pos += 1;
+                let arg = argument(c, pos, unknown).unwrap_or_default();
+                let arg = if arg.chars().count() > 1 && !arg.starts_with('(') { format!("({arg})") } else { arg };
+                match parts.last_mut() {
+                    Some(last) => last.push_str(&format!("{script}{arg}")),
+                    None => parts.push(format!("\"\"{script}{arg}")),
+                }
+            }
+            '{' => {
+                *pos += 1;
+                let inner = math_run(c, pos, true, unknown);
+                parts.push(if inner.contains(' ') { format!("({inner})") } else { inner });
+            }
+            _ => parts.push(math_atom(c, pos, unknown)),
+        }
+    }
+    parts.join(" ")
+}

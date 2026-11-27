@@ -55,6 +55,7 @@ way it is. They are append-only. *What* Shale does today is in the living specs 
 | [0050](0050-cli.md) | A command line over a shared action layer: verb groups, one hand-written table for parser, help, completions, IPC and MCP, exit codes, a user-only socket instead of the TCP hand-over port, a vault lock, no sign-in without a window | Accepted |
 | [0051](0051-typed-properties.md) | Typed properties: widgets for the front matter, edited in place, the YAML kept as written | Accepted |
 | [0052](0052-obsidian-queries-bases-and-canvas.md) | Obsidian's search embeds, Bases and Canvas: read what a vault has, on the query worker and the renderer of #664 | Proposed |
+| [0053](0053-typst-engine.md) | Typst as a second template engine: embed the compiler behind a cargo feature, one block model and two writers, templates as data built in by default (#705, owner decision 2026-11-27) | Accepted |
 
 Format: Context, Decision, Consequences (and Alternatives if any). Statuses: *Proposed* →
 *Accepted* → (*Superseded by NNNN*). An accepted ADR is not edited; a new one supersedes it.

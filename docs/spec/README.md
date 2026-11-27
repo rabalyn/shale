@@ -8,7 +8,7 @@ How they work: [ADR-0001](../decisions/0001-spec-driven-development.md).
 | [vault-and-files.md](vault-and-files.md) | Vault, create/rename/move/trash, writing data, settings, git sync, the file history panel and comparison, network shares and cloud folders, data usage and caches | VAULT, DATA, CFG, SYNC, HIST, NET, USE |
 | [links-and-editor.md](links-and-editor.md) | Link syntax and resolution, editing, navigation, keys and keybindings | LINK, EDIT, NAV, KEY |
 | [features.md](features.md) | Tasks, drawings, calendar, network security, import, people, tags, PDF, window layout (ribbon, right sidebar) | TASK, DRAW, CAL, SEC, IMP, PPL, TAG, PDF, LAY |
-| [tex-export.md](tex-export.md) | PDF export through LaTeX templates, the managed TeX Live, template sets, the test stack | TEX |
+| [tex-export.md](tex-export.md) | PDF export through LaTeX templates, the managed TeX Live, template sets, the test stack, the Typst engine | TEX, TYP |
 | [book-export.md](book-export.md) | A folder, up to the vault, as one PDF: the folder convention, the book layout, the dialog and `shale export pdf` | BOOK |
 | [word-export.md](word-export.md) | A note as a Word file through pandoc: the dialog, the filter, the reference document, finishing the file | DOCX |
 | [site-export.md](site-export.md) | A vault as a Hugo site: what is published, `shale export site`, links, front matter, media, backlinks, theme and server recipe | SITE |

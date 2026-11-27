@@ -56,6 +56,14 @@ pub struct Bib {
     files: Vec<(String, Vec<u8>)>,
 }
 
+#[cfg(feature = "typst")]
+impl Bib {
+    /// The files of the bibliography: the name in the work folder and the bytes (the Typst export joins them, TYP-004).
+    pub fn files(&self) -> &[(String, Vec<u8>)] {
+        &self.files
+    }
+}
+
 /// Read the bibliography of a note or a book's top folder note (`top`: its path and text), else the
 /// vault's default, now and in this thread (an export reads a few files). `None` when no file could
 /// be read; the sentences say why.

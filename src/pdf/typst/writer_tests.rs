@@ -1,0 +1,177 @@
+use super::template::{self, Template};
+use super::writer::{escape, math_of, string, write, Options, Output};
+use std::collections::HashSet;
+
+fn keys(list: &[&str]) -> HashSet<String> {
+    list.iter().map(|k| k.to_string()).collect()
+}
+
+fn typst(note: &str, template: &Template, bib: Option<&HashSet<String>>) -> Output {
+    write(note, &Options { template, bib_file: "refs.bib", bib_keys: bib })
+}
+
+/// The body of the document: what follows the `#show:` rule of the template.
+fn body(o: &Output) -> &str {
+    o.source.split_once("\n)\n").map_or(o.source.as_str(), |(_, b)| b).trim_start_matches('\n')
+}
+
+// spec: TYP-001
+#[test]
+fn typ_001_the_first_heading_is_the_title_and_the_others_nest_from_it() {
+    let o = typst("# My thesis\n\n## Intro {#sec:intro}\n\ntext\n\n### Part\n\n## Methods\n", &template::THESIS, None);
+    assert!(o.source.contains("title: \"My thesis\""), "{}", o.source);
+    assert_eq!(body(&o), "= Intro <sec:intro>\n\ntext\n\n== Part\n\n= Methods\n\n");
+    // a heading with the same text as the property is not repeated either
+    let o = typst("---\ntitle: Own title\n---\n# Own title\n\n## A\n", &template::THESIS, None);
+    assert!(o.source.contains("title: \"Own title\""));
+    assert_eq!(body(&o), "= A\n\n");
+    // a heading that says something else stays
+    let o = typst("---\ntitle: Own title\n---\n# Chapter\n", &template::THESIS, None);
+    assert_eq!(body(&o), "= Chapter\n\n");
+}
+
+// spec: TYP-002
+#[test]
+fn typ_002_in_slides_a_slide_is_a_heading_of_depth_two_even_when_the_note_has_only_hash_headings() {
+    let o = typst("---\ntitle: Deck\n---\n# Slide A\n\n# Slide B\n", &template::BEAMER, None);
+    assert_eq!(body(&o), "== Slide A\n\n== Slide B\n\n");
+    // with `##` slides the `#` headings are sections
+    let o = typst("---\ntitle: Deck\n---\n# Section\n\n## Slide\n", &template::BEAMER, None);
+    assert_eq!(body(&o), "= Section\n\n== Slide\n\n");
+}
+
+// spec: TYP-001
+#[test]
+fn typ_001_emphasis_strong_code_strike_and_links_are_calls_and_a_call_before_a_bracket_is_closed_off() {
+    let o = typst("# T\n\nA **strong** and *em* and _em2_ and ~~gone~~ and ==marked== and `code` here.\n\nSee [the site](https://example.org/a_b) now, **a**(b).\n", &template::PUB, None);
+    assert_eq!(body(&o), "A #strong[strong] and #emph[em] and #emph[em2] and #strike[gone] and #highlight[marked] and `code` here.\n\nSee #link(\"https://example.org/a_b\")[the site] now, #strong[a]#[](b).\n\n");
+}
+
+// spec: TYP-001
+#[test]
+fn typ_001_text_is_escaped_so_that_nothing_of_it_is_a_command_a_label_a_list_or_a_comment() {
+    assert_eq!(escape("#set x $y$ *a* _b_ `c` <d> @e [f] ~ // a/b"), "\\#set x \\$y\\$ \\*a\\* \\_b\\_ \\`c\\` \\<d\\> \\@e \\[f\\] \\~ \\/\\/ a\\/b");
+    // markers of a block at the start of a line
+    assert_eq!(escape("= not a heading"), "\\= not a heading");
+    assert_eq!(escape("- not a list"), "\\- not a list");
+    assert_eq!(escape("+ not a list"), "\\+ not a list");
+    // a dash that is part of a word stays, two dashes would be an en dash
+    assert_eq!(escape("well-known a--b"), "well-known a\\-\\-b");
+    assert_eq!(string("a \"q\" \\ b"), "\"a \\\"q\\\" \\\\ b\"");
+}
+
+// spec: TYP-001
+#[test]
+fn typ_001_lists_nest_by_indentation_numbers_keep_their_number_and_tasks_get_a_box() {
+    let o = typst("# T\n\n- a\n  - b\n    - c\n- d\n\n3. x\n4. y\n\n- [ ] open\n- [x] done\n", &template::PUB, None);
+    assert_eq!(body(&o), "- a\n  - b\n    - c\n- d\n\n3. x\n4. y\n\n- ☐ open\n- ☒ done\n\n");
+}
+
+// spec: TYP-001
+#[test]
+fn typ_001_a_citation_is_a_cite_with_its_form_prefix_and_locator_and_a_missing_key_stays_text() {
+    let bib = keys(&["knuth84", "lamport94"]);
+    let o = typst("# T\n\nSee [@knuth84, p. 12] and [-@lamport94] and @knuth84 says. Also [@nobody] there.\n", &template::PUB, Some(&bib));
+    assert_eq!(body(&o), "See #cite(<knuth84>, supplement: [p. 12]) and #cite(<lamport94>, form: \"year\") and #cite(<knuth84>, form: \"prose\") says. Also \\[\\@nobody\\] there.\n\n");
+    assert!(o.warnings.iter().any(|w| w.contains("does not hold")), "{:?}", o.warnings);
+    // two keys in one bracket are two adjacent citations
+    let o = typst("# T\n\n[@knuth84; @lamport94]\n", &template::PUB, Some(&bib));
+    assert_eq!(body(&o), "#cite(<knuth84>) #cite(<lamport94>)\n\n");
+    // without a bibliography in effect a group is text (ADR-0039 §4)
+    let o = typst("# T\n\n[@knuth84]\n", &template::PUB, None);
+    assert_eq!(body(&o), "\\[\\@knuth84\\]\n\n");
+}
+
+// spec: TYP-001
+#[test]
+fn typ_001_figures_tables_and_equations_carry_labels_and_a_reference_is_a_ref() {
+    let note = "# T\n\n![[plot.png|The plot]]{#fig:plot}\n\n| a | b |\n|:--|--:|\n| 1 | 2 |\n: The table {#tbl:t1}\n\n$$\nx = \\frac{a}{b}\n$$ {#eq:one}\n\nSee @fig:plot, @tbl:t1 and @eq:one.\n";
+    let o = typst(note, &template::THESIS, None);
+    let b = body(&o);
+    assert!(b.contains("#figure(\n  image(\"plot.png\", width: 80%),\n  caption: [The plot],\n) <fig:plot>"), "{b}");
+    assert!(b.contains("#figure(\ntable(\n  columns: 2,\n  align: (left, right),\n  table.header([a], [b]),\n  [1], [2],\n),\n  caption: [The table],\n  kind: table,\n) <tbl:t1>"), "{b}");
+    assert!(b.contains("$ x = frac(a, b) $ <eq:one>"), "{b}");
+    assert!(b.contains("See #ref(<fig:plot>), #ref(<tbl:t1>) and #ref(<eq:one>)."), "{b}");
+    assert_eq!(o.files, ["plot.png"]);
+}
+
+// spec: TYP-001
+#[test]
+fn typ_001_quotes_code_rules_page_breaks_alignment_and_callouts() {
+    let note = "# T\n\n> one\n> two\n>> deeper\n\n```rust\nlet a = 1;\n```\n\n---\n\n> [!warning] Careful\n> body **text**\n";
+    let o = typst(note, &template::THESIS, None);
+    let b = body(&o);
+    assert!(b.contains("#quote(block: true)[\none \\\ntwo\n#quote(block: true)[\ndeeper\n]\n\n]\n"), "{b}");
+    assert!(b.contains("```rust\nlet a = 1;\n```\n"), "{b}");
+    assert!(b.contains("#line(length: 100%, stroke: 0.5pt)"), "{b}");
+    assert!(b.contains("#shale-callout(\"warning\", [Careful])[\nbody #strong[text]\n\n]"), "{b}");
+    assert!(o.source.contains("#let shale-callout("), "the helper is defined once the note has a callout");
+    // no callout, no helper
+    assert!(!typst("# T\n\ntext\n", &template::THESIS, None).source.contains("shale-callout"));
+}
+
+// spec: TYP-001
+#[test]
+fn typ_001_tex_math_becomes_typst_math_with_the_letters_apart_and_says_what_it_could_not_read() {
+    assert_eq!(math_of("x^2 + y_i").0, "x^2 + y_i");
+    assert_eq!(math_of("\\frac{a}{b} \\cdot xy").0, "frac(a, b) dot x y");
+    assert_eq!(math_of("\\sum_{i=0}^{n} \\alpha_i \\leq \\infty").0, "sum_(i = 0)^n alpha_i <= infinity");
+    assert_eq!(math_of("\\sqrt{x} + \\sqrt[3]{y}").0, "sqrt(x) + root(3, y)");
+    assert_eq!(math_of("\\mathbf{v} \\text{ if } x").0, "bold(v) \" if \" x");
+    assert_eq!(math_of("\\sin x + 3.14").0, "sin x + 3.14");
+    let (_, unknown) = math_of("\\weird{x}");
+    assert_eq!(unknown, ["weird"]);
+    // inline math in a line, and the warning of a command that is not translated
+    let o = typst("# T\n\nLet $a_1 \\to b$ hold and $\\weird$.\n", &template::PUB, None);
+    assert_eq!(body(&o).lines().next().unwrap(), "Let $a_1 -> b$ hold and $\"\\\\weird\"$.");
+    assert!(o.warnings.iter().any(|w| w.contains("\\weird")), "{:?}", o.warnings);
+}
+
+// spec: TYP-001
+#[test]
+fn typ_001_markers_footnotes_embeds_that_are_no_pictures_and_what_has_no_counterpart() {
+    let note = "# T\n\nA note[^1] here.\n\n[^1]: The *footnote*.\n\n<!-- shale: list-of-figures -->\n\n<!-- shale: bibliography -->\n\n![[other note]]\n\n<!-- shale: list-of-glossary -->\n";
+    let o = typst(note, &template::THESIS, Some(&keys(&["k"])));
+    let b = body(&o);
+    assert!(b.contains("A note#footnote[The #emph[footnote].] here."), "{b}");
+    assert!(b.contains("#outline(title: \"List of Figures\", target: figure.where(kind: image))"), "{b}");
+    assert!(b.contains("#bibliography(\"refs.bib\", title: \"References\")"), "{b}");
+    assert!(b.contains("other note"), "{b}");
+    assert!(o.warnings.iter().any(|w| w.contains("no picture")) && o.warnings.iter().any(|w| w.contains("glossarium")), "{:?}", o.warnings);
+    // German notes get German titles
+    let o = typst("---\nlanguage: de\n---\n# T\n\n<!-- shale: list-of-tables -->\n", &template::THESIS, None);
+    assert!(o.source.contains("lang: \"de\"") && body(&o).contains("title: \"Tabellenverzeichnis\""), "{}", o.source);
+}
+
+// spec: TYP-002
+#[test]
+fn typ_002_the_properties_of_the_note_fill_the_named_arguments_of_the_template() {
+    let note = "---\ntitle: The Title\nauthor: Ada Lovelace\nmatriculation: 12345\nsupervisor:\n  - Prof. A\n  - Prof. B\ndate: 2026-11-27\n---\n# The Title\n\ntext\n";
+    let o = typst(note, &template::THESIS, None);
+    assert_eq!(
+        o.source.split("\n)\n").next().unwrap(),
+        "#import \"thesis-lite.typ\": thesis\n#show: thesis.with(\n  title: \"The Title\",\n  lang: \"en\",\n  author: \"Ada Lovelace\",\n  matriculation: \"12345\",\n  supervisors: (\"Prof. A\", \"Prof. B\",),\n  date: datetime(year: 2026, month: 11, day: 27),"
+    );
+    // a required property that is missing is a warning and the argument is left out; a date that is no date stays text
+    let o = typst("---\ndate: next week\n---\n# T\n", &template::THESIS, None);
+    assert!(!o.source.contains("author:") && o.source.contains("date: \"next week\""), "{}", o.source);
+    assert!(o.warnings.iter().any(|w| w.contains("author")), "{:?}", o.warnings);
+    // a comma separated list of authors for an article
+    let o = typst("---\nauthor: A, B\n---\n# T\n", &template::PUB, None);
+    assert!(o.source.contains("authors: (\"A\", \"B\",)"), "{}", o.source);
+    // no title at all
+    assert!(typst("text only\n", &template::PUB, None).warnings.iter().any(|w| w.contains("neither a title")));
+}
+
+// spec: TYP-002
+#[test]
+fn typ_002_the_three_kinds_of_the_latex_sets_are_here_by_name_and_each_has_its_file() {
+    for (id, kind) in [("thesis", template::Kind::Thesis), ("pub", template::Kind::Pub), ("beamer", template::Kind::Beamer)] {
+        let t = template::named(id).unwrap();
+        assert_eq!(t.kind, kind);
+        assert!(t.source.contains(&format!("#let {}(", t.function)), "{id}");
+        assert!(t.file.ends_with(".typ"));
+    }
+    assert!(template::named("letter").is_none());
+    assert_eq!(template::named("thesis-lite").unwrap().id, "thesis-lite");
+}

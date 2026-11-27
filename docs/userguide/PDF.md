@@ -605,6 +605,31 @@ does not know you write them yourself (the README of the set has an example):
 
 A kind that cannot be read is shown in red in the list of sets with the reason.
 
+# Typst export: a note without TeX
+
+Open the export dialog of a note (**⋯ → Export to PDF…**) and choose **Typst** at the top, next to
+**Built-in** and **LaTeX template**. Typst is a typesetting program that is part of Shale: the PDF is
+made inside the app in a fraction of a second, with no TeX Live to install and no download. A folder, a board
+and a drawing have no Typst choice.
+
+- **Template**: **Thesis** (a book: the first `#` heading is the title, `##` a chapter, with a title page and
+  contents), **Article** (`##` is a section) and **Slides** (every `##` heading is a slide). They are Shale's
+  own plain templates; the properties of the note fill them (`title`, `author`, `date`, `language`, as the template
+  uses them).
+- **Include images from the web** is the same box as in the other exports. **Save as** and **Open the PDF after
+  exporting** work as always. The text under the choices lists what Typst does not do.
+- What is carried over: headings, lists, tasks, quotes, code, tables with captions, pictures, labelled figures,
+  tables and equations with their references (`@fig:id`), footnotes, citations from the note's `.bib` file
+  (`bibliography:` in the properties, or the vault's default) and the bibliography, the contents and the lists of
+  figures and tables, callouts (as one box), `<details>` blocks (printed open) and formulas (the common TeX
+  is translated; one that is not is a warning).
+- **Limits**: the paper, margins, text size and fonts of the built-in export and the `print-…` properties are
+  not used; the abbreviations and the glossary are not printed (a warning says so); callouts have one colour
+  for all types; Typst Universe packages are not fetched, so only the three templates are there. For a
+  university's own template use **LaTeX template** (below).
+- The release is about 40 MB larger because Typst is built in; the decision is in the Typst record
+  (ADR-0053).
+
 # LaTeX export: a note through a template
 
 ![[pdf-export-dialog-latex.png]]

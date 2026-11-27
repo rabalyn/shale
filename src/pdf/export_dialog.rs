@@ -21,7 +21,12 @@ pub enum ExportEngine {
     #[default]
     Builtin,
     Latex,
+    /// the Typst compiler in this process (TYP-004, ADR-0053); for a note
+    Typst,
 }
+
+/// The Typst templates of the dialog: the id (`ExportOptions::typst`) and the label (TYP-004).
+pub const TYPST_TEMPLATES: [(&str, &str); 3] = [("thesis", "Thesis"), ("pub", "Article"), ("beamer", "Slides")];
 
 pub struct ExportDialog {
     pub rel: PathBuf,
@@ -33,6 +38,8 @@ pub struct ExportDialog {
     pub error: Option<String>,
     /// The engine of a note's or a folder's export (a drawing has the built-in one only).
     pub engine: ExportEngine,
+    /// The id of the Typst template the engine Typst uses (one of [`TYPST_TEMPLATES`]).
+    pub typst_template: &'static str,
     /// The LaTeX choices of a note or a folder; none for a drawing.
     pub tex: Option<Box<TexExport>>,
     /// A folder as one PDF (BOOK-010): its reading order and the job; none for a note or drawing.
@@ -152,6 +159,7 @@ impl ExportDialog {
             open_after: false,
             error: None,
             engine: ExportEngine::Builtin,
+            typst_template: TYPST_TEMPLATES[0].0,
             tex: None,
             book: None,
             note: None,
@@ -204,11 +212,47 @@ impl ExportDialog {
         (self.font_fields.loaded && !self.drawing).then(|| self.font_fields.values())
     }
 
+    /// Whether the engine Typst can be chosen: this build has it, and the export is a note's (TYP-004).
+    pub fn typst_offered(&self) -> bool {
+        cfg!(feature = "typst") && !self.drawing && self.book.is_none()
+    }
+
+    /// The Typst template to export with, when the engine is Typst (`ExportOptions::typst`).
+    pub fn typst(&self) -> Option<&'static str> {
+        (self.engine == ExportEngine::Typst && self.typst_offered()).then_some(self.typst_template)
+    }
+
     /// Whether this export goes through LaTeX.
     pub fn latex(&self) -> bool {
         self.engine == ExportEngine::Latex && self.tex.is_some()
     }
 }
+
+/// The choices of the engine Typst (TYP-004): the template, the images from the web, where to save, and what Typst does not do.
+fn typst_choices(ui: &mut Ui, d: &mut ExportDialog, muted: &dyn Fn(&str) -> egui::RichText, rec: &mut impl FnMut(&str, egui::Response) -> egui::Response) {
+    egui::Grid::new("export-typst-grid").num_columns(2).spacing([12.0, 8.0]).show(ui, |ui| {
+        ui.label(muted("Template"));
+        ui.horizontal(|ui| {
+            for (id, label) in TYPST_TEMPLATES {
+                if rec(&format!("typst:{id}"), ui.selectable_label(d.typst_template == id, label)).clicked() {
+                    d.typst_template = id;
+                }
+            }
+        });
+        ui.end_row();
+        ui.label(muted("Include"));
+        rec("web-images", crate::clickable::pointer(ui.checkbox(&mut d.opts.web_images, "Include images from the web"))).on_hover_text("Downloads the images that the note links from the web and prints them. Off: they stay links.");
+        ui.end_row();
+        ui.label(muted("Save as"));
+        path_field(ui, &mut d.path, rec);
+        ui.end_row();
+    });
+    ui.label(muted(TYPST_LIMITS));
+    rec("open-after", crate::clickable::pointer(ui.checkbox(&mut d.open_after, "Open the PDF after exporting")));
+}
+
+/// What the engine Typst does not do, shown in its choices (TYP-004).
+pub const TYPST_LIMITS: &str = "Typst makes the PDF in Shale, without TeX. The three templates are Shale's own plain ones: the paper, fonts and look of the built-in export are not used. Not carried over: abbreviations and the glossary, the colours of callouts (one box for all), and the fonts you chose. A formula that Typst cannot read is a warning.";
 
 /// A size in millimetres without a needless `.0`.
 fn trim_mm(v: f32) -> String {
@@ -277,12 +321,20 @@ pub fn show(ui: &mut Ui, d: &mut ExportDialog) {
         r
     };
     let muted = |t: &str| egui::RichText::new(t).size(12.0).color(theme::palette().muted);
-    if d.tex.is_some() {
+    if d.tex.is_some() || d.typst_offered() {
         let busy = d.tex.as_ref().is_some_and(|t| t.working()) || d.book.as_ref().is_some_and(|b| b.working()) || d.note_working();
         ui.horizontal(|ui| {
             ui.label(muted("Engine"));
             ui.add_enabled_ui(!busy, |ui| {
-                for (e, label, key) in [(ExportEngine::Builtin, "Built-in", "engine:builtin"), (ExportEngine::Latex, "LaTeX template", "engine:latex")] {
+                for (e, label, key) in [(ExportEngine::Builtin, "Built-in", "engine:builtin"), (ExportEngine::Latex, "LaTeX template", "engine:latex"), (ExportEngine::Typst, "Typst", "engine:typst")] {
+                    let offered = match e {
+                        ExportEngine::Latex => d.tex.is_some(),
+                        ExportEngine::Typst => d.typst_offered(),
+                        ExportEngine::Builtin => true,
+                    };
+                    if !offered {
+                        continue;
+                    }
                     if rec(key, ui.selectable_label(d.engine == e, label)).clicked() {
                         d.engine = e;
                     }
@@ -306,6 +358,11 @@ pub fn show(ui: &mut Ui, d: &mut ExportDialog) {
             book.show(ui, include_books, &mut rec);
         }
         rec("open-after", crate::clickable::pointer(ui.checkbox(&mut d.open_after, "Open the PDF after exporting")));
+        d.rects = rects;
+        return;
+    }
+    if d.engine == ExportEngine::Typst && d.typst_offered() {
+        typst_choices(ui, d, &muted, &mut rec);
         d.rects = rects;
         return;
     }
@@ -522,6 +579,32 @@ mod tests {
         h.frame(&mut d, vec![]);
         h.frame(&mut d, vec![]);
         (h, d)
+    }
+
+    // spec: TYP-004
+    #[cfg(feature = "typst")]
+    #[test]
+    fn typ_004_the_engine_typst_is_offered_for_a_note_only_and_shows_its_template_and_its_limits() {
+        let (mut h, mut d) = setup(false);
+        assert!(d.rects.iter().any(|r| r.0 == "engine:typst"), "a note's dialog offers Typst");
+        assert_eq!(d.typst(), None, "the built-in engine until the person chooses otherwise");
+        h.click(&mut d, "engine:typst");
+        assert_eq!((d.engine, d.typst()), (ExportEngine::Typst, Some("thesis")));
+        for id in ["typst:thesis", "typst:pub", "typst:beamer", "web-images", "open-after"] {
+            assert!(d.rects.iter().any(|r| r.0 == id), "{id}: {:?}", d.rects.iter().map(|r| &r.0).collect::<Vec<_>>());
+        }
+        assert!(d.rects.iter().all(|r| r.0 != "paper"), "the paper of the built-in export is not a choice of Typst");
+        h.click(&mut d, "typst:pub");
+        assert_eq!(d.typst(), Some("pub"));
+        h.click(&mut d, "web-images");
+        assert!(d.opts.web_images);
+        h.click(&mut d, "export");
+        assert_eq!(h.last, DialogResult::Export, "Export is on");
+        h.click(&mut d, "engine:builtin");
+        assert_eq!(d.typst(), None);
+        // a drawing has the built-in engine only
+        let (_, drawing) = setup(true);
+        assert!(!drawing.typst_offered() && !drawing.rects.iter().any(|r| r.0 == "engine:typst"));
     }
 
     // spec: PDF-001, PDF-008, EDIT-024, PDF-019

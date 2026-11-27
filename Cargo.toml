@@ -63,11 +63,21 @@ hayagriva = { version = "0.10", default-features = false, features = ["biblatex"
 citationberg = "0.7"
 # the length of a post in graphemes, as Bluesky counts it (SOC-052)
 unicode-segmentation = "1"
+# the Typst engine (ADR-0053, #705): the feature `typst`, on by default
+typst = { version = "0.15", optional = true }
+typst-layout = { version = "0.15", optional = true }
+typst-pdf = { version = "0.15", optional = true }
+typst-assets = { version = "0.15", optional = true, features = ["fonts"] }
 
 [features]
 # The benchmark harness (BUILD-038): `shale --bench`, scenarios, a counting allocator, comparison and
 # report. Off by default, so no shipped build contains any of it.
 bench = []
+# The Typst engine (ADR-0053, #705): a Markdown to Typst writer and an in-process compile to PDF,
+# the engine "Typst" of the PDF export dialog. On by default, so it is in the release build;
+# `--no-default-features` builds without it (its crates and fonts are +41 MB).
+default = ["typst"]
+typst = ["dep:typst", "dep:typst-layout", "dep:typst-pdf", "dep:typst-assets"]
 
 [dev-dependencies]
 # unique temp folders for tests (DEV-052)
