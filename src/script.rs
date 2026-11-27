@@ -398,6 +398,8 @@ mod tests {
                     "focus-settings",
                     "notifications",
                     "notification-banner",
+                    "notification-calendar",
+                    "notification-mail",
                     "graph",
                     "unlinked",
                     "boards",

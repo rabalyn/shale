@@ -486,3 +486,20 @@ fn notif_054_the_three_shortcuts_are_commands_with_free_keys_and_do_their_work()
     app.notify_keys(Some(K::NotifyDismissAll));
     assert_eq!((app.notify.unread(), app.notify.banners.len()), (0, 0));
 }
+
+// spec: NOTIF-025, NOTIF-031 (the made-up notifications of the guide's pictures)
+#[test]
+fn notif_demo_views_list_every_source_and_keep_one_banner() {
+    let (mut app, _hl, _d, _c) = window("demo-list", &[]);
+    app.notify_demo("notifications");
+    let sources: Vec<Source> = app.notify.entries().map(|e| e.source).collect();
+    assert!(sources.contains(&Source::Calendar) && sources.contains(&Source::Mail) && sources.contains(&Source::Tasks));
+    assert!(app.notify.popup_open && app.notify.banners.is_empty());
+    for (view, source, headline) in [("notification-calendar", Source::Calendar, "Team meeting"), ("notification-mail", Source::Mail, "5 new mails in INBOX (Work)"), ("notification-banner", Source::Tasks, "3 tasks due today, 1 overdue")] {
+        let (mut app, _hl, _d, _c) = window("demo-banner", &[]);
+        app.notify_demo(view);
+        assert_eq!(app.notify.banners.len(), 1, "{view}");
+        let e = app.notify.entry(app.notify.banners[0].id).expect("the banner's entry");
+        assert_eq!((e.source, e.headline().as_str()), (source, headline), "{view}");
+    }
+}
