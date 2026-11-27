@@ -286,7 +286,8 @@ authors, where `hayagriva` would make it a person named "others"), so the two cr
   with one line changed, `quick-xml = "0.41"` in its `Cargo.toml` (`[patch.crates-io]`), which builds with no change of its code,
   so that the audit stays clean of vulnerabilities (the `paste` and `unsafe-libyaml` warnings of unmaintained crates remain).
   Drop the patch when `citationberg` releases a version on `quick-xml` 0.41.
-- **If the size matters**: ship the five styles and the two locales as XML in `assets/` and read them with `citationberg`
+- **Done in #668 (EDIT-166, 2026-11-27)**, since the size matters before the built-in PDF: `archive` is off, the files are in
+  `assets/csl/` with their notice (`LICENSES.md`) and `citationberg` is a direct dependency. The option, as it was written: ship the five styles and the two locales as XML in `assets/` and read them with `citationberg`
   (a direct dependency then), with `default-features = false` and no `archive`: about 0.3 MB, at the price of the licence
   notice. The API of `format.rs` does not change.
 

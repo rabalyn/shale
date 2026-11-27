@@ -45,8 +45,10 @@ rfd = { version = "0.18", default-features = false, features = ["xdg-portal"] }
 # the reader of `.bib` files (EDIT-123, ADR-0039 §6); it is the part of Typst's hayagriva that reads BibLaTeX
 biblatex = "0.12"
 # the formatter of citations and bibliographies with CSL (EDIT-127, ADR-0039 §6): the five named styles and the locales
-# come from its archive; it reads entries through the same `biblatex` crate
-hayagriva = { version = "0.10", default-features = false, features = ["biblatex", "archive"] }
+# are files of `assets/csl/` (without hayagriva's `archive` feature, which is 6 MB, #668); it reads entries through the same `biblatex` crate
+hayagriva = { version = "0.10", default-features = false, features = ["biblatex"] }
+# the reader of those CSL files (the one of hayagriva; patched below)
+citationberg = "0.7"
 # the length of a post in graphemes, as Bluesky counts it (SOC-052)
 unicode-segmentation = "1"
 
