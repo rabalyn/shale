@@ -124,7 +124,7 @@ the settings themselves in [[Settings reference]].
 |---|---|---|---|
 | New note | A new note ([[Notes and links]]) | `Ctrl+N` | Everywhere |
 | New tab | A new tab ([[Tabs]]) | `Alt+N` | Note view |
-| Notifications | The bell in the status bar, the banner and the list of what happened (tasks due today so far), per source on/off and how often ([[Notifications]]) | `Ctrl+Shift+N` `Ctrl+Shift+X` `Ctrl+Shift+R` | Everywhere |
+| Notifications | The bell in the status bar, the banner and the list of what happened (tasks due today so far), per source on/off and how often ([[Notifications]]) | `Ctrl+Shift+N` `Ctrl+Shift+X` `Ctrl+Shift+R` `Ctrl+Shift+A` | Everywhere |
 | Notes and links | A vault is a folder of markdown files that link with `[[wiki links]]` ([[Notes and links]]) | none | none |
 
 # P

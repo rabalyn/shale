@@ -54,6 +54,9 @@ have no Edit button.
   yearly; every N; ending never, on a date or after N times), the dates it **skips**,
   **reminders**, its status, busy or free, categories and the time zone. A reminder rings in Shale as a
   notification at its time, also while the Calendar view is closed ([[Notifications]]).
+
+![[notification-calendar.png]]
+
 - Moving an event's start moves its end along; changing the end never moves the start.
 - "Save to" chooses any calendar. Moving an event writes it to the new calendar first and
   removes it from the old one only after that worked.

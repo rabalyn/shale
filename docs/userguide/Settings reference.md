@@ -293,10 +293,32 @@ Settings → Notifications is the table `[notifications]` in the settings file: 
 | `notifications.timer` | the group of the two keys below | Settings → Notifications, "Focus timer" |
 | `notifications.timer.enabled` | `true` (the end of a phase of the focus timer is notified; a skip is not) | Settings → Notifications, the box of "Focus timer" |
 | `notifications.timer.min_minutes` | `0` (every phase end; 0 to 1440) | Settings → Notifications, "at most every N minutes" |
-
 | `notifications.mail` | the group of the two keys below | Settings → Notifications, "New mail" |
 | `notifications.mail.enabled` | `true` | Settings → Notifications, the box of "New mail" |
 | `notifications.mail.min_minutes` | `15` (0 to 1440) | Settings → Notifications, "at most every N minutes" |
+| `notifications.system` | `background` (`off`; `background` = only while Shale's window does not have the focus; `always`) | Settings → Notifications → System notifications |
+| `notifications.sounds.tasks` | the group of the three keys below | Settings → Notifications → Sounds, "Tasks due" |
+| `notifications.sounds.tasks.sound` | `none` (`none`, `chime` or `file`) | the list of "Tasks due" |
+| `notifications.sounds.tasks.sound_file` | none (the audio file of `file`; without it the chime plays) | Browse… of "Tasks due" |
+| `notifications.sounds.tasks.volume` | `0.6` (0.0 to 1.0) | the slider of "Tasks due" |
+| `notifications.sounds.calendar` | the group of the three keys below | Settings → Notifications → Sounds, "Calendar reminders" |
+| `notifications.sounds.calendar.sound` | `chime` (`none`, `chime` or `file`) | the list of "Calendar reminders" |
+| `notifications.sounds.calendar.sound_file` | none (the audio file of `file`; without it the chime plays) | Browse… of "Calendar reminders" |
+| `notifications.sounds.calendar.volume` | `0.6` (0.0 to 1.0) | the slider of "Calendar reminders" |
+| `notifications.sounds.feeds` | the group of the three keys below | Settings → Notifications → Sounds, "Feeds" |
+| `notifications.sounds.feeds.sound` | `none` (`none`, `chime` or `file`) | the list of "Feeds" |
+| `notifications.sounds.feeds.sound_file` | none (the audio file of `file`; without it the chime plays) | Browse… of "Feeds" |
+| `notifications.sounds.feeds.volume` | `0.6` (0.0 to 1.0) | the slider of "Feeds" |
+| `notifications.sounds.mail` | the group of the three keys below | Settings → Notifications → Sounds, "New mail" |
+| `notifications.sounds.mail.sound` | `none` (`none`, `chime` or `file`) | the list of "New mail" |
+| `notifications.sounds.mail.sound_file` | none (the audio file of `file`; without it the chime plays) | Browse… of "New mail" |
+| `notifications.sounds.mail.volume` | `0.6` (0.0 to 1.0) | the slider of "New mail" |
+| `notifications.dnd` | the group of the five keys below | Settings → Notifications → Do not disturb |
+| `notifications.dnd.manual` | `false` | the box "Do not disturb now", the box in the bell's list, Ctrl+Shift+A |
+| `notifications.dnd.schedule` | `false` | the box "Do not disturb every day from" |
+| `notifications.dnd.from` | `"22:00"` (local time; later than `to`: it crosses midnight) | the first time field |
+| `notifications.dnd.to` | `"07:00"` | the second time field |
+| `notifications.dnd.calendar_breaks_through` | `false` | the box "Calendar reminders break through" |
 
 Which folders notify is set per mail account: `mail_accounts[].notify_folders` (see [[Mail]]).
 

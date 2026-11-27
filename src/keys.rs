@@ -252,6 +252,7 @@ actions! {
     NotifyOpenNewest => "global.notify_open_newest", "Open the newest unread notification", Global, ["Ctrl+Shift+N"];
     NotifyNext => "global.notify_next", "Open the next unread notification (cycles through them)", Global, ["Ctrl+Shift+X"];
     NotifyDismissAll => "global.notify_dismiss_all", "Dismiss all notifications (banners go, all are marked read)", Global, ["Ctrl+Shift+R"];
+    NotifyDnd => "global.notify_dnd", "Do not disturb: switch it on or off (notifications are only listed)", Global, ["Ctrl+Shift+A"];
     AlternateView => "global.alternate_view", "Alternate view: swap with the previous view of this tab (again: back)", Global, ["Ctrl+6"];
     // The thread of the note (KEY-050): Ctrl and Shift, so macOS has the same keys with Cmd
     ThreadPrevious => "global.thread_previous", "Previous message of the thread of the note", Global, ["Ctrl+Shift+PageUp"];
@@ -811,7 +812,7 @@ mod tests {
             assert_eq!(mac.display(d.action), on_mac, "{}", d.id);
         }
         assert_eq!(DEFS.iter().filter(|d| d.scope == Scope::NoteView).count(), 26 + 5 + 8);
-        assert_eq!(DEFS.len(), 38 + 37 + 7 + 12 + 7 + 26 + 5 + 8 + 4 + 2);
+        assert_eq!(DEFS.len(), 39 + 37 + 7 + 12 + 7 + 26 + 5 + 8 + 4 + 2);
     }
 
     // spec: KEY-014

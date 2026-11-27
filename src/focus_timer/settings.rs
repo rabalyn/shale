@@ -178,7 +178,7 @@ fn phase_ui(ui: &mut Ui, pick: &Host, i: usize, j: usize, phase: &mut Phase, gai
     changed
 }
 
-fn sound_request(title: &str) -> Request {
+pub(crate) fn sound_request(title: &str) -> Request {
     let exts: Vec<&str> = crate::media::AUDIO_EXTS.to_vec();
     Request::file(title).filters(vec![Filter::new("Sounds", &exts), Filter::new("All files", &[])])
 }
@@ -190,7 +190,7 @@ fn image_request(title: &str) -> Request {
 
 /// A typed path with a **Browse…** button that asks the one picker (PICK-007); the answer, on a
 /// later frame, replaces the path. The key names the row, so another row never gets the answer.
-fn path_field(ui: &mut Ui, pick: &Host, key: &str, path: &mut Option<PathBuf>, title: &str, request: fn(&str) -> Request) -> bool {
+pub(crate) fn path_field(ui: &mut Ui, pick: &Host, key: &str, path: &mut Option<PathBuf>, title: &str, request: fn(&str) -> Request) -> bool {
     let mut changed = false;
     let mut text = path.as_ref().map(|p| p.to_string_lossy().into_owned()).unwrap_or_default();
     let r = ui.add(egui::TextEdit::singleline(&mut text).desired_width(220.0).hint_text("Path of the file"));

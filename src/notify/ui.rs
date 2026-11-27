@@ -87,8 +87,16 @@ impl ShaleApp {
                 }
             }
             Some(KeyAction::NotifyDismissAll) => self.notify.dismiss_all(),
+            Some(KeyAction::NotifyDnd) => self.notify_toggle_dnd(),
             _ => {}
         }
+    }
+
+    /// Switches do not disturb on or off (NOTIF-132); the switch is a setting, so it survives a restart.
+    pub(crate) fn notify_toggle_dnd(&mut self) {
+        self.cfg.notifications.dnd.manual = !self.cfg.notifications.dnd.manual;
+        self.notify.policy.dnd.manual = self.cfg.notifications.dnd.manual;
+        self.save_config();
     }
 
     /// The cards in the bottom right corner above the toasts (NOTIF-031 to NOTIF-034).
@@ -146,11 +154,20 @@ impl ShaleApp {
         let galley = ui.painter().layout_no_wrap(text, egui::FontId::proportional(11.5), colour);
         let size = Vec2::new(16.0 + if galley.size().x > 0.0 { 4.0 + galley.size().x } else { 0.0 }, 18.0);
         let (rect, resp) = ui.allocate_exact_size(size, Sense::click());
-        paint_bell(ui, Rect::from_min_size(rect.min, Vec2::splat(16.0)).translate(Vec2::new(0.0, 1.0)), colour);
+        let bell_rect = Rect::from_min_size(rect.min, Vec2::splat(16.0)).translate(Vec2::new(0.0, 1.0));
+        paint_bell(ui, bell_rect, colour);
+        let dnd = self.notify.dnd_on();
+        if dnd {
+            paint_dnd_mark(ui, bell_rect);
+        }
         if galley.size().x > 0.0 {
             ui.painter().galley(Pos2::new(rect.min.x + 20.0, rect.center().y - galley.size().y / 2.0), galley, colour);
         }
-        let resp = crate::clickable::button_like(ui, resp).on_hover_text(if unread > 0 { format!("{unread} unread notification{}", if unread == 1 { "" } else { "s" }) } else { "Notifications".to_string() });
+        let mut tip = if unread > 0 { format!("{unread} unread notification{}", if unread == 1 { "" } else { "s" }) } else { "Notifications".to_string() };
+        if dnd {
+            tip.push_str(" (do not disturb)");
+        }
+        let resp = crate::clickable::button_like(ui, resp).on_hover_text(tip);
         self.notify.bell = Some(rect);
         if resp.clicked() {
             self.notify.popup_open = !self.notify.popup_open;
@@ -164,6 +181,9 @@ impl ShaleApp {
         }
         let entries: Vec<Notification> = self.notify.entries().cloned().collect();
         let (mut open, mut read_all, mut clear) = (None, false, false);
+        let mut dnd = self.cfg.notifications.dnd.manual;
+        let dnd_before = dnd;
+        let scheduled = self.notify.dnd_on() && !dnd;
         let area = egui::Area::new(egui::Id::unique("notify-popup")).order(egui::Order::Foreground).anchor(Align2::RIGHT_BOTTOM, Vec2::new(-12.0, -30.0)).show(ctx, |ui| {
             egui::Frame::popup(ui.style()).show(ui, |ui| {
                 ui.set_width(CARD_WIDTH + 40.0);
@@ -174,6 +194,10 @@ impl ShaleApp {
                         read_all = crate::clickable::pointer(ui.small_button("Mark all read")).clicked();
                     });
                 });
+                crate::clickable::pointer(ui.checkbox(&mut dnd, "Do not disturb")).on_hover_text("Notifications are listed, with no banner and no sound (Settings → Notifications sets times)");
+                if scheduled {
+                    theme::hint(ui, "On now: the do-not-disturb time of Settings → Notifications.");
+                }
                 ui.separator();
                 if entries.is_empty() {
                     theme::hint(ui, "Nothing yet.");
@@ -197,6 +221,9 @@ impl ShaleApp {
                 });
             });
         });
+        if dnd != dnd_before {
+            self.notify_toggle_dnd();
+        }
         if read_all {
             self.notify.mark_all_read();
         }
@@ -224,6 +251,14 @@ fn when(time: i64) -> String {
         let (y, m, d) = time::civil_from_days(day);
         format!("{y:04}-{m:02}-{d:02}")
     }
+}
+
+/// A small do-not-disturb mark at the lower right of the bell (NOTIF-134): a red disc with a bar.
+fn paint_dnd_mark(ui: &Ui, bell: Rect) {
+    let c = Pos2::new(bell.max.x - 3.0, bell.max.y - 3.0);
+    let p = ui.painter();
+    p.circle_filled(c, 4.0, Color32::from_rgb(200, 60, 60));
+    p.line_segment([Pos2::new(c.x - 2.2, c.y), Pos2::new(c.x + 2.2, c.y)], Stroke::new(1.4, Color32::WHITE));
 }
 
 /// A small bell in `rect`.
