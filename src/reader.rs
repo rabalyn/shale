@@ -955,10 +955,11 @@ pub fn show(ui: &mut Ui, text: &str, vault: &Vault, rel: &Path, caches: &mut Cac
     let thesis = extras.thesis.as_deref();
     // what is found by the line of the note: not in the body of a callout, whose lines are its own
     let labelled = thesis.filter(|_| nested.is_none());
-    let all_links = match thesis {
-        Some(view) if text.contains('@') || text.contains("{#") => thesis::merge(all_links, thesis::spans(text, view)),
-        _ => all_links,
+    let thesis_spans = match thesis {
+        Some(view) if text.contains('@') || text.contains("{#") => thesis::spans(text, view),
+        _ => Vec::new(),
     };
+    let all_links = if thesis_spans.is_empty() { all_links } else { thesis::merge(all_links, thesis_spans.clone()) };
     let mut bibliography_drawn = false;
     let pictures = pictures_in_lines(
         text,
@@ -1046,7 +1047,7 @@ pub fn show(ui: &mut Ui, text: &str, vault: &Vault, rel: &Path, caches: &mut Cac
                     thesis::caption(ui, e, t, base);
                 }
                 let region = extras.formula_menu.then(|| crate::table::byte_range(text, &b.lines));
-                table_block(ui, b, (vault, rel), base, &hint, region.as_ref(), &mut out);
+                table_block(ui, b, (vault, rel, base), (text, &thesis_spans), &hint, region.as_ref(), &mut out);
                 if let Some((t, e)) = caption.filter(|_| !above) {
                     thesis::caption(ui, e, t, base);
                 }
@@ -1398,8 +1399,29 @@ fn fold_widgets(ui: &mut Ui, folds: &mut FoldUi, rel: &Path, frame: &Frame, at: 
 
 /// A table drawn as a grid (EDIT-024); links in its cells work as everywhere in the reading view.
 /// The table's comment line (EDIT-030) is not shown; its sizes (EDIT-031) are used.
-fn table_block(ui: &mut Ui, b: &crate::table::Block, (vault, rel): (&Vault, &Path), base: f32, hint: &dyn Fn(&str) -> Option<String>, region: Option<&Range<usize>>, out: &mut Option<ReaderAction>) {
-    let laid = crate::table::layout(ui.ctx(), &b.table, &b.meta.sizes, base, ui.available_width(), &|l| vault.exists(&l.target, Some(rel)));
+fn table_block(
+    ui: &mut Ui,
+    b: &crate::table::Block,
+    (vault, rel, base): (&Vault, &Path, f32),
+    (text, thesis): (&str, &[(LinkSpan, bool)]),
+    hint: &dyn Fn(&str) -> Option<String>,
+    region: Option<&Range<usize>>,
+    out: &mut Option<ReaderAction>,
+) {
+    // the citations, references and hidden labels of the cells: the spans of the note that lie in a cell, moved to the cell's own text (#667)
+    let starts: Vec<Vec<Option<usize>>> = if thesis.is_empty() {
+        Vec::new()
+    } else {
+        let lines = markdown::lines_with_offsets(text);
+        let first = b.table_lines().start;
+        (0..=b.table.rows.len()).map(|r| lines.get(first + if r == 0 { 0 } else { r + 1 }).map(|(off, line)| crate::table::cell_starts(line).into_iter().map(|s| s.map(|s| off + s)).collect()).unwrap_or_default()).collect()
+    };
+    let more = |r: usize, c: usize, links: Vec<(LinkSpan, bool)>| {
+        let (Some(start), Some(cell)) = (starts.get(r).and_then(|row| row.get(c)).copied().flatten(), if r == 0 { b.table.header.get(c) } else { b.table.rows.get(r - 1).and_then(|row| row.get(c)) }) else { return links };
+        let inside: Vec<(LinkSpan, bool)> = thesis.iter().filter(|(s, _)| s.range.start >= start && s.range.end <= start + cell.len()).map(|(s, ok)| (shifted(s, start), *ok)).collect();
+        thesis::merge(links, inside)
+    };
+    let laid = crate::table::layout_with(ui.ctx(), &b.table, &b.meta.sizes, base, ui.available_width(), &|l| vault.exists(&l.target, Some(rel)), &more);
     let (rect, resp) = ui.allocate_exact_size(laid.size(), Sense::click());
     crate::table::paint(ui.painter(), rect.min, &laid);
     // the matches of the find bar in the cells (EDIT-138)
@@ -1428,6 +1450,14 @@ fn table_block(ui: &mut Ui, b: &crate::table::Block, (vault, rel): (&Vault, &Pat
         }
     }
     ui.add_space(base * 0.4);
+}
+
+/// A span of the note moved by `by` bytes towards the start (into the text of a cell).
+fn shifted(span: &LinkSpan, by: usize) -> LinkSpan {
+    let mut s = span.clone();
+    s.range = s.range.start - by..s.range.end - by;
+    s.target_range = s.range.clone();
+    s
 }
 
 fn shift(links: &[(LinkSpan, bool)], by: usize) -> Vec<(LinkSpan, bool)> {
