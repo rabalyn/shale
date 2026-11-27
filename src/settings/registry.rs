@@ -137,6 +137,9 @@ pub const ENTRIES: &[Entry] = &[
     e("import.outside_files", Import, "Files from outside the vault", &["outside_files"], "copy link ask picture pdf sound video paste pick"),
     e("import.libraries", Import, "Library folders", &["media_libraries"], "media videos @name folder computer"),
     e("import.header_list", Import, "Header list in the note body", &["import_header_list"], "e-mails events posts properties"),
+    e("focus.sound", FocusTimer, "Play a sound when a phase ends", &["focus_timer.sound"], "focus timer pomodoro break chime audio"),
+    e("focus.volume", FocusTimer, "Volume of the focus timer", &["focus_timer.volume"], "focus timer pomodoro loud quiet chime"),
+    e("focus.presets", FocusTimer, "Focus timer presets", &["focus_timer.presets"], "pomodoro work break phases minutes seconds loop rounds overlay picture image audio file sound dim"),
     e("import.skip_signatures", Import, "Skip signatures", &["import_skip_signatures"], "e-mails signature smime pgp logo picture attachments"),
     e("import.leave_out_quoted", Import, "Leave out quoted mails", &["import_leave_out_quoted"], "e-mails thread reply quote history wrote original message"),
     e("import.docx", Import, "Import Word files as notes", &["docx_import"], "docx pandoc attachment"),
@@ -350,7 +353,7 @@ mod tests {
         ids
     }
 
-    // spec: CFG-071
+    // spec: CFG-071, FOCUS-012
     #[test]
     fn cfg_071_every_row_of_the_table_has_an_anchor_in_the_code_and_every_anchor_a_row() {
         let drawn = anchored();

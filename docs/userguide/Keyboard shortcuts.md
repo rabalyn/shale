@@ -72,6 +72,7 @@ Text editing keys and vim keys are fixed.
 | Ctrl+Shift+Y | Keymap: the keyboard with every shortcut, by system and layer, in a tab (macOS: Cmd+Shift+Y); Change on a key goes to its row in Settings → Keybindings. Definable (Everywhere) |
 | Ctrl+Shift+PageUp / Ctrl+Shift+PageDown | Previous / next mail of the thread of the note, by date (see [[Thread view]]) |
 | Ctrl+Shift+T | Thread overview: opens the Thread view in the right sidebar and gives it the keyboard (↑ ↓, Enter, Esc) |
+| Ctrl+Shift+P / Ctrl+Shift+S | Focus timer: start the chosen preset, pause or go on / skip the phase that is on (see [[Focus timer]]; Esc skips a break while the overlay is up) |
 | F1 | Open the user guide (built into Shale, unpacked into its data folder and opened as a vault) |
 | Ctrl+S | Save now (notes also save automatically) |
 | Ctrl+W | Close tab |

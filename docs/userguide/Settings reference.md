@@ -1,6 +1,6 @@
 Every setting you can change, its default, and where it lives. Back to [[Start here]]; how the
 files work is in [[Vault settings]]. Open the Settings window with **Ctrl+,** or the settings
-button of the ribbon; it has a tab per domain (Vault, Editor, Appearance, Fonts, Sync, Publishing, Calendar, Mail, Feeds, Import, Data, LaTeX, Updates, Help) and **Keybindings**, and the button
+button of the ribbon; it has a tab per domain (Vault, Editor, Appearance, Fonts, Sync, Publishing, Calendar, Mail, Feeds, Search, Focus timer, Import, Data, LaTeX, Updates, Help) and **Keybindings**, and the button
 **Open settings file** at the top right (see below). The tab list is as wide as its longest name at any font size; drag its border to change the width, double-click the border to make it automatic again.
 
 Two files hold settings:
@@ -284,6 +284,27 @@ Settings → Updates is the table `[updates]` in the settings file. `SHALE_UPDAT
 | `updates.skipped_version` | empty | the notice's "Skip this version" |
 | `updates.last_check` | `0` (never; seconds since 1970 of the last successful check) | written by Shale after a check; shown in Settings → Updates |
 | `updates.install_on_start` | empty (a downloaded version to install at the next start) | the notice's "At next start" |
+
+## Focus timer ([[Focus timer]])
+
+Settings → Focus timer is the table `[focus_timer]` of the settings file. A new file lists the three built-in presets as `[[focus_timer.presets]]`, each with its `[[focus_timer.presets.phases]]`; lines you leave out take their defaults, and an empty list means the built-in presets. The timer that runs is not a setting: it is kept on this computer in `focus-timer.json` in Shale's data folder.
+
+| Key | Default | Where |
+|---|---|---|
+| `focus_timer` | the group of the keys below | Settings → Focus timer |
+| `focus_timer.sound` | on (a sound plays when a phase ends; each phase says which) | Settings → Focus timer, "Play a sound when a phase ends"; the switch in the widget |
+| `focus_timer.volume` | `0.6` (0.0 to 1.0) | Settings → Focus timer, "Volume" |
+| `focus_timer.presets` | three presets: *Pomodoro 25/5*, *Long focus 50/10*, *Micro-breaks 10 min / 30 s* | Settings → Focus timer, Presets |
+| `focus_timer.presets.name` | `New preset` | the name field of a preset |
+| `focus_timer.presets.loops` | left out: endless (round after round until Reset) | "Repeat until stopped" or the number of rounds |
+| `focus_timer.presets.phases` | one phase | Add phase, Remove phase |
+| `focus_timer.presets.phases.name` | `Focus` | the name field of a phase |
+| `focus_timer.presets.phases.seconds` | `1500` (25 min); 30 is a phase of 30 seconds | the minutes and seconds of a phase |
+| `focus_timer.presets.phases.kind` | `work` (or `break`) | the kind of a phase |
+| `focus_timer.presets.phases.sound` | `chime` (or `file`, `none`): what plays when the phase ends | "At the end" of a phase |
+| `focus_timer.presets.phases.sound_file` | none: the audio file of `sound = "file"` | Browse… beside "At the end" |
+| `focus_timer.presets.phases.overlay` | off (on for the breaks of the built-in presets): the window is dimmed while the phase runs | "Dim the window while this phase runs" |
+| `focus_timer.presets.phases.image` | none: a picture the overlay shows | Browse… beside "Picture" |
 
 ## Data and troubleshooting ([[Data usage and caches]])
 

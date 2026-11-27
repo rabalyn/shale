@@ -709,6 +709,29 @@ Every layer of every system as a picture is in [KEYMAP.md](KEYMAP.md); the same 
 - Filter by text or `#tag`, show done tasks, or only tasks with a due date
   (`📅 2026-12-01` or `due:2026-12-01`).
 
+## Focus timer
+
+![The focus timer](userguide/z_media/screenshots/focus-timer.png)
+
+- **A pomodoro-style timer** in the right sidebar (#799, FOCUS-007): pick a preset, press **Start**, and the phases run one
+  after the other (25 min work, 5 min break, endless; also *50/10* and *10 min with a break of 30 s*). The widget shows
+  the phase, the time left, the round and the next phase, with Pause / Resume, Skip and Reset; while it runs the status bar
+  has "Focus 24:10 · Write", and a click on it shows the widget (FOCUS-008). **Ctrl+Shift+P** starts, pauses or goes on,
+  **Ctrl+Shift+S** skips (FOCUS-014). The timer keeps its time over a restart, on this computer, outside the vault
+  (FOCUS-006).
+- **At the end of a phase** a sound plays (Shale's chime, an audio file of yours, or none: FOCUS-009, FOCUS-013), and a
+  phase with the overlay on **dims the whole window** with the phase, the time left, an optional picture of yours and
+  **Skip break** (Esc too; FOCUS-010). The overlay only covers the window: autosave runs and typing is not lost
+  (FOCUS-011).
+
+  ![The break overlay](userguide/z_media/screenshots/focus-break.png)
+
+- **Settings → Focus timer** (FOCUS-012): the sound and its volume, and the presets: any number of named phases (down to
+  seconds), each work or break, with its own sound (none, the chime, or a file chosen with the one file picker), the
+  overlay on or off and a picture for it; a number of rounds or endless.
+
+  ![Settings, Focus timer](userguide/z_media/screenshots/settings-focus-timer.png)
+
 ## Kanban boards
 
 ![Boards](userguide/z_media/screenshots/boards.png)
@@ -812,7 +835,7 @@ The settings stay open until closed (✕, Esc or the ⋯ button; a click outside
   between two icons shows where the icon lands; Esc, or letting go anywhere else, cancels. The
   sidebar toggles at the top and bottom and the settings button stay where they are.
 - The right sidebar is a stack of **views**. Each view has its own menubar of panel icons
-  (Backlinks, Outgoing links, Outline, Graph, Calendar, History, Thread) and shows the panel of the selected
+  (Backlinks, Outgoing links, Outline, Graph, Calendar, History, Thread, Focus timer) and shows the panel of the selected
   icon, so several panels can be open at once.
 - Drag a panel icon over the content of the right sidebar: the area lights up ("Drop to open
   this icon in a new view") and dropping makes a new view below it. Drag icons from one
@@ -1785,6 +1808,7 @@ The user guide's [glossary](userguide/Glossary.md) lists every feature from A to
 | Ctrl+Shift+Y | Keymap: the keyboard drawn with every shortcut, by system and layer of modifiers (a main-area tab, also the keyboard icon of the ribbon; the same keyboard is in Settings → Keybindings → Keyboard). Change on a key goes to its row. Definable (macOS: Cmd+Shift+Y) |
 | Ctrl+Shift+PageUp / Ctrl+Shift+PageDown | Previous / next message of the thread of the note (the mails with the same thread-id, by date; nothing happens at the ends, without a thread or in a dialog) |
 | Ctrl+Shift+T | Thread overview: opens the Thread view in the right sidebar and gives it the keyboard (↑ ↓ move, Enter jumps, Esc returns to the note) |
+| Ctrl+Shift+P / Ctrl+Shift+S | Focus timer: start the chosen preset, pause or go on / skip the phase that is on (Esc skips a break while the overlay is up) |
 | F1 | Open the user guide (built into Shale, unpacked into its data folder and opened as a vault) |
 | Ctrl+S | Save now (notes also save automatically) |
 | Ctrl+W | Close tab |

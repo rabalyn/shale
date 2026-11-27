@@ -167,6 +167,8 @@ pub enum RightPanel {
     History,
     /// the thread of the note: its mails, oldest first (NAV-070)
     Thread,
+    /// the focus timer: presets of work and break phases (FOCUS-007)
+    FocusTimer,
 }
 
 pub(crate) mod bib;
@@ -548,6 +550,8 @@ pub struct ShaleApp {
     pub tex: crate::pdf::tex::settings_ui::TexState,
     /// the check for new releases, their download and install (UPD)
     pub update: crate::update::UpdateState,
+    /// the focus timer: the timer that runs and its break overlay (FOCUS)
+    pub focus: crate::focus_timer::FocusTimer,
     /// Where pandoc is, for Settings → Import (IMP-036).
     pub word: crate::settings::import::WordProbe,
     /// where the user guide comes from and where its copy goes (DEV-020)
@@ -764,6 +768,10 @@ impl ShaleApp {
             }
             places
         };
+        let (focus, focus_problem) = match persist.then(crate::focus_timer::state_path).flatten() {
+            Some(path) => crate::focus_timer::FocusTimer::restore(path, crate::calendar::time::now()),
+            None => Default::default(),
+        };
         let mut app = ShaleApp {
             keymap: crate::keys::Keymap::from_overrides(&cfg.keybindings),
             cfg: cfg.clone(),
@@ -845,6 +853,7 @@ impl ShaleApp {
             publishing: Default::default(),
             tex: crate::pdf::tex::settings_ui::TexState::new(persist, &tag),
             update: if persist { crate::update::UpdateState::for_running_program() } else { Default::default() },
+            focus,
             word: Default::default(),
             guide: if persist { crate::userguide::Places::system() } else { crate::userguide::Places::none() },
             handover: None,
@@ -867,6 +876,9 @@ impl ShaleApp {
         }
         app.recovery.notice = crate::recovery::unseen(&app.recovery.root);
         if let Some(p) = cfg_problem {
+            app.toast(p);
+        }
+        if let Some(p) = focus_problem {
             app.toast(p);
         }
         if let (Some(p), Some(ctx)) = (&vault_path, window) {
@@ -938,6 +950,8 @@ impl ShaleApp {
                 self.social.index.add(&demo.account.id, "home", &crate::social::demo::posts());
             }
             Some("tasks") => self.show_view(View::Tasks, false),
+            // the focus timer: its widget with a timer that runs, the break overlay with a picture, and its page of the settings
+            Some(v @ ("focus-timer" | "focus-break" | "focus-settings")) => self.show_focus_demo(v),
             // the settings file tab with the text of the settings in use (a screenshot run keeps no file, so there is nothing to read)
             Some("settings-file") => {
                 self.sf.text = self.cfg.file_text();
@@ -3051,6 +3065,9 @@ impl ShaleApp {
             Some(KeyAction::ThreadPrevious) => self.step_thread(-1),
             Some(KeyAction::ThreadNext) => self.step_thread(1),
             Some(KeyAction::ThreadOverview) => self.show_thread_overview(ui.ctx()),
+            // the focus timer (FOCUS-014)
+            Some(KeyAction::FocusToggle) => self.focus_toggle(),
+            Some(KeyAction::FocusSkip) => self.focus_skip(),
             _ => {}
         }
         // the alternate view from every view, also mail and drawings (KEY-011)
@@ -3500,6 +3517,7 @@ impl ShaleApp {
         }
         self.keyboard_guard(ui.ctx());
         self.search_worker.begin_frame(ui.ctx());
+        self.focus_overlay_keys(ui.ctx());
         self.shortcuts(ui);
         self.autosave();
         self.state_tick();
@@ -3526,6 +3544,7 @@ impl ShaleApp {
         self.tex.poll(&ctx);
         self.git_tick(&ctx);
         self.update_tick(&ctx);
+        self.focus_tick(&ctx);
         self.take_handover(&ctx);
         self.sync_tick(&ctx);
         self.publish_tick(&ctx);
@@ -3581,6 +3600,7 @@ impl ShaleApp {
         self.learn_tags_tick();
         self.bib_tick(ui.ctx());
         self.usage_tick();
+        self.paint_focus_overlay(ui);
         self.paint_toasts(ui);
         self.paint_recovery_notice(ui);
         self.paint_update_notice(ui);
