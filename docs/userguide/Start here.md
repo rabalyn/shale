@@ -27,6 +27,7 @@ Writing and finding:
 - [[Search and pickers]]: find notes, text, mail and posts.
 - [[Search syntax]]: what you can type in a search, for notes, mail and posts.
 - [[Query blocks]]: a list or table of the notes a query finds, inside a note, that follows the vault.
+- [[Bases]]: Obsidian's `.base` files, read-only: a table of notes in a tab and inside a note.
 - [[Tabs]]: reorder, pin, come back later.
 - [[Tags and people]]: tags, tag suggestions and contact notes.
 - [[Sounds and videos]]: players for audio and video in your notes.

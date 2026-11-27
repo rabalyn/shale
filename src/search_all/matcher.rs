@@ -16,7 +16,6 @@ use super::structure::{self, Mark};
 use super::{find_wild, Snapshot, CHAR_BUDGET, TIME_BUDGET};
 use crate::calendar::time;
 use crate::markdown;
-use crate::vault::FileKind;
 use std::ops::Range;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
@@ -333,7 +332,7 @@ impl<'a> Run<'a> {
                 // (one pass over the links when the snapshot has not made its linkage yet)
                 self.spend(FIELD_COST + if snapshot.linkage_made() { 0 } else { snapshot.notes.len() as u64 * FIELD_COST });
                 let linked = snapshot.linkage();
-                note.file.kind != FileKind::Other && if matches!(kind, TermKind::Orphan) { linked.is_orphan(&note.file.rel) } else { linked.has_no_backlinks(&note.file.rel) }
+                note.file.kind.is_note_or_drawing() && if matches!(kind, TermKind::Orphan) { linked.is_orphan(&note.file.rel) } else { linked.has_no_backlinks(&note.file.rel) }
             }
             TermKind::Blocked | TermKind::Blocking => {
                 self.spend(snapshot.notes.len() as u64 * FIELD_COST);

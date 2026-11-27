@@ -7,6 +7,7 @@
 
 use super::entries::{self, Listed};
 use super::{Source, Spec};
+use crate::bases::plan::{self, Plan};
 use crate::board::file::{self, Board};
 use crate::board::lanes::{Runs, Search};
 use crate::search_all::{MatchLines, SearchWorker};
@@ -101,6 +102,8 @@ pub(super) struct Resolved {
     pub(super) sort: String,
     /// the query as translated from an Obsidian search, shown in the frame (QUERY-039)
     pub(super) translated: Option<String>,
+    /// the view of a base the block draws (QUERY-045): its columns, order and limit
+    pub(super) plan: Option<Plan>,
 }
 
 /// The state of the window's query blocks.
@@ -131,9 +134,9 @@ impl Default for Store {
 /// The query and the sort of a block, or why there is none (a board or a lane that is not there).
 pub(super) fn resolve(vault: &Vault, host: &Path, spec: &Spec) -> Result<Resolved, String> {
     match &spec.source {
-        Source::Query(q) => Ok(Resolved { query: q.clone(), sort: spec.sort.clone().unwrap_or_default(), translated: None }),
+        Source::Query(q) => Ok(Resolved { query: q.clone(), sort: spec.sort.clone().unwrap_or_default(), translated: None, plan: None }),
         Source::Obsidian(text) => {
-            crate::search_all::obsidian::from_obsidian(text).map(|q| Resolved { translated: Some(q.clone()), query: q, sort: spec.sort.clone().unwrap_or_default() }).map_err(|e| format!("This Obsidian search is not read: {e}"))
+            crate::search_all::obsidian::from_obsidian(text).map(|q| Resolved { translated: Some(q.clone()), query: q, sort: spec.sort.clone().unwrap_or_default(), plan: None }).map_err(|e| format!("This Obsidian search is not read: {e}"))
         }
         Source::Lane { board, lane } => {
             let rel = vault.resolve(board, Some(host)).filter(|r| vault.notes.get(r).is_some_and(|n| file::is_board(&n.text))).ok_or_else(|| format!("No board “{board}”"))?;
@@ -141,8 +144,17 @@ pub(super) fn resolve(vault: &Vault, host: &Path, spec: &Spec) -> Result<Resolve
             let parsed = Board::parse(text);
             let wanted = lane.trim().to_lowercase();
             let found = parsed.lanes.iter().find(|l| l.name.trim().to_lowercase() == wanted).ok_or_else(|| format!("No lane “{lane}” in “{board}”"))?;
-            Ok(Resolved { query: found.query().to_string(), sort: spec.sort.clone().unwrap_or_else(|| found.sort().to_string()), translated: None })
+            Ok(Resolved { query: found.query().to_string(), sort: spec.sort.clone().unwrap_or_else(|| found.sort().to_string()), translated: None, plan: None })
         }
+        Source::Base { target, view } => {
+            let rel = vault.resolve(target, Some(host)).filter(|r| vault.bases.contains_key(r)).ok_or_else(|| format!("No base “{target}”"))?;
+            let index = &vault.bases[&rel];
+            if let Some(why) = &index.unreadable {
+                return Err(why.clone());
+            }
+            base_view(&index.text, view.as_deref())
+        }
+        Source::BaseText { yaml, view } => base_view(yaml, view.as_deref()),
     }
 }
 
@@ -238,10 +250,33 @@ impl Store {
     }
 }
 
+/// The plan of a view of the base `text` as the query of a block (QUERY-045, QUERY-046), or why the
+/// view is not drawn: the base is not read, it has no such view, the view is of a type Shale does not
+/// draw, or a filter says what the query language cannot (QUERY-044).
+fn base_view(text: &str, view: Option<&str>) -> Result<Resolved, String> {
+    let base = crate::bases::read::read(text)?;
+    let at = base.find_view(view).ok_or_else(|| match view {
+        Some(name) => format!("The base has no view “{name}”"),
+        None => "The base has no view".to_string(),
+    })?;
+    let plan = plan::plan(&base, at).ok_or("The base has no such view")?;
+    if !plan::is_drawn(&plan.kind) {
+        return Err(format!("A {} view is not supported yet", plan.kind));
+    }
+    if !plan.residual.is_empty() {
+        return Err(format!("This view needs a filter that is not read yet: {}", plan.residual.join("; ")));
+    }
+    Ok(Resolved { query: plan.query.clone(), sort: String::new(), translated: None, plan: Some(plan) })
+}
+
 fn shown_of(vault: &Vault, ask: &Ask, r: &Resolved, search: Search, lines: Option<&MatchLines>, refreshing: bool) -> Shown {
     match search {
         Search::Waiting => Shown::Waiting,
         Search::Invalid(e) => Shown::Error(e.reason.clone()),
+        Search::Found { notes, partial } if r.plan.is_some() => {
+            let plan = r.plan.as_ref().expect("a plan");
+            Shown::Found { listed: entries::arrange_base(vault, &ask.host, notes, plan, partial), table: true, columns: plan.headers.clone(), refreshing, translated: None }
+        }
         Search::Found { notes, partial } => match entries::arrange(vault, &ask.host, notes, lines.unwrap_or(&MatchLines::new()), &r.sort, &ask.spec, partial) {
             Ok(listed) => Shown::Found { listed, table: ask.spec.table, columns: ask.spec.columns.clone(), refreshing, translated: r.translated.clone() },
             Err(why) => Shown::Error(why),

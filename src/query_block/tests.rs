@@ -174,3 +174,42 @@ fn query_034_too_many_queries_at_once_say_so_and_a_query_nobody_asks_for_gives_i
     store.tick(&ctx, &mut worker, None);
     assert!(matches!(&*ask(&ctx, host, &spec(0)), Shown::Waiting));
 }
+
+// spec: QUERY-046
+#[test]
+fn query_046_a_base_embed_on_a_line_of_its_own_and_a_base_fence_are_blocks() {
+    let text = "![[Tasks.base]]\n\ntext ![[Inline.base]] in a line\n\n![[Sub/Plan.BASE#Open projects|300]]\n\n```base\nviews:\n  - type: table\n```\n\n```rust\n![[Hidden.base]]\n```\n\n![[picture.png]]\n\n![[.base]]\n";
+    let blocks = find(text);
+    assert_eq!(blocks.len(), 3, "{blocks:?}");
+    assert_eq!(blocks[0].lines, 0..1);
+    assert_eq!(blocks[0].spec.as_ref().unwrap().source, Source::Base { target: "Tasks.base".into(), view: None });
+    assert_eq!(blocks[1].lines, 4..5);
+    assert_eq!(blocks[1].spec.as_ref().unwrap().source, Source::Base { target: "Sub/Plan.BASE".into(), view: Some("Open projects".into()) }, "the size after | is left out");
+    assert_eq!(blocks[2].lines, 6..10);
+    assert!(matches!(&blocks[2].spec.as_ref().unwrap().source, Source::BaseText { yaml, view: None } if yaml.contains("type: table")));
+    assert!(find("```base\n```\n")[0].spec.as_ref().unwrap_err().contains("no base"));
+    assert!(find("a base is a word\n").is_empty());
+}
+
+// spec: QUERY-046
+#[test]
+fn query_046_a_base_is_written_out_as_a_table() {
+    let base = "filters:\n  and:\n    - 'status == \"doing\"'\nproperties:\n  priority:\n    displayName: Urgency\nviews:\n  - type: table\n    name: Open\n    order:\n      - file.name\n      - due\n      - priority\n    sort:\n      - property: due\n        direction: DESC\n";
+    let (v, _d) = vault(
+        "base-export",
+        &[
+            ("Alpha.md", "---\nstatus: doing\npriority: high\ndue: 2026-12-03\n---\nbody\n"),
+            ("Beta.md", "---\nstatus: doing\npriority: low\ndue: 2026-12-01\n---\nbody\n"),
+            ("Gamma.md", "---\nstatus: done\n---\nbody\n"),
+            ("Open.base", base),
+            ("Host.md", "host\n"),
+        ],
+    );
+    let text = "before\n\n![[Open.base#Open]]\n\n```base\nviews:\n  - type: cards\n```\n\n![[Nowhere.base]]\n\nafter\n";
+    let out = super::export::expand(&v, Path::new("Host.md"), text);
+    assert!(out.contains("| Note | due | Urgency |\n|---|---|---|\n| Alpha | 2026-12-03 | high |\n| Beta | 2026-12-01 | low |\n"), "{out}");
+    assert!(!out.contains("| Gamma"), "the filter of the base: {out}");
+    assert!(out.contains("*A cards view is not supported yet*"), "{out}");
+    assert!(out.contains("*No base “Nowhere.base”*"), "{out}");
+    assert!(out.starts_with("before\n") && out.ends_with("after\n"), "{out}");
+}

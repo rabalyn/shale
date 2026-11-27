@@ -172,6 +172,16 @@ guide notes, and its changelog entries.
 - Nothing is written to a `.base` or `.canvas` file before phase 4 (Convert to drawing writes a new
   file), so a mistake in the readers cannot damage a vault.
 
+## The YAML reader (phase 2)
+
+The reader of `.base` files uses the `serde_yaml` crate, pinned as `=0.9.34`. The crate is **deprecated
+upstream** (it gets no more releases), but it is already in the dependency tree through `hayagriva` (the
+citation formatter, ADR-0039), so using it directly adds no crate to the build and no new code to audit.
+That is why it is fine for now. All use of it is in one file, `src/bases/read.rs`, which turns the YAML
+into Shale's own types (`Base`, `View`, `Filter`) and applies the limits before and after parsing (size,
+depth, number of entries and views; QUERY-044), so a later swap for another reader changes that file
+only. A property test (QUERY-011) feeds it hostile text.
+
 ## Decisions of the owner (2026-11-27)
 
 1. `file:` is "the file name contains" in boards, the search and query blocks; existing board queries are migrated (see 3).

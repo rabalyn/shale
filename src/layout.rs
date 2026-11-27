@@ -681,7 +681,7 @@ impl ShaleApp {
             View::Mail => "Mail".into(),
             View::SettingsFile => "Settings file".into(),
             View::Social(f) => self.social_title(f.as_ref()),
-            View::Note(p) | View::Drawing(p) => self.vault.as_ref().and_then(|v| v.file(p).map(|f| f.title())).unwrap_or_else(|| rel_to_string(p)),
+            View::Note(p) | View::Drawing(p) | View::Base(p) => self.vault.as_ref().and_then(|v| v.file(p).map(|f| f.title())).unwrap_or_else(|| rel_to_string(p)),
         }
     }
 
@@ -832,7 +832,7 @@ impl ShaleApp {
             }
             ui.add_space(6.0);
             let crumbs = match &view {
-                View::Note(p) | View::Drawing(p) => {
+                View::Note(p) | View::Drawing(p) | View::Base(p) => {
                     let s = rel_to_string(p);
                     let s = s.trim_end_matches(".md").to_string();
                     s.replace('/', "  /  ")
@@ -979,6 +979,7 @@ impl ShaleApp {
                     _ => self.actions.push(Action::Open { rel, new_tab: false }),
                 }
             }
+            View::Base(rel) => self.base_view(ui, rel),
             View::Tasks => self.tasks_view(ui),
             View::Boards => self.boards_view(ui),
             View::Keymap => self.keymap_view_tab(ui),

@@ -41,6 +41,7 @@ markdown files. Notes link to each other with `[[wiki links]]`.
 - **Query blocks**: a fenced block `shale-query` shows the notes a query finds as a list or a table (with `sort:`, `columns:`,
   `limit:`, or the lane of a board) and follows the vault; a hover or a click peeks a note, and the exports write the list out.
   A fenced block `query` (Obsidian's search embed) is translated and drawn the same way.
+- **Bases**: Obsidian's `.base` files open read-only in a tab as a table of each view, and `![[x.base]]` or a `base` block draws one in a note.
 - **Themes**: nine built-in light and dark colour themes (Shale, Dracula, Nord, Catppuccin, Gruvbox, Solarized,
   GitHub), one that follows the system's light or dark mode, and any Alacritty terminal theme file you put into
   the themes folder.

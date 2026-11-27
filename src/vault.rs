@@ -15,7 +15,16 @@ use std::time::{Duration, Instant, SystemTime};
 pub enum FileKind {
     Note,
     Drawing,
+    /// an Obsidian base (`.base`, QUERY-045): read by the scan, shown read-only
+    Base,
     Other,
+}
+
+impl FileKind {
+    /// A note or a drawing: what links, backlinks, the graph and the lists of notes are about. A base, a PDF or an image is not.
+    pub fn is_note_or_drawing(self) -> bool {
+        matches!(self, FileKind::Note | FileKind::Drawing)
+    }
 }
 
 #[derive(Clone, Debug)]
@@ -35,7 +44,7 @@ impl FileEntry {
         match self.kind {
             FileKind::Note => self.link_name.clone(),
             FileKind::Drawing => crate::drawing::excalidraw_md::drawing_stem(&self.link_name).to_string(),
-            FileKind::Other => self.link_name.clone(),
+            FileKind::Base | FileKind::Other => self.link_name.clone(),
         }
     }
 }
@@ -149,6 +158,15 @@ pub struct FormulaIndex {
     pub svg: Option<Arc<crate::math::svg::FormulaSvg>>,
 }
 
+/// What the scan read of a `.base` file (QUERY-044): its text, kept for every base of the vault.
+#[derive(Clone, Debug, Default)]
+pub struct BaseIndex {
+    pub mtime: Option<FileStamp>,
+    pub text: Arc<str>,
+    /// why the file was not read (too large, no access); the text is empty then
+    pub unreadable: Option<String>,
+}
+
 /// A fingerprint of a file's content (length and a 64-bit hash). A buffer remembers the stamp of
 /// what it loaded or saved last; a different stamp on disk at save time means another program
 /// changed the file (DATA-003). Content, not the modification time, so a sync tool that only
@@ -214,6 +232,8 @@ pub struct Vault {
     pub drawings: HashMap<PathBuf, NoteIndex>,
     /// The SVG files of the vault and the formula each holds, for the search (NAV-075).
     pub formulas: HashMap<PathBuf, FormulaIndex>,
+    /// The `.base` files of the vault and their text (QUERY-044).
+    pub bases: HashMap<PathBuf, BaseIndex>,
     name_index: HashMap<String, Vec<PathBuf>>,
     /// The other names of the notes that have any (LINK-020): note -> its `aliases:` as written.
     aliases: HashMap<PathBuf, Vec<String>>,
@@ -443,6 +463,8 @@ pub fn kind_of(path: &Path) -> FileKind {
         FileKind::Drawing
     } else if name.ends_with(".md") {
         FileKind::Note
+    } else if crate::bases::is_base_path(path) {
+        FileKind::Base
     } else {
         FileKind::Other
     }
@@ -472,6 +494,7 @@ pub struct ScanInput {
     notes: KnownStamps,
     drawings: KnownStamps,
     formulas: KnownStamps,
+    bases: KnownStamps,
 }
 
 /// The stamps the index holds, for the scan's worker: all paths in one buffer (no allocation per
@@ -525,6 +548,13 @@ struct ReadFormula {
     svg: Option<Arc<crate::math::svg::FormulaSvg>>,
 }
 
+/// A `.base` file the scan had to read, with the stamp the index held when the scan began.
+struct ReadBase {
+    known: Option<FileStamp>,
+    stamp: Option<FileStamp>,
+    text: Result<String, String>,
+}
+
 /// The result of walking the vault folder: all the file system work of a rescan, nothing of the
 /// index. Made by [`ScanInput::run`], put into the index by [`Vault::apply_scan`].
 pub struct Scan {
@@ -536,6 +566,7 @@ pub struct Scan {
     notes: HashMap<PathBuf, ReadNote>,
     drawings: HashMap<PathBuf, ReadDrawing>,
     formulas: HashMap<PathBuf, ReadFormula>,
+    bases: HashMap<PathBuf, ReadBase>,
     /// The types of properties the vault declares (EDIT-183), read from `.obsidian/types.json`
     prop_types: crate::properties::Declared,
     /// How long the walk, the stats and the reads took
@@ -568,6 +599,7 @@ impl ScanInput {
         let mut notes = HashMap::new();
         let mut drawings = HashMap::new();
         let mut formulas = HashMap::new();
+        let mut bases = HashMap::new();
         for f in &files {
             match f.kind {
                 FileKind::Other if crate::math::svg::is_svg_target(&f.link_name) => {
@@ -585,6 +617,20 @@ impl ScanInput {
                         drawings.insert(f.rel.clone(), read);
                     }
                 }
+                FileKind::Base => {
+                    let known = self.bases.get(&f.rel);
+                    let abs = self.root.join(&f.rel);
+                    let stamp = FileStamp::of(&abs);
+                    if known.is_some() && known == stamp {
+                        continue;
+                    }
+                    let text = if fs::metadata(&abs).is_ok_and(|m| m.len() > crate::bases::read::MAX_BYTES as u64) {
+                        Err(format!("The base is larger than {} KiB", crate::bases::read::MAX_BYTES / 1024))
+                    } else {
+                        fsutil::read_to_string(&abs).map_err(|e| e.to_string())
+                    };
+                    bases.insert(f.rel.clone(), ReadBase { known, stamp, text });
+                }
                 FileKind::Note => {
                     let known = self.notes.get(&f.rel);
                     let abs = self.root.join(&f.rel);
@@ -599,7 +645,7 @@ impl ScanInput {
             }
         }
         let prop_types = read_prop_types(&self.root);
-        Scan { uid: self.uid, epoch: self.epoch, files, folders, folder_times, notes, drawings, formulas, prop_types, took: began.elapsed() }
+        Scan { uid: self.uid, epoch: self.epoch, files, folders, folder_times, notes, drawings, formulas, bases, prop_types, took: began.elapsed() }
     }
 }
 
@@ -682,6 +728,7 @@ impl Vault {
             notes: KnownStamps::new(self.notes.iter().map(|(r, n)| (r.as_path(), known_stamp(n)))),
             drawings: KnownStamps::new(self.drawings.iter().map(|(r, d)| (r.as_path(), d.mtime))),
             formulas: KnownStamps::new(self.formulas.iter().map(|(r, f)| (r.as_path(), f.mtime))),
+            bases: KnownStamps::new(self.bases.iter().map(|(r, b)| (r.as_path(), b.mtime))),
         }
     }
 
@@ -767,6 +814,30 @@ impl Vault {
         let formulas_before = self.formulas.len();
         self.formulas.retain(|k, _| seen_formulas.contains(k));
         formulas_changed |= formulas_before != self.formulas.len();
+        let mut bases_changed = false;
+        let mut seen_bases = HashSet::new();
+        for f in files.iter().filter(|f| f.kind == FileKind::Base) {
+            seen_bases.insert(f.rel.clone());
+            let Some(read) = scan.bases.remove(&f.rel) else { continue };
+            // read again since the scan began: what the index holds is newer
+            if self.bases.get(&f.rel).and_then(|e| e.mtime) != read.known {
+                continue;
+            }
+            let (text, unreadable): (Arc<str>, _) = match read.text {
+                Ok(t) => (t.into(), None),
+                Err(e) => (Arc::from(""), Some(e)),
+            };
+            let entry = self.bases.entry(f.rel.clone()).or_default();
+            entry.mtime = read.stamp;
+            if entry.text != text || entry.unreadable != unreadable {
+                entry.text = text;
+                entry.unreadable = unreadable;
+                bases_changed = true;
+            }
+        }
+        let bases_before = self.bases.len();
+        self.bases.retain(|k, _| seen_bases.contains(k));
+        bases_changed |= bases_before != self.bases.len();
         let before = self.notes.len() + self.drawings.len();
         self.notes.retain(|k, _| seen.contains(k));
         self.drawings.retain(|k, _| seen_drawings.contains(k));
@@ -789,7 +860,7 @@ impl Vault {
                 }
             }
             self.generation += 1;
-        } else if formulas_changed {
+        } else if formulas_changed || bases_changed {
             self.generation += 1;
         }
         changed
@@ -898,7 +969,7 @@ impl Vault {
     /// The conflict copies among the notes, each with its original when that file exists in the same folder.
     fn find_conflicts(&self) -> HashMap<PathBuf, crate::conflict::Conflict> {
         let mut out = HashMap::new();
-        for f in self.files.iter().filter(|f| f.kind != FileKind::Other) {
+        for f in self.files.iter().filter(|f| f.kind.is_note_or_drawing()) {
             let Some((client, name)) = f.rel.file_name().and_then(|n| crate::conflict::original_of(&n.to_string_lossy())) else { continue };
             let original = f.rel.with_file_name(name);
             let original = self.file_pos.contains_key(&original).then_some(original);
@@ -1838,7 +1909,7 @@ impl Vault {
         let mut nodes: Vec<GraphNode> = Vec::new();
         let mut idx: HashMap<String, usize> = HashMap::new();
         for f in &self.files {
-            if f.kind == FileKind::Other || self.is_shadow_copy(&f.rel) {
+            if !f.kind.is_note_or_drawing() || self.is_shadow_copy(&f.rel) {
                 continue;
             }
             idx.insert(rel_to_string(&f.rel), nodes.len());
@@ -2179,6 +2250,34 @@ mod tests {
         let (v, _d) = vault_with("kinds", &[("a.md", "x"), ("b.excalidraw", "{}"), ("c.excalidraw.md", "x"), ("d.canvas", "{}"), ("e.pdf", "x")]);
         let kinds: Vec<(String, FileKind)> = v.files.iter().map(|f| (rel_to_string(&f.rel), f.kind)).collect();
         assert_eq!(kinds, vec![("a.md".into(), FileKind::Note), ("b.excalidraw".into(), FileKind::Drawing), ("c.excalidraw.md".into(), FileKind::Drawing), ("d.canvas".into(), FileKind::Drawing), ("e.pdf".into(), FileKind::Other)]);
+    }
+
+    // spec: QUERY-044
+    #[test]
+    fn query_044_a_base_file_has_its_own_kind_its_text_is_kept_and_it_is_no_note() {
+        for (name, kind) in [("Tasks.base", FileKind::Base), ("Sub/Plan.BASE", FileKind::Base), ("notes.base.md", FileKind::Note), (".base", FileKind::Other), ("base", FileKind::Other)] {
+            assert_eq!(kind_of(Path::new(name)), kind, "{name}");
+        }
+        let (mut v, d) = vault_with("base-kind", &[("a.md", "[[Tasks.base]]"), ("Tasks.base", "views: []\n")]);
+        assert_eq!(v.file(Path::new("Tasks.base")).map(|f| f.kind), Some(FileKind::Base));
+        assert_eq!(v.bases[Path::new("Tasks.base")].text.as_ref(), "views: []\n");
+        assert!(!v.notes.contains_key(Path::new("Tasks.base")), "a base is no note: it has no links and no tasks");
+        assert_eq!(v.file(Path::new("Tasks.base")).map(|f| f.display_name()), Some("Tasks.base".to_string()));
+        // a change of the file is read by the next scan and moves the generation
+        let before = v.generation;
+        std::fs::write(d.join("Tasks.base"), "views:\n  - type: table\n").unwrap();
+        v.rescan();
+        assert_eq!(v.bases[Path::new("Tasks.base")].text.as_ref(), "views:\n  - type: table\n");
+        assert!(v.generation > before);
+        // a file over the limit is not read, and says why
+        std::fs::write(d.join("Big.base"), vec![b'#'; crate::bases::read::MAX_BYTES + 1]).unwrap();
+        v.rescan();
+        assert!(v.bases[Path::new("Big.base")].unreadable.as_deref().is_some_and(|w| w.contains("larger")));
+        assert!(v.bases[Path::new("Big.base")].text.is_empty());
+        // gone: gone from the index
+        std::fs::remove_file(d.join("Big.base")).unwrap();
+        v.rescan();
+        assert!(!v.bases.contains_key(Path::new("Big.base")));
     }
 
     // spec: VAULT-011

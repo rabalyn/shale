@@ -67,3 +67,22 @@ pub fn arrange(vault: &Vault, host: &Path, notes: &[PathBuf], lines: &MatchLines
         cards.iter().map(|c| Entry { rel: c.rel.clone(), title: c.title.clone(), drawing: c.drawing, cells: spec.columns.iter().map(|n| cell(vault, c, n)).collect(), lines: lines.get(&c.rel).cloned().unwrap_or_default() }).collect();
     Ok(Listed { entries, more, partial })
 }
+
+/// The entries of `notes` (what the search found) for a view of a base (QUERY-045): ordered by the
+/// view's sort, cut at its limit, with the cells of its columns. A note with no sort key tells from
+/// the others comes by title.
+pub fn arrange_base(vault: &Vault, host: &Path, notes: &[PathBuf], plan: &crate::bases::plan::Plan, partial: bool) -> Listed {
+    let mut cards: Vec<Card> = notes.iter().filter(|r| r.as_path() != host).filter_map(|r| Card::of(vault, r)).collect();
+    crate::board::sort::sort(&mut cards, &[], &HashMap::new());
+    if !plan.sort.is_empty() {
+        let mut keyed: Vec<(Vec<String>, Card)> = cards.into_iter().map(|c| (plan.sort.iter().map(|(p, _)| crate::bases::plan::value(vault, &c.rel, p)).collect(), c)).collect();
+        // (a stable sort: what the keys do not tell apart stays by title)
+        keyed.sort_by(|(a, _), (b, _)| plan.sort.iter().enumerate().map(|(i, (_, desc))| crate::bases::plan::compare(&a[i], &b[i], *desc)).find(|o| o.is_ne()).unwrap_or(std::cmp::Ordering::Equal));
+        cards = keyed.into_iter().map(|(_, c)| c).collect();
+    }
+    let limit = plan.limit.unwrap_or(super::MAX_LIMIT).clamp(1, super::MAX_LIMIT);
+    let more = cards.len().saturating_sub(limit);
+    cards.truncate(limit);
+    let entries = cards.iter().map(|c| Entry { rel: c.rel.clone(), title: c.title.clone(), drawing: c.drawing, cells: plan.columns.iter().map(|p| crate::bases::plan::value(vault, &c.rel, p)).collect(), lines: Vec::new() }).collect();
+    Listed { entries, more, partial }
+}
