@@ -1221,7 +1221,14 @@ key or a passphrase, never looks a key up on the network by itself, and tells yo
   scripts, styles, frames, canvas and everything typed into a form field or editable area is never taken, by construction. The pictures that the page lets the extension read
   (same origin, CORS, `data:`, `blob:`) travel with the clip; with the optional all-sites permission the extension also fetches the other pictures that the page showed. The result
   is shown in the popup and on the toolbar button (saved, or why not: Shale's browser integration missing, the host's refusal, a full spool). The IDs the native host checks are fixed now
-  (the Chromium one follows from the `key` of the manifest). Its tests run in a real Chromium in a podman image (`tests/ext-env/`); the extension's settings page and first-run page come with rabalyn/shale#618.
+  (the Chromium one follows from the `key` of the manifest). Its tests run in a real Chromium in a podman image (`tests/ext-env/`); the settings page and the first run are described next.
+- **The web clipper's settings page and first run** (CLIP-050 to CLIP-055, CLIP-059 to CLIP-062, CLIP-064, CLIP-065, rabalyn/shale#618): when the extension is installed it opens its
+  settings page in a tab (also reachable from the toolbar popup and from the browser's add-on manager). The page explains what is read, what is sent and where it goes, shows both image
+  modes with an example of each, lists what affects the result and the known limits, and says **Shale connected**, or "Not connected yet" with how to install the integration.
+  The clip target (vault and folder) is Shale's: the extension keeps only a copy of what Shale last said in its own browser store (every reply of the native host, a clip's too, replaces
+  it) and shows it in the popup together with whether **Save to vault** opens the Import dialog. The page can ask Shale for another vault and folder (`set_target`); it then shows "requested,
+  Shale applies it when it runs", and the next check shows the real value. The image mode (**readable images only**, or **all images**, which asks the browser for the all-sites permission from
+  that click and stays on readable when it is refused) stays in the browser and is never sent to Shale; every save checks the permission again and falls back to readable images when it was taken back.
 - **Paste as Markdown** (CLIP-056, rabalyn/shale#619): the action `note.paste_markdown` (Settings → Keybindings, no default key) pastes the web page that is on the
   clipboard (a selection copied in a browser has `text/html`) as Markdown at the cursor: the same allowlist and converter as a saved web page keep headings, lists,
   tables, links, code and emphasis and drop scripts, styles and everything else; nothing is fetched, a `data:` picture becomes a file of the media folder

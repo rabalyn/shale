@@ -29,7 +29,7 @@ for (const key of ["host_permissions", "content_scripts", "optional_permissions"
   if (key in manifest) problems.push(`the manifest has ${key}`);
 }
 // every file the manifest or a page names is there
-const named = [manifest.background?.service_worker, ...(manifest.background?.scripts || []), manifest.action?.default_popup];
+const named = [manifest.background?.service_worker, ...(manifest.background?.scripts || []), manifest.action?.default_popup, manifest.options_ui?.page];
 for (const file of named) if (!files.includes(file)) problems.push(`the manifest names ${file}, which is not there`);
 for (const page of files.filter((f) => f.endsWith(".html"))) {
   const html = readFileSync(join(dir, page), "utf8");

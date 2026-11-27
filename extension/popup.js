@@ -37,7 +37,37 @@ async function hasSelection(tabId) {
   }
 }
 
+/** CLIP-059, CLIP-060: where a save goes and whether "Save to vault" opens the Import dialog, as Shale last said. */
+function showTarget(cache) {
+  const target = document.getElementById("target");
+  const note = document.getElementById("dialog-note");
+  if (!cache || !cache.target) {
+    target.textContent = cache ? "Shale has no vault yet." : "Not connected to Shale yet.";
+    note.textContent = "";
+    return;
+  }
+  const t = cache.target;
+  target.textContent = `Saves to ${t.vault}${t.missing ? " (missing)" : ""}, folder ${t.folder}.`;
+  note.textContent = cache.show_import_dialog ? "Save to vault opens the Import dialog in Shale." : "Save to vault writes the note at once.";
+}
+
+/** CLIP-055: the settings page, from here. */
+document.getElementById("settings-link").addEventListener("click", (event) => {
+  event.preventDefault();
+  api.runtime.openOptionsPage();
+  window.close();
+});
+
+/** The cache first, then a `hello` that may replace it (CLIP-060); a Shale that does not answer changes nothing
+ *  here, the settings page says why. */
+async function showShale() {
+  showTarget((await api.runtime.sendMessage({ type: "state" })).cache);
+  const r = await api.runtime.sendMessage({ type: "hello" });
+  showTarget(r.state.cache);
+}
+
 async function main() {
+  showShale().catch(() => {});
   const tabId = await targetTab();
   if (!tabId) return say("There is no page to save.", false);
   const selected = await hasSelection(tabId);

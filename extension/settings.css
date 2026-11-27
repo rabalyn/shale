@@ -1,0 +1,80 @@
+:root {
+  color-scheme: light dark;
+  --ok: #2e7d32;
+  --bad: #c62828;
+  --line: color-mix(in srgb, currentColor 20%, transparent);
+}
+body {
+  margin: 0;
+  padding: 24px 16px 48px;
+  font: 15px/1.5 system-ui, sans-serif;
+}
+main {
+  max-width: 44rem;
+  margin: 0 auto;
+}
+h1 {
+  margin: 0 0 8px;
+  font-size: 24px;
+}
+h2 {
+  margin: 32px 0 8px;
+  padding-top: 16px;
+  border-top: 1px solid var(--line);
+  font-size: 18px;
+}
+#status {
+  font-weight: 600;
+}
+#status.ok {
+  color: var(--ok);
+}
+#status.bad {
+  color: var(--bad);
+}
+.row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 12px;
+  align-items: center;
+  margin: 6px 0;
+}
+.row label {
+  min-width: 11em;
+}
+.row select,
+.row input {
+  flex: 1 1 14em;
+  font: inherit;
+  padding: 4px 6px;
+}
+button {
+  font: inherit;
+  padding: 4px 12px;
+  cursor: pointer;
+}
+button:disabled {
+  cursor: default;
+}
+.mode {
+  margin: 12px 0;
+  padding: 8px 12px;
+  border: 1px solid var(--line);
+  border-radius: 6px;
+}
+.mode p {
+  margin: 4px 0 8px 1.6em;
+}
+pre {
+  margin: 0 0 4px 1.6em;
+  padding: 6px 8px;
+  overflow-x: auto;
+  border: 1px solid var(--line);
+  border-radius: 4px;
+  font: 13px/1.4 ui-monospace, monospace;
+}
+#requested,
+#target-message,
+#mode-message {
+  min-height: 1.5em;
+}
