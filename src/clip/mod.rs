@@ -10,12 +10,14 @@ mod host;
 mod image;
 pub mod import;
 pub mod manifest;
+mod paste;
 mod setting;
 mod spool;
 mod target;
 mod url;
 
 pub use host::{requested, run};
+pub use paste::paste_markdown;
 pub use setting::{check_folder, ClipperConfig, ClipperVault, DEFAULT_FOLDER};
 pub use spool::check_spool_file;
 pub use spool::{receive, spool_dir};
@@ -36,6 +38,8 @@ mod host_tests;
 mod import_tests;
 #[cfg(test)]
 mod manifest_tests;
+#[cfg(test)]
+mod paste_tests;
 #[cfg(test)]
 mod setting_tests;
 

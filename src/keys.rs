@@ -323,6 +323,8 @@ actions! {
     NoteUnfoldAll => "note.unfold_all", "Unfold every block of the note", NoteView, ["Ctrl+Shift+I"];
     // KEY-035…KEY-037
     NoteCopyCode => "note.copy_code", "Copy the code of the code block at the cursor", NoteView, ["Ctrl+Shift+C"];
+    // Paste as Markdown (CLIP-056): no default key, because Ctrl+Shift+V is a paste of its own in the text box
+    NotePasteMarkdown => "note.paste_markdown", "Paste as Markdown (the web page on the clipboard, as Markdown at the cursor)", NoteView, [];
     // find in the note (KEY-054, EDIT-135)
     NoteFind => "note.find", "Find in the note (opens the find bar)", NoteView, ["Ctrl+F"];
     NoteFindNext => "note.find_next", "Go to the next match of the find bar", NoteView, ["F3"];
@@ -827,8 +829,8 @@ mod tests {
         let mut ids = std::collections::HashSet::new();
         for d in DEFS {
             assert!(ids.insert(d.id), "double id {}", d.id);
-            // the buttons of the thesis bar (EDIT-130) and the carousel button (EDIT-169) have no default key
-            assert!(!d.defaults.is_empty() || d.action.is_thesis_button() || d.action == Action::NoteCarousel, "{} has no default", d.id);
+            // the buttons of the thesis bar (EDIT-130), the carousel button (EDIT-169) and Paste as Markdown (CLIP-056) have no default key
+            assert!(!d.defaults.is_empty() || d.action.is_thesis_button() || matches!(d.action, Action::NoteCarousel | Action::NotePasteMarkdown), "{} has no default", d.id);
             for text in d.defaults.iter().chain(d.action.mac_defaults().unwrap_or(&[])) {
                 let bind = Binding::parse(text).unwrap_or_else(|e| panic!("{}: {e}", d.id));
                 assert_eq!(bind.to_text(), *text, "defaults are written the way they are stored");
@@ -856,8 +858,8 @@ mod tests {
             };
             assert_eq!(mac.display(d.action), on_mac, "{}", d.id);
         }
-        assert_eq!(DEFS.iter().filter(|d| d.scope == Scope::NoteView).count(), 27 + 5 + 8 + 3);
-        assert_eq!(DEFS.len(), 33 + 37 + 7 + 12 + 7 + 27 + 5 + 8 + 4 + 2 + 3 + 1);
+        assert_eq!(DEFS.iter().filter(|d| d.scope == Scope::NoteView).count(), 27 + 5 + 8 + 3 + 1);
+        assert_eq!(DEFS.len(), 33 + 37 + 7 + 12 + 7 + 27 + 5 + 8 + 4 + 2 + 3 + 1 + 1);
     }
 
     // spec: KEY-014

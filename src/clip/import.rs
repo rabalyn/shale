@@ -110,8 +110,28 @@ pub fn stem(clip: &Clip, now: i64) -> String {
 /// (CLIP-046, CLIP-068). The note itself is the caller's: the importer writes it at once, the Import dialog after
 /// the person confirmed (CLIP-073).
 pub fn prepare(root: &Path, clip: &Clip, now: i64, tags: &[String]) -> Result<(String, Vec<PathBuf>), Cannot> {
+    let (body, images) = render_body(root, clip, now)?;
     let (day, secs) = t::utc_to_local(now);
     let date = t::civil_from_days(day);
+    let title: String = clip.title.split_whitespace().collect::<Vec<_>>().join(" ");
+    let mut lines = vec![("type", yaml("web-clip")), ("url", yaml(&clip.url)), ("title", yaml(&title)), ("date", format!("{:04}-{:02}-{:02} {}", date.0, date.1, date.2, t::hhmm(secs)))];
+    if clip.scope == super::Scope::Selection {
+        lines.push(("selection", "true".into()));
+    }
+    let mut text = front(&lines, tags);
+    text.push('\n');
+    if !title.is_empty() {
+        text.push_str(&format!("# {}\n\n", escape(&title)));
+    }
+    text.push_str(&body);
+    text.push('\n');
+    Ok((text, images))
+}
+
+/// The Markdown of the clip's HTML, with its pictures written below `root` (CLIP-046): what a note and a pasted web
+/// page (CLIP-056) have in common.
+pub fn render_body(root: &Path, clip: &Clip, now: i64) -> Result<(String, Vec<PathBuf>), Cannot> {
+    let date = t::civil_from_days(t::utc_to_local(now).0);
     let media_dir = PathBuf::from(MEDIA_DIR).join(format!("{:04}", date.0)).join(format!("{:02}", date.1));
 
     // the images: each of the page's addresses is its picture, or a link (CLIP-048)
@@ -157,20 +177,7 @@ pub fn prepare(root: &Path, clip: &Clip, now: i64, tags: &[String]) -> Result<(S
         _ => image_link(src, alt),
     };
     let body = to_markdown(&clip.html, &mut sink);
-
-    let title: String = clip.title.split_whitespace().collect::<Vec<_>>().join(" ");
-    let mut lines = vec![("type", yaml("web-clip")), ("url", yaml(&clip.url)), ("title", yaml(&title)), ("date", format!("{:04}-{:02}-{:02} {}", date.0, date.1, date.2, t::hhmm(secs)))];
-    if clip.scope == super::Scope::Selection {
-        lines.push(("selection", "true".into()));
-    }
-    let mut text = front(&lines, tags);
-    text.push('\n');
-    if !title.is_empty() {
-        text.push_str(&format!("# {}\n\n", escape(&title)));
-    }
-    text.push_str(&body);
-    text.push('\n');
-    Ok((text, images))
+    Ok((body, images))
 }
 
 /// Move a spool file that cannot be a clip to the quarantine, never to be read again (CLIP-010).

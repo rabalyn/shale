@@ -122,7 +122,7 @@ test can make (a real Chrome or Firefox profile).
 
 | ID | Rule | Status | Code | Test |
 |---|---|---|---|---|
-| CLIP-056 | Shale offers **Paste as Markdown**: it reads the clipboard's `text/html`, runs it through the same allowlist and converter as a clip (CLIP-034 to CLIP-038), and inserts the Markdown at the cursor; it fetches nothing and keeps no images beyond the CLIP-040 to CLIP-048 rules for `data:` images. | SHOULD BE (#427) | — | Rust and UI test with an HTML clipboard |
+| CLIP-056 | Shale offers **Paste as Markdown**: it reads the clipboard's `text/html`, runs it through the same allowlist and converter as a clip (CLIP-034 to CLIP-038), and inserts the Markdown at the cursor (the action **Paste as Markdown**, `note.paste_markdown`, scope Note view, in the edit view; it has no default key because Ctrl+Shift+V is a paste of its own in the text box, so the person binds one in Settings → Keybindings; with no web page or no text on the clipboard nothing is pasted and a message says so); it fetches nothing and keeps no images beyond the CLIP-040 to CLIP-048 rules for `data:` images. | IS NOW (#619) | `src/clip/paste.rs`, `src/clip/import.rs` (`render_body`), `src/editor.rs` (`paste_markdown_now`), `src/media/mod.rs` (`clipboard_html`), `src/keys.rs` | `clip/paste_tests.rs::clip_056_the_html_of_the_clipboard_becomes_markdown_through_the_allowlist_of_the_clips`, `clip/paste_tests.rs::clip_056_a_data_picture_is_kept_by_the_rules_of_the_clips_and_every_other_picture_stays_a_link`, `editor.rs::tests::clip_056_paste_as_markdown_pastes_the_clipboards_web_page_as_markdown_at_the_cursor` |
 
 ## Clip target settings
 

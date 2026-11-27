@@ -2381,6 +2381,7 @@ impl ShaleApp {
                 self.tabbar.tabs[active].editor.key_fold(if a == KeyAction::NoteFold { FoldCmd::Fold } else { FoldCmd::Unfold });
             }
             KeyAction::NoteCopyCode if !reading => self.tabbar.tabs[active].editor.key_copy_code(),
+            KeyAction::NotePasteMarkdown if !reading => self.tabbar.tabs[active].editor.key_paste_markdown(),
             // the main part of a colour button applies its current colour, the ▾ opens the palette (EDIT-054)
             KeyAction::NoteHighlightColour if bar => self.tabbar.tabs[active].editor.key_colour(true),
             KeyAction::NoteFontColour if bar => self.tabbar.tabs[active].editor.key_colour(false),

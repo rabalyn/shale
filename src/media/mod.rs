@@ -264,6 +264,11 @@ pub fn clipboard_image() -> Option<eframe::egui::ColorImage> {
     Some(eframe::egui::ColorImage::from_rgba_unmultiplied([img.width, img.height], &img.bytes))
 }
 
+/// The web page (`text/html`) on the system clipboard, if there is one (CLIP-056).
+pub fn clipboard_html() -> Option<String> {
+    arboard::Clipboard::new().ok()?.get().html().ok()
+}
+
 /// Saves a pasted picture as PNG in the media folder; returns the link to insert.
 pub fn paste_image_to_link(vault_root: &Path, img: &eframe::egui::ColorImage, date: (i32, u32, u32)) -> Result<String, String> {
     let png = png_bytes(img)?;
