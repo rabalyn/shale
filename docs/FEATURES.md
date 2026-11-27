@@ -716,8 +716,8 @@ Every layer of every system as a picture is in [KEYMAP.md](KEYMAP.md); the same 
   mark; click it (or Ctrl+click the shape) to open the note, Shift for a new tab.
 - Links in drawings and canvases count like links in notes: the linked note lists the drawing
   under Backlinks, and the graph shows the connection. Renaming or moving a note updates the
-  links in drawings too; canvases are never changed, so the message names any canvas that still
-  points to the old name.
+  links in drawings and in canvases too (a canvas file node's path and the `[[links]]` in its text
+  cards; nothing else in the canvas file changes, EDIT-190).
 - Pictures in drawings show up: pictures of Obsidian Excalidraw drawings (from the vault) and of
   excalidraw.com files (stored in the file), also in drawings embedded in notes and in PDF
   export.
@@ -743,7 +743,7 @@ Every layer of every system as a picture is in [KEYMAP.md](KEYMAP.md); the same 
   and the cards are drawn in the order of the file (EDIT-184).
 - Opening one asks whether to convert it. **Convert** makes an editable drawing
   `Name.excalidraw.md` next to it (Obsidian opens it with the Excalidraw plugin); **Open
-  read-only** just shows it. The canvas file itself is never changed. Opening the canvas again
+  read-only** just shows it. Converting does not change the canvas file (a rename that fixes its links does, EDIT-190). Opening the canvas again
   offers the drawing made before.
 - Tick "Always convert canvases when opening them" (also in Settings → Editor → Drawings) to skip the
   question.

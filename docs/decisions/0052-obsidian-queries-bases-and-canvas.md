@@ -1,6 +1,6 @@
 # ADR-0052: Obsidian's search embeds, Bases and Canvas: read what a vault has, on the query worker and the renderer of #664
 
-- **Status**: Proposed (2026-11-27; the owner's decisions of 2026-11-27 are in; built by lane C after #664)
+- **Status**: Accepted (2026-11-27; the owner's decisions of 2026-11-27 are in; built by lane C after #664, all phases done)
 - **Date**: 2026-11-27
 - **Specs**: QUERY-039 to QUERY-050 ([`docs/spec/search-queries.md`](../spec/search-queries.md)), EDIT-184 and EDIT-185 ([`docs/spec/links-and-editor.md`](../spec/links-and-editor.md)), all SHOULD BE
 - **Issues**: #744 (planned here), #664 (the `shale-query` block; its rows are QUERY-032 to QUERY-038, built first), #742 (typed properties, ADR-0051), #741 (web images, CFG-089)
@@ -137,8 +137,9 @@ nothing is guessed: a part that Shale cannot translate is named, never silently 
    Editing in place is not planned.
 10. **Links in canvases are links.** A file node and a `[[link]]` in a text node count as links of
     the vault index (backlinks, graph, the broken-link check), and **renaming or moving a note
-    rewrites the `file` of the nodes in `.canvas` files and the path of `.base` embeds** as it
-    rewrites links in notes (ADR-0004, LINK-013). This is the part with data-safety weight and is
+    rewrites the `file` of the nodes in `.canvas` files, the `[[links]]` in their text nodes and the path of `.base` embeds** as it
+    rewrites links in notes (ADR-0004, LINK-013). Owner decision of 2026-11-27: a canvas gets this one write and is read-only otherwise; the
+    rewrite is textual (only the changed JSON strings, every other byte stays, EDIT-190). This is the part with data-safety weight and is
     its own phase, with property tests as for note links.
 
 ## Phases
@@ -170,7 +171,7 @@ guide notes, and its changelog entries.
 - `FileKind` gets two kinds (`Base`, `Canvas`): every `match` on it is visited, and the file list,
   search (the text of canvases is not indexed in phase 1) and sync treat them as files.
 - Nothing is written to a `.base` or `.canvas` file before phase 4 (Convert to drawing writes a new
-  file), so a mistake in the readers cannot damage a vault.
+  file; the one later write is the link fix of a rename, EDIT-190), so a mistake in the readers cannot damage a vault.
 
 ## The YAML reader (phase 2)
 

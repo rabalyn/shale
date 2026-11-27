@@ -304,10 +304,8 @@ fn replace_link_targets(text: &str, pairs: &[(String, String)]) -> String {
 /// What a rename or move did to links elsewhere.
 #[derive(Debug, Default)]
 pub struct LinkUpdate {
-    /// notes and drawings whose links were rewritten (their new paths)
+    /// notes, drawings and canvases whose links were rewritten (their new paths)
     pub changed: Vec<PathBuf>,
-    /// canvases that still link to the old name or place (canvases are never written)
-    pub canvases: Vec<PathBuf>,
     /// the formula SVGs of the renamed or moved notes that followed them, by their new paths:
     /// renamed, or only their `source=` changed (VAULT-049)
     pub formulas: Vec<PathBuf>,
@@ -1581,8 +1579,7 @@ impl Vault {
 
     /// Rename a file or folder (`to` is its new vault path). When `update_links`, links in notes
     /// and drawings are kept pointing at what they pointed to (VAULT-013, VAULT-016). Returns the
-    /// files whose text was rewritten and the canvases that still point to the old name (a canvas
-    /// is never written).
+    /// files whose text was rewritten (notes, drawings and canvases, DRAW-017).
     pub fn rename(&mut self, from: &Path, to: &Path, update_links: bool) -> io::Result<LinkUpdate> {
         self.relocate(from, to, update_links)
     }
@@ -1646,7 +1643,6 @@ impl Vault {
                                 done.changed.push(c);
                             }
                         }
-                        done.canvases.extend(u.canvases);
                         at = target;
                     }
                     Err(e) => done.formula_failures.push((svg.clone(), format!("could not be renamed: {e}"))),
@@ -1704,6 +1700,8 @@ impl Vault {
             Note(PathBuf, String, String),
             /// a drawing: its link targets to change (old text, new text)
             Drawing(PathBuf, Vec<(String, String)>),
+            /// a canvas (EDIT-190): its link targets to change (old text, new text, the file it points to now)
+            Canvas(PathBuf, Vec<(String, String, PathBuf)>),
         }
         let mut prepared: Vec<Prepared> = Vec::new();
         for (src, text, links) in plan {
@@ -1718,18 +1716,24 @@ impl Vault {
                 .filter(|(l, want)| self.resolve(&l.target, Some(&src)).as_deref() != Some(want.as_path()))
                 .map(|(l, want)| {
                     let written = self.link_text_for(&markdown::written_target(&text, l), want, &src);
-                    (l.target_range.clone(), markdown::replace_target(&text, l, &written))
+                    (l.target_range.clone(), markdown::replace_target(&text, l, &written), want.clone())
                 })
                 .collect();
             if edits.is_empty() {
                 continue;
             }
             if is_drawing {
-                let pairs = edits.iter().filter(|(r, _)| text.is_char_boundary(r.start) && text.is_char_boundary(r.end)).map(|(r, new)| (text[r.clone()].to_string(), new.clone())).collect();
-                prepared.push(Prepared::Drawing(src, pairs));
+                let ok = |r: &std::ops::Range<usize>| text.is_char_boundary(r.start) && text.is_char_boundary(r.end);
+                if crate::drawing::canvas::is_canvas_path(&src) {
+                    let triples = edits.into_iter().filter(|(r, ..)| ok(r)).map(|(r, new, want)| (text[r].to_string(), new, want)).collect();
+                    prepared.push(Prepared::Canvas(src, triples));
+                } else {
+                    let pairs = edits.into_iter().filter(|(r, ..)| ok(r)).map(|(r, new, _)| (text[r].to_string(), new)).collect();
+                    prepared.push(Prepared::Drawing(src, pairs));
+                }
                 continue;
             }
-            let new = apply_edits(&text, edits);
+            let new = apply_edits(&text, edits.into_iter().map(|(r, new, _)| (r, new)).collect());
             if new != text {
                 prepared.push(Prepared::Note(src, text, new));
             }
@@ -1758,18 +1762,39 @@ impl Vault {
                     Ok(()) => {}
                     Err(e) => self.failed_rewrites.push((src, e.to_string())),
                 },
+                Prepared::Canvas(src, triples) => match self.rewrite_canvas(&src, &triples, &mut done) {
+                    Ok(()) => {}
+                    Err(e) => self.failed_rewrites.push((src, e.to_string())),
+                },
             }
         }
         Ok(done)
     }
 
-    /// Rewrite the link texts of the drawing at `rel` with `edit` (canvases are only noted, never
-    /// written).
-    fn rewrite_drawing(&mut self, rel: &Path, done: &mut LinkUpdate, edit: &dyn Fn(&str) -> String) -> io::Result<()> {
-        if crate::drawing::canvas::is_canvas_path(rel) {
-            done.canvases.push(rel.to_path_buf());
-            return Ok(());
+    /// Rewrite the links of the canvas at `rel` (EDIT-190): the `file` of file nodes that is one of
+    /// the old `triples` becomes the full path of the file it points to now, and the links in text
+    /// nodes change as in notes. Only those JSON strings are replaced; the rest of the file stays
+    /// byte for byte.
+    fn rewrite_canvas(&mut self, rel: &Path, triples: &[(String, String, PathBuf)], done: &mut LinkUpdate) -> io::Result<()> {
+        let abs = self.abs_checked(rel)?;
+        let original = fsutil::read_to_string(&abs)?;
+        let pairs: Vec<(String, String)> = triples.iter().map(|(old, new, _)| (old.clone(), new.clone())).collect();
+        let file_edit = |f: &str| triples.iter().find(|(old, ..)| old == f).map(|(.., want)| rel_to_string(want));
+        let text_edit = |t: &str| replace_link_targets(t, &pairs);
+        if let Some(text) = crate::drawing::canvas_rewrite::rewrite_links(&original, &file_edit, &text_edit).map_err(io::Error::other)? {
+            fsutil::write_atomic(&abs, text.as_bytes())?;
+            done.changed.push(rel.to_path_buf());
+            if self.index_drawing(rel) {
+                self.reparse_drawing(rel);
+                self.generation += 1;
+            }
         }
+        Ok(())
+    }
+
+    /// Rewrite the link texts of the drawing at `rel` with `edit` (a canvas goes through
+    /// [`Vault::rewrite_canvas`]).
+    fn rewrite_drawing(&mut self, rel: &Path, done: &mut LinkUpdate, edit: &dyn Fn(&str) -> String) -> io::Result<()> {
         let abs = self.abs_checked(rel)?;
         let original = fsutil::read_to_string(&abs)?;
         if let Some(text) = crate::drawing::rewrite_link_texts(rel, &original, edit).map_err(io::Error::other)? {
@@ -2119,7 +2144,7 @@ mod tests {
 
     // spec: DRAW-017
     #[test]
-    fn renaming_and_moving_update_drawings_but_not_canvases() {
+    fn renaming_and_moving_update_drawings_and_canvases() {
         let (d, mut v) = vault_with_drawings("drawing-rename");
         let canvas_before = fs::read_to_string(d.join("Overview.canvas")).unwrap();
         let done = v.rename(Path::new("Notes and links.md"), Path::new("Thoughts.md"), true).unwrap();
@@ -2130,11 +2155,11 @@ mod tests {
         // the plugin file keeps its layout, and its text list has the new link
         let plugin = fs::read_to_string(d.join("Plugin.excalidraw.md")).unwrap();
         assert!(plugin.starts_with("---\n\nexcalidraw-plugin: parsed") && plugin.contains("```compressed-json") && plugin.contains("see [[Thoughts]] ^"));
-        // the canvas is reported, not written
-        assert_eq!(done.canvases, vec![PathBuf::from("Overview.canvas")]);
-        assert_eq!(fs::read_to_string(d.join("Overview.canvas")).unwrap(), canvas_before);
+        // the canvas's file card follows, and nothing else in the file changes (EDIT-190)
+        assert!(done.changed.contains(&PathBuf::from("Overview.canvas")), "{done:?}");
+        assert_eq!(fs::read_to_string(d.join("Overview.canvas")).unwrap(), canvas_before.replace("\"file\":\"Notes and links.md\"", "\"file\":\"Thoughts.md\""));
         assert!(v.backlinks(Path::new("Thoughts.md")).iter().any(|(p, _)| p == Path::new("Plain.excalidraw")));
-        // moving the garden plan: path links in drawings follow, the canvas is reported again
+        // moving the garden plan: path links in drawings follow, and the canvas's file card
         fs::create_dir_all(d.join("Archive")).unwrap();
         v.rescan();
         let (_, done) = v.move_into(Path::new("Thesis sample/Abstract.md"), Path::new("Archive")).unwrap();
@@ -2142,8 +2167,8 @@ mod tests {
         let link = |rel: &str| crate::drawing::Scene::read_file(&v.abs(Path::new(rel))).unwrap().elements[3].extra["link"].clone();
         assert_eq!(link("Plain.excalidraw"), serde_json::json!("[[Archive/Abstract]]"));
         assert_eq!(link("Plugin.excalidraw.md"), serde_json::json!("[[Archive/Abstract]]"));
-        assert_eq!(done.canvases, vec![PathBuf::from("Overview.canvas")]);
-        assert_eq!(fs::read_to_string(d.join("Overview.canvas")).unwrap(), canvas_before);
+        assert!(done.changed.contains(&PathBuf::from("Overview.canvas")), "{done:?}");
+        assert!(fs::read_to_string(d.join("Overview.canvas")).unwrap().contains("\"file\":\"Archive/Abstract.md\""));
     }
 
     // spec: LINK-002, LINK-003, LINK-007, VAULT-002
