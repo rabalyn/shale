@@ -412,8 +412,10 @@ pub enum Action {
         key: String,
         ty: crate::properties::PropType,
     },
-    /// A type was chosen for a property name in the edited card: declare it in the vault's settings (EDIT-183).
+    /// A type was chosen for a property name in the edited card: declare it in the vault's settings (EDIT-183) and convert
+    /// the value of the note where that is safe (EDIT-182).
     DeclareType {
+        rel: PathBuf,
         key: String,
         ty: crate::properties::PropType,
     },
@@ -3069,7 +3071,7 @@ impl ShaleApp {
                 Action::SetProperty { rel, key, value } => self.set_property(&rel, &key, &value),
                 Action::RemoveProperty { rel, key } => self.remove_property(&rel, &key),
                 Action::AddProperty { rel, key, ty } => self.add_property(&rel, &key, ty),
-                Action::DeclareType { key, ty } => self.declare_type(&key, ty),
+                Action::DeclareType { rel, key, ty } => self.set_property_type(&rel, &key, ty),
                 Action::GotoLine { rel, line } => self.goto_line(&rel, line),
                 Action::GotoHeading { rel, line } => self.goto_heading(&rel, line),
                 Action::GotoMatch { rel, line, col } => self.goto_match(&rel, line, col),
@@ -3840,7 +3842,7 @@ pub fn handle_reader_action(app_actions: &mut Vec<Action>, a: ReaderAction, from
         ReaderAction::SetProperty { key, value } => app_actions.push(Action::SetProperty { rel: from.to_path_buf(), key, value }),
         ReaderAction::RemoveProperty(key) => app_actions.push(Action::RemoveProperty { rel: from.to_path_buf(), key }),
         ReaderAction::AddProperty { key, ty } => app_actions.push(Action::AddProperty { rel: from.to_path_buf(), key, ty }),
-        ReaderAction::DeclareType { key, ty } => app_actions.push(Action::DeclareType { key, ty }),
+        ReaderAction::DeclareType { key, ty } => app_actions.push(Action::DeclareType { rel: from.to_path_buf(), key, ty }),
         ReaderAction::ToggleCallout { offset, to } => app_actions.push(Action::FoldCallout { rel: from.to_path_buf(), offset, to }),
         ReaderAction::OpenFile(rel) => app_actions.push(Action::Open { rel, new_tab: false }),
         ReaderAction::OpenUrl(url) => app_actions.push(Action::OpenUrl(url)),

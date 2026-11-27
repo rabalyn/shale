@@ -169,6 +169,17 @@ fn fenced_code_has_the_colours_of_its_kinds_and_stays_plain_without_a_language()
     assert_eq!(b.matches("\\textcolor").count(), b.split("\\begin{shalecode}").nth(1).unwrap().matches("\\textcolor").count(), "the block without a language has none: {b}");
 }
 
+// spec: EDIT-189
+#[test]
+fn edit_189_a_long_fence_is_one_shalecode_block_in_latex() {
+    let t = doc("## S\n````\n```\ninner line\n```\nlast line\n````\n\noutside text\n", "pub");
+    let b = body_of(&t);
+    assert_eq!(b.matches("\\begin{shalecode}").count(), 1, "{b}");
+    let code = b.split("\\begin{shalecode}").nth(1).unwrap().split("\\end{shalecode}").next().unwrap();
+    assert!(code.contains("inner\\ line") && code.contains("last\\ line"), "{b}");
+    assert!(!code.contains("outside text") && b.contains("outside text"), "{b}");
+}
+
 // spec: TEX-008, TEX-015
 #[test]
 fn a_table_has_booktabs_rules_a_bold_header_and_the_alignment_of_its_columns() {

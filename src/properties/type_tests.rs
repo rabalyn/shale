@@ -9,6 +9,40 @@ fn v(items: &[&str]) -> Vec<String> {
     items.iter().map(|s| s.to_string()).collect()
 }
 
+// spec: EDIT-182
+#[test]
+fn edit_182_a_value_is_converted_to_a_new_type_only_where_that_loses_nothing() {
+    use super::convert::{convert, Conversion};
+    let to = |values: &[&str], plain: bool, ty: PropType| convert(&v(values), plain, ty);
+    assert_eq!(to(&["3"], true, PropType::Number), Conversion::To(Value::Number("3".into())));
+    assert_eq!(to(&["-3.5"], true, PropType::Number), Conversion::To(Value::Number("-3.5".into())));
+    assert_eq!(to(&["yes"], true, PropType::Checkbox), Conversion::To(Value::Checkbox(true)));
+    assert_eq!(to(&["True"], true, PropType::Checkbox), Conversion::To(Value::Checkbox(true)));
+    assert_eq!(to(&["no"], true, PropType::Checkbox), Conversion::To(Value::Checkbox(false)));
+    assert_eq!(to(&["a"], true, PropType::List), Conversion::To(Value::List(v(&["a"]))));
+    assert_eq!(to(&["2026-11-12"], true, PropType::Date), Conversion::To(Value::Date("2026-11-12".into())));
+    assert_eq!(to(&["2026-11-12T14:30"], true, PropType::DateTime), Conversion::To(Value::DateTime("2026-11-12T14:30".into())));
+    assert_eq!(to(&["a"], false, PropType::Text), Conversion::To(Value::Text("a".into())), "a list of one is its item");
+    assert_eq!(to(&["3"], false, PropType::Number), Conversion::To(Value::Number("3".into())));
+    // nothing to change
+    assert_eq!(to(&[], true, PropType::Number), Conversion::Keep);
+    assert_eq!(to(&["a", "b"], false, PropType::List), Conversion::Keep);
+    assert_eq!(to(&["a"], true, PropType::Text), Conversion::Keep);
+    // left as written, with a note
+    for (values, plain, ty) in [
+        (&["hello"][..], true, PropType::Number),
+        (&["007"], true, PropType::Number),
+        (&["maybe"], true, PropType::Checkbox),
+        (&["12.11.2026"], true, PropType::Date),
+        (&["2026-11-12"], true, PropType::DateTime),
+        (&["2026-11-12T14:30"], true, PropType::Date),
+        (&["a", "b"], false, PropType::Text),
+        (&["a", "b"], false, PropType::Number),
+    ] {
+        assert!(matches!(to(values, plain, ty), Conversion::Left(why) if !why.is_empty()), "{values:?} as {ty:?}");
+    }
+}
+
 // spec: EDIT-178
 #[test]
 fn edit_178_the_type_follows_the_value_when_nothing_is_declared() {

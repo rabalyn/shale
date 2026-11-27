@@ -497,6 +497,17 @@ fn site_028_only_what_shale_reads_as_math_is_math_and_a_lone_dollar_is_text() {
     assert!(b.contains("```\n$code$ $\n```"), "code is as written: {b}");
 }
 
+// spec: EDIT-189
+#[test]
+fn edit_189_the_site_export_leaves_everything_in_a_long_fence_alone() {
+    let note = "````md\n```\n$a$ and %%KEPT%% and \\$b\n```\n%%KEPTTOO%%\n````\n\nOutside %%GONE%% text $c$\n";
+    let f = Fixture::with("e189", "\"all_notes\": true", &[("N.md", note)]);
+    let e = f.export();
+    let b = body(&page(&e, "n.md"));
+    assert!(b.contains("````md\n```\n$a$ and %%KEPT%% and \\$b\n```\n%%KEPTTOO%%\n````"), "the long fence is as written: {b}");
+    assert!(!b.contains("GONE") && b.contains("Outside") && b.contains("text $c$"), "after the long fence the text is read again: {b}");
+}
+
 // spec: SITE-070
 #[test]
 fn site_070_text_hugo_would_read_as_a_shortcode_is_kept_as_text() {

@@ -316,7 +316,8 @@ fn cuts(text: &str, links: &[(LinkSpan, bool)], min: usize) -> Vec<Cut> {
     inside.extend(markdown::comments::find(text).into_iter().filter(|r| text[r.clone()].contains('\n')));
     inside.sort_by_key(|r| r.start);
     let (mut next, mut reach) = (0, 0);
-    let (mut in_front, mut in_code, mut after_blank) = (false, false, false);
+    let (mut in_front, mut after_blank) = (false, false);
+    let mut in_code: Option<markdown::FenceMark> = None;
     let mut offset = 0;
     let mut last = 0;
     for (li, line) in text.split('\n').enumerate() {
@@ -325,11 +326,12 @@ fn cuts(text: &str, links: &[(LinkSpan, bool)], min: usize) -> Vec<Cut> {
             reach = reach.max(inside[next].end);
             next += 1;
         }
-        if li > 0 && after_blank && !in_front && !in_code && offset < text.len() && offset - last >= min && plain.trim() != "---" && reach <= offset {
+        if li > 0 && after_blank && !in_front && in_code.is_none() && offset < text.len() && offset - last >= min && plain.trim() != "---" && reach <= offset {
             cuts.push(Cut { byte: offset, line: li });
             last = offset;
         }
-        let fence = plain.trim_start().starts_with("```") || plain.trim_start().starts_with("~~~");
+        let opens = markdown::FenceMark::open(plain);
+        let fence = in_code.map_or(opens.is_some(), |mark| mark.closes(plain));
         if li == 0 && plain.trim() == "---" {
             in_front = true;
         } else if in_front {
@@ -339,7 +341,7 @@ fn cuts(text: &str, links: &[(LinkSpan, bool)], min: usize) -> Vec<Cut> {
             }
             in_front = plain.trim() != "---";
         } else if fence {
-            in_code = !in_code;
+            in_code = if in_code.is_some() { None } else { opens };
         }
         after_blank = plain.trim().is_empty();
         offset += line.len() + 1;

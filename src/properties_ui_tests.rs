@@ -167,6 +167,17 @@ fn the_reading_view_draws_a_code_block_as_a_box_with_a_badge_at_its_top_right() 
     assert!(texts(&painted).contains(&"code"), "a block without a language says code: {:?}", texts(&painted));
 }
 
+// spec: EDIT-189
+#[test]
+fn edit_189_the_reading_view_draws_a_long_fence_with_the_short_one_inside_as_one_box() {
+    let (v, _d) = vault("longfence");
+    let (painted, _) = run(&v, "````md\n```rust\nlet a = 1;\n```\n````\n\nafter text\n", PropertiesView::Raw, &[]);
+    let t = texts(&painted);
+    assert!(t.contains(&"md") && t.contains(&"```rust\nlet a = 1;\n```"), "the inner fence lines are code lines: {t:?}");
+    assert_eq!(t.iter().filter(|s| **s == "md" || **s == "code").count(), 1, "one box: {t:?}");
+    assert!(t.contains(&"after text"), "the text after the long fence is text: {t:?}");
+}
+
 // spec: EDIT-093
 #[test]
 fn the_reading_view_has_a_copy_button_left_of_the_badge_that_copies_the_code() {

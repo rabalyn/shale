@@ -5,6 +5,7 @@
 //! The result for a block is cached, so a long note is not highlighted again on every frame.
 
 use crate::jobs;
+use crate::markdown::FenceMark;
 use std::collections::hash_map::DefaultHasher;
 use std::collections::{HashMap, VecDeque};
 use std::hash::{Hash, Hasher};
@@ -55,19 +56,17 @@ pub fn fence_language(line: &str) -> String {
 /// The fenced blocks of a note, by the same rule as `markdown::fenced_code_lines`.
 pub fn fenced_blocks(text: &str) -> Vec<Block> {
     let mut out = Vec::new();
-    let mut open: Option<(String, usize)> = None;
+    let mut open: Option<(FenceMark, String, usize)> = None;
     let mut start = 0;
     for line in text.split('\n') {
-        let t = line.trim_start();
-        if t.starts_with("```") || t.starts_with("~~~") {
-            match open.take() {
-                Some((lang, body)) => out.push(Block { lang, body: body..start }),
-                None => open = Some((fence_language(line), start + line.len() + 1)),
-            }
+        match open.take() {
+            Some((mark, lang, body)) if mark.closes(line) => out.push(Block { lang, body: body..start }),
+            Some(still) => open = Some(still),
+            None => open = FenceMark::open(line).map(|mark| (mark, fence_language(line), start + line.len() + 1)),
         }
         start += line.len() + 1;
     }
-    if let Some((lang, body)) = open {
+    if let Some((_, lang, body)) = open {
         out.push(Block { lang, body: body.min(text.len())..text.len() });
     }
     out
@@ -88,17 +87,15 @@ pub struct Fence {
 /// The fenced blocks of these lines, by the same rule as `markdown::fenced_code_lines`.
 pub fn fences(lines: &[&str]) -> Vec<Fence> {
     let mut out = Vec::new();
-    let mut open: Option<usize> = None;
+    let mut open: Option<(FenceMark, usize)> = None;
     for (i, line) in lines.iter().enumerate() {
-        let t = line.trim_start();
-        if t.starts_with("```") || t.starts_with("~~~") {
-            match open.take() {
-                Some(o) => out.push(Fence { open: o, end: i + 1, closed: true, lang: fence_language(lines[o]) }),
-                None => open = Some(i),
-            }
+        match open.take() {
+            Some((mark, o)) if mark.closes(line) => out.push(Fence { open: o, end: i + 1, closed: true, lang: fence_language(lines[o]) }),
+            Some(still) => open = Some(still),
+            None => open = FenceMark::open(line).map(|mark| (mark, i)),
         }
     }
-    if let Some(o) = open {
+    if let Some((_, o)) = open {
         out.push(Fence { open: o, end: lines.len(), closed: false, lang: fence_language(lines[o]) });
     }
     out
@@ -634,6 +631,20 @@ mod tests {
         let lines = ["a", "```rust", "x", "```", "~~~", "y", "z"];
         assert_eq!(fences(&lines), vec![Fence { open: 1, end: 4, closed: true, lang: "rust".into() }, Fence { open: 4, end: 7, closed: false, lang: String::new() }]);
         assert!(fences(&["no", "code"]).is_empty());
+    }
+
+    // spec: EDIT-189
+    #[test]
+    fn edit_189_the_highlighter_the_boxes_and_the_glossary_see_a_long_fence_as_one_block() {
+        let lines = ["````md", "```rust", "fn x() {}", "```", "````", "after", "~~~", "```", "~~~"];
+        assert_eq!(fences(&lines), vec![Fence { open: 0, end: 5, closed: true, lang: "md".into() }, Fence { open: 6, end: 9, closed: true, lang: String::new() }]);
+        let text = lines.join("\n");
+        let blocks = fenced_blocks(&text);
+        assert_eq!(blocks.len(), 2, "{blocks:?}");
+        assert_eq!((blocks[0].lang.as_str(), &text[blocks[0].body.clone()]), ("md", "```rust\nfn x() {}\n```\n"));
+        assert_eq!(&text[blocks[1].body.clone()], "```\n");
+        // the tilde fence is not closed by backticks, and a block that is not closed runs to the end
+        assert_eq!(fences(&["~~~", "```", "x"]), vec![Fence { open: 0, end: 3, closed: false, lang: String::new() }]);
     }
 
     // spec: EDIT-080

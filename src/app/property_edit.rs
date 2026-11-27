@@ -62,6 +62,23 @@ impl ShaleApp {
         self.set_property(rel, name, &value);
     }
 
+    /// The type button of a row (EDIT-182): declare the type of `key` (EDIT-183) and write the value of the note `rel` as
+    /// that type where this loses nothing ([`properties::convert`]: `3` a number, `yes` a checkbox, one value a list of
+    /// one, an ISO date a date); a value that does not read as the type stays as written and the row says so. One undo
+    /// step of the note, `modified:` stamped as for every card edit. A name that `types.json` types is not changed.
+    pub fn set_property_type(&mut self, rel: &Path, key: &str, ty: crate::properties::PropType) {
+        self.declare_type(key, ty);
+        if self.vault.as_ref().is_some_and(|v| v.prop_types.by_obsidian(key)) {
+            return;
+        }
+        let text = self.notes.get(rel).map(|d| d.text.clone()).or_else(|| self.vault.as_ref().and_then(|v| v.notes.get(rel).map(|n| n.text.clone())));
+        let Some(text) = text else { return };
+        let Some((name, values, plain)) = crate::markdown::front_matter_entries(&text).into_iter().find(|(k, _, _)| k.trim().eq_ignore_ascii_case(key.trim())) else { return };
+        if let properties::Conversion::To(value) = properties::convert(&values, plain, ty) {
+            self.set_property(rel, &name, &value);
+        }
+    }
+
     /// Declare the type of a property name in the vault's settings (EDIT-183). A name that `.obsidian/types.json` types is
     /// left as it is, and the user is told.
     pub fn declare_type(&mut self, key: &str, ty: crate::properties::PropType) {

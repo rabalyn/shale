@@ -61,6 +61,14 @@ fn hist_009_markdown_marks_are_taken_off_the_text() {
     assert_eq!(plain("[[unclosed"), "[[unclosed");
 }
 
+// spec: EDIT-189
+#[test]
+fn edit_189_the_diff_reads_a_long_fence_as_one_code_block() {
+    let got: Vec<(Kind, String)> = blocks("````md\n```\n# not a heading\n```\n````\nafter\n").iter().map(|x| (x.kind.clone(), x.text.clone())).collect();
+    let code = |t: &str| (Kind::Code, t.to_string());
+    assert_eq!(got, [code("```"), code("# not a heading"), code("```"), (Kind::Paragraph, "after".into())]);
+}
+
 // spec: HIST-009
 #[test]
 fn hist_009_a_note_is_split_into_headings_paragraphs_items_rows_quotes_and_code() {

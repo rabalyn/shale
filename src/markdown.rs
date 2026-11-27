@@ -185,17 +185,56 @@ pub fn done_stamp(text: &str) -> Option<Range<usize>> {
     Some(start..end)
 }
 
-/// Byte ranges of lines that are inside fenced code blocks (``` or ~~~), fences included.
+/// The opening fence of a code block (EDIT-189, CommonMark): a run of at least three backticks or
+/// tildes, the character and the length of the run. The info string of a backtick fence holds no
+/// backtick. Any indent is accepted (a fence in a list item).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct FenceMark {
+    pub ch: char,
+    pub len: usize,
+}
+
+impl FenceMark {
+    /// The fence `line` opens, if it opens one.
+    pub fn open(line: &str) -> Option<FenceMark> {
+        let t = line.trim_start();
+        let ch = t.chars().next().filter(|c| matches!(c, '`' | '~'))?;
+        let len = t.chars().take_while(|c| *c == ch).count();
+        (len >= 3 && !(ch == '`' && t[len..].contains('`'))).then_some(FenceMark { ch, len })
+    }
+
+    /// Whether `line` closes this fence: a run of the same character at least as long, and nothing
+    /// after it but spaces. A longer fence holds shorter ones as text.
+    pub fn closes(&self, line: &str) -> bool {
+        let t = line.trim();
+        t.len() >= self.len && t.chars().all(|c| c == self.ch)
+    }
+}
+
+/// The line of the closing fence of the block opened at `line(open)`
+/// (EDIT-189), or `len` when it is never closed. `line(i)` reads the text of line `i`.
+pub fn fence_close_line<'a>(len: usize, open: usize, line: impl Fn(usize) -> &'a str) -> usize {
+    let Some(mark) = FenceMark::open(line(open)) else { return open + 1 };
+    (open + 1..len).find(|i| mark.closes(line(*i))).unwrap_or(len)
+}
+
+/// Which lines are inside fenced code blocks (``` or ~~~), fences included. A block closes at a
+/// fence of the same character that is at least as long as the opening one (EDIT-189).
 pub fn fenced_code_lines(text: &str) -> Vec<bool> {
     let mut out = Vec::new();
-    let mut in_code = false;
+    let mut open: Option<FenceMark> = None;
     for line in text.split('\n') {
-        let t = line.trim_start();
-        if t.starts_with("```") || t.starts_with("~~~") {
-            out.push(true);
-            in_code = !in_code;
-        } else {
-            out.push(in_code);
+        match open {
+            Some(mark) => {
+                out.push(true);
+                if mark.closes(line) {
+                    open = None;
+                }
+            }
+            None => {
+                open = FenceMark::open(line);
+                out.push(open.is_some());
+            }
         }
     }
     out
@@ -1016,15 +1055,13 @@ pub fn find_math(text: &str) -> Vec<MathSpan> {
     let lines = lines_with_offsets(text);
     let mut out = Vec::new();
     let mut li = front_matter_lines(text);
-    // inside a fence: Some(None) is code, Some(Some((line, body start))) a math fence
-    let mut fence: Option<Option<(usize, usize)>> = None;
+    // inside a fence: its mark, and for a math fence the line and the byte where the body starts
+    let mut fence: Option<(FenceMark, Option<(usize, usize)>)> = None;
     while li < lines.len() {
         let (off, line) = lines[li];
-        let t = line.trim_start();
-        let is_fence = t.starts_with("```") || t.starts_with("~~~");
-        match fence {
-            Some(open) => {
-                if is_fence {
+        match (fence, FenceMark::open(line)) {
+            (Some((mark, open)), _) => {
+                if mark.closes(line) {
                     if let Some((first, body)) = open {
                         let end = off + line.len();
                         out.push(MathSpan { range: lines[first].0..end, tex: body..off.saturating_sub(1).max(body), display: true, block: true, lines: first..li + 1 });
@@ -1032,11 +1069,11 @@ pub fn find_math(text: &str) -> Vec<MathSpan> {
                     fence = None;
                 }
             }
-            None if is_fence => {
-                let math = t.starts_with("```") && is_math_info(t[3..].trim());
-                fence = Some(math.then(|| (li, off + line.len() + 1)));
+            (None, Some(mark)) => {
+                let math = mark.ch == '`' && is_math_info(line.trim_start()[mark.len..].trim());
+                fence = Some((mark, math.then(|| (li, off + line.len() + 1))));
             }
-            None if line.trim() == "$$" => {
+            (None, None) if line.trim() == "$$" => {
                 let close = (li + 2..lines.len()).find_map(|k| closes_display(lines[k].1).map(|end| (k, end)));
                 if let Some((k, end)) = close {
                     let body = off + line.len() + 1;
@@ -1044,7 +1081,7 @@ pub fn find_math(text: &str) -> Vec<MathSpan> {
                     li = k;
                 }
             }
-            None => inline_math(line, off, li, &mut out),
+            (None, None) => inline_math(line, off, li, &mut out),
         }
         li += 1;
     }
