@@ -145,7 +145,7 @@ fn sync_078_the_key_of_an_ssh_command_is_read_quoted_or_not() {
     assert_eq!(key_of_command("ssh -o BatchMode=yes"), None);
     assert_eq!(key_of_command("ssh -i"), None);
     // what the wizard writes is read back
-    let cmd = ssh::ssh_command(Some(Path::new("/k/shale_host")), true).unwrap();
+    let cmd = ssh::ssh_command(Some(Path::new("/k/shale_host")), Some(Path::new("/h/known_hosts"))).unwrap();
     assert_eq!(key_of_command(&cmd), Some(PathBuf::from("/k/shale_host")));
 }
 
@@ -201,7 +201,7 @@ fn sync_078_gather_looks_only_at_an_ssh_key_failure_and_finds_the_locked_key() {
     let plain = make_key(&d, "plain", "");
     let secret = make_key(&d, "secret", PASSPHRASE);
     let agent = TestAgent::start(&d);
-    let cmd = |k: &Path| ssh::ssh_command(Some(k), false);
+    let cmd = |k: &Path| ssh::ssh_command(Some(k), None);
     let facts = |git: &Git, home: &Path, text: &str| diagnose::gather(git, &vault, home, text);
 
     // a failure that is no key problem is not looked at, whatever the keys are
@@ -257,8 +257,29 @@ fn sync_077_git_passes_the_agent_socket_on_to_ssh_and_ssh_never_asks() {
     let _ = git.run(&vault, &[OsStr::new("ls-remote"), OsStr::new("ssh://git@127.0.0.1:1/o/r.git")]).unwrap();
     assert_eq!(std::fs::read_to_string(&out).unwrap().trim(), "/run/some-agent.sock");
     // the command of a chosen key never prompts for a passphrase or a host
-    let cmd = ssh::ssh_command(Some(Path::new("/k/id")), false).unwrap();
+    let cmd = ssh::ssh_command(Some(Path::new("/k/id")), None).unwrap();
     assert!(cmd.contains("BatchMode=yes") && !cmd.contains("passphrase"), "{cmd}");
+}
+
+// spec: SYNC-086
+#[test]
+fn sync_086_the_environment_of_the_agent_s_questions_reaches_ssh_unchanged() {
+    let d = unique("askpass");
+    let out = d.join("seen.txt");
+    let fake = d.join("fake-ssh.sh");
+    crate::test_exec::write_script(&fake, &format!("#!/bin/sh\necho \"$SSH_ASKPASS|$SSH_ASKPASS_REQUIRE|$DISPLAY\" > '{}'\nexit 255\n", out.display()));
+    let mut git = git_with(Path::new("/run/some-agent.sock"), Some(fake.display().to_string()));
+    for (k, v) in [("SSH_ASKPASS", "/usr/bin/ssh-askpass"), ("SSH_ASKPASS_REQUIRE", "prefer"), ("DISPLAY", ":7")] {
+        git.env.push((k.into(), v.into()));
+    }
+    let vault = d.join("vault");
+    std::fs::create_dir_all(&vault).unwrap();
+    git.ok(&vault, &[OsStr::new("init"), OsStr::new("-q")]).unwrap();
+    let _ = git.run(&vault, &[OsStr::new("ls-remote"), OsStr::new("ssh://git@127.0.0.1:1/o/r.git")]).unwrap();
+    assert_eq!(std::fs::read_to_string(&out).unwrap().trim(), "/usr/bin/ssh-askpass|prefer|:7", "the questions of the agent are not hidden or answered");
+    // and no command of Shale sets or clears them
+    let cmd = ssh::ssh_command(Some(Path::new("/k/id")), Some(Path::new("/h/known_hosts"))).unwrap();
+    assert!(!cmd.to_ascii_lowercase().contains("askpass") && !cmd.contains("DISPLAY"), "{cmd}");
 }
 
 /// A web server that answers every request like a proxy that wants a browser sign-in: a redirect

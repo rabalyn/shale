@@ -178,13 +178,51 @@ fn sync_056_a_new_key_is_made_by_ssh_keygen_never_overwrites_and_shows_up_in_the
     assert_eq!(ssh::existing(&home)[0].public, "ssh-ed25519 AAAA me@x");
 }
 
-// spec: SYNC-056
+// spec: SYNC-056, SYNC-085
 #[test]
 fn sync_056_ssh_is_run_with_the_chosen_key_only_and_never_asks_a_question() {
-    assert_eq!(ssh::ssh_command(None, false).as_deref(), Some("ssh -o BatchMode=yes"));
-    assert_eq!(ssh::ssh_command(None, true).as_deref(), Some("ssh -o BatchMode=yes -o StrictHostKeyChecking=accept-new"));
-    assert_eq!(ssh::ssh_command(Some(Path::new("/home/u/.ssh/shale_x")), false).as_deref(), Some("ssh -i '/home/u/.ssh/shale_x' -o IdentitiesOnly=yes -o BatchMode=yes"));
-    assert_eq!(ssh::ssh_command(Some(Path::new("/home/o'brien/.ssh/k")), false), None, "a path that cannot be quoted is refused");
+    assert_eq!(ssh::ssh_command(None, None).as_deref(), Some("ssh -o BatchMode=yes"));
+    assert_eq!(ssh::ssh_command(Some(Path::new("/home/u/.ssh/shale_x")), None).as_deref(), Some("ssh -i '/home/u/.ssh/shale_x' -o IdentitiesOnly=yes -o BatchMode=yes"));
+    assert_eq!(ssh::ssh_command(Some(Path::new("/home/o'brien/.ssh/k")), None), None, "a path that cannot be quoted is refused");
+    // spec: SYNC-085: a host that was not confirmed and a changed key are refused, never trusted by itself
+    let kh = Path::new("/home/u/.ssh/known_hosts");
+    let cmd = ssh::ssh_command(Some(Path::new("/home/u/.ssh/shale_x")), Some(kh)).unwrap();
+    assert_eq!(cmd, "ssh -i '/home/u/.ssh/shale_x' -o IdentitiesOnly=yes -o BatchMode=yes -o 'UserKnownHostsFile=/home/u/.ssh/known_hosts'");
+    assert!(!cmd.contains("StrictHostKeyChecking") && !cmd.contains("accept-new"), "{cmd}");
+    assert_eq!(ssh::ssh_command(None, Some(Path::new("/h/it's/known_hosts"))), None);
+}
+
+// spec: SYNC-084
+#[test]
+fn sync_084_the_address_forms_name_the_host_and_a_local_remote_has_none() {
+    use super::hostkey::{host_of, Host};
+    let host = |name: &str, port: Option<u16>| Some(Host { name: name.into(), port });
+    assert_eq!(host_of("git@github.com:ada/notes.git"), host("github.com", None));
+    assert_eq!(host_of("  git.example.org:ada/notes.git "), host("git.example.org", None));
+    assert_eq!(host_of("ssh://git@127.0.0.1:13022/shale/x.git"), host("127.0.0.1", Some(13022)));
+    assert_eq!(host_of("ssh://git@git.example.org/shale/x.git"), host("git.example.org", None));
+    assert_eq!(host_of("ssh://git@[::1]:2222/x.git"), host("::1", Some(2222)));
+    // no host: web addresses, files, folders, Windows paths, and anything that would be an option of a tool
+    for url in [
+        "https://git.example.org/a/b.git",
+        "http://localhost:3000/a/b.git",
+        "file:///srv/x.git",
+        "/srv/notes:x.git",
+        "C:\\notes\\x",
+        "C:/notes/x",
+        "relative/path",
+        "ssh://-oProxyCommand=x/y",
+        "-oProxyCommand=x:y",
+        "ssh://git@host:notaport/x",
+        "",
+    ] {
+        assert_eq!(host_of(url), None, "{url}");
+    }
+    // how known_hosts names a host
+    assert_eq!(host("github.com", None).unwrap().spec(), "github.com");
+    assert_eq!(host("github.com", Some(22)).unwrap().spec(), "github.com");
+    assert_eq!(host("127.0.0.1", Some(13022)).unwrap().spec(), "[127.0.0.1]:13022");
+    assert_eq!(host("127.0.0.1", Some(13022)).unwrap().label(), "127.0.0.1 (port 13022)");
 }
 
 // spec: SYNC-057
@@ -248,7 +286,7 @@ fn sync_058_git_s_errors_become_plain_words_for_each_case() {
     assert!(test_sync::worked(&crate::gitsync::Report::default()).contains("the same"));
 }
 
-// spec: SYNC-053
+// spec: SYNC-053, SYNC-086
 #[test]
 fn sync_053_without_a_keyring_no_token_is_kept_anywhere_and_the_words_recommend_an_ssh_key() {
     let (base, seen) = mock_http(2, |m, p, _, _| match (m, p) {

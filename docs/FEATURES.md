@@ -1618,7 +1618,10 @@ key or a passphrase, never looks a key up on the network by itself, and tells yo
   (an empty repository gets your notes, a repository with notes comes down, both with notes are merged and nothing is deleted),
   and the **test sync** is one real sync with the result in plain words (it worked, wrong user name or token, no network, no
   repository at that address, SSH key not accepted, certificate not trusted). A key of your own with a passphrase works through
-  your ssh-agent (Shale never asks for or keeps a passphrase). A sign-in that fails says why in plain words with a short fix
+  your ssh-agent (Shale never asks for or keeps a passphrase, and the agent's own confirmation questions stay visible). A new SSH
+  server is asked about first: before anything connects the wizard shows the server's fingerprints and remembers the server in
+  `~/.ssh/known_hosts` only after you confirmed them; no ssh of the wizard trusts a new host by itself, and a changed key is
+  refused. Without a keyring there is no token sign-in (SSH key only). A sign-in that fails says why in plain words with a short fix
   (wizard, Settings → Sync and the toast): a key with a passphrase that no agent holds, no agent running, a password where the
   server wants a token, a login page of a proxy in front of the server, a changed host key; most have a **How to fix this** link
   into the user guide note "Git sync sign-in problems". The three sign-ins (SSH key without a passphrase, SSH key with a

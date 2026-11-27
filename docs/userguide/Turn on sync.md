@@ -53,7 +53,12 @@ keeps the notes safe, and the warning says what to do if the repository breaks (
      does not keep a token at all and recommends an SSH key.
    - *SSH key.* Shale lists the keys of `~/.ssh` and can **Make a new key** (ed25519, without a passphrase, `~/.ssh/shale_<server>`; it never
      overwrites a file). The wizard shows the public key with **Copy the public key** and opens the provider's page where you add it.
-     The first test sync trusts a server you have not seen before and remembers it; a changed key is refused.
+     **A server you have not used before asks first.** Before Shale connects, it shows the server's fingerprints (the short code that
+     identifies the server) and waits. Compare one with the fingerprint your provider publishes (GitHub, GitLab and Codeberg list theirs;
+     for your own server ask whoever runs it) and press **Trust this server and continue** only if it matches; **Don't trust** connects to
+     nothing and writes nothing. The server is then remembered in `~/.ssh/known_hosts`, as any ssh does. If a server later shows another key,
+     Shale refuses and says so ([[Git sync sign-in problems]]). If your ssh-agent asks you to confirm the use of a key,
+     the question shows as usual: Shale does not hide it.
 
 3. **The repository.** For Forgejo, Gitea and GitHub the wizard lists your repositories and can **Create a private repository**. For
    GitLab and other servers it links to the website where you make one and takes its address (`owner/name` or the full address).

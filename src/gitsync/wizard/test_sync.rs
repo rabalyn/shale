@@ -154,7 +154,7 @@ impl Problem {
             Problem::SshKey => "The server did not accept your SSH key.".into(),
             Problem::KeyLocked => "Your SSH key is protected by a passphrase, and your ssh-agent does not hold it, so it cannot be used.".into(),
             Problem::NoAgent => "Your SSH key is protected by a passphrase, and no ssh-agent is running to unlock it.".into(),
-            Problem::HostKey => "The server's SSH key is not the one this computer remembers for it, so Shale stopped.".into(),
+            Problem::HostKey => "Shale could not check the server's SSH key: it is new to this computer or not the one this computer remembers, so Shale stopped.".into(),
             Problem::Certificate => "The server's certificate could not be checked (it may be self-signed or expired). Shale does not go on without a valid certificate.".into(),
             Problem::LoginPage => "A login page answered instead of git: a proxy or single sign-on in front of the server wants a sign-in first.".into(),
             Problem::Other(e) => format!("The sync did not work: {e}"),
@@ -171,7 +171,7 @@ impl Problem {
             Problem::SshKey => "Add the public key to your account on the server (the page is linked in the previous step), then try again.",
             Problem::KeyLocked => "Unlock it once with ssh-add in a terminal (Shale never asks for or keeps a passphrase), then try again.",
             Problem::NoAgent => "Start an ssh-agent and add the key with ssh-add (Shale never asks for or keeps a passphrase), then try again.",
-            Problem::HostKey => "If you did not expect a change, do not go on; if the server was set up again, remove its old entry and try again.",
+            Problem::HostKey => "If you did not expect a change, do not go on; if the server is new or was set up again, turn on sync again to see its fingerprint and confirm it, or remove its old entry.",
             Problem::LoginPage => "Let the paths of git through the proxy (sign in with a token), or use an SSH key.",
             Problem::Certificate | Problem::Other(_) => return None,
         })

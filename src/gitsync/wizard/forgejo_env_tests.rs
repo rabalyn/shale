@@ -119,13 +119,13 @@ fn forgejo_env_a_token_creates_a_repository_and_git_syncs_with_it_through_the_as
     assert!(!remote.contains(token.expose()));
     let a = st.vault("a");
     crate::fsutil::write_atomic(&a.join("Note.md"), b"from a\n").unwrap();
-    let (state, has_notes, _) = connect_and_inspect(&st.git, &a, &remote, None, &st.root.join("history"), &TreeLock::default(), &crate::busy::Cancel::default()).unwrap();
+    let (state, has_notes, _) = connect_and_inspect(&st.git, &a, &remote, super::Ssh::default(), &st.root.join("history"), &TreeLock::default(), &crate::busy::Cancel::default()).unwrap();
     assert_eq!((state, has_notes), (Remote::Empty, true));
     let rep = gitsync::sync(&st.git, &a, &options("a"), &TreeLock::default()).unwrap();
     assert!(rep.pushed, "{rep:?}");
     // the notes are on the server: another computer's vault takes them
     let b = st.vault("b");
-    let (state, has_notes, _) = connect_and_inspect(&st.git, &b, &remote, None, &st.root.join("history"), &TreeLock::default(), &crate::busy::Cancel::default()).unwrap();
+    let (state, has_notes, _) = connect_and_inspect(&st.git, &b, &remote, super::Ssh::default(), &st.root.join("history"), &TreeLock::default(), &crate::busy::Cancel::default()).unwrap();
     assert_eq!((state, has_notes), (Remote::HasNotes, false));
     gitsync::sync(&st.git, &b, &options("b"), &TreeLock::default()).unwrap();
     assert_eq!(crate::fsutil::read_to_string(b.join("Note.md")).unwrap(), "from a\n");
@@ -151,27 +151,27 @@ fn forgejo_env_a_wrong_token_a_missing_repository_and_no_server_are_told_in_plai
     // a wrong token
     st.keep("shale", "this-is-not-the-token");
     let v = st.vault("wrong");
-    let err = connect_and_inspect(&st.git, &v, &remote, None, &st.root.join("history"), &TreeLock::default(), &crate::busy::Cancel::default()).unwrap_err();
+    let err = connect_and_inspect(&st.git, &v, &remote, super::Ssh::default(), &st.root.join("history"), &TreeLock::default(), &crate::busy::Cancel::default()).unwrap_err();
     assert_eq!(err, Problem::Sign.words(), "{err}");
     // no token at all (a user the keyring knows nothing about)
     let v2 = st.vault("none");
-    let err = connect_and_inspect(&st.git, &v2, &s.https_remote("nobody", "shale", &name), None, &st.root.join("history"), &TreeLock::default(), &crate::busy::Cancel::default()).unwrap_err();
+    let err = connect_and_inspect(&st.git, &v2, &s.https_remote("nobody", "shale", &name), super::Ssh::default(), &st.root.join("history"), &TreeLock::default(), &crate::busy::Cancel::default()).unwrap_err();
     assert_eq!(err, Problem::Sign.words(), "{err}");
 
     // the right token, a repository that is not there
     st.keep("shale", token.expose());
     let v3 = st.vault("missing");
-    let err = connect_and_inspect(&st.git, &v3, &s.https_remote("shale", "shale", &unique("missing")), None, &st.root.join("history"), &TreeLock::default(), &crate::busy::Cancel::default()).unwrap_err();
+    let err = connect_and_inspect(&st.git, &v3, &s.https_remote("shale", "shale", &unique("missing")), super::Ssh::default(), &st.root.join("history"), &TreeLock::default(), &crate::busy::Cancel::default()).unwrap_err();
     assert_eq!(err, Problem::NoRepository.words(), "{err}");
     // and with it the one that is there works
     let v4 = st.vault("ok");
-    assert_eq!(connect_and_inspect(&st.git, &v4, &remote, None, &st.root.join("history"), &TreeLock::default(), &crate::busy::Cancel::default()).unwrap().0, Remote::Empty);
+    assert_eq!(connect_and_inspect(&st.git, &v4, &remote, super::Ssh::default(), &st.root.join("history"), &TreeLock::default(), &crate::busy::Cancel::default()).unwrap().0, Remote::Empty);
 
     // no server: a port nothing listens on
     let closed = closed_port();
     let dead = Server { kind: Kind::Forgejo, scheme: "http".into(), host: format!("127.0.0.1:{}", closed.port) };
     let v5 = st.vault("dead");
-    let err = connect_and_inspect(&st.git, &v5, &dead.https_remote("shale", "shale", "x"), None, &st.root.join("history"), &TreeLock::default(), &crate::busy::Cancel::default()).unwrap_err();
+    let err = connect_and_inspect(&st.git, &v5, &dead.https_remote("shale", "shale", "x"), super::Ssh::default(), &st.root.join("history"), &TreeLock::default(), &crate::busy::Cancel::default()).unwrap_err();
     assert_eq!(err, Problem::NoNetwork.words(), "{err}");
     // the plain-words function agrees with what git said
     let raw = test_sync::inspect(&st.git, &v5).unwrap_err();
@@ -201,7 +201,10 @@ impl Stack {
     pub(crate) fn ssh_git(&self, key: &Path, sock: &Path) -> Git {
         let mut git = self.git.clone();
         let hosts = self.root.join("known_hosts");
-        let cmd = format!("{} -o 'UserKnownHostsFile={}'", ssh::ssh_command(Some(key), true).unwrap(), hosts.display());
+        // the host is confirmed the way the wizard does (SYNC-084): scanned, then written to the file
+        let host = super::hostkey::Host { name: "127.0.0.1".into(), port: Some(SSH_PORT) };
+        super::hostkey::trust(&hosts, &super::hostkey::scan(&self.git, &host).unwrap()).unwrap();
+        let cmd = ssh::ssh_command(Some(key), Some(&hosts)).unwrap();
         git.env.push(("GIT_SSH_COMMAND".into(), cmd.into()));
         git.env.push(("SSH_AUTH_SOCK".into(), sock.as_os_str().to_os_string()));
         git
@@ -302,4 +305,46 @@ fn forgejo_env_ssh_a_key_with_a_passphrase_that_the_agent_does_not_hold_is_told_
     // and once the agent holds the right key it works
     agent.add(&key, PASSPHRASE);
     assert_eq!(test_sync::inspect(&git, &v).unwrap(), Remote::Empty);
+}
+
+// spec: SYNC-084, SYNC-085
+#[test]
+#[ignore = "needs the Forgejo test stack: tests/forgejo-env/forgejo-env.sh up"]
+fn forgejo_env_ssh_a_host_that_was_not_confirmed_and_a_host_with_a_changed_key_are_refused_by_the_real_ssh() {
+    use super::hostkey::{self, Host};
+    let st = Stack::new("ssh-hostkey");
+    let key = make_key(&st.root, "plain", "");
+    register_key(&public_of(&key));
+    let url = ssh_remote(&new_repo("hostkey"));
+    let home = st.root.join("home");
+    let known_hosts = hostkey::known_hosts_file(&home);
+    let mut git = st.git.clone();
+    git.env.push(("GIT_SSH_COMMAND".into(), ssh::ssh_command(Some(&key), Some(&known_hosts)).unwrap().into()));
+    let host = hostkey::host_of(&url).unwrap();
+    assert_eq!(host, Host { name: "127.0.0.1".into(), port: Some(SSH_PORT) });
+    let v = st.connected(&git, "v", &url);
+    let told = |git: &Git| {
+        let raw = test_sync::inspect(git, &v).unwrap_err();
+        (diagnose::diagnose(&raw, &diagnose::gather(git, &v, &st.root, &raw)), raw)
+    };
+    // a host nobody confirmed is refused, and nothing is remembered by the refusal
+    let (p, raw) = told(&git);
+    assert_eq!(p, Problem::HostKey, "{raw}");
+    assert!(!known_hosts.exists());
+    // the scan shows the keys of the real server, and after the yes the same ssh works
+    let keys = hostkey::scan(&git, &host).unwrap();
+    assert!(!keys.is_empty() && keys.iter().all(|k| k.fingerprint.starts_with("SHA256:")));
+    hostkey::trust(&known_hosts, &keys).unwrap();
+    assert!(hostkey::is_known(&git, &known_hosts, &host));
+    assert_eq!(test_sync::inspect(&git, &v).unwrap(), Remote::Empty);
+    // the server shows another key than the one remembered: refused with ssh's warning, the file is untouched
+    let other = make_key(&st.root, "impostor", "");
+    let spec = host.spec();
+    let wrong = format!("{spec} {}\n", public_of(&other).split_whitespace().take(2).collect::<Vec<_>>().join(" "));
+    std::fs::write(&known_hosts, &wrong).unwrap();
+    let (p, raw) = told(&git);
+    assert!(raw.contains("REMOTE HOST IDENTIFICATION HAS CHANGED"), "{raw}");
+    assert_eq!(p, Problem::HostKey);
+    assert!(p.words().contains("do not go on"), "{}", p.words());
+    assert_eq!(std::fs::read_to_string(&known_hosts).unwrap(), wrong, "a refusal changes nothing");
 }

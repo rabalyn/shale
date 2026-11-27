@@ -4,7 +4,7 @@
 
 use super::provider::{self, Kind, PRESETS};
 use super::test_sync::{self, Problem};
-use super::{api, ssh, Choice, Method, Msg, Step, Test, Wizard, CONNECT, MOVE_OUT, WIZARD_CALL};
+use super::{api, hostkey, ssh, Choice, Method, Msg, Step, Test, Wizard, CONNECT, MOVE_OUT, WIZARD_CALL};
 use crate::app::sync::GIT_SYNC;
 use crate::app::{Modal, ShaleApp};
 use crate::busy::{self, Busy};
@@ -34,6 +34,10 @@ enum Ask {
     Help(&'static str),
     Copy(String),
     MoveOut,
+    /// The person confirmed the fingerprints of a new SSH server (SYNC-084).
+    TrustHost,
+    /// The person did not.
+    DistrustHost,
 }
 
 /// What the dialog shows besides the wizard's own state.
@@ -114,6 +118,15 @@ impl ShaleApp {
             Ask::Help(heading) => self.open_user_guide_at(test_sync::GUIDE_NOTE, heading),
             Ask::Copy(text) => ctx.copy_text(text),
             Ask::MoveOut => self.start_moveout(),
+            Ask::TrustHost => {
+                if let Some(ask) = w.host_ask.take() {
+                    self.wizard_connect(&mut w, ctx, ask.url, Some(ask.keys));
+                }
+            }
+            Ask::DistrustHost => {
+                w.host_ask = None;
+                w.say("You did not trust the server, so Shale did not connect to it.", false);
+            }
             Ask::Finish => {
                 if w.choice == Some(Choice::Server) {
                     if self.vdata.settings_writable() {
@@ -203,7 +216,7 @@ impl ShaleApp {
             w.local_remote = Some(text.clone());
             w.server = None;
             let ctx = self.ctx.clone().unwrap_or_default();
-            self.wizard_connect(w, &ctx, text);
+            self.wizard_connect(w, &ctx, text, None);
             return;
         }
         w.local_remote = None;
@@ -250,14 +263,15 @@ impl ShaleApp {
         match Self::wizard_repo_choice(w) {
             Ok((owner, repo)) => {
                 let url = super::remote_for(&server, w.method, &w.user, &owner, &repo);
-                self.wizard_connect(w, ctx, url);
+                self.wizard_connect(w, ctx, url, None);
             }
             Err(e) => w.say(e, false),
         }
     }
 
     /// `git init` where needed, set `origin`, ask the server what it holds (a job).
-    fn wizard_connect(&mut self, w: &mut Wizard, ctx: &egui::Context, url: String) {
+    /// `trusted`: the keys of a new SSH server that the person confirmed (SYNC-084).
+    fn wizard_connect(&mut self, w: &mut Wizard, ctx: &egui::Context, url: String, trusted: Option<Vec<hostkey::HostKey>>) {
         let Some(root) = self.vault.as_ref().map(|v| v.root.clone()) else { return };
         let git = self.sync.git.clone();
         let key = (w.method == Method::Ssh && w.local_remote.is_none()).then(|| w.chosen_key().map(|k| k.private.clone())).flatten();
@@ -267,14 +281,21 @@ impl ShaleApp {
             w.say("A sync or a snapshot is running; try again in a moment", false);
             return;
         }
+        let known_hosts = self.sync.setup.home().map(|h| hostkey::known_hosts_file(&h));
+        if known_hosts.is_none() && hostkey::host_of(&url).is_some() {
+            w.say("Shale cannot find your home folder, where SSH keeps the servers it knows", false);
+            return;
+        }
         w.remote = Some(url.clone());
         w.message = None;
+        w.host_ask = None;
         // a local-only history moves into the new `.git` (SYNC-072): saved notes first, no snapshot beside it
         self.flush_all();
         let (tree, history_root, guard) = (self.sync.tree.clone(), self.usage.places.history.clone(), self.sync.setup.joining.begin());
         self.wizard_job(w, "Asking the server what the repository holds…", ctx, move |c| {
             let _guard = guard;
-            super::connect_and_inspect(&git, &root, &url, key.as_deref(), &history_root, &tree, c).map(|(r, n, m)| Msg::Inspected(r, n, m))
+            let ssh = super::Ssh { key: key.as_deref(), known_hosts: known_hosts.as_deref(), trusted: trusted.as_deref() };
+            super::connect_asking(&git, &root, &url, ssh, &history_root, &tree, c)
         });
     }
 
@@ -304,6 +325,11 @@ impl ShaleApp {
                 w.say(format!("Created the private repository {}.", info.full_name()), true);
                 w.repos.insert(0, info);
                 w.repo = Some(0);
+            }
+            Ok(Msg::TrustHost(ask)) => {
+                w.host_ask = Some(ask);
+                w.remote = None; // nothing is set up before the yes
+                w.message = None;
             }
             Ok(Msg::Inspected(remote, notes, moved)) => {
                 w.inspected = Some(remote);
@@ -340,7 +366,8 @@ impl ShaleApp {
         match w.test {
             Test::Pending => {
                 let mut git = self.sync.git.clone();
-                if let Some(cmd) = ssh::ssh_command(w.chosen_key().map(|k| k.private.as_path()).filter(|k| k.file_name().is_some_and(|n| n.to_string_lossy().starts_with("shale_"))), true) {
+                let known_hosts = self.sync.setup.home().map(|h| hostkey::known_hosts_file(&h));
+                if let Some(cmd) = ssh::ssh_command(w.chosen_key().map(|k| k.private.as_path()).filter(|k| k.file_name().is_some_and(|n| n.to_string_lossy().starts_with("shale_"))), known_hosts.as_deref()) {
                     git.env.push(("GIT_SSH_COMMAND".into(), cmd.into()));
                 }
                 self.sync.last = None;
@@ -525,6 +552,30 @@ fn message(ui: &mut Ui, w: &Wizard) -> Option<Ask> {
     }
 }
 
+/// A new SSH server asks the person first (SYNC-084): its fingerprints, and trust or not.
+fn host_panel(ui: &mut Ui, w: &Wizard) -> Option<Ask> {
+    let ask = w.host_ask.as_ref()?;
+    let mut out = None;
+    ui.add_space(6.0);
+    ui.label(egui::RichText::new(format!("{} is new to this computer", ask.host.label())).strong());
+    theme::paragraph(
+        ui,
+        "The server shows these fingerprints. Compare one with the fingerprint that your provider publishes (GitHub, GitLab and Codeberg list theirs; for your own server ask whoever runs it). Trust the server only if it matches.",
+    );
+    for k in &ask.keys {
+        ui.add(egui::Label::new(egui::RichText::new(format!("{}  {}", k.kind, k.fingerprint)).monospace().size(11.0)).selectable(true).wrap());
+    }
+    ui.horizontal(|ui| {
+        if ui.button("Trust this server and continue").clicked() {
+            out = Some(Ask::TrustHost);
+        }
+        if ui.button("Don't trust").clicked() {
+            out = Some(Ask::DistrustHost);
+        }
+    });
+    out
+}
+
 /// The call that runs: a spinner and what it does (JOB-004).
 fn spinner_line(ui: &mut Ui, busy: &Busy) {
     if busy::ui::status(ui, busy, &WIZARD_CALL) {
@@ -652,7 +703,7 @@ fn body(ui: &mut Ui, w: &mut Wizard, cx: &Cx, managed: &mut ManagedState, gitcfg
                     }
                 }
             }
-            ask = ask.or(message(ui, w));
+            ask = ask.or(message(ui, w)).or(host_panel(ui, w));
             spinner_line(ui, &cx.busy);
         }
         Step::Repo => {
@@ -689,7 +740,7 @@ fn body(ui: &mut Ui, w: &mut Wizard, cx: &Cx, managed: &mut ManagedState, gitcfg
                 }
                 ui.add(egui::TextEdit::singleline(&mut w.repo_text).hint_text("owner/name or the address of the repository").desired_width(460.0));
             }
-            ask = ask.or(message(ui, w));
+            ask = ask.or(message(ui, w)).or(host_panel(ui, w));
             spinner_line(ui, &cx.busy);
         }
         Step::Test => {
@@ -760,9 +811,9 @@ fn footer(ui: &mut Ui, w: &mut Wizard, cx: &Cx) -> Option<Ask> {
                         Method::Token => w.signed_in,
                         Method::Ssh => w.chosen_key().is_some(),
                     };
-                    ("Next", !busy && ready, Some(Ask::SignInNext))
+                    ("Next", !busy && ready && w.host_ask.is_none(), Some(Ask::SignInNext))
                 }
-                Step::Repo => ("Next", !busy, Some(Ask::RepoNext)),
+                Step::Repo => ("Next", !busy && w.host_ask.is_none(), Some(Ask::RepoNext)),
                 Step::Test => match &w.test {
                     Test::Worked(_) => ("Finish", true, Some(Ask::Finish)),
                     Test::Failed(_) => ("Try again", true, Some(Ask::RunTest)),

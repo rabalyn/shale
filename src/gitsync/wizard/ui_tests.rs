@@ -505,11 +505,60 @@ fn sync_052_a_wrong_token_says_so_and_nothing_is_kept() {
     let _ = seen.join();
 }
 
+/// A pretend `ssh-keyscan` on the `PATH` of a `Git` (SYNC-084): it answers like the real one, with
+/// the public key of a key pair made here, for whatever host and port it is asked about, and
+/// writes its arguments to a file. The real `ssh-keygen` still makes the fingerprint.
+pub(super) struct FakeScan {
+    bin: PathBuf,
+    /// The arguments of every call, one line each.
+    pub args: PathBuf,
+    /// The `SHA256:…` fingerprint the person is shown.
+    pub fingerprint: String,
+    /// `type base64` of the key.
+    pub key: String,
+}
+
+impl FakeScan {
+    pub(super) fn new(dir: &Path) -> FakeScan {
+        let pair = dir.join("scanned-host-key");
+        let made = std::process::Command::new("ssh-keygen").args(["-q", "-t", "ed25519", "-N", "", "-C", "scan"]).arg("-f").arg(&pair).stdin(std::process::Stdio::null()).output().expect("ssh-keygen is part of OpenSSH");
+        assert!(made.status.success(), "{}", String::from_utf8_lossy(&made.stderr));
+        let public = std::fs::read_to_string(dir.join("scanned-host-key.pub")).unwrap();
+        let key = public.split_whitespace().take(2).collect::<Vec<_>>().join(" ");
+        let shown = std::process::Command::new("ssh-keygen").arg("-lf").arg(dir.join("scanned-host-key.pub")).output().unwrap();
+        let fingerprint = String::from_utf8_lossy(&shown.stdout).split_whitespace().nth(1).unwrap().to_string();
+        let (bin, args) = (dir.join("fake-bin"), dir.join("keyscan-args.txt"));
+        let script = format!(
+            "#!/bin/sh\necho \"$@\" >> '{}'\nhost=; port=22\nwhile [ $# -gt 0 ]; do case \"$1\" in -T) shift;; -p) shift; port=\"$1\";; *) host=\"$1\";; esac; shift; done\nif [ \"$port\" = 22 ]; then name=\"$host\"; else name=\"[$host]:$port\"; fi\necho \"# $host:$port SSH-2.0-fake\"\necho \"$name {key}\"\n",
+            args.display()
+        );
+        crate::test_exec::write_script(&bin.join("ssh-keyscan"), &script);
+        FakeScan { bin, args, fingerprint, key }
+    }
+
+    /// Let `git` find this scanner first.
+    pub(super) fn attach(&self, git: &mut Git) {
+        let rest = std::env::var_os("PATH").unwrap_or_default();
+        let path = std::env::join_paths(std::iter::once(self.bin.clone()).chain(std::env::split_paths(&rest))).unwrap();
+        git.env.push(("PATH".into(), path));
+    }
+
+    /// The `known_hosts` line of this key for a host as known_hosts names it.
+    pub(super) fn line(&self, spec: &str) -> String {
+        format!("{spec} {}", self.key)
+    }
+
+    /// How often the scanner was called.
+    pub(super) fn calls(&self) -> usize {
+        std::fs::read_to_string(&self.args).map(|t| t.lines().count()).unwrap_or(0)
+    }
+}
+
 fn keygen_available() -> bool {
     std::process::Command::new("ssh-keygen").arg("-?").stdin(std::process::Stdio::null()).stdout(std::process::Stdio::null()).stderr(std::process::Stdio::null()).status().is_ok()
 }
 
-// spec: SYNC-050, SYNC-056
+// spec: SYNC-050, SYNC-056, SYNC-084
 #[test]
 fn sync_056_ssh_makes_a_key_shows_the_public_part_with_copy_and_the_provider_page_and_sets_the_remote() {
     if !keygen_available() {
@@ -520,6 +569,8 @@ fn sync_056_ssh_makes_a_key_shows_the_public_part_with_copy_and_the_provider_pag
     t.open_wizard();
     t.click("Sync with a server");
     t.click("Next");
+    let scan = FakeScan::new(&t.root);
+    scan.attach(&mut t.app.sync.git);
     type_address(&mut t, "git@localhost:ada/notes.git");
     t.wizard().kind = Kind::Forgejo;
     t.click("Next");
@@ -533,13 +584,71 @@ fn sync_056_ssh_makes_a_key_shows_the_public_part_with_copy_and_the_provider_pag
     let head = key.public[..30].to_string();
     assert!(t.shows("Add this public key to your account on the server") && t.shows(&head), "{:?}", t.painted());
     assert!(t.has_button("Copy the public key"));
-    // Next names the repository from the address and sets origin with the key
+    // Next names the repository from the address; a new server asks first and nothing is set up (SYNC-084)
     t.click("Next");
     t.settle();
+    assert!(!gitsync::is_repo(&t.vault), "no repository before the yes");
+    let known_hosts = t.root.join("home/.ssh/known_hosts");
+    assert!(!known_hosts.exists(), "nothing is remembered before the yes");
+    assert!(t.shows("localhost is new to this computer") && t.shows(&scan.fingerprint) && t.shows("ED25519"), "{:?}", t.painted());
+    t.click("Trust this server and continue");
+    t.settle();
+    assert_eq!(std::fs::read_to_string(&known_hosts).unwrap().trim(), scan.line("localhost"), "exactly the key that was shown");
+    assert!(t.wizard().host_ask.is_none());
     assert_eq!(gitsync::remote_url(&t.app.sync.git, &t.vault).as_deref(), Some("git@localhost:ada/notes.git"));
     let config = std::fs::read_to_string(t.vault.join(".git/config")).unwrap();
     assert!(config.contains("sshCommand") && config.contains(&key.private.to_string_lossy().to_string()) && config.contains("IdentitiesOnly=yes"), "{config}");
     assert!(!config.contains("PRIVATE KEY"), "only the path of the key");
+}
+
+// spec: SYNC-084
+#[test]
+fn sync_084_not_trusting_a_new_server_writes_nothing_connects_nothing_and_a_known_one_is_not_asked() {
+    if !keygen_available() {
+        eprintln!("skipping: ssh-keygen is not installed here");
+        return;
+    }
+    let mut t = T::new("ssh-distrust");
+    let scan = FakeScan::new(&t.root);
+    scan.attach(&mut t.app.sync.git);
+    let known_hosts = t.root.join("home/.ssh/known_hosts");
+    t.open_wizard();
+    t.click("Sync with a server");
+    t.click("Next");
+    type_address(&mut t, "ssh://git@127.0.0.1:2222/ada/notes.git");
+    t.click("Next");
+    assert_eq!(t.wizard().step, Step::SignIn);
+    t.click("Make a new key");
+    t.settle();
+    assert!(t.wizard().chosen_key().is_some());
+    t.click("Next");
+    t.settle();
+    assert!(t.shows("127.0.0.1 is new to this computer") && t.shows(&scan.fingerprint), "{:?}", t.painted());
+    assert_eq!(scan.calls(), 1);
+    assert!(std::fs::read_to_string(&scan.args).unwrap().contains("-T 10 127.0.0.1"));
+    // Next is off while the question is open; "Don't trust" closes it, and nothing was written or set up
+    assert!(t.wizard().host_ask.is_some());
+    t.click("Don't trust");
+    assert!(t.wizard().host_ask.is_none());
+    assert!(!known_hosts.exists() && !gitsync::is_repo(&t.vault) && t.wizard().remote.is_none());
+    assert!(t.shows("did not trust the server"), "{:?}", t.painted());
+    // Back closes the question too
+    t.click("Next");
+    t.settle();
+    assert!(t.wizard().host_ask.is_some());
+    t.wizard().back();
+    assert!(t.wizard().host_ask.is_none() && !known_hosts.exists());
+    // a server that is in known_hosts is not asked about again
+    std::fs::create_dir_all(known_hosts.parent().unwrap()).unwrap();
+    std::fs::write(&known_hosts, format!("{}\n", scan.line("127.0.0.1"))).unwrap();
+    let before = scan.calls();
+    t.wizard().step = Step::SignIn;
+    t.hl.frames(&mut t.app, 2);
+    t.click("Next");
+    t.settle();
+    assert_eq!(scan.calls(), before, "no scan for a known host");
+    assert!(t.wizard().host_ask.is_none());
+    assert!(gitsync::is_repo(&t.vault), "it went on to connect");
 }
 
 // spec: SYNC-061, SYNC-062, NET-017

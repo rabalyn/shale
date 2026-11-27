@@ -69,7 +69,7 @@ SSH remembers the key of each server in `known_hosts` and stops when the server 
 
 - **You did not expect a change:** do not go on. Ask whoever runs the server, or compare the fingerprint with the one the provider publishes (GitHub, GitLab and Codeberg list theirs in their documentation).
 - **The server was set up again or moved:** remove the old entry and connect once to trust the new key. In a terminal run `ssh-keygen -R server.example.org` (for a port other than 22: `ssh-keygen -R "[server.example.org]:2222"`), then `ssh git@server.example.org` once and answer **yes** after you checked the fingerprint. On Windows the file is `%USERPROFILE%\.ssh\known_hosts`.
-- **"No host key is known":** the server is new to this computer and Shale's background syncs may not ask. Run the `ssh git@server.example.org` once as above (the test sync of **Turn on sync** trusts a new server once by itself).
+- **"Host key verification failed" for a server that is new to this computer:** a background sync cannot ask. Turn on sync again and choose **SSH key**: the wizard shows the server's fingerprints and asks before it connects. Or run `ssh git@server.example.org` once as above and answer **yes** after you checked the fingerprint.
 
 # A login page is in front of the server
 
