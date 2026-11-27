@@ -85,4 +85,4 @@ notifications without every source learning about them.
   source checks each account's Notifications feed without a tab every `social_check_minutes`
   while it is on (on by default); switching it off stops that.
 - Left open: sounds for notifications, "do not disturb" times (a
-  later issue each).
+  later issue each: #807; system notifications #806; the Matrix source #805).

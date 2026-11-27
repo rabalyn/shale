@@ -2,7 +2,7 @@
 
 **IS NOW** = true of the code today (⚠ = known defect, described as it behaves) ·
 **SHOULD BE** = agreed target. Format: [ADR-0001](../decisions/0001-spec-driven-development.md).
-Design: [ADR-0046](../decisions/0046-notification-center.md). The Matrix chat source follows once `dev/matrix` has landed (#797, #798).
+Design: [ADR-0046](../decisions/0046-notification-center.md). The Matrix chat source follows once `dev/matrix` has landed (#797, #805).
 Chat (Matrix) and the focus timer are sources too; they are specced with their own work.
 
 ## Bus (NOTIF)
