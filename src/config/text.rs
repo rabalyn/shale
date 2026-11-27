@@ -216,6 +216,9 @@ const DESCRIPTIONS: &[(&str, &str)] = &[
     ("notifications.calendar", "The reminders (alarms) of calendar events."),
     ("notifications.calendar.enabled", "Notify when the reminder of a calendar event is due (true) or not (false). Works with the Calendar view closed; a reminder that came due while Shale was closed rings when it is opened, if it is less than 10 minutes late."),
     ("notifications.calendar.min_minutes", "The least time between two notifications about reminders, in minutes (0 to 1440). Reminders that come due sooner are held and become one notification per calendar; 0 notifies every time."),
+    ("notifications.feeds", "Feeds: the notifications of your Mastodon and Bluesky accounts, and new posts in the feeds open in a tab."),
+    ("notifications.feeds.enabled", "Notify about new notifications of your feed accounts (who mentioned, replied to, boosted or followed you; never the post text) and about new posts waiting in feeds open in a tab (true) or not (false). With it on, each account's Notifications feed is checked in the background every `social_check_minutes`, also with no Feeds tab open."),
+    ("notifications.feeds.min_minutes", "The least time between two notifications about feeds, in minutes (0 to 1440). Items that come in sooner are held and become one notification per account's feed; 0 notifies every time."),
     ("keybindings", "Keys you changed: the id of an action and its keys. An empty list unbinds the action; an action not listed keeps its default."),
     ("keybindings.*", "The keys of this action, such as [\"Ctrl+Shift+P\"]; an empty list leaves the action without a key."),
 ];

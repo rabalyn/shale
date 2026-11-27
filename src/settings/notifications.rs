@@ -30,6 +30,7 @@ impl ShaleApp {
         let n = &mut self.cfg.notifications;
         let mut changed = anchor(ui, "notifications.tasks", |ui| row(ui, Source::Tasks, &mut n.tasks));
         changed |= anchor(ui, "notifications.calendar", |ui| row(ui, Source::Calendar, &mut n.calendar));
+        changed |= anchor(ui, "notifications.feeds", |ui| row(ui, Source::Feeds, &mut n.feeds));
         changed
     }
 }

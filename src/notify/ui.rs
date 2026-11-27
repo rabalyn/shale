@@ -30,6 +30,7 @@ impl ShaleApp {
                 Some(occ) => vec![Action::OpenCalendarEvent(Box::new(occ))],
                 None => vec![Action::ShowView(View::Calendar)],
             },
+            Target::Feed { .. } | Target::FeedPost { .. } => self.feeds_open_actions(target),
             Target::NoteLine { rel, line } => {
                 let rel = PathBuf::from(rel);
                 let shown = self.tabbar.tabs.iter().any(|t| t.view == View::Note(rel.clone()));

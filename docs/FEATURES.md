@@ -1506,7 +1506,7 @@ key or a passphrase, never looks a key up on the network by itself, and tells yo
   overdue" for several (NOTIF-071 to NOTIF-075). **Calendar reminders** is the second: every occurrence with a reminder notifies at its start
   minus the reminder, with the event's summary and the calendar's name, also with the Calendar view closed; one that came
   due while Shale was closed rings when it opens, if it is less than 10 minutes late; a click opens that occurrence
-  (NOTIF-081 to NOTIF-086, NOTIF-045). Mail and feeds follow.
+  (NOTIF-081 to NOTIF-086, NOTIF-045). **Feeds** is the third: each Mastodon or Bluesky account's Notifications feed is checked in the background every "Look for new posts" minutes, also with no Feeds tab open, and each new notification (a mention, a reply, a boost, a follow, …) makes one notification with the person's name and what they did, never the post's text; new posts waiting in a feed that is open in a tab make one "3 new posts" notification for that feed. A click opens the post, or the feed's tab (NOTIF-101 to NOTIF-104, NOTIF-044). On by default, at most one notification an hour per feed. Mail follows.
 - **The bell** in the status bar counts the unread notifications; a click opens the list of the recent ones (newest
   first, unread in bold; a click on one opens its item and reads it; **Mark all read**, **Clear**). The list is kept on
   this computer only, for all vaults, 200 entries or 30 days, and is not part of a vault (NOTIF-021 to NOTIF-028).
