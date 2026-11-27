@@ -113,6 +113,8 @@ Right-click the folder in the file list and choose **Export to PDF…** ([[PDF#A
 
 ![[export-dialog-thesis-set.png]]
 
+- **Typst** makes the book inside Shale, with no TeX Live: the **Thesis** template for a long thesis, **Article** for a shorter one. The chapters, parts, front matter, appendix, labels, citations and the bibliography are the same as above; one bibliography is printed for the whole book, also when a thesis of its own sits inside a bigger book ([[PDF#Typst export: a note or a folder without TeX]]).
+
 - **Word** exports a single note, **⋯ → Export to Word…** ([[Import#Export to Word]]): pandoc formats the citations with the same `.bib` and style and Shale writes the numbers, captions and references as text.
 - **The site** ([[Publishing a vault]]) writes the same citations, numbers and bibliography into the pages of the notes.
 

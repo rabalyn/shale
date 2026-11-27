@@ -605,11 +605,11 @@ does not know you write them yourself (the README of the set has an example):
 
 A kind that cannot be read is shown in red in the list of sets with the reason.
 
-# Typst export: a note without TeX
+# Typst export: a note or a folder without TeX
 
-Open the export dialog of a note (**⋯ → Export to PDF…**) and choose **Typst** at the top, next to
+Open the export dialog of a note (**⋯ → Export to PDF…**) or of a folder and choose **Typst** at the top, next to
 **Built-in** and **LaTeX template**. Typst is a typesetting program that is part of Shale: the PDF is
-made inside the app in a fraction of a second, with no TeX Live to install and no download. A folder, a board
+made inside the app in a fraction of a second, with no TeX Live to install and no download. A board
 and a drawing have no Typst choice.
 
 - **Template**: **Thesis** (a book: the first `#` heading is the title, `##` a chapter, with a title page and
@@ -627,6 +627,17 @@ and a drawing have no Typst choice.
   not used; the abbreviations and the glossary are not printed (a warning says so); callouts have one colour
   for all types; Typst Universe packages are not fetched, so only the three templates are there. For a
   university's own template use **LaTeX template** (below).
+- **A folder as a book**: the dialog of a folder shows the **Reading order** as for the other engines and the templates
+  **Thesis** and **Article** (slides take a single note). The book is the one the LaTeX export makes: the folder note's
+  properties (`title`, `author`, `date`, `bibliography:`) fill the template and its text comes before the first chapter,
+  the notes are chapters in the reading order, a subfolder is a part (a heading one level above its chapters), a note with
+  `thesis-part: abstract` (or `declaration`, `preface`) is front matter with roman page numbers and no heading number, a note with
+  `thesis-part: appendix` is lettered (A, A.1), embedded notes are written out, and **Include images from the web** prints them
+  too. Labels (`{#sec:id}`, `@fig:id`) work across the chapters. A folder that is a book of its own (the box **Include the
+  books of their own as parts**) is a part whose labels are its own. **What differs from LaTeX**: Typst has one bibliography,
+  so the books of their own share the one at the end (a key that two of their `.bib` files define differently is an error that
+  names it), and a link to another note prints its text instead of jumping to the chapter. From the command line:
+  `shale export pdf Thesis -o thesis.pdf --engine typst`.
 - The release is about 40 MB larger because Typst is built in; the decision is in the Typst record
   (ADR-0053).
 

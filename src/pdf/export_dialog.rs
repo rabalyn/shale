@@ -212,14 +212,29 @@ impl ExportDialog {
         (self.font_fields.loaded && !self.drawing).then(|| self.font_fields.values())
     }
 
-    /// Whether the engine Typst can be chosen: this build has it, and the export is a note's (TYP-004).
+    /// Whether the engine Typst can be chosen: this build has it, and the export is a note's or a folder's (TYP-004, TYP-005); the book of a
+    /// board is not a folder's.
     pub fn typst_offered(&self) -> bool {
-        cfg!(feature = "typst") && !self.drawing && self.book.is_none()
+        cfg!(feature = "typst") && !self.drawing && self.book.as_ref().is_none_or(|b| !b.board)
+    }
+
+    /// The Typst templates of this export: a folder is a thesis or an article, slides take a single note (TYP-005).
+    pub fn typst_templates(&self) -> impl Iterator<Item = (&'static str, &'static str)> + '_ {
+        TYPST_TEMPLATES.into_iter().filter(|(id, _)| self.book.is_none() || *id != "beamer")
+    }
+
+    /// The template that is chosen: a folder that had Slides chosen for a note is a thesis.
+    fn typst_chosen(&self) -> &'static str {
+        if self.book.is_some() && self.typst_template == "beamer" {
+            TYPST_TEMPLATES[0].0
+        } else {
+            self.typst_template
+        }
     }
 
     /// The Typst template to export with, when the engine is Typst (`ExportOptions::typst`).
     pub fn typst(&self) -> Option<&'static str> {
-        (self.engine == ExportEngine::Typst && self.typst_offered()).then_some(self.typst_template)
+        (self.engine == ExportEngine::Typst && self.typst_offered()).then(|| self.typst_chosen())
     }
 
     /// Whether this export goes through LaTeX.
@@ -233,8 +248,9 @@ fn typst_choices(ui: &mut Ui, d: &mut ExportDialog, muted: &dyn Fn(&str) -> egui
     egui::Grid::new("export-typst-grid").num_columns(2).spacing([12.0, 8.0]).show(ui, |ui| {
         ui.label(muted("Template"));
         ui.horizontal(|ui| {
-            for (id, label) in TYPST_TEMPLATES {
-                if rec(&format!("typst:{id}"), ui.selectable_label(d.typst_template == id, label)).clicked() {
+            let chosen = d.typst_chosen();
+            for (id, label) in d.typst_templates().collect::<Vec<_>>() {
+                if rec(&format!("typst:{id}"), ui.selectable_label(chosen == id, label)).clicked() {
                     d.typst_template = id;
                 }
             }
@@ -247,12 +263,32 @@ fn typst_choices(ui: &mut Ui, d: &mut ExportDialog, muted: &dyn Fn(&str) -> egui
         path_field(ui, &mut d.path, rec);
         ui.end_row();
     });
+    // a folder's reading order is the same through Typst (TYP-005), with the books of their own when the box says so (BOOK-026)
+    if d.book.as_ref().is_some_and(|b| b.has_nested_books()) {
+        let r = rec("include-books", crate::clickable::pointer(ui.checkbox(&mut d.opts.include_books, "Include the books of their own as parts")));
+        if r.changed() {
+            d.include_books_asked = Some(d.opts.include_books);
+        }
+    }
+    let include_books = d.opts.include_books;
+    if let Some(book) = d.book.as_deref_mut() {
+        book.show(ui, include_books, rec);
+    }
     ui.label(muted(TYPST_LIMITS));
+    if d.book.is_some() {
+        ui.label(muted(TYPST_BOOK_LIMITS));
+    }
     rec("open-after", crate::clickable::pointer(ui.checkbox(&mut d.open_after, "Open the PDF after exporting")));
 }
 
 /// What the engine Typst does not do, shown in its choices (TYP-004).
 pub const TYPST_LIMITS: &str = "Typst makes the PDF in Shale, without TeX. The three templates are Shale's own plain ones: the paper, fonts and look of the built-in export are not used. Not carried over: abbreviations and the glossary, the colours of callouts (one box for all), and the fonts you chose. A formula that Typst cannot read is a warning.";
+
+/// Why Slides are not a template of a folder (TYP-005).
+pub const TYPST_SLIDES_ONE_NOTE: &str = "A folder is printed as a thesis or an article: slides take a single note";
+
+/// What Typst makes of a folder, shown in its choices (TYP-005).
+pub const TYPST_BOOK_LIMITS: &str = "A folder is one thesis or article: the folder note's properties fill the template, a part and a chapter are headings, front matter has roman page numbers and an appendix letters. A book of its own is a part whose labels are its own, but all books share one bibliography at the end, and a link to another note prints its text.";
 
 /// A size in millimetres without a needless `.0`.
 fn trim_mm(v: f32) -> String {
@@ -797,6 +833,39 @@ mod tests {
         // a drawing has no contents and so no such box
         let (_, d) = setup(true);
         assert!(!d.rects.iter().any(|r| r.0 == "toc-break"));
+    }
+
+    // spec: TYP-005, BOOK-028
+    #[cfg(feature = "typst")]
+    #[test]
+    fn typ_005_the_dialog_of_a_folder_offers_typst_as_a_thesis_or_an_article_and_shows_its_reading_order() {
+        let dir = test_dir::TestDir::new("dialog-typst-folder");
+        for (name, text) in [("G/index.md", "x\n"), ("G/a.md", "# a\n\ntext\n"), ("G/Thesis/Thesis.md", "---\nbibliography: refs.bib\n---\nx\n"), ("G/Thesis/b.md", "# b\n"), ("G/Thesis/refs.bib", "@book{a, title = {A}}\n")] {
+            std::fs::create_dir_all(dir.join(name).parent().unwrap()).unwrap();
+            std::fs::write(dir.join(name), text).unwrap();
+        }
+        let vault = crate::vault::Vault::open(&dir).unwrap();
+        let busy = Busy::default();
+        let has = |d: &ExportDialog, key: &str| d.rects.iter().any(|r| r.0 == key);
+        let mut d = ExportDialog::new(PathBuf::from("G"), false, "G".into(), ExportOptions::for_note(), PathBuf::from("/tmp/g.pdf")).with_book(BookExport::new(&vault, std::path::Path::new("G"), &busy));
+        let mut h = H { ctx: egui::Context::default(), t: 0.0, last: DialogResult::Open };
+        h.frame(&mut d, vec![]);
+        h.frame(&mut d, vec![]);
+        assert!(has(&d, "engine:typst") && d.typst().is_none(), "offered, not chosen");
+        h.click(&mut d, "engine:typst");
+        assert_eq!(d.typst(), Some("thesis"));
+        for id in ["typst:thesis", "typst:pub", "order", "include-books", "web-images", "open-after", "export"] {
+            assert!(has(&d, id), "{id}: {:?}", d.rects.iter().map(|r| &r.0).collect::<Vec<_>>());
+        }
+        assert!(!has(&d, "typst:beamer"), "slides take a single note");
+        // Slides chosen for a note before are a thesis for a folder
+        d.typst_template = "beamer";
+        assert_eq!(d.typst(), Some("thesis"));
+        h.click(&mut d, "typst:pub");
+        assert_eq!(d.typst(), Some("pub"));
+        // the book of a board is not a folder's
+        let board = ExportDialog::new(PathBuf::from("Map.md"), false, "Map".into(), ExportOptions::for_note(), PathBuf::from("/tmp/m.pdf")).with_book(BookExport::for_board(&vault, std::path::Path::new("Map.md"), &busy));
+        assert!(!board.typst_offered());
     }
 
     // spec: BOOK-026, BOOK-027

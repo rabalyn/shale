@@ -32,6 +32,9 @@ pub struct Output {
     pub warnings: Vec<String>,
     /// The files of the vault the document includes (images), by the name it writes them with.
     pub files: Vec<String>,
+    /// The pictures from the web that the export has fetched (EDIT-186): the name the document writes and the `file://` address of the
+    /// file in the cache, outside the vault.
+    pub web: Vec<(String, String)>,
 }
 
 /// Write `text` (a note with its front matter) for `opts.template`.
@@ -39,7 +42,8 @@ pub fn write(text: &str, opts: &Options) -> Output {
     let lang = Lang::property(text).unwrap_or_default();
     let fm = markdown::front_matter_values(text);
     let mut blocks = blocks::parse_anchored(text, &Default::default());
-    let mut w = Writer { opts, lang, notes: blocks::footnote_texts(text), out: Output::default(), used_callout: false };
+    let mut w = Writer::new(opts, lang);
+    w.notes = blocks::footnote_texts(text);
     // the title: the property, else the first `#` heading, which then does not repeat it (PDF-008)
     let first_h1 = blocks.iter().position(|b| matches!(b, Block::Heading { .. })).filter(|i| matches!(blocks[*i], Block::Heading { level: 1, .. }));
     let title = fm.iter().find(|(k, _)| k == "title").and_then(|(_, v)| v.first().cloned()).or_else(|| first_h1.and_then(|i| if let Block::Heading { text, .. } = &blocks[i] { Some(markdown::heading_plain(text)) } else { None }));
@@ -60,25 +64,69 @@ pub fn write(text: &str, opts: &Options) -> Output {
 
 /// The function that draws a callout: a bar and a tint, the title in bold (TYP-001). The print colours
 /// of ADR-0044 are per type in the LaTeX export; the prototype has one grey-blue box.
-const CALLOUT_HELPER: &str =
+pub(super) const CALLOUT_HELPER: &str =
     "#let shale-callout(kind, title, body) = block(width: 100%, inset: 8pt, radius: 2pt, fill: luma(245), stroke: (left: 2pt + rgb(\"#4a6fa5\")), breakable: true)[#text(weight: \"bold\")[#title] #parbreak() #body]\n";
 
-struct Writer<'a> {
-    opts: &'a Options<'a>,
-    lang: Lang,
-    notes: std::collections::HashMap<String, String>,
-    out: Output,
-    used_callout: bool,
+/// The writer of one note, or of the notes of a book one after the other (`book.rs`): what the book sets between two notes is the
+/// `ns` of its labels, the `base` depth of its headings and the folder `image_prefix` of its pictures (TYP-005).
+pub(super) struct Writer<'a> {
+    pub(super) opts: &'a Options<'a>,
+    pub(super) lang: Lang,
+    pub(super) notes: std::collections::HashMap<String, String>,
+    pub(super) out: Output,
+    pub(super) used_callout: bool,
+    /// put before the id of every label and reference: a book of its own has labels of its own (BOOK-026)
+    pub(super) ns: String,
+    /// added to the depth of every heading: the notes of a chapter are below its heading
+    pub(super) base: usize,
+    /// put before the name of every picture: the notes of a book are in different folders
+    pub(super) image_prefix: String,
 }
 
-impl Writer<'_> {
-    fn warn(&mut self, m: String) {
+impl<'a> Writer<'a> {
+    pub(super) fn new(opts: &'a Options<'a>, lang: Lang) -> Self {
+        Writer { opts, lang, notes: Default::default(), out: Output::default(), used_callout: false, ns: String::new(), base: 0, image_prefix: String::new() }
+    }
+
+    /// The label `<kind:id>` with the namespace of the book of its own.
+    fn label(&self, kind: RefKind, id: &str) -> String {
+        format!("<{}:{}{id}>", kind.prefix(), self.ns)
+    }
+
+    /// The name of a picture from the web in the file set, remembered with its address for the caller to read; as a Typst string.
+    fn web(&mut self, uri: &str) -> String {
+        let name = match self.out.web.iter().find(|(_, u)| u == uri) {
+            Some((name, _)) => name.clone(),
+            None => {
+                let ext = uri.rsplit_once('.').map(|(_, e)| e).filter(|e| !e.is_empty() && e.len() <= 4 && e.chars().all(|c| c.is_ascii_alphanumeric())).unwrap_or("png");
+                let name = format!("{}web-{}.{ext}", self.image_prefix, self.out.web.len() + 1);
+                self.out.web.push((name.clone(), uri.to_string()));
+                name
+            }
+        };
+        string(&name)
+    }
+
+    /// The name of a picture in the file set, remembered for the caller to read; as a Typst string.
+    fn picture(&mut self, target: &str) -> String {
+        // a picture from the web that the export fetched is a file of the cache, outside the vault (EDIT-186)
+        if target.starts_with("file://") {
+            return self.web(target);
+        }
+        let name = format!("{}{target}", self.image_prefix);
+        if !self.out.files.contains(&name) {
+            self.out.files.push(name.clone());
+        }
+        string(&name)
+    }
+
+    pub(super) fn warn(&mut self, m: String) {
         if !self.out.warnings.contains(&m) {
             self.out.warnings.push(m);
         }
     }
 
-    fn blocks(&mut self, blocks: &[Block]) -> String {
+    pub(super) fn blocks(&mut self, blocks: &[Block]) -> String {
         // the depth of each heading by nesting from `#`, as the LaTeX writer counts it
         let levels: Vec<usize> = blocks.iter().filter_map(|b| if let Block::Heading { level, .. } = b { Some(*level) } else { None }).collect();
         let mut depths = nested_levels(&levels);
@@ -91,7 +139,7 @@ impl Writer<'_> {
         for b in blocks {
             match b {
                 Block::Heading { text, .. } => {
-                    let depth = depths.next().unwrap_or(1);
+                    let depth = depths.next().unwrap_or(1) + self.base;
                     out.push_str(&self.heading(depth, text));
                 }
                 b => out.push_str(&self.block(b)),
@@ -105,11 +153,11 @@ impl Writer<'_> {
     fn heading(&mut self, depth: usize, text: &str) -> String {
         let (plain, label) = split_label(text, RefKind::Section);
         let marks = "=".repeat(depth);
-        let label = label.map(|id| format!(" <{}:{id}>", RefKind::Section.prefix())).unwrap_or_default();
+        let label = label.map(|id| format!(" {}", self.label(RefKind::Section, &id))).unwrap_or_default();
         format!("{marks} {}{label}\n\n", self.inline(&plain))
     }
 
-    fn block(&mut self, b: &Block) -> String {
+    pub(super) fn block(&mut self, b: &Block) -> String {
         match b {
             Block::Heading { .. } => String::new(),
             Block::Para(lines) => format!("{}\n\n", lines.iter().map(|l| self.inline(l)).collect::<Vec<_>>().join(" \\\n")),
@@ -118,7 +166,10 @@ impl Writer<'_> {
             Block::Code { lang, lines } => code(lang, lines),
             Block::Table(t) => self.table(&t.table, None),
             Block::Math(tex) => format!("$ {} $\n\n", self.math(tex)),
-            Block::Equation { tex, id } => format!("$ {} $ <{}:{id}>\n\n", self.math(tex), RefKind::Equation.prefix()),
+            Block::Equation { tex, id } => {
+                let math = self.math(tex);
+                format!("$ {math} $ {}\n\n", self.label(RefKind::Equation, id))
+            }
             Block::Embed(link) => self.embed(link, None),
             Block::Figure { link, id } => self.embed(link, Some(id)),
             Block::CaptionedTable { table, caption, id } => self.table(&table.table, Some((caption, id))),
@@ -229,25 +280,29 @@ impl Writer<'_> {
         }
         out.push(')');
         match caption {
-            Some((caption, id)) => format!("#figure(\n{out},\n  caption: [{}],\n  kind: table,\n) <{}:{id}>\n\n", self.inline(caption), RefKind::Table.prefix()),
+            Some((caption, id)) => {
+                let caption = self.inline(caption);
+                format!("#figure(\n{out},\n  caption: [{caption}],\n  kind: table,\n) {}\n\n", self.label(RefKind::Table, id))
+            }
             None => format!("#{out}\n\n"),
         }
     }
 
     /// An embed alone on its line: a picture, centred; with a label a `#figure` with the alias as its caption. Another note is no picture and stays its link text.
     fn embed(&mut self, link: &markdown::LinkSpan, id: Option<&String>) -> String {
+        // a picture from the web that was not fetched (the box is off, or it could not be had) stays a link (EDIT-186)
+        if link.target.starts_with("http://") || link.target.starts_with("https://") {
+            return format!("#link({})[{}]\n\n", string(&link.target), escape(&link.display()));
+        }
         if !crate::media::is_image(std::path::Path::new(&link.target)) {
             self.warn(format!("The embed of {} is no picture: it stays text", link.target));
             return format!("{}\n\n", escape(&link.display()));
         }
-        if !self.out.files.contains(&link.target) {
-            self.out.files.push(link.target.clone());
-        }
-        let image = format!("image({}, width: 80%)", string(&link.target));
+        let image = format!("image({}, width: 80%)", self.picture(&link.target));
         match id {
             Some(id) => {
                 let caption = link.alias.as_deref().map(|a| format!(",\n  caption: [{}]", self.inline(a))).unwrap_or_default();
-                format!("#figure(\n  {image}{caption},\n) <{}:{id}>\n\n", RefKind::Figure.prefix())
+                format!("#figure(\n  {image}{caption},\n) {}\n\n", self.label(RefKind::Figure, id))
             }
             None => format!("#align(center, {image})\n\n"),
         }
@@ -329,7 +384,7 @@ impl Writer<'_> {
             return Some(parts.join(" "));
         }
         if g.items.iter().all(|i| matches!(&i.target, Target::Reference { kind, .. } if kind.is_labelled())) {
-            let refs: Vec<String> = g.items.iter().filter_map(|i| if let Target::Reference { kind, id } = &i.target { Some(format!("#ref(<{}:{id}>)", kind.prefix())) } else { None }).collect();
+            let refs: Vec<String> = g.items.iter().filter_map(|i| if let Target::Reference { kind, id } = &i.target { Some(format!("#ref({})", self.label(*kind, id))) } else { None }).collect();
             return Some(refs.join(", "));
         }
         self.warn("A reference to an abbreviation or a term stays text in Typst".into());
@@ -360,10 +415,7 @@ impl Writer<'_> {
             let l = links.into_iter().find(|l| l.range.start == 0)?;
             let used = l.range.end;
             if l.embed && crate::media::is_image(std::path::Path::new(&l.target)) {
-                if !self.out.files.contains(&l.target) {
-                    self.out.files.push(l.target.clone());
-                }
-                return Some((format!("#box(height: 1em, image({}))", string(&l.target)), used));
+                return Some((format!("#box(height: 1em, image({}))", self.picture(&l.target)), used));
             }
             return Some((escape(&l.display()), used));
         }
@@ -373,6 +425,10 @@ impl Writer<'_> {
             let note = self.notes.get(&r[..end]).cloned()?;
             let inner = self.inline(&note);
             return Some((format!("#footnote[{inner}]"), end + 3));
+        }
+        // a picture from the web that the export fetched: `![alt](<file:///…>)`
+        if let Some((_, uri, used)) = web_picture(rest) {
+            return Some((format!("#box(height: 1em, image({}))", self.web(uri)), used));
         }
         // `[text](url)`
         if rest.starts_with('[') {
@@ -398,6 +454,16 @@ impl Writer<'_> {
     }
 }
 
+/// A picture from the web at the start of `text`, as the export writes it once it is fetched (`![alt](<file:///…>)`, EDIT-186): its
+/// alt text, its address and how many bytes it takes.
+fn web_picture(text: &str) -> Option<(&str, &str, usize)> {
+    let r = text.strip_prefix("![")?;
+    let close = r.find("](<file://")?;
+    let rest = &r[close + 3..];
+    let end = rest.find(">)")?;
+    Some((&r[..close], &rest[..end], 2 + close + 3 + end + 2))
+}
+
 /// The depth of each heading by nesting from `#`: a heading below a shallower one is one level down from it, however many marks it has.
 fn nested_levels(levels: &[usize]) -> Vec<usize> {
     let mut open: Vec<usize> = Vec::new();
@@ -414,7 +480,7 @@ fn nested_levels(levels: &[usize]) -> Vec<usize> {
 }
 
 /// The text of a heading without its label `{#sec:id}`, and the id.
-fn split_label(text: &str, kind: RefKind) -> (String, Option<String>) {
+pub(super) fn split_label(text: &str, kind: RefKind) -> (String, Option<String>) {
     if let Some(at) = text.rfind("{#") {
         if let Some((k, id, len)) = citations::parse_label(&text[at..]) {
             if k == kind && at + len == text.trim_end().len() {

@@ -85,8 +85,8 @@ const OUT: Opt = Opt { long: "out", short: Some('o'), value: Some("file"), help:
 const WEB_IMAGES: Opt = Opt { long: "web-images", short: None, value: None, help: "download the images that notes link from the web and include them (off: they stay links)", required: false };
 
 /// `--engine` and `--template` of `export pdf` (CLI-037): the engine choice of the PDF dialog and its template.
-const ENGINE: Opt = Opt { long: "engine", short: None, value: Some("engine"), help: "builtin (default), latex or typst: what makes the PDF (typst takes a note only)", required: false };
-const TEMPLATE: Opt = Opt { long: "template", short: None, value: Some("template"), help: "latex: set/kind of the vault's template sets; typst: thesis, pub or beamer (Thesis, Article, Slides)", required: false };
+const ENGINE: Opt = Opt { long: "engine", short: None, value: Some("engine"), help: "builtin (default), latex or typst: what makes the PDF", required: false };
+const TEMPLATE: Opt = Opt { long: "template", short: None, value: Some("template"), help: "latex: set/kind of the vault's template sets; typst: thesis, pub or beamer (Thesis, Article, Slides; a folder takes no slides)", required: false };
 
 pub const COMMANDS: &[Command] = &[
     Command {
