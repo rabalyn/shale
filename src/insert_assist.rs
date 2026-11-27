@@ -66,14 +66,58 @@ pub fn callout_query(text: &str, cursor: usize) -> Option<(usize, String)> {
     Some((cursor - word.len(), word.to_string()))
 }
 
-/// The `!` being typed at byte `cursor`: (byte of the `!`, the letters after it), when nothing but blank space
-/// comes before the `!` on its line (EDIT-170). `Done!`, `a!`, `wow!!` and the `!` of `![[` or `![x](y)` are no query,
-/// and nor is a `!` in the front matter, a code block or display math.
+/// The length of what a line starts with before its text: blanks, quote marks (`> `, also nested), list markers (`- `,
+/// `* `, `+ `, `1. `, `1) `) and the box of a task (`[ ] `, `[x] ` after a list marker). A mark counts only with a blank after it.
+fn marks_len(line: &str) -> usize {
+    let blank = |c: char| matches!(c, ' ' | '\t');
+    let mut at = 0;
+    loop {
+        let rest = &line[at..];
+        let blanks = rest.len() - rest.trim_start_matches(blank).len();
+        let after = &rest[blanks..];
+        let mut chars = after.chars();
+        let list = match chars.next() {
+            Some('>') => false,
+            Some('-' | '*' | '+') => true,
+            Some(c) if c.is_ascii_digit() => {
+                let digits = after.len() - after.trim_start_matches(|c: char| c.is_ascii_digit()).len();
+                if !matches!(after[digits..].chars().next(), Some('.' | ')')) || !after[digits + 1..].starts_with(blank) {
+                    return at + blanks;
+                }
+                at += blanks + digits + 1;
+                at += list_box(&line[at..], blank);
+                continue;
+            }
+            _ => return at + blanks,
+        };
+        if !after[1..].starts_with(blank) {
+            return at + blanks;
+        }
+        at += blanks + 1;
+        if list {
+            at += list_box(&line[at..], blank);
+        }
+    }
+}
+
+/// The length of the box of a task (blanks, `[`, one character, `]`) at the start of `rest`, or 0.
+fn list_box(rest: &str, blank: impl Fn(char) -> bool) -> usize {
+    let blanks = rest.len() - rest.trim_start_matches(&blank).len();
+    let mut chars = rest[blanks..].char_indices();
+    match (chars.next(), chars.next(), chars.next(), chars.next()) {
+        (Some((_, '[')), Some((_, _)), Some((_, ']')), Some((_, c))) if blank(c) => blanks + rest[blanks..].chars().take(3).map(char::len_utf8).sum::<usize>(),
+        _ => 0,
+    }
+}
+
+/// The `!` being typed at byte `cursor`: (byte of the `!`, the letters after it), when nothing but blank space, quote
+/// marks and list markers (also the box of a task) come before the `!` on its line (EDIT-170). `Done!`, `a!`, `wow!!`,
+/// `see !` and the `!` of `![[` or `![x](y)` are no query, and nor is a `!` in the front matter, a code block or display math.
 pub fn bang_query(text: &str, cursor: usize) -> Option<(usize, String)> {
     let before = text.get(..cursor)?;
     let line_start = before.rfind('\n').map_or(0, |p| p + 1);
     let line = &before[line_start..];
-    let word = line.trim_start().strip_prefix('!')?;
+    let word = line[marks_len(line)..].strip_prefix('!')?;
     if !word.chars().all(char::is_alphanumeric) || word.chars().count() > 20 {
         return None;
     }
@@ -190,9 +234,25 @@ mod tests {
         assert_eq!(bang("!car"), Some((0, "car".into())));
         assert_eq!(bang("a\n  !ca"), Some((4, "ca".into())));
         assert_eq!(bang("a\n\t!"), Some((3, String::new())));
-        for no in ["Done!", "a!", "wow!!", "!!", "1!", "(a)!", "see !", "- !", "> !", "![", "![[", "!a b", "!a.", "!é!"] {
+        for no in ["Done!", "a!", "wow!!", "!!", "(a)!", "see !", "-!", ">!", "1!", "- a !", "> a !", "1.!", "- [ ]!", "![", "![[", "!a b", "!a.", "!é!"] {
             assert_eq!(bang(no), None, "{no:?}");
         }
+        // after a list marker, a task box and quote marks, which are text of their own line
+        assert_eq!(bang("- !"), Some((2, String::new())));
+        assert_eq!(bang("* !c"), Some((2, "c".into())));
+        assert_eq!(bang("  + !"), Some((4, String::new())));
+        assert_eq!(bang("1. !"), Some((3, String::new())));
+        assert_eq!(bang("12) !ca"), Some((4, "ca".into())));
+        assert_eq!(bang("- [ ] !"), Some((6, String::new())));
+        assert_eq!(bang("- [x] !"), Some((6, String::new())));
+        assert_eq!(bang("- [-] !"), Some((6, String::new())));
+        assert_eq!(bang("> !"), Some((2, String::new())));
+        assert_eq!(bang("> > !"), Some((4, String::new())));
+        assert_eq!(bang(">  > !"), Some((5, String::new())));
+        assert_eq!(bang("> - !"), Some((4, String::new())));
+        assert_eq!(bang("- > !"), Some((4, String::new())));
+        assert_eq!(bang("> - [ ] !"), Some((8, String::new())));
+        assert_eq!(bang("a\n\t- !"), Some((5, String::new())));
         assert_eq!(bang_query("!car more", 4), Some((0, "car".into())), "the cursor decides");
     }
 
