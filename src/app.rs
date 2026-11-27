@@ -499,6 +499,8 @@ pub struct ShaleApp {
     pub vault_load: vault_load::VaultLoad,
     /// the lock the window holds on the open vault, shared (CLI-013): a sync from the command line waits for it
     pub vault_lock: Option<crate::actions::lock::VaultLock>,
+    /// whether Shale starts at login, read from the system when the setting is first drawn (CFG-090)
+    pub autostart: Option<bool>,
     /// which known vaults have their folder (VAULT-038), looked up off the UI thread
     pub presence: crate::vault_menu::Presence,
     /// answers the asks for a path (PICK-001): the system's dialog first, Shale's own picker as the fallback
@@ -811,6 +813,7 @@ impl ShaleApp {
             vault: None,
             vault_load: vault_load::VaultLoad::new(persist.then(crate::instance::default_dir)),
             vault_lock: None,
+            autostart: None,
             presence: Default::default(),
             pick: Default::default(),
             vault_pick: None,

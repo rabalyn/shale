@@ -43,8 +43,9 @@ runtime folder, a named pipe on Windows; no network port is opened). `--instance
 
 | `--instance` | What it does |
 |---|---|
-| `auto` (the default) | uses the window where it helps (today: the vault it has open, rule 4 above) and works without one. It never starts a window. |
+| `auto` (the default) | uses the window where it helps (today: the vault it has open, rule 4 above) and works without one. It never starts a window, so cron and ssh never open a GUI. |
 | `require` | needs a running Shale: exit code 5 when none runs, or when it is another version of the protocol ("restart Shale") |
+| `start` | opens the window when none runs (the way a double click does, with the `--vault` folder if you gave one), waits for it and goes on as `require`. Needs a desktop session; exit code 5 when it cannot be started. See also **Start Shale when I log in** in [[Vault settings]]. |
 | `never` | ignores a running Shale |
 
 A vault has a lock that lives in your data folder, never in the vault. The window holds it while the vault is open,

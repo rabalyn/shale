@@ -105,4 +105,14 @@ found, a library that is missing or a path that leaves the library folder, and f
 (`file://…`), which only work on this computer. Library links whose file is there are not listed.
 The files are looked up in the background, so a slow or unplugged disk does not stop the window.
 
+# Start at login
+
+**Start Shale when I log in** (Settings → Vault, off by default) makes the system start Shale when you log in, so
+your notes are open and the command line and the web clipper find a running Shale. It adds an entry your system
+reads at login: a file in `~/.config/autostart` on Linux, a LaunchAgent on macOS, the `Run` key of your user on
+Windows. The checkbox shows what the system has, so removing the entry by hand or in your desktop's settings turns it
+off here too. Shale opens the vault opened last (see **Reopen the last vault at start**). In Flatpak the setting is
+not available yet. `shale --instance start …` opens the window when none runs, for a command that wants one
+([[Command line]]).
+
 #userguide #settings
