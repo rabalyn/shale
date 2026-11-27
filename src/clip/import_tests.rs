@@ -1,0 +1,270 @@
+//! The import of the spool (CLIP-009, CLIP-010, CLIP-012, CLIP-036, CLIP-039, CLIP-046 to CLIP-048, CLIP-066).
+
+use super::import::{import_spool, quarantine, write_clip, Cannot, Target, QUARANTINE};
+use super::{receive, Clip, Message};
+use serde_json::json;
+use std::fs;
+use std::path::{Path, PathBuf};
+use test_dir::TestDir;
+
+const NOW: i64 = 1_790_000_000;
+
+fn png(seed: u8) -> String {
+    let mut out = Vec::new();
+    image::DynamicImage::ImageRgb8(image::RgbImage::from_pixel(4, 4, image::Rgb([seed, 9, 9]))).write_to(&mut std::io::Cursor::new(&mut out), image::ImageFormat::Png).unwrap();
+    crate::mail::imap_client::base64_encode(&out)
+}
+
+fn message(title: &str, html: &str, extra: serde_json::Value) -> Vec<u8> {
+    let mut v = json!({"version": 1, "scope": "page", "url": "https://example.org/a?x=1", "title": title, "html": html});
+    for (k, x) in extra.as_object().unwrap() {
+        v[k] = x.clone();
+    }
+    serde_json::to_vec(&v).unwrap()
+}
+
+fn clip(title: &str, html: &str, extra: serde_json::Value) -> Clip {
+    match super::parse_message(&message(title, html, extra)).unwrap() {
+        Message::Clip(c) => c,
+        other => panic!("{other:?}"),
+    }
+}
+
+fn files(dir: &Path) -> Vec<PathBuf> {
+    let mut out: Vec<PathBuf> = fs::read_dir(dir).unwrap().flatten().map(|e| e.path()).filter(|p| p.is_file()).collect();
+    out.sort();
+    out
+}
+
+fn read(root: &Path, rel: &Path) -> String {
+    fs::read_to_string(root.join(rel)).unwrap()
+}
+
+fn target(root: &Path, show_dialog: bool) -> Target {
+    Target { root: root.to_path_buf(), folder: "Clips".into(), show_dialog }
+}
+
+// spec: CLIP-036
+#[test]
+fn clip_036_the_note_has_front_matter_with_the_address_the_title_the_time_and_the_type() {
+    let vault = TestDir::new("clip-front");
+    let written = write_clip(vault.path(), "Clips", &clip("A \"title\"", "<p>text</p>", json!({})), NOW).unwrap();
+    let note = read(vault.path(), &written.note);
+    assert!(note.starts_with("---\ntype: \"web-clip\"\nurl: \"https://example.org/a?x=1\"\ntitle: \"A \\\"title\\\"\"\ndate: 20"), "{note}");
+    assert!(note.contains("\n---\n\n# A \"title\"\n\ntext\n") || note.contains("\n---\n\n# A \"title\"\n\ntext"), "{note}");
+    assert!(!note.contains("selection"));
+    let selection = write_clip(vault.path(), "Clips", &clip("S", "<p>x</p>", json!({"scope": "selection"})), NOW).unwrap();
+    assert!(read(vault.path(), &selection.note).contains("\nselection: true\n"));
+}
+
+// spec: CLIP-012
+#[test]
+fn clip_012_a_hostile_title_makes_a_safe_name_in_the_clip_folder() {
+    let vault = TestDir::new("clip-names");
+    for title in ["../../evil", "", "   ", "a/b\\c:d*e?", &"long ".repeat(100), "CON", ".hidden", "x\ny"] {
+        let written = write_clip(vault.path(), "Clips/Web", &clip(title, "<p>t</p>", json!({})), NOW).unwrap();
+        assert_eq!(written.note.parent().unwrap(), Path::new("Clips/Web"), "{title}");
+        let name = written.note.file_name().unwrap().to_string_lossy().into_owned();
+        assert!(name.starts_with("20") && name.ends_with(".md") && name.len() <= 127, "{title}: {name}");
+        assert!(!name.contains(['/', '\\', ':', '*', '?', '\n']), "{name}");
+        assert!(vault.path().join(&written.note).is_file());
+    }
+}
+
+// spec: CLIP-012
+#[test]
+fn clip_012_a_second_clip_of_the_same_page_is_a_second_note() {
+    let vault = TestDir::new("clip-twice");
+    let a = write_clip(vault.path(), "Clips", &clip("Same", "<p>one</p>", json!({})), NOW).unwrap();
+    let b = write_clip(vault.path(), "Clips", &clip("Same", "<p>two</p>", json!({})), NOW).unwrap();
+    assert_ne!(a.note, b.note);
+    assert!(read(vault.path(), &a.note).contains("one") && read(vault.path(), &b.note).contains("two"));
+    assert!(b.note.to_string_lossy().ends_with(" 2.md"), "{:?}", b.note);
+}
+
+// spec: CLIP-012
+#[test]
+fn clip_012_a_bad_folder_or_a_missing_vault_is_a_reason_to_wait() {
+    let vault = TestDir::new("clip-cannot");
+    let c = clip("T", "<p>t</p>", json!({}));
+    assert!(matches!(write_clip(vault.path(), "../out", &c, NOW), Err(Cannot::Folder(_))));
+    assert!(matches!(write_clip(vault.path(), "~/x", &c, NOW), Err(Cannot::Folder(_))));
+    assert_eq!(write_clip(&vault.path().join("gone"), "Clips", &c, NOW), Err(Cannot::NoVault));
+    assert!(!vault.path().join("gone").exists());
+    // a folder that is a file cannot be made
+    fs::write(vault.path().join("Clips"), "x").unwrap();
+    assert!(matches!(write_clip(vault.path(), "Clips", &c, NOW), Err(Cannot::Folder(_))));
+}
+
+// spec: CLIP-046, CLIP-047, CLIP-048
+#[test]
+fn clip_046_47_48_a_picture_is_a_file_named_by_its_hash_and_a_failed_one_is_a_link() {
+    let vault = TestDir::new("clip-images");
+    let html = "<p><img src=\"https://e.org/1.png\" alt=\"A [[x]] | pic\"> <img src=\"https://e.org/1.png\" alt=\"again\"> <img src=\"https://e.org/vec.svg\" alt=\"vec\"> \
+                <img src=\"https://e.org/bad.png\" alt=\"bad\"> <img src=\"data:image/png;base64,AAAA\" alt=\"inline\"> <img src=\"../../etc/passwd\" alt=\"..\"></p>";
+    let c = clip(
+        "Pics",
+        html,
+        json!({"images": [
+            {"src": "https://e.org/1.png", "mime": "image/png", "data": png(1)},
+            {"src": "https://e.org/vec.svg", "mime": "image/svg+xml", "data": crate::mail::imap_client::base64_encode(b"<svg><script>1</script></svg>")},
+            {"src": "https://e.org/bad.png", "mime": "image/png", "data": "AAAA"},
+        ]}),
+    );
+    let written = write_clip(vault.path(), "Clips", &c, NOW).unwrap();
+    assert_eq!(written.images.len(), 1);
+    let image = &written.images[0];
+    let name = image.file_name().unwrap().to_string_lossy().into_owned();
+    assert!(image.starts_with("z_media") && name.len() == 68 && name.ends_with(".png"), "{image:?}");
+    assert!(fs::read(vault.path().join(image)).unwrap().starts_with(b"\x89PNG"));
+    let path = image.to_string_lossy().replace('\\', "/");
+    let note = read(vault.path(), &written.note);
+    assert!(note.contains(&format!("![[{path}|A x pic]] ![[{path}|again]] [vec](https://e.org/vec.svg) [bad](https://e.org/bad.png) inline ..")), "{note}");
+    // the same picture in a second clip is the same file
+    let again = write_clip(vault.path(), "Clips", &clip("More", "<img src=\"https://e.org/1.png\">", json!({"images": [{"src": "https://e.org/1.png", "mime": "image/png", "data": png(1)}]})), NOW).unwrap();
+    assert_eq!(again.images, written.images);
+    assert_eq!(fs::read_dir(vault.path().join(image.parent().unwrap())).unwrap().count(), 1);
+}
+
+// spec: CLIP-047
+#[test]
+fn clip_047_an_image_that_stays_a_link_keeps_its_alt_and_its_address() {
+    let vault = TestDir::new("clip-image-link");
+    let html = "<img src=\"https://e.org/a.png\" alt=\"A cat\"><img src=\"javascript:x\" alt=\"js\"><img src=\"https://e.org/b.png\">";
+    let written = write_clip(vault.path(), "Clips", &clip("L", html, json!({})), NOW).unwrap();
+    assert!(written.images.is_empty());
+    let note = read(vault.path(), &written.note);
+    assert!(note.contains("[A cat](https://e.org/a.png)js[image](https://e.org/b.png)"), "{note}");
+    assert!(!vault.path().join("z_media").exists());
+}
+
+fn spool_with(root: &Path, messages: &[Vec<u8>]) -> PathBuf {
+    let spool = root.join("spool");
+    for m in messages {
+        receive(&spool, m).unwrap();
+    }
+    spool
+}
+
+// spec: CLIP-009
+#[test]
+fn clip_009_every_file_of_the_spool_becomes_a_note_and_the_spool_is_empty_after() {
+    let dir = TestDir::new("clip-spool");
+    let vault = dir.path().join("vault");
+    fs::create_dir(&vault).unwrap();
+    let spool = spool_with(dir.path(), &[message("One", "<p>1</p>", json!({})), message("Two", "<p>2</p>", json!({"images": [{"src": "https://e.org/1.png", "mime": "image/png", "data": png(5)}]}))]);
+    let report = import_spool(&spool, &|| Some(target(&vault, false)), NOW);
+    assert_eq!(report.imported.len(), 2);
+    assert!(report.quarantined.is_empty() && report.for_dialog.is_empty() && report.waiting.is_none() && report.requests.is_empty());
+    assert!(files(&spool).is_empty());
+    assert_eq!(files(&vault.join("Clips")).len(), 2);
+    assert_eq!(report.imported.iter().map(|w| w.images.len()).sum::<usize>(), 1);
+}
+
+// spec: CLIP-009
+#[test]
+fn clip_009_the_setting_and_the_action_decide_whether_a_clip_waits_for_the_dialog() {
+    let dir = TestDir::new("clip-dialog");
+    let vault = dir.path().join("vault");
+    fs::create_dir(&vault).unwrap();
+    let spool = spool_with(dir.path(), &[message("Save", "<p>1</p>", json!({"action": "save"})), message("Dialog", "<p>2</p>", json!({"action": "dialog"}))]);
+    // the setting is off: save is written at once, dialog still waits
+    let report = import_spool(&spool, &|| Some(target(&vault, false)), NOW);
+    assert_eq!((report.imported.len(), report.for_dialog.len()), (1, 1));
+    assert_eq!(report.for_dialog[0].1.title, "Dialog");
+    assert_eq!(files(&spool).len(), 1, "a clip for the dialog stays in the spool until it is confirmed");
+    // the setting is on: both wait, nothing is written
+    let again = import_spool(&spool, &|| Some(target(&vault, true)), NOW);
+    assert_eq!((again.imported.len(), again.for_dialog.len()), (0, 1));
+    assert_eq!(files(&vault.join("Clips")).len(), 1);
+}
+
+// spec: CLIP-010
+#[test]
+fn clip_010_a_bad_file_is_quarantined_and_never_blocks_the_good_ones() {
+    let dir = TestDir::new("clip-quarantine");
+    let vault = dir.path().join("vault");
+    fs::create_dir(&vault).unwrap();
+    let spool = spool_with(dir.path(), &[message("Good", "<p>1</p>", json!({}))]);
+    fs::write(spool.join("0-garbage.json"), b"{not json").unwrap();
+    fs::write(spool.join("0-shape.json"), br#"{"version":1,"scope":"page","url":"u","title":"t","html":"","extra":1}"#).unwrap();
+    fs::write(spool.join("0-action.json"), message("Bad", "", json!({"action": "explode"}))).unwrap();
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        for f in files(&spool) {
+            fs::set_permissions(f, fs::Permissions::from_mode(0o600)).unwrap();
+        }
+    }
+    let report = import_spool(&spool, &|| Some(target(&vault, false)), NOW);
+    assert_eq!((report.imported.len(), report.quarantined.len()), (1, 3));
+    assert!(files(&spool).is_empty());
+    let kept = files(&spool.join(QUARANTINE));
+    assert_eq!(kept.len(), 3);
+    #[cfg(unix)]
+    for f in &kept {
+        use std::os::unix::fs::PermissionsExt;
+        assert_eq!(fs::metadata(f).unwrap().permissions().mode() & 0o777, 0o600);
+    }
+    // a second run does not read them again
+    assert_eq!(import_spool(&spool, &|| Some(target(&vault, false)), NOW), Default::default());
+    // a name that is taken is not overwritten
+    fs::write(spool.join("0-garbage.json"), b"{").unwrap();
+    quarantine(&spool, &spool.join("0-garbage.json")).unwrap();
+    assert_eq!(files(&spool.join(QUARANTINE)).len(), 4);
+}
+
+// spec: CLIP-012
+#[test]
+fn clip_012_a_clip_that_cannot_land_stays_in_the_spool_and_lands_when_it_can() {
+    let dir = TestDir::new("clip-waits");
+    let vault = dir.path().join("vault");
+    let spool = spool_with(dir.path(), &[message("Late", "<p>1</p>", json!({}))]);
+    let none = import_spool(&spool, &|| None, NOW);
+    assert!(none.waiting.is_some() && none.imported.is_empty());
+    let missing = import_spool(&spool, &|| Some(target(&vault, false)), NOW);
+    assert!(missing.waiting.unwrap().contains("missing"));
+    assert_eq!(files(&spool).len(), 1);
+    assert!(!vault.exists());
+    fs::create_dir(&vault).unwrap();
+    assert_eq!(import_spool(&spool, &|| Some(target(&vault, false)), NOW).imported.len(), 1);
+    assert!(files(&spool).is_empty());
+}
+
+// spec: CLIP-009
+#[test]
+fn clip_009_a_target_request_is_left_in_the_spool() {
+    let dir = TestDir::new("clip-request");
+    let spool = spool_with(dir.path(), &[br#"{"version":1,"type":"set_target","vault":"abc","folder":"Clips","rev":0}"#.to_vec()]);
+    let report = import_spool(&spool, &|| None, NOW);
+    assert_eq!((report.requests.len(), report.quarantined.len(), report.waiting.is_none()), (1, 0, true));
+    assert_eq!(files(&spool).len(), 1);
+}
+
+// spec: CLIP-066
+#[test]
+fn clip_066_a_vault_gets_the_note_and_the_pictures_and_nothing_else() {
+    let dir = TestDir::new("clip-local");
+    let vault = dir.path().join("vault");
+    fs::create_dir(&vault).unwrap();
+    let spool = spool_with(dir.path(), &[message("P", "<img src=\"https://e.org/1.png\">", json!({"images": [{"src": "https://e.org/1.png", "mime": "image/png", "data": png(2)}]}))]);
+    import_spool(&spool, &|| Some(target(&vault, false)), NOW);
+    let mut top: Vec<String> = fs::read_dir(&vault).unwrap().flatten().map(|e| e.file_name().to_string_lossy().into_owned()).collect();
+    top.sort();
+    assert_eq!(top, ["Clips", "z_media"]);
+    assert!(!vault.join(".shale").exists());
+}
+
+// spec: CLIP-039
+#[test]
+fn clip_039_the_importer_has_no_network_use() {
+    for file in ["convert.rs", "image.rs", "import.rs", "../app/clip_import.rs"] {
+        let text = fs::read_to_string(Path::new(env!("CARGO_MANIFEST_DIR")).join("src/clip").join(file)).unwrap();
+        // only the code is looked at, not the comments that say it has none
+        let code: String = text.lines().filter(|l| !l.trim_start().starts_with("//")).collect::<Vec<_>>().join("\n");
+        let code = code.split("#[cfg(test)]").next().unwrap();
+        for word in ["TcpStream", "UdpSocket", "std::net", "reqwest", "ureq", "curl", "Command::new", "http_get", "fetch(", "download"] {
+            assert!(!code.contains(word), "{file} uses {word}");
+        }
+    }
+}

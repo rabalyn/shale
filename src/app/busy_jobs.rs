@@ -27,6 +27,7 @@ impl ShaleApp {
             ("the pandoc look-up", self.word.running()),
             ("the update check", self.update.busy()),
             ("the copy of outside files", self.outside_copy.is_some()),
+            ("the import of saved web pages", self.clip_import.running()),
             ("the opening of outside files", !self.outside_opens.is_empty()),
             ("the search", self.search_worker.busy()),
             ("the opening of the mail index", matches!(self.mail.store, crate::mail::ui::StoreState::Opening)),
