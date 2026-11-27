@@ -963,13 +963,19 @@ fn yaml_flow_items(inner: &str) -> Vec<&str> {
 /// Quotes around a value are removed and their escapes decoded (`yaml_scalar`, EDIT-067); nothing
 /// else is interpreted (no dates, no numbers, no nesting).
 pub fn front_matter_values(text: &str) -> Vec<(String, Vec<String>)> {
+    front_matter_entries(text).into_iter().map(|(k, v, _)| (k, v)).collect()
+}
+
+/// `front_matter_values` plus, per key, whether its value was written as one plain string
+/// (`key: a, b`), not as a list, a flow list or a block.
+fn front_matter_entries(text: &str) -> Vec<(String, Vec<String>, bool)> {
     let unquote = yaml_scalar;
     if front_matter_lines(text) == 0 {
         return vec![];
     }
     let mut lines = text.lines();
     lines.next();
-    let mut out: Vec<(String, Vec<String>)> = Vec::new();
+    let mut out: Vec<(String, Vec<String>, bool)> = Vec::new();
     // the key whose following lines (a list or a block) are still being read
     let mut open: Option<usize> = None;
     for l in lines {
@@ -992,13 +998,14 @@ pub fn front_matter_values(text: &str) -> Vec<(String, Vec<String>)> {
             continue;
         };
         let value = value.trim();
+        let scalar = !matches!(value, "" | "|" | ">" | "|-" | ">-") && !(value.starts_with('[') && value.ends_with(']'));
         let values = match value {
             "" | "|" | ">" | "|-" | ">-" => vec![],
             v if v.starts_with('[') && v.ends_with(']') => yaml_flow_items(&v[1..v.len() - 1]).into_iter().map(unquote).filter(|x| !x.is_empty()).collect(),
             v => vec![unquote(v)],
         };
         open = matches!(value, "" | "|" | ">" | "|-" | ">-").then_some(out.len());
-        out.push((key.trim().to_lowercase(), values));
+        out.push((key.trim().to_lowercase(), values, scalar));
     }
     out
 }
@@ -1011,10 +1018,12 @@ pub fn aliases(text: &str) -> Vec<String> {
         return vec![];
     }
     let mut out: Vec<String> = Vec::new();
-    for (key, values) in front_matter_values(text) {
+    for (key, values, scalar) in front_matter_entries(text) {
         if key != "aliases" && key != "alias" {
             continue;
         }
+        // `aliases: a, b` (one plain string) is the old comma form, as in Obsidian; a list item keeps its comma
+        let values: Vec<String> = if scalar { values.iter().flat_map(|v| v.split(',').map(str::to_string).collect::<Vec<_>>()).collect() } else { values };
         for v in values {
             let v = v.trim();
             if v.is_empty() || v.contains(['/', '|', '#', '[', ']']) || out.iter().any(|o| o.to_lowercase() == v.to_lowercase()) {

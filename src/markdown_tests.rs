@@ -831,6 +831,16 @@ mod edit_122 {
 
 // spec: LINK-020
 #[test]
+fn link_020_one_plain_string_is_split_at_its_commas_a_list_item_keeps_them() {
+    assert_eq!(aliases("---\naliases: a, b ,c\n---\n"), ["a", "b", "c"], "the old form of Obsidian: one string, split at commas");
+    assert_eq!(aliases("---\nalias: One, one, Two,,\n---\n"), ["One", "Two"], "also `alias:`; each once, no empty name");
+    assert_eq!(aliases("---\naliases: \"Smith, Jo\"\n---\n"), ["Smith", "Jo"], "quotes do not hold it together, as in Obsidian");
+    assert_eq!(aliases("---\naliases:\n  - Smith, Jo\n  - x\n---\n"), ["Smith, Jo", "x"], "a list item is one name");
+    assert_eq!(aliases("---\naliases: [Smith, Jo, \"x, y\"]\n---\n"), ["Smith", "Jo", "x, y"], "a flow list is split by YAML, a quoted item keeps its comma");
+}
+
+// spec: LINK-020
+#[test]
 fn link_020_aliases_are_a_list_a_flow_list_or_one_value_and_a_name_a_link_can_hold() {
     assert_eq!(aliases("---\naliases:\n  - A one\n  - \"B\"\nalias: [c, a ONE]\n---\ntext"), ["A one", "B", "c"], "a list, quotes, `alias:`, each once");
     assert_eq!(aliases("---\naliases: Only\n---\n"), ["Only"]);

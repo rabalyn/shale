@@ -1,6 +1,7 @@
 ---
 features:
   - "Notes and links"
+aliases: [Note linking, Wiki links]
 ---
 A vault is a folder of markdown files. Notes link to each other with `[[wiki links]]`.
 Back to [[Start here]].
@@ -26,12 +27,13 @@ Back to [[Start here]].
   (`[[Folder/Note]]`, `./Note`, `../Note`) is exact.
 - **Nested headings**: `[[Note#A#B]]` goes to the heading B inside the section of the heading A, which helps when two sections have a heading of the same name.
 - **Aliases**: a note whose properties hold `aliases: [Short name, Other name]` (a list, or
-  `aliases: Short name`; `alias:` works too) can be linked by those names: `[[Short name]]` is blue and
+  `aliases: Short name`; `alias:` works too, and `aliases: a, b` in one line is two names, as in Obsidian) can be linked by those names: `[[Short name]]` is blue and
   opens it, and the note's backlinks, the unlinked mentions (the alias in plain text) and the `[[`
   suggestions know them (an entry `Short name → Note` writes `[[Note|Short name]]`). A note or file
   with that name wins over an alias; if two notes share an alias, the one in the linking note's folder
   wins, as with two notes of one name, and the tooltip says so. A name with `/`, `|`, `#`, `[` or `]`
-  cannot be a link and is ignored. A rename keeps such links working.
+  cannot be a link and is ignored. A rename keeps such links working. A link written with an alias
+  shows the alias as its text in the site, the PDF and the Word file (`[[Note|Text]]` shows its text).
 - Web links `[text](https://…)` open in your browser. A Markdown link or image may have a title,
   `[x](Note.md "title")`, `[x](Note.md 'title')` or `[x](Note.md (title))`: it is a link like any
   other, and renaming or moving what it points to changes only the address, never the title.

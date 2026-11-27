@@ -205,8 +205,12 @@ fn embed_parts(l: &LinkSpan) -> (String, Option<u32>) {
 }
 
 /// The text of a link to a note that is written (SITE-019): its alias, else the title of the note
-/// (with the heading it points to).
-fn page_text(l: &LinkSpan, title: &str) -> String {
+/// (with the heading it points to). A link written with an alias of the note (`by_alias`, LINK-024)
+/// shows the name as it was written, not the note's title.
+fn page_text(l: &LinkSpan, title: &str, by_alias: bool) -> String {
+    if by_alias && l.alias.is_none() {
+        return l.display();
+    }
     match (&l.alias, &l.heading) {
         (Some(a), _) => a.clone(),
         (None, Some(h)) if l.target.is_empty() => h.clone(),
@@ -240,7 +244,7 @@ fn render_link(env: &Env, st: &mut State, from: &Path, l: &LinkSpan, in_line: bo
                 st.edges.insert((from.to_path_buf(), note));
             }
             st.links += 1;
-            let text = if l.embed && !alt.is_empty() { alt } else { page_text(l, &title) };
+            let text = if l.embed && !alt.is_empty() { alt } else { page_text(l, &title, env.vault.is_alias_link(&l.target)) };
             format!("[{}]({dest})", label(&text))
         }
         Target::File { url, kind: Some(kind), .. } if l.embed => {
@@ -304,7 +308,7 @@ pub fn flatten_links(env: &Env, from: &Path, value: &str) -> String {
         let published = env.vault.resolve(&l.target, Some(from)).filter(|r| env.layout.notes.contains_key(r));
         let text = match (&published, &l.alias) {
             (_, Some(a)) => a.clone(),
-            (Some(r), None) => page_text(&l, env.titles.get(r).map_or("", String::as_str)),
+            (Some(r), None) => page_text(&l, env.titles.get(r).map_or("", String::as_str), env.vault.is_alias_link(&l.target)),
             (None, None) => String::new(),
         };
         out.replace_range(l.range.clone(), &text);
