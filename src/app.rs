@@ -965,9 +965,7 @@ impl ShaleApp {
             // the focus timer: its widget with a timer that runs, the break overlay with a picture, and its page of the settings
             Some(v @ ("focus-timer" | "focus-break" | "focus-settings")) => self.show_focus_demo(v),
             // made-up notifications (a screenshot run only): the list opened, or the newest as a banner
-            Some(v @ ("notifications" | "notification-banner")) => {
-                self.notify_demo(v == "notifications");
-            }
+            Some(v @ ("notifications" | "notification-banner" | "notification-calendar" | "notification-mail" | "notification-dnd")) => self.notify_demo(v),
             // the settings file tab with the text of the settings in use (a screenshot run keeps no file, so there is nothing to read)
             Some("settings-file") => {
                 self.sf.text = self.cfg.file_text();
