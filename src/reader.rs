@@ -660,15 +660,7 @@ fn inline_block(ui: &mut Ui, job: LayoutJob, spans: &[(Range<usize>, LinkSpan, b
 
 /// [`inline_block`] laid out centred, to the right or justified over the width of the column when
 /// `align` says so (PDF-028, EDIT-110).
-fn inline_block_aligned(
-    ui: &mut Ui,
-    job: LayoutJob,
-    spans: &[(Range<usize>, LinkSpan, bool)],
-    maths: &[MathAt],
-    links: &Links,
-    (site, align): (Option<&Site>, Option<markdown::Align>),
-    out: &mut Option<ReaderAction>,
-) -> egui::Response {
+fn inline_block_aligned(ui: &mut Ui, job: LayoutJob, spans: &[(Range<usize>, LinkSpan, bool)], maths: &[MathAt], links: &Links, (site, align): (Option<&Site>, Option<markdown::Align>), out: &mut Option<ReaderAction>) -> egui::Response {
     let mut job = job;
     job.wrap.max_width = ui.available_width();
     match align {
@@ -1483,15 +1475,7 @@ fn fold_widgets(ui: &mut Ui, folds: &mut FoldUi, rel: &Path, frame: &Frame, at: 
 
 /// A table drawn as a grid (EDIT-024); links in its cells work as everywhere in the reading view.
 /// The table's comment line (EDIT-030) is not shown; its sizes (EDIT-031) are used.
-fn table_block(
-    ui: &mut Ui,
-    b: &crate::table::Block,
-    (vault, rel, base): (&Vault, &Path, f32),
-    (text, thesis): (&str, &[(LinkSpan, bool)]),
-    links: &Links,
-    region: Option<&Range<usize>>,
-    out: &mut Option<ReaderAction>,
-) {
+fn table_block(ui: &mut Ui, b: &crate::table::Block, (vault, rel, base): (&Vault, &Path, f32), (text, thesis): (&str, &[(LinkSpan, bool)]), links: &Links, region: Option<&Range<usize>>, out: &mut Option<ReaderAction>) {
     // the citations, references and hidden labels of the cells: the spans of the note that lie in a cell, moved to the cell's own text (#667)
     let starts: Vec<Vec<Option<usize>>> = if thesis.is_empty() {
         Vec::new()
