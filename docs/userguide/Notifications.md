@@ -47,6 +47,24 @@ bundle ("5 new mails") is one sound, and a notification that is dropped (the sou
 before, you are looking at it) makes none. Never more than one sound plays within 3 seconds. The focus timer has
 no sound here: it plays its own, set in its settings.
 
+# System notifications
+
+Besides the banner, a notification can also show in the notification service of your system, so that you see it
+while another program is in front. Settings → Notifications → **System notifications** chooses: **Off**, **When
+Shale is in the background** (the default: only while Shale's window does not have the focus, so you are not told
+twice), or **Always**. It shows the source ("New mail"), the place and, below it, the sender and the title,
+never what a message says. It makes no sound of its own (the source's sound, if any, is the one), and **Do not
+disturb** holds it too. A click on it brings Shale forward and opens the item, like a click on the banner.
+
+- **Linux**: the freedesktop notification service of your desktop (GNOME, KDE, dunst, mako, ...). A click is
+  reported by the service; some of them only show the notification and do not report it. Without a service Shale
+  writes one line to its log and keeps showing the banner.
+- **Windows**: a toast. For now it carries the identity of Windows PowerShell and not Shale's icon, until Shale's
+  installer registers its own. Not yet tried on a real system.
+- **macOS**: not yet. Notifications show in Shale (the banner and the bell) only; Shale writes one line to its log.
+
+If a click or a notification does not work on Windows, or you want it on macOS, see #811.
+
 # Do not disturb
 
 Tick **Do not disturb** at the top of the bell's list, press `Ctrl+Shift+A`, or set times in Settings →
@@ -99,7 +117,7 @@ For each source: a box to switch it off, and **at most every N minutes**. With 0
 once. With a number the first item comes at once; items that arrive in the quiet time are held, and when it is over
 the items of one place become one notification ("5 tasks due in Tasks"). An item that was notified before
 is not notified again, and nothing is notified for a place that is open in the active tab of the focused window
-(the task list is open: no ping about tasks).
+(the task list is open: no ping about tasks). **System notifications** (see above) has its own list there.
 
 # Focus timer
 

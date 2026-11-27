@@ -26,6 +26,13 @@ mod sound;
 #[cfg(test)]
 mod sound_tests;
 mod store;
+mod system;
+#[cfg(target_os = "linux")]
+mod system_linux;
+#[cfg(target_os = "windows")]
+mod system_native;
+#[cfg(test)]
+mod system_tests;
 pub(crate) mod tasks;
 #[cfg(test)]
 mod tests;
@@ -39,6 +46,7 @@ use std::collections::HashMap;
 use std::path::PathBuf;
 use std::time::Duration;
 pub use store::{default_path, Recent};
+pub use system::{SystemMode, SystemNote};
 
 /// How long a key blocks the same item again, and how long an entry of the list is kept (NOTIF-003, NOTIF-022).
 pub const KEEP_SECS: i64 = 30 * 86_400;
@@ -148,11 +156,22 @@ pub struct NotifyConfig {
     pub mail: SourcePolicy,
     pub sounds: NotifySounds,
     pub dnd: DndConfig,
+    /// When the operating system is told too (NOTIF-151).
+    pub system: SystemMode,
 }
 
 impl Default for NotifyConfig {
     fn default() -> Self {
-        NotifyConfig { tasks: SourcePolicy::on(0), calendar: SourcePolicy::on(0), feeds: SourcePolicy::on(60), mail: SourcePolicy::on(15), timer: SourcePolicy::on(0), sounds: NotifySounds::default(), dnd: DndConfig::default() }
+        NotifyConfig {
+            tasks: SourcePolicy::on(0),
+            calendar: SourcePolicy::on(0),
+            feeds: SourcePolicy::on(60),
+            mail: SourcePolicy::on(15),
+            timer: SourcePolicy::on(0),
+            sounds: NotifySounds::default(),
+            dnd: DndConfig::default(),
+            system: SystemMode::default(),
+        }
     }
 }
 
@@ -285,6 +304,15 @@ pub struct Notifier {
     player: Box<dyn Fn(crate::media::chime::Tone, f32) + Send>,
     /// When the last sound played (NOTIF-124).
     last_sound: Option<i64>,
+    /// What tells the system (NOTIF-151); a test puts a recorder here.
+    system: Box<dyn FnMut(SystemNote) + Send>,
+    /// The ids of system notifications that were clicked (NOTIF-153).
+    clicked: std::sync::mpsc::Receiver<u64>,
+    /// Tests: where a click comes from.
+    #[cfg(all(test, any(target_os = "linux", target_os = "windows")))]
+    click_tx: std::sync::mpsc::Sender<u64>,
+    /// The context a click wakes, set by the first frame.
+    wake: std::sync::Arc<std::sync::OnceLock<egui::Context>>,
 }
 
 impl Notifier {
@@ -295,6 +323,11 @@ impl Notifier {
             Some(p) => store::load(p),
             None => (Recent::default(), true, None),
         };
+        let (click_tx, clicked) = std::sync::mpsc::channel();
+        let wake = std::sync::Arc::new(std::sync::OnceLock::new());
+        let tells_system = path.is_some();
+        #[cfg(all(test, any(target_os = "linux", target_os = "windows")))]
+        let test_tx = click_tx.clone();
         let n = Notifier {
             policy: NotifyConfig::default(),
             window_focused: true,
@@ -314,8 +347,30 @@ impl Notifier {
             // a test never makes a sound
             player: if cfg!(test) { Box::new(|_, _| {}) } else { Box::new(crate::media::chime::play) },
             last_sound: None,
+            // a test and a run without a list file (the pictures of the user guide) tell no system
+            system: if cfg!(test) || !tells_system { Box::new(|_| {}) } else { system::real(click_tx, wake.clone(), system::Failures::stderr()) },
+            clicked,
+            #[cfg(all(test, any(target_os = "linux", target_os = "windows")))]
+            click_tx: test_tx,
+            wake,
         };
         (n, problem)
+    }
+
+    /// Lets a click on a system notification wake the interface (NOTIF-153).
+    pub(crate) fn wake_with(&self, ctx: &egui::Context) {
+        self.wake.get_or_init(|| ctx.clone());
+    }
+
+    /// The next system notification that was clicked (NOTIF-153).
+    pub(crate) fn take_click(&self) -> Option<u64> {
+        self.clicked.try_recv().ok()
+    }
+
+    /// Tests: the way a click on a system notification arrives.
+    #[cfg(all(test, any(target_os = "linux", target_os = "windows")))]
+    pub fn clicks(&self) -> system::Clicks {
+        system::Clicks::new(self.click_tx.clone(), self.wake.clone())
     }
 
     /// Tests: the clock the bus reads, so that a quiet time needs no sleeping.
@@ -402,20 +457,24 @@ impl Notifier {
         wait.map(|s| Duration::from_secs(s.max(0) as u64 + 1))
     }
 
-    /// The single delivery step (NOTIF-014): the recent list always; the in-app banner and the
-    /// source's sound unless do not disturb holds them (NOTIF-122, NOTIF-133). A backend of the
-    /// system plugs in here, with the same `Notification`, the same privacy rule and the same
-    /// answer of `hushed` (NOTIF-137).
+    /// The single delivery step (NOTIF-014): the recent list always; the in-app banner, the
+    /// source's sound and the system's notification unless do not disturb holds them (NOTIF-122,
+    /// NOTIF-133, NOTIF-137); the system's one only as `notifications.system` and the window's
+    /// focus say (NOTIF-151), with the text of NOTIF-152.
     fn deliver(&mut self, inc: Incoming) {
         let now = self.now();
         let id = self.recent.next_id;
         self.recent.next_id += 1;
         let n = Notification { id, source: inc.source, place: inc.place, who: inc.who, title: inc.title, count: inc.count.max(1), target: inc.target, time: now, read: false };
         let source = n.source;
+        let note = system::note_of(&n);
         self.recent.entries.push(n);
         if !self.hushed(source) {
             self.banners.push(Banner { id, until: now + BANNER_SECS });
             self.ring(source);
+            if self.policy.system.applies(self.window_focused) {
+                (self.system)(note);
+            }
         }
         self.recent.prune(now);
         self.dirty = true;
@@ -589,6 +648,16 @@ impl ShaleApp {
         }
     }
 
+    /// A click on a system notification brings the window forward and opens the item like a click on
+    /// its banner (NOTIF-153).
+    pub(crate) fn notify_clicks(&mut self, ctx: &egui::Context) {
+        while let Some(id) = self.notify.take_click() {
+            ctx.send_viewport_cmd(egui::ViewportCommand::Minimized(false));
+            ctx.send_viewport_cmd(egui::ViewportCommand::Focus);
+            self.notify_open(id);
+        }
+    }
+
     /// What every source calls to post (NOTIF-001): the focus rule (NOTIF-008), then the bus.
     pub(crate) fn notify_post(&mut self, inc: Incoming) {
         let in_view = self.notify.window_focused && showing(self, &inc);
@@ -600,6 +669,8 @@ impl ShaleApp {
     pub(crate) fn notify_tick(&mut self, ctx: &egui::Context) {
         self.notify.policy.clone_from(&self.cfg.notifications);
         self.notify.window_focused = ctx.input(|i| i.focused);
+        self.notify.wake_with(ctx);
+        self.notify_clicks(ctx);
         self.tasks_notify_tick();
         self.feeds_notify_tick();
         if let Some(sleep) = self.calendar_notify_check(self.notify.now()) {

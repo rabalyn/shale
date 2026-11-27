@@ -260,6 +260,8 @@ fn notif_134_the_bell_shows_a_mark_and_the_popup_a_ticked_box_while_do_not_distu
 #[test]
 fn notif_141_the_tab_has_a_sound_row_for_four_sources_and_the_dnd_section() {
     let (mut app, mut hl, _d, _) = window("sound-tab", &[]);
+    // tall enough for the whole tab, with the section of system notifications (NOTIF-160)
+    hl.set_size(egui::vec2(1500.0, 1200.0));
     app.open_settings(SettingsTab::Notifications);
     hl.frames(&mut app, 3);
     let shown = |t: &str| hl.text.iter().any(|(s, _)| s.contains(t));

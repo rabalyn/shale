@@ -228,6 +228,7 @@ const DESCRIPTIONS: &[(&str, &str)] = &[
     ("notifications.tasks", "Open tasks that are due today or overdue."),
     ("notifications.tasks.enabled", "Notify about tasks that are due today or overdue (true) or not (false). Looked at once when a vault is opened and once a day."),
     ("notifications.tasks.min_minutes", "The least time between two notifications about tasks, in minutes (0 to 1440). Tasks that come in sooner are held and become one notification; 0 notifies every time."),
+    ("notifications.system", "When Shale also tells the operating system's notification service about a notification (a desktop notification; a click on it opens the item): off, background (only while Shale's window does not have the focus; the default) or always. It shows the source, the place, the sender and the title, never message text. Do not disturb holds it too."),
     ("notifications.sounds", "The sounds that play with notifications, one group per source (tasks, calendar, feeds, mail). The focus timer plays its own sounds, set under focus_timer."),
     ("notifications.sounds.tasks", "The sound that plays with a notification of tasks that are due."),
     ("notifications.sounds.tasks.sound", "none, chime (Shale's own) or file (the file of sound_file). Played once for each notification that is shown, never more than once in 3 seconds."),

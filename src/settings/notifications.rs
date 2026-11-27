@@ -7,7 +7,7 @@ use crate::app::ShaleApp;
 use crate::clickable::{pointer, ComboBoxPointer};
 use crate::file_picker::Host;
 use crate::focus_timer::config::SoundChoice;
-use crate::notify::{DndConfig, Source, SourcePolicy, SourceSound};
+use crate::notify::{DndConfig, Source, SourcePolicy, SourceSound, SystemMode};
 use eframe::egui::{self, Ui};
 
 /// The box and the quiet time of one source.
@@ -56,6 +56,20 @@ fn sound_row(ui: &mut Ui, pick: &Host, source: Source, sound: &mut SourceSound) 
     changed
 }
 
+/// When the system is told too (NOTIF-160).
+fn system_row(ui: &mut Ui, mode: &mut SystemMode) -> bool {
+    let mut changed = false;
+    ui.horizontal_wrapped(|ui| {
+        ui.label("System notifications");
+        egui::ComboBox::from_id_salt("notify-system").selected_text(mode.label()).width(220.0).show_pointer(ui, |ui| {
+            for m in SystemMode::ALL {
+                changed |= pointer(ui.selectable_value(mode, m, m.label())).changed();
+            }
+        });
+    });
+    changed
+}
+
 /// A time of day as typed text; a text that is no time says so (NOTIF-131).
 fn clock_field(ui: &mut Ui, text: &mut String) -> bool {
     let changed = ui.add(egui::TextEdit::singleline(text).desired_width(52.0).hint_text("HH:MM")).changed();
@@ -92,6 +106,9 @@ impl ShaleApp {
         changed |= anchor(ui, "notifications.feeds", |ui| row(ui, Source::Feeds, &mut n.feeds));
         changed |= anchor(ui, "notifications.timer", |ui| row(ui, Source::Timer, &mut n.timer));
         changed |= anchor(ui, "notifications.mail", |ui| row(ui, Source::Mail, &mut n.mail));
+        crate::theme::section(ui, "System notifications");
+        crate::theme::hint(ui, "A desktop notification of your system, in addition to the banner. It shows the source, the place, the sender and the title, never the text of a message; a click on it brings Shale forward and opens the item. Do not disturb holds it too. It makes no sound of its own: the sound of the source plays.");
+        changed |= anchor(ui, "notifications.system", |ui| system_row(ui, &mut n.system));
         crate::theme::section(ui, "Sounds");
         crate::theme::hint(ui, "A sound plays once for each notification that is shown, never for a bundle's items one by one and never more than once in 3 seconds. The focus timer plays its own sounds (Settings → Focus timer).");
         let pick = &self.pick;
