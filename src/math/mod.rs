@@ -79,7 +79,8 @@ pub fn latex_of(tex: &str) -> String {
         }
     }
     out.push_str(rest);
-    out
+    // a dropped `\nonumber` leaves no blank at the end: `$x \notag$` must stay a formula for Markdown
+    out.trim().to_string()
 }
 
 /// The size of a display formula in parts of the text around it.

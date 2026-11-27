@@ -714,6 +714,6 @@ fn edit_177_the_latex_export_writes_what_works_inside_a_formula() {
     assert_eq!(latex_of("a +\n b"), "a + b", "one line");
     assert_eq!(latex_of(r"\begin{align*} a &= b \tag{1} \\ c &= d \nonumber \end{align*}"), r"\begin{aligned} a &= b \qquad\text{(1)} \\ c &= d  \end{aligned}");
     assert_eq!(latex_of(r"\begin{gather}x\end{gather} \tag*{A}"), r"\begin{aligned}x\end{aligned} \qquad\text{A}");
-    assert_eq!(latex_of(r"\begin{pmatrix} 1 \end{pmatrix} \\ \{ \notag"), r"\begin{pmatrix} 1 \end{pmatrix} \\ \{ ", "other environments and commands are as written");
+    assert_eq!(latex_of(r"\begin{pmatrix} 1 \end{pmatrix} \\ \{ \notag"), r"\begin{pmatrix} 1 \end{pmatrix} \\ \{", "other environments and commands are as written");
     assert_eq!(latex_of(r"\tagged \tag"), r"\tagged \tag", "no argument, no change");
 }

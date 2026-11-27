@@ -1817,3 +1817,19 @@ fn docx_020_a_comment_is_not_in_the_text_pandoc_reads_but_a_percent_sign_in_code
     }
     assert_eq!(sent.matches('\n').count(), text.matches('\n').count(), "every line stays where it was");
 }
+
+// spec: DOCX-022, EDIT-177
+#[test]
+fn docx_022_align_and_tag_are_written_for_pandoc_as_aligned_and_a_label() {
+    let md = "Text\n\n$$\\begin{align*} a &= b \\tag{1} \\\\ c &= d \\nonumber \\end{align*}$$\n\nInline $\\begin{gather} x \\end{gather}$ and `$\\tag{9}$` and $x \\notag$.\n";
+    let prepared = prepare_text_with(md, &|_| None, &|_| None);
+    assert!(prepared.contains("\\begin{aligned}") && !prepared.contains("align*") && !prepared.contains("gather"), "{prepared}");
+    assert!(prepared.contains("\\qquad\\text{(1)}") && !prepared.contains("\\nonumber") && !prepared.contains("\\notag"), "{prepared}");
+    assert!(prepared.contains("`$\\tag{9}$`"), "code is not touched: {prepared}");
+    assert_eq!(prepare_text_with("$x^2$ and $$\\begin{pmatrix} 1 \\end{pmatrix}$$", &|_| None, &|_| None), "$x^2$ and $$\\begin{pmatrix} 1 \\end{pmatrix}$$", "other formulas are as written");
+    // with the real pandoc: an equation array, the label in the text, no TeX left over
+    let Some(m) = word(&prepared, false) else { return };
+    assert!(m.document.contains("<m:eqArr>"), "{}", m.document);
+    assert!(m.document.contains("(1)") && !m.document.contains("\\tag{1}") && !m.document.contains("nonumber"), "{}", m.document);
+    assert!(m.document.matches("<m:oMath>").count() >= 3, "`$x \\notag$` is still a formula: {}", m.document);
+}
