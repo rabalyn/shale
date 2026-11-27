@@ -345,8 +345,60 @@ pub(super) fn download(handle: &Handle, url: &str, to: &Path) -> Result<(), Stri
 /// sends every request to some mirror, and mirrors are not all equally current: `install-tl` from a
 /// newer mirror followed by `tlmgr` from an older one fails ("older than the local installation").
 /// So the redirect is followed once, for [`MIRROR_PROBE`], and the address it ends at is used for
-/// every step; a repository that does not redirect is its own mirror.
+/// every step; a repository that does not redirect is its own mirror. When the mirror the
+/// redirector chose cannot be connected to, the repository is asked again, [`resolve_tries`] times
+/// in all (#772).
 pub(super) fn resolve_mirror(handle: &Handle, repo: &str) -> Result<String, String> {
+    resolve_mirror_tries(handle, repo, resolve_tries(repo))
+}
+
+pub(super) fn resolve_mirror_tries(handle: &Handle, repo: &str, tries: usize) -> Result<String, String> {
+    let mut attempt = 1;
+    loop {
+        match resolve_mirror_once(handle, repo) {
+            Err(e) if attempt < tries && is_unreachable(&e) => attempt += 1,
+            Err(e) if is_unreachable(&e) => return Err(after_tries(e, attempt)),
+            result => return result,
+        }
+    }
+}
+
+/// How often the repository `repo` is asked for a mirror before "could not be reached" is the
+/// answer (#772): [`MIRROR_TRIES`] for the default repository, a redirector that sends every request
+/// to some mirror and so may send the next one to a live one; 1 for any other repository, which is
+/// one server (a local mirror, a university's) that asking again would not change.
+pub(super) fn resolve_tries(repo: &str) -> usize {
+    let same = |a: &str, b: &str| a.trim().trim_end_matches('/').eq_ignore_ascii_case(b.trim().trim_end_matches('/'));
+    if same(repo, engine::DEFAULT_REPOSITORY) {
+        MIRROR_TRIES
+    } else {
+        1
+    }
+}
+
+/// Is `error` (what resolving a mirror or `tlmgr` said) the sign of a mirror that could not be
+/// connected to, which a fresh mirror may cure (#772)? The connection failures of `curl` (exit
+/// codes 5, 6, 7, 28, 35, 52, 56, 60, and 22 with a 5xx answer) are; "package unknown", an answer
+/// 404 and every other error are not.
+pub(super) fn is_unreachable(error: &str) -> bool {
+    let curl_code = error.split("curl: (").nth(1).and_then(|r| r.split(')').next()).and_then(|c| c.trim().parse::<u32>().ok());
+    match curl_code {
+        Some(22) => error.contains("error: 5"),
+        Some(c) => matches!(c, 5 | 6 | 7 | 28 | 35 | 52 | 56 | 60),
+        None => error.contains("Failed to connect") || error.contains("Could not resolve host") || error.contains("Connection timed out") || error.contains("did not answer"),
+    }
+}
+
+/// `error` after `tries` attempts, with the hint that trying again may help (#772).
+pub(super) fn after_tries(error: String, tries: usize) -> String {
+    if tries > 1 {
+        format!("{error}\n(tried {tries} times, each on a mirror the repository chose; trying again may help)")
+    } else {
+        error
+    }
+}
+
+fn resolve_mirror_once(handle: &Handle, repo: &str) -> Result<String, String> {
     let work = WorkDir::new().map_err(|e| format!("no temporary folder ({e})"))?;
     let probe = format!("{repo}/{MIRROR_PROBE}");
     // an https repository is only ever left for https; an http one is not made safer by refusing http
@@ -381,6 +433,13 @@ fn tlmgr_on_mirror(handle: &Handle, notify: &dyn Fn(), stage: Stage, repo: &str,
                 mirror = resolve_mirror(handle, repo)?;
                 tried.push(mirror.clone());
             }
+            // the mirror could not be connected to (#772): only a redirector gives a different one
+            Err(e) if is_unreachable(&e) && mirror != repo && runs < MIRROR_TRIES => {
+                runs += 1;
+                mirror = resolve_mirror(handle, repo)?;
+                tried.push(mirror.clone());
+            }
+            Err(e) if is_unreachable(&e) && mirror != repo => return Err(after_tries(e, runs)),
             Err(e) if e.contains(DAMAGED_MIRROR) => return Err(format!("{e} (mirrors tried: {})", tried.join(", "))),
             result => return result.map(|()| mirror),
         }
@@ -594,9 +653,10 @@ fn install_on_mirror(engine: &Engine, handle: &Handle, notify: &dyn Fn(), repo: 
 
 /// Install the packages of the list that the managed TeX Live lacks (TEX-052): `tlmgr install` of
 /// exactly these names, from one mirror, the way the install does it. Only names of
-/// `assets/tex/packages.txt` are taken, so that nothing else can be put on a command line.
+/// `assets/tex/packages.txt` and of the catalogue's templates (TEX-083) are taken, so that nothing
+/// else can be put on a command line.
 pub fn install_missing(env: &Env, names: &[String], handle: &Handle, notify: &dyn Fn()) -> Result<Done, String> {
-    let known = packages();
+    let known: Vec<&str> = packages().into_iter().chain(super::catalogue::packages()).collect();
     if names.is_empty() {
         return Err("there is no package to install".into());
     }

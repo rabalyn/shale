@@ -104,7 +104,7 @@ fn tex_env_the_pinned_tuda_ci_archive_is_imported_with_docstrip_and_every_class_
     crate::env_lock::hold();
     // the archive of the cache is the pinned one
     let bytes = std::fs::read(cached_archive()).unwrap();
-    verify_sha256(&bytes, PRESET_SHA256).expect("the cached archive is the pinned one");
+    verify_sha256(&bytes, tuda().upstream.sha256.as_deref().unwrap()).expect("the cached archive is the pinned one");
     let (vault, got) = imported_vault();
     assert_eq!((got.id.as_str(), got.name.as_str(), got.kinds, got.replaced, got.logo_needed), ("tuda", "TU Darmstadt (tuda-ci)", 11, false, true));
     assert_eq!(got.version.as_deref(), Some("4.06"), "read from the class that docstrip made");
@@ -253,15 +253,15 @@ fn tex_import_the_pinned_preset_is_downloaded_from_github_checked_by_its_sha_and
     crate::env_lock::hold();
     let root = mounted_root();
     let vault = test_dir::TestDir::new_in(&root, "vault-github");
-    let got = import(&request(&vault, What::Preset, container_engine(&root)), &Handle::default(), &|| {}).unwrap_or_else(|e| panic!("the preset import failed: {e}"));
+    let got = import(&request(&vault, What::Catalogue(tuda()), container_engine(&root)), &Handle::default(), &|| {}).unwrap_or_else(|e| panic!("the preset import failed: {e}"));
     assert_eq!((got.id.as_str(), got.kinds, got.version.as_deref()), ("tuda", 11, Some("4.06")));
     let set = scan(&vault).remove(0).info.unwrap();
-    assert_eq!(set.meta.source, Source::Github { repo: PRESET_REPO.into(), reference: PRESET_COMMIT.into(), sha256: Some(PRESET_SHA256.into()) });
+    assert_eq!(set.meta.source, tuda().source());
     assert!(set.dir.join("tex/tudapub.cls").is_file() && set.kinds.len() == 11);
     // the same files as the archive of the test stack gives
     let cached = std::fs::read(Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/tex-env/cache/tuda-ci.tar.gz")).ok();
     if let Some(c) = cached {
-        assert_eq!(super::archive::sha256_hex(&c), PRESET_SHA256);
+        assert_eq!(super::archive::sha256_hex(&c), tuda().upstream.sha256.clone().unwrap());
     }
 }
 
@@ -278,8 +278,32 @@ fn tex_import_the_newest_tuda_ci_from_ctan_is_imported_and_its_test_page_compile
     eprintln!("CTAN has tuda-ci {:?}", got.version);
     let set = scan(&vault).remove(0).info.unwrap();
     assert_eq!(set.meta.source, Source::Ctan { url: CTAN_URL.into() });
-    assert_eq!(super::sets_ui::what_for(&set.meta.source), What::Ctan);
+    assert_eq!(super::sets_ui::what_for(&set.meta), Some(What::Ctan));
     let (id, kind) = test_kind(&set).unwrap();
     let out = compile_with_set(&engine, &set, "page.tex", &sample_document(kind, &set.settings, false), &[], patient()).unwrap_or_else(|e| panic!("kind {id}: {e}\n{}", e.log_tail));
     assert!(out.placeholder_logo && out.output.pdf.starts_with(b"%PDF"));
+}
+
+/// The TU Darmstadt entry of the catalogue: the pinned preset.
+fn tuda() -> &'static super::catalogue::Entry {
+    super::catalogue::entry("tuda").unwrap()
+}
+
+// spec: TEX-096
+#[test]
+#[ignore = "needs the container: tests/tex-env/tex-env.sh build"]
+fn tex_env_the_doctoral_cover_of_the_imported_tuda_set_is_english_for_an_english_set_and_german_for_a_german_one() {
+    crate::env_lock::hold();
+    let set = the_set();
+    let kind = &set.kinds.iter().find(|(id, _)| id == "phd").unwrap().1;
+    let engine = container_engine(&mounted_root());
+    let cover = |language: Language| -> String {
+        let settings = SetSettings { language, ..set.settings.clone() };
+        let out = compile_with_set(&engine, &set, "page.tex", &sample_document(kind, &settings, false), &[], patient()).unwrap_or_else(|e| panic!("{e}\n{}", e.log_tail));
+        super::pdf_text::page_texts(out.output.pdf).into_iter().next().unwrap().chars().filter(|c| !c.is_whitespace()).collect()
+    };
+    let english = cover(Language::En);
+    assert!(english.contains("Submitteddoctoralthesis") && english.contains("Dateofsubmission") && !english.contains("Vorgelegte") && !english.contains("Erlangung"), "{english}");
+    let german = cover(Language::De);
+    assert!(german.contains("Vorgelegte") && german.contains("Erlangung"), "{german}");
 }

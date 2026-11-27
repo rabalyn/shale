@@ -132,6 +132,8 @@ impl ManagedState {
         let data = if persist {
             crate::userdirs::data_dir()
         } else {
+            // `shale-<tag>-<pid>-<n>` (the tag of a test window is its process ID): the name
+            // the sweep of `test-dir` removes once the process is gone (DEV-054)
             static NEXT: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
             // screenshots name a data folder to show (SHALE_FAKE_DATA_DIR); nothing is written there
             let fake = std::env::var_os("SHALE_FAKE_DATA_DIR").map(PathBuf::from);

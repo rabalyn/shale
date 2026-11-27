@@ -361,6 +361,8 @@ pub struct MailView {
     /// The registry of running work (JOB-003): the app hands over its own, so the check of the index is listed in the indicator (JOB-015).
     pub busy: Busy,
     reader: Option<Reader>,
+    /// New mail for the notification center (NOTIF-091).
+    pub fresh: crate::mail::notice::Fresh,
     // data read from the index when something changed
     pub folders: Vec<FolderRow>,
     pub counts: HashMap<i64, (i64, i64)>,
@@ -564,6 +566,7 @@ impl MailView {
             ctx: None,
             busy: Busy::default(),
             reader: None,
+            fresh: Default::default(),
             folders: vec![],
             counts: HashMap::new(),
             dirty: false,
@@ -727,6 +730,7 @@ impl MailView {
         let StoreState::Rebuilding(s) = &self.store else { return };
         let s = s.clone();
         self.reader = s.reader().ok();
+        self.snapshot_fresh();
         self.store = StoreState::Ready(s);
         // the folders keep their rows (and ids), so the folder shown stays
         self.refresh();
@@ -802,6 +806,7 @@ impl MailView {
         if self.dirty && self.last_refresh.is_none_or(|t| t.elapsed() >= REFRESH_EVERY || !self.any_sync_running()) {
             self.refresh();
         }
+        self.look_for_new_mail(cfg);
         // the place the view was left at (NAV-045), else the first folder (the Inbox) opens by itself once there is one
         if !self.folders.is_empty() && self.reader.is_some() {
             self.restore_place(cfg);
@@ -810,6 +815,54 @@ impl MailView {
             }
         }
         self.busy()
+    }
+
+    /// Tests: work on an open store as if it had been opened by the view.
+    #[cfg(test)]
+    pub(crate) fn use_store(&mut self, store: Arc<MailStore>) {
+        self.reader = store.reader().ok();
+        self.snapshot_fresh();
+        self.store = StoreState::Ready(store);
+        self.refresh();
+    }
+
+    /// Everything stored now is old mail (NOTIF-097).
+    fn snapshot_fresh(&mut self) {
+        if let Some(r) = self.reader.as_ref() {
+            self.fresh.snapshot(r);
+        }
+    }
+
+    /// Finds the new unseen mail of the chosen folders after the index changed (NOTIF-091, NOTIF-095).
+    /// With the source off the marks move on, so that switching it on does not announce a backlog.
+    fn look_for_new_mail(&mut self, cfg: &Config) {
+        if !self.fresh.due {
+            return;
+        }
+        let (Some(store), Some(r)) = (self.ready_store(), self.reader.as_ref()) else { return };
+        if cfg.notifications.mail.enabled {
+            self.fresh.look(&store, r, &cfg.mail_accounts);
+        } else {
+            self.fresh.snapshot(r);
+        }
+    }
+
+    /// Is the folder `name` of account `account` the one shown (NOTIF-008)?
+    pub fn shows_folder(&self, account: &str, name: &str) -> bool {
+        self.local_view.is_none() && self.folder.and_then(|id| self.folder_row(id)).is_some_and(|f| f.account == account && f.name == name)
+    }
+
+    /// A message by its local id (NOTIF-043).
+    pub fn message_by_id(&self, id: i64) -> Option<MessageSummary> {
+        self.reader.as_ref()?.message_by_id(id).ok().flatten()
+    }
+
+    /// Show the folder `name` of account `account`, when the index has it (NOTIF-043).
+    pub fn show_folder_named(&mut self, cfg: &Config, account: &str, name: &str) {
+        if let Some(id) = self.folders.iter().find(|f| f.account == account && f.name == name).map(|f| f.id) {
+            self.select_folder(cfg, id);
+            self.pane = Pane::List;
+        }
     }
 
     /// Keep the open folder and the Inboxes fresh while the mail view is shown (MAIL-230, MAIL-233):
@@ -869,6 +922,7 @@ impl MailView {
                     self.notices.push(format!("The mail index was damaged: it was {how}. The damaged file is kept as {}.{queued}", q.display()));
                 }
                 self.reader = s.reader().ok();
+                self.snapshot_fresh();
                 self.store = StoreState::Ready(s);
                 self.start_recovery();
                 self.refresh();
@@ -1230,6 +1284,7 @@ impl MailView {
         self.last_refresh = Some(Instant::now());
         self.refreshed += 1;
         let Some(r) = self.reader.as_ref() else { return };
+        self.fresh.due = true;
         self.queries += 1;
         if let Ok(f) = r.folders(None) {
             self.folders = f;

@@ -65,11 +65,11 @@ markdown files. Notes link to each other with `[[wiki links]]`.
 - **Linked notes**: backlinks, unlinked mentions, outgoing links, outline, a local graph per note
   and a graph of the whole vault. Headings can be numbered (1, 1.1, 1.2), a note's title line hides a `YYMMDD_` date prefix, links to a heading
   scroll to it, and the PDF export has a table of contents and bookmarks, and a note's `print-*` properties set its paper, margins, font, spacing and more; a folder, or the whole vault, exports as one PDF, a book, with a title page, contents, running headers and links between the chapters (`shale export pdf <folder> -o <file.pdf>` does it without a window). A note, or a folder as a thesis or report, can also be
-  exported through LaTeX templates (the TU Darmstadt classes, or Shale's own KOMA-Script set for a thesis anywhere): a guided setup finds or
+  exported through LaTeX templates (a catalogue of one-click sets: TU Darmstadt, Hochschule Hannover, TU Dresden, TU Dortmund, DHBW Mannheim, Universität Stuttgart, MIT and more, or Shale's own KOMA-Script set for a thesis anywhere): a guided setup finds or
   installs the TeX, imports the templates and asks for your logo and details. The built-in export needs
   nothing; the LaTeX export needs a TeX, which Shale installs for you only when you agree (about 100 MB to
   download, 330 MB on disk) unless your computer has one, and the university's logo is not part of the templates
-  and must be supplied by you.
+  and must be supplied by you. The export dialog marks which kinds fit the note, and "New document from a template…" in the file list makes a note with the fields and headings of a kind.
 - **A vault as a website**: `shale export site <out>` (run in the vault, or with `--vault <folder>`) writes the notes your publishing rules choose (off until you turn
   them on in `.shale/settings.json`) as a Hugo site with the Shale theme, links, backlinks, tags, typeset math and a Pagefind
   search box, and `--dry-run` lists what it would write. Nothing of a note you did not choose, and no hidden file, is written; the
@@ -332,6 +332,7 @@ The user guide's [glossary](docs/userguide/Glossary.md) lists every feature from
 | Ctrl+N | New note |
 | Ctrl+O | Quick switcher (find or create a note) |
 | Ctrl+E | Switch between editing and reading view |
+| Ctrl+Shift+N / Ctrl+Shift+X / Ctrl+Shift+R | Notifications: open the newest unread one / the next unread one (cycles) / dismiss all |
 | Ctrl+Shift+F | Search notes, mail and posts |
 | Ctrl+H / Ctrl+L | Keyboard one place left / right: through the split panes in screen order, left of the first pane into the left sidebar, from there into the first pane (macOS: Cmd+Shift+H / Cmd+Shift+L, because Cmd+H hides the app) |
 | Ctrl+PageUp / Ctrl+PageDown, Ctrl+Shift+Tab / Ctrl+Tab | Previous / next tab of the focused pane in the order of the tab bar (from the last tab on to the first), wherever the keyboard is (macOS: Cmd+Opt+← / Cmd+Opt+→ only, Cmd+Tab is the system's) |
@@ -375,6 +376,7 @@ The user guide's [glossary](docs/userguide/Glossary.md) lists every feature from
 | Ctrl+Shift+Y | Keymap: the keyboard drawn with every shortcut, by system and layer of modifiers (a main-area tab, also the keyboard icon of the ribbon; the same keyboard is in Settings → Keybindings → Keyboard). Change on a key goes to its row. Definable (macOS: Cmd+Shift+Y) |
 | Ctrl+Shift+PageUp / Ctrl+Shift+PageDown | Previous / next message of the thread of the note (the mails with the same thread-id, by date; nothing happens at the ends, without a thread or in a dialog) |
 | Ctrl+Shift+T | Thread overview: opens the Thread view in the right sidebar and gives it the keyboard (↑ ↓ move, Enter jumps, Esc returns to the note) |
+| Ctrl+Shift+P / Ctrl+Shift+S | Focus timer: start the chosen preset, pause or go on / skip the phase that is on (Esc skips a break while the overlay is up) |
 | F1 | Open the user guide (built into Shale, unpacked into its data folder and opened as a vault) |
 | Click on a link | Open it (or create it if it's red) |
 | Ctrl+click on a link | Put the cursor in it so you can edit it (you can swap this in Settings) |

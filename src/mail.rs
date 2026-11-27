@@ -19,6 +19,9 @@ pub(crate) mod imap_client;
 pub(crate) mod imap_fake_tests;
 pub(crate) mod imap_sync;
 pub(crate) mod keys;
+pub(crate) mod notice;
+#[cfg(test)]
+mod notice_tests;
 pub(crate) mod oauth;
 #[cfg(test)]
 pub(crate) mod oauth_fake_tests;

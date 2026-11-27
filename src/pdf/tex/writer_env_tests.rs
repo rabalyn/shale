@@ -325,7 +325,7 @@ fn tex_env_media_cards_emoji_tags_and_quotes_compile_with_their_look() {
 /// templates of a university, so the test needs no download.
 fn font_test_set() -> SetInfo {
     let kind = KindManifest::parse("name = \"Article\"\nmapping = \"article\"\nclass = \"scrartcl\"\n[[fields]]\nkey = \"title\"\ncommand = \"title\"\nrequired = true\n[[fields]]\nkey = \"author\"\ncommand = \"author\"\n").unwrap();
-    let meta = SetMeta { name: "Fonts".into(), version: None, imported_at: "2026-11-24".into(), source: Source::Local { path: "x".into() }, logo_file: None };
+    let meta = SetMeta { name: "Fonts".into(), version: None, imported_at: "2026-11-24".into(), source: Source::Local { path: "x".into() }, logo_file: None, catalogue: None, packages: vec![], accent: None };
     SetInfo {
         id: "fonts".into(),
         dir: std::env::temp_dir().join("shale-font-test-set-never-read"),
@@ -426,4 +426,43 @@ fn tex_env_a_vault_font_is_embedded_a_texlive_font_compiles_and_an_unknown_one_w
     assert!(doc.warnings.iter().any(|w| w.contains("sets its own font")), "{:?}", doc.warnings);
     let out = compile_font_doc(&doc, &set).unwrap_or_else(|e| panic!("{e}"));
     assert!(pdf_has(&out.output.pdf, "LiberationSerif") && !pdf_has(&out.output.pdf, "XCharter"), "{:?}", font_names(&out.output.pdf));
+}
+
+/// A note of `words` words in sections of 160 words, each a `#` heading, which the poster kinds make a box of.
+fn sections_of_words(words: usize) -> String {
+    let mut note = String::new();
+    let mut n = 0;
+    let mut section = 1;
+    while n < words {
+        note.push_str(&format!("# Section {section}\n\n"));
+        for _ in 0..4 {
+            let paragraph: String = (0..40).map(|i| format!("word{} ", i + n)).collect();
+            n += 40;
+            note.push_str(&paragraph);
+            note.push_str("\n\n");
+        }
+        section += 1;
+    }
+    note
+}
+
+// spec: TEX-107
+#[test]
+#[ignore = "needs the container: tests/tex-env/tex-env.sh build"]
+fn tex_env_tex_107_an_overlong_scientific_poster_draws_text_below_its_page_and_a_normal_one_and_the_other_one_page_kinds_do_not() {
+    use super::overflow::{glyphs_outside_the_page, text_outside_the_page};
+    crate::env_lock::hold();
+    // the real LuaLaTeX gives one page and no error for the long note (#783): only the PDF says that it is too long
+    let (pdf, doc) = export(&sections_of_words(2000), "sciposter", Language::En, AUTHOR, false);
+    assert_eq!(page_texts(pdf.clone()).len(), 1, "one page, whatever the length");
+    let outside = glyphs_outside_the_page(&pdf);
+    assert!(outside.unwrap() > 100, "the text of the last boxes is below the page: {outside:?}");
+    let said = text_outside_the_page(outside, doc.max_pages).expect("the warning");
+    assert!(said.contains("too long for this kind"), "{said}");
+    // a note of the size the kind is made for (500 words: TEX-093) and the other one-page kinds with a short note say nothing
+    for (kind, words) in [("sciposter", 500), ("sciposter", 120), ("poster", 120), ("announcement", 120), ("leaflet", 120)] {
+        let (pdf, doc) = export(&sections_of_words(words), kind, Language::En, AUTHOR, false);
+        assert!(doc.max_pages > 0, "{kind} has a page limit");
+        assert_eq!(text_outside_the_page(glyphs_outside_the_page(&pdf), doc.max_pages), None, "{kind}, {words} words\n{}", doc.tex);
+    }
 }

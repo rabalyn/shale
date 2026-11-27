@@ -324,9 +324,9 @@ fn dev_048_the_glossary_links_every_note_that_names_a_feature() {
     }
 }
 
-// spec: DEV-054
+// spec: DEV-059
 #[test]
-fn dev_054_the_guide_has_a_sample_thesis_and_a_note_that_explains_it() {
+fn dev_059_the_guide_has_a_sample_thesis_and_a_note_that_explains_it() {
     let sample = guide().join("Thesis sample");
     let read = |name: &str| fs::read_to_string(sample.join(name)).unwrap_or_else(|e| panic!("Thesis sample/{name}: {e}"));
     // the top note has the properties of the thesis and the blocks and markers of the lists

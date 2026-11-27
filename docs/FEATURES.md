@@ -414,9 +414,16 @@ section of Settings → Keybindings that holds them.
 - **Template sets** (Settings → LaTeX) are the templates a LaTeX export is made with, kept in your vault
   (`templates/tex/<set>/`: the class files, one small manifest per document kind, your settings and the
   logo), so they are synced and backed up with your notes and a TeX Live update cannot change a document.
-  **Import TU Darmstadt templates** downloads the tested tuda-ci (checked by its checksum) and builds the
+  The **template catalogue** (#703, TEX-080 to TEX-083) lists one-click sets, each an entry of data (the
+  pinned commit of the upstream repository and its checksum when it has one, what to copy, the TeX Live packages it
+  needs, the document kinds and the wrapper Shale adds, the licence): **Import TU Darmstadt (tuda-ci)**
+  downloads the tested tuda-ci (checked by its checksum) and builds the
   11 document kinds (publication, report, exercise sheet, thesis, doctoral thesis, slides, letter,
-  poster, scientific poster, leaflet, announcement); the newest version from CTAN, a GitHub repository, a
+  poster, scientific poster, leaflet, announcement); the Hochschule Hannover (thesis and slides, with the
+  faculty chosen by name), the FH Hagenberg, DHBW Mannheim, kaobook, the Universität Stuttgart (cover and
+  dissertation), TU Dortmund, TU Dresden and the MIT thesis are entries of the same kind, and the upstream
+  files (licences, logos) are fetched when you import, never shipped with Shale. A set's **Install its TeX
+  packages** installs the TeX Live packages its templates need into Shale's own TeX Live. The newest version from CTAN, a GitHub repository, a
   zip, a `.tar.gz` or a folder can be imported too (a set Shale has no kinds for is imported without
   kinds, which are then added by hand). **Import thesis templates (KOMA-Script)** is Shale's own set for a
   thesis at any university (no download, no logo): **Thesis (book)** (`scrbook`) and **Thesis (report)**
@@ -426,7 +433,7 @@ section of Settings → Keybindings that holds them.
   half a set; **Update set** keeps your settings and logo and moves the old files to the vault's trash;
   **Test page** compiles a small document of the set and opens the PDF; **Remove set…** moves it to the
   trash. The university's logo may not be redistributed: **Choose logo…** copies yours into the set, and
-  until then exports use a placeholder and the set says "logo missing: exports are not CI-conformant"
+  until then exports use a flat grey rectangle where the logo goes (the export dialog says so and where to choose the logo, TEX-092) and the set says "logo missing: exports are not CI-conformant"
   (TEX-005 to TEX-007, TEX-024 to TEX-027). A **department logo** (**Choose department logo…**, **Remove
   department logo**) is an optional second slot: documents show it below the TU logo, right-aligned and
   as high, where the class has room for it (not on exercise sheets and announcements), and the export
@@ -442,8 +449,8 @@ section of Settings → Keybindings that holds them.
   TeX but want to use their university's templates. Five steps with a step indicator, Back, Next and Cancel,
   and a green tick on what is done already: **TeX** (found, or installed after you agree: about 100 MB to
   download and 330 MB on disk, with progress and Cancel; the built-in export needs nothing of this),
-  **Templates** (TU Darmstadt, the tested version, a thesis set of KOMA-Script that Shale ships, the newest from CTAN, a file, a folder or GitHub, or a set
-  you have), **Logo** (the university's logo may not be shipped: the step says where members get it; give it
+  **Templates** (every entry of the catalogue, TU Darmstadt first and recommended, a thesis set of KOMA-Script that Shale ships, the newest tuda-ci from CTAN, a file, a folder or GitHub, or a set
+  you have; the details step asks for the accent in the set's words, such as the faculty of the Hochschule Hannover), **Logo** (the university's logo may not be shipped: the step says where members get it; give it
   by **dropping the file onto the window** or by its path, or choose Later and exports carry a placeholder; an
   optional second field takes your department's logo),
   **Your details** (the accent colour as swatches `0a` to `11d`, the language, your department and name, kept in
@@ -481,6 +488,22 @@ section of Settings → Keybindings that holds them.
 
   ![The export dialog with the LaTeX template engine](userguide/z_media/screenshots/pdf-export-dialog-latex.png)
 
+- **Which kinds fit the note, and new documents from a template** (TEX-064, TEX-070 to TEX-074, #707): in the kind list of the
+  export dialog every kind has a mark: ★ the note was made for this kind (its `latex-template: <set>/<kind>`), ✓ the note has what the kind
+  needs (the required fields have a value, a placeholder such as `<Title>` does not count (TEX-090) and the export dialog names the fields that still hold one (TEX-091), and the headings suit the kind: a book needs a `#` chapter besides a first
+  `#` that only repeats the title, slides need `##` frames), ○ the note was made for another kind (its name on hover; the kind can still be
+  used), ⚠ something is missing (the hover names it) or the note has more words than a kind of one page holds (a poster, a scientific poster, an announcement or a leaflet: the dialog says so, and an export that still comes out with too many pages, or that TeX stops with "Dimension too large", or that draws text below the page, says the note is too long, TEX-093, TEX-094, TEX-107). The dialog opens on the kind the note was made for. The file list's menus have
+  **New document from a template…** (below the list, or on a folder: **New document from a template here…**): a dialog lists the kinds
+  of every template set, with a dropdown for each field of the kind that lists its values (a type of thesis, a month), and **Create** makes a
+  note in the folder with `latex-template: <set>/<kind>`, every field of the kind in the properties (its label in angle brackets to
+  fill in, the first value of a list, your name for the author) and the headings the kind expects (chapters for a book, `##` frames for slides).
+  A set may ship its own `starters/<kind>.md`, which is used as it is, together with the other files of `starters/` (a `refs.bib`, kept
+  when the folder has one already).
+
+  ![The dialog that makes a new document from a template](userguide/z_media/screenshots/latex-new-document.png)
+
+- The tuda kinds with sections have a number column in the contents that grows with the numbers (no "13.12" over its title, TEX-095), and the doctoral
+  thesis of an English set has an English cover (TEX-096).
 - Every dialog is a window you can move by its title bar and resize from any edge or corner.
 
 ## Tabs
@@ -758,6 +781,30 @@ Every layer of every system as a picture is in [KEYMAP.md](KEYMAP.md); the same 
 - Filter by text or `#tag`, show done tasks, or only tasks with a due date
   (`📅 2026-12-01` or `due:2026-12-01`).
 
+## Focus timer
+
+![The focus timer](userguide/z_media/screenshots/focus-timer.png)
+
+- **A pomodoro-style timer** in the right sidebar (#799, FOCUS-007): pick a preset, press **Start**, and the phases run one
+  after the other (25 min work, 5 min break, endless; also *50/10* and *10 min with a break of 30 s*). The widget shows
+  the phase, the time left, the round and the next phase, with Pause / Resume, Skip and Reset; while it runs the status bar
+  has "Focus 24:10 · Write", and a click on it shows the widget (FOCUS-008). **Ctrl+Shift+P** starts, pauses or goes on,
+  **Ctrl+Shift+S** skips (FOCUS-014). The timer keeps its time over a restart, on this computer, outside the vault
+  (FOCUS-006).
+- **At the end of a phase** one notification says what ended and what comes next (the notification center, NOTIF-111,
+  FOCUS-016; a click shows the widget), a sound plays (Shale's chime, an audio file of yours, or none: FOCUS-009, FOCUS-013), and a
+  phase with the overlay on **dims the whole window** with the phase, the time left, an optional picture of yours and
+  **Skip break** (Esc too; FOCUS-010). The overlay only covers the window: autosave runs and typing is not lost
+  (FOCUS-011).
+
+  ![The break overlay](userguide/z_media/screenshots/focus-break.png)
+
+- **Settings → Focus timer** (FOCUS-012): the sound and its volume, and the presets: any number of named phases (down to
+  seconds), each work or break, with its own sound (none, the chime, or a file chosen with the one file picker), the
+  overlay on or off and a picture for it; a number of rounds or endless.
+
+  ![Settings, Focus timer](userguide/z_media/screenshots/settings-focus-timer.png)
+
 ## Kanban boards
 
 ![Boards](userguide/z_media/screenshots/boards.png)
@@ -865,7 +912,7 @@ The settings stay open until closed (✕, Esc or the ⋯ button; a click outside
   between two icons shows where the icon lands; Esc, or letting go anywhere else, cancels. The
   sidebar toggles at the top and bottom and the settings button stay where they are.
 - The right sidebar is a stack of **views**. Each view has its own menubar of panel icons
-  (Backlinks, Outgoing links, Outline, Graph, Calendar, History, Thread) and shows the panel of the selected
+  (Backlinks, Outgoing links, Outline, Graph, Calendar, History, Thread, Focus timer) and shows the panel of the selected
   icon, so several panels can be open at once.
 - Drag a panel icon over the content of the right sidebar: the area lights up ("Drop to open
   this icon in a new view") and dropping makes a new view below it. Drag icons from one
@@ -947,8 +994,8 @@ The settings stay open until closed (✕, Esc or the ⋯ button; a click outside
 - The event dialog sets how an event **repeats** (daily, weekly on the days you pick, monthly,
   yearly; every N; ending never, on a date or after N times), the dates it **skips**,
   **reminders** (minutes, hours or days before), its status, whether it shows as busy or free,
-  categories and the time zone its times are stored in. Shale stores and edits reminders but
-  does not ring itself; your phone or another calendar program does. Every date can be typed or
+  categories and the time zone its times are stored in. A reminder rings in Shale as a
+  notification at its time (see Notifications), also while the Calendar view is closed. Every date can be typed or
   picked from a small month.
 - **Nothing is lost when you save.** Shale writes back every line of an event that it read and
   you did not change: reminders and repeat rules made in other programs, who accepted an
@@ -1562,7 +1609,7 @@ key or a passphrase, never looks a key up on the network by itself, and tells yo
   ![Completion of a citation key in the editor](userguide/z_media/screenshots/thesis-editor.png)
   ![A thesis note in the reading view](userguide/z_media/screenshots/thesis-reading.png)
 
-  **A sample thesis in the user guide** (DEV-054, #654): the guide vault has a small, complete thesis, the folder `Thesis sample`
+  **A sample thesis in the user guide** (DEV-059, #654): the guide vault has a small, complete thesis, the folder `Thesis sample`
   (an abstract, a declaration, a preface, three chapters and an appendix, a `.bib` file, a figure, tables, equations, citations,
   references, abbreviations and a glossary, with the lists), whose text says how each feature is written, and a note **Writing a
   thesis** that walks through the features, the thesis bar, the exports (built-in PDF, LaTeX with the KOMA-Script or the TU
@@ -1637,6 +1684,33 @@ key or a passphrase, never looks a key up on the network by itself, and tells yo
 - **AI tools** (CLI-028 to CLI-030; the setting **Let AI tools use Shale (MCP)** in Settings → Vault, off by default):
   `shale mcp` serves the commands as MCP tools over standard input and output (no network port). A tool that changes things is
   confirmed in the Shale window each time (Allow or Deny), and refused when no window runs; the status bar shows "AI tool connected".
+
+## Notifications
+
+- **One place that says what happened** (#798, ADR-0046): every part of the app that has something to tell posts to one
+  bus. A notification names where it happened (the source, the account, the note, folder or feed, the sender) and a title
+  at most, never what a message says (NOTIF-011 to NOTIF-014). The first source is **Tasks due**: when a vault is opened
+  and when the day changes, the open tasks due today or earlier make one notification, or one "3 tasks due today, 1
+  overdue" for several (NOTIF-071 to NOTIF-075). The **Focus timer** posts the end of each phase (NOTIF-111). **Calendar reminders** is the second: every occurrence with a reminder notifies at its start
+  minus the reminder, with the event's summary and the calendar's name, also with the Calendar view closed; one that came
+  due while Shale was closed rings when it opens, if it is less than 10 minutes late; a click opens that occurrence
+  (NOTIF-081 to NOTIF-086, NOTIF-045). **Feeds** is the third: each Mastodon or Bluesky account's Notifications feed is checked in the background every "Look for new posts" minutes, also with no Feeds tab open, and each new notification (a mention, a reply, a boost, a follow, …) makes one notification with the person's name and what they did, never the post's text; new posts waiting in a feed that is open in a tab make one "3 new posts" notification for that feed. A click opens the post, or the feed's tab (NOTIF-101 to NOTIF-104, NOTIF-044). On by default, at most one notification an hour per feed. **New mail** is the fourth: an unread message that a sync or the watch of a folder stores in a chosen folder (each account's Inbox, or the folders ticked **Notify** in the account's folder list) is notified with its folder, account, sender and subject (no subject for an encrypted mail, never the body), also without the Mail tab; mail that was already there when Shale started or when an account was first synced is not announced; several mails in the quiet time (15 minutes) become one "5 new mails in INBOX (Work)" that opens the folder (NOTIF-043, NOTIF-091 to NOTIF-097).
+- **The bell** in the status bar counts the unread notifications; a click opens the list of the recent ones (newest
+  first, unread in bold; a click on one opens its item and reads it; **Mark all read**, **Clear**). The list is kept on
+  this computer only, for all vaults, 200 entries or 30 days, and is not part of a vault (NOTIF-021 to NOTIF-028).
+  A **banner** in the bottom right corner shows a new notification for 8 seconds; a click opens the item, the × dismisses
+  the banner only (NOTIF-031 to NOTIF-034).
+
+  ![The list of notifications](userguide/z_media/screenshots/notifications.png)
+  ![A banner](userguide/z_media/screenshots/notification-banner.png)
+
+- **Not too many**: a source can be switched off in **Settings → Notifications** and given a quiet time ("at most every N
+  minutes"); what arrives in the quiet time is held and becomes one notification per place. An item that was notified
+  before is not notified again, and one for a place that is open in the active tab of the focused window is dropped
+  (NOTIF-003 to NOTIF-009, NOTIF-061 to NOTIF-065).
+- **Keys** (definable): Ctrl+Shift+N opens the newest unread notification, Ctrl+Shift+X the next unread one (it cycles),
+  Ctrl+Shift+R dismisses all. An item opens in the open tab of its view when there is one, else in a new tab
+  (NOTIF-041, NOTIF-042, NOTIF-051 to NOTIF-054).
 
 ## Updates
 
@@ -1925,10 +1999,12 @@ The user guide's [glossary](userguide/Glossary.md) lists every feature from A to
 | Ctrl+O | Quick switcher (find or create a note) |
 | Ctrl+E | Edit / reading view |
 | Ctrl+, | Settings |
+| Ctrl+Shift+N / Ctrl+Shift+X / Ctrl+Shift+R | Notifications: open the newest unread one / the next unread one (cycles) / dismiss all (definable; see Notifications) |
 | Ctrl+Shift+D | Data usage: what Shale keeps on disk, and its caches |
 | Ctrl+Shift+Y | Keymap: the keyboard drawn with every shortcut, by system and layer of modifiers (a main-area tab, also the keyboard icon of the ribbon; the same keyboard is in Settings → Keybindings → Keyboard). Change on a key goes to its row. Definable (macOS: Cmd+Shift+Y) |
 | Ctrl+Shift+PageUp / Ctrl+Shift+PageDown | Previous / next message of the thread of the note (the mails with the same thread-id, by date; nothing happens at the ends, without a thread or in a dialog) |
 | Ctrl+Shift+T | Thread overview: opens the Thread view in the right sidebar and gives it the keyboard (↑ ↓ move, Enter jumps, Esc returns to the note) |
+| Ctrl+Shift+P / Ctrl+Shift+S | Focus timer: start the chosen preset, pause or go on / skip the phase that is on (Esc skips a break while the overlay is up) |
 | F1 | Open the user guide (built into Shale, unpacked into its data folder and opened as a vault) |
 | Ctrl+S | Save now (notes also save automatically) |
 | Ctrl+W | Close tab |

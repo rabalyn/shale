@@ -7,6 +7,8 @@
 use super::book::{holds_a_folder, ONLY_ARTICLES_AND_BOOKS};
 use super::compile::{CompileError, Options};
 use super::engine::Engine;
+use super::fit::{self, Fit};
+use super::overflow::{glyphs_outside_the_page, text_outside_the_page};
 use super::sets::{self, KindManifest, LogoStatus, Mapping, SetInfo};
 use super::setup::Step;
 use super::writer::{self, Document};
@@ -100,6 +102,8 @@ pub struct TexExport {
     /// The note's name as a title and its properties: what the fields start from.
     title: String,
     props: Vec<(String, Vec<String>)>,
+    /// The note's text (a folder's top note): what the list of kinds is marked from (TEX-064).
+    text: String,
     /// What is in the field boxes, by key. A value is kept when the kind changes.
     pub values: BTreeMap<String, String>,
     pub status: TexStatus,
@@ -164,6 +168,7 @@ impl TexExport {
             kind: String::new(),
             title,
             props,
+            text: text.to_string(),
             values: BTreeMap::new(),
             status: TexStatus::default(),
             job: None,
@@ -207,6 +212,24 @@ impl TexExport {
                 let kind = s.kinds.iter().find(|(id, _)| *id == want_kind).map(|(_, k)| k)?;
                 (!self.allows(kind)).then(|| format!("The note's latex-template asks for “{}”, which takes a single note, not a folder: using {using} instead.", kind.name))
             }
+        }
+    }
+
+    /// How the note fits the kind `id` of the chosen set (TEX-064), for the mark in the list of kinds.
+    /// A folder's top note only says which kind it was made for: its headings are not the book's.
+    pub(super) fn fit_of(&self, id: &str, kind: &KindManifest) -> Option<Fit> {
+        let set = self.current_set()?;
+        match fit::fit(&self.text, &set.id, id, kind, &set.settings) {
+            Fit::Fits | Fit::Missing(_) | Fit::TooLong(..) if self.folder => None,
+            other => Some(other),
+        }
+    }
+
+    /// The name of a kind in the list, with the mark of its fit in front (TEX-064).
+    fn kind_label(&self, id: &str, kind: &KindManifest) -> String {
+        match self.fit_of(id, kind) {
+            Some(f) => format!("{} {}", f.mark(), kind.name),
+            None => kind.name.clone(),
         }
     }
 
@@ -262,6 +285,18 @@ impl TexExport {
             _ if self.sets.is_empty() => Some(Step::Templates),
             _ => None,
         }
+    }
+
+    /// The fields of the kind whose box still holds a placeholder such as `<Title>` (TEX-090), by
+    /// label without its hint in parentheses. They are exported as they stand; the dialog says so.
+    pub fn placeholder_fields(&self) -> Vec<String> {
+        let Some(kind) = self.current_kind() else { return vec![] };
+        let filled = |key: &str| self.values.get(key).is_some_and(|v| fit::is_placeholder(v));
+        let name = |f: &sets::Field| {
+            let label = if f.label.is_empty() { &f.key } else { &f.label };
+            label.split_once(" (").map_or(label.as_str(), |(n, _)| n).to_string()
+        };
+        kind.fields.iter().filter(|f| filled(&f.key)).map(name).collect()
     }
 
     /// Whether the kind has a table of contents to switch on (TEX-009).
@@ -438,12 +473,16 @@ impl TexExport {
 
                 ui.label(muted("Kind"));
                 let mut picked = None;
-                let shown = self.current_kind().map(|k| k.name.clone()).unwrap_or_else(|| "none".into());
+                let shown = self.current_kind().map(|k| self.kind_label(&self.kind, k)).unwrap_or_else(|| "none".into());
                 let combo = egui::ComboBox::from_id_salt("export-tex-kind").width(250.0).height(360.0).selected_text(shown).show_pointer(ui, |ui| {
                     for (id, k) in self.current_set().map(|s| s.kinds.clone()).unwrap_or_default() {
                         // a folder's dialog greys the kinds that cannot hold a folder, and says why
-                        let label = ui.add_enabled(self.allows(&k), egui::Button::selectable(self.kind == id, &k.name));
-                        if rec(&format!("kind:{id}"), label).on_hover_text(&k.description).on_disabled_hover_text(ONLY_ARTICLES_AND_BOOKS).clicked() {
+                        let label = ui.add_enabled(self.allows(&k), egui::Button::selectable(self.kind == id, self.kind_label(&id, &k)));
+                        let hover = match self.fit_of(&id, &k) {
+                            Some(f) => format!("{}\n{}", k.description, f.hover()),
+                            None => k.description.clone(),
+                        };
+                        if rec(&format!("kind:{id}"), label).on_hover_text(hover).on_disabled_hover_text(ONLY_ARTICLES_AND_BOOKS).clicked() {
                             picked = Some(id);
                         }
                     }
@@ -493,6 +532,13 @@ impl TexExport {
                 ui.end_row();
             }
         });
+        if let Some(sentence) = self.current_kind().and_then(|k| self.fit_of(&self.kind, k)).and_then(|f| f.too_long()) {
+            rec("too-long", crate::theme::problem(ui, sentence));
+        }
+        let unfilled = self.placeholder_fields();
+        if !unfilled.is_empty() {
+            rec("placeholders", crate::theme::problem(ui, format!("Still a placeholder: {}. It goes into the PDF as it stands; type the value in its box, or in the note's properties.", unfilled.join(", "))));
+        }
         if self.folder {
             rec("folder-kinds", ui.label(muted(&format!("{ONLY_ARTICLES_AND_BOOKS}."))));
         }
@@ -516,7 +562,13 @@ impl TexExport {
         if let (Some(set), Some(kind)) = (self.current_set(), self.current_kind()) {
             if kind.logo && set.logo == LogoStatus::Missing {
                 ui.horizontal_wrapped(|ui| {
-                    rec("logo-warning", crate::theme::problem(ui, "The set's logo is missing: the PDF gets a grey placeholder and is not CI-conformant. Choose the logo in Settings → LaTeX → Template sets."));
+                    rec(
+                        "logo-warning",
+                        crate::theme::problem(
+                            ui,
+                            "The set's logo is missing: the PDF shows a flat grey rectangle where the university's logo goes and is not CI-conformant. Choose the logo in Settings → LaTeX → Template sets → Choose logo…",
+                        ),
+                    );
                     if rec("setup:logo", ui.button("Set up…")).on_hover_text("The guided setup asks for the logo").clicked() {
                         self.setup_requested = Some(Step::Logo);
                     }
@@ -577,11 +629,27 @@ fn compile_job(engine: &Engine, set: &SetInfo, doc: &Arc<Document>, cancel: Arc<
     };
     match sets::compile_with_set(engine, set, "main.tex", &doc.tex, &files, Options { cancel: Some(cancel), fonts: doc.fonts.clone(), progress, ..Options::default() }) {
         Ok(out) => {
-            let warnings = doc.warnings.iter().cloned().chain(out.output.warnings).collect();
+            let mut warnings: Vec<String> = doc.warnings.iter().cloned().chain(out.output.warnings).collect();
+            let too_many = too_many_pages(page_count(&out.output.pdf), doc.max_pages);
+            // a page count that is fine can still hide text below the page (TEX-107)
+            let cut_off = if too_many.is_some() { None } else { text_outside_the_page(glyphs_outside_the_page(&out.output.pdf), doc.max_pages) };
+            warnings.extend(too_many.into_iter().chain(cut_off));
             Ok(Made { pdf: out.output.pdf, placeholder_logo: out.placeholder_logo, warnings })
         }
         Err(e) => Err(Box::new(fail(e))),
     }
+}
+
+/// How many pages a PDF has; none when it cannot be read.
+pub(super) fn page_count(pdf: &[u8]) -> Option<usize> {
+    hayro::hayro_syntax::Pdf::new(pdf.to_vec()).ok().map(|d| d.pages().len())
+}
+
+/// What the export says when a kind of one or a few pages (`max` pages, 0: no limit) came out
+/// longer (TEX-094).
+pub(super) fn too_many_pages(pages: Option<usize>, max: usize) -> Option<String> {
+    let pages = pages.filter(|&n| max > 0 && n > max)?;
+    Some(format!("The PDF has {pages} pages, but this kind has {max}: the note is too long for it. Shorten the note, or choose a kind of several pages."))
 }
 
 /// The `README.txt` of a saved `.tex` (TEX-016): the command that points `TEXINPUTS` at the set's

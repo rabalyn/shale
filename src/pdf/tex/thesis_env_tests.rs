@@ -22,7 +22,7 @@ fn thesis_set_in(language: Language) -> SetInfo {
         "name = \"Book\"\nmapping = \"book\"\nclass = \"scrbook\"\npreamble = [\"\\\\usepackage[{language}]{babel}\"]\n[[fields]]\nkey = \"title\"\ncommand = \"title\"\nrequired = true\n[[fields]]\nkey = \"author\"\ncommand = \"author\"\n",
     )
     .unwrap();
-    let meta = SetMeta { name: "Thesis".into(), version: None, imported_at: "2026-11-25".into(), source: Source::Local { path: "x".into() }, logo_file: None };
+    let meta = SetMeta { name: "Thesis".into(), version: None, imported_at: "2026-11-25".into(), source: Source::Local { path: "x".into() }, logo_file: None, catalogue: None, packages: vec![], accent: None };
     let settings = SetSettings { language, ..SetSettings::default() };
     SetInfo { id: "thesis".into(), dir: std::env::temp_dir().join("shale-thesis-test-set-never-read"), meta, settings, kinds: vec![("book".into(), kind)], problems: vec![], logo: LogoStatus::NotNeeded, department_logo: None }
 }
@@ -262,7 +262,7 @@ fn check_guide_sample(id: &str, pages: &[String], tex: &str) {
     assert!(pages[intro].ends_with('1'), "{id}: chapter 1 is page 1: {}", pages[intro]);
 }
 
-// spec: DEV-054
+// spec: DEV-059
 #[test]
 #[ignore = "needs the container: tests/tex-env/tex-env.sh build"]
 fn tex_env_the_guide_sample_thesis_compiles_with_the_koma_set() {
@@ -284,7 +284,7 @@ fn tex_env_the_guide_sample_thesis_compiles_with_the_koma_set() {
     }
 }
 
-// spec: DEV-054
+// spec: DEV-059
 #[test]
 #[ignore = "needs the container: tests/tex-env/tex-env.sh build"]
 fn tex_env_the_guide_sample_thesis_compiles_with_tuda() {
