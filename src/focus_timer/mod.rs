@@ -11,7 +11,7 @@
 
 pub mod config;
 pub mod machine;
-mod settings;
+pub(crate) mod settings;
 mod store;
 mod ui;
 

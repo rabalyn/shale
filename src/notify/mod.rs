@@ -22,7 +22,17 @@ mod feeds_tests;
 pub(crate) mod mail;
 #[cfg(test)]
 mod mail_tests;
+mod sound;
+#[cfg(test)]
+mod sound_tests;
 mod store;
+mod system;
+#[cfg(target_os = "linux")]
+mod system_linux;
+#[cfg(target_os = "windows")]
+mod system_native;
+#[cfg(test)]
+mod system_tests;
 pub(crate) mod tasks;
 #[cfg(test)]
 mod tests;
@@ -31,10 +41,12 @@ mod ui;
 use crate::app::{ShaleApp, View};
 use eframe::egui;
 use serde::{Deserialize, Serialize};
+pub use sound::{parse_clock, DndConfig, NotifySounds, SourceSound};
 use std::collections::HashMap;
 use std::path::PathBuf;
 use std::time::Duration;
 pub use store::{default_path, Recent};
+pub use system::{SystemMode, SystemNote};
 
 /// How long a key blocks the same item again, and how long an entry of the list is kept (NOTIF-003, NOTIF-022).
 pub const KEEP_SECS: i64 = 30 * 86_400;
@@ -132,8 +144,9 @@ impl Default for SourcePolicy {
     }
 }
 
-/// The settings `notifications` of the settings file (NOTIF-061 to NOTIF-064): one field per source.
-#[derive(Serialize, Deserialize, Clone, Copy, Debug, PartialEq, Eq)]
+/// The settings `notifications` of the settings file (NOTIF-061 to NOTIF-064): one field per source,
+/// the sounds (NOTIF-121) and do not disturb (NOTIF-131).
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
 #[serde(default)]
 pub struct NotifyConfig {
     pub tasks: SourcePolicy,
@@ -141,11 +154,24 @@ pub struct NotifyConfig {
     pub feeds: SourcePolicy,
     pub timer: SourcePolicy,
     pub mail: SourcePolicy,
+    pub sounds: NotifySounds,
+    pub dnd: DndConfig,
+    /// When the operating system is told too (NOTIF-151).
+    pub system: SystemMode,
 }
 
 impl Default for NotifyConfig {
     fn default() -> Self {
-        NotifyConfig { tasks: SourcePolicy::on(0), calendar: SourcePolicy::on(0), feeds: SourcePolicy::on(60), mail: SourcePolicy::on(15), timer: SourcePolicy::on(0) }
+        NotifyConfig {
+            tasks: SourcePolicy::on(0),
+            calendar: SourcePolicy::on(0),
+            feeds: SourcePolicy::on(60),
+            mail: SourcePolicy::on(15),
+            timer: SourcePolicy::on(0),
+            sounds: NotifySounds::default(),
+            dnd: DndConfig::default(),
+            system: SystemMode::default(),
+        }
     }
 }
 
@@ -274,6 +300,19 @@ pub struct Notifier {
     /// What the Feeds source has seen in the feeds it watches.
     pub(crate) feeds_seen: feeds::FeedsSeen,
     clock: Box<dyn Fn() -> i64 + Send>,
+    /// What plays a sound (NOTIF-121); a test puts a recorder here.
+    player: Box<dyn Fn(crate::media::chime::Tone, f32) + Send>,
+    /// When the last sound played (NOTIF-124).
+    last_sound: Option<i64>,
+    /// What tells the system (NOTIF-151); a test puts a recorder here.
+    system: Box<dyn FnMut(SystemNote) + Send>,
+    /// The ids of system notifications that were clicked (NOTIF-153).
+    clicked: std::sync::mpsc::Receiver<u64>,
+    /// Tests: where a click comes from.
+    #[cfg(all(test, any(target_os = "linux", target_os = "windows")))]
+    click_tx: std::sync::mpsc::Sender<u64>,
+    /// The context a click wakes, set by the first frame.
+    wake: std::sync::Arc<std::sync::OnceLock<egui::Context>>,
 }
 
 impl Notifier {
@@ -284,6 +323,11 @@ impl Notifier {
             Some(p) => store::load(p),
             None => (Recent::default(), true, None),
         };
+        let (click_tx, clicked) = std::sync::mpsc::channel();
+        let wake = std::sync::Arc::new(std::sync::OnceLock::new());
+        let tells_system = path.is_some();
+        #[cfg(all(test, any(target_os = "linux", target_os = "windows")))]
+        let test_tx = click_tx.clone();
         let n = Notifier {
             policy: NotifyConfig::default(),
             window_focused: true,
@@ -300,8 +344,33 @@ impl Notifier {
             calendar_seen: Default::default(),
             feeds_seen: Default::default(),
             clock: Box::new(crate::calendar::time::now),
+            // a test never makes a sound
+            player: if cfg!(test) { Box::new(|_, _| {}) } else { Box::new(crate::media::chime::play) },
+            last_sound: None,
+            // a test and a run without a list file (the pictures of the user guide) tell no system
+            system: if cfg!(test) || !tells_system { Box::new(|_| {}) } else { system::real(click_tx, wake.clone(), system::Failures::stderr()) },
+            clicked,
+            #[cfg(all(test, any(target_os = "linux", target_os = "windows")))]
+            click_tx: test_tx,
+            wake,
         };
         (n, problem)
+    }
+
+    /// Lets a click on a system notification wake the interface (NOTIF-153).
+    pub(crate) fn wake_with(&self, ctx: &egui::Context) {
+        self.wake.get_or_init(|| ctx.clone());
+    }
+
+    /// The next system notification that was clicked (NOTIF-153).
+    pub(crate) fn take_click(&self) -> Option<u64> {
+        self.clicked.try_recv().ok()
+    }
+
+    /// Tests: the way a click on a system notification arrives.
+    #[cfg(all(test, any(target_os = "linux", target_os = "windows")))]
+    pub fn clicks(&self) -> system::Clicks {
+        system::Clicks::new(self.click_tx.clone(), self.wake.clone())
     }
 
     /// Tests: the clock the bus reads, so that a quiet time needs no sleeping.
@@ -388,15 +457,25 @@ impl Notifier {
         wait.map(|s| Duration::from_secs(s.max(0) as u64 + 1))
     }
 
-    /// The single delivery step (NOTIF-014): the recent list and the in-app banner. A backend of
-    /// the system plugs in here later, with the same `Notification` and the same privacy rule.
+    /// The single delivery step (NOTIF-014): the recent list always; the in-app banner, the
+    /// source's sound and the system's notification unless do not disturb holds them (NOTIF-122,
+    /// NOTIF-133, NOTIF-137); the system's one only as `notifications.system` and the window's
+    /// focus say (NOTIF-151), with the text of NOTIF-152.
     fn deliver(&mut self, inc: Incoming) {
         let now = self.now();
         let id = self.recent.next_id;
         self.recent.next_id += 1;
         let n = Notification { id, source: inc.source, place: inc.place, who: inc.who, title: inc.title, count: inc.count.max(1), target: inc.target, time: now, read: false };
+        let source = n.source;
+        let note = system::note_of(&n);
         self.recent.entries.push(n);
-        self.banners.push(Banner { id, until: now + BANNER_SECS });
+        if !self.hushed(source) {
+            self.banners.push(Banner { id, until: now + BANNER_SECS });
+            self.ring(source);
+            if self.policy.system.applies(self.window_focused) {
+                (self.system)(note);
+            }
+        }
         self.recent.prune(now);
         self.dirty = true;
     }
@@ -522,14 +601,26 @@ fn showing(app: &ShaleApp, inc: &Incoming) -> bool {
 }
 
 impl ShaleApp {
-    /// Made-up notifications for the pictures of the user guide: `list` opens the list of the bell,
-    /// otherwise the newest one stays as a banner.
-    pub(crate) fn notify_demo(&mut self, list: bool) {
-        let item = |place: &str, title: &str, target: Target| Incoming { source: Source::Tasks, place: Place { account: None, name: place.into() }, who: None, title: Some(title.into()), count: 1, target, keys: Vec::new() };
+    /// Made-up notifications for the pictures of the user guide (a screenshot run only): the view
+    /// `notifications` opens the list of the bell, the others keep one banner (of the calendar, of
+    /// the mail, else the newest).
+    pub(crate) fn notify_demo(&mut self, view: &str) {
+        let item = |source: Source, account: Option<&str>, place: &str, title: &str, target: Target| Incoming {
+            source,
+            place: Place { account: account.map(String::from), name: place.into() },
+            who: None,
+            title: Some(title.into()),
+            count: 1,
+            target,
+            keys: Vec::new(),
+        };
+        let task = |place: &str, title: &str, target: Target| item(Source::Tasks, None, place, title, target);
         let demo = [
-            item("Garden plan", "Order the seeds", Target::NoteLine { rel: "Projects/Garden plan.md".into(), line: 4 }),
-            item("Rust", "Write about ownership", Target::NoteLine { rel: "Rust.md".into(), line: 2 }),
-            Incoming { count: 3, ..item("Tasks", "3 tasks due today, 1 overdue", Target::Tasks) },
+            task("Garden plan", "Order the seeds", Target::NoteLine { rel: "Projects/Garden plan.md".into(), line: 4 }),
+            task("Rust", "Write about ownership", Target::NoteLine { rel: "Rust.md".into(), line: 2 }),
+            item(Source::Calendar, None, "Work", "Team meeting", Target::Calendar),
+            Incoming { count: 5, ..item(Source::Mail, Some("Work"), "INBOX", "5 new mails in INBOX (Work)", Target::MailFolder { account: "work".into(), folder: "INBOX".into() }) },
+            Incoming { count: 3, ..task("Tasks", "3 tasks due today, 1 overdue", Target::Tasks) },
         ];
         for d in demo {
             self.notify.post(d, false);
@@ -537,11 +628,33 @@ impl ShaleApp {
         if let Some(id) = self.notify.entries().last().map(|e| e.id) {
             self.notify.mark_read(id);
         }
-        if list {
+        // the banner of a view of a single source is its newest entry, else the very newest
+        let banner_source = match view {
+            "notification-calendar" => Some(Source::Calendar),
+            "notification-mail" => Some(Source::Mail),
+            _ => None,
+        };
+        if view == "notifications" || view == "notification-dnd" {
+            if view == "notification-dnd" {
+                // do not disturb is on: the bell has its mark and the box in the list is ticked (NOTIF-134)
+                self.cfg.notifications.dnd.manual = true;
+                self.notify.policy.dnd.manual = true;
+            }
             self.notify.banners.clear();
             self.notify.popup_open = true;
-        } else if let Some(newest) = self.notify.banners.pop() {
-            self.notify.banners = vec![newest];
+        } else {
+            let id = banner_source.and_then(|s| self.notify.entries().find(|e| e.source == s).map(|e| e.id)).or_else(|| self.notify.banners.last().map(|b| b.id));
+            self.notify.banners.retain(|b| Some(b.id) == id);
+        }
+    }
+
+    /// A click on a system notification brings the window forward and opens the item like a click on
+    /// its banner (NOTIF-153).
+    pub(crate) fn notify_clicks(&mut self, ctx: &egui::Context) {
+        while let Some(id) = self.notify.take_click() {
+            ctx.send_viewport_cmd(egui::ViewportCommand::Minimized(false));
+            ctx.send_viewport_cmd(egui::ViewportCommand::Focus);
+            self.notify_open(id);
         }
     }
 
@@ -554,8 +667,10 @@ impl ShaleApp {
     /// Once per frame: the settings and the window's focus go to the bus, the sources look for
     /// something new, held items are released, and the banners are drawn.
     pub(crate) fn notify_tick(&mut self, ctx: &egui::Context) {
-        self.notify.policy = self.cfg.notifications;
+        self.notify.policy.clone_from(&self.cfg.notifications);
         self.notify.window_focused = ctx.input(|i| i.focused);
+        self.notify.wake_with(ctx);
+        self.notify_clicks(ctx);
         self.tasks_notify_tick();
         self.feeds_notify_tick();
         if let Some(sleep) = self.calendar_notify_check(self.notify.now()) {

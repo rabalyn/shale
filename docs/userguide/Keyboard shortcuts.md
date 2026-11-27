@@ -103,6 +103,7 @@ Text editing keys and vim keys are fixed.
 | Ctrl+Shift+N | Notifications: open the newest unread one (`global.notify_open_newest`) |
 | Ctrl+Shift+X | Notifications: open the next unread one, and round again (`global.notify_next`) |
 | Ctrl+Shift+R | Notifications: dismiss all, the banners go and every notification is read (`global.notify_dismiss_all`) |
+| Ctrl+Shift+A | Notifications: switch do not disturb on or off (`global.notify_dnd`) |
 | Ctrl+6 | Alternate view, in every view (also mail and drawings, where Space is taken): swap with the view this tab showed just before; again: back |
 | Space Tab | Vim-style editing, normal mode (not in the mail view, where Ctrl+6 does it): back to the view this tab showed just before (note, calendar, Feeds, …); again: forward to this one |
 | Space … | A started key sequence (e.g. `Space f`) shows in the status bar and is dropped after 1.5 s without a key |

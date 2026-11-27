@@ -59,6 +59,7 @@ pub const SHORT: &[(&str, &str)] = &[
     ("global.notify_open_newest", "Newest notification"),
     ("global.notify_next", "Next notification"),
     ("global.notify_dismiss_all", "Dismiss notifications"),
+    ("global.notify_dnd", "Do not disturb"),
     ("board.card_next_lane", "Card to next lane"),
     ("board.card_prev_lane", "Card to prev lane"),
     ("search.filter_form", "Filter form"),

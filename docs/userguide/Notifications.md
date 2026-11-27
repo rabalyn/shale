@@ -34,8 +34,49 @@ message says, and Shale never writes a message's text, a post's text or decrypte
 | `Ctrl+Shift+N` | open the newest unread notification |
 | `Ctrl+Shift+X` | open the next unread one, from the newest to older ones and round again |
 | `Ctrl+Shift+R` | dismiss all: the banners go and every notification is read |
+| `Ctrl+Shift+A` | switch do not disturb on or off |
 
 They can be changed in Settings → Keybindings ([[Keyboard shortcuts]]).
+
+# Sounds
+
+A source can play a sound with each notification that is shown: Settings → Notifications → **Sounds** has a row
+for tasks, calendar reminders, feeds and mail with **No sound**, **Chime** or **Audio file** (Browse…, the same
+formats as the [[Focus timer]]), a volume and **Play** to hear it. Only calendar reminders chime by default. A
+bundle ("5 new mails") is one sound, and a notification that is dropped (the source is off, you have seen it
+before, you are looking at it) makes none. Never more than one sound plays within 3 seconds. The focus timer has
+no sound here: it plays its own, set in its settings.
+
+# System notifications
+
+Besides the banner, a notification can also show in the notification service of your system, so that you see it
+while another program is in front. Settings → Notifications → **System notifications** chooses: **Off**, **When
+Shale is in the background** (the default: only while Shale's window does not have the focus, so you are not told
+twice), or **Always**. It shows the source ("New mail"), the place and, below it, the sender and the title,
+never what a message says. It makes no sound of its own (the source's sound, if any, is the one), and **Do not
+disturb** holds it too. A click on it brings Shale forward and opens the item, like a click on the banner.
+
+- **Linux**: the freedesktop notification service of your desktop (GNOME, KDE, dunst, mako, ...). A click is
+  reported by the service; some of them only show the notification and do not report it. Without a service Shale
+  writes one line to its log and keeps showing the banner.
+- **Windows**: a toast. For now it carries the identity of Windows PowerShell and not Shale's icon, until Shale's
+  installer registers its own. Not yet tried on a real system.
+- **macOS**: not yet. Notifications show in Shale (the banner and the bell) only; Shale writes one line to its log.
+
+If a click or a notification does not work on Windows, or you want it on macOS, see #811.
+
+# Do not disturb
+
+Tick **Do not disturb** at the top of the bell's list, press `Ctrl+Shift+A`, or set times in Settings →
+Notifications → **Do not disturb** (for example every day from 22:00 to 07:00, local time; a window may cross midnight).
+While it is on, new notifications are only **listed** in the bell, unread: no banner and no sound, and the bell shows
+a small red mark.
+
+![[notification-dnd.png]]
+
+Switching it off brings back banners and sounds for what comes next; what was listed stays unread
+until you read it. **Calendar reminders break through** lets reminders ring anyway. The sounds of the focus timer
+are not touched.
 
 # Tasks due
 
@@ -44,6 +85,8 @@ When a vault is opened, and when the day changes, every open task whose due date
 several as one: "3 tasks due today, 1 overdue". A task is notified once a day. The day is your local day.
 
 # Calendar reminders
+
+![[notification-calendar.png]]
 
 Every event with a reminder (set in the event dialog, see [[Calendar]]) notifies at its start minus the reminder:
 a reminder of 15 minutes before an event at 10:00 rings at 9:45. The notification names the event's title and the
@@ -54,6 +97,8 @@ does not ring at the old time. While the Calendar is the open tab of the focused
 because you see the event there. Reminders reach from 7 days before an event to 2 days after its start.
 
 # New mail
+
+![[notification-mail.png]]
 
 An unread message that arrives while Shale runs makes a notification: "Anna Meier: Lunch?" in **INBOX (Work)**.
 It is found by the regular sync ([[Mail]]: every 10 minutes by default) and by the watch of the folders
@@ -66,11 +111,13 @@ folder list (Mail → Accounts…, after the first sync or **Test connection**).
 
 # Settings → Notifications
 
+![[settings-notifications.png]]
+
 For each source: a box to switch it off, and **at most every N minutes**. With 0 every item is notified at
 once. With a number the first item comes at once; items that arrive in the quiet time are held, and when it is over
 the items of one place become one notification ("5 tasks due in Tasks"). An item that was notified before
 is not notified again, and nothing is notified for a place that is open in the active tab of the focused window
-(the task list is open: no ping about tasks).
+(the task list is open: no ping about tasks). **System notifications** (see above) has its own list there.
 
 # Focus timer
 

@@ -332,7 +332,7 @@ The user guide's [glossary](docs/userguide/Glossary.md) lists every feature from
 | Ctrl+N | New note |
 | Ctrl+O | Quick switcher (find or create a note) |
 | Ctrl+E | Switch between editing and reading view |
-| Ctrl+Shift+N / Ctrl+Shift+X / Ctrl+Shift+R | Notifications: open the newest unread one / the next unread one (cycles) / dismiss all |
+| Ctrl+Shift+N / Ctrl+Shift+X / Ctrl+Shift+R / Ctrl+Shift+A | Notifications: open the newest unread one / the next unread one (cycles) / dismiss all / do not disturb on or off |
 | Ctrl+Shift+F | Search notes, mail and posts |
 | Ctrl+H / Ctrl+L | Keyboard one place left / right: through the split panes in screen order, left of the first pane into the left sidebar, from there into the first pane (macOS: Cmd+Shift+H / Cmd+Shift+L, because Cmd+H hides the app) |
 | Ctrl+PageUp / Ctrl+PageDown, Ctrl+Shift+Tab / Ctrl+Tab | Previous / next tab of the focused pane in the order of the tab bar (from the last tab on to the first), wherever the keyboard is (macOS: Cmd+Opt+← / Cmd+Opt+→ only, Cmd+Tab is the system's) |
