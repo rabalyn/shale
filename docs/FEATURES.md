@@ -1402,6 +1402,20 @@ key or a passphrase, never looks a key up on the network by itself, and tells yo
   browser), **replies** with the quoted message, "(edited)", "Message deleted", reactions with their
   counts (who reacted on hover), emotes, notices, short lines for joins and room changes, and
   "Unable to decrypt" with the reason. Scrolling to the top loads older messages (CHAT-102, CHAT-106).
+- **Verify this device** (CHAT-300 to CHAT-311): under each account in Settings → Matrix and in a banner above a room: the
+  state of the device and of the key backup, the account's devices, **Use another device** (the seven pictures of a SAS
+  comparison with their names; a request of another device pops up to accept or decline) and **Enter recovery key or
+  passphrase** (a masked field; the key is used once and never stored; a wrong one is told in words). The keys of old
+  messages come down from the backup with their progress and the open rooms decrypt by themselves; a message that
+  cannot be read says why (sent before this device was added, key held back, no backup, sent before you joined) with a
+  button where something helps. Nothing is created or reset on the server (no cross-signing, secret storage or backup),
+  and no QR code is offered.
+
+  ![A device that is not verified: the comparison of seven pictures](userguide/z_media/screenshots/chat-verify.png)
+
+  ![The recovery key in a masked field](userguide/z_media/screenshots/chat-recovery.png)
+
+  ![A request of another device pops up](userguide/z_media/screenshots/chat-incoming.png)
 - A message that starts a **thread** says how many replies it has; a click opens the thread beside
   the room, **Close** shuts it (CHAT-108).
 - **Pictures** appear in the message when they have arrived. **Files** show name and size and are

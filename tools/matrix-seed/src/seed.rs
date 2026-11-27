@@ -165,6 +165,9 @@ async fn dm_room(a: &Who, b: &Who) -> Result<RoomEntry> {
     let joined = join_all(&ra, &[b]).await?;
     let rb = &joined[0];
     settle(&[a.client(), b.client()]).await?;
+    // the `is_direct` of the create request only marks the invitation: each side lists the room in its own `m.direct`
+    ra.set_is_direct(true).await.context("marking the direct chat in alice's m.direct")?;
+    rb.set_is_direct(true).await.context("marking the direct chat in bob's m.direct")?;
     let mut e = entry(&ra, None, None, true, &[ALICE, BOB]);
     let first = say(&ra, ALICE, &mut e, "dm-1", "text", RoomMessageEventContent::text_plain("Hi bob, this is the seeded direct chat."), "Hi bob, this is the seeded direct chat.").await?;
     say(rb, BOB, &mut e, "dm-2", "html", RoomMessageEventContent::text_html("Hi alice, **bold** reply", "<p>Hi alice, <strong>bold</strong> reply</p>"), "Hi alice, **bold** reply").await?;
@@ -177,7 +180,11 @@ async fn space_rooms(a: &Who, b: &Who, c: &Who, server_name: &str) -> Result<BTr
     let space = new_room(a, sname, stopic, &[b, c], RoomPreset::PrivateChat, false, true).await?;
     join_all(&space, &[b, c]).await?;
     let mut out = BTreeMap::new();
-    out.insert("space".to_string(), entry(&space, Some(sname), Some(stopic), false, &[ALICE, BOB, CAROL]));
+    // the server decides (a private room is encrypted by default on this stack): the manifest says what the SDK says
+    let encrypted = space.latest_encryption_state().await.context("asking whether the space is encrypted")?.is_encrypted();
+    let mut space_entry = entry(&space, Some(sname), Some(stopic), encrypted, &[ALICE, BOB, CAROL]);
+    space_entry.notes.insert("space_encryption".into(), "read from the server after creation (not set by the seeder)".into());
+    out.insert("space".to_string(), space_entry);
 
     for (key, name, topic, who_first) in [("space_child_1", "Seed: Space child 1", "First child room of the seeded space", ALICE), ("space_child_2", "Seed: Space child 2", "Second child room of the seeded space", BOB)] {
         let ra = new_room(a, name, topic, &[b, c], RoomPreset::PrivateChat, false, false).await?;

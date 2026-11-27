@@ -35,8 +35,36 @@ marks, no typing notice). Messages can be saved into the vault as notes
 
 The first account puts the Chat icon in the ribbon; like Mail and Feeds it can be placed in the
 right sidebar (see [[Window layout]]), where it is a compact list of accounts, spaces and rooms.
-Messages in encrypted rooms from before this device existed cannot be read yet and say so ("Unable
-to decrypt: …"); reading them with the recovery key is the next step of Chat.
+Messages in encrypted rooms from before this device existed cannot be read until the device is
+verified (see **Verify this device** below).
+
+# Verify this device
+
+![[chat-verify.png]]
+
+A new device cannot read the encrypted messages that were sent before it existed. Under each account
+in **Settings → Matrix**, and in a banner above a room, Shale says whether **this device is verified**
+and whether the **key backup** is on, and offers two ways:
+
+- **Use another device**: another device that is signed in to the same account shows a request; accept
+  it there. Both devices show **seven pictures with their names**. If they are the same, in the same
+  order, click **They match** (otherwise **They do not match**, which stops everything and warns you).
+  A request that another device of yours makes pops up in Shale the same way: **Accept** or **Decline**.
+- **Enter recovery key or passphrase**: the key (letters and numbers in groups of four) or the
+  passphrase you saved when you set up the key backup. The field is masked and paste works. Shale uses
+  it once and does not keep it. A wrong key says so and changes nothing.
+
+![[chat-recovery.png]]
+
+With the key the device is verified, the keys of the older messages come down from the key backup (the
+settings show "restoring the keys of older messages… n of m rooms") and the messages in an open room turn
+into text by themselves. A message that still cannot be read says why, with a button where something
+helps: "this message was sent before this device was added" (enter the recovery key), "the sender did not
+share the key because this device is not verified" (verify), "the account has no key backup, so its key is
+gone", "sent before you joined the room". **Your devices** lists the account's devices and which are verified.
+
+Shale never creates or resets anything in this step: an account without a recovery key or a key backup is
+told so; set them up in another Matrix client. A QR code is not offered, the pictures do the same.
 
 # Rooms and messages
 
@@ -53,7 +81,8 @@ to decrypt: …"); reading them with the recovery key is the next step of Chat.
   and **/** jumps to it while you are not typing somewhere else. The Chat pane in the sidebar has the same
   field; a click there opens the room in the chat view.
 - The header shows the room, its topic, whether the connection is up to date, and what the device
-  still needs to read old encrypted messages.
+  still needs to read old encrypted messages. The room list shows the beginning of each room's last
+  message ("Encrypted message" while it cannot be read).
 - Each message shows who wrote it and when. Replies quote the message they answer, an edited message
   says "(edited)", a deleted one says "Message deleted", reactions show their counts, and a message
   that cannot be read says why ("Unable to decrypt: …"). Scroll to the top for older messages.
