@@ -33,6 +33,8 @@ mod clip_tests;
 #[cfg(test)]
 mod convert_tests;
 #[cfg(test)]
+mod extension_tests;
+#[cfg(test)]
 mod host_tests;
 #[cfg(test)]
 mod import_tests;

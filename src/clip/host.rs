@@ -15,8 +15,9 @@ use std::path::PathBuf;
 const FLAG: &str = "--native-host";
 
 /// The fixed ID of the extension in Chromium browsers; the origin the browser passes is
-/// `chrome-extension://<id>/` (CLIP-002). The extension (#616) takes its ID from the same key.
-pub const CHROMIUM_EXTENSION_ID: &str = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
+/// `chrome-extension://<id>/` (CLIP-002). It is the ID that Chromium derives from the `key` of `extension/manifest.json`
+/// (the SHA-256 of the key, 16 bytes, written with the letters a to p), fixed since #616; a test checks the two agree.
+pub const CHROMIUM_EXTENSION_ID: &str = "gnledefjkhlpbppbhegggahkpcmopolp";
 
 /// The fixed ID of the extension in Firefox (`browser_specific_settings.gecko.id`), the second argument Firefox
 /// passes (CLIP-002).

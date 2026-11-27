@@ -128,8 +128,8 @@ fn clip_002_only_the_fixed_extension_id_is_a_caller() {
     for wrong in [
         &[][..],
         &["chrome-extension://bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb/"],
-        &["chrome-extension://aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"],
-        &["chrome-extension://aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa/x"],
+        &["chrome-extension://gnledefjkhlpbppbhegggahkpcmopolp"],
+        &["chrome-extension://gnledefjkhlpbppbhegggahkpcmopolp/x"],
         &["moz-extension://aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa/"],
         &["--native-host"],
         &["something"],
