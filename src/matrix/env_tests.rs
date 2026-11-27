@@ -853,6 +853,7 @@ impl Helper {
         std::thread::spawn(move || {
             use std::io::BufRead;
             for line in std::io::BufReader::new(out).lines().map_while(Result::ok) {
+                eprintln!("helper: {line}");
                 if tx.send(line).is_err() {
                     break;
                 }
@@ -899,65 +900,146 @@ fn symbols(emoji: &[crate::chat::trust::Emoji]) -> String {
     emoji.iter().map(|e| e.symbol.as_str()).collect::<Vec<_>>().join(" ")
 }
 
-// spec: CHAT-301, CHAT-302, CHAT-303, CHAT-304, CHAT-300, CHAT-322
-#[test]
-#[ignore = "needs the Matrix test stack on the homelab (src/matrix/env_tests.rs)"]
-fn matrix_env_trust_a_new_device_is_verified_with_the_seeding_device_by_comparing_seven_pictures() {
-    use crate::chat::trust::{TrustCmd, Verify};
-    use crate::chat::TrustState;
-    let Some(stack) = Stack::up() else { return };
-    let Some(seed) = seed_manifest() else { return };
-    let Some(tool) = seed_tool() else { return };
-    // the seeding device answers in the background, and says READY when it listens
-    let responder = Helper::spawn(&tool, &["verify-responder", "--user", "alice", "--timeout-secs", "600"]);
-    responder.wait_for("READY", Duration::from_secs(180));
-    let dir = TestDir::new("matrix-env-trust-sas");
+/// A new device of alice, signed in and syncing, that is not verified; and the seeding tool with the other device's id.
+struct NewDevice {
+    signed: Signed,
+    alice: AccountInfo,
+    w: Watch,
+    seeding: String,
+    tool: std::path::PathBuf,
+    _dir: TestDir,
+    _stack: Stack,
+}
+
+/// Sign a new device of alice in (nothing else: the seeding device is started by the test, in the mode it needs).
+fn new_device_of_alice(tag: &str) -> Option<NewDevice> {
+    let stack = Stack::up()?;
+    let seed = seed_manifest()?;
+    let tool = seed_tool()?;
+    let dir = TestDir::new(tag);
     let mut signed = Signed::open(&dir);
     let alice = stack.sign_in(&mut signed, &stack.env.alice, None, false);
     signed.window.handle.send(Command::ChatStart { account: alice.id.clone() });
     let mut w = Watch::default();
     signed.watch(&mut w, "the connection", |w| w.syncing());
-    assert_eq!(w.info.as_ref().map(|i| i.trust), Some(TrustState::Unverified));
-    // the devices of the account: this one is not verified, the seeding one is
-    signed.trust(&alice.id, TrustCmd::ListDevices);
+    assert_eq!(w.info.as_ref().map(|i| i.trust), Some(crate::chat::TrustState::Unverified));
     let seeding = seed["users"]["alice"]["device_id"].as_str().unwrap().to_string();
-    signed.watch(&mut w, "the devices", |w| w.devices.iter().any(|d| d.id == seeding));
+    Some(NewDevice { signed, alice, w, seeding, tool, _dir: dir, _stack: stack })
+}
+
+impl NewDevice {
+    fn trust(&self, cmd: crate::chat::trust::TrustCmd) {
+        self.signed.trust(&self.alice.id, cmd);
+    }
+
+    /// The pictures this device shows, once they are there.
+    fn pictures(&mut self) -> Vec<crate::chat::trust::Emoji> {
+        use crate::chat::trust::Verify;
+        self.signed.watch(&mut self.w, "the pictures", |w| matches!(w.verifies.last(), Some(Verify::Emoji { .. })));
+        let Some(Verify::Emoji { emoji, .. }) = self.w.verifies.last().cloned() else { unreachable!() };
+        assert_eq!(emoji.len(), 7);
+        assert!(emoji.iter().all(|e| !e.symbol.is_empty() && !e.name.is_empty()), "{emoji:?}");
+        emoji
+    }
+
+    /// Compare the pictures with the other device's line, confirm, and see the end (Done) and the verified devices.
+    fn compare_and_finish(&mut self, other: &Helper, emoji: &[crate::chat::trust::Emoji]) {
+        use crate::chat::trust::{TrustCmd, Verify};
+        use crate::chat::TrustState;
+        let theirs = other.wait_for("EMOJI", Duration::from_secs(60));
+        assert!(theirs.ends_with(&symbols(emoji)), "the pictures differ: here {:?}, there {theirs:?}", symbols(emoji));
+        self.trust(TrustCmd::Confirm);
+        self.signed.watch(&mut self.w, "the end of the verification", |w| w.verifies.last().is_some_and(Verify::finished));
+        assert_eq!(self.w.verifies.last(), Some(&Verify::Done), "{:?}", self.w.verifies);
+        other.wait_for("DONE", Duration::from_secs(60));
+        let seeding = self.seeding.clone();
+        self.signed.watch(&mut self.w, "a verified device", |w| w.info.as_ref().is_some_and(|i| i.trust != TrustState::Unverified));
+        self.signed.watch(&mut self.w, "the device list after it", |w| w.devices.iter().any(|d| d.this && d.verified) && w.devices.iter().any(|d| d.id == seeding));
+        // verified by the other device; the keys of the old messages follow from the secrets that device shares or from the
+        // recovery key, so the state is Verified, or NeedsRecoveryKey for as long as they are missing (CHAT-302)
+        assert!(matches!(self.w.info.as_ref().map(|i| i.trust), Some(TrustState::Verified | TrustState::NeedsRecoveryKey)), "{:?}", self.w.info);
+    }
+}
+
+// spec: CHAT-301, CHAT-302, CHAT-303, CHAT-304, CHAT-300, CHAT-322
+#[test]
+#[ignore = "needs the Matrix test stack on the homelab (src/matrix/env_tests.rs)"]
+fn matrix_env_trust_a_new_device_is_verified_with_the_seeding_device_by_comparing_seven_pictures() {
+    use crate::chat::trust::TrustCmd;
+    // the seeding device answers in the background, starts the comparison itself, and says READY when it listens
+    let Some(mut d) = new_device_of_alice("matrix-env-trust-sas") else { return };
+    let responder = Helper::spawn(&d.tool, &["verify-responder", "--user", "alice", "--timeout-secs", "600", "--mode", "start"]);
+    responder.wait_for("READY", Duration::from_secs(180));
+    // the devices of the account: this one is not verified, the seeding one is
+    d.trust(TrustCmd::ListDevices);
+    let seeding = d.seeding.clone();
+    d.signed.watch(&mut d.w, "the devices", |w| w.devices.iter().any(|x| x.id == seeding));
     // an unverified device cannot vouch for anything: neither it nor the seeding device shows as verified from here
-    assert!(w.devices.iter().any(|d| d.this && d.id == alice.device_id && !d.verified), "{:?}", w.devices);
-    assert!(w.devices.iter().any(|d| d.id == seeding && !d.this), "{:?}", w.devices);
+    assert!(d.w.devices.iter().any(|x| x.this && x.id == d.alice.device_id && !x.verified), "{:?}", d.w.devices);
+    assert!(d.w.devices.iter().any(|x| x.id == seeding && !x.this), "{:?}", d.w.devices);
 
     // this device asks; the seven pictures are the same on both devices (compared here, as a person would)
-    signed.trust(&alice.id, TrustCmd::Request { device: None });
-    signed.watch(&mut w, "the pictures", |w| matches!(w.verifies.last(), Some(Verify::Emoji { .. })));
-    let Some(Verify::Emoji { emoji, device }) = w.verifies.last().cloned() else { unreachable!() };
-    assert_eq!(emoji.len(), 7);
-    assert!(emoji.iter().all(|e| !e.symbol.is_empty() && !e.name.is_empty()), "{emoji:?}");
+    d.trust(TrustCmd::Request { device: None });
+    let emoji = d.pictures();
+    let crate::chat::trust::Verify::Emoji { device, .. } = d.w.verifies.last().cloned().unwrap() else { unreachable!() };
     assert!(device.contains(&seeding), "{device}");
-    let theirs = responder.wait_for("EMOJI", Duration::from_secs(60));
-    assert!(theirs.ends_with(&symbols(&emoji)), "the pictures differ: here {:?}, there {theirs:?}", symbols(&emoji));
-    signed.trust(&alice.id, TrustCmd::Confirm);
-    signed.watch(&mut w, "the end of the verification", |w| w.verifies.last().is_some_and(Verify::finished));
-    assert_eq!(w.verifies.last(), Some(&Verify::Done), "{:?}", w.verifies);
-    responder.wait_for("DONE", Duration::from_secs(60));
-    signed.watch(&mut w, "a verified device", |w| w.info.as_ref().is_some_and(|i| i.trust != TrustState::Unverified));
-    signed.watch(&mut w, "the device list after it", |w| w.devices.iter().any(|d| d.this && d.verified) && w.devices.iter().any(|d| d.id == seeding && d.verified));
-    eprintln!("trust after the comparison: {:?}", w.info.as_ref().map(|i| (i.trust, i.backup)));
-    // verified by the other device; the keys of the old messages follow from the secrets that device shares or from the
-    // recovery key, so the state is Verified, or NeedsRecoveryKey for as long as they are missing (CHAT-302)
-    assert!(matches!(w.info.as_ref().map(|i| i.trust), Some(TrustState::Verified | TrustState::NeedsRecoveryKey)), "{:?}", w.info);
-    drop(responder);
+    d.compare_and_finish(&responder, &emoji);
+    let id = d.alice.id.clone();
+    d.signed.sign_out(&id);
+}
 
-    // the other way round: a new device of alice's asks this one (CHAT-303); this one accepts and compares
-    let asker = Helper::spawn(&tool, &["verify-request", "--user", "alice"]);
-    signed.watch(&mut w, "the request of another device", |w| matches!(w.verifies.last(), Some(Verify::Incoming { .. })));
-    signed.trust(&alice.id, TrustCmd::Accept);
-    signed.watch(&mut w, "the pictures of the other device", |w| matches!(w.verifies.last(), Some(Verify::Emoji { .. })));
-    let Some(Verify::Emoji { emoji, .. }) = w.verifies.last().cloned() else { unreachable!() };
-    let theirs = asker.wait_for("EMOJI", Duration::from_secs(60));
-    assert!(theirs.ends_with(&symbols(&emoji)), "the pictures differ: here {:?}, there {theirs:?}", symbols(&emoji));
-    signed.trust(&alice.id, TrustCmd::Confirm);
-    signed.watch(&mut w, "the end of the second verification", |w| w.verifies.last().is_some_and(Verify::finished));
-    assert_eq!(w.verifies.last(), Some(&Verify::Done), "{:?}", w.verifies);
-    asker.wait_for("DONE", Duration::from_secs(60));
-    signed.sign_out(&alice.id);
+// #803: the other device (Element X) accepts with SAS and the QR methods and starts nothing: this device starts the comparison
+// spec: CHAT-302, CHAT-312, CHAT-322
+#[test]
+#[ignore = "needs the Matrix test stack on the homelab (src/matrix/env_tests.rs)"]
+fn matrix_env_trust_a_device_that_only_accepts_the_request_is_asked_to_compare_by_this_one() {
+    use crate::chat::trust::TrustCmd;
+    let Some(mut d) = new_device_of_alice("matrix-env-trust-accept-only") else { return };
+    let responder = Helper::spawn(&d.tool, &["verify-responder", "--user", "alice", "--timeout-secs", "600", "--mode", "accept-only"]);
+    responder.wait_for("READY", Duration::from_secs(180));
+    d.trust(TrustCmd::Request { device: None });
+    let emoji = d.pictures();
+    d.compare_and_finish(&responder, &emoji);
+    let id = d.alice.id.clone();
+    d.signed.sign_out(&id);
+}
+
+// the other way round: a new device of alice's asks this one (CHAT-303), says it can show and scan QR codes and waits for
+// this one to start the comparison (#803); this one accepts and compares
+// spec: CHAT-303, CHAT-312, CHAT-322
+#[test]
+#[ignore = "needs the Matrix test stack on the homelab (src/matrix/env_tests.rs)"]
+fn matrix_env_trust_a_request_of_another_device_is_accepted_and_the_comparison_started_by_this_one() {
+    use crate::chat::trust::{TrustCmd, Verify};
+    let Some(key) = alice_recovery_key() else { return };
+    let Some(mut d) = new_device_of_alice("matrix-env-trust-incoming") else { return };
+    // a device that is verified already, as a laptop is that a phone asks
+    d.trust(TrustCmd::Recover(key));
+    d.signed.watch(&mut d.w, "the recovery", |w| w.recovers.last() == Some(&crate::chat::trust::Recover::Done));
+    let asker = Helper::spawn(&d.tool, &["verify-request", "--user", "alice", "--mode", "accept-only", "--delay-secs", "20"]);
+    d.signed.watch(&mut d.w, "the request of another device", |w| matches!(w.verifies.last(), Some(Verify::Incoming { .. })));
+    d.trust(TrustCmd::Accept);
+    let emoji = d.pictures();
+    d.compare_and_finish(&asker, &emoji);
+    let id = d.alice.id.clone();
+    d.signed.sign_out(&id);
+}
+
+// spec: CHAT-302, CHAT-312, CHAT-322
+#[test]
+#[ignore = "needs the Matrix test stack on the homelab (src/matrix/env_tests.rs)"]
+fn matrix_env_trust_a_cancel_after_the_request_is_ready_stops_the_other_device_too() {
+    use crate::chat::trust::{TrustCmd, Verify};
+    let Some(mut d) = new_device_of_alice("matrix-env-trust-cancel") else { return };
+    let responder = Helper::spawn(&d.tool, &["verify-responder", "--user", "alice", "--timeout-secs", "600", "--mode", "accept-only"]);
+    responder.wait_for("READY", Duration::from_secs(180));
+    d.trust(TrustCmd::Request { device: None });
+    responder.wait_for("ready, waiting", Duration::from_secs(60));
+    d.trust(TrustCmd::Cancel);
+    d.signed.watch(&mut d.w, "the end of the verification", |w| w.verifies.last().is_some_and(Verify::finished));
+    assert!(matches!(d.w.verifies.last(), Some(Verify::Cancelled { reason }) if reason.contains("you cancelled it")), "{:?}", d.w.verifies);
+    let theirs = responder.wait_for("CANCELLED", Duration::from_secs(60));
+    assert!(!theirs.is_empty());
+    let id = d.alice.id.clone();
+    d.signed.sign_out(&id);
 }
