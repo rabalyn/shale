@@ -200,7 +200,7 @@ fn query_032_an_error_of_the_lines_is_in_the_frame_and_the_rest_of_the_note_is_d
     assert!(!w.painted("Task One"));
 }
 
-// spec: QUERY-032
+// spec: QUERY-032, QUERY-050
 #[test]
 fn query_032_a_block_of_a_board_lane_follows_the_lane_and_a_missing_one_says_so() {
     let board = "---\ntype: board\n---\n# Sprint\n\n## Doing\nquery: status:doing\nsort: title desc\n\n## Finished\nquery: status:done\n";
