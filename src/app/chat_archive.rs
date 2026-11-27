@@ -266,7 +266,7 @@ impl ShaleApp {
                 continue;
             };
             let (name, day, wake) = (w.name.clone(), save::day_of(&event), ctx.clone());
-            let rx = crate::jobs::spawn(move || crate::media::save_bytes(&root, &name, &bytes, day).map_err(|e| e.to_string()), move || wake.request_repaint());
+            let rx = crate::jobs::spawn(move || crate::media::save_bytes_reusing(&root, &name, &bytes, day).map(|r| r.0).map_err(|e| e.to_string()), move || wake.request_repaint());
             self.chat.archive.files.begin_write(&w, rx);
             break;
         }

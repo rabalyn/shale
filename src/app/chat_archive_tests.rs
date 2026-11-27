@@ -460,6 +460,24 @@ fn chat_420_without_the_consent_nothing_is_fetched_and_withdrawing_it_empties_th
     assert_eq!(s.app.chat.archive.files.status_of(&chat, "$x"), None);
 }
 
+// spec: CHAT-425
+#[test]
+fn chat_425_a_file_an_interrupted_save_left_behind_is_linked_and_not_written_again() {
+    let mut s = setup("chat-files-orphan");
+    let dir = s.app.vault.as_ref().unwrap().root.join("z_media").join("2027").join("01");
+    std::fs::create_dir_all(&dir).unwrap();
+    // the report of an earlier run that died before it linked it, and another file of the picture's name
+    std::fs::write(dir.join("270114_report.pdf"), b"%PDF-1.4 a made-up report").unwrap();
+    std::fs::write(dir.join("270114_build-graph.png"), b"not the picture").unwrap();
+    s.archive_with_files();
+    let text = s.month_note();
+    assert!(text.contains("270114_report.pdf]]"), "the orphan is linked: {text}");
+    assert!(text.contains("270114_build-graph 1.png]]"), "a different file of the name gets a number: {text}");
+    let names: Vec<String> = s.media().iter().filter_map(|p| p.file_name().map(|n| n.to_string_lossy().into_owned())).collect();
+    assert_eq!(names.len(), 3, "{names:?}");
+    assert!(!names.iter().any(|n| n.contains("report 1")), "{names:?}");
+}
+
 // spec: CHAT-420, CHAT-407
 #[test]
 fn chat_420_the_limit_is_per_file_and_a_larger_file_can_still_be_saved_by_hand() {
