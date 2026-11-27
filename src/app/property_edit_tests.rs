@@ -23,8 +23,12 @@ struct W {
 
 impl W {
     fn new(tag: &str, extra: &[(&str, &str)]) -> W {
+        W::with(tag, &text_of(OLD), extra)
+    }
+
+    fn with(tag: &str, note: &str, extra: &[(&str, &str)]) -> W {
         let root = test_dir::TestDir::new(&format!("prop-edit-{tag}"));
-        std::fs::write(root.join(NOTE), text_of(OLD)).unwrap();
+        std::fs::write(root.join(NOTE), note).unwrap();
         for (name, text) in extra {
             std::fs::write(root.join(name), text).unwrap();
         }
@@ -209,4 +213,48 @@ fn edit_180_a_note_with_an_open_conflict_or_that_could_not_be_read_is_not_writte
     w.app.notes.get_mut(Path::new(NOTE)).unwrap().unreadable = None;
     w.app.set_property(Path::new(NOTE), "done", &Value::Checkbox(false));
     assert_eq!(w.text(), text_of(OLD), "the same value writes nothing");
+}
+
+fn dates() -> String {
+    format!("---\ncreated: {OLD}\nmodified: {OLD}\ndue: 2026-11-12\nat: 2026-11-12T14:30\nwhen: 12.11.2026\n---\n\nBody\n")
+}
+
+// spec: EDIT-181
+#[test]
+fn edit_181_a_date_is_typed_as_iso_or_picked_from_the_month_and_a_time_is_its_own_field() {
+    let mut w = W::with("dates", &dates(), &[]);
+    w.click_text("Edit");
+    // a date written another way is text and is left alone; there is a picker for the two that are dates
+    let t = w.hl.text.iter().filter(|(s, _)| s == "📅").count();
+    assert_eq!(t, 4, "a picker each for created, modified, due and at (when is text): {:?}", w.hl.text);
+    // typing a day that does not exist writes nothing; an ISO day does
+    let at = w.at("2026-11-12");
+    w.hl.click(&mut w.app, at, PointerButton::Primary);
+    w.key(Key::End);
+    w.key(Key::Backspace);
+    w.key(Key::Backspace);
+    w.type_text("9");
+    w.key(Key::Enter);
+    assert_eq!(w.unmoved(), dates(), "2026-11-9 is no ISO day");
+    // the picker: a click on a day of the month writes that day, as ISO
+    w.hl.frames(&mut w.app, 2);
+    let at = w.hl.text.iter().filter(|(s, _)| s == "📅").nth(2).map(|(_, p)| *p + eframe::egui::vec2(3.0, 6.0)).unwrap();
+    w.hl.click(&mut w.app, at, PointerButton::Primary);
+    w.click_text("20");
+    assert_eq!(w.unmoved(), dates().replacen("due: 2026-11-12", "due: 2026-11-20", 1));
+    // the time field of a date and time: the date part stays, and an hour that does not exist is not written
+    let at = w.at("14:30");
+    w.hl.click(&mut w.app, at, PointerButton::Primary);
+    w.key(Key::End);
+    w.key(Key::Backspace);
+    w.type_text("5");
+    w.key(Key::Enter);
+    assert_eq!(w.unmoved(), dates().replacen("due: 2026-11-12", "due: 2026-11-20", 1).replacen("at: 2026-11-12T14:30", "at: 2026-11-12T14:35", 1));
+    let at = w.at("14:35");
+    w.hl.click(&mut w.app, at, PointerButton::Primary);
+    w.key(Key::Home);
+    w.type_text("9");
+    w.key(Key::Enter);
+    assert!(w.text().contains("at: 2026-11-12T14:35\n"), "914:35 is no time: {}", w.text());
+    assert!(w.text().contains("when: 12.11.2026\n"), "a date written another way is left alone");
 }

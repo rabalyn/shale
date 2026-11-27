@@ -49,14 +49,45 @@ pub fn rows(ui: &mut Ui, c: &Card, text: &str, vault: &Vault, rel: &Path, out: &
                 PropType::Number => field(ui, rel, key, one, number_or_blank).and_then(|n| set(key, if n.is_empty() { Value::Raw(n) } else { Value::Number(n) })),
                 PropType::Text => field(ui, rel, key, one, |_| true).and_then(|t| set(key, Value::Text(t))),
                 PropType::List => list(ui, rel, key, values),
-                // dates come with their picker (EDIT-181)
-                PropType::Date | PropType::DateTime => read_only(ui, values),
+                PropType::Date => date(ui, rel, key, one),
+                PropType::DateTime => date_time(ui, rel, key, one),
             };
             if action.is_some() {
                 *out = action;
             }
         });
     }
+}
+
+/// The setting "weeks start on Monday", for the month picker: the window sets it each frame.
+pub fn set_week_monday(ctx: &egui::Context, monday: bool) {
+    ctx.data_mut(|d| d.insert_temp(Id::unique("shale-properties-week-monday"), monday));
+}
+
+fn week_monday(ui: &Ui) -> bool {
+    ui.ctx().data(|d| d.get_temp(Id::unique("shale-properties-week-monday"))).unwrap_or(true)
+}
+
+/// A date: an ISO field (`2026-11-12`; what is no date is not written) and the month picker of the calendar.
+fn date(ui: &mut Ui, rel: &Path, key: &str, current: &str) -> Option<ReaderAction> {
+    let typed = field(ui, rel, key, current, |d| d.is_empty() || properties::is_date(d)).map(|d| if d.is_empty() { Value::Raw(d) } else { Value::Date(d) });
+    let mut picked = current.to_string();
+    let monday = week_monday(ui);
+    let chose = crate::calendar::dialog::date_picker(ui, &format!("prop-{key}"), &mut picked, monday, &mut Vec::new());
+    typed.or_else(|| chose.then_some(Value::Date(picked))).and_then(|v| set(key, v))
+}
+
+/// A date and time: the date as in [`date`], and a time field (`14:30`, with seconds and a zone when the property
+/// has them). What is written is `2026-11-12T14:30`.
+fn date_time(ui: &mut Ui, rel: &Path, key: &str, current: &str) -> Option<ReaderAction> {
+    let (day, clock) = current.split_once(['T', ' ']).unwrap_or((current, "00:00"));
+    let joined = |day: &str, clock: &str| Value::DateTime(format!("{day}T{clock}"));
+    let typed_day = field(ui, rel, key, day, properties::is_date).map(|d| joined(&d, clock));
+    let mut picked = day.to_string();
+    let monday = week_monday(ui);
+    let chose = crate::calendar::dialog::date_picker(ui, &format!("prop-{key}"), &mut picked, monday, &mut Vec::new());
+    let typed_clock = field(ui, rel, &format!("{key}#time"), clock, |t| properties::is_datetime(&format!("{day}T{t}"))).map(|t| joined(day, &t));
+    typed_day.or_else(|| chose.then(|| joined(&picked, clock))).or(typed_clock).and_then(|v| set(key, v))
 }
 
 fn number_or_blank(s: &str) -> bool {
@@ -76,7 +107,7 @@ fn checkbox(ui: &mut Ui, key: &str, mut on: bool) -> Option<ReaderAction> {
 
 /// A one-line field: it shows `current` until it has the focus, and gives back what was typed when it loses it (Enter
 /// or a click elsewhere) and `valid` accepts it and it is not what the property holds. Escape drops the typing.
-fn field(ui: &mut Ui, rel: &Path, key: &str, current: &str, valid: fn(&str) -> bool) -> Option<String> {
+fn field(ui: &mut Ui, rel: &Path, key: &str, current: &str, valid: impl Fn(&str) -> bool) -> Option<String> {
     let id = Id::unique(("shale-property-field", rel, key));
     let mut buf: String = ui.ctx().data(|d| d.get_temp(id)).unwrap_or_else(|| current.to_string());
     let r = ui.add(egui::TextEdit::singleline(&mut buf).id(id).desired_width(160.0));

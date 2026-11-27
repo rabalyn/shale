@@ -148,6 +148,21 @@ fn edit_179_numbers_checkboxes_and_lists_are_written_in_the_form_the_property_ha
     assert_eq!(write("A\r\n", "l", &Value::List(v(&["a", "b"]))), "---\r\nl:\r\n  - a\r\n  - b\r\n---\r\nA\r\n");
 }
 
+// spec: EDIT-181
+#[test]
+fn edit_181_a_date_is_written_as_iso_and_what_is_no_date_is_written_as_text() {
+    assert_eq!(write(NOTE, "due", &Value::Date("2026-12-01".into())), NOTE.replace("2026-11-12 # soon", "2026-12-01 # soon"));
+    assert_eq!(write(NOTE, "at", &Value::DateTime("2026-11-12T14:30".into())), NOTE.replace("done: false\n", "done: false\nat: 2026-11-12T14:30\n"));
+    assert_eq!(write(NOTE, "at", &Value::DateTime("2026-11-12T14:30:05+01:00".into())), NOTE.replace("done: false\n", "done: false\nat: 2026-11-12T14:30:05+01:00\n"));
+    assert_eq!(write(NOTE, "due", &Value::Date("12.11.2026".into())), NOTE.replace("2026-11-12 # soon", "12.11.2026 # soon"));
+    assert_eq!(write(NOTE, "due", &Value::Date("2026-02-30".into())), NOTE.replace("2026-11-12 # soon", "2026-02-30 # soon"), "no such day: text, which reads back as text");
+    for (value, read) in [(Value::Date("2026-12-01".into()), "2026-12-01"), (Value::DateTime("2026-11-12T14:30".into()), "2026-11-12T14:30")] {
+        let after = write("---\ndue: 2026-11-10\n---\n", "due", &value);
+        assert_eq!(markdown::front_matter_values(&after).into_iter().find(|(k, _)| k == "due"), Some(("due".to_string(), vec![read.to_string()])));
+        assert_eq!(write(&after, "due", &value), after, "the same date writes nothing");
+    }
+}
+
 // spec: EDIT-180
 #[test]
 fn edit_180_only_a_one_line_value_or_a_list_is_editable() {

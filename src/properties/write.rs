@@ -11,6 +11,10 @@ pub enum Value {
     /// the digits as written (`12`, `-3.5`); anything that is no number is written as text
     Number(String),
     Checkbox(bool),
+    /// `YYYY-MM-DD`; anything else is written as text
+    Date(String),
+    /// `YYYY-MM-DDTHH:MM` (with seconds and a zone when given); anything else is written as text
+    DateTime(String),
     /// the items; a flow list stays flow, a block list stays a block list, a new one is a block list
     List(Vec<String>),
     /// the text after `key: ` exactly as given (a form of YAML that has no type here)
@@ -64,6 +68,10 @@ fn inline(value: &Value) -> Option<String> {
         Value::Number(n) if is_number(n) => n.clone(),
         Value::Number(n) => scalar(n),
         Value::Checkbox(b) => b.to_string(),
+        Value::Date(d) if is_date(d) => d.clone(),
+        Value::Date(d) => scalar(d),
+        Value::DateTime(d) if is_datetime(d) => d.clone(),
+        Value::DateTime(d) => scalar(d),
         Value::Raw(r) => r.clone(),
         Value::List(_) => return None,
     })

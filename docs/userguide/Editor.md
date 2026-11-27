@@ -78,13 +78,20 @@ button next to **All properties**. It turns each row into the widget of its type
   no number is not written, and an empty field writes an empty value. Escape drops what you typed.
 - **Text**: a one-line field that works the same way. Text is put in quotes only where YAML needs them (`a: b`, a
   leading `[`, or text that would read as a number, a date or `true`).
+- **Date** (`2026-11-12`): a field and a **📅** button that opens a month to pick the day from (its weeks start on
+  Monday or Sunday as **Settings → Calendar** says). Dates are always **ISO**, `YYYY-MM-DD`: type one, or click a day. A
+  day that does not exist is not written, and a date written another way (`12.11.2026`) is text, shown as it is and
+  never changed.
+- **Date and time** (`2026-11-12T14:30`): the date as above and a time field (`14:30`; seconds and a time zone stay
+  if the property has them). It is written as `2026-11-12T14:30`.
 - **List** (`tags`, `aliases`, any `[a, b]` or `- a` list): a chip for each item with a **✕** that removes it, and an
   **add** field: Enter or a comma adds the item, Backspace in the empty field takes the last chip back.
 
-A property has the type its **value** shows: `true` / `false` a checkbox, a number a number, a list a list, the rest text
+A property has the type its **value** shows: `true` / `false` a checkbox, a number a number, `2026-11-12` a date, an ISO
+date with a time a date and time, a list a list, the rest text
 (`tags` and `aliases` are always lists). If your vault has Obsidian's `.obsidian/types.json`, the type it names for a
 property wins, as long as the value fits it; a value that does not fit (`due: soon` for a date) is shown and edited as
-text and is never changed. A date is shown, not yet edited, in the card. A text block (`key: |`), a nested map, a list over
+text and is never changed. A text block (`key: |`), a nested map, a list over
 several lines in `[ ]`, an anchor, and a value with a `# comment` after it are shown as they are and cannot be edited in
 the card; edit their lines in the editor. Mail and event cards keep their look; **Edit** lists all of their properties as rows.
 
