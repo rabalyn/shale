@@ -76,6 +76,20 @@ fn query_033_the_blocks_of_a_note_are_found_by_their_fences_and_nothing_else_is(
     assert!(find("no block here\n").is_empty());
 }
 
+// spec: EDIT-189
+#[test]
+fn edit_189_a_query_or_base_fence_closes_at_a_fence_as_long_as_its_own() {
+    let text = "````shale-query\nstatus:done\n```\nlimit: 3\n````\n\n~~~base\nviews:\n  - type: table\n~~~~\n![[Tasks.base]]\n";
+    let blocks = find(text);
+    assert_eq!(blocks.len(), 3, "{blocks:?}");
+    assert_eq!(blocks[0].lines, 0..5, "the short fence is a line of the query");
+    assert_eq!(blocks[1].lines, 6..10, "a base fence closes at a longer fence of its own character");
+    assert!(matches!(&blocks[1].spec.as_ref().unwrap().source, Source::BaseText { yaml, .. } if yaml.contains("type: table")));
+    assert_eq!(blocks[2].lines, 10..11, "outside any fence the embed is a block again");
+    assert!(find("````shale-query\nstatus:done\n```\n").is_empty(), "a long fence that is closed by a short one is not closed");
+    assert!(find("````md\n```base\nviews: []\n```\n````\n").is_empty(), "a base written as an example in a long fence is code");
+}
+
 // spec: QUERY-049
 #[test]
 fn query_049_a_query_fence_is_an_obsidian_search_over_the_lines_of_its_body() {

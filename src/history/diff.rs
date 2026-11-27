@@ -272,7 +272,7 @@ fn is_table_separator(line: &str) -> bool {
 pub fn blocks(text: &str) -> Vec<Block> {
     let mut out: Vec<Block> = vec![];
     let mut para: Vec<&str> = vec![];
-    let mut fence = false;
+    let mut fence: Option<crate::markdown::FenceMark> = None;
     let flush = |para: &mut Vec<&str>, out: &mut Vec<Block>| {
         if !para.is_empty() {
             out.push(Block { kind: Kind::Paragraph, text: plain(&para.join(" ")) });
@@ -291,12 +291,18 @@ pub fn blocks(text: &str) -> Vec<Block> {
         }
     }
     for line in lines {
-        if line.trim_start().starts_with("```") || line.trim_start().starts_with("~~~") {
+        if let Some(mark) = fence {
+            if mark.closes(line) {
+                flush(&mut para, &mut out);
+                fence = None;
+                continue;
+            }
+        } else if let Some(mark) = crate::markdown::FenceMark::open(line) {
             flush(&mut para, &mut out);
-            fence = !fence;
+            fence = Some(mark);
             continue;
         }
-        if fence {
+        if fence.is_some() {
             out.push(Block { kind: Kind::Code, text: line.to_string() });
         } else if line.trim().is_empty() {
             flush(&mut para, &mut out);

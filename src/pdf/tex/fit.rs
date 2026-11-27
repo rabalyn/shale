@@ -34,13 +34,17 @@ impl Fit {
 /// The levels of the headings of a note's body (the front matter and fenced code are skipped).
 fn heading_levels(text: &str) -> Vec<usize> {
     let skip = crate::markdown::front_matter_lines(text);
-    let mut fence = false;
+    let mut fence: Option<crate::markdown::FenceMark> = None;
     let mut levels = vec![];
     for line in text.lines().skip(skip) {
         let t = line.trim_start();
-        if t.starts_with("```") || t.starts_with("~~~") {
-            fence = !fence;
-        } else if !fence {
+        if let Some(mark) = fence {
+            if mark.closes(line) {
+                fence = None;
+            }
+        } else if let Some(mark) = crate::markdown::FenceMark::open(line) {
+            fence = Some(mark);
+        } else {
             let hashes = t.chars().take_while(|&c| c == '#').count();
             if (1..=6).contains(&hashes) && t[hashes..].starts_with(' ') {
                 levels.push(hashes);

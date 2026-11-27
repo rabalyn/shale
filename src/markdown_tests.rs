@@ -953,3 +953,48 @@ fn edit_165_an_embed_asks_for_a_size_and_a_pdf_for_a_page_and_a_height() {
     assert_eq!(ask("[[doc.pdf#page=3]]"), EmbedAsk::default(), "a link that is no embed asks for nothing");
     assert_eq!(ask("![a](doc.pdf#page=3)"), EmbedAsk::default(), "nor does a markdown link");
 }
+
+// spec: EDIT-189
+#[test]
+fn edit_189_a_fence_closes_only_at_a_fence_of_the_same_character_that_is_as_long() {
+    let text = "````md\n```js\ncode\n```\n````\nafter\n~~~\n```\n~~~~\nend\n";
+    let want = [true, true, true, true, true, false, true, true, true, false, false];
+    assert_eq!(fenced_code_lines(text), want, "{text:?}");
+    assert_eq!(fenced_code_lines("```\n````\nx\n"), [true, true, false, false], "a longer fence closes a shorter one");
+    assert_eq!(fenced_code_lines("```\n``` x\nz\n```  \nw\n"), [true, true, true, true, false, false], "text after the fence does not close it");
+    assert_eq!(fenced_code_lines("```js x``` y\nplain\n"), [false, false, false], "a backtick in the info string: no fence");
+    assert_eq!(fenced_code_lines("````\nnever closed\n```\n"), [true, true, true, true], "a block that is not closed runs to the end");
+    assert_eq!(fenced_code_lines("  ```\r\nx\r\n  ```\r\ny"), [true, true, true, false], "indent and CRLF");
+}
+
+proptest! {
+    #![proptest_config(config())]
+
+    // spec: EDIT-189
+    #[test]
+    fn edit_189_a_fence_of_n_marks_closes_only_at_n_or_more(n in 3usize..8, m in 0usize..10, tilde in any::<bool>(), tail in "[ a-z]{0,3}") {
+        let ch = if tilde { '~' } else { '`' };
+        let open = ch.to_string().repeat(n);
+        let candidate = format!("{}{}", ch.to_string().repeat(m), tail);
+        let text = format!("{open}\n{candidate}\nafter");
+        let closes = m >= n && tail.trim().is_empty();
+        prop_assert_eq!(fenced_code_lines(&text), vec![true, true, !closes]);
+        let mark = FenceMark::open(&open).unwrap();
+        prop_assert_eq!(mark.closes(&candidate), closes);
+        // the other character never closes it
+        let other = if tilde { '`' } else { '~' }.to_string().repeat(n + m);
+        prop_assert!(!mark.closes(&other));
+    }
+}
+
+// spec: EDIT-189
+#[test]
+fn edit_189_a_math_fence_of_four_backticks_holds_a_fence_of_three() {
+    let text = "````math\na\n```\nb\n````\n$x$\n";
+    let math = find_math(text);
+    assert_eq!(math.len(), 2, "{math:?}");
+    assert_eq!(math[0].lines, 0..5, "the fence closes at the long fence");
+    assert_eq!(&text[math[0].tex.clone()], "a\n```\nb");
+    assert!(!math[1].block);
+    assert!(find_math("````md\n```math\nx\n```\n````\n").is_empty(), "a math fence inside a long fence is code");
+}

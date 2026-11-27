@@ -180,34 +180,35 @@ pub fn find(text: &str) -> Vec<Block> {
         Search,
         Base,
     }
-    let mut open: Option<(usize, Option<Holds>)> = None;
+    let mut open: Option<(crate::markdown::FenceMark, usize, Option<Holds>)> = None;
     for (i, (_, line)) in lines.iter().enumerate() {
-        let t = line.trim_start();
-        if !(t.starts_with("```") || t.starts_with("~~~")) {
-            // an embed of a base on a line of its own, outside any fence (QUERY-046)
-            if open.is_none() {
-                if let Some((target, view)) = base_embed(t) {
+        // a block closes at a fence as long as its opening one (EDIT-189)
+        let (start, holds) = match open.take() {
+            Some((mark, start, holds)) if mark.closes(line) => (start, holds),
+            Some(still) => {
+                open = Some(still);
+                continue;
+            }
+            None => {
+                if let Some(mark) = crate::markdown::FenceMark::open(line) {
+                    let language = crate::syntax::fence_language(line);
+                    open = Some((mark, i, [(FENCE, Holds::Lines), (OBSIDIAN_FENCE, Holds::Search), (BASE_FENCE, Holds::Base)].into_iter().find(|(f, _)| *f == language).map(|(_, h)| h)));
+                } else if let Some((target, view)) = base_embed(line.trim_start()) {
+                    // an embed of a base on a line of its own, outside any fence (QUERY-046)
                     out.push(Block { lines: i..i + 1, spec: Ok(Spec::base(&target, view.as_deref())) });
                 }
+                continue;
             }
-            continue;
-        }
-        match open.take() {
-            None => {
-                let language = crate::syntax::fence_language(line);
-                open = Some((i, [(FENCE, Holds::Lines), (OBSIDIAN_FENCE, Holds::Search), (BASE_FENCE, Holds::Base)].into_iter().find(|(f, _)| *f == language).map(|(_, h)| h)));
-            }
-            Some((start, Some(holds))) => {
-                let body: Vec<&str> = lines[start + 1..i].iter().map(|(_, l)| *l).collect();
-                let body = body.join("\n");
-                let spec = match holds {
-                    Holds::Lines => Spec::parse(&body),
-                    Holds::Search => Spec::obsidian(&body),
-                    Holds::Base => Spec::base_text(&body),
-                };
-                out.push(Block { lines: start..i + 1, spec });
-            }
-            Some((_, None)) => {}
+        };
+        if let Some(holds) = holds {
+            let body: Vec<&str> = lines[start + 1..i].iter().map(|(_, l)| *l).collect();
+            let body = body.join("\n");
+            let spec = match holds {
+                Holds::Lines => Spec::parse(&body),
+                Holds::Search => Spec::obsidian(&body),
+                Holds::Base => Spec::base_text(&body),
+            };
+            out.push(Block { lines: start..i + 1, spec });
         }
     }
     out

@@ -79,6 +79,8 @@ section of Settings → Keybindings that holds them.
 - **Syntax highlighting**: a fenced code block is coloured by the language on its opening fence
   (```` ```js ````, ```` ```rust ````, `python`, `ts`, `toml`, `sh`, `json`, `yaml`, `c++`, … about 140 languages, with the usual aliases) in the
   editor and the reading view; a block without a language or with an unknown one stays plain.
+  A block closes at a fence of the same character that is at least as long as its opening one, so a
+  fence of four backticks holds ```` ``` ```` blocks as text (EDIT-189).
   Inline code colours its strings, numbers and called names. The PDF export draws code the same way,
   on the same dark code background (PDF-007). A long block (20 lines or more) is plain for a moment and then coloured,
   highlighted on a background thread so typing and scrolling do not stall; exports are coloured at once.
