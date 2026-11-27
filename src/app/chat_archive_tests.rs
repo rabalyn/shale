@@ -308,3 +308,236 @@ fn chat_413_archived_messages_are_found_by_the_search_of_the_vault_with_their_fr
     assert!(!found("type:chat-archive standup").contains(&note), "the type tells the kinds apart");
     assert!(!found("network:mastodon standup").contains(&note));
 }
+
+// The files of the automatic archive (CHAT-420 … CHAT-424).
+
+impl Setup {
+    /// Frames until the condition holds; the automatic archive looks at its rooms in every one.
+    fn run_until(&mut self, what: &str, done: impl Fn(&ShaleApp) -> bool) {
+        let end = Instant::now() + Duration::from_secs(20);
+        while !done(&self.app) {
+            assert!(Instant::now() < end, "never: {what}");
+            self.app.chat.archive.last_auto = None;
+            self.app.chat_tick(&self.ctx);
+            std::thread::sleep(Duration::from_millis(5));
+        }
+    }
+
+    /// Frames for a moment, whatever happens.
+    fn run_for(&mut self, frames: usize) {
+        for _ in 0..frames {
+            self.app.chat.archive.last_auto = None;
+            self.app.chat_tick(&self.ctx);
+            std::thread::sleep(Duration::from_millis(5));
+        }
+    }
+
+    fn month_note(&self) -> String {
+        self.archive_notes().into_iter().map(|n| n.1).find(|t| t.contains("type: chat-archive\n")).unwrap_or_default()
+    }
+
+    fn media(&self) -> Vec<PathBuf> {
+        let mut v = walk(&self.app.vault.as_ref().unwrap().root.join("z_media").join("2027"));
+        v.sort();
+        v
+    }
+
+    fn counts(&self) -> crate::chat::archive::files::Counts {
+        self.app.chat.archive.files.counts(&self.chat.account, None)
+    }
+
+    /// The room is archived and its files are in: the picture and the report are linked, the photo failed.
+    fn archive_with_files(&mut self) {
+        self.consent();
+        let chat = self.chat.clone();
+        self.app.archive_auto(&chat, true);
+        self.run_until("the files", |a| {
+            let note = a.vault.as_ref().unwrap().notes.values().find(|n| n.text.contains("type: chat-archive\n")).map(|n| n.text.clone()).unwrap_or_default();
+            note.contains("_report.pdf]]") && note.contains("_build-graph.png]]") && !a.chat.archive.files.failures(&chat.account).is_empty() && a.chat.archive.files.counts(&chat.account, None).waiting == 0
+        });
+    }
+}
+
+// spec: CHAT-420, CHAT-407, CHAT-424
+#[test]
+fn chat_420_a_room_archived_automatically_saves_its_files_into_the_media_folder_and_links_them() {
+    let mut s = setup("chat-files-auto");
+    assert!(s.app.cfg.chat_archive_attachments && s.app.cfg.chat_archive_max_file_mb == 250, "on by default, 250 MB");
+    // what the vault held before (the test vault has a sample picture)
+    let (first, _, _) = crate::data_usage::scan::vault(&s.app.vault.as_ref().unwrap().root);
+    let base = |label: &str| first.iter().find(|l| l.label == label).map(|l| (l.files, l.bytes)).unwrap();
+    s.archive_with_files();
+    let text = s.month_note();
+    assert!(text.contains("![[z_media/") && text.contains("_build-graph.png]]\n"), "a picture is embedded: {text}");
+    assert!(text.contains("\n[[z_media/") && text.contains("_report.pdf]]"), "a file is linked: {text}");
+    // the file over the limit and the file that failed keep their line
+    assert!(text.contains("_Attachment not saved: backup.tar.zst (") && text.contains("_Attachment not saved: old-photo.jpg ("), "{text}");
+    // the files are the bytes the source decrypted, named as a save by hand names them (CHAT-407)
+    let media = s.media();
+    assert_eq!(media.len(), 2, "{media:?}");
+    let report = media.iter().find(|p| p.to_string_lossy().ends_with("_report.pdf")).unwrap();
+    assert_eq!(std::fs::read(report).unwrap(), b"%PDF-1.4 a made-up report");
+    assert!(report.starts_with(s.app.vault.as_ref().unwrap().root.join("z_media").join("2027").join("01")), "{report:?}");
+    // the failed one is told, in words, in the room and in the settings
+    let failed = s.app.chat.archive.files.failures(&s.chat.account);
+    assert_eq!(failed, [(fake::DEV, "old-photo.jpg", "The file is not on the server any more (404)")]);
+    assert_eq!(crate::chat::archive::ui::files_hint(s.counts()).as_deref(), Some("1 file not saved"));
+    // the Data usage view counts them like any file of the vault (USE-002)
+    let (lines, _, _) = crate::data_usage::scan::vault(&s.app.vault.as_ref().unwrap().root);
+    let count = |label: &str| lines.iter().find(|l| l.label == label).map(|l| (l.files - base(label).0, l.bytes - base(label).1));
+    let size = |end: &str| media.iter().find(|p| p.to_string_lossy().ends_with(end)).map(|p| std::fs::metadata(p).unwrap().len()).unwrap();
+    assert_eq!(count("Pictures"), Some((1, size("_build-graph.png"))), "{lines:?}");
+    assert_eq!(count("PDFs"), Some((1, size("_report.pdf"))), "{lines:?}");
+}
+
+// spec: CHAT-410, CHAT-420
+#[test]
+fn chat_410_a_second_pass_and_a_restart_neither_fetch_nor_write_a_file_twice() {
+    let mut s = setup("chat-files-idem");
+    s.archive_with_files();
+    let (note, media) = (s.month_note(), s.media());
+    let notes_before = s.archive_notes();
+    // frames and news for the room: nothing changes
+    let chat = s.chat.clone();
+    for _ in 0..10 {
+        s.app.chat.archive.dirty.insert(chat.clone());
+        s.run_for(3);
+    }
+    assert_eq!(s.archive_notes(), notes_before, "not a byte changed");
+    assert_eq!(s.media(), media);
+    // a restart: the queue is gone and the settings are looked at again; the notes are the record
+    s.app.chat.archive.files = Default::default();
+    s.app.chat.archive.files_cfg = None;
+    s.run_for(60);
+    assert_eq!(s.month_note(), note, "the same notes");
+    assert_eq!(s.media(), media, "no file was written again: the linked ones are not wanted");
+    // only the file that failed is asked for again, and fails again
+    assert_eq!(s.app.chat.archive.files.failures(&s.chat.account).len(), 1);
+    assert_eq!(s.counts(), crate::chat::archive::files::Counts { waiting: 0, failed: 1 });
+}
+
+// spec: CHAT-420, CHAT-410
+#[test]
+fn chat_420_with_the_setting_off_no_file_is_fetched_and_switching_it_on_fills_the_blocks_in_place() {
+    let mut s = setup("chat-files-off");
+    s.app.cfg.chat_archive_attachments = false;
+    s.consent();
+    let chat = s.chat.clone();
+    s.app.archive_auto(&chat, true);
+    s.run_until("the note", |a| a.vault.as_ref().unwrap().notes.values().any(|n| n.text.contains("type: chat-archive\n") && n.text.contains("Anyone free for a quick review?")));
+    s.run_for(40);
+    assert!(s.media().is_empty() && s.app.chat.archive.files.is_idle(), "nothing is fetched");
+    let before = s.month_note();
+    assert!(before.contains("_Attachment not saved: report.pdf ("), "{before}");
+    let order = notes::anchors(&before);
+    // on: the files arrive and go into their own blocks, in the places they were
+    s.app.cfg.chat_archive_attachments = true;
+    s.run_until("the files", |a| a.vault.as_ref().unwrap().notes.values().any(|n| n.text.contains("_report.pdf]]") && n.text.contains("_build-graph.png]]")));
+    let after = s.month_note();
+    assert_eq!(notes::anchors(&after), order, "the same blocks in the same order");
+    assert_eq!(after.matches("report.pdf").count(), 1, "the file's name only in its link: {after}");
+    assert_eq!(s.media().len(), 2);
+}
+
+// spec: CHAT-420, CHAT-400
+#[test]
+fn chat_420_without_the_consent_nothing_is_fetched_and_withdrawing_it_empties_the_queue() {
+    let mut s = setup("chat-files-consent");
+    // a room that is archived by itself, but the account has no consent (the file was edited by hand)
+    s.app.cfg.chat_accounts[0].auto_archive.push(crate::chat::archive::AutoRoom { room: fake::DEV.into(), since: 0 });
+    s.run_for(40);
+    assert!(s.archive_notes().is_empty() && s.media().is_empty() && s.app.chat.archive.files.is_idle());
+    // with it, files wait; withdrawing it drops them at once
+    s.consent();
+    let chat = s.chat.clone();
+    s.app.chat.archive.dirty.insert(chat.clone());
+    s.run_until("a queue", |a| !a.chat.archive.files.is_idle() || a.vault.as_ref().unwrap().notes.values().any(|n| n.text.contains("_report.pdf]]")));
+    let account = s.chat.account.clone();
+    s.app.chat.archive.files.enqueue(vec![crate::chat::archive::files::Want { chat: chat.clone(), event_id: "$x".into(), name: "x".into(), size: 1, key: crate::chat::MediaKey("mxc://demo.test/graph".into()) }]);
+    assert!(crate::chat::accounts_ui::apply(&mut s.app.cfg.chat_accounts, &mut s.app.chat, crate::chat::accounts_ui::Action::Withdraw(account)));
+    s.run_for(5);
+    assert!(s.app.chat.archive.files.is_idle() || s.app.chat.archive.files.counts(&chat.account, None).waiting == 0, "nothing waits for a room that is not archived");
+    assert_eq!(s.app.chat.archive.files.status_of(&chat, "$x"), None);
+}
+
+// spec: CHAT-420, CHAT-407
+#[test]
+fn chat_420_the_limit_is_per_file_and_a_larger_file_can_still_be_saved_by_hand() {
+    let mut s = setup("chat-files-limit");
+    s.app.cfg.chat_archive_max_file_mb = 1;
+    s.consent();
+    let chat = s.chat.clone();
+    s.app.archive_auto(&chat, true);
+    s.run_until("the picture", |a| a.vault.as_ref().unwrap().notes.values().any(|n| n.text.contains("_build-graph.png]]")) && a.chat.archive.files.counts(&chat.account, None).waiting == 0);
+    let text = s.month_note();
+    assert!(text.contains("_Attachment not saved: report.pdf ("), "2.4 MB is over 1 MB: {text}");
+    assert_eq!(s.app.chat.archive.files.status_of(&chat, &s.event("report.pdf")), None, "not queued, not fetched");
+    // by hand, any size
+    let id = s.event("report.pdf");
+    s.app.archive_request(Request { chat: chat.clone(), in_thread: None, what: What::Attachment { event: id } });
+    s.tick_until("the report", |a| a.chat.archive.pending.is_empty());
+    assert!(s.month_note().contains("_report.pdf]]") || s.archive_notes().iter().any(|n| n.1.contains("_report.pdf]]")));
+    assert!(s.media().iter().any(|p| p.to_string_lossy().ends_with("_report.pdf")));
+}
+
+// spec: CHAT-422
+#[test]
+fn chat_422_a_failed_file_is_shown_in_the_settings_and_retry_asks_for_it_again() {
+    let mut s = setup("chat-files-retry");
+    s.archive_with_files();
+    let chat = s.chat.clone();
+    let account = chat.account.clone();
+    let photo = s.event("old-photo.jpg");
+    assert!(matches!(s.app.chat.archive.files.status_of(&chat, &photo), Some(crate::chat::archive::files::Status::Failed(_))));
+    // the settings list it with a Retry button
+    let size = Vec2::new(1000.0, 4000.0);
+    let mut t = 0.0;
+    let mut run = |s: &mut Setup, events: Vec<Event>| {
+        t += 0.05;
+        let raw = RawInput { screen_rect: Some(Rect::from_min_size(Pos2::ZERO, size)), time: Some(t), events, ..Default::default() };
+        let mut out = s.ctx.run_ui(raw, |ui| {
+            s.app.chat_tab(ui);
+        });
+        out.textures_delta.clear();
+    };
+    run(&mut s, vec![]);
+    let names: Vec<String> = s.app.chat.rects.iter().map(|r| r.0.clone()).collect();
+    assert!(names.contains(&"archive-attachments".to_string()) && names.contains(&"archive-max-file".to_string()), "{names:?}");
+    let p = s.app.chat.rects.iter().find(|r| r.0 == format!("retry-files:{account}")).expect("Retry is there").1.center();
+    let b = |pressed| Event::PointerButton { pos: p, button: PointerButton::Primary, pressed, modifiers: Modifiers::NONE };
+    run(&mut s, vec![Event::PointerMoved(p)]);
+    run(&mut s, vec![b(true)]);
+    run(&mut s, vec![b(false)]);
+    assert!(!matches!(s.app.chat.archive.files.status_of(&chat, &photo), Some(crate::chat::archive::files::Status::Failed(_))), "queued again");
+    // the made-up server does not have it: it fails again, and nothing else was written
+    let media = s.media();
+    s.run_until("the failure again", |a| matches!(a.chat.archive.files.status_of(&chat, &photo), Some(crate::chat::archive::files::Status::Failed(_))));
+    assert_eq!(s.media(), media);
+}
+
+// spec: CHAT-420
+#[test]
+fn chat_420_the_setting_is_a_checkbox_and_the_limit_shows_only_while_it_is_on() {
+    let mut s = setup("chat-files-setting");
+    s.consent();
+    let size = Vec2::new(1000.0, 4000.0);
+    let mut t = 0.0;
+    let mut run = |s: &mut Setup, events: Vec<Event>| -> bool {
+        t += 0.05;
+        let raw = RawInput { screen_rect: Some(Rect::from_min_size(Pos2::ZERO, size)), time: Some(t), events, ..Default::default() };
+        let mut changed = false;
+        let mut out = s.ctx.run_ui(raw, |ui| changed = s.app.chat_tab(ui));
+        out.textures_delta.clear();
+        changed
+    };
+    run(&mut s, vec![]);
+    assert!(s.app.chat.rects.iter().any(|r| r.0 == "archive-max-file"));
+    let p = s.app.chat.rects.iter().find(|r| r.0 == "archive-attachments").unwrap().1.center();
+    let b = |pressed| Event::PointerButton { pos: p, button: PointerButton::Primary, pressed, modifiers: Modifiers::NONE };
+    run(&mut s, vec![Event::PointerMoved(p)]);
+    run(&mut s, vec![b(true)]);
+    assert!(run(&mut s, vec![b(false)]), "the settings changed");
+    assert!(!s.app.cfg.chat_archive_attachments);
+    run(&mut s, vec![]);
+    assert!(s.app.chat.rects.iter().all(|r| r.0 != "archive-max-file"), "no limit to set while the files are off");
+}

@@ -247,6 +247,7 @@ impl ChatState {
                         }
                     }
                     ChatUpdate::Media { key, result } => self.media.store(&a.entry.id, &key, result),
+                    ChatUpdate::ArchiveFile { key, result } => self.archive.files.arrived(&a.entry.id, &key, result),
                     ChatUpdate::Error(e) => self.messages.push(format!("{}: {e}", a.entry.user_id)),
                 }
             }
@@ -312,6 +313,17 @@ impl ChatState {
             self.ask_media(account, key);
         }
         state
+    }
+
+    /// Ask the source for the files of the automatic archive that are next in the queue: no more than the
+    /// bound allows are on their way (CHAT-421). An account that is not connected fails its files in words.
+    pub fn pump_archive_files(&mut self) {
+        for (chat, key) in self.archive.files.next_fetches() {
+            match self.account_mut(&chat.account).filter(|a| a.source.is_some()) {
+                Some(a) => a.send(ChatCommand::ArchiveFile(key)),
+                None => self.archive.files.not_sent(&chat, &key, "The account is not connected."),
+            }
+        }
     }
 
     /// Send the source the request for a file the cache has just marked as on its way.

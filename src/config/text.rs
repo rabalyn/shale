@@ -184,6 +184,8 @@ const DESCRIPTIONS: &[(&str, &str)] = &[
     ("chat_accounts.auto_archive.room", "The Matrix id of the room."),
     ("chat_accounts.auto_archive.since", "Seconds since 1970: the messages from then on are archived."),
     ("chat_archive_folder", "The folder of the vault that saved and archived chats go into, such as \"Chat\". Below it each account and room has a folder of its own."),
+    ("chat_archive_attachments", "true: the pictures and files of rooms that are archived automatically are also saved into the media folder (z_media) of the vault, up to the size limit below. Needs the consent of the account."),
+    ("chat_archive_max_file_mb", "The largest file, in megabytes, that the automatic archive saves by itself. A larger one stays \"not saved\" in its note and can be saved by hand from its message."),
     ("social_last", "The account and feed shown last in the feed view."),
     ("social_replies", "true: saving a post includes the replies of other people (the last choice in the Import dialog)."),
     ("social_post_language", "The language a new post in the feed view starts with, as a two-letter code such as \"de\" or \"en\" (ISO 639-1); \"\" names none. It starts as the language of the system. You can change it for each post in the compose box."),

@@ -38,10 +38,12 @@ pub enum Action {
         id: String,
         room: String,
     },
+    /// the files of the automatic archive that failed are tried again (CHAT-422)
+    RetryFiles(String),
 }
 
 /// Draw the accounts and the sign-in. Returns what was clicked. `folder`: the archive folder, which is edited in place.
-pub fn show(ui: &mut Ui, entries: &[ChatAccountEntry], st: &mut ChatState, folder: &mut String, rects: &mut Vec<(String, Rect)>) -> Vec<Action> {
+pub fn show(ui: &mut Ui, entries: &[ChatAccountEntry], st: &mut ChatState, archive: &mut ArchiveSettings, rects: &mut Vec<(String, Rect)>) -> Vec<Action> {
     let mut actions = vec![];
     if entries.is_empty() {
         theme::hint(ui, "No Matrix account yet.");
@@ -64,7 +66,7 @@ pub fn show(ui: &mut Ui, entries: &[ChatAccountEntry], st: &mut ChatState, folde
     }
     if !entries.is_empty() {
         theme::section_break(ui);
-        archive_section(ui, entries, st, folder, rects, &mut actions);
+        archive_section(ui, entries, st, archive, rects, &mut actions);
     }
     actions
 }
@@ -171,7 +173,7 @@ fn demo_button(ui: &mut Ui, entries: &[ChatAccountEntry], rects: &mut Vec<(Strin
 }
 
 /// Saving chats into the vault: the warning, the consent of each account and its automatic rooms, the folder.
-fn archive_section(ui: &mut Ui, entries: &[ChatAccountEntry], st: &mut ChatState, folder: &mut String, rects: &mut Vec<(String, Rect)>, actions: &mut Vec<Action>) {
+fn archive_section(ui: &mut Ui, entries: &[ChatAccountEntry], st: &mut ChatState, archive: &mut ArchiveSettings, rects: &mut Vec<(String, Rect)>, actions: &mut Vec<Action>) {
     ui.label(RichText::new("Saving chats into the vault").strong());
     theme::hint(ui, "Messages, threads and files are saved as notes from a room's menu and the menu of a message; a room can also be archived automatically, one note per month.");
     aui::banner(ui, rects);
@@ -198,19 +200,56 @@ fn archive_section(ui: &mut Ui, entries: &[ChatAccountEntry], st: &mut ChatState
                     if b.clicked() {
                         actions.push(Action::StopAuto { id: e.id.clone(), room: r.room.clone() });
                     }
+                    if let Some(t) = aui::files_hint(st.archive.files.counts(&e.id, Some(&r.room))) {
+                        theme::hint(ui, t);
+                    }
                 });
+            }
+            // the files that could not be saved, and the way to try them again (CHAT-422)
+            let failures: Vec<String> = st.archive.files.failures(&e.id).into_iter().map(|(_, name, why)| format!("{name}: {why}")).collect();
+            if !failures.is_empty() {
+                ui.horizontal(|ui| {
+                    ui.label(format!("{} not saved", aui::files_text(failures.len())));
+                    let b = ui.small_button("Retry");
+                    rects.push((format!("retry-files:{}", e.id), b.rect));
+                    if b.clicked() {
+                        actions.push(Action::RetryFiles(e.id.clone()));
+                    }
+                });
+                for f in failures.iter().take(5) {
+                    theme::hint(ui, f.as_str());
+                }
             }
         }
     }
     ui.add_space(6.0);
     ui.horizontal(|ui| {
         ui.label("Folder for saved chats");
-        let r = ui.add(eframe::egui::TextEdit::singleline(folder).desired_width(220.0));
+        let r = ui.add(eframe::egui::TextEdit::singleline(&mut archive.folder).desired_width(220.0));
         rects.push(("archive-folder".into(), r.rect));
     });
-    if let Err(why) = crate::import::clean_folder(folder) {
+    if let Err(why) = crate::import::clean_folder(&archive.folder) {
         theme::hint(ui, format!("This is no folder of the vault ({why}): saving stops until it is.")).on_hover_text("Use a name such as Chat or Archive/Chat");
     }
+    let check = ui.checkbox(&mut archive.attachments, "Also save attachments of automatically archived rooms");
+    rects.push(("archive-attachments".into(), check.rect));
+    theme::hint(ui, "Pictures and files go into z_media/ in the background and are linked in their message. Only rooms that are archived automatically, and only with the consent above.");
+    if archive.attachments {
+        ui.horizontal(|ui| {
+            ui.label("Largest file saved by itself");
+            let r = ui.add(eframe::egui::DragValue::new(&mut archive.max_file_mb).range(1..=100_000).suffix(" MB"));
+            rects.push(("archive-max-file".into(), r.rect));
+            theme::hint(ui, "a larger file stays “not saved” and can be saved by hand from its message");
+        });
+    }
+}
+
+/// What Settings → Matrix edits of the archive: the folder, and the files of the automatic archive (CHAT-420).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ArchiveSettings {
+    pub folder: String,
+    pub attachments: bool,
+    pub max_file_mb: u32,
 }
 
 /// Do what a click asked for. True when the list of accounts (the settings) changed. Commands go to the client
@@ -267,6 +306,10 @@ pub fn apply(entries: &mut Vec<ChatAccountEntry>, st: &mut ChatState, action: Ac
             was
         }),
         Action::StopAuto { id, room } => entries.iter_mut().find(|e| e.id == id).is_some_and(|e| consent::set_auto(e, &room, false, 0)),
+        Action::RetryFiles(id) => {
+            st.archive.files.retry(Some(&id));
+            false
+        }
     }
 }
 

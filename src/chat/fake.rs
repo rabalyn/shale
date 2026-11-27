@@ -364,6 +364,16 @@ impl FakeSource {
                         };
                         send(ChatUpdate::Media { key, result });
                     }
+                    ChatCommand::ArchiveFile(key) => {
+                        let result = match key.0.as_str() {
+                            // the file that cannot be had (CHAT-422)
+                            k if k.contains("old-photo") || k == MISSING => Err("The file is not on the server any more (404)".to_string()),
+                            k if k.contains("report") => Ok(b"%PDF-1.4 a made-up report".to_vec()),
+                            k if k.contains("backup") => Ok(b"a made-up archive".to_vec()),
+                            k => Ok(picture(k)),
+                        };
+                        send(ChatUpdate::ArchiveFile { key, result });
+                    }
                 }
             }
         });
@@ -625,7 +635,7 @@ mod tests {
         // (an exhaustive match: a command that sends something has to be added here and noticed)
         for c in &reads {
             match c {
-                ChatCommand::OpenRoom { .. } | ChatCommand::OpenThread { .. } | ChatCommand::CloseTimeline(_) | ChatCommand::Paginate(_) | ChatCommand::FetchMedia(_) => {}
+                ChatCommand::OpenRoom { .. } | ChatCommand::OpenThread { .. } | ChatCommand::CloseTimeline(_) | ChatCommand::Paginate(_) | ChatCommand::FetchMedia(_) | ChatCommand::ArchiveFile(_) => {}
             }
             s.command(c.clone());
         }

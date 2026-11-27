@@ -1416,6 +1416,8 @@ key or a passphrase, never looks a key up on the network by itself, and tells yo
   reactions summarized, edits as their latest text; a message is written once, saving it again or an overlapping range
   adds only what is new. A room's **⋯** menu has **Archive this room automatically**: one note per room and month,
   `Chat/<account>/<room>/YYYY-MM.md`, appended as messages arrive, edits and deletions changing the message in place.
+  Such a room also saves the **attachments** of its messages into `z_media/` in the background (a setting, on by default,
+  with a largest file of 250 MB; waiting and failed files are shown with a Retry; a larger file is saved by hand, CHAT-420 … CHAT-424).
   Nothing is written before you type the same consent as for decrypted mail (once per account, Settings → Matrix, where it
   is withdrawn and the folder is set). The notes are found by the normal search (`type:chat-messages`, `network:matrix`), and
   **Search messages** in the ⋯ menu searches what is loaded, in memory only, and so do the sidebar search and the picker

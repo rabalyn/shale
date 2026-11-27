@@ -356,6 +356,9 @@ pub enum ChatCommand {
     Paginate(TimelineId),
     /// the decrypted bytes of a picture or a file
     FetchMedia(MediaKey),
+    /// the decrypted bytes of a file for the automatic archive (CHAT-420): not kept in the SDK's cache
+    /// of media, and answered as `ArchiveFile`
+    ArchiveFile(MediaKey),
 }
 
 /// What a source delivers.
@@ -373,6 +376,11 @@ pub enum ChatUpdate {
     },
     /// the answer to `FetchMedia`: the decrypted bytes, or why not
     Media {
+        key: MediaKey,
+        result: Result<Vec<u8>, String>,
+    },
+    /// the answer to `ArchiveFile`: the decrypted bytes, or why not
+    ArchiveFile {
         key: MediaKey,
         result: Result<Vec<u8>, String>,
     },
@@ -401,6 +409,10 @@ impl std::fmt::Debug for ChatUpdate {
                 let shown = result.as_ref().map(|b| format!("{} bytes", b.len()));
                 f.debug_struct("Media").field("key", key).field("result", &shown).finish()
             }
+            ChatUpdate::ArchiveFile { key, result } => {
+                let shown = result.as_ref().map(|b| format!("{} bytes", b.len()));
+                f.debug_struct("ArchiveFile").field("key", key).field("result", &shown).finish()
+            }
             ChatUpdate::Error(e) => f.debug_tuple("Error").field(e).finish(),
         }
     }
@@ -420,12 +432,14 @@ mod tests {
         assert!(serde_json::to_string(&d).unwrap().contains("\"demo\":true"));
     }
 
-    // spec: CHAT-005, CHAT-156
+    // spec: CHAT-005, CHAT-156, CHAT-421
     #[test]
     fn a_pictures_bytes_are_not_printed() {
         let u = ChatUpdate::Media { key: MediaKey("mxc://x/a".into()), result: Ok(vec![7; 5000]) };
         let shown = format!("{u:?}");
         assert!(shown.contains("5000 bytes") && shown.len() < 200, "{shown}");
+        let a = format!("{:?}", ChatUpdate::ArchiveFile { key: MediaKey("mxc://x/a".into()), result: Ok(vec![7; 5000]) });
+        assert!(a.contains("5000 bytes") && a.len() < 200, "{a}");
         assert!(format!("{:?}", ChatUpdate::Error("x".into())).contains("Error"));
     }
 }
