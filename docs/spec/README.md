@@ -17,9 +17,12 @@ How they work: [ADR-0001](../decisions/0001-spec-driven-development.md).
 | [web-clipper.md](web-clipper.md) | The browser extension that saves a page or selection into the vault: native host and spool, capture, conversion, images, clip target | CLIP |
 | [social.md](social.md) | Mastodon and Bluesky feeds, saving posts as notes | SOC |
 | [chat.md](chat.md) | The embedded Matrix client: the `matrix` build feature, aws-lc-rs as the one crypto library, the one async thread, `shale matrix-versions`; later sign-in, trust, the Chat view (reading UI against a made-up source: timelines, threads, media, accounts in the settings), the archive | CHAT |
+| [focus-timer.md](focus-timer.md) | The focus (pomodoro) timer: presets of work and break phases, the widget and status bar item, the sound, the break overlay, restart | FOCUS |
+| [updates.md](updates.md) | Checking GitHub releases, the checksum, notify / download / install, the install kinds, restart | UPD |
 | [file-picker.md](file-picker.md) | The one file and folder picker: the system's dialog first, Shale's own picker, shortcuts, New folder | PICK |
 | [engineering.md](engineering.md) | Forge and work tracking, development rules, build and release, background jobs, performance | FORGE, DEV, BUILD, JOB, PERF |
 | [busy-states.md](busy-states.md) | The inventory of every long action: where it runs, whether it can stop, what it shows, what is moved onto the busy registry (JOB-003…JOB-014) | JOB |
+| [notifications.md](notifications.md) | The notification center: the bus, privacy, the recent list and bell, the banner, opening, shortcuts, settings, the sources Tasks, Calendar reminders, Mail, Feeds | NOTIF |
 | [mail.md](mail.md) | Local mail store, IMAP account and sync, flags and moves, sending, signing and encrypting | MAIL |
 | [open-points.md](open-points.md) | Undecided questions (open work: GitHub issues) | OPEN |
 

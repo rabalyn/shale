@@ -26,6 +26,8 @@ so it works offline and search is instant. Back to [[Start here]].
 
 ![[mail-accounts.png]]
 
+The **Notify** box of each folder in the list chooses whose new mail the bell announces ([[Notifications]]).
+
 **Accounts…** adds an account: server, port (993 with TLS, 143 with STARTTLS), user name and
 password. The password goes into the system keyring, never into the settings file. **Test
 connection** checks the login. Sign in with **OAuth2** (Google, Microsoft or your own provider)
@@ -41,6 +43,13 @@ mail you read or a new mail in Thunderbird or on your phone shows here within a 
 without pressing Sync. This connection only reads. A server without IDLE is asked once a
 minute instead. When you leave the mail view (or open another folder), the connection of the
 folder you left is closed. The regular sync every 10 minutes still looks at all folders.
+
+# New mail in the bell
+
+New unread mail in the Inbox of each account (or in the folders ticked **Notify** in the account dialog's folder list) is announced by the bell in the status bar, also while you work in a note: the regular sync finds
+it. See [[Notifications]].
+
+![[notification-mail.png]]
 
 # Reading and keys
 

@@ -53,6 +53,7 @@ way it is. They are append-only. *What* Shale does today is in the living specs 
 | [0043](0043-one-file-picker.md) | One file and folder picker: the system's dialog first (rfd, off the UI thread), Shale's own picker as the fallback and by setting; one ask/answer mailbox for every place that needs a path | Accepted |
 | [0044](0044-callouts.md) | Callouts: Obsidian's syntax with one model and parser, colours derived from the theme (contrast-checked in every theme), Shale's own icons as one path definition, the fold mark written to the file, a fixed print palette for the exports | Accepted |
 | [0045](0045-matrix-client.md) | The Matrix client: tokio allowed for Matrix only, on one thread; aws-lc-rs replaces ring (one crypto implementation); rusqlite 0.41; the `matrix` cargo feature (off in dev builds, on in releases and checks); the test stack on the homelab; build time and size measured | Accepted |
+| [0046](0046-notification-center.md) | The notification center: one bus all sources post to, per-source on/off and minimum interval with bundling, dedup, a focus rule, a privacy rule (no message text), a device-local recent list, one delivery step where OS backends plug in later; calendar reminders ring in the app | Proposed |
 
 Format: Context, Decision, Consequences (and Alternatives if any). Statuses: *Proposed* →
 *Accepted* → (*Superseded by NNNN*). An accepted ADR is not edited; a new one supersedes it.

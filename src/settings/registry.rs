@@ -144,6 +144,9 @@ pub const ENTRIES: &[Entry] = &[
     e("import.outside_files", Import, "Files from outside the vault", &["outside_files"], "copy link ask picture pdf sound video paste pick"),
     e("import.libraries", Import, "Library folders", &["media_libraries"], "media videos @name folder computer"),
     e("import.header_list", Import, "Header list in the note body", &["import_header_list"], "e-mails events posts properties"),
+    e("focus.sound", FocusTimer, "Play a sound when a phase ends", &["focus_timer.sound"], "focus timer pomodoro break chime audio"),
+    e("focus.volume", FocusTimer, "Volume of the focus timer", &["focus_timer.volume"], "focus timer pomodoro loud quiet chime"),
+    e("focus.presets", FocusTimer, "Focus timer presets", &["focus_timer.presets"], "pomodoro work break phases minutes seconds loop rounds overlay picture image audio file sound dim"),
     e("import.skip_signatures", Import, "Skip signatures", &["import_skip_signatures"], "e-mails signature smime pgp logo picture attachments"),
     e("import.leave_out_quoted", Import, "Leave out quoted mails", &["import_leave_out_quoted"], "e-mails thread reply quote history wrote original message"),
     e("import.docx", Import, "Import Word files as notes", &["docx_import"], "docx pandoc attachment"),
@@ -156,6 +159,41 @@ pub const ENTRIES: &[Entry] = &[
     e("tex.managed", Latex, "Shale's own TeX Live", &[], "install update remove download"),
     e("tex.sets", Latex, "Template sets", &[], "latex templates import vault"),
     e("tex.repository", Latex, "Download address of TeX Live", &["tex.repository"], "repository mirror"),
+    e("notifications.mail", Notifications, "Notifications of new mail", &["notifications.mail.enabled", "notifications.mail.min_minutes"], "mail inbox new unread bell banner how often quiet minutes folders"),
+    e("notifications.tasks", Notifications, "Notifications of tasks due", &["notifications.tasks.enabled", "notifications.tasks.min_minutes"], "tasks due today overdue bell banner how often quiet minutes"),
+    e("notifications.timer", Notifications, "Notifications of the focus timer", &["notifications.timer.enabled", "notifications.timer.min_minutes"], "focus timer pomodoro phase end break bell banner how often quiet minutes"),
+    e("notifications.feeds", Notifications, "Notifications of feeds", &["notifications.feeds.enabled", "notifications.feeds.min_minutes"], "feeds mastodon bluesky mentions replies new posts bell banner how often quiet minutes"),
+    e("notifications.system", Notifications, "System notifications", &["notifications.system"], "system desktop operating system notification center toast banner background focus window click off always macos windows linux freedesktop"),
+    e(
+        "notifications.sound_tasks",
+        Notifications,
+        "Sound of task notifications",
+        &["notifications.sounds.tasks.sound", "notifications.sounds.tasks.sound_file", "notifications.sounds.tasks.volume"],
+        "tasks due sound chime audio file volume loud quiet",
+    ),
+    e(
+        "notifications.sound_calendar",
+        Notifications,
+        "Sound of calendar reminders",
+        &["notifications.sounds.calendar.sound", "notifications.sounds.calendar.sound_file", "notifications.sounds.calendar.volume"],
+        "calendar reminder alarm sound chime audio file volume loud quiet",
+    ),
+    e(
+        "notifications.sound_feeds",
+        Notifications,
+        "Sound of feed notifications",
+        &["notifications.sounds.feeds.sound", "notifications.sounds.feeds.sound_file", "notifications.sounds.feeds.volume"],
+        "feeds mastodon bluesky sound chime audio file volume loud quiet",
+    ),
+    e("notifications.sound_mail", Notifications, "Sound of new mail", &["notifications.sounds.mail.sound", "notifications.sounds.mail.sound_file", "notifications.sounds.mail.volume"], "mail sound chime audio file volume loud quiet"),
+    e(
+        "notifications.dnd",
+        Notifications,
+        "Do not disturb",
+        &["notifications.dnd.manual", "notifications.dnd.schedule", "notifications.dnd.from", "notifications.dnd.to", "notifications.dnd.calendar_breaks_through"],
+        "do not disturb quiet hours night silent mute sleep no banner no sound times from to",
+    ),
+    e("notifications.calendar", Notifications, "Notifications of calendar reminders", &["notifications.calendar.enabled", "notifications.calendar.min_minutes"], "calendar event reminder alarm bell banner how often quiet minutes"),
     e("updates.mode", Updates, "When an update is found", &["updates.mode"], "release ask off notify download install automatic"),
     e("updates.check", Updates, "Check for updates now", &[], "new release version"),
     e("help.guide", Help, "Open user guide", &[], "F1 manual documentation"),
@@ -357,7 +395,7 @@ mod tests {
         ids
     }
 
-    // spec: CFG-071
+    // spec: CFG-071, FOCUS-012
     #[test]
     fn cfg_071_every_row_of_the_table_has_an_anchor_in_the_code_and_every_anchor_a_row() {
         let drawn = anchored();

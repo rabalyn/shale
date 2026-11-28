@@ -67,6 +67,9 @@ mod install_tests;
 mod newdoc_tests;
 #[cfg(test)]
 mod newdoc_ui_tests;
+mod overflow;
+#[cfg(test)]
+mod overflow_tests;
 #[cfg(test)]
 mod pdf_text;
 #[cfg(test)]

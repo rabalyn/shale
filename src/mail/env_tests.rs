@@ -1001,6 +1001,38 @@ fn mail_env_a_flag_that_another_connection_sets_and_removes_shows_in_the_store_w
     crate::dataflow::verify_flow(&forest, "mail_watch", &crate::dataflow::doc("mail-watch.md"));
 }
 
+// spec: NOTIF-091, NOTIF-092, NOTIF-094, NOTIF-097
+#[test]
+#[ignore = "needs the containers: tests/mail-env/mail-env.sh up"]
+fn mail_env_notif_091_a_sync_of_the_stack_finds_only_the_unseen_mail_that_arrived_after_the_first_sync() {
+    use crate::mail::notice::Fresh;
+    let _turn = turn();
+    clean_scratch();
+    let (_dir, store) = temp_store("notice");
+    let connector = EnvConnector { auth: Arc::new(PasswordAuth { user: USER.into(), password: "shale-test-pw".into() }) };
+    doveadm(&["mailbox", "create", "-u", USER, "Scratch"], None).unwrap();
+    doveadm(&["mailbox", "create", "-u", USER, "Scratch2"], None).unwrap();
+    put_message("Scratch", "Scratch one");
+    put_message("Scratch", "Scratch two");
+    only_scratch_is_synced(&store, &connector);
+    let account = MailAccount { id: "alice".into(), name: "Alice".into(), notify_folders: vec!["Scratch".into()], ..MailAccount::default() };
+    let mut fresh = Fresh::default();
+    fresh.snapshot(&store.reader().unwrap());
+    let sum = sync(&store, "alice", &connector);
+    assert!(sum.errors.is_empty() && sum.messages_added == 2, "{sum:?}");
+    fresh.look(&store, &store.reader().unwrap(), std::slice::from_ref(&account));
+    assert!(fresh.found.is_empty(), "NOTIF-097: the first sync brings old mail: {:?}", fresh.found);
+    // after the first sync: one mail in the chosen folder and one in another folder
+    put_message("Scratch", "Scratch three");
+    put_message("Scratch2", "Scratch four");
+    let sum = sync(&store, "alice", &connector);
+    assert!(sum.errors.is_empty() && sum.messages_added == 2, "{sum:?}");
+    fresh.look(&store, &store.reader().unwrap(), std::slice::from_ref(&account));
+    let got: Vec<_> = fresh.found.iter().map(|n| (n.label.clone(), n.who.clone(), n.subject.clone(), n.key.clone())).collect();
+    assert_eq!(got, [("Scratch".to_string(), Some("Sender".to_string()), Some("Scratch three".to_string()), "mail:alice:<scratch-three@scratch.shale.test>".to_string())], "NOTIF-094: only the chosen folder");
+    clean_scratch();
+}
+
 // ------------------------------------------------------------ threads of imported mails (IMP-068…IMP-072)
 
 /// A reply thread of three mails with real reply headers, saved into a mailbox of its own.

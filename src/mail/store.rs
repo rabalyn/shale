@@ -550,6 +550,14 @@ impl Reader {
     pub fn message_at(&self, folder: i64, uidvalidity: u32, uid: u32) -> Result<Option<MessageSummary>> {
         db::message_at(&self.conn, folder, uidvalidity, uid)
     }
+    /// The newest local id of each folder (NOTIF-097).
+    pub fn max_ids(&self) -> Result<std::collections::HashMap<i64, i64>> {
+        db::max_ids(&self.conn)
+    }
+    /// The messages of a folder stored after local id `after`, oldest first (NOTIF-091).
+    pub fn messages_after(&self, folder: i64, after: i64, limit: usize) -> Result<Vec<MessageSummary>> {
+        db::messages_after(&self.conn, folder, after, limit)
+    }
     pub fn folder_by_id(&self, id: i64) -> Result<Option<FolderRow>> {
         db::folder_by_id(&self.conn, id)
     }

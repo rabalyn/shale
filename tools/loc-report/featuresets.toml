@@ -59,13 +59,13 @@ features = ["import", "docx_export", "pdf", "site_export", "pandoc_limit", "thre
 name = "Settings, themes & UI shell"
 features = [
     "app", "config", "settings", "settings_file", "theme", "themes", "fonts", "font_list", "dialog",
-    "panels", "clickable", "sidebar", "sidebar_ui", "layout", "keys", "keys_ui", "keymap_view", "key_badges", "virtual_list", "unlinked",
+    "panels", "clickable", "sidebar", "sidebar_ui", "layout", "keys", "keys_ui", "keymap_view", "key_badges", "virtual_list", "unlinked", "focus_timer",
     "userguide",
 ]
 
 [[set]]
 name = "Background jobs & platform"
-features = ["main", "busy", "jobs", "program", "instance", "update", "opener", "finder_path", "console"]
+features = ["main", "busy", "jobs", "program", "instance", "update", "notify", "opener", "finder_path", "console"]
 
 [[set]]
 name = "Developer tooling"
