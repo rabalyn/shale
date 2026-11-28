@@ -13,7 +13,6 @@ mod test_exec;
 
 const ROOT: &str = env!("CARGO_MANIFEST_DIR");
 const SUM_A: &str = "74abed4af9864825232e87943894d05b79da4d89e883b59e8d56fd0454cd8cb3";
-const SUM_B: &str = "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef";
 
 fn read(rel: &str) -> String {
     fs::read_to_string(Path::new(ROOT).join(rel)).unwrap()
@@ -130,7 +129,9 @@ fn build_026_update_script_uses_no_gnu_only_sed_in_place() {
     }
 }
 
-/// A copy of the script, Cargo.toml and PKGBUILD in a temp tree, and a PATH with fake tools.
+/// A copy of the script, Cargo.toml and PKGBUILD in a temp tree, a PATH with fake tools, a folder
+/// `release` that the fake `gh` and `curl` serve, and a throwaway signing key whose public half is the
+/// one "built into" the copy (FORGE-027: the script checks the signature of the download).
 struct Env {
     base: TestDir,
 }
@@ -141,37 +142,62 @@ impl Env {
         let pkg = base.join("repo/packaging/aur/shale-bin");
         fs::create_dir_all(&pkg).unwrap();
         fs::create_dir_all(base.join("repo/scripts")).unwrap();
+        fs::create_dir_all(base.join("repo/src/update")).unwrap();
         fs::create_dir_all(base.join("tools")).unwrap();
+        fs::create_dir_all(base.join("release")).unwrap();
         fs::copy(Path::new(ROOT).join("scripts/aur-update.sh"), base.join("repo/scripts/aur-update.sh")).unwrap();
         fs::write(base.join("repo/Cargo.toml"), "[package]\nname = \"shale\"\nversion = \"0.7.0\"\n").unwrap();
         let pkgbuild = read("packaging/aur/shale-bin/PKGBUILD").replace("pkgrel=1", "pkgrel=3");
         fs::write(pkg.join("PKGBUILD"), pkgbuild).unwrap();
-        for t in ["sh", "sed", "awk", "mktemp", "rm", "dirname", "cat", "head", "tr"] {
+        for t in ["sh", "sed", "awk", "mktemp", "rm", "dirname", "basename", "cat", "head", "tr", "cp", "sha256sum", "ssh-keygen"] {
             if let Some(p) = ["/usr/bin", "/bin"].iter().map(|d| Path::new(d).join(t)).find(|p| p.exists()) {
                 std::os::unix::fs::symlink(p, base.join("tools").join(t)).unwrap();
             }
         }
-        Env { base }
+        let env = Env { base };
+        env.keygen("key");
+        fs::copy(env.base.join("key.pub"), env.base.join("repo/src/update/release-signing.pub")).unwrap();
+        env
+    }
+    fn keygen(&self, name: &str) {
+        let key = self.base.join(name);
+        let ok = Command::new("ssh-keygen").args(["-q", "-t", "ed25519", "-N", "", "-C", name, "-f"]).arg(&key).status().expect("ssh-keygen is installed").success();
+        assert!(ok);
+    }
+    /// The download of `ver` on the release page: the archive with these bytes, its `.sha256` file
+    /// (`listed` when given, else the real checksum) and, when `key` is given, its signature by that key.
+    fn publish(&self, ver: &str, listed: Option<&str>, key: Option<&str>) -> String {
+        let name = format!("shale-{ver}-linux-x86_64.tar.gz");
+        let archive = self.base.join("release").join(&name);
+        fs::write(&archive, format!("the archive of {ver}\n")).unwrap();
+        let out = Command::new("sha256sum").arg(&archive).output().unwrap();
+        let real = text(&out.stdout).split_whitespace().next().unwrap().to_string();
+        fs::write(self.base.join("release").join(format!("{name}.sha256")), format!("{}  {name}\n", listed.unwrap_or(&real))).unwrap();
+        let _ = fs::remove_file(self.base.join("release").join(format!("{name}.sig")));
+        if let Some(key) = key {
+            let ok = Command::new("ssh-keygen").args(["-Y", "sign", "-q", "-n", &format!("shale-release/{name}"), "-f"]).arg(self.base.join(key)).arg(&archive).status().unwrap().success();
+            assert!(ok);
+        }
+        real
     }
     fn fake(&self, name: &str, body: &str) {
         let p = self.base.join("tools").join(name);
         test_exec::write_script(&p, &format!("#!/bin/sh\n{body}\n"));
     }
-    /// A `gh` that logs its arguments and writes the checksum file for `-p` into the `-D` folder
-    /// when `sum` is given, and fails (no such release) otherwise.
-    fn fake_gh(&self, sum: Option<&str>) {
-        let write = match sum {
-            Some(s) => format!("printf '%s  %s\\n' {s} \"$pat\" > \"$dir/$pat\""),
-            None => "exit 1".to_string(),
-        };
-        self.fake("gh", &format!("echo \"gh $*\" >> \"{}/calls\"\nwhile [ $# -gt 0 ]; do case $1 in -p) pat=$2;; -D) dir=$2;; esac; shift; done\n{write}", self.base.display()));
+    /// A `gh` that logs its arguments and copies the release file named by `-p` into the `-D` folder
+    /// (no such file: it fails, as `gh` does for a release that is not there).
+    fn fake_gh(&self) {
+        self.fake("gh", &format!("echo \"gh $*\" >> \"{b}/calls\"\nwhile [ $# -gt 0 ]; do case $1 in -p) pat=$2;; -D) dir=$2;; esac; shift; done\ncp \"{b}/release/$pat\" \"$dir/$pat\" 2>/dev/null || exit 1", b = self.base.display()));
     }
-    fn fake_curl(&self, sum: Option<&str>) {
-        let body = match sum {
-            Some(s) => format!("echo \"curl $*\" >> \"{}/calls\"\nwhile [ $# -gt 0 ]; do case $1 in -o) out=$2;; esac; shift; done\nprintf '%s  file\\n' {s} > \"$out\"", self.base.display()),
-            None => "exit 22".to_string(),
-        };
-        self.fake("curl", &body);
+    /// A `curl` that serves the release folder by the last part of the address.
+    fn fake_curl(&self) {
+        self.fake(
+            "curl",
+            &format!(
+                "echo \"curl $*\" >> \"{b}/calls\"\nfor a in \"$@\"; do url=$a; done\nwhile [ $# -gt 0 ]; do case $1 in -o) out=$2;; esac; shift; done\ncp \"{b}/release/$(basename \"$url\")\" \"$out\" 2>/dev/null || exit 22",
+                b = self.base.display()
+            ),
+        );
     }
     fn fake_makepkg(&self) {
         self.fake("makepkg", "echo \"printed by fake makepkg: $(sed -n 's/^pkgver=//p' PKGBUILD) $(sed -n 's/^pkgrel=//p' PKGBUILD)\"");
@@ -188,24 +214,27 @@ fn text(b: &[u8]) -> String {
     String::from_utf8_lossy(b).into_owned()
 }
 
-// spec: BUILD-026
+// spec: BUILD-026, FORGE-027
 #[test]
 fn build_026_update_script_writes_version_release_checksum_and_srcinfo() {
     let e = Env::new("update");
-    e.fake_gh(Some(SUM_B));
-    e.fake_curl(None);
+    let sum = e.publish("0.6.0", None, Some("key"));
+    e.fake_gh();
+    e.fake_curl();
     e.fake_makepkg();
     let out = e.run(&["0.6.0"]);
     assert!(out.status.success(), "{}", text(&out.stderr));
     let pkgbuild = e.pkgbuild();
     assert_eq!(pkgbuild_scalar(&pkgbuild, "pkgver"), "0.6.0");
     assert_eq!(pkgbuild_scalar(&pkgbuild, "pkgrel"), "1", "pkgrel is reset");
-    assert_eq!(pkgbuild_array(&pkgbuild, "sha256sums"), [SUM_B]);
+    assert_eq!(pkgbuild_array(&pkgbuild, "sha256sums"), [sum.as_str()]);
     assert!(!pkgbuild.contains(SUM_A));
     let info = fs::read_to_string(e.base.join("repo/packaging/aur/shale-bin/.SRCINFO")).unwrap();
     assert_eq!(info.trim(), "printed by fake makepkg: 0.6.0 1");
     let calls = fs::read_to_string(e.base.join("calls")).unwrap();
-    assert!(calls.contains("release download v0.6.0 -R rabalyn/shale -p shale-0.6.0-linux-x86_64.tar.gz.sha256"), "{calls}");
+    for f in ["tar.gz.sha256", "tar.gz", "tar.gz.sig"] {
+        assert!(calls.contains(&format!("release download v0.6.0 -R rabalyn/shale -p shale-0.6.0-linux-x86_64.{f} ")), "{calls}");
+    }
     let stdout = text(&out.stdout);
     assert!(stdout.contains("ssh://aur@aur.archlinux.org/shale-bin.git") && stdout.contains("git push"), "{stdout}");
     // the script only prints the AUR steps: nothing but gh was asked to do anything
@@ -216,7 +245,8 @@ fn build_026_update_script_writes_version_release_checksum_and_srcinfo() {
 #[test]
 fn build_026_update_script_defaults_to_the_version_in_cargo_toml() {
     let e = Env::new("default");
-    e.fake_gh(Some(SUM_B));
+    e.publish("0.7.0", None, Some("key"));
+    e.fake_gh();
     e.fake_makepkg();
     let out = e.run(&[]);
     assert!(out.status.success(), "{}", text(&out.stderr));
@@ -227,11 +257,12 @@ fn build_026_update_script_defaults_to_the_version_in_cargo_toml() {
 #[test]
 fn build_026_update_script_falls_back_to_curl_when_gh_is_missing() {
     let e = Env::new("curl");
-    e.fake_curl(Some(SUM_B));
+    let sum = e.publish("0.6.0", None, Some("key"));
+    e.fake_curl();
     e.fake_makepkg();
     let out = e.run(&["0.6.0"]);
     assert!(out.status.success(), "{}", text(&out.stderr));
-    assert_eq!(pkgbuild_array(&e.pkgbuild(), "sha256sums"), [SUM_B]);
+    assert_eq!(pkgbuild_array(&e.pkgbuild(), "sha256sums"), [sum.as_str()]);
     let calls = fs::read_to_string(e.base.join("calls")).unwrap();
     assert!(calls.contains("https://github.com/rabalyn/shale/releases/download/v0.6.0/shale-0.6.0-linux-x86_64.tar.gz.sha256"), "{calls}");
 }
@@ -240,8 +271,8 @@ fn build_026_update_script_falls_back_to_curl_when_gh_is_missing() {
 #[test]
 fn build_026_update_script_fails_clearly_without_the_release_or_its_checksum() {
     let e = Env::new("missing");
-    e.fake_gh(None);
-    e.fake_curl(None);
+    e.fake_gh();
+    e.fake_curl();
     e.fake_makepkg();
     let before = e.pkgbuild();
     let out = e.run(&["9.9.9"]);
@@ -256,7 +287,8 @@ fn build_026_update_script_fails_clearly_without_the_release_or_its_checksum() {
 #[test]
 fn build_026_update_script_rejects_a_checksum_file_without_a_checksum_and_bad_versions() {
     let e = Env::new("badsum");
-    e.fake_gh(Some("not-a-checksum"));
+    e.publish("0.6.0", Some("not-a-checksum"), Some("key"));
+    e.fake_gh();
     e.fake_makepkg();
     let before = e.pkgbuild();
     let out = e.run(&["0.6.0"]);
@@ -273,10 +305,37 @@ fn build_026_update_script_rejects_a_checksum_file_without_a_checksum_and_bad_ve
 #[test]
 fn build_026_update_script_says_so_when_makepkg_is_missing() {
     let e = Env::new("nomakepkg");
-    e.fake_gh(Some(SUM_B));
+    e.publish("0.6.0", None, Some("key"));
+    e.fake_gh();
     let before = e.pkgbuild();
     let out = e.run(&["0.6.0"]);
     assert_eq!(out.status.code(), Some(1));
     assert!(text(&out.stderr).contains("makepkg is needed"), "{}", text(&out.stderr));
     assert_eq!(e.pkgbuild(), before);
+}
+
+// spec: FORGE-027: the checksum is only taken from a download that the release key signed
+#[test]
+fn forge_027_update_script_refuses_an_unsigned_or_wrongly_signed_or_mismatching_download() {
+    let e = Env::new("unsigned");
+    e.keygen("stranger");
+    e.fake_gh();
+    e.fake_makepkg();
+    let before = e.pkgbuild();
+    // no signature on the release yet
+    e.publish("0.6.0", None, None);
+    let out = e.run(&["0.6.0"]);
+    assert_eq!(out.status.code(), Some(1));
+    assert!(text(&out.stderr).contains(".tar.gz.sig was not found") && text(&out.stderr).contains("sign-release.sh"), "{}", text(&out.stderr));
+    // signed by a key that is not the built-in one
+    e.publish("0.6.0", None, Some("stranger"));
+    let out = e.run(&["0.6.0"]);
+    assert_eq!(out.status.code(), Some(1));
+    assert!(text(&out.stderr).contains("signature") && text(&out.stderr).contains("not valid"), "{}", text(&out.stderr));
+    // a good signature, but a .sha256 file that names another checksum
+    e.publish("0.6.0", Some(SUM_A), Some("key"));
+    let out = e.run(&["0.6.0"]);
+    assert_eq!(out.status.code(), Some(1));
+    assert!(text(&out.stderr).contains("does not match its .sha256"), "{}", text(&out.stderr));
+    assert_eq!(e.pkgbuild(), before, "nothing is written");
 }

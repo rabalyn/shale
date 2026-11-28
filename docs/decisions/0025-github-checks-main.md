@@ -30,7 +30,8 @@
    `RUSTFLAGS=-D warnings`, same toolchain and system setup), and a job `linux` that only builds
    (`cargo build --release --locked`, `cargo test --release --locked --no-run`) to warm Linux's
    cache: Forgejo ran the Linux tests on the commit already (BUILD-012).
-2. **The cache is saved on `main` and restored by the release build.** All `Swatinem/rust-cache` steps
+2. **The cache is saved on `main`** (amended by FORGE-025: the release build no longer restores it, so
+   nothing a push to `main` saved can become part of a release; the rest of this point is the original wording). All `Swatinem/rust-cache` steps
    (same pinned commit) use `shared-key: release-<OS>` in both workflows; the job name would
    otherwise be part of the key and `build.yml` could not restore what `main-check.yml` saved. The
    saving is `save-if: github.ref == 'refs/heads/main'`, so tag runs restore and never save.

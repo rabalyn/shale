@@ -1,7 +1,7 @@
 #!/bin/sh
 # Turns the findings of `cargo audit` into GitHub issues (BUILD-021, #257), so an agent can pick
-# them up like any other work. The `audit` job of .forgejo/workflows/ci.yml runs it after
-# `cargo audit --json`, daily and for every push to `main`; it can be run by hand too.
+# them up like any other work. The `report` job of .forgejo/workflows/security.yml runs it after
+# `cargo audit --json`, daily and for every `v*` tag; it can be run by hand too.
 # Needs `curl` and `jq`.
 #
 #   sh scripts/report-advisories.sh AUDIT-JSON
@@ -37,7 +37,7 @@ die() {
 [ $# -eq 1 ] || die "usage: sh scripts/report-advisories.sh AUDIT-JSON (the output of cargo audit --json)"
 GITHUB_API=${GITHUB_API:-https://api.github.com}
 GITHUB_REPO=${GITHUB_REPO:-rabalyn/shale}
-[ -n "${GH_TOKEN:-}" ] || die "GH_TOKEN is not set or empty (the Forgejo Actions secret MIRROR_DEPLOY_KEY: a GitHub token with Issues read and write for $GITHUB_REPO)"
+[ -n "${GH_TOKEN:-}" ] || die "GH_TOKEN is not set or empty (the Forgejo Actions secret ADVISORY_ISSUES_TOKEN: a fine-grained GitHub token with Issues read and write for $GITHUB_REPO)"
 command -v curl >/dev/null 2>&1 || die "curl is not installed (needed to talk to GitHub)"
 command -v jq >/dev/null 2>&1 || die "jq is not installed (needed to read the answers; apt-get install jq)"
 [ -r "$1" ] || die "cannot read $1"
@@ -60,7 +60,7 @@ api() {
   case $code in
     2??) jq -e . "$tmp/body" >/dev/null 2>&1 || die "GitHub's answer for $1 $2 is not JSON" ;;
     404) [ "$1" = GET ] || die "GitHub answered 404 for $1 $2" ;;
-    401 | 403) die "GitHub answered $code for $1 $2: the token may not write the issues of $GITHUB_REPO. The owner has to give the GitHub token in the Forgejo Actions secret MIRROR_DEPLOY_KEY the permission Issues (read and write) for $GITHUB_REPO." ;;
+    401 | 403) die "GitHub answered $code for $1 $2: the token may not write the issues of $GITHUB_REPO. The owner has to give the GitHub token in the Forgejo Actions secret ADVISORY_ISSUES_TOKEN the permission Issues (read and write) for $GITHUB_REPO." ;;
     *) die "GitHub answered $code for $1 $2" ;;
   esac
 }
@@ -92,6 +92,10 @@ jq -c '
   | group_by(.key) | .[]
   | {key: .[0].key, kind: .[0].kind, adv: .[0].adv, pkgs: (map(.pkg) | unique),
      patched: .[0].patched}' "$1" >"$tmp/findings"
+
+# the findings come from a job that ran other code (FORGE-024): a key is a RUSTSEC id or yanked:name@version
+jq -e -s 'all(.[]; .key | test("^[A-Za-z0-9:@._+-]{1,100}$"))' "$tmp/findings" >/dev/null 2>&1 \
+  || die "$1 has a finding with an unusual advisory id: nothing is reported"
 
 # --- 2. the script's issues: labelled `security`, with a marker; the newest one per key
 : >"$tmp/issues"

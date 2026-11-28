@@ -1,8 +1,8 @@
 # GitHub builds releases here (ADR-0017): this workflow runs for version tags and by hand, never
 # for a push to `main` (which reaches GitHub from Forgejo's mirror job, BUILD-016) or a pull
 # request, so the public runners are not used for day-to-day work. The one other GitHub workflow is
-# main-check.yml (ADR-0025, BUILD-039): macOS and Windows tests of `main` per green check tag, which
-# also saves the Rust cache that the jobs below restore (same `shared-key`). Day-to-day CI for Linux and the
+# main-check.yml (ADR-0025, BUILD-039): macOS and Windows tests of `main` per green check tag. The
+# jobs below restore no cache (FORGE-025: a cache saved from `main` must not reach a release). Day-to-day CI for Linux and the
 # daily dependency audit run on the homelab Forgejo instead: .forgejo/workflows/ci.yml and
 # security.yml.
 # 1. Releases (BUILD-012): GitHub gets the release tags that scripts/make-release.sh pushes to
@@ -59,6 +59,7 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
+          persist-credentials: false
           # the release check compares with the previous tag and reads the commits since it
           fetch-depth: 0
 
@@ -96,13 +97,6 @@ jobs:
       - uses: dtolnay/rust-toolchain@b725eda525362e7cf34af9a7243cac1e3f01a7ec # stable
         with:
           toolchain: 1.100.0
-
-      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
-        with:
-          # the cache that main-check.yml saved on `main` (only the default branch's caches are
-          # readable from a tag, #452); a tag run restores it and saves nothing
-          shared-key: release-${{ runner.os }}
-          save-if: ${{ github.ref == 'refs/heads/main' }}
 
       # no fmt, clippy or tests here (BUILD-012): they ran on this commit already, see the header
       - name: Build
@@ -172,6 +166,8 @@ jobs:
     runs-on: macos-latest
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
 
       # the sync tests of Git LFS need it (SYNC-017); the runner image usually has it already
       - name: Git LFS
@@ -180,13 +176,6 @@ jobs:
       - uses: dtolnay/rust-toolchain@b725eda525362e7cf34af9a7243cac1e3f01a7ec # stable
         with:
           toolchain: 1.100.0
-
-      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
-        with:
-          # the cache that main-check.yml saved on `main` (only the default branch's caches are
-          # readable from a tag, #452); a tag run restores it and saves nothing
-          shared-key: release-${{ runner.os }}
-          save-if: ${{ github.ref == 'refs/heads/main' }}
 
       - name: Build
         run: cargo build --profile dist --locked --features matrix
@@ -250,17 +239,12 @@ jobs:
     runs-on: windows-latest
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
 
       - uses: dtolnay/rust-toolchain@b725eda525362e7cf34af9a7243cac1e3f01a7ec # stable
         with:
           toolchain: 1.100.0
-
-      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
-        with:
-          # the cache that main-check.yml saved on `main` (only the default branch's caches are
-          # readable from a tag, #452); a tag run restores it and saves nothing
-          shared-key: release-${{ runner.os }}
-          save-if: ${{ github.ref == 'refs/heads/main' }}
 
       - name: Build
         run: cargo build --profile dist --locked --features matrix
@@ -317,6 +301,8 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
 
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
@@ -457,7 +443,8 @@ jobs:
   # compares it with the previous release's asset of the same system; what is odd goes into the job
   # summary. Statistics only, never a gate (the gate is the owner's workstation, BUILD-034): the job
   # is not needed by anything, may fail without failing the workflow (`continue-on-error` here and on
-  # every step) and so cannot hold up or stop the release. It writes only assets of the release: the
+  # every step) and so cannot hold up or stop the release. It has read access only (FORGE-025); the job
+  # `bench-upload` below writes the assets of the release: the
   # result of each system and, from Linux, the flamegraphs of the flagged and the slowest scenarios
   # as shale-flamegraphs-<version>.tar.gz (#400; docs/perf/index.html links to it).
   bench:
@@ -465,7 +452,7 @@ jobs:
     if: startsWith(github.ref, 'refs/tags/v')
     continue-on-error: true
     permissions:
-      contents: write # the benchmark result is an asset of the release page
+      contents: read # runs project code: it cannot write the release page (FORGE-025); `bench-upload` does
     strategy:
       fail-fast: false
       matrix:
@@ -481,6 +468,8 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         continue-on-error: true
+        with:
+          persist-credentials: false
 
       - name: Libraries for the window (Linux)
         if: matrix.system == 'linux-x86_64'
@@ -494,13 +483,6 @@ jobs:
         continue-on-error: true
         with:
           toolchain: 1.100.0
-
-      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
-        continue-on-error: true
-        with:
-          # a tag run restores the cache that main-check.yml saved on `main` and saves nothing (#452)
-          shared-key: release-${{ runner.os }}
-          save-if: ${{ github.ref == 'refs/heads/main' }}
 
       # #400: the flamegraphs of the release are made here, on Linux, and attached to the release (they
       # are not kept in git): perf (the one of the generic kernel tools, the runner's own kernel has
@@ -525,27 +507,47 @@ jobs:
           FLAMES: ${{ matrix.system == 'linux-x86_64' && steps.perf.outcome == 'success' && '--flamegraphs' || '' }}
         run: scripts/bench-github.sh "$GITHUB_REF_NAME" "${{ matrix.system }}" $FLAMES --out bench-out
 
-      - name: Keep the result as an asset of the release
-        if: steps.bench.outputs.result != ''
-        continue-on-error: true
-        shell: bash
-        env:
-          GH_TOKEN: ${{ github.token }}
-          RESULT: ${{ steps.bench.outputs.result }}
-        run: gh release upload "$GITHUB_REF_NAME" "$RESULT" --clobber
-
-      - name: Attach the flamegraphs to the release (Linux)
-        if: steps.bench.outputs.flamegraphs != ''
-        continue-on-error: true
-        shell: bash
-        env:
-          GH_TOKEN: ${{ github.token }}
-          FLAMEGRAPHS: ${{ steps.bench.outputs.flamegraphs }}
-        run: gh release upload "$GITHUB_REF_NAME" "$FLAMEGRAPHS" --clobber
-
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: steps.bench.outputs.result != ''
         continue-on-error: true
         with:
           name: bench-${{ matrix.system }}
-          path: bench-out/*.json
+          path: |
+            bench-out/shale-bench-*.json
+            bench-out/shale-flamegraphs-*.tar.gz
+
+  # The only job that writes to the release for the benchmarks (FORGE-025): it checks out nothing and
+  # runs no project code, only downloads what the `bench` jobs kept and attaches the files whose names
+  # are exactly the two kinds BUILD-041 describes for this version, nothing else.
+  bench-upload:
+    needs: bench
+    if: always() && startsWith(github.ref, 'refs/tags/v')
+    continue-on-error: true
+    permissions:
+      contents: write # the benchmark results are assets of the release page
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        continue-on-error: true
+        with:
+          pattern: bench-*
+          path: bench-in
+          merge-multiple: true
+
+      - name: Attach the results to the release
+        continue-on-error: true
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          version="${GITHUB_REF_NAME#v}"
+          for f in bench-in/*; do
+            [ -f "$f" ] || continue
+            name=$(basename "$f")
+            case "$name" in
+              "shale-bench-$version-linux-x86_64.json" | "shale-bench-$version-macos-arm64.json" | "shale-bench-$version-windows-x86_64.json" | "shale-flamegraphs-$version.tar.gz")
+                gh release upload "$GITHUB_REF_NAME" "$f" --clobber ;;
+              *) echo "skipped $name: not a benchmark file of $version" ;;
+            esac
+          done

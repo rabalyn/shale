@@ -179,9 +179,11 @@ fn build_024_the_release_job_needs_all_three_attests_everything_and_alone_may_wr
         assert!(j.contains("contents: read") && !j.contains(": write"), "{name} may write");
         assert!(!j.contains("attest-build-provenance") && !j.contains("gh release"), "{name} attests or publishes");
     }
-    // the one other writer is the benchmark job, for its result asset only (BUILD-041)
+    // the one other writer is the upload job of the benchmark results, which runs no project code (BUILD-041, FORGE-025)
     assert_eq!(wf.matches("contents: write").count(), 2);
-    assert!(job(&wf, "bench").contains("contents: write") && !job(&wf, "bench").contains("id-token") && !job(&wf, "bench").contains("attest"));
+    let up = job(&wf, "bench-upload");
+    assert!(up.contains("contents: write") && !up.contains("id-token") && !up.contains("attest") && !up.contains("actions/checkout"));
+    assert!(job(&wf, "bench").contains("contents: read") && !job(&wf, "bench").contains("contents: write"));
     assert_eq!(wf.matches("id-token: write").count(), 1);
     assert!(wf.contains("permissions: {}"));
 }
@@ -208,10 +210,12 @@ fn build_041_the_benchmark_job_runs_after_the_release_on_all_three_systems_and_c
     for step in &steps {
         assert!(step.contains("continue-on-error: true"), "a step can fail the job: {step}");
     }
-    // the result is an asset of the release and a workflow artifact
-    assert!(bench.contains("gh release upload \"$GITHUB_REF_NAME\" \"$RESULT\" --clobber") && bench.contains("actions/upload-artifact@"));
-    // the cache convention of BUILD-039: the tag run restores, `main` saves
-    assert!(bench.contains("shared-key: release-${{ runner.os }}") && bench.contains("save-if: ${{ github.ref == 'refs/heads/main' }}"));
+    // the result is a workflow artifact, and the job `bench-upload` makes it an asset of the release (FORGE-025)
+    assert!(bench.contains("actions/upload-artifact@") && !bench.contains("gh release upload"));
+    let up = job(&wf, "bench-upload");
+    assert!(up.contains("needs: bench") && up.contains("gh release upload \"$GITHUB_REF_NAME\" \"$f\" --clobber") && up.contains("continue-on-error: true"));
+    // no cache is restored (FORGE-025)
+    assert!(!bench.contains("rust-cache"));
 }
 
 // spec: BUILD-024
@@ -309,20 +313,17 @@ fn build_039_main_check_installs_the_pinned_hugo_and_pagefind_on_macos_and_windo
 
 // spec: BUILD-039
 #[test]
-fn build_039_both_workflows_share_the_rust_cache_key() {
+fn build_039_the_check_keeps_its_cache_and_the_release_restores_none() {
     let (mc, build) = (read(".github/workflows/main-check.yml"), workflow());
     let pinned = "Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2";
-    for (file, text, jobs) in [("main-check.yml", &mc, ["linux", "macos", "windows"]), ("build.yml", &build, ["linux", "macos", "windows"])] {
-        for name in jobs {
-            let j = job(text, name);
-            assert!(j.contains(pinned), "{file} {name}: the pinned cache action");
-            assert!(j.contains("shared-key: release-${{ runner.os }}"), "{file} {name}: the same shared-key, or the release build cannot restore what main saved");
-            assert!(j.contains("save-if: ${{ github.ref == 'refs/heads/main' }}"), "{file} {name}: only main saves");
-        }
+    for name in ["linux", "macos", "windows"] {
+        let j = job(&mc, name);
+        assert!(j.contains(pinned), "main-check.yml {name}: the pinned cache action");
+        assert!(j.contains("save-if: ${{ github.ref == 'refs/heads/main' }}"), "main-check.yml {name}: only main saves");
     }
     assert_eq!(mc.matches("rust-cache@").count(), 3);
-    // the three build jobs and the benchmark job (BUILD-041), which also restores and never saves
-    assert_eq!(build.matches("rust-cache@").count(), 4);
+    // FORGE-025: what a push to main saved is not built into a release
+    assert_eq!(build.matches("rust-cache@").count(), 0);
 }
 
 // spec: BUILD-039
