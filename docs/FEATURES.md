@@ -1614,8 +1614,10 @@ TU Darmstadt (`matrix.tu-darmstadt.de`, login through `login.tu-darmstadt.de`): 
   embeds and math are not passed on as if they rendered), emoji (picker and `:shortcode:`), a formatting bar that inserts
   Markdown, and vault files as attachments through `[[links]]` (only the linked file, a confirmation per attachment naming the
   room, its encryption, the file and its size, and the personal-data check of #835). Guards: Enter or Ctrl+Enter to send, a few
-  seconds to undo, a warning in unencrypted rooms, read receipts and typing notices off unless you turn them on, a setting for
-  which devices get the keys of your messages, and the chat archive stays read-only toward the server. A room's notification mode
+  seconds to undo, a warning in unencrypted rooms, read receipts and typing notices off unless you turn them on, Element X's behaviour for who gets the
+  keys of your messages (with its opt-in "exclude insecure devices"), and the chat archive stays read-only toward the server.
+  You can also edit and delete your own messages (a deletion is purged from the vault as in CHAT-443 to CHAT-450), reply,
+  reply in a thread and react. A room's notification mode
   (all messages, mentions only, mute) can be changed from the room's menu.
 - Open tabs come back with the others after a restart (CHAT-111). Try it without an account:
   `shale --screenshot out.png --view chat` (also `chat-rooms`, `chat-thread`).
