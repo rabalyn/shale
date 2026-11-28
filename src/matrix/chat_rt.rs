@@ -18,6 +18,7 @@ use matrix_sdk::encryption::recovery::RecoveryState;
 use matrix_sdk::encryption::VerificationState;
 use matrix_sdk::event_handler::EventHandlerHandle;
 use matrix_sdk::media::{MediaFormat, MediaRequestParameters};
+use matrix_sdk::notification_settings::NotificationSettings;
 use matrix_sdk::ruma::events::key::verification::request::ToDeviceKeyVerificationRequestEvent;
 use matrix_sdk::ruma::{EventId, OwnedRoomId, RoomId};
 use matrix_sdk::Client;
@@ -30,6 +31,7 @@ use matrix_sdk_ui::timeline::{TimelineBuilder, TimelineFocus, TimelineReadReceip
 use matrix_sdk_ui::Timeline;
 use std::collections::{HashMap, HashSet};
 use std::sync::{Arc, Mutex};
+use tokio::sync::broadcast::error::RecvError;
 use tokio::task::JoinHandle;
 
 /// A task that ends when its owner lets go of it.
@@ -276,11 +278,22 @@ impl ChatRt {
         // the whole list is wanted, not a page of it
         let (changes, controller) = list.entries_with_dynamic_adapters(5000);
         controller.set_filter(Box::new(new_filter_all(vec![])));
+        // the account's push rules (CHAT-170): read once, kept current by the sync, and a change of them is a change of the
+        // list (a room muted in Element, a keyword added)
+        let settings = self.client.notification_settings().await;
+        let pushed = futures_util::stream::unfold(settings.subscribe_to_changes(), |mut rx| async move {
+            // a receiver that fell behind missed some changes: one change says as much as several
+            match rx.recv().await {
+                Ok(()) | Err(RecvError::Lagged(_)) => Some(((), rx)),
+                Err(RecvError::Closed) => None,
+            }
+        });
+        let changes = futures_util::stream::select(changes.map(|_| ()), pushed);
         futures_util::pin_mut!(changes);
         let mut last: Vec<RoomSummary> = vec![];
         let mut first = true;
         loop {
-            let rooms = self.rooms().await;
+            let rooms = self.rooms(&settings).await;
             if first || rooms != last {
                 first = false;
                 last = rooms.clone();
@@ -295,7 +308,7 @@ impl ChatRt {
         }
     }
 
-    async fn rooms(&self) -> Vec<RoomSummary> {
+    async fn rooms(&self, settings: &NotificationSettings) -> Vec<RoomSummary> {
         let mut children: HashMap<String, Vec<String>> = HashMap::new();
         for filter in self.spaces.space_filters().await {
             let kids = children.entry(filter.space_room.room_id.to_string()).or_default();
@@ -312,7 +325,7 @@ impl ChatRt {
             if let Some(latest) = latest {
                 let _ = latest.listen_to_room(room.room_id()).await;
             }
-            let raw = chat_sdk::room(&room).await;
+            let raw = chat_sdk::room(&room, settings).await;
             let kids = children.get(&raw.id).cloned().unwrap_or_default();
             rooms.push(chat_map::room_summary(raw, &kids));
         }
@@ -445,7 +458,7 @@ mod tests {
         source[..end].lines().filter(|l| !l.trim_start().starts_with("//")).collect::<Vec<_>>().join("\n")
     }
 
-    // spec: CHAT-100, CHAT-150
+    // spec: CHAT-100, CHAT-150, CHAT-170
     #[test]
     fn the_chat_calls_nothing_that_writes_to_a_room_and_keeps_the_read_receipts_off() {
         let files = [("chat_rt.rs", include_str!("chat_rt.rs")), ("chat_sdk.rs", include_str!("chat_sdk.rs")), ("chat_map.rs", include_str!("chat_map.rs")), ("backend.rs", include_str!("backend.rs"))];
@@ -469,6 +482,13 @@ mod tests {
             "create_room",
             "invite_user",
             "set_account_data",
+            "set_room_notification_mode",
+            "set_default_room_notification_mode",
+            "set_push_rule_enabled",
+            "unmute_room",
+            "add_keyword",
+            "remove_keyword",
+            "delete_user_defined_room_rules",
             "TimelineReadReceiptTracking::AllEvents",
             "TimelineReadReceiptTracking::MessageLikeEvents",
         ];

@@ -5,6 +5,7 @@
 use super::backend::{AccountCmd, RealBackend};
 use super::fake::{FakeData, FakeSource};
 use super::media::{MediaCache, MediaState};
+use super::notify::{should_notify, NotifyContext};
 use super::rooms::RoomList;
 use super::signin_ui::{Change, SignInState};
 use super::timeline::TimelineState;
@@ -13,6 +14,34 @@ use eframe::egui::{self, Rect};
 use std::collections::HashMap;
 use std::sync::Mutex;
 use std::time::Duration;
+
+/// A new message that should notify: what the notification center posts (CHAT-176). No text of the message.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Arrival {
+    /// the account's id
+    pub account: String,
+    pub account_name: String,
+    pub room: String,
+    pub room_name: String,
+    pub event: String,
+    /// the root of the thread the message is in
+    pub thread: Option<String>,
+    pub sender: String,
+}
+
+/// The events a source adds at the end or in the middle of a timeline: the new messages (not the first `Reset`, not
+/// older ones put in front).
+fn arrivals(diffs: &[TimelineDiff]) -> impl Iterator<Item = &EventItem> {
+    let items = diffs.iter().flat_map(|d| match d {
+        TimelineDiff::Append(items) => items.iter().collect::<Vec<_>>(),
+        TimelineDiff::Insert { item, .. } => vec![item],
+        _ => vec![],
+    });
+    items.filter_map(|i| match i {
+        TimelineItem::Event(e) => Some(&**e),
+        TimelineItem::DayDivider(_) => None,
+    })
+}
 
 /// One signed-in account at run time.
 pub struct AccountRt {
@@ -77,6 +106,10 @@ pub struct ChatState {
     pub demo_incoming: bool,
     /// how long the fake source takes for each answer (the demo shows real-source timing in tests)
     pub demo_delay: Duration,
+    /// the window has the focus (the app sets it every frame; a state without a window counts as focused)
+    pub window_focused: bool,
+    /// the new messages that should notify (CHAT-172): `take_arrivals` hands them to the notification center (CHAT-176)
+    arrivals: Vec<Arrival>,
 }
 
 impl ChatState {
@@ -111,6 +144,8 @@ impl ChatState {
             demo_unverified: false,
             demo_incoming: false,
             demo_delay: Duration::ZERO,
+            window_focused: true,
+            arrivals: vec![],
         }
     }
 
@@ -247,6 +282,7 @@ impl ChatState {
     /// Collect what the sources delivered and apply it. True when anything came.
     pub fn poll(&mut self) -> bool {
         let mut any = false;
+        let focused = self.window_focused;
         for a in &mut self.accounts {
             let Some(src) = a.source.as_mut() else { continue };
             for u in src.poll() {
@@ -258,6 +294,16 @@ impl ChatState {
                     // an update for a timeline the window closed is dropped
                     ChatUpdate::Timeline { id, diffs } => {
                         if let Some(t) = a.timelines.get_mut(&id) {
+                            // a new message of an open room goes to the notification center when `should_notify` says so (CHAT-176)
+                            if t.loaded && id.thread.is_none() {
+                                let ctx = NotifyContext { user_id: &a.entry.user_id, display_name: &a.info.display_name, keywords: &[], room_open: true, window_focused: focused };
+                                if let Some(room) = a.rooms.get(&id.room) {
+                                    for e in arrivals(&diffs).filter(|e| should_notify(room, e, &ctx)) {
+                                        let (account, account_name) = (a.entry.id.clone(), a.entry.display_name.clone());
+                                        self.arrivals.push(Arrival { account, account_name, room: id.room.clone(), room_name: room.name.clone(), event: e.event_id.clone(), thread: e.thread_root.clone(), sender: e.sender.name.clone() });
+                                    }
+                                }
+                            }
                             t.apply(diffs);
                             // news for a room that is archived automatically (CHAT-409)
                             if a.entry.auto_archive.iter().any(|r| r.room == id.room) {
@@ -278,6 +324,11 @@ impl ChatState {
         }
         self.resolve_jumps();
         any
+    }
+
+    /// The messages that should notify (CHAT-172) since the last call.
+    pub fn take_arrivals(&mut self) -> Vec<Arrival> {
+        std::mem::take(&mut self.arrivals)
     }
 
     /// Start the timeline of a room (once); its items arrive with `poll`.
@@ -510,6 +561,7 @@ mod tests {
     use super::testing::*;
     use super::*;
     use crate::chat::fake;
+    use crate::chat::notify::NotifyMode;
     use crate::chat::rooms::room;
     use crate::chat::timeline::text_event;
 
@@ -533,6 +585,43 @@ mod tests {
         st.poll();
         assert_eq!(st.timeline(&id, &TimelineId::room("!a")).unwrap().items.len(), 1);
         assert_eq!(st.messages, ["@ada:x: rate limited"]);
+    }
+
+    // spec: CHAT-172
+    #[test]
+    fn a_new_message_that_should_notify_is_handed_over_once_and_a_muted_room_or_a_watched_one_does_not() {
+        let (mut st, s) = state_with("ada");
+        let id = st.accounts[0].entry.id.clone();
+        let room_id = "!r:x";
+        let set = |s: &Script, mode: crate::chat::notify::NotifyMode| s.push(ChatUpdate::Rooms(vec![RoomDiff::Upsert(RoomSummary { notify: mode, ..room(room_id, "R", RoomKind::Room, 5) })]));
+        let new = |s: &Script, body: &str| s.push(ChatUpdate::Timeline { id: TimelineId::room(room_id), diffs: vec![TimelineDiff::Append(vec![text_event("$n", 9, body)])] });
+        set(&s, NotifyMode::All);
+        st.open_room(&id, room_id);
+        st.window_focused = false;
+        s.push(ChatUpdate::Timeline { id: TimelineId::room(room_id), diffs: vec![TimelineDiff::Reset(vec![text_event("$1", 1, "old")])] });
+        st.poll();
+        assert!(st.take_arrivals().is_empty(), "the first items of a timeline are not news");
+        new(&s, "lunch?");
+        st.poll();
+        let got = st.take_arrivals();
+        assert_eq!(got, [Arrival { account: id.clone(), account_name: "ADA".into(), room: room_id.into(), room_name: "R".into(), event: "$n".into(), thread: None, sender: "Ben".into() }], "a new message: room and sender, no text");
+        assert!(st.take_arrivals().is_empty(), "once");
+        st.window_focused = true;
+        new(&s, "again");
+        st.poll();
+        assert!(st.take_arrivals().is_empty(), "the room is open in the window that has the focus");
+        st.window_focused = false;
+        set(&s, NotifyMode::Mute);
+        new(&s, "ADA, are you there?");
+        st.poll();
+        assert!(st.take_arrivals().is_empty(), "a muted room never asks, mention or not");
+        set(&s, NotifyMode::Mentions);
+        new(&s, "just talking");
+        st.poll();
+        assert!(st.take_arrivals().is_empty(), "mentions only: not a mention");
+        new(&s, "ADA, are you there?");
+        st.poll();
+        assert_eq!(st.take_arrivals().len(), 1, "mentions only: the account's name");
     }
 
     // spec: CHAT-102

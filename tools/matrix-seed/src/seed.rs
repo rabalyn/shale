@@ -5,7 +5,7 @@ use std::time::{SystemTime, UNIX_EPOCH};
 
 use anyhow::{Context, Result, bail};
 use matrix_sdk::Client;
-use matrix_sdk::attachment::AttachmentConfig;
+use matrix_sdk::attachment::{AttachmentConfig, AttachmentInfo, BaseFileInfo, BaseImageInfo};
 use matrix_sdk::room::Room;
 use matrix_sdk::ruma::api::client::room::create_room::v3::{CreationContent, Request as CreateRoom, RoomPreset};
 use matrix_sdk::ruma::events::room::encryption::RoomEncryptionEventContent;
@@ -14,35 +14,35 @@ use matrix_sdk::ruma::events::space::child::SpaceChildEventContent;
 use matrix_sdk::ruma::events::{InitialStateEvent, reaction::ReactionEventContent, relation::Annotation};
 use matrix_sdk::ruma::room::RoomType;
 use matrix_sdk::ruma::serde::Raw;
-use matrix_sdk::ruma::{OwnedEventId, OwnedUserId};
+use matrix_sdk::ruma::{OwnedEventId, OwnedUserId, UInt};
 
 use crate::client::{Dirs, Opened, open, settle, write_private};
 use crate::envfile::Env;
 use crate::manifest::{Manifest, RoomEntry, UserEntry};
 use crate::mas::Mas;
 
-const ALICE: &str = "alice";
-const BOB: &str = "bob";
+pub(crate) const ALICE: &str = "alice";
+pub(crate) const BOB: &str = "bob";
 const CAROL: &str = "carol";
 pub const DEVICES: [(&str, &str); 3] = [(ALICE, "SEEDALICE"), (BOB, "SEEDBOB"), (CAROL, "SEEDCAROL")];
 const TMP_DEVICE: &str = "SEEDALICETMP";
 const LARGE_FILE_BYTES: usize = 20 * 1024 * 1024;
 
-struct Who {
-    name: &'static str,
-    opened: Opened,
+pub(crate) struct Who {
+    pub(crate) name: &'static str,
+    pub(crate) opened: Opened,
 }
 
 impl Who {
-    fn client(&self) -> &Client {
+    pub(crate) fn client(&self) -> &Client {
         &self.opened.client
     }
-    fn user(&self) -> OwnedUserId {
+    pub(crate) fn user(&self) -> OwnedUserId {
         self.opened.user_id.parse().expect("user id from the server")
     }
 }
 
-fn step(message: &str) {
+pub(crate) fn step(message: &str) {
     println!("seed: {message}");
 }
 
@@ -50,7 +50,7 @@ async fn send(room: &Room, content: RoomMessageEventContent) -> Result<OwnedEven
     Ok(room.send(content).await?.response.event_id)
 }
 
-async fn new_room(who: &Who, name: &str, topic: &str, invite: &[&Who], preset: RoomPreset, is_direct: bool, space: bool) -> Result<Room> {
+pub(crate) async fn new_room(who: &Who, name: &str, topic: &str, invite: &[&Who], preset: RoomPreset, is_direct: bool, space: bool) -> Result<Room> {
     let mut request = CreateRoom::new();
     if !is_direct {
         request.name = Some(name.to_string());
@@ -70,7 +70,7 @@ async fn new_room(who: &Who, name: &str, topic: &str, invite: &[&Who], preset: R
     who.client().create_room(request).await.with_context(|| format!("cannot create room {name}"))
 }
 
-async fn join_all(room: &Room, others: &[&Who]) -> Result<Vec<Room>> {
+pub(crate) async fn join_all(room: &Room, others: &[&Who]) -> Result<Vec<Room>> {
     let mut rooms = Vec::new();
     for other in others {
         rooms.push(other.client().join_room_by_id(room.room_id()).await?);
@@ -78,11 +78,11 @@ async fn join_all(room: &Room, others: &[&Who]) -> Result<Vec<Room>> {
     Ok(rooms)
 }
 
-fn entry(room: &Room, name: Option<&str>, topic: Option<&str>, encrypted: bool, members: &[&str]) -> RoomEntry {
+pub(crate) fn entry(room: &Room, name: Option<&str>, topic: Option<&str>, encrypted: bool, members: &[&str]) -> RoomEntry {
     RoomEntry { room_id: room.room_id().to_string(), name: name.map(str::to_string), topic: topic.map(str::to_string), encrypted, members: members.iter().map(|m| m.to_string()).collect(), ..Default::default() }
 }
 
-async fn say(room: &Room, who: &str, e: &mut RoomEntry, key: &str, kind: &str, content: RoomMessageEventContent, body: &str) -> Result<OwnedEventId> {
+pub(crate) async fn say(room: &Room, who: &str, e: &mut RoomEntry, key: &str, kind: &str, content: RoomMessageEventContent, body: &str) -> Result<OwnedEventId> {
     let id = send(room, content).await?;
     e.record(key, who, kind, Some(body), id.as_str());
     Ok(id)
@@ -105,6 +105,15 @@ fn in_thread(text: &str, root: &OwnedEventId, latest: &OwnedEventId) -> RoomMess
     let mut content = RoomMessageEventContent::text_plain(text);
     content.relates_to = Some(Relation::Thread(matrix_sdk::ruma::events::relation::Thread::plain(root.clone(), latest.clone())));
     content
+}
+
+/// What a client reads of an attachment before it loads it: its size (the content type goes with `send_attachment`).
+fn file_info(bytes: &[u8]) -> AttachmentConfig {
+    AttachmentConfig::new().info(AttachmentInfo::File(BaseFileInfo { size: UInt::try_from(bytes.len() as u64).ok() }))
+}
+
+fn image_info(bytes: &[u8], side: u32) -> AttachmentConfig {
+    AttachmentConfig::new().info(AttachmentInfo::Image(BaseImageInfo { height: Some(side.into()), width: Some(side.into()), size: UInt::try_from(bytes.len() as u64).ok(), blurhash: None, is_animated: None }))
 }
 
 /// The group room: formatted text, reply, edit, redaction, reactions, thread and files.
@@ -147,13 +156,16 @@ async fn group_room(a: &Who, b: &Who, c: &Who) -> Result<RoomEntry> {
 
     // files
     let png = crate::testfiles::png(64);
-    let id = ra.send_attachment("seed-image.png", &mime::IMAGE_PNG, png, AttachmentConfig::new()).await?.event_id;
+    let config = image_info(&png, 64);
+    let id = ra.send_attachment("seed-image.png", &mime::IMAGE_PNG, png, config).await?.event_id;
     e.record("image", ALICE, "image", Some("seed-image.png"), id.as_str());
     let pdf = crate::testfiles::pdf("Shale Matrix seed PDF");
-    let id = rb.send_attachment("seed-document.pdf", &mime::APPLICATION_PDF, pdf, AttachmentConfig::new()).await?.event_id;
+    let config = file_info(&pdf);
+    let id = rb.send_attachment("seed-document.pdf", &mime::APPLICATION_PDF, pdf, config).await?.event_id;
     e.record("pdf", BOB, "pdf", Some("seed-document.pdf"), id.as_str());
     let big = crate::testfiles::deterministic_bytes(LARGE_FILE_BYTES, 757);
-    let id = rc.send_attachment("seed-large-20mb.bin", &mime::APPLICATION_OCTET_STREAM, big, AttachmentConfig::new()).await?.event_id;
+    let config = file_info(&big);
+    let id = rc.send_attachment("seed-large-20mb.bin", &mime::APPLICATION_OCTET_STREAM, big, config).await?.event_id;
     e.record("large-file", CAROL, "file", Some("seed-large-20mb.bin"), id.as_str());
     e.notes.insert("large_file_bytes".into(), LARGE_FILE_BYTES.to_string());
     e.notes.insert("large_file_seed".into(), "757 (testfiles::deterministic_bytes)".into());
@@ -274,6 +286,8 @@ pub async fn seed(env: &Env, dirs: &Dirs, force: bool) -> Result<()> {
     rooms.insert("group".to_string(), group_room(a, b, c).await?);
     step("space with two child rooms");
     rooms.extend(space_rooms(a, b, c, &env.server_name).await?);
+    step("notification rooms (muted, mentions only)");
+    crate::notify::add_rooms(a, b, &mut rooms).await?;
 
     step("letting alice receive everyone's room keys and back them up");
     settle(&all).await?;
@@ -295,6 +309,7 @@ pub async fn seed(env: &Env, dirs: &Dirs, force: bool) -> Result<()> {
             "origin_server_ts is the real send time: Synapse only lets an appservice set it, so there are no messages on different days; events are only ordered (manifest `order`).".into(),
             "Room `backup_only`: written by alice's device SEEDALICETMP, which was deleted afterwards; no device can forward its keys.".into(),
             "Alice's seeding device SEEDALICE stays for `matrix-seed verify-responder`.".into(),
+            crate::notify::NOTE.into(),
         ],
     };
     manifest.write(&dirs.manifest())?;

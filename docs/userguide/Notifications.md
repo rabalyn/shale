@@ -9,7 +9,7 @@ place. Back to [[Start here]]; every key is in [[Settings reference]] (`notifica
 
 # What a notification says
 
-A notification says **where** something happened: the source (**Tasks due**, **Calendar reminders**, **Feeds**, **New mail**, **Focus timer**), the account, the
+A notification says **where** something happened: the source (**Tasks due**, **Calendar reminders**, **Feeds**, **New mail**, **Chat messages**, **Focus timer**), the account, the
 note, folder or feed, and a title at most (a task's text, cut to 80 characters). It never says what a
 message says, and Shale never writes a message's text, a post's text or decrypted text into the list.
 
@@ -25,7 +25,7 @@ message says, and Shale never writes a message's text, a post's text or decrypte
 - The list belongs to this computer, not to a vault: it holds the last 200 notifications of the last 30
   days, for all vaults. Losing it loses nothing but history.
 - An item opens in the open tab of its view when there is one, else in a new tab. A task opens its note at its
-  line; several tasks open the task list ([[Tasks]]). A calendar reminder opens the Calendar with that occurrence of the event ([[Calendar]]). A feed notification opens that post in a Feeds tab (the feed when the post is gone), several new posts open their feed in the tab that shows it ([[Feeds]]). A mail opens that message in the [[Mail]] view; several mails of one folder open the folder.
+  line; several tasks open the task list ([[Tasks]]). A calendar reminder opens the Calendar with that occurrence of the event ([[Calendar]]). A feed notification opens that post in a Feeds tab (the feed when the post is gone), several new posts open their feed in the tab that shows it ([[Feeds]]). A mail opens that message in the [[Mail]] view; several mails of one folder open the folder. A chat message opens its room scrolled to the message ([[Chat]]).
 
 # Keys
 
@@ -41,7 +41,7 @@ They can be changed in Settings → Keybindings ([[Keyboard shortcuts]]).
 # Sounds
 
 A source can play a sound with each notification that is shown: Settings → Notifications → **Sounds** has a row
-for tasks, calendar reminders, feeds and mail with **No sound**, **Chime** or **Audio file** (Browse…, the same
+for tasks, calendar reminders, feeds, mail and chat with **No sound**, **Chime** or **Audio file** (Browse…, the same
 formats as the [[Focus timer]]), a volume and **Play** to hear it. Only calendar reminders chime by default. A
 bundle ("5 new mails") is one sound, and a notification that is dropped (the source is off, you have seen it
 before, you are looking at it) makes none. Never more than one sound plays within 3 seconds. The focus timer has
@@ -108,6 +108,16 @@ have read elsewhere are not notified, and a mail is notified once. A mail in the
 the Mail tab is not notified. By default each account's **Inbox** notifies; to choose other folders tick **Notify** next to them in the account's
 folder list (Mail → Accounts…, after the first sync or **Test connection**).
 
+
+# Chat messages
+
+A new message in a room you have open in a [[Chat]] tab makes a notification: the sender's name in **Room (Account)**,
+never what the message says. A muted room says nothing (not even for a mention), a room set to *mentions and keywords
+only* only for a message that names you, and your own messages never. A message of the room that is showing in the
+active chat tab of the focused window is not announced; messages that come in during the quiet time (5 minutes by
+default) become one notification ("3 new messages in Dev (Ada)"). A click opens the room scrolled to the message,
+in the chat tab that shows the room, else in the active chat tab, else in a new tab. Rooms that nobody has opened
+in a tab only show their count in the room list.
 
 # Settings → Notifications
 

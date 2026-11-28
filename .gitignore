@@ -17,3 +17,6 @@ lcov.info
 /docs/perf/flamegraphs/
 /tests/syncthing-env/data/
 /tests/nfs-env/data/
+
+# build output of the standalone tool crates
+/tools/*/target

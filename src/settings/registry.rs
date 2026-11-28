@@ -160,6 +160,7 @@ pub const ENTRIES: &[Entry] = &[
     e("tex.sets", Latex, "Template sets", &[], "latex templates import vault"),
     e("tex.repository", Latex, "Download address of TeX Live", &["tex.repository"], "repository mirror"),
     e("notifications.mail", Notifications, "Notifications of new mail", &["notifications.mail.enabled", "notifications.mail.min_minutes"], "mail inbox new unread bell banner how often quiet minutes folders"),
+    e("notifications.chat", Notifications, "Notifications of chat messages", &["notifications.chat.enabled", "notifications.chat.min_minutes"], "chat matrix messages room mentions bell banner how often quiet minutes"),
     e("notifications.tasks", Notifications, "Notifications of tasks due", &["notifications.tasks.enabled", "notifications.tasks.min_minutes"], "tasks due today overdue bell banner how often quiet minutes"),
     e("notifications.timer", Notifications, "Notifications of the focus timer", &["notifications.timer.enabled", "notifications.timer.min_minutes"], "focus timer pomodoro phase end break bell banner how often quiet minutes"),
     e("notifications.feeds", Notifications, "Notifications of feeds", &["notifications.feeds.enabled", "notifications.feeds.min_minutes"], "feeds mastodon bluesky mentions replies new posts bell banner how often quiet minutes"),
@@ -186,6 +187,7 @@ pub const ENTRIES: &[Entry] = &[
         "feeds mastodon bluesky sound chime audio file volume loud quiet",
     ),
     e("notifications.sound_mail", Notifications, "Sound of new mail", &["notifications.sounds.mail.sound", "notifications.sounds.mail.sound_file", "notifications.sounds.mail.volume"], "mail sound chime audio file volume loud quiet"),
+    e("notifications.sound_chat", Notifications, "Sound of chat messages", &["notifications.sounds.chat.sound", "notifications.sounds.chat.sound_file", "notifications.sounds.chat.volume"], "chat matrix sound chime audio file volume"),
     e(
         "notifications.dnd",
         Notifications,

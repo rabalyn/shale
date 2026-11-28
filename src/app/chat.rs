@@ -82,6 +82,7 @@ impl ShaleApp {
             self.save_config();
         }
         self.chat.sync_accounts(&self.cfg.chat_accounts);
+        self.chat.window_focused = ctx.input(|i| i.focused);
         if self.chat.poll() {
             ctx.request_repaint();
         }

@@ -40,6 +40,14 @@ impl ShaleApp {
                 };
                 self.in_mail_tab(open)
             }
+            // the room in the chat tab that shows it, else in the active chat tab, else in a new one (CHAT-419)
+            Target::Chat { account, room, event, thread } => {
+                let chat = crate::chat::ChatRef { account: account.clone(), room: room.clone() };
+                vec![match event {
+                    Some(event) => Action::OpenChatMessage { chat, event: event.clone(), thread: thread.clone() },
+                    None => Action::OpenChat { chat, new_tab: false },
+                }]
+            }
             Target::MailFolder { account, folder } => self.in_mail_tab(Action::OpenMailFolder { account: account.clone(), folder: folder.clone() }),
             Target::NoteLine { rel, line } => {
                 let rel = PathBuf::from(rel);
