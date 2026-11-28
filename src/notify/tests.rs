@@ -276,8 +276,9 @@ fn notif_063_the_settings_are_notifications_source_enabled_and_min_minutes_with_
 fn notif_062_every_source_is_on_by_default_with_its_own_quiet_time() {
     let d = crate::config::Config::default().notifications;
     let by = |s: Source| s.policy(&d);
-    assert_eq!(Source::ALL.len(), 5);
+    assert_eq!(Source::ALL.len(), 6);
     assert_eq!((by(Source::Calendar), by(Source::Tasks), by(Source::Mail), by(Source::Feeds), by(Source::Timer)), (SourcePolicy::on(0), SourcePolicy::on(0), SourcePolicy::on(15), SourcePolicy::on(60), SourcePolicy::on(0)));
+    assert_eq!(by(Source::Chat), SourcePolicy::on(5));
     assert!(Source::ALL.iter().all(|s| by(*s).enabled));
 }
 

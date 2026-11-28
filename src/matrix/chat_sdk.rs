@@ -3,8 +3,10 @@
 //! already holds, and what the sync delivered.
 
 use super::chat_map::{RawAttachment, RawContent, RawEvent, RawItem, RawMembership, RawMessage, RawPerson, RawReply, RawRoom, RawThread};
+use crate::chat::notify::NotifyMode;
 use crate::chat::{MediaKey, MsgKind, UtdReason};
 use matrix_sdk::deserialized_responses::TimelineEvent;
+use matrix_sdk::notification_settings::{NotificationSettings, RoomNotificationMode};
 use matrix_sdk::ruma::events::room::message::MessageType;
 use matrix_sdk::ruma::events::room::MediaSource;
 use matrix_sdk::ruma::{OwnedMxcUri, OwnedUserId, UserId};
@@ -297,8 +299,28 @@ pub fn changed_since_sent(ev: &TimelineEvent) -> bool {
     unsigned.get("redacted_because").is_some() || unsigned.pointer("/m.relations/m.replace").is_some()
 }
 
+/// The SDK's notification mode of a room as the chat's (CHAT-170).
+pub fn notify_mode(mode: RoomNotificationMode) -> NotifyMode {
+    match mode {
+        RoomNotificationMode::AllMessages => NotifyMode::All,
+        RoomNotificationMode::MentionsAndKeywordsOnly => NotifyMode::Mentions,
+        RoomNotificationMode::Mute => NotifyMode::Mute,
+    }
+}
+
+/// What the account's push rules say about a room (CHAT-170): the rule the person made for this room (in Element:
+/// the room's "Notifications"), else the default of the kind of room (encrypted or not, one to one or a group),
+/// as Element does. Only reads what the SDK holds.
+async fn room_mode(room: &Room, settings: &NotificationSettings) -> NotifyMode {
+    if let Some(mode) = settings.get_user_defined_room_notification_mode(room.room_id()).await {
+        return notify_mode(mode);
+    }
+    let encrypted = room.encryption_state().is_encrypted();
+    notify_mode(settings.get_default_room_notification_mode(encrypted.into(), (room.active_members_count() == 2).into()).await)
+}
+
 /// What the SDK knows of a room, for the room list. `children` is not here (the space service knows).
-pub async fn room(room: &Room) -> RawRoom {
+pub async fn room(room: &Room, settings: &NotificationSettings) -> RawRoom {
     let name = match room.display_name().await {
         Ok(n) => n.to_string(),
         Err(_) => room.cached_display_name().map(|n| n.to_string()).unwrap_or_default(),
@@ -311,6 +333,7 @@ pub async fn room(room: &Room) -> RawRoom {
         is_direct: room.is_direct().await.unwrap_or(false),
         unread: room.num_unread_messages(),
         mentions: room.num_unread_mentions(),
+        notify: room_mode(room, settings).await,
         encrypted: room.encryption_state().is_encrypted(),
         last_ms: room.latest_event_timestamp().map(millis),
         avatar: room.avatar_url().map(|u| u.to_string()),
@@ -343,6 +366,14 @@ mod tests {
         let key = media_key(&encrypted);
         assert!(key.0.starts_with('{') && key.0.contains("mxc://x.org/enc"));
         assert!(matches!(source_of(&key), Ok(MediaSource::Encrypted(f)) if f.url.as_str() == "mxc://x.org/enc"));
+    }
+
+    // spec: CHAT-170
+    #[test]
+    fn the_sdks_notification_modes_are_the_chats() {
+        assert_eq!(notify_mode(RoomNotificationMode::AllMessages), NotifyMode::All);
+        assert_eq!(notify_mode(RoomNotificationMode::MentionsAndKeywordsOnly), NotifyMode::Mentions);
+        assert_eq!(notify_mode(RoomNotificationMode::Mute), NotifyMode::Mute);
     }
 
     // spec: CHAT-107, CHAT-155

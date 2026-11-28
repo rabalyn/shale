@@ -1,6 +1,7 @@
 //! The room list of an account: the rooms as the source delivered them, and the tree the sidebar
 //! and the start of a chat tab show (CHAT-103).
 
+use super::notify::{badge, Badge};
 use super::{RoomDiff, RoomKind, RoomSummary};
 
 /// The rooms of one account, the most recently active first.
@@ -16,8 +17,9 @@ pub struct RoomList {
 pub struct Group {
     pub title: String,
     pub rooms: Vec<String>,
-    /// unread messages of the rooms of the group
-    pub unread: u32,
+    /// the unread messages of the rooms of the group that count by their settings (CHAT-171): a
+    /// muted room adds nothing
+    pub badge: Badge,
 }
 
 impl RoomList {
@@ -41,6 +43,12 @@ impl RoomList {
         self.rooms.sort_by_key(|r| std::cmp::Reverse(r.last_activity));
     }
 
+    /// What the whole account has unread, by the rooms' settings (CHAT-171); a room of two spaces
+    /// counts once.
+    pub fn badge(&self) -> Badge {
+        self.rooms.iter().fold(Badge::default(), |b, r| b.add(badge(r)))
+    }
+
     pub fn get(&self, id: &str) -> Option<&RoomSummary> {
         self.rooms.iter().find(|r| r.id == id)
     }
@@ -57,7 +65,7 @@ impl RoomList {
         let hit = |r: &RoomSummary| q.is_empty() || fold(&r.name).contains(&q);
         let mut spaces: Vec<&RoomSummary> = self.rooms.iter().filter(|r| r.kind == RoomKind::Space).collect();
         spaces.sort_by_key(|s| s.name.to_lowercase());
-        let group = |title: &str, rooms: Vec<&RoomSummary>| Group { title: title.into(), unread: rooms.iter().map(|r| r.unread).sum(), rooms: rooms.iter().map(|r| r.id.clone()).collect() };
+        let group = |title: &str, rooms: Vec<&RoomSummary>| Group { title: title.into(), badge: rooms.iter().fold(Badge::default(), |b, r| b.add(badge(r))), rooms: rooms.iter().map(|r| r.id.clone()).collect() };
         let mut out = vec![];
         let mut in_space = std::collections::HashSet::new();
         for s in spaces {
@@ -89,7 +97,7 @@ fn fold(s: &str) -> String {
 
 #[cfg(test)]
 pub(crate) fn room(id: &str, name: &str, kind: RoomKind, last_activity: i64) -> RoomSummary {
-    RoomSummary { id: id.into(), name: name.into(), kind, topic: String::new(), children: vec![], unread: 0, mentions: 0, encrypted: false, last_activity, last_message: String::new(), avatar: None }
+    RoomSummary { id: id.into(), name: name.into(), kind, topic: String::new(), children: vec![], unread: 0, mentions: 0, notify: Default::default(), encrypted: false, last_activity, last_message: String::new(), avatar: None }
 }
 
 #[cfg(test)]
@@ -116,7 +124,7 @@ mod tests {
         assert!(l.loaded && l.rooms.is_empty(), "an empty list that arrived is loaded");
     }
 
-    // spec: CHAT-103
+    // spec: CHAT-103, CHAT-171
     #[test]
     fn the_tree_has_spaces_with_their_rooms_then_direct_messages_then_the_rest() {
         let mut work = room("!work", "work", RoomKind::Space, 1);
@@ -131,8 +139,31 @@ mod tests {
         let tree = l.tree("");
         let shape: Vec<(&str, Vec<&str>)> = tree.iter().map(|g| (g.title.as_str(), g.rooms.iter().map(String::as_str).collect())).collect();
         assert_eq!(shape, [("Fun", vec!["!ops"]), ("work", vec!["!ops", "!dev"]), ("Zzz", vec![]), ("Direct messages", vec!["!ben"]), ("Rooms", vec!["!misc"])]);
-        assert_eq!(tree[1].unread, 2);
+        assert_eq!(tree[1].badge.count, 2);
         assert!(RoomList::default().tree("").is_empty());
+    }
+
+    // spec: CHAT-171
+    #[test]
+    fn muted_rooms_add_nothing_to_their_groups_or_the_account() {
+        use crate::chat::notify::{Badge, NotifyMode};
+        let counted = |id: &str, kind, unread, mentions, notify| RoomSummary { unread, mentions, notify, ..room(id, id, kind, 1) };
+        let mut work = room("!work", "work", RoomKind::Space, 1);
+        work.children = vec!["!all".into(), "!muted".into(), "!men".into()];
+        let mut l = RoomList::default();
+        l.apply(vec![RoomDiff::Reset(vec![
+            work,
+            counted("!all", RoomKind::Room, 3, 1, NotifyMode::All),
+            counted("!muted", RoomKind::Room, 8, 2, NotifyMode::Mute),
+            counted("!men", RoomKind::Room, 5, 1, NotifyMode::Mentions),
+            counted("!dm", RoomKind::Direct, 2, 0, NotifyMode::All),
+            counted("!dm-muted", RoomKind::Direct, 4, 0, NotifyMode::Mute),
+        ])]);
+        let tree = l.tree("");
+        assert_eq!((tree[0].title.as_str(), tree[0].badge), ("work", Badge { count: 4, mentions: 2 }), "the muted room adds nothing to its space; the mentions-only one its mention");
+        assert_eq!((tree[1].title.as_str(), tree[1].badge), ("Direct messages", Badge { count: 2, mentions: 0 }));
+        assert_eq!(l.badge(), Badge { count: 6, mentions: 2 }, "the account: a muted room is not in it, a space has no count");
+        assert!(RoomList::default().badge().is_empty());
     }
 
     // spec: CHAT-160

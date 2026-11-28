@@ -2,6 +2,7 @@
 //! tab: the accounts, each with its spaces, direct messages and other rooms, with unread counts.
 //! A click on a room asks the window to show it in a chat view.
 
+use super::notify::{badge, Badge, NotifyMode};
 use super::state::{AccountRt, ChatState};
 use super::{ChatAccountEntry, ChatRef, RoomKind, SyncState, TrustState};
 use crate::app::muted;
@@ -61,7 +62,10 @@ impl ChatPane {
 /// The account's name, where its connection is, and what the device still needs (CHAT-110).
 pub fn status(ui: &mut Ui, a: &AccountRt) {
     let pal = theme::palette();
-    ui.label(RichText::new(format!("{} · {}", a.info.display_name, a.sync().label())).size(12.0).color(if matches!(a.sync(), SyncState::Error(_)) { pal.link_missing } else { pal.muted }));
+    // what the account has unread by the rooms' settings (CHAT-171)
+    let unread = a.rooms.badge();
+    let unread = if unread.is_empty() { String::new() } else { format!(" · {} unread", unread.text()) };
+    ui.label(RichText::new(format!("{} · {}{unread}", a.info.display_name, a.sync().label())).size(12.0).color(if matches!(a.sync(), SyncState::Error(_)) { pal.link_missing } else { pal.muted }));
     if a.info.trust != TrustState::Verified && a.problem.is_none() {
         ui.add(egui::Label::new(RichText::new(a.info.trust.label()).size(12.0).color(pal.warn)).wrap());
     }
@@ -75,6 +79,34 @@ pub fn filter_box(ui: &mut Ui, id: egui::Id, text: &mut String, key: &str, rects
         text.clear();
     }
     rects.push((key.into(), r.rect));
+}
+
+/// What follows a room's name (CHAT-171): the unread count (a mention has its own look, the colour of a warning), and
+/// for a muted room a crossed-out speaker instead of a count.
+fn room_badge(ui: &mut Ui, mode: NotifyMode, b: Badge, rects: &mut Vec<(String, Rect)>, room: &str) {
+    let pal = theme::palette();
+    if !b.is_empty() {
+        let text = RichText::new(b.text()).size(11.5);
+        ui.label(if b.mentions > 0 { text.color(pal.warn).strong() } else { text.color(pal.muted) });
+    }
+    if mode == NotifyMode::Mute {
+        let r = mute_icon(ui, 12.0, pal.muted).on_hover_text(mode.label());
+        rects.push((format!("mute:{room}"), r.rect));
+    }
+}
+
+/// A speaker with a slash, drawn with lines: no glyph of any font is needed for it.
+fn mute_icon(ui: &mut Ui, size: f32, color: egui::Color32) -> egui::Response {
+    let (resp, painter) = ui.allocate_painter(egui::vec2(size * 1.3, size), egui::Sense::hover());
+    let r = resp.rect;
+    let stroke = egui::Stroke::new(1.3, color);
+    let (x, y) = (r.left() + 1.0, r.center().y);
+    let h = size * 0.22;
+    let body =
+        vec![egui::pos2(x, y - h * 0.8), egui::pos2(x + size * 0.22, y - h * 0.8), egui::pos2(x + size * 0.55, y - h * 1.9), egui::pos2(x + size * 0.55, y + h * 1.9), egui::pos2(x + size * 0.22, y + h * 0.8), egui::pos2(x, y + h * 0.8)];
+    painter.add(egui::Shape::closed_line(body, stroke));
+    painter.line_segment([egui::pos2(r.left() + 1.0, r.bottom() - 1.0), egui::pos2(r.right() - 1.0, r.top() + 1.0)], stroke);
+    resp
 }
 
 /// The rooms of an account in groups, only those whose name has `filter` in it. `selected` is the
@@ -91,7 +123,7 @@ pub fn tree(ui: &mut Ui, a: &AccountRt, selected: Option<&str>, filter: &str, re
     }
     let mut pick = None;
     for g in groups {
-        let title = if g.unread > 0 { format!("{}  ({})", g.title, g.unread) } else { g.title.clone() };
+        let title = if g.badge.is_empty() { g.title.clone() } else { format!("{}  ({})", g.title, g.badge.text()) };
         let mut header = egui::CollapsingHeader::new(RichText::new(title).strong()).id_salt(("chat-group", &a.entry.id, &g.title)).default_open(true);
         if !filter.trim().is_empty() {
             // a group with a match is open, whatever it was left at
@@ -104,11 +136,10 @@ pub fn tree(ui: &mut Ui, a: &AccountRt, selected: Option<&str>, filter: &str, re
             for id in &g.rooms {
                 let Some(r) = a.rooms.get(id) else { continue };
                 let label = RichText::new(format!("{}{}", if r.kind == RoomKind::Direct { "@ " } else { "# " }, r.name));
+                let b = badge(r);
                 let resp = ui.horizontal(|ui| {
-                    let resp = ui.selectable_label(selected == Some(r.id.as_str()), if r.unread > 0 { label.strong() } else { label });
-                    if r.unread > 0 {
-                        ui.label(RichText::new(r.unread.to_string()).size(11.5).color(if r.mentions > 0 { theme::palette().warn } else { theme::palette().muted }));
-                    }
+                    let resp = ui.selectable_label(selected == Some(r.id.as_str()), if b.is_empty() { label } else { label.strong() });
+                    room_badge(ui, r.notify, b, rects, &r.id);
                     let when = super::item_ui::activity(r.last_activity);
                     if !when.is_empty() {
                         ui.label(RichText::new(when).size(11.0).color(theme::palette().faint));

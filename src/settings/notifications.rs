@@ -106,6 +106,7 @@ impl ShaleApp {
         changed |= anchor(ui, "notifications.feeds", |ui| row(ui, Source::Feeds, &mut n.feeds));
         changed |= anchor(ui, "notifications.timer", |ui| row(ui, Source::Timer, &mut n.timer));
         changed |= anchor(ui, "notifications.mail", |ui| row(ui, Source::Mail, &mut n.mail));
+        changed |= anchor(ui, "notifications.chat", |ui| row(ui, Source::Chat, &mut n.chat));
         crate::theme::section(ui, "System notifications");
         crate::theme::hint(ui, "A desktop notification of your system, in addition to the banner. It shows the source, the place, the sender and the title, never the text of a message; a click on it brings Shale forward and opens the item. Do not disturb holds it too. It makes no sound of its own: the sound of the source plays.");
         changed |= anchor(ui, "notifications.system", |ui| system_row(ui, &mut n.system));
@@ -116,6 +117,7 @@ impl ShaleApp {
         changed |= anchor(ui, "notifications.sound_calendar", |ui| sound_row(ui, pick, Source::Calendar, &mut n.sounds.calendar));
         changed |= anchor(ui, "notifications.sound_feeds", |ui| sound_row(ui, pick, Source::Feeds, &mut n.sounds.feeds));
         changed |= anchor(ui, "notifications.sound_mail", |ui| sound_row(ui, pick, Source::Mail, &mut n.sounds.mail));
+        changed |= anchor(ui, "notifications.sound_chat", |ui| sound_row(ui, pick, Source::Chat, &mut n.sounds.chat));
         crate::theme::section(ui, "Do not disturb");
         crate::theme::hint(ui, "While it is on, notifications are only listed in the bell: no banner and no sound. The bell shows a mark.");
         changed |= anchor(ui, "notifications.dnd", |ui| dnd_section(ui, &mut n.dnd));

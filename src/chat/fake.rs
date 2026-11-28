@@ -94,7 +94,7 @@ const H: i64 = 3600;
 const D: i64 = 86_400;
 
 fn room_summary(id: &str, name: &str, kind: RoomKind, encrypted: bool, ago: i64, base: i64, preview: &str) -> RoomSummary {
-    RoomSummary { id: id.into(), name: name.into(), kind, topic: String::new(), children: vec![], unread: 0, mentions: 0, encrypted, last_activity: base - ago, last_message: preview.into(), avatar: None }
+    RoomSummary { id: id.into(), name: name.into(), kind, topic: String::new(), children: vec![], unread: 0, mentions: 0, notify: Default::default(), encrypted, last_activity: base - ago, last_message: preview.into(), avatar: None }
 }
 
 fn reaction(key: &str, senders: &[&str], own: bool) -> Reaction {
@@ -212,16 +212,15 @@ impl FakeData {
         (dev.unread, dev.mentions, dev.topic) = (3, 1, "Builds, reviews and releases".into());
         let mut design = room_summary("!design:demo.test", "Design", RoomKind::Room, true, 3 * H, base, "I will redo the icons.");
         design.unread = 1;
-        let rooms = vec![
-            shale,
-            home,
-            dev,
-            design,
-            room_summary("!garden:demo.test", "Garden", RoomKind::Room, false, H, base, "Bring a basket."),
-            room_summary("!random:demo.test", "Random", RoomKind::Room, false, 5 * H, base, "Not yet."),
-            room_summary("!ben:demo.test", "Ben Weber", RoomKind::Direct, true, 30 * 60, base, "Sure."),
-            room_summary("!carla:demo.test", "Carla Ruiz", RoomKind::Direct, true, D, base, "Any time."),
-        ];
+        // one room of each setting (CHAT-173): a mentions-only room with four unread messages of which one mentions Ada, a muted
+        // room with a mention that shows nothing, and a direct message with two unread messages
+        let mut garden = room_summary("!garden:demo.test", "Garden", RoomKind::Room, false, H, base, "Bring a basket.");
+        (garden.unread, garden.mentions, garden.notify) = (4, 1, NotifyMode::Mentions);
+        let mut random = room_summary("!random:demo.test", "Random", RoomKind::Room, false, 5 * H, base, "Not yet.");
+        (random.unread, random.mentions, random.notify) = (6, 1, NotifyMode::Mute);
+        let mut carla = room_summary("!carla:demo.test", "Carla Ruiz", RoomKind::Direct, true, D, base, "Any time.");
+        carla.unread = 2;
+        let rooms = vec![shale, home, dev, design, garden, random, room_summary("!ben:demo.test", "Ben Weber", RoomKind::Direct, true, 30 * 60, base, "Sure."), carla];
         let mut live = Room { id: DEV, next: 100, events: vec![] };
         live.add(base, 30 * 60, BEN, Content::State("Ben Weber changed the topic".into()), |_| {});
         live.add(base, 20, CARLA, Content::Message(message(MsgKind::Text, "Anyone free for a quick review?")), |_| {});

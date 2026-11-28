@@ -7,6 +7,7 @@
 //! not shown, like the read marker) becomes diffs by position of the shown ones, how a reason a message cannot be read
 //! is worded, what a membership line says. So the tests build raw items and SDK diffs by hand.
 
+use crate::chat::notify::NotifyMode;
 use crate::chat::{Attachment, Content, EventItem, MediaKey, Message, MsgKind, Reaction, ReplyTo, RoomKind, RoomSummary, Sender, ThreadSummary, TimelineDiff, TimelineItem, UtdReason};
 use matrix_sdk_base::crypto::types::events::UtdCause;
 use matrix_sdk_ui::eyeball_im::VectorDiff;
@@ -336,6 +337,8 @@ pub struct RawRoom {
     pub is_direct: bool,
     pub unread: u64,
     pub mentions: u64,
+    /// the account's push rules for this room (CHAT-170)
+    pub notify: NotifyMode,
     pub encrypted: bool,
     /// milliseconds since 1970 of the last event, when known
     pub last_ms: Option<i64>,
@@ -358,6 +361,7 @@ pub fn room_summary(raw: RawRoom, children: &[String]) -> RoomSummary {
         children: if raw.is_space { children.to_vec() } else { vec![] },
         unread: u32::try_from(raw.unread).unwrap_or(u32::MAX),
         mentions: u32::try_from(raw.mentions).unwrap_or(u32::MAX),
+        notify: raw.notify,
         encrypted: raw.encrypted,
         last_activity: raw.last_ms.map_or(0, |ms| ms.div_euclid(1000)),
         last_message: raw.last_message,
@@ -589,7 +593,7 @@ mod tests {
         assert_eq!(ids(&m.apply(VectorDiff::Reset { values: vector(vec![]) })), ["reset[]"]);
     }
 
-    // spec: CHAT-150, CHAT-154
+    // spec: CHAT-150, CHAT-154, CHAT-170
     #[test]
     fn a_room_of_the_list_has_its_kind_counts_time_and_a_name() {
         let raw = RawRoom {
@@ -600,12 +604,14 @@ mod tests {
             is_direct: false,
             unread: 3,
             mentions: 1,
+            notify: NotifyMode::Mentions,
             encrypted: true,
             last_ms: Some(1_700_000_999_999),
             avatar: Some("mxc://x/r".into()),
             last_message: "hi".into(),
         };
         let r = room_summary(raw.clone(), &["!ignored".into()]);
+        assert_eq!(r.notify, NotifyMode::Mentions);
         assert_eq!((r.kind, r.unread, r.mentions, r.encrypted, r.last_activity, r.topic.as_str(), r.last_message.as_str()), (RoomKind::Room, 3, 1, true, 1_700_000_999, "Line one", "hi"));
         assert!(r.children.is_empty(), "only a space has children");
         assert_eq!(r.avatar, Some(MediaKey("mxc://x/r".into())));

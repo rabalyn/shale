@@ -272,22 +272,37 @@ fn chat_108_a_thread_opens_beside_the_room_and_closes_again() {
     assert!(!h.has("Please also look at the cache keys."));
 }
 
-// spec: CHAT-109
+// spec: CHAT-109, CHAT-173
 #[test]
 fn chat_109_without_a_room_the_tab_lists_the_rooms_and_a_click_opens_one() {
     let mut h = H::demo("chat-start", None);
-    h.settle("the rooms", |h| h.has("Direct messages"));
-    for t in ["Shale team  (4)", "Home", "Rooms", "# Development", "# Design", "# Garden", "# Random", "@ Ben Weber", "@ Carla Ruiz"] {
+    h.settle("the rooms", |h| h.has_part("Direct messages"));
+    for t in ["Shale team  (4 @1)", "Home  (@1)", "Rooms", "# Development", "# Design", "# Garden", "# Random", "@ Ben Weber", "@ Carla Ruiz"] {
         assert!(h.has(t), "{t}: {:?}", h.text);
     }
-    assert!(h.has("Ada Demo · Up to date"));
-    assert!(h.has_part("(4)") || h.has_part("(3)"), "the unread count of a group: {:?}", h.text);
+    assert!(h.has_part("Ada Demo · Up to date"));
+    assert!(h.has("Direct messages  (2)") && h.has("Home  (@1)"), "the unread count of a group by the settings of its rooms: {:?}", h.text);
     let asks = h.click(&format!("room:{DEV}"));
     assert_eq!(asks, [Ask::Open { chat: ChatRef { account: h.entries[0].id.clone(), room: DEV.into() }, new_tab: false }]);
     // a room that is not in the list any more
     h.chat = Some(ChatRef { account: h.entries[0].id.clone(), room: "!gone:demo.test".into() });
     h.frame(vec![]);
     assert!(h.has("This room is not in the list any more. Choose another."));
+}
+
+// spec: CHAT-171, CHAT-173
+#[test]
+fn chat_171_a_muted_room_has_no_count_but_a_mute_icon_and_a_mentions_only_room_counts_its_mentions() {
+    let mut h = H::demo("chat-notify", None);
+    h.settle("the rooms", |h| h.has_part("Direct messages"));
+    // Development: all messages, 3 unread, 1 of them a mention; Garden: mentions only, 4 unread, 1 mention; Random: muted
+    assert!(h.has("3 @1"), "{:?}", h.text);
+    assert!(h.has("@1"), "the mentions-only room shows only its mention: {:?}", h.text);
+    assert!(!h.has("4") && !h.has("6") && !h.has("6 @1"), "what the settings keep out is not counted: {:?}", h.text);
+    assert!(h.rect("mute:!random:demo.test").is_some(), "the muted room has the icon");
+    assert!(h.rect("mute:!garden:demo.test").is_none() && h.rect(&format!("mute:{DEV}")).is_none());
+    assert!(h.has_part("7 @2 unread"), "the account: Development 3, Design 1, Garden 1, Carla 2 (Random is muted): {:?}", h.text);
+    assert!(h.has("Shale team  (4 @1)") && h.has("Home  (@1)"), "{:?}", h.text);
 }
 
 // spec: CHAT-109
@@ -420,7 +435,7 @@ fn chat_109_the_sidebar_pane_lists_accounts_spaces_and_rooms_and_a_click_picks_a
     }
     let entries = [demo.clone(), ben.clone()];
     let (_, text) = pane_frame(&ctx, &mut t, &mut pane, &st, &entries, vec![]);
-    for want in ["Ada Demo", "BEN", "Shale team  (4)", "Direct messages", "# Development", "@ Ben Weber"] {
+    for want in ["Ada Demo", "BEN", "Shale team  (4 @1)", "Direct messages  (2)", "# Development", "@ Ben Weber"] {
         assert!(text.iter().any(|s| s == want), "{want}: {text:?}");
     }
     // a click on a room picks it
@@ -752,7 +767,7 @@ fn chat_160_the_sidebar_pane_has_the_same_filter_and_scrolls() {
 #[test]
 fn chat_162_the_view_shows_the_room_list_and_the_chosen_room_and_a_click_switches_the_room() {
     let mut h = H::demo("chat-layout", Some(DEV));
-    h.settle("the room and the list", |h| h.has("Merged. The release candidate is on its way.") && h.has("Direct messages"));
+    h.settle("the room and the list", |h| h.has("Merged. The release candidate is on its way.") && h.has_part("Direct messages"));
     assert!(h.has("# Development") && h.has("# Design") && h.has("Development"), "the list and the room side by side: {:?}", h.text);
     let (list, timeline) = (h.rect(&format!("room:{DEV}")).unwrap(), h.rect_starting("item:").unwrap());
     assert!(list.right() < timeline.left(), "the list is left of the timeline: {list:?} {timeline:?}");

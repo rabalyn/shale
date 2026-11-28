@@ -10,6 +10,7 @@
 //!
 //! - `mod.rs` (this file): the data model and the source's interface.
 //! - `rooms`: the room list and its tree (spaces, direct messages, other rooms).
+//! - `notify`: a room's notification setting, its badge and the one "should notify" decision (CHAT-170).
 //! - `jump`: a search hit's request to show a message, and its highlight (CHAT-419).
 //! - `timeline`: a room's or a thread's items and the reducer that applies diffs to them.
 //! - `state`: [`state::ChatState`], the sub-state of the window: the accounts, their sources,
@@ -28,6 +29,7 @@ pub mod fake;
 pub mod item_ui;
 pub mod jump;
 pub mod media;
+pub mod notify;
 pub mod rooms;
 pub mod sidebar_pane;
 pub mod signin_ui;
@@ -39,6 +41,7 @@ pub mod view;
 #[cfg(test)]
 mod view_tests;
 
+use notify::NotifyMode;
 use serde::{Deserialize, Serialize};
 use std::sync::Arc;
 
@@ -152,6 +155,9 @@ pub struct RoomSummary {
     pub unread: u32,
     /// the unread messages that mention this account
     pub mentions: u32,
+    /// what the account's push rules say about this room (CHAT-170): the counts above are all
+    /// there is, `notify::badge` says which of them show
+    pub notify: NotifyMode,
     pub encrypted: bool,
     /// unix seconds of the last event
     pub last_activity: i64,
