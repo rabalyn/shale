@@ -119,6 +119,10 @@ already written stay. Nothing is written before the consent.
   it reads **Save N selected messages to vault** and saves the whole selection, on one outside the selection
   **Save only this message to vault**), **Save thread to vault** (on a thread's
   root or a reply), **Save *file* to vault** (the file goes into `z_media/`, linked in the note).
+- **Copy link to message** (in the same menu) copies a link like `[[Development 2026-11-27#^m-0f3a91c2d4b86e01]]`
+  to paste into a note. A message that is not saved yet says **Save to vault and copy link**: it is saved first
+  (with the consent above) and the link names the note it went to. The link opens the day's note; it will jump to
+  the message itself once block links (`#^id`) are supported in links.
 - **A range**: right-click the first message and choose **Select from here**, then right-click the last
   and choose **Select up to here** (or Shift-click both). A bar above the timeline says how many messages
   are selected: **Save to vault** or **Clear**.
@@ -126,12 +130,26 @@ already written stay. Nothing is written before the consent.
 - A message is written **once**: saving it again does nothing, and a range that overlaps a saved one
   adds only the new messages to the note that has the others. The note's front matter has `type`
   (`chat-messages`, `chat-thread`, `chat-archive`), `network: matrix`, `account`, `room`, `room-id`,
-  `date`, `senders` and the event ids; each message is a block with its sender and time, a quote of what
-  it answers, its text (an edit shows the latest), reactions, and a plain note for a message that was
-  deleted or could not be decrypted.
-- **Archive this room automatically** (the **⋯** menu of the room): one note per room and month in
-  `Chat/<account>/<room>/` (`2026-11.md`), written as messages arrive, starting with this month. A later
-  edit, deletion or reaction changes the message in its note. **Stop** in Settings → Matrix ends it.
+  `date`, `senders` and the event ids. The messages read like a chat transcript, always **in the order they
+  were sent**: a header with the time and the sender (`**14:05** Ada Demo`), the messages of the same
+  sender within five minutes under one header (each with its time), a quote of what a message answers
+  (`↩ Sender`), a mark for a message in a thread, the text (an edit shows the latest, with *(edited)* at its
+  end), pictures embedded and files linked, reactions, and a plain note for a message that was deleted or could
+  not be decrypted. A message that is saved later but is older is put where it belongs.
+![[chat-archive-note.png]]
+
+- **Archive this room automatically** (the **⋯** menu of the room): **one note per room and day**, in a folder
+  per month: `Chat/<account>/<room>/2026-11/<room> 2026-11-27.md`, written as messages arrive, starting with
+  this month. A later edit, deletion or reaction changes the message in its note. **Stop** in Settings →
+  Matrix ends it.
+  - The name of a note has the room's name, so a link `[[Development 2026-11-27]]` (or its completion) goes to
+    the right room; two rooms that share a name are told apart by a short code, `Development (3f9a) 2026-11-27`.
+  - Each day's note has a line at the top and at the bottom that links the days of the room before and after
+    it, `← [[Development 2026-11-26]] · [[Development 2026-11-28]] →`; when a day appears between two others,
+    all three notes are brought up to date. The first version wrote one note per month (`2026-11.md`): those
+    notes stay as they are, and their messages are not written again.
+  - What you write above the first message of a note stays; a message you edited is not touched until it changes
+    on the server.
 - **Attachments of an automatically archived room** are saved too, by themselves and in the background
   (Settings → Matrix → **Also save attachments of automatically archived rooms**, on by default): a picture or
   file goes into `z_media/` like one you save by hand and is linked in its message; until then, and for good
@@ -145,10 +163,12 @@ already written stay. Nothing is written before the consent.
 - The folder (`Chat` by default) is set in Settings → Matrix. Chat notes are private for
   [[Publishing a vault|publishing]]: "all notes" leaves them out unless "chats" is ticked.
 - **Search**: the notes are found by the search of the vault, also by their properties
-  (`type:chat-archive room:Development`). **Search messages** in the **⋯** menu looks through the messages
-  this window has loaded (nothing is indexed on disk). The search of everything (Ctrl+Shift+F, Space f g) lists these
-
-  messages too, as the source **Chat** (prefix `c:`, fields `from:` and `in:`). A click on a hit, here or in the room's own search, opens the room
-  scrolled to the message and marks it for a moment; a message further back is loaded first (a few pages
-  at most, else Shale says it is not loaded), and a reply in a thread opens the thread.
+  (`type:chat-archive room:Development`, `in:Development`, or `room-id:"…"` for exactly one room; see [[Search syntax]]).
+  **Search this room's history** in the **⋯** menu of a room (**Ctrl+F** while a room is shown) looks through
+  the messages this window has loaded **and** through the notes saved from this room, newest first
+  (nothing is indexed on disk). A click on a loaded message opens the room scrolled to it and marks it for a
+  moment (a message further back is loaded first, a few pages at most, else Shale says it is not loaded; a
+  reply in a thread opens the thread); a click on a message of a note opens the note on that message.
+  The search of everything (Ctrl+Shift+F, Space f g) lists the loaded messages too, as the source **Chat**
+  (prefix `c:`, fields `from:` and `in:`).
 Related: [[Settings reference]] lists what Settings → Matrix keeps.

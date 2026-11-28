@@ -12,8 +12,12 @@
 //! limits it to a sender (the name or the Matrix id) and `in:room` to rooms whose name has the text.
 //! A phrase in quotes is one word.
 
+use super::render::anchor_of_line;
+use super::{index, notes, transcript, NoteIo};
 use crate::chat::state::ChatState;
 use crate::chat::{ChatRef, Content, EventItem, TimelineItem};
+use std::collections::{HashMap, HashSet};
+use std::path::PathBuf;
 use unicode_normalization::char::is_combining_mark;
 use unicode_normalization::UnicodeNormalization;
 
@@ -35,7 +39,7 @@ pub struct Hit {
 }
 
 /// A text without case and accents, for comparing.
-fn fold(s: &str) -> String {
+pub(crate) fn fold(s: &str) -> String {
     s.nfd().filter(|c| !is_combining_mark(*c)).collect::<String>().to_lowercase()
 }
 
@@ -178,6 +182,106 @@ pub fn search(st: &ChatState, query: &str, only: Option<&ChatRef>) -> Vec<Hit> {
     snapshot(st, only).search(query, LIMIT)
 }
 
+/// A message of an archive note that the search of a room found (CHAT-435).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct NoteHit {
+    pub path: PathBuf,
+    /// the line of the message's header in the note (from 0)
+    pub line: usize,
+    /// the block id of the message (`m-…`)
+    pub anchor: String,
+    /// "2026-11-20 14:05"
+    pub stamp: String,
+    pub sec: u32,
+    pub sender: String,
+    /// the start of the text, on one line
+    pub snippet: String,
+}
+
+/// What the search of a room found: a message of a note, or one that is loaded (CHAT-435).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum RoomHit {
+    Loaded(Hit),
+    Note(NoteHit),
+}
+
+impl RoomHit {
+    /// When the message was written: the time as a note's header says it, and its seconds.
+    pub fn when(&self) -> (String, u32) {
+        match self {
+            RoomHit::Loaded(h) => (crate::import::local_stamp(h.ts, false), h.ts.rem_euclid(60) as u32),
+            RoomHit::Note(n) => (n.stamp.clone(), n.sec),
+        }
+    }
+}
+
+/// The text of a message of a note that a search looks in: its lines without the quoted reply and the
+/// thread marker (a reply is found by what it says, not by what it answers).
+fn own_text(body: &str) -> String {
+    body.lines().filter(|l| !l.starts_with('>')).collect::<Vec<_>>().join("\n")
+}
+
+/// A line of Markdown as plain text for a list: no emphasis, and a link as its words.
+fn plain(line: &str) -> String {
+    let s = line.replace("**", "").replace("![[", "").replace("[[", "").replace("]]", "");
+    s.trim_matches('*').trim().to_string()
+}
+
+/// The messages of the archive notes of a room that match the query (CHAT-435): the notes whose front matter
+/// has the room's id and the account, read the way the archive reads them (a note that is open counts
+/// with its buffer). The query is the one of [`Snapshot::search`]: words that must all be in the
+/// message or its sender, `from:`; `in:` means nothing for one room. Newest first, at most `limit`.
+pub fn note_hits(io: &dyn NoteIo, user_id: &str, room_id: &str, query: &str, limit: usize) -> Vec<NoteHit> {
+    let q = Query::parse(query);
+    if q.words.is_empty() && q.from.is_empty() {
+        return vec![];
+    }
+    let mut hits: Vec<NoteHit> = vec![];
+    for (rel, n) in &io.vault().notes {
+        if !index::looks_like_archive(&n.text) {
+            continue;
+        }
+        let text = io.open_text(rel).unwrap_or(n.text.as_str());
+        if notes::kind_of(text).is_none() || notes::front_value(text, "room-id").as_deref() != Some(room_id) || notes::front_value(text, "account").as_deref() != Some(user_id) {
+            continue;
+        }
+        let lines: HashMap<&str, usize> = text.lines().enumerate().filter_map(|(i, l)| anchor_of_line(l).map(|a| (a, i))).collect();
+        for m in transcript::parse(text).msgs {
+            let who = fold(&format!("{} {}", m.name.replace('\\', ""), m.user));
+            let own = own_text(&m.body);
+            let hay = fold(&own);
+            if !q.from.iter().all(|f| who.contains(f.as_str())) || !q.words.iter().all(|w| hay.contains(w.as_str()) || who.contains(w.as_str())) {
+                continue;
+            }
+            let Some(&line) = lines.get(m.anchor.as_str()) else { continue };
+            let first = own.lines().map(plain).find(|l| !l.is_empty()).unwrap_or_default();
+            hits.push(NoteHit { path: rel.clone(), line, anchor: m.anchor, stamp: m.stamp, sec: m.sec, sender: m.name.replace('\\', ""), snippet: crate::social::feed_ui::short(&first, 140) });
+        }
+    }
+    hits.sort_by(|a, b| (&b.stamp, b.sec, &b.path, b.line).cmp(&(&a.stamp, a.sec, &a.path, a.line)));
+    hits.truncate(limit);
+    hits
+}
+
+/// The hits of a room's search in one list, newest first, at most [`LIMIT`]: the loaded messages, and the
+/// messages of the notes that are not among them (a message that is loaded and archived is listed once,
+/// as the loaded one, which the room scrolls to).
+pub fn room_hits(loaded: Vec<Hit>, from_notes: &[NoteHit]) -> Vec<RoomHit> {
+    let loaded_ids: HashSet<String> = loaded.iter().map(|h| super::render::anchor(&h.event_id)).collect();
+    let mut all: Vec<RoomHit> = loaded.into_iter().map(RoomHit::Loaded).collect();
+    all.extend(from_notes.iter().filter(|n| !loaded_ids.contains(&n.anchor)).cloned().map(RoomHit::Note));
+    all.sort_by_key(|h| std::cmp::Reverse(h.when()));
+    all.truncate(LIMIT);
+    all
+}
+
+/// Is the note one of the room that `wanted` (the text of `in:`, folded) says (CHAT-436)? The room's name
+/// has the text, or the room's id is the text.
+pub fn note_in_room(text: &str, wanted: &str) -> bool {
+    let value = |key: &str| notes::front_value(text, key);
+    value("room").is_some_and(|r| fold(&r).contains(wanted)) || value("room-id").is_some_and(|r| r.to_lowercase() == wanted)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -263,5 +367,88 @@ mod tests {
         assert!(search(&st, "release", Some(&ChatRef { account: id, room: "!design:demo.test".into() })).is_empty());
         assert!(search(&st, "older", None).len() <= LIMIT);
         assert_eq!(fake::DEV, DEV);
+    }
+
+    /// A vault with the archive of the demo room, and one saved by hand of another room.
+    fn archived(tag: &str) -> (crate::vault::Vault, test_dir::TestDir, crate::chat::ChatAccountEntry) {
+        let (mut v, d) = super::super::save::tests::vault(tag);
+        let entry = super::super::save::tests::consenting();
+        let events = FakeData::demo(1_800_000_000).events[DEV].clone();
+        let room = super::super::auto::Room { entry: &entry, room_id: DEV, room_name: "Development", folder: std::path::Path::new("Chat"), since: 0 };
+        super::super::auto::sync_room(&mut v, &room, &events).unwrap();
+        let other = super::super::auto::Room { room_id: "!other:demo.test", room_name: "Other", ..room };
+        let mut ev2 = events[events.len() - 1..].to_vec();
+        ev2[0].event_id = "$other:x".into();
+        if let Content::Message(m) = &mut ev2[0].content {
+            m.body = "Merged elsewhere: the release candidate of the other room".into();
+        }
+        super::super::auto::sync_room(&mut v, &other, &ev2).unwrap();
+        (v, d, entry)
+    }
+
+    // spec: CHAT-435
+    #[test]
+    fn the_archive_notes_of_a_room_are_searched_by_their_messages_not_by_what_they_quote() {
+        let (v, _d, entry) = archived("chat-room-notes");
+        let find = |q: &str| note_hits(&v, &entry.user_id, DEV, q, LIMIT);
+        let hits = find("release candidate");
+        assert_eq!(hits.len(), 1, "{hits:?}");
+        assert!(hits[0].snippet.starts_with("Merged. The release candidate") && hits[0].sender == "Ben Weber", "{:?}", hits[0]);
+        assert!(hits[0].path.starts_with(std::path::Path::new("Chat").join("ada-demo.test").join("Development")), "{:?}", hits[0].path);
+        // the line is the header of the message, which the note's reading view and editor can go to
+        let text = std::fs::read_to_string(v.root.join(&hits[0].path)).unwrap();
+        assert!(text.lines().nth(hits[0].line).is_some_and(|l| l.ends_with(&format!(" ^{}", hits[0].anchor))), "{text}");
+        // the reply "Agreed" quotes the release plan: a search for the plan finds the plan, not the quote
+        let plan = find("release plan");
+        assert_eq!(plan.len(), 1, "{plan:?}");
+        assert!(plan[0].snippet.starts_with("Release plan"), "{plan:?}");
+        // the sender, the fields, case and accents
+        assert!(find("from:carla").iter().all(|h| h.sender == "Carla Ruiz") && !find("from:carla").is_empty());
+        assert_eq!(find("from:@ben:demo.test CANDIDATE").len(), 1);
+        assert!(find("agréed").len() == 1 && find("zzzzqq").is_empty() && find("").is_empty());
+        // another room's notes are not this room's, and another account has none
+        assert!(note_hits(&v, &entry.user_id, "!other:demo.test", "candidate", LIMIT).iter().all(|h| h.snippet.contains("elsewhere")));
+        assert!(note_hits(&v, "@nobody:demo.test", DEV, "candidate", LIMIT).is_empty());
+        assert!(note_hits(&v, &entry.user_id, "!nothing:x", "candidate", LIMIT).is_empty());
+        // newest first, cut at the limit
+        let many = find("from:@ben:demo.test");
+        assert!(many.len() > 2 && many.windows(2).all(|w| (&w[0].stamp, w[0].sec) >= (&w[1].stamp, w[1].sec)));
+        assert_eq!(note_hits(&v, &entry.user_id, DEV, "from:@ben:demo.test", 2).len(), 2);
+    }
+
+    // spec: CHAT-435
+    #[test]
+    fn loaded_and_archived_hits_are_one_list_and_a_message_in_both_is_listed_once() {
+        let (st, id) = loaded();
+        let (v, _d, entry) = archived("chat-room-merge");
+        let here = ChatRef { account: id, room: DEV.into() };
+        let from_notes = note_hits(&v, &entry.user_id, DEV, "release", LIMIT);
+        let loaded_hits = search(&st, "release", Some(&here));
+        assert!(!from_notes.is_empty() && !loaded_hits.is_empty());
+        let both = room_hits(loaded_hits.clone(), &from_notes);
+        assert_eq!(both.len(), loaded_hits.len(), "everything that is archived is loaded too: one entry each");
+        assert!(both.iter().all(|h| matches!(h, RoomHit::Loaded(_))));
+        // a message of a note that is not loaded (a page the window has not asked for) joins them, in time order
+        let mut older = from_notes[0].clone();
+        older.anchor = "m-ffffffffffffffff".into();
+        older.stamp = "2001-01-01 00:00".into();
+        let mixed = room_hits(loaded_hits.clone(), &[older.clone()]);
+        assert_eq!(mixed.len(), loaded_hits.len() + 1);
+        assert_eq!(mixed.last(), Some(&RoomHit::Note(older)), "the oldest at the end");
+        assert!(mixed.windows(2).all(|w| w[0].when() >= w[1].when()));
+        // never more than the limit
+        let flood: Vec<NoteHit> = (0..LIMIT + 10).map(|i| NoteHit { anchor: format!("m-{i:016x}"), stamp: format!("2020-01-01 00:{:02}", i % 60), ..from_notes[0].clone() }).collect();
+        assert_eq!(room_hits(vec![], &flood).len(), LIMIT);
+    }
+
+    // spec: CHAT-436
+    #[test]
+    fn in_room_and_the_front_matter_fields_find_the_archive_notes_of_one_room() {
+        let (v, _d, _entry) = archived("chat-in-room");
+        let text = v.notes.values().map(|n| n.text.clone()).find(|t| t.contains("room-id: \"!dev:demo.test\"") && t.contains("Merged. The release candidate")).unwrap();
+        assert!(note_in_room(&text, &fold("Develop")) && note_in_room(&text, &fold("DEVELOPMENT")), "the room's name has the text, case aside");
+        assert!(note_in_room(&text, "!dev:demo.test"), "the room id");
+        assert!(!note_in_room(&text, "other") && !note_in_room("no front matter", "dev"));
+        assert!(note_in_room("---\nroom: \"Café\"\n---\n", &fold("cafe")), "accents aside");
     }
 }

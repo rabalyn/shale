@@ -1,10 +1,13 @@
-//! The text of an archive note (CHAT-404): its front matter, its title and the blocks of its
-//! messages, and the changes made to the text of a note that exists: a block is replaced in place or
-//! added, and the counters of the front matter are brought up to date. Everything is a function of
-//! the text, so that it works the same on a note on disk and on one open in a tab.
+//! The text of an archive note (CHAT-404): its front matter, its title and its messages, and the
+//! changes made to the text of a note that exists: a message is replaced where it is or put at its
+//! place in time, and the counters of the front matter are brought up to date. Everything is a
+//! function of the text, so that it works the same on a note on disk and on one open in a tab. How
+//! the messages are laid out is [`super::transcript`]'s.
 
 use super::super::*;
-use super::render::{anchor, anchor_of_line};
+use super::render::{anchor, anchor_of_line, Msg};
+use super::transcript;
+use crate::calendar::time as t;
 use crate::import::{front, local_stamp, safe_title, yaml};
 use crate::thread::set_property;
 
@@ -15,8 +18,8 @@ pub enum Kind {
     Messages,
     /// a thread the person saved
     Thread,
-    /// the messages of a room of one month, written by the automatic archive
-    Month,
+    /// the messages of a room of one day, written by the automatic archive (older notes: of one month)
+    Archive,
 }
 
 impl Kind {
@@ -25,12 +28,12 @@ impl Kind {
         match self {
             Kind::Messages => "chat-messages",
             Kind::Thread => "chat-thread",
-            Kind::Month => "chat-archive",
+            Kind::Archive => "chat-archive",
         }
     }
 
     pub fn from_type(t: &str) -> Option<Kind> {
-        [Kind::Messages, Kind::Thread, Kind::Month].into_iter().find(|k| k.type_name() == t.trim().to_lowercase())
+        [Kind::Messages, Kind::Thread, Kind::Archive].into_iter().find(|k| k.type_name() == t.trim().to_lowercase())
     }
 }
 
@@ -47,6 +50,12 @@ pub fn front_value(text: &str, key: &str) -> Option<String> {
     crate::markdown::front_matter_values(text).iter().find(|(k, _)| k == key).and_then(|(_, v)| v.first().map(|s| s.trim().to_string())).filter(|s| !s.is_empty())
 }
 
+/// Is the note a note of one day of the automatic archive? (The notes of the first version were of
+/// one month and have a `month`; they are read and changed as they are.)
+pub fn is_daily(text: &str) -> bool {
+    kind_of(text) == Some(Kind::Archive) && front_value(text, "month").is_none()
+}
+
 /// What the front matter of a new note says.
 pub struct Head<'a> {
     pub kind: Kind,
@@ -56,104 +65,121 @@ pub struct Head<'a> {
     pub room_name: &'a str,
     /// the root of the thread (a thread note)
     pub thread_root: Option<&'a str>,
-    /// the month of a monthly note
-    pub month: Option<(i32, u32)>,
+    /// the day of a daily note
+    pub day: Option<(i32, u32, u32)>,
 }
 
-/// The blocks of a note, in the order of the text.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct BlockPos {
-    /// `m-…`
-    pub anchor: String,
-    /// the first byte of the header line and the end of the block (its trailing line breaks left out)
-    pub start: usize,
-    pub end: usize,
-    /// "2026-11-20 14:05" (the header's time); empty when the header has none
-    pub stamp: String,
-    /// the user id in the header
-    pub sender: String,
+/// "2026-11-27"
+pub fn day_text(day: (i32, u32, u32)) -> String {
+    format!("{:04}-{:02}-{:02}", day.0, day.1, day.2)
 }
 
-/// The blocks of a note's text.
-pub fn blocks(text: &str) -> Vec<BlockPos> {
-    let mut out: Vec<BlockPos> = vec![];
-    let mut at = 0;
-    for line in text.split_inclusive('\n') {
-        if let Some(id) = anchor_of_line(line.trim_end_matches(['\n', '\r'])) {
-            let head = line.trim_end();
-            let mut parts = head.rsplit(" · ");
-            let sender = parts.next().and_then(|s| s.rsplit_once(" ^")).map(|(u, _)| u.to_string()).unwrap_or_default();
-            let stamp = parts.next().filter(|s| crate::thread::date_key(s).len() == 16 && s.len() == 16).unwrap_or("").to_string();
-            out.push(BlockPos { anchor: id.to_string(), start: at, end: at, stamp, sender });
-        }
-        at += line.len();
-    }
-    for i in 0..out.len() {
-        let stop = out.get(i + 1).map_or(text.len(), |n| n.start);
-        out[i].end = out[i].start + text[out[i].start..stop].trim_end().len();
-    }
-    out
+/// The message with this id as it is in the note.
+pub fn find(text: &str, id: &str) -> Option<Msg> {
+    transcript::parse(text).msgs.into_iter().find(|m| m.anchor == id)
 }
 
-/// The text of the block with this id.
-pub fn block_text<'a>(text: &'a str, id: &str) -> Option<&'a str> {
-    blocks(text).into_iter().find(|b| b.anchor == id).map(|b| &text[b.start..b.end])
-}
-
-/// The ids of the blocks of a note.
+/// The ids of the messages of a note.
 pub fn anchors(text: &str) -> Vec<String> {
     text.lines().filter_map(anchor_of_line).map(String::from).collect()
 }
 
-/// `text` with the block `id` replaced by `new`; None when it has no such block or already reads so.
-pub fn replace_block(text: &str, id: &str, new: &str) -> Option<String> {
-    let b = blocks(text).into_iter().find(|b| b.anchor == id)?;
-    if &text[b.start..b.end] == new {
+/// A message as the first version wrote it, for a note of that version: a header of its name, its
+/// time with the day and its user id, then the text.
+fn legacy_block(m: &Msg) -> String {
+    let head = format!("**{}** · {} · {} ^{}", m.name, m.stamp, m.user, m.anchor);
+    if m.body.is_empty() {
+        head
+    } else {
+        format!("{head}\n\n{}", m.body)
+    }
+}
+
+/// `text` with the message `new` in the place of the one with its id; None when there is none, or it
+/// already reads so. A note of the first version (monthly) is changed where the message is and
+/// nothing else of it, any other note is written again from its messages.
+pub fn replace_message(text: &str, new: &Msg) -> Option<String> {
+    let mut doc = transcript::parse(text);
+    let old = doc.msgs.iter_mut().find(|m| m.anchor == new.anchor)?;
+    if old.name == new.name && old.user == new.user && old.stamp == new.stamp && old.body == new.body {
         return None;
     }
-    Some(format!("{}{}{}", &text[..b.start], new, &text[b.end..]))
+    if front_value(text, "month").is_some() {
+        let mut at = 0;
+        let mut span: Option<(usize, usize)> = None;
+        for line in text.split_inclusive('\n') {
+            let l = line.trim_end_matches(['\n', '\r']);
+            match (span, anchor_of_line(l)) {
+                (None, Some(id)) if id == new.anchor => span = Some((at, text.len())),
+                (Some((s, _)), Some(_)) => {
+                    span = Some((s, at));
+                    break;
+                }
+                _ => {}
+            }
+            at += line.len();
+        }
+        let (s, e) = span?;
+        let end = s + text[s..e].trim_end().len();
+        return Some(format!("{}{}{}", &text[..s], legacy_block(new), &text[end..]));
+    }
+    *old = Msg { sec: old.sec, ..new.clone() };
+    Some(transcript::render(&doc, !is_daily(text)))
 }
 
-/// Where a new block goes.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Order {
-    /// at the end: the automatic archive writes messages as they arrive
-    Append,
-    /// before the first block that is later (a saved range keeps its messages in time order)
-    ByTime,
-}
-
-/// `text` with the block added (the header's id must not be in it yet).
-pub fn add_block(text: &str, stamp: &str, block: &str, order: Order) -> String {
-    let all = blocks(text);
-    let before = match order {
-        Order::Append => None,
-        Order::ByTime => all.iter().find(|b| !b.stamp.is_empty() && b.stamp.as_str() > stamp),
-    };
-    match before {
-        Some(b) => format!("{}{}\n\n{}", &text[..b.start], block, &text[b.start..]),
-        None => {
-            let head = text.trim_end_matches(['\n', '\r']);
-            format!("{head}\n\n{block}\n")
+/// `text` with these messages in it, each at its place in time: one that is in the note is replaced
+/// where it is when it changed, a new one is put in. Returns the text and how many were added and
+/// changed; the text itself when nothing was.
+pub fn merge(text: &str, msgs: &[Msg]) -> (String, usize, usize) {
+    let mut doc = transcript::parse(text);
+    let (mut added, mut changed) = (0, 0);
+    for m in msgs {
+        match doc.msgs.iter_mut().find(|o| o.anchor == m.anchor) {
+            Some(o) if (&o.name, &o.user, &o.stamp, &o.body) == (&m.name, &m.user, &m.stamp, &m.body) => o.sec = m.sec,
+            Some(o) => {
+                *o = m.clone();
+                changed += 1;
+            }
+            None => {
+                doc.msgs.push(m.clone());
+                added += 1;
+            }
         }
     }
+    if added + changed == 0 {
+        return (text.to_string(), 0, 0);
+    }
+    transcript::sort(&mut doc.msgs);
+    (refresh(&transcript::render(&doc, !is_daily(text))), added, changed)
+}
+
+/// `text` with the line to the neighbouring days set (None takes it away); None when it says so
+/// already.
+pub fn set_nav(text: &str, nav: Option<String>) -> Option<String> {
+    let mut doc = transcript::parse(text);
+    if doc.nav == nav {
+        return None;
+    }
+    doc.nav = nav;
+    Some(transcript::render(&doc, !is_daily(text)))
 }
 
 /// The text with the counters of the front matter brought up to date: how many messages, the time
-/// of the last, who wrote them.
+/// of the last (not in a note of one day), who wrote them.
 pub fn refresh(text: &str) -> String {
-    let all = blocks(text);
+    let all = transcript::parse(text).msgs;
     let last = all.iter().map(|b| b.stamp.as_str()).max().unwrap_or("");
     let mut senders: Vec<String> = vec![];
     for b in &all {
-        if !b.sender.is_empty() && !senders.contains(&b.sender) {
-            senders.push(b.sender.clone());
+        if !b.user.is_empty() && !senders.contains(&b.user) {
+            senders.push(b.user.clone());
         }
     }
     let list = format!("[{}]", senders.iter().map(|s| yaml(s)).collect::<Vec<_>>().join(", "));
+    let daily = is_daily(text);
     let mut t = text.to_string();
     for (key, value) in [("messages", all.len().to_string()), ("date-end", last.to_string()), ("senders", list)] {
-        if value.is_empty() || (key == "senders" && senders.is_empty()) {
+        if value.is_empty() || (key == "senders" && senders.is_empty()) || (key == "date-end" && daily) {
             continue;
         }
         if let Some(n) = set_property(&t, key, &value) {
@@ -178,7 +204,7 @@ pub fn note_events(text: &str, added: &[(&str, &str)]) -> String {
         t = n;
     }
     // the first message of the note, when it is one that was just added
-    if let Some(first) = blocks(&t).first() {
+    if let Some(first) = transcript::parse(&t).msgs.first() {
         if let Some((id, stamp)) = added.iter().find(|(id, _)| anchor(id) == first.anchor) {
             for (key, value) in [("post-id", yaml(id)), ("date", stamp.to_string())] {
                 if let Some(n) = set_property(&t, key, &value) {
@@ -190,10 +216,9 @@ pub fn note_events(text: &str, added: &[(&str, &str)]) -> String {
     t
 }
 
-/// The front matter of a new note. The counters are filled by [`refresh`] when the blocks are in.
+/// The front matter of a new note. The counters are filled by [`refresh`] when the messages are in.
 pub fn front_matter(h: &Head, first: &EventItem, ids: &[&str]) -> String {
-    let month = h.month.map(|(y, m)| format!("{y:04}-{m:02}")).unwrap_or_default();
-    let manual = h.kind != Kind::Month;
+    let manual = h.kind != Kind::Archive;
     front(
         &[
             ("type", h.kind.type_name().into()),
@@ -201,8 +226,7 @@ pub fn front_matter(h: &Head, first: &EventItem, ids: &[&str]) -> String {
             ("account", yaml(h.user_id)),
             ("room", yaml(h.room_name)),
             ("room-id", yaml(h.room_id)),
-            ("date", if h.kind == Kind::Month { String::new() } else { local_stamp(first.ts, false) }),
-            ("month", month),
+            ("date", h.day.map(day_text).unwrap_or_else(|| local_stamp(first.ts, false))),
             ("post-id", if manual { yaml(&first.event_id) } else { String::new() }),
             ("thread-id", h.thread_root.map(yaml).unwrap_or_default()),
             ("thread-ids", if manual { format!("[{}]", ids.iter().map(|i| yaml(i)).collect::<Vec<_>>().join(", ")) } else { String::new() }),
@@ -212,20 +236,19 @@ pub fn front_matter(h: &Head, first: &EventItem, ids: &[&str]) -> String {
     )
 }
 
-/// A new note: front matter, title and the blocks; `events` are the events of the blocks in order.
-pub fn new_note(h: &Head, title: &str, events: &[&EventItem], blocks: &[String]) -> String {
+/// A new note: front matter, title, the line to the neighbouring days (a daily note) and the
+/// messages; `events` are the events of the messages.
+pub fn new_note(h: &Head, title: &str, events: &[&EventItem], msgs: &[Msg], nav: Option<String>) -> String {
     let first = events[0];
     let ids: Vec<&str> = events.iter().map(|e| e.event_id.as_str()).collect();
-    let mut s = front_matter(h, first, &ids);
-    s.push_str(&format!("\n# {title}\n"));
-    for b in blocks {
-        s.push_str(&format!("\n{b}\n"));
-    }
-    refresh(&s)
+    let mut sorted = msgs.to_vec();
+    transcript::sort(&mut sorted);
+    let doc = transcript::Doc { pre: format!("{}\n# {title}", front_matter(h, first, &ids)), msgs: sorted, nav };
+    refresh(&transcript::render(&doc, h.day.is_none()))
 }
 
 /// The names of notes are kept to what any file system takes.
-fn clean(raw: &str) -> String {
+pub fn clean(raw: &str) -> String {
     let cleaned: String = raw.chars().map(|c| if matches!(c, '\\' | ':' | '*' | '?' | '"' | '<' | '>' | '|' | '#' | '^' | '[' | ']') { ' ' } else { c }).filter(|c| !c.is_control()).collect();
     safe_title(&cleaned).trim_end_matches(['.', ' ']).to_string()
 }
@@ -266,37 +289,74 @@ pub fn title(kind: Kind, room_name: &str, first: &EventItem) -> String {
     }
 }
 
-/// The title of a monthly note: "Development – 2026-11".
-pub fn month_title(room_name: &str, month: (i32, u32)) -> String {
-    format!("{} – {:04}-{:02}", clean(room_name), month.0, month.1)
+/// The longest name of a room in the name of a daily note (bytes).
+const STEM_MAX: usize = 60;
+
+/// The room's part of the name of its daily notes, `Development` in `Development 2026-11-27` (CHAT-434):
+/// the room's name cleaned for any file system and for a link by name (no `[ ] # ^ |`).
+pub fn room_stem(room_name: &str) -> String {
+    let mut s = clean(room_name);
+    while s.len() > STEM_MAX {
+        s.pop();
+    }
+    let s = s.trim_end_matches(['.', ' ']).to_string();
+    if s.is_empty() {
+        "room".into()
+    } else {
+        s
+    }
 }
 
-/// `[[Note#^m-…]]` target of an event in a note: the note's name and the block id.
+/// The same with a short code of the room's id, for a room whose name another room has already
+/// (`Development (3f9a)`); `len` hex digits of the id's hash.
+pub fn room_stem_with_id(room_name: &str, room_id: &str, len: usize) -> String {
+    let h = format!("{:016x}", crate::social::images::fnv(room_id));
+    format!("{} ({})", room_stem(room_name), &h[..len.clamp(4, 16)])
+}
+
+/// The name of a daily note without its extension: `Development 2026-11-27`.
+pub fn day_name(stem: &str, day: (i32, u32, u32)) -> String {
+    format!("{stem} {}", day_text(day))
+}
+
+/// The title (first heading) of a daily note: `Development – 2026-11-27 (Fri)`.
+pub fn day_title(room_name: &str, day: (i32, u32, u32)) -> String {
+    let wd = t::WEEKDAYS[t::weekday(t::days_from_civil(day.0, day.1, day.2)) as usize];
+    format!("{} – {} ({wd})", clean(room_name), day_text(day))
+}
+
+/// `[[Note#^m-…]]` target of an event in a note: the note's name (links resolve by name, not by
+/// path, and the names of the archive's notes are their own, CHAT-434) and the block id.
 pub fn link_target(rel: &std::path::Path, event_id: &str) -> String {
-    format!("{}#^{}", crate::markdown::strip_md_ext(&crate::vault::rel_to_string(rel)), anchor(event_id))
+    format!("{}#^{}", name_of(rel), anchor(event_id))
+}
+
+/// The name of a note: its file name without the extension.
+pub fn name_of(rel: &std::path::Path) -> String {
+    rel.file_stem().map(|s| s.to_string_lossy().into_owned()).unwrap_or_default()
 }
 
 #[cfg(test)]
 mod tests {
-    use super::super::render::block;
+    use super::super::render::message;
     use super::super::render::tests::{demo_event, no_links, BASE};
     use super::*;
 
     fn head<'a>(kind: Kind) -> Head<'a> {
-        Head { kind, user_id: "@ada:demo.test", room_id: "!dev:demo.test", room_name: "Development", thread_root: None, month: (kind == Kind::Month).then_some((2026, 11)) }
+        Head { kind, user_id: "@ada:demo.test", room_id: "!dev:demo.test", room_name: "Development", thread_root: None, day: (kind == Kind::Archive).then_some((2026, 11, 27)) }
     }
 
-    fn blk(start: &str) -> (EventItem, String) {
+    fn blk(start: &str) -> (EventItem, Msg) {
         let e = demo_event(start);
-        let b = block(&e, None, &no_links()).unwrap();
-        (e, b)
+        let m = message(&e, None, &no_links()).unwrap();
+        (e, m)
     }
 
     // spec: CHAT-404, CHAT-408
     #[test]
     fn a_note_of_saved_messages_has_the_front_matter_of_a_post_with_the_chat_keys() {
         let ((a, ba), (b, bb)) = (blk("Sounds good"), blk("Agreed"));
-        let text = new_note(&head(Kind::Messages), "2026-11-20 Development – Ada Demo – Sounds good", &[&a, &b], &[ba, bb]);
+        let text = new_note(&head(Kind::Messages), "2026-11-20 Development – Ada Demo – Sounds good", &[&a, &b], &[ba, bb], None);
         let front = text.split("\n---\n").next().unwrap();
         for line in ["type: chat-messages", "network: matrix", "account: \"@ada:demo.test\"", "room: \"Development\"", "room-id: \"!dev:demo.test\"", "messages: 2", "senders: [\"@ada:demo.test\", \"@carla:demo.test\"]"] {
             assert!(front.lines().any(|l| l == line), "missing {line:?} in\n{front}");
@@ -309,74 +369,98 @@ mod tests {
         // the thread chain of ADR-0032 reads the note as it does a saved post
         let meta = crate::thread::Meta::parse(&text).unwrap();
         assert!(meta.ids.contains(&a.event_id) && meta.ids.contains(&b.event_id) && meta.network == "matrix", "{meta:?}");
-        assert!(text.contains("\n# 2026-11-20 Development – Ada Demo – Sounds good\n\n**Ada Demo** · "), "{text}");
+        assert!(text.contains("\n# 2026-11-20 Development – Ada Demo – Sounds good\n\n## 20") && text.contains("\n\n**"), "a saved range has a heading per day: {text}");
     }
 
     // spec: CHAT-404, CHAT-408
     #[test]
     fn a_thread_note_names_its_root_and_a_single_reply_names_what_it_answers() {
         let (e, b) = blk("Agreed");
-        let single = new_note(&head(Kind::Messages), "t", &[&e], std::slice::from_ref(&b));
+        let single = new_note(&head(Kind::Messages), "t", &[&e], std::slice::from_ref(&b), None);
         assert!(single.contains(&format!("in-reply-to: \"{}\"\n", e.in_reply_to.as_ref().unwrap().event_id)), "{single}");
         let h = Head { thread_root: Some("$root:x"), ..head(Kind::Thread) };
-        let thread = new_note(&h, "t", &[&e], &[b]);
+        let thread = new_note(&h, "t", &[&e], &[b], None);
         assert!(thread.contains("type: chat-thread\n") && thread.contains("thread-id: \"$root:x\"\n"), "{thread}");
     }
 
-    // spec: CHAT-409, CHAT-404
+    // spec: CHAT-404, CHAT-409, CHAT-434
     #[test]
-    fn a_monthly_note_has_its_month_and_no_list_of_event_ids() {
+    fn a_daily_note_has_the_date_of_its_day_and_no_month_no_end_and_no_list_of_event_ids() {
         let (e, b) = blk("Back from lunch");
-        let text = new_note(&head(Kind::Month), &month_title("Development", (2026, 11)), &[&e], &[b]);
-        assert!(text.contains("type: chat-archive\n") && text.contains("month: 2026-11\n") && text.contains("\n# Development – 2026-11\n"), "{text}");
-        assert!(!text.contains("thread-ids") && !text.contains("post-id") && !text.contains("\ndate: "), "{text}");
+        let text = new_note(&head(Kind::Archive), &day_title("Development", (2026, 11, 27)), &[&e], &[b], None);
+        assert!(text.contains("type: chat-archive\n") && text.contains("date: 2026-11-27\n") && text.contains("\n# Development – 2026-11-27 (Fri)\n"), "{text}");
+        assert!(!text.contains("thread-ids") && !text.contains("post-id") && !text.contains("month") && !text.contains("date-end"), "{text}");
+        assert!(text.contains("messages: 1\n") && !text.contains("\n## "), "one day: no day heading: {text}");
+        assert!(is_daily(&text));
     }
 
-    // spec: CHAT-405
+    // spec: CHAT-432, CHAT-410
     #[test]
-    fn blocks_are_found_replaced_and_added_in_place_and_the_counters_follow() {
-        let ((a, ba), (b, bb), (c, bc)) = (blk("Release plan"), blk("Sounds good"), blk("Back from lunch"));
-        let text = new_note(&head(Kind::Month), "T", &[&a, &c], &[ba.clone(), bc.clone()]);
-        assert_eq!(blocks(&text).len(), 2);
+    fn messages_are_merged_in_time_order_and_a_changed_one_is_replaced_where_it_is() {
+        let ((a, ma), (b, mb), (c, mc)) = (blk("Release plan"), blk("Sounds good"), blk("Back from lunch"));
+        let text = new_note(&head(Kind::Messages), "T", &[&a, &c], &[ma.clone(), mc.clone()], None);
         assert_eq!(anchors(&text), [anchor(&a.event_id), anchor(&c.event_id)]);
-        assert_eq!(block_text(&text, &anchor(&a.event_id)), Some(ba.as_str()));
-        assert_eq!(block_text(&text, "m-0000000000000000"), None);
-        // a block is replaced where it is, and the rest is untouched
-        let new = ba.replace("Release plan", "Release schedule");
-        let edited = replace_block(&text, &anchor(&a.event_id), &new).unwrap();
-        assert_eq!(edited, text.replace(&ba, &new));
-        assert_eq!(replace_block(&edited, &anchor(&a.event_id), &new), None, "already so");
-        assert_eq!(replace_block(&edited, "m-0000000000000000", &new), None, "no such block");
-        // by time: before the first later block; append: at the end
-        let stamp = |e: &EventItem| local_stamp(e.ts, false);
-        let by_time = add_block(&text, &stamp(&b), &bb, Order::ByTime);
-        let order: Vec<String> = blocks(&by_time).into_iter().map(|p| p.anchor).collect();
-        assert_eq!(order, [anchor(&a.event_id), anchor(&b.event_id), anchor(&c.event_id)], "{by_time}");
-        let appended = add_block(&text, &stamp(&b), &bb, Order::Append);
-        let order: Vec<String> = blocks(&appended).into_iter().map(|p| p.anchor).collect();
-        assert_eq!(order, [anchor(&a.event_id), anchor(&c.event_id), anchor(&b.event_id)]);
-        assert!(appended.ends_with(&format!("{bb}\n")) && !appended.contains("\n\n\n"), "{appended}");
-        // the counters
-        let counted = refresh(&appended);
-        assert!(counted.contains("messages: 3\n") && counted.contains("senders: [\"@ben:demo.test\", \"@ada:demo.test\"]\n"), "{counted}");
+        assert_eq!(find(&text, &anchor(&a.event_id)).unwrap().body, ma.body);
+        assert_eq!(find(&text, "m-0000000000000000"), None);
+        // a message that is older than the others is put before them, not after
+        let (with_b, added, changed) = merge(&text, std::slice::from_ref(&mb));
+        assert_eq!((added, changed), (1, 0));
+        let mut want = [(ma.stamp.clone(), anchor(&a.event_id)), (mb.stamp.clone(), anchor(&b.event_id)), (mc.stamp.clone(), anchor(&c.event_id))];
+        want.sort();
+        assert_eq!(anchors(&with_b), want.iter().map(|w| w.1.clone()).collect::<Vec<_>>(), "{with_b}");
+        // again: nothing
+        assert_eq!(merge(&with_b, &[ma.clone(), mb.clone(), mc.clone()]), (with_b.clone(), 0, 0));
+        // changed: in its place, the others as they were
+        let new = Msg { body: ma.body.replace("Release", "Plan"), ..ma.clone() };
+        let (edited, added, changed) = merge(&with_b, std::slice::from_ref(&new));
+        assert_eq!((added, changed), (0, 1));
+        assert_eq!(anchors(&edited), anchors(&with_b));
+        assert!(edited.contains("Plan plan") || edited.contains("Plan"), "{edited}");
+        assert_eq!(replace_message(&edited, &new), None, "already so");
+        assert_eq!(replace_message(&edited, &Msg { anchor: "m-0000000000000000".into(), ..new.clone() }), None, "no such message");
+        let counted = refresh(&edited);
+        assert!(counted.contains("messages: 3\n") && counted.contains("\"@ben:demo.test\""), "{counted}");
         assert_eq!(refresh(&counted), counted, "refreshing twice changes nothing");
     }
 
-    // spec: CHAT-405, CHAT-410
+    // spec: CHAT-410
     #[test]
-    fn what_a_person_wrote_around_the_blocks_stays_and_only_the_last_block_owns_what_follows_it() {
-        let (a, ba) = blk("Release plan");
-        let (c, bc) = blk("Back from lunch");
-        let text = new_note(&head(Kind::Month), "T", &[&a, &c], &[ba.clone(), bc]);
+    fn what_a_person_wrote_above_the_messages_stays_and_a_note_of_the_first_version_is_changed_where_the_message_is() {
+        let (a, ma) = blk("Release plan");
+        let (c, mc) = blk("Back from lunch");
+        let text = new_note(&head(Kind::Archive), "T", &[&a, &c], &[ma.clone(), mc], None);
         let mine = text.replacen("\n# T\n", "\n# T\n\nMy own paragraph.\n", 1);
-        let edited = replace_block(&mine, &anchor(&a.event_id), &ba.replace("Release", "Plan")).unwrap();
+        let (edited, _, changed) = merge(&mine, &[Msg { body: "changed".into(), ..ma.clone() }]);
+        assert_eq!(changed, 1);
         assert!(edited.contains("\n# T\n\nMy own paragraph.\n"), "{edited}");
-        assert_eq!(blocks(&edited).len(), 2);
+        // a monthly note as the first version wrote it
+        let old = format!(
+            "---\ntype: chat-archive\nmonth: 2026-11\ndate-end: x\n---\n\n# Development – 2026-11\n\nMy note.\n\n**Ada** · 2026-11-20 14:05 · @ada:x ^{}\n\nfirst\n\n**Ben** · 2026-11-21 08:00 · @ben:x ^m-0000000000000002\n\nsecond\n",
+            ma.anchor
+        );
+        let new = Msg { name: "Ada".into(), user: "@ada:x".into(), stamp: "2026-11-20 14:05".into(), body: "first, edited".into(), ..ma.clone() };
+        let changed = replace_message(&old, &new).unwrap();
+        assert_eq!(changed, old.replace("first\n", "first, edited\n"), "only the message changed, in the first version's layout");
+        assert!(!is_daily(&old));
     }
 
-    // spec: CHAT-412, CHAT-404
+    // spec: CHAT-433
     #[test]
-    fn titles_are_safe_names() {
+    fn the_line_to_the_neighbours_is_set_and_taken_away() {
+        let (e, m) = blk("Back from lunch");
+        let text = new_note(&head(Kind::Archive), "T", &[&e], &[m], None);
+        let nav = transcript::nav_line(Some("Development 2026-11-26"), None);
+        let with = set_nav(&text, nav.clone()).unwrap();
+        assert!(with.contains("# T\n\n← [[Development 2026-11-26]]\n\n**") && with.trim_end().ends_with("← [[Development 2026-11-26]]"), "{with}");
+        assert_eq!(set_nav(&with, nav), None, "already so");
+        let both = set_nav(&with, transcript::nav_line(Some("Development 2026-11-26"), Some("Development 2026-11-28"))).unwrap();
+        assert_eq!(both.matches("[[Development 2026-11-28]]").count(), 2, "the top and the bottom: {both}");
+        assert_eq!(set_nav(&both, None).unwrap(), text, "back to the note without neighbours");
+    }
+
+    // spec: CHAT-412, CHAT-404, CHAT-434
+    #[test]
+    fn titles_and_names_are_safe_names_whatever_the_room_is_called() {
         let mut e = demo_event("Release plan");
         e.sender.name = "Ben: \"B\" <b>".into();
         e.ts = BASE;
@@ -385,7 +469,17 @@ mod tests {
         assert!(!t.contains(['/', ':', '"', '?', '#', '<', '>', '*', '|', '\\']), "{t}");
         assert!(t.contains("Release plan"), "{t}");
         assert!(title(Kind::Thread, "R", &e).contains("thread – Release plan"));
-        assert_eq!(month_title("A/B:C", (2026, 3)), "A B C – 2026-03");
-        assert_eq!(link_target(std::path::Path::new("Chat/Dev/2026-11.md"), "$x:y"), format!("Chat/Dev/2026-11#^{}", anchor("$x:y")));
+        assert_eq!(link_target(std::path::Path::new("Chat/Dev/2026-11/Dev 2026-11-27.md"), "$x:y"), format!("Dev 2026-11-27#^{}", anchor("$x:y")), "by name, not by path");
+        // the name of a daily note: no character that a file system or a link by name cannot take
+        let stem = room_stem("A/B:C [x] #1 ^y |z| \"q\" <a> * ?  ...");
+        assert!(!stem.contains(['/', '\\', ':', '*', '?', '"', '<', '>', '|', '[', ']', '#', '^']) && !stem.ends_with(['.', ' ']), "{stem:?}");
+        assert_eq!(room_stem("..."), "room");
+        assert_eq!(room_stem(""), "room");
+        assert!(room_stem(&"x".repeat(300)).len() <= 60);
+        assert_eq!(day_name("Development", (2026, 11, 27)), "Development 2026-11-27");
+        let with_id = room_stem_with_id("Development", "!abc:demo.test", 4);
+        assert!(with_id.starts_with("Development (") && with_id.ends_with(')') && with_id.len() == "Development (xxxx)".len(), "{with_id}");
+        assert_eq!(with_id, room_stem_with_id("Development", "!abc:demo.test", 4), "deterministic");
+        assert_ne!(with_id, room_stem_with_id("Development", "!other:demo.test", 4));
     }
 }

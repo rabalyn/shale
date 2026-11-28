@@ -4,7 +4,7 @@
 //! written again; what is new joins the existing note of a saved selection, or makes a note.
 
 use super::index::Index;
-use super::notes::{self, Head, Kind, Order};
+use super::notes::{self, Head, Kind};
 use super::render::{self, anchor};
 use super::{consent, NoteIo};
 use crate::calendar::time as t;
@@ -103,7 +103,7 @@ pub fn attachment_of(e: &EventItem) -> Option<&Attachment> {
     }
 }
 
-/// The folder for the notes of a room: where its monthly notes are, else the folder named from the
+/// The folder for the notes of a room: where its notes are, else the folder named from the
 /// room, with a number when another room has that folder.
 pub fn dir_for(index: &Index, folder: &Path, user: &str, room_id: &str, room_name: &str) -> PathBuf {
     if let Some(d) = index.room_dir(user, room_id) {
@@ -171,21 +171,20 @@ pub fn save(io: &mut dyn NoteIo, job: &Job) -> Result<Outcome, String> {
     // a message that was archived without its file gets the file now, in the block where it is
     for e in &known {
         let (Some((path, _)), Some(_)) = (index.find(user, &e.event_id), attachment_of(e)) else { continue };
-        let Some(old) = text_of(&*io, path).and_then(|t| notes::block_text(&t, &anchor(&e.event_id)).map(String::from)) else { continue };
-        if render::saved_attachment_line(&old).is_some() {
+        let Some(old) = text_of(&*io, path).and_then(|t| notes::find(&t, &anchor(&e.event_id))) else { continue };
+        if render::saved_attachment_line(&old.body).is_some() {
             continue;
         }
         let Some(line) = keep_file(io, job, e, &mut out) else { continue };
         let link = links(&no_batch);
-        let Some(new) = render::block(e, Some(&line), &render::Cx { link_of: &link }) else { continue };
-        let id = anchor(&e.event_id);
-        if let Err(err) = io.edit(path, &|text| notes::replace_block(text, &id, &new)) {
+        let Some(new) = render::message(e, Some(&line), &render::Cx { link_of: &link }) else { continue };
+        if let Err(err) = io.edit(path, &|text| notes::replace_message(text, &new)) {
             out.problems.push(format!("Could not add the file to {}: {err}", crate::vault::rel_to_string(path)));
         }
     }
     let want = if job.scope == Scope::Thread { Kind::Thread } else { Kind::Messages };
     // the note of a saved selection that holds some of these messages takes the new ones (CHAT-406)
-    let holder = known.iter().filter_map(|e| index.find(user, &e.event_id)).filter(|f| f.1 != Kind::Month).map(|f| (f.1 != want, f.0.clone())).min().map(|f| f.1);
+    let holder = known.iter().filter_map(|e| index.find(user, &e.event_id)).filter(|f| f.1 != Kind::Archive).map(|f| (f.1 != want, f.0.clone())).min().map(|f| f.1);
     if fresh.is_empty() {
         out.note = known.iter().filter_map(|e| index.find(user, &e.event_id)).map(|f| f.0.clone()).min();
         return Ok(out);
@@ -195,34 +194,30 @@ pub fn save(io: &mut dyn NoteIo, job: &Job) -> Result<Outcome, String> {
     let rel = holder.clone().unwrap_or_else(|| io.vault().new_note_path_max(&dir, &title, crate::fsutil::MADE_NAME_MAX));
     let batch: HashMap<String, PathBuf> = fresh.iter().map(|e| (e.event_id.clone(), rel.clone())).collect();
     let link = links(&batch);
-    let mut blocks: Vec<(String, String, String, String)> = vec![];
+    let mut msgs: Vec<(render::Msg, String)> = vec![];
     for e in &fresh {
         let line = keep_file(io, job, e, &mut out);
-        if let Some(b) = render::block(e, line.as_deref(), &render::Cx { link_of: &link }) {
-            blocks.push((crate::import::local_stamp(e.ts, false), b, anchor(&e.event_id), e.event_id.clone()));
+        if let Some(m) = render::message(e, line.as_deref(), &render::Cx { link_of: &link }) {
+            msgs.push((m, e.event_id.clone()));
         }
     }
-    out.added = blocks.len();
+    out.added = msgs.len();
+    let plain: Vec<render::Msg> = msgs.iter().map(|m| m.0.clone()).collect();
     match holder {
         Some(path) => {
-            let add = &blocks;
+            let (plain, msgs) = (&plain, &msgs);
             io.edit(&path, &|text| {
-                let mut s = text.to_string();
-                let mut added: Vec<(&str, &str)> = vec![];
-                for (stamp, block, id, event) in add {
-                    if !notes::anchors(&s).contains(id) {
-                        s = notes::add_block(&s, stamp, block, Order::ByTime);
-                        added.push((event.as_str(), stamp.as_str()));
-                    }
-                }
-                Some(notes::refresh(&notes::note_events(&s, &added)))
+                let have = notes::anchors(text);
+                let added: Vec<(&str, &str)> = msgs.iter().filter(|(m, _)| !have.contains(&m.anchor)).map(|(m, id)| (id.as_str(), m.stamp.as_str())).collect();
+                let (merged, _, _) = notes::merge(text, plain);
+                Some(notes::refresh(&notes::note_events(&merged, &added)))
             })
             .map_err(|e| format!("Could not change {}: {e}", crate::vault::rel_to_string(&path)))?;
             out.note = Some(path);
         }
         None => {
-            let head = Head { kind: want, user_id: user, room_id: job.room_id, room_name: job.room_name, thread_root: job.thread_root.filter(|_| want == Kind::Thread), month: None };
-            let text = notes::new_note(&head, &title, &fresh, &blocks.iter().map(|b| b.1.clone()).collect::<Vec<_>>());
+            let head = Head { kind: want, user_id: user, room_id: job.room_id, room_name: job.room_name, thread_root: job.thread_root.filter(|_| want == Kind::Thread), day: None };
+            let text = notes::new_note(&head, &title, &fresh, &plain, None);
             let made = io.create(&rel, &text).map_err(|e| format!("Could not write {}: {e}", crate::vault::rel_to_string(&rel)))?;
             out.note = Some(made);
             out.created = true;
@@ -308,7 +303,7 @@ pub(crate) mod tests {
         let at: Vec<usize> = order.iter().map(|w| t.find(w).unwrap_or_else(|| panic!("{w} in {t}"))).collect();
         assert!(at.windows(2).all(|w| w[0] < w[1]), "{at:?}");
         // a reply to a message of the same note links its block
-        assert!(t.contains("> ↩ **Ben Weber**: [[Chat/ada-demo.test/Development/"), "{t}");
+        assert!(t.contains("> ↩ **Ben Weber**: [[20") && t.contains(" Development – Ben Weber – Release plan") && t.contains("#^m-"), "a link by the note's name: {t}");
         assert!(o.message().starts_with("Saved 4 messages as Chat/ada-demo.test/Development/20"), "{}", o.message());
     }
 
@@ -328,7 +323,7 @@ pub(crate) mod tests {
         assert!(second.message().starts_with("Already saved in "), "{}", second.message());
     }
 
-    // spec: CHAT-406
+    // spec: CHAT-406, CHAT-432
     #[test]
     fn an_overlapping_range_adds_only_the_new_messages_to_the_note_that_holds_the_others_in_time_order() {
         let (mut v, _d) = vault("chat-save-overlap");
@@ -444,7 +439,7 @@ pub(crate) mod tests {
 
     // spec: CHAT-406
     #[test]
-    fn a_message_in_the_monthly_note_is_saved_already_and_the_new_ones_make_a_note_of_their_own() {
+    fn a_message_in_the_archive_note_is_saved_already_and_the_new_ones_make_a_note_of_their_own() {
         let (mut v, _d) = vault("chat-save-vs-month");
         let entry = consenting();
         let events = demo_events("Release plan", "Sounds good");
@@ -452,8 +447,8 @@ pub(crate) mod tests {
         assert_eq!(month.len(), 1);
         let o = save(&mut v, &job(&entry, &events, &no_bytes)).unwrap();
         assert_eq!((o.added, o.already, o.created), (1, 1, true), "{o:?}");
-        assert_ne!(o.note.as_ref(), Some(&month[0].path), "a monthly note takes no manual messages");
-        let monthly = text(&v, &month[0].path);
-        assert!(monthly.contains("messages: 1\n"), "{monthly}");
+        assert_ne!(o.note.as_ref(), Some(&month[0].path), "a note of the automatic archive takes no manual messages");
+        let archived = text(&v, &month[0].path);
+        assert!(archived.contains("messages: 1\n"), "{archived}");
     }
 }

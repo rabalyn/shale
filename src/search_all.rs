@@ -922,6 +922,50 @@ mod tests {
         assert_eq!(rows("banana plans"), [row("banana plans", "name")], "a run of words is one phrase");
     }
 
+    // spec: CHAT-436, QUERY-002, QUERY-006
+    #[test]
+    fn chat_430_in_and_room_id_limit_the_notes_to_the_archive_of_one_room() {
+        let dir = test_dir::TestDir::new("chat-in-room-search");
+        let note = |room: &str, id: &str, kind: &str| {
+            format!("---\ntype: {kind}\nnetwork: matrix\naccount: \"@ada:x\"\nroom: \"{room}\"\nroom-id: \"{id}\"\n---\n\n# {room}\n\n**09:00** Ada · @ada:x ^m-0000000000000001\n\nbanana split in {room}\n")
+        };
+        for (name, text) in [
+            ("Dev 2026-11-27.md", note("Development", "!dev:x", "chat-archive")),
+            ("Dev saved.md", note("Development", "!dev:x", "chat-messages")),
+            ("Garden 2026-11-27.md", note("Café Garden", "!garden:x", "chat-archive")),
+            ("Plain.md", "banana split without a room\n".to_string()),
+        ] {
+            std::fs::write(dir.join(name), text).unwrap();
+        }
+        let v = Vault::open(&dir).unwrap();
+        let notes = |q: &str| {
+            let mut n: Vec<String> = note_hits(&v, &Query::picker(q))
+                .into_iter()
+                .filter_map(|h| match h.action {
+                    Action::GotoMatch { rel, .. } | Action::Open { rel, .. } => Some(rel.to_string_lossy().into_owned()),
+                    _ => None,
+                })
+                .collect();
+            n.sort();
+            n.dedup();
+            n
+        };
+        assert_eq!(notes("in:dev banana"), ["Dev 2026-11-27.md", "Dev saved.md"], "the room's name has the text, in every note of the room");
+        assert_eq!(notes("in:CAFE banana"), ["Garden 2026-11-27.md"], "case and accents aside");
+        assert_eq!(notes("in:\"!dev:x\" banana"), ["Dev 2026-11-27.md", "Dev saved.md"], "or it is the room's id");
+        assert_eq!(notes("room-id:\"!garden:x\" banana"), ["Garden 2026-11-27.md"], "the front matter field, as for any note");
+        assert_eq!(notes("room:Development type:chat-archive banana"), ["Dev 2026-11-27.md"]);
+        assert!(notes("in:nothing banana").is_empty());
+        assert_eq!(notes("in:dev"), ["Dev 2026-11-27.md", "Dev saved.md"], "without text: the notes themselves");
+        assert_eq!(notes("banana").len(), 4, "no field: every note");
+        // mail has no `in:`, posts and chat have: the query is skipped for mail with its notice
+        let posts = PostIndex::in_memory();
+        let mail = mail_db_with(&[("banana".into(), 1_700_000_000)]);
+        let ctx = Ctx { vault: &v, mail: Some(&mail), posts: &posts, chat: None };
+        let found = search(&ctx, &Query::picker("in:dev banana"));
+        assert!(found.skipped.iter().any(|s| s.message() == "Mail: `in:` not supported"), "{:?}", found.skipped.iter().map(Skipped::message).collect::<Vec<_>>());
+    }
+
     // spec: QUERY-031
     #[test]
     fn query_031_the_sidebar_and_the_picker_find_orphans_and_notes_without_backlinks() {

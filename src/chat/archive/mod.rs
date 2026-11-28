@@ -1,8 +1,9 @@
 //! Archiving Matrix chats into the vault (CHAT-400…CHAT-416, #762): messages become notes, on request
-//! (a range, a thread, an attachment) or by themselves (a room, one note per month), and nothing is
+//! (a range, a thread, an attachment) or by themselves (a room, one note per day), and nothing is
 //! written before the person typed the consent of the account (the one mail asks for, ADR-0011).
 //!
-//! - `render`: one event as the Markdown block of a note (pure).
+//! - `render`: one event as a message of a note (pure).
+//! - `transcript`: the layout of a note: messages in time order, headers, days, the line to the neighbouring days (pure).
 //! - `notes`: the front matter and title of a note, and the changes made to the text of one (pure).
 //! - `index`: which events are archived already, read from the notes of the vault.
 //! - `save` (on request) and `auto` (by itself): what is written, through [`NoteIo`].
@@ -23,6 +24,7 @@ pub mod render;
 pub mod save;
 pub mod search;
 pub mod state;
+pub mod transcript;
 pub mod ui;
 
 use crate::vault::Vault;

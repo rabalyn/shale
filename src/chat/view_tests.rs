@@ -537,12 +537,55 @@ fn chat_413_the_search_lists_loaded_messages_and_a_hit_opens_its_room() {
     assert!(h.st.archive.search_open);
     h.st.archive.search = "release candidate".into();
     h.settle("a hit", |h| h.rect_starting("hit:").is_some());
-    assert!(h.has_part("found in the messages loaded in this window"));
+    assert!(h.has_part("in the messages loaded in this window"));
     let key = h.st.rects.iter().rev().find(|r| r.0.starts_with("hit:")).unwrap().0.clone();
     let asks = h.click(&key);
     assert!(asks.iter().any(|k| matches!(k, Ask::Open { chat, new_tab: false } if chat.room == DEV)), "{asks:?}");
     h.click("search-close");
     assert!(!h.st.archive.search_open);
+}
+
+// spec: CHAT-435
+#[test]
+fn chat_429_the_search_of_a_room_lists_loaded_and_archived_messages_and_a_click_opens_each() {
+    use super::archive::search::NoteHit;
+    let mut h = H::demo("chat-room-search", Some(DEV));
+    h.settle("the last message", |h| h.has("Merged. The release candidate is on its way."));
+    // the key opens the search and puts the keyboard in its box
+    assert!(!h.st.archive.search_open);
+    h.frame(vec![Event::Key { key: egui::Key::F, physical_key: Some(egui::Key::F), pressed: true, repeat: false, modifiers: Modifiers::COMMAND }]);
+    h.frame(vec![]);
+    assert!(h.st.archive.search_open && h.rect("search-box").is_some());
+    assert_eq!(h.st.archive.search_for, h.chat, "the panel says which room it searches");
+    h.frame(vec![Event::Text("candidate".into())]);
+    h.frame(vec![]);
+    assert_eq!(h.st.archive.search, "candidate", "the box has the keyboard");
+    // the notes the window found for this text (the window does it, `app/chat_archive.rs`) are listed with the loaded messages
+    let chat = h.chat.clone().unwrap();
+    let note = NoteHit {
+        path: std::path::PathBuf::from("Chat").join("Dev 2026-11-20.md"),
+        line: 12,
+        anchor: "m-0123456789abcdef".into(),
+        stamp: "2026-11-20 09:30".into(),
+        sec: 0,
+        sender: "Carla Ruiz".into(),
+        snippet: "The release candidate of last week".into(),
+    };
+    h.st.archive.note_hits = vec![note.clone()];
+    h.st.archive.note_query = Some((chat.clone(), "candidate".into()));
+    h.settle("the note's hit", |h| h.rect_starting("note-hit:").is_some());
+    assert!(h.has_part("1 in the saved notes of this room"), "{:?}", h.text);
+    let key = h.st.rects.iter().rev().find(|r| r.0.starts_with("note-hit:")).unwrap().0.clone();
+    let asks = h.click(&key);
+    assert_eq!(asks, [Ask::GotoNote { path: note.path.clone(), line: 12 }]);
+    // the hit of a loaded message opens the room at the message as before
+    let loaded = h.st.rects.iter().rev().find(|r| r.0.starts_with("hit:")).unwrap().0.clone();
+    assert!(h.click(&loaded).iter().any(|k| matches!(k, Ask::Open { chat, new_tab: false } if chat.room == DEV)));
+    // what the window found for another room is not shown here
+    h.st.archive.note_query = Some((ChatRef { account: chat.account.clone(), room: "!other:demo.test".into() }, "candidate".into()));
+    h.frame(vec![]);
+    h.frame(vec![]);
+    assert!(h.rect_starting("note-hit:").is_none());
 }
 
 // spec: CHAT-400, CHAT-414

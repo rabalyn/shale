@@ -183,7 +183,7 @@ fn demo_button(ui: &mut Ui, entries: &[ChatAccountEntry], rects: &mut Vec<(Strin
 /// Saving chats into the vault: the warning, the consent of each account and its automatic rooms, the folder.
 fn archive_section(ui: &mut Ui, entries: &[ChatAccountEntry], st: &mut ChatState, archive: &mut ArchiveSettings, rects: &mut Vec<(String, Rect)>, actions: &mut Vec<Action>) {
     ui.label(RichText::new("Saving chats into the vault").strong());
-    theme::hint(ui, "Messages, threads and files are saved as notes from a room's menu and the menu of a message; a room can also be archived automatically, one note per month.");
+    theme::hint(ui, "Messages, threads and files are saved as notes from a room's menu and the menu of a message; a room can also be archived automatically, one note per day.");
     aui::banner(ui, rects);
     for e in entries {
         ui.add_space(4.0);
