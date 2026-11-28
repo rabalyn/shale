@@ -76,8 +76,10 @@ Shale's own git if you installed one, and which of them is in use.
 - A note changed on two computers keeps the remote version, and yours is kept next to it as
   `Note (conflict 2026-11-14 1530).md`. A note deleted on one side and changed on the other is
   kept.
-- Shale never force-pushes, never writes conflict markers into notes, and pauses if git is in
-  the middle of something you started (a merge, a rebase).
+- A sync never force-pushes, never writes conflict markers into notes, and pauses if git is in
+  the middle of something you started (a merge, a rebase). The one force push Shale knows is the
+  purge of deleted chat messages from the synced history, which is off until you turn it on and
+  asks before every run (see [[Chat]], *Deleted messages*).
 - Edits you type while a sync runs are never overwritten: your text is saved as a conflict copy
   next to the new version.
 

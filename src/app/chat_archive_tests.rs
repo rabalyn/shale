@@ -1,6 +1,7 @@
 //! Archiving chats in the window: the consent gate, a save, the automatic archive, a note that is
 //! open, and the search finding what was archived (CHAT-400 … CHAT-413).
 
+use super::chat_archive::{clipboard_holds, forget_clipboard, AppIo};
 use super::*;
 use crate::app::tests::test_app;
 use crate::chat::archive::consent;
@@ -690,4 +691,93 @@ fn chat_420_the_setting_is_a_checkbox_and_the_limit_shows_only_while_it_is_on() 
     assert!(!s.app.cfg.chat_archive_attachments);
     run(&mut s, vec![]);
     assert!(s.app.chat.rects.iter().all(|r| r.0 != "archive-max-file"), "no limit to set while the files are off");
+}
+
+// spec: CHAT-444, CHAT-445
+#[test]
+fn chat_444_a_deletion_changes_the_open_note_and_drops_its_undo_steps_so_no_undo_brings_the_text_back() {
+    let mut s = setup("chat-archive-purge-open");
+    s.consent();
+    s.app.cfg.chat_accounts[0].auto_archive.push(crate::chat::archive::AutoRoom { room: fake::DEV.into(), since: 0 });
+    let entry = s.app.cfg.chat_accounts[0].clone();
+    let events = fake::FakeData::demo(crate::chat::archive::render::tests::BASE).events[fake::DEV].clone();
+    let vault = s.app.vault.as_mut().unwrap();
+    let mut io = AppIo { vault, notes: &mut s.app.notes, undo: &mut s.app.undo };
+    let room = crate::chat::archive::auto::Room { entry: &entry, room_id: fake::DEV, room_name: "Development", folder: Path::new("Chat"), since: 0 };
+    crate::chat::archive::auto::sync_room(&mut io, &room, &events).unwrap();
+    let id = s.event("Release plan");
+    let rel = crate::chat::archive::index::Index::read(&AppIo { vault: s.app.vault.as_mut().unwrap(), notes: &mut s.app.notes, undo: &mut s.app.undo }).find(&entry.user_id, &id).unwrap().0.clone();
+    s.app.open(&rel, false);
+    assert!(s.app.notes[&rel].text.contains("Release plan"));
+    s.app.undo.of(&rel).checkpoint("one");
+    s.app.undo.of(&rel).checkpoint("one two");
+    let mut gone = crate::chat::archive::render::tests::demo_event("Release plan");
+    gone.content = crate::chat::Content::Redacted;
+    let vault = s.app.vault.as_mut().unwrap();
+    let mut io = AppIo { vault, notes: &mut s.app.notes, undo: &mut s.app.undo };
+    crate::chat::archive::follow::apply(&mut io, &entry, &[gone]).unwrap();
+    let doc = &s.app.notes[&rel];
+    assert!(doc.dirty && doc.text.contains("*Message deleted*") && !doc.text.contains("Release plan"), "the buffer: {}", doc.text);
+    let doc_text = doc.text.clone();
+    let mut text = doc_text.clone();
+    assert_eq!(s.app.undo.of(&rel).undo(&mut text), None, "no step of the note is left, so no undo brings the text back");
+    assert_eq!(text, doc_text);
+    let queued = crate::gitsync::purge::pending(&crate::gitsync::purge::store_dir(&s._dir).unwrap());
+    assert!(queued.iter().any(|q| q.event_id == id), "the history is to be purged of it: {queued:?}");
+}
+
+#[test]
+fn chat_445_the_clipboard_is_emptied_only_when_it_holds_the_text_of_a_deleted_message() {
+    let texts = vec!["The password is hunter2".to_string(), String::new()];
+    assert!(clipboard_holds("copied: The password is hunter2!", &texts));
+    assert!(!clipboard_holds("something else", &texts) && !clipboard_holds("", &texts), "an empty text is no match");
+    forget_clipboard(&[]);
+}
+
+// spec: CHAT-443, CHAT-448, CHAT-450
+#[test]
+fn chat_448_the_purge_of_the_synced_history_is_turned_on_only_by_the_typed_sentence_and_the_hold_is_set() {
+    let mut s = setup("chat-archive-purge-setting");
+    s.consent();
+    let size = Vec2::new(1000.0, 4000.0);
+    let mut t = 0.0;
+    let mut run = |s: &mut Setup, events: Vec<Event>| -> bool {
+        t += 0.05;
+        let raw = RawInput { screen_rect: Some(Rect::from_min_size(Pos2::ZERO, size)), time: Some(t), events, ..Default::default() };
+        let mut changed = false;
+        let mut out = s.ctx.run_ui(raw, |ui| changed = s.app.chat_tab(ui));
+        out.textures_delta.clear();
+        changed
+    };
+    let click = |s: &mut Setup, run: &mut dyn FnMut(&mut Setup, Vec<Event>) -> bool, name: &str| -> bool {
+        let p = s.app.chat.rects.iter().find(|r| r.0 == name).unwrap_or_else(|| panic!("{name} is drawn")).1.center();
+        let b = |pressed| Event::PointerButton { pos: p, button: PointerButton::Primary, pressed, modifiers: Modifiers::NONE };
+        run(s, vec![Event::PointerMoved(p)]);
+        run(s, vec![b(true)]);
+        run(s, vec![b(false)])
+    };
+    run(&mut s, vec![]);
+    assert_eq!((s.app.cfg.chat_hold_hours, s.app.cfg.chat_purge_synced), (24, false), "24 hours, and off, by default");
+    assert!(s.app.chat.rects.iter().any(|r| r.0 == "archive-hold-hours"));
+    // without the sentence the button does nothing
+    click(&mut s, &mut run, "archive-purge-on");
+    assert!(!s.app.cfg.chat_purge_synced);
+    s.app.chat.archive.purge_typed = "yes".into();
+    run(&mut s, vec![]);
+    click(&mut s, &mut run, "archive-purge-on");
+    assert!(!s.app.cfg.chat_purge_synced, "another sentence does not turn it on");
+    s.app.chat.archive.purge_typed = format!("  {}  ", crate::gitsync::purge::PHRASE);
+    run(&mut s, vec![]);
+    assert!(click(&mut s, &mut run, "archive-purge-on"), "the settings changed");
+    assert!(s.app.cfg.chat_purge_synced && s.app.chat.archive.purge_typed.is_empty());
+    run(&mut s, vec![]);
+    assert!(s.app.chat.rects.iter().all(|r| r.0 != "archive-purge-on") && s.app.chat.rects.iter().any(|r| r.0 == "archive-purge-synced"), "a checkbox that turns it off, no sentence field");
+    click(&mut s, &mut run, "archive-purge-synced");
+    assert!(!s.app.cfg.chat_purge_synced, "off again at once");
+    // what waits is told, with the way to run it now
+    s.app.sync.purge.waiting = 2;
+    s.app.sync.purge.status = Some("a status".into());
+    run(&mut s, vec![]);
+    click(&mut s, &mut run, "archive-purge-now");
+    assert!(s.app.sync.purge.now, "Purge now asks the window to run the queue");
 }

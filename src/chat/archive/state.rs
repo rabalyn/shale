@@ -79,6 +79,8 @@ pub struct ArchiveState {
     pub saved: Option<(PathBuf, String)>,
     /// what is typed in the consent fields of the settings, by account
     pub typed: HashMap<String, String>,
+    /// what is typed to turn on the purge of the synced history (CHAT-448)
+    pub purge_typed: String,
     /// when the automatic archive last looked (it looks once a second at most)
     pub last_auto: Option<Instant>,
     /// the search box of the room tab: its text, and whether it is open

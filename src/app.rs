@@ -198,6 +198,7 @@ mod history_ui;
 mod link_preview;
 mod mail;
 mod outside_copy;
+mod purge;
 pub(crate) use outside_copy::OUTSIDE_COPY;
 mod chat;
 mod chat_archive;

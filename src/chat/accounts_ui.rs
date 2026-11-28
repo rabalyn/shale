@@ -26,6 +26,8 @@ pub enum Action {
     /// remove the account here only (CHAT-227)
     Forget(String),
     SignInAgain(String),
+    /// "Purge now": the deletions that wait are taken out of the history now (CHAT-447)
+    PurgeNow,
     /// the sentence was typed for this account
     Allow {
         id: String,
@@ -250,6 +252,55 @@ fn archive_section(ui: &mut Ui, entries: &[ChatAccountEntry], st: &mut ChatState
             theme::hint(ui, "a larger file stays “not saved” and can be saved by hand from its message");
         });
     }
+    purge_section(ui, st, archive, rects, actions);
+}
+
+/// A deleted message goes from everything Shale keeps (CHAT-443…CHAT-450): the wait before the history takes a chat
+/// note, the purge of the synced history with its typed consent, what cannot be reached.
+fn purge_section(ui: &mut Ui, st: &mut ChatState, archive: &mut ArchiveSettings, rects: &mut Vec<(String, Rect)>, actions: &mut Vec<Action>) {
+    ui.add_space(6.0);
+    ui.label(RichText::new("Deleted messages").strong());
+    theme::hint(ui, "A message that is deleted in Matrix is deleted in its note, its saved file, the undo steps, the trash and the file history of this device, and in the git history that never left it.");
+    ui.horizontal(|ui| {
+        ui.label("Keep chat notes out of the history for");
+        let r = ui.add(eframe::egui::DragValue::new(&mut archive.hold_hours).range(0..=720).suffix(" hours"));
+        rects.push(("archive-hold-hours".into(), r.rect));
+        theme::hint(ui, "0: off");
+    });
+    theme::hint(ui, "A note of a chat and its files are not committed by the file history and the git sync until they were unchanged for this long, so most deleted messages never reach a history.");
+    if archive.purge_synced {
+        let on = ui.checkbox(&mut archive.purge_synced, "Also purge deleted chat messages from the synced history (rewrites history and force-pushes)");
+        rects.push(("archive-purge-synced".into(), on.rect));
+        theme::hint(ui, "Shale shows what it will rewrite and asks before every run. Your other devices follow when they sync; their unsynced work is kept.");
+    } else {
+        ui.label("Also purge deleted chat messages from the synced history (rewrites history and force-pushes): off");
+        theme::hint(ui, format!("To turn it on type: {}", crate::gitsync::purge::PHRASE));
+        ui.horizontal(|ui| {
+            let r = ui.add(eframe::egui::TextEdit::singleline(&mut st.archive.purge_typed).desired_width(300.0));
+            rects.push(("archive-purge-typed".into(), r.rect));
+            let ok = st.archive.purge_typed.trim() == crate::gitsync::purge::PHRASE;
+            let b = ui.add_enabled(ok, eframe::egui::Button::new("Turn on"));
+            rects.push(("archive-purge-on".into(), b.rect));
+            if b.clicked() {
+                archive.purge_synced = true;
+                st.archive.purge_typed.clear();
+            }
+        });
+    }
+    if archive.purge_waiting > 0 {
+        ui.horizontal(|ui| {
+            ui.label(format!("{} deleted message(s) wait to be taken out of the history", archive.purge_waiting));
+            let b = ui.small_button("Purge now");
+            rects.push(("archive-purge-now".into(), b.rect));
+            if b.clicked() {
+                actions.push(Action::PurgeNow);
+            }
+        });
+    }
+    if let Some(s) = &archive.purge_status {
+        theme::hint(ui, s.as_str());
+    }
+    theme::hint(ui, crate::gitsync::purge::LIMITS);
 }
 
 /// What Settings → Matrix edits of the archive: the folder, and the files of the automatic archive (CHAT-420).
@@ -258,12 +309,21 @@ pub struct ArchiveSettings {
     pub folder: String,
     pub attachments: bool,
     pub max_file_mb: u32,
+    /// hours a chat note waits before the history takes it in (CHAT-443)
+    pub hold_hours: u32,
+    /// deleted messages are also purged from the synced history (CHAT-448)
+    pub purge_synced: bool,
+    /// deletions that wait for the purge of the history, and what the last run said (CHAT-447)
+    pub purge_waiting: usize,
+    pub purge_status: Option<String>,
 }
 
 /// Do what a click asked for. True when the list of accounts (the settings) changed. Commands go to the client
 /// through `st`; the list changes when the client has answered (`apply_change`).
 pub fn apply(entries: &mut Vec<ChatAccountEntry>, st: &mut ChatState, action: Action) -> bool {
     match action {
+        // the window runs the jobs (CHAT-447): no account changes
+        Action::PurgeNow => false,
         Action::AddDemo => {
             let demo = fake::entry();
             if entries.iter().any(|e| e.id == demo.id) {

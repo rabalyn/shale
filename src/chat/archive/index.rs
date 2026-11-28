@@ -272,6 +272,15 @@ mod tests {
             fn save_media(&mut self, _: &str, _: &[u8], _: (i32, u32, u32)) -> std::io::Result<PathBuf> {
                 unreachable!()
             }
+            fn forget_undo(&mut self, _: &Path) {
+                unreachable!()
+            }
+            fn forget_text(&mut self, _: &[String]) {
+                unreachable!()
+            }
+            fn purge_store(&self) -> std::io::Result<PathBuf> {
+                unreachable!()
+            }
         }
         let dir = test_dir::TestDir::new("chat-archive-index-open");
         let mut v = Vault::open(&dir).unwrap();
