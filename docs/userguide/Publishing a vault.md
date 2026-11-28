@@ -176,3 +176,9 @@ The result is in `public/`: serve that folder with any web server. The pages hav
 Pagefind has run, and that finds the words of the published notes and of nothing else. The site has no login: if it must
 not be public, put a password in front of it with your web server. How a server builds the site by itself whenever
 you publish is in [[Publishing to a server]].
+
+A site that has several versions, like this guide's own website at <https://rabalyn.github.io/shale/guide/>, can have a
+version menu in the top bar: build it with the Hugo parameters `versionindex` (the folder that holds a `versions.json`
+and one folder per version, e.g. `HUGO_PARAMS_VERSIONINDEX=/guide/`) and `version` (`HUGO_PARAMS_VERSION=1.2.0`). The
+menu reads `versions.json` when a page is viewed and leads to the same note in another version, or to its start page;
+without a script it is a short list of links. A site built without those parameters has no menu.

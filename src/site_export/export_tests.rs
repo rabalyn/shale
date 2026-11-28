@@ -844,3 +844,18 @@ fn link_009_a_block_with_an_id_gets_an_anchor_and_a_link_to_it_goes_there() {
     assert!(!a.contains("blk-none"), "a block that is not there is a link to the page: {a}");
     assert!(body(&page(&e, "b.md")).contains("Other <a id=\"blk-xyz\"></a>"));
 }
+
+// spec: SITE-088
+#[test]
+fn site_088_the_theme_carries_the_switcher_and_its_script() {
+    let f = Fixture::with("s088", "\"all_notes\": true", &[("N.md", "x\n")]);
+    let e = f.export();
+    let partial = text(&e, "themes/shale/layouts/partials/versions.html");
+    // opt-in: nothing is written unless the parameter is set
+    assert!(partial.contains("with site.Params.versionindex"), "{partial}");
+    // the plain links that stay without a script
+    assert!(partial.contains("latest/") && partial.contains("versions.html"));
+    assert!(text(&e, "themes/shale/layouts/_default/baseof.html").contains(r#"partial "versions.html""#));
+    let js = text(&e, "themes/shale/static/shale-versions.js");
+    assert!(js.contains("versions.json") && js.contains("method: \"HEAD\"") && js.contains("catch"), "the script reads the list, tries the same note and leaves the links on a failure");
+}
