@@ -1,0 +1,173 @@
+//! The push check against real git and a real bare remote (#836, SYNC-092, SYNC-095, SYNC-096, ZAM-082).
+
+use super::tests::{write, Env};
+use super::*;
+use std::path::Path;
+
+fn opts(env: &Env) -> Options {
+    Options { private_folders: vec!["Adressbuch".into()], ..env.opts("test") }
+}
+
+fn sync_with(env: &Env, v: &Path, o: &Options) -> Report {
+    sync(&env.git, v, o, &TreeLock::default()).unwrap()
+}
+
+/// The files of the remote's `main`, or none when the remote has no branch.
+fn remote_files(env: &Env, remote: &Path) -> Vec<String> {
+    if env.git(remote, &["for-each-ref", "refs/heads/main"]).is_empty() {
+        return vec![];
+    }
+    env.git(remote, &["ls-tree", "-r", "--name-only", "main"]).lines().map(String::from).collect()
+}
+
+// spec: SYNC-092, ZAM-082
+#[test]
+fn a_file_in_a_personal_folder_is_held_back_and_the_push_does_not_happen() {
+    let env = Env::new("guard-folder");
+    let remote = env.bare();
+    let v = env.vault("vault", &remote);
+    write(&v, "Note.md", "a note\n");
+    write(&v, "Adressbuch/Max Mustermann.md", "---\ntype: person\n---\nMax\n");
+    let r = sync_with(&env, &v, &opts(&env));
+    assert!(!r.pushed, "nothing is pushed while a file waits for the check");
+    assert_eq!(r.blocked.len(), 1);
+    assert_eq!(r.blocked[0].path, "Adressbuch/Max Mustermann.md");
+    assert_eq!(r.blocked[0].why, guard::Why::Folder("Adressbuch".into()));
+    assert!(!r.blocked[0].committed, "the file is held back from the commit");
+    assert!(r.summary().contains("push held back"), "{}", r.summary());
+    // the rest is committed locally, the held-back file is not, and the remote has nothing
+    assert_eq!(env.git(&v, &["ls-files"]).lines().collect::<Vec<_>>(), vec!["Note.md"]);
+    assert!(remote_files(&env, &remote).is_empty());
+    assert!(v.join("Adressbuch/Max Mustermann.md").exists(), "the file itself stays where it is");
+}
+
+// spec: SYNC-092
+#[test]
+fn a_note_of_a_private_type_outside_the_folders_is_held_back_too() {
+    let env = Env::new("guard-type");
+    let remote = env.bare();
+    let v = env.vault("vault", &remote);
+    write(&v, "Mail/Re Offer.md", "---\ntype: email\n---\nHello\n");
+    write(&v, "Plain.md", "---\ntype: note\n---\nHello\n");
+    let r = sync_with(&env, &v, &opts(&env));
+    assert_eq!(r.blocked.iter().map(|f| f.path.as_str()).collect::<Vec<_>>(), vec!["Mail/Re Offer.md"]);
+    assert_eq!(r.blocked[0].why, guard::Why::Kind("email".into()));
+    assert!(!r.pushed);
+}
+
+// spec: SYNC-092
+#[test]
+fn without_a_remote_nothing_is_held_back_and_the_local_history_keeps_everything() {
+    let env = Env::new("guard-local");
+    let v = env.folder("vault");
+    env.git(&v, &["init", "--quiet"]);
+    write(&v, "Adressbuch/Max.md", "Max\n");
+    let r = sync_with(&env, &v, &opts(&env));
+    assert!(r.blocked.is_empty());
+    assert_eq!(r.committed, 1);
+}
+
+// spec: SYNC-095, ZAM-082
+#[test]
+fn push_anyway_is_remembered_for_the_version_and_asked_again_after_the_file_changes() {
+    let env = Env::new("guard-approve");
+    let remote = env.bare();
+    let v = env.vault("vault", &remote);
+    let o = opts(&env);
+    write(&v, "Adressbuch/Max.md", "Max, version one\n");
+    let r = sync_with(&env, &v, &o);
+    assert_eq!(r.blocked.len(), 1);
+
+    // "push anyway (I checked)"
+    guard::approve(&v, &r.blocked).unwrap();
+    assert!(v.join(guard::CHECKED).exists());
+    assert!(guard::Checked::load(&v).has("Adressbuch/Max.md", &r.blocked[0].blob));
+    let r = sync_with(&env, &v, &o);
+    assert!(r.blocked.is_empty(), "{:?}", r.blocked);
+    assert!(r.pushed);
+    assert!(remote_files(&env, &remote).contains(&"Adressbuch/Max.md".to_string()));
+
+    // the file changes: it is another version, and the check is asked again
+    write(&v, "Adressbuch/Max.md", "Max, version two\n");
+    let r = sync_with(&env, &v, &o);
+    assert_eq!(r.blocked.len(), 1, "a changed file is asked about again");
+    assert!(!r.pushed);
+    // the remote still has version one only
+    assert_eq!(env.git(&remote, &["show", "main:Adressbuch/Max.md"]), "Max, version one");
+
+    // the same text again (a change undone) is the version that was checked
+    write(&v, "Adressbuch/Max.md", "Max, version one\n");
+    let r = sync_with(&env, &v, &o);
+    assert!(r.blocked.is_empty());
+    assert!(r.pushed);
+}
+
+// spec: SYNC-092, SYNC-095
+#[test]
+fn a_file_that_is_committed_already_blocks_the_push_and_says_so() {
+    let env = Env::new("guard-committed");
+    let v = env.folder("vault");
+    env.git(&v, &["init", "--quiet"]);
+    write(&v, "Adressbuch/Max.md", "Max\n");
+    // a vault without a remote commits it into its own history (SYNC-006)
+    assert_eq!(sync_with(&env, &v, &opts(&env)).committed, 1);
+    // the remote comes later
+    let remote = env.bare();
+    connect(&env.git, &v, remote.to_str().unwrap()).unwrap();
+    let r = sync_with(&env, &v, &opts(&env));
+    assert_eq!(r.blocked.len(), 1);
+    assert!(r.blocked[0].committed, "an ignore rule cannot keep a committed file out of the push");
+    assert!(!r.pushed);
+    assert!(remote_files(&env, &remote).is_empty());
+    guard::approve(&v, &r.blocked).unwrap();
+    assert!(sync_with(&env, &v, &opts(&env)).pushed);
+}
+
+// spec: SYNC-088, SYNC-092, ZAM-082
+#[test]
+fn excluding_a_held_back_file_with_an_ignore_rule_lets_the_rest_go() {
+    let env = Env::new("guard-exclude");
+    let remote = env.bare();
+    let v = env.vault("vault", &remote);
+    let o = opts(&env);
+    write(&v, "Note.md", "a note\n");
+    write(&v, "Adressbuch/Max.md", "Max\n");
+    let r = sync_with(&env, &v, &o);
+    assert_eq!(r.blocked.len(), 1);
+    // "exclude": the rule of the folder
+    let mut doc = ignore::read(&v).unwrap();
+    doc.add_own(&ignore::folder_pattern("Adressbuch").unwrap()).unwrap();
+    ignore::write(&v, &doc).unwrap();
+    let r = sync_with(&env, &v, &o);
+    assert!(r.blocked.is_empty());
+    assert!(r.pushed);
+    let files = remote_files(&env, &remote);
+    assert!(files.contains(&"Note.md".to_string()) && !files.iter().any(|f| f.starts_with("Adressbuch/")), "{files:?}");
+}
+
+// spec: SYNC-092
+#[test]
+fn the_push_check_reads_only_the_front_matter_of_a_note() {
+    let env = Env::new("guard-head");
+    let remote = env.bare();
+    let v = env.vault("vault", &remote);
+    // `type: email` in the body is a line of text, not a type
+    write(&v, "About.md", "---\ntype: note\n---\nThe line\ntype: email\n");
+    let r = sync_with(&env, &v, &opts(&env));
+    assert!(r.blocked.is_empty());
+    assert!(r.pushed);
+}
+
+// spec: SYNC-095
+#[test]
+fn the_list_of_checked_files_is_read_back_and_a_broken_one_is_empty() {
+    let env = Env::new("guard-list");
+    let v = env.folder("vault");
+    assert!(!guard::Checked::load(&v).has("A/b.md", "abc"));
+    write(&v, guard::CHECKED, "not json");
+    assert!(!guard::Checked::load(&v).has("A/b.md", "abc"));
+    let f = guard::Finding { path: "A/b.md".into(), blob: "abc".into(), why: guard::Why::Folder("A".into()), committed: false };
+    guard::approve(&v, std::slice::from_ref(&f)).unwrap();
+    let c = guard::Checked::load(&v);
+    assert!(c.has("A/b.md", "abc") && !c.has("A/b.md", "abd") && !c.has("A/c.md", "abc"));
+}

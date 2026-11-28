@@ -1,0 +1,170 @@
+//! A push that would send personal data is blocked until the person has checked it (#836, SYNC-092, SYNC-095, SYNC-096, ZAM-082).
+//!
+//! What counts as personal data: the files in the folders of Shale's default ignore rules (the address books, the
+//! Zammad folders, the saved chats and their attachments) and the notes of a type that SITE-056 calls private (`email`,
+//! `person`, `post`, …; not the chats, which the chat folder covers). A file the person turned the rule off for, or that was committed before the rule, would reach
+//! the remote with the next push; the sync holds it back (it does not commit it) or, when it is committed already,
+//! does not push, and lists it. The person chooses **exclude** (an ignore rule, SYNC-088) or **push anyway (I
+//! checked)**; the second is remembered for this version of the file (its git blob id) in `.shale/push-checked.json`,
+//! so a change of the file asks again.
+
+use super::*;
+use std::collections::BTreeMap;
+
+/// Where the checked files are remembered (a synced file of the vault, SYNC-095).
+pub const CHECKED: &str = ".shale/push-checked.json";
+
+/// Why a file is held.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Why {
+    /// It lies in this folder of the default rules.
+    Folder(String),
+    /// It is a note of this private type.
+    Kind(String),
+}
+
+impl Why {
+    pub fn words(&self) -> String {
+        match self {
+            Why::Folder(f) => format!("in the folder {f}, which holds personal data"),
+            Why::Kind(t) => format!("a note of the type {t}, which holds personal data"),
+        }
+    }
+}
+
+/// A file the push would send and the person has not checked.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Finding {
+    /// Vault-relative, with `/`.
+    pub path: String,
+    /// The git blob id of the version: what was checked.
+    pub blob: String,
+    pub why: Why,
+    /// It is in a commit that is not pushed yet (an ignore rule cannot keep it out of this push); false: it is held back from the commit.
+    pub committed: bool,
+}
+
+/// The files the person checked: path to blob id.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Checked(BTreeMap<String, String>);
+
+impl Checked {
+    pub fn load(vault: &Path) -> Checked {
+        let Ok(text) = crate::fsutil::read_to_string(vault.join(CHECKED)) else { return Checked::default() };
+        let map = serde_json::from_str::<serde_json::Value>(&text).ok().and_then(|v| v.get("checked").cloned()).and_then(|v| serde_json::from_value::<BTreeMap<String, String>>(v).ok());
+        Checked(map.unwrap_or_default())
+    }
+
+    pub fn save(&self, vault: &Path) -> Result<(), String> {
+        let p = vault.join(CHECKED);
+        if let Some(d) = p.parent() {
+            std::fs::create_dir_all(d).map_err(|e| format!("The list of checked files could not be saved: {e}"))?;
+        }
+        let text = serde_json::to_string_pretty(&serde_json::json!({ "version": 1, "checked": self.0 })).map_err(|e| e.to_string())?;
+        crate::fsutil::write_atomic(&p, format!("{text}\n").as_bytes()).map_err(|e| format!("The list of checked files could not be saved: {e}"))
+    }
+
+    /// This version of the file was checked.
+    pub fn has(&self, path: &str, blob: &str) -> bool {
+        self.0.get(path).is_some_and(|b| b == blob)
+    }
+}
+
+/// "Push anyway (I checked)": remember these versions of these files (SYNC-095).
+pub fn approve(vault: &Path, findings: &[Finding]) -> Result<(), String> {
+    let mut c = Checked::load(vault);
+    for f in findings {
+        c.0.insert(f.path.clone(), f.blob.clone());
+    }
+    c.save(vault)
+}
+
+/// Whether `path` lies in `folder` (a vault-relative folder without slashes at the ends).
+fn in_folder(path: &str, folder: &str) -> bool {
+    path.strip_prefix(folder).is_some_and(|rest| rest.starts_with('/'))
+}
+
+/// The note types the push check knows by their type: SITE-056's private types without the chats. A saved chat is
+/// known by its folder (the chat archive, SYNC-089): a person who turned that rule off syncs chats on purpose (CHAT-443,
+/// CHAT-448), and a chat note changes with every message, so asking for each version would never end.
+const KINDS: [&str; 5] = ["email", "event", "post", "social-post", "person"];
+
+/// How much of a note is read to find its type.
+const HEAD: usize = 4096;
+
+/// Why `path` looks like personal data, or None. **The one place of the personal-data check:** the check of #835 (what
+/// the text of a note says, ZAM-083) adds its findings here; today it is the folders and the note types of SITE-056.
+fn classify(vault: &Path, folders: &[String], path: &str) -> Option<Why> {
+    if let Some(f) = folders.iter().find(|f| in_folder(path, f)) {
+        return Some(Why::Folder(f.clone()));
+    }
+    if !path.to_ascii_lowercase().ends_with(".md") {
+        return None;
+    }
+    let mut buf = vec![0u8; HEAD];
+    let n = std::io::Read::read(&mut crate::fsutil::open_read(vault.join(path)).ok()?, &mut buf).ok()?;
+    buf.truncate(n);
+    // a cut in the middle of a character is harmless: only the front matter is read
+    let head = String::from_utf8_lossy(&buf);
+    crate::site_export::rules::note_type(&head).filter(|t| KINDS.contains(&t.as_str())).map(Why::Kind)
+}
+
+/// (path, blob) of the files of a raw diff (`git diff --raw -z --no-abbrev`): added and changed ones.
+fn parse_raw(out: &[u8]) -> Vec<(String, String)> {
+    let mut v = vec![];
+    let mut it = out.split(|b| *b == 0).filter(|s| !s.is_empty());
+    while let (Some(meta), Some(path)) = (it.next(), it.next()) {
+        let meta = String::from_utf8_lossy(meta);
+        let fields: Vec<&str> = meta.trim_start_matches(':').split_whitespace().collect();
+        // old mode, new mode, old blob, new blob, status; a submodule (160000) has no blob to read
+        if let [_, new_mode, _, blob, _] = fields[..] {
+            if new_mode != "160000" {
+                v.push((String::from_utf8_lossy(path).into_owned(), blob.to_string()));
+            }
+        }
+    }
+    v
+}
+
+/// The files staged for the next commit.
+pub fn staged(git: &Git, vault: &Path) -> Result<Vec<(String, String)>, String> {
+    let o = git.ok(vault, args!["diff", "--cached", "--raw", "-z", "--no-abbrev", "--no-renames", "--diff-filter=AM"])?;
+    Ok(parse_raw(&o.stdout))
+}
+
+/// The files the next push would send that the remote does not have: the difference between `base` (the remote's
+/// branch, or nothing when it has none) and HEAD.
+pub fn unpushed(git: &Git, vault: &Path, base: Option<&str>) -> Result<Vec<(String, String)>, String> {
+    let empty;
+    let base = match base {
+        Some(b) => b,
+        None => {
+            empty = git.ok(vault, args!["hash-object", "-t", "tree", "--stdin"])?.text();
+            &empty
+        }
+    };
+    let o = git.ok(vault, args!["diff", "--raw", "-z", "--no-abbrev", "--no-renames", "--diff-filter=AM", base, "HEAD"])?;
+    Ok(parse_raw(&o.stdout))
+}
+
+/// Of these files, those that look like personal data and that the person has not checked at this version.
+pub fn findings(vault: &Path, folders: &[String], files: &[(String, String)], committed: bool) -> Vec<Finding> {
+    let checked = Checked::load(vault);
+    files.iter().filter(|(p, b)| !checked.has(p, b)).filter_map(|(p, b)| classify(vault, folders, p).map(|why| Finding { path: p.clone(), blob: b.clone(), why, committed })).collect()
+}
+
+/// Take staged files out of the next commit again (they stay in the working tree).
+pub fn hold_back(git: &Git, vault: &Path, held: &[Finding]) -> Result<(), String> {
+    if held.is_empty() {
+        return Ok(());
+    }
+    let mut a: Vec<OsString> = ["reset", "--quiet", "--"].iter().map(OsString::from).collect();
+    a.extend(held.iter().map(|f| OsString::from(format!(":(literal){}", f.path))));
+    let a: Vec<&OsStr> = a.iter().map(OsString::as_os_str).collect();
+    git.ok(vault, &a).map(|_| ())
+}
+
+/// The sentence the sync says when it did not push (SYNC-092).
+pub fn summary(blocked: &[Finding]) -> String {
+    format!("push held back: {} file(s) that may hold personal data wait for your check (Settings → Sync)", blocked.len())
+}
