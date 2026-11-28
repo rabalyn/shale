@@ -459,6 +459,11 @@ pub struct Config {
     pub chat_archive_attachments: bool,
     /// The largest file, in megabytes, the automatic archive saves by itself (CHAT-420); a larger one can be saved by hand.
     pub chat_archive_max_file_mb: u32,
+    /// Chat archive notes (and the files they link) are left out of the file history and the sync commits until they
+    /// were unchanged for this many hours; 0: off (CHAT-443).
+    pub chat_hold_hours: u32,
+    /// Also purge deleted chat messages from the synced history: rewrites it and force-pushes, each run asked (CHAT-448).
+    pub chat_purge_synced: bool,
     /// The account and feed shown last in the feed view.
     pub social_last: Option<(String, String)>,
     /// Include replies from other people when saving a post (the last choice in the Import dialog).
@@ -580,6 +585,8 @@ impl Default for Config {
             chat_archive_folder: "Chat".into(),
             chat_archive_attachments: true,
             chat_archive_max_file_mb: crate::chat::archive::files::DEFAULT_LIMIT_MB,
+            chat_hold_hours: 24,
+            chat_purge_synced: false,
             social_last: None,
             social_replies: false,
             social_check_minutes: 5,

@@ -79,6 +79,8 @@ pub struct SyncState {
     /// The open vault has a repository of its own that nobody was asked about: no sync before the
     /// answer (SYNC-076).
     pub(crate) repo_ask: Option<super::git_ask::RepoAsk>,
+    /// The purge of deleted chat messages from the history (CHAT-446…CHAT-449).
+    pub(crate) purge: super::purge::PurgeState,
     /// Where the settings controls were drawn (for UI tests).
     pub(crate) rects: Vec<(&'static str, egui::Rect)>,
 }
@@ -116,6 +118,7 @@ impl SyncState {
         self.remote = None;
         self.outside_media = None;
         self.repo_ask = None;
+        self.purge = Default::default();
         self.tree_told = false;
     }
 
@@ -147,7 +150,9 @@ impl ShaleApp {
 
     pub(crate) fn sync_options(&self) -> gitsync::Options {
         let s = &self.vdata.settings.sync;
-        gitsync::Options { commit_prefix: s.commit_prefix.clone(), commit_suffix: s.commit_suffix.clone(), host: gitsync::host_name(), stamp: gitsync::stamp_now() }
+        // the young chat notes wait before they are committed (CHAT-443); a folder that is no folder of the vault holds nothing
+        let holding = crate::import::clean_folder(&self.cfg.chat_archive_folder).ok().map(|f| gitsync::holding::Holding::new(f, self.cfg.chat_hold_hours));
+        gitsync::Options { commit_prefix: s.commit_prefix.clone(), commit_suffix: s.commit_suffix.clone(), host: gitsync::host_name(), stamp: gitsync::stamp_now(), holding }
     }
 
     /// "Store media with Git LFS": set the repository up in the background, then sync (SYNC-017).
@@ -301,6 +306,7 @@ impl ShaleApp {
     pub(crate) fn sync_tick(&mut self, ctx: &egui::Context) {
         self.wizard_tick(ctx);
         self.repo_ask_tick(ctx);
+        self.purge_tick(ctx);
         self.lfs_pull_tick(ctx);
         if self.lfs_job_done(ctx) {
             return;
@@ -351,7 +357,7 @@ impl ShaleApp {
     /// host once, SYNC-058). False: nothing started (another job runs, or there is no vault).
     pub(crate) fn start_sync_with(&mut self, git: Git) -> bool {
         // a snapshot and the sync never run on the repository at once (SYNC-035)
-        if self.sync.running() || self.sync.lfs_job.is_some() || self.history.busy() || self.sync.repo_ask.is_some() {
+        if self.sync.running() || self.sync.lfs_job.is_some() || self.history.busy() || self.sync.repo_ask.is_some() || self.sync.purge.running() {
             return false;
         }
         let Some(root) = self.vault.as_ref().map(|v| v.root.clone()) else { return false };

@@ -1,0 +1,182 @@
+//! What a deletion removes besides the block (CHAT-444, CHAT-445, #828): "sometimes passwords are shared", so the
+//! text of a deleted message goes from everything Shale keeps of it. [`after_deletion`] is called by
+//! [`follow::redact_block`](super::follow::redact_block) when the block has been changed:
+//!
+//! - the **saved file** of the message in `z_media/` is deleted (when no other note links it),
+//! - the **undo steps** of the note are dropped (open buffers and `.shale/undo/`),
+//! - the copies of the note and of the file in **`.trash/`** are scrubbed the same way,
+//! - the **clipboard** is emptied when it holds the text (best effort),
+//! - the deletion is queued for the **file history and the git history** (`gitsync::purge`, CHAT-446…CHAT-449): there
+//!   it is a note path, an event id and file paths, never the text.
+
+use super::render::{self, anchor};
+use super::{transcript, NoteIo};
+use crate::gitsync::holding;
+use crate::gitsync::purge::{self, Redaction};
+use std::io;
+use std::path::{Path, PathBuf};
+
+/// The block of an event as the note has it now (its text and links, without the block id), before it is deleted.
+pub fn block_of(io: &dyn NoteIo, rel: &Path, event_id: &str) -> Option<String> {
+    let text = match io.open_text(rel) {
+        Some(t) => t.to_string(),
+        None => crate::fsutil::read_to_string(io.vault().root.join(rel)).ok()?,
+    };
+    let id = anchor(event_id);
+    transcript::parse(&text).msgs.into_iter().find(|m| m.anchor == id).map(|m| m.body).filter(|b| b != render::DELETED)
+}
+
+/// Remove what Shale kept of the text of a deleted message. A step that fails does not stop the others; the first
+/// failure is returned at the end (the deletion is queued for the history in any case).
+pub fn after_deletion(io: &mut dyn NoteIo, rel: &Path, event_id: &str, old_body: &str) -> io::Result<()> {
+    let root = io.vault().root.clone();
+    let mut failure: Option<io::Error> = None;
+    let mut note = |r: io::Result<()>| {
+        if let Err(e) = r {
+            failure.get_or_insert(e);
+        }
+    };
+    let mut files: Vec<String> = vec![];
+    for f in holding::media_links(old_body) {
+        if !linked_elsewhere(&root, &f, rel) {
+            note(remove_file(&root.join(&f)));
+            files.push(crate::vault::rel_to_string(&f));
+        }
+    }
+    let mut also: Vec<String> = vec![];
+    note(scrub_trash(&root, rel, event_id, &mut files, &mut also));
+    io.forget_undo(rel);
+    io.forget_text(&texts_of(old_body));
+    let queued = io.purge_store().and_then(|dir| purge::queue(&dir, Redaction { note: crate::vault::rel_to_string(rel), event_id: event_id.to_string(), also, files }));
+    note(queued);
+    failure.map_or(Ok(()), Err)
+}
+
+fn remove_file(p: &Path) -> io::Result<()> {
+    match std::fs::remove_file(p) {
+        Err(e) if e.kind() != io::ErrorKind::NotFound => Err(e),
+        _ => Ok(()),
+    }
+}
+
+/// Does another note link the file? (A person's note may embed a saved picture.)
+fn linked_elsewhere(root: &Path, file: &Path, except: &Path) -> bool {
+    let mut notes = vec![];
+    holding::notes_below(root, Path::new(""), &mut notes);
+    notes.iter().filter(|n| n.as_path() != except).any(|n| crate::fsutil::read_to_string(root.join(n)).is_ok_and(|t| holding::media_links(&t).iter().any(|l| l == file)))
+}
+
+/// The copies of the note and of the files in `.trash/<day>/` (also those the trash numbered): the note loses the text
+/// where it is, the files go. Their paths are added to what the history is purged of.
+fn scrub_trash(root: &Path, rel: &Path, event_id: &str, files: &mut Vec<String>, also: &mut Vec<String>) -> io::Result<()> {
+    let trash = root.join(crate::vault::TRASH_DIR);
+    let Ok(days) = std::fs::read_dir(&trash) else { return Ok(()) };
+    let mut failure = None;
+    let mut trashed_files = vec![];
+    for day in days.flatten().filter(|d| d.file_type().is_ok_and(|t| t.is_dir())) {
+        let day_rel = Path::new(crate::vault::TRASH_DIR).join(day.file_name());
+        let in_trash = |copy: &Path| crate::vault::rel_to_string(&day_rel.join(copy.strip_prefix(day.path()).unwrap_or(copy)));
+        for copy in variants(&day.path(), rel) {
+            let Ok(text) = crate::fsutil::read_to_string(&copy) else { continue };
+            if let Some(new) = super::follow::redact_text(&text, event_id) {
+                if let Err(e) = crate::fsutil::write_atomic(&copy, new.as_bytes()) {
+                    failure.get_or_insert(e);
+                }
+                also.push(in_trash(&copy));
+            }
+        }
+        for f in files.iter() {
+            for copy in variants(&day.path(), Path::new(f)) {
+                if let Err(e) = remove_file(&copy) {
+                    failure.get_or_insert(e);
+                }
+                trashed_files.push(in_trash(&copy));
+            }
+        }
+    }
+    files.extend(trashed_files);
+    failure.map_or(Ok(()), Err)
+}
+
+/// The file `rel` below `base` and the copies the trash numbered (`name (2).md`).
+fn variants(base: &Path, rel: &Path) -> Vec<PathBuf> {
+    let (Some(parent), Some(name)) = (rel.parent(), rel.file_name().map(|n| n.to_string_lossy().into_owned())) else { return vec![] };
+    let (stem, ext) = match name.rsplit_once('.') {
+        Some((s, e)) => (s.to_string(), format!(".{e}")),
+        None => (name.clone(), String::new()),
+    };
+    let dir = base.join(parent);
+    let Ok(entries) = std::fs::read_dir(&dir) else { return vec![] };
+    let mut out: Vec<PathBuf> = entries
+        .flatten()
+        .filter(|e| e.file_type().is_ok_and(|t| t.is_file()))
+        .filter(|e| {
+            let n = e.file_name().to_string_lossy().into_owned();
+            n == name || n.strip_prefix(&format!("{stem} (")).and_then(|r| r.strip_suffix(&format!("){ext}"))).is_some_and(|k| !k.is_empty() && k.bytes().all(|b| b.is_ascii_digit()))
+        })
+        .map(|e| e.path())
+        .collect();
+    out.sort();
+    out
+}
+
+/// The texts of a block that someone may have copied: its paragraphs without the links and the quotes, and the whole
+/// text.
+fn texts_of(body: &str) -> Vec<String> {
+    let paras: Vec<String> = body
+        .split("\n\n")
+        .map(|p| p.trim().trim_end_matches("*(edited)*").trim().to_string())
+        .filter(|p| p.chars().count() >= 3 && !p.starts_with("![[") && !p.starts_with("[[") && !p.starts_with('>') && !p.starts_with("_Attachment") && !p.starts_with("Reactions: "))
+        .collect();
+    let mut out = vec![];
+    if paras.len() > 1 {
+        out.push(paras.join("\n\n"));
+    }
+    out.extend(paras);
+    out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::super::auto::{sync_room, Room};
+    use super::super::save::tests::{consenting, demo_events, vault};
+    use super::*;
+    use crate::chat::fake::DEV;
+
+    // spec: CHAT-445
+    #[test]
+    fn the_texts_of_a_block_are_its_paragraphs_without_links_quotes_and_marks() {
+        let body = "> ↩ **Ben**: [[x#^m-1|plan]]\n\nThe password is hunter2 *(edited)*\n\nsecond paragraph\n\n![[z_media/a.png]]\n\nReactions: 👍 1";
+        assert_eq!(texts_of(body), vec!["The password is hunter2\n\nsecond paragraph", "The password is hunter2", "second paragraph"]);
+        assert!(texts_of("![[z_media/a.png]]").is_empty() && texts_of("ok").is_empty(), "nothing worth looking for");
+    }
+
+    #[test]
+    fn the_trash_numbers_copies_and_only_those_are_found() {
+        let d = test_dir::TestDir::new("chat-purge-variants");
+        let dir = d.join("2026-11-28").join("Chat");
+        std::fs::create_dir_all(&dir).unwrap();
+        for n in ["Day.md", "Day (2).md", "Day (x).md", "Day 2.md", "Other.md"] {
+            std::fs::write(dir.join(n), "x").unwrap();
+        }
+        let names: Vec<String> = variants(&d.join("2026-11-28"), &Path::new("Chat").join("Day.md")).iter().map(|p| p.file_name().unwrap().to_string_lossy().into_owned()).collect();
+        assert_eq!(names, vec!["Day (2).md", "Day.md"]);
+        assert!(variants(&d.join("2026-11-28"), Path::new("Nowhere/Day.md")).is_empty());
+    }
+
+    // spec: CHAT-444
+    #[test]
+    fn a_block_is_read_before_it_is_deleted_and_a_deleted_one_is_not_read_again() {
+        let events = demo_events("Back from lunch", "Merged");
+        let (mut v, _d) = vault("chat-purge-block");
+        let mut entry = consenting();
+        entry.auto_archive.push(super::super::AutoRoom { room: DEV.into(), since: 0 });
+        let room = Room { entry: &entry, room_id: DEV, room_name: "Development", folder: Path::new("Chat"), since: 0 };
+        let note = sync_room(&mut v, &room, &events).unwrap()[0].path.clone();
+        let body = block_of(&v, &note, &events[0].event_id).unwrap();
+        assert!(body.contains("Back from lunch"), "{body}");
+        assert!(block_of(&v, &note, "$nobody:x").is_none() && block_of(&v, Path::new("No.md"), &events[0].event_id).is_none());
+        super::super::follow::redact_block(&mut v, &note, &events[0].event_id).unwrap();
+        assert!(block_of(&v, &note, &events[0].event_id).is_none());
+    }
+}

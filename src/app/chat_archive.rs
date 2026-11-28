@@ -65,6 +65,36 @@ impl NoteIo for AppIo<'_> {
         let root = self.vault.root.clone();
         crate::media::save_bytes(&root, name, data, date)
     }
+
+    fn forget_undo(&mut self, rel: &Path) {
+        self.undo.forget_note(rel);
+    }
+
+    fn forget_text(&mut self, texts: &[String]) {
+        forget_clipboard(texts);
+    }
+
+    fn purge_store(&self) -> io::Result<PathBuf> {
+        crate::gitsync::purge::store_dir(&self.vault.root).map_err(io::Error::other)
+    }
+}
+
+/// Does the clipboard hold one of the texts of a deleted message?
+pub(super) fn clipboard_holds(clip: &str, texts: &[String]) -> bool {
+    texts.iter().any(|t| !t.is_empty() && clip.contains(t.as_str()))
+}
+
+/// Empty the system clipboard when it holds one of the texts (CHAT-444; best effort: a clipboard that cannot be
+/// reached is left alone).
+pub(super) fn forget_clipboard(texts: &[String]) {
+    if texts.is_empty() {
+        return;
+    }
+    if let Ok(mut clipboard) = arboard::Clipboard::new() {
+        if clipboard.get_text().is_ok_and(|c| clipboard_holds(&c, texts)) {
+            let _ = clipboard.clear();
+        }
+    }
 }
 
 impl ShaleApp {

@@ -18,7 +18,7 @@ use super::auto::Written;
 use super::index::Index;
 use super::notes::{self, Kind};
 use super::render::{self, anchor, Msg};
-use super::{consent, transcript, NoteIo};
+use super::{consent, purge, transcript, NoteIo};
 use crate::chat::{ChatAccountEntry, ChatCommand, Content, EventItem};
 use std::collections::{BTreeMap, HashMap, HashSet, VecDeque};
 use std::io;
@@ -255,20 +255,60 @@ fn rewrite_block(io: &mut dyn NoteIo, rel: &Path, e: &EventItem) -> io::Result<b
     })
 }
 
-/// **The one place where an archived event turns out to be deleted** (CHAT-440): its block becomes "Message deleted" and
-/// leaves the list of the messages that could not be read. The text is gone from the note, the earlier version stays in
-/// the file history like an edit. What more a deletion is to remove (the saved file, the history, #828) hooks in here.
-/// True when the note changed.
+/// **The one place where an archived event turns out to be deleted** (CHAT-440, CHAT-444): its block becomes "Message
+/// deleted" and leaves the list of the messages that could not be read, and then everything that Shale kept of the text
+/// goes ([`purge::after_deletion`]: the saved file, the undo steps, the trash, the clipboard, the file history). True
+/// when the note changed.
 pub fn redact_block(io: &mut dyn NoteIo, rel: &Path, event_id: &str) -> io::Result<bool> {
+    let before = purge::block_of(io, rel, event_id);
+    let changed = io.edit(rel, &|text| redact_text(text, event_id))?;
+    if let (true, Some(old)) = (changed, before) {
+        purge::after_deletion(io, rel, event_id, &old)?;
+    }
+    Ok(changed)
+}
+
+/// The text of a note with the message of `event_id` deleted (CHAT-440): its block is "Message deleted", it leaves the
+/// list of the messages that could not be read, and the quote of a reply to it in the same note forgets its text. None
+/// when nothing changes. Pure: the same function rewrites the earlier versions of the note in the file history
+/// (CHAT-446).
+pub fn redact_text(text: &str, event_id: &str) -> Option<String> {
     let id = anchor(event_id);
-    io.edit(rel, &|text| {
-        let doc = transcript::parse(text);
-        let old = doc.msgs.iter().find(|m| m.anchor == id)?;
-        let new = Msg { body: render::DELETED.into(), ..old.clone() };
-        let changed = notes::replace_message(text, &new);
-        let done = notes::track_undecrypted(changed.as_deref().unwrap_or(text), &[(event_id, false)]);
-        (done != text).then_some(done)
-    })
+    let doc = transcript::parse(text);
+    let old = doc.msgs.iter().find(|m| m.anchor == id)?;
+    let new = Msg { body: render::DELETED.into(), ..old.clone() };
+    let mut done = notes::replace_message(text, &new).unwrap_or_else(|| text.to_string());
+    for reply in doc.msgs.iter().filter(|m| m.anchor != id) {
+        if let Some(body) = forget_quote(&reply.body, &id) {
+            done = notes::replace_message(&done, &Msg { body, ..reply.clone() }).unwrap_or(done);
+        }
+    }
+    let done = notes::track_undecrypted(&done, &[(event_id, false)]);
+    (done != text).then_some(done)
+}
+
+/// The block of a reply with the preview of the message `anchor` taken out of its quote (`[[note#^m-…|the text]]` →
+/// `[[note#^m-…|message]]`); None when it quotes nothing of it.
+fn forget_quote(body: &str, anchor: &str) -> Option<String> {
+    let key = format!("#^{anchor}|");
+    let mut changed = false;
+    let lines: Vec<String> = body
+        .split('\n')
+        .map(|line| match line.strip_prefix("> ↩ ").and_then(|_| line.find(&key)) {
+            Some(at) => {
+                let from = at + key.len();
+                match line[from..].find("]]") {
+                    Some(len) if &line[from..from + len] != "message" => {
+                        changed = true;
+                        format!("{}message{}", &line[..from], &line[from + len..])
+                    }
+                    _ => line.to_string(),
+                }
+            }
+            None => line.to_string(),
+        })
+        .collect();
+    changed.then(|| lines.join("\n"))
 }
 
 #[cfg(test)]
@@ -450,7 +490,7 @@ mod tests {
         assert!(again.is_empty() && text(&v, &note) == t, "nothing changed: not a byte written");
     }
 
-    // spec: CHAT-440
+    // spec: CHAT-440, CHAT-444
     #[test]
     fn a_deletion_leaves_message_deleted_and_nothing_of_the_text_and_goes_through_one_function() {
         let events = demo_events("Back from lunch", "Merged");
@@ -475,6 +515,86 @@ mod tests {
         assert!(t.contains("*Message deleted*") && !t.contains("undecrypted-ids") && !t.contains("[!warning]"), "{t}");
         // a message of notes the person saved is not the archive's to change
         assert!(!redact_block(&mut v2, &note2, "$nobody:x").unwrap(), "a block that is not there is no change");
+    }
+
+    /// The archived demo room with the file of its picture saved and linked: the vault, the account, the note of the
+    /// picture's message, its event and the file's vault path.
+    fn with_picture(tag: &str) -> (Vault, test_dir::TestDir, ChatAccountEntry, PathBuf, EventItem, PathBuf) {
+        let all = crate::chat::fake::FakeData::demo(super::super::render::tests::BASE).events[DEV].clone();
+        let (mut v, d, entry, _) = archived(tag, &all);
+        let pic = all.iter().find(|e| matches!(&e.content, Content::Message(m) if m.attachment.as_ref().is_some_and(|a| a.name == "build-graph.png"))).unwrap().clone();
+        let file = crate::media::save_bytes(&v.root.clone(), "build-graph.png", b"a picture of a password", (2026, 11, 20)).unwrap();
+        assert!(super::super::files::link(&mut v, &entry, &pic, &file).unwrap());
+        let note = Index::read(&v).find(&entry.user_id, &pic.event_id).unwrap().0.clone();
+        assert!(text(&v, &note).contains(&crate::media::link_for(&file)));
+        (v, d, entry, note, pic, file)
+    }
+
+    fn gone(e: &EventItem) -> EventItem {
+        let mut g = e.clone();
+        g.content = Content::Redacted;
+        g
+    }
+
+    // spec: CHAT-444, CHAT-445
+    #[test]
+    fn a_deletion_also_removes_the_saved_file_the_undo_steps_the_trash_copies_and_queues_the_history() {
+        let (mut v, _d, entry, note, pic, file) = with_picture("chat-follow-purge");
+        let text_before = text(&v, &note);
+        // a copy of the note and of the file in the trash (the person trashed the day), and undo steps of the note
+        let day = Path::new(".trash").join("2026-11-28");
+        for rel in [&note, &file] {
+            std::fs::create_dir_all(v.root.join(&day).join(rel).parent().unwrap()).unwrap();
+        }
+        std::fs::write(v.root.join(&day).join(&note), &text_before).unwrap();
+        std::fs::write(v.root.join(&day).join(&file), b"a picture of a password").unwrap();
+        let mut undo = crate::undo::Histories::default();
+        undo.open_vault(&v.root, 1_800_000_000);
+        undo.of(&note).checkpoint("one");
+        undo.of(&note).checkpoint("one two");
+        undo.flush_all();
+        let undo_dir = crate::device_local::local_dir(&v.root).join("undo");
+        assert_eq!(std::fs::read_dir(&undo_dir).unwrap().count(), 1);
+        let other = text_before.lines().find(|l| l.contains("Merged")).map(str::to_string);
+
+        let w = apply(&mut v, &entry, &[gone(&pic)]).unwrap();
+        assert_eq!(w.len(), 1);
+        assert!(!v.root.join(&file).exists(), "the saved file is deleted");
+        assert!(!v.root.join(&day).join(&file).exists(), "and its copy in the trash");
+        let trashed = std::fs::read_to_string(v.root.join(&day).join(&note)).unwrap();
+        assert!(trashed.contains("*Message deleted*") && !trashed.contains("build-graph"), "the copy of the note in the trash loses the message: {trashed}");
+        assert_eq!(std::fs::read_dir(&undo_dir).map_or(0, |d| d.count()), 0, "no undo step is left on disk");
+        let queued = crate::gitsync::purge::pending(&NoteIo::purge_store(&v).unwrap());
+        assert_eq!(queued.len(), 1);
+        let q = &queued[0];
+        assert_eq!((q.note.as_str(), q.event_id.as_str()), (crate::vault::rel_to_string(&note).as_str(), pic.event_id.as_str()));
+        assert_eq!(q.files, vec![crate::vault::rel_to_string(&file), crate::vault::rel_to_string(&day.join(&file))]);
+        assert_eq!(q.also, vec![crate::vault::rel_to_string(&day.join(&note))]);
+        assert!(!serde_json::to_string(&queued).unwrap().contains("password"), "no text is queued");
+        assert!(other.is_none_or(|l| text(&v, &note).contains(&l)), "the other messages stay");
+        // a second answer changes nothing and queues nothing more
+        assert!(apply(&mut v, &entry, &[gone(&pic)]).unwrap().is_empty());
+        assert_eq!(crate::gitsync::purge::pending(&NoteIo::purge_store(&v).unwrap()).len(), 1);
+    }
+
+    // spec: CHAT-444
+    #[test]
+    fn a_file_that_another_note_links_stays_and_a_quote_of_the_message_forgets_its_text() {
+        let (mut v, _d, entry, note, pic, file) = with_picture("chat-follow-purge-keep");
+        v.create_file(Path::new("Mine.md"), &format!("my own note with {}\n", crate::media::link_for(&file))).unwrap();
+        // a reply in the same note quotes the message and links it
+        let id = anchor(&pic.event_id);
+        let quote = format!("> ↩ **Carla**: [[{}#^{id}|build-graph.png secret preview]]", note.file_stem().unwrap().to_string_lossy());
+        let reply = transcript::parse(&text(&v, &note)).msgs.into_iter().find(|m| m.anchor != id).unwrap();
+        let new = Msg { body: format!("{quote}\n\n{}", reply.body), ..reply };
+        v.edit_note(&note, |t: &str| notes::replace_message(t, &new)).unwrap();
+        assert!(text(&v, &note).contains("secret preview"));
+        apply(&mut v, &entry, &[gone(&pic)]).unwrap();
+        assert!(v.root.join(&file).exists(), "a person's own note links the file: it stays");
+        let t = text(&v, &note);
+        assert!(!t.contains("secret preview") && t.contains("|message]]"), "the quote forgets the text and keeps the link: {t}");
+        let q = crate::gitsync::purge::pending(&NoteIo::purge_store(&v).unwrap());
+        assert!(q[0].files.is_empty(), "the file is not removed from the history either: {q:?}");
     }
 
     // spec: CHAT-438, CHAT-406

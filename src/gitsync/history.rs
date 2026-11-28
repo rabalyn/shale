@@ -211,8 +211,8 @@ pub struct Repo {
 }
 
 impl Repo {
-    /// Run `git -C <vault> [--git-dir=… --work-tree=…] args…`.
-    fn run(&self, args: &[OsString]) -> Result<Out, String> {
+    /// `git -C <vault> [--git-dir=… --work-tree=…] args…`, not started.
+    pub(crate) fn command(&self, args: &[OsString]) -> std::process::Command {
         let mut all: Vec<OsString> = vec![];
         if let Some(gd) = &self.git_dir {
             let mut a = OsString::from("--git-dir=");
@@ -223,7 +223,13 @@ impl Repo {
         }
         all.extend(args.iter().cloned());
         let refs: Vec<&OsStr> = all.iter().map(OsString::as_os_str).collect();
-        self.git.run(&self.vault, &refs)
+        self.git.command(&self.vault, &refs)
+    }
+
+    /// Run `git -C <vault> [--git-dir=… --work-tree=…] args…`.
+    pub(crate) fn run(&self, args: &[OsString]) -> Result<Out, String> {
+        let o = self.command(args).output().map_err(|e| format!("git could not be started ({}): {e}", self.git.program.display()))?;
+        Ok(Out { ok: o.status.success(), stdout: o.stdout, stderr: super::hide_passwords(String::from_utf8_lossy(&o.stderr).trim()) })
     }
 
     /// Tests: run git in the repository and return its stdout.
@@ -234,7 +240,7 @@ impl Repo {
     }
 
     /// Run and require success; the error is git's own message.
-    fn ok(&self, args: &[OsString]) -> Result<Out, String> {
+    pub(crate) fn ok(&self, args: &[OsString]) -> Result<Out, String> {
         let o = self.run(args)?;
         if o.ok {
             Ok(o)
@@ -245,7 +251,7 @@ impl Repo {
     }
 
     /// `-c user.name=… -c user.email=…` when git has no identity.
-    fn identity(&self) -> Result<Vec<OsString>, String> {
+    pub(crate) fn identity(&self) -> Result<Vec<OsString>, String> {
         let mut out = vec![];
         if self.run(&osv!["config", "user.name"])?.text().is_empty() {
             out.extend(osv!["-c", "user.name=Shale"]);
@@ -528,7 +534,16 @@ pub fn snapshot_held(repo: &Repo, opts: &Options, req: &Request) -> Result<Outco
 }
 
 fn commit(repo: &Repo, opts: &Options, req: &Request) -> Result<Outcome, String> {
-    let plan = plan(repo, req)?;
+    let mut plan = plan(repo, req)?;
+    // the holding window (CHAT-443): young chat notes and their files are not committed yet
+    let held = opts.holding.as_ref().map(|h| super::holding::held(&repo.vault, h)).unwrap_or_default();
+    if !held.is_empty() {
+        let held_specs: Vec<OsString> = held.iter().map(|p| super::literal_exclude(p)).collect();
+        plan.literal.retain(|s| !held.iter().any(|p| *s == pathspec(p)));
+        for g in &mut plan.globs {
+            g.extend(held_specs.iter().cloned());
+        }
+    }
     let specs = plan.all();
     if specs.is_empty() {
         return Ok(Outcome::Unchanged);

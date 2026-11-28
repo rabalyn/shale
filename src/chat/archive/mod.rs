@@ -8,6 +8,7 @@
 //! - `index`: which events are archived already, read from the notes of the vault.
 //! - `save` (on request) and `auto` (by itself): what is written, through [`NoteIo`].
 //! - `follow`: the archive follows the server: messages that could not be read, edits and deletions of any age (CHAT-438…CHAT-441).
+//! - `purge`: what a deletion removes besides the block: the saved file, undo steps, trash copies, the clipboard, the history (CHAT-444…CHAT-449).
 //! - `consent`: the typed consent of an account and the rooms it archives by itself.
 //! - `state`: what the window keeps between frames (selection, a save that waits for its files).
 //! - `search`: the messages that are loaded, searched in memory.
@@ -22,6 +23,7 @@ pub mod files;
 pub mod follow;
 pub mod index;
 pub mod notes;
+pub mod purge;
 pub mod render;
 pub mod save;
 pub mod search;
@@ -56,6 +58,13 @@ pub trait NoteIo {
     fn edit(&mut self, rel: &Path, f: &dyn Fn(&str) -> Option<String>) -> io::Result<bool>;
     /// Save a file in the media folder (a number is added when the name is taken).
     fn save_media(&mut self, name: &str, data: &[u8], date: (i32, u32, u32)) -> io::Result<PathBuf>;
+    /// A message of the note was deleted: the undo steps of the note are dropped (the buffer's and the files'), so no
+    /// step brings the text back (CHAT-444).
+    fn forget_undo(&mut self, rel: &Path);
+    /// The texts of a deleted message: whatever the window keeps of them besides notes (the clipboard) is emptied (CHAT-444).
+    fn forget_text(&mut self, texts: &[String]);
+    /// The device-local folder that queues the deletions for the history (`gitsync::purge`, CHAT-446).
+    fn purge_store(&self) -> io::Result<PathBuf>;
 }
 
 #[cfg(test)]
@@ -74,6 +83,13 @@ impl NoteIo for Vault {
     }
     fn save_media(&mut self, name: &str, data: &[u8], date: (i32, u32, u32)) -> io::Result<PathBuf> {
         crate::media::save_bytes(&self.root.clone(), name, data, date)
+    }
+    fn forget_undo(&mut self, rel: &Path) {
+        crate::undo::forget_on_disk(&self.root, rel);
+    }
+    fn forget_text(&mut self, _: &[String]) {}
+    fn purge_store(&self) -> io::Result<PathBuf> {
+        Ok(self.root.join(".shale").join("purge-test"))
     }
 }
 

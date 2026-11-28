@@ -163,8 +163,8 @@ already written stay. Nothing is written before the consent.
     properties (`undecrypted-ids`); when the keys arrive (recovery key, key backup, verification) the text is
     written in its place and the id leaves the list. Edits made while Shale was closed are found when it
     starts, for the latest 300 events of each archived room. Every rewrite is a normal save, so the
-    [[File history]] keeps the earlier text, also of a deleted message (a later version will remove deleted
-    text from the history too).
+    [[File history]] keeps the earlier text of an edit. A deleted message is different: see
+    **Deleted messages** below.
   - The name of a note has the room's name, so a link `[[Development 2026-11-27]]` (or its completion) goes to
     the right room; two rooms that share a name are told apart by a short code, `Development (3f9a) 2026-11-27`.
   - Each day's note has a line at the top and at the bottom that links the days of the room before and after
@@ -199,4 +199,41 @@ already written stay. Nothing is written before the consent.
   reply in a thread opens the thread); a click on a message of a note opens the note on that message.
   The search of everything (Ctrl+Shift+F, Space f g) lists the loaded messages too, as the source **Chat**
   (prefix `c:`, fields `from:` and `in:`).
+# Deleted messages
+
+Sometimes a password is shared in a chat and deleted a minute later. A message that is deleted in Matrix
+must not stay in your vault, so Shale removes it from **everything it keeps**, without asking:
+
+- Its note says *Message deleted* (the open note changes in its tab). A reply in the same note keeps its link
+  to it, but not the preview of its text.
+- The picture or file that was saved into `z_media/` is deleted (unless one of your own notes links it).
+- The undo steps of that note are dropped, so no **Undo** brings the text back. The copies of the note and of the
+  file in `.trash/` lose it too. If the clipboard holds the text, it is emptied.
+- **The file history and git history on your computer.** The older versions of the note are rewritten without the
+  message (every version stays, only the text goes), and the old data is deleted from the repository. This
+  runs in the background, at most once an hour; **Settings → Matrix → Deleted messages → Purge now** runs it at
+  once (it says how many deletions wait). It never runs during a [[Git sync|sync]].
+
+Most of this is not even needed: **chat notes wait before the history takes them.** A note of a chat and the
+files it links are **not committed** by the file history or by a git sync until they were unchanged for
+**24 hours** (**Keep chat notes out of the history for … hours**; 0 switches the wait off). A password that is
+deleted within the day never reaches any history. The files stay in your vault the whole time; they are only
+not committed yet. The cost: for that day the chat exists only in the vault folder, so a backup of the vault
+folder (and a Syncthing or Nextcloud copy of it) sees it, but your git server does not.
+
+**The git history that other devices and the server already have** is a different matter: removing text from
+it means rewriting the history and replacing it on the server (a **force push**), which Shale otherwise never
+does. So it is **off** until you turn on **Also purge deleted chat messages from the synced history (rewrites
+history and force-pushes)** in Settings → Matrix → Deleted messages, by typing the sentence
+`I agree to rewrite the synced history`. Even then Shale **asks before every run**: it shows how many commits it
+rewrites and where it pushes, and does it only when you say **Rewrite and push**. The push is made only while
+the server still is as it was when you were asked; if it moved, nothing happens and Shale says so. Every commit
+after the first rewritten one gets a new id. Your **other devices** with Shale notice the rewrite in their next
+sync (a file `.shale/rewrites.json` in the vault tells them) and rewrite their own copy: what they have not
+synced yet is kept and put on top, and nothing is merged back from the old history. Until then, and on a device
+that is off, the old history is still there.
+
+**What no purge can reach** (Settings and this guide say it so you do not rely on it): the git server's own copies until it collects them, clones and forks of others, devices that are offline or run no Shale, Syncthing or Nextcloud file versions, backups of the computer and of the server, sites and exports already published, other chat clients, and the Matrix server itself. Shale
+removes what it keeps, and leaves a deleted message in the Matrix server's hands (a redaction is the server's job).
+
 Related: [[Settings reference]] lists what Settings → Matrix keeps.

@@ -1415,6 +1415,13 @@ TU Darmstadt (`matrix.tu-darmstadt.de`, login through `login.tu-darmstadt.de`): 
 
 ![Settings → Matrix: the attachments of the automatic archive and their size limit](userguide/z_media/screenshots/chat-archive-settings.png)
 
+- **Deleted messages are purged** (CHAT-443…CHAT-450, ADR-0047): a message deleted in Matrix is removed from its
+  note, its saved file, the undo steps, the trash copies and the clipboard at once; from the file history and the
+  unpushed git history of this device in a background batch (at most hourly, or **Purge now**); and, only when
+  **Also purge deleted chat messages from the synced history** is on (typed sentence) and the person says yes to
+  each run, from the synced git history by a rewrite and a force-push with a lease, which other devices follow.
+  Chat notes and their files wait **24 hours** (a setting) before the file history or a sync commits them, so
+  most deletions never reach a history. The settings and the guide list what cannot be reached.
 - **Settings → Matrix** signs in to Matrix accounts: type a user ID or a server, **Sign in** opens the
   browser (the password is typed there, never in Shale), the steps are shown, with the address as a link when the
   browser did not open, and **Cancel** (CHAT-151). The older single sign-on is under **Advanced**. Accounts come back
