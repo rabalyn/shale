@@ -479,7 +479,7 @@ impl ShaleApp {
             return;
         };
         let fonts = self.fonts.editor();
-        peek.editor.apply_settings(&self.cfg, &self.vdata.settings.people_dir, &self.media);
+        peek.editor.apply_settings(&self.cfg, &self.vdata.settings, &self.media);
         let title = vault.file(&rel).map(|f| f.title()).unwrap_or_default();
         let priority = note_props::priority(&doc.text);
         let lists = (!uses).then_some(Lists { card: &rel, board: &board, blockers: &blockers, dependants: &dependants, cards: &cards });
