@@ -324,7 +324,8 @@ fn chat_429_the_search_of_a_room_finds_its_archived_messages_and_opens_the_note_
     let at = s.app.tabbar.tabs[s.app.tabbar.active].editor.pending_cursor.expect("the cursor goes to the message");
     let line = text[..crate::markdown::char_to_byte(&text, at)].matches('\n').count();
     assert_eq!(line, hit.line, "{text}");
-    assert!(text.lines().nth(line).unwrap().ends_with(&format!(" ^{}", hit.anchor)));
+    assert!(crate::chat::archive::transcript::starts_message(text.lines().nth(line).unwrap()), "the line starts a message");
+    assert!(text.lines().skip(line + 1).take_while(|l| !crate::chat::archive::transcript::starts_message(l)).any(|l| l.ends_with(&format!("^{}", hit.anchor))), "the id ends the message");
     // closed: nothing is looked up
     s.app.chat.archive.search_open = false;
     s.app.chat.archive.search = "release".into();

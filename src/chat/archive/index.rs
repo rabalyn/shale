@@ -183,6 +183,30 @@ mod tests {
         assert!(ix.days("@ada:x", "!r:x").is_empty(), "a month is no day");
     }
 
+    // spec: CHAT-406, CHAT-432
+    #[test]
+    fn the_events_of_all_three_layouts_are_found_the_headings_the_daily_headers_and_the_first_versions() {
+        let dir = test_dir::TestDir::new("chat-archive-index-layouts");
+        let mut v = Vault::open(&dir).unwrap();
+        let (new, id_new) = note(Kind::Archive, "@ada:x", "!r:x", "Back from lunch");
+        assert!(new.contains("\n#### ") && !new.contains("**"), "the new layout: {new}");
+        let (e2, e3) = (demo_event("Release plan"), demo_event("Agreed"));
+        let front = |day: &str| format!("---\ntype: chat-archive\naccount: \"@ada:x\"\nroom-id: \"!r:x\"\ndate: {day}\n---\n\n# Dev\n\n");
+        // the daily layout with bold header lines, and under it a message with the time only
+        let bold = format!("{}**09:12** Ben · @ben:x ^{}\n\ntext\n\n*09:14* ^{}\n\nmore\n", front("2026-11-26"), anchor(&e2.event_id), anchor("$more:x"));
+        // the first version's header with the full time
+        let old = format!("---\ntype: chat-archive\naccount: \"@ada:x\"\nroom-id: \"!r:x\"\nmonth: 2026-11\n---\n\n# Dev – 2026-11\n\n**Ada** · 2026-11-20 14:05 · @ada:x ^{}\n\ntext\n", anchor(&e3.event_id));
+        v.create_file(&daily("Dev 2026-11-27.md"), &new).unwrap();
+        v.create_file(&daily("Dev 2026-11-26.md"), &bold).unwrap();
+        v.create_file(&Path::new("Chat").join("Dev").join("2026-11.md"), &old).unwrap();
+        let ix = Index::read(&v);
+        for id in [&id_new, &e2.event_id, &e3.event_id, "$more:x"] {
+            assert_eq!(ix.find("@ada:x", id).map(|f| f.1), Some(Kind::Archive), "{id}");
+        }
+        assert_eq!(ix.days("@ada:x", "!r:x").len(), 2, "two daily notes; the month is none");
+        assert_eq!(ix.link("@ada:x", &id_new), Some(format!("[[Dev 2026-11-27#^{}]]", anchor(&id_new))));
+    }
+
     // spec: CHAT-433, CHAT-434
     #[test]
     fn the_days_of_a_room_are_listed_oldest_first_and_a_room_keeps_its_name_while_another_with_the_same_name_gets_a_code() {

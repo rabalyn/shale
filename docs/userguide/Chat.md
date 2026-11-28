@@ -131,8 +131,9 @@ already written stay. Nothing is written before the consent.
   adds only the new messages to the note that has the others. The note's front matter has `type`
   (`chat-messages`, `chat-thread`, `chat-archive`), `network: matrix`, `account`, `room`, `room-id`,
   `date`, `senders` and the event ids. The messages read like a chat transcript, always **in the order they
-  were sent**: a header with the time and the sender (`**14:05** Ada Demo`), the messages of the same
-  sender within five minutes under one header (each with its time), a quote of what a message answers
+  were sent**: a small heading for each new sender with the time and the name (`#### 14:05 · Ada Demo`, a
+  muted line under it with the user id), the messages of the same sender within five minutes under that
+  heading (each with its time, `*14:07*`), the id of each message (`^m-…`) at the end of its last line, a quote of what a message answers
   (`↩ Sender`), a mark for a message in a thread, the text (an edit shows the latest, with *(edited)* at its
   end), pictures embedded and files linked, reactions, and a plain note for a message that was deleted or could
   not be decrypted. A message that is saved later but is older is put where it belongs.
@@ -146,7 +147,12 @@ already written stay. Nothing is written before the consent.
     the right room; two rooms that share a name are told apart by a short code, `Development (3f9a) 2026-11-27`.
   - Each day's note has a line at the top and at the bottom that links the days of the room before and after
     it, `← [[Development 2026-11-26]] · [[Development 2026-11-28]] →`; when a day appears between two others,
-    all three notes are brought up to date. The first version wrote one note per month (`2026-11.md`): those
+    all three notes are brought up to date.
+  - Every sender's heading is a link target: `[[Development 2026-11-27#09:12 · Ben Weber]]` goes to it (case,
+    spaces and formatting do not matter). When the same time and sender appear twice in a day, the second
+    heading ends in ` (2)`, the third in ` (3)`, so each link has one place. **Copy link to message** still
+    copies the link to the message itself, `[[Development 2026-11-27#^m-…]]`.
+  - The first version wrote one note per month (`2026-11.md`): those
     notes stay as they are, and their messages are not written again.
   - What you write above the first message of a note stays; a message you edited is not touched until it changes
     on the server.

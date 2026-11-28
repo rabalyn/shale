@@ -1,8 +1,11 @@
 //! The layout of an archive note as a chat transcript (CHAT-432): the messages in time order, each
-//! with a header of its time and sender (`**14:05** Ada Demo · @ada:demo.test ^m-…`), a message that
-//! follows one of the same sender within [`GROUP_MINUTES`] with only its time (`*14:07* ^m-…`), a
-//! heading per day in a note of more than one day, and the line to the neighbouring days of a
-//! daily note at the top and the bottom.
+//! sender's group starting with a small heading of the time and the sender (`#### 09:12 · Ben Weber`,
+//! a muted line under it with the user id), a message that follows one of the same sender within
+//! [`GROUP_MINUTES`] with only its time (`*09:14*`), the block id `^m-…` of every message at the end
+//! of its last line, a heading per day in a note of more than one day, and the line to the
+//! neighbouring days of a daily note at the top and the bottom. The two layouts before it (the
+//! header lines `**09:12** Ben Weber · @ben:x ^m-…` and the first version's `**Ben** · 2026-11-20
+//! 09:12 · @ben:x ^m-…`) are read as well.
 //!
 //! A note is read into a [`Doc`] (the text above the messages, the messages, the line of
 //! neighbours) and written from it again, so a message that arrives late, or an older page, lands
@@ -11,6 +14,11 @@
 
 use super::render::{anchor_of_line, Msg};
 use crate::calendar::time as t;
+use std::collections::HashSet;
+
+/// What starts the heading of a group: level 4, under the title of the day (and the day headings of
+/// a note of several days).
+pub const HEAD_MARK: &str = "#### ";
 
 /// A message follows the one before it under the same header when it is by the same sender, on
 /// the same day, and at most this many minutes later.
@@ -68,70 +76,210 @@ fn valid_hhmm(s: &str) -> bool {
     s.len() == 5 && s.bytes().enumerate().all(|(i, b)| if i == 2 { b == b':' } else { b.is_ascii_digit() })
 }
 
-/// The message a header line starts. `day`: the day the message is on when the header names only the
-/// time; `before`: the message above it, whose sender a header of only the time continues.
-fn parse_head(line: &str, id: &str, day: &str, before: Option<&Msg>) -> Msg {
+/// The heading that starts a sender's group (`#### 09:12 · Ben Weber`): its text after the hashes
+/// (the time and the name, with the counter that makes the heading unique when it has one) and the
+/// text after the time.
+fn group_heading(line: &str) -> Option<(&str, &str)> {
+    let text = line.trim_end().strip_prefix(HEAD_MARK)?;
+    text.get(..5).filter(|t| valid_hhmm(t))?;
+    match &text[5..] {
+        "" => Some((text, "")),
+        tail => tail.strip_prefix(" · ").map(|name| (text, name)),
+    }
+}
+
+/// The time of a message that follows one of the same sender: `*09:14*` on a line of its own.
+fn follow_marker(line: &str) -> Option<&str> {
+    line.trim_end().strip_prefix('*')?.strip_suffix('*').filter(|t| valid_hhmm(t))
+}
+
+/// The user id of the muted line under a heading: `*@ben:demo.test*`.
+fn user_line(line: &str) -> Option<&str> {
+    let id = line.trim_end().strip_prefix('*')?.strip_suffix('*')?;
+    (id.starts_with('@') && id.len() > 1 && !id.contains(['*', ' ', '\t'])).then_some(id)
+}
+
+/// The line that holds a user id, when the id can be read back from it.
+fn user_line_of(user: &str) -> Option<String> {
+    let line = format!("*{user}*");
+    (user_line(&line) == Some(user)).then_some(line)
+}
+
+/// A header of the earlier layouts: `**14:05** Name · @user ^m-…`, `*14:07* ^m-…` (a message of the
+/// same sender) and the first version's `**Name** · 2026-11-20 14:05 · @user ^m-…`. `day`: the day
+/// of a header that names only the time; `before`: the message above it, whose sender a header of
+/// only the time continues.
+fn legacy_msg(line: &str, id: &str, day: &str, before: Option<&Msg>) -> Option<Msg> {
     let head = line.trim_end().rsplit_once(" ^").map_or(line, |h| h.0);
     let make = |stamp: String, name: &str, user: &str| Msg { anchor: id.to_string(), stamp, sec: 0, name: name.to_string(), user: user.to_string(), body: String::new() };
-    // `*14:07*`: the time only, the sender is the one above
-    if let Some(time) = head.strip_prefix('*').and_then(|h| h.strip_suffix('*')).filter(|h| valid_hhmm(h)) {
+    if let Some(time) = follow_marker(head) {
         let (name, user) = before.map(|b| (b.name.as_str(), b.user.as_str())).unwrap_or(("", ""));
-        return make(format!("{day} {time}"), name, user);
+        return Some(make(format!("{day} {time}"), name, user));
     }
-    let inner = head.strip_prefix("**").unwrap_or(head);
+    let inner = head.strip_prefix("**")?;
     // the first form: `**Name** · 2026-11-20 14:05 · @user`
     let mut parts = inner.rsplit(" · ");
     let (user, stamp) = (parts.next().unwrap_or(""), parts.next().unwrap_or(""));
     if stamp.len() == 16 && crate::thread::date_key(stamp).len() == 16 {
         let name = inner.rsplit_once(" · ").and_then(|h| h.0.rsplit_once(" · ")).map_or("", |h| h.0);
-        return make(stamp.to_string(), name.strip_suffix("**").unwrap_or(name), user);
+        return Some(make(stamp.to_string(), name.strip_suffix("**").unwrap_or(name), user));
     }
     // `**14:05** Name · @user`
-    if let Some((time, rest)) = inner.split_once("** ").filter(|(t, _)| valid_hhmm(t)) {
-        let (name, user) = rest.rsplit_once(" · ").unwrap_or((rest, ""));
-        return make(format!("{day} {time}"), name, user);
+    let (time, rest) = inner.split_once("** ").filter(|(t, _)| valid_hhmm(t))?;
+    let (name, user) = rest.rsplit_once(" · ").unwrap_or((rest, ""));
+    Some(make(format!("{day} {time}"), name, user))
+}
+
+/// Would the line be read as a header of an earlier layout if it ended in a block id?
+fn looks_like_legacy_head(line: &str) -> bool {
+    legacy_msg(&format!("{line} ^m-0000000000000000"), "m-0000000000000000", "0000-00-00", None).is_some()
+}
+
+/// Would the line be read as a part of the layout (a day, the heading or the time of a message, the
+/// line of a user id or the header of an earlier layout)? Text of a message must not be (CHAT-405).
+pub fn is_structure(line: &str) -> bool {
+    day_heading(line).is_some() || group_heading(line).is_some() || follow_marker(line).is_some() || user_line(line).is_some() || looks_like_legacy_head(line)
+}
+
+/// Is the line the start of a message (the line a search jumps to)?
+pub fn starts_message(line: &str) -> bool {
+    start_of(line).is_some()
+}
+
+/// How a message starts in the text.
+enum Start {
+    /// a header of an earlier layout, which has the block id and the sender in it
+    Legacy(String),
+    /// `#### 09:12 · Ben Weber`
+    Group,
+    /// `*09:14*`
+    Follow,
+}
+
+fn start_of(line: &str) -> Option<Start> {
+    if let Some(id) = anchor_of_line(line) {
+        if legacy_msg(line, id, "0000-00-00", None).is_some() {
+            return Some(Start::Legacy(id.to_string()));
+        }
     }
-    make(format!("{day} 00:00"), inner.trim_end_matches("**"), "")
+    if group_heading(line).is_some() {
+        Some(Start::Group)
+    } else {
+        follow_marker(line).map(|_| Start::Follow)
+    }
+}
+
+/// A message that has begun, until the next one begins.
+struct Open {
+    start: Start,
+    line: String,
+    day: String,
+    /// where its line starts, and where the text under it
+    at: usize,
+    from: usize,
+}
+
+/// The heading text without the counter that [`unique`] added, when it had one (the heading it
+/// counts is above).
+fn without_counter<'a>(text: &'a str, seen: &HashSet<String>) -> &'a str {
+    let base = text.strip_suffix(')').and_then(|t| t.rsplit_once(" (")).filter(|(_, n)| n.parse::<u32>().is_ok_and(|n| n >= 2)).map(|(b, _)| b);
+    base.filter(|b| seen.contains(*b)).unwrap_or(text)
+}
+
+/// The text of a message without the block id that ends its last line (or is a line of its own),
+/// and that id; None when it has none.
+fn take_id(body: &str) -> Option<(String, String)> {
+    let mut lines: Vec<&str> = body.lines().collect();
+    let i = lines.iter().rposition(|l| anchor_of_line(l).is_some())?;
+    let id = anchor_of_line(lines[i])?.to_string();
+    let line = lines[i].trim_end();
+    let cut = line[..line.len() - id.len() - 1].trim_end();
+    if cut.is_empty() {
+        lines.remove(i);
+    } else {
+        lines[i] = cut;
+    }
+    Some((id, lines.join("\n")))
+}
+
+fn resolve(text: &str, open: Open, end: usize, msgs: &mut Vec<Msg>, seen: &mut HashSet<String>, pre_end: &mut Option<usize>) {
+    let under = text[open.from..end.max(open.from)].trim();
+    let line = open.line.as_str();
+    if let Start::Legacy(id) = &open.start {
+        if let Some(mut m) = legacy_msg(line, id, &open.day, msgs.last()) {
+            m.body = under.to_string();
+            msgs.push(m);
+        }
+        return;
+    }
+    let (name, user) = msgs.last().map(|b| (b.name.clone(), b.user.clone())).unwrap_or_default();
+    let (time, name, user, found) = match group_heading(line) {
+        Some((h, _)) => {
+            // headings are unique in a note: a counter tells a second one from the first
+            let base = without_counter(h, seen).to_string();
+            seen.insert(h.to_string());
+            let name = base[5..].strip_prefix(" · ").unwrap_or("").to_string();
+            let found = take_id(under).map(|(id, rest)| {
+                // the muted line under the heading holds the user id
+                let rest = rest.trim_start().to_string();
+                let (first, tail) = rest.split_once('\n').unwrap_or((rest.as_str(), ""));
+                match user_line(first) {
+                    Some(u) => (id, tail.to_string(), u.to_string()),
+                    None => (id, rest.clone(), String::new()),
+                }
+            });
+            (base[..5].to_string(), name, found.as_ref().map(|f| f.2.clone()).unwrap_or_default(), found.map(|f| (f.0, f.1)))
+        }
+        None => (follow_marker(line).unwrap_or("00:00").to_string(), name, user, take_id(under)),
+    };
+    match found {
+        Some((anchor, rest)) => msgs.push(Msg { anchor, stamp: format!("{} {time}", open.day), sec: 0, name, user, body: rest.trim().to_string() }),
+        // what starts like a message but has no block id is none: its text stays where it is, with
+        // the message above it (or above all of them)
+        None => match msgs.last_mut() {
+            Some(last) => last.body = format!("{}\n\n{}", last.body, text[open.at..end.max(open.at)].trim()).trim().to_string(),
+            None if *pre_end == Some(open.at) => *pre_end = None,
+            None => {}
+        },
+    }
 }
 
 /// Read a note.
 pub fn parse(text: &str) -> Doc {
     let first_day = super::notes::front_value(text, "date").and_then(|d| d.get(..10).map(String::from)).filter(|d| t::parse_ymd(d).is_some()).unwrap_or_else(|| "0000-00-00".into());
+    // the line to the neighbours at the bottom is no part of the last message
+    let (main, mut nav) = match text.trim_end().rsplit_once('\n') {
+        Some((above, last)) if is_nav(last) => (&text[..above.len() + 1], Some(last.trim().to_string())),
+        _ => (text, None),
+    };
     let mut day = first_day;
     let mut pre_end: Option<usize> = None;
     let mut msgs: Vec<Msg> = vec![];
-    let mut open: Option<(Msg, usize)> = None;
-    let close = |open: &mut Option<(Msg, usize)>, msgs: &mut Vec<Msg>, end: usize| {
-        if let Some((mut m, from)) = open.take() {
-            m.body = text[from..end.max(from)].trim().to_string();
-            msgs.push(m);
-        }
-    };
+    let mut seen: HashSet<String> = HashSet::new();
+    let mut open: Option<Open> = None;
     let mut at = 0;
-    for line in text.split_inclusive('\n') {
+    for line in main.split_inclusive('\n') {
         let l = line.trim_end_matches(['\n', '\r']);
-        if let Some(d) = day_heading(l) {
-            close(&mut open, &mut msgs, at);
+        let day_of = day_heading(l);
+        let start = if day_of.is_some() { None } else { start_of(l) };
+        if day_of.is_some() || start.is_some() {
+            if let Some(o) = open.take() {
+                resolve(main, o, at, &mut msgs, &mut seen, &mut pre_end);
+            }
             pre_end.get_or_insert(at);
+        }
+        if let Some(d) = day_of {
             day = d.to_string();
-        } else if let Some(id) = anchor_of_line(l) {
-            close(&mut open, &mut msgs, at);
-            pre_end.get_or_insert(at);
-            let m = parse_head(l, id, &day, msgs.last());
-            open = Some((m, at + line.len()));
+        }
+        if let Some(start) = start {
+            open = Some(Open { start, line: l.to_string(), day: day.clone(), at, from: at + line.len() });
         }
         at += line.len();
     }
-    close(&mut open, &mut msgs, text.len());
-    let mut nav = None;
-    if let Some(last) = msgs.last_mut() {
-        let lines: Vec<&str> = last.body.lines().collect();
-        if lines.last().is_some_and(|l| is_nav(l)) {
-            nav = Some(lines[lines.len() - 1].trim().to_string());
-            last.body = lines[..lines.len() - 1].join("\n").trim().to_string();
-        }
+    if let Some(o) = open.take() {
+        resolve(main, o, main.len(), &mut msgs, &mut seen, &mut pre_end);
     }
-    let mut pre: Vec<&str> = text[..pre_end.unwrap_or(text.len())].lines().collect();
+    let mut pre: Vec<&str> = main[..pre_end.unwrap_or(main.len())].lines().collect();
     if let Some(i) = pre.iter().position(|l| is_nav(l)) {
         nav.get_or_insert_with(|| pre[i].trim().to_string());
         pre.remove(i);
@@ -142,16 +290,53 @@ pub fn parse(text: &str) -> Doc {
     Doc { pre: pre.join("\n").trim_end().to_string(), msgs, nav }
 }
 
-/// The header line of a message.
-fn head(m: &Msg, continues: bool) -> String {
-    let time = m.stamp.get(11..16).unwrap_or("00:00");
-    if continues {
-        format!("*{time}* ^{}", m.anchor)
-    } else if m.user.is_empty() {
-        format!("**{time}** {} ^{}", m.name, m.anchor)
+/// A line of a message's text that would be read as a part of the layout is changed so that it is not
+/// (CHAT-405): a backslash before it, before the `^` of a block id, or before the `[[` of the line to
+/// the neighbours.
+pub fn defang(line: &str) -> String {
+    let line = match anchor_of_line(line) {
+        Some(id) => {
+            let at = line.trim_end().len() - id.len() - 1;
+            format!("{}\\{}", &line[..at], &line[at..])
+        }
+        None => line.to_string(),
+    };
+    if is_nav(&line) {
+        line.replace("[[", "\\[[")
+    } else if is_structure(&line) {
+        format!("\\{line}")
     } else {
-        format!("**{time}** {} · {} ^{}", m.name, m.user, m.anchor)
+        line
     }
+}
+
+/// The text of a message with its block id at the end of its last line (Obsidian's convention, so
+/// that `[[Note#^m-…]]` finds it); on a line of its own after a blank line when the last line cannot
+/// take it (a quote, a code block, a table, an embedded or linked file) or there is no text.
+fn with_id(body: &str, anchor: &str) -> String {
+    let last = body.lines().last().unwrap_or("");
+    let file = last.starts_with("![[") || (last.starts_with("[[") && last.ends_with("]]"));
+    let own = last.starts_with(['>', '|', ' ', '\t']) || last.starts_with("```") || last.starts_with("~~~") || file;
+    match (body.is_empty(), own) {
+        (true, _) => format!("^{anchor}"),
+        (false, true) => format!("{body}\n\n^{anchor}"),
+        (false, false) => format!("{body} ^{anchor}"),
+    }
+}
+
+/// The heading text of a group that no heading of the note has: `09:12 · Ben Weber`, and
+/// `09:12 · Ben Weber (2)`, `(3)` … for the same time and sender again, so that a link to a heading
+/// has one place to go to.
+fn unique(time: &str, name: &str, used: &mut HashSet<String>) -> String {
+    let base = if name.is_empty() { time.to_string() } else { format!("{time} · {name}") };
+    let mut text = base.clone();
+    let mut n = 2;
+    while used.contains(&text) {
+        text = format!("{base} ({n})");
+        n += 1;
+    }
+    used.insert(text.clone());
+    text
 }
 
 /// The text of a note from its parts. `by_day`: a heading before the first message of each day (a
@@ -173,20 +358,28 @@ pub fn render(doc: &Doc, by_day: bool) -> String {
     }
     out.push_str("\n\n");
     let mut before: Option<&Msg> = None;
+    let mut used: HashSet<String> = HashSet::new();
     for m in &doc.msgs {
         let date = m.stamp.get(..10).unwrap_or("");
+        let time = m.stamp.get(11..16).unwrap_or("00:00");
         let new_day = before.is_none_or(|b| b.stamp.get(..10) != Some(date));
         if by_day && new_day {
             let days = t::parse_ymd(date).unwrap_or(0);
             out.push_str(&format!("## {date} {}\n\n", t::WEEKDAYS[t::weekday(days) as usize]));
         }
         let continues = before.is_some_and(|b| !new_day && !m.user.is_empty() && b.user == m.user && (0..=GROUP_MINUTES).contains(&(minutes(&m.stamp) - minutes(&b.stamp))));
-        out.push_str(&head(m, continues));
-        out.push_str("\n\n");
-        if !m.body.is_empty() {
-            out.push_str(&m.body);
-            out.push_str("\n\n");
+        if continues {
+            out.push_str(&format!("*{time}*\n\n"));
+        } else {
+            out.push_str(&format!("{HEAD_MARK}{}\n\n", unique(time, &m.name, &mut used)));
+            if let Some(line) = user_line_of(&m.user) {
+                out.push_str(&line);
+                out.push_str("\n\n");
+            }
         }
+        let body: Vec<String> = m.body.lines().map(defang).collect();
+        out.push_str(&with_id(&body.join("\n"), &m.anchor));
+        out.push_str("\n\n");
         before = Some(m);
     }
     if let Some(nav) = &doc.nav {
@@ -217,6 +410,11 @@ mod tests {
         Doc { pre: "---\ndate: 2026-11-27\n---\n\n# Room".into(), msgs, nav: None }
     }
 
+    /// The lines of a note that start a message, or a group.
+    fn starts(t: &str) -> Vec<&str> {
+        t.lines().filter(|l| starts_message(l)).collect()
+    }
+
     // spec: CHAT-432, CHAT-433
     #[test]
     fn day_headings_and_the_line_to_the_neighbours_are_recognised_exactly() {
@@ -237,7 +435,7 @@ mod tests {
 
     // spec: CHAT-432
     #[test]
-    fn one_sender_within_a_few_minutes_is_one_header_and_a_pause_or_another_sender_starts_a_new_one() {
+    fn a_new_sender_starts_a_small_heading_and_a_message_of_the_same_sender_within_minutes_only_its_time() {
         let d = doc(vec![
             msg("1", "2026-11-27 09:12", "@ada:x", "Good morning"),
             msg("2", "2026-11-27 09:14", "@ada:x", "and a second thought"),
@@ -246,13 +444,9 @@ mod tests {
             msg("5", "2026-11-27 09:30", "@ada:x", "after a pause"),
         ]);
         let t = render(&d, false);
-        let heads: Vec<&str> = t.lines().filter(|l| anchor_of_line(l).is_some()).collect();
-        assert_eq!(
-            heads,
-            ["**09:12** ada:x · @ada:x ^m-0000000000000001", "*09:14* ^m-0000000000000002", "**09:16** ben:x · @ben:x ^m-0000000000000003", "**09:17** ada:x · @ada:x ^m-0000000000000004", "**09:30** ada:x · @ada:x ^m-0000000000000005"],
-            "{t}"
-        );
-        assert!(!t.contains("## "), "a note of one day has no day heading: {t}");
+        assert_eq!(starts(&t), ["#### 09:12 · ada:x", "*09:14*", "#### 09:16 · ben:x", "#### 09:17 · ada:x", "#### 09:30 · ada:x"][..], "{t}");
+        assert!(t.contains("#### 09:12 · ada:x\n\n*@ada:x*\n\nGood morning ^m-0000000000000001\n\n*09:14*\n\nand a second thought ^m-0000000000000002\n\n"), "{t}");
+        assert!(!t.contains("## 2026") && !t.lines().any(|l| l.starts_with("#### ") && l.contains('^')), "a note of one day has no day heading and no id is on a heading: {t}");
         // what was written reads back as it was, and writes the same text again
         let back = parse(&t);
         assert_eq!(back.msgs, d.msgs);
@@ -261,11 +455,72 @@ mod tests {
 
     // spec: CHAT-432
     #[test]
-    fn a_note_of_several_days_has_a_heading_per_day_and_a_new_day_never_continues_a_header() {
+    fn the_block_id_ends_the_last_line_of_a_message_or_stands_on_a_line_of_its_own_when_that_line_cannot_take_it() {
+        let d = doc(vec![
+            msg("1", "2026-11-27 09:00", "@ada:x", "one line"),
+            msg("2", "2026-11-27 09:01", "@ada:x", "first\n\nlast paragraph\nlast line\n\nReactions: 👍 1 (Ben)"),
+            msg("3", "2026-11-27 09:02", "@ada:x", "text\n\n![[z_media/2026/11/a.png]]"),
+            msg("4", "2026-11-27 09:03", "@ada:x", "> [!warning] Unable to decrypt"),
+            msg("5", "2026-11-27 09:04", "@ada:x", "```\ncode\n```"),
+            msg("6", "2026-11-27 09:05", "@ada:x", ""),
+            msg("7", "2026-11-27 09:06", "@ada:x", "[[z_media/2026/11/a.pdf]]"),
+        ]);
+        let t = render(&d, false);
+        for want in [
+            "one line ^m-0000000000000001\n",
+            "last paragraph\nlast line\n\nReactions: 👍 1 (Ben) ^m-0000000000000002\n",
+            "![[z_media/2026/11/a.png]]\n\n^m-0000000000000003\n",
+            "> [!warning] Unable to decrypt\n\n^m-0000000000000004\n",
+            "```\ncode\n```\n\n^m-0000000000000005\n",
+            "*09:05*\n\n^m-0000000000000006\n",
+            "[[z_media/2026/11/a.pdf]]\n\n^m-0000000000000007\n",
+        ] {
+            assert!(t.contains(want), "{want:?} in {t}");
+        }
+        let back = parse(&t);
+        assert_eq!(back.msgs, d.msgs, "{t}");
+        assert_eq!(render(&back, false), t);
+        assert_eq!(notes_anchors(&t).len(), 7);
+    }
+
+    fn notes_anchors(t: &str) -> Vec<String> {
+        super::super::notes::anchors(t)
+    }
+
+    // spec: CHAT-432
+    #[test]
+    fn the_same_time_and_sender_again_gets_a_counter_so_that_a_heading_link_has_one_place() {
+        let d = doc(vec![
+            msg("1", "2026-11-27 09:12", "@ben:x", "one"),
+            msg("2", "2026-11-27 09:12", "@ada:x", "two"),
+            msg("3", "2026-11-27 09:12", "@ben:x", "three"),
+            msg("4", "2026-11-27 09:12", "@ada:x", "four"),
+            msg("5", "2026-11-27 09:12", "@ben:x", "five"),
+        ]);
+        let t = render(&d, false);
+        let heads: Vec<&str> = t.lines().filter(|l| l.starts_with("#### ")).collect();
+        assert_eq!(heads, ["#### 09:12 · ben:x", "#### 09:12 · ada:x", "#### 09:12 · ben:x (2)", "#### 09:12 · ada:x (2)", "#### 09:12 · ben:x (3)"]);
+        for want in ["09:12 · ben:x", "09:12 · ben:x (2)", "09:12 · ada:x (2)", "09:12 · ben:x (3)"] {
+            let at = crate::markdown::find_heading(&t, want).unwrap_or_else(|| panic!("{want}: {t}"));
+            assert_eq!(t.lines().nth(at), Some(format!("#### {want}").as_str()), "a heading link has one place");
+        }
+        let back = parse(&t);
+        assert_eq!(back.msgs, d.msgs, "the counter is no part of the name");
+        assert_eq!(render(&back, false), t);
+        // a sender whose name ends so, with nothing above it, keeps the name
+        let own = doc(vec![msg("1", "2026-11-27 09:12", "@x:y", "a")]);
+        let mut named = own.clone();
+        named.msgs[0].name = "Ben (2)".into();
+        assert_eq!(parse(&render(&named, false)).msgs[0].name, "Ben (2)");
+    }
+
+    // spec: CHAT-432
+    #[test]
+    fn a_note_of_several_days_has_a_heading_per_day_and_a_new_day_never_continues_a_heading() {
         let mut d = doc(vec![msg("1", "2026-11-27 23:58", "@ada:x", "late"), msg("2", "2026-11-28 00:01", "@ada:x", "after midnight")]);
         d.pre = "---\ndate: 2026-11-27 23:58\n---\n\n# Room".into();
         let t = render(&d, true);
-        assert!(t.contains("\n## 2026-11-27 Fri\n\n**23:58** ") && t.contains("\n## 2026-11-28 Sat\n\n**00:01** "), "{t}");
+        assert!(t.contains("\n## 2026-11-27 Fri\n\n#### 23:58 · ada:x\n") && t.contains("\n## 2026-11-28 Sat\n\n#### 00:01 · ada:x\n"), "{t}");
         let back = parse(&t);
         assert_eq!(back.msgs, d.msgs, "the day of a message comes from its heading");
         assert_eq!(render(&back, true), t);
@@ -277,8 +532,8 @@ mod tests {
         let mut d = doc(vec![msg("1", "2026-11-27 09:12", "@ada:x", "one"), msg("2", "2026-11-27 10:12", "@ben:x", "two")]);
         d.nav = nav_line(Some("Room 2026-11-26"), Some("Room 2026-11-28"));
         let t = render(&d, false);
-        assert!(t.contains("# Room\n\n← [[Room 2026-11-26]] · [[Room 2026-11-28]] →\n\n**09:12**"), "{t}");
-        assert!(t.ends_with("two\n\n← [[Room 2026-11-26]] · [[Room 2026-11-28]] →\n"), "{t}");
+        assert!(t.contains("# Room\n\n← [[Room 2026-11-26]] · [[Room 2026-11-28]] →\n\n#### 09:12"), "{t}");
+        assert!(t.ends_with("two ^m-0000000000000002\n\n← [[Room 2026-11-26]] · [[Room 2026-11-28]] →\n"), "{t}");
         let back = parse(&t);
         assert_eq!(back.nav, d.nav);
         assert_eq!(back.msgs[1].body, "two");
@@ -315,13 +570,31 @@ mod tests {
             assert_eq!(render(&doc, false), text, "the note of the 2026-11-{day} reads back and is written as it is");
             assert_eq!(super::super::notes::refresh(&text), text, "its counters are right");
             seen += doc.msgs.len();
+            // a link to a sender's heading finds it (LINK-015)
+            if day == "27" {
+                let line = crate::markdown::find_heading(&text, "09:12 · ben weber").expect("the heading of Ben at 09:12");
+                assert_eq!(text.lines().nth(line), Some("#### 09:12 · Ben Weber"));
+            }
         }
         assert_eq!(seen, 11);
     }
 
     // spec: CHAT-432
     #[test]
-    fn the_first_form_of_the_header_is_read_with_its_full_time_and_text_around_the_messages_is_kept() {
+    fn the_merged_daily_layout_with_bold_headers_and_the_first_form_are_read_and_written_in_the_new_layout() {
+        // the daily layout before the headings: `**09:12** Name · @user ^m-…` and `*09:14* ^m-…` under it
+        let daily = "---\ndate: 2026-11-27\n---\n\n# Room\n\n← [[Room 2026-11-26]]\n\n**09:12** Ben Weber · @ben:x ^m-0000000000000001\n\nfirst ^m-fake\n\n*09:14* ^m-0000000000000002\n\nsecond\n\n**09:20** Ada · @ada:x ^m-0000000000000003\n\n> ↩ **Ben**: first\n\nthird\n\n← [[Room 2026-11-26]]\n";
+        let d = parse(daily);
+        assert_eq!(d.nav.as_deref(), Some("← [[Room 2026-11-26]]"));
+        assert_eq!(d.msgs.len(), 3, "{:?}", d.msgs);
+        assert_eq!((d.msgs[1].stamp.as_str(), d.msgs[1].name.as_str(), d.msgs[1].user.as_str(), d.msgs[1].body.as_str()), ("2026-11-27 09:14", "Ben Weber", "@ben:x", "second"));
+        assert_eq!(d.msgs[0].body, "first ^m-fake", "text that is no header stays text");
+        assert_eq!(d.msgs[2].user, "@ada:x");
+        let t = render(&d, false);
+        assert_eq!(starts(&t), ["#### 09:12 · Ben Weber", "*09:14*", "#### 09:20 · Ada"][..], "{t}");
+        assert_eq!(parse(&t), d, "{t}");
+        assert_eq!(render(&parse(&t), false), t);
+        // the first version: `**Name** · 2026-11-20 14:05 · @user ^m-…`, with text around the messages
         let text = "---\ntype: chat-archive\ndate: 2026-11-20\nmonth: 2026-11\n---\n\n# Dev – 2026-11\n\nMy own paragraph.\n\n**Ada** · 2026-11-20 14:05 · @ada:x ^m-0000000000000001\n\nfirst\n\n**Ben** · 2026-11-21 08:00 · @ben:x ^m-0000000000000002\n\nsecond\n";
         let d = parse(text);
         assert!(d.pre.ends_with("# Dev – 2026-11\n\nMy own paragraph."), "{:?}", d.pre);
@@ -329,6 +602,27 @@ mod tests {
         assert_eq!((d.msgs[0].stamp.as_str(), d.msgs[0].name.as_str(), d.msgs[0].user.as_str(), d.msgs[0].body.as_str()), ("2026-11-20 14:05", "Ada", "@ada:x", "first"));
         assert_eq!((d.msgs[1].stamp.as_str(), d.msgs[1].name.as_str()), ("2026-11-21 08:00", "Ben"));
         let t = render(&d, true);
-        assert!(t.contains("My own paragraph.\n\n## 2026-11-20 Fri\n\n**14:05** Ada · @ada:x ^m-0000000000000001\n\nfirst"), "{t}");
+        assert!(t.contains("My own paragraph.\n\n## 2026-11-20 Fri\n\n#### 14:05 · Ada\n\n*@ada:x*\n\nfirst ^m-0000000000000001"), "{t}");
+        assert!(starts_message("**Ada** · 2026-11-20 14:05 · @ada:x ^m-0000000000000001") && !starts_message("**Ada** · 2026-11-20 14:05 · @ada:x"));
+    }
+
+    // spec: CHAT-405, CHAT-432
+    #[test]
+    fn text_that_looks_like_the_layout_is_not_taken_for_it_and_a_start_without_an_id_is_text() {
+        for line in ["#### 09:12 · Ben", "*09:14*", "*@ben:x*", "## 2026-11-27 Fri", "**09:12** Ben · @ben:x", "**Ben** · 2026-11-20 14:05 · @ben:x"] {
+            assert!(is_structure(line), "{line}");
+        }
+        for line in ["#### Notes", "####", "*09:1*", "**Release plan**: see [the plan](https://x)", "*@*", "just text"] {
+            assert!(!is_structure(line), "{line}");
+        }
+        // by hand: a heading with no id under the last message stays with it, one above all of them stays above
+        let text = "---\ndate: 2026-11-27\n---\n\n# Room\n\n#### 08:00 · Nobody\n\nnotes\n\n#### 09:12 · Ben\n\n*@ben:x*\n\nhello ^m-0000000000000001\n\n#### 09:30 · Ada\n\nunfinished\n";
+        let d = parse(text);
+        assert_eq!(d.msgs.len(), 1);
+        assert_eq!(d.msgs[0].body, "hello\n\n#### 09:30 · Ada\n\nunfinished");
+        assert!(d.pre.ends_with("#### 08:00 · Nobody\n\nnotes"), "{:?}", d.pre);
+        let again = render(&d, false);
+        assert_eq!(render(&parse(&again), false), again, "{again}");
+        assert!(again.contains("hello\n\n\\#### 09:30 · Ada\n\nunfinished ^m-0000000000000001"), "{again}");
     }
 }

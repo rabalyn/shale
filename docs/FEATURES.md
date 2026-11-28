@@ -1385,7 +1385,7 @@ TU Darmstadt (`matrix.tu-darmstadt.de`, login through `login.tu-darmstadt.de`): 
 
 ![The menu of a message: save it, a file or a thread into the vault, or select a range](userguide/z_media/screenshots/chat-archive.png)
 
-![A day of an automatically archived room: the messages in order, grouped by sender, with the days before and after linked](userguide/z_media/screenshots/chat-archive-note.png)
+![A day of an automatically archived room: the messages in order, each sender's group under a small heading, with the days before and after linked](userguide/z_media/screenshots/chat-archive-note.png)
 
 ![Settings → Matrix: the accounts and a sign-in waiting for the browser](userguide/z_media/screenshots/chat-settings.png)
 

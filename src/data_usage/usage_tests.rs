@@ -515,6 +515,9 @@ fn chat_427_the_chat_archive_is_its_notes_and_the_media_files_they_link_each_cou
     let thread = "---\ntype: chat-thread\naccount: \"@ada:x.org\"\n---\nbody [[z_media/2027/01/a.pdf]]\n";
     write(&vault.join("Chat/ada/Room/2027-01.md"), note.as_bytes());
     write(&vault.join("Chat/ada/Room/thread.md"), thread.as_bytes());
+    // a day of the layout with headings (CHAT-432) links its files the same way
+    let day = "---\ntype: chat-archive\nnetwork: matrix\naccount: \"@ada:x.org\"\ndate: 2027-01-06\n---\n\n# Room\n\n#### 10:00 · Ada\n\n*@ada:x.org*\n\n![[z_media/2027/01/b.png|300]]\n\n^m-0000000000000002\n";
+    write(&vault.join("Chat/ada/Room/2027-01/Room 2027-01-06.md"), day.as_bytes());
     write(&vault.join("z_media/2027/01/a.pdf"), &[1; 1000]);
     write(&vault.join("z_media/2027/01/b.png"), &[2; 200]);
     // not the archive's: a note of another type that links a file, a file nobody links, a note with the type deep in its text
@@ -526,10 +529,10 @@ fn chat_427_the_chat_archive_is_its_notes_and_the_media_files_they_link_each_cou
     let saved = scan::saved(&p);
     let line = saved.chat_archive.expect("the vault has archive notes");
     assert_eq!(line.label, scan::CHAT_ARCHIVE_LABEL);
-    assert_eq!((line.files, line.bytes), (4, (note.len() + thread.len()) as u64 + 1000 + 200), "two notes and the two files that exist, a file linked twice once: {line:?}");
+    assert_eq!((line.files, line.bytes), (5, (note.len() + thread.len() + day.len()) as u64 + 1000 + 200), "three notes and the two files that exist, a file linked twice once: {line:?}");
     // the vault's lines count the same files as ever
     let notes = saved.vault.iter().find(|l| l.label == "Notes").unwrap();
-    assert_eq!(notes.files, 4, "the archive line is part of them, not another count");
+    assert_eq!(notes.files, 5, "the archive line is part of them, not another count");
     // a vault without such a note has no line
     let mut other = Places::in_folder(&d.join("elsewhere"));
     let empty = d.join("empty-vault");

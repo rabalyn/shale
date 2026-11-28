@@ -369,7 +369,7 @@ mod tests {
         // the thread chain of ADR-0032 reads the note as it does a saved post
         let meta = crate::thread::Meta::parse(&text).unwrap();
         assert!(meta.ids.contains(&a.event_id) && meta.ids.contains(&b.event_id) && meta.network == "matrix", "{meta:?}");
-        assert!(text.contains("\n# 2026-11-20 Development – Ada Demo – Sounds good\n\n## 20") && text.contains("\n\n**"), "a saved range has a heading per day: {text}");
+        assert!(text.contains("\n# 2026-11-20 Development – Ada Demo – Sounds good\n\n## 20") && text.contains("\n\n#### "), "a saved range has a heading per day: {text}");
     }
 
     // spec: CHAT-404, CHAT-408
@@ -451,7 +451,7 @@ mod tests {
         let text = new_note(&head(Kind::Archive), "T", &[&e], &[m], None);
         let nav = transcript::nav_line(Some("Development 2026-11-26"), None);
         let with = set_nav(&text, nav.clone()).unwrap();
-        assert!(with.contains("# T\n\n← [[Development 2026-11-26]]\n\n**") && with.trim_end().ends_with("← [[Development 2026-11-26]]"), "{with}");
+        assert!(with.contains("# T\n\n← [[Development 2026-11-26]]\n\n#### ") && with.trim_end().ends_with("← [[Development 2026-11-26]]"), "{with}");
         assert_eq!(set_nav(&with, nav), None, "already so");
         let both = set_nav(&with, transcript::nav_line(Some("Development 2026-11-26"), Some("Development 2026-11-28"))).unwrap();
         assert_eq!(both.matches("[[Development 2026-11-28]]").count(), 2, "the top and the bottom: {both}");

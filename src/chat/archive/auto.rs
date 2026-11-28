@@ -394,6 +394,33 @@ mod tests {
         assert_eq!(text(&v, &old_rel), old, "the monthly note is left as it is");
     }
 
+    // spec: CHAT-406, CHAT-432
+    #[test]
+    fn a_day_in_the_layout_with_bold_headers_is_read_written_again_with_headings_and_no_message_twice() {
+        let (mut v, _d) = vault("chat-auto-bold");
+        let entry = consenting();
+        let events = demo_events("Back from lunch", "Merged");
+        let first = sync_room(&mut v, &room(&entry, 0), &events[..1]).unwrap();
+        let rel = first[0].path.clone();
+        // the note as the layout before the headings wrote it
+        let doc = transcript::parse(&text(&v, &rel));
+        let mut old = format!("{}\n\n", doc.pre);
+        for m in &doc.msgs {
+            old.push_str(&format!("**{}** {} · {} ^{}\n\n{}\n\n", &m.stamp[11..16], m.name, m.user, m.anchor, m.body));
+        }
+        std::fs::write(v.root.join(&rel), &old).unwrap();
+        let mut v = Vault::open(&v.root).unwrap();
+        // nothing is added again for the message it holds
+        assert!(sync_room(&mut v, &room(&entry, 0), &events[..1]).unwrap().is_empty());
+        assert_eq!(text(&v, &rel), old, "a note with nothing new is not touched");
+        let w = sync_room(&mut v, &room(&entry, 0), &events).unwrap();
+        assert!(w.iter().any(|w| w.path == rel && w.added == 1), "{w:?}");
+        let t = text(&v, &rel);
+        assert!(t.contains("\n#### ") && !t.contains("**0") && !t.contains("**1"), "written in the layout with headings: {t}");
+        assert_eq!(notes::anchors(&t).len(), 2, "{t}");
+        assert!(sync_room(&mut v, &room(&entry, 0), &events).unwrap().is_empty(), "and then it stays");
+    }
+
     // spec: CHAT-433
     #[test]
     fn each_day_links_the_days_next_to_it_and_a_day_made_in_between_is_linked_from_both_sides() {
@@ -433,7 +460,7 @@ mod tests {
         let mut events = demo_events("Back from lunch", "Merged");
         let w = sync_room(&mut v, &room(&entry, 0), &events).unwrap();
         let note = w[0].path.clone();
-        let mine = text(&v, &note).replacen("\n\n**", "\n\nMy own paragraph.\n\n**", 1);
+        let mine = text(&v, &note).replacen("\n\n####", "\n\nMy own paragraph.\n\n####", 1);
         std::fs::write(v.root.join(&note), &mine).unwrap();
         let mut v = Vault::open(&v.root).unwrap();
         let mut early = later(0, "$early:x", "Before everything");
