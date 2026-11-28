@@ -80,13 +80,68 @@ fn upd_003_only_the_release_files_of_the_repository_are_downloaded_and_only_over
         "https://github.com/other/shale/releases/download/v1/x",
         "https://github.com/rabalyn/shale/releases/download/v1/x y",
         "file:///etc/passwd",
+        // a way out of the release folder, in the clear or encoded, and what is not a plain file name
+        "https://github.com/rabalyn/shale/releases/download/../../../evil/x",
+        "https://github.com/rabalyn/shale/releases/download/v1/../../../../evil/x",
+        "https://github.com/rabalyn/shale/releases/download/v1/%2e%2e/x",
+        "https://github.com/rabalyn/shale/releases/download/v1/x/y",
+        "https://github.com/rabalyn/shale/releases/download/v1/x?a=b",
+        "https://github.com/rabalyn/shale/releases/download/v1\\x",
     ] {
         assert!(!github.accepts(bad), "{bad}");
     }
     assert_eq!(github.latest_url(), "https://api.github.com/repos/rabalyn/shale/releases/latest");
     let pretend = Source::pretend("http://127.0.0.1:99/");
     assert!(pretend.accepts("http://127.0.0.1:99/dl/x") && !pretend.accepts("http://example.org/x"));
+    assert!(!pretend.accepts("http://127.0.0.1:99/dl/../x") && !pretend.accepts("https://example.org/dl/../x"));
     assert_eq!(pretend.latest_url(), "http://127.0.0.1:99/repos/rabalyn/shale/releases/latest");
+}
+
+// spec: UPD-026
+#[test]
+fn upd_026_build_metadata_must_be_semver_and_a_version_is_one_plain_file_name() {
+    assert!(Version::parse("1.2.3+build.5").is_some() && Version::parse("1.2.3-rc.1+exp-sha.5114f85").is_some());
+    for bad in ["1.2.3+", "1.2.3+a..b", "1.2.3+/x", "1.2.3+..", "1.2.3+a/b", "1.2.3+a b", "1.2.3+\\x"] {
+        assert!(Version::parse(bad).is_none(), "{bad}");
+        assert!(!is_newer("0.0.1", bad), "{bad}");
+    }
+    let tag = |t: &str| parse_release(&serde_json::json!({"tag_name": t}).to_string()).unwrap();
+    assert!(tag("v9.9.9+build.1").is_some());
+    assert!(tag("v9.9.9+/../../T/..").is_none());
+    assert!(tag("v9.9.9+..").is_none());
+    for good in ["9.9.9", "shale-9.9.9-x.tar.gz", "a+b"] {
+        assert!(safe_name(good), "{good}");
+    }
+    for bad in ["", ".", "..", "a/b", "a\\b", "/abs", "a b", "a%2e", "C:x", "x\0y"] {
+        assert!(!safe_name(bad), "{bad:?}");
+    }
+}
+
+// spec: UPD-026
+#[cfg(unix)]
+#[test]
+fn upd_026_a_release_whose_version_leaves_the_staging_folder_is_refused_and_nothing_is_written_outside() {
+    let d = temp("escape");
+    let github = FakeGithub::start();
+    github.publish("9.9.9", &[("shale-9.9.9-linux-x86_64.tar.gz", tarball(NEW_PROGRAM))], false);
+    let mut release = release("9.9.9", "linux", "x86_64");
+    release.version = "9.9.9+/../../out/..".into();
+    let e = stage(&Source::pretend(&github.base()), &release, "linux", "x86_64", &d.join("root"), &AtomicBool::new(false)).unwrap_err();
+    assert!(e.contains("not a version"), "{e}");
+    assert_eq!(std::fs::read_dir(&*d).unwrap().count(), 0, "nothing was made");
+}
+
+// spec: UPD-030
+#[cfg(unix)]
+#[test]
+fn upd_030_an_older_release_is_not_downloaded() {
+    let github = FakeGithub::start();
+    github.publish("0.0.1", &[("shale-0.0.1-linux-x86_64.tar.gz", tarball(NEW_PROGRAM))], false);
+    let d = temp("older");
+    let (backend, release) = get_latest(&github, &d);
+    let e = (backend.fetch)(&release, &AtomicBool::new(false)).unwrap_err();
+    assert!(e.contains("is not newer"), "{e}");
+    assert!(!github.hits().iter().any(|h| h.contains("/dl/")), "nothing was fetched");
 }
 
 /// A release of a version with the files of Linux on x86_64.
@@ -165,22 +220,14 @@ fn upd_006_the_checksum_file_is_read_in_the_formats_of_sha256sum_and_shasum() {
 
 // spec: UPD-006
 #[test]
-fn upd_006_a_download_that_does_not_match_is_deleted_and_says_so() {
-    let d = temp("verify");
-    let (file, sum) = (d.join("shale.zip"), d.join("shale.zip.sha256"));
-    std::fs::write(&file, b"the program").unwrap();
-    std::fs::write(&sum, format!("{}  shale.zip\n", crate::pdf::tex::archive::sha256_hex(b"the program"))).unwrap();
-    verify(&file, &sum, "shale.zip").unwrap();
-    assert!(file.exists() && sum.exists(), "a good download stays");
-    std::fs::write(&file, b"the program, damaged").unwrap();
-    let e = verify(&file, &sum, "shale.zip").unwrap_err();
+fn upd_006_a_download_that_does_not_match_says_so_and_a_bad_checksum_file_is_an_error() {
+    let sum = format!("{}  shale.zip\n", crate::pdf::tex::archive::sha256_hex(b"the program"));
+    assert_eq!(verify_bytes(b"the program", &sum, "shale.zip").unwrap(), crate::pdf::tex::archive::sha256_hex(b"the program"));
+    let e = verify_bytes(b"the program, damaged", &sum, "shale.zip").unwrap_err();
     assert!(e.contains("shale.zip is damaged") && e.contains("nothing was installed"), "{e}");
-    assert!(!file.exists() && !sum.exists(), "the damaged download and its checksum are deleted");
-    // an unreadable checksum, a checksum of another file and a missing download are errors too
-    std::fs::write(&file, b"x").unwrap();
-    std::fs::write(&sum, "garbage").unwrap();
-    assert!(verify(&file, &sum, "shale.zip").is_err() && !file.exists());
-    assert!(verify(&file, &sum, "shale.zip").unwrap_err().contains("Nothing was installed"));
+    // an unreadable checksum and a checksum of another file are errors too
+    assert!(verify_bytes(b"x", "garbage", "shale.zip").unwrap_err().contains("Nothing was installed"));
+    assert!(verify_bytes(b"x", &sum, "other.zip").is_err());
 }
 
 // ---------------------------------------------------------------- install kinds
@@ -283,14 +330,15 @@ fn upd_020_every_kind_is_described_and_a_manual_command_is_given_where_one_helps
     let staging = Path::new("/cache/shale/updates/0.7.0");
     let installed = InstallKind::LinuxInstalled { prefix: "/usr/local".into(), user_default: false };
     let cmd = manual_command(&installed, archive, staging);
-    assert!(
-        cmd.starts_with("tar -xzf \"/cache/shale/updates/0.7.0/shale-0.7.0-linux-x86_64.tar.gz\" -C \"/cache/shale/updates/0.7.0\" && sudo sh \"/cache/shale/updates/0.7.0/shale/install.sh\"") && cmd.ends_with("--prefix \"/usr/local\""),
-        "{cmd}"
+    assert_eq!(
+        cmd, "d=\"$(sudo mktemp -d)\" && sudo tar -xzf '/cache/shale/updates/0.7.0/shale-0.7.0-linux-x86_64.tar.gz' -C \"$d\" && sudo sh \"$d/shale/install.sh\" --prefix '/usr/local'",
+        "root unpacks into a folder it made and runs nothing from the user's folder"
     );
+    assert!(!cmd.contains("sudo sh '/cache"), "{cmd}");
     let user = manual_command(&InstallKind::LinuxInstalled { prefix: "/home/a/.local".into(), user_default: true }, archive, staging);
-    assert!(!user.contains("--prefix"), "{user}");
-    assert!(!user.contains("sudo") && user.contains("&& sh \""), "a user install needs no root: {user}");
-    assert!(cmd.contains("&& sudo sh "), "{cmd}");
+    assert!(!user.contains("--prefix") && !user.contains("sudo") && user.contains("&& sh '/cache/shale/updates/0.7.0/shale/install.sh'"), "a user install needs no root: {user}");
+    let odd = manual_command(&InstallKind::LinuxInstalled { prefix: "/opt/it's $HOME".into(), user_default: false }, archive, staging);
+    assert!(odd.ends_with("--prefix '/opt/it'\\''s $HOME'"), "a path is one shell word: {odd}");
     assert!(manual_command(&InstallKind::LinuxPortable { dir: "/x".into(), whole: true }, archive, staging).contains("--strip-components=1"));
     assert!(manual_command(&InstallKind::MacApp { bundle: "/Applications/Shale.app".into() }, archive, staging).starts_with("open "));
     assert!(manual_command(&InstallKind::Windows { dir: "C:/s".into() }, archive, staging).contains("unpack"));
@@ -383,7 +431,7 @@ fn upd_012_a_package_managed_install_and_a_development_build_have_no_plan_and_no
     for k in [InstallKind::PackageManaged, InstallKind::Development] {
         assert!(plan(&k, Path::new("/s"), &[], Path::new("/m")).unwrap_err().contains("never replaced"));
         assert_eq!(relaunch_for(&k), None);
-        assert!(apply(&k, &Staged { version: "1".into(), dir: "/s".into(), archive: "/s/a".into() }, &AtomicBool::new(false)).is_err());
+        assert!(apply(&k, &Staged { version: "1".into(), dir: "/s".into(), archive: "/s/a".into(), sha256: String::new() }, &AtomicBool::new(false)).is_err());
     }
 }
 
@@ -757,29 +805,73 @@ fn upd_003_a_failed_request_is_an_error_in_words() {
 
 #[cfg(unix)]
 #[test]
-fn upd_017_a_windows_zip_replaces_the_program_keeps_shale_exe_old_and_replaces_the_other_files() {
+fn upd_017_a_windows_zip_replaces_the_program_keeps_shale_exe_old_and_replaces_the_files_of_the_install_marker() {
     let d = temp("windows");
     std::fs::write(d.join("shale.exe"), b"old exe").unwrap();
     std::fs::write(d.join("README.md"), b"old readme").unwrap();
-    let archive = zip(&[z("shale/", b""), z("shale/shale.exe", b"new exe"), z("shale/README.md", b"new readme")]);
+    std::fs::write(d.join(MARKER), "README.md\n").unwrap();
+    let archive = zip(&[z("shale/", b""), z("shale/shale.exe", b"new exe"), z("shale/README.md", b"new readme"), z("shale/NEW.txt", b"new file")]);
     let (stage, archive_dir) = (temp("windows-stage"), temp("windows-archive"));
-    let staged = Staged { version: "9.9.9".into(), dir: stage.to_path_buf(), archive: archive_dir.join("shale-9.9.9-windows-x86_64.zip") };
-    std::fs::write(&staged.archive, archive).unwrap();
+    let staged = staged_for(&stage, &archive_dir.join("shale-9.9.9-windows-x86_64.zip"), &archive);
     let kind = InstallKind::Windows { dir: d.to_path_buf() };
     let installed = apply(&kind, &staged, &AtomicBool::new(false)).unwrap();
     assert_eq!(std::fs::read(d.join("shale.exe")).unwrap(), b"new exe");
     assert_eq!(std::fs::read(d.join("shale.exe.old")).unwrap(), b"old exe");
-    assert_eq!(std::fs::read(d.join("README.md")).unwrap(), b"new readme");
+    assert_eq!(std::fs::read(d.join("README.md")).unwrap(), b"new readme", "a file of the marker is replaced");
+    assert_eq!(std::fs::read(d.join("NEW.txt")).unwrap(), b"new file", "a file that is not there yet is added");
+    assert_eq!(std::fs::read_to_string(d.join(MARKER)).unwrap(), "NEW.txt\nREADME.md\nshale.exe\n");
     assert_eq!(installed.relaunch.program, d.join("shale.exe"));
     // the next start removes the leftover
     remove_leftovers(&kind, &d.join("shale.exe"));
     assert!(!d.join("shale.exe.old").exists());
     // a zip without the program is refused and changes nothing
     let stage_bad = temp("windows-stage-bad");
-    let bad = Staged { archive: staged.archive.with_file_name("bad.zip"), dir: stage_bad.to_path_buf(), ..staged };
-    std::fs::write(&bad.archive, zip(&[z("shale/README.md", b"x")])).unwrap();
+    let bad = staged_for(&stage_bad, &staged.archive.with_file_name("bad.zip"), &zip(&[z("shale/README.md", b"x")]));
     assert!(apply(&kind, &bad, &AtomicBool::new(false)).unwrap_err().contains("has no shale.exe"));
     assert_eq!(std::fs::read(d.join("shale.exe")).unwrap(), b"new exe");
+}
+
+/// A [`Staged`] whose archive `bytes` are written to `archive` and whose digest is right.
+fn staged_for(stage: &Path, archive: &Path, bytes: &[u8]) -> Staged {
+    std::fs::write(archive, bytes).unwrap();
+    Staged { version: "9.9.9".into(), dir: stage.to_path_buf(), archive: archive.to_path_buf(), sha256: crate::pdf::tex::archive::sha256_hex(bytes) }
+}
+
+// spec: UPD-028
+#[cfg(unix)]
+#[test]
+fn upd_028_a_bare_program_in_a_folder_of_others_leaves_every_file_and_folder_it_did_not_put_there() {
+    let d = temp("windows-foreign");
+    std::fs::write(d.join("shale.exe"), b"old exe").unwrap();
+    std::fs::write(d.join("README.md"), b"the person's own readme").unwrap();
+    std::fs::create_dir_all(d.join("docs")).unwrap();
+    std::fs::write(d.join("docs/mine.txt"), b"mine").unwrap();
+    let archive = zip(&[z("shale/", b""), z("shale/shale.exe", b"new exe"), z("shale/README.md", b"new readme"), z("shale/docs/", b""), z("shale/docs/guide.txt", b"guide"), z("shale/assets/", b""), z("shale/assets/a.txt", b"a")]);
+    let (stage, archive_dir) = (temp("windows-foreign-stage"), temp("windows-foreign-archive"));
+    let staged = staged_for(&stage, &archive_dir.join("shale-9.9.9-windows-x86_64.zip"), &archive);
+    let kind = InstallKind::Windows { dir: d.to_path_buf() };
+    apply(&kind, &staged, &AtomicBool::new(false)).unwrap();
+    assert_eq!(std::fs::read(d.join("shale.exe")).unwrap(), b"new exe");
+    assert_eq!(std::fs::read(d.join("README.md")).unwrap(), b"the person's own readme", "a file next to the program is not overwritten");
+    assert_eq!(std::fs::read(d.join("docs/mine.txt")).unwrap(), b"mine", "a folder next to the program is not removed");
+    assert!(!d.join("docs/guide.txt").exists());
+    assert_eq!(std::fs::read(d.join("assets/a.txt")).unwrap(), b"a", "a folder that is not there yet is added");
+    let marker = std::fs::read_to_string(d.join(MARKER)).unwrap();
+    assert!(marker.lines().any(|l| l == "assets") && marker.lines().any(|l| l == "shale.exe") && !marker.lines().any(|l| l == "docs" || l == "README.md"), "{marker}");
+}
+
+// spec: UPD-027
+#[cfg(unix)]
+#[test]
+fn upd_027_a_staged_file_that_changed_since_it_was_checked_is_not_installed() {
+    let d = temp("changed-since");
+    std::fs::write(d.join("shale.exe"), b"old exe").unwrap();
+    let (stage, archive_dir) = (temp("changed-stage"), temp("changed-archive"));
+    let staged = staged_for(&stage, &archive_dir.join("shale-9.9.9-windows-x86_64.zip"), &zip(&[z("shale/shale.exe", b"new exe")]));
+    std::fs::write(&staged.archive, zip(&[z("shale/shale.exe", b"swapped")])).unwrap();
+    let e = apply(&InstallKind::Windows { dir: d.to_path_buf() }, &staged, &AtomicBool::new(false)).unwrap_err();
+    assert!(e.contains("changed after it was checked"), "{e}");
+    assert_eq!(std::fs::read(d.join("shale.exe")).unwrap(), b"old exe");
 }
 
 // ---------------------------------------------------------------- the settings
@@ -865,7 +957,7 @@ pub(crate) fn fake(latest: Option<&str>) -> (Backend, Counts) {
             c2.fetches.fetch_add(1, Ordering::SeqCst);
             match c2.fetch_error.lock().unwrap().clone() {
                 Some(e) => Err(e),
-                None => Ok(Staged { version: r.version.clone(), dir: "/stage".into(), archive: format!("/stage/shale-{}.tar.gz", r.version).into() }),
+                None => Ok(Staged { version: r.version.clone(), dir: "/stage".into(), archive: format!("/stage/shale-{}.tar.gz", r.version).into(), sha256: String::new() }),
             }
         }),
         install: Arc::new(move |kind, staged, _| {
@@ -1305,10 +1397,10 @@ fn upd_015_without_write_access_install_downloads_and_gives_the_command() {
     pump(&mut st, &mut c, |s| matches!(s.phase, Phase::Ready(_)));
     assert_eq!((Counts::n(&counts.fetches), Counts::n(&counts.installs)), (1, 0), "downloaded, never installed");
     let n = st.notice(&c).unwrap();
-    assert!(n.text.contains("/usr/local/bin cannot be written") && n.text.contains("sudo sh") && n.text.contains("install.sh") && n.text.contains("--prefix \"/usr/local\""), "{}", n.text);
+    assert!(n.text.contains("/usr/local/bin cannot be written") && n.text.contains("sudo sh") && n.text.contains("install.sh") && n.text.contains("--prefix '/usr/local'"), "{}", n.text);
     assert_eq!(n.buttons.iter().map(|(l, _)| *l).collect::<Vec<_>>(), ["Copy the command", "Dismiss"]);
     match &n.buttons[0].1 {
-        ui::Press::Copy(cmd) => assert!(cmd.starts_with("tar -xzf ") && cmd.contains("sudo sh"), "{cmd}"),
+        ui::Press::Copy(cmd) => assert!(cmd.contains("sudo tar -xzf ") && cmd.contains("sudo sh"), "{cmd}"),
         p => panic!("{p:?}"),
     }
     st.act(&egui::Context::default(), &mut c, Action::Dismiss);
@@ -1423,9 +1515,22 @@ fn upd_010_the_state_installs_a_portable_folder_from_the_pretend_github_in_insta
 
 #[cfg(unix)]
 #[test]
-fn upd_006_the_downloads_are_in_the_cache_folder_of_shale() {
+fn upd_006_the_downloads_are_in_a_folder_of_the_person_below_the_data_folder_of_shale() {
     let root = staging_root();
-    assert!(root.ends_with("shale/updates"), "{}", root.display());
+    assert!(root.ends_with("shale/updates") && root.starts_with(crate::userdirs::data_dir().unwrap()), "{}", root.display());
+    // with no folder of its own there is no fallback to a shared one
+    let github = FakeGithub::start();
+    github.publish("9.9.9", &[("shale-9.9.9-linux-x86_64.tar.gz", tarball(NEW_PROGRAM))], false);
+    let release = release("9.9.9", "linux", "x86_64");
+    let e = stage(&Source::pretend(&github.base()), &release, "linux", "x86_64", Path::new(""), &AtomicBool::new(false)).unwrap_err();
+    assert!(e.contains("no folder of your own"), "{e}");
+    // the folder that is made is the person's alone
+    let d = temp("private-staging");
+    let (backend, release) = get_latest(&github, &d.join("a/b"));
+    let staged = (backend.fetch)(&release, &AtomicBool::new(false)).unwrap();
+    use std::os::unix::fs::PermissionsExt;
+    assert_eq!(std::fs::metadata(&staged.dir).unwrap().permissions().mode() & 0o777, 0o700);
+    assert_eq!(std::fs::metadata(d.join("a/b")).unwrap().permissions().mode() & 0o777, 0o700);
 }
 
 // ---------------------------------------------------------------- the dataflow diagrams (DEV-032)

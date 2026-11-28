@@ -177,18 +177,25 @@ pub fn describe(kind: &InstallKind) -> String {
     }
 }
 
+/// A path as one word for a Unix shell: in single quotes, so that `$`, backticks and `"` in it mean nothing.
+fn shell_word(p: &Path) -> String {
+    format!("'{}'", p.display().to_string().replace('\'', "'\\''"))
+}
+
 /// What the person can run to install the downloaded `archive` themselves (the folder cannot be written).
+/// Nothing is run as root from a file that the person can write: for a system-wide prefix the
+/// archive is unpacked by root into a folder that root makes, and `install.sh` runs from there (UPD-029).
 pub fn manual_command(kind: &InstallKind, archive: &Path, staging: &Path) -> String {
     let q = |p: &Path| format!("\"{}\"", p.display());
     match kind {
-        InstallKind::LinuxInstalled { prefix, user_default } => {
-            let prefix_arg = if *user_default { String::new() } else { format!(" --prefix {}", q(prefix)) };
-            // root only for a --prefix install: sudo without --prefix would install into root's home
-            let sudo = if *user_default { "" } else { "sudo " };
-            format!("tar -xzf {} -C {} && {sudo}sh {}{prefix_arg}", q(archive), q(staging), q(&staging.join("shale").join("install.sh")))
+        InstallKind::LinuxInstalled { user_default: true, .. } => {
+            format!("tar -xzf {} -C {} && sh {}", shell_word(archive), shell_word(staging), shell_word(&staging.join("shale").join("install.sh")))
         }
-        InstallKind::LinuxPortable { dir, .. } => format!("tar -xzf {} -C {} --strip-components=1", q(archive), q(dir)),
-        InstallKind::MacApp { .. } => format!("open {}   (then drag Shale.app to the Applications folder)", q(archive)),
+        InstallKind::LinuxInstalled { prefix, user_default: false } => {
+            format!("d=\"$(sudo mktemp -d)\" && sudo tar -xzf {} -C \"$d\" && sudo sh \"$d/shale/install.sh\" --prefix {}", shell_word(archive), shell_word(prefix))
+        }
+        InstallKind::LinuxPortable { dir, .. } => format!("tar -xzf {} -C {} --strip-components=1", shell_word(archive), shell_word(dir)),
+        InstallKind::MacApp { .. } => format!("open {}   (then drag Shale.app to the Applications folder)", shell_word(archive)),
         InstallKind::Windows { dir } => format!("unpack {} into {} (after closing Shale)", q(archive), q(dir)),
         InstallKind::PackageManaged | InstallKind::Development => String::new(),
     }

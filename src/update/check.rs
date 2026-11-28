@@ -52,14 +52,37 @@ impl Source {
         format!("{}/repos/{REPOSITORY}/releases/latest", self.api)
     }
 
-    /// Whether a download address of a release may be used: on GitHub only the release files of
-    /// the repository (https); a pretend server in a test may hand out its own.
+    /// Whether a download address of a release may be used: on GitHub only a file of a release of
+    /// the repository (https, `<tag>/<file>` below the release folder, each a plain name, so no
+    /// `..`, no encoded or odd characters); a pretend server in a test may hand out its own.
     pub fn accepts(&self, url: &str) -> bool {
-        if self.allow_http {
-            return url.starts_with("http://127.0.0.1:") || url.starts_with("https://");
+        if url.chars().any(|c| c.is_whitespace() || c.is_control() || matches!(c, '\\' | '%' | '?' | '#')) {
+            return false;
         }
-        url.starts_with(&format!("https://github.com/{REPOSITORY}/releases/download/")) && !url.chars().any(|c| c.is_whitespace() || c.is_control())
+        if self.allow_http {
+            let Some(rest) = url.strip_prefix("http://127.0.0.1:").or_else(|| url.strip_prefix("https://")) else { return false };
+            return rest.split('/').skip(1).all(|seg| seg != "." && seg != "..");
+        }
+        match url.strip_prefix(&format!("https://github.com/{REPOSITORY}/releases/download/")) {
+            Some(rest) => {
+                let parts: Vec<&str> = rest.split('/').collect();
+                parts.len() == 2 && parts.iter().all(|p| safe_name(p))
+            }
+            None => false,
+        }
     }
+}
+
+/// Whether `name` is one plain file name: the characters of a release file (letters, digits,
+/// `.`, `_`, `-`, `+`) and exactly one normal path component, so it can be put after a folder
+/// without leaving it (UPD-026).
+pub fn safe_name(name: &str) -> bool {
+    use std::path::Component;
+    if name.is_empty() || !name.bytes().all(|b| b.is_ascii_alphanumeric() || matches!(b, b'.' | b'_' | b'-' | b'+')) {
+        return false;
+    }
+    let mut parts = Path::new(name).components();
+    matches!((parts.next(), parts.next()), (Some(Component::Normal(n)), None) if n == std::ffi::OsStr::new(name))
 }
 
 // ---------------------------------------------------------------- versions
@@ -100,8 +123,15 @@ impl Version {
     pub fn parse(text: &str) -> Option<Version> {
         let text = text.trim();
         let text = text.strip_prefix('v').unwrap_or(text);
-        // build metadata does not count
-        let text = text.split('+').next()?;
+        // build metadata does not count in the order, but it must be a semantic version's (dot-separated
+        // identifiers of letters, digits and `-`): the text becomes part of a file name (UPD-026)
+        let (text, meta) = match text.split_once('+') {
+            Some((t, m)) => (t, Some(m)),
+            None => (text, None),
+        };
+        if meta.is_some_and(|m| m.split('.').any(|id| id.is_empty() || !id.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-'))) {
+            return None;
+        }
         let (core, pre) = match text.split_once('-') {
             Some((c, p)) => (c, Some(p)),
             None => (text, None),
@@ -210,6 +240,9 @@ pub fn parse_release(json: &str) -> Result<Option<Release>, String> {
         return Ok(None);
     }
     let version = raw.tag_name.trim().trim_start_matches('v').to_string();
+    if !safe_name(&version) {
+        return Ok(None);
+    }
     let notes: String = raw.body.unwrap_or_default().chars().take(MAX_NOTES).collect();
     let assets = raw.assets.into_iter().map(|a| Asset { name: a.name, url: a.browser_download_url, size: a.size }).collect();
     Ok(Some(Release { version, notes, assets }))
@@ -277,8 +310,9 @@ pub fn parse_checksum(text: &str, name: &str) -> Result<String, String> {
 /// The newest release as GitHub tells it (`None`: nothing that may be offered).
 pub fn fetch_latest(source: &Source, cancel: &AtomicBool) -> Result<Option<Release>, String> {
     let _flow = tracing::info_span!("flow.update_check", peer = "app").entered();
-    let dir = std::env::temp_dir().join(format!("shale-update-{}-{}", std::process::id(), std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_nanos()).unwrap_or(0)));
-    std::fs::create_dir_all(&dir).map_err(|e| format!("no temporary folder ({e})"))?;
+    let dir = crate::userdirs::temp_dir().join(format!("shale-update-{}-{}", std::process::id(), std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_nanos()).unwrap_or(0)));
+    // a new folder of the person alone, never one that already exists
+    crate::fsutil::create_private_dir_new(&dir).map_err(|e| format!("no temporary folder ({e})"))?;
     let file = dir.join("latest.json");
     let url = source.latest_url();
     let request = Request { url: &url, max_bytes: MAX_API, timeout: Duration::from_secs(60), allow_http: source.allow_http, headers: &["Accept: application/vnd.github+json", "X-GitHub-Api-Version: 2022-11-28"] };
@@ -291,55 +325,38 @@ pub fn fetch_latest(source: &Source, cancel: &AtomicBool) -> Result<Option<Relea
 
 // ---------------------------------------------------------------- the download
 
-/// A release file that was downloaded and whose checksum matched.
+/// A release file that was downloaded and whose checksum and signature matched.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Staged {
     pub version: String,
     /// The folder of this version in the staging area.
     pub dir: PathBuf,
     pub archive: PathBuf,
+    /// The SHA-256 of the bytes that were verified; the install checks the file against it again (UPD-027).
+    pub sha256: String,
 }
 
-/// Where the downloads of updates are kept: `<cache>/shale/updates`.
+/// Where the downloads of updates are kept: `<data>/shale/updates`, a folder of the person alone
+/// (UPD-006). Empty when the system names no data folder: there is no fallback to a shared
+/// temporary folder, and [`stage`] refuses an empty one.
 pub fn staging_root() -> PathBuf {
-    crate::userdirs::cache_dir().unwrap_or_else(std::env::temp_dir).join("shale").join("updates")
+    crate::userdirs::data_dir().map(|d| d.join("shale").join("updates")).unwrap_or_default()
 }
 
-/// Whether `archive` has the SHA-256 that `sum_file` names for `name`; a file that does not is deleted.
-pub fn verify(archive: &Path, sum_file: &Path, name: &str) -> Result<(), String> {
-    let expected = crate::fsutil::read_to_string(sum_file).map_err(|e| format!("the checksum file could not be read ({e})")).and_then(|t| parse_checksum(&t, name));
-    let bytes = crate::fsutil::read(archive).map_err(|e| format!("the download could not be read ({e})"));
-    let result = match (expected, bytes) {
-        (Ok(want), Ok(bytes)) => {
-            let got = sha256_hex(&bytes);
-            if got == want {
-                Ok(())
-            } else {
-                Err(format!("{name} is damaged: its SHA-256 is {got}, the release says {want}. It was deleted and nothing was installed."))
-            }
-        }
-        (Err(e), _) | (_, Err(e)) => Err(format!("{e}. Nothing was installed.")),
-    };
-    if result.is_err() {
-        let _ = std::fs::remove_file(archive);
-        let _ = std::fs::remove_file(sum_file);
+/// The checksum of `name` in the text of its `.sha256` file against `bytes`; the digest on success.
+pub(super) fn verify_bytes(bytes: &[u8], sum_text: &str, name: &str) -> Result<String, String> {
+    let want = parse_checksum(sum_text, name).map_err(|e| format!("{e}. Nothing was installed."))?;
+    let got = sha256_hex(bytes);
+    if got == want {
+        Ok(got)
+    } else {
+        Err(format!("{name} is damaged: its SHA-256 is {got}, the release says {want}. It was deleted and nothing was installed."))
     }
-    result
 }
 
-/// Whether `sig_file` is the signature of `archive` by the owner of `signer`, in the namespace of
-/// the file `name`; nothing is deleted.
-pub fn check_signature(archive: &Path, sig_file: &Path, name: &str, signer: &[u8; 32]) -> Result<(), String> {
-    let text = crate::fsutil::read_to_string(sig_file).map_err(|e| format!("the signature file could not be read ({e})"))?;
-    sshsig::verify_file(archive, &text, signer, &sshsig::namespace(name))
-}
-
-/// [`check_signature`] for a download that was just made: one that fails is deleted with its
-/// signature file, and the error says so.
-pub fn verify_signature(archive: &Path, sig_file: &Path, name: &str, signer: &[u8; 32]) -> Result<(), String> {
-    check_signature(archive, sig_file, name, signer).map_err(|e| {
-        let _ = std::fs::remove_file(archive);
-        let _ = std::fs::remove_file(sig_file);
+/// Whether `sig_text` is the signature of `bytes` by the owner of `signer`, in the namespace of the file `name`.
+fn verify_signature(bytes: &[u8], sig_text: &str, name: &str, signer: &[u8; 32]) -> Result<(), String> {
+    sshsig::verify_bytes(bytes, sig_text, signer, &sshsig::namespace(name)).map_err(|e| {
         format!(
             "{name} is not signed by the owner of Shale's release key: {e}. It was deleted and nothing was installed. Do not use this file; tell the owner of Shale, and download the release by hand from {} only if you trust it.",
             releases_page()
@@ -348,9 +365,17 @@ pub fn verify_signature(archive: &Path, sig_file: &Path, name: &str, signer: &[u
 }
 
 /// Download the file of `release` for this system, its checksum and its signature into
-/// `<root>/<version>/` and verify both. A file that is already there and passes is not downloaded again.
+/// `<root>/<version>/` and verify both, on the one buffer that was read from the disk. A file that
+/// is already there and passes is not downloaded again. On any error the folder of this version
+/// is removed.
 pub fn stage(source: &Source, release: &Release, os: &str, arch: &str, root: &Path, cancel: &AtomicBool) -> Result<Staged, String> {
     let _flow = tracing::info_span!("flow.update_download", peer = "app").entered();
+    if root.as_os_str().is_empty() {
+        return Err("there is no folder of your own for the download of an update".into());
+    }
+    if !safe_name(&release.version) {
+        return Err(format!("the release names the version {:?}, which is not a version: refused", release.version));
+    }
     let (file, sum, sig) = asset_for(release, os, arch)?;
     for a in [file, sum, sig] {
         if !source.accepts(&a.url) {
@@ -358,29 +383,40 @@ pub fn stage(source: &Source, release: &Release, os: &str, arch: &str, root: &Pa
         }
     }
     let dir = tracing::info_span!("flow.update_download.prepare", peer = "disk").in_scope(|| {
+        crate::fsutil::ensure_private_dir(root).map_err(|e| format!("{} could not be made ({e})", root.display()))?;
         clear_other_versions(root, &release.version);
         let dir = root.join(&release.version);
-        std::fs::create_dir_all(&dir).map(|()| dir.clone()).map_err(|e| format!("{} could not be made ({e})", dir.display()))
+        crate::fsutil::ensure_private_dir(&dir).map(|()| dir.clone()).map_err(|e| format!("{} could not be made ({e})", dir.display()))
     })?;
+    let staged = stage_in(source, (file, sum, sig), &dir, &release.version, cancel);
+    if staged.is_err() {
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+    staged
+}
+
+fn stage_in(source: &Source, (file, sum, sig): (&Asset, &Asset, &Asset), dir: &Path, version: &str, cancel: &AtomicBool) -> Result<Staged, String> {
     let (archive, sum_file, sig_file) = (dir.join(&file.name), dir.join(&sum.name), dir.join(&sig.name));
     let get = |a: &Asset, to: &Path, max: u64, secs: u64| download::to_file(cancel, &Request { url: &a.url, max_bytes: max, timeout: Duration::from_secs(secs), allow_http: source.allow_http, headers: &[] }, to);
     // the checksum and the signature are always fetched anew: a download that was kept is checked against the current ones
     tracing::info_span!("flow.update_download.checksum_download", peer = "github").in_scope(|| get(sum, &sum_file, MAX_SUM, 120))?;
     tracing::info_span!("flow.update_download.signature_download", peer = "github").in_scope(|| get(sig, &sig_file, MAX_SIG, 120))?;
-    let kept = archive.is_file() && verify_quiet(&archive, &sum_file, &file.name) && check_signature(&archive, &sig_file, &file.name, &source.signer).is_ok();
-    if !kept {
-        let _ = std::fs::remove_file(&archive);
-        tracing::info_span!("flow.update_download.archive_download", peer = "github").in_scope(|| get(file, &archive, MAX_ASSET, 30 * 60))?;
-        tracing::info_span!("flow.update_download.verify", peer = "disk").in_scope(|| verify(&archive, &sum_file, &file.name))?;
-        tracing::info_span!("flow.update_download.verify_signature", peer = "disk").in_scope(|| verify_signature(&archive, &sig_file, &file.name, &source.signer))?;
-    }
-    Ok(Staged { version: release.version.clone(), dir, archive })
-}
-
-/// [`verify`] for a file that may legitimately not match (a leftover): nothing is deleted.
-fn verify_quiet(archive: &Path, sum_file: &Path, name: &str) -> bool {
-    let (Ok(text), Ok(bytes)) = (crate::fsutil::read_to_string(sum_file), crate::fsutil::read(archive)) else { return false };
-    parse_checksum(&text, name).is_ok_and(|want| want == sha256_hex(&bytes))
+    let sum_text = crate::fsutil::read_to_string(&sum_file).map_err(|e| format!("the checksum file could not be read ({e}). Nothing was installed."))?;
+    let sig_text = crate::fsutil::read_to_string(&sig_file).map_err(|e| format!("the signature file could not be read ({e}). Nothing was installed."))?;
+    let check = |bytes: &[u8]| verify_bytes(bytes, &sum_text, &file.name).and_then(|digest| verify_signature(bytes, &sig_text, &file.name, &source.signer).map(|()| digest));
+    let kept = if archive.is_file() { crate::fsutil::read(&archive).ok().and_then(|bytes| check(&bytes).ok()) } else { None };
+    let sha256 = match kept {
+        Some(digest) => digest,
+        None => {
+            let _ = std::fs::remove_file(&archive);
+            tracing::info_span!("flow.update_download.archive_download", peer = "github").in_scope(|| get(file, &archive, MAX_ASSET, 30 * 60))?;
+            let bytes = crate::fsutil::read(&archive).map_err(|e| format!("the download could not be read ({e}). Nothing was installed."))?;
+            tracing::info_span!("flow.update_download.verify", peer = "disk").in_scope(|| verify_bytes(&bytes, &sum_text, &file.name))?;
+            tracing::info_span!("flow.update_download.verify_signature", peer = "disk").in_scope(|| verify_signature(&bytes, &sig_text, &file.name, &source.signer))?;
+            sha256_hex(&bytes)
+        }
+    };
+    Ok(Staged { version: version.to_string(), dir: dir.to_path_buf(), archive, sha256 })
 }
 
 /// The folders of other versions in the staging area, which an update that went through can remove.
