@@ -103,6 +103,8 @@ pub struct ArchiveState {
     pub files: super::files::Files,
     /// the settings of the files (on, megabytes) the archive looked at last: a change looks at every room again
     pub files_cfg: Option<(bool, u32)>,
+    /// what the archive asks of the sources to follow the server, and what they answered (CHAT-438)
+    pub follow: super::follow::Follow,
 }
 
 /// What a request needs to be written.

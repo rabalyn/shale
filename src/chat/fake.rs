@@ -275,6 +275,8 @@ impl FakeData {
                     TimelineDiff::Set { index: len + 1, item: TimelineItem::Event(Box::new(reacted)) },
                 ],
             },
+            // the sync tells of an edit of the new message too: the archive asks the source for it (CHAT-438)
+            ChatUpdate::ArchiveTouched { room: id.room.clone(), events: vec![new.event_id.clone()] },
         ]
     }
 
@@ -402,6 +404,8 @@ impl FakeSource {
                         };
                         send(ChatUpdate::ArchiveFile { key, result });
                     }
+                    // the made-up server has no edits and no keys that come later: nothing to report
+                    ChatCommand::ArchiveRefresh { room, .. } | ChatCommand::ArchiveCatchUp { room, .. } => send(ChatUpdate::ArchiveEvents { room, events: vec![], failed: vec![] }),
                 }
             }
         });
@@ -456,6 +460,8 @@ fn trust_answer(cmd: TrustCmd, account: &mut AccountInfo) -> Vec<ChatUpdate> {
                     restoring,
                     ChatUpdate::Trust(TrustUpdate::Recover(Recover::Done)),
                     ChatUpdate::Account(account.clone()),
+                    // the keys of the backup came down: the archive reads what it could not before (CHAT-439)
+                    ChatUpdate::KeysArrived { rooms: vec![DEV.into()] },
                 ]
             } else {
                 vec![ChatUpdate::Trust(TrustUpdate::Recover(Recover::Failed("This is not the recovery key or passphrase of this account. Nothing was changed.".into())))]
@@ -716,19 +722,33 @@ mod tests {
             ChatCommand::OpenThread { room: DEV.into(), root: THREAD_ROOT.into() },
             ChatCommand::Paginate(id.clone()),
             ChatCommand::FetchMedia(MediaKey("mxc://demo.test/report".into())),
+            ChatCommand::ArchiveRefresh { room: DEV.into(), events: vec![] },
             ChatCommand::CloseTimeline(id),
         ];
         // (an exhaustive match: a command that sends something has to be added here and noticed)
         for c in &reads {
             match c {
-                ChatCommand::OpenRoom { .. } | ChatCommand::OpenThread { .. } | ChatCommand::CloseTimeline(_) | ChatCommand::Paginate(_) | ChatCommand::FetchMedia(_) | ChatCommand::ArchiveFile(_) => {}
+                ChatCommand::OpenRoom { .. }
+                | ChatCommand::OpenThread { .. }
+                | ChatCommand::CloseTimeline(_)
+                | ChatCommand::Paginate(_)
+                | ChatCommand::FetchMedia(_)
+                | ChatCommand::ArchiveFile(_)
+                | ChatCommand::ArchiveRefresh { .. }
+                | ChatCommand::ArchiveCatchUp { .. } => {}
                 // the one command that is more than a read: verification and the recovery key (CHAT-300), tested on its own
                 ChatCommand::Trust(_) => unreachable!("not in the list of reads"),
             }
             s.command(c.clone());
         }
         let got = collect(&mut s, |g| g.iter().filter(|u| matches!(u, ChatUpdate::Media { .. })).count() == 1);
-        assert!(got.iter().all(|u| matches!(u, ChatUpdate::Account(_) | ChatUpdate::Rooms(_) | ChatUpdate::Timeline { .. } | ChatUpdate::Pagination { .. } | ChatUpdate::Media { .. })), "{got:?}");
+        assert!(
+            got.iter().all(|u| matches!(
+                u,
+                ChatUpdate::Account(_) | ChatUpdate::Rooms(_) | ChatUpdate::Timeline { .. } | ChatUpdate::Pagination { .. } | ChatUpdate::Media { .. } | ChatUpdate::ArchiveEvents { .. } | ChatUpdate::ArchiveTouched { .. }
+            )),
+            "{got:?}"
+        );
     }
 
     // spec: CHAT-300, CHAT-301, CHAT-302, CHAT-305, CHAT-306, CHAT-323

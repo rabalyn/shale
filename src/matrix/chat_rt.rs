@@ -67,6 +67,8 @@ pub(super) struct ChatRt {
     /// the verification that is going on (CHAT-302), and the handler that hears the requests of other devices (CHAT-303)
     pub(super) flow: Mutex<super::chat_trust::Flow>,
     handler: Mutex<Option<EventHandlerHandle>>,
+    /// the handlers that tell of edits and deletions (CHAT-438)
+    follow: Mutex<Vec<EventHandlerHandle>>,
 }
 
 pub(super) fn lock<T>(m: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
@@ -188,6 +190,7 @@ impl ChatRt {
             tasks: Mutex::new(vec![]),
             flow: Mutex::new(Default::default()),
             handler: Mutex::new(None),
+            follow: Mutex::new(vec![]),
         });
         rt.publish_info(|_| {});
         // another device of the account asks to verify this one (CHAT-303); the handler does not keep the chat alive
@@ -201,7 +204,8 @@ impl ChatRt {
             }
         });
         *lock(&rt.handler) = Some(handle);
-        let tasks = vec![Task(tokio::spawn(rt.clone().watch_sync())), Task(tokio::spawn(rt.clone().watch_trust())), Task(tokio::spawn(rt.clone().watch_rooms()))];
+        *lock(&rt.follow) = rt.follow_sync();
+        let tasks = vec![Task(tokio::spawn(rt.clone().watch_sync())), Task(tokio::spawn(rt.clone().watch_trust())), Task(tokio::spawn(rt.clone().watch_rooms())), Task(tokio::spawn(rt.clone().watch_keys()))];
         *lock(&rt.tasks) = tasks;
         rt.sync.start().await;
         Ok(rt)
@@ -223,6 +227,9 @@ impl ChatRt {
 
     async fn stop(&self) {
         if let Some(handle) = lock(&self.handler).take() {
+            self.client.remove_event_handler(handle);
+        }
+        for handle in std::mem::take(&mut *lock(&self.follow)) {
             self.client.remove_event_handler(handle);
         }
         *lock(&self.flow) = Default::default();
@@ -342,6 +349,12 @@ impl ChatRt {
             ChatCommand::ArchiveFile(key) => {
                 tokio::spawn(async move { rt.fetch_for_archive(key).await });
             }
+            ChatCommand::ArchiveRefresh { room, events } => {
+                tokio::spawn(async move { rt.archive_refresh(room, events).await });
+            }
+            ChatCommand::ArchiveCatchUp { room, anchors, limit } => {
+                tokio::spawn(async move { rt.archive_catch_up(room, anchors, limit).await });
+            }
             ChatCommand::Trust(cmd) => rt.trust_command(cmd),
         }
     }
@@ -448,7 +461,13 @@ mod tests {
     // spec: CHAT-100, CHAT-150
     #[test]
     fn the_chat_calls_nothing_that_writes_to_a_room_and_keeps_the_read_receipts_off() {
-        let files = [("chat_rt.rs", include_str!("chat_rt.rs")), ("chat_sdk.rs", include_str!("chat_sdk.rs")), ("chat_map.rs", include_str!("chat_map.rs")), ("backend.rs", include_str!("backend.rs"))];
+        let files = [
+            ("chat_rt.rs", include_str!("chat_rt.rs")),
+            ("chat_sdk.rs", include_str!("chat_sdk.rs")),
+            ("chat_map.rs", include_str!("chat_map.rs")),
+            ("chat_follow.rs", include_str!("chat_follow.rs")),
+            ("backend.rs", include_str!("backend.rs")),
+        ];
         // what sends something a person did: a message, a reaction, a receipt, a typing notice, a room change
         let writes = [
             "send_single_receipt",

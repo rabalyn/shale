@@ -143,6 +143,15 @@ already written stay. Nothing is written before the consent.
   per month: `Chat/<account>/<room>/2026-11/<room> 2026-11-27.md`, written as messages arrive, starting with
   this month. A later edit, deletion or reaction changes the message in its note. **Stop** in Settings →
   Matrix ends it.
+  - **The archive follows the server.** An edit or a deletion of an archived message reaches its note **whatever
+    its age**, also when the room is not open: the edited text replaces the old one in place (reactions, the
+    quote of a reply and a saved file stay), a deleted message becomes *Message deleted*. A message that could not
+    be decrypted when it was archived is written as a warning and its event id is listed in the note's
+    properties (`undecrypted-ids`); when the keys arrive (recovery key, key backup, verification) the text is
+    written in its place and the id leaves the list. Edits made while Shale was closed are found when it
+    starts, for the latest 300 events of each archived room. Every rewrite is a normal save, so the
+    [[File history]] keeps the earlier text, also of a deleted message (a later version will remove deleted
+    text from the history too).
   - The name of a note has the room's name, so a link `[[Development 2026-11-27]]` (or its completion) goes to
     the right room; two rooms that share a name are told apart by a short code, `Development (3f9a) 2026-11-27`.
   - Each day's note has a line at the top and at the bottom that links the days of the room before and after

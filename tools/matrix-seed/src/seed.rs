@@ -21,20 +21,20 @@ use crate::envfile::Env;
 use crate::manifest::{Manifest, RoomEntry, UserEntry};
 use crate::mas::Mas;
 
-const ALICE: &str = "alice";
-const BOB: &str = "bob";
+pub const ALICE: &str = "alice";
+pub const BOB: &str = "bob";
 const CAROL: &str = "carol";
 pub const DEVICES: [(&str, &str); 3] = [(ALICE, "SEEDALICE"), (BOB, "SEEDBOB"), (CAROL, "SEEDCAROL")];
 const TMP_DEVICE: &str = "SEEDALICETMP";
 const LARGE_FILE_BYTES: usize = 20 * 1024 * 1024;
 
-struct Who {
-    name: &'static str,
-    opened: Opened,
+pub struct Who {
+    pub name: &'static str,
+    pub opened: Opened,
 }
 
 impl Who {
-    fn client(&self) -> &Client {
+    pub fn client(&self) -> &Client {
         &self.opened.client
     }
     fn user(&self) -> OwnedUserId {
@@ -50,7 +50,7 @@ async fn send(room: &Room, content: RoomMessageEventContent) -> Result<OwnedEven
     Ok(room.send(content).await?.response.event_id)
 }
 
-async fn new_room(who: &Who, name: &str, topic: &str, invite: &[&Who], preset: RoomPreset, is_direct: bool, space: bool) -> Result<Room> {
+pub async fn new_room(who: &Who, name: &str, topic: &str, invite: &[&Who], preset: RoomPreset, is_direct: bool, space: bool) -> Result<Room> {
     let mut request = CreateRoom::new();
     if !is_direct {
         request.name = Some(name.to_string());
@@ -70,7 +70,7 @@ async fn new_room(who: &Who, name: &str, topic: &str, invite: &[&Who], preset: R
     who.client().create_room(request).await.with_context(|| format!("cannot create room {name}"))
 }
 
-async fn join_all(room: &Room, others: &[&Who]) -> Result<Vec<Room>> {
+pub async fn join_all(room: &Room, others: &[&Who]) -> Result<Vec<Room>> {
     let mut rooms = Vec::new();
     for other in others {
         rooms.push(other.client().join_room_by_id(room.room_id()).await?);

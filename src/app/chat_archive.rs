@@ -8,6 +8,7 @@
 use super::ShaleApp;
 use crate::chat::archive::auto::{self, Room};
 use crate::chat::archive::files;
+use crate::chat::archive::follow;
 use crate::chat::archive::save::{self, Job};
 use crate::chat::archive::state::{self, Pending, Prompt, Request, Step, Then, What};
 use crate::chat::archive::{consent, NoteIo};
@@ -193,9 +194,39 @@ impl ShaleApp {
             self.chat.archive.dirty.extend(rooms.iter().map(|(account, room)| ChatRef { account: account.clone(), room: room.clone() }));
         }
         self.archive_sync(ctx);
+        self.archive_follow(ctx);
         self.archive_files(ctx, &rooms);
         self.archive_room_search();
         self.archive_menu_link();
+    }
+
+    /// The archive follows the server (CHAT-438…CHAT-441): what the sources answered (a text that could be read at last, an
+    /// edit, a deletion) is written into the blocks it belongs to, and what is still to be asked is sent to them. Both
+    /// through the window's way of writing a note (CHAT-411), nothing while a sync changes the files.
+    fn archive_follow(&mut self, ctx: &eframe::egui::Context) {
+        for e in self.cfg.chat_accounts.iter().filter(|e| !consent::given(e)) {
+            self.chat.archive.follow.forget(&e.id);
+        }
+        if self.vault.is_none() {
+            return;
+        }
+        if self.chat.archive.follow.has_answers() {
+            let Some(_tree) = self.hold_sync_tree() else { return ctx.request_repaint_after(AUTO_EVERY) };
+            for (account, events) in self.chat.archive.follow.take_answers() {
+                let (Some(entry), Some(vault)) = (self.cfg.chat_accounts.iter().find(|e| e.id == account).cloned(), self.vault.as_mut()) else { continue };
+                let mut io = AppIo { vault, notes: &mut self.notes, undo: &mut self.undo };
+                if let Err(e) = follow::apply(&mut io, &entry, &events) {
+                    self.toast(e);
+                }
+            }
+        }
+        if let Some(vault) = self.vault.as_mut() {
+            let io = AppIo { vault, notes: &mut self.notes, undo: &mut self.undo };
+            self.chat.pump_archive_follow(&io);
+        }
+        if self.chat.archive.follow.busy() {
+            ctx.request_repaint_after(AUTO_EVERY);
+        }
     }
 
     /// The message whose menu is open: whether it is archived, and the link to it (CHAT-437), for the menu's next frame.
