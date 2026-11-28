@@ -11,8 +11,10 @@
 #   2. downloads every file of the release that has a `.sha256` file (the three downloads and the
 #      two files of the user guide) with `gh release download`,
 #   3. checks each against its `.sha256` and against the build attestation of the release
-#      (`gh attestation verify`: built from this tag by this repository's workflow), so that
-#      only what the workflow built is signed (not what someone else uploaded),
+#      (`gh attestation verify`: built from this tag by this repository's workflow, and the commit
+#      the attestation names must be the commit of the tag in this checkout, FORGE-026), so that
+#      only what the workflow built from the tagged commit is signed (not what someone else
+#      uploaded, and not a build of another commit under the same tag name),
 #   4. signs each with `ssh-keygen -Y sign -n shale-release/<file name>` (SSHSIG), checks the
 #      signature with `ssh-keygen -Y verify`, and
 #   5. uploads the `<file>.sig` files to the release with `gh release upload`.
@@ -22,13 +24,15 @@
 # The key: $SHALE_SIGNING_KEY, default ~/.ssh/shale_github_signing (a passphrase is asked for by
 # ssh-keygen once per file; to be asked once, `ssh-add` the key and point SHALE_SIGNING_KEY at the
 # `.pub` file: ssh-keygen then signs through the agent). The built-in public key is
-# $SHALE_RELEASE_PUB, default src/update/release-signing.pub (tests use another).
+# $SHALE_RELEASE_PUB, default src/update/release-signing.pub (tests use another). The tag is read
+# from the git checkout of $SHALE_TAG_REPO (default: this one; fetch the tag from Forgejo first).
 set -eu
 
 REPO="rabalyn/shale"
 SRC="$(cd "$(dirname "$0")/.." && pwd)"
 KEY="${SHALE_SIGNING_KEY:-$HOME/.ssh/shale_github_signing}"
 BUILTIN_PUB="${SHALE_RELEASE_PUB:-$SRC/src/update/release-signing.pub}"
+TAG_REPO="${SHALE_TAG_REPO:-$SRC}"
 DRY=0
 RESIGN=0
 ATTEST=1
@@ -49,7 +53,7 @@ done
 case "$TAG" in v*) ;; *) TAG="v$TAG" ;; esac
 printf '%s\n' "$TAG" | grep -Eq '^v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$' || die "$TAG is not a release version (vX.Y.Z; a check tag has no release)"
 
-for tool in gh ssh-keygen; do
+for tool in gh ssh-keygen git jq; do
   command -v "$tool" >/dev/null 2>&1 || die "$tool is not installed"
 done
 [ -r "$KEY" ] || die "the signing key $KEY cannot be read (set SHALE_SIGNING_KEY)"
@@ -72,6 +76,11 @@ draft=$(gh release view "$TAG" -R "$REPO" --json isDraft -q .isDraft 2>/dev/null
 [ "$draft" = false ] || die "the release $TAG is a draft: run this again when it is published"
 gh release view "$TAG" -R "$REPO" --json assets -q '.assets[].name' > "$WORK/assets" || die "could not list the files of $TAG"
 
+# the commit the tag points at in this checkout: the attestation has to name exactly this commit
+if [ "$ATTEST" = 1 ]; then
+  TAG_COMMIT=$(git -C "$TAG_REPO" rev-parse -q --verify "refs/tags/$TAG^{commit}") || die "the tag $TAG is not in this checkout: fetch it from Forgejo first (git fetch origin tag $TAG)"
+fi
+
 # every file that has a checksum file
 FILES=$(sed -n 's/\.sha256$//p' "$WORK/assets")
 [ -n "$FILES" ] || die "the release $TAG has no .sha256 files: is the release complete?"
@@ -82,8 +91,9 @@ done
 # 2. and 3. download and check
 BUNDLE=""
 if [ "$ATTEST" = 1 ]; then
-  BUNDLE=$(grep -E '\.sigstore\.json$' "$WORK/assets" | head -n 1 || true)
-  [ -n "$BUNDLE" ] || die "the release $TAG has no build attestation (.sigstore.json); --no-attestation signs without checking it"
+  # the one the workflow names after the Linux download (BUILD-014), not whichever comes first
+  BUNDLE="shale-${TAG#v}-linux-x86_64.tar.gz.sigstore.json"
+  grep -qx "$BUNDLE" "$WORK/assets" || die "the release $TAG has no build attestation (.sigstore.json); --no-attestation signs without checking it"
 fi
 TODO=""
 for f in $FILES; do
@@ -104,8 +114,12 @@ for f in $TODO; do
   (cd "$WORK" && { sha256sum -c "$f.sha256" >/dev/null 2>&1 || shasum -a 256 -c "$f.sha256" >/dev/null 2>&1; }) || die "$f does not match its .sha256 file: nothing is signed"
   if [ -n "$BUNDLE" ]; then
     gh attestation verify "$WORK/$f" --bundle "$WORK/$BUNDLE" --repo "$REPO" \
-      --signer-workflow "$REPO/.github/workflows/build.yml" --source-ref "refs/tags/$TAG" --deny-self-hosted-runners >/dev/null \
+      --signer-workflow "$REPO/.github/workflows/build.yml" --source-ref "refs/tags/$TAG" --deny-self-hosted-runners \
+      --format json >"$WORK/verified.json" \
       || die "$f has no valid build attestation from $REPO's workflow for $TAG: nothing is signed"
+    built=$(jq -r '[.[].verificationResult.signature.certificate.sourceRepositoryDigest] | unique | join(" ")' "$WORK/verified.json" 2>/dev/null) \
+      || die "could not read the attested commit of $f: nothing is signed"
+    [ "$built" = "$TAG_COMMIT" ] || die "$f was built from the commit '$built', but the tag $TAG here is $TAG_COMMIT: nothing is signed"
   fi
   echo "checked $f"
 done

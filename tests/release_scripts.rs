@@ -49,7 +49,7 @@ fn forge_013_forge_014_test_release_script_passes() {
     run("scripts/test-release.sh");
 }
 
-// spec: UPD-025
+// spec: UPD-025, FORGE-026
 #[test]
 fn upd_022_test_sign_release_script_passes() {
     run("scripts/test-sign-release.sh");

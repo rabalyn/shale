@@ -4,10 +4,8 @@
 # this runs once per check tag, never per landing. Two reasons:
 # 1. A macOS- or Windows-only failure shows at the check tag, before a release is made (#453);
 #    scripts/make-release.sh refuses while the latest run here is red (FORGE-020).
-# 2. GitHub caches are scoped to their ref and only the default branch's caches are readable by
-#    other refs, so the release build (build.yml, run for tags) never found one. The cache saved
-#    here, on `main`, is what the release jobs restore (#452): both workflows use the same
-#    rust-cache `shared-key` (release-<OS>), the same compiler, RUSTFLAGS and cargo commands.
+# 2. The Rust cache of these jobs makes the next check quick. The release build (build.yml) restores
+#    no cache any more (FORGE-025): what a push to `main` saved must not become part of a release.
 # Nothing is published, only `contents: read`. A release pushes its tag to GitHub before `main` (the
 # mirror job), and the job `gate` then skips the tests here: the release build runs them again.
 name: main-check
@@ -36,6 +34,7 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
+          persist-credentials: false
           fetch-depth: 1
 
       - name: Is this commit a release?
@@ -67,6 +66,8 @@ jobs:
     runs-on: ubuntu-22.04
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
 
       - name: Libraries for the window (Wayland, X11, OpenGL)
         run: |
@@ -100,6 +101,8 @@ jobs:
     runs-on: macos-latest
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
 
       # the sync tests of Git LFS need it (SYNC-017); the runner image usually has it already
       - name: Git LFS
@@ -148,6 +151,8 @@ jobs:
     runs-on: windows-latest
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
 
       - uses: dtolnay/rust-toolchain@b725eda525362e7cf34af9a7243cac1e3f01a7ec # stable
         with:

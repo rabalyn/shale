@@ -38,12 +38,12 @@ jobs:
     runs-on: ubuntu-latest
     # same compiler as rust-toolchain.toml (rustup in the image reads it and agrees)
     container:
-      image: docker.io/library/rust:1.100.0-bookworm
+      image: docker.io/library/rust:1.100.0-bookworm@sha256:75d26c23c24cc6ea1cdabf0714a6bff8fd7bf3248716043fd7ae86dac7f41b94
       # kept between runs on the runner's host (allowed in its config.yaml `valid_volumes`):
       # the crates, git dependencies and build folder, so a run compiles only what changed
       volumes:
-        - /srv/data/deployments/forgejo-runner/cache/shale/registry:/usr/local/cargo/registry
-        - /srv/data/deployments/forgejo-runner/cache/shale/git:/usr/local/cargo/git
+        - /srv/data/deployments/forgejo-runner/cache/shale/registry-build:/usr/local/cargo/registry
+        - /srv/data/deployments/forgejo-runner/cache/shale/git-build:/usr/local/cargo/git
         - /srv/data/deployments/forgejo-runner/cache/shale/target:/cache/target
     env:
       # always strict: any warning (also in vendored crates) fails the build
@@ -237,10 +237,10 @@ jobs:
     if: github.event_name != 'schedule'
     runs-on: ubuntu-latest
     container:
-      image: docker.io/library/rust:1.100.0-bookworm
+      image: docker.io/library/rust:1.100.0-bookworm@sha256:75d26c23c24cc6ea1cdabf0714a6bff8fd7bf3248716043fd7ae86dac7f41b94
       volumes:
-        - /srv/data/deployments/forgejo-runner/cache/shale/registry:/usr/local/cargo/registry
-        - /srv/data/deployments/forgejo-runner/cache/shale/tools:/cache/tools
+        - /srv/data/deployments/forgejo-runner/cache/shale/registry-unused-deps:/usr/local/cargo/registry
+        - /srv/data/deployments/forgejo-runner/cache/shale/tools-unused-deps:/cache/tools
     steps:
       - name: Trust the runner's extra CA, if any
         run: |
@@ -292,11 +292,11 @@ jobs:
     if: github.event_name != 'schedule' && github.event_name != 'workflow_dispatch'
     runs-on: ubuntu-latest
     container:
-      image: docker.io/library/rust:1.100.0-bookworm
+      image: docker.io/library/rust:1.100.0-bookworm@sha256:75d26c23c24cc6ea1cdabf0714a6bff8fd7bf3248716043fd7ae86dac7f41b94
       volumes:
-        - /srv/data/deployments/forgejo-runner/cache/shale/registry:/usr/local/cargo/registry
-        - /srv/data/deployments/forgejo-runner/cache/shale/git:/usr/local/cargo/git
-        - /srv/data/deployments/forgejo-runner/cache/shale/tools:/cache/tools
+        - /srv/data/deployments/forgejo-runner/cache/shale/registry-coverage:/usr/local/cargo/registry
+        - /srv/data/deployments/forgejo-runner/cache/shale/git-coverage:/usr/local/cargo/git
+        - /srv/data/deployments/forgejo-runner/cache/shale/tools-coverage:/cache/tools
         - /srv/data/deployments/forgejo-runner/cache/shale/target-cov:/cache/target-cov
     env:
       CARGO_TARGET_DIR: /cache/target-cov
@@ -371,10 +371,10 @@ jobs:
     if: github.event_name != 'workflow_dispatch'
     runs-on: ubuntu-latest
     container:
-      image: docker.io/library/rust:1.100.0-bookworm
+      image: docker.io/library/rust:1.100.0-bookworm@sha256:75d26c23c24cc6ea1cdabf0714a6bff8fd7bf3248716043fd7ae86dac7f41b94
       volumes:
-        - /srv/data/deployments/forgejo-runner/cache/shale/registry:/usr/local/cargo/registry
-        - /srv/data/deployments/forgejo-runner/cache/shale/git:/usr/local/cargo/git
+        - /srv/data/deployments/forgejo-runner/cache/shale/registry-env-tests:/usr/local/cargo/registry
+        - /srv/data/deployments/forgejo-runner/cache/shale/git-env-tests:/usr/local/cargo/git
         - /srv/data/deployments/forgejo-runner/cache/shale/target-env:/cache/target-env
         # podman's image storage, kept between runs (ADR-0022): a tag run reuses the TeX image and the
         # CalDAV and mail images instead of building and pulling them again
@@ -525,7 +525,7 @@ jobs:
   # (BUILD-012); a pre-release check tag (`vX.Y.Z-rc.N`, FORGE-013) stays here. Only the commit of
   # a tag that is on Forgejo's `main`, never a branch. The write credential is the owner's: a fine-grained GitHub
   # token for rabalyn/shale only, with Contents and Workflows read and write (a deploy key may not
-  # push changes to .github/workflows/, raba/shale#52) and Issues read and write (BUILD-021), kept
+  # push changes to .github/workflows/, raba/shale#52), kept
   # as the Forgejo Actions secret MIRROR_DEPLOY_KEY (the name is from the deploy key it replaced;
   # Forgejo refuses names that start with GITHUB_). Without it the job says so and fails.
   mirror:
@@ -533,7 +533,7 @@ jobs:
     if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')
     runs-on: ubuntu-latest
     container:
-      image: docker.io/library/rust:1.100.0-bookworm
+      image: docker.io/library/rust:1.100.0-bookworm@sha256:75d26c23c24cc6ea1cdabf0714a6bff8fd7bf3248716043fd7ae86dac7f41b94
     steps:
       - name: Trust the runner's extra CA, if any
         run: |

@@ -186,7 +186,9 @@ security-framework = "3.7"
 security-framework-sys = "2.17"
 
 # PDF rendering (hayro) needs crates that are not in the offline build cache;
-# their unmodified sources are kept in vendor/ (licences: MIT / Apache-2.0 / BSD-3-Clause).
+# their sources are kept in vendor/ (licences: MIT / Apache-2.0 / BSD-3-Clause). Most are the crates.io
+# sources unmodified; the few changes are listed in vendor/CHECKSUMS, which scripts/check-vendor.sh
+# checks file by file (FORGE-028).
 [patch.crates-io]
 brotli = { path = "vendor/brotli-8.0.4" }
 # the CSL reader of hayagriva with quick-xml 0.41 for 0.38.4, which RUSTSEC-2026-0194 and RUSTSEC-2026-0195 hit (#646)

@@ -8,8 +8,11 @@
 # here, never on GitHub. A vulnerability fails the job (never the build or the release); warnings
 # do not.
 #
-# The GitHub token is the Actions secret MIRROR_DEPLOY_KEY (the one the `mirror` job of ci.yml
-# pushes with), which needs the permission Issues (read and write) for rabalyn/shale.
+# Two jobs (FORGE-024): `audit` runs `cargo audit` and holds no secret; `report` holds the GitHub
+# token, runs no cargo and no code of the dependency tree, and reads only the result of `audit`
+# (as job outputs: the image has no Node for the artifact actions). The token is the Actions secret
+# ADVISORY_ISSUES_TOKEN, a fine-grained GitHub token for rabalyn/shale with the single permission
+# Issues (read and write): never the MIRROR_DEPLOY_KEY that pushes `main` and the release tags.
 name: security
 
 on:
@@ -22,11 +25,15 @@ on:
 jobs:
   audit:
     runs-on: ubuntu-latest
+    outputs:
+      status: ${{ steps.result.outputs.status }}
+      json: ${{ steps.result.outputs.json }}
     container:
-      image: docker.io/library/rust:1.100.0-bookworm
+      image: docker.io/library/rust:1.100.0-bookworm@sha256:75d26c23c24cc6ea1cdabf0714a6bff8fd7bf3248716043fd7ae86dac7f41b94
+      # only this job's own folders (FORGE-024): no volume is shared with a job that runs other code
       volumes:
-        - /srv/data/deployments/forgejo-runner/cache/shale/registry:/usr/local/cargo/registry
-        - /srv/data/deployments/forgejo-runner/cache/shale/tools:/cache/tools
+        - /srv/data/deployments/forgejo-runner/cache/shale/registry-audit:/usr/local/cargo/registry
+        - /srv/data/deployments/forgejo-runner/cache/shale/tools-audit:/cache/tools
     steps:
       - name: Trust the runner's extra CA, if any
         run: |
@@ -58,12 +65,10 @@ jobs:
             git checkout -q FETCH_HEAD
           fi
 
-      - name: Install cargo-audit and jq
-        # cargo-audit is kept between runs: installed again only when a newer one is out
-        run: |
-          cargo install cargo-audit --locked --root /cache/tools
-          apt-get update -qq
-          apt-get install -y -qq --no-install-recommends jq >/dev/null
+      - name: Install cargo-audit
+        # a pinned version built from its locked dependencies; kept between runs in /cache/tools
+        # and installed again only when the version changes
+        run: cargo install cargo-audit --version 0.23.0 --locked --root /cache/tools
 
       # reads only Cargo.lock, so it needs no build and no system libraries
       - name: Audit the dependencies
@@ -73,13 +78,64 @@ jobs:
           echo "$status" >audit-status
           /cache/tools/bin/cargo-audit audit --json >audit.json || true
 
-      - name: Report the findings as GitHub issues
-        env:
-          GH_TOKEN: ${{ secrets.MIRROR_DEPLOY_KEY }}
-          AUDIT_COMMIT: ${{ github.sha }}
-        run: sh scripts/report-advisories.sh audit.json
+      # the result for the job `report`: the exit status and the JSON, compressed, one line each
+      - name: Hand the result on
+        id: result
+        run: |
+          {
+            echo "status=$(cat audit-status)"
+            echo "json=$(gzip -9c audit.json | base64 -w0)"
+          } >>"$GITHUB_OUTPUT"
 
       - name: Fail for a vulnerability
         run: |
           status=$(cat audit-status)
           [ "$status" = 0 ] || { echo "::error::cargo audit found a vulnerability (see the issues labelled security on GitHub)"; exit "$status"; }
+
+  report:
+    needs: audit
+    # also when `audit` failed for a vulnerability: that is what is reported
+    if: always() && needs.audit.outputs.json != ''
+    runs-on: ubuntu-latest
+    container:
+      image: docker.io/library/rust:1.100.0-bookworm@sha256:75d26c23c24cc6ea1cdabf0714a6bff8fd7bf3248716043fd7ae86dac7f41b94
+    steps:
+      - name: Trust the runner's extra CA, if any
+        run: |
+          if [ -f /usr/local/share/ca-certificates/runner-extra-ca.crt ]; then
+            update-ca-certificates >/dev/null 2>&1
+            echo "Added the runner's extra CA."
+          fi
+
+      - name: Check out
+        shell: bash
+        env:
+          TOKEN: ${{ github.token }}
+        run: |
+          git init -q .
+          git remote add origin "${{ github.server_url }}/${{ github.repository }}.git"
+          # the token goes in git's environment, never on its command line (argv shows in the process list)
+          git_auth() {
+            if [ -n "$TOKEN" ]; then
+              GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=http.extraHeader \
+                GIT_CONFIG_VALUE_0="Authorization: basic $(printf 'x-access-token:%s' "$TOKEN" | base64 -w0)" git "$@"
+            else
+              git "$@"
+            fi
+          }
+          git_auth fetch -q --depth=1 origin "${{ github.sha }}"
+          git checkout -q FETCH_HEAD
+
+      - name: Install jq
+        run: |
+          apt-get update -qq
+          apt-get install -y -qq --no-install-recommends jq >/dev/null
+
+      - name: Report the findings as GitHub issues
+        env:
+          GH_TOKEN: ${{ secrets.ADVISORY_ISSUES_TOKEN }}
+          AUDIT_COMMIT: ${{ github.sha }}
+          AUDIT_JSON: ${{ needs.audit.outputs.json }}
+        run: |
+          printf '%s' "$AUDIT_JSON" | base64 -d | gzip -dc >audit.json
+          sh scripts/report-advisories.sh audit.json
