@@ -19,7 +19,7 @@ pub fn now(ctx: &Ctx) -> Result<Outcome, Failure> {
     }
     let lock = ctx.exclusive_lock(&vault)?;
     let settings = crate::vault_state::load::<crate::vault_state::VaultSettings>(&crate::vault_state::VaultData::settings_path(&vault)).value.sync;
-    let opts = gitsync::Options { commit_prefix: settings.commit_prefix, commit_suffix: settings.commit_suffix, host: gitsync::host_name(), stamp: gitsync::stamp_now() };
+    let opts = gitsync::Options { commit_prefix: settings.commit_prefix, commit_suffix: settings.commit_suffix, host: gitsync::host_name(), stamp: gitsync::stamp_now(), holding: gitsync::holding::Holding::of_config(&ctx.env.config) };
     (ctx.say)(&format!("syncing {}", vault.display()));
     let report = gitsync::sync(&ctx.env.git, &vault, &opts, &TreeLock::default()).map_err(Failure::failed)?;
     drop(lock);

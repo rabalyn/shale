@@ -91,3 +91,13 @@ fn a_snapshot_of_the_file_history_leaves_the_young_chat_note_out_and_takes_it_la
     assert!(matches!(snap(&old, Request::new(Reason::Save, paths)), history::Outcome::Committed(_)));
     assert_eq!(repo_files(&repo), vec![NOTE, "Notes/Plain.md"]);
 }
+
+// spec: CHAT-443
+#[test]
+fn the_holding_window_of_the_settings_is_the_one_of_the_window_and_of_the_command_line_and_a_bad_folder_holds_nothing() {
+    let mut cfg = crate::config::Config { chat_archive_folder: "Chat".into(), chat_hold_hours: 6, ..Default::default() };
+    let h = Holding::of_config(&cfg).expect("a folder of the vault holds");
+    assert_eq!((h.folder, h.window), (std::path::PathBuf::from("Chat"), Duration::from_secs(6 * 3600)));
+    cfg.chat_archive_folder = "../outside".into();
+    assert!(Holding::of_config(&cfg).is_none(), "a folder that is no folder of the vault holds nothing");
+}
