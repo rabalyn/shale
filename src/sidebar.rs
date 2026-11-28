@@ -36,7 +36,7 @@ pub enum Item {
 
 impl Item {
     /// All items in their default order: the ribbon's, then the panels'.
-    pub const ALL: [Item; 23] = [
+    pub const ALL: [Item; 24] = [
         Item::Files,
         Item::Search,
         Item::Tags,
