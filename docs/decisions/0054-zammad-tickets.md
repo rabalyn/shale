@@ -5,7 +5,7 @@
 - **Specs**: ZAM-001 to ZAM-090 ([`docs/spec/zammad.md`](../spec/zammad.md), all SHOULD BE); proposed changes to PPL, SITE, EDIT, SYNC, USE and CFG rows are listed in the appendix below
 - **Issues**: #834 (the epic); related and decided separately: #835 (a personal-data check before publishing), #836 (git sync ignore rules and a warning before personal data goes to a remote)
 - **Builds on**: [ADR-0001](0001-spec-driven-development.md), [ADR-0003](0003-data-safety.md) (never lose a user's file, conflict copies), [ADR-0005](0005-where-state-lives.md) (device-local state vs. vault data), [ADR-0007](0007-mail-client.md) and [ADR-0012](0012-social-feeds.md) (accounts, keyring secrets, curl on stdin, background jobs), [ADR-0032](0032-thread-links-of-imported-items.md) (properties of imported items), [ADR-0038](0038-main-views-as-sidebar-companions.md) (views as tabs and companions), [ADR-0044](0044-callouts.md) (theme-derived colours)
-- **Facts still to be found** (phase 0, part 2, against a throwaway Zammad 7.2): marked "TEST" below and in [Open points](#open-points-for-the-owner); the answers go to `docs/zammad-api-findings.md`
+- **Facts found in phase 0, part 2** (a throwaway Zammad 7.2.2, an agent token, 2026-11-28): [`docs/zammad-api-findings.md`](../zammad-api-findings.md); what is still untested is marked "untested" below
 
 ## Context
 
@@ -74,10 +74,10 @@ remote gets a warning (#835, #836).
    | Articles | `GET /api/v1/ticket_articles/by_ticket/{id}?expand=true` |
    | Tags | `GET /api/v1/tags?object=Ticket&o_id={id}` |
    | Attachment | `GET /api/v1/ticket_attachment/{ticket}/{article}/{attachment}` |
-   | Users | `GET /api/v1/users/{id}` (TEST: which fields an agent token gets) |
+   | Users | `GET /api/v1/users/{id}` (measured: every user, all the fields of the findings §1) |
    | Organisations | `GET /api/v1/organizations/{id}` |
-   | Links (merges) | `GET /api/v1/links?link_object=Ticket&link_object_value={id}` (TEST) |
-   | Count | `with_total_count=true` / `only_total_count=true` for progress (TEST: on search) |
+   | Links (merges) | `GET /api/v1/links?link_object=Ticket&link_object_value={id}` (measured: works, `parent`/`child` links of a merge) |
+   | Count | `with_total_count=true` / `only_total_count=true` for progress (measured: both work on search) |
 
    A token with only `ticket.agent` is enough; the account says what it could not read (users,
    organisations, links) and goes on without it.
@@ -96,10 +96,13 @@ remote gets a warning (#835, #836).
    found it (`zammad-queries`). A query can be paused or removed: its notes stay (never delete);
    a removed query only stops adding.
 4. Search runs on Zammad's search index (Elasticsearch in a production setup; without it Zammad falls
-   back to a plain database search that does not understand the full syntax: TEST, and the account
-   check warns when a probe query is refused). Paging stops at Zammad's hard cap (often 10 000 hits,
-   TEST); a query that reaches the cap is told to the person ("narrow the query") and the seed splits
-   it by `created_at` ranges automatically (3.2).
+   back to a plain database search that does not understand the full syntax; not tested, the account
+   check warns when a probe query is refused). The hard cap on hits (the exporter's ADR 0003: often
+   10 000) **could not be reached on the 155-ticket test stack** (no cap seen for `per_page` up to
+   100 000, which returned all 155): it stays an assumption for a real instance, and a query that
+   reaches the cap is told to the person ("narrow the query") and the seed splits it by `created_at`
+   ranges automatically (3.1). The exact findings are in
+   [`docs/zammad-api-findings.md`](../zammad-api-findings.md).
 
 ### 3. The sync model
 
@@ -109,15 +112,21 @@ State has two homes (ADR-0005): the **notes** carry what is needed to continue (
 `<data folder>/shale/zammad/<account>.json` (versioned, written atomically, DATA-004).
 
 1. **The seed** (the first run of an account or a new query): the query is run completely, ordered by
-   `id` ascending (TEST: `sort_by=id&order_by=asc` is stable under paging; the exporter paged
-   without an order), in a background task with progress ("120 of 3 400"), Cancel, and a **cursor**
+   `id` ascending (**measured**: `sort_by=id&order_by=asc` gave 155 of 155 unique, in order, and a
+   new ticket joins at the end; the default order is id descending and also stable; but
+   `sort_by=updated_at` skipped one ticket and repeated another when a ticket was touched between
+   two pages, so it is never used for paging), in a background task with progress ("120 of 3 400"), Cancel, and a **cursor**
    (`seed.query.last_id`), so a stopped or failed seed resumes where it was and never starts over.
    A query whose hits exceed the search cap is split by `created_at` ranges (halving the range until
    each part fits). Per ticket: the ticket, its articles, tags, attachments (below), the people (6).
-2. **The incremental run**: `(<query>) AND updated_at:>=<last_ok - margin>`; the margin defaults to
-   one day (setting; the exporter used 7 days) and covers a clock difference between Zammad and this
-   computer (the time comes from the server's `Date` header, not the local clock, TEST) and a run that
-   failed halfway. `last_ok` is the **start** time of the last run that completed without a failed
+2. **The incremental run**: `(<query>) AND updated_at:[<last_ok - margin, ISO 8601 UTC with Z> TO *]`.
+   **The `>=` form with a time does not work** (measured: `updated_at:>=2026-11-28T17:28:00Z` finds
+   nothing, because the colons break Elasticsearch's range; only a date alone works with `>=`); the
+   **range form `[<ISO> TO *]` works to the second**, and `updated_at:>now-90s` (server clock) works
+   too. The margin defaults to one day (setting; the exporter used 7 days) and covers a clock
+   difference between Zammad and this computer (the time comes from the server's `Date` header, which
+   every answer carries, not the local clock), the search index lag (a few seconds after a change)
+   and a run that failed halfway. `last_ok` is the **start** time of the last run that completed without a failed
    page, never its end, so what changed during the run is found by the next one. A ticket whose
    `updated_at` equals the note's `zammad-updated-at` is not fetched again (a count "unchanged").
 3. **When it runs**: by hand ("Sync now"), on start, and every N hours (the setting of the other
@@ -126,24 +135,35 @@ State has two homes (ADR-0005): the **notes** carry what is needed to continue (
    failure keeps `last_ok` and is shown (a message and the account's line), never a partial run
    recorded as complete. The notification centre gets a source "Zammad" only when the owner asks
    for it later (not in this ADR).
-4. **What a ticket update writes**: a new article is appended, a changed article (Zammad allows a
-   few edits, TEST) is replaced, and the front matter follows Zammad: state, title, priority,
+4. **What a ticket update writes**: a new article is appended, a changed article is replaced (measured: an agent's `PUT` on an article answers 200 but
+   leaves the body unchanged, so articles are in practice immutable and a changed body is rare), and the front matter follows Zammad: state, title, priority,
    group, owner, tags, organisation, customer, `closed`, `updated`. Rendering is deterministic: the
    same ticket gives the same bytes, so two devices that both sync produce no git conflict (3.9).
 5. **Reopened and old tickets.** The incremental query finds a ticket only when its `updated_at`
-   moves. TEST (part 2) answers for: a new article, a state change, a tag change, an owner change,
-   a merge, a link added; each result is a spec row (ZAM-040). If a case does not move `updated_at`
-   the design adds, in this order: (a) another field in the query (`last_contact_at`,
-   `last_contact_customer_at`, `last_contact_agent_at`, `close_at`) OR-ed in; (b) a cheap **refresh
-   of the known open tickets** by id every run (`GET /tickets/{id}` per open note, at most a
-   setting's number per run, oldest-checked first), which also catches a ticket that no longer
-   matches the query; (c) a weekly **full re-check** of the ids found by the query.
-6. **Tickets that disappear.** A ticket the sync knows (a note with `zammad-id`) and that a run no
-   longer finds is asked for by id: `404`/`403` → **removed from Zammad** (deleted, or the token
-   lost access: Zammad answers the same, TEST); state `merged` or a link of kind "parent/child" →
-   **merged into** `#number` (TEST how a merge shows: the old ticket stays with `state: merged` and
-   its articles move to the target, or it is gone); still readable but no longer matching the query →
-   nothing is marked, it is **kept and refreshed** while it is open (5b), then left alone. A removed
+   moves, and **measured on Zammad 7.2.2, `updated_at` moves for every change tried**: a new article
+   (agent note or customer reply), a state change, a tag added or removed (even a no-op removal), an
+   owner change, a title change, a priority change, a link added (on **both** tickets) and a merge
+   (on source **and** target). The `last_contact_*` fields did **not** move, so they are no use as a
+   fallback and are not used. A closed ticket from the "6-month window" that gets a new article is
+   therefore found by the plain incremental query. Two cheap safety nets stay, for a missed run, an
+   admin's direct change in the database or a search-index fault: (a) a **refresh of the known open
+   tickets** by id on every run (`GET /tickets/{id}` per open note, at most a setting's number per
+   run, oldest-checked first), which also follows a ticket that left its query; (b) a weekly **full
+   re-check** of the ids a query finds. Neither is needed for the reopened-ticket case, so they are
+   built in a later phase than the sync itself (the plan below).
+6. **Tickets that disappear.** Measured with an agent token: a **deleted** ticket answers `GET
+   /tickets/{id}` with **404** (and its articles 404; it is out of the search); a ticket moved to a
+   group the agent cannot read, or one never allowed, answers **403**, and leaves the search after a
+   few seconds; a **merged** source stays readable (**200**, `state: merged`, one article left, a
+   `parent` link to the target) and the target gets the source's articles; a ticket that left the
+   query (a tag removed) stays readable. A ticket the sync knows (a note with `zammad-id`) and that a
+   run no longer finds is therefore asked for by id: **404 or 403** → **removed from Zammad** (the note
+   says "deleted or no longer accessible", because Zammad does not tell the two apart for an agent
+   unless the id never existed: also 404); **`state: merged`** with its `parent` link →
+   **merged into** `#number`, and the source's article list is **replaced** (the merge moves the
+   same article ids to the target, so both notes would otherwise hold them); still readable but no
+   longer matching the query → nothing is marked, it is **kept and refreshed** while it is open (5a),
+   then left alone. A removed
    ticket's note gets `zammad-removed: 2026-11-28` and a line under the title ("Removed from Zammad
    on 2026-11-28") and is **never deleted or moved by sync**; the mark is cleared if the ticket
    returns. A merged note gets `zammad-merged-into: "[[<target note>]]"` when the target is in the
@@ -236,7 +256,7 @@ State has two homes (ADR-0005): the **notes** carry what is needed to continue (
    with the person's own tags, and the tag list and learner treat them as normal tags. The sync owns
    the `zammad/…` entries of `tags` and keeps the person's other entries; a tag Shale's tags cannot
    hold is made link-safe (`zammad/second-level`). Custom ticket attributes
-   (the object manager's, TEST: how they show in `expand=true`) are written as
+   (the object manager's, untested for tickets; user attributes appear as plain keys) are written as
    `zammad-<name>: value`, and only those listed in the account's "extra fields" setting.
 3. **Each article is a heading** (the outline lists the articles, NAV-*):
 
@@ -293,7 +313,7 @@ State has two homes (ADR-0005): the **notes** carry what is needed to continue (
    conversation), **except tiny repeated signature logos**: an inline image under 10 KB whose content
    hash was seen in an earlier article is not saved again and its embed is left out (the run counts
    them). Zammad's attachments need the token to have the right to read them (the exporter noted
-   failures with limited tokens: TEST).
+   failures with limited tokens: measured: the agent token downloads them, 200).
 6. **Dates and times** are written as ISO 8601 in UTC (as Zammad gives them) and **shown** in the
    local time zone by the card view; the heading shows the local time at the moment of writing and
    is not rewritten when the zone changes (the `date` in the block is the truth).
@@ -336,7 +356,7 @@ State has two homes (ADR-0005): the **notes** carry what is needed to continue (
    first ticket is synced). "All address books" in the privacy rule means every folder of this list.
 2. **One note per Zammad user** the tickets name (customer, owner, the people in `from`, `to`, `cc` of
    the articles that match a Zammad user by address; an address Zammad does not know stays a name
-   and address in the article, no note). Front matter, from what the API gives an agent token (TEST:
+   and address in the article, no note). Front matter, from what the API gives an agent token (measured:
    each field):
 
    ```yaml
@@ -346,7 +366,7 @@ State has two homes (ADR-0005): the **notes** carry what is needed to continue (
    zammad-user-id: 77
    name: Max Mustermann
    email: max.mustermann@kunde.de
-   emails: [max.mustermann@kunde.de, mmustermann@kunde.example]
+   emails: [max.mustermann@kunde.de, mmustermann@kunde.example]   # Zammad has ONE e-mail per user; the others are addresses seen in the articles for this person, added by the sync
    phone: "+49 30 12345678"
    mobile: "+49 171 1234567"
    department: Einkauf
@@ -354,7 +374,7 @@ State has two homes (ADR-0005): the **notes** carry what is needed to continue (
    zammad-role: customer            # customer | agent | admin
    zammad-vip: false
    zammad-active: true
-   org-user-id: "K-4711"            # the organisation's own user ID attribute (a custom attribute, TEST)
+   org-user-id: "K-4711"            # the organisation's own user ID attribute (a custom attribute; its name may not end in `_id`, so it is a setting, findings §1)
    own-contact: "[[Hans Müller]]"   # the match in the own address book (below)
    own-contact-match: email         # id | email | name | manual
    ```
@@ -364,9 +384,10 @@ State has two homes (ADR-0005): the **notes** carry what is needed to continue (
    organisation notes are on (an option, see the views): otherwise plain text.
 3. **Matching with the own address book**, in this order (the owner's order):
    1. the **organisation's user ID attribute** (the name of the Zammad attribute and of the property
-      in the own notes is a setting, e.g. Zammad `employee_id` ↔ own `employee-id`); equal, case
+      in the own notes is a setting, e.g. Zammad `employee_no` ↔ own `employee-no`; a Zammad attribute name cannot end in `_id`); equal, case
       ignored, after trimming;
-   2. **any e-mail address** of the Zammad user against any address of the own note (the addresses
+   2. **any e-mail address** of the Zammad user (its `email`, and the addresses the articles show for
+      that user: the API has no list of further addresses, findings §1) against any address of the own note (the addresses
       found in the note text, as `Contacts::index` reads them today, PPL-002), lower case;
    3. the **full name**, normalised (`clean_name`: "Müller, Hans" = "Hans Müller", case-folded).
 
@@ -523,18 +544,33 @@ The numbers are those of the first draft of the open-points list.
 | 7 | File name | `<number> <title>`, the title part frozen at creation (4.1) |
 | 17 | Seed size guard | A go-ahead above 2 000 tickets (setting) (3.1, ZAM-031) |
 | 18 | Notification source "Zammad" | Not in this epic; later if wanted |
-| 2 | User fields an agent token sees | Written for the maximum (name, e-mails, phone, mobile, department, organisation, org user ID); a field the token cannot read is left out. **TEST** confirms |
-| 3 | Does `updated_at` move | Assumed yes for a new article and a state change; the fallbacks of 3.5 stay in the design until **TEST** shows each case |
-| 4 | How a deleted or merged ticket shows | Assumed 404/403 for deleted and `state: merged` for merged (3.6). **TEST** confirms |
-| 5 | Search cap, paging, rate limits | Assumed about 10 000 hits, `sort_by=id` stable, `429` with `Retry-After` honoured (ZAM-006, ZAM-007, ZAM-018). **TEST** confirms |
 
-## Proposed order of work (if approved)
+**The four points only the dev Zammad could answer, now measured** (details and requests in
+[`docs/zammad-api-findings.md`](../zammad-api-findings.md); Zammad 7.2.2, an agent token):
 
-1. #835 and #836 (the guards), the quote bars (general, own issue), several address books (a named list).
-2. The Zammad client, the fake server, `tests/zammad-env/`.
-3. The seed and the incremental sync, the notes, attachments, the marks.
-4. Contacts and matching.
-5. The card view, then the address-book views.
+| # | Point | Measured |
+|---|---|---|
+| 2 | User fields | An agent reads **every** user: name, e-mail, phone, mobile, department, organisation (+ `organization_ids`), vip, active, roles, `note`, and **custom attributes as plain keys** (searchable). **One** e-mail per user (no list of more). A custom attribute name may not end in `_id`. Organisations and groups are readable; `object_manager_attributes` is 403 |
+| 3 | `updated_at` | **Moves for every change tried** (article, state, tag add and remove, owner, title, priority, link on both tickets, merge on both); `last_contact_*` do not move and are not used. **The incremental query must be `updated_at:[<ISO Z> TO *]`**: `>=` with a time finds nothing |
+| 4 | Disappearing | Deleted: **404**; moved to an unreadable group / never allowed: **403**; merged: source stays (**200**, `state: merged`, one article left, `parent` link), the target gets the articles; left the query: still **200**. The search index lags a few seconds |
+| 5 | Paging, rate limits | `sort_by=id asc` is stable (used for the seed), default order id desc, `sort_by=updated_at` skips and repeats under change (never used); **no `429`, no `Retry-After`, no rate-limit header** in 600 requests in 13 s; no `per_page` cap seen up to 155 tickets (the 10 000 window is **untested**); the `Date` header is present |
+
+Still untested: the search cap on a big instance, custom **ticket** attributes in `expand=true`, `ticket_history`
+(agent permission), Elasticsearch absent, a server that throttles.
+
+## Proposed order of work (phases; each is a landable unit with its spec rows and tests)
+
+A quote levels (ZAM-020..024) · B named address books (ZAM-060) · C stricter SITE-056 (ZAM-080, 081) ·
+D client, fake server, body converter, token (ZAM-001..009, 013..019, 024, 084, 086, 087) ·
+E #835 personal-data check (ZAM-083) · F #836 ignore rules and push warning (ZAM-011, 082) ·
+G `tests/zammad-env/` (ZAM-088..090) · **H seed and incremental sync, notes, attachments, one sync device** (ZAM-010..012,
+030..045, 050..057, 085; the reopened-ticket test of ZAM-040 passes with the plain query) ·
+**I vanished and merged tickets, retention** (ZAM-042, 043, 046..049) · **I2 the safety nets: refresh of known open tickets and
+the weekly re-check** (ZAM-041; built last, optional, because §3.5 shows `updated_at` moves) · J contacts and matching
+(ZAM-061..067) · K ticket cards (ZAM-100..103) · L address-book views (ZAM-070..076). A to D, E and F are independent;
+G needs D; H needs D and G; I and I2 need H; J needs B, H; K needs A, H; L needs J. The account is offered in a release
+only after E and F.
+
 
 ## Appendix A: rows of existing spec files that would change
 
@@ -606,8 +642,8 @@ sync and no conflict, and they work for the own contacts too wherever the proper
    (`zammad-vip`) as a mark and a filter; the **last contact** per person (from the articles), a
    "not heard from for N months" filter; **co-occurrence** (people who appear together in tickets,
    from the `people` property); a **response-time** line per ticket (first article of the customer to
-   the first of an agent, from the article dates; Zammad has `first_response_at` too, TEST); the
-   **ticket history** of a note (`/ticket_history/{id}`, an agent permission: TEST) for "who changed
+   the first of an agent, from the article dates; Zammad has `first_response_at` too, and did not move on any change tried); the
+   **ticket history** of a note (`/ticket_history/{id}`, untested) for "who changed
    the state when", off by default (more calls per ticket); **mentions and links** between tickets
    (`/links`); **time accounting** (`time_unit`) if the instance uses it. A map of organisations and
    departments as a graph (the existing graph view takes the `organization` link as an edge for free).
