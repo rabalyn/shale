@@ -705,6 +705,12 @@ pub struct ShaleApp {
     pub link_preview: crate::link_preview::LinkPreview,
 }
 
+/// A pinned Chat tab pins the chat, not one room: a step from one Chat view to another stays inside
+/// it, for opening a room and for Back and Forward (CHAT-109, NAV-062).
+fn chat_in_chat(from: &View, to: &View) -> bool {
+    matches!(from, View::Chat(_)) && matches!(to, View::Chat(_))
+}
+
 impl ShaleApp {
     pub fn new(cc: &eframe::CreationContext<'_>, opts: Options, handover: Option<crate::instance::Handover>) -> Self {
         theme::use_palette(&cc.egui_ctx, theme::Palette::shale());
@@ -1425,7 +1431,8 @@ impl ShaleApp {
 
     /// Show `view`: the one way every note, drawing and view is opened (NAV-062). A tab that is
     /// pinned is never replaced: the view opens in a new tab instead, so an import, a followed link,
-    /// a search result, the quick switcher, the file tree or the history never take its place.
+    /// a search result, the quick switcher, the file tree or the history never take its place. The
+    /// one exception is a pinned Chat tab, which shows another room itself.
     pub fn show_view(&mut self, view: View, new_tab: bool) {
         if self.tabbar.tabs.is_empty() || new_tab {
             self.tabbar.new_tab(view);
@@ -1444,7 +1451,7 @@ impl ShaleApp {
             return;
         }
         let tab = &mut self.tabbar.tabs[self.tabbar.active];
-        if tab.pinned && tab.view != view {
+        if tab.pinned && tab.view != view && !chat_in_chat(&tab.view, &view) {
             self.tabbar.new_tab(view);
             return;
         }
@@ -3098,7 +3105,7 @@ impl ShaleApp {
 
     pub fn go_back(&mut self) {
         // a pinned tab is never navigated away from (NAV-062): the earlier view opens beside it
-        if let Some(t) = self.tabbar.tabs.get_mut(self.tabbar.active).filter(|t| t.pinned) {
+        if let Some(t) = self.tabbar.tabs.get_mut(self.tabbar.active).filter(|t| t.pinned && !t.back.last().is_some_and(|v| chat_in_chat(&t.view, v))) {
             if let Some(prev) = t.back.last().cloned() {
                 self.tabbar.new_tab(prev);
                 self.remember_open_files();
@@ -3115,7 +3122,7 @@ impl ShaleApp {
     }
 
     pub fn go_forward(&mut self) {
-        if let Some(t) = self.tabbar.tabs.get_mut(self.tabbar.active).filter(|t| t.pinned) {
+        if let Some(t) = self.tabbar.tabs.get_mut(self.tabbar.active).filter(|t| t.pinned && !t.fwd.last().is_some_and(|v| chat_in_chat(&t.view, v))) {
             if let Some(next) = t.fwd.last().cloned() {
                 self.tabbar.new_tab(next);
                 self.remember_open_files();
