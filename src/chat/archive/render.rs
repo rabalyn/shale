@@ -91,32 +91,15 @@ pub struct Msg {
     pub body: String,
 }
 
-/// The message of an event; None for an event that is no message (a state line: "Ben joined" is
-/// not archived). `attachment`: the line that links the saved file of the event's attachment;
-/// without one the message says it was not saved.
-pub fn message(e: &EventItem, attachment: Option<&str>, cx: &Cx) -> Option<Msg> {
-    if matches!(e.content, Content::State(_)) {
-        return None;
-    }
+/// What an event's content says, as the parts of its block (CHAT-405): the text and the attachment of a message
+/// (`*(edited)*` at the end of the latest text), `*Message deleted*`, or the warning of a message that cannot be
+/// read; None for a state line. The quotes of a reply and the counters of a thread and of reactions go around it
+/// ([`message`]).
+fn content_parts(e: &EventItem, attachment: Option<&str>) -> Option<Vec<String>> {
     let mut parts: Vec<String> = vec![];
-    if let Some(root) = e.thread_root.as_deref().filter(|r| *r != e.event_id) {
-        parts.push(match (cx.link_of)(root) {
-            Some(target) => format!("> ↳ in thread: [[{target}|thread]]"),
-            None => "> ↳ in thread".into(),
-        });
-    }
-    if let Some(r) = &e.in_reply_to {
-        let who = inline(&r.sender);
-        let preview = r.preview.as_deref().map(|p| inline(&crate::social::feed_ui::short(p, 120))).filter(|p| !p.is_empty());
-        parts.push(match ((cx.link_of)(&r.event_id), preview) {
-            (Some(target), p) => format!("> ↩ **{who}**: [[{target}|{}]]", p.unwrap_or_else(|| "message".into())),
-            (None, Some(p)) => format!("> ↩ **{who}**: {p}"),
-            (None, None) => format!("> ↩ **{who}**: (message not available)"),
-        });
-    }
     match &e.content {
-        Content::Redacted => parts.push("*Message deleted*".into()),
-        Content::Undecryptable(reason) => parts.push(format!("> [!warning] {}", reason.text())),
+        Content::Redacted => parts.push(DELETED.into()),
+        Content::Undecryptable(reason) => parts.push(format!("{WARNING} {}", reason.text())),
         Content::State(_) => return None,
         Content::Message(m) => {
             let text = text_of(m);
@@ -141,6 +124,74 @@ pub fn message(e: &EventItem, attachment: Option<&str>, cx: &Cx) -> Option<Msg> 
             }
         }
     }
+    Some(parts)
+}
+
+/// What a block that cannot be read starts with (CHAT-405).
+pub const WARNING: &str = "> [!warning]";
+
+/// The block of a deleted message (CHAT-410): all it says.
+pub const DELETED: &str = "*Message deleted*";
+
+/// A block of the archive after its message changed where it cannot be seen with the rest (CHAT-438): `old` is the
+/// block as it is in the note, `e` the message as the server has it now (its latest text, or deleted). The text and the
+/// attachment are made new (a saved file stays linked); what the source of this change does not know stays as it is:
+/// the quote of a reply, the mark of a thread, the count of its replies and the reactions. A deleted message is the
+/// plain block of a deleted message, as the timeline writes it. None for an event that is no message.
+pub fn refreshed(old: &str, e: &EventItem) -> Option<String> {
+    if matches!(e.content, Content::Redacted) {
+        return Some(DELETED.into());
+    }
+    let (lead, core, trail) = split_extras(old);
+    let kept = saved_attachment_line(&core);
+    let parts = content_parts(e, kept.as_deref())?;
+    Some(lead.into_iter().chain(parts).chain(trail).collect::<Vec<_>>().join("\n\n"))
+}
+
+/// A block as the paragraphs before its text (the quotes of a thread and of a reply), the paragraphs of its text,
+/// and the paragraphs after it (the count of a thread's replies, the reactions).
+fn split_extras(block: &str) -> (Vec<String>, String, Vec<String>) {
+    let mut paras: Vec<&str> = block.split("\n\n").collect();
+    let mut lead = vec![];
+    while paras.first().is_some_and(|p| !p.contains('\n') && (p.starts_with("> ↳ in thread") || p.starts_with("> ↩ "))) {
+        lead.push(paras.remove(0).to_string());
+    }
+    let mut trail = vec![];
+    while paras.len() > 1 && paras.last().is_some_and(|p| !p.contains('\n') && (p.starts_with("Reactions: ") || is_thread_count(p))) {
+        trail.insert(0, paras.pop().unwrap_or_default().to_string());
+    }
+    (lead, paras.join("\n\n"), trail)
+}
+
+/// "Thread: 4 replies"
+fn is_thread_count(p: &str) -> bool {
+    p.strip_prefix("Thread: ").and_then(|r| r.strip_suffix(" replies").or_else(|| r.strip_suffix(" reply"))).is_some_and(|n| !n.is_empty() && n.bytes().all(|b| b.is_ascii_digit()))
+}
+
+/// The message of an event; None for an event that is no message (a state line: "Ben joined" is
+/// not archived). `attachment`: the line that links the saved file of the event's attachment;
+/// without one the message says it was not saved.
+pub fn message(e: &EventItem, attachment: Option<&str>, cx: &Cx) -> Option<Msg> {
+    if matches!(e.content, Content::State(_)) {
+        return None;
+    }
+    let mut parts: Vec<String> = vec![];
+    if let Some(root) = e.thread_root.as_deref().filter(|r| *r != e.event_id) {
+        parts.push(match (cx.link_of)(root) {
+            Some(target) => format!("> ↳ in thread: [[{target}|thread]]"),
+            None => "> ↳ in thread".into(),
+        });
+    }
+    if let Some(r) = &e.in_reply_to {
+        let who = inline(&r.sender);
+        let preview = r.preview.as_deref().map(|p| inline(&crate::social::feed_ui::short(p, 120))).filter(|p| !p.is_empty());
+        parts.push(match ((cx.link_of)(&r.event_id), preview) {
+            (Some(target), p) => format!("> ↩ **{who}**: [[{target}|{}]]", p.unwrap_or_else(|| "message".into())),
+            (None, Some(p)) => format!("> ↩ **{who}**: {p}"),
+            (None, None) => format!("> ↩ **{who}**: (message not available)"),
+        });
+    }
+    parts.extend(content_parts(e, attachment)?);
     if let Some(t) = &e.thread {
         parts.push(format!("Thread: {} {}", t.reply_count, if t.reply_count == 1 { "reply" } else { "replies" }));
     }
@@ -250,6 +301,58 @@ pub(crate) mod tests {
         assert_eq!(body(redacted), "*Message deleted*");
         let utd = data.events[DEV].iter().find(|e| matches!(e.content, Content::Undecryptable(_))).unwrap();
         assert_eq!(body(utd), "> [!warning] Unable to decrypt: the sender has not shared the key for this message with this device yet");
+    }
+
+    // spec: CHAT-438, CHAT-440
+    #[test]
+    fn a_refreshed_block_has_the_new_text_and_keeps_the_quotes_the_count_of_replies_and_the_reactions() {
+        use crate::chat::{Reaction, ReplyTo, ThreadSummary};
+        let mut e = demo_event("Back from lunch");
+        e.in_reply_to = Some(ReplyTo { event_id: "$r:x".into(), sender: "Ben Weber".into(), preview: Some("the plan".into()) });
+        e.thread_root = Some("$root:x".into());
+        e.thread = Some(ThreadSummary { reply_count: 3, latest_sender: "Ben".into(), latest_preview: "ok".into() });
+        e.reactions = vec![Reaction { key: "👍".into(), senders: vec!["Ben Weber".into()], own: false }];
+        let old = body(&e);
+        assert!(old.starts_with("> ↳ in thread\n\n> ↩ **Ben Weber**: the plan\n\nBack from lunch.") && old.ends_with("Thread: 3 replies\n\nReactions: 👍 1 (Ben Weber)"), "{old}");
+        // what the source knows of an edit: the content, none of the rest
+        let mut edited = demo_event("Back from lunch");
+        edited.content = Content::Message(Message { kind: MsgKind::Text, body: "Back from lunch, late.\n\nSecond paragraph.".into(), formatted: None, edited: true, attachment: None });
+        let now = refreshed(&old, &edited).unwrap();
+        // the same as the message written again with everything the timeline knows
+        let whole = EventItem { content: edited.content.clone(), ..e.clone() };
+        assert_eq!(now, body(&whole));
+        assert!(now.contains("Back from lunch, late.\n\nSecond paragraph.\n\n*(edited)*\n\nThread: 3 replies"), "{now}");
+        // read again: nothing changes
+        assert_eq!(refreshed(&now, &edited).as_deref(), Some(now.as_str()));
+        // a deleted message keeps nothing of the text, the quote or the reactions
+        let mut gone = edited.clone();
+        gone.content = Content::Redacted;
+        assert_eq!(refreshed(&now, &gone).as_deref(), Some("*Message deleted*"));
+        // a message that was not readable is read at last
+        assert!(refreshed("> [!warning] Unable to decrypt: x", &edited).unwrap().starts_with("Back from lunch, late."));
+        // a state line is no message
+        let mut state = edited.clone();
+        state.content = Content::State("Ben joined".into());
+        assert_eq!(refreshed(&now, &state), None);
+    }
+
+    // spec: CHAT-438
+    #[test]
+    fn a_refreshed_block_keeps_the_saved_file_of_its_attachment_and_a_text_paragraph_that_looks_like_a_count_is_text() {
+        let pic = demo_event("build-graph");
+        let linked = message(&pic, Some("![[z_media/2026/11/build-graph.png]]"), &no_links()).unwrap().body;
+        assert!(linked.contains("![[z_media/2026/11/build-graph.png]]"), "{linked}");
+        let mut caption = pic.clone();
+        if let Content::Message(m) = &mut caption.content {
+            m.body = "A new caption".into();
+        }
+        let now = refreshed(&linked, &caption).unwrap();
+        assert!(now.contains("A new caption") && now.contains("![[z_media/2026/11/build-graph.png]]") && !now.contains("not saved"), "{now}");
+        // a paragraph of the text that only looks like a mark of the archive is text: counts are "Thread: N reply|replies" at the end
+        let (lead, core, trail) = split_extras("Hello\n\nReactions: none\n\nThread: lots\n\nThread: 1 reply");
+        assert_eq!((lead.len(), trail.len()), (0, 1), "{core}");
+        assert_eq!(core, "Hello\n\nReactions: none\n\nThread: lots");
+        assert!(is_thread_count("Thread: 12 replies") && is_thread_count("Thread: 1 reply") && !is_thread_count("Thread:  replies") && !is_thread_count("Thread: x reply"));
     }
 
     // spec: CHAT-405, CHAT-432

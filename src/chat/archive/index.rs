@@ -25,6 +25,8 @@ pub struct Index {
     days: HashMap<RoomKey, BTreeMap<String, PathBuf>>,
     /// the part of the name of a room's daily notes before the day
     stems: HashMap<RoomKey, String>,
+    /// the events whose message a note could not show yet, by room, with the note that lists them (CHAT-439)
+    waiting: HashMap<RoomKey, Vec<(String, PathBuf)>>,
 }
 
 /// A note that may be an archive note: its front matter says so (a quick look before it is read).
@@ -66,6 +68,10 @@ impl Index {
         }
         let (Kind::Archive, Some(room)) = (kind, notes::front_value(text, "room-id")) else { return };
         let key = (user, room);
+        let waiting = notes::undecrypted_ids(text);
+        if !waiting.is_empty() {
+            self.waiting.entry(key.clone()).or_default().extend(waiting.into_iter().map(|id| (id, rel.to_path_buf())));
+        }
         if !notes::is_daily(text) {
             // the first version's note of a month lies in the room's folder
             if let Some(dir) = rel.parent() {
@@ -87,6 +93,23 @@ impl Index {
     /// The note that holds the event and its kind.
     pub fn find(&self, user: &str, event_id: &str) -> Option<&(PathBuf, Kind)> {
         self.events.get(&(user.to_string(), anchor(event_id)))
+    }
+
+    /// Is the event in a note of the automatic archive (the notes that follow the server, CHAT-438)?
+    pub fn in_archive(&self, user: &str, event_id: &str) -> bool {
+        self.find(user, event_id).is_some_and(|f| f.1 == Kind::Archive)
+    }
+
+    /// The block ids of all the messages of an account's automatic archive (CHAT-438).
+    pub fn archive_anchors(&self, user: &str) -> HashSet<String> {
+        self.events.iter().filter(|((u, _), (_, k))| u == user && *k == Kind::Archive).map(|((_, a), _)| a.clone()).collect()
+    }
+
+    /// The messages of an account the archive could not show yet (CHAT-439): room and event id, those of the newest notes first.
+    pub fn undecrypted(&self, user: &str) -> Vec<(String, String)> {
+        let mut all: Vec<(&PathBuf, &String, &String)> = self.waiting.iter().filter(|((u, _), _)| u == user).flat_map(|((_, room), ids)| ids.iter().map(move |(id, rel)| (rel, room, id))).collect();
+        all.sort_by(|a, b| b.0.cmp(a.0).then_with(|| a.2.cmp(b.2)));
+        all.into_iter().map(|(_, room, id)| (room.clone(), id.clone())).collect()
     }
 
     /// The link `[[Note#^m-…]]` to the message of an event in the note that holds it (CHAT-437): the note's name and the block id.

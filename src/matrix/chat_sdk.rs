@@ -5,10 +5,11 @@
 use super::chat_map::{RawAttachment, RawContent, RawEvent, RawItem, RawMembership, RawMessage, RawPerson, RawReply, RawRoom, RawThread};
 use crate::chat::notify::NotifyMode;
 use crate::chat::{MediaKey, MsgKind, UtdReason};
+use matrix_sdk::deserialized_responses::TimelineEvent;
 use matrix_sdk::notification_settings::{NotificationSettings, RoomNotificationMode};
 use matrix_sdk::ruma::events::room::message::MessageType;
 use matrix_sdk::ruma::events::room::MediaSource;
-use matrix_sdk::ruma::{OwnedMxcUri, UserId};
+use matrix_sdk::ruma::{OwnedMxcUri, OwnedUserId, UserId};
 use matrix_sdk::Room;
 use matrix_sdk_ui::timeline::{EmbeddedEvent, EncryptedMessage, LatestEventValue, MembershipChange, MsgLikeContent, MsgLikeKind, Profile, RoomExt, TimelineDetails, TimelineItem, TimelineItemContent, TimelineItemKind, VirtualTimelineItem};
 
@@ -83,7 +84,7 @@ fn html(formatted: Option<&matrix_sdk::ruma::events::room::message::FormattedBod
     formatted.filter(|f| f.format == MessageFormat::Html).map(|f| f.body.clone())
 }
 
-fn message(msgtype: &MessageType, edited: bool) -> RawMessage {
+pub fn message(msgtype: &MessageType, edited: bool) -> RawMessage {
     let plain = |kind: MsgKind, body: &str, formatted| RawMessage { kind, body: body.to_string(), html: html(formatted), edited, attachment: None };
     match msgtype {
         MessageType::Text(t) => plain(MsgKind::Text, &t.body, t.formatted.as_ref()),
@@ -208,6 +209,94 @@ pub fn item(item: &TimelineItem) -> RawItem {
             }))
         }
     }
+}
+
+/// What an event fetched by its id says now, for the archive (CHAT-438): who sent it and when, and what it is.
+#[derive(Debug)]
+pub struct Fetched {
+    pub sender: OwnedUserId,
+    pub ts_ms: i64,
+    pub what: What,
+}
+
+/// What a fetched event is.
+#[derive(Debug)]
+pub enum What {
+    /// a message: its type as the timeline would show it, and whether an edit was applied
+    Message(MessageType, bool),
+    Redacted,
+    /// still encrypted: the keys are missing
+    Unreadable,
+    /// an event the archive does not follow (a sticker, a poll, a state event)
+    Other,
+}
+
+/// What a fetched event is, read the way the timeline reads it (CHAT-438): a message has its HTML cleaned and the
+/// fallback of a reply taken out, as the timeline does, so that the same message gives the same block in the note.
+pub fn fetched(ev: &TimelineEvent) -> Option<Fetched> {
+    use matrix_sdk::ruma::events::room::message::Relation;
+    use matrix_sdk::ruma::events::{AnySyncMessageLikeEvent as Any, AnySyncTimelineEvent, SyncMessageLikeEvent as Sync};
+    use matrix_sdk::ruma::html::{HtmlSanitizerMode, RemoveReplyFallback};
+    let AnySyncTimelineEvent::MessageLike(m) = ev.raw().deserialize().ok()? else { return None };
+    let (sender, ts_ms) = (m.sender().to_owned(), millis(m.origin_server_ts()));
+    let what = match m {
+        Any::RoomMessage(Sync::Original(o)) => {
+            let replying = match &o.content.relates_to {
+                Some(Relation::Reply { .. }) => true,
+                Some(Relation::Thread(t)) => t.in_reply_to.is_some() && !t.is_falling_back,
+                _ => false,
+            };
+            let mut msgtype = o.content.msgtype;
+            msgtype.sanitize(HtmlSanitizerMode::Compat, if replying { RemoveReplyFallback::Yes } else { RemoveReplyFallback::No });
+            What::Message(msgtype, false)
+        }
+        Any::RoomMessage(Sync::Redacted(_)) | Any::RoomEncrypted(Sync::Redacted(_)) => What::Redacted,
+        Any::RoomEncrypted(Sync::Original(_)) => What::Unreadable,
+        _ => What::Other,
+    };
+    Some(Fetched { sender, ts_ms, what })
+}
+
+/// Apply the latest edit among the events that replace a message (the newest one its sender made). False when the
+/// answer cannot be trusted: a replacement that cannot be read could be newer than the ones that can, and the message
+/// would be put back to an older text.
+pub fn apply_edit(f: &mut Fetched, replacements: &[TimelineEvent]) -> bool {
+    use matrix_sdk::ruma::events::room::message::Relation;
+    use matrix_sdk::ruma::events::{AnySyncMessageLikeEvent as Any, AnySyncTimelineEvent, SyncMessageLikeEvent as Sync};
+    use matrix_sdk::ruma::html::{HtmlSanitizerMode, RemoveReplyFallback};
+    let What::Message(msgtype, edited) = &mut f.what else { return true };
+    let mut newest: Option<(i64, MessageType)> = None;
+    for ev in replacements {
+        match ev.raw().deserialize() {
+            Ok(AnySyncTimelineEvent::MessageLike(Any::RoomMessage(Sync::Original(e)))) => {
+                if e.sender != f.sender {
+                    continue;
+                }
+                let ts = millis(e.origin_server_ts);
+                if let Some(Relation::Replacement(r)) = e.content.relates_to {
+                    if newest.as_ref().is_none_or(|(t, _)| ts >= *t) {
+                        let mut t = r.new_content.msgtype;
+                        t.sanitize(HtmlSanitizerMode::Compat, RemoveReplyFallback::No);
+                        newest = Some((ts, t));
+                    }
+                }
+            }
+            Ok(AnySyncTimelineEvent::MessageLike(Any::RoomMessage(Sync::Redacted(_)))) => {}
+            _ => return false,
+        }
+    }
+    if let Some((_, t)) = newest {
+        *msgtype = t;
+        *edited = true;
+    }
+    true
+}
+
+/// Does the event carry a mark that it was edited or deleted since it was sent: the edit the server bundled with it, or
+/// the redaction (CHAT-441)?
+pub fn changed_since_sent(ev: &TimelineEvent) -> bool {
+    let Ok(Some(unsigned)) = ev.raw().get_field::<serde_json::Value>("unsigned") else { return false };
+    unsigned.get("redacted_because").is_some() || unsigned.pointer("/m.relations/m.replace").is_some()
 }
 
 /// The SDK's notification mode of a room as the chat's (CHAT-170).

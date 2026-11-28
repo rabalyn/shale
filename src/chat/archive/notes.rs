@@ -189,6 +189,57 @@ pub fn refresh(text: &str) -> String {
     t
 }
 
+/// The key of the front matter of an archive note that lists the events whose message the note could not show (CHAT-439):
+/// the block ids of CHAT-406 are hashes, so a message that waits for its key is found again by its event id, kept
+/// here until it is read; the list is empty (and the key gone) when every message of the note is.
+pub const UNDECRYPTED: &str = "undecrypted-ids";
+
+/// The event ids a note lists as not readable yet.
+pub fn undecrypted_ids(text: &str) -> Vec<String> {
+    crate::markdown::front_matter_values(text).into_iter().find(|(k, _)| k == UNDECRYPTED).map(|(_, v)| v.into_iter().map(|i| i.trim().to_string()).filter(|i| !i.is_empty()).collect()).unwrap_or_default()
+}
+
+/// `text` with the front matter line `key` (and the lines of its list) taken away; the text itself when it has none.
+fn remove_property(text: &str, key: &str) -> String {
+    let n = crate::markdown::front_matter_lines(text);
+    if n == 0 {
+        return text.to_string();
+    }
+    let lines: Vec<&str> = text.split_inclusive('\n').collect();
+    let close = n - 1;
+    let Some(at) = (1..close).find(|&i| lines[i].split_once(':').is_some_and(|(k, _)| !k.starts_with(char::is_whitespace) && k.trim().eq_ignore_ascii_case(key))) else { return text.to_string() };
+    let mut end = at + 1;
+    while end < close && (lines[end].starts_with(char::is_whitespace) || lines[end].trim_start().starts_with("- ")) {
+        end += 1;
+    }
+    lines[..at].iter().chain(&lines[end..]).copied().collect()
+}
+
+/// The text with the events it cannot show listed (CHAT-439): an event that is unreadable joins the list of the front
+/// matter, one that is read leaves it, and when none is left the key goes. `events`: each event id, and whether it is
+/// unreadable now.
+pub fn track_undecrypted(text: &str, events: &[(&str, bool)]) -> String {
+    let mut ids = undecrypted_ids(text);
+    let before = ids.clone();
+    for (id, unreadable) in events {
+        let known = ids.iter().position(|i| i == id);
+        match (unreadable, known) {
+            (true, None) => ids.push(id.to_string()),
+            (false, Some(i)) => {
+                ids.remove(i);
+            }
+            _ => {}
+        }
+    }
+    if ids == before {
+        return text.to_string();
+    }
+    if ids.is_empty() {
+        return remove_property(text, UNDECRYPTED);
+    }
+    set_property(text, UNDECRYPTED, &format!("[{}]", ids.iter().map(|i| yaml(i)).collect::<Vec<_>>().join(", "))).unwrap_or_else(|| text.to_string())
+}
+
 /// The text of a saved note with the events it has been given since added to its front matter: their ids join
 /// `thread-ids` (CHAT-408), and when the first message of the note is now another one, `post-id` and `date`
 /// say so. `added`: the events and the time text of each.
@@ -341,6 +392,27 @@ mod tests {
     use super::super::render::message;
     use super::super::render::tests::{demo_event, no_links, BASE};
     use super::*;
+
+    // spec: CHAT-439
+    #[test]
+    fn the_undecrypted_ids_of_a_note_follow_the_messages_it_cannot_read() {
+        let e = demo_event("Back from lunch");
+        let text = new_note(&head(Kind::Archive), "T", &[&e], &[message(&e, None, &no_links()).unwrap()], None);
+        assert_eq!(undecrypted_ids(&text), Vec::<String>::new());
+        assert_eq!(track_undecrypted(&text, &[("$a:x", false)]), text, "a message that is read and was never listed changes nothing");
+        let one = track_undecrypted(&text, &[("$a:x", true), ("$b:x", true), ("$a:x", true)]);
+        assert!(one.contains("undecrypted-ids: [\"$a:x\", \"$b:x\"]\n"), "{one}");
+        assert_eq!(undecrypted_ids(&one), ["$a:x", "$b:x"]);
+        let two = track_undecrypted(&one, &[("$a:x", false)]);
+        assert_eq!(undecrypted_ids(&two), ["$b:x"]);
+        let none = track_undecrypted(&two, &[("$b:x", false)]);
+        assert_eq!(none, text, "the key goes with the last id and nothing else changed");
+        // a block list is removed with its lines
+        let block = text.replacen("\n---\n", "\nundecrypted-ids:\n  - \"$z:x\"\n---\n", 1);
+        assert_eq!(undecrypted_ids(&block), ["$z:x"]);
+        assert_eq!(track_undecrypted(&block, &[("$z:x", false)]), text);
+        assert_eq!(track_undecrypted("no front matter", &[("$a:x", true)]), "no front matter");
+    }
 
     fn head<'a>(kind: Kind) -> Head<'a> {
         Head { kind, user_id: "@ada:demo.test", room_id: "!dev:demo.test", room_name: "Development", thread_root: None, day: (kind == Kind::Archive).then_some((2026, 11, 27)) }

@@ -1,0 +1,550 @@
+//! The archive follows the server (CHAT-438…CHAT-442, #827): a message of the automatic archive is brought up to date
+//! **whatever its age** and whether or not a timeline holds it now. [`sync_room`](super::auto::sync_room) only knows the
+//! messages a timeline has loaded; the rest comes from here:
+//!
+//! - an **edit or a deletion** that the sync brings (`ChatUpdate::ArchiveTouched`) for a message the archive holds is
+//!   asked of the source by its event id (`ChatCommand::ArchiveRefresh`), and the block is rewritten where it is;
+//! - the messages that **could not be read** when they were archived are listed by their event ids in the front matter of
+//!   their note (CHAT-439); when message keys arrive (`ChatUpdate::KeysArrived`), and once at the start, they are asked
+//!   for again, in bounded batches, one command on its way per account;
+//! - **at the start** the latest events of the archived rooms are looked through for edits and deletions that came while
+//!   Shale was closed (`ChatCommand::ArchiveCatchUp`, CHAT-441).
+//!
+//! [`Follow`] holds what waits and decides what to ask ([`Follow::plan`]); [`apply`] writes the answers through
+//! [`NoteIo`] like every write of the archive (CHAT-411), as a rewrite of one block that keeps what the answer does not
+//! know (the quote of a reply, the reactions, the file). Nothing here sends anything to a server but reads.
+
+use super::auto::Written;
+use super::index::Index;
+use super::notes::{self, Kind};
+use super::render::{self, anchor, Msg};
+use super::{consent, transcript, NoteIo};
+use crate::chat::{ChatAccountEntry, ChatCommand, Content, EventItem};
+use std::collections::{BTreeMap, HashMap, HashSet, VecDeque};
+use std::io;
+use std::path::Path;
+use std::sync::Arc;
+use std::time::{Duration, Instant};
+
+/// How many events one `ArchiveRefresh` asks for.
+pub const BATCH: usize = 20;
+/// How many unreadable messages of an account are asked for at the start of a run.
+pub const START_LIMIT: usize = 200;
+/// How many unreadable messages of one room are asked for when keys arrive for it.
+pub const KEYS_LIMIT: usize = 500;
+/// How many events of a room's latest history the start looks through (CHAT-441).
+pub const CATCH_UP_EVENTS: usize = 300;
+/// A command that is not answered within this long is given up: the next one goes.
+pub const ANSWER_WITHIN: Duration = Duration::from_secs(90);
+
+/// The block ids of an account's archive.
+type Anchors = Arc<HashSet<String>>;
+
+/// One event of a room of an account.
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+struct Ask {
+    account: String,
+    room: String,
+    event: String,
+}
+
+/// An account as far as following it goes.
+pub struct Acct<'a> {
+    pub entry: &'a ChatAccountEntry,
+    /// the connection is up (the account syncs): before that nothing is asked
+    pub ready: bool,
+}
+
+/// What waits to be asked of the sources, and what was answered.
+#[derive(Default)]
+pub struct Follow {
+    /// edits and deletions the sync brought (account, room, event), looked up in the archive when the notes are read
+    touched: Vec<Ask>,
+    /// the rooms that got keys (account, room), and when the last keys came
+    keys: BTreeMap<(String, String), Instant>,
+    /// the accounts the start was done for
+    started: HashSet<String>,
+    /// the events to ask for, by account, the next first
+    queue: HashMap<String, VecDeque<(String, String)>>,
+    /// the rooms whose latest events are looked through at the start: account, room, the block ids of the account's archive
+    catch_up: HashMap<String, VecDeque<(String, Anchors)>>,
+    /// when an event was asked for last
+    asked: HashMap<Ask, Instant>,
+    /// the account's command that is not answered yet, and when it was sent
+    inflight: HashMap<String, Instant>,
+    /// answers to write: account, room, events
+    answers: Vec<(String, Vec<EventItem>)>,
+}
+
+impl Follow {
+    /// The sync brought an edit or a deletion of these events (loaded in a timeline or not).
+    pub fn touched(&mut self, account: &str, room: &str, events: Vec<String>) {
+        self.touched.extend(events.into_iter().map(|event| Ask { account: account.into(), room: room.into(), event }));
+    }
+
+    /// Message keys arrived for these rooms (at `now`): the messages of those rooms that could not be read are asked
+    /// for again, but only those not asked for since the keys came.
+    pub fn keys_arrived(&mut self, account: &str, rooms: Vec<String>, now: Instant) {
+        self.keys.extend(rooms.into_iter().map(|r| ((account.to_string(), r), now)));
+    }
+
+    /// The source answered its command.
+    pub fn answered(&mut self, account: &str, events: Vec<EventItem>) {
+        self.inflight.remove(account);
+        if !events.is_empty() {
+            self.answers.push((account.to_string(), events));
+        }
+    }
+
+    /// Is there an answer that waits to be written?
+    pub fn has_answers(&self) -> bool {
+        !self.answers.is_empty()
+    }
+
+    /// The answers that wait to be written, by account.
+    pub fn take_answers(&mut self) -> Vec<(String, Vec<EventItem>)> {
+        std::mem::take(&mut self.answers)
+    }
+
+    /// Is there anything to look at in a coming frame (so the window does not sleep over it)?
+    pub fn busy(&self) -> bool {
+        !(self.touched.is_empty() && self.keys.is_empty() && self.answers.is_empty() && self.inflight.is_empty() && self.queue.values().all(VecDeque::is_empty) && self.catch_up.values().all(VecDeque::is_empty))
+    }
+
+    /// Forget an account (signed out, consent withdrawn): nothing of it waits any more.
+    pub fn forget(&mut self, account: &str) {
+        self.touched.retain(|t| t.account != account);
+        self.keys.retain(|k, _| k.0 != account);
+        self.started.remove(account);
+        self.queue.remove(account);
+        self.catch_up.remove(account);
+        self.inflight.remove(account);
+        self.answers.retain(|a| a.0 != account);
+    }
+
+    /// What to ask of the sources now: for each account that is up and has the consent, at most one command, and none
+    /// while the one before is not answered (or given up, `ANSWER_WITHIN`). The notes are read only when there is news.
+    pub fn plan(&mut self, io: &dyn NoteIo, accounts: &[Acct], now: Instant) -> Vec<(String, ChatCommand)> {
+        let mut out = vec![];
+        for a in accounts.iter().filter(|a| a.ready && consent::given(a.entry)) {
+            let id = a.entry.id.as_str();
+            let first = !self.started.contains(id);
+            if first || self.touched.iter().any(|t| t.account == id) || self.keys.keys().any(|k| k.0 == id) {
+                self.collect(io, a.entry, first);
+            }
+            if self.inflight.get(id).is_some_and(|t| now.duration_since(*t) < ANSWER_WITHIN) {
+                continue;
+            }
+            if let Some(command) = self.next(id, now) {
+                self.inflight.insert(id.to_string(), now);
+                out.push((id.to_string(), command));
+            } else {
+                self.inflight.remove(id);
+            }
+        }
+        out
+    }
+
+    /// Read the archive and queue what the news and the start need.
+    fn collect(&mut self, io: &dyn NoteIo, entry: &ChatAccountEntry, first: bool) {
+        let (id, user) = (entry.id.as_str(), entry.user_id.as_str());
+        let index = Index::read(io);
+        // edits and deletions of messages the archive holds go before the rest
+        let mut touched = vec![];
+        self.touched.retain(|t| {
+            if t.account != id {
+                return true;
+            }
+            touched.push(t.clone());
+            false
+        });
+        let queue = self.queue.entry(id.to_string()).or_default();
+        for t in touched.into_iter().rev().filter(|t| index.in_archive(user, &t.event)) {
+            if !queue.iter().any(|q| q.1 == t.event) {
+                queue.push_front((t.room, t.event));
+            }
+        }
+        // keys arrived: the unreadable messages of those rooms (the newest first)
+        let rooms: Vec<(String, Instant)> = self.keys.iter().filter(|(k, _)| k.0 == id).map(|(k, at)| (k.1.clone(), *at)).collect();
+        self.keys.retain(|k, _| k.0 != id);
+        let waiting = index.undecrypted(user);
+        for (room, came) in rooms {
+            let events = waiting.iter().filter(|w| w.0 == room).take(KEYS_LIMIT);
+            for (room, event) in events {
+                let ask = Ask { account: id.into(), room: room.clone(), event: event.clone() };
+                // what was asked for after the keys came was asked with them
+                if self.asked.get(&ask).is_some_and(|t| *t >= came) || self.queue.entry(id.to_string()).or_default().iter().any(|q| q.1 == *event) {
+                    continue;
+                }
+                self.queue.entry(id.to_string()).or_default().push_back((room.clone(), event.clone()));
+            }
+        }
+        if first {
+            self.started.insert(id.to_string());
+            let queue = self.queue.entry(id.to_string()).or_default();
+            for (room, event) in waiting.iter().take(START_LIMIT) {
+                if !queue.iter().any(|q| q.1 == *event) {
+                    queue.push_back((room.clone(), event.clone()));
+                }
+            }
+            let anchors = Arc::new(index.archive_anchors(user));
+            if !anchors.is_empty() {
+                self.catch_up.entry(id.to_string()).or_default().extend(entry.auto_archive.iter().map(|r| (r.room.clone(), anchors.clone())));
+            }
+        }
+    }
+
+    /// The account's next command, if there is one: events to ask for (of the room of the first, up to `BATCH`), else
+    /// the next room to look through.
+    fn next(&mut self, account: &str, now: Instant) -> Option<ChatCommand> {
+        let queue = self.queue.get_mut(account)?;
+        if let Some((room, _)) = queue.front().cloned() {
+            let mut events = vec![];
+            let mut rest = VecDeque::new();
+            while let Some((r, e)) = queue.pop_front() {
+                if r == room && events.len() < BATCH {
+                    events.push(e);
+                } else {
+                    rest.push_back((r, e));
+                }
+            }
+            *queue = rest;
+            for e in &events {
+                self.asked.insert(Ask { account: account.into(), room: room.clone(), event: e.clone() }, now);
+            }
+            return Some(ChatCommand::ArchiveRefresh { room, events });
+        }
+        let (room, anchors) = self.catch_up.get_mut(account)?.pop_front()?;
+        Some(ChatCommand::ArchiveCatchUp { room, anchors, limit: CATCH_UP_EVENTS })
+    }
+}
+
+/// Write what the source answered: each event the archive holds gets its block rewritten where it is (a message of the
+/// notes of saved messages is not followed, CHAT-410). The consent is checked here (CHAT-400).
+pub fn apply(io: &mut dyn NoteIo, entry: &ChatAccountEntry, events: &[EventItem]) -> Result<Vec<Written>, String> {
+    if !consent::given(entry) {
+        return Err(super::save::NEEDS_CONSENT.into());
+    }
+    let index = Index::read(&*io);
+    let mut written: Vec<Written> = vec![];
+    for e in events.iter().filter(|e| !matches!(e.content, Content::Undecryptable(_) | Content::State(_))) {
+        let Some((rel, Kind::Archive)) = index.find(&entry.user_id, &e.event_id).cloned() else { continue };
+        let did = if matches!(e.content, Content::Redacted) { redact_block(io, &rel, &e.event_id) } else { rewrite_block(io, &rel, e) };
+        if did.map_err(|err| format!("Could not change {}: {err}", crate::vault::rel_to_string(&rel)))? {
+            match written.iter_mut().find(|w| w.path == rel) {
+                Some(w) => w.changed += 1,
+                None => written.push(Written { path: rel, created: false, added: 0, changed: 1 }),
+            }
+        }
+    }
+    Ok(written)
+}
+
+/// The block of an event as the source has it now (a new text, a message that can be read at last): the text and the
+/// attachment are made new, the rest of the block stays ([`render::refreshed`]); the event leaves the list of the
+/// messages that could not be read (CHAT-439). True when the note changed.
+fn rewrite_block(io: &mut dyn NoteIo, rel: &Path, e: &EventItem) -> io::Result<bool> {
+    let id = anchor(&e.event_id);
+    io.edit(rel, &|text| {
+        let doc = transcript::parse(text);
+        let old = doc.msgs.iter().find(|m| m.anchor == id)?;
+        let new = Msg { body: render::refreshed(&old.body, e)?, ..old.clone() };
+        let changed = notes::replace_message(text, &new);
+        let done = notes::track_undecrypted(changed.as_deref().unwrap_or(text), &[(e.event_id.as_str(), false)]);
+        (done != text).then_some(done)
+    })
+}
+
+/// **The one place where an archived event turns out to be deleted** (CHAT-440): its block becomes "Message deleted" and
+/// leaves the list of the messages that could not be read. The text is gone from the note, the earlier version stays in
+/// the file history like an edit. What more a deletion is to remove (the saved file, the history, #828) hooks in here.
+/// True when the note changed.
+pub fn redact_block(io: &mut dyn NoteIo, rel: &Path, event_id: &str) -> io::Result<bool> {
+    let id = anchor(event_id);
+    io.edit(rel, &|text| {
+        let doc = transcript::parse(text);
+        let old = doc.msgs.iter().find(|m| m.anchor == id)?;
+        let new = Msg { body: render::DELETED.into(), ..old.clone() };
+        let changed = notes::replace_message(text, &new);
+        let done = notes::track_undecrypted(changed.as_deref().unwrap_or(text), &[(event_id, false)]);
+        (done != text).then_some(done)
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::super::auto::{sync_room, Room};
+    use super::super::save::tests::{consenting, demo_events, vault};
+    use super::*;
+    use crate::chat::fake::DEV;
+    use crate::chat::{Message, MsgKind, UtdReason};
+    use crate::vault::Vault;
+    use std::path::PathBuf;
+
+    fn room(entry: &ChatAccountEntry) -> Room<'_> {
+        Room { entry, room_id: DEV, room_name: "Development", folder: Path::new("Chat"), since: 0 }
+    }
+
+    fn text(v: &Vault, rel: &Path) -> String {
+        std::fs::read_to_string(v.root.join(rel)).unwrap()
+    }
+
+    /// The archived room: its events, the note of their day, and the account (with its consent and the room switched on).
+    fn archived(tag: &str, events: &[EventItem]) -> (Vault, test_dir::TestDir, ChatAccountEntry, PathBuf) {
+        let (mut v, d) = vault(tag);
+        let mut entry = consenting();
+        entry.auto_archive.push(super::super::AutoRoom { room: DEV.into(), since: 0 });
+        let w = sync_room(&mut v, &room(&entry), events).unwrap();
+        (v, d, entry, w[0].path.clone())
+    }
+
+    fn unreadable(mut e: EventItem) -> EventItem {
+        e.content = Content::Undecryptable(UtdReason::Historical);
+        e.reactions.clear();
+        e
+    }
+
+    fn said(e: &EventItem, body: &str) -> EventItem {
+        let mut e = e.clone();
+        e.content = Content::Message(Message { kind: MsgKind::Text, body: body.into(), formatted: None, edited: false, attachment: None });
+        e
+    }
+
+    fn up<'a>(entry: &'a ChatAccountEntry) -> Vec<Acct<'a>> {
+        vec![Acct { entry, ready: true }]
+    }
+
+    // spec: CHAT-439
+    #[test]
+    fn a_message_that_cannot_be_read_is_listed_by_its_event_id_and_read_when_the_answer_comes() {
+        let mut events = demo_events("Back from lunch", "Merged");
+        events[1] = unreadable(events[1].clone());
+        let secret = events[1].clone();
+        let (mut v, _d, entry, note) = archived("chat-follow-utd", &events);
+        let t = text(&v, &note);
+        assert!(t.contains(&format!("undecrypted-ids: [\"{}\"]", secret.event_id)) && t.contains("[!warning]") && !t.contains("The release candidate"), "{t}");
+        assert_eq!(notes::undecrypted_ids(&t), std::slice::from_ref(&secret.event_id));
+        // the room is loaded again before the keys came: the block stays as it is, and so does the list
+        assert!(sync_room(&mut v, &room(&entry), &events).unwrap().is_empty());
+        // the start asks for it
+        let mut follow = Follow::default();
+        let now = Instant::now();
+        let plan = follow.plan(&v, &up(&entry), now);
+        assert!(matches!(&plan[..], [(a, ChatCommand::ArchiveRefresh { room, events })] if a == &entry.id && room == DEV && events == std::slice::from_ref(&secret.event_id)), "{plan:?}");
+        // the answer: the text
+        let readable = said(&secret, "Merged. The release candidate is out.");
+        let w = apply(&mut v, &entry, std::slice::from_ref(&readable)).unwrap();
+        assert_eq!(w.iter().map(|w| w.changed).sum::<usize>(), 1);
+        let t = text(&v, &note);
+        assert!(t.contains("Merged. The release candidate is out.") && !t.contains("[!warning]") && !t.contains("undecrypted-ids"), "{t}");
+        assert!(t.contains("Back from lunch"), "the other message is as it was");
+        // asked again: nothing to write
+        assert!(apply(&mut v, &entry, std::slice::from_ref(&readable)).unwrap().is_empty());
+        assert_eq!(text(&v, &note), t, "not a byte changed");
+    }
+
+    // spec: CHAT-439
+    #[test]
+    fn a_message_the_note_shows_is_never_put_back_to_cannot_be_decrypted() {
+        let events = demo_events("Back from lunch", "Merged");
+        let (mut v, _d, entry, note) = archived("chat-follow-keeps-text", &events);
+        let before = text(&v, &note);
+        // a device without the keys loads the room: the same events, unreadable
+        let locked: Vec<EventItem> = events.iter().cloned().map(unreadable).collect();
+        assert!(sync_room(&mut v, &room(&entry), &locked).unwrap().is_empty());
+        assert_eq!(text(&v, &note), before);
+        // and one that never was read is written as unreadable, with its id listed
+        let mut more = locked.clone();
+        more.push(unreadable(said(&events[0], "x")));
+        more[2].event_id = "$new:x".into();
+        sync_room(&mut v, &room(&entry), &more).unwrap();
+        assert_eq!(notes::undecrypted_ids(&text(&v, &note)), ["$new:x".to_string()]);
+    }
+
+    // spec: CHAT-439
+    #[test]
+    fn the_start_and_the_keys_ask_in_bounded_batches_with_one_command_on_its_way_and_a_pause_between_the_keys() {
+        let mut events = vec![];
+        for i in 0..(START_LIMIT + 30) {
+            let mut e = unreadable(demo_events("Merged", "Merged").remove(0));
+            e.event_id = format!("${i:04}:x");
+            e.ts += i as i64;
+            events.push(e);
+        }
+        let (v, _d, entry, _) = archived("chat-follow-bounds", &events);
+        assert_eq!(Index::read(&v).undecrypted(&entry.user_id).len(), events.len(), "all of them are listed");
+        let mut follow = Follow::default();
+        let mut now = Instant::now();
+        assert!(follow.plan(&v, &[Acct { entry: &entry, ready: false }], now).is_empty(), "nothing before the connection is up");
+        // answers every command that goes and lists what was asked for; one command at a time
+        let run = |follow: &mut Follow, now: Instant| -> (Vec<String>, usize) {
+            let (mut asked, mut looked) = (vec![], 0);
+            loop {
+                let plan = follow.plan(&v, &up(&entry), now);
+                let Some((_, command)) = plan.into_iter().next() else { return (asked, looked) };
+                match command {
+                    ChatCommand::ArchiveRefresh { events, .. } => {
+                        assert!(events.len() <= BATCH);
+                        asked.extend(events);
+                    }
+                    ChatCommand::ArchiveCatchUp { .. } => looked += 1,
+                    other => panic!("{other:?}"),
+                }
+                // one command on its way: nothing else goes until it is answered
+                assert!(follow.plan(&v, &up(&entry), now).is_empty());
+                follow.answered(&entry.id, vec![]);
+            }
+        };
+        let (asked, looked) = run(&mut follow, now);
+        assert_eq!((asked, looked), (events[..START_LIMIT].iter().map(|e| e.event_id.clone()).collect::<Vec<_>>(), 1), "the start asks for START_LIMIT messages and looks through the room once");
+        // no news: nothing more is asked
+        now += Duration::from_secs(1);
+        assert_eq!(run(&mut follow, now), (vec![], 0));
+        // keys arrive: each message that waits is asked for once, in batches (the first START_LIMIT were asked before the keys)
+        follow.keys_arrived(&entry.id, vec![DEV.into()], now);
+        now += Duration::from_secs(1);
+        let (asked, _) = run(&mut follow, now);
+        assert_eq!(asked.len(), events.len());
+        assert_eq!(asked.iter().collect::<std::collections::BTreeSet<_>>().len(), events.len(), "no message twice");
+        assert_eq!(run(&mut follow, now + Duration::from_secs(1)).0, Vec::<String>::new(), "asked since the keys came: left alone");
+        // more keys: asked again
+        follow.keys_arrived(&entry.id, vec![DEV.into()], now + Duration::from_secs(2));
+        assert_eq!(run(&mut follow, now + Duration::from_secs(3)).0.len(), events.len());
+        // a command nobody answers is given up
+        let mut quiet = Follow::default();
+        let t0 = Instant::now();
+        assert_eq!(quiet.plan(&v, &up(&entry), t0).len(), 1);
+        assert!(quiet.plan(&v, &up(&entry), t0 + Duration::from_secs(10)).is_empty());
+        assert_eq!(quiet.plan(&v, &up(&entry), t0 + ANSWER_WITHIN + Duration::from_secs(1)).len(), 1);
+    }
+
+    // spec: CHAT-438
+    #[test]
+    fn an_edit_of_an_archived_message_changes_its_block_where_it_is_and_keeps_the_reply_the_reactions_and_the_file() {
+        let events = demo_events("Release plan", "Merged");
+        let (mut v, _d, entry, _) = archived("chat-follow-edit", &events);
+        let reply = events.iter().find(|e| e.in_reply_to.is_some()).cloned().expect("a reply in the demo");
+        let note = Index::read(&v).find(&entry.user_id, &reply.event_id).unwrap().0.clone();
+        let before = text(&v, &note);
+        let quote = before.lines().find(|l| l.starts_with("> ↩ ")).unwrap().to_string();
+        // only what the archive holds is asked: the sync of a room tells of every edit
+        let mut follow = Follow::default();
+        let now = Instant::now();
+        follow.touched(&entry.id, DEV, vec![reply.event_id.clone(), "$somebody-elses:x".into()]);
+        let plan = follow.plan(&v, &up(&entry), now);
+        let asked: Vec<&String> = plan.iter().filter_map(|(_, c)| if let ChatCommand::ArchiveRefresh { events, .. } = c { Some(events) } else { None }).flatten().collect();
+        // (the start asks for the demo's unreadable message as well)
+        assert!(asked.contains(&&reply.event_id) && !asked.iter().any(|e| e.contains("somebody")), "{plan:?}");
+        // the edit arrives, as the source sends it: the latest text, nothing of the reply or the reactions
+        let mut edited = said(&reply, "Edited: yes, after lunch.");
+        edited.in_reply_to = None;
+        if let Content::Message(m) = &mut edited.content {
+            m.edited = true;
+        }
+        let w = apply(&mut v, &entry, std::slice::from_ref(&edited)).unwrap();
+        assert_eq!(w, [Written { path: note.clone(), created: false, added: 0, changed: 1 }]);
+        let t = text(&v, &note);
+        assert!(t.contains("Edited: yes, after lunch. *(edited)*") && t.contains(&quote), "{t}");
+        assert_eq!(notes::anchors(&t), notes::anchors(&before), "in place: the same messages in the same order");
+        let again = apply(&mut v, &entry, std::slice::from_ref(&edited)).unwrap();
+        assert!(again.is_empty() && text(&v, &note) == t, "nothing changed: not a byte written");
+    }
+
+    // spec: CHAT-440
+    #[test]
+    fn a_deletion_leaves_message_deleted_and_nothing_of_the_text_and_goes_through_one_function() {
+        let events = demo_events("Back from lunch", "Merged");
+        let (mut v, _d, entry, note) = archived("chat-follow-redact", &events);
+        let victim = events[0].clone();
+        let mut gone = victim.clone();
+        gone.content = Content::Redacted;
+        let w = apply(&mut v, &entry, std::slice::from_ref(&gone)).unwrap();
+        assert_eq!(w.len(), 1);
+        let t = text(&v, &note);
+        assert!(t.contains("*Message deleted*") && !t.contains("Back from lunch") && t.contains("Merged"), "{t}");
+        assert!(apply(&mut v, &entry, &[gone]).unwrap().is_empty(), "the second time changes nothing");
+        // a message that was not readable and is deleted before its keys came leaves the list
+        let mut locked = events.clone();
+        locked[1] = unreadable(locked[1].clone());
+        let (mut v2, _d2, entry2, note2) = archived("chat-follow-redact-utd", &locked);
+        assert!(text(&v2, &note2).contains("undecrypted-ids"));
+        let mut gone = locked[1].clone();
+        gone.content = Content::Redacted;
+        apply(&mut v2, &entry2, &[gone]).unwrap();
+        let t = text(&v2, &note2);
+        assert!(t.contains("*Message deleted*") && !t.contains("undecrypted-ids") && !t.contains("[!warning]"), "{t}");
+        // a message of notes the person saved is not the archive's to change
+        assert!(!redact_block(&mut v2, &note2, "$nobody:x").unwrap(), "a block that is not there is no change");
+    }
+
+    // spec: CHAT-438, CHAT-406
+    #[test]
+    fn what_the_archive_does_not_hold_and_what_it_is_not_allowed_to_write_is_left_alone() {
+        let events = demo_events("Back from lunch", "Merged");
+        let (mut v, _d, entry, note) = archived("chat-follow-alien", &events);
+        let before = text(&v, &note);
+        let mut stranger = said(&events[0], "not mine");
+        stranger.event_id = "$stranger:x".into();
+        assert!(apply(&mut v, &entry, &[stranger]).unwrap().is_empty());
+        assert_eq!(text(&v, &note), before);
+        // without the consent nothing is written
+        let mut none = entry.clone();
+        none.archive_consent = None;
+        assert!(apply(&mut v, &none, &[said(&events[0], "x")]).is_err());
+        assert_eq!(text(&v, &note), before);
+        // and nothing is asked for an account without it
+        let mut follow = Follow::default();
+        follow.touched(&none.id, DEV, vec![events[0].event_id.clone()]);
+        assert!(follow.plan(&v, &up(&none), Instant::now()).is_empty());
+        // a note of saved messages (a person's) is not followed
+        let older = super::super::render::tests::demo_event("Older message");
+        let job =
+            super::super::save::Job { entry: &entry, room_id: DEV, room_name: "Development", folder: Path::new("Chat"), scope: super::super::save::Scope::Messages, thread_root: None, events: std::slice::from_ref(&older), bytes: &|_| None };
+        let saved = super::super::save::save(&mut v, &job).unwrap().note.expect("a note of saved messages");
+        let kept = text(&v, &saved);
+        assert!(apply(&mut v, &entry, &[said(&older, "changed")]).unwrap().is_empty());
+        assert_eq!(text(&v, &saved), kept);
+        let mut follow = Follow::default();
+        follow.touched(&entry.id, DEV, vec![older.event_id]);
+        let plan = follow.plan(&v, &up(&entry), Instant::now());
+        assert!(plan.iter().all(|(_, c)| !matches!(c, ChatCommand::ArchiveRefresh { .. })), "{plan:?}");
+    }
+
+    // spec: CHAT-441
+    #[test]
+    fn the_start_looks_through_the_latest_events_of_every_archived_room_once() {
+        let events = demo_events("Back from lunch", "Merged");
+        let (v, _d, entry, _) = archived("chat-follow-catch-up", &events);
+        let mut follow = Follow::default();
+        let now = Instant::now();
+        let plan = follow.plan(&v, &up(&entry), now);
+        let [(_, ChatCommand::ArchiveCatchUp { room, anchors, limit })] = &plan[..] else { panic!("{plan:?}") };
+        assert_eq!((room.as_str(), *limit), (DEV, CATCH_UP_EVENTS));
+        assert!(events.iter().all(|e| anchors.contains(&anchor(&e.event_id))) && anchors.len() == events.len(), "the block ids of the archive, no event ids");
+        follow.answered(&entry.id, vec![]);
+        assert!(follow.plan(&v, &up(&entry), now).is_empty(), "once per run");
+        // an account that has nothing archived has nothing to look through
+        let (v2, _d2) = vault("chat-follow-catch-up-empty");
+        let mut other = Follow::default();
+        assert!(other.plan(&v2, &up(&entry), now).is_empty());
+        // forgotten: nothing waits, and the start is done again when it comes back
+        follow.touched(&entry.id, DEV, vec!["$a".into()]);
+        follow.forget(&entry.id);
+        assert!(!follow.busy());
+        assert_eq!(follow.plan(&v, &up(&entry), now).len(), 1);
+    }
+
+    // spec: CHAT-438, CHAT-442
+    #[test]
+    fn answers_wait_to_be_written_and_the_window_is_kept_awake_until_they_are() {
+        let mut follow = Follow::default();
+        assert!(!follow.busy());
+        follow.keys_arrived("a", vec!["!r:x".into()], Instant::now());
+        assert!(follow.busy());
+        follow.keys.clear();
+        follow.answered("a", vec![said(&demo_events("Merged", "Merged")[0], "x")]);
+        assert!(follow.busy());
+        assert_eq!(follow.take_answers().len(), 1);
+        assert!(!follow.busy());
+    }
+}

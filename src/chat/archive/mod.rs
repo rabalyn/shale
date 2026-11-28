@@ -7,6 +7,7 @@
 //! - `notes`: the front matter and title of a note, and the changes made to the text of one (pure).
 //! - `index`: which events are archived already, read from the notes of the vault.
 //! - `save` (on request) and `auto` (by itself): what is written, through [`NoteIo`].
+//! - `follow`: the archive follows the server: messages that could not be read, edits and deletions of any age (CHAT-438…CHAT-441).
 //! - `consent`: the typed consent of an account and the rooms it archives by itself.
 //! - `state`: what the window keeps between frames (selection, a save that waits for its files).
 //! - `search`: the messages that are loaded, searched in memory.
@@ -18,6 +19,7 @@
 pub mod auto;
 pub mod consent;
 pub mod files;
+pub mod follow;
 pub mod index;
 pub mod notes;
 pub mod render;

@@ -318,6 +318,9 @@ impl ChatState {
                     }
                     ChatUpdate::Media { key, result } => self.media.store(&a.entry.id, &key, result),
                     ChatUpdate::ArchiveFile { key, result } => self.archive.files.arrived(&a.entry.id, &key, result),
+                    ChatUpdate::ArchiveTouched { room, events } => self.archive.follow.touched(&a.entry.id, &room, events),
+                    ChatUpdate::KeysArrived { rooms } => self.archive.follow.keys_arrived(&a.entry.id, rooms, std::time::Instant::now()),
+                    ChatUpdate::ArchiveEvents { events, .. } => self.archive.follow.answered(&a.entry.id, events),
                     ChatUpdate::Error(e) => self.messages.push(format!("{}: {e}", a.entry.user_id)),
                 }
             }
@@ -420,6 +423,18 @@ impl ChatState {
             match self.account_mut(&chat.account).filter(|a| a.source.is_some()) {
                 Some(a) => a.send(ChatCommand::ArchiveFile(key)),
                 None => self.archive.files.not_sent(&chat, &key, "The account is not connected."),
+            }
+        }
+    }
+
+    /// What the archive asks of the sources to follow the server (CHAT-438): the accounts that are connected and have the
+    /// consent are looked at, and what [`follow::Follow::plan`](super::archive::follow::Follow::plan) asks is sent.
+    pub fn pump_archive_follow(&mut self, io: &dyn super::archive::NoteIo) {
+        let accounts: Vec<super::archive::follow::Acct> = self.accounts.iter().map(|a| super::archive::follow::Acct { entry: &a.entry, ready: a.source.is_some() && a.info.sync == SyncState::Syncing }).collect();
+        let asks = self.archive.follow.plan(io, &accounts, std::time::Instant::now());
+        for (account, command) in asks {
+            if let Some(a) = self.account_mut(&account) {
+                a.send(command);
             }
         }
     }

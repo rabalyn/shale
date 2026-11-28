@@ -1,5 +1,7 @@
 //! Seeds the Matrix test stack (rabalyn/shale#757, epic #764). Subcommands: `seed [--force]`,
-//! `seed-notify`, `status`, `verify-responder`, `check-restore`; gaia-ansible runs it (`playbooks/matrix-test-seed.yml`).
+//! `seed-notify`, `status`, `verify-responder`, `check-restore`, `scratch-room`, `scratch-send`, `scratch-edit`,
+//! `scratch-redact` (a room of bob's own for tests that change messages, rabalyn/shale#827); gaia-ansible runs it
+//! (`playbooks/matrix-test-seed.yml`).
 // matrix-sdk's futures nest deep enough for `tokio::spawn`'s Send check
 #![recursion_limit = "256"]
 
@@ -8,6 +10,7 @@ mod envfile;
 mod manifest;
 mod mas;
 mod notify;
+mod scratch;
 mod seed;
 mod testfiles;
 mod verify;
@@ -77,6 +80,31 @@ enum Command {
         #[arg(long, default_value = "alice")]
         user: String,
     },
+    /// Bob makes an encrypted room of his own and invites alice (printed as `room: …`), for tests that change messages
+    ScratchRoom,
+    /// Bob sends a text message to a scratch room (printed as `event: …`)
+    ScratchSend {
+        #[arg(long)]
+        room: String,
+        #[arg(long)]
+        text: String,
+    },
+    /// Bob replaces the text of one of his messages in a scratch room
+    ScratchEdit {
+        #[arg(long)]
+        room: String,
+        #[arg(long)]
+        event: String,
+        #[arg(long)]
+        text: String,
+    },
+    /// Bob deletes one of his messages in a scratch room
+    ScratchRedact {
+        #[arg(long)]
+        room: String,
+        #[arg(long)]
+        event: String,
+    },
 }
 
 fn home() -> Result<PathBuf> {
@@ -112,5 +140,9 @@ async fn main() -> Result<()> {
         Command::VerifyResponder { user, timeout_secs, mode } => verify::responder(&envfile::Env::load(&env_file)?, &dirs, &user, Duration::from_secs(timeout_secs), mode).await,
         Command::VerifyRequest { user, mode, delay_secs } => verify::request(&envfile::Env::load(&env_file)?, &dirs, &user, mode, Duration::from_secs(delay_secs)).await,
         Command::CheckRestore { user } => verify::check_restore(&envfile::Env::load(&env_file)?, &dirs, &user).await,
+        Command::ScratchRoom => scratch::make_room(&envfile::Env::load(&env_file)?, &dirs).await,
+        Command::ScratchSend { room, text } => scratch::send(&envfile::Env::load(&env_file)?, &dirs, &room, &text).await,
+        Command::ScratchEdit { room, event, text } => scratch::edit(&envfile::Env::load(&env_file)?, &dirs, &room, &event, &text).await,
+        Command::ScratchRedact { room, event } => scratch::redact(&envfile::Env::load(&env_file)?, &dirs, &room, &event).await,
     }
 }

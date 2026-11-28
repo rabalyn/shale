@@ -49,6 +49,11 @@ fn day_of(ts: i64) -> (i32, u32, u32) {
     t::civil_from_days(t::utc_to_local(ts).0)
 }
 
+/// The events with whether their message cannot be read now, for the list of the note's front matter (CHAT-439).
+fn unreadable_of<'a>(events: &[&'a EventItem]) -> Vec<(&'a str, bool)> {
+    events.iter().map(|e| (e.event_id.as_str(), matches!(e.content, Content::Undecryptable(_)))).collect()
+}
+
 /// What a day's note is to hold, and where it is.
 struct Plan<'a> {
     day: String,
@@ -111,6 +116,7 @@ pub fn sync_room(io: &mut dyn NoteIo, room: &Room, events: &[EventItem]) -> Resu
             let msgs: Vec<_> = p.mine.iter().filter_map(|e| render::message(e, None, &cx)).collect();
             let head = Head { kind: Kind::Archive, user_id: user, room_id: room.room_id, room_name: room.room_name, thread_root: None, day: Some(p.ymd) };
             let text = notes::new_note(&head, &notes::day_title(room.room_name, p.ymd), &p.mine, &msgs, nav);
+            let text = notes::track_undecrypted(&text, &unreadable_of(&p.mine));
             let path = io.create(&p.rel, &text).map_err(|e| format!("Could not write {}: {e}", crate::vault::rel_to_string(&p.rel)))?;
             written.push(Written { path, created: true, added: msgs.len(), changed: 0 });
             continue;
@@ -119,8 +125,9 @@ pub fn sync_room(io: &mut dyn NoteIo, room: &Room, events: &[EventItem]) -> Resu
         let did = io
             .edit(&p.rel, &|text| {
                 let doc = transcript::parse(text);
-                let msgs: Vec<_> = p
-                    .mine
+                // a message the note shows already is never put back to "cannot be decrypted" (a device without the keys loads it again)
+                let live: Vec<&EventItem> = p.mine.iter().copied().filter(|e| !(matches!(e.content, Content::Undecryptable(_)) && doc.msgs.iter().any(|m| m.anchor == anchor(&e.event_id) && !m.body.starts_with(render::WARNING)))).collect();
+                let msgs: Vec<_> = live
                     .iter()
                     .filter_map(|e| {
                         let kept = doc.msgs.iter().find(|m| m.anchor == anchor(&e.event_id)).and_then(|m| render::saved_attachment_line(&m.body));
@@ -130,6 +137,7 @@ pub fn sync_room(io: &mut dyn NoteIo, room: &Room, events: &[EventItem]) -> Resu
                 let (merged, a, c) = notes::merge(text, &msgs);
                 added.set(a);
                 changed.set(c);
+                let merged = notes::track_undecrypted(&merged, &unreadable_of(&live));
                 let done = notes::set_nav(&merged, nav.clone()).unwrap_or(merged);
                 (done != text).then_some(done)
             })

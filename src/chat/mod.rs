@@ -403,6 +403,13 @@ pub enum ChatCommand {
     /// the decrypted bytes of a file for the automatic archive (CHAT-420): not kept in the SDK's cache
     /// of media, and answered as `ArchiveFile`
     ArchiveFile(MediaKey),
+    /// the archive follows the server (CHAT-438): ask for these events of a room by their ids, each as the server has
+    /// it now (its latest text, deleted, or readable at last), answered as `ArchiveEvents`. Reads only.
+    ArchiveRefresh { room: String, events: Vec<String> },
+    /// the archive missed nothing while Shale was closed (CHAT-441): look through the latest `limit` events of the
+    /// room for those whose block id is in `anchors` and that were edited or deleted since, and answer them as
+    /// `ArchiveEvents`. Reads only.
+    ArchiveCatchUp { room: String, anchors: Arc<std::collections::HashSet<String>>, limit: usize },
     /// verify this device, enter the recovery key (CHAT-300): the one thing besides the sign-in that writes to the
     /// server, and only what verification and the key backup need
     Trust(trust::TrustCmd),
@@ -430,6 +437,22 @@ pub enum ChatUpdate {
     ArchiveFile {
         key: MediaKey,
         result: Result<Vec<u8>, String>,
+    },
+    /// the sync brought an edit or a deletion of these events of a room (CHAT-438), loaded in a timeline or not
+    ArchiveTouched {
+        room: String,
+        events: Vec<String>,
+    },
+    /// message keys arrived (by a verification, the key backup, another device or an import) for these rooms (CHAT-439)
+    KeysArrived {
+        rooms: Vec<String>,
+    },
+    /// the answer to `ArchiveRefresh` and `ArchiveCatchUp`: the events as the server has them now (the text of an
+    /// edit applied, deleted, or readable now); `failed` are the ones that could not be had or are still not readable
+    ArchiveEvents {
+        room: String,
+        events: Vec<EventItem>,
+        failed: Vec<String>,
     },
     /// the devices of the account, the verification and the recovery key (CHAT-300)
     Trust(trust::TrustUpdate),
@@ -462,6 +485,10 @@ impl std::fmt::Debug for ChatUpdate {
                 let shown = result.as_ref().map(|b| format!("{} bytes", b.len()));
                 f.debug_struct("ArchiveFile").field("key", key).field("result", &shown).finish()
             }
+            ChatUpdate::ArchiveTouched { room, events } => f.debug_struct("ArchiveTouched").field("room", room).field("events", events).finish(),
+            ChatUpdate::KeysArrived { rooms } => f.debug_struct("KeysArrived").field("rooms", rooms).finish(),
+            // the texts of the messages are not printed (only how many there are)
+            ChatUpdate::ArchiveEvents { room, events, failed } => f.debug_struct("ArchiveEvents").field("room", room).field("events", &events.len()).field("failed", failed).finish(),
             ChatUpdate::Trust(t) => f.debug_tuple("Trust").field(t).finish(),
             ChatUpdate::Error(e) => f.debug_tuple("Error").field(e).finish(),
         }

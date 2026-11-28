@@ -474,11 +474,19 @@ struct Watch {
     verifies: Vec<crate::chat::trust::Verify>,
     recovers: Vec<crate::chat::trust::Recover>,
     devices: Vec<crate::chat::trust::DeviceRow>,
+    /// what the archive was told by the sync (CHAT-438): the events an edit or a deletion is about, the rooms that got
+    /// keys, and the answers to its requests
+    touched: Vec<(String, String)>,
+    keys: Vec<String>,
+    answers: Vec<(Vec<crate::chat::EventItem>, Vec<String>)>,
 }
 
 impl Watch {
     fn take(&mut self, update: ChatUpdate) {
         match update {
+            ChatUpdate::ArchiveTouched { room, events } => self.touched.extend(events.into_iter().map(|e| (room.clone(), e))),
+            ChatUpdate::KeysArrived { rooms } => self.keys.extend(rooms),
+            ChatUpdate::ArchiveEvents { events, failed, .. } => self.answers.push((events, failed)),
             ChatUpdate::Account(i) => self.info = Some(i),
             ChatUpdate::Rooms(d) => self.rooms.apply(d),
             ChatUpdate::Timeline { id, diffs } => self.timelines.entry(id).or_default().apply(diffs),
@@ -511,11 +519,16 @@ impl Signed {
         let deadline = Instant::now() + Duration::from_secs(120);
         while !done(w) {
             assert!(Instant::now() < deadline, "waited two minutes for {what}; errors: {:?}; info: {:?}", w.errors, w.info);
-            match self.window.handle.recv_timeout(Duration::from_millis(250)) {
-                Some(Event::Chat { update, .. }) => w.take(*update),
-                Some(Event::Failed { message, .. }) => panic!("a command failed: {message}"),
-                _ => {}
-            }
+            self.step(w);
+        }
+    }
+
+    /// Take in the next update of the chat, if one comes within a moment.
+    fn step(&mut self, w: &mut Watch) {
+        match self.window.handle.recv_timeout(Duration::from_millis(250)) {
+            Some(Event::Chat { update, .. }) => w.take(*update),
+            Some(Event::Failed { message, .. }) => panic!("a command failed: {message}"),
+            _ => {}
         }
     }
 
@@ -1175,4 +1188,208 @@ fn matrix_env_trust_a_cancel_after_the_request_is_ready_stops_the_other_device_t
     assert!(!theirs.is_empty());
     let id = d.alice.id.clone();
     d.signed.sign_out(&id);
+}
+
+// ---- the archive follows the server (CHAT-438…CHAT-441, #827) -------------------------------------------------------
+
+/// The archive of an account in a vault of its own, driven the way the window drives it: what the sources tell goes into
+/// `Follow`, what `Follow` asks goes to the chat, what is answered is written into the notes.
+struct Archive {
+    vault: crate::vault::Vault,
+    entry: crate::chat::ChatAccountEntry,
+    follow: crate::chat::archive::follow::Follow,
+    /// how much of `Watch::touched`, `keys` and `answers` was taken in
+    seen: (usize, usize, usize),
+    _dir: TestDir,
+}
+
+impl Archive {
+    /// The vault of a test, the consent of the account and these rooms archived by themselves.
+    fn new(tag: &str, alice: &AccountInfo, rooms: &[&str]) -> Archive {
+        use crate::chat::archive::{consent, AutoRoom};
+        let dir = TestDir::new(tag);
+        let mut entry = crate::chat::ChatAccountEntry { id: alice.id.clone(), user_id: alice.user_id.clone(), homeserver: alice.homeserver.clone(), display_name: "alice".into(), ..Default::default() };
+        assert!(consent::give(&mut entry, consent::phrase(), 1_800_000_000));
+        entry.auto_archive = rooms.iter().map(|r| AutoRoom { room: r.to_string(), since: 0 }).collect();
+        Archive { vault: crate::vault::Vault::open(&dir).unwrap(), entry, follow: Default::default(), seen: (0, 0, 0), _dir: dir }
+    }
+
+    /// What the timeline of a room shows, written as the automatic archive writes it.
+    fn timeline(&mut self, room: &str, name: &str, events: &[crate::chat::EventItem]) {
+        let room = crate::chat::archive::auto::Room { entry: &self.entry, room_id: room, room_name: name, folder: std::path::Path::new("Chat"), since: 0 };
+        crate::chat::archive::auto::sync_room(&mut self.vault, &room, events).unwrap();
+    }
+
+    /// The text of the archive's notes.
+    fn text(&self) -> String {
+        let mut paths: Vec<&std::path::PathBuf> = self.vault.notes.keys().collect();
+        paths.sort();
+        paths.iter().map(|p| std::fs::read_to_string(self.vault.root.join(p)).unwrap_or_default()).collect::<Vec<_>>().join("\n=====\n")
+    }
+
+    /// How many messages the notes list as not readable.
+    fn waiting(&self) -> usize {
+        crate::chat::archive::index::Index::read(&self.vault).undecrypted(&self.entry.user_id).len()
+    }
+
+    /// One round of the window's tick: take in what the chat told, write the answers, send what is to be asked.
+    fn pump(&mut self, signed: &Signed, w: &Watch) {
+        use crate::chat::archive::follow::{apply, Acct};
+        let id = self.entry.id.clone();
+        let mut touched: std::collections::BTreeMap<&str, Vec<String>> = Default::default();
+        for (room, event) in &w.touched[self.seen.0..] {
+            touched.entry(room.as_str()).or_default().push(event.clone());
+        }
+        for (room, events) in touched {
+            self.follow.touched(&id, room, events);
+        }
+        if w.keys.len() > self.seen.1 {
+            self.follow.keys_arrived(&id, w.keys[self.seen.1..].to_vec(), Instant::now());
+        }
+        for (events, _failed) in &w.answers[self.seen.2..] {
+            self.follow.answered(&id, events.clone());
+        }
+        self.seen = (w.touched.len(), w.keys.len(), w.answers.len());
+        for (_, events) in self.follow.take_answers() {
+            apply(&mut self.vault, &self.entry, &events).unwrap();
+        }
+        for (account, command) in self.follow.plan(&self.vault, &[Acct { entry: &self.entry, ready: true }], Instant::now()) {
+            signed.chat(&account, command);
+        }
+    }
+}
+
+impl Signed {
+    /// Run the archive's rounds, taking in the chat's updates between them, until `done` says so (two minutes at most).
+    fn drive(&mut self, w: &mut Watch, a: &mut Archive, what: &str, mut done: impl FnMut(&Archive, &Watch) -> bool) {
+        let deadline = Instant::now() + Duration::from_secs(120);
+        loop {
+            a.pump(self, w);
+            if done(a, w) {
+                return;
+            }
+            assert!(Instant::now() < deadline, "waited two minutes for {what}; errors: {:?}; notes:\n{}", w.errors, a.text());
+            self.step(w);
+        }
+    }
+}
+
+// spec: CHAT-439, CHAT-322
+#[test]
+#[ignore = "needs the Matrix test stack on the homelab (src/matrix/env_tests.rs)"]
+fn matrix_env_archive_the_messages_a_new_device_could_not_read_get_their_text_when_the_recovery_key_unlocks_the_history() {
+    use crate::chat::trust::{Recover, TrustCmd};
+    use crate::chat::{ChatCommand, Content};
+    let Some(stack) = Stack::up() else { return };
+    let Some(seed) = seed_manifest() else { return };
+    let Some(key) = alice_recovery_key() else { return };
+    let dir = TestDir::new("matrix-env-archive-keys");
+    let mut signed = Signed::open(&dir);
+    let alice = stack.sign_in(&mut signed, &stack.env.alice, None, false);
+    signed.window.handle.send(Command::ChatStart { account: alice.id.clone() });
+    let mut w = Watch::default();
+    let group = seed_room(&seed, "group");
+    signed.watch(&mut w, "the connection", |w| w.syncing());
+    // the room is loaded, and archived while its messages cannot be read
+    let id = signed.load_room(&mut w, &alice.id, &group);
+    let events = w.events(&id);
+    assert!(events.iter().filter(|e| matches!(e.content, Content::Undecryptable(_))).count() >= 8, "{events:#?}");
+    let mut archive = Archive::new("matrix-env-archive-keys-vault", &alice, &[&group]);
+    archive.timeline(&group, "Seed: Group", &events);
+    let locked = archive.waiting();
+    assert!(locked >= 8, "the unreadable messages are listed by their event ids: {}", archive.text());
+    assert!(archive.text().contains("[!warning]") && !archive.text().contains("This message was edited."));
+    // the window lets go of the timeline: from here on only the archive's own requests read the room
+    signed.chat(&alice.id, ChatCommand::CloseTimeline(id.clone()));
+    w.timelines.remove(&id);
+    // the start asks once, and the messages are still locked: nothing changes
+    signed.drive(&mut w, &mut archive, "the start's requests to be answered", |_, w| w.answers.len() >= 2);
+    assert_eq!(archive.waiting(), locked, "still locked: {:?}", w.answers.iter().map(|a| (a.0.len(), a.1.len())).collect::<Vec<_>>());
+    // the recovery key unlocks the history: keys arrive, the archive asks again and writes what it is told
+    signed.trust(&alice.id, TrustCmd::Recover(key));
+    signed.watch(&mut w, "the end of the recovery", |w| w.recovers.last() == Some(&Recover::Done));
+    signed.drive(&mut w, &mut archive, "the archive to read what it could not", |a, _| a.waiting() == 0);
+    assert!(w.keys.contains(&group), "the sync told that keys came: {:?}", w.keys);
+    let text = archive.text();
+    for k in ["plain", "reply", "thread-root"] {
+        assert!(text.contains(&said(&seed, "group", k)), "{k} in the notes:\n{text}");
+    }
+    assert!(text.contains("This message was edited.") && text.contains("*(edited)*") && !text.contains("This message will be edited."), "the latest text of an edit:\n{text}");
+    assert!(!text.contains("[!warning]") && !text.contains("undecrypted-ids"), "nothing is left unread:\n{text}");
+    signed.sign_out(&alice.id);
+}
+
+/// A command of the seeding tool that ends: the value of its output line that starts with `key: `.
+fn tool_says(tool: &std::path::Path, args: &[&str], key: &str) -> String {
+    let helper = Helper::spawn(tool, args);
+    let line = helper.wait_for(&format!("{key}: "), Duration::from_secs(180));
+    line.split_once(": ").map(|(_, v)| v.trim().to_string()).unwrap_or_default()
+}
+
+// spec: CHAT-438, CHAT-440, CHAT-441
+#[test]
+#[ignore = "needs the Matrix test stack on the homelab (src/matrix/env_tests.rs)"]
+fn matrix_env_archive_an_edit_and_a_deletion_of_a_message_no_timeline_holds_reach_its_note() {
+    use crate::chat::{ChatCommand, Content};
+    let Some(stack) = Stack::up() else { return };
+    let Some(tool) = seed_tool() else { return };
+    let dir = TestDir::new("matrix-env-archive-follow");
+    let mut signed = Signed::open(&dir);
+    let alice = stack.sign_in(&mut signed, &stack.env.alice, None, false);
+    signed.window.handle.send(Command::ChatStart { account: alice.id.clone() });
+    let mut w = Watch::default();
+    signed.watch(&mut w, "the connection", |w| w.syncing());
+    // bob makes a room of his own (the seeded rooms stay as they are) and says something in it
+    let room = tool_says(&tool, &["scratch-room"], "room");
+    let first = tool_says(&tool, &["scratch-send", "--room", &room, "--text", "The first message"], "event");
+    let id = signed.load_room(&mut w, &alice.id, &room);
+    signed.watch(&mut w, "the message in the timeline", |w| w.events(&id).iter().any(|e| e.event_id == first && matches!(&e.content, Content::Message(m) if m.body == "The first message")));
+    let mut archive = Archive::new("matrix-env-archive-follow-vault", &alice, &[&room]);
+    archive.timeline(&room, "Scratch", &w.events(&id));
+    assert!(archive.text().contains("The first message"), "{}", archive.text());
+    // the timeline is closed: only the sync's handlers and the archive's requests see what happens next
+    signed.chat(&alice.id, ChatCommand::CloseTimeline(id.clone()));
+    w.timelines.remove(&id);
+    signed.drive(&mut w, &mut archive, "the start's look through the room", |_, w| !w.answers.is_empty());
+    // an edit while the timeline is closed
+    tool_says(&tool, &["scratch-edit", "--room", &room, "--event", &first, "--text", "The first message, corrected"], "event");
+    signed.drive(&mut w, &mut archive, "the edit in the note", |a, _| a.text().contains("The first message, corrected"));
+    let text = archive.text();
+    assert!(text.contains("*(edited)*"), "{text}");
+    assert!(w.touched.iter().any(|(r, e)| r == &room && e == &first), "the sync told of the edit: {:?}", w.touched);
+    // a second edit: the latest one wins
+    tool_says(&tool, &["scratch-edit", "--room", &room, "--event", &first, "--text", "The first message, corrected twice"], "event");
+    signed.drive(&mut w, &mut archive, "the second edit in the note", |a, _| a.text().contains("corrected twice"));
+    assert!(!archive.text().contains("corrected *(edited)*"), "{}", archive.text());
+    // an edit that came while the window was closed: the archive looks through the latest events of the room for it
+    let second = tool_says(&tool, &["scratch-send", "--room", &room, "--text", "The second message"], "event");
+    signed.chat(&alice.id, ChatCommand::OpenRoom { room: room.clone() });
+    signed.watch(&mut w, "the second message in the timeline", |w| w.events(&id).iter().any(|e| e.event_id == second));
+    archive.timeline(&room, "Scratch", &w.events(&id));
+    signed.chat(&alice.id, ChatCommand::CloseTimeline(id.clone()));
+    w.timelines.remove(&id);
+    tool_says(&tool, &["scratch-edit", "--room", &room, "--event", &second, "--text", "The second message, edited while closed"], "event");
+    let anchors = std::sync::Arc::new(crate::chat::archive::index::Index::read(&archive.vault).archive_anchors(&archive.entry.user_id));
+    // (the look is asked for here, not by the archive's rounds: the edit was told by the sync as well, so it is tried until the server bundles it)
+    let looked = w.answers.len();
+    let deadline = Instant::now() + Duration::from_secs(60);
+    let found = loop {
+        signed.chat(&alice.id, ChatCommand::ArchiveCatchUp { room: room.clone(), anchors: anchors.clone(), limit: 300 });
+        let before = w.answers.len();
+        signed.watch(&mut w, "the look through the history", |w| w.answers.len() > before);
+        let found: Vec<_> = w.answers[looked..].iter().flat_map(|a| a.0.iter()).filter(|e| e.event_id == second).cloned().collect();
+        if !found.is_empty() || Instant::now() > deadline {
+            break found;
+        }
+    };
+    assert!(matches!(found.first().map(|e| &e.content), Some(Content::Message(m)) if m.body == "The second message, edited while closed" && m.edited), "{found:?}");
+    crate::chat::archive::follow::apply(&mut archive.vault, &archive.entry, &found).unwrap();
+    assert!(archive.text().contains("The second message, edited while closed"), "{}", archive.text());
+    // a deletion
+    tool_says(&tool, &["scratch-redact", "--room", &room, "--event", &first], "event");
+    signed.drive(&mut w, &mut archive, "the deletion in the note", |a, _| !a.text().contains("corrected twice"));
+    let text = archive.text();
+    assert!(text.contains("*Message deleted*") && !text.contains("The first message"), "{text}");
+    assert!(text.contains("The second message, edited while closed"), "the other message is as it was");
+    signed.sign_out(&alice.id);
 }

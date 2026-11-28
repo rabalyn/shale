@@ -28,6 +28,7 @@ pub mod accounts;
 pub mod backend;
 #[cfg(test)]
 mod browser_tests;
+mod chat_follow;
 mod chat_map;
 mod chat_rt;
 mod chat_sdk;
