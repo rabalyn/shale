@@ -1,4 +1,4 @@
-//! A push that would send personal data is blocked until the person has checked it (#836, SYNC-092, SYNC-095, SYNC-096, ZAM-082).
+//! A push that would send personal data is blocked until the person has checked it (#836, SYNC-092, SYNC-095, ZAM-082).
 //!
 //! What counts as personal data: the files in the folders of Shale's default ignore rules (the address books, the
 //! Zammad folders, the saved chats and their attachments) and the notes of a type that SITE-056 calls private (`email`,
@@ -94,16 +94,24 @@ const HEAD: usize = 4096;
 
 /// Why `path` looks like personal data, or None. **The one place of the personal-data check:** the check of #835 (what
 /// the text of a note says, ZAM-083) adds its findings here; today it is the folders and the note types of SITE-056.
-fn classify(vault: &Path, folders: &[String], path: &str) -> Option<Why> {
+fn classify(git: &Git, vault: &Path, folders: &[String], path: &str, blob: &str, committed: bool) -> Option<Why> {
     if let Some(f) = folders.iter().find(|f| in_folder(path, f)) {
         return Some(Why::Folder(f.clone()));
     }
     if !path.to_ascii_lowercase().ends_with(".md") {
         return None;
     }
-    let mut buf = vec![0u8; HEAD];
-    let n = std::io::Read::read(&mut crate::fsutil::open_read(vault.join(path)).ok()?, &mut buf).ok()?;
-    buf.truncate(n);
+    let buf = if committed {
+        // the version that is pushed is the blob, whatever the file on disk is now
+        let mut b = git.ok(vault, args!["cat-file", "blob", blob]).ok()?.stdout;
+        b.truncate(HEAD);
+        b
+    } else {
+        let mut buf = vec![0u8; HEAD];
+        let n = std::io::Read::read(&mut crate::fsutil::open_read(vault.join(path)).ok()?, &mut buf).ok()?;
+        buf.truncate(n);
+        buf
+    };
     // a cut in the middle of a character is harmless: only the front matter is read
     let head = String::from_utf8_lossy(&buf);
     crate::site_export::rules::note_type(&head).filter(|t| KINDS.contains(&t.as_str())).map(Why::Kind)
@@ -132,25 +140,22 @@ pub fn staged(git: &Git, vault: &Path) -> Result<Vec<(String, String)>, String> 
     Ok(parse_raw(&o.stdout))
 }
 
-/// The files the next push would send that the remote does not have: the difference between `base` (the remote's
-/// branch, or nothing when it has none) and HEAD.
+/// Every version of a file that the commits the remote does not have add or change (`log --raw` over `base..HEAD`, all
+/// of the history when the remote has no branch). A file that a later commit deleted or changed is listed with the
+/// version that is pushed, because the push sends every commit, not only the last tree.
 pub fn unpushed(git: &Git, vault: &Path, base: Option<&str>) -> Result<Vec<(String, String)>, String> {
-    let empty;
-    let base = match base {
-        Some(b) => b,
-        None => {
-            empty = git.ok(vault, args!["hash-object", "-t", "tree", "--stdin"])?.text();
-            &empty
-        }
-    };
-    let o = git.ok(vault, args!["diff", "--raw", "-z", "--no-abbrev", "--no-renames", "--diff-filter=AM", base, "HEAD"])?;
-    Ok(parse_raw(&o.stdout))
+    let range = base.map_or_else(|| "HEAD".to_string(), |b| format!("{b}..HEAD"));
+    let o = git.ok(vault, args!["log", "--no-merges", "--format=", "--raw", "-z", "--no-abbrev", "--no-renames", "--diff-filter=AM", range])?;
+    let mut v = parse_raw(&o.stdout);
+    v.sort();
+    v.dedup();
+    Ok(v)
 }
 
 /// Of these files, those that look like personal data and that the person has not checked at this version.
-pub fn findings(vault: &Path, folders: &[String], files: &[(String, String)], committed: bool) -> Vec<Finding> {
+pub fn findings(git: &Git, vault: &Path, folders: &[String], files: &[(String, String)], committed: bool) -> Vec<Finding> {
     let checked = Checked::load(vault);
-    files.iter().filter(|(p, b)| !checked.has(p, b)).filter_map(|(p, b)| classify(vault, folders, p).map(|why| Finding { path: p.clone(), blob: b.clone(), why, committed })).collect()
+    files.iter().filter(|(p, b)| !checked.has(p, b)).filter_map(|(p, b)| classify(git, vault, folders, p, b, committed).map(|why| Finding { path: p.clone(), blob: b.clone(), why, committed })).collect()
 }
 
 /// Take staged files out of the next commit again (they stay in the working tree).

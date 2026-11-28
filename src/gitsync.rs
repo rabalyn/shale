@@ -392,7 +392,7 @@ pub fn sync(git: &Git, vault: &Path, opts: &Options, tree: &TreeLock) -> Result<
     // SYNC-092: with a remote, a file that may hold personal data and was not checked is not committed
     let has_remote = git.run(vault, args!["remote", "get-url", REMOTE])?.ok;
     if has_remote {
-        let held_back = guard::findings(vault, &opts.private_folders, &guard::staged(git, vault)?, false);
+        let held_back = guard::findings(git, vault, &opts.private_folders, &guard::staged(git, vault)?, false);
         guard::hold_back(git, vault, &held_back)?;
         report.blocked = held_back;
     }
@@ -439,7 +439,7 @@ pub fn sync(git: &Git, vault: &Path, opts: &Options, tree: &TreeLock) -> Result<
         }
         // SYNC-092: what the push would send, checked for personal data; the files already committed are found here
         let unpushed = guard::unpushed(git, vault, push_base.as_deref())?;
-        for f in guard::findings(vault, &opts.private_folders, &unpushed, true) {
+        for f in guard::findings(git, vault, &opts.private_folders, &unpushed, true) {
             if !report.blocked.iter().any(|b| b.path == f.path) {
                 report.blocked.push(f);
             }

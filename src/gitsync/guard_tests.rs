@@ -171,3 +171,22 @@ fn the_list_of_checked_files_is_read_back_and_a_broken_one_is_empty() {
     let c = guard::Checked::load(&v);
     assert!(c.has("A/b.md", "abc") && !c.has("A/b.md", "abd") && !c.has("A/c.md", "abc"));
 }
+
+// spec: SYNC-092
+#[test]
+fn a_committed_note_is_checked_as_pushed_not_as_the_file_is_now() {
+    let env = Env::new("guard-blob");
+    let v = env.folder("vault");
+    env.git(&v, &["init", "--quiet"]);
+    write(&v, "Mail/Offer.md", "---\ntype: email\n---\nHello\n");
+    assert_eq!(sync_with(&env, &v, &opts(&env)).committed, 1);
+    // gone from the working tree, but still in the commit that the push would send
+    std::fs::remove_file(v.join("Mail/Offer.md")).unwrap();
+    let remote = env.bare();
+    connect(&env.git, &v, remote.to_str().unwrap()).unwrap();
+    let r = sync_with(&env, &v, &opts(&env));
+    assert_eq!(r.blocked.len(), 1, "{r:?}");
+    assert!(r.blocked[0].committed && r.blocked[0].why == guard::Why::Kind("email".into()));
+    assert!(!r.pushed);
+    assert!(remote_files(&env, &remote).is_empty());
+}
