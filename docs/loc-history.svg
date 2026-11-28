@@ -6,167 +6,171 @@ text{font-family:sans-serif;font-size:12px;fill:#374151}.lbl{font-size:11px}.tip
 <rect width="960" height="420" fill="#ffffff"/>
 <line x1="64" y1="348.0" x2="936" y2="348.0" stroke="#e5e7eb"/>
 <text x="56" y="352.0" text-anchor="end">0</text>
-<line x1="64" y1="250.7" x2="936" y2="250.7" stroke="#e5e7eb"/>
-<text x="56" y="254.7" text-anchor="end">50k</text>
-<line x1="64" y1="153.3" x2="936" y2="153.3" stroke="#e5e7eb"/>
-<text x="56" y="157.3" text-anchor="end">100k</text>
+<line x1="64" y1="275.0" x2="936" y2="275.0" stroke="#e5e7eb"/>
+<text x="56" y="279.0" text-anchor="end">50k</text>
+<line x1="64" y1="202.0" x2="936" y2="202.0" stroke="#e5e7eb"/>
+<text x="56" y="206.0" text-anchor="end">100k</text>
+<line x1="64" y1="129.0" x2="936" y2="129.0" stroke="#e5e7eb"/>
+<text x="56" y="133.0" text-anchor="end">150k</text>
 <line x1="64" y1="56.0" x2="936" y2="56.0" stroke="#e5e7eb"/>
-<text x="56" y="60.0" text-anchor="end">150k</text>
+<text x="56" y="60.0" text-anchor="end">200k</text>
 <line x1="64" y1="348" x2="936" y2="348" stroke="#6b7280"/>
 <line x1="64" y1="56" x2="64" y2="348" stroke="#6b7280"/>
 <line x1="64" y1="26" x2="92" y2="26" stroke="#2563eb" stroke-width="2.5"/>
 <text x="98" y="30">Code</text>
 <line x1="214" y1="26" x2="242" y2="26" stroke="#ea580c" stroke-width="2.5" stroke-dasharray="6 3"/>
 <text x="248" y="30">Test code</text>
-<polyline fill="none" stroke="#2563eb" stroke-width="2" points="80.0,317.7 99.1,316.7 118.2,241.2 137.3,240.3 156.4,240.3 175.5,236.3 194.5,219.6 213.6,219.6 232.7,219.0 251.8,219.0 270.9,219.0 290.0,219.0 309.1,218.0 328.2,218.0 347.3,211.5 366.4,201.7 385.5,201.7 404.5,201.7 423.6,199.0 442.7,198.4 461.8,198.4 480.9,198.4 500.0,198.4 519.1,198.4 538.2,198.3 557.3,198.3 576.4,186.9 595.5,186.9 614.5,186.9 633.6,185.3 652.7,185.1 671.8,177.5 690.9,176.9 710.0,176.8 729.1,174.4 748.2,174.4 767.3,174.4 786.4,133.2 805.5,131.0 824.5,131.0 843.6,131.0 862.7,130.5 881.8,126.6 900.9,122.7 920.0,120.0"/>
-<circle cx="80.0" cy="317.7" r="4.5" fill="#2563eb"/>
-<circle cx="99.1" cy="316.7" r="4.5" fill="#2563eb"/>
-<circle cx="118.2" cy="241.2" r="2.5" fill="#2563eb"/>
-<circle cx="137.3" cy="240.3" r="2.5" fill="#2563eb"/>
-<circle cx="156.4" cy="240.3" r="2.5" fill="#2563eb"/>
-<circle cx="175.5" cy="236.3" r="4.5" fill="#2563eb"/>
-<circle cx="194.5" cy="219.6" r="2.5" fill="#2563eb"/>
-<circle cx="213.6" cy="219.6" r="4.5" fill="#2563eb"/>
-<circle cx="232.7" cy="219.0" r="2.5" fill="#2563eb"/>
-<circle cx="251.8" cy="219.0" r="2.5" fill="#2563eb"/>
-<circle cx="270.9" cy="219.0" r="4.5" fill="#2563eb"/>
-<circle cx="290.0" cy="219.0" r="4.5" fill="#2563eb"/>
-<circle cx="309.1" cy="218.0" r="4.5" fill="#2563eb"/>
-<circle cx="328.2" cy="218.0" r="4.5" fill="#2563eb"/>
-<circle cx="347.3" cy="211.5" r="4.5" fill="#2563eb"/>
-<circle cx="366.4" cy="201.7" r="4.5" fill="#2563eb"/>
-<circle cx="385.5" cy="201.7" r="4.5" fill="#2563eb"/>
-<circle cx="404.5" cy="201.7" r="4.5" fill="#2563eb"/>
-<circle cx="423.6" cy="199.0" r="4.5" fill="#2563eb"/>
-<circle cx="442.7" cy="198.4" r="4.5" fill="#2563eb"/>
-<circle cx="461.8" cy="198.4" r="4.5" fill="#2563eb"/>
-<circle cx="480.9" cy="198.4" r="2.5" fill="#2563eb"/>
-<circle cx="500.0" cy="198.4" r="2.5" fill="#2563eb"/>
-<circle cx="519.1" cy="198.4" r="2.5" fill="#2563eb"/>
-<circle cx="538.2" cy="198.3" r="2.5" fill="#2563eb"/>
-<circle cx="557.3" cy="198.3" r="4.5" fill="#2563eb"/>
-<circle cx="576.4" cy="186.9" r="2.5" fill="#2563eb"/>
-<circle cx="595.5" cy="186.9" r="2.5" fill="#2563eb"/>
-<circle cx="614.5" cy="186.9" r="2.5" fill="#2563eb"/>
-<circle cx="633.6" cy="185.3" r="2.5" fill="#2563eb"/>
-<circle cx="652.7" cy="185.1" r="4.5" fill="#2563eb"/>
-<circle cx="671.8" cy="177.5" r="4.5" fill="#2563eb"/>
-<circle cx="690.9" cy="176.9" r="4.5" fill="#2563eb"/>
-<circle cx="710.0" cy="176.8" r="4.5" fill="#2563eb"/>
-<circle cx="729.1" cy="174.4" r="4.5" fill="#2563eb"/>
-<circle cx="748.2" cy="174.4" r="4.5" fill="#2563eb"/>
-<circle cx="767.3" cy="174.4" r="4.5" fill="#2563eb"/>
-<circle cx="786.4" cy="133.2" r="2.5" fill="#2563eb"/>
-<circle cx="805.5" cy="131.0" r="2.5" fill="#2563eb"/>
-<circle cx="824.5" cy="131.0" r="2.5" fill="#2563eb"/>
-<circle cx="843.6" cy="131.0" r="2.5" fill="#2563eb"/>
-<circle cx="862.7" cy="130.5" r="2.5" fill="#2563eb"/>
-<circle cx="881.8" cy="126.6" r="4.5" fill="#2563eb"/>
-<circle cx="900.9" cy="122.7" r="4.5" fill="#2563eb"/>
-<circle cx="920.0" cy="120.0" r="4.5" fill="#2563eb"/>
-<polyline fill="none" stroke="#ea580c" stroke-width="2" stroke-dasharray="6 3" points="80.0,341.1 99.1,340.6 118.2,265.3 137.3,263.9 156.4,263.9 175.5,259.4 194.5,245.8 213.6,245.8 232.7,244.5 251.8,244.5 270.9,244.5 290.0,244.3 309.1,242.8 328.2,242.5 347.3,234.4 366.4,228.7 385.5,228.6 404.5,228.6 423.6,225.8 442.7,222.9 461.8,222.4 480.9,222.0 500.0,220.8 519.1,220.8 538.2,218.8 557.3,218.8 576.4,210.2 595.5,210.2 614.5,210.2 633.6,208.5 652.7,208.2 671.8,194.4 690.9,193.0 710.0,192.8 729.1,186.1 748.2,186.1 767.3,186.1 786.4,134.4 805.5,132.2 824.5,132.2 843.6,132.1 862.7,130.9 881.8,127.1 900.9,123.9 920.0,121.7"/>
-<circle cx="80.0" cy="341.1" r="4.5" fill="#ea580c"/>
-<circle cx="99.1" cy="340.6" r="4.5" fill="#ea580c"/>
-<circle cx="118.2" cy="265.3" r="2.5" fill="#ea580c"/>
-<circle cx="137.3" cy="263.9" r="2.5" fill="#ea580c"/>
-<circle cx="156.4" cy="263.9" r="2.5" fill="#ea580c"/>
-<circle cx="175.5" cy="259.4" r="4.5" fill="#ea580c"/>
-<circle cx="194.5" cy="245.8" r="2.5" fill="#ea580c"/>
-<circle cx="213.6" cy="245.8" r="4.5" fill="#ea580c"/>
-<circle cx="232.7" cy="244.5" r="2.5" fill="#ea580c"/>
-<circle cx="251.8" cy="244.5" r="2.5" fill="#ea580c"/>
-<circle cx="270.9" cy="244.5" r="4.5" fill="#ea580c"/>
-<circle cx="290.0" cy="244.3" r="4.5" fill="#ea580c"/>
-<circle cx="309.1" cy="242.8" r="4.5" fill="#ea580c"/>
-<circle cx="328.2" cy="242.5" r="4.5" fill="#ea580c"/>
-<circle cx="347.3" cy="234.4" r="4.5" fill="#ea580c"/>
-<circle cx="366.4" cy="228.7" r="4.5" fill="#ea580c"/>
-<circle cx="385.5" cy="228.6" r="4.5" fill="#ea580c"/>
-<circle cx="404.5" cy="228.6" r="4.5" fill="#ea580c"/>
-<circle cx="423.6" cy="225.8" r="4.5" fill="#ea580c"/>
-<circle cx="442.7" cy="222.9" r="4.5" fill="#ea580c"/>
-<circle cx="461.8" cy="222.4" r="4.5" fill="#ea580c"/>
-<circle cx="480.9" cy="222.0" r="2.5" fill="#ea580c"/>
-<circle cx="500.0" cy="220.8" r="2.5" fill="#ea580c"/>
-<circle cx="519.1" cy="220.8" r="2.5" fill="#ea580c"/>
-<circle cx="538.2" cy="218.8" r="2.5" fill="#ea580c"/>
-<circle cx="557.3" cy="218.8" r="4.5" fill="#ea580c"/>
-<circle cx="576.4" cy="210.2" r="2.5" fill="#ea580c"/>
-<circle cx="595.5" cy="210.2" r="2.5" fill="#ea580c"/>
-<circle cx="614.5" cy="210.2" r="2.5" fill="#ea580c"/>
-<circle cx="633.6" cy="208.5" r="2.5" fill="#ea580c"/>
-<circle cx="652.7" cy="208.2" r="4.5" fill="#ea580c"/>
-<circle cx="671.8" cy="194.4" r="4.5" fill="#ea580c"/>
-<circle cx="690.9" cy="193.0" r="4.5" fill="#ea580c"/>
-<circle cx="710.0" cy="192.8" r="4.5" fill="#ea580c"/>
-<circle cx="729.1" cy="186.1" r="4.5" fill="#ea580c"/>
-<circle cx="748.2" cy="186.1" r="4.5" fill="#ea580c"/>
-<circle cx="767.3" cy="186.1" r="4.5" fill="#ea580c"/>
-<circle cx="786.4" cy="134.4" r="2.5" fill="#ea580c"/>
-<circle cx="805.5" cy="132.2" r="2.5" fill="#ea580c"/>
-<circle cx="824.5" cy="132.2" r="2.5" fill="#ea580c"/>
-<circle cx="843.6" cy="132.1" r="2.5" fill="#ea580c"/>
-<circle cx="862.7" cy="130.9" r="2.5" fill="#ea580c"/>
-<circle cx="881.8" cy="127.1" r="4.5" fill="#ea580c"/>
-<circle cx="900.9" cy="123.9" r="4.5" fill="#ea580c"/>
-<circle cx="920.0" cy="121.7" r="4.5" fill="#ea580c"/>
+<polyline fill="none" stroke="#2563eb" stroke-width="2" points="80.0,325.3 98.7,324.5 117.3,267.9 136.0,267.2 154.7,267.2 173.3,264.2 192.0,251.7 210.7,251.7 229.3,251.2 248.0,251.2 266.7,251.2 285.3,251.2 304.0,250.5 322.7,250.5 341.3,245.6 360.0,238.3 378.7,238.3 397.3,238.3 416.0,236.3 434.7,235.8 453.3,235.8 472.0,235.8 490.7,235.8 509.3,235.8 528.0,235.8 546.7,235.8 565.3,227.2 584.0,227.2 602.7,227.2 621.3,226.0 640.0,225.8 658.7,220.1 677.3,219.6 696.0,219.6 714.7,217.8 733.3,217.8 752.0,217.8 770.7,186.9 789.3,185.3 808.0,185.3 826.7,185.3 845.3,184.9 864.0,181.9 882.7,179.1 901.3,177.0 920.0,123.1"/>
+<circle cx="80.0" cy="325.3" r="4.5" fill="#2563eb"/>
+<circle cx="98.7" cy="324.5" r="4.5" fill="#2563eb"/>
+<circle cx="117.3" cy="267.9" r="2.5" fill="#2563eb"/>
+<circle cx="136.0" cy="267.2" r="2.5" fill="#2563eb"/>
+<circle cx="154.7" cy="267.2" r="2.5" fill="#2563eb"/>
+<circle cx="173.3" cy="264.2" r="4.5" fill="#2563eb"/>
+<circle cx="192.0" cy="251.7" r="2.5" fill="#2563eb"/>
+<circle cx="210.7" cy="251.7" r="4.5" fill="#2563eb"/>
+<circle cx="229.3" cy="251.2" r="2.5" fill="#2563eb"/>
+<circle cx="248.0" cy="251.2" r="2.5" fill="#2563eb"/>
+<circle cx="266.7" cy="251.2" r="4.5" fill="#2563eb"/>
+<circle cx="285.3" cy="251.2" r="4.5" fill="#2563eb"/>
+<circle cx="304.0" cy="250.5" r="4.5" fill="#2563eb"/>
+<circle cx="322.7" cy="250.5" r="4.5" fill="#2563eb"/>
+<circle cx="341.3" cy="245.6" r="4.5" fill="#2563eb"/>
+<circle cx="360.0" cy="238.3" r="4.5" fill="#2563eb"/>
+<circle cx="378.7" cy="238.3" r="4.5" fill="#2563eb"/>
+<circle cx="397.3" cy="238.3" r="4.5" fill="#2563eb"/>
+<circle cx="416.0" cy="236.3" r="4.5" fill="#2563eb"/>
+<circle cx="434.7" cy="235.8" r="4.5" fill="#2563eb"/>
+<circle cx="453.3" cy="235.8" r="4.5" fill="#2563eb"/>
+<circle cx="472.0" cy="235.8" r="2.5" fill="#2563eb"/>
+<circle cx="490.7" cy="235.8" r="2.5" fill="#2563eb"/>
+<circle cx="509.3" cy="235.8" r="2.5" fill="#2563eb"/>
+<circle cx="528.0" cy="235.8" r="2.5" fill="#2563eb"/>
+<circle cx="546.7" cy="235.8" r="4.5" fill="#2563eb"/>
+<circle cx="565.3" cy="227.2" r="2.5" fill="#2563eb"/>
+<circle cx="584.0" cy="227.2" r="2.5" fill="#2563eb"/>
+<circle cx="602.7" cy="227.2" r="2.5" fill="#2563eb"/>
+<circle cx="621.3" cy="226.0" r="2.5" fill="#2563eb"/>
+<circle cx="640.0" cy="225.8" r="4.5" fill="#2563eb"/>
+<circle cx="658.7" cy="220.1" r="4.5" fill="#2563eb"/>
+<circle cx="677.3" cy="219.6" r="4.5" fill="#2563eb"/>
+<circle cx="696.0" cy="219.6" r="4.5" fill="#2563eb"/>
+<circle cx="714.7" cy="217.8" r="4.5" fill="#2563eb"/>
+<circle cx="733.3" cy="217.8" r="4.5" fill="#2563eb"/>
+<circle cx="752.0" cy="217.8" r="4.5" fill="#2563eb"/>
+<circle cx="770.7" cy="186.9" r="2.5" fill="#2563eb"/>
+<circle cx="789.3" cy="185.3" r="2.5" fill="#2563eb"/>
+<circle cx="808.0" cy="185.3" r="2.5" fill="#2563eb"/>
+<circle cx="826.7" cy="185.3" r="2.5" fill="#2563eb"/>
+<circle cx="845.3" cy="184.9" r="2.5" fill="#2563eb"/>
+<circle cx="864.0" cy="181.9" r="4.5" fill="#2563eb"/>
+<circle cx="882.7" cy="179.1" r="4.5" fill="#2563eb"/>
+<circle cx="901.3" cy="177.0" r="4.5" fill="#2563eb"/>
+<circle cx="920.0" cy="123.1" r="2.5" fill="#2563eb"/>
+<polyline fill="none" stroke="#ea580c" stroke-width="2" stroke-dasharray="6 3" points="80.0,342.8 98.7,342.4 117.3,286.0 136.0,285.0 154.7,285.0 173.3,281.6 192.0,271.4 210.7,271.4 229.3,270.4 248.0,270.4 266.7,270.4 285.3,270.3 304.0,269.1 322.7,268.8 341.3,262.8 360.0,258.5 378.7,258.5 397.3,258.5 416.0,256.4 434.7,254.1 453.3,253.8 472.0,253.5 490.7,252.6 509.3,252.6 528.0,251.1 546.7,251.1 565.3,244.6 584.0,244.6 602.7,244.6 621.3,243.4 640.0,243.1 658.7,232.8 677.3,231.8 696.0,231.6 714.7,226.6 733.3,226.6 752.0,226.5 770.7,187.8 789.3,186.2 808.0,186.1 826.7,186.1 845.3,185.2 864.0,182.4 882.7,179.9 901.3,178.3 920.0,132.0"/>
+<circle cx="80.0" cy="342.8" r="4.5" fill="#ea580c"/>
+<circle cx="98.7" cy="342.4" r="4.5" fill="#ea580c"/>
+<circle cx="117.3" cy="286.0" r="2.5" fill="#ea580c"/>
+<circle cx="136.0" cy="285.0" r="2.5" fill="#ea580c"/>
+<circle cx="154.7" cy="285.0" r="2.5" fill="#ea580c"/>
+<circle cx="173.3" cy="281.6" r="4.5" fill="#ea580c"/>
+<circle cx="192.0" cy="271.4" r="2.5" fill="#ea580c"/>
+<circle cx="210.7" cy="271.4" r="4.5" fill="#ea580c"/>
+<circle cx="229.3" cy="270.4" r="2.5" fill="#ea580c"/>
+<circle cx="248.0" cy="270.4" r="2.5" fill="#ea580c"/>
+<circle cx="266.7" cy="270.4" r="4.5" fill="#ea580c"/>
+<circle cx="285.3" cy="270.3" r="4.5" fill="#ea580c"/>
+<circle cx="304.0" cy="269.1" r="4.5" fill="#ea580c"/>
+<circle cx="322.7" cy="268.8" r="4.5" fill="#ea580c"/>
+<circle cx="341.3" cy="262.8" r="4.5" fill="#ea580c"/>
+<circle cx="360.0" cy="258.5" r="4.5" fill="#ea580c"/>
+<circle cx="378.7" cy="258.5" r="4.5" fill="#ea580c"/>
+<circle cx="397.3" cy="258.5" r="4.5" fill="#ea580c"/>
+<circle cx="416.0" cy="256.4" r="4.5" fill="#ea580c"/>
+<circle cx="434.7" cy="254.1" r="4.5" fill="#ea580c"/>
+<circle cx="453.3" cy="253.8" r="4.5" fill="#ea580c"/>
+<circle cx="472.0" cy="253.5" r="2.5" fill="#ea580c"/>
+<circle cx="490.7" cy="252.6" r="2.5" fill="#ea580c"/>
+<circle cx="509.3" cy="252.6" r="2.5" fill="#ea580c"/>
+<circle cx="528.0" cy="251.1" r="2.5" fill="#ea580c"/>
+<circle cx="546.7" cy="251.1" r="4.5" fill="#ea580c"/>
+<circle cx="565.3" cy="244.6" r="2.5" fill="#ea580c"/>
+<circle cx="584.0" cy="244.6" r="2.5" fill="#ea580c"/>
+<circle cx="602.7" cy="244.6" r="2.5" fill="#ea580c"/>
+<circle cx="621.3" cy="243.4" r="2.5" fill="#ea580c"/>
+<circle cx="640.0" cy="243.1" r="4.5" fill="#ea580c"/>
+<circle cx="658.7" cy="232.8" r="4.5" fill="#ea580c"/>
+<circle cx="677.3" cy="231.8" r="4.5" fill="#ea580c"/>
+<circle cx="696.0" cy="231.6" r="4.5" fill="#ea580c"/>
+<circle cx="714.7" cy="226.6" r="4.5" fill="#ea580c"/>
+<circle cx="733.3" cy="226.6" r="4.5" fill="#ea580c"/>
+<circle cx="752.0" cy="226.5" r="4.5" fill="#ea580c"/>
+<circle cx="770.7" cy="187.8" r="2.5" fill="#ea580c"/>
+<circle cx="789.3" cy="186.2" r="2.5" fill="#ea580c"/>
+<circle cx="808.0" cy="186.1" r="2.5" fill="#ea580c"/>
+<circle cx="826.7" cy="186.1" r="2.5" fill="#ea580c"/>
+<circle cx="845.3" cy="185.2" r="2.5" fill="#ea580c"/>
+<circle cx="864.0" cy="182.4" r="4.5" fill="#ea580c"/>
+<circle cx="882.7" cy="179.9" r="4.5" fill="#ea580c"/>
+<circle cx="901.3" cy="178.3" r="4.5" fill="#ea580c"/>
+<circle cx="920.0" cy="132.0" r="2.5" fill="#ea580c"/>
 <line x1="80.0" y1="348" x2="80.0" y2="352" stroke="#6b7280"/>
 <text class="lbl" transform="translate(84.0,364) rotate(-45)" text-anchor="end">v0.2.0</text>
-<line x1="99.1" y1="348" x2="99.1" y2="352" stroke="#6b7280"/>
-<text class="lbl" transform="translate(103.1,364) rotate(-45)" text-anchor="end">v0.3.0</text>
-<line x1="175.5" y1="348" x2="175.5" y2="352" stroke="#6b7280"/>
-<text class="lbl" transform="translate(179.5,364) rotate(-45)" text-anchor="end">v0.4.0</text>
-<line x1="213.6" y1="348" x2="213.6" y2="352" stroke="#6b7280"/>
-<text class="lbl" transform="translate(217.6,364) rotate(-45)" text-anchor="end">v0.5.0</text>
-<line x1="270.9" y1="348" x2="270.9" y2="352" stroke="#6b7280"/>
-<text class="lbl" transform="translate(274.9,364) rotate(-45)" text-anchor="end">v0.5.1</text>
-<line x1="290.0" y1="348" x2="290.0" y2="352" stroke="#6b7280"/>
-<text class="lbl" transform="translate(294.0,364) rotate(-45)" text-anchor="end">v0.6.0</text>
-<line x1="309.1" y1="348" x2="309.1" y2="352" stroke="#6b7280"/>
-<text class="lbl" transform="translate(313.1,364) rotate(-45)" text-anchor="end">v0.6.1</text>
-<line x1="328.2" y1="348" x2="328.2" y2="352" stroke="#6b7280"/>
-<text class="lbl" transform="translate(332.2,364) rotate(-45)" text-anchor="end">v0.6.2</text>
-<line x1="347.3" y1="348" x2="347.3" y2="352" stroke="#6b7280"/>
-<text class="lbl" transform="translate(351.3,364) rotate(-45)" text-anchor="end">v0.6.3</text>
-<line x1="366.4" y1="348" x2="366.4" y2="352" stroke="#6b7280"/>
-<text class="lbl" transform="translate(370.4,364) rotate(-45)" text-anchor="end">v0.6.4</text>
-<line x1="385.5" y1="348" x2="385.5" y2="352" stroke="#6b7280"/>
-<text class="lbl" transform="translate(389.5,364) rotate(-45)" text-anchor="end">v0.6.5</text>
-<line x1="404.5" y1="348" x2="404.5" y2="352" stroke="#6b7280"/>
-<text class="lbl" transform="translate(408.5,364) rotate(-45)" text-anchor="end">v0.6.6</text>
-<line x1="423.6" y1="348" x2="423.6" y2="352" stroke="#6b7280"/>
-<text class="lbl" transform="translate(427.6,364) rotate(-45)" text-anchor="end">v0.6.7</text>
-<line x1="442.7" y1="348" x2="442.7" y2="352" stroke="#6b7280"/>
-<text class="lbl" transform="translate(446.7,364) rotate(-45)" text-anchor="end">v0.6.8</text>
-<line x1="461.8" y1="348" x2="461.8" y2="352" stroke="#6b7280"/>
-<text class="lbl" transform="translate(465.8,364) rotate(-45)" text-anchor="end">v0.6.9</text>
-<line x1="557.3" y1="348" x2="557.3" y2="352" stroke="#6b7280"/>
-<text class="lbl" transform="translate(561.3,364) rotate(-45)" text-anchor="end">v0.6.10</text>
-<line x1="652.7" y1="348" x2="652.7" y2="352" stroke="#6b7280"/>
-<text class="lbl" transform="translate(656.7,364) rotate(-45)" text-anchor="end">v0.7.0</text>
-<line x1="671.8" y1="348" x2="671.8" y2="352" stroke="#6b7280"/>
-<text class="lbl" transform="translate(675.8,364) rotate(-45)" text-anchor="end">v0.7.1</text>
-<line x1="690.9" y1="348" x2="690.9" y2="352" stroke="#6b7280"/>
-<text class="lbl" transform="translate(694.9,364) rotate(-45)" text-anchor="end">v0.7.2</text>
-<line x1="710.0" y1="348" x2="710.0" y2="352" stroke="#6b7280"/>
-<text class="lbl" transform="translate(714.0,364) rotate(-45)" text-anchor="end">v0.7.3</text>
-<line x1="729.1" y1="348" x2="729.1" y2="352" stroke="#6b7280"/>
-<text class="lbl" transform="translate(733.1,364) rotate(-45)" text-anchor="end">v0.7.4</text>
-<line x1="748.2" y1="348" x2="748.2" y2="352" stroke="#6b7280"/>
-<text class="lbl" transform="translate(752.2,364) rotate(-45)" text-anchor="end">v0.7.5</text>
-<line x1="767.3" y1="348" x2="767.3" y2="352" stroke="#6b7280"/>
-<text class="lbl" transform="translate(771.3,364) rotate(-45)" text-anchor="end">v0.7.6</text>
-<line x1="881.8" y1="348" x2="881.8" y2="352" stroke="#6b7280"/>
-<text class="lbl" transform="translate(885.8,364) rotate(-45)" text-anchor="end">v0.8.0</text>
-<line x1="900.9" y1="348" x2="900.9" y2="352" stroke="#6b7280"/>
-<text class="lbl" transform="translate(904.9,364) rotate(-45)" text-anchor="end">v0.8.1</text>
-<line x1="920.0" y1="348" x2="920.0" y2="352" stroke="#6b7280"/>
-<text class="lbl" transform="translate(924.0,364) rotate(-45)" text-anchor="end">v0.8.2</text>
+<line x1="98.7" y1="348" x2="98.7" y2="352" stroke="#6b7280"/>
+<text class="lbl" transform="translate(102.7,364) rotate(-45)" text-anchor="end">v0.3.0</text>
+<line x1="173.3" y1="348" x2="173.3" y2="352" stroke="#6b7280"/>
+<text class="lbl" transform="translate(177.3,364) rotate(-45)" text-anchor="end">v0.4.0</text>
+<line x1="210.7" y1="348" x2="210.7" y2="352" stroke="#6b7280"/>
+<text class="lbl" transform="translate(214.7,364) rotate(-45)" text-anchor="end">v0.5.0</text>
+<line x1="266.7" y1="348" x2="266.7" y2="352" stroke="#6b7280"/>
+<text class="lbl" transform="translate(270.7,364) rotate(-45)" text-anchor="end">v0.5.1</text>
+<line x1="285.3" y1="348" x2="285.3" y2="352" stroke="#6b7280"/>
+<text class="lbl" transform="translate(289.3,364) rotate(-45)" text-anchor="end">v0.6.0</text>
+<line x1="304.0" y1="348" x2="304.0" y2="352" stroke="#6b7280"/>
+<text class="lbl" transform="translate(308.0,364) rotate(-45)" text-anchor="end">v0.6.1</text>
+<line x1="322.7" y1="348" x2="322.7" y2="352" stroke="#6b7280"/>
+<text class="lbl" transform="translate(326.7,364) rotate(-45)" text-anchor="end">v0.6.2</text>
+<line x1="341.3" y1="348" x2="341.3" y2="352" stroke="#6b7280"/>
+<text class="lbl" transform="translate(345.3,364) rotate(-45)" text-anchor="end">v0.6.3</text>
+<line x1="360.0" y1="348" x2="360.0" y2="352" stroke="#6b7280"/>
+<text class="lbl" transform="translate(364.0,364) rotate(-45)" text-anchor="end">v0.6.4</text>
+<line x1="378.7" y1="348" x2="378.7" y2="352" stroke="#6b7280"/>
+<text class="lbl" transform="translate(382.7,364) rotate(-45)" text-anchor="end">v0.6.5</text>
+<line x1="397.3" y1="348" x2="397.3" y2="352" stroke="#6b7280"/>
+<text class="lbl" transform="translate(401.3,364) rotate(-45)" text-anchor="end">v0.6.6</text>
+<line x1="416.0" y1="348" x2="416.0" y2="352" stroke="#6b7280"/>
+<text class="lbl" transform="translate(420.0,364) rotate(-45)" text-anchor="end">v0.6.7</text>
+<line x1="434.7" y1="348" x2="434.7" y2="352" stroke="#6b7280"/>
+<text class="lbl" transform="translate(438.7,364) rotate(-45)" text-anchor="end">v0.6.8</text>
+<line x1="453.3" y1="348" x2="453.3" y2="352" stroke="#6b7280"/>
+<text class="lbl" transform="translate(457.3,364) rotate(-45)" text-anchor="end">v0.6.9</text>
+<line x1="546.7" y1="348" x2="546.7" y2="352" stroke="#6b7280"/>
+<text class="lbl" transform="translate(550.7,364) rotate(-45)" text-anchor="end">v0.6.10</text>
+<line x1="640.0" y1="348" x2="640.0" y2="352" stroke="#6b7280"/>
+<text class="lbl" transform="translate(644.0,364) rotate(-45)" text-anchor="end">v0.7.0</text>
+<line x1="658.7" y1="348" x2="658.7" y2="352" stroke="#6b7280"/>
+<text class="lbl" transform="translate(662.7,364) rotate(-45)" text-anchor="end">v0.7.1</text>
+<line x1="677.3" y1="348" x2="677.3" y2="352" stroke="#6b7280"/>
+<text class="lbl" transform="translate(681.3,364) rotate(-45)" text-anchor="end">v0.7.2</text>
+<line x1="696.0" y1="348" x2="696.0" y2="352" stroke="#6b7280"/>
+<text class="lbl" transform="translate(700.0,364) rotate(-45)" text-anchor="end">v0.7.3</text>
+<line x1="714.7" y1="348" x2="714.7" y2="352" stroke="#6b7280"/>
+<text class="lbl" transform="translate(718.7,364) rotate(-45)" text-anchor="end">v0.7.4</text>
+<line x1="733.3" y1="348" x2="733.3" y2="352" stroke="#6b7280"/>
+<text class="lbl" transform="translate(737.3,364) rotate(-45)" text-anchor="end">v0.7.5</text>
+<line x1="752.0" y1="348" x2="752.0" y2="352" stroke="#6b7280"/>
+<text class="lbl" transform="translate(756.0,364) rotate(-45)" text-anchor="end">v0.7.6</text>
+<line x1="864.0" y1="348" x2="864.0" y2="352" stroke="#6b7280"/>
+<text class="lbl" transform="translate(868.0,364) rotate(-45)" text-anchor="end">v0.8.0</text>
+<line x1="882.7" y1="348" x2="882.7" y2="352" stroke="#6b7280"/>
+<text class="lbl" transform="translate(886.7,364) rotate(-45)" text-anchor="end">v0.8.1</text>
+<line x1="901.3" y1="348" x2="901.3" y2="352" stroke="#6b7280"/>
+<text class="lbl" transform="translate(905.3,364) rotate(-45)" text-anchor="end">v0.8.2</text>
 <g class="col">
 <title>v0.2.0 · 2026-11-13
 Code: 15 570
 Test code: 3 564</title>
-<rect x="70.5" y="56" width="19.1" height="364" fill="transparent" pointer-events="all"/>
+<rect x="70.7" y="56" width="18.7" height="364" fill="transparent" pointer-events="all"/>
 <line class="guide" x1="80.0" y1="56" x2="80.0" y2="348" stroke="#6b7280" stroke-dasharray="2 2"/>
 <g class="tip">
 <rect class="tipbg" x="90.0" y="60" width="190" height="62" rx="6"/>
@@ -179,572 +183,585 @@ Test code: 3 564</title>
 <title>v0.3.0 · 2026-11-13
 Code: 16 082
 Test code: 3 807</title>
-<rect x="89.5" y="56" width="19.1" height="364" fill="transparent" pointer-events="all"/>
-<line class="guide" x1="99.1" y1="56" x2="99.1" y2="348" stroke="#6b7280" stroke-dasharray="2 2"/>
+<rect x="89.3" y="56" width="18.7" height="364" fill="transparent" pointer-events="all"/>
+<line class="guide" x1="98.7" y1="56" x2="98.7" y2="348" stroke="#6b7280" stroke-dasharray="2 2"/>
 <g class="tip">
-<rect class="tipbg" x="109.1" y="60" width="190" height="62" rx="6"/>
-<text class="tiphead" x="119.1" y="79">v0.3.0 · 2026-11-13</text>
-<text x="119.1" y="95">Code: 16 082</text>
-<text x="119.1" y="111">Test code: 3 807</text>
+<rect class="tipbg" x="108.7" y="60" width="190" height="62" rx="6"/>
+<text class="tiphead" x="118.7" y="79">v0.3.0 · 2026-11-13</text>
+<text x="118.7" y="95">Code: 16 082</text>
+<text x="118.7" y="111">Test code: 3 807</text>
 </g>
 </g>
 <g class="col">
 <title>v0.4.0-rc.1 · 2026-11-17
 Code: 54 875
 Test code: 42 474</title>
-<rect x="108.6" y="56" width="19.1" height="364" fill="transparent" pointer-events="all"/>
-<line class="guide" x1="118.2" y1="56" x2="118.2" y2="348" stroke="#6b7280" stroke-dasharray="2 2"/>
+<rect x="108.0" y="56" width="18.7" height="364" fill="transparent" pointer-events="all"/>
+<line class="guide" x1="117.3" y1="56" x2="117.3" y2="348" stroke="#6b7280" stroke-dasharray="2 2"/>
 <g class="tip">
-<rect class="tipbg" x="128.2" y="60" width="190" height="62" rx="6"/>
-<text class="tiphead" x="138.2" y="79">v0.4.0-rc.1 · 2026-11-17</text>
-<text x="138.2" y="95">Code: 54 875</text>
-<text x="138.2" y="111">Test code: 42 474</text>
+<rect class="tipbg" x="127.3" y="60" width="190" height="62" rx="6"/>
+<text class="tiphead" x="137.3" y="79">v0.4.0-rc.1 · 2026-11-17</text>
+<text x="137.3" y="95">Code: 54 875</text>
+<text x="137.3" y="111">Test code: 42 474</text>
 </g>
 </g>
 <g class="col">
 <title>v0.4.0-rc.2 · 2026-11-17
 Code: 55 336
 Test code: 43 181</title>
-<rect x="127.7" y="56" width="19.1" height="364" fill="transparent" pointer-events="all"/>
-<line class="guide" x1="137.3" y1="56" x2="137.3" y2="348" stroke="#6b7280" stroke-dasharray="2 2"/>
+<rect x="126.7" y="56" width="18.7" height="364" fill="transparent" pointer-events="all"/>
+<line class="guide" x1="136.0" y1="56" x2="136.0" y2="348" stroke="#6b7280" stroke-dasharray="2 2"/>
 <g class="tip">
-<rect class="tipbg" x="147.3" y="60" width="190" height="62" rx="6"/>
-<text class="tiphead" x="157.3" y="79">v0.4.0-rc.2 · 2026-11-17</text>
-<text x="157.3" y="95">Code: 55 336</text>
-<text x="157.3" y="111">Test code: 43 181</text>
+<rect class="tipbg" x="146.0" y="60" width="190" height="62" rx="6"/>
+<text class="tiphead" x="156.0" y="79">v0.4.0-rc.2 · 2026-11-17</text>
+<text x="156.0" y="95">Code: 55 336</text>
+<text x="156.0" y="111">Test code: 43 181</text>
 </g>
 </g>
 <g class="col">
 <title>v0.4.0-rc.3 · 2026-11-17
 Code: 55 336
 Test code: 43 181</title>
-<rect x="146.8" y="56" width="19.1" height="364" fill="transparent" pointer-events="all"/>
-<line class="guide" x1="156.4" y1="56" x2="156.4" y2="348" stroke="#6b7280" stroke-dasharray="2 2"/>
+<rect x="145.3" y="56" width="18.7" height="364" fill="transparent" pointer-events="all"/>
+<line class="guide" x1="154.7" y1="56" x2="154.7" y2="348" stroke="#6b7280" stroke-dasharray="2 2"/>
 <g class="tip">
-<rect class="tipbg" x="166.4" y="60" width="190" height="62" rx="6"/>
-<text class="tiphead" x="176.4" y="79">v0.4.0-rc.3 · 2026-11-17</text>
-<text x="176.4" y="95">Code: 55 336</text>
-<text x="176.4" y="111">Test code: 43 181</text>
+<rect class="tipbg" x="164.7" y="60" width="190" height="62" rx="6"/>
+<text class="tiphead" x="174.7" y="79">v0.4.0-rc.3 · 2026-11-17</text>
+<text x="174.7" y="95">Code: 55 336</text>
+<text x="174.7" y="111">Test code: 43 181</text>
 </g>
 </g>
 <g class="col">
 <title>v0.4.0 · 2026-11-17
 Code: 57 364
 Test code: 45 499</title>
-<rect x="165.9" y="56" width="19.1" height="364" fill="transparent" pointer-events="all"/>
-<line class="guide" x1="175.5" y1="56" x2="175.5" y2="348" stroke="#6b7280" stroke-dasharray="2 2"/>
+<rect x="164.0" y="56" width="18.7" height="364" fill="transparent" pointer-events="all"/>
+<line class="guide" x1="173.3" y1="56" x2="173.3" y2="348" stroke="#6b7280" stroke-dasharray="2 2"/>
 <g class="tip">
-<rect class="tipbg" x="185.5" y="60" width="190" height="62" rx="6"/>
-<text class="tiphead" x="195.5" y="79">v0.4.0 · 2026-11-17</text>
-<text x="195.5" y="95">Code: 57 364</text>
-<text x="195.5" y="111">Test code: 45 499</text>
+<rect class="tipbg" x="183.3" y="60" width="190" height="62" rx="6"/>
+<text class="tiphead" x="193.3" y="79">v0.4.0 · 2026-11-17</text>
+<text x="193.3" y="95">Code: 57 364</text>
+<text x="193.3" y="111">Test code: 45 499</text>
 </g>
 </g>
 <g class="col">
 <title>v0.4.1-rc.1 · 2026-11-17
 Code: 65 940
 Test code: 52 488</title>
-<rect x="185.0" y="56" width="19.1" height="364" fill="transparent" pointer-events="all"/>
-<line class="guide" x1="194.5" y1="56" x2="194.5" y2="348" stroke="#6b7280" stroke-dasharray="2 2"/>
+<rect x="182.7" y="56" width="18.7" height="364" fill="transparent" pointer-events="all"/>
+<line class="guide" x1="192.0" y1="56" x2="192.0" y2="348" stroke="#6b7280" stroke-dasharray="2 2"/>
 <g class="tip">
-<rect class="tipbg" x="204.5" y="60" width="190" height="62" rx="6"/>
-<text class="tiphead" x="214.5" y="79">v0.4.1-rc.1 · 2026-11-17</text>
-<text x="214.5" y="95">Code: 65 940</text>
-<text x="214.5" y="111">Test code: 52 488</text>
+<rect class="tipbg" x="202.0" y="60" width="190" height="62" rx="6"/>
+<text class="tiphead" x="212.0" y="79">v0.4.1-rc.1 · 2026-11-17</text>
+<text x="212.0" y="95">Code: 65 940</text>
+<text x="212.0" y="111">Test code: 52 488</text>
 </g>
 </g>
 <g class="col">
 <title>v0.5.0 · 2026-11-17
 Code: 65 940
 Test code: 52 488</title>
-<rect x="204.1" y="56" width="19.1" height="364" fill="transparent" pointer-events="all"/>
-<line class="guide" x1="213.6" y1="56" x2="213.6" y2="348" stroke="#6b7280" stroke-dasharray="2 2"/>
+<rect x="201.3" y="56" width="18.7" height="364" fill="transparent" pointer-events="all"/>
+<line class="guide" x1="210.7" y1="56" x2="210.7" y2="348" stroke="#6b7280" stroke-dasharray="2 2"/>
 <g class="tip">
-<rect class="tipbg" x="223.6" y="60" width="190" height="62" rx="6"/>
-<text class="tiphead" x="233.6" y="79">v0.5.0 · 2026-11-17</text>
-<text x="233.6" y="95">Code: 65 940</text>
-<text x="233.6" y="111">Test code: 52 488</text>
+<rect class="tipbg" x="220.7" y="60" width="190" height="62" rx="6"/>
+<text class="tiphead" x="230.7" y="79">v0.5.0 · 2026-11-17</text>
+<text x="230.7" y="95">Code: 65 940</text>
+<text x="230.7" y="111">Test code: 52 488</text>
 </g>
 </g>
 <g class="col">
 <title>v0.5.1-rc.1 · 2026-11-17
 Code: 66 281
 Test code: 53 173</title>
-<rect x="223.2" y="56" width="19.1" height="364" fill="transparent" pointer-events="all"/>
-<line class="guide" x1="232.7" y1="56" x2="232.7" y2="348" stroke="#6b7280" stroke-dasharray="2 2"/>
+<rect x="220.0" y="56" width="18.7" height="364" fill="transparent" pointer-events="all"/>
+<line class="guide" x1="229.3" y1="56" x2="229.3" y2="348" stroke="#6b7280" stroke-dasharray="2 2"/>
 <g class="tip">
-<rect class="tipbg" x="242.7" y="60" width="190" height="62" rx="6"/>
-<text class="tiphead" x="252.7" y="79">v0.5.1-rc.1 · 2026-11-17</text>
-<text x="252.7" y="95">Code: 66 281</text>
-<text x="252.7" y="111">Test code: 53 173</text>
+<rect class="tipbg" x="239.3" y="60" width="190" height="62" rx="6"/>
+<text class="tiphead" x="249.3" y="79">v0.5.1-rc.1 · 2026-11-17</text>
+<text x="249.3" y="95">Code: 66 281</text>
+<text x="249.3" y="111">Test code: 53 173</text>
 </g>
 </g>
 <g class="col">
 <title>v0.5.1-rc.2 · 2026-11-18
 Code: 66 281
 Test code: 53 172</title>
-<rect x="242.3" y="56" width="19.1" height="364" fill="transparent" pointer-events="all"/>
-<line class="guide" x1="251.8" y1="56" x2="251.8" y2="348" stroke="#6b7280" stroke-dasharray="2 2"/>
+<rect x="238.7" y="56" width="18.7" height="364" fill="transparent" pointer-events="all"/>
+<line class="guide" x1="248.0" y1="56" x2="248.0" y2="348" stroke="#6b7280" stroke-dasharray="2 2"/>
 <g class="tip">
-<rect class="tipbg" x="261.8" y="60" width="190" height="62" rx="6"/>
-<text class="tiphead" x="271.8" y="79">v0.5.1-rc.2 · 2026-11-18</text>
-<text x="271.8" y="95">Code: 66 281</text>
-<text x="271.8" y="111">Test code: 53 172</text>
+<rect class="tipbg" x="258.0" y="60" width="190" height="62" rx="6"/>
+<text class="tiphead" x="268.0" y="79">v0.5.1-rc.2 · 2026-11-18</text>
+<text x="268.0" y="95">Code: 66 281</text>
+<text x="268.0" y="111">Test code: 53 172</text>
 </g>
 </g>
 <g class="col">
 <title>v0.5.1 · 2026-11-18
 Code: 66 281
 Test code: 53 172</title>
-<rect x="261.4" y="56" width="19.1" height="364" fill="transparent" pointer-events="all"/>
-<line class="guide" x1="270.9" y1="56" x2="270.9" y2="348" stroke="#6b7280" stroke-dasharray="2 2"/>
+<rect x="257.3" y="56" width="18.7" height="364" fill="transparent" pointer-events="all"/>
+<line class="guide" x1="266.7" y1="56" x2="266.7" y2="348" stroke="#6b7280" stroke-dasharray="2 2"/>
 <g class="tip">
-<rect class="tipbg" x="280.9" y="60" width="190" height="62" rx="6"/>
-<text class="tiphead" x="290.9" y="79">v0.5.1 · 2026-11-18</text>
-<text x="290.9" y="95">Code: 66 281</text>
-<text x="290.9" y="111">Test code: 53 172</text>
+<rect class="tipbg" x="276.7" y="60" width="190" height="62" rx="6"/>
+<text class="tiphead" x="286.7" y="79">v0.5.1 · 2026-11-18</text>
+<text x="286.7" y="95">Code: 66 281</text>
+<text x="286.7" y="111">Test code: 53 172</text>
 </g>
 </g>
 <g class="col">
 <title>v0.6.0 · 2026-11-18
 Code: 66 281
 Test code: 53 246</title>
-<rect x="280.5" y="56" width="19.1" height="364" fill="transparent" pointer-events="all"/>
-<line class="guide" x1="290.0" y1="56" x2="290.0" y2="348" stroke="#6b7280" stroke-dasharray="2 2"/>
+<rect x="276.0" y="56" width="18.7" height="364" fill="transparent" pointer-events="all"/>
+<line class="guide" x1="285.3" y1="56" x2="285.3" y2="348" stroke="#6b7280" stroke-dasharray="2 2"/>
 <g class="tip">
-<rect class="tipbg" x="300.0" y="60" width="190" height="62" rx="6"/>
-<text class="tiphead" x="310.0" y="79">v0.6.0 · 2026-11-18</text>
-<text x="310.0" y="95">Code: 66 281</text>
-<text x="310.0" y="111">Test code: 53 246</text>
+<rect class="tipbg" x="295.3" y="60" width="190" height="62" rx="6"/>
+<text class="tiphead" x="305.3" y="79">v0.6.0 · 2026-11-18</text>
+<text x="305.3" y="95">Code: 66 281</text>
+<text x="305.3" y="111">Test code: 53 246</text>
 </g>
 </g>
 <g class="col">
 <title>v0.6.1 · 2026-11-18
 Code: 66 779
 Test code: 54 056</title>
-<rect x="299.5" y="56" width="19.1" height="364" fill="transparent" pointer-events="all"/>
-<line class="guide" x1="309.1" y1="56" x2="309.1" y2="348" stroke="#6b7280" stroke-dasharray="2 2"/>
+<rect x="294.7" y="56" width="18.7" height="364" fill="transparent" pointer-events="all"/>
+<line class="guide" x1="304.0" y1="56" x2="304.0" y2="348" stroke="#6b7280" stroke-dasharray="2 2"/>
 <g class="tip">
-<rect class="tipbg" x="319.1" y="60" width="190" height="62" rx="6"/>
-<text class="tiphead" x="329.1" y="79">v0.6.1 · 2026-11-18</text>
-<text x="329.1" y="95">Code: 66 779</text>
-<text x="329.1" y="111">Test code: 54 056</text>
+<rect class="tipbg" x="314.0" y="60" width="190" height="62" rx="6"/>
+<text class="tiphead" x="324.0" y="79">v0.6.1 · 2026-11-18</text>
+<text x="324.0" y="95">Code: 66 779</text>
+<text x="324.0" y="111">Test code: 54 056</text>
 </g>
 </g>
 <g class="col">
 <title>v0.6.2 · 2026-11-18
 Code: 66 793
 Test code: 54 219</title>
-<rect x="318.6" y="56" width="19.1" height="364" fill="transparent" pointer-events="all"/>
-<line class="guide" x1="328.2" y1="56" x2="328.2" y2="348" stroke="#6b7280" stroke-dasharray="2 2"/>
+<rect x="313.3" y="56" width="18.7" height="364" fill="transparent" pointer-events="all"/>
+<line class="guide" x1="322.7" y1="56" x2="322.7" y2="348" stroke="#6b7280" stroke-dasharray="2 2"/>
 <g class="tip">
-<rect class="tipbg" x="338.2" y="60" width="190" height="62" rx="6"/>
-<text class="tiphead" x="348.2" y="79">v0.6.2 · 2026-11-18</text>
-<text x="348.2" y="95">Code: 66 793</text>
-<text x="348.2" y="111">Test code: 54 219</text>
+<rect class="tipbg" x="332.7" y="60" width="190" height="62" rx="6"/>
+<text class="tiphead" x="342.7" y="79">v0.6.2 · 2026-11-18</text>
+<text x="342.7" y="95">Code: 66 793</text>
+<text x="342.7" y="111">Test code: 54 219</text>
 </g>
 </g>
 <g class="col">
 <title>v0.6.3 · 2026-11-19
 Code: 70 130
 Test code: 58 355</title>
-<rect x="337.7" y="56" width="19.1" height="364" fill="transparent" pointer-events="all"/>
-<line class="guide" x1="347.3" y1="56" x2="347.3" y2="348" stroke="#6b7280" stroke-dasharray="2 2"/>
+<rect x="332.0" y="56" width="18.7" height="364" fill="transparent" pointer-events="all"/>
+<line class="guide" x1="341.3" y1="56" x2="341.3" y2="348" stroke="#6b7280" stroke-dasharray="2 2"/>
 <g class="tip">
-<rect class="tipbg" x="357.3" y="60" width="190" height="62" rx="6"/>
-<text class="tiphead" x="367.3" y="79">v0.6.3 · 2026-11-19</text>
-<text x="367.3" y="95">Code: 70 130</text>
-<text x="367.3" y="111">Test code: 58 355</text>
+<rect class="tipbg" x="351.3" y="60" width="190" height="62" rx="6"/>
+<text class="tiphead" x="361.3" y="79">v0.6.3 · 2026-11-19</text>
+<text x="361.3" y="95">Code: 70 130</text>
+<text x="361.3" y="111">Test code: 58 355</text>
 </g>
 </g>
 <g class="col">
 <title>v0.6.4 · 2026-11-19
 Code: 75 130
 Test code: 61 281</title>
-<rect x="356.8" y="56" width="19.1" height="364" fill="transparent" pointer-events="all"/>
-<line class="guide" x1="366.4" y1="56" x2="366.4" y2="348" stroke="#6b7280" stroke-dasharray="2 2"/>
+<rect x="350.7" y="56" width="18.7" height="364" fill="transparent" pointer-events="all"/>
+<line class="guide" x1="360.0" y1="56" x2="360.0" y2="348" stroke="#6b7280" stroke-dasharray="2 2"/>
 <g class="tip">
-<rect class="tipbg" x="376.4" y="60" width="190" height="62" rx="6"/>
-<text class="tiphead" x="386.4" y="79">v0.6.4 · 2026-11-19</text>
-<text x="386.4" y="95">Code: 75 130</text>
-<text x="386.4" y="111">Test code: 61 281</text>
+<rect class="tipbg" x="370.0" y="60" width="190" height="62" rx="6"/>
+<text class="tiphead" x="380.0" y="79">v0.6.4 · 2026-11-19</text>
+<text x="380.0" y="95">Code: 75 130</text>
+<text x="380.0" y="111">Test code: 61 281</text>
 </g>
 </g>
 <g class="col">
 <title>v0.6.5 · 2026-11-19
 Code: 75 161
 Test code: 61 329</title>
-<rect x="375.9" y="56" width="19.1" height="364" fill="transparent" pointer-events="all"/>
-<line class="guide" x1="385.5" y1="56" x2="385.5" y2="348" stroke="#6b7280" stroke-dasharray="2 2"/>
+<rect x="369.3" y="56" width="18.7" height="364" fill="transparent" pointer-events="all"/>
+<line class="guide" x1="378.7" y1="56" x2="378.7" y2="348" stroke="#6b7280" stroke-dasharray="2 2"/>
 <g class="tip">
-<rect class="tipbg" x="395.5" y="60" width="190" height="62" rx="6"/>
-<text class="tiphead" x="405.5" y="79">v0.6.5 · 2026-11-19</text>
-<text x="405.5" y="95">Code: 75 161</text>
-<text x="405.5" y="111">Test code: 61 329</text>
+<rect class="tipbg" x="388.7" y="60" width="190" height="62" rx="6"/>
+<text class="tiphead" x="398.7" y="79">v0.6.5 · 2026-11-19</text>
+<text x="398.7" y="95">Code: 75 161</text>
+<text x="398.7" y="111">Test code: 61 329</text>
 </g>
 </g>
 <g class="col">
 <title>v0.6.6 · 2026-11-19
 Code: 75 163
 Test code: 61 330</title>
-<rect x="395.0" y="56" width="19.1" height="364" fill="transparent" pointer-events="all"/>
-<line class="guide" x1="404.5" y1="56" x2="404.5" y2="348" stroke="#6b7280" stroke-dasharray="2 2"/>
+<rect x="388.0" y="56" width="18.7" height="364" fill="transparent" pointer-events="all"/>
+<line class="guide" x1="397.3" y1="56" x2="397.3" y2="348" stroke="#6b7280" stroke-dasharray="2 2"/>
 <g class="tip">
-<rect class="tipbg" x="414.5" y="60" width="190" height="62" rx="6"/>
-<text class="tiphead" x="424.5" y="79">v0.6.6 · 2026-11-19</text>
-<text x="424.5" y="95">Code: 75 163</text>
-<text x="424.5" y="111">Test code: 61 330</text>
+<rect class="tipbg" x="407.3" y="60" width="190" height="62" rx="6"/>
+<text class="tiphead" x="417.3" y="79">v0.6.6 · 2026-11-19</text>
+<text x="417.3" y="95">Code: 75 163</text>
+<text x="417.3" y="111">Test code: 61 330</text>
 </g>
 </g>
 <g class="col">
 <title>v0.6.7 · 2026-11-19
 Code: 76 526
 Test code: 62 772</title>
-<rect x="414.1" y="56" width="19.1" height="364" fill="transparent" pointer-events="all"/>
-<line class="guide" x1="423.6" y1="56" x2="423.6" y2="348" stroke="#6b7280" stroke-dasharray="2 2"/>
+<rect x="406.7" y="56" width="18.7" height="364" fill="transparent" pointer-events="all"/>
+<line class="guide" x1="416.0" y1="56" x2="416.0" y2="348" stroke="#6b7280" stroke-dasharray="2 2"/>
 <g class="tip">
-<rect class="tipbg" x="433.6" y="60" width="190" height="62" rx="6"/>
-<text class="tiphead" x="443.6" y="79">v0.6.7 · 2026-11-19</text>
-<text x="443.6" y="95">Code: 76 526</text>
-<text x="443.6" y="111">Test code: 62 772</text>
+<rect class="tipbg" x="426.0" y="60" width="190" height="62" rx="6"/>
+<text class="tiphead" x="436.0" y="79">v0.6.7 · 2026-11-19</text>
+<text x="436.0" y="95">Code: 76 526</text>
+<text x="436.0" y="111">Test code: 62 772</text>
 </g>
 </g>
 <g class="col">
 <title>v0.6.8 · 2026-11-19
 Code: 76 826
 Test code: 64 284</title>
-<rect x="433.2" y="56" width="19.1" height="364" fill="transparent" pointer-events="all"/>
-<line class="guide" x1="442.7" y1="56" x2="442.7" y2="348" stroke="#6b7280" stroke-dasharray="2 2"/>
+<rect x="425.3" y="56" width="18.7" height="364" fill="transparent" pointer-events="all"/>
+<line class="guide" x1="434.7" y1="56" x2="434.7" y2="348" stroke="#6b7280" stroke-dasharray="2 2"/>
 <g class="tip">
-<rect class="tipbg" x="452.7" y="60" width="190" height="62" rx="6"/>
-<text class="tiphead" x="462.7" y="79">v0.6.8 · 2026-11-19</text>
-<text x="462.7" y="95">Code: 76 826</text>
-<text x="462.7" y="111">Test code: 64 284</text>
+<rect class="tipbg" x="444.7" y="60" width="190" height="62" rx="6"/>
+<text class="tiphead" x="454.7" y="79">v0.6.8 · 2026-11-19</text>
+<text x="454.7" y="95">Code: 76 826</text>
+<text x="454.7" y="111">Test code: 64 284</text>
 </g>
 </g>
 <g class="col">
 <title>v0.6.9 · 2026-11-19
 Code: 76 826
 Test code: 64 544</title>
-<rect x="452.3" y="56" width="19.1" height="364" fill="transparent" pointer-events="all"/>
-<line class="guide" x1="461.8" y1="56" x2="461.8" y2="348" stroke="#6b7280" stroke-dasharray="2 2"/>
+<rect x="444.0" y="56" width="18.7" height="364" fill="transparent" pointer-events="all"/>
+<line class="guide" x1="453.3" y1="56" x2="453.3" y2="348" stroke="#6b7280" stroke-dasharray="2 2"/>
 <g class="tip">
-<rect class="tipbg" x="471.8" y="60" width="190" height="62" rx="6"/>
-<text class="tiphead" x="481.8" y="79">v0.6.9 · 2026-11-19</text>
-<text x="481.8" y="95">Code: 76 826</text>
-<text x="481.8" y="111">Test code: 64 544</text>
+<rect class="tipbg" x="463.3" y="60" width="190" height="62" rx="6"/>
+<text class="tiphead" x="473.3" y="79">v0.6.9 · 2026-11-19</text>
+<text x="473.3" y="95">Code: 76 826</text>
+<text x="473.3" y="111">Test code: 64 544</text>
 </g>
 </g>
 <g class="col">
 <title>v0.6.10-rc.1 · 2026-11-21
 Code: 76 831
 Test code: 64 736</title>
-<rect x="471.4" y="56" width="19.1" height="364" fill="transparent" pointer-events="all"/>
-<line class="guide" x1="480.9" y1="56" x2="480.9" y2="348" stroke="#6b7280" stroke-dasharray="2 2"/>
+<rect x="462.7" y="56" width="18.7" height="364" fill="transparent" pointer-events="all"/>
+<line class="guide" x1="472.0" y1="56" x2="472.0" y2="348" stroke="#6b7280" stroke-dasharray="2 2"/>
 <g class="tip">
-<rect class="tipbg" x="280.9" y="60" width="190" height="62" rx="6"/>
-<text class="tiphead" x="290.9" y="79">v0.6.10-rc.1 · 2026-11-21</text>
-<text x="290.9" y="95">Code: 76 831</text>
-<text x="290.9" y="111">Test code: 64 736</text>
+<rect class="tipbg" x="482.0" y="60" width="190" height="62" rx="6"/>
+<text class="tiphead" x="492.0" y="79">v0.6.10-rc.1 · 2026-11-21</text>
+<text x="492.0" y="95">Code: 76 831</text>
+<text x="492.0" y="111">Test code: 64 736</text>
 </g>
 </g>
 <g class="col">
 <title>v0.6.10-rc.2 · 2026-11-21
 Code: 76 874
 Test code: 65 368</title>
-<rect x="490.5" y="56" width="19.1" height="364" fill="transparent" pointer-events="all"/>
-<line class="guide" x1="500.0" y1="56" x2="500.0" y2="348" stroke="#6b7280" stroke-dasharray="2 2"/>
+<rect x="481.3" y="56" width="18.7" height="364" fill="transparent" pointer-events="all"/>
+<line class="guide" x1="490.7" y1="56" x2="490.7" y2="348" stroke="#6b7280" stroke-dasharray="2 2"/>
 <g class="tip">
-<rect class="tipbg" x="300.0" y="60" width="190" height="62" rx="6"/>
-<text class="tiphead" x="310.0" y="79">v0.6.10-rc.2 · 2026-11-21</text>
-<text x="310.0" y="95">Code: 76 874</text>
-<text x="310.0" y="111">Test code: 65 368</text>
+<rect class="tipbg" x="290.7" y="60" width="190" height="62" rx="6"/>
+<text class="tiphead" x="300.7" y="79">v0.6.10-rc.2 · 2026-11-21</text>
+<text x="300.7" y="95">Code: 76 874</text>
+<text x="300.7" y="111">Test code: 65 368</text>
 </g>
 </g>
 <g class="col">
 <title>v0.6.10-rc.3 · 2026-11-21
 Code: 76 874
 Test code: 65 368</title>
-<rect x="509.5" y="56" width="19.1" height="364" fill="transparent" pointer-events="all"/>
-<line class="guide" x1="519.1" y1="56" x2="519.1" y2="348" stroke="#6b7280" stroke-dasharray="2 2"/>
+<rect x="500.0" y="56" width="18.7" height="364" fill="transparent" pointer-events="all"/>
+<line class="guide" x1="509.3" y1="56" x2="509.3" y2="348" stroke="#6b7280" stroke-dasharray="2 2"/>
 <g class="tip">
-<rect class="tipbg" x="319.1" y="60" width="190" height="62" rx="6"/>
-<text class="tiphead" x="329.1" y="79">v0.6.10-rc.3 · 2026-11-21</text>
-<text x="329.1" y="95">Code: 76 874</text>
-<text x="329.1" y="111">Test code: 65 368</text>
+<rect class="tipbg" x="309.3" y="60" width="190" height="62" rx="6"/>
+<text class="tiphead" x="319.3" y="79">v0.6.10-rc.3 · 2026-11-21</text>
+<text x="319.3" y="95">Code: 76 874</text>
+<text x="319.3" y="111">Test code: 65 368</text>
 </g>
 </g>
 <g class="col">
 <title>v0.6.10-rc.4 · 2026-11-21
 Code: 76 875
 Test code: 66 391</title>
-<rect x="528.6" y="56" width="19.1" height="364" fill="transparent" pointer-events="all"/>
-<line class="guide" x1="538.2" y1="56" x2="538.2" y2="348" stroke="#6b7280" stroke-dasharray="2 2"/>
+<rect x="518.7" y="56" width="18.7" height="364" fill="transparent" pointer-events="all"/>
+<line class="guide" x1="528.0" y1="56" x2="528.0" y2="348" stroke="#6b7280" stroke-dasharray="2 2"/>
 <g class="tip">
-<rect class="tipbg" x="338.2" y="60" width="190" height="62" rx="6"/>
-<text class="tiphead" x="348.2" y="79">v0.6.10-rc.4 · 2026-11-21</text>
-<text x="348.2" y="95">Code: 76 875</text>
-<text x="348.2" y="111">Test code: 66 391</text>
+<rect class="tipbg" x="328.0" y="60" width="190" height="62" rx="6"/>
+<text class="tiphead" x="338.0" y="79">v0.6.10-rc.4 · 2026-11-21</text>
+<text x="338.0" y="95">Code: 76 875</text>
+<text x="338.0" y="111">Test code: 66 391</text>
 </g>
 </g>
 <g class="col">
 <title>v0.6.10 · 2026-11-21
 Code: 76 875
 Test code: 66 391</title>
-<rect x="547.7" y="56" width="19.1" height="364" fill="transparent" pointer-events="all"/>
-<line class="guide" x1="557.3" y1="56" x2="557.3" y2="348" stroke="#6b7280" stroke-dasharray="2 2"/>
+<rect x="537.3" y="56" width="18.7" height="364" fill="transparent" pointer-events="all"/>
+<line class="guide" x1="546.7" y1="56" x2="546.7" y2="348" stroke="#6b7280" stroke-dasharray="2 2"/>
 <g class="tip">
-<rect class="tipbg" x="357.3" y="60" width="190" height="62" rx="6"/>
-<text class="tiphead" x="367.3" y="79">v0.6.10 · 2026-11-21</text>
-<text x="367.3" y="95">Code: 76 875</text>
-<text x="367.3" y="111">Test code: 66 391</text>
+<rect class="tipbg" x="346.7" y="60" width="190" height="62" rx="6"/>
+<text class="tiphead" x="356.7" y="79">v0.6.10 · 2026-11-21</text>
+<text x="356.7" y="95">Code: 76 875</text>
+<text x="356.7" y="111">Test code: 66 391</text>
 </g>
 </g>
 <g class="col">
 <title>v0.7.0-rc.1 · 2026-11-21
 Code: 82 751
 Test code: 70 804</title>
-<rect x="566.8" y="56" width="19.1" height="364" fill="transparent" pointer-events="all"/>
-<line class="guide" x1="576.4" y1="56" x2="576.4" y2="348" stroke="#6b7280" stroke-dasharray="2 2"/>
+<rect x="556.0" y="56" width="18.7" height="364" fill="transparent" pointer-events="all"/>
+<line class="guide" x1="565.3" y1="56" x2="565.3" y2="348" stroke="#6b7280" stroke-dasharray="2 2"/>
 <g class="tip">
-<rect class="tipbg" x="376.4" y="60" width="190" height="62" rx="6"/>
-<text class="tiphead" x="386.4" y="79">v0.7.0-rc.1 · 2026-11-21</text>
-<text x="386.4" y="95">Code: 82 751</text>
-<text x="386.4" y="111">Test code: 70 804</text>
+<rect class="tipbg" x="365.3" y="60" width="190" height="62" rx="6"/>
+<text class="tiphead" x="375.3" y="79">v0.7.0-rc.1 · 2026-11-21</text>
+<text x="375.3" y="95">Code: 82 751</text>
+<text x="375.3" y="111">Test code: 70 804</text>
 </g>
 </g>
 <g class="col">
 <title>v0.7.0-rc.2 · 2026-11-22
 Code: 82 751
 Test code: 70 800</title>
-<rect x="585.9" y="56" width="19.1" height="364" fill="transparent" pointer-events="all"/>
-<line class="guide" x1="595.5" y1="56" x2="595.5" y2="348" stroke="#6b7280" stroke-dasharray="2 2"/>
+<rect x="574.7" y="56" width="18.7" height="364" fill="transparent" pointer-events="all"/>
+<line class="guide" x1="584.0" y1="56" x2="584.0" y2="348" stroke="#6b7280" stroke-dasharray="2 2"/>
 <g class="tip">
-<rect class="tipbg" x="395.5" y="60" width="190" height="62" rx="6"/>
-<text class="tiphead" x="405.5" y="79">v0.7.0-rc.2 · 2026-11-22</text>
-<text x="405.5" y="95">Code: 82 751</text>
-<text x="405.5" y="111">Test code: 70 800</text>
+<rect class="tipbg" x="384.0" y="60" width="190" height="62" rx="6"/>
+<text class="tiphead" x="394.0" y="79">v0.7.0-rc.2 · 2026-11-22</text>
+<text x="394.0" y="95">Code: 82 751</text>
+<text x="394.0" y="111">Test code: 70 800</text>
 </g>
 </g>
 <g class="col">
 <title>v0.7.0-rc.3 · 2026-11-22
 Code: 82 751
 Test code: 70 809</title>
-<rect x="605.0" y="56" width="19.1" height="364" fill="transparent" pointer-events="all"/>
-<line class="guide" x1="614.5" y1="56" x2="614.5" y2="348" stroke="#6b7280" stroke-dasharray="2 2"/>
+<rect x="593.3" y="56" width="18.7" height="364" fill="transparent" pointer-events="all"/>
+<line class="guide" x1="602.7" y1="56" x2="602.7" y2="348" stroke="#6b7280" stroke-dasharray="2 2"/>
 <g class="tip">
-<rect class="tipbg" x="414.5" y="60" width="190" height="62" rx="6"/>
-<text class="tiphead" x="424.5" y="79">v0.7.0-rc.3 · 2026-11-22</text>
-<text x="424.5" y="95">Code: 82 751</text>
-<text x="424.5" y="111">Test code: 70 809</text>
+<rect class="tipbg" x="402.7" y="60" width="190" height="62" rx="6"/>
+<text class="tiphead" x="412.7" y="79">v0.7.0-rc.3 · 2026-11-22</text>
+<text x="412.7" y="95">Code: 82 751</text>
+<text x="412.7" y="111">Test code: 70 809</text>
 </g>
 </g>
 <g class="col">
 <title>v0.7.0-rc.4 · 2026-11-22
 Code: 83 556
 Test code: 71 677</title>
-<rect x="624.1" y="56" width="19.1" height="364" fill="transparent" pointer-events="all"/>
-<line class="guide" x1="633.6" y1="56" x2="633.6" y2="348" stroke="#6b7280" stroke-dasharray="2 2"/>
+<rect x="612.0" y="56" width="18.7" height="364" fill="transparent" pointer-events="all"/>
+<line class="guide" x1="621.3" y1="56" x2="621.3" y2="348" stroke="#6b7280" stroke-dasharray="2 2"/>
 <g class="tip">
-<rect class="tipbg" x="433.6" y="60" width="190" height="62" rx="6"/>
-<text class="tiphead" x="443.6" y="79">v0.7.0-rc.4 · 2026-11-22</text>
-<text x="443.6" y="95">Code: 83 556</text>
-<text x="443.6" y="111">Test code: 71 677</text>
+<rect class="tipbg" x="421.3" y="60" width="190" height="62" rx="6"/>
+<text class="tiphead" x="431.3" y="79">v0.7.0-rc.4 · 2026-11-22</text>
+<text x="431.3" y="95">Code: 83 556</text>
+<text x="431.3" y="111">Test code: 71 677</text>
 </g>
 </g>
 <g class="col">
 <title>v0.7.0 · 2026-11-22
 Code: 83 707
 Test code: 71 834</title>
-<rect x="643.2" y="56" width="19.1" height="364" fill="transparent" pointer-events="all"/>
-<line class="guide" x1="652.7" y1="56" x2="652.7" y2="348" stroke="#6b7280" stroke-dasharray="2 2"/>
+<rect x="630.7" y="56" width="18.7" height="364" fill="transparent" pointer-events="all"/>
+<line class="guide" x1="640.0" y1="56" x2="640.0" y2="348" stroke="#6b7280" stroke-dasharray="2 2"/>
 <g class="tip">
-<rect class="tipbg" x="452.7" y="60" width="190" height="62" rx="6"/>
-<text class="tiphead" x="462.7" y="79">v0.7.0 · 2026-11-22</text>
-<text x="462.7" y="95">Code: 83 707</text>
-<text x="462.7" y="111">Test code: 71 834</text>
+<rect class="tipbg" x="440.0" y="60" width="190" height="62" rx="6"/>
+<text class="tiphead" x="450.0" y="79">v0.7.0 · 2026-11-22</text>
+<text x="450.0" y="95">Code: 83 707</text>
+<text x="450.0" y="111">Test code: 71 834</text>
 </g>
 </g>
 <g class="col">
 <title>v0.7.1 · 2026-11-22
 Code: 87 610
 Test code: 78 901</title>
-<rect x="662.3" y="56" width="19.1" height="364" fill="transparent" pointer-events="all"/>
-<line class="guide" x1="671.8" y1="56" x2="671.8" y2="348" stroke="#6b7280" stroke-dasharray="2 2"/>
+<rect x="649.3" y="56" width="18.7" height="364" fill="transparent" pointer-events="all"/>
+<line class="guide" x1="658.7" y1="56" x2="658.7" y2="348" stroke="#6b7280" stroke-dasharray="2 2"/>
 <g class="tip">
-<rect class="tipbg" x="471.8" y="60" width="190" height="62" rx="6"/>
-<text class="tiphead" x="481.8" y="79">v0.7.1 · 2026-11-22</text>
-<text x="481.8" y="95">Code: 87 610</text>
-<text x="481.8" y="111">Test code: 78 901</text>
+<rect class="tipbg" x="458.7" y="60" width="190" height="62" rx="6"/>
+<text class="tiphead" x="468.7" y="79">v0.7.1 · 2026-11-22</text>
+<text x="468.7" y="95">Code: 87 610</text>
+<text x="468.7" y="111">Test code: 78 901</text>
 </g>
 </g>
 <g class="col">
 <title>v0.7.2 · 2026-11-22
 Code: 87 912
 Test code: 79 622</title>
-<rect x="681.4" y="56" width="19.1" height="364" fill="transparent" pointer-events="all"/>
-<line class="guide" x1="690.9" y1="56" x2="690.9" y2="348" stroke="#6b7280" stroke-dasharray="2 2"/>
+<rect x="668.0" y="56" width="18.7" height="364" fill="transparent" pointer-events="all"/>
+<line class="guide" x1="677.3" y1="56" x2="677.3" y2="348" stroke="#6b7280" stroke-dasharray="2 2"/>
 <g class="tip">
-<rect class="tipbg" x="490.9" y="60" width="190" height="62" rx="6"/>
-<text class="tiphead" x="500.9" y="79">v0.7.2 · 2026-11-22</text>
-<text x="500.9" y="95">Code: 87 912</text>
-<text x="500.9" y="111">Test code: 79 622</text>
+<rect class="tipbg" x="477.3" y="60" width="190" height="62" rx="6"/>
+<text class="tiphead" x="487.3" y="79">v0.7.2 · 2026-11-22</text>
+<text x="487.3" y="95">Code: 87 912</text>
+<text x="487.3" y="111">Test code: 79 622</text>
 </g>
 </g>
 <g class="col">
 <title>v0.7.3 · 2026-11-22
 Code: 87 950
 Test code: 79 713</title>
-<rect x="700.5" y="56" width="19.1" height="364" fill="transparent" pointer-events="all"/>
-<line class="guide" x1="710.0" y1="56" x2="710.0" y2="348" stroke="#6b7280" stroke-dasharray="2 2"/>
+<rect x="686.7" y="56" width="18.7" height="364" fill="transparent" pointer-events="all"/>
+<line class="guide" x1="696.0" y1="56" x2="696.0" y2="348" stroke="#6b7280" stroke-dasharray="2 2"/>
 <g class="tip">
-<rect class="tipbg" x="510.0" y="60" width="190" height="62" rx="6"/>
-<text class="tiphead" x="520.0" y="79">v0.7.3 · 2026-11-22</text>
-<text x="520.0" y="95">Code: 87 950</text>
-<text x="520.0" y="111">Test code: 79 713</text>
+<rect class="tipbg" x="496.0" y="60" width="190" height="62" rx="6"/>
+<text class="tiphead" x="506.0" y="79">v0.7.3 · 2026-11-22</text>
+<text x="506.0" y="95">Code: 87 950</text>
+<text x="506.0" y="111">Test code: 79 713</text>
 </g>
 </g>
 <g class="col">
 <title>v0.7.4 · 2026-11-23
 Code: 89 161
 Test code: 83 147</title>
-<rect x="719.5" y="56" width="19.1" height="364" fill="transparent" pointer-events="all"/>
-<line class="guide" x1="729.1" y1="56" x2="729.1" y2="348" stroke="#6b7280" stroke-dasharray="2 2"/>
+<rect x="705.3" y="56" width="18.7" height="364" fill="transparent" pointer-events="all"/>
+<line class="guide" x1="714.7" y1="56" x2="714.7" y2="348" stroke="#6b7280" stroke-dasharray="2 2"/>
 <g class="tip">
-<rect class="tipbg" x="529.1" y="60" width="190" height="62" rx="6"/>
-<text class="tiphead" x="539.1" y="79">v0.7.4 · 2026-11-23</text>
-<text x="539.1" y="95">Code: 89 161</text>
-<text x="539.1" y="111">Test code: 83 147</text>
+<rect class="tipbg" x="514.7" y="60" width="190" height="62" rx="6"/>
+<text class="tiphead" x="524.7" y="79">v0.7.4 · 2026-11-23</text>
+<text x="524.7" y="95">Code: 89 161</text>
+<text x="524.7" y="111">Test code: 83 147</text>
 </g>
 </g>
 <g class="col">
 <title>v0.7.5 · 2026-11-23
 Code: 89 161
 Test code: 83 183</title>
-<rect x="738.6" y="56" width="19.1" height="364" fill="transparent" pointer-events="all"/>
-<line class="guide" x1="748.2" y1="56" x2="748.2" y2="348" stroke="#6b7280" stroke-dasharray="2 2"/>
+<rect x="724.0" y="56" width="18.7" height="364" fill="transparent" pointer-events="all"/>
+<line class="guide" x1="733.3" y1="56" x2="733.3" y2="348" stroke="#6b7280" stroke-dasharray="2 2"/>
 <g class="tip">
-<rect class="tipbg" x="548.2" y="60" width="190" height="62" rx="6"/>
-<text class="tiphead" x="558.2" y="79">v0.7.5 · 2026-11-23</text>
-<text x="558.2" y="95">Code: 89 161</text>
-<text x="558.2" y="111">Test code: 83 183</text>
+<rect class="tipbg" x="533.3" y="60" width="190" height="62" rx="6"/>
+<text class="tiphead" x="543.3" y="79">v0.7.5 · 2026-11-23</text>
+<text x="543.3" y="95">Code: 89 161</text>
+<text x="543.3" y="111">Test code: 83 183</text>
 </g>
 </g>
 <g class="col">
 <title>v0.7.6 · 2026-11-23
 Code: 89 161
 Test code: 83 191</title>
-<rect x="757.7" y="56" width="19.1" height="364" fill="transparent" pointer-events="all"/>
-<line class="guide" x1="767.3" y1="56" x2="767.3" y2="348" stroke="#6b7280" stroke-dasharray="2 2"/>
+<rect x="742.7" y="56" width="18.7" height="364" fill="transparent" pointer-events="all"/>
+<line class="guide" x1="752.0" y1="56" x2="752.0" y2="348" stroke="#6b7280" stroke-dasharray="2 2"/>
 <g class="tip">
-<rect class="tipbg" x="567.3" y="60" width="190" height="62" rx="6"/>
-<text class="tiphead" x="577.3" y="79">v0.7.6 · 2026-11-23</text>
-<text x="577.3" y="95">Code: 89 161</text>
-<text x="577.3" y="111">Test code: 83 191</text>
+<rect class="tipbg" x="552.0" y="60" width="190" height="62" rx="6"/>
+<text class="tiphead" x="562.0" y="79">v0.7.6 · 2026-11-23</text>
+<text x="562.0" y="95">Code: 89 161</text>
+<text x="562.0" y="111">Test code: 83 191</text>
 </g>
 </g>
 <g class="col">
 <title>v0.8.0-rc.1 · 2026-11-24
 Code: 110 346
 Test code: 109 701</title>
-<rect x="776.8" y="56" width="19.1" height="364" fill="transparent" pointer-events="all"/>
-<line class="guide" x1="786.4" y1="56" x2="786.4" y2="348" stroke="#6b7280" stroke-dasharray="2 2"/>
+<rect x="761.3" y="56" width="18.7" height="364" fill="transparent" pointer-events="all"/>
+<line class="guide" x1="770.7" y1="56" x2="770.7" y2="348" stroke="#6b7280" stroke-dasharray="2 2"/>
 <g class="tip">
-<rect class="tipbg" x="586.4" y="60" width="190" height="62" rx="6"/>
-<text class="tiphead" x="596.4" y="79">v0.8.0-rc.1 · 2026-11-24</text>
-<text x="596.4" y="95">Code: 110 346</text>
-<text x="596.4" y="111">Test code: 109 701</text>
+<rect class="tipbg" x="570.7" y="60" width="190" height="62" rx="6"/>
+<text class="tiphead" x="580.7" y="79">v0.8.0-rc.1 · 2026-11-24</text>
+<text x="580.7" y="95">Code: 110 346</text>
+<text x="580.7" y="111">Test code: 109 701</text>
 </g>
 </g>
 <g class="col">
 <title>v0.8.0-rc.2 · 2026-11-24
 Code: 111 466
 Test code: 110 842</title>
-<rect x="795.9" y="56" width="19.1" height="364" fill="transparent" pointer-events="all"/>
-<line class="guide" x1="805.5" y1="56" x2="805.5" y2="348" stroke="#6b7280" stroke-dasharray="2 2"/>
+<rect x="780.0" y="56" width="18.7" height="364" fill="transparent" pointer-events="all"/>
+<line class="guide" x1="789.3" y1="56" x2="789.3" y2="348" stroke="#6b7280" stroke-dasharray="2 2"/>
 <g class="tip">
-<rect class="tipbg" x="605.5" y="60" width="190" height="62" rx="6"/>
-<text class="tiphead" x="615.5" y="79">v0.8.0-rc.2 · 2026-11-24</text>
-<text x="615.5" y="95">Code: 111 466</text>
-<text x="615.5" y="111">Test code: 110 842</text>
+<rect class="tipbg" x="589.3" y="60" width="190" height="62" rx="6"/>
+<text class="tiphead" x="599.3" y="79">v0.8.0-rc.2 · 2026-11-24</text>
+<text x="599.3" y="95">Code: 111 466</text>
+<text x="599.3" y="111">Test code: 110 842</text>
 </g>
 </g>
 <g class="col">
 <title>v0.8.0-rc.3 · 2026-11-24
 Code: 111 466
 Test code: 110 865</title>
-<rect x="815.0" y="56" width="19.1" height="364" fill="transparent" pointer-events="all"/>
-<line class="guide" x1="824.5" y1="56" x2="824.5" y2="348" stroke="#6b7280" stroke-dasharray="2 2"/>
+<rect x="798.7" y="56" width="18.7" height="364" fill="transparent" pointer-events="all"/>
+<line class="guide" x1="808.0" y1="56" x2="808.0" y2="348" stroke="#6b7280" stroke-dasharray="2 2"/>
 <g class="tip">
-<rect class="tipbg" x="624.5" y="60" width="190" height="62" rx="6"/>
-<text class="tiphead" x="634.5" y="79">v0.8.0-rc.3 · 2026-11-24</text>
-<text x="634.5" y="95">Code: 111 466</text>
-<text x="634.5" y="111">Test code: 110 865</text>
+<rect class="tipbg" x="608.0" y="60" width="190" height="62" rx="6"/>
+<text class="tiphead" x="618.0" y="79">v0.8.0-rc.3 · 2026-11-24</text>
+<text x="618.0" y="95">Code: 111 466</text>
+<text x="618.0" y="111">Test code: 110 865</text>
 </g>
 </g>
 <g class="col">
 <title>v0.8.0-rc.4 · 2026-11-24
 Code: 111 466
 Test code: 110 899</title>
-<rect x="834.1" y="56" width="19.1" height="364" fill="transparent" pointer-events="all"/>
-<line class="guide" x1="843.6" y1="56" x2="843.6" y2="348" stroke="#6b7280" stroke-dasharray="2 2"/>
+<rect x="817.3" y="56" width="18.7" height="364" fill="transparent" pointer-events="all"/>
+<line class="guide" x1="826.7" y1="56" x2="826.7" y2="348" stroke="#6b7280" stroke-dasharray="2 2"/>
 <g class="tip">
-<rect class="tipbg" x="643.6" y="60" width="190" height="62" rx="6"/>
-<text class="tiphead" x="653.6" y="79">v0.8.0-rc.4 · 2026-11-24</text>
-<text x="653.6" y="95">Code: 111 466</text>
-<text x="653.6" y="111">Test code: 110 899</text>
+<rect class="tipbg" x="626.7" y="60" width="190" height="62" rx="6"/>
+<text class="tiphead" x="636.7" y="79">v0.8.0-rc.4 · 2026-11-24</text>
+<text x="636.7" y="95">Code: 111 466</text>
+<text x="636.7" y="111">Test code: 110 899</text>
 </g>
 </g>
 <g class="col">
 <title>v0.8.0-rc.5 · 2026-11-25
 Code: 111 713
 Test code: 111 538</title>
-<rect x="853.2" y="56" width="19.1" height="364" fill="transparent" pointer-events="all"/>
-<line class="guide" x1="862.7" y1="56" x2="862.7" y2="348" stroke="#6b7280" stroke-dasharray="2 2"/>
+<rect x="836.0" y="56" width="18.7" height="364" fill="transparent" pointer-events="all"/>
+<line class="guide" x1="845.3" y1="56" x2="845.3" y2="348" stroke="#6b7280" stroke-dasharray="2 2"/>
 <g class="tip">
-<rect class="tipbg" x="662.7" y="60" width="190" height="62" rx="6"/>
-<text class="tiphead" x="672.7" y="79">v0.8.0-rc.5 · 2026-11-25</text>
-<text x="672.7" y="95">Code: 111 713</text>
-<text x="672.7" y="111">Test code: 111 538</text>
+<rect class="tipbg" x="645.3" y="60" width="190" height="62" rx="6"/>
+<text class="tiphead" x="655.3" y="79">v0.8.0-rc.5 · 2026-11-25</text>
+<text x="655.3" y="95">Code: 111 713</text>
+<text x="655.3" y="111">Test code: 111 538</text>
 </g>
 </g>
 <g class="col">
 <title>v0.8.0 · 2026-11-25
 Code: 113 737
 Test code: 113 458</title>
-<rect x="872.3" y="56" width="19.1" height="364" fill="transparent" pointer-events="all"/>
-<line class="guide" x1="881.8" y1="56" x2="881.8" y2="348" stroke="#6b7280" stroke-dasharray="2 2"/>
+<rect x="854.7" y="56" width="18.7" height="364" fill="transparent" pointer-events="all"/>
+<line class="guide" x1="864.0" y1="56" x2="864.0" y2="348" stroke="#6b7280" stroke-dasharray="2 2"/>
 <g class="tip">
-<rect class="tipbg" x="681.8" y="60" width="190" height="62" rx="6"/>
-<text class="tiphead" x="691.8" y="79">v0.8.0 · 2026-11-25</text>
-<text x="691.8" y="95">Code: 113 737</text>
-<text x="691.8" y="111">Test code: 113 458</text>
+<rect class="tipbg" x="664.0" y="60" width="190" height="62" rx="6"/>
+<text class="tiphead" x="674.0" y="79">v0.8.0 · 2026-11-25</text>
+<text x="674.0" y="95">Code: 113 737</text>
+<text x="674.0" y="111">Test code: 113 458</text>
 </g>
 </g>
 <g class="col">
 <title>v0.8.1 · 2026-11-26
 Code: 115 713
 Test code: 115 104</title>
-<rect x="891.4" y="56" width="19.1" height="364" fill="transparent" pointer-events="all"/>
-<line class="guide" x1="900.9" y1="56" x2="900.9" y2="348" stroke="#6b7280" stroke-dasharray="2 2"/>
+<rect x="873.3" y="56" width="18.7" height="364" fill="transparent" pointer-events="all"/>
+<line class="guide" x1="882.7" y1="56" x2="882.7" y2="348" stroke="#6b7280" stroke-dasharray="2 2"/>
 <g class="tip">
-<rect class="tipbg" x="700.9" y="60" width="190" height="62" rx="6"/>
-<text class="tiphead" x="710.9" y="79">v0.8.1 · 2026-11-26</text>
-<text x="710.9" y="95">Code: 115 713</text>
-<text x="710.9" y="111">Test code: 115 104</text>
+<rect class="tipbg" x="682.7" y="60" width="190" height="62" rx="6"/>
+<text class="tiphead" x="692.7" y="79">v0.8.1 · 2026-11-26</text>
+<text x="692.7" y="95">Code: 115 713</text>
+<text x="692.7" y="111">Test code: 115 104</text>
 </g>
 </g>
 <g class="col">
 <title>v0.8.2 · 2026-11-26
 Code: 117 099
 Test code: 116 239</title>
-<rect x="910.5" y="56" width="19.1" height="364" fill="transparent" pointer-events="all"/>
+<rect x="892.0" y="56" width="18.7" height="364" fill="transparent" pointer-events="all"/>
+<line class="guide" x1="901.3" y1="56" x2="901.3" y2="348" stroke="#6b7280" stroke-dasharray="2 2"/>
+<g class="tip">
+<rect class="tipbg" x="701.3" y="60" width="190" height="62" rx="6"/>
+<text class="tiphead" x="711.3" y="79">v0.8.2 · 2026-11-26</text>
+<text x="711.3" y="95">Code: 117 099</text>
+<text x="711.3" y="111">Test code: 116 239</text>
+</g>
+</g>
+<g class="col">
+<title>v0.9.0-rc.1 · 2026-11-29
+Code: 154 020
+Test code: 147 967</title>
+<rect x="910.7" y="56" width="18.7" height="364" fill="transparent" pointer-events="all"/>
 <line class="guide" x1="920.0" y1="56" x2="920.0" y2="348" stroke="#6b7280" stroke-dasharray="2 2"/>
 <g class="tip">
 <rect class="tipbg" x="720.0" y="60" width="190" height="62" rx="6"/>
-<text class="tiphead" x="730.0" y="79">v0.8.2 · 2026-11-26</text>
-<text x="730.0" y="95">Code: 117 099</text>
-<text x="730.0" y="111">Test code: 116 239</text>
+<text class="tiphead" x="730.0" y="79">v0.9.0-rc.1 · 2026-11-29</text>
+<text x="730.0" y="95">Code: 154 020</text>
+<text x="730.0" y="111">Test code: 147 967</text>
 </g>
 </g>
 </svg>

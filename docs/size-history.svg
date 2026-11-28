@@ -6,14 +6,12 @@ text{font-family:sans-serif;font-size:12px;fill:#374151}.lbl{font-size:11px}.sli
 <rect width="960" height="440" fill="#ffffff"/>
 <line x1="64" y1="360.0" x2="936" y2="360.0" stroke="#e5e7eb"/>
 <text x="56" y="364.0" text-anchor="end">0</text>
-<line x1="64" y1="286.0" x2="936" y2="286.0" stroke="#e5e7eb"/>
-<text x="56" y="290.0" text-anchor="end">20</text>
-<line x1="64" y1="212.0" x2="936" y2="212.0" stroke="#e5e7eb"/>
-<text x="56" y="216.0" text-anchor="end">40</text>
-<line x1="64" y1="138.0" x2="936" y2="138.0" stroke="#e5e7eb"/>
-<text x="56" y="142.0" text-anchor="end">60</text>
+<line x1="64" y1="261.3" x2="936" y2="261.3" stroke="#e5e7eb"/>
+<text x="56" y="265.3" text-anchor="end">50</text>
+<line x1="64" y1="162.7" x2="936" y2="162.7" stroke="#e5e7eb"/>
+<text x="56" y="166.7" text-anchor="end">100</text>
 <line x1="64" y1="64.0" x2="936" y2="64.0" stroke="#e5e7eb"/>
-<text x="56" y="68.0" text-anchor="end">80</text>
+<text x="56" y="68.0" text-anchor="end">150</text>
 <text x="64" y="20" style="font-weight:bold">MiB loaded, by group</text>
 <line x1="64" y1="360" x2="936" y2="360" stroke="#6b7280"/>
 <rect x="64" y="25" width="10" height="10" fill="#2563eb"/>
@@ -63,21 +61,55 @@ Images, audio and regex: 3.49 MiB
 Embedded files: 13.17 MiB
 Strings and unwind data: 7.08 MiB
 Other: 5.66 MiB</title>
-<rect class="bar" x="476.0" y="322.4" width="48.0" height="37.6" fill="#2563eb"/>
-<rect class="bar" x="476.0" y="302.3" width="48.0" height="20.1" fill="#64748b"/>
-<rect class="bar" x="476.0" y="272.3" width="48.0" height="29.9" fill="#16a34a"/>
-<rect class="bar" x="476.0" y="257.2" width="48.0" height="15.2" fill="#9333ea"/>
-<rect class="bar" x="476.0" y="242.1" width="48.0" height="15.0" fill="#ea580c"/>
-<rect class="bar" x="476.0" y="229.6" width="48.0" height="12.5" fill="#dc2626"/>
-<rect class="bar" x="476.0" y="210.4" width="48.0" height="19.2" fill="#0891b2"/>
-<rect class="bar" x="476.0" y="203.6" width="48.0" height="6.9" fill="#ca8a04"/>
-<rect class="bar" x="476.0" y="199.1" width="48.0" height="4.5" fill="#db2777"/>
-<rect class="bar" x="476.0" y="194.5" width="48.0" height="4.6" fill="#4f46e5"/>
-<rect class="bar" x="476.0" y="190.3" width="48.0" height="4.3" fill="#65a30d"/>
-<rect class="bar" x="476.0" y="177.4" width="48.0" height="12.9" fill="#0d9488"/>
-<rect class="bar" x="476.0" y="128.6" width="48.0" height="48.7" fill="#b45309"/>
-<rect class="bar" x="476.0" y="102.4" width="48.0" height="26.2" fill="#7c3aed"/>
-<rect class="bar" x="476.0" y="81.5" width="48.0" height="20.9" fill="#94a3b8"/>
-<text class="lbl" transform="translate(504.0,376) rotate(-45)" text-anchor="end">0.8.0-rc.5</text>
+<rect class="bar" x="258.0" y="339.9" width="48.0" height="20.1" fill="#2563eb"/>
+<rect class="bar" x="258.0" y="329.2" width="48.0" height="10.7" fill="#64748b"/>
+<rect class="bar" x="258.0" y="313.2" width="48.0" height="16.0" fill="#16a34a"/>
+<rect class="bar" x="258.0" y="305.2" width="48.0" height="8.1" fill="#9333ea"/>
+<rect class="bar" x="258.0" y="297.1" width="48.0" height="8.0" fill="#ea580c"/>
+<rect class="bar" x="258.0" y="290.5" width="48.0" height="6.7" fill="#dc2626"/>
+<rect class="bar" x="258.0" y="280.2" width="48.0" height="10.2" fill="#0891b2"/>
+<rect class="bar" x="258.0" y="276.6" width="48.0" height="3.7" fill="#ca8a04"/>
+<rect class="bar" x="258.0" y="274.2" width="48.0" height="2.4" fill="#db2777"/>
+<rect class="bar" x="258.0" y="271.8" width="48.0" height="2.4" fill="#4f46e5"/>
+<rect class="bar" x="258.0" y="269.5" width="48.0" height="2.3" fill="#65a30d"/>
+<rect class="bar" x="258.0" y="262.6" width="48.0" height="6.9" fill="#0d9488"/>
+<rect class="bar" x="258.0" y="236.6" width="48.0" height="26.0" fill="#b45309"/>
+<rect class="bar" x="258.0" y="222.6" width="48.0" height="14.0" fill="#7c3aed"/>
+<rect class="bar" x="258.0" y="211.5" width="48.0" height="11.2" fill="#94a3b8"/>
+<text class="lbl" transform="translate(286.0,376) rotate(-45)" text-anchor="end">0.8.0-rc.5</text>
+</g>
+<g class="col">
+<title>0.9.0-rc.1 · 2026-11-28 · 131.69 MiB
+Shale: 14.20 MiB
+Rust std: 6.82 MiB
+UI: 8.28 MiB
+GPU: 4.10 MiB
+Text and fonts: 5.35 MiB
+PDF: 6.31 MiB
+Citations and Unicode data: 7.68 MiB
+SQLite: 1.85 MiB
+TLS and crypto: 3.06 MiB
+D-Bus: 1.63 MiB
+Syntax highlighting: 2.21 MiB
+Images, audio and regex: 3.74 MiB
+Embedded files: 31.00 MiB
+Strings and unwind data: 11.47 MiB
+Other: 23.98 MiB</title>
+<rect class="bar" x="694.0" y="332.0" width="48.0" height="28.0" fill="#2563eb"/>
+<rect class="bar" x="694.0" y="318.5" width="48.0" height="13.5" fill="#64748b"/>
+<rect class="bar" x="694.0" y="302.2" width="48.0" height="16.3" fill="#16a34a"/>
+<rect class="bar" x="694.0" y="294.1" width="48.0" height="8.1" fill="#9333ea"/>
+<rect class="bar" x="694.0" y="283.5" width="48.0" height="10.6" fill="#ea580c"/>
+<rect class="bar" x="694.0" y="271.1" width="48.0" height="12.4" fill="#dc2626"/>
+<rect class="bar" x="694.0" y="255.9" width="48.0" height="15.2" fill="#0891b2"/>
+<rect class="bar" x="694.0" y="252.3" width="48.0" height="3.6" fill="#ca8a04"/>
+<rect class="bar" x="694.0" y="246.2" width="48.0" height="6.0" fill="#db2777"/>
+<rect class="bar" x="694.0" y="243.0" width="48.0" height="3.2" fill="#4f46e5"/>
+<rect class="bar" x="694.0" y="238.6" width="48.0" height="4.4" fill="#65a30d"/>
+<rect class="bar" x="694.0" y="231.3" width="48.0" height="7.4" fill="#0d9488"/>
+<rect class="bar" x="694.0" y="170.1" width="48.0" height="61.2" fill="#b45309"/>
+<rect class="bar" x="694.0" y="147.4" width="48.0" height="22.6" fill="#7c3aed"/>
+<rect class="bar" x="694.0" y="100.1" width="48.0" height="47.3" fill="#94a3b8"/>
+<text class="lbl" transform="translate(722.0,376) rotate(-45)" text-anchor="end">0.9.0-rc.1</text>
 </g>
 </svg>
