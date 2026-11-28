@@ -123,7 +123,7 @@ impl Chord {
         Chord { ctrl: mods.command, alt: mods.alt, shift: mods.shift, key }
     }
 
-    fn modifiers(self) -> Modifiers {
+    pub(crate) fn modifiers(self) -> Modifiers {
         let mut m = Modifiers::NONE;
         if self.ctrl {
             m |= Modifiers::COMMAND;

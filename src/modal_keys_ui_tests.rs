@@ -233,3 +233,50 @@ fn key_038_a_rebound_guide_key_works_under_a_dialog_and_f1_does_not() {
     assert!(w.app.modal.is_none(), "the dialog is closed");
     assert_eq!(w.vault_root(), Some(copy));
 }
+
+// spec: KEY-038
+#[test]
+fn key_038_f1_under_a_dialog_that_stays_open_does_not_open_the_guide_when_it_is_closed_later() {
+    use eframe::egui::{Id, Popup, ViewportId};
+    let mut w = W::new("f1-stays");
+    w.with_guide();
+    let vault = w.vault_root();
+    w.app.modal = Some(Modal::DataUsage);
+    w.hl.frames(&mut w.app, 3);
+    // a popup over the dialog takes the Esc, so the dialog stays open
+    Popup::open_id(w.hl.ctx(), Id::unique("stuck-popup"));
+    let ev = |pressed| Event::Key { key: Key::F1, physical_key: None, pressed, repeat: false, modifiers: F1 };
+    w.hl.frame(&mut w.app, vec![ev(true)]);
+    assert!(matches!(w.app.modal, Some(Modal::DataUsage)), "the dialog stayed");
+    assert!(w.app.guide_after_dialog > 0, "the guide waits for the dialog");
+    // every frame that leaves the wait open asks for the next one, so the wait ends in a few frames and not when the window next draws
+    for _ in 0..10 {
+        let out = w.hl.frame(&mut w.app, vec![]);
+        if w.app.guide_after_dialog > 0 {
+            assert_eq!(out.viewport_output[&ViewportId::ROOT].repaint_delay, std::time::Duration::ZERO, "the wait asks for a frame");
+        }
+    }
+    assert_eq!(w.app.guide_after_dialog, 0, "the wait is over");
+    // the person closes the dialog by hand much later
+    Popup::close_all(w.hl.ctx());
+    w.hl.frames(&mut w.app, 2);
+    w.press(Key::Escape, Modifiers::NONE);
+    w.hl.settle(&mut w.app);
+    w.hl.frames(&mut w.app, 3);
+    assert!(w.app.modal.is_none(), "the dialog is closed");
+    assert_eq!(w.vault_root(), vault, "the guide did not open");
+}
+
+// spec: KEY-038, KEY-001
+#[test]
+fn key_038_f1_closes_a_picker_when_the_close_key_of_lists_is_rebound() {
+    use crate::keys::{Action, Binding};
+    let mut w = W::new("f1-listclose");
+    let copy = w.with_guide();
+    w.app.keymap.set(Action::ListClose, Binding::parse("Ctrl+Q").unwrap()).unwrap();
+    w.app.modal = Some(Modal::Picker(crate::picker::Picker::new(crate::picker::Source::FileNames)));
+    w.hl.frames(&mut w.app, 3);
+    w.settle_press(Key::F1, F1);
+    assert!(w.app.modal.is_none(), "the picker is closed");
+    assert_eq!(w.vault_root(), Some(copy), "the guide is open");
+}
