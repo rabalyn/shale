@@ -27,6 +27,9 @@ pub enum Arg {
     Text,
     /// `("a", "b")`: the values of a list property, or a comma separated one
     List,
+    /// a bare number (`1234567`); text that is no whole number stays `"text"` (the templates of the catalogue use it)
+    #[cfg(feature = "typst")]
+    Number,
     /// `datetime(year: 2026, month: 11, day: 27)` from `2026-11-27`; any other text stays `"text"`
     Date,
 }
@@ -49,6 +52,8 @@ pub struct Template {
     pub file: &'static str,
     /// The function the document is shown through.
     pub function: &'static str,
+    /// whether the language of the note is passed as `lang:` (the templates of Shale and most packages take it)
+    pub pass_lang: bool,
     /// The source of the file, for a template that is a file; empty for a package.
     pub source: &'static str,
     pub fields: &'static [Field],
@@ -63,6 +68,7 @@ pub const THESIS: Template = Template {
     kind: Kind::Thesis,
     file: "thesis-lite.typ",
     function: "thesis",
+    pass_lang: true,
     source: include_str!("thesis-lite.typ"),
     fields: &[
         field("author", "author", Arg::Text, true),
@@ -79,6 +85,7 @@ pub const PUB: Template = Template {
     kind: Kind::Pub,
     file: "pub-lite.typ",
     function: "article",
+    pass_lang: true,
     source: include_str!("pub-lite.typ"),
     fields: &[field("author", "authors", Arg::List, true), field("abstract", "abstract", Arg::Text, false), field("date", "date", Arg::Date, false)],
 };
@@ -88,13 +95,18 @@ pub const BEAMER: Template = Template {
     kind: Kind::Beamer,
     file: "beamer-lite.typ",
     function: "slides",
+    pass_lang: true,
     source: include_str!("beamer-lite.typ"),
     fields: &[field("author", "author", Arg::Text, false), field("institute", "institute", Arg::Text, false), field("date", "date", Arg::Date, false)],
 };
 
 /// The template of an id, for the command line.
 pub fn named(id: &str) -> Option<&'static Template> {
-    [&THESIS, &PUB, &BEAMER].into_iter().find(|t| t.id == id || t.id.split('-').next() == Some(id))
+    let own = [&THESIS, &PUB, &BEAMER].into_iter().find(|t| t.id == id || t.id.split('-').next() == Some(id));
+    // a template of the catalogue (Typst Universe, TYP-009) by its id
+    #[cfg(feature = "typst")]
+    let own = own.or_else(|| super::packages::find(id).map(super::packages::Entry::template));
+    own
 }
 
 impl Template {
@@ -102,7 +114,10 @@ impl Template {
     /// the argument is left out (the template's default is used).
     pub fn call(&self, fm: &[(String, Vec<String>)], title: Option<&str>, lang: Lang, warnings: &mut Vec<String>) -> String {
         let q = super::writer::string;
-        let mut args = vec![format!("  title: {}", q(title.unwrap_or_default())), format!("  lang: {}", q(lang_code(lang)))];
+        let mut args = vec![format!("  title: {}", q(title.unwrap_or_default()))];
+        if self.pass_lang {
+            args.push(format!("  lang: {}", q(lang_code(lang))));
+        }
         if title.is_none() {
             warnings.push("The note has neither a title property nor a heading: the title is empty".into());
         }
@@ -121,6 +136,10 @@ impl Template {
                     format!("({},)", items.iter().map(|i| q(i)).collect::<Vec<_>>().join(", "))
                 }
                 Arg::Date => date(first.trim()),
+                #[cfg(feature = "typst")]
+                Arg::Number if first.trim().parse::<i64>().is_ok() => first.trim().to_string(),
+                #[cfg(feature = "typst")]
+                Arg::Number => q(first.trim()),
             };
             args.push(format!("  {}: {text}", f.arg));
         }

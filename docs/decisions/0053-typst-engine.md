@@ -61,7 +61,7 @@ build) and keeps the later move cheap, so it is kept. The user reaches the engin
 
 ## Consequences
 
-- **Binary size**: about +41 MB (+45 %) on the release build (91.4 to 132.9 MB, see the report); the dependency count grows by 125 packages, 9.3 MB of it fonts that `typst-assets` embeds.
+- **Binary size**: about +41 MB (+45 %) on the release build (91.4 to 132.9 MB, see the report); the dependency count grows by 125 packages, 9.3 MB of it fonts that `typst-assets` embeds. (#815, TYP-008: those fonts are no longer embedded; Typst's fonts are the export fonts of ADR-0040 plus Libertinus Serif, 1.2 MB, and the fonts Shale bundles anyway. See the size in the changelog entry of #815.)
 - **Licence**: every new crate is MIT, Apache-2.0, BSD, Unicode-3.0 or Unlicense (the typst crates are
   Apache-2.0); no copyleft, none that ADR-0024 does not already list. The embedded fonts are OFL-1.1,
   the GUST Font License and DejaVu's (all free, as the fonts of ADR-0040); their licence texts must ship
@@ -70,7 +70,7 @@ build) and keeps the later move cheap, so it is kept. The user reaches the engin
   `toml` and `quick-xml` at other versions than the vendored and patched ones Shale uses (BUILD-044,
   #646); a Typst build compiles two PDF readers.
 - **A second set of known gaps** next to the LaTeX writer's: abbreviations and the glossary
-  (`glossarium` is a package), callouts (the prototype has one box), CSL styles (Typst reads `.csl` files, so
+  (written by Shale without a package, TYP-007, #815) and callout colours (TYP-006) were gaps of the prototype and are closed; CSL styles (Typst reads `.csl` files, so
   Shale's styles could be passed), fonts (ADR-0040 would need a second resolver).
 - **Maintenance**: Typst releases often and has broken its Rust API between minor versions (0.15 here:
   `World`, `FileId`, `RootedPath` are new); the engine follows its releases like `hayro` does.

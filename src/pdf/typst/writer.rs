@@ -9,10 +9,12 @@
 //! and a font set, so the prototype does not reuse it (see the report, "what a real writer would share").
 
 use super::template::{Kind, Template};
+use crate::callout::palette;
 use crate::markdown::citations::{self, Group, Kind as RefKind, Target, Token};
 use crate::markdown::{self, Align};
 use crate::pdf::tex::blocks::{self, Block, Item, ListLine, Marker, QuoteLine};
 use crate::table::Col;
+use crate::thesis::glossary::Glossary;
 use crate::thesis::Lang;
 use std::collections::HashSet;
 
@@ -44,6 +46,7 @@ pub fn write(text: &str, opts: &Options) -> Output {
     let mut blocks = blocks::parse_anchored(text, &Default::default());
     let mut w = Writer::new(opts, lang);
     w.notes = blocks::footnote_texts(text);
+    w.glossary = Glossary::of_texts(&[text]);
     // the title: the property, else the first `#` heading, which then does not repeat it (PDF-008)
     let first_h1 = blocks.iter().position(|b| matches!(b, Block::Heading { .. })).filter(|i| matches!(blocks[*i], Block::Heading { level: 1, .. }));
     let title = fm.iter().find(|(k, _)| k == "title").and_then(|(_, v)| v.first().cloned()).or_else(|| first_h1.and_then(|i| if let Block::Heading { text, .. } = &blocks[i] { Some(markdown::heading_plain(text)) } else { None }));
@@ -55,17 +58,27 @@ pub fn write(text: &str, opts: &Options) -> Output {
     let body = w.blocks(&blocks);
     let mut head = String::new();
     head.push_str(&opts.template.call(&fm, title.as_deref(), lang, &mut w.out.warnings));
-    if w.used_callout {
-        head.push_str(CALLOUT_HELPER);
+    if !w.callouts.is_empty() {
+        head.push_str(&callout_helper(&w.callouts));
     }
     w.out.source = format!("{head}\n{body}");
     w.out
 }
 
-/// The function that draws a callout: a bar and a tint, the title in bold (TYP-001). The print colours
-/// of ADR-0044 are per type in the LaTeX export; the prototype has one grey-blue box.
-pub(super) const CALLOUT_HELPER: &str =
-    "#let shale-callout(kind, title, body) = block(width: 100%, inset: 8pt, radius: 2pt, fill: luma(245), stroke: (left: 2pt + rgb(\"#4a6fa5\")), breakable: true)[#text(weight: \"bold\")[#title] #parbreak() #body]\n";
+/// The functions that draw a callout (TYP-006): the three print colours of each type the note uses, from the
+/// fixed print palette of ADR-0044 (the one of the LaTeX export, TEX-068), and a box with a bar at the left,
+/// the tint and the title in bold in the colour of its type.
+pub(super) fn callout_helper(kinds: &[crate::callout::Kind]) -> String {
+    let colour = |c| format!("rgb(\"{}\")", palette::hex(c));
+    let mut out = String::from("#let shale-callout-colours = (\n");
+    for kind in kinds {
+        let t = palette::print(*kind);
+        out.push_str(&format!("  {}: (bar: {}, tint: {}, title: {}),\n", kind_word(*kind), colour(t.bar), colour(t.tint), colour(t.title)));
+    }
+    out.push_str(")\n");
+    out.push_str("#let shale-callout(kind, title, body) = {\n  let c = shale-callout-colours.at(kind)\n  block(width: 100%, inset: 8pt, radius: 2pt, fill: c.tint, stroke: (left: 3pt + c.bar), breakable: true)[#text(weight: \"bold\", fill: c.title)[#title] #parbreak() #body]\n}\n");
+    out
+}
 
 /// The writer of one note, or of the notes of a book one after the other (`book.rs`): what the book sets between two notes is the
 /// `ns` of its labels, the `base` depth of its headings and the folder `image_prefix` of its pictures (TYP-005).
@@ -74,7 +87,12 @@ pub(super) struct Writer<'a> {
     pub(super) lang: Lang,
     pub(super) notes: std::collections::HashMap<String, String>,
     pub(super) out: Output,
-    pub(super) used_callout: bool,
+    /// the types of the callouts the note has (drawn as), in the order of their first use
+    pub(super) callouts: Vec<crate::callout::Kind>,
+    /// the abbreviations and the terms of the note's blocks, of a book (TYP-007)
+    pub(super) glossary: Glossary,
+    /// the abbreviations that were written out in full already
+    pub(super) seen: HashSet<String>,
     /// put before the id of every label and reference: a book of its own has labels of its own (BOOK-026)
     pub(super) ns: String,
     /// added to the depth of every heading: the notes of a chapter are below its heading
@@ -85,7 +103,7 @@ pub(super) struct Writer<'a> {
 
 impl<'a> Writer<'a> {
     pub(super) fn new(opts: &'a Options<'a>, lang: Lang) -> Self {
-        Writer { opts, lang, notes: Default::default(), out: Output::default(), used_callout: false, ns: String::new(), base: 0, image_prefix: String::new() }
+        Writer { opts, lang, notes: Default::default(), out: Output::default(), callouts: Vec::new(), glossary: Glossary::default(), seen: HashSet::new(), ns: String::new(), base: 0, image_prefix: String::new() }
     }
 
     /// The label `<kind:id>` with the namespace of the book of its own.
@@ -184,7 +202,9 @@ impl<'a> Writer<'a> {
             },
             Block::AlignEnd(_) => "]\n\n".into(),
             Block::CalloutStart { kind, title } => {
-                self.used_callout = true;
+                if !self.callouts.contains(kind) {
+                    self.callouts.push(*kind);
+                }
                 format!("#shale-callout({}, [{}])[\n", string(&kind_word(*kind)), self.inline(title))
             }
             Block::CalloutEnd(_) => "]\n\n".into(),
@@ -197,11 +217,21 @@ impl<'a> Writer<'a> {
             Marker::Bibliography => format!("#bibliography({}, title: {})\n\n", string(self.opts.bib_file), string(self.lang.bibliography_heading())),
             Marker::ListOfFigures => format!("#outline(title: {}, target: figure.where(kind: image))\n\n", string(title(RefKind::Figure))),
             Marker::ListOfTables => format!("#outline(title: {}, target: figure.where(kind: table))\n\n", string(title(RefKind::Table))),
-            Marker::ListOfAbbreviations | Marker::ListOfGlossary => {
-                self.warn("Abbreviations and the glossary are not written for Typst (no counterpart without a package such as glossarium)".into());
-                String::new()
-            }
+            Marker::ListOfAbbreviations => self.list_of(RefKind::Abbreviation),
+            Marker::ListOfGlossary => self.list_of(RefKind::Glossary),
         }
+    }
+
+    /// The list of the abbreviations or of the glossary (TYP-007): an unnumbered heading in the document's language and a
+    /// two column grid of every entry of the blocks, sorted by name; no entry is a warning and nothing.
+    fn list_of(&mut self, kind: RefKind) -> String {
+        let entries: Vec<(String, String)> = self.glossary.list(kind).iter().map(|t| (escape(&t.name), escape(&t.text))).collect();
+        if entries.is_empty() {
+            self.warn(format!("The {} has no entries: the abbreviations and glossary blocks define none", self.lang.list_heading(kind)));
+            return String::new();
+        }
+        let cells: Vec<String> = entries.iter().map(|(name, text)| format!("  [#strong[{name}]], [{text}],\n")).collect();
+        format!("#heading(numbering: none)[{}]\n#grid(columns: (auto, 1fr), column-gutter: 1em, row-gutter: 0.6em,\n{})\n\n", escape(self.lang.list_heading(kind)), cells.concat())
     }
 
     fn quote(&mut self, lines: &[QuoteLine]) -> String {
@@ -387,8 +417,28 @@ impl<'a> Writer<'a> {
             let refs: Vec<String> = g.items.iter().filter_map(|i| if let Target::Reference { kind, id } = &i.target { Some(format!("#ref({})", self.label(*kind, id))) } else { None }).collect();
             return Some(refs.join(", "));
         }
-        self.warn("A reference to an abbreviation or a term stays text in Typst".into());
+        if g.items.iter().all(|i| matches!(&i.target, Target::Reference { kind, .. } if !kind.is_labelled())) {
+            return self.terms(g);
+        }
         None
+    }
+
+    /// `@abbr:ml` and `@gls:entropy` (TYP-007): the long form with the short one in brackets at the first use of an
+    /// abbreviation, then the short form; `[-@abbr:ml]` is always the short form; a term is its name. A key no block
+    /// defines stays text, with a warning.
+    fn terms(&mut self, g: &Group) -> Option<String> {
+        let mut out = Vec::new();
+        for i in &g.items {
+            let Target::Reference { kind, id } = &i.target else { return None };
+            let Some(term) = self.glossary.get(*kind, id) else {
+                self.warn(format!("The reference @{}:{id} has no entry in the abbreviations and glossary blocks: it stays text", kind.prefix()));
+                return None;
+            };
+            let first = *kind == RefKind::Abbreviation && !i.suppress_author && self.seen.insert(id.clone());
+            let shown = if first { format!("{} ({})", term.text, term.name) } else { term.name.clone() };
+            out.push(escape(&shown));
+        }
+        Some(out.join(", "))
     }
 
     /// A piece of markup at the start of `rest`: its Typst and how many bytes it used.
@@ -766,9 +816,29 @@ fn math_atom(c: &[char], pos: &mut usize, unknown: &mut Vec<String>) -> String {
                 d => d.to_string(),
             }
         }
-        "begin" | "end" => {
+        "begin" => {
             let env = text_argument(c, pos);
-            unknown.push(format!("{name}{{{env}}}"));
+            environment(c, pos, &env, unknown)
+        }
+        "end" => {
+            let env = text_argument(c, pos);
+            unknown.push(format!("end{{{env}}}"));
+            String::new()
+        }
+        // the number of an equation: the label as text at the end of the line (the numbers of Typst are the figure's, `<eq:id>`)
+        "tag" => {
+            let starred = c.get(*pos) == Some(&'*');
+            *pos += usize::from(starred);
+            let label = text_argument(c, pos).replace('\\', "\\\\").replace('"', "\\\"");
+            if starred {
+                format!("quad \"{label}\"")
+            } else {
+                format!("quad \"({label})\"")
+            }
+        }
+        "nonumber" | "notag" => String::new(),
+        "label" => {
+            text_argument(c, pos);
             String::new()
         }
         n if font_of(n).is_some() => format!("{}({})", font_of(n).unwrap_or(""), argument(c, pos, unknown).unwrap_or_default()),
@@ -777,6 +847,108 @@ fn math_atom(c: &[char], pos: &mut usize, unknown: &mut Vec<String>) -> String {
         n => {
             unknown.push(n.to_string());
             format!("\"\\\\{n}\"")
+        }
+    }
+}
+
+/// The position of the `\end{name}` that closes the `\begin{name}` whose body starts at `from`, and the position after it.
+fn env_end(c: &[char], from: usize, name: &str) -> Option<(usize, usize)> {
+    let tags: [(Vec<char>, i32); 2] = [(format!("\\begin{{{name}}}").chars().collect(), 1), (format!("\\end{{{name}}}").chars().collect(), -1)];
+    let (mut depth, mut i) = (1, from);
+    while i < c.len() {
+        if let Some((tag, step)) = tags.iter().find(|(t, _)| c[i..].starts_with(t)) {
+            depth += step;
+            if depth == 0 {
+                return Some((i, i + tag.len()));
+            }
+            i += tag.len();
+        } else {
+            i += 1;
+        }
+    }
+    None
+}
+
+/// The body of an environment as rows (`\\`) of cells (`&`) of its own level: what is inside a group or a nested environment is not
+/// split. A last row with nothing in it (a `\\` before the `\end`) is no row.
+fn cells(body: &[char]) -> Vec<Vec<Vec<char>>> {
+    let (mut rows, mut row, mut cell) = (Vec::new(), Vec::new(), Vec::new());
+    let (mut braces, mut envs, mut i) = (0i32, 0i32, 0);
+    let starts = |at: usize, w: &str| body[at..].starts_with(&w.chars().collect::<Vec<_>>());
+    while i < body.len() {
+        if starts(i, "\\begin{") {
+            envs += 1;
+        } else if starts(i, "\\end{") {
+            envs -= 1;
+        }
+        match body[i] {
+            '{' => braces += 1,
+            '}' => braces -= 1,
+            _ => {}
+        }
+        let top = braces == 0 && envs == 0;
+        if top && starts(i, "\\\\") {
+            row.push(std::mem::take(&mut cell));
+            rows.push(std::mem::take(&mut row));
+            i += 2;
+        } else if top && body[i] == '&' {
+            row.push(std::mem::take(&mut cell));
+            i += 1;
+        } else {
+            cell.push(body[i]);
+            i += 1;
+        }
+    }
+    if !(row.is_empty() && cell.iter().all(|x| x.is_whitespace())) {
+        row.push(cell);
+        rows.push(row);
+    }
+    rows
+}
+
+/// A piece of a formula as Typst math.
+fn math_part(c: &[char], unknown: &mut Vec<String>) -> String {
+    let mut pos = 0;
+    math_run(c, &mut pos, false, unknown).split_whitespace().collect::<Vec<_>>().join(" ")
+}
+
+/// `\begin{env}` to `\end{env}`, the opening read already (#815, EDIT-177): the matrices are `mat(…)`, `cases` is `cases(…)`, the
+/// environments that stack lines (`aligned`, `align`, `gather`, `split`, `equation`, `multline`: how Shale's math draws them) are
+/// their lines with Typst's own `&` and `\`. Any other environment is a warning and its body.
+fn environment(c: &[char], pos: &mut usize, env: &str, unknown: &mut Vec<String>) -> String {
+    let name = env.trim_end_matches('*');
+    if name == "alignat" {
+        // the number of column pairs: `\begin{alignat}{2}`
+        text_argument(c, pos);
+    }
+    let Some((end, after)) = env_end(c, *pos, env) else {
+        unknown.push(format!("begin{{{env}}}"));
+        return String::new();
+    };
+    let body = &c[*pos..end];
+    *pos = after;
+    let delim = match name {
+        "matrix" => Some("#none"),
+        "pmatrix" => Some("\"(\""),
+        "bmatrix" => Some("\"[\""),
+        "Bmatrix" => Some("\"{\""),
+        "vmatrix" => Some("\"|\""),
+        "Vmatrix" => Some("\"||\""),
+        _ => None,
+    };
+    if let Some(delim) = delim {
+        let rows: Vec<String> = cells(body).iter().map(|r| r.iter().map(|x| math_part(x, unknown)).collect::<Vec<_>>().join(", ")).collect();
+        return format!("mat(delim: {delim}, {})", rows.join("; "));
+    }
+    match name {
+        "cases" => {
+            let rows: Vec<String> = cells(body).iter().map(|r| r.iter().map(|x| math_part(x, unknown)).collect::<Vec<_>>().join(" quad ")).collect();
+            format!("cases({})", rows.join(", "))
+        }
+        "aligned" | "align" | "alignat" | "gather" | "equation" | "split" | "multline" => math_part(body, unknown),
+        _ => {
+            unknown.push(format!("begin{{{env}}}"));
+            math_part(body, unknown)
         }
     }
 }

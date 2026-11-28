@@ -16,5 +16,11 @@
   Name "Liberation"). The file is `LiberationSerif-Regular.ttf` of the `ttf-liberation` package,
   unchanged. Only the regular face is bundled: bold and italic are imitated by the PDF writer.
 
+- `LibertinusSerif-Regular.otf`, `-Bold.otf`, `-Italic.otf`, `-BoldItalic.otf`: Libertinus Serif of the
+  Libertinus Project, the text font of the Typst export when no font is chosen (TYP-008; it is Typst's
+  own default). Licensed under the SIL Open Font License 1.1 (see `Libertinus-LICENSE.txt`, Reserved
+  Font Names "Linux Libertine", "Biolinum", "STIX Fonts"). The files are those of the crate
+  `typst-assets` 0.15, unchanged.
+
 The colour themes that are bundled the same way are in `assets/themes/`; their authors and
 licences are in `assets/themes/LICENSES.md`.

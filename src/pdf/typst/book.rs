@@ -4,8 +4,11 @@
 //! and a `refsection` is here a heading level, a numbering and a page numbering set for the part of the document that has it.
 
 use super::compile::Compiled;
+use super::fonts;
+use super::packages;
 use super::template::{self, Kind};
 use super::writer::{self, Options, Writer};
+use crate::fonts::resolve::Values;
 use crate::markdown::labels::{self, Role as Part};
 use crate::markdown::{self, citations};
 use crate::pdf::book::{self, Item, Nested, Plan};
@@ -13,6 +16,7 @@ use crate::pdf::book_export::Progress;
 use crate::pdf::export::ExportOptions;
 use crate::pdf::export_fonts::Made;
 use crate::pdf::tex::blocks::{self, Block, Marker};
+use crate::thesis::glossary::Glossary;
 use crate::thesis::Lang;
 use crate::vault::{FileKind, Vault};
 use std::collections::{HashMap, HashSet};
@@ -170,13 +174,20 @@ pub(super) struct Written {
     pub source: String,
     pub files: HashMap<String, Vec<u8>>,
     pub warnings: Vec<String>,
+    /// the files of the fonts the book chose (TYP-008)
+    pub font_files: Vec<Vec<u8>>,
 }
 
 /// The folder `dir` of the vault as a PDF made by Typst with the template `opts.typst` names (`thesis` or `pub`): the same book as
 /// the LaTeX export (TYP-005). `progress` counts the notes written and can stop it.
 pub fn export_book(vault: &Vault, dir: &Path, opts: &ExportOptions, progress: Option<&Progress>) -> Result<Made, String> {
-    let Written { source, files, mut warnings } = write_book(vault, dir, opts, progress)?;
-    let Compiled { pdf, pages, warnings: compiled } = super::compile::pdf(source, files).map_err(|errors| format!("Typst could not make the PDF: {}", errors.join("; ")))?;
+    let Written { source, files, mut warnings, font_files } = write_book(vault, dir, opts, progress)?;
+    // a template of the catalogue needs its packages installed (TYP-011)
+    let store = packages::default_store();
+    if let Some(entry) = template::named(opts.typst.unwrap_or("thesis")).and_then(|t| packages::find(t.id)).filter(|e| !store.installed(e)) {
+        return Err(packages::not_installed(entry));
+    }
+    let Compiled { pdf, pages, warnings: compiled } = super::compile::pdf(source, files, &font_files, Some(&store)).map_err(|errors| format!("Typst could not make the PDF: {}", errors.join("; ")))?;
     tracing::info!(pages, "typst book export");
     warnings.extend(compiled);
     Ok(Made { bytes: pdf, warnings })
@@ -230,6 +241,8 @@ pub(super) fn write_book(vault: &Vault, dir: &Path, opts: &ExportOptions, progre
     let keys = bib.as_ref().map(|(_, k)| k);
     let wopts = Options { template, bib_file: "refs.bib", bib_keys: keys };
     let mut w = Writer::new(&wopts, lang);
+    // the abbreviations and the glossary of the whole book, one list (TYP-007, ADR-0039 §8)
+    w.glossary = Glossary::of_texts(&secs.iter().map(|s| s.text.as_str()).collect::<Vec<_>>());
     // the headings by their rank in the plan: the smallest rank is level 1, a heading of the template that starts a chapter
     let min = secs.iter().filter(|s| s.role != Role::Intro).map(|s| s.rank).min().unwrap_or(0);
     let level_of = |rank: usize| rank.saturating_sub(min) + 1;
@@ -316,18 +329,25 @@ pub(super) fn write_book(vault: &Vault, dir: &Path, opts: &ExportOptions, progre
     }
     let mut head = String::new();
     head.push_str(&template.call(&fm, Some(&plan.title), lang, &mut w.out.warnings));
-    if w.used_callout {
-        head.push_str(writer::CALLOUT_HELPER);
+    if !w.callouts.is_empty() {
+        head.push_str(&writer::callout_helper(&w.callouts));
     }
     if appendix_used {
         head.push_str(APPENDIX_HELPER);
     }
     warnings.append(&mut w.out.warnings);
-    let source = format!("{head}\n{body}");
+    // one font for the whole book: the top folder note's (or the dialog's fields), else the vault's; a chapter's own is a warning (BOOK-022, TYP-008)
+    let note_of = |rel: &Path| vault.notes.get(rel).map(|n| n.text.as_str()).unwrap_or_default();
+    let top_rel = plan.note.as_deref().or(plan.intro.as_deref());
+    let chapters: Vec<(String, Values)> = plan.notes().iter().filter(|rel| Some(rel.as_path()) != top_rel).map(|rel| (rel.file_stem().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default(), Values::of_note(note_of(rel)))).collect();
+    let top_values = opts.font_note.clone().unwrap_or_else(|| top_rel.map(|rel| Values::of_note(note_of(rel))).unwrap_or_default());
+    let chosen = fonts::choose(&vault.root, top_values, Some(chapters), opts.fonts.as_deref());
+    warnings.extend(chosen.warnings.iter().cloned());
+    let source = fonts::insert_rules(&format!("{head}\n{body}"), &chosen.rules(!template.source.is_empty()));
     if !template.source.is_empty() {
         files.insert(template.file.to_string(), template.source.as_bytes().to_vec());
     }
     files.insert("refs.bib".to_string(), bib.map(|(text, _)| text).unwrap_or_default().into_bytes());
     stop()?;
-    Ok(Written { source, files, warnings })
+    Ok(Written { source, files, warnings, font_files: chosen.files })
 }

@@ -38,10 +38,12 @@ pub enum CacheId {
     TagWords,
     UndoHistories,
     DebugLog,
+    TypstPackages,
 }
 
 impl CacheId {
-    pub const ALL: [CacheId; 9] = [CacheId::SocialPictures, CacheId::WebPictures, CacheId::PostIndex, CacheId::MailIndex, CacheId::MailBackups, CacheId::MailBroken, CacheId::TagWords, CacheId::UndoHistories, CacheId::DebugLog];
+    pub const ALL: [CacheId; 10] =
+        [CacheId::SocialPictures, CacheId::WebPictures, CacheId::PostIndex, CacheId::MailIndex, CacheId::MailBackups, CacheId::MailBroken, CacheId::TagWords, CacheId::UndoHistories, CacheId::DebugLog, CacheId::TypstPackages];
 
     pub fn name(self) -> &'static str {
         match self {
@@ -54,6 +56,7 @@ impl CacheId {
             CacheId::TagWords => "Tag words",
             CacheId::UndoHistories => "Undo histories",
             CacheId::DebugLog => "Input debug log",
+            CacheId::TypstPackages => "Typst templates",
         }
     }
 
@@ -74,6 +77,7 @@ impl CacheId {
             ),
             CacheId::MailBroken => Some("The damaged copies of the mail index are deleted. They cannot be made again; Shale never needs them, they were kept in case you want to look into them."),
             CacheId::UndoHistories => Some("The undo history of every note of this vault is deleted, with the damaged copies of history files. u has nothing to undo afterwards, in the open notes too. They cannot be made again."),
+            CacheId::TypstPackages => Some("The Typst template packages that were downloaded are deleted. A template is downloaded again when you press Install in the PDF dialog."),
             _ => None,
         }
     }
@@ -98,7 +102,7 @@ impl CacheId {
 
     /// The caches with no retention setting: they mirror current data (USE-020).
     pub fn kept_current(self) -> bool {
-        matches!(self, CacheId::MailIndex | CacheId::TagWords)
+        matches!(self, CacheId::MailIndex | CacheId::TagWords | CacheId::TypstPackages)
     }
 }
 
@@ -137,6 +141,8 @@ pub struct Places {
     pub history: PathBuf,
     /// `<data folder>/shale/cache-cleanup.json` (USE-024)
     pub cleanup_file: PathBuf,
+    /// `<data folder>/shale/typst-packages`: the packages of the Typst templates that were installed on request (USE-028, TYP-010)
+    pub typst_packages: PathBuf,
     /// the open vault
     pub vault: Option<PathBuf>,
     /// the outside links of the open vault, for the count of the media they name (USE-026)
@@ -157,6 +163,7 @@ impl Places {
             recovery: root.join("recovery"),
             history: root.join("history"),
             cleanup_file: root.join("cache-cleanup.json"),
+            typst_packages: root.join("typst-packages"),
             vault: None,
             linked: Default::default(),
         }
@@ -174,6 +181,7 @@ impl Places {
             CacheId::TagWords => self.vault.as_ref().map(|v| crate::import::tagwords::file_in(v)).unwrap_or_else(|| PathBuf::from("(no vault open)")),
             CacheId::UndoHistories => self.vault.as_ref().map(|v| crate::device_local::local_dir(v).join("undo")).unwrap_or_else(|| PathBuf::from("(no vault open)")),
             CacheId::DebugLog => self.debug_log.clone(),
+            CacheId::TypstPackages => self.typst_packages.clone(),
         };
         p.display().to_string()
     }
@@ -210,6 +218,7 @@ pub fn stats(id: CacheId, places: &Places) -> Result<CacheStats, String> {
             None => CacheStats::default(),
         },
         CacheId::DebugLog => files::stats(&file_entry(&places.debug_log)),
+        CacheId::TypstPackages => files::tree_stats(&places.typst_packages),
     })
 }
 
@@ -243,6 +252,7 @@ pub fn clear(id: CacheId, places: &Places, mail: Option<(&MailStore, &Cancel)>) 
             None => Ok(Freed::default()),
         },
         CacheId::DebugLog => empty_log(&places.debug_log),
+        CacheId::TypstPackages => files::tree_clear(&places.typst_packages),
     }
 }
 
@@ -293,7 +303,7 @@ pub fn prune(id: CacheId, places: &Places, r: &CacheRetention, now: i64) -> Resu
             (Some(f), Some(limit)) if f.bytes > limit => empty_log(&places.debug_log),
             _ => Ok(Freed::default()),
         },
-        CacheId::MailIndex | CacheId::TagWords => Ok(Freed::default()),
+        CacheId::MailIndex | CacheId::TagWords | CacheId::TypstPackages => Ok(Freed::default()),
     }
 }
 

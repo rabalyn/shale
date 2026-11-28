@@ -1,8 +1,9 @@
 //! Compile Typst source to a PDF inside the process (TYP-003, ADR-0053, #705): the `typst` library
 //! with a [`World`] that holds its files in memory (the document, the template, the `.bib`, the
-//! pictures) and the fonts that `typst-assets` embeds. No file of the machine is read and no process is started. Packages of Typst Universe are not fetched: a
+//! pictures) and the fonts of `fonts` (those the export chose and the few Shale bundles). No file of the machine is read and no process is started. Packages of Typst Universe are not fetched: a
 //! file in a `@preview/…` package is "not found" (the report says how a real engine would get them).
 
+use super::packages::Store;
 use std::collections::HashMap;
 use typst::diag::{FileError, FileResult, Severity};
 use typst::foundations::{Bytes, Datetime, Duration};
@@ -28,6 +29,8 @@ struct Shale {
     main: FileId,
     files: HashMap<String, Vec<u8>>,
     today: (i32, u8, u8),
+    /// the packages of Typst Universe that are installed (TYP-010): the only ones a document may import
+    store: Option<Store>,
 }
 
 fn project(path: &str) -> Option<FileId> {
@@ -35,11 +38,12 @@ fn project(path: &str) -> Option<FileId> {
 }
 
 impl Shale {
-    fn new(main: &str, source: String, mut files: HashMap<String, Vec<u8>>) -> Option<Shale> {
-        let fonts: Vec<Font> = typst_assets::fonts().flat_map(|data| Font::iter(Bytes::new(data))).collect();
+    fn new(main: &str, source: String, mut files: HashMap<String, Vec<u8>>, chosen: &[Vec<u8>], store: Option<&Store>) -> Option<Shale> {
+        // the fonts the export chose first (TYP-008), then the few Shale bundles
+        let fonts: Vec<Font> = chosen.iter().flat_map(|data| Font::iter(Bytes::new(data.clone()))).chain(super::fonts::bundled().into_iter().flat_map(|data| Font::iter(Bytes::new(data)))).collect();
         files.insert(main.to_string(), source.into_bytes());
         let (y, m, d) = crate::calendar::time::civil_from_days(crate::calendar::time::today());
-        Some(Shale { library: LazyHash::new(Library::default()), book: LazyHash::new(FontBook::from_fonts(&fonts)), fonts, main: project(main)?, files, today: (y, m as u8, d as u8) })
+        Some(Shale { library: LazyHash::new(Library::default()), book: LazyHash::new(FontBook::from_fonts(&fonts)), fonts, main: project(main)?, files, today: (y, m as u8, d as u8), store: store.cloned() })
     }
 
     fn name(id: FileId) -> Option<String> {
@@ -68,6 +72,12 @@ impl World for Shale {
     }
 
     fn file(&self, id: FileId) -> FileResult<Bytes> {
+        let path = id.get();
+        if let VirtualRoot::Package(spec) = path.root() {
+            // a file of an installed package of the preview namespace, nothing else (TYP-010)
+            let name = format!("{spec:?}");
+            return self.store.as_ref().and_then(|s| s.read(spec.namespace.as_str(), spec.name.as_str(), &spec.version.to_string(), path.vpath().get_without_slash())).map(Bytes::new).ok_or_else(|| FileError::NotFound(name.into()));
+        }
         let name = Shale::name(id).ok_or_else(|| FileError::NotFound(format!("{id:?}").into()))?;
         self.files.get(&name).map(|b| Bytes::new(b.clone())).ok_or_else(|| FileError::NotFound(name.into()))
     }
@@ -81,9 +91,11 @@ impl World for Shale {
     }
 }
 
-/// Compile `source` (the file `main.typ`) with `files` next to it to a PDF. The errors are the messages of the compiler.
-pub fn pdf(source: String, files: HashMap<String, Vec<u8>>) -> Result<Compiled, Vec<String>> {
-    let world = Shale::new("main.typ", source, files).ok_or_else(|| vec!["no main file".to_string()])?;
+/// Compile `source` (the file `main.typ`) with `files` next to it to a PDF. The errors are the messages of the compiler. `fonts` are the
+/// font files an export chose (`fonts::choose`), which come before the bundled ones; `store` holds the packages of Typst Universe
+/// that a template of the catalogue imports (none: a package is a file that is not found).
+pub fn pdf(source: String, files: HashMap<String, Vec<u8>>, fonts: &[Vec<u8>], store: Option<&Store>) -> Result<Compiled, Vec<String>> {
+    let world = Shale::new("main.typ", source, files, fonts, store).ok_or_else(|| vec!["no main file".to_string()])?;
     let done = typst::compile::<PagedDocument>(&world);
     let warnings: Vec<String> = done.warnings.iter().filter(|w| w.severity == Severity::Warning).map(|w| w.message.to_string()).collect();
     let doc = done.output.map_err(|errs| errs.iter().map(|e| e.message.to_string()).collect::<Vec<_>>())?;

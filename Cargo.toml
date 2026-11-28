@@ -67,7 +67,6 @@ unicode-segmentation = "1"
 typst = { version = "0.15", optional = true }
 typst-layout = { version = "0.15", optional = true }
 typst-pdf = { version = "0.15", optional = true }
-typst-assets = { version = "0.15", optional = true, features = ["fonts"] }
 
 [features]
 # The benchmark harness (BUILD-038): `shale --bench`, scenarios, a counting allocator, comparison and
@@ -77,7 +76,7 @@ bench = []
 # the engine "Typst" of the PDF export dialog. On by default, so it is in the release build;
 # `--no-default-features` builds without it (its crates and fonts are +41 MB).
 default = ["typst"]
-typst = ["dep:typst", "dep:typst-layout", "dep:typst-pdf", "dep:typst-assets"]
+typst = ["dep:typst", "dep:typst-layout", "dep:typst-pdf"]
 
 [dev-dependencies]
 # unique temp folders for tests (DEV-052)

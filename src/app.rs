@@ -844,6 +844,7 @@ impl ShaleApp {
                 recovery: recovery_root.clone(),
                 history: crate::gitsync::history::default_root(),
                 cleanup_file: crate::data_usage::cleanup::default_path(),
+                typst_packages: crate::userdirs::data_dir().unwrap_or_else(std::env::temp_dir).join("shale").join("typst-packages"),
                 vault: None,
                 linked: Default::default(),
             }

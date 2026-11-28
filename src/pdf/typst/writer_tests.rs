@@ -146,6 +146,39 @@ fn typ_001_tex_math_becomes_typst_math_with_the_letters_apart_and_says_what_it_c
 
 // spec: TYP-001
 #[test]
+fn typ_001_math_environments_tags_and_labels_are_translated() {
+    let ok = |tex: &str| {
+        let (typst, unknown) = math_of(tex);
+        assert!(unknown.is_empty(), "{tex}: {unknown:?}");
+        typst
+    };
+    assert_eq!(ok("\\begin{pmatrix} a & b \\\\ c & d \\end{pmatrix}"), "mat(delim: \"(\", a, b; c, d)");
+    assert_eq!(ok("\\begin{matrix} 1 & 2 \\\\ 3 & 4 \\\\ \\end{matrix}"), "mat(delim: #none, 1, 2; 3, 4)");
+    assert_eq!(ok("\\begin{bmatrix} x \\end{bmatrix}"), "mat(delim: \"[\", x)");
+    assert_eq!(ok("\\begin{vmatrix} a & b \\\\ c & d \\end{vmatrix}"), "mat(delim: \"|\", a, b; c, d)");
+    assert_eq!(ok("\\begin{Vmatrix} a \\end{Vmatrix}"), "mat(delim: \"||\", a)");
+    assert_eq!(ok("f(x) = \\begin{cases} x & x > 0 \\\\ -x & \\text{else} \\end{cases}"), "f ( x ) = cases(x quad x > 0, - x quad \"else\")");
+    // the environments that stack lines: their lines with & and \
+    assert_eq!(ok("\\begin{aligned} a &= b \\\\ c &= d \\end{aligned}"), "a & = b \\ c & = d");
+    assert_eq!(ok("\\begin{align*} a &= b \\end{align*}"), "a & = b");
+    assert_eq!(ok("\\begin{gather} a \\\\ b \\end{gather}"), "a \\ b");
+    assert_eq!(ok("\\begin{alignat}{2} a &= b \\end{alignat}"), "a & = b");
+    // a nested environment is one cell
+    assert_eq!(ok("\\begin{align} A &= \\begin{pmatrix} 1 & 2 \\end{pmatrix} \\\\ b &= c \\end{align}"), "A & = mat(delim: \"(\", 1, 2) \\ b & = c");
+    // numbers: \tag is the label as text, \nonumber, \notag and \label are gone
+    assert_eq!(ok("a = b \\tag{1}"), "a = b quad \"(1)\"");
+    assert_eq!(ok("a = b \\tag*{A}"), "a = b quad \"A\"");
+    assert_eq!(ok("a = b \\nonumber \\label{x} \\notag"), "a = b");
+    // an environment that is not known is a warning and its body is kept; an end without a begin and a begin without an end too
+    let (typst, unknown) = math_of("\\begin{array}{cc} a & b \\end{array}");
+    assert_eq!(unknown, ["begin{array}"]);
+    assert!(typst.contains('a'), "{typst}");
+    assert_eq!(math_of("a \\end{matrix}").1, ["end{matrix}"]);
+    assert_eq!(math_of("\\begin{matrix} a").1, ["begin{matrix}"]);
+}
+
+// spec: TYP-001
+#[test]
 fn typ_001_markers_footnotes_embeds_that_are_no_pictures_and_what_has_no_counterpart() {
     let note = "# T\n\nA note[^1] here.\n\n[^1]: The *footnote*.\n\n<!-- shale: list-of-figures -->\n\n<!-- shale: bibliography -->\n\n![[other note]]\n\n<!-- shale: list-of-glossary -->\n";
     let o = typst(note, &template::THESIS, Some(&keys(&["k"])));
@@ -154,7 +187,7 @@ fn typ_001_markers_footnotes_embeds_that_are_no_pictures_and_what_has_no_counter
     assert!(b.contains("#outline(title: \"List of Figures\", target: figure.where(kind: image))"), "{b}");
     assert!(b.contains("#bibliography(\"refs.bib\", title: \"References\")"), "{b}");
     assert!(b.contains("other note"), "{b}");
-    assert!(o.warnings.iter().any(|w| w.contains("no picture")) && o.warnings.iter().any(|w| w.contains("glossarium")), "{:?}", o.warnings);
+    assert!(o.warnings.iter().any(|w| w.contains("no picture")) && o.warnings.iter().any(|w| w.contains("no entries")), "{:?}", o.warnings);
     // German notes get German titles
     let o = typst("---\nlanguage: de\n---\n# T\n\n<!-- shale: list-of-tables -->\n", &template::THESIS, None);
     assert!(o.source.contains("lang: \"de\"") && body(&o).contains("title: \"Tabellenverzeichnis\""), "{}", o.source);
@@ -191,4 +224,44 @@ fn typ_002_the_three_kinds_of_the_latex_sets_are_here_by_name_and_each_has_its_f
     }
     assert!(template::named("letter").is_none());
     assert_eq!(template::named("thesis-lite").unwrap().id, "thesis-lite");
+}
+
+// spec: TYP-006
+#[test]
+fn typ_006_a_callout_has_the_print_colours_of_its_type_and_only_the_used_types_are_defined() {
+    use crate::callout::{palette, Kind};
+    let o = typst("# T\n\n> [!warning] Careful\n> body\n\n> [!tip]\n> nested\n>\n> > [!bug] In\n> > deeper\n", &template::THESIS, None);
+    let rgb = |k: Kind, f: fn(palette::Tokens) -> eframe::egui::Color32| format!("rgb(\"{}\")", palette::hex(f(palette::print(k))));
+    for (word, kind) in [("warning", Kind::Warning), ("tip", Kind::Tip), ("bug", Kind::Bug)] {
+        let line = format!("  {word}: (bar: {}, tint: {}, title: {}),", rgb(kind, |t| t.bar), rgb(kind, |t| t.tint), rgb(kind, |t| t.title));
+        assert!(o.source.contains(&line), "{word}: {}", o.source);
+    }
+    assert!(!o.source.contains("  danger:") && !o.source.contains("  note:"), "a type the note does not use is not defined: {}", o.source);
+    assert_eq!(o.source.matches("#let shale-callout(").count(), 1);
+    assert!(o.source.contains("fill: c.tint") && o.source.contains("3pt + c.bar") && o.source.contains("fill: c.title"), "{}", o.source);
+    // a type written twice is defined once
+    let o = typst("# T\n\n> [!info] A\n> a\n\n> [!info] B\n> b\n", &template::PUB, None);
+    assert_eq!(o.source.matches("  info: (").count(), 1);
+}
+
+// spec: TYP-007
+#[test]
+fn typ_007_abbreviations_and_terms_are_written_out_at_the_first_use_and_the_lists_print_the_blocks() {
+    let terms = "```abbreviations\nml: ML | Machine Learning\ncpu: CPU | Central Processing Unit\n```\n\n```glossary\nentropy: Entropy | A measure of disorder\n```\n";
+    let note = format!("# T\n\n{terms}\nUse @abbr:ml and @abbr:ml, then [-@abbr:cpu] and [@gls:entropy; @abbr:cpu].\n\nAlso @abbr:nope.\n\n<!-- shale: list-of-abbreviations -->\n\n<!-- shale: list-of-glossary -->\n");
+    let o = typst(&note, &template::THESIS, None);
+    let b = body(&o);
+    assert!(b.contains("Use Machine Learning (ML) and ML, then CPU and Entropy, Central Processing Unit (CPU)."), "{b}");
+    assert!(!b.contains("abbreviations") || b.contains("List of Abbreviations"), "the blocks are no text: {b}");
+    assert!(b.contains("Also @abbr:nope") || b.contains("Also \\@abbr:nope"), "{b}");
+    assert!(o.warnings.iter().any(|w| w.contains("@abbr:nope")), "{:?}", o.warnings);
+    // the lists: sorted by name, with the heading of the language
+    let abbr = b.find("#heading(numbering: none)[List of Abbreviations]").expect("the list of abbreviations");
+    assert!(b[abbr..].contains("[#strong[CPU]], [Central Processing Unit],\n  [#strong[ML]], [Machine Learning],"), "{b}");
+    assert!(b.contains("#heading(numbering: none)[Glossary]\n#grid(columns: (auto, 1fr), column-gutter: 1em, row-gutter: 0.6em,\n  [#strong[Entropy]], [A measure of disorder],"), "{b}");
+    // German heading; a marker without blocks is a warning and prints nothing
+    let de = typst("---\nlanguage: de\n---\n# T\n\n<!-- shale: list-of-glossary -->\n", &template::THESIS, None);
+    assert!(!body(&de).contains("heading") && de.warnings.iter().any(|w| w.contains("Glossar") && w.contains("no entries")), "{:?}", de.warnings);
+    let de = typst(&format!("---\nlanguage: de\n---\n# T\n\n{terms}\n<!-- shale: list-of-abbreviations -->\n"), &template::THESIS, None);
+    assert!(body(&de).contains("#heading(numbering: none)[Abkürzungsverzeichnis]"), "{}", body(&de));
 }
