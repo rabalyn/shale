@@ -264,7 +264,7 @@ pub fn search_panel(ui: &mut Ui, st: &mut ChatState, chat: &ChatRef, rects: &mut
             };
             ui.horizontal(|ui| {
                 let label = match h {
-                    search::RoomHit::Loaded(_) => format!("{} · {}", when_text(&stamp), who),
+                    search::RoomHit::Loaded(h) => format!("{} · {}", super::super::item_ui::stamp(h.ts), who),
                     search::RoomHit::Note(_) => format!("{} · {} · note", when_text(&stamp), who),
                 };
                 ui.label(RichText::new(label).size(12.0).color(theme::palette().muted));

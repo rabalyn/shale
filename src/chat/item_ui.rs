@@ -71,11 +71,6 @@ pub fn day_label(ts: i64) -> String {
     }
 }
 
-/// "14:05".
-pub fn clock(ts: i64) -> String {
-    t::hhmm(t::utc_to_local(ts).1)
-}
-
 /// "12 Nov", and "12 Nov 2025" in another year than this one.
 fn short_date(day: i64) -> String {
     let (y, m, d) = t::civil_from_days(day);
@@ -381,7 +376,7 @@ mod tests {
         assert_eq!(day_label(now - 86_400), "Yesterday");
         let old = day_label(now - 10 * 86_400);
         assert!(!old.is_empty() && old != "Today" && old != "Yesterday", "{old}");
-        let c = clock(now);
+        let c = stamp(now);
         assert_eq!((c.len(), c.as_bytes()[2]), (5, b':'), "{c}");
         assert_eq!(hue("@a:x"), hue("@a:x"));
         assert_ne!(hue("@a:x"), hue("@b:x"));
