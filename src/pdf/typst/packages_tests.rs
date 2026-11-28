@@ -7,8 +7,8 @@ use crate::pdf::tex::archive_tests::{tar_entry, tar_gz};
 use std::sync::atomic::AtomicBool;
 use test_dir::TestDir;
 
-const MANIFEST: &str = "[package]\nname = \"fixture-thesis\"\nversion = \"0.1.0\"\nentrypoint = \"lib.typ\"\n";
-const LIB: &str =
+pub(crate) const MANIFEST: &str = "[package]\nname = \"fixture-thesis\"\nversion = \"0.1.0\"\nentrypoint = \"lib.typ\"\n";
+pub(crate) const LIB: &str =
     "#let thesis(title: \"\", lang: \"en\", author: \"\", number: 0, date: none, body) = {\n  set document(title: title, author: author)\n  set text(lang: lang)\n  align(center)[#text(2em)[#title] \\ #author \\ Nr. #number]\n  body\n}\n";
 
 fn archive(files: &[(&str, &[u8])]) -> Vec<u8> {
@@ -149,6 +149,11 @@ fn typ_010_an_archive_with_the_wrong_checksum_a_bad_name_a_plugin_or_another_man
     let climbing = archive(&[("typst.toml", MANIFEST.as_bytes()), ("../escape.typ", b"x")]);
     let pinned = |bytes: &[u8]| fixture_entry(&sha256_hex(bytes));
     assert!(run("climb", climbing.clone(), &pinned(&climbing)).contains("refused"));
+    // a dot-slash prefix is no way out: "./../x" and a bare ".." folder are still refused
+    for (tag, name, kind) in [("dotdot", "./../escape.typ", b'0'), ("dotdotdir", "./../", b'5'), ("dotfile", "./", b'0')] {
+        let hostile = tar_gz(&[tar_entry("./", b'5', b""), tar_entry("./typst.toml", b'0', MANIFEST.as_bytes()), tar_entry("./lib.typ", b'0', LIB.as_bytes()), tar_entry(name, kind, b"x")]);
+        assert!(run(tag, hostile.clone(), &pinned(&hostile)).contains("refused"), "{tag}");
+    }
     // a plugin, by its name and by its magic number
     let plugin = archive(&[("typst.toml", MANIFEST.as_bytes()), ("lib.typ", LIB.as_bytes()), ("plugin/x.wasm", b"\0asm\x01\0\0\0")]);
     assert!(run("wasm", plugin.clone(), &pinned(&plugin)).contains("WebAssembly"));

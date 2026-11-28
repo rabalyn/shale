@@ -64,6 +64,13 @@ pub(super) fn safe_path(raw: &str) -> Result<PathBuf, String> {
     Ok(out)
 }
 
+/// A folder entry that names the archive's own top folder (`./` or `.`, which `tar -czf x.tar.gz .` and
+/// the Typst registry write first): nothing to make, so it is skipped. Only a plain `.`/`./` qualifies:
+/// an absolute name, `..` or anything with a real part still goes through [`safe_path`] and is refused.
+fn is_own_folder(raw: &str) -> bool {
+    !raw.is_empty() && !raw.starts_with('/') && raw.split('/').all(|p| p.is_empty() || p == ".")
+}
+
 /// CRC-32 (the checksum of zip and gzip).
 pub fn crc32(data: &[u8]) -> u32 {
     let mut crc = !0u32;
@@ -124,6 +131,9 @@ fn read_zip(b: &[u8], lim: Limits) -> Result<Vec<Entry>, String> {
         let mode = (attrs >> 16) as u32;
         if made_by >> 8 == 3 && mode & 0o170000 != 0 && mode & 0o170000 != 0o100000 && mode & 0o170000 != 0o040000 {
             return Err(format!("the archive has {raw_name:?}, a link or a special file: refused"));
+        }
+        if raw_name.ends_with('/') && is_own_folder(raw_name) {
+            continue;
         }
         let path = safe_path(raw_name)?;
         if raw_name.ends_with('/') {
@@ -256,6 +266,7 @@ fn read_tar(b: &[u8], lim: Limits) -> Result<Vec<Entry>, String> {
         }
         let name = long_name.take().unwrap_or(name);
         match kind {
+            b'5' if is_own_folder(&name) => {}
             b'5' => entries.push(Entry { path: safe_path(&name)?, data: None }),
             b'0' | 0 | b'7' => {
                 if size > lim.file {
