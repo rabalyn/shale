@@ -4,7 +4,7 @@
 //! runs under an open window and a window never opens a vault in the middle of a sync.
 
 use crate::busy::Cancel;
-use std::fs::File;
+use crate::fsutil::FileLock;
 use std::io;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
@@ -15,7 +15,7 @@ const POLL: Duration = Duration::from_millis(100);
 /// A lock on one vault, held as long as the value lives (the system gives it up when the process
 /// ends, also after a crash).
 pub struct VaultLock {
-    file: File,
+    file: FileLock,
 }
 
 /// The lock file of `vault`: named after a hash of the folder, in `<data folder>/locks`.
@@ -49,7 +49,7 @@ impl VaultLock {
     /// Another handle on the same lock, for a job that converts it on another thread: it is one
     /// lock (`flock` belongs to the open file), released when the last handle is dropped.
     pub fn handle(&self) -> io::Result<VaultLock> {
-        Ok(VaultLock { file: self.file.try_clone()? })
+        Ok(VaultLock { file: self.file.handle() })
     }
 
     /// Hold the lock exclusive (`shared` false) or shared, without a second open of the file: a
