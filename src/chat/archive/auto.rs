@@ -1,6 +1,6 @@
 //! The automatic archive of a room (CHAT-409, CHAT-410): one note per room and day,
 //! `<folder>/<account>/<room>/YYYY-MM/<room> YYYY-MM-DD.md`, with the messages of the day in time
-//! order, and the line to the neighbouring days (CHAT-427).
+//! order, and the line to the neighbouring days (CHAT-433).
 //!
 //! One function does all of it, [`sync_room`]: it is given the messages the room's timeline has now
 //! and brings the notes to match. A message that is in no note is put into the note of its day at
@@ -89,7 +89,7 @@ pub fn sync_room(io: &mut dyn NoteIo, room: &Room, events: &[EventItem]) -> Resu
         let exists = io.vault().notes.contains_key(&rel) || io.open_text(&rel).is_some();
         plans.push(Plan { day: notes::day_text(*ymd), ymd: *ymd, rel, exists, mine });
     }
-    // the days the room has now, and their neighbours (CHAT-427)
+    // the days the room has now, and their neighbours (CHAT-433)
     let mut all: BTreeMap<String, PathBuf> = known.iter().map(|(k, v)| (k.clone(), v.clone())).collect();
     for p in &plans {
         all.insert(p.day.clone(), p.rel.clone());
@@ -209,7 +209,7 @@ mod tests {
         assert!(v.notes.is_empty() && !d.join("Chat").exists());
     }
 
-    // spec: CHAT-409, CHAT-013, CHAT-428
+    // spec: CHAT-409, CHAT-013, CHAT-434
     #[test]
     fn the_messages_of_a_day_go_into_one_note_of_the_room_in_the_folder_of_its_month_and_a_new_day_makes_a_new_note() {
         let (mut v, _d) = vault("chat-auto-days");
@@ -232,7 +232,7 @@ mod tests {
         assert_eq!(w[0].path.file_name().unwrap().to_string_lossy(), format!("Development {}.md", notes::day_text(day_of(e0.ts))));
     }
 
-    // spec: CHAT-409, CHAT-426
+    // spec: CHAT-409, CHAT-432
     #[test]
     fn a_message_that_arrives_goes_to_its_place_in_time_and_one_that_comes_late_is_put_before_the_others() {
         let (mut v, _d) = vault("chat-auto-order");
@@ -373,7 +373,7 @@ mod tests {
         assert!(text(&v, manual.note.as_ref().unwrap()).contains("Back from lunch"));
     }
 
-    // spec: CHAT-406, CHAT-409, CHAT-428
+    // spec: CHAT-406, CHAT-409, CHAT-434
     #[test]
     fn a_message_a_monthly_note_of_the_first_version_holds_is_left_there_and_the_new_ones_go_to_their_day() {
         let (mut v, _d) = vault("chat-auto-monthly");
@@ -394,7 +394,7 @@ mod tests {
         assert_eq!(text(&v, &old_rel), old, "the monthly note is left as it is");
     }
 
-    // spec: CHAT-427
+    // spec: CHAT-433
     #[test]
     fn each_day_links_the_days_next_to_it_and_a_day_made_in_between_is_linked_from_both_sides() {
         let (mut v, _d) = vault("chat-auto-nav");
@@ -444,7 +444,7 @@ mod tests {
         assert!(t.contains("My own paragraph.") && t.find("My own paragraph.").unwrap() < t.find("Before everything").unwrap() && t.find("Before everything").unwrap() < t.find("Back from lunch").unwrap(), "{t}");
     }
 
-    // spec: CHAT-412, CHAT-428
+    // spec: CHAT-412, CHAT-434
     #[test]
     fn two_rooms_of_the_same_name_do_not_share_a_folder_or_a_name_and_a_room_that_is_renamed_keeps_both() {
         let (mut v, _d) = vault("chat-auto-dirs");

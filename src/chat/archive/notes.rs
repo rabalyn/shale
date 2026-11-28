@@ -292,7 +292,7 @@ pub fn title(kind: Kind, room_name: &str, first: &EventItem) -> String {
 /// The longest name of a room in the name of a daily note (bytes).
 const STEM_MAX: usize = 60;
 
-/// The room's part of the name of its daily notes, `Development` in `Development 2026-11-27` (CHAT-428):
+/// The room's part of the name of its daily notes, `Development` in `Development 2026-11-27` (CHAT-434):
 /// the room's name cleaned for any file system and for a link by name (no `[ ] # ^ |`).
 pub fn room_stem(room_name: &str) -> String {
     let mut s = clean(room_name);
@@ -326,7 +326,7 @@ pub fn day_title(room_name: &str, day: (i32, u32, u32)) -> String {
 }
 
 /// `[[Note#^m-…]]` target of an event in a note: the note's name (links resolve by name, not by
-/// path, and the names of the archive's notes are their own, CHAT-428) and the block id.
+/// path, and the names of the archive's notes are their own, CHAT-434) and the block id.
 pub fn link_target(rel: &std::path::Path, event_id: &str) -> String {
     format!("{}#^{}", name_of(rel), anchor(event_id))
 }
@@ -383,7 +383,7 @@ mod tests {
         assert!(thread.contains("type: chat-thread\n") && thread.contains("thread-id: \"$root:x\"\n"), "{thread}");
     }
 
-    // spec: CHAT-404, CHAT-409, CHAT-428
+    // spec: CHAT-404, CHAT-409, CHAT-434
     #[test]
     fn a_daily_note_has_the_date_of_its_day_and_no_month_no_end_and_no_list_of_event_ids() {
         let (e, b) = blk("Back from lunch");
@@ -394,7 +394,7 @@ mod tests {
         assert!(is_daily(&text));
     }
 
-    // spec: CHAT-426, CHAT-410
+    // spec: CHAT-432, CHAT-410
     #[test]
     fn messages_are_merged_in_time_order_and_a_changed_one_is_replaced_where_it_is() {
         let ((a, ma), (b, mb), (c, mc)) = (blk("Release plan"), blk("Sounds good"), blk("Back from lunch"));
@@ -444,7 +444,7 @@ mod tests {
         assert!(!is_daily(&old));
     }
 
-    // spec: CHAT-427
+    // spec: CHAT-433
     #[test]
     fn the_line_to_the_neighbours_is_set_and_taken_away() {
         let (e, m) = blk("Back from lunch");
@@ -458,7 +458,7 @@ mod tests {
         assert_eq!(set_nav(&both, None).unwrap(), text, "back to the note without neighbours");
     }
 
-    // spec: CHAT-412, CHAT-404, CHAT-428
+    // spec: CHAT-412, CHAT-404, CHAT-434
     #[test]
     fn titles_and_names_are_safe_names_whatever_the_room_is_called() {
         let mut e = demo_event("Release plan");

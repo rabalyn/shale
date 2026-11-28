@@ -84,7 +84,12 @@ told so; set them up in another Matrix client. A QR code is not offered, the pic
   field; a click there opens the room in the chat view.
 - The header shows the room, its topic, whether the connection is up to date, and what the device
   still needs to read old encrypted messages. The room list shows the beginning of each room's last
-  message ("Encrypted message" while it cannot be read).
+  message ("Encrypted message" while it cannot be read) and, after the name, when the room was last active:
+  the time for today, the weekday for the last six days, else the date.
+- **Dates**: a line with the day ("Today", "Yesterday", or the date) divides the messages of each day, in a
+  room and in a thread. Each message shows who wrote it and when: the time for today's messages, the day and
+  the time for older ones ("11 Nov, 14:05"); hover over the time for the full date and time
+  ("Thu, 12 Nov 2026, 14:05"). Times are your computer's local time.
 - Each message shows who wrote it and when. Replies quote the message they answer, an edited message
   says "(edited)", a deleted one says "Message deleted", reactions show their counts, and a message
   that cannot be read says why ("Unable to decrypt: …"). Scroll to the top for older messages.

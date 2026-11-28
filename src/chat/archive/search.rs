@@ -182,7 +182,7 @@ pub fn search(st: &ChatState, query: &str, only: Option<&ChatRef>) -> Vec<Hit> {
     snapshot(st, only).search(query, LIMIT)
 }
 
-/// A message of an archive note that the search of a room found (CHAT-429).
+/// A message of an archive note that the search of a room found (CHAT-435).
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct NoteHit {
     pub path: PathBuf,
@@ -198,7 +198,7 @@ pub struct NoteHit {
     pub snippet: String,
 }
 
-/// What the search of a room found: a message of a note, or one that is loaded (CHAT-429).
+/// What the search of a room found: a message of a note, or one that is loaded (CHAT-435).
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum RoomHit {
     Loaded(Hit),
@@ -227,7 +227,7 @@ fn plain(line: &str) -> String {
     s.trim_matches('*').trim().to_string()
 }
 
-/// The messages of the archive notes of a room that match the query (CHAT-429): the notes whose front matter
+/// The messages of the archive notes of a room that match the query (CHAT-435): the notes whose front matter
 /// has the room's id and the account, read the way the archive reads them (a note that is open counts
 /// with its buffer). The query is the one of [`Snapshot::search`]: words that must all be in the
 /// message or its sender, `from:`; `in:` means nothing for one room. Newest first, at most `limit`.
@@ -275,7 +275,7 @@ pub fn room_hits(loaded: Vec<Hit>, from_notes: &[NoteHit]) -> Vec<RoomHit> {
     all
 }
 
-/// Is the note one of the room that `wanted` (the text of `in:`, folded) says (CHAT-430)? The room's name
+/// Is the note one of the room that `wanted` (the text of `in:`, folded) says (CHAT-436)? The room's name
 /// has the text, or the room's id is the text.
 pub fn note_in_room(text: &str, wanted: &str) -> bool {
     let value = |key: &str| notes::front_value(text, key);
@@ -386,7 +386,7 @@ mod tests {
         (v, d, entry)
     }
 
-    // spec: CHAT-429
+    // spec: CHAT-435
     #[test]
     fn the_archive_notes_of_a_room_are_searched_by_their_messages_not_by_what_they_quote() {
         let (v, _d, entry) = archived("chat-room-notes");
@@ -416,7 +416,7 @@ mod tests {
         assert_eq!(note_hits(&v, &entry.user_id, DEV, "from:@ben:demo.test", 2).len(), 2);
     }
 
-    // spec: CHAT-429
+    // spec: CHAT-435
     #[test]
     fn loaded_and_archived_hits_are_one_list_and_a_message_in_both_is_listed_once() {
         let (st, id) = loaded();
@@ -441,7 +441,7 @@ mod tests {
         assert_eq!(room_hits(vec![], &flood).len(), LIMIT);
     }
 
-    // spec: CHAT-430
+    // spec: CHAT-436
     #[test]
     fn in_room_and_the_front_matter_fields_find_the_archive_notes_of_one_room() {
         let (v, _d, _entry) = archived("chat-in-room");

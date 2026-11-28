@@ -79,7 +79,7 @@ pub enum Ask {
     Consent { account: String, typed: String, then: Option<Then> },
     /// open a note that was written
     OpenNote(PathBuf),
-    /// open a note at the header of a message of it that the search of a room found (CHAT-429)
+    /// open a note at the header of a message of it that the search of a room found (CHAT-435)
     GotoNote { path: PathBuf, line: usize },
 }
 

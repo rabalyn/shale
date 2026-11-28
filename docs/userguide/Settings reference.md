@@ -315,6 +315,8 @@ Settings → Help also has three buttons that keep nothing in the settings: **Op
 | `caches.debug_log_mb` | 10 | same |
 | `caches.undo_days` | 30 (undo steps of notes, days) | same |
 
+The Matrix media cache of each account (Data usage…, with Matrix support) has no setting in the file: the Matrix client keeps at most 1 GB, no file above 64 MB and nothing not looked at for 30 days (CHAT-423); **Clear** on its row empties it.
+
 # Properties of a note
 
 Some behaviour is decided by a note's own properties (front matter) instead of a setting; they are not stored in any settings file.

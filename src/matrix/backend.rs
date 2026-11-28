@@ -96,6 +96,7 @@ fn account_event(event: Event) -> Option<AccountEvent> {
         Event::SignedOut { account } => AccountEvent::SignedOut(row(account)),
         Event::Forgotten { account } => AccountEvent::Forgotten(row(account)),
         Event::SessionEnded { account, message } => AccountEvent::SessionEnded { account, message },
+        Event::MediaCacheCleared { account, result } => AccountEvent::MediaCacheCleared { account, result },
         Event::Failed { command, message } => AccountEvent::Failed { command: command.to_string(), message },
         Event::ServerVersions { .. } | Event::WhoAmI { .. } | Event::Chat { .. } => return None,
     })
@@ -109,6 +110,7 @@ impl RealBackend for Backend {
             AccountCmd::Restore => Command::Restore,
             AccountCmd::SignOut { account } => Command::SignOut { account },
             AccountCmd::ForgetLocally { account } => Command::ForgetLocally { account },
+            AccountCmd::ClearMediaCache { account } => Command::ClearMediaCache { account },
         });
     }
 

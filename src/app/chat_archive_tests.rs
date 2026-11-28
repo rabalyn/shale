@@ -146,7 +146,7 @@ fn archive_text(a: &ShaleApp) -> String {
     v.into_iter().map(|n| n.1).collect::<Vec<_>>().join("\n")
 }
 
-// spec: CHAT-409, CHAT-428, CHAT-427
+// spec: CHAT-409, CHAT-434, CHAT-433
 #[test]
 fn chat_409_a_room_archived_automatically_gets_its_loaded_messages_and_the_ones_that_arrive() {
     let mut s = setup("chat-archive-auto");
@@ -267,7 +267,7 @@ fn walk(dir: &std::path::Path) -> Vec<PathBuf> {
     out
 }
 
-// spec: CHAT-429, CHAT-419
+// spec: CHAT-435, CHAT-419
 #[test]
 fn chat_429_the_search_of_a_room_finds_its_archived_messages_and_opens_the_note_at_the_message() {
     let mut s = setup("chat-room-search");
@@ -333,7 +333,7 @@ fn chat_429_the_search_of_a_room_finds_its_archived_messages_and_opens_the_note_
     assert_eq!(s.app.chat.archive.note_query.as_ref().map(|q| q.1.as_str()), Some("zzzz"));
 }
 
-// spec: CHAT-431, CHAT-400
+// spec: CHAT-437, CHAT-400
 #[test]
 fn chat_431_the_link_to_a_message_is_its_note_and_block_and_an_unsaved_message_is_saved_first_under_the_consent() {
     let mut s = setup("chat-copy-link");

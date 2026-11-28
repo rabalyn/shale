@@ -545,7 +545,7 @@ fn chat_413_the_search_lists_loaded_messages_and_a_hit_opens_its_room() {
     assert!(!h.st.archive.search_open);
 }
 
-// spec: CHAT-429
+// spec: CHAT-435
 #[test]
 fn chat_429_the_search_of_a_room_lists_loaded_and_archived_messages_and_a_click_opens_each() {
     use super::archive::search::NoteHit;

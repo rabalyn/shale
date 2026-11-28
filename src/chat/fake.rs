@@ -558,6 +558,9 @@ impl backend::RealBackend for DemoBackend {
             }
             AccountCmd::SignOut { account } => end(&mut s, &account, true),
             AccountCmd::ForgetLocally { account } => end(&mut s, &account, false),
+            // the made-up client has no store: nothing was cached, nothing is given back
+            #[cfg(feature = "matrix")]
+            AccountCmd::ClearMediaCache { account } => s.events.push_back(AccountEvent::MediaCacheCleared { account, result: Ok(0) }),
         }
         drop(s);
         (self.wake)();

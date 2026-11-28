@@ -42,6 +42,7 @@ mod signin_tests;
 mod target;
 #[cfg(test)]
 mod tests;
+pub mod usage;
 
 use crate::chat::{ChatCommand, ChatUpdate};
 use accounts::{Layout, Method, Record};
@@ -83,6 +84,8 @@ pub enum Command {
     ChatStart { account: String },
     /// Stop the chat of an account (its sync and its timelines); the account stays signed in.
     ChatStop { account: String },
+    /// Empty the SDK's cache of media of an account, and only that (CHAT-426): [`Event::MediaCacheCleared`].
+    ClearMediaCache { account: String },
     /// A command of the chat view for an account's chat (read-only, CHAT-100): it waits for [`Command::ChatStart`]
     /// to be through when that is still under way.
     Chat { account: String, command: ChatCommand },
@@ -158,6 +161,8 @@ pub enum Event {
     Forgotten { account: AccountInfo },
     /// The server ended a running account's session (signed out elsewhere, or the server forgot it): the person has to sign in again.
     SessionEnded { account: String, message: String },
+    /// The answer to [`Command::ClearMediaCache`]: the bytes the store gave back, or why the cache could not be emptied.
+    MediaCacheCleared { account: String, result: Result<u64, String> },
     /// What an account's chat delivers (CHAT-150): a change of its connection, rooms, timelines, media.
     Chat { account: String, update: Box<ChatUpdate> },
 }
@@ -177,6 +182,7 @@ impl Command {
             Command::ChatStart { .. } => "start chat",
             Command::ChatStop { .. } => "stop chat",
             Command::Chat { .. } => "chat",
+            Command::ClearMediaCache { .. } => "clear media cache",
         }
     }
 }
@@ -297,6 +303,16 @@ async fn run(hub: &Hub, command: Command) {
         Command::ChatStart { account } => hub.chat_start(&account).await,
         Command::ChatStop { account } => hub.chat_stop(&account).await,
         Command::Chat { account, command } => hub.chat_command(&account, command).await,
+        Command::ClearMediaCache { account } => {
+            let result = match hub.record(&account) {
+                Ok(record) => hub.clear_media(&record).await.map(|freed| (record.id, freed)),
+                Err(message) => Err(message),
+            };
+            hub.out.send(match result {
+                Ok((account, freed)) => Event::MediaCacheCleared { account, result: Ok(freed) },
+                Err(message) => Event::MediaCacheCleared { account, result: Err(message) },
+            });
+        }
         Command::ForgetLocally { account } => match hub.record(&account) {
             Ok(record) => match hub.forget_with_chat(&record).await {
                 Ok(()) => hub.out.send(Event::Forgotten { account: AccountInfo::of(&record) }),

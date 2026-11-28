@@ -74,6 +74,11 @@ pub enum AccountCmd {
     ForgetLocally {
         account: String,
     },
+    /// empty the SDK's cache of media of the account, and only that (CHAT-426): Data usage asks for it
+    #[cfg(feature = "matrix")]
+    ClearMediaCache {
+        account: String,
+    },
 }
 
 /// What the client tells the settings.
@@ -96,6 +101,12 @@ pub enum AccountEvent {
     SessionEnded {
         account: String,
         message: String,
+    },
+    /// the answer to `ClearMediaCache`: the bytes given back, or why the cache could not be emptied
+    #[cfg(feature = "matrix")]
+    MediaCacheCleared {
+        account: String,
+        result: Result<u64, String>,
     },
     /// a command did not work (`command` names it), in words
     Failed {

@@ -505,3 +505,73 @@ fn counting_is_two_tasks_listed_after_two_seconds_and_a_new_count_replaces_the_o
     finish(&mut u);
     assert!(tasks(now + Duration::from_secs(60)).is_empty());
 }
+
+// spec: CHAT-427, CHAT-424
+#[test]
+fn chat_427_the_chat_archive_is_its_notes_and_the_media_files_they_link_each_counted_once() {
+    let d = temp("chat-archive-line");
+    let vault = d.join("vault");
+    let note = "---\ntype: chat-archive\nnetwork: matrix\naccount: \"@ada:x.org\"\n---\n\n**Ada** · 2027-01-05 10:00 ^m-1\n![[z_media/2027/01/b.png|300]]\n[[z_media/2027/01/a.pdf]]\n[[z_media/2027/01/a.pdf#page=2|again]]\n[[z_media/2027/01/gone.pdf]]\n[[Other note]]\n";
+    let thread = "---\ntype: chat-thread\naccount: \"@ada:x.org\"\n---\nbody [[z_media/2027/01/a.pdf]]\n";
+    write(&vault.join("Chat/ada/Room/2027-01.md"), note.as_bytes());
+    write(&vault.join("Chat/ada/Room/thread.md"), thread.as_bytes());
+    write(&vault.join("z_media/2027/01/a.pdf"), &[1; 1000]);
+    write(&vault.join("z_media/2027/01/b.png"), &[2; 200]);
+    // not the archive's: a note of another type that links a file, a file nobody links, a note with the type deep in its text
+    write(&vault.join("Plain.md"), b"---\ntype: note\n---\n[[z_media/other.pdf]]\n");
+    write(&vault.join("z_media/other.pdf"), &[3; 5000]);
+    write(&vault.join("Late.md"), format!("{}\ntype: chat-archive\n", "x".repeat(700)).as_bytes());
+    let mut p = Places::in_folder(&d);
+    p.vault = Some(vault);
+    let saved = scan::saved(&p);
+    let line = saved.chat_archive.expect("the vault has archive notes");
+    assert_eq!(line.label, scan::CHAT_ARCHIVE_LABEL);
+    assert_eq!((line.files, line.bytes), (4, (note.len() + thread.len()) as u64 + 1000 + 200), "two notes and the two files that exist, a file linked twice once: {line:?}");
+    // the vault's lines count the same files as ever
+    let notes = saved.vault.iter().find(|l| l.label == "Notes").unwrap();
+    assert_eq!(notes.files, 4, "the archive line is part of them, not another count");
+    // a vault without such a note has no line
+    let mut other = Places::in_folder(&d.join("elsewhere"));
+    let empty = d.join("empty-vault");
+    write(&empty.join("A.md"), b"# a");
+    other.vault = Some(empty);
+    assert_eq!(scan::saved(&other).chat_archive, None);
+}
+
+// spec: CHAT-427, CHAT-426
+#[cfg(feature = "matrix")]
+#[test]
+fn chat_427_the_stores_of_the_matrix_accounts_are_lines_outside_the_vault_and_a_clear_is_one_task_per_account() {
+    use crate::matrix::accounts::{Layout, Method, Record};
+    let d = temp("matrix-stores");
+    let p = Places::in_folder(&d);
+    let layout = Layout::new(p.matrix_root.clone());
+    for (id, user) in [("a1", "@ada:x.org"), ("b2", "@ben:x.org")] {
+        layout.save(&Record { id: id.into(), user_id: user.into(), device_id: "D".into(), homeserver: "https://x.org".into(), method: Method::OAuth, client_id: Some("c".into()) }).unwrap();
+    }
+    write(&p.matrix_root.join("a1/matrix-sdk-state.sqlite3"), &[0; 400]);
+    write(&p.matrix_root.join("a1/matrix-sdk-media.sqlite3"), &[0; 600]);
+    let saved = scan::saved(&p);
+    let line = |label: &str| saved.outside.iter().find(|l| l.label == label).map(|l| (l.files, l.bytes));
+    assert_eq!(line("Matrix store of @ada:x.org"), Some((2, 1000)));
+    assert_eq!(line("Matrix store of @ben:x.org"), Some((0, 0)), "an account whose store is not there yet");
+    assert_eq!(saved.matrix.iter().map(|m| (m.account.as_str(), m.media_bytes)).collect::<Vec<_>>(), [("a1", 600), ("b2", 0)]);
+    // a damaged list of accounts is told on a line of its own
+    write(&p.matrix_root.join("accounts.json"), b"{ not json");
+    let broken = scan::saved(&p);
+    assert!(broken.matrix.is_empty() && broken.outside.iter().any(|l| l.label == "Matrix accounts" && l.problem.as_deref().is_some_and(|t| t.contains("damaged"))), "{:?}", broken.outside);
+    // emptying the media cache is one task per account, listed until the client answers
+    let mut u = DataUsage::new(p);
+    u.saved = Some(Ok(saved));
+    let busy = crate::busy::Busy::default();
+    u.busy = busy.clone();
+    assert!(u.matrix_clear_start("a1"));
+    assert!(!u.matrix_clear_start("a1"), "not twice");
+    assert!(u.matrix_clear_start("b2"), "another account is its own task");
+    assert!(busy.info(&DataUsage::matrix_key("a1")).is_some());
+    let said = u.matrix_cleared("a1", Ok(3 * 1024 * 1024), || {});
+    assert_eq!(said, "Matrix media cache of @ada:x.org cleared: 3.0 MB freed.");
+    assert!(busy.info(&DataUsage::matrix_key("a1")).is_none() && busy.info(&DataUsage::matrix_key("b2")).is_some());
+    assert!(u.saved.is_none(), "the numbers are counted again");
+    assert_eq!(u.matrix_cleared("b2", Err("the store is locked".into()), || {}), "Matrix media cache of b2: could not clear it: the store is locked", "an account the count does not know is named by its id");
+}

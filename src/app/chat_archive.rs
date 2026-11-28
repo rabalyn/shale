@@ -110,7 +110,7 @@ impl ShaleApp {
         let job = Job { entry: &entry, room_id: &req.chat.room, room_name: &room_name, folder: &folder, scope: p.scope, thread_root: p.thread_root.as_deref(), events: &p.events, bytes: &bytes };
         let mut io = AppIo { vault, notes: &mut self.notes, undo: &mut self.undo };
         let result = save::save(&mut io, &job);
-        // "Save to vault and copy link" (CHAT-431): the link to the message where it is written
+        // "Save to vault and copy link" (CHAT-437): the link to the message where it is written
         let link = match (&req.what, &self.chat.archive.link_after_save) {
             (What::Range { from, to }, Some(event)) if from == to && from == event && result.is_ok() => crate::chat::archive::index::Index::read(&io).link(&entry.user_id, event),
             _ => None,
@@ -198,7 +198,7 @@ impl ShaleApp {
         self.archive_menu_link();
     }
 
-    /// The message whose menu is open: whether it is archived, and the link to it (CHAT-431), for the menu's next frame.
+    /// The message whose menu is open: whether it is archived, and the link to it (CHAT-437), for the menu's next frame.
     fn archive_menu_link(&mut self) {
         let Some((chat, event)) = self.chat.archive.want_link.take() else { return };
         let Some(vault) = self.vault.as_mut() else { return };
@@ -210,7 +210,7 @@ impl ShaleApp {
         };
     }
 
-    /// The search of the room that is shown (CHAT-429): the messages of its archive notes that match what is
+    /// The search of the room that is shown (CHAT-435): the messages of its archive notes that match what is
     /// typed, looked for once for each text. The loaded messages are searched by the view itself.
     fn archive_room_search(&mut self) {
         let a = &mut self.chat.archive;

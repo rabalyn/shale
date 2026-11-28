@@ -1,4 +1,4 @@
-//! The layout of an archive note as a chat transcript (CHAT-426): the messages in time order, each
+//! The layout of an archive note as a chat transcript (CHAT-432): the messages in time order, each
 //! with a header of its time and sender (`**14:05** Ada Demo · @ada:demo.test ^m-…`), a message that
 //! follows one of the same sender within [`GROUP_MINUTES`] with only its time (`*14:07* ^m-…`), a
 //! heading per day in a note of more than one day, and the line to the neighbouring days of a
@@ -23,7 +23,7 @@ pub struct Doc {
     /// line of neighbours and without trailing blank lines
     pub pre: String,
     pub msgs: Vec<Msg>,
-    /// the line to the neighbouring days (CHAT-427), kept at the top and the bottom
+    /// the line to the neighbouring days (CHAT-433), kept at the top and the bottom
     pub nav: Option<String>,
 }
 
@@ -217,7 +217,7 @@ mod tests {
         Doc { pre: "---\ndate: 2026-11-27\n---\n\n# Room".into(), msgs, nav: None }
     }
 
-    // spec: CHAT-426, CHAT-427
+    // spec: CHAT-432, CHAT-433
     #[test]
     fn day_headings_and_the_line_to_the_neighbours_are_recognised_exactly() {
         assert_eq!(day_heading("## 2026-11-27 Fri"), Some("2026-11-27"));
@@ -235,7 +235,7 @@ mod tests {
         assert!(!is_nav("see [[A]]") && !is_nav("← back") && !is_nav("a → b"));
     }
 
-    // spec: CHAT-426
+    // spec: CHAT-432
     #[test]
     fn one_sender_within_a_few_minutes_is_one_header_and_a_pause_or_another_sender_starts_a_new_one() {
         let d = doc(vec![
@@ -259,7 +259,7 @@ mod tests {
         assert_eq!(render(&back, false), t);
     }
 
-    // spec: CHAT-426
+    // spec: CHAT-432
     #[test]
     fn a_note_of_several_days_has_a_heading_per_day_and_a_new_day_never_continues_a_header() {
         let mut d = doc(vec![msg("1", "2026-11-27 23:58", "@ada:x", "late"), msg("2", "2026-11-28 00:01", "@ada:x", "after midnight")]);
@@ -271,7 +271,7 @@ mod tests {
         assert_eq!(render(&back, true), t);
     }
 
-    // spec: CHAT-426, CHAT-427
+    // spec: CHAT-432, CHAT-433
     #[test]
     fn the_line_to_the_neighbours_is_at_the_top_and_the_bottom_and_stays_out_of_the_last_message() {
         let mut d = doc(vec![msg("1", "2026-11-27 09:12", "@ada:x", "one"), msg("2", "2026-11-27 10:12", "@ben:x", "two")]);
@@ -290,7 +290,7 @@ mod tests {
         assert!(!render(&none, false).contains('←'));
     }
 
-    // spec: CHAT-426
+    // spec: CHAT-432
     #[test]
     fn messages_are_put_in_time_order_and_those_of_one_minute_by_their_seconds() {
         let mut a = msg("1", "2026-11-27 09:12", "@ada:x", "a");
@@ -303,7 +303,7 @@ mod tests {
         assert_eq!(all.iter().map(|m| m.body.as_str()).collect::<Vec<_>>(), ["c", "b", "a"]);
     }
 
-    // spec: CHAT-426, CHAT-427
+    // spec: CHAT-432, CHAT-433
     #[test]
     fn the_notes_of_the_screenshot_are_what_the_archive_writes() {
         let dir = ["docs", "screenshots", "fixtures", "chat-archive-vault", "Chat", "ada.example.org", "Development", "2026-11"].iter().fold(std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR")), |p, part| p.join(part));
@@ -319,7 +319,7 @@ mod tests {
         assert_eq!(seen, 11);
     }
 
-    // spec: CHAT-426
+    // spec: CHAT-432
     #[test]
     fn the_first_form_of_the_header_is_read_with_its_full_time_and_text_around_the_messages_is_kept() {
         let text = "---\ntype: chat-archive\ndate: 2026-11-20\nmonth: 2026-11\n---\n\n# Dev – 2026-11\n\nMy own paragraph.\n\n**Ada** · 2026-11-20 14:05 · @ada:x ^m-0000000000000001\n\nfirst\n\n**Ben** · 2026-11-21 08:00 · @ben:x ^m-0000000000000002\n\nsecond\n";

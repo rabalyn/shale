@@ -31,9 +31,9 @@ pub enum Act {
     To(String),
     /// a click with Shift: the start when there is none, else the end
     Extend(String),
-    /// the menu of this message is open: the window works out its link (CHAT-431)
+    /// the menu of this message is open: the window works out its link (CHAT-437)
     MenuOpen(String),
-    /// save this message, then copy the link to it (CHAT-431)
+    /// save this message, then copy the link to it (CHAT-437)
     SaveAndLink { event: String, in_thread: bool },
 }
 
@@ -48,7 +48,7 @@ pub fn save_entry(event: &str, selected: &HashSet<String>) -> (String, bool) {
 }
 
 /// What the menu of a message knows: the message the selection starts at, the messages of the finished
-/// selection, and the links of the archived messages (CHAT-431).
+/// selection, and the links of the archived messages (CHAT-437).
 pub struct MenuCx<'a> {
     pub start: Option<&'a str>,
     pub selected: &'a HashSet<String>,
@@ -219,7 +219,7 @@ pub fn room_menu(ui: &mut Ui, auto_on: bool, rects: &mut Vec<(String, Rect)>) ->
     out
 }
 
-/// The key that opens the search of the room (CHAT-429) while the room is shown.
+/// The key that opens the search of the room (CHAT-435) while the room is shown.
 pub const SEARCH_KEY: egui::KeyboardShortcut = egui::KeyboardShortcut::new(egui::Modifiers::COMMAND, egui::Key::F);
 
 /// "2026-11-20 14:05" as a person reads a time in a list: the day and the time, or only the time for today.
@@ -231,7 +231,7 @@ fn when_text(stamp: &str) -> String {
     }
 }
 
-/// The search box of a room and its hits (CHAT-429): the messages the window has loaded, and the messages of
+/// The search box of a room and its hits (CHAT-435): the messages the window has loaded, and the messages of
 /// the room's archive notes. A click on a hit returns it.
 pub fn search_panel(ui: &mut Ui, st: &mut ChatState, chat: &ChatRef, rects: &mut Vec<(String, Rect)>) -> Option<search::RoomHit> {
     let mut clicked = None;
@@ -391,7 +391,7 @@ mod tests {
         assert_eq!(save_entry("$a", &one).0, "Save 1 selected message to vault");
     }
 
-    // spec: CHAT-414, CHAT-403, CHAT-431
+    // spec: CHAT-414, CHAT-403, CHAT-437
     #[test]
     fn the_menu_of_a_message_offers_what_the_message_has_and_a_room_change_offers_nothing() {
         let mut names = vec![];
@@ -420,7 +420,7 @@ mod tests {
         assert!(acts.iter().all(|a| matches!(a, Act::MenuOpen(_))), "nothing was clicked");
     }
 
-    // spec: CHAT-429
+    // spec: CHAT-435
     #[test]
     fn a_hit_of_today_shows_its_time_and_an_older_one_its_day_too() {
         let now = crate::import::local_stamp(crate::calendar::time::now(), false);

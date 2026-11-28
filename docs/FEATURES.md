@@ -1408,6 +1408,9 @@ TU Darmstadt (`matrix.tu-darmstadt.de`, login through `login.tu-darmstadt.de`): 
   (upper and lower case and accents do not matter; a space with a matching room stays; Escape clears it; `/`
   focuses it). The sidebar pane has the same list and filter and opens the room in the chat view
   (CHAT-109, CHAT-110, CHAT-160, CHAT-162).
+- **Dates** (CHAT-163): the room list shows each room's last activity after its name (the time today, the weekday
+  within six days, else the date); a message's time is the clock for today and the day and clock for older
+  messages ("11 Nov, 14:05"), with the full date and time on hover; the dividers are in rooms and threads.
 - A **timeline** has a divider per day, and per message the sender, time and text (links open in the
   browser), **replies** with the quoted message, "(edited)", "Message deleted", reactions with their
   counts (who reacted on hover), emotes, notices, short lines for joins and room changes, and
@@ -1438,13 +1441,13 @@ TU Darmstadt (`matrix.tu-darmstadt.de`, login through `login.tu-darmstadt.de`): 
   saves the whole selection (and says "Save only this message" on one outside it, CHAT-161). Messages become notes (`type: chat-messages`,
   `chat-thread`) with the network, account, room, event ids and senders in the front matter, replies quoted and linked,
   reactions summarized, edits as their latest text; a message is written once, saving it again or an overlapping range
-  adds only what is new. A room's **⋯** menu has **Archive this room automatically**: one note per room and day, in the order sent (CHAT-426 … CHAT-428),
+  adds only what is new. A room's **⋯** menu has **Archive this room automatically**: one note per room and day, in the order sent (CHAT-432 … CHAT-434),
   `Chat/<account>/<room>/YYYY-MM/<room> YYYY-MM-DD.md` with the days before and after linked, a message put at its place in time as it arrives, edits and deletions changing it in place.
   Such a room also saves the **attachments** of its messages into `z_media/` in the background (a setting, on by default,
   with a largest file of 250 MB; waiting and failed files are shown with a Retry; a larger file is saved by hand, CHAT-420 … CHAT-424).
   Nothing is written before you type the same consent as for decrypted mail (once per account, Settings → Matrix, where it
   is withdrawn and the folder is set). The notes are found by the normal search (`type:chat-messages`, `network:matrix`), and
-  **Search this room's history** in the ⋯ menu (Ctrl+F) searches the room's loaded messages and its saved notes (CHAT-429; `in:` and `room-id:` find one room's notes, CHAT-430), the loaded ones in memory only, and so do the sidebar search and the picker
+  **Search this room's history** in the ⋯ menu (Ctrl+F) searches the room's loaded messages and its saved notes (CHAT-435; `in:` and `room-id:` find one room's notes, CHAT-436), the loaded ones in memory only, and so do the sidebar search and the picker
   (a fourth source Chat: prefix `c:`, fields `from:` and `in:`; a click opens the room, #775); the notes are private for a published site.
 - Open tabs come back with the others after a restart (CHAT-111). Try it without an account:
   `shale --screenshot out.png --view chat` (also `chat-rooms`, `chat-thread`).
@@ -1559,7 +1562,12 @@ TU Darmstadt (`matrix.tu-darmstadt.de`, login through `login.tu-darmstadt.de`): 
   calendars, calendar trash, recovered notes and the file history of a vault that has no `.git` (with `.git` it is
   counted in the vault's `.git/`), and, when notes link media from outside the vault, **Outside media linked by this
   vault**: the files that are there, each once, with their size, and how many are not found or not set up (USE-026).
-  Nothing in this part can be deleted here.
+  In a build with Matrix support, each Matrix account has **Matrix store of @you:server** (its encrypted store: room
+  state, the cache of events, the keys and the cache of media), and a vault with saved chats shows **Chat archive:
+  notes and the files they link** (the `type: chat-…` notes and the `z_media/` files they link, part of the vault's
+  lines, CHAT-424, CHAT-427). Nothing in this part can be deleted here.
+- With Matrix support, each account has a **Matrix media cache** row among the caches (size, **Clear**): Clear empties
+  the Matrix client's cache of pictures and files only, never the keys, the rooms or the sign-in (CHAT-426, CHAT-427).
 - **Caches** are what Shale can build or fetch again: social pictures, the social post index,
   the mail index, its daily backups, damaged copies of the mail index, the learned tag words, the
   undo histories of the notes of the open vault and the keyboard debug log. Each row shows its size, entries, oldest entry and last cleanup, and

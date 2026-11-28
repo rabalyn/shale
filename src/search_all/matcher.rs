@@ -185,7 +185,7 @@ impl<'a> Run<'a> {
                     t == *tag || t.strip_prefix(tag.as_str()).is_some_and(|rest| rest.starts_with('/'))
                 })
             }),
-            // `in:room` on the notes of a chat archive (CHAT-430): the room's name has the text, or it is the room's id
+            // `in:room` on the notes of a chat archive (CHAT-436): the room's name has the text, or it is the room's id
             TermKind::Prop { key, value } if key == "in" && index.is_some_and(|n| crate::chat::archive::search::note_in_room(&n.text, &crate::chat::archive::search::fold(value))) => {
                 self.spend(FIELD_COST);
                 true

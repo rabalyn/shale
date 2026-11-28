@@ -323,7 +323,7 @@ pub(crate) mod tests {
         assert!(second.message().starts_with("Already saved in "), "{}", second.message());
     }
 
-    // spec: CHAT-406, CHAT-426
+    // spec: CHAT-406, CHAT-432
     #[test]
     fn an_overlapping_range_adds_only_the_new_messages_to_the_note_that_holds_the_others_in_time_order() {
         let (mut v, _d) = vault("chat-save-overlap");

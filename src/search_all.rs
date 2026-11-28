@@ -922,7 +922,7 @@ mod tests {
         assert_eq!(rows("banana plans"), [row("banana plans", "name")], "a run of words is one phrase");
     }
 
-    // spec: CHAT-430, QUERY-002, QUERY-006
+    // spec: CHAT-436, QUERY-002, QUERY-006
     #[test]
     fn chat_430_in_and_room_id_limit_the_notes_to_the_archive_of_one_room() {
         let dir = test_dir::TestDir::new("chat-in-room-search");

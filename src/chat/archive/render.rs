@@ -83,7 +83,7 @@ fn reactions_line(e: &EventItem) -> String {
     format!("Reactions: {}", parts.join(" · "))
 }
 
-/// One message of an archive note (CHAT-405, CHAT-426): who wrote it and when, the block id that
+/// One message of an archive note (CHAT-405, CHAT-432): who wrote it and when, the block id that
 /// identifies it, and its text. How it is headed (a full header, or only the time when it follows
 /// a message of the same sender) is the transcript's business ([`super::transcript`]).
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -216,7 +216,7 @@ pub(crate) mod tests {
         assert!(!b.lines().any(|l| super::super::transcript::day_heading(l).is_some() || super::super::transcript::is_nav(l)), "{b}");
     }
 
-    // spec: CHAT-405, CHAT-426
+    // spec: CHAT-405, CHAT-432
     #[test]
     fn a_text_message_has_its_time_sender_and_text() {
         let m = msg(&demo_event("Back from lunch"));
@@ -238,7 +238,7 @@ pub(crate) mod tests {
         assert_eq!(body(&demo_event("Build #812")), "**Notice:** Build #812 passed (14 tests added)");
     }
 
-    // spec: CHAT-405, CHAT-426
+    // spec: CHAT-405, CHAT-432
     #[test]
     fn an_edit_shows_its_latest_text_and_says_so_at_the_end_of_the_text() {
         assert_eq!(body(&demo_event("Standup")), "Standup is at 10:30 now (moved from 10:00). *(edited)*");
@@ -260,7 +260,7 @@ pub(crate) mod tests {
         assert_eq!(body(utd), "> [!warning] Unable to decrypt: the sender has not shared the key for this message with this device yet");
     }
 
-    // spec: CHAT-405, CHAT-426
+    // spec: CHAT-405, CHAT-432
     #[test]
     fn a_reply_quotes_the_message_and_links_it_when_it_is_archived() {
         let e = demo_event("Agreed");
@@ -274,7 +274,7 @@ pub(crate) mod tests {
         assert!(body(&gone).contains("> ↩ **Ben Weber**: (message not available)"));
     }
 
-    // spec: CHAT-426, CHAT-405
+    // spec: CHAT-432, CHAT-405
     #[test]
     fn a_message_of_a_thread_is_marked_and_links_the_root_when_it_is_archived() {
         let all = FakeData::demo(BASE).events[DEV].clone();

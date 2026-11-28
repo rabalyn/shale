@@ -4,7 +4,7 @@
 //! device is found as it is. A note that is open in a tab counts with the text of its buffer.
 //!
 //! The same read tells where the daily notes of a room are, which days it has (the neighbours of
-//! a new day, CHAT-427) and what the room's notes are called (CHAT-428).
+//! a new day, CHAT-433) and what the room's notes are called (CHAT-434).
 
 use super::notes::{self, Kind};
 use super::render::anchor;
@@ -28,7 +28,7 @@ pub struct Index {
 }
 
 /// A note that may be an archive note: its front matter says so (a quick look before it is read).
-pub(super) fn looks_like_archive(text: &str) -> bool {
+pub(crate) fn looks_like_archive(text: &str) -> bool {
     if !text.starts_with("---") {
         return false;
     }
@@ -89,7 +89,7 @@ impl Index {
         self.events.get(&(user.to_string(), anchor(event_id)))
     }
 
-    /// The link `[[Note#^m-…]]` to the message of an event in the note that holds it (CHAT-431): the note's name and the block id.
+    /// The link `[[Note#^m-…]]` to the message of an event in the note that holds it (CHAT-437): the note's name and the block id.
     pub fn link(&self, user: &str, event_id: &str) -> Option<String> {
         self.find(user, event_id).map(|f| format!("[[{}]]", notes::link_target(&f.0, event_id)))
     }
@@ -109,7 +109,7 @@ impl Index {
         self.days.get(&(user.to_string(), room_id.to_string())).map(|d| d.iter().map(|(k, v)| (k.clone(), v.clone())).collect()).unwrap_or_default()
     }
 
-    /// What the daily notes of a room are called before the day (CHAT-428): what its notes have
+    /// What the daily notes of a room are called before the day (CHAT-434): what its notes have
     /// already; else the room's name, and when another room's notes (of any account) are called
     /// so, the name with a short code of the room's id, longer until it is free. The same state of
     /// the vault always gives the same name.
@@ -169,7 +169,7 @@ mod tests {
         assert!(ix.dir_taken(&Path::new("Chat").join("Dev"), "@ada:x", "!other:x") && !ix.dir_taken(&Path::new("Chat").join("Dev"), "@ada:x", "!r:x") && !ix.dir_taken(Path::new("Chat/Else"), "@ada:x", "!other:x"));
     }
 
-    // spec: CHAT-406, CHAT-409, CHAT-428
+    // spec: CHAT-406, CHAT-409, CHAT-434
     #[test]
     fn a_note_of_the_first_version_holds_its_events_and_its_folder_but_is_no_day() {
         let dir = test_dir::TestDir::new("chat-archive-index-month");
@@ -183,7 +183,7 @@ mod tests {
         assert!(ix.days("@ada:x", "!r:x").is_empty(), "a month is no day");
     }
 
-    // spec: CHAT-427, CHAT-428
+    // spec: CHAT-433, CHAT-434
     #[test]
     fn the_days_of_a_room_are_listed_oldest_first_and_a_room_keeps_its_name_while_another_with_the_same_name_gets_a_code() {
         let dir = test_dir::TestDir::new("chat-archive-index-days");
