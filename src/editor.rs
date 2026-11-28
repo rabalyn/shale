@@ -15,6 +15,9 @@ mod format;
 #[cfg(test)]
 mod insert_assist_ui_tests;
 mod query_ui;
+mod quote_ui;
+#[cfg(test)]
+mod quote_ui_tests;
 #[cfg(test)]
 mod web_image_ui_tests;
 
@@ -938,6 +941,9 @@ pub struct NoteEditor {
     find_scroll: Option<Range<usize>>,
     /// the folded callouts that open at the next frame, the cursor's place, what was drawn (EDIT-160)
     pub(crate) callouts: callout_ui::CalloutUi,
+    /// the quote bars the last frame drew (ZAM-020)
+    #[cfg(test)]
+    pub(crate) quote_bars: Vec<quote_ui::Bar>,
 }
 
 impl NoteEditor {
@@ -1006,6 +1012,8 @@ impl NoteEditor {
             find: Default::default(),
             find_scroll: None,
             callouts: Default::default(),
+            #[cfg(test)]
+            quote_bars: Vec::new(),
         }
     }
 
@@ -2485,6 +2493,7 @@ impl NoteEditor {
         // the boxes of the code blocks go behind the text: their place in the layer is taken now, filled below
         // the matches of the find bar go behind the text too (EDIT-136)
         let callout_slot = (!fold.callouts.is_empty()).then(|| ui.painter().add(Shape::Noop));
+        let quote_slot = preview.is_some().then(|| ui.painter().add(Shape::Noop));
         let find_slot = self.find.open.then(|| ui.painter().add(Shape::Noop));
         let box_slot = (preview.is_some() && fold.blocks.iter().any(|b| b.kind == crate::fold::FoldKind::Code)).then(|| ui.painter().add(Shape::Noop));
         let edit = egui::TextEdit::multiline(text)
@@ -2853,6 +2862,15 @@ impl NoteEditor {
             let (shapes, flipped) = self.paint_callouts(ui, &draw, text, undo.of(rel));
             ui.painter().set(slot, Shape::Vec(shapes));
             changed |= flipped;
+        }
+        // the bars of the quote levels (ZAM-020)
+        if let Some(slot) = quote_slot {
+            let bars = quote_ui::bars(ui, &callout_ui::Draw { frame: &shown_folds, painted: &painted, raw: preview.as_ref(), right: resp.rect.right() });
+            ui.painter().set(slot, Shape::Vec(quote_ui::shapes(&bars)));
+            #[cfg(test)]
+            {
+                self.quote_bars = bars;
+            }
         }
         // the copy button of the code boxes (EDIT-090) and the key that copies the block at the cursor (EDIT-092)
         if std::mem::take(&mut self.fold.copy_code) {
