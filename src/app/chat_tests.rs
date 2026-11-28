@@ -280,9 +280,38 @@ fn nav_062_a_note_opened_from_a_pinned_chat_tab_still_gets_a_new_tab() {
     let (mut app, _d, dev, _) = pinned_chat_app("chat-pinned-note");
     let pin = app.tabbar.active;
     let tabs = app.tabbar.tabs.len();
-    app.show_view(View::Calendar, false);
-    assert_eq!(app.tabbar.tabs.len(), tabs + 1);
-    assert_eq!(app.tabbar.tabs[pin].view, View::Chat(Some(dev)));
+    let note = std::path::PathBuf::from("Notes and links.md");
+    app.open(&note, false);
+    app.tabbar.active = pin;
+    assert_eq!(app.tabbar.tabs[pin].view, View::Chat(Some(dev.clone())));
     assert!(app.tabbar.tabs[pin].pinned);
+    assert!(app.tabbar.tabs.len() > tabs, "the note has a tab of its own");
+    assert!(app.tabbar.tabs.iter().any(|t| t.view == View::Note(note.clone())));
+    // a view too
+    let before = app.tabbar.tabs.len();
+    app.show_view(View::Calendar, false);
+    assert_eq!(app.tabbar.tabs.len(), before + 1);
+    assert_eq!(app.tabbar.tabs[pin].view, View::Chat(Some(dev)));
+    assert_eq!(app.tabbar.tabs[app.tabbar.active].view, View::Calendar);
+}
+
+// spec: NAV-062, CHAT-109
+#[test]
+fn nav_062_back_and_forward_of_a_pinned_chat_tab_stay_in_it_between_rooms() {
+    let (mut app, _d, dev, design) = pinned_chat_app("chat-pinned-history");
+    let pin = app.tabbar.active;
+    let tabs = app.tabbar.tabs.len();
+    app.open_chat(design.clone(), false);
+    app.go_back();
+    assert_eq!(app.tabbar.tabs.len(), tabs, "no new tab");
+    assert_eq!(app.tabbar.tabs[pin].view, View::Chat(Some(dev.clone())));
+    assert!(app.tabbar.tabs[pin].pinned);
+    app.go_forward();
+    assert_eq!(app.tabbar.tabs.len(), tabs);
+    assert_eq!(app.tabbar.tabs[pin].view, View::Chat(Some(design)));
+    // a step that would leave the chat opens a tab of its own
+    app.tabbar.tabs[pin].back.push(View::Calendar);
+    app.go_back();
+    assert_eq!(app.tabbar.tabs.len(), tabs + 1);
     assert_eq!(app.tabbar.tabs[app.tabbar.active].view, View::Calendar);
 }
