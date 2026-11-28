@@ -413,6 +413,8 @@ fn cfg_065_the_appearance_tab_lists_the_themes_folder_reports_a_broken_file_and_
     p.click(Show::Modals, "Shale");
     assert!(p.shows(Show::Modals, "Broken (yours)"), "a theme of the user's says so");
     // the folder is made when it is not there yet
+    // the click hands the folder to the system opener: keep it away from a parallel test's pretend player (#838)
+    let _no_player = crate::opener::no_test_browser();
     let missing = p.dir.join("not-there-yet");
     p.app.themes = crate::themes::ThemeState::in_folder(Some(missing.clone()));
     p.click(Show::Modals, "Open themes folder");
