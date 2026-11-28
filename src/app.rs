@@ -3246,22 +3246,8 @@ impl ShaleApp {
             return;
         }
         if ui.input_mut(|i| self.keymap.take(i, KeyAction::UserGuide)) {
-            // Esc, and the key of "Close a list window" (the pickers and the quick switcher read that one, KEY-001)
-            let mut closing = vec![egui::Modifiers::NONE];
-            let mut keys = vec![egui::Key::Escape];
-            for b in self.keymap.bindings(KeyAction::ListClose) {
-                if let [chord] = b.0[..] {
-                    if chord.key != egui::Key::Escape || chord.modifiers() != egui::Modifiers::NONE {
-                        keys.push(chord.key);
-                        closing.push(chord.modifiers());
-                    }
-                }
-            }
-            ui.input_mut(|i| {
-                for (key, modifiers) in keys.into_iter().zip(closing) {
-                    i.events.push(egui::Event::Key { key, physical_key: None, pressed: true, repeat: false, modifiers });
-                }
-            });
+            let esc = egui::Event::Key { key: egui::Key::Escape, physical_key: None, pressed: true, repeat: false, modifiers: egui::Modifiers::NONE };
+            ui.input_mut(|i| i.events.push(esc));
             self.guide_after_dialog = 3;
             ui.ctx().request_repaint();
         } else if self.guide_after_dialog > 0 {
