@@ -203,3 +203,22 @@ fn typ_011_a_template_of_the_catalogue_is_imported_from_the_store_and_without_it
     let said = super::packages::not_installed(&entry);
     assert!(said.contains("Fixture thesis") && said.contains("Install"), "{said}");
 }
+
+// spec: TYP-010
+#[test]
+fn typ_010_an_archive_of_the_registry_with_dot_slash_names_installs_and_compiles() {
+    use super::packages::Store;
+    use super::packages_tests::{fixture_entry, Fake, LIB, MANIFEST};
+    use crate::pdf::tex::archive::sha256_hex;
+    use crate::pdf::tex::archive_tests::{tar_entry, tar_gz};
+    let dir = TestDir::new("typst-dot-archive");
+    // packages.typst.org packs the folder with `tar czf x.tar.gz .`: the first entry is "./", the others "./name"
+    let archive = tar_gz(&[tar_entry("./", b'5', b""), tar_entry("./typst.toml", b'0', MANIFEST.as_bytes()), tar_entry("./lib.typ", b'0', LIB.as_bytes())]);
+    let entry = fixture_entry(&sha256_hex(&archive));
+    let store = Store::new(dir.path().join("store"));
+    store.install(&entry, &Fake::new(archive), &std::sync::atomic::AtomicBool::new(false)).unwrap_or_else(|why| panic!("{why}"));
+    assert!(store.installed(&entry) && store.dir(&entry.package).join("lib.typ").is_file());
+    let note = "---\ntitle: Dots\nauthor: Ada Lovelace\nmatriculation: 1\n---\n# Dots\n\n## One\n\nText.\n";
+    let done = export_with(note, entry.template(), None, dir.path(), &Selection::default(), Some(&store)).unwrap_or_else(|why| panic!("{why:?}"));
+    assert!(done.pdf.starts_with(b"%PDF-"));
+}

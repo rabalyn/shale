@@ -179,6 +179,28 @@ fn entries_that_climb_out_or_start_at_the_root_are_refused_and_nothing_is_writte
     assert_eq!(safe_path("a/./b//c").unwrap(), Path::new("a/b/c"), "dots and double slashes are only skipped");
 }
 
+// spec: TEX-006, TEX-025, TYP-010
+#[test]
+fn an_archive_of_dot_slash_names_unpacks_with_its_own_folder_entry_skipped_and_dot_dot_stays_refused() {
+    let d = temp("dotslash");
+    let tar = tar_gz(&[tar_entry("./", b'5', b""), tar_entry("./typst.toml", b'0', b"m"), tar_entry("./sub/", b'5', b""), tar_entry("./sub/lib.typ", b'0', b"l")]);
+    extract(&tar, &d).unwrap();
+    assert_eq!(listing(&d), ["sub/", "sub/lib.typ", "typst.toml"]);
+    let d = temp("dotslash-zip");
+    extract(&zip(&[z("./", b""), z("./a.txt", b"a")]), &d).unwrap();
+    assert_eq!(listing(&d), ["a.txt"]);
+    // only the plain folder entry is skipped: a file named ".", a climbing or absolute folder is refused
+    for (name, kind) in [(".", b'0'), ("./", b'0'), ("./../", b'5'), ("../", b'5'), ("/", b'5'), ("./..", b'5')] {
+        let d = temp("dotslash-bad");
+        assert!(extract(&tar_gz(&[tar_entry("ok.txt", b'0', b"ok"), tar_entry(name, kind, b"x")]), &d).is_err(), "tar {name:?} type {}", kind as char);
+        assert!(listing(&d).is_empty());
+    }
+    for name in ["./../", "../", "/", "./../x"] {
+        let d = temp("dotslash-bad-zip");
+        assert!(extract(&zip(&[z("ok.txt", b"ok"), z(name, b"")]), &d).is_err(), "zip {name:?}");
+    }
+}
+
 // spec: TEX-006, TEX-025
 #[test]
 fn links_and_special_files_are_refused() {
