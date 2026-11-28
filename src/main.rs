@@ -192,8 +192,6 @@ mod sidebar_tests;
 mod sidebar_ui;
 mod site_export;
 mod social;
-// phase D of #834 (ZAM-004 to ZAM-087): the client, the query model, the body converter and the pretend server have no caller
-// outside their tests until the sync and the account settings land (phases H and account), so the module is a test build's for now
 #[cfg(test)]
 mod start_dialog_tests;
 mod syntax;
@@ -253,6 +251,8 @@ mod web_images;
 mod xml_limits;
 #[cfg(test)]
 mod xml_limits_tests;
+// phase D of #834 (ZAM-004 to ZAM-087): the client, the query model, the body converter and the pretend server have no caller
+// outside their tests until the sync and the account settings land (phases H and account), so the module is a test build's for now
 #[cfg(test)]
 mod zammad;
 
