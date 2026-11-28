@@ -220,3 +220,69 @@ fn chat_419_opening_a_found_message_shows_its_room_as_a_click_does_and_asks_for_
     assert_eq!(app.tabbar.tabs.len(), tabs + 1);
     assert_eq!(app.chat.open_threads.get(&(chat.account, chat.room)).map(String::as_str), Some(fake::THREAD_ROOT));
 }
+
+/// An app with the demo account's rooms and a pinned Chat tab (the open one) showing the Development room.
+fn pinned_chat_app(tag: &str) -> (ShaleApp, impl Sized, ChatRef, ChatRef) {
+    let (mut app, d) = test_app(tag);
+    let ctx = Context::default();
+    app.cfg.chat_accounts = vec![fake::entry()];
+    app.chat_tick(&ctx);
+    tick_until_rooms(&mut app, &ctx);
+    let id = fake::entry().id;
+    let (dev, design) = (demo_chat(&id, fake::DEV), demo_chat(&id, "!design:demo.test"));
+    app.open_chat(dev.clone(), true);
+    let i = app.tabbar.active;
+    app.tabbar.tabs[i].pinned = true;
+    (app, d, dev, design)
+}
+
+// spec: CHAT-109, NAV-062
+#[test]
+fn chat_109_a_pinned_chat_tab_shows_every_room_itself_from_every_path() {
+    let (mut app, _d, dev, design) = pinned_chat_app("chat-pinned");
+    let pin = app.tabbar.active;
+    let tabs = app.tabbar.tabs.len();
+    let others = [demo_chat(&dev.account, "!a:demo.test"), demo_chat(&dev.account, "!b:demo.test"), demo_chat(&dev.account, "!c:demo.test"), design.clone()];
+    let stays = |app: &ShaleApp, want: &ChatRef| {
+        assert_eq!(app.tabbar.tabs.len(), tabs, "no new tab");
+        assert_eq!(app.tabbar.active, pin);
+        assert!(app.tabbar.tabs[pin].pinned, "the tab stays pinned");
+        assert_eq!(app.tabbar.tabs[pin].view, View::Chat(Some(want.clone())));
+    };
+    // the tab's own room list (Ask::Open)
+    app.open_chat(others[0].clone(), false);
+    stays(&app, &others[0]);
+    // the sidebar pane (CHAT-109) and a notification of a room (CHAT-178), both Action::OpenChat
+    app.actions.push(Action::OpenChat { chat: others[1].clone(), new_tab: false });
+    app.process_actions();
+    stays(&app, &others[1]);
+    // a search hit or a notification of a message, and with it a message link (CHAT-419, CHAT-178)
+    app.actions.push(Action::OpenChatMessage { chat: others[2].clone(), event: "$e1".into(), thread: None });
+    app.process_actions();
+    stays(&app, &others[2]);
+    assert!(app.chat.jumps.iter().any(|j| j.event == "$e1"));
+    // the pane's own call
+    app.open_chat_room(others[3].clone(), false);
+    stays(&app, &others[3]);
+    // the tab keeps its earlier rooms as history
+    assert_eq!(app.tabbar.tabs[pin].back.len(), 4);
+    // Shift or middle click still opens a tab of its own
+    app.open_chat(dev.clone(), true);
+    assert_eq!(app.tabbar.tabs.len(), tabs + 1);
+    assert_eq!(app.tabbar.tabs[app.tabbar.active].view, View::Chat(Some(dev)));
+    assert!(!app.tabbar.tabs[app.tabbar.active].pinned);
+    assert_eq!(app.tabbar.tabs[pin].view, View::Chat(Some(others[3].clone())));
+}
+
+// spec: NAV-062
+#[test]
+fn nav_062_a_note_opened_from_a_pinned_chat_tab_still_gets_a_new_tab() {
+    let (mut app, _d, dev, _) = pinned_chat_app("chat-pinned-note");
+    let pin = app.tabbar.active;
+    let tabs = app.tabbar.tabs.len();
+    app.show_view(View::Calendar, false);
+    assert_eq!(app.tabbar.tabs.len(), tabs + 1);
+    assert_eq!(app.tabbar.tabs[pin].view, View::Chat(Some(dev)));
+    assert!(app.tabbar.tabs[pin].pinned);
+    assert_eq!(app.tabbar.tabs[app.tabbar.active].view, View::Calendar);
+}

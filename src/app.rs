@@ -1425,7 +1425,8 @@ impl ShaleApp {
 
     /// Show `view`: the one way every note, drawing and view is opened (NAV-062). A tab that is
     /// pinned is never replaced: the view opens in a new tab instead, so an import, a followed link,
-    /// a search result, the quick switcher, the file tree or the history never take its place.
+    /// a search result, the quick switcher, the file tree or the history never take its place. The
+    /// one exception is a pinned Chat tab, which shows another room itself.
     pub fn show_view(&mut self, view: View, new_tab: bool) {
         if self.tabbar.tabs.is_empty() || new_tab {
             self.tabbar.new_tab(view);
@@ -1444,7 +1445,9 @@ impl ShaleApp {
             return;
         }
         let tab = &mut self.tabbar.tabs[self.tabbar.active];
-        if tab.pinned && tab.view != view {
+        // a pinned Chat tab pins the chat: another room is shown inside it (CHAT-109, NAV-062)
+        let chat_in_chat = matches!(tab.view, View::Chat(_)) && matches!(view, View::Chat(_));
+        if tab.pinned && tab.view != view && !chat_in_chat {
             self.tabbar.new_tab(view);
             return;
         }
