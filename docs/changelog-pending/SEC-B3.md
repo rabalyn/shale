@@ -1,0 +1,4 @@
+### Fixed
+
+- **Opening mail attachments is stricter**: documents, pictures, sound and video open at once, any other type asks first ("Open this attachment?", the default is No), and programs, scripts, shortcuts and disk images never open, also when their name or first bytes say otherwise or hide the type behind invisible characters. Copies of attachments carry the system's "from the internet" mark on Windows and macOS (SEC-034, SEC-035).
+- **File links to other computers or device paths are not looked up**: `file:////host/share/…`, `\\host\share`, `\\?\` and `/net/…` links show "points to another computer" instead of touching the network; the feed loads pictures only from its own cache, and saved post media get a picture, sound or video extension only. Web addresses with blanks or a user name in front of the host and `mailto:` addresses that attach a file are refused (SEC-036).

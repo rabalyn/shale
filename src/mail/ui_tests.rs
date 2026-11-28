@@ -751,6 +751,56 @@ fn mail_240_the_player_plays_from_the_temp_copy_when_asked_and_leaving_the_messa
     assert!(w.app.mail.att_audio.is_none());
 }
 
+// spec: SEC-034
+#[test]
+fn sec_034_an_attachment_of_another_type_asks_first_with_no_as_the_default_and_a_program_never_opens() {
+    let fake = crate::opener::FakeXdgOpen::install();
+    let mut w = W::new("att-ask", true);
+    {
+        let mut s = w.server.state();
+        s.add_message("INBOX", with_sound("Archive", "bundle.zip", "application/zip", b"PK\x03\x04 zip"), NOW - 86_400);
+        s.add_message("INBOX", with_sound("Program", "setup.exe", "application/octet-stream", b"MZ\x90\x00"), NOW - 86_400);
+        s.add_message("INBOX", with_sound("Document", "paper.pdf", "application/pdf", b"%PDF-1.4"), NOW - 86_400);
+    }
+    w.sync_and_wait();
+    // a document opens at once
+    w.open_mail("Document");
+    w.frame(vec![]);
+    w.click("mail:att-open:0");
+    w.frame(vec![]);
+    assert!(!w.has("mail:open-ask-confirm"));
+    assert_eq!(fake.calls(1).len(), 1);
+    // an archive asks; Cancel and Esc open nothing
+    w.open_mail("Archive");
+    w.frame(vec![]);
+    w.click("mail:att-open:0");
+    w.frame(vec![]);
+    assert!(w.has("mail:open-ask-confirm") && w.has("mail:open-ask-cancel") && w.shows("Open this attachment?"));
+    assert_eq!(fake.recorded().len(), 1, "nothing opened yet");
+    w.click("mail:open-ask-cancel");
+    w.frame(vec![]);
+    assert!(!w.has("mail:open-ask-confirm") && fake.recorded().len() == 1);
+    w.click("mail:att-open:0");
+    w.frame(vec![]);
+    w.press(Key::Escape, Modifiers::NONE);
+    assert!(!w.has("mail:open-ask-confirm") && fake.recorded().len() == 1, "Esc is No");
+    // "Open anyway" opens the copy
+    w.click("mail:att-open:0");
+    w.frame(vec![]);
+    w.click("mail:open-ask-confirm");
+    w.frame(vec![]);
+    assert_eq!(fake.calls(2).len(), 2);
+    // a program is refused without a question
+    w.open_mail("Program");
+    w.frame(vec![]);
+    w.click("mail:att-open:0");
+    w.frame(vec![]);
+    assert!(!w.has("mail:open-ask-confirm") && fake.recorded().len() == 2, "a program never opens");
+    for c in fake.recorded() {
+        let _ = std::fs::remove_dir_all(PathBuf::from(&c[0]).parent().unwrap());
+    }
+}
+
 // spec: MAIL-053
 #[test]
 fn html_mail_is_shown_as_plain_text_and_never_loads_anything() {

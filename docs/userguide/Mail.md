@@ -58,6 +58,16 @@ panes has the keyboard and is framed; Ctrl+H / Ctrl+L (macOS: Cmd+Shift+H / Cmd+
 or `f` flag, `d` delete, Shift+D delete the local copy of a mail deleted on the server, `m` move, `i` import to the vault ([[Import]]). All mail keys are in
 [[Keyboard shortcuts]] and can be changed in Settings → Keybindings.
 
+**Opening an attachment.** **Open** opens a document, picture, sound or video (PDF, Word, Excel and
+PowerPoint files of the newer kinds, text, OpenDocument, mp3, mp4 and the like) at once, from a private
+temporary copy. Any other type (an archive, a web page, an older Office file that can hold macros, a
+file with no type) first asks "Open this attachment?"; **Cancel** is the default (Esc is No, Enter does not
+confirm), **Open anyway** goes on. A program or script (`.exe`, `.bat`, `.sh`, a shortcut,
+a disk image, an Office file with macros, …) is never opened, and neither is a file that is a program
+inside whatever its name says, or whose name hides its type behind invisible or right-to-left
+characters. On Windows and macOS the copy (and a file you **Save to vault**) is marked as coming from
+the internet (Mark of the Web, quarantine), so the system asks again before it runs anything.
+
 **Sounds in a mail.** An attached sound (mp3, ogg, oga, opus, m4a, aac, wav or flac, also a `.wav` that the
 sender's program called a plain file) gets the same player as in your notes ([[Sounds and videos]]) under its
 line in the message, next to **Open** and **Save to vault**. It plays from a private temporary copy that is

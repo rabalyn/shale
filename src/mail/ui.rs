@@ -225,6 +225,14 @@ pub struct ForeverAsk {
     pub msgs: Vec<MessageSummary>,
 }
 
+/// "Open this attachment?": an attachment of a type that is no document or media type
+/// (`opener::judge_attachment`) waits for the person's confirmation; the default is No (SEC-034).
+pub struct OpenAsk {
+    pub name: String,
+    pub data: Vec<u8>,
+    pub question: String,
+}
+
 /// "Delete the local copy?": waits for the person's confirmation (MAIL-238).
 pub struct LocalDeleteAsk {
     pub msgs: Vec<MessageSummary>,
@@ -433,6 +441,7 @@ pub struct MailView {
     read_timer: Option<(i64, Instant)>,
     pub mover: Option<MovePicker>,
     pub forever: Option<ForeverAsk>,
+    pub open_ask: Option<OpenAsk>,
     pub local_delete: Option<LocalDeleteAsk>,
     /// Actions the server refused or that could not be done, until the person dismisses them.
     pub problems: Vec<String>,
@@ -614,6 +623,7 @@ impl MailView {
             read_timer: None,
             mover: None,
             forever: None,
+            open_ask: None,
             local_delete: None,
             problems: vec![],
             smtp_factory: real_smtp_factory(),

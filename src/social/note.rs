@@ -77,7 +77,7 @@ pub fn fetch_saved(client: &mut Client, post: &Post, stop: &dyn Fn() -> bool) ->
             }
             n += 1;
             match client.download_media(p, m) {
-                Ok((data, content_type)) => saved.media.push(SavedMedia { file_name: media_file_name(p, m, n, content_type.as_deref()), data, post: pi, item: mi }),
+                Ok((data, content_type)) => saved.media.push(SavedMedia { file_name: media_file_name(p, m, n, content_type.as_deref(), &data), data, post: pi, item: mi }),
                 Err(error) => saved.failed_media.push(FailedMedia { url: m.url.clone(), error, post: pi, item: mi }),
             }
         }
@@ -85,27 +85,42 @@ pub fn fetch_saved(client: &mut Client, post: &Post, stop: &dyn Fn() -> bool) ->
     Some(saved)
 }
 
-/// "ada_m.test-1.jpg": author and running number, the extension from the address or the content type.
-fn media_file_name(p: &Post, m: &Media, n: usize, content_type: Option<&str>) -> String {
+/// The extensions a saved post medium may have: pictures, sound and video. The name a server sends is
+/// not trusted for anything else (`.exe`, `.html`), and a file that is a program inside is `.bin`
+/// whatever it is called (SEC-036).
+const MEDIA_EXTS: [&str; 17] = ["png", "jpg", "jpeg", "webp", "gif", "bmp", "mp4", "m4v", "webm", "mov", "mkv", "mp3", "m4a", "ogg", "opus", "wav", "flac"];
+
+/// "ada_m.test-1.jpg": author and running number, the extension from the address or the content type
+/// when it is one of [`MEDIA_EXTS`], else from the first bytes of a picture, else `bin`.
+fn media_file_name(p: &Post, m: &Media, n: usize, content_type: Option<&str>, data: &[u8]) -> String {
     let stem: String = p.author.handle.chars().map(|c| if c.is_alphanumeric() || matches!(c, '-' | '.') { c } else { '_' }).collect();
-    let ext = Path::new(&m.file_name_hint).extension().and_then(|e| e.to_str()).filter(|e| !e.is_empty() && e.len() <= 5 && e.chars().all(|c| c.is_ascii_alphanumeric())).map(|e| e.to_ascii_lowercase()).or_else(|| {
-        content_type.and_then(|c| {
-            match c {
-                "image/jpeg" => "jpg",
-                "image/png" => "png",
-                "image/webp" => "webp",
-                "image/gif" => "gif",
-                "video/mp4" => "mp4",
-                "video/webm" => "webm",
-                "audio/mpeg" => "mp3",
-                "audio/ogg" => "ogg",
-                _ => return None,
-            }
-            .to_string()
-            .into()
-        })
-    });
-    format!("{}-{n}.{}", stem.trim_matches('.'), ext.unwrap_or_else(|| "bin".into()))
+    let ext = Path::new(&m.file_name_hint)
+        .extension()
+        .and_then(|e| e.to_str())
+        .filter(|e| !e.is_empty() && e.len() <= 5 && e.chars().all(|c| c.is_ascii_alphanumeric()))
+        .map(|e| e.to_ascii_lowercase())
+        .filter(|e| MEDIA_EXTS.contains(&e.as_str()))
+        .or_else(|| {
+            content_type.and_then(|c| {
+                match c {
+                    "image/jpeg" => "jpg",
+                    "image/png" => "png",
+                    "image/webp" => "webp",
+                    "image/gif" => "gif",
+                    "video/mp4" => "mp4",
+                    "video/webm" => "webm",
+                    "audio/mpeg" => "mp3",
+                    "audio/ogg" => "ogg",
+                    _ => return None,
+                }
+                .to_string()
+                .into()
+            })
+        });
+    let ext = ext.or_else(|| super::images::sniff(data).map(String::from));
+    // a program inside is never given a name that says picture or video
+    let is_program = matches!(crate::opener::judge_attachment("x.png", data), crate::opener::Opening::Refused(_));
+    format!("{}-{n}.{}", stem.trim_matches('.'), if is_program { "bin".into() } else { ext.unwrap_or_else(|| "bin".into()) })
 }
 
 /// The date of a post in the local time zone (today when the post has no date).
@@ -543,10 +558,27 @@ mod tests {
     fn media_names() {
         let p = post("1", "ada", 0, None);
         let m = media(MediaKind::Image, "https://f.test/media/abc.PNG?x=1", "");
-        assert_eq!(media_file_name(&p, &m, 3, None), "ada_m.test-3.png");
+        assert_eq!(media_file_name(&p, &m, 3, None, b""), "ada_m.test-3.png");
         let m = Media { file_name_hint: "weird".into(), ..m };
-        assert_eq!(media_file_name(&p, &m, 1, Some("image/webp")), "ada_m.test-1.webp");
-        assert_eq!(media_file_name(&p, &m, 2, None), "ada_m.test-2.bin");
+        assert_eq!(media_file_name(&p, &m, 1, Some("image/webp"), b""), "ada_m.test-1.webp");
+        assert_eq!(media_file_name(&p, &m, 2, None, b""), "ada_m.test-2.bin");
+        assert_eq!(media_file_name(&p, &m, 4, None, b"\x89PNG\r\n"), "ada_m.test-4.png", "the first bytes of a picture give its type");
+    }
+
+    // spec: SEC-036
+    #[test]
+    fn a_saved_medium_gets_only_a_media_extension_and_a_program_is_never_named_like_one() {
+        let p = post("1", "ada", 0, None);
+        let hinted = |hint: &str| media(MediaKind::Image, &format!("https://f.test/{hint}"), hint);
+        for ext in ["exe", "html", "svg", "js", "lnk", "sh"] {
+            let m = hinted(&format!("pic.{ext}"));
+            assert_eq!(media_file_name(&p, &m, 1, None, b"x"), "ada_m.test-1.bin", ".{ext} is not taken from the server");
+        }
+        let program = [b"MZ".as_slice(), b"\x7fELF".as_slice(), b"#!/bin/sh".as_slice()];
+        for head in program {
+            assert_eq!(media_file_name(&p, &hinted("pic.png"), 2, Some("image/png"), head), "ada_m.test-2.bin", "a program inside is not a picture");
+        }
+        assert_eq!(media_file_name(&p, &hinted("clip.MP4"), 3, None, b"x"), "ada_m.test-3.mp4");
     }
 
     // spec: JOB-036

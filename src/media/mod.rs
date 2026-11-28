@@ -162,8 +162,10 @@ pub fn percent_decode(s: &str) -> String {
 }
 
 /// The path of a `file://` address (`file://localhost/…` too, and `file:///C:/…` on Windows), `%XX` decoded; None for any other address.
+/// None for a path on another computer or a device path (`file:////host/share/…`, SEC-036): the code that
+/// reads or writes files never gets one from an address (`outside::spot` keeps it, only to say so).
 pub fn file_uri_path(uri: &str) -> Option<PathBuf> {
-    file_uri_path_for(uri, cfg!(windows))
+    file_uri_path_for(uri, cfg!(windows)).filter(|p| outside::network_host(p).is_none())
 }
 
 /// [`file_uri_path`] for Windows (`windows`) or for any other system, so that both forms can be tested everywhere.
