@@ -8,6 +8,10 @@ use std::path::{Path, PathBuf};
 /// `src/userguide.rs`, which a test in `tests/userguide_delivery.rs` compares).
 const NOT_BUNDLED: [&str; 3] = [".shale/state.json", ".shale/tag-words.json", ".trash"];
 
+/// The settings the bundled guide carries instead of the guide's own `.shale/settings.json` (DEV-018): the guide's has the
+/// publishing rules and the address of Shale's website, which a sample vault or a copy of the guide must not have.
+const SAMPLE_SETTINGS: &str = ".shale/settings.json";
+
 fn walk(base: &Path, dir: &Path, out: &mut Vec<(String, PathBuf)>) {
     let mut entries: Vec<_> = std::fs::read_dir(dir).expect("read docs/userguide").map(|e| e.expect("entry").path()).collect();
     entries.sort();
@@ -18,6 +22,8 @@ fn walk(base: &Path, dir: &Path, out: &mut Vec<(String, PathBuf)>) {
         }
         if p.is_dir() {
             walk(base, &p, out);
+        } else if rel == SAMPLE_SETTINGS {
+            out.push((rel, base.join("../../assets/userguide-sample-settings.json")));
         } else {
             out.push((rel, p));
         }
@@ -30,6 +36,7 @@ fn main() {
     println!("cargo:rerun-if-changed=src");
     println!("cargo:rerun-if-changed=Cargo.toml");
     println!("cargo:rerun-if-changed=docs/userguide");
+    println!("cargo:rerun-if-changed=assets/userguide-sample-settings.json");
 
     let manifest = PathBuf::from(std::env::var("CARGO_MANIFEST_DIR").expect("CARGO_MANIFEST_DIR"));
     let guide = manifest.join("docs").join("userguide");

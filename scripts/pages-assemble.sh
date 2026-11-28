@@ -68,6 +68,17 @@ while IFS= read -r v; do
   mkdir -p "$tmp/dl/$v"
   "$gh" release download "v$v" -R "$repo" --pattern "$file" --pattern "$file.sha256" --dir "$tmp/dl/$v"
   (cd "$tmp/dl/$v" && sha256sum -c "$file.sha256")
+  # built by this repository's release workflow (BUILD-014): a file that is not is left out, never deployed
+  if "$gh" attestation verify --help >/dev/null 2>&1; then
+    if ! "$gh" attestation verify "$tmp/dl/$v/$file" --repo "$repo" --signer-workflow "$repo/.github/workflows/build.yml" --deny-self-hosted-runners > "$tmp/attest.txt" 2>&1; then
+      cat "$tmp/attest.txt" >&2
+      echo "::warning::pages-assemble: $file has no valid attestation, $v is left out" >&2
+      echo "pages-assemble: $file has no valid attestation, $v is left out" >&2
+      continue
+    fi
+  else
+    echo "pages-assemble: this gh has no \`attestation\` command, the attestation of $file is not checked"
+  fi
   # no absolute name and no `..` in the archive
   if tar -tzf "$tmp/dl/$v/$file" | grep -Eq '(^|/)\.\.(/|$)|^/'; then
     echo "pages-assemble: $file has a path outside its folder" >&2

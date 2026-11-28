@@ -42,6 +42,10 @@ case "$1 $2" in
     done
     [ -z "${FAKE_GH_FAIL_DOWNLOAD:-}" ] || { echo "download failed" >&2; exit 1; }
     mkdir -p "$dest"; for p in $pats; do cp "$F/releases/$tag/$p" "$dest/"; done ;;
+  "attestation verify")
+    case " $* " in *" --help "*) [ -z "${FAKE_GH_NO_ATTESTATION:-}" ] || exit 1; exit 0 ;; esac
+    echo "$*" >> "$F/verified"
+    [ ! -f "$F/bad-attestation" ] || [ "$(basename "$3")" != "$(cat "$F/bad-attestation")" ] ;;
   "issue list") [ "$(cat "$F/open")" != fail ] || { echo "no token" >&2; exit 1; }; cat "$F/open" ;;
   "issue create")
     shift 2; title=""; body=""
@@ -178,6 +182,31 @@ fn build_051_a_release_without_the_site_file_is_left_out_but_a_bad_checksum_or_d
     fs::write(rel.join("shale-userguide-site-0.2.0.tar.gz.sha256"), sum.stdout).unwrap();
     let run = f.run(BIG, &[]);
     assert!(!run.status.success() && said(&run).contains("outside its folder"), "{}", said(&run));
+}
+
+// spec: BUILD-051
+#[test]
+fn build_051_a_file_without_a_valid_attestation_is_left_out_and_without_gh_attestation_the_check_is_skipped() {
+    let f = Fake::new("attest");
+    f.release("v0.2.0", Some(10));
+    f.release("v0.3.0", Some(10));
+    let run = f.run(BIG, &[]);
+    assert!(run.status.success(), "{}", said(&run));
+    // every file is verified against this repository and its release workflow
+    let verified = fs::read_to_string(f.dir.join("gh/verified")).unwrap();
+    assert_eq!(verified.lines().count(), 2);
+    assert!(verified.contains("--repo owner/repo --signer-workflow owner/repo/.github/workflows/build.yml --deny-self-hosted-runners"), "{verified}");
+    // one that fails is left out with a message, the other stays
+    fs::write(f.dir.join("gh/bad-attestation"), "shale-userguide-site-0.2.0.tar.gz").unwrap();
+    let run = f.run(BIG, &[]);
+    assert!(run.status.success(), "{}", said(&run));
+    assert!(said(&run).contains("0.2.0 is left out") && said(&run).contains("no valid attestation"), "{}", said(&run));
+    assert!(!f.site("guide/0.2.0").exists() && f.site("guide/0.3.0/index.html").is_file());
+    assert!(f.read("guide/versions.json").contains("\"latest\":\"0.3.0\"") && !f.read("guide/versions.json").contains("0.2.0"));
+    // a gh without the command: a note, nothing is checked
+    let run = f.run(BIG, &[("FAKE_GH_NO_ATTESTATION", "1")]);
+    assert!(run.status.success() && said(&run).contains("has no `attestation` command"), "{}", said(&run));
+    assert!(f.site("guide/0.2.0/index.html").is_file());
 }
 
 // spec: BUILD-051

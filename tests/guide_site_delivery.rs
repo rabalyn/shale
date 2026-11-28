@@ -59,6 +59,7 @@ fn build_051_a_release_starts_the_pages_workflow_on_main() {
     assert!(pages.contains("sh scripts/pages-assemble.sh --out _site --keymap docs/keymap/index.html --archive docs/userguide-versions.toml"));
     assert!(pages.contains("      issues: write") && pages.contains("GH_TOKEN: ${{ github.token }}"));
     assert!(pages.contains("      - docs/userguide-versions.toml\n"), "the archive list is a reason to deploy");
+    assert!(pages.contains("      attestations: read") && !pages.contains("attestations: write"), "the site files are verified, never attested here");
     assert!(!pages.contains("contents: write"));
     // the script is executable by `sh` as the workflow runs it
     assert!(read("scripts/pages-assemble.sh").starts_with("#!/bin/sh\n"));

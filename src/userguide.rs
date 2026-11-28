@@ -277,6 +277,24 @@ pub mod tests {
         assert_eq!(start, fs::read(Path::new(env!("CARGO_MANIFEST_DIR")).join("docs/userguide/Start here.md")).unwrap(), "the embedded note is the one of the source tree");
     }
 
+    // spec: DEV-018, DEV-020, VAULT-021
+    #[test]
+    fn dev_018_a_sample_vault_has_publishing_off_and_no_site_address() {
+        let d = tmp("sample-settings");
+        let vault = d.join("sample");
+        unpack_into(EMBEDDED, &vault).unwrap();
+        let settings = crate::site_export::rules::read_settings(&vault).unwrap();
+        assert!(!settings.publish.enabled && !settings.publish.all_notes, "publishing is off");
+        assert_eq!(settings.publish.site_address, "", "no address of Shale's website");
+        assert!(!settings.sync.enabled, "sync stays off");
+        let text = fs::read_to_string(vault.join(".shale/settings.json")).unwrap();
+        assert!(!text.contains("publish") && !text.contains("rabalyn"), "{text}");
+        // the sample settings are the guide's own without its publishing part
+        let mut guide: serde_json::Value = serde_json::from_str(&fs::read_to_string(Path::new(env!("CARGO_MANIFEST_DIR")).join("docs/userguide/.shale/settings.json")).unwrap()).unwrap();
+        guide.as_object_mut().unwrap().remove("publish");
+        assert_eq!(guide, serde_json::from_str::<serde_json::Value>(&text).unwrap());
+    }
+
     // spec: DEV-020
     #[test]
     fn dev_020_unpacking_writes_every_embedded_file_per_version() {

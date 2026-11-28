@@ -37,6 +37,7 @@ jobs:
       contents: read # the checkout
       pages: write # the deployment
       id-token: write # proves to Pages that the deployment comes from this workflow
+      attestations: read # `gh attestation verify` of the site files (BUILD-051)
       issues: write # the issue when the site is at 80 % of its size limit (BUILD-053)
     environment:
       name: github-pages
