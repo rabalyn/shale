@@ -331,3 +331,34 @@ fn site_001_the_hello_world_page_is_the_index_of_a_site_without_a_note() {
     assert!(index.contains("open Settings → Publishing in Shale") && index.contains(&format!("href=\"{}\"", super::plan::HELLO_GUIDE)), "{index}");
     assert!(!index.contains("Plan") && !index.contains("Folders") && !index.contains("Recently changed"), "{index}");
 }
+
+// spec: SITE-088
+#[test]
+fn site_088_the_version_switcher_is_off_by_default_and_has_plain_links_when_asked_for() {
+    if !hugo_here() {
+        return;
+    }
+    let f = Fixture::with("hugo-s088", "\"all_notes\": true", &[("Note.md", "Words.\n")]);
+    let args = Args { vault: f.dir.clone(), out: f.out(), dry_run: false };
+    export(&args, &[], false, &mut Vec::new(), &mut Vec::new()).unwrap();
+    let hugo = |env: &[(&str, &str)], dest: &str| {
+        let mut c = crate::program::command("hugo");
+        c.arg("--source").arg(f.out()).arg("--destination").arg(f.root.join(dest)).arg("--baseURL").arg("https://x.example/guide/1.2.3/").arg("--noBuildLock").env("HUGO_CACHEDIR", f.root.join("hugo-cache"));
+        for (k, v) in env {
+            c.env(k, v);
+        }
+        let run = c.output().unwrap();
+        assert!(run.status.success(), "{}", String::from_utf8_lossy(&run.stderr));
+        std::fs::read_to_string(f.root.join(dest).join("note/index.html")).unwrap()
+    };
+    // a person's export has no switcher and loads no script for it
+    let plain = hugo(&[], "off");
+    assert!(!plain.contains("class=\"versions\"") && !plain.contains("shale-versions.js"), "{plain}");
+    // with the parameters: the version, the links of the fallback, and the script
+    let on = hugo(&[("HUGO_PARAMS_VERSIONINDEX", "/guide/"), ("HUGO_PARAMS_VERSION", "1.2.3")], "on");
+    assert!(on.contains("class=\"versions\"") && on.contains("Version 1.2.3"), "{on}");
+    assert!(on.contains("href=\"/guide/latest/\"") && on.contains("href=\"/guide/versions.html\"") && on.contains("href=\"/guide/../\""), "the plain links: {on}");
+    assert!(on.contains("data-index=\"/guide/\"") && on.contains("data-version=\"1.2.3\"") && on.contains("data-base=\"/guide/1.2.3/\""), "{on}");
+    assert!(on.contains("src=\"/guide/1.2.3/shale-versions.js\""), "{on}");
+    assert!(f.root.join("on/shale-versions.js").is_file());
+}

@@ -46,7 +46,7 @@ fn files_below(base: &Path, dir: &Path, out: &mut Vec<String>) {
     }
 }
 
-// spec: DEV-020
+// spec: DEV-020, DEV-018
 #[cfg(target_os = "linux")]
 #[test]
 fn dev_020_the_dist_script_copies_the_guide_without_what_shale_writes_and_refuses_no_guide() {
@@ -58,6 +58,8 @@ fn dev_020_the_dist_script_copies_the_guide_without_what_shale_writes_and_refuse
     }
     fs::create_dir_all(tmp.join("scripts")).unwrap();
     fs::copy(root().join("scripts/userguide-dist.sh"), tmp.join("scripts/userguide-dist.sh")).unwrap();
+    fs::create_dir_all(tmp.join("assets")).unwrap();
+    fs::copy(root().join("assets/userguide-sample-settings.json"), tmp.join("assets/userguide-sample-settings.json")).unwrap();
     let run = |dest: &Path| std::process::Command::new("sh").arg(tmp.join("scripts/userguide-dist.sh")).arg(dest).output().unwrap();
     let dest = tmp.join("dist/zip/userguide");
     let out = run(&dest);
@@ -66,6 +68,8 @@ fn dev_020_the_dist_script_copies_the_guide_without_what_shale_writes_and_refuse
     files_below(&dest, &dest, &mut got);
     got.sort();
     assert_eq!(got, [".shale/settings.json", "People/a.md", "Start here.md", "z_media/screenshots/x.png"]);
+    // the settings of the copy are the sample settings, not the guide's own with its publishing rules (DEV-018)
+    assert_eq!(fs::read_to_string(dest.join(".shale/settings.json")).unwrap(), fs::read_to_string(root().join("assets/userguide-sample-settings.json")).unwrap());
     // no guide, no zip: the script says so instead of packing nothing
     fs::remove_file(src.join("Start here.md")).unwrap();
     let missing = run(&tmp.join("again"));

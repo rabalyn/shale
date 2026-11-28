@@ -967,6 +967,15 @@ The settings stay open until closed (✕, Esc or the ⋯ button; a click outside
   the original**, which moves your copy aside as `userguide-<version>.edited-<date>` and unpacks the original
   (DEV-050). Settings → Help also has **Restore user guide…** and **Open user guide in…**, which unpacks the guide
   into an empty folder you choose and opens it there as a known vault (DEV-051, #687).
+  **Online** (#831, BUILD-050 to BUILD-053, SITE-088): every release also has the guide as a website,
+  `shale-userguide-site-<version>.tar.gz` (the program's own site export of the guide with its publishing settings,
+  built by Hugo with Pagefind search), and GitHub Pages serves every version that is not archived at
+  <https://rabalyn.github.io/shale/guide/<version>/> (`/guide/` and `/guide/latest/` lead to the newest, the keymap page
+  stays at <https://rabalyn.github.io/shale/> and links to the guide, which links back). The pages have a version
+  switcher in the top bar that reads `/guide/versions.json` when the page is viewed (the same note in another version,
+  else its start page). At 80 % of the 1 GB Pages limit an issue names the oldest versions to archive in
+  `docs/userguide-versions.toml`; above the limit the deployment stops; nothing is removed by itself. A landing checks
+  that the guide builds as a website (`scripts/userguide-site.sh --check`, DEV-060).
 
 ![The right sidebar split into two views: Backlinks above, Calendar below](userguide/z_media/screenshots/sidebar-split.png)
 

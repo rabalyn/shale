@@ -10,3 +10,5 @@ src=$(dirname "$0")/../docs/userguide
 test -f "$src/Start here.md" || { echo "userguide-dist.sh: no guide at $src" >&2; exit 1; }
 mkdir -p "$dest"
 tar -C "$src" --exclude='.shale/state.json' --exclude='.shale/tag-words.json' --exclude='.trash' -cf - . | tar -C "$dest" -xf -
+# the guide's own settings publish it as a website at Shale's address (DEV-018): a copy of the guide must not have that
+cp "$(dirname "$0")/../assets/userguide-sample-settings.json" "$dest/.shale/settings.json"

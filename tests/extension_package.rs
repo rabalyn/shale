@@ -156,11 +156,11 @@ fn build_048_the_key_of_the_owner_is_a_path_from_outside_and_is_never_printed_or
 fn build_048_the_release_carries_both_packages_with_checksums_and_an_attestation() {
     let gh = fs::read_to_string(root().join(".github/workflows/build.yml")).unwrap();
     assert!(gh.contains(r#"sh scripts/extension-pack.sh --out release --label "$LABEL""#), "the Linux job does not pack the extension");
-    assert!(gh.contains(r#"for f in "$ASSET" "$GUIDE" "$PDF" "$KEYMAP" "$EXT_CHROMIUM" "$EXT_FIREFOX"; do sha256sum"#), "the packages have no checked .sha256 file");
+    assert!(gh.contains(r#"for f in "$ASSET" "$GUIDE" "$PDF" "$KEYMAP" "$GUIDE_SITE" "$EXT_CHROMIUM" "$EXT_FIREFOX"; do sha256sum"#), "the packages have no checked .sha256 file");
     assert!(gh.contains(r#"echo "extchromium=shale-web-clipper-${LABEL}-chromium.zip" >> "$GITHUB_OUTPUT""#));
     assert!(gh.contains(r#"echo "extfirefox=shale-web-clipper-${LABEL}-firefox.zip" >> "$GITHUB_OUTPUT""#));
-    assert!(gh.contains("outputs.keymap }} ${{ steps.files.outputs.extchromium }} ${{ steps.files.outputs.extfirefox }}"), "the release job does not check the files");
-    assert!(gh.contains(r#"test "$(ls | wc -l)" = 16"#), "the release holds sixteen files");
+    assert!(gh.contains("outputs.guidesite }} ${{ steps.files.outputs.extchromium }} ${{ steps.files.outputs.extfirefox }}"), "the release job does not check the files");
+    assert!(gh.contains(r#"test "$(ls | wc -l)" = 18"#), "the release holds eighteen files");
     for f in ["extchromium", "extfirefox"] {
         assert!(gh.contains(&format!("release/${{{{ steps.files.outputs.{f} }}}}\n")) && gh.contains(&format!("release/${{{{ steps.files.outputs.{f} }}}}.sha256\n")), "{f} is not attested");
     }
