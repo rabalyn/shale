@@ -95,10 +95,11 @@ pub fn import_folder_name(stem: &str, taken: impl Fn(&str) -> bool) -> String {
 
 /// The words pandoc is started with (IMP-035): the Word file, the filter, where its folder will be
 /// (`media` is the vault path of the import folder, with `/`), and the note to write. It runs in the
-/// folder the pictures go to, so `--extract-media=.` puts them in `media/` there.
+/// folder the pictures go to, so `--extract-media=.` puts them in `media/` there. `--sandbox`: the reader
+/// reads only the file it is given, and nothing a Word file names (IMP-035).
 pub fn args(docx: &Path, filter: &Path, media: &str, out: &Path) -> Vec<OsString> {
     let mut a: Vec<OsString> = vec![docx.into()];
-    a.extend(["-f", "docx", "-t", "gfm", "--wrap=preserve", "--extract-media=.", "-M"].map(OsString::from));
+    a.extend(["-f", "docx", "-t", "gfm", "--wrap=preserve", "--extract-media=.", "--sandbox", "-M"].map(OsString::from));
     a.push(format!("shale-media={media}").into());
     let mut f = OsString::from("--lua-filter=");
     f.push(filter);

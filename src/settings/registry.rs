@@ -126,6 +126,7 @@ pub const ENTRIES: &[Entry] = &[
     e("publishing.branch", Publishing, "Branch to publish to", &[], "git main pages"),
     e("publishing.site_address", Publishing, "Address of the site (optional)", &[], "sitemap robots url public domain base"),
     e("publishing.web_images", Publishing, "Include images from the web", &[], "download pictures http https remote links site"),
+    e("publishing.outside_media", Publishing, "Include files from outside the vault", &[], "library file address media site public copy"),
     e("publishing.publish", Publishing, "Publish", &[], "push snapshot site hugo job cancel"),
     e("publishing.last", Publishing, "Who published last", &[], "device time target check remote lfs"),
     e("calendar.accounts", Calendar, "Calendars", &["calendars"], "caldav ics local accounts add"),

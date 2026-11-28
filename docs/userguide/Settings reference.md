@@ -454,6 +454,7 @@ Shale itself writes `created` and `modified` (full ISO 8601 times) into every Ma
 | `publish.private_types` | empty (`email`, `event`, `post`, `person` notes stay out of "all notes" unless named here) | Settings → Publishing, "Also publish" |
 | `publish.site_address` | empty (the public address of the built site, for the `sitemap.xml`, the `robots.txt` and links below a path; only `http://` or `https://`, no password) | Settings → Publishing, "Address of the site" |
 | `publish.web_images` | off (on: the images from the web, `![alt](https://…)`, that published notes show are downloaded and published with the site; one that cannot be had stays a link and is a warning of the build) | Settings → Publishing, "Include images from the web" |
+| `publish.outside_media` | off (on: the pictures, sounds and videos from outside the vault, a library link `@Name/…` or a `file://` address, that published notes show are copied into the site and so made public; off: the page shows the file's name and the build has a warning) | Settings → Publishing, "Include files from outside the vault" |
 | `publish.url`, `publish.branch` | empty (the repository the site is pushed to, and its branch, `main` when empty; an address with a password is not kept) | Settings → Publishing, "Address of the publish repository" and "Branch" |
 
 Settings → Sync starts with **Turn on sync…** ([[Turn on sync]]), which sets up the history, a folder another app syncs, or a git server; the

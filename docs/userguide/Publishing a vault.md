@@ -52,9 +52,14 @@ Changing a rule changes no note. Shale reads the rules and your notes and never 
 - A picture, sound, video, PDF or other file is written only when a published note embeds or links it.
 - Never written: files and folders that start with a dot (`.shale`, `.trash`), conflict copies (`Name (conflict
   2026-11-20 1005).md`), temporary files, and mail originals (`.eml`, `.ics`).
-- A media file outside the vault (`![[@Videos/clip.mp4]]` or a `file://` link, [[Sounds and videos]]) is copied when
-  it is found on this computer. When it is not, the page shows the file's name instead and the command prints a
-  warning.
+- A media file outside the vault (`![[@Videos/clip.mp4]]` or a `file://` link, [[Sounds and videos]]) is copied only
+  when **Settings → Publishing → Include files from outside the vault** is ticked (off by default: copying makes the
+  file public) and the file is found on this computer. Otherwise, and when it is not found, the page shows the file's
+  name instead and the build has a warning.
+- A web page of the vault (`.html`) and a picture (`.svg`) that carries a script are not copied; the link is its text and
+  the build has a warning. A link whose address is not a web, mail, phone or site address (`javascript:` and the like)
+  is its text as well, and every page tells the browser to run no script of the note and to load nothing from another
+  site but pictures.
 
 # What a page looks like
 

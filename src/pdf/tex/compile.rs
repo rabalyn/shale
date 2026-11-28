@@ -2,6 +2,7 @@
 //! shell, with a timeout per run, as often as the log asks for (like `latexmk`, at most
 //! [`MAX_RUNS`] runs of LuaLaTeX), and with the log turned into readable errors.
 
+use super::confine;
 use super::engine::Engine;
 use super::fonts::{self, FontOverride};
 use super::proc::{self, Ending};
@@ -415,11 +416,17 @@ fn compile_in(engine: &Engine, work: &WorkDir, main_tex: &str, opts: &Options) -
     }
     let inputs = tex_inputs(&opts.tex_inputs).map_err(|e| fail(e, vec![], String::new()))?;
     let stem = &main_tex[..main_tex.len() - 4];
+    // a private font cache and temporary folder, and the sandbox of the system where it has one (SEC-037)
+    let prepared = confine::setup(engine, work.path(), &opts.tex_inputs, opts.cancel.as_deref()).map_err(|e| fail(format!("the work folder could not be prepared ({e})"), vec![], String::new()))?;
     let base = |program: &str| {
         let mut c = engine.command(program);
         c.current_dir(work.path()).env("TEXINPUTS", &inputs).env("BIBINPUTS", &inputs);
         // a document writes only into its own folder (and not into a parent or a dot file)
         c.env("openout_any", "p");
+        c.envs(prepared.env.iter().map(|(k, v)| (k, v)));
+        if let Some(policy) = &prepared.policy {
+            crate::sandbox::confine(&mut c, policy);
+        }
         c
     };
     for bib in &opts.bib_files {
@@ -480,6 +487,10 @@ fn compile_in(engine: &Engine, work: &WorkDir, main_tex: &str, opts: &Options) -
             let h = hash_of(&bcf);
             if bcf_seen != Some(h) {
                 bcf_seen = Some(h);
+                // biber reads the files of the control file only from the folders it is given, and fetches none from the web (SEC-037)
+                if let Some(name) = confine::unsafe_datasource(&bcf) {
+                    return Err(fail(format!("the bibliography {name:?} cannot be used: only files of the template and bibliography folders are read"), vec![], String::new()));
+                }
                 step(opts, "biber");
                 let mut cmd = base("biber");
                 cmd.arg(stem);

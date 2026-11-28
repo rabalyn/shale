@@ -53,6 +53,13 @@ impl ShaleApp {
                 .on_hover_text("Downloads the images that the published notes link from the web and puts them into the site. Off: they stay links.")
                 .changed()
         });
+        changed |= anchor(ui, "publishing.outside_media", |ui| {
+            crate::clickable::pointer(ui.checkbox(&mut self.vdata.settings.publish.outside_media, "Include files from outside the vault"))
+                .on_hover_text(
+                    "Copies the pictures, sounds and videos of a library link (@Name/…) or a file address that a published note shows into the site, which makes them public. Off: they are a placeholder and a warning in the summary.",
+                )
+                .changed()
+        });
         self.publishing_run_ui(ui);
         theme::hint(
             ui,

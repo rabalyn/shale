@@ -279,7 +279,9 @@ fn site_048_the_pages_have_the_search_box_for_pagefind_and_only_the_notes_are_in
     let (public, _) = build(&f);
     let plan = html(&public, "plan");
     assert!(plan.contains("<div class=\"search\" id=\"search\" role=\"search\">"), "{plan}");
-    assert!(plan.contains("src=\"/pagefind/pagefind-ui.js\"") && plan.contains("href=\"/pagefind/pagefind-ui.css\"") && plan.contains("new PagefindUI({ element: \"#search\""));
+    // (the start of the search box is a file of the site, not a script in the page, SEC-039)
+    assert!(plan.contains("src=\"/pagefind/pagefind-ui.js\"") && plan.contains("href=\"/pagefind/pagefind-ui.css\"") && plan.contains("src=\"/shale-search.js\"") && !plan.contains("<script>"));
+    assert!(std::fs::read_to_string(public.join("shale-search.js")).unwrap().contains("new PagefindUI({ element: \"#search\""));
     // Pagefind indexes what is inside `data-pagefind-body`: the note, not the search box, the header or the backlinks
     assert_eq!(plan.matches("data-pagefind-body").count(), 1);
     let body = plan.split("data-pagefind-body").nth(1).unwrap().split("</article>").next().unwrap();
@@ -330,4 +332,28 @@ fn site_001_the_hello_world_page_is_the_index_of_a_site_without_a_note() {
     assert!(index.contains("Hello from Shale") && index.contains("This page was published with Shale.") && index.contains("No notes are chosen for publishing yet."), "{index}");
     assert!(index.contains("open Settings → Publishing in Shale") && index.contains(&format!("href=\"{}\"", super::plan::HELLO_GUIDE)), "{index}");
     assert!(!index.contains("Plan") && !index.contains("Folders") && !index.contains("Recently changed"), "{index}");
+}
+
+// spec: SEC-039, SITE-047
+#[test]
+fn sec_039_a_link_or_picture_of_another_scheme_is_its_text_and_every_page_carries_a_content_security_policy() {
+    if !hugo_here() {
+        return;
+    }
+    // (the exporter writes a link that is no note and no file of the vault as its text; the addresses with `://` pass it, and the render hooks are the second check)
+    let plan_text = "[js](javascript://%0aalert(1)) [mixed](JAVASCRIPT://example.org/%0Aalert(2)) [tab](java&#9;script://x/%0Aalert(3)) [data](data://text/html;base64,AAAA) [vb](vbscript://x) [ok](https://example.org/a) [mail](mailto:a@b.c) [rel](/plan/) [anchor](#x)\n\n![img](javascript://%0aalert(4)) ![web](https://example.org/p.png)\n";
+    let f = Fixture::with("hugo-schemes", "\"all_notes\": true", &[("index.md", "Home.\n"), ("Plan.md", plan_text)]);
+    let (public, _) = build(&f);
+    let plan = html(&public, "plan");
+    let lower = plan.to_lowercase();
+    assert!(!lower.contains("javascript") && !lower.contains("vbscript") && !lower.contains("data://") && !lower.contains("java\tscript"), "{plan}");
+    for kept in ["href=\"https://example.org/a\"", "href=\"mailto:a@b.c\"", "href=\"#x\"", "src=\"https://example.org/p.png\""] {
+        assert!(plan.contains(kept), "{kept} is missing: {plan}");
+    }
+    assert!(plan.contains("js "), "the text of a refused link stays: {plan}");
+    // the policy: no script of the page, none from another site
+    for page in [plan, std::fs::read_to_string(public.join("index.html")).unwrap()] {
+        assert!(page.contains("http-equiv=\"Content-Security-Policy\"") && page.contains("script-src 'self'") && !page.contains("script-src 'unsafe-inline'"), "{page}");
+        assert!(!page.contains("<script>"), "no inline script is left in the theme");
+    }
 }

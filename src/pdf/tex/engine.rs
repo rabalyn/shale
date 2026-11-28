@@ -76,6 +76,9 @@ pub struct Engine {
     pub kernel: String,
     /// The TeX Live packages (of `assets/tex/packages.txt`) whose files it lacks.
     pub missing: Vec<String>,
+    /// Whether the compile runs the programs in the sandbox of the system where there is one (SEC-037). Off in
+    /// a test build unless a test turns it on: the stand-ins of the tests keep their notes outside the work folder.
+    pub confine: bool,
     /// Tests: the programs run through this command (the TeX of the container, `tex-env.sh exec`).
     #[cfg(test)]
     pub wrapper: Vec<String>,
@@ -89,6 +92,7 @@ impl Engine {
             bin_dir,
             kernel: String::new(),
             missing: vec![],
+            confine: !cfg!(test),
             #[cfg(test)]
             wrapper: vec![],
         }
