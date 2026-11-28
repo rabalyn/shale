@@ -260,6 +260,10 @@ const DESCRIPTIONS: &[(&str, &str)] = &[
     ("notifications.sounds.mail.sound", "none, chime (Shale's own) or file (the file of sound_file). Played once for each notification that is shown, never more than once in 3 seconds."),
     ("notifications.sounds.mail.sound_file", "The audio file that plays when sound is file (mp3, ogg, opus, m4a, aac, wav or flac). Without it the chime plays."),
     ("notifications.sounds.mail.volume", "How loud the sound is, 0.0 to 1.0."),
+    ("notifications.sounds.chat", "The sound that plays with a notification of a chat message."),
+    ("notifications.sounds.chat.sound", "none, chime (Shale's own) or file (the file of sound_file). Played once for each notification that is shown, never more than once in 3 seconds."),
+    ("notifications.sounds.chat.sound_file", "The audio file that plays when sound is file (mp3, ogg, opus, m4a, aac, wav or flac). Without it the chime plays."),
+    ("notifications.sounds.chat.volume", "How loud the sound is, 0.0 to 1.0."),
     ("notifications.dnd", "Do not disturb: notifications are only listed in the bell, with no banner and no sound, and the bell shows a mark. The focus timer's own sounds are not touched."),
     ("notifications.dnd.manual", "true: do not disturb is on now, whatever the time (the box in the bell's list, Settings and the command global.notify_dnd)."),
     ("notifications.dnd.schedule", "true: do not disturb is on every day from `from` to `to`, local time."),
@@ -278,6 +282,9 @@ const DESCRIPTIONS: &[(&str, &str)] = &[
     ("notifications.mail", "New unread mail in the folders chosen per account (mail_accounts[].notify_folders; the Inbox by default)."),
     ("notifications.mail.enabled", "Notify about new unread mail (true) or not (false). It works without the Mail tab: the sync every mail_sync_minutes finds the mail."),
     ("notifications.mail.min_minutes", "The least time between two notifications about mail, in minutes (0 to 1440). Mail that comes in sooner is held and becomes one notification per folder; 0 notifies every time."),
+    ("notifications.chat", "New messages of the rooms of your chat accounts that open in a tab (a muted room and a room set to mentions only follow their setting; never the text of a message)."),
+    ("notifications.chat.enabled", "Notify about new chat messages (true) or not (false)."),
+    ("notifications.chat.min_minutes", "The least time between two notifications about chat, in minutes (0 to 1440). Messages that come in sooner are held and become one notification per room; 0 notifies every time."),
     ("keybindings", "Keys you changed: the id of an action and its keys. An empty list unbinds the action; an action not listed keeps its default."),
     ("keybindings.*", "The keys of this action, such as [\"Ctrl+Shift+P\"]; an empty list leaves the action without a key."),
 ];
@@ -511,7 +518,7 @@ mod tests {
             notifications: crate::notify::NotifyConfig {
                 sounds: {
                     let with = |f: &str| crate::notify::SourceSound { sound_file: Some(f.into()), ..Default::default() };
-                    crate::notify::NotifySounds { tasks: with("/s/a.wav"), calendar: with("/s/b.wav"), feeds: with("/s/c.wav"), mail: with("/s/d.wav") }
+                    crate::notify::NotifySounds { tasks: with("/s/a.wav"), calendar: with("/s/b.wav"), feeds: with("/s/c.wav"), mail: with("/s/d.wav"), chat: with("/s/e.wav") }
                 },
                 ..Default::default()
             },

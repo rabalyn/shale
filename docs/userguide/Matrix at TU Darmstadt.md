@@ -63,7 +63,7 @@ means something is wrong: check that the device is verified and the key backup i
 # Look around
 
 Spaces and their rooms, direct messages, a thread (it opens beside the room), a picture, a file (**Download**,
-then **Save to…**). **Filter rooms** narrows the list. See [[Chat]].
+then **Save to…**). **Filter rooms** narrows the list. A room you muted (in Element) shows a crossed-out speaker and no count; a room set to mentions and keywords only counts just the messages that name you, shown as `@1`. See [[Chat]].
 
 # Archive a room
 

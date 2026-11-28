@@ -309,6 +309,9 @@ Settings → Notifications is the table `[notifications]` in the settings file: 
 | `notifications.mail` | the group of the two keys below | Settings → Notifications, "New mail" |
 | `notifications.mail.enabled` | `true` | Settings → Notifications, the box of "New mail" |
 | `notifications.mail.min_minutes` | `15` (0 to 1440) | Settings → Notifications, "at most every N minutes" |
+| `notifications.chat` | the group of the two keys below | Settings → Notifications, "Chat messages" |
+| `notifications.chat.enabled` | `true` | Settings → Notifications, the box of "Chat messages" |
+| `notifications.chat.min_minutes` | `5` (0 to 1440) | Settings → Notifications, "at most every N minutes" |
 | `notifications.system` | `background` (`off`; `background` = only while Shale's window does not have the focus; `always`) | Settings → Notifications → System notifications |
 | `notifications.sounds.tasks` | the group of the three keys below | Settings → Notifications → Sounds, "Tasks due" |
 | `notifications.sounds.tasks.sound` | `none` (`none`, `chime` or `file`) | the list of "Tasks due" |
@@ -326,6 +329,10 @@ Settings → Notifications is the table `[notifications]` in the settings file: 
 | `notifications.sounds.mail.sound` | `none` (`none`, `chime` or `file`) | the list of "New mail" |
 | `notifications.sounds.mail.sound_file` | none (the audio file of `file`; without it the chime plays) | Browse… of "New mail" |
 | `notifications.sounds.mail.volume` | `0.6` (0.0 to 1.0) | the slider of "New mail" |
+| `notifications.sounds.chat` | the group of the three keys below | Settings → Notifications → Sounds, "Chat messages" |
+| `notifications.sounds.chat.sound` | `none` (`none`, `chime` or `file`) | the list of "Chat messages" |
+| `notifications.sounds.chat.sound_file` | none (the audio file of `file`; without it the chime plays) | Browse… of "Chat messages" |
+| `notifications.sounds.chat.volume` | `0.6` (0.0 to 1.0) | the slider of "Chat messages" |
 | `notifications.dnd` | the group of the five keys below | Settings → Notifications → Do not disturb |
 | `notifications.dnd.manual` | `false` | the box "Do not disturb now", the box in the bell's list, Ctrl+Shift+A |
 | `notifications.dnd.schedule` | `false` | the box "Do not disturb every day from" |

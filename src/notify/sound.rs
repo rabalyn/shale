@@ -59,11 +59,12 @@ pub struct NotifySounds {
     pub calendar: SourceSound,
     pub feeds: SourceSound,
     pub mail: SourceSound,
+    pub chat: SourceSound,
 }
 
 impl Default for NotifySounds {
     fn default() -> Self {
-        NotifySounds { tasks: SourceSound::default(), calendar: SourceSound::new(SoundChoice::Chime), feeds: SourceSound::default(), mail: SourceSound::default() }
+        NotifySounds { tasks: SourceSound::default(), calendar: SourceSound::new(SoundChoice::Chime), feeds: SourceSound::default(), mail: SourceSound::default(), chat: SourceSound::default() }
     }
 }
 
@@ -116,6 +117,7 @@ impl Source {
             Source::Calendar => Some(&sounds.calendar),
             Source::Feeds => Some(&sounds.feeds),
             Source::Mail => Some(&sounds.mail),
+            Source::Chat => Some(&sounds.chat),
             Source::Timer => None,
         }
     }

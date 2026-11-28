@@ -581,6 +581,42 @@ fn matrix_env_chat_bob_syncs_the_seeded_rooms_and_the_space_with_its_two_childre
     signed.sign_out(&bob.id);
 }
 
+// spec: CHAT-170, CHAT-171, CHAT-175
+#[test]
+#[ignore = "needs the Matrix test stack on the homelab (src/matrix/env_tests.rs)"]
+fn matrix_env_chat_alice_reads_the_notification_modes_of_the_seeded_rooms() {
+    use crate::chat::notify::{badge, NotifyMode};
+    let Some(stack) = Stack::up() else { return };
+    let Some(seed) = seed_manifest() else { return };
+    let dir = TestDir::new("matrix-env-chat-notify");
+    let mut signed = Signed::open(&dir);
+    let alice = stack.sign_in(&mut signed, &stack.env.alice, None, false);
+    signed.window.handle.send(Command::ChatStart { account: alice.id.clone() });
+    let mut w = Watch::default();
+    let (muted, mentions, group) = (seed_room(&seed, "notify_muted"), seed_room(&seed, "notify_mentions"), seed_room(&seed, "group"));
+    signed.watch(&mut w, "the seeded rooms and the connection", |w| w.syncing() && [&muted, &mentions, &group].iter().all(|r| w.rooms.get(r).is_some()));
+
+    // the settings come from alice's push rules (set by `seed-notify`), the default of an encrypted group is "all messages"
+    let r = |id: &str| w.rooms.get(id).unwrap_or_else(|| panic!("room {id} is in the list")).clone();
+    let (m, n, g) = (r(&muted), r(&mentions), r(&group));
+    assert_eq!((m.name.as_str(), m.notify), ("Seed: Muted", NotifyMode::Mute), "{m:?}");
+    assert_eq!((n.name.as_str(), n.notify), ("Seed: Mentions only", NotifyMode::Mentions), "{n:?}");
+    assert_eq!(g.notify, NotifyMode::All, "a room with no rule of its own has the default of its kind: {g:?}");
+    // a muted room counts nothing, whatever the device found unread in it, and adds nothing to its group or the account
+    assert!(badge(&m).is_empty(), "{m:?}");
+    let tree = w.rooms.tree("");
+    let rooms_group = tree.iter().find(|t| t.rooms.contains(&muted)).expect("the muted room is in a group");
+    let others = rooms_group.rooms.iter().filter(|id| **id != muted).fold(crate::chat::notify::Badge::default(), |b, id| b.add(badge(&r(id))));
+    assert_eq!(rooms_group.badge, others, "the group counts the rooms that are not muted");
+    // mentions only: nothing but the mentions count (this device is new and cannot read the seeded messages, so it cannot
+    // find the mention in them either: the highlight of a readable mention is the unit tests' `notify.rs`)
+    let b = badge(&n);
+    assert_eq!((b.count, b.mentions), (n.mentions, n.mentions), "{n:?}");
+    assert!(n.mentions <= 1, "{n:?}");
+    assert!(w.errors.is_empty(), "{:?}", w.errors);
+    signed.sign_out(&alice.id);
+}
+
 // spec: CHAT-150, CHAT-011, CHAT-154
 #[test]
 #[ignore = "needs the Matrix test stack on the homelab (src/matrix/env_tests.rs)"]

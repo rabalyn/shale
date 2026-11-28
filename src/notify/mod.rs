@@ -16,6 +16,9 @@
 pub(crate) mod calendar;
 #[cfg(test)]
 mod calendar_tests;
+pub(crate) mod chat;
+#[cfg(test)]
+mod chat_tests;
 pub(crate) mod feeds;
 #[cfg(test)]
 mod feeds_tests;
@@ -67,11 +70,13 @@ pub enum Source {
     /// the end of a phase of the focus timer (FOCUS-016)
     Timer,
     Mail,
+    /// a new message of a Matrix room (CHAT-176)
+    Chat,
 }
 
 impl Source {
     /// Every source, in the order of the Settings tab.
-    pub const ALL: [Source; 5] = [Source::Tasks, Source::Calendar, Source::Feeds, Source::Mail, Source::Timer];
+    pub const ALL: [Source; 6] = [Source::Tasks, Source::Calendar, Source::Feeds, Source::Mail, Source::Chat, Source::Timer];
 
     /// The name shown to the person.
     pub fn label(self) -> &'static str {
@@ -81,6 +86,7 @@ impl Source {
             Source::Feeds => "Feeds",
             Source::Timer => "Focus timer",
             Source::Mail => "New mail",
+            Source::Chat => "Chat messages",
         }
     }
 
@@ -92,6 +98,7 @@ impl Source {
             Source::Feeds => "new posts",
             Source::Timer => "phase ends",
             Source::Mail => "new mails",
+            Source::Chat => "new messages",
         }
     }
 
@@ -103,6 +110,10 @@ impl Source {
             Source::Feeds => feeds::bundle_target(&items[0].target),
             Source::Mail => match items.first().map(|i| &i.target) {
                 Some(Target::Mail { account, folder, .. } | Target::MailFolder { account, folder }) => Target::MailFolder { account: account.clone(), folder: folder.clone() },
+                _ => Target::Tasks,
+            },
+            Source::Chat => match items.first().map(|i| &i.target) {
+                Some(Target::Chat { account, room, .. }) => Target::Chat { account: account.clone(), room: room.clone(), event: None, thread: None },
                 _ => Target::Tasks,
             },
             Source::Timer => Target::Timer,
@@ -117,6 +128,7 @@ impl Source {
             Source::Feeds => cfg.feeds,
             Source::Timer => cfg.timer,
             Source::Mail => cfg.mail,
+            Source::Chat => cfg.chat,
         }
     }
 }
@@ -154,6 +166,7 @@ pub struct NotifyConfig {
     pub feeds: SourcePolicy,
     pub timer: SourcePolicy,
     pub mail: SourcePolicy,
+    pub chat: SourcePolicy,
     pub sounds: NotifySounds,
     pub dnd: DndConfig,
     /// When the operating system is told too (NOTIF-151).
@@ -167,6 +180,7 @@ impl Default for NotifyConfig {
             calendar: SourcePolicy::on(0),
             feeds: SourcePolicy::on(60),
             mail: SourcePolicy::on(15),
+            chat: SourcePolicy::on(5),
             timer: SourcePolicy::on(0),
             sounds: NotifySounds::default(),
             dnd: DndConfig::default(),
@@ -215,6 +229,8 @@ pub enum Target {
     Mail { account: String, folder: String, message: i64 },
     /// the folder of a bundle of mails
     MailFolder { account: String, folder: String },
+    /// a room of a chat account; with `event` the message (and its thread's root) the room opens scrolled to (CHAT-419)
+    Chat { account: String, room: String, event: Option<String>, thread: Option<String> },
 }
 
 /// What a source hands to the bus.
@@ -594,6 +610,8 @@ fn showing(app: &ShaleApp, inc: &Incoming) -> bool {
         // the Feeds tab of that feed in the active tab shows its new posts (NOTIF-044)
         (Target::Feed { account, feed } | Target::FeedPost { account, feed, .. }, View::Social(Some(f))) => f.account == *account && f.feed == *feed,
         (Target::Mail { account, folder, .. } | Target::MailFolder { account, folder }, View::Mail) => app.mail.shows_folder(account, folder),
+        // the room in the active chat tab shows its new messages (CHAT-176)
+        (Target::Chat { account, room, .. }, View::Chat(Some(c))) => c.account == *account && c.room == *room,
         // the timer is never "showing" in a tab: the break overlay and the status bar item are no
         // reason to keep the end of a phase from being told (FOCUS-016)
         _ => false,
@@ -677,6 +695,7 @@ impl ShaleApp {
             ctx.request_repaint_after(sleep);
         }
         self.mail_notify_tick();
+        self.chat_notify_tick();
         if let Some(wait) = self.notify.tick() {
             ctx.request_repaint_after(wait);
         }
