@@ -315,3 +315,54 @@ fn a_history_that_was_never_made_holds_nothing_to_purge() {
     assert_eq!(run_ok(&repo, &env, &[red()], &Consent::No), Outcome::Clean);
     assert!(!repo.git_dir.unwrap().join("HEAD").exists(), "nothing was made for it");
 }
+
+const OTHER: &str = "Chat/ada-x/Dev/2026-11/Dev 2026-11-28.md";
+
+/// A note of another day with a reply that quotes the message (the link carries its block id).
+fn reply_note() -> String {
+    format!("{}\n> ↩ **Ben**: [[Dev 2026-11-27#^{}|The password is hunter2]]\n\nthanks ^m-0000000000000009\n", head(), crate::chat::archive::render::anchor(EVENT))
+}
+
+// spec: CHAT-444, CHAT-446
+#[test]
+fn the_quote_of_a_deleted_message_in_another_note_is_gone_from_the_note_and_from_every_object() {
+    let env = Env::new("purge-quote");
+    let vault = env.folder("vault");
+    let repo = history::locate(&env.git, &vault, &env.folder("data/history")).unwrap();
+    history::ensure(&repo).unwrap();
+    let snap = |p: &str| history::snapshot(&repo, &env.opts("laptop"), &Request::new(Reason::Save, vec![PathBuf::from(p)]), &TreeLock::default(), Duration::from_secs(5)).unwrap();
+    write(&vault, OTHER, head());
+    snap(OTHER);
+    write(&vault, OTHER, &reply_note());
+    snap(OTHER);
+    let red = Redaction { also: vec![OTHER.into()], files: vec![], ..red() };
+    scrub_tree(&vault, std::slice::from_ref(&red)).unwrap();
+    let now = read(&vault, OTHER);
+    assert!(!now.contains("hunter2") && now.contains("|message]]") && now.contains("thanks"), "{now}");
+    assert!(matches!(run_ok(&repo, &env, std::slice::from_ref(&red), &Consent::No), Outcome::Purged { commits: 1, pushed: false }));
+    assert!(!repo.run_for_test(&["cat-file", "--batch-all-objects", "--batch"]).contains("hunter2"));
+}
+
+// spec: CHAT-448
+#[test]
+fn an_interrupted_synced_rewrite_is_rolled_back_by_the_next_sync_and_asks_again() {
+    let d = devices("purge-crash");
+    let repo = a_repo(&d);
+    let remote_before = d.env.git(&d.remote, &["rev-parse", "main"]);
+    let local_before = d.env.git(&d.a, &["rev-parse", "HEAD"]);
+    let Outcome::NeedsConsent(a) = run_ok(&repo, &d.env, &[red()], &Consent::No) else { panic!("asks") };
+    // the program dies after the refs moved and the marker was committed, before the push
+    tests_crash::arm();
+    let e = run(&repo, &d.env.opts("a"), &TreeLock::default(), &[red()], &Consent::Given { tip: a.tip.clone().unwrap() }).unwrap_err();
+    assert_eq!(e, tests_crash::MESSAGE);
+    assert_ne!(d.env.git(&d.a, &["rev-parse", "HEAD"]), local_before, "a is left on the rewritten branch");
+    assert!(d.a.join(MARKER).exists());
+    // the next sync rolls it back before it does anything else, and pushes nothing of the rewrite
+    d.env.sync(&d.a);
+    assert_eq!(d.env.git(&d.a, &["rev-parse", "HEAD"]), local_before);
+    assert_eq!(d.env.git(&d.remote, &["rev-parse", "main"]), remote_before);
+    assert!(!d.a.join(MARKER).exists() && d.env.git(&d.a, &["status", "--porcelain"]).is_empty());
+    assert!(!recover(&repo).unwrap(), "nothing more to roll back");
+    // the deletion is still queued: the person is asked again before any push
+    assert!(matches!(run_ok(&repo, &d.env, &[red()], &Consent::No), Outcome::NeedsConsent(_)));
+}

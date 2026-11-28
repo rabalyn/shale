@@ -268,16 +268,19 @@ pub fn redact_block(io: &mut dyn NoteIo, rel: &Path, event_id: &str) -> io::Resu
     Ok(changed)
 }
 
-/// The text of a note with the message of `event_id` deleted (CHAT-440): its block is "Message deleted", it leaves the
-/// list of the messages that could not be read, and the quote of a reply to it in the same note forgets its text. None
+/// The text of a note with the message of `event_id` deleted (CHAT-440): its block (when the note has it) is "Message
+/// deleted", it leaves the list of the messages that could not be read, and the quote of a reply to it forgets its
+/// text, also in a note that has only the reply (CHAT-444). None
 /// when nothing changes. Pure: the same function rewrites the earlier versions of the note in the file history
 /// (CHAT-446).
 pub fn redact_text(text: &str, event_id: &str) -> Option<String> {
     let id = anchor(event_id);
     let doc = transcript::parse(text);
-    let old = doc.msgs.iter().find(|m| m.anchor == id)?;
-    let new = Msg { body: render::DELETED.into(), ..old.clone() };
-    let mut done = notes::replace_message(text, &new).unwrap_or_else(|| text.to_string());
+    let mut done = text.to_string();
+    if let Some(old) = doc.msgs.iter().find(|m| m.anchor == id) {
+        let new = Msg { body: render::DELETED.into(), ..old.clone() };
+        done = notes::replace_message(text, &new).unwrap_or(done);
+    }
     for reply in doc.msgs.iter().filter(|m| m.anchor != id) {
         if let Some(body) = forget_quote(&reply.body, &id) {
             done = notes::replace_message(&done, &Msg { body, ..reply.clone() }).unwrap_or(done);
@@ -595,6 +598,22 @@ mod tests {
         assert!(!t.contains("secret preview") && t.contains("|message]]"), "the quote forgets the text and keeps the link: {t}");
         let q = crate::gitsync::purge::pending(&NoteIo::purge_store(&v).unwrap());
         assert!(q[0].files.is_empty(), "the file is not removed from the history either: {q:?}");
+    }
+
+    // spec: CHAT-444
+    #[test]
+    fn a_reply_on_another_day_and_a_copy_saved_by_hand_lose_the_text_of_the_deleted_message_too() {
+        let (mut v, _d, entry, _note, pic, _file) = with_picture("chat-follow-purge-other-notes");
+        let id = anchor(&pic.event_id);
+        let head = "---\ntype: chat-archive\nnetwork: matrix\naccount: \"@ada:demo.test\"\nroom: \"Development\"\nroom-id: \"!dev:demo.test\"\ndate: 2026-11-21\n---\n\n# Dev\n\n#### 09:12 · ada:x\n\n*@ada:x*\n\n";
+        v.create_file(Path::new("Chat/Reply.md"), &format!("{head}> ↩ **Carla**: [[X#^{id}|secret preview]]\n\nthanks ^m-0000000000000009\n")).unwrap();
+        v.create_file(Path::new("Mine.md"), "no chat here\n").unwrap();
+        apply(&mut v, &entry, &[gone(&pic)]).unwrap();
+        let t = text(&v, Path::new("Chat/Reply.md"));
+        assert!(!t.contains("secret preview") && t.contains("|message]]") && t.contains("thanks"), "{t}");
+        assert_eq!(text(&v, Path::new("Mine.md")), "no chat here\n", "a note that does not hold the block id is not read as a chat");
+        let q = crate::gitsync::purge::pending(&NoteIo::purge_store(&v).unwrap());
+        assert_eq!(q[0].also, vec!["Chat/Reply.md".to_string()], "the history is purged of its old versions too");
     }
 
     // spec: CHAT-438, CHAT-406

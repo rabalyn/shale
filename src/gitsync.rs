@@ -367,6 +367,8 @@ pub fn sync(git: &Git, vault: &Path, opts: &Options, tree: &TreeLock) -> Result<
     let inspect = tracing::info_span!("flow.git_sync.inspect", peer = "git").entered();
     let mut branch = ensure_idle(git, vault)?;
     let ident = identity(git, vault)?;
+    // a purge of the synced history that was interrupted is rolled back first (CHAT-448)
+    purge::recover(&history::Repo { git: git.clone(), vault: vault.to_path_buf(), git_dir: None })?;
     drop(inspect);
     let mut report = Report::default();
 

@@ -30,7 +30,7 @@ use std::time::Duration;
 pub const MARKER: &str = ".shale/rewrites.json";
 
 /// What no purge can reach (CHAT-450): said in the question before a rewrite, in the settings and in the user guide.
-pub const LIMITS: &str = "Not reached: the git server's own copies until it collects them, clones and forks of others, devices that are offline or run no Shale, Syncthing or Nextcloud file versions, backups of the computer and of the server, sites and exports already published, other chat clients, and the Matrix server itself.";
+pub const LIMITS: &str = "Not reached: annotated tags and stashes of the repository (they are not rewritten), the git server's own copies until it collects them, clones and forks of others, devices that are offline or run no Shale, Syncthing or Nextcloud file versions, backups of the computer and of the server, sites and exports already published, other chat clients, and the Matrix server itself.";
 
 /// The sentence that turns the purge of the synced history on (CHAT-448), typed as the consent of mail is (CHAT-400).
 pub const PHRASE: &str = "I agree to rewrite the synced history";
@@ -519,6 +519,9 @@ pub fn run(repo: &Repo, opts: &Options, tree: &TreeLock, reds: &[Redaction], con
     }
     let Some(_tree) = tree.hold_for(Duration::from_secs(60)) else { return Err("the vault's files are in use".into()) };
     let branch = if repo.git_dir.is_none() { ensure_idle(&repo.git, &repo.vault)? } else { String::new() };
+    if repo.git_dir.is_none() {
+        recover(repo)?;
+    }
     let a = assess(repo, reds)?;
     if a.commits == 0 {
         return Ok(Outcome::Clean);
@@ -537,7 +540,17 @@ fn synced(repo: &Repo, opts: &Options, reds: &[Redaction], branch: &str, tip: &s
     if !repo.run(&os(&["merge-base", "--is-ancestor", tip, "HEAD"]))?.ok {
         return Err("this device has not taken in what the remote has yet; sync first, then purge again".into());
     }
-    let rewritten = rewrite(repo, reds)?;
+    // a note of the refs as they are, on disk before anything moves: a crash is rolled back by `recover` (CHAT-448)
+    let file = recovery_file(repo)?;
+    let note = Recovery { refs: commit_refs(repo)? };
+    crate::fsutil::write_atomic(&file, &serde_json::to_vec(&note).map_err(|e| e.to_string())?).map_err(|e| format!("could not write {}: {e}", file.display()))?;
+    let rewritten = match rewrite(repo, reds) {
+        Ok(r) => r,
+        Err(e) => {
+            let _ = recover(repo);
+            return Err(e);
+        }
+    };
     let marker = repo.vault.join(MARKER);
     let before = crate::fsutil::read(&marker).ok();
     let id = crate::mail::compose::random_hex(8);
@@ -556,6 +569,10 @@ fn synced(repo: &Repo, opts: &Options, reds: &[Redaction], branch: &str, tip: &s
         let msg = opts.message("Removed deleted chat messages from the history", super::history::Reason::Sync);
         c.extend(os(&["-c", "commit.gpgsign=false", "commit", "--quiet", "--no-verify", "-m", &msg, "--only", "--", &spec]));
         repo.ok(&c)?;
+        #[cfg(test)]
+        if tests_crash::take() {
+            return Err(tests_crash::MESSAGE.into());
+        }
         let lease = format!("--force-with-lease=refs/heads/{branch}:{tip}");
         let spec = format!("refs/heads/{branch}:refs/heads/{branch}");
         let push = repo.run(&os(&["push", "--quiet", &lease, REMOTE, &spec]))?;
@@ -565,8 +582,13 @@ fn synced(repo: &Repo, opts: &Options, reds: &[Redaction], branch: &str, tip: &s
             Err(format!("git push: {}", push.stderr))
         }
     })();
+    #[cfg(test)]
+    if attempt.as_ref().is_err_and(|e| e == tests_crash::MESSAGE) {
+        return Err(tests_crash::MESSAGE.into()); // the process "died": nothing is cleaned up
+    }
     if let Err(e) = attempt {
         let _ = restore(repo, &rewritten);
+        let _ = std::fs::remove_file(&file);
         match before {
             Some(b) => {
                 let _ = crate::fsutil::write_atomic(&marker, &b);
@@ -578,8 +600,52 @@ fn synced(repo: &Repo, opts: &Options, reds: &[Redaction], branch: &str, tip: &s
         return Err(format!("{e} (nothing was changed: the history is as it was; the remote is as it is)"));
     }
     let _ = repo.run(&os(&["config", "--add", APPLIED, &id]));
+    let _ = std::fs::remove_file(&file);
     collect(repo)?;
     Ok(rewritten.commits)
+}
+
+/// The refs before a synced rewrite, kept in the git directory until the rewrite is done or undone.
+#[derive(Default, Serialize, Deserialize)]
+struct Recovery {
+    refs: Vec<(String, String)>,
+}
+
+fn recovery_file(repo: &Repo) -> Result<PathBuf, String> {
+    Ok(PathBuf::from(repo.ok(&os(&["rev-parse", "--absolute-git-dir"]))?.text()).join("shale-purge-recovery.json"))
+}
+
+/// A synced rewrite that was interrupted (the program ended after the refs moved and before the push was settled) is
+/// rolled back: the refs go back to what they were, the marker file is put as the branch has it. Nothing is pushed;
+/// the deletions are still queued, so the person is asked again before any push. If the push had gone through, the
+/// next sync finds the marker on the remote and takes the rewrite in like any other device. True when it rolled back.
+pub fn recover(repo: &Repo) -> Result<bool, String> {
+    let file = recovery_file(repo)?;
+    let Ok(bytes) = std::fs::read(&file) else { return Ok(false) };
+    let note: Recovery = serde_json::from_slice(&bytes).unwrap_or_default();
+    restore(repo, &Rewritten { old_refs: note.refs, commits: 0 })?;
+    let at_head = repo.run(&os(&["cat-file", "-e", &format!("HEAD:{MARKER}")]))?.ok;
+    if at_head {
+        repo.ok(&os(&["checkout", "--quiet", "HEAD", "--", MARKER]))?;
+    } else {
+        let _ = std::fs::remove_file(repo.vault.join(MARKER));
+    }
+    let _ = std::fs::remove_file(&file);
+    Ok(true)
+}
+
+/// Tests: make a synced rewrite end as if the program had died after the commit of the marker.
+#[cfg(test)]
+pub(crate) mod tests_crash {
+    use std::cell::Cell;
+    pub const MESSAGE: &str = "the test's crash";
+    thread_local!(static CRASH: Cell<bool> = const { Cell::new(false) });
+    pub fn arm() {
+        CRASH.with(|c| c.set(true));
+    }
+    pub fn take() -> bool {
+        CRASH.with(|c| c.replace(false))
+    }
 }
 
 fn now_secs() -> i64 {

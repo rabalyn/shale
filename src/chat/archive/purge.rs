@@ -44,11 +44,32 @@ pub fn after_deletion(io: &mut dyn NoteIo, rel: &Path, event_id: &str, old_body:
         }
     }
     let mut also: Vec<String> = vec![];
+    note(scrub_other_notes(io, &root, rel, event_id, &mut also));
     note(scrub_trash(&root, rel, event_id, &mut files, &mut also));
     io.forget_undo(rel);
     io.forget_text(&texts_of(old_body));
     let queued = io.purge_store().and_then(|dir| purge::queue(&dir, Redaction { note: crate::vault::rel_to_string(rel), event_id: event_id.to_string(), also, files }));
     note(queued);
+    failure.map_or(Ok(()), Err)
+}
+
+/// Every other note that holds the block id of the message (a reply on another day quotes it with a link, a note
+/// saved by hand has the message itself) loses the text the same way; the history is purged of them too.
+fn scrub_other_notes(io: &mut dyn NoteIo, root: &Path, rel: &Path, event_id: &str, also: &mut Vec<String>) -> io::Result<()> {
+    let key = format!("^{}", anchor(event_id));
+    let mut notes = vec![];
+    holding::notes_below(root, Path::new(""), &mut notes);
+    let mut failure = None;
+    for n in notes.iter().filter(|n| n.as_path() != rel) {
+        let text = io.open_text(n).map(String::from).or_else(|| crate::fsutil::read_to_string(root.join(n)).ok());
+        if !text.is_some_and(|t| t.contains(&key)) {
+            continue;
+        }
+        if let Err(e) = io.edit(n, &|t: &str| super::follow::redact_text(t, event_id)) {
+            failure.get_or_insert(e);
+        }
+        also.push(crate::vault::rel_to_string(n));
+    }
     failure.map_or(Ok(()), Err)
 }
 
