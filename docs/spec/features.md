@@ -10,7 +10,7 @@ are deliberately not specced beyond their guarantees; their tests check the deta
 
 | ID | Rule | Status | Code | Test |
 |---|---|---|---|---|
-| TASK-001 | A task is a list item `- [ ]`, `* [ ]`, `+ [ ]` or `N. [ ]` (done: `[x]`), outside code blocks. | IS NOW | `markdown::parse_task_line`, `find_tasks` | `markdown.rs::tasks_parse_and_toggle`, `markdown_tests.rs::task_001_found_tasks_point_at_their_checkbox_and_toggling_twice_restores_the_text` |
+| TASK-001 | A task is a list item `- [ ]`, `* [ ]`, `+ [ ]` or `N. [ ]`, outside code blocks, whose brackets hold a space (open), `x` or `X` (done) or a custom mark (TASK-006: one ASCII punctuation mark other than a bracket, open). Toggling a task twice gives back the line (`[X]` comes back as `[x]`), except that ticking a task with a custom mark adds the done stamp and unticking removes it (TASK-007). | IS NOW | `markdown::parse_task_line`, `find_tasks` | `markdown.rs::tasks_parse_and_toggle`, `markdown_tests.rs::task_001_found_tasks_point_at_their_checkbox_and_toggling_twice_restores_the_text` |
 | TASK-002 | A due date is `📅 YYYY-MM-DD` or `due:YYYY-MM-DD`. | IS NOW | `markdown.rs` | `markdown.rs::tasks_parse_and_toggle`, `panels.rs::due_is_stripped`, `panels.rs::today_looks_like_a_date` |
 | TASK-003 | The task list shows every task of the vault grouped by note; ticking writes `[x]` into the note (or its open buffer). | IS NOW | `panels.rs`, `Action::ToggleTask` | `vault.rs::tasks_across_vault`, `app.rs::task_toggle_and_drawing_embed` |
 | TASK-004 | The task list and the status-bar count are computed once per vault change, not every frame. | SHOULD BE | today `Vault::all_tasks()` each frame (`layout.rs:620`, `panels.rs`) | — |
