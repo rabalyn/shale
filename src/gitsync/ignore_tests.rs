@@ -122,6 +122,30 @@ fn turning_sync_on_adds_the_block_once_and_never_touches_the_persons_lines() {
     assert!(files.contains("Note.md") && !files.contains("Adressbuch"), "{files}");
 }
 
+// spec: SYNC-089, SYNC-092, ZAM-060
+#[test]
+fn every_address_book_gets_a_rule_and_a_file_in_the_second_book_is_held_by_the_push_check() {
+    use crate::vault_state::{AddressBook, BookKind};
+    let settings = VaultSettings {
+        address_books: vec![AddressBook { name: "Mine".into(), folder: "Kontakte".into(), kind: BookKind::Own }, AddressBook { name: "Work".into(), folder: "Firma/Leute/".into(), kind: BookKind::Zammad }],
+        ..VaultSettings::default()
+    };
+    let s = ignore::Sources::of(&settings, &crate::config::Config { chat_archive_folder: "Chat".into(), ..Default::default() });
+    let patterns: Vec<String> = s.rules().into_iter().map(|r| r.pattern).collect();
+    assert_eq!(patterns, vec!["/Kontakte/", "/Firma/Leute/", "/Zammad-Kontakte/", "/Zammad-Tickets/", "/Chat/"]);
+    assert!(s.folders().contains(&"Firma/Leute".to_string()));
+    // the push check holds a file of the second book
+    let env = Env::new("ignore-books");
+    let remote = env.bare();
+    let v = env.vault("vault", &remote);
+    write(&v, "Note.md", "a note\n");
+    write(&v, "Firma/Leute/Berta.md", "Berta\n");
+    let o = Options { private_folders: s.folders(), ..env.opts("test") };
+    let r = sync(&env.git, &v, &o, &TreeLock::default()).unwrap();
+    assert!(!r.pushed);
+    assert_eq!(r.blocked.iter().map(|f| f.path.as_str()).collect::<Vec<_>>(), vec!["Firma/Leute/Berta.md"]);
+}
+
 // spec: SYNC-089
 #[test]
 fn a_new_default_rule_is_added_to_a_block_and_a_rule_turned_off_stays_off() {
