@@ -109,7 +109,17 @@ impl ShaleApp {
         let bytes = |a: &Attachment| p.files.get(&a.source).cloned();
         let job = Job { entry: &entry, room_id: &req.chat.room, room_name: &room_name, folder: &folder, scope: p.scope, thread_root: p.thread_root.as_deref(), events: &p.events, bytes: &bytes };
         let mut io = AppIo { vault, notes: &mut self.notes, undo: &mut self.undo };
-        match save::save(&mut io, &job) {
+        let result = save::save(&mut io, &job);
+        // "Save to vault and copy link" (CHAT-431): the link to the message where it is written
+        let link = match (&req.what, &self.chat.archive.link_after_save) {
+            (What::Range { from, to }, Some(event)) if from == to && from == event && result.is_ok() => crate::chat::archive::index::Index::read(&io).link(&entry.user_id, event),
+            _ => None,
+        };
+        if link.is_some() {
+            self.chat.archive.link_after_save = None;
+            self.chat.archive.copy = link;
+        }
+        match result {
             Ok(o) => {
                 let mut msg = o.message();
                 for problem in &p.problems {
@@ -160,7 +170,7 @@ impl ShaleApp {
         self.save_config();
         if on {
             self.chat.archive.dirty.insert(chat.clone());
-            self.toast(format!("“{name}” is archived into the vault from now on, one note per month, from the start of this month"));
+            self.toast(format!("“{name}” is archived into the vault from now on, one note per day, from the start of this month"));
         } else {
             self.toast(format!("“{name}” is not archived any more. The notes stay"));
         }
@@ -184,6 +194,41 @@ impl ShaleApp {
         }
         self.archive_sync(ctx);
         self.archive_files(ctx, &rooms);
+        self.archive_room_search();
+        self.archive_menu_link();
+    }
+
+    /// The message whose menu is open: whether it is archived, and the link to it (CHAT-431), for the menu's next frame.
+    fn archive_menu_link(&mut self) {
+        let Some((chat, event)) = self.chat.archive.want_link.take() else { return };
+        let Some(vault) = self.vault.as_mut() else { return };
+        let Some(user) = self.cfg.chat_accounts.iter().find(|e| e.id == chat.account).map(|e| e.user_id.clone()) else { return };
+        let io = AppIo { vault, notes: &mut self.notes, undo: &mut self.undo };
+        match crate::chat::archive::index::Index::read(&io).link(&user, &event) {
+            Some(link) => self.chat.archive.links.insert(event, link),
+            None => self.chat.archive.links.remove(&event),
+        };
+    }
+
+    /// The search of the room that is shown (CHAT-429): the messages of its archive notes that match what is
+    /// typed, looked for once for each text. The loaded messages are searched by the view itself.
+    fn archive_room_search(&mut self) {
+        let a = &mut self.chat.archive;
+        let Some(chat) = a.search_for.clone().filter(|_| a.search_open) else { return };
+        let want = (chat.clone(), a.search.clone());
+        if a.note_query.as_ref() == Some(&want) {
+            return;
+        }
+        let user = self.cfg.chat_accounts.iter().find(|e| e.id == chat.account).map(|e| e.user_id.clone());
+        let hits = match (user, self.vault.as_mut()) {
+            (Some(user), Some(vault)) => {
+                let io = AppIo { vault, notes: &mut self.notes, undo: &mut self.undo };
+                crate::chat::archive::search::note_hits(&io, &user, &chat.room, &want.1, crate::chat::archive::search::LIMIT)
+            }
+            _ => vec![],
+        };
+        self.chat.archive.note_hits = hits;
+        self.chat.archive.note_query = Some(want);
     }
 
     /// The rooms that have news are brought to match their notes (CHAT-409), and the files they are
@@ -217,7 +262,13 @@ impl ShaleApp {
             let room = Room { entry: &entry, room_id: &chat.room, room_name: &room_name, folder: &folder, since };
             match auto::sync_room(&mut io, &room, &events) {
                 Ok(written) => {
-                    told.extend(written.into_iter().filter(|w| w.created).map(|w| format!("Archiving “{room_name}” into {}", crate::markdown::strip_md_ext(&crate::vault::rel_to_string(&w.path)))));
+                    // one line for the notes of the days this round made (a new room has several)
+                    let made: Vec<_> = written.iter().filter(|w| w.created).collect();
+                    if let Some(first) = made.first() {
+                        let room_dir = first.path.parent().and_then(Path::parent).unwrap_or(&first.path);
+                        let days = if made.len() > 1 { format!(" ({} days)", made.len()) } else { String::new() };
+                        told.push(format!("Archiving “{room_name}” into {}{days}", crate::vault::rel_to_string(room_dir)));
+                    }
                     if with_files {
                         self.chat.archive.files.enqueue(files::wanted(&io, &entry, &chat, since, limit, &events));
                     }

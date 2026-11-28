@@ -160,13 +160,30 @@ The hit shows the start of the message and under it the sender, the room and how
 opens the room scrolled to the message, which is marked for a moment (a reply opens its thread; a message further
 back is loaded first). The fields are **`from:`** and **`in:`**.
 
+## One room, with its saved notes
+
+The **⋯** menu of a room has **Search this room's history** (**Ctrl+F** while a room is shown). It looks
+through the messages this window has loaded **and** through the notes your automatic archive and your saves
+made of this room (found by the `room-id` and `account` of their front matter), newest first. `from:` and
+words work as above; `in:` means nothing there, you are in the room already. A click on a loaded message opens
+the room scrolled to it; a click on a message of a note opens the note on that message.
+
+## One room's notes in the search of everything
+
+In the search of everything `in:` also limits **notes**: `in:dev banana` lists the lines with "banana" in the
+chat notes whose room name contains "dev" (case and accents ignored) or whose `room-id` is "dev", and the Chat
+source of the same query lists the loaded messages of rooms with "dev" in their name. The front matter fields
+work as for any note: `room:Development` (the exact name), `room-id:"!abc:example.org"` (exactly one room,
+also when two rooms have the same name), `account:"@ada:example.org"`, `type:chat-archive`. Mail has no `in:` and is
+skipped with a notice; posts read it as their own `in:` (the context).
+
 # Fields belong to mail, posts and chat
 
 One query goes to all sources, so a field word is read differently by each:
 
 - `from:ann` in mail, posts and chat limits "ann" to the sender or the author. In notes it is a property
   (the front matter `from: ann`).
-- `from:` exists in mail, posts and chat, `body:` in mail and posts, `in:` in chat (the room) and posts (the context), `to:`, `cc:` and `subject:` only in mail, `text:`,
+- `from:` exists in mail, posts and chat, `body:` in mail and posts, `in:` in chat (the room), in the notes of a chat archive (the room, see above) and in posts (the context), `to:`, `cc:` and `subject:` only in mail, `text:`,
   `in:`, `context:`, `link:` and `date:` only in posts. A field word of the other kind is plain
   text there: in posts `subject:budget` is a field posts do not have, so the search skips the posts and
   says so ("Posts: `subject:` not supported").

@@ -4,7 +4,7 @@
 //! was clicked; the window does it (`app/chat_archive.rs`).
 
 use super::consent;
-use super::search::{self, Hit};
+use super::search;
 use super::state::Then;
 use crate::app::muted;
 use crate::chat::state::ChatState;
@@ -31,6 +31,10 @@ pub enum Act {
     To(String),
     /// a click with Shift: the start when there is none, else the end
     Extend(String),
+    /// the menu of this message is open: the window works out its link (CHAT-431)
+    MenuOpen(String),
+    /// save this message, then copy the link to it (CHAT-431)
+    SaveAndLink { event: String, in_thread: bool },
 }
 
 /// What "Save to vault" of a message's menu says, and whether it saves the selection (CHAT-161):
@@ -43,9 +47,19 @@ pub fn save_entry(event: &str, selected: &HashSet<String>) -> (String, bool) {
     }
 }
 
+/// What the menu of a message knows: the message the selection starts at, the messages of the finished
+/// selection, and the links of the archived messages (CHAT-431).
+pub struct MenuCx<'a> {
+    pub start: Option<&'a str>,
+    pub selected: &'a HashSet<String>,
+    pub links: &'a std::collections::HashMap<String, String>,
+}
+
 /// The menu of a message (a right click). `start`: the message the selection starts at, when it does;
 /// `selected`: the messages of the finished selection.
-pub fn message_menu(ui: &mut Ui, e: &EventItem, in_thread: bool, start: Option<&str>, selected: &HashSet<String>, acts: &mut Vec<Act>, rects: &mut Vec<(String, Rect)>) {
+pub fn message_menu(ui: &mut Ui, e: &EventItem, in_thread: bool, menu: &MenuCx, acts: &mut Vec<Act>, rects: &mut Vec<(String, Rect)>) {
+    let (start, selected, links) = (menu.start, menu.selected, menu.links);
+    acts.push(Act::MenuOpen(e.event_id.clone()));
     let mut item = |ui: &mut Ui, name: &str, label: &str| -> bool {
         let r = crate::clickable::pointer(ui.button(label));
         rects.push((format!("{name}:{}", e.event_id), r.rect));
@@ -71,6 +85,18 @@ pub fn message_menu(ui: &mut Ui, e: &EventItem, in_thread: bool, start: Option<&
         let text = if m.body.is_empty() { super::save::attachment_of(e).map(|a| a.name.clone()).unwrap_or_default() } else { m.body.clone() };
         if !text.is_empty() && item(ui, "menu-copy", "Copy text") {
             ui.ctx().copy_text(text);
+        }
+    }
+    match links.get(&e.event_id) {
+        Some(link) => {
+            if item(ui, "menu-link", "Copy link to message") {
+                ui.ctx().copy_text(link.clone());
+            }
+        }
+        None => {
+            if item(ui, "menu-link", "Save to vault and copy link") {
+                acts.push(Act::SaveAndLink { event: e.event_id.clone(), in_thread });
+            }
         }
     }
     let root = e.thread.as_ref().map(|_| e.event_id.clone()).or_else(|| e.thread_root.clone());
@@ -182,7 +208,7 @@ pub fn room_menu(ui: &mut Ui, auto_on: bool, rects: &mut Vec<(String, Rect)>) ->
             out = Some(Menu::ToggleAuto);
             ui.close();
         }
-        let find = crate::clickable::pointer(ui.button("Search messages"));
+        let find = crate::clickable::pointer(ui.add(egui::Button::new("Search this room's history").shortcut_text(ui.ctx().format_shortcut(&SEARCH_KEY))));
         rects.push(("menu-search".into(), find.rect));
         if find.clicked() {
             out = Some(Menu::ToggleSearch);
@@ -193,11 +219,28 @@ pub fn room_menu(ui: &mut Ui, auto_on: bool, rects: &mut Vec<(String, Rect)>) ->
     out
 }
 
-/// The search box over the loaded messages and its hits. A click on a hit returns it.
-pub fn search_panel(ui: &mut Ui, st: &mut ChatState, chat: &ChatRef, rects: &mut Vec<(String, Rect)>) -> Option<Hit> {
+/// The key that opens the search of the room (CHAT-429) while the room is shown.
+pub const SEARCH_KEY: egui::KeyboardShortcut = egui::KeyboardShortcut::new(egui::Modifiers::COMMAND, egui::Key::F);
+
+/// "2026-11-20 14:05" as a person reads a time in a list: the day and the time, or only the time for today.
+fn when_text(stamp: &str) -> String {
+    let today = crate::import::local_stamp(crate::calendar::time::now(), true);
+    match stamp.split_once(' ') {
+        Some((day, time)) if day == today => time.to_string(),
+        _ => stamp.to_string(),
+    }
+}
+
+/// The search box of a room and its hits (CHAT-429): the messages the window has loaded, and the messages of
+/// the room's archive notes. A click on a hit returns it.
+pub fn search_panel(ui: &mut Ui, st: &mut ChatState, chat: &ChatRef, rects: &mut Vec<(String, Rect)>) -> Option<search::RoomHit> {
     let mut clicked = None;
+    st.archive.search_for = Some(chat.clone());
     ui.horizontal(|ui| {
-        let r = ui.add(egui::TextEdit::singleline(&mut st.archive.search).desired_width(260.0).hint_text("Search the loaded messages (from:, in:)"));
+        let r = ui.add(egui::TextEdit::singleline(&mut st.archive.search).desired_width(300.0).hint_text("Search this room's history (from:)"));
+        if std::mem::take(&mut st.archive.search_focus) {
+            r.request_focus();
+        }
         rects.push(("search-box".into(), r.rect));
         let r = crate::clickable::pointer(ui.small_button("Close"));
         rects.push(("search-close".into(), r.rect));
@@ -205,17 +248,28 @@ pub fn search_panel(ui: &mut Ui, st: &mut ChatState, chat: &ChatRef, rects: &mut
             st.archive.search_open = false;
         }
     });
-    let hits = search::search(st, &st.archive.search, None);
+    let from_notes: Vec<search::NoteHit> = st.archive.note_query.as_ref().filter(|q| q.0 == *chat).map(|_| st.archive.note_hits.clone()).unwrap_or_default();
+    let loaded = search::search(st, &st.archive.search, Some(chat));
+    let counts = (loaded.len(), from_notes.len());
+    let hits = search::room_hits(loaded, &from_notes);
     if !st.archive.search.trim().is_empty() {
-        ui.label(muted(format!("{} found in the messages loaded in this window; archived messages are found by the search of the vault", hits.len())).size(12.0));
+        ui.label(muted(format!("{} found: {} in the messages loaded in this window, {} in the saved notes of this room", hits.len(), counts.0, counts.1)).size(12.0));
     }
     egui::ScrollArea::vertical().max_height(180.0).id_salt(("chat-search", &chat.account)).show(ui, |ui| {
         for h in &hits {
-            let label = format!("{} · {} · {}", h.room_name, h.sender, super::super::item_ui::clock(h.ts));
+            let (stamp, _) = h.when();
+            let (who, snippet, key) = match h {
+                search::RoomHit::Loaded(h) => (h.sender.clone(), h.snippet.clone(), format!("hit:{}", h.event_id)),
+                search::RoomHit::Note(n) => (n.sender.clone(), n.snippet.clone(), format!("note-hit:{}:{}", n.path.display(), n.anchor)),
+            };
             ui.horizontal(|ui| {
+                let label = match h {
+                    search::RoomHit::Loaded(_) => format!("{} · {}", when_text(&stamp), who),
+                    search::RoomHit::Note(_) => format!("{} · {} · note", when_text(&stamp), who),
+                };
                 ui.label(RichText::new(label).size(12.0).color(theme::palette().muted));
-                let r = crate::clickable::pointer(ui.add(egui::Button::new(RichText::new(&h.snippet).size(13.0).color(theme::palette().link)).frame(false)));
-                rects.push((format!("hit:{}", h.event_id), r.rect));
+                let r = crate::clickable::pointer(ui.add(egui::Button::new(RichText::new(&snippet).size(13.0).color(theme::palette().link)).frame(false)));
+                rects.push((key, r.rect));
                 if r.clicked() {
                     clicked = Some(h.clone());
                 }
@@ -337,33 +391,43 @@ mod tests {
         assert_eq!(save_entry("$a", &one).0, "Save 1 selected message to vault");
     }
 
-    // spec: CHAT-414, CHAT-403
+    // spec: CHAT-414, CHAT-403, CHAT-431
     #[test]
     fn the_menu_of_a_message_offers_what_the_message_has_and_a_room_change_offers_nothing() {
         let mut names = vec![];
         let mut acts = vec![];
         run(|ui| {
             let mut rects = vec![];
-            message_menu(ui, &demo_event("report.pdf"), false, None, &HashSet::new(), &mut acts, &mut rects);
+            message_menu(ui, &demo_event("report.pdf"), false, &MenuCx { start: None, selected: &HashSet::new(), links: &Default::default() }, &mut acts, &mut rects);
             names = rects.iter().map(|r| r.0.split(':').next().unwrap().to_string()).collect();
         });
-        assert_eq!(names, ["menu-save", "menu-attachment", "menu-copy", "menu-from"], "a file, no thread, no start yet");
+        assert_eq!(names, ["menu-save", "menu-attachment", "menu-copy", "menu-link", "menu-from"], "a file, no thread, no start yet");
         let mut names = vec![];
         run(|ui| {
             let mut rects = vec![];
             let root = crate::chat::fake::FakeData::demo(1_800_000_000).events[crate::chat::fake::DEV].iter().find(|e| e.event_id == crate::chat::fake::THREAD_ROOT).unwrap().clone();
-            message_menu(ui, &root, false, Some("$start"), &HashSet::new(), &mut acts, &mut rects);
+            message_menu(ui, &root, false, &MenuCx { start: Some("$start"), selected: &HashSet::new(), links: &Default::default() }, &mut acts, &mut rects);
             names = rects.iter().map(|r| r.0.split(':').next().unwrap().to_string()).collect();
         });
-        assert_eq!(names, ["menu-save", "menu-copy", "menu-thread", "menu-from", "menu-to"]);
+        assert_eq!(names, ["menu-save", "menu-copy", "menu-link", "menu-thread", "menu-from", "menu-to"]);
         let mut names = vec![];
         run(|ui| {
             let mut rects = vec![];
-            message_menu(ui, &demo_event("Back from lunch"), true, Some("$start"), &HashSet::new(), &mut acts, &mut rects);
+            message_menu(ui, &demo_event("Back from lunch"), true, &MenuCx { start: Some("$start"), selected: &HashSet::new(), links: &Default::default() }, &mut acts, &mut rects);
             names = rects.iter().map(|r| r.0.split(':').next().unwrap().to_string()).collect();
         });
-        assert_eq!(names, ["menu-save", "menu-copy"], "in a thread panel there is no selection");
-        assert!(acts.is_empty());
+        assert_eq!(names, ["menu-save", "menu-copy", "menu-link"], "in a thread panel there is no selection");
+        assert!(acts.iter().all(|a| matches!(a, Act::MenuOpen(_))), "nothing was clicked");
+    }
+
+    // spec: CHAT-429
+    #[test]
+    fn a_hit_of_today_shows_its_time_and_an_older_one_its_day_too() {
+        let now = crate::import::local_stamp(crate::calendar::time::now(), false);
+        let (day, time) = now.split_once(' ').unwrap();
+        assert_eq!(when_text(&now), time);
+        assert_eq!(when_text("2001-01-01 09:30"), "2001-01-01 09:30");
+        assert_eq!(when_text(&format!("{day}x")), format!("{day}x"), "a text that is no stamp is left as it is");
     }
 
     // spec: CHAT-422

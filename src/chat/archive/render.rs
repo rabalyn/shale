@@ -68,6 +68,10 @@ fn text_of(m: &Message) -> String {
 fn defang(line: &str) -> String {
     if anchor_of_line(line).is_some() {
         line.replacen(" ^m-", " \\^m-", 1)
+    } else if super::transcript::day_heading(line).is_some() {
+        format!("\\{line}")
+    } else if super::transcript::is_nav(line) {
+        line.replace("[[", "\\[[")
     } else {
         line.to_string()
     }
@@ -79,14 +83,39 @@ fn reactions_line(e: &EventItem) -> String {
     format!("Reactions: {}", parts.join(" · "))
 }
 
-/// The Markdown block of an event, without a line break at its end; None for an event that is no
-/// message (a state line: "Ben joined" is not archived). `attachment`: the line that links the
-/// saved file of the event's attachment; without one the block says it was not saved.
-pub fn block(e: &EventItem, attachment: Option<&str>, cx: &Cx) -> Option<String> {
+/// One message of an archive note (CHAT-405, CHAT-426): who wrote it and when, the block id that
+/// identifies it, and its text. How it is headed (a full header, or only the time when it follows
+/// a message of the same sender) is the transcript's business ([`super::transcript`]).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Msg {
+    /// `m-…`
+    pub anchor: String,
+    /// "2026-11-20 14:05" (local time)
+    pub stamp: String,
+    /// seconds of the message's time, for the order of messages of one minute (0 when not known)
+    pub sec: u32,
+    /// the sender's name, escaped for one line of Markdown
+    pub name: String,
+    /// the sender's Matrix user id (empty when the header does not say)
+    pub user: String,
+    /// what follows the header: the paragraphs of the message, without blank lines around them
+    pub body: String,
+}
+
+/// The message of an event; None for an event that is no message (a state line: "Ben joined" is
+/// not archived). `attachment`: the line that links the saved file of the event's attachment;
+/// without one the message says it was not saved.
+pub fn message(e: &EventItem, attachment: Option<&str>, cx: &Cx) -> Option<Msg> {
     if matches!(e.content, Content::State(_)) {
         return None;
     }
-    let mut parts = vec![format!("**{}** · {} · {} ^{}", inline(&e.sender.name), local_stamp(e.ts, false), e.sender.user_id.replace(char::is_whitespace, ""), anchor(&e.event_id))];
+    let mut parts: Vec<String> = vec![];
+    if let Some(root) = e.thread_root.as_deref().filter(|r| *r != e.event_id) {
+        parts.push(match (cx.link_of)(root) {
+            Some(target) => format!("> ↳ in thread: [[{target}|thread]]"),
+            None => "> ↳ in thread".into(),
+        });
+    }
     if let Some(r) = &e.in_reply_to {
         let who = inline(&r.sender);
         let preview = r.preview.as_deref().map(|p| inline(&crate::social::feed_ui::short(p, 120))).filter(|p| !p.is_empty());
@@ -115,7 +144,11 @@ pub fn block(e: &EventItem, attachment: Option<&str>, cx: &Cx) -> Option<String>
                 (None, _) => parts.push(text),
             }
             if m.edited {
-                parts.push("*(edited)*".into());
+                // subtle: at the end of the text, not a line of its own
+                match parts.last_mut().filter(|l| !l.starts_with("![[") && !l.starts_with("[[") && !l.starts_with('>') && !l.starts_with("_Attachment") && !l.contains('\n') && !l.starts_with("```") && !l.starts_with("    ")) {
+                    Some(last) => last.push_str(" *(edited)*"),
+                    None => parts.push("*(edited)*".into()),
+                }
             }
         }
     }
@@ -125,7 +158,7 @@ pub fn block(e: &EventItem, attachment: Option<&str>, cx: &Cx) -> Option<String>
     if !e.reactions.is_empty() {
         parts.push(reactions_line(e));
     }
-    Some(parts.join("\n\n"))
+    Some(Msg { anchor: anchor(&e.event_id), stamp: local_stamp(e.ts, false), sec: e.ts.rem_euclid(60) as u32, name: inline(&e.sender.name), user: e.sender.user_id.replace(char::is_whitespace, ""), body: parts.join("\n\n") })
 }
 
 #[cfg(test)]
@@ -152,8 +185,12 @@ pub(crate) mod tests {
         Cx { link_of: &|_| None }
     }
 
+    fn msg(e: &EventItem) -> Msg {
+        message(e, None, &no_links()).unwrap()
+    }
+
     fn body(e: &EventItem) -> String {
-        block(e, None, &no_links()).unwrap()
+        msg(e).body
     }
 
     // spec: CHAT-405
@@ -162,49 +199,55 @@ pub(crate) mod tests {
         assert_eq!(anchor("$a:x"), anchor("$a:x"));
         assert_ne!(anchor("$a:x"), anchor("$b:x"));
         assert_eq!(anchor("$a:x").len(), 18);
-        let line = format!("**Ben** · 2026-11-20 14:05 · @ben:x ^{}", anchor("$a:x"));
+        let line = format!("**14:05** Ben · @ben:x ^{}", anchor("$a:x"));
         assert_eq!(anchor_of_line(&line), Some(anchor("$a:x").as_str()));
+        assert_eq!(anchor_of_line(&format!("*14:07* ^{}", anchor("$a:x"))), Some(anchor("$a:x").as_str()), "a header of only the time");
         assert_eq!(anchor_of_line(&format!("> {line}")), None, "a quote is no header");
         assert_eq!(anchor_of_line(&format!("  {line}")), None);
         assert_eq!(anchor_of_line("text ^m-123"), None);
         assert_eq!(anchor_of_line("text ^m-0123456789abcdeg"), None);
-        // a message that says such a line does not make a second block
+        // a message that says such a line does not make a second block, nor a day heading or the line to the neighbours
         let mut e = demo_event("Back from lunch");
         if let Content::Message(m) = &mut e.content {
-            m.body = format!("look\n{line}");
+            m.body = format!("look\n{line}\n## 2026-11-20 Fri\n← [[A]] · [[B]] →");
         }
         let b = body(&e);
-        assert_eq!(b.lines().filter(|l| anchor_of_line(l).is_some()).count(), 1, "{b}");
+        assert_eq!(b.lines().filter(|l| anchor_of_line(l).is_some()).count(), 0, "{b}");
+        assert!(!b.lines().any(|l| super::super::transcript::day_heading(l).is_some() || super::super::transcript::is_nav(l)), "{b}");
     }
 
-    // spec: CHAT-405
+    // spec: CHAT-405, CHAT-426
     #[test]
-    fn a_text_message_is_a_header_and_its_text() {
-        let b = body(&demo_event("Back from lunch"));
-        let (head, text) = b.split_once("\n\n").unwrap();
-        assert!(head.starts_with("**Ada Demo** · 20") && head.contains(" · @ada:demo.test ^m-"), "{b}");
-        assert_eq!(text, "Back from lunch.");
+    fn a_text_message_has_its_time_sender_and_text() {
+        let m = msg(&demo_event("Back from lunch"));
+        assert_eq!((m.name.as_str(), m.user.as_str(), m.body.as_str()), ("Ada Demo", "@ada:demo.test", "Back from lunch."));
+        assert!(m.stamp.starts_with("20") && m.stamp.len() == 16 && m.anchor.starts_with("m-"), "{m:?}");
     }
 
     // spec: CHAT-405
     #[test]
     fn a_formatted_message_keeps_its_bold_link_and_code_as_markdown() {
         let b = body(&demo_event("Release plan"));
-        assert!(b.ends_with("**Release plan**: see [the plan](https://demo.test/plan), then run `cargo test`."), "{b}");
+        assert_eq!(b, "**Release plan**: see [the plan](https://demo.test/plan), then run `cargo test`.");
     }
 
     // spec: CHAT-405
     #[test]
     fn an_emote_and_a_notice_are_marked_as_what_they_are() {
-        assert!(body(&demo_event("waves")).ends_with("\n\n*Ben Weber waves at everyone*"));
-        assert!(body(&demo_event("Build #812")).ends_with("\n\n**Notice:** Build #812 passed (14 tests added)"));
+        assert_eq!(body(&demo_event("waves")), "*Ben Weber waves at everyone*");
+        assert_eq!(body(&demo_event("Build #812")), "**Notice:** Build #812 passed (14 tests added)");
     }
 
-    // spec: CHAT-405
+    // spec: CHAT-405, CHAT-426
     #[test]
-    fn an_edit_shows_its_latest_text_and_says_so() {
-        let b = body(&demo_event("Standup"));
-        assert!(b.ends_with("Standup is at 10:30 now (moved from 10:00).\n\n*(edited)*"), "{b}");
+    fn an_edit_shows_its_latest_text_and_says_so_at_the_end_of_the_text() {
+        assert_eq!(body(&demo_event("Standup")), "Standup is at 10:30 now (moved from 10:00). *(edited)*");
+        // an edited message with no text of its own says so on a line
+        let mut e = demo_event("report.pdf");
+        if let Content::Message(m) = &mut e.content {
+            m.edited = true;
+        }
+        assert!(body(&e).ends_with("\n\n*(edited)*"), "{}", body(&e));
     }
 
     // spec: CHAT-405
@@ -212,25 +255,35 @@ pub(crate) mod tests {
     fn a_deleted_message_says_so_and_an_unreadable_one_says_why_and_never_shows_made_up_text() {
         let data = FakeData::demo(BASE);
         let redacted = data.events[DEV].iter().find(|e| e.content == Content::Redacted).unwrap();
-        assert!(body(redacted).ends_with("\n\n*Message deleted*"));
+        assert_eq!(body(redacted), "*Message deleted*");
         let utd = data.events[DEV].iter().find(|e| matches!(e.content, Content::Undecryptable(_))).unwrap();
-        let b = body(utd);
-        assert!(b.ends_with("\n\n> [!warning] Unable to decrypt: the sender has not shared the key for this message with this device yet"), "{b}");
-        assert_eq!(b.split("\n\n").count(), 2, "the header and the placeholder: nothing else");
+        assert_eq!(body(utd), "> [!warning] Unable to decrypt: the sender has not shared the key for this message with this device yet");
     }
 
-    // spec: CHAT-405
+    // spec: CHAT-405, CHAT-426
     #[test]
     fn a_reply_quotes_the_message_and_links_it_when_it_is_archived() {
         let e = demo_event("Agreed");
         let plain = body(&e);
-        assert!(plain.contains("\n\n> ↩ **Ben Weber**: Release plan: see the plan, then run cargo test.\n\n"), "{plain}");
+        assert!(plain.starts_with("> ↩ **Ben Weber**: Release plan: see the plan, then run cargo test.\n\n"), "{plain}");
         let replied = e.in_reply_to.as_ref().unwrap().event_id.clone();
-        let linked = block(&e, None, &Cx { link_of: &|id| (id == replied).then(|| "Dev 2026-11#^m-1".to_string()) }).unwrap();
+        let linked = message(&e, None, &Cx { link_of: &|id| (id == replied).then(|| "Dev 2026-11#^m-1".to_string()) }).unwrap().body;
         assert!(linked.contains("> ↩ **Ben Weber**: [[Dev 2026-11#^m-1|Release plan: see the plan, then run cargo test.]]"), "{linked}");
         let mut gone = e.clone();
         gone.in_reply_to.as_mut().unwrap().preview = None;
         assert!(body(&gone).contains("> ↩ **Ben Weber**: (message not available)"));
+    }
+
+    // spec: CHAT-426, CHAT-405
+    #[test]
+    fn a_message_of_a_thread_is_marked_and_links_the_root_when_it_is_archived() {
+        let all = FakeData::demo(BASE).events[DEV].clone();
+        let reply = all.iter().find(|e| e.thread_root.as_deref() == Some(THREAD_ROOT)).unwrap();
+        assert!(body(reply).starts_with("> ↳ in thread\n\n"), "{}", body(reply));
+        let linked = message(reply, None, &Cx { link_of: &|id| (id == THREAD_ROOT).then(|| "Dev 2026-11-20#^m-9".to_string()) }).unwrap().body;
+        assert!(linked.starts_with("> ↳ in thread: [[Dev 2026-11-20#^m-9|thread]]\n\n"), "{linked}");
+        let root = all.iter().find(|e| e.event_id == THREAD_ROOT).unwrap();
+        assert!(!body(root).contains("in thread"), "the root is not in a thread of its own");
     }
 
     // spec: CHAT-405
@@ -247,20 +300,20 @@ pub(crate) mod tests {
     fn an_attachment_is_linked_when_saved_and_says_it_was_not_when_it_was_not() {
         let e = demo_event("report.pdf");
         let not = body(&e);
-        assert!(not.ends_with("\n\n_Attachment not saved: report.pdf (2 MB)_"), "{not}");
-        let saved = block(&e, Some("[[z_media/2026/11/261120_report.pdf]]"), &no_links()).unwrap();
-        assert!(saved.ends_with("\n\n[[z_media/2026/11/261120_report.pdf]]"), "{saved}");
+        assert_eq!(not, "_Attachment not saved: report.pdf (2 MB)_");
+        let saved = message(&e, Some("[[z_media/2026/11/261120_report.pdf]]"), &no_links()).unwrap().body;
+        assert_eq!(saved, "[[z_media/2026/11/261120_report.pdf]]");
         assert_eq!(saved_attachment_line(&saved).as_deref(), Some("[[z_media/2026/11/261120_report.pdf]]"));
         assert_eq!(saved_attachment_line(&not), None);
-        let pic = block(&demo_event("build-graph"), Some("![[z_media/2026/11/261120_build-graph.png]]"), &no_links()).unwrap();
-        assert!(pic.ends_with("\n\n![[z_media/2026/11/261120_build-graph.png]]") && !pic.contains("\n\nbuild-graph.png\n"), "the file's name is no caption: {pic}");
+        let pic = message(&demo_event("build-graph"), Some("![[z_media/2026/11/261120_build-graph.png]]"), &no_links()).unwrap().body;
+        assert_eq!(pic, "![[z_media/2026/11/261120_build-graph.png]]", "a picture is embedded, the file's name is no caption");
         assert_eq!(saved_attachment_line(&pic).as_deref(), Some("![[z_media/2026/11/261120_build-graph.png]]"));
         // a caption is kept
         let mut cap = demo_event("build-graph");
         if let Content::Message(m) = &mut cap.content {
             m.body = "The build graph".into();
         }
-        assert!(block(&cap, None, &no_links()).unwrap().contains("\n\nThe build graph\n\n_Attachment not saved"));
+        assert_eq!(body(&cap), "The build graph\n\n_Attachment not saved: build-graph.png (84 kB)_");
     }
 
     // spec: CHAT-405
@@ -268,10 +321,10 @@ pub(crate) mod tests {
     fn a_state_line_is_not_archived_and_names_with_markdown_characters_are_escaped() {
         let data = FakeData::demo(BASE);
         let state = data.events[DEV].iter().find(|e| matches!(e.content, Content::State(_))).unwrap();
-        assert_eq!(block(state, None, &no_links()), None);
+        assert_eq!(message(state, None, &no_links()), None);
         assert_eq!(inline("a*b_c [d] |e|\nf"), "a\\*b\\_c \\[d\\] \\|e\\| f");
         let mut e = demo_event("Back from lunch");
         e.sender.name = "Ada *the* [Great]".into();
-        assert!(body(&e).starts_with("**Ada \\*the\\* \\[Great\\]** · "));
+        assert_eq!(msg(&e).name, "Ada \\*the\\* \\[Great\\]");
     }
 }

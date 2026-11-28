@@ -2,23 +2,33 @@
 //! themselves, by the block ids in their text. There is no second copy of the chat on disk for it:
 //! the notes are the record, so a note that is moved, renamed, edited by hand or synced from another
 //! device is found as it is. A note that is open in a tab counts with the text of its buffer.
+//!
+//! The same read tells where the daily notes of a room are, which days it has (the neighbours of
+//! a new day, CHAT-427) and what the room's notes are called (CHAT-428).
 
 use super::notes::{self, Kind};
 use super::render::anchor;
 use super::NoteIo;
-use std::collections::HashMap;
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::path::{Path, PathBuf};
+
+/// An account (its Matrix user id) and a room id.
+type RoomKey = (String, String);
 
 /// What is archived: for each account (its Matrix user id) the notes that hold an event.
 #[derive(Default, Debug)]
 pub struct Index {
     events: HashMap<(String, String), (PathBuf, Kind)>,
-    /// the folder that holds the monthly notes of a room of an account
-    rooms: HashMap<(String, String), PathBuf>,
+    /// the folder that holds the notes of a room of an account
+    rooms: HashMap<RoomKey, PathBuf>,
+    /// the daily notes of a room by their day ("2026-11-27")
+    days: HashMap<RoomKey, BTreeMap<String, PathBuf>>,
+    /// the part of the name of a room's daily notes before the day
+    stems: HashMap<RoomKey, String>,
 }
 
 /// A note that may be an archive note: its front matter says so (a quick look before it is read).
-fn looks_like_archive(text: &str) -> bool {
+pub(super) fn looks_like_archive(text: &str) -> bool {
     if !text.starts_with("---") {
         return false;
     }
@@ -54,9 +64,24 @@ impl Index {
             // an event in two notes is found in the first by path (paths come in order)
             self.events.entry((user.clone(), id)).or_insert_with(|| (rel.to_path_buf(), kind));
         }
-        if let (Kind::Month, Some(room), Some(dir)) = (kind, notes::front_value(text, "room-id"), rel.parent()) {
-            self.rooms.entry((user, room)).or_insert_with(|| dir.to_path_buf());
+        let (Kind::Archive, Some(room)) = (kind, notes::front_value(text, "room-id")) else { return };
+        let key = (user, room);
+        if !notes::is_daily(text) {
+            // the first version's note of a month lies in the room's folder
+            if let Some(dir) = rel.parent() {
+                self.rooms.entry(key).or_insert_with(|| dir.to_path_buf());
+            }
+            return;
         }
+        // a daily note lies in the folder of its month, in the room's folder
+        if let Some(dir) = rel.parent().and_then(Path::parent) {
+            self.rooms.entry(key.clone()).or_insert_with(|| dir.to_path_buf());
+        }
+        let Some(day) = notes::front_value(text, "date").and_then(|d| d.get(..10).map(String::from)) else { return };
+        if let Some(stem) = rel.file_stem().map(|s| s.to_string_lossy().into_owned()).and_then(|s| s.strip_suffix(&format!(" {day}")).map(String::from)) {
+            self.stems.entry(key.clone()).or_insert(stem);
+        }
+        self.days.entry(key).or_default().entry(day).or_insert_with(|| rel.to_path_buf());
     }
 
     /// The note that holds the event and its kind.
@@ -64,14 +89,40 @@ impl Index {
         self.events.get(&(user.to_string(), anchor(event_id)))
     }
 
-    /// The folder of the monthly notes of a room, when it has some.
+    /// The link `[[Note#^m-…]]` to the message of an event in the note that holds it (CHAT-431): the note's name and the block id.
+    pub fn link(&self, user: &str, event_id: &str) -> Option<String> {
+        self.find(user, event_id).map(|f| format!("[[{}]]", notes::link_target(&f.0, event_id)))
+    }
+
+    /// The folder of the notes of a room, when it has some.
     pub fn room_dir(&self, user: &str, room_id: &str) -> Option<&Path> {
         self.rooms.get(&(user.to_string(), room_id.to_string())).map(PathBuf::as_path)
     }
 
-    /// Is the folder the monthly notes of another room than this one?
+    /// Is the folder the one of another room than this one?
     pub fn dir_taken(&self, dir: &Path, user: &str, room_id: &str) -> bool {
         self.rooms.iter().any(|((u, r), d)| d == dir && !(u == user && r == room_id))
+    }
+
+    /// The days of a room that have a daily note, oldest first, with the note.
+    pub fn days(&self, user: &str, room_id: &str) -> Vec<(String, PathBuf)> {
+        self.days.get(&(user.to_string(), room_id.to_string())).map(|d| d.iter().map(|(k, v)| (k.clone(), v.clone())).collect()).unwrap_or_default()
+    }
+
+    /// What the daily notes of a room are called before the day (CHAT-428): what its notes have
+    /// already; else the room's name, and when another room's notes (of any account) are called
+    /// so, the name with a short code of the room's id, longer until it is free. The same state of
+    /// the vault always gives the same name.
+    pub fn stem_for(&self, user: &str, room_id: &str, room_name: &str) -> String {
+        if let Some(s) = self.stems.get(&(user.to_string(), room_id.to_string())) {
+            return s.clone();
+        }
+        let taken: HashSet<String> = self.stems.iter().filter(|(k, _)| !(k.0 == user && k.1 == room_id)).map(|(_, s)| s.to_lowercase()).collect();
+        let plain = notes::room_stem(room_name);
+        if !taken.contains(&plain.to_lowercase()) {
+            return plain;
+        }
+        (4..=16).step_by(2).map(|n| notes::room_stem_with_id(room_name, room_id, n)).find(|s| !taken.contains(&s.to_lowercase())).unwrap_or_else(|| notes::room_stem_with_id(room_name, room_id, 16))
     }
 }
 
@@ -79,7 +130,7 @@ impl Index {
 mod tests {
     use super::super::notes::{new_note, Head};
     use super::super::render::{
-        block,
+        message,
         tests::{demo_event, no_links},
     };
     use super::*;
@@ -87,8 +138,12 @@ mod tests {
 
     fn note(kind: Kind, user: &str, room: &str, start: &str) -> (String, String) {
         let e = demo_event(start);
-        let h = Head { kind, user_id: user, room_id: room, room_name: "Dev", thread_root: None, month: (kind == Kind::Month).then_some((2026, 11)) };
-        (new_note(&h, "T", &[&e], &[block(&e, None, &no_links()).unwrap()]), e.event_id)
+        let h = Head { kind, user_id: user, room_id: room, room_name: "Dev", thread_root: None, day: (kind == Kind::Archive).then_some((2026, 11, 27)) };
+        (new_note(&h, "T", &[&e], &[message(&e, None, &no_links()).unwrap()], None), e.event_id)
+    }
+
+    fn daily(rel: &str) -> PathBuf {
+        Path::new("Chat").join("Dev").join("2026-11").join(rel)
     }
 
     // spec: CHAT-406
@@ -97,21 +152,57 @@ mod tests {
         let dir = test_dir::TestDir::new("chat-archive-index");
         let mut v = Vault::open(&dir).unwrap();
         let (a, ida) = note(Kind::Messages, "@ada:x", "!r:x", "Release plan");
-        let (b, idb) = note(Kind::Month, "@ada:x", "!r:x", "Back from lunch");
+        let (b, idb) = note(Kind::Archive, "@ada:x", "!r:x", "Back from lunch");
         let (c, idc) = note(Kind::Thread, "@ben:x", "!r:x", "Agreed");
         v.create_file(Path::new("one.md"), &a).unwrap();
-        v.create_file(&Path::new("Chat").join("Dev").join("2026-11.md"), &b).unwrap();
+        v.create_file(&daily("Dev 2026-11-27.md"), &b).unwrap();
         v.create_file(Path::new("three.md"), &c).unwrap();
         v.create_file(Path::new("plain.md"), "---\ntype: note\n---\n# Hi ^m-0123456789abcdef\n").unwrap();
         let ix = Index::read(&v);
         assert_eq!(ix.find("@ada:x", &ida), Some(&(PathBuf::from("one.md"), Kind::Messages)));
-        assert_eq!(ix.find("@ada:x", &idb).map(|f| f.1), Some(Kind::Month));
+        assert_eq!(ix.find("@ada:x", &idb).map(|f| f.1), Some(Kind::Archive));
         assert_eq!(ix.find("@ben:x", &idc).map(|f| f.1), Some(Kind::Thread));
         assert_eq!(ix.find("@ben:x", &ida), None, "another account has not archived it");
         assert_eq!(ix.find("@ada:x", "$nothing"), None);
-        assert_eq!(ix.room_dir("@ada:x", "!r:x"), Some(Path::new("Chat").join("Dev").as_path()));
+        assert_eq!(ix.room_dir("@ada:x", "!r:x"), Some(Path::new("Chat").join("Dev").as_path()), "the folder of the room, not of the month");
         assert_eq!(ix.room_dir("@ada:x", "!other:x"), None);
         assert!(ix.dir_taken(&Path::new("Chat").join("Dev"), "@ada:x", "!other:x") && !ix.dir_taken(&Path::new("Chat").join("Dev"), "@ada:x", "!r:x") && !ix.dir_taken(Path::new("Chat/Else"), "@ada:x", "!other:x"));
+    }
+
+    // spec: CHAT-406, CHAT-409, CHAT-428
+    #[test]
+    fn a_note_of_the_first_version_holds_its_events_and_its_folder_but_is_no_day() {
+        let dir = test_dir::TestDir::new("chat-archive-index-month");
+        let mut v = Vault::open(&dir).unwrap();
+        let e = demo_event("Back from lunch");
+        let old = format!("---\ntype: chat-archive\naccount: \"@ada:x\"\nroom-id: \"!r:x\"\nmonth: 2026-11\n---\n\n# Dev – 2026-11\n\n**Ada** · 2026-11-20 14:05 · @ada:x ^{}\n\ntext\n", anchor(&e.event_id));
+        v.create_file(&Path::new("Chat").join("Old").join("2026-11.md"), &old).unwrap();
+        let ix = Index::read(&v);
+        assert_eq!(ix.find("@ada:x", &e.event_id).map(|f| f.1), Some(Kind::Archive));
+        assert_eq!(ix.room_dir("@ada:x", "!r:x"), Some(Path::new("Chat").join("Old").as_path()));
+        assert!(ix.days("@ada:x", "!r:x").is_empty(), "a month is no day");
+    }
+
+    // spec: CHAT-427, CHAT-428
+    #[test]
+    fn the_days_of_a_room_are_listed_oldest_first_and_a_room_keeps_its_name_while_another_with_the_same_name_gets_a_code() {
+        let dir = test_dir::TestDir::new("chat-archive-index-days");
+        let mut v = Vault::open(&dir).unwrap();
+        let (n1, _) = note(Kind::Archive, "@ada:x", "!r:x", "Back from lunch");
+        let n0 = n1.replace("date: 2026-11-27", "date: 2026-11-03");
+        v.create_file(&daily("Dev 2026-11-27.md"), &n1).unwrap();
+        v.create_file(&daily("Dev 2026-11-03.md"), &n0).unwrap();
+        let ix = Index::read(&v);
+        let days = ix.days("@ada:x", "!r:x");
+        assert_eq!(days.iter().map(|d| d.0.as_str()).collect::<Vec<_>>(), ["2026-11-03", "2026-11-27"]);
+        assert_eq!(days[1].1, daily("Dev 2026-11-27.md"));
+        assert_eq!(ix.stem_for("@ada:x", "!r:x", "Renamed room"), "Dev", "the notes of a room keep their name when the room is renamed");
+        let other = ix.stem_for("@ada:x", "!other:x", "Dev");
+        assert!(other.starts_with("Dev (") && other.ends_with(')'), "{other}");
+        assert_eq!(other, ix.stem_for("@ada:x", "!other:x", "Dev"), "deterministic");
+        let bob = ix.stem_for("@bob:x", "!r:x", "dev");
+        assert!(bob.starts_with("dev (") && bob.ends_with(')'), "another account's room of that name (any case) is another room too: {bob}");
+        assert_eq!(ix.stem_for("@ada:x", "!free:x", "Other name"), "Other name");
     }
 
     // spec: CHAT-406

@@ -123,7 +123,7 @@ fn chat_401_withdrawing_the_consent_stops_the_automatic_archive() {
     s.app.archive_auto(&chat, true);
     s.tick_until("the first note", |a| a.vault.as_ref().unwrap().notes.values().any(|n| notes::kind_of(&n.text).is_some()));
     let before = s.archive_notes();
-    assert_eq!(before.len(), 1);
+    assert!(!before.is_empty());
     let account = chat.account.clone();
     assert!(crate::chat::accounts_ui::apply(&mut s.app.cfg.chat_accounts, &mut s.app.chat, crate::chat::accounts_ui::Action::Withdraw(account)));
     assert!(s.app.cfg.chat_accounts[0].auto_archive.is_empty() && !consent::given(&s.app.cfg.chat_accounts[0]));
@@ -139,7 +139,14 @@ fn chat_401_withdrawing_the_consent_stops_the_automatic_archive() {
     assert!(s.app.chat.archive.prompt.as_ref().is_some_and(|p| p.then == Some(Then::Auto(chat))));
 }
 
-// spec: CHAT-409
+/// The text of all the notes the archive wrote, one after the other.
+fn archive_text(a: &ShaleApp) -> String {
+    let mut v: Vec<(&PathBuf, &str)> = a.vault.as_ref().unwrap().notes.iter().filter(|(_, n)| notes::kind_of(&n.text).is_some()).map(|(p, n)| (p, n.text.as_str())).collect();
+    v.sort();
+    v.into_iter().map(|n| n.1).collect::<Vec<_>>().join("\n")
+}
+
+// spec: CHAT-409, CHAT-428, CHAT-427
 #[test]
 fn chat_409_a_room_archived_automatically_gets_its_loaded_messages_and_the_ones_that_arrive() {
     let mut s = setup("chat-archive-auto");
@@ -147,15 +154,22 @@ fn chat_409_a_room_archived_automatically_gets_its_loaded_messages_and_the_ones_
     let chat = s.chat.clone();
     s.app.archive_auto(&chat, true);
     assert_eq!(s.app.cfg.chat_accounts[0].auto_archive.len(), 1);
-    assert!(s.app.toasts.iter().any(|(m, _)| m.contains("archived into the vault from now on")), "{:?}", s.app.toasts);
+    assert!(s.app.toasts.iter().any(|(m, _)| m.contains("archived into the vault from now on, one note per day")), "{:?}", s.app.toasts);
     s.tick_until("the live message", |a| a.vault.as_ref().unwrap().notes.values().any(|n| notes::kind_of(&n.text).is_some() && n.text.contains("Anyone free for a quick review?")));
     let notes_ = s.archive_notes();
-    assert_eq!(notes_.len(), 1, "one note for the month: {:?}", notes_.iter().map(|n| &n.0).collect::<Vec<_>>());
-    let (path, text) = &notes_[0];
-    assert_eq!(path.parent().unwrap(), std::path::Path::new("Chat").join("ada-demo.test").join("Development"));
-    assert!(path.to_string_lossy().ends_with("2027-01.md"), "{path:?}");
-    assert!(text.contains("type: chat-archive\n") && text.contains("Merged. The release candidate is on its way."), "{text}");
-    assert!(text.contains(&format!("^{}", anchor(&s.event("Merged")))));
+    assert!(notes_.len() >= 3, "one note per day: {:?}", notes_.iter().map(|n| &n.0).collect::<Vec<_>>());
+    for (path, text) in &notes_ {
+        assert_eq!(path.parent().unwrap(), std::path::Path::new("Chat").join("ada-demo.test").join("Development").join("2027-01"), "{path:?}");
+        let name = path.file_stem().unwrap().to_string_lossy().into_owned();
+        assert!(name.starts_with("Development 2027-01-") && text.contains("type: chat-archive\n") && text.contains(&format!("date: {}\n", &name["Development ".len()..])), "{path:?}\n{text}");
+    }
+    let all = archive_text(&s.app);
+    assert!(all.contains("Merged. The release candidate is on its way.") && all.contains(&format!("^{}", anchor(&s.event("Merged")))));
+    // the days link each other: the first has only a next day, the last only a previous one
+    let name = |i: usize| notes_[i].0.file_stem().unwrap().to_string_lossy().into_owned();
+    assert!(notes_[0].1.contains(&format!("[[{}]] →", name(1))) && !notes_[0].1.contains('←'), "{}", notes_[0].1);
+    let last = notes_.len() - 1;
+    assert!(notes_[last].1.contains(&format!("← [[{}]]", name(last - 1))) && !notes_[last].1.contains('→'), "{}", notes_[last].1);
     // ticking on writes nothing twice
     for _ in 0..20 {
         s.app.chat.archive.dirty.insert(chat.clone());
@@ -163,12 +177,13 @@ fn chat_409_a_room_archived_automatically_gets_its_loaded_messages_and_the_ones_
         s.app.chat_tick(&s.ctx);
     }
     let after = s.archive_notes();
-    let ids = notes::anchors(&after[0].1);
+    let blocks = |n: &[(PathBuf, String)]| n.iter().map(|n| (n.0.clone(), notes::anchors(&n.1))).collect::<Vec<_>>();
+    assert_eq!(blocks(&after), blocks(&notes_), "the same days with the same messages (the files of the attachments may have come in meanwhile)");
+    let ids: Vec<String> = after.iter().flat_map(|n| notes::anchors(&n.1)).collect();
     let mut unique = ids.clone();
     unique.sort();
     unique.dedup();
-    assert_eq!(unique.len(), ids.len(), "{:?}", after[0].1);
-    assert_eq!(after.len(), 1);
+    assert_eq!(unique.len(), ids.len());
     // switching it off keeps the notes and stops the room being written
     s.app.archive_auto(&chat, false);
     assert!(s.app.cfg.chat_accounts[0].auto_archive.is_empty());
@@ -252,6 +267,113 @@ fn walk(dir: &std::path::Path) -> Vec<PathBuf> {
     out
 }
 
+// spec: CHAT-429, CHAT-419
+#[test]
+fn chat_429_the_search_of_a_room_finds_its_archived_messages_and_opens_the_note_at_the_message() {
+    let mut s = setup("chat-room-search");
+    s.consent();
+    let chat = s.chat.clone();
+    s.app.archive_auto(&chat, true);
+    s.tick_until("the archive", |a| a.vault.as_ref().unwrap().notes.values().any(|n| notes::kind_of(&n.text).is_some() && n.text.contains("Anyone free for a quick review?")));
+    // the room's search: typed text, the room shown (the view says which)
+    let size = Vec2::new(1700.0, 4000.0);
+    let mut t = 0.0;
+    let mut run = |s: &mut Setup, events: Vec<Event>| {
+        t += 0.05;
+        let raw = RawInput { screen_rect: Some(Rect::from_min_size(Pos2::ZERO, size)), time: Some(t), events, ..Default::default() };
+        let mut out = s.ctx.run_ui(raw, |ui| s.app.chat_view(ui, Some(chat.clone())));
+        out.textures_delta.clear();
+    };
+    s.app.chat.archive.search_open = true;
+    s.app.chat.archive.search = "release candidate".into();
+    run(&mut s, vec![]);
+    assert_eq!(s.app.chat.archive.search_for.as_ref(), Some(&chat), "the view says which room it searches");
+    s.app.chat_tick(&s.ctx);
+    assert_eq!(s.app.chat.archive.note_query, Some((chat.clone(), "release candidate".into())), "the window looked in the notes for this text");
+    let hit = s.app.chat.archive.note_hits.first().cloned().expect("a message of a note");
+    assert!(hit.snippet.starts_with("Merged. The release candidate") && hit.sender == "Ben Weber", "{hit:?}");
+    // the text did not change: nothing is looked up again
+    let before = s.app.chat.archive.note_hits.clone();
+    s.app.chat_tick(&s.ctx);
+    assert_eq!(s.app.chat.archive.note_hits, before);
+    // a message that is loaded and archived is one entry: the loaded one
+    run(&mut s, vec![]);
+    run(&mut s, vec![]);
+    assert!(s.app.chat.rects.iter().any(|r| r.0.starts_with("hit:")) && !s.app.chat.rects.iter().any(|r| r.0.starts_with("note-hit:")), "{:?}", s.app.chat.rects.iter().map(|r| &r.0).collect::<Vec<_>>());
+    // the same message as a hit of its note, as when the room has not loaded it: a click asks for the note at the message
+    s.app.chat.archive.note_hits = vec![hit.clone()];
+    s.app.chat.archive.search = "zzzz".into();
+    s.app.chat.archive.note_query = Some((chat.clone(), "zzzz".into()));
+    run(&mut s, vec![]);
+    run(&mut s, vec![]);
+    let key = s.app.chat.rects.iter().rev().find(|r| r.0.starts_with("note-hit:")).unwrap_or_else(|| panic!("{:?}", s.app.chat.rects.iter().map(|r| &r.0).collect::<Vec<_>>())).clone();
+    let p = key.1.center();
+    let b = |pressed| Event::PointerButton { pos: p, button: PointerButton::Primary, pressed, modifiers: Modifiers::NONE };
+    run(&mut s, vec![Event::PointerMoved(p)]);
+    run(&mut s, vec![b(true)]);
+    run(&mut s, vec![b(false)]);
+    run(&mut s, vec![]);
+    let goto = s.app.actions.iter().find_map(|a| match a {
+        Action::GotoHeading { rel, line } => Some((rel.clone(), *line)),
+        _ => None,
+    });
+    assert_eq!(goto, Some((hit.path.clone(), hit.line)), "{:?}", s.app.actions.len());
+    // the note opens with the cursor on the header of the message
+    s.app.goto_heading(&hit.path, hit.line);
+    let text = s.app.notes[&hit.path].text.clone();
+    let at = s.app.tabbar.tabs[s.app.tabbar.active].editor.pending_cursor.expect("the cursor goes to the message");
+    let line = text[..crate::markdown::char_to_byte(&text, at)].matches('\n').count();
+    assert_eq!(line, hit.line, "{text}");
+    assert!(text.lines().nth(line).unwrap().ends_with(&format!(" ^{}", hit.anchor)));
+    // closed: nothing is looked up
+    s.app.chat.archive.search_open = false;
+    s.app.chat.archive.search = "release".into();
+    run(&mut s, vec![]);
+    s.app.chat_tick(&s.ctx);
+    assert_eq!(s.app.chat.archive.note_query.as_ref().map(|q| q.1.as_str()), Some("zzzz"));
+}
+
+// spec: CHAT-431, CHAT-400
+#[test]
+fn chat_431_the_link_to_a_message_is_its_note_and_block_and_an_unsaved_message_is_saved_first_under_the_consent() {
+    let mut s = setup("chat-copy-link");
+    let chat = s.chat.clone();
+    let id = s.event("Back from lunch");
+    let ask = |s: &mut Setup| {
+        s.app.chat.archive.want_link = Some((chat.clone(), id.clone()));
+        s.app.chat_tick(&s.ctx);
+    };
+    // not archived: no link, so the menu says "Save to vault and copy link"
+    ask(&mut s);
+    assert!(!s.app.chat.archive.links.contains_key(&id));
+    // no consent: the save asks for it and nothing is copied or written
+    s.app.chat.archive.link_after_save = Some(id.clone());
+    s.app.archive_request(s.one("Back from lunch"));
+    assert!(s.app.chat.archive.prompt.is_some() && s.app.chat.archive.copy.is_none() && s.archive_notes().is_empty());
+    // with it: saved, and the link names the note it was written to
+    s.consent();
+    let then = s.app.chat.archive.prompt.take().and_then(|p| p.then);
+    let account = chat.account.clone();
+    s.app.archive_consent(&account, consent::phrase(), then);
+    let notes_ = s.archive_notes();
+    assert_eq!(notes_.len(), 1, "{notes_:?}");
+    let name = notes_[0].0.file_stem().unwrap().to_string_lossy().into_owned();
+    assert_eq!(s.app.chat.archive.copy.as_deref(), Some(format!("[[{name}#^{}]]", anchor(&id)).as_str()));
+    assert!(s.app.chat.archive.link_after_save.is_none());
+    // archived now: the menu has the link at once
+    ask(&mut s);
+    assert_eq!(s.app.chat.archive.links.get(&id).map(String::as_str), s.app.chat.archive.copy.as_deref());
+    // a room archived by itself: the link is the day's note
+    s.app.chat.archive.copy = None;
+    let merged = s.event("Merged");
+    s.app.archive_auto(&chat, true);
+    s.tick_until("the archive", |a| archive_text(a).contains("Merged. The release candidate"));
+    s.app.chat.archive.want_link = Some((chat.clone(), merged.clone()));
+    s.app.chat_tick(&s.ctx);
+    let link = s.app.chat.archive.links.get(&merged).cloned().expect("a link");
+    assert!(link.starts_with("[[Development 20") && link.ends_with(&format!("#^{}]]", anchor(&merged))), "{link}");
+}
+
 // spec: CHAT-411
 #[test]
 fn chat_411_a_note_that_is_open_is_changed_in_its_buffer_with_an_undo_step() {
@@ -333,7 +455,7 @@ impl Setup {
     }
 
     fn month_note(&self) -> String {
-        self.archive_notes().into_iter().map(|n| n.1).find(|t| t.contains("type: chat-archive\n")).unwrap_or_default()
+        self.archive_notes().into_iter().map(|n| n.1).filter(|t| t.contains("type: chat-archive\n")).collect::<Vec<_>>().join("\n")
     }
 
     fn media(&self) -> Vec<PathBuf> {
@@ -352,7 +474,7 @@ impl Setup {
         let chat = self.chat.clone();
         self.app.archive_auto(&chat, true);
         self.run_until("the files", |a| {
-            let note = a.vault.as_ref().unwrap().notes.values().find(|n| n.text.contains("type: chat-archive\n")).map(|n| n.text.clone()).unwrap_or_default();
+            let note = archive_text(a);
             note.contains("_report.pdf]]") && note.contains("_build-graph.png]]") && !a.chat.archive.files.failures(&chat.account).is_empty() && a.chat.archive.files.counts(&chat.account, None).waiting == 0
         });
     }
@@ -432,7 +554,10 @@ fn chat_420_with_the_setting_off_no_file_is_fetched_and_switching_it_on_fills_th
     let order = notes::anchors(&before);
     // on: the files arrive and go into their own blocks, in the places they were
     s.app.cfg.chat_archive_attachments = true;
-    s.run_until("the files", |a| a.vault.as_ref().unwrap().notes.values().any(|n| n.text.contains("_report.pdf]]") && n.text.contains("_build-graph.png]]")));
+    s.run_until("the files", |a| {
+        let t = archive_text(a);
+        t.contains("_report.pdf]]") && t.contains("_build-graph.png]]")
+    });
     let after = s.month_note();
     assert_eq!(notes::anchors(&after), order, "the same blocks in the same order");
     assert_eq!(after.matches("report.pdf").count(), 1, "the file's name only in its link: {after}");
@@ -473,7 +598,7 @@ fn chat_425_a_file_an_interrupted_save_left_behind_is_linked_and_not_written_aga
     let chat = s.chat.clone();
     s.app.archive_auto(&chat, true);
     s.run_until("the files", |a| {
-        let note = a.vault.as_ref().unwrap().notes.values().find(|n| n.text.contains("type: chat-archive\n")).map(|n| n.text.clone()).unwrap_or_default();
+        let note = archive_text(a);
         note.contains("270114_report.pdf]]") && note.contains("270114_build-graph 1.png]]") && a.chat.archive.files.counts(&chat.account, None).waiting == 0
     });
     let text = s.month_note();

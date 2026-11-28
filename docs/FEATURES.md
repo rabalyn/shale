@@ -1385,6 +1385,8 @@ TU Darmstadt (`matrix.tu-darmstadt.de`, login through `login.tu-darmstadt.de`): 
 
 ![The menu of a message: save it, a file or a thread into the vault, or select a range](userguide/z_media/screenshots/chat-archive.png)
 
+![A day of an automatically archived room: the messages in order, grouped by sender, with the days before and after linked](userguide/z_media/screenshots/chat-archive-note.png)
+
 ![Settings → Matrix: the accounts and a sign-in waiting for the browser](userguide/z_media/screenshots/chat-settings.png)
 
 ![Settings → Matrix: the attachments of the automatic archive and their size limit](userguide/z_media/screenshots/chat-archive-settings.png)
@@ -1436,13 +1438,13 @@ TU Darmstadt (`matrix.tu-darmstadt.de`, login through `login.tu-darmstadt.de`): 
   saves the whole selection (and says "Save only this message" on one outside it, CHAT-161). Messages become notes (`type: chat-messages`,
   `chat-thread`) with the network, account, room, event ids and senders in the front matter, replies quoted and linked,
   reactions summarized, edits as their latest text; a message is written once, saving it again or an overlapping range
-  adds only what is new. A room's **⋯** menu has **Archive this room automatically**: one note per room and month,
-  `Chat/<account>/<room>/YYYY-MM.md`, appended as messages arrive, edits and deletions changing the message in place.
+  adds only what is new. A room's **⋯** menu has **Archive this room automatically**: one note per room and day, in the order sent (CHAT-426 … CHAT-428),
+  `Chat/<account>/<room>/YYYY-MM/<room> YYYY-MM-DD.md` with the days before and after linked, a message put at its place in time as it arrives, edits and deletions changing it in place.
   Such a room also saves the **attachments** of its messages into `z_media/` in the background (a setting, on by default,
   with a largest file of 250 MB; waiting and failed files are shown with a Retry; a larger file is saved by hand, CHAT-420 … CHAT-424).
   Nothing is written before you type the same consent as for decrypted mail (once per account, Settings → Matrix, where it
   is withdrawn and the folder is set). The notes are found by the normal search (`type:chat-messages`, `network:matrix`), and
-  **Search messages** in the ⋯ menu searches what is loaded, in memory only, and so do the sidebar search and the picker
+  **Search this room's history** in the ⋯ menu (Ctrl+F) searches the room's loaded messages and its saved notes (CHAT-429; `in:` and `room-id:` find one room's notes, CHAT-430), the loaded ones in memory only, and so do the sidebar search and the picker
   (a fourth source Chat: prefix `c:`, fields `from:` and `in:`; a click opens the room, #775); the notes are private for a published site.
 - Open tabs come back with the others after a restart (CHAT-111). Try it without an account:
   `shale --screenshot out.png --view chat` (also `chat-rooms`, `chat-thread`).

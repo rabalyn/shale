@@ -234,18 +234,18 @@ impl Files {
     }
 }
 
-/// The monthly note that holds the block of an event, when the block links no saved file yet.
+/// The archive note that holds the message of an event, when the block links no saved file yet.
 fn unsaved_block(io: &dyn NoteIo, index: &Index, user: &str, event_id: &str) -> Option<PathBuf> {
     let (path, kind) = index.find(user, event_id)?;
-    if *kind != Kind::Month {
+    if *kind != Kind::Archive {
         return None;
     }
-    let block = notes::block_text(&text_of(io, path)?, &anchor(event_id)).map(String::from)?;
-    render::saved_attachment_line(&block).is_none().then(|| path.clone())
+    let block = notes::find(&text_of(io, path)?, &anchor(event_id))?;
+    render::saved_attachment_line(&block.body).is_none().then(|| path.clone())
 }
 
-/// The files of these events that the archive wants: a message that the archive holds in a monthly
-/// note (CHAT-409) from `since` on, whose block does not link a file, with an attachment whose size
+/// The files of these events that the archive wants: a message that the archive holds in a daily
+/// note (CHAT-409) from `since` on, whose message does not link a file, with an attachment whose size
 /// is known and at most `limit` bytes. A file above the limit, or of an unknown size, is left: its
 /// block keeps saying it was not saved, and it can be saved by hand (CHAT-407).
 pub fn wanted(io: &dyn NoteIo, entry: &ChatAccountEntry, chat: &ChatRef, since: i64, limit: u64, events: &[EventItem]) -> Vec<Want> {
@@ -274,9 +274,8 @@ pub fn link(io: &mut dyn NoteIo, entry: &ChatAccountEntry, e: &EventItem, file: 
     let Some(path) = unsaved_block(&*io, &index, user, &e.event_id) else { return Ok(false) };
     let line = crate::media::link_for(file);
     let link_of = |id: &str| index.find(user, id).map(|f| notes::link_target(&f.0, id));
-    let Some(new) = render::block(e, Some(&line), &render::Cx { link_of: &link_of }) else { return Ok(false) };
-    let id = anchor(&e.event_id);
-    io.edit(&path, &|text| notes::replace_block(text, &id, &new)).map_err(|err| format!("Could not add the file to {}: {err}", crate::vault::rel_to_string(&path)))
+    let Some(new) = render::message(e, Some(&line), &render::Cx { link_of: &link_of }) else { return Ok(false) };
+    io.edit(&path, &|text| notes::replace_message(text, &new)).map_err(|err| format!("Could not add the file to {}: {err}", crate::vault::rel_to_string(&path)))
 }
 
 #[cfg(test)]
@@ -365,7 +364,7 @@ mod tests {
         assert!(still_needed(&v, &entry, &report.event_id));
         let rel = v.save_media("report.pdf", b"%PDF", super::super::save::day_of(report)).unwrap();
         assert!(link(&mut v, &entry, report, &rel).unwrap());
-        let text = |v: &crate::vault::Vault| std::fs::read_to_string(v.root.join(v.notes.keys().find(|p| p.to_string_lossy().ends_with("2027-01.md")).unwrap())).unwrap();
+        let text = |v: &crate::vault::Vault| v.notes.keys().map(|p| std::fs::read_to_string(v.root.join(p)).unwrap()).find(|t| t.contains("backup.tar.zst")).unwrap();
         let t = text(&v);
         assert!(t.contains(&format!("[[{}]]", crate::vault::rel_to_string(&rel))) && t.contains("_Attachment not saved: backup.tar.zst"), "{t}");
         assert!(!still_needed(&v, &entry, &report.event_id));

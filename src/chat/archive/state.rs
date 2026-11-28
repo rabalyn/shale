@@ -84,6 +84,21 @@ pub struct ArchiveState {
     /// the search box of the room tab: its text, and whether it is open
     pub search: String,
     pub search_open: bool,
+    /// the room whose search is drawn in this frame (CHAT-429)
+    pub search_for: Option<ChatRef>,
+    /// the search box takes the keyboard in the next frame (the key of the search)
+    pub search_focus: bool,
+    /// the messages of the room's archive notes the last search found, and what it was asked (room and text)
+    pub note_hits: Vec<super::search::NoteHit>,
+    pub note_query: Option<(ChatRef, String)>,
+    /// the links `[[Note#^m-…]]` of the messages that are archived, by event id, for the menu (CHAT-431)
+    pub links: HashMap<String, String>,
+    /// the message whose menu is open: the window works out whether it is archived and what its link is
+    pub want_link: Option<(ChatRef, String)>,
+    /// a save was asked for with "Save to vault and copy link": the message whose link is copied when it is written
+    pub link_after_save: Option<String>,
+    /// text for the clipboard, put there by the next frame
+    pub copy: Option<String>,
     /// the files of the automatic archive that wait, are fetched or failed (CHAT-420…CHAT-422)
     pub files: super::files::Files,
     /// the settings of the files (on, megabytes) the archive looked at last: a change looks at every room again

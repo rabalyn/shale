@@ -45,6 +45,8 @@ pub struct Cx<'a> {
     pub selected: &'a std::collections::HashSet<String>,
     /// the message the selection starts at
     pub start: Option<&'a str>,
+    /// the links of the messages that are archived, by event id (CHAT-431)
+    pub links: &'a std::collections::HashMap<String, String>,
     pub out: &'a mut Out,
 }
 
@@ -170,7 +172,7 @@ fn message(ui: &mut Ui, e: &EventItem, cx: &mut Cx) {
         cx.out.archive.push(super::archive::ui::Act::Extend(e.event_id.clone()));
     }
     let (start, in_thread, selected) = (cx.start, cx.in_thread, cx.selected);
-    resp.container_context_menu(|ui| super::archive::ui::message_menu(ui, e, in_thread, start, selected, &mut cx.out.archive, &mut cx.out.rects));
+    resp.container_context_menu(|ui| super::archive::ui::message_menu(ui, e, in_thread, &super::archive::ui::MenuCx { start, selected, links: cx.links }, &mut cx.out.archive, &mut cx.out.rects));
     cx.out.rects.push((format!("item:{}", e.event_id), Rect::from_min_max(egui::pos2(ui.min_rect().left(), top), egui::pos2(ui.min_rect().right(), ui.cursor().min.y))));
 }
 

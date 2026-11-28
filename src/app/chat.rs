@@ -19,6 +19,7 @@ impl ShaleApp {
                 Ask::Auto { chat, on } => self.archive_auto(&chat, on),
                 Ask::Consent { account, typed, then } => self.archive_consent(&account, &typed, then),
                 Ask::OpenNote(rel) => self.actions.push(super::Action::Open { rel, new_tab: false }),
+                Ask::GotoNote { path, line } => self.actions.push(super::Action::GotoHeading { rel: path, line }),
             }
         }
     }
