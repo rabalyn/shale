@@ -1,6 +1,6 @@
 # ADR-0054: Zammad tickets as notes: configured queries, an incremental sync that never deletes, ticket cards, quote bars, a contacts address book that links to the own one, and guards against publishing and syncing personal data
 
-- **Status**: Proposed (2026-11-28; phase 0 of the owner's epic #834; nothing is built before the owner approves)
+- **Status**: Proposed (2026-11-28; phase 0 of the owner's epic #834; the owner answered the open points on 2026-11-28 and the answers are folded in below; nothing is built before the owner approves the plan)
 - **Date**: 2026-11-28
 - **Specs**: ZAM-001 to ZAM-090 ([`docs/spec/zammad.md`](../spec/zammad.md), all SHOULD BE); proposed changes to PPL, SITE, EDIT, SYNC, USE and CFG rows are listed in the appendix below
 - **Issues**: #834 (the epic); related and decided separately: #835 (a personal-data check before publishing), #836 (git sync ignore rules and a warning before personal data goes to a remote)
@@ -121,7 +121,7 @@ State has two homes (ADR-0005): the **notes** carry what is needed to continue (
    page, never its end, so what changed during the run is found by the next one. A ticket whose
    `updated_at` equals the note's `zammad-updated-at` is not fetched again (a count "unchanged").
 3. **When it runs**: by hand ("Sync now"), on start, and every N hours (the setting of the other
-   sources: off, on start, every 1/3/6/24 hours; default on start and every 6 hours), a background
+   sources: off, on start, every 1/3/6/24 hours; **default: at start and every hour**, owner decision), a background
    job per account (JOB-*), never two at once, one task in the busy registry with Cancel; a network
    failure keeps `last_ok` and is shown (a message and the account's line), never a partial run
    recorded as complete. The notification centre gets a source "Zammad" only when the owner asks
@@ -149,7 +149,7 @@ State has two homes (ADR-0005): the **notes** carry what is needed to continue (
    returns. A merged note gets `zammad-merged-into: "[[<target note>]]"` when the target is in the
    vault. The mark is a decision the sync takes only after the by-id answer, not from absence in one
    search (a search page that failed is not a deletion).
-7. **The never-delete rule.** No code path of the Zammad sync calls delete or trash on a note, a
+7. **The never-delete rule.** Apart from the retention the person switched on (3.10), no code path of the Zammad sync calls delete or trash on a note, a
    folder or an attachment (a test scans for it, like MAIL-009's "no code deletes a `.eml`"). A removed
    query, a removed account and a ticket vanished in Zammad leave the notes as they are. "Remove
    account" asks whether to keep the notes (default) and never offers to delete them from the
@@ -164,11 +164,34 @@ State has two homes (ADR-0005): the **notes** carry what is needed to continue (
    version as a conflict copy (`<name> (my edit <date>).md`, SYNC-008's style) instead of
    overwriting silently. Notes open in a tab are reloaded by the normal outside-change path
    (DATA-002).
-9. **Two devices.** With git sync (SYNC-*) two computers that both sync Zammad write the same bytes
-   for the same ticket state (deterministic rendering, sorted keys, no "synced at" time in the
-   note), so a merge has nothing to resolve unless a ticket changed between the two runs; then the
-   normal conflict copy applies (SYNC-008). An account can be set to "sync on this device only" (the
-   account lives in the device config; the notes arrive on the other device by git).
+9. **One chosen device syncs** (owner decision). The vault setting `zammad.sync-device` (in
+   `.shale/settings.json`, so it travels with the vault; the value is the device's name, set by a
+   button "Sync on this device") names the one computer that talks to Zammad. The other devices
+   never contact the server: their account page and the tickets' header line say "Synced on
+   <device>, last at <time>" (`zammad.last-sync`, written after a good run), and the notes arrive
+   by git sync or the shared folder like any note. Moving the sync is one click on the new device,
+   which must have the token in its keyring. Rendering is deterministic (same bytes for the same
+   ticket state, sorted keys, no "synced at" time in the note), so a short overlap while moving the
+   sync produces no conflicts.
+10. **Retention (optional, off by default; owner decision).** For a workplace that requires it, an
+    account has "delete or anonymize tickets and Zammad contacts older than N months" (N 1 to 120).
+    It is the **only** code that removes anything, and only when the person switched it on: turning
+    it on shows how many notes it would touch, asks first, and says that git history and backups
+    keep older copies. "Older" is the ticket's `updated` date; a contact's is its last ticket.
+    - **Delete** moves the note and its attachment folder to the vault's trash (VAULT-019, the least
+      destructive way) and records the ticket id as retired (device-local), so no run fetches it
+      again. It removes nothing else.
+    - **Anonymize** keeps the ticket as a skeleton that still answers "did this come up before?":
+      number, title, state, priority, group, dates, tags and the text stay; the people go. Names and
+      addresses in the front matter and the `zammad-article` blocks, and the known names, addresses
+      and phone numbers in the text, become stable pseudonyms (`Person-1a2b3c`, a hash with a
+      vault-local salt, so one person is one pseudonym everywhere); the people links go; the
+      attachment folder goes to the trash; the contact notes of people with no younger ticket go to
+      the trash; the note gets `zammad-anonymized: <date>` and the sync never fetches or rewrites it
+      again.
+    - A ticket older than the horizon is **not fetched** by the seed or a run; the result says how
+      many were skipped, removed or anonymized. Retention runs after each sync in the same task and
+      can be cancelled between notes (ZAM-046 to ZAM-049).
 
 ### 4. Notes
 
@@ -195,8 +218,7 @@ State has two homes (ADR-0005): the **notes** carry what is needed to continue (
    customer: "[[Max Mustermann]]"
    people: ["[[Max Mustermann]]", "[[Julia Agent]]", "[[Lisa Kollegin]]"]
    organization: Kunde GmbH
-   tags: [zammad, vpn]
-   zammad-tags: [vpn, zertifikat]
+   tags: [zammad/vpn, zammad/zertifikat]
    created: 2026-10-14T08:00:00Z
    updated: 2026-10-20T09:30:00Z
    closed: 2026-10-20T09:30:00Z
@@ -209,9 +231,11 @@ State has two homes (ADR-0005): the **notes** carry what is needed to continue (
    ---
    ```
 
-   `tags` holds `zammad` plus nothing of Zammad's own tags: **Zammad's tags are `zammad-tags`** (a
-   plain list), so a Zammad tag never fills the person's tag list and learner (TAG-*) by accident;
-   an option "also write Zammad tags as Shale tags" (off) copies them. Custom ticket attributes
+   **Zammad's tags are written into `tags`, prefixed** (`zammad/<tag>`, owner decision): the
+   nested-tag rule (TAG-001, SITE-054) makes `#zammad` find all of them, a Zammad tag never collides
+   with the person's own tags, and the tag list and learner treat them as normal tags. The sync owns
+   the `zammad/…` entries of `tags` and keeps the person's other entries; a tag Shale's tags cannot
+   hold is made link-safe (`zammad/second-level`). Custom ticket attributes
    (the object manager's, TEST: how they show in `expand=true`) are written as
    `zammad-<name>: value`, and only those listed in the account's "extra fields" setting.
 3. **Each article is a heading** (the outline lists the articles, NAV-*):
@@ -256,18 +280,20 @@ State has two homes (ADR-0005): the **notes** carry what is needed to continue (
    work), the signature marker Zammad detects (`js-signatureMarker`) into the `-- ` line that
    EDIT-083 folds, and inline images into attachment embeds. A plain-text body keeps its `>` lines as
    nested quotes. The converter is fuzzed and has a corpus of the exporter's fixtures (DEV-042).
-   The text is **kept complete**, including the quoted replies (the exporter cut them to save space;
-   here the card view limits the height and quote levels fold, so nothing is lost), with a setting
-   "cut quoted replies" (off) for people who want smaller notes.
+   The text is **kept complete**, including the quoted replies (owner decision; the exporter cut them
+   to save space, here the card view limits the height and the deeper quote levels fold, so nothing
+   is lost).
 5. **Attachments** "as for mail" (IMP-003, IMP-051): each file is saved next to the note, in a folder
    `Zammad-Tickets/<number> files/` named `<article id>-<attachment id>-<name>` (link-safe, a
    duplicate gets a number, never overwritten), and linked in the article as `![[…]]` for pictures and
-   `[[…]]` for the rest. Files already present with the same size are not downloaded again. A setting
-   caps the size per file (default 10 MB, like the exporter) and the total per ticket; a skipped file
-   stays a line "not downloaded: name, size". Inline images (signature logos) are not saved as files
-   by default (a setting), because they are noise and would fill the vault. Zammad's attachments
-   need the token to have the right to read them (the exporter noted failures with limited tokens:
-   TEST).
+   `[[…]]` for the rest. Files already present with the same size are not downloaded again. The
+   **cap is 25 MB per file** (a setting, owner decision); a larger file is not downloaded and the
+   article links back to the ticket in Zammad with the file's name and size ("not downloaded:
+   name, 31 MB, open in Zammad"). **Inline images are kept** (a pasted screenshot is part of the
+   conversation), **except tiny repeated signature logos**: an inline image under 10 KB whose content
+   hash was seen in an earlier article is not saved again and its embed is left out (the run counts
+   them). Zammad's attachments need the token to have the right to read them (the exporter noted
+   failures with limited tokens: TEST).
 6. **Dates and times** are written as ISO 8601 in UTC (as Zammad gives them) and **shown** in the
    local time zone by the card view; the heading shows the local time at the moment of writing and
    is not rewritten when the zone changes (the `date` in the block is the truth).
@@ -370,7 +396,7 @@ State has two homes (ADR-0005): the **notes** carry what is needed to continue (
 ### 7. Privacy: real data, guarded
 
 1. **Real names and contact data are stored** (the owner's decision); the guards are defaults and
-   warnings, because the data leaves the computer only by publishing, git sync, backup tools and
+   warnings (plus the optional retention, 3.10), because the data leaves the computer only by publishing, git sync, backup tools and
    sharing a folder.
 2. **Excluded from publishing by default**: notes of the types `zammad-ticket` and `person` with
    `source: zammad`, everything under `Zammad-Tickets/` and the Zammad attachment folders, and **every
@@ -451,10 +477,10 @@ real settings or secrets).
   and #836 are what make the rest safe, and the ADR depends on them being built before a release that
   offers the Zammad account (the order of work, below).
 - Tickets are deleted in Zammad after 6 months for a reason (often a data-protection rule at the
-  owner's workplace). **Whether storing them in a personal vault is allowed is the owner's and the
-  employer's decision, not Shale's**; the ADR records that real data is stored by the owner's choice
-  and that the exporter had a privacy middleware (pseudonyms, scrubbing) which this design does not
-  take over (open point 1).
+  owner's workplace). **The owner decided to store them long-term in the vault**; for a workplace
+  that requires deletion there is the optional retention (3.10). The exporter's privacy middleware
+  (pseudonyms, scrubbing) is not taken over, but the anonymizing of the retention uses the same idea
+  (stable pseudonyms) on old tickets only.
 
 ## Alternatives
 
@@ -466,56 +492,45 @@ real settings or secrets).
 - **Ticket numbers as the only file name**: stable, but unreadable in the Files panel; the frozen
   title part fixes that, and a number prefix keeps the sort.
 - **A privacy middleware as in the exporter** (HMAC pseudonyms, name scrubbing, signature
-  cutting): rejected by the owner's decision to store real data; kept as an open point because the
-  exporter's tooling is mature.
+  cutting): rejected by the owner's decision to store real data; only its pseudonym idea returns in
+  the optional retention (3.10).
 - **A push by webhook instead of polling**: needs a server Shale does not have; Zammad's
   webhooks are the admin's, not the agent's.
 - **Syncing everything the token sees**: rejected by the owner (every agent sees every ticket).
 
-## Open points for the owner
+## Decided by the owner (2026-11-28, comment on #834) and the points I settled
 
-Each has my recommendation; **TEST** means only the dev-Zammad experiments answer it (part 2).
+The numbers are those of the first draft of the open-points list.
 
-1. **May the real data be stored at all?** (Policy of the workplace on keeping tickets beyond the 6
-   months and on personal data in a private vault.) Recommendation: your call; if there is any
-   doubt, offer the exporter's pseudonymising as an option (names to `Person-1a2b3c`) in a later
-   phase, and keep it out of this epic.
-2. **Which user fields does an agent token see** (phone, mobile, department, secondary e-mails, the
-   organisation's user ID attribute, `vip`)? **TEST.** The contacts rows (ZAM-060 to ZAM-070) are
-   written for the maximum and shrink to what is there.
-3. **Does `updated_at` move** on a new article, a state change, a tag change, an owner change, a
-   merge, a link? **TEST.** The design has fallbacks (3.5); the answer decides whether (b) is needed.
-4. **How do a deleted, a merged and a no-longer-matching ticket look** to an agent token (`404`,
-   `403`, empty, `state: merged`)? **TEST.** Decides 3.6 exactly.
-5. **Search cap and paging stability** (hard maximum, `sort_by=id`, a ticket changing between pages),
-   **rate limits** (headers, `429`, `Retry-After`; the docs state none, the exporter assumed
-   `Retry-After`)? **TEST.**
-6. **Article metadata as a fenced block or as visible lines?** Recommendation: the block (one
-   parser, no guessing); the lines read better in other editors.
-7. **File name**: `<number> <title>` with the frozen title (recommended) or `<number>` only.
-8. **Zammad tags**: `zammad-tags` apart from `tags` (recommended), or straight into `tags`.
-9. **Keep quotes in the notes** (recommended; the card view hides them) or cut them as the exporter
-   did.
-10. **Name matching** (6.3.3): link only when unique on both sides (recommended), or always on the
-    first hit.
-11. **Several address books**: a named list of folders (recommended), or only a second setting
-    "Zammad contacts folder" and a hard-coded rule "the people folder and that one".
-12. **Who may sync**: allow the same account on two devices (deterministic notes, 3.9), or make it
-    "one device syncs, the others get the notes through git" the default (recommended).
-13. **Should private types be held back from folder rules too** (7.2, a change of SITE-056)? It is
-    stricter than today; recommended, because the whole point is that a forgotten folder rule does
-    not publish people.
-14. **Order of work**: I recommend #835 and #836 (at least the default exclusion, the ignore rules
-    and the push warning) land **before** the Zammad account is offered in a release.
-15. **Attachments**: cap 10 MB per file and no inline images (recommended), a type allowlist like the
-    exporter's, or everything?
-16. **The sync interval default** (every 6 hours, on start) and the margin (1 day).
-17. **Seeding size guard**: the go-ahead above 2 000 tickets.
-18. **Notification source** for new tickets and answers: later, if you want it.
+| # | Point | Decision |
+|---|---|---|
+| 1 | Store real data at all | **Yes**, long-term; plus an optional local retention (delete or anonymize after N months), 3.10, ZAM-046 to ZAM-049 |
+| 6 | Article metadata | **One fenced YAML block per article** (4.3); the card view draws it as the header |
+| 10 | Name matching | **Only when unique on both sides**; otherwise a "possible match" the person confirms (6.3, ZAM-064) |
+| 11 | Several address books | **A named list** (name + folder), changes PPL-001, so later sources add theirs (6.1) |
+| 13 | Stricter SITE-056 | **Yes**: a private note is published only by an explicit `publish: true` or a ticked type, never by a folder or tag rule (7.2) |
+| 14 | Order of work | **#835 and #836 are both built before the next release** that offers the account (owner go for both) |
+| 8 | Tags | **In `tags`, prefixed `zammad/<tag>`** (4.2); no `zammad-tags` |
+| 9 | Quotes | **Kept** as nested quotes, deeper levels folded by default, card body height limited (4.4, 5) |
+| 15 | Attachments | **25 MB cap** (setting), larger as a link back to Zammad; inline images kept except tiny repeated logos under 10 KB (4.5) |
+| 16 | Interval | **Every hour and at start** (3.3) |
+| 12 | Devices | **One chosen device syncs**, the others show the notes and say where the sync runs (3.9) |
+
+**Settled by me, for a quick check:**
+
+| # | Point | My choice |
+|---|---|---|
+| 7 | File name | `<number> <title>`, the title part frozen at creation (4.1) |
+| 17 | Seed size guard | A go-ahead above 2 000 tickets (setting) (3.1, ZAM-031) |
+| 18 | Notification source "Zammad" | Not in this epic; later if wanted |
+| 2 | User fields an agent token sees | Written for the maximum (name, e-mails, phone, mobile, department, organisation, org user ID); a field the token cannot read is left out. **TEST** confirms |
+| 3 | Does `updated_at` move | Assumed yes for a new article and a state change; the fallbacks of 3.5 stay in the design until **TEST** shows each case |
+| 4 | How a deleted or merged ticket shows | Assumed 404/403 for deleted and `state: merged` for merged (3.6). **TEST** confirms |
+| 5 | Search cap, paging, rate limits | Assumed about 10 000 hits, `sort_by=id` stable, `429` with `Retry-After` honoured (ZAM-006, ZAM-007, ZAM-018). **TEST** confirms |
 
 ## Proposed order of work (if approved)
 
-1. #835 and #836 (the guards), the quote bars (general, own issue), several address books.
+1. #835 and #836 (the guards), the quote bars (general, own issue), several address books (a named list).
 2. The Zammad client, the fake server, `tests/zammad-env/`.
 3. The seed and the incremental sync, the notes, attachments, the marks.
 4. Contacts and matching.
@@ -539,7 +554,7 @@ Proposed text only; nothing is edited in place (ADR-0001: they change in the sam
 | **EDIT-016** (live preview) | Draws each line rendered. | A `>` line is drawn with one bar per level (ZAM-020). |
 | **IMP-003 / IMP-058** | Properties written once. | Referenced as the model for `zammad-ticket`; no change. |
 | **USE-002, USE-004** | "Saved" lists the vault by kind and data outside it. | Adds the line "Zammad tickets of this vault" and the device-local state file as a cache (ZAM-085). |
-| **CFG-*** (`vault-and-files.md`) | Settings tabs by domain. | A settings page "Zammad" (accounts, queries with examples, sync, address books; ZAM-001 to ZAM-012) and the vault setting `address-books`. |
+| **CFG-*** (`vault-and-files.md`) | Settings tabs by domain. | A settings page "Zammad" (accounts, queries with examples, sync, retention, address books; ZAM-001 to ZAM-012, ZAM-046 to ZAM-049); the vault settings `address-books` (a named list, name + folder), `zammad.sync-device` and `zammad.last-sync` (ZAM-044); the account's `retention-months` and `retention-action` are account config (global). |
 | **SEC-003 / SEC-011 / SEC-016** | Lists the secrets that go to the keyring. | Add the Zammad token (ZAM-003). |
 | **JOB / busy-states** | The inventory of long actions. | Adds "Zammad seed / sync / check" (ZAM-030, ZAM-035). |
 | **DEV / BUILD** (`engineering.md`) | The env stacks (mail, caldav, …). | `tests/zammad-env/` joins the stacks, the env-tests job and the lock (ZAM-088). |
@@ -582,7 +597,7 @@ sync and no conflict, and they work for the own contacts too wherever the proper
    (a board property, never written to Zammad).
 7. **Agents**: the owner and the other agents as people with a role chip; tickets per owner; "my
    tickets" is `owner:"[[Me]]"`.
-8. **Recurring problems** (the owner's reason for all this): a view over `zammad-tags` and the title
+8. **Recurring problems** (the owner's reason for all this): a view over the `zammad/…` tags and the title
    words: the tags with their ticket counts over time (a small bar per month), "similar tickets"
    under a ticket (same tag, or the best title-word matches by the search index, no AI), and a
    "this came up before" line in the header of a ticket note that lists the three nearest older
