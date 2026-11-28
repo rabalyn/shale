@@ -33,8 +33,8 @@
 #    from Forgejo's `mirror` job after that run was green, BUILD-016). So the `linux` job builds
 #    and packages only, and a run by hand (workflow_dispatch) tests nothing on Linux; it is only
 #    for trying the workflow. The code of the commit is checked by land.sh and Forgejo.
-# 4. The Matrix client (CHAT-008, ADR-0045): every build and test below has `--features matrix`, which a
-#    dev build leaves out; the shipped downloads contain it.
+# 4. The Matrix client (CHAT-008, ADR-0045): the feature `matrix` is on by default, so every build
+#    and test below has it and the shipped downloads contain it.
 name: build
 
 on:
@@ -106,7 +106,7 @@ jobs:
 
       # no fmt, clippy or tests here (BUILD-012): they ran on this commit already, see the header
       - name: Build
-        run: cargo build --profile dist --locked --features matrix
+        run: cargo build --profile dist --locked
 
       - name: Package
         run: |
@@ -189,14 +189,14 @@ jobs:
           save-if: ${{ github.ref == 'refs/heads/main' }}
 
       - name: Build
-        run: cargo build --profile dist --locked --features matrix
+        run: cargo build --profile dist --locked
 
       # ffmpeg: the video tests run with it (MEDIA-009); they skip with a note without it (BUILD-018)
       - name: ffmpeg
         run: brew install ffmpeg
 
       - name: Test
-        run: cargo test --release --locked --features matrix
+        run: cargo test --release --locked
 
       # BUILD-024: the download, a dmg with Shale.app and a link to Applications, after the tests
       # passed; ad-hoc signed (so Gatekeeper offers "Open Anyway", not "damaged"), not notarised
@@ -263,7 +263,7 @@ jobs:
           save-if: ${{ github.ref == 'refs/heads/main' }}
 
       - name: Build
-        run: cargo build --profile dist --locked --features matrix
+        run: cargo build --profile dist --locked
 
       # ffmpeg for the video tests (MEDIA-009); if Chocolatey cannot get it the tests skip with a note
       - name: ffmpeg
@@ -271,7 +271,7 @@ jobs:
         run: choco install ffmpeg -y --no-progress
 
       - name: Test
-        run: cargo test --release --locked --features matrix
+        run: cargo test --release --locked
 
       # BUILD-024: the download, packed like the Linux one (same files, no desktop file) after the
       # tests passed, as a zip (7-Zip is on the runner); not signed (SmartScreen warns once)

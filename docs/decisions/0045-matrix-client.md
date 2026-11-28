@@ -115,6 +115,14 @@ What it means: **the feature costs a dev build about 1 min 50 s clean and nothin
 by default; the **switch to aws-lc-rs costs about 25 s clean** (building the C library) and 2 MB; **the release binary grows
 by about 30 MB** with the Matrix client, the price of the SDK, its encryption and its stores.
 
+## Note 2026-11-28 (#843)
+
+The owner turned the feature on by default (`default = ["typst", "matrix"]`), to be revisited when the sources are
+pulled out as optional plugins to reduce the bundle size (epic #842). The text above records the decision as it was
+made: where it says the feature is off in a dev build or needs `--features matrix`, read "on by default; `--no-default-features
+--features typst` leaves it out". `scripts/land.sh`, `scripts/cross-check.sh` and the Forgejo CI keep one clippy check
+of the build without the feature, so the `cfg(feature = "matrix")` gate stays sound.
+
 ## Consequences
 
 - A dev build is as it was (the numbers above); a build with the feature is slower, and the release binary larger.

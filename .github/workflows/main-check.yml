@@ -85,10 +85,10 @@ jobs:
           cache-on-failure: true
 
       - name: Build
-        run: cargo build --release --locked --features matrix
+        run: cargo build --release --locked
 
       - name: Build the tests (not run, Forgejo ran them)
-        run: cargo test --release --locked --no-run --features matrix
+        run: cargo test --release --locked --no-run
 
   macos:
     needs: gate
@@ -116,7 +116,7 @@ jobs:
           cache-on-failure: true
 
       - name: Build
-        run: cargo build --release --locked --features matrix
+        run: cargo build --release --locked
 
       # ffmpeg: the video tests run with it (MEDIA-009); they skip with a note without it (BUILD-018)
       - name: ffmpeg
@@ -136,7 +136,7 @@ jobs:
           if command -v cygpath >/dev/null 2>&1; then cygpath -w "$bin" >> "$GITHUB_PATH"; else echo "$bin" >> "$GITHUB_PATH"; fi
 
       - name: Test
-        run: cargo test --release --locked --features matrix
+        run: cargo test --release --locked
 
   windows:
     needs: gate
@@ -160,7 +160,7 @@ jobs:
           cache-on-failure: true
 
       - name: Build
-        run: cargo build --release --locked --features matrix
+        run: cargo build --release --locked
 
       # ffmpeg for the video tests (MEDIA-009); if Chocolatey cannot get it the tests skip with a note
       - name: ffmpeg
@@ -181,4 +181,4 @@ jobs:
           if command -v cygpath >/dev/null 2>&1; then cygpath -w "$bin" >> "$GITHUB_PATH"; else echo "$bin" >> "$GITHUB_PATH"; fi
 
       - name: Test
-        run: cargo test --release --locked --features matrix
+        run: cargo test --release --locked
