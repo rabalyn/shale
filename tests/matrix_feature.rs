@@ -41,7 +41,7 @@ fn chat_001_the_matrix_client_is_a_cargo_feature_that_the_dev_build_leaves_out()
     let cargo = read("Cargo.toml");
     let features = table(&cargo, "features");
     assert!(features.contains("matrix = [\"dep:matrix-sdk\", \"dep:matrix-sdk-base\", \"dep:matrix-sdk-ui\", \"dep:futures-util\", \"dep:tokio\"]"), "{features}");
-    assert!(!features.lines().any(|l| l.starts_with("default")), "no feature is on by default");
+    assert!(!features.lines().any(|l| l.starts_with("default") && l.contains("matrix")), "the Matrix client is not on by default (only `typst` is, ADR-0053)");
     let deps = table(&cargo, "dependencies");
     for krate in ["matrix-sdk", "matrix-sdk-base", "matrix-sdk-ui", "futures-util", "tokio"] {
         let line = declaration(&deps, krate);
