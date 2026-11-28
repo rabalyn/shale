@@ -135,7 +135,7 @@ impl ShaleApp {
         import::word_items(&mut items, &self.word_import());
         import::mark_duplicates(v, &mut items);
         import::find_continues(v, &mut items);
-        import::find_people(v, &self.vdata.settings.people_dir, &mut items);
+        import::find_people(v, &self.vdata.settings.book_folders(), &mut items);
         // files from outside the vault start with what the setting says (Ask: Copy, the dialog asks)
         import::preset_how(&mut items, self.cfg.outside_files.preset());
         if let Some(Modal::Import(mut d)) = self.modal.take() {
@@ -164,15 +164,15 @@ impl ShaleApp {
                 let open_note = self.current_path().filter(|p| p.extension().map(|e| e == "md").unwrap_or(false));
                 let mut folder = if self.vdata.state.last_import_folder.is_empty() { rel_to_string(&self.current_folder()) } else { self.vdata.state.last_import_folder.clone() };
                 // not into the contacts because a contact note happens to be open
-                let pd = self.vdata.settings.people_dir.trim().trim_matches('/').to_lowercase();
-                if !pd.is_empty() && (folder.to_lowercase() == pd || folder.to_lowercase().starts_with(&format!("{pd}/"))) {
+                let in_book = self.vdata.settings.book_folders().iter().map(|b| b.to_lowercase()).any(|pd| folder.to_lowercase() == pd || folder.to_lowercase().starts_with(&format!("{pd}/")));
+                if in_book {
                     folder.clear();
                 }
                 (folder, open_note, false)
             }
         };
         let mut d = Box::new(ImportDialog::new(items, notes, folder, String::new(), link_into, link_on).with_busy(&self.busy));
-        d.people_dir = self.vdata.settings.people_dir.clone();
+        d.people_dir = self.vdata.settings.new_contact_folder();
         d.root = v.root.clone();
         d.header_list = self.cfg.import_header_list;
         d.skip_signatures = self.cfg.import_skip_signatures;
@@ -215,10 +215,11 @@ impl ShaleApp {
 
     /// A contact note for `[[p Name` (made in the people folder).
     pub fn create_person(&mut self, name: &str) {
-        let dir = self.vdata.settings.people_dir.clone();
+        let dir = self.vdata.settings.new_contact_folder();
+        let other = self.vdata.settings.book_folders();
         let Some(v) = &mut self.vault else { return };
         let p = crate::import::people::Person { name: name.trim().to_string(), email: String::new(), role: crate::import::people::Role::From, existing: None, on: true };
-        match crate::import::people::ensure_note(v, &dir, &p) {
+        match crate::import::people::ensure_note(v, &dir, &other, &p) {
             Ok(rel) => self.toast(format!("Contact note “{}” made", rel_to_string(&rel))),
             Err(e) => self.toast(e),
         }
@@ -236,7 +237,7 @@ impl ShaleApp {
             import::find_continues(v, &mut items);
         }
         if let Some(v) = &self.vault {
-            import::find_people(v, &self.vdata.settings.people_dir, &mut items);
+            import::find_people(v, &self.vdata.settings.book_folders(), &mut items);
         }
         let added = !items.is_empty();
         d.items.extend(items);
@@ -285,7 +286,8 @@ impl ShaleApp {
                     tags: tags.clone(),
                     keep_original: d.keep_original,
                     keep_docx: d.keep_docx,
-                    people_dir: self.vdata.settings.people_dir.clone(),
+                    people_dir: self.vdata.settings.new_contact_folder(),
+                    other_books: self.vdata.settings.book_folders(),
                     header_list: d.header_list,
                     cut: import::mail_segments::TextCut { skip_signatures: d.skip_signatures, leave_out_quoted: d.leave_out_quoted },
                 };

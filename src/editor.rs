@@ -1893,7 +1893,7 @@ impl NoteEditor {
 
     /// Give the editor the settings of the window before it is drawn: the tab of a note and the
     /// peek of a card of a board (BOARD-013) edit the same way.
-    pub fn apply_settings(&mut self, cfg: &crate::config::Config, people_dir: &str, media: &crate::media::MediaPlayer) {
+    pub fn apply_settings(&mut self, cfg: &crate::config::Config, vault_settings: &crate::vault_state::VaultSettings, media: &crate::media::MediaPlayer) {
         self.inline_images = cfg.inline_images;
         self.line_numbers = cfg.line_numbers;
         self.numbered_headings = cfg.numbered_headings;
@@ -1905,7 +1905,8 @@ impl NoteEditor {
         self.vim_enabled = cfg.vim_mode;
         self.cursor_style = crate::cursor_style::CursorStyle { shape: cfg.cursor_shape, normal_shape: cfg.normal_cursor_shape, blink: cfg.cursor_blink };
         self.esc_cursor = cfg.esc_cursor;
-        self.assist.people_dir = people_dir.to_string();
+        self.assist.people_dir = vault_settings.new_contact_folder();
+        self.assist.books = vault_settings.book_folders();
         self.assist.numbered_headings = cfg.numbered_headings;
         self.assist.outside = cfg.outside_files;
         self.dark_canvas = cfg.dark_canvas;
@@ -4748,6 +4749,7 @@ mod tests {
         let mut text = String::new();
         let mut ed = NoteEditor::new(egui::Id::unique("tps"));
         ed.assist.people_dir = " Kontakte/ ".into();
+        ed.assist.books = vec![" Kontakte/ ".into()];
         ed.request_focus = true;
         let mut h = Harness { ctx: egui::Context::default(), time: 0.0, texts: vec![], rects: vec![] };
         h.frame(&mut ed, &mut text, &v, rel, vec![]);
@@ -4758,6 +4760,40 @@ mod tests {
         labels.sort();
         assert_eq!(labels, vec!["Hans Müller".to_string(), "Mücke Meier".into()], "the folder of the setting and below it, not Adressbuch");
         assert_eq!(new_contact, "＋ New contact “Mü” in Kontakte");
+    }
+
+    // spec: PPL-001, ZAM-060
+    #[test]
+    fn ppl_001_the_person_picker_lists_the_people_of_every_address_book() {
+        let (mut v, d) = vault_for_tests("people-books");
+        std::fs::create_dir_all(d.join("Kontakte")).unwrap();
+        std::fs::create_dir_all(d.join("Zammad-Kontakte")).unwrap();
+        std::fs::create_dir_all(d.join("Elsewhere")).unwrap();
+        std::fs::write(d.join("Kontakte/Hans Müller.md"), "# Hans\n").unwrap();
+        std::fs::write(d.join("Zammad-Kontakte/Mücke Meier.md"), "# Mücke\n").unwrap();
+        std::fs::write(d.join("Elsewhere/Müller Fremd.md"), "# Fremd\n").unwrap();
+        v.rescan();
+        let rel = Path::new("Start here.md");
+        let mut text = String::new();
+        let mut ed = NoteEditor::new(egui::Id::unique("tpb"));
+        let settings = crate::vault_state::VaultSettings {
+            address_books: vec![
+                crate::vault_state::AddressBook { name: "Mine".into(), folder: "Kontakte".into(), kind: crate::vault_state::BookKind::Own },
+                crate::vault_state::AddressBook { name: "Zammad contacts".into(), folder: "Zammad-Kontakte/".into(), kind: crate::vault_state::BookKind::Zammad },
+            ],
+            ..Default::default()
+        };
+        ed.apply_settings(&crate::config::Config::default(), &settings, &crate::media::MediaPlayer::default());
+        ed.request_focus = true;
+        let mut h = Harness { ctx: egui::Context::default(), time: 0.0, texts: vec![], rects: vec![] };
+        h.frame(&mut ed, &mut text, &v, rel, vec![]);
+        h.frame(&mut ed, &mut text, &v, rel, vec![Event::Text("Met [[p Mü".into())]);
+        h.frame(&mut ed, &mut text, &v, rel, vec![]);
+        let mut labels = ed.assist.ac_labels.clone();
+        let new_contact = labels.pop().unwrap();
+        labels.sort();
+        assert_eq!(labels, vec!["Hans Müller".to_string(), "Mücke Meier".into()], "both books, not the folder beside them");
+        assert_eq!(new_contact, "＋ New contact “Mü” in Kontakte", "a new contact goes to the first own book");
     }
 
     // spec: PPL-001, EDIT-004

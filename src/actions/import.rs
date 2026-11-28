@@ -32,8 +32,9 @@ pub fn files(inv: &Invocation, ctx: &Ctx) -> Result<Outcome, Failure> {
     import::word_items(&mut items, &word);
     import::mark_duplicates(&vault, &mut items);
     import::find_continues(&vault, &mut items);
-    let people_dir = crate::vault_state::load::<crate::vault_state::VaultSettings>(&crate::vault_state::VaultData::settings_path(&vault_root)).value.people_dir;
-    import::find_people(&vault, &people_dir, &mut items);
+    let settings = crate::vault_state::load::<crate::vault_state::VaultSettings>(&crate::vault_state::VaultData::settings_path(&vault_root)).value;
+    let books = settings.book_folders();
+    import::find_people(&vault, &books, &mut items);
     import::preset_how(&mut items, cfg.outside_files.preset());
     import::apply_skip_signatures(&mut items, cfg.import_skip_signatures);
     let mut warnings: Vec<String> = items.iter().filter_map(Item::warning).collect();
@@ -68,7 +69,8 @@ pub fn files(inv: &Invocation, ctx: &Ctx) -> Result<Outcome, Failure> {
         tags,
         keep_original: true,
         keep_docx: true,
-        people_dir,
+        people_dir: settings.new_contact_folder(),
+        other_books: books,
         header_list: cfg.import_header_list,
         cut: import::mail_segments::TextCut { skip_signatures: cfg.import_skip_signatures, leave_out_quoted: cfg.import_leave_out_quoted },
     };

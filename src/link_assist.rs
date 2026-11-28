@@ -71,8 +71,10 @@ pub struct Keys {
 pub struct LinkAssist {
     /// id of the text box the helpers work on
     pub id: egui::Id,
-    /// folder of the contact notes (`[[p` lists these; set from the app's settings)
+    /// folder where `[[p` makes a new contact note (the first own address book; set from the app's settings)
     pub people_dir: String,
+    /// the folders of all address books (PPL-001): `[[p` lists the people of every one
+    pub books: Vec<String>,
     /// the setting for numbered headings (CFG-042): the heading list shows the numbers
     pub numbered_headings: bool,
     /// the setting for files from outside the vault (MEDIA-019): what a pick does with them
@@ -124,6 +126,7 @@ impl LinkAssist {
         LinkAssist {
             id,
             people_dir: crate::import::people::DEFAULT_DIR.into(),
+            books: vec![crate::import::people::DEFAULT_DIR.into()],
             numbered_headings: true,
             outside: OutsideFiles::default(),
             ac_active: false,
@@ -629,12 +632,16 @@ impl LinkAssist {
         let mut labels: Vec<String> = Vec::new();
         let mut list: Vec<(String, bool)> = Vec::new();
         if let Some(pq) = people_q {
-            let dir = self.people_dir.trim().trim_matches('/').to_lowercase();
-            let prefix = format!("{dir}/");
+            let prefixes: Vec<String> = self.books.iter().map(|b| b.trim().trim_matches('/').to_lowercase()).filter(|b| !b.is_empty()).map(|b| format!("{b}/")).collect();
             let mut items: Vec<(i32, String, std::path::PathBuf)> = vault
                 .files
                 .iter()
-                .filter(|f| f.kind == crate::vault::FileKind::Note && !dir.is_empty() && crate::vault::rel_to_string(&f.rel).to_lowercase().starts_with(&prefix))
+                .filter(|f| {
+                    f.kind == crate::vault::FileKind::Note && {
+                        let rel = crate::vault::rel_to_string(&f.rel).to_lowercase();
+                        prefixes.iter().any(|p| rel.starts_with(p))
+                    }
+                })
                 .filter_map(|f| markdown::fuzzy_score(&pq, &f.display_name()).map(|s| (s, f.display_name(), f.rel.clone())))
                 .collect();
             items.sort_by(|a, b| b.0.cmp(&a.0).then(a.1.cmp(&b.1)));
@@ -681,7 +688,7 @@ impl LinkAssist {
             egui::Frame::popup(ui.style()).show(ui, |ui| {
                 ui.set_min_width(260.0);
                 if self.ac_people {
-                    ui.label(egui::RichText::new(format!("People in “{}”", self.people_dir.trim().trim_matches('/'))).small().color(theme::palette().muted));
+                    ui.label(egui::RichText::new(format!("People in “{}”", self.books.iter().map(|b| b.trim().trim_matches('/')).filter(|b| !b.is_empty()).collect::<Vec<_>>().join(", "))).small().color(theme::palette().muted));
                 }
                 for (i, (_, exists)) in self.ac_items.iter().enumerate() {
                     let text = self.ac_labels.get(i).cloned().unwrap_or_default();
