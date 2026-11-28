@@ -56,8 +56,21 @@ pub struct ExportDialog {
     busy: Busy,
     /// the box "Include the books of their own as parts" was clicked: the new state, for the window to write into the top folder note (BOOK-026, #781)
     pub include_books_asked: Option<bool>,
+    /// the install of a template of the catalogue that runs, and what the last one said (TYP-012)
+    #[cfg(feature = "typst")]
+    pub typst_install: Option<TypstInstall>,
+    #[cfg(feature = "typst")]
+    pub typst_install_note: Option<String>,
     /// screen rect of every control (used by the UI tests)
     pub rects: Vec<(String, Rect)>,
+}
+
+/// The download of the packages of a template of the catalogue, while it runs (TYP-012): the job and the task of the busy registry.
+#[cfg(feature = "typst")]
+pub struct TypstInstall {
+    entry: &'static crate::pdf::typst::packages::Entry,
+    rx: std::sync::mpsc::Receiver<Result<Result<(), String>, String>>,
+    _task: crate::busy::Task,
 }
 
 /// The font fields of the dialog (PDF-039): text, headings and code, in the order of [`Role::ALL`].
@@ -168,6 +181,10 @@ impl ExportDialog {
             fonts_wait: None,
             busy: Busy::default(),
             include_books_asked: None,
+            #[cfg(feature = "typst")]
+            typst_install: None,
+            #[cfg(feature = "typst")]
+            typst_install_note: None,
             rects: vec![],
         }
     }
@@ -218,9 +235,21 @@ impl ExportDialog {
         cfg!(feature = "typst") && !self.drawing && self.book.as_ref().is_none_or(|b| !b.board)
     }
 
-    /// The Typst templates of this export: a folder is a thesis or an article, slides take a single note (TYP-005).
+    /// The Typst templates of this export: a folder is a thesis or an article, slides take a single note (TYP-005); then the templates of the
+    /// catalogue (TYP-012), of which a folder gets the ones that are no slides.
     pub fn typst_templates(&self) -> impl Iterator<Item = (&'static str, &'static str)> + '_ {
-        TYPST_TEMPLATES.into_iter().filter(|(id, _)| self.book.is_none() || *id != "beamer")
+        let own = TYPST_TEMPLATES.into_iter().filter(|(id, _)| self.book.is_none() || *id != "beamer");
+        own.chain(self.catalogue_templates())
+    }
+
+    #[cfg(feature = "typst")]
+    fn catalogue_templates(&self) -> impl Iterator<Item = (&'static str, &'static str)> + '_ {
+        crate::pdf::typst::packages::catalogue().iter().filter(|e| self.book.is_none() || e.kind != crate::pdf::typst::packages::EntryKind::Beamer).map(|e| (e.id.as_str(), e.title.as_str()))
+    }
+
+    #[cfg(not(feature = "typst"))]
+    fn catalogue_templates(&self) -> impl Iterator<Item = (&'static str, &'static str)> + '_ {
+        std::iter::empty()
     }
 
     /// The template that is chosen: a folder that had Slides chosen for a note is a thesis.
@@ -235,6 +264,56 @@ impl ExportDialog {
     /// The Typst template to export with, when the engine is Typst (`ExportOptions::typst`).
     pub fn typst(&self) -> Option<&'static str> {
         (self.engine == ExportEngine::Typst && self.typst_offered()).then(|| self.typst_chosen())
+    }
+
+    /// The catalogue entry that is chosen, when the template is one (TYP-012).
+    #[cfg(feature = "typst")]
+    pub fn typst_entry(&self) -> Option<&'static crate::pdf::typst::packages::Entry> {
+        crate::pdf::typst::packages::find(self.typst_chosen())
+    }
+
+    /// Start the download of what the chosen template of the catalogue needs into `store`, from `fetch`; false when it has nothing to
+    /// install or one install runs already. `notify` is told when it is over (the window repaints).
+    #[cfg(feature = "typst")]
+    pub fn start_typst_install(&mut self, store: crate::pdf::typst::packages::Store, fetch: std::sync::Arc<dyn crate::pdf::typst::packages::Fetch>, notify: impl FnOnce() + Send + 'static) -> bool {
+        let Some(entry) = self.typst_entry() else { return false };
+        self.start_install_of(entry, store, fetch, notify)
+    }
+
+    /// [`ExportDialog::start_typst_install`] for an entry that is given (the tests have their own).
+    #[cfg(feature = "typst")]
+    pub fn start_install_of(
+        &mut self,
+        entry: &'static crate::pdf::typst::packages::Entry,
+        store: crate::pdf::typst::packages::Store,
+        fetch: std::sync::Arc<dyn crate::pdf::typst::packages::Fetch>,
+        notify: impl FnOnce() + Send + 'static,
+    ) -> bool {
+        if self.typst_install.is_some() || store.installed(entry) {
+            return false;
+        }
+        let key = crate::busy::Key::new("typst-template-install").with(&entry.id);
+        let Some(mut task) = self.busy.begin(key, format!("Installing the Typst template “{}”…", entry.title)) else { return false };
+        let cancel = task.cancellable().flag();
+        self.typst_install_note = None;
+        let rx = crate::jobs::spawn(move || store.install(entry, &*fetch, &cancel), notify);
+        self.typst_install = Some(TypstInstall { entry, rx, _task: task });
+        true
+    }
+
+    /// Take in the end of the install, once: what it said stays for the dialog to show. True when it ended now.
+    #[cfg(feature = "typst")]
+    pub fn typst_install_tick(&mut self) -> bool {
+        let Some(job) = &self.typst_install else { return false };
+        let Ok(result) = job.rx.try_recv() else { return false };
+        let title = job.entry.title.as_str();
+        self.typst_install_note = Some(match result.and_then(|r| r) {
+            Ok(()) => format!("“{title}” is installed."),
+            Err(e) if e.contains("cancelled") => format!("The install of “{title}” was stopped."),
+            Err(e) => format!("“{title}” could not be installed: {e}"),
+        });
+        self.typst_install = None;
+        true
     }
 
     /// Whether this export goes through LaTeX.
@@ -263,6 +342,7 @@ fn typst_choices(ui: &mut Ui, d: &mut ExportDialog, muted: &dyn Fn(&str) -> egui
         path_field(ui, &mut d.path, rec);
         ui.end_row();
     });
+    typst_install_row(ui, d, muted, rec);
     // a folder's reading order is the same through Typst (TYP-005), with the books of their own when the box says so (BOOK-026)
     if d.book.as_ref().is_some_and(|b| b.has_nested_books()) {
         let r = rec("include-books", crate::clickable::pointer(ui.checkbox(&mut d.opts.include_books, "Include the books of their own as parts")));
@@ -280,6 +360,35 @@ fn typst_choices(ui: &mut Ui, d: &mut ExportDialog, muted: &dyn Fn(&str) -> egui
     }
     rec("open-after", crate::clickable::pointer(ui.checkbox(&mut d.open_after, "Open the PDF after exporting")));
 }
+
+/// The lines under the template list for a template of the catalogue (TYP-012): what it is, what installing it downloads and the button;
+/// nothing for the three templates of Shale, and so nothing while the catalogue has no entry.
+#[cfg(feature = "typst")]
+fn typst_install_row(ui: &mut Ui, d: &mut ExportDialog, muted: &dyn Fn(&str) -> egui::RichText, rec: &mut impl FnMut(&str, egui::Response) -> egui::Response) {
+    d.typst_install_tick();
+    let Some(entry) = d.typst_entry() else { return };
+    ui.label(muted(&entry.description));
+    let store = crate::pdf::typst::packages::default_store();
+    if d.typst_install.is_some() {
+        ui.horizontal(|ui| {
+            ui.add(egui::Spinner::new());
+            ui.label(muted("Downloading from packages.typst.org…"));
+        });
+        ui.ctx().request_repaint_after(std::time::Duration::from_millis(250));
+    } else if !store.installed(entry) {
+        let what = format!("Downloads {} package(s) from packages.typst.org (pinned versions, checked by their SHA-256) into Shale's data folder. Licence: {}. Nothing else is fetched.", entry.packages().count(), entry.licence);
+        if rec("typst-install", crate::clickable::pointer(ui.button("Install"))).on_hover_text(what).clicked() {
+            let ctx = ui.ctx().clone();
+            d.start_typst_install(store, std::sync::Arc::new(crate::pdf::typst::packages::Http), move || ctx.request_repaint());
+        }
+    }
+    if let Some(note) = &d.typst_install_note {
+        ui.label(muted(note));
+    }
+}
+
+#[cfg(not(feature = "typst"))]
+fn typst_install_row(_: &mut Ui, _: &mut ExportDialog, _: &dyn Fn(&str) -> egui::RichText, _: &mut impl FnMut(&str, egui::Response) -> egui::Response) {}
 
 /// What the engine Typst does not do, shown in its choices (TYP-004).
 pub const TYPST_LIMITS: &str = "Typst makes the PDF in Shale, without TeX. The three templates are Shale's own plain ones: the paper and look of the built-in export are not used. The fonts of the Fonts row are used; without one the text is Libertinus Serif. The lists of abbreviations and of the glossary are printed where a marker line puts them. A formula that Typst cannot read is a warning.";
@@ -939,5 +1048,54 @@ mod tests {
         assert_eq!(h.last, DialogResult::Cancel, "Cancel is there while it works");
         d.cancel_note();
         assert!(!d.note_working());
+    }
+
+    // spec: TYP-012
+    #[cfg(feature = "typst")]
+    #[test]
+    fn typ_012_the_template_list_has_no_button_without_an_entry_and_an_install_runs_as_a_task_and_says_how_it_ended() {
+        use crate::pdf::tex::archive::sha256_hex;
+        use crate::pdf::typst::packages::Store;
+        use crate::pdf::typst::packages_tests::{fixture_archive, fixture_entry, Fake};
+        use std::sync::Arc;
+        let busy = Busy::default();
+        let mut d = ExportDialog::new(PathBuf::from("x.md"), false, "X".into(), ExportOptions::for_note(), PathBuf::from("/tmp/x.pdf")).with_busy(&busy);
+        d.engine = ExportEngine::Typst;
+        // the three templates of Shale and the shipped entry; no install row for a template of Shale
+        assert_eq!(d.typst_templates().map(|t| t.0).collect::<Vec<_>>(), ["thesis", "pub", "beamer", "modern-hsh-thesis"]);
+        let mut h = H { ctx: egui::Context::default(), t: 0.0, last: DialogResult::Open };
+        h.frame(&mut d, vec![]);
+        assert!(!d.rects.iter().any(|r| r.0 == "typst-install"), "no button for a template of Shale");
+        assert!(d.typst_entry().is_none());
+        // the entry of the catalogue, not installed (the test's data folder is empty): the Install button; showing it downloads nothing
+        d.typst_template = "modern-hsh-thesis";
+        h.frame(&mut d, vec![]);
+        assert!(d.typst_entry().is_some() && d.rects.iter().any(|r| r.0 == "typst-install"), "the button of a template that is not installed");
+        assert!(d.typst_install.is_none() && busy.list().is_empty());
+        let store_dir = test_dir::TestDir::new("dialog-typst-install");
+        let store = Store::new(store_dir.path().join("packages"));
+        let archive = fixture_archive();
+        let entry: &'static _ = Box::leak(Box::new(fixture_entry(&sha256_hex(&archive))));
+        let wait = |d: &mut ExportDialog| {
+            let until = std::time::Instant::now() + std::time::Duration::from_secs(10);
+            while !d.typst_install_tick() {
+                assert!(std::time::Instant::now() < until, "the install ends");
+                std::thread::sleep(std::time::Duration::from_millis(5));
+            }
+        };
+        // a wrong archive: the install says why and nothing is installed
+        assert!(d.start_install_of(entry, store.clone(), Arc::new(Fake::new(b"not it".to_vec())), || {}));
+        assert!(!d.start_install_of(entry, store.clone(), Arc::new(Fake::new(archive.clone())), || {}), "one install at a time");
+        assert_eq!(busy.list().len(), 1, "the install is a task of the registry until its end is taken in");
+        wait(&mut d);
+        let said = d.typst_install_note.clone().unwrap_or_default();
+        assert!(said.contains("could not be installed") && said.contains("Fixture thesis"), "{said}");
+        assert!(!store.installed(entry) && busy.list().is_empty());
+        // the right one
+        assert!(d.start_install_of(entry, store.clone(), Arc::new(Fake::new(archive.clone())), || {}));
+        wait(&mut d);
+        assert_eq!(d.typst_install_note.as_deref(), Some("“Fixture thesis” is installed."));
+        assert!(store.installed(entry));
+        assert!(!d.start_install_of(entry, store, Arc::new(Fake::new(archive)), || {}), "installed: nothing to do");
     }
 }

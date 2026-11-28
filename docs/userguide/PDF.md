@@ -649,8 +649,10 @@ and a drawing have no Typst choice.
   folder or of the system, with its real bold and italic faces, or the words `serif`, `sans`, `mono`. Without
   them the text is set in Libertinus Serif, code in Hack. A font that cannot be used is a warning. (A folder as a book does not use them yet.)
 - **Limits**: the paper, margins and text size of the built-in export and the other `print-…` properties are
-  not used; Typst Universe packages are not fetched, so only the three templates are there. For a
-  university's own template use **LaTeX template** (below).
+  not used. Besides the three, **HsH thesis (Typst)** (a thesis of the Hochschule Hannover, in German) is a template of Typst Universe: it is
+  downloaded (with the three packages it imports, from packages.typst.org, pinned and checked) only when you press **Install** under the list; its fields are `author`, `subtitle`, `email`, `matriculation`, `supervisor`, `second-supervisor` and `date`; what was
+  downloaded is listed as **Typst templates** in Data usage, where you can clear it. For a university's own
+  template use **LaTeX template** (below).
 - **A folder as a book**: the dialog of a folder shows the **Reading order** as for the other engines and the templates
   **Thesis** and **Article** (slides take a single note). The book is the one the LaTeX export makes: the folder note's
   properties (`title`, `author`, `date`, `bibliography:`) fill the template and its text comes before the first chapter,

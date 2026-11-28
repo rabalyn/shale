@@ -15,10 +15,14 @@ pub mod compile;
 pub mod export;
 #[cfg(feature = "typst")]
 pub mod fonts;
+#[cfg(feature = "typst")]
+pub mod packages;
 
 #[cfg(all(test, feature = "typst"))]
 mod book_tests;
 #[cfg(all(test, feature = "typst"))]
 mod compile_tests;
+#[cfg(all(test, feature = "typst"))]
+pub(crate) mod packages_tests;
 #[cfg(test)]
 mod writer_tests;

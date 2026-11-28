@@ -4,6 +4,7 @@
 
 use super::compile::Compiled;
 use super::fonts;
+use super::packages::{self, Store};
 use super::template::{self, Template};
 use super::writer::{self, Options};
 use crate::markdown;
@@ -15,7 +16,8 @@ use std::path::Path;
 
 /// A note as a PDF: written as Typst for `template`, with its pictures read from `dir` and the `.bib` text `bib`, compiled. Set in the
 /// fonts `fonts` chose (TYP-008, `Selection::default()` for none): their files go into the compile and their rules behind the template's.
-pub fn export(text: &str, template: &Template, bib: Option<&str>, dir: &Path, fonts: &fonts::Selection) -> Result<Compiled, Vec<String>> {
+/// `store` is where the packages of a template of the catalogue are (TYP-010).
+pub fn export(text: &str, template: &Template, bib: Option<&str>, dir: &Path, fonts: &fonts::Selection, store: Option<&Store>) -> Result<Compiled, Vec<String>> {
     let keys: Option<HashSet<String>> = bib.map(|b| crate::bibliography::reader::parse(b).entries.into_iter().map(|e| e.key).collect());
     let out = writer::write(text, &Options { template, bib_file: "refs.bib", bib_keys: keys.as_ref() });
     let mut files: HashMap<String, Vec<u8>> = HashMap::new();
@@ -43,7 +45,7 @@ pub fn export(text: &str, template: &Template, bib: Option<&str>, dir: &Path, fo
         }
     }
     let source = fonts::insert_rules(&out.source, &fonts.rules(!template.source.is_empty()));
-    let mut done = super::compile::pdf(source, files, &fonts.files)?;
+    let mut done = super::compile::pdf(source, files, &fonts.files, store)?;
     warnings.append(&mut done.warnings);
     done.warnings = warnings;
     Ok(done)
@@ -68,7 +70,12 @@ pub fn export_note(vault: &Vault, rel: &Path, text: &str, opts: &ExportOptions) 
     let note_fonts = opts.font_note.clone().unwrap_or_else(|| crate::fonts::resolve::Values::of_note(text));
     let chosen = fonts::choose(&vault.root, note_fonts, opts.fonts.as_deref());
     warnings.extend(chosen.warnings.iter().cloned());
-    let done = export(&flat, template, bib_text.as_deref(), &dir, &chosen).map_err(|errors| format!("Typst could not make the PDF: {}", errors.join("; ")))?;
+    // a template of the catalogue needs its packages installed (TYP-011)
+    let store = packages::default_store();
+    if let Some(entry) = packages::find(template.id).filter(|e| !store.installed(e)) {
+        return Err(packages::not_installed(entry));
+    }
+    let done = export(&flat, template, bib_text.as_deref(), &dir, &chosen, Some(&store)).map_err(|errors| format!("Typst could not make the PDF: {}", errors.join("; ")))?;
     tracing::info!(pages = done.pages, "typst export");
     warnings.extend(done.warnings);
     Ok(Made { bytes: done.pdf, warnings })

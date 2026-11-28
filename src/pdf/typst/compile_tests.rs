@@ -5,7 +5,7 @@ use test_dir::TestDir;
 
 /// A note through Typst in the default fonts.
 fn export(text: &str, template: &template::Template, bib: Option<&str>, dir: &std::path::Path) -> Result<super::compile::Compiled, Vec<String>> {
-    export_with(text, template, bib, dir, &Selection::default())
+    export_with(text, template, bib, dir, &Selection::default(), None)
 }
 
 const BIB: &str = "@book{knuth84,\n  author = {Donald E. Knuth},\n  title = {The TeXbook},\n  publisher = {Addison-Wesley},\n  year = {1984},\n}\n";
@@ -132,7 +132,7 @@ fn typ_003_the_article_and_the_slides_template_compile_and_a_bad_source_gives_th
         assert!(done.pdf.starts_with(b"%PDF-"), "{}", t.id);
     }
     // a package of Typst Universe is not fetched: the compile says so
-    let errors = super::compile::pdf("#import \"@preview/none:0.1.0\": x\n".into(), Default::default(), &[]).err().expect("an error");
+    let errors = super::compile::pdf("#import \"@preview/none:0.1.0\": x\n".into(), Default::default(), &[], None).err().expect("an error");
     assert!(!errors.is_empty());
 }
 
@@ -166,4 +166,40 @@ fn typ_006_callouts_of_every_kind_and_the_lists_of_terms_compile() {
     note.push_str("<!-- shale: list-of-abbreviations -->\n\n<!-- shale: list-of-glossary -->\n");
     let done = export(&note, &template::THESIS, None, dir.path()).unwrap_or_else(|e| panic!("{e:?}"));
     assert!(done.pdf.starts_with(b"%PDF-") && done.warnings.is_empty(), "{:?}", done.warnings);
+}
+
+// spec: TYP-011
+#[test]
+fn typ_011_a_template_of_the_catalogue_is_imported_from_the_store_and_without_it_the_package_is_not_found() {
+    use super::packages::Store;
+    use super::packages_tests::{fixture_archive, fixture_entry, Fake};
+    use crate::pdf::tex::archive::sha256_hex;
+    let dir = TestDir::new("typst-universe");
+    let archive = fixture_archive();
+    let entry = fixture_entry(&sha256_hex(&archive));
+    let template = entry.template();
+    let note = "---\ntitle: From a package\nauthor: Ada Lovelace\nmatriculation: 1234567\ndate: 2026-11-28\nlanguage: de\n---\n# From a package\n\n## One\n\nText with a formula $x^2$.\n";
+    // the source imports the package by its pinned version and fills the arguments, the number bare
+    let written = super::writer::write(note, &super::writer::Options { template, bib_file: "refs.bib", bib_keys: None });
+    assert!(
+        written.source.starts_with(
+            "#import \"@preview/fixture-thesis:0.1.0\": thesis\n#show: thesis.with(\n  title: \"From a package\",\n  lang: \"de\",\n  author: \"Ada Lovelace\",\n  number: 1234567,\n  date: datetime(year: 2026, month: 11, day: 28),\n)\n"
+        ),
+        "{}",
+        written.source
+    );
+    // not installed: the compiler does not find the package
+    let empty = Store::new(dir.path().join("empty"));
+    let errors = export_with(note, template, None, dir.path(), &Selection::default(), Some(&empty)).err().expect("an error");
+    assert!(errors.iter().any(|e| e.contains("not found") || e.contains("fixture-thesis")), "{errors:?}");
+    let errors = export_with(note, template, None, dir.path(), &Selection::default(), None).err().expect("an error without a store");
+    assert!(!errors.is_empty());
+    // installed through the store: the same note compiles with the package's function
+    let store = Store::new(dir.path().join("store"));
+    store.install(&entry, &Fake::new(archive), &std::sync::atomic::AtomicBool::new(false)).unwrap_or_else(|e| panic!("{e}"));
+    let done = export_with(note, template, None, dir.path(), &Selection::default(), Some(&store)).unwrap_or_else(|e| panic!("{e:?}"));
+    assert!(done.pdf.starts_with(b"%PDF-") && done.warnings.is_empty(), "{:?}", done.warnings);
+    // the message of an export of a template that is not installed names the button
+    let said = super::packages::not_installed(&entry);
+    assert!(said.contains("Fixture thesis") && said.contains("Install"), "{said}");
 }

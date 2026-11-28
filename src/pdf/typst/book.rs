@@ -176,7 +176,7 @@ pub(super) struct Written {
 /// the LaTeX export (TYP-005). `progress` counts the notes written and can stop it.
 pub fn export_book(vault: &Vault, dir: &Path, opts: &ExportOptions, progress: Option<&Progress>) -> Result<Made, String> {
     let Written { source, files, mut warnings } = write_book(vault, dir, opts, progress)?;
-    let Compiled { pdf, pages, warnings: compiled } = super::compile::pdf(source, files, &[]).map_err(|errors| format!("Typst could not make the PDF: {}", errors.join("; ")))?;
+    let Compiled { pdf, pages, warnings: compiled } = super::compile::pdf(source, files, &[], None).map_err(|errors| format!("Typst could not make the PDF: {}", errors.join("; ")))?;
     tracing::info!(pages, "typst book export");
     warnings.extend(compiled);
     Ok(Made { bytes: pdf, warnings })

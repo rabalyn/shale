@@ -220,13 +220,13 @@ fn values_out_of_range_are_brought_into_it() {
 
 // spec: USE-008, USE-017
 #[test]
-fn clear_asks_first_only_for_the_mail_index_the_damaged_copies_and_the_undo_histories() {
+fn clear_asks_first_only_for_the_mail_index_the_damaged_copies_the_undo_histories_and_the_typst_templates() {
     let d = temp("confirm");
     let mut u = DataUsage::new(Places::in_folder(&d));
     for id in CacheId::ALL {
         u.confirm = None;
         let asked = dialog::clear_clicked(&mut u, id);
-        let slow = matches!(id, CacheId::MailIndex | CacheId::MailBroken | CacheId::UndoHistories);
+        let slow = matches!(id, CacheId::MailIndex | CacheId::MailBroken | CacheId::UndoHistories | CacheId::TypstPackages);
         assert_eq!(asked.is_none(), slow, "{id:?}");
         assert_eq!(u.confirm == Some(id), slow);
         assert_eq!(id.confirm_text().is_some(), slow);
@@ -531,4 +531,28 @@ fn usage_027_the_pictures_from_the_web_are_a_cache_of_their_own_with_their_own_r
     assert_eq!(stats(CacheId::SocialPictures, &p).map(|s| s.entries), Ok(2), "the feed's pictures stay");
     // the row has its two settings
     assert_eq!(super::dialog::fields(CacheId::WebPictures).len(), 2);
+}
+
+// spec: USE-028
+#[test]
+fn usage_028_the_typst_templates_are_a_cache_of_folders_that_asks_before_it_is_cleared_and_has_no_retention() {
+    let d = temp("typst-packages");
+    let p = Places::in_folder(&d);
+    assert!(CacheId::ALL.contains(&CacheId::TypstPackages) && CacheId::TypstPackages.name() == "Typst templates");
+    assert_eq!(stats(CacheId::TypstPackages, &p).map(|s| (s.bytes, s.entries)), Ok((0, 0)), "nothing installed");
+    assert_eq!(clear(CacheId::TypstPackages, &p, None), Ok(Freed::default()), "nothing to clear");
+    for (path, n) in [("preview/a/1.0.0/typst.toml", 10), ("preview/a/1.0.0/src/lib.typ", 20), ("preview/b/2.0.0/typst.toml", 5)] {
+        let file = p.typst_packages.join(path);
+        std::fs::create_dir_all(file.parent().unwrap()).unwrap();
+        std::fs::write(file, vec![b'x'; n]).unwrap();
+    }
+    assert_eq!(stats(CacheId::TypstPackages, &p).map(|s| (s.bytes, s.entries)), Ok((35, 3)), "every file of every depth");
+    assert!(p.location(CacheId::TypstPackages).ends_with("typst-packages"));
+    // downloaded on request: no retention, no scheduled prune, and a clear asks first
+    assert!(CacheId::TypstPackages.kept_current() && dialog::fields(CacheId::TypstPackages).is_empty());
+    assert_eq!(prune(CacheId::TypstPackages, &p, &CacheRetention::default(), 0), Ok(Freed::default()));
+    assert!(stats(CacheId::TypstPackages, &p).unwrap().bytes == 35, "a prune keeps it");
+    assert!(CacheId::TypstPackages.confirm_text().is_some_and(|t| t.contains("Install")));
+    assert_eq!(clear(CacheId::TypstPackages, &p, None), Ok(Freed { bytes: 35, entries: 3 }));
+    assert!(!p.typst_packages.exists());
 }

@@ -1,0 +1,71 @@
+# A thesis of the Hochschule Hannover, Faculty IV, as a template of Typst Universe (TYP-009, #703).
+# The packages are fetched on request only (the Install button of the PDF dialog), as the archives of packages.typst.org that have
+# these SHA-256 sums; the sums were taken from the archives read once, as data, for this entry. The template is written in German (the
+# function has no language argument) and sets its text in Arial, which is a font of the system: without it the text is set in the
+# font of the export (ADR-0040).
+id = "modern-hsh-thesis"
+title = "HsH thesis (Typst)"
+description = "A bachelor's or master's thesis of the Hochschule Hannover, Faculty IV (package modern-hsh-thesis 1.1.2 by Tobias Wylega, MIT). Its text is German."
+licence = "MIT"
+kind = "thesis"
+function = "project"
+# the function takes no language argument
+pass_lang = false
+
+[package]
+name = "modern-hsh-thesis"
+version = "1.1.2"
+sha256 = "1f6d51ccb2e4439dfbb492560dbac4f43bec71459ca3c3402988691d1b6eaa5a"
+
+# what the package imports (hydra: running headers; codly: code blocks); oxifmt is imported by hydra. Licences: MIT, MIT, MIT-0.
+[[deps]]
+name = "hydra"
+version = "0.6.0"
+sha256 = "1be111e031e26b3158b2b595671c28f8747772858734325c667c880f727973ba"
+
+[[deps]]
+name = "codly"
+version = "1.3.0"
+sha256 = "355a8afca97ec28b23110fe1fa1d33dcc98d99ef8b93fc1a29e2ec2c78a6f6cb"
+
+[[deps]]
+name = "oxifmt"
+version = "0.2.1"
+sha256 = "16fac2923032c59727de01e84d42cac45e8790da28df56effca49f4de41b09d9"
+
+[[fields]]
+key = "author"
+arg = "author"
+type = "text"
+required = true
+
+[[fields]]
+key = "subtitle"
+arg = "subtitle"
+type = "text"
+
+[[fields]]
+key = "email"
+arg = "author-email"
+type = "text"
+
+[[fields]]
+key = "matriculation"
+arg = "matrikelnummer"
+type = "number"
+
+[[fields]]
+key = "supervisor"
+arg = "prof"
+type = "text"
+
+[[fields]]
+key = "second-supervisor"
+arg = "second-prof"
+type = "text"
+
+# the date is shown as it is written (the template prints it as text)
+[[fields]]
+key = "date"
+arg = "date"
+type = "text"
