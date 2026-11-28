@@ -1609,6 +1609,14 @@ TU Darmstadt (`matrix.tu-darmstadt.de`, login through `login.tu-darmstadt.de`): 
   is withdrawn and the folder is set). The notes are found by the normal search (`type:chat-messages`, `network:matrix`), and
   **Search this room's history** in the ⋯ menu (Ctrl+F) searches the room's loaded messages and its saved notes (CHAT-435; `in:` and `room-id:` find one room's notes, CHAT-436), the loaded ones in memory only, and so do the sidebar search and the picker
   (a fourth source Chat: prefix `c:`, fields `from:` and `in:`; a click opens the room, #775); the notes are private for a published site.
+- **Sending (planned, #847, #800; specified in CHAT-501 to CHAT-532, not built yet)**: an input box under a room's timeline
+  with a Markdown preview that shows what other clients will show (the HTML subset of the Matrix spec; callouts, `[[links]]`,
+  embeds and math are not passed on as if they rendered), emoji (picker and `:shortcode:`), a formatting bar that inserts
+  Markdown, and vault files as attachments through `[[links]]` (only the linked file, a confirmation per attachment naming the
+  room, its encryption, the file and its size, and the personal-data check of #835). Guards: Enter or Ctrl+Enter to send, a few
+  seconds to undo, a warning in unencrypted rooms, read receipts and typing notices off unless you turn them on, a setting for
+  which devices get the keys of your messages, and the chat archive stays read-only toward the server. A room's notification mode
+  (all messages, mentions only, mute) can be changed from the room's menu.
 - Open tabs come back with the others after a restart (CHAT-111). Try it without an account:
   `shale --screenshot out.png --view chat` (also `chat-rooms`, `chat-thread`).
 
