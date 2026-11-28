@@ -176,16 +176,28 @@ fn chat_423_the_sdks_cache_of_media_follows_the_retention_policy_from_the_moment
     assert_eq!((policy.last_access_expiry, policy.cleanup_frequency), (Some(30 * day), Some(day)));
 }
 
-/// The databases of a store that are not the cache of media, by name with their bytes (not their `-wal` and `-shm`
-/// files: the SDK's locks write there whenever the store is asked for anything).
-fn store_files_but_media(dir: &std::path::Path) -> std::collections::BTreeMap<String, Vec<u8>> {
-    std::fs::read_dir(dir)
-        .unwrap()
-        .flatten()
-        .map(|e| (e.file_name().to_string_lossy().into_owned(), e.path()))
-        .filter(|(n, _)| n.ends_with(".sqlite3") && !n.starts_with("matrix-sdk-media"))
-        .map(|(n, p)| (n, crate::fsutil::read(p).unwrap()))
-        .collect()
+/// The rows of the databases of a store that are not the cache of media, by file and table. Their rows, not their
+/// bytes: the SDK's client keeps working in the background (it checkpoints the write-ahead log into the file and grows
+/// it by pages whenever it likes, and renews the leases of its locks, #820), which changes the bytes of a file and the
+/// time of a lock, none of the data (so the tables of the locks are left out).
+fn store_rows_but_media(dir: &std::path::Path) -> std::collections::BTreeMap<String, Vec<String>> {
+    let mut rows = std::collections::BTreeMap::new();
+    for e in std::fs::read_dir(dir).unwrap().flatten() {
+        let name = e.file_name().to_string_lossy().into_owned();
+        if !name.ends_with(".sqlite3") || name.starts_with("matrix-sdk-media") {
+            continue;
+        }
+        let db = rusqlite::Connection::open_with_flags(e.path(), rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY).unwrap();
+        let tables: Vec<String> = db.prepare("SELECT name FROM sqlite_master WHERE type = 'table' AND name NOT LIKE 'sqlite_%' AND name <> 'lease_locks'").unwrap().query_map([], |r| r.get(0)).unwrap().map(Result::unwrap).collect();
+        for table in tables {
+            let mut stmt = db.prepare(&format!("SELECT * FROM \"{table}\"")).unwrap();
+            let columns = stmt.column_count();
+            let mut lines: Vec<String> = stmt.query_map([], |r| Ok((0..columns).map(|i| format!("{:?}", r.get_ref(i).unwrap())).collect::<Vec<_>>().join("|"))).unwrap().map(Result::unwrap).collect();
+            lines.sort();
+            rows.insert(format!("{name}/{table}"), lines);
+        }
+    }
+    rows
 }
 
 // spec: CHAT-426
@@ -198,7 +210,7 @@ fn chat_426_clearing_the_media_cache_empties_that_cache_only_and_keeps_the_store
     let store = dir.join("account");
     let rt = tokio::runtime::Builder::new_current_thread().enable_all().build().unwrap();
     let request = |n: u32| MediaRequestParameters { source: MediaSource::Plain(format!("mxc://x.org/file{n}").into()), format: MediaFormat::File };
-    let (before_files, freed, cached_after, kept, policy) = rt.block_on(async {
+    let (before_rows, freed, cached_after, kept, policy) = rt.block_on(async {
         let client = hub::build_client(hub::Source::Homeserver("http://127.0.0.1:9"), &store, "a passphrase").await.unwrap();
         {
             let media = client.media_store().lock().await.unwrap();
@@ -210,7 +222,7 @@ fn chat_426_clearing_the_media_cache_empties_that_cache_only_and_keeps_the_store
         }
         let before = client.get_store_sizes().await.unwrap().media_store.unwrap();
         assert!(before > 900_000, "the files are in the cache: {before}");
-        let before_files = store_files_but_media(&store);
+        let before_rows = store_rows_but_media(&store);
         let freed = hub::clear_media_cache(&client).await.unwrap();
         let media = client.media_store().lock().await.unwrap();
         let mut cached_after = vec![];
@@ -219,15 +231,15 @@ fn chat_426_clearing_the_media_cache_empties_that_cache_only_and_keeps_the_store
         }
         let kept = media.get_media_content(&request(9)).await.unwrap().is_some();
         drop(media);
-        (before_files, freed, cached_after, kept, client.media().media_retention_policy().await.unwrap())
+        (before_rows, freed, cached_after, kept, client.media().media_retention_policy().await.unwrap())
     });
     assert!(freed > 800_000, "the file of the cache got smaller: {freed}");
     assert_eq!(cached_after, [false, false, false], "every cached file is gone");
     assert!(kept, "a file the send queue needs stays");
     assert_eq!(policy, hub::media_policy(), "the retention policy of CHAT-423 is back");
-    // the state, the event cache and the crypto store (when there is one) are byte for byte what they were
-    let after_files = store_files_but_media(&store);
-    assert!(after_files.keys().any(|n| n.starts_with("matrix-sdk-state")) && after_files.keys().any(|n| n.starts_with("matrix-sdk-event-cache")), "{:?}", after_files.keys());
-    let changed: Vec<(&String, usize, usize)> = after_files.iter().filter(|(n, bytes)| before_files.get(*n) != Some(*bytes)).map(|(n, b)| (n, before_files.get(n).map_or(0, Vec::len), b.len())).collect();
-    assert!(changed.is_empty(), "files of the store that changed (name, bytes before, after): {changed:?}");
+    // the state, the event cache and the crypto store (when there is one) hold the rows they held
+    let after_rows = store_rows_but_media(&store);
+    assert!(after_rows.keys().any(|n| n.starts_with("matrix-sdk-state")) && after_rows.keys().any(|n| n.starts_with("matrix-sdk-event-cache")), "{:?}", after_rows.keys());
+    let changed: Vec<&String> = after_rows.keys().chain(before_rows.keys()).filter(|n| before_rows.get(*n) != after_rows.get(*n)).collect();
+    assert!(changed.is_empty(), "tables of the store whose rows changed: {changed:?}");
 }
