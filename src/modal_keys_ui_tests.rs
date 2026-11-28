@@ -129,3 +129,107 @@ fn edit_140_ctrl_f_ctrl_h_and_f3_do_nothing_under_a_modal_dialog() {
     w.press(Key::F, CTRL);
     assert!(w.app.tabbar.tabs[w.app.tabbar.active].editor.find.open);
 }
+
+const F1: Modifiers = Modifiers::NONE;
+
+impl W {
+    /// The guide is the small sample one, in the folder `data` of the test; its copy is the vault it opens.
+    fn with_guide(&mut self) -> PathBuf {
+        let root = self.dir.join("data");
+        self.app.guide = crate::userguide::Places { files: crate::userguide::tests::SAMPLE, root: Some(root.clone()) };
+        root.join(format!("userguide-{}", env!("CARGO_PKG_VERSION")))
+    }
+
+    fn vault_root(&self) -> Option<PathBuf> {
+        self.app.vault.as_ref().map(|v| v.root.clone())
+    }
+
+    fn settle_press(&mut self, key: Key, modifiers: Modifiers) {
+        self.press(key, modifiers);
+        self.hl.settle(&mut self.app);
+        self.hl.frames(&mut self.app, 3);
+    }
+}
+
+// spec: KEY-038, KEY-013
+#[test]
+fn key_038_f1_in_settings_closes_settings_and_opens_the_guide() {
+    let mut w = W::new("f1-settings");
+    let copy = w.with_guide();
+    let vault = w.vault_root();
+    w.app.open_settings(crate::settings::SettingsTab::Vault);
+    w.hl.frames(&mut w.app, 3);
+    assert!(matches!(w.app.modal, Some(Modal::Settings { .. })));
+    w.settle_press(Key::F1, F1);
+    assert!(w.app.modal.is_none(), "Settings is closed");
+    assert_ne!(w.vault_root(), vault);
+    assert_eq!(w.vault_root(), Some(copy), "the guide is the open vault");
+    assert_eq!(w.app.guide_after_dialog, 0, "nothing waits any more");
+}
+
+// spec: KEY-038, KEY-013
+#[test]
+fn key_038_f1_closes_other_dialogs_and_opens_the_guide() {
+    let rel = PathBuf::from(NOTE);
+    let dialogs: Vec<(&str, Modal)> = vec![
+        ("data usage", Modal::DataUsage),
+        ("quick switcher", Modal::QuickSwitch { query: String::new(), sel: 0 }),
+        ("rename", Modal::Rename { rel: rel.clone(), name: String::new(), error: None }),
+        ("confirm trash", Modal::ConfirmTrash { rel }),
+    ];
+    for (i, (name, modal)) in dialogs.into_iter().enumerate() {
+        let mut w = W::new(&format!("f1-other-{i}"));
+        let copy = w.with_guide();
+        w.app.modal = Some(modal);
+        w.hl.frames(&mut w.app, 3);
+        w.settle_press(Key::F1, F1);
+        assert!(w.app.modal.is_none(), "{name}: the dialog is closed");
+        assert_eq!(w.vault_root(), Some(copy), "{name}: the guide is open");
+        assert_eq!(w.notes_on_disk(), 1, "{name}: the dialog did nothing else");
+    }
+}
+
+// spec: KEY-038
+#[test]
+fn key_038_f1_while_a_key_is_recorded_is_the_key_and_opens_no_guide() {
+    let mut w = W::new("f1-capture");
+    w.with_guide();
+    let vault = w.vault_root();
+    w.app.open_settings(crate::settings::SettingsTab::Keybindings);
+    w.hl.frames(&mut w.app, 3);
+    // the change of an action has started: the keys belong to the recording
+    w.app.keymap.recording = true;
+    match &mut w.app.modal {
+        Some(Modal::Settings { keys, .. }) => keys.recording = Some((crate::keys::Action::Save, Vec::new())),
+        _ => panic!("Settings is not open"),
+    }
+    w.settle_press(Key::F1, F1);
+    assert!(matches!(w.app.modal, Some(Modal::Settings { .. })), "the dialog stays");
+    assert_eq!(w.vault_root(), vault, "no guide");
+    assert_eq!(w.app.guide_after_dialog, 0);
+    match &w.app.modal {
+        Some(Modal::Settings { keys, .. }) => {
+            let chords = keys.recording.as_ref().map(|(_, c)| c.len());
+            assert_eq!(chords, Some(1), "F1 was recorded as the key to bind");
+        }
+        _ => unreachable!(),
+    }
+}
+
+// spec: KEY-038, KEY-013
+#[test]
+fn key_038_a_rebound_guide_key_works_under_a_dialog_and_f1_does_not() {
+    use crate::keys::{Action, Binding};
+    let mut w = W::new("f1-rebound");
+    let copy = w.with_guide();
+    let vault = w.vault_root();
+    w.app.keymap.set(Action::UserGuide, Binding::parse("Ctrl+Alt+U").unwrap()).unwrap();
+    w.app.open_settings(crate::settings::SettingsTab::Vault);
+    w.hl.frames(&mut w.app, 3);
+    w.settle_press(Key::F1, F1);
+    assert!(matches!(w.app.modal, Some(Modal::Settings { .. })), "F1 is not the key any more");
+    assert_eq!(w.vault_root(), vault);
+    w.settle_press(Key::U, Modifiers { alt: true, ctrl: true, shift: false, mac_cmd: false, command: true });
+    assert!(w.app.modal.is_none(), "the dialog is closed");
+    assert_eq!(w.vault_root(), Some(copy));
+}
