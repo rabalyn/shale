@@ -134,13 +134,13 @@ impl ShaleApp {
         }
         ui.add_space(6.0);
         let Some(v) = &self.vault else { return };
-        let data = Ctx { vault: v, mail: self.mail.index(), posts: &self.social.index };
+        let data = Ctx { vault: v, mail: self.mail.index(), posts: &self.social.index, chat: Some(&self.chat) };
         // the same engine as the picker; Enter in the box makes the list of what is typed now, and
         // an emptied box empties the list at once
         let typed = !self.search.query.trim().is_empty();
         let prefixes = self.cfg.search.prefixes();
         let prefixed = prefixes.parse(&self.search.query).prefix.is_some();
-        let available = Bar::available(data.mail.is_some());
+        let available = Bar::available(data.mail.is_some(), data.chat_open());
         if !prefixed && tabbed {
             self.search.filter.step(step.1, &available);
         }
@@ -156,7 +156,8 @@ impl ShaleApp {
         }
         let relisted = refreshed == Refreshed::Relisted;
         let before = self.search.filter;
-        let bar = Bar { counts: self.search.results.counts(), limit: search_all::SIDEBAR_GROUP_LIMIT, mail_open: data.mail.is_some(), listed: ask.listed(), prefixed, searching: self.search.results.is_pending() };
+        let bar =
+            Bar { counts: self.search.results.counts(), limit: search_all::SIDEBAR_GROUP_LIMIT, mail_open: data.mail.is_some(), chat_open: data.chat_open(), listed: ask.listed(), prefixed, searching: self.search.results.is_pending() };
         let save = search_sources::bar(ui, &bar, &mut self.search.filter, &mut self.cfg.search);
         let skipped: Vec<String> = self.search.results.skipped(ask.listed()).map(search_all::Skipped::message).collect();
         search_sources::notices(ui, checked.error(), &skipped, self.search.results.stopped_early());

@@ -182,6 +182,12 @@ impl History {
     }
 }
 
+/// Delete the history file of a note of the vault at `root` (tests of the archive, which has no window).
+#[cfg(test)]
+pub fn forget_on_disk(root: &Path, rel: &Path) {
+    disk::remove(root, rel);
+}
+
 /// The histories of all notes, by vault path (app-level state). They are read from the vault when
 /// a note's editor first asks for its history and written back by `tick` and `flush_all`.
 #[derive(Debug)]
@@ -253,6 +259,14 @@ impl Histories {
             h.undo.clear();
             h.redo.clear();
             h.dirty = None;
+        }
+    }
+
+    /// Drop the history of one note, in memory and on disk: a deleted chat message must not come back by an undo (CHAT-444).
+    pub fn forget_note(&mut self, rel: &Path) {
+        self.by_note.remove(rel);
+        if !self.root.as_os_str().is_empty() {
+            disk::remove(&self.root, rel);
         }
     }
 
@@ -708,6 +722,27 @@ mod tests {
         b.flush_all();
         assert_eq!(std::fs::read(&nf).unwrap(), newer);
         assert_eq!(b.take_problems().len(), 1);
+    }
+
+    // spec: CHAT-444
+    #[test]
+    fn a_forgotten_note_has_no_step_in_memory_or_on_disk_and_another_note_keeps_its_own() {
+        let root = vault("forget");
+        let mut a = session(&root, T0);
+        typed(&mut a, "chat.md", &["hello", "hello hunter2"]);
+        typed(&mut a, "other.md", &["x", "xy"]);
+        a.flush_all();
+        assert_eq!(files_in(&root).len(), 2);
+        a.forget_note(Path::new("chat.md"));
+        a.flush_all();
+        assert_eq!(files_in(&root).len(), 1, "the file of the note is gone, not the other one");
+        let mut text = "hello".to_string();
+        assert_eq!(a.of(Path::new("chat.md")).undo(&mut text), None, "no step brings the text back");
+        let mut b = session(&root, T0);
+        let mut t = "xy".to_string();
+        assert!(b.of(Path::new("other.md")).undo(&mut t).is_some(), "the other note keeps its steps");
+        super::forget_on_disk(&root, Path::new("other.md"));
+        assert!(files_in(&root).is_empty());
     }
 
     // spec: EDIT-022

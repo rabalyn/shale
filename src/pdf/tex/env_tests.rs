@@ -53,7 +53,7 @@ fn compile(demo: &str) -> Result<Vec<u8>, String> {
     match (out.status.success(), pdf) {
         (true, Ok(pdf)) => Ok(pdf),
         _ => {
-            let text = String::from_utf8_lossy(&out.stdout).into_owned() + &String::from_utf8_lossy(&out.stderr);
+            let text = String::from_utf8_lossy(&out.stdout).into_owned() + String::from_utf8_lossy(&out.stderr).into_owned().as_str();
             let tail: Vec<&str> = text.lines().rev().take(25).collect();
             Err(tail.into_iter().rev().collect::<Vec<_>>().join("\n"))
         }

@@ -451,6 +451,19 @@ pub struct Config {
     pub import_leave_out_quoted: bool,
     /// Mastodon and Bluesky accounts for the feed view (secrets are in the keyring).
     pub social_accounts: Vec<crate::social::SocialAccountEntry>,
+    /// Matrix accounts for the chat view (the session is kept apart from this file).
+    pub chat_accounts: Vec<crate::chat::ChatAccountEntry>,
+    /// The folder of the vault that saved and archived chats go into, one folder per account and room below it (CHAT-412).
+    pub chat_archive_folder: String,
+    /// Also save the attachments of rooms that are archived automatically into `z_media/` (CHAT-420).
+    pub chat_archive_attachments: bool,
+    /// The largest file, in megabytes, the automatic archive saves by itself (CHAT-420); a larger one can be saved by hand.
+    pub chat_archive_max_file_mb: u32,
+    /// Chat archive notes (and the files they link) are left out of the file history and the sync commits until they
+    /// were unchanged for this many hours; 0: off (CHAT-443).
+    pub chat_hold_hours: u32,
+    /// Also purge deleted chat messages from the synced history: rewrites it and force-pushes, each run asked (CHAT-448).
+    pub chat_purge_synced: bool,
     /// The account and feed shown last in the feed view.
     pub social_last: Option<(String, String)>,
     /// Include replies from other people when saving a post (the last choice in the Import dialog).
@@ -568,6 +581,12 @@ impl Default for Config {
             import_skip_signatures: true,
             import_leave_out_quoted: false,
             social_accounts: vec![],
+            chat_accounts: vec![],
+            chat_archive_folder: "Chat".into(),
+            chat_archive_attachments: true,
+            chat_archive_max_file_mb: crate::chat::archive::files::DEFAULT_LIMIT_MB,
+            chat_hold_hours: 24,
+            chat_purge_synced: false,
             social_last: None,
             social_replies: false,
             social_check_minutes: 5,
@@ -1204,6 +1223,16 @@ mod tests {
         let old: Config = serde_json::from_str(r#"{"vault": "/tmp/v"}"#).unwrap();
         assert!(old.social_accounts.is_empty() && old.social_last.is_none());
         assert_eq!(old.social_check_minutes, 5, "files from before the checks use the default");
+    }
+
+    // spec: CHAT-104
+    #[test]
+    fn chat_104_matrix_accounts_are_saved_with_the_settings_and_old_files_have_none() {
+        let c = Config { chat_accounts: vec![crate::chat::fake::entry()], ..Config::default() };
+        let back: Config = serde_json::from_str(&serde_json::to_string(&c).unwrap()).unwrap();
+        assert_eq!(back.chat_accounts, c.chat_accounts);
+        let old: Config = serde_json::from_str(r#"{"vault": "/tmp/v"}"#).unwrap();
+        assert!(old.chat_accounts.is_empty());
     }
 
     // spec: CFG-002, DATA-014

@@ -617,10 +617,10 @@ Every layer of every system as a picture is in [KEYMAP.md](KEYMAP.md); the same 
   this tab showed just before, and again to come back, like vim's alternate file. Space is the
   leader key of its own list in the Keybindings tab; **Space f f** (and Space f g) work in every main view, not only in normal mode: the editor in normal mode, the reading view, mail, calendar, Feeds, tasks, graph; not while a text field has the keyboard, under a dialog or in a drawing (scope "Main views" of the Keybindings tab; in the mail view the mark of a message is **x**, Space is the leader); **Space f f** opens a window to find a file by its
   name (it never creates a note, unlike Ctrl+O); **Space f g** searches the text of notes, mail
-  and posts in one list grouped by source (`*` and `?` are wildcards); the vim keys themselves cannot be rebound.
+  and posts (and the chat messages the window has loaded) in one list grouped by source (`*` and `?` are wildcards); the vim keys themselves cannot be rebound.
 - **Choose the sources of the search** (the sidebar search, Ctrl+Shift+F, and `Space f g`): a prefix at the start of
-  the query limits it (`f:` notes, `m:` mail, `s:` posts, also combined: `fm:`), and a button per source with its
-  count (**Notes 12 · Mail 20+ · Posts 4**, a switched-off source is counted, in grey) lists only that source on a
+  the query limits it (`f:` notes, `m:` mail, `s:` posts, `c:` chat, also combined: `fm:`), and a button per source with its
+  count (**Notes 12 · Mail 20+ · Posts 4 · Chat 3**, a switched-off source is counted, in grey) lists only that source on a
   click (again: back), or goes in and out of the default selection on Shift+click. Tab / Shift+Tab step through the
   sources. The default selection is saved; the letters are in Settings → Search.
 - **Query language** (#597, user guide: *Search syntax*): the search over everything reads what you type as one language:
@@ -1395,6 +1395,102 @@ key or a passphrase, never looks a key up on the network by itself, and tells yo
 
 - Try it without an account: `shale --screenshot out.png --view social` shows made-up posts.
 
+## Chat: read Matrix rooms (read-only)
+
+Matrix chat in one feature: sign in (any homeserver with a browser login, OAuth or older single sign-on), verify the
+device and unlock the old encrypted history with the recovery key, read spaces, rooms, threads, pictures and files,
+save messages and archive rooms into the vault, and search them. Phase 1 is read-only. It is the cargo feature `matrix`
+(on in the release builds; `cargo build --features matrix` from source, CHAT-001). The guide has a walk-through for
+TU Darmstadt (`matrix.tu-darmstadt.de`, login through `login.tu-darmstadt.de`): *Matrix at TU Darmstadt*.
+
+![The rooms of a Matrix account](userguide/z_media/screenshots/chat-rooms.png)
+
+![A room with a thread beside it](userguide/z_media/screenshots/chat-thread.png)
+
+![The menu of a message: save it, a file or a thread into the vault, or select a range](userguide/z_media/screenshots/chat-archive.png)
+
+![A day of an automatically archived room: the messages in order, each sender's group under a small heading, with the days before and after linked](userguide/z_media/screenshots/chat-archive-note.png)
+
+![Settings → Matrix: the accounts and a sign-in waiting for the browser](userguide/z_media/screenshots/chat-settings.png)
+
+![Settings → Matrix: the attachments of the automatic archive and their size limit](userguide/z_media/screenshots/chat-archive-settings.png)
+
+- **Deleted messages are purged** (CHAT-443…CHAT-450, ADR-0047): a message deleted in Matrix is removed from its
+  note, its saved file, the undo steps, the trash copies and the clipboard at once; from the file history and the
+  unpushed git history of this device in a background batch (at most hourly, or **Purge now**); and, only when
+  **Also purge deleted chat messages from the synced history** is on (typed sentence) and the person says yes to
+  each run, from the synced git history by a rewrite and a force-push with a lease, which other devices follow.
+  Chat notes and their files wait **24 hours** (a setting) before the file history or a sync commits them, so
+  most deletions never reach a history. The settings and the guide list what cannot be reached.
+- **Settings → Matrix** signs in to Matrix accounts: type a user ID or a server, **Sign in** opens the
+  browser (the password is typed there, never in Shale), the steps are shown, with the address as a link when the
+  browser did not open, and **Cancel** (CHAT-151). The older single sign-on is under **Advanced**. Accounts come back
+  at the next start; **Sign out** ends the device on the server, **Forget locally** removes it here only, and a
+  session the server ended offers **Sign in again**. **Add demo account** adds a made-up account with made-up
+  rooms (no server is asked). The first account puts the speech-bubble **Chat** icon in the ribbon (it can be moved to
+  the right sidebar like Mail and Feeds) (CHAT-104).
+- The real account's rooms, spaces (with their rooms), direct messages and timelines come from the Matrix server
+  by sync, read-only: no message, reaction, read receipt or typing notice is sent (CHAT-100, CHAT-150).
+- **Notification settings** (CHAT-170 to CHAT-173): each room's setting from the account's push rules (all
+  messages, mentions and keywords only, muted) is read and kept current, never changed. The unread count of a
+  room, of a group (space, direct messages, other rooms) and of the account follows it: mentions-only counts
+  the mentions, a muted room has no count and a crossed-out speaker, a mention is shown as `@1`. One decision,
+  `chat::notify::should_notify`, says whether a new message notifies (mode, mention, own message, room open and
+  focused); a new message of an open room that notifies is announced by the notification center (CHAT-176: the
+  room and the sender, never the text; a click opens the room scrolled to the message; Settings →
+  Notifications → Chat messages).
+- The **Chat** view is laid out like a chat app: the rooms of every account on the left (spaces with their
+  rooms, then direct messages, then the other rooms, with unread counts; a resizable panel that scrolls), the
+  chosen room on the right with its name, topic and "Encrypted", the connection ("Up to date", "Sync problem: …")
+  and what the device still needs ("This device is not verified"). A click on a room shows it in the same tab;
+  Shift or middle click opens a tab of its own. A **filter** field above the list narrows the rooms by name
+  (upper and lower case and accents do not matter; a space with a matching room stays; Escape clears it; `/`
+  focuses it). The sidebar pane has the same list and filter and opens the room in the chat view
+  (CHAT-109, CHAT-110, CHAT-160, CHAT-162).
+- **Dates** (CHAT-163): the room list shows each room's last activity after its name (the time today, the weekday
+  within six days, else the date); a message's time is the clock for today and the day and clock for older
+  messages ("11 Nov, 14:05"), with the full date and time on hover; the dividers are in rooms and threads.
+- A **timeline** has a divider per day, and per message the sender, time and text (links open in the
+  browser), **replies** with the quoted message, "(edited)", "Message deleted", reactions with their
+  counts (who reacted on hover), emotes, notices, short lines for joins and room changes, and
+  "Unable to decrypt" with the reason. Scrolling to the top loads older messages (CHAT-102, CHAT-106).
+- **Verify this device** (CHAT-300 to CHAT-311): under each account in Settings → Matrix and in a banner above a room: the
+  state of the device and of the key backup, the account's devices, **Use another device** (the seven pictures of a SAS
+  comparison with their names; a request of another device pops up to accept or decline) and **Enter recovery key or
+  passphrase** (a masked field; the key is used once and never stored; a wrong one is told in words). The keys of old
+  messages come down from the backup with their progress and the open rooms decrypt by themselves; a message that
+  cannot be read says why (sent before this device was added, key held back, no backup, sent before you joined) with a
+  button where something helps. Nothing is created or reset on the server (no cross-signing, secret storage or backup),
+  and no QR code is offered.
+
+  ![A device that is not verified: the comparison of seven pictures](userguide/z_media/screenshots/chat-verify.png)
+
+  ![The recovery key in a masked field](userguide/z_media/screenshots/chat-recovery.png)
+
+  ![A request of another device pops up](userguide/z_media/screenshots/chat-incoming.png)
+- A message that starts a **thread** says how many replies it has; a click opens the thread beside
+  the room, **Close** shuts it (CHAT-108).
+- **Pictures** appear in the message when they have arrived. **Files** show name and size and are
+  fetched only after **Download** (a file of 25 MB or more is marked "Large file"); then **Save to…**
+  copies it where you choose. Decrypted files stay in memory (a bounded cache) and reach a disk only when you save one. Nothing is sent
+  to the server: the chat is read-only (CHAT-100, CHAT-107). Formatted messages keep bold, italic, code and code blocks (SOC-080).
+- **Saving chats into the vault** (CHAT-400 … CHAT-416): the right-click menu of a message has **Save to vault**,
+  **Save thread to vault**, **Save … to vault** (a file, into `z_media/`) and **Select from here** / **Select up to here**
+  (or Shift-click), and a bar above the timeline saves the selected range; **Save to vault** on a selected message
+  saves the whole selection (and says "Save only this message" on one outside it, CHAT-161). Messages become notes (`type: chat-messages`,
+  `chat-thread`) with the network, account, room, event ids and senders in the front matter, replies quoted and linked,
+  reactions summarized, edits as their latest text; a message is written once, saving it again or an overlapping range
+  adds only what is new. A room's **⋯** menu has **Archive this room automatically**: one note per room and day, in the order sent (CHAT-432 … CHAT-434),
+  `Chat/<account>/<room>/YYYY-MM/<room> YYYY-MM-DD.md` with the days before and after linked, a message put at its place in time as it arrives, edits and deletions changing it in place.
+  Such a room also saves the **attachments** of its messages into `z_media/` in the background (a setting, on by default,
+  with a largest file of 250 MB; waiting and failed files are shown with a Retry; a larger file is saved by hand, CHAT-420 … CHAT-424).
+  Nothing is written before you type the same consent as for decrypted mail (once per account, Settings → Matrix, where it
+  is withdrawn and the folder is set). The notes are found by the normal search (`type:chat-messages`, `network:matrix`), and
+  **Search this room's history** in the ⋯ menu (Ctrl+F) searches the room's loaded messages and its saved notes (CHAT-435; `in:` and `room-id:` find one room's notes, CHAT-436), the loaded ones in memory only, and so do the sidebar search and the picker
+  (a fourth source Chat: prefix `c:`, fields `from:` and `in:`; a click opens the room, #775); the notes are private for a published site.
+- Open tabs come back with the others after a restart (CHAT-111). Try it without an account:
+  `shale --screenshot out.png --view chat` (also `chat-rooms`, `chat-thread`).
+
 ## People (contact notes)
 
 ![People list](userguide/z_media/screenshots/people-picker.png)
@@ -1505,7 +1601,12 @@ key or a passphrase, never looks a key up on the network by itself, and tells yo
   calendars, calendar trash, recovered notes and the file history of a vault that has no `.git` (with `.git` it is
   counted in the vault's `.git/`), and, when notes link media from outside the vault, **Outside media linked by this
   vault**: the files that are there, each once, with their size, and how many are not found or not set up (USE-026).
-  Nothing in this part can be deleted here.
+  In a build with Matrix support, each Matrix account has **Matrix store of @you:server** (its encrypted store: room
+  state, the cache of events, the keys and the cache of media), and a vault with saved chats shows **Chat archive:
+  notes and the files they link** (the `type: chat-…` notes and the `z_media/` files they link, part of the vault's
+  lines, CHAT-424, CHAT-427). Nothing in this part can be deleted here.
+- With Matrix support, each account has a **Matrix media cache** row among the caches (size, **Clear**): Clear empties
+  the Matrix client's cache of pictures and files only, never the keys, the rooms or the sign-in (CHAT-426, CHAT-427).
 - **Caches** are what Shale can build or fetch again: social pictures, the social post index,
   the mail index, its daily backups, damaged copies of the mail index, the learned tag words, the
   undo histories of the notes of the open vault and the keyboard debug log. Each row shows its size, entries, oldest entry and last cleanup, and

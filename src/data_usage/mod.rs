@@ -137,6 +137,9 @@ pub struct Places {
     pub vault: Option<PathBuf>,
     /// the outside links of the open vault, for the count of the media they name (USE-026)
     pub linked: crate::media::linked::Links,
+    /// `<data folder>/shale/matrix`: the accounts of the Matrix client and their stores (CHAT-427)
+    #[cfg(feature = "matrix")]
+    pub matrix_root: PathBuf,
 }
 
 impl Places {
@@ -154,6 +157,8 @@ impl Places {
             cleanup_file: root.join("cache-cleanup.json"),
             vault: None,
             linked: Default::default(),
+            #[cfg(feature = "matrix")]
+            matrix_root: root.join("matrix"),
         }
     }
 
@@ -401,6 +406,9 @@ pub struct DataUsage {
     pub problem: Option<String>,
     /// the registry that lists the jobs (the window's, set by `ShaleApp`)
     pub busy: Busy,
+    /// the Matrix accounts whose media cache is being emptied (CHAT-426): the task is listed until the client answers
+    #[cfg(feature = "matrix")]
+    matrix_clearing: HashMap<String, Task>,
 }
 
 impl DataUsage {
@@ -420,6 +428,39 @@ impl DataUsage {
             last_cleanup: None,
             problem: loaded.problem,
             busy: Busy::default(),
+            #[cfg(feature = "matrix")]
+            matrix_clearing: HashMap::new(),
+        }
+    }
+
+    /// The task of emptying the media cache of a Matrix account: one at a time per account (CHAT-426).
+    #[cfg(feature = "matrix")]
+    pub fn matrix_key(account: &str) -> Key {
+        Key::new("data-usage-clear").with("matrix-media").with(account)
+    }
+
+    /// Begin emptying the media cache of an account: false when that is under way already. The caller sends the
+    /// client its command; [`matrix_cleared`](Self::matrix_cleared) takes the answer.
+    #[cfg(feature = "matrix")]
+    pub fn matrix_clear_start(&mut self, account: &str) -> bool {
+        match self.busy.begin(Self::matrix_key(account), "Clearing the Matrix media cache…") {
+            Some(task) => {
+                self.matrix_clearing.insert(account.to_string(), task);
+                true
+            }
+            None => false,
+        }
+    }
+
+    /// The client answered: the task ends, the numbers are counted again and the message says what happened.
+    #[cfg(feature = "matrix")]
+    pub fn matrix_cleared(&mut self, account: &str, result: Result<u64, String>, notify: impl Fn() + Send + Clone + 'static) -> String {
+        self.matrix_clearing.remove(account);
+        let who = self.saved.as_ref().and_then(|s| s.as_ref().ok()).and_then(|s| s.matrix.iter().find(|m| m.account == account)).map_or_else(|| account.to_string(), |m| m.user_id.clone());
+        self.refresh(notify);
+        match result {
+            Ok(freed) => format!("Matrix media cache of {who} cleared: {} freed.", human_bytes(freed)),
+            Err(e) => format!("Matrix media cache of {who}: could not clear it: {e}"),
         }
     }
 

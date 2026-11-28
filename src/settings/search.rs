@@ -1,5 +1,5 @@
 //! The Search tab (CFG-067, CFG-068): the sources a search looks in by default, how the hits of notes
-//! are drawn and the letters of the prefixes that name one source in the query (`f:`, `m:`, `s:`,
+//! are drawn and the letters of the prefixes that name one source in the query (`f:`, `m:`, `s:`, `c:`,
 //! NAV-050…NAV-054).
 
 use super::anchor::anchor;
@@ -41,29 +41,29 @@ impl ShaleApp {
         crate::theme::section(ui, "Prefixes");
         crate::theme::hint(
             ui,
-            "A query that starts with a letter and a colon looks in one source only: f:banana in notes, m:banana in mail, s:banana in posts. Letters combine: fm:banana looks in notes and mail. Each prefix is one letter.",
+            "A query that starts with a letter and a colon looks in one source only: f:banana in notes, m:banana in mail, s:banana in posts, c:banana in chat messages. Letters combine: fm:banana looks in notes and mail. Each prefix is one letter.",
         );
         let id = Id::unique("settings-search-prefixes");
         let cfg = &self.cfg.search;
-        let (mut letters, mut error): ([String; 3], Option<String>) = ui.ctx().data(|d| d.get_temp(id)).unwrap_or_else(|| ([cfg.prefix_notes.clone(), cfg.prefix_mail.clone(), cfg.prefix_posts.clone()], None));
+        let (mut letters, mut error): ([String; 4], Option<String>) = ui.ctx().data(|d| d.get_temp(id)).unwrap_or_else(|| ([cfg.prefix_notes.clone(), cfg.prefix_mail.clone(), cfg.prefix_posts.clone(), cfg.prefix_chat.clone()], None));
         if error.is_none() {
             // follows the settings file when it is edited there
-            letters = [cfg.prefix_notes.clone(), cfg.prefix_mail.clone(), cfg.prefix_posts.clone()];
+            letters = [cfg.prefix_notes.clone(), cfg.prefix_mail.clone(), cfg.prefix_posts.clone(), cfg.prefix_chat.clone()];
         }
         let mut edited = false;
         anchor(ui, "search.prefixes", |ui| {
             ui.horizontal(|ui| {
-                for (label, letter) in ["Notes", "Mail", "Posts"].into_iter().zip(letters.iter_mut()) {
+                for (label, letter) in ["Notes", "Mail", "Posts", "Chat"].into_iter().zip(letters.iter_mut()) {
                     ui.label(label);
                     edited |= ui.add(egui::TextEdit::singleline(letter).desired_width(24.0)).changed();
                 }
             });
         });
         if edited {
-            match check_prefixes(&letters[0], &letters[1], &letters[2]) {
+            match check_prefixes(&letters[0], &letters[1], &letters[2], &letters[3]) {
                 Ok(_) => {
                     let c = &mut self.cfg.search;
-                    [c.prefix_notes, c.prefix_mail, c.prefix_posts] = letters.clone().map(|l| l.trim().to_string());
+                    [c.prefix_notes, c.prefix_mail, c.prefix_posts, c.prefix_chat] = letters.clone().map(|l| l.trim().to_string());
                     error = None;
                     changed = true;
                 }

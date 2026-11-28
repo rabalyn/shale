@@ -1,7 +1,7 @@
 //! Where a note lives on the site (SITE-022, SITE-041): its vault path made into a slug, the same
 //! one on every export, and never the same for two paths.
 
-use ring::digest;
+use aws_lc_rs::digest;
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::path::{Path, PathBuf};
 

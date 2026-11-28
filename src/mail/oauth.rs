@@ -253,7 +253,7 @@ pub fn form_body(params: &[(&str, &str)]) -> Zeroizing<String> {
     out
 }
 
-fn parse_query(q: &str) -> Vec<(String, String)> {
+pub(crate) fn parse_query(q: &str) -> Vec<(String, String)> {
     q.split('&').filter(|p| !p.is_empty()).map(|p| p.split_once('=').map(|(k, v)| (pct_decode(k), pct_decode(v))).unwrap_or((pct_decode(p), String::new()))).collect()
 }
 
@@ -263,7 +263,7 @@ pub fn base64url(data: &[u8]) -> String {
 }
 
 pub fn sha256(data: &[u8]) -> Vec<u8> {
-    let suite = rustls::crypto::ring::cipher_suite::TLS13_AES_128_GCM_SHA256;
+    let suite = rustls::crypto::aws_lc_rs::cipher_suite::TLS13_AES_128_GCM_SHA256;
     match suite.tls13() {
         Some(s) => s.common.hash_provider.hash(data).as_ref().to_vec(),
         None => Vec::new(),
@@ -273,7 +273,7 @@ pub fn sha256(data: &[u8]) -> Vec<u8> {
 /// Random bytes from the operating system's generator (through the TLS library's provider).
 pub fn random_bytes(n: usize) -> Result<Vec<u8>, OAuthError> {
     let mut buf = vec![0u8; n];
-    rustls::crypto::ring::default_provider().secure_random.fill(&mut buf).map_err(|_| OAuthError::Local("no secure random numbers available".into()))?;
+    rustls::crypto::aws_lc_rs::default_provider().secure_random.fill(&mut buf).map_err(|_| OAuthError::Local("no secure random numbers available".into()))?;
     Ok(buf)
 }
 
@@ -311,31 +311,41 @@ pub enum Callback {
     Reject(u16, &'static str),
 }
 
-fn same_bytes(a: &str, b: &str) -> bool {
+pub(crate) fn same_bytes(a: &str, b: &str) -> bool {
     a.len() == b.len() && a.bytes().zip(b.bytes()).fold(0u8, |d, (x, y)| d | (x ^ y)) == 0
 }
 
-fn clean(s: &str) -> String {
+pub(crate) fn clean(s: &str) -> String {
     s.chars().filter(|c| !c.is_control()).take(200).collect()
 }
 
-/// Judge one request that reached the listener. `head` is the request line and the headers.
-pub fn parse_callback(head: &str, port: u16, state: &str) -> Callback {
+/// The check every answer on the loopback listener must pass, whatever the provider: a `GET` with the
+/// right `Host` for the path `/`. Gives the query as sent and split into its parts, or why not (the
+/// listener answers that and goes on). The Matrix sign-in (CHAT-210) judges its answers with this too.
+pub(crate) fn parse_request(head: &str, port: u16) -> Result<(String, Vec<(String, String)>), Callback> {
     let mut lines = head.split("\r\n");
     let mut first = lines.next().unwrap_or("").split(' ');
     let (method, target) = (first.next().unwrap_or(""), first.next().unwrap_or(""));
     if method != "GET" {
-        return Callback::Reject(405, "only GET is answered");
+        return Err(Callback::Reject(405, "only GET is answered"));
     }
     let host = lines.find_map(|l| l.split_once(':').filter(|(k, _)| k.trim().eq_ignore_ascii_case("host")).map(|(_, v)| v.trim().to_string()));
     if host.as_deref() != Some(format!("127.0.0.1:{port}").as_str()) {
-        return Callback::Reject(400, "wrong Host header");
+        return Err(Callback::Reject(400, "wrong Host header"));
     }
     let (path, query) = target.split_once('?').unwrap_or((target, ""));
     if path != "/" {
-        return Callback::Reject(404, "wrong path");
+        return Err(Callback::Reject(404, "wrong path"));
     }
-    let q = parse_query(query);
+    Ok((query.to_string(), parse_query(query)))
+}
+
+/// Judge one request that reached the listener. `head` is the request line and the headers.
+pub fn parse_callback(head: &str, port: u16, state: &str) -> Callback {
+    let q = match parse_request(head, port) {
+        Ok((_, q)) => q,
+        Err(rejected) => return rejected,
+    };
     let get = |k: &str| q.iter().find(|(n, _)| n == k).map(|(_, v)| v.as_str());
     if !get("state").is_some_and(|s| same_bytes(s, state)) {
         return Callback::Reject(400, "the state does not match");
@@ -386,11 +396,65 @@ fn read_head(stream: &mut TcpStream) -> Option<String> {
     Some(String::from_utf8_lossy(&buf[..end]).into_owned())
 }
 
+/// The listener for the browser's answer: 127.0.0.1 only, a random port. The mail sign-in and the Matrix
+/// sign-in (CHAT-210) both use it.
+pub struct Loopback {
+    listener: TcpListener,
+    pub port: u16,
+}
+
+impl Loopback {
+    /// Bind the listener.
+    pub fn bind() -> Result<Loopback, OAuthError> {
+        let listener = TcpListener::bind(SocketAddr::V4(SocketAddrV4::new(Ipv4Addr::LOCALHOST, 0))).map_err(|e| OAuthError::Local(format!("could not listen for the browser's answer: {e}")))?;
+        listener.set_nonblocking(true).map_err(|e| OAuthError::Local(e.to_string()))?;
+        let port = listener.local_addr().map_err(|e| OAuthError::Local(e.to_string()))?.port();
+        Ok(Loopback { listener, port })
+    }
+
+    /// Wait for the browser's answer: `judge` is given the head of every request, and exactly one
+    /// [`Callback::Code`] (its text is returned) or [`Callback::Denied`] ends it. Anything else is
+    /// answered with an error page and ignored; the wait ends when cancelled or after `timeout`.
+    pub fn wait(&self, cancel: &AtomicBool, timeout: Duration, judge: &dyn Fn(&str) -> Callback) -> Result<String, OAuthError> {
+        let deadline = Instant::now() + timeout;
+        loop {
+            if cancel.load(Ordering::SeqCst) {
+                return Err(OAuthError::Cancelled);
+            }
+            if Instant::now() >= deadline {
+                return Err(OAuthError::TimedOut);
+            }
+            match self.listener.accept() {
+                Ok((mut s, _)) => {
+                    let _ = s.set_nonblocking(false);
+                    let Some(head) = read_head(&mut s) else {
+                        reply(&mut s, 400, "Not a valid sign-in answer.");
+                        continue;
+                    };
+                    match judge(&head) {
+                        Callback::Code(c) => {
+                            reply(&mut s, 200, "Shale: you are signed in. You can close this tab.");
+                            return Ok(c);
+                        }
+                        Callback::Denied(t) => {
+                            reply(&mut s, 200, "Shale: the sign-in was not completed. You can close this tab.");
+                            return Err(OAuthError::Denied(t));
+                        }
+                        Callback::Reject(status, _) => reply(&mut s, status, "Not a valid sign-in answer."),
+                    }
+                }
+                Err(e) if e.kind() == std::io::ErrorKind::WouldBlock => std::thread::sleep(Duration::from_millis(25)),
+                Err(e) => return Err(OAuthError::Local(format!("the listener failed: {e}"))),
+            }
+        }
+    }
+}
+
 // ---------------------------------------------------------------- the flow
 
 /// A sign-in that has started: the listener is bound and the address is ready.
 pub struct Pending {
-    listener: TcpListener,
+    loopback: Loopback,
     pub port: u16,
     pub redirect_uri: String,
     state: String,
@@ -407,51 +471,20 @@ impl fmt::Debug for Pending {
 
 /// Bind the redirect listener (127.0.0.1 only, a random port) and build the sign-in address.
 pub fn begin(cfg: &OAuthConfig) -> Result<Pending, OAuthError> {
-    let listener = TcpListener::bind(SocketAddr::V4(SocketAddrV4::new(Ipv4Addr::LOCALHOST, 0))).map_err(|e| OAuthError::Local(format!("could not listen for the browser's answer: {e}")))?;
-    listener.set_nonblocking(true).map_err(|e| OAuthError::Local(e.to_string()))?;
-    let port = listener.local_addr().map_err(|e| OAuthError::Local(e.to_string()))?.port();
+    let loopback = Loopback::bind()?;
+    let port = loopback.port;
     let verifier = base64url(&random_bytes(32)?);
     let state = base64url(&random_bytes(24)?);
     let redirect_uri = format!("http://127.0.0.1:{port}/");
     let url = authorization_url(cfg, &redirect_uri, &state, &pkce_challenge(&verifier));
-    Ok(Pending { listener, port, redirect_uri, state, verifier, url })
+    Ok(Pending { loopback, port, redirect_uri, state, verifier, url })
 }
 
 impl Pending {
     /// Wait for the browser's answer: exactly one valid callback ends it. Anything else is
     /// answered with an error page and ignored.
     pub fn wait_for_code(&self, cancel: &AtomicBool, timeout: Duration) -> Result<String, OAuthError> {
-        let deadline = Instant::now() + timeout;
-        loop {
-            if cancel.load(Ordering::SeqCst) {
-                return Err(OAuthError::Cancelled);
-            }
-            if Instant::now() >= deadline {
-                return Err(OAuthError::TimedOut);
-            }
-            match self.listener.accept() {
-                Ok((mut s, _)) => {
-                    let _ = s.set_nonblocking(false);
-                    let Some(head) = read_head(&mut s) else {
-                        reply(&mut s, 400, "Not a valid sign-in answer.");
-                        continue;
-                    };
-                    match parse_callback(&head, self.port, &self.state) {
-                        Callback::Code(c) => {
-                            reply(&mut s, 200, "Shale: you are signed in. You can close this tab.");
-                            return Ok(c);
-                        }
-                        Callback::Denied(t) => {
-                            reply(&mut s, 200, "Shale: the sign-in was not completed. You can close this tab.");
-                            return Err(OAuthError::Denied(t));
-                        }
-                        Callback::Reject(status, _) => reply(&mut s, status, "Not a valid sign-in answer."),
-                    }
-                }
-                Err(e) if e.kind() == std::io::ErrorKind::WouldBlock => std::thread::sleep(Duration::from_millis(25)),
-                Err(e) => return Err(OAuthError::Local(format!("the listener failed: {e}"))),
-            }
-        }
+        self.loopback.wait(cancel, timeout, &|head| parse_callback(head, self.port, &self.state))
     }
 }
 
@@ -1097,7 +1130,7 @@ mod tests {
         assert_eq!((s1, s2, s3), (400, 404, 200));
         assert!(body.contains("close this tab"));
         // it only listens on the loopback interface
-        assert!(p.listener.local_addr().unwrap().ip().is_loopback());
+        assert!(p.loopback.listener.local_addr().unwrap().ip().is_loopback());
         // timeout and cancel
         let q = begin(&cfg).unwrap();
         assert_eq!(q.wait_for_code(&cancel, Duration::from_millis(120)), Err(OAuthError::TimedOut));

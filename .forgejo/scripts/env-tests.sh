@@ -3,13 +3,20 @@
 # test environments and the LuaLaTeX suite of the TeX environment (TEX-020). The fourth suite, `forgejo_env`
 # (SYNC-066), runs the sync wizard's server path against a real Forgejo (`tests/forgejo-env/`): `suites` names it
 # for `src/gitsync/wizard/`, `src/gitsync/credentials.rs`, `src/gitsync/lfs.rs`, `src/site_export/publish` (the publish of a vault, SITE-062), `tests/forgejo-env/` and `tests/askpass`; `run` starts
-# the Forgejo stack for it (SHALE_FORGEJO_ENV_SH) and takes it down again. Usage:
+# the Forgejo stack for it (SHALE_FORGEJO_ENV_SH) and takes it down again. The sixth suite, `matrix_env` (CHAT-240), signs in to
+# the real Matrix test stack on the homelab (Synapse, MAS, Keycloak; ADR-0045): it needs NO podman stack, only the LAN and the
+# variables of `matrix-env.env`, which `run` sources from `/etc/shale-test/` (the CI job container) or `~/.config/shale-test/`
+# (a developer), together with the seed variables, and it is built and run with `--features matrix`; `run` also builds the seeding
+# tool `tools/matrix-seed` (its own manifest and lock file, `cargo build --locked`, into SHALE_MATRIX_SEED_TARGET, default
+# ~/.cache/shale-test/matrix-seed-target) and sets SHALE_MATRIX_TEST_SEED_BIN to it, which the verification test with another
+# device (`matrix_env_trust_*`) starts and which otherwise says SKIPPED (a SHALE_MATRIX_TEST_SEED_BIN already set is kept). Usage:
 #   env-tests.sh suites <base> <head>
 #       prints the suites the change from <base> to <head> needs, space separated (empty: none):
 #       `smb_fuse_env` for `src/netshare_env_tests.rs`, `src/fsutil.rs`, `src/vault.rs` and `tests/smb-env/` (NET-018),
 #       `calendar::env_tests` for `src/calendar/` and `tests/caldav-env/`, `mail_env` for `src/mail*` and
-#       `tests/mail-env/`, `tex_env` for `src/pdf/tex`, `assets/tex/` and `tests/tex-env/`; all three when
-#       `.forgejo/workflows/ci.yml` or this script changes (all five); scripts/land.sh runs those suites locally
+#       `tests/mail-env/`, `tex_env` for `src/pdf/tex`, `assets/tex/` and `tests/tex-env/`, `matrix_env` for `src/matrix/`,
+#       `tools/matrix-seed/` and `Cargo.lock` (the SDK and its crypto are in the lock file); all of them when
+#       `.forgejo/workflows/ci.yml` or this script changes (all six); scripts/land.sh runs those suites locally
 #       (FORGE-011, #447)
 #   env-tests.sh wanted <base> <head>
 #       prints "yes" or "no": whether `suites` names any suite for the same change
@@ -28,9 +35,11 @@
 #       prints "podman", "docker" or "none": which container engine the job container can use
 #   env-tests.sh run [podman|docker]
 #       uses the given engine (the one the detect step found; detected again when left out),
-#       runs the suites of SHALE_ENV_TESTS_SUITES (space separated, from `suites`; unset: all three, as the
+#       runs the suites of SHALE_ENV_TESTS_SUITES (space separated, from `suites`; unset: all six, as the
 #       tag CI runs them; empty or an unknown name: `run` fails at once) and starts only the stacks they need
-#       (CalDAV for `calendar::env_tests`, mail for `mail_env`, the Samba server mounted by rclone over FUSE for `smb_fuse_env`) and builds the TeX image only when a TeX suite
+#       (CalDAV for `calendar::env_tests`, mail for `mail_env`, the Samba server mounted by rclone over FUSE for `smb_fuse_env`; none for `matrix_env`, which runs
+#       `cargo test --locked --features matrix -- --ignored matrix_env`, after `run` sourced `matrix-env.env` and `matrix-seed.env` from `/etc/shale-test/`
+#       or `~/.config/shale-test/`, CHAT-240: a run of that suite alone needs no container engine and does not take the lock of the stacks) and builds the TeX image only when a TeX suite
 #       (`tex_env`, `tex_install`, `tex_import`) runs: `cargo test -- --ignored calendar::env_tests`,
 #       `… mail_env` and `… tex_env` (SHALE_TEX_ENV_REPOSITORY and SHALE_TEX_INSTALL_REPOSITORY, when set (the CI job sets them for v* tags from vars.SHALE_TEX_MIRROR, DEV-025), reach the TeX build and the tex_install test through the environment; the TeX image is built with --refresh when SHALE_ENV_TESTS_TEX_REFRESH=yes, as the weekly run of the CI job does, not tags, ADR-0021, ADR-0026, so a change of the current TeX Live shows up; `… tex_install` with SHALE_ENV_TESTS_TEX_INSTALL=yes and `… tex_import` with SHALE_ENV_TESTS_TEX_IMPORT=yes), and always takes the stacks down again; exits 1 if a stack or a test fails or no test ran
 #       the stacks and the TeX image build start at the same time (background jobs, a log each), then the suites run at
@@ -75,7 +84,7 @@ case "${1:-}" in
   suites)
     files=$(git diff --name-only "$2" "$3")
     if printf '%s\n' "$files" | grep -Eq '^\.forgejo/(workflows/ci\.yml|scripts/env-tests\.sh)$'; then
-      echo "calendar::env_tests mail_env tex_env forgejo_env smb_fuse_env"
+      echo "calendar::env_tests mail_env tex_env forgejo_env smb_fuse_env matrix_env"
       exit 0
     fi
     out=""
@@ -84,6 +93,7 @@ case "${1:-}" in
     if printf '%s\n' "$files" | grep -Eq '^(src/pdf/tex|assets/tex/|tests/tex-env/)'; then out="$out tex_env"; fi
     if printf '%s\n' "$files" | grep -Eq '^(src/gitsync/wizard/|src/gitsync/credentials\.rs|src/gitsync/lfs\.rs|src/site_export/publish|tests/forgejo-env/|tests/askpass)'; then out="$out forgejo_env"; fi
     if printf '%s\n' "$files" | grep -Eq '^(src/netshare_env_tests\.rs|src/fsutil\.rs|src/vault\.rs|tests/smb-env/)'; then out="$out smb_fuse_env"; fi
+    if printf '%s\n' "$files" | grep -Eq '^(src/matrix/|tools/matrix-seed/|Cargo\.lock$)'; then out="$out matrix_env"; fi
     echo "${out# }"
     ;;
 
@@ -154,8 +164,8 @@ case "${1:-}" in
     esac
 
     # the suites to run: the list of `suites` (land.sh), unset = all (the tag CI)
-    suites=${SHALE_ENV_TESTS_SUITES-calendar::env_tests mail_env tex_env forgejo_env smb_fuse_env}
-    need_caldav=no; need_mail=no; need_tex=no; need_forgejo=no; need_smb=no
+    suites=${SHALE_ENV_TESTS_SUITES-calendar::env_tests mail_env tex_env forgejo_env smb_fuse_env matrix_env}
+    need_caldav=no; need_mail=no; need_tex=no; need_forgejo=no; need_smb=no; need_matrix=no
     for suite in $suites; do
       case $suite in
         smb_fuse_env) need_smb=yes ;;
@@ -163,6 +173,7 @@ case "${1:-}" in
         mail_env) need_mail=yes ;;
         forgejo_env) need_forgejo=yes ;;
         tex_env) need_tex=yes ;;
+        matrix_env) need_matrix=yes ;;
         *) echo "SHALE_ENV_TESTS_SUITES names an unknown suite: '$suite'" >&2; exit 1 ;;
       esac
     done
@@ -186,25 +197,35 @@ case "${1:-}" in
     smb_sh=${SHALE_SMB_ENV_SH:-tests/smb-env/smb-env.sh}
     texenv=${SHALE_TEX_ENV_SH:-tests/tex-env/tex-env.sh}
 
-    # a second `podman info` right after the first can fail where the first worked: trust the
-    # engine the detect step found, and let the stacks themselves show a real problem
-    engine=${2:-$(sh "$0" detect)}
-    case $engine in
-      podman) ;;
-      docker)
-        SHALE_CALDAV_ENV_COMPOSE=${SHALE_CALDAV_ENV_COMPOSE:-docker-compose}
-        SHALE_MAIL_ENV_COMPOSE=${SHALE_MAIL_ENV_COMPOSE:-docker-compose}
-        SHALE_FORGEJO_ENV_COMPOSE=${SHALE_FORGEJO_ENV_COMPOSE:-docker-compose}
-        SHALE_MAIL_ENV_ENGINE=docker
-        SHALE_TEX_ENV_ENGINE=docker
-        SHALE_SMB_ENV_ENGINE=docker
-        export SHALE_CALDAV_ENV_COMPOSE SHALE_MAIL_ENV_COMPOSE SHALE_FORGEJO_ENV_COMPOSE SHALE_MAIL_ENV_ENGINE SHALE_TEX_ENV_ENGINE SHALE_SMB_ENV_ENGINE
-        ;;
-      *) echo "no container engine is usable here" >&2; exit 1 ;;
-    esac
-    echo "Using $engine."
-    # held for the whole run, children (the helpers, cargo and its tests) see it by SHALE_ENV_LOCK_TOKEN
-    shale_env_lock
+    # the Matrix suite runs against the stack on the homelab: it needs no container engine and does not take the lock of the
+    # podman stacks (two checkouts may sign in to the Matrix stack at once, every test signs out its own device)
+    containers=no
+    for suite in $suites; do
+      case $suite in matrix_env) ;; *) containers=yes ;; esac
+    done
+    if [ "$containers" = yes ]; then
+      # a second `podman info` right after the first can fail where the first worked: trust the
+      # engine the detect step found, and let the stacks themselves show a real problem
+      engine=${2:-$(sh "$0" detect)}
+      case $engine in
+        podman) ;;
+        docker)
+          SHALE_CALDAV_ENV_COMPOSE=${SHALE_CALDAV_ENV_COMPOSE:-docker-compose}
+          SHALE_MAIL_ENV_COMPOSE=${SHALE_MAIL_ENV_COMPOSE:-docker-compose}
+          SHALE_FORGEJO_ENV_COMPOSE=${SHALE_FORGEJO_ENV_COMPOSE:-docker-compose}
+          SHALE_MAIL_ENV_ENGINE=docker
+          SHALE_TEX_ENV_ENGINE=docker
+          SHALE_SMB_ENV_ENGINE=docker
+          export SHALE_CALDAV_ENV_COMPOSE SHALE_MAIL_ENV_COMPOSE SHALE_FORGEJO_ENV_COMPOSE SHALE_MAIL_ENV_ENGINE SHALE_TEX_ENV_ENGINE SHALE_SMB_ENV_ENGINE
+          ;;
+        *) echo "no container engine is usable here" >&2; exit 1 ;;
+      esac
+      echo "Using $engine."
+      # held for the whole run, children (the helpers, cargo and its tests) see it by SHALE_ENV_LOCK_TOKEN
+      shale_env_lock
+    else
+      echo "No container engine is needed for: $suites"
+    fi
 
     # the TeX suites keep the log of every failed compile here (#327): a failure that does not come again can still be read
     failed_logs=${SHALE_TEX_FAILED_LOGS:-target/tex-failed-logs}
@@ -311,6 +332,28 @@ case "${1:-}" in
       exit 1
     fi
 
+    # the servers and the test accounts of the Matrix stack (CHAT-240) come from two files that the deployment of the stack and
+    # `matrix-seed` write: in the CI job container under /etc/shale-test (the seed file in seed/), on a developer's machine under
+    # ~/.config/shale-test. Sourced into the environment of the tests; their values are never printed here. Without them the tests
+    # say SKIPPED.
+    source_first() {
+      for _f in "$@"; do
+        if [ -r "$_f" ]; then
+          set -a
+          # shellcheck disable=SC1090 # the file is written by the stack's deployment
+          . "$_f"
+          set +a
+          echo "Matrix test settings: $_f"
+          return 0
+        fi
+      done
+      echo "Matrix test settings: none of $* found, so the matrix_env tests will say SKIPPED"
+    }
+    if [ "$need_matrix" = yes ]; then
+      source_first /etc/shale-test/matrix-env.env "${HOME:-/nonexistent}/.config/shale-test/matrix-env.env"
+      source_first /etc/shale-test/seed/matrix-seed.env "${HOME:-/nonexistent}/.config/shale-test/matrix-seed.env"
+    fi
+
     # the warm-up (DEV-035, #462): ONE cargo before the suites go at the same time. In a fresh container the toolchain of
     # rust-toolchain.toml is not installed yet, and several cargo calls at once make rustup install it at the same time
     # (they fail renaming the downloaded files); this one installs it and builds the test binary once, so the suites only run it
@@ -320,13 +363,39 @@ case "${1:-}" in
       echo "the cargo warm-up (cargo test --locked --no-run) failed: no suite was started" >&2
       exit 1
     fi
+    # the Matrix suite is another build of the crate (the feature `matrix`, CHAT-001): built here too, once, before the suites
+    if [ "$need_matrix" = yes ]; then
+      echo "Warming up cargo: cargo test --locked --features matrix --no-run"
+      if ! cargo test --locked --features matrix --no-run > "$wd/warmup-matrix.log" 2>&1; then
+        cat "$wd/warmup-matrix.log"
+        echo "the cargo warm-up (cargo test --locked --features matrix --no-run) failed: no suite was started" >&2
+        exit 1
+      fi
+      # the seeding tool (tools/matrix-seed, its own manifest and lock file) is what the verification test with another device
+      # starts: built once here, unless SHALE_MATRIX_TEST_SEED_BIN already names one (the test says SKIPPED without it, CHAT-240)
+      if [ -z "${SHALE_MATRIX_TEST_SEED_BIN:-}" ]; then
+        seed_target=${SHALE_MATRIX_SEED_TARGET:-${HOME:-/nonexistent}/.cache/shale-test/matrix-seed-target}
+        echo "Building the seeding tool: cargo build --locked --manifest-path tools/matrix-seed/Cargo.toml"
+        if ! cargo build --locked --manifest-path tools/matrix-seed/Cargo.toml --target-dir "$seed_target" > "$wd/seed-build.log" 2>&1; then
+          cat "$wd/seed-build.log"
+          echo "the build of tools/matrix-seed failed: no suite was started" >&2
+          exit 1
+        fi
+        SHALE_MATRIX_TEST_SEED_BIN="$seed_target/debug/matrix-seed"
+        export SHALE_MATRIX_TEST_SEED_BIN
+      fi
+    fi
 
     # one suite as `cargo test` runs it, with the check that it really ran: a filter that matches nothing "passes"
     run_suite() {
       _slog=$(mktemp "$wd/suite.XXXXXX")
       _src=0
-      # one stack or one install per suite: one thread
-      cargo test --locked -- --ignored "$1" --test-threads=1 2>&1 | tee "$_slog" || _src=1
+      # one stack or one install per suite: one thread; the Matrix suite is built with its feature (CHAT-001, CHAT-240)
+      if [ "$1" = matrix_env ]; then
+        cargo test --locked --features matrix -- --ignored "$1" --test-threads=1 2>&1 | tee "$_slog" || _src=1
+      else
+        cargo test --locked -- --ignored "$1" --test-threads=1 2>&1 | tee "$_slog" || _src=1
+      fi
       if ! passed "$_slog"; then
         echo "no $1 test passed" >&2
         _src=1

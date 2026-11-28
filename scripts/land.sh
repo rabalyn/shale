@@ -8,9 +8,10 @@
 #
 # A branch is a local branch if one has the name, else `origin/<branch>`, else any commit.
 # The checks: every new commit names an issue (FORGE-008), a changed or removed property test changes
-# its spec row too or a commit says `rule-unchanged: ID why` (DEV-043), `cargo fmt --check`, clippy with
-# `-D warnings` for Linux (also with `--features bench`), and for macOS and Windows (`scripts/cross-check.sh`), the Word schemas of the docx tests fetched into their cache (`scripts/validate-docx.sh --fetch`, DEV-036), `cargo nextest run --locked --no-fail-fast` (#451; cargo-nextest is required, a landing without it stops at the start; `--test-threads` from RUST_TEST_THREADS or the cargo config's [env], because nextest does not read it itself; also `cargo test --features bench bench::` when the change touches the harness or the build, `scripts/bench-tests-wanted.sh` (BUILD-035, #449), or with --release, and also `cargo test --release` with --release), and the real-server
-# suites of tests/caldav-env, tests/mail-env and tests/forgejo-env and the LuaLaTeX suite of tests/tex-env, each only when the
+# its spec row too or a commit says `rule-unchanged: ID why` (DEV-043), `cargo fmt --check` (also of `tools/matrix-seed`, whose clippy runs when the change touches it), clippy with
+# `-D warnings` for Linux (also with `--features bench` and `--features matrix`), and for macOS and Windows (`scripts/cross-check.sh`), the Word schemas of the docx tests fetched into their cache (`scripts/validate-docx.sh --fetch`, DEV-036), `cargo nextest run --locked --no-fail-fast` (#451; cargo-nextest is required, a landing without it stops at the start; `--test-threads` from RUST_TEST_THREADS or the cargo config's [env], because nextest does not read it itself; also `cargo test --features bench bench::` when the change touches the harness or the build, `scripts/bench-tests-wanted.sh` (BUILD-035, #449), or with --release, and also `cargo test --release --features matrix` with --release; also always `cargo test --features matrix -- matrix:: chat::` (the chat's tests that depend on the feature too), CHAT-008), and the real-server
+# suites of tests/caldav-env, tests/mail-env and tests/forgejo-env, the LuaLaTeX suite of tests/tex-env and the suite `matrix_env` against the
+# Matrix test stack on the homelab (CHAT-240; no podman stack, the LAN and ~/.config/shale-test/matrix-env.env), each only when the
 # change touches its code or environment (`.forgejo/scripts/env-tests.sh suites`, #447); --no-env-tests skips them and
 # says so. When they passed, a last step makes the lines-of-code report (DEV-045, `cargo run -q --locked
 # --example loc_report -- --out docs/loc-report.md`) and, when `docs/loc-report.md`, `docs/loc-history.svg`
@@ -257,9 +258,17 @@ run_checks() {
   step "commits name an issue (FORGE-008)" sh .forgejo/scripts/check-commit-issues.sh "$base" HEAD || return 1
   step "property tests change with their rule (DEV-043)" sh .forgejo/scripts/check-property-rules.sh "$base" HEAD || return 1
   step "cargo fmt --check" cargo fmt --check || return 1
+  # the Matrix seeding tool is a crate of its own (tools/matrix-seed, not a workspace member): its format always, its clippy
+  # (a build of the whole SDK) only when the change touches it
+  step "cargo fmt --check (tools/matrix-seed)" cargo fmt --check --manifest-path tools/matrix-seed/Cargo.toml || return 1
+  if git diff --name-only "$base" HEAD | command grep -q '^tools/matrix-seed/'; then
+    step "cargo clippy (tools/matrix-seed)" cargo clippy -q --all-targets --locked --manifest-path tools/matrix-seed/Cargo.toml --target-dir "${SHALE_MATRIX_SEED_TARGET:-$HOME/.cache/shale-test/matrix-seed-target}" -- -D warnings || return 1
+  fi
   step "cargo clippy" cargo clippy -q --all-targets --locked -- -D warnings || return 1
   # the benchmark harness is a cargo feature that no shipped build has: it must not rot (BUILD-035)
   step "cargo clippy --features bench" cargo clippy -q --all-targets --locked --features bench -- -D warnings || return 1
+  # the Matrix client is a cargo feature that is off in a dev build and on in the release builds: it must not rot (CHAT-008)
+  step "cargo clippy --features matrix" cargo clippy -q --all-targets --locked --features matrix -- -D warnings || return 1
   # code used only from Linux-only `cfg` code is dead on macOS and Windows (BUILD-004, DEV-015)
   step "macOS and Windows clippy (scripts/cross-check.sh)" sh scripts/cross-check.sh || return 1
   # nextest runs all tests in one pool, ~30 % faster than libtest (#451); it does not read
@@ -275,6 +284,8 @@ run_checks() {
   fi
   [ -z "$threads" ] || nextest_threads=(--test-threads "$threads")
   step "cargo nextest run" cargo nextest run --locked --no-fail-fast --status-level fail "${nextest_threads[@]}" || return 1
+  # the Matrix module's tests need the feature, which the default test run does not compile (CHAT-008)
+  step "cargo test --features matrix -- matrix:: chat::" cargo test -q --locked --features matrix -- matrix:: chat:: || return 1
   # its tests only when the change touches the harness or the build, and with --release (BUILD-035, #449)
   if [ "$RELEASE" = yes ] || [ "$(sh scripts/bench-tests-wanted.sh "$base" HEAD)" = yes ]; then
     step "cargo test --features bench bench::" cargo test -q --locked --features bench bench:: || return 1
@@ -282,13 +293,13 @@ run_checks() {
     echo "-- SKIPPED (the change touches neither the benchmark harness nor the build): cargo test --features bench bench:: did not run"
   fi
   if [ "$RELEASE" = yes ]; then
-    step "cargo test --release" cargo test -q --release --locked || return 1
+    step "cargo test --release --features matrix" cargo test -q --release --locked --features matrix || return 1
   fi
   # only the suites the change touches (#447): CalDAV, mail, TeX export, or all of them for the CI files
   env_suites=$(sh .forgejo/scripts/env-tests.sh suites "$base" HEAD)
   if [ -n "$env_suites" ]; then
     if [ "$ENV_TESTS" = no ]; then
-      echo "-- SKIPPED (--no-env-tests): the change touches CalDAV, mail or TeX export, the real-server suites did not run"
+      echo "-- SKIPPED (--no-env-tests): the change touches CalDAV, mail, TeX export or the Matrix client, the real-server suites did not run"
     else
       # the real install of TeX Live is heavy: only when the change touches it
       install_tests=$(sh .forgejo/scripts/env-tests.sh install-wanted "$base" HEAD)

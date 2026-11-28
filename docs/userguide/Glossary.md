@@ -31,6 +31,7 @@ the settings themselves in [[Settings reference]].
 | Feature | What it does | Keys | Section |
 |---|---|---|---|
 | Calendar | Local and CalDAV calendars, events as notes ([[Calendar]]) | none | none |
+| Chat | Read Matrix rooms, threads and files, read-only ([[Chat]]) | none | none |
 | Clear formatting | The button that removes the formatting of the selection ([[Editor]]) | `Alt+X` | Note view |
 | Close a pane | Close the pane with all its tabs ([[Window layout]]) | `Ctrl+Shift+W` | Everywhere |
 | Close a tab | Close the tab ([[Tabs]]) | `Ctrl+W` | Everywhere |
@@ -110,6 +111,7 @@ the settings themselves in [[Settings reference]].
 
 | Feature | What it does | Keys | Section |
 |---|---|---|---|
+| Matrix (sign in, verify, recovery key, TU Darmstadt) | The first run of the Chat view step by step, and other Matrix servers ([[Matrix at TU Darmstadt]]) | none | none |
 | Mail | IMAP, writing, signing and encrypting ([[Mail]]); the view opens with `Ctrl+Shift+M` | `Ctrl+Shift+M` | Everywhere |
 | Mail view keys | Move: `j` `↓` `k` `↑` and `Ctrl+J` `Ctrl+K` for folders ([[Mail]]); mark with `x`; search with `/` and `t` | `j` `↓` `k` `↑` `Ctrl+J` `Ctrl+K` `x` `/` `t` | Mail view |
 | Mail actions | Read `u`, flag `s` `f`, delete `d` `Delete` and `Shift+D` for the local copy, move `m`, write `c`, reply `r`, reply all `Shift+R`, forward `Shift+F`, sync `Ctrl+R`, accounts `a` | `u` `s` `f` `d` `Delete` `Shift+D` `m` `c` `r` `Shift+R` `Shift+F` `Ctrl+R` `a` | Mail view |

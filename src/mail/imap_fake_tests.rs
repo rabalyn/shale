@@ -125,7 +125,7 @@ pub(crate) use crate::calendar::dav::tests::closed_port;
 
 pub(crate) fn server_config() -> Arc<ServerConfig> {
     let (cert, key) = certified();
-    let provider = Arc::new(rustls::crypto::ring::default_provider());
+    let provider = Arc::new(rustls::crypto::aws_lc_rs::default_provider());
     let cfg = ServerConfig::builder_with_provider(provider).with_safe_default_protocol_versions().unwrap().with_no_client_auth().with_single_cert(vec![cert.clone()], PrivateKeyDer::Pkcs8(PrivatePkcs8KeyDer::from(key.clone()))).unwrap();
     Arc::new(cfg)
 }

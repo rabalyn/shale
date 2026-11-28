@@ -122,7 +122,7 @@ suites_case() {
     FAILED=1
   fi
 }
-ALL="calendar::env_tests mail_env tex_env forgejo_env smb_fuse_env"
+ALL="calendar::env_tests mail_env tex_env forgejo_env smb_fuse_env matrix_env"
 suites_case "CalDAV code" "calendar::env_tests" src/calendar/ui.rs
 suites_case "CalDAV environment" "calendar::env_tests" tests/caldav-env/caldav-env.sh
 suites_case "mail code (src/mail.rs)" "mail_env" src/mail.rs
@@ -139,14 +139,19 @@ suites_case "the publish of a vault" "forgejo_env" src/site_export/publish/env_t
 suites_case "the LFS code of git sync" "forgejo_env" src/gitsync/lfs.rs
 suites_case "other git sync code needs none" "" src/gitsync/detect.rs
 suites_case "CalDAV and TeX together, in a fixed order" "calendar::env_tests tex_env" src/pdf/tex/a.rs src/calendar/b.rs
-suites_case "CalDAV, mail, TeX, Forgejo and Samba together" "$ALL" src/calendar/b.rs src/mail/c.rs tests/tex-env/d src/gitsync/wizard/e.rs tests/smb-env/f
+suites_case "CalDAV, mail, TeX, Forgejo, Samba and Matrix together" "$ALL" src/calendar/b.rs src/mail/c.rs tests/tex-env/d src/gitsync/wizard/e.rs tests/smb-env/f src/matrix/g.rs
 suites_case "the SMB storage checks" "smb_fuse_env" src/netshare_env_tests.rs
 suites_case "the atomic save code" "smb_fuse_env" src/fsutil.rs
 suites_case "the vault code" "smb_fuse_env" src/vault.rs
 suites_case "the Samba environment" "smb_fuse_env" tests/smb-env/smb-env.sh
 suites_case "the NFS environment needs none (kernel mount, by hand)" "" tests/nfs-env/nfs-env.sh
-suites_case "the CI workflow runs all five" "$ALL" .forgejo/workflows/ci.yml
-suites_case "env-tests.sh itself runs all five" "$ALL" .forgejo/scripts/env-tests.sh
+suites_case "the Matrix client code" "matrix_env" src/matrix/hub.rs
+suites_case "the Matrix env suite" "matrix_env" src/matrix/env_tests.rs
+suites_case "the Matrix seeding tool" "matrix_env" tools/matrix-seed/src/main.rs
+suites_case "the lock file (the SDK is in it)" "matrix_env" Cargo.lock
+suites_case "mail and the Matrix client together, in a fixed order" "mail_env matrix_env" src/matrix/a.rs src/mail/b.rs
+suites_case "the CI workflow runs all six" "$ALL" .forgejo/workflows/ci.yml
+suites_case "env-tests.sh itself runs all six" "$ALL" .forgejo/scripts/env-tests.sh
 suites_case "another file needs none" "" src/editor/x.rs docs/a.md
 suites_case "another CI file needs none" "" .forgejo/scripts/check-coverage.sh
 
@@ -165,6 +170,11 @@ ENVSH
 done
 printf '#!/bin/sh\n' > "$TMP/runbin/fusermount3"
 chmod +x "$TMP/runbin/"*
+
+# the seeding tool of the Matrix suite is built into this folder (CHAT-240); the fakes below only log the call
+export SHALE_MATRIX_SEED_TARGET=/seed-target
+unset SHALE_MATRIX_TEST_SEED_BIN
+SEED_BUILD="cargo build --locked --manifest-path tools/matrix-seed/Cargo.toml --target-dir /seed-target"
 
 # run_case <name> <expected calls, comma separated> [VAR=value…]: `run` with those variables
 run_case() {
@@ -203,8 +213,14 @@ SMB_DOWN="smb reset"
 CAL_DOWN="caldav reset"
 MAIL_DOWN="mail reset"
 WARM="cargo test --locked --no-run"
-run_case "unset runs all five suites on the four stacks and builds the image" \
-  "$WARM,caldav reset,mail reset,$FJ_DOWN,$SMB_DOWN,$CAL_UP,$MAIL_UP,$FJ_UP,$SMB_UP,tex build,$CAL_RUN,$MAIL_RUN,$FJ_RUN,$SMB_RUN,$TEX_RUN,$CAL_DOWN,$MAIL_DOWN,$FJ_DOWN,$SMB_DOWN"
+WARM_MATRIX="cargo test --locked --features matrix --no-run"
+MATRIX_RUN="cargo test --locked --features matrix -- --ignored matrix_env --test-threads=1"
+run_case "unset runs all six suites on the four stacks and builds the image" \
+  "$WARM,$WARM_MATRIX,$SEED_BUILD,caldav reset,mail reset,$FJ_DOWN,$SMB_DOWN,$CAL_UP,$MAIL_UP,$FJ_UP,$SMB_UP,tex build,$CAL_RUN,$MAIL_RUN,$FJ_RUN,$SMB_RUN,$TEX_RUN,$MATRIX_RUN,$CAL_DOWN,$MAIL_DOWN,$FJ_DOWN,$SMB_DOWN"
+run_case "a Matrix list starts no stack and no image, builds the seeding tool, and builds and runs with the feature (CHAT-240)" \
+  "$WARM,$WARM_MATRIX,$SEED_BUILD,$MATRIX_RUN" "SHALE_ENV_TESTS_SUITES=matrix_env"
+run_case "Matrix and mail: the mail stack only, the feature build for Matrix only" \
+  "$WARM,$WARM_MATRIX,$SEED_BUILD,$MAIL_DOWN,$MAIL_UP,$MAIL_RUN,$MATRIX_RUN,$MAIL_DOWN" "SHALE_ENV_TESTS_SUITES=mail_env matrix_env"
 run_case "a Samba list starts only the Samba server and its FUSE mount (NET-018), no image" \
   "$WARM,$SMB_DOWN,$SMB_UP,$SMB_RUN,$SMB_DOWN" "SHALE_ENV_TESTS_SUITES=smb_fuse_env"
 run_case "without /dev/fuse the Samba suite is skipped and the others still run" \
@@ -275,7 +291,14 @@ fi
 mkdir -p "$TMP/pbin"
 cat > "$TMP/pbin/cargo" <<'CARGO'
 #!/bin/sh
-# cargo test --locked -- --ignored <suite> --test-threads=<n>: three lines of output, FAKE_SLEEP apart; FAKE_FAIL names a suite that fails
+# cargo test --locked [--features matrix] -- --ignored <suite> --test-threads=<n>: three lines of output, FAKE_SLEEP apart; FAKE_FAIL names a suite that fails
+# cargo build (the seeding tool of the Matrix suite): logged, FAKE_FAIL_SEED makes it fail
+if [ "$1" = build ]; then
+  echo "seed build" >> "$SCENARIO/events"
+  if [ -n "${FAKE_FAIL_SEED:-}" ]; then echo "seed broke" >&2; exit 101; fi
+  exit 0
+fi
+if [ "$3" = --features ]; then set -- "$1" "$2" "$5" "$6" "$7" "$8"; fi
 if [ "$3" = --no-run ]; then
   echo "warmup begin" >> "$SCENARIO/events"
   sleep "${FAKE_SLEEP:-0}"
@@ -331,14 +354,14 @@ check() {
 pos() { grep -nxF -- "$1" "$EVENTS" | head -n 1 | cut -d: -f1 | sed 's/^$/0/'; }
 nopos() { local p; p=$(pos "$1"); echo "${p:-0}"; }
 
-# spec: DEV-011 (#448): the stacks and the image start together, the suites run together: five suites of 3 x S each, helpers of S
+# spec: DEV-011 (#448): the stacks and the image start together, the suites run together: six suites of 3 x S each, helpers of S
 # (S = FAKE_SLEEP; a big S keeps a loaded machine's start-up and polling overhead, #659, small against the gap)
 S=1
 par_run "all" FAKE_SLEEP=$S
-check "run: all five suites ran, with their own thread counts, and the run ends well" '[ "$CODE" = 0 ] && grep -qx "start smb_fuse_env --test-threads=1" "$EVENTS" && grep -qx "start calendar::env_tests --test-threads=1" "$EVENTS" && grep -qx "start mail_env --test-threads=1" "$EVENTS" && grep -qx "start forgejo_env --test-threads=1" "$EVENTS" && grep -qx "start tex_env --test-threads=4" "$EVENTS"'
-# sequential: 3 helpers (3 S) + the warm-up (S) + 5 suites of 3 S (15 S) = 19 S = 19 s;
-# at the same time: helpers S + warm-up S + suites 3 S = 5 S = 5 s plus the polling.
-# The bound 12 S (under 2/3 of the sum) sits in the middle: measured 6.4 s, so 5 s of extra overhead are fine, and the sum (19 s) fails by far.
+check "run: all six suites ran, with their own thread counts, and the run ends well" '[ "$CODE" = 0 ] && grep -qx "start matrix_env --test-threads=1" "$EVENTS" && grep -qx "start smb_fuse_env --test-threads=1" "$EVENTS" && grep -qx "start calendar::env_tests --test-threads=1" "$EVENTS" && grep -qx "start mail_env --test-threads=1" "$EVENTS" && grep -qx "start forgejo_env --test-threads=1" "$EVENTS" && grep -qx "start tex_env --test-threads=4" "$EVENTS"'
+# sequential: 3 helpers (3 S) + the two warm-ups (2 S) + 6 suites of 3 S (18 S) = 23 S = 23 s;
+# at the same time: helpers S + warm-ups 2 S + suites 3 S = 6 S = 6 s plus the polling.
+# The bound 12 S (about half of the sum) sits in the middle: measured 7.4 s, so 4 s of extra overhead are fine, and the sum (23 s) fails by far.
 LIMIT_MS=$((S * 12000))
 check "run: the stacks, the image and the suites go at the same time (about as long as the slowest, not the sum)" '[ "$MS" -lt "$LIMIT_MS" ]'
 check "run: every helper started before the first suite and ended before it (the suites wait for the stacks)" '
@@ -351,7 +374,7 @@ check "run: the suites overlap (all started before the first ended)" '
   [ "$(nopos "start tex_env --test-threads=4")" -lt "$(nopos "end calendar::env_tests")" ] && [ "$(nopos "start mail_env --test-threads=1")" -lt "$(nopos "end calendar::env_tests")" ]'
 # each log is printed on its own, in one piece
 check "run: the output of a suite is not interleaved with another one" '
-  [ "$(printf "%s\n" "$OUT" | grep "^out " | awk "{print \$2}" | uniq | wc -l)" = 5 ] && [ "$(printf "%s\n" "$OUT" | grep -c "^out ")" = 15 ]'
+  [ "$(printf "%s\n" "$OUT" | grep "^out " | awk "{print \$2}" | uniq | wc -l)" = 6 ] && [ "$(printf "%s\n" "$OUT" | grep -c "^out ")" = 18 ]'
 check "run: every log has a heading with its exit code" '
   printf "%s\n" "$OUT" | grep -q "^===== calendar::env_tests: exit 0" && printf "%s\n" "$OUT" | grep -q "^===== mail_env: exit 0" && printf "%s\n" "$OUT" | grep -q "^===== tex_env: exit 0" && printf "%s\n" "$OUT" | grep -q "^===== forgejo_env: exit 0"'
 
@@ -380,8 +403,8 @@ check "run: an image that cannot be built fails the run before any suite" '
 
 # the warm-up (#462): one cargo before any suite, so a fresh toolchain is installed once
 par_run "warm-up" FAKE_SLEEP=0.05
-check "run: the warm-up cargo test --locked --no-run runs once, before any suite and after the stacks and the image" '
-  [ "$CODE" = 0 ] && [ "$(grep -c "^warmup begin$" "$EVENTS")" = 1 ] && [ "$(nopos "warmup end")" -gt 0 ] &&
+check "run: the warm-up cargo test --locked --no-run runs before any suite and after the stacks and the image, once for the plain build and once for the feature build of the Matrix suite" '
+  [ "$CODE" = 0 ] && [ "$(grep -c "^warmup begin$" "$EVENTS")" = 2 ] && [ "$(nopos "warmup end")" -gt 0 ] &&
   [ "$(nopos "finish tex build")" -lt "$(nopos "warmup begin")" ] && [ "$(nopos "finish caldav up")" -lt "$(nopos "warmup begin")" ] &&
   [ "$(nopos "warmup end")" -lt "$(nopos "start calendar::env_tests --test-threads=1")" ] &&
   [ "$(nopos "warmup end")" -lt "$(nopos "start mail_env --test-threads=1")" ] &&
@@ -392,6 +415,18 @@ check "run: a failing warm-up fails the run, names the warm-up, shows its log an
   [ "$CODE" = 1 ] && printf "%s\n" "$OUT" | grep -q "the cargo warm-up (cargo test --locked --no-run) failed" &&
   printf "%s\n" "$OUT" | grep -q "warmup broke" && ! grep -q "^start " "$EVENTS"'
 check "run: and the stacks are taken down after a failing warm-up" '[ "$(grep -c "^begin caldav reset" "$EVENTS")" = 2 ] && [ "$(grep -c "^begin mail reset" "$EVENTS")" = 2 ]'
+
+# the seeding tool of the Matrix suite (CHAT-240) is built once before the suites, so the verification test does not say SKIPPED
+par_run "seed build" SHALE_ENV_TESTS_SUITES="matrix_env"
+check "run: the seeding tool is built once, before the Matrix suite starts" '
+  [ "$CODE" = 0 ] && [ "$(grep -c "^seed build$" "$EVENTS")" = 1 ] && [ "$(nopos "seed build")" -lt "$(nopos "start matrix_env --test-threads=1")" ]'
+par_run "seed build kept" SHALE_ENV_TESTS_SUITES="matrix_env" SHALE_MATRIX_TEST_SEED_BIN=/somewhere/matrix-seed
+check "run: a seeding tool that SHALE_MATRIX_TEST_SEED_BIN names is not built again" '[ "$CODE" = 0 ] && ! grep -q "^seed build$" "$EVENTS"'
+par_run "seed build skipped" SHALE_ENV_TESTS_SUITES="mail_env"
+check "run: a run without the Matrix suite builds no seeding tool" '[ "$CODE" = 0 ] && ! grep -q "^seed build$" "$EVENTS"'
+par_run "seed build failing" SHALE_ENV_TESTS_SUITES="matrix_env" FAKE_FAIL_SEED=yes
+check "run: a failing build of the seeding tool fails the run, shows its log and starts no suite" '
+  [ "$CODE" = 1 ] && printf "%s\n" "$OUT" | grep -q "the build of tools/matrix-seed failed" && printf "%s\n" "$OUT" | grep -q "seed broke" && ! grep -q "^start " "$EVENTS"'
 
 # tex_install and tex_import share one install of TeX Live: one after the other, but beside the other suites
 par_run "install and import" FAKE_SLEEP=0.1 SHALE_ENV_TESTS_SUITES="mail_env" SHALE_ENV_TESTS_TEX_INSTALL=yes SHALE_ENV_TESTS_TEX_IMPORT=yes

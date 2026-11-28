@@ -1,0 +1,1395 @@
+//! The `matrix_env` suite (CHAT-240, DEV-005, ADR-0045): the sign-in against the real servers of the Matrix test
+//! stack on the homelab, which is not a podman stack of `tests/` but one persistent stack on the LAN: Synapse
+//! (`matrix-test.home.rabalyn.de`), its account service MAS (`auth-test.home.rabalyn.de`) and the identity provider
+//! Keycloak (`sso-test.home.rabalyn.de`, realm `shale-test`, the users alice, bob and carol). The tests are ignored
+//! unless asked for:
+//!
+//! ```text
+//! . ~/.config/shale-test/matrix-env.env      # the servers and the test accounts (never committed, never printed)
+//! cargo test --features matrix -- --ignored matrix_env --test-threads=1
+//! .forgejo/scripts/env-tests.sh run          # with SHALE_ENV_TESTS_SUITES=matrix_env: the way the CI runs it
+//! ```
+//!
+//! The variables are `SHALE_MATRIX_TEST_HOMESERVER`, `_SERVER_NAME`, `_ALICE_USER`, `_ALICE_PASSWORD` and the same
+//! for BOB. Without them (or without `curl`) a test says "SKIPPED" and ends: the suite is for the owner's network.
+//!
+//! No person clicks here: the headless "browser" of `browser_tests.rs` does what a person does in the browser,
+//! through the real pages of MAS and Keycloak. The system keyring of these tests is the pretend one in memory
+//! (`secrets`, as in every test), so they run on a machine without a Secret Service too.
+//!
+//! **Every test signs out the device it made**, also when it fails (`Signed`'s drop): the devices must not pile up on
+//! the shared stack. The seeding devices SEEDALICE, SEEDBOB and SEEDCAROL are never touched: the tests never name a
+//! device, they only end the ones their own sign-in created.
+
+use super::accounts::{self, Method};
+use super::browser_tests::HeadlessBrowser;
+use super::hub::{Hub, Out};
+use super::signin_tests::{root_of, Window};
+use super::*;
+use crate::chat::ChatUpdate;
+use matrix_sdk::authentication::matrix::MatrixSession;
+use matrix_sdk::authentication::oauth::{ClientId, OAuthSession, UserSession};
+use matrix_sdk::ruma::api::error::ErrorKind;
+use matrix_sdk::{AuthSession, SessionMeta};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+use std::sync::Mutex;
+use std::time::Instant;
+use test_dir::TestDir;
+
+/// How long a sign-in through the real pages may take.
+const SIGN_IN: Duration = Duration::from_secs(120);
+
+/// The test stack's names and the accounts, from the environment.
+struct Env {
+    server_name: String,
+    homeserver: String,
+    alice: (String, String),
+    bob: (String, String),
+}
+
+impl Env {
+    fn user_id(&self, user: &(String, String)) -> String {
+        format!("@{}:{}", user.0, self.server_name)
+    }
+}
+
+fn var(name: &str) -> Option<String> {
+    std::env::var(name).ok().filter(|v| !v.is_empty())
+}
+
+/// The stack of this run with the pretend browser installed, or None (and a message) where the suite cannot run.
+struct Stack {
+    env: Env,
+    /// Whom the next page of the account service signs in, and whether anybody does.
+    person: Arc<Mutex<(String, String)>>,
+    approves: Arc<AtomicBool>,
+    opened: Arc<AtomicUsize>,
+    addresses: Arc<Mutex<Vec<String>>>,
+    problems: std::sync::mpsc::Receiver<String>,
+    _browser: crate::opener::BrowserGuard,
+}
+
+impl Stack {
+    fn up() -> Option<Stack> {
+        let (Some(server_name), Some(homeserver)) = (var("SHALE_MATRIX_TEST_SERVER_NAME"), var("SHALE_MATRIX_TEST_HOMESERVER")) else {
+            eprintln!("SKIPPED: matrix_env needs SHALE_MATRIX_TEST_SERVER_NAME and SHALE_MATRIX_TEST_HOMESERVER (source ~/.config/shale-test/matrix-env.env): the Matrix sign-in was NOT tested against a real server");
+            return None;
+        };
+        let account = |who: &str| var(&format!("SHALE_MATRIX_TEST_{who}_USER")).zip(var(&format!("SHALE_MATRIX_TEST_{who}_PASSWORD")));
+        let (Some(alice), Some(bob)) = (account("ALICE"), account("BOB")) else {
+            eprintln!("SKIPPED: matrix_env needs the test accounts of alice and bob in SHALE_MATRIX_TEST_*_USER and _PASSWORD: the Matrix sign-in was NOT tested against a real server");
+            return None;
+        };
+        if !HeadlessBrowser::available() {
+            eprintln!("SKIPPED: matrix_env needs curl for its headless browser: the Matrix sign-in was NOT tested against a real server");
+            return None;
+        }
+        let person = Arc::new(Mutex::new(alice.clone()));
+        let (approves, opened, addresses) = (Arc::new(AtomicBool::new(true)), Arc::new(AtomicUsize::new(0)), Arc::new(Mutex::new(Vec::new())));
+        let (problem, problems) = std::sync::mpsc::channel();
+        let (who, yes, count, seen) = (person.clone(), approves.clone(), opened.clone(), addresses.clone());
+        let browser = crate::opener::install_test_browser(Box::new(move |url| {
+            count.fetch_add(1, Ordering::SeqCst);
+            seen.lock().unwrap().push(url.to_string());
+            if !yes.load(Ordering::SeqCst) {
+                return;
+            }
+            let ((user, password), url, problem) = (who.lock().unwrap().clone(), url.to_string(), problem.clone());
+            // the listener is on the Matrix thread, which is in here: the page work must not wait for it
+            std::thread::spawn(move || {
+                if let Err(message) = HeadlessBrowser::new(&user, &password).visit(&url) {
+                    let _ = problem.send(message);
+                }
+            });
+        }));
+        Some(Stack { env: Env { server_name, homeserver, alice, bob }, person, approves, opened, addresses, problems, _browser: browser })
+    }
+
+    fn as_user(&self, user: &(String, String)) {
+        *self.person.lock().unwrap() = user.clone();
+    }
+
+    /// Sign `user` in (their ID is the target unless `target` says otherwise) and wait for the end. Panics with the
+    /// reason when it fails, and with the headless browser's own message when that failed first.
+    fn sign_in(&self, signed: &mut Signed, user: &(String, String), target: Option<&str>, legacy: bool) -> AccountInfo {
+        self.as_user(user);
+        let target = target.map(str::to_string).unwrap_or_else(|| self.env.user_id(user));
+        signed.window.handle.send(Command::SignIn { target, legacy });
+        let deadline = Instant::now() + SIGN_IN;
+        while Instant::now() < deadline {
+            if let Ok(problem) = self.problems.try_recv() {
+                panic!("the headless browser: {problem}");
+            }
+            let Some(event) = signed.window.handle.recv_timeout(Duration::from_millis(250)) else { continue };
+            signed.window.seen.push(format!("{event:?}"));
+            match event {
+                Event::SignedIn { account, restored: false } => {
+                    signed.accounts.push(account.id.clone());
+                    return account;
+                }
+                Event::Failed { message, .. } => panic!("the sign-in failed: {message}"),
+                _ => {}
+            }
+        }
+        panic!("the sign-in did not end in {SIGN_IN:?}; events: {:?}", signed.window.seen);
+    }
+}
+
+/// A window with the accounts that were signed in through it: dropping it signs them out on the server (a failed test too).
+struct Signed {
+    window: Window,
+    accounts: Vec<String>,
+}
+
+impl Signed {
+    fn open(dir: &TestDir) -> Signed {
+        Signed { window: Window::open_with(dir, SIGN_IN), accounts: Vec::new() }
+    }
+
+    /// Sign an account out (as the test's subject) and wait for the answer.
+    fn sign_out(&mut self, account: &str) {
+        self.window.handle.send(Command::SignOut { account: account.to_string() });
+        self.window.until(|e| match e {
+            Event::SignedOut { .. } => Some(()),
+            Event::Failed { message, .. } => panic!("the sign-out failed: {message}"),
+            _ => None,
+        });
+        self.accounts.retain(|a| a != account);
+    }
+}
+
+impl Drop for Signed {
+    fn drop(&mut self) {
+        for account in std::mem::take(&mut self.accounts) {
+            self.window.handle.send(Command::SignOut { account });
+            // the answer decides nothing here: the test's own result is the one that counts
+            let _ = self.window.handle.recv_timeout(Duration::from_secs(60));
+        }
+    }
+}
+
+/// A runtime of this thread, for the checks that use the SDK on their own.
+fn runtime() -> tokio::runtime::Runtime {
+    tokio::runtime::Builder::new_current_thread().enable_all().build().unwrap()
+}
+
+/// Is a token still accepted by the homeserver? A bare client with nothing but the token (no store, no refresh).
+fn token_works(homeserver: &str, session: AuthSession) -> Result<bool, String> {
+    runtime().block_on(async {
+        let client = matrix_sdk::Client::builder().homeserver_url(homeserver).build().await.map_err(|e| e.to_string())?;
+        client.restore_session(session).await.map_err(|e| e.to_string())?;
+        match client.whoami().await {
+            Ok(_) => Ok(true),
+            Err(e) if matches!(e.client_api_error_kind(), Some(ErrorKind::UnknownToken(_))) => Ok(false),
+            Err(e) => Err(e.to_string()),
+        }
+    })
+}
+
+/// The tokens of a signed-in account as a session of the bare SDK, the way the account signed in.
+fn session_of(layout: &accounts::Layout, id: &str) -> AuthSession {
+    let record = layout.find(id).unwrap().unwrap();
+    let tokens = accounts::load_tokens(&record.id).unwrap();
+    let meta = SessionMeta { user_id: matrix_sdk::ruma::UserId::parse(&record.user_id).unwrap(), device_id: record.device_id.as_str().into() };
+    match record.method {
+        Method::OAuth => AuthSession::OAuth(Box::new(OAuthSession { client_id: ClientId::new(record.client_id.clone().unwrap()), user: UserSession { meta, tokens } })),
+        Method::Sso => AuthSession::Matrix(MatrixSession { meta, tokens }),
+    }
+}
+
+/// The client IDs in `clients.json`, one per account service.
+fn cached_client_ids(layout: &accounts::Layout) -> Vec<String> {
+    let text = std::fs::read_to_string(layout.root().join("clients.json")).unwrap_or_default();
+    let value: serde_json::Value = serde_json::from_str(&text).unwrap_or_default();
+    value["clients"].as_object().map(|m| m.values().filter_map(|v| v.as_str().map(str::to_string)).collect()).unwrap_or_default()
+}
+
+/// What the account has on disk and in the keyring after a sign-out: nothing.
+fn assert_gone(layout: &accounts::Layout, id: &str) {
+    assert!(accounts::load_tokens(id).is_err() && accounts::load_store_key(id).is_err(), "the keyring entries of the account are gone");
+    assert!(!layout.store_dir(id).exists(), "the store folder is gone");
+    assert_eq!(layout.find(id).unwrap(), None, "the account is off the list");
+}
+
+// spec: CHAT-210, CHAT-212, CHAT-222, CHAT-230, CHAT-005
+#[test]
+#[ignore = "needs the Matrix test stack on the homelab (src/matrix/env_tests.rs)"]
+fn matrix_env_oauth_sign_in_through_the_account_service_and_client_id_reuse() {
+    let Some(stack) = Stack::up() else { return };
+    let dir = TestDir::new("matrix-env-oauth");
+    let mut signed = Signed::open(&dir);
+    let layout = root_of(&dir);
+
+    let account = stack.sign_in(&mut signed, &stack.env.alice, None, false);
+    assert!(account.oauth, "the server has an account service: OAuth 2.0");
+    assert_eq!(account.user_id, stack.env.user_id(&stack.env.alice));
+    assert!(!account.device_id.is_empty());
+    assert_eq!(account.homeserver.trim_end_matches('/'), stack.env.homeserver.trim_end_matches('/'));
+    // the steps: the server was found, Shale registered, the browser opened with an https address, the answer came
+    let steps = signed.window.seen.join(" ");
+    assert!(steps.contains("Discovering") && steps.contains("ClientRegistered { reused: false }") && steps.contains("WaitingForBrowser") && steps.contains("Finishing"), "{steps}");
+    let address = stack.addresses.lock().unwrap()[0].clone();
+    let address = matrix_sdk::reqwest::Url::parse(&address).unwrap();
+    assert_eq!(address.scheme(), "https");
+    let query: std::collections::HashMap<_, _> = address.query_pairs().into_owned().collect();
+    assert_eq!(query["response_type"], "code");
+    assert_eq!(query["code_challenge_method"], "S256", "PKCE");
+    assert!(query["redirect_uri"].starts_with("http://127.0.0.1:"), "the one http address is the one on this computer");
+    assert!(query["scope"].contains("urn:matrix:client:device:") && !query["state"].is_empty());
+    assert_eq!(query["login_hint"], format!("mxid:{}", account.user_id), "the user ID that was typed is a hint for the login page");
+    // kept: the list (without secrets), the encrypted store, the secrets in the keyring
+    let record = layout.find(&account.id).unwrap().unwrap();
+    assert_eq!(record.method, Method::OAuth);
+    let client_id = record.client_id.clone().unwrap();
+    assert!(layout.store_dir(&account.id).is_dir() && std::fs::read_dir(layout.store_dir(&account.id)).unwrap().count() > 0);
+    let tokens = accounts::load_tokens(&account.id).unwrap();
+    assert!(!tokens.access_token.is_empty() && tokens.refresh_token.is_some(), "an access token and a refresh token");
+    let key = accounts::load_store_key(&account.id).unwrap();
+    let listed = std::fs::read_to_string(layout.root().join("accounts.json")).unwrap() + std::fs::read_to_string(layout.root().join("clients.json")).unwrap().as_str();
+    assert!(!listed.contains(&tokens.access_token) && !listed.contains(key.expose()), "no secret in a file");
+    for event in &signed.window.seen {
+        assert!(!event.contains(&tokens.access_token) && !event.contains(key.expose()), "no secret in an event");
+    }
+    // the server knows who this is
+    signed.window.handle.send(Command::WhoAmI { account: account.user_id.clone() });
+    assert_eq!(signed.window.next(), Event::WhoAmI { account: account.id.clone(), user_id: account.user_id.clone(), device_id: account.device_id.clone() });
+    // the client ID was kept for the account service
+    assert_eq!(cached_client_ids(&layout), vec![client_id.clone()], "the client ID of the account service is cached, once");
+
+    // after a sign-out the device is gone, and a second sign-in does not register Shale again
+    signed.sign_out(&account.id);
+    assert_gone(&layout, &account.id);
+    assert_eq!(cached_client_ids(&layout), vec![client_id.clone()], "the client ID outlives the account");
+    let again = stack.sign_in(&mut signed, &stack.env.alice, None, false);
+    assert_ne!(again.device_id, account.device_id, "a new device");
+    assert!(signed.window.seen.iter().filter(|e| e.contains("ClientRegistered { reused: true }")).count() == 1, "the second sign-in reused the client ID: {:?}", signed.window.seen);
+    assert_eq!(layout.find(&again.id).unwrap().unwrap().client_id.as_deref(), Some(client_id.as_str()));
+    signed.sign_out(&again.id);
+}
+
+// spec: CHAT-224, CHAT-230
+#[test]
+#[ignore = "needs the Matrix test stack on the homelab (src/matrix/env_tests.rs)"]
+fn matrix_env_two_accounts_come_back_after_a_restart_without_the_browser() {
+    let Some(stack) = Stack::up() else { return };
+    let dir = TestDir::new("matrix-env-restore");
+    let mut signed = Signed::open(&dir);
+    let alice = stack.sign_in(&mut signed, &stack.env.alice, None, false);
+    let bob = stack.sign_in(&mut signed, &stack.env.bob, None, false);
+    assert_ne!(alice.id, bob.id);
+    assert_eq!(stack.opened.load(Ordering::SeqCst), 2);
+
+    // a new run of the program: the thread ends and a new one starts on the same folder
+    signed.window = Window::open_with(&dir, SIGN_IN);
+    signed.window.handle.send(Command::Restore);
+    let mut restored = Vec::new();
+    let all = signed.window.until(|e| match e {
+        Event::SignedIn { account, restored: true } => {
+            restored.push(account);
+            None
+        }
+        Event::RestoreFailed { message, .. } => panic!("{message}"),
+        Event::Accounts(all) => Some(all),
+        _ => None,
+    });
+    assert_eq!(restored, vec![alice.clone(), bob.clone()], "both accounts, in the order they signed in");
+    assert_eq!(all, restored);
+    assert_eq!(stack.opened.load(Ordering::SeqCst), 2, "the browser was not opened again");
+    // the restored clients work against the server
+    for account in [&alice, &bob] {
+        signed.window.handle.send(Command::WhoAmI { account: account.id.clone() });
+        assert_eq!(signed.window.next(), Event::WhoAmI { account: account.id.clone(), user_id: account.user_id.clone(), device_id: account.device_id.clone() });
+    }
+    signed.sign_out(&alice.id);
+    signed.sign_out(&bob.id);
+}
+
+// spec: CHAT-223
+#[test]
+#[ignore = "needs the Matrix test stack on the homelab (src/matrix/env_tests.rs)"]
+fn matrix_env_a_refreshed_token_is_saved_and_the_saved_session_works() {
+    let Some(stack) = Stack::up() else { return };
+    let dir = TestDir::new("matrix-env-refresh");
+    let layout = root_of(&dir);
+    let (events, seen) = std::sync::mpsc::channel();
+    let hub = Hub::new(layout.clone(), Out { events, notify: Arc::new(|| {}) }, SIGN_IN);
+    let rt = runtime();
+    // the sign-in runs on this thread: the headless browser works on threads of its own
+    let target = stack.env.user_id(&stack.env.alice);
+    stack.as_user(&stack.env.alice);
+    let signed_in = rt.block_on(async {
+        hub.sign_in(&target, false).await;
+        seen.try_iter().find_map(|e| match e {
+            Event::SignedIn { account, .. } => Some(account),
+            Event::Failed { message, .. } => panic!("the sign-in failed: {message} (the browser: {:?})", stack.problems.try_recv()),
+            _ => None,
+        })
+    });
+    let account = signed_in.expect("signed in");
+    let before = accounts::load_tokens(&account.id).unwrap();
+    let outcome = rt.block_on(async {
+        let record = layout.find(&account.id).unwrap().unwrap();
+        let client = hub.client_of(&record).await.unwrap();
+        client.refresh_access_token().await.map_err(|e| e.to_string())?;
+        // the watcher of the hub writes the new tokens; give it its turn
+        for _ in 0..500 {
+            if accounts::load_tokens(&account.id).unwrap() != before {
+                return Ok(());
+            }
+            tokio::task::yield_now().await;
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        Err("the refreshed tokens were not saved".to_string())
+    });
+    let after = accounts::load_tokens(&account.id).unwrap();
+    let verdict = outcome.and_then(|()| {
+        assert_ne!(after.access_token, before.access_token, "a new access token");
+        assert_ne!(after.refresh_token, before.refresh_token, "the refresh token is rotated: the old one is dead");
+        // a run that starts from the saved tokens alone (a new hub, nothing in memory) is signed in
+        let (events, _seen) = std::sync::mpsc::channel();
+        let next_run = Hub::new(layout.clone(), Out { events, notify: Arc::new(|| {}) }, SIGN_IN);
+        let record = layout.find(&account.id).unwrap().unwrap();
+        rt.block_on(next_run.whoami(&record)).map(|(user_id, _)| assert_eq!(user_id, account.user_id))
+    });
+    // end the device whatever came out
+    let record = layout.find(&account.id).unwrap().unwrap();
+    let ended = rt.block_on(hub.sign_out(&record));
+    verdict.unwrap();
+    ended.unwrap();
+    assert_gone(&layout, &account.id);
+}
+
+// spec: CHAT-213
+#[test]
+#[ignore = "needs the Matrix test stack on the homelab (src/matrix/env_tests.rs)"]
+fn matrix_env_legacy_single_sign_on_through_the_homeserver() {
+    let Some(stack) = Stack::up() else { return };
+    let dir = TestDir::new("matrix-env-sso");
+    let mut signed = Signed::open(&dir);
+    let layout = root_of(&dir);
+    // "legacy" asks for m.login.sso although the server has an account service (it offers both)
+    let account = stack.sign_in(&mut signed, &stack.env.alice, Some(&stack.env.server_name), true);
+    assert!(!account.oauth, "signed in with m.login.sso and a login token");
+    assert_eq!(account.user_id, stack.env.user_id(&stack.env.alice));
+    let steps = signed.window.seen.join(" ");
+    assert!(!steps.contains("ClientRegistered"), "no OAuth registration on this path: {steps}");
+    let address = stack.addresses.lock().unwrap()[0].clone();
+    assert!(address.contains("/login/sso/redirect?") && address.starts_with("https://"), "{address}");
+    assert!(address.contains("redirectUrl=http%3A%2F%2F127.0.0.1%3A"), "the answer goes to this computer: {address}");
+    let record = layout.find(&account.id).unwrap().unwrap();
+    assert_eq!((record.method, record.client_id.as_deref()), (Method::Sso, None));
+    signed.window.handle.send(Command::WhoAmI { account: account.id.clone() });
+    assert_eq!(signed.window.next(), Event::WhoAmI { account: account.id.clone(), user_id: account.user_id.clone(), device_id: account.device_id.clone() });
+    // the server ends this one's device, and the token is dead
+    let session = session_of(&layout, &account.id);
+    assert!(token_works(&stack.env.homeserver, session.clone()).unwrap());
+    signed.sign_out(&account.id);
+    assert_gone(&layout, &account.id);
+    assert!(!token_works(&stack.env.homeserver, session).unwrap(), "the server no longer accepts the token");
+}
+
+// spec: CHAT-226
+#[test]
+#[ignore = "needs the Matrix test stack on the homelab (src/matrix/env_tests.rs)"]
+fn matrix_env_sign_out_revokes_the_session_on_the_server() {
+    let Some(stack) = Stack::up() else { return };
+    let dir = TestDir::new("matrix-env-signout");
+    let mut signed = Signed::open(&dir);
+    let layout = root_of(&dir);
+    let account = stack.sign_in(&mut signed, &stack.env.alice, None, false);
+    let session = session_of(&layout, &account.id);
+    assert!(token_works(&stack.env.homeserver, session.clone()).unwrap(), "the token works before the sign-out");
+    signed.sign_out(&account.id);
+    assert_gone(&layout, &account.id);
+    assert!(!token_works(&stack.env.homeserver, session).unwrap(), "the server rejects the token after the sign-out");
+    signed.window.handle.send(Command::ListAccounts);
+    assert_eq!(signed.window.next(), Event::Accounts(vec![]));
+}
+
+// spec: CHAT-227
+#[test]
+#[ignore = "needs the Matrix test stack on the homelab (src/matrix/env_tests.rs)"]
+fn matrix_env_forgetting_locally_leaves_the_session_on_the_server() {
+    let Some(stack) = Stack::up() else { return };
+    let dir = TestDir::new("matrix-env-forget");
+    let mut signed = Signed::open(&dir);
+    let layout = root_of(&dir);
+    let account = stack.sign_in(&mut signed, &stack.env.alice, None, false);
+    let session = session_of(&layout, &account.id);
+    signed.window.handle.send(Command::ForgetLocally { account: account.id.clone() });
+    signed.window.until(|e| matches!(e, Event::Forgotten { .. }).then_some(()));
+    signed.accounts.clear();
+    assert_gone(&layout, &account.id);
+    // the server was not asked: the token still works; this test ends the device itself with the saved token
+    let works = token_works(&stack.env.homeserver, session.clone());
+    let ended = runtime().block_on(async {
+        let client = matrix_sdk::Client::builder().homeserver_url(&stack.env.homeserver).build().await.map_err(|e| e.to_string())?;
+        client.restore_session(session.clone()).await.map_err(|e| e.to_string())?;
+        client.logout().await.map_err(|e| e.to_string())
+    });
+    assert!(works.unwrap(), "the session lives on at the server");
+    ended.unwrap();
+    assert!(!token_works(&stack.env.homeserver, session).unwrap());
+}
+
+// spec: CHAT-215
+#[test]
+#[ignore = "needs the Matrix test stack on the homelab (src/matrix/env_tests.rs)"]
+fn matrix_env_a_cancelled_sign_in_leaves_no_device_and_no_files() {
+    let Some(stack) = Stack::up() else { return };
+    let dir = TestDir::new("matrix-env-cancel");
+    let mut signed = Signed::open(&dir);
+    stack.approves.store(false, Ordering::SeqCst);
+    signed.window.handle.send(Command::SignIn { target: stack.env.user_id(&stack.env.alice), legacy: false });
+    signed.window.until(|e| match e {
+        Event::SignInProgress { step: SignInStep::WaitingForBrowser { .. } } => Some(()),
+        Event::Failed { message, .. } => panic!("{message}"),
+        _ => None,
+    });
+    signed.window.handle.send(Command::CancelSignIn);
+    let message = signed.window.until(|e| if let Event::Failed { message, .. } = e { Some(message) } else { None });
+    assert!(message.contains("cancelled"), "{message}");
+    stack.approves.store(true, Ordering::SeqCst);
+    let layout = root_of(&dir);
+    assert_eq!(layout.accounts().unwrap(), vec![]);
+    let folders = std::fs::read_dir(layout.root()).map(|d| d.filter_map(Result::ok).filter(|e| e.path().is_dir()).count()).unwrap_or(0);
+    assert_eq!(folders, 0, "the store of the cancelled sign-in is gone");
+    // the next sign-in works after a cancel (the registration of the first try is used)
+    let account = stack.sign_in(&mut signed, &stack.env.alice, None, false);
+    assert!(signed.window.seen.iter().any(|e| e.contains("ClientRegistered { reused: true }")), "{:?}", signed.window.seen);
+    signed.sign_out(&account.id);
+}
+
+// ---- the chat (CHAT-150): the real source against the seeded rooms ----------------------------------------------
+
+/// What the chat of an account delivered so far, kept the way the window keeps it.
+#[derive(Default)]
+struct Watch {
+    info: Option<crate::chat::AccountInfo>,
+    rooms: crate::chat::rooms::RoomList,
+    timelines: std::collections::HashMap<crate::chat::TimelineId, crate::chat::timeline::TimelineState>,
+    media: std::collections::HashMap<crate::chat::MediaKey, Result<Vec<u8>, String>>,
+    errors: Vec<String>,
+    /// every state of the verification and of the recovery, in order, and the devices of the account (CHAT-300)
+    verifies: Vec<crate::chat::trust::Verify>,
+    recovers: Vec<crate::chat::trust::Recover>,
+    devices: Vec<crate::chat::trust::DeviceRow>,
+    /// what the archive was told by the sync (CHAT-438): the events an edit or a deletion is about, the rooms that got
+    /// keys, and the answers to its requests
+    touched: Vec<(String, String)>,
+    keys: Vec<String>,
+    answers: Vec<(Vec<crate::chat::EventItem>, Vec<String>)>,
+}
+
+impl Watch {
+    fn take(&mut self, update: ChatUpdate) {
+        match update {
+            ChatUpdate::ArchiveTouched { room, events } => self.touched.extend(events.into_iter().map(|e| (room.clone(), e))),
+            ChatUpdate::KeysArrived { rooms } => self.keys.extend(rooms),
+            ChatUpdate::ArchiveEvents { events, failed, .. } => self.answers.push((events, failed)),
+            ChatUpdate::Account(i) => self.info = Some(i),
+            ChatUpdate::Rooms(d) => self.rooms.apply(d),
+            ChatUpdate::Timeline { id, diffs } => self.timelines.entry(id).or_default().apply(diffs),
+            ChatUpdate::Pagination { id, state } => self.timelines.entry(id).or_default().pagination = state,
+            ChatUpdate::Media { key, result } | ChatUpdate::ArchiveFile { key, result } => {
+                self.media.insert(key, result);
+            }
+            ChatUpdate::Trust(t) => match t {
+                crate::chat::trust::TrustUpdate::Verify(v) => self.verifies.push(v),
+                crate::chat::trust::TrustUpdate::Recover(r) => self.recovers.push(r),
+                crate::chat::trust::TrustUpdate::Devices(d) => self.devices = d,
+            },
+            ChatUpdate::Error(e) => self.errors.push(e),
+        }
+    }
+
+    fn syncing(&self) -> bool {
+        self.info.as_ref().is_some_and(|i| i.sync == crate::chat::SyncState::Syncing)
+    }
+
+    /// The events of a timeline, without the dividers.
+    fn events(&self, id: &crate::chat::TimelineId) -> Vec<crate::chat::EventItem> {
+        self.timelines.get(id).map(|t| t.items.iter().filter_map(|i| if let crate::chat::TimelineItem::Event(e) = i { Some((**e).clone()) } else { None }).collect()).unwrap_or_default()
+    }
+}
+
+impl Signed {
+    /// Take in the chat's updates until `done` says so (panics after two minutes, with what the chat said).
+    fn watch(&mut self, w: &mut Watch, what: &str, mut done: impl FnMut(&Watch) -> bool) {
+        let deadline = Instant::now() + Duration::from_secs(120);
+        while !done(w) {
+            assert!(Instant::now() < deadline, "waited two minutes for {what}; errors: {:?}; info: {:?}", w.errors, w.info);
+            self.step(w);
+        }
+    }
+
+    /// Take in the next update of the chat, if one comes within a moment.
+    fn step(&mut self, w: &mut Watch) {
+        match self.window.handle.recv_timeout(Duration::from_millis(250)) {
+            Some(Event::Chat { update, .. }) => w.take(*update),
+            Some(Event::Failed { message, .. }) => panic!("a command failed: {message}"),
+            _ => {}
+        }
+    }
+
+    fn chat(&self, account: &str, command: crate::chat::ChatCommand) {
+        self.window.handle.send(Command::Chat { account: account.to_string(), command });
+    }
+}
+
+/// The manifest of the seeding tool: the IDs of the rooms and events it made.
+fn seed_manifest() -> Option<serde_json::Value> {
+    let Some(path) = var("SHALE_MATRIX_TEST_SEED_MANIFEST") else {
+        eprintln!("SKIPPED: matrix_env needs SHALE_MATRIX_TEST_SEED_MANIFEST (source ~/.config/shale-test/matrix-seed.env): the seeded rooms were NOT read");
+        return None;
+    };
+    let text = std::fs::read_to_string(&path).unwrap_or_else(|e| panic!("the seed manifest cannot be read: {e}"));
+    Some(serde_json::from_str(&text).expect("the seed manifest is JSON"))
+}
+
+fn seed_room(seed: &serde_json::Value, key: &str) -> String {
+    seed["rooms"][key]["room_id"].as_str().unwrap_or_else(|| panic!("the manifest has no room {key}")).to_string()
+}
+
+// spec: CHAT-150
+#[test]
+#[ignore = "needs the Matrix test stack on the homelab (src/matrix/env_tests.rs)"]
+fn matrix_env_chat_bob_syncs_the_seeded_rooms_and_the_space_with_its_two_children() {
+    use crate::chat::RoomKind;
+    let Some(stack) = Stack::up() else { return };
+    let Some(seed) = seed_manifest() else { return };
+    let dir = TestDir::new("matrix-env-chat-rooms");
+    let mut signed = Signed::open(&dir);
+    let bob = stack.sign_in(&mut signed, &stack.env.bob, None, false);
+    signed.window.handle.send(Command::ChatStart { account: bob.id.clone() });
+    let mut w = Watch::default();
+    let (dm, group, space) = (seed_room(&seed, "dm"), seed_room(&seed, "group"), seed_room(&seed, "space"));
+    let (child1, child2) = (seed_room(&seed, "space_child_1"), seed_room(&seed, "space_child_2"));
+    signed.watch(&mut w, "the seeded rooms and the connection", |w| w.syncing() && [&dm, &group, &space, &child1, &child2].iter().all(|r| w.rooms.get(r).is_some()) && w.rooms.get(&space).is_some_and(|s| s.children.len() == 2));
+
+    let r = |id: &str| w.rooms.get(id).unwrap_or_else(|| panic!("room {id} is in the list")).clone();
+    let g = r(&group);
+    assert_eq!((g.name.as_str(), g.kind, g.encrypted), ("Seed: Group", RoomKind::Room, true));
+    assert_eq!(g.topic, seed["rooms"]["group"]["topic"].as_str().unwrap());
+    // the seeded direct chat is in the list, encrypted, named after the other person, and a direct message (the
+    // seeder marks it in `m.direct` of both accounts, CHAT-321)
+    let d = r(&dm);
+    assert!(d.encrypted && d.kind == RoomKind::Direct && d.name.eq_ignore_ascii_case("alice"), "the seeded direct chat: {d:?}");
+    let s = r(&space);
+    assert_eq!((s.name.as_str(), s.kind), ("Seed: Space", RoomKind::Space));
+    let mut kids = s.children.clone();
+    kids.sort();
+    let mut want = vec![child1.clone(), child2.clone()];
+    want.sort();
+    assert_eq!(kids, want, "the space has its two children");
+    assert_eq!((r(&child1).name.as_str(), r(&child2).name.as_str()), ("Seed: Space child 1", "Seed: Space child 2"));
+    // the tree of the sidebar: the space with its children, the direct messages, the rooms that are in no space
+    let tree = w.rooms.tree("");
+    let shape: Vec<(String, usize)> = tree.iter().map(|g| (g.title.clone(), g.rooms.len())).collect();
+    assert!(shape.contains(&("Seed: Space".to_string(), 2)), "{shape:?}");
+    assert!(tree.iter().any(|g| g.title == "Rooms" && g.rooms.contains(&group)) && tree.iter().any(|g| g.title == "Direct messages" && g.rooms.contains(&dm)), "{shape:?}");
+    assert!(w.rooms.get(&seed_room(&seed, "backup_only")).is_none(), "bob is not in alice's backup-only room");
+    // a new device of bob's is not verified
+    assert_eq!(w.info.as_ref().map(|i| i.trust), Some(crate::chat::TrustState::Unverified));
+    signed.sign_out(&bob.id);
+}
+
+// spec: CHAT-170, CHAT-171, CHAT-175
+#[test]
+#[ignore = "needs the Matrix test stack on the homelab (src/matrix/env_tests.rs)"]
+fn matrix_env_chat_alice_reads_the_notification_modes_of_the_seeded_rooms() {
+    use crate::chat::notify::{badge, NotifyMode};
+    let Some(stack) = Stack::up() else { return };
+    let Some(seed) = seed_manifest() else { return };
+    let dir = TestDir::new("matrix-env-chat-notify");
+    let mut signed = Signed::open(&dir);
+    let alice = stack.sign_in(&mut signed, &stack.env.alice, None, false);
+    signed.window.handle.send(Command::ChatStart { account: alice.id.clone() });
+    let mut w = Watch::default();
+    let (muted, mentions, group) = (seed_room(&seed, "notify_muted"), seed_room(&seed, "notify_mentions"), seed_room(&seed, "group"));
+    signed.watch(&mut w, "the seeded rooms and the connection", |w| w.syncing() && [&muted, &mentions, &group].iter().all(|r| w.rooms.get(r).is_some()));
+
+    // the settings come from alice's push rules (set by `seed-notify`), the default of an encrypted group is "all messages"
+    let r = |id: &str| w.rooms.get(id).unwrap_or_else(|| panic!("room {id} is in the list")).clone();
+    let (m, n, g) = (r(&muted), r(&mentions), r(&group));
+    assert_eq!((m.name.as_str(), m.notify), ("Seed: Muted", NotifyMode::Mute), "{m:?}");
+    assert_eq!((n.name.as_str(), n.notify), ("Seed: Mentions only", NotifyMode::Mentions), "{n:?}");
+    assert_eq!(g.notify, NotifyMode::All, "a room with no rule of its own has the default of its kind: {g:?}");
+    // a muted room counts nothing, whatever the device found unread in it, and adds nothing to its group or the account
+    assert!(badge(&m).is_empty(), "{m:?}");
+    let tree = w.rooms.tree("");
+    let rooms_group = tree.iter().find(|t| t.rooms.contains(&muted)).expect("the muted room is in a group");
+    let others = rooms_group.rooms.iter().filter(|id| **id != muted).fold(crate::chat::notify::Badge::default(), |b, id| b.add(badge(&r(id))));
+    assert_eq!(rooms_group.badge, others, "the group counts the rooms that are not muted");
+    // mentions only: nothing but the mentions count (this device is new and cannot read the seeded messages, so it cannot
+    // find the mention in them either: the highlight of a readable mention is the unit tests' `notify.rs`)
+    let b = badge(&n);
+    assert_eq!((b.count, b.mentions), (n.mentions, n.mentions), "{n:?}");
+    assert!(n.mentions <= 1, "{n:?}");
+    assert!(w.errors.is_empty(), "{:?}", w.errors);
+    signed.sign_out(&alice.id);
+}
+
+// spec: CHAT-150, CHAT-011, CHAT-154
+#[test]
+#[ignore = "needs the Matrix test stack on the homelab (src/matrix/env_tests.rs)"]
+fn matrix_env_chat_bob_opens_the_old_history_and_is_told_why_it_cannot_be_read() {
+    use crate::chat::{ChatCommand, Content, Pagination, TimelineId, UtdReason};
+    let Some(stack) = Stack::up() else { return };
+    let Some(seed) = seed_manifest() else { return };
+    let dir = TestDir::new("matrix-env-chat-history");
+    let mut signed = Signed::open(&dir);
+    let bob = stack.sign_in(&mut signed, &stack.env.bob, None, false);
+    signed.window.handle.send(Command::ChatStart { account: bob.id.clone() });
+    let mut w = Watch::default();
+    let group = seed_room(&seed, "group");
+    signed.watch(&mut w, "the group room", |w| w.rooms.get(&group).is_some());
+
+    // open it and page back to its start: every request is a command of the window, read-only (CHAT-100)
+    let id = TimelineId::room(&group);
+    signed.chat(&bob.id, ChatCommand::OpenRoom { room: group.clone() });
+    signed.watch(&mut w, "the first items of the room", |w| w.timelines.get(&id).is_some_and(|t| t.loaded));
+    for _ in 0..40 {
+        if w.timelines[&id].pagination == Pagination::Done {
+            break;
+        }
+        w.timelines.get_mut(&id).unwrap().pagination = Pagination::Loading;
+        signed.chat(&bob.id, ChatCommand::Paginate(id.clone()));
+        signed.watch(&mut w, "a page of older items", |w| w.timelines[&id].pagination != Pagination::Loading);
+    }
+    assert_eq!(w.timelines[&id].pagination, Pagination::Done, "the start of the room was reached; errors: {:?}", w.errors);
+    let events = w.events(&id);
+    // this device did not exist when the seeder wrote: every message is one it has no key for, and the reason is the right one
+    let unreadable: Vec<&Content> = events.iter().map(|e| &e.content).filter(|c| matches!(c, Content::Undecryptable(_))).collect();
+    // the top level of the room: plain, formatted, reply, to-edit, thread root, image, PDF and large file (the edit and
+    // the thread's replies are not items of their own there)
+    assert!(unreadable.len() >= 8, "the seeded messages cannot be read by a new device: {events:#?}");
+    assert!(unreadable.iter().all(|c| matches!(c, Content::Undecryptable(UtdReason::NoBackup))), "sent before this device was added, and bob has no key backup: {unreadable:?}");
+    // the redaction is not encrypted: the message it removed is gone, whoever reads
+    let redacted = seed["rooms"]["group"]["events"]["to-redact"]["event_id"].as_str().unwrap();
+    assert!(events.iter().any(|e| e.event_id == redacted && e.content == Content::Redacted), "the redacted message shows as deleted: {events:#?}");
+    // what is not encrypted still arrives: the reactions on those messages (by key, with who and whether it was bob), and the
+    // thread's summary on its root (the replies themselves are encrypted, so its latest message has no text)
+    let mut reactions: Vec<(String, Vec<String>, bool)> = events.iter().flat_map(|e| e.reactions.iter().map(|r| (r.key.clone(), r.senders.clone(), r.own))).collect();
+    reactions.sort();
+    assert_eq!(
+        reactions,
+        vec![
+            ("\u{2764}\u{fe0f}".to_string(), vec!["carol".to_string()], false),
+            ("\u{1f389}".to_string(), vec!["bob".to_string()], true),
+            ("\u{1f44d}".to_string(), vec!["alice".to_string(), "bob".to_string()], true),
+            ("\u{1f600}".to_string(), vec!["alice".to_string()], false),
+        ],
+        "the seeded reactions"
+    );
+    let roots: Vec<_> = events.iter().filter_map(|e| e.thread.as_ref().map(|t| (e.event_id.as_str(), t.reply_count))).collect();
+    let thread_root = seed["rooms"]["group"]["events"]["thread-root"]["event_id"].as_str().unwrap();
+    assert_eq!(roots, [(thread_root, 4)], "the thread has its four replies");
+    // days are divided, and the items are in the order they were sent
+    assert!(w.timelines[&id].items.iter().any(|i| matches!(i, crate::chat::TimelineItem::DayDivider(_))));
+    assert!(events.windows(2).all(|p| p[0].ts <= p[1].ts), "oldest first");
+
+    // the direct chat the same way, and a space's child
+    for key in ["dm", "space_child_1"] {
+        let room = seed_room(&seed, key);
+        let tid = TimelineId::room(&room);
+        signed.watch(&mut w, "the room", |w| w.rooms.get(&room).is_some());
+        signed.chat(&bob.id, ChatCommand::OpenRoom { room: room.clone() });
+        signed.watch(&mut w, "the first items of the room", |w| w.timelines.get(&tid).is_some_and(|t| t.loaded));
+        signed.chat(&bob.id, ChatCommand::Paginate(tid.clone()));
+        signed.watch(&mut w, "a page", |w| w.timelines[&tid].pagination != Pagination::Idle || w.events(&tid).len() >= 3);
+        assert!(w.events(&tid).iter().any(|e| matches!(e.content, Content::Undecryptable(UtdReason::NoBackup))), "{key}: {:?}", w.events(&tid));
+    }
+    // closing a timeline stops its updates
+    signed.chat(&bob.id, ChatCommand::CloseTimeline(id));
+    signed.sign_out(&bob.id);
+}
+
+// spec: CHAT-163, CHAT-154
+#[test]
+#[ignore = "needs the Matrix test stack on the homelab (src/matrix/env_tests.rs)"]
+fn matrix_env_chat_alice_sees_a_day_divider_before_every_day_of_the_group_room_and_its_thread() {
+    use crate::calendar::time as t;
+    use crate::chat::{ChatCommand, Pagination, TimelineId, TimelineItem};
+    let Some(stack) = Stack::up() else { return };
+    let Some(seed) = seed_manifest() else { return };
+    let dir = TestDir::new("matrix-env-chat-days");
+    let mut signed = Signed::open(&dir);
+    let alice = stack.sign_in(&mut signed, &stack.env.alice, None, false);
+    signed.window.handle.send(Command::ChatStart { account: alice.id.clone() });
+    let mut w = Watch::default();
+    let group = seed_room(&seed, "group");
+    signed.watch(&mut w, "the group room", |w| w.rooms.get(&group).is_some());
+    let id = TimelineId::room(&group);
+    signed.chat(&alice.id, ChatCommand::OpenRoom { room: group.clone() });
+    signed.watch(&mut w, "the first items of the room", |w| w.timelines.get(&id).is_some_and(|t| t.loaded));
+    for _ in 0..40 {
+        if w.timelines[&id].pagination == Pagination::Done {
+            break;
+        }
+        w.timelines.get_mut(&id).unwrap().pagination = Pagination::Loading;
+        signed.chat(&alice.id, ChatCommand::Paginate(id.clone()));
+        signed.watch(&mut w, "a page of older items", |w| w.timelines[&id].pagination != Pagination::Loading);
+    }
+    assert_eq!(w.timelines[&id].pagination, Pagination::Done, "the start of the room was reached; errors: {:?}", w.errors);
+    // the days of the items as they are in the window: a divider comes before the first event of every local day, and says that day
+    let days_ok = |items: &[TimelineItem]| {
+        let mut shown: Option<i64> = None;
+        let mut events = 0;
+        for item in items {
+            match item {
+                TimelineItem::DayDivider(ts) => shown = Some(t::utc_to_local(*ts).0),
+                TimelineItem::Event(e) => {
+                    events += 1;
+                    if shown != Some(t::utc_to_local(e.ts).0) {
+                        return Err(format!("the event {} of day {} has the divider {shown:?}", e.event_id, t::utc_to_local(e.ts).0));
+                    }
+                }
+            }
+        }
+        if events == 0 {
+            Err("no event".to_string())
+        } else {
+            Ok(())
+        }
+    };
+    let items = &w.timelines[&id].items;
+    assert!(matches!(items.first(), Some(TimelineItem::DayDivider(_))), "the room starts with a divider: {items:#?}");
+    days_ok(items).unwrap();
+
+    // a thread has its dividers too
+    let root = seed["rooms"]["group"]["events"]["thread-root"]["event_id"].as_str().unwrap().to_string();
+    let tid = TimelineId::thread(&group, &root);
+    signed.chat(&alice.id, ChatCommand::OpenThread { room: group.clone(), root });
+    signed.watch(&mut w, "the first items of the thread", |w| w.timelines.get(&tid).is_some_and(|t| t.loaded && t.items.len() > 1));
+    let items = &w.timelines[&tid].items;
+    assert!(matches!(items.first(), Some(TimelineItem::DayDivider(_))), "the thread starts with a divider: {items:#?}");
+    days_ok(items).unwrap();
+    signed.sign_out(&alice.id);
+}
+
+// spec: CHAT-426, CHAT-427
+#[test]
+#[ignore = "needs the Matrix test stack on the homelab (src/matrix/env_tests.rs)"]
+fn matrix_env_chat_alice_clears_the_media_cache_and_keeps_her_keys_and_her_sign_in() {
+    let Some(stack) = Stack::up() else { return };
+    let dir = TestDir::new("matrix-env-clear-media");
+    let mut signed = Signed::open(&dir);
+    let layout = root_of(&dir);
+    let alice = stack.sign_in(&mut signed, &stack.env.alice, None, false);
+    signed.window.handle.send(Command::ChatStart { account: alice.id.clone() });
+    let mut w = Watch::default();
+    signed.watch(&mut w, "the connection", |w| w.syncing());
+    // Data usage's numbers: the store is there and the media cache is a part of it
+    let before = crate::matrix::usage::measure(layout.root()).unwrap();
+    let store = before.iter().find(|s| s.account == alice.id).expect("the account has a store");
+    assert!(store.bytes > 0 && store.bytes >= store.media_bytes, "{store:?}");
+    let crypto = layout.store_dir(&alice.id).join("matrix-sdk-crypto.sqlite3");
+    let keys = std::fs::metadata(&crypto).expect("the crypto store is there").len();
+    assert!(keys > 0);
+    // empty the media cache of the running account
+    signed.window.handle.send(Command::ClearMediaCache { account: alice.id.clone() });
+    let (account, result) = signed.window.until(|e| if let Event::MediaCacheCleared { account, result } = e { Some((account, result)) } else { None });
+    assert_eq!(account, alice.id);
+    result.unwrap_or_else(|e| panic!("the cache was not emptied: {e}"));
+    // the keys and the sign-in are as they were: the crypto store is still there and not smaller, the server still knows the device, and the chat goes on
+    assert!(std::fs::metadata(&crypto).expect("the crypto store is still there").len() >= keys, "the keys stay");
+    let session = session_of(&layout, &alice.id);
+    assert!(token_works(&stack.env.homeserver, session).unwrap(), "the session stays");
+    signed.window.handle.send(Command::WhoAmI { account: alice.id.clone() });
+    signed.window.until(|e| matches!(e, Event::WhoAmI { .. }).then_some(()));
+    assert!(w.syncing() && w.errors.is_empty(), "{:?}", w.errors);
+    signed.sign_out(&alice.id);
+}
+
+// spec: CHAT-107, CHAT-150, CHAT-155
+#[test]
+#[ignore = "needs the Matrix test stack on the homelab (src/matrix/env_tests.rs)"]
+fn matrix_env_chat_a_file_that_is_not_on_the_server_is_an_error_in_words() {
+    use crate::chat::{ChatCommand, MediaKey};
+    let Some(stack) = Stack::up() else { return };
+    let dir = TestDir::new("matrix-env-chat-media");
+    let mut signed = Signed::open(&dir);
+    let bob = stack.sign_in(&mut signed, &stack.env.bob, None, false);
+    signed.window.handle.send(Command::ChatStart { account: bob.id.clone() });
+    // the requests wait for the chat to be up (CHAT-150): no need to wait here
+    let missing = MediaKey(format!("mxc://{}/shale-no-such-file", stack.env.server_name));
+    let junk = MediaKey("https://evil.example/x".into());
+    for key in [&missing, &junk] {
+        signed.chat(&bob.id, ChatCommand::FetchMedia(key.clone()));
+    }
+    let mut w = Watch::default();
+    signed.watch(&mut w, "both answers", |w| w.media.len() == 2);
+    let a = w.media[&missing].clone().unwrap_err();
+    assert!(a.contains("could not be loaded"), "{a}");
+    assert!(w.media[&junk].clone().unwrap_err().contains("not the address of a file"));
+    signed.sign_out(&bob.id);
+}
+
+// ---- trust (CHAT-300 to CHAT-322, #760): a new device of alice's against the seeded account -------------------------
+
+/// The recovery key of alice, read from the file the seeder wrote (never printed).
+fn alice_recovery_key() -> Option<crate::chat::trust::Secret> {
+    let Some(path) = var("SHALE_MATRIX_TEST_ALICE_RECOVERY_KEY_FILE") else {
+        eprintln!("SKIPPED: matrix_env needs SHALE_MATRIX_TEST_ALICE_RECOVERY_KEY_FILE (source ~/.config/shale-test/matrix-seed.env): the recovery key was NOT tested");
+        return None;
+    };
+    let text = std::fs::read_to_string(&path).unwrap_or_else(|e| panic!("the recovery key file cannot be read: {e}"));
+    Some(crate::chat::trust::Secret::new(text.trim()))
+}
+
+impl Signed {
+    /// Open a room's timeline and page back to its start; the events are in `w` afterwards.
+    fn load_room(&mut self, w: &mut Watch, account: &str, room: &str) -> crate::chat::TimelineId {
+        use crate::chat::{ChatCommand, Pagination, TimelineId};
+        let id = TimelineId::room(room);
+        self.watch(w, "the room in the list", |w| w.rooms.get(room).is_some());
+        self.chat(account, ChatCommand::OpenRoom { room: room.to_string() });
+        self.watch(w, "the first items of the room", |w| w.timelines.get(&id).is_some_and(|t| t.loaded));
+        for _ in 0..40 {
+            if w.timelines[&id].pagination == Pagination::Done {
+                break;
+            }
+            w.timelines.get_mut(&id).unwrap().pagination = Pagination::Loading;
+            self.chat(account, ChatCommand::Paginate(id.clone()));
+            self.watch(w, "a page of older items", |w| w.timelines[&id].pagination != Pagination::Loading);
+        }
+        assert_eq!(w.timelines[&id].pagination, Pagination::Done, "the start of the room was reached; errors: {:?}", w.errors);
+        id
+    }
+
+    fn trust(&self, account: &str, cmd: crate::chat::trust::TrustCmd) {
+        self.chat(account, crate::chat::ChatCommand::Trust(cmd));
+    }
+}
+
+/// The text of every readable message of a timeline, and how many cannot be read.
+fn bodies(events: &[crate::chat::EventItem]) -> (Vec<String>, usize) {
+    use crate::chat::Content;
+    let readable = events.iter().filter_map(|e| if let Content::Message(m) = &e.content { Some(m.body.clone()) } else { None }).collect();
+    (readable, events.iter().filter(|e| matches!(e.content, Content::Undecryptable(_))).count())
+}
+
+/// What the seeder says a message of a room said.
+fn said(seed: &serde_json::Value, room: &str, key: &str) -> String {
+    seed["rooms"][room]["events"][key]["body"].as_str().unwrap_or_else(|| panic!("the manifest has no {room}/{key}")).to_string()
+}
+
+// spec: CHAT-300, CHAT-305, CHAT-306, CHAT-307, CHAT-308, CHAT-310, CHAT-320, CHAT-321, CHAT-322
+#[test]
+#[ignore = "needs the Matrix test stack on the homelab (src/matrix/env_tests.rs)"]
+fn matrix_env_trust_a_new_device_cannot_read_the_history_until_the_recovery_key_unlocks_it() {
+    use crate::chat::trust::{Recover, Secret, TrustCmd};
+    use crate::chat::{ChatCommand, Content, RoomKind, TimelineId, TrustState, UtdReason};
+    let Some(stack) = Stack::up() else { return };
+    let Some(seed) = seed_manifest() else { return };
+    let Some(key) = alice_recovery_key() else { return };
+    let dir = TestDir::new("matrix-env-trust-recovery");
+    let mut signed = Signed::open(&dir);
+    let alice = stack.sign_in(&mut signed, &stack.env.alice, None, false);
+    signed.window.handle.send(Command::ChatStart { account: alice.id.clone() });
+    let mut w = Watch::default();
+    let (group, dm, only) = (seed_room(&seed, "group"), seed_room(&seed, "dm"), seed_room(&seed, "backup_only"));
+    signed.watch(&mut w, "the seeded rooms", |w| w.rooms.get(&group).is_some() && w.rooms.get(&dm).is_some() && w.rooms.get(&only).is_some());
+
+    // (a) a new device is not verified, and says so; the old messages say why they cannot be read (CHAT-310)
+    signed.watch(&mut w, "the connection", |w| w.syncing());
+    assert_eq!(w.info.as_ref().map(|i| i.trust), Some(TrustState::Unverified), "{:?}", w.info);
+    // the seeded direct chat is marked in m.direct of alice (the seeder's fix)
+    signed.watch(&mut w, "the direct chat as a direct chat", |w| w.rooms.get(&dm).is_some_and(|r| r.kind == RoomKind::Direct));
+    // (the SDK works out no latest event for a message it cannot read: before the keys the previews are empty, CHAT-320)
+    assert!([&group, &dm, &only].iter().all(|r| w.rooms.get(r.as_str()).is_some_and(|r| r.last_message.is_empty() || r.last_message == "Encrypted message")));
+    let id = signed.load_room(&mut w, &alice.id, &group);
+    let events = w.events(&id);
+    let unreadable: Vec<&Content> = events.iter().map(|e| &e.content).filter(|c| matches!(c, Content::Undecryptable(_))).collect();
+    assert!(unreadable.len() >= 8, "{events:#?}");
+    assert!(unreadable.iter().all(|c| matches!(c, Content::Undecryptable(UtdReason::Historical))), "sent before this device was added, and the device is not verified: {unreadable:?}");
+
+    // (d) a wrong key says so in words and changes nothing; the typed text is not in the answer
+    let wrong = "EsTg 1111 2222 3333 4444 5555 6666 7777 8888 9999 aaaa bbbb cccc";
+    signed.trust(&alice.id, TrustCmd::Recover(Secret::new(wrong)));
+    signed.watch(&mut w, "the answer to a wrong key", |w| matches!(w.recovers.last(), Some(Recover::Failed(_))));
+    let Some(Recover::Failed(why)) = w.recovers.last().cloned() else { unreachable!() };
+    assert!(why.contains("not the recovery key or passphrase"), "{why}");
+    assert!(!why.contains(wrong) && !format!("{:?}", w.recovers).contains("EsTg"), "the typed key is nowhere in the answer");
+    let wrong_pass = "a passphrase that is not hers";
+    signed.trust(&alice.id, TrustCmd::Recover(Secret::new(wrong_pass)));
+    signed.watch(&mut w, "the answer to a wrong passphrase", |w| w.recovers.iter().filter(|r| matches!(r, Recover::Failed(_))).count() == 2);
+    let Some(Recover::Failed(why)) = w.recovers.last().cloned() else { unreachable!() };
+    assert!(!why.contains(wrong_pass) && !why.is_empty(), "{why}");
+    eprintln!("answer to a wrong passphrase: {why}");
+    assert_eq!(w.info.as_ref().map(|i| i.trust), Some(TrustState::Unverified), "nothing changed");
+    assert!(w.events(&id).iter().any(|e| matches!(e.content, Content::Undecryptable(_))), "the history is still locked");
+
+    // (b) the right key: verified, the backup comes down, and the open timeline turns readable by itself
+    signed.trust(&alice.id, TrustCmd::Recover(key));
+    signed.watch(&mut w, "the end of the recovery", |w| w.recovers.last() == Some(&Recover::Done));
+    assert!(w.recovers.iter().any(|r| matches!(r, Recover::Working)) && w.recovers.iter().any(|r| matches!(r, Recover::Restoring { .. })), "{:?}", w.recovers);
+    signed.watch(&mut w, "a verified device", |w| w.info.as_ref().is_some_and(|i| i.trust == TrustState::Verified));
+    signed.watch(&mut w, "the old messages in the open timeline", |w| !w.events(&id).iter().any(|e| matches!(e.content, Content::Undecryptable(_))));
+    let events = w.events(&id);
+    let (readable, utd) = bodies(&events);
+    assert_eq!(utd, 0);
+    for k in ["plain", "formatted", "reply", "thread-root"] {
+        assert!(readable.contains(&said(&seed, "group", k)), "{k}: {readable:?}");
+    }
+    // an edit shows the latest text, once
+    let edited = seed["rooms"]["group"]["events"]["to-edit"]["event_id"].as_str().unwrap();
+    let item = events.iter().find(|e| e.event_id == edited).expect("the edited message");
+    assert!(matches!(&item.content, Content::Message(m) if m.body == "This message was edited." && m.edited), "{item:?}");
+    assert!(!readable.contains(&"This message will be edited.".to_string()));
+    // the picture's bytes are fetched and decode; the PDF and the large file are described
+    let attached = |name: &str| events.iter().find_map(|e| if let Content::Message(m) = &e.content { m.attachment.clone().filter(|a| a.name == name) } else { None }).unwrap_or_else(|| panic!("no attachment {name}: {events:#?}"));
+    let (image, pdf, large) = (attached("seed-image.png"), attached("seed-document.pdf"), attached("seed-large-20mb.bin"));
+    assert_eq!((image.mime.as_str(), pdf.mime.as_str()), ("image/png", "application/pdf"));
+    // the seeder sends the large file without a size in its info: the size is 0 (unknown), never a download
+    assert!(large.size == 0 || large.size == 20 * 1024 * 1024, "the large file's size: {}", large.size);
+    assert_eq!(large.mime, "application/octet-stream");
+    for att in [&image, &pdf] {
+        signed.chat(&alice.id, ChatCommand::FetchMedia(att.source.clone()));
+    }
+    signed.watch(&mut w, "the picture and the PDF", |w| [&image.source, &pdf.source].iter().all(|k| w.media.contains_key(*k)));
+    let png = w.media[&image.source].clone().expect("the picture's bytes");
+    let decoded = image::load_from_memory(&png).expect("the picture decodes");
+    assert_eq!((decoded.width(), decoded.height()), (64, 64));
+    assert!(w.media[&pdf.source].clone().expect("the PDF's bytes").starts_with(b"%PDF"));
+    // the thread's replies, the direct chat, a space's child and the room only the backup has
+    let root = seed["rooms"]["group"]["events"]["thread-root"]["event_id"].as_str().unwrap().to_string();
+    signed.chat(&alice.id, ChatCommand::OpenThread { room: group.clone(), root: root.clone() });
+    let tid = TimelineId::thread(&group, &root);
+    signed.watch(&mut w, "the thread", |w| {
+        let (replies, utd) = bodies(&w.events(&tid));
+        utd == 0 && (1..=4).all(|i| replies.contains(&said(&seed, "group", &format!("thread-reply-{i}"))))
+    });
+    let (replies, _) = bodies(&w.events(&tid));
+    for i in 1..=4 {
+        assert!(replies.contains(&said(&seed, "group", &format!("thread-reply-{i}"))), "{replies:?}");
+    }
+    for (room_key, keys) in [("dm", vec!["dm-1", "dm-2", "dm-3"]), ("backup_only", vec!["first", "second", "third"]), ("space_child_1", vec!["first", "second"])] {
+        let room = seed_room(&seed, room_key);
+        let tid = signed.load_room(&mut w, &alice.id, &room);
+        signed.watch(&mut w, "the room readable", |w| !w.events(&tid).iter().any(|e| matches!(e.content, Content::Undecryptable(_))) && !w.events(&tid).is_empty());
+        let (readable, _) = bodies(&w.events(&tid));
+        for k in keys {
+            let want = said(&seed, room_key, k);
+            assert!(readable.contains(&want), "{room_key}/{k}: {readable:?}");
+        }
+    }
+    // the previews turn into what was said, without a restart
+    signed.watch(&mut w, "the previews of the rooms", |w| {
+        w.rooms.get(&only).is_some_and(|r| r.last_message == said(&seed, "backup_only", "third"))
+            && w.rooms.get(&dm).is_some_and(|r| r.last_message == said(&seed, "dm", "dm-3"))
+            && w.rooms.get(&group).is_some_and(|r| !r.last_message.is_empty() && r.last_message != "Encrypted message")
+    });
+    assert!(w.info.as_ref().is_some_and(|i| i.backup == crate::chat::trust::BackupStatus::On), "the backup is on: {:?}", w.info);
+    signed.sign_out(&alice.id);
+}
+
+/// A program of the seeding tool that runs in the background and prints lines.
+struct Helper {
+    child: std::process::Child,
+    lines: std::sync::mpsc::Receiver<String>,
+}
+
+impl Helper {
+    fn spawn(bin: &std::path::Path, args: &[&str]) -> Helper {
+        let mut child = std::process::Command::new(bin).args(args).stdout(std::process::Stdio::piped()).stderr(std::process::Stdio::inherit()).spawn().unwrap_or_else(|e| panic!("{} cannot start: {e}", bin.display()));
+        let out = child.stdout.take().unwrap();
+        let (tx, lines) = std::sync::mpsc::channel();
+        std::thread::spawn(move || {
+            use std::io::BufRead;
+            for line in std::io::BufReader::new(out).lines().map_while(Result::ok) {
+                eprintln!("helper: {line}");
+                if tx.send(line).is_err() {
+                    break;
+                }
+            }
+        });
+        Helper { child, lines }
+    }
+
+    /// The first line that has this text in it (what came before is dropped).
+    fn wait_for(&self, part: &str, within: Duration) -> String {
+        let end = Instant::now() + within;
+        while let Some(left) = end.checked_duration_since(Instant::now()) {
+            match self.lines.recv_timeout(left) {
+                Ok(line) if line.contains(part) => return line,
+                Ok(_) => {}
+                Err(_) => break,
+            }
+        }
+        panic!("the helper did not say {part:?} within {within:?}");
+    }
+}
+
+impl Drop for Helper {
+    fn drop(&mut self) {
+        let _ = self.child.kill();
+        let _ = self.child.wait();
+    }
+}
+
+/// The seeding tool of `tools/matrix-seed`, built by the playbook (`SHALE_MATRIX_TEST_SEED_BIN` names another).
+fn seed_tool() -> Option<std::path::PathBuf> {
+    let path = var("SHALE_MATRIX_TEST_SEED_BIN").map(std::path::PathBuf::from).or_else(|| std::env::var_os("HOME").map(|h| std::path::PathBuf::from(h).join(".cache/shale-test/matrix-seed-target/debug/matrix-seed")));
+    match path.filter(|p| p.is_file()) {
+        Some(p) => Some(p),
+        None => {
+            eprintln!("SKIPPED: matrix_env needs the seeding tool (SHALE_MATRIX_TEST_SEED_BIN, or the playbook's build): the verification with another device was NOT tested");
+            None
+        }
+    }
+}
+
+/// The symbols of the seven pictures, in order, as the helper prints them.
+fn symbols(emoji: &[crate::chat::trust::Emoji]) -> String {
+    emoji.iter().map(|e| e.symbol.as_str()).collect::<Vec<_>>().join(" ")
+}
+
+/// A new device of alice, signed in and syncing, that is not verified; and the seeding tool with the other device's id.
+struct NewDevice {
+    signed: Signed,
+    alice: AccountInfo,
+    w: Watch,
+    seeding: String,
+    tool: std::path::PathBuf,
+    _dir: TestDir,
+    _stack: Stack,
+}
+
+/// Sign a new device of alice in (nothing else: the seeding device is started by the test, in the mode it needs).
+fn new_device_of_alice(tag: &str) -> Option<NewDevice> {
+    let stack = Stack::up()?;
+    let seed = seed_manifest()?;
+    let tool = seed_tool()?;
+    let dir = TestDir::new(tag);
+    let mut signed = Signed::open(&dir);
+    let alice = stack.sign_in(&mut signed, &stack.env.alice, None, false);
+    signed.window.handle.send(Command::ChatStart { account: alice.id.clone() });
+    let mut w = Watch::default();
+    signed.watch(&mut w, "the connection", |w| w.syncing());
+    assert_eq!(w.info.as_ref().map(|i| i.trust), Some(crate::chat::TrustState::Unverified));
+    let seeding = seed["users"]["alice"]["device_id"].as_str().unwrap().to_string();
+    Some(NewDevice { signed, alice, w, seeding, tool, _dir: dir, _stack: stack })
+}
+
+impl NewDevice {
+    fn trust(&self, cmd: crate::chat::trust::TrustCmd) {
+        self.signed.trust(&self.alice.id, cmd);
+    }
+
+    /// The pictures this device shows, once they are there.
+    fn pictures(&mut self) -> Vec<crate::chat::trust::Emoji> {
+        use crate::chat::trust::Verify;
+        self.signed.watch(&mut self.w, "the pictures", |w| matches!(w.verifies.last(), Some(Verify::Emoji { .. })));
+        let Some(Verify::Emoji { emoji, .. }) = self.w.verifies.last().cloned() else { unreachable!() };
+        assert_eq!(emoji.len(), 7);
+        assert!(emoji.iter().all(|e| !e.symbol.is_empty() && !e.name.is_empty()), "{emoji:?}");
+        emoji
+    }
+
+    /// Compare the pictures with the other device's line, confirm, and see the end (Done) and the verified devices.
+    fn compare_and_finish(&mut self, other: &Helper, emoji: &[crate::chat::trust::Emoji]) {
+        use crate::chat::trust::{TrustCmd, Verify};
+        use crate::chat::TrustState;
+        let theirs = other.wait_for("EMOJI", Duration::from_secs(60));
+        assert!(theirs.ends_with(&symbols(emoji)), "the pictures differ: here {:?}, there {theirs:?}", symbols(emoji));
+        self.trust(TrustCmd::Confirm);
+        self.signed.watch(&mut self.w, "the end of the verification", |w| w.verifies.last().is_some_and(Verify::finished));
+        assert_eq!(self.w.verifies.last(), Some(&Verify::Done), "{:?}", self.w.verifies);
+        other.wait_for("DONE", Duration::from_secs(60));
+        let seeding = self.seeding.clone();
+        self.signed.watch(&mut self.w, "a verified device", |w| w.info.as_ref().is_some_and(|i| i.trust != TrustState::Unverified));
+        self.signed.watch(&mut self.w, "the device list after it", |w| w.devices.iter().any(|d| d.this && d.verified) && w.devices.iter().any(|d| d.id == seeding));
+        // verified by the other device; the keys of the old messages follow from the secrets that device shares or from the
+        // recovery key, so the state is Verified, or NeedsRecoveryKey for as long as they are missing (CHAT-302)
+        assert!(matches!(self.w.info.as_ref().map(|i| i.trust), Some(TrustState::Verified | TrustState::NeedsRecoveryKey)), "{:?}", self.w.info);
+    }
+}
+
+// spec: CHAT-301, CHAT-302, CHAT-303, CHAT-304, CHAT-300, CHAT-322
+#[test]
+#[ignore = "needs the Matrix test stack on the homelab (src/matrix/env_tests.rs)"]
+fn matrix_env_trust_a_new_device_is_verified_with_the_seeding_device_by_comparing_seven_pictures() {
+    use crate::chat::trust::TrustCmd;
+    // the seeding device answers in the background, starts the comparison itself, and says READY when it listens
+    let Some(mut d) = new_device_of_alice("matrix-env-trust-sas") else { return };
+    let responder = Helper::spawn(&d.tool, &["verify-responder", "--user", "alice", "--timeout-secs", "600", "--mode", "start"]);
+    responder.wait_for("READY", Duration::from_secs(180));
+    // the devices of the account: this one is not verified, the seeding one is
+    d.trust(TrustCmd::ListDevices);
+    let seeding = d.seeding.clone();
+    d.signed.watch(&mut d.w, "the devices", |w| w.devices.iter().any(|x| x.id == seeding));
+    // an unverified device cannot vouch for anything: neither it nor the seeding device shows as verified from here
+    assert!(d.w.devices.iter().any(|x| x.this && x.id == d.alice.device_id && !x.verified), "{:?}", d.w.devices);
+    assert!(d.w.devices.iter().any(|x| x.id == seeding && !x.this), "{:?}", d.w.devices);
+
+    // this device asks; the seven pictures are the same on both devices (compared here, as a person would)
+    d.trust(TrustCmd::Request { device: None });
+    let emoji = d.pictures();
+    let crate::chat::trust::Verify::Emoji { device, .. } = d.w.verifies.last().cloned().unwrap() else { unreachable!() };
+    assert!(device.contains(&seeding), "{device}");
+    d.compare_and_finish(&responder, &emoji);
+    let id = d.alice.id.clone();
+    d.signed.sign_out(&id);
+}
+
+// #803: the other device (Element X) accepts with SAS and the QR methods and starts nothing: this device starts the comparison
+// spec: CHAT-302, CHAT-312, CHAT-322
+#[test]
+#[ignore = "needs the Matrix test stack on the homelab (src/matrix/env_tests.rs)"]
+fn matrix_env_trust_a_device_that_only_accepts_the_request_is_asked_to_compare_by_this_one() {
+    use crate::chat::trust::TrustCmd;
+    let Some(mut d) = new_device_of_alice("matrix-env-trust-accept-only") else { return };
+    let responder = Helper::spawn(&d.tool, &["verify-responder", "--user", "alice", "--timeout-secs", "600", "--mode", "accept-only"]);
+    responder.wait_for("READY", Duration::from_secs(180));
+    d.trust(TrustCmd::Request { device: None });
+    let emoji = d.pictures();
+    d.compare_and_finish(&responder, &emoji);
+    let id = d.alice.id.clone();
+    d.signed.sign_out(&id);
+}
+
+// the other way round: a new device of alice's asks this one (CHAT-303), says it can show and scan QR codes and waits for
+// this one to start the comparison (#803); this one accepts and compares
+// spec: CHAT-303, CHAT-312, CHAT-322
+#[test]
+#[ignore = "needs the Matrix test stack on the homelab (src/matrix/env_tests.rs)"]
+fn matrix_env_trust_a_request_of_another_device_is_accepted_and_the_comparison_started_by_this_one() {
+    use crate::chat::trust::{TrustCmd, Verify};
+    let Some(key) = alice_recovery_key() else { return };
+    let Some(mut d) = new_device_of_alice("matrix-env-trust-incoming") else { return };
+    // a device that is verified already, as a laptop is that a phone asks
+    d.trust(TrustCmd::Recover(key));
+    d.signed.watch(&mut d.w, "the recovery", |w| w.recovers.last() == Some(&crate::chat::trust::Recover::Done));
+    let asker = Helper::spawn(&d.tool, &["verify-request", "--user", "alice", "--mode", "accept-only", "--delay-secs", "20"]);
+    d.signed.watch(&mut d.w, "the request of another device", |w| matches!(w.verifies.last(), Some(Verify::Incoming { .. })));
+    d.trust(TrustCmd::Accept);
+    let emoji = d.pictures();
+    d.compare_and_finish(&asker, &emoji);
+    let id = d.alice.id.clone();
+    d.signed.sign_out(&id);
+}
+
+// spec: CHAT-302, CHAT-312, CHAT-322
+#[test]
+#[ignore = "needs the Matrix test stack on the homelab (src/matrix/env_tests.rs)"]
+fn matrix_env_trust_a_cancel_after_the_request_is_ready_stops_the_other_device_too() {
+    use crate::chat::trust::{TrustCmd, Verify};
+    let Some(mut d) = new_device_of_alice("matrix-env-trust-cancel") else { return };
+    let responder = Helper::spawn(&d.tool, &["verify-responder", "--user", "alice", "--timeout-secs", "600", "--mode", "accept-only"]);
+    responder.wait_for("READY", Duration::from_secs(180));
+    d.trust(TrustCmd::Request { device: None });
+    responder.wait_for("ready, waiting", Duration::from_secs(60));
+    d.trust(TrustCmd::Cancel);
+    d.signed.watch(&mut d.w, "the end of the verification", |w| w.verifies.last().is_some_and(Verify::finished));
+    assert!(matches!(d.w.verifies.last(), Some(Verify::Cancelled { reason }) if reason.contains("you cancelled it")), "{:?}", d.w.verifies);
+    let theirs = responder.wait_for("CANCELLED", Duration::from_secs(60));
+    assert!(!theirs.is_empty());
+    let id = d.alice.id.clone();
+    d.signed.sign_out(&id);
+}
+
+// ---- the archive follows the server (CHAT-438…CHAT-441, #827) -------------------------------------------------------
+
+/// The archive of an account in a vault of its own, driven the way the window drives it: what the sources tell goes into
+/// `Follow`, what `Follow` asks goes to the chat, what is answered is written into the notes.
+struct Archive {
+    vault: crate::vault::Vault,
+    entry: crate::chat::ChatAccountEntry,
+    follow: crate::chat::archive::follow::Follow,
+    /// how much of `Watch::touched`, `keys` and `answers` was taken in
+    seen: (usize, usize, usize),
+    _dir: TestDir,
+}
+
+impl Archive {
+    /// The vault of a test, the consent of the account and these rooms archived by themselves.
+    fn new(tag: &str, alice: &AccountInfo, rooms: &[&str]) -> Archive {
+        use crate::chat::archive::{consent, AutoRoom};
+        let dir = TestDir::new(tag);
+        let mut entry = crate::chat::ChatAccountEntry { id: alice.id.clone(), user_id: alice.user_id.clone(), homeserver: alice.homeserver.clone(), display_name: "alice".into(), ..Default::default() };
+        assert!(consent::give(&mut entry, consent::phrase(), 1_800_000_000));
+        entry.auto_archive = rooms.iter().map(|r| AutoRoom { room: r.to_string(), since: 0 }).collect();
+        Archive { vault: crate::vault::Vault::open(&dir).unwrap(), entry, follow: Default::default(), seen: (0, 0, 0), _dir: dir }
+    }
+
+    /// What the timeline of a room shows, written as the automatic archive writes it.
+    fn timeline(&mut self, room: &str, name: &str, events: &[crate::chat::EventItem]) {
+        let room = crate::chat::archive::auto::Room { entry: &self.entry, room_id: room, room_name: name, folder: std::path::Path::new("Chat"), since: 0 };
+        crate::chat::archive::auto::sync_room(&mut self.vault, &room, events).unwrap();
+    }
+
+    /// The text of the archive's notes.
+    fn text(&self) -> String {
+        let mut paths: Vec<&std::path::PathBuf> = self.vault.notes.keys().collect();
+        paths.sort();
+        paths.iter().map(|p| std::fs::read_to_string(self.vault.root.join(p)).unwrap_or_default()).collect::<Vec<_>>().join("\n=====\n")
+    }
+
+    /// How many messages the notes list as not readable.
+    fn waiting(&self) -> usize {
+        crate::chat::archive::index::Index::read(&self.vault).undecrypted(&self.entry.user_id).len()
+    }
+
+    /// One round of the window's tick: take in what the chat told, write the answers, send what is to be asked.
+    fn pump(&mut self, signed: &Signed, w: &Watch) {
+        use crate::chat::archive::follow::{apply, Acct};
+        let id = self.entry.id.clone();
+        let mut touched: std::collections::BTreeMap<&str, Vec<String>> = Default::default();
+        for (room, event) in &w.touched[self.seen.0..] {
+            touched.entry(room.as_str()).or_default().push(event.clone());
+        }
+        for (room, events) in touched {
+            self.follow.touched(&id, room, events);
+        }
+        if w.keys.len() > self.seen.1 {
+            self.follow.keys_arrived(&id, w.keys[self.seen.1..].to_vec(), Instant::now());
+        }
+        for (events, _failed) in &w.answers[self.seen.2..] {
+            self.follow.answered(&id, events.clone());
+        }
+        self.seen = (w.touched.len(), w.keys.len(), w.answers.len());
+        for (_, events) in self.follow.take_answers() {
+            apply(&mut self.vault, &self.entry, &events).unwrap();
+        }
+        for (account, command) in self.follow.plan(&self.vault, &[Acct { entry: &self.entry, ready: true }], Instant::now()) {
+            signed.chat(&account, command);
+        }
+    }
+}
+
+impl Signed {
+    /// Run the archive's rounds, taking in the chat's updates between them, until `done` says so (two minutes at most).
+    fn drive(&mut self, w: &mut Watch, a: &mut Archive, what: &str, mut done: impl FnMut(&Archive, &Watch) -> bool) {
+        let deadline = Instant::now() + Duration::from_secs(120);
+        loop {
+            a.pump(self, w);
+            if done(a, w) {
+                return;
+            }
+            assert!(Instant::now() < deadline, "waited two minutes for {what}; errors: {:?}; notes:\n{}", w.errors, a.text());
+            self.step(w);
+        }
+    }
+}
+
+// spec: CHAT-439, CHAT-322
+#[test]
+#[ignore = "needs the Matrix test stack on the homelab (src/matrix/env_tests.rs)"]
+fn matrix_env_archive_the_messages_a_new_device_could_not_read_get_their_text_when_the_recovery_key_unlocks_the_history() {
+    use crate::chat::trust::{Recover, TrustCmd};
+    use crate::chat::{ChatCommand, Content};
+    let Some(stack) = Stack::up() else { return };
+    let Some(seed) = seed_manifest() else { return };
+    let Some(key) = alice_recovery_key() else { return };
+    let dir = TestDir::new("matrix-env-archive-keys");
+    let mut signed = Signed::open(&dir);
+    let alice = stack.sign_in(&mut signed, &stack.env.alice, None, false);
+    signed.window.handle.send(Command::ChatStart { account: alice.id.clone() });
+    let mut w = Watch::default();
+    let group = seed_room(&seed, "group");
+    signed.watch(&mut w, "the connection", |w| w.syncing());
+    // the room is loaded, and archived while its messages cannot be read
+    let id = signed.load_room(&mut w, &alice.id, &group);
+    let events = w.events(&id);
+    assert!(events.iter().filter(|e| matches!(e.content, Content::Undecryptable(_))).count() >= 8, "{events:#?}");
+    let mut archive = Archive::new("matrix-env-archive-keys-vault", &alice, &[&group]);
+    archive.timeline(&group, "Seed: Group", &events);
+    let locked = archive.waiting();
+    assert!(locked >= 8, "the unreadable messages are listed by their event ids: {}", archive.text());
+    assert!(archive.text().contains("[!warning]") && !archive.text().contains("This message was edited."));
+    // the window lets go of the timeline: from here on only the archive's own requests read the room
+    signed.chat(&alice.id, ChatCommand::CloseTimeline(id.clone()));
+    w.timelines.remove(&id);
+    // the start asks once, and the messages are still locked: nothing changes
+    signed.drive(&mut w, &mut archive, "the start's requests to be answered", |_, w| w.answers.len() >= 2);
+    assert_eq!(archive.waiting(), locked, "still locked: {:?}", w.answers.iter().map(|a| (a.0.len(), a.1.len())).collect::<Vec<_>>());
+    // the recovery key unlocks the history: keys arrive, the archive asks again and writes what it is told
+    signed.trust(&alice.id, TrustCmd::Recover(key));
+    signed.watch(&mut w, "the end of the recovery", |w| w.recovers.last() == Some(&Recover::Done));
+    signed.drive(&mut w, &mut archive, "the archive to read what it could not", |a, _| a.waiting() == 0);
+    assert!(w.keys.contains(&group), "the sync told that keys came: {:?}", w.keys);
+    let text = archive.text();
+    for k in ["plain", "reply", "thread-root"] {
+        assert!(text.contains(&said(&seed, "group", k)), "{k} in the notes:\n{text}");
+    }
+    assert!(text.contains("This message was edited.") && text.contains("*(edited)*") && !text.contains("This message will be edited."), "the latest text of an edit:\n{text}");
+    assert!(!text.contains("[!warning]") && !text.contains("undecrypted-ids"), "nothing is left unread:\n{text}");
+    signed.sign_out(&alice.id);
+}
+
+/// A command of the seeding tool that ends: the value of its output line that starts with `key: `.
+fn tool_says(tool: &std::path::Path, args: &[&str], key: &str) -> String {
+    let helper = Helper::spawn(tool, args);
+    let line = helper.wait_for(&format!("{key}: "), Duration::from_secs(180));
+    line.split_once(": ").map(|(_, v)| v.trim().to_string()).unwrap_or_default()
+}
+
+// spec: CHAT-438, CHAT-440, CHAT-441
+#[test]
+#[ignore = "needs the Matrix test stack on the homelab (src/matrix/env_tests.rs)"]
+fn matrix_env_archive_an_edit_and_a_deletion_of_a_message_no_timeline_holds_reach_its_note() {
+    use crate::chat::{ChatCommand, Content};
+    let Some(stack) = Stack::up() else { return };
+    let Some(tool) = seed_tool() else { return };
+    let dir = TestDir::new("matrix-env-archive-follow");
+    let mut signed = Signed::open(&dir);
+    let alice = stack.sign_in(&mut signed, &stack.env.alice, None, false);
+    signed.window.handle.send(Command::ChatStart { account: alice.id.clone() });
+    let mut w = Watch::default();
+    signed.watch(&mut w, "the connection", |w| w.syncing());
+    // bob makes a room of his own (the seeded rooms stay as they are) and says something in it
+    let room = tool_says(&tool, &["scratch-room"], "room");
+    let first = tool_says(&tool, &["scratch-send", "--room", &room, "--text", "The first message"], "event");
+    let id = signed.load_room(&mut w, &alice.id, &room);
+    signed.watch(&mut w, "the message in the timeline", |w| w.events(&id).iter().any(|e| e.event_id == first && matches!(&e.content, Content::Message(m) if m.body == "The first message")));
+    let mut archive = Archive::new("matrix-env-archive-follow-vault", &alice, &[&room]);
+    archive.timeline(&room, "Scratch", &w.events(&id));
+    assert!(archive.text().contains("The first message"), "{}", archive.text());
+    // the timeline is closed: only the sync's handlers and the archive's requests see what happens next
+    signed.chat(&alice.id, ChatCommand::CloseTimeline(id.clone()));
+    w.timelines.remove(&id);
+    signed.drive(&mut w, &mut archive, "the start's look through the room", |_, w| !w.answers.is_empty());
+    // an edit while the timeline is closed
+    tool_says(&tool, &["scratch-edit", "--room", &room, "--event", &first, "--text", "The first message, corrected"], "event");
+    signed.drive(&mut w, &mut archive, "the edit in the note", |a, _| a.text().contains("The first message, corrected"));
+    let text = archive.text();
+    assert!(text.contains("*(edited)*"), "{text}");
+    assert!(w.touched.iter().any(|(r, e)| r == &room && e == &first), "the sync told of the edit: {:?}", w.touched);
+    // a second edit: the latest one wins
+    tool_says(&tool, &["scratch-edit", "--room", &room, "--event", &first, "--text", "The first message, corrected twice"], "event");
+    signed.drive(&mut w, &mut archive, "the second edit in the note", |a, _| a.text().contains("corrected twice"));
+    assert!(!archive.text().contains("corrected *(edited)*"), "{}", archive.text());
+    // an edit that came while the window was closed: the archive looks through the latest events of the room for it
+    let second = tool_says(&tool, &["scratch-send", "--room", &room, "--text", "The second message"], "event");
+    signed.chat(&alice.id, ChatCommand::OpenRoom { room: room.clone() });
+    signed.watch(&mut w, "the second message in the timeline", |w| w.events(&id).iter().any(|e| e.event_id == second));
+    archive.timeline(&room, "Scratch", &w.events(&id));
+    signed.chat(&alice.id, ChatCommand::CloseTimeline(id.clone()));
+    w.timelines.remove(&id);
+    tool_says(&tool, &["scratch-edit", "--room", &room, "--event", &second, "--text", "The second message, edited while closed"], "event");
+    let anchors = std::sync::Arc::new(crate::chat::archive::index::Index::read(&archive.vault).archive_anchors(&archive.entry.user_id));
+    // (the look is asked for here, not by the archive's rounds: the edit was told by the sync as well, so it is tried until the server bundles it)
+    let looked = w.answers.len();
+    let deadline = Instant::now() + Duration::from_secs(60);
+    let found = loop {
+        signed.chat(&alice.id, ChatCommand::ArchiveCatchUp { room: room.clone(), anchors: anchors.clone(), limit: 300 });
+        let before = w.answers.len();
+        signed.watch(&mut w, "the look through the history", |w| w.answers.len() > before);
+        let found: Vec<_> = w.answers[looked..].iter().flat_map(|a| a.0.iter()).filter(|e| e.event_id == second).cloned().collect();
+        if !found.is_empty() || Instant::now() > deadline {
+            break found;
+        }
+    };
+    assert!(matches!(found.first().map(|e| &e.content), Some(Content::Message(m)) if m.body == "The second message, edited while closed" && m.edited), "{found:?}");
+    crate::chat::archive::follow::apply(&mut archive.vault, &archive.entry, &found).unwrap();
+    assert!(archive.text().contains("The second message, edited while closed"), "{}", archive.text());
+    // a deletion
+    tool_says(&tool, &["scratch-redact", "--room", &room, "--event", &first], "event");
+    signed.drive(&mut w, &mut archive, "the deletion in the note", |a, _| !a.text().contains("corrected twice"));
+    let text = archive.text();
+    assert!(text.contains("*Message deleted*") && !text.contains("The first message"), "{text}");
+    assert!(text.contains("The second message, edited while closed"), "the other message is as it was");
+    signed.sign_out(&alice.id);
+}

@@ -23,6 +23,7 @@ impl ShaleApp {
             ("a close or switch waiting for the sync", self.pending_leave.is_some()),
             ("the look for git, an install or an update of it", self.sync.managed.busy()),
             ("git sync", self.sync.running() || self.sync.lfs_job_running()),
+            ("the purge of deleted chat messages from the history", self.sync.purge.running()),
             ("the publish of the site", self.publishing.running()),
             ("the pandoc look-up", self.word.running()),
             ("the update check", self.update.busy()),

@@ -1,0 +1,749 @@
+//! The chat sub-state of the window: one runtime per account (its source, what the source
+//! delivered, the open timelines), the media cache and what the view needs between frames.
+//! Nothing here waits: commands go out at once, `poll` collects what has come (CHAT-101).
+
+use super::backend::{AccountCmd, RealBackend};
+use super::fake::{FakeData, FakeSource};
+use super::media::{MediaCache, MediaState};
+use super::notify::{should_notify, NotifyContext};
+use super::rooms::RoomList;
+use super::signin_ui::{Change, SignInState};
+use super::timeline::TimelineState;
+use super::*;
+use eframe::egui::{self, Rect};
+use std::collections::HashMap;
+use std::sync::Mutex;
+use std::time::Duration;
+
+/// A new message that should notify: what the notification center posts (CHAT-176). No text of the message.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Arrival {
+    /// the account's id
+    pub account: String,
+    pub account_name: String,
+    pub room: String,
+    pub room_name: String,
+    pub event: String,
+    /// the root of the thread the message is in
+    pub thread: Option<String>,
+    pub sender: String,
+}
+
+/// The events a source adds at the end or in the middle of a timeline: the new messages (not the first `Reset`, not
+/// older ones put in front).
+fn arrivals(diffs: &[TimelineDiff]) -> impl Iterator<Item = &EventItem> {
+    let items = diffs.iter().flat_map(|d| match d {
+        TimelineDiff::Append(items) => items.iter().collect::<Vec<_>>(),
+        TimelineDiff::Insert { item, .. } => vec![item],
+        _ => vec![],
+    });
+    items.filter_map(|i| match i {
+        TimelineItem::Event(e) => Some(&**e),
+        TimelineItem::DayDivider(_) => None,
+    })
+}
+
+/// One signed-in account at run time.
+pub struct AccountRt {
+    pub entry: ChatAccountEntry,
+    /// None: no connection could be made, `problem` says why
+    source: Option<Box<dyn ChatSource>>,
+    pub problem: Option<String>,
+    pub info: AccountInfo,
+    /// the devices, the verification and the recovery key of the account (CHAT-300)
+    pub trust: super::trust::TrustRt,
+    pub rooms: RoomList,
+    pub timelines: HashMap<TimelineId, TimelineState>,
+}
+
+impl AccountRt {
+    fn send(&mut self, cmd: ChatCommand) {
+        if let Some(s) = self.source.as_mut() {
+            s.command(cmd);
+        }
+    }
+
+    /// The state of the connection as the window shows it.
+    pub fn sync(&self) -> SyncState {
+        match &self.problem {
+            Some(p) => SyncState::Error(p.clone()),
+            None => self.info.sync.clone(),
+        }
+    }
+}
+
+pub struct ChatState {
+    pub accounts: Vec<AccountRt>,
+    pub media: MediaCache,
+    /// the thread shown beside a room, by (account, room)
+    pub open_threads: HashMap<(String, String), String>,
+    /// messages for the person (toasts): errors of the source, a file saved
+    pub messages: Vec<String>,
+    /// controls drawn in the last frame, by name (for the UI tests)
+    pub rects: Vec<(String, Rect)>,
+    /// what the chat tab remembers between frames (scroll, heights)
+    pub view: super::view::ViewMem,
+    /// files being saved: the key of the picker's ask, and the bytes to write
+    pub(crate) saves: HashMap<String, Arc<Vec<u8>>>,
+    /// the settings' sign-in: what is typed, how far it is, the accounts the client has
+    pub signin: SignInState,
+    /// archiving into the vault: the selection, the consent prompt, what waits (CHAT-403)
+    pub archive: super::archive::state::ArchiveState,
+    /// messages to bring into view once their timeline has them (CHAT-419)
+    pub(crate) jumps: Vec<super::jump::Jump>,
+    ctx: Arc<Mutex<Option<egui::Context>>>,
+    wake: Waker,
+    /// the Matrix client (CHAT-150), started on first use when `real` allows it
+    backend: Option<Arc<dyn RealBackend>>,
+    backend_problem: Option<String>,
+    /// this window may start the client: false in tests and screenshots, whose accounts are made up
+    real: bool,
+    /// `Restore` was sent: the accounts of earlier runs are on their way
+    restored: bool,
+    /// the made-up account starts with a device that is not verified (`--view chat-verify`, CHAT-300)
+    pub demo_unverified: bool,
+    /// the phone of the made-up account asks to verify this device (`--view chat-incoming`, CHAT-303)
+    pub demo_incoming: bool,
+    /// how long the fake source takes for each answer (the demo shows real-source timing in tests)
+    pub demo_delay: Duration,
+    /// the window has the focus (the app sets it every frame; a state without a window counts as focused)
+    pub window_focused: bool,
+    /// the new messages that should notify (CHAT-172): `take_arrivals` hands them to the notification center (CHAT-176)
+    arrivals: Vec<Arrival>,
+}
+
+impl ChatState {
+    /// The window's context is not known yet: `set_ctx` gives it, and the sources' waker repaints it.
+    pub fn new() -> ChatState {
+        let cell: Arc<Mutex<Option<egui::Context>>> = Arc::default();
+        let wake: Waker = {
+            let cell = cell.clone();
+            Arc::new(move || {
+                if let Some(c) = cell.lock().unwrap_or_else(|e| e.into_inner()).as_ref() {
+                    c.request_repaint();
+                }
+            })
+        };
+        ChatState {
+            accounts: vec![],
+            media: MediaCache::new(super::media::MAX_BYTES, wake.clone()),
+            open_threads: HashMap::new(),
+            messages: vec![],
+            rects: vec![],
+            view: Default::default(),
+            saves: HashMap::new(),
+            signin: SignInState::default(),
+            archive: Default::default(),
+            jumps: vec![],
+            ctx: cell,
+            wake,
+            backend: None,
+            backend_problem: None,
+            real: false,
+            restored: false,
+            demo_unverified: false,
+            demo_incoming: false,
+            demo_delay: Duration::ZERO,
+            window_focused: true,
+            arrivals: vec![],
+        }
+    }
+
+    /// Let this window start the Matrix client (the real application does; tests and screenshots do not, so they
+    /// never touch the accounts of the person who runs them).
+    pub fn with_real(mut self, real: bool) -> ChatState {
+        self.real = real;
+        self
+    }
+
+    /// Give this window the made-up client (`--view chat-settings`, CHAT-151): the settings can be shown and tried without a server.
+    pub fn with_demo_client(mut self) -> ChatState {
+        self.backend = Some(Arc::new(super::fake::DemoBackend::new(self.wake.clone())));
+        self.real = true;
+        self
+    }
+
+    /// The client of this window, started the first time it is asked for. The reason when there is none.
+    fn backend(&mut self) -> Result<Arc<dyn RealBackend>, String> {
+        if let Some(b) = &self.backend {
+            return Ok(b.clone());
+        }
+        if let Some(p) = &self.backend_problem {
+            return Err(p.clone());
+        }
+        let started = if self.real {
+            super::backend::start_real(self.wake.clone())
+        } else if cfg!(feature = "matrix") {
+            Err("The Matrix client is not started in this window".into())
+        } else {
+            Err(super::backend::NO_SUPPORT.into())
+        };
+        match started {
+            Ok(b) => {
+                self.backend = Some(b.clone());
+                Ok(b)
+            }
+            Err(e) => {
+                self.backend_problem = Some(e.clone());
+                Err(e)
+            }
+        }
+    }
+
+    /// Is there a client the settings can sign in with? (Starts it when the window may.)
+    pub fn has_backend(&mut self) -> bool {
+        self.backend().is_ok()
+    }
+
+    /// Why there is no client, once that is known.
+    pub fn backend_problem(&self) -> Option<&str> {
+        self.backend_problem.as_deref()
+    }
+
+    /// Send the client a command of the settings (nothing happens without a client).
+    pub fn account_cmd(&mut self, cmd: AccountCmd) {
+        if let Ok(b) = self.backend() {
+            b.account(cmd);
+        }
+    }
+
+    /// Every frame: start the client and ask it for the accounts of earlier runs (once), and collect what it
+    /// said about the accounts. The settings file has to change as the result says.
+    pub fn pump_accounts(&mut self) -> Vec<Change> {
+        if !self.real {
+            return vec![];
+        }
+        let Ok(b) = self.backend() else { return vec![] };
+        if !self.restored {
+            self.restored = true;
+            b.account(AccountCmd::Restore);
+        }
+        b.poll_accounts().into_iter().flat_map(|e| self.signin.handle(e)).collect()
+    }
+
+    pub fn set_ctx(&self, ctx: &egui::Context) {
+        *self.ctx.lock().unwrap_or_else(|e| e.into_inner()) = Some(ctx.clone());
+    }
+
+    pub fn account(&self, id: &str) -> Option<&AccountRt> {
+        self.accounts.iter().find(|a| a.entry.id == id)
+    }
+
+    /// The trust of an account, for the dialogs.
+    pub fn account_trust_mut(&mut self, id: &str) -> Option<&mut super::trust::TrustRt> {
+        self.account_mut(id).map(|a| &mut a.trust)
+    }
+
+    fn account_mut(&mut self, id: &str) -> Option<&mut AccountRt> {
+        self.accounts.iter_mut().find(|a| a.entry.id == id)
+    }
+
+    /// Make the runtimes match the settings: a new entry gets its source, a removed one is dropped
+    /// with its source (the fake source's thread ends), and the order is the settings' (CHAT-104).
+    pub fn sync_accounts(&mut self, entries: &[ChatAccountEntry]) {
+        for gone in self.accounts.iter().filter(|a| !entries.iter().any(|e| e.id == a.entry.id)) {
+            self.media.forget_account(&gone.entry.id);
+        }
+        self.accounts.retain(|a| entries.iter().any(|e| e.id == a.entry.id));
+        for e in entries {
+            match self.accounts.iter_mut().find(|a| a.entry.id == e.id) {
+                Some(a) => a.entry = e.clone(),
+                None => {
+                    let source: Result<Box<dyn ChatSource>, String> = if e.demo { Ok(Box::new(FakeSource::new(self.demo_data(), self.wake.clone(), self.demo_delay))) } else { self.backend().map(|b| b.connect(e)) };
+                    self.attach(e.clone(), source);
+                }
+            }
+        }
+        self.accounts.sort_by_key(|a| entries.iter().position(|e| e.id == a.entry.id));
+    }
+
+    /// What the made-up account holds: a verified device, or one that is not (the views of the verification).
+    fn demo_data(&self) -> FakeData {
+        let data = FakeData::demo(crate::calendar::time::now());
+        let data = if self.demo_incoming { data.with_incoming_request() } else { data };
+        if self.demo_unverified {
+            data.unverified()
+        } else {
+            data
+        }
+    }
+
+    /// Start an account with this source (or the reason it has none).
+    pub fn attach(&mut self, entry: ChatAccountEntry, source: Result<Box<dyn ChatSource>, String>) {
+        self.accounts.retain(|a| a.entry.id != entry.id);
+        let (source, problem) = match source {
+            Ok(s) => (Some(s), None),
+            Err(e) => (None, Some(e)),
+        };
+        let info = AccountInfo { display_name: entry.display_name.clone(), ..Default::default() };
+        self.accounts.push(AccountRt { entry, source, problem, info, trust: Default::default(), rooms: RoomList::default(), timelines: HashMap::new() });
+    }
+
+    /// Collect what the sources delivered and apply it. True when anything came.
+    pub fn poll(&mut self) -> bool {
+        let mut any = false;
+        let focused = self.window_focused;
+        for a in &mut self.accounts {
+            let Some(src) = a.source.as_mut() else { continue };
+            for u in src.poll() {
+                any = true;
+                match u {
+                    ChatUpdate::Account(i) => a.info = i,
+                    ChatUpdate::Trust(t) => a.trust.apply(t),
+                    ChatUpdate::Rooms(d) => a.rooms.apply(d),
+                    // an update for a timeline the window closed is dropped
+                    ChatUpdate::Timeline { id, diffs } => {
+                        if let Some(t) = a.timelines.get_mut(&id) {
+                            // a new message of an open room goes to the notification center when `should_notify` says so (CHAT-176)
+                            if t.loaded && id.thread.is_none() {
+                                let ctx = NotifyContext { user_id: &a.entry.user_id, display_name: &a.info.display_name, keywords: &[], room_open: true, window_focused: focused };
+                                if let Some(room) = a.rooms.get(&id.room) {
+                                    for e in arrivals(&diffs).filter(|e| should_notify(room, e, &ctx)) {
+                                        let (account, account_name) = (a.entry.id.clone(), a.entry.display_name.clone());
+                                        self.arrivals.push(Arrival { account, account_name, room: id.room.clone(), room_name: room.name.clone(), event: e.event_id.clone(), thread: e.thread_root.clone(), sender: e.sender.name.clone() });
+                                    }
+                                }
+                            }
+                            t.apply(diffs);
+                            // news for a room that is archived automatically (CHAT-409)
+                            if a.entry.auto_archive.iter().any(|r| r.room == id.room) {
+                                self.archive.dirty.insert(ChatRef { account: a.entry.id.clone(), room: id.room.clone() });
+                            }
+                        }
+                    }
+                    ChatUpdate::Pagination { id, state } => {
+                        if let Some(t) = a.timelines.get_mut(&id) {
+                            t.pagination = state;
+                        }
+                    }
+                    ChatUpdate::Media { key, result } => self.media.store(&a.entry.id, &key, result),
+                    ChatUpdate::ArchiveFile { key, result } => self.archive.files.arrived(&a.entry.id, &key, result),
+                    ChatUpdate::ArchiveTouched { room, events } => self.archive.follow.touched(&a.entry.id, &room, events),
+                    ChatUpdate::KeysArrived { rooms } => self.archive.follow.keys_arrived(&a.entry.id, rooms, std::time::Instant::now()),
+                    ChatUpdate::ArchiveEvents { events, .. } => self.archive.follow.answered(&a.entry.id, events),
+                    ChatUpdate::Error(e) => self.messages.push(format!("{}: {e}", a.entry.user_id)),
+                }
+            }
+        }
+        self.resolve_jumps();
+        any
+    }
+
+    /// The messages that should notify (CHAT-172) since the last call.
+    pub fn take_arrivals(&mut self) -> Vec<Arrival> {
+        std::mem::take(&mut self.arrivals)
+    }
+
+    /// Start the timeline of a room (once); its items arrive with `poll`.
+    pub fn open_room(&mut self, account: &str, room: &str) {
+        let id = TimelineId::room(room);
+        if let Some(a) = self.account_mut(account).filter(|a| !a.timelines.contains_key(&id)) {
+            a.timelines.insert(id, TimelineState::default());
+            a.send(ChatCommand::OpenRoom { room: room.into() });
+        }
+    }
+
+    /// Open a dialog of an account's trust (CHAT-301, CHAT-305): the list of the account's devices is asked for too.
+    pub fn open_trust_dialog(&mut self, account: &str, dialog: super::trust::Dialog) {
+        let Some(a) = self.account_mut(account) else { return };
+        a.trust.dialog = dialog;
+        a.send(ChatCommand::Trust(super::trust::TrustCmd::ListDevices));
+    }
+
+    /// Ask the account's source for something of its trust. A recovery key goes out as it is typed and the field is
+    /// emptied (CHAT-305).
+    pub fn trust_cmd(&mut self, account: &str, cmd: super::trust::TrustCmd) {
+        let Some(a) = self.account_mut(account) else { return };
+        use super::trust::{Recover, TrustCmd, Verify};
+        match &cmd {
+            TrustCmd::Recover(_) => a.trust.recover = Recover::Working,
+            TrustCmd::Request { .. } => {
+                a.trust.verify = Verify::Waiting { device: "your other device".into() };
+                a.trust.dialog = super::trust::Dialog::None;
+            }
+            _ => {}
+        }
+        a.send(ChatCommand::Trust(cmd));
+    }
+
+    #[cfg(test)]
+    pub fn timeline(&self, account: &str, id: &TimelineId) -> Option<&TimelineState> {
+        self.account(account)?.timelines.get(id)
+    }
+
+    /// Show a thread beside the room.
+    pub fn open_thread(&mut self, account: &str, room: &str, root: &str) {
+        let id = TimelineId::thread(room, root);
+        let Some(a) = self.account_mut(account) else { return };
+        let fresh = !a.timelines.contains_key(&id);
+        a.timelines.entry(id).or_default();
+        if fresh {
+            a.send(ChatCommand::OpenThread { room: room.into(), root: root.into() });
+        }
+        self.open_threads.insert((account.into(), room.into()), root.into());
+    }
+
+    pub fn close_thread(&mut self, account: &str, room: &str) {
+        let Some(root) = self.open_threads.remove(&(account.to_string(), room.to_string())) else { return };
+        let id = TimelineId::thread(room, &root);
+        if let Some(a) = self.account_mut(account) {
+            a.timelines.remove(&id);
+            a.send(ChatCommand::CloseTimeline(id));
+        }
+    }
+
+    /// Ask for older items of a timeline: only when it has its first items and no page is on its
+    /// way or the start reached. True when it asked.
+    pub fn paginate(&mut self, account: &str, id: &TimelineId) -> bool {
+        let Some(a) = self.account_mut(account) else { return false };
+        match a.timelines.get_mut(id) {
+            Some(t) if t.loaded && t.pagination == Pagination::Idle => {
+                t.pagination = Pagination::Loading;
+                a.send(ChatCommand::Paginate(id.clone()));
+                true
+            }
+            _ => false,
+        }
+    }
+
+    /// Where a media file is, asking the source the first time it is not here (a thumbnail that
+    /// comes into view).
+    pub fn media_state(&mut self, account: &str, key: &MediaKey) -> MediaState {
+        let (state, ask) = self.media.lookup(account, key);
+        if ask {
+            self.ask_media(account, key);
+        }
+        state
+    }
+
+    /// Ask the source for the files of the automatic archive that are next in the queue: no more than the
+    /// bound allows are on their way (CHAT-421). An account that is not connected fails its files in words.
+    pub fn pump_archive_files(&mut self) {
+        for (chat, key) in self.archive.files.next_fetches() {
+            match self.account_mut(&chat.account).filter(|a| a.source.is_some()) {
+                Some(a) => a.send(ChatCommand::ArchiveFile(key)),
+                None => self.archive.files.not_sent(&chat, &key, "The account is not connected."),
+            }
+        }
+    }
+
+    /// What the archive asks of the sources to follow the server (CHAT-438): the accounts that are connected and have the
+    /// consent are looked at, and what [`follow::Follow::plan`](super::archive::follow::Follow::plan) asks is sent.
+    pub fn pump_archive_follow(&mut self, io: &dyn super::archive::NoteIo) {
+        let accounts: Vec<super::archive::follow::Acct> = self.accounts.iter().map(|a| super::archive::follow::Acct { entry: &a.entry, ready: a.source.is_some() && a.info.sync == SyncState::Syncing }).collect();
+        let asks = self.archive.follow.plan(io, &accounts, std::time::Instant::now());
+        for (account, command) in asks {
+            if let Some(a) = self.account_mut(&account) {
+                a.send(command);
+            }
+        }
+    }
+
+    /// Send the source the request for a file the cache has just marked as on its way.
+    pub fn ask_media(&mut self, account: &str, key: &MediaKey) {
+        if let Some(a) = self.account_mut(account) {
+            a.send(ChatCommand::FetchMedia(key.clone()));
+        }
+    }
+
+    /// Ask for a file after a click on Download (a failed one is asked again).
+    pub fn fetch_media(&mut self, account: &str, key: &MediaKey) {
+        self.media.retry(account, key);
+        self.media_state(account, key);
+    }
+
+    /// Ask where to save a file that is in the cache (the one file picker, PICK-001).
+    pub fn start_save(&mut self, ctx: &egui::Context, account: &str, att: &Attachment, bytes: Arc<Vec<u8>>) {
+        let key = format!("chat-save:{account}:{}", att.source.0);
+        crate::file_picker::ask(ctx, &key, crate::file_picker::Request::save("Save file", &att.name));
+        self.saves.insert(key, bytes);
+    }
+
+    /// Copy the files whose picker has answered. Called every frame.
+    pub fn take_saves(&mut self, ctx: &egui::Context) {
+        let keys: Vec<String> = self.saves.keys().cloned().collect();
+        for k in keys {
+            if let Some(dest) = crate::file_picker::take(ctx, &k).and_then(|p| p.paths.into_iter().next()) {
+                self.complete_save(&k, &dest);
+            }
+        }
+    }
+
+    /// Write the file where the person chose: the one place decrypted content reaches a disk, by their own choice. Nothing goes to the server.
+    pub fn complete_save(&mut self, key: &str, dest: &std::path::Path) {
+        let Some(bytes) = self.saves.remove(key) else { return };
+        self.messages.push(match std::fs::write(dest, bytes.as_slice()) {
+            Ok(_) => format!("Saved {}", dest.display()),
+            Err(e) => format!("Could not save {}: {e}", dest.display()),
+        });
+    }
+}
+
+#[cfg(test)]
+pub(crate) mod testing {
+    use super::*;
+
+    /// A source the test drives: it logs the commands and hands out the updates put into it.
+    #[derive(Clone, Default)]
+    pub struct Script {
+        pub commands: Arc<Mutex<Vec<ChatCommand>>>,
+        pub updates: Arc<Mutex<Vec<ChatUpdate>>>,
+    }
+
+    impl Script {
+        pub fn push(&self, u: ChatUpdate) {
+            self.updates.lock().unwrap().push(u);
+        }
+        pub fn commands(&self) -> Vec<ChatCommand> {
+            self.commands.lock().unwrap().clone()
+        }
+    }
+
+    impl ChatSource for Script {
+        fn command(&mut self, cmd: ChatCommand) {
+            self.commands.lock().unwrap().push(cmd);
+        }
+        fn poll(&mut self) -> Vec<ChatUpdate> {
+            std::mem::take(&mut *self.updates.lock().unwrap())
+        }
+    }
+
+    /// A client the test drives: it logs the commands of the settings and hands out the events put into it; the
+    /// source of each account is a [`Script`].
+    #[derive(Clone, Default)]
+    pub struct FakeBackend {
+        pub commands: Arc<Mutex<Vec<AccountCmd>>>,
+        pub events: Arc<Mutex<Vec<super::super::backend::AccountEvent>>>,
+        pub script: Script,
+        pub connected: Arc<Mutex<Vec<String>>>,
+    }
+
+    impl FakeBackend {
+        pub fn push(&self, e: super::super::backend::AccountEvent) {
+            self.events.lock().unwrap().push(e);
+        }
+        pub fn commands(&self) -> Vec<AccountCmd> {
+            self.commands.lock().unwrap().clone()
+        }
+    }
+
+    impl RealBackend for FakeBackend {
+        fn account(&self, cmd: AccountCmd) {
+            self.commands.lock().unwrap().push(cmd);
+        }
+        fn poll_accounts(&self) -> Vec<super::super::backend::AccountEvent> {
+            std::mem::take(&mut *self.events.lock().unwrap())
+        }
+        fn connect(&self, entry: &ChatAccountEntry) -> Box<dyn ChatSource> {
+            self.connected.lock().unwrap().push(entry.id.clone());
+            Box::new(self.script.clone())
+        }
+    }
+
+    impl ChatState {
+        /// A window whose client is this one (and may be started: `real`).
+        pub fn with_backend(mut self, backend: FakeBackend) -> ChatState {
+            self.backend = Some(Arc::new(backend));
+            self.real = true;
+            self
+        }
+    }
+
+    /// What a window without a running client says about a real account (CHAT-157).
+    pub fn no_client() -> &'static str {
+        if cfg!(feature = "matrix") {
+            "The Matrix client is not started in this window"
+        } else {
+            crate::chat::backend::NO_SUPPORT
+        }
+    }
+
+    pub fn entry(n: &str) -> ChatAccountEntry {
+        ChatAccountEntry { id: format!("matrix:@{n}:x"), user_id: format!("@{n}:x"), homeserver: "https://x".into(), display_name: n.to_uppercase(), ..Default::default() }
+    }
+
+    /// A state with one account whose source is a script.
+    pub fn state_with(n: &str) -> (ChatState, Script) {
+        let mut st = ChatState::new();
+        let s = Script::default();
+        st.attach(entry(n), Ok(Box::new(s.clone())));
+        (st, s)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::testing::*;
+    use super::*;
+    use crate::chat::fake;
+    use crate::chat::notify::NotifyMode;
+    use crate::chat::rooms::room;
+    use crate::chat::timeline::text_event;
+
+    // spec: CHAT-101
+    #[test]
+    fn updates_are_applied_when_polled_and_unknown_timelines_are_ignored() {
+        let (mut st, s) = state_with("ada");
+        let id = st.accounts[0].entry.id.clone();
+        assert!(!st.poll(), "nothing came");
+        s.push(ChatUpdate::Account(AccountInfo { display_name: "Ada".into(), sync: SyncState::Syncing, trust: TrustState::Verified, avatar: None, backup: Default::default() }));
+        s.push(ChatUpdate::Rooms(vec![RoomDiff::Reset(vec![room("!a", "A", RoomKind::Room, 5)])]));
+        s.push(ChatUpdate::Timeline { id: TimelineId::room("!a"), diffs: vec![TimelineDiff::Reset(vec![text_event("$1", 1, "x")])] });
+        assert!(st.poll());
+        let a = st.account(&id).unwrap();
+        assert_eq!((a.info.trust, a.sync()), (TrustState::Verified, SyncState::Syncing));
+        assert!(a.rooms.get("!a").is_some());
+        assert!(a.timelines.is_empty(), "nobody opened the room: its items are dropped");
+        st.open_room(&id, "!a");
+        s.push(ChatUpdate::Timeline { id: TimelineId::room("!a"), diffs: vec![TimelineDiff::Reset(vec![text_event("$1", 1, "x")])] });
+        s.push(ChatUpdate::Error("rate limited".into()));
+        st.poll();
+        assert_eq!(st.timeline(&id, &TimelineId::room("!a")).unwrap().items.len(), 1);
+        assert_eq!(st.messages, ["@ada:x: rate limited"]);
+    }
+
+    // spec: CHAT-172
+    #[test]
+    fn a_new_message_that_should_notify_is_handed_over_once_and_a_muted_room_or_a_watched_one_does_not() {
+        let (mut st, s) = state_with("ada");
+        let id = st.accounts[0].entry.id.clone();
+        let room_id = "!r:x";
+        let set = |s: &Script, mode: crate::chat::notify::NotifyMode| s.push(ChatUpdate::Rooms(vec![RoomDiff::Upsert(RoomSummary { notify: mode, ..room(room_id, "R", RoomKind::Room, 5) })]));
+        let new = |s: &Script, body: &str| s.push(ChatUpdate::Timeline { id: TimelineId::room(room_id), diffs: vec![TimelineDiff::Append(vec![text_event("$n", 9, body)])] });
+        set(&s, NotifyMode::All);
+        st.open_room(&id, room_id);
+        st.window_focused = false;
+        s.push(ChatUpdate::Timeline { id: TimelineId::room(room_id), diffs: vec![TimelineDiff::Reset(vec![text_event("$1", 1, "old")])] });
+        st.poll();
+        assert!(st.take_arrivals().is_empty(), "the first items of a timeline are not news");
+        new(&s, "lunch?");
+        st.poll();
+        let got = st.take_arrivals();
+        assert_eq!(got, [Arrival { account: id.clone(), account_name: "ADA".into(), room: room_id.into(), room_name: "R".into(), event: "$n".into(), thread: None, sender: "Ben".into() }], "a new message: room and sender, no text");
+        assert!(st.take_arrivals().is_empty(), "once");
+        st.window_focused = true;
+        new(&s, "again");
+        st.poll();
+        assert!(st.take_arrivals().is_empty(), "the room is open in the window that has the focus");
+        st.window_focused = false;
+        set(&s, NotifyMode::Mute);
+        new(&s, "ADA, are you there?");
+        st.poll();
+        assert!(st.take_arrivals().is_empty(), "a muted room never asks, mention or not");
+        set(&s, NotifyMode::Mentions);
+        new(&s, "just talking");
+        st.poll();
+        assert!(st.take_arrivals().is_empty(), "mentions only: not a mention");
+        new(&s, "ADA, are you there?");
+        st.poll();
+        assert_eq!(st.take_arrivals().len(), 1, "mentions only: the account's name");
+    }
+
+    // spec: CHAT-102
+    #[test]
+    fn a_room_is_opened_once_and_pages_are_asked_for_one_at_a_time_until_the_start() {
+        let (mut st, s) = state_with("ada");
+        let id = st.accounts[0].entry.id.clone();
+        let tl = TimelineId::room("!a");
+        st.open_room(&id, "!a");
+        st.open_room(&id, "!a");
+        assert_eq!(s.commands(), [ChatCommand::OpenRoom { room: "!a".into() }], "once");
+        assert!(!st.paginate(&id, &tl), "nothing to page before the first items came");
+        s.push(ChatUpdate::Timeline { id: tl.clone(), diffs: vec![TimelineDiff::Reset(vec![text_event("$2", 2, "x")])] });
+        st.poll();
+        assert!(st.paginate(&id, &tl));
+        assert!(!st.paginate(&id, &tl), "a page is on its way");
+        s.push(ChatUpdate::Timeline { id: tl.clone(), diffs: vec![TimelineDiff::Prepend(vec![text_event("$1", 1, "y")])] });
+        s.push(ChatUpdate::Pagination { id: tl.clone(), state: Pagination::Done });
+        st.poll();
+        assert!(!st.paginate(&id, &tl), "the start is reached");
+        assert!(!st.paginate("matrix:@nobody:x", &tl));
+        assert_eq!(s.commands().iter().filter(|c| matches!(c, ChatCommand::Paginate(_))).count(), 1);
+        assert_eq!(st.timeline(&id, &tl).unwrap().items.len(), 2);
+    }
+
+    // spec: CHAT-108
+    #[test]
+    fn a_thread_is_opened_beside_its_room_and_closing_it_drops_its_timeline() {
+        let (mut st, s) = state_with("ada");
+        let id = st.accounts[0].entry.id.clone();
+        st.open_thread(&id, "!a", "$root");
+        st.open_thread(&id, "!a", "$root");
+        assert_eq!(st.open_threads.get(&(id.clone(), "!a".into())).map(String::as_str), Some("$root"));
+        assert!(st.timeline(&id, &TimelineId::thread("!a", "$root")).is_some());
+        st.close_thread(&id, "!a");
+        st.close_thread(&id, "!a");
+        assert!(st.open_threads.is_empty() && st.timeline(&id, &TimelineId::thread("!a", "$root")).is_none());
+        assert_eq!(s.commands(), [ChatCommand::OpenThread { room: "!a".into(), root: "$root".into() }, ChatCommand::CloseTimeline(TimelineId::thread("!a", "$root"))]);
+    }
+
+    // spec: CHAT-107, CHAT-402
+    #[test]
+    fn media_is_asked_for_once_arrives_through_the_cache_and_a_file_is_saved_locally() {
+        let dir = test_dir::TestDir::new("chat-state-media");
+        let (mut st, s) = state_with("ada");
+        let id = st.accounts[0].entry.id.clone();
+        let key = MediaKey("mxc://x/a".into());
+        assert_eq!(st.media_state(&id, &key), MediaState::Loading);
+        assert_eq!(st.media_state(&id, &key), MediaState::Loading);
+        assert_eq!(s.commands(), [ChatCommand::FetchMedia(key.clone())]);
+        s.push(ChatUpdate::Media { key: key.clone(), result: Ok(b"%PDF-bytes".to_vec()) });
+        st.poll();
+        let mut state = MediaState::Loading;
+        for _ in 0..500 {
+            state = st.media_state(&id, &key);
+            if state != MediaState::Loading {
+                break;
+            }
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        assert_eq!(state, MediaState::Ready);
+        let bytes = st.media.bytes(&id, &key).expect("the bytes are in memory");
+        // a failed one is asked again after a click
+        let bad = MediaKey("mxc://x/bad".into());
+        st.media_state(&id, &bad);
+        s.push(ChatUpdate::Media { key: bad.clone(), result: Err("gone".into()) });
+        st.poll();
+        st.fetch_media(&id, &bad);
+        assert_eq!(s.commands().iter().filter(|c| **c == ChatCommand::FetchMedia(bad.clone())).count(), 2);
+        // saving: the picker's answer writes the bytes there, nothing else
+        let att = Attachment { name: "a.pdf".into(), mime: "application/pdf".into(), size: 10, source: key, thumbnail: None, width: 0, height: 0 };
+        let ctx = egui::Context::default();
+        st.start_save(&ctx, &id, &att, bytes);
+        let k = st.saves.keys().next().unwrap().clone();
+        let dest = dir.join("saved.pdf");
+        st.complete_save(&k, &dest);
+        assert_eq!(std::fs::read(&dest).unwrap(), b"%PDF-bytes");
+        assert!(st.messages[0].starts_with("Saved "), "{:?}", st.messages);
+        st.complete_save(&k, &dest);
+        assert_eq!(st.messages.len(), 1, "an answer counts once");
+        // a place that cannot be written says so
+        st.start_save(&ctx, &id, &att, Arc::new(vec![1]));
+        st.complete_save(&k, &dir.join("no-such-folder").join("x.pdf"));
+        assert!(st.messages[1].starts_with("Could not save "), "{:?}", st.messages);
+        st.take_saves(&ctx);
+    }
+
+    // spec: CHAT-104, CHAT-157
+    #[test]
+    fn accounts_follow_the_settings_a_demo_one_gets_the_fake_source_and_a_real_one_says_why_not() {
+        let mut st = ChatState::new();
+        let demo = fake::entry();
+        let real = entry("ben");
+        st.sync_accounts(&[real.clone(), demo.clone()]);
+        assert_eq!(st.accounts.iter().map(|a| a.entry.id.as_str()).collect::<Vec<_>>(), [real.id.as_str(), demo.id.as_str()], "the settings' order");
+        assert_eq!(st.account(&real.id).unwrap().sync(), SyncState::Error(no_client().into()));
+        let end = std::time::Instant::now() + Duration::from_secs(10);
+        while !st.account(&demo.id).unwrap().rooms.loaded && std::time::Instant::now() < end {
+            st.poll();
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        assert!(st.account(&demo.id).unwrap().rooms.get(fake::DEV).is_some());
+        // the same entries again change nothing; a removed one is gone
+        st.sync_accounts(std::slice::from_ref(&demo));
+        assert_eq!(st.accounts.len(), 1);
+        assert!(st.account(&demo.id).unwrap().rooms.loaded);
+        st.sync_accounts(&[]);
+        assert!(st.accounts.is_empty());
+    }
+}

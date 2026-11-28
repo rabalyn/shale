@@ -45,6 +45,7 @@ Your other data:
 - [[Calendar]]: local and CalDAV calendars.
 - [[Mail]]: IMAP, writing, signing and encrypting.
 - [[Feeds]]: Mastodon and Bluesky.
+- [[Chat]]: Matrix rooms, read-only. [[Matrix at TU Darmstadt]]: signing in, verifying the device and archiving a room, step by step.
 - [[Import]]: mails, events and files become notes, and notes become Word files.
 - [[Thread view]]: the mails of one conversation, in date order, and keys to step through them.
 - [[PDF]]: export notes, read PDFs.

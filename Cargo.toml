@@ -13,13 +13,13 @@ dirs = "6"
 hayro = "0.9"
 epaint_default_fonts = { version = "0.37", features = ["monochrome_emoji_fonts"] }
 miniz_oxide = "0.8"
-# SHA-256 of a downloaded template archive (TEX-006); already built for rustls
-ring = "0.17"
+# the one crypto implementation (CHAT-002, ADR-0045): SHA-256/512 digests and the Ed25519 check of update signatures; rustls uses it too
+aws-lc-rs = "1.19"
 skrifa = "0.49"
 roxmltree = "0.20"
 image = { version = "0.25", default-features = false, features = ["png", "jpeg", "webp", "bmp", "gif"] }
-rusqlite = { version = "0.42.0", features = ["bundled"] }
-rustls = { version = "0.23.46", default-features = false, features = ["ring", "std", "tls12"] }
+rusqlite = { version = "0.41.1", features = ["bundled"] }
+rustls = { version = "0.23.46", default-features = false, features = ["aws_lc_rs", "std", "tls12"] }
 rustls-platform-verifier = "0.7.1"
 lettre = { version = "0.11.23", default-features = false, features = ["builder"] }
 zeroize = "1.9"
@@ -47,11 +47,28 @@ biblatex = "0.12"
 hayagriva = { version = "0.10", default-features = false, features = ["biblatex", "archive"] }
 # the length of a post in graphemes, as Bluesky counts it (SOC-052)
 unicode-segmentation = "1"
+# The Matrix client (CHAT, ADR-0045): only in a build with `--features matrix`. matrix-sdk with end-to-end
+# encryption and its SQLite stores (bundled, as rusqlite), TLS by rustls with aws-lc-rs (no OpenSSL, no native-tls);
+# its OAuth 2.0 sign-in is part of the crate.
+matrix-sdk = { version = "0.20", default-features = false, features = ["e2e-encryption", "automatic-room-key-forwarding", "sqlite", "bundled-sqlite", "rustls-aws-lc-rs"], optional = true }
+# the one async runtime of Shale, on the one thread of `matrix::MatrixHandle` (ADR-0045)
+tokio = { version = "1", default-features = false, features = ["rt", "sync", "time"], optional = true }
+# the room list service, the sync service and the timelines that the Chat view reads (CHAT-150, #761); aws-lc-rs only
+matrix-sdk-ui = { version = "0.20", default-features = false, features = ["rustls-aws-lc-rs"], optional = true }
+# the SDK's base types: the reason a message cannot be decrypted (`crypto::types::events::UtdCause`), which the SDK's
+# own crates do not re-export
+matrix-sdk-base = { version = "0.20", default-features = false, features = ["e2e-encryption"], optional = true }
+# the streams of the room list and of the timelines (`StreamExt`)
+futures-util = { version = "0.3", default-features = false, optional = true }
 
 [features]
 # The benchmark harness (BUILD-038): `shale --bench`, scenarios, a counting allocator, comparison and
 # report. Off by default, so no shipped build contains any of it.
 bench = []
+# The embedded Matrix client (CHAT-001, ADR-0045). Off in the dev build (it adds minutes to a clean build);
+# on in the release builds (`.github/workflows/build.yml`, `scripts/land.sh --release`) and in every check that
+# compiles or tests the module (`scripts/land.sh`, `scripts/cross-check.sh`, the CI jobs; CHAT-008).
+matrix = ["dep:matrix-sdk", "dep:matrix-sdk-base", "dep:matrix-sdk-ui", "dep:futures-util", "dep:tokio"]
 
 [dev-dependencies]
 # unique temp folders for tests (DEV-052)
@@ -60,7 +77,7 @@ test-dir = { path = "crates/test-dir" }
 jiff-tzdb = "1"
 proptest = { version = "1.12.0", default-features = false, features = ["std"] }
 # self-signed certificate for the pretend mail server in tests
-rcgen = { version = "0.14.10", default-features = false, features = ["ring", "pem"] }
+rcgen = { version = "0.14.10", default-features = false, features = ["aws_lc_rs", "pem"] }
 # the names of the symbols in the linker map of the size report (BUILD-045, examples/size_report.rs)
 rustc-demangle = "0.1.28"
 # the recorder of the dataflow diagrams is a layer of this (DEV-026)

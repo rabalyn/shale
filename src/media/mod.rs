@@ -446,27 +446,52 @@ pub fn import_file(vault_root: &Path, src: &Path, date: (i32, u32, u32)) -> io::
 /// A media path for `name` that isn't taken yet (a number is added if needed); makes the folder.
 /// The file name is portable (VAULT-027) and at most 127 bytes with its date prefix and number.
 fn free_media_path(vault_root: &Path, name: &str, date: (i32, u32, u32)) -> io::Result<PathBuf> {
+    let mut i = 0;
+    let mut rel = numbered_media_path(name, date, i);
+    while vault_root.join(&rel).exists() {
+        i += 1;
+        rel = numbered_media_path(name, date, i);
+    }
+    if let Some(p) = vault_root.join(&rel).parent() {
+        fs::create_dir_all(p)?;
+    }
+    Ok(rel)
+}
+
+/// The path a file of this name gets in the media folder: `i` 0 is the plain name, a larger number is
+/// the name with ` i` before its extension (the number is part of the 127 bytes).
+fn numbered_media_path(name: &str, date: (i32, u32, u32), i: u32) -> PathBuf {
     // names have to work inside [[links]]
     let safe = crate::markdown::link_safe_name(name);
     let prefix = media_rel_path("", date).file_name().map(|n| n.len()).unwrap_or(0);
     let room = crate::fsutil::MADE_NAME_MAX - prefix;
     let name = crate::fsutil::portable_name(&safe, room);
     let name = if name.trim().is_empty() { "file".to_string() } else { name };
-    let mut rel = media_rel_path(&name, date);
+    if i == 0 {
+        return media_rel_path(&name, date);
+    }
     let stem = Path::new(&name).file_stem().map(|s| s.to_string_lossy().into_owned()).unwrap_or_default();
     let ext = Path::new(&name).extension().map(|s| format!(".{}", s.to_string_lossy())).unwrap_or_default();
-    let mut i = 1;
-    while vault_root.join(&rel).exists() {
-        // the number is part of the 127 bytes
-        let suffix = format!(" {i}");
-        let stem = crate::fsutil::portable_name(&stem, room.saturating_sub(ext.len() + suffix.len()));
-        rel = media_rel_path(&format!("{stem}{suffix}{ext}"), date);
-        i += 1;
+    let suffix = format!(" {i}");
+    let stem = crate::fsutil::portable_name(&stem, room.saturating_sub(ext.len() + suffix.len()));
+    media_rel_path(&format!("{stem}{suffix}{ext}"), date)
+}
+
+/// Like [`save_bytes`], but a file of the name this one would get (or of its numbered variants) that
+/// holds exactly these bytes is reused and nothing is written: the file an earlier, interrupted save
+/// left behind (CHAT-425). `.0` is the path, `.1` is true when it was already there.
+pub fn save_bytes_reusing(vault_root: &Path, name: &str, data: &[u8], date: (i32, u32, u32)) -> io::Result<(PathBuf, bool)> {
+    let mut i = 0;
+    loop {
+        let rel = numbered_media_path(name, date, i);
+        let abs = vault_root.join(&rel);
+        match fs::metadata(&abs) {
+            Ok(m) if m.is_file() && m.len() == data.len() as u64 && fs::read(&abs)? == data => return Ok((rel, true)),
+            Ok(_) => i += 1,
+            Err(_) => break,
+        }
     }
-    if let Some(p) = vault_root.join(&rel).parent() {
-        fs::create_dir_all(p)?;
-    }
-    Ok(rel)
+    save_bytes(vault_root, name, data, date).map(|p| (p, false))
 }
 
 /// Where a new formula SVG made in the note `note` is written (VAULT-048): `z_media/YYYY/MM/
@@ -707,6 +732,28 @@ mod tests {
     fn local_date_is_sane() {
         let (y, m, d) = local_date();
         assert!(y >= 2024 && (1..=12).contains(&m) && (1..=31).contains(&d));
+    }
+
+    // spec: CHAT-425
+    #[test]
+    fn a_file_left_by_an_interrupted_save_is_reused_and_a_different_one_of_the_name_gets_a_number() {
+        let root = tmp("reuse");
+        let date = (2026, 11, 17);
+        let first = save_bytes(&root, "report.pdf", b"%PDF one", date).unwrap();
+        // the same bytes: the file is there already, nothing is written
+        assert_eq!(save_bytes_reusing(&root, "report.pdf", b"%PDF one", date).unwrap(), (first.clone(), true));
+        // other bytes of the same name (and of the same size): a number, as a plain save gives
+        let (second, reused) = save_bytes_reusing(&root, "report.pdf", b"%PDF two", date).unwrap();
+        assert!(!reused && second.to_string_lossy().ends_with("_report 1.pdf"), "{second:?}");
+        assert_eq!(fs::read(root.join(&first)).unwrap(), b"%PDF one", "the other file is not touched");
+        // the numbered variant is found too, and the first copy again
+        assert_eq!(save_bytes_reusing(&root, "report.pdf", b"%PDF two", date).unwrap(), (second, true));
+        assert_eq!(save_bytes_reusing(&root, "report.pdf", b"%PDF one", date).unwrap().0, first);
+        assert_eq!(walk_count(&root.join("z_media")), 2, "no third copy");
+    }
+
+    fn walk_count(dir: &Path) -> usize {
+        fs::read_dir(dir).map(|d| d.flatten().map(|e| if e.path().is_dir() { walk_count(&e.path()) } else { 1 }).sum()).unwrap_or(0)
     }
 
     // spec: VAULT-027

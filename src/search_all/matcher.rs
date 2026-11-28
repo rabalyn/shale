@@ -185,6 +185,11 @@ impl<'a> Run<'a> {
                     t == *tag || t.strip_prefix(tag.as_str()).is_some_and(|rest| rest.starts_with('/'))
                 })
             }),
+            // `in:room` on the notes of a chat archive (CHAT-436): the room's name has the text, or it is the room's id
+            TermKind::Prop { key, value } if key == "in" && index.is_some_and(|n| crate::chat::archive::search::note_in_room(&n.text, &crate::chat::archive::search::fold(value))) => {
+                self.spend(FIELD_COST);
+                true
+            }
             TermKind::Prop { key, value } => {
                 self.spend(FIELD_COST);
                 index.is_some_and(|n| markdown::front_matter_values(&n.text).iter().any(|(k, values)| k == key && values.iter().any(|v| v.trim().to_lowercase() == *value)))

@@ -78,7 +78,7 @@ impl Env {
     }
 
     pub(super) fn opts(&self, host: &str) -> Options {
-        Options { commit_prefix: String::new(), commit_suffix: String::new(), host: host.into(), stamp: STAMP.into() }
+        Options { commit_prefix: String::new(), commit_suffix: String::new(), host: host.into(), stamp: STAMP.into(), holding: None }
     }
 
     pub(super) fn sync(&self, vault: &Path) -> Report {
@@ -130,7 +130,7 @@ fn commits_everything_with_prefix_and_suffix_but_not_temp_files() {
     write(&v, ".shale-tmp-4-5-6", "half written");
     // the undo histories stay on the device (EDIT-022)
     write(&v, ".shale/undo/0123456789abcdef.json", "{}\n");
-    let opts = Options { commit_prefix: "[notes] ".into(), commit_suffix: " #auto".into(), host: "laptop".into(), stamp: STAMP.into() };
+    let opts = Options { commit_prefix: "[notes] ".into(), commit_suffix: " #auto".into(), host: "laptop".into(), stamp: STAMP.into(), holding: None };
     let r = sync(&env.git, &v, &opts, &TreeLock::default()).unwrap();
     assert_eq!(r.committed, 2);
     assert!(!r.remote);

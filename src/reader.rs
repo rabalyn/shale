@@ -1736,7 +1736,7 @@ mod tests {
             }
         }
         // the heading far down is at the top of the view after the scroll
-        let text: String = (0..80).map(|i| format!("line {i}\n")).collect::<String>() + "## Down here\n" + &"after\n".repeat(60);
+        let text: String = (0..80).map(|i| format!("line {i}\n")).collect::<String>() + "## Down here\n" + "after\n".repeat(60).as_str();
         let line = text.lines().position(|l| l == "## Down here").unwrap();
         let (_, before) = read(&v, &text, &Extras::default(), vec![vec![]]);
         assert!(before.iter().find(|(t, _)| t == "Down here").unwrap().1.min.y > 1000.0, "far below the window");
@@ -1857,7 +1857,7 @@ mod tests {
         let d = test_dir::TestDir::new("reader-footnote");
         crate::vault::write_sample_vault(&d).unwrap();
         let v = Vault::open(&d).unwrap();
-        let text = "Claim[^1] here.\n\n".to_string() + &"filler\n".repeat(80) + "\n[^1]: The body\n    and more\n\n" + &"after\n".repeat(40);
+        let text = "Claim[^1] here.\n\n".to_string() + "filler\n".repeat(80).as_str() + "\n[^1]: The body\n    and more\n\n" + "after\n".repeat(40).as_str();
         let (mut scenes, media) = (SceneCache::default(), crate::media::MediaPlayer::default());
         let ctx = egui::Context::default();
         let mut time = 0.0;

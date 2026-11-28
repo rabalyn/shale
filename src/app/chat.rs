@@ -1,0 +1,134 @@
+//! The chat view in the app: showing it, its title, opening a room from the sidebar, and the
+//! frame's work (CHAT-101, CHAT-109).
+
+use super::{ShaleApp, View};
+use crate::chat::view::{self, Ask, TabCtx};
+use crate::chat::{fake, ChatRef};
+use eframe::egui::{Context, Ui};
+
+impl ShaleApp {
+    /// The chat tab on screen: `chat` is the room its view says.
+    pub fn chat_view(&mut self, ui: &mut Ui, chat: Option<ChatRef>) {
+        let entries = self.cfg.chat_accounts.clone();
+        let font = self.fonts.area(crate::fonts::Area::Social);
+        for a in crate::fonts::with_area(ui, &font, |ui| view::show(ui, &mut self.chat, &entries, &TabCtx { chat })) {
+            match a {
+                Ask::Accounts => self.open_settings(super::SettingsTab::Chat),
+                Ask::Open { chat, new_tab } => self.open_chat(chat, new_tab),
+                Ask::Archive(req) => self.archive_request(req),
+                Ask::Auto { chat, on } => self.archive_auto(&chat, on),
+                Ask::Consent { account, typed, then } => self.archive_consent(&account, &typed, then),
+                Ask::OpenNote(rel) => self.actions.push(super::Action::Open { rel, new_tab: false }),
+                Ask::GotoNote { path, line } => self.actions.push(super::Action::GotoHeading { rel: path, line }),
+            }
+        }
+    }
+
+    /// Show a room: in this tab (a step in its history) or in a new tab.
+    pub fn open_chat(&mut self, chat: ChatRef, new_tab: bool) {
+        self.show_view(View::Chat(Some(chat)), new_tab);
+        self.remember_open_files();
+    }
+
+    /// Show a room of the sidebar's Chat pane: in the active tab when it is a chat tab, else in a
+    /// chat tab that already shows it, else in a new tab.
+    pub fn open_chat_room(&mut self, chat: ChatRef, new_tab: bool) {
+        let is_chat = |t: &super::Tab| matches!(t.view, View::Chat(_));
+        let bar = &self.tabbar;
+        let same = bar.tabs.iter().position(|t| t.view == View::Chat(Some(chat.clone())));
+        match (new_tab, same) {
+            (_, Some(i)) => self.tabbar.active = i,
+            (false, None) if bar.tabs.get(bar.active).is_some_and(is_chat) => self.open_chat(chat, false),
+            _ => self.open_chat(chat, true),
+        }
+        self.remember_open_files();
+    }
+
+    /// Show a message a search found: its room as a click on the room does (this tab when it is a chat
+    /// tab), then the timeline scrolls to it and highlights it; a reply opens its thread (CHAT-419).
+    pub fn open_chat_message(&mut self, chat: ChatRef, event: &str, thread: Option<&str>) {
+        self.open_chat_room(chat.clone(), false);
+        self.chat.jump_to(&chat, event, thread);
+    }
+
+    /// The title of a chat tab: the name of its room, "Chat" while it is not known.
+    pub fn chat_title(&self, chat: Option<&ChatRef>) -> String {
+        chat.and_then(|c| self.chat.account(&c.account)?.rooms.get(&c.room)).map(|r| r.name.clone()).unwrap_or_else(|| "Chat".into())
+    }
+
+    /// Every frame: the accounts of the settings, and what the sources delivered; their messages
+    /// are shown as toasts.
+    pub fn chat_tick(&mut self, ctx: &Context) {
+        self.chat.set_ctx(ctx);
+        // what the Matrix client said about the accounts (CHAT-151): the list in the settings follows it
+        let mut changed = false;
+        for change in self.chat.pump_accounts() {
+            #[cfg(feature = "matrix")]
+            if let crate::chat::signin_ui::Change::MediaCleared { account, result } = change {
+                self.usage_matrix_cleared(&account, result);
+                continue;
+            }
+            let (did, notice) = crate::chat::accounts_ui::apply_change(&mut self.cfg.chat_accounts, change);
+            changed |= did;
+            if let Some(n) = notice {
+                self.toast(n);
+            }
+        }
+        if changed {
+            // the first account brings the Chat icon to the ribbon (CHAT-109)
+            if !self.cfg.chat_accounts.is_empty() && self.side.layout.restore(crate::sidebar::Item::Chat) {
+                self.side.layout.store(&mut self.cfg);
+            }
+            self.save_config();
+        }
+        self.chat.sync_accounts(&self.cfg.chat_accounts);
+        self.chat.window_focused = ctx.input(|i| i.focused);
+        if self.chat.poll() {
+            ctx.request_repaint();
+        }
+        // the verification and recovery dialogs, and an incoming request of another device (CHAT-303)
+        crate::chat::trust_ui::dialogs(ctx, &mut self.chat);
+        for m in std::mem::take(&mut self.chat.messages) {
+            self.toast(m);
+        }
+        self.archive_tick(ctx);
+    }
+
+    /// `--view chat-settings`: Settings → Matrix with the made-up client (`chat::fake::DemoBackend`, CHAT-151): three
+    /// accounts that come back at start (one fine, one that cannot be restored, one whose session the server ended)
+    /// and a sign-in that can be tried.
+    pub(crate) fn show_chat_settings_demo(&mut self) {
+        self.chat = crate::chat::state::ChatState::new().with_demo_client();
+        self.open_settings(super::SettingsTab::Chat);
+    }
+
+    /// `--view chat…`: the made-up account, its rooms (`chat-rooms`), a room (`chat`), or a room
+    /// with a thread beside it (`chat-thread`); `chat-verify` and `chat-recovery` show the room of a device that is
+    /// not verified (the recipes click "Verify this device…" and "Enter recovery key…", CHAT-301).
+    pub(crate) fn show_chat_demo(&mut self, view: &str) {
+        self.chat.demo_unverified = matches!(view, "chat-verify" | "chat-recovery");
+        self.chat.demo_incoming = view == "chat-incoming";
+        self.cfg.chat_accounts = vec![fake::entry()];
+        self.chat.sync_accounts(&self.cfg.chat_accounts);
+        self.side.layout.restore(crate::sidebar::Item::Chat);
+        let id = fake::entry().id;
+        if view == "chat-verify" || view == "chat-recovery" {
+            self.chat.open_room(&id, "!design:demo.test");
+            self.show_view(View::Chat(Some(ChatRef { account: id, room: "!design:demo.test".into() })), false);
+            return;
+        }
+        if view == "chat-incoming" {
+            self.show_view(View::Chat(Some(ChatRef { account: id, room: fake::DEV.into() })), false);
+            return;
+        }
+        if view == "chat-rooms" {
+            self.show_view(View::Chat(None), false);
+            return;
+        }
+        if view == "chat-thread" {
+            self.chat.open_room(&id, fake::DEV);
+            self.chat.open_thread(&id, fake::DEV, fake::THREAD_ROOT);
+        }
+        self.show_view(View::Chat(Some(ChatRef { account: id, room: fake::DEV.into() })), false);
+    }
+}

@@ -60,6 +60,7 @@ pub(crate) struct PaneStates {
     pub mail: crate::mail::sidebar_pane::MailPane,
     pub calendar: crate::calendar::sidebar_pane::CalendarPane,
     pub social: crate::social::sidebar_pane::SocialPane,
+    pub chat: crate::chat::sidebar_pane::ChatPane,
 }
 
 /// A drop of Files, Search or Tags on the other side that waits for the answer to "Move or copy?".
@@ -217,6 +218,7 @@ impl ShaleApp {
                 Item::Keymap => cur == Some(View::Keymap),
                 Item::Unlinked => cur == Some(View::Unlinked),
                 Item::Social => matches!(cur, Some(View::Social(_))),
+                Item::Chat => matches!(cur, Some(View::Chat(_))),
                 Item::Import => matches!(self.modal, Some(Modal::Import(_))),
                 Item::Panel(p) => self.cfg.show_right && self.side.peek == Some(p),
                 Item::Switcher | Item::Drawing | Item::NewNote => false,
@@ -244,6 +246,7 @@ impl ShaleApp {
             Item::Mail => View::Mail,
             Item::Calendar => View::Calendar,
             Item::Social => View::Social(None),
+            Item::Chat => View::Chat(None),
             _ => return,
         };
         self.actions.push(Action::ShowViewInNewTab(view));

@@ -49,6 +49,8 @@ pub enum View {
     Mail,
     /// Mastodon / Bluesky feeds: the feed of this tab (None: not chosen yet, the last one is shown)
     Social(Option<crate::social::FeedRef>),
+    /// Matrix chat: the room of this tab (None: not chosen yet, the rooms are listed)
+    Chat(Option<crate::chat::ChatRef>),
     /// The text of the settings file (`~/.config/shale/config.toml`), outside every vault (CFG-011)
     SettingsFile,
 }
@@ -196,7 +198,14 @@ mod history_ui;
 mod link_preview;
 mod mail;
 mod outside_copy;
+mod purge;
 pub(crate) use outside_copy::OUTSIDE_COPY;
+mod chat;
+mod chat_archive;
+#[cfg(test)]
+mod chat_archive_tests;
+#[cfg(test)]
+mod chat_tests;
 mod outside_open;
 pub mod panes;
 mod pick;
@@ -405,6 +414,18 @@ pub enum Action {
     OpenFeed(crate::social::FeedRef),
     /// open a post found by the search in its feed, in a new tab (SOC-035)
     OpenPost(Box<crate::social::post_index::PostHit>),
+    /// open a room of the sidebar's Chat pane in a chat tab (CHAT-109)
+    OpenChat {
+        chat: crate::chat::ChatRef,
+        new_tab: bool,
+    },
+    /// open a chat message found by the search: its room, scrolled to the message (a reply: its
+    /// thread beside the room) and highlighted (CHAT-419)
+    OpenChatMessage {
+        chat: crate::chat::ChatRef,
+        event: String,
+        thread: Option<String>,
+    },
     /// open a mail found by the search in the mail view (NAV-025)
     OpenMail(Box<crate::mail::db::MessageSummary>),
     /// open a folder in the mail view, as the server spells it (NOTIF-043)
@@ -528,6 +549,8 @@ pub struct ShaleApp {
     pub cal: crate::calendar::ui::CalendarUi,
     /// the feed view (Mastodon / Bluesky)
     pub social: crate::social::state::SocialState,
+    /// the chat view (Matrix, read-only)
+    pub chat: crate::chat::state::ChatState,
     /// for background jobs to wake the window up when they finish
     pub(crate) ctx: Option<egui::Context>,
     /// drag and drop: where things can be dropped, what is dragged over the window, drops being read
@@ -763,6 +786,8 @@ impl ShaleApp {
                 cleanup_file: crate::data_usage::cleanup::default_path(),
                 vault: None,
                 linked: Default::default(),
+                #[cfg(feature = "matrix")]
+                matrix_root: crate::matrix::accounts::Layout::default_root(),
             }
         } else {
             let mut places = crate::data_usage::Places {
@@ -829,6 +854,7 @@ impl ShaleApp {
                 }
                 s
             },
+            chat: crate::chat::state::ChatState::new().with_real(persist),
             ctx: None,
             drag: drops::DragState::default(),
             tag_learner: crate::import::tagwords::TagLearner::new(),
@@ -963,6 +989,10 @@ impl ShaleApp {
                 self.social.index.add(&demo.account.id, "home", &crate::social::demo::posts());
             }
             Some("tasks") => self.show_view(View::Tasks, false),
+            // the chat view with the made-up Matrix account: its rooms, a room, or a room with a thread beside it
+            Some(v @ ("chat" | "chat-rooms" | "chat-thread" | "chat-verify" | "chat-recovery" | "chat-incoming")) => self.show_chat_demo(v),
+            // Settings → Matrix with the made-up client: the accounts, a sign-in that waits for the browser
+            Some("chat-settings") => self.show_chat_settings_demo(),
             // the focus timer: its widget with a timer that runs, the break overlay with a picture, and its page of the settings
             Some(v @ ("focus-timer" | "focus-break" | "focus-settings")) => self.show_focus_demo(v),
             // made-up notifications (a screenshot run only): the list opened, or the newest as a banner
@@ -1220,6 +1250,8 @@ impl ShaleApp {
                 }
             } else if let Some(kind) = &st.view {
                 self.restore_view_tab(kind, st, new_tab);
+            } else if let Some(c) = st.chat.as_ref().filter(|c| self.cfg.chat_accounts.iter().any(|e| e.id == c.account)) {
+                self.show_view(View::Chat(Some(c.clone())), new_tab);
             } else if let Some(f) = &st.feed {
                 // (the account must still exist)
                 if self.cfg.social_accounts.iter().any(|e| e.account.id == f.account) {
@@ -2971,6 +3003,8 @@ impl ShaleApp {
                 Action::OpenCalendarDay(day) => self.open_calendar_day(day),
                 Action::OpenVaultSettings => self.open_settings(SettingsTab::Vault),
                 Action::OpenPost(hit) => self.open_post_hit(&hit),
+                Action::OpenChat { chat, new_tab } => self.open_chat_room(chat, new_tab),
+                Action::OpenChatMessage { chat, event, thread } => self.open_chat_message(chat, &event, thread.as_deref()),
                 Action::OpenFeed(feed) => self.open_feed_reusing_tab(feed),
                 Action::OpenFeedPost { feed, post } => self.open_feed_post(feed, &post),
                 Action::OpenMail(msg) => self.open_mail_hit(*msg),
@@ -3611,6 +3645,7 @@ impl ShaleApp {
             self.layout(ui);
         }
         self.social_tick(ui.ctx());
+        self.chat_tick(ui.ctx());
         self.link_preview_ui(ui);
         self.modals(ui);
         self.formula_menu_tick(ui.ctx());
