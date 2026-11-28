@@ -22,7 +22,7 @@ use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::ffi::OsString;
 use std::io::{self, Write};
-use std::path::{Path, PathBuf};
+use std::path::{Component, Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::time::Duration;
 
@@ -60,6 +60,55 @@ impl Redaction {
     fn note_paths(&self) -> impl Iterator<Item = &String> {
         std::iter::once(&self.note).chain(&self.also)
     }
+}
+
+// ---------------------------------------------------------------------------------------------------------------
+// the paths of a redaction are input (SEC-032)
+
+/// A path of a redaction as a vault path of plain names only: relative, no `..`, no drive or root, no `\\`.
+fn plain(p: &str) -> Option<PathBuf> {
+    if p.is_empty() || p.contains(['\0', '\n', '\r', '\\']) {
+        return None;
+    }
+    let path = Path::new(p);
+    (!path.is_absolute() && path.components().all(|c| matches!(c, Component::Normal(_)))).then(|| path.to_path_buf())
+}
+
+/// The path of a note a redaction may change (SEC-032): a Markdown file of the vault, not in `.git/` or `.shale/`.
+pub fn note_path(p: &str) -> Option<PathBuf> {
+    let path = plain(p)?;
+    let first = path.components().next()?.as_os_str().to_string_lossy().into_owned();
+    (p.to_lowercase().ends_with(".md") && !matches!(first.as_str(), ".git" | ".shale")).then_some(path)
+}
+
+/// The path of a file a redaction may remove (SEC-032): a file below the media folder or the trash.
+pub fn file_path(p: &str) -> Option<PathBuf> {
+    let path = plain(p)?;
+    let mut parts = path.components();
+    let first = parts.next()?.as_os_str().to_string_lossy().into_owned();
+    (parts.next().is_some() && (first == crate::media::MEDIA_DIR || first == crate::vault::TRASH_DIR)).then_some(path)
+}
+
+/// `rel` (already plain, see [`note_path`], [`file_path`]) below the vault, only when no part of it is a symbolic link
+/// and the folder that holds it is inside the vault (SEC-032): what is changed is never reached through a link.
+pub fn confined(vault: &Path, rel: &Path) -> Option<PathBuf> {
+    let mut at = vault.to_path_buf();
+    for c in rel.components() {
+        at.push(c);
+        match std::fs::symlink_metadata(&at) {
+            Ok(m) if m.file_type().is_symlink() => return None,
+            Ok(_) => {}
+            Err(_) => break,
+        }
+    }
+    let abs = vault.join(rel);
+    let root = std::fs::canonicalize(vault).ok()?;
+    if let Ok(parent) = std::fs::canonicalize(abs.parent()?) {
+        if !parent.starts_with(&root) {
+            return None;
+        }
+    }
+    Some(abs)
 }
 
 // ---------------------------------------------------------------------------------------------------------------
@@ -193,13 +242,12 @@ struct Targets<'a> {
 }
 
 fn targets(reds: &[Redaction]) -> Targets<'_> {
-    let fine = |p: &String| !p.is_empty() && !p.contains(['\n', '\r', '\0']);
     let mut t = Targets { notes: BTreeMap::new(), files: BTreeSet::new() };
     for r in reds {
-        for p in r.note_paths().filter(|p| fine(p)) {
+        for p in r.note_paths().filter(|p| note_path(p).is_some()) {
             t.notes.entry(p.clone()).or_default().push(r);
         }
-        t.files.extend(r.files.iter().filter(|p| fine(p)).cloned());
+        t.files.extend(r.files.iter().filter(|p| file_path(p).is_some()).cloned());
     }
     t
 }
@@ -667,24 +715,41 @@ struct Entry {
     redactions: Vec<Redaction>,
 }
 
-/// The text of the notes and the files of the deletions are taken out of the working tree.
+/// The text of the notes and the files of the deletions are taken out of the working tree. A path that is not a note
+/// of the vault or a file below `z_media/` or `.trash/` (SEC-032), or that goes through a symbolic link, is skipped.
 pub fn scrub_tree(vault: &Path, reds: &[Redaction]) -> io::Result<()> {
     for r in reds {
         for p in r.note_paths() {
-            let abs = vault.join(p);
+            let Some(abs) = note_path(p).and_then(|rel| confined(vault, &rel)) else { continue };
             let Ok(text) = crate::fsutil::read_to_string(&abs) else { continue };
             if let Some(new) = crate::chat::archive::follow::redact_text(&text, &r.event_id) {
                 crate::fsutil::write_atomic(&abs, new.as_bytes())?;
             }
         }
         for f in &r.files {
-            match std::fs::remove_file(vault.join(f)) {
+            let Some(abs) = file_path(f).and_then(|rel| confined(vault, &rel)) else { continue };
+            if !std::fs::symlink_metadata(&abs).is_ok_and(|m| m.is_file()) {
+                continue;
+            }
+            match std::fs::remove_file(&abs) {
                 Err(e) if e.kind() != io::ErrorKind::NotFound => return Err(e),
                 _ => {}
             }
         }
     }
     Ok(())
+}
+
+/// Did the remote's history really lose what the marker names (SEC-033)? Its branch must not be a plain continuation of
+/// what this device saw before the fetch (a rewrite makes new commits), and no commit of it may still hold the notes'
+/// text or the files of the redactions.
+fn really_rewritten(repo: &Repo, reds: &[Redaction], before: Option<&str>, theirs: &str) -> Result<bool, String> {
+    if before.is_some_and(|b| repo.run(&os(&["merge-base", "--is-ancestor", b, theirs])).is_ok_and(|o| o.ok)) {
+        return Ok(false);
+    }
+    let t = targets(reds);
+    let s = scan(repo, &t, &[theirs.to_string()])?;
+    Ok(!s.commits.iter().any(|c| c.bad(&s.fixed)))
 }
 
 /// A sync found the remote's `theirs`: if a device rewrote the history since this one last took it in (the marker
@@ -704,6 +769,10 @@ pub fn adopt(repo: &Repo, opts: &Options, tree: &TreeLock, before: Option<&str>,
         return Ok(false);
     }
     let reds: Vec<Redaction> = fresh.iter().flat_map(|e| e.redactions.iter().cloned()).collect();
+    // a marker is only believed when the remote's history really lost what it names (SEC-033)
+    if !really_rewritten(repo, &reds, before, theirs)? {
+        return Ok(false);
+    }
     let _tree = tree.hold();
     let ident = repo.identity()?;
     scrub_tree(&repo.vault, &reds).map_err(|e| format!("could not take the deleted messages out of the files: {e}"))?;

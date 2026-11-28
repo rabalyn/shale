@@ -50,10 +50,10 @@ pub fn missing_attachment(a: &Attachment) -> String {
 }
 
 /// The line of a block that links the saved file of its attachment, if it has one: a line that is
-/// only a link or an embed of a file in the media folder.
+/// only a link or an embed of a file in the media folder (the last one: the archive writes it after the text).
 pub fn saved_attachment_line(block: &str) -> Option<String> {
     let dir = format!("[[{}/", crate::media::MEDIA_DIR);
-    block.lines().map(str::trim).find(|l| (l.starts_with(&dir) || l.starts_with(&format!("!{dir}"))) && l.ends_with("]]")).map(String::from)
+    block.lines().map(str::trim).rev().find(|l| (l.starts_with(&dir) || l.starts_with(&format!("!{dir}"))) && l.ends_with("]]")).map(String::from)
 }
 
 /// The text of a message as Markdown: the formatted body as for a post, else the plain text.
@@ -62,7 +62,24 @@ fn text_of(m: &Message) -> String {
         Some(html) => crate::social::markup::html_to_markdown(html),
         None => m.body.clone(),
     };
-    md.lines().map(super::transcript::defang).collect::<Vec<_>>().join("\n").trim().to_string()
+    md.lines().map(|l| escape_links(&super::transcript::defang(l))).collect::<Vec<_>>().join("\n").trim().to_string()
+}
+
+/// A `[[` of a message's text becomes a backslash and `[[`: the text of a sender never links a file of the vault, and
+/// the archive's own line for a saved attachment stays the only one that does (SEC-033).
+pub(super) fn escape_links(line: &str) -> String {
+    let mut out = String::with_capacity(line.len());
+    let mut rest = line;
+    while let Some(i) = rest.find("[[") {
+        out.push_str(&rest[..i]);
+        if !rest[..i].ends_with('\\') {
+            out.push('\\');
+        }
+        out.push_str("[[");
+        rest = &rest[i + 2..];
+    }
+    out.push_str(rest);
+    out
 }
 
 /// "👍 2 (Ada, Ben) · 🎉 1 (Carla)".

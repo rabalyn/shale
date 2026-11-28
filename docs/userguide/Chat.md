@@ -206,7 +206,7 @@ must not stay in your vault, so Shale removes it from **everything it keeps**, w
 
 - Its note says *Message deleted* (the open note changes in its tab). A reply that quotes it, in any note of the vault, keeps its link
   to it, but not the preview of its text; a copy of the message saved by hand loses it too.
-- The picture or file that was saved into `z_media/` is deleted (unless one of your own notes links it).
+- The picture or file that Shale saved for that message into `z_media/` is deleted, and only that one (never a file the text of a message names, and not when any note of yours, a board or a link in another message names it).
 - The undo steps of that note are dropped, so no **Undo** brings the text back. The copies of the note and of the
   file in `.trash/` lose it too. If the clipboard holds the text, it is emptied.
 - **The file history and git history on your computer.** The older versions of the note are rewritten without the
@@ -229,7 +229,7 @@ history and force-pushes)** in Settings → Matrix → Deleted messages, by typi
 rewrites and where it pushes, and does it only when you say **Rewrite and push**. The push is made only while
 the server still is as it was when you were asked; if it moved, nothing happens and Shale says so. Every commit
 after the first rewritten one gets a new id. Your **other devices** with Shale notice the rewrite in their next
-sync (a file `.shale/rewrites.json` in the vault tells them) and rewrite their own copy: what they have not
+sync (a file `.shale/rewrites.json` in the vault tells them, and Shale believes it only when the remote's history really lost what it names, and then only for notes of the vault and files below `z_media/` and `.trash/`) and rewrite their own copy: what they have not
 synced yet is kept and put on top, and nothing is merged back from the old history. Until then, and on a device
 that is off, the old history is still there.
 
