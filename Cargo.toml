@@ -209,6 +209,12 @@ phf_macros = { path = "vendor/phf_macros-0.13.1" }
 phf_shared = { path = "vendor/phf_shared-0.13.1" }
 pic-scale = { path = "vendor/pic-scale-0.7.12" }
 read-fonts = { path = "vendor/read-fonts-0.46.0" }
+# ruma-common and ruma-events with a type spelled out where the original lets the compiler infer it
+# (`<Box<RawJsonValue>>::deserialize`, `BundledMessageLikeRelationsJsonRepr::<E>`): the Typst engine's icu_provider_blob turns on zerovec's `serde`
+# feature, which gives `Box<VarZeroSlice<_>>` a Deserialize impl, and the inferred `Box::deserialize` then overflows the
+# compiler's recursion in a build with both `typst` and `matrix` (E0275)
+ruma-common = { path = "vendor/ruma-common-0.21.0" }
+ruma-events = { path = "vendor/ruma-events-0.36.0" }
 skrifa = { path = "vendor/skrifa-0.49.0" }
 vello_common = { path = "vendor/vello_common-0.3.0" }
 vello_cpu = { path = "vendor/vello_cpu-0.3.0" }

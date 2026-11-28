@@ -179,7 +179,7 @@ fn zsh_option(o: &Opt) -> String {
     };
     let equals = if o.value.is_some() { "=" } else { "" };
     match o.short {
-        Some(c) => sh_quote(&format!("(-{c} --{})", o.long)) + &format!("{{-{c},--{}{equals}}}", o.long) + &sh_quote(&format!("[{}]{value}", zsh_help(o.help))),
+        Some(c) => sh_quote(&format!("(-{c} --{})", o.long)) + format!("{{-{c},--{}{equals}}}", o.long).as_str() + sh_quote(&format!("[{}]{value}", zsh_help(o.help))).as_str(),
         None => sh_quote(&format!("--{}{equals}[{}]{value}", o.long, zsh_help(o.help))),
     }
 }

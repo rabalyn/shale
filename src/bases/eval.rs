@@ -733,8 +733,8 @@ impl Run<'_, '_> {
                     a.extend(b);
                     Ok(List(a))
                 }
-                (Str(a), b) => Ok(Str(a + &show(&b))),
-                (a, Str(b)) => Ok(Str(show(&a) + &b)),
+                (Str(a), b) => Ok(Str(a + show(&b).as_str())),
+                (a, Str(b)) => Ok(Str(show(&a) + b.as_str())),
                 (Null, b) => Ok(b),
                 (a, Null) => Ok(a),
                 (a, b) => Err(format!("Cannot add {} and {}", kind(&a), kind(&b))),
@@ -908,7 +908,7 @@ impl Run<'_, '_> {
                 .split(' ')
                 .map(|w| {
                     let mut c = w.chars();
-                    c.next().map(|f| f.to_uppercase().collect::<String>() + &c.as_str().to_lowercase()).unwrap_or_default()
+                    c.next().map(|f| f.to_uppercase().collect::<String>() + c.as_str().to_lowercase().as_str()).unwrap_or_default()
                 })
                 .collect::<Vec<_>>()
                 .join(" "))),

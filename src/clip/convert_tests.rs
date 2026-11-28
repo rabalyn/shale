@@ -48,7 +48,7 @@ fn clip_034_a_hostile_spool_file_keeps_only_the_allowlist() {
 // spec: CLIP-034
 #[test]
 fn clip_034_broken_and_deeply_nested_html_does_not_stop_the_conversion() {
-    let nested = "<blockquote>".repeat(5_000) + "deep" + &"</blockquote>".repeat(5_000);
+    let nested = "<blockquote>".repeat(5_000) + "deep" + "</blockquote>".repeat(5_000).as_str();
     assert!(md(&nested).contains("deep"));
     assert_eq!(md("<p>a<p>b <b>c</b> </nope> < 3 <"), "a\n\nb c \\< 3 \\<");
     assert_eq!(md("<ul><li>a<li>b</ul>"), "- a\n- b");

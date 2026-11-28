@@ -218,10 +218,10 @@ mod outside_copy;
 mod property_edit;
 #[cfg(test)]
 mod property_edit_tests;
+mod purge;
 mod remote;
 #[cfg(test)]
 mod remote_tests;
-mod purge;
 pub(crate) use outside_copy::OUTSIDE_COPY;
 mod chat;
 mod chat_archive;
