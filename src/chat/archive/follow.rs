@@ -37,6 +37,9 @@ pub const CATCH_UP_EVENTS: usize = 300;
 /// A command that is not answered within this long is given up: the next one goes.
 pub const ANSWER_WITHIN: Duration = Duration::from_secs(90);
 
+/// The block ids of an account's archive.
+type Anchors = Arc<HashSet<String>>;
+
 /// One event of a room of an account.
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 struct Ask {
@@ -64,7 +67,7 @@ pub struct Follow {
     /// the events to ask for, by account, the next first
     queue: HashMap<String, VecDeque<(String, String)>>,
     /// the rooms whose latest events are looked through at the start: account, room, the block ids of the account's archive
-    catch_up: HashMap<String, VecDeque<(String, Arc<HashSet<String>>)>>,
+    catch_up: HashMap<String, VecDeque<(String, Anchors)>>,
     /// when an event was asked for last
     asked: HashMap<Ask, Instant>,
     /// the account's command that is not answered yet, and when it was sent
@@ -320,14 +323,14 @@ mod tests {
         let (mut v, _d, entry, note) = archived("chat-follow-utd", &events);
         let t = text(&v, &note);
         assert!(t.contains(&format!("undecrypted-ids: [\"{}\"]", secret.event_id)) && t.contains("[!warning]") && !t.contains("The release candidate"), "{t}");
-        assert_eq!(notes::undecrypted_ids(&t), [secret.event_id.clone()]);
+        assert_eq!(notes::undecrypted_ids(&t), std::slice::from_ref(&secret.event_id));
         // the room is loaded again before the keys came: the block stays as it is, and so does the list
         assert!(sync_room(&mut v, &room(&entry), &events).unwrap().is_empty());
         // the start asks for it
         let mut follow = Follow::default();
         let now = Instant::now();
         let plan = follow.plan(&v, &up(&entry), now);
-        assert!(matches!(&plan[..], [(a, ChatCommand::ArchiveRefresh { room, events })] if a == &entry.id && room == DEV && events == &[secret.event_id.clone()]), "{plan:?}");
+        assert!(matches!(&plan[..], [(a, ChatCommand::ArchiveRefresh { room, events })] if a == &entry.id && room == DEV && events == std::slice::from_ref(&secret.event_id)), "{plan:?}");
         // the answer: the text
         let readable = said(&secret, "Merged. The release candidate is out.");
         let w = apply(&mut v, &entry, std::slice::from_ref(&readable)).unwrap();
@@ -471,7 +474,7 @@ mod tests {
         let t = text(&v2, &note2);
         assert!(t.contains("*Message deleted*") && !t.contains("undecrypted-ids") && !t.contains("[!warning]"), "{t}");
         // a message of notes the person saved is not the archive's to change
-        assert!(redact_block(&mut v2, &note2, "$nobody:x").unwrap() == false, "a block that is not there is no change");
+        assert!(!redact_block(&mut v2, &note2, "$nobody:x").unwrap(), "a block that is not there is no change");
     }
 
     // spec: CHAT-438, CHAT-406
