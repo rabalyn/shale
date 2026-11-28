@@ -60,7 +60,7 @@ pub fn usage(looked: &[Looked]) -> Usage {
             Outside::Found { abs, .. } => {
                 found.entry(abs).or_insert_with(|| std::fs::metadata(abs).map(|m| m.len()).unwrap_or(0));
             }
-            Outside::Missing { abs } => {
+            Outside::Missing { abs } | Outside::NetworkHost { abs, .. } => {
                 missing.insert(abs.display().to_string());
             }
             Outside::NoLibrary(_) | Outside::LeavesLibrary { .. } => {
