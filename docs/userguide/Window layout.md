@@ -23,7 +23,7 @@ of **views**.
 # The right sidebar
 
 - Each view has its own menubar of panel icons (Backlinks, Outgoing links, Outline, Graph,
-  Calendar, History, Thread) and shows the panel of the selected icon, so several panels can be open at once.
+  Calendar, History, Thread, Focus timer) and shows the panel of the selected icon, so several panels can be open at once.
 - Drag a panel icon over the right sidebar ("Drop to open this icon in a new view") to make a
   new view below it. Drag icons between menubars, to the ribbon (a shortcut that shows the panel
   below the views) and back. Icons that are no panels and no views (Graph, Tasks, …) cannot go there. Taking

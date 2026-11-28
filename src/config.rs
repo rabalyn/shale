@@ -186,6 +186,9 @@ pub struct MailAccount {
     pub smime_key: String,
     pub sign_by_default: bool,
     pub preferred_standard: CryptoStandard,
+    /// Folders whose new mail the notification center announces (NOTIF-091): names as the server spells them
+    /// or as they read. Empty: the Inbox.
+    pub notify_folders: Vec<String>,
 }
 
 impl Default for MailAccount {
@@ -215,6 +218,7 @@ impl Default for MailAccount {
             smime_key: String::new(),
             sign_by_default: false,
             preferred_standard: CryptoStandard::OpenPgp,
+            notify_folders: Vec::new(),
         }
     }
 }
@@ -478,6 +482,12 @@ pub struct Config {
     /// What Shale does about new releases (UPD-001).
     #[serde(deserialize_with = "lenient")]
     pub updates: crate::update::UpdateConfig,
+    /// The focus timer: its sound and its presets of work and break phases (FOCUS-001).
+    #[serde(deserialize_with = "lenient")]
+    pub focus_timer: crate::focus_timer::FocusTimerConfig,
+    /// Which sources of the notification center notify, and how often (NOTIF-061 to NOTIF-064).
+    #[serde(deserialize_with = "lenient")]
+    pub notifications: crate::notify::NotifyConfig,
     /// The search over notes, mail and posts: the letters of the source prefixes and the default
     /// selection of the sources (NAV-050…NAV-054, CFG-067).
     #[serde(deserialize_with = "lenient")]
@@ -579,6 +589,8 @@ impl Default for Config {
             git: Default::default(),
             history: Default::default(),
             updates: Default::default(),
+            focus_timer: Default::default(),
+            notifications: Default::default(),
             search: Default::default(),
             keybindings: Default::default(),
             legacy_open_files: None,

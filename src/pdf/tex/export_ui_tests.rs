@@ -698,6 +698,29 @@ mod fake {
         assert_eq!(dialog(&t).engine, ExportEngine::Builtin);
     }
 
+    // spec: TEX-107, TEX-094
+    #[test]
+    fn tex_107_an_export_of_a_one_page_kind_that_draws_text_below_the_page_says_the_note_is_too_long() {
+        use crate::pdf::tex::compile_tests::fake::{script, Fake};
+        for (tag, text_y, said) in [("below", -3000.0, true), ("on", 50.0, false)] {
+            let mut t = T::new(&format!("dlg-over-{tag}"), usable());
+            put_set(&t);
+            let f = Fake::new(&format!("over-{tag}"));
+            let pdf = f.state().join("made.pdf");
+            std::fs::write(&pdf, crate::pdf::tex::overflow_tests::pdf_with_text(&[("The end of the note", 20.0, text_y)])).unwrap();
+            script(&f.dir.join("bin"), "lualatex", &format!("echo ok > main.log; cp '{}' main.pdf", pdf.display()));
+            t.app.tex.detection = Some(found(Ok(f.engine()), Err("not installed"), None));
+            open_on(&mut t, "Poster.md", "---\nauthor: Ada\n---\n# Poster\n## Intro\nText\n");
+            click(&mut t, "engine:latex");
+            click(&mut t, "kind");
+            click(&mut t, "kind:sciposter");
+            click(&mut t, "export");
+            until(&mut t, "the export is done", |t| t.app.modal.is_none());
+            let toast = t.app.toasts.iter().map(|(m, _)| m.clone()).find(|m| m.starts_with("Exported through LaTeX")).unwrap_or_else(|| panic!("{:?}", t.app.toasts));
+            assert_eq!(toast.contains("too long for this kind"), said, "{tag}: {toast}");
+        }
+    }
+
     // spec: TEX-016, TEX-035
     #[test]
     fn export_writes_the_department_logo_lines_only_while_the_box_is_on_and_the_slot_is_filled() {

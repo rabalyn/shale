@@ -249,11 +249,18 @@ actions! {
     NextPane => "global.next_pane", "Focus the next pane", Global, ["F6"];
     PrevPane => "global.prev_pane", "Focus the previous pane", Global, ["Shift+F6"];
     ClosePane => "global.close_pane", "Close the pane (with its tabs)", Global, ["Ctrl+Shift+W"];
+    NotifyOpenNewest => "global.notify_open_newest", "Open the newest unread notification", Global, ["Ctrl+Shift+N"];
+    NotifyNext => "global.notify_next", "Open the next unread notification (cycles through them)", Global, ["Ctrl+Shift+X"];
+    NotifyDismissAll => "global.notify_dismiss_all", "Dismiss all notifications (banners go, all are marked read)", Global, ["Ctrl+Shift+R"];
+    NotifyDnd => "global.notify_dnd", "Do not disturb: switch it on or off (notifications are only listed)", Global, ["Ctrl+Shift+A"];
     AlternateView => "global.alternate_view", "Alternate view: swap with the previous view of this tab (again: back)", Global, ["Ctrl+6"];
     // The thread of the note (KEY-050): Ctrl and Shift, so macOS has the same keys with Cmd
     ThreadPrevious => "global.thread_previous", "Previous message of the thread of the note", Global, ["Ctrl+Shift+PageUp"];
     ThreadNext => "global.thread_next", "Next message of the thread of the note", Global, ["Ctrl+Shift+PageDown"];
     ThreadOverview => "global.thread_overview", "Thread overview (the keyboard goes into its list)", Global, ["Ctrl+Shift+T"];
+    // The focus timer (FOCUS-014): Ctrl and Shift, so macOS has the same keys with Cmd
+    FocusToggle => "global.focus_toggle", "Focus timer: start the chosen preset, pause or go on", Global, ["Ctrl+Shift+P"];
+    FocusSkip => "global.focus_skip", "Focus timer: skip the phase that is on", Global, ["Ctrl+Shift+S"];
     // The ribbon (KEY-015): its first ten shown items by position, and the sidebar toggles; no default on macOS
     RibbonSlot1 => "global.ribbon_1", "Ribbon: 1st item", Global, ["Alt+1"];
     RibbonSlot2 => "global.ribbon_2", "Ribbon: 2nd item", Global, ["Alt+2"];
@@ -805,7 +812,7 @@ mod tests {
             assert_eq!(mac.display(d.action), on_mac, "{}", d.id);
         }
         assert_eq!(DEFS.iter().filter(|d| d.scope == Scope::NoteView).count(), 26 + 5 + 8);
-        assert_eq!(DEFS.len(), 33 + 37 + 7 + 12 + 7 + 26 + 5 + 8 + 4 + 2);
+        assert_eq!(DEFS.len(), 39 + 37 + 7 + 12 + 7 + 26 + 5 + 8 + 4 + 2);
     }
 
     // spec: KEY-014

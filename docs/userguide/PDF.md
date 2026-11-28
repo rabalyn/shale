@@ -609,7 +609,7 @@ does not know you write them yourself (the README of the set has an example):
 | `department_logo` | lines of LaTeX written after the preamble, only when the set has a department logo and the export dialog's **Department logo** box is on; `{department_logo}` stands for the file's name without extension (`logo/` is searched). Without the key the kind does not show a department logo |
 | `columns` | `poster` kinds: the text of the note in this many columns (the poster has 2) |
 | `max_words` | about how many words of a note the kind holds (0: no limit): a longer note is marked with a warning sign in the dialog, which says so |
-| `max_pages` | the most pages the kind has (0: no limit): a PDF with more gets a warning after the export |
+| `max_pages` | the most pages the kind has (0: no limit): a PDF with more gets a warning after the export, and so does a PDF with text outside its pages |
 | `[[fields]]` | one table per value: `key` (the property of the note), `label`, `command` (the LaTeX command that gets it, `title` for `\title{…}`) or `komavar` (`\setkomavar{…}` of a letter), `required`, `choices` (the values the template accepts: the new-document dialog offers them as a list; a `default` must be one of them), `default` (LaTeX code used when the note has none) |
 
 A kind that cannot be read is shown in red in the list of sets with the reason.
@@ -817,8 +817,9 @@ contents list the `#` to `###` headings, and the PDF's bookmarks have all levels
   heading of the top level of the note, with its title and what is below it, in two columns.
   These kinds hold one page (the leaflet a folded sheet), so a long note does not fit: the poster holds about 800 words, the scientific poster
   500, the announcement 250 and the leaflet 1000. The dialog marks a longer note with a warning sign and says how many words it has;
-  exporting is still possible, and when the PDF comes out with more pages than the kind has (or TeX stops with "Dimension too large"), the
-  export says that the note is too long for the kind instead of leaving it to you to find out.
+  exporting is still possible, and when the PDF comes out with more pages than the kind has, when TeX stops with "Dimension too large", or
+  when the text of a one-page kind runs below the edge of its page (a scientific poster with too much text is cut off at the bottom without an
+  error), the export says that the note is too long for the kind instead of leaving it to you to find out.
 
 Also exported: emphasis, strong, ~~strike-through~~, inline code, block quotes, lists, task lists
 (a box, with a cross when done), rules, tables (with the alignment of their columns, a bold header and

@@ -222,7 +222,10 @@ fn lay_009_dropping_an_icon_on_the_content_makes_a_new_view_and_two_panels_show_
     w.release(into);
     assert_eq!(
         w.views(),
-        vec![vec![panel(RightPanel::Backlinks), panel(RightPanel::Outgoing), panel(RightPanel::LocalGraph), panel(RightPanel::Calendar), panel(RightPanel::History), panel(RightPanel::Thread)], vec![panel(RightPanel::Outline)]]
+        vec![
+            vec![panel(RightPanel::Backlinks), panel(RightPanel::Outgoing), panel(RightPanel::LocalGraph), panel(RightPanel::Calendar), panel(RightPanel::History), panel(RightPanel::Thread), panel(RightPanel::FocusTimer)],
+            vec![panel(RightPanel::Outline)]
+        ]
     );
     assert_eq!(w.app.side.bars.len(), 2, "each view has its menubar");
     assert!(w.bar(1).min.y > w.body(0).min.y && w.body(1).min.y > w.bar(1).max.y - 1.0, "the views are stacked");
@@ -286,7 +289,7 @@ fn lay_005_icons_are_dragged_between_menubars_right_to_right_left_to_right_and_r
     assert!(matches!(w.app.side.cue, Cue::Bar { view: 1, at: 1, .. }), "{:?}", w.app.side.cue);
     w.release(to);
     assert_eq!(w.views()[0], [panel(RightPanel::Backlinks)]);
-    assert_eq!(w.views()[1], [panel(RightPanel::Outgoing), panel(RightPanel::Outline), panel(RightPanel::LocalGraph), panel(RightPanel::Calendar), panel(RightPanel::History), panel(RightPanel::Thread)]);
+    assert_eq!(w.views()[1], [panel(RightPanel::Outgoing), panel(RightPanel::Outline), panel(RightPanel::LocalGraph), panel(RightPanel::Calendar), panel(RightPanel::History), panel(RightPanel::Thread), panel(RightPanel::FocusTimer)]);
     assert!(w.right_has("Second") || w.right_has("No headings"), "the moved icon is the active one of its view and its panel shows");
     // right to left: Calendar into the ribbon, between Files and Search
     let cal = w.bar_icon(1, panel(RightPanel::Calendar)).center();
@@ -346,7 +349,7 @@ fn lay_007_taking_the_last_icon_out_of_a_view_removes_the_view_and_an_empty_side
     assert_eq!(w.app.side.bars.len(), 1);
     assert_eq!(w.ribbon().last(), Some(&panel(RightPanel::Outline)));
     // every panel goes to the ribbon: the sidebar has no view and says so
-    for p in [RightPanel::Backlinks, RightPanel::Outgoing, RightPanel::LocalGraph, RightPanel::Calendar, RightPanel::History, RightPanel::Thread] {
+    for p in [RightPanel::Backlinks, RightPanel::Outgoing, RightPanel::LocalGraph, RightPanel::Calendar, RightPanel::History, RightPanel::Thread, RightPanel::FocusTimer] {
         w.drag_and_drop(w.bar_icon(0, panel(p)).center(), below);
     }
     assert!(w.views().is_empty());
@@ -1278,18 +1281,46 @@ fn lay_033_the_pane_shows_the_month_with_today_and_busy_days_and_the_agenda_of_t
     assert!(!w.right_has("Public holiday"), "{text:?}");
 }
 
-// spec: LAY-033
-#[test]
-fn lay_033_all_day_events_come_before_the_timed_ones_of_their_day() {
+/// The all-day-first check of LAY-033 with the clock at local noon of `today` (a day number): the
+/// conference of the sample runs on today + 7..=9, which may be in the next month.
+fn all_day_events_come_first(tag: &str, today: Option<i64>) {
     use crate::calendar::time as t;
-    let mut w = W::with_calendar("cal-allday");
+    let _clock = today.map(|d| t::pin_now(t::local_to_utc(d, 12 * 3600)));
+    let mut w = W::with_calendar(tag);
     w.copy_right(Item::Calendar);
     // the three days of the conference: on a weekday the team standup (09:00) is there too
     let weekday = (7..=9).map(|n| t::today() + n).find(|d| t::weekday(*d) < 5).expect("three days have a weekday");
+    // the pane shows the month of today: go on to the month of the day when it is not in that grid
+    let month_of = |d: i64| d - t::civil_from_days(d).2 as i64 + 1;
+    for _ in 0..2 {
+        if w.cal_pane_has(&format!("calpane:day:{weekday}")) {
+            break;
+        }
+        assert!(w.app.side.panes.calendar.shown_month() < month_of(weekday), "{weekday} is ahead of the pane");
+        w.click_at(w.cal_pane("calpane:next").center());
+        w.frames(2);
+    }
     w.click_at(w.cal_pane(&format!("calpane:day:{weekday}")).center());
     w.frames(2);
     let (conf, standup) = (w.cal_pane(&format!("calpane:event:Conference:{weekday}")), w.cal_pane(&format!("calpane:event:Team standup:{weekday}")));
     assert!(conf.min.y < standup.min.y, "all day first, though the standup is at 09:00");
+}
+
+// spec: LAY-033
+#[test]
+fn lay_033_all_day_events_come_before_the_timed_ones_of_their_day() {
+    all_day_events_come_first("cal-allday", None);
+}
+
+// spec: LAY-033
+#[test]
+fn lay_033_all_day_events_come_first_whatever_the_date_is_the_conference_may_be_in_the_next_month() {
+    use crate::calendar::time as t;
+    // #826: Sat 2026-11-28 (the first weekday, Mon 12-07, is past the November grid); the 24th to
+    // the 31st of a month on other weekdays; a Sunday the 1st; the end of a year and of February
+    for (i, (y, m, d)) in [(2026, 11, 28), (2026, 10, 25), (2026, 1, 24), (2026, 3, 22), (2026, 12, 26), (2027, 2, 21), (2028, 2, 23), (2026, 8, 31)].into_iter().enumerate() {
+        all_day_events_come_first(&format!("cal-allday-{i}"), Some(t::days_from_civil(y, m, d)));
+    }
 }
 
 // spec: LAY-033
@@ -1485,6 +1516,7 @@ impl W {
         use crate::social::state::Timeline;
         let mut w = W::new(tag);
         let entry = crate::social::demo::account();
+        w.app.cfg.notifications.feeds.enabled = false;
         w.app.cfg.social_accounts = vec![entry.clone()];
         w.app.social.load_demo(&entry);
         for (f, p) in [("home", "h"), ("list:1", "l")] {
