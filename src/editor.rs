@@ -15,6 +15,9 @@ mod format;
 #[cfg(test)]
 mod insert_assist_ui_tests;
 mod query_ui;
+mod quote_ui;
+#[cfg(test)]
+mod quote_ui_tests;
 #[cfg(test)]
 mod web_image_ui_tests;
 
@@ -938,6 +941,9 @@ pub struct NoteEditor {
     find_scroll: Option<Range<usize>>,
     /// the folded callouts that open at the next frame, the cursor's place, what was drawn (EDIT-160)
     pub(crate) callouts: callout_ui::CalloutUi,
+    /// the quote bars the last frame drew (ZAM-020)
+    #[cfg(test)]
+    pub(crate) quote_bars: Vec<quote_ui::Bar>,
 }
 
 impl NoteEditor {
@@ -1006,6 +1012,8 @@ impl NoteEditor {
             find: Default::default(),
             find_scroll: None,
             callouts: Default::default(),
+            #[cfg(test)]
+            quote_bars: Vec::new(),
         }
     }
 
@@ -2187,12 +2195,15 @@ impl NoteEditor {
         let caption_h = crate::caption::height(base_size);
         // line numbers (EDIT-018): a gutter wide enough for the last number, left of the text
         let number_font = egui::FontId::monospace((base_size * 0.8).round());
-        let gutter = if self.line_numbers {
+        let numbers_w = if self.line_numbers {
             let digits = (text.matches('\n').count() + 1).to_string().len().max(2);
             ui.painter().layout_no_wrap("0".repeat(digits), number_font.clone(), theme::palette().faint).size().x + GUTTER_GAP
         } else {
             0.0
         };
+        // the room for the bars of the quote levels, between the numbers and the text (ZAM-020)
+        let quote_room = if self.live_preview { quote_ui::room(text) } else { 0.0 };
+        let gutter = numbers_w + quote_room;
         // the widest a shown embed can be (where the text can go)
         let max_w = (ui.available_width() - gutter - 8.0).max(80.0);
         self.column = Some(max_w);
@@ -2486,6 +2497,7 @@ impl NoteEditor {
         // the boxes of the code blocks go behind the text: their place in the layer is taken now, filled below
         // the matches of the find bar go behind the text too (EDIT-136)
         let callout_slot = (!fold.callouts.is_empty()).then(|| ui.painter().add(Shape::Noop));
+        let quote_slot = preview.is_some().then(|| ui.painter().add(Shape::Noop));
         let find_slot = self.find.open.then(|| ui.painter().add(Shape::Noop));
         let box_slot = (preview.is_some() && fold.blocks.iter().any(|b| b.kind == crate::fold::FoldKind::Code)).then(|| ui.painter().add(Shape::Noop));
         let edit = egui::TextEdit::multiline(text)
@@ -2732,7 +2744,7 @@ impl NoteEditor {
             action = Some(EditorAction::OpenLink { target: crate::query_block::target_of(&note), heading: None, new_tab });
         }
         self.embeds.show_full(self.id, ui.ctx(), &self.media, rel);
-        if gutter > 0.0 {
+        if self.line_numbers {
             let now_text = &output.galley.job.text;
             let cursor_line = output.cursor_range.filter(|_| resp.has_focus()).map(|r| {
                 let b = markdown::char_to_byte(now_text, r.primary.index.0);
@@ -2753,7 +2765,7 @@ impl NoteEditor {
                     NumberAt::Baseline(y) => y - ascent,
                     NumberAt::Top(y) => y + 3.0,
                 };
-                let x = output.galley_pos.x - GUTTER_GAP - g.size().x;
+                let x = output.galley_pos.x - quote_room - GUTTER_GAP - g.size().x;
                 painter.galley(Pos2::new(x, output.galley_pos.y + y), g, colour);
             }
         }
@@ -2854,6 +2866,15 @@ impl NoteEditor {
             let (shapes, flipped) = self.paint_callouts(ui, &draw, text, undo.of(rel));
             ui.painter().set(slot, Shape::Vec(shapes));
             changed |= flipped;
+        }
+        // the bars of the quote levels (ZAM-020)
+        if let Some(slot) = quote_slot {
+            let bars = quote_ui::bars(ui, &callout_ui::Draw { frame: &shown_folds, painted: &painted, raw: preview.as_ref(), right: resp.rect.right() });
+            ui.painter().set(slot, Shape::Vec(quote_ui::shapes(&bars)));
+            #[cfg(test)]
+            {
+                self.quote_bars = bars;
+            }
         }
         // the copy button of the code boxes (EDIT-090) and the key that copies the block at the cursor (EDIT-092)
         if std::mem::take(&mut self.fold.copy_code) {

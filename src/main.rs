@@ -166,6 +166,9 @@ mod property_test_support;
 mod query_block;
 #[cfg(test)]
 mod query_block_ui_tests;
+mod quote_levels;
+#[cfg(test)]
+mod quote_levels_ui_tests;
 mod reader;
 mod reader_find;
 #[cfg(test)]
