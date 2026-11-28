@@ -46,7 +46,7 @@ Folds are remembered per note, also after you quit and start Shale again (in the
 
 ## Quotes
 
-A line that starts with `>` is a quote. A quote inside a quote, written `> >` (or `>>`), is a **second level**, and so on. Every level has **its own bar**, in its own colour and width (the colours come from your theme and are checked to read on its background, light or dark), so you see which reply answers which. Plain one-level quotes look as before. In the editor the bars are drawn at the left of the text while the Markdown preview is on, and in the [[Reading view]] the text is indented by the level.
+A line that starts with `>` is a quote. A quote inside a quote, written `> >` (or `>>`), is a **second level**, and so on. Every level has **its own bar**, in its own colour and width (the colours come from your theme and are checked to read on its background, light or dark), so you see which reply answers which. Plain one-level quotes look as before. In the editor the bars are drawn between the line numbers and the text while the Markdown preview is on, and in the [[Reading view]] the text is indented by the level.
 
 ![[quotes-reading.png]]
 

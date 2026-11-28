@@ -2194,12 +2194,15 @@ impl NoteEditor {
         let caption_h = crate::caption::height(base_size);
         // line numbers (EDIT-018): a gutter wide enough for the last number, left of the text
         let number_font = egui::FontId::monospace((base_size * 0.8).round());
-        let gutter = if self.line_numbers {
+        let numbers_w = if self.line_numbers {
             let digits = (text.matches('\n').count() + 1).to_string().len().max(2);
             ui.painter().layout_no_wrap("0".repeat(digits), number_font.clone(), theme::palette().faint).size().x + GUTTER_GAP
         } else {
             0.0
         };
+        // the room for the bars of the quote levels, between the numbers and the text (ZAM-020)
+        let quote_room = if self.live_preview { quote_ui::room(text) } else { 0.0 };
+        let gutter = numbers_w + quote_room;
         // the widest a shown embed can be (where the text can go)
         let max_w = (ui.available_width() - gutter - 8.0).max(80.0);
         self.column = Some(max_w);
@@ -2740,7 +2743,7 @@ impl NoteEditor {
             action = Some(EditorAction::OpenLink { target: crate::query_block::target_of(&note), heading: None, new_tab });
         }
         self.embeds.show_full(self.id, ui.ctx(), &self.media, rel);
-        if gutter > 0.0 {
+        if self.line_numbers {
             let now_text = &output.galley.job.text;
             let cursor_line = output.cursor_range.filter(|_| resp.has_focus()).map(|r| {
                 let b = markdown::char_to_byte(now_text, r.primary.index.0);
@@ -2761,7 +2764,7 @@ impl NoteEditor {
                     NumberAt::Baseline(y) => y - ascent,
                     NumberAt::Top(y) => y + 3.0,
                 };
-                let x = output.galley_pos.x - GUTTER_GAP - g.size().x;
+                let x = output.galley_pos.x - quote_room - GUTTER_GAP - g.size().x;
                 painter.galley(Pos2::new(x, output.galley_pos.y + y), g, colour);
             }
         }

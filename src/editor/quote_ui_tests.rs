@@ -13,15 +13,22 @@ const NESTED: &str = "Intro\n\n> one\n> > two\n> > > three\n\nEnd\n";
 
 /// The bars the editor drew in the last frame for `text`, with the preview on or off.
 fn bars_of(tag: &str, text: &str, preview: bool) -> Vec<Bar> {
+    bars_and_numbers(tag, text, preview).0
+}
+
+/// The bars of the last frame, and where the line numbers were painted (their text and left edge).
+fn bars_and_numbers(tag: &str, text: &str, preview: bool) -> (Vec<Bar>, Vec<(usize, f32)>) {
     let dir = test_dir::TestDir::new(&format!("quote-bars-{tag}"));
     std::fs::write(dir.join(NOTE), text).unwrap();
     let mut app = ShaleApp::build(Options { screenshot: None, vault: Some(dir.to_path_buf()), view: None, keys: None }, false);
     app.cfg.cursor_blink = false;
     app.cfg.live_preview = preview;
+    app.cfg.line_numbers = true;
     app.open(Path::new(NOTE), false);
     let mut hl = Headless::new();
     hl.frames(&mut app, 6);
-    app.tabbar.tabs[app.tabbar.active].editor.quote_bars.clone()
+    let numbers = hl.text.iter().filter_map(|(t, p)| t.parse::<usize>().ok().map(|n| (n, p.x))).collect();
+    (app.tabbar.tabs[app.tabbar.active].editor.quote_bars.clone(), numbers)
 }
 
 // spec: ZAM-020
@@ -32,8 +39,8 @@ fn zam_020_the_preview_draws_one_bar_per_level_each_in_its_own_colour_and_width(
     assert_eq!((on(2).len(), on(3).len(), on(4).len()), (1, 2, 3), "{bars:?}");
     assert_eq!(bars.len(), 6, "no bar on the other lines: {bars:?}");
     let three = on(4);
-    // level 1 is the nearest to the text, each next one is further out
-    assert!(three.windows(2).all(|w| w[0].rect.min.x > w[1].rect.min.x && w[0].level + 1 == w[1].level), "{three:?}");
+    // level 1 is at the far left, each next one to the right of it, with a gap between the bars (as in the reading view)
+    assert!(three.windows(2).all(|w| w[0].rect.max.x + 2.0 < w[1].rect.min.x && w[0].level + 1 == w[1].level), "{three:?}");
     let p = crate::theme::palette();
     for b in &three {
         assert_eq!(b.colour, bar_colour(&p, b.level));
@@ -57,4 +64,17 @@ fn zam_020_a_plain_quote_has_one_bar_and_code_callouts_and_the_raw_text_have_non
     assert_eq!(bars.iter().map(|b| b.line).collect::<Vec<_>>(), vec![7], "only the plain quote: {bars:?}");
     // the editor without the preview shows the text as it is
     assert!(bars_of("raw", NESTED, false).is_empty());
+}
+
+// spec: ZAM-020
+#[test]
+fn zam_020_the_bars_do_not_touch_the_line_numbers_and_the_text_stays_right_of_them() {
+    let (bars, numbers) = bars_and_numbers("gutter", NESTED, true);
+    assert!(numbers.len() >= 7, "the gutter is on: {numbers:?}");
+    let left = bars.iter().map(|b| b.rect.min.x).fold(f32::MAX, f32::min);
+    // a number is two digits wide at most here (about 8 points each) and ends before the bars begin
+    assert!(numbers.iter().all(|(_, x)| x + 16.0 + 2.0 <= left), "numbers {numbers:?} and the first bar at {left}");
+    // a note without quotes has no room set aside: its text sits where it did
+    let (plain, _) = bars_and_numbers("gutter-plain", "Intro\n\nEnd\n", true);
+    assert!(plain.is_empty());
 }
