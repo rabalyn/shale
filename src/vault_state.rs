@@ -340,7 +340,8 @@ impl VaultSettings {
     /// The folder where a new contact note is made: the first own book (a Zammad book is never
     /// written by an import, PPL-003); the old setting when no book is own.
     pub fn new_contact_folder(&self) -> String {
-        self.books().into_iter().find(|b| b.kind == BookKind::Own).map_or_else(|| self.people_dir.clone(), |b| b.folder)
+        let trim = |f: &str| f.trim().trim_matches('/').to_string();
+        self.books().iter().filter(|b| b.kind == BookKind::Own).map(|b| trim(&b.folder)).find(|f| !f.is_empty()).unwrap_or_else(|| trim(&self.people_dir))
     }
 
     /// Make `people_dir` equal to the first own book, so that a Shale that knows no list reads the
@@ -747,7 +748,9 @@ impl VaultData {
         let s = load::<VaultSettings>(&Self::settings_path(root));
         let t = load::<VaultState>(&Self::state_path(root));
         let problems = s.problem.iter().chain(t.problem.iter()).cloned().collect();
-        let d = VaultData { root: root.to_path_buf(), settings: s.value, state: t.value, settings_writable: s.writable, state_writable: t.writable, settings_existed: s.existed, state_existed: t.existed };
+        let mut settings = s.value;
+        settings.sync_people_dir();
+        let d = VaultData { root: root.to_path_buf(), settings, state: t.value, settings_writable: s.writable, state_writable: t.writable, settings_existed: s.existed, state_existed: t.existed };
         (d, problems)
     }
 
@@ -758,6 +761,7 @@ impl VaultData {
         }
         let s = load::<VaultSettings>(&Self::settings_path(&self.root));
         self.settings = s.value;
+        self.settings.sync_people_dir();
         self.settings_writable = s.writable;
         self.settings_existed = s.existed;
         s.problem
@@ -859,11 +863,11 @@ mod tests {
         assert_eq!(new.books().len(), 4);
         assert_eq!(new.books()[0].kind, BookKind::Zammad);
         assert_eq!(new.books()[1].kind, BookKind::Own, "no kind: own");
-        assert_eq!(new.new_contact_folder(), " Kontakte ", "the first own book, never a Zammad one");
+        assert_eq!(new.new_contact_folder(), "Kontakte", "the first own book, never a Zammad one");
         assert_eq!(new.book_folders(), vec!["Zammad-Kontakte".to_string(), "Kontakte".to_string()], "trimmed, no empty one, no repeat");
         let mut new = new;
         new.sync_people_dir();
-        assert_eq!(new.people_dir, " Kontakte ");
+        assert_eq!(new.people_dir, "Kontakte");
         let back: VaultSettings = serde_json::from_str(&serde_json::to_string(&new).unwrap()).unwrap();
         assert_eq!(back.address_books, new.address_books, "the list round-trips");
         // only Zammad books: the old setting stays the place for a new note
@@ -1150,6 +1154,25 @@ mod tests {
         d.settings.people_dir = "x".into();
         d.save().unwrap();
         assert_eq!(std::fs::read(root.join(".shale").join(&kept[0])).unwrap(), b"{ \"sync\": [oops");
+    }
+
+    // spec: PPL-001, ZAM-060
+    #[test]
+    fn ppl_001_a_loaded_list_wins_over_an_old_people_dir_in_memory_and_the_file_is_left_alone() {
+        let d = test_dir::TestDir::new("books-load");
+        let p = VaultData::settings_path(&d);
+        let text = br#"{"version": 1, "people_dir": "Old", "address_books": [{"name": "Z", "folder": "Zammad-Kontakte", "kind": "zammad"}, {"name": "Mine", "folder": " Kontakte/ "}]}"#;
+        std::fs::create_dir_all(p.parent().unwrap()).unwrap();
+        crate::fsutil::write_atomic(&p, text).unwrap();
+        let (mut data, _) = VaultData::load(&d);
+        assert_eq!(data.settings.people_dir, "Kontakte");
+        assert_eq!(std::fs::read(&p).unwrap(), text, "loading does not rewrite the file");
+        // a list that git sync brings later is taken the same way
+        let newer = br#"{"version": 1, "people_dir": "Old", "address_books": [{"name": "Mine", "folder": "Leute"}]}"#;
+        crate::fsutil::write_atomic(&p, newer).unwrap();
+        data.reload_settings();
+        assert_eq!(data.settings.people_dir, "Leute");
+        assert_eq!(std::fs::read(&p).unwrap(), newer);
     }
 
     // spec: CFG-006
