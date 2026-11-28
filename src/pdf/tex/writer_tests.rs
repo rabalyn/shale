@@ -178,6 +178,17 @@ fn fenced_code_has_the_colours_of_its_kinds_and_stays_plain_without_a_language()
     assert_eq!(b.matches("\\textcolor").count(), b.split("\\begin{shalecode}").nth(1).unwrap().matches("\\textcolor").count(), "the block without a language has none: {b}");
 }
 
+// spec: EDIT-189
+#[test]
+fn edit_189_a_long_fence_is_one_shalecode_block_in_latex() {
+    let t = doc("## S\n````\n```\ninner line\n```\nlast line\n````\n\noutside text\n", "pub");
+    let b = body_of(&t);
+    assert_eq!(b.matches("\\begin{shalecode}").count(), 1, "{b}");
+    let code = b.split("\\begin{shalecode}").nth(1).unwrap().split("\\end{shalecode}").next().unwrap();
+    assert!(code.contains("inner\\ line") && code.contains("last\\ line"), "{b}");
+    assert!(!code.contains("outside text") && b.contains("outside text"), "{b}");
+}
+
 // spec: TEX-008, TEX-015
 #[test]
 fn a_table_has_booktabs_rules_a_bold_header_and_the_alignment_of_its_columns() {
@@ -627,6 +638,18 @@ fn a_footnote_reference_is_the_definitions_text_and_the_definition_is_not_writte
     assert!(b.contains("After."), "{b}");
 }
 
+// spec: EDIT-167, TEX-029
+#[test]
+fn edit_167_an_inline_footnote_is_a_latex_footnote() {
+    let b = body_of(&doc("Claim^[The *source* [here](https://example.com)] and[^1] and `^[code]`.\n\n[^1]: Named\n", "pub")).to_string();
+    let inline = b.find("\\footnote{The \\textit{source}").unwrap_or_else(|| panic!("{b}"));
+    let named = b.find("\\footnote{Named}").unwrap_or_else(|| panic!("{b}"));
+    assert!(inline < named, "in the order of the text: {b}");
+    assert_eq!(b.matches("\\footnote{").count(), 2, "{b}");
+    assert!(!b.contains("shale-inline"), "{b}");
+    assert!(b.contains("\\textasciicircum{}[code]"), "in code it is text: {b}");
+}
+
 // spec: TEX-029
 #[test]
 fn a_footnote_in_a_table_cell_is_a_mark_and_its_text_comes_after_the_table() {
@@ -956,6 +979,68 @@ fn tex_042_a_quote_has_the_bar_and_a_note_with_print_properties_the_plain_indent
     assert!(body_of(&paper.tex).contains("\\begin{quote}\nquoted\n\\end{quote}"), "{}", paper.tex);
 }
 
+// spec: LINK-019
+#[test]
+fn link_019_the_latex_export_writes_out_an_embedded_note_and_the_block_ids_of_the_host_keep_their_places() {
+    let host = "## S\n\n![[Other#Part B]]\n\nTarget paragraph ^tp\n\nSee [[Plan#^tp]].\n";
+    let other = "# Top\n\n## Part B\nbeta line one\n\nbeta two\n";
+    let t = doc_with(host, "pub", &ExportOptions::for_note(), &[("author", "Ada")], &[("Other.md", other.as_bytes())]).unwrap().tex;
+    let b = body_of(&t);
+    assert!(b.contains("beta line one") && b.contains("beta two") && !b.contains("![["), "{b}");
+    // the anchor is where the paragraph is, after the lines the embed added
+    let (two, anchor, para) = (b.find("beta two").unwrap(), b.find("\\shaleanchor{shale-b-tp}").unwrap_or_else(|| panic!("{b}")), b.find("Target paragraph").unwrap());
+    assert!(two < anchor && anchor < para, "{b}");
+}
+
+// spec: TEX-068
+#[test]
+fn tex_068_a_callout_is_a_box_of_the_style_of_its_type_with_its_title_and_a_nested_one_a_box_in_it() {
+    let t = doc("## S\n> [!warning]- Mind *this* & that\n> Careful body.\n>\n> > [!tip]\n> > Inner text.\n\nAfter\n", "pub");
+    let b = body_of(&t);
+    assert!(b.contains("\\begin{shalecallwarning}{Mind \\textit{this} \\& that}\nCareful body.\n\n\\begin{shalecalltip}"), "{b}");
+    assert!(b.contains("\\begin{shalecalltip}{Tip}\nInner text.\n\n\\end{shalecalltip}\n\n\\end{shalecallwarning}\n\nAfter"), "{b}");
+    assert!(!b.contains("[!") && !b.contains("shalequote"), "no marker and no quote: {b}");
+    // a style for every type, once, in the preamble, with the print palette and the icon as a TikZ path
+    for kind in crate::callout::Kind::BUILTIN {
+        let n = super::callout::name(kind);
+        assert_eq!(t.matches(&format!("\\newtcolorbox{{shalecall{n}}}[1]{{enhanced,breakable,")).count(), 1, "{n}");
+        assert_eq!(t.matches(&format!("\\newcommand{{\\shalecallicon{n}}}")).count(), 1, "{n}");
+        let c = crate::callout::palette::print(kind);
+        assert!(t.contains(&format!("\\definecolor{{shalecallbar{n}}}{{RGB}}{{{},{},{}}}", c.bar.r(), c.bar.g(), c.bar.b())), "{n}");
+    }
+    assert!(t.contains("\\draw[color=shalecallbarwarning] (12,3) -- (22,20) -- (2,20) -- cycle"), "the warning triangle: {t}");
+    assert!(t.contains(".. controls (3,7.03) and (7.03,3) .. (12,3)"), "a curve of the circle: {t}");
+}
+
+// spec: EDIT-186
+#[test]
+fn edit_186_a_web_image_of_the_cache_is_a_picture_file_with_the_box_ticked_and_a_failed_one_a_link_and_a_warning() {
+    let cache = TestDir::new("writer-web-cache");
+    let (hit, miss) = ("https://example.invalid/hit.png", "https://example.invalid/miss.png");
+    crate::web_images::testing::set_job_dir(&cache);
+    crate::web_images::testing::cache_picture(&cache, hit);
+    let note = format!("## S\n\n![Sea]({hit})\n\n![Gone]({miss})\n\nA line with ![Sea]({hit}) in it.\n");
+    let tex_of = |web_images: bool| doc_with(&note, "pub", &ExportOptions { web_images, ..ExportOptions::for_note() }, &[("author", "Ada")], &[]).unwrap_or_else(|e| panic!("{e}"));
+    let on = tex_of(true);
+    let b = body_of(&on.tex);
+    assert!(b.contains("\\includegraphics") && b.matches("picture-1.png").count() == 2, "the picture is one file, used alone and in the line: {b}");
+    assert_eq!(on.files.len(), 1, "one file for the one address");
+    assert!(b.contains("\\href{https://example.invalid/miss.png}{Gone}"), "the failed image is a link with its alt text: {b}");
+    assert_eq!(on.warnings.iter().filter(|w| w.contains(miss)).count(), 1, "{:?}", on.warnings);
+    // not ticked: no picture, no file, no warning of this kind
+    let off = tex_of(false);
+    assert!(!off.tex.contains("\\includegraphics") && off.files.is_empty() && !off.warnings.iter().any(|w| w.contains("could not be included")), "{:?}", off.warnings);
+}
+
+// spec: TEX-068
+#[test]
+fn tex_068_the_name_of_the_type_is_the_title_without_one_in_german() {
+    let t = doc("---\nlanguage: de\n---\n## S\n> [!danger]\n> Body\n\n> [!caution]+\n> Open\n", "pub");
+    let b = body_of(&t);
+    assert!(b.contains("\\begin{shalecalldanger}{Gefahr}") && b.contains("\\begin{shalecallwarning}{Warnung}"), "{b}");
+    assert_eq!(super::callout::env(crate::callout::Kind::Quote), "shalecallquote");
+}
+
 // ---------------------------------------------------------------- fonts (TEX-054 to TEX-059, #658)
 
 use super::fonts::FontInput;
@@ -1257,4 +1342,25 @@ fn tex_067_a_comment_is_not_in_the_tex_but_a_percent_sign_in_code_is() {
     for kept in ["Visible", "kept", "CODESPAN", "CODEFENCE", "UNCLOSED"] {
         assert!(b.contains(kept), "{kept} is not in the TeX: {b}");
     }
+}
+
+// spec: LINK-009
+#[test]
+fn link_009_a_link_to_a_block_of_the_note_is_a_hyperlink_to_an_anchor_where_the_block_starts() {
+    let note = "## S\n\nFirst line\nsecond line ^para1\n\n- item a\n- item b ^it2\n\nSee [[#^para1]], [[Plan#^IT2|the item]], [[#^nope]] and ^notanid.\n";
+    let tex = doc_with(note, "pub", &ExportOptions::for_note(), &[("author", "A")], &[]).unwrap().tex;
+    assert!(!tex.contains("^para1") && !tex.contains("^it2"), "the markers are not printed: {tex}");
+    assert!(tex.contains("\\shaleanchor{shale-b-para1}\nFirst line"), "the anchor is where the paragraph starts: {tex}");
+    assert!(tex.contains("\\shaleanchor{shale-b-it2}\n\\begin{itemize}"), "an item has it in front of its list: {tex}");
+    assert!(tex.contains("\\hyperlink{shale-b-para1}{") && tex.contains("\\hyperlink{shale-b-it2}{"), "{tex}");
+    assert!(!tex.contains("shale-b-nope"), "a block that is not there is no link: {tex}");
+}
+
+// spec: EDIT-177, TEX-029
+#[test]
+fn edit_177_an_align_environment_is_written_as_aligned_with_its_tag_and_no_nonumber() {
+    let b = body_of(&doc("$$\n\\begin{align*}\na &= b \\tag{1} \\\\\nc &= d \\nonumber\n\\end{align*}\n$$\n\nInline $\\begin{gather}x\\end{gather}$ too.\n", "pub")).to_string();
+    assert!(b.contains("\\begin{aligned}") && b.contains("\\end{aligned}"), "{b}");
+    assert!(!b.contains("align*") && !b.contains("gather") && !b.contains("\\nonumber") && !b.contains("\\tag"), "{b}");
+    assert!(b.contains("\\qquad\\text{(1)}"), "{b}");
 }

@@ -1,8 +1,8 @@
 # ADR-0036: A companion browser extension saves web pages into the vault
 
-- **Status**: Proposed
+- **Status**: Accepted (owner, 2026-11-26)
 - **Date**: 2026-11-19 (revived and brought up to date with `main` 2026-11-23; numbered 0036 because 0023 was taken meanwhile)
-- **Specs**: CLIP-001…CLIP-070 ([`docs/spec/web-clipper.md`](../spec/web-clipper.md)), CFG-001, CFG-002, CFG-075, VAULT-018, VAULT-029, NET-016, JOB-003, IMP-003, IMP-004, SEC-001
+- **Specs**: CLIP-001…CLIP-075 ([`docs/spec/web-clipper.md`](../spec/web-clipper.md)), CFG-001, CFG-002, CFG-075, VAULT-018, VAULT-029, NET-016, JOB-003, IMP-003, IMP-004, SEC-001
 - **Issues**: #427; split into #612, #613, #614, #615, #616, #617, #618, #619, #620, #621
 
 ## Context
@@ -76,13 +76,27 @@ Requirements, from the owner:
     the quarantine and the clip target live in the data and config folders, never in a vault, so a
     synced vault carries only the notes and images a clip made (NET-016's rule). The import of clips
     is one task of the busy registry ("Importing saved web pages…", not cancellable, JOB-003),
-    runs on a worker, writes at once with no Import dialog (the clip is the person's gesture in the
-    browser) and reuses the Import code for names, media folder, atomic writes and snapshot. A
-    clip whose target vault is gone stays in the spool and waits; only a hostile or broken file is
+    runs on a worker, writes at once or through the Import dialog by the setting "Show the Import dialog" (on by default, CLIP-009, CLIP-071 to CLIP-073) and reuses the Import code for names, media folder, atomic writes and snapshot. A
+    clip whose target vault is gone stays in the spool and waits, and the target is kept and shown as missing (CLIP-057); only a hostile or broken file is
     quarantined. The user guide documents it (CLIP-069).
 12. **Known limits** are written down, not hidden: cross-origin iframes, canvas, closed shadow
     roots, Flatpak browsers (other Snap browsers are not tested), and a custom PIN pad that shows digits as plain text in a
     `<span>`, which is saved like any visible text (CLIP-070).
+
+## Owner answers (2026-11-26)
+
+The three open questions of the proposal are answered (comment on #427), and the ADR is accepted:
+
+1. **Import dialog (CLIP-009).** Not "always write at once": a web clipper setting in Shale,
+   **Show the Import dialog**, on by default, kept **per vault** in its `.shale/settings.json`
+   (CLIP-071). The first clip that arrives for a vault asks which default the person wants for it. The extension has two actions: **Save to vault** (the default action,
+   it follows the setting) and **Save to Shale with Import dialog** (always opens it), carried in
+   the clip's `action` field (CLIP-072). Why: in the dialog the person can change the save
+   location, the tags and the file name by hand (CLIP-073). Cancelling the dialog discards the clip
+   with a notice.
+2. **A forgotten clip vault** is kept as the clip target and shown as missing, not reset
+   (CLIP-057, CLIP-012, CLIP-060).
+3. **A fixed extension ID before the store listings** is fine, no blocker (CLIP-013, #616).
 
 ## Alternatives considered
 

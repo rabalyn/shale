@@ -1,0 +1,541 @@
+//! `export site`, `publish site` and `export pdf` (CLI-021): thin readers of the invocation around the
+//! cores of `site_export/cli.rs` and `pdf/`.
+
+use super::export_tex;
+use super::{Ctx, Failure, LineSink, Outcome};
+use crate::cli::exit::Exit;
+use crate::cli::parse::Invocation;
+use crate::pdf::export::ExportOptions;
+use crate::pdf::export_dialog::TYPST_TEMPLATES;
+use crate::pdf::note_export::{self, What, Work};
+use crate::site_export::cli::{self as site, Args, PublishArgs};
+use serde_json::json;
+use std::path::Path;
+
+/// `export site <out> [--dry-run] [--web-images]` (SITE-009, SITE-011, EDIT-186, CLI-036).
+pub fn site(inv: &Invocation, ctx: &Ctx) -> Result<Outcome, Failure> {
+    let vault = ctx.vault(None)?;
+    let args = Args { vault, out: ctx.path(inv.arg(0).unwrap_or_default()), dry_run: ctx.global.dry_run };
+    let mut text = Vec::new();
+    let mut sink = LineSink::new(ctx.say);
+    let counts = site::export(&args, &ctx.env.config.media_libraries, inv.flag("web-images"), &mut text, &mut sink)?;
+    let data = json!({ "notes": counts.notes, "media": counts.media, "links": counts.links, "plainLinks": counts.plain, "out": args.out });
+    Ok(Outcome { warnings: sink.warnings, ..Outcome::new(String::from_utf8_lossy(&text).trim_end(), data) })
+}
+
+/// `publish site [--take-over]` (SITE-066).
+pub fn publish(inv: &Invocation, ctx: &Ctx) -> Result<Outcome, Failure> {
+    let vault = ctx.vault(None)?;
+    let args = PublishArgs { vault, take_over: inv.flag("take-over") };
+    let mut text = Vec::new();
+    let mut sink = LineSink::new(ctx.say);
+    site::publish(&args, &ctx.env.git, &ctx.env.config.media_libraries, &ctx.env.base, &mut text, &mut sink)?;
+    let text = String::from_utf8_lossy(&text).trim_end().to_string();
+    let data = json!({ "summary": text.lines().last().unwrap_or_default() });
+    Ok(Outcome { warnings: sink.warnings, ..Outcome::new(text, data) })
+}
+
+/// The engine of `export pdf` (CLI-037): the engines of the PDF dialog.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+enum Engine {
+    Builtin,
+    Latex,
+    Typst,
+}
+
+fn engine_of(inv: &Invocation) -> Result<Engine, Failure> {
+    match inv.value("engine").unwrap_or("builtin") {
+        "builtin" => Ok(Engine::Builtin),
+        "latex" => Ok(Engine::Latex),
+        "typst" => Ok(Engine::Typst),
+        other => Err(Failure::usage(format!("--engine takes builtin, latex or typst, not {other}"))),
+    }
+}
+
+/// The Typst template `--template` names: an id (`thesis`, `pub`, `beamer`) or the dialog's label (Thesis, Article, Slides); the dialog's
+/// first one without `--template`.
+fn typst_template(name: Option<&str>) -> Result<&'static str, Failure> {
+    let Some(name) = name.map(str::trim) else { return Ok(TYPST_TEMPLATES[0].0) };
+    TYPST_TEMPLATES
+        .iter()
+        .find(|(id, label)| id.eq_ignore_ascii_case(name) || label.eq_ignore_ascii_case(name))
+        .map(|(id, _)| *id)
+        .ok_or_else(|| Failure::usage(format!("There is no Typst template {name}: {}", TYPST_TEMPLATES.iter().map(|(id, label)| format!("{id} ({label})")).collect::<Vec<_>>().join(", "))))
+}
+
+/// `export pdf <note|folder> -o <file> [--engine builtin|latex|typst] [--template <name>]` (BOOK-011, PDF-001, CLI-037): a note, or a
+/// folder as one book.
+pub fn pdf(inv: &Invocation, ctx: &Ctx) -> Result<Outcome, Failure> {
+    let file = inv.value("out").unwrap_or_default();
+    if !file.to_lowercase().ends_with(".pdf") {
+        return Err(Failure::usage(format!("export pdf needs a file name ending in .pdf, not {file}")));
+    }
+    let engine = engine_of(inv)?;
+    let template = inv.value("template");
+    if engine == Engine::Builtin && template.is_some() {
+        return Err(Failure::usage("--template needs --engine latex or --engine typst"));
+    }
+    let source = inv.arg(0).unwrap_or_default();
+    let (file, from) = (ctx.path(file), ctx.path(source));
+    if !from.exists() {
+        return Err(Failure::failed(format!("{} is not a folder or a note", from.display())));
+    }
+    let typst = if engine == Engine::Typst { Some(typst_template(template)?) } else { None };
+    // slides take a single note (TYP-005)
+    if typst == Some("beamer") && from.is_dir() {
+        return Err(Failure::usage(format!("--template beamer (Slides) takes a note, not a folder: {}", crate::pdf::export_dialog::TYPST_SLIDES_ONE_NOTE)));
+    }
+    if typst.is_some() && !cfg!(feature = "typst") {
+        return Err(Failure::failed("This build of Shale has no Typst engine: use --engine builtin or latex"));
+    }
+    let root = ctx.vault(Some(source))?;
+    let rel = from.strip_prefix(&root).unwrap_or(Path::new("")).to_path_buf();
+    let web_images = inv.flag("web-images");
+    let (kind, warnings) = if from.is_dir() {
+        if engine == Engine::Latex {
+            let made = export_tex::export(ctx, &root, &rel, None, web_images, template)?;
+            crate::pdf::book_export::write_file(&file, &made.pdf)?;
+            ("folder", made.warnings)
+        } else {
+            ("folder", crate::pdf::book_export::export_folder(&root, &rel, &file, web_images, typst)?)
+        }
+    } else if from.is_file() && from.extension().is_some_and(|e| e.eq_ignore_ascii_case("md")) {
+        let text = crate::fsutil::read_to_string(&from).map_err(|e| Failure::failed(format!("could not read {}: {e}", from.display())))?;
+        if engine == Engine::Latex {
+            let made = export_tex::export(ctx, &root, &rel, Some(&text), web_images, template)?;
+            crate::pdf::book_export::write_file(&file, &made.pdf)?;
+            ("note", made.warnings)
+        } else {
+            let name = from.file_stem().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
+            let work = Work { root, rel, name, opts: ExportOptions { web_images, typst, ..ExportOptions::for_note() }, what: What::Note(text) };
+            let made = note_export::make(&work, &ctx.cancel)?;
+            crate::pdf::book_export::write_file(&file, &made.bytes)?;
+            ("note", made.warnings)
+        }
+    } else {
+        return Err(Failure::failed(format!("{} is not a folder or a note (.md)", from.display())));
+    };
+    if ctx.cancel.is_cancelled() {
+        return Err(Failure::new(Exit::Interrupted, "interrupted"));
+    }
+    let engine = match engine {
+        Engine::Builtin => "builtin",
+        Engine::Latex => "latex",
+        Engine::Typst => "typst",
+    };
+    Ok(Outcome { warnings, ..Outcome::new(format!("Wrote {}.", file.display()), json!({ "file": file, "source": kind, "engine": engine })) })
+}
+
+/// `export docx <note> -o <file>` (CLI-031, DOCX-001, DOCX-002): the Word file of a note as the export dialog makes it, from the
+/// text on disk; the table of contents, the numbered headings and the original Word file as the template are what the dialog starts
+/// with. Needs pandoc (exit 1 without). `--web-images` is the dialog's box "Include images from the web" (EDIT-186).
+pub fn docx(inv: &Invocation, ctx: &Ctx) -> Result<Outcome, Failure> {
+    let file = inv.value("out").unwrap_or_default();
+    if !file.to_lowercase().ends_with(".docx") {
+        return Err(Failure::usage(format!("export docx needs a file name ending in .docx, not {file}")));
+    }
+    let source = inv.arg(0).unwrap_or_default();
+    let (file, from) = (ctx.path(file), ctx.path(source));
+    if !from.is_file() || !from.extension().is_some_and(|e| e.eq_ignore_ascii_case("md")) {
+        return Err(Failure::failed(format!("{} is not a note (.md)", from.display())));
+    }
+    let root = ctx.vault(Some(source))?;
+    let rel = from.strip_prefix(&root).map_err(|_| Failure::failed(format!("{} is not in the vault {}", from.display(), root.display())))?.to_path_buf();
+    let pandoc = crate::import::docx::locate(&ctx.env.config.pandoc_path).ok_or_else(|| Failure::failed(format!("{}. Word files are made by pandoc.", crate::import::docx::MISSING)))?;
+    let text = crate::fsutil::read_to_string(&from).map_err(|e| Failure::failed(format!("could not read {}: {e}", from.display())))?;
+    let mut vault = crate::vault::Vault::open(&root).map_err(|e| Failure::failed(format!("could not open {}: {e}", root.display())))?;
+    vault.set_libraries(&ctx.env.config.media_libraries);
+    let original = crate::docx_export::original_of(&vault, &rel, &text);
+    let opts = ExportOptions { numbered_headings: ctx.env.config.numbered_headings, ..ExportOptions::for_note() }.with_note_properties(&text);
+    let mut job = crate::docx_export::Job::new(pandoc, &vault, &rel, &text, original.as_deref(), opts.toc, opts.toc_break);
+    job.web_images = inv.flag("web-images");
+    (ctx.say)(&format!("writing {}", file.display()));
+    let bytes = crate::docx_export::export(&job, &ctx.cancel.flag()).map_err(|e| if ctx.cancel.is_cancelled() { Failure::new(Exit::Interrupted, "interrupted") } else { Failure::failed(e) })?;
+    crate::pdf::book_export::write_file(&file, &bytes)?;
+    let mut warnings = job.warnings.clone();
+    warnings.extend(job.web_warnings.lock().unwrap_or_else(|e| e.into_inner()).iter().cloned());
+    Ok(Outcome { warnings, ..Outcome::new(format!("Wrote {}.", file.display()), json!({ "file": file, "source": "note" })) })
+}
+
+#[cfg(test)]
+mod tests {
+    use crate::actions::test_support::{cli, env};
+
+    fn vault(tag: &str) -> test_dir::TestDir {
+        let d = test_dir::TestDir::new(tag);
+        std::fs::create_dir_all(d.join("v/.shale")).unwrap();
+        std::fs::write(d.join("v/.shale/settings.json"), r#"{"version": 1, "publish": {"enabled": true, "all_notes": true}}"#).unwrap();
+        std::fs::create_dir_all(d.join("v/Sub")).unwrap();
+        std::fs::write(d.join("v/A.md"), "see [[B]] and ![[@Nowhere/x.png]]\n").unwrap();
+        std::fs::write(d.join("v/B.md"), "b\n").unwrap();
+        std::fs::write(d.join("v/Sub/C.md"), "# C\n\nText.\n").unwrap();
+        d
+    }
+
+    // spec: CLI-021, SITE-009, SITE-015
+    #[test]
+    fn cli_021_export_site_reads_its_paths_from_the_current_folder_and_has_a_dry_run_and_json() {
+        let d = vault("cli-export-site");
+        let world = || {
+            let mut e = env(&d);
+            e.cwd = d.join("v");
+            e
+        };
+        // the vault is the current folder; a relative output folder is next to it
+        let (code, out, err) = cli(&["export", "site", "../site", "--dry-run", "--json"], world());
+        assert_eq!(code, 0, "{err}");
+        assert!(err.contains("shale: warning: A.md: @Nowhere/x.png is not published"), "warnings are on stderr too: {err}");
+        let doc: serde_json::Value = serde_json::from_str(&out).unwrap();
+        let r = &doc["result"];
+        assert_eq!((&r["action"], &r["dryRun"], &r["outcome"]["notes"], &r["outcome"]["media"]), (&"export.site".into(), &true.into(), &3.into(), &0.into()));
+        assert!(r["warnings"][0].as_str().unwrap().starts_with("A.md: @Nowhere/x.png"), "{r}");
+        assert!(!d.join("site").exists(), "a dry run writes nothing");
+        // -q keeps the warnings off stderr, the result stays
+        let (code, out, err) = cli(&["export", "site", "../site", "-q"], world());
+        assert_eq!((code, err.as_str()), (0, ""));
+        assert!(out.starts_with("Wrote 3 notes"), "{out}");
+        assert!(d.join("site/hugo.toml").is_file());
+        // an output folder inside the vault is refused with the reason
+        let (code, _, err) = cli(&["export", "site", "out"], world());
+        assert_eq!(code, 1);
+        assert!(err.contains("in the vault"), "{err}");
+    }
+
+    // spec: CLI-021, BOOK-011
+    #[test]
+    fn cli_021_export_pdf_takes_a_note_or_a_folder_and_a_pdf_file_name() {
+        let d = vault("cli-export-pdf");
+        let world = || {
+            let mut e = env(&d);
+            e.cwd = d.join("v");
+            e
+        };
+        let (code, out, err) = cli(&["export", "pdf", "Sub/C.md", "-o", "../c.pdf", "--json"], world());
+        assert_eq!(code, 0, "{err}");
+        let doc: serde_json::Value = serde_json::from_str(&out).unwrap();
+        assert_eq!(doc["result"]["outcome"]["source"], "note");
+        assert!(std::fs::read(d.join("c.pdf")).unwrap().starts_with(b"%PDF"));
+        let (code, out, _) = cli(&["export", "pdf", "Sub", "-o", "../book.pdf"], world());
+        assert_eq!(code, 0);
+        assert!(out.starts_with("Wrote ") && out.trim_end().ends_with("book.pdf."), "{out}");
+        assert!(std::fs::read(d.join("book.pdf")).unwrap().starts_with(b"%PDF"));
+        // a name that is no PDF is a usage error, a missing source a failure; nothing is written
+        let (code, _, err) = cli(&["export", "pdf", "Sub", "-o", "../x.txt"], world());
+        assert_eq!(code, 2);
+        assert!(err.contains("ending in .pdf, not ../x.txt"), "{err}");
+        let (code, _, err) = cli(&["export", "pdf", "Missing.md", "-o", "../m.pdf"], world());
+        assert_eq!(code, 1);
+        assert!(err.contains("is not a folder or a note"), "{err}");
+        assert!(!d.join("x.txt").exists() && !d.join("m.pdf").exists());
+    }
+
+    /// A vault whose note has a web image that the cache holds and one that cannot be had.
+    fn web_vault(tag: &str) -> (test_dir::TestDir, &'static str, &'static str) {
+        let (hit, miss) = ("https://example.invalid/hit.png", "https://example.invalid/miss.png");
+        let d = vault(tag);
+        std::fs::write(d.join("v/Web.md"), format!("# Web\n\n![Sea]({hit})\n\n![Gone]({miss})\n")).unwrap();
+        let cache = d.join("web-cache");
+        crate::web_images::testing::set_job_dir(&cache);
+        crate::web_images::testing::cache_picture(&cache, hit);
+        (d, hit, miss)
+    }
+
+    fn at(d: &test_dir::TestDir) -> crate::actions::Env {
+        let mut e = env(d);
+        e.cwd = d.join("v");
+        e
+    }
+
+    // spec: CLI-036, EDIT-186
+    #[test]
+    fn cli_036_export_pdf_prints_web_images_only_with_the_flag_and_a_failed_one_is_a_warning_and_the_export_finishes() {
+        let (d, hit, miss) = web_vault("cli-web-pdf");
+        let (code, out, err) = cli(&["export", "pdf", "Web.md", "-o", "../off.pdf", "--json"], at(&d));
+        assert_eq!(code, 0, "{err}");
+        let off: serde_json::Value = serde_json::from_str(&out).unwrap();
+        assert_eq!(off["result"]["warnings"], serde_json::json!([]), "nothing is fetched without the flag: {off}");
+        let (code, out, err) = cli(&["export", "pdf", "Web.md", "-o", "../on.pdf", "--web-images", "--json"], at(&d));
+        assert_eq!(code, 0, "{err}");
+        let on: serde_json::Value = serde_json::from_str(&out).unwrap();
+        let warnings = on["result"]["warnings"].as_array().unwrap();
+        assert!(warnings.len() == 1 && warnings[0].as_str().unwrap().contains(miss) && !warnings[0].as_str().unwrap().contains(hit), "{on}");
+        assert!(err.contains("shale: warning:") && err.contains(miss), "{err}");
+        let (on, off) = (std::fs::read(d.join("on.pdf")).unwrap(), std::fs::read(d.join("off.pdf")).unwrap());
+        assert!(on.starts_with(b"%PDF") && on.len() > off.len(), "the picture is in the PDF only with the flag: {} {}", on.len(), off.len());
+        std::fs::create_dir_all(d.join("v/Folder")).unwrap();
+        std::fs::write(d.join("v/Folder/W.md"), format!("# W\n\n![Sea]({hit})\n\n![Gone]({miss})\n")).unwrap();
+        // a folder (a book) has the same flag: the picture is in the book, a failed one is one warning
+        let book = |name: &str, flag: bool| {
+            let mut args = vec!["export", "pdf", "Folder", "-o", name, "--json"];
+            if flag {
+                args.push("--web-images");
+            }
+            let (code, out, err) = cli(&args, at(&d));
+            assert_eq!(code, 0, "{err}");
+            serde_json::from_str::<serde_json::Value>(&out).unwrap()
+        };
+        let (book_on, book_off) = (book("../book-on.pdf", true), book("../book-off.pdf", false));
+        let warnings = book_on["result"]["warnings"].as_array().unwrap();
+        assert!(warnings.len() == 1 && warnings[0].as_str().unwrap().contains(miss) && !warnings[0].as_str().unwrap().contains("keeps the links"), "{book_on}");
+        assert_eq!(book_off["result"]["warnings"], serde_json::json!([]), "{book_off}");
+        let (on, off) = (std::fs::read(d.join("book-on.pdf")).unwrap(), std::fs::read(d.join("book-off.pdf")).unwrap());
+        assert!(on.len() > off.len(), "the picture is in the book only with the flag: {} {}", on.len(), off.len());
+    }
+
+    // spec: CLI-036, EDIT-186
+    #[test]
+    fn cli_036_export_site_includes_web_images_with_the_flag_and_without_it_they_stay_links() {
+        let (d, _hit, miss) = web_vault("cli-web-site");
+        let (code, out, err) = cli(&["export", "site", "../off", "--json"], at(&d));
+        assert_eq!(code, 0, "{err}");
+        let doc: serde_json::Value = serde_json::from_str(&out).unwrap();
+        assert!(!doc["result"]["warnings"].as_array().unwrap().iter().any(|w| w.as_str().unwrap().contains("could not be included")), "{doc}");
+        let off_media = doc["result"]["outcome"]["media"].clone();
+        let (code, out, err) = cli(&["export", "site", "../on", "--web-images", "--json"], at(&d));
+        assert_eq!(code, 0, "{err}");
+        let doc: serde_json::Value = serde_json::from_str(&out).unwrap();
+        assert!(doc["result"]["warnings"].as_array().unwrap().iter().any(|w| w.as_str().unwrap().contains(miss)), "{doc}");
+        assert_eq!((doc["result"]["outcome"]["media"].clone(), off_media), (1.into(), 0.into()), "the picture is published with the site only with the flag");
+        // the flag is the same on a dry run, which writes nothing
+        let (code, _, err) = cli(&["export", "site", "../dry", "--web-images", "--dry-run"], at(&d));
+        assert_eq!(code, 0, "{err}");
+        assert!(!d.join("dry").exists());
+    }
+
+    // spec: CLI-031, DOCX-002, CLI-036
+    #[test]
+    fn cli_031_export_docx_writes_the_word_file_of_a_note_with_web_images_only_on_request() {
+        let (d, _hit, miss) = web_vault("cli-docx");
+        let (code, out, err) = cli(&["export", "docx", "Web.md", "-o", "../x.txt"], at(&d));
+        assert_eq!((code, out.as_str()), (2, ""));
+        assert!(err.contains("ending in .docx, not ../x.txt"), "{err}");
+        let (code, _, err) = cli(&["export", "docx", "Sub", "-o", "../s.docx"], at(&d));
+        assert_eq!(code, 1);
+        assert!(err.contains("is not a note"), "{err}");
+        // without pandoc: the reason, and nothing is written
+        let mut gone = at(&d);
+        gone.config.pandoc_path = d.join("no-pandoc").to_string_lossy().into_owned();
+        let (code, _, err) = cli(&["export", "docx", "Web.md", "-o", "../w.docx"], gone);
+        assert_eq!(code, 1);
+        assert!(err.contains("pandoc was not found") && !d.join("w.docx").exists(), "{err}");
+        // with the real pandoc
+        let Some(pandoc) = crate::import::docx::locate("") else {
+            eprintln!("skipping: pandoc is not installed here");
+            return;
+        };
+        let world = || {
+            let mut e = at(&d);
+            e.config.pandoc_path = pandoc.to_string_lossy().into_owned();
+            e
+        };
+        let (code, out, err) = cli(&["export", "docx", "Web.md", "-o", "../off.docx"], world());
+        assert_eq!(code, 0, "{err}");
+        assert!(out.starts_with("Wrote ") && out.trim_end().ends_with("off.docx."), "{out}");
+        let off = std::fs::read(d.join("off.docx")).unwrap();
+        assert!(off.starts_with(b"PK") && !String::from_utf8_lossy(&off).contains("word/media/"), "no picture without the flag");
+        let (code, out, err) = cli(&["export", "docx", "Web.md", "-o", "../on.docx", "--web-images", "--json"], world());
+        assert_eq!(code, 0, "{err}");
+        let doc: serde_json::Value = serde_json::from_str(&out).unwrap();
+        assert!(doc["result"]["warnings"].as_array().unwrap().iter().any(|w| w.as_str().unwrap().contains(miss)), "{doc}");
+        assert!(String::from_utf8_lossy(&std::fs::read(d.join("on.docx")).unwrap()).contains("word/media/"), "the picture is in the file with the flag");
+    }
+
+    fn json(out: &str) -> serde_json::Value {
+        serde_json::from_str(out).unwrap()
+    }
+
+    // spec: CLI-037
+    #[test]
+    fn cli_037_export_pdf_names_its_engine_builtin_is_the_default_and_a_template_needs_another_engine() {
+        let d = vault("cli-engine-builtin");
+        let (code, out, err) = cli(&["export", "pdf", "Sub/C.md", "-o", "../c.pdf", "--json"], at(&d));
+        assert_eq!(code, 0, "{err}");
+        assert_eq!(json(&out)["result"]["outcome"]["engine"], "builtin");
+        let (code, out, err) = cli(&["export", "pdf", "Sub", "-o", "../book.pdf", "--engine", "builtin", "--json"], at(&d));
+        assert_eq!(code, 0, "{err}");
+        assert_eq!(json(&out)["result"]["outcome"]["engine"], "builtin");
+        // an engine that does not exist, and a template of the built-in one, are usage errors; nothing is written
+        let (code, _, err) = cli(&["export", "pdf", "Sub/C.md", "-o", "../x.pdf", "--engine", "word"], at(&d));
+        assert_eq!(code, 2);
+        assert!(err.contains("--engine takes builtin, latex or typst, not word"), "{err}");
+        let (code, _, err) = cli(&["export", "pdf", "Sub/C.md", "-o", "../x.pdf", "--template", "thesis"], at(&d));
+        assert_eq!(code, 2);
+        assert!(err.contains("--template needs --engine latex or --engine typst"), "{err}");
+        assert!(!d.join("x.pdf").exists());
+    }
+
+    // spec: CLI-037
+    #[test]
+    fn cli_037_the_engine_typst_takes_a_folder_as_a_thesis_or_an_article_but_not_as_slides() {
+        let d = vault("cli-engine-typst-folder");
+        let (code, _, err) = cli(&["export", "pdf", "Sub", "-o", "../book.pdf", "--engine", "typst", "--template", "Slides"], at(&d));
+        assert_eq!(code, 2, "{err}");
+        assert!(err.contains("takes a note, not a folder") && err.contains("slides take a single note"), "{err}");
+        assert!(!d.join("book.pdf").exists());
+    }
+
+    // spec: CLI-037, TYP-005, BOOK-028
+    #[cfg(feature = "typst")]
+    #[test]
+    fn cli_037_the_engine_typst_makes_the_book_of_a_folder_with_its_chapters_in_order() {
+        let d = vault("cli-engine-typst-book");
+        std::fs::write(d.join("v/Sub/index.md"), "---\ntitle: The Book\nauthor: Ada\n---\n\nThe folder note.\n").unwrap();
+        std::fs::write(d.join("v/Sub/D.md"), "# D\n\n## Section\n\nMore text.\n").unwrap();
+        for (name, template) in [("default", None), ("pub", Some("pub"))] {
+            let file = format!("../{name}.pdf");
+            let mut args = vec!["export", "pdf", "Sub", "-o", file.as_str(), "--engine", "typst", "--json"];
+            if let Some(t) = template {
+                args.extend(["--template", t]);
+            }
+            let (code, out, err) = cli(&args, at(&d));
+            assert_eq!(code, 0, "{name}: {err}");
+            let outcome = &json(&out)["result"]["outcome"];
+            assert_eq!((outcome["engine"].as_str(), outcome["source"].as_str()), (Some("typst"), Some("folder")));
+            let pdf = std::fs::read(d.join(format!("{name}.pdf"))).unwrap();
+            assert!(pdf.starts_with(b"%PDF") && String::from_utf8_lossy(&pdf).contains("Typst"), "{name}: made by Typst");
+        }
+    }
+
+    // spec: CLI-037, TYP-004
+    #[cfg(feature = "typst")]
+    #[test]
+    fn cli_037_the_engine_typst_makes_the_pdf_of_a_note_with_the_template_of_the_dialog() {
+        let d = vault("cli-engine-typst");
+        std::fs::write(d.join("v/T.md"), "---\ntitle: A Title\nauthor: Ada\n---\n\n# A Title\n\n## First\n\nText.\n").unwrap();
+        let mut sizes = Vec::new();
+        for (name, template) in [("default", None), ("thesis", Some("thesis")), ("pub", Some("pub")), ("slides", Some("Slides"))] {
+            let file = format!("../{name}.pdf");
+            let mut args = vec!["export", "pdf", "T.md", "-o", file.as_str(), "--engine", "typst", "--json"];
+            if let Some(t) = template {
+                args.extend(["--template", t]);
+            }
+            let (code, out, err) = cli(&args, at(&d));
+            assert_eq!(code, 0, "{name}: {err}");
+            assert_eq!(json(&out)["result"]["outcome"]["engine"], "typst");
+            let pdf = std::fs::read(d.join(format!("{name}.pdf"))).unwrap();
+            assert!(pdf.starts_with(b"%PDF"), "{name}");
+            sizes.push(pdf.len());
+        }
+        assert_eq!(sizes[0], sizes[1], "the dialog's first template is the default");
+        assert!(sizes[1] != sizes[3], "the template is the one that was named: {sizes:?}");
+        // a template that does not exist is a usage error that lists the ones there are
+        let (code, _, err) = cli(&["export", "pdf", "T.md", "-o", "../no.pdf", "--engine", "typst", "--template", "fancy"], at(&d));
+        assert_eq!(code, 2);
+        assert!(err.contains("There is no Typst template fancy: thesis (Thesis), pub (Article), beamer (Slides)"), "{err}");
+        assert!(!d.join("no.pdf").exists());
+    }
+
+    // spec: CLI-037, TYP-004
+    #[cfg(not(feature = "typst"))]
+    #[test]
+    fn cli_037_a_build_without_the_feature_typst_says_so_and_ends_with_exit_1() {
+        let d = vault("cli-engine-typst-off");
+        let (code, _, err) = cli(&["export", "pdf", "Sub/C.md", "-o", "../c.pdf", "--engine", "typst"], at(&d));
+        assert_eq!(code, 1);
+        assert!(err.contains("This build of Shale has no Typst engine"), "{err}");
+        assert!(!d.join("c.pdf").exists());
+    }
+
+    /// A TeX that is a folder of fake programs (`lualatex` answers the probe and makes a PDF of the document it was given, which
+    /// it keeps as `tex/main.tex`) and a vault with a set `mine` of two kinds: an article of the class `my` and a book of the
+    /// class `mybook`. Returns the folder of the programs.
+    #[cfg(unix)]
+    fn latex_vault(tag: &str) -> (test_dir::TestDir, std::path::PathBuf) {
+        let d = vault(tag);
+        let bin = d.join("tex/bin");
+        let script = |name: &str, body: &str| crate::test_exec::write_script(&bin.join(name), &format!("#!/bin/sh\n{body}\n"));
+        script(
+            "lualatex",
+            &format!(
+                "case \"$*\" in *SHALE-KERNEL*) echo 'SHALE-KERNEL 2030-01-01'; exit 0;; esac\nfor a; do last=$a; done\nstem=${{last%.tex}}\ncp \"$last\" '{}'\necho '%PDF-1.5 fake' > \"$stem.pdf\"\n: > \"$stem.log\"",
+                d.join("tex/main.tex").display()
+            ),
+        );
+        script("biber", "echo 'biber version: 2.21'");
+        let files: String = crate::pdf::tex::engine::CHECKED.iter().map(|(_, f)| format!("echo /texmf/{f}\n")).collect();
+        script("kpsewhich", &files);
+        let set = d.join("v/templates/tex/mine");
+        std::fs::create_dir_all(set.join("tex")).unwrap();
+        std::fs::create_dir_all(set.join("kinds")).unwrap();
+        std::fs::write(set.join("set.toml"), "name = \"Mine\"\nversion = \"1.0\"\nimported_at = \"2026-11-27\"\n\n[source]\nkind = \"local\"\npath = \"/somewhere/set.zip\"\n").unwrap();
+        std::fs::write(set.join("kinds/article.toml"), "name = \"Article\"\nmapping = \"article\"\nclass = \"my\"\n").unwrap();
+        std::fs::write(set.join("kinds/book.toml"), "name = \"Book\"\nmapping = \"book\"\nclass = \"mybook\"\n").unwrap();
+        (d, bin)
+    }
+
+    /// The world of a command that finds its TeX in `bin`.
+    #[cfg(unix)]
+    fn tex_at(d: &test_dir::TestDir, bin: &std::path::Path) -> crate::actions::Env {
+        let mut e = at(d);
+        e.tex_path = Some(bin.as_os_str().to_os_string());
+        e
+    }
+
+    /// The `\documentclass` line the fake LuaLaTeX was last given.
+    #[cfg(unix)]
+    fn class_made(d: &test_dir::TestDir) -> String {
+        let tex = std::fs::read_to_string(d.join("tex/main.tex")).unwrap();
+        tex.lines().find(|l| l.starts_with("\\documentclass")).unwrap_or_default().to_string()
+    }
+
+    // spec: CLI-037, TEX-004
+    #[cfg(unix)]
+    #[test]
+    fn cli_037_the_engine_latex_compiles_a_note_with_the_set_and_kind_of_the_template_option_or_of_the_note() {
+        let (d, bin) = latex_vault("cli-engine-latex");
+        std::fs::write(d.join("v/Plain.md"), "# Plain\n\nText.\n").unwrap();
+        std::fs::write(d.join("v/Noted.md"), "---\nlatex-template: mine/book\n---\n\n# Noted\n\nText.\n").unwrap();
+        let run = |args: &[&str]| {
+            let (code, out, err) = cli(&[args, &["--json"]].concat(), tex_at(&d, &bin));
+            assert_eq!(code, 0, "{err}");
+            json(&out)
+        };
+        // without --template: the dialog's own choice, the set's article
+        let r = run(&["export", "pdf", "Plain.md", "-o", "../plain.pdf", "--engine", "latex"]);
+        assert_eq!((&r["result"]["outcome"]["engine"], &r["result"]["outcome"]["source"]), (&"latex".into(), &"note".into()));
+        assert!(std::fs::read(d.join("plain.pdf")).unwrap().starts_with(b"%PDF"));
+        assert!(class_made(&d).contains("{my}"), "{}", class_made(&d));
+        // --template set/kind, a set alone and a kind alone
+        run(&["export", "pdf", "Plain.md", "-o", "../b.pdf", "--engine", "latex", "--template", "mine/book"]);
+        assert!(class_made(&d).contains("{mybook}"), "{}", class_made(&d));
+        run(&["export", "pdf", "Plain.md", "-o", "../a.pdf", "--engine", "latex", "--template", "mine"]);
+        assert!(class_made(&d).contains("{my}"), "{}", class_made(&d));
+        run(&["export", "pdf", "Plain.md", "-o", "../k.pdf", "--engine", "latex", "--template", "book"]);
+        assert!(class_made(&d).contains("{mybook}"), "{}", class_made(&d));
+        // the note's own latex-template, which --template overrides
+        run(&["export", "pdf", "Noted.md", "-o", "../n.pdf", "--engine", "latex"]);
+        assert!(class_made(&d).contains("{mybook}"), "{}", class_made(&d));
+        run(&["export", "pdf", "Noted.md", "-o", "../n2.pdf", "--engine", "latex", "--template", "mine/article"]);
+        assert!(class_made(&d).contains("{my}"), "{}", class_made(&d));
+        // a folder is a book of the kinds that can hold one
+        let r = run(&["export", "pdf", "Sub", "-o", "../sub.pdf", "--engine", "latex", "--template", "mine/book"]);
+        assert_eq!(r["result"]["outcome"]["source"], "folder");
+        assert!(std::fs::read(d.join("sub.pdf")).unwrap().starts_with(b"%PDF") && class_made(&d).contains("{mybook}"));
+        // a template the vault does not have is a usage error that lists the ones it has
+        let (code, _, err) = cli(&["export", "pdf", "Plain.md", "-o", "../no.pdf", "--engine", "latex", "--template", "nope/x"], tex_at(&d, &bin));
+        assert_eq!(code, 2);
+        assert!(err.contains("There is no LaTeX template “nope/x” in this vault: mine/article, mine/book"), "{err}");
+        assert!(!d.join("no.pdf").exists());
+    }
+
+    // spec: CLI-037, TEX-001
+    #[test]
+    fn cli_037_the_engine_latex_without_a_tex_fails_with_the_reason() {
+        let d = vault("cli-engine-latex-missing");
+        let (code, _, err) = cli(&["export", "pdf", "Sub/C.md", "-o", "../c.pdf", "--engine", "latex"], at(&d));
+        assert_eq!(code, 1);
+        assert!(err.contains("No TeX can be used for --engine latex") && err.contains("no lualatex in PATH"), "{err}");
+        assert!(!d.join("c.pdf").exists());
+    }
+
+    // spec: CLI-037
+    #[cfg(unix)]
+    #[test]
+    fn cli_037_the_engine_latex_in_a_vault_without_a_template_set_says_to_import_one() {
+        let (d, bin) = latex_vault("cli-engine-latex-no-set");
+        std::fs::remove_dir_all(d.join("v/templates")).unwrap();
+        let (code, _, err) = cli(&["export", "pdf", "Sub/C.md", "-o", "../c.pdf", "--engine", "latex"], tex_at(&d, &bin));
+        assert_eq!(code, 1);
+        assert!(err.contains("no LaTeX template set"), "{err}");
+    }
+}

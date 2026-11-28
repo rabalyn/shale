@@ -162,7 +162,25 @@ fn nothing_in_code_is_changed() {
     assert_eq!(prepare_text("   ```\nx\n   ```\n![[a b.png]]\n", &resolver), "   ```\nx\n   ```\n![[z_media/a b.png]]\n", "a fence may be indented");
 }
 
+// spec: EDIT-189
+#[test]
+fn edit_189_the_word_export_leaves_everything_in_a_long_fence_alone() {
+    let code = "````md\n```\n![[a b.png]]\n```\n![[a b.png]]\n````\n";
+    assert_eq!(prepare_text(code, &resolver), code, "the short fence inside does not end the block");
+    assert_eq!(prepare_text(&format!("{code}![[a b.png]]\n"), &resolver), format!("{code}![[z_media/a b.png]]\n"), "after the long fence it is text again");
+    assert_eq!(prepare_text("~~~\n```\n![[a b.png]]\n~~~\n", &resolver), "~~~\n```\n![[a b.png]]\n~~~\n", "backticks do not close a tilde fence");
+}
+
 // ---------------------------------------------------------------- DOCX-002: the arguments
+
+// spec: EDIT-167, DOCX-004
+#[test]
+fn edit_167_an_inline_footnote_is_a_word_footnote() {
+    let md = crate::markdown::export_prep::prepare_for_export("Claim^[The inline source] and B[^1].\n\n[^1]: Named\n");
+    let Some(m) = word(&md, false) else { return };
+    assert_eq!(m.document.matches("<w:footnoteReference").count(), 2, "{}", m.document);
+    assert!(!text_of(&m.document).contains("^["), "{}", text_of(&m.document));
+}
 
 // spec: DOCX-002
 #[test]
@@ -173,7 +191,7 @@ fn pandoc_is_started_with_an_argument_list_for_the_note_the_filter_the_folder_an
     let base = [
         "/t/note.md",
         "-f",
-        "commonmark+pipe_tables+strikeout+footnotes+tex_math_dollars+wikilinks_title_after_pipe+autolink_bare_uris+task_lists",
+        "commonmark+pipe_tables+strikeout+footnotes+tex_math_dollars+fenced_divs+wikilinks_title_after_pipe+autolink_bare_uris+task_lists",
         "-t",
         "docx",
         "--lua-filter=/t/filter.lua",
@@ -1046,7 +1064,7 @@ fn word(md: &str, toc: bool) -> Option<Made> {
     let dir = temp_dir("filter");
     put_picture(&dir, "a.png");
     put_picture(&dir, "B.PNG");
-    let job = Job { pandoc, root: dir.to_path_buf(), text: md.to_string(), look: PrintLook::default(), original: None, toc, timeout: TIMEOUT, thesis: None, warnings: vec![] };
+    let job = Job { pandoc, root: dir.to_path_buf(), text: md.to_string(), look: PrintLook::default(), original: None, toc, timeout: TIMEOUT, thesis: None, warnings: vec![], web_images: false, web_warnings: Default::default() };
     let bytes = export_valid(&job);
     Some(Made { document: part(&bytes, "word/document.xml"), styles: part(&bytes, "word/styles.xml"), numbering: part(&bytes, "word/numbering.xml") })
 }
@@ -1132,6 +1150,13 @@ fn a_tag_without_its_end_is_left_out_and_a_link_to_a_note_is_its_words() {
     assert!(t.starts_with("x y and z and w "), "{t}");
     assert!(t.ends_with("Some note words Folder/Note > Part a alias"), "{t}");
     assert!(!m.document.contains("<w:highlight") && !t.contains("[[") && !t.contains("<u>"), "{t}");
+}
+
+// spec: LINK-024
+#[test]
+fn link_024_an_alias_link_shows_the_alias_in_the_word_file() {
+    let Some(m) = word("see [[Roadmap]] and [[Roadmap#Goals]] and [[Plan|Text]]\n", false) else { return };
+    assert_eq!(text_of(&m.document), "see Roadmap and Roadmap > Goals and Text", "the link as written, never a note's title");
 }
 
 // spec: DOCX-004
@@ -1223,7 +1248,7 @@ fn pandocs_table_of_contents_is_followed_by_a_page_break_by_default_and_not_when
     let run = |toc: bool, toc_break: bool| {
         let dir = temp_dir("tocbreak-run");
         let look = PrintLook { toc_page_break: Some(toc && toc_break), ..PrintLook::default() };
-        let job = Job { pandoc: pandoc.clone(), root: dir.to_path_buf(), text: md.to_string(), look, original: None, toc, timeout: TIMEOUT, thesis: None, warnings: vec![] };
+        let job = Job { pandoc: pandoc.clone(), root: dir.to_path_buf(), text: md.to_string(), look, original: None, toc, timeout: TIMEOUT, thesis: None, warnings: vec![], web_images: false, web_warnings: Default::default() };
         let bytes = export_valid(&job);
         part(&bytes, "word/document.xml")
     };
@@ -1321,6 +1346,38 @@ fn the_title_block_the_import_writes_is_words_title_and_subtitle() {
     }
 }
 
+// ---------------------------------------------------------------- EDIT-186: images from the web
+
+// spec: EDIT-186
+#[test]
+fn edit_186_a_web_image_is_a_picture_in_the_word_file_with_the_box_ticked_and_a_link_when_it_fails_or_the_box_is_off() {
+    let dir = temp_dir("web-images");
+    let cache = dir.join("web-cache");
+    let (hit, miss) = ("https://example.invalid/hit.png", "https://example.invalid/miss.png");
+    crate::web_images::testing::set_job_dir(&cache);
+    crate::web_images::testing::cache_picture(&cache, hit);
+    let text = format!("# Head\n\n![Sea]({hit})\n\n![Gone]({miss})\n");
+    std::fs::write(dir.join("Web.md"), &text).unwrap();
+    let vault = Vault::open(&dir).unwrap();
+    let mut job = Job::new(PathBuf::from("pandoc"), &vault, Path::new("Web.md"), &text, None, false, true);
+    // off (the default): plain links for pandoc, which would fetch a picture itself
+    assert!(!job.note_text().contains("!["), "{}", job.note_text());
+    // on: the picture of the cache is written as a file, the failed one as a link, and the dialog is told which
+    job.web_images = true;
+    let note = job.note_text();
+    assert!(note.contains("![Sea](<file://") && note.contains(&format!("[Gone]({miss})")) && !note.contains("![Gone]"), "{note}");
+    let told = job.web_warnings.lock().unwrap().clone();
+    assert!(told.len() == 1 && told[0].contains(miss), "{told:?}");
+    // the Word file of the real pandoc: the picture is in it
+    let Some(pandoc) = real_pandoc() else { return };
+    job.pandoc = pandoc.clone();
+    let bytes = export_valid(&job);
+    assert!(Package::read(&bytes).unwrap().names().any(|n| n.starts_with("word/media/")), "the picture is in the file");
+    let off = Job::new(pandoc, &vault, Path::new("Web.md"), &text, None, false, true);
+    let bytes = export_valid(&off);
+    assert!(!Package::read(&bytes).unwrap().names().any(|n| n.starts_with("word/media/")), "no picture when the box is off");
+}
+
 // ---------------------------------------------------------------- DOCX-008: a note without an original
 
 // spec: DOCX-008, DOCX-009
@@ -1367,7 +1424,19 @@ fn fake_pandoc(dir: &Path, body: &str) -> PathBuf {
 }
 
 fn job_with(pandoc: PathBuf, root: &Path, text: &str) -> Job {
-    Job { pandoc, root: root.to_path_buf(), text: text.to_string(), look: PrintLook::default(), original: None, toc: false, timeout: Duration::from_secs(30), thesis: None, warnings: vec![] }
+    Job {
+        pandoc,
+        root: root.to_path_buf(),
+        text: text.to_string(),
+        look: PrintLook::default(),
+        original: None,
+        toc: false,
+        timeout: Duration::from_secs(30),
+        thesis: None,
+        warnings: vec![],
+        web_images: false,
+        web_warnings: Default::default(),
+    }
 }
 
 // spec: DOCX-002
@@ -1800,4 +1869,20 @@ fn docx_020_a_comment_is_not_in_the_text_pandoc_reads_but_a_percent_sign_in_code
         assert!(sent.contains(kept), "{kept} is not in the text: {sent}");
     }
     assert_eq!(sent.matches('\n').count(), text.matches('\n').count(), "every line stays where it was");
+}
+
+// spec: DOCX-022, EDIT-177
+#[test]
+fn docx_022_align_and_tag_are_written_for_pandoc_as_aligned_and_a_label() {
+    let md = "Text\n\n$$\\begin{align*} a &= b \\tag{1} \\\\ c &= d \\nonumber \\end{align*}$$\n\nInline $\\begin{gather} x \\end{gather}$ and `$\\tag{9}$` and $x \\notag$.\n";
+    let prepared = prepare_text_with(md, &|_| None, &|_| None);
+    assert!(prepared.contains("\\begin{aligned}") && !prepared.contains("align*") && !prepared.contains("gather"), "{prepared}");
+    assert!(prepared.contains("\\qquad\\text{(1)}") && !prepared.contains("\\nonumber") && !prepared.contains("\\notag"), "{prepared}");
+    assert!(prepared.contains("`$\\tag{9}$`"), "code is not touched: {prepared}");
+    assert_eq!(prepare_text_with("$x^2$ and $$\\begin{pmatrix} 1 \\end{pmatrix}$$", &|_| None, &|_| None), "$x^2$ and $$\\begin{pmatrix} 1 \\end{pmatrix}$$", "other formulas are as written");
+    // with the real pandoc: an equation array, the label in the text, no TeX left over
+    let Some(m) = word(&prepared, false) else { return };
+    assert!(m.document.contains("<m:eqArr>"), "{}", m.document);
+    assert!(m.document.contains("(1)") && !m.document.contains("\\tag{1}") && !m.document.contains("nonumber"), "{}", m.document);
+    assert!(m.document.matches("<m:oMath>").count() >= 3, "`$x \\notag$` is still a formula: {}", m.document);
 }

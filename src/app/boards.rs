@@ -545,13 +545,15 @@ impl ShaleApp {
         }
         let Some(peek) = self.boards.peek.as_mut() else { return };
         // (Esc in the field of a blocker closes the field only, BOARD-044)
-        if peek.picker.is_some() && ui.input_mut(|i| i.consume_key(egui::Modifiers::NONE, egui::Key::Escape)) {
+        // (Esc goes to the innermost layer: a picture shown fullscreen in the peek closes first, KEY-062)
+        crate::overlay::register(ui.ctx(), egui::Id::unique("board-peek"));
+        if peek.picker.is_some() && crate::overlay::take_esc(ui.ctx(), egui::Id::unique("board-peek-picker")) {
             peek.picker = None;
             return;
         }
         let in_insert = peek.editor.vim_enabled && peek.editor.vim.mode != crate::vim::Mode::Normal;
         // (Esc in an open list of the form of a lane closes the list only)
-        if !in_insert && !crate::search_form::list_open(ui.ctx()) && ui.input_mut(|i| i.consume_key(egui::Modifiers::NONE, egui::Key::Escape)) {
+        if !in_insert && !crate::search_form::list_open(ui.ctx()) && crate::overlay::take_esc(ui.ctx(), egui::Id::unique("board-peek")) {
             self.close_peek();
         }
     }

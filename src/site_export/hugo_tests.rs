@@ -50,7 +50,7 @@ pub(super) fn unpack(path: &Path) -> Vec<u8> {
 /// Export `f` to its `out/` and build it; the folder `public/` and Hugo's messages.
 pub(super) fn build(f: &Fixture) -> (PathBuf, String) {
     let args = Args { vault: f.dir.clone(), out: f.out(), dry_run: false };
-    export(&args, &[], &mut Vec::new(), &mut Vec::new()).unwrap();
+    export(&args, &[], false, &mut Vec::new(), &mut Vec::new()).unwrap();
     let public = f.root.join("public");
     let run = crate::program::command("hugo").arg("--source").arg(f.out()).arg("--destination").arg(&public).arg("--noBuildLock").env("HUGO_CACHEDIR", f.root.join("hugo-cache")).output().unwrap();
     let said = format!("{}{}", String::from_utf8_lossy(&run.stdout), String::from_utf8_lossy(&run.stderr));
@@ -122,6 +122,21 @@ fn site() -> Fixture {
     );
     f.bytes("pic.png", &std::fs::read(concat!(env!("CARGO_MANIFEST_DIR"), "/assets/icon/shale-256.png")).unwrap());
     f
+}
+
+// spec: EDIT-167, SITE-029
+#[test]
+fn edit_167_an_inline_footnote_is_a_footnote_of_the_page() {
+    if !hugo_here() {
+        return;
+    }
+    let f = Fixture::with("hugo-inline", "\"include_tags\": [\"pub\"]", &[("index.md", "#pub\nHome.\n"), ("Plan.md", "#pub\nA^[inline note] and B[^1] and C^[second *one*].\n\n[^1]: Named\n")]);
+    let (public, _) = build(&f);
+    let plan = html(&public, "plan");
+    assert_eq!(plan.matches("<li id=\"fn:").count(), 3, "{plan}");
+    let at = |s: &str| plan.find(s).unwrap_or_else(|| panic!("{s} is missing: {plan}"));
+    assert!(at("inline note") < at("Named") && at("Named") < at("second <em>one</em>"), "numbered in the order of the text: {plan}");
+    assert!(!plan.contains("^[") && !plan.contains("shale-inline"), "{plan}");
 }
 
 // spec: SITE-020, SITE-021, SITE-022, SITE-025, SITE-027, SITE-028, SITE-029, SITE-030, SITE-031, SITE-032, SITE-033, SITE-034, SITE-046, SITE-047, SITE-070

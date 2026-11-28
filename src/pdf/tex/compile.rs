@@ -88,11 +88,14 @@ pub struct Options {
     /// fontspec cannot find one of these fonts, the lines of the missing fonts are taken out and
     /// the compile starts again, once (TEX-057).
     pub fonts: Vec<FontOverride>,
+    /// Says which step the compile is at ("LuaLaTeX run 2 of up to 4", "biber") on the busy
+    /// task it runs under (JOB-041).
+    pub progress: Option<crate::busy::Labeller>,
 }
 
 impl Default for Options {
     fn default() -> Self {
-        Options { tex_inputs: vec![], timeout: RUN_TIMEOUT, max_runs: MAX_RUNS, bib_files: vec![], cancel: None, fonts: vec![] }
+        Options { tex_inputs: vec![], timeout: RUN_TIMEOUT, max_runs: MAX_RUNS, bib_files: vec![], cancel: None, fonts: vec![], progress: None }
     }
 }
 
@@ -398,6 +401,13 @@ pub(super) fn compile_keeping_logs(engine: &Engine, work: WorkDir, main_tex: &st
     result
 }
 
+/// Tell the busy task, when there is one, which step the compile is at (JOB-041).
+fn step(opts: &Options, what: &str) {
+    if let Some(p) = &opts.progress {
+        p.step(what);
+    }
+}
+
 fn compile_in(engine: &Engine, work: &WorkDir, main_tex: &str, opts: &Options) -> Result<CompileOutput, CompileError> {
     let fail = |headline: String, problems: Vec<Problem>, log_tail: String| CompileError { headline, problems, log_tail };
     if !valid_main_name(main_tex) {
@@ -439,6 +449,7 @@ fn compile_in(engine: &Engine, work: &WorkDir, main_tex: &str, opts: &Options) -
         let mut cmd = base("lualatex");
         cmd.args(lualatex_args(main_tex));
         runs += 1;
+        step(opts, &format!("LuaLaTeX run {runs} of up to {}", opts.max_runs));
         let watched_before = watched_state(work.path(), stem);
         let run = proc::run(cmd, opts.timeout, opts.cancel.as_deref(), |_| {}).map_err(|e| fail(format!("lualatex could not be started ({e}); check Settings → LaTeX"), vec![], String::new()))?;
         let log = read_log();
@@ -469,6 +480,7 @@ fn compile_in(engine: &Engine, work: &WorkDir, main_tex: &str, opts: &Options) -
             let h = hash_of(&bcf);
             if bcf_seen != Some(h) {
                 bcf_seen = Some(h);
+                step(opts, "biber");
                 let mut cmd = base("biber");
                 cmd.arg(stem);
                 match proc::run(cmd, opts.timeout, opts.cancel.as_deref(), |_| {}) {

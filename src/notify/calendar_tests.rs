@@ -128,10 +128,10 @@ fn notif_085_a_moved_or_deleted_occurrence_posts_nothing_for_its_old_time() {
     assert_eq!(reminders(&s, START + 86_400 + 7200, |_| true).due.len(), 1);
 }
 
-/// A window on a sample vault with a calendar "Home" and these events, with a clock the test moves.
+/// A window on the demo vault with a calendar "Home" and these events, with a clock the test moves.
 fn window(tag: &str, events: Vec<Event>) -> (ShaleApp, Headless, test_dir::TestDir, Arc<AtomicI64>) {
     let d = test_dir::TestDir::new(&format!("notify-cal-{tag}"));
-    crate::vault::write_sample_vault(&d).unwrap();
+    crate::userguide::write_demo_vault(&d).unwrap();
     let mut app = ShaleApp::build(Options { screenshot: None, vault: Some(d.to_path_buf()), view: None, keys: None }, false);
     let mut hl = Headless::new();
     let clock = Arc::new(AtomicI64::new(START - 3600));

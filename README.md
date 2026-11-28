@@ -21,7 +21,8 @@ markdown files. Notes link to each other with `[[wiki links]]`.
   tables and more, and coloured highlights and font colours stored as plain `<mark>` / `<span>` HTML.
 - **A thesis bar**: a second row under it, off by default, with Insert citation, Insert reference, Label, the Insert,
   Part and Captions menus and Formula… (the formula builder); it shows with a setting, for a note with thesis
-  properties, or per tab. Every button is a definable action.
+  properties, or per tab. Every button is a definable action. The user guide has a complete **sample thesis** (chapters,
+  citations, numbered figures, tables and equations, an appendix, abbreviations) and a note on writing a thesis.
 - **Math**: `$E = mc^2$` and `$$…$$` are typeset in the text, the reading view, tables and the PDF export,
   by Shale itself with the bundled font STIX Two Math (no TeX needed). A formula can also be a **formula SVG**:
   a vector picture of the formula that holds its TeX, which any program shows; in Shale and in the exports it is the
@@ -32,9 +33,15 @@ markdown files. Notes link to each other with `[[wiki links]]`.
   formula copies it as text or as an image (PNG), or opens it in the builder.
 - **Comments**: `%%a remark%%` and `%%` blocks are hidden in the reading view, dimmed in the editor and left out of every export
   (PDF, LaTeX, Word, the Hugo site, a book), as in Obsidian.
+- **Callouts**: `> [!note] Title` and the other types are drawn as boxes in the reading view, with an icon, a colour per type and
+  folding (`-`, `+`) that is saved in the note; the editor draws them too, with the same folding.
 - **Image carousel**: a quote `> [!carousel] Title` with one picture per line is a carousel in the reading view (one
   picture at a time in the reading view and the editor, buttons, dots, caption, ← and → under the pointer); in other editors it is a quote with all the
   pictures, and the exports show every picture in order.
+- **Query blocks**: a fenced block `shale-query` shows the notes a query finds as a list or a table (with `sort:`, `columns:`,
+  `limit:`, or the lane of a board) and follows the vault; a hover or a click peeks a note, and the exports write the list out.
+  A fenced block `query` (Obsidian's search embed) is translated and drawn the same way.
+- **Bases**: Obsidian's `.base` files open read-only in a tab as a table or as cards (with cover images) of each view, with formulas, groups and summaries, and `![[x.base]]` or a `base` block draws one in a note.
 - **Themes**: nine built-in light and dark colour themes (Shale, Dracula, Nord, Catppuccin, Gruvbox, Solarized,
   GitHub), one that follows the system's light or dark mode, and any Alacritty terminal theme file you put into
   the themes folder.
@@ -58,17 +65,23 @@ markdown files. Notes link to each other with `[[wiki links]]`.
 - **Chat** (read-only): a Matrix client with end-to-end encryption: a Chat view with a room list of spaces and direct messages, threads, replies, edits, reactions, pictures and files. Sign in to your Matrix account in Settings (OAuth 2.0 or single sign-on in the browser, several accounts), verify the device with another device or the recovery key to read the old encrypted history, and save messages, threads and files into the vault or archive a room month by month (after a typed consent, searchable). Nothing is sent to the server: sending messages is a later phase. Release builds have it; from source build with `cargo build --features matrix`. The guide walks through [Matrix at TU Darmstadt](docs/userguide/Matrix%20at%20TU%20Darmstadt.md).
 - **Linked notes**: backlinks, unlinked mentions, outgoing links, outline, a local graph per note
   and a graph of the whole vault. Headings can be numbered (1, 1.1, 1.2), a note's title line hides a `YYMMDD_` date prefix, links to a heading
-  scroll to it, and the PDF export has a table of contents and bookmarks, and a note's `print-*` properties set its paper, margins, font, spacing and more; a folder, or the whole vault, exports as one PDF, a book, with a title page, contents, running headers and links between the chapters (`shale --export-pdf <folder> <file.pdf>` does it without a window). A note, or a folder as a thesis or report, can also be
+  scroll to it, and the PDF export has a table of contents and bookmarks, and a note's `print-*` properties set its paper, margins, font, spacing and more; a folder, or the whole vault, exports as one PDF, a book, with a title page, contents, running headers and links between the chapters (`shale export pdf <folder> -o <file.pdf>` does it without a window). A note, or a folder as a thesis or report, can also be
   exported through LaTeX templates (a catalogue of one-click sets: TU Darmstadt, Hochschule Hannover, TU Dresden, TU Dortmund, DHBW Mannheim, Universität Stuttgart, MIT and more, or Shale's own KOMA-Script set for a thesis anywhere): a guided setup finds or
   installs the TeX, imports the templates and asks for your logo and details. The built-in export needs
   nothing; the LaTeX export needs a TeX, which Shale installs for you only when you agree (about 100 MB to
   download, 330 MB on disk) unless your computer has one, and the university's logo is not part of the templates
   and must be supplied by you. The export dialog marks which kinds fit the note, and "New document from a template…" in the file list makes a note with the fields and headings of a kind.
-- **A vault as a website**: `shale export-site <vault> <out>` writes the notes your publishing rules choose (off until you turn
+- **A vault as a website**: `shale export site <out>` (run in the vault, or with `--vault <folder>`) writes the notes your publishing rules choose (off until you turn
   them on in `.shale/settings.json`) as a Hugo site with the Shale theme, links, backlinks, tags, typeset math and a Pagefind
   search box, and `--dry-run` lists what it would write. Nothing of a note you did not choose, and no hidden file, is written; the
-  vault is never changed. `hugo` builds the tree (0.158 or newer, see the user guide). Settings → Publishing (or `shale export-site
-  --publish <vault>`) pushes the site to a repository of your own as one snapshot, with a recipe for building and serving it on a server.
+  vault is never changed. `hugo` builds the tree (0.158 or newer, see the user guide). Settings → Publishing (or `shale publish site`)
+  pushes the site to a repository of your own as one snapshot, with a recipe for building and serving it on a server.
+- **A command line**: `shale help` lists the commands that run without a window (`export pdf`, `export site`, `publish site`,
+  `vault check`, `update check`, `sync status`). The result is on stdout, progress and errors on stderr, `--json` prints one
+  document, and the exit code says how it went (0 done, 1 failed, 2 usage, 3 partly done, 6 busy, 7 refused). The vault is
+  `--vault <folder>`, the one that holds the path you name, or the one you are in. `shale <folder>` still opens a vault.
+  A running window can do the commands for you (`--instance require`, `shale status`), and `shale mcp` offers them to an AI
+  tool (off until you turn it on in Settings, and every change is confirmed in the window).
 - **Mail**: read your IMAP mail next to your notes, search it, mark it read, flag, move or delete
   it, write, reply, forward and send mail (plain text, attachments, drafts, an outbox with "undo
   send"), and turn a mail into a note with one key. Shale keeps a local copy of the mail; syncing never
@@ -132,7 +145,7 @@ and `shale-userguide-<version>.pdf`, the same guide as one book to print or read
 
 What differs from Linux:
 
-- **No console window**: `shale.exe` opens only its window. Started from a terminal it still prints there (`-h`, errors), but `cmd.exe` does not wait for it; for the exit code of `--export-pdf` use `start /wait shale.exe …` (PowerShell: `Start-Process -Wait`).
+- **No console window**: `shale.exe` opens only its window. Started from a terminal it still prints there (`-h`, errors), and the console launcher `shale.com` next to it makes `cmd.exe` wait for it and pass its exit code on, so `shale export pdf …` in a console has the right `%ERRORLEVEL%`.
 - **Passwords** and tokens go to the macOS Keychain and the Windows Credential Manager (on Linux to
   the Secret Service through `secret-tool`). If the store cannot be used, or you cancel its unlock
   prompt, Shale says so: they are then kept in the settings file, which only you can read, or for this run only.
@@ -199,7 +212,7 @@ check tag (`.github/workflows/main-check.yml`). To try an unreleased
 version, build it from source (below).
 
 Each download has a `.sha256` file next to it; to check the download, put both files in one folder and run
-`sha256sum -c shale-<version>-linux-x86_64.tar.gz.sha256` (the same for `shale-userguide-<version>.zip` and `shale-userguide-<version>.pdf`).
+`sha256sum -c shale-<version>-linux-x86_64.tar.gz.sha256` (the same for `shale-userguide-<version>.zip`, `shale-userguide-<version>.pdf` and the two `shale-web-clipper-<version>-*.zip` packages of the browser extension).
 On macOS use `shasum -a 256 -c shale-<version>-macos-arm64.dmg.sha256`; on Windows run
 `certutil -hashfile shale-<version>-windows-x86_64.zip SHA256` (or PowerShell `Get-FileHash`) and compare the hash with the
 one in the `.sha256` file.
@@ -286,7 +299,7 @@ the same three commands work in PowerShell, with `.\target\release\shale.exe` as
 
 Other options:
 
-- `--screenshot out.png` starts with a temporary demo vault, draws about 120 frames, saves a
+- `--screenshot out.png` starts with a temporary copy of the user guide as demo vault, draws about 120 frames, saves a
   picture of the window and exits. Automated checks use it.
 - `--view tasks|graph|unlinked|drawing|reading|calendar|mail|social|social-import|search|keybindings|keymap|keymap:<system>:<layer>|data-usage` (with `--screenshot`) chooses which
   view to capture; `mail` uses a made-up mail store (no server, no real mail), `social` and
@@ -313,7 +326,7 @@ Other options:
 ## Keyboard
 
 Ctrl is Cmd on macOS. No default key is one that the system reserves (the app menu's Cmd+H, AltGr on Windows, the workspace keys of the Linux desktops), so macOS has other keys for six actions, named in the rows below; a key you set yourself is never refused for that reason. The keys below are the defaults of the shortcuts that can be changed in **Settings → Keybindings** (Change replaces the keys of an action, Add gives it one more, Clear leaves it without a key)
-(everywhere, file list, search results, mail view, note view, vim normal mode; a key that another action uses asks whether to overwrite it: Yes takes it from that action, No changes nothing).
+(everywhere, file list, search results, mail view, note view, the editor (text box has the keyboard), vim normal mode; a key that another action uses asks whether to overwrite it: Yes takes it from that action, No changes nothing; the one exception is Ctrl+H, which is Find and replace in the editor and "keyboard one place to the left" everywhere else, and the Keybindings tab says so under both rows).
 Text editing keys and vim keys are fixed.
 The user guide's [glossary](docs/userguide/Glossary.md) lists every feature from A to Z with its keys and the Keybindings section they are in.
 
@@ -344,6 +357,9 @@ The user guide's [glossary](docs/userguide/Glossary.md) lists every feature from
 | Ctrl+Shift+K / Ctrl+Shift+J | Fold / unfold the block at the cursor (a heading section, quote, list item or list; again on a folded line folds the block around it); the cursor then goes to the block's first line |
 | Ctrl+Shift+O / Ctrl+Shift+I | Fold all / unfold all blocks of the note (also in the reading view) |
 | Ctrl+Shift+C | Copy the code of the code block at the cursor (no fences, no newline at the end) |
+| Ctrl+Alt+V (macOS: Cmd+Opt+V; Windows: no key, bind one in Settings → Keybindings) | Paste as Markdown: the web page on the clipboard goes in at the cursor as Markdown (Ctrl+Shift+V stays a plain paste) |
+| Ctrl+F, F3 / Shift+F3 | Find in the open note: opens the find bar between the toolbar and the text (macOS: Cmd+F, and Cmd+G / Cmd+Shift+G because F3 is Mission Control); Enter or F3 goes to the next match, Shift+Enter or Shift+F3 to the previous one, Esc closes the bar and leaves the cursor on the match |
+| Ctrl+H (macOS: Cmd+Opt+F) | Find and replace in the open note, only while the text box has the keyboard (the scope Editor): opens the find bar with a second row, the field Replace and the buttons Replace and Replace all. **Replace** (or Enter in the field) replaces the current match and goes to the next one; **Replace all** (Ctrl+Enter) replaces every match in one undo step, inside the selected lines when In selection (the `[ ]` button) is on. With Regular expression on, `$1`, `${name}`, `$&`, `$$`, `\n` and `\t` work in the replacement. Elsewhere (file list, reading view, a note that cannot be changed) Ctrl+H keeps putting the keyboard one place to the left |
 | Alt+V, Alt+P, Alt+D, Alt+N | The buttons of the view header and tab bar of a note: edit / reading view, Markdown preview, the ⋯ menu (opens it), New tab |
 | Alt+1, Alt+2, Alt+3, Alt+4, Alt+5, Alt+6, Alt+7, Alt+8, Alt+9, Alt+0 | The ribbon items by position: the first ten icons of the ribbon, as shown (also after you reordered or removed some) |
 | Alt+, / Alt+. | Show or hide the left / right sidebar |

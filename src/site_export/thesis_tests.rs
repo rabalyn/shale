@@ -59,6 +59,16 @@ fn site_077_references_and_citations_are_links_to_their_place() {
 
 // spec: SITE-077
 #[test]
+fn site_077_a_link_whose_text_starts_with_an_at_sign_is_a_link_and_no_citation() {
+    // ADR-0039 rule 5 (#701), also after another link: only [@b] is cited
+    let (p, _) = thesis_page("---\nbibliography: refs.bib\n---\nSee [the site](https://example.org) [@a](https://example.org/a) and [@b].\n");
+    assert!(p.contains("https://example.org/a") && p.contains("[@a](https://example.org/a)"), "{p}");
+    assert!(!p.contains("href=\"#cite-a\"") && !p.contains("Meier"), "{p}");
+    assert!(p.contains("href=\"#cite-b\"") && p.contains("Schulz"), "{p}");
+}
+
+// spec: SITE-077
+#[test]
 fn site_077_the_bibliography_is_at_the_end_or_at_its_marker_and_in_the_language_of_the_note() {
     let (p, _) = thesis_page(NOTE);
     assert!(p.contains("## References") && p.find("## References").unwrap() > p.find("End.").unwrap(), "{p}");

@@ -383,3 +383,42 @@ fn vault_029_the_user_guide_is_not_added_to_the_known_vaults() {
     assert_eq!(w.app.cfg.vaults, before, "and not listed");
     assert_eq!(w.app.cfg.vault, Some(w.dir("one")), "nor the vault opened last");
 }
+
+// spec: CLI-013
+#[test]
+fn cli_013_the_window_holds_the_vault_lock_while_the_vault_is_open_and_waits_for_a_sync_from_the_command_line() {
+    use crate::actions::lock::VaultLock;
+    let mut w = W::new("lock");
+    let data = w.dir("data");
+    w.app.vault_load.with_locks(data.clone());
+    let (one, two) = (w.dir("one"), w.dir("two"));
+    // a sync from the command line holds the vault of the window to be exclusive
+    let sync = VaultLock::acquire(&data, &one, false, None).unwrap().expect("the lock is free");
+    w.app.open_vault_in_background(&one, After::Nothing);
+    for _ in 0..20 {
+        w.hl.frames(&mut w.app, 1);
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    assert!(w.app.vault.is_none(), "the vault waits for the sync");
+    let label = w.app.busy.info(&VAULT_OPEN).map(|t| t.label);
+    assert_eq!(label.as_deref(), Some("Opening one (waiting for a sync from the command line)…"));
+    // Cancel ends the wait at once and the lock is not taken
+    w.app.vault_load.cancel();
+    w.hl.frames(&mut w.app, 2);
+    assert!(w.app.vault.is_none() && w.app.vault_lock.is_none());
+    // the sync ends: the vault opens and the window holds the lock shared
+    w.app.open_vault_in_background(&one, After::Nothing);
+    w.hl.frames(&mut w.app, 2);
+    drop(sync);
+    w.settle();
+    assert_eq!(w.root(), Some(one.clone()));
+    assert!(w.app.vault_lock.is_some());
+    assert!(VaultLock::acquire(&data, &one, false, None).unwrap().is_none(), "a sync from the command line has to wait while the window has it open");
+    assert!(VaultLock::acquire(&data, &one, true, None).unwrap().is_some(), "(a shared holder does not)");
+    // another vault: the first one is free again
+    w.app.open_vault_in_background(&two, After::Nothing);
+    w.settle();
+    assert_eq!(w.root(), Some(two.clone()));
+    assert!(crate::fsutil::eventually(|| VaultLock::acquire(&data, &one, false, None).unwrap().is_some()), "the lock of the vault that was left is given back");
+    assert!(VaultLock::acquire(&data, &two, false, None).unwrap().is_none());
+}

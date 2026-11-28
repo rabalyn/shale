@@ -8,6 +8,7 @@
 
 pub mod api;
 pub mod diagnose;
+pub mod hostkey;
 pub mod provider;
 pub mod ssh;
 pub mod test_sync;
@@ -20,6 +21,8 @@ pub(crate) use ui::warnings_ui;
 pub(crate) mod diagnose_tests;
 #[cfg(all(test, target_os = "linux"))]
 pub(crate) mod forgejo_env_tests;
+#[cfg(all(test, target_os = "linux"))]
+mod hostkey_tests;
 #[cfg(test)]
 mod parts_tests;
 #[cfg(all(test, unix))]
@@ -40,6 +43,7 @@ use crate::busy::{self, Busy};
 use crate::secret::Secret;
 use api::RepoInfo;
 use eframe::egui;
+use hostkey::{HostAsk, HostKey};
 use provider::{Kind, Server};
 use ssh::Key;
 use std::path::{Path, PathBuf};
@@ -104,6 +108,8 @@ pub enum Msg {
     /// What the server's repository holds, and whether the vault has notes.
     /// What the server holds, whether the vault has notes, and whether a local history moved in (SYNC-072).
     Inspected(Remote, bool, bool),
+    /// A new SSH server: its keys are shown and the person is asked before anything connects (SYNC-085).
+    TrustHost(HostAsk),
 }
 
 type Job = busy::Job<Result<Msg, String>>;
@@ -127,6 +133,8 @@ pub struct Wizard {
     pub kind: Kind,
     pub address: String,
     pub server: Option<Server>,
+    /// The SSH port of the server, as typed in the sign-in step (SYNC-085): 22, or the port of a typed SSH address.
+    pub ssh_port: String,
     /// A repository named by the pasted address, or picked.
     pub repo_named: Option<(String, String)>,
     /// A folder or file address (no sign-in).
@@ -147,6 +155,8 @@ pub struct Wizard {
     /// The versions kept on this computer moved into the vault's `.git` when it was connected (SYNC-075).
     pub history_moved: bool,
     pub test: Test,
+    /// A new SSH server waits for the person's yes or no (SYNC-085).
+    pub host_ask: Option<HostAsk>,
     /// What the last step said went wrong (or right), in words.
     pub message: Option<(String, bool)>,
     pub(super) job: Option<Job>,
@@ -162,6 +172,7 @@ impl Default for Wizard {
             kind: Kind::Other,
             address: String::new(),
             server: None,
+            ssh_port: "22".into(),
             repo_named: None,
             local_remote: None,
             method: Method::Token,
@@ -179,6 +190,7 @@ impl Default for Wizard {
             vault_has_notes: false,
             history_moved: false,
             test: Test::Idle,
+            host_ask: None,
             message: None,
             job: None,
             done: None,
@@ -195,6 +207,7 @@ impl Wizard {
     /// The step before this one (SYNC-047: Back changes nothing but the step).
     pub fn back(&mut self) {
         self.message = None;
+        self.host_ask = None;
         self.step = match self.step {
             Step::Choose | Step::Server | Step::Done => Step::Choose,
             Step::SignIn => Step::Server,
@@ -387,22 +400,50 @@ pub fn sign_in(server: &Server, user_hint: &str, token: &Secret, cancel: &busy::
     Ok(SignedIn { login, repos })
 }
 
+/// How ssh is used for a connection (SYNC-056, SYNC-085, SYNC-086).
+#[derive(Clone, Copy, Default)]
+pub struct Ssh<'a> {
+    /// The key Shale made, when there is one: git runs ssh with it only.
+    pub key: Option<&'a Path>,
+    /// The file ssh checks hosts against and Shale writes confirmed hosts to.
+    pub known_hosts: Option<&'a Path>,
+    /// The keys of a new server that the person confirmed.
+    pub trusted: Option<&'a [HostKey]>,
+}
+
+/// Connect the vault to `url`, asking first when it is a new SSH server (SYNC-085): a host that is
+/// not in `known_hosts` is scanned and handed back as [`Msg::TrustHost`] before anything is set up;
+/// with `ssh.trusted` (the keys the person confirmed) they are written to `known_hosts` first. Then
+/// [`connect_and_inspect`].
+pub fn connect_asking(git: &Git, vault: &Path, url: &str, ssh: Ssh, history_root: &Path, tree: &TreeLock, cancel: &busy::Cancel) -> Result<Msg, String> {
+    if let (Some(host), Some(known_hosts)) = (hostkey::host_of(url), ssh.known_hosts) {
+        match ssh.trusted {
+            Some(keys) => hostkey::trust(known_hosts, keys)?,
+            None if !hostkey::is_known(git, known_hosts, &host) => {
+                stop_point(cancel)?;
+                let keys = hostkey::scan(git, &host)?;
+                return Ok(Msg::TrustHost(HostAsk { host, keys, url: url.to_string() }));
+            }
+            None => {}
+        }
+    }
+    connect_and_inspect(git, vault, url, ssh, history_root, tree, cancel).map(|(r, n, m)| Msg::Inspected(r, n, m))
+}
+
 /// Make the vault a repository whose `origin` is `url` (a local-only history moves into its `.git`
 /// first, SYNC-072), set the SSH command for a key, and ask the server what its repository holds
 /// (SYNC-057). The last value: a history moved.
-pub fn connect_and_inspect(git: &Git, vault: &Path, url: &str, ssh_key: Option<&Path>, history_root: &Path, tree: &TreeLock, cancel: &busy::Cancel) -> Result<(Remote, bool, bool), String> {
+pub fn connect_and_inspect(git: &Git, vault: &Path, url: &str, ssh: Ssh, history_root: &Path, tree: &TreeLock, cancel: &busy::Cancel) -> Result<(Remote, bool, bool), String> {
     stop_point(cancel)?;
     let moved = connect_moving(git, vault, url, history_root, tree)?;
     // the safe point after the connection: the repository is set up, only the question to the server is left
     stop_point(cancel)?;
-    if let Some(cmd) = ssh::ssh_command(ssh_key, false) {
-        // the key is part of the repository's configuration (a path, nothing secret)
-        if ssh_key.is_some() {
-            git.ok(vault, args_of(&["config", "core.sshCommand", &cmd]).as_slice())?;
-        }
+    // the key is part of the repository's configuration (a path, nothing secret)
+    if let Some(cmd) = ssh.key.and_then(|k| ssh::ssh_command(Some(k), None)) {
+        git.ok(vault, args_of(&["config", "core.sshCommand", &cmd]).as_slice())?;
     }
     let mut probe = git.clone();
-    if let Some(cmd) = ssh::ssh_command(ssh_key, true) {
+    if let Some(cmd) = ssh::ssh_command(ssh.key, ssh.known_hosts) {
         probe.env.push(("GIT_SSH_COMMAND".into(), cmd.into()));
     }
     let home = crate::userdirs::home_dir().unwrap_or_default();

@@ -121,6 +121,96 @@ pub fn target_at(text: &str, byte: usize, from: &Path) -> Option<Target> {
 }
 
 // ---------------------------------------------------------------------------------------------
+// The pointer over a note link (EDIT-168)
+
+/// The default of the setting `peek_hover_delay_ms`: the pointer rests on a link for one second.
+pub const DEFAULT_HOVER_DELAY_MS: u32 = 1000;
+
+/// How long a hover-opened preview stays when the pointer has left both the link and the frame (seconds).
+pub const HOVER_GRACE: f64 = 0.4;
+
+/// A link to a note that the pointer is over, and where the preview hangs: the row of the link (editor) or its mark (drawing).
+#[derive(Clone, Debug, PartialEq)]
+pub struct Hover {
+    pub target: Target,
+    pub anchor: Rect,
+}
+
+fn hover_id() -> egui::Id {
+    egui::Id::unique("link-preview-hover")
+}
+
+fn open_id() -> egui::Id {
+    egui::Id::unique("link-preview-is-open")
+}
+
+/// Say that the pointer is over this note link (the editor and the drawing view, while they are drawn).
+pub fn report_hover(ctx: &egui::Context, hover: Hover) {
+    ctx.data_mut(|d| d.insert_temp::<Option<Hover>>(hover_id(), Some(hover)));
+}
+
+/// The link the pointer was over when the views were drawn, once.
+pub fn take_hover(ctx: &egui::Context) -> Option<Hover> {
+    ctx.data_mut(|d| d.remove_temp::<Option<Hover>>(hover_id()).flatten())
+}
+
+fn click_id() -> egui::Id {
+    egui::Id::unique("link-preview-click")
+}
+
+/// Say that a single click was on this note (an entry of a query block, QUERY-035): its preview opens as a clicked one.
+pub fn report_click(ctx: &egui::Context, click: Hover) {
+    ctx.data_mut(|d| d.insert_temp::<Option<Hover>>(click_id(), Some(click)));
+}
+
+/// The click on a note that was reported while the views were drawn, once.
+pub fn take_click(ctx: &egui::Context) -> Option<Hover> {
+    ctx.data_mut(|d| d.remove_temp::<Option<Hover>>(click_id()).flatten())
+}
+
+/// Is a preview open (as of the last frame)? The tooltip of a link gives way to it.
+pub fn is_open(ctx: &egui::Context) -> bool {
+    ctx.data(|d| d.get_temp::<bool>(open_id())).unwrap_or(false)
+}
+
+pub fn set_open(ctx: &egui::Context, open: bool) {
+    ctx.data_mut(|d| d.insert_temp::<bool>(open_id(), open));
+}
+
+/// How long the pointer has been on one link: after the delay the preview opens, once for each stay.
+#[derive(Default)]
+pub struct HoverTrack {
+    on: Option<(Hover, f64)>,
+    fired: bool,
+}
+
+impl HoverTrack {
+    /// One frame: the link the pointer is over (if any), the time now and the delay (seconds; 0 is off). Returns the
+    /// link whose preview opens now, or else how long to wait before it does.
+    pub fn step(&mut self, seen: Option<Hover>, now: f64, delay: f64) -> (Option<Hover>, Option<f64>) {
+        let Some(seen) = seen.filter(|_| delay > 0.0) else {
+            self.on = None;
+            self.fired = false;
+            return (None, None);
+        };
+        if self.on.as_ref().is_none_or(|(h, _)| h.target != seen.target) {
+            self.on = Some((seen.clone(), now));
+            self.fired = false;
+        }
+        let since = self.on.as_ref().map_or(now, |(_, t)| *t);
+        let left = since + delay - now;
+        if self.fired {
+            return (None, None);
+        }
+        if left <= 0.0 {
+            self.fired = true;
+            return (Some(seen), None);
+        }
+        (None, Some(left))
+    }
+}
+
+// ---------------------------------------------------------------------------------------------
 // Web pages
 
 /// What is read of a web page.
@@ -510,6 +600,10 @@ pub struct Open {
     pub tab: u64,
     pub cursor: usize,
     pub text_hash: u64,
+    /// opened by the pointer resting on the link (EDIT-168): it closes when the pointer has left the link and the frame
+    pub by_hover: bool,
+    /// since when the pointer is away from the link and the frame (hover-opened only)
+    pub away_since: Option<f64>,
     /// the row of the cursor on the screen
     pub anchor: Rect,
     /// the same id every frame, so that the frame and its scroll area keep their size and place
@@ -540,6 +634,8 @@ impl Open {
             tab,
             cursor,
             text_hash,
+            by_hover: false,
+            away_since: None,
             anchor,
             rect: None,
             id: egui::Id::unique("link-preview"),
@@ -571,12 +667,16 @@ impl Open {
 
     /// Take the keys of this frame. Not focused: only Esc, which closes. Focused: every key and typed
     /// character is taken (Ctrl / Alt chords stay for the shortcuts of the window).
-    pub fn keys(&mut self, input: &mut InputState) -> Outcome {
+    pub fn keys(&mut self, input: &mut InputState, esc: bool) -> Outcome {
         let mut out = Outcome::Stay;
         let focused = self.focused;
         let mut moves = Vec::new();
         input.events.retain(|e| match e {
             Event::Key { key, pressed, modifiers, .. } if focused || *key == Key::Escape => {
+                // (a layer above has the Esc: it stays in the input)
+                if *key == Key::Escape && !esc {
+                    return true;
+                }
                 let ctrl = modifiers.command || modifiers.ctrl;
                 if ctrl && !modifiers.alt && matches!(key, Key::D | Key::U) {
                     if *pressed {
@@ -624,6 +724,8 @@ type JobResult = Result<Result<WebPage, String>, String>;
 #[derive(Default)]
 pub struct LinkPreview {
     pub open: Option<Open>,
+    /// the pointer's stay on a note link (EDIT-168)
+    pub hover: HoverTrack,
     /// the pages read so far this session, by address (EDIT-034)
     pub pages: HashMap<String, Result<WebPage, String>>,
     loading: Option<(String, Receiver<JobResult>)>,
@@ -743,6 +845,28 @@ impl LinkPreview {
 
 #[cfg(test)]
 mod tests {
+
+    // spec: EDIT-168
+    #[test]
+    fn the_hover_track_fires_once_per_stay_after_the_delay() {
+        let hover = |name: &str| Hover { target: Target::Link { target: name.into(), heading: None, from: PathBuf::from("A.md") }, anchor: Rect::ZERO };
+        let mut t = HoverTrack::default();
+        let (fire, wait) = t.step(Some(hover("a")), 10.0, 1.0);
+        assert!(fire.is_none() && wait.is_some_and(|w| (w - 1.0).abs() < 1e-9), "waits the whole delay");
+        let (fire, _) = t.step(Some(hover("a")), 10.5, 1.0);
+        assert!(fire.is_none(), "not yet");
+        let (fire, _) = t.step(Some(hover("a")), 11.0, 1.0);
+        assert!(fire.is_some(), "after the delay");
+        assert_eq!(t.step(Some(hover("a")), 12.0, 1.0), (None, None), "once for the stay");
+        // another link starts a new stay; leaving resets it
+        assert!(t.step(Some(hover("b")), 13.0, 1.0).0.is_none());
+        assert!(t.step(None, 13.5, 1.0).0.is_none());
+        assert!(t.step(Some(hover("b")), 14.0, 1.0).0.is_none(), "the stay began again");
+        assert!(t.step(Some(hover("b")), 15.0, 1.0).0.is_some());
+        // 0 is off
+        assert_eq!(t.step(Some(hover("c")), 20.0, 0.0), (None, None));
+        assert_eq!(t.step(Some(hover("c")), 99.0, 0.0), (None, None));
+    }
     use super::*;
 
     // spec: EDIT-037
@@ -831,12 +955,12 @@ mod tests {
     // spec: EDIT-033
     #[test]
     fn the_link_under_the_cursor_is_the_target() {
-        let text = "see [[Ideas#Top]] and [site](https://example.org/x) or https://bare.example, ![[pic.png]] and [m](Notes/Plan.md) end";
+        let text = "see [[Notes and links#Top]] and [site](https://example.org/x) or https://bare.example, ![[pic.png]] and [m](Notes/Plan.md) end";
         let at = |w: &str| text.find(w).unwrap() + 1;
         let from = Path::new("A.md");
         let link = |t: &str, h: Option<&str>| Some(Target::Link { target: t.into(), heading: h.map(String::from), from: from.into() });
-        assert_eq!(target_at(text, at("Ideas"), from), link("Ideas", Some("Top")));
-        assert_eq!(target_at(text, at("[[Ideas"), from), link("Ideas", Some("Top")), "on the first bracket");
+        assert_eq!(target_at(text, at("Notes and links"), from), link("Notes and links", Some("Top")));
+        assert_eq!(target_at(text, at("[[Notes and links"), from), link("Notes and links", Some("Top")), "on the first bracket");
         assert_eq!(target_at(text, at("site"), from), Some(Target::Web { url: "https://example.org/x".into() }));
         assert_eq!(target_at(text, at("bare"), from), Some(Target::Web { url: "https://bare.example".into() }));
         assert_eq!(target_at(text, at("pic.png"), from), link("pic.png", None), "an embed");
@@ -844,7 +968,7 @@ mod tests {
         assert_eq!(target_at(text, at("see"), from), None, "off a link");
         assert_eq!(target_at(text, text.len(), from), None);
         // what following does is what gt does
-        assert!(matches!(link("Ideas", Some("Top")).unwrap().follow(false), EditorAction::OpenLink { new_tab: false, .. }));
+        assert!(matches!(link("Notes and links", Some("Top")).unwrap().follow(false), EditorAction::OpenLink { new_tab: false, .. }));
         assert!(matches!(Target::Web { url: "u".into() }.follow(false), EditorAction::OpenUrl(u) if u == "u"));
     }
 
@@ -852,11 +976,11 @@ mod tests {
     #[test]
     fn the_preview_of_a_heading_link_shows_the_numbers_the_headings_have_in_the_whole_note() {
         let d = test_dir::TestDir::new("preview-numbers");
-        crate::vault::write_sample_vault(&d).unwrap();
+        crate::userguide::write_demo_vault(&d).unwrap();
         std::fs::write(d.join("Roadmap.md"), "# Roadmap\n## One\n## Two\n### Part\n").unwrap();
         let v = Vault::open(&d).unwrap();
         let text = |_: &Path| std::fs::read_to_string(d.join("Roadmap.md")).ok();
-        let target = |h: &str| Target::Link { target: "Roadmap".into(), heading: Some(h.into()), from: "Welcome.md".into() };
+        let target = |h: &str| Target::Link { target: "Roadmap".into(), heading: Some(h.into()), from: "Start here.md".into() };
         let Content::Note { text: shown, numbers, .. } = content_for(&egui::Context::default(), &target("Two"), &v, &text, true) else { panic!("a note") };
         assert!(shown.starts_with("## Two"));
         assert_eq!(numbers.get(&0).map(String::as_str), Some("1.2"), "Two is number 1.2 although the preview starts there");

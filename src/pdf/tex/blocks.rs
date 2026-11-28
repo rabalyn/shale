@@ -5,6 +5,7 @@
 
 use crate::markdown;
 use crate::pdf::export::list_marker;
+use std::collections::HashMap;
 
 /// What a list item is.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -74,12 +75,21 @@ pub enum Block {
     /// A marker line `<!-- shale: bibliography -->`, `list-of-figures`, `list-of-tables`, `list-of-abbreviations` or `list-of-glossary` (TEX-047, TEX-050).
     Marker(Marker),
     Rule,
+    /// The place a link to a block goes to, by the name of its anchor (LINK-009, #756).
+    Anchor(String),
     /// A page-break marker line (TEX-037).
     PageBreak,
     /// The opening and the closing line of an alignment wrapper (TEX-039): what is between them
     /// is the blocks in between.
     AlignStart(markdown::Align),
     AlignEnd(markdown::Align),
+    /// The head of a callout (TEX-068): the type it is drawn as and its title (the one written, else the name of the type in the
+    /// language of the note). The blocks of its body follow, up to its [`Block::CalloutEnd`].
+    CalloutStart {
+        kind: crate::callout::Kind,
+        title: String,
+    },
+    CalloutEnd(crate::callout::Kind),
 }
 
 /// What a marker line `<!-- shale: … -->` asks for (ADR-0039 §5, §8).
@@ -115,7 +125,20 @@ fn indent_of(line: &str) -> usize {
 
 /// The lines of the note below its front matter as blocks. `plain_tables` is the built-in
 /// export's switch and not used here: tables are always tables.
+#[cfg(any(test, feature = "bench"))]
 pub fn parse(text: &str) -> Vec<Block> {
+    parse_anchored(text, &HashMap::new())
+}
+
+/// [`parse`], with an anchor in front of the block that starts on each line of `anchors` (a block
+/// that has an ID, LINK-009): a list item has it in front of its list.
+pub fn parse_anchored(text: &str, anchors: &HashMap<usize, String>) -> Vec<Block> {
+    // the callouts (TEX-068): their bodies are read as the blocks they hold, with the quote marks taken off (the lines stay where they were)
+    let callouts = crate::callout::model::find(text);
+    let unquoted = crate::callout::export::unquoted(text, &callouts);
+    let text = unquoted.as_str();
+    let lang = crate::thesis::Lang::property(text).unwrap_or_default();
+    let mut open_callouts: Vec<(usize, crate::callout::Kind)> = Vec::new();
     let lines = markdown::lines_with_offsets(text);
     let fenced = markdown::fenced_code_lines(text);
     let tables = crate::table::find_tables(text);
@@ -137,12 +160,15 @@ pub fn parse(text: &str) -> Vec<Block> {
     let mut para: Vec<String> = Vec::new();
     let mut list: Vec<ListLine> = Vec::new();
     let mut quote: Vec<QuoteLine> = Vec::new();
+    // the anchors of items in the middle of a list, written in front of it
+    let mut late: Vec<String> = Vec::new();
     macro_rules! close {
         () => {
             if !para.is_empty() {
                 out.push(Block::Para(std::mem::take(&mut para)));
             }
             if !list.is_empty() {
+                out.extend(late.drain(..).map(Block::Anchor));
                 out.push(Block::List(std::mem::take(&mut list)));
             }
             if !quote.is_empty() {
@@ -151,6 +177,19 @@ pub fn parse(text: &str) -> Vec<Block> {
         };
     }
     while i < lines.len() {
+        // a callout ends where its quote ends, and one starts at its head line (TEX-068)
+        while open_callouts.last().is_some_and(|(end, _)| i >= *end) {
+            close!();
+            let Some((_, kind)) = open_callouts.pop() else { break };
+            out.push(Block::CalloutEnd(kind));
+        }
+        if let Some(c) = callouts.iter().find(|c| c.lines.start == i) {
+            close!();
+            out.push(Block::CalloutStart { kind: c.drawn_kind(), title: c.shown_title(lang) });
+            open_callouts.push((c.lines.end, c.drawn_kind()));
+            i += 1;
+            continue;
+        }
         // the lines of an alignment wrapper are blocks of their own (TEX-039)
         if let Some(b) = wrappers.iter().find(|b| b.is_edge(i)) {
             close!();
@@ -195,6 +234,14 @@ pub fn parse(text: &str) -> Vec<Block> {
         }
         let line = lines[i].1;
         let trimmed = line.trim();
+        if let Some(name) = anchors.get(&i) {
+            if !list.is_empty() && list_marker(line).is_some() {
+                late.push(name.clone());
+            } else {
+                close!();
+                out.push(Block::Anchor(name.clone()));
+            }
+        }
         if page_breaks.contains(&i) {
             close!();
             out.push(Block::PageBreak);
@@ -207,7 +254,8 @@ pub fn parse(text: &str) -> Vec<Block> {
             let mut code = Vec::new();
             let open = i;
             i += 1;
-            while i < lines.len() && !(lines[i].1.trim_start().starts_with("```") || lines[i].1.trim_start().starts_with("~~~")) {
+            let close = crate::markdown::fence_close_line(lines.len(), i - 1, |k| lines[k].1);
+            while i < close {
                 code.push(lines[i].1.to_string());
                 i += 1;
             }
@@ -267,6 +315,7 @@ pub fn parse(text: &str) -> Vec<Block> {
         i += 1;
     }
     close!();
+    out.extend(open_callouts.iter().rev().map(|(_, kind)| Block::CalloutEnd(*kind)));
     out
 }
 

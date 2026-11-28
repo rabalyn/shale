@@ -12,7 +12,23 @@ use std::path::PathBuf;
 #[cfg(test)]
 fn sandbox() -> PathBuf {
     static ROOT: std::sync::OnceLock<PathBuf> = std::sync::OnceLock::new();
-    ROOT.get_or_init(|| test_dir::TestDir::new("test-home").keep()).clone()
+    ROOT.get_or_init(|| test_dir::TestDir::for_process("test-home")).clone()
+}
+
+/// The temp folder: the system's, and in a test build a folder of this test process (below the
+/// sandbox, removed when the process ends, DEV-055), so that nothing a test or the app makes there
+/// outlives the run. Names in it need only be unique among the threads of this process.
+pub fn temp_dir() -> PathBuf {
+    #[cfg(test)]
+    {
+        let dir = sandbox().join("temp");
+        let _ = std::fs::create_dir_all(&dir);
+        dir
+    }
+    #[cfg(not(test))]
+    {
+        std::env::temp_dir()
+    }
 }
 
 macro_rules! user_dir {

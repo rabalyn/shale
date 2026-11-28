@@ -17,7 +17,7 @@ use crate::board::resolve::Resolved;
 use crate::fonts::resolve::Values;
 use crate::markdown::labels::{self, Part, Role as LabelRole, Source};
 use crate::markdown::{self, citations};
-use crate::pdf::book::{Item, Plan};
+use crate::pdf::book::{Item, Nested, Plan};
 use crate::pdf::export::ExportOptions;
 use crate::vault::{FileKind, Vault};
 use std::cell::RefCell;
@@ -70,6 +70,11 @@ struct Section {
     /// The heading that was left out, as written: it may carry the chapter's label (`{#sec:one}`).
     title_heading: Option<String>,
     anchor: String,
+    /// The blocks of the note that have an ID: the ID in lower case and the name of the anchor (LINK-009).
+    block_anchors: Vec<(String, String)>,
+    /// the book of its own the section belongs to (BOOK-026, #773): 0 is the exported book, a book of its own that is
+    /// printed as a part has the next number. Its labels, citations and bibliography are its own.
+    seg: usize,
 }
 
 impl Section {
@@ -83,20 +88,28 @@ impl Section {
 /// folder's own are 0) has the rank `d` from `\part` in a book and from `\section` in an article;
 /// a note is one rank below its folder's part, and directly in the top folder a `\chapter` in a
 /// book, a `\section` in an article.
-fn sections(vault: &Vault, plan: &Plan, book: bool) -> Vec<Section> {
-    let mut s = Sections { vault, book, out: Vec::new() };
+fn sections(vault: &Vault, plan: &Plan, book: bool, web_images: bool) -> (Vec<Section>, Vec<Option<PathBuf>>, Vec<String>) {
+    let mut s = Sections { vault, book, web_images, warnings: Vec::new(), out: Vec::new(), seg: 0, books: Vec::new() };
     if let Some(rel) = &plan.intro {
         s.push(Role::Intro, s.chapter_at(0), plan.title.clone(), Some(rel.clone()));
     }
     s.walk(&plan.items, 0);
-    s.out
+    (s.out, s.books, s.warnings)
 }
 
 /// The sections of a plan as they are found.
 struct Sections<'v> {
     vault: &'v Vault,
     book: bool,
+    /// the box of the dialog: the images from the web are fetched and printed (EDIT-186, #804)
+    web_images: bool,
+    /// the images from the web that could not be had, once each
+    warnings: Vec<String>,
     out: Vec<Section>,
+    /// the book of its own that the walk is in (BOOK-026): 0 is the exported book
+    seg: usize,
+    /// the folder notes of the books of their own met, by their number minus one
+    books: Vec<Option<PathBuf>>,
 }
 
 impl Sections<'_> {
@@ -120,23 +133,52 @@ impl Sections<'_> {
         let text = match drawing {
             Some(r) => format!("![[{}]]", r.to_string_lossy()),
             // the class of a heading (`{.abstract}`) is not text; a chapter of a book says what it is by `thesis-part:` (TEX-049)
-            None => rel.as_deref().and_then(|r| self.vault.notes.get(r)).map(|n| markdown::labels::strip_heading_classes(&n.text).0).unwrap_or_default(),
+            // (the comments and the ID markers are not text, EDIT-154, LINK-009)
+            None => match rel.as_deref().and_then(|r| self.vault.notes.get(r)) {
+                Some(n) => {
+                    let embedded = markdown::export_embeds::expand(self.vault, rel.as_deref().unwrap_or(std::path::Path::new("")), &n.text);
+                    // the images from the web are fetched into the cache and printed, or stay links (EDIT-186, #804)
+                    let web = crate::web_images::for_export(&embedded, self.web_images, None);
+                    for w in web.warnings {
+                        if !self.warnings.contains(&w) {
+                            self.warnings.push(w);
+                        }
+                    }
+                    markdown::labels::strip_heading_classes(&markdown::export_prep::prepare_for_export(&web.text)).0
+                }
+                None => String::new(),
+            },
         };
-        let mut blocks = blocks::parse(&text);
-        let title_heading = if role != Role::Intro { drop_title_heading(&mut blocks, &title, true) } else { None };
         let anchor = format!("shale-{}", self.out.len() + 1);
+        let found = match (drawing, rel.as_deref().and_then(|r| self.vault.notes.get(r))) {
+            (None, Some(n)) => super::inline::block_anchors(&markdown::export_embeds::expand(self.vault, rel.as_deref().unwrap_or(std::path::Path::new("")), &n.text), &anchor),
+            _ => Vec::new(),
+        };
+        let lines: HashMap<usize, String> = found.iter().map(|(line, _, name)| (*line, name.clone())).collect();
+        let mut blocks = blocks::parse_anchored(&text, &lines);
+        let title_heading = if role != Role::Intro { drop_title_heading(&mut blocks, &title, true) } else { None };
+        let block_anchors = found.into_iter().map(|(_, id, name)| (id, name)).collect();
         let part = if role == Role::Chapter { LabelRole::of_note(&text) } else { LabelRole::Other };
-        self.out.push(Section { role, part, rank, title, rel, text, blocks, title_heading, anchor });
+        self.out.push(Section { role, part, rank, title, rel, text, blocks, title_heading, anchor, block_anchors, seg: self.seg });
     }
 
     fn walk(&mut self, items: &[Item], depth: usize) {
         for item in items {
             match item {
                 Item::Chapter(c) if c.left_out => {}
+                // a book of its own is left out unless the export includes it as a part (BOOK-026)
+                Item::Part(p) if p.nested == Nested::LeftOut => {}
                 Item::Chapter(c) => self.push(Role::Chapter, self.chapter_at(depth), c.title.clone(), Some(c.rel.clone())),
                 Item::Part(p) => {
+                    // a book of its own is a book of its own once: one inside it shares its bibliography (refsections do not nest)
+                    let outer = self.seg;
+                    if p.nested == Nested::Included && self.seg == 0 {
+                        self.books.push(p.folder_note.clone());
+                        self.seg = self.books.len();
+                    }
                     self.push(Role::Part, self.top() + depth, p.title.clone(), p.note.clone());
                     self.walk(&p.items, depth + 1);
+                    self.seg = outer;
                 }
             }
         }
@@ -155,9 +197,38 @@ fn targets(secs: &[Section]) -> Targets {
                 heads.entry(markdown::heading_plain(text).to_lowercase()).or_insert_with(|| s.heading_anchor(n + 1));
             }
         }
+        for (id, name) in &s.block_anchors {
+            heads.entry(format!("^{id}")).or_insert_with(|| name.clone());
+        }
         t.notes.insert(rel.clone(), (s.anchor.clone(), heads));
     }
     t
+}
+
+/// The end of a book of its own that is printed as a part: its bibliography in its `refsection`, which starts at `at` of `main`
+/// (BOOK-026, #773). A book that cited nothing has none.
+fn leave_book(main: &mut String, th: &Thesis, at: usize) {
+    let close = th.refsection_close();
+    if !close.is_empty() {
+        main.insert_str(at, &th.refsection_open());
+        main.push_str(&close);
+    }
+}
+
+/// `\appendix` for the appendix chapters of a book of its own: the counter of the book's chapters is saved and restored after
+/// them, and the numbers are Arabic again, so the chapters after the part count on (#773).
+fn appendix_opened(book: bool) -> String {
+    let counter = if book { "chapter" } else { "section" };
+    format!("\\makeatletter\\edef\\shalesaved{{\\the\\value{{{counter}}}}}\\appendix\\makeatother\n")
+}
+
+/// The end of [`appendix_opened`].
+fn appendix_closed(book: bool) -> String {
+    if book {
+        "\\makeatletter\\setcounter{chapter}{\\shalesaved}\\gdef\\thechapter{\\@arabic\\c@chapter}\\gdef\\@chapapp{\\chaptername}\\makeatother\n".into()
+    } else {
+        "\\makeatletter\\setcounter{section}{\\shalesaved}\\gdef\\thesection{\\@arabic\\c@section}\\makeatother\n".into()
+    }
 }
 
 /// Write the book as one document of the kind (BOOK-014…BOOK-016). Fails with a sentence for the
@@ -181,35 +252,46 @@ fn write_book_in_shale(req: &BookRequest, board: Option<&Resolved>) -> Result<Do
     // the fields: the dialog, else the top folder note's front matter, else the book's title (BOOK-015)
     let front = plan.note.as_deref().and_then(|n| vault.notes.get(n)).map(|n| markdown::front_matter_values(&n.text)).unwrap_or_default();
     let values = field_values(kind, &req.set.settings, &front, &plan.title, req.fields)?;
-    let secs = sections(vault, plan, book);
+    let (secs, nested_tops, web_warnings) = sections(vault, plan, book, req.opts.web_images);
     let targets = targets(&secs);
-    // the thesis syntax of the whole book: one bibliography (the top folder note's), the labels of all its notes (ADR-0039)
+    // the thesis syntax of the whole book: one bibliography (the top folder note's), the labels of all its notes (ADR-0039);
+    // a book of its own that is printed as a part has a thesis document of its own (BOOK-026, #773)
     let top_note = plan.note.as_deref().and_then(|n| vault.notes.get(n).map(|note| (n, note.text.as_str())));
-    let top_text = top_note.map_or("", |(_, t)| t);
-    let sources: Vec<Source> = secs.iter().map(|s| Source { text: &s.text, role: s.part, title: Some(s.title.as_str()), number: None }).collect();
-    let markers = secs.iter().flat_map(|s| s.blocks.iter()).filter_map(|b| if let Block::Marker(m) = b { Some(*m) } else { None }).collect();
-    let (bib, bib_messages) = if secs.iter().any(|s| s.text.contains('@')) { thesis::load_bib(vault, top_note, &req.opts.thesis.default_bibliography) } else { (None, Vec::new()) };
-    let thesis = Thesis::new(Input {
-        top: top_text,
-        opts: req.opts,
-        set: req.set,
-        kind,
-        book: true,
-        labels: labels::of_book(&sources, top_note.map(|(_, t)| t)),
-        glossary: crate::thesis::glossary::Glossary::of_texts(&secs.iter().map(|s| s.text.as_str()).collect::<Vec<_>>()),
-        bib,
-        bib_messages,
-        markers,
-    });
+    let all_text: Vec<&str> = secs.iter().map(|s| s.text.as_str()).collect();
+    let mut theses: Vec<Thesis> = Vec::new();
+    for seg in 0..=nested_tops.len() {
+        let top_note = if seg == 0 { top_note } else { nested_tops[seg - 1].as_deref().and_then(|n| vault.notes.get(n).map(|note| (n, note.text.as_str()))) };
+        let top_text = top_note.map_or("", |(_, t)| t);
+        let mine: Vec<&Section> = secs.iter().filter(|s| s.seg == seg).collect();
+        let sources: Vec<Source> = mine.iter().map(|s| Source { text: &s.text, role: s.part, title: Some(s.title.as_str()), number: None }).collect();
+        let markers = mine.iter().flat_map(|s| s.blocks.iter()).filter_map(|b| if let Block::Marker(m) = b { Some(*m) } else { None }).collect();
+        let (bib, bib_messages) = if mine.iter().any(|s| s.text.contains('@')) { thesis::load_bib_in(vault, top_note, &req.opts.thesis.default_bibliography, true, seg) } else { (None, Vec::new()) };
+        theses.push(Thesis::new(Input {
+            top: top_text,
+            opts: req.opts,
+            set: req.set,
+            kind,
+            book: true,
+            labels: labels::of_book(&sources, top_note.map(|(_, t)| t)),
+            glossary: crate::thesis::glossary::Glossary::of_texts(&all_text),
+            bib,
+            bib_messages,
+            markers,
+            seg,
+        }));
+    }
+    let thesis = &theses[0];
     // the book's numbering, whatever a note's own front matter says (BOOK-006)
     let (numbered, toc) = (req.opts.numbered_headings, req.opts.toc);
     let plain = |t: &str| tex_escape(&markdown::heading_plain(&labels::without_labels(t)));
     // one list of files for all notes: the work folder's files are named by it, so they never collide
     let files = RefCell::new(Files::default());
+    files.borrow_mut().warnings.extend(web_warnings);
     // the headings have the book's anchors, not those of a single note (TEX-032)
     let no_anchors = HashSet::new();
+    let no_blocks = HashMap::new();
     // the front matter notes come before chapter 1 with roman page numbers, the appendix notes after the last chapter (TEX-049)
-    let has_front = secs.iter().any(|s| s.part == LabelRole::Front);
+    let has_front = secs.iter().any(|s| s.seg == 0 && s.part == LabelRole::Front);
     let mut main = String::new();
     if has_front {
         main.push_str(if book { "\\frontmatter\n" } else { "\\pagenumbering{roman}\n" });
@@ -232,12 +314,32 @@ fn write_book_in_shale(req: &BookRequest, board: Option<&Resolved>) -> Result<Do
         main.push_str(super::body::NEW_PAGE);
     }
     let (mut main_started, mut appendix_started) = (!has_front, false);
+    // the book of its own the text is in, and where in `main` its `refsection` starts (BOOK-026, #773); whether the appendix of it is open
+    let mut open: Option<(usize, usize)> = None;
+    let mut nested_appendix = false;
     for s in &secs {
-        if !main_started && s.role != Role::Intro && s.part != LabelRole::Front {
+        let th = &theses[s.seg];
+        if nested_appendix && (s.part != LabelRole::Appendix || open.is_none_or(|(seg, _)| seg != s.seg)) {
+            main.push_str(&appendix_closed(book));
+            nested_appendix = false;
+        }
+        if let Some((seg, at)) = open.filter(|(seg, _)| *seg != s.seg) {
+            leave_book(&mut main, &theses[seg], at);
+            open = None;
+        }
+        if s.seg > 0 && open.is_none() {
+            open = Some((s.seg, main.len()));
+        }
+        // the appendix of a book of its own: lettered inside its part, and the numbers go on as before after it
+        if s.seg > 0 && s.part == LabelRole::Appendix && !nested_appendix {
+            nested_appendix = true;
+            main.push_str(&appendix_opened(book));
+        }
+        if s.seg == 0 && !main_started && s.role != Role::Intro && s.part != LabelRole::Front {
             main_started = true;
             main.push_str(if book { "\\mainmatter\n" } else { "\\clearpage\\pagenumbering{arabic}\n" });
         }
-        if s.part == LabelRole::Appendix && !appendix_started {
+        if s.seg == 0 && s.part == LabelRole::Appendix && !appendix_started {
             appendix_started = true;
             main.push_str("\\appendix\n");
         }
@@ -251,7 +353,7 @@ fn write_book_in_shale(req: &BookRequest, board: Option<&Resolved>) -> Result<Do
             _ if abstract_env => {}
             _ => {
                 // the chapter's own label, when its title line carried one (BOOK-020)
-                let label = s.title_heading.as_deref().map(|h| thesis.heading_as(h, s.part == LabelRole::Appendix).1).unwrap_or_default();
+                let label = s.title_heading.as_deref().map(|h| th.heading_as(h, s.part == LabelRole::Appendix).1).unwrap_or_default();
                 main.push_str(&heading(s.rank, numbered && s.part != LabelRole::Front, toc, &plain(&s.title), &format!("{}{label}", anchor_named(&s.anchor))));
             }
         }
@@ -261,12 +363,13 @@ fn write_book_in_shale(req: &BookRequest, board: Option<&Resolved>) -> Result<Do
             rel,
             text: &s.text,
             anchors: &no_anchors,
+            block_anchors: &no_blocks,
             embeds: req.opts.embeds,
             files: &files,
             notes: blocks::footnote_texts(&s.text),
             deferred: RefCell::new(None),
             targets: Some(&targets),
-            thesis: (!citations::is_foreign(&s.text)).then_some(&thesis),
+            thesis: (!citations::is_foreign(&s.text)).then_some(th),
         };
         let body = Body::new(look, req.opts, true);
         // a chapter's headings are numbered and listed like it; a folder note's are neither (BOOK-014)
@@ -277,7 +380,7 @@ fn write_book_in_shale(req: &BookRequest, board: Option<&Resolved>) -> Result<Do
             match b {
                 Block::Heading { text, .. } => {
                     let (n, level) = nested.next().unwrap_or((0, 1));
-                    let mark = format!("{}{}", anchor_named(&s.heading_anchor(n + 1)), thesis.heading(text).1);
+                    let mark = format!("{}{}", anchor_named(&s.heading_anchor(n + 1)), th.heading(text).1);
                     main.push_str(&heading(s.rank + level, numbered && chapter, toc && chapter, &plain(text), &mark));
                 }
                 b => main.push_str(&body.block(b)),
@@ -287,7 +390,14 @@ fn write_book_in_shale(req: &BookRequest, board: Option<&Resolved>) -> Result<Do
             main.push_str("\\end{abstract}\n");
         }
     }
+    if nested_appendix {
+        main.push_str(&appendix_closed(book));
+    }
+    if let Some((seg, at)) = open {
+        leave_book(&mut main, &theses[seg], at);
+    }
     main.push_str(&thesis.bibliography_at_end());
+    thesis.take_use_of(&theses[1..]);
     let mut head = class_and_preamble(kind, &req.set.settings, kind.shows_department_logo(req.set, req.opts.department_logo));
     if board.is_some() {
         // the board is on landscape pages of its own (BOARD-031)
@@ -301,9 +411,12 @@ fn write_book_in_shale(req: &BookRequest, board: Option<&Resolved>) -> Result<Do
     let setup = Setup { fonts: &font_lines.fonts, thesis: thesis.preamble() };
     let tex = document(head, true, false, toc.then(|| toc_depth(book)), &values, &setup, &main);
     let mut files = files.into_inner();
-    files.list.extend(thesis.bib_files());
-    files.warnings.extend(thesis.warnings());
-    let notes: Vec<crate::thesis::book::Note> = secs.iter().map(|s| crate::thesis::book::Note { name: &s.title, text: &s.text, top: s.role == Role::Intro }).collect();
-    files.warnings.extend(thesis.book_warnings(&notes));
+    for (seg, th) in theses.iter().enumerate() {
+        files.list.extend(th.bib_files());
+        files.warnings.extend(th.warnings());
+        let notes: Vec<crate::thesis::book::Note> =
+            secs.iter().filter(|s| s.seg == seg).map(|s| crate::thesis::book::Note { name: &s.title, text: &s.text, top: s.role == Role::Intro || (seg > 0 && s.rel.is_some() && s.rel == nested_tops[seg - 1]) }).collect();
+        files.warnings.extend(th.book_warnings(&notes));
+    }
     Ok(Document::new(tex, files, font_lines))
 }

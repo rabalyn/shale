@@ -134,9 +134,20 @@ HOME="$TMP/emptyhome" XDG_DATA_HOME= XDG_CONFIG_HOME= expect "dev_047: without p
 # the temp folders of finished test processes are removed, one of a live process is kept
 branch xdg5 x5.txt x5
 mkdir -p "$TMP/tmpdir"
-export LAND_CHECK_CMD='mkdir -p "$TMPDIR/shale-test-home-2000000000" "$TMPDIR/shale-test-home-$LIVE_PID"'
+export LAND_CHECK_CMD='mkdir -p "$TMPDIR/shale-test-home-2000000000" "$TMPDIR/shale-test-home-2000000000-1" "$TMPDIR/shale-test-home-$LIVE_PID" "$TMPDIR/shale-test-home-$LIVE_PID-1"'
 TMPDIR="$TMP/tmpdir" LIVE_PID=$$ expect "dev_047: the landing with test homes in the temp folder lands" 0 "landed xdg5" xdg5
-check "dev_047: the test home of a finished process is removed, the one of a live process stays" '[ ! -e "$TMP/tmpdir/shale-test-home-2000000000" ] && [ -d "$TMP/tmpdir/shale-test-home-$$" ]'
+check "dev_047: the test home of a finished process is removed, the one of a live process stays" '[ ! -e "$TMP/tmpdir/shale-test-home-2000000000" ] && [ ! -e "$TMP/tmpdir/shale-test-home-2000000000-1" ] && [ -d "$TMP/tmpdir/shale-test-home-$$" ] && [ -d "$TMP/tmpdir/shale-test-home-$$-1" ]'
+
+# a home whose process is in another PID namespace (its name says a process that `kill -0` does not find) is told by the
+# lock the process holds on `.alive` (#808): the locked one stays, the one with a free lock goes
+if command -v flock >/dev/null 2>&1; then
+  branch xdg6 x6.txt x6
+  mkdir -p "$TMP/tmpdir2"
+  export LAND_CHECK_CMD='mkdir -p "$TMPDIR/shale-test-home-2000000002-1" "$TMPDIR/shale-test-home-2000000003-1" && : > "$TMPDIR/shale-test-home-2000000002-1/.alive" && : > "$TMPDIR/shale-test-home-2000000003-1/.alive" && { flock "$TMPDIR/shale-test-home-2000000002-1/.alive" sleep 60 >/dev/null 2>&1 & echo $! > "$TMPDIR/holder.pid"; } && sleep 1'
+  TMPDIR="$TMP/tmpdir2" expect "dev_047: the landing with a locked and a free test home lands" 0 "landed xdg6" xdg6
+  kill "$(cat "$TMP/tmpdir2/holder.pid")" 2>/dev/null
+  check "dev_047: the test home whose lock is held stays, the one whose lock is free is removed" '[ -d "$TMP/tmpdir2/shale-test-home-2000000002-1" ] && [ ! -e "$TMP/tmpdir2/shale-test-home-2000000003-1" ]'
+fi
 
 export LAND_CHECK_CMD=true
 branch moved e.txt e

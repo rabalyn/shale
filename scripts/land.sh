@@ -10,7 +10,7 @@
 # The checks: every new commit names an issue (FORGE-008), a changed or removed property test changes
 # its spec row too or a commit says `rule-unchanged: ID why` (DEV-043), `cargo fmt --check` (also of `tools/matrix-seed`, whose clippy runs when the change touches it), clippy with
 # `-D warnings` for Linux (also with `--features bench` and `--features matrix`), and for macOS and Windows (`scripts/cross-check.sh`), the Word schemas of the docx tests fetched into their cache (`scripts/validate-docx.sh --fetch`, DEV-036), `cargo nextest run --locked --no-fail-fast` (#451; cargo-nextest is required, a landing without it stops at the start; `--test-threads` from RUST_TEST_THREADS or the cargo config's [env], because nextest does not read it itself; also `cargo test --features bench bench::` when the change touches the harness or the build, `scripts/bench-tests-wanted.sh` (BUILD-035, #449), or with --release, and also `cargo test --release --features matrix` with --release; also always `cargo test --features matrix -- matrix:: chat::` (the chat's tests that depend on the feature too), CHAT-008), and the real-server
-# suites of tests/caldav-env, tests/mail-env and tests/forgejo-env, the LuaLaTeX suite of tests/tex-env and the suite `matrix_env` against the
+# suites of tests/caldav-env, tests/mail-env and tests/forgejo-env, the LuaLaTeX suite of tests/tex-env, the Playwright suite of the browser extension (tests/ext-env, no network at test time) and the suite `matrix_env` against the
 # Matrix test stack on the homelab (CHAT-240; no podman stack, the LAN and ~/.config/shale-test/matrix-env.env), each only when the
 # change touches its code or environment (`.forgejo/scripts/env-tests.sh suites`, #447); --no-env-tests skips them and
 # says so. When they passed, a last step makes the lines-of-code report (DEV-045, `cargo run -q --locked
@@ -44,6 +44,7 @@
 set -euo pipefail
 
 REMOTE=${LAND_REMOTE:-origin}
+LAND_SCRIPTS=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
 RELEASE=no
 ENV_TESTS=yes
 BRANCHES=()
@@ -217,6 +218,20 @@ no_user_folders_touched() {
   fi
 }
 
+# `cargo nextest run` with a temp folder of its own (TMPDIR), and a failure when a test left something in
+# it (DEV-055, #751): every test folder is removed by its `test_dir::TestDir` guard. The one allowed
+# leftover is `shale-test-home-<pid>` of `src/userdirs.rs` (it lives as long as its process, DEV-047):
+# those are removed after the run, as every test process is gone then.
+nextest_in_private_tmp() {
+  local test_tmp rc=0
+  test_tmp=$(mktemp -d "${TMPDIR:-/tmp}/shale-land-tmp-XXXXXX") || return 1
+  env TMPDIR="$test_tmp" cargo nextest run --locked --no-fail-fast --status-level fail "$@" || rc=1
+  sh "$LAND_SCRIPTS/clean-test-homes.sh" --grace 0 "$test_tmp"
+  sh scripts/check-temp-leftovers.sh "$test_tmp" || rc=1
+  rm -rf "$test_tmp"
+  return $rc
+}
+
 # The checks of FORGE-011 on the merged tree in the current folder, then the check of the user's
 # folders (DEV-047). Every test runs in the environment of XDG_SANDBOX.
 checks() {
@@ -234,15 +249,13 @@ checks() {
   return $rc
 }
 
-# Every test process makes its own folder `shale-test-home-<pid>` in the temp folder when it saves
-# something (`src/userdirs.rs`); nothing else deletes them. After the checks, the ones made since
-# they started and whose process is gone are removed (a live one belongs to someone else's run).
+# Every test process makes its own folder `shale-test-home-<pid>-<n>` in the temp folder when it saves
+# something (`src/userdirs.rs`) and removes it when it ends normally. After the checks, the ones made since
+# they started and whose process is gone are removed by `scripts/clean-test-homes.sh`; a live one belongs to
+# someone else's run, and it is told by the lock its process holds (right across PID namespaces, where
+# `kill -0` is not; DEV-047, #808).
 drop_test_homes() {
-  local d pid
-  for d in $(find "${TMPDIR:-/tmp}" -maxdepth 1 -type d -name 'shale-test-home-*' -newer "$XDG_SANDBOX/started" 2>/dev/null); do
-    pid=${d##*-}
-    kill -0 "$pid" 2>/dev/null || rm -rf "$d"
-  done
+  sh "$LAND_SCRIPTS/clean-test-homes.sh" --grace 0 --newer "$XDG_SANDBOX/started" "${TMPDIR:-/tmp}"
 }
 
 # The checks of FORGE-011 on the merged tree in the current folder. LAND_CHECK_CMD replaces them
@@ -283,7 +296,7 @@ run_checks() {
     threads=$(command grep -hs -m1 '^[[:space:]]*RUST_TEST_THREADS[[:space:]]*=' "${CARGO_HOME:-$HOME/.cargo}/config.toml" .cargo/config.toml | sed 's/[^0-9]//g' | head -n 1 || true)
   fi
   [ -z "$threads" ] || nextest_threads=(--test-threads "$threads")
-  step "cargo nextest run" cargo nextest run --locked --no-fail-fast --status-level fail "${nextest_threads[@]}" || return 1
+  step "cargo nextest run, no test leaves its temp folders (DEV-055)" nextest_in_private_tmp "${nextest_threads[@]}" || return 1
   # the Matrix module's tests need the feature, which the default test run does not compile (CHAT-008)
   step "cargo test --features matrix -- matrix:: chat::" cargo test -q --locked --features matrix -- matrix:: chat:: || return 1
   # its tests only when the change touches the harness or the build, and with --release (BUILD-035, #449)

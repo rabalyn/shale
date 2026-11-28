@@ -2,8 +2,8 @@
 //! book is laid out as (`book_export`).
 
 use crate::pdf::book::{self, natural_cmp, Item, Plan};
-use crate::pdf::book_export::{export_book, export_folder, Progress};
-use crate::pdf::export::tests::{contents, hex, page_ids_and_link_targets, page_streams};
+use crate::pdf::book_export::{export_book, export_book_made, export_folder, Progress};
+use crate::pdf::export::tests::{contents, hex, image_sizes, page_ids_and_link_targets, page_streams};
 use crate::pdf::export::ExportOptions;
 use crate::vault::{rel_to_string, Vault};
 use std::path::{Path, PathBuf};
@@ -409,16 +409,21 @@ fn the_export_counts_the_notes_and_can_be_stopped() {
 fn the_command_line_export_writes_a_pdf_and_says_why_it_cannot() {
     let (_, d) = handbook("cli");
     let out = d.join("out/book.pdf");
-    export_folder(&d.join("Handbook"), &out).unwrap();
+    export_folder(&d.join("Handbook"), std::path::Path::new(""), &out, false, None).unwrap();
     let bytes = std::fs::read(&out).unwrap();
     assert!(bytes.starts_with(b"%PDF"));
     // the folder is the vault: its notes are the chapters
     assert!(page_streams(&bytes)[0].contains(&hex("Handbook")), "the title: the folder's name");
     assert!(bookmarks(&bytes).iter().any(|m| m.1 == "1 Getting started"));
-    assert!(export_folder(&d.join("nothing"), &d.join("x.pdf")).unwrap_err().contains("not a folder"));
+    // the folder inside a vault that holds it (CLI-021)
+    let inside = d.join("out/inside.pdf");
+    export_folder(&d, std::path::Path::new("Handbook"), &inside, false, None).unwrap();
+    assert!(bookmarks(&std::fs::read(&inside).unwrap()).iter().any(|m| m.1 == "1 Getting started"));
+    assert!(export_folder(&d, std::path::Path::new("Missing"), &d.join("z.pdf"), false, None).unwrap_err().contains("not a folder"));
+    assert!(export_folder(&d.join("nothing"), std::path::Path::new(""), &d.join("x.pdf"), false, None).unwrap_err().contains("not a folder"));
     assert!(!d.join("nothing").exists(), "a folder that is not there is not made");
     std::fs::create_dir_all(d.join("empty")).unwrap();
-    assert!(export_folder(&d.join("empty"), &d.join("y.pdf")).unwrap_err().contains("no notes"));
+    assert!(export_folder(&d.join("empty"), std::path::Path::new(""), &d.join("y.pdf"), false, None).unwrap_err().contains("no notes"));
     assert!(!d.join("y.pdf").exists());
 }
 
@@ -523,7 +528,7 @@ fn a_missing_or_unreadable_logo_is_skipped_with_a_reason_and_the_export_goes_on(
     assert!(logo_boxes(&export_book(&v, Path::new("B"), &opts(), None).unwrap(), "Logo book").is_empty());
 }
 
-// spec: BOOK-012, BOOK-019, PDF-010
+// spec: BOOK-012, BOOK-019, BOOK-026, PDF-010
 #[test]
 fn the_user_guide_is_a_book_with_every_note_once_in_the_order_of_start_here() {
     let guide = Path::new(env!("CARGO_MANIFEST_DIR")).join("docs/userguide");
@@ -534,7 +539,8 @@ fn the_user_guide_is_a_book_with_every_note_once_in_the_order_of_start_here() {
     // every note of the guide but the excluded ones is in the book, once (a contact note, and the sample board, which is no chapter)
     let printed = plan.notes();
     let mut all: Vec<PathBuf> = v.files.iter().filter(|f| f.kind == crate::vault::FileKind::Note).map(|f| f.rel.clone()).collect();
-    all.retain(|n| n != Path::new("People/Ada Example.md") && n != Path::new("Guide board.md"));
+    // the sample thesis is a book of its own and is left out (BOOK-026)
+    all.retain(|n| n != Path::new("People/Ada Example.md") && n != Path::new("Guide board.md") && !n.starts_with("Thesis sample"));
     let mut sorted = printed.clone();
     sorted.sort();
     all.sort();
@@ -884,6 +890,78 @@ fn pdf_041_the_built_in_book_has_one_list_of_the_abbreviations_of_all_its_chapte
     assert!(!t.contains("```") && !t.contains("shale: list"), "{t}");
 }
 
+// ---------------------------------------------------------------- the sample thesis of the user guide (#654)
+
+/// The sample thesis of the guide (`docs/userguide/Thesis sample`) copied into a vault of its own, so nothing is written into the repository.
+fn guide_sample(tag: &str) -> (Vault, test_dir::TestDir) {
+    let dir = test_dir::TestDir::with_name(&format!("guide-sample-{tag}"), "vault");
+    std::fs::create_dir_all(dir.join("Thesis sample")).unwrap();
+    crate::pdf::tex::archive::copy_folder(&Path::new(env!("CARGO_MANIFEST_DIR")).join("docs/userguide/Thesis sample"), &dir.join("Thesis sample")).unwrap();
+    (Vault::open(&dir).unwrap(), dir)
+}
+
+// spec: DEV-059, BOOK-024
+#[test]
+fn dev_059_the_sample_thesis_of_the_guide_exports_as_a_book_without_a_warning() {
+    let (v, _dir) = guide_sample("export");
+    let opts = ExportOptions { title: true, toc: true, page_numbers: true, ..ExportOptions::for_note() };
+    let m = crate::pdf::book_export::export_book_made(&v, Path::new("Thesis sample"), &opts, None).unwrap();
+    // no key, label or reference that does not resolve, no second bibliography, no second label
+    assert!(m.warnings.is_empty(), "{:?}", m.warnings);
+    let pages = crate::pdf::thesis_tests::drawn_pages(&m.bytes);
+    let t = pages.concat();
+    for want in [
+        // numbers per chapter, captions as the book's properties say (a table above, a figure below), the appendix lettered
+        "Table 3.1: Writing speed in both conditions (invented data)",
+        "Figure 3.1: Writing speed of each writer in both conditions (invented data)",
+        "Table A.1: Writing speed of each writer in words per minute (invented data)",
+        "(2.1)",
+        "(2.2)",
+        // references with their word and number, the chapters' titles from `title:`
+        "Chapter 2 describes how the writing speed is measured, with the formulas Equation (2.1) and Equation (2.2).",
+        "reports the data in Table 3.1 and Figure 3.1",
+        "the appendix, Appendix A, lists the raw numbers",
+        "1  Introduction",
+        "2  Method",
+        "3  Results and discussion",
+        // citations as the style writes them, and the bibliography with the cited entries only
+        "Knuth (1984) called it literate programming",
+        "(Knuth 1984, 97)",
+        "(see Ahrens 2017)",
+        "(Knuth 1984; Ahrens 2017)",
+        "Knuth, Donald E. 1984.",
+        "https://daringfireball.net/projects/markdown/",
+        // the abbreviations: the long form at the first use, then the short one, and the lists
+        "Portable Document Format (PDF) or, for the web, as a page in HyperText Markup Language (HTML)",
+        "speed in words per minute (WPM) is",
+        "List of Abbreviations",
+        "Glossary",
+        "a vault is where all these notes live",
+    ] {
+        assert!(t.contains(want), "{want} is not in {t}");
+    }
+    // the lists of figures and tables at the markers of the top note, with the floats of all chapters (BOOK-024)
+    let figures = &t[t.find("List of Figures").expect("the list of figures")..];
+    assert!(figures.contains("Figure 3.1: Writing speed of each writer"), "{figures}");
+    let tables = &t[t.find("List of Tables").expect("the list of tables")..];
+    assert!(tables.contains("Table 3.1: Writing speed in both conditions") && tables.contains("Table A.1: Writing speed of each writer"), "{tables}");
+    assert_eq!(t.matches("Portable Document Format (PDF)").count(), 1, "the long form once: {t}");
+    // the front matter comes first with roman page numbers, chapter 1 is page 1, the appendix follows the last chapter
+    let page_of = |what: &str| pages.iter().position(|p| p.contains(what)).unwrap_or_else(|| panic!("{what:?} is on no page: {pages:?}"));
+    let (summary, declaration, preface, intro, results, appendix, references) = (
+        page_of("This sample thesis asks"),
+        page_of("I declare that"),
+        page_of("This is a complete, very small thesis"),
+        page_of("A thesis is a long text"),
+        page_of("The difference of the means"),
+        page_of("lists the invented writing speeds"),
+        page_of("Ahrens, Sönke"),
+    );
+    assert!(summary < declaration && declaration < preface && preface < intro && intro < results && results < appendix && appendix < references, "{pages:?}");
+    assert!(pages[summary].ends_with(&crate::pdf::write::roman(summary + 1)), "{}", pages[summary]);
+    assert!(pages[intro].contains("1 / "), "chapter 1 is page 1: {}", pages[intro]);
+}
+
 // spec: BOOK-023
 #[test]
 fn book_023_a_comment_is_in_no_chapter_of_the_book_but_a_percent_sign_in_code_is() {
@@ -901,4 +979,68 @@ fn book_023_a_comment_is_in_no_chapter_of_the_book_but_a_percent_sign_in_code_is
     for kept in ["Intro", "First", "chapter", "CODESPAN", "CODEFENCE"] {
         assert!(t.contains(kept), "{kept} is not in the book: {t}");
     }
+}
+
+// spec: BOOK-024
+#[test]
+fn book_024_the_built_in_book_lists_the_figures_and_tables_of_all_chapters_at_the_markers() {
+    // chapter two holds the markers; its figures and the first and third chapter's are all in the lists
+    let two = "# Two {#sec:two}\n\n<!-- shale: list-of-figures -->\n\n<!-- shale: list-of-tables -->\n\n![[plot.png|Second plot]]{#fig:two}\n\n![[plot.png|Another plot]]{#fig:more}\n\nBack to @fig:one and [-@fig:one], as [@a; @b] say.\n";
+    let (v, _d) = thesis_book("lists", "", &[("Thesis/Two.md", two)]);
+    let opts = ExportOptions { toc: true, toc_break: false, ..thesis_opts() };
+    let m = made(&v, &opts);
+    assert!(m.warnings.is_empty(), "{:?}", m.warnings);
+    let t = crate::pdf::thesis_tests::drawn(&m.bytes);
+    // the headings with their line of the contents, and no marker left
+    assert!(t.matches("List of Figures").count() >= 1, "{t}");
+    assert!(t.matches("List of Tables").count() >= 1, "{t}");
+    assert!(!t.contains("shale: list"), "{t}");
+    // one line per float of every chapter, in the reading order, with the number of its chapter
+    let list = &t[t.rfind("List of Figures").unwrap()..];
+    let at = |s: &str| list.find(s).unwrap_or_else(|| panic!("{s} is not in {list}"));
+    assert!(at("Figure 1.1: First plot.") < at("Figure 2.1: Second plot.") && at("Figure 2.1: Second plot.") < at("Figure 2.2: Another plot."), "{list}");
+    let tables = &t[t.rfind("List of Tables").unwrap()..];
+    assert!(tables.contains("Table 3.1: Runs of the day. ."), "{tables}");
+}
+
+// spec: LINK-009
+#[test]
+fn link_009_a_link_to_a_block_of_a_chapter_goes_to_the_page_where_the_block_is() {
+    let filler: String = (1..=120).map(|n| format!("Filler line {n}\n\n")).collect();
+    let one = format!("# One\n\n{filler}Target words ^tgt\n");
+    let files = [("Book/One.md", one.as_str()), ("Book/Two.md", "# Two\n\nGo to [[One#^tgt|the target]] or [[One|the chapter]].\n")];
+    let (v, _d) = vault_with("blocklink", &files);
+    let bytes = export_book(&v, Path::new("Book"), &opts(), None).unwrap();
+    let (page_ids, targets) = page_ids_and_link_targets(&bytes);
+    let streams = page_streams(&bytes);
+    let block_page = streams.iter().position(|s| s.contains(&hex("Target"))).unwrap();
+    let chapter_page = streams.iter().position(|s| s.contains(&hex("Filler"))).unwrap();
+    assert!(block_page > chapter_page, "the block is on a later page than the start of the chapter");
+    // the same book with a link to the chapter only has no link to that page
+    let plain_files = [("Book/One.md", one.as_str()), ("Book/Two.md", "# Two\n\nGo to [[One|the target]] or [[One|the chapter]].\n")];
+    let (v2, _d2) = vault_with("blocklink-plain", &plain_files);
+    let (page_ids2, targets2) = page_ids_and_link_targets(&export_book(&v2, Path::new("Book"), &opts(), None).unwrap());
+    let to_block_page = |ids: &[usize], t: &[usize]| t.iter().filter(|x| **x == ids[block_page]).count();
+    assert_eq!(to_block_page(&page_ids, &targets), to_block_page(&page_ids2, &targets2) + 2, "the two words of the link go to the page of the block");
+    assert!(!contents(&bytes).contains(&hex("^tgt")), "the marker is not printed");
+}
+
+// spec: EDIT-186, BOOK-011
+#[test]
+fn edit_186_a_book_prints_the_web_images_of_the_cache_with_the_box_ticked_and_a_failed_one_is_its_link_and_one_warning() {
+    let cache = test_dir::TestDir::new("book-web-cache");
+    let (hit, miss) = ("https://example.invalid/hit.png", "https://example.invalid/miss.png");
+    crate::web_images::testing::set_job_dir(&cache);
+    crate::web_images::testing::cache_picture(&cache, hit);
+    let one = format!("# One\n\n![Sea]({hit})\n\n![Gone]({miss})\n");
+    let two = format!("# Two\n\nagain ![Sea]({hit}) and ![Gone]({miss})\n");
+    let (v, _d) = vault_with("web", &[("B/One.md", &one), ("B/Two.md", &two)]);
+    let made = |web_images: bool| export_book_made(&v, Path::new("B"), &ExportOptions { web_images, ..opts() }, None).unwrap();
+    let on = made(true);
+    assert_eq!(image_sizes(&on.bytes).len(), 2, "the picture is printed in both chapters");
+    assert!(contents(&on.bytes).contains(&hex("Gone")), "the failed image is its alt text");
+    assert_eq!(on.warnings.iter().filter(|w| w.contains(miss)).count(), 1, "one warning for the address, though two chapters have it: {:?}", on.warnings);
+    assert!(!on.warnings.iter().any(|w| w.contains(hit)));
+    let off = made(false);
+    assert!(image_sizes(&off.bytes).is_empty() && !off.warnings.iter().any(|w| w.contains("could not be included")), "{:?}", off.warnings);
 }

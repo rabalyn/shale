@@ -187,6 +187,10 @@ pub struct Labels {
     pub entries: Vec<Entry>,
     pub duplicates: Vec<Duplicate>,
     pub unresolved: Vec<Unresolved>,
+    /// In a book, per note: the number each heading is printed with, by line, as the exports print
+    /// it (BOOK-006, BOOK-025): the chapter's number before the heading's own, the chapter's title
+    /// line the chapter's number. A note that is no chapter has none. Empty outside a book.
+    pub headings: Vec<std::collections::HashMap<usize, String>>,
 }
 
 impl Labels {
@@ -316,7 +320,7 @@ fn blank_title(s: &Source, book: bool) -> (String, Option<usize>) {
 
 fn build(sources: &[Source], numbering: Numbering, book: bool) -> Labels {
     let chapters = chapter_numbers(sources, book);
-    let mut out = Labels { numbering, entries: Vec::new(), duplicates: Vec::new(), unresolved: Vec::new() };
+    let mut out = Labels { numbering, entries: Vec::new(), duplicates: Vec::new(), unresolved: Vec::new(), headings: Vec::new() };
     let mut seen: HashSet<(Kind, String)> = HashSet::new();
     // the counters of figures, tables and equations; per chapter they start again at each chapter
     let mut counters = [0usize; 3];
@@ -330,6 +334,12 @@ fn build(sources: &[Source], numbering: Numbering, book: bool) -> Labels {
         // a note outside a book that counts per chapter: the chapter is the `#` heading above
         let level_one: Vec<(usize, String)> = heading_numbers(&blanked).into_iter().filter(|(_, level, _, _)| *level == 1).map(|(line, _, _, n)| (line, n.unwrap_or_default())).collect();
         let chapter = &chapters[index];
+        if book {
+            out.headings.push(match chapter {
+                Some(c) => heads.iter().map(|(line, own)| (*line, format!("{c}.{own}"))).chain(title_line.map(|l| (l, c.clone()))).collect(),
+                None => Default::default(),
+            });
+        }
         for token in citations::scan(source.text, None) {
             match token {
                 Token::Group(group) => {

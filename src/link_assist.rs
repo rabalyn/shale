@@ -17,6 +17,19 @@ use egui::text::{CCursor, CCursorRange};
 use std::path::Path;
 
 /// State of the `[!path` file picker.
+/// The items, the labels and the new blocks of a list of suggestions.
+type Listed = (Vec<(String, bool)>, Vec<String>, Vec<Option<NewBlock>>);
+
+/// A block that has no ID yet, listed after `[[Note#^`: picking it writes `id` at the end of its line `line`
+/// (which reads `text`) in the note `note` (the link's name; none: the note being edited).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct NewBlock {
+    pub note: Option<String>,
+    pub line: usize,
+    pub text: String,
+    pub id: String,
+}
+
 #[derive(Default)]
 pub(crate) struct MediaPicker {
     pub(crate) active: bool,
@@ -71,6 +84,8 @@ pub struct LinkAssist {
     ac_dismissed: Option<usize>,
     pub(crate) ac_sel: usize,
     ac_items: Vec<(String, bool)>,
+    /// for each item of the list: the block that has no ID yet and gets one when the item is picked (LINK-009)
+    ac_new: Vec<Option<NewBlock>>,
     /// what the list shows for each item (the people list shows names, not link texts)
     pub(crate) ac_labels: Vec<String>,
     /// the open list is the `[[p` people list
@@ -80,6 +95,10 @@ pub struct LinkAssist {
     pub(crate) tags: crate::tag_assist::ListAssist,
     /// the list of citation keys and labels after `@` (EDIT-124)
     pub(crate) cites: crate::tag_assist::ListAssist,
+    /// the callout types after `[!` in a quote (EDIT-169)
+    pub(crate) callouts: crate::tag_assist::ListAssist,
+    /// the `!` menu of insert actions (EDIT-170)
+    pub(crate) bang: crate::tag_assist::ListAssist,
     /// the document of the note, which the list of citations reads from
     pub(crate) thesis: std::sync::Arc<crate::thesis::View>,
     /// this frame: the `[[` entry picked by keyboard
@@ -112,11 +131,14 @@ impl LinkAssist {
             ac_dismissed: None,
             ac_sel: 0,
             ac_items: vec![],
+            ac_new: vec![],
             ac_labels: vec![],
             ac_people: false,
             media: MediaPicker::default(),
             tags: Default::default(),
             cites: Default::default(),
+            callouts: Default::default(),
+            bang: Default::default(),
             thesis: Default::default(),
             ac_pick: None,
             text_before: String::new(),
@@ -131,7 +153,7 @@ impl LinkAssist {
 
     /// Is a suggestion list or the file picker open?
     pub fn is_open(&self) -> bool {
-        self.media.active || self.ac_active || self.tags.active || self.cites.is_open()
+        self.media.active || self.ac_active || self.tags.active || self.cites.is_open() || self.callouts.is_open() || self.bang.is_open()
     }
 
     /// Short description of the picker state (testing aid).
@@ -183,9 +205,11 @@ impl LinkAssist {
                 }
             });
         }
-        self.tags.take_keys(ui);
-        self.cites.take_keys(ui);
-        out.picking = self.ac_pick.is_some() || self.tags.pick.is_some() || self.cites.pick.is_some();
+        self.tags.take_keys(ui, self.id.with("tags"));
+        self.cites.take_keys(ui, self.id.with("cites"));
+        self.callouts.take_keys(ui, self.id.with("callout-types"));
+        self.bang.take_keys(ui, self.id.with("bang-menu"));
+        out.picking = self.ac_pick.is_some() || self.tags.pick.is_some() || self.cites.pick.is_some() || self.callouts.pick.is_some() || self.bang.pick.is_some();
 
         // `[!path` file picker: Tab completes, arrows choose, Enter picks, Esc closes.
         let home = crate::userdirs::home_dir().unwrap_or_default();
@@ -349,6 +373,7 @@ impl LinkAssist {
                 } else {
                     None
                 };
+                let new_block = picked.and_then(|i| self.ac_new.get(i).cloned().flatten());
                 if let Some((name, exists)) = picked.and_then(|i| self.ac_items.get(i).cloned()) {
                     if self.ac_people && !exists {
                         action = Some(EditorAction::CreatePerson(name.clone()));
@@ -357,7 +382,23 @@ impl LinkAssist {
                     let closes = text[cur_byte..].starts_with("]]");
                     let insert = if closes { name.clone() } else { format!("{name}]]") };
                     text.replace_range(qstart_byte..cur_byte, &insert);
-                    self.set_cursor_byte(ui, text, qstart_byte + name.len() + 2);
+                    let mut cursor_at = qstart_byte + name.len() + 2;
+                    if let Some(nb) = new_block {
+                        match nb.note {
+                            // the note being edited: the ID goes into the same text, so it is one undo step with the link
+                            None => {
+                                if let Some(new_text) = markdown::blocks::add_id(text, nb.line, &nb.text, &nb.id) {
+                                    let line_end = markdown::line_start_byte(text, nb.line) + text.lines().nth(nb.line).map_or(0, |l| l.trim_end().len());
+                                    if line_end <= qstart_byte {
+                                        cursor_at += new_text.len() - text.len();
+                                    }
+                                    *text = new_text;
+                                }
+                            }
+                            Some(note) => action = Some(EditorAction::AddBlockId { note, line: nb.line, text: nb.text, id: nb.id }),
+                        }
+                    }
+                    self.set_cursor_byte(ui, text, cursor_at);
                     changed = true;
                     self.ac_active = false;
                 }
@@ -492,6 +533,9 @@ impl LinkAssist {
         changed |= self.tags.after(ui, self.id, text, &crate::tag_assist::Tags(vault), output, typing);
         // --- citation keys and labels after `@` (EDIT-124)
         changed |= self.cites.after(ui, self.id, text, &crate::cite_assist::Cites(&self.thesis), output, typing);
+        // --- callout types after `[!` in a quote (EDIT-169) and the `!` menu (EDIT-170)
+        changed |= self.callouts.after(ui, self.id, text, &crate::insert_assist::CalloutTypes, output, typing);
+        changed |= self.bang.after(ui, self.id, text, &crate::insert_assist::Bang, output, typing);
         if self.cites.notice_clicked {
             action = Some(EditorAction::OpenVaultSettings);
         }
@@ -516,7 +560,7 @@ impl LinkAssist {
     /// `open`, for the open note). Each item is what replaces the query (`Note#Heading`), each
     /// label the heading indented by level with its number. Headings that a link cannot hold
     /// (with `|`, `[` or `]` in their text) are left out.
-    fn heading_items(&self, vault: &Vault, q: &str, open: &str) -> (Vec<(String, bool)>, Vec<String>) {
+    fn heading_items(&self, vault: &Vault, q: &str, open: &str) -> Listed {
         let (target, typed) = q.split_once('#').unwrap_or((q, ""));
         let note;
         let text = if target.trim().is_empty() {
@@ -525,11 +569,39 @@ impl LinkAssist {
             note = vault.resolve(target, None).and_then(|rel| vault.notes.get(&rel)).map(|n| n.text.as_str());
             match note {
                 Some(t) => t,
-                None => return (vec![], vec![]),
+                None => return (vec![], vec![], vec![]),
             }
         };
-        let numbered = markdown::headings_numbered(text, self.numbered_headings);
         let typed = typed.trim();
+        // after `#^` the blocks with an ID (LINK-009)
+        if let Some(part) = typed.strip_prefix('^') {
+            let lines: Vec<&str> = text.lines().collect();
+            let (mut items, mut labels, mut new) = (Vec::new(), Vec::new(), Vec::new());
+            for b in markdown::blocks::find(text) {
+                if !part.is_empty() && markdown::fuzzy_score(part, &b.id).is_none() {
+                    continue;
+                }
+                let snippet = lines.get(b.target).map_or(String::new(), |l| markdown::blocks::strip(l).trim().to_string());
+                labels.push(format!("^{}  {}", b.id, snippet.chars().take(60).collect::<String>()));
+                items.push((format!("{target}#^{}", b.id), true));
+                new.push(None);
+            }
+            // then the blocks without an ID: picking one gives it one
+            for c in markdown::blocks::without_id(text) {
+                if c.text.rfind("[[") > c.text.rfind("]]") {
+                    continue; // the line the link is being typed on
+                }
+                let id = markdown::blocks::new_id(text, c.line);
+                if !part.is_empty() && markdown::fuzzy_score(part, &c.text).is_none() {
+                    continue;
+                }
+                labels.push(format!("＋ ^{id}  {}", c.text.chars().take(60).collect::<String>()));
+                items.push((format!("{target}#^{id}"), true));
+                new.push(Some(NewBlock { note: (!target.trim().is_empty()).then(|| target.to_string()), line: c.line, text: c.text, id }));
+            }
+            return (items, labels, new);
+        }
+        let numbered = markdown::headings_numbered(text, self.numbered_headings);
         let mut items = Vec::new();
         let mut labels = Vec::new();
         for (_, level, title, number) in markdown::heading_numbers(text) {
@@ -541,14 +613,15 @@ impl LinkAssist {
             labels.push(format!("{}{number}{plain}", "\u{2003}".repeat(level - 1)));
             items.push((format!("{target}#{plain}"), true));
         }
-        (items, labels)
+        let new = vec![None; items.len()];
+        (items, labels, new)
     }
 
     /// The `[[` list for query `q`: notes and drawings, headings after a `#`, or people for `[[p `.
     fn fill_suggestions(&mut self, vault: &Vault, q: &str, open: &str) {
         if q.contains('#') && !q.starts_with("p ") {
             self.ac_people = false;
-            (self.ac_items, self.ac_labels) = self.heading_items(vault, q, open);
+            (self.ac_items, self.ac_labels, self.ac_new) = self.heading_items(vault, q, open);
             return;
         }
         let people_q = q.strip_prefix("p ").map(|r| r.to_string());
@@ -576,17 +649,28 @@ impl LinkAssist {
                 labels.push(format!("＋ New contact “{}” in {}", markdown::link_safe_name(qt), self.people_dir.trim().trim_matches('/')));
             }
         } else {
-            let mut items: Vec<(i32, String)> = vault.files.iter().filter(|f| f.kind != crate::vault::FileKind::Other || q.contains('.')).filter_map(|f| markdown::fuzzy_score(q, &f.link_name).map(|s| (s, f.link_name.clone()))).collect();
-            items.sort_by(|a, b| b.0.cmp(&a.0).then(a.1.cmp(&b.1)));
-            items.dedup_by(|a, b| a.1 == b.1);
-            list = items.into_iter().take(8).map(|(_, n)| (n, true)).collect();
-            let qt = q.trim();
-            if !qt.is_empty() && !list.iter().any(|(n, _)| crate::vault::name_key(n) == crate::vault::name_key(qt)) {
-                list.push((qt.to_string(), false));
+            let mut items: Vec<(i32, String, String, String)> =
+                vault.files.iter().filter(|f| f.kind.is_note_or_drawing() || q.contains('.')).filter_map(|f| markdown::fuzzy_score(q, &f.link_name).map(|s| (s, f.link_name.clone(), f.link_name.clone(), f.link_name.clone()))).collect();
+            // the aliases of the notes (LINK-020): `Alias → Note`, written `[[Note|Alias]]`
+            for (alias, rel) in vault.all_aliases() {
+                if let (Some(s), Some(f)) = (markdown::fuzzy_score(q, alias), vault.file(rel)) {
+                    let note = if vault.resolve(&f.link_name, None).as_deref() == Some(rel) { f.link_name.clone() } else { markdown::strip_md_ext(&crate::vault::rel_to_string(rel)).to_string() };
+                    items.push((s, alias.to_string(), format!("{alias} → {}", f.link_name), format!("{note}|{alias}")));
+                }
             }
-            labels = list.iter().map(|(n, e)| if *e { n.clone() } else { format!("＋ Create “{n}”") }).collect();
+            items.sort_by(|a, b| b.0.cmp(&a.0).then(a.1.cmp(&b.1)));
+            items.dedup_by(|a, b| a.3 == b.3);
+            let items: Vec<_> = items.into_iter().take(8).collect();
+            labels = items.iter().map(|i| i.2.clone()).collect();
+            list = items.into_iter().map(|i| (i.3, true)).collect();
+            let qt = q.trim();
+            if !qt.is_empty() && !list.iter().any(|(n, _)| crate::vault::name_key(n) == crate::vault::name_key(qt)) && !vault.all_aliases().iter().any(|(a, _)| crate::vault::name_key(a) == crate::vault::name_key(qt)) {
+                list.push((qt.to_string(), false));
+                labels.push(format!("＋ Create “{qt}”"));
+            }
         }
         self.ac_items = list;
+        self.ac_new.clear();
         self.ac_labels = labels;
     }
 
@@ -808,5 +892,25 @@ mod tests {
         assert_eq!(assist.ac_items, [("Cafe\u{301}".to_string(), true)], "the note is listed under the name on disk, and no “Create” entry for the same name");
         assist.fill_suggestions(&vault, "Caf\u{e9}s", "");
         assert_eq!(assist.ac_items, [("Caf\u{e9}s".to_string(), false)], "another name is still offered for creation");
+    }
+
+    // spec: LINK-021
+    #[test]
+    fn link_021_the_completion_offers_aliases_as_alias_arrow_note_and_inserts_note_pipe_alias() {
+        let dir = test_dir::TestDir::new("test-alias-assist");
+        std::fs::write(dir.join("Plan.md"), "---\naliases: [Roadmap]\n---\n").unwrap();
+        std::fs::create_dir_all(dir.join("A")).unwrap();
+        std::fs::write(dir.join("A/Dup.md"), "---\nalias: Roadmap two\n---\n").unwrap();
+        std::fs::write(dir.join("Dup.md"), "").unwrap();
+        let vault = Vault::open(&dir).unwrap();
+        let mut assist = LinkAssist::new(egui::Id::unique("alias"));
+        assist.fill_suggestions(&vault, "Roadm", "");
+        assert_eq!(assist.ac_labels, ["Roadmap → Plan", "Roadmap two → Dup", "＋ Create “Roadm”"]);
+        assert_eq!(assist.ac_items[0], ("Plan|Roadmap".to_string(), true));
+        assert_eq!(assist.ac_items[1], ("A/Dup|Roadmap two".to_string(), true), "the path when the name alone finds another file");
+        assist.fill_suggestions(&vault, "Roadmap", "");
+        assert!(assist.ac_items.iter().all(|(_, exists)| *exists), "no “Create” for a name an alias has: {:?}", assist.ac_items);
+        assist.fill_suggestions(&vault, "Plan", "");
+        assert_eq!(assist.ac_items[0], ("Plan".to_string(), true), "the note itself comes first");
     }
 }

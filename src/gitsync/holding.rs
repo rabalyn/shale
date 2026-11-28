@@ -26,6 +26,12 @@ impl Holding {
     pub fn new(folder: PathBuf, hours: u32) -> Holding {
         Holding { folder, window: Duration::from_secs(u64::from(hours) * 3600), now: SystemTime::now() }
     }
+
+    /// The holding window of the settings (the chat archive's folder and `chat_hold_hours`); a folder that is no folder of the
+    /// vault holds nothing. The window's sync and `shale sync now` (CLI-034) both ask this.
+    pub fn of_config(cfg: &crate::config::Config) -> Option<Holding> {
+        crate::import::clean_folder(&cfg.chat_archive_folder).ok().map(|f| Holding::new(f, cfg.chat_hold_hours))
+    }
 }
 
 /// The files that are not committed now: the young archive notes of the chat folder and the files

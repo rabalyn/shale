@@ -360,6 +360,8 @@ pub struct TagLearner {
     pub(crate) generation: u64,
     /// when the last job started
     at: Option<std::time::Instant>,
+    /// learned, but not saved because the vault has no `.shale/` of its own yet (VAULT-033, #595)
+    unsaved: bool,
 }
 
 /// The running job: its result, and the task that keeps it listed (and ends with it, also when the
@@ -371,7 +373,7 @@ struct Learning {
 
 impl TagLearner {
     pub fn new() -> Self {
-        Self { words: None, job: None, root: None, generation: u64::MAX, at: None }
+        Self { words: None, job: None, root: None, generation: u64::MAX, at: None, unsaved: false }
     }
 
     /// Forget the learned words so that they are learned again at once.
@@ -379,6 +381,23 @@ impl TagLearner {
         self.words = None;
         self.generation = u64::MAX;
         self.at = None;
+        self.unsaved = false;
+    }
+
+    /// Keep the words in the vault: only when the vault has a `.shale/` of its own (a settings or
+    /// state file, an undo history), so that opening a folder as a vault writes nothing into it
+    /// (VAULT-033, #595). Until then they stay in memory, and the next `tick` after the folder is
+    /// there saves them.
+    fn keep(&mut self, root: &std::path::Path, problems: &mut Vec<String>) {
+        let Some(tw) = &self.words else { return };
+        if !root.join(".shale").is_dir() {
+            self.unsaved = true;
+            return;
+        }
+        self.unsaved = false;
+        if let Err(e) = save(root, tw) {
+            problems.push(format!("Could not save the tag words: {e}"));
+        }
     }
 
     /// Whether the vault changed since the last job started and the last one is old enough (or
@@ -418,22 +437,25 @@ impl TagLearner {
                 // cancelled: nothing is written, and the words are learned again after the next change of the vault
                 Ok(Ok(None)) => self.job = None,
                 Ok(Ok(Some(tw))) => {
-                    let saved = vault.map(|v| save(&v.root, &tw));
-                    if let Some(Err(e)) = saved {
-                        problems.push(format!("Could not save the tag words: {e}"));
-                    }
                     self.words = Some(tw);
                     self.job = None;
+                    if let Some(v) = vault {
+                        self.keep(&v.root, &mut problems);
+                    }
                 }
                 Err(std::sync::mpsc::TryRecvError::Disconnected) => self.job = None,
                 Err(_) => {}
             }
         }
         let Some(v) = vault else { return problems };
+        if self.unsaved && self.root.as_deref() == Some(v.root.as_path()) {
+            self.keep(&v.root, &mut problems);
+        }
         if self.root.as_deref() != Some(v.root.as_path()) {
             // another vault: start with what was learned there before
             self.root = Some(v.root.clone());
             self.words = load(&v.root);
+            self.unsaved = false;
             self.generation = u64::MAX;
             self.at = None;
         }
@@ -503,10 +525,33 @@ mod tests {
         (crate::vault::Vault::open(&d).unwrap(), d)
     }
 
+    // spec: VAULT-033, TAG-003
+    #[test]
+    fn vault_033_the_words_stay_in_memory_until_the_vault_has_a_shale_folder_of_its_own() {
+        let (v, d) = vault_with_notes("memory");
+        let busy = Busy::default();
+        let mut learner = TagLearner::new();
+        let start = std::time::Instant::now();
+        learner.tick(Some(&v), &busy);
+        while busy.is_running(&TAG_LEARNING) {
+            assert!(start.elapsed() < Duration::from_secs(20), "learning ends");
+            assert!(learner.tick(Some(&v), &busy).is_empty());
+            std::thread::sleep(Duration::from_millis(2));
+        }
+        assert!(learner.words.is_some(), "the words are learned");
+        assert!(!d.join(".shale").exists(), "a folder that is only opened gets no .shale/ for them");
+        // the vault gets a `.shale/` (settings, state, an undo history): the next tick keeps the words in it
+        std::fs::create_dir_all(d.join(".shale")).unwrap();
+        assert!(learner.tick(Some(&v), &busy).is_empty());
+        assert!(file_in(&d).exists(), "kept once the vault has its own .shale/");
+    }
+
     // spec: TAG-003, JOB-023
     #[test]
     fn tag_003_learning_is_a_task_that_is_listed_after_two_seconds_and_ends_with_the_job() {
         let (v, d) = vault_with_notes("task");
+        // a vault with a `.shale/` of its own: the words are kept in it (VAULT-033, #595)
+        std::fs::create_dir_all(d.join(".shale")).unwrap();
         let busy = Busy::default();
         let mut learner = TagLearner::new();
         learner.tick(Some(&v), &busy);

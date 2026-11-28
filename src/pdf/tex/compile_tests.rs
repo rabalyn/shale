@@ -250,6 +250,13 @@ pub(crate) mod fake {
         crate::test_exec::write_script(&dir.join(name), &format!("#!/bin/sh\n{body}\n"));
     }
 
+    /// A held engine (`hold`) must not outlive its test, also when the test fails (that keeps the folder).
+    impl Drop for Fake {
+        fn drop(&mut self) {
+            let _ = std::fs::write(self.state().join("stop"), "");
+        }
+    }
+
     impl Fake {
         pub fn new(tag: &str) -> Fake {
             let dir = test_dir::TestDir::new(&format!("fake-tex-{tag}"));
@@ -292,7 +299,18 @@ if [ -f "$S/toc.$n" ]; then cp "$S/toc.$n" "$stem.toc"; fi"#,
             let gate = self.state().join("gate");
             let bin = self.dir.join("bin");
             std::fs::rename(bin.join("lualatex"), bin.join("lualatex.real")).unwrap();
-            script(&bin, "lualatex", &format!("while [ ! -e '{}' ]; do sleep 0.02; done\nexec \"$(dirname \"$0\")/lualatex.real\" \"$@\"", gate.display()));
+            // it waits for the gate, and gives up when the test is over: `stop` (written when the `Fake` is
+            // dropped, also on a panic, which keeps the folder), the state folder gone, or half a minute (DEV-056)
+            let st = self.state();
+            script(
+                &bin,
+                "lualatex",
+                &format!(
+                    "n=0\nwhile [ ! -e '{gate}' ]; do\n  if [ -e '{st}/stop' ] || [ ! -d '{st}' ] || [ $n -ge 1500 ]; then exit 1; fi\n  sleep 0.02; n=$((n+1))\ndone\nexec \"$(dirname \"$0\")/lualatex.real\" \"$@\"",
+                    gate = gate.display(),
+                    st = st.display()
+                ),
+            );
             gate
         }
 
@@ -312,6 +330,35 @@ if [ -f "$S/toc.$n" ]; then cp "$S/toc.$n" "$stem.toc"; fi"#,
         pub fn engine(&self) -> Engine {
             Engine::new(Kind::System, self.dir.join("bin"))
         }
+    }
+
+    // spec: DEV-056
+    #[test]
+    fn dev_056_a_held_fake_engine_ends_with_its_test_also_when_the_test_fails() {
+        let child = std::sync::Mutex::new(None);
+        let folder = std::sync::Mutex::new(PathBuf::new());
+        let failed = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+            let f = Fake::new("hold-ends");
+            *folder.lock().unwrap() = f.dir.path().to_path_buf();
+            f.lualatex();
+            let _gate = f.hold();
+            *child.lock().unwrap() = Some(std::process::Command::new(f.dir.join("bin/lualatex")).arg("main.tex").spawn().unwrap());
+            // the test fails before it opens the gate; a failed test keeps its folder, which is where the old script waited for ever
+            panic!("the test fails");
+        }));
+        assert!(failed.is_err());
+        let mut child = child.lock().unwrap().take().expect("the engine was started");
+        let until = Instant::now() + Duration::from_secs(5);
+        while child.try_wait().unwrap().is_none() && Instant::now() < until {
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        let status = child.try_wait().unwrap();
+        if status.is_none() {
+            let _ = child.kill();
+        }
+        // the failed test kept its folder (DEV-052), this one is meant to fail
+        let _ = std::fs::remove_dir_all(&*folder.lock().unwrap());
+        assert!(status.is_some(), "the fake engine is still running after its test");
     }
 
     const CITING_BCF: &str = "<bcf:controlfile><bcf:section number=\"0\"><bcf:citekey order=\"1\">shale</bcf:citekey></bcf:section></bcf:controlfile>";
@@ -508,6 +555,33 @@ if [ -f "$S/toc.$n" ]; then cp "$S/toc.$n" "$stem.toc"; fi"#,
         assert!(e.headline.contains("main.blg"), "{}", e.headline);
         assert!(e.log_tail.contains("Cannot find 'x.bib'"), "the end of biber's log: {}", e.log_tail);
         assert_eq!(e.problems[0].text(), "Cannot find 'x.bib'!");
+    }
+
+    // spec: JOB-041
+    #[test]
+    fn job_041_the_compile_says_each_lualatex_run_and_biber_on_its_task() {
+        const KEY: crate::busy::Key = crate::busy::Key::new("compile-steps");
+        let busy = crate::busy::Busy::default();
+        let label = |busy: &crate::busy::Busy| busy.info(&KEY).expect("the task runs").label;
+        // the log asks for a rerun again and again: the label ends at the last run, with the limit
+        let f = Fake::new("steps-runs");
+        f.lualatex();
+        f.put("log.last", RERUN);
+        let task = busy.begin(KEY, "Exporting “Thesis” to PDF with LaTeX…").unwrap();
+        let opts = Options { progress: Some(task.labeller()), max_runs: 3, ..Options::default() };
+        compile(&f.engine(), work_with_main(), "main.tex", &opts).unwrap();
+        assert_eq!(label(&busy), "Exporting “Thesis” to PDF with LaTeX (LuaLaTeX run 3 of up to 3)…");
+        drop(task);
+        // biber fails: the compile ends in its step
+        let f = Fake::new("steps-biber");
+        f.lualatex();
+        f.biber(2, "ERROR - Cannot find 'x.bib'!");
+        f.put("log.last", "ok\n");
+        f.put("bcf", CITING_BCF);
+        let task = busy.begin(KEY, "Exporting “Thesis” to PDF with LaTeX…").unwrap();
+        let opts = Options { progress: Some(task.labeller()), ..Options::default() };
+        compile(&f.engine(), work_with_main(), "main.tex", &opts).unwrap_err();
+        assert_eq!(label(&busy), "Exporting “Thesis” to PDF with LaTeX (biber)…");
     }
 
     // spec: TEX-043

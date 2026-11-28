@@ -21,7 +21,7 @@ fn f1(hl: &mut Headless, app: &mut ShaleApp) {
 fn window(tag: &str) -> (ShaleApp, Headless, test_dir::TestDir) {
     let dir = test_dir::TestDir::new(&format!("userguide-ui-{tag}"));
     let vault = dir.join("vault");
-    crate::vault::write_sample_vault(&vault).unwrap();
+    crate::userguide::write_demo_vault(&vault).unwrap();
     let app = ShaleApp::build(Options { screenshot: None, vault: Some(vault), view: None, keys: None }, false);
     (app, Headless::new(), dir)
 }
@@ -152,6 +152,8 @@ fn dev_050_restore_user_guide_in_settings_asks_only_when_there_is_something_to_r
     // a link of the help opens the copy without asking
     app.open_user_guide_at("Start here", "Anything");
     assert!(app.modal.is_none());
+    // the guide is read in the background: it ends before the folder is removed (DEV-055)
+    hl.settle(&mut app);
 }
 
 // spec: DEV-051, VAULT-029

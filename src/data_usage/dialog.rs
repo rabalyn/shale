@@ -44,6 +44,9 @@ const MB: RangeInclusive<u32> = 1..=100_000;
 pub fn fields(id: CacheId) -> Vec<Field> {
     match id {
         CacheId::SocialPictures => vec![Field { label: "Keep for", unit: "days", none: "forever", range: DAYS, get: |r| &mut r.picture_days }, Field { label: "At most", unit: "MB", none: "no limit", range: MB, get: |r| &mut r.picture_mb }],
+        CacheId::WebPictures => {
+            vec![Field { label: "Keep for", unit: "days", none: "forever", range: DAYS, get: |r| &mut r.web_picture_days }, Field { label: "At most", unit: "MB", none: "no limit", range: MB, get: |r| &mut r.web_picture_mb }]
+        }
         CacheId::PostIndex => vec![
             Field { label: "Keep for", unit: "days", none: "forever", range: DAYS, get: |r| &mut r.post_days },
             Field { label: "At most", unit: "posts per account", none: "no limit", range: 1..=1_000_000, get: |r| &mut r.posts_per_account },
@@ -52,7 +55,7 @@ pub fn fields(id: CacheId) -> Vec<Field> {
         CacheId::MailBroken => vec![Field { label: "Keep for", unit: "days", none: "forever", range: DAYS, get: |r| &mut r.broken_days }],
         CacheId::UndoHistories => vec![Field { label: "Keep for", unit: "days", none: "forever", range: DAYS, get: |r| &mut r.undo_days }],
         CacheId::DebugLog => vec![Field { label: "At most", unit: "MB", none: "no limit", range: MB, get: |r| &mut r.debug_log_mb }],
-        CacheId::MailIndex | CacheId::TagWords => vec![],
+        CacheId::MailIndex | CacheId::TagWords | CacheId::TypstPackages => vec![],
     }
 }
 
@@ -70,7 +73,8 @@ pub fn sanitize(r: &mut CacheRetention) {
 /// The retention fields of one cache; returns whether one changed.
 pub fn retention_ui(ui: &mut Ui, id: CacheId, r: &mut CacheRetention) -> bool {
     if id.kept_current() {
-        crate::theme::prose(ui, muted("Kept current: no retention setting").size(12.0));
+        let text = if id == CacheId::TypstPackages { "Downloaded on request: kept until you clear it" } else { "Kept current: no retention setting" };
+        crate::theme::prose(ui, muted(text).size(12.0));
         return false;
     }
     let mut changed = false;

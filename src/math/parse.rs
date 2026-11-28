@@ -58,6 +58,11 @@ pub enum Env {
     Aligned,
 }
 
+/// Whether `name` is an environment that stacks lines, which is drawn as `aligned` (EDIT-177).
+pub fn stacked_environment(name: &str) -> bool {
+    Env::named(name) == Some(Env::Aligned)
+}
+
 impl Env {
     fn named(name: &str) -> Option<Env> {
         Some(match name {
@@ -66,7 +71,8 @@ impl Env {
             "bmatrix" => Env::BMatrix,
             "vmatrix" => Env::VMatrix,
             "cases" => Env::Cases,
-            "aligned" => Env::Aligned,
+            // the environments of `amsmath` that stack lines are drawn as `aligned` (#779, EDIT-177)
+            "aligned" | "align" | "align*" | "alignat" | "alignat*" | "gather" | "gather*" | "equation" | "equation*" | "split" | "multline" | "multline*" => Env::Aligned,
             _ => return None,
         })
     }
@@ -429,6 +435,16 @@ impl Parser {
             return Ok(Node::Space(em));
         }
         Ok(match name {
+            // no equation numbers are drawn: these ask for none, or give one by hand (#779, EDIT-177)
+            "nonumber" | "notag" => Node::Group(Vec::new()),
+            "tag" => {
+                let starred = self.peek_char() == Some('*');
+                if starred {
+                    self.i += 1;
+                }
+                let label = self.raw_group("\\tag")?;
+                Node::Group(vec![Node::Space(2.0), Node::Text(if starred { label } else { format!("({label})") })])
+            }
             "frac" | "dfrac" | "tfrac" | "binom" => {
                 let num = self.argument(name)?;
                 let den = self.argument(name)?;

@@ -108,7 +108,7 @@ fn notif_152_the_system_notification_has_the_source_as_summary_and_only_the_fiel
 #[cfg(any(target_os = "linux", target_os = "windows"))]
 #[test]
 fn notif_153_a_click_on_the_system_notification_opens_the_item_like_its_banner_and_reads_it() {
-    let (mut app, mut hl, _d, _) = window("sys-click", &[]);
+    let (mut app, mut hl, _d, _) = window("sys-click", &[("Ideas.md", "# Ideas\n\none\ntwo\nthree\n")]);
     let told: Told = Arc::default();
     let t = told.clone();
     app.notify.set_system(move |note| t.lock().unwrap().push(note));

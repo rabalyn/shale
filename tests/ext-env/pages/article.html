@@ -1,0 +1,46 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <title>The Article Title</title>
+  <meta name="description" content="HEAD-META-TEXT">
+  <style>
+    .gone { display: none; }
+    .ghost { visibility: hidden; }
+    .ghost .shown { visibility: visible; }
+    .clear { opacity: 0; }
+    .skip { content-visibility: hidden; }
+    .tall { height: 5000px; }
+    .auto { content-visibility: auto; contain-intrinsic-size: auto 600px; }
+  </style>
+  <script>document.title = document.title; var HEAD_SCRIPT_TEXT = "HEAD-SCRIPT-TEXT";</script>
+</head>
+<body id="the-body" class="page">
+  <h1 id="h" class="big" style="color:red" data-x="DATA-ATTR">Heading One</h1>
+  <h2>Heading Two</h2>
+  <p onclick="alert('EVENT-HANDLER')" id="p1" class="lead" data-secret="DATA-SECRET">A <strong>bold</strong> and <em>italic</em> and <del>struck</del> word, <b>b alias</b> and <i>i alias</i>.
+    A link <a id="l1" class="x" onclick="alert(1)" style="x:y" data-track="DATA-TRACK" title="Link title" href="https://example.org/a?token=SECRET123&amp;page=2#frag">to the page</a> and a script link <a href="javascript:alert('JS-LINK')">js</a>.</p>
+  <div>First block text<div>Nested block text</div>Tail text of outer</div>
+  <ul><li>one</li><li>two<ul><li>two-a</li></ul></li></ul>
+  <ol><li>first</li><li>second</li></ol>
+  <table><thead><tr><th>Head A</th><th>Head B</th></tr></thead><tbody><tr><td>a1</td><td>b1</td></tr></tbody></table>
+  <pre>line 1
+  line 2 indented</pre>
+  <blockquote>A quote with <code>code</code></blockquote>
+  <p>Break<br>inside and a rule below</p>
+  <hr>
+  <p class="gone">DISPLAY-NONE-TEXT</p>
+  <p class="ghost">VISIBILITY-HIDDEN-TEXT <span class="shown">visible child of hidden parent</span></p>
+  <p class="clear">OPACITY-ZERO-TEXT</p>
+  <div class="skip"><p>CONTENT-VISIBILITY-HIDDEN-TEXT</p></div>
+  <div hidden>HIDDEN-ATTRIBUTE-TEXT</div>
+  <script>var BODY_SCRIPT = "BODY-SCRIPT-TEXT";</script>
+  <noscript>NOSCRIPT-TEXT</noscript>
+  <template><p>TEMPLATE-TEXT</p></template>
+  <svg width="40" height="20"><text x="0" y="15">SVG-TEXT</text></svg>
+  <canvas id="cv" width="40" height="20">CANVAS-FALLBACK-TEXT</canvas>
+  <div style="display:contents">Contents wrapper text</div>
+  <div class="tall"></div>
+  <div class="auto"><p>SCROLLED-AWAY-AUTO-TEXT</p></div>
+</body>
+</html>

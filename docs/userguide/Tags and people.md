@@ -24,7 +24,7 @@ in code, in a link, in a web address or on a heading (`# Title`).
 - Shale also learns, from the notes in the vault, which words are typical for each tag, and
   suggests those tags when an import contains several of these words. It is plain counting, with
   no server and no AI: the same notes always give the same suggestions. It is learned again in
-  the background now and then and kept in `.shale/tag-words.json` in the vault.
+  the background now and then and kept in `.shale/tag-words.json` in the vault, once the vault has a `.shale/` folder of its own.
 
 # People
 

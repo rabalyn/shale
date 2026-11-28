@@ -12,6 +12,16 @@
 use crate::import::people;
 use crate::markdown;
 
+mod convert;
+#[cfg(test)]
+mod type_tests;
+mod types;
+mod write;
+
+pub use convert::{convert, Conversion};
+pub use types::{infer, is_date, is_datetime, is_number, Declared, PropType, MAX_TYPES_BYTES};
+pub use write::{editable, write, Value};
+
 /// What a note's front matter describes (EDIT-062).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Kind {
@@ -67,22 +77,34 @@ pub struct Card {
     pub kind: Kind,
     /// every property in file order: key in lower case, values
     entries: Vec<(String, Vec<String>)>,
+    /// for each entry: its value was written as one plain string, not as a list (EDIT-178)
+    plain: Vec<bool>,
 }
 
 impl Card {
     /// The card of `text`'s front matter; `None` when the note has none or it holds no property.
     pub fn parse(text: &str) -> Option<Card> {
-        let entries = markdown::front_matter_values(text);
-        if entries.is_empty() {
+        let found = markdown::front_matter_entries(text);
+        if found.is_empty() {
             return None;
         }
+        let plain: Vec<bool> = found.iter().map(|(_, _, p)| *p).collect();
+        let entries: Vec<(String, Vec<String>)> = found.into_iter().map(|(k, v, _)| (k, v)).collect();
         let kind = match entries.iter().find(|(k, _)| k == "type").and_then(|(_, v)| v.first()).map(|v| v.trim().to_lowercase()).as_deref() {
             Some("email") => Kind::Email,
             Some("event") => Kind::Event,
             _ if entries.iter().any(|(k, _)| k.starts_with("print-")) => Kind::Word,
             _ => Kind::Generic,
         };
-        Some(Card { kind, entries })
+        Some(Card { kind, entries, plain })
+    }
+
+    /// The type of a property of the card (EDIT-178): what the vault declares for its name when the value fits,
+    /// else what its value is (`key` in lower case).
+    pub fn type_of(&self, key: &str, declared: &Declared) -> PropType {
+        let at = self.entries.iter().position(|(k, _)| k == key);
+        let (values, plain) = at.map_or((&[][..], true), |i| (self.entries[i].1.as_slice(), self.plain[i]));
+        declared.type_of(key, values, plain)
     }
 
     /// The values of a property (`key` in lower case).
@@ -144,10 +166,39 @@ impl Card {
             .collect()
     }
 
+    /// The properties the edited card has a widget for (EDIT-180), in file order: key in lower case, values, and
+    /// whether the value was written as one plain string. Technical keys (EDIT-061) are not among them.
+    pub fn edit_rows(&self) -> impl Iterator<Item = (&str, &[String], bool)> {
+        self.entries.iter().zip(&self.plain).filter(|((k, _), _)| !is_technical(k)).map(|((k, v), p)| (k.as_str(), v.as_slice(), *p))
+    }
+
     /// The type as written (`email`, `event`, …) or `word` for a Word import without a type.
     pub fn type_name(&self) -> Option<String> {
         self.get("type").map(str::to_lowercase).or_else(|| (self.kind == Kind::Word).then(|| "word".to_string()))
     }
+}
+
+/// The property names the notes `texts` use (EDIT-182), in lower case, the most used first and then by name, each once;
+/// technical keys (EDIT-061) are left out. They complete the name of a new property.
+pub fn names_in<'a>(texts: impl Iterator<Item = &'a str>) -> Vec<String> {
+    let mut count: std::collections::HashMap<String, usize> = std::collections::HashMap::new();
+    for t in texts.filter(|t| t.starts_with("---")) {
+        for (k, _, _) in markdown::front_matter_entries(t) {
+            if !is_technical(&k) {
+                *count.entry(k).or_default() += 1;
+            }
+        }
+    }
+    let mut names: Vec<(String, usize)> = count.into_iter().collect();
+    names.sort_by(|a, b| b.1.cmp(&a.1).then_with(|| a.0.cmp(&b.0)));
+    names.into_iter().map(|(n, _)| n).collect()
+}
+
+/// Whether `name` can be the name of a new property: not empty, one line, no `:` or `#` in it, not starting with a
+/// character YAML gives a meaning (`- [ { & * ! | > ' " % @` or a backtick), and the same as none of `present` (case ignored).
+pub fn valid_name(name: &str, present: &[&str]) -> bool {
+    let n = name.trim();
+    !n.is_empty() && !n.contains([':', '#', '\n', '\r']) && !n.starts_with(['-', '[', ']', '{', '}', '&', '*', '!', '|', '>', '\'', '"', '%', '@', '`', ',', '?']) && !present.iter().any(|p| p.trim().eq_ignore_ascii_case(n))
 }
 
 /// The one line of a folded front matter (EDIT-060): the type first, then the most telling
@@ -305,5 +356,18 @@ mod tests {
         let c = Card::parse("---\ntype: recipe\nserves: 4\nsource: web\nnote:\naliases: [a, b]\ntags: [x]\n---\n").unwrap();
         assert_eq!(c.rows(), vec![("serves".to_string(), "4".to_string()), ("aliases".to_string(), "a, b".to_string())]);
         assert_eq!(c.tags(), ["x"]);
+    }
+
+    // spec: EDIT-178
+    #[test]
+    fn edit_178_a_card_knows_the_type_of_each_of_its_properties() {
+        let c = Card::parse("---\ndone: true\nn: 5\nwhen: 2026-11-12\ntitle: Plan\nlist: [a, b]\nblock:\n  - x\ndue: soon\n---\n").unwrap();
+        let none = Declared::default();
+        let types: Vec<PropType> = ["done", "n", "when", "title", "list", "block", "due", "missing"].iter().map(|k| c.type_of(k, &none)).collect();
+        assert_eq!(types, [PropType::Checkbox, PropType::Number, PropType::Date, PropType::Text, PropType::List, PropType::List, PropType::Text, PropType::Text]);
+        let declared = Declared::from_obsidian(r#"{"types": {"due": "date", "title": "multitext", "n": "checkbox"}}"#);
+        assert_eq!(c.type_of("due", &declared), PropType::Text, "soon is no date");
+        assert_eq!(c.type_of("title", &declared), PropType::List, "one item is a list when declared");
+        assert_eq!(c.type_of("n", &declared), PropType::Text, "5 is no checkbox");
     }
 }

@@ -38,7 +38,9 @@ same look): a picture you made half as
 wide (`![[photo.png|300]]`, see [[Notes and links]]) is about as wide in the PDF in proportion to
 the text, a picture that is wider than the text fills the text width, and a sound or video is
 drawn as its player (cover or first frame, name, bar and length) as big as it is in the editor. The checkbox "Embedded pictures, drawings,
-PDFs, videos and sounds" in the dialog switches all of this off.
+PDFs, videos and sounds" in the dialog switches all of this off. Pictures from the web (`![alt](https://…)`) stay links unless you tick **Include
+images from the web**: the export then downloads them (through the cache of [[Editor#Images from the web]]) and prints them, and an image that cannot be
+downloaded is printed as a link and listed in the warnings.
 
 Tables are exported as real tables: a bordered grid with a filled bold header row, aligned
 columns and long cell text wrapping inside its column. A table that runs over a page break goes
@@ -92,6 +94,7 @@ when you export. Every key is optional, and a value Shale cannot read is ignored
 | `print-heading-sizes` | six sizes in points for the levels 1 to 6, such as `"16 13 12 11 11 11"` (each 4 to 72; spaces or commas) | the usual proportions of the body size | The size of each heading level. Fewer or more than six numbers, or one out of range, and the whole value is ignored. |
 | `print-title` | `true`, `false` | `true` | Whether the note's name is printed as a title. |
 | `print-toc` | `true`, `false` | `true` | Whether a *Contents* page is printed. |
+| `print-include-books` | `true`, `false` | `false` | A book's top folder note: print the books of their own inside it as parts (the box "Include the books of their own as parts") and number their notes on the screen as that export does (BOOK-026); the box writes it, you do not have to. |
 | `print-toc-page-break` | `true`, `false` | `true` | Whether the text starts on a new page after the contents (the box "Page break after the table of contents"). It holds for the LaTeX export, the Word export and a folder book too; a book reads it from its top folder note. |
 | `print-break-before` | a heading level, `1` to `6` | none | Every heading up to that level starts a new page: `1` is every `#` heading, `2` every `#` and `##`. The export dialog shows it as the box "Start each # heading on a new page" with the level next to it. |
 
@@ -164,7 +167,7 @@ folder in the file list (or the empty space under the tree, for the whole vault)
 **Export to PDF…**. The PDF has a title page, one **Contents** page, and every note one after the other,
 each on a new page, with a running header (the chapter's title, small and grey, top right) from the
 first chapter on. The paper, margins, text size, embeds, plain tables and page numbers of the dialog apply
-to the whole book; **Title page**, **Table of contents**, **Page break after the table of contents** (the introduction starts a new page after the
+to the whole book, **Include images from the web** too (a failed download is a link with its alt text and one warning, as for a note); **Title page**, **Table of contents**, **Page break after the table of contents** (the introduction starts a new page after the
 contents) and **Each note on a new page** are boxes of the
 dialog, and the folded **Reading order** shows the tree as it will be printed (the notes left out are
 greyed), so you can check it before you export. The export runs in the background, with **Cancel**.
@@ -206,6 +209,13 @@ Handbook/                     the book: its title is the folder note's `title`, 
   the headings of a note continue its chapter's number (`2.1.1`), under the setting
   **Number headings** (see [[Notes and links]]); a note's own `numbered-headings:` does not change the book.
   A `#` heading at the start of a note that says the chapter's title is not printed a second time.
+- **A book inside a book.** A subfolder whose folder note has `bibliography:`, `thesis-part:` or `latex-template:` is a book of its own
+  (a thesis in a guide, for example). Exporting the folder around it leaves it out, greyed in the **Reading order** as "a book
+  of its own, left out", so its citations and its bibliography stay out of the other book. The box **Include the books of
+  their own as parts** prints it as a part instead, with its own front matter first, its appendix last and its own
+  bibliography after the part (the built-in PDF and the LaTeX export). A label or a citation key inside the part links to the part's own place, and the same label in two books is two labels. The box remembers itself: when you change it, Shale writes `print-include-books: true` into the enclosing book's folder note (and takes the line away again when the box is off), so the numbers on the screen are always those of the next export. If that note cannot be saved, nothing changes and a message says why. `export: false` on a folder note is not
+  this: it only hides that note's own text. A book whose top note has no `bibliography:`, in a vault with no default in Settings, uses the only `.bib` file of its folder, and the dialog says
+  so.
 - **Links between chapters** are links in the PDF: a wiki link to a note of the book (`[[Tables]]`,
   `[[Tables#Grid]]`) jumps to its page; a link to a note outside the book is its text. The contents and
   the bookmarks of your PDF reader nest parts, chapters and headings.
@@ -233,12 +243,12 @@ the ones above.
   contents, the running heads and the bookmarks.
 - Pictures with the same name in different folders stay two pictures.
 
-This guide is such a book: "Start here" is its folder note, and `scripts/userguide-pdf.sh` makes its PDF
+This guide is such a book (its thesis sample is a book of its own and is not in it): "Start here" is its folder note, and `scripts/userguide-pdf.sh` makes its PDF
 (every release has it as `shale-userguide-<version>.pdf`).
-On the command line, `shale --export-pdf <folder> <file.pdf>` writes the book of a folder without opening
-a window (A4, numbered headings, title page, contents, each note on a new page); it ends with 0, or with 1
-and the reason on stderr. On Windows `shale.exe` has no console of its own, so `cmd.exe` does not wait for it: use
-`start /wait shale.exe --export-pdf …` (PowerShell: `Start-Process -Wait`) when you need the exit code.
+On the command line, `shale export pdf <folder> -o <file.pdf>` writes the book of a folder without opening
+a window (A4, numbered headings, title page, contents, each note on a new page), and `shale export pdf <note.md> -o <file.pdf>`
+writes one note; it ends with 0, or with 1 and the reason on stderr (all commands: [[Command line]]). On Windows the
+`shale.com` next to `shale.exe` makes `cmd.exe` wait for it, so the exit code is right.
 
 # A board as one PDF
 
@@ -614,6 +624,49 @@ does not know you write them yourself (the README of the set has an example):
 
 A kind that cannot be read is shown in red in the list of sets with the reason.
 
+# Typst export: a note or a folder without TeX
+
+Open the export dialog of a note (**⋯ → Export to PDF…**) or of a folder and choose **Typst** at the top, next to
+**Built-in** and **LaTeX template**. Typst is a typesetting program that is part of Shale: the PDF is
+made inside the app in a fraction of a second, with no TeX Live to install and no download. A board
+and a drawing have no Typst choice.
+
+- **Template**: **Thesis** (a book: the first `#` heading is the title, `##` a chapter, with a title page and
+  contents), **Article** (`##` is a section) and **Slides** (every `##` heading is a slide). They are Shale's
+  own plain templates; the properties of the note fill them (`title`, `author`, `date`, `language`, as the template
+  uses them).
+- **Include images from the web** is the same box as in the other exports. **Save as** and **Open the PDF after
+  exporting** work as always. The text under the choices lists what Typst does not do.
+- What is carried over: headings, lists, tasks, quotes, code, tables with captions, pictures, labelled figures,
+  tables and equations with their references (`@fig:id`), footnotes, citations from the note's `.bib` file
+  (`bibliography:` in the properties, or the vault's default) and the bibliography, the contents and the lists of
+  figures and tables, callouts (with the print colours of their type, as in the LaTeX export), the
+  abbreviations and the glossary (`@abbr:key`, `@gls:key` and the markers `list-of-abbreviations` and
+  `list-of-glossary`), `<details>` blocks (printed open) and formulas (the common TeX including matrices,
+  `cases` and `align` is translated; one that is not is a warning).
+- **Fonts**: the **Fonts** row of the dialog and the properties `print-font`, `print-font-sans` and
+  `print-font-mono` (also the vault's setting) work as in the built-in export: a family of the vault's `fonts`
+  folder or of the system, with its real bold and italic faces, or the words `serif`, `sans`, `mono`. Without
+  them the text is set in Libertinus Serif, code in Hack. A font that cannot be used is a warning. A folder as a book has the fonts of its folder note, as in the other engines.
+- **Limits**: the paper, margins and text size of the built-in export and the other `print-…` properties are
+  not used. Besides the three, **HsH thesis (Typst)** (a thesis of the Hochschule Hannover, in German) is a template of Typst Universe: it is
+  downloaded (with the three packages it imports, from packages.typst.org, pinned and checked) only when you press **Install** under the list; its fields are `author`, `subtitle`, `email`, `matriculation`, `supervisor`, `second-supervisor` and `date`; what was
+  downloaded is listed as **Typst templates** in Data usage, where you can clear it. For a university's own
+  template use **LaTeX template** (below).
+- **A folder as a book**: the dialog of a folder shows the **Reading order** as for the other engines and the templates
+  **Thesis** and **Article** (slides take a single note). The book is the one the LaTeX export makes: the folder note's
+  properties (`title`, `author`, `date`, `bibliography:`) fill the template and its text comes before the first chapter,
+  the notes are chapters in the reading order, a subfolder is a part (a heading one level above its chapters), a note with
+  `thesis-part: abstract` (or `declaration`, `preface`) is front matter with roman page numbers and no heading number, a note with
+  `thesis-part: appendix` is lettered (A, A.1), embedded notes are written out, and **Include images from the web** prints them
+  too. Labels (`{#sec:id}`, `@fig:id`) work across the chapters. A folder that is a book of its own (the box **Include the
+  books of their own as parts**) is a part whose labels are its own. **What differs from LaTeX**: Typst has one bibliography,
+  so the books of their own share the one at the end (a key that two of their `.bib` files define differently is an error that
+  names it), and a link to another note prints its text instead of jumping to the chapter. From the command line:
+  `shale export pdf Thesis -o thesis.pdf --engine typst`.
+- The release is about 33 MB larger because Typst is built in; the decision is in the Typst record
+  (ADR-0053).
+
 # LaTeX export: a note through a template
 
 ![[pdf-export-dialog-latex.png]]
@@ -699,7 +752,8 @@ template here…**, the document goes into it), and choose **New document from a
 ## A thesis through LaTeX
 
 The thesis syntax of [[Editor]] ("The bibliography of a thesis") is written as the commands a thesis
-is usually typeset with, for a publication, report, exercise sheet, thesis or doctoral thesis:
+is usually typeset with, for a publication, report, exercise sheet, thesis or doctoral thesis (the sample thesis of
+this guide, [[Writing a thesis]], compiles with the KOMA-Script set and with the TU Darmstadt set):
 
 - **Citations** become `biblatex` commands (`[@key]` `\autocite`, `@key` `\textcite`, a locator and a
   prefix as optional arguments) and the list of references is printed at the end, as a chapter in the

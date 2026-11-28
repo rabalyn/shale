@@ -596,11 +596,11 @@ fn upd_016_a_failed_second_rename_of_a_swap_puts_the_old_version_back_even_when_
 
 // ---------------------------------------------------------------- the whole way, against a pretend GitHub
 
-const OLD_PROGRAM: &[u8] = b"#!/bin/sh\necho old\n";
-const NEW_PROGRAM: &[u8] = b"#!/bin/sh\necho new\n";
+pub(crate) const OLD_PROGRAM: &[u8] = b"#!/bin/sh\necho old\n";
+pub(crate) const NEW_PROGRAM: &[u8] = b"#!/bin/sh\necho new\n";
 
 /// The Linux download of a version: the program, the real `install.sh` and some files.
-fn tarball(program: &[u8]) -> Vec<u8> {
+pub(crate) fn tarball(program: &[u8]) -> Vec<u8> {
     tar_gz(&[
         tar_entry("shale/", b'5', b""),
         tar_entry("shale/shale", b'0', program),
@@ -616,7 +616,7 @@ fn pretend_backend(github: &FakeGithub, staging: &Path) -> Backend {
 }
 
 /// A portable folder: the old program, `install.sh` next to it and an old README.
-fn portable(tag: &str) -> (test_dir::TestDir, InstallKind) {
+pub(crate) fn portable(tag: &str) -> (test_dir::TestDir, InstallKind) {
     let dir = temp(tag);
     std::fs::write(dir.join("shale"), OLD_PROGRAM).unwrap();
     std::fs::write(dir.join("install.sh"), b"old install.sh").unwrap();
@@ -832,24 +832,24 @@ fn upd_019_a_start_after_restart_now_waits_for_the_old_shale_to_let_go() {
 // ---------------------------------------------------------------- the decisions of each mode
 
 #[derive(Clone, Default)]
-pub(super) struct Counts {
-    pub(super) checks: Arc<AtomicUsize>,
-    pub(super) fetches: Arc<AtomicUsize>,
-    pub(super) installs: Arc<AtomicUsize>,
+pub(crate) struct Counts {
+    pub(crate) checks: Arc<AtomicUsize>,
+    pub(crate) fetches: Arc<AtomicUsize>,
+    pub(crate) installs: Arc<AtomicUsize>,
     /// what the next check finds
-    pub(super) latest: Arc<Mutex<Option<Release>>>,
-    pub(super) check_error: Arc<Mutex<Option<String>>>,
-    pub(super) fetch_error: Arc<Mutex<Option<String>>>,
+    pub(crate) latest: Arc<Mutex<Option<Release>>>,
+    pub(crate) check_error: Arc<Mutex<Option<String>>>,
+    pub(crate) fetch_error: Arc<Mutex<Option<String>>>,
 }
 
 impl Counts {
-    pub(super) fn n(c: &Arc<AtomicUsize>) -> usize {
+    pub(crate) fn n(c: &Arc<AtomicUsize>) -> usize {
         c.load(Ordering::SeqCst)
     }
 }
 
 /// A backend that counts its calls and answers what `Counts` says; `latest` is the version it finds.
-pub(super) fn fake(latest: Option<&str>) -> (Backend, Counts) {
+pub(crate) fn fake(latest: Option<&str>) -> (Backend, Counts) {
     let c = Counts::default();
     *c.latest.lock().unwrap() = latest.map(|v| release(v, "linux", "x86_64"));
     let (c1, c2, c3) = (c.clone(), c.clone(), c.clone());
@@ -909,12 +909,12 @@ pub(super) fn gated(latest: Option<&str>) -> (Backend, Counts, Arc<AtomicBool>) 
     (backend, counts, gate)
 }
 
-pub(super) fn portable_kind() -> InstallKind {
+pub(crate) fn portable_kind() -> InstallKind {
     InstallKind::LinuxPortable { dir: "/p".into(), whole: true }
 }
 
 /// A state with updates on that checks at once, an install that is writable, and the platform of the fakes.
-pub(super) fn state(kind: InstallKind, backend: Backend) -> UpdateState {
+pub(crate) fn state(kind: InstallKind, backend: Backend) -> UpdateState {
     let mut st = UpdateState::with(kind, "/p/shale".into(), backend, true);
     st.env_off = false;
     st.writable = true;

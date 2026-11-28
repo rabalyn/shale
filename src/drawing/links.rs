@@ -88,10 +88,10 @@ pub fn link_lines(scene: &Scene) -> String {
 
 /// Apply `edit` to every text of a drawing file that can hold a link (shown, original and raw
 /// text, `link` field). Returns the new file text in the file's own format, or None if nothing
-/// changed. Canvases are never rewritten (an error).
+/// changed. Canvases are not rewritten here (an error); they go through `canvas_rewrite` (EDIT-190).
 pub fn rewrite_link_texts(rel: &std::path::Path, file_text: &str, edit: &dyn Fn(&str) -> String) -> Result<Option<String>, String> {
     if crate::drawing::canvas::is_canvas_path(rel) {
-        return Err("canvases are never written".into());
+        return Err("a canvas is rewritten by canvas_rewrite, not here".into());
     }
     let mut scene = Scene::from_file_text(rel, file_text)?;
     let mut any = false;
@@ -167,6 +167,16 @@ impl DrawingDoc {
             painter.text(r.center(), Align2::CENTER_CENTER, "↗", FontId::proportional(12.0), Color32::WHITE);
             if hot {
                 on_mark = true;
+                // a note that is there: the pointer's stay on the mark opens the preview below it (EDIT-168)
+                if let ElementLink::Note { target, heading } = &link {
+                    if vault.exists(target, Some(&self.rel)) {
+                        let target = crate::link_preview::Target::Link { target: target.clone(), heading: heading.clone(), from: self.rel.clone() };
+                        crate::link_preview::report_hover(ui.ctx(), crate::link_preview::Hover { target, anchor: r });
+                    }
+                }
+                if crate::link_preview::is_open(ui.ctx()) {
+                    continue;
+                }
                 let hint = if self.read_only.is_some() { "Click to follow · Shift opens a new tab" } else { "Click to follow · Shift opens a new tab · Ctrl+click on the shape works too" };
                 resp.clone().on_hover_ui_at_pointer(|ui| {
                     ui.label(egui::RichText::new(&tip).color(colour));
@@ -188,6 +198,10 @@ impl DrawingDoc {
     /// The view of a drawing that can't be edited (an Obsidian canvas): pan, zoom, follow links.
     pub(super) fn ui_read_only(&mut self, ui: &mut Ui, dark: bool, vault: &Vault) -> Option<DrawingAction> {
         let mut action = None;
+        if !self.decorated {
+            self.decorated = true;
+            crate::drawing::canvas::decorate(&mut self.scene, vault, &self.rel);
+        }
         self.ui_rects.clear();
         let (rect, resp) = ui.allocate_exact_size(ui.available_size(), Sense::click_and_drag());
         self.ui_rects.push(("canvas".into(), rect));

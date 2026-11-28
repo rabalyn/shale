@@ -270,8 +270,9 @@ fn notif_141_the_tab_has_a_sound_row_for_four_sources_and_the_dnd_section() {
     assert!(shown("Play"));
     let n = |label: &str| hl.text.iter().filter(|(s, _)| s == label).count();
     // tasks: its source row and its sound row; the timer: the source row and its own tab in the list of tabs, no sound row
-    assert_eq!((n("Tasks due"), n("Calendar reminders"), n("Feeds"), n("New mail")), (2, 2, 3, 2), "the Feeds tab is in the list of tabs too");
-    assert_eq!(n("Focus timer"), 2);
+    // the demo vault behind the dialog shows "Feeds" and "Focus timer" once more (a ribbon button or its panel)
+    assert_eq!((n("Tasks due"), n("Calendar reminders"), n("Feeds"), n("New mail")), (2, 2, 4, 2), "the Feeds tab is in the list of tabs too");
+    assert_eq!(n("Focus timer"), 3);
     // a change applies at once
     app.cfg.notifications.sounds.tasks.sound = SoundChoice::Chime;
     hl.frames(&mut app, 1);

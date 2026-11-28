@@ -154,6 +154,12 @@ impl Request {
         }
     }
 
+    /// The question a query block asks (QUERY-049): a lane's, and for each note found its first
+    /// `per_note` matching lines, read in the same run after the match.
+    pub fn block(snapshot: Arc<Snapshot>, checked: Checked, per_note: usize) -> Request {
+        Request { note_lines: per_note, ..Request::lane(snapshot, checked) }
+    }
+
     /// The question the lists of the filter form ask (QUERY-030): what the tags and the front matter
     /// of the notes of `snapshot` say.
     pub fn vocabulary(snapshot: Arc<Snapshot>) -> Request {
@@ -208,9 +214,11 @@ fn run_lane(req: &Request, cancel: &AtomicBool) -> Option<Found> {
     let Some(expr) = req.checked.as_ref().and_then(Checked::expr) else { return Some(Found::default()) };
     let mut run = Run::new(&req.snapshot, cancel, Budget::standard());
     let lane = run.match_notes(expr);
+    // (a block asks for the lines of the notes found, and of those only)
+    let lines = if req.note_lines > 0 && run.stopped.is_none() { super::match_lines(&req.snapshot, expr, &lane, req.note_lines, &mut run) } else { Default::default() };
     match run.stopped {
         Some(Stop::Cancelled) => None,
-        stopped => Some(Found { lane, stopped_early: stopped == Some(Stop::Budget), ..Found::default() }),
+        stopped => Some(Found { lane, lines, stopped_early: stopped == Some(Stop::Budget), ..Found::default() }),
     }
 }
 

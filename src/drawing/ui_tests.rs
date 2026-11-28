@@ -394,13 +394,13 @@ fn opening_a_drawing_changes_nothing_until_it_is_edited() {
 const CANVAS: &str = r#"{
   "nodes":[
     {"id":"a","type":"text","text":"devices","x":0,"y":0,"width":250,"height":60},
-    {"id":"b","type":"file","file":"Ideas.md","x":0,"y":200,"width":250,"height":60},
+    {"id":"b","type":"file","file":"Notes and links.md","x":0,"y":200,"width":250,"height":60},
     {"id":"c","type":"text","text":"camera","x":400,"y":200,"width":250,"height":60}
   ],
   "edges":[{"id":"e","fromNode":"a","fromSide":"bottom","toNode":"b","toSide":"top"}]
 }"#;
 
-// spec: DRAW-011, DRAW-012, DRAW-015
+// spec: DRAW-011, DRAW-012, DRAW-015, EDIT-184
 #[test]
 fn a_canvas_is_shown_read_only() {
     let mut h = H::new();
@@ -439,17 +439,17 @@ fn a_canvas_is_shown_read_only() {
     // the file card is a link: a plain click follows it here
     let file_card = H::screen(&d, Pos2::new(125.0, 230.0));
     h.click_at(&mut d, file_card);
-    assert!(matches!(h.actions.as_slice(), [DrawingAction::Editor(crate::editor::EditorAction::OpenLink { target, new_tab: false, .. })] if target == "Ideas"), "file card follows its link");
+    assert!(matches!(h.actions.as_slice(), [DrawingAction::Editor(crate::editor::EditorAction::OpenLink { target, new_tab: false, .. })] if target == "Notes and links"), "file card follows its link");
     h.actions.clear();
     h.click(&mut d, "convert");
     assert!(matches!(h.actions.as_slice(), [DrawingAction::ConvertCanvas]));
 }
 
-/// A vault on disk (the sample vault) for the `[[` helpers, and the sample drawing in edit mode
+/// A vault on disk (the user guide) for the `[[` helpers, and the sample drawing in edit mode
 /// on the label of the rectangle "Idea", with the cursor at the end.
 fn editing_label(tag: &str) -> (H, DrawingDoc, test_dir::TestDir) {
     let dir = test_dir::TestDir::new(&format!("draw-links-{tag}"));
-    crate::vault::write_sample_vault(&dir).unwrap();
+    crate::userguide::write_demo_vault(&dir).unwrap();
     let (mut h, mut d) = setup();
     h.vault = crate::vault::Vault::open(&dir).unwrap();
     // keys reach the drawing while the pointer is over it
@@ -465,21 +465,21 @@ fn editing_label(tag: &str) -> (H, DrawingDoc, test_dir::TestDir) {
 #[test]
 fn double_brackets_in_a_drawing_suggest_notes_and_the_link_can_be_followed() {
     let (mut h, mut d, _dir) = editing_label("notes");
-    h.type_text(&mut d, " [[Ide");
+    h.type_text(&mut d, " [[Notes and l");
     assert!(d.assist.ac_active, "typing [[ in a label opens the suggestions");
     h.key(&mut d, egui::Key::Enter, Modifiers::NONE);
-    assert_eq!(d.text_buf, "Idea [[Ideas]]", "Enter picks the note and closes the link");
+    assert_eq!(d.text_buf, "Idea [[Notes and links]]", "Enter picks the note and closes the link");
     assert!(d.editing_text.is_some(), "picking does not end the editing");
     h.key(&mut d, egui::Key::Escape, Modifiers::NONE);
     assert!(d.editing_text.is_none());
-    assert_eq!(el(&d, "s2").text.as_deref(), Some("Idea [[Ideas]]"));
+    assert_eq!(el(&d, "s2").text.as_deref(), Some("Idea [[Notes and links]]"));
     h.settle(&mut d);
     // the rectangle now carries a link mark; clicking it follows the link (Shift: new tab)
     let mark = d.links_on_screen(&View { origin: H::rect(&d, "canvas").min, offset: d.offset, zoom: d.zoom }).into_iter().find(|l| l.0 == "s1").expect("a link mark on the shape").2;
     h.mods = Modifiers::SHIFT;
     h.click_at(&mut d, mark.center());
     h.mods = Modifiers::NONE;
-    assert!(matches!(h.actions.as_slice(), [DrawingAction::Editor(crate::editor::EditorAction::OpenLink { target, new_tab: true, .. })] if target == "Ideas"), "the mark follows the link");
+    assert!(matches!(h.actions.as_slice(), [DrawingAction::Editor(crate::editor::EditorAction::OpenLink { target, new_tab: true, .. })] if target == "Notes and links"), "the mark follows the link");
     // Ctrl+click on the shape follows it too; a plain click only selects
     h.actions.clear();
     let centre = H::screen(&d, el(&d, "s1").bounds().center());
@@ -488,14 +488,14 @@ fn double_brackets_in_a_drawing_suggest_notes_and_the_link_can_be_followed() {
     h.mods = Modifiers::COMMAND;
     h.click_at(&mut d, centre);
     h.mods = Modifiers::NONE;
-    assert!(matches!(h.actions.as_slice(), [DrawingAction::Editor(crate::editor::EditorAction::OpenLink { target, .. })] if target == "Ideas"));
+    assert!(matches!(h.actions.as_slice(), [DrawingAction::Editor(crate::editor::EditorAction::OpenLink { target, .. })] if target == "Notes and links"));
 }
 
 // spec: DRAW-015
 #[test]
 fn draw_015_hovering_a_link_mark_shows_where_it_goes() {
     let (mut h, mut d, _dir) = editing_label("hover");
-    h.type_text(&mut d, " [[Ide");
+    h.type_text(&mut d, " [[Notes and l");
     h.key(&mut d, egui::Key::Enter, Modifiers::NONE);
     h.key(&mut d, egui::Key::Escape, Modifiers::NONE);
     h.settle(&mut d);
@@ -511,8 +511,29 @@ fn draw_015_hovering_a_link_mark_shows_where_it_goes() {
     for _ in 0..30 {
         h.frame(&mut d, vec![]);
     }
-    assert!(h.texts.iter().any(|t| t == "Open “Ideas”"), "{:?}", h.texts);
+    assert!(h.texts.iter().any(|t| t == "Open “Notes and links”"), "{:?}", h.texts);
     assert!(h.texts.iter().any(|t| t.starts_with("Click to follow")), "{:?}", h.texts);
+}
+
+// spec: EDIT-168
+#[test]
+fn edit_168_the_pointer_on_the_mark_of_a_link_to_a_note_reports_the_hover_and_off_the_mark_it_does_not() {
+    let (mut h, mut d, _dir) = editing_label("hover-peek");
+    h.type_text(&mut d, " [[Notes and l");
+    h.key(&mut d, egui::Key::Enter, Modifiers::NONE);
+    h.key(&mut d, egui::Key::Escape, Modifiers::NONE);
+    h.settle(&mut d);
+    let view = View { origin: H::rect(&d, "canvas").min, offset: d.offset, zoom: d.zoom };
+    let mark = d.links_on_screen(&view).into_iter().find(|l| l.0 == "s1").expect("a link mark on the shape").2;
+    let corner = H::rect(&d, "canvas").min + Vec2::new(2.0, 2.0);
+    h.frame(&mut d, vec![Event::PointerMoved(corner)]);
+    h.settle(&mut d);
+    assert!(crate::link_preview::take_hover(&h.ctx).is_none(), "off the mark nothing is reported");
+    h.frame(&mut d, vec![Event::PointerMoved(mark.center())]);
+    h.frame(&mut d, vec![]);
+    let hover = crate::link_preview::take_hover(&h.ctx).expect("on the mark the link is reported");
+    assert!(matches!(&hover.target, crate::link_preview::Target::Link { target, .. } if target == "Notes and links"), "{hover:?}");
+    assert!(hover.anchor.contains(mark.center()), "the preview hangs at the mark");
 }
 
 // spec: DRAW-014
@@ -536,8 +557,8 @@ fn people_and_the_file_picker_in_a_drawing() {
 #[test]
 fn the_list_has_drawings_too_the_first_esc_closes_it_and_the_next_ends_editing_and_double_bracket_bang_opens_the_picker() {
     let (mut h, mut d, _dir) = editing_label("esc");
-    h.type_text(&mut d, " [[Ske");
-    assert!(d.assist.ac_active && d.assist.ac_labels.iter().any(|l| l.contains("Sketch")), "a drawing is listed: {:?}", d.assist.ac_labels);
+    h.type_text(&mut d, " [[How notes c");
+    assert!(d.assist.ac_active && d.assist.ac_labels.iter().any(|l| l.contains("How notes connect")), "a drawing is listed: {:?}", d.assist.ac_labels);
     h.key(&mut d, egui::Key::Escape, Modifiers::NONE);
     assert!(!d.assist.ac_active, "the first Esc closes the list");
     assert!(d.editing_text.is_some(), "and keeps editing");

@@ -621,3 +621,7 @@ selection out of the drawn rows is scrolled to with `scroll_to_rect`. After: **0
    numbers: a release stores them in `results/` and stops on a regression.
 3. A new feature that can be slow with a lot of data gets a scenario in `src/bench/` (the ID
    rules and the data generators are there, `docs/spec/engineering.md` BUILD-028).
+
+## The math report
+
+A developer tool of the same build (DEV-057): `cargo run --features bench -- --math-report <vault>` prints the TeX commands and environments of the vault's formulas that Shale's math does not draw, most used first. It reads the notes and changes nothing.

@@ -156,9 +156,8 @@ pub fn to_scene(text: &str) -> Result<Scene, String> {
         return Err("the canvas is not a JSON object".into());
     }
 
-    // groups first: they are frames behind the cards
-    let mut ordered: Vec<&Value> = nodes.iter().filter(|n| text_of(n, "type") == Some("group")).collect();
-    ordered.extend(nodes.iter().filter(|n| text_of(n, "type") != Some("group")));
+    // the order of the array is the order of drawing: a node earlier in it is lower (JSON Canvas 1.0, EDIT-184)
+    let ordered: Vec<&Value> = nodes.iter().collect();
 
     let mut shapes: Vec<Map<String, Value>> = Vec::new();
     let mut texts: Vec<Map<String, Value>> = Vec::new();
@@ -238,6 +237,101 @@ pub fn to_scene(text: &str) -> Result<Scene, String> {
     Scene::parse(&scene.to_string())
 }
 
+/// The most lines of a note a file card shows under its title.
+const EXCERPT_LINES: usize = 6;
+
+/// The lines of the note text that a card of `width` x `height` has room for: the first non-empty lines of
+/// the body (or of the section `heading` when a `subpath` names one), cut to the width.
+fn excerpt(text: &str, heading: Option<&str>, width: f64, height: f64) -> Vec<String> {
+    let rows = (((height - 8.0) / (FONT_SIZE * LINE_HEIGHT)).floor().max(1.0) as usize - 1).min(EXCERPT_LINES);
+    if rows == 0 {
+        return Vec::new();
+    }
+    let cols = ((width - 16.0) / (FONT_SIZE * 0.55)).floor().max(8.0) as usize;
+    let skip = crate::markdown::front_matter_lines(text);
+    let mut body = text.lines().skip(skip);
+    if let Some(h) = heading {
+        let wanted = h.trim().to_lowercase();
+        let found = body.by_ref().any(|l| l.trim_start().starts_with('#') && l.trim_start().trim_start_matches('#').trim().to_lowercase() == wanted);
+        if !found {
+            return Vec::new();
+        }
+    }
+    let mut out = Vec::new();
+    for l in body {
+        let t = l.trim();
+        if heading.is_some() && t.starts_with('#') {
+            break;
+        }
+        if t.is_empty() {
+            continue;
+        }
+        let shown: String = t.trim_start_matches('#').trim().chars().take(cols).collect();
+        out.push(shown);
+        if out.len() >= rows {
+            break;
+        }
+    }
+    out
+}
+
+/// What a canvas shows of the vault (EDIT-184), added to the scene of a read-only canvas: a file card that
+/// names a note shows the note's title and its first lines (or the section a `subpath` names), a card that
+/// names a picture shows the picture, fitted into the card. Cards whose file is not there, or is of another
+/// kind, keep their link text. The scene only; the canvas file is not touched.
+pub fn decorate(scene: &mut Scene, vault: &crate::vault::Vault, rel: &Path) {
+    let cards: Vec<(usize, String)> = scene.elements.iter().enumerate().filter(|(_, e)| e.kind == "rectangle" && !e.is_deleted).filter_map(|(i, e)| Some((i, e.extra.get("link")?.as_str()?.to_string()))).collect();
+    let mut inserts: Vec<(usize, crate::drawing::Element)> = Vec::new();
+    for (at, link) in cards {
+        let Some(inner) = link.strip_prefix("[[").and_then(|l| l.strip_suffix("]]")) else { continue };
+        let (target, sub) = inner.split_once('#').map_or((inner, None), |(t, s)| (t, Some(s)));
+        let Some(file) = vault.resolve(target, Some(rel)) else { continue };
+        let (id, [x, y, w, h]) = {
+            let e = &scene.elements[at];
+            (e.id.clone(), [e.x, e.y, e.width, e.height])
+        };
+        let label = format!("{id}-text");
+        if crate::media::is_image(&file) {
+            let Ok((iw, ih)) = image::image_dimensions(vault.abs(&file)) else { continue };
+            if iw == 0 || ih == 0 {
+                continue;
+            }
+            // no text over the picture, the picture fitted into the card (as Obsidian does)
+            if let Some(l) = scene.elements.iter_mut().find(|e| e.id == label) {
+                l.is_deleted = true;
+            }
+            let k = ((w - 8.0) / iw as f64).min((h - 8.0) / ih as f64);
+            let (pw, ph) = (iw as f64 * k, ih as f64 * k);
+            let file_id = format!("canvas-{id}");
+            let mut el = base(&format!("{id}-picture"), "image", [x + (w - pw) / 2.0, y + (h - ph) / 2.0, pw, ph], "transparent", "transparent");
+            el.insert("fileId".into(), json!(file_id));
+            el.insert("status".into(), json!("saved"));
+            el.insert("scale".into(), json!([1, 1]));
+            if let Ok(el) = serde_json::from_value::<crate::drawing::Element>(Value::Object(el)) {
+                scene.embedded.push((file_id, target.to_string()));
+                inserts.push((at + 1, el));
+            }
+        } else if let Some(note) = vault.notes.get(&file) {
+            let name = vault.file(&file).map(|f| f.display_name()).unwrap_or_default();
+            let title = match sub {
+                Some(s) if !s.starts_with('^') => format!("{name} > {}", s.trim()),
+                _ => name,
+            };
+            let heading = sub.filter(|s| !s.starts_with('^'));
+            let mut lines = vec![title];
+            lines.extend(excerpt(&note.text, heading, w, h));
+            let text = lines.join("\n");
+            if let Some(l) = scene.elements.iter_mut().find(|e| e.id == label) {
+                l.text = Some(text.clone());
+                l.extra.insert("originalText".into(), json!(text));
+            }
+        }
+    }
+    for (n, (at, el)) in inserts.into_iter().enumerate() {
+        scene.elements.insert(at + n, el);
+    }
+}
+
 /// The front matter line that marks a drawing converted from `canvas_rel`.
 fn marker(canvas_rel: &Path) -> String {
     format!("{CONVERTED_FROM}: {}", json!(crate::vault::rel_to_string(canvas_rel)))
@@ -298,12 +392,13 @@ mod tests {
         s.elements.iter().find(|e| e.id == id).unwrap_or_else(|| panic!("no element {id}"))
     }
 
-    // spec: DRAW-011
+    // spec: DRAW-011, EDIT-184
     #[test]
     fn canvas_cards_and_edges_become_a_scene() {
         let s = to_scene(SAMPLE).unwrap();
-        // group first (behind), then cards; every card a rectangle at the canvas position
-        assert_eq!(s.elements[0].id, "g5");
+        // the shapes are in the order of the array (a node earlier in it is drawn lower); every card a rectangle at the canvas position
+        let order: Vec<&str> = s.elements.iter().filter(|e| e.kind == "rectangle").map(|e| e.id.as_str()).collect();
+        assert_eq!(order, ["a1", "b2", "c3", "d4", "g5"]);
         let a = el(&s, "a1");
         assert_eq!((a.kind.as_str(), a.x, a.y, a.width, a.height), ("rectangle", -440.0, -580.0, 250.0, 60.0));
         // text cards get a centred label bound to the card
@@ -325,7 +420,7 @@ mod tests {
         assert!(el(&s, "g5-label").y < -650.0);
     }
 
-    // spec: DRAW-011
+    // spec: DRAW-011, EDIT-184
     #[test]
     fn canvas_edges_attach_to_the_named_sides() {
         let s = to_scene(SAMPLE).unwrap();
@@ -365,7 +460,48 @@ mod tests {
         assert!(!is_canvas_path(Path::new(".canvas")) && !is_canvas_path(Path::new("Plan.canvas.md")));
     }
 
-    // spec: DRAW-012
+    fn vault_with(tag: &str) -> (crate::vault::Vault, test_dir::TestDir) {
+        let d = test_dir::TestDir::new(&format!("canvas-{tag}"));
+        std::fs::create_dir_all(d.join("Projects")).unwrap();
+        let plan = "---\ntitle: x\n---\n# Plan\n\nThe first line.\n\nSecond line\n\n## Goals\n\nShip it\nSoon\n\n## Later\n\nNot this\n";
+        crate::fsutil::write_atomic(&d.join("Projects/Plan.md"), plan.as_bytes()).unwrap();
+        image::RgbaImage::new(40, 20).save(d.join("wide.png")).unwrap();
+        (crate::vault::Vault::open(&d).unwrap(), d)
+    }
+
+    // spec: EDIT-184
+    #[test]
+    fn edit_184_a_file_card_shows_the_note_title_and_first_lines_or_the_section_and_a_picture_card_the_picture() {
+        let (v, _d) = vault_with("decorate");
+        let canvas = r##"{"nodes":[
+            {"id":"n","type":"file","file":"Projects/Plan.md","x":0,"y":0,"width":300,"height":200},
+            {"id":"s","type":"file","file":"Projects/Plan.md","subpath":"#Goals","x":400,"y":0,"width":300,"height":200},
+            {"id":"short","type":"file","file":"Projects/Plan.md","x":0,"y":300,"width":300,"height":40},
+            {"id":"p","type":"file","file":"wide.png","x":0,"y":400,"width":200,"height":200},
+            {"id":"m","type":"file","file":"Nowhere.md","x":400,"y":400,"width":200,"height":100},
+            {"id":"t","type":"text","text":"free text","x":800,"y":0,"width":100,"height":50}
+        ],"edges":[]}"##;
+        let mut s = to_scene(canvas).unwrap();
+        decorate(&mut s, &v, Path::new("Maps/Map.canvas"));
+        let text = |id: &str| el(&s, id).text.clone().unwrap();
+        assert_eq!(text("n-text"), "Plan\nPlan\nThe first line.\nSecond line\nGoals\nShip it\nSoon");
+        assert_eq!(text("s-text"), "Plan > Goals\nShip it\nSoon");
+        assert_eq!(text("short-text"), "Plan", "a card with no room for lines shows the title");
+        assert_eq!(text("m-text"), "[[Nowhere.md]]", "a file that is not there keeps its link text");
+        assert_eq!(text("t-text"), "free text");
+        assert_eq!(el(&s, "n").extra["link"], json!("[[Projects/Plan.md]]"), "the link of the card stays");
+        // the picture: fitted into the card, 2:1, in the middle, over the card; no text over it
+        let pic = el(&s, "p-picture");
+        assert_eq!(pic.kind, "image");
+        assert_eq!((pic.width, pic.height), (192.0, 96.0));
+        assert_eq!((pic.x, pic.y), (4.0, 400.0 + 52.0));
+        assert!(el(&s, "p-text").is_deleted);
+        assert!(s.embedded.iter().any(|(id, target)| *id == pic.extra["fileId"] && target == "wide.png"));
+        let at = |id: &str| s.elements.iter().position(|e| e.id == id).unwrap();
+        assert_eq!(at("p-picture"), at("p") + 1);
+    }
+
+    // spec: DRAW-012, EDIT-184
     #[test]
     fn converted_files_are_plugin_drawings_marked_with_their_canvas() {
         let rel = Path::new("Projects/lending system.canvas");

@@ -151,7 +151,7 @@ impl ShaleApp {
     pub(crate) fn sync_options(&self) -> gitsync::Options {
         let s = &self.vdata.settings.sync;
         // the young chat notes wait before they are committed (CHAT-443); a folder that is no folder of the vault holds nothing
-        let holding = crate::import::clean_folder(&self.cfg.chat_archive_folder).ok().map(|f| gitsync::holding::Holding::new(f, self.cfg.chat_hold_hours));
+        let holding = gitsync::holding::Holding::of_config(&self.cfg);
         gitsync::Options { commit_prefix: s.commit_prefix.clone(), commit_suffix: s.commit_suffix.clone(), host: gitsync::host_name(), stamp: gitsync::stamp_now(), holding }
     }
 
@@ -322,6 +322,7 @@ impl ShaleApp {
             };
             let root = root.clone();
             self.sync.job = None;
+            self.remote_sync_done(&r);
             self.after_sync(&root, r);
             return;
         }
@@ -360,6 +361,11 @@ impl ShaleApp {
         if self.sync.running() || self.sync.lfs_job.is_some() || self.history.busy() || self.sync.repo_ask.is_some() || self.sync.purge.running() {
             return false;
         }
+        // `import files` or `vault check` from the command line holds the vault lock exclusive: the timer and the
+        // wizard try again on the next frame, the button says why nothing started (CLI-035)
+        if self.remote_changes_vault() {
+            return false;
+        }
         let Some(root) = self.vault.as_ref().map(|v| v.root.clone()) else { return false };
         self.sync.last_start = Some(Instant::now());
         self.flush_all();
@@ -370,12 +376,23 @@ impl ShaleApp {
         let ctx = self.ctx.clone();
         let job_root = root.clone();
         let (facts, home) = (self.sync.facts.clone(), self.sync.setup.home().unwrap_or_default());
+        // the window's own lock on the vault, converted for the sync and back (CLI-013)
+        let vault_lock = self.vault_lock.as_ref().and_then(|l| l.handle().ok());
         let job = self.busy.spawn(
             GIT_SYNC,
             "Syncing with git…",
             move || {
+                let exclusive = match vault_lock.as_ref().map(|l| l.convert(false)) {
+                    Some(Ok(false)) => return Err("Another Shale command holds this vault; try again in a moment.".to_string()),
+                    Some(Err(e)) => return Err(format!("The lock of the vault could not be taken: {e}")),
+                    held => held.is_some(),
+                };
                 // a failed sign-in with an SSH key is looked at here, off the frame (SYNC-077)
                 let r = gitsync::sync(&git, &job_root, &opts, &tree);
+                if let Some(l) = vault_lock.as_ref().filter(|_| exclusive) {
+                    // (a failure to take the shared lock back is not the sync's)
+                    let _ = l.convert(true);
+                }
                 let found = match &r {
                     Err(e) => diagnose::gather(&git, &job_root, &home, e),
                     Ok(_) => Default::default(),
@@ -646,7 +663,11 @@ impl ShaleApp {
             let b = busy::ui::button(ui, &self.busy, &[&GIT_SYNC, &LFS_SETUP], egui::Button::new("Sync now"));
             self.sync.rects.push(("sync-now", b.rect));
             if b.clicked() {
-                self.start_sync();
+                if self.remote_changes_vault() {
+                    self.toast("A command from the command line is changing the vault: sync when it is done.");
+                } else {
+                    self.start_sync();
+                }
             }
             if !busy::ui::status(ui, &self.busy, &GIT_SYNC) {
                 let problem = match &self.sync.last {
@@ -1134,6 +1155,39 @@ mod tests {
         app.autosave();
         assert_eq!(crate::note_props::unstamped(&crate::fsutil::read_to_string(root.join("N.md")).unwrap()), "edited\n");
         assert!(!app.notes[Path::new("N.md")].dirty);
+    }
+
+    // spec: CLI-013
+    #[test]
+    fn cli_013_the_windows_sync_converts_its_vault_lock_and_gives_it_back() {
+        use crate::actions::lock::VaultLock;
+        let root = test_dir::TestDir::new("app-sync-vault-lock");
+        let git = hermetic();
+        let remote = root.join("remote.git");
+        std::fs::create_dir_all(&remote).unwrap();
+        assert!(std::process::Command::new("git").args(["init", "--quiet", "--bare"]).arg(&remote).envs(git.env.iter().cloned()).status().unwrap().success());
+        let v = root.join("vault");
+        std::fs::create_dir_all(&v).unwrap();
+        gitsync::connect(&git, &v, remote.to_str().unwrap()).unwrap();
+        let data = root.join("data");
+        let mut app = app_on(&v);
+        app.vault_lock = Some(VaultLock::acquire(&data, &v, true, None).unwrap().unwrap());
+        app.start_sync();
+        assert!(app.sync.running());
+        wait(&mut app);
+        assert!(matches!(&app.sync.last, Some((_, Ok(_)))), "the sync worked: {:?}", app.sync.last);
+        // the window holds its lock shared again: no exclusive lock for a command, a shared one for anyone
+        assert!(VaultLock::acquire(&data, &v, false, None).unwrap().is_none());
+        assert!(VaultLock::acquire(&data, &v, true, None).unwrap().is_some());
+        // another holder of the vault (a second open of the lock file) is in the way: the sync says so and changes nothing
+        let other = VaultLock::acquire(&data, &v, true, None).unwrap().unwrap();
+        app.sync.last = None;
+        app.sync.last_start = None;
+        app.start_sync();
+        wait(&mut app);
+        let Some((_, Err(why))) = &app.sync.last else { panic!("the sync must not run: {:?}", app.sync.last) };
+        assert!(why.contains("Another Shale command holds this vault"), "{why}");
+        drop(other);
     }
 
     // spec: SYNC-013

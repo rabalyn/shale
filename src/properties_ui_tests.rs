@@ -10,7 +10,7 @@ const MAIL: &str = "---\ntype: email\nsubject: \"Plan\"\nfrom: \"Anna Müller <a
 
 fn vault(tag: &str) -> (Vault, test_dir::TestDir) {
     let d = test_dir::TestDir::new(&format!("props-{tag}"));
-    crate::vault::write_sample_vault(&d).unwrap();
+    crate::userguide::write_demo_vault(&d).unwrap();
     std::fs::write(d.join("Anna Müller.md"), "Contact\n").unwrap();
     (Vault::open(&d).unwrap(), d)
 }
@@ -35,7 +35,7 @@ fn run(v: &Vault, text: &str, view: PropertiesView, clicks: &[&str]) -> (Vec<(St
         let mut action = None;
         let mut painted: Vec<(String, Rect)> = vec![];
         let mut out = ctx.run_ui(raw, |ui| {
-            action = reader::show(ui, text, v, Path::new("Welcome.md"), &mut Caches { scenes: &mut scenes, media: &media }, (15.0, true), &Extras { properties: view, ..Default::default() });
+            action = reader::show(ui, text, v, Path::new("Start here.md"), &mut Caches { scenes: &mut scenes, media: &media }, (15.0, true), &Extras { properties: view, ..Default::default() });
         });
         out.textures_delta.clear();
         out.shapes.iter().for_each(|c| walk(&c.shape, &mut painted));
@@ -167,6 +167,17 @@ fn the_reading_view_draws_a_code_block_as_a_box_with_a_badge_at_its_top_right() 
     assert!(texts(&painted).contains(&"code"), "a block without a language says code: {:?}", texts(&painted));
 }
 
+// spec: EDIT-189
+#[test]
+fn edit_189_the_reading_view_draws_a_long_fence_with_the_short_one_inside_as_one_box() {
+    let (v, _d) = vault("longfence");
+    let (painted, _) = run(&v, "````md\n```rust\nlet a = 1;\n```\n````\n\nafter text\n", PropertiesView::Raw, &[]);
+    let t = texts(&painted);
+    assert!(t.contains(&"md") && t.contains(&"```rust\nlet a = 1;\n```"), "the inner fence lines are code lines: {t:?}");
+    assert_eq!(t.iter().filter(|s| **s == "md" || **s == "code").count(), 1, "one box: {t:?}");
+    assert!(t.contains(&"after text"), "the text after the long fence is text: {t:?}");
+}
+
 // spec: EDIT-093
 #[test]
 fn the_reading_view_has_a_copy_button_left_of_the_badge_that_copies_the_code() {
@@ -180,7 +191,7 @@ fn the_reading_view_has_a_copy_button_left_of_the_badge_that_copies_the_code() {
         let raw = RawInput { screen_rect: Some(Rect::from_min_size(Pos2::ZERO, Vec2::new(700.0, 500.0))), time: Some(time), events, ..Default::default() };
         let mut painted: Vec<(String, Rect)> = vec![];
         let mut out = ctx.run_ui(raw, |ui| {
-            reader::show(ui, text, &v, Path::new("Welcome.md"), &mut Caches { scenes: &mut scenes, media: &media }, (15.0, true), &Extras::default());
+            reader::show(ui, text, &v, Path::new("Start here.md"), &mut Caches { scenes: &mut scenes, media: &media }, (15.0, true), &Extras::default());
         });
         out.textures_delta.clear();
         out.shapes.iter().for_each(|c| walk(&c.shape, &mut painted));
@@ -212,4 +223,81 @@ fn the_folded_view_has_the_toggle_for_the_raw_lines_and_the_raw_view_has_none() 
     assert!(texts(&open).contains(&"▾"));
     let (raw, _) = run(&v, MAIL, PropertiesView::Raw, &[]);
     assert!(!texts(&raw).contains(&"▸") && !texts(&raw).contains(&"▾"), "{:?}", texts(&raw));
+}
+
+/// A note with many generic rows, the last one a long list.
+fn tall_note() -> String {
+    let rows: String = (1..=20).map(|i| format!("key{i}: value {i}\n")).collect();
+    let list: Vec<String> = (1..=60).map(|i| format!("item{i}")).collect();
+    format!("---\n{rows}list: [{}]\n---\nAfter\n", list.join(", "))
+}
+
+// spec: CFG-088
+#[test]
+fn cfg_088_the_card_of_the_reading_view_is_as_high_as_the_setting_and_scrolls_beyond() {
+    let (v, _d) = vault("card-lines");
+    let note = tall_note();
+    let after = |lines: usize| {
+        let (mut scenes, media) = (SceneCache::default(), crate::media::MediaPlayer::default());
+        let ctx = egui::Context::default();
+        let mut found = None;
+        for t in 0..3 {
+            let raw = RawInput { screen_rect: Some(Rect::from_min_size(Pos2::ZERO, Vec2::new(700.0, 900.0))), time: Some(f64::from(t) * 0.05), ..Default::default() };
+            let mut out = ctx.run_ui(raw, |ui| {
+                reader::show(ui, &note, &v, Path::new("Start here.md"), &mut Caches { scenes: &mut scenes, media: &media }, (15.0, true), &Extras { properties: PropertiesView::Card, card_lines: lines, ..Default::default() });
+            });
+            out.textures_delta.clear();
+            let mut painted = vec![];
+            out.shapes.iter().for_each(|c| walk(&c.shape, &mut painted));
+            found = painted.iter().find(|(t, _)| t == "After").map(|(_, r)| r.min.y);
+        }
+        found.expect("the body is painted")
+    };
+    let (short, long) = (after(3), after(12));
+    assert!(short < long - 60.0, "the body starts higher under a shorter card: {short} {long}");
+    // 0 is the default; a card never takes the whole note
+    assert!(after(0) < after(40), "{} {}", after(0), after(40));
+}
+
+// spec: EDIT-178, EDIT-183
+#[test]
+fn edit_178_a_checkbox_is_a_box_in_the_card_by_its_value_or_by_what_the_vault_declares() {
+    let d = test_dir::TestDir::new("props-types");
+    std::fs::create_dir_all(d.join(".obsidian")).unwrap();
+    std::fs::write(d.join(".obsidian/types.json"), r#"{"types": {"flag": "checkbox", "label": "text"}}"#).unwrap();
+    let v = Vault::open(&d).unwrap();
+    assert_eq!(v.prop_types.get("flag"), Some(crate::properties::PropType::Checkbox));
+    let note = "---\ndone: true\nopen: false\nflag: false\nlabel: true\nn: 5\nname: true story\n---\n";
+    let (painted, _) = run(&v, note, PropertiesView::Card, &[]);
+    let t = texts(&painted);
+    let row = |key: &str| painted.iter().position(|(s, _)| s == &format!("{key}:")).and_then(|i| painted.get(i + 1)).map(|(s, _)| s.as_str());
+    assert_eq!((row("done"), row("open"), row("flag")), (Some("☑"), Some("☐"), Some("☐")), "{t:?}");
+    assert_eq!((row("label"), row("n"), row("name")), (Some("true"), Some("5"), Some("true story")), "declared text, a number and a text stay as written: {t:?}");
+}
+
+// spec: EDIT-180
+#[test]
+fn edit_180_the_edit_button_turns_the_rows_into_widgets_and_done_back() {
+    let (v, _d) = vault("edit");
+    let note = "---\ndone: true\nn: 5\ntitle: Plan\ntags: [a, b]\nd: |\n  block\n---\n";
+    let (painted, _) = run(&v, note, PropertiesView::Card, &[]);
+    let t = texts(&painted);
+    assert!(t.contains(&"Edit") && t.contains(&"☑") && !t.contains(&"Done"), "{t:?}");
+    let (painted, action) = run(&v, note, PropertiesView::Card, &["Edit"]);
+    let t = texts(&painted);
+    assert!(action.is_none(), "the toggle writes nothing");
+    assert!(t.contains(&"Done") && !t.contains(&"Edit") && !t.contains(&"☑"), "a checkbox is a widget now, not a box glyph: {t:?}");
+    for want in ["done:", "n:", "5", "title:", "Plan", "tags:", "a", "b", "d:"] {
+        assert!(t.contains(&want), "{want:?} in {t:?}");
+    }
+    assert_eq!(t.iter().filter(|s| **s == "✕").count(), 2, "a cross on each chip of the list: {t:?}");
+    // Done: back to the card
+    let (painted, _) = run(&v, note, PropertiesView::Card, &["Edit", "Done"]);
+    assert!(texts(&painted).contains(&"☑"), "{:?}", texts(&painted));
+    // the folded view has the button too
+    let (painted, _) = run(&v, note, PropertiesView::Folded, &["Edit"]);
+    assert!(texts(&painted).contains(&"Done") && texts(&painted).contains(&"title:"), "{:?}", texts(&painted));
+    // the raw view has none
+    let (painted, _) = run(&v, note, PropertiesView::Raw, &[]);
+    assert!(!texts(&painted).contains(&"Edit"));
 }

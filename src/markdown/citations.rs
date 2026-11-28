@@ -220,7 +220,8 @@ fn prose_mask(line: &str, off: usize, math: &[MathSpan]) -> Vec<Range<usize>> {
     while let Some(st) = line[from..].find("](").map(|p| p + from) {
         from = st + 2;
         if let Some((_, close)) = md_destination(&line[st + 2..]) {
-            mask.push(st..st + 2 + close + 1);
+            // the `]` stays prose: it closes the link text, and `find_close` must see it (#701)
+            mask.push(st + 1..st + 2 + close + 1);
             from = st + 2 + close + 1;
         }
     }

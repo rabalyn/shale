@@ -66,7 +66,9 @@ fn run_with(mut cmd: Command, stdout: Stdio, timeout: Duration, cancel: Option<&
         use std::os::unix::process::CommandExt;
         cmd.process_group(0);
     }
-    let mut child = crate::program::spawn(&mut cmd)?;
+    // killed with all it started when this function is left any other way than by the program's end
+    // (a panic in `on_line`, DEV-056): nothing a job started outlives the job
+    let mut child = Reaper(crate::program::spawn(&mut cmd)?);
     let (tx, rx) = mpsc::channel::<String>();
     let readers: Vec<_> = [child.stdout.take().map(|p| Box::new(p) as Box<dyn Read + Send>), child.stderr.take().map(|p| Box::new(p) as Box<dyn Read + Send>)]
         .into_iter()
@@ -125,6 +127,32 @@ fn run_with(mut cmd: Command, stdout: Stdio, timeout: Duration, cancel: Option<&
     // the readers end by themselves; one whose pipe a stray grandchild still holds is not waited for
     drop(readers);
     Ok(Run { ending: ending.unwrap_or(Ending::Exited(None)), tail: tail.into() })
+}
+
+/// The program of a run: when it is dropped while the program still runs, it is killed with its
+/// whole process group and waited for (DEV-056).
+struct Reaper(std::process::Child);
+
+impl std::ops::Deref for Reaper {
+    type Target = std::process::Child;
+    fn deref(&self) -> &std::process::Child {
+        &self.0
+    }
+}
+
+impl std::ops::DerefMut for Reaper {
+    fn deref_mut(&mut self) -> &mut std::process::Child {
+        &mut self.0
+    }
+}
+
+impl Drop for Reaper {
+    fn drop(&mut self) {
+        if let Ok(None) = self.0.try_wait() {
+            kill_tree(&mut self.0);
+            let _ = self.0.wait();
+        }
+    }
 }
 
 /// Send the lines of a pipe (split at `\n` and `\r`, empty ones left out) until it closes.
@@ -208,6 +236,58 @@ mod tests {
         let run = run_to_file(cmd, file, Duration::from_secs(20), None).unwrap();
         assert!(run.success() && run.tail == ["oops"], "{run:?}");
         assert_eq!(std::fs::read(dir.join("out.bin")).unwrap(), b"a\0b");
+    }
+
+    /// Is the process `pid` still running (a zombie that nobody has reaped yet is not)?
+    #[cfg(target_os = "linux")]
+    fn alive(pid: i32) -> bool {
+        std::fs::read_to_string(format!("/proc/{pid}/stat")).is_ok_and(|s| s.rsplit(')').next().is_some_and(|rest| !rest.trim_start().starts_with('Z')))
+    }
+
+    // spec: DEV-056
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn dev_056_a_run_that_is_left_by_a_panic_kills_the_program_and_what_it_started() {
+        let seen = std::cell::Cell::new(0);
+        let mut cmd = Command::new("sh");
+        // a grandchild that would live for a minute; its process ID is the first line
+        cmd.args(["-c", "sleep 60 & echo $!; wait"]);
+        let left = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+            let _ = run(cmd, Duration::from_secs(120), None, |line| {
+                seen.set(line.parse().unwrap());
+                panic!("the callback fails");
+            });
+        }));
+        assert!(left.is_err());
+        let pid = seen.get();
+        assert!(pid > 1, "the grandchild said its process ID");
+        let until = Instant::now() + Duration::from_secs(5);
+        while alive(pid) && Instant::now() < until {
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        assert!(!alive(pid), "the grandchild {pid} outlived the run");
+    }
+
+    // spec: DEV-056
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn dev_056_a_cancelled_run_kills_the_program_and_what_it_started() {
+        let pid = std::sync::atomic::AtomicI32::new(0);
+        let cancel = AtomicBool::new(false);
+        let mut cmd = Command::new("sh");
+        cmd.args(["-c", "sleep 60 & echo $!; wait"]);
+        let run = run(cmd, Duration::from_secs(120), Some(&cancel), |line| {
+            pid.store(line.parse().unwrap(), Ordering::SeqCst);
+            cancel.store(true, Ordering::SeqCst);
+        })
+        .unwrap();
+        assert!(matches!(run.ending, Ending::Cancelled), "{run:?}");
+        let pid = pid.load(Ordering::SeqCst);
+        let until = Instant::now() + Duration::from_secs(5);
+        while alive(pid) && Instant::now() < until {
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        assert!(!alive(pid), "the grandchild {pid} outlived the cancelled run");
     }
 
     // spec: IMP-035

@@ -44,23 +44,84 @@ changed by folding, and undo, selection and copy work as always. The cursor neve
 with the arrow keys, or a link or a search result jumps there, it opens. Select all (Ctrl+A) leaves folds alone.
 Folds are remembered per note, also after you quit and start Shale again (in the vault's `.shale/state.json`, see [[Vault settings]]), and are never written into the note; a fold whose block you deleted is forgotten, and a renamed or moved note keeps its folds. The [[Reading view]] folds the same blocks, with the same folds: what you fold in one is folded in the other.
 
+## Callouts
+
+All types, aliases and the details of folding are in [[Callouts]].
+
+A quote that starts with `> [!note]` (also `info`, `tip`, `warning`, `bug`, … and their aliases) is a **callout**, as in Obsidian. The editor draws it as a box: a bar at the left in the colour of its type, a tint behind its lines, and the title in bold with the type's icon (no title: the name of the type). While the cursor is not in the title line the `[!type]` marker is hidden; put the cursor in the line and it shows as written, so you can change the type or type the fold mark by hand.
+
+Typing `[!` at the start of a quote line lists the callout types (the built-in ones with their aliases, `carousel` and your own types from [[Callouts]]); keep typing to filter, **Enter** or **Tab** writes the type and the `]`, **Esc** closes the list. Outside a quote, `[!` still opens the file picker.
+
+**The `!` menu.** Type `!` at the start of a line (or after only spaces, a list marker such as `- `, `1. ` or `- [ ] `, or quote marks such as `> `) and a small menu offers *Image carousel*, *Callout* and *Embed a file*; keep typing to filter (`!car`), **Enter** runs the action. It never opens for an exclamation mark after a word, a number or punctuation (`Done!`), and not in code, math or the properties. A space or **Esc** closes it and leaves what you typed; `![[` still starts an embed. In vim-style editing it works in insert mode only.
+
+A callout with a fold mark, `> [!tip]- Title` (starts folded) or `> [!tip]+ Title` (starts open), has a chevron at the start of its title line. A click on it, or on the muted `…` that stands for a folded body, flips the mark and hides or shows the body. **Folding a callout changes the note**: the mark `-` or `+` is the fold state and Shale writes it, one character, as one undo step (Ctrl+Z brings the other mark back), saved like typing. A callout with no mark has no chevron and cannot fold. The arrow keys jump over a folded body, so you cannot type into it; selecting across it selects its hidden lines, and copy and cut take them along. Find, and `:` + a line number in vim-lite, open a folded callout that holds the match or the line (which writes `+`). Select all leaves it folded. The [[Reading view]] draws the same boxes and folds them with the same mark.
+
 ## Properties
 
 A note whose first line is `---` has properties (the front matter, see [[Notes and links]]). When you open it, the
 editor folds them to one muted line, `▸ Properties · email · Anna Müller · 2026-11-12 · #work`, so that an imported mail
 or a Word import starts with its text, not with a block of YAML. Click the line, or move the cursor into it (arrow
 keys, `gg`, Ctrl+Home), and the properties open as raw, editable lines; when the cursor leaves them again they fold
-again. If you opened them with the ▸ marker, the badge or a fold key, they stay open. **Settings → Appearance →
+again, whoever opened them: the raw lines are for editing, the line or the card is what the note shows. **Settings → Appearance →
 Properties in the editor** is `Folded` (the default: the one line), `Card` (the folded properties are drawn as the same
 card as in the reading view, a mail header for a mail, the time and place for an event, and so on; a click on the card
-opens the lines, and a person with a note or a date in it works as in the reading view) or `Raw`, which opens a note
+opens the lines, and a person with a note or a date in it works as in the reading view; a card with many properties is cut off after the number of lines of **Longest properties card** (8 by default) and scrolls inside that height, and the ▸ / ▾ marker left of it switches between the short card and the whole one) or `Raw`, which opens a note
 with its properties unfolded.
+
+### Editing properties in the card
+
+The card of the [[Reading view]] (and the properties line of the reading view, when the setting is `Folded`) has an **Edit**
+button next to **All properties**. It turns each row into the widget of its type, and **Done** turns the card back:
+
+- **Checkbox** (`done: true` or `false`): a box; a click writes `true` or `false`.
+- **Number** (`12`, `-3.5`): a one-line field. The number is written when you press Enter or click elsewhere; text that is
+  no number is not written, and an empty field writes an empty value. Escape drops what you typed.
+- **Text**: a one-line field that works the same way. Text is put in quotes only where YAML needs them (`a: b`, a
+  leading `[`, or text that would read as a number, a date or `true`).
+- **Date** (`2026-11-12`): a field and a **📅** button that opens a month to pick the day from (its weeks start on
+  Monday or Sunday as **Settings → Calendar** says). Dates are always **ISO**, `YYYY-MM-DD`: type one, or click a day. A
+  day that does not exist is not written, and a date written another way (`12.11.2026`) is text, shown as it is and
+  never changed.
+- **Date and time** (`2026-11-12T14:30`): the date as above and a time field (`14:30`; seconds and a time zone stay
+  if the property has them). It is written as `2026-11-12T14:30`.
+- **List** (`tags`, `aliases`, any `[a, b]` or `- a` list): a chip for each item with a **✕** that removes it, and an
+  **add** field: Enter or a comma adds the item, Backspace in the empty field takes the last chip back.
+
+A property has the type its **value** shows: `true` / `false` a checkbox, a number a number, `2026-11-12` a date, an ISO
+date with a time a date and time, a list a list, the rest text
+(`tags` and `aliases` are always lists). If your vault has Obsidian's `.obsidian/types.json`, the type it names for a
+property wins, as long as the value fits it; a value that does not fit (`due: soon` for a date) is shown and edited as
+text and is never changed. A text block (`key: |`), a nested map, a list over
+several lines in `[ ]`, an anchor, and a value with a `# comment` after it are shown as they are and cannot be edited in
+the card; edit their lines in the editor. Mail and event cards keep their look; **Edit** lists all of their properties as rows.
+
+**Types, adding and deleting.** Each row ends with a button that names its type (**Text**, **List**, **Number**, **Checkbox**,
+**Date**, **Date and time**); a click opens the six, and the one you choose is the type of that property name from then on
+in this vault, and the value of the open note is changed to that type where nothing is lost: `3` becomes a number, `yes` or `true` a checked box (`no` or `false` an empty one), a single value a list of one item, a list of one item text, and a date like `2026-11-12` a date (with a time, a date and time). Anything else stays as you wrote it, and the row says why in a short note (`kept as written: it is not a number`). One undo step takes the change back. Shale keeps your choices in the vault's `.shale/settings.json` (`property_types`, [[Settings reference]]),
+and never writes Obsidian's `.obsidian/types.json`: a name that file types keeps its type, and its button is greyed. The
+**⋯** button of a row has **Delete property**, which takes the property and its lines out of the note. **Add property** at
+the end has a name field that suggests the property names your notes already use (the most used first; click one to take
+it), a type and **Add** (or Enter). A new property has no value yet: a box not ticked, an empty list, or a bare `name:`.
+A name that is in the note already, or that YAML cannot take (`a: b`, `#a`), is not added. While you edit, the card shows
+every property of the note and is as high as its rows.
+
+**In the editor too.** With **Settings → Appearance → Properties in the editor** set to `Card`, the folded card of the
+editor has the same **Edit** button at its end and the same widgets. A change edits the note's text (one undo step, saved
+like typing), and the card is drawn again from the new text. The raw lines stay the way to edit YAML by hand.
+
+**A change writes the note.** Only the lines of that property change: the key keeps its spelling and its place, a
+list stays in the form it had (`[a, b]` stays a flow list, a `- a` list stays a block list), a comment after a value
+stays, the line ends of the note stay, and every other line is the same as before. It is one undo step (Ctrl+Z in
+the editor brings the old value back) and it is saved like typing. **A card edit is an edit of the note**, so it sets
+`modified:` to the time of the change. A note that cannot be written (it could not be read, or has a conflict copy that
+is not settled yet) is left as it is and a message says that the property was not saved.
 
 ### Created, modified and priority
 
 Shale keeps two properties in every Markdown note it saves. `created:` is the time of the first save, written once
 and never changed afterwards. `modified:` is the time of the last save that changed the **text** of the note;
-changing only its properties (a priority, a tag, a card moved on a board) does not move it. Both are full ISO 8601
+changing only its properties (a priority, a card moved on a board) does not move it; a property you change in the
+properties card does, because that is an edit of the note. Both are full ISO 8601
 times with the time zone, for example `2026-11-23T14:05:09+01:00`. A note without properties gets them at the top
 when you save it; an empty note stays empty, and drawings and other files are never touched. Notes that carry no
 `created:` (made before, or by another program) are dated by the `YYMMDD_` prefix of their name and then by the file
@@ -70,6 +131,12 @@ Shale notices at its next save, which then sets `modified:`. A new note made fro
 `priority:` is optional and yours to set, with the five levels of Obsidian Tasks: `highest`, `high`, `medium`,
 `low` or `lowest`. Any other value is ignored. A note with a priority shows it in its folded properties line.
 Boards will show it as a chip and sort by it ([[Settings reference]]).
+
+### Aliases
+
+`aliases:` lists other names of a note, as a list (`- Short name` lines), as `[a, b]` or as one value (`alias:` is
+read too; `aliases: a, b` written as one plain line is two names). The links `[[Short name]]` find the note, the `[[` suggestions offer `Short name → Note`, and the unlinked
+mentions find the alias in plain text ([[Notes and links#Links]]).
 
 ## Mail notes
 
@@ -96,6 +163,8 @@ colours a few tens of milliseconds later: it is coloured on a background thread 
 not change size when the colours arrive. Exports are always fully coloured.
 
 ![[editor-code-box.png]]
+
+A code block whose first line says `shale-query` is a **query block**: with the preview on it is drawn as the list or the table of the notes its query finds, and the cursor in it shows its lines. In vim-style normal mode it stays drawn: `j` and `k` move along its entries, Shift+K previews one, Enter opens it and `i` edits the query. See [[Query blocks]].
 
 # The title line and pasting
 
@@ -136,7 +205,7 @@ A row of buttons centred above the text of a note (not in the reading view): **B
 split buttons (apply the current colour, ▾ for the palette); a **H** menu for headings (Normal text, Heading 1 to 6); bullet list, numbered list,
 task, quote; left, centre and right alignment of the paragraphs under the cursor (see [[PDF#Aligned paragraphs]]); code block, horizontal rule, page break (a dashed rule in the preview and the reading
 view, a new page in the PDF, see [[PDF]]), table; `[[ ]]` note link, `[ ]( )` web link, `![[ ]]`
-embed (it opens the `[!` file picker of [[Notes and links]]); and "Clear formatting".
+embed (it opens the `[!` file picker of [[Notes and links]]); an **image carousel** button (a carousel callout with an empty embed to fill, see [[Callouts]]); and "Clear formatting". The carousel button has no key until you give it one (Settings → Keybindings, "Note: Image carousel button").
 
 - With text selected, an inline button wraps it in the markers; click it again and they come
   off. With nothing selected it puts the markers in and the cursor between them.
@@ -187,6 +256,30 @@ other editors and renderers show them too:
 tag, or inside inline code, is just text. Colours show in the editor (the tags dimmed; the
 Markdown preview hides them), in the [[Reading view]], in table cells and in the [[PDF]] export.
 
+# Escapes
+
+A backslash before punctuation makes the character plain text, as in Markdown: `\*not italic\*`,
+`\# not a tag`, `1\. not a list`, `\\` for a backslash. The reading view and the [[PDF]] show the
+character without the backslash; the Markdown preview hides it. In code a backslash stays.
+
+# Images from the web
+
+An image written `![alt](https://example.org/pic.png)` alone on its line is not loaded by default,
+so that a note cannot tell a server that you read it: a box says "Click to load the image from
+example.org", and a click loads that one image. **Settings → Editor → Load images from the web**
+loads every such image when the preview or the [[Reading view]] shows it. Shale fetches it with
+the system's `curl` (no login is sent, a very large file is refused) into its own cache, "Pictures from the web", which
+you find under Data usage; PNG, JPEG, WebP, GIF and BMP pictures work. In the reading view a click on
+the picture opens its address in the browser. An image inside a line of text stays a link in the editor
+and the reading view.
+
+The exports ([[PDF]], LaTeX, [[Import#Export to Word|Word]], the site) have a box of their own, **Include
+images from the web**, off by default and independent of that setting. Ticked, the export downloads every
+image of the note through the same cache (inside a line too) and puts it in; an image that cannot be had
+(offline, too large, refused) is printed as a link with its alt text, named in the export's warnings, and the
+export still finishes. Not ticked, the images stay links. A book (a folder as one PDF, also through a LaTeX
+template) has the same box and does the same for all its notes.
+
 # Footnotes, underline, subscript and superscript
 
 A footnote is a reference in the text and a definition anywhere in the note:
@@ -195,23 +288,44 @@ A footnote is a reference in the text and a definition anywhere in the note:
 The claim[^1] is old, as H<sub>2</sub>O and x<sup>2</sup> are, and <u>this</u> matters.
 
 [^1]: The source of the claim
-    with a second line, indented by four spaces or a tab.
+    with a second line, indented by two spaces, four or a tab.
 ```
 
 A reference `[^label]` (letters, digits, `-` and `_`) with a definition shows only its label, raised
 and small, in the link colour; the brackets and the `^` are hidden by the Markdown preview. The
 definition `[^label]: text` at the start of a line shows its label raised and its text a little
-smaller; lines after it that start with four spaces or a tab belong to it. With the cursor in a line
+smaller; lines after it that start with two spaces or more, or a tab, belong to it. With the cursor in a line
 you see its raw text, as with every other markup. A reference without a definition is shown as
 written. In the [[Reading view]] a click on a reference scrolls to its definition, and a click on
 the label of a definition scrolls back to the first reference. Links, `#tags` and formatting work
 inside a definition. Footnotes in inline or fenced code are just text.
+
+A footnote can also be written where it belongs, as in Obsidian: `The claim^[The source of the
+claim] is old.` The text in the brackets is the footnote (brackets inside it must be balanced, it
+stays on one line), and it is numbered together with the `[^1]` footnotes in the order they appear
+in the note. The Markdown preview hides the brackets and shows the text raised and small; the
+[[Reading view]] shows its number raised, and the text when you point at it. The [[PDF]] export,
+the LaTeX export, the site and the Word export write it as a real footnote.
 
 `<u>…</u>` underlines, `<sub>…</sub>` lowers and `<sup>…</sup>` raises its text, both at about 70% of
 the size. They follow the rules of the colour tags above: any letter case, they nest with `<mark>`,
 `<span>` and each other, and a tag without its partner or inside inline code is plain text. The tags
 are hidden by the Markdown preview. In a table cell, `<br>` (also `<br/>` and `<br />`) starts a new
 line in the cell, where the table is drawn as a grid; the cell editor keeps the tag as you wrote it.
+
+`<img src="pic.png" alt="text" width="300">` shows the picture like `![[pic.png|text|300]]` does (an address on the web stays text for now). `<iframe src="https://…"></iframe>` shows no web content; it is a link to the address. `<kbd>Ctrl</kbd>` is a key: it is drawn as code in the preview, the [[Reading view]] and the PDF.
+
+`<details>` is a block you can fold:
+
+```
+<details>
+<summary>The title</summary>
+
+Any Markdown, also a list or another block.
+</details>
+```
+
+The [[Reading view]] shows the bold title with a chevron; click it to show or hide the body (`<details open>` starts open; the click is not written into the note). The editor preview hides the tags and makes the title bold. The exports (PDF, LaTeX, Word, the site) print the block open, with the title as a bold line. The tags must stand on lines of their own, as above; `</details>` alone on its line, or the block stays text.
 
 All of this also shows in the heading titles of the outline, in table cells, and in the [[PDF]]
 export, where a footnote reference links to its definition. Word notes imported with pandoc use
@@ -233,7 +347,7 @@ $$
 
 The opening `$` is not followed by a space, the closing one is not preceded by a space and not followed by a digit, and both are on one line, so `costs $5 and $10` is no formula; `\$` is a plain dollar sign. A display formula is `$$…$$` on one line, or `$$` on lines of their own around one or more lines, or a ```` ```math ```` block. Nothing in code or in the front matter is a formula.
 
-Shale typesets formulas itself, with the bundled font STIX Two Math (SIL Open Font License, its licence is beside it in the program's sources) and no TeX installed. It knows letters in math italic, digits and operators upright, `{}` groups, `^` and `_` (also both, and nested), `\frac`, `\dfrac`, `\tfrac`, `\binom`, `\sqrt` and `\sqrt[n]`, Greek letters, the usual relations, binary operators, arrows and symbols, big operators with limits (`\sum`, `\prod`, `\int`, `\iint`, `\oint`, `\lim`; the limits stand below and above in display style and beside the symbol in the text; `\limits` and `\nolimits` change that), function names (`\sin`, `\log`, `\max`, `\operatorname{…}`), `\left…\right` delimiters that grow with their content, accents (`\hat`, `\bar`, `\vec`, `\dot`, `\tilde`, `\overline`, `\underline`), `\text{…}`, `\mathrm`, `\mathbf`, `\mathit`, `\mathbb`, `\mathcal`, the spaces `\,` `\:` `\;` `\quad` `\qquad` `\!`, and the environments `matrix`, `pmatrix`, `bmatrix`, `vmatrix`, `cases` and `aligned` (rows `\\`, columns `&`).
+Shale typesets formulas itself, with the bundled font STIX Two Math (SIL Open Font License, its licence is beside it in the program's sources) and no TeX installed. It knows letters in math italic, digits and operators upright, `{}` groups, `^` and `_` (also both, and nested), `\frac`, `\dfrac`, `\tfrac`, `\binom`, `\sqrt` and `\sqrt[n]`, Greek letters, the usual relations, binary operators, arrows and symbols, big operators with limits (`\sum`, `\prod`, `\int`, `\iint`, `\oint`, `\lim`; the limits stand below and above in display style and beside the symbol in the text; `\limits` and `\nolimits` change that), function names (`\sin`, `\log`, `\max`, `\operatorname{…}`), `\left…\right` delimiters that grow with their content, accents (`\hat`, `\bar`, `\vec`, `\dot`, `\tilde`, `\overline`, `\underline`), `\text{…}`, `\mathrm`, `\mathbf`, `\mathit`, `\mathbb`, `\mathcal`, the spaces `\,` `\:` `\;` `\quad` `\qquad` `\!`, and the environments `matrix`, `pmatrix`, `bmatrix`, `vmatrix`, `cases` and `aligned` (rows `\\`, columns `&`). The environments `align`, `align*`, `gather`, `equation`, `split` and `multline` are drawn like `aligned` (without equation numbers), `\nonumber` and `\notag` are accepted and draw nothing, and `\tag{1}` puts `(1)` at the end of the formula.
 
 With the Markdown preview on, a formula takes the place of its TeX; the line with the cursor shows the TeX, as with every other markup (the TeX stays in the note, so the cursor, selection and search work on it). The same formulas are drawn in the [[Reading view]], in table cells, in the headings of the outline and in the [[PDF]] export. A formula Shale cannot typeset (an unknown command, braces that do not match, `\left` without `\right`, more than 64 levels of nesting or more than 10 000 characters) stays as its TeX in the code style, and the reason shows when you point at it. Word files imported with pandoc bring their formulas as `$…$` and `$$…$$` (see [[Import]]).
 
@@ -247,7 +361,8 @@ A formula can also be a **formula SVG**: a picture file in the vault that other 
 
 For a thesis or a paper, a note can name a **bibliography**: a BibLaTeX or BibTeX `.bib` file in the vault, as
 Zotero (with Better BibTeX), JabRef or Citavi export it. The editor and the reading view work with it; the exports
-follow in the next parts of thesis writing.
+follow in the next parts of thesis writing. A complete small thesis in this guide, with a walk-through of the features
+and of the exports, is in [[Writing a thesis]].
 
 - **Which file.** The property `bibliography:` of the note (a path in the vault, a file name or `[[refs.bib]]`; a list
   names several), or, for a note without it, the **Bibliography file** of Settings → Vault ([[Settings reference]]).
@@ -459,7 +574,7 @@ reading view; videos work the same way. All about them is in [[Sounds and videos
 Move the mouse over a picture or a video in the editor: its edges and corners
 become handles, and a drag changes the size (the proportions stay). The width is written into
 the link when you let go: `![[photo.png|300]]` (points; this is also what Obsidian writes), and
-the reading view shows the embed at that width. Two round buttons sit in the corner of the
+the reading view shows the embed at that width. A link with both, `![[photo.png|300x200]]`, draws the picture exactly that size, as Obsidian does (a drag writes a width only). A PDF embed takes `![[paper.pdf#page=3]]` (that page alone) and `#height=400` (at most that high), also together as `#page=3&height=400`. Two round buttons sit in the corner of the
 picture, looking like the play button of the sound player: **100%** sets the natural size, and the
 fullscreen button shows the picture (or the video, with its controls) over the whole window; Esc,
 the cross or a click beside it closes it.
@@ -504,9 +619,18 @@ read. The editor keeps the keyboard: moving the cursor, typing or **Esc** closes
 **Ctrl+D / Ctrl+U** or **PageDown / PageUp** scroll a page, **Enter** opens the link exactly as `gt`
 does (a missing note is created), **Ctrl+Enter** opens it in a new pane to the right of this
 one (see [[Tabs]]; a web link opens in the browser as with Enter), and **Esc** closes the preview and gives the keyboard back to the
-editor, with the cursor where it was and the text unchanged. Off a link, Shift+K only says so in the
+editor, with the cursor where it was and the text unchanged. **Esc** always closes one layer, the
+innermost: a picture shown fullscreen in front of a preview or a peek closes first, the next Esc closes
+the preview or the peek. Off a link, Shift+K only says so in the
 status bar. The key is one of the definable ones (Settings → Keybindings → Vim-style editing, normal
 mode): you can give it, for example, **Space P**.
+
+**Preview on hover.** Rest the mouse pointer on a link to a note for a second and the same preview opens
+below the link, in a note, in the [[Reading view]] and on the mark of a link in a drawing. The preview closes by itself when the
+pointer has left both the link and the preview for a moment, on **Esc** or on a click elsewhere; a click
+inside it, or **Shift+K** (in the editor), makes it stay like one opened by the keyboard. Links to a note that does not
+exist and web links show no hover preview. Settings → Editor → "Preview a link on
+hover" sets the time in milliseconds; 0 turns it off.
 
 The preview's size can be changed: drag one of its four edges or four corners (the mouse pointer
 turns into a resize arrow). The preview stays open while you drag, and the editor's cursor stays where
@@ -517,6 +641,20 @@ at least 240 x 160, and never bigger than the window) with a **Reset size** butt
 The status bar shows NORMAL, INSERT, VISUAL or V-LINE. The vim keys themselves cannot be
 rebound. In normal mode **Space Tab** goes back to the view this tab showed just before, and
 again to return. **Space f f** and **Space f g** open the pickers of [[Search and pickers]] (in every view, not only here).
+
+# Find in the note
+
+(The [[Find and replace in a note]] note has all of it, with replace.)
+
+**Ctrl+F** (macOS: Cmd+F) opens the find bar between the toolbar and the text of the note. If one line of text is selected,
+it becomes the text to find. Every match is shaded behind the text, the current one stronger and with an outline, and the bar
+says "3 of 12" (or "No matches"). **Enter** or **F3** (macOS: Cmd+G) goes to the next match, **Shift+Enter** or **Shift+F3**
+(Cmd+Shift+G) to the previous one; after the last match the first comes again. Three buttons next to the field switch **Match case**,
+**Whole word** and **Regular expression** (the pattern of the Rust `regex` crate; an invalid one is named in the bar and
+nothing is shaded). The options are shared by all notes and last until Shale closes. A match inside a fold opens the fold.
+**Esc** closes the bar and leaves the cursor on the current match (with vim-style editing, in normal mode on its first character);
+**F3** with the bar closed opens it again and goes to the next match. Each pane has a bar of its own. In vim-style editing,
+`/`, `n` and `N` search the same way, ignoring case, but keep their own last search and show no shading (see Vim-style editing above).
 
 # Keyboard only
 

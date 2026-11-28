@@ -50,15 +50,19 @@ impl Entry {
 pub const ENTRIES: &[Entry] = &[
     e("vault.folder", Vault, "Vault folder", &["vault"], "open switch directory path"),
     e("vault.reopen_last", Vault, "Reopen the last vault at start", &["reopen_last_vault"], "start screen open last vault startup"),
+    e("vault.autostart", Vault, "Start Shale when I log in", &[], "autostart login startup boot start-up session launch at login"),
+    e("vault.mcp", Vault, "Let AI tools use Shale (MCP)", &["mcp_enabled"], "mcp model context protocol ai agent claude assistant tools llm"),
     e("vault.system_file_dialog", Vault, "Use the system's file dialog", &["system_file_dialog"], "file picker folder chooser open dialog portal native browse new folder"),
     e("vault.close", Vault, "Close this vault", &[], "start screen"),
     e("vault.people_dir", Vault, "People folder", &[], "contacts people notes link [[p"),
     e("vault.bibliography", Vault, "Bibliography file", &[], "references citations bib bibtex biblatex thesis zotero jabref citavi"),
+    e("vault.callout_types", Vault, "Callout types", &[], "callouts admonitions custom own types colour icon alias note tip warning"),
     e("vault.fonts", Vault, "Fonts of the exports", &[], "pdf latex export print-font text headings code family typeface look up fonts again scan"),
     e("vault.names", Vault, "Check names for Windows and macOS", &[], "file names rename compatible other systems"),
     e("editor.cursor_shape", Editor, "Cursor while typing", &["cursor_shape"], "caret bar block underline"),
     e("editor.cursor_blink", Editor, "Blinking cursor", &["cursor_blink"], "caret blink"),
     e("editor.line_numbers", Editor, "Show line numbers in the editor", &["line_numbers"], "gutter"),
+    e("editor.web_images", Editor, "Load images from the web", &["web_images"], "pictures internet https remote privacy click to load network"),
     e("editor.numbered_headings", Editor, "Number headings", &["numbered_headings"], "chapters 1.1"),
     e("editor.date_prefix", Editor, "Date prefix for new notes", &["date_prefix_new_notes"], "YYMMDD file name new note"),
     e("editor.live_preview", Editor, "Markdown preview in the editor", &["live_preview"], "live preview rendered raw"),
@@ -71,6 +75,7 @@ pub const ENTRIES: &[Entry] = &[
     e("editor.format_toolbar", Editor, "Show formatting toolbar", &["format_toolbar"], "buttons bold italic"),
     e("editor.thesis_toolbar", Editor, "Show thesis toolbar", &["thesis_toolbar"], "citation reference label bibliography formula second row"),
     e("editor.toolbar_size", Editor, "Toolbar button size", &["toolbar_size"], "formatting toolbar scale"),
+    e("editor.peek_hover_delay", Editor, "Preview a link on hover", &["peek_hover_delay_ms"], "peek link preview mouse pointer delay milliseconds"),
     e("editor.font_colours", Editor, "Font colours", &["font_colours"], "palette toolbar text colour color"),
     e("editor.highlight_colours", Editor, "Highlight colours", &["highlight_colours"], "palette toolbar marker background colour color"),
     e("vim.mode", Vim, "Vim-style editing", &["vim_mode"], "vi normal insert visual modal"),
@@ -85,6 +90,7 @@ pub const ENTRIES: &[Entry] = &[
     e("appearance.readable_width", Appearance, "Readable line length", &["readable_width"], "column width text"),
     e("appearance.dark_canvas", Appearance, "Dark drawing canvas", &["dark_canvas"], "drawings background"),
     e("appearance.properties_editor", Appearance, "Properties in the editor", &["properties_in_editor"], "front matter folded card raw"),
+    e("appearance.properties_card_lines", Appearance, "Longest properties card", &["properties_card_lines"], "front matter card lines height scroll clip"),
     e("appearance.properties_reader", Appearance, "Properties in the reading view", &["properties_in_reader"], "front matter folded card raw"),
     e("appearance.inline_images", Appearance, "Show embedded images and players inside the editor", &["inline_images"], "pictures media"),
     e("appearance.play_button", Appearance, "Play button over the artwork of a sound or video", &["media_play_button_opacity"], "opacity media player"),
@@ -119,6 +125,7 @@ pub const ENTRIES: &[Entry] = &[
     e("publishing.url", Publishing, "Address of the publish repository", &[], "remote server git url forgejo"),
     e("publishing.branch", Publishing, "Branch to publish to", &[], "git main pages"),
     e("publishing.site_address", Publishing, "Address of the site (optional)", &[], "sitemap robots url public domain base"),
+    e("publishing.web_images", Publishing, "Include images from the web", &[], "download pictures http https remote links site"),
     e("publishing.publish", Publishing, "Publish", &[], "push snapshot site hugo job cancel"),
     e("publishing.last", Publishing, "Who published last", &[], "device time target check remote lfs"),
     e("calendar.accounts", Calendar, "Calendars", &["calendars"], "caldav ics local accounts add"),
@@ -149,6 +156,9 @@ pub const ENTRIES: &[Entry] = &[
     e("focus.presets", FocusTimer, "Focus timer presets", &["focus_timer.presets"], "pomodoro work break phases minutes seconds loop rounds overlay picture image audio file sound dim"),
     e("import.skip_signatures", Import, "Skip signatures", &["import_skip_signatures"], "e-mails signature smime pgp logo picture attachments"),
     e("import.leave_out_quoted", Import, "Leave out quoted mails", &["import_leave_out_quoted"], "e-mails thread reply quote history wrote original message"),
+    e("import.clip_target", Import, "Clip target of the web clipper", &["clipper.vault", "clipper.folder"], "web clipper browser extension saved pages clip vault folder"),
+    e("import.clip_dialog", Import, "Show the Import dialog for saved web pages", &[], "web clipper browser extension save to vault dialog folder tags file name"),
+    e("import.clip_browsers", Import, "Browsers for the web clipper", &[], "native messaging host manifest firefox chrome chromium brave edge vivaldi install remove flatpak snap extension"),
     e("import.docx", Import, "Import Word files as notes", &["docx_import"], "docx pandoc attachment"),
     e("import.pandoc", Import, "pandoc program", &["pandoc_path"], "docx word check again"),
     e("data.usage", Data, "Data usage", &[], "disk space caches what Shale keeps"),
@@ -224,6 +234,7 @@ pub const NOT_IN_THE_DIALOG: &[(&str, &str)] = &[
     ("mail_undo_secs", "the delay of the Mail settings dialog"),
     ("mail_encryption_consent", "given in the Mail settings dialog"),
     ("history.show_panel", "the X of the history column and the history button"),
+    ("clipper.rev", "raised by every change of the clip target, in the dialog or by the browser's request"),
     ("updates.skipped_version", "set by Skip this version in the update question"),
     ("updates.last_check", "kept by the update check"),
     ("updates.install_on_start", "kept by the update install"),
@@ -251,11 +262,13 @@ pub fn action_anchor(def: &Def) -> String {
 /// The keys of an action as the Keybindings tab shows them (`Ctrl+E`, `j / ↓`), what a search by
 /// key looks in; empty for an action without a key (the tab says "not set", which is no key).
 pub fn bound_keys(keymap: &Keymap, action: Action) -> String {
-    if keymap.bindings(action).is_empty() {
-        String::new()
-    } else {
-        keymap.display(action)
+    let mut keys = if keymap.bindings(action).is_empty() { String::new() } else { keymap.display(action) };
+    // the dimmed line of a shadowing under the keys (KEY-053) is part of what a search looks in
+    for note in keymap.shadow_notes(action) {
+        keys.push(' ');
+        keys.push_str(&note);
     }
+    keys
 }
 
 /// What is typed, as the terms it searches for: lower case, split at white space.

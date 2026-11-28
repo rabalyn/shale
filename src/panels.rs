@@ -355,7 +355,7 @@ impl ShaleApp {
                     self.actions.push(Action::Open { rel: rel.clone(), new_tab: true });
                     ui.close();
                 }
-                if kind != FileKind::Other && ui.button("Export to PDF…").clicked() {
+                if kind.is_note_or_drawing() && ui.button("Export to PDF…").clicked() {
                     self.actions.push(Action::Export(rel.clone()));
                     ui.close();
                 }
@@ -622,7 +622,7 @@ impl ShaleApp {
                     let mut current_note: Option<&PathBuf> = None;
                     let mut list: Vec<_> = all
                         .iter()
-                        .filter(|(_, t)| self.tasks.show_done || !t.done)
+                        .filter(|(_, t)| self.tasks.show_done || t.open())
                         .filter(|(_, t)| !self.tasks.only_due || t.due.is_some())
                         .filter(|(p, t)| q.is_empty() || t.text.to_lowercase().contains(&q) || rel_to_string(p).to_lowercase().contains(&q))
                         .collect();
@@ -660,13 +660,19 @@ impl ShaleApp {
                         ui.push_id((rel, t.line), |ui| {
                             let row = ui.horizontal(|ui| {
                                 ui.add_space(t.indent as f32 * 8.0);
-                                let mut d = t.done;
-                                if crate::clickable::pointer(ui.checkbox(&mut d, "")).on_hover_text("Tick off (saved to the note)").clicked() {
+                                // a cancelled task is listed with the done ones (TASK-007)
+                                let finished = !t.open();
+                                let mut d = finished;
+                                let hint = if t.kind == markdown::TaskKind::Cancelled { "Cancelled; click to stamp it done (saved to the note)" } else { "Tick off (saved to the note)" };
+                                if crate::clickable::pointer(ui.checkbox(&mut d, "")).on_hover_text(hint).clicked() {
                                     actions.push(Action::ToggleTask { rel: rel.clone(), offset: t.check_offset });
+                                }
+                                if t.kind == markdown::TaskKind::InProgress && !t.done {
+                                    ui.label(egui::RichText::new("◐").color(theme::palette().accent)).on_hover_text("In progress");
                                 }
                                 let shown = strip_due(&t.text);
                                 let text_from = ui.cursor().min.x;
-                                let (link, plain) = crate::reader::inline_line(ui, &shown, v, rel, 14.0, t.done);
+                                let (link, plain) = crate::reader::inline_line(ui, &shown, v, rel, 14.0, finished);
                                 // a click on the text goes to its line: the pointing hand all over it
                                 let text = Rect::from_min_max(Pos2::new(text_from, ui.min_rect().min.y), ui.min_rect().max);
                                 if ui.rect_contains_pointer(text) {
@@ -678,7 +684,7 @@ impl ShaleApp {
                                     actions.push(Action::GotoLine { rel: rel.clone(), line: t.line });
                                 }
                                 if let Some(due) = &t.due {
-                                    let overdue = today().map(|d| due.as_str() < d.as_str()).unwrap_or(false) && !t.done;
+                                    let overdue = today().map(|d| due.as_str() < d.as_str()).unwrap_or(false) && t.open();
                                     ui.label(egui::RichText::new(format!("due {due}")).size(12.0).color(if overdue { theme::palette().link_missing } else { theme::palette().accent }));
                                 }
                                 if only_due {
@@ -1346,6 +1352,9 @@ impl ShaleApp {
                 crate::pdf::export_dialog::DialogResult::Cancel => keep = false,
                 crate::pdf::export_dialog::DialogResult::Open => {}
             }
+            if let Some(on) = d.include_books_asked.take() {
+                self.write_include_books(d, on);
+            }
             if d.tex.as_ref().is_some_and(|t| t.save_requested) {
                 self.save_failed_tex(d);
             }
@@ -1537,20 +1546,21 @@ mod move_tests {
     #[test]
     fn moving_notes_and_folders_into_folders() {
         let d = test_dir::TestDir::new("move");
-        crate::vault::write_sample_vault(&d).unwrap();
+        crate::userguide::write_demo_vault(&d).unwrap();
         std::fs::create_dir_all(d.join("Archiv")).unwrap();
         std::fs::create_dir_all(d.join("Projects/Sub")).unwrap();
+        std::fs::write(d.join("Projects/Garden plan.md"), "Linked from [[Notes and links]].\n").unwrap();
         std::fs::write(d.join("Projects/Sub/Detail.md"), "back to [[Projects/Garden plan|the plan]]\n").unwrap();
         std::fs::write(d.join("Links.md"), "[[Projects/Garden plan]] · [[Garden plan]] · [Plan](Projects/Garden%20plan.md) · [[Projects/Sub/Detail]]\n").unwrap();
         let mut app = ShaleApp::build(Options { screenshot: None, vault: Some(d.to_path_buf()), view: None, keys: None }, false);
         app.vault.as_mut().unwrap().rescan();
         let read = |p: &str| std::fs::read_to_string(d.join(p)).unwrap();
         // a note into a folder, while it is open
-        app.open(Path::new("Ideas.md"), false);
-        assert_eq!(app.move_into(Path::new("Ideas.md"), Path::new("Archiv")).unwrap(), PathBuf::from("Archiv/Ideas.md"));
-        assert!(d.join("Archiv/Ideas.md").exists() && !d.join("Ideas.md").exists());
-        assert_eq!(app.current_path(), Some(PathBuf::from("Archiv/Ideas.md")), "the open tab follows");
-        assert!(app.vault.as_ref().unwrap().exists("Ideas", None), "links by name keep working");
+        app.open(Path::new("Notes and links.md"), false);
+        assert_eq!(app.move_into(Path::new("Notes and links.md"), Path::new("Archiv")).unwrap(), PathBuf::from("Archiv/Notes and links.md"));
+        assert!(d.join("Archiv/Notes and links.md").exists() && !d.join("Notes and links.md").exists());
+        assert_eq!(app.current_path(), Some(PathBuf::from("Archiv/Notes and links.md")), "the open tab follows");
+        assert!(app.vault.as_ref().unwrap().exists("Notes and links", None), "links by name keep working");
         // a whole folder into another one: path links to it and inside it follow
         let to = app.move_into(Path::new("Projects"), Path::new("Archiv")).unwrap();
         assert_eq!(to, PathBuf::from("Archiv/Projects"));
@@ -1567,16 +1577,16 @@ mod move_tests {
         }
         assert!(app.tree.expanded.contains(Path::new("Archiv")));
         // back to the top of the vault
-        app.move_into(Path::new("Archiv/Ideas.md"), Path::new("")).unwrap();
-        assert!(d.join("Ideas.md").exists());
+        app.move_into(Path::new("Archiv/Notes and links.md"), Path::new("")).unwrap();
+        assert!(d.join("Notes and links.md").exists());
         // refused: into itself, and a name that is taken
         assert!(app.move_into(Path::new("Archiv"), Path::new("Archiv/Projects")).unwrap_err().contains("itself"));
-        std::fs::write(d.join("Archiv/Welcome.md"), "other\n").unwrap();
+        std::fs::write(d.join("Archiv/Start here.md"), "other\n").unwrap();
         app.vault.as_mut().unwrap().rescan();
-        assert!(app.move_into(Path::new("Welcome.md"), Path::new("Archiv")).unwrap_err().contains("already has"));
-        assert!(d.join("Welcome.md").exists(), "nothing moved");
+        assert!(app.move_into(Path::new("Start here.md"), Path::new("Archiv")).unwrap_err().contains("already has"));
+        assert!(d.join("Start here.md").exists(), "nothing moved");
         // into the folder it is in already: nothing happens
-        assert_eq!(app.move_into(Path::new("Welcome.md"), Path::new("")).unwrap(), PathBuf::from("Welcome.md"));
+        assert_eq!(app.move_into(Path::new("Start here.md"), Path::new("")).unwrap(), PathBuf::from("Start here.md"));
     }
 }
 
@@ -1728,7 +1738,7 @@ mod canvas_dialog_tests {
         assert!(app.drawings[canvas].read_only.is_some());
         // ticking "always" greys out read-only; Convert then turns the setting on and converts
         app.drawings.remove(canvas);
-        app.open(Path::new("Welcome.md"), false);
+        app.open(Path::new("Start here.md"), false);
         app.open(canvas, false);
         click(&ctx, &mut app, &mut t, "Always convert canvases when opening them");
         assert!(matches!(&app.modal, Some(Modal::ConvertCanvas { always: true, .. })));

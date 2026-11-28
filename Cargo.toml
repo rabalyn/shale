@@ -4,12 +4,24 @@ version = "0.8.2"
 edition = "2021"
 license = "GPL-3.0-or-later"
 description = "A native Rust notes vault with wiki links, drawings, tasks and a graph"
+default-run = "shale"
+
+# the console launcher of Windows, shipped as `shale.com` (CLI-009); outside `src/` on purpose
+[[bin]]
+name = "shale-com"
+path = "launcher/shale-com.rs"
+
+[[bin]]
+name = "shale"
+path = "src/main.rs"
 
 [dependencies]
 eframe = "0.37"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 dirs = "6"
+# the match engine of find and replace (EDIT-133): linear-time search, Unicode case folding
+regex = { version = "1", default-features = false, features = ["std", "unicode", "perf"] }
 hayro = "0.9"
 epaint_default_fonts = { version = "0.37", features = ["monochrome_emoji_fonts"] }
 miniz_oxide = "0.8"
@@ -31,6 +43,8 @@ arboard = { version = "3.6", default-features = false, features = ["image-data",
 syntect = { version = "5", default-features = false, features = ["parsing", "regex-fancy"] }
 # bat's extra grammars for syntect (TypeScript, TOML, ...; EDIT-032), the set that works with the pure-Rust regex engine
 two-face = { version = "0.5.2", default-features = false, features = ["syntect-fancy"] }
+# the reader of `.base` files (QUERY-044), already built for hayagriva; used in `bases/read.rs` only, which is where a swap would go
+serde_yaml = "=0.9.34"
 toml = { version = "1", default-features = false, features = ["parse", "display", "serde"] }
 fontdb = { version = "0.24", default-features = false, features = ["fs", "memmap", "fontconfig"] }
 # spans that mark the steps of a flow (DEV-026); no subscriber is installed outside tests, so they cost nothing
@@ -43,10 +57,16 @@ rfd = { version = "0.18", default-features = false, features = ["xdg-portal"] }
 # the reader of `.bib` files (EDIT-123, ADR-0039 §6); it is the part of Typst's hayagriva that reads BibLaTeX
 biblatex = "0.12"
 # the formatter of citations and bibliographies with CSL (EDIT-127, ADR-0039 §6): the five named styles and the locales
-# come from its archive; it reads entries through the same `biblatex` crate
-hayagriva = { version = "0.10", default-features = false, features = ["biblatex", "archive"] }
+# are files of `assets/csl/` (without hayagriva's `archive` feature, which is 6 MB, #668); it reads entries through the same `biblatex` crate
+hayagriva = { version = "0.10", default-features = false, features = ["biblatex"] }
+# the reader of those CSL files (the one of hayagriva; patched below)
+citationberg = "0.7"
 # the length of a post in graphemes, as Bluesky counts it (SOC-052)
 unicode-segmentation = "1"
+# the Typst engine (ADR-0053, #705): the feature `typst`, on by default
+typst = { version = "0.15", optional = true }
+typst-layout = { version = "0.15", optional = true }
+typst-pdf = { version = "0.15", optional = true }
 # The Matrix client (CHAT, ADR-0045): only in a build with `--features matrix`. matrix-sdk with end-to-end
 # encryption and its SQLite stores (bundled, as rusqlite), TLS by rustls with aws-lc-rs (no OpenSSL, no native-tls);
 # its OAuth 2.0 sign-in is part of the crate.
@@ -65,6 +85,11 @@ futures-util = { version = "0.3", default-features = false, optional = true }
 # The benchmark harness (BUILD-038): `shale --bench`, scenarios, a counting allocator, comparison and
 # report. Off by default, so no shipped build contains any of it.
 bench = []
+# The Typst engine (ADR-0053, #705): a Markdown to Typst writer and an in-process compile to PDF,
+# the engine "Typst" of the PDF export dialog. On by default, so it is in the release build;
+# `--no-default-features` builds without it (its crates and fonts are +41 MB).
+default = ["typst"]
+typst = ["dep:typst", "dep:typst-layout", "dep:typst-pdf"]
 # The embedded Matrix client (CHAT-001, ADR-0045). Off in the dev build (it adds minutes to a clean build);
 # on in the release builds (`.github/workflows/build.yml`, `scripts/land.sh --release`) and in every check that
 # compiles or tests the module (`scripts/land.sh`, `scripts/cross-check.sh`, the CI jobs; CHAT-008).
@@ -140,7 +165,7 @@ jiff-tzdb = "1"
 # system notifications of Windows (NOTIF-158): the toast; without the D-Bus code, which only Linux needs
 notify-rust = { version = "4.19", default-features = false }
 # the few Win32 calls Shale needs: no-replace rename, VirtualLock, local time zone, opening files, the parent console, owner-only access lists
-windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_Networking_WinSock", "Win32_Security", "Win32_Security_Authorization", "Win32_Security_Credentials", "Win32_Storage_FileSystem", "Win32_System_Com", "Win32_System_Console", "Win32_System_Memory", "Win32_System_SystemInformation", "Win32_System_Threading", "Win32_System_Time", "Win32_UI_Shell", "Win32_UI_WindowsAndMessaging"] }
+windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_Networking_WinSock", "Win32_Security", "Win32_Security_Authorization", "Win32_Security_Credentials", "Win32_Storage_FileSystem", "Win32_System_Com", "Win32_System_Console", "Win32_System_JobObjects", "Win32_System_IO", "Win32_System_Memory", "Win32_System_Pipes", "Win32_System_Registry", "Win32_System_SystemInformation", "Win32_System_Threading", "Win32_System_Time", "Win32_UI_Shell", "Win32_UI_WindowsAndMessaging"] }
 
 [target.'cfg(target_os = "linux")'.dependencies]
 # drag and drop from other programs on Wayland (the window toolkit only does it on X11)
@@ -184,6 +209,12 @@ phf_macros = { path = "vendor/phf_macros-0.13.1" }
 phf_shared = { path = "vendor/phf_shared-0.13.1" }
 pic-scale = { path = "vendor/pic-scale-0.7.12" }
 read-fonts = { path = "vendor/read-fonts-0.46.0" }
+# ruma-common and ruma-events with a type spelled out where the original lets the compiler infer it
+# (`<Box<RawJsonValue>>::deserialize`, `BundledMessageLikeRelationsJsonRepr::<E>`): the Typst engine's icu_provider_blob turns on zerovec's `serde`
+# feature, which gives `Box<VarZeroSlice<_>>` a Deserialize impl, and the inferred `Box::deserialize` then overflows the
+# compiler's recursion in a build with both `typst` and `matrix` (E0275)
+ruma-common = { path = "vendor/ruma-common-0.21.0" }
+ruma-events = { path = "vendor/ruma-events-0.36.0" }
 skrifa = { path = "vendor/skrifa-0.49.0" }
 vello_common = { path = "vendor/vello_common-0.3.0" }
 vello_cpu = { path = "vendor/vello_cpu-0.3.0" }

@@ -21,7 +21,12 @@ pub enum ExportEngine {
     #[default]
     Builtin,
     Latex,
+    /// the Typst compiler in this process (TYP-004, ADR-0053); for a note
+    Typst,
 }
+
+/// The Typst templates of the dialog: the id (`ExportOptions::typst`) and the label (TYP-004).
+pub const TYPST_TEMPLATES: [(&str, &str); 3] = [("thesis", "Thesis"), ("pub", "Article"), ("beamer", "Slides")];
 
 pub struct ExportDialog {
     pub rel: PathBuf,
@@ -33,6 +38,8 @@ pub struct ExportDialog {
     pub error: Option<String>,
     /// The engine of a note's or a folder's export (a drawing has the built-in one only).
     pub engine: ExportEngine,
+    /// The id of the Typst template the engine Typst uses (one of [`TYPST_TEMPLATES`]).
+    pub typst_template: &'static str,
     /// The LaTeX choices of a note or a folder; none for a drawing.
     pub tex: Option<Box<TexExport>>,
     /// A folder as one PDF (BOOK-010): its reading order and the job; none for a note or drawing.
@@ -47,8 +54,23 @@ pub struct ExportDialog {
     /// Since when the export waits for the font scan to finish (PDF-037, ADR-0040 §8); none when it does not.
     pub fonts_wait: Option<std::time::Instant>,
     busy: Busy,
+    /// the box "Include the books of their own as parts" was clicked: the new state, for the window to write into the top folder note (BOOK-026, #781)
+    pub include_books_asked: Option<bool>,
+    /// the install of a template of the catalogue that runs, and what the last one said (TYP-012)
+    #[cfg(feature = "typst")]
+    pub typst_install: Option<TypstInstall>,
+    #[cfg(feature = "typst")]
+    pub typst_install_note: Option<String>,
     /// screen rect of every control (used by the UI tests)
     pub rects: Vec<(String, Rect)>,
+}
+
+/// The download of the packages of a template of the catalogue, while it runs (TYP-012): the job and the task of the busy registry.
+#[cfg(feature = "typst")]
+pub struct TypstInstall {
+    entry: &'static crate::pdf::typst::packages::Entry,
+    rx: std::sync::mpsc::Receiver<Result<Result<(), String>, String>>,
+    _task: crate::busy::Task,
 }
 
 /// The font fields of the dialog (PDF-039): text, headings and code, in the order of [`Role::ALL`].
@@ -150,6 +172,7 @@ impl ExportDialog {
             open_after: false,
             error: None,
             engine: ExportEngine::Builtin,
+            typst_template: TYPST_TEMPLATES[0].0,
             tex: None,
             book: None,
             note: None,
@@ -157,6 +180,11 @@ impl ExportDialog {
             font_fields: FontFields::default(),
             fonts_wait: None,
             busy: Busy::default(),
+            include_books_asked: None,
+            #[cfg(feature = "typst")]
+            typst_install: None,
+            #[cfg(feature = "typst")]
+            typst_install_note: None,
             rects: vec![],
         }
     }
@@ -201,11 +229,175 @@ impl ExportDialog {
         (self.font_fields.loaded && !self.drawing).then(|| self.font_fields.values())
     }
 
+    /// Whether the engine Typst can be chosen: this build has it, and the export is a note's or a folder's (TYP-004, TYP-005); the book of a
+    /// board is not a folder's.
+    pub fn typst_offered(&self) -> bool {
+        cfg!(feature = "typst") && !self.drawing && self.book.as_ref().is_none_or(|b| !b.board)
+    }
+
+    /// The Typst templates of this export: a folder is a thesis or an article, slides take a single note (TYP-005); then the templates of the
+    /// catalogue (TYP-012), of which a folder gets the ones that are no slides.
+    pub fn typst_templates(&self) -> impl Iterator<Item = (&'static str, &'static str)> + '_ {
+        let own = TYPST_TEMPLATES.into_iter().filter(|(id, _)| self.book.is_none() || *id != "beamer");
+        own.chain(self.catalogue_templates())
+    }
+
+    #[cfg(feature = "typst")]
+    fn catalogue_templates(&self) -> impl Iterator<Item = (&'static str, &'static str)> + '_ {
+        crate::pdf::typst::packages::catalogue().iter().filter(|e| self.book.is_none() || e.kind != crate::pdf::typst::packages::EntryKind::Beamer).map(|e| (e.id.as_str(), e.title.as_str()))
+    }
+
+    #[cfg(not(feature = "typst"))]
+    fn catalogue_templates(&self) -> impl Iterator<Item = (&'static str, &'static str)> + '_ {
+        std::iter::empty()
+    }
+
+    /// The template that is chosen: a folder that had Slides chosen for a note is a thesis.
+    fn typst_chosen(&self) -> &'static str {
+        if self.book.is_some() && self.typst_template == "beamer" {
+            TYPST_TEMPLATES[0].0
+        } else {
+            self.typst_template
+        }
+    }
+
+    /// The Typst template to export with, when the engine is Typst (`ExportOptions::typst`).
+    pub fn typst(&self) -> Option<&'static str> {
+        (self.engine == ExportEngine::Typst && self.typst_offered()).then(|| self.typst_chosen())
+    }
+
+    /// The catalogue entry that is chosen, when the template is one (TYP-012).
+    #[cfg(feature = "typst")]
+    pub fn typst_entry(&self) -> Option<&'static crate::pdf::typst::packages::Entry> {
+        crate::pdf::typst::packages::find(self.typst_chosen())
+    }
+
+    /// Start the download of what the chosen template of the catalogue needs into `store`, from `fetch`; false when it has nothing to
+    /// install or one install runs already. `notify` is told when it is over (the window repaints).
+    #[cfg(feature = "typst")]
+    pub fn start_typst_install(&mut self, store: crate::pdf::typst::packages::Store, fetch: std::sync::Arc<dyn crate::pdf::typst::packages::Fetch>, notify: impl FnOnce() + Send + 'static) -> bool {
+        let Some(entry) = self.typst_entry() else { return false };
+        self.start_install_of(entry, store, fetch, notify)
+    }
+
+    /// [`ExportDialog::start_typst_install`] for an entry that is given (the tests have their own).
+    #[cfg(feature = "typst")]
+    pub fn start_install_of(
+        &mut self,
+        entry: &'static crate::pdf::typst::packages::Entry,
+        store: crate::pdf::typst::packages::Store,
+        fetch: std::sync::Arc<dyn crate::pdf::typst::packages::Fetch>,
+        notify: impl FnOnce() + Send + 'static,
+    ) -> bool {
+        if self.typst_install.is_some() || store.installed(entry) {
+            return false;
+        }
+        let key = crate::busy::Key::new("typst-template-install").with(&entry.id);
+        let Some(mut task) = self.busy.begin(key, format!("Installing the Typst template “{}”…", entry.title)) else { return false };
+        let cancel = task.cancellable().flag();
+        self.typst_install_note = None;
+        let rx = crate::jobs::spawn(move || store.install(entry, &*fetch, &cancel), notify);
+        self.typst_install = Some(TypstInstall { entry, rx, _task: task });
+        true
+    }
+
+    /// Take in the end of the install, once: what it said stays for the dialog to show. True when it ended now.
+    #[cfg(feature = "typst")]
+    pub fn typst_install_tick(&mut self) -> bool {
+        let Some(job) = &self.typst_install else { return false };
+        let Ok(result) = job.rx.try_recv() else { return false };
+        let title = job.entry.title.as_str();
+        self.typst_install_note = Some(match result.and_then(|r| r) {
+            Ok(()) => format!("“{title}” is installed."),
+            Err(e) if e.contains("cancelled") => format!("The install of “{title}” was stopped."),
+            Err(e) => format!("“{title}” could not be installed: {e}"),
+        });
+        self.typst_install = None;
+        true
+    }
+
     /// Whether this export goes through LaTeX.
     pub fn latex(&self) -> bool {
         self.engine == ExportEngine::Latex && self.tex.is_some()
     }
 }
+
+/// The choices of the engine Typst (TYP-004): the template, the images from the web, where to save, and what Typst does not do.
+fn typst_choices(ui: &mut Ui, d: &mut ExportDialog, muted: &dyn Fn(&str) -> egui::RichText, rec: &mut impl FnMut(&str, egui::Response) -> egui::Response) {
+    egui::Grid::new("export-typst-grid").num_columns(2).spacing([12.0, 8.0]).show(ui, |ui| {
+        ui.label(muted("Template"));
+        ui.horizontal(|ui| {
+            let chosen = d.typst_chosen();
+            for (id, label) in d.typst_templates().collect::<Vec<_>>() {
+                if rec(&format!("typst:{id}"), ui.selectable_label(chosen == id, label)).clicked() {
+                    d.typst_template = id;
+                }
+            }
+        });
+        ui.end_row();
+        ui.label(muted("Include"));
+        rec("web-images", crate::clickable::pointer(ui.checkbox(&mut d.opts.web_images, "Include images from the web"))).on_hover_text("Downloads the images that the note links from the web and prints them. Off: they stay links.");
+        ui.end_row();
+        ui.label(muted("Save as"));
+        path_field(ui, &mut d.path, rec);
+        ui.end_row();
+    });
+    typst_install_row(ui, d, muted, rec);
+    // a folder's reading order is the same through Typst (TYP-005), with the books of their own when the box says so (BOOK-026)
+    if d.book.as_ref().is_some_and(|b| b.has_nested_books()) {
+        let r = rec("include-books", crate::clickable::pointer(ui.checkbox(&mut d.opts.include_books, "Include the books of their own as parts")));
+        if r.changed() {
+            d.include_books_asked = Some(d.opts.include_books);
+        }
+    }
+    let include_books = d.opts.include_books;
+    if let Some(book) = d.book.as_deref_mut() {
+        book.show(ui, include_books, rec);
+    }
+    ui.label(muted(TYPST_LIMITS));
+    if d.book.is_some() {
+        ui.label(muted(TYPST_BOOK_LIMITS));
+    }
+    rec("open-after", crate::clickable::pointer(ui.checkbox(&mut d.open_after, "Open the PDF after exporting")));
+}
+
+/// The lines under the template list for a template of the catalogue (TYP-012): what it is, what installing it downloads and the button;
+/// nothing for the three templates of Shale, and so nothing while the catalogue has no entry.
+#[cfg(feature = "typst")]
+fn typst_install_row(ui: &mut Ui, d: &mut ExportDialog, muted: &dyn Fn(&str) -> egui::RichText, rec: &mut impl FnMut(&str, egui::Response) -> egui::Response) {
+    d.typst_install_tick();
+    let Some(entry) = d.typst_entry() else { return };
+    ui.label(muted(&entry.description));
+    let store = crate::pdf::typst::packages::default_store();
+    if d.typst_install.is_some() {
+        ui.horizontal(|ui| {
+            ui.add(egui::Spinner::new());
+            ui.label(muted("Downloading from packages.typst.org…"));
+        });
+        ui.ctx().request_repaint_after(std::time::Duration::from_millis(250));
+    } else if !store.installed(entry) {
+        let what = format!("Downloads {} package(s) from packages.typst.org (pinned versions, checked by their SHA-256) into Shale's data folder. Licence: {}. Nothing else is fetched.", entry.packages().count(), entry.licence);
+        if rec("typst-install", crate::clickable::pointer(ui.button("Install"))).on_hover_text(what).clicked() {
+            let ctx = ui.ctx().clone();
+            d.start_typst_install(store, std::sync::Arc::new(crate::pdf::typst::packages::Http), move || ctx.request_repaint());
+        }
+    }
+    if let Some(note) = &d.typst_install_note {
+        ui.label(muted(note));
+    }
+}
+
+#[cfg(not(feature = "typst"))]
+fn typst_install_row(_: &mut Ui, _: &mut ExportDialog, _: &dyn Fn(&str) -> egui::RichText, _: &mut impl FnMut(&str, egui::Response) -> egui::Response) {}
+
+/// What the engine Typst does not do, shown in its choices (TYP-004).
+pub const TYPST_LIMITS: &str = "Typst makes the PDF in Shale, without TeX. The three templates are Shale's own plain ones: the paper and look of the built-in export are not used. The fonts of the Fonts row are used; without one the text is Libertinus Serif. The lists of abbreviations and of the glossary are printed where a marker line puts them. A formula that Typst cannot read is a warning.";
+
+/// Why Slides are not a template of a folder (TYP-005).
+pub const TYPST_SLIDES_ONE_NOTE: &str = "A folder is printed as a thesis or an article: slides take a single note";
+
+/// What Typst makes of a folder, shown in its choices (TYP-005).
+pub const TYPST_BOOK_LIMITS: &str = "A folder is one thesis or article: the folder note's properties fill the template, a part and a chapter are headings, front matter has roman page numbers and an appendix letters. A book of its own is a part whose labels are its own, but all books share one bibliography at the end, and a link to another note prints its text.";
 
 /// A size in millimetres without a needless `.0`.
 fn trim_mm(v: f32) -> String {
@@ -274,12 +466,20 @@ pub fn show(ui: &mut Ui, d: &mut ExportDialog) {
         r
     };
     let muted = |t: &str| egui::RichText::new(t).size(12.0).color(theme::palette().muted);
-    if d.tex.is_some() {
+    if d.tex.is_some() || d.typst_offered() {
         let busy = d.tex.as_ref().is_some_and(|t| t.working()) || d.book.as_ref().is_some_and(|b| b.working()) || d.note_working();
         ui.horizontal(|ui| {
             ui.label(muted("Engine"));
             ui.add_enabled_ui(!busy, |ui| {
-                for (e, label, key) in [(ExportEngine::Builtin, "Built-in", "engine:builtin"), (ExportEngine::Latex, "LaTeX template", "engine:latex")] {
+                for (e, label, key) in [(ExportEngine::Builtin, "Built-in", "engine:builtin"), (ExportEngine::Latex, "LaTeX template", "engine:latex"), (ExportEngine::Typst, "Typst", "engine:typst")] {
+                    let offered = match e {
+                        ExportEngine::Latex => d.tex.is_some(),
+                        ExportEngine::Typst => d.typst_offered(),
+                        ExportEngine::Builtin => true,
+                    };
+                    if !offered {
+                        continue;
+                    }
                     if rec(key, ui.selectable_label(d.engine == e, label)).clicked() {
                         d.engine = e;
                     }
@@ -297,11 +497,17 @@ pub fn show(ui: &mut Ui, d: &mut ExportDialog) {
             path_field(ui, &mut d.path, &mut rec);
             ui.end_row();
         });
-        // a folder's reading order is the same through LaTeX (BOOK-013)
+        // a folder's reading order is the same through LaTeX (BOOK-013), with the books of their own when the box says so (BOOK-026)
+        let include_books = d.opts.include_books;
         if let Some(book) = d.book.as_deref_mut() {
-            book.show(ui, &mut rec);
+            book.show(ui, include_books, &mut rec);
         }
         rec("open-after", crate::clickable::pointer(ui.checkbox(&mut d.open_after, "Open the PDF after exporting")));
+        d.rects = rects;
+        return;
+    }
+    if d.engine == ExportEngine::Typst && d.typst_offered() {
+        typst_choices(ui, d, &muted, &mut rec);
         d.rects = rects;
         return;
     }
@@ -398,12 +604,20 @@ pub fn show(ui: &mut Ui, d: &mut ExportDialog) {
                 if d.book.is_some() {
                     rec("new-page-each", crate::clickable::pointer(ui.checkbox(&mut d.opts.new_page_each, "Each note on a new page")));
                 }
+                if d.book.as_ref().is_some_and(|b| b.has_nested_books()) {
+                    // a folder that is a book of its own (BOOK-026) is left out unless this box prints it as a part, in both engines
+                    let r = rec("include-books", crate::clickable::pointer(ui.checkbox(&mut d.opts.include_books, "Include the books of their own as parts (each with its bibliography)")));
+                    if r.changed() {
+                        d.include_books_asked = Some(d.opts.include_books);
+                    }
+                }
                 if d.book.is_none() {
                     break_before_box(ui, &mut d.opts, true, &mut rec);
                     thesis_boxes(ui, &mut d.opts, &mut rec);
                 }
                 rec("pagenumbers", crate::clickable::pointer(ui.checkbox(&mut d.opts.page_numbers, "Page numbers")));
                 rec("embeds", crate::clickable::pointer(ui.checkbox(&mut d.opts.embeds, "Embedded pictures, drawings, PDFs, videos and sounds")));
+                rec("web-images", crate::clickable::pointer(ui.checkbox(&mut d.opts.web_images, "Include images from the web"))).on_hover_text("Downloads the images that the note links from the web and prints them. Off: they stay links.");
                 rec("plain-tables", crate::clickable::pointer(ui.checkbox(&mut d.opts.plain_tables, "Export plain text (tables as raw text lines)")));
             });
             ui.end_row();
@@ -413,8 +627,9 @@ pub fn show(ui: &mut Ui, d: &mut ExportDialog) {
         path_field(ui, &mut d.path, &mut rec);
         ui.end_row();
     });
+    let include_books = d.opts.include_books;
     if let Some(book) = d.book.as_deref_mut() {
-        book.show(ui, &mut rec);
+        book.show(ui, include_books, &mut rec);
     }
     if d.fonts_wait.is_some() {
         ui.horizontal(|ui| {
@@ -511,6 +726,32 @@ mod tests {
         (h, d)
     }
 
+    // spec: TYP-004
+    #[cfg(feature = "typst")]
+    #[test]
+    fn typ_004_the_engine_typst_is_offered_for_a_note_only_and_shows_its_template_and_its_limits() {
+        let (mut h, mut d) = setup(false);
+        assert!(d.rects.iter().any(|r| r.0 == "engine:typst"), "a note's dialog offers Typst");
+        assert_eq!(d.typst(), None, "the built-in engine until the person chooses otherwise");
+        h.click(&mut d, "engine:typst");
+        assert_eq!((d.engine, d.typst()), (ExportEngine::Typst, Some("thesis")));
+        for id in ["typst:thesis", "typst:pub", "typst:beamer", "web-images", "open-after"] {
+            assert!(d.rects.iter().any(|r| r.0 == id), "{id}: {:?}", d.rects.iter().map(|r| &r.0).collect::<Vec<_>>());
+        }
+        assert!(d.rects.iter().all(|r| r.0 != "paper"), "the paper of the built-in export is not a choice of Typst");
+        h.click(&mut d, "typst:pub");
+        assert_eq!(d.typst(), Some("pub"));
+        h.click(&mut d, "web-images");
+        assert!(d.opts.web_images);
+        h.click(&mut d, "export");
+        assert_eq!(h.last, DialogResult::Export, "Export is on");
+        h.click(&mut d, "engine:builtin");
+        assert_eq!(d.typst(), None);
+        // a drawing has the built-in engine only
+        let (_, drawing) = setup(true);
+        assert!(!drawing.typst_offered() && !drawing.rects.iter().any(|r| r.0 == "engine:typst"));
+    }
+
     // spec: PDF-001, PDF-008, EDIT-024, PDF-019
     #[test]
     fn note_dialog_controls() {
@@ -531,11 +772,13 @@ mod tests {
         h.click_at(&mut d, Pos2::new(f.min.x + 3.0, f.center().y));
         assert!(d.opts.font_pt < 9.0, "text size slider: {}", d.opts.font_pt);
         assert!(!d.opts.plain_tables, "tables are a grid unless asked otherwise");
+        // EDIT-186: the box "Include images from the web" is off until it is ticked
+        assert!(!d.opts.web_images);
         assert!(d.opts.toc, "a note gets a table of contents unless asked otherwise (PDF-008)");
-        for (key, get) in [("title", 0), ("pagenumbers", 1), ("embeds", 2), ("plain-tables", 3), ("toc", 4)] {
-            let before = [d.opts.title, d.opts.page_numbers, d.opts.embeds, d.opts.plain_tables, d.opts.toc][get];
+        for (key, get) in [("title", 0), ("pagenumbers", 1), ("embeds", 2), ("plain-tables", 3), ("toc", 4), ("web-images", 5)] {
+            let before = [d.opts.title, d.opts.page_numbers, d.opts.embeds, d.opts.plain_tables, d.opts.toc, d.opts.web_images][get];
             h.click(&mut d, key);
-            assert_ne!([d.opts.title, d.opts.page_numbers, d.opts.embeds, d.opts.plain_tables, d.opts.toc][get], before, "checkbox {key}");
+            assert_ne!([d.opts.title, d.opts.page_numbers, d.opts.embeds, d.opts.plain_tables, d.opts.toc, d.opts.web_images][get], before, "checkbox {key}");
         }
         h.click(&mut d, "open-after");
         assert!(d.open_after);
@@ -701,6 +944,79 @@ mod tests {
         assert!(!d.rects.iter().any(|r| r.0 == "toc-break"));
     }
 
+    // spec: TYP-005, BOOK-028
+    #[cfg(feature = "typst")]
+    #[test]
+    fn typ_005_the_dialog_of_a_folder_offers_typst_as_a_thesis_or_an_article_and_shows_its_reading_order() {
+        let dir = test_dir::TestDir::new("dialog-typst-folder");
+        for (name, text) in [("G/index.md", "x\n"), ("G/a.md", "# a\n\ntext\n"), ("G/Thesis/Thesis.md", "---\nbibliography: refs.bib\n---\nx\n"), ("G/Thesis/b.md", "# b\n"), ("G/Thesis/refs.bib", "@book{a, title = {A}}\n")] {
+            std::fs::create_dir_all(dir.join(name).parent().unwrap()).unwrap();
+            std::fs::write(dir.join(name), text).unwrap();
+        }
+        let vault = crate::vault::Vault::open(&dir).unwrap();
+        let busy = Busy::default();
+        let has = |d: &ExportDialog, key: &str| d.rects.iter().any(|r| r.0 == key);
+        let mut d = ExportDialog::new(PathBuf::from("G"), false, "G".into(), ExportOptions::for_note(), PathBuf::from("/tmp/g.pdf")).with_book(BookExport::new(&vault, std::path::Path::new("G"), &busy));
+        let mut h = H { ctx: egui::Context::default(), t: 0.0, last: DialogResult::Open };
+        h.frame(&mut d, vec![]);
+        h.frame(&mut d, vec![]);
+        assert!(has(&d, "engine:typst") && d.typst().is_none(), "offered, not chosen");
+        h.click(&mut d, "engine:typst");
+        assert_eq!(d.typst(), Some("thesis"));
+        for id in ["typst:thesis", "typst:pub", "order", "include-books", "web-images", "open-after", "export"] {
+            assert!(has(&d, id), "{id}: {:?}", d.rects.iter().map(|r| &r.0).collect::<Vec<_>>());
+        }
+        assert!(!has(&d, "typst:beamer"), "slides take a single note");
+        // Slides chosen for a note before are a thesis for a folder
+        d.typst_template = "beamer";
+        assert_eq!(d.typst(), Some("thesis"));
+        h.click(&mut d, "typst:pub");
+        assert_eq!(d.typst(), Some("pub"));
+        // the book of a board is not a folder's
+        let board = ExportDialog::new(PathBuf::from("Map.md"), false, "Map".into(), ExportOptions::for_note(), PathBuf::from("/tmp/m.pdf")).with_book(BookExport::for_board(&vault, std::path::Path::new("Map.md"), &busy));
+        assert!(!board.typst_offered());
+    }
+
+    // spec: BOOK-026, BOOK-027
+    #[test]
+    fn book_026_the_include_box_is_in_the_dialog_of_a_folder_with_a_book_of_its_own_and_prints_it() {
+        let dir = test_dir::TestDir::new("dialog-include-books");
+        for (name, text) in [
+            ("G/index.md", "---\norder: [Thesis]\n---\nx\n"),
+            ("G/x.md", "# x\n"),
+            ("G/Thesis/Thesis.md", "---\nbibliography: refs.bib\n---\nx\n"),
+            ("G/Thesis/a.md", "# a\n\ntext\n"),
+            ("G/Thesis/refs.bib", "@book{a, title = {A}}\n"),
+            ("P/P.md", "x\n"),
+            ("P/b.md", "# b\n"),
+        ] {
+            std::fs::create_dir_all(dir.join(name).parent().unwrap()).unwrap();
+            std::fs::write(dir.join(name), text).unwrap();
+        }
+        let vault = crate::vault::Vault::open(&dir).unwrap();
+        let busy = Busy::default();
+        let has = |d: &ExportDialog, key: &str| d.rects.iter().any(|r| r.0 == key);
+        let mut d = ExportDialog::new(PathBuf::from("G"), false, "G".into(), ExportOptions::for_note(), PathBuf::from("/tmp/g.pdf")).with_book(BookExport::new(&vault, std::path::Path::new("G"), &busy));
+        let mut h = H { ctx: egui::Context::default(), t: 0.0, last: DialogResult::Open };
+        h.frame(&mut d, vec![]);
+        h.frame(&mut d, vec![]);
+        assert!(d.book.as_ref().unwrap().has_nested_books(), "{:?}", d.book.as_ref().unwrap().plan.as_ref().map(|p| p.lines()));
+        assert!(has(&d, "include-books") && !d.opts.include_books, "there, and off: the book of its own is left out: {:?}", d.rects.iter().map(|r| &r.0).collect::<Vec<_>>());
+        assert!(d.book.as_ref().unwrap().has_nested_books());
+        assert_eq!(d.include_books_asked, None);
+        h.click(&mut d, "include-books");
+        assert!(d.opts.include_books);
+        assert_eq!(d.include_books_asked.take(), Some(true), "the window is told, to write it into the folder note (#781)");
+        h.click(&mut d, "include-books");
+        assert!(!d.opts.include_books);
+        assert_eq!(d.include_books_asked.take(), Some(false));
+        // a folder with no book of its own in it has no such box
+        let mut d = ExportDialog::new(PathBuf::from("P"), false, "P".into(), ExportOptions::for_note(), PathBuf::from("/tmp/p.pdf")).with_book(BookExport::new(&vault, std::path::Path::new("P"), &busy));
+        h.frame(&mut d, vec![]);
+        h.frame(&mut d, vec![]);
+        assert!(!has(&d, "include-books"));
+    }
+
     // spec: JOB-005, JOB-010, JOB-017
     #[test]
     fn export_is_off_while_a_built_in_export_runs_in_this_dialog_or_another_and_the_dialog_says_it_works() {
@@ -732,5 +1048,54 @@ mod tests {
         assert_eq!(h.last, DialogResult::Cancel, "Cancel is there while it works");
         d.cancel_note();
         assert!(!d.note_working());
+    }
+
+    // spec: TYP-012
+    #[cfg(feature = "typst")]
+    #[test]
+    fn typ_012_the_template_list_has_no_button_without_an_entry_and_an_install_runs_as_a_task_and_says_how_it_ended() {
+        use crate::pdf::tex::archive::sha256_hex;
+        use crate::pdf::typst::packages::Store;
+        use crate::pdf::typst::packages_tests::{fixture_archive, fixture_entry, Fake};
+        use std::sync::Arc;
+        let busy = Busy::default();
+        let mut d = ExportDialog::new(PathBuf::from("x.md"), false, "X".into(), ExportOptions::for_note(), PathBuf::from("/tmp/x.pdf")).with_busy(&busy);
+        d.engine = ExportEngine::Typst;
+        // the three templates of Shale and the shipped entry; no install row for a template of Shale
+        assert_eq!(d.typst_templates().map(|t| t.0).collect::<Vec<_>>(), ["thesis", "pub", "beamer", "modern-hsh-thesis"]);
+        let mut h = H { ctx: egui::Context::default(), t: 0.0, last: DialogResult::Open };
+        h.frame(&mut d, vec![]);
+        assert!(!d.rects.iter().any(|r| r.0 == "typst-install"), "no button for a template of Shale");
+        assert!(d.typst_entry().is_none());
+        // the entry of the catalogue, not installed (the test's data folder is empty): the Install button; showing it downloads nothing
+        d.typst_template = "modern-hsh-thesis";
+        h.frame(&mut d, vec![]);
+        assert!(d.typst_entry().is_some() && d.rects.iter().any(|r| r.0 == "typst-install"), "the button of a template that is not installed");
+        assert!(d.typst_install.is_none() && busy.list().is_empty());
+        let store_dir = test_dir::TestDir::new("dialog-typst-install");
+        let store = Store::new(store_dir.path().join("packages"));
+        let archive = fixture_archive();
+        let entry: &'static _ = Box::leak(Box::new(fixture_entry(&sha256_hex(&archive))));
+        let wait = |d: &mut ExportDialog| {
+            let until = std::time::Instant::now() + std::time::Duration::from_secs(10);
+            while !d.typst_install_tick() {
+                assert!(std::time::Instant::now() < until, "the install ends");
+                std::thread::sleep(std::time::Duration::from_millis(5));
+            }
+        };
+        // a wrong archive: the install says why and nothing is installed
+        assert!(d.start_install_of(entry, store.clone(), Arc::new(Fake::new(b"not it".to_vec())), || {}));
+        assert!(!d.start_install_of(entry, store.clone(), Arc::new(Fake::new(archive.clone())), || {}), "one install at a time");
+        assert_eq!(busy.list().len(), 1, "the install is a task of the registry until its end is taken in");
+        wait(&mut d);
+        let said = d.typst_install_note.clone().unwrap_or_default();
+        assert!(said.contains("could not be installed") && said.contains("Fixture thesis"), "{said}");
+        assert!(!store.installed(entry) && busy.list().is_empty());
+        // the right one
+        assert!(d.start_install_of(entry, store.clone(), Arc::new(Fake::new(archive.clone())), || {}));
+        wait(&mut d);
+        assert_eq!(d.typst_install_note.as_deref(), Some("“Fixture thesis” is installed."));
+        assert!(store.installed(entry));
+        assert!(!d.start_install_of(entry, store, Arc::new(Fake::new(archive)), || {}), "installed: nothing to do");
     }
 }

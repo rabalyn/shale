@@ -612,3 +612,24 @@ fn data_009_a_note_that_could_not_be_saved_has_a_red_dot_on_its_tab_and_not_save
     assert!(has_circle(&out, 4.5, red) && !has_circle(&out, 3.5, grey), "a red dot on the tab");
     assert!(hl.text.iter().any(|(t, _)| t == "Not saved"), "{:?}", hl.text);
 }
+
+// spec: LINK-009
+#[test]
+fn a_block_id_is_written_into_a_note_on_disk_or_in_a_buffer_as_one_undo_step_and_a_changed_note_is_left_alone() {
+    let (mut app, d) = app_in("blockid", &[("Plan.md", b"# Plan\nFirst point\n"), ("Open.md", b"An open claim\n"), ("Home.md", b"x\n")]);
+    let from = Path::new("Home.md");
+    app.add_block_id(from, "Plan", 1, "First point", "abc123");
+    assert!(crate::note_props::unstamped(&read(&d, "Plan.md")).contains("First point ^abc123\n"), "{}", read(&d, "Plan.md"));
+    // a note that is open: the buffer changes, is saved the normal way and has the change as an undo step
+    app.open(Path::new("Open.md"), false);
+    app.add_block_id(from, "Open", 0, "An open claim", "def456");
+    assert!(app.notes[Path::new("Open.md")].text.contains("An open claim ^def456"));
+    assert!(crate::note_props::unstamped(&read(&d, "Open.md")).contains("An open claim ^def456"));
+    let mut undone = app.notes[Path::new("Open.md")].text.clone();
+    assert!(app.undo.of(Path::new("Open.md")).undo(&mut undone).is_some(), "one undo step");
+    assert!(!undone.contains("def456") && undone.contains("An open claim"), "{undone}");
+    // the line is not what was listed: nothing is written and it is said
+    app.add_block_id(from, "Plan", 1, "Another text", "zzz999");
+    assert!(!read(&d, "Plan.md").contains("zzz999"));
+    assert!(toasted(&app, "“Plan” changed"), "{:?}", app.toasts);
+}

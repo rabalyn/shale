@@ -15,7 +15,7 @@ use crate::markdown::{self, citations, labels};
 use crate::pdf::export::ExportOptions;
 use crate::vault::Vault;
 use std::cell::RefCell;
-use std::collections::{BTreeMap, HashSet};
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::path::Path;
 
 /// What the writer makes: the text of `main.tex`, the files next to it, and what it could not do
@@ -218,6 +218,8 @@ fn helpers(long_tables: bool, columns: bool, emoji: bool, fonts: &[FontOverride]
         QUOTE_INK.2,
         if long_tables { "breakable," } else { "" }
     ));
+    // callouts (TEX-068): a box for each type, with the print palette and the icon of the type
+    t.push_str(&super::callout::preamble(long_tables));
     // emoji (TEX-041): a run of them is set in the emoji font that travels in the work folder
     if emoji || !fonts.is_empty() {
         t.push_str("\\IfPackageLoadedTF{fontspec}{}{\\usepackage{fontspec}}\n");
@@ -325,7 +327,12 @@ pub fn write(req: &Request) -> Result<Document, String> {
 
 fn write_in_shale(req: &Request) -> Result<Document, String> {
     // the comments are gone, a carousel of images shows every image, with its caption (TEX-067, TEX-060)
-    let prepared = markdown::export_prep::prepare_for_export(req.text);
+    // the embedded notes are written out first (LINK-019, #766)
+    let embedded = markdown::export_embeds::expand(req.vault, req.rel, req.text);
+    // the images from the web are fetched into the cache and printed, or stay links (EDIT-186, #793)
+    let web = crate::web_images::for_export(&embedded, req.opts.web_images, None);
+    let embedded = web.text;
+    let prepared = markdown::export_prep::prepare_for_export(&embedded);
     let text = &*prepared;
     let (vault, kind) = (req.vault, req.kind);
     let family = family_of(kind);
@@ -335,7 +342,11 @@ fn write_in_shale(req: &Request) -> Result<Document, String> {
     let get = |key: &str| values.iter().find(|(f, _)| f.key == key).and_then(|(_, v)| v.clone());
 
     // the blocks, without the heading that only says the title again (PDF-008)
-    let mut blocks = blocks::parse(text);
+    // the blocks that have an ID are places a link can go to (LINK-009): the IDs are read from the note as it is, its lines are those of the prepared text
+    let block_names = super::inline::block_anchors(&embedded, "shale");
+    let block_lines: HashMap<usize, String> = block_names.iter().map(|(line, _, name)| (*line, name.clone())).collect();
+    let block_anchors: HashMap<String, String> = block_names.into_iter().map(|(_, id, name)| (id, name)).collect();
+    let mut blocks = blocks::parse_anchored(text, &block_lines);
     drop_title_heading(&mut blocks, &title, false);
     // a page break means nothing in slides and boxes, where the frames and boxes are the pages (TEX-037)
     if matches!(family, Family::Beamer | Family::Boxes) {
@@ -351,13 +362,14 @@ fn write_in_shale(req: &Request) -> Result<Document, String> {
     let anchors: HashSet<usize> = blocks.iter().filter_map(|b| if let Block::Heading { line, .. } = b { Some(*line) } else { None }).collect();
     let files = RefCell::new(Files::default());
     let markers = blocks.iter().filter_map(|b| if let Block::Marker(m) = b { Some(*m) } else { None }).collect();
-    let (bib, bib_messages) = if text.contains('@') { thesis::load_bib(vault, Some((req.rel, text)), &req.opts.thesis.default_bibliography) } else { (None, Vec::new()) };
-    let thesis = Thesis::new(Input { top: text, opts: req.opts, set: req.set, kind, book: false, labels: labels::of_note(text), glossary: crate::thesis::glossary::Glossary::of_texts(&[text]), bib, bib_messages, markers });
+    let (bib, bib_messages) = if text.contains('@') { thesis::load_bib(vault, Some((req.rel, text)), &req.opts.thesis.default_bibliography, false) } else { (None, Vec::new()) };
+    let thesis = Thesis::new(Input { top: text, opts: req.opts, set: req.set, kind, book: false, labels: labels::of_note(text), glossary: crate::thesis::glossary::Glossary::of_texts(&[text]), bib, bib_messages, markers, seg: 0 });
     let look = Look {
         vault,
         rel: req.rel,
         text,
         anchors: &anchors,
+        block_anchors: &block_anchors,
         embeds: req.opts.embeds,
         files: &files,
         notes: blocks::footnote_texts(text),
@@ -465,6 +477,7 @@ fn write_in_shale(req: &Request) -> Result<Document, String> {
     let mut files = files.into_inner();
     files.list.extend(thesis.bib_files());
     files.warnings.extend(thesis.warnings());
+    files.warnings.extend(web.warnings);
     Ok(Document { max_pages: kind.max_pages, ..Document::new(tex, files, font_lines) })
 }
 

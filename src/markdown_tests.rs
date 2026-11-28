@@ -175,8 +175,9 @@ proptest! {
             prop_assert!(t.line < line_count);
             prop_assert!(text.is_char_boundary(t.check_offset));
             let c = text.as_bytes().get(t.check_offset).copied();
-            prop_assert_eq!(c.map(|c| c == b'x' || c == b'X'), Some(t.done), "{:?}", t);
-            prop_assert!(matches!(c, Some(b' ' | b'x' | b'X')));
+            // `x` is done, a space is open, a custom mark is done with the stamp only (TASK-007)
+            prop_assert!(c.is_none_or(|c| (c != b'x' && c != b'X') || t.done) && c.is_none_or(|c| c != b' ' || !t.done), "{:?}", t);
+            prop_assert!(c.is_some_and(|c| check_state(c).is_some()));
         }
         prop_assert!(tasks.windows(2).all(|w| w[0].line < w[1].line && w[0].check_offset < w[1].check_offset));
         // toggling anywhere does not panic, and twice is the text again
@@ -187,8 +188,12 @@ proptest! {
             if changed {
                 prop_assert!(toggle_task_at(&mut t, off));
             }
-            // (a `[X]` comes back as `[x]`)
-            prop_assert!(t.eq_ignore_ascii_case(&text), "{:?} -> {:?}", text, t);
+            // (a `[X]` comes back as `[x]`; a custom mark keeps its mark, and its stamp comes back with a
+            // new date when it had one: ticked, then unticked, TASK-007)
+            let stamped = tasks.iter().any(|k| k.check_offset == off && k.done && !matches!(text.as_bytes()[off], b'x' | b'X'));
+            if !stamped {
+                prop_assert!(t.eq_ignore_ascii_case(&text), "{:?} -> {:?}", text, t);
+            }
             t = text.clone();
         }
         for t in &tasks {
@@ -699,6 +704,12 @@ mod edit_122 {
             let found = spans(text, true);
             assert!(!found.iter().any(|s| s.starts_with("[@smith") || s.starts_with("[see")), "{text:?} gave {found:?}");
         }
+        // a link after another link, an autolink or a wiki link is still a link (#701)
+        for text in ["[a](x.md) [@smith](x.md)", "[a](http://x.org)[@smith](y)", "[a](<x y>) [@smith](y \"t\")", "[[w]] [@smith](y)", "https://x.org [@smith, p. 3](y)", "[a [@smith](y)](z)", "see [@smith](y) and [@smith](z)"] {
+            assert!(spans(text, true).is_empty(), "{text:?} gave {:?}", spans(text, true));
+        }
+        // a real citation after a link stays one
+        assert_eq!(spans("[a](x.md) [@smith] and [b](y)", true), ["[@smith]"]);
         // a bracket with `@key` after prefix text is a group
         assert_eq!(spans("[and also @smith in the text]", true), ["[and also @smith in the text]"]);
         // a bracket without a key is no group, and an item without a key is left out
@@ -817,4 +828,173 @@ mod edit_122 {
             }
         }
     }
+}
+
+// spec: LINK-020
+#[test]
+fn link_020_one_plain_string_is_split_at_its_commas_a_list_item_keeps_them() {
+    assert_eq!(aliases("---\naliases: a, b ,c\n---\n"), ["a", "b", "c"], "the old form of Obsidian: one string, split at commas");
+    assert_eq!(aliases("---\nalias: One, one, Two,,\n---\n"), ["One", "Two"], "also `alias:`; each once, no empty name");
+    assert_eq!(aliases("---\naliases: \"Smith, Jo\"\n---\n"), ["Smith", "Jo"], "quotes do not hold it together, as in Obsidian");
+    assert_eq!(aliases("---\naliases:\n  - Smith, Jo\n  - x\n---\n"), ["Smith, Jo", "x"], "a list item is one name");
+    assert_eq!(aliases("---\naliases: [Smith, Jo, \"x, y\"]\n---\n"), ["Smith", "Jo", "x, y"], "a flow list is split by YAML, a quoted item keeps its comma");
+}
+
+// spec: LINK-020
+#[test]
+fn link_020_aliases_are_a_list_a_flow_list_or_one_value_and_a_name_a_link_can_hold() {
+    assert_eq!(aliases("---\naliases:\n  - A one\n  - \"B\"\nalias: [c, a ONE]\n---\ntext"), ["A one", "B", "c"], "a list, quotes, `alias:`, each once");
+    assert_eq!(aliases("---\naliases: Only\n---\n"), ["Only"]);
+    assert_eq!(aliases("---\nAliases: X\n---\n"), ["X"], "the key's case is ignored");
+    assert_eq!(aliases("---\naliases: [a/b, c|d, e#f, [g], ok]\n---\n"), ["ok"], "names a link cannot hold");
+    assert_eq!(aliases("---\naliases:\n---\n"), Vec::<String>::new());
+    assert_eq!(aliases("aliases: x\n"), Vec::<String>::new(), "no front matter");
+    assert_eq!(aliases("# T\n---\naliases: x\n---\n"), Vec::<String>::new());
+}
+
+// spec: LINK-023
+#[test]
+fn link_023_a_nested_heading_link_finds_the_heading_below_the_one_before_it() {
+    let t = "# A\n## B\n### C\n# D\n## B\n### C\ntext\n## C\n";
+    assert_eq!(find_heading(t, "A#B#C"), Some(2), "the C below A and B");
+    assert_eq!(find_heading(t, "D#B#C"), Some(5), "another C, below D");
+    assert_eq!(find_heading(t, "D#C"), Some(5), "levels in between may be skipped");
+    assert_eq!(find_heading(t, "A#C"), Some(2), "within the section of A");
+    assert_eq!(find_heading(t, "A#D"), None, "D is not in the section of A");
+    assert_eq!(find_heading(t, "C"), Some(2), "a single heading still finds the first one");
+    assert_eq!(find_heading("# Mail #2\n", "Mail #2"), Some(0), "a heading with a `#` of its own is found as written");
+    assert_eq!(find_heading(t, "A#nope#C"), None);
+}
+
+// spec: EDIT-164
+#[test]
+fn edit_164_a_footnote_continues_on_lines_indented_by_two_spaces_or_more() {
+    let t = "text[^a]\n\n[^a]: first\n  second\n    third\n\tfourth\n fifth\n";
+    let f = find_footnotes(t);
+    assert_eq!(f.defs[0].lines, 2..6, "2 spaces, 4 spaces and a tab continue; one space does not");
+    assert!(is_footnote_continuation("  x") && !is_footnote_continuation(" x") && !is_footnote_continuation("  "));
+}
+
+// spec: TASK-007
+#[test]
+fn task_007_a_tick_keeps_a_custom_mark_and_stamps_it_done_and_an_untick_takes_the_stamp_away() {
+    let _pin = crate::calendar::time::pin_now(1_795_694_400); // 2026-11-26
+    let text = "- [?] ask\n- [!] urgent  \r\n- [-] dropped 📅 2026-12-01\n- [/] half\n- [x] done\n- [ ] open\n- [?] last";
+    let tasks = find_tasks(text);
+    let state: Vec<_> = tasks.iter().map(|t| (t.done, t.kind, t.open())).collect();
+    use TaskKind::{Cancelled, InProgress, Open};
+    assert_eq!(state, [(false, Open, true), (false, Open, true), (false, Cancelled, false), (false, InProgress, true), (true, Open, false), (false, Open, true), (false, Open, true)], "`-` is cancelled, `/` in progress, the rest open");
+    let mut t = text.to_string();
+    for (i, want) in [(0, "- [?] ask ✅ 2026-11-26\n"), (1, "- [!] urgent ✅ 2026-11-26  \r\n"), (2, "- [-] dropped 📅 2026-12-01 ✅ 2026-11-26\n"), (3, "- [/] half ✅ 2026-11-26\n"), (6, "- [?] last ✅ 2026-11-26")] {
+        let at = find_tasks(&t)[i].check_offset; // the earlier ticks moved the later offsets
+        assert!(toggle_task_at(&mut t, at), "{i}");
+        assert!(t.contains(want), "{i}: {t}");
+    }
+    let done = find_tasks(&t);
+    assert_eq!(done.iter().map(|t| t.done).collect::<Vec<_>>(), [true, true, true, true, true, false, true], "a custom mark with the stamp is done, the mark stays");
+    assert_eq!((done[2].kind, done[3].kind), (Cancelled, InProgress), "the mark still says what it said");
+    assert_eq!(done[0].text, "ask ✅ 2026-11-26");
+    // an untick takes the stamp away and keeps the mark
+    for i in [0, 1, 2, 3, 6] {
+        let at = find_tasks(&t)[i].check_offset;
+        assert!(toggle_task_at(&mut t, at));
+    }
+    assert_eq!(t, text, "back to what it was, also the blanks at the end of a line");
+    // `x` and a space as before; a stamp after a space does not make it done
+    let mut t = "- [ ] a\n- [x] b\n- [ ] c ✅ 2026-01-01".to_string();
+    assert!(!find_tasks(&t)[2].done);
+    let ats: Vec<usize> = find_tasks(&t).iter().map(|t| t.check_offset).collect();
+    assert!(toggle_task_at(&mut t, ats[0]) && toggle_task_at(&mut t, ats[1]));
+    assert!(t.starts_with("- [x] a\n- [ ] b\n"), "{t}");
+    // the stamp without a date, and a stamp somewhere in the middle
+    let (s, d) = ("- [?] a ✅ b", "- [?] a ✅ 2026-02-03 #tag");
+    assert_eq!((find_tasks(s)[0].done, find_tasks(d)[0].done), (true, true));
+    let mut m = d.to_string();
+    assert!(toggle_task_at(&mut m, 3));
+    assert_eq!(m, "- [?] a #tag", "the stamp with its date and the blank before it go");
+    let mut m = s.to_string();
+    assert!(toggle_task_at(&mut m, 3));
+    assert_eq!(m, "- [?] a b");
+}
+
+// spec: TASK-006
+#[test]
+fn task_006_a_custom_mark_is_an_open_task_and_a_tick_makes_it_done() {
+    let text = "- [?] ask\n- [!] urgent\n* [-] dropped\n1. [/] half\n- [1] Smith 2020\n- [a] letter\n- [[link]] x\n- [x] done\n- [ ] open\n- [??] two\n";
+    let tasks = find_tasks(text);
+    let got: Vec<_> = tasks.iter().map(|t| (t.line, t.done, t.text.as_str())).collect();
+    assert_eq!(got, [(0, false, "ask"), (1, false, "urgent"), (2, false, "dropped"), (3, false, "half"), (7, true, "done"), (8, false, "open")], "punctuation marks are tasks, letters, numbers and brackets are not");
+    let mut t = "- [1] Smith".to_string();
+    assert!(!toggle_task_at(&mut t, 3), "not a task: not touched");
+    assert_eq!(crate::lists::list_prefix("- [?] a").map(|p| p.task), Some(Some(false)));
+    assert_eq!(crate::lists::list_prefix("- [x] a").map(|p| p.task), Some(Some(true)));
+}
+
+// spec: EDIT-165, PDF-045
+#[test]
+fn edit_165_an_embed_asks_for_a_size_and_a_pdf_for_a_page_and_a_height() {
+    let ask = |t: &str| find_links(t).remove(0).embed_ask();
+    let a = ask("![[pic.png|300x200]]");
+    assert_eq!((a.width, a.height, a.page), (Some(300.0), Some(200.0), None));
+    let a = ask("![[pic.png|Sea|300X150]]");
+    assert_eq!((a.width, a.height), (Some(300.0), Some(150.0)), "after a caption, any case");
+    let a = ask("![[pic.png|300]]");
+    assert_eq!((a.width, a.height), (Some(300.0), None), "a width alone");
+    let a = ask("![[pic.png|x200]]");
+    assert_eq!((a.width, a.height), (None, None), "no height without a width");
+    let a = ask("![[doc.pdf#page=3&height=400]]");
+    assert_eq!((a.width, a.height, a.page), (None, Some(400.0), Some(3)));
+    let a = ask("![[doc.pdf#height=250&page=2]]");
+    assert_eq!((a.height, a.page), (Some(250.0), Some(2)), "in any order");
+    let a = ask("![[doc.pdf#page=0]]");
+    assert_eq!(a.page, None, "pages count from 1");
+    let a = ask("![[doc.pdf#page=99999]]");
+    assert_eq!(a.page, Some(MAX_EMBED_PAGE));
+    assert_eq!(ask("[[doc.pdf#page=3]]"), EmbedAsk::default(), "a link that is no embed asks for nothing");
+    assert_eq!(ask("![a](doc.pdf#page=3)"), EmbedAsk::default(), "nor does a markdown link");
+}
+
+// spec: EDIT-189
+#[test]
+fn edit_189_a_fence_closes_only_at_a_fence_of_the_same_character_that_is_as_long() {
+    let text = "````md\n```js\ncode\n```\n````\nafter\n~~~\n```\n~~~~\nend\n";
+    let want = [true, true, true, true, true, false, true, true, true, false, false];
+    assert_eq!(fenced_code_lines(text), want, "{text:?}");
+    assert_eq!(fenced_code_lines("```\n````\nx\n"), [true, true, false, false], "a longer fence closes a shorter one");
+    assert_eq!(fenced_code_lines("```\n``` x\nz\n```  \nw\n"), [true, true, true, true, false, false], "text after the fence does not close it");
+    assert_eq!(fenced_code_lines("```js x``` y\nplain\n"), [false, false, false], "a backtick in the info string: no fence");
+    assert_eq!(fenced_code_lines("````\nnever closed\n```\n"), [true, true, true, true], "a block that is not closed runs to the end");
+    assert_eq!(fenced_code_lines("  ```\r\nx\r\n  ```\r\ny"), [true, true, true, false], "indent and CRLF");
+}
+
+proptest! {
+    #![proptest_config(config())]
+
+    // spec: EDIT-189
+    #[test]
+    fn edit_189_a_fence_of_n_marks_closes_only_at_n_or_more(n in 3usize..8, m in 0usize..10, tilde in any::<bool>(), tail in "[ a-z]{0,3}") {
+        let ch = if tilde { '~' } else { '`' };
+        let open = ch.to_string().repeat(n);
+        let candidate = format!("{}{}", ch.to_string().repeat(m), tail);
+        let text = format!("{open}\n{candidate}\nafter");
+        let closes = m >= n && tail.trim().is_empty();
+        prop_assert_eq!(fenced_code_lines(&text), vec![true, true, !closes]);
+        let mark = FenceMark::open(&open).unwrap();
+        prop_assert_eq!(mark.closes(&candidate), closes);
+        // the other character never closes it
+        let other = if tilde { '`' } else { '~' }.to_string().repeat(n + m);
+        prop_assert!(!mark.closes(&other));
+    }
+}
+
+// spec: EDIT-189
+#[test]
+fn edit_189_a_math_fence_of_four_backticks_holds_a_fence_of_three() {
+    let text = "````math\na\n```\nb\n````\n$x$\n";
+    let math = find_math(text);
+    assert_eq!(math.len(), 2, "{math:?}");
+    assert_eq!(math[0].lines, 0..5, "the fence closes at the long fence");
+    assert_eq!(&text[math[0].tex.clone()], "a\n```\nb");
+    assert!(!math[1].block);
+    assert!(find_math("````md\n```math\nx\n```\n````\n").is_empty(), "a math fence inside a long fence is code");
 }

@@ -3,14 +3,26 @@
 
 use std::ops::Range;
 
+pub mod blocks;
+#[cfg(test)]
+mod blocks_tests;
 pub mod citations;
 pub mod comments;
 #[cfg(test)]
 mod comments_tests;
 #[cfg(test)]
 mod comments_ui_tests;
+pub mod details;
+#[cfg(test)]
+mod details_tests;
+pub mod export_embeds;
+#[cfg(test)]
+mod export_embeds_tests;
 pub mod export_prep;
 pub mod labels;
+pub mod transclusion;
+#[cfg(test)]
+mod transclusion_tests;
 
 /// A link found in a note: `[[Target]]`, `[[Target|Alias]]`, `[[Target#Heading]]`,
 /// `![[Embed]]` or a markdown link `[text](Target.md)` that points inside the vault, or a `file://`
@@ -64,6 +76,44 @@ impl LinkSpan {
     }
 }
 
+/// The last page of a PDF that an embed can show (a page after it counts as this one).
+pub const MAX_EMBED_PAGE: usize = 200;
+
+/// What an embed asks for in its link (EDIT-165, PDF-045): the width and the height of `![[pic.png|300x200]]`
+/// (the height only together with a width), and for a PDF the page and the height of
+/// `![[doc.pdf#page=3&height=400]]`.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct EmbedAsk {
+    pub width: Option<f32>,
+    pub height: Option<f32>,
+    /// 1-based
+    pub page: Option<usize>,
+}
+
+impl LinkSpan {
+    /// What this embed asks for: a size in the last `|` part, a page and a height after the `#` (a PDF).
+    pub fn embed_ask(&self) -> EmbedAsk {
+        let mut ask = EmbedAsk { width: self.embed_width(), ..EmbedAsk::default() };
+        if !self.embed || self.markdown_style {
+            return ask;
+        }
+        let number = |v: &str| v.trim().parse::<u32>().ok().filter(|n| *n > 0);
+        if let Some(a) = self.alias.as_deref().and_then(|a| a.rsplit('|').next()) {
+            if let Some((_, h)) = a.trim().split_once(['x', 'X']) {
+                ask.height = ask.width.and(number(h)).map(|h| h as f32);
+            }
+        }
+        for part in self.heading.iter().flat_map(|h| h.split('&')) {
+            match part.split_once('=') {
+                Some((k, v)) if k.trim().eq_ignore_ascii_case("page") => ask.page = number(v).map(|n| (n as usize).min(MAX_EMBED_PAGE)),
+                Some((k, v)) if k.trim().eq_ignore_ascii_case("height") => ask.height = number(v).map(|n| n as f32),
+                _ => {}
+            }
+        }
+        ask
+    }
+}
+
 /// The text of a `![[…]]` embed with its width set to `width` points (`|300`): an existing
 /// numeric last `|` part is replaced, otherwise one is added (EDIT-052).
 pub fn embed_with_width(link: &str, width: u32) -> String {
@@ -81,26 +131,110 @@ pub fn embed_with_width(link: &str, width: u32) -> String {
 pub struct Task {
     /// 0-based line number.
     pub line: usize,
-    /// Byte offset of the character inside the brackets (` ` or `x`).
+    /// Byte offset of the character inside the brackets (` `, `x` or a custom mark, TASK-006).
     pub check_offset: usize,
+    /// Mark `x`, or a custom mark with a done stamp (TASK-007).
     pub done: bool,
+    /// What the mark says: open, in progress (`/`) or cancelled (`-`) (TASK-007).
+    pub kind: TaskKind,
     pub text: String,
     pub indent: usize,
     /// `📅 2026-01-31` or `due:2026-01-31`, if present.
     pub due: Option<String>,
 }
 
-/// Byte ranges of lines that are inside fenced code blocks (``` or ~~~), fences included.
+impl Task {
+    /// Whether the task still has to be done: not done and not cancelled (TASK-007).
+    pub fn open(&self) -> bool {
+        !self.done && self.kind != TaskKind::Cancelled
+    }
+}
+
+/// The states a task mark can say besides done (TASK-007): `/` is in progress, `-` is cancelled, any
+/// other mark (a space, `?`, `!`, `>`, …) is plain open.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum TaskKind {
+    Open,
+    InProgress,
+    Cancelled,
+}
+
+/// The state a task mark says (TASK-007).
+pub fn task_kind(mark: u8) -> TaskKind {
+    match mark {
+        b'/' => TaskKind::InProgress,
+        b'-' => TaskKind::Cancelled,
+        _ => TaskKind::Open,
+    }
+}
+
+/// What a tick on a custom mark appends (TASK-007): ` ✅ 2026-11-26`, the stamp of Obsidian's Tasks plugin.
+pub const DONE_STAMP: &str = "✅";
+
+/// Where the done stamp is in the text of a task (TASK-007): the `✅`, the blank before it and the date
+/// after it (`✅ 2026-11-26`), as a byte range of `text`.
+pub fn done_stamp(text: &str) -> Option<Range<usize>> {
+    let at = text.find(DONE_STAMP)?;
+    let start = text[..at].trim_end_matches([' ', '\t']).len();
+    let mut end = at + DONE_STAMP.len();
+    let rest = &text[end..];
+    let after_blank = rest.trim_start_matches([' ', '\t']);
+    if let Some(d) = after_blank.get(..10).filter(|d| d.bytes().enumerate().all(|(i, c)| if i == 4 || i == 7 { c == b'-' } else { c.is_ascii_digit() })) {
+        end += rest.len() - after_blank.len() + d.len();
+    }
+    Some(start..end)
+}
+
+/// The opening fence of a code block (EDIT-189, CommonMark): a run of at least three backticks or
+/// tildes, the character and the length of the run. The info string of a backtick fence holds no
+/// backtick. Any indent is accepted (a fence in a list item).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct FenceMark {
+    pub ch: char,
+    pub len: usize,
+}
+
+impl FenceMark {
+    /// The fence `line` opens, if it opens one.
+    pub fn open(line: &str) -> Option<FenceMark> {
+        let t = line.trim_start();
+        let ch = t.chars().next().filter(|c| matches!(c, '`' | '~'))?;
+        let len = t.chars().take_while(|c| *c == ch).count();
+        (len >= 3 && !(ch == '`' && t[len..].contains('`'))).then_some(FenceMark { ch, len })
+    }
+
+    /// Whether `line` closes this fence: a run of the same character at least as long, and nothing
+    /// after it but spaces. A longer fence holds shorter ones as text.
+    pub fn closes(&self, line: &str) -> bool {
+        let t = line.trim();
+        t.len() >= self.len && t.chars().all(|c| c == self.ch)
+    }
+}
+
+/// The line of the closing fence of the block opened at `line(open)`
+/// (EDIT-189), or `len` when it is never closed. `line(i)` reads the text of line `i`.
+pub fn fence_close_line<'a>(len: usize, open: usize, line: impl Fn(usize) -> &'a str) -> usize {
+    let Some(mark) = FenceMark::open(line(open)) else { return open + 1 };
+    (open + 1..len).find(|i| mark.closes(line(*i))).unwrap_or(len)
+}
+
+/// Which lines are inside fenced code blocks (``` or ~~~), fences included. A block closes at a
+/// fence of the same character that is at least as long as the opening one (EDIT-189).
 pub fn fenced_code_lines(text: &str) -> Vec<bool> {
     let mut out = Vec::new();
-    let mut in_code = false;
+    let mut open: Option<FenceMark> = None;
     for line in text.split('\n') {
-        let t = line.trim_start();
-        if t.starts_with("```") || t.starts_with("~~~") {
-            out.push(true);
-            in_code = !in_code;
-        } else {
-            out.push(in_code);
+        match open {
+            Some(mark) => {
+                out.push(true);
+                if mark.closes(line) {
+                    open = None;
+                }
+            }
+            None => {
+                open = FenceMark::open(line);
+                out.push(open.is_some());
+            }
         }
     }
     out
@@ -265,6 +399,25 @@ pub fn find_links(text: &str) -> Vec<LinkSpan> {
                     }
                 }
             }
+            // <img src="pic.png" alt="text" width="300">: a picture of the vault, as `![[pic.png|text|300]]` (#740)
+            if b[i] == b'<' && line.get(i..i + 4).is_some_and(|t| t.eq_ignore_ascii_case("<img")) && b.get(i + 4).is_some_and(|c| c.is_ascii_whitespace() || *c == b'/') {
+                if let Some(end) = line[i..].find('>').map(|e| i + e + 1) {
+                    let tag = &line[i..end];
+                    if let Some((src_at, src)) = html_attr(tag, "src").filter(|(_, v)| !v.trim().is_empty() && (!is_external(v.trim()) || crate::media::outside::is_file_link(v.trim()))) {
+                        let alt = html_attr(tag, "alt").map(|(_, v)| v).filter(|v| !v.trim().is_empty());
+                        let width = html_attr(tag, "width").and_then(|(_, v)| v.trim().trim_end_matches("px").parse::<u32>().ok()).filter(|w| *w > 0);
+                        let alias = match (alt, width) {
+                            (Some(a), Some(w)) => Some(format!("{}|{w}", a.trim())),
+                            (Some(a), None) => Some(a.trim().to_string()),
+                            (None, Some(w)) => Some(w.to_string()),
+                            (None, None) => None,
+                        };
+                        out.push(LinkSpan { range: off + i..off + end, target_range: off + i + src_at..off + i + src_at + src.len(), target: percent_decode(src.trim()), heading: None, alias, embed: true, markdown_style: false });
+                        i = end;
+                        continue;
+                    }
+                }
+            }
             i += 1;
         }
     }
@@ -274,6 +427,28 @@ pub fn find_links(text: &str) -> Vec<LinkSpan> {
         out.retain(|l| !comments::contains(&comments, l.range.start));
     }
     out
+}
+
+/// The value of the attribute `name` in an HTML tag, quoted with `"` or `'` (any case of the name), and
+/// where the value starts in the tag.
+pub(crate) fn html_attr<'a>(tag: &'a str, name: &str) -> Option<(usize, &'a str)> {
+    let lower = tag.to_ascii_lowercase();
+    let mut from = 0;
+    while let Some(p) = lower[from..].find(name) {
+        let at = from + p;
+        from = at + name.len();
+        if !tag.as_bytes()[at - 1].is_ascii_whitespace() {
+            continue;
+        }
+        let rest = tag[at + name.len()..].trim_start();
+        let Some(rest) = rest.strip_prefix('=') else { continue };
+        let rest = rest.trim_start();
+        let Some(q) = rest.chars().next().filter(|c| *c == '"' || *c == '\'') else { continue };
+        let start = tag.len() - rest.len() + 1;
+        let close = tag[start..].find(q)?;
+        return Some((start, &tag[start..start + close]));
+    }
+    None
 }
 
 /// Where a markdown link's destination and its end are: `rest` is the text after `](`, the result
@@ -363,6 +538,8 @@ fn title_then_close(s: &str) -> Option<usize> {
 
 /// Find `- [ ]` / `* [x]` / `1. [ ]` tasks, skipping fenced code.
 pub fn find_tasks(text: &str) -> Vec<Task> {
+    // a task in a comment is no task (EDIT-157)
+    let text = &*comments::mask(text);
     let code = fenced_code_lines(text);
     let mut out = Vec::new();
     for (li, (off, line)) in lines_with_offsets(text).into_iter().enumerate() {
@@ -372,10 +549,24 @@ pub fn find_tasks(text: &str) -> Vec<Task> {
         if let Some((check_rel, done, rest, indent)) = parse_task_line(line) {
             let text = rest.trim().to_string();
             let due = find_due(&text);
-            out.push(Task { line: li, check_offset: off + check_rel, done, text, indent, due });
+            let kind = task_kind(line.as_bytes()[check_rel]);
+            out.push(Task { line: li, check_offset: off + check_rel, done, kind, text, indent, due });
         }
     }
     out
+}
+
+/// What the character inside the brackets of a task says (TASK-006): `Some(true)` for `x` or `X`
+/// (done), `Some(false)` for a space and for a custom mark (open: any ASCII punctuation other
+/// than a bracket, such as `?`, `!`, `-`, `/`, `>`; a letter or digit is none, so `- [1] Smith`
+/// of a reference list stays a list), `None` for anything else.
+pub fn check_state(c: u8) -> Option<bool> {
+    match c {
+        b' ' => Some(false),
+        b'x' | b'X' => Some(true),
+        c if c.is_ascii_punctuation() && c != b'[' && c != b']' => Some(false),
+        _ => None,
+    }
 }
 
 /// If `line` is a task, returns (offset of check char, done, text after `] `, indent).
@@ -395,13 +586,9 @@ pub fn parse_task_line(line: &str) -> Option<(usize, bool, &str, usize)> {
     let rest = &t[after_marker..];
     let rb = rest.as_bytes();
     if rb.len() >= 3 && rb[0] == b'[' && rb[2] == b']' && (rb.len() == 3 || rb[3] == b' ') {
-        let c = rb[1];
-        let done = match c {
-            b' ' => false,
-            b'x' | b'X' => true,
-            _ => return None,
-        };
         let text = if rest.len() > 4 { &rest[4..] } else { "" };
+        // a custom mark with a done stamp is done (TASK-007); a space with one is not
+        let done = check_state(rb[1])? || (rb[1] != b' ' && done_stamp(text).is_some());
         return Some((indent + after_marker + 1, done, text, indent));
     }
     None
@@ -432,6 +619,23 @@ pub fn toggle_task_at(text: &mut String, check_offset: usize) -> bool {
         }
         Some(b'x') | Some(b'X') => {
             text.replace_range(check_offset..check_offset + 1, " ");
+            true
+        }
+        // a custom mark stays; a tick puts a done stamp at the end of the line, an untick takes it away (TASK-007)
+        Some(c) if check_state(*c).is_some() => {
+            let line_start = check_offset - text[..check_offset].rfind('\n').map_or(check_offset, |n| check_offset - n - 1);
+            let line_end = text[check_offset..].find('\n').map_or(text.len(), |n| check_offset + n);
+            let line = &text[line_start..line_end];
+            let body = line.strip_suffix('\r').unwrap_or(line);
+            let from = check_offset - line_start + 1;
+            match body.get(from..).and_then(done_stamp) {
+                Some(stamp) => text.replace_range(line_start + from + stamp.start..line_start + from + stamp.end, ""),
+                None => {
+                    let end = line_start + body.trim_end().len();
+                    let today = crate::panels::today().unwrap_or_default();
+                    text.insert_str(end, &format!(" {DONE_STAMP} {today}"));
+                }
+            }
             true
         }
         _ => false,
@@ -472,6 +676,8 @@ pub fn frontmatter_tags(text: &str) -> Vec<String> {
 }
 
 pub fn find_tags(text: &str) -> Vec<(Range<usize>, String)> {
+    // a tag in a comment is no tag (EDIT-157)
+    let text = &*comments::mask(text);
     let code = fenced_code_lines(text);
     let mut out = Vec::new();
     for (li, (off, line)) in lines_with_offsets(text).into_iter().enumerate() {
@@ -538,6 +744,32 @@ pub struct FootnoteDef {
 pub struct Footnotes {
     pub refs: Vec<FootnoteRef>,
     pub defs: Vec<FootnoteDef>,
+    /// the inline footnotes `^[text]` (EDIT-167), numbered together with the references
+    pub inline: Vec<InlineNote>,
+}
+
+/// An inline footnote `^[text]` in a note (EDIT-167): a footnote that carries its own text.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct InlineNote {
+    /// 0-based line number
+    pub line: usize,
+    /// byte range of the whole `^[text]` in the line
+    pub range: Range<usize>,
+    /// byte range of the text inside the brackets, in the line
+    pub text: Range<usize>,
+    /// its number: its place among the footnote marks of the note (a label counts at its first
+    /// reference), starting at 1
+    pub number: usize,
+}
+
+/// The start of the label that stands for an inline footnote where an export turns it into a
+/// definition (EDIT-167): `shale-inline-<number>`.
+pub const INLINE_LABEL_PREFIX: &str = "shale-inline-";
+
+/// What a footnote mark shows for `label`: the label, and for the label of an inline footnote that an
+/// export wrote (EDIT-167) its number.
+pub fn footnote_mark_text(label: &str) -> &str {
+    label.strip_prefix(INLINE_LABEL_PREFIX).filter(|n| !n.is_empty() && n.bytes().all(|b| b.is_ascii_digit())).unwrap_or(label)
 }
 
 impl Footnotes {
@@ -578,9 +810,10 @@ pub fn footnote_def_marker(line: &str) -> Option<(String, Range<usize>)> {
     (len > 0 && rest[len..].starts_with("]:")).then(|| (rest[..len].to_string(), 0..2 + len + 2))
 }
 
-/// Whether a line continues a footnote definition: indented by 4 spaces or a tab, and not blank.
+/// Whether a line continues a footnote definition: indented by 2 spaces (as Obsidian reads it) or
+/// more, or a tab, and not blank (EDIT-164).
 pub fn is_footnote_continuation(line: &str) -> bool {
-    (line.starts_with("    ") || line.starts_with('\t')) && !line.trim().is_empty()
+    (line.starts_with("  ") || line.starts_with('\t')) && !line.trim().is_empty()
 }
 
 /// The footnote references in one line, not the ones in inline code and not the label of a
@@ -608,8 +841,63 @@ pub fn footnote_refs_in_line(line: &str) -> Vec<(Range<usize>, String)> {
     out
 }
 
-/// The footnotes of a note (EDIT-050). Fenced code and front matter hold none.
+/// The inline footnotes `^[text]` in one line, as the range of the whole footnote and the range of
+/// its text (EDIT-167). The text ends at the `]` that matches the `[` (brackets inside are balanced;
+/// a backtick span inside is skipped; `\]` is no bracket). Not in inline code, not in math, not
+/// after a backslash, not empty, and one that does not close in the line is none. A `^[` inside the
+/// text is plain text.
+pub fn inline_notes_in_line(line: &str) -> Vec<(Range<usize>, Range<usize>)> {
+    if !line.contains("^[") {
+        return Vec::new();
+    }
+    let code = inline_code_ranges(line);
+    let math: Vec<Range<usize>> = if line.contains('$') { find_math(line).into_iter().map(|m| m.range).collect() } else { Vec::new() };
+    let b = line.as_bytes();
+    let mut out = Vec::new();
+    let mut from = 0;
+    while let Some(p) = line[from..].find("^[") {
+        let at = from + p;
+        from = at + 2;
+        if in_ranges(at, &code) || in_ranges(at, &math) || (at > 0 && b[at - 1] == b'\\') {
+            continue;
+        }
+        let mut depth = 1;
+        let mut i = at + 2;
+        let mut end = None;
+        while i < b.len() {
+            match b[i] {
+                b'\\' => i += 1,
+                b'`' => {
+                    if let Some(e) = line[i + 1..].find('`') {
+                        i += e + 1;
+                    }
+                }
+                b'[' => depth += 1,
+                b']' => {
+                    depth -= 1;
+                    if depth == 0 {
+                        end = Some(i);
+                        break;
+                    }
+                }
+                _ => {}
+            }
+            i += 1;
+        }
+        let Some(end) = end else { continue };
+        if line[at + 2..end].trim().is_empty() {
+            continue;
+        }
+        out.push((at..end + 1, at + 2..end));
+        from = end + 1;
+    }
+    out
+}
+
+/// The footnotes of a note (EDIT-050, EDIT-167). Fenced code and front matter hold none.
 pub fn find_footnotes(text: &str) -> Footnotes {
+    // what a comment holds is no footnote (EDIT-154): its characters are spaces, every offset stays
+    let text = &*comments::mask(text);
     let code = fenced_code_lines(text);
     let front = front_matter_lines(text);
     let lines = lines_with_offsets(text);
@@ -621,8 +909,16 @@ pub fn find_footnotes(text: &str) -> Footnotes {
             li += 1;
             continue;
         }
+        let is_def = footnote_def_marker(line).is_some();
+        let inside = if is_def { Vec::new() } else { inline_notes_in_line(line) };
+        for (range, text) in &inside {
+            out.inline.push(InlineNote { line: li, range: range.clone(), text: text.clone(), number: 0 });
+        }
         for (range, label) in footnote_refs_in_line(line) {
-            out.refs.push(FootnoteRef { line: li, range, label });
+            // a reference inside an inline footnote is part of its text
+            if !inside.iter().any(|(r, _)| r.contains(&range.start)) {
+                out.refs.push(FootnoteRef { line: li, range, label });
+            }
         }
         if let Some((label, marker)) = footnote_def_marker(line) {
             let mut end = li + 1;
@@ -638,7 +934,66 @@ pub fn find_footnotes(text: &str) -> Footnotes {
         }
         li += 1;
     }
+    out.number_inline();
     out
+}
+
+impl Footnotes {
+    /// Give the inline footnotes their numbers: the marks of the note in the order of the text, a
+    /// reference to a defined label counted at its first place only (EDIT-167).
+    fn number_inline(&mut self) {
+        if self.inline.is_empty() {
+            return;
+        }
+        let defined = self.defined();
+        let mut marks: Vec<(usize, usize, Option<&str>)> = self.refs.iter().filter(|r| defined.contains(&r.label)).map(|r| (r.line, r.range.start, Some(r.label.as_str()))).collect();
+        marks.extend(self.inline.iter().map(|n| (n.line, n.range.start, None)));
+        marks.sort_by_key(|m| (m.0, m.1));
+        let mut seen = std::collections::HashSet::new();
+        let mut next = 0;
+        let mut numbers = Vec::new();
+        for (line, start, label) in marks {
+            match label {
+                Some(l) => next += usize::from(seen.insert(l)),
+                None => {
+                    next += 1;
+                    numbers.push(((line, start), next));
+                }
+            }
+        }
+        for n in &mut self.inline {
+            n.number = numbers.iter().find(|(k, _)| *k == (n.line, n.range.start)).map_or(0, |(_, v)| *v);
+        }
+    }
+}
+
+/// The text of a note with every inline footnote `^[text]` turned into a reference
+/// `[^shale-inline-N]` and a definition `[^shale-inline-N]: text` at the end of the note (EDIT-167),
+/// so that the exports, which know references and definitions, write it as a footnote. Lines
+/// that hold no inline footnote stay where they are.
+pub fn inline_notes_as_definitions(text: &str) -> std::borrow::Cow<'_, str> {
+    if !text.contains("^[") {
+        return std::borrow::Cow::Borrowed(text);
+    }
+    let notes = find_footnotes(text);
+    if notes.inline.is_empty() {
+        return std::borrow::Cow::Borrowed(text);
+    }
+    let lines = lines_with_offsets(text);
+    let mut out = text.to_string();
+    for n in notes.inline.iter().rev() {
+        let at = lines[n.line].0;
+        out.replace_range(at + n.range.start..at + n.range.end, &format!("[^{INLINE_LABEL_PREFIX}{}]", n.number));
+    }
+    if !out.ends_with('\n') {
+        out.push('\n');
+    }
+    out.push('\n');
+    for n in &notes.inline {
+        let at = lines[n.line].0;
+        out.push_str(&format!("[^{INLINE_LABEL_PREFIX}{}]: {}\n", n.number, text[at + n.text.start..at + n.text.end].trim()));
+    }
+    std::borrow::Cow::Owned(out)
 }
 
 thread_local! {
@@ -700,15 +1055,13 @@ pub fn find_math(text: &str) -> Vec<MathSpan> {
     let lines = lines_with_offsets(text);
     let mut out = Vec::new();
     let mut li = front_matter_lines(text);
-    // inside a fence: Some(None) is code, Some(Some((line, body start))) a math fence
-    let mut fence: Option<Option<(usize, usize)>> = None;
+    // inside a fence: its mark, and for a math fence the line and the byte where the body starts
+    let mut fence: Option<(FenceMark, Option<(usize, usize)>)> = None;
     while li < lines.len() {
         let (off, line) = lines[li];
-        let t = line.trim_start();
-        let is_fence = t.starts_with("```") || t.starts_with("~~~");
-        match fence {
-            Some(open) => {
-                if is_fence {
+        match (fence, FenceMark::open(line)) {
+            (Some((mark, open)), _) => {
+                if mark.closes(line) {
                     if let Some((first, body)) = open {
                         let end = off + line.len();
                         out.push(MathSpan { range: lines[first].0..end, tex: body..off.saturating_sub(1).max(body), display: true, block: true, lines: first..li + 1 });
@@ -716,11 +1069,11 @@ pub fn find_math(text: &str) -> Vec<MathSpan> {
                     fence = None;
                 }
             }
-            None if is_fence => {
-                let math = t.starts_with("```") && is_math_info(t[3..].trim());
-                fence = Some(math.then(|| (li, off + line.len() + 1)));
+            (None, Some(mark)) => {
+                let math = mark.ch == '`' && is_math_info(line.trim_start()[mark.len..].trim());
+                fence = Some((mark, math.then(|| (li, off + line.len() + 1))));
             }
-            None if line.trim() == "$$" => {
+            (None, None) if line.trim() == "$$" => {
                 let close = (li + 2..lines.len()).find_map(|k| closes_display(lines[k].1).map(|end| (k, end)));
                 if let Some((k, end)) = close {
                     let body = off + line.len() + 1;
@@ -728,7 +1081,7 @@ pub fn find_math(text: &str) -> Vec<MathSpan> {
                     li = k;
                 }
             }
-            None => inline_math(line, off, li, &mut out),
+            (None, None) => inline_math(line, off, li, &mut out),
         }
         li += 1;
     }
@@ -901,13 +1254,19 @@ fn yaml_flow_items(inner: &str) -> Vec<&str> {
 /// Quotes around a value are removed and their escapes decoded (`yaml_scalar`, EDIT-067); nothing
 /// else is interpreted (no dates, no numbers, no nesting).
 pub fn front_matter_values(text: &str) -> Vec<(String, Vec<String>)> {
+    front_matter_entries(text).into_iter().map(|(k, v, _)| (k, v)).collect()
+}
+
+/// `front_matter_values` plus, per key, whether its value was written as one plain string
+/// (`key: a, b`), not as a list, a flow list or a block.
+pub(crate) fn front_matter_entries(text: &str) -> Vec<(String, Vec<String>, bool)> {
     let unquote = yaml_scalar;
     if front_matter_lines(text) == 0 {
         return vec![];
     }
     let mut lines = text.lines();
     lines.next();
-    let mut out: Vec<(String, Vec<String>)> = Vec::new();
+    let mut out: Vec<(String, Vec<String>, bool)> = Vec::new();
     // the key whose following lines (a list or a block) are still being read
     let mut open: Option<usize> = None;
     for l in lines {
@@ -930,13 +1289,39 @@ pub fn front_matter_values(text: &str) -> Vec<(String, Vec<String>)> {
             continue;
         };
         let value = value.trim();
+        let scalar = !matches!(value, "" | "|" | ">" | "|-" | ">-") && !(value.starts_with('[') && value.ends_with(']'));
         let values = match value {
             "" | "|" | ">" | "|-" | ">-" => vec![],
             v if v.starts_with('[') && v.ends_with(']') => yaml_flow_items(&v[1..v.len() - 1]).into_iter().map(unquote).filter(|x| !x.is_empty()).collect(),
             v => vec![unquote(v)],
         };
         open = matches!(value, "" | "|" | ">" | "|-" | ">-").then_some(out.len());
-        out.push((key.trim().to_lowercase(), values));
+        out.push((key.trim().to_lowercase(), values, scalar));
+    }
+    out
+}
+
+/// The other names of a note (LINK-020): the values of `aliases:` and `alias:` in its properties
+/// (a list, `[a, b]` or one value), in order, each once (case ignored). A name that a link cannot
+/// hold (it has `/`, `|`, `#`, `[` or `]`, or it is empty) is left out.
+pub fn aliases(text: &str) -> Vec<String> {
+    if !text.starts_with("---") {
+        return vec![];
+    }
+    let mut out: Vec<String> = Vec::new();
+    for (key, values, scalar) in front_matter_entries(text) {
+        if key != "aliases" && key != "alias" {
+            continue;
+        }
+        // `aliases: a, b` (one plain string) is the old comma form, as in Obsidian; a list item keeps its comma
+        let values: Vec<String> = if scalar { values.iter().flat_map(|v| v.split(',').map(str::to_string).collect::<Vec<_>>()).collect() } else { values };
+        for v in values {
+            let v = v.trim();
+            if v.is_empty() || v.contains(['/', '|', '#', '[', ']']) || out.iter().any(|o| o.to_lowercase() == v.to_lowercase()) {
+                continue;
+            }
+            out.push(v.to_string());
+        }
     }
     out
 }
@@ -990,8 +1375,32 @@ pub fn heading_plain(title: &str) -> String {
 /// The line of the first heading whose text is `heading`, ignoring case, surrounding spaces and
 /// inline markup (LINK-015): `## **Plan** v2` is found by `Plan v2`.
 pub fn find_heading(text: &str, heading: &str) -> Option<usize> {
-    let want = heading_plain(heading).to_lowercase();
-    find_headings(text).into_iter().find(|(_, _, t)| heading_plain(t).to_lowercase() == want).map(|(line, _, _)| line)
+    // `#^id` names a block, not a heading (LINK-009)
+    if heading.trim_start().starts_with('^') {
+        return blocks::find_block(text, heading);
+    }
+    let heads = find_headings(text);
+    let same = |t: &str, want: &str| heading_plain(t).to_lowercase() == heading_plain(want).to_lowercase();
+    // `A#B#C`: the heading C below a heading B below a heading A (LINK-023); a heading whose own
+    // text holds a `#` is found by the whole text first
+    if let Some(line) = heads.iter().find(|(_, _, t)| same(t, heading)).map(|h| h.0) {
+        return Some(line);
+    }
+    let parts: Vec<&str> = heading.split('#').collect();
+    if parts.len() < 2 {
+        return None;
+    }
+    // each part is searched below the one before it, inside its section
+    let (mut from, mut to, mut level) = (0, heads.len(), 0);
+    let mut found = None;
+    for part in parts {
+        let i = heads[from..to].iter().position(|(_, l, t)| *l > level && same(t, part))? + from;
+        // the section ends at the next heading that is not deeper
+        to = heads[i + 1..to].iter().position(|(_, l, _)| *l <= heads[i].1).map_or(to, |e| e + i + 1);
+        found = Some(heads[i].0);
+        (from, level) = (i + 1, heads[i].1);
+    }
+    found
 }
 
 /// Is this a note of the chat archive (`type: chat-…` in its front matter, CHAT-404)? Its headings
@@ -1589,7 +1998,7 @@ a
     // spec: TASK-001, TASK-002
     #[test]
     fn tasks_parse_and_toggle() {
-        let mut t = String::from("- [ ] one\n  * [x] two 📅 2026-12-01\n- [?] not\n1. [ ] three\n- [] no");
+        let mut t = String::from("- [ ] one\n  * [x] two 📅 2026-12-01\n- [ab] not\n1. [ ] three\n- [] no");
         let tasks = find_tasks(&t);
         assert_eq!(tasks.len(), 3);
         assert!(!tasks[0].done);
@@ -1997,13 +2406,14 @@ a
         assert!(footnote_refs_in_line("[^a]: x").is_empty(), "the label of a definition is no reference");
         assert_eq!(footnote_refs_in_line(" [^a]: x").len(), 1, "indented, it is a reference");
         assert!(is_footnote_continuation("    x") && is_footnote_continuation("\tx"));
-        assert!(!is_footnote_continuation("   x") && !is_footnote_continuation("    ") && !is_footnote_continuation("x"));
+        assert!(is_footnote_continuation("  x") && is_footnote_continuation("   x"), "two spaces are enough (EDIT-164)");
+        assert!(!is_footnote_continuation(" x") && !is_footnote_continuation("    ") && !is_footnote_continuation("x"));
     }
 
     // spec: EDIT-050
     #[test]
     fn footnotes_in_code_front_matter_and_with_odd_labels_are_none() {
-        for text in ["`a[^1]b`", "```\n[^1]\n[^1]: x\n```", "---\nk: [^1]\n---\n", "[^]", "[^a b]", "[^1", "[1]", "^[inline]"] {
+        for text in ["`a[^1]b`", "```\n[^1]\n[^1]: x\n```", "---\nk: [^1]\n---\n", "[^]", "[^a b]", "[^1", "[1]", "^[]", "^[ ]", "^[open"] {
             assert_eq!(find_footnotes(text), Footnotes::default(), "{text}");
         }
         // the code ends at its backticks; a reference after it is one
@@ -2011,6 +2421,94 @@ a
         // an indented line after a definition in fenced code is no continuation
         let f = find_footnotes("[^1]: a\n```\n    x\n```\n");
         assert_eq!(f.defs[0].lines, 0..1);
+    }
+
+    // spec: EDIT-174
+    #[test]
+    fn edit_174_an_img_tag_is_a_picture_embed_with_its_alt_text_and_width() {
+        let text = "a <img src=\"My%20pic.png\" alt=\"Sea at dusk\" width=\"300\"> b <IMG SRC='x.png'/> c <img src=\"https://e.org/x.png\"> d `<img src=\"c.png\">` <img alt=\"none\">\n";
+        let links = find_links(text);
+        assert_eq!(links.len(), 2, "{links:?}");
+        let (l, m) = (&links[0], &links[1]);
+        assert_eq!((&text[l.range.clone()], l.target.as_str(), l.alias.as_deref(), l.embed), ("<img src=\"My%20pic.png\" alt=\"Sea at dusk\" width=\"300\">", "My pic.png", Some("Sea at dusk|300"), true));
+        assert_eq!(&text[l.target_range.clone()], "My%20pic.png");
+        assert_eq!(l.embed_width(), Some(300.0));
+        assert_eq!((m.target.as_str(), m.alias.clone()), ("x.png", None));
+        let w = find_links("<img src=\"a.png\" width=\"120px\">");
+        assert_eq!(w[0].embed_width(), Some(120.0));
+    }
+
+    fn inline_texts(line: &str) -> Vec<&str> {
+        inline_notes_in_line(line).into_iter().map(|(_, t)| &line[t]).collect()
+    }
+
+    // spec: EDIT-167
+    #[test]
+    fn edit_167_an_inline_footnote_ends_at_the_matching_bracket() {
+        assert_eq!(inline_texts("a^[one] b^[two]"), ["one", "two"]);
+        assert_eq!(inline_texts("a^[see [[Note]] and [x](u)] b"), ["see [[Note]] and [x](u)"], "brackets inside are balanced");
+        assert_eq!(inline_texts("a^[x ^[y] z] b"), ["x ^[y] z"], "a ^[ inside is plain text");
+        assert_eq!(inline_texts("a^[a `]` b] c"), ["a `]` b"], "a bracket in code inside does not end it");
+        assert_eq!(inline_texts(r"a^[a \] b] c"), [r"a \] b"], "an escaped bracket does not end it");
+        let line = "x ^[é ü] y";
+        let (whole, text) = inline_notes_in_line(line).remove(0);
+        assert_eq!((&line[whole], &line[text]), ("^[é ü]", "é ü"));
+        // none: in inline code, math, after a backslash, empty, unclosed, or a reference
+        for none in ["`a^[x]`", "$a^[x]$", r"a\^[x]", "a^[]", "a^[  ]", "a^[x", "a[^x]", "a^ [x]"] {
+            assert!(inline_notes_in_line(none).is_empty(), "{none}");
+        }
+        assert_eq!(inline_texts("`c` a^[x]"), ["x"], "after code it is one");
+        // none in fenced code and front matter
+        assert!(find_footnotes("```\na^[x]\n```\n").inline.is_empty());
+        assert!(find_footnotes("---\nk: a^[x]\n---\n").inline.is_empty());
+        // in a definition and its continuation it is text; a reference inside one is part of its text
+        let f = find_footnotes("[^1]: d^[x]\n  more^[y]\n\nt^[a [^1] b][^1]\n");
+        assert_eq!(f.inline.len(), 1, "only the one in the text");
+        assert_eq!(f.refs.iter().map(|r| r.line).collect::<Vec<_>>(), [3], "the [^1] inside the text is no reference");
+    }
+
+    // spec: EDIT-167, EDIT-171, EDIT-172
+    #[test]
+    fn edit_167_a_backslash_or_a_comment_makes_it_no_inline_footnote() {
+        let f = find_footnotes("a \\^[x] b <!-- c^[y] d[^1] --> e %% f^[z] %% g^[w]\n\n[^1]: d\n");
+        assert_eq!(f.inline.len(), 1, "{:?}", f.inline);
+        assert_eq!(f.inline[0].number, 1, "a comment holds no footnote mark, so the first mark is this one");
+        assert!(f.refs.is_empty(), "the reference in the comment is none: {:?}", f.refs);
+    }
+
+    // spec: EDIT-167
+    #[test]
+    fn edit_167_inline_footnotes_are_numbered_with_the_references() {
+        let text = "a^[one] b[^x] c^[two] d[^x] e[^none] f[^y] g^[three]\n\n[^x]: X\n[^y]: Y\n";
+        let f = find_footnotes(text);
+        // marks in order: inline(1), x(2), inline(3), x again, [^none] is undefined, y(4), inline(5)
+        assert_eq!(f.inline.iter().map(|n| n.number).collect::<Vec<_>>(), [1, 3, 5]);
+        assert_eq!(f.inline.iter().map(|n| (n.line, &text[n.text.clone()])).collect::<Vec<_>>(), [(0, "one"), (0, "two"), (0, "three")]);
+        // lines count too
+        let f = find_footnotes("a^[p]\nb[^1]\nc^[q]\n[^1]: d\n");
+        assert_eq!(f.inline.iter().map(|n| (n.line, n.number)).collect::<Vec<_>>(), [(0, 1), (2, 3)]);
+        // a note with no inline footnote has none
+        assert!(find_footnotes("a[^1]\n[^1]: d").inline.is_empty());
+        assert_eq!(footnote_mark_text("shale-inline-12"), "12");
+        for same in ["note", "shale-inline-", "shale-inline-x", "1"] {
+            assert_eq!(footnote_mark_text(same), same);
+        }
+    }
+
+    // spec: EDIT-167
+    #[test]
+    fn edit_167_an_inline_footnote_is_written_as_a_reference_and_a_definition_for_the_exports() {
+        assert!(matches!(inline_notes_as_definitions("no notes [^1]\n[^1]: d"), std::borrow::Cow::Borrowed(_)));
+        assert!(matches!(inline_notes_as_definitions("`^[x]` only"), std::borrow::Cow::Borrowed(_)));
+        let out = inline_notes_as_definitions("A^[one] and B[^1] and C^[two [[L]]]\nnext line\n\n[^1]: d\n");
+        assert_eq!(out, "A[^shale-inline-1] and B[^1] and C[^shale-inline-3]\nnext line\n\n[^1]: d\n\n[^shale-inline-1]: one\n[^shale-inline-3]: two [[L]]\n");
+        // the lines of the note stay where they were
+        assert_eq!(out.lines().take(4).count(), 4);
+        // no final newline: one is added; the result is read as footnotes with a definition each
+        let out = inline_notes_as_definitions("x^[y]");
+        assert_eq!(out, "x[^shale-inline-1]\n\n[^shale-inline-1]: y\n");
+        let f = find_footnotes(&out);
+        assert_eq!((f.refs.len(), f.defs.len(), f.inline.len()), (1, 1, 0));
     }
 
     // spec: EDIT-050

@@ -435,5 +435,22 @@ LAND_REPORT_CMD='printf "report of the tree\n" > docs/loc-report.md' expect "dev
 TAG45="v$(version_on_main)"
 check "dev_045: the tag is on the report commit, the tip of origin/main, which sits on the merge of the bump" 'git fetch -q origin && git log -1 --format=%s origin/main | grep -Fq "no-issue: lines-of-code report for release/v" && [ "$(git rev-parse "$TAG45^{commit}")" = "$(git rev-parse origin/main)" ] && [ "$(git rev-list --parents -1 origin/main^ | wc -w)" = 3 ] && git show "$TAG45:docs/loc-report.md" | grep -Fq "report of the tree"'
 
+# spec: BUILD-049: an extension that changed since the last release needs a higher manifest version (#620). The last
+# release is a local tag on a commit that has the extension; only dry runs follow, which stop at the check
+mani() { printf '{\n  "manifest_version": 3,\n  "version": "%s",\n  "name": "x"\n}' "$1"; }
+land ext1 extension/manifest.json "$(mani 0.1.9)"
+land ext1b docs/changelog-pending/I50.md $'### Added\n\n- An extension (#50).'
+git fetch -q origin && git tag -a v9.0.0 -m x origin/main
+expect "build_049: no change of the extension since the last release needs no new version" 0 "release tag: v9.0.1" make-release.sh --dry-run patch
+land ext2 extension/popup.js "console.log(1);"
+expect "build_049: a changed file with the version of the last release stops the release and says what to raise" 1 "the extension changed since v9.0.0 but its version in extension/manifest.json is 0.1.9 (v9.0.0 had 0.1.9)" make-release.sh --dry-run patch
+land ext3 extension/manifest.json "$(mani 0.1.8)"
+expect "build_049: a lower version stops it too" 1 "is 0.1.8 (v9.0.0 had 0.1.9)" make-release.sh --dry-run patch
+land ext4 extension/manifest.json "$(mani 0.1.10)"
+expect "build_049: a higher version (compared as numbers, 0.1.10 after 0.1.9) lets it go on" 0 "release tag: v9.0.1" make-release.sh --dry-run patch
+land ext5 docs/changelog-pending/I51.md $'### Fixed\n\n- An extension fix (#51).'
+land ext6 extension/popup.js "console.log(2);"
+expect "build_049: a check tag does not look at the extension" 0 "check tag: " make-tag.sh --dry-run patch
+
 [ "$FAILED" = 0 ] && echo "all $N checks passed"
 exit "$FAILED"

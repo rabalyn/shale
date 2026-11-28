@@ -8,10 +8,10 @@ How they work: [ADR-0001](../decisions/0001-spec-driven-development.md).
 | [vault-and-files.md](vault-and-files.md) | Vault, create/rename/move/trash, writing data, settings, git sync, the file history panel and comparison, network shares and cloud folders, data usage and caches | VAULT, DATA, CFG, SYNC, HIST, NET, USE |
 | [links-and-editor.md](links-and-editor.md) | Link syntax and resolution, editing, navigation, keys and keybindings | LINK, EDIT, NAV, KEY |
 | [features.md](features.md) | Tasks, drawings, calendar, network security, import, people, tags, PDF, window layout (ribbon, right sidebar) | TASK, DRAW, CAL, SEC, IMP, PPL, TAG, PDF, LAY |
-| [tex-export.md](tex-export.md) | PDF export through LaTeX templates, the managed TeX Live, template sets, the test stack | TEX |
-| [book-export.md](book-export.md) | A folder, up to the vault, as one PDF: the folder convention, the book layout, the dialog and `--export-pdf` | BOOK |
+| [tex-export.md](tex-export.md) | PDF export through LaTeX templates, the managed TeX Live, template sets, the test stack, the Typst engine | TEX, TYP |
+| [book-export.md](book-export.md) | A folder, up to the vault, as one PDF: the folder convention, the book layout, the dialog and `shale export pdf` | BOOK |
 | [word-export.md](word-export.md) | A note as a Word file through pandoc: the dialog, the filter, the reference document, finishing the file | DOCX |
-| [site-export.md](site-export.md) | A vault as a Hugo site: what is published, `shale export-site`, links, front matter, media, backlinks, theme and server recipe | SITE |
+| [site-export.md](site-export.md) | A vault as a Hugo site: what is published, `shale export site`, links, front matter, media, backlinks, theme and server recipe | SITE |
 | [search-queries.md](search-queries.md) | The shared query language (boards, sidebar search, picker), its validator and budget, the background search worker, the filter and sort form | QUERY |
 | [boards.md](boards.md) | Kanban boards: the board note, lanes, cards, peek, drag, dependencies, sort keys, board PDF | BOARD |
 | [web-clipper.md](web-clipper.md) | The browser extension that saves a page or selection into the vault: native host and spool, capture, conversion, images, clip target | CLIP |
@@ -20,6 +20,7 @@ How they work: [ADR-0001](../decisions/0001-spec-driven-development.md).
 | [focus-timer.md](focus-timer.md) | The focus (pomodoro) timer: presets of work and break phases, the widget and status bar item, the sound, the break overlay, restart | FOCUS |
 | [updates.md](updates.md) | Checking GitHub releases, the checksum, notify / download / install, the install kinds, restart | UPD |
 | [file-picker.md](file-picker.md) | The one file and folder picker: the system's dialog first, Shale's own picker, shortcuts, New folder | PICK |
+| [cli.md](cli.md) | The command line: verb groups, one table, exit codes, JSON output, where a command runs, the vault lock, the user-only socket, credentials, MCP | CLI |
 | [engineering.md](engineering.md) | Forge and work tracking, development rules, build and release, background jobs, performance | FORGE, DEV, BUILD, JOB, PERF |
 | [busy-states.md](busy-states.md) | The inventory of every long action: where it runs, whether it can stop, what it shows, what is moved onto the busy registry (JOB-003…JOB-014) | JOB |
 | [notifications.md](notifications.md) | The notification center: the bus, privacy, the recent list and bell, the banner, opening, shortcuts, settings, the sources Tasks, Calendar reminders, Mail, Feeds | NOTIF |

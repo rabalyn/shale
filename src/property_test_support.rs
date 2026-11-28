@@ -77,6 +77,18 @@ pub fn query_text() -> impl Strategy<Value = String> {
         3 => " ",
         4 => "[a-zA-Z0-9*?:#\\[\\]<>+-]{0,6}",
         2 => "\\PC{0,4}",
+        1 => Just("file:a".to_string()),
+        1 => Just("line:(a b)".to_string()),
+        1 => Just("section:(a \"b c\")".to_string()),
+        1 => Just("block:a".to_string()),
+        1 => Just("task-todo:a".to_string()),
+        1 => Just("/a+b/".to_string()),
+        1 => Just("path:/^A/".to_string()),
+        1 => Just("[status]".to_string()),
+        1 => Just("[status:null]".to_string()),
+        1 => Just("[n:/[0-9]/]".to_string()),
+        1 => Just("n:>=5".to_string()),
+        1 => Just("match-case:A".to_string()),
     ];
     prop::collection::vec(piece, 0..40).prop_map(|parts| parts.concat())
 }

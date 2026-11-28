@@ -197,6 +197,48 @@ pub fn split_cells(line: &str) -> Vec<String> {
     raw_line(line).cells.iter().map(|r| cell_text(&line[r.clone()])).collect()
 }
 
+/// Where the text of each cell of a table line is in the line (#667, #790): for each cell, one entry for each byte of its text as it is
+/// shown (`cell_text`) and one for its end, the byte of the line that byte comes from. `\|` and `\`` are shown as `|` and a backtick, so
+/// what follows them is a byte further on in the line than in the text; the entry of such a character is where its backslash is.
+pub fn cell_maps(line: &str) -> Vec<Vec<usize>> {
+    raw_line(line).cells.iter().map(|r| cell_map(&line[r.clone()], r.start)).collect()
+}
+
+/// [`cell_maps`] of one cell: `raw` is the text between its pipes, which starts at `base` in the line.
+fn cell_map(raw: &str, base: usize) -> Vec<usize> {
+    let chars: Vec<(usize, char)> = raw.char_indices().collect();
+    // the text as `cell_text` makes it before it is trimmed, and where each of its bytes comes from
+    let (mut text, mut from): (String, Vec<usize>) = (String::new(), Vec::new());
+    let put = |c: char, at: usize, text: &mut String, from: &mut Vec<usize>| {
+        text.push(c);
+        from.extend(std::iter::repeat_n(base + at, c.len_utf8()));
+    };
+    let mut i = 0;
+    while i < chars.len() {
+        let (at, c) = chars[i];
+        if c == '\\' && matches!(chars.get(i + 1), Some((_, '|' | '`'))) {
+            put(chars[i + 1].1, at, &mut text, &mut from);
+            i += 2;
+        } else if c == '`' {
+            let n = span_close(chars[i + 1..].iter().map(|(_, c)| *c)).map_or(1, |e| e + 2);
+            for (a, ch) in &chars[i..i + n] {
+                put(*ch, *a, &mut text, &mut from);
+            }
+            i += n;
+        } else {
+            put(c, at, &mut text, &mut from);
+            i += 1;
+        }
+    }
+    let lead = text.len() - text.trim_start().len();
+    let kept = text.trim().len();
+    // the end: where the byte after the text comes from, or the end of the cell
+    let end = from.get(lead + kept).copied().unwrap_or(base + raw.len());
+    let mut map: Vec<usize> = from[lead..lead + kept].to_vec();
+    map.push(end);
+    map
+}
+
 /// The alignments of a delimiter row (`|---|:---:|--:|`), or none when the line is not one.
 pub fn delimiter_row(line: &str) -> Option<Vec<Col>> {
     if !line.contains('|') {
@@ -547,7 +589,7 @@ impl Laid {
     }
 
     /// Where the galley of the cell is painted: the anchor that goes with the cell's alignment.
-    fn anchor(&self, origin: Pos2, row: usize, col: usize) -> Pos2 {
+    pub fn anchor(&self, origin: Pos2, row: usize, col: usize) -> Pos2 {
         let x = origin.x + self.widths[..col].iter().sum::<f32>();
         let y = origin.y + self.heights[..row].iter().sum::<f32>() + PAD_Y;
         let w = self.widths[col];
@@ -652,13 +694,25 @@ pub fn stored_widths(cols: &[f32], ncols: usize, avail: f32) -> Option<Vec<f32>>
 /// together when they do not fit, every column at least `MIN_COL`, a row never shorter than its
 /// text.
 pub fn layout(ctx: &egui::Context, table: &Table, sizes: &Sizes, base: f32, avail: f32, exists: &dyn Fn(&LinkSpan) -> bool) -> Laid {
+    layout_with(ctx, table, sizes, base, avail, exists, &|_, _, links| links)
+}
+
+/// The links of a cell with those a caller adds to them.
+pub trait MoreLinks: Fn(usize, usize, Vec<(LinkSpan, bool)>) -> Vec<(LinkSpan, bool)> {}
+impl<F: Fn(usize, usize, Vec<(LinkSpan, bool)>) -> Vec<(LinkSpan, bool)>> MoreLinks for F {}
+
+/// [`layout`] with `more`, which gets the links of the cell in row `r` (0 is the header) and column `c` and returns the ones to draw:
+/// the reading view adds the citations, references and hidden labels of the thesis syntax (EDIT-127, #667).
+pub fn layout_with(ctx: &egui::Context, table: &Table, sizes: &Sizes, base: f32, avail: f32, exists: &dyn Fn(&LinkSpan) -> bool, more: &dyn MoreLinks) -> Laid {
     let ncols = table.header.len();
     let mut jobs: Vec<Vec<(LayoutJob, Spans, Vec<crate::reader::MathAt>)>> = Vec::new();
     for (r, row) in std::iter::once(&table.header).chain(&table.rows).enumerate() {
         jobs.push(
             row.iter()
-                .map(|cell| {
+                .enumerate()
+                .map(|(c, cell)| {
                     let links: Vec<(LinkSpan, bool)> = markdown::find_links(cell).into_iter().map(|l| (l.clone(), exists(&l))).collect();
+                    let links = more(r, c, links);
                     cell_job(cell, &links, base, r == 0)
                 })
                 .collect(),
@@ -871,6 +925,28 @@ mod tests {
         let mut full = ctx.run_ui(egui::RawInput::default(), |ui| out = Some(layout(ui.ctx(), &t, &Sizes::default(), 15.0, width, &|_| true)));
         full.textures_delta.clear();
         out.unwrap()
+    }
+
+    // spec: EDIT-127
+    #[test]
+    fn edit_127_a_cell_map_gives_the_place_in_the_line_of_each_byte_of_the_shown_text_also_after_an_escaped_pipe() {
+        let line = "| a \\| [@k] | `x\\|y` | é \\`z |";
+        let maps = cell_maps(line);
+        let cells = split_cells(line);
+        assert_eq!(cells, ["a | [@k]", "`x\\|y`", "é `z"], "a pipe in a code span stays as it is written");
+        for (map, cell) in maps.iter().zip(&cells) {
+            assert_eq!(map.len(), cell.len() + 1, "{cell}");
+            assert!(map.windows(2).all(|w| w[0] <= w[1]), "{map:?}");
+        }
+        // `[@k]` is at 6..10 of the shown text and at 7..11 of the line: the escape took one byte
+        assert_eq!(&line[maps[0][4]..maps[0][8]], "[@k]", "{:?}", maps[0]);
+        assert_eq!((maps[0][4], maps[0][8]), (line.find("[@k]").unwrap(), line.find("[@k]").unwrap() + 4));
+        // the byte of the pipe that was escaped is where its backslash is; the end is the end of the text in the line
+        assert_eq!(maps[0][2], line.find("\\|").unwrap());
+        assert_eq!(*maps[0].last().unwrap(), line.find("[@k]").unwrap() + 4);
+        // a character of two bytes has two entries, and a cell of nothing has the one of its end
+        assert_eq!(maps[2][0], line.rfind("| é").unwrap() + 2);
+        assert_eq!(cell_maps("|  |").first().map(Vec::len), Some(1));
     }
 
     // spec: EDIT-024

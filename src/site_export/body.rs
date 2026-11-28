@@ -40,6 +40,8 @@ pub struct State {
     /// (page, note it links) between published notes: the backlinks and the graph (SITE-039, SITE-040)
     pub edges: BTreeSet<(PathBuf, PathBuf)>,
     anchors: HashMap<PathBuf, Vec<Anchor>>,
+    /// the language of the page converted (the words of a callout without a title, SITE-086)
+    pub lang: crate::thesis::Lang,
 }
 
 /// Where a vault file is copied to, below `static/`, and its URL (SITE-036 says `stable path`).
@@ -205,8 +207,12 @@ fn embed_parts(l: &LinkSpan) -> (String, Option<u32>) {
 }
 
 /// The text of a link to a note that is written (SITE-019): its alias, else the title of the note
-/// (with the heading it points to).
-fn page_text(l: &LinkSpan, title: &str) -> String {
+/// (with the heading it points to). A link written with an alias of the note (`by_alias`, LINK-024)
+/// shows the name as it was written, not the note's title.
+fn page_text(l: &LinkSpan, title: &str, by_alias: bool) -> String {
+    if by_alias && l.alias.is_none() {
+        return l.display();
+    }
     match (&l.alias, &l.heading) {
         (Some(a), _) => a.clone(),
         (None, Some(h)) if l.target.is_empty() => h.clone(),
@@ -240,7 +246,7 @@ fn render_link(env: &Env, st: &mut State, from: &Path, l: &LinkSpan, in_line: bo
                 st.edges.insert((from.to_path_buf(), note));
             }
             st.links += 1;
-            let text = if l.embed && !alt.is_empty() { alt } else { page_text(l, &title) };
+            let text = if l.embed && !alt.is_empty() { alt } else { page_text(l, &title, env.vault.is_alias_link(&l.target)) };
             format!("[{}]({dest})", label(&text))
         }
         Target::File { url, kind: Some(kind), .. } if l.embed => {
@@ -250,7 +256,12 @@ fn render_link(env: &Env, st: &mut State, from: &Path, l: &LinkSpan, in_line: bo
                 Kind::Video => Some("video"),
                 Kind::Pdf => Some("pdf"),
             };
-            let parts: Vec<String> = player.map(|p| format!("player={p}")).into_iter().chain(width.map(|w| format!("width={w}"))).collect();
+            // a height and, for a PDF, a page (SITE-087); a sound has no height
+            let ask = l.embed_ask();
+            // (a picture or a video has one only with a width, `|300x200`; a PDF also by `#height=400`)
+            let height = ask.height.filter(|_| kind == Kind::Pdf || (kind != Kind::Audio && width.is_some())).map(|h| h as u32);
+            let page = ask.page.filter(|_| kind == Kind::Pdf);
+            let parts: Vec<String> = player.map(|p| format!("player={p}")).into_iter().chain(width.map(|w| format!("width={w}"))).chain(height.map(|h| format!("height={h}"))).chain(page.map(|p| format!("page={p}"))).collect();
             embed(&alt, &url, &parts)
         }
         Target::Formula { url, svg } => {
@@ -304,7 +315,7 @@ pub fn flatten_links(env: &Env, from: &Path, value: &str) -> String {
         let published = env.vault.resolve(&l.target, Some(from)).filter(|r| env.layout.notes.contains_key(r));
         let text = match (&published, &l.alias) {
             (_, Some(a)) => a.clone(),
-            (Some(r), None) => page_text(&l, env.titles.get(r).map_or("", String::as_str)),
+            (Some(r), None) => page_text(&l, env.titles.get(r).map_or("", String::as_str), env.vault.is_alias_link(&l.target)),
             (None, None) => String::new(),
         };
         out.replace_range(l.range.clone(), &text);
@@ -364,6 +375,8 @@ fn neutralize_shortcodes(text: &str) -> String {
 
 /// The Markdown Hugo builds for the text `body` of the note `from` (without its front matter).
 pub fn convert(env: &Env, st: &mut State, from: &Path, body: &str) -> String {
+    let expanded = super::callout::expand(body, st.lang);
+    let body = expanded.as_str();
     let math = markdown::find_math(body);
     let lines = markdown::lines_with_offsets(body);
     let mut edits: Vec<(Range<usize>, String)> = Vec::new();

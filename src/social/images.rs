@@ -55,7 +55,7 @@ fn cached(dir: &Path, url: &str) -> Option<PathBuf> {
 }
 
 /// Fetch one address into the cache folder (blocking).
-fn fetch(dir: &Path, url: &str) -> Result<PathBuf, String> {
+pub(crate) fn fetch(dir: &Path, url: &str) -> Result<PathBuf, String> {
     if let Some(p) = cached(dir, url) {
         return Ok(p);
     }

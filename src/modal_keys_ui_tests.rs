@@ -107,3 +107,25 @@ fn key_038_the_check_covers_every_modal_dialog() {
     w.app.modal = None;
     assert!(!w.app.shortcuts_blocked());
 }
+
+// spec: EDIT-140
+#[test]
+fn edit_140_ctrl_f_ctrl_h_and_f3_do_nothing_under_a_modal_dialog() {
+    let mut w = W::new("find-keys");
+    w.hl.frames(&mut w.app, 3);
+    w.app.modal = Some(Modal::DataUsage);
+    w.hl.frames(&mut w.app, 3);
+    for (key, mods) in [(Key::F, CTRL), (Key::H, CTRL), (Key::F3, Modifiers::NONE), (Key::F3, Modifiers::SHIFT)] {
+        w.press(key, mods);
+        let editor = &w.app.tabbar.tabs[w.app.tabbar.active].editor;
+        assert!(!editor.find.open && !editor.find.replace_open, "{key:?} opened the bar under a dialog");
+    }
+    // the dialog is still there, and after it closes Ctrl+F works
+    assert!(matches!(w.app.modal, Some(Modal::DataUsage)));
+    w.press(Key::Escape, Modifiers::NONE);
+    assert!(w.app.modal.is_none());
+    w.app.focus_editor();
+    w.hl.frames(&mut w.app, 3);
+    w.press(Key::F, CTRL);
+    assert!(w.app.tabbar.tabs[w.app.tabbar.active].editor.find.open);
+}

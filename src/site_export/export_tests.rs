@@ -401,6 +401,15 @@ fn site_019_a_resolved_link_is_a_standard_markdown_link_with_the_alias_or_the_ti
     assert!(b.contains("[Plan](/261117-plan/) [go](/261117-plan/) [A better title](/titled/) [Möller & Söhne](/m%C3%B6ller-s%C3%B6hne/)"), "{b}");
 }
 
+// spec: LINK-024
+#[test]
+fn link_024_an_alias_link_shows_the_alias_in_the_site() {
+    let f = Fixture::with("l023", "\"all_notes\": true", &[("Start.md", "[[Roadmap]] [[roadmap#Goals]] [[Roadmap|go]] [[261117_Plan]]\n"), ("261117_Plan.md", "---\naliases: Roadmap, Q4\n---\n## Goals\n")]);
+    let e = f.export();
+    let b = body(&page(&e, "start.md"));
+    assert!(b.contains("[Roadmap](/261117-plan/) [roadmap > Goals](/261117-plan/#goals) [go](/261117-plan/) [Plan](/261117-plan/)"), "{b}");
+}
+
 // spec: SITE-020
 #[test]
 fn site_020_a_heading_link_points_to_the_anchor_hugo_makes() {
@@ -500,6 +509,17 @@ fn site_028_only_what_shale_reads_as_math_is_math_and_a_lone_dollar_is_text() {
     assert!(b.contains("```\n$code$ $\n```"), "code is as written: {b}");
 }
 
+// spec: EDIT-189
+#[test]
+fn edit_189_the_site_export_leaves_everything_in_a_long_fence_alone() {
+    let note = "````md\n```\n$a$ and %%KEPT%% and \\$b\n```\n%%KEPTTOO%%\n````\n\nOutside %%GONE%% text $c$\n";
+    let f = Fixture::with("e189", "\"all_notes\": true", &[("N.md", note)]);
+    let e = f.export();
+    let b = body(&page(&e, "n.md"));
+    assert!(b.contains("````md\n```\n$a$ and %%KEPT%% and \\$b\n```\n%%KEPTTOO%%\n````"), "the long fence is as written: {b}");
+    assert!(!b.contains("GONE") && b.contains("Outside") && b.contains("text $c$"), "after the long fence the text is read again: {b}");
+}
+
 // spec: SITE-070
 #[test]
 fn site_070_text_hugo_would_read_as_a_shortcode_is_kept_as_text() {
@@ -517,7 +537,7 @@ fn site_033_a_picture_embed_shows_its_picture_with_its_width_and_alias() {
     f.bytes("img/y.png", b"png");
     let e = f.export();
     let b = body(&page(&e, "n.md"));
-    assert!(b.starts_with("![](/media/files/x.png) ![](/media/files/x.png \"shale:width=300\") ![Sea at dusk](/media/files/x.png \"shale:width=450\") ![Only alt](/media/files/x.png) ![](/media/files/x.png) ![Alt text](/media/files/img/y.png) ![](/media/files/x.png \"shale:width=300\")"), "{b}");
+    assert!(b.starts_with("![](/media/files/x.png) ![](/media/files/x.png \"shale:width=300\") ![Sea at dusk](/media/files/x.png \"shale:width=450\") ![Only alt](/media/files/x.png) ![](/media/files/x.png) ![Alt text](/media/files/img/y.png) ![](/media/files/x.png \"shale:width=300;height=200\")"), "{b}");
     assert_eq!(e.media, ["static/media/files/img/y.png", "static/media/files/x.png"]);
     assert!(matches!(&e.files.iter().find(|f| f.path == "static/media/files/x.png").unwrap().content, Content::Copy(p) if p.ends_with("x.png")));
 }
@@ -566,6 +586,36 @@ fn site_083_a_carousel_is_every_image_in_order_with_its_caption() {
     assert_eq!(e.media, ["static/media/files/img/z.png", "static/media/files/x.png", "static/media/files/y.png"]);
 }
 
+// spec: SITE-086
+#[test]
+fn site_086_a_callout_is_the_html_of_obsidian_publish_with_its_body_as_markdown_and_a_fold_is_a_details() {
+    let text = "---\nlanguage: de\n---\nBefore\n\n> [!TLDR] My *title*\n> Body with **bold** and a list:\n> - one\n>\n> > [!warning]-\n> > folded **inner**\n\n> [!info]+ Open one\n\nAfter\n";
+    let f = Fixture::with("s086", "\"all_notes\": true", &[("N.md", text)]);
+    let e = f.export();
+    let b = body(&page(&e, "n.md"));
+    assert!(b.contains("<div class=\"callout\" data-callout=\"tldr\">\n<div class=\"callout-title\"><div class=\"callout-icon\"><svg"), "{b}");
+    assert!(b.contains("<div class=\"callout-title-inner\">My *title*</div>"), "the title as written, escaped: {b}");
+    assert!(
+        b.contains("<div class=\"callout-content\">\n\nBody with **bold** and a list:\n- one\n\n<details class=\"callout\" data-callout=\"warning\" data-callout-fold=\"-\">\n"),
+        "the body stays Markdown between blank lines, with the inner callout: {b}"
+    );
+    assert!(b.contains("<div class=\"callout-title-inner\">Warnung</div>"), "no title is the name of the type in the language of the note: {b}");
+    assert!(b.contains("<details class=\"callout\" data-callout=\"info\" data-callout-fold=\"+\" open>\n<summary class=\"callout-title\">") && b.contains("Open one</div></summary>"), "{b}");
+    assert!(b.contains("</details>") && !b.contains("[!") && b.trim_end().ends_with("After"), "{b}");
+    let css = super::theme::files("Site", None).into_iter().find(|(p, _)| p.ends_with("shale-site.css")).map(|(_, t)| t).unwrap_or_default();
+    assert!(css.contains("data-callout=\"tldr\"") && css.contains("--callout-bar") && css.contains("prefers-color-scheme: dark"), "the default stylesheet colours each type and word");
+}
+
+// spec: LINK-019
+#[test]
+fn link_019_a_page_has_the_text_of_the_notes_it_embeds_and_not_the_embed_line() {
+    let f = Fixture::with("l019", "\"all_notes\": true", &[("N.md", "Intro\n\n![[Other#Part B]]\n\nTarget ^tp\n"), ("Other.md", "# Top\n\n## Part B\nbeta **bold**\n")]);
+    let e = f.export();
+    let b = body(&page(&e, "n.md"));
+    assert!(b.contains("## Part B\nbeta **bold**") && !b.contains("![[") && b.contains("Intro"), "{b}");
+    assert!(b.contains("<a id=\"") && b.find("beta").unwrap() < b.find("<a id=\"").unwrap(), "the block anchor stands after the embedded lines: {b}");
+}
+
 // spec: SITE-035, SITE-034
 #[test]
 fn site_035_audio_video_and_pdf_embeds_show_a_player_and_a_link_is_a_link() {
@@ -582,6 +632,33 @@ fn site_035_audio_video_and_pdf_embeds_show_a_player_and_a_link_is_a_link() {
     );
     assert_eq!(e.media, ["static/media/files/clip.mp4", "static/media/files/data.csv", "static/media/files/doc.pdf", "static/media/files/song.mp3"], "only the files a note names are written (SITE-006), once each");
     assert_eq!(e.links, 3, "a player is not a link");
+}
+
+// spec: SITE-087
+#[test]
+fn site_087_an_embed_keeps_its_height_and_a_pdf_its_page() {
+    let f = Fixture::with(
+        "s087",
+        "\"all_notes\": true",
+        &[("N.md", "![[x.png|300x200]] ![[x.png|Sea|300X150]] ![[x.png#height=90]] ![[clip.mp4|320x180]] ![[song.mp3|300x50]] ![[doc.pdf#page=3]] ![[doc.pdf#height=400]] ![[doc.pdf#height=400&page=2|500]] ![[doc.pdf#page=0]]\n")],
+    );
+    for n in ["x.png", "clip.mp4", "song.mp3", "doc.pdf"] {
+        f.bytes(n, b"data");
+    }
+    let e = f.export();
+    let b = body(&page(&e, "n.md"));
+    let want = [
+        "![](/media/files/x.png \"shale:width=300;height=200\")",
+        "![Sea](/media/files/x.png \"shale:width=300;height=150\")",
+        "![](/media/files/x.png)",
+        "![](/media/files/clip.mp4 \"shale:player=video;width=320;height=180\")",
+        "![](/media/files/song.mp3 \"shale:player=audio;width=300\")",
+        "![](/media/files/doc.pdf \"shale:player=pdf;page=3\")",
+        "![](/media/files/doc.pdf \"shale:player=pdf;height=400\")",
+        "![](/media/files/doc.pdf \"shale:player=pdf;width=500;height=400;page=2\")",
+        "![](/media/files/doc.pdf \"shale:player=pdf\")",
+    ];
+    assert_eq!(b.trim(), want.join(" "), "a picture and a video: the height only with a width; a PDF: its page and height; a sound has none; a page of 0 is no page");
 }
 
 // spec: SITE-036
@@ -614,6 +691,26 @@ fn site_036_off_vault_media_are_copied_when_they_resolve_here_and_a_placeholder_
     // the same links on another device with the same library name give the same paths
     let other = f.export_with(&[Library { name: "media".into(), path: lib.clone() }]);
     assert_eq!(e.media, other.media);
+}
+
+// spec: EDIT-186
+#[test]
+fn edit_186_a_web_image_is_published_with_the_site_when_the_setting_is_on_and_stays_a_link_when_it_fails_or_is_off() {
+    let (hit, miss) = ("https://example.invalid/hit.png", "https://example.invalid/miss.png");
+    let note = format!("![Sea]({hit})\n\n![Gone]({miss})\n");
+    let f = Fixture::with("e186", "\"all_notes\": true, \"web_images\": true", &[("N.md", &note)]);
+    let cache = f.root.join("web-cache");
+    crate::web_images::testing::set_job_dir(&cache);
+    crate::web_images::testing::cache_picture(&cache, hit);
+    let e = f.export();
+    let b = body(&page(&e, "n.md"));
+    assert!(e.media.iter().any(|m| m.starts_with("static/media/outside/") && m.ends_with(".png")), "the picture is published with the site: {:?}", e.media);
+    assert!(b.contains(&format!("[Gone]({miss})")) && !b.contains("![Gone]"), "the failed image is its link: {b}");
+    assert!(!everything(&e).contains(cache.to_str().unwrap()), "no path of this computer is written");
+    assert_eq!(e.warnings.iter().filter(|w| w.contains(miss)).count(), 1, "{:?}", e.warnings);
+    // off (the default): nothing is fetched, the images stay as they were
+    let off = Fixture::with("e186-off", "\"all_notes\": true", &[("N.md", &note)]).export();
+    assert!(off.media.is_empty() && !off.warnings.iter().any(|w| w.contains("could not be included")), "{:?} {:?}", off.media, off.warnings);
 }
 
 // spec: SITE-038
@@ -732,4 +829,18 @@ fn site_085_a_comment_is_in_no_file_of_the_site_but_a_percent_sign_in_code_is() 
     for kept in ["Visible", "kept", "`%%CODESPAN%%`", "%%CODEFENCE%%", "Tail %% UNCLOSED"] {
         assert!(b.contains(kept), "{kept} is not in the page: {b}");
     }
+}
+
+// spec: LINK-009
+#[test]
+fn link_009_a_block_with_an_id_gets_an_anchor_and_a_link_to_it_goes_there() {
+    let f = Fixture::with("l009", "\"all_notes\": true", &[("A.md", "Claim text ^abc12\n\n- item ^it1\n- other\n\nSee [[B#^xyz|there]] and [[#^abc12]] and [[#^none]].\n"), ("B.md", "Other ^xyz\n")]);
+    let e = f.export();
+    let a = body(&page(&e, "a.md"));
+    assert!(a.contains("Claim text <a id=\"blk-abc12\"></a>"), "{a}");
+    assert!(a.contains("- item <a id=\"blk-it1\"></a>"), "{a}");
+    assert!(!a.contains("text ^abc12") && !a.contains("item ^it1"), "the markers are not in the page: {a}");
+    assert!(a.contains("#blk-xyz)") && a.contains("#blk-abc12)"), "{a}");
+    assert!(!a.contains("blk-none"), "a block that is not there is a link to the page: {a}");
+    assert!(body(&page(&e, "b.md")).contains("Other <a id=\"blk-xyz\"></a>"));
 }

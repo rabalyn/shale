@@ -265,6 +265,11 @@ pub fn clipboard_image() -> Option<eframe::egui::ColorImage> {
     Some(eframe::egui::ColorImage::from_rgba_unmultiplied([img.width, img.height], &img.bytes))
 }
 
+/// The web page (`text/html`) on the system clipboard, if there is one (CLIP-056).
+pub fn clipboard_html() -> Option<String> {
+    arboard::Clipboard::new().ok()?.get().html().ok()
+}
+
 /// Saves a pasted picture as PNG in the media folder; returns the link to insert.
 pub fn paste_image_to_link(vault_root: &Path, img: &eframe::egui::ColorImage, date: (i32, u32, u32)) -> Result<String, String> {
     let png = png_bytes(img)?;
@@ -319,6 +324,10 @@ pub fn media_query(text: &str, cursor_byte: usize) -> Option<(usize, String)> {
     let line_start = text[..cursor_byte].rfind('\n').map(|p| p + 1).unwrap_or(0);
     let before = &text[line_start..cursor_byte];
     let open = before.rfind("[!")?;
+    // in a quote, `[!` starts a callout, and the list of its types opens (EDIT-169)
+    if crate::insert_assist::callout_query(text, cursor_byte).is_some() {
+        return None;
+    }
     // `![` image syntax is not a trigger, only `[!`
     let typed = &before[open + 2..];
     if typed.contains(']') || typed.contains('[') || typed.chars().count() > 300 {

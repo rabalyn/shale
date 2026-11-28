@@ -25,14 +25,16 @@ struct W {
 }
 
 impl W {
-    /// A window on the sample vault with the notes Welcome and Ideas open as tabs of one pane.
+    /// A window on the user guide with the notes Start here and Notes and links open as tabs of one pane.
     fn new(tag: &str) -> W {
         let dir = test_dir::TestDir::new(&format!("panes-{tag}"));
-        crate::vault::write_sample_vault(&dir).unwrap();
+        crate::userguide::write_demo_vault(&dir).unwrap();
         let mut app = ShaleApp::build(Options { screenshot: None, vault: Some(dir.to_path_buf()), view: None, keys: None }, false);
+        // the window opens the first note of the vault; these tests start on the start note of the guide
+        app.open(Path::new("Start here.md"), false);
         // these tests drive the Linux/Windows defaults; macOS has other keys for six actions (KEY-019)
         app.keymap = crate::keys::Keymap::from_overrides_for(&app.cfg.keybindings, false);
-        app.open(Path::new("Ideas.md"), true);
+        app.open(Path::new("Notes and links.md"), true);
         let mut w = W { app, hl: Headless::new(), dir };
         w.frames(4);
         w.app.tabbar.active = 0;
@@ -84,11 +86,11 @@ fn splitting_opens_the_view_in_a_new_pane_right_of_the_focused_one_and_focuses_i
     let mut w = W::new("split");
     assert_eq!(w.app.panes.len(), 1);
     assert!(w.app.tabbar.tab_marks.focus_line.is_none(), "one pane needs no marker");
-    w.split("Daily log.md");
+    w.split("Tasks.md");
     assert_eq!((w.app.panes.len(), w.app.panes.focused), (2, 1));
-    assert_eq!(w.names(0), strs(&["Welcome", "Ideas"]), "the first pane keeps its tabs");
-    assert_eq!(w.names(1), strs(&["Daily log"]));
-    assert_eq!(w.app.current_tab().unwrap().view, View::Note("Daily log.md".into()), "the accessor is the focused pane's open tab");
+    assert_eq!(w.names(0), strs(&["Start here", "Notes and links"]), "the first pane keeps its tabs");
+    assert_eq!(w.names(1), strs(&["Tasks"]));
+    assert_eq!(w.app.current_tab().unwrap().view, View::Note("Tasks.md".into()), "the accessor is the focused pane's open tab");
     // side by side with equal width and a border between
     let (a, b) = (w.app.panes.rects[0], w.app.panes.rects[1]);
     assert!(a.max.x < b.min.x && (a.width() - b.width()).abs() < 1.0 && a.min.y == b.min.y, "{a:?} {b:?}");
@@ -104,8 +106,8 @@ fn splitting_opens_the_view_in_a_new_pane_right_of_the_focused_one_and_focuses_i
     assert_eq!(ids.len(), n);
     // a split to the right of the first pane lands between the two
     w.app.focus_pane(0);
-    w.split("Ideas.md");
-    assert_eq!((w.names(0), w.names(1), w.names(2)), (strs(&["Welcome", "Ideas"]), strs(&["Ideas"]), strs(&["Daily log"])));
+    w.split("Notes and links.md");
+    assert_eq!((w.names(0), w.names(1), w.names(2)), (strs(&["Start here", "Notes and links"]), strs(&["Notes and links"]), strs(&["Tasks"])));
     assert_eq!(w.app.panes.focused, 1);
 }
 
@@ -115,7 +117,7 @@ fn the_split_key_opens_the_current_tab_in_a_new_pane_and_the_tab_menu_has_the_en
     let mut w = W::new("splitkey");
     w.key(Key::Backslash, CTRL);
     assert_eq!((w.app.panes.len(), w.app.panes.focused), (2, 1));
-    assert_eq!(w.names(1), strs(&["Welcome"]), "the open tab of the pane is shown in the new one too");
+    assert_eq!(w.names(1), strs(&["Start here"]), "the open tab of the pane is shown in the new one too");
     // the tab menu of the first pane
     let p = w.tab_center(0, 1);
     w.click(p, PointerButton::Secondary);
@@ -123,7 +125,7 @@ fn the_split_key_opens_the_current_tab_in_a_new_pane_and_the_tab_menu_has_the_en
     let entry = w.app.tabbar.tab_marks.menu_split.expect("the tab menu has Open in split right");
     w.click(entry.center(), PointerButton::Primary);
     assert_eq!(w.app.panes.len(), 3);
-    assert_eq!(w.names(1), strs(&["Ideas"]), "it opens right of the pane of the tab");
+    assert_eq!(w.names(1), strs(&["Notes and links"]), "it opens right of the pane of the tab");
     assert_eq!(w.app.panes.focused, 1);
     // a pane that was empty before does not stay empty when the file is gone
     w.app.open_in_split_right(View::Note("Gone.md".into()));
@@ -135,7 +137,7 @@ fn the_split_key_opens_the_current_tab_in_a_new_pane_and_the_tab_menu_has_the_en
 #[test]
 fn a_press_in_a_pane_focuses_it_and_global_actions_work_on_the_focused_pane() {
     let mut w = W::new("focus");
-    w.split("Daily log.md");
+    w.split("Tasks.md");
     // click the second tab of the first pane
     let p = w.tab_center(0, 1);
     w.click(p, PointerButton::Primary);
@@ -144,21 +146,21 @@ fn a_press_in_a_pane_focuses_it_and_global_actions_work_on_the_focused_pane() {
     assert!(w.app.pane_bar(1).tab_marks.focus_line.is_none());
     assert_eq!(w.app.tabbar.active, 1);
     // a note opened now lands in the first pane, as a new tab there
-    w.app.open(Path::new("Projects/Garden plan.md"), true);
-    assert_eq!((w.names(0), w.names(1)), (strs(&["Welcome", "Ideas", "Garden plan"]), strs(&["Daily log"])));
+    w.app.open(Path::new("Thesis sample/Abstract.md"), true);
+    assert_eq!((w.names(0), w.names(1)), (strs(&["Start here", "Notes and links", "Abstract"]), strs(&["Tasks"])));
     // a click into the content of the second pane focuses it; opening a link there replaces its tab
     let content = w.app.panes.rects[1].center() + eframe::egui::vec2(0.0, 150.0);
     w.click(content, PointerButton::Primary);
     assert_eq!(w.app.panes.focused, 1);
-    w.app.open(Path::new("Welcome.md"), false);
-    assert_eq!((w.names(0), w.names(1)), (strs(&["Welcome", "Ideas", "Garden plan"]), strs(&["Welcome"])));
+    w.app.open(Path::new("Start here.md"), false);
+    assert_eq!((w.names(0), w.names(1)), (strs(&["Start here", "Notes and links", "Abstract"]), strs(&["Start here"])));
     // previous / next tab and back act on the focused pane only
-    w.app.open(Path::new("Ideas.md"), false);
+    w.app.open(Path::new("Notes and links.md"), false);
     w.app.go_back();
-    assert_eq!(w.names(1), strs(&["Welcome"]), "back in the second pane");
-    assert_eq!(w.names(0), strs(&["Welcome", "Ideas", "Garden plan"]));
+    assert_eq!(w.names(1), strs(&["Start here"]), "back in the second pane");
+    assert_eq!(w.names(0), strs(&["Start here", "Notes and links", "Abstract"]));
     w.app.step_tab(1);
-    assert_eq!(w.names(1), strs(&["Welcome"]), "one tab: nowhere to go");
+    assert_eq!(w.names(1), strs(&["Start here"]), "one tab: nowhere to go");
     w.app.focus_pane(0);
     w.app.step_tab(1);
     assert_eq!(w.app.tabbar.active, 0, "wraps around in the first pane");
@@ -169,8 +171,8 @@ fn a_press_in_a_pane_focuses_it_and_global_actions_work_on_the_focused_pane() {
 #[test]
 fn the_keys_move_the_focus_between_the_panes_and_close_one() {
     let mut w = W::new("keys");
-    w.split("Daily log.md");
-    w.split("Ideas.md");
+    w.split("Tasks.md");
+    w.split("Notes and links.md");
     assert_eq!((w.app.panes.len(), w.app.panes.focused), (3, 2));
     let (prev, next) = (Modifiers::SHIFT, Modifiers::NONE);
     w.key(Key::F6, prev);
@@ -191,25 +193,25 @@ fn the_keys_move_the_focus_between_the_panes_and_close_one() {
     w.app.focus_pane(1);
     w.key(Key::W, CTRL_SHIFT);
     assert_eq!((w.app.panes.len(), w.app.panes.focused), (2, 0));
-    assert_eq!((w.names(0), w.names(1)), (strs(&["Welcome", "Ideas"]), strs(&["Ideas"])));
+    assert_eq!((w.names(0), w.names(1)), (strs(&["Start here", "Notes and links"]), strs(&["Notes and links"])));
     // the last pane stays
     w.app.close_pane(0);
     w.app.close_pane(0);
     assert_eq!(w.app.panes.len(), 1);
-    assert_eq!(w.names(0), strs(&["Ideas"]));
+    assert_eq!(w.names(0), strs(&["Notes and links"]));
 }
 
 // spec: NAV-035
 #[test]
 fn closing_the_last_tab_of_a_pane_removes_the_pane_and_the_last_pane_stays() {
     let mut w = W::new("close");
-    w.split("Daily log.md");
-    w.split("Ideas.md");
+    w.split("Tasks.md");
+    w.split("Notes and links.md");
     // the second pane (focus there) loses its only tab with Ctrl+W
     w.app.focus_pane(1);
     w.key(Key::W, CTRL);
     assert_eq!((w.app.panes.len(), w.app.panes.focused), (2, 0), "the focus moves to the left neighbour");
-    assert_eq!((w.names(0), w.names(1)), (strs(&["Welcome", "Ideas"]), strs(&["Ideas"])));
+    assert_eq!((w.names(0), w.names(1)), (strs(&["Start here", "Notes and links"]), strs(&["Notes and links"])));
     // the x of the tab in the right pane; the focus goes to the left one, which is the last neighbour
     let x = w.app.pane_bar(1).tab_rects[0].1.center();
     w.click(x, PointerButton::Primary);
@@ -223,18 +225,18 @@ fn closing_the_last_tab_of_a_pane_removes_the_pane_and_the_last_pane_stays() {
     assert!(w.app.tabbar.tabs.is_empty());
     // closing the first of two panes focuses the one that was right of it
     w.app.show_view(View::Tasks, false);
-    w.split("Welcome.md");
+    w.split("Start here.md");
     w.app.focus_pane(0);
     w.key(Key::W, CTRL);
     assert_eq!((w.app.panes.len(), w.app.panes.focused), (1, 0));
-    assert_eq!(w.names(0), strs(&["Welcome"]));
+    assert_eq!(w.names(0), strs(&["Start here"]));
 }
 
 // spec: NAV-034
 #[test]
 fn the_border_between_panes_drags_and_stops_at_the_minimum_width() {
     let mut w = W::new("border");
-    w.split("Daily log.md");
+    w.split("Tasks.md");
     let before = w.pane_widths();
     let border = w.app.panes.borders[0];
     let grip = border.center();
@@ -260,7 +262,7 @@ fn the_border_between_panes_drags_and_stops_at_the_minimum_width() {
 #[test]
 fn a_narrow_window_shares_the_width_equally_when_the_minimum_does_not_fit() {
     let mut w = W::new("narrow");
-    for n in ["Daily log.md", "Ideas.md", "Welcome.md", "Daily log.md", "Ideas.md", "Welcome.md"] {
+    for n in ["Tasks.md", "Notes and links.md", "Start here.md", "Tasks.md", "Notes and links.md", "Start here.md"] {
         w.split(n);
     }
     assert_eq!(w.app.panes.len(), 7);
@@ -272,13 +274,13 @@ fn a_narrow_window_shares_the_width_equally_when_the_minimum_does_not_fit() {
 #[test]
 fn renaming_and_trashing_a_file_follows_the_tabs_of_all_panes() {
     let mut w = W::new("rename");
-    w.split("Ideas.md");
-    w.app.rename(Path::new("Ideas.md"), "Thoughts").unwrap();
+    w.split("Notes and links.md");
+    w.app.rename(Path::new("Notes and links.md"), "Thoughts").unwrap();
     w.frames(2);
-    assert_eq!((w.names(0), w.names(1)), (strs(&["Welcome", "Thoughts"]), strs(&["Thoughts"])));
+    assert_eq!((w.names(0), w.names(1)), (strs(&["Start here", "Thoughts"]), strs(&["Thoughts"])));
     w.app.trash(Path::new("Thoughts.md"));
     w.frames(2);
-    assert_eq!((w.names(0), w.names(1)), (strs(&["Welcome", "(empty)"]), strs(&["(empty)"])));
+    assert_eq!((w.names(0), w.names(1)), (strs(&["Start here", "(empty)"]), strs(&["(empty)"])));
 }
 
 fn reopen(w: &W) -> ShaleApp {
@@ -291,8 +293,8 @@ fn reopen(w: &W) -> ShaleApp {
 #[test]
 fn panes_with_their_tabs_open_tab_focus_and_widths_come_back() {
     let mut w = W::new("persist");
-    w.split("Daily log.md");
-    w.app.open(Path::new("Projects/Garden plan.md"), true);
+    w.split("Tasks.md");
+    w.app.open(Path::new("Thesis sample/Abstract.md"), true);
     w.app.step_tab(-1);
     w.frames(2);
     let weights = vec![0.3, 0.7];
@@ -308,8 +310,8 @@ fn panes_with_their_tabs_open_tab_focus_and_widths_come_back() {
     let again = reopen(&w);
     assert_eq!(again.panes.len(), 2);
     let names = |a: &ShaleApp, i: usize| a.pane_bar(i).tabs.iter().map(|t| t.view.clone()).collect::<Vec<_>>();
-    assert_eq!(names(&again, 0), vec![View::Note("Welcome.md".into()), View::Note("Ideas.md".into())]);
-    assert_eq!(names(&again, 1), vec![View::Note("Daily log.md".into()), View::Note("Projects/Garden plan.md".into())]);
+    assert_eq!(names(&again, 0), vec![View::Note("Start here.md".into()), View::Note("Notes and links.md".into())]);
+    assert_eq!(names(&again, 1), vec![View::Note("Tasks.md".into()), View::Note("Thesis sample/Abstract.md".into())]);
     assert_eq!((again.pane_bar(0).active, again.pane_bar(1).active), (1, 0), "the open tab of each pane");
     assert_eq!(again.panes.focused, 0);
     let sum: f32 = again.panes.weights.iter().sum();
@@ -365,9 +367,9 @@ fn ordered((a, b): (usize, usize)) -> (usize, usize) {
 #[test]
 fn the_selection_and_scroll_of_notes_in_both_panes_and_the_reading_view_come_back() {
     let mut w = W::new("place");
-    w.split("Daily log.md");
-    w.long_notes(&["Welcome.md", "Daily log.md", "Ideas.md"]);
-    // pane 0: Welcome with a selection and scrolled, Ideas (not the open tab) with a cursor; pane 1: Daily log
+    w.split("Tasks.md");
+    w.long_notes(&["Start here.md", "Tasks.md", "Notes and links.md"]);
+    // pane 0: Start here with a selection and scrolled, Notes and links (not the open tab) with a cursor; pane 1: Tasks
     w.select_in(0, 10, 25);
     w.scroll_pane(0, 300.0);
     w.app.tabbar.active = 1;
@@ -417,7 +419,7 @@ fn the_selection_and_scroll_of_notes_in_both_panes_and_the_reading_view_come_bac
 fn every_kind_of_tab_comes_back_in_its_pane_with_its_pin_and_place() {
     use crate::calendar::ui::Mode;
     let mut w = W::new("views");
-    // pane 0: Welcome, Ideas, Mail (pinned), Calendar, Tasks (open); an empty tab is not saved
+    // pane 0: Start here, Notes and links, Mail (pinned), Calendar, Tasks (open); an empty tab is not saved
     w.app.show_view(View::Mail, true);
     w.app.show_view(View::Calendar, true);
     w.app.show_view(View::Tasks, true);
@@ -428,8 +430,8 @@ fn every_kind_of_tab_comes_back_in_its_pane_with_its_pin_and_place() {
     w.app.cal.main.anchor = 20_500;
     w.app.tasks.query = "#home".into();
     w.app.tasks.only_due = true;
-    // pane 1: Daily log, Graph (open), Settings file
-    w.split("Daily log.md");
+    // pane 1: Tasks, Graph (open), Settings file
+    w.split("Tasks.md");
     w.app.show_view(View::SettingsFile, true);
     w.app.show_view(View::Graph, true);
     w.app.graphs.global.show_orphans = false;
@@ -483,11 +485,11 @@ fn every_kind_of_tab_comes_back_in_its_pane_with_its_pin_and_place() {
 #[test]
 fn a_selection_behind_the_end_of_a_note_that_shrank_on_disk_is_kept_inside_it() {
     let mut w = W::new("shrunk");
-    w.long_notes(&["Welcome.md"]);
+    w.long_notes(&["Start here.md"]);
     w.select_in(0, 200, 300);
     w.app.save_config();
     w.app.vdata.save().unwrap();
-    crate::fsutil::write_atomic(&w.dir.join("Welcome.md"), "short \u{e4}\u{f6}\u{fc}\n".as_bytes()).unwrap();
+    crate::fsutil::write_atomic(&w.dir.join("Start here.md"), "short \u{e4}\u{f6}\u{fc}\n".as_bytes()).unwrap();
     let mut again = reopen(&w);
     let mut hl = Headless::new();
     hl.frames(&mut again, 4);
@@ -500,7 +502,7 @@ fn a_selection_behind_the_end_of_a_note_that_shrank_on_disk_is_kept_inside_it() 
 fn the_state_is_written_every_few_seconds_only_when_it_changed_and_not_at_every_frame() {
     let _cfg = crate::config::testing::TestConfig::new("tick");
     let mut w = W::new("tick");
-    w.long_notes(&["Welcome.md"]);
+    w.long_notes(&["Start here.md"]);
     let path = crate::vault_state::VaultData::state_path(&w.dir);
     // (only the state is written here, never the global config: that is what `save_config` does too)
     w.app.persist_config = true;
@@ -525,19 +527,19 @@ fn the_state_is_written_every_few_seconds_only_when_it_changed_and_not_at_every_
 fn a_state_file_with_a_flat_tab_list_loads_as_one_pane_and_gone_panes_are_skipped() {
     let mut w = W::new("old");
     w.app.vdata.state.panes.clear();
-    w.app.vdata.state.tabs = vec![crate::vault_state::SavedTab { file: Some("Ideas.md".into()), ..Default::default() }, crate::vault_state::SavedTab { file: Some("Welcome.md".into()), ..Default::default() }];
+    w.app.vdata.state.tabs = vec![crate::vault_state::SavedTab { file: Some("Notes and links.md".into()), ..Default::default() }, crate::vault_state::SavedTab { file: Some("Start here.md".into()), ..Default::default() }];
     w.app.vdata.save().unwrap();
     let again = reopen(&w);
     assert_eq!(again.panes.len(), 1);
-    assert_eq!(again.tabbar.tabs.iter().map(|t| t.view.clone()).collect::<Vec<_>>(), vec![View::Note("Ideas.md".into()), View::Note("Welcome.md".into())]);
+    assert_eq!(again.tabbar.tabs.iter().map(|t| t.view.clone()).collect::<Vec<_>>(), vec![View::Note("Notes and links.md".into()), View::Note("Start here.md".into())]);
     assert_eq!(again.tabbar.active, 1, "the last tab is the open one, as before panes");
     // a second pane whose files are all gone does not come back; a bad weight falls back to equal
     let mut w = W::new("gone");
     let tab = |f: &str| crate::vault_state::SavedTab { file: Some(f.into()), ..Default::default() };
     w.app.vdata.state.panes = vec![
-        crate::vault_state::SavedPane { tabs: vec![tab("Ideas.md")], ..Default::default() },
+        crate::vault_state::SavedPane { tabs: vec![tab("Notes and links.md")], ..Default::default() },
         crate::vault_state::SavedPane { tabs: vec![tab("Missing.md")], ..Default::default() },
-        crate::vault_state::SavedPane { tabs: vec![tab("Welcome.md")], weight: -3.0, ..Default::default() },
+        crate::vault_state::SavedPane { tabs: vec![tab("Start here.md")], weight: -3.0, ..Default::default() },
     ];
     w.app.vdata.state.focused_pane = 5;
     w.app.vdata.save().unwrap();
@@ -564,9 +566,11 @@ impl W {
 fn ctrl_h_walks_left_through_the_panes_into_the_sidebar() {
     for panes in [2usize, 3] {
         let mut w = W::new(&format!("ctrlh{panes}"));
-        w.split("Daily log.md");
+        // while an editor has the keyboard Ctrl+H is Find and replace (KEY-051): this is about the Global key, so replace moves away
+        w.app.keymap.set(crate::keys::Action::NoteReplace, crate::keys::Binding::parse("Ctrl+Alt+R").unwrap()).unwrap();
+        w.split("Tasks.md");
         if panes == 3 {
-            w.split("Ideas.md");
+            w.split("Notes and links.md");
         }
         w.app.focus_editor();
         w.frames(2);
@@ -589,9 +593,9 @@ fn ctrl_h_walks_left_through_the_panes_into_the_sidebar() {
 fn ctrl_l_walks_right_from_the_sidebar_through_the_panes_and_stops_at_the_last() {
     for panes in [2usize, 3] {
         let mut w = W::new(&format!("ctrll{panes}"));
-        w.split("Daily log.md");
+        w.split("Tasks.md");
         if panes == 3 {
-            w.split("Ideas.md");
+            w.split("Notes and links.md");
         }
         // the focused pane is the last one; the sidebar leads back into the first
         w.app.focus_sidebar(w.hl.ctx());
@@ -610,6 +614,8 @@ fn ctrl_l_walks_right_from_the_sidebar_through_the_panes_and_stops_at_the_last()
 #[test]
 fn ctrl_h_and_ctrl_l_with_one_pane_go_between_the_sidebar_and_the_editor() {
     let mut w = W::new("onepane");
+    // while an editor has the keyboard Ctrl+H is Find and replace (KEY-051): this is about the Global key, so replace moves away
+    w.app.keymap.set(crate::keys::Action::NoteReplace, crate::keys::Binding::parse("Ctrl+Alt+R").unwrap()).unwrap();
     w.app.focus_editor();
     w.frames(2);
     assert_eq!(w.keyboard_pane(), Some(0));
@@ -626,7 +632,7 @@ fn ctrl_h_and_ctrl_l_with_one_pane_go_between_the_sidebar_and_the_editor() {
 #[test]
 fn ctrl_l_from_the_search_box_goes_into_the_first_pane() {
     let mut w = W::new("searchbox");
-    w.split("Daily log.md");
+    w.split("Tasks.md");
     w.app.side.left = crate::app::LeftPanel::Search;
     w.key(Key::H, CTRL);
     w.key(Key::H, CTRL);
@@ -642,7 +648,7 @@ fn ctrl_l_from_the_search_box_goes_into_the_first_pane() {
 #[test]
 fn vim_normal_mode_works_in_the_pane_ctrl_h_and_ctrl_l_reach() {
     let mut w = W::new("vim");
-    w.split("Daily log.md");
+    w.split("Tasks.md");
     w.app.cfg.vim_mode = true;
     w.frames(3);
     for (key, to) in [(Key::H, 0usize), (Key::L, 1)] {
@@ -683,7 +689,7 @@ impl W {
 #[test]
 fn nav_037_closing_the_last_tab_of_a_pane_keeps_the_keyboard_in_the_neighbour() {
     let mut w = W::new("kb-lasttab");
-    w.split("Daily log.md");
+    w.split("Tasks.md");
     w.app.focus_editor();
     w.frames(2);
     assert_eq!(w.keyboard_pane(), Some(1));
@@ -692,21 +698,21 @@ fn nav_037_closing_the_last_tab_of_a_pane_keeps_the_keyboard_in_the_neighbour() 
     assert_eq!((w.app.panes.len(), w.app.panes.focused), (1, 0));
     assert_eq!(w.keyboard_pane(), Some(0), "the neighbour's editor has the keyboard");
     w.type_text("QQ");
-    assert!(w.note_text("Welcome.md").contains("QQ"), "typing lands in the left note");
+    assert!(w.note_text("Start here.md").contains("QQ"), "typing lands in the left note");
 }
 
 // spec: NAV-037
 #[test]
 fn nav_037_close_pane_keeps_the_keyboard_in_the_neighbour() {
     let mut w = W::new("kb-closepane");
-    w.split("Daily log.md");
+    w.split("Tasks.md");
     w.app.focus_editor();
     w.frames(2);
     w.key(Key::W, CTRL_SHIFT);
     w.frames(2);
     assert_eq!((w.app.panes.len(), w.keyboard_pane()), (1, Some(0)));
     w.type_text("QQ");
-    assert!(w.note_text("Welcome.md").contains("QQ"));
+    assert!(w.note_text("Start here.md").contains("QQ"));
 }
 
 // spec: NAV-037
@@ -715,20 +721,20 @@ fn nav_037_closing_a_tab_that_is_not_the_last_gives_the_keyboard_to_the_next_tab
     let mut w = W::new("kb-nexttab");
     w.app.focus_editor();
     w.frames(2);
-    assert_eq!(w.names(0), strs(&["Welcome", "Ideas"]));
+    assert_eq!(w.names(0), strs(&["Start here", "Notes and links"]));
     w.key(Key::W, CTRL);
     w.frames(2);
-    assert_eq!(w.names(0), strs(&["Ideas"]));
+    assert_eq!(w.names(0), strs(&["Notes and links"]));
     assert_eq!(w.keyboard_pane(), Some(0));
     w.type_text("QQ");
-    assert!(w.note_text("Ideas.md").contains("QQ"));
+    assert!(w.note_text("Notes and links.md").contains("QQ"));
 }
 
 // spec: NAV-037
 #[test]
 fn nav_037_the_guard_gives_the_keyboard_back_to_the_editor_but_not_to_the_sidebar_or_over_a_dialog() {
     let mut w = W::new("kb-guard");
-    w.split("Daily log.md");
+    w.split("Tasks.md");
     w.app.focus_editor();
     w.frames(2);
     assert_eq!(w.keyboard_pane(), Some(1));

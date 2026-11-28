@@ -1,0 +1,89 @@
+//! Embedded notes in the exports (LINK-019, #766): `![[Note]]`, `![[Note#Heading]]` and `![[Note#^id]]`
+//! alone on a line are written out as the text of that note, its section or its block, as the reading
+//! view draws them, with the same rules: a note that embeds itself (also through others) and a level
+//! beyond the third are a line of words, as are a note, heading or block that is not there.
+//!
+//! This is the first step of every export, before [`super::export_prep::prepare_for_export`] and before
+//! anything counts lines (the labels of the thesis syntax, the IDs of blocks, the messages of errors): the
+//! text that comes out is the note as the export reads it, and every step after this one keeps its lines.
+//! The block IDs of the host note are read from this text too, not from the note as it is stored.
+
+use super::{find_links, lines_with_offsets, transclusion};
+use crate::vault::{FileKind, Vault};
+use std::borrow::Cow;
+use std::path::{Path, PathBuf};
+
+/// How many notes may be embedded inside one another (as in the reading view).
+pub const MAX_DEPTH: usize = 3;
+
+/// `text`, the text of the note `rel`, with each embedded note written out. The same text when there is none.
+pub fn expand<'a>(vault: &Vault, rel: &Path, text: &'a str) -> Cow<'a, str> {
+    // the query blocks first: the notes they match are written out where they stand (QUERY-037)
+    let blocks = crate::query_block::export::expand(vault, rel, text);
+    let embedded = expand_embeds(vault, rel, &blocks);
+    if let Cow::Owned(s) = embedded {
+        return Cow::Owned(s);
+    }
+    blocks
+}
+
+fn expand_embeds<'a>(vault: &Vault, rel: &Path, text: &'a str) -> Cow<'a, str> {
+    if !text.contains("![") {
+        return Cow::Borrowed(text);
+    }
+    let mut open = vec![rel.to_path_buf()];
+    let out = expand_in(vault, text, &mut open);
+    if out == text {
+        Cow::Borrowed(text)
+    } else {
+        Cow::Owned(out)
+    }
+}
+
+/// `text` as the note at the end of `open` (the notes being written out, the host first) holds it.
+fn expand_in(vault: &Vault, text: &str, open: &mut Vec<PathBuf>) -> String {
+    let fenced = super::fenced_code_lines(text);
+    let lines = lines_with_offsets(text);
+    let mut out: Vec<String> = Vec::with_capacity(lines.len());
+    for (n, (_, line)) in lines.iter().enumerate() {
+        let trimmed = line.trim();
+        let links = if fenced.get(n).copied().unwrap_or(false) || !trimmed.starts_with("![") { Vec::new() } else { find_links(line) };
+        match links.as_slice() {
+            [l] if l.embed && trimmed.len() == l.range.len() => match written(vault, l, open) {
+                // blank lines around it: it is a block of its own, as the reading view draws it
+                Some(inner) => out.push(format!("\n{inner}\n")),
+                None => out.push(line.to_string()),
+            },
+            _ => out.push(line.to_string()),
+        }
+    }
+    out.join("\n")
+}
+
+/// The text the embed `l` is written as; none when it is no note (a picture, a sound, a PDF, a drawing: it stays).
+fn written(vault: &Vault, l: &super::LinkSpan, open: &mut Vec<PathBuf>) -> Option<String> {
+    let host = open.last()?.clone();
+    let part = l.heading.as_deref();
+    let label = format!("{}{}", l.target.trim(), part.map(|p| format!("#{p}")).unwrap_or_default());
+    let Some(rel) = vault.resolve(&l.target, Some(&host)).filter(|r| vault.file(r).is_some_and(|f| f.kind == FileKind::Note)) else {
+        if l.target.trim().is_empty() || !transclusion::names_a_note(&l.target) || vault.resolve_media(&l.target, Some(&host)).file(vault).is_some() {
+            return None;
+        }
+        return Some(format!("*Note “{}” does not exist*", l.target.trim()));
+    };
+    if open.contains(&rel) {
+        return Some(format!("*“{label}” embeds itself*"));
+    }
+    if open.len() > MAX_DEPTH {
+        return Some(format!("*“{label}” is nested too deep*"));
+    }
+    let text = vault.notes.get(&rel).map(|n| n.text.as_str()).unwrap_or_default();
+    let Some(shown) = transclusion::excerpt(text, part) else {
+        let what = if part.is_some_and(|p| p.trim_start().starts_with('^')) { "block" } else { "heading" };
+        return Some(format!("*No {what} “{}” in “{}”*", part.unwrap_or_default().trim(), l.target.trim()));
+    };
+    open.push(rel);
+    let inner = expand_in(vault, &shown, open);
+    open.pop();
+    Some(inner)
+}

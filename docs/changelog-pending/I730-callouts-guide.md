@@ -1,0 +1,3 @@
+### Added
+
+- **The guide's note on callouts** (phase 6 of #730): a new note, **Callouts**, in the user guide, which is itself a demo: the syntax (`> [!type] Title`, the fold marks `-` and `+`, nesting, a title-only callout), all 13 types with their aliases as live callouts, the default titles in the language of the note, folding in the reading view and the editor (and that folding changes the file by one character, unlike Obsidian), read-only notes (they fold in the view only) and what the exports do, with two pictures (the reading view and the editor). It is linked from Start here, Editor, Reading view and the Glossary.

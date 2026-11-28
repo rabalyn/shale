@@ -62,7 +62,7 @@ impl NoteExport {
     }
 }
 
-fn make(work: &Work, cancel: &Cancel) -> Result<Made, String> {
+pub(crate) fn make(work: &Work, cancel: &Cancel) -> Result<Made, String> {
     let stop = || if cancel.is_cancelled() { Err(export::CANCELLED.to_string()) } else { Ok(()) };
     stop()?;
     let vault = Vault::open(&work.root).map_err(|e| format!("Could not read the vault: {e}"))?;

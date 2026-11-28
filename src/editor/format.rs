@@ -69,6 +69,8 @@ impl Input {
     fn key(&self) -> u64 {
         let mut h = DefaultHasher::new();
         crate::fold_ui::hash_of(&self.text).hash(&mut h);
+        // a callout's colour follows the vault's custom types (EDIT-162)
+        crate::callout::custom::generation().hash(&mut h);
         for l in &self.links {
             (l.range.start, l.range.end, l.markdown_style, l.embed, l.exists).hash(&mut h);
         }
@@ -184,7 +186,7 @@ impl FormatCache {
         let cuts = cuts(text, links, self.min_block);
         let end_of = |n: usize| cuts.get(n + 1).map_or(text.len(), |c| c.byte);
         // the labels the note defines: a block with a footnote mark is formatted for them
-        let with_notes: Vec<bool> = (0..cuts.len()).map(|n| text[cuts[n].byte..end_of(n)].contains("[^")).collect();
+        let with_notes: Vec<bool> = (0..cuts.len()).map(|n| text[cuts[n].byte..end_of(n)].contains("[^") || text[cuts[n].byte..end_of(n)].contains("^[")).collect();
         let mut defined = HashSet::new();
         if with_notes.iter().any(|w| *w) {
             defined = markdown::defined_footnotes_in_scope();
@@ -314,7 +316,8 @@ fn cuts(text: &str, links: &[(LinkSpan, bool)], min: usize) -> Vec<Cut> {
     inside.extend(markdown::comments::find(text).into_iter().filter(|r| text[r.clone()].contains('\n')));
     inside.sort_by_key(|r| r.start);
     let (mut next, mut reach) = (0, 0);
-    let (mut in_front, mut in_code, mut after_blank) = (false, false, false);
+    let (mut in_front, mut after_blank) = (false, false);
+    let mut in_code: Option<markdown::FenceMark> = None;
     let mut offset = 0;
     let mut last = 0;
     for (li, line) in text.split('\n').enumerate() {
@@ -323,11 +326,12 @@ fn cuts(text: &str, links: &[(LinkSpan, bool)], min: usize) -> Vec<Cut> {
             reach = reach.max(inside[next].end);
             next += 1;
         }
-        if li > 0 && after_blank && !in_front && !in_code && offset < text.len() && offset - last >= min && plain.trim() != "---" && reach <= offset {
+        if li > 0 && after_blank && !in_front && in_code.is_none() && offset < text.len() && offset - last >= min && plain.trim() != "---" && reach <= offset {
             cuts.push(Cut { byte: offset, line: li });
             last = offset;
         }
-        let fence = plain.trim_start().starts_with("```") || plain.trim_start().starts_with("~~~");
+        let opens = markdown::FenceMark::open(plain);
+        let fence = in_code.map_or(opens.is_some(), |mark| mark.closes(plain));
         if li == 0 && plain.trim() == "---" {
             in_front = true;
         } else if in_front {
@@ -337,7 +341,7 @@ fn cuts(text: &str, links: &[(LinkSpan, bool)], min: usize) -> Vec<Cut> {
             }
             in_front = plain.trim() != "---";
         } else if fence {
-            in_code = !in_code;
+            in_code = if in_code.is_some() { None } else { opens };
         }
         after_blank = plain.trim().is_empty();
         offset += line.len() + 1;
@@ -403,6 +407,8 @@ fn format_chunk(text: &str, input: &Input, defined: &HashSet<String>, fonts: &Ed
     let notes = if input.footnotes { markdown::find_footnotes(text) } else { Footnotes::default() };
     let mut in_front = false;
     let wrappers = markdown::align_blocks(text);
+    // the head lines of the callouts, with the type each is drawn as (EDIT-160)
+    let heads: HashMap<usize, crate::callout::Kind> = crate::callout::editor::find(text).iter().map(|c| (c.lines.start, c.drawn_kind())).collect();
     for (li, (off, line)) in markdown::lines_with_offsets(text).into_iter().enumerate() {
         let lr = off..off + line.len();
         // YAML front matter at the top
@@ -442,6 +448,21 @@ fn format_chunk(text: &str, input: &Input, defined: &HashSet<String>, fonts: &Ed
                 f.dim = true;
                 f.syn = true
             });
+        }
+        // the head of a callout (EDIT-160): the quote marks and the marker are markup, the title is bold in the colour of the type
+        if let Some(kind) = heads.get(&li) {
+            if let Some((markup, title)) = crate::callout::editor::head_parts(line) {
+                set(&mut fmts, off + markup.start..off + markup.end, |f| {
+                    f.dim = true;
+                    f.syn = true
+                });
+                let rgba = crate::callout::palette::tokens(&theme::palette(), *kind).title.to_srgba_unmultiplied();
+                set(&mut fmts, off + title..lr.end, |f| {
+                    f.quote = false;
+                    f.bold = true;
+                    f.fg = Some(rgba)
+                });
+            }
         }
         if trimmed == "---" || trimmed == "***" || trimmed == "___" {
             set(&mut fmts, lr.clone(), |f| f.dim = true);
@@ -494,6 +515,7 @@ fn format_chunk(text: &str, input: &Input, defined: &HashSet<String>, fonts: &Ed
         }
         inline_pairs(line, off, &mut fmts, &local_code);
         colour_pairs(line, off, &mut fmts);
+        details_pairs(line, off, &mut fmts);
         footnote_pairs(line, off, &mut fmts, defined, notes.is_continuation(li));
         code_ranges.extend(local_code);
     }
@@ -549,6 +571,13 @@ fn format_chunk(text: &str, input: &Input, defined: &HashSet<String>, fonts: &Ed
         }
     }
 
+    // the `^id` of a block is dimmed syntax (LINK-009)
+    for b in markdown::blocks::find(text) {
+        set(&mut fmts, b.range, |f| {
+            f.dim = true;
+            f.syn = true;
+        });
+    }
     // a comment is dimmed text, with nothing of a link, a tag or a mark in it (EDIT-156)
     for r in markdown::comments::find(text) {
         set(&mut fmts, r, |f| {

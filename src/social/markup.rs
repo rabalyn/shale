@@ -85,20 +85,20 @@ pub fn md_link(text: &str, href: &str) -> String {
 }
 
 /// One start or end tag.
-struct Tag {
-    name: String,
-    closing: bool,
-    attrs: Vec<(String, String)>,
+pub(crate) struct Tag {
+    pub(crate) name: String,
+    pub(crate) closing: bool,
+    pub(crate) attrs: Vec<(String, String)>,
 }
 
 impl Tag {
-    fn attr(&self, k: &str) -> Option<&str> {
+    pub(crate) fn attr(&self, k: &str) -> Option<&str> {
         self.attrs.iter().find(|(n, _)| n == k).map(|(_, v)| v.as_str())
     }
 }
 
 /// Read a tag from the text after `<` (up to the `>`). Returns it and how many bytes it used.
-fn read_tag(s: &str) -> Option<(Tag, usize)> {
+pub(crate) fn read_tag(s: &str) -> Option<(Tag, usize)> {
     let b = s.as_bytes();
     // find the closing '>' that is not inside a quoted attribute value
     let (mut i, mut quote) = (0, 0u8);

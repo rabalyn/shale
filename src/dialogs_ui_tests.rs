@@ -395,9 +395,9 @@ fn dialogs_event_an_all_day_event_keeps_its_days_when_the_start_moves() {
 #[test]
 fn dialogs_export_writes_the_pdf_where_asked_and_says_when_it_cannot() {
     let mut p = P::new("export", &[]);
-    p.app.open_export_dialog(Path::new("Welcome.md"));
+    p.app.open_export_dialog(Path::new("Start here.md"));
     p.look(Show::Modals);
-    let target = p.dir.join("exports/Welcome.pdf");
+    let target = p.dir.join("exports/Start here.pdf");
     assert!(matches!(&p.app.modal, Some(Modal::Export(d)) if Path::new(&d.path) == target));
     // the choices are the dialog's: landscape and a page size go into the file
     p.click(Show::Modals, "Landscape");
@@ -406,10 +406,10 @@ fn dialogs_export_writes_the_pdf_where_asked_and_says_when_it_cannot() {
     until(&mut p, Show::Modals, "the export has saved the PDF", |p| p.app.modal.is_none());
     let pdf = std::fs::read(&target).unwrap();
     assert!(pdf.starts_with(b"%PDF"), "a PDF file");
-    assert!(p.app.toasts.iter().any(|(t, _)| t.starts_with("Exported to") && t.contains("Welcome.pdf")), "{:?}", p.app.toasts);
+    assert!(p.app.toasts.iter().any(|(t, _)| t.starts_with("Exported to") && t.contains("Start here.pdf")), "{:?}", p.app.toasts);
     // a place that can't be written: the dialog stays with the reason
     std::fs::write(p.dir.join("in-the-way"), "a file").unwrap();
-    p.app.open_export_dialog(Path::new("Ideas.md"));
+    p.app.open_export_dialog(Path::new("Notes and links.md"));
     p.look(Show::Modals);
     if let Some(Modal::Export(d)) = &mut p.app.modal {
         d.path = p.dir.join("in-the-way/out.pdf").to_string_lossy().into_owned();
@@ -452,7 +452,7 @@ fn pdf_019_the_export_dialog_says_which_fonts_the_note_gets_and_why_one_is_not_u
     assert!(!p.app.busy.is_running(&crate::fonts::scan::FONT_SCAN) && !p.app.busy_jobs().contains(&"the font scan"));
     // a note without font properties and a vault without a setting: nothing to say
     p.app.vdata.settings.print_font.clear();
-    p.app.open_export_dialog(Path::new("Welcome.md"));
+    p.app.open_export_dialog(Path::new("Start here.md"));
     until(&mut p, Show::Modals, "the fonts line is made", |p| matches!(&p.app.modal, Some(Modal::Export(d)) if d.fonts.is_some()));
     let Some(Modal::Export(d)) = &p.app.modal else { panic!("the dialog closed") };
     assert!(d.fonts.as_ref().is_some_and(|f| f.line.is_empty() && f.warnings.is_empty() && !f.pending));
@@ -854,18 +854,18 @@ fn nav_028_feed_accounts_keep_sign_in_and_close_in_view_in_a_short_window() {
 #[test]
 fn nav_028_export_to_pdf_keeps_export_and_cancel_in_view_in_a_short_window() {
     let mut p = P::new("footer-export", &[]);
-    p.app.open_export_dialog(Path::new("Welcome.md"));
+    p.app.open_export_dialog(Path::new("Start here.md"));
     footer_in_a_short_window(&mut p, 300.0, "export-pdf", "Open the PDF after exporting", &["Export", "Cancel"]);
     // a real click on the footer's Export writes the PDF and closes the dialog
-    let target = p.dir.join("exports/Welcome.pdf");
+    let target = p.dir.join("exports/Start here.pdf");
     assert!(!target.exists());
     p.click(Show::Modals, "Export");
     until(&mut p, Show::Modals, "the export has saved the PDF", |p| p.app.modal.is_none());
     assert!(std::fs::read(&target).unwrap().starts_with(b"%PDF"));
     // Cancel closes it without writing
-    p.app.open_export_dialog(Path::new("Ideas.md"));
+    p.app.open_export_dialog(Path::new("Notes and links.md"));
     p.click(Show::Modals, "Cancel");
-    assert!(p.app.modal.is_none() && !p.dir.join("exports/Ideas.pdf").exists());
+    assert!(p.app.modal.is_none() && !p.dir.join("exports/Notes and links.pdf").exists());
 }
 
 /// The most that may lie between the last line of a dialog's content and its footer's buttons:

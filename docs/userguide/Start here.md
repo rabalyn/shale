@@ -19,10 +19,15 @@ Writing and finding:
 
 - [[Notes and links]]: wiki links, embeds, suggestions, moving and renaming.
 - [[Editor]]: line numbers, Markdown preview, vim-style editing, lists.
+- [[Find and replace in a note]]: the find bar with its count and options, replace and replace all, regular expressions, in the editor and the reading view.
 - [[Formulas and the formula builder]]: write formulas with a preview, symbol palettes and structures, as TeX or as an SVG picture.
+- [[Writing a thesis]]: chapters as notes, citations from a `.bib` file, numbered figures and tables, a sample thesis to read and copy, and how to export it.
 - [[Reading view]]: the note without the markup.
+- [[Callouts]]: highlighted boxes (note, tip, warning, …) that can fold.
 - [[Search and pickers]]: find notes, text, mail and posts.
 - [[Search syntax]]: what you can type in a search, for notes, mail and posts.
+- [[Query blocks]]: a list or table of the notes a query finds, inside a note, that follows the vault.
+- [[Bases]]: Obsidian's `.base` files, read-only: a table of notes in a tab and inside a note.
 - [[Tabs]]: reorder, pin, come back later.
 - [[Tags and people]]: tags, tag suggestions and contact notes.
 - [[Sounds and videos]]: players for audio and video in your notes.
@@ -47,6 +52,7 @@ Your other data:
 - [[Feeds]]: Mastodon and Bluesky.
 - [[Chat]]: Matrix rooms, read-only. [[Matrix at TU Darmstadt]]: signing in, verifying the device and archiving a room, step by step.
 - [[Import]]: mails, events and files become notes, and notes become Word files.
+- [[Web clipper]]: save the web page or the selection you are reading in a browser as a note.
 - [[Thread view]]: the mails of one conversation, in date order, and keys to step through them.
 - [[PDF]]: export notes, read PDFs.
 - [[Publishing a vault]]: your notes as a website, built with Hugo; [[Publishing to a server]]: how a server builds and serves it.
@@ -61,6 +67,7 @@ Keeping it safe and tidy:
 - [[Data usage and caches]]: what Shale keeps on disk.
 - [[Notifications]]: the bell, the banner and the list of what happened, and which sources notify.
 - [[Updates]]: new releases: notify, download or install, and what is checked.
+- [[Command line]]: exports, publishing, checks and sync status without a window, for scripts and cron.
 - [[Settings reference]]: every setting, its default, and where it lives.
 - [[Fonts]]: the font and text size of the editor, dialogs, mail, calendar and feeds.
 - [[Themes]]: light and dark colour themes, your own Alacritty theme files.

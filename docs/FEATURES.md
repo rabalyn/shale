@@ -2,7 +2,7 @@
 
 Shale is a notes app for the Linux, macOS and Windows desktop (what differs per system: the README, "Supported systems"). Your vault is a plain folder of markdown files,
 and notes link to each other with `[[wiki links]]`. The screenshots below come from the app's
-built-in demo vault (`shale --screenshot out.png`); `docs/screenshots/regen.sh` makes them all
+demo vault, a temporary copy of the user guide (`shale --screenshot out.png`); `docs/screenshots/regen.sh` makes them all
 again from the recipes in `docs/screenshots/recipes.conf`; the pictures live in the media folder of the
 [user guide](userguide/Start%20here.md), a vault you can open in Shale (`docs/userguide`), which explains every feature too; its [glossary](userguide/Glossary.md) lists the features from A to Z with their keys and the
 section of Settings → Keybindings that holds them.
@@ -23,7 +23,30 @@ section of Settings → Keybindings that holds them.
 - **Comments** (#735, EDIT-154 to EDIT-157): `%%inline%%` and `%%` blocks over several lines (as in Obsidian) are not shown in the
   reading view, dimmed in the editor, and in no export: the built-in PDF, LaTeX, Word, the Hugo site and a book all read the note
   through one pass first (`prepare_for_export`: PDF-043, TEX-067, DOCX-020, SITE-085, BOOK-023). Code and a `%%` that is not closed stay
-  as text; a link in a comment is no link.
+  as text; a link, a `#tag` or a task in a comment is no link, tag or task.
+- **Callouts in the reading view** (#730, EDIT-158, EDIT-159): a quote that starts `> [!note]` (Obsidian's syntax; 13 types with their
+  aliases, an unknown type is a note) is one box with a bar and tint in the colour of its type, its icon, the bold title (no title: the
+  name of the type in the language of the note) and its body as note text, with callouts inside callouts. `-` after the type starts it
+  folded, `+` open; a click on the title, or Enter and Space with it focused, folds it, and that **writes the other mark into the
+  note** (one character, one undo step, saved like any edit). No mark: it cannot fold. A note that cannot be written (read-only, an
+  open conflict) folds in the view only and says so. The exports follow in the next phases.
+- **Callouts in the editor** (#730, EDIT-160): the lines of a callout have the bar and the tint of its type, the title is bold with the
+  icon, and the `[!type]` marker hides while the cursor is outside the title line. A callout with a mark has a chevron at the start of
+  its title line; a click flips the mark in the note (an edit like typing, one undo step) and hides or shows the body, a folded body
+  is one dimmed `…` line (a click on it opens the callout). The arrow keys jump over it, a selection across it takes its hidden lines,
+  and find, vim-lite's `:` + number and a jump of the cursor open a folded callout that holds the target (writing `+`).
+- **Custom callout types** (#730, EDIT-162): a vault can define its own types in `callout_types` of `.shale/settings.json`, edited in
+  Settings → Vault → Callout types: a name, a colour (adjusted in every theme until it reads), the shape of a built-in type and
+  aliases. A built-in word always wins; a bad entry is skipped with the reason shown under its row. The reading view and the editor
+  draw them like the built-in types; the exports follow with their callouts.
+- **Callouts in the built-in PDF, the site and Word** (#730, PDF-044, SITE-086, DOCX-021): the exports draw a callout as a box in the
+  colours of its type (one light print palette, the same in every theme), with its title in bold and its body laid out as text; a
+  folded callout is printed open. The PDF and the site draw the icon; the site uses the classes of Obsidian Publish and `<details>`
+  for a callout with a fold mark.
+- **Callouts in the LaTeX export** (#730, TEX-068): a box of the style of its type in every set (`tcolorbox`, the print palette, the icon as a
+  TikZ path in the title), a nested callout a box in the box, a folded callout printed open.
+![Callouts in the reading view, one folded](userguide/z_media/screenshots/callouts-reading.png)
+![Callouts in the editor, with chevrons and a folded callout](userguide/z_media/screenshots/callouts-editor.png)
 - **Image carousel** (#711, EDIT-142, EDIT-143): a quote that starts `> [!carousel] Title` and whose other lines are each one
   picture (`> ![[a.png|Caption]]`, or `> ![alt](a.png)`) is shown in the reading view one picture at a time, at the size of its
   link, with its caption, the buttons *Previous image* and *Next image*, a dot per picture and "2 / 6"; ← and → go through
@@ -32,11 +55,32 @@ section of Settings → Keybindings that holds them.
   picture in order with its caption (PDF-040, TEX-060, DOCX-018, SITE-083). The editor's rendered state has the same carousel (EDIT-144): one picture
   with the buttons below it; the cursor in the quote shows its lines as written, and ← and → work under the pointer while the text has no keyboard.
 
+- **Obsidian searches and more query terms** (#744, QUERY-039 to QUERY-043, QUERY-049): a fenced block `query` holds an Obsidian
+  search that is translated and listed like a query block (the matching lines are not drawn yet); the language gained `file:`
+  (file names, everywhere), `[prop]`, `[prop:null]`, `prop:>5`, `line:()`, `block:()`, `section:()`, `task:`, `task-todo:`,
+  `task-done:`, `/regular expressions/` and `match-case:`.
+- **Bases, read-only** (#744, QUERY-044 to QUERY-048): a `.base` file opens in a tab as a table or as cards of each of its views
+  (filters, display names, columns, sort, limit, groups and summaries), with a switcher; `![[x.base]]`, `![[x.base#View]]` and a
+  fenced block `base` draw a view in a note and in the exports. Formulas and the filters a search cannot say are run by a small
+  evaluator of Obsidian's expression language (an unknown function or a failing formula is an error cell); cards show a cover image
+  (a picture of the vault, or from the web as the setting "Load images from the web" says). A list or map view says it is not
+  supported yet. Shale never writes a `.base` file.
+- **Query block** (#664, QUERY-032 to QUERY-038): a fenced block `shale-query` lists the notes a query finds, as a list or a
+  table, in the reading view, in the editor's Markdown preview and in a peek. Its lines are those of a board lane: `query:`,
+  `sort:`, `show: list|table`, `columns:` (default `due, status, priority`) and `limit:` (1 to 200, default 50), or `board:` and
+  `lane:` to follow the query of a lane of a board (a board or a lane that is missing is said to be). A body with no such line is
+  one plain query. The list is only drawn, never written into the note, and follows the vault through the search worker. The pointer
+  resting on an entry (`peek_hover_delay_ms`) or a click peeks the note, a double click opens it; in vim-style normal mode the block
+  stays drawn: `j`/`k` move along the entries, Shift+K peeks, Enter opens, `i`/`a`/`o` edit the query. The exports write the notes
+  the block finds at that moment as a list or a table (QUERY-037).
+
 ![A picture with its resize buttons](userguide/z_media/screenshots/image-resize.png)
 
 - **Syntax highlighting**: a fenced code block is coloured by the language on its opening fence
   (```` ```js ````, ```` ```rust ````, `python`, `ts`, `toml`, `sh`, `json`, `yaml`, `c++`, … about 140 languages, with the usual aliases) in the
   editor and the reading view; a block without a language or with an unknown one stays plain.
+  A block closes at a fence of the same character that is at least as long as its opening one, so a
+  fence of four backticks holds ```` ``` ```` blocks as text (EDIT-189).
   Inline code colours its strings, numbers and called names. The PDF export draws code the same way,
   on the same dark code background (PDF-007). A long block (20 lines or more) is plain for a moment and then coloured,
   highlighted on a background thread so typing and scrolling do not stall; exports are coloured at once.
@@ -52,7 +96,7 @@ section of Settings → Keybindings that holds them.
   are never written into the file. Also foldable (EDIT-080 to EDIT-085): **code blocks**, the **front matter** and a
   **signature** (a line `-- ` up to the next heading). A note's front matter starts folded to one muted line
   `▸ Properties · email · Anna Müller · 2026-11-12` (the setting "Properties in the editor": folded, or card, which draws the reading view's typed card there instead of the line; raw leaves it
-  open); the cursor moving into it opens the YAML and folds it again when it leaves. In a **mail note**
+  open); the cursor moving into it opens the YAML and folds it again when it leaves, whoever opened it (no fold marker: the raw lines are for editing). A tall card is clipped after a few lines; its marker switches between the clipped and the full card (EDIT-084). In a **mail note**
   (`type: email`) the quotes (`… n quoted lines`) and the signature start folded too.
 - **Folding in the reading view** (EDIT-095 to EDIT-099, rabalyn/shale#364): the reading view folds the same blocks with
   the same folds as the editor of the note (fold in one, it is folded in the other; kept across restarts, never written into the note).
@@ -116,7 +160,8 @@ section of Settings → Keybindings that holds them.
 - **Footnotes, underline, sub and superscript.** A footnote reference `[^1]` with a definition
   `[^1]: text` (continuation lines indented by four spaces or a tab) is a small raised label in the
   link colour, the definition shows its label raised and its text a little smaller; in the reading
-  view a click on a reference jumps to its definition and back. `<u>text</u>` underlines,
+  view a click on a reference jumps to its definition and back. A footnote written in place, `^[text]`, is
+  numbered with them and shown in the editor, the reading view, the PDF, the LaTeX, the site and the Word export (EDIT-167). `<u>text</u>` underlines,
   `<sub>…</sub>` lowers and `<sup>…</sup>` raises, and `<br>` in a table cell starts a new line.
   All of it shows in the Markdown preview, the reading view, the outline, table cells and the PDF
   export (a reference links to its definition) and is what pandoc writes for a Word document.
@@ -185,7 +230,12 @@ section of Settings → Keybindings that holds them.
   tags that match, best match first: `#prj` finds `projects/shale`, nested tags included; ↑/↓ or
   Ctrl+J/Ctrl+K choose, Enter, Tab or a click picks, Esc closes. Nothing opens in code, in a link, in
   a URL or on a heading (EDIT-120).
-- Type `[!` to pick a file: `/` starts at the vault, `~/` at your home folder, and Tab completes
+- At the start of a quote line, `[!` lists the callout types (the built-in ones with their aliases, the
+  carousel and the vault's own), filtered as you type; Enter or Tab writes the type and the `]`
+  (EDIT-169). A `!` at the start of a line (after blanks only) opens a menu of insert actions: image
+  carousel, callout, embed a file; never for the `!` at the end of a sentence (EDIT-170). The toolbar
+  has an image carousel button (`note.carousel`, no default key).
+- Type `[!` (outside a quote) to pick a file: `/` starts at the vault, `~/` at your home folder, and Tab completes
   like a shell; ↑/↓ or Ctrl+J/Ctrl+K choose, Enter or a click picks. A file from outside the vault is
   copied to `z_media/<year>/<month>/`, or (a picture, PDF, sound or video) linked where it is, or
   asked about, as Settings → Import → Files from outside the vault says; the last line of the picker
@@ -329,8 +379,11 @@ section of Settings → Keybindings that holds them.
   `folder-note: true`) introduces a folder, the reading order is its `order:` list, else the order of its
   links, then the rest by name with numbers by value. The dialog has a folded **Reading order** to check the
   tree; the export is a background job with Cancel.
-  `shale --export-pdf <folder> <file.pdf>` does it without a window, and `scripts/userguide-pdf.sh` makes the PDF of this
-  user guide (BOOK-001 to BOOK-012, BOOK-019), which every release has as `shale-userguide-<version>.pdf`.
+  `shale export pdf <folder> -o <file.pdf>` does it without a window, and `scripts/userguide-pdf.sh` makes the PDF of this
+  user guide (BOOK-001 to BOOK-012, BOOK-019), which every release has as `shale-userguide-<version>.pdf`. A subfolder whose folder
+  note has `bibliography:`, `thesis-part:` or `latex-template:` is a book of its own: the enclosing book leaves it out unless the dialog's box
+  prints it as a part with its own bibliography, front matter and appendix, in the built-in PDF and in the LaTeX export, its labels and keys its own, and the editor and the reading view number its notes as that export does when the folder note says `print-include-books: true`, which the dialog's box writes (BOOK-026); a book with no bibliography named uses the only `.bib` file
+  of its folder (BOOK-027).
 - **A board as one PDF** (BOARD-030, #604): **Export PDF…** in the board view (and **Export to PDF** of a board note)
   opens the dialog of a book. The PDF has the board on landscape pages (lanes as columns; more lanes than fit go on
   the next pages left to right, more cards than fit continue on the next page; a card shows its title and chips, a
@@ -549,6 +602,23 @@ Settings → Keybindings behind the **Keyboard** switch (the **List** switch is 
 Every layer of every system as a picture is in [KEYMAP.md](KEYMAP.md); the same keyboard as a web page, with your own
 `[keybindings]` pasted into it, is at <https://rabalyn.github.io/shale/> (and a file of every release, `shale-keymap-<version>.html`).
 
+## Find and replace in a note
+
+![The find bar over a note: every match shaded, the current one stronger, "3 of 12" in the bar](userguide/z_media/screenshots/find-bar.png)
+
+- Ctrl+F (macOS: Cmd+F) opens a find bar between the toolbar and the text of the note, in the editor and in the reading view. A selection of one
+  line becomes the text to find. Every match is shaded behind the text, the current one stronger with an outline, and the bar counts them
+  ("3 of 12", "No matches", or the error of an invalid pattern). Enter or F3 (macOS: Cmd+G) goes to the next match, Shift+Enter or Shift+F3
+  (Cmd+Shift+G) to the previous one, with wrapping; Esc closes the bar and leaves the cursor on the match. Each pane has a bar of its own.
+- Buttons next to the field: **Match case** (`Aa`), **Whole word** (`ab`), **Regular expression** (`.*`, the syntax of the Rust `regex` crate)
+  and **In selection** (`[ ]`: only inside the selected lines, kept on the same words while you edit). The first three are shared by all notes
+  until Shale closes.
+- Ctrl+H (macOS: Cmd+Opt+F) while the text box has the keyboard adds a **Replace** row. **Replace** (Enter in the field) replaces the current match
+  and selects the next one, **Replace all** (Ctrl+Enter) replaces every match in one undo step. With the regular expression on, the replacement takes `$1`,
+  `${name}`, `$&`, `$$`, `\n` and `\t`; otherwise it is literal. Elsewhere, and in the reading view, Ctrl+H still puts the keyboard one place to the left.
+- In the reading view the bar searches what you see (the text of a link, not its target; no `**` or `[[ ]]`), so its count can differ from the editor's.
+- Vim-style editing keeps `/`, `n` and `N`, which run on the same match engine.
+
 ## Keyboard only: sidebar, file list and vim-style editing
 
 ![The Keybindings tab of the settings](userguide/z_media/screenshots/keybindings.png)
@@ -669,8 +739,8 @@ Every layer of every system as a picture is in [KEYMAP.md](KEYMAP.md); the same 
   mark; click it (or Ctrl+click the shape) to open the note, Shift for a new tab.
 - Links in drawings and canvases count like links in notes: the linked note lists the drawing
   under Backlinks, and the graph shows the connection. Renaming or moving a note updates the
-  links in drawings too; canvases are never changed, so the message names any canvas that still
-  points to the old name.
+  links in drawings and in canvases too (a canvas file node's path and the `[[links]]` in its text
+  cards; nothing else in the canvas file changes, EDIT-190).
 - Pictures in drawings show up: pictures of Obsidian Excalidraw drawings (from the vault) and of
   excalidraw.com files (stored in the file), also in drawings embedded in notes and in PDF
   export.
@@ -691,10 +761,12 @@ Every layer of every system as a picture is in [KEYMAP.md](KEYMAP.md); the same 
 ![A canvas shown read-only](userguide/z_media/screenshots/canvas.png)
 
 - Obsidian Canvas files (`.canvas`) open in the drawing view: cards with their colours, groups,
-  file and web cards (click them to follow), and the arrows between cards with their labels.
+  file and web cards (click them to follow), and the arrows between cards with their labels. A file
+  card shows the note's title and first lines (or the section it names), a picture card the picture,
+  and the cards are drawn in the order of the file (EDIT-184).
 - Opening one asks whether to convert it. **Convert** makes an editable drawing
   `Name.excalidraw.md` next to it (Obsidian opens it with the Excalidraw plugin); **Open
-  read-only** just shows it. The canvas file itself is never changed. Opening the canvas again
+  read-only** just shows it. Converting does not change the canvas file (a rename that fixes its links does, EDIT-190). Opening the canvas again
   offers the drawing made before.
 - Tick "Always convert canvases when opening them" (also in Settings → Editor → Drawings) to skip the
   question.
@@ -795,6 +867,8 @@ The settings stay open until closed (✕, Esc or the ⋯ button; a click outside
   (`A4 · 2.5 cm margins · 11 pt`), any other note as key and value rows. Ids and `print-*` settings are left out, a ▸ toggle shows every property, and people with a contact
   note are links. `properties::summary` gives the one line for a folded view (`email · Anna Müller · 2026-11-12 · #work #mail`). Settings → Appearance → "Properties in the editor"
   / "Properties in the reading view": folded, card or raw (defaults: folded in the editor, card in the reading view). In the editor a note's front matter starts folded, to its summary line or, with the setting card, to the typed card of the reading view (a click on it opens the lines), unless the setting is raw (EDIT-081, EDIT-084). The date of an e-mail card and the start of an event card are links: a click shows that day in the calendar (EDIT-108).
+  **Typed properties** (#742, ADR-0051, EDIT-178 to EDIT-180): a property has a type, declared for its name in Obsidian's `.obsidian/types.json` or inferred from its value (checkbox, number, date, date and time, list, text). The **Edit** button of the reading view's card turns each row into its widget (a box, a number field, a text field, list chips with a ✕ and an add field, an ISO date field with the calendar's month picker and a time field; EDIT-181); a change writes only the lines of that property (`properties::write`), as one undo step, and sets `modified:`. Each row has a type button (your choice is kept in the vault's `.shale/settings.json` as `property_types`, never in Obsidian's `types.json`, which wins for a name it types; EDIT-183), a ⋯ menu with Delete property, and the card ends with **Add property**, whose name field completes from the property names of the vault's notes (EDIT-182). The folded card of the editor (Properties in the editor: Card) has the same Edit button and widgets (EDIT-187).
+- **A type change converts the value where that is safe** (#809, EDIT-182): choosing a type for a property row also writes the value as that type when nothing is lost (`3` a number, `yes`/`true` a checkbox, one value a list of one item, an ISO date a date; anything else stays as written and the row says why), in one undo step.
 - **Created, modified and priority** (VAULT-045 to VAULT-047, #600): every Markdown note Shale saves gets `created:` (the first save, never
   changed) and `modified:` (the last save that changed the body; a change of the properties alone does not move it) in its front matter,
   as ISO 8601 times with the time zone. A blank note, drawings and other files are left as they are. `priority:` takes `highest`, `high`,
@@ -810,7 +884,7 @@ The settings stay open until closed (✕, Esc or the ⋯ button; a click outside
   gets `_`, and the name is cut to 200 bytes; the toast says so ("Saved as `a-b.md`: `:` is not allowed on Windows"). A red link `[[Plan: v2]]` is rewritten to the name its note got.
   Names Shale makes itself (imports, the people notes, the media folder) stay within 127 bytes. Existing files are never renamed by this. **Settings → Vault → Check names for Windows
   and macOS…** lists, from a background job, the files and folders of the vault that would break there (forbidden characters, trailing dot or space, device names, names over 200
-  bytes, paths over 240 characters, names that differ only in letter case) with the portable name for each; **Rename** does one, **Rename all…** all of them after a question,
+  bytes, paths over 240 characters, names that differ only in letter case or in Unicode normal form) with the portable name for each; **Rename** does one, **Rename all…** all of them after a question,
   through the usual rename, so links are rewritten, and a name that is taken gets ` 2`, ` 3`. `.git`, `.shale` and `.trash` are skipped.
 - **Lift headings on paste** (EDIT-038): pasting text whose headings are all `##` or deeper opens "The pasted text has no # heading. Lift its headings?" with **Lift** and **Paste as it
   is** (Esc pastes as it is); text without headings or with a `#` is pasted at once.
@@ -821,6 +895,8 @@ The settings stay open until closed (✕, Esc or the ⋯ button; a click outside
   Vim-style editing too); a gap that is left stays named. The **×** hides the bar for that note until Shale quits.
 
 ![The heading levels bar](userguide/z_media/screenshots/editor-heading-bar.png)
+- **Embedded notes** (LINK-019, #737): `![[Note]]`, `![[Note#Heading]]` and `![[Note#^id]]` on their own line show the note, the section or the block rendered in a frame in the reading view, with a link to the source; cycles and more than 3 levels are a placeholder, a missing target too. The built-in PDF (also of a book), the LaTeX, the Word and the site export write the text of an embedded note out where the embed stands (#766).
+- **Block IDs and block links** (LINK-009, #736): `^id` at the end of a block (or alone on a line after a table or quote) is dimmed in the editor, hidden in the reading view and dropped from every export; `[[Note#^id]]` and `[[#^id]]` scroll to the block; `[[Note#^` completes the IDs of that note and offers the blocks without one: picking it writes a new `^id` there (one undo step, the normal save). A `[[Note#^id]]` link goes to its block in the LaTeX export, the PDF of a book and the site (#756).
 - **Heading links scroll** (LINK-015): `[[Note#Heading]]`, `[[#Heading]]` and `[text](Note.md#Heading)` open the note with the heading at the top of the view, in the mode the tab is
   in: the cursor on the heading line in the editor, the reading view scrolled to it in the reading view. The heading is found ignoring case, spaces and inline markup
   (`## **Plan** v2` matches `#Plan v2`); a missing one opens the note at its top and says so. The outline's entries do the same.
@@ -1177,6 +1253,51 @@ key or a passphrase, never looks a key up on the network by itself, and tells yo
   without pandoc, a `.docx` is an attachment as before; the dialog says when pandoc is missing.
 
   ![The Import tab of Settings](userguide/z_media/screenshots/settings-import.png)
+- **Clip target of the web clipper** (CLIP-057, CLIP-058, CLIP-062, CLIP-063, rabalyn/shale#614): **Settings → Import → Web clipper**
+  picks the vault (from the known vaults; one that was forgotten stays chosen and is shown as "missing" until another is picked) and the folder in it
+  (default `webclipper`, checked by the vault path rules; empty means the default, never the top folder) where web pages saved with the browser extension become notes. The choice is global and
+  device-local (`[clipper]` in `config.toml`), never written into a vault, and counted by `clipper.rev`, which every change raises by one. The browser
+  extension can ask for a change through the native host (`set_target`); Shale is the only writer of the settings, so it applies the request when it
+  sees the file, only when the extension saw the current revision and named a known vault and a good folder, and otherwise drops it with a message.
+- **Browsers for the web clipper** (CLIP-013 to CLIP-015, rabalyn/shale#617): **Settings → Import → Browsers for the web clipper** lists Firefox, Chrome,
+  Chromium, Brave, Edge and Vivaldi with a box each. Ticking one writes the native-messaging manifest `app.shale.clipper.json` where that browser reads it (on
+  Windows in Shale's data folder and named by a registry value below `HKEY_CURRENT_USER`), naming this program by absolute path and the extension by its fixed ID;
+  unticking removes only what Shale wrote. A manifest left by a moved or updated Shale shows "installed, but out of date" with an **Update** button, and a file of another program in the
+  place is left alone. Next to a Flatpak browser the setting says it cannot work (its sandbox); Firefox as a Snap needs
+  `widget.use-xdg-desktop-portal.native-messaging` turned on, and other Snap browsers are not promised.
+- **Saved web pages and the Import dialog** (CLIP-009, CLIP-071, CLIP-073, rabalyn/shale#792): a page saved with **Save to Shale with Import dialog**, or with
+  **Save to vault** while the vault's setting **Show the Import dialog** is on (Settings → Import, on until answered), opens the Import dialog with the
+  note, its proposed folder (the clip target), tags and file name, all editable; the page stays in the spool until Import is pressed, and
+  Cancel (or Esc) discards it with the notice "Clip discarded – clip it again in the browser to bring it back". Several pages are asked one after the other. The first
+  page for a vault that has no answer yet asks once whether to show the dialog or save without it, and the answer is kept in that vault's own settings. The dialog
+  writes into the open vault, so a page for another vault waits in the spool, and a notice with an **Open vault** button switches to that vault and then shows the dialog; several pages are asked in the order they arrived.
+- **The web clipper's browser extension** (CLIP-016 to CLIP-031, CLIP-033, CLIP-041, CLIP-042, rabalyn/shale#616): the extension in `extension/` (Manifest V3, one
+  `manifest.json` for Firefox and Chromium-based browsers; permissions `activeTab`, `scripting`, `contextMenus` and `nativeMessaging`, all sites only as an optional permission) has
+  four entries in its toolbar popup and in the page's context menu: **Save page to vault**, **Save selection to vault**, **Save page to Shale with Import dialog** and
+  **Save selection to Shale with Import dialog**. A click injects one script into that tab, which walks what the page shows now and writes only a fixed list of elements
+  (headings, paragraphs, links, pictures, lists, tables, code, quotes, emphasis, a video as its title, link and poster) and attributes (`href`, `src`, `alt`, `title`); hidden text,
+  scripts, styles, frames, canvas and everything typed into a form field or editable area is never taken, by construction. The pictures that the page lets the extension read
+  (same origin, CORS, `data:`, `blob:`) travel with the clip; with the optional all-sites permission the extension also fetches the other pictures that the page showed. The result
+  is shown in the popup and on the toolbar button (saved, or why not: Shale's browser integration missing, the host's refusal, a full spool). The IDs the native host checks are fixed now
+  (the Chromium one follows from the `key` of the manifest). Its tests run in a real Chromium in a podman image (`tests/ext-env/`); the settings page and the first run are described next.
+- **The web clipper's settings page and first run** (CLIP-050 to CLIP-055, CLIP-059 to CLIP-062, CLIP-064, CLIP-065, rabalyn/shale#618): when the extension is installed it opens its
+  settings page in a tab (also reachable from the toolbar popup and from the browser's add-on manager). The page explains what is read, what is sent and where it goes, shows both image
+  modes with an example of each, lists what affects the result and the known limits, and says **Shale connected**, or "Not connected yet" with how to install the integration.
+  The clip target (vault and folder) is Shale's: the extension keeps only a copy of what Shale last said in its own browser store (every reply of the native host, a clip's too, replaces
+  it) and shows it in the popup together with whether **Save to vault** opens the Import dialog. The page can ask Shale for another vault and folder (`set_target`); it then shows "requested,
+  Shale applies it when it runs", and the next check shows the real value. The image mode (**readable images only**, or **all images**, which asks the browser for the all-sites permission from
+  that click and stays on readable when it is refused) stays in the browser and is never sent to Shale; every save checks the permission again and falls back to readable images when it was taken back.
+  The user guide's note "Web clipper" (CLIP-069, CLIP-070) explains installing it, the entries, the clip target, what a clip contains and leaves out and the known limits.
+  ![The web clipper settings of Shale](userguide/z_media/screenshots/clipper-settings.png)
+  ![A saved web page as a note](userguide/z_media/screenshots/web-clip-note.png)
+- **The web clipper extension in the release** (BUILD-048, BUILD-049, rabalyn/shale#620): every release carries `shale-web-clipper-<version>-chromium.zip` and `shale-web-clipper-<version>-firefox.zip`
+  (the second without the Chromium-only `key`), made by `scripts/extension-pack.sh` from `extension/` with the same bytes on every run, with checksums and the build attestation like the other files.
+  The stores sign what they publish (accounts and uploads are the owner's); a signed Chromium file for download outside the store is made only on the owner's computer from a private key
+  given as a path in `SHALE_EXTENSION_KEY`, and the key is never in the repository or in CI. A release stops when the extension changed and its manifest version was not raised.
+- **Paste as Markdown** (CLIP-056, rabalyn/shale#619): the action `note.paste_markdown` (default key Ctrl+Alt+V on Linux, Cmd+Option+V on macOS, none on Windows where Ctrl+Alt+letter is AltGr: bind one in Settings → Keybindings) pastes the web page that is on the
+  clipboard (a selection copied in a browser has `text/html`) as Markdown at the cursor: the same allowlist and converter as a saved web page keep headings, lists,
+  tables, links, code and emphasis and drop scripts, styles and everything else; nothing is fetched, a `data:` picture becomes a file of the media folder
+  (the clip rules of CLIP-040 to CLIP-048) and any other picture stays a link. With no web page on the clipboard, nothing is pasted and a message says so.
 - **Export to Word** (DOCX-001 to DOCX-010, rabalyn/shale#487): a note's ⋯ menu and its context menu in the file list have **Export to Word…**,
   the reverse of the Word import, by the same `pandoc` (the Word import setting need not be on). The dialog saves to `<vault>/exports/<name>.docx`
   and has the boxes **Use the original Word file as the template** (for a note imported with its original kept, its `source:` property),
@@ -1515,7 +1636,7 @@ TU Darmstadt (`matrix.tu-darmstadt.de`, login through `login.tu-darmstadt.de`): 
   most notes with the tag and rarely elsewhere) and suggests those tags when an import contains
   several of these words. It is plain counting: the same notes always give the same suggestions.
   It is learned again in the background now and then and kept in `.shale/tag-words.json` in the
-  vault.
+  vault (once the vault has a `.shale/` folder of its own; a folder that is only opened gets none).
 
 ## Settings that travel with the vault
 
@@ -1584,6 +1705,16 @@ TU Darmstadt (`matrix.tu-darmstadt.de`, login through `login.tu-darmstadt.de`): 
   ![Completion of a citation key in the editor](userguide/z_media/screenshots/thesis-editor.png)
   ![A thesis note in the reading view](userguide/z_media/screenshots/thesis-reading.png)
 
+  **A sample thesis in the user guide** (DEV-059, #654): the guide vault has a small, complete thesis, the folder `Thesis sample`
+  (an abstract, a declaration, a preface, three chapters and an appendix, a `.bib` file, a figure, tables, equations, citations,
+  references, abbreviations and a glossary, with the lists), whose text says how each feature is written, and a note **Writing a
+  thesis** that walks through the features, the thesis bar, the exports (built-in PDF, LaTeX with the KOMA-Script or the TU
+  Darmstadt set, Word, the site) and their limits. The sample exports as a book without a warning in the built-in PDF and
+  compiles with both LaTeX sets. **Create vault with sample notes** unpacks it with the rest of the guide.
+
+  ![The sample thesis in the reading view](userguide/z_media/screenshots/thesis-sample-reading.png)
+  ![The sample thesis in the editor with the thesis bar](userguide/z_media/screenshots/thesis-sample-bar.png)
+
 - The files carry a format version and are upgraded on load. A settings file that can't be read
   is kept as `….broken-<date>` and you are told; a file from a newer Shale is used but not
   changed.
@@ -1621,6 +1752,39 @@ TU Darmstadt (`matrix.tu-darmstadt.de`, login through `login.tu-darmstadt.de`): 
 - A cleanup runs in the background a minute after the start (when the last one is more than a
   day ago) and then daily, and 2 seconds after you change a setting. It never touches your notes,
   files or mail.
+
+## Command line
+
+- **`shale <group> <verb>`** (#662, ADR-0050, CLI-001 to CLI-009) runs an action without a window: `export pdf <note|folder> -o <file>`,
+  `export site <out>`, `publish site`, `vault check`, `update check`, `sync now` and `sync status`; `shale help [<command>]` shows them,
+  all read from one table. `shale <folder>` and the window's own options (`--screenshot`, `--size`) are as before.
+  The old `shale --export-pdf` and `shale export-site` still work for two releases and say what replaced them on stderr.
+- **More commands** (CLI-025, CLI-027, CLI-031 to CLI-033, CLI-036): `import files <files…> --folder <f> [--tag <t>]`,
+  `vault check --fix`, `update install`, `mail fetch [<account>]`, `export docx <note> -o <file>` and
+  `completions <bash|zsh|fish|powershell>`; `--web-images` on the three exports includes images from the web (off by default); `export pdf --engine builtin|latex|typst [--template …]` (CLI-037).
+  `shale status` says what the running Shale is doing.
+- **Streams and codes**: the result is on stdout; progress, warnings and errors on stderr (`-q` silences progress and warnings);
+  `--json` prints one document (`{"result": {…}}` or `{"error": {…}}`). Exit codes: 0 done, 1 failed, 2 usage, 3 partly done
+  (`vault check` with findings), 4 needs a sign-in, 5 no running Shale, 6 busy, 7 refused (`update check` with
+  `SHALE_UPDATES=off`), 130 interrupted.
+- **Which vault**: `--vault <folder>`, else the vault that holds the path of the command (a folder with a `.shale` or
+  `.obsidian` folder), else the one holding the current folder; a command that changes a vault never takes the vault opened last.
+- **Windows**: `shale.com` next to `shale.exe` makes `cmd.exe` wait for it and pass its exit code on.
+- **A running Shale** (CLI-011, CLI-013, CLI-015, CLI-016; `--instance start` opens the window when none runs, #754; the setting **Start Shale when I log in**, CFG-090): the window listens on a socket only the same user can use (a Unix
+  socket in `$XDG_RUNTIME_DIR/shale`, a named pipe on Windows; the TCP port of the second-start hand-over is gone). A second
+  start, the web clipper's native host and the command line talk to it in JSON-RPC lines. `--instance require` needs a
+  running Shale (exit 5 otherwise) and sends every command to it, `never` ignores it, `auto` sends `mail fetch`,
+  `publish site` and `update install` to it, and `sync now` and `import files` when it has that vault open. A vault has a
+  lock in the data folder: the window holds it while the vault is open, a command that changes it from another process takes
+  it alone (exit 6, or `--wait`), and a window that opens a vault in the middle of such a sync waits for it.
+- **Commands in the window** (CLI-010, CLI-012, CLI-018, CLI-035; `shale status`, CLI-026): a command that goes to the window
+  saves unsaved typing first and runs as a task of the window (in the list of background work, with Cancel), in the window's
+  settings, git, vault and mail store and under its own locks; `sync now` is the window's own sync. It prints what it would
+  without a window, and Ctrl-C stops it there, too. `vault check --fix` is refused (exit 7): **Settings → Vault → Rename all**.
+  `shale status` shows the running Shale's version, vault and tasks.
+- **AI tools** (CLI-028 to CLI-030; the setting **Let AI tools use Shale (MCP)** in Settings → Vault, off by default):
+  `shale mcp` serves the commands as MCP tools over standard input and output (no network port). A tool that changes things is
+  confirmed in the Shale window each time (Allow or Deny), and refused when no window runs; the status bar shows "AI tool connected".
 
 ## Notifications
 
@@ -1691,7 +1855,7 @@ TU Darmstadt (`matrix.tu-darmstadt.de`, login through `login.tu-darmstadt.de`): 
 
 ## A vault as a website (Hugo)
 
-- **`shale export-site <vault> <out>`** (#630, SITE-011 to SITE-016) writes the notes a vault chooses to publish as a
+- **`shale export site <out>`** (#630, SITE-011 to SITE-016; before #662 `shale export-site <vault> <out>`, CLI-005) writes the notes a vault chooses to publish as a
   complete [Hugo](https://gohugo.io) site tree (content, data files, config and the Shale theme) and exits without a
   window; `--dry-run` lists every note and media file it would write and writes nothing. The tree is made next to
   `<out>` and moved in when it is whole, only the files an earlier export wrote (`.shale-export.json`) are replaced or
@@ -1706,7 +1870,7 @@ TU Darmstadt (`matrix.tu-darmstadt.de`, login through `login.tu-darmstadt.de`): 
   with audio and video in Git LFS (not sent again when the server has them). It signs in as git sync does (a token through
   the keyring, one for each server and user, or an SSH key; the problems are told in the same words), refuses an address with
   a password or the one the vault syncs with, and asks before it replaces a branch that another vault published to
-  (`--take-over` on the command line). `shale export-site --publish <vault>` does the same without a window. A recipe in the
+  (`--take-over` on the command line). `shale publish site` does the same without a window. A recipe in the
   user guide (a Forgejo Actions workflow, a post-receive hook) builds and serves the site on your own server; access control
   is the web server's.
 
@@ -1761,7 +1925,10 @@ TU Darmstadt (`matrix.tu-darmstadt.de`, login through `login.tu-darmstadt.de`): 
   (an empty repository gets your notes, a repository with notes comes down, both with notes are merged and nothing is deleted),
   and the **test sync** is one real sync with the result in plain words (it worked, wrong user name or token, no network, no
   repository at that address, SSH key not accepted, certificate not trusted). A key of your own with a passphrase works through
-  your ssh-agent (Shale never asks for or keeps a passphrase). A sign-in that fails says why in plain words with a short fix
+  your ssh-agent (Shale never asks for or keeps a passphrase, and the agent's own confirmation questions stay visible). A new SSH
+  server is asked about first: before anything connects the wizard shows the server's fingerprints and remembers the server in
+  `~/.ssh/known_hosts` only after you confirmed them; no ssh of the wizard trusts a new host by itself, and a changed key is
+  refused. Without a keyring there is no token sign-in (SSH key only). A sign-in that fails says why in plain words with a short fix
   (wizard, Settings → Sync and the toast): a key with a passphrase that no agent holds, no agent running, a password where the
   server wants a token, a login page of a proxy in front of the server, a changed host key; most have a **How to fix this** link
   into the user guide note "Git sync sign-in problems". The three sign-ins (SSH key without a passphrase, SSH key with a
@@ -1940,7 +2107,7 @@ Whatever runs longer than a moment says what it does, cannot be started twice an
 ## Keyboard
 
 Ctrl is Cmd on macOS. No default key is one that the system reserves (the app menu's Cmd+H, AltGr on Windows, the workspace keys of the Linux desktops), so macOS has other keys for six actions, named in the rows below; a key you set yourself is never refused for that reason. The keys below are the defaults of the shortcuts that can be changed in **Settings → Keybindings** (Change replaces the keys of an action, Add gives it one more, Clear leaves it without a key)
-(everywhere, file list, search results, mail view, note view, vim normal mode; a key that another action uses asks whether to overwrite it: Yes takes it from that action, No changes nothing).
+(everywhere, file list, search results, mail view, note view, the editor (text box has the keyboard), vim normal mode; a key that another action uses asks whether to overwrite it: Yes takes it from that action, No changes nothing; the one exception is Ctrl+H, which is Find and replace in the editor and "keyboard one place to the left" everywhere else, and the Keybindings tab says so under both rows).
 Text editing keys and vim keys are fixed.
 The user guide's [glossary](userguide/Glossary.md) lists every feature from A to Z with its keys and the Keybindings section they are in.
 
@@ -1976,6 +2143,9 @@ The user guide's [glossary](userguide/Glossary.md) lists every feature from A to
 | Ctrl+Shift+K / Ctrl+Shift+J | Fold / unfold the block at the cursor (a heading section, quote, list item or list; again on a folded line folds the block around it); the cursor then goes to the block's first line |
 | Ctrl+Shift+O / Ctrl+Shift+I | Fold all / unfold all blocks of the note (also in the reading view) |
 | Ctrl+Shift+C | Copy the code of the code block at the cursor (no fences, no newline at the end) |
+| Ctrl+Alt+V (macOS: Cmd+Opt+V; Windows: no key, bind one in Settings → Keybindings) | Paste as Markdown: the web page on the clipboard goes in at the cursor as Markdown (Ctrl+Shift+V stays a plain paste) |
+| Ctrl+F, F3 / Shift+F3 | Find in the open note: opens the find bar between the toolbar and the text (macOS: Cmd+F, and Cmd+G / Cmd+Shift+G because F3 is Mission Control); Enter or F3 goes to the next match, Shift+Enter or Shift+F3 to the previous one, Esc closes the bar and leaves the cursor on the match |
+| Ctrl+H (macOS: Cmd+Opt+F) | Find and replace in the open note, only while the text box has the keyboard (the scope Editor): opens the find bar with a second row, the field Replace and the buttons Replace and Replace all. **Replace** (or Enter in the field) replaces the current match and goes to the next one; **Replace all** (Ctrl+Enter) replaces every match in one undo step, inside the selected lines when In selection (the `[ ]` button) is on. With Regular expression on, `$1`, `${name}`, `$&`, `$$`, `\n` and `\t` work in the replacement. Elsewhere (file list, reading view, a note that cannot be changed) Ctrl+H keeps putting the keyboard one place to the left |
 | Alt+V, Alt+P, Alt+D, Alt+N | The buttons of the view header and tab bar of a note: edit / reading view, Markdown preview, the ⋯ menu (opens it), New tab |
 | Alt+1, Alt+2, Alt+3, Alt+4, Alt+5, Alt+6, Alt+7, Alt+8, Alt+9, Alt+0 | The ribbon items by position: the first ten icons of the ribbon, as shown (also after you reordered or removed some) |
 | Alt+, / Alt+. | Show or hide the left / right sidebar |

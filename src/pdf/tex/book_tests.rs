@@ -385,3 +385,94 @@ fn book_021_the_tex_book_prints_one_bibliography_and_a_chapters_own_is_a_warning
     assert_eq!(d.tex.matches("\\printbibliography").count(), 1, "{}", d.tex);
     assert!(d.tex.find("\\printbibliography").unwrap() < d.tex.find("After.").unwrap(), "at the marker: {}", d.tex);
 }
+
+// spec: LINK-009
+#[test]
+fn link_009_a_link_to_a_block_of_another_note_of_the_book_goes_to_its_anchor() {
+    let (v, _dir) = vault("blocklinks", &[("Book/a.md", b"See [[b#^claim|the claim]] and [[b#^gone|none]].\n"), ("Book/b.md", b"## Grid\nThe claim ^claim %%hidden%%\n\nTail\n")]);
+    let tex = tex_of(&v, "thesis", &ExportOptions::for_note());
+    assert!(tex.contains("\\shaleanchor{shale-2-b-claim}"), "{tex}");
+    assert!(tex.contains("\\hyperlink{shale-2-b-claim}{\\textcolor[RGB]{26,95,180}{the claim}}"), "{tex}");
+    assert!(tex.contains("\\hyperlink{shale-2}{\\textcolor[RGB]{26,95,180}{none}}"), "an unknown block goes to the note: {tex}");
+    assert!(!tex.contains("^claim") && !tex.contains("hidden"), "{tex}");
+}
+
+// ---------------------------------------------------------------- a book of its own inside a book (BOOK-026, #773)
+
+/// A guide with a thesis folder inside it, both with the label `sec:x` and the key `k` (an entry of its own each).
+pub(super) fn guide_with_thesis(tag: &str) -> (Vault, TestDir) {
+    let bib = |title: &str| format!("@book{{k, author = {{Meier, Anna}}, title = {{{title}}}, date = {{2020}}, publisher = {{P}}}}\n");
+    let (guide_bib, thesis_bib) = (bib("Guideentry"), bib("Thesisentry"));
+    vault(
+        tag,
+        &[
+            ("Book/index.md", b"---\ntitle: The Guide\norder: [Intro, Thesis, Zebra]\nbibliography: outer.bib\n---\nGuide words.\n"),
+            ("Book/Intro.md", b"# Intro\n\n## Alphaplace {#sec:x}\n\nGuide sees @sec:x and [@k].\n"),
+            ("Book/Zebra.md", b"# Zebra\n\nAfter the thesis.\n"),
+            ("Book/outer.bib", guide_bib.as_bytes()),
+            ("Book/Thesis/Thesis.md", b"---\ntitle: The Thesis\nbibliography: refs.bib\n---\nThesis words.\n"),
+            ("Book/Thesis/Abstract.md", b"---\nthesis-part: abstract\n---\nNested abstract text.\n"),
+            ("Book/Thesis/Chapter.md", b"# Chapter\n\n## Betaplace {#sec:x}\n\nThesis sees @sec:x and [@k].\n"),
+            ("Book/Thesis/Extra.md", b"---\nthesis-part: appendix\n---\n# Extra\n\nNested appendix text.\n"),
+            ("Book/Thesis/refs.bib", thesis_bib.as_bytes()),
+        ],
+    )
+}
+
+/// The guide with the books of their own as parts (or left out), as a kind of the tuda set.
+pub(super) fn guide_doc(v: &Vault, kind_id: &str, include: bool) -> Document {
+    let set = tuda_set(SetSettings::default());
+    let opts = ExportOptions { include_books: include, ..ExportOptions::for_note() };
+    let plan = book::plan_with(v, Path::new("Book"), include).unwrap();
+    write_book(&BookRequest { vault: v, plan: &plan, opts: &opts, set: &set, kind: kind(&set, kind_id), fields: &fields(&[("author", "Ada")]), fonts: None }).unwrap_or_else(|e| panic!("{e}"))
+}
+
+// spec: BOOK-026
+#[test]
+fn book_026_the_tex_book_prints_a_book_of_its_own_as_a_part_with_a_refsection_labels_and_files_of_its_own() {
+    let (v, _dir) = guide_with_thesis("tex-nested");
+    // left out as before: nothing of it, one bibliography
+    let left = guide_doc(&v, "thesis", false);
+    assert!(!left.tex.contains("Nested abstract text") && !left.tex.contains("refsection") && left.tex.matches("\\printbibliography").count() == 1, "{}", left.tex);
+    // included: its front matter first, its appendix last, in place
+    let d = guide_doc(&v, "thesis", true);
+    let t = &d.tex;
+    let order = ["Guide sees", "Thesis words.", "Nested abstract text.", "Thesis sees", "Nested appendix text.", "After the thesis."];
+    let places: Vec<usize> = order.iter().map(|s| at(t, s)).collect();
+    assert!(places.windows(2).all(|w| w[0] < w[1]), "{order:?} at {places:?} in {t}");
+    // the thesis cites in a refsection of its own, which looks in its own file and prints its bibliography at the end of the part
+    assert_eq!((t.matches("\\begin{refsection}[bibliography-b1-1.bib]").count(), t.matches("\\end{refsection}").count()), (1, 1), "{t}");
+    assert_eq!(t.matches("\\printbibliography").count(), 2, "{t}");
+    assert!(at(t, "\\begin{refsection}") < at(t, "Thesis words.") && at(t, "Nested appendix text.") < at(t, "\\end{refsection}") && at(t, "\\end{refsection}") < at(t, "After the thesis."), "{t}");
+    assert!(t.matches("\\addbibresource{bibliography-1.bib}").count() == 1 && !t.contains("\\addbibresource{bibliography-b1"), "the nested file is only the refsection's: {t}");
+    assert_eq!(d.files.iter().filter(|(n, _)| n.ends_with(".bib")).map(|(n, _)| n.as_str()).collect::<Vec<_>>(), ["bibliography-1.bib", "bibliography-b1-1.bib"]);
+    assert_eq!(t.matches("\\autocite{k}").count(), 2, "{t}");
+    // the same label in two books is two labels
+    for want in ["\\label{sec:x}", "\\label{b1-sec:x}", "\\cref{sec:x}", "\\cref{b1-sec:x}"] {
+        assert_eq!(t.matches(want).count(), 1, "{want} in {t}");
+    }
+    // the abstract has no number and no roman pages inside a part, and the appendix is lettered inside its part only
+    assert!(t.contains("\\chapter*{Abstract}") && !t.contains("\\frontmatter"), "{t}");
+    let (open, close) = (at(t, "\\appendix"), at(t, "\\setcounter{chapter}{\\shalesaved}"));
+    assert!(open < at(t, "Nested appendix text.") && at(t, "Nested appendix text.") < close && close < at(t, "After the thesis."), "{t}");
+    assert!(d.warnings.is_empty(), "{:?}", d.warnings);
+}
+
+// spec: EDIT-186, BOOK-013
+#[test]
+fn edit_186_a_latex_book_has_the_web_images_of_the_cache_as_files_with_the_box_ticked_and_a_failed_one_a_link_and_one_warning() {
+    let cache = TestDir::new("texbook-web-cache");
+    let (hit, miss) = ("https://example.invalid/hit.png", "https://example.invalid/miss.png");
+    crate::web_images::testing::set_job_dir(&cache);
+    crate::web_images::testing::cache_picture(&cache, hit);
+    let one = format!("## One\n\n![Sea]({hit})\n\n![Gone]({miss})\n");
+    let two = format!("## Two\n\nagain ![Sea]({hit}) and ![Gone]({miss})\n");
+    let (v, _d) = vault("web", &[("Book/One.md", one.as_bytes()), ("Book/Two.md", two.as_bytes())]);
+    let write = |web_images: bool| write_as(&v, "pub", &ExportOptions { web_images, ..ExportOptions::for_note() }, &[("author", "Ada")]).unwrap_or_else(|e| panic!("{e}"));
+    let on = write(true);
+    assert!(on.tex.matches("\\includegraphics").count() >= 2 && on.files.len() == 1, "the picture of both chapters is one file: {}", on.tex);
+    assert!(on.tex.contains("\\href{https://example.invalid/miss.png}{Gone}"), "the failed image is a link with its alt text: {}", on.tex);
+    assert_eq!(on.warnings.iter().filter(|w| w.contains(miss)).count(), 1, "{:?}", on.warnings);
+    let off = write(false);
+    assert!(!off.tex.contains("\\includegraphics") && off.files.is_empty() && !off.warnings.iter().any(|w| w.contains("could not be included")), "{:?}", off.warnings);
+}

@@ -30,6 +30,7 @@ use std::time::{Duration, Instant};
 #[serde(rename_all = "snake_case")]
 pub enum CacheId {
     SocialPictures,
+    WebPictures,
     PostIndex,
     MailIndex,
     MailBackups,
@@ -37,14 +38,17 @@ pub enum CacheId {
     TagWords,
     UndoHistories,
     DebugLog,
+    TypstPackages,
 }
 
 impl CacheId {
-    pub const ALL: [CacheId; 8] = [CacheId::SocialPictures, CacheId::PostIndex, CacheId::MailIndex, CacheId::MailBackups, CacheId::MailBroken, CacheId::TagWords, CacheId::UndoHistories, CacheId::DebugLog];
+    pub const ALL: [CacheId; 10] =
+        [CacheId::SocialPictures, CacheId::WebPictures, CacheId::PostIndex, CacheId::MailIndex, CacheId::MailBackups, CacheId::MailBroken, CacheId::TagWords, CacheId::UndoHistories, CacheId::DebugLog, CacheId::TypstPackages];
 
     pub fn name(self) -> &'static str {
         match self {
             CacheId::SocialPictures => "Social pictures",
+            CacheId::WebPictures => "Pictures from the web",
             CacheId::PostIndex => "Social post index",
             CacheId::MailIndex => "Mail index",
             CacheId::MailBackups => "Mail index backups",
@@ -52,6 +56,7 @@ impl CacheId {
             CacheId::TagWords => "Tag words",
             CacheId::UndoHistories => "Undo histories",
             CacheId::DebugLog => "Input debug log",
+            CacheId::TypstPackages => "Typst templates",
         }
     }
 
@@ -72,6 +77,7 @@ impl CacheId {
             ),
             CacheId::MailBroken => Some("The damaged copies of the mail index are deleted. They cannot be made again; Shale never needs them, they were kept in case you want to look into them."),
             CacheId::UndoHistories => Some("The undo history of every note of this vault is deleted, with the damaged copies of history files. u has nothing to undo afterwards, in the open notes too. They cannot be made again."),
+            CacheId::TypstPackages => Some("The Typst template packages that were downloaded are deleted. A template is downloaded again when you press Install in the PDF dialog."),
             _ => None,
         }
     }
@@ -96,7 +102,7 @@ impl CacheId {
 
     /// The caches with no retention setting: they mirror current data (USE-020).
     pub fn kept_current(self) -> bool {
-        matches!(self, CacheId::MailIndex | CacheId::TagWords)
+        matches!(self, CacheId::MailIndex | CacheId::TagWords | CacheId::TypstPackages)
     }
 }
 
@@ -122,6 +128,8 @@ pub struct Freed {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Places {
     pub pictures: PathBuf,
+    /// `<cache folder>/web-pictures`: the images of notes that were fetched from the web (EDIT-176, USE-027)
+    pub web_pictures: PathBuf,
     /// None: the post index lives in memory (tests)
     pub post_index: Option<PathBuf>,
     pub mail_root: PathBuf,
@@ -133,6 +141,8 @@ pub struct Places {
     pub history: PathBuf,
     /// `<data folder>/shale/cache-cleanup.json` (USE-024)
     pub cleanup_file: PathBuf,
+    /// `<data folder>/shale/typst-packages`: the packages of the Typst templates that were installed on request (USE-028, TYP-010)
+    pub typst_packages: PathBuf,
     /// the open vault
     pub vault: Option<PathBuf>,
     /// the outside links of the open vault, for the count of the media they name (USE-026)
@@ -147,6 +157,7 @@ impl Places {
     pub fn in_folder(root: &std::path::Path) -> Places {
         Places {
             pictures: root.join("social"),
+            web_pictures: root.join("web-pictures"),
             post_index: Some(root.join("social-posts.db")),
             mail_root: root.join("mail"),
             debug_log: root.join("input-debug.log"),
@@ -155,6 +166,7 @@ impl Places {
             recovery: root.join("recovery"),
             history: root.join("history"),
             cleanup_file: root.join("cache-cleanup.json"),
+            typst_packages: root.join("typst-packages"),
             vault: None,
             linked: Default::default(),
             #[cfg(feature = "matrix")]
@@ -166,6 +178,7 @@ impl Places {
     pub fn location(&self, id: CacheId) -> String {
         let p = match id {
             CacheId::SocialPictures => self.pictures.clone(),
+            CacheId::WebPictures => self.web_pictures.clone(),
             CacheId::PostIndex => self.post_index.clone().unwrap_or_else(|| PathBuf::from("(in memory)")),
             CacheId::MailIndex => self.mail_root.join("index.sqlite"),
             CacheId::MailBackups => self.mail_root.join("index.backup-<date>.sqlite"),
@@ -173,6 +186,7 @@ impl Places {
             CacheId::TagWords => self.vault.as_ref().map(|v| crate::import::tagwords::file_in(v)).unwrap_or_else(|| PathBuf::from("(no vault open)")),
             CacheId::UndoHistories => self.vault.as_ref().map(|v| crate::device_local::local_dir(v).join("undo")).unwrap_or_else(|| PathBuf::from("(no vault open)")),
             CacheId::DebugLog => self.debug_log.clone(),
+            CacheId::TypstPackages => self.typst_packages.clone(),
         };
         p.display().to_string()
     }
@@ -187,6 +201,7 @@ fn file_entry(path: &std::path::Path) -> Vec<files::FileEntry> {
 pub fn stats(id: CacheId, places: &Places) -> Result<CacheStats, String> {
     Ok(match id {
         CacheId::SocialPictures => files::stats(&crate::social::images::cache_files(&places.pictures)),
+        CacheId::WebPictures => files::stats(&crate::social::images::cache_files(&places.web_pictures)),
         CacheId::PostIndex => match &places.post_index {
             Some(p) => crate::social::post_index::stats_file(p)?,
             None => CacheStats::default(),
@@ -208,6 +223,7 @@ pub fn stats(id: CacheId, places: &Places) -> Result<CacheStats, String> {
             None => CacheStats::default(),
         },
         CacheId::DebugLog => files::stats(&file_entry(&places.debug_log)),
+        CacheId::TypstPackages => files::tree_stats(&places.typst_packages),
     })
 }
 
@@ -218,6 +234,7 @@ pub fn clear(id: CacheId, places: &Places, mail: Option<(&MailStore, &Cancel)>) 
     let _step = tracing::info_span!("flow.data_usage_clear.remove_files", peer = "disk").entered();
     match id {
         CacheId::SocialPictures => files::remove(&crate::social::images::cache_files(&places.pictures)),
+        CacheId::WebPictures => files::remove(&crate::social::images::cache_files(&places.web_pictures)),
         CacheId::PostIndex => match &places.post_index {
             Some(p) => crate::social::post_index::clear_file(p),
             None => Ok(Freed::default()),
@@ -240,6 +257,7 @@ pub fn clear(id: CacheId, places: &Places, mail: Option<(&MailStore, &Cancel)>) 
             None => Ok(Freed::default()),
         },
         CacheId::DebugLog => empty_log(&places.debug_log),
+        CacheId::TypstPackages => files::tree_clear(&places.typst_packages),
     }
 }
 
@@ -266,6 +284,10 @@ pub fn prune(id: CacheId, places: &Places, r: &CacheRetention, now: i64) -> Resu
             let all = crate::social::images::cache_files(&places.pictures);
             files::remove(&files::over_limits(&all, now, r.picture_days, mb(r.picture_mb), None))
         }
+        CacheId::WebPictures => {
+            let all = crate::social::images::cache_files(&places.web_pictures);
+            files::remove(&files::over_limits(&all, now, r.web_picture_days, mb(r.web_picture_mb), None))
+        }
         CacheId::PostIndex => match &places.post_index {
             Some(p) => crate::social::post_index::prune_file(p, r.post_days, r.posts_per_account, now),
             None => Ok(Freed::default()),
@@ -286,7 +308,7 @@ pub fn prune(id: CacheId, places: &Places, r: &CacheRetention, now: i64) -> Resu
             (Some(f), Some(limit)) if f.bytes > limit => empty_log(&places.debug_log),
             _ => Ok(Freed::default()),
         },
-        CacheId::MailIndex | CacheId::TagWords => Ok(Freed::default()),
+        CacheId::MailIndex | CacheId::TagWords | CacheId::TypstPackages => Ok(Freed::default()),
     }
 }
 

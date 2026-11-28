@@ -93,3 +93,40 @@ fn edit_157_a_link_in_a_comment_is_no_link() {
     let targets: Vec<String> = super::find_links(text).into_iter().map(|l| l.target).collect();
     assert_eq!(targets, ["A", "D", "F"]);
 }
+
+// spec: EDIT-157
+#[test]
+fn edit_157_a_tag_in_a_comment_is_no_tag() {
+    let text = "#a %%#b%% #c\n%%\n#d\n%%\n`%%` #e `%%`\n";
+    let found = super::find_tags(text);
+    let tags: Vec<&str> = found.iter().map(|t| t.1.as_str()).collect();
+    assert_eq!(tags, ["a", "c", "e"]);
+    assert_eq!(&text[found[1].0.clone()], "#c", "the offsets are the note's");
+}
+
+// spec: EDIT-157
+#[test]
+fn edit_157_a_task_in_a_comment_is_no_task() {
+    let text = "- [ ] one\n%%\n- [ ] two\n%%\n- [x] three %%- [ ] four%%\n";
+    let tasks = super::find_tasks(text);
+    let seen: Vec<(usize, &str)> = tasks.iter().map(|t| (t.line, t.text.as_str())).collect();
+    assert_eq!(seen, [(0, "one"), (4, "three")]);
+    assert_eq!(&text[tasks[1].check_offset..tasks[1].check_offset + 1], "x");
+}
+
+// spec: EDIT-172
+#[test]
+fn edit_172_an_html_comment_is_a_comment_but_a_marker_of_shale_is_not() {
+    let text = "a <!-- hidden --> b\n<!--\nover\nlines\n-->\nz `<!-- code -->` %% x <!-- y %% w\n";
+    let found = find(text);
+    assert_eq!(found.len(), 3, "{found:?}");
+    assert_eq!(&text[found[0].clone()], "<!-- hidden -->");
+    assert_eq!(&text[found[1].clone()], "<!--\nover\nlines\n-->");
+    assert_eq!(&text[found[2].clone()], "%% x <!-- y %%", "a delimiter inside a comment is text");
+    assert_eq!(strip("a <!-- hidden --> b"), "a  b");
+    for own in ["<!-- shale: bibliography -->", "<!--shale-table cols=1,2-->", "<!-- dataflow:begin x -->", "<!--  shale: list-of-figures -->"] {
+        assert!(find(own).is_empty(), "{own} is the program's");
+    }
+    assert!(find("<!-- never closed\nx").is_empty(), "an unclosed one stays text");
+    assert!(find("```\n<!-- c -->\n```\n").is_empty(), "not in fenced code");
+}

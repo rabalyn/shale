@@ -18,8 +18,9 @@ use std::collections::HashMap;
 use std::collections::HashSet;
 use std::path::{Path, PathBuf};
 
+mod callout;
 mod thesis;
-pub(super) use thesis::{landing_key, Thesis};
+pub(super) use thesis::{landing_key, namespaced, Thesis};
 
 pub(super) const MM: f32 = 72.0 / 25.4;
 
@@ -83,6 +84,10 @@ pub struct ExportOptions {
     pub page_numbers: bool,
     /// notes: include embedded pictures, drawings and PDF pages
     pub embeds: bool,
+    /// notes: download the images from the web (`![alt](https://…)`) through the cache of #741 and print them; off: they stay links (EDIT-186, #793)
+    pub web_images: bool,
+    /// notes: make the PDF with Typst and the template of this id (`thesis`, `pub`, `beamer`) instead of the built-in writer (TYP-004, ADR-0053)
+    pub typst: Option<&'static str>,
     /// notes, LaTeX template: show the set's department logo (TEX-035)
     pub department_logo: bool,
     /// notes: print tables as plain text lines instead of a grid (EDIT-024)
@@ -131,6 +136,8 @@ pub struct ExportOptions {
     /// a page break after the table of contents (`print-toc-page-break`, PDF-031): what follows the
     /// contents starts on a new page; false: it follows on the same page
     pub toc_break: bool,
+    /// a book: a subfolder that is a book of its own (BOOK-026) is printed as a part instead of left out
+    pub include_books: bool,
     /// notes: print the list of figures, or of tables, after the contents when the note has no marker line for it (PDF-032)
     pub list_of_figures: bool,
     pub list_of_tables: bool,
@@ -146,6 +153,11 @@ pub struct ExportOptions {
     pub thesis: crate::pdf::tex::thesis::Choices,
 }
 
+/// Whether the top folder note's text says `print-include-books: true` (BOOK-026, #773).
+pub fn include_books_property(text: &str) -> bool {
+    ExportOptions::for_note().with_include_books_property(text).include_books
+}
+
 impl ExportOptions {
     pub fn for_note() -> Self {
         ExportOptions {
@@ -157,6 +169,8 @@ impl ExportOptions {
             title: true,
             page_numbers: true,
             embeds: true,
+            web_images: false,
+            typst: None,
             department_logo: true,
             plain_tables: false,
             toc: true,
@@ -176,6 +190,7 @@ impl ExportOptions {
             paper_look: false,
             break_before: 0,
             toc_break: true,
+            include_books: false,
             list_of_figures: false,
             list_of_tables: false,
             citation_style: None,
@@ -196,6 +211,8 @@ impl ExportOptions {
             title: false,
             page_numbers: false,
             embeds: true,
+            web_images: false,
+            typst: None,
             department_logo: false,
             plain_tables: false,
             toc: false,
@@ -215,6 +232,7 @@ impl ExportOptions {
             paper_look: false,
             break_before: 0,
             toc_break: true,
+            include_books: false,
             list_of_figures: false,
             list_of_tables: false,
             citation_style: None,
@@ -296,6 +314,16 @@ impl ExportOptions {
     pub fn with_toc_break_property(mut self, text: &str) -> Self {
         if let Some(b) = print_properties(text).get("print-toc-page-break").and_then(|v| parse_bool(v)) {
             self.toc_break = b;
+        }
+        self
+    }
+
+    /// These options with what `print-include-books` of a book's top folder note says (BOOK-026, #773): the books of their
+    /// own are printed as parts. The dialog's box starts as the property says; the editor and the reading view number the
+    /// notes of such a book as the export does. A missing or bad value leaves it as it was.
+    pub fn with_include_books_property(mut self, text: &str) -> Self {
+        if let Some(b) = print_properties(text).get("print-include-books").and_then(|v| parse_bool(v)) {
+            self.include_books = b;
         }
         self
     }
@@ -728,6 +756,10 @@ pub(super) struct PageHead {
     pub(super) first: bool,
 }
 
+/// A list of figures or tables of a book: its view, its kind and the room reserved for its lines (BOOK-024).
+/// (the view, the kind, the room of its lines, the book of its own the list belongs to: BOOK-026)
+pub(super) type BookList = (std::sync::Arc<crate::thesis::View>, thesis::Kind, Vec<(usize, f32)>, usize);
+
 pub(super) struct Writer<'a> {
     pub(super) doc: Doc,
     pub(super) opts: &'a ExportOptions,
@@ -743,11 +775,15 @@ pub(super) struct Writer<'a> {
     /// a book: the notes in it; a link to one of them is a link inside the PDF (BOOK-009)
     pub(super) members: Option<HashSet<PathBuf>>,
     pub(super) book_links: Vec<BookLink>,
+    /// the lines of the note being laid out where a block that has an ID starts: a link to it can land there (LINK-009)
+    pub(super) block_lines: std::collections::HashSet<usize>,
     /// a book: the header of every page (BOOK-008), and the one the next new page gets
     pub(super) heads: Vec<PageHead>,
     pub(super) running: Option<String>,
     /// the links to footnote definitions drawn so far: page, the box and the label (PDF-011)
     pub(super) jumps: Vec<(usize, [f32; 4], String)>,
+    /// the lists of figures and tables of a book whose lines are drawn when all chapters are laid out (BOOK-024)
+    pub(super) book_lists: Vec<BookList>,
     /// the pictures drawn inside lines by file: their image of the document and size in pixels (PDF-030); none for one that cannot be read
     inline_images: HashMap<PathBuf, Option<(usize, Vec2)>>,
     /// a note's export as a task: asked between two pictures, the layout ends early (JOB-017)
@@ -762,7 +798,28 @@ impl<'a> Writer<'a> {
         let mut doc = Doc::new(title);
         let page = doc.add_page(w, h);
         let [top, right, bottom, left] = opts.margins();
-        Writer { doc, opts, w, h, top, right, bottom, left, page, y: top, members: None, book_links: vec![], heads: vec![PageHead::default()], running: None, jumps: Vec::new(), inline_images: HashMap::new(), cancel: None, thesis: None }
+        Writer {
+            doc,
+            opts,
+            w,
+            h,
+            top,
+            right,
+            bottom,
+            left,
+            page,
+            y: top,
+            members: None,
+            book_links: vec![],
+            block_lines: Default::default(),
+            heads: vec![PageHead::default()],
+            running: None,
+            jumps: Vec::new(),
+            book_lists: Vec::new(),
+            inline_images: HashMap::new(),
+            cancel: None,
+            thesis: None,
+        }
     }
     /// Whether Cancel was asked for: the layout stops before the next picture.
     fn stopped(&self) -> bool {
@@ -1042,6 +1099,14 @@ impl<'a> Writer<'a> {
         let base = opts.font_pt;
         let ink = Color32::from_rgb(30, 30, 30);
         let mut places: HashMap<usize, Dest> = HashMap::new();
+        // the callouts (PDF-044): a box each; their bodies are laid out as the text they hold, with the quote marks taken off
+        let callouts = crate::callout::model::find(text);
+        let unquoted = crate::callout::export::unquoted(text, &callouts);
+        let text = unquoted.as_str();
+        let lang = crate::thesis::Lang::property(text).unwrap_or_default();
+        let heads: HashMap<usize, &crate::callout::model::Callout> = callouts.iter().map(|c| (c.lines.start, c)).collect();
+        let edges: HashSet<usize> = callouts.iter().flat_map(|c| [c.lines.start, c.lines.end]).collect();
+        let mut open: Vec<callout::OpenBox> = Vec::new();
         // the thesis syntax (PDF-032): its numbers, captions, lists and the bibliography
         let view = self.thesis_view();
         let blocks = view.as_ref().map(|v| v.blocks(text)).unwrap_or_default();
@@ -1079,7 +1144,7 @@ impl<'a> Writer<'a> {
         let continues = |j: usize| -> bool {
             let Some((_, l)) = lines.get(j) else { return false };
             let t = l.trim();
-            if t.is_empty() || fenced.get(j).copied().unwrap_or(false) || tables.iter().any(|b| b.lines.contains(&j)) {
+            if t.is_empty() || fenced.get(j).copied().unwrap_or(false) || tables.iter().any(|b| b.lines.contains(&j)) || edges.contains(&j) {
                 return false;
             }
             // a footnote definition, its continuation and a formula on lines of its own are blocks (PDF-011, PDF-012)
@@ -1121,6 +1186,16 @@ impl<'a> Writer<'a> {
         while i < lines.len() {
             extra = 0;
             self.reset_float();
+            while open.last().is_some_and(|b| i >= b.end) {
+                if let Some(b) = open.pop() {
+                    self.close_callout(b);
+                }
+            }
+            if let Some(c) = heads.get(&i) {
+                open.push(self.open_callout(vault, rel, c, lang));
+                i += 1;
+                continue;
+            }
             if breaks.contains(&i) {
                 pending |= self.y > self.top + 0.5;
                 i += 1;
@@ -1138,6 +1213,10 @@ impl<'a> Writer<'a> {
                 }
                 self.new_page();
                 pending = false;
+            }
+            // where a block with an ID starts: a link to it lands here (LINK-009)
+            if self.block_lines.contains(&i) {
+                places.entry(i).or_insert(Dest { page: self.page, y: self.y });
             }
             // a list of the thesis syntax at its marker; a marker with nothing to list prints nothing (PDF-032)
             if view.is_some() && !fenced.get(i).copied().unwrap_or(false) {
@@ -1173,7 +1252,8 @@ impl<'a> Writer<'a> {
                 let word = crate::syntax::fence_language(line);
                 let mut code = Vec::new();
                 i += 1;
-                while i < lines.len() && !(lines[i].1.trim_start().starts_with("```") || lines[i].1.trim_start().starts_with("~~~")) {
+                let close = markdown::fence_close_line(lines.len(), i - 1, |k| lines[k].1);
+                while i < close {
                     code.push(lines[i].1);
                     i += 1;
                 }
@@ -1205,7 +1285,8 @@ impl<'a> Writer<'a> {
                         self.set_float(entry.0, entry.1);
                         caption = None;
                     }
-                    let asked = line_links[0].embed_width();
+                    let ask = line_links[0].embed_ask();
+                    let asked = ask.width;
                     let ref_w = opts.column();
                     if kind == FileKind::Drawing {
                         if let Ok(scene) = Scene::read_file(&abs) {
@@ -1226,7 +1307,7 @@ impl<'a> Writer<'a> {
                     } else if crate::media::is_image(&t) {
                         if let Ok(img) = image::open(&abs) {
                             let img = img.to_rgba8();
-                            let size = self.page_size(crate::embed_size::picture(natural_size(img.width(), img.height()), asked, ref_w));
+                            let size = self.page_size(crate::embed_size::picture_asked(natural_size(img.width(), img.height()), asked, ask.height, ref_w));
                             self.image(&img, size, caption.as_deref());
                             i += 1;
                             continue;
@@ -1236,7 +1317,13 @@ impl<'a> Writer<'a> {
                         i += 1;
                         continue;
                     } else if crate::pdf::view::is_pdf(&t) {
-                        if let Ok(r) = crate::fsutil::read(&abs).map_err(|e| e.to_string()).and_then(|d| crate::pdf::view::render_pages(d, 40, 2.0)) {
+                        if let Ok(r) = crate::fsutil::read(&abs).map_err(|e| e.to_string()).and_then(|d| crate::pdf::view::render_pages(d, ask.page.unwrap_or(0).max(40), 2.0)) {
+                            // `#page=3` is that page alone, and `#height=400` its height (PDF-045)
+                            let mut r = r;
+                            if let Some(p) = ask.page {
+                                let keep = r.images.len().min(p).saturating_sub(1);
+                                r.images = r.images.drain(keep..).take(1).collect();
+                            }
                             let last = r.images.len().saturating_sub(1);
                             // the caption below a labelled figure goes after its last page
                             let mut below = self.take_float_below();
@@ -1246,7 +1333,7 @@ impl<'a> Writer<'a> {
                                 }
                                 if let Some(rgba) = rgba_of(img) {
                                     // the editor shows its pages rendered at 1.5; these are at 2.0
-                                    let size = self.page_size(crate::embed_size::pdf_page(Vec2::new(img.size[0] as f32, img.size[1] as f32) * 0.75, ref_w));
+                                    let size = self.page_size(crate::embed_size::pdf_page_asked(Vec2::new(img.size[0] as f32, img.size[1] as f32) * 0.75, ref_w, ask.height));
                                     if n == last {
                                         self.put_float_below(below.take());
                                     }
@@ -1381,6 +1468,10 @@ impl<'a> Writer<'a> {
             }
             let _ = off;
             i += 1 + extra;
+        }
+        // a callout that is the end of the note
+        while let Some(b) = open.pop() {
+            self.close_callout(b);
         }
         // the bibliography at the end of the note, when no marker put it elsewhere (PDF-032)
         if let Some(at) = blocks.iter().find(|b| b.line >= lines.len()).and_then(|b| self.thesis_block(b.what, base)) {
@@ -1862,21 +1953,42 @@ pub fn export_note(vault: &Vault, rel: &Path, text: &str, opts: &ExportOptions) 
 /// What an export that was stopped says (a book's export says the same).
 pub const CANCELLED: &str = "The export was cancelled";
 
+/// The note through Typst (TYP-004); a build without the feature says so.
+#[cfg(feature = "typst")]
+fn typst_export(vault: &Vault, rel: &Path, text: &str, opts: &ExportOptions) -> Result<Made, String> {
+    crate::pdf::typst::export::export_note(vault, rel, text, opts)
+}
+
+#[cfg(not(feature = "typst"))]
+fn typst_export(_: &Vault, _: &Path, _: &str, _: &ExportOptions) -> Result<Made, String> {
+    Err("This build of Shale has no Typst engine".to_string())
+}
+
 /// [`export_note`] as a task: `cancel` is looked at before each picture, and a note that was stopped
 /// is an error, never a half-made PDF (JOB-017).
 pub fn export_note_until(vault: &Vault, rel: &Path, text: &str, opts: &ExportOptions, cancel: Option<&Cancel>) -> Result<Made, String> {
     let _flow = tracing::info_span!("flow.pdf_export", peer = "export").entered();
+    // the engine Typst (TYP-004): its own writer and compile, in this process
+    if opts.typst.is_some() {
+        return typst_export(vault, rel, text, opts);
+    }
     // the paper always has Shale's colours, whatever the theme of the window (CFG-061, PDF-007)
     theme::with_palette(theme::Palette::shale(), || export_note_in_shale(vault, rel, text, opts, cancel))
 }
 
 fn export_note_in_shale(vault: &Vault, rel: &Path, text: &str, opts: &ExportOptions, cancel: Option<&Cancel>) -> Result<Made, String> {
     // the comments are gone, a carousel of images shows every image, with its caption (PDF-043, PDF-040)
-    let flat = markdown::export_prep::prepare_for_export(text);
+    // the embedded notes are written out first (LINK-019, #766), then the comments are gone, a carousel of images shows every image, with its caption
+    let embedded = markdown::export_embeds::expand(vault, rel, text);
+    // the images from the web are fetched into the cache and printed, or stay links (EDIT-186, #793)
+    let web = crate::web_images::for_export(&embedded, opts.web_images, None);
+    let embedded = web.text;
+    let flat = markdown::export_prep::prepare_for_export(&embedded);
     // the classes of the headings (`{.abstract}`, PDF-033) are not text: the headings that have one are numbered otherwise
     let (stripped, classes) = markdown::labels::strip_heading_classes(&flat);
     let text = stripped.as_str();
     let (opts, mut warnings) = crate::pdf::export_fonts::apply(&opts.clone().with_note_text_properties(text), &vault.root, crate::fonts::resolve::Values::of_note(text), None);
+    warnings.extend(web.warnings);
     let opts = &opts;
     // the title line's text: no `.md`, no date prefix (VAULT-025)
     let name = vault.file(rel).map(|f| f.title()).unwrap_or_else(|| crate::vault::title_of(&rel.to_string_lossy()).to_string());
@@ -2222,7 +2334,7 @@ pub(crate) mod tests {
 
     fn vault() -> (Vault, test_dir::TestDir) {
         let d = test_dir::TestDir::new("export");
-        crate::vault::write_sample_vault(&d).unwrap();
+        crate::userguide::write_demo_vault(&d).unwrap();
         std::fs::write(d.join("doc.pdf"), crate::pdf::view::sample_pdf()).unwrap();
         (Vault::open(&d).unwrap(), d)
     }
@@ -2231,18 +2343,44 @@ pub(crate) mod tests {
     #[test]
     fn note_export_has_title_text_links_and_pages() {
         let (v, _d) = vault();
-        let rel = Path::new("Welcome.md");
-        let text = v.notes[rel].text.clone() + "\n![[doc.pdf]]\n";
+        let rel = Path::new("Start here.md");
+        let text = format!("A [[Notes and links|blue]] link and [a site](https://example.com).\n\n{}\n![[doc.pdf]]\n", "words in a long paragraph ".repeat(400));
         let bytes = export_note(&v, rel, &text, &ExportOptions::for_note()).unwrap();
         let pages = render(&bytes);
         assert!(pages.len() >= 2, "long note with an embedded PDF spans pages, got {}", pages.len());
         assert_eq!((pages[0].0, pages[0].1), (297, 421), "A4 portrait at half scale");
         let c = contents(&bytes);
-        assert!(c.contains(&hex("Welcome")), "title text is real, selectable text");
+        assert!(c.contains(&hex("Start")), "title text is real, selectable text");
         assert!(c.contains(&hex("blue")), "link text is there");
         assert!(String::from_utf8_lossy(&bytes).contains("/URI (https://example.com)"), "web links are clickable");
         assert!(c.contains("/Im"), "the embedded picture / PDF pages are included");
         assert!(c.contains(&hex("1 / ")), "page numbers");
+    }
+
+    // spec: PDF-045
+    #[test]
+    fn pdf_045_an_embedded_pdf_with_a_page_shows_that_page_alone() {
+        let (v, _d) = vault();
+        let images = |text: &str| export_text(&v, text).1.matches("/Im").count();
+        let all = images("![[doc.pdf]]\n");
+        assert!(all > 0 && all % 3 == 0, "the three pages of the sample: {all}");
+        assert_eq!(images("![[doc.pdf#page=2]]\n") * 3, all, "one page");
+        assert_eq!(images("![[doc.pdf#page=3&height=60]]\n") * 3, all, "the height changes the size, not the page");
+        assert_eq!(images("![[doc.pdf#page=9]]\n") * 3, all, "a page after the last is the last");
+    }
+
+    // spec: LINK-024
+    #[test]
+    fn link_024_an_alias_link_shows_the_alias_in_the_pdf() {
+        let (v, _d) = vault();
+        // `Note linking` is an alias of the guide's note "Notes and links"
+        let (_, c) = export_text(&v, "see [[Note linking]] and [[Note linking#Links]] and [[Notes and links|Text]].\n");
+        // the words of a line are drawn one by one
+        assert!(c.contains(&hex("linking")), "the alias as written");
+        assert!(c.contains(&hex("Text")), "a written text stays");
+        assert!(!c.contains(&hex("Notes")), "not the title of the note");
+        let (_, only_alias) = export_text(&v, "[[Note linking]]\n");
+        assert!(only_alias.contains(&hex("linking")) && !only_alias.contains(&hex("Notes")));
     }
 
     /// A vault with a picture, a sound with a cover, a sound without one, a video and a drawing.
@@ -2257,7 +2395,7 @@ pub(crate) mod tests {
     }
 
     fn export_text(v: &Vault, text: &str) -> (Vec<u8>, String) {
-        let bytes = export_note(v, Path::new("Welcome.md"), text, &ExportOptions::for_note()).unwrap();
+        let bytes = export_note(v, Path::new("Start here.md"), text, &ExportOptions::for_note()).unwrap();
         let c = contents(&bytes);
         (bytes, c)
     }
@@ -2316,7 +2454,7 @@ pub(crate) mod tests {
     #[test]
     fn lines_of_one_paragraph_are_joined_and_flow_to_the_page_width() {
         let (v, _d) = vault();
-        let export = |t: &str| export_note(&v, Path::new("Welcome.md"), t, &ExportOptions { title: false, toc: false, ..ExportOptions::for_note() }).unwrap();
+        let export = |t: &str| export_note(&v, Path::new("Start here.md"), t, &ExportOptions { title: false, toc: false, ..ExportOptions::for_note() }).unwrap();
         let same = |t: &str, a: &str, b: &str| {
             let bytes = export(t);
             line_of(&bytes, a) == line_of(&bytes, b)
@@ -2341,7 +2479,7 @@ pub(crate) mod tests {
     #[test]
     fn a_continuation_line_joins_its_list_item_task_or_quote() {
         let (v, _d) = vault();
-        let bytes = |t: &str| export_note(&v, Path::new("Welcome.md"), t, &ExportOptions { title: false, toc: false, ..ExportOptions::for_note() }).unwrap();
+        let bytes = |t: &str| export_note(&v, Path::new("Start here.md"), t, &ExportOptions { title: false, toc: false, ..ExportOptions::for_note() }).unwrap();
         let b = bytes("- first item\n  goes on here\n- second one\n");
         assert_eq!(line_of(&b, "item "), line_of(&b, "goes "), "an indented line joins its item");
         assert_ne!(line_of(&b, "goes "), line_of(&b, "second "), "the next item is its own");
@@ -2360,14 +2498,14 @@ pub(crate) mod tests {
     #[test]
     fn the_pdf_starts_with_a_contents_page_of_numbered_headings_with_their_pages_and_links() {
         let (v, _d) = vault();
-        let rel = Path::new("Welcome.md");
+        let rel = Path::new("Start here.md");
         let text = long_note(&["# Title of the note", "## Alpha", "### Beta", "## Gamma", "#### Deep", "##### Five"]);
         let bytes = export_note(&v, rel, &text, &ExportOptions::for_note()).unwrap();
         let pages = page_streams(&bytes);
         assert_eq!(render(&bytes).len(), pages.len(), "every page renders");
         // page 1: the title, then the contents with the numbers and the pages the headings start on
         let first = &pages[0];
-        assert!(first.contains(&hex("Welcome")) && first.contains(&hex("Contents")), "the name as the title, then the contents");
+        assert!(first.contains(&hex("Start")) && first.contains(&hex("Contents")), "the name as the title, then the contents");
         for label in ["1 Title of the note", "1.1 Alpha", "1.1.1 Beta", "1.2 Gamma"] {
             assert!(first.contains(&hex(label)), "{label} is in the contents");
         }
@@ -2435,12 +2573,12 @@ pub(crate) mod tests {
     #[test]
     fn without_the_box_or_without_headings_there_is_no_contents_page_and_numbering_follows_the_note() {
         let (v, _d) = vault();
-        let rel = Path::new("Welcome.md");
+        let rel = Path::new("Start here.md");
         let text = long_note(&["## Alpha", "### Beta"]);
         let off = export_note(&v, rel, &text, &ExportOptions { toc: false, ..ExportOptions::for_note() }).unwrap();
         let (pages, raw) = (page_streams(&off), String::from_utf8_lossy(&off).into_owned());
         assert!(!pages.iter().any(|p| p.contains(&hex("Contents"))), "no contents page with the box off");
-        assert!(pages[0].contains(&hex("Welcome")) && pages[0].contains(&hex("Alpha")), "the text starts at once");
+        assert!(pages[0].contains(&hex("Start")) && pages[0].contains(&hex("Alpha")), "the text starts at once");
         assert!(page_ids_and_link_targets(&off).1.is_empty(), "no links to pages");
         assert!(raw.contains("/Type /Outlines"), "the bookmarks are there anyway");
         let (_, c) = export_text(&v, "Just text, no headings.\n");
@@ -2460,7 +2598,7 @@ pub(crate) mod tests {
     #[test]
     fn a_long_contents_list_takes_as_many_pages_as_it_needs_and_non_ascii_titles_work() {
         let (v, _d) = vault();
-        let rel = Path::new("Welcome.md");
+        let rel = Path::new("Start here.md");
         let heads: Vec<String> = (1..=90).map(|n| format!("## Überblick {n}")).collect();
         let text = long_note(&heads.iter().map(String::as_str).collect::<Vec<_>>());
         let bytes = export_note(&v, rel, &text, &ExportOptions::for_note()).unwrap();
@@ -2509,6 +2647,29 @@ pub(crate) mod tests {
         let at = |s: &str| c.find(&hex(s)).unwrap_or_else(|| panic!("{s:?} is not in the page"));
         assert!(at("Layers") < at("First") && at("First") < at("Second") && at("Second") < at("Third"), "title and captions in order");
         assert!(!c.contains(&hex("carousel")), "the callout word is not printed");
+    }
+
+    // spec: PDF-044
+    #[test]
+    fn pdf_044_a_callout_is_a_box_with_the_colours_of_its_type_the_title_and_the_body_and_a_folded_one_prints_open() {
+        use crate::callout::{palette::print, Kind};
+        let (v, _d) = vault();
+        let text = "Before\n\n> [!warning]- Mindthis\n> Carefulbody\n>\n> > [!tip] Innertitle\n> > innerbody\n\nAfter\n";
+        let (_b, c) = export_text(&v, text);
+        for w in ["Before", "Mindthis", "Carefulbody", "Innertitle", "innerbody", "After"] {
+            assert!(c.contains(&hex(w)), "{w} is printed");
+        }
+        assert!(!c.contains(&hex("[!")), "no marker is printed");
+        let (warning, tip) = (print(Kind::Warning), print(Kind::Tip));
+        assert_ne!(warning.tint, tip.tint, "each type has its colour");
+        // the tint and the bar are drawn before the text of the box (behind it)
+        let at = |s: &str| c.find(s).unwrap_or_else(|| panic!("{s} is not in the page"));
+        assert!(at(&rg(warning.tint)) < at(&hex("Mindthis")) && at(&rg(warning.bar)) < at(&hex("Mindthis")), "the box is behind the title");
+        assert!(at(&rg(tip.tint)) < at(&hex("Innertitle")), "so is the inner box");
+        assert_eq!(colour_of(&c, "Mindthis"), rg(warning.title), "the title has the colour of its type");
+        // the body is laid out in the box: further right than the text outside, and the inner one further than the outer
+        let (outside, outer, inner) = (x_of(&c, "Before"), x_of(&c, "Carefulbody"), x_of(&c, "innerbody"));
+        assert!(outer > outside + 5.0 && inner > outer + 5.0, "{outside} {outer} {inner}");
     }
 
     // spec: PDF-043
@@ -2586,6 +2747,27 @@ pub(crate) mod tests {
         assert!(card.contains(&hex("tone.wav")), "the card of the sound has its name");
     }
 
+    // spec: EDIT-186
+    #[test]
+    fn edit_186_the_pdf_prints_a_web_image_of_the_cache_with_the_box_ticked_and_its_link_and_a_warning_when_it_fails() {
+        let (v, d) = media_vault();
+        let cache = d.join("web-cache");
+        crate::web_images::testing::set_job_dir(&cache);
+        let (hit, miss) = ("https://example.invalid/hit.png", "https://example.invalid/miss.png");
+        crate::web_images::testing::cache_picture(&cache, hit);
+        let note = format!("![Sea]({hit})\n\n![Gone]({miss})\n\nand inline ![Sea]({hit}) text\n");
+        let made = |web_images: bool| export_note_until(&v, Path::new("Start here.md"), &note, &ExportOptions { web_images, ..ExportOptions::for_note() }, None).unwrap();
+        // ticked: the picture of the cache is printed (twice: alone and in the line), the failed one is its link text and a warning, the export finishes
+        let on = made(true);
+        assert_eq!(image_sizes(&on.bytes).len(), 2, "the pictures");
+        assert!(contents(&on.bytes).contains(&hex("Gone")), "the failed image is its alt text");
+        assert_eq!(on.warnings.iter().filter(|w| w.contains(miss)).count(), 1, "{:?}", on.warnings);
+        assert!(!on.warnings.iter().any(|w| w.contains(hit)));
+        // not ticked: nothing is fetched, no picture, no warning
+        let off = made(false);
+        assert!(image_sizes(&off.bytes).is_empty() && !off.warnings.iter().any(|w| w.contains("could not be included")), "{:?}", off.warnings);
+    }
+
     // spec: MEDIA-016
     #[test]
     fn an_outside_embed_that_cannot_be_shown_stays_its_link_text_in_the_pdf() {
@@ -2630,7 +2812,7 @@ pub(crate) mod tests {
         near(s.0, s.1 / 10.0, "tall shape");
         // a narrower page keeps the share: landscape A5 with small margins
         let o = ExportOptions { paper: Paper::A5, margins_mm: [10.0; 4], ..ExportOptions::for_note() };
-        let bytes = export_note(&v, Path::new("Welcome.md"), "![[wide.png|360]]\n", &o).unwrap();
+        let bytes = export_note(&v, Path::new("Start here.md"), "![[wide.png|360]]\n", &o).unwrap();
         near(image_sizes(&bytes)[0].0, (o.page_size()[0] - o.margins()[1] - o.margins()[3]) * 0.5, "half of a smaller page");
     }
 
@@ -2644,7 +2826,7 @@ pub(crate) mod tests {
         let cw = text_width();
         let width_in = |column: Option<f32>| {
             let o = ExportOptions { column, ..ExportOptions::for_note() };
-            image_sizes(&export_note(&v, Path::new("Welcome.md"), "![[wide.png|300]]\n", &o).unwrap())[0].0
+            image_sizes(&export_note(&v, Path::new("Start here.md"), "![[wide.png|300]]\n", &o).unwrap())[0].0
         };
         // 300 points in a column of 600 are half the text, in a column of 1200 a quarter
         near(width_in(Some(600.0)), cw * 0.5, "half");
@@ -2698,7 +2880,7 @@ pub(crate) mod tests {
         assert!(!c.contains("/Im") && c.contains(&hex("broken.png")) && c.contains(&hex("nothing.png")));
         // with the picture embeds switched off nothing is drawn but the link text
         let off = ExportOptions { embeds: false, ..ExportOptions::for_note() };
-        let c = contents(&export_note(&v, Path::new("Welcome.md"), "![[pic.png]]\n", &off).unwrap());
+        let c = contents(&export_note(&v, Path::new("Start here.md"), "![[pic.png]]\n", &off).unwrap());
         assert!(!c.contains("/Im") && c.contains(&hex("pic.png")));
         // the first frame of a video, when ffmpeg is there
         if crate::media::ffmpeg::locate().is_some() {
@@ -2713,7 +2895,7 @@ pub(crate) mod tests {
     #[test]
     fn note_export_options_change_the_pages() {
         let (v, _d) = vault();
-        let rel = Path::new("Ideas.md");
+        let rel = Path::new("Notes and links.md");
         let text = v.notes[rel].text.clone();
         let opts = ExportOptions { paper: Paper::A5, landscape: true, title: false, page_numbers: false, ..ExportOptions::for_note() };
         let bytes = export_note(&v, rel, &text, &opts).unwrap();
@@ -2748,7 +2930,7 @@ pub(crate) mod tests {
     fn underline_sub_and_superscript_are_drawn_in_the_pdf_and_their_tags_are_not_printed() {
         let (v, _d) = vault();
         let page = |text: &str| {
-            let bytes = export_note(&v, Path::new("Welcome.md"), text, &ExportOptions::for_note()).unwrap();
+            let bytes = export_note(&v, Path::new("Start here.md"), text, &ExportOptions::for_note()).unwrap();
             page_streams(&bytes).remove(0)
         };
         let c = page("x<sup>7</sup> and a<sub>3</sub>b and <u>word</u> end\n");
@@ -2771,7 +2953,7 @@ pub(crate) mod tests {
     fn a_footnote_reference_in_the_pdf_is_a_raised_link_to_its_definition_which_is_printed_where_it_stands() {
         let (v, _d) = vault();
         let text = "Claim[^1] and[^2] here\n\n".to_string() + "filler line\n\n".repeat(60).as_str() + "[^1]: The body[^1]\n    and more\n\nlast\n";
-        let bytes = export_note(&v, Path::new("Welcome.md"), &text, &ExportOptions::for_note()).unwrap();
+        let bytes = export_note(&v, Path::new("Start here.md"), &text, &ExportOptions::for_note()).unwrap();
         let pages = page_streams(&bytes);
         assert!(pages.len() >= 2, "the definition is on a later page");
         let all = pages.join("\n");
@@ -2790,11 +2972,29 @@ pub(crate) mod tests {
         assert_eq!(render(&bytes).len(), pages.len());
     }
 
+    // spec: EDIT-167, PDF-011
+    #[test]
+    fn edit_167_an_inline_footnote_in_the_pdf_is_a_numbered_mark_and_its_text_is_printed() {
+        let (v, _d) = vault();
+        let text = "Claim^[The inline source] and[^n] here\n\n[^n]: Named body\n\nlast `^[code]`\n";
+        let bytes = export_note(&v, Path::new("Start here.md"), text, &ExportOptions::for_note()).unwrap();
+        let pages = page_streams(&bytes);
+        let all = pages.join("\n");
+        assert!(!all.contains(&hex("shale-inline")) && !all.contains(&hex("[^")), "no raw markup");
+        assert!(all.contains(&hex("inline")) && all.contains(&hex("Named")), "both texts are printed");
+        assert!(all.contains(&hex("^[code]")), "in code it is text");
+        // the mark of the inline footnote is raised and small; both marks link to their texts
+        assert!(pages[0].contains(&format!("{:.2} Tf", 11.0 * crate::editor::SCRIPT_SCALE)));
+        assert!(y_of(&pages[0], "1") > y_of(&pages[0], "Claim"), "the mark is raised");
+        let (_, links) = page_ids_and_link_targets(&bytes);
+        assert_eq!(links.len(), 2, "a link per footnote mark");
+    }
+
     // spec: PDF-009, PDF-011, EDIT-050
     #[test]
     fn a_footnote_definition_is_not_joined_into_the_paragraph_before_or_after_it() {
         let (v, _d) = vault();
-        let export = |t: &str| export_note(&v, Path::new("Welcome.md"), t, &ExportOptions { title: false, toc: false, ..ExportOptions::for_note() }).unwrap();
+        let export = |t: &str| export_note(&v, Path::new("Start here.md"), t, &ExportOptions { title: false, toc: false, ..ExportOptions::for_note() }).unwrap();
         let bytes = export("alpha beta[^1]\n[^1]: note text\n    goes on here\ngamma delta epsilon\n");
         let c = page_streams(&bytes).remove(0);
         let (beta, note, goes, gamma) = (y_of(&c, "beta"), y_of(&c, "note "), y_of(&c, "goes "), y_of(&c, "gamma "));
@@ -2807,7 +3007,7 @@ pub(crate) mod tests {
     #[test]
     fn a_display_formula_stays_a_block_between_reflowed_lines() {
         let (v, _d) = vault();
-        let export = |t: &str| export_note(&v, Path::new("Welcome.md"), t, &ExportOptions { title: false, toc: false, ..ExportOptions::for_note() }).unwrap();
+        let export = |t: &str| export_note(&v, Path::new("Start here.md"), t, &ExportOptions { title: false, toc: false, ..ExportOptions::for_note() }).unwrap();
         let centred = |t: &str| {
             let bytes = export(t);
             let c = page_streams(&bytes).remove(0);
@@ -2830,7 +3030,7 @@ pub(crate) mod tests {
     #[test]
     fn br_in_a_table_cell_is_a_new_line_in_the_pdf() {
         let (v, _d) = vault();
-        let rel = Path::new("Ideas.md");
+        let rel = Path::new("Notes and links.md");
         let text = "| A | B |\n|---|---|\n| first<br>second<br/>third | one |\n";
         let bytes = export_note(&v, rel, text, &ExportOptions::for_note()).unwrap();
         let c = page_streams(&bytes).remove(0);
@@ -2844,12 +3044,12 @@ pub(crate) mod tests {
     #[test]
     fn a_table_is_a_grid_in_the_pdf_and_plain_text_lines_when_asked() {
         let (v, _d) = vault();
-        let rel = Path::new("Ideas.md");
-        let text = "Intro\n\n<!-- shale-table edit=raw -->\n| Where | What |\n|---|--:|\n| `a.json` | **yes** [[Ideas]] |\n\nAfter\n";
+        let rel = Path::new("Notes and links.md");
+        let text = "Intro\n\n<!-- shale-table edit=raw -->\n| Where | What |\n|---|--:|\n| `a.json` | **yes** [[Notes and links]] |\n\nAfter\n";
         let grid = export_note(&v, rel, text, &ExportOptions::for_note()).unwrap();
         let c = contents(&grid);
         assert!(!c.contains(&hex("shale-table")) && !c.contains(&hex("<!--")), "the table's comment line is not printed (EDIT-030)");
-        for w in ["Where", "What", "a.json", "yes", "Ideas"] {
+        for w in ["Where", "What", "a.json", "yes", "Notes"] {
             assert!(c.contains(&hex(w)), "cell text {w} is drawn");
         }
         assert!(!c.contains(&hex("|---|--:|")), "the delimiter row is not printed");
@@ -2864,7 +3064,7 @@ pub(crate) mod tests {
     #[test]
     fn table_columns_follow_the_alignment_and_long_cells_wrap_in_their_column() {
         let (v, _d) = vault();
-        let rel = Path::new("Ideas.md");
+        let rel = Path::new("Notes and links.md");
         let long = "words ".repeat(120);
         let text = format!("| LeftHeadLong | CtrHeadLong | RightHeadLong |\n|:--|:-:|--:|\n| l | c | r |\n| {long}| c | r |\n");
         let bytes = export_note(&v, rel, &text, &ExportOptions { title: false, page_numbers: false, ..ExportOptions::for_note() }).unwrap();
@@ -2884,7 +3084,7 @@ pub(crate) mod tests {
     #[test]
     fn stored_column_widths_and_row_heights_shape_the_pdf_table() {
         let (v, _d) = vault();
-        let rel = Path::new("Ideas.md");
+        let rel = Path::new("Notes and links.md");
         let opts = ExportOptions { title: false, page_numbers: false, ..ExportOptions::for_note() };
         let x_second = |text: &str| {
             let c = contents(&export_note(&v, rel, text, &opts).unwrap());
@@ -2923,7 +3123,7 @@ pub(crate) mod tests {
     #[test]
     fn a_long_table_breaks_between_rows_and_repeats_its_header() {
         let (v, _d) = vault();
-        let rel = Path::new("Ideas.md");
+        let rel = Path::new("Notes and links.md");
         let mut text = String::from("| Hdrcol | Other |\n|---|---|\n");
         for i in 0..150 {
             text.push_str(&format!("| row{i} | x |\n"));
@@ -2983,7 +3183,7 @@ pub(crate) mod tests {
     #[test]
     fn colours_are_printed_as_a_filled_rectangle_and_a_text_colour_without_their_tags() {
         let (v, _d) = vault();
-        let rel = Path::new("Ideas.md");
+        let rel = Path::new("Notes and links.md");
         let text =
             "Plain <mark style=\"background: #39FF14;\">neon</mark> and <span style=\"color: #FF0000;\">redtext</span> and ==soft== and <mark style=\"background: #000080;\">navy</mark> end <mark style=\"background: #FFFF00;\">unclosed";
         let bytes = export_note(&v, rel, text, &ExportOptions { title: false, page_numbers: false, ..ExportOptions::for_note() }).unwrap();
@@ -3021,7 +3221,7 @@ pub(crate) mod tests {
     fn code_blocks_have_the_code_background_and_the_syntax_colours_of_the_reading_view() {
         use crate::syntax::Kind;
         let (v, _d) = vault();
-        let rel = Path::new("Ideas.md");
+        let rel = Path::new("Notes and links.md");
         let o = ExportOptions { title: false, page_numbers: false, ..ExportOptions::for_note() };
         let js = export_note(&v, rel, "```js\nconst x = \"hi\"; // note\n```\n", &o).unwrap();
         let c = contents(&js);
@@ -3045,13 +3245,28 @@ pub(crate) mod tests {
         assert!(c.matches(&rg(theme::Palette::shale().syntax(Kind::String))).count() >= 2, "the string goes on in its colour on the next row");
     }
 
+    // spec: EDIT-189
+    #[test]
+    fn edit_189_a_long_fence_holds_a_short_one_in_the_pdf() {
+        let (v, _d) = vault();
+        let o = ExportOptions { title: false, page_numbers: false, ..ExportOptions::for_note() };
+        let c = contents(&export_note(&v, Path::new("Notes and links.md"), "````\n```\nconst x = 1;\n```\nafter inner\n````\n\noutside text\n", &o).unwrap());
+        let code = rg(theme::Palette::shale().code);
+        for line in ["```", "const x = 1;", "after inner"] {
+            assert_eq!(colour_of(&c, line), code, "{line}: in the code block");
+        }
+        let at = c.find(&hex("outside")).expect("the text after the long fence is drawn");
+        let fill = c[..at].rfind(" rg").map(|e| c[..e].rsplit(' ').take(3).collect::<Vec<_>>());
+        assert_ne!(fill.map(|f| format!("{} {} {} rg", f[2], f[1], f[0])), Some(code), "the text after the long fence is text, not code");
+    }
+
     // spec: PDF-007, EDIT-032
     #[test]
     fn inline_code_is_on_the_code_background_with_the_colours_of_the_inline_rule() {
         use crate::syntax::Kind;
         let (v, _d) = vault();
         let o = ExportOptions { title: false, page_numbers: false, ..ExportOptions::for_note() };
-        let c = contents(&export_note(&v, Path::new("Ideas.md"), "Call `log(\"hi\", 42)` now and `plain` too.\n", &o).unwrap());
+        let c = contents(&export_note(&v, Path::new("Notes and links.md"), "Call `log(\"hi\", 42)` now and `plain` too.\n", &o).unwrap());
         assert!(c.contains(&rg(theme::Palette::shale().code_bg)), "a code background behind the run");
         assert_eq!(colour_of(&c, "log"), rg(theme::Palette::shale().syntax(Kind::Function)));
         assert_eq!(colour_of(&c, "\"hi\""), rg(theme::Palette::shale().syntax(Kind::String)));
@@ -3067,7 +3282,7 @@ pub(crate) mod tests {
         let o = ExportOptions { title: false, page_numbers: false, ..ExportOptions::for_note() };
         let font = AreaFont { family: egui::FontFamily::Name("system:X".into()), size: 15.0, faces: Faces { bold: true, italic: true, bold_italic: true } };
         // even inside an area whose font has the faces, as when the export starts from the editor
-        let bytes = crate::fonts::with_family(&font, || export_note(&v, Path::new("Ideas.md"), "Some **strong** and *slanted* words.\n", &o).unwrap());
+        let bytes = crate::fonts::with_family(&font, || export_note(&v, Path::new("Notes and links.md"), "Some **strong** and *slanted* words.\n", &o).unwrap());
         let c = contents(&bytes);
         let op = |w: &str| {
             let at = c.find(&format!("<{}> Tj", hex(w))).unwrap_or_else(|| panic!("{w} is not drawn"));
@@ -3105,7 +3320,7 @@ pub(crate) mod tests {
     #[test]
     fn math_in_the_pdf_is_vector_glyphs_and_rules_in_the_line_and_its_tex_is_not_printed() {
         let (v, _d) = vault();
-        let rel = Path::new("Welcome.md");
+        let rel = Path::new("Start here.md");
         let plain = export_note(&v, rel, "Energy and here.\n", &ExportOptions::for_note()).unwrap();
         let text = "Energy $E = mc^2$ and here.\n\n$$\\frac{a}{b}$$\n";
         let bytes = export_note(&v, rel, text, &ExportOptions::for_note()).unwrap();
@@ -3136,7 +3351,7 @@ pub(crate) mod tests {
     #[test]
     fn a_formula_that_cannot_be_typeset_is_printed_as_code_in_the_pdf() {
         let (v, _d) = vault();
-        let rel = Path::new("Welcome.md");
+        let rel = Path::new("Start here.md");
         let bytes = export_note(&v, rel, "Try $\\unknown{x}$ here.\n\n$$\n\\frac{a}\n$$\n", &ExportOptions::for_note()).unwrap();
         let c = page_streams(&bytes).remove(0);
         assert!(c.contains(&hex("$\\unknown{x}$")), "the TeX is printed");
@@ -3146,11 +3361,11 @@ pub(crate) mod tests {
         assert_eq!(render(&bytes).len(), page_streams(&bytes).len());
     }
 
-    /// The sample vault with the formula SVGs `files` (name, TeX) and a plain SVG, `plain.svg`.
+    /// The user guide with the formula SVGs `files` (name, TeX) and a plain SVG, `plain.svg`.
     fn formula_vault(files: &[(&str, &str)]) -> (Vault, test_dir::TestDir) {
         let (_, d) = vault();
         for (name, tex) in files {
-            std::fs::write(d.join(name), crate::math::svg::write(tex, false, "Welcome.md").unwrap()).unwrap();
+            std::fs::write(d.join(name), crate::math::svg::write(tex, false, "Start here.md").unwrap()).unwrap();
         }
         std::fs::write(d.join("plain.svg"), "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"4\" height=\"4\"/>").unwrap();
         (Vault::open(&d).unwrap(), d)
@@ -3160,7 +3375,7 @@ pub(crate) mod tests {
     #[test]
     fn pdf_042_a_formula_svg_is_printed_as_the_math_of_its_tex_in_the_line_and_on_its_own_line() {
         let (v, d) = formula_vault(&[("e.svg", "E = mc^2"), ("f.svg", r"\frac{a}{b}")]);
-        let rel = Path::new("Welcome.md");
+        let rel = Path::new("Start here.md");
         let o = ExportOptions::for_note();
         let streams = |text: &str| page_streams(&export_note(&v, rel, text, &o).unwrap()).remove(0);
         // the same page as with the formula typed: the glyph outlines of the TeX, on the baseline, centred when alone
@@ -3183,7 +3398,7 @@ pub(crate) mod tests {
     #[test]
     fn pdf_042_an_svg_that_is_no_formula_svg_is_not_printed_as_math() {
         let (v, d) = formula_vault(&[]);
-        let rel = Path::new("Welcome.md");
+        let rel = Path::new("Start here.md");
         let c = page_streams(&export_note(&v, rel, "Here ![[plain.svg]] and\n\n![[plain.svg]]\n", &ExportOptions::for_note()).unwrap()).remove(0);
         assert!(c.contains(&hex("plain.svg")), "as before: its link text");
         let _ = std::fs::remove_dir_all(&d);
@@ -3193,7 +3408,7 @@ pub(crate) mod tests {
     #[test]
     fn math_wraps_with_its_line_makes_it_taller_and_works_in_table_cells() {
         let (v, _d) = vault();
-        let rel = Path::new("Welcome.md");
+        let rel = Path::new("Start here.md");
         // a tall formula makes its line taller; the next line is further down
         let tall = export_note(&v, rel, "first $\\frac{\\frac{a}{b}}{\\frac{c}{d}}$ line\n\nsecond line\n", &ExportOptions::for_note()).unwrap();
         let plain = export_note(&v, rel, "first x line\n\nsecond line\n", &ExportOptions::for_note()).unwrap();
@@ -3227,7 +3442,7 @@ pub(crate) mod tests {
     fn a_formula_that_wraps_to_the_start_of_a_line_is_still_drawn() {
         let (v, _d) = vault();
         let glyphs = |n: usize| {
-            let bytes = export_note(&v, Path::new("Welcome.md"), &format!("{}$x^2+y$ end\n", "word ".repeat(n)), &ExportOptions { title: false, toc: false, ..ExportOptions::for_note() }).unwrap();
+            let bytes = export_note(&v, Path::new("Start here.md"), &format!("{}$x^2+y$ end\n", "word ".repeat(n)), &ExportOptions { title: false, toc: false, ..ExportOptions::for_note() }).unwrap();
             contents(&bytes).matches(" f Q").count()
         };
         let drawn: std::collections::BTreeSet<usize> = (20..60).map(glyphs).collect();
@@ -3254,7 +3469,7 @@ pub(crate) mod tests {
     }
 
     fn export_in_line(v: &Vault, text: &str) -> Vec<u8> {
-        export_note(v, Path::new("Welcome.md"), text, &ExportOptions { title: false, toc: false, ..ExportOptions::for_note() }).unwrap()
+        export_note(v, Path::new("Start here.md"), text, &ExportOptions { title: false, toc: false, ..ExportOptions::for_note() }).unwrap()
     }
 
     // spec: PDF-030
@@ -3282,7 +3497,7 @@ pub(crate) mod tests {
         near(y_of(&c, "an ") - y_of(&c, "next "), y_of(&plain, "an ") - y_of(&plain, "next "), "the line spacing");
         // with the note's own line spacing
         let spaced = |t: &str| {
-            let b = export_note(&v, Path::new("Welcome.md"), &format!("---\nprint-line-spacing: 2\n---\n{t}"), &ExportOptions { title: false, toc: false, ..ExportOptions::for_note() }).unwrap();
+            let b = export_note(&v, Path::new("Start here.md"), &format!("---\nprint-line-spacing: 2\n---\n{t}"), &ExportOptions { title: false, toc: false, ..ExportOptions::for_note() }).unwrap();
             (image_boxes(&b), page_streams(&b).remove(0))
         };
         let (boxes, c2) = spaced("an icon ![[pic.png]] here\n\nnext line\n");
@@ -3337,7 +3552,7 @@ pub(crate) mod tests {
         }
         // with the embeds box off a picture is its link text too
         let off = ExportOptions { embeds: false, title: false, toc: false, ..ExportOptions::for_note() };
-        let c = contents(&export_note(&v, Path::new("Welcome.md"), "before ![[pic.png]] after\n", &off).unwrap());
+        let c = contents(&export_note(&v, Path::new("Start here.md"), "before ![[pic.png]] after\n", &off).unwrap());
         assert!(!c.contains("/Im") && c.contains(&hex("pic.png")));
         // a picture alone on its line is a thumbnail with a caption as before (PDF-004)
         let (bytes, c) = export_text(&v, "![[pic.png]]\n");
@@ -3502,14 +3717,14 @@ pub(crate) mod tests {
         let (v, _d) = vault();
         let text = front("print-paper: Letter\nprint-font: serif\nprint-margins: 30 30 30 30", "Some words here.\n");
         // the options of the dialog (not read from the note) win for the paper and margins ...
-        let bytes = export_note(&v, Path::new("Welcome.md"), &text, &ExportOptions::for_note()).unwrap();
+        let bytes = export_note(&v, Path::new("Start here.md"), &text, &ExportOptions::for_note()).unwrap();
         assert!(String::from_utf8_lossy(&bytes).contains("/MediaBox [0 0 595.00 842.00]"), "the paper is the dialog's A4");
         let c = contents(&bytes);
         assert!((x_of(&c, "Some ") - 20.0 * MM).abs() < 0.01, "the margin is the dialog's 20 mm");
         // ... while the font is the note's even though the dialog does not know it
         assert!(String::from_utf8_lossy(&bytes).contains("/BaseFont /LiberationSerif"));
         // and options prefilled from the note are what is used
-        let bytes = export_note(&v, Path::new("Welcome.md"), &text, &ExportOptions::for_note().with_note_properties(&text)).unwrap();
+        let bytes = export_note(&v, Path::new("Start here.md"), &text, &ExportOptions::for_note().with_note_properties(&text)).unwrap();
         assert!(String::from_utf8_lossy(&bytes).contains("/MediaBox [0 0 612.00 792.00]"));
         assert!((x_of(&contents(&bytes), "Some ") - 30.0 * MM).abs() < 0.01);
     }
@@ -3520,16 +3735,16 @@ pub(crate) mod tests {
         let (v, _d) = vault();
         let text = front("print-font-size: 12\nprint-toc: false\nprint-title: false", "# Head\n\nBody.\n");
         let o = ExportOptions::for_note().with_note_properties(&text);
-        let c = contents(&export_note(&v, Path::new("Welcome.md"), &text, &o).unwrap());
+        let c = contents(&export_note(&v, Path::new("Start here.md"), &text, &o).unwrap());
         assert!(c.contains(&hex("Body.")));
         for hidden in ["print-", "---"] {
             assert!(!c.contains(&hex(hidden)), "{hidden} of the front matter is not printed");
         }
         assert!(!c.contains(&hex("Contents")), "print-toc: false");
-        assert!(!c.contains(&hex("Welcome")), "print-title: false");
+        assert!(!c.contains(&hex("Start")), "print-title: false");
         // the dialog's own choices stay choices: a title asked for is printed
-        let c = contents(&export_note(&v, Path::new("Welcome.md"), &text, &ExportOptions { title: true, ..o.clone() }).unwrap());
-        assert!(c.contains(&hex("Welcome")));
+        let c = contents(&export_note(&v, Path::new("Start here.md"), &text, &ExportOptions { title: true, ..o.clone() }).unwrap());
+        assert!(c.contains(&hex("Start")));
     }
 
     // spec: PDF-018
@@ -3539,7 +3754,7 @@ pub(crate) mod tests {
         let page = |props: &str| {
             let text = front(props, "Some words here.\n");
             let o = ExportOptions { page_numbers: false, ..ExportOptions::for_note().with_note_properties(&text) };
-            let bytes = export_note(&v, Path::new("Welcome.md"), &text, &o).unwrap();
+            let bytes = export_note(&v, Path::new("Start here.md"), &text, &o).unwrap();
             let s = String::from_utf8_lossy(&bytes).into_owned();
             let at = s.find("/MediaBox [0 0 ").expect("a page") + 15;
             let size: Vec<f32> = s[at..s[at..].find(']').unwrap() + at].split(' ').map(|n| n.parse().unwrap()).collect();
@@ -3560,7 +3775,7 @@ pub(crate) mod tests {
         let (v, _d) = vault();
         let text = front("print-margins: 30 10 25 15", &format!("{}\n", words(900)));
         let o = ExportOptions { title: false, toc: false, page_numbers: false, ..ExportOptions::for_note().with_note_properties(&text) };
-        let bytes = export_note(&v, Path::new("Welcome.md"), &text, &o).unwrap();
+        let bytes = export_note(&v, Path::new("Start here.md"), &text, &o).unwrap();
         let c = contents(&bytes);
         let all = drawn(&c);
         let first = &all[0];
@@ -3597,7 +3812,7 @@ pub(crate) mod tests {
         let right = 595.0 - 20.0 * MM;
         let lines_of = |props: &str| {
             let text = front(props, &body);
-            text_lines(&contents(&export_note(&v, Path::new("Welcome.md"), &text, &plain_options()).unwrap()))
+            text_lines(&contents(&export_note(&v, Path::new("Start here.md"), &text, &plain_options()).unwrap()))
         };
         let ragged = lines_of("print-align: left");
         assert!(ragged.len() > 4);
@@ -3615,7 +3830,7 @@ pub(crate) mod tests {
         assert_eq!(justified[last_of_first][0].0, ragged[last_of_first][0].0);
         // headings, code and table cells are not justified
         let text = front("print-align: justify", &format!("# {}\n\n```\n{}\n```\n", words(30), words(30)));
-        let lines = text_lines(&contents(&export_note(&v, Path::new("Welcome.md"), &text, &plain_options()).unwrap()));
+        let lines = text_lines(&contents(&export_note(&v, Path::new("Start here.md"), &text, &plain_options()).unwrap()));
         assert!(lines.iter().take(lines.len() - 1).any(|l| (end(l) - right).abs() > 5.0) || lines.len() < 2);
     }
 
@@ -3624,7 +3839,7 @@ pub(crate) mod tests {
     fn a_wrapper_centres_or_right_aligns_its_paragraphs_and_prints_no_html_pdf_029() {
         let (v, _d) = vault();
         let (left, right) = (20.0 * MM, 595.0 - 20.0 * MM);
-        let first_page = |text: &str| contents(&export_note(&v, Path::new("Welcome.md"), text, &plain_options()).unwrap());
+        let first_page = |text: &str| contents(&export_note(&v, Path::new("Start here.md"), text, &plain_options()).unwrap());
         let x_of = |c: &str, word: &str| drawn(c).into_iter().find(|(_, _, t)| t.trim() == word).unwrap_or_else(|| panic!("{word} is not drawn")).0;
         let width = |word: &str| crate::pdf::write::text_width(FontKind::Sans, 11.0, word);
         let c = first_page("Plain\n\n<div align=\"center\">\n\nMiddle\n\n</div>\n\n<div align=\"right\">\n\nFarther\n\n</div>\n\nPlain again\n");
@@ -3665,7 +3880,7 @@ pub(crate) mod tests {
         let (v, _d) = vault();
         let export = |props: &str| {
             let text = front(props, "# Head\n\n- item\n\nalpha beta gamma\n");
-            export_note(&v, Path::new("Welcome.md"), &text, &ExportOptions::for_note().with_note_properties(&text)).unwrap()
+            export_note(&v, Path::new("Start here.md"), &text, &ExportOptions::for_note().with_note_properties(&text)).unwrap()
         };
         let has = |b: &[u8], name: &str| String::from_utf8_lossy(b).contains(&format!("/BaseFont /{name}"));
         let plain = export("print-align: left");
@@ -3693,7 +3908,7 @@ pub(crate) mod tests {
         let body = format!("{}\n\nsecondparagraph word\n", words(60));
         let lines_of = |props: &str| {
             let text = front(props, &body);
-            text_lines(&contents(&export_note(&v, Path::new("Welcome.md"), &text, &plain_options()).unwrap()))
+            text_lines(&contents(&export_note(&v, Path::new("Start here.md"), &text, &plain_options()).unwrap()))
         };
         let step = |l: &[Vec<(f32, f32, String)>], n: usize| l[n][0].1 - l[n + 1][0].1;
         // without properties: today's 1.45 text sizes and 0.6 for a blank line
@@ -3718,7 +3933,7 @@ pub(crate) mod tests {
     /// of pages that have text (no page is empty).
     fn pages_of(text: &str, opts: &ExportOptions) -> Vec<String> {
         let (v, _d) = vault();
-        let bytes = export_note(&v, Path::new("Welcome.md"), text, opts).unwrap();
+        let bytes = export_note(&v, Path::new("Start here.md"), text, opts).unwrap();
         let streams = page_streams(&bytes);
         assert_eq!(render(&bytes).len(), streams.len(), "no page is empty");
         streams
@@ -3793,8 +4008,8 @@ pub(crate) mod tests {
         let pages = pages_of("# One\n\ntext\n", &ExportOptions { toc: false, ..o.clone() });
         assert_eq!((pages.len(), page_with(&pages, "One")), (2, 1));
         // the title that the first heading says again is not printed: the heading is on the first page
-        let pages = pages_of("# Welcome\n\ntext\n# Two\n", &ExportOptions { toc: false, ..o });
-        assert_eq!((pages.len(), page_with(&pages, "Welcome"), page_with(&pages, "Two")), (2, 0, 1));
+        let pages = pages_of("# Start here\n\ntext\n# Two\n", &ExportOptions { toc: false, ..o });
+        assert_eq!((pages.len(), page_with(&pages, "Start"), page_with(&pages, "Two")), (2, 0, 1));
     }
 
     // spec: PDF-021
@@ -3820,12 +4035,12 @@ pub(crate) mod tests {
         let (v, _d) = vault();
         let text = front("print-heading-color: #C00", "# Head\n\nBody words\n\n## Sub\n");
         let o = ExportOptions { numbered_headings: false, toc: false, ..ExportOptions::for_note() };
-        let c = contents(&export_note(&v, Path::new("Welcome.md"), &text, &o).unwrap());
+        let c = contents(&export_note(&v, Path::new("Start here.md"), &text, &o).unwrap());
         assert_eq!(colour_of(&c, "Head"), "0.800 0.000 0.000 rg");
         assert_eq!(colour_of(&c, "Sub"), "0.800 0.000 0.000 rg");
         assert_ne!(colour_of(&c, "Body "), "0.800 0.000 0.000 rg", "the text keeps its colour");
         assert_eq!(c.matches("0.800 0.000 0.000 rg").count(), 2, "only the two headings, not the title");
-        let none = contents(&export_note(&v, Path::new("Welcome.md"), &front("print-font: serif", "# Head\n"), &o).unwrap());
+        let none = contents(&export_note(&v, Path::new("Start here.md"), &front("print-font: serif", "# Head\n"), &o).unwrap());
         assert_eq!(colour_of(&none, "Head"), "0.000 0.000 0.000 rg", "without the property headings are black");
     }
 
@@ -3838,7 +4053,7 @@ pub(crate) mod tests {
     fn paper_page(text: &str) -> String {
         let (v, _d) = vault();
         let o = ExportOptions { numbered_headings: false, ..plain_options() };
-        let bytes = export_note(&v, Path::new("Welcome.md"), text, &o).unwrap();
+        let bytes = export_note(&v, Path::new("Start here.md"), text, &o).unwrap();
         contents(&bytes)
     }
 
@@ -3917,17 +4132,17 @@ pub(crate) mod tests {
         let (v, _d) = vault();
         let o = ExportOptions { numbered_headings: false, ..plain_options() };
         let text = format!("{LOOK_BODY}\n> quote again\n");
-        let as_is = export_note(&v, Path::new("Welcome.md"), &text, &o).unwrap();
-        let off = export_note(&v, Path::new("Welcome.md"), &text, &ExportOptions { paper_look: false, heading_bold: true, heading_sizes: None, ..o.clone() }).unwrap();
+        let as_is = export_note(&v, Path::new("Start here.md"), &text, &o).unwrap();
+        let off = export_note(&v, Path::new("Start here.md"), &text, &ExportOptions { paper_look: false, heading_bold: true, heading_sizes: None, ..o.clone() }).unwrap();
         assert_eq!(contents(&as_is), contents(&off), "the page content is the same with the paper look forced off");
         // an unknown print-* key changes nothing either
-        let unknown = export_note(&v, Path::new("Welcome.md"), &front("print-colour: red", &text), &o).unwrap();
+        let unknown = export_note(&v, Path::new("Start here.md"), &front("print-colour: red", &text), &o).unwrap();
         assert_eq!(contents(&as_is).len(), contents(&unknown).len());
         // and it is the look of the app: purple marks, the dark code box, the screen palette
         let c = contents(&as_is);
         assert_eq!(colour_of(&c, "•"), PURPLE);
         assert!(c.contains(&rg(theme::Palette::shale().code_bg)) && !c.contains("0.961 0.961 0.961 rg"));
-        let on = export_note(&v, Path::new("Welcome.md"), &text, &ExportOptions { paper_look: true, ..o }).unwrap();
+        let on = export_note(&v, Path::new("Start here.md"), &text, &ExportOptions { paper_look: true, ..o }).unwrap();
         assert_ne!(contents(&on), c, "forced on it differs");
     }
 
@@ -4063,9 +4278,9 @@ mod preview {
     fn write_previews() {
         use super::*;
         let d = std::env::temp_dir().join("shale-export-preview");
-        crate::vault::write_sample_vault(&d.join("vault")).unwrap();
+        crate::userguide::write_demo_vault(&d.join("vault")).unwrap();
         let v = Vault::open(&d.join("vault")).unwrap();
-        let rel = Path::new("Welcome.md");
+        let rel = Path::new("Start here.md");
         let note = export_note(&v, rel, &v.notes[rel].text.clone(), &ExportOptions::for_note()).unwrap();
         let scene = Scene::parse(crate::drawing::SAMPLE_SCENE).unwrap();
         let drawing = export_drawing(&scene, "Sketch", &ExportOptions::for_drawing(&scene), &HashMap::new()).unwrap();

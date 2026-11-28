@@ -8,8 +8,11 @@ use std::path::{Path, PathBuf};
 use std::time::Instant;
 
 pub(crate) mod canvas;
+pub(crate) mod canvas_rewrite;
 mod connect;
 use connect::*;
+#[cfg(test)]
+mod canvas_rewrite_tests;
 pub(crate) mod excalidraw_md;
 mod layout;
 mod links;
@@ -37,6 +40,8 @@ pub fn text_align_pub(e: &Element) -> u8 {
     }
 }
 
+/// A small scene for the tests: a rectangle labelled "Idea", an arrow and a text.
+#[cfg(test)]
 pub const SAMPLE_SCENE: &str = r##"{
   "type": "excalidraw",
   "version": 2,
@@ -846,6 +851,8 @@ pub struct DrawingDoc {
     plugin_file: Option<String>,
     /// the first frame (which tidies bindings without counting as an edit) is done
     settled: bool,
+    /// a read-only canvas has been given what it shows of the vault (EDIT-184, `canvas::decorate`)
+    decorated: bool,
     /// shown but never edited or written (an Obsidian canvas); the reason is shown on screen
     pub read_only: Option<String>,
     /// `[[`, `[[p ` and `[!` helpers while a text is edited
@@ -866,6 +873,7 @@ impl DrawingDoc {
             assist: crate::link_assist::LinkAssist::new(egui::Id::unique("draw-text")),
             plugin_file,
             settled: false,
+            decorated: false,
             rel,
             scene,
             error,

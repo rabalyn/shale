@@ -62,6 +62,9 @@ and you cannot start it twice by accident.
   the others stay as they were), a **file opened with another program** ("Opening ‹name›…", one task per
   file), the **Clear** and cleanup of a cache in [[Data usage and caches]] ("Clearing the social pictures…")
   and the look for pandoc and for TeX in Settings all show what they do the same way.
+- **Web pages saved from the browser** ([[Web clipper]]) are imported as one task, "Importing saved web pages…", one
+  at a time, when Shale starts and whenever the extension hands over a page. It has no Cancel: a half-written note is
+  worse than a late one, so the pages not reached yet wait and are imported next.
 - **The buttons that would start the same thing again are off** while it runs. Point at one and it
   says what is still running. A key or the timer cannot start it a second time either.
 - **Exports and the Word import** are listed too: the PDF export of a note or drawing (the window no longer waits

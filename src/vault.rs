@@ -15,7 +15,16 @@ use std::time::{Duration, Instant, SystemTime};
 pub enum FileKind {
     Note,
     Drawing,
+    /// an Obsidian base (`.base`, QUERY-045): read by the scan, shown read-only
+    Base,
     Other,
+}
+
+impl FileKind {
+    /// A note or a drawing: what links, backlinks, the graph and the lists of notes are about. A base, a PDF or an image is not.
+    pub fn is_note_or_drawing(self) -> bool {
+        matches!(self, FileKind::Note | FileKind::Drawing)
+    }
 }
 
 #[derive(Clone, Debug)]
@@ -35,7 +44,7 @@ impl FileEntry {
         match self.kind {
             FileKind::Note => self.link_name.clone(),
             FileKind::Drawing => crate::drawing::excalidraw_md::drawing_stem(&self.link_name).to_string(),
-            FileKind::Other => self.link_name.clone(),
+            FileKind::Base | FileKind::Other => self.link_name.clone(),
         }
     }
 }
@@ -149,6 +158,15 @@ pub struct FormulaIndex {
     pub svg: Option<Arc<crate::math::svg::FormulaSvg>>,
 }
 
+/// What the scan read of a `.base` file (QUERY-044): its text, kept for every base of the vault.
+#[derive(Clone, Debug, Default)]
+pub struct BaseIndex {
+    pub mtime: Option<FileStamp>,
+    pub text: Arc<str>,
+    /// why the file was not read (too large, no access); the text is empty then
+    pub unreadable: Option<String>,
+}
+
 /// A fingerprint of a file's content (length and a 64-bit hash). A buffer remembers the stamp of
 /// what it loaded or saved last; a different stamp on disk at save time means another program
 /// changed the file (DATA-003). Content, not the modification time, so a sync tool that only
@@ -214,7 +232,13 @@ pub struct Vault {
     pub drawings: HashMap<PathBuf, NoteIndex>,
     /// The SVG files of the vault and the formula each holds, for the search (NAV-075).
     pub formulas: HashMap<PathBuf, FormulaIndex>,
+    /// The `.base` files of the vault and their text (QUERY-044).
+    pub bases: HashMap<PathBuf, BaseIndex>,
     name_index: HashMap<String, Vec<PathBuf>>,
+    /// The other names of the notes that have any (LINK-020): note -> its `aliases:` as written.
+    aliases: HashMap<PathBuf, Vec<String>>,
+    /// Key ([`name_key`]) of an alias -> the notes that have it, in path order (LINK-020).
+    alias_index: HashMap<String, Vec<PathBuf>>,
     /// Key ([`name_key`]) of a vault path (`projects/plan.md` and `projects/plan`) -> file.
     path_index: HashMap<String, PathBuf>,
     /// The notes that are a cloud client's or Shale's own conflict copy (NET-015), built with the name index.
@@ -234,6 +258,8 @@ pub struct Vault {
     /// Notes the last rename or move could not update: (path after the change, reason). Reset by
     /// every rename and move; the notes that were updated are the call's result (VAULT-016).
     pub failed_rewrites: Vec<(PathBuf, String)>,
+    /// The types of properties the vault declares (EDIT-183, ADR-0051): Obsidian's `.obsidian/types.json`, read with every scan
+    pub prop_types: crate::properties::Declared,
     /// The library folders of this device (`@Videos/…` links, MEDIA-014): not part of the vault but
     /// of the global settings, which the app hands over each frame ([`Vault::set_libraries`]).
     libraries: Vec<Library>,
@@ -278,10 +304,8 @@ fn replace_link_targets(text: &str, pairs: &[(String, String)]) -> String {
 /// What a rename or move did to links elsewhere.
 #[derive(Debug, Default)]
 pub struct LinkUpdate {
-    /// notes and drawings whose links were rewritten (their new paths)
+    /// notes, drawings and canvases whose links were rewritten (their new paths)
     pub changed: Vec<PathBuf>,
-    /// canvases that still link to the old name or place (canvases are never written)
-    pub canvases: Vec<PathBuf>,
     /// the formula SVGs of the renamed or moved notes that followed them, by their new paths:
     /// renamed, or only their `source=` changed (VAULT-049)
     pub formulas: Vec<PathBuf>,
@@ -437,6 +461,8 @@ pub fn kind_of(path: &Path) -> FileKind {
         FileKind::Drawing
     } else if name.ends_with(".md") {
         FileKind::Note
+    } else if crate::bases::is_base_path(path) {
+        FileKind::Base
     } else {
         FileKind::Other
     }
@@ -466,6 +492,7 @@ pub struct ScanInput {
     notes: KnownStamps,
     drawings: KnownStamps,
     formulas: KnownStamps,
+    bases: KnownStamps,
 }
 
 /// The stamps the index holds, for the scan's worker: all paths in one buffer (no allocation per
@@ -519,6 +546,13 @@ struct ReadFormula {
     svg: Option<Arc<crate::math::svg::FormulaSvg>>,
 }
 
+/// A `.base` file the scan had to read, with the stamp the index held when the scan began.
+struct ReadBase {
+    known: Option<FileStamp>,
+    stamp: Option<FileStamp>,
+    text: Result<String, String>,
+}
+
 /// The result of walking the vault folder: all the file system work of a rescan, nothing of the
 /// index. Made by [`ScanInput::run`], put into the index by [`Vault::apply_scan`].
 pub struct Scan {
@@ -530,6 +564,9 @@ pub struct Scan {
     notes: HashMap<PathBuf, ReadNote>,
     drawings: HashMap<PathBuf, ReadDrawing>,
     formulas: HashMap<PathBuf, ReadFormula>,
+    bases: HashMap<PathBuf, ReadBase>,
+    /// The types of properties the vault declares (EDIT-183), read from `.obsidian/types.json`
+    prop_types: crate::properties::Declared,
     /// How long the walk, the stats and the reads took
     pub took: Duration,
 }
@@ -560,6 +597,7 @@ impl ScanInput {
         let mut notes = HashMap::new();
         let mut drawings = HashMap::new();
         let mut formulas = HashMap::new();
+        let mut bases = HashMap::new();
         for f in &files {
             match f.kind {
                 FileKind::Other if crate::math::svg::is_svg_target(&f.link_name) => {
@@ -577,6 +615,20 @@ impl ScanInput {
                         drawings.insert(f.rel.clone(), read);
                     }
                 }
+                FileKind::Base => {
+                    let known = self.bases.get(&f.rel);
+                    let abs = self.root.join(&f.rel);
+                    let stamp = FileStamp::of(&abs);
+                    if known.is_some() && known == stamp {
+                        continue;
+                    }
+                    let text = if fs::metadata(&abs).is_ok_and(|m| m.len() > crate::bases::read::MAX_BYTES as u64) {
+                        Err(format!("The base is larger than {} KiB", crate::bases::read::MAX_BYTES / 1024))
+                    } else {
+                        fsutil::read_to_string(&abs).map_err(|e| e.to_string())
+                    };
+                    bases.insert(f.rel.clone(), ReadBase { known, stamp, text });
+                }
                 FileKind::Note => {
                     let known = self.notes.get(&f.rel);
                     let abs = self.root.join(&f.rel);
@@ -590,7 +642,8 @@ impl ScanInput {
                 _ => {}
             }
         }
-        Scan { uid: self.uid, epoch: self.epoch, files, folders, folder_times, notes, drawings, formulas, took: began.elapsed() }
+        let prop_types = read_prop_types(&self.root);
+        Scan { uid: self.uid, epoch: self.epoch, files, folders, folder_times, notes, drawings, formulas, bases, prop_types, took: began.elapsed() }
     }
 }
 
@@ -604,6 +657,16 @@ fn read_drawing(root: &Path, rel: &Path, known: Option<FileStamp>) -> Option<Rea
     // an unreadable drawing simply has no links
     let links = fsutil::read_to_string(&abs).ok().and_then(|t| crate::drawing::Scene::from_file_text(rel, &t).ok()).map(|s| crate::drawing::link_lines(&s)).unwrap_or_default();
     Some(ReadDrawing { known, stamp, links })
+}
+
+/// The types of properties a vault declares: Obsidian's `.obsidian/types.json` (EDIT-183). A file that is missing,
+/// too big or no such file declares nothing.
+fn read_prop_types(root: &Path) -> crate::properties::Declared {
+    let path = root.join(".obsidian").join("types.json");
+    match fs::metadata(&path) {
+        Ok(m) if m.is_file() && m.len() <= crate::properties::MAX_TYPES_BYTES as u64 => crate::fsutil::read_to_string(&path).map(|t| crate::properties::Declared::from_obsidian(&t)).unwrap_or_default(),
+        _ => Default::default(),
+    }
 }
 
 /// How long to wait before the next rescan after one that took `last`: the 3 s of DATA-002, or
@@ -663,6 +726,7 @@ impl Vault {
             notes: KnownStamps::new(self.notes.iter().map(|(r, n)| (r.as_path(), known_stamp(n)))),
             drawings: KnownStamps::new(self.drawings.iter().map(|(r, d)| (r.as_path(), d.mtime))),
             formulas: KnownStamps::new(self.formulas.iter().map(|(r, f)| (r.as_path(), f.mtime))),
+            bases: KnownStamps::new(self.bases.iter().map(|(r, b)| (r.as_path(), b.mtime))),
         }
     }
 
@@ -684,6 +748,7 @@ impl Vault {
         let files = std::mem::take(&mut scan.files);
         let folders = std::mem::take(&mut scan.folders);
         self.folder_times = std::mem::take(&mut scan.folder_times);
+        self.prop_types = std::mem::take(&mut scan.prop_types);
         let mut changed = Vec::new();
         let mut seen = HashSet::new();
         let mut drawings_changed = Vec::new();
@@ -747,6 +812,30 @@ impl Vault {
         let formulas_before = self.formulas.len();
         self.formulas.retain(|k, _| seen_formulas.contains(k));
         formulas_changed |= formulas_before != self.formulas.len();
+        let mut bases_changed = false;
+        let mut seen_bases = HashSet::new();
+        for f in files.iter().filter(|f| f.kind == FileKind::Base) {
+            seen_bases.insert(f.rel.clone());
+            let Some(read) = scan.bases.remove(&f.rel) else { continue };
+            // read again since the scan began: what the index holds is newer
+            if self.bases.get(&f.rel).and_then(|e| e.mtime) != read.known {
+                continue;
+            }
+            let (text, unreadable): (Arc<str>, _) = match read.text {
+                Ok(t) => (t.into(), None),
+                Err(e) => (Arc::from(""), Some(e)),
+            };
+            let entry = self.bases.entry(f.rel.clone()).or_default();
+            entry.mtime = read.stamp;
+            if entry.text != text || entry.unreadable != unreadable {
+                entry.text = text;
+                entry.unreadable = unreadable;
+                bases_changed = true;
+            }
+        }
+        let bases_before = self.bases.len();
+        self.bases.retain(|k, _| seen_bases.contains(k));
+        bases_changed |= bases_before != self.bases.len();
         let before = self.notes.len() + self.drawings.len();
         self.notes.retain(|k, _| seen.contains(k));
         self.drawings.retain(|k, _| seen_drawings.contains(k));
@@ -757,7 +846,8 @@ impl Vault {
         self.folders = folders;
         if structure_changed || !changed.is_empty() || !drawings_changed.is_empty() {
             self.rebuild_name_index();
-            if structure_changed {
+            let aliases_changed = self.rebuild_aliases();
+            if structure_changed || aliases_changed {
                 self.reparse_all();
             } else {
                 for c in &changed {
@@ -768,7 +858,7 @@ impl Vault {
                 }
             }
             self.generation += 1;
-        } else if formulas_changed {
+        } else if formulas_changed || bases_changed {
             self.generation += 1;
         }
         changed
@@ -776,6 +866,65 @@ impl Vault {
 
     fn current_drawing_stamp(&self, rel: &Path) -> Option<FileStamp> {
         self.drawings.get(rel).and_then(|d| d.mtime)
+    }
+
+    /// Read the aliases of every note again (LINK-020); whether any note's aliases are not what they
+    /// were, so the links that resolved by an alias or by a name must be resolved again.
+    fn rebuild_aliases(&mut self) -> bool {
+        let mut now: HashMap<PathBuf, Vec<String>> = HashMap::new();
+        for (rel, n) in &self.notes {
+            let a = markdown::aliases(&n.text);
+            if !a.is_empty() && !self.is_shadow_copy(rel) {
+                now.insert(rel.clone(), a);
+            }
+        }
+        let changed = now != self.aliases;
+        self.aliases = now;
+        self.index_aliases();
+        changed
+    }
+
+    /// Make the alias index from `aliases`: an alias that is the note's own name is no second name.
+    fn index_aliases(&mut self) {
+        self.alias_index.clear();
+        for (rel, names) in &self.aliases {
+            let own = self.file(rel).map(|f| name_key(&f.link_name));
+            for a in names {
+                let key = name_key(a);
+                if own.as_deref() != Some(key.as_str()) {
+                    self.alias_index.entry(key).or_default().push(rel.clone());
+                }
+            }
+        }
+        self.alias_index.values_mut().for_each(|v| v.sort_by_cached_key(|p| sort_key(p)));
+    }
+
+    /// The aliases of the note `rel`, as it wrote them (LINK-020).
+    pub fn aliases_of(&self, rel: &Path) -> &[String] {
+        self.aliases.get(rel).map_or(&[], Vec::as_slice)
+    }
+
+    /// Every alias of the vault with its note, in path order (LINK-020): for the link completion.
+    pub fn all_aliases(&self) -> Vec<(&str, &Path)> {
+        let mut out: Vec<(&str, &Path)> = self.aliases.iter().flat_map(|(rel, names)| names.iter().map(move |a| (a.as_str(), rel.as_path()))).collect();
+        out.sort_by_cached_key(|(a, p)| (name_key(a), sort_key(p)));
+        out
+    }
+
+    /// The notes a name finds (LINK-002, LINK-020): the files of that name, or, when there is
+    /// none, the notes that have it as an alias. The flag says which of the two.
+    fn named(&self, key: &str) -> Option<(&Vec<PathBuf>, bool)> {
+        match self.name_index.get(key) {
+            Some(c) => Some((c, false)),
+            None => self.alias_index.get(key).map(|c| (c, true)),
+        }
+    }
+
+    /// Whether the link name `target` finds its note only as an alias of it (LINK-020), not as a
+    /// file name or a path: the exports then print the name as it was written (LINK-024).
+    pub fn is_alias_link(&self, target: &str) -> bool {
+        let t = target.trim();
+        !t.is_empty() && !t.contains('/') && matches!(self.named(&name_key(t)), Some((_, true)))
     }
 
     fn rebuild_name_index(&mut self) {
@@ -818,7 +967,7 @@ impl Vault {
     /// The conflict copies among the notes, each with its original when that file exists in the same folder.
     fn find_conflicts(&self) -> HashMap<PathBuf, crate::conflict::Conflict> {
         let mut out = HashMap::new();
-        for f in self.files.iter().filter(|f| f.kind != FileKind::Other) {
+        for f in self.files.iter().filter(|f| f.kind.is_note_or_drawing()) {
             let Some((client, name)) = f.rel.file_name().and_then(|n| crate::conflict::original_of(&n.to_string_lossy())) else { continue };
             let original = f.rel.with_file_name(name);
             let original = self.file_pos.contains_key(&original).then_some(original);
@@ -969,8 +1118,27 @@ impl Vault {
         }
         self.snapshot.clear();
         Arc::make_mut(self.notes.entry(rel.to_path_buf()).or_default()).text = text.to_string();
-        self.reparse(rel);
+        if self.refresh_aliases(rel, text) {
+            self.reparse_all();
+        } else {
+            self.reparse(rel);
+        }
         self.generation += 1;
+    }
+
+    /// The aliases of the note `rel` after its text became `text`; whether they changed (LINK-020).
+    fn refresh_aliases(&mut self, rel: &Path, text: &str) -> bool {
+        let now = markdown::aliases(text);
+        if self.aliases_of(rel) == now.as_slice() || self.is_shadow_copy(rel) {
+            return false;
+        }
+        if now.is_empty() {
+            self.aliases.remove(rel);
+        } else {
+            self.aliases.insert(rel.to_path_buf(), now);
+        }
+        self.index_aliases();
+        true
     }
 
     /// The notes as a search reads them (QUERY-015), made once and handed out again until the
@@ -1003,7 +1171,7 @@ impl Vault {
             let t = target.trim_start_matches('/');
             return find(normalize_path(Path::new(""), t)).or_else(|| if from.is_some() && !target.starts_with('/') { find(normalize_path(from_dir, t)) } else { None });
         }
-        let cands = self.name_index.get(&name_key(target))?;
+        let (cands, _) = self.named(&name_key(target))?;
         if cands.len() == 1 {
             return Some(cands[0].clone());
         }
@@ -1063,7 +1231,7 @@ impl Vault {
         if t.is_empty() || t.contains('/') {
             return None;
         }
-        let n = self.name_index.get(&name_key(t))?.len();
+        let n = self.named(&name_key(t))?.0.len();
         if n < 2 {
             return None;
         }
@@ -1089,8 +1257,11 @@ impl Vault {
     pub fn link_hint(&self, target: &str, from: Option<&Path>) -> Option<String> {
         let what = |paths: &[PathBuf]| if paths.iter().all(|p| self.file(p).map(|f| f.kind == FileKind::Note).unwrap_or(false)) { "notes" } else { "files" };
         if let Some((n, opens)) = self.ambiguity(target, from) {
-            let all = self.name_index.get(&name_key(target.trim())).cloned().unwrap_or_default();
+            let (all, by_alias) = self.named(&name_key(target.trim())).map(|(c, a)| (c.clone(), a)).unwrap_or_default();
             let shown = self.file(&opens).map(|f| markdown::strip_md_ext(&rel_to_string(&f.rel)).to_string()).unwrap_or_default();
+            if by_alias {
+                return Some(format!("{n} notes have the alias “{}” – opens {shown}", target.trim()));
+            }
             return Some(format!("{n} {} are called “{}” – opens {shown}", what(&all), target.trim()));
         }
         let c = self.fix_candidates(target, from);
@@ -1130,11 +1301,11 @@ impl Vault {
         out
     }
 
-    /// Notes that mention the name of `rel` in plain text without linking it.
+    /// Notes that mention the name of `rel`, or one of its aliases (LINK-020), in plain text without linking it.
     pub fn unlinked_mentions(&self, rel: &Path) -> Vec<(PathBuf, Vec<(usize, String)>)> {
         let Some(f) = self.file(rel) else { return vec![] };
-        let name = name_key(&f.display_name());
-        if name.len() < 3 {
+        let names: Vec<String> = std::iter::once(f.display_name()).chain(self.aliases_of(rel).iter().cloned()).map(|n| name_key(&n)).filter(|n| n.len() >= 3).collect();
+        if names.is_empty() {
             return vec![];
         }
         let mut out = Vec::new();
@@ -1143,28 +1314,33 @@ impl Vault {
                 continue;
             }
             // most notes do not have the name anywhere: one pass over an ASCII text finds that out
-            if n.text.is_ascii() && !n.text.to_ascii_lowercase().contains(&name) {
-                continue;
+            if n.text.is_ascii() {
+                let lower = n.text.to_ascii_lowercase();
+                if !names.iter().any(|name| lower.contains(name.as_str())) {
+                    continue;
+                }
             }
             let link_ranges: Vec<_> = n.links.iter().map(|l| l.range.clone()).collect();
             let mut lines = Vec::new();
             for (li, (off, line)) in markdown::lines_with_offsets(&n.text).into_iter().enumerate() {
                 let lower = name_key(line);
-                if lower.len() != line.len() {
+                let hit = if lower.len() != line.len() {
                     // non-ASCII case folding or normalisation changed lengths; fall back to a simple contains check
-                    if lower.contains(&name) && !n.links.iter().any(|l| l.range.start >= off && l.range.end <= off + line.len()) {
-                        lines.push((li, line.trim().to_string()));
-                    }
-                    continue;
-                }
-                let mut start = 0;
-                while let Some(p) = lower[start..].find(&name) {
-                    let abs = off + start + p;
-                    if !link_ranges.iter().any(|r| r.contains(&abs)) {
-                        lines.push((li, line.trim().to_string()));
-                        break;
-                    }
-                    start += p + name.len();
+                    names.iter().any(|name| lower.contains(name.as_str())) && !n.links.iter().any(|l| l.range.start >= off && l.range.end <= off + line.len())
+                } else {
+                    names.iter().any(|name| {
+                        let mut start = 0;
+                        while let Some(p) = lower[start..].find(name.as_str()) {
+                            if !link_ranges.iter().any(|r| r.contains(&(off + start + p))) {
+                                return true;
+                            }
+                            start += p + name.len();
+                        }
+                        false
+                    })
+                };
+                if hit {
+                    lines.push((li, line.trim().to_string()));
                 }
             }
             if !lines.is_empty() {
@@ -1403,8 +1579,7 @@ impl Vault {
 
     /// Rename a file or folder (`to` is its new vault path). When `update_links`, links in notes
     /// and drawings are kept pointing at what they pointed to (VAULT-013, VAULT-016). Returns the
-    /// files whose text was rewritten and the canvases that still point to the old name (a canvas
-    /// is never written).
+    /// files whose text was rewritten (notes, drawings and canvases, DRAW-017).
     pub fn rename(&mut self, from: &Path, to: &Path, update_links: bool) -> io::Result<LinkUpdate> {
         self.relocate(from, to, update_links)
     }
@@ -1468,7 +1643,6 @@ impl Vault {
                                 done.changed.push(c);
                             }
                         }
-                        done.canvases.extend(u.canvases);
                         at = target;
                     }
                     Err(e) => done.formula_failures.push((svg.clone(), format!("could not be renamed: {e}"))),
@@ -1526,6 +1700,8 @@ impl Vault {
             Note(PathBuf, String, String),
             /// a drawing: its link targets to change (old text, new text)
             Drawing(PathBuf, Vec<(String, String)>),
+            /// a canvas (EDIT-190): its link targets to change (old text, new text, the file it points to now)
+            Canvas(PathBuf, Vec<(String, String, PathBuf)>),
         }
         let mut prepared: Vec<Prepared> = Vec::new();
         for (src, text, links) in plan {
@@ -1540,18 +1716,24 @@ impl Vault {
                 .filter(|(l, want)| self.resolve(&l.target, Some(&src)).as_deref() != Some(want.as_path()))
                 .map(|(l, want)| {
                     let written = self.link_text_for(&markdown::written_target(&text, l), want, &src);
-                    (l.target_range.clone(), markdown::replace_target(&text, l, &written))
+                    (l.target_range.clone(), markdown::replace_target(&text, l, &written), want.clone())
                 })
                 .collect();
             if edits.is_empty() {
                 continue;
             }
             if is_drawing {
-                let pairs = edits.iter().filter(|(r, _)| text.is_char_boundary(r.start) && text.is_char_boundary(r.end)).map(|(r, new)| (text[r.clone()].to_string(), new.clone())).collect();
-                prepared.push(Prepared::Drawing(src, pairs));
+                let ok = |r: &std::ops::Range<usize>| text.is_char_boundary(r.start) && text.is_char_boundary(r.end);
+                if crate::drawing::canvas::is_canvas_path(&src) {
+                    let triples = edits.into_iter().filter(|(r, ..)| ok(r)).map(|(r, new, want)| (text[r].to_string(), new, want)).collect();
+                    prepared.push(Prepared::Canvas(src, triples));
+                } else {
+                    let pairs = edits.into_iter().filter(|(r, ..)| ok(r)).map(|(r, new, _)| (text[r].to_string(), new)).collect();
+                    prepared.push(Prepared::Drawing(src, pairs));
+                }
                 continue;
             }
-            let new = apply_edits(&text, edits);
+            let new = apply_edits(&text, edits.into_iter().map(|(r, new, _)| (r, new)).collect());
             if new != text {
                 prepared.push(Prepared::Note(src, text, new));
             }
@@ -1580,18 +1762,39 @@ impl Vault {
                     Ok(()) => {}
                     Err(e) => self.failed_rewrites.push((src, e.to_string())),
                 },
+                Prepared::Canvas(src, triples) => match self.rewrite_canvas(&src, &triples, &mut done) {
+                    Ok(()) => {}
+                    Err(e) => self.failed_rewrites.push((src, e.to_string())),
+                },
             }
         }
         Ok(done)
     }
 
-    /// Rewrite the link texts of the drawing at `rel` with `edit` (canvases are only noted, never
-    /// written).
-    fn rewrite_drawing(&mut self, rel: &Path, done: &mut LinkUpdate, edit: &dyn Fn(&str) -> String) -> io::Result<()> {
-        if crate::drawing::canvas::is_canvas_path(rel) {
-            done.canvases.push(rel.to_path_buf());
-            return Ok(());
+    /// Rewrite the links of the canvas at `rel` (EDIT-190): the `file` of file nodes that is one of
+    /// the old `triples` becomes the full path of the file it points to now, and the links in text
+    /// nodes change as in notes. Only those JSON strings are replaced; the rest of the file stays
+    /// byte for byte.
+    fn rewrite_canvas(&mut self, rel: &Path, triples: &[(String, String, PathBuf)], done: &mut LinkUpdate) -> io::Result<()> {
+        let abs = self.abs_checked(rel)?;
+        let original = fsutil::read_to_string(&abs)?;
+        let pairs: Vec<(String, String)> = triples.iter().map(|(old, new, _)| (old.clone(), new.clone())).collect();
+        let file_edit = |f: &str| triples.iter().find(|(old, ..)| old == f).map(|(.., want)| rel_to_string(want));
+        let text_edit = |t: &str| replace_link_targets(t, &pairs);
+        if let Some(text) = crate::drawing::canvas_rewrite::rewrite_links(&original, &file_edit, &text_edit).map_err(io::Error::other)? {
+            fsutil::write_atomic(&abs, text.as_bytes())?;
+            done.changed.push(rel.to_path_buf());
+            if self.index_drawing(rel) {
+                self.reparse_drawing(rel);
+                self.generation += 1;
+            }
         }
+        Ok(())
+    }
+
+    /// Rewrite the link texts of the drawing at `rel` with `edit` (a canvas goes through
+    /// [`Vault::rewrite_canvas`]).
+    fn rewrite_drawing(&mut self, rel: &Path, done: &mut LinkUpdate, edit: &dyn Fn(&str) -> String) -> io::Result<()> {
         let abs = self.abs_checked(rel)?;
         let original = fsutil::read_to_string(&abs)?;
         if let Some(text) = crate::drawing::rewrite_link_texts(rel, &original, edit).map_err(io::Error::other)? {
@@ -1731,7 +1934,7 @@ impl Vault {
         let mut nodes: Vec<GraphNode> = Vec::new();
         let mut idx: HashMap<String, usize> = HashMap::new();
         for f in &self.files {
-            if f.kind == FileKind::Other || self.is_shadow_copy(&f.rel) {
+            if !f.kind.is_note_or_drawing() || self.is_shadow_copy(&f.rel) {
                 continue;
             }
             idx.insert(rel_to_string(&f.rel), nodes.len());
@@ -1844,78 +2047,6 @@ fn walk(root: &Path, rel: &Path, files: &mut Vec<FileEntry>, folders: &mut Vec<P
     }
 }
 
-/// An Obsidian canvas for the demo vault (cards, a group, a web link and labelled edges).
-const SAMPLE_CANVAS: &str = r##"{
-	"nodes":[
-		{"id":"grp","type":"group","label":"This season","x":-40,"y":-60,"width":700,"height":300},
-		{"id":"plan","type":"file","file":"Projects/Garden plan.md","x":0,"y":0,"width":240,"height":70,"color":"4"},
-		{"id":"seeds","type":"text","text":"Order seeds\nby March","x":380,"y":0,"width":240,"height":70,"color":"3"},
-		{"id":"bed","type":"text","text":"Build raised bed","x":380,"y":140,"width":240,"height":70},
-		{"id":"ideas","type":"file","file":"Ideas.md","x":0,"y":320,"width":240,"height":70,"color":"6"},
-		{"id":"web","type":"link","url":"https://example.com","x":380,"y":320,"width":240,"height":70}
-	],
-	"edges":[
-		{"id":"e1","fromNode":"plan","fromSide":"right","toNode":"seeds","toSide":"left","label":"first"},
-		{"id":"e2","fromNode":"seeds","fromSide":"bottom","toNode":"bed","toSide":"top"},
-		{"id":"e3","fromNode":"ideas","fromSide":"top","toNode":"plan","toSide":"bottom","label":"grew from","color":"6"},
-		{"id":"e4","fromNode":"ideas","fromSide":"right","toNode":"web","toSide":"left","toEnd":"none"}
-	]
-}"##;
-
-/// Write the made-up demo vault of the screenshots (`--screenshot` without a recipe vault) and the
-/// fixture of many tests: links, tasks and a drawing. It is no longer offered to people: the sample
-/// vault is the user guide (DEV-020, VAULT-021).
-pub fn write_sample_vault(root: &Path) -> io::Result<()> {
-    fs::create_dir_all(root.join("Projects"))?;
-    let files: [(&str, &str); 6] = [
-        (
-            "Welcome.md",
-            "# Welcome to your vault\n\nThis vault is just a folder of plain **markdown** files.\n\n- Links to notes that exist are [[Ideas|blue]] like [[Ideas]].\n- Links to notes that don't exist yet are red, like [[Reading list]]. Click one to create it.\n- Type `[[` to get suggestions while you write.\n- Web links open in your browser: [an example site](https://example.com)\n\n![[z_media/sample-gradient.png]]\n\n## Things to try\n- [ ] Click a red link to create a note\n- [x] Open the vault\n- [ ] Draw something in [[Sketch.excalidraw]]\n- [ ] Open the task list from the left ribbon\n\n## Lists help you type\n1. [x] Press Enter at the end of a list item to start the next one\n2. [ ] Press Tab to indent it, Shift+Tab to bring it back\n3. [ ] In a heading, Tab adds a level and Shift+Tab removes one\n4. [ ] Alt+Up / Alt+Down moves the current line\n5. [ ] Type [! then ~/ to pick a picture from your home folder (Tab completes)\n\n![[Sketch.excalidraw]]\n\n#getting-started\n",
-        ),
-        (
-            "Ideas.md",
-            "A place for loose thoughts. Back to [[Welcome]].\n\n- [ ] Plan the [[Projects/Garden plan|garden]]\n- [ ] Write about [[Rust]] 📅 2026-12-01\n\n> Notes get more useful the more they link to each other.\n\n#ideas\n",
-        ),
-        (
-            "Projects/Garden plan.md",
-            "Linked from [[Ideas]].\n\n## Tasks\n- [x] Order seeds\n- [ ] Build raised bed\n- [ ] Ask about [[Compost]]\n\n#project\n",
-        ),
-        ("Daily log.md", "- Met with team, see [[Ideas]]\n- [ ] Follow up on [[Garden plan]]\n"),
-        ("Sketch.excalidraw", crate::drawing::SAMPLE_SCENE),
-        ("Overview.canvas", SAMPLE_CANVAS),
-    ];
-    for (name, content) in files {
-        let p = root.join(name);
-        if !p.exists() {
-            match fsutil::create_new(&p, content.as_bytes()) {
-                Err(e) if e.kind() == io::ErrorKind::AlreadyExists => {}
-                r => r?,
-            }
-        }
-    }
-    // a small generated picture, embedded in the welcome note
-    let pic = root.join("z_media/sample-gradient.png");
-    if !pic.exists() {
-        fs::create_dir_all(root.join("z_media"))?;
-        let img = image::RgbaImage::from_fn(480, 120, |x, y| {
-            let t = x as f32 / 480.0;
-            let wave = ((x as f32 / 30.0).sin() * 18.0 + 60.0) as u32;
-            if y.abs_diff(wave) < 3 {
-                image::Rgba([255, 255, 255, 255])
-            } else {
-                image::Rgba([(90.0 + 120.0 * t) as u8, (80.0 + 40.0 * (1.0 - t)) as u8, 230, 255])
-            }
-        });
-        let mut png = std::io::Cursor::new(Vec::new());
-        img.write_to(&mut png, image::ImageFormat::Png).map_err(io::Error::other)?;
-        match fsutil::create_new(&pic, png.get_ref()) {
-            Err(e) if e.kind() == io::ErrorKind::AlreadyExists => {}
-            r => r?,
-        }
-    }
-    Ok(())
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1949,13 +2080,16 @@ mod tests {
         test_dir::TestDir::new(&format!("test-{tag}"))
     }
 
-    /// The sample vault plus `Plain.excalidraw` (label "see [[Ideas]]", a `link` field to the
-    /// garden plan by path) and `Plugin.excalidraw.md` (the same, in the plugin's format).
+    /// The user guide plus `Plain.excalidraw` (label "see [[Notes and links]]", a `link` field to the
+    /// abstract of the thesis sample by path), `Plugin.excalidraw.md` (the same, in the plugin's
+    /// format) and `Overview.canvas` (file cards of both notes).
     fn vault_with_drawings(tag: &str) -> (test_dir::TestDir, Vault) {
         let d = temp_vault(tag);
-        write_sample_vault(&d).unwrap();
-        let mut scene = crate::drawing::Scene::parse(&crate::drawing::SAMPLE_SCENE.replace("\"Idea\"", "\"see [[Ideas]]\"")).unwrap();
-        scene.elements[3].extra.insert("link".into(), serde_json::json!("[[Projects/Garden plan]]"));
+        crate::userguide::write_demo_vault(&d).unwrap();
+        let mut scene = crate::drawing::Scene::parse(&crate::drawing::SAMPLE_SCENE.replace("\"Idea\"", "\"see [[Notes and links]]\"")).unwrap();
+        scene.elements[3].extra.insert("link".into(), serde_json::json!("[[Thesis sample/Abstract]]"));
+        let canvas = r#"{"nodes":[{"id":"a","type":"file","file":"Notes and links.md","x":0,"y":0,"width":240,"height":70},{"id":"b","type":"file","file":"Thesis sample/Abstract.md","x":0,"y":160,"width":240,"height":70}],"edges":[]}"#;
+        fs::write(d.join("Overview.canvas"), canvas).unwrap();
         fs::write(d.join("Plain.excalidraw"), scene.to_json()).unwrap();
         fs::write(d.join("Plugin.excalidraw.md"), crate::drawing::excalidraw_md::new_file(&scene)).unwrap();
         let v = Vault::open(&d).unwrap();
@@ -1974,7 +2108,7 @@ mod tests {
         let links = crate::markdown::find_links(text);
         assert_eq!(links.iter().map(|l| l.embed).collect::<Vec<_>>(), [false, false, true, true]);
         for l in &links {
-            assert_eq!(v.resolve(&l.target, Some(Path::new("Ideas.md"))), Some(PathBuf::from("Plugin.excalidraw.md")), "{}", l.target);
+            assert_eq!(v.resolve(&l.target, Some(Path::new("Notes and links.md"))), Some(PathBuf::from("Plugin.excalidraw.md")), "{}", l.target);
         }
         assert_eq!(v.resolve("Plain.excalidraw", None), Some(PathBuf::from("Plain.excalidraw")), "a plain drawing by its name");
     }
@@ -1983,37 +2117,37 @@ mod tests {
     #[test]
     fn drawings_and_canvases_link_like_notes() {
         let (d, v) = vault_with_drawings("drawing-links");
-        let bl = v.backlinks(Path::new("Ideas.md"));
+        let bl = v.backlinks(Path::new("Notes and links.md"));
         let from = |rel: &str| bl.iter().find(|(p, _)| p == Path::new(rel)).map(|(_, lines)| lines.iter().map(|l| l.1.clone()).collect::<Vec<_>>());
-        assert_eq!(from("Plain.excalidraw"), Some(vec!["see [[Ideas]]".to_string()]), "the label's text is the line");
-        assert_eq!(from("Plugin.excalidraw.md"), Some(vec!["see [[Ideas]]".to_string()]));
-        assert_eq!(from("Overview.canvas"), Some(vec!["[[Ideas.md]]".to_string()]), "canvas file cards count");
+        assert_eq!(from("Plain.excalidraw"), Some(vec!["see [[Notes and links]]".to_string()]), "the label's text is the line");
+        assert_eq!(from("Plugin.excalidraw.md"), Some(vec!["see [[Notes and links]]".to_string()]));
+        assert_eq!(from("Overview.canvas"), Some(vec!["[[Notes and links.md]]".to_string()]), "canvas file cards count");
         // the link field counts too, and the drawing has outgoing links
-        assert!(v.backlinks(Path::new("Projects/Garden plan.md")).iter().any(|(p, _)| p == Path::new("Plain.excalidraw")));
+        assert!(v.backlinks(Path::new("Thesis sample/Abstract.md")).iter().any(|(p, _)| p == Path::new("Plain.excalidraw")));
         let out: Vec<String> = v.outgoing(Path::new("Plain.excalidraw")).into_iter().map(|o| o.1).collect();
-        assert_eq!(out, vec!["Ideas".to_string(), "Projects/Garden plan".into()]);
+        assert_eq!(out, vec!["Notes and links".to_string(), "Thesis sample/Abstract".into()]);
         // graph edges from drawings and canvases
         let (nodes, edges) = v.graph(false);
         let at = |rel: &str| nodes.iter().position(|n| n.rel.as_deref() == Some(Path::new(rel))).unwrap();
         let edge = |a: &str, b: &str| edges.contains(&(at(a).min(at(b)), at(a).max(at(b))));
-        assert!(edge("Plain.excalidraw", "Ideas.md") && edge("Overview.canvas", "Ideas.md") && edge("Plugin.excalidraw.md", "Projects/Garden plan.md"));
+        assert!(edge("Plain.excalidraw", "Notes and links.md") && edge("Overview.canvas", "Notes and links.md") && edge("Plugin.excalidraw.md", "Thesis sample/Abstract.md"));
         // a drawing changed on disk is read again
         let mut v = v;
-        let changed = fs::read_to_string(d.join("Plain.excalidraw")).unwrap().replace("see [[Ideas]]", "see [[Daily log]]");
+        let changed = fs::read_to_string(d.join("Plain.excalidraw")).unwrap().replace("see [[Notes and links]]", "see [[Tasks]]");
         fs::write(d.join("Plain.excalidraw"), changed).unwrap();
         let later = std::time::SystemTime::now() + std::time::Duration::from_secs(5);
         fs::File::options().write(true).open(d.join("Plain.excalidraw")).unwrap().set_modified(later).unwrap();
         v.rescan();
-        assert!(v.backlinks(Path::new("Daily log.md")).iter().any(|(p, _)| p == Path::new("Plain.excalidraw")));
-        assert!(!v.backlinks(Path::new("Ideas.md")).iter().any(|(p, _)| p == Path::new("Plain.excalidraw")));
+        assert!(v.backlinks(Path::new("Tasks.md")).iter().any(|(p, _)| p == Path::new("Plain.excalidraw")));
+        assert!(!v.backlinks(Path::new("Notes and links.md")).iter().any(|(p, _)| p == Path::new("Plain.excalidraw")));
     }
 
     // spec: DRAW-017
     #[test]
-    fn renaming_and_moving_update_drawings_but_not_canvases() {
+    fn renaming_and_moving_update_drawings_and_canvases() {
         let (d, mut v) = vault_with_drawings("drawing-rename");
         let canvas_before = fs::read_to_string(d.join("Overview.canvas")).unwrap();
-        let done = v.rename(Path::new("Ideas.md"), Path::new("Thoughts.md"), true).unwrap();
+        let done = v.rename(Path::new("Notes and links.md"), Path::new("Thoughts.md"), true).unwrap();
         for rel in ["Plain.excalidraw", "Plugin.excalidraw.md"] {
             assert!(done.changed.contains(&PathBuf::from(rel)), "{rel}: {done:?}");
             assert!(texts(&v, rel).contains(&"see [[Thoughts]]".to_string()), "{rel}: {:?}", texts(&v, rel));
@@ -2021,39 +2155,39 @@ mod tests {
         // the plugin file keeps its layout, and its text list has the new link
         let plugin = fs::read_to_string(d.join("Plugin.excalidraw.md")).unwrap();
         assert!(plugin.starts_with("---\n\nexcalidraw-plugin: parsed") && plugin.contains("```compressed-json") && plugin.contains("see [[Thoughts]] ^"));
-        // the canvas is reported, not written
-        assert_eq!(done.canvases, vec![PathBuf::from("Overview.canvas")]);
-        assert_eq!(fs::read_to_string(d.join("Overview.canvas")).unwrap(), canvas_before);
+        // the canvas's file card follows, and nothing else in the file changes (EDIT-190)
+        assert!(done.changed.contains(&PathBuf::from("Overview.canvas")), "{done:?}");
+        assert_eq!(fs::read_to_string(d.join("Overview.canvas")).unwrap(), canvas_before.replace("\"file\":\"Notes and links.md\"", "\"file\":\"Thoughts.md\""));
         assert!(v.backlinks(Path::new("Thoughts.md")).iter().any(|(p, _)| p == Path::new("Plain.excalidraw")));
-        // moving the garden plan: path links in drawings follow, the canvas is reported again
+        // moving the garden plan: path links in drawings follow, and the canvas's file card
         fs::create_dir_all(d.join("Archive")).unwrap();
         v.rescan();
-        let (_, done) = v.move_into(Path::new("Projects/Garden plan.md"), Path::new("Archive")).unwrap();
+        let (_, done) = v.move_into(Path::new("Thesis sample/Abstract.md"), Path::new("Archive")).unwrap();
         assert!(done.changed.contains(&PathBuf::from("Plain.excalidraw")), "{done:?}");
         let link = |rel: &str| crate::drawing::Scene::read_file(&v.abs(Path::new(rel))).unwrap().elements[3].extra["link"].clone();
-        assert_eq!(link("Plain.excalidraw"), serde_json::json!("[[Archive/Garden plan]]"));
-        assert_eq!(link("Plugin.excalidraw.md"), serde_json::json!("[[Archive/Garden plan]]"));
-        assert_eq!(done.canvases, vec![PathBuf::from("Overview.canvas")]);
-        assert_eq!(fs::read_to_string(d.join("Overview.canvas")).unwrap(), canvas_before);
+        assert_eq!(link("Plain.excalidraw"), serde_json::json!("[[Archive/Abstract]]"));
+        assert_eq!(link("Plugin.excalidraw.md"), serde_json::json!("[[Archive/Abstract]]"));
+        assert!(done.changed.contains(&PathBuf::from("Overview.canvas")), "{done:?}");
+        assert!(fs::read_to_string(d.join("Overview.canvas")).unwrap().contains("\"file\":\"Archive/Abstract.md\""));
     }
 
     // spec: LINK-002, LINK-003, LINK-007, VAULT-002
     #[test]
     fn resolve_and_backlinks() {
         let d = temp_vault("resolve");
-        write_sample_vault(&d).unwrap();
+        crate::userguide::write_demo_vault(&d).unwrap();
         let v = Vault::open(&d).unwrap();
-        assert!(v.exists("Ideas", None));
-        assert!(v.exists("ideas", None));
-        assert!(v.exists("Garden plan", None));
-        assert!(v.exists("Projects/Garden plan", None));
-        assert!(v.exists("Sketch.excalidraw", None));
+        assert!(v.exists("Notes and links", None));
+        assert!(v.exists("notes and links", None));
+        assert!(v.exists("Abstract", None));
+        assert!(v.exists("Thesis sample/Abstract", None));
+        assert!(v.exists("How notes connect.excalidraw", None));
         assert!(!v.exists("Reading list", None));
-        let bl = v.backlinks(Path::new("Ideas.md"));
+        let bl = v.backlinks(Path::new("Notes and links.md"));
         let srcs: Vec<_> = bl.iter().map(|b| rel_to_string(&b.0)).collect();
-        assert!(srcs.contains(&"Welcome.md".to_string()));
-        assert!(srcs.contains(&"Daily log.md".to_string()));
-        assert!(srcs.contains(&"Projects/Garden plan.md".to_string()));
+        assert!(srcs.contains(&"Start here.md".to_string()));
+        assert!(srcs.contains(&"Editor.md".to_string()));
+        assert!(srcs.contains(&"Glossary.md".to_string()));
     }
 
     // spec: LINK-007
@@ -2084,10 +2218,10 @@ mod tests {
     #[test]
     fn tasks_across_vault() {
         let d = temp_vault("tasks");
-        write_sample_vault(&d).unwrap();
+        crate::userguide::write_demo_vault(&d).unwrap();
         let v = Vault::open(&d).unwrap();
         let tasks = v.all_tasks();
-        assert!(tasks.len() >= 8);
+        assert!(tasks.len() >= 6);
         assert!(tasks.iter().any(|(_, t)| t.done));
         assert!(tasks.iter().any(|(_, t)| t.due.is_some()));
     }
@@ -2096,19 +2230,19 @@ mod tests {
     #[test]
     fn create_from_missing_link_and_rename() {
         let d = temp_vault("rename");
-        write_sample_vault(&d).unwrap();
+        crate::userguide::write_demo_vault(&d).unwrap();
         let mut v = Vault::open(&d).unwrap();
         let p = v.new_note_path(Path::new(""), "Reading list");
         assert_eq!(p, PathBuf::from("Reading list.md"));
         v.create_file(&p, "# Reading list\n").unwrap();
         assert!(v.exists("Reading list", None));
-        // rename Ideas -> Thoughts updates links elsewhere
-        let changed = v.rename(Path::new("Ideas.md"), Path::new("Thoughts.md"), true).unwrap();
+        // rename Notes and links -> Thoughts updates links elsewhere
+        let changed = v.rename(Path::new("Notes and links.md"), Path::new("Thoughts.md"), true).unwrap();
         assert!(!changed.changed.is_empty());
-        let welcome = &v.notes[Path::new("Welcome.md")].text;
-        assert!(welcome.contains("[[Thoughts|blue]]"));
-        assert!(welcome.contains("[[Thoughts]]"));
-        assert!(!v.exists("Ideas", None));
+        let start = &v.notes[Path::new("Start here.md")].text;
+        assert!(start.contains("[[Thoughts]]"));
+        assert!(!start.contains("[[Notes and links]]"));
+        assert!(!v.exists("Notes and links", None));
         // duplicate name gets a number
         let p2 = v.new_note_path(Path::new(""), "Thoughts");
         assert_eq!(p2, PathBuf::from("Thoughts 1.md"));
@@ -2143,6 +2277,34 @@ mod tests {
         assert_eq!(kinds, vec![("a.md".into(), FileKind::Note), ("b.excalidraw".into(), FileKind::Drawing), ("c.excalidraw.md".into(), FileKind::Drawing), ("d.canvas".into(), FileKind::Drawing), ("e.pdf".into(), FileKind::Other)]);
     }
 
+    // spec: QUERY-044
+    #[test]
+    fn query_044_a_base_file_has_its_own_kind_its_text_is_kept_and_it_is_no_note() {
+        for (name, kind) in [("Tasks.base", FileKind::Base), ("Sub/Plan.BASE", FileKind::Base), ("notes.base.md", FileKind::Note), (".base", FileKind::Other), ("base", FileKind::Other)] {
+            assert_eq!(kind_of(Path::new(name)), kind, "{name}");
+        }
+        let (mut v, d) = vault_with("base-kind", &[("a.md", "[[Tasks.base]]"), ("Tasks.base", "views: []\n")]);
+        assert_eq!(v.file(Path::new("Tasks.base")).map(|f| f.kind), Some(FileKind::Base));
+        assert_eq!(v.bases[Path::new("Tasks.base")].text.as_ref(), "views: []\n");
+        assert!(!v.notes.contains_key(Path::new("Tasks.base")), "a base is no note: it has no links and no tasks");
+        assert_eq!(v.file(Path::new("Tasks.base")).map(|f| f.display_name()), Some("Tasks.base".to_string()));
+        // a change of the file is read by the next scan and moves the generation
+        let before = v.generation;
+        std::fs::write(d.join("Tasks.base"), "views:\n  - type: table\n").unwrap();
+        v.rescan();
+        assert_eq!(v.bases[Path::new("Tasks.base")].text.as_ref(), "views:\n  - type: table\n");
+        assert!(v.generation > before);
+        // a file over the limit is not read, and says why
+        std::fs::write(d.join("Big.base"), vec![b'#'; crate::bases::read::MAX_BYTES + 1]).unwrap();
+        v.rescan();
+        assert!(v.bases[Path::new("Big.base")].unreadable.as_deref().is_some_and(|w| w.contains("larger")));
+        assert!(v.bases[Path::new("Big.base")].text.is_empty());
+        // gone: gone from the index
+        std::fs::remove_file(d.join("Big.base")).unwrap();
+        v.rescan();
+        assert!(!v.bases.contains_key(Path::new("Big.base")));
+    }
+
     // spec: VAULT-011
     #[test]
     fn vault_011_a_taken_name_gets_a_number_for_notes_and_drawings_and_nothing_is_overwritten() {
@@ -2168,7 +2330,8 @@ mod tests {
     #[test]
     fn graph_has_edges() {
         let d = temp_vault("graph");
-        write_sample_vault(&d).unwrap();
+        crate::userguide::write_demo_vault(&d).unwrap();
+        fs::write(d.join("Draft.md"), "Still to do: [[Reading list]]\n").unwrap();
         let v = Vault::open(&d).unwrap();
         let (nodes, edges) = v.graph(true);
         assert!(nodes.iter().any(|n| n.rel.is_none() && n.label == "Reading list"));
@@ -2352,31 +2515,31 @@ mod tests {
     #[test]
     fn net_013_a_scan_reads_only_the_files_whose_stamp_changed() {
         let d = temp_vault("scan-reads");
-        write_sample_vault(&d).unwrap();
+        crate::userguide::write_demo_vault(&d).unwrap();
         let mut v = Vault::open(&d).unwrap();
         let scan = v.scan_input().run();
         assert!(scan.notes.is_empty() && scan.drawings.is_empty(), "nothing changed: nothing is read");
         assert!(!scan.files.is_empty());
-        fs::write(d.join("Daily log.md"), "changed [[New]]").unwrap();
+        fs::write(d.join("Tasks.md"), "changed [[New]]").unwrap();
         let scan = v.scan_input().run();
-        assert_eq!(scan.notes.keys().collect::<Vec<_>>(), vec![Path::new("Daily log.md")], "only the changed note is read");
-        assert_eq!(v.apply_scan(scan), Some(vec![PathBuf::from("Daily log.md")]));
-        assert_eq!(v.notes[Path::new("Daily log.md")].text, "changed [[New]]");
+        assert_eq!(scan.notes.keys().collect::<Vec<_>>(), vec![Path::new("Tasks.md")], "only the changed note is read");
+        assert_eq!(v.apply_scan(scan), Some(vec![PathBuf::from("Tasks.md")]));
+        assert_eq!(v.notes[Path::new("Tasks.md")].text, "changed [[New]]");
     }
 
     // spec: NET-013
     #[test]
     fn net_013_a_scan_from_before_a_rescan_or_from_another_vault_is_stale() {
         let d = temp_vault("scan-stale");
-        write_sample_vault(&d).unwrap();
+        crate::userguide::write_demo_vault(&d).unwrap();
         let mut v = Vault::open(&d).unwrap();
-        fs::write(d.join("Daily log.md"), "outside").unwrap();
+        fs::write(d.join("Tasks.md"), "outside").unwrap();
         let before = v.generation;
         let scan = v.scan_input().run();
         // anything that scans the vault in between (a create, a rename, a trash) makes it stale
         v.create_file(Path::new("Made.md"), "x").unwrap();
         assert!(v.apply_scan(scan).is_none());
-        assert_eq!(v.notes[Path::new("Daily log.md")].text, "outside", "the rescan inside create_file read it");
+        assert_eq!(v.notes[Path::new("Tasks.md")].text, "outside", "the rescan inside create_file read it");
         assert!(v.generation > before && v.notes.contains_key(Path::new("Made.md")));
         let scan = v.scan_input().run();
         let mut other = Vault::open(&d).unwrap();
@@ -2387,11 +2550,11 @@ mod tests {
     #[test]
     fn net_013_a_note_saved_after_the_scan_began_keeps_the_saved_text() {
         let d = temp_vault("scan-saved");
-        write_sample_vault(&d).unwrap();
+        crate::userguide::write_demo_vault(&d).unwrap();
         let mut v = Vault::open(&d).unwrap();
-        fs::write(d.join("Daily log.md"), "outside").unwrap();
+        fs::write(d.join("Tasks.md"), "outside").unwrap();
         let scan = v.scan_input().run();
-        let rel = Path::new("Daily log.md");
+        let rel = Path::new("Tasks.md");
         let base = Stamp::of("outside");
         assert!(matches!(v.save_checked(rel, "mine", base).unwrap(), Saved::Written(_)));
         let changed = v.apply_scan(scan).expect("the vault itself did not change in structure");
@@ -2488,16 +2651,16 @@ mod tests {
     #[test]
     fn outside_change_is_detected() {
         let d = temp_vault("outside");
-        write_sample_vault(&d).unwrap();
+        crate::userguide::write_demo_vault(&d).unwrap();
         let mut v = Vault::open(&d).unwrap();
-        fs::write(d.join("Daily log.md"), "changed [[New]]").unwrap();
+        fs::write(d.join("Tasks.md"), "changed [[New]]").unwrap();
         // force mtime difference on coarse file systems
-        if let Some(n) = v.notes.get_mut(Path::new("Daily log.md")).map(Arc::make_mut) {
+        if let Some(n) = v.notes.get_mut(Path::new("Tasks.md")).map(Arc::make_mut) {
             n.mtime = None;
         }
         let changed = v.rescan();
-        assert_eq!(changed, vec![PathBuf::from("Daily log.md")]);
-        assert_eq!(v.notes[Path::new("Daily log.md")].links[0].target, "New");
+        assert_eq!(changed, vec![PathBuf::from("Tasks.md")]);
+        assert_eq!(v.notes[Path::new("Tasks.md")].links[0].target, "New");
     }
     /// A vault made of `(path, text)` files.
     fn vault_with(tag: &str, files: &[(&str, &str)]) -> (Vault, test_dir::TestDir) {
@@ -2685,6 +2848,90 @@ mod tests {
         assert_eq!(v.ambiguity("Solo", None), None);
         assert_eq!(v.link_hint("Solo", None), None);
         assert_eq!(v.ambiguity("Projects/Plan", None), None, "a path is never ambiguous");
+    }
+
+    fn aliased(name: &str, props: &str) -> String {
+        format!("---\n{props}\n---\n# {name}\n")
+    }
+
+    // spec: LINK-020
+    #[test]
+    fn link_020_an_alias_resolves_to_its_note_and_a_note_name_wins() {
+        let (v, _d) = vault_with(
+            "alias-res",
+            &[
+                ("Projects/Plan.md", &aliased("Plan", "aliases:\n  - Roadmap\n  - Q4 Ideas")),
+                ("Single.md", &aliased("Single", "alias: Only one")),
+                ("Roadmap Notes.md", &aliased("x", "aliases: [Plan b]")),
+                ("Plan b.md", ""),
+                ("Top.md", "[[roadmap]] [[Only one]] [[Q4 Ideas#Heading]] [[Projects/Roadmap]] [[Plan b]]"),
+            ],
+        );
+        let top = Some(Path::new("Top.md"));
+        assert_eq!(v.resolve("Roadmap", top), Some(PathBuf::from("Projects/Plan.md")), "case is ignored");
+        assert_eq!(v.resolve("Only one", top), Some(PathBuf::from("Single.md")), "`alias:` and one value");
+        assert_eq!(v.resolve("Q4 Ideas", top), Some(PathBuf::from("Projects/Plan.md")));
+        assert_eq!(v.resolve("Projects/Roadmap", top), None, "an alias is a name, never a path");
+        assert_eq!(v.resolve("Plan b", top), Some(PathBuf::from("Plan b.md")), "a note named like the link wins over an alias");
+        assert!(v.is_alias_link("roadmap") && v.is_alias_link(" Only one "), "found by an alias");
+        assert!(!v.is_alias_link("Plan b") && !v.is_alias_link("Projects/Roadmap") && !v.is_alias_link("Nothing") && !v.is_alias_link(""), "a name, a path, nothing");
+        assert!(v.exists("Roadmap", top));
+        assert_eq!(v.backlinks(Path::new("Projects/Plan.md")).len(), 1, "a link by an alias is a backlink");
+        let out = v.outgoing(Path::new("Top.md"));
+        assert_eq!(out[0].2, Some(PathBuf::from("Projects/Plan.md")));
+        assert_eq!(v.aliases_of(Path::new("Projects/Plan.md")), ["Roadmap", "Q4 Ideas"]);
+    }
+
+    // spec: LINK-020, LINK-008
+    #[test]
+    fn link_020_two_notes_with_one_alias_are_tied_like_one_name_and_the_tooltip_says_so() {
+        let (v, _d) = vault_with("alias-tie", &[("A/One.md", &aliased("One", "aliases: [Shared]")), ("B/Two.md", &aliased("Two", "aliases: [shared]")), ("B/Three.md", &aliased("Three", "aliases: [Three]")), ("B/Link.md", "")]);
+        assert_eq!(v.resolve("Shared", Some(Path::new("B/Link.md"))), Some(PathBuf::from("B/Two.md")), "the linking note's folder first");
+        assert_eq!(v.resolve("Shared", Some(Path::new("Top.md"))), Some(PathBuf::from("A/One.md")), "then the path");
+        assert_eq!(v.link_hint("Shared", Some(Path::new("Top.md"))).unwrap(), "2 notes have the alias “Shared” – opens A/One");
+        assert_eq!(v.ambiguity("Shared", None).map(|a| a.0), Some(2));
+        assert_eq!(v.link_hint("Three", None), None, "an alias that is the note's own name adds nothing");
+    }
+
+    // spec: LINK-020
+    #[test]
+    fn link_020_editing_the_aliases_changes_what_links_resolve_to() {
+        let (mut v, _d) = vault_with("alias-edit", &[("Note.md", &aliased("Note", "aliases: [Old]")), ("Other.md", "[[Old]] [[New]]")]);
+        let other = Path::new("Other.md");
+        assert_eq!(v.notes[other].resolved, [Some(PathBuf::from("Note.md")), None]);
+        v.set_note_text(Path::new("Note.md"), &aliased("Note", "aliases: [New]"));
+        assert_eq!(v.notes[other].resolved, [None, Some(PathBuf::from("Note.md"))], "links of other notes are resolved again");
+        v.set_note_text(Path::new("Note.md"), "# Note\n");
+        assert_eq!(v.notes[other].resolved, [None, None]);
+        // a change on disk is seen by a rescan
+        fs::write(v.abs(Path::new("Note.md")), aliased("Note", "aliases: [Old]")).unwrap();
+        v.rescan();
+        assert_eq!(v.notes[other].resolved, [Some(PathBuf::from("Note.md")), None]);
+    }
+
+    // spec: LINK-022
+    #[test]
+    fn link_022_unlinked_mentions_find_the_aliases_too() {
+        let (v, _d) = vault_with(
+            "alias-mention",
+            &[("Target.md", &aliased("Target", "aliases: [Bullseye, ab]")), ("Says.md", "Nothing.\nThe BULLSEYE is red.\n"), ("Links.md", "See [[Bullseye]] only."), ("Name.md", "the target here"), ("Short.md", "ab ab")],
+        );
+        let m = v.unlinked_mentions(Path::new("Target.md"));
+        let srcs: Vec<_> = m.iter().map(|m| rel_to_string(&m.0)).collect();
+        assert_eq!(srcs, ["Name.md", "Says.md"], "{m:?}");
+        assert_eq!(m[1].1, [(1, "The BULLSEYE is red.".to_string())]);
+    }
+
+    // spec: VAULT-051
+    #[test]
+    fn vault_051_a_rename_leaves_alias_links_and_a_new_name_that_steals_one_rewrites_it() {
+        let (mut v, _d) = vault_with("alias-rename", &[("Plan.md", &aliased("Plan", "aliases: [Roadmap]")), ("Other.md", &aliased("Other", "aliases: [Taken]")), ("Top.md", "[[Roadmap]] [[Taken|t]] [[Plan]]")]);
+        v.rename(Path::new("Plan.md"), Path::new("Strategy.md"), true).unwrap();
+        assert_eq!(text(&v, "Top.md"), "[[Roadmap]] [[Taken|t]] [[Strategy]]", "the alias link still finds the note");
+        assert_eq!(v.resolve("Roadmap", None), Some(PathBuf::from("Strategy.md")));
+        // a note renamed to an alias of another steals the links: they are rewritten to keep their target
+        v.rename(Path::new("Strategy.md"), Path::new("Taken.md"), true).unwrap();
+        assert_eq!(text(&v, "Top.md"), "[[Roadmap]] [[Other|t]] [[Taken]]");
     }
 
     // spec: VAULT-013, VAULT-016
@@ -3014,12 +3261,12 @@ mod tests {
         if fs::File::create(d.join("Locked/probe")).is_ok() {
             return; // running as root: permissions do not hold
         }
-        let done = v.rename(Path::new("Ideas.md"), Path::new("Thoughts.md"), true).unwrap();
+        let done = v.rename(Path::new("Notes and links.md"), Path::new("Thoughts.md"), true).unwrap();
         fs::set_permissions(d.join("Locked"), fs::Permissions::from_mode(0o700)).unwrap();
         assert!(done.changed.contains(&PathBuf::from("Plugin.excalidraw.md")), "{done:?}");
         assert!(!done.changed.contains(&PathBuf::from("Locked/Plain.excalidraw")));
         assert_eq!(v.failed_rewrites.iter().map(|f| f.0.clone()).collect::<Vec<_>>(), vec![PathBuf::from("Locked/Plain.excalidraw")]);
-        assert!(texts(&v, "Locked/Plain.excalidraw").contains(&"see [[Ideas]]".to_string()), "the drawing is as it was");
+        assert!(texts(&v, "Locked/Plain.excalidraw").contains(&"see [[Notes and links]]".to_string()), "the drawing is as it was");
     }
 
     // spec: VAULT-017
@@ -3207,6 +3454,15 @@ mod tests {
         assert_eq!(tasks, [("A.md".to_string(), 0, false), ("b.md".into(), 0, false), ("b.md".into(), 1, true), ("c/D.md".into(), 1, false)]);
         let back: Vec<String> = v.backlinks(Path::new("b.md")).into_iter().map(|(p, _)| rel_to_string(&p)).collect();
         assert_eq!(back, ["c/D.md", "e.md"]);
+    }
+    // spec: EDIT-157
+    #[test]
+    fn edit_157_the_index_has_no_tag_and_no_task_of_a_comment() {
+        let (v, _d) = vault_with("edit157-index", &[("a.md", "#kept %%#hidden%%\n- [ ] shown\n%%\n- [ ] secret\n%%\n")]);
+        let tags: Vec<String> = v.all_tags().into_iter().map(|(t, _)| t).collect();
+        assert!(tags.iter().any(|t| t == "kept") && !tags.iter().any(|t| t == "hidden"), "{tags:?}");
+        let tasks: Vec<String> = v.all_tasks().into_iter().map(|(_, t)| t.text).collect();
+        assert_eq!(tasks, ["shown"]);
     }
     // spec: PERF-008
     #[test]
@@ -3501,5 +3757,26 @@ mod tests {
         assert!(v.abs(Path::new(SVG1)).is_file(), "the formula name has no date prefix of the note");
         assert_eq!(source_of(&v, SVG1), "270202_Thesis.md");
         let _ = fs::remove_dir_all(&d);
+    }
+
+    // spec: EDIT-183
+    #[test]
+    fn edit_183_the_vault_reads_types_json_with_every_scan() {
+        use crate::properties::PropType;
+        let d = test_dir::TestDir::new("vault-types");
+        let mut v = Vault::open(&d).unwrap();
+        assert_eq!(v.prop_types.get("due"), None, "no file: nothing declared");
+        fs::create_dir_all(d.join(".obsidian")).unwrap();
+        fs::write(d.join(".obsidian/types.json"), r#"{"types": {"due": "date", "n": "number"}}"#).unwrap();
+        v.rescan();
+        assert_eq!((v.prop_types.get("due"), v.prop_types.get("N")), (Some(PropType::Date), Some(PropType::Number)));
+        fs::write(d.join(".obsidian/types.json"), r#"{"types": {"due": "checkbox"}}"#).unwrap();
+        v.rescan();
+        assert_eq!((v.prop_types.get("due"), v.prop_types.get("n")), (Some(PropType::Checkbox), None), "the new file replaces the old declarations");
+        fs::write(d.join(".obsidian/types.json"), "not json").unwrap();
+        v.rescan();
+        assert_eq!(v.prop_types.get("due"), None, "a file that is no types.json declares nothing");
+        // `.obsidian` is no part of the vault's files
+        assert!(v.files.iter().all(|f| !f.rel.starts_with(".obsidian")));
     }
 }

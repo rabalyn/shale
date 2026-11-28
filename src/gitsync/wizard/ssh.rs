@@ -82,21 +82,22 @@ pub fn generate(git: &Git, home: &Path, host: &str, computer: &str) -> Result<Ke
     read_public(&path).ok_or_else(|| "ssh-keygen made no public key".into())
 }
 
-/// The `ssh` command git runs (`core.sshCommand`, SYNC-056): the chosen key only, no questions
-/// asked, and for the test sync a host seen for the first time is trusted and remembered
-/// (`accept-new`; a changed key is still refused). None when the path cannot be quoted safely.
-pub fn ssh_command(key: Option<&Path>, accept_new: bool) -> Option<String> {
+/// The `ssh` command git runs (`core.sshCommand`, SYNC-056, SYNC-086): the chosen key only and no
+/// questions asked. A host that is not in `known_hosts` and a changed key are refused, never trusted
+/// by itself (no `accept-new`); `known_hosts` names the file to check (the one SYNC-085 writes to).
+/// None when a path cannot be quoted safely.
+pub fn ssh_command(key: Option<&Path>, known_hosts: Option<&Path>) -> Option<String> {
+    let quotable = |p: &Path| {
+        let text = p.to_string_lossy();
+        (!text.contains(['\'', '\n', '\r', '\0'])).then(|| text.into_owned())
+    };
     let mut cmd = String::from("ssh");
     if let Some(k) = key {
-        let text = k.to_string_lossy();
-        if text.contains(['\'', '\n', '\r', '\0']) {
-            return None;
-        }
-        cmd.push_str(&format!(" -i '{text}' -o IdentitiesOnly=yes"));
+        cmd.push_str(&format!(" -i '{}' -o IdentitiesOnly=yes", quotable(k)?));
     }
     cmd.push_str(" -o BatchMode=yes");
-    if accept_new {
-        cmd.push_str(" -o StrictHostKeyChecking=accept-new");
+    if let Some(f) = known_hosts {
+        cmd.push_str(&format!(" -o 'UserKnownHostsFile={}'", quotable(f)?));
     }
     Some(cmd)
 }

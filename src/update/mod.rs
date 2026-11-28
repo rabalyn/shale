@@ -13,9 +13,9 @@ mod ui;
 
 // the tests use `sh`, Unix paths and (UPD-015) the Linux `install.sh`: they run on Linux and macOS
 #[cfg(all(test, unix))]
-mod fake_github;
+pub(crate) mod fake_github;
 #[cfg(all(test, unix))]
-mod logic_tests;
+pub(crate) mod logic_tests;
 #[cfg(all(test, unix))]
 mod ui_tests;
 

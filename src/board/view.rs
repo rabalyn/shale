@@ -708,6 +708,9 @@ fn lane_ui(ui: &mut Ui, i: usize, lane: &LaneView, st: &mut State, data: &Data, 
         if let Some(e) = &lane.error {
             theme::problem(ui, e.clone());
         }
+        if let Some(n) = &lane.notice {
+            theme::hint(ui, n.clone());
+        }
         if !lane.missing.is_empty() {
             theme::problem(ui, format!("Not found in the vault: {}", lane.missing.join(", ")));
         }

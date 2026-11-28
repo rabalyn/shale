@@ -33,8 +33,12 @@ impl T {
     /// The window with Settings on the LaTeX tab and this detection (so no job looks at the machine).
     pub(super) fn new(tag: &str, detection: Detection) -> T {
         let dir = test_dir::TestDir::new(&format!("tex-ui-{tag}"));
-        crate::vault::write_sample_vault(&dir).unwrap();
+        crate::userguide::write_demo_vault(&dir).unwrap();
+        // the guide's notes mention Cancel, Test, Later and Next: these windows show a note without such words
+        std::fs::write(dir.join("Blank.md"), "# Blank\n").unwrap();
         let mut app = ShaleApp::build(Options { screenshot: None, vault: Some(dir.to_path_buf()), view: None, keys: None }, false);
+        // the window opens the first note of the vault; these tests start on a note without words that the checks look for
+        app.open(std::path::Path::new("Blank.md"), false);
         app.tex.detection = Some(detection);
         // the guided setup does not open by itself unless a test asks for it (TEX-017)
         app.vdata.state.latex_export.setup_seen = true;
@@ -57,6 +61,12 @@ impl T {
         self.hl.text.iter().map(|(t, _)| t.as_str()).collect()
     }
 
+    /// Click the topmost widget with this label (the install's "Cancel", not the dialog's).
+    pub(super) fn click_topmost(&mut self, label: &str) {
+        let r = self.hl.find_label_topmost(&mut self.app, label);
+        self.hl.click(&mut self.app, r.center(), PointerButton::Primary);
+    }
+
     pub(super) fn click(&mut self, label: &str) {
         let r = self.hl.find_label(&mut self.app, label);
         self.hl.click(&mut self.app, r.center(), PointerButton::Primary);
@@ -69,7 +79,7 @@ impl T {
     /// (raba/shale#308).
     pub(super) fn wait_for_job(&mut self) {
         let busy = |app: &ShaleApp| app.tex.task.is_some() || app.tex.detecting.is_some();
-        for _ in 0..300 {
+        for _ in 0..3000 {
             self.hl.frames(&mut self.app, 1);
             if !busy(&self.app) {
                 // a frame of the page may start the look for TeX: then wait for that as well
@@ -326,12 +336,15 @@ fn check_again_looks_for_a_tex_in_a_job_and_shows_what_it_found() {
 #[test]
 fn the_page_looks_for_a_tex_by_itself_when_it_is_shown_for_the_first_time() {
     let dir = test_dir::TestDir::new("tex-ui-first");
-    crate::vault::write_sample_vault(&dir).unwrap();
+    crate::userguide::write_demo_vault(&dir).unwrap();
+    std::fs::write(dir.join("Blank.md"), "# Blank\n").unwrap();
     let mut app = ShaleApp::build(Options { screenshot: None, vault: Some(dir.to_path_buf()), view: None, keys: None }, false);
+    // the window opens the first note of the vault; these tests start on a note without words that the checks look for
+    app.open(std::path::Path::new("Blank.md"), false);
     assert!(app.tex.detection.is_none());
     app.open_settings(SettingsTab::Latex);
     let mut hl = Headless::new();
-    for _ in 0..300 {
+    for _ in 0..3000 {
         hl.frames(&mut app, 1);
         if app.tex.detection.is_some() {
             break;

@@ -484,7 +484,7 @@ mod tests {
     #[test]
     fn the_search_shortcut_always_focuses_and_selects_the_old_search() {
         let d = test_dir::TestDir::new("search-focus");
-        crate::vault::write_sample_vault(&d).unwrap();
+        crate::userguide::write_demo_vault(&d).unwrap();
         let mut app = ShaleApp::build(Options { screenshot: None, vault: Some(d.to_path_buf()), view: None, keys: None }, false);
         let ctx = egui::Context::default();
         let mut t = 0.0;

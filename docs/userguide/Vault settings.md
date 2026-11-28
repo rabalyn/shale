@@ -8,7 +8,7 @@ Shale keeps settings in two places:
 
 | Where | What | Travels with the vault? |
 |---|---|---|
-| `<vault>/.shale/settings.json` | people folder, bibliography file, git sync, what is published as a website ([[Publishing a vault]]) | yes (git sync commits it, [[Git sync]]) |
+| `<vault>/.shale/settings.json` | people folder, bibliography file, your own callout types ([[Callouts#Your own types]]), git sync, what is published as a website ([[Publishing a vault]]) | yes (git sync commits it, [[Git sync]]) |
 | `<vault>/.shale/state.json` | open tabs with their cursor, scroll and view and which are pinned, the folded blocks of your notes, the toolbar's colours, last import folder, recent tags, the last LaTeX export choices | yes, but it is only session state |
 | `~/.config/shale/config.toml` | the program itself: appearance, calendars, mail and Feeds accounts, keybindings, the list of known vaults with their names | no, this computer only |
 
@@ -90,7 +90,8 @@ in the background (a spinner says so, **Cancel** stops it, see [[Background work
 - characters Windows forbids, a trailing dot or space, a device name;
 - a name longer than 200 bytes, or a path longer than 240 characters (counted from the vault folder);
 - names that differ only in letter case in one folder (`Plan.md` and `plan.md`), which Windows and
-  macOS see as one.
+  macOS see as one, and names that differ only in how an accent is stored (`Café` typed on Linux and
+  `Café` copied from a Mac).
 
 **Rename** changes one, **Rename all…** all of them after a question. They are renamed like any rename
 ([[Notes and links]]): links in other notes are rewritten, and a name that is already taken gets
@@ -103,5 +104,22 @@ set up (or whose folder is not there), and by note the links that need a look: a
 found, a library that is missing or a path that leaves the library folder, and file links
 (`file://…`), which only work on this computer. Library links whose file is there are not listed.
 The files are looked up in the background, so a slow or unplugged disk does not stop the window.
+
+# Start at login
+
+**Start Shale when I log in** (Settings → Vault, off by default) makes the system start Shale when you log in, so
+your notes are open and the command line and the web clipper find a running Shale. It adds an entry your system
+reads at login: a file in `~/.config/autostart` on Linux, a LaunchAgent on macOS, the `Run` key of your user on
+Windows. The checkbox shows what the system has, so removing the entry by hand or in your desktop's settings turns it
+off here too. Shale opens the vault opened last (see **Reopen the last vault at start**). In Flatpak the setting is
+not available yet. `shale --instance start …` opens the window when none runs, for a command that wants one
+([[Command line]]).
+
+# AI tools
+
+**Let AI tools use Shale (MCP)** (Settings → Vault, off by default) lets an AI tool that runs the command `shale mcp`
+use Shale's commands as tools. While it is off, `shale mcp` ends with exit code 7. A tool that only reads runs at once;
+one that changes things (an export, publish, import, sync) asks you in the Shale window each time, and is refused when no
+window runs. The status bar shows "AI tool connected" while one is. See [[Command line]].
 
 #userguide #settings

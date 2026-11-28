@@ -1,7 +1,7 @@
 //! `shale export-site` (SITE-009, SITE-011…SITE-015): the command line, the dry run, the atomic
 //! write and the manifest. The program itself is run by `tests/export_site_cli.rs`.
 
-use super::cli::{export, parse, Args};
+use super::cli::{export, Args};
 use super::plan::{Content, OutFile};
 use super::test_support::{snapshot, Fixture};
 use super::write::{write, MANIFEST};
@@ -13,7 +13,7 @@ fn args(f: &Fixture, dry_run: bool) -> Args {
 
 fn run(a: &Args) -> (Result<(), String>, Vec<String>, String) {
     let (mut out, mut err) = (Vec::new(), Vec::new());
-    let r = export(a, &[], &mut out, &mut err);
+    let r = export(a, &[], false, &mut out, &mut err).map(|_| ());
     (r, String::from_utf8(out).unwrap().lines().map(String::from).collect(), String::from_utf8(err).unwrap())
 }
 
@@ -38,13 +38,21 @@ fn tree(dir: &Path) -> Vec<String> {
 // spec: SITE-012
 #[test]
 fn site_012_the_command_line_takes_exactly_a_vault_folder_an_output_folder_and_dry_run() {
-    assert_eq!(parse(strings(&["v", "o"])).unwrap(), Args { vault: "v".into(), out: "o".into(), dry_run: false });
-    assert!(parse(strings(&["--dry-run", "v", "o"])).unwrap().dry_run);
-    assert!(parse(strings(&["v", "o", "--dry-run"])).unwrap().dry_run);
-    assert!(parse(strings(&["v"])).unwrap_err().contains("needed"));
-    assert!(parse(strings(&["v", "o", "x"])).unwrap_err().contains("3 folder names"));
-    assert!(parse(strings(&["v", "o", "--publish"])).unwrap_err().contains("unknown option --publish"));
-    assert!(parse(Vec::new()).is_err());
+    use crate::cli::parse::{parse, Parsed};
+    let read = |a: &[&str]| parse(&strings(a));
+    let Parsed::Command(i) = read(&["export", "site", "o", "--vault", "v"]) else { panic!("a command") };
+    assert_eq!((i.command.id, i.arg(0), i.global.vault.as_deref(), i.global.dry_run), ("export.site", Some("o"), Some(Path::new("v")), false));
+    for order in [&["export", "site", "--dry-run", "o"][..], &["--dry-run", "export", "site", "o"], &["export", "site", "o", "--dry-run"]] {
+        let Parsed::Command(i) = read(order) else { panic!("{order:?}") };
+        assert!(i.global.dry_run, "{order:?}");
+    }
+    let usage = |a: &[&str]| match read(a) {
+        Parsed::Usage(u) => u.message,
+        other => panic!("{a:?}: {other:?}"),
+    };
+    assert!(usage(&["export", "site"]).contains("needs <out>"));
+    assert!(usage(&["export", "site", "o", "x"]).contains("takes 1 argument"));
+    assert!(usage(&["export", "site", "o", "--publish"]).contains("unknown option --publish"));
     // a folder that is not there, or an output folder inside the vault: the reason, and nothing is written
     let f = vault();
     let (r, _, _) = run(&Args { vault: f.root.join("nothing"), out: f.out(), dry_run: false });

@@ -156,6 +156,16 @@ fn cfg_072_ctrl_f_and_slash_focus_the_field_and_the_slash_is_not_typed() {
     assert_eq!(w.query(), "cur/");
 }
 
+// spec: CFG-090
+#[test]
+fn cfg_090_the_start_at_login_setting_is_found_by_its_words() {
+    let w = W::new("autostart", TALL);
+    for word in ["login", "autostart", "startup"] {
+        let hits = registry::search(word, &w.app.keymap);
+        assert!(hits.iter().any(|h| h.id == "vault.autostart"), "{word}: {hits:?}");
+    }
+}
+
 // spec: CFG-072
 #[test]
 fn cfg_072_the_arrow_keys_and_enter_choose_a_result_and_go_to_its_tab() {
@@ -455,4 +465,25 @@ fn cfg_071_every_anchor_a_page_draws_belongs_to_the_tab_of_its_row() {
         }
     }
     assert!(total > 100, "{total} anchors in all");
+}
+
+// spec: KEY-053
+#[test]
+fn key_053_the_filter_finds_a_row_by_the_shadowing_note() {
+    let mut w = W::new("shadow-note", TALL);
+    w.app.keymap = Keymap::for_os(false);
+    w.open(SettingsTab::Keybindings);
+    w.key(Key::F, Modifiers::COMMAND);
+    // the words of the dimmed line of note.replace
+    let keys = registry::bound_keys(&w.app.keymap, Action::NoteReplace);
+    assert!(registry::action_matches(Action::NoteReplace.def().label, &keys, &registry::terms("keeps it")), "{keys:?}");
+    w.type_text("keeps it");
+    assert!(w.painted("Find and replace in the note (opens the find bar with its replace row)"), "the row of the Editor action is kept by its note: {:?}", w.text_pos.iter().map(|t| &t.0).collect::<Vec<_>>());
+    assert!(!w.painted("Edit / reading view"));
+    w.key(Key::A, Modifiers::COMMAND);
+    w.type_text("does “find and replace");
+    assert!(w.painted("Keyboard one place to the left (pane, then left sidebar)"), "the Global row is kept by its note too");
+    // the search over all settings finds them as well (CFG-072)
+    let hits = registry::search("keeps it", &w.app.keymap);
+    assert!(hits.iter().any(|h| h.action == Some(Action::NoteReplace)));
 }

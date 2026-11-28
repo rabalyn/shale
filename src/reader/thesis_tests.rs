@@ -13,7 +13,7 @@ const BIB: &str = "@article{knuth1984, author = {Knuth, Donald E.}, title = {Lit
 /// A vault with a picture `a.png` in it.
 fn vault_with_picture(tag: &str) -> (Vault, test_dir::TestDir) {
     let d = test_dir::TestDir::new(&format!("reader-thesis-{tag}"));
-    crate::vault::write_sample_vault(&d).unwrap();
+    crate::userguide::write_demo_vault(&d).unwrap();
     image::RgbaImage::from_pixel(8, 8, image::Rgba([200, 0, 0, 255])).save(d.join("a.png")).unwrap();
     (Vault::open(&d).unwrap(), d)
 }
@@ -34,7 +34,7 @@ fn read_doc(v: &Vault, text: &str, view: Arc<View>) -> Vec<(String, Rect)> {
         let raw = RawInput { screen_rect: Some(Rect::from_min_size(Pos2::ZERO, egui::Vec2::new(700.0, 900.0))), time: Some(time), ..Default::default() };
         let mut out = ctx.run_ui(raw, |ui| {
             egui::ScrollArea::vertical().show(ui, |ui| {
-                show(ui, text, v, Path::new("Welcome.md"), &mut Caches { scenes: &mut scenes, media: &media }, (15.0, true), &Extras { thesis: Some(view.clone()), ..Default::default() });
+                show(ui, text, v, Path::new("Start here.md"), &mut Caches { scenes: &mut scenes, media: &media }, (15.0, true), &Extras { thesis: Some(view.clone()), ..Default::default() });
             });
         });
         out.textures_delta.clear();
@@ -139,7 +139,7 @@ fn edit_127_the_bibliography_comes_at_the_end_or_at_its_marker_and_a_book_chapte
     assert!(!is_painted(&painted, "shale: bibliography"), "the marker is not shown");
     assert_eq!(painted.iter().filter(|(t, _)| t == "References").count(), 1, "once");
     // a note of a book: the book's end is not this chapter's
-    let book = Arc::new(crate::thesis::Book { dir: "T".into(), top: "T/T.md".into(), notes: vec![("T/one.md".into(), true)] });
+    let book = Arc::new(crate::thesis::Book { dir: "T".into(), top: "T/T.md".into(), notes: vec![("T/one.md".into(), true)], counts: vec![] });
     let in_book = Arc::new(View::build(Some(book), &[end], 0, "", crate::thesis::view::test_effect(BIB), true));
     let painted = read_doc(&v, end, in_book);
     assert!(!is_painted(&painted, "References"), "{:?}", painted.iter().map(|(t, _)| t).collect::<Vec<_>>());
@@ -180,4 +180,42 @@ fn edit_127_a_note_without_a_document_is_drawn_as_it_always_was() {
     let text = "Mail ada@host.org and @todo [@a] {#fig:x}\n";
     let (_, plain) = super::tests::read(&v, text, &Extras::default(), vec![]);
     assert!(plain.iter().any(|(t, _)| t == text.trim_end()), "the text is as written: {plain:?}");
+}
+
+// spec: BOOK-025
+#[test]
+fn book_025_the_reading_view_numbers_a_chapters_headings_as_the_export_does_and_a_single_note_from_one() {
+    let two = "# Two\n\n## Setup\n";
+    let book = Arc::new(crate::thesis::Book { dir: "T".into(), top: "T/T.md".into(), notes: vec![("T/one.md".into(), true), ("T/two.md".into(), true)], counts: vec![Some("1".into()), Some("2.1".into())] });
+    let in_book = View::build(Some(book), &["# One\n", two], 1, "", crate::thesis::view::test_effect(BIB), false);
+    let numbers = Extras::numbers_in(two, true, &in_book);
+    assert_eq!((numbers.get(&0).map(String::as_str), numbers.get(&2).map(String::as_str)), (Some("2.1"), Some("2.1.1")), "{numbers:?}");
+    assert!(Extras::numbers_in(two, false, &in_book).is_empty(), "off: no numbers");
+    let alone = View::build(None, &[two], 0, two, crate::thesis::view::test_effect(BIB), false);
+    let own = Extras::numbers_in(two, true, &alone);
+    assert_eq!((own.get(&0).map(String::as_str), own.get(&2).map(String::as_str)), (Some("1"), Some("1.1")), "{own:?}");
+}
+
+// spec: EDIT-127
+#[test]
+fn edit_127_a_cell_with_an_escaped_pipe_gets_its_citations_and_references_like_any_cell_and_shows_the_pipe() {
+    let (v, _d) = vault_with_picture("cells-pipe");
+    let text = "| Who | Source |\n|---|---|\n| a \\| b | [@knuth1984, p. 3] \\| @lamport1994 |\n| `c \\| d` | @fig:plot \\| `x` |\n\n![[a.png|Results]]{#fig:plot}\n";
+    let painted = read_doc(&v, text, document(text, Some(BIB)));
+    let all: String = painted.iter().map(|(t, _)| t.as_str()).collect::<Vec<_>>().join("\n");
+    assert!(all.contains("(Knuth 1984, 3) | Lamport (1994)"), "the citations after and before an escaped pipe are formatted and the pipe is shown as one: {all}");
+    assert!(all.contains("Figure 1 | x") || all.contains("Figure 1 |"), "a reference next to an escaped pipe: {all}");
+    assert!(all.contains("a | b") && !all.contains("[@") && !all.contains("@fig"), "{all}");
+}
+
+// spec: EDIT-127
+#[test]
+fn edit_127_the_cells_of_a_table_draw_citations_and_references_and_hide_labels() {
+    let (v, _d) = vault_with_picture("cells");
+    let text = "See the table.\n\n| Who | Source |\n|---|---|\n| Knuth | [@knuth1984, p. 3] |\n| Both | @lamport1994 and @fig:plot, see [a](b) |\n\n![[a.png|Results]]{#fig:plot}\n";
+    let painted = read_doc(&v, text, document(text, Some(BIB)));
+    let all: String = painted.iter().map(|(t, _)| t.as_str()).collect::<Vec<_>>().join("\n");
+    assert!(all.contains("(Knuth 1984, 3)"), "a citation in a cell is formatted: {all}");
+    assert!(all.contains("Lamport (1994) and Figure 1"), "a citation and a reference in a cell: {all}");
+    assert!(!all.contains("[@") && !all.contains("@lamport") && !all.contains("@fig"), "no markup is left in the cells: {all}");
 }

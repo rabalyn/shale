@@ -5,6 +5,11 @@
 
 pub(crate) mod anchor;
 mod appearance;
+mod callouts;
+#[cfg(test)]
+mod callouts_ui_tests;
+#[cfg(test)]
+mod clip_browsers_ui_tests;
 mod data;
 mod editor;
 pub(crate) mod find;

@@ -40,6 +40,10 @@ pub struct BookExport {
     pub board: bool,
     /// The reading order, or why there is no book.
     pub plan: Result<Plan, String>,
+    /// the reading order with the books of their own printed as parts (BOOK-026), for the box that includes them
+    included: Result<Plan, String>,
+    /// the `.bib` file the book uses when it names none, and which: the only one of its folder (BOOK-027)
+    picked_bib: Option<PathBuf>,
     pub job: Option<Job>,
     /// what the export that has just ended said about fonts (PDF-037)
     warnings: Vec<String>,
@@ -56,6 +60,8 @@ impl BookExport {
             folder: folder.to_path_buf(),
             board: false,
             plan: book::plan(vault, folder),
+            included: book::plan_with(vault, folder, true),
+            picked_bib: crate::pdf::book::picked_bibliography(vault, folder),
             job: None,
             warnings: Vec::new(),
             busy: busy.clone(),
@@ -70,12 +76,19 @@ impl BookExport {
             folder: rel.to_path_buf(),
             board: true,
             plan: board::plan_of(vault, rel),
+            included: board::plan_of(vault, rel),
+            picked_bib: None,
             job: None,
             warnings: Vec::new(),
             busy: busy.clone(),
             #[cfg(test)]
             gate: None,
         }
+    }
+
+    /// Whether the folder has a book of its own in it (BOOK-026): the dialog then has the box that prints it as a part.
+    pub fn has_nested_books(&self) -> bool {
+        self.plan.as_ref().is_ok_and(|p| p.lines().iter().any(|l| l.book))
     }
 
     pub fn working(&self) -> bool {
@@ -146,9 +159,12 @@ impl BookExport {
     }
 
     /// The collapsible *Reading order* and the state of the export.
-    pub fn show(&mut self, ui: &mut Ui, rec: &mut dyn FnMut(&str, egui::Response) -> egui::Response) {
+    pub fn show(&mut self, ui: &mut Ui, include_books: bool, rec: &mut dyn FnMut(&str, egui::Response) -> egui::Response) {
         let muted = |t: &str| egui::RichText::new(t).size(12.0).color(theme::palette().muted);
-        match &self.plan {
+        if let Some(file) = &self.picked_bib {
+            rec("picked-bib", ui.label(muted(&format!("Bibliography: {} (the only .bib file of the folder)", file.display()))));
+        }
+        match if include_books { &self.included } else { &self.plan } {
             Err(e) => {
                 rec("no-book", crate::theme::problem(ui, e));
             }
@@ -159,6 +175,7 @@ impl BookExport {
                             let indent = l.depth as f32 * 14.0;
                             let text = match &l.number {
                                 Some(num) => format!("{num}  {}", l.title),
+                                None if l.book => format!("{}  (a book of its own, left out)", l.title),
                                 None => format!("{}  (left out: export: false)", l.title),
                             };
                             let mut rich = egui::RichText::new(text).size(12.5);

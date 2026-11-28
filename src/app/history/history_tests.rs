@@ -428,7 +428,7 @@ fn settings_text(t: &mut T) -> Vec<String> {
 // spec: SYNC-071
 #[test]
 fn the_settings_say_whether_old_versions_are_thinned() {
-    let thinned = "Older versions are thinned: all of today, one per hour for a month, one per day before that";
+    let thinned = "Older versions are thinned: all of today, one per hour for a month, one per day for six months, one per week for two years, one per month after that";
     let kept = "Versions in this vault's repository are kept as they are";
     assert_eq!(crate::app::history_ui::thinning_note(true), thinned);
     assert_eq!(crate::app::history_ui::thinning_note(false), kept);
@@ -636,6 +636,34 @@ fn an_import_that_rewrites_neighbours_is_one_snapshot_with_the_import_reason() {
     paths.sort();
     assert_eq!(paths.len(), 3, "{paths:?}");
     assert!(paths.iter().any(|p| p == "Mail/2026-11-16 A.md") && paths.iter().any(|p| p == "Mail/2026-11-18 C.md") && paths.iter().any(|p| p.contains("Middle")), "{paths:?}");
+}
+
+// spec: CLIP-012, IMP-072
+#[test]
+fn clip_012_the_clips_of_the_open_vault_are_known_to_it_at_once_and_are_one_import_snapshot() {
+    let mut t = setup("clip-register", false);
+    t.start();
+    assert_eq!(t.reasons(), [Some(Reason::Initial)]);
+    // the importer's task wrote two clips into the vault's folder; the window has not looked at the folder yet
+    let mut written = vec![];
+    for (i, title) in ["One", "Two"].iter().enumerate() {
+        let clip = match crate::clip::parse_message(format!(r#"{{"version":1,"scope":"page","url":"https://e.org/{i}","title":"{title}","html":"<p>text {i}</p>"}}"#).as_bytes()).unwrap() {
+            crate::clip::Message::Clip(c) => c,
+            other => panic!("{other:?}"),
+        };
+        written.push(crate::clip::import::write_clip(&t.vault, "Clips", &clip, 1_790_000_000 + i as i64).unwrap());
+    }
+    assert!(written.iter().all(|w| !t.app.vault.as_ref().unwrap().notes.contains_key(&w.note)), "not indexed yet");
+    // a clip that went to another vault is none of this window's business
+    let other = test_dir::TestDir::new("clip-register-other");
+    written.push(crate::clip::import::Written { root: other.to_path_buf(), note: PathBuf::from("Clips/x.md"), images: vec![] });
+    t.app.clip_register(&written);
+    assert!(written[..2].iter().all(|w| t.app.vault.as_ref().unwrap().notes.contains_key(&w.note)), "indexed at once");
+    t.settle();
+    assert_eq!(t.reasons(), [Some(Reason::Import), Some(Reason::Initial)], "one snapshot for the clips");
+    let paths = t.messages()[0].paths.clone();
+    assert_eq!(paths.len(), 2, "{paths:?}");
+    assert!(!paths.iter().any(|p| p.ends_with("x.md")));
 }
 
 // spec: JOB-025

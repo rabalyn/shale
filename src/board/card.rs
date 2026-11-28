@@ -43,7 +43,7 @@ fn status_of(text: &str) -> Option<String> {
 
 /// The earliest date of an open task of the note (BOARD-016, TASK-002).
 fn task_due(tasks: &[crate::markdown::Task]) -> Option<i64> {
-    tasks.iter().filter(|t| !t.done).filter_map(|t| t.due.as_deref().and_then(parse_ymd)).min()
+    tasks.iter().filter(|t| t.open()).filter_map(|t| t.due.as_deref().and_then(parse_ymd)).min()
 }
 
 impl Card {
@@ -51,7 +51,7 @@ impl Card {
     pub fn of(vault: &Vault, rel: &Path) -> Option<Card> {
         let file: &FileEntry = vault.file(rel)?;
         match file.kind {
-            FileKind::Other => None,
+            FileKind::Base | FileKind::Other => None,
             FileKind::Drawing => Some(Card {
                 rel: rel.to_path_buf(),
                 title: file.title(),

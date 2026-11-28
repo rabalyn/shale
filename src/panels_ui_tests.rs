@@ -38,7 +38,7 @@ pub(super) enum Show {
 }
 
 impl P {
-    /// The sample vault plus these files.
+    /// The user guide plus these files.
     pub(super) fn new(tag: &str, extra: &[(&str, &str)]) -> P {
         Self::build(tag, extra, true)
     }
@@ -51,7 +51,7 @@ impl P {
     pub(super) fn build(tag: &str, extra: &[(&str, &str)], sample: bool) -> P {
         let dir = test_dir::TestDir::new(&format!("panels-{tag}"));
         if sample {
-            crate::vault::write_sample_vault(&dir).unwrap();
+            crate::userguide::write_demo_vault(&dir).unwrap();
         }
         for (p, text) in extra {
             let f = dir.join(p);
@@ -59,6 +59,10 @@ impl P {
             std::fs::write(f, text).unwrap();
         }
         let mut app = ShaleApp::build(Options { screenshot: None, vault: Some(dir.to_path_buf()), view: None, keys: None }, false);
+        if sample {
+            // the window opens the first note of the vault; these tests start on the start note of the guide
+            app.open(Path::new("Start here.md"), false);
+        }
         app.vault.as_mut().unwrap().rescan();
         let ctx = egui::Context::default();
         ctx.enable_accesskit();
@@ -94,6 +98,7 @@ impl P {
         let raw = RawInput { screen_rect: Some(Rect::from_min_size(Pos2::ZERO, self.size)), time: Some(self.t), events, ..Default::default() };
         let app = &mut self.app;
         let mut out = self.ctx.run_ui(raw, |ui| {
+            crate::overlay::begin_frame(ui.ctx());
             egui::CentralPanel::default().show(ui, |ui| match show {
                 Show::Modals => app.modals(ui),
                 Show::Tasks => app.tasks_view(ui),
@@ -198,12 +203,12 @@ fn panel_quick_switcher_finds_opens_creates_and_closes() {
     let mut p = P::new("quick", &[]);
     p.app.modal = Some(Modal::QuickSwitch { query: String::new(), sel: 0 });
     p.look(Show::Modals);
-    p.type_text(Show::Modals, "idea");
+    p.type_text(Show::Modals, "notes lin");
     let shown = p.look(Show::Modals);
-    assert!(shown.iter().any(|(_, l, _)| l.starts_with("Ideas")), "the note is listed: {:?}", shown.iter().map(|x| &x.1).collect::<Vec<_>>());
-    assert!(shown.iter().any(|(_, l, _)| l.contains("Create “idea”")), "a name that is no note offers to create it");
+    assert!(shown.iter().any(|(_, l, _)| l.starts_with("Notes and links")), "the note is listed: {:?}", shown.iter().map(|x| &x.1).collect::<Vec<_>>());
+    assert!(shown.iter().any(|(_, l, _)| l.contains("Create “notes lin”")), "a name that is no note offers to create it");
     p.key(Show::Modals, Key::Enter);
-    assert_eq!(opened(&p.actions()), ["Ideas.md"], "Enter opens the best match");
+    assert_eq!(opened(&p.actions()), ["Notes and links.md"], "Enter opens the best match");
     assert!(p.app.modal.is_none());
     // the arrow keys move the choice and a click picks
     p.app.modal = Some(Modal::QuickSwitch { query: String::new(), sel: 0 });
@@ -211,9 +216,9 @@ fn panel_quick_switcher_finds_opens_creates_and_closes() {
     p.key(Show::Modals, Key::ArrowDown);
     let Some(Modal::QuickSwitch { sel, .. }) = &p.app.modal else { panic!("still open") };
     assert_eq!(*sel, 1);
-    p.type_text(Show::Modals, "Welcome");
-    p.click(Show::Modals, "Welcome");
-    assert_eq!(opened(&p.actions()), ["Welcome.md"]);
+    p.type_text(Show::Modals, "Start here");
+    p.click(Show::Modals, "Start here");
+    assert_eq!(opened(&p.actions()), ["Start here.md"]);
     assert!(p.app.modal.is_none());
     // a new name: Enter on the last entry follows it as a link (which creates the note)
     p.app.modal = Some(Modal::QuickSwitch { query: "Brand new".into(), sel: 0 });
@@ -231,22 +236,22 @@ fn panel_quick_switcher_finds_opens_creates_and_closes() {
 #[test]
 fn panel_rename_dialog_renames_shows_errors_and_cancels() {
     let mut p = P::new("rename", &[]);
-    p.app.modal = Some(Modal::Rename { rel: PathBuf::from("Ideas.md"), name: "Ideas".into(), error: None });
+    p.app.modal = Some(Modal::Rename { rel: PathBuf::from("Notes and links.md"), name: "Notes and links".into(), error: None });
     let shown = p.look(Show::Modals);
     assert!(shown.iter().any(|(_, l, _)| l.contains("Links in other notes will be updated")), "the hint shows with the setting on");
     // a name that is taken: the dialog stays and says why
     p.select_all(Show::Modals);
-    p.type_text(Show::Modals, "Welcome");
+    p.type_text(Show::Modals, "Start here");
     p.click(Show::Modals, "Rename");
     let Some(Modal::Rename { error, .. }) = &p.app.modal else { panic!("the dialog stays open") };
     assert!(error.is_some(), "an error is shown");
-    assert!(p.dir.join("Ideas.md").exists());
+    assert!(p.dir.join("Notes and links.md").exists());
     // a free name: Enter renames and closes
     p.select_all(Show::Modals);
     p.type_text(Show::Modals, "Thoughts");
     p.key(Show::Modals, Key::Enter);
     assert!(p.app.modal.is_none());
-    assert!(p.dir.join("Thoughts.md").exists() && !p.dir.join("Ideas.md").exists());
+    assert!(p.dir.join("Thoughts.md").exists() && !p.dir.join("Notes and links.md").exists());
     // Cancel changes nothing
     p.app.modal = Some(Modal::Rename { rel: PathBuf::from("Thoughts.md"), name: "Other".into(), error: None });
     p.click(Show::Modals, "Cancel");
@@ -297,20 +302,20 @@ fn panel_new_folder_dialog_creates_opens_the_path_and_refuses_nothing_silently()
 #[test]
 fn panel_trash_dialog_moves_to_trash_or_cancels() {
     let mut p = P::new("trash", &[]);
-    p.app.modal = Some(Modal::ConfirmTrash { rel: PathBuf::from("Ideas.md") });
+    p.app.modal = Some(Modal::ConfirmTrash { rel: PathBuf::from("Notes and links.md") });
     let shown = p.look(Show::Modals);
-    assert!(shown.iter().any(|(_, l, _)| l.contains("“Ideas.md” will be moved to the .trash folder")));
+    assert!(shown.iter().any(|(_, l, _)| l.contains("“Notes and links.md” will be moved to the .trash folder")));
     p.click(Show::Modals, "Cancel");
-    assert!(p.app.modal.is_none() && p.dir.join("Ideas.md").exists());
-    p.app.modal = Some(Modal::ConfirmTrash { rel: PathBuf::from("Ideas.md") });
+    assert!(p.app.modal.is_none() && p.dir.join("Notes and links.md").exists());
+    p.app.modal = Some(Modal::ConfirmTrash { rel: PathBuf::from("Notes and links.md") });
     p.click(Show::Modals, "Move to trash");
     assert!(p.app.modal.is_none());
-    assert!(!p.dir.join("Ideas.md").exists() && p.dir.join(".trash").is_dir(), "the note is in the vault's trash folder");
+    assert!(!p.dir.join("Notes and links.md").exists() && p.dir.join(".trash").is_dir(), "the note is in the vault's trash folder");
     // Esc closes the question as well
-    p.app.modal = Some(Modal::ConfirmTrash { rel: PathBuf::from("Welcome.md") });
+    p.app.modal = Some(Modal::ConfirmTrash { rel: PathBuf::from("Start here.md") });
     p.look(Show::Modals);
     p.key(Show::Modals, Key::Escape);
-    assert!(p.app.modal.is_none() && p.dir.join("Welcome.md").exists());
+    assert!(p.app.modal.is_none() && p.dir.join("Start here.md").exists());
 }
 
 // spec: EDIT-037, CFG-020
@@ -340,13 +345,15 @@ fn cfg_042_number_headings_is_a_setting_of_the_editor_tab_and_on_by_default() {
     assert!(p.app.cfg.numbered_headings);
 }
 
-// spec: CFG-051
+// spec: CFG-051, CFG-088
 #[test]
 fn cfg_051_the_appearance_tab_chooses_how_properties_show_in_the_editor_and_the_reading_view() {
     use crate::config::PropertiesView;
     let mut p = P::new("properties-setting", &[]);
     p.app.open_settings(SettingsTab::Appearance);
     assert!(p.shows(Show::Modals, "Properties in the editor") && p.shows(Show::Modals, "Properties in the reading view"));
+    assert!(p.shows(Show::Modals, "Longest properties card"), "the line limit of the card (CFG-088)");
+    assert_eq!(p.app.cfg.properties_card_lines, crate::config::DEFAULT_CARD_LINES);
     assert_eq!((p.app.cfg.properties_in_editor, p.app.cfg.properties_in_reader), (PropertiesView::Folded, PropertiesView::Card), "defaults");
     p.click(Show::Modals, "Card");
     p.click(Show::Modals, "Raw (all lines)");
@@ -445,7 +452,7 @@ fn edit_038_the_lift_dialog_pastes_lifted_or_as_it_is_and_esc_pastes_as_it_is() 
     assert!(p.app.modal.is_none());
     assert_eq!(pasted(p.actions()), deep);
     // the answer is handed to the editor of the open note, which pastes it at the cursor
-    p.app.open(Path::new("Welcome.md"), false);
+    p.app.open(Path::new("Start here.md"), false);
     p.app.actions.push(Action::PasteText("# A\n".into()));
     p.app.process_actions();
     assert_eq!(p.app.tabbar.tabs[p.app.tabbar.active].editor.pending_paste.as_deref(), Some("# A\n"));
@@ -870,7 +877,8 @@ fn set_002_settings_open_on_a_short_page() {
     let height = rect("Type [[p followed").bottom() - rect("Vault folder").top();
     // 200 points before the raster of NAV-042 (more room between the lines and the items)
     // (plus one line for each of the two boxes of the start screen and the file dialog, #686, #690)
-    assert!(height < 280.0, "the first page is {height} points high");
+    // (and one for the start-at-login box, #754, and one for the MCP box, #662)
+    assert!(height < 330.0, "the first page is {height} points high");
     p.app.open_settings(SettingsTab::Editor);
     let shown = p.look(Show::Modals);
     let rect = |l: &str| shown.iter().find(|(_, t, _)| t.starts_with(l)).map(|x| x.2).unwrap_or_else(|| panic!("no {l:?}"));
@@ -945,6 +953,19 @@ fn panel_task_list_filters_ticks_and_opens() {
     let r = p.painted_rect("nested step");
     p.click_rect(Show::Tasks, r, PointerButton::Primary);
     assert!(p.actions().iter().any(|a| matches!(a, Action::GotoLine { rel, line } if rel == Path::new("Plan.md") && *line == 5)));
+}
+
+// spec: TASK-007
+#[test]
+fn task_007_the_panel_lists_a_cancelled_task_with_the_done_ones_and_marks_one_in_progress() {
+    let text = "- [-] dropped plan\n- [/] half written\n- [?] ask Ann\n- [x] book the room\n- [!] stamped ✅ 2026-11-26\n";
+    let mut p = P::with_files("tasks-states", &[("Plan.md", text)]);
+    assert!(p.shows(Show::Tasks, "2 open · 3 done"), "a cancelled task and a stamped one are done, the rest open");
+    assert!(p.shows(Show::Tasks, "half written") && p.shows(Show::Tasks, "ask Ann"), "in progress and a custom mark are open");
+    assert!(p.shows(Show::Tasks, "◐"), "a task in progress has a marker");
+    assert!(!p.shows(Show::Tasks, "dropped plan") && !p.shows(Show::Tasks, "stamped"), "cancelled and stamped tasks are with the done ones");
+    p.click(Show::Tasks, "Show done");
+    assert!(p.shows(Show::Tasks, "dropped plan") && p.shows(Show::Tasks, "stamped") && p.shows(Show::Tasks, "book the room"));
 }
 
 // spec: PERF-001
@@ -1067,9 +1088,9 @@ fn panel_file_tree_opens_folds_and_offers_menus() {
     p.click_rect(Show::Files, r, PointerButton::Primary);
     assert!(!p.app.tree.expanded.contains(Path::new("Box")));
     // a click on a note opens it
-    let r = p.row("Ideas");
+    let r = p.row("Notes and links");
     p.click_rect(Show::Files, r, PointerButton::Primary);
-    assert_eq!(opened(&p.actions()), ["Ideas.md"]);
+    assert_eq!(opened(&p.actions()), ["Notes and links.md"]);
     // the buttons above the tree
     for (tip, what) in [("New note", 0), ("New folder", 1), ("New drawing", 2)] {
         let r = p.find(Show::Files, None, tip);
@@ -1090,21 +1111,21 @@ fn panel_file_tree_opens_folds_and_offers_menus() {
     p.click_rect(Show::Files, r, PointerButton::Primary);
     assert!(p.app.tree.expanded.is_empty());
     // the menu of a note
-    let r = p.row("Ideas");
+    let r = p.row("Notes and links");
     p.click_rect(Show::Files, r, PointerButton::Secondary);
     p.actions();
     p.click(Show::Files, "Open in new tab");
-    assert!(matches!(p.actions().as_slice(), [Action::Open { rel, new_tab: true }] if rel == Path::new("Ideas.md")));
+    assert!(matches!(p.actions().as_slice(), [Action::Open { rel, new_tab: true }] if rel == Path::new("Notes and links.md")));
     for (item, want) in [("Export to PDF…", 0), ("Rename…", 1), ("Move to trash", 2)] {
-        let r = p.row("Ideas");
+        let r = p.row("Notes and links");
         p.click_rect(Show::Files, r, PointerButton::Secondary);
         p.actions();
         p.click(Show::Files, item);
         let a = p.actions();
         let ok = match want {
-            0 => matches!(a.as_slice(), [Action::Export(r)] if r == Path::new("Ideas.md")),
-            1 => matches!(a.as_slice(), [Action::Rename(r)] if r == Path::new("Ideas.md")),
-            _ => matches!(a.as_slice(), [Action::Trash(r)] if r == Path::new("Ideas.md")),
+            0 => matches!(a.as_slice(), [Action::Export(r)] if r == Path::new("Notes and links.md")),
+            1 => matches!(a.as_slice(), [Action::Rename(r)] if r == Path::new("Notes and links.md")),
+            _ => matches!(a.as_slice(), [Action::Trash(r)] if r == Path::new("Notes and links.md")),
         };
         assert!(ok, "{item}: {} actions", a.len());
     }
@@ -1477,9 +1498,9 @@ fn media_019_the_question_for_pasted_files_copies_links_or_cancels_and_the_answe
     assert!(p.app.modal.is_none() && p.actions().is_empty(), "Cancel");
     // the editor's question becomes the app's action; the answer is handed to the editor of the open note
     let mut asked = vec![];
-    crate::app::handle_editor_action(&mut asked, crate::editor::EditorAction::AskOutsideFiles(one.clone()), Path::new("Welcome.md"));
+    crate::app::handle_editor_action(&mut asked, crate::editor::EditorAction::AskOutsideFiles(one.clone()), Path::new("Start here.md"));
     assert!(matches!(asked.as_slice(), [Action::AskOutsideFiles(t)] if *t == one));
-    p.app.open(Path::new("Welcome.md"), false);
+    p.app.open(Path::new("Start here.md"), false);
     p.app.actions.push(Action::PasteFiles(one.clone(), Choice::Link));
     p.app.process_actions();
     assert_eq!(p.app.tabbar.tabs[p.app.tabbar.active].editor.pending_files, Some((one, Choice::Link)));
@@ -1488,10 +1509,10 @@ fn media_019_the_question_for_pasted_files_copies_links_or_cancels_and_the_answe
 // spec: VAULT-050
 #[test]
 fn vault_050_open_in_file_browser_is_in_the_menu_of_a_folder_a_note_another_file_and_the_empty_space_and_shows_the_item() {
-    let mut p = P::with_files("reveal", &[("Box/Inner.md", "inner\n"), ("Ideas.md", "x\n"), ("scan.pdf", "%PDF-1.4\n")]);
+    let mut p = P::with_files("reveal", &[("Box/Inner.md", "inner\n"), ("Notes and links.md", "x\n"), ("scan.pdf", "%PDF-1.4\n")]);
     let shown = crate::opener::RevealRecorder::install();
     let root = std::fs::canonicalize(&p.dir).unwrap();
-    for (name, rel) in [("Box", "Box"), ("Ideas", "Ideas.md"), ("scan", "scan.pdf")] {
+    for (name, rel) in [("Box", "Box"), ("Notes and links", "Notes and links.md"), ("scan", "scan.pdf")] {
         let r = p.row(name);
         p.click_rect(Show::Files, r, PointerButton::Secondary);
         p.actions();
@@ -1511,14 +1532,14 @@ fn vault_050_open_in_file_browser_is_in_the_menu_of_a_folder_a_note_another_file
     p.app.actions = a;
     p.app.process_actions();
     // a folder is opened, a file is shown selected in its folder
-    assert_eq!(shown.shown(), [(root.join("Box"), false), (root.join("Ideas.md"), true), (root.join("scan.pdf"), true), (root, false)]);
+    assert_eq!(shown.shown(), [(root.join("Box"), false), (root.join("Notes and links.md"), true), (root.join("scan.pdf"), true), (root, false)]);
     assert!(p.app.toasts.is_empty(), "{:?}", p.app.toasts);
 }
 
 // spec: VAULT-050
 #[test]
 fn vault_050_a_refusal_is_a_toast_and_nothing_is_shown() {
-    let mut p = P::with_files("reveal-refused", &[("Ideas.md", "x\n")]);
+    let mut p = P::with_files("reveal-refused", &[("Notes and links.md", "x\n")]);
     let shown = crate::opener::RevealRecorder::install();
     p.app.actions.push(Action::RevealInFileBrowser(PathBuf::from("Gone.md")));
     p.app.actions.push(Action::RevealInFileBrowser(PathBuf::from("..")));
@@ -1531,9 +1552,9 @@ fn vault_050_a_refusal_is_a_toast_and_nothing_is_shown() {
 // spec: VAULT-050
 #[test]
 fn vault_050_a_file_manager_that_cannot_be_started_ends_in_a_toast_without_blocking() {
-    let mut p = P::with_files("reveal-fails", &[("Ideas.md", "x\n")]);
+    let mut p = P::with_files("reveal-fails", &[("Notes and links.md", "x\n")]);
     let shown = crate::opener::RevealRecorder::failing();
-    p.app.actions.push(Action::RevealInFileBrowser(PathBuf::from("Ideas.md")));
+    p.app.actions.push(Action::RevealInFileBrowser(PathBuf::from("Notes and links.md")));
     p.app.process_actions();
     assert_eq!(shown.shown().len(), 1);
     let until = std::time::Instant::now() + std::time::Duration::from_secs(10);

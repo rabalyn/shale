@@ -30,7 +30,7 @@ pub enum Menu {
 }
 
 /// The buttons that run a command, with their Alt keys (KEY-015).
-pub const BUTTON_KEYS: [(Action, Cmd); 17] = [
+pub const BUTTON_KEYS: [(Action, Cmd); 18] = [
     (Action::NoteBold, Cmd::Bold),
     (Action::NoteItalic, Cmd::Italic),
     (Action::NoteStrike, Cmd::Strike),
@@ -47,6 +47,7 @@ pub const BUTTON_KEYS: [(Action, Cmd); 17] = [
     (Action::NoteWikiLink, Cmd::WikiLink),
     (Action::NoteWebLink, Cmd::WebLink),
     (Action::NoteEmbed, Cmd::Embed),
+    (Action::NoteCarousel, Cmd::Carousel),
     (Action::NoteClear, Cmd::Clear),
 ];
 
@@ -214,6 +215,11 @@ fn draw_rule(p: &egui::Painter, r: Rect, c: Color32, s: f32) {
 }
 
 /// A sheet with a dashed line through it: the page break.
+/// The carousel button: the icon of the carousel callout (EDIT-161).
+fn draw_carousel(p: &egui::Painter, r: Rect, c: Color32, s: f32) {
+    crate::callout::icons::paint(p, Rect::from_center_size(r.center(), Vec2::splat(16.0 * s)), crate::callout::Kind::Carousel, c);
+}
+
 fn draw_page_break(p: &egui::Painter, r: Rect, c: Color32, s: f32) {
     let b = Rect::from_center_size(r.center(), Vec2::new(11.0, 14.0) * s);
     p.rect_stroke(b, s, Stroke::new(1.2 * s, c), egui::StrokeKind::Inside);
@@ -356,6 +362,7 @@ impl FormatBar {
                 cmds.push(text_cmd(ui, bar, false, Cmd::WikiLink, "[[ ]]", mono, "Link to a note: [[Note]]"));
                 cmds.push(text_cmd(ui, bar, false, Cmd::WebLink, "[ ]( )", mono, "Web link: [text](https://…)"));
                 cmds.push(text_cmd(ui, bar, false, Cmd::Embed, "![[ ]]", mono, "Embed a file or picture: opens the file picker (![[file]])"));
+                cmds.push(draw_cmd(ui, bar, false, Cmd::Carousel, "Image carousel: a callout that shows its pictures one by one (> [!carousel])", draw_carousel));
                 separator(ui, sc);
                 cmds.push(draw_cmd(ui, bar, false, Cmd::Clear, "Clear formatting", draw_clear));
                 out = cmds.into_iter().flatten().next();

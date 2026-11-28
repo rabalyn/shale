@@ -35,6 +35,8 @@ pub struct Server {
     pub scheme: String,
     /// `host` or `host:port`, lower case.
     pub host: String,
+    /// The port of the SSH address the person typed (`ssh://git@host:2222/…`); none: 22 (SYNC-085).
+    pub ssh_port: Option<u16>,
 }
 
 impl Server {
@@ -94,10 +96,14 @@ impl Server {
         format!("{}://{user}@{}/{owner}/{repo}.git", self.scheme, self.host)
     }
 
-    /// `git@host:owner/repo.git`, the SSH address (the host without a port).
+    /// `git@host:owner/repo.git`, the SSH address (the host without the web port); with an SSH port of
+    /// another number than 22 `ssh://git@host:port/owner/repo.git`, which keeps the port.
     pub fn ssh_remote(&self, owner: &str, repo: &str) -> String {
         let host = self.host.split(':').next().unwrap_or(&self.host);
-        format!("git@{host}:{owner}/{repo}.git")
+        match self.ssh_port.filter(|p| *p != 22) {
+            Some(port) => format!("ssh://git@{host}:{port}/{owner}/{repo}.git"),
+            None => format!("git@{host}:{owner}/{repo}.git"),
+        }
     }
 }
 
@@ -136,18 +142,27 @@ pub fn parse(text: &str, hint: Kind) -> Result<Parsed, String> {
         return Err("Enter the address of the server".into());
     }
     // git@host:owner/repo.git and ssh://git@host/owner/repo.git
-    let ssh_rest = text.strip_prefix("ssh://").map(|r| r.split_once('@').map_or(r, |(_, h)| h).replacen('/', ":", 1)).or_else(|| {
-        let (user_host, path) = text.split_once(':')?;
-        (!text.contains("://") && user_host.contains('@')).then(|| format!("{}:{path}", user_host.split_once('@').map_or(user_host, |(_, h)| h)))
-    });
-    if let Some(rest) = ssh_rest {
-        let (host, path) = rest.split_once(':').unwrap_or((rest.as_str(), ""));
+    // `(host, port, path)`: the form with `ssh://` can have a port after the host
+    let ssh_rest: Option<(String, Option<u16>, String)> = if let Some(r) = text.strip_prefix("ssh://") {
+        let (authority, path) = r.split_once('/').unwrap_or((r, ""));
+        let hostport = authority.split_once('@').map_or(authority, |(_, h)| h);
+        match hostport.split_once(':') {
+            Some((h, p)) => match p.parse::<u16>() {
+                Ok(p) => Some((h.to_string(), Some(p), path.to_string())),
+                Err(_) => return Err("That does not look like an SSH address (the port after the host must be a number)".into()),
+            },
+            None => Some((hostport.to_string(), None, path.to_string())),
+        }
+    } else {
+        text.split_once(':').filter(|(user_host, _)| !text.contains("://") && user_host.contains('@')).map(|(user_host, path)| (user_host.split_once('@').map_or(user_host, |(_, h)| h).to_string(), None, path.to_string()))
+    };
+    if let Some((host, ssh_port, path)) = ssh_rest {
         let host = host.to_ascii_lowercase();
         if host.is_empty() || !host.chars().all(|c| c.is_ascii_alphanumeric() || c == '.' || c == '-') {
             return Err("That does not look like an SSH address (git@host:owner/repo.git)".into());
         }
-        let server = Server { kind: kind_of(&host, hint), scheme: "https".into(), host };
-        return Ok(Parsed { server, repo: repo_of(path), ssh: true });
+        let server = Server { kind: kind_of(&host, hint), scheme: "https".into(), host, ssh_port };
+        return Ok(Parsed { server, repo: repo_of(&path), ssh: true });
     }
     let url = if text.contains("://") { text.to_string() } else { format!("https://{text}") };
     let (scheme, rest) = url.split_once("://").unwrap_or(("https", &url));
@@ -167,6 +182,6 @@ pub fn parse(text: &str, hint: Kind) -> Result<Parsed, String> {
     };
     let host = format!("{}{port}", origin.host);
     let bare = origin.host.clone();
-    let server = Server { kind: kind_of(&bare, hint), scheme: origin.scheme, host };
+    let server = Server { kind: kind_of(&bare, hint), scheme: origin.scheme, host, ssh_port: None };
     Ok(Parsed { server, repo: repo_of(path.split(['?', '#']).next().unwrap_or("")), ssh: false })
 }

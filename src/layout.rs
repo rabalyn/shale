@@ -53,6 +53,8 @@ pub enum Icon {
     Unlinked,
     /// the vault switcher (VAULT-030)
     Vault,
+    /// the icon of a callout type (EDIT-161)
+    Callout(crate::callout::Kind),
 }
 
 pub fn paint_icon(p: &egui::Painter, r: Rect, icon: Icon, c: Color32) {
@@ -60,6 +62,7 @@ pub fn paint_icon(p: &egui::Painter, r: Rect, icon: Icon, c: Color32) {
     let cx = r.center();
     let w = r.width();
     match icon {
+        Icon::Callout(kind) => crate::callout::icons::paint(p, r, kind, c),
         Icon::Files => {
             let b = Rect::from_center_size(cx + Vec2::new(0.0, 1.0), Vec2::new(w * 0.8, w * 0.6));
             p.add(Shape::closed_line(vec![b.left_top(), b.left_top() + Vec2::new(w * 0.28, 0.0), b.left_top() + Vec2::new(w * 0.36, w * 0.1), b.right_top() + Vec2::new(0.0, w * 0.1), b.right_bottom(), b.left_bottom()], s));
@@ -700,7 +703,7 @@ impl ShaleApp {
             View::SettingsFile => "Settings file".into(),
             View::Social(f) => self.social_title(f.as_ref()),
             View::Chat(c) => self.chat_title(c.as_ref()),
-            View::Note(p) | View::Drawing(p) => self.vault.as_ref().and_then(|v| v.file(p).map(|f| f.title())).unwrap_or_else(|| rel_to_string(p)),
+            View::Note(p) | View::Drawing(p) | View::Base(p) => self.vault.as_ref().and_then(|v| v.file(p).map(|f| f.title())).unwrap_or_else(|| rel_to_string(p)),
         }
     }
 
@@ -851,7 +854,7 @@ impl ShaleApp {
             }
             ui.add_space(6.0);
             let crumbs = match &view {
-                View::Note(p) | View::Drawing(p) => {
+                View::Note(p) | View::Drawing(p) | View::Base(p) => {
                     let s = rel_to_string(p);
                     let s = s.trim_end_matches(".md").to_string();
                     s.replace('/', "  /  ")
@@ -998,6 +1001,7 @@ impl ShaleApp {
                     _ => self.actions.push(Action::Open { rel, new_tab: false }),
                 }
             }
+            View::Base(rel) => self.base_view(ui, rel),
             View::Tasks => self.tasks_view(ui),
             View::Boards => self.boards_view(ui),
             View::Keymap => self.keymap_view_tab(ui),
@@ -1109,6 +1113,22 @@ impl ShaleApp {
                 }
             }
         }
+        // the find bar, between the toolbars and the text (EDIT-135); over the reading view it says what the reader is to search for (EDIT-138)
+        let mut reader_search = None;
+        if self.notes.get(&rel).is_some_and(|d| d.unreadable.is_none()) {
+            let keys = crate::find_bar::Keys {
+                find: self.keymap.display(crate::keys::Action::NoteFind),
+                replace: self.keymap.display(crate::keys::Action::NoteReplace),
+                next: self.keymap.display(crate::keys::Action::NoteFindNext),
+                prev: self.keymap.display(crate::keys::Action::NoteFindPrev),
+            };
+            let keys_on = !self.shortcuts_blocked();
+            if self.tabbar.tabs[active].reading {
+                reader_search = self.tabbar.tabs[active].editor.reader_find_bar(ui, &keys, keys_on);
+            } else if let Some(doc) = self.notes.get(&rel) {
+                self.tabbar.tabs[active].editor.find_bar(ui, &doc.text, &keys, keys_on, doc.reloads);
+            }
+        }
         // the bar for headings that skip levels, in both views (EDIT-115)
         if let Some(doc) = self.notes.get_mut(&rel).filter(|d| d.unreadable.is_none()) {
             ui.add_space(2.0);
@@ -1170,14 +1190,21 @@ impl ShaleApp {
                     if reading {
                         let text = doc.text.clone();
                         let extras = reader::Extras {
-                            numbers: reader::Extras::numbers_of(&text, self.cfg.numbered_headings),
+                            numbers: reader::Extras::numbers_in(&text, self.cfg.numbered_headings, &thesis),
                             scroll_to: tab.reader_line.take(),
                             properties: self.cfg.properties_in_reader,
+                            card_lines: self.cfg.properties_card_lines,
                             folds: Some(std::cell::RefCell::new(crate::fold_ui::ReaderFolds { ui: &mut tab.editor.fold, props: self.cfg.properties_in_editor })),
                             thesis: Some(thesis.clone()),
                             formula_menu: true,
+                            ..Default::default()
                         };
+                        let pass = reader_search.take().map(|(query, current, scroll)| crate::reader_find::ReaderFind::begin(ui.ctx(), query, current, scroll));
                         let shown = crate::fonts::with_area(ui, &fonts.rendered, |ui| reader::show(ui, &text, vault, &rel, &mut reader::Caches { scenes: &mut self.scenes, media: &self.media }, (base, dark), &extras));
+                        drop(extras);
+                        if let Some(pass) = pass {
+                            tab.editor.reader_found(ui.ctx(), pass.end(ui.ctx()));
+                        }
                         if let Some(a) = shown {
                             handle_reader_action(&mut self.actions, a, &rel);
                         }
@@ -1257,6 +1284,9 @@ impl ShaleApp {
             }
             if let Some(t) = self.mail.status(&self.cfg) {
                 ui.label(small(t));
+            }
+            if self.remote.mcp_clients() > 0 {
+                ui.label(egui::RichText::new("● AI tool connected").size(11.5).color(theme::palette().accent)).on_hover_text("An AI tool uses Shale through `shale mcp`. Tools that change things ask you first (Settings → Vault).");
             }
             if self.cfg.input_log {
                 ui.label(egui::RichText::new("● recording keys").size(11.5).color(theme::palette().link_missing)).on_hover_text(crate::config::input_log_path().to_string_lossy());

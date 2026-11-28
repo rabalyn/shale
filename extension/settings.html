@@ -1,0 +1,98 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Shale Web Clipper settings</title>
+  <link rel="stylesheet" href="settings.css">
+</head>
+<body>
+  <main>
+    <h1>Shale Web Clipper</h1>
+    <p id="status" role="status" aria-live="polite">Checking for Shale…</p>
+    <p><button id="recheck" type="button">Check again</button></p>
+
+    <section id="what">
+      <h2>What this extension does</h2>
+      <p>It saves the page you are looking at, or only your selection, as a Markdown note in your Shale vault.
+        It does nothing until you click: the toolbar button or the context menu entry gives it that one page, and
+        it reads the page only for that one save.</p>
+      <ul>
+        <li><strong>What is read.</strong> The visible text and structure of the page (headings, paragraphs, links,
+          lists, tables, code, quotes and images), its address and its title. Form fields, what you typed in them,
+          scripts and hidden text are never read.</li>
+        <li><strong>What is sent.</strong> That content goes to the Shale program on this computer through
+          the browser's native messaging, and nowhere else. The extension has no server and sends nothing over the network.</li>
+        <li><strong>Where it goes.</strong> Shale writes the note and its pictures into the vault and the
+          folder shown below. The extension only hands the clip over; Shale decides what is kept.</li>
+      </ul>
+    </section>
+
+    <section id="target-section">
+      <h2>Where clips go</h2>
+      <p>Shale owns this setting. The extension shows what Shale last said and asks Shale to change it;
+        Shale applies the change the next time it runs.</p>
+      <p id="target">Not connected yet. No vault is chosen.</p>
+      <p id="requested" hidden></p>
+      <div class="row">
+        <label for="vault">Vault</label>
+        <select id="vault" disabled></select>
+      </div>
+      <div class="row">
+        <label for="folder">Folder in the vault</label>
+        <input id="folder" type="text" maxlength="1024" disabled placeholder="empty: the folder Shale uses by default">
+      </div>
+      <p><button id="apply" type="button" disabled>Ask Shale to use this</button></p>
+      <p id="target-message" role="status" aria-live="polite"></p>
+    </section>
+
+    <section id="images">
+      <h2>Images</h2>
+      <p>This choice stays in the browser and is never sent to Shale.</p>
+      <div class="mode">
+        <label><input type="radio" name="mode" id="mode-readable" value="readable"> <strong>Readable images only</strong></label>
+        <p>Pictures the extension can read without any extra permission are saved into your vault (the
+          page's own pictures, pictures the other site allows and pictures embedded in the page). Every other picture stays a link to
+          where it is on the web, so the note shows it only while you are online and the picture is still there.</p>
+        <pre id="example-readable">![Quarterly chart](https://cdn.example.org/chart.png)</pre>
+      </div>
+      <div class="mode">
+        <label><input type="radio" name="mode" id="mode-all" value="all"> <strong>All images</strong></label>
+        <p>The extension also fetches the pictures of the page that did load, with your cookies, so pictures
+          behind a login or on another site are saved as well. This needs the browser's permission to access all
+          websites; the browser asks when you choose it, and if you say no, the mode stays on readable images only. You can take the permission
+          back in the browser at any time; then saves use readable images only again.</p>
+        <pre id="example-all">![Quarterly chart](z_media/2026/11/9f2c1e….png)</pre>
+      </div>
+      <p id="mode-message" role="status" aria-live="polite"></p>
+    </section>
+
+    <section id="affects">
+      <h2>What affects the result</h2>
+      <ul>
+        <li><strong>Login state.</strong> You save what your browser shows, so a page behind a login is saved as you see it.
+          Pictures behind a login need the "All images" mode.</li>
+        <li><strong>Lazy-loaded images.</strong> A picture that has not loaded yet (it is further down the page and the
+          page waits until you scroll) is not saved. Scroll through the page first.</li>
+        <li><strong>Other sites' content.</strong> Content from another site (a picture without permission to be read) stays a link in
+          the readable mode.</li>
+        <li><strong>A selection</strong> saves only what is selected, and the page's own address.</li>
+      </ul>
+    </section>
+
+    <section id="limits">
+      <h2>Known limits</h2>
+      <ul>
+        <li>Frames from another site (iframes), canvas drawings and closed shadow roots are not saved.</li>
+        <li>Browsers installed as Flatpak cannot reach Shale's integration. Firefox as a Snap works through
+          the desktop portal; other Snap browsers are not tested.</li>
+        <li>Form fields are never saved, but a keypad that shows its digits as ordinary text on the page
+          is saved like any other visible text.</li>
+        <li>Chromium-based browsers hide the context menu entries for a selection while nothing is selected;
+          Firefox shows them greyed.</li>
+      </ul>
+    </section>
+  </main>
+  <script src="settings.js"></script>
+</body>
+</html>

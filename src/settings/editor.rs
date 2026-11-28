@@ -19,6 +19,11 @@ impl ShaleApp {
             }
         });
         changed |= anchor(ui, "editor.line_numbers", |ui| crate::clickable::pointer(ui.checkbox(&mut self.cfg.line_numbers, "Show line numbers in the editor")).changed());
+        changed |= anchor(ui, "editor.web_images", |ui| {
+            crate::clickable::pointer(ui.checkbox(&mut self.cfg.web_images, "Load images from the web"))
+                .on_hover_text("Off: an image written ![](https://…) shows a box with the address it comes from, and a click loads that one image. On: every such image loads when it is shown, which tells its server that you read the note. The pictures are kept in their own cache (Data usage, Pictures from the web). The exports keep the link.")
+                .changed()
+        });
         changed |= anchor(ui, "editor.numbered_headings", |ui| {
             crate::clickable::pointer(ui.checkbox(&mut self.cfg.numbered_headings, "Number headings"))
                 .on_hover_text(
@@ -70,6 +75,18 @@ impl ShaleApp {
                 })
                 .inner
             });
+        });
+        changed |= anchor(ui, "editor.peek_hover_delay", |ui| {
+            ui.horizontal(|ui| {
+                ui.label("Preview a link on hover after");
+                let changed = ui
+                    .add(egui::DragValue::new(&mut self.cfg.peek_hover_delay_ms).range(0..=10_000).speed(50.0).suffix(" ms"))
+                    .on_hover_text("How long the pointer rests on a link to a note, in a note or a drawing, until the preview of the note opens; 0 turns it off")
+                    .changed();
+                crate::theme::hint(ui, "0 = off");
+                changed
+            })
+            .inner
         });
         changed |= anchor(ui, "editor.font_colours", |ui| crate::format_bar::preset_editor(ui, "Font colours", &mut self.cfg.font_colours, &crate::config::DEFAULT_FONT_COLOURS));
         changed |= anchor(ui, "editor.highlight_colours", |ui| crate::format_bar::preset_editor(ui, "Highlight colours", &mut self.cfg.highlight_colours, &crate::config::DEFAULT_HIGHLIGHT_COLOURS));

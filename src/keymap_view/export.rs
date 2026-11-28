@@ -17,8 +17,17 @@ fn texts(km: &Keymap, d: &crate::keys::Def) -> Vec<String> {
 }
 
 fn actions() -> Vec<Value> {
-    let (lin, mac) = (Keymap::for_os(false), Keymap::for_os(true));
-    DEFS.iter().map(|d| json!({ "id": d.id, "label": d.label, "scope": format!("{:?}", Where::from(d.scope)), "cat": format!("{:?}", Category::of_def(d)), "short": short_of(d), "lin": texts(&lin, d), "mac": texts(&mac, d) })).collect()
+    let (lin, win, mac) = (Keymap::for_os(false), Keymap::for_windows(), Keymap::for_os(true));
+    DEFS.iter()
+        .map(|d| {
+            let mut row = json!({ "id": d.id, "label": d.label, "scope": format!("{:?}", Where::from(d.scope)), "cat": format!("{:?}", Category::of_def(d)), "short": short_of(d), "lin": texts(&lin, d), "mac": texts(&mac, d) });
+            // Windows has keys of its own only where they differ from Linux's (KEY-019, CLIP-056): the page takes `lin` for it otherwise
+            if texts(&win, d) != texts(&lin, d) {
+                row["win"] = json!(texts(&win, d));
+            }
+            row
+        })
+        .collect()
 }
 
 fn builtin() -> Vec<Value> {
@@ -121,6 +130,19 @@ mod tests {
         for w in Where::ALL {
             assert!(page.contains(&format!("\"id\":\"{w:?}\",\"label\":\"{}\"", w.label())), "{w:?}");
         }
+    }
+
+    // spec: KEY-060, KEY-019
+    #[test]
+    fn key_060_a_default_that_windows_does_not_have_is_on_the_page_as_its_own_list() {
+        let page = page();
+        // Paste as Markdown has Ctrl+Alt+V on Linux and macOS and no default on Windows (AltGr, KEY-019)
+        assert!(page.contains(r#""lin":["Ctrl+Alt+V"],"mac":["Ctrl+Alt+V"],"scope":"NoteView","short":"Paste as Markdown","win":[]"#), "the Windows list of Paste as Markdown is empty");
+        // an action whose Windows keys are Linux's has no list of its own
+        assert!(page.contains(r#""id":"global.keymap","label":"Keymap (the keyboard with every shortcut, in a tab)","lin":["Ctrl+Shift+Y"],"mac":["Ctrl+Shift+Y"],"scope""#));
+        assert_eq!(page.matches(r#""win":["#).count(), DEFS.iter().filter(|d| d.action.is_unbound_on_windows()).count(), "only the actions Windows differs on have one");
+        // the script reads it for the Windows system and says it in the list of all shortcuts
+        assert!(page.contains(r#"(plat === "w" && a.win) ? a.win : a.lin"#) && page.contains(r#" · Windows: " +"#));
     }
 
     // spec: KEY-060

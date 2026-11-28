@@ -147,28 +147,7 @@ fn body_of(text: &str) -> &str {
 /// `text` with the property `key: val` set: the line is replaced, or added at the end of the front
 /// matter, which a note without one gets (`---`, the line, `---`, at the top).
 pub fn set_property(text: &str, key: &str, val: &str) -> String {
-    let n = markdown::front_matter_lines(text);
-    let nl = if text.contains("\r\n") { "\r\n" } else { "\n" };
-    if n == 0 {
-        return format!("---{nl}{key}: {val}{nl}---{nl}{text}");
-    }
-    let mut out = String::with_capacity(text.len() + 40);
-    let mut done = false;
-    for (i, line) in text.split_inclusive('\n').enumerate() {
-        let is_key = i > 0 && i < n - 1 && line.split_once(':').is_some_and(|(k, _)| k.trim_end().eq_ignore_ascii_case(key) && !k.starts_with(char::is_whitespace));
-        if is_key && !done {
-            let eol = &line[line.trim_end_matches(['\r', '\n']).len()..];
-            out.push_str(&format!("{key}: {val}{eol}"));
-            done = true;
-        } else if i == n - 1 && !done {
-            out.push_str(&format!("{key}: {val}{nl}"));
-            out.push_str(line);
-            done = true;
-        } else {
-            out.push_str(line);
-        }
-    }
-    out
+    crate::properties::write(text, key, &crate::properties::Value::Raw(val.to_string()))
 }
 
 /// `text` without the property `key` of its front matter: its line, and the list lines under it. The
@@ -194,7 +173,7 @@ pub fn remove_property(text: &str, key: &str) -> String {
 /// changes the front matter only, so `modified:` stays (VAULT-046).
 pub fn with_priority(text: &str, p: Option<Priority>) -> String {
     match p {
-        Some(p) => set_property(text, "priority", p.name()),
+        Some(p) => crate::properties::write(text, "priority", &crate::properties::Value::Text(p.name().to_string())),
         None => remove_property(text, "priority"),
     }
 }

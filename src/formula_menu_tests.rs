@@ -417,7 +417,7 @@ fn edit_151_a_reading_view_that_does_not_ask_for_the_menu_has_none() {
     // the preview of a link and a note embedded in another show the reading view without it
     for (asked, tag) in [(false, "off"), (true, "on")] {
         let d = test_dir::TestDir::new(&format!("formula-menu-gate-{tag}"));
-        crate::vault::write_sample_vault(&d).unwrap();
+        crate::userguide::write_demo_vault(&d).unwrap();
         let v = crate::vault::Vault::open(&d).unwrap();
         let (mut scenes, media) = (crate::reader::SceneCache::default(), crate::media::MediaPlayer::default());
         let ctx = egui::Context::default();
@@ -434,7 +434,7 @@ fn edit_151_a_reading_view_that_does_not_ask_for_the_menu_has_none() {
             let raw = egui::RawInput { screen_rect: Some(Rect::from_min_size(Pos2::ZERO, egui::Vec2::new(700.0, 500.0))), time: Some(n as f64 * 0.05), events, ..Default::default() };
             let mut out = ctx.run_ui(raw, |ui| {
                 egui::ScrollArea::vertical().show(ui, |ui| {
-                    crate::reader::show(ui, "Inside $x^2$ the note.\n", &v, Path::new("Welcome.md"), &mut crate::reader::Caches { scenes: &mut scenes, media: &media }, (15.0, true), &extras);
+                    crate::reader::show(ui, "Inside $x^2$ the note.\n", &v, Path::new("Start here.md"), &mut crate::reader::Caches { scenes: &mut scenes, media: &media }, (15.0, true), &extras);
                 });
             });
             out.textures_delta.clear();

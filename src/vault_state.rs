@@ -231,6 +231,9 @@ pub struct PublishSettings {
     /// The public address of the built site (SITE-080, SITE-081): with it the site has a
     /// `sitemap.xml` and a `robots.txt`; empty for none.
     pub site_address: String,
+    /// Download the images from the web that a published note shows (`![alt](https://…)`) through the cache of #741 and publish them
+    /// with the site (EDIT-186, #793); off: they stay links.
+    pub web_images: bool,
     #[serde(flatten)]
     pub other: Map<String, Value>,
 }
@@ -262,9 +265,21 @@ pub struct VaultSettings {
     #[serde(skip_serializing_if = "String::is_empty")]
     pub print_font_mono: String,
     pub sync: SyncSettings,
+    /// The vault's own callout types (EDIT-162): a name, a colour, an icon and aliases each; left
+    /// out of the file while the list is empty.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub callout_types: Vec<crate::callout::custom::CustomType>,
+    /// The types Shale declares for property names (EDIT-183): the name in lower case and the word of Obsidian's
+    /// `types.json` (`text`, `multitext`, `number`, `checkbox`, `date`, `datetime`). A name that `.obsidian/types.json` types
+    /// is not changed. Left out of the file while empty.
+    #[serde(skip_serializing_if = "std::collections::BTreeMap::is_empty")]
+    pub property_types: std::collections::BTreeMap<String, String>,
     /// What is published as a Hugo site (SITE-052); left out of the file while it is all default.
     #[serde(skip_serializing_if = "PublishSettings::is_default")]
     pub publish: PublishSettings,
+    /// The web clipper's preference for this vault (CLIP-071); left out of the file while unset.
+    #[serde(skip_serializing_if = "crate::clip::ClipperVault::is_default")]
+    pub clipper: crate::clip::ClipperVault,
     #[serde(flatten)]
     pub other: Map<String, Value>,
 }
@@ -279,7 +294,10 @@ impl Default for VaultSettings {
             print_font_sans: String::new(),
             print_font_mono: String::new(),
             sync: SyncSettings::default(),
+            callout_types: Vec::new(),
+            property_types: Default::default(),
             publish: PublishSettings::default(),
+            clipper: Default::default(),
             other: Map::new(),
         }
     }

@@ -95,11 +95,11 @@ impl Source for Cites<'_> {
     }
 
     fn load(&self) -> Vec<Candidate> {
-        let keys = self.0.bib.entries().map(|e| Candidate { insert: e.key.clone(), label: e.key.clone(), detail: format::summary(e) });
+        let keys = self.0.bib.entries().map(|e| Candidate { insert: e.key.clone(), label: e.key.clone(), detail: format::summary(e), back: 0 });
         let labels = self.0.labels.entries.iter().filter(|e| e.kind.is_labelled()).map(|e| {
             let id = format!("{}:{}", e.kind.prefix(), e.id);
             let caption = if e.caption.is_empty() { String::new() } else { format!(" · {}", e.caption) };
-            Candidate { insert: id.clone(), label: id, detail: format!("{}{caption}", crate::thesis::reference(e, self.0.lang)) }
+            Candidate { insert: id.clone(), label: id, detail: format!("{}{caption}", crate::thesis::reference(e, self.0.lang)), back: 0 }
         });
         keys.chain(labels).collect()
     }

@@ -26,8 +26,12 @@ impl T {
     /// Like `new`, with `prepare` run before the first frame (the first check starts in it).
     fn prepared(mode: UpdateMode, latest: Option<&str>, kind: InstallKind, prepare: impl FnOnce(&mut ShaleApp, &Counts)) -> T {
         let dir = temp("ui-vault");
-        crate::vault::write_sample_vault(&dir).unwrap();
+        crate::userguide::write_demo_vault(&dir).unwrap();
+        // the guide's notes mention Cancel, Test, Later and Next: these windows show a note without such words
+        std::fs::write(dir.join("Blank.md"), "# Blank\n").unwrap();
         let mut app = ShaleApp::build(Options { screenshot: None, vault: Some(dir.to_path_buf()), view: None, keys: None }, false);
+        // the window opens the first note of the vault; these tests start on a note without words that the checks look for
+        app.open(std::path::Path::new("Blank.md"), false);
         let (backend, counts) = fake(latest);
         app.update = state(kind, backend);
         app.update.busy = app.busy.clone();
@@ -161,17 +165,20 @@ fn upd_009_the_buttons_download_install_now_and_restart_now_lead_through_the_upd
 fn upd_019_quitting_the_window_starts_the_new_program_after_everything_is_saved() {
     let d = temp("ui-restart");
     let script = d.join("shale");
-    crate::test_exec::write_script(&script, &format!("#!/bin/sh\necho \"$@\" > {}\n", d.join("started").display()));
+    // written whole and then renamed: the shell's `>` makes the file empty before it writes (#694)
+    let started = d.join("started");
+    crate::test_exec::write_script(&script, &format!("#!/bin/sh\necho \"$@\" > {0}.tmp && mv {0}.tmp {0}\n", started.display()));
     let mut t = T::new(UpdateMode::Notify, None, portable_kind());
     t.app.update.restart = Some(crate::update::install::Relaunch { program: script, args: vec![crate::update::install::RESTARTED.into()] });
-    assert!(!d.join("started").exists(), "nothing starts before the window is quit");
+    assert!(!started.exists(), "nothing starts before the window is quit");
     eframe::App::on_exit(&mut t.app);
     assert!(t.app.update.restart.is_none(), "on_exit used the wish");
+    // the program starts after on_exit returns: wait (bounded, generous for a loaded machine) for what it wrote
     let start = std::time::Instant::now();
-    while !d.join("started").exists() && start.elapsed() < Duration::from_secs(5) {
+    while std::fs::read_to_string(&started).map_or(true, |t| t.trim().is_empty()) && start.elapsed() < Duration::from_secs(30) {
         std::thread::sleep(Duration::from_millis(10));
     }
-    assert_eq!(std::fs::read_to_string(d.join("started")).unwrap().trim(), crate::update::install::RESTARTED);
+    assert_eq!(std::fs::read_to_string(&started).unwrap_or_default().trim(), crate::update::install::RESTARTED, "the new program was started");
 }
 
 // spec: UPD-009

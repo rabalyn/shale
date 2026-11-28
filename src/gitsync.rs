@@ -720,6 +720,7 @@ pub mod movein;
 pub mod moveout;
 pub mod purge;
 pub mod sources;
+pub mod status;
 pub mod wizard;
 
 /// Marks a `Git` whose `git lfs …` calls fail (see `hide_lfs`).
@@ -747,8 +748,8 @@ pub fn hide_lfs(git: &mut Git) {
     git.env.push((NO_LFS.into(), "1".into()));
     static PATH: std::sync::OnceLock<OsString> = std::sync::OnceLock::new();
     let path = PATH.get_or_init(|| {
-        // a process-wide static: the folder must outlive any guard
-        let dir = test_dir::TestDir::new("no-git-lfs").keep();
+        // a process-wide static: the folder must outlive any guard, and goes when the process ends
+        let dir = test_dir::TestDir::for_process("no-git-lfs");
         let stub = dir.join("git-lfs");
         crate::test_exec::write_script(&stub, "#!/bin/sh\nexit 1\n");
         let rest = std::env::var_os("PATH").unwrap_or_default();

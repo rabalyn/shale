@@ -1,6 +1,7 @@
 ---
 features:
   - "Notes and links"
+aliases: [Note linking, Wiki links]
 ---
 A vault is a folder of markdown files. Notes link to each other with `[[wiki links]]`.
 Back to [[Start here]].
@@ -18,8 +19,21 @@ Back to [[Start here]].
   note, and `[text](Note.md#Heading)` works too. The heading is found ignoring case, spaces and
   formatting (`#plan v2` finds `## **Plan** v2`); if there is none, the note opens at its top and a
   message says so.
+- **Block links**: end a paragraph or list item with a space and `^id` (letters, digits and `-`), or put
+  `^id` on a line of its own after a table or a quote, and `[[Note#^id]]` (or `[[#^id]]` in the same
+  note) opens the note at that block, as in Obsidian. The `^id` is dimmed in the editor, not shown in the
+  reading view and left out of every export; a rename keeps it in the links. In the LaTeX export, the PDF of a book and the site, a link to a block goes to the block.
 - A link by name (`[[Editor]]`) finds the note wherever it is; a link by path
   (`[[Folder/Note]]`, `./Note`, `../Note`) is exact.
+- **Nested headings**: `[[Note#A#B]]` goes to the heading B inside the section of the heading A, which helps when two sections have a heading of the same name.
+- **Aliases**: a note whose properties hold `aliases: [Short name, Other name]` (a list, or
+  `aliases: Short name`; `alias:` works too, and `aliases: a, b` in one line is two names, as in Obsidian) can be linked by those names: `[[Short name]]` is blue and
+  opens it, and the note's backlinks, the unlinked mentions (the alias in plain text) and the `[[`
+  suggestions know them (an entry `Short name → Note` writes `[[Note|Short name]]`). A note or file
+  with that name wins over an alias; if two notes share an alias, the one in the linking note's folder
+  wins, as with two notes of one name, and the tooltip says so. A name with `/`, `|`, `#`, `[` or `]`
+  cannot be a link and is ignored. A rename keeps such links working. A link written with an alias
+  shows the alias as its text in the site, the PDF and the Word file (`[[Note|Text]]` shows its text).
 - Web links `[text](https://…)` open in your browser. A Markdown link or image may have a title,
   `[x](Note.md "title")`, `[x](Note.md 'title')` or `[x](Note.md (title))`: it is a link like any
   other, and renaming or moving what it points to changes only the address, never the title.
@@ -35,7 +49,7 @@ Back to [[Start here]].
 - Type `[[` to get matching notes; the last entry creates a new note. Esc closes the list. With
   "Date prefix for new notes" on, the new note is named `YYMMDD_<name>` and the link you followed is
   rewritten to `[[261117_Plan|Plan]]` so it still reaches the note.
-- Type `[!` to pick a file: `/` starts at the vault, `~/` at your home folder, and Tab
+- Type `[!` to pick a file (at the start of a quote it lists the callout types instead, see [[Editor]]): `/` starts at the vault, `~/` at your home folder, and Tab
   completes like a shell. A file from outside the vault is copied to `z_media/<year>/<month>/` or, for a
   picture, PDF, sound or video, linked where it is, as **Settings → Import → Files from outside the
   vault** says; with **Ask** (the start value) the picker asks "Copy into the vault" (C or Enter) or
@@ -44,7 +58,7 @@ Back to [[Start here]].
   (Ctrl+V) does the same. See [[Sounds and videos]] for the links a linked file gets.
 - Type `[[p ` and a name to link a person ([[Tags and people]]).
 - After `[[Note#` (or `[[#` for this note) the list shows that note's headings, indented by level
-  and with their numbers, and typing narrows it; picking one inserts the heading's text.
+  and with their numbers, and typing narrows it; picking one inserts the heading's text. After `[[Note#^` the list shows the block IDs of that note, each with the start of its block, and then the paragraphs and list items that have no ID yet (marked with a plus): pick one and Shale writes a new short ID such as `^k3x9ab` at the end of that block, in that note, and completes the link.
 - In these lists ↓ / ↑ or Ctrl+J / Ctrl+K move the highlight; Enter, Tab or a click picks the entry.
 
 # Numbered headings
@@ -56,7 +70,7 @@ are only drawn, in a muted colour, never written into the file; you see them in 
 Markdown preview, the [[Reading view]], the outline ([[Graph and backlinks]]), the link preview and
 the [[PDF]]. Links stay `[[Note#Heading]]`, with the heading's text. Settings → Editor → "Number
 headings" (on by default) switches it for all notes; put `numbered-headings: true` or `false` (or
-`yes` / `no`) in a note's front matter to decide for that note alone (see [[Settings reference]]).
+`yes` / `no`) in a note's front matter to decide for that note alone (see [[Settings reference]]). A note that is a chapter of a book ([[Writing a thesis]]) shows the numbers of the book, the ones the export prints.
 
 # Embeds
 
@@ -64,6 +78,8 @@ Pictures `![[photo.png]]`, drawings `![[Sketch.excalidraw]]` and PDFs `![[Paper.
 inside the editor; the link text comes back while the cursor is in the link. The pictures in
 this guide are embedded exactly like this. Switch it off in Settings → Appearance
 ("Show embedded images inside the editor").
+
+**Notes.** `![[Note]]` on a line of its own shows the other note in the reading view, framed, with its name above it as a link to the source. `![[Note#Heading]]` shows that heading's section and `![[Note#^id]]` one block (see Block links above). A note that embeds itself, or embeds notes more than three levels deep, shows a short message instead, as does a note, heading or block that is not there. The PDF (also of a book), Word, LaTeX and site exports write the embedded text out where the line stands, with the same rules and a line in italics for what is not there; the figures, tables and equations in it are numbered with the note that embeds it.
 
 **Captions.** Every embed that is shown has its link as a small caption below it: the file's
 link (`z_media/photo.png`), or the words you give it after a `|`: `![[photo.png|Sea at dusk]]`

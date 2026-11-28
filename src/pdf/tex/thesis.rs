@@ -56,11 +56,24 @@ pub struct Bib {
     files: Vec<(String, Vec<u8>)>,
 }
 
+#[cfg(feature = "typst")]
+impl Bib {
+    /// The files of the bibliography: the name in the work folder and the bytes (the Typst export joins them, TYP-004).
+    pub fn files(&self) -> &[(String, Vec<u8>)] {
+        &self.files
+    }
+}
+
 /// Read the bibliography of a note or a book's top folder note (`top`: its path and text), else the
 /// vault's default, now and in this thread (an export reads a few files). `None` when no file could
 /// be read; the sentences say why.
-pub fn load_bib(vault: &Vault, top: Option<(&Path, &str)>, default: &str) -> (Option<Bib>, Vec<String>) {
-    let wanted = resolve::wanted(vault, top, default);
+pub fn load_bib(vault: &Vault, top: Option<(&Path, &str)>, default: &str, book: bool) -> (Option<Bib>, Vec<String>) {
+    load_bib_in(vault, top, default, book, 0)
+}
+
+/// [`load_bib`] for the book of its own number `seg` of an enclosing book (BOOK-026, #773): its files have names of their own.
+pub fn load_bib_in(vault: &Vault, top: Option<(&Path, &str)>, default: &str, book: bool, seg: usize) -> (Option<Bib>, Vec<String>) {
+    let wanted = if book { resolve::wanted_book(vault, top, default) } else { resolve::wanted(vault, top, default) };
     let mut messages = wanted.problems;
     let mut effect = Effect::default();
     let mut files = Vec::new();
@@ -70,7 +83,7 @@ pub fn load_bib(vault: &Vault, top: Option<(&Path, &str)>, default: &str) -> (Op
         match (reader::read_file(&abs, modified), crate::fsutil::read(&abs)) {
             (Ok(index), Ok(bytes)) => {
                 effect.files.push((rel.clone(), index));
-                files.push((format!("bibliography-{}.bib", files.len() + 1), bytes));
+                files.push((if seg == 0 { format!("bibliography-{}.bib", files.len() + 1) } else { format!("bibliography-b{seg}-{}.bib", files.len() + 1) }, bytes));
             }
             (Err(why), _) => messages.push(format!("The bibliography “{}” {why}: no bibliography is in effect from it", rel.display())),
             (_, Err(e)) => messages.push(format!("The bibliography “{}” cannot be read ({e}): no bibliography is in effect from it", rel.display())),
@@ -120,6 +133,11 @@ pub struct Thesis {
     glossary_used: Cell<bool>,
     numbered_used: Cell<bool>,
     floats_used: Cell<bool>,
+    /// the book of its own the document is (BOOK-026, #773): 0 is the exported book. A nested book has its labels
+    /// with a prefix and its bibliography in a `refsection` of its own.
+    seg: usize,
+    /// a nested book of this document needs biblatex, which only the exported book's preamble loads
+    biblatex_for_nested: Cell<bool>,
 }
 
 /// What a [`Thesis`] is made from.
@@ -136,6 +154,8 @@ pub struct Input<'a> {
     /// the sentences of [`load_bib`], which are warnings of the export
     pub bib_messages: Vec<String>,
     pub markers: Vec<Marker>,
+    /// the book of its own the document is (BOOK-026): 0 is the exported book
+    pub seg: usize,
 }
 
 /// The position a property or a manifest value says.
@@ -196,6 +216,46 @@ impl Thesis {
             glossary_used: Cell::new(false),
             numbered_used: Cell::new(false),
             floats_used: Cell::new(false),
+            seg: i.seg,
+            biblatex_for_nested: Cell::new(false),
+        }
+    }
+
+    /// The prefix of the labels of a nested book: the same `sec:intro` in two books is two labels (#773).
+    fn label_prefix(&self) -> String {
+        if self.seg == 0 {
+            String::new()
+        } else {
+            format!("b{}-", self.seg)
+        }
+    }
+
+    /// What the nested books `others` used of the thesis syntax is used by the document: its preamble asks for it.
+    pub fn take_use_of(&self, others: &[Thesis]) {
+        for o in others {
+            self.refs_used.set(self.refs_used.get() || o.refs_used.get());
+            self.glossary_used.set(self.glossary_used.get() || o.glossary_used.get());
+            self.numbered_used.set(self.numbered_used.get() || o.numbered_used.get());
+            self.floats_used.set(self.floats_used.get() || o.floats_used.get());
+            self.biblatex_for_nested.set(self.biblatex_for_nested.get() || o.needs_biblatex());
+        }
+    }
+
+    /// The start of the `refsection` of a nested book that has a bibliography of its own: its citations are looked up
+    /// in its own files only (BOOK-026, #773). Empty for the exported book and for a book that cited nothing.
+    pub fn refsection_open(&self) -> String {
+        match &self.bib {
+            Some(b) if self.seg > 0 && self.needs_biblatex() => format!("\\begin{{refsection}}[{}]\n", b.files.iter().map(|(n, _)| n.as_str()).collect::<Vec<_>>().join(",")),
+            _ => String::new(),
+        }
+    }
+
+    /// The end of the `refsection` of a nested book: its bibliography at the end of the part, unless a marker put it elsewhere.
+    pub fn refsection_close(&self) -> String {
+        if self.seg > 0 && self.bib.is_some() && self.needs_biblatex() {
+            format!("{}\\end{{refsection}}\n", self.bibliography_at_end())
+        } else {
+            String::new()
         }
     }
 
@@ -258,7 +318,7 @@ impl Thesis {
             return None;
         }
         self.numbered_used.set(true);
-        Some(format!("\\label{}{{{}:{id}}}", if appendix { "[appendix]" } else { "" }, kind.prefix()))
+        Some(format!("\\label{}{{{}{}:{id}}}", if appendix { "[appendix]" } else { "" }, self.label_prefix(), kind.prefix()))
     }
 
     /// The label a heading line ends with (`## Method {#sec:method}`) as `\label`, and the text
@@ -384,7 +444,7 @@ impl Thesis {
             if !self.known(*kind, id) {
                 return None;
             }
-            ids.push(format!("{}:{id}", kind.prefix()));
+            ids.push(format!("{}{}:{id}", self.label_prefix(), kind.prefix()));
         }
         self.refs_used.set(true);
         let alone = g.items.iter().all(|i| i.suppress_author);
@@ -416,7 +476,7 @@ impl Thesis {
     // ------------------------------------------------------------ the bibliography and the lists
 
     fn needs_biblatex(&self) -> bool {
-        self.bib.is_some() && (self.cited.get() || self.markers.contains(&Marker::Bibliography))
+        (self.bib.is_some() && (self.cited.get() || self.markers.contains(&Marker::Bibliography))) || self.biblatex_for_nested.get()
     }
 
     /// `\printbibliography` as a chapter that is in the table of contents, with the heading of the
@@ -489,12 +549,10 @@ impl Thesis {
     pub fn preamble(&self) -> String {
         let mut t = String::new();
         if self.needs_biblatex() {
-            if let Some(b) = &self.bib {
-                let language = if self.babel_differs { format!(",language={}", if self.lang == Lang::De { "ngerman" } else { "english" }) } else { String::new() };
-                t.push_str(&format!("\\IfPackageLoadedTF{{csquotes}}{{}}{{\\usepackage{{csquotes}}}}\n\\IfPackageLoadedTF{{biblatex}}{{}}{{\\usepackage[backend=biber,style={}{language}]{{biblatex}}}}\n", biblatex_style(self.style)));
-                for (name, _) in &b.files {
-                    t.push_str(&format!("\\addbibresource{{{name}}}\n"));
-                }
+            let language = if self.babel_differs { format!(",language={}", if self.lang == Lang::De { "ngerman" } else { "english" }) } else { String::new() };
+            t.push_str(&format!("\\IfPackageLoadedTF{{csquotes}}{{}}{{\\usepackage{{csquotes}}}}\n\\IfPackageLoadedTF{{biblatex}}{{}}{{\\usepackage[backend=biber,style={}{language}]{{biblatex}}}}\n", biblatex_style(self.style)));
+            for (name, _) in self.bib.iter().flat_map(|b| &b.files) {
+                t.push_str(&format!("\\addbibresource{{{name}}}\n"));
             }
         }
         if self.floats_used.get() {

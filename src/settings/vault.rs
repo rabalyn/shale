@@ -30,6 +30,30 @@ impl ShaleApp {
         changed |= anchor(ui, "vault.reopen_last", |ui| {
             crate::clickable::pointer(ui.checkbox(&mut self.cfg.reopen_last_vault, "Reopen the last vault at start")).on_hover_text("Off: Shale always starts on the start screen, which lists your vaults.").changed()
         });
+        // the entry of the system is the truth, not the settings file (CFG-090)
+        anchor(ui, "vault.autostart", |ui| {
+            let unavailable = crate::autostart::unavailable();
+            let mut on = *self.autostart.get_or_insert_with(crate::autostart::is_enabled);
+            let hover = "On: the system starts Shale when you log in, and it opens the vault opened last (if the setting above is on). Off by default.";
+            let r = ui.add_enabled(unavailable.is_none(), egui::Checkbox::new(&mut on, "Start Shale when I log in"));
+            if crate::clickable::pointer(r).on_hover_text(hover).changed() {
+                match crate::autostart::set(on) {
+                    Ok(()) => self.autostart = Some(on),
+                    Err(e) => self.toasts.push((e, std::time::Instant::now())),
+                }
+            }
+            if let Some(why) = unavailable {
+                crate::theme::hint(ui, why);
+            }
+        });
+        changed |= anchor(ui, "vault.mcp", |ui| {
+            let hover = "On: an AI tool that runs the command `shale mcp` can read and, with your OK, change things through Shale's commands (MCP, over standard input and output; no network port). Tools that change things ask you in this window each time. Off by default.";
+            let changed = crate::clickable::pointer(ui.checkbox(&mut self.cfg.mcp_enabled, "Let AI tools use Shale (MCP)")).on_hover_text(hover).changed();
+            if self.remote.mcp_clients() > 0 {
+                crate::theme::hint(ui, "An AI tool is connected.");
+            }
+            changed
+        });
         changed |= anchor(ui, "vault.system_file_dialog", |ui| {
             crate::clickable::pointer(ui.checkbox(&mut self.cfg.system_file_dialog, "Use the system's file dialog"))
                 .on_hover_text("On: choosing a file or folder opens the dialog of your system (the xdg-desktop-portal on Linux), which has its own shortcuts, search and New folder button. Off, or when there is none: Shale's own picker")
@@ -70,6 +94,7 @@ impl ShaleApp {
         });
         crate::theme::hint(ui, "A BibLaTeX or BibTeX file of the vault, as Zotero, JabRef or Citavi export it: a path, a file name or [[refs.bib]]. A note's own property bibliography: wins.");
         self.bibliography_status_ui(ui);
+        changed |= self.callout_types_ui(ui);
         changed |= self.export_fonts_ui(ui);
         self.names_check_ui(ui);
         self.outside_check_ui(ui);

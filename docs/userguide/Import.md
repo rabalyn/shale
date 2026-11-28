@@ -8,7 +8,8 @@ Turn mails, events and files into notes. Back to [[Start here]].
 
 - Drag e-mails from Thunderbird, events from a calendar, `.eml` or `.ics` files, or any other
   files (plans, PDFs, …) onto the window. The ribbon's Import button opens the same dialog; so
-  do **Import to vault** in [[Mail]] and **Save to vault** in [[Feeds]].
+  do **Import to vault** in [[Mail]] and **Save to vault** in [[Feeds]]. A web page saved with the browser
+  extension ([[Web clipper]]) comes to the same dialog when you ask for it (or when the vault is set to show it).
 - **Add files…** (below the list) opens the file picker: choose one file or several at once; the
   kinds of the import are the filters (mail, events, notes, pictures, PDFs, sounds and videos, Word
   files). Your system's own dialog opens first; see [[Vault settings]] for the picker. You can still
@@ -153,7 +154,8 @@ file list), by the same **pandoc** that imports Word files; the setting "Import 
 The dialog asks where to save (`<vault>/exports/<name>.docx`, so the export shows up in the vault), whether to put a **Table of
 contents** in (on or off as the [[PDF]] dialog has it for the note; Word asks to update its fields when it opens the file, say
 yes to fill the contents in) and a **Page break after the table of contents** (on, so the text starts on a new page; the
-note's `print-toc-page-break: false` starts it off), whether to **Open the file afterwards**, and says where pandoc was found, or that it was not
+note's `print-toc-page-break: false` starts it off), whether to **Include images from the web** (off: they stay links in the file; on: they are
+downloaded and put in, and an image that cannot be had stays a link and is named in the message after the export), whether to **Open the file afterwards**, and says where pandoc was found, or that it was not
 (Export then waits). The export runs in the background: closing the dialog, or **Cancel**, stops it, and a file is written only
 when it is whole; if pandoc fails, nothing is written and the dialog shows pandoc's first error line (the same when it
 takes more than two minutes or needs more than 2 GB of memory, which is where it is stopped). The note is exported as

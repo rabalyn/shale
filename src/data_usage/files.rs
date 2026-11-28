@@ -39,6 +39,35 @@ pub fn stats(files: &[FileEntry]) -> CacheStats {
     CacheStats { bytes: files.iter().map(|f| f.bytes).sum(), entries: files.len() as u64, oldest: files.iter().map(|f| f.at).min() }
 }
 
+/// The size and the number of the files below `dir`, in every depth (a cache that is a tree of folders, USE-028); the oldest is the oldest modification.
+pub fn tree_stats(dir: &Path) -> CacheStats {
+    fn walk(dir: &Path, out: &mut Vec<FileEntry>) {
+        let Ok(rd) = std::fs::read_dir(dir) else { return };
+        for e in rd.flatten() {
+            let Ok(m) = e.metadata() else { continue };
+            if m.is_dir() {
+                walk(&e.path(), out);
+            } else if m.is_file() {
+                let at = m.modified().ok().and_then(|t| t.duration_since(UNIX_EPOCH).ok()).map(|d| d.as_secs() as i64).unwrap_or(0);
+                out.push(FileEntry { path: e.path(), bytes: m.len(), at });
+            }
+        }
+    }
+    let mut all = Vec::new();
+    walk(dir, &mut all);
+    stats(&all)
+}
+
+/// Delete the folder `dir` with everything below it: what it held is what is freed. A folder that is not there frees nothing.
+pub fn tree_clear(dir: &Path) -> Result<Freed, String> {
+    let held = tree_stats(dir);
+    match std::fs::remove_dir_all(dir) {
+        Ok(()) => Ok(Freed { bytes: held.bytes, entries: held.entries }),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(Freed::default()),
+        Err(e) => Err(format!("{}: {e}", dir.display())),
+    }
+}
+
 /// Delete these files. A file that is already gone counts as deleted; the first other error is
 /// returned after trying every file.
 pub fn remove(files: &[FileEntry]) -> Result<Freed, String> {

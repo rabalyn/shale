@@ -24,6 +24,65 @@ pub fn one_line(tex: &str) -> String {
     tex.split(['\n', '\r']).map(str::trim).filter(|l| !l.is_empty()).collect::<Vec<_>>().join(" ")
 }
 
+/// A formula's TeX as the LaTeX export writes it (EDIT-177): on one line (`one_line`), and what Shale's math draws
+/// as `aligned` or leaves out is written so that it works inside `\(…\)` and `\[…\]`: the environments `align`,
+/// `gather`, `equation`, `split` … are `aligned`, `\nonumber` and `\notag` are gone and `\tag{x}` is a space
+/// and `(x)` (`\tag*{x}`: `x`), as the formula is drawn.
+pub fn latex_of(tex: &str) -> String {
+    let one = one_line(tex);
+    if !["\\begin{", "\\end{", "\\tag", "\\nonumber", "\\notag"].iter().any(|w| one.contains(w)) {
+        return one;
+    }
+    let mut out = String::with_capacity(one.len());
+    let mut rest = one.as_str();
+    while let Some(at) = rest.find('\\') {
+        out.push_str(&rest[..at]);
+        rest = &rest[at..];
+        let word: String = rest[1..].chars().take_while(char::is_ascii_alphabetic).collect();
+        let after = &rest[1 + word.len()..];
+        let keep = &rest[..1 + word.len()];
+        match word.as_str() {
+            "begin" | "end" => match after.strip_prefix('{').and_then(|a| a.split_once('}')) {
+                Some((name, tail)) if parse::stacked_environment(name) => {
+                    out.push_str(&format!("\\{word}{{aligned}}"));
+                    rest = tail;
+                }
+                _ => {
+                    out.push_str(keep);
+                    rest = after;
+                }
+            },
+            "nonumber" | "notag" => rest = after,
+            "tag" => {
+                let (starred, a) = after.strip_prefix('*').map_or((false, after), |a| (true, a));
+                match a.strip_prefix('{').and_then(|a| a.split_once('}')) {
+                    Some((label, tail)) => {
+                        out.push_str(&if starred { format!("\\qquad\\text{{{label}}}") } else { format!("\\qquad\\text{{({label})}}") });
+                        rest = tail;
+                    }
+                    None => {
+                        out.push_str(keep);
+                        rest = after;
+                    }
+                }
+            }
+            // a backslash with no letter (`\\`, `\,`, `\{`) takes the character after it
+            "" => {
+                let n = rest[1..].chars().next().map_or(1, |c| 1 + c.len_utf8());
+                out.push_str(&rest[..n]);
+                rest = &rest[n..];
+            }
+            _ => {
+                out.push_str(keep);
+                rest = after;
+            }
+        }
+    }
+    out.push_str(rest);
+    // a dropped `\nonumber` leaves no blank at the end: `$x \notag$` must stay a formula for Markdown
+    out.trim().to_string()
+}
+
 /// The size of a display formula in parts of the text around it.
 pub const DISPLAY_SCALE: f32 = 1.15;
 

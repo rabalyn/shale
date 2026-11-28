@@ -273,6 +273,44 @@ fn edit_153_the_guide_has_a_note_for_the_formula_builder_and_its_screenshot() {
     assert!(fs::read_to_string(guide().join("Keyboard shortcuts.md")).unwrap().contains("`note.formula`"), "the keys reference lists the action");
 }
 
+// spec: EDIT-141
+#[test]
+fn edit_141_the_guide_has_a_note_for_find_and_replace_and_its_screenshot() {
+    let note = fs::read_to_string(guide().join("Find and replace in a note.md")).unwrap();
+    for part in [
+        "Ctrl+F",
+        "Ctrl+H",
+        "F3",
+        "Cmd+F",
+        "Cmd+Option+F",
+        "Cmd+G",
+        "Match case",
+        "Whole word",
+        "Regular expression",
+        "In selection",
+        "Replace all",
+        "one undo step",
+        "`$1`",
+        "${name}",
+        "note.replace",
+        "Editor",
+        "`/`, `n` and `N`",
+        "![[find-bar.png]]",
+    ] {
+        assert!(note.contains(part), "the note of find and replace says {part:?}");
+    }
+    assert!(fs::read_to_string(guide().join("Start here.md")).unwrap().contains("[[Find and replace in a note]]"), "the start note links it");
+    assert!(fs::read_to_string(guide().join("Editor.md")).unwrap().contains("[[Find and replace in a note]]"), "the editor note links it");
+    assert!(guide().join("z_media/screenshots/find-bar.png").is_file(), "the picture of the open bar");
+    let recipes = fs::read_to_string(root().join("docs/screenshots/recipes.conf")).unwrap();
+    assert!(recipes.contains("[find-bar]"), "a recipe makes the picture");
+    let features = fs::read_to_string(root().join("docs/FEATURES.md")).unwrap();
+    assert!(features.contains("z_media/screenshots/find-bar.png") && features.contains("## Find and replace in a note"), "FEATURES shows the picture");
+    assert!(fs::read_to_string(root().join("README.md")).unwrap().contains("Find and replace in the open note"));
+    let keys = fs::read_to_string(guide().join("Keyboard shortcuts.md")).unwrap();
+    assert!(keys.contains("Ctrl+H (macOS: Cmd+Opt+F)") && keys.contains("Ctrl+F, F3 / Shift+F3"), "the keys reference lists find and replace");
+}
+
 // spec: CHAT-014
 #[test]
 fn chat_014_the_guide_has_a_page_for_matrix_at_tu_darmstadt_that_chat_and_start_here_link() {
@@ -299,4 +337,144 @@ fn dev_048_the_glossary_links_every_note_that_names_a_feature() {
     for entry in ["Start here.md", "Keyboard shortcuts.md"] {
         assert!(link_targets(&note(entry)).iter().any(|t| t == "Glossary"), "{entry} does not link the Glossary");
     }
+}
+
+// spec: DEV-059
+#[test]
+fn dev_059_the_guide_has_a_sample_thesis_and_a_note_that_explains_it() {
+    let sample = guide().join("Thesis sample");
+    let read = |name: &str| fs::read_to_string(sample.join(name)).unwrap_or_else(|e| panic!("Thesis sample/{name}: {e}"));
+    // the top note has the properties of the thesis and the blocks and markers of the lists
+    let top = read("Thesis sample.md");
+    for want in ["bibliography: sample.bib", "language: en", "```abbreviations", "```glossary", "<!-- shale: list-of-abbreviations -->", "<!-- shale: list-of-glossary -->"] {
+        assert!(top.contains(want), "the top note has {want:?}");
+    }
+    // the parts: front matter, an appendix, three chapters with the features of the thesis syntax
+    for (name, part) in [("Abstract.md", "abstract"), ("Declaration.md", "declaration"), ("About this sample.md", "preface"), ("Appendix A.md", "appendix")] {
+        assert!(read(name).contains(&format!("thesis-part: {part}")), "{name} is {part}");
+    }
+    let chapters: String = ["01 Introduction.md", "02 Method.md", "03 Results.md"].iter().map(|n| read(n)).collect();
+    for want in [
+        "[@knuth1984, p. 97]",
+        "[see @ahrens2017]",
+        "[@knuth1984; @lamport1994]",
+        "[-@knuth1984]",
+        "{#fig:speed}",
+        "{#tbl:summary}",
+        "{#eq:speed}",
+        "{#sec:method}",
+        "@fig:speed",
+        "@tbl:summary",
+        "@eq:speed",
+        "@sec:method",
+        "@abbr:pdf",
+        "@gls:vault",
+    ] {
+        assert!(chapters.contains(want), "the chapters use {want}");
+    }
+    assert!(!chapters.to_lowercase().contains("lorem ipsum"), "real sample content");
+    assert!(sample.join("thesis-sample-speed.png").is_file() && read("sample.bib").matches("\n@").count() + 1 >= 4, "the picture and the bibliography");
+    // the note links the sample and is linked from the start note, the editor, the PDF note and the glossary
+    let note = fs::read_to_string(guide().join("Writing a thesis.md")).unwrap();
+    for part in ["[[Thesis sample]]", "![[thesis-sample-reading.png]]", "![[thesis-sample-bar.png]]", "Thesis (KOMA-Script)", "TU Darmstadt", "Word", "Limits", "thesis bar"] {
+        assert!(note.contains(part), "the note Writing a thesis says {part:?}");
+    }
+    for entry in ["Start here.md", "Editor.md", "PDF.md", "Glossary.md"] {
+        assert!(link_targets(&fs::read_to_string(guide().join(entry)).unwrap()).iter().any(|t| t == "Writing a thesis"), "{entry} links Writing a thesis");
+    }
+    for picture in ["thesis-sample-reading", "thesis-sample-bar"] {
+        assert!(guide().join(format!("z_media/screenshots/{picture}.png")).is_file(), "the picture {picture}");
+        assert!(fs::read_to_string(root().join("docs/screenshots/recipes.conf")).unwrap().contains(&format!("[{picture}]")), "a recipe makes {picture}");
+    }
+}
+
+// spec: EDIT-163
+#[test]
+fn edit_163_the_guide_has_a_note_on_callouts_with_every_type_and_it_is_linked() {
+    let all = notes();
+    let note = |name: &str| all.iter().find(|(p, _)| p.file_name().is_some_and(|n| n == name)).unwrap_or_else(|| panic!("docs/userguide/{name}")).1.clone();
+    let callouts = note("Callouts.md");
+    for kind in ["note", "abstract", "info", "todo", "tip", "success", "question", "warning", "failure", "danger", "bug", "example", "quote"] {
+        assert!(callouts.lines().any(|l| l.starts_with(&format!("> [!{kind}]"))), "the note shows a live {kind} callout");
+    }
+    for alias in ["summary", "tldr", "hint", "important", "check", "done", "help", "faq", "caution", "attention", "fail", "missing", "error", "cite"] {
+        assert!(callouts.contains(&format!("`{alias}`")), "the note lists the alias {alias}");
+    }
+    assert!(callouts.contains("Folding changes the file"), "the note says folding writes the file");
+    for pic in ["callouts-reading.png", "callouts-editor.png"] {
+        assert!(callouts.contains(&format!("![[{pic}]]")), "the note embeds {pic}");
+    }
+    for entry in ["Start here.md", "Editor.md", "Reading view.md", "Glossary.md"] {
+        assert!(link_targets(&note(entry)).iter().any(|t| t == "Callouts"), "{entry} does not link Callouts");
+    }
+}
+
+// spec: EDIT-162
+#[test]
+fn edit_162_the_guide_explains_the_custom_types_and_the_settings_reference_lists_the_key() {
+    let all = notes();
+    let note = |name: &str| all.iter().find(|(p, _)| p.file_name().is_some_and(|n| n == name)).unwrap_or_else(|| panic!("docs/userguide/{name}")).1.clone();
+    let callouts = note("Callouts.md");
+    for part in ["# Your own types", "Settings → Vault → Callout types", "callout_types", "built-in types always win", "Add a type"] {
+        assert!(callouts.contains(part), "the note Callouts says {part:?}");
+    }
+    assert!(note("Settings reference.md").contains("`callout_types`") && note("Settings reference.md").contains("[[Callouts#Your own types]]"));
+    assert!(link_targets(&note("Vault settings.md")).iter().any(|t| t == "Callouts"));
+}
+
+// spec: CLIP-069
+#[test]
+fn clip_069_the_guide_has_a_web_clipper_note_with_its_pictures_and_the_settings_reference_lists_the_keys() {
+    let note = fs::read_to_string(guide().join("Web clipper.md")).unwrap();
+    for part in [
+        "Installing it",
+        "Browsers for the web clipper",
+        "Readable images only",
+        "All images",
+        "Where clips go",
+        "clip vault",
+        "clip folder",
+        "What a clip contains",
+        "Left out, always",
+        "Firefox and Chrome differ in the context menu",
+        "greyed out in Firefox",
+        "hidden in Chromium-based browsers",
+        "Save page to Shale with Import dialog",
+        "Show the Import dialog",
+        "Paste as Markdown",
+        "![[clipper-settings.png]]",
+        "![[web-clip-note.png]]",
+    ] {
+        assert!(note.contains(part), "the note Web clipper says {part:?}");
+    }
+    // linked from where people start, from the notes it builds on, and by the glossary
+    for from in ["Start here.md", "Import.md", "Background work.md", "Glossary.md", "Settings reference.md"] {
+        assert!(link_targets(&fs::read_to_string(guide().join(from)).unwrap()).iter().any(|t| t == "Web clipper"), "{from} links the note Web clipper");
+    }
+    // the settings reference lists the clip target, its revision and the per-vault setting
+    let reference = fs::read_to_string(guide().join("Settings reference.md")).unwrap();
+    for key in ["`clipper.vault`", "`clipper.folder`", "`clipper.rev`", "`clipper.show_import_dialog`", "Browsers for the web clipper"] {
+        assert!(reference.contains(key), "the settings reference lists {key}");
+    }
+    // the pictures: their files, their recipes and FEATURES.md show them
+    let recipes = fs::read_to_string(root().join("docs/screenshots/recipes.conf")).unwrap();
+    let features = fs::read_to_string(root().join("docs/FEATURES.md")).unwrap();
+    for picture in ["clipper-settings", "web-clip-note"] {
+        assert!(guide().join(format!("z_media/screenshots/{picture}.png")).is_file(), "the picture {picture}.png");
+        assert!(recipes.contains(&format!("[{picture}]")), "a recipe makes {picture}");
+        assert!(features.contains(&format!("screenshots/{picture}.png")), "FEATURES shows {picture}");
+    }
+}
+
+// spec: CLIP-070
+#[test]
+fn clip_070_the_known_limits_are_in_the_guide_and_on_the_settings_page_of_the_extension() {
+    let note = fs::read_to_string(guide().join("Web clipper.md")).unwrap();
+    let page = fs::read_to_string(root().join("extension/settings.html")).unwrap();
+    for limit in ["iframes", "canvas", "closed shadow roots", "Flatpak", "Snap", "keypad that shows its digits as ordinary text", "Form fields are never saved"] {
+        assert!(note.contains(limit), "the guide names the limit {limit:?}");
+        assert!(page.contains(limit), "the settings page names the limit {limit:?}");
+    }
+    // the way to make Firefox as a Snap work is in the guide (the preference), the page only says that it works
+    assert!(note.contains("widget.use-xdg-desktop-portal.native-messaging"));
 }

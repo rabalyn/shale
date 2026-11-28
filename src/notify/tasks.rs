@@ -30,7 +30,7 @@ fn key(rel: &Path, task: &Task, due: &str, today: &str) -> String {
 /// The items for `tasks` on `today` (`YYYY-MM-DD`): the open tasks due today or earlier that
 /// `is_new` lets through, as one item for a single task and one bundle for several (NOTIF-074).
 pub fn items(tasks: &[(PathBuf, Task)], today: &str, is_new: impl Fn(&str) -> bool) -> Option<Incoming> {
-    let due: Vec<(&PathBuf, &Task, String)> = tasks.iter().filter(|(_, t)| !t.done).filter_map(|(rel, t)| t.due.as_deref().filter(|d| *d <= today).map(|d| (rel, t, key(rel, t, d, today)))).filter(|(_, _, k)| is_new(k)).collect();
+    let due: Vec<(&PathBuf, &Task, String)> = tasks.iter().filter(|(_, t)| t.open()).filter_map(|(rel, t)| t.due.as_deref().filter(|d| *d <= today).map(|d| (rel, t, key(rel, t, d, today)))).filter(|(_, _, k)| is_new(k)).collect();
     let keys: Vec<String> = due.iter().map(|(_, _, k)| k.clone()).collect();
     match due.as_slice() {
         [] => None,

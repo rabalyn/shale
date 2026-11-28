@@ -3,7 +3,7 @@
 //! The built-in exports (the reading view, the PDF, the site) format with the `hayagriva` crate,
 //! which runs CSL styles; the entries are the ones the `biblatex` reader of the index already
 //! converted ([`super::reader::Entry::csl`]). The five named styles of ADR-0039 are CSL styles of
-//! the archive that comes with `hayagriva`, and the document's language decides the terms
+//! files of `assets/csl/` (read with `citationberg`, #668), and the document's language decides the terms
 //! ("and" or "und", "p." or "S."). One function, [`render`], takes the citation groups of a
 //! document in reading order, because numeric styles number the entries by first citation, and
 //! returns the text of every group and the list of the entries cited, so that every export draws
@@ -12,9 +12,8 @@
 use super::reader::Entry;
 use crate::markdown::citations::{Group, Item, Target};
 use crate::thesis::Lang;
-use hayagriva::archive::{self, ArchivedStyle};
-use hayagriva::citationberg::taxonomy::Locator;
-use hayagriva::citationberg::{IndependentStyle, Locale, LocaleCode, Style as Csl};
+use citationberg::taxonomy::Locator;
+use citationberg::{IndependentStyle, Locale, LocaleCode, LocaleFile, Style as Csl};
 use hayagriva::{BibliographyDriver, BibliographyRequest, BufWriteFormat, CitationItem, CitationRequest, CitePurpose, ElemChildren, LocatorPayload, SpecificLocator};
 use std::sync::{Arc, OnceLock};
 
@@ -59,13 +58,14 @@ impl Style {
         crate::markdown::front_matter_values(text).into_iter().find(|(k, _)| k == "citation-style").and_then(|(_, v)| v.first().and_then(|w| Style::named(w)))
     }
 
-    fn archived(self) -> ArchivedStyle {
+    /// The CSL file of the style (`assets/csl/`: Springer MathPhys, Chicago author-date, Alphanumeric, IEEE, APA).
+    fn source(self) -> &'static str {
         match self {
-            Style::Numeric => ArchivedStyle::SpringerMathphys,
-            Style::AuthorYear => ArchivedStyle::ChicagoAuthorDate,
-            Style::Alphabetic => ArchivedStyle::Alphanumeric,
-            Style::Ieee => ArchivedStyle::InstituteOfElectricalAndElectronicsEngineers,
-            Style::Apa => ArchivedStyle::AmericanPsychologicalAssociation,
+            Style::Numeric => include_str!("../../assets/csl/springer-mathphys.csl"),
+            Style::AuthorYear => include_str!("../../assets/csl/chicago-author-date.csl"),
+            Style::Alphabetic => include_str!("../../assets/csl/alphanumeric.csl"),
+            Style::Ieee => include_str!("../../assets/csl/ieee.csl"),
+            Style::Apa => include_str!("../../assets/csl/apa.csl"),
         }
     }
 
@@ -77,17 +77,22 @@ impl Style {
     fn csl(self) -> &'static IndependentStyle {
         static STYLES: [OnceLock<IndependentStyle>; 5] = [OnceLock::new(), OnceLock::new(), OnceLock::new(), OnceLock::new(), OnceLock::new()];
         let slot = Style::ALL.iter().position(|s| *s == self).unwrap_or(0);
-        STYLES[slot].get_or_init(|| match self.archived().get() {
-            Csl::Independent(style) => style,
-            // the five are independent styles; a dependent one would name its parent
-            Csl::Dependent(_) => unreachable!("the styles of ADR-0039 §5 are independent"),
+        STYLES[slot].get_or_init(|| match Csl::from_xml(self.source()) {
+            Ok(Csl::Independent(style)) => style,
+            // the five are independent styles that come with the program; `format_tests` renders each
+            _ => unreachable!("the styles of ADR-0039 §5 are independent CSL files"),
         })
     }
 }
 
 fn locales() -> &'static [Locale] {
     static LOCALES: OnceLock<Vec<Locale>> = OnceLock::new();
-    LOCALES.get_or_init(archive::locales)
+    LOCALES.get_or_init(|| {
+        [include_str!("../../assets/csl/locales-de-DE.xml"), include_str!("../../assets/csl/locales-en-US.xml")]
+            .into_iter()
+            .map(|xml| LocaleFile::from_xml(xml).map(Locale::from).unwrap_or_else(|e| unreachable!("a locale file of assets/csl/: {e}")))
+            .collect()
+    })
 }
 
 /// One entry of the list of references.

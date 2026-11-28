@@ -251,6 +251,7 @@ const DATA = {
   {"cat":"Format","id":"note.wiki_link","label":"Note: Link to a note button","lin":["Alt+L"],"mac":[],"scope":"NoteView","short":"Note link"},
   {"cat":"Format","id":"note.web_link","label":"Note: Web link button","lin":["Alt+W"],"mac":[],"scope":"NoteView","short":"Web link"},
   {"cat":"Format","id":"note.embed","label":"Note: Embed button (opens the file picker)","lin":["Alt+M"],"mac":[],"scope":"NoteView","short":"Embed"},
+  {"cat":"Format","id":"note.carousel","label":"Note: Image carousel button (a carousel callout with a picture)","lin":[],"mac":[],"scope":"NoteView","short":"Image carousel"},
   {"cat":"Format","id":"note.clear","label":"Note: Clear formatting button","lin":["Alt+X"],"mac":[],"scope":"NoteView","short":"Clear format"},
   {"cat":"Format","id":"note.cite","label":"Note: Insert citation button (thesis bar; opens the picker of keys)","lin":[],"mac":[],"scope":"NoteView","short":"Insert citation"},
   {"cat":"Format","id":"note.reference","label":"Note: Insert reference button (thesis bar; opens the picker of labels)","lin":[],"mac":[],"scope":"NoteView","short":"Insert reference"},
@@ -269,6 +270,11 @@ const DATA = {
   {"cat":"Format","id":"note.fold_all","label":"Fold every block of the note","lin":["Ctrl+Shift+O"],"mac":["Ctrl+Shift+O"],"scope":"NoteView","short":"Fold all"},
   {"cat":"Format","id":"note.unfold_all","label":"Unfold every block of the note","lin":["Ctrl+Shift+I"],"mac":["Ctrl+Shift+I"],"scope":"NoteView","short":"Unfold all"},
   {"cat":"Format","id":"note.copy_code","label":"Copy the code of the code block at the cursor","lin":["Ctrl+Shift+C"],"mac":["Ctrl+Shift+C"],"scope":"NoteView","short":"Copy code"},
+  {"cat":"Format","id":"note.paste_markdown","label":"Paste as Markdown (the web page on the clipboard, as Markdown at the cursor)","lin":["Ctrl+Alt+V"],"mac":["Ctrl+Alt+V"],"scope":"NoteView","short":"Paste as Markdown","win":[]},
+  {"cat":"Format","id":"note.find","label":"Find in the note (opens the find bar)","lin":["Ctrl+F"],"mac":["Ctrl+F"],"scope":"NoteView","short":"Find"},
+  {"cat":"Format","id":"note.find_next","label":"Go to the next match of the find bar","lin":["F3"],"mac":["Ctrl+G"],"scope":"NoteView","short":"Find next"},
+  {"cat":"Format","id":"note.find_prev","label":"Go to the previous match of the find bar","lin":["Shift+F3"],"mac":["Ctrl+Shift+G"],"scope":"NoteView","short":"Find previous"},
+  {"cat":"Format","id":"note.replace","label":"Find and replace in the note (opens the find bar with its replace row)","lin":["Ctrl+H"],"mac":["Ctrl+Alt+F"],"scope":"Editor","short":"Find and replace"},
   {"cat":"Moving","id":"normal.alternate_view","label":"Back to the previous view of this tab (again: forward)","lin":["Space Tab"],"mac":["Space Tab"],"scope":"EditorNormal","short":"Alt. view"},
   {"cat":"App","id":"normal.find_file","label":"Find a file by name","lin":["Space F F"],"mac":["Space F F"],"scope":"MainViews","short":"Find file"},
   {"cat":"App","id":"normal.search_all","label":"Search notes, mail and posts","lin":["Space F G"],"mac":["Space F G"],"scope":"MainViews","short":"Search all"},
@@ -653,8 +659,10 @@ function fmtBinding(str, plat) {
 function fmtLayer(plat) { const L = layerNow(); return L.size ? fmt(L, "", plat).replace(/\+$/, "") : "no modifier"; }
 
 /* ---------- data for the current view ---------- */
+/* the default keys of an action on a system: Windows has its own only where they differ from Linux (a.win) */
+function defOf(a, plat) { return plat === "m" ? a.mac : (plat === "w" && a.win) ? a.win : a.lin; }
 function bindingsOf(a, plat) {
-  const def = plat === "m" ? a.mac : a.lin;
+  const def = defOf(a, plat);
   if (Object.prototype.hasOwnProperty.call(ST.overrides, a.id)) return { keys: ST.overrides[a.id], changed: JSON.stringify(ST.overrides[a.id]) !== JSON.stringify(def) };
   return { keys: def, changed: false };
 }
@@ -794,7 +802,7 @@ function renderMine() {
 function renderTable() {
   const plat = ST.plat, q = ST.q.trim().toLowerCase();
   const rows = [];
-  for (const a of ACTIONS) rows.push({ cat: a.cat, label: a.label, scope: a.scope, lin: a.lin.map(k => fmtBinding(k, "l")).join(", ") || "—", mac: a.mac.map(k => fmtBinding(k, "m")).join(", ") || "none", mine: Object.prototype.hasOwnProperty.call(ST.overrides, a.id) ? (ST.overrides[a.id].map(k => fmtBinding(k, plat)).join(", ") || "unbound") : "", first: (plat === "m" ? a.mac : a.lin)[0], fixed: false });
+  for (const a of ACTIONS) rows.push({ cat: a.cat, label: a.label, scope: a.scope, lin: (a.lin.map(k => fmtBinding(k, "l")).join(", ") || "—") + (a.win ? " · Windows: " + (a.win.map(k => fmtBinding(k, "w")).join(", ") || "none") : ""), mac: a.mac.map(k => fmtBinding(k, "m")).join(", ") || "none", mine: Object.prototype.hasOwnProperty.call(ST.overrides, a.id) ? (ST.overrides[a.id].map(k => fmtBinding(k, plat)).join(", ") || "unbound") : "", first: defOf(a, plat)[0], fixed: false });
   for (const b of BUILTIN) { const c = b.c; rows.push({ cat: b.cat, label: b.label + (b.note ? " — " + b.note : ""), scope: b.scope, lin: /[lw]/.test(b.p) ? fmtBinding(c, "l") : "—", mac: b.p.includes("m") ? fmtBinding(c, "m") : "—", mine: "", first: b.p.includes(plat) ? c : null, fixed: true }); }
   let h = "";
   for (const [c, d] of Object.entries(CATS)) {

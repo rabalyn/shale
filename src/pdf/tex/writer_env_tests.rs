@@ -266,6 +266,31 @@ fn tex_env_long_code_breaks_across_pages_on_its_box_in_articles_and_books() {
     }
 }
 
+// spec: TEX-068, TEX-027
+#[test]
+#[ignore = "needs the container: tests/tex-env/tex-env.sh build"]
+fn tex_env_a_callout_of_every_type_a_nested_one_and_a_folded_one_compile_in_articles_books_and_slides() {
+    crate::env_lock::hold();
+    let words = ["note", "abstract", "info", "todo", "tip", "success", "question", "warning", "failure", "danger", "bug", "example", "quote"];
+    let all: String = words.iter().map(|w| format!("> [!{w}] Title of {w}x\n> Body of {w}x with `code` and a [[Another note]].\n\n")).collect();
+    let note = format!("# Rich sample note\n\n## Callouts\n\n{all}> [!warning]- Folded\n> Opened\n>\n> > [!tip]+ Inner\n> > Innermost\n\nAfter the callouts\n");
+    for kind in ["pub", "thesis", "beamer"] {
+        let (pdf, doc) = export(&note, kind, Language::En, &[("author", "Ada Lovelace"), ("reviewer", "Prof. A")], false);
+        let text = squashed(pdf.clone());
+        for w in words {
+            assert!(text.contains(&format!("Titleof{w}x")) && text.contains(&format!("Bodyof{w}xwith")), "{kind}: the callout {w}\n{text}\n{}", doc.tex);
+        }
+        for w in ["Folded", "Opened", "Inner", "Innermost", "Afterthecallouts"] {
+            assert!(text.contains(w), "{kind}: {w} is printed (a folded callout is open)\n{text}");
+        }
+        // the tint of the warning box and of the tip box are drawn
+        for k in [crate::callout::Kind::Warning, crate::callout::Kind::Tip] {
+            let t = crate::callout::palette::print(k).tint;
+            assert!(fills_with(&pdf, [t.r(), t.g(), t.b()]), "{kind}: the tint of {k:?}");
+        }
+    }
+}
+
 // spec: TEX-015, TEX-041, TEX-042, TEX-008, TEX-027
 #[test]
 #[ignore = "needs the container: tests/tex-env/tex-env.sh build"]

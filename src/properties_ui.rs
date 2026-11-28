@@ -3,12 +3,15 @@
 //! `properties`; this file only draws it.
 
 use crate::config::PropertiesView;
-use crate::properties::{self, Card, Kind, Person};
+use crate::properties::{self, Card, Declared, Kind, Person, PropType};
 use crate::reader::ReaderAction;
 use crate::theme;
 use crate::vault::Vault;
 use eframe::egui::{self, Align, CornerRadius, Layout, RichText, Ui};
 use std::path::Path;
+
+mod edit;
+pub use edit::set_week_monday;
 
 /// The filled, rounded box the front matter is drawn in.
 fn boxed<R>(ui: &mut Ui, add: impl FnOnce(&mut Ui) -> R) -> R {
@@ -29,38 +32,50 @@ fn card_body(ui: &mut Ui, c: &Card, vault: &Vault, rel: &Path, out: &mut Option<
     match c.kind {
         Kind::Email => email(ui, c, vault, rel, out),
         Kind::Event => event(ui, c, vault, rel, out),
-        Kind::Word => word(ui, c),
-        Kind::Generic => generic(ui, c),
+        Kind::Word => word(ui, c, &vault.prop_types),
+        Kind::Generic => generic(ui, c, &vault.prop_types),
     }
     tags(ui, c);
 }
 
 /// Draw the front matter of `text`; `raw` are its property lines (between the two `---`).
-pub fn show(ui: &mut Ui, text: &str, raw: &[&str], view: PropertiesView, vault: &Vault, rel: &Path, out: &mut Option<ReaderAction>) {
+/// `look` is the view and the most lines a card of the reading view is high before it scrolls (CFG-088).
+pub fn show(ui: &mut Ui, text: &str, raw: &[&str], (view, lines): (PropertiesView, usize), vault: &Vault, rel: &Path, out: &mut Option<ReaderAction>) {
     let card = Card::parse(text);
     let view = if card.is_none() { PropertiesView::Raw } else { view };
     boxed(ui, |ui| {
         let open_id = egui::Id::unique(("shale-properties-open", rel));
         let open: bool = ui.ctx().data(|d| d.get_temp(open_id)).unwrap_or(false);
-        let mut toggled = false;
+        let editing = card.is_some() && view != PropertiesView::Raw && edit::is_on(ui.ctx(), rel);
+        let (mut toggled, mut edit_toggled) = (false, false);
+        // an edited card is as high as its rows: the menus and the add field must not scroll out of reach
+        let height = (!editing).then(|| clip_height(ui, lines) - 16.0);
         match (view, &card) {
             (PropertiesView::Raw, _) | (_, None) => raw_lines(ui, raw),
-            (PropertiesView::Folded, Some(_)) => {
+            (PropertiesView::Folded, Some(c)) => {
                 ui.horizontal(|ui| {
                     toggled = toggle(ui, open);
                     ui.label(RichText::new(properties::summary(text).unwrap_or_else(|| "Properties".into())).color(theme::palette().muted));
+                    edit_toggled = edit::toggle(ui, editing);
                 });
+                if editing {
+                    scrolling(ui, height, rel, |ui| edit::rows(ui, c, text, vault, rel, out));
+                }
             }
             (PropertiesView::Card, Some(c)) => {
-                card_body(ui, c, vault, rel, out);
+                scrolling(ui, height, rel, |ui| if editing { edit::rows(ui, c, text, vault, rel, out) } else { card_body(ui, c, vault, rel, out) });
                 ui.horizontal(|ui| {
                     toggled = toggle(ui, open);
                     ui.label(RichText::new("All properties").small().color(theme::palette().muted));
+                    edit_toggled = edit::toggle(ui, editing);
                 });
             }
         }
         if toggled {
             ui.ctx().data_mut(|d| d.insert_temp(open_id, !open));
+        }
+        if edit_toggled {
+            edit::set_on(ui.ctx(), rel, !editing);
         }
         if open && view != PropertiesView::Raw && card.is_some() {
             ui.add_space(4.0);
@@ -72,10 +87,38 @@ pub fn show(ui: &mut Ui, text: &str, raw: &[&str], view: PropertiesView, vault: 
 /// The card of the front matter of `text` alone, as the editor draws it for a folded front matter
 /// (EDIT-081): the same body as in [`show`] without the "All properties" toggle. False, and nothing
 /// drawn, when the front matter has no property and so no card.
-pub fn card(ui: &mut Ui, text: &str, vault: &Vault, rel: &Path, out: &mut Option<ReaderAction>) -> bool {
+/// A card higher than `max` (its whole height with the box's margins) scrolls inside it (EDIT-084, CFG-088).
+pub fn card(ui: &mut Ui, text: &str, vault: &Vault, rel: &Path, max: Option<f32>, out: &mut Option<ReaderAction>) -> bool {
     let Some(c) = Card::parse(text) else { return false };
-    boxed(ui, |ui| card_body(ui, &c, vault, rel, out));
+    let editing = edit::is_on(ui.ctx(), rel);
+    boxed(ui, |ui| {
+        scrolling(ui, max.map(|m| m - 16.0), rel, |ui| {
+            if editing {
+                edit::rows(ui, &c, text, vault, rel, out);
+            } else {
+                card_body(ui, &c, vault, rel, out);
+            }
+            // the same toggle as the reading view's card has (EDIT-187)
+            if edit::toggle(ui, editing) {
+                edit::set_on(ui.ctx(), rel, !editing);
+            }
+        });
+    });
     true
+}
+
+/// `add` in a scroll area that is at most `max` high (none: not in one). Only down and up: the rows wrap, so
+/// a long list value stays readable.
+fn scrolling(ui: &mut Ui, max: Option<f32>, rel: &Path, add: impl FnOnce(&mut Ui)) {
+    match max {
+        Some(h) => {
+            egui::ScrollArea::vertical().id_salt(("card-scroll", rel)).max_height(h).auto_shrink([false, true]).show(ui, |ui| {
+                ui.set_width(ui.available_width());
+                add(ui);
+            });
+        }
+        None => add(ui),
+    }
 }
 
 /// How high [`card`] is when it is `width` wide: a sizing pass in an invisible child of `ui` that
@@ -83,7 +126,15 @@ pub fn card(ui: &mut Ui, text: &str, vault: &Vault, rel: &Path, out: &mut Option
 pub fn card_height(ui: &mut Ui, text: &str, vault: &Vault, rel: &Path, width: f32) -> Option<f32> {
     let rect = egui::Rect::from_min_size(ui.max_rect().min, egui::vec2(width, 10_000.0));
     let mut child = ui.new_child(egui::UiBuilder::new().id_salt("card-height").max_rect(rect).sizing_pass().invisible());
-    card(&mut child, text, vault, rel, &mut None).then(|| child.min_rect().height())
+    card(&mut child, text, vault, rel, None, &mut None).then(|| child.min_rect().height())
+}
+
+/// The height of a card of `lines` lines of text (the setting `properties_card_lines`, CFG-088, kept in
+/// its range): the rows with the gaps between them and the box's margins.
+pub fn clip_height(ui: &Ui, lines: usize) -> f32 {
+    let lines = lines.clamp(*crate::config::CARD_LINES_RANGE.start(), *crate::config::CARD_LINES_RANGE.end());
+    let row = ui.text_style_height(&egui::TextStyle::Body) + ui.spacing().item_spacing.y;
+    lines as f32 * row + 16.0
 }
 
 /// The ▸/▾ button; true when it was clicked.
@@ -228,21 +279,29 @@ fn event(ui: &mut Ui, c: &Card, vault: &Vault, rel: &Path, out: &mut Option<Read
     }
 }
 
-fn word(ui: &mut Ui, c: &Card) {
+fn word(ui: &mut Ui, c: &Card, declared: &Declared) {
     ui.horizontal_wrapped(|ui| {
         muted(ui, "Word document");
         if let Some(p) = c.page_chip() {
             chip(ui, &p, theme::palette().text, theme::palette().bg_hover);
         }
     });
-    for (k, v) in c.rows() {
-        row(ui, &k, &v);
-    }
+    rows(ui, c, declared);
 }
 
-fn generic(ui: &mut Ui, c: &Card) {
+fn generic(ui: &mut Ui, c: &Card, declared: &Declared) {
+    rows(ui, c, declared);
+}
+
+/// The rows of a card; a checkbox is drawn as a box, ticked or not (EDIT-178).
+fn rows(ui: &mut Ui, c: &Card, declared: &Declared) {
     for (k, v) in c.rows() {
-        row(ui, &k, &v);
+        let shown = match (c.type_of(&k, declared), v.as_str()) {
+            (PropType::Checkbox, "true") => "☑",
+            (PropType::Checkbox, "false") => "☐",
+            _ => v.as_str(),
+        };
+        row(ui, &k, shown);
     }
 }
 

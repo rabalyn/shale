@@ -9,6 +9,7 @@
 //! The cursor in normal mode sits *on* a character, as in vim: never on a line break, except on
 //! an empty line.
 
+use crate::find;
 use crate::markdown;
 use crate::undo::History;
 
@@ -69,6 +70,8 @@ pub struct Effects {
     pub request_paste: bool,
     /// the cursor moved: scroll it into view
     pub moved: bool,
+    /// the cursor jumped to a line or a match (`:` + number, `/`), not a step: a callout that folds the target opens (EDIT-160)
+    pub jumped: bool,
     /// `gt`: follow the link under the cursor, as a click on it would
     pub follow_link: bool,
     /// `za` `zc` `zo` `zM` `zR`: do this to the folds (EDIT-078)
@@ -199,20 +202,6 @@ fn line_n(c: &[char], n: usize) -> usize {
     start
 }
 
-/// Char indices where `query` starts (ignoring case).
-fn matches(text: &str, query: &str) -> Vec<usize> {
-    let q = query.to_lowercase();
-    let mut out = Vec::new();
-    let mut from = 0;
-    while from <= text.len() {
-        let Some(i) = markdown::find_ci(&text[from..], &q) else { break };
-        let at = from + i;
-        out.push(markdown::byte_to_char(text, at));
-        from = at + text[at..].chars().next().map(|ch| ch.len_utf8()).unwrap_or(1);
-    }
-    out
-}
-
 fn char_range_text(text: &str, a: usize, b: usize) -> String {
     text.chars().skip(a).take(b.saturating_sub(a)).collect()
 }
@@ -255,6 +244,12 @@ impl Vim {
 
     pub fn visual(&self) -> bool {
         matches!(self.mode, Mode::Visual | Mode::VisualLine)
+    }
+
+    /// A key has started a command that the next one finishes (`g`, `d`, `z`, a paste): the next key
+    /// belongs to it (QUERY-036).
+    pub fn pending(&self) -> bool {
+        self.pending_g || self.pending_d || self.pending_z || self.paste_pending
     }
 
     /// The selection as a char range (start, end exclusive) in visual mode.
@@ -513,28 +508,26 @@ impl Vim {
         }
     }
 
+    /// The cursor after `n` / `N` (EDIT-134): the next match of the engine after the cursor,
+    /// wrapping around.
     fn search_step(&mut self, text: &str, pos: usize, forward: bool) -> usize {
         let Some(q) = self.last_search.clone().filter(|q| !q.is_empty()) else {
             self.message = Some("No previous search".into());
             return pos;
         };
-        let all = matches(text, &q);
-        if all.is_empty() {
+        let all = find::find_all(text, &find::Query::literal(&q)).map(|f| f.matches).unwrap_or_default();
+        let at = markdown::char_to_byte(text, pos);
+        // forward starts after the cursor's own character, backward before the cursor
+        let from = if forward { at + text[at..].chars().next().map_or(1, char::len_utf8) } else { at };
+        let Some(i) = find::next_match(&all, from, forward) else {
             self.message = Some(format!("Pattern not found: {q}"));
             return pos;
+        };
+        let start = all[i].start;
+        if (forward && start < from) || (!forward && start >= from) {
+            self.message = Some(if forward { "search hit BOTTOM, continuing at TOP".into() } else { "search hit TOP, continuing at BOTTOM".into() });
         }
-        let hit = if forward { all.iter().copied().find(|&m| m > pos) } else { all.iter().rev().copied().find(|&m| m < pos) };
-        match hit {
-            Some(m) => m,
-            None => {
-                self.message = Some(if forward { "search hit BOTTOM, continuing at TOP".into() } else { "search hit TOP, continuing at BOTTOM".into() });
-                if forward {
-                    all[0]
-                } else {
-                    *all.last().unwrap()
-                }
-            }
-        }
+        markdown::byte_to_char(text, start)
     }
 
     /// Keys while `:` or `/` is being typed.
@@ -566,6 +559,7 @@ impl Vim {
                     self.cursor = if self.visual() { to } else { clamp_normal(&c, to) };
                 }
                 fx.moved |= self.cursor != before;
+                fx.jumped |= self.cursor != before;
             }
             _ => self.cmdline = Some((kind, line)),
         }
@@ -714,7 +708,7 @@ mod tests {
         assert_eq!(run(T, 5, "vza").2.fold, None, "not in visual mode");
     }
 
-    // spec: EDIT-012
+    // spec: EDIT-012, EDIT-134
     #[test]
     fn colon_line_numbers_and_slash_search() {
         assert_eq!(at(T, 0, ":3<cr>"), 21);
@@ -733,6 +727,33 @@ mod tests {
         let (v, _, _) = run(text, 0, "/pear<cr>");
         assert_eq!((v.cursor, v.message.as_deref()), (0, Some("Pattern not found: pear")));
         assert_eq!(at("Straße STRAẞE", 0, "/straße<cr>"), 7);
+    }
+
+    // spec: EDIT-134
+    #[test]
+    fn edit_134_slash_n_and_capital_n_give_what_they_gave_before_on_the_engine() {
+        let text = "Apple pie\napple tree\nno APPLE";
+        assert_eq!(at(text, 0, "/apple<cr>"), 10);
+        assert_eq!(at(text, 0, "/apple<cr>n"), 24);
+        assert_eq!(at(text, 0, "/apple<cr>nN"), 10);
+        assert_eq!(at("äpfel äpfel", 0, "/ÄPFEL<cr>"), 6, "multibyte text: a character cursor, not bytes");
+        assert_eq!(at("abc a.c", 0, "/a.c<cr>"), 4, "the search is literal: the dot is a dot");
+    }
+
+    // spec: EDIT-134
+    #[test]
+    fn edit_134_the_search_ignores_case_wraps_and_reports_no_match() {
+        let text = "x Foo\nfoo";
+        let (v, _, _) = run(text, 0, "/foo<cr>");
+        assert_eq!((v.cursor, v.message.as_deref()), (2, None));
+        let (v, _, _) = run(text, 0, "/foo<cr>nn");
+        assert_eq!((v.cursor, v.message.as_deref()), (2, Some("search hit BOTTOM, continuing at TOP")));
+        let (v, _, _) = run(text, 0, "/foo<cr>N");
+        assert_eq!((v.cursor, v.message.as_deref()), (6, Some("search hit TOP, continuing at BOTTOM")));
+        let (v, _, _) = run(text, 0, "/bar<cr>");
+        assert_eq!((v.cursor, v.message.as_deref()), (0, Some("Pattern not found: bar")));
+        let (v, _, _) = run(text, 0, "n");
+        assert_eq!(v.message.as_deref(), Some("No previous search"));
     }
 
     // spec: EDIT-043

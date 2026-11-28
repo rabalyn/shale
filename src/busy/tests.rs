@@ -283,8 +283,10 @@ fn job_015_the_mail_view_shows_the_check_of_the_index_with_a_spinner_while_its_t
 #[test]
 fn job_015_the_store_opens_at_start_when_there_is_an_account_though_the_mail_view_is_not_open() {
     let dir = test_dir::TestDir::new("busy-mail-start");
-    crate::vault::write_sample_vault(&dir).unwrap();
+    crate::userguide::write_demo_vault(&dir).unwrap();
     let mut app = ShaleApp::build(Options { screenshot: None, vault: Some(dir.to_path_buf()), view: None, keys: None }, false);
+    // the window opens the first note of the vault; these tests start on the start note of the guide
+    app.open(std::path::Path::new("Start here.md"), false);
     app.cfg.mail_accounts = vec![crate::config::MailAccount { id: "a".into(), ..Default::default() }];
     assert!(!app.tabbar.tabs.iter().any(|t| t.view == crate::app::View::Mail));
     let mut h = Headless::new();
@@ -316,8 +318,10 @@ fn job_016_the_mail_view_shows_the_rebuild_of_the_index_with_a_spinner_and_cance
 
 fn window(tag: &str) -> (ShaleApp, Headless, test_dir::TestDir) {
     let dir = test_dir::TestDir::new(&format!("busy-{tag}"));
-    crate::vault::write_sample_vault(&dir).unwrap();
+    crate::userguide::write_demo_vault(&dir).unwrap();
     let mut app = ShaleApp::build(Options { screenshot: None, vault: Some(dir.to_path_buf()), view: None, keys: None }, false);
+    // the window opens the first note of the vault; these tests start on the start note of the guide
+    app.open(std::path::Path::new("Start here.md"), false);
     let mut h = Headless::new();
     h.frames(&mut app, 4);
     (app, h, dir)
@@ -362,7 +366,7 @@ fn job_007_the_indicator_sits_top_right_of_the_editor_pane_lists_the_tasks_and_c
 fn job_007_a_click_pins_the_list_open_and_the_indicator_follows_the_rightmost_pane() {
     let (mut app, mut h, _dir) = window("pinned");
     let _t = app.busy.begin(SYNC, "Syncing with git…").unwrap();
-    app.open_in_split_right(crate::app::View::Note("Ideas.md".into()));
+    app.open_in_split_right(crate::app::View::Note("Notes and links.md".into()));
     h.frames(&mut app, 4);
     let right = *app.panes.rects.last().unwrap();
     let at = painted_at(&h, "Syncing with git…").expect("the text of the task");
@@ -514,4 +518,25 @@ fn job_024_housekeeping_spawns_wait_to_be_listed_and_run_at_once_and_a_token_can
     assert!(matches!(job.recv_timeout(Duration::from_millis(10)), Err(std::sync::mpsc::RecvTimeoutError::Timeout)));
     tx.send(()).unwrap();
     assert_eq!(job.recv_timeout(WAIT), Ok(Ok(true)));
+}
+
+// spec: JOB-041
+#[test]
+fn job_041_a_step_changes_the_label_of_a_running_task_and_does_nothing_after_it_ended() {
+    let busy = Busy::default();
+    let task = busy.begin(SYNC, "Syncing…").unwrap();
+    let labeller = task.labeller();
+    labeller.step("pushing");
+    assert_eq!(busy.info(&SYNC).unwrap().label, "Syncing (pushing)…");
+    labeller.step("done");
+    assert_eq!(busy.info(&SYNC).unwrap().label, "Syncing (done)…", "a step replaces the one before");
+    assert_eq!(busy.list()[0].label, "Syncing (done)…", "the indicator lists the new label");
+    drop(task);
+    labeller.step("late");
+    assert!(busy.info(&SYNC).is_none(), "an ended task is not brought back");
+    // a later task with the same key is not relabelled by the old handle
+    let again = busy.begin(SYNC, "Syncing…").unwrap();
+    labeller.step("stale");
+    assert_eq!(busy.info(&SYNC).unwrap().label, "Syncing…");
+    drop(again);
 }

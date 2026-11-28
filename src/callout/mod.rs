@@ -3,18 +3,27 @@
 //! the list of types with their aliases; the model of a whole callout with its body and nesting
 //! is [`model`], the colours of the types [`palette`] (CFG-085) and their icons [`icons`] (EDIT-161).
 //!
-//! `model`, `palette` and `icons` have no caller in the app yet: the reading view (EDIT-159), the
-//! editor (EDIT-160) and the exports (PDF-044, TEX-068, SITE-086, DOCX-021) come with the next
-//! phases of #730, and each removes the `cfg(test)` of the module it calls first.
+//! The reading view draws a callout with [`view`] (EDIT-159); the editor (EDIT-160) folds with [`editor`] and
+//! draws in `editor/callout_ui.rs`. The exports
+//! (PDF-044, TEX-068, SITE-086, DOCX-021) come with the next phases of #730.
 
+pub mod custom;
 #[cfg(test)]
+mod custom_tests;
+pub mod editor;
+#[cfg(test)]
+mod editor_tests;
+pub mod export;
+#[cfg(test)]
+mod fold_tests;
 pub mod icons;
-#[cfg(test)]
 pub mod model;
-#[cfg(test)]
 pub mod palette;
 #[cfg(test)]
 mod tests;
+#[cfg(test)]
+mod ui_tests;
+pub mod view;
 
 /// The type of a callout. `Carousel` is the special one of EDIT-142; an unknown word is `Note`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -33,6 +42,8 @@ pub enum Kind {
     Example,
     Quote,
     Carousel,
+    /// a type of the vault's table (EDIT-162): the index in the list of `custom`
+    Custom(u8),
 }
 
 /// The fold mark after the marker: `[!type]-` starts folded, `[!type]+` starts open.
@@ -43,7 +54,7 @@ pub enum Fold {
 }
 
 /// The words of every type, lower case: the name first, then the aliases (EDIT-158).
-const WORDS: &[(Kind, &[&str])] = &[
+pub const WORDS: &[(Kind, &[&str])] = &[
     (Kind::Note, &["note"]),
     (Kind::Abstract, &["abstract", "summary", "tldr"]),
     (Kind::Info, &["info"]),
@@ -61,9 +72,9 @@ const WORDS: &[(Kind, &[&str])] = &[
 ];
 
 impl Kind {
-    /// The type a word (the `info` of `[!Info]`) names, in any case; an unknown word is `Note`.
+    /// The type a word (the `info` of `[!Info]`) names, in any case; a built-in word first, then the vault's custom types (EDIT-162); an unknown word is `Note`.
     pub fn from_word(word: &str) -> Kind {
-        WORDS.iter().find(|(_, words)| words.iter().any(|w| w.eq_ignore_ascii_case(word))).map_or(Kind::Note, |(k, _)| *k)
+        WORDS.iter().find(|(_, words)| words.iter().any(|w| w.eq_ignore_ascii_case(word))).map_or_else(|| custom::from_word(word).unwrap_or(Kind::Note), |(k, _)| *k)
     }
 }
 

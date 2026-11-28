@@ -46,6 +46,14 @@ pub(super) fn sample_vault(tag: &str) -> (crate::vault::Vault, test_dir::TestDir
     (crate::vault::Vault::open(&dir).unwrap(), dir)
 }
 
+/// The sample thesis of the user guide (`docs/userguide/Thesis sample`, DEV-059) as a vault that holds it as the folder `Thesis sample`.
+pub(super) fn guide_sample_vault(tag: &str) -> (crate::vault::Vault, test_dir::TestDir) {
+    let (_, dir) = temp_vault(tag, &[]);
+    std::fs::create_dir_all(dir.join("Thesis sample")).unwrap();
+    super::archive::copy_folder(&Path::new(env!("CARGO_MANIFEST_DIR")).join("docs/userguide/Thesis sample"), &dir.join("Thesis sample")).unwrap();
+    (crate::vault::Vault::open(&dir).unwrap(), dir)
+}
+
 /// A thesis of three chapters (BOOK-020, BOOK-021): the top folder note has the book's properties
 /// and cites `knuth1984`; every chapter has a figure and refers to the others; chapter three has a
 /// table, an equation and a section; `lamport1994` is cited in two chapters. `extra` replaces files.
@@ -152,6 +160,15 @@ fn tex_044_an_at_sign_that_is_no_citation_stays_text() {
     // a note of somebody else's text has no citations at all
     let t = tex("---\ntype: email\nbibliography: refs.bib\n---\nSee [@knuth1984].\n");
     assert!(!t.contains("\\autocite"), "{t}");
+}
+
+// spec: TEX-044
+#[test]
+fn tex_044_a_link_whose_text_starts_with_an_at_sign_is_a_link_and_no_citation() {
+    // ADR-0039 rule 5 (#701), also after another link
+    let t = tex(&with_bib("See [a](https://example.org/a) [@knuth1984](https://example.org/k) and [@knuth1984].\n"));
+    assert_eq!(t.matches("\\autocite").count(), 1, "only the bracket without a link is a citation: {t}");
+    assert!(t.contains("https://example.org/k"), "the link is kept: {t}");
 }
 
 // spec: TEX-044

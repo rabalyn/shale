@@ -8,6 +8,7 @@ pub(crate) mod blocks;
 pub mod board;
 mod body;
 pub mod book;
+mod callout;
 pub mod catalogue;
 pub mod compile;
 mod ctan;

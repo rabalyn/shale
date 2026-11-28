@@ -328,6 +328,8 @@ impl ShaleApp {
                     return false;
                 }
                 self.history_imported(&made, &touched);
+                // the web pages of the spool that this dialog was for are done (CLIP-073)
+                self.clip_dialog_done(&d.items);
                 if d.link_on {
                     if let Some(note) = d.link_into.clone() {
                         self.add_links(&note, &made, &files, &linked);

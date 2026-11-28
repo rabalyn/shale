@@ -52,7 +52,7 @@ pub(super) fn titles(n: &Notifier) -> Vec<String> {
 }
 
 fn task(text: &str, due: Option<&str>, done: bool) -> (PathBuf, Task) {
-    (PathBuf::from("Notes").join("Plan.md"), Task { line: 4, check_offset: 0, done, text: text.into(), indent: 0, due: due.map(String::from) })
+    (PathBuf::from("Notes").join("Plan.md"), Task { line: 4, check_offset: 0, done, kind: crate::markdown::TaskKind::Open, text: text.into(), indent: 0, due: due.map(String::from) })
 }
 
 // spec: NOTIF-001, NOTIF-002, NOTIF-014
@@ -316,7 +316,7 @@ fn notif_073_the_key_of_a_task_holds_the_note_a_hash_the_due_date_and_the_day_an
 /// A window on a vault with these notes, settled, with a clock the test moves.
 pub(super) fn window(tag: &str, notes: &[(&str, &str)]) -> (ShaleApp, Headless, test_dir::TestDir, Arc<AtomicI64>) {
     let d = test_dir::TestDir::new(&format!("notify-{tag}"));
-    crate::vault::write_sample_vault(&d).unwrap();
+    crate::userguide::write_demo_vault(&d).unwrap();
     for (name, text) in notes {
         crate::fsutil::write_atomic(&d.join(name), text.as_bytes()).unwrap();
     }
@@ -404,7 +404,7 @@ fn notif_025_the_bell_counts_the_unread_and_its_popup_opens_the_item_and_reads_i
 // spec: NOTIF-041, NOTIF-042, NOTIF-045
 #[test]
 fn notif_042_an_open_tab_of_the_target_is_reused_and_else_a_new_one_opens() {
-    let (mut app, _hl, _d, _) = window("reuse", &[]);
+    let (mut app, _hl, _d, _) = window("reuse", &[("Ideas.md", "# Ideas\n\none\ntwo\nthree\n")]);
     let rel = "Ideas.md";
     let none_open = app.notify_open_actions(&Target::NoteLine { rel: rel.into(), line: 2 });
     assert!(matches!(none_open.as_slice(), [crate::app::Action::Open { new_tab: true, .. }, crate::app::Action::GotoLine { line: 2, .. }]));

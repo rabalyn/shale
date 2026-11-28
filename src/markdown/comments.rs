@@ -1,4 +1,5 @@
-//! Obsidian comments (EDIT-154): `%%inline%%` and `%%` … `%%` over several lines. Pure text, no UI.
+//! Obsidian comments (EDIT-154): `%%inline%%` and `%%` … `%%` over several lines, and HTML comments
+//! `<!-- … -->` (#740, EDIT-172) the same way. Pure text, no UI.
 //!
 //! A comment is text the writer keeps for themselves: the reading view hides it (EDIT-155), the
 //! editor dims it (EDIT-156) and no export has it (PDF-043, TEX-067, SITE-085, DOCX-020, BOOK-023).
@@ -7,12 +8,13 @@ use std::borrow::Cow;
 use std::ops::Range;
 
 /// The byte ranges of the comments of `text`, delimiters included, in order. A comment runs from a
-/// `%%` to the next `%%`, over lines too. Not comments: a `%%` in the front matter, in a fenced code
+/// `%%` to the next `%%`, over lines too; an HTML comment `<!-- … -->` is one as well (#740, EDIT-172), unless
+/// it is a marker of Shale's own (`<!-- shale… -->`, `<!-- dataflow:… -->`). Not comments: a `%%` in the front matter, in a fenced code
 /// block, in an inline code span, a `%%` that is never closed (it stays text, as in Obsidian), and
 /// anything in an Excalidraw drawing file, whose own `%%` lines belong to the drawing.
 pub fn find(text: &str) -> Vec<Range<usize>> {
     let mut out = Vec::new();
-    if !text.contains("%%") {
+    if !text.contains("%%") && !text.contains("<!--") {
         return out;
     }
     let lines = super::lines_with_offsets(text);
@@ -21,28 +23,41 @@ pub fn find(text: &str) -> Vec<Range<usize>> {
         return out;
     }
     let fenced = super::fenced_code_lines(text);
-    let mut open: Option<usize> = None;
+    // the start of the open comment and what closes it: `%%`, or `-->` for an HTML comment (#740)
+    let mut open: Option<(usize, &str)> = None;
     for (li, &(off, line)) in lines.iter().enumerate().skip(front) {
         if fenced.get(li).copied().unwrap_or(false) {
             continue;
         }
         let codes = code_spans(line);
         let mut at = 0;
-        while let Some(p) = line[at..].find("%%") {
-            let pos = at + p;
+        loop {
             match open {
                 // the text of a comment is not looked at for code
-                Some(start) => {
-                    out.push(start..off + pos + 2);
+                Some((start, closer)) => {
+                    let Some(p) = line[at..].find(closer) else { break };
+                    let end = at + p + closer.len();
+                    out.push(start..off + end);
                     open = None;
+                    at = end;
                 }
-                None if super::in_ranges(pos, &codes) => {
-                    at = pos + 1;
-                    continue;
+                None => {
+                    let next = [("%%", "%%"), ("<!--", "-->")].into_iter().filter_map(|(o, c)| line[at..].find(o).map(|p| (at + p, o, c))).min_by_key(|m| m.0);
+                    let Some((pos, opener, closer)) = next else { break };
+                    // an HTML comment that is Shale's own marker (`<!-- shale: … -->`, `<!-- shale-table … -->`,
+                    // `<!-- dataflow:begin … -->`) is read by the program and stays
+                    let own = opener == "<!--" && {
+                        let inner = line[pos + 4..].trim_start();
+                        inner.starts_with("shale") || inner.starts_with("dataflow:")
+                    };
+                    if super::in_ranges(pos, &codes) || own {
+                        at = pos + 1;
+                        continue;
+                    }
+                    open = Some((off + pos, closer));
+                    at = pos + opener.len();
                 }
-                None => open = Some(off + pos),
             }
-            at = pos + 2;
         }
     }
     out

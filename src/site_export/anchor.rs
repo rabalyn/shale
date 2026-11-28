@@ -67,6 +67,11 @@ fn base_id(plain: &str) -> String {
     }
 }
 
+/// The id of the anchor that stands for a block with the ID `id` (lower case, LINK-009).
+pub fn block_id(id: &str) -> String {
+    format!("blk-{id}")
+}
+
 /// A heading of a note: its plain text (lower case, for finding it, LINK-015) and its id.
 #[derive(Debug, PartialEq, Eq)]
 pub struct Anchor {
@@ -77,6 +82,7 @@ pub struct Anchor {
 /// The ids of the headings of a note's text, in order, as Hugo numbers them.
 pub fn anchors(text: &str) -> Vec<Anchor> {
     let mut taken = HashSet::new();
+    let blocks = markdown::blocks::find(text).into_iter().map(|b| Anchor { plain: format!("^{}", b.id.to_lowercase()), id: block_id(&b.id.to_lowercase()) });
     markdown::find_headings(text)
         .into_iter()
         // a heading with no text has no id at all
@@ -93,12 +99,13 @@ pub fn anchors(text: &str) -> Vec<Anchor> {
             }
             Anchor { plain: plain.to_lowercase(), id }
         })
+        .chain(blocks)
         .collect()
 }
 
 /// The id of the first of `anchors` that reads `heading` (ignoring case, spaces and inline markup,
 /// LINK-015); `None` when the note has no such heading.
 pub fn id_in(anchors: &[Anchor], heading: &str) -> Option<String> {
-    let want = markdown::heading_plain(heading).to_lowercase();
+    let want = markdown::blocks::place_key(heading);
     anchors.iter().find(|a| a.plain == want).map(|a| a.id.clone())
 }

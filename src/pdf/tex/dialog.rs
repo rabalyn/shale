@@ -348,8 +348,8 @@ impl TexExport {
         let Some(set) = self.current_set().cloned() else { return true };
         let Some(mut task) = busy.begin(TEX_EXPORT, format!("Exporting “{}” to PDF with LaTeX…", self.title)) else { return false };
         self.failure = None;
-        let (doc, cancel) = (Arc::new(document), task.cancellable().flag());
-        self.job = Some(ExportJob(task.run(move || compile_job(&engine, &set, &doc, cancel), notify)));
+        let (doc, cancel, progress) = (Arc::new(document), task.cancellable().flag(), task.labeller());
+        self.job = Some(ExportJob(task.run(move || compile_job(&engine, &set, &doc, cancel, Some(progress)), notify)));
         true
     }
 
@@ -516,6 +516,8 @@ impl TexExport {
                     crate::pdf::export_dialog::toc_break_box(ui, opts, on, rec);
                     crate::pdf::export_dialog::break_before_box(ui, opts, toc, rec);
                     rec("embeds", crate::clickable::pointer(ui.checkbox(&mut opts.embeds, "Embedded pictures, drawings and PDFs")));
+                    rec("web-images", crate::clickable::pointer(ui.checkbox(&mut opts.web_images, "Include images from the web")))
+                        .on_hover_text("Downloads the images that the note links from the web and prints them. Off: they stay links.");
                     self.thesis_boxes(ui, opts, rec);
                     // the set's department logo (TEX-035): off and greyed for a kind that has no place for it
                     if self.current_set().is_some_and(|s| s.department_logo.is_some()) {
@@ -609,12 +611,12 @@ fn muted_text(t: &str) -> egui::RichText {
 pub fn spawn_compile(engine: Engine, set: SetInfo, doc: Arc<Document>, notify: impl FnOnce() + Send + 'static) -> Job {
     let cancel = Arc::new(AtomicBool::new(false));
     let c = cancel.clone();
-    let rx = crate::jobs::spawn(move || compile_job(&engine, &set, &doc, c), notify);
+    let rx = crate::jobs::spawn(move || compile_job(&engine, &set, &doc, c, None), notify);
     Job { rx, cancel }
 }
 
 /// Compile a written document against a set and turn the answer into what the dialog needs.
-fn compile_job(engine: &Engine, set: &SetInfo, doc: &Arc<Document>, cancel: Arc<AtomicBool>) -> Result<Made, Box<Failure>> {
+fn compile_job(engine: &Engine, set: &SetInfo, doc: &Arc<Document>, cancel: Arc<AtomicBool>, progress: Option<busy::Labeller>) -> Result<Made, Box<Failure>> {
     let files: Vec<(&str, &[u8])> = doc.files.iter().map(|(n, b)| (n.as_str(), b.as_slice())).collect();
     let fail = |e: CompileError| {
         let mut missing: Vec<String> = vec![];
@@ -625,7 +627,7 @@ fn compile_job(engine: &Engine, set: &SetInfo, doc: &Arc<Document>, cancel: Arc<
         }
         Failure { headline: e.headline.clone(), problems: e.problems.iter().map(|p| p.text()).collect(), log_tail: e.log_tail, document: doc.clone(), set_dir: set.dir.clone(), missing: missing.into() }
     };
-    match sets::compile_with_set(engine, set, "main.tex", &doc.tex, &files, Options { cancel: Some(cancel), fonts: doc.fonts.clone(), ..Options::default() }) {
+    match sets::compile_with_set(engine, set, "main.tex", &doc.tex, &files, Options { cancel: Some(cancel), fonts: doc.fonts.clone(), progress, ..Options::default() }) {
         Ok(out) => {
             let mut warnings: Vec<String> = doc.warnings.iter().cloned().chain(out.output.warnings).collect();
             let too_many = too_many_pages(page_count(&out.output.pdf), doc.max_pages);

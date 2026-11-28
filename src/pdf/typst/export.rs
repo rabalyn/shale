@@ -1,0 +1,82 @@
+//! The export of a note through Typst (TYP-003, TYP-004, ADR-0053, #705): the note as the other exports read it (embedded notes,
+//! web images, comments gone), written as Typst for a [`Template`], and compiled in the process. The PDF dialog's engine
+//! choice "Typst" reaches it through [`crate::pdf::export::ExportOptions::typst`]; so will the command line.
+
+use super::compile::Compiled;
+use super::fonts;
+use super::packages::{self, Store};
+use super::template::{self, Template};
+use super::writer::{self, Options};
+use crate::markdown;
+use crate::pdf::export::ExportOptions;
+use crate::pdf::export_fonts::Made;
+use crate::vault::Vault;
+use std::collections::{HashMap, HashSet};
+use std::path::Path;
+
+/// A note as a PDF: written as Typst for `template`, with its pictures read from `dir` and the `.bib` text `bib`, compiled. Set in the
+/// fonts `fonts` chose (TYP-008, `Selection::default()` for none): their files go into the compile and their rules behind the template's.
+/// `store` is where the packages of a template of the catalogue are (TYP-010).
+pub fn export(text: &str, template: &Template, bib: Option<&str>, dir: &Path, fonts: &fonts::Selection, store: Option<&Store>) -> Result<Compiled, Vec<String>> {
+    let keys: Option<HashSet<String>> = bib.map(|b| crate::bibliography::reader::parse(b).entries.into_iter().map(|e| e.key).collect());
+    let out = writer::write(text, &Options { template, bib_file: "refs.bib", bib_keys: keys.as_ref() });
+    let mut files: HashMap<String, Vec<u8>> = HashMap::new();
+    if !template.source.is_empty() {
+        files.insert(template.file.to_string(), template.source.as_bytes().to_vec());
+    }
+    // a bibliography marker needs the file even when no key is cited
+    files.insert("refs.bib".to_string(), bib.unwrap_or_default().as_bytes().to_vec());
+    let mut warnings = out.warnings;
+    for name in &out.files {
+        match crate::fsutil::read(dir.join(name)) {
+            Ok(bytes) => {
+                files.insert(name.clone(), bytes);
+            }
+            Err(e) => warnings.push(format!("The picture {name} could not be read ({e})")),
+        }
+    }
+    // the pictures from the web that were fetched into the cache (EDIT-186)
+    for (name, uri) in &out.web {
+        match crate::media::file_uri_path(uri).map(crate::fsutil::read) {
+            Some(Ok(bytes)) => {
+                files.insert(name.clone(), bytes);
+            }
+            _ => warnings.push(format!("The picture {uri} could not be read")),
+        }
+    }
+    let source = fonts::insert_rules(&out.source, &fonts.rules(!template.source.is_empty()));
+    let mut done = super::compile::pdf(source, files, &fonts.files, store)?;
+    warnings.append(&mut done.warnings);
+    done.warnings = warnings;
+    Ok(done)
+}
+
+/// The note `rel` of `vault` with the text `text` as a PDF made by Typst with the template `opts.typst` names (an id of
+/// [`template::named`]). The same first steps as the other exports: embedded notes, images from the web (when the box is
+/// ticked), comments. What Typst cannot do is named in the warnings (TYP-004).
+pub fn export_note(vault: &Vault, rel: &Path, text: &str, opts: &ExportOptions) -> Result<Made, String> {
+    let id = opts.typst.unwrap_or("thesis");
+    let template = template::named(id).ok_or_else(|| format!("There is no Typst template “{id}”: thesis, pub or beamer"))?;
+    let embedded = markdown::export_embeds::expand(vault, rel, text);
+    let web = crate::web_images::for_export(&embedded, opts.web_images, None);
+    let flat = markdown::export_prep::prepare_for_export(&web.text);
+    let mut warnings = web.warnings;
+    // the bibliography of the note, else the vault's default: the files are one `.bib` for the compile
+    let (bib, messages) = crate::pdf::tex::thesis::load_bib(vault, Some((rel, text)), &opts.thesis.default_bibliography, false);
+    warnings.extend(messages);
+    let bib_text = bib.as_ref().map(|b| b.files().iter().map(|(_, bytes)| String::from_utf8_lossy(bytes).into_owned()).collect::<Vec<_>>().join("\n"));
+    let dir = vault.abs(rel).parent().map(Path::to_path_buf).unwrap_or_else(|| vault.root.clone());
+    // the fonts of the note, the dialog's fields and the vault's settings, as the built-in PDF reads them (PDF-034)
+    let note_fonts = opts.font_note.clone().unwrap_or_else(|| crate::fonts::resolve::Values::of_note(text));
+    let chosen = fonts::choose(&vault.root, note_fonts, None, opts.fonts.as_deref());
+    warnings.extend(chosen.warnings.iter().cloned());
+    // a template of the catalogue needs its packages installed (TYP-011)
+    let store = packages::default_store();
+    if let Some(entry) = packages::find(template.id).filter(|e| !store.installed(e)) {
+        return Err(packages::not_installed(entry));
+    }
+    let done = export(&flat, template, bib_text.as_deref(), &dir, &chosen, Some(&store)).map_err(|errors| format!("Typst could not make the PDF: {}", errors.join("; ")))?;
+    tracing::info!(pages = done.pages, "typst export");
+    warnings.extend(done.warnings);
+    Ok(Made { bytes: done.pdf, warnings })
+}

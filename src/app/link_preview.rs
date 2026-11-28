@@ -3,7 +3,7 @@
 //! what its keys ask for ([`ShaleApp::link_preview_outcome`]).
 
 use super::{handle_editor_action, handle_reader_action, ShaleApp, View};
-use crate::link_preview::{clamp_size, content_for, size_of, target_at, Grip, Open, Outcome, Target, GRAB};
+use crate::link_preview::{clamp_size, content_for, size_of, take_click, take_hover, target_at, Content, Grip, Open, Outcome, Target, GRAB, HOVER_GRACE};
 use crate::{markdown, theme};
 use eframe::egui::{self, Align2, Pos2, Rect, Ui, Vec2};
 use std::hash::{Hash, Hasher};
@@ -34,7 +34,9 @@ impl ShaleApp {
     /// The keys of the open preview, before the editor sees them (EDIT-035).
     pub(super) fn link_preview_keys(&mut self, ui: &Ui) {
         let Some(open) = self.link_preview.open.as_mut() else { return };
-        let outcome = ui.input_mut(|i| open.keys(i));
+        // Esc goes to the innermost layer: a picture shown fullscreen in the preview closes first (KEY-062)
+        let esc = crate::overlay::may_take_esc(ui.ctx(), open.id);
+        let outcome = ui.input_mut(|i| open.keys(i, esc));
         self.link_preview_outcome(outcome);
     }
 
@@ -68,32 +70,111 @@ impl ShaleApp {
     /// The action `normal.link_preview` (EDIT-033): open the preview of the link under the cursor, or
     /// when it is open already, give it the keyboard.
     pub(super) fn link_preview_key(&mut self, ctx: &egui::Context) {
-        if let Some(open) = self.link_preview.open.as_mut() {
-            open.focused = true;
+        if self.link_preview.open.is_some() {
+            self.keep_hover_peek();
+            if let Some(open) = self.link_preview.open.as_mut() {
+                open.focused = true;
+            }
             return;
         }
-        let Some(vault) = &self.vault else { return };
         let Some((rel, tab_id, text)) = self.editing_note() else { return };
         let tab = &self.tabbar.tabs[self.tabbar.active];
         let cursor = tab.editor.vim.cursor;
-        let Some(target) = target_at(text, markdown::char_to_byte(text, cursor), &rel) else {
-            let tab = &mut self.tabbar.tabs[self.tabbar.active];
-            tab.editor.vim.message = Some("No link under the cursor".into());
-            return;
+        // the entry of a query block the keys are on, or the link under the cursor
+        let (target, anchor) = match tab.editor.query_peek(text, &rel) {
+            Some(entry) => entry,
+            None => {
+                let Some(target) = target_at(text, markdown::char_to_byte(text, cursor), &rel) else {
+                    let tab = &mut self.tabbar.tabs[self.tabbar.active];
+                    tab.editor.vim.message = Some("No link under the cursor".into());
+                    return;
+                };
+                (target, tab.editor.vim_cursor_rect.unwrap_or_else(|| Rect::from_min_size(ctx.content_rect().center(), Vec2::ZERO)))
+            }
         };
-        let content = content_for(ctx, &target, vault, &|r| self.notes.get(r).map(|d| d.text.clone()).or_else(|| vault.notes.get(r).map(|n| n.text.clone())), self.cfg.numbered_headings);
-        let anchor = tab.editor.vim_cursor_rect.unwrap_or_else(|| Rect::from_min_size(ctx.content_rect().center(), Vec2::ZERO));
         let state = (tab_id, cursor, hash_text(text));
-        if let crate::link_preview::Content::Web { url } = &content {
+        self.open_preview(ctx, target, state, anchor, false);
+    }
+
+    /// A preview the pointer opened becomes a clicked one: it belongs to what the editor shows now (cursor and text), like one
+    /// the keyboard opened, and stays until that changes.
+    fn keep_hover_peek(&mut self) {
+        let hash = self.editing_note().map(|(_, _, text)| hash_text(text));
+        let cursor = self.tabbar.tabs.get(self.tabbar.active).map(|t| t.editor.vim.cursor);
+        let Some(open) = self.link_preview.open.as_mut().filter(|o| o.by_hover) else { return };
+        open.by_hover = false;
+        if let (Some(cursor), Some(hash)) = (cursor, hash) {
+            open.cursor = cursor;
+            open.text_hash = hash;
+        }
+    }
+
+    /// Open the preview of `target` hanging at `anchor`; `state` is what it belongs to (tab, cursor, text).
+    fn open_preview(&mut self, ctx: &egui::Context, target: Target, state: (u64, usize, u64), anchor: Rect, by_hover: bool) {
+        let Some(vault) = &self.vault else { return };
+        let content = content_for(ctx, &target, vault, &|r| self.notes.get(r).map(|d| d.text.clone()).or_else(|| vault.notes.get(r).map(|n| n.text.clone())), self.cfg.numbered_headings);
+        if let Content::Web { url } = &content {
             let c = ctx.clone();
             self.link_preview.load(url, move || c.request_repaint());
         }
         let size = clamp_size(size_of(&self.cfg), ctx.content_rect().size());
-        self.link_preview.open = Some(Open::new(target, content, state, anchor, size));
+        let mut open = Open::new(target, content, state, anchor, size);
+        open.by_hover = by_hover;
+        self.link_preview.open = Some(open);
+    }
+
+    /// The pointer resting on a link to a note (EDIT-168): after `peek_hover_delay_ms` the preview opens below the link; a
+    /// preview opened this way closes when the pointer has left both the link and the frame for [`HOVER_GRACE`].
+    fn link_preview_hover(&mut self, ctx: &egui::Context) {
+        let now = ctx.input(|i| i.time);
+        let (pointer, down) = ctx.input(|i| (i.pointer.hover_pos(), i.pointer.any_down()));
+        let on_frame = self.link_preview.open.as_ref().and_then(|o| o.rect).zip(pointer).is_some_and(|(r, p)| r.expand(GRAB).contains(p));
+        let delay = f64::from(self.cfg.peek_hover_delay_ms) / 1000.0;
+        // (a dialog above, a button held, or the pointer in the frame: not on the link behind)
+        let seen = take_hover(ctx).filter(|_| self.modal.is_none() && !down && !on_frame);
+        if let Some(open) = self.link_preview.open.as_mut().filter(|o| o.by_hover) {
+            if on_frame || seen.as_ref().is_some_and(|h| h.target == open.target) {
+                open.away_since = None;
+            } else {
+                let since = *open.away_since.get_or_insert(now);
+                if now - since >= HOVER_GRACE {
+                    self.link_preview.open = None;
+                } else {
+                    ctx.request_repaint_after(Duration::from_millis(100));
+                }
+            }
+        }
+        // a single click on an entry of a query block opens its preview at once, and it stays (QUERY-035)
+        if let Some(click) = take_click(ctx).filter(|_| self.modal.is_none()) {
+            if let Some(tab) = self.tabbar.tabs.get(self.tabbar.active) {
+                let id = tab.id;
+                self.open_preview(ctx, click.target, (id, 0, 0), click.anchor, true);
+                self.keep_hover_peek();
+                self.link_preview.hover.step(None, now, delay);
+                return;
+            }
+        }
+        let (fire, wait) = self.link_preview.hover.step(seen, now, delay);
+        if let Some(wait) = wait {
+            ctx.request_repaint_after(Duration::from_secs_f64(wait));
+        }
+        let Some(hover) = fire else { return };
+        // a preview of the keyboard stays; one of another hover is replaced
+        if self.link_preview.open.as_ref().is_some_and(|o| !o.by_hover || o.target == hover.target) {
+            return;
+        }
+        let Some(tab) = self.tabbar.tabs.get(self.tabbar.active) else { return };
+        self.open_preview(ctx, hover.target, (tab.id, 0, 0), hover.anchor, true);
     }
 
     /// Does the preview still belong to what the editor shows: the same tab, text and cursor, normal mode, the keyboard?
     fn link_preview_current(&self, ctx: &egui::Context, open: &Open) -> bool {
+        let tab = self.tabbar.tabs.get(self.tabbar.active);
+        // a hover has no cursor or text of its own, and neither has the reading view (its state is `(tab, 0, 0)`, which no
+        // note text hashes to): the preview goes with the tab it was opened in, and a dialog closes it
+        if open.by_hover || (open.text_hash == 0 && tab.is_some_and(|t| t.reading)) {
+            return self.modal.is_none() && tab.is_some_and(|t| t.id == open.tab);
+        }
         let Some((_, tab_id, text)) = self.editing_note() else { return false };
         let ed = &self.tabbar.tabs[self.tabbar.active].editor;
         tab_id == open.tab && ed.vim.cursor == open.cursor && ed.vim.mode == crate::vim::Mode::Normal && hash_text(text) == open.text_hash && self.normal_keys_active(ctx)
@@ -106,16 +187,23 @@ impl ShaleApp {
         if self.link_preview.poll() {
             ctx.request_repaint_after(Duration::from_millis(100));
         }
+        self.link_preview_hover(&ctx);
+        crate::link_preview::set_open(&ctx, self.link_preview.open.is_some());
         let Some(open) = self.link_preview.open.as_ref() else { return };
-        let press = ctx.input(|i| if i.pointer.any_pressed() { i.pointer.interact_pos() } else { None });
-        // (the handles of the edges reach a little out of the frame)
-        let inside = press.zip(open.rect).is_some_and(|(p, r)| r.expand(GRAB).contains(p));
+        let (press, release) = ctx.input(|i| (if i.pointer.any_pressed() { i.pointer.interact_pos() } else { None }, if i.pointer.any_released() { i.pointer.interact_pos() } else { None }));
+        // (the handles of the edges reach a little out of the frame; the release of a click in it gives the editor its focus back,
+        // for its text box drops the focus on a click that was not on it)
+        let near = |p: Option<Pos2>| p.zip(open.rect).is_some_and(|(p, r)| r.expand(GRAB).contains(p));
+        let inside = near(press) || near(release);
         if inside {
-            // a click in the preview: it has the keyboard, and the editor keeps its focus (the press took it)
+            // a click in the preview: it has the keyboard, and the editor keeps its focus (the press took it);
+            // a preview the pointer opened is a clicked one from now on
             let id = self.tabbar.tabs[self.tabbar.active].editor.id;
             ctx.memory_mut(|m| m.request_focus(id));
+            self.keep_hover_peek();
         } else if press.is_some() || !self.link_preview_current(&ctx, open) {
             self.link_preview.open = None;
+            crate::link_preview::set_open(&ctx, false);
             return;
         }
         let Some(vault) = self.vault.as_ref() else { return };
@@ -174,7 +262,15 @@ impl ShaleApp {
             }
         }
         if let Some((a, from)) = clicked {
-            let toggles = matches!(a, crate::reader::ReaderAction::ToggleTask(_));
+            let toggles = matches!(
+                a,
+                crate::reader::ReaderAction::ToggleTask(_)
+                    | crate::reader::ReaderAction::ToggleCallout { .. }
+                    | crate::reader::ReaderAction::SetProperty { .. }
+                    | crate::reader::ReaderAction::RemoveProperty(_)
+                    | crate::reader::ReaderAction::AddProperty { .. }
+                    | crate::reader::ReaderAction::DeclareType { .. }
+            );
             handle_reader_action(&mut self.actions, a, &from);
             if !toggles {
                 self.link_preview_outcome(Outcome::Close);

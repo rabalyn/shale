@@ -23,6 +23,7 @@ the settings themselves in [[Settings reference]].
 | Back and forward | Step through the places you visited ([[Tabs]]) | `Alt+←` `Alt+→`; macOS `Cmd+[` `Cmd+]` | Everywhere |
 | Background work | The spinner, what is running and Cancel ([[Background work]]) | none | none |
 | Backlinks | The notes that link to this one ([[Graph and backlinks]]) | none | none |
+| Bibliography | A `.bib` file of sources for a thesis; keys, peek and the list of references ([[Writing a thesis]], [[Editor]]) | none | none |
 | Boards | Kanban boards, lanes made from queries, cards that are notes ([[Boards]]) | `Space b`; with a card selected `Alt+Shift+→` `Alt+Shift+←` move it one lane | Main views (search and find) |
 | Bold, italic, strikethrough, highlight, inline code | Buttons of the formatting toolbar ([[Editor]]) | `Alt+B` `Alt+I` `Alt+S` `Alt+H` `Alt+C` | Note view |
 
@@ -31,12 +32,15 @@ the settings themselves in [[Settings reference]].
 | Feature | What it does | Keys | Section |
 |---|---|---|---|
 | Calendar | Local and CalDAV calendars, events as notes ([[Calendar]]) | none | none |
+| Callout | A highlighted box made of a quote that starts with `[!type]`; 13 types, a fold mark `-` or `+` makes it foldable, and folding writes that one character into the note ([[Callouts]], [[Editor]], [[Reading view]]) | none | none |
 | Chat | Read Matrix rooms, threads and files, read-only ([[Chat]]) | none | none |
+| Citations and references | `[@key]` for a source, `@fig:id` for a figure, table, equation or section; numbers are worked out, never typed ([[Writing a thesis]], [[Editor]]) | `note.cite`, `note.reference`: none at first | Note view |
 | Clear formatting | The button that removes the formatting of the selection ([[Editor]]) | `Alt+X` | Note view |
 | Close a pane | Close the pane with all its tabs ([[Window layout]]) | `Ctrl+Shift+W` | Everywhere |
 | Close a tab | Close the tab ([[Tabs]]) | `Ctrl+W` | Everywhere |
 | Code block | The code block button, and copying the code of the block at the cursor ([[Editor]]) | `Alt+K` `Ctrl+Shift+C` | Note view |
 | Colours of text | Highlight colour and font colour, apply the current one or open the palette ([[Editor]]) | `Alt+Y` `Alt+F`; palettes `Alt+Shift+Y` `Alt+Shift+F` | Note view |
+| Command line | `shale export pdf`, `export site`, `publish site`, `vault check`, `update check`, `sync now`, `sync status`, `status` without a window, or sent to the running one; `--json`, exit codes ([[Command line]]) | none | none |
 
 # D
 
@@ -62,6 +66,8 @@ the settings themselves in [[Settings reference]].
 | File history | Earlier versions of a note, and a deleted note back ([[File history]]) | none | none |
 | File list | The files of the vault, with the keyboard in it ([[Window layout]]): `j` `k` or `↓` `↑` next and previous file, `Enter` opens, `Esc` back | `Ctrl+Shift+B`; `j` `↓` `k` `↑` `Ctrl+J` `Ctrl+K` `Space` | Everywhere; File list (Ctrl+Shift+B) |
 | Find a file | Find a file by name in every main view ([[Search and pickers]]) | `Space f f` | Main views (search and find) |
+| Find in a note | The find bar of the note: all matches shaded, the count, match case, whole word and regular expression ([[Find and replace in a note]]) | `Ctrl+F` `F3` `Shift+F3`; macOS `Cmd+F` `Cmd+G` `Cmd+Shift+G` | Note view |
+| Find and replace in a note | The find bar with a second row: Replace, Replace all in one undo step, in the selected lines, `$1` groups with a regular expression ([[Find and replace in a note]]); `note.replace` | `Ctrl+H`; macOS `Cmd+Opt+F` | Editor (text box has the keyboard) |
 | Folding | Fold a heading, quote, list or code block, one or all ([[Editor]]) | `Ctrl+Shift+K` `Ctrl+Shift+J` `Ctrl+Shift+O` `Ctrl+Shift+I` | Note view |
 | Fonts | The font and text size of the editor, dialogs, mail, calendar and feeds ([[Fonts]]) | none | none |
 | Formatting toolbar | Every button of it has a key; the keyboard stays in the text ([[Editor]]) | see Bold, Headings, Lists, Links, Tables, Tasks | Note view |
@@ -133,7 +139,9 @@ the settings themselves in [[Settings reference]].
 
 | Feature | What it does | Keys | Section |
 |---|---|---|---|
+| Paste as Markdown | Paste the web page on the clipboard as Markdown at the cursor, with scripts and styles dropped ([[Editor]], [[Keyboard shortcuts]]) | `Ctrl+Alt+V` (macOS: `Cmd+Option+V`; Windows: none, you bind one) | Note view |
 | Panes | Split right, and move through the panes ([[Window layout]]) | `Ctrl+\` `F6` `Shift+F6` | Everywhere |
+| Paste as Markdown | Paste the web page on the clipboard as Markdown at the cursor ([[Web clipper]]) | none (bind one in Settings → Keybindings) | Format |
 | PDF | Export notes, read PDFs ([[PDF]]) | none | none |
 | People | Contact notes ([[Tags and people]]) | none | none |
 
@@ -141,6 +149,8 @@ the settings themselves in [[Settings reference]].
 
 | Feature | What it does | Keys | Section |
 |---|---|---|---|
+| Base | A `.base` file opens in a tab with the table of each of its views; `![[x.base]]` and a `base` block draw one in a note ([[Bases]]) | double-click an entry to open it | Tabs, reading view |
+| Query block | A fenced block `shale-query` lists the notes a query finds, as a list or a table, and follows the vault ([[Query blocks]]) | in vim normal mode `j` `k` `Shift+K` `Enter` `i` | Vim-style editing, normal mode |
 | Quick switcher | Find or create a note by typing a few letters ([[Search and pickers]]) | `Ctrl+O` | Everywhere |
 | Quote | The quote button ([[Editor]]) | `Alt+Q` | Note view |
 
@@ -171,6 +181,8 @@ the settings themselves in [[Settings reference]].
 | Tags | Tags and tag suggestions ([[Tags and people]]) | none | none |
 | Tasks | Every to-do of the vault in one list; check a task in vim normal mode, the reading view and the list ([[Tasks]]) | `Space Space` | Main views (search and find) |
 | Themes | Light and dark colour themes ([[Themes]]) | none | none |
+| Thesis bar | A second row of buttons for citations, labels, markers and parts; off at first ([[Writing a thesis]], [[Editor]]) | none at first (`note.thesis_bar`) | Note view |
+| Thesis sample | A complete small thesis as a folder of notes, to read, export and copy ([[Writing a thesis]]) | none | none |
 | Thread view | The mails of one conversation: previous and next message, and the overview ([[Thread view]]) | `Ctrl+Shift+PageUp` `Ctrl+Shift+PageDown` `Ctrl+Shift+T` | Everywhere |
 
 # U
@@ -192,5 +204,7 @@ the settings themselves in [[Settings reference]].
 
 | Feature | What it does | Keys | Section |
 |---|---|---|---|
+| Web clipper | A browser extension saves the page or the selection you are reading as a note, with its pictures ([[Web clipper]]) | none | none |
 | Wiki links | Link to a note by name, with suggestions ([[Notes and links]]) | `Alt+L` | Note view |
 | Window layout | Ribbon, sidebars and dialogs ([[Window layout]]) | see Ribbon, Sidebars, Panes | Everywhere |
+| Writing a thesis | Chapters as notes, citations, numbered figures, tables and equations, front matter, the lists and the exports ([[Writing a thesis]]) | none | none |

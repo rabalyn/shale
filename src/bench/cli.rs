@@ -5,7 +5,7 @@
 use super::scenarios::Profile;
 use std::path::PathBuf;
 
-pub const USAGE: &str = "usage: shale --bench <out.json> [--profile quick|full|worst] [--filter <substring>] [--iters N] [--min-ms MS]\n       shale --bench-list\n       shale --bench-merge <out.json> <run.json>...\n       shale --bench-compare <x.json> <y.json> [--threshold PCT] [--bytes-threshold PCT] [--allocs-threshold PCT] [--changed ID[,ID]] [--out DIR]\n       shale --bench-report <perf dir> <out.html>";
+pub const USAGE: &str = "usage: shale --bench <out.json> [--profile quick|full|worst] [--filter <substring>] [--iters N] [--min-ms MS]\n       shale --bench-list\n       shale --bench-merge <out.json> <run.json>...\n       shale --bench-compare <x.json> <y.json> [--threshold PCT] [--bytes-threshold PCT] [--allocs-threshold PCT] [--changed ID[,ID]] [--out DIR]\n       shale --bench-report <perf dir> <out.html>\n       shale --math-report <vault>";
 
 /// What the benchmark options asked for.
 #[derive(Debug, PartialEq)]
@@ -20,6 +20,8 @@ pub enum Command {
     Merge { out: PathBuf, runs: Vec<PathBuf> },
     /// `--bench-report <perf dir> <out.html>`: the static page of `docs/perf`
     Report { dir: PathBuf, out: PathBuf },
+    /// `--math-report <vault>`: the TeX commands of the formulas of a vault that the math does not draw, most used first (#779, DEV-057)
+    MathReport { vault: PathBuf },
 }
 
 /// A regression of the median time above this many percent fails a comparison (BUILD-030).
@@ -33,7 +35,7 @@ pub const DEFAULT_ALLOCS_PCT: f64 = 10.0;
 /// the command or the message for stderr.
 pub fn parse(args: &[String]) -> Option<Result<Command, String>> {
     let first = args.first()?.as_str();
-    if !matches!(first, "--bench" | "--bench-list" | "--bench-compare" | "--bench-merge" | "--bench-report") {
+    if !matches!(first, "--bench" | "--bench-list" | "--bench-compare" | "--bench-merge" | "--bench-report" | "--math-report") {
         return None;
     }
     Some(read(first, &args[1..]))
@@ -94,6 +96,10 @@ fn read(mode: &str, rest: &[String]) -> Result<Command, String> {
             }
             Ok(Command::Merge { out: positional[0].into(), runs: positional[1..].iter().map(PathBuf::from).collect() })
         }
+        "--math-report" => {
+            need(1, "the vault folder")?;
+            Ok(Command::MathReport { vault: positional[0].into() })
+        }
         _ => {
             need(2, "the perf folder and the output file (docs/perf out.html)")?;
             Ok(Command::Report { dir: positional[0].into(), out: positional[1].into() })
@@ -116,6 +122,15 @@ mod tests {
         assert!(p(&["--vault", "/v"]).is_none());
         assert!(p(&["--screenshot", "a.png"]).is_none());
         assert!(p(&["/notes"]).is_none());
+    }
+
+    // spec: DEV-057
+    #[test]
+    fn math_report_takes_one_vault_folder() {
+        assert_eq!(p(&["--math-report", "/v"]), Some(Ok(Command::MathReport { vault: "/v".into() })));
+        assert!(matches!(p(&["--math-report"]), Some(Err(m)) if m.contains("needs the vault folder")));
+        assert!(matches!(p(&["--math-report", "a", "b"]), Some(Err(_))));
+        assert!(matches!(p(&["--math-report", "--x"]), Some(Err(m)) if m.contains("unknown option")));
     }
 
     // spec: BUILD-038

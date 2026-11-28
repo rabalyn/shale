@@ -29,3 +29,8 @@ fsutil::tests::private_files_on_windows_have_a_protected_access_list_for_the_use
 fsutil::winacl::tests::data_014_a_file_gets_a_protected_list_for_the_user_and_system_without_inheritance_flags  # the access list set by SetNamedSecurityInfoW is not kept
 fsutil::winacl::tests::data_014_a_folder_passes_the_list_on_and_a_file_made_in_it_has_only_the_two_entries  # the access list set by SetNamedSecurityInfoW is not kept
 fsutil::winacl::tests::data_014_a_folder_that_was_open_to_others_is_closed_and_the_user_sid_is_known  # the access list set by SetNamedSecurityInfoW is not kept
+actions::sync::tests::cli_013_a_vault_a_window_has_open_is_busy_for_sync_now_and_the_sync_waits_with_wait  # no git under Wine
+actions::sync::tests::cli_014_a_sync_from_the_command_line_does_not_need_the_instance_lock  # no git under Wine
+actions::sync::tests::cli_034_sync_now_commits_pushes_and_says_what_it_did  # no git under Wine
+app::sync::tests::cli_013_the_windows_sync_converts_its_vault_lock_and_gives_it_back  # no git under Wine
+gitsync::status::tests::cli_014_the_status_changes_nothing_in_the_repository  # no git under Wine

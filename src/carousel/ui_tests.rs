@@ -45,7 +45,7 @@ struct Rig {
 impl Rig {
     fn new(text: &str) -> Rig {
         let dir = test_dir::TestDir::new("carousel");
-        crate::vault::write_sample_vault(&dir).unwrap();
+        crate::userguide::write_demo_vault(&dir).unwrap();
         for (name, w, r) in [("a.png", 40, 230), ("b.png", 60, 20), ("c.png", 80, 90)] {
             image::RgbaImage::from_pixel(w, 30, image::Rgba([r, 20, 20, 255])).save(dir.join(name)).unwrap();
         }
@@ -70,7 +70,7 @@ impl Rig {
         let (scenes, media) = (&mut self.scenes, &self.media);
         let mut out = self.ctx.run_ui(raw, |ui| {
             egui::ScrollArea::vertical().show(ui, |ui| {
-                show(ui, &text, vault, Path::new("Welcome.md"), &mut Caches { scenes, media }, (15.0, true), &Extras::default());
+                show(ui, &text, vault, Path::new("Start here.md"), &mut Caches { scenes, media }, (15.0, true), &Extras::default());
             });
         });
         out.textures_delta.clear();

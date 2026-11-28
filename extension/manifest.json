@@ -1,0 +1,28 @@
+{
+  "manifest_version": 3,
+  "name": "Shale Web Clipper",
+  "version": "0.1.0",
+  "description": "Saves the page you are looking at, or your selection, into your Shale vault.",
+  "key": "MIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEA0cySMsKleckI/JpX9uVTLWNQ2DeirXvPL7Okk4yjsXFs3SFl2aApRagMjX0IChco3RO/E66oGbHboQ0NMNgC7aw0bgXCcFBZBzkYYmmgeDrqvKXcpNEE+ClFyY2aufh/CVMbtRjUB9nF+Y7XBA+t7N6ifLTW+ulnE32qSfekIuYulc7xo5LjrP/9gmssIL+JaRrxVUy1kcQKkM77kWmo4et+IYRbsSAdyFjNwmTlqTMtZP9xS8HI2UdbfE7K1s+IK8MCc+R3RU6nCK0uoUUGr7SaxJYsebQJ4gvoQJcJUsFKGsEfhujaGVesezaoutOjBJ+zVEhcR7Mo3DZJ0M0eJwIDAQAB",
+  "browser_specific_settings": {
+    "gecko": {
+      "id": "web-clipper@shale.rabalyn.de",
+      "strict_min_version": "128.0",
+      "data_collection_permissions": { "required": ["none"] }
+    }
+  },
+  "permissions": ["activeTab", "scripting", "contextMenus", "nativeMessaging"],
+  "optional_host_permissions": ["<all_urls>"],
+  "background": {
+    "service_worker": "background.js",
+    "scripts": ["background.js"]
+  },
+  "options_ui": {
+    "page": "settings.html",
+    "open_in_tab": true
+  },
+  "action": {
+    "default_title": "Shale Web Clipper",
+    "default_popup": "popup.html"
+  }
+}

@@ -123,7 +123,7 @@ pub fn without_backlinks(vault: &Vault) -> Vec<Entry> {
     let linkage = snap.linkage();
     snap.notes
         .iter()
-        .filter(|n| n.file.kind != FileKind::Other && linkage.has_no_backlinks(&n.file.rel))
+        .filter(|n| n.file.kind.is_note_or_drawing() && linkage.has_no_backlinks(&n.file.rel))
         .map(|n| {
             let file_time = secs(n.file.modified);
             let changed = match &n.note {

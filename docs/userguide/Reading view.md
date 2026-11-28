@@ -31,7 +31,13 @@ Here it is, made from the pictures of this guide:
 > ![[calendar-week.png|Week]]
 > ![[calendar-sidebar.png|In the sidebar]]
 
-The note stays plain Markdown: Obsidian and GitHub show the same lines as a quote with all the pictures, and Shale's exports (PDF, LaTeX, Word and the Hugo site, see [[PDF]] and [[Publishing a vault]]) print or publish every picture in order, the title in bold and each caption below its picture. A `[!carousel]` line with no picture after it, and any other quote or callout, stays an ordinary quote. The editor has the same carousel in its rendered state: one picture with the buttons below it. While the cursor is in the quote its lines are shown as written so you can edit them, and ← and → work under the pointer only while the text does not have the keyboard.
+Callouts (`> [!note] Title`) are drawn as boxes in the colour of their type, and one with a fold mark (`-` or `+`) folds with a click on its title; that writes the mark into the note, see [[Callouts]].
+
+The note stays plain Markdown: Obsidian and GitHub show the same lines as a quote with all the pictures, and Shale's exports (PDF, LaTeX, Word and the Hugo site, see [[PDF]] and [[Publishing a vault]]) print or publish every picture in order, the title in bold and each caption below its picture. A `[!carousel]` line with no picture after it, is a callout of the type note, and any other quote stays an ordinary quote. The editor has the same carousel in its rendered state: one picture with the buttons below it. While the cursor is in the quote its lines are shown as written so you can edit them, and ← and → work under the pointer only while the text does not have the keyboard.
+
+# Query blocks
+
+A fenced block `shale-query` is drawn as the list or the table of the notes its query finds; the lines of the query stay in the note and are not shown. Let the pointer rest on an entry, or click it, to preview the note; double-click it to open it. See [[Query blocks]]. The editor draws the same block when the Markdown preview is on ([[Editor]]).
 
 # Comments
 
@@ -46,6 +52,8 @@ over several lines.
 %%
 ```
 
-The reading view does not show a comment, and **no export has it**: not the PDF, the LaTeX and Word files, the Hugo site (see [[Publishing a vault]]) or a book (see [[PDF]]). So a private note to yourself cannot end up in a published page. The editor shows a comment dimmed. A comment is not looked at inside code (an inline `%%` in backticks or a fenced block stays as it is), and a `%%` without a second one to close it is plain text. A link inside a comment does not count as a link (no backlink, no graph edge), while search still finds the words of a comment. The note itself is not changed; delete the marks to show the text again.
+The reading view does not show a comment, and **no export has it**: not the PDF, the LaTeX and Word files, the Hugo site (see [[Publishing a vault]]) or a book (see [[PDF]]). So a private note to yourself cannot end up in a published page. The editor shows a comment dimmed. A comment is not looked at inside code (an inline `%%` in backticks or a fenced block stays as it is), and a `%%` without a second one to close it is plain text. A link, a `#tag` or a task box inside a comment does not count (no backlink, no graph edge, no entry in the tag list or the tasks panel), while search still finds the words of a comment. The note itself is not changed; delete the marks to show the text again.
+
+An HTML comment, `<!-- like this -->` (also over several lines), is a comment in the same way. The markers Shale reads itself (`<!-- shale: … -->`, `<!-- shale-table … -->`) are not comments.
 
 #userguide #reading

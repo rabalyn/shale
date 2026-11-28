@@ -55,6 +55,15 @@ impl PropertiesView {
     }
 }
 
+/// How many lines the card of the properties shows before it is clipped or scrolls (CFG-088).
+pub const DEFAULT_CARD_LINES: usize = 8;
+/// The fewest and the most lines the setting takes.
+pub const CARD_LINES_RANGE: std::ops::RangeInclusive<usize> = 3..=40;
+
+fn card_lines() -> usize {
+    DEFAULT_CARD_LINES
+}
+
 fn folded() -> PropertiesView {
     PropertiesView::Folded
 }
@@ -288,6 +297,10 @@ pub struct CacheRetention {
     pub picture_days: Option<u32>,
     /// Social pictures: the size of the folder in MB.
     pub picture_mb: Option<u32>,
+    /// Pictures from the web (EDIT-176): days since an image was fetched.
+    pub web_picture_days: Option<u32>,
+    /// Pictures from the web: the size of the folder in MB.
+    pub web_picture_mb: Option<u32>,
     /// Social post index: days by the date of the post (SOC-032).
     pub post_days: Option<u32>,
     /// Social post index: posts per account (SOC-032).
@@ -304,7 +317,18 @@ pub struct CacheRetention {
 
 impl Default for CacheRetention {
     fn default() -> Self {
-        CacheRetention { picture_days: Some(30), picture_mb: Some(500), post_days: Some(365), posts_per_account: Some(10_000), mail_backups: Some(3), broken_days: None, debug_log_mb: Some(10), undo_days: Some(30) }
+        CacheRetention {
+            picture_days: Some(30),
+            picture_mb: Some(500),
+            web_picture_days: Some(30),
+            web_picture_mb: Some(200),
+            post_days: Some(365),
+            posts_per_account: Some(10_000),
+            mail_backups: Some(3),
+            broken_days: None,
+            debug_log_mb: Some(10),
+            undo_days: Some(30),
+        }
     }
 }
 
@@ -329,6 +353,8 @@ pub struct Config {
     pub new_notes_next_to_current: bool,
     /// Reopen the vault opened last at start (VAULT-006); off: the start screen shows every time.
     pub reopen_last_vault: bool,
+    /// AI tools may use Shale through `shale mcp` (CLI-029); off by default.
+    pub mcp_enabled: bool,
     /// Rewrite links in other notes when a note is renamed.
     pub update_links_on_rename: bool,
     /// Draw on a dark canvas.
@@ -356,6 +382,10 @@ pub struct Config {
     /// How the reading view shows the properties of a note (CFG-050); a card by default.
     #[serde(default)]
     pub properties_in_reader: PropertiesView,
+    /// The most lines of text the card of the properties is high before it is clipped (editor) or scrolls
+    /// (editor and reading view), 3 to 40 (CFG-088, EDIT-084).
+    #[serde(default = "card_lines")]
+    pub properties_card_lines: usize,
     /// Number the headings of a note: `#` and deeper, as 1, 1.1, 1.2 (LINK-014, CFG-042).
     pub numbered_headings: bool,
     /// Name new notes `YYMMDD_<name>` with today's date (VAULT-025, CFG-043).
@@ -370,6 +400,8 @@ pub struct Config {
     pub link_preview_width: u32,
     /// The height of the link preview in points (EDIT-037).
     pub link_preview_height: u32,
+    /// How long the pointer rests on a link to a note until its preview opens, in milliseconds; 0: off (EDIT-168, CFG-086).
+    pub peek_hover_delay_ms: u32,
     /// The width of the tab list of the Settings dialog in points (CFG-041); none: as wide as its
     /// longest name.
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -403,6 +435,8 @@ pub struct Config {
     pub outside_files: crate::media::intake::OutsideFiles,
     /// Choosing a file or folder opens the system's own dialog first (PICK-002, CFG-084); off: Shale's own picker.
     pub system_file_dialog: bool,
+    /// Images from the web, `![](https://…)`, load when they are shown (EDIT-176, CFG-089); off: a box to click.
+    pub web_images: bool,
     /// Calendars shown in the calendar panel (local .ics files and CalDAV calendars).
     pub calendars: Vec<crate::calendar::store::CalendarSource>,
     /// Calendar weeks start on Monday (otherwise Sunday).
@@ -497,6 +531,9 @@ pub struct Config {
     /// selection of the sources (NAV-050…NAV-054, CFG-067).
     #[serde(deserialize_with = "lenient")]
     pub search: crate::search_sources::SearchConfig,
+    /// The web clipper's clip target: the clip vault, the folder in it and the revision (CLIP-057, CLIP-058).
+    #[serde(deserialize_with = "lenient")]
+    pub clipper: crate::clip::ClipperConfig,
     /// Keybindings the user changed: action id -> bindings as text (KEY-007). Missing = defaults.
     #[serde(skip_serializing_if = "std::collections::BTreeMap::is_empty")]
     pub keybindings: std::collections::BTreeMap<String, Vec<String>>,
@@ -527,6 +564,7 @@ impl Default for Config {
             ctrl_to_follow: false,
             new_notes_next_to_current: false,
             reopen_last_vault: true,
+            mcp_enabled: false,
             update_links_on_rename: true,
             dark_canvas: true,
             theme: ThemeCfg::default(),
@@ -540,6 +578,7 @@ impl Default for Config {
             line_numbers: true,
             properties_in_editor: PropertiesView::Folded,
             properties_in_reader: PropertiesView::Card,
+            properties_card_lines: DEFAULT_CARD_LINES,
             numbered_headings: true,
             date_prefix_new_notes: true,
             format_toolbar: true,
@@ -547,6 +586,7 @@ impl Default for Config {
             toolbar_size: 110,
             link_preview_width: crate::link_preview::DEFAULT_WIDTH,
             link_preview_height: crate::link_preview::DEFAULT_HEIGHT,
+            peek_hover_delay_ms: crate::link_preview::DEFAULT_HOVER_DELAY_MS,
             settings_tab_width: None,
             left_sidebar_width: None,
             right_sidebar_width: None,
@@ -560,6 +600,7 @@ impl Default for Config {
             media_libraries: vec![],
             outside_files: Default::default(),
             system_file_dialog: true,
+            web_images: false,
             calendars: vec![],
             week_starts_monday: true,
             input_log: false,
@@ -599,6 +640,7 @@ impl Default for Config {
             focus_timer: Default::default(),
             notifications: Default::default(),
             search: Default::default(),
+            clipper: Default::default(),
             keybindings: Default::default(),
             legacy_open_files: None,
             legacy_last_import_folder: None,
@@ -884,7 +926,7 @@ mod tests {
         assert_eq!(Config::load().0.fonts, c.fonts);
     }
 
-    // spec: CFG-001, CFG-083, CFG-042, CFG-043, CFG-050, CFG-053, EDIT-016, EDIT-017, EDIT-018, EDIT-026, EDIT-030
+    // spec: CFG-001, CFG-083, CFG-088, CFG-042, CFG-043, CFG-050, CFG-053, EDIT-016, EDIT-017, EDIT-018, EDIT-026, EDIT-030
     #[test]
     fn old_config_files_still_load() {
         let (c, newer) = crate::vault_state::parse::<Config>(br#"{"vault": "/tmp/v"}"#).unwrap();
@@ -902,6 +944,7 @@ mod tests {
         assert!(!c.numbered_headings);
         // spec: CFG-050, CFG-053
         assert_eq!((c.properties_in_editor, c.properties_in_reader), (PropertiesView::Folded, PropertiesView::Card));
+        assert_eq!(c.properties_card_lines, DEFAULT_CARD_LINES, "a file without the key gets the default (CFG-088)");
         let c: Config = serde_json::from_str(r#"{"properties_in_editor": "Raw", "properties_in_reader": "Folded"}"#).unwrap();
         let back: Config = serde_json::from_str(&serde_json::to_string(&c).unwrap()).unwrap();
         assert_eq!((back.properties_in_editor, back.properties_in_reader), (PropertiesView::Raw, PropertiesView::Folded));
@@ -1090,6 +1133,17 @@ mod tests {
         let text = text::to_toml(&Config { import_skip_signatures: false, ..Config::default() });
         assert!(text.contains("import_skip_signatures = false"), "{text}");
         assert!(!Config::parse_text(&text).unwrap().0.import_skip_signatures);
+    }
+
+    // spec: CFG-089
+    #[test]
+    fn cfg_089_the_web_images_setting_is_off_by_default_loads_from_old_files_and_round_trips() {
+        let (c, _) = crate::vault_state::parse::<Config>(br#"{"toolbar_size": 120}"#).unwrap();
+        assert!(!c.web_images, "an old file: off");
+        assert!(!Config::default().web_images);
+        let text = text::to_toml(&Config { web_images: true, ..Config::default() });
+        assert!(text.contains("web_images = true"), "{text}");
+        assert!(Config::parse_text(&text).unwrap().0.web_images);
     }
 
     // spec: CFG-084, CFG-001

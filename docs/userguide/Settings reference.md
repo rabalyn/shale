@@ -19,7 +19,7 @@ too: it is plain text with a description above every setting.
 
 ![[settings-vault.png]]
 
-The **Vault** tab is the short page Settings opens on: the vault folder, whether the last vault is reopened at start, the button that closes the vault, the people folder, the bibliography file (the `.bib` file that notes use for citations, see [[Editor#The bibliography of a thesis]]), the **fonts of the exports** and the check of file names for Windows and macOS.
+The **Vault** tab is the short page Settings opens on: the vault folder, whether the last vault is reopened at start, the button that closes the vault, the people folder, the bibliography file (the `.bib` file that notes use for citations, see [[Editor#The bibliography of a thesis]]), the **callout types** of the vault ([[Callouts#Your own types]]), the **fonts of the exports** and the check of file names for Windows and macOS.
 
 The section **Fonts of the exports** has three fields, **Text**, **Headings** and **Code**: the font of a PDF or LaTeX export for a note that names none (the properties `print-font`, `print-font-sans` and `print-font-mono`, see [[PDF#Fonts of an export]]). A value is a family name, a path to a font file of the vault (`fonts/Garamond.otf`) or, for the text, `sans`, `serif` or `mono`; the button beside a field lists the families Shale found. Under a field Settings says whether the font is found and where (the vault, an installed font, or "TeX Live, checked when exporting"), or why it cannot be used. **Look up fonts again** reads the installed fonts anew, for a font you installed while Shale runs; the vault's `fonts/` folder is read again by itself when its files change. The three values are `print_font`, `print_font_sans` and `print_font_mono` in `.shale/settings.json`.
 
@@ -118,16 +118,19 @@ loading the entries on screen once you stop scrolling.
 
 Inside each of these tables: `family` and `size`. The old `font_size` of earlier versions became the
 size of the two editor areas when you updated.
+| `web_images` | off | Editor, "Load images from the web": on, an image written `![](https://…)` alone on a line loads when the editor preview or the reading view shows it; off, a box says where it comes from and a click loads that one image (EDIT-176) |
 | `line_numbers` | on | Editor, "Show line numbers in the editor" |
 | `date_prefix_new_notes` | on | Editor, "Date prefix for new notes": a note Shale makes (new note, red link, quick switcher, new drawing) is named `YYMMDD_name.md` with today's date; the title line shows the name without the prefix (see [[Editor]]) |
 | `properties_in_editor` | Folded | Appearance, "Properties in the editor": how the properties (the lines between the two `---` at the top of a note) show: `Folded` (one line), `Card` or `Raw` (all lines). In the editor `Folded` and `Card` start a note with its properties folded, `Folded` to a summary line and `Card` to the card of the reading view, `Raw` opens it unfolded (see [[Editor]]) |
 | `properties_in_reader` | Card | Appearance, "Properties in the reading view": the same choice for the reading view; a card is made for the type of the note (see [[Reading view]]) |
+| `properties_card_lines` | 8 | Appearance, "Longest properties card (lines)": the most lines of text the card of the properties is high, 3 to 40; a taller card is cut off in the editor (the ▸ / ▾ marker left of it shows all of it) and scrolls in the reading view |
 | `numbered_headings` | on | Editor, "Number headings": `#` and deeper show 1, 1.1, 1.2 before their text; a note's front matter `numbered-headings: true` or `false` overrides it for that note (see [[Notes and links]]) |
 | `format_toolbar` | on | Settings → Editor → Editing, "Show formatting toolbar above the text of a note" |
 | `thesis_toolbar` | off | Editing, "Show thesis toolbar": the thesis bar (citations, references, labels, markers, parts, captions, the formula builder) under the formatting toolbar for every note; off, it still shows for a note with `bibliography:`, `thesis-part:`, `float-numbering:` or `latex-template:` in its properties, or on a tab switched on with the ⋯ menu ([[Editor#The thesis bar]]) |
 | `toolbar_size` | 110 | Editing, "Toolbar button size": the size of the toolbar's buttons in percent, 80 to 200 in steps of 10 |
 | `link_preview_width` | 640 (at least 240, at most the window) | Vim, "Link preview size", the first number; also set by dragging the preview's edges |
 | `link_preview_height` | 480 (at least 160, at most the window) | Editor, "Link preview size (Shift+K)", the second number; "Reset size" brings back 640 x 480 |
+| `peek_hover_delay_ms` | 1000 (0 = off) | Editor, "Preview a link on hover": how long the pointer rests on a link to a note, or on an entry of a query block ([[Query blocks]]), until its preview opens, in milliseconds |
 | `font_colours` | red, orange, blue, green, purple (`[[229,62,62], …]`, RGB, up to 8) | Editing, "Font colours": the swatches of the toolbar's font colour palette |
 | `highlight_colours` | neon yellow, green, cyan, magenta (RGB, up to 8) | Editing, "Highlight colours": the swatches of the toolbar's highlight palette |
 | `live_preview` | off | Editor, "Markdown preview in the editor"; the eye icon of the editor |
@@ -147,6 +150,7 @@ size of the two editor areas when you updated.
 | `version` | the format version of the file (3) | written by Shale |
 | `vault` | none | the vault opened last; Settings → Vault → Vault folder |
 | `reopen_last_vault` | on (Shale opens the vault opened last at start, when its folder is there; off: it always starts on the start screen) | Settings → Vault → "Reopen the last vault at start" |
+| `mcp_enabled` | off | Settings → Vault, "Let AI tools use Shale (MCP)": on, an AI tool that runs `shale mcp` can use Shale's commands as tools; the ones that change things ask you in the window each time ([[Command line]]) |
 | `system_file_dialog` | on | Settings → Vault, "Use the system's file dialog": on, choosing a file or folder opens the dialog of the system first (the portal on Linux, the native dialog of Windows and macOS) and Shale's own picker only where there is none; off, Shale's own picker always (see [[Vault settings]]) |
 | `vaults` | empty | the known vaults, the one opened last first: a `[[vaults]]` table each, with `name` and `path`; the start screen lists them. Shale adds a vault when it has opened it. An empty `name` becomes the folder's name. Replaces the old `recent` list, which is turned into `vaults` at the first start |
 | `vaults.name` | the folder's name | what the vault is called in the list and in the window title; only on this computer, never in the vault |
@@ -264,6 +268,21 @@ cannot use are shown with the reason in Settings → Search, and read as `f`, `m
 
 To set it up: install pandoc (Linux `sudo pacman -S pandoc-cli` or `sudo apt install pandoc`, macOS `brew install pandoc`,
 Windows `winget install JohnMacFarlane.Pandoc`), tick the box and press Check again. The export of a note to Word (the note's ⋯ menu) needs pandoc too, but not the box.
+
+## Web clipper ([[Web clipper]])
+
+Settings → Import → "Browsers for the web clipper" is not a setting of the file: it writes (or removes) one small manifest per browser, `app.shale.clipper.json`, in the folder
+that browser reads native-messaging hosts from, and on Windows a registry value that names it. See the limits for Flatpak and Snap browsers in the settings window.
+
+The clip target: where web pages saved with the browser extension become notes. One table, `clipper` (`[clipper]` in the settings file); global,
+never written into a vault. Settings → Import → Web clipper changes it, and so does the browser extension (it only asks, and Shale applies the request). The settings that exist only in the browser, the image mode and its permission for all websites, stay in the extension and are never sent to Shale (see [[Web clipper]]).
+
+| Setting | Default | What it does |
+| --- | --- | --- |
+| `clipper.vault` | left out (the vault opened last) | the folder of the clip vault, one of the known vaults, picked in the Settings window by the vault's name; a vault that Shale forgot (Close) stays set and is shown as "missing", and clips wait until another is picked or the vault is known again |
+| `clipper.folder` | `webclipper` | the folder in the clip vault; no `..`, no drive; an empty field (or `/`) is the default folder, never the top folder of the vault; changed when the field is left |
+| `clipper.rev` | 0 | counts every change of the clip target; the browser extension asks for a change with the number it last saw, and a request on an old number is dropped |
+| `clipper.show_import_dialog` | on (until the first clip of the vault asks) | in the clip vault's own settings file, not in `config.toml`; Settings → Import, "Show the Import dialog" (changeable while the clip vault is the open vault): on, a page saved with Save to vault opens the Import dialog, where the folder, the tags and the file name can be changed; off, it is written at once. Save to Shale with Import dialog always opens it. The first clip for a vault that has no answer yet asks the question once |
 
 ## LaTeX ([[PDF]])
 
@@ -389,6 +408,8 @@ Settings → Help also has three buttons that keep nothing in the settings: **Op
 | `caches` | the values below; each can be "forever" or "no limit" | Settings → Data → How long caches are kept; Data usage… rows |
 | `caches.picture_days` | 30 (social pictures and videos, days) | same |
 | `caches.picture_mb` | 500 (social pictures and videos, MB) | same |
+| `caches.web_picture_days` | 30 (pictures from the web, days) | same |
+| `caches.web_picture_mb` | 200 (pictures from the web, MB) | same |
 | `caches.post_days` | 365 (social post index, days) | same |
 | `caches.posts_per_account` | 10 000 | same |
 | `caches.mail_backups` | 3 (newest mail index backups kept) | same |
@@ -405,6 +426,7 @@ Some behaviour is decided by a note's own properties (front matter) instead of a
 `print-paper`, `print-margins`, `print-font`, `print-font-size`, `print-line-spacing`, `print-paragraph-spacing`, `print-align`,
 `print-heading-color`, `print-heading-weight`, `print-heading-sizes`, `print-break-before`, `print-title`, `print-toc` and `print-toc-page-break` (any of them also switches on the plain paper look of the PDF); each has its values, default and effect in the table of
 [[PDF#Print properties of a note]]. Every one is optional, and a value that cannot be read is ignored.
+`aliases` (or `alias`) lists other names of the note that `[[links]]` find it by ([[Editor#Aliases]]).
 `bibliography` names the `.bib` file of the note's citations, or several as a list; it wins over the vault's bibliography file ([[Editor#The bibliography of a thesis]]).
 Shale itself writes `created` and `modified` (full ISO 8601 times) into every Markdown note it saves, and reads an optional `priority` (`highest`, `high`, `medium`, `low`, `lowest`); there is no setting for them (see [[Editor#Created, modified and priority]]).
 
@@ -416,6 +438,8 @@ Shale itself writes `created` and `modified` (full ISO 8601 times) into every Ma
 | `people_dir` | `Adressbuch` | Settings → Vault → People, "People folder" ([[Tags and people]]) |
 | `bibliography` | empty (not in the file while empty; the `.bib` file, as a path in the vault, a file name or `[[refs.bib]]`, that a note without its own `bibliography:` property uses) | Settings → Vault → Bibliography, "Bibliography file" ([[Editor#The bibliography of a thesis]]) |
 | `print_font`, `print_font_sans`, `print_font_mono` | empty (not in the file while empty; a font family name or a vault path such as `fonts/Garamond.otf`: the font of the text, of headings and of code for a note without its own `print-font`, `print-font-sans`, `print-font-mono`) | the settings file only for now; the built-in PDF export uses them (the LaTeX export follows); the note's export dialog shows, in its Fonts row, which font such a value gives and why one is not used |
+| `callout_types` | empty (not in the file while empty; a list of entries, each `{ "name": "idea", "colour": "#e0a030", "icon": "tip", "aliases": ["lightbulb"] }`: your own callout types, a built-in word is never taken) | Settings → Vault → Callout types ([[Callouts#Your own types]]) |
+| `property_types` | empty (not in the file while empty; a table from a property name in lower case to a type word of Obsidian's `types.json`: `text`, `multitext`, `number`, `checkbox`, `date` or `datetime`, for example `{ "due": "date" }`: the types you chose for property names; a name that `.obsidian/types.json` types is never changed here) | The type button of a row in the edited properties card, and Add property ([[Editor#Editing properties in the card]]) |
 | `sync` | the group of the four keys below | Settings → Sync |
 | `sync.enabled` | on (only matters when the vault is a git repository; a folder with its own `.git` asks first when it is opened, "Don't sync" sets it off) | Settings → Sync, "Sync this vault automatically" ([[Git sync]]) |
 | `sync.interval_minutes` | 5 (1 to 1440) | Git sync, "Every … minutes" |
@@ -423,12 +447,13 @@ Shale itself writes `created` and `modified` (full ISO 8601 times) into every Ma
 | `sync.commit_suffix` | empty | Git sync, "suffix" |
 | `sync.lfs_download` | `on_demand` (a media file stored with Git LFS is downloaded when you play or open it; `always`: after every sync) | Git sync, "Download media files after every sync" (shown only when `git-lfs` is installed) |
 | `publish` | the group of the keys below; it is not in the file while all of them are default | Settings → Publishing ([[Publishing a vault]]) |
-| `publish.enabled` | off (nothing is published; `shale export-site` writes only the hello-world page) | Settings → Publishing, "Publish this vault as a website" |
+| `publish.enabled` | off (nothing is published; `shale export site` writes only the hello-world page) | Settings → Publishing, "Publish this vault as a website" |
 | `publish.all_notes` | off (on: every note but the private types) | Settings → Publishing, "All notes" |
 | `publish.include_folders`, `publish.include_tags` | empty lists (the notes in these folders, the notes with these tags) | Settings → Publishing, "Publish the notes in these folders" and "… with these tags" |
 | `publish.exclude_folders`, `publish.exclude_tags` | empty lists (never published, they win over the include rules) | Settings → Publishing, "Never publish the notes in these folders" and "… with these tags" |
 | `publish.private_types` | empty (`email`, `event`, `post`, `person` notes stay out of "all notes" unless named here) | Settings → Publishing, "Also publish" |
 | `publish.site_address` | empty (the public address of the built site, for the `sitemap.xml`, the `robots.txt` and links below a path; only `http://` or `https://`, no password) | Settings → Publishing, "Address of the site" |
+| `publish.web_images` | off (on: the images from the web, `![alt](https://…)`, that published notes show are downloaded and published with the site; one that cannot be had stays a link and is a warning of the build) | Settings → Publishing, "Include images from the web" |
 | `publish.url`, `publish.branch` | empty (the repository the site is pushed to, and its branch, `main` when empty; an address with a password is not kept) | Settings → Publishing, "Address of the publish repository" and "Branch" |
 
 Settings → Sync starts with **Turn on sync…** ([[Turn on sync]]), which sets up the history, a folder another app syncs, or a git server; the

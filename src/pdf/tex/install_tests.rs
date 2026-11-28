@@ -381,13 +381,18 @@ wr("$dir/bin/$plat/biber", "#!/bin/sh\nexit 0\n");
     #[test]
     fn progress_lines_reach_the_handle_while_the_installer_runs() {
         let data = temp("progress");
-        let (repo, _) = serve(installer("progress", &install_tl("print \"[ 1/2, ??:??/??:??] install: amsfonts [10k]\\n\"; sleep 2;", GOOD_TLMGR)));
+        // the pretend installer stays on its first line until the gate file is there (a fixed `sleep 2` was over before a
+        // loaded machine had looked, #808); it gives up waiting after about a minute
+        let gate_dir = temp("progress-gate");
+        let gate = gate_dir.join("gate");
+        let wait = format!("print \"[ 1/2, ??:??/??:??] install: amsfonts [10k]\\n\"; for (1..1200) {{ last if -e '{}'; select(undef, undef, undef, 0.05); }}", gate.display());
+        let (repo, _) = serve(installer("progress", &install_tl(&wait, GOOD_TLMGR)));
         let handle = Handle::default();
         let h = handle.clone();
         let env = env(&data, &repo);
         let job = std::thread::spawn(move || install(&env, &h, &|| {}));
         let mut seen = None;
-        for _ in 0..200 {
+        for _ in 0..1200 {
             let p = handle.progress();
             if p.stage == Stage::Base && p.done == 1 {
                 seen = Some(p);
@@ -395,6 +400,7 @@ wr("$dir/bin/$plat/biber", "#!/bin/sh\nexit 0\n");
             }
             std::thread::sleep(Duration::from_millis(50));
         }
+        std::fs::write(&gate, "").unwrap();
         assert_eq!(seen, Some(Progress { stage: Stage::Base, done: 1, total: 2, package: "amsfonts".into() }));
         assert!(job.join().unwrap().is_ok());
     }
@@ -409,7 +415,7 @@ wr("$dir/bin/$plat/biber", "#!/bin/sh\nexit 0\n");
         let env = env(&data, &repo);
         let started = std::time::Instant::now();
         let job = std::thread::spawn(move || install(&env, &h, &|| {}));
-        for _ in 0..200 {
+        for _ in 0..1200 {
             if handle.progress().stage == Stage::Base && handle.progress().done == 1 {
                 break;
             }

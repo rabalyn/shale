@@ -1,6 +1,7 @@
 //! Everything an export writes (SITE-001, SITE-002, SITE-009): worked out in memory from the vault,
 //! so a dry run lists it and a real run writes it without having to decide anything more.
 
+use super::anchor;
 use super::boards;
 use super::body::{self, Env, State};
 use super::front::{self, Page};
@@ -117,6 +118,11 @@ pub fn chosen_notes(vault: &Vault, settings: &crate::vault_state::VaultSettings)
 
 /// Work out the site of `vault`, whose libraries (MEDIA-014) are set. Reads the vault, never writes it.
 pub fn build(vault: &Vault) -> Result<Export, String> {
+    build_with(vault, false)
+}
+
+/// [`build`], with the images from the web included also when the vault's `publish.web_images` is off (`web_images`: the command line's `--web-images`, EDIT-186).
+pub fn build_with(vault: &Vault, web_images: bool) -> Result<Export, String> {
     let settings = rules::read_settings(&vault.root)?;
     let address = super::address::check(&settings.publish.site_address).map_err(|e| format!("{e} (publish.site_address in .shale/settings.json)"))?;
     if !settings.publish.enabled {
@@ -153,7 +159,14 @@ pub fn build(vault: &Vault) -> Result<Export, String> {
     let mut bibliographies = crate::thesis::export::Bibliographies::new(vault);
     for rel in &published {
         // the comments are gone, a carousel of images shows every image, with its caption (SITE-085, SITE-083)
-        let prepared = markdown::export_prep::prepare_for_export(text_of(rel));
+        // (a block that has an ID gets an anchor where the marker was, LINK-009)
+        // the embedded notes are written out first (LINK-019, #766)
+        let embedded = markdown::export_embeds::expand(vault, rel, text_of(rel));
+        // the images from the web are fetched into the cache and published with the site, or stay links (EDIT-186, #793)
+        let web = crate::web_images::for_export(&embedded, web_images || settings.publish.web_images, None);
+        st.warnings.extend(web.warnings.into_iter().map(|w| format!("{}: {w}", rel_to_string(rel))));
+        let embedded = web.text;
+        let prepared = markdown::export_prep::prepare_with_block_marks(&embedded, &|id| format!("<a id=\"{}\"></a>", anchor::block_id(id)));
         let text = &*prepared;
         let place = &layout.notes[rel];
         let lastmod = crate::note_props::modified(text, secs(vault.file(rel).and_then(|f| f.modified))).map(crate::note_props::format_timestamp);
@@ -170,6 +183,7 @@ pub fn build(vault: &Vault) -> Result<Export, String> {
             st.warnings.extend(view.warnings(text).into_iter().map(|w| format!("{}: {w}", rel_to_string(rel))));
             super::thesis::apply(view, text)
         });
+        st.lang = crate::thesis::Lang::property(text).unwrap_or_default();
         let converted = body::convert(&env, &mut st, rel, if is_board { &intro } else { body_of(marked.as_deref().unwrap_or(text)) });
         if is_board {
             let (snap, warnings) = boards::snapshot(&env, rel);

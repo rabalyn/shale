@@ -445,7 +445,7 @@ fn edit_081_a_note_opens_with_its_front_matter_folded_to_a_summary_line() {
     let n = w.numbers();
     assert!(n.contains(&1) && n.contains(&6) && !n.contains(&2) && !n.contains(&5), "only the first line of the front matter stays: {n:?}");
     assert!(w.painted("Properties \u{b7} email \u{b7} Anna"), "the summary line: {:?}", w.hl.text.iter().map(|t| &t.0).collect::<Vec<_>>());
-    assert!(w.editor().fold.widgets.iter().any(|x| x.line == 0 && x.marker.is_some()), "the ▸ marker shows");
+    assert!(w.editor().fold.widgets.iter().all(|x| x.line != 0 || x.marker.is_none()), "no fold marker: the raw lines are reached by editing (EDIT-084)");
     assert_eq!(w.text(), MAIL, "the text is as it was");
     // a click on the summary line opens the raw front matter, with the cursor in it
     let row = w.row_of("---");
@@ -562,21 +562,80 @@ fn edit_084_the_cursor_entering_the_front_matter_opens_it_and_leaving_folds_it_a
 
 // spec: EDIT-084
 #[test]
-fn edit_084_what_the_user_opened_by_hand_stays_open_and_typing_on_the_folded_line_opens_it() {
+fn edit_084_the_raw_lines_open_by_editing_and_fold_again_whoever_opened_them_and_typing_on_the_folded_line_opens_them() {
     let mut w = W::new("front-hand", MAIL, false);
-    let m = w.marker("---");
-    w.click(m.center());
-    assert!(w.numbers().contains(&3), "opened with the marker: {:?}", w.numbers());
-    w.cursor_in("subject");
-    w.cursor_in("Hello");
-    assert!(w.numbers().contains(&3), "the cursor leaving does not fold what the user opened: {:?}", w.numbers());
-    // fold by key, put the cursor on the folded line and type: the text goes into the front matter, which opens
+    // a fold key on the folded line opens it with the cursor in it; the cursor leaving folds it again
     w.cursor_in("---");
-    w.press(Key::K, CTRL_SHIFT);
-    assert!(!w.numbers().contains(&3));
+    w.press(Key::J, CTRL_SHIFT);
+    assert!(w.numbers().contains(&3), "opened by the key: {:?}", w.numbers());
+    w.cursor_in("Hello");
+    assert!(!w.numbers().contains(&3), "the cursor leaving folds what a key opened too: {:?}", w.numbers());
+    // put the cursor on the folded line and type: the text goes into the front matter, which opens
+    w.cursor_in("---");
     w.hl.frame(&mut w.app, vec![Event::Text("x".into())]);
     w.hl.frames(&mut w.app, 3);
     assert!(w.numbers().contains(&3), "typing opens it: {:?}", w.numbers());
+}
+
+/// A note with a front matter of many generic rows, so that its card is taller than the line limit.
+fn tall_card() -> String {
+    let rows: String = (1..=14).map(|i| format!("key{i}: value {i}\n")).collect();
+    format!("---\n{rows}---\nBody")
+}
+
+// spec: EDIT-084
+#[test]
+fn edit_084_the_marker_of_a_tall_card_switches_between_the_clipped_card_and_the_full_one_and_stays_visible() {
+    let note = tall_card();
+    let mut w = W::new_with("card-clip", &note, true, card_on);
+    let clipped = w.row_of("---").height();
+    let marker = |w: &W| w.editor().fold.widgets.iter().find(|x| x.line == 0).and_then(|x| x.marker);
+    let m = marker(&w).expect("the marker shows without the pointer on the card");
+    // a click on it shows the whole card, and the marker is still there
+    w.click(m.center());
+    let full = w.row_of("---").height();
+    assert!(full > clipped + 20.0, "the card grew: {clipped} -> {full}");
+    assert!(marker(&w).is_some(), "the marker stays in the full state");
+    // and back; the front matter was never opened and the text is as it was
+    let m = marker(&w).unwrap();
+    w.click(m.center());
+    assert!((w.row_of("---").height() - clipped).abs() < 0.5, "clipped again");
+    assert!(marker(&w).is_some());
+    assert!(!w.numbers().contains(&2), "the raw lines did not open: {:?}", w.numbers());
+    assert_eq!(w.text(), note);
+    // the card comes back after editing: a click on the card opens the raw lines, the cursor leaving folds them
+    let row = w.row_of("---");
+    let x = w.text_x();
+    w.click(Pos2::new(x + 300.0, row.min.y + 3.0));
+    assert!(w.numbers().contains(&2), "{:?}", w.numbers());
+    w.cursor_in("Body");
+    assert!(!w.numbers().contains(&2) && marker(&w).is_some(), "the card is back with its marker: {:?}", w.numbers());
+    // a short card has no marker: there is nothing to switch
+    let w = W::new_with("card-short", CARD_MAIL, true, card_on);
+    assert!(w.editor().fold.widgets.iter().all(|x| x.line != 0 || x.marker.is_none()));
+}
+
+// spec: CFG-088, EDIT-084
+#[test]
+fn cfg_088_the_setting_sets_the_height_of_the_clipped_card() {
+    let note = tall_card();
+    let height = |lines: usize| {
+        let w = W::new_with(&format!("card-lines-{lines}"), &note, true, move |app| {
+            card_on(app);
+            app.cfg.properties_card_lines = lines;
+        });
+        w.row_of("---").height()
+    };
+    let (three, ten) = (height(3), height(10));
+    assert!(three < ten - 40.0, "more lines, a higher card: {three} {ten}");
+    // a value out of the range is kept in it
+    assert_eq!(height(0), three, "at least three lines");
+    // a card that fits in the limit has no marker
+    let w = W::new_with("card-lines-fits", &note, true, |app| {
+        card_on(app);
+        app.cfg.properties_card_lines = 40;
+    });
+    assert!(w.editor().fold.widgets.iter().all(|x| x.line != 0 || x.marker.is_none()));
 }
 
 // spec: EDIT-082, EDIT-083
@@ -602,8 +661,8 @@ fn edit_082_a_mail_note_opens_with_its_quotes_and_signature_folded_and_other_not
 #[test]
 fn edit_085_the_folds_a_note_starts_with_are_set_once_per_session_and_never_written() {
     let mut w = W::new("start-once", MAIL, false);
-    let m = w.marker("---");
-    w.click(m.center());
+    w.cursor_in("---");
+    w.press(Key::J, CTRL_SHIFT);
     assert!(w.numbers().contains(&3));
     // another note and back: it is not folded by default a second time
     w.app.open(Path::new("B.md"), false);
@@ -1439,4 +1498,33 @@ fn edit_112_a_click_held_on_a_fold_marker_or_badge_leaves_the_cursor_where_it_wa
     w.hl.frames(&mut w.app, 3);
     assert_eq!(w.hidden(), 0, "the badge unfolded it");
     assert_eq!(w.selection(), at, "the badge did not move the cursor");
+}
+
+const CARD_TASKS: &str = "---\ncreated: 2026-01-01T10:00:00+00:00\nmodified: 2026-01-01T10:00:00+00:00\ndone: false\ntags: [a]\n---\nHello\n\nWorld";
+
+// spec: EDIT-187
+#[test]
+fn edit_187_the_folded_card_of_the_editor_has_the_edit_toggle_and_the_widgets_change_the_note_in_one_undo_step() {
+    let mut w = W::new_with("card-edit", CARD_TASKS, true, card_on);
+    assert!(w.painted("Edit") && !w.painted("Done"), "{:?}", w.hl.text);
+    let p = at(&w, "Edit") + egui::vec2(3.0, 4.0);
+    w.click(p);
+    w.hl.frames(&mut w.app, 3);
+    assert!(w.painted("Done") && w.painted("done:") && w.painted("Add property"), "the rows are widgets: {:?}", w.hl.text);
+    // a click on the box of `done` writes the property into the text of the buffer, and the card follows
+    let r = w.hl.find_label(&mut w.app, "done");
+    w.click(r.center());
+    w.hl.frames(&mut w.app, 3);
+    let text = w.text();
+    assert!(text.contains("\ndone: true\n") && text.ends_with("---\nHello\n\nWorld"), "{text}");
+    assert_ne!(text.lines().find(|l| l.starts_with("modified: ")), Some("modified: 2026-01-01T10:00:00+00:00"), "a card edit is an edit: modified moves");
+    // the editor shows the new text, and one step of undo brings the old one back
+    let mut undone = w.text();
+    assert!(w.app.undo.of(Path::new(NOTE)).undo(&mut undone).is_some());
+    assert_eq!(undone, CARD_TASKS);
+    // the toggle is off again with Done
+    let p = at(&w, "Done") + egui::vec2(3.0, 4.0);
+    w.click(p);
+    w.hl.frames(&mut w.app, 3);
+    assert!(w.painted("Edit"), "{:?}", w.hl.text);
 }

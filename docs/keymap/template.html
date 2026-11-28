@@ -257,8 +257,10 @@ function fmtBinding(str, plat) {
 function fmtLayer(plat) { const L = layerNow(); return L.size ? fmt(L, "", plat).replace(/\+$/, "") : "no modifier"; }
 
 /* ---------- data for the current view ---------- */
+/* the default keys of an action on a system: Windows has its own only where they differ from Linux (a.win) */
+function defOf(a, plat) { return plat === "m" ? a.mac : (plat === "w" && a.win) ? a.win : a.lin; }
 function bindingsOf(a, plat) {
-  const def = plat === "m" ? a.mac : a.lin;
+  const def = defOf(a, plat);
   if (Object.prototype.hasOwnProperty.call(ST.overrides, a.id)) return { keys: ST.overrides[a.id], changed: JSON.stringify(ST.overrides[a.id]) !== JSON.stringify(def) };
   return { keys: def, changed: false };
 }
@@ -398,7 +400,7 @@ function renderMine() {
 function renderTable() {
   const plat = ST.plat, q = ST.q.trim().toLowerCase();
   const rows = [];
-  for (const a of ACTIONS) rows.push({ cat: a.cat, label: a.label, scope: a.scope, lin: a.lin.map(k => fmtBinding(k, "l")).join(", ") || "—", mac: a.mac.map(k => fmtBinding(k, "m")).join(", ") || "none", mine: Object.prototype.hasOwnProperty.call(ST.overrides, a.id) ? (ST.overrides[a.id].map(k => fmtBinding(k, plat)).join(", ") || "unbound") : "", first: (plat === "m" ? a.mac : a.lin)[0], fixed: false });
+  for (const a of ACTIONS) rows.push({ cat: a.cat, label: a.label, scope: a.scope, lin: (a.lin.map(k => fmtBinding(k, "l")).join(", ") || "—") + (a.win ? " · Windows: " + (a.win.map(k => fmtBinding(k, "w")).join(", ") || "none") : ""), mac: a.mac.map(k => fmtBinding(k, "m")).join(", ") || "none", mine: Object.prototype.hasOwnProperty.call(ST.overrides, a.id) ? (ST.overrides[a.id].map(k => fmtBinding(k, plat)).join(", ") || "unbound") : "", first: defOf(a, plat)[0], fixed: false });
   for (const b of BUILTIN) { const c = b.c; rows.push({ cat: b.cat, label: b.label + (b.note ? " — " + b.note : ""), scope: b.scope, lin: /[lw]/.test(b.p) ? fmtBinding(c, "l") : "—", mac: b.p.includes("m") ? fmtBinding(c, "m") : "—", mine: "", first: b.p.includes(plat) ? c : null, fixed: true }); }
   let h = "";
   for (const [c, d] of Object.entries(CATS)) {

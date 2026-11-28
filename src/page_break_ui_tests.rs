@@ -44,7 +44,7 @@ fn label_of(painted: &[(String, Rect)]) -> Option<Rect> {
 /// The reading view of `text` in a 700 x 500 window: what the last frame painted.
 pub(crate) fn read(text: &str) -> (Vec<(String, Rect)>, usize) {
     let d = test_dir::TestDir::new("pagebreak-reader");
-    crate::vault::write_sample_vault(&d).unwrap();
+    crate::userguide::write_demo_vault(&d).unwrap();
     let v = Vault::open(&d).unwrap();
     let (mut scenes, media) = (SceneCache::default(), crate::media::MediaPlayer::default());
     let ctx = egui::Context::default();
@@ -56,7 +56,7 @@ pub(crate) fn read(text: &str) -> (Vec<(String, Rect)>, usize) {
         let raw = RawInput { screen_rect: Some(Rect::from_min_size(Pos2::ZERO, egui::Vec2::new(700.0, 500.0))), time: Some(time), ..Default::default() };
         let mut out = ctx.run_ui(raw, |ui| {
             egui::ScrollArea::vertical().show(ui, |ui| {
-                show(ui, text, &v, Path::new("Welcome.md"), &mut Caches { scenes: &mut scenes, media: &media }, (15.0, true), &Extras::default());
+                show(ui, text, &v, Path::new("Start here.md"), &mut Caches { scenes: &mut scenes, media: &media }, (15.0, true), &Extras::default());
             });
         });
         out.textures_delta.clear();

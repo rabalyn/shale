@@ -5,6 +5,7 @@
 //! arrived. The switch of the open vault (VAULT-037) uses the same state.
 
 use super::ShaleApp;
+use crate::actions::lock::VaultLock;
 use crate::busy::{Busy, Cancel, Key, Task};
 use crate::vault::Vault;
 use eframe::egui;
@@ -30,13 +31,16 @@ pub enum After {
     Guide(PathBuf, Option<String>),
 }
 
+/// What the worker brings: the vault (or why not) and the lock the window holds on it (CLI-013).
+type Opened = Result<(Vault, Option<VaultLock>), String>;
+
 /// The load that runs: for this folder.
 struct Flight {
     path: PathBuf,
     // held while the load runs: the task is listed as long as the flight lives, so Cancel frees it at once
     _task: Task,
     cancel: Cancel,
-    rx: Receiver<Result<Result<Vault, String>, String>>,
+    rx: Receiver<Result<Opened, String>>,
     after: After,
 }
 
@@ -44,6 +48,8 @@ struct Flight {
 pub struct Loaded {
     pub path: PathBuf,
     pub result: Result<Vault, String>,
+    /// the shared lock on the vault that the window holds while it is open (CLI-013)
+    pub lock: Option<VaultLock>,
     pub after: After,
 }
 
@@ -53,15 +59,22 @@ pub struct VaultLoad {
     /// why the last load failed, for the start screen; cleared by the next start
     pub error: Option<String>,
     opener: Opener,
+    /// the data folder whose `locks` hold the vault locks (CLI-013); none: no lock is taken
+    locks: Option<PathBuf>,
 }
 
 impl Default for VaultLoad {
     fn default() -> Self {
-        Self { flight: None, error: None, opener: Arc::new(|p| Vault::open(p).map_err(|e| e.to_string())) }
+        Self::new(None)
     }
 }
 
 impl VaultLoad {
+    /// `locks`: the data folder in which the vault is locked while it is open (CLI-013).
+    pub fn new(locks: Option<PathBuf>) -> Self {
+        Self { flight: None, error: None, opener: Arc::new(|p| Vault::open(p).map_err(|e| e.to_string())), locks }
+    }
+
     pub fn is_loading(&self) -> bool {
         self.flight.is_some()
     }
@@ -86,9 +99,13 @@ impl VaultLoad {
         let Some(mut task) = busy.begin(VAULT_OPEN, format!("Opening {}…", folder_name(path))) else { return false };
         let cancel = task.cancellable();
         self.error = None;
-        let (open, root) = (self.opener.clone(), path.to_path_buf());
+        let (open, root, locks) = (self.opener.clone(), path.to_path_buf(), self.locks.clone());
+        let (labeller, wait) = (task.labeller(), cancel.clone());
         let rx = crate::jobs::spawn(
-            move || tracing::info_span!("flow.vault_open.scan", peer = "disk").in_scope(|| if must_exist && !root.is_dir() { Err("its folder is missing".to_string()) } else { open(&root) }),
+            move || {
+                let lock = locks.and_then(|dir| hold_shared(&dir, &root, &labeller, &wait));
+                tracing::info_span!("flow.vault_open.scan", peer = "disk").in_scope(|| if must_exist && !root.is_dir() { Err("its folder is missing".to_string()) } else { open(&root) }).map(|v| (v, lock))
+            },
             move || {
                 if let Some(c) = ctx {
                     c.request_repaint();
@@ -113,17 +130,44 @@ impl VaultLoad {
             Err(TryRecvError::Disconnected) => Err("the load stopped unexpectedly".to_string()),
         };
         let f = self.flight.take()?;
-        Some(Loaded { path: f.path, result, after: f.after })
+        let (result, lock) = match result {
+            Ok((vault, lock)) => (Ok(vault), lock),
+            Err(e) => (Err(e), None),
+        };
+        Some(Loaded { path: f.path, result, lock, after: f.after })
     }
 
     /// Drop the load; the start screen is usable again at once.
     pub fn cancel(&mut self) {
+        // (a worker that waits for the vault lock of a sync from the command line stops waiting)
+        if let Some(f) = &self.flight {
+            f.cancel.cancel();
+        }
         self.flight = None;
+    }
+
+    #[cfg(test)]
+    pub(crate) fn with_locks(&mut self, data_dir: PathBuf) {
+        self.locks = Some(data_dir);
     }
 
     #[cfg(test)]
     pub(crate) fn with_opener(&mut self, f: impl Fn(&Path) -> Result<Vault, String> + Send + Sync + 'static) {
         self.opener = Arc::new(f);
+    }
+}
+
+/// The shared lock on the vault that the window holds while it is open (CLI-013). A sync from the
+/// command line holds it exclusive: the task says so and waits until it is done, or `cancel`. A
+/// lock that cannot be taken at all (a broken data folder) does not keep the vault from opening (NET-004).
+fn hold_shared(data_dir: &Path, vault: &Path, label: &crate::busy::Labeller, cancel: &Cancel) -> Option<VaultLock> {
+    match VaultLock::acquire(data_dir, vault, true, None) {
+        Ok(Some(lock)) => Some(lock),
+        Ok(None) => {
+            label.step("waiting for a sync from the command line");
+            VaultLock::acquire_until_cancelled(data_dir, vault, true, cancel).ok().flatten()
+        }
+        Err(_) => None,
     }
 }
 
@@ -163,6 +207,7 @@ impl ShaleApp {
             Ok(v) => {
                 let known = !matches!(loaded.after, After::Guide(..));
                 self.finish_open_vault(&loaded.path, v, known);
+                self.vault_lock = loaded.lock;
                 match loaded.after {
                     After::Nothing => {}
                     After::View(v) => self.show_start_view(Some(&v)),

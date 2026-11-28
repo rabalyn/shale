@@ -12,7 +12,7 @@
 //! the bottom. Only the bottom edge moves. Position and size are kept while the app runs, so a
 //! dialog opened again comes back where it was left; one the user sized by hand keeps that size.
 
-use eframe::egui::{self, Align2, Color32, Context, Id, Key, Modifiers, Order, Pos2, Rect, ScrollArea, Sense, Ui, Vec2};
+use eframe::egui::{self, Align2, Color32, Context, Id, Order, Pos2, Rect, ScrollArea, Sense, Ui, Vec2};
 
 /// Space kept free around a dialog that is as large as the window allows.
 const MARGIN: f32 = 24.0;
@@ -151,10 +151,10 @@ impl Dialog {
 
         // ---- the window
         let mut open = true;
-        let mut window = egui::Window::new(title)
+        let mut window = egui::Window::new(title.clone())
             .id(id)
             .order(Order::Foreground)
-            .open(&mut open)
+            .title_bar(false)
             .collapsible(false)
             .resizable(true)
             .movable(true)
@@ -181,9 +181,11 @@ impl Dialog {
         let mut spare = 0.0;
         let footer_key = id.with("footer-height");
         let footer_room = ctx.data(|d| d.get_temp::<f32>(footer_key)).unwrap_or(FOOTER_ROOM);
+        let open_ref = &mut open;
         let shown = window.show(ctx, |ui| {
             // the spacing raster (NAV-042): the content and the footer both inherit it
             crate::theme::dialog_spacing(ui);
+            title_bar(ui, id, &title, open_ref);
             // The content always sits in the same scroll area (so its widgets keep their state).
             // While measuring, the scroll area may be as tall as the screen allows and shrinks to
             // the content (an inner scroll area takes what it is given), so the window takes the
@@ -260,9 +262,37 @@ impl Dialog {
         if !matches!(next, Sizing::Placed { .. }) {
             ctx.request_repaint();
         }
-        let esc = modal && is_top && !any_popup_open && ctx.input_mut(|i| i.consume_key(Modifiers::NONE, Key::Escape));
+        // (a peek or a picture over the dialog is the innermost layer and takes the Esc first, KEY-062)
+        if modal {
+            crate::overlay::register(ctx, id);
+        }
+        let esc = modal && is_top && !any_popup_open && crate::overlay::take_esc(ctx, id);
         DialogResponse { close: !open || backdrop_clicked || esc }
     }
+}
+
+/// The title bar of a dialog (LAY-039, rabalyn/shale#696): the title centred, the ✕ at the right
+/// (`open` goes false when it is clicked) and a line below. Drawn here and not by egui's own
+/// title bar, whose ✕ sets no mouse cursor; it is a button like the others (LAY-038).
+fn title_bar(ui: &mut Ui, id: Id, title: &str, open: &mut bool) {
+    let height = ui.text_style_height(&egui::TextStyle::Heading);
+    let (row, _) = ui.allocate_exact_size(Vec2::new(ui.available_width(), height), Sense::hover());
+    // (a window without egui's title bar is moved by dragging any part of it that no widget takes)
+    let button = Rect::from_min_size(row.right_top() - Vec2::new(height, 0.0), Vec2::splat(height));
+    let galley = egui::WidgetText::from(egui::RichText::new(title).heading()).into_galley(ui, Some(egui::TextWrapMode::Truncate), (row.width() - 2.0 * height).max(1.0), egui::TextStyle::Heading);
+    let at = Pos2::new(row.center().x - galley.size().x / 2.0, row.center().y - galley.size().y / 2.0);
+    ui.painter().galley(at, galley, ui.visuals().text_color());
+    let resp = ui.interact(button, id.with("close"), Sense::click());
+    resp.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, ui.is_enabled(), "Close window"));
+    let resp = crate::clickable::button_like(ui, resp);
+    let cross = button.shrink((height - ui.spacing().icon_width) / 2.0 + 2.0);
+    let stroke = ui.style().interact(&resp).fg_stroke;
+    ui.painter().line_segment([cross.left_top(), cross.right_bottom()], stroke);
+    ui.painter().line_segment([cross.right_top(), cross.left_bottom()], stroke);
+    if resp.clicked() {
+        *open = false;
+    }
+    ui.separator();
 }
 
 /// Switch the window's area from "centred" to "top-left corner here".
@@ -278,6 +308,7 @@ fn pin_left_top(ctx: &Context, id: Id, left_top: Pos2) {
 mod tests {
     use super::*;
     use eframe::egui::{Event, PointerButton, RawInput, Rect};
+    use eframe::egui::{Key, Modifiers};
 
     /// A dialog with `rows` lines of text, run headless; remembers the window rect each frame.
     struct W {
@@ -286,13 +317,14 @@ mod tests {
         rows: usize,
         open: bool,
         modal: bool,
+        cursor: egui::CursorIcon,
     }
 
     const SCREEN: Vec2 = Vec2::new(1200.0, 800.0);
 
     impl W {
         fn new(rows: usize, modal: bool) -> Self {
-            let mut w = W { ctx: Context::default(), t: 0.0, rows, open: true, modal };
+            let mut w = W { ctx: Context::default(), t: 0.0, rows, open: true, modal, cursor: egui::CursorIcon::Default };
             w.frames(4);
             w
         }
@@ -312,6 +344,7 @@ mod tests {
                 close = r.should_close();
             });
             out.textures_delta.clear();
+            self.cursor = out.platform_output.cursor_icon;
             if close {
                 self.open = false;
             }
@@ -472,6 +505,23 @@ mod tests {
         let w = W::new(200, true);
         let r = w.rect();
         assert!(r.top() >= 0.0 && r.bottom() <= SCREEN.y, "{r:?}");
+    }
+
+    // spec: LAY-039
+    #[test]
+    fn lay_039_the_close_button_shows_the_pointing_hand_and_closes() {
+        let mut w = W::new(5, true);
+        let r = w.rect();
+        let button = Pos2::new(r.right() - 16.0, r.top() + 16.0);
+        w.frame(vec![Event::PointerMoved(button)]);
+        assert_eq!(w.cursor, egui::CursorIcon::PointingHand);
+        w.frame(vec![Event::PointerMoved(Pos2::new(r.center().x, r.center().y + 20.0))]);
+        assert_ne!(w.cursor, egui::CursorIcon::PointingHand, "the pointing hand is the button's alone");
+        let b = |pressed| Event::PointerButton { pos: button, button: PointerButton::Primary, pressed, modifiers: Modifiers::NONE };
+        w.frame(vec![Event::PointerMoved(button)]);
+        w.frame(vec![b(true)]);
+        w.frame(vec![b(false)]);
+        assert!(!w.open, "a click on the cross asks to close");
     }
 
     // spec: NAV-013
@@ -792,5 +842,43 @@ mod tests {
         let grab = Pos2::new(r.center().x, r.top() + 10.0);
         w.drag(grab, grab + Vec2::new(50.0, 50.0));
         assert!((w.rect().min - r.min - Vec2::new(50.0, 50.0)).length() < 3.0);
+    }
+
+    // spec: KEY-062
+    #[test]
+    fn key_062_esc_closes_the_dialog_over_a_dialog_first_and_the_one_below_with_the_second_press() {
+        let ctx = Context::default();
+        let (mut under, mut over) = (true, false);
+        let mut t = 0.0;
+        let mut frame = |events: Vec<Event>, under: &mut bool, over: &mut bool| {
+            t += 0.05;
+            let raw = RawInput { screen_rect: Some(Rect::from_min_size(Pos2::ZERO, SCREEN)), time: Some(t), events, ..Default::default() };
+            let mut out = ctx.run_ui(raw, |ui| {
+                crate::overlay::begin_frame(ui.ctx());
+                if *under && Dialog::new("under", "Under").width(300.0).show(ui.ctx(), |ui| _ = ui.label("below")).should_close() {
+                    *under = false;
+                }
+                if *over && Dialog::new("over", "Over").width(300.0).show(ui.ctx(), |ui| _ = ui.label("above")).should_close() {
+                    *over = false;
+                }
+            });
+            out.textures_delta.clear();
+        };
+        for _ in 0..4 {
+            frame(vec![], &mut under, &mut over);
+        }
+        over = true;
+        for _ in 0..4 {
+            frame(vec![], &mut under, &mut over);
+        }
+        let esc = |pressed| Event::Key { key: Key::Escape, physical_key: None, pressed, repeat: false, modifiers: Modifiers::NONE };
+        frame(vec![esc(true)], &mut under, &mut over);
+        frame(vec![esc(false)], &mut under, &mut over);
+        assert!(under && !over, "the first Esc closes the dialog that was opened last only");
+        for _ in 0..3 {
+            frame(vec![], &mut under, &mut over);
+        }
+        frame(vec![esc(true)], &mut under, &mut over);
+        assert!(!under, "the second Esc closes the dialog below");
     }
 }

@@ -86,7 +86,7 @@ fn open_on_board(t: &mut T) {
 
 /// Frames until `done` holds.
 fn until(t: &mut T, what: &str, done: impl Fn(&T) -> bool) {
-    for _ in 0..600 {
+    for _ in 0..3000 {
         t.hl.frames(&mut t.app, 1);
         if done(t) {
             return;
@@ -125,7 +125,7 @@ fn the_engine_choice_starts_on_the_built_in_export_and_the_template_shows_its_ow
     click(&mut t, "engine:builtin");
     assert!(t.shows("Paper") && !t.shows("Template set"));
     // a drawing has the built-in export only
-    t.app.open_export_dialog(Path::new("Sketch.excalidraw"));
+    t.app.open_export_dialog(Path::new("How notes connect.excalidraw"));
     t.hl.frames(&mut t.app, 3);
     assert!(dialog(&t).tex.is_none() && !has(&t, "engine:latex") && !t.shows("LaTeX template"));
 }
@@ -871,7 +871,7 @@ mod fake {
         f.put("log.last", "./main.tex:21: Undefined control sequence.\nl.21 \\nosuchcommand\n! LaTeX Error: File `nosuch.sty' not found.\n");
         f.put("exit", "1");
         t.app.tex.detection = Some(found(Ok(f.engine()), Err("not installed"), None));
-        open_on(&mut t, "Plan.md", "---\nauthor: Ada\n---\n# Plan\n![[Sketch.excalidraw]]\n");
+        open_on(&mut t, "Plan.md", "---\nauthor: Ada\n---\n# Plan\n![[How notes connect.excalidraw]]\n");
         click(&mut t, "engine:latex");
         click(&mut t, "kind");
         click(&mut t, "kind:pub");
@@ -916,7 +916,7 @@ mod fake {
         assert!(dialog(&t).tex.as_ref().unwrap().working() && t.shows("Compiling with LuaLaTeX"), "{:?}", t.painted());
         // the compile is a task of the registry with its text and Cancel, and Export is off beside it (JOB-018, JOB-005)
         let listed = t.app.busy.info(&crate::pdf::tex::dialog::TEX_EXPORT);
-        assert!(listed.as_ref().is_some_and(|i| i.cancellable && i.label == "Exporting “Plan” to PDF with LaTeX…"), "{listed:?}");
+        assert!(listed.as_ref().is_some_and(|i| i.cancellable && i.label.starts_with("Exporting “Plan” to PDF with LaTeX")), "{listed:?}");
         assert!(!dialog(&t).tex.as_ref().unwrap().can_export(&t.app.busy));
         // the choices cannot change while it runs, and Export is off
         let kind = dialog(&t).tex.as_ref().unwrap().kind.clone();

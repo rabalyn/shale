@@ -40,12 +40,18 @@ shows the connection ([[Graph and backlinks]]).
 ![[canvas.png]]
 
 `.canvas` files open in the drawing view with cards, groups, file and web cards and labelled
-arrows. Opening one asks whether to convert it:
+arrows. A file card that names a note shows the note's **title and its first lines** (the section,
+when the card names a heading), and a card that names a picture shows the **picture**; a click on a
+card follows its link. Cards are drawn in the order of the file, the first one lowest. Opening one asks
+whether to convert it:
 
 ![[canvas-convert.png]]
 
 **Convert** makes an editable `Name.excalidraw.md` next to it; **Open read-only** just shows
-it. The canvas file itself is never changed. Settings → Editor → Drawings ("Convert Obsidian
+it. Shale never edits a canvas, with one exception: when you rename or move a note that a
+canvas links to (and "update links" is on), the canvas's file cards and the `[[links]]` in its text
+cards follow, as in Obsidian, and the message counts the canvas among the files with new links. Only those
+names change; every other byte of the canvas file stays as it was. Settings → Editor → Drawings ("Convert Obsidian
 canvases … instead of asking") skips the question. "Dark drawing canvas" is in Appearance.
 
 #userguide #drawings

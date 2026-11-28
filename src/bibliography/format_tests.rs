@@ -15,6 +15,22 @@ fn render_text(text: &str, style: Style, lang: Lang) -> Rendered {
     render(&groups.iter().collect::<Vec<_>>(), &find, style, lang)
 }
 
+// spec: EDIT-166
+#[test]
+fn edit_166_the_five_styles_and_two_locales_are_files_of_assets_csl_with_their_licence_notice() {
+    let titles = ["Springer", "Chicago", "Alphanumeric", "IEEE", "APA"];
+    for (style, title) in Style::ALL.iter().zip(titles) {
+        let xml = style.csl_xml().unwrap_or_else(|e| panic!("{style:?}: {e}"));
+        assert!(xml.contains(title), "{style:?} is the style {title}: {}", &xml[..200.min(xml.len())]);
+    }
+    // the locales: German and English terms come from the files
+    let en = render_text("[@chen:2019.deep-learning]", Style::AuthorYear, Lang::En);
+    let de = render_text("[@chen:2019.deep-learning]", Style::AuthorYear, Lang::De);
+    assert_eq!((cites(&en), cites(&de)), (["(Chen and Zhang 2019)"].to_vec(), ["(Chen und Zhang 2019)"].to_vec()));
+    let notice = include_str!("../../assets/csl/LICENSES.md");
+    assert!(notice.contains("CC BY-SA 3.0") && notice.contains("Chicago") && notice.contains("de-DE"), "the notice names the licence, the styles and the locales");
+}
+
 fn cites(r: &Rendered) -> Vec<&str> {
     r.citations.iter().map(|c| c.as_deref().unwrap_or("-")).collect()
 }
