@@ -147,6 +147,20 @@ fn profiles(roots: &[PathBuf]) -> Vec<PathBuf> {
     out
 }
 
+/// The folder file a `mailbox:///path` link names, only when it lies inside the mail folders of a
+/// profile (`Mail`, `ImapMail` or an account's folder from `prefs.js`) once `..` and links are
+/// resolved: such a link never makes Shale read another file (SEC-041). The resolved path.
+fn inside_mail(roots: &[PathBuf], file: &Path) -> Option<PathBuf> {
+    let real = std::fs::canonicalize(file).ok()?;
+    profiles(roots)
+        .into_iter()
+        .any(|p| {
+            let accounts = servers(&p).into_iter().map(|s| s.dir);
+            [p.join("Mail"), p.join("ImapMail")].into_iter().chain(accounts).filter_map(|d| std::fs::canonicalize(d).ok()).any(|d| real.starts_with(d))
+        })
+        .then_some(real)
+}
+
 /// Account folders that may hold the message (best match first).
 fn server_dirs(roots: &[PathBuf], r: &MsgRef) -> Vec<PathBuf> {
     let mut exact = Vec::new();
@@ -578,7 +592,13 @@ pub fn find_in(roots: &[PathBuf], links: &[String], file_name: Option<&str>) -> 
     // the dataflow of the Thunderbird store (DEV-030): its only caller is the drop from another program
     let _flow = tracing::info_span!("flow.import_thunderbird", peer = "import").entered();
     for r in &refs {
-        let mut places: Vec<PathBuf> = r.file.iter().cloned().collect();
+        let mut places: Vec<PathBuf> = Vec::new();
+        if let Some(f) = &r.file {
+            match inside_mail(roots, f) {
+                Some(real) => places.push(real),
+                None => why.push(format!("{}: not a folder of Thunderbird's mail", f.display())),
+            }
+        }
         let find_folder = tracing::info_span!("flow.import_thunderbird.find_folder", peer = "profile").entered();
         for d in server_dirs(roots, r) {
             match folder_path(&d, &r.folder) {

@@ -24,10 +24,9 @@ pub struct RawPerson {
 impl RawPerson {
     /// What the window shows: the name, else the part of the user ID before the colon (`@ada:x.org` → `ada`).
     pub fn shown(&self) -> String {
-        match self.name.as_deref().map(str::trim).filter(|n| !n.is_empty()) {
-            Some(n) => n.to_string(),
-            None => self.user_id.trim_start_matches('@').split(':').next().unwrap_or_default().to_string(),
-        }
+        // no line breaks, zero-width or direction-changing characters in a name (SEC-042)
+        let name = self.name.as_deref().map(crate::remote_text::plain_name).filter(|n| !n.is_empty());
+        name.unwrap_or_else(|| self.user_id.trim_start_matches('@').split(':').next().unwrap_or_default().to_string())
     }
 }
 
@@ -619,5 +618,14 @@ mod tests {
         assert_eq!(dm.kind, RoomKind::Direct);
         let space = room_summary(RawRoom { is_space: true, is_direct: true, name: " ".into(), unread: u64::MAX, last_ms: None, topic: None, avatar: None, ..raw }, &["!k:x".into()]);
         assert_eq!((space.kind, space.name.as_str(), space.children.clone(), space.unread, space.last_activity), (RoomKind::Space, "!a:x", vec!["!k:x".to_string()], u32::MAX, 0), "a space is a space; no name: the id");
+    }
+
+    // spec: SEC-042
+    #[test]
+    fn a_shown_name_has_no_line_breaks_zero_width_or_direction_characters() {
+        let p = RawPerson { user_id: "@eve:x.org".into(), name: Some("Ev\u{200B}e\u{202E}\nBoss".into()), avatar: None };
+        assert_eq!(p.shown(), "Eve Boss");
+        let only_invisible = RawPerson { name: Some("\u{200B}\u{202E}".into()), ..p };
+        assert_eq!(only_invisible.shown(), "eve");
     }
 }

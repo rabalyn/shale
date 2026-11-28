@@ -221,10 +221,12 @@ fn a_mailbox_link_names_the_folder_file_directly_and_other_profiles_are_searched
     // through the profile's prefs (the first profile has no such account)
     let got = find(&fx, &format!("mailbox-message://nobody@Local%20Folders/Inbox#{}", at[0]), None).unwrap();
     assert!(text(&got[0]).contains("im zweiten Profil"));
-    // through the file path in the link, no profile needed
+    // through the file path in the link, when it lies in the mail folders of a profile
     let link = format!("mailbox://{}?number={}", file.display(), at[0]);
-    let got = find_in(&[fx.root.join("nowhere")], &[link], None).unwrap();
+    let got = find_in(&[fx.root.to_path_buf()], std::slice::from_ref(&link), None).unwrap();
     assert!(text(&got[0]).contains("im zweiten Profil"));
+    // spec: SEC-041 - no profile, no file
+    assert!(find_in(&[fx.root.join("nowhere")], &[link], None).is_err());
 }
 
 // spec: IMP-018
@@ -477,4 +479,23 @@ fn imp_030_a_position_must_start_with_a_real_header_line_or_the_from_line() {
     // a link to a garbage position falls back to the subject
     let (_, at) = fx.mbox_raw(&acc, &["Inbox2"], &["Subject: x\n\n".to_string(), "ein Satz: im Text\n".to_string()]);
     assert!(find(&fx, &format!("mailbox-message://nobody@Local%20Folders/Inbox2#{}", at[1]), None).is_err());
+}
+
+// spec: SEC-041
+#[test]
+fn a_mailbox_link_reads_only_files_inside_the_mail_folders_of_a_profile() {
+    let fx = TbFixture::new("confined");
+    let acc = local(&fx);
+    let (file, at) = fx.mbox(&acc, &["Inbox"], &[Msg::new("Innen", "im Mail-Ordner")]);
+    // a mailbox file elsewhere on the disk is not read, with or without `..` in the link
+    let outside = fx.root.join("elsewhere");
+    std::fs::create_dir_all(&outside).unwrap();
+    let copy = outside.join("Inbox");
+    std::fs::copy(&file, &copy).unwrap();
+    for link in [format!("mailbox://{}?number={}", copy.display(), at[0]), format!("mailbox://{}/../../elsewhere/Inbox?number={}", acc.display(), at[0])] {
+        assert!(find(&fx, &link, None).is_err(), "{link}");
+    }
+    // the same folder file inside the mail folders is read
+    let link = format!("mailbox://{}?number={}", file.display(), at[0]);
+    assert!(text(&find(&fx, &link, None).unwrap()[0]).contains("im Mail-Ordner"));
 }

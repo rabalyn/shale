@@ -143,6 +143,7 @@ mod note_props;
 mod notes_vault_tests;
 mod notify;
 mod opener;
+mod remote_text;
 mod overlay;
 #[cfg(test)]
 mod page_break_ui_tests;

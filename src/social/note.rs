@@ -297,12 +297,51 @@ pub fn post_ident(saved: &SavedPost) -> crate::thread::Ident {
     }
 }
 
+/// A copy of the post with every text of other people made inert: link and embed syntax and `file:`
+/// addresses escaped (`remote_text::neutralise`), names on one line without invisible or direction
+/// characters. Addresses are left as they are: only web and mail addresses are ever linked (`md_url`).
+fn inert(saved: &SavedPost) -> SavedPost {
+    use crate::remote_text::{neutralise, plain_name};
+    let author = |a: &Author| Author { display_name: plain_name(&a.display_name), ..a.clone() };
+    let media = |m: &Media| Media { alt: neutralise(&m.alt), ..m.clone() };
+    let post = |p: &Post| Post {
+        author: author(&p.author),
+        text_markdown: neutralise(&p.text_markdown),
+        content_warning: p.content_warning.as_deref().map(neutralise),
+        media: p.media.iter().map(media).collect(),
+        quote: p.quote.as_ref().map(|q| {
+            let mut q = q.clone();
+            q.author = author(&q.author);
+            q.text_markdown = neutralise(&q.text_markdown);
+            q.content_warning = q.content_warning.as_deref().map(neutralise);
+            q.media = q.media.iter().map(media).collect();
+            q
+        }),
+        link_card: p.link_card.as_ref().map(|c| {
+            let mut c = c.clone();
+            c.title = neutralise(&c.title);
+            c.description = neutralise(&c.description);
+            c
+        }),
+        ..p.clone()
+    };
+    SavedPost {
+        thread: saved.thread.iter().map(post).collect(),
+        reposted_by: saved.reposted_by.as_ref().map(author),
+        replies: saved.replies.iter().map(|r| Reply { post: post(&r.post), ..r.clone() }).collect(),
+        ..saved.clone()
+    }
+}
+
 /// The note for a saved post or thread. `media_rel_paths`: where each of `saved.media` was saved
 /// in the vault (same order). `tags` and `people_links` (e.g. `[[Ada Lovelace]]`) as for e-mails.
 /// The properties are the one record of the header (IMP-050, IMP-058); `header_list` also writes
 /// them as a list below the title (IMP-052). `chain`: the `previous` / `next` links of the post's
 /// thread (SOC-072).
 pub fn post_note(saved: &SavedPost, media_rel_paths: &[PathBuf], tags: &[String], people_links: &[String], header_list: bool, chain: &crate::import::Chain) -> String {
+    // the text of strangers is made inert before anything is written (SEC-041)
+    let inert = inert(saved);
+    let saved = &inert;
     let first = &saved.thread[0];
     let n = saved.thread.len();
     let when = |p: &Post| if p.created_at == 0 { String::new() } else { local_stamp(p.created_at, false) };
@@ -310,6 +349,7 @@ pub fn post_note(saved: &SavedPost, media_rel_paths: &[PathBuf], tags: &[String]
     let mut s = front(
         &[
             ("type", "social-post".into()),
+            ("source", "social".into()),
             ("network", first.network.key().into()),
             ("author", yaml(&format!("@{}", first.author.handle))),
             ("author-name", if first.author.display_name.trim().is_empty() { String::new() } else { yaml(&first.author.display_name) }),
@@ -615,5 +655,25 @@ mod tests {
         // never asked to stop: both files
         let saved = fetch_saved(&mut client, &p, &|| false).expect("saved");
         assert_eq!(saved.media.len(), 2);
+    }
+
+    // spec: SEC-041, SEC-042
+    #[test]
+    fn a_post_of_a_stranger_has_no_live_embeds_or_file_links_and_is_marked_as_imported() {
+        let mut p = post("1", "eve", 1_715_941_800, None);
+        p.author.display_name = "Eve\u{202E}\u{200B}[[Boss]]".into();
+        p.text_markdown = "![[private]] ![[@Library/a.png]] [[Private note]] ![](file:///etc/x.png) [f](file:////host/share/a.png)".into();
+        p.content_warning = Some("![[cw]]".into());
+        p.media.push(media(MediaKind::Image, "https://f.test/a.png", "alt ![[alt]]"));
+        let mut reply = post("2", "mal", 1_715_941_900, Some("1"));
+        reply.text_markdown = "[[reply]] file:///x".into();
+        let mut saved = saved_of(vec![p]);
+        saved.replies = vec![Reply { post: reply, depth: 0 }];
+        let note = post_note(&saved, &[], &[], &["[[Ada]]".to_string()], true, &Default::default());
+        assert!(note.contains("source: social\n"), "{note}");
+        let text = note.replace("\\[[", "").replace("[[Ada]]", "").replace("\"[[Ada]]\"", "");
+        assert!(!text.contains("[["), "no wiki link or embed of stranger text: {note}");
+        assert!(!note.to_ascii_lowercase().contains("file:/") && !note.contains('\u{202E}') && !note.contains('\u{200B}'), "{note}");
+        assert!(note.contains("[[Ada]]"), "the person's own links stay: {note}");
     }
 }

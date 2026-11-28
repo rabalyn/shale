@@ -803,16 +803,21 @@ fn mail_thread_id(mail: &Mail) -> Option<String> {
 pub fn email_note(mail: &Mail, tags: &[String], attachments: &[PathBuf], original: Option<&Path>, people: &[String], extra: &EmailExtras) -> String {
     let EmailExtras { header_list, cut, chain } = extra;
     let (header_list, cut) = (*header_list, *cut);
-    let subject = if mail.subject.trim().is_empty() { "(no subject)" } else { mail.subject.trim() };
+    // text of a stranger: link and embed syntax and `file:` addresses are made inert (SEC-041)
+    use crate::remote_text::{neutralise, plain_name};
+    let subject_text = neutralise(&plain_name(&mail.subject));
+    let subject = if subject_text.is_empty() { "(no subject)" } else { subject_text.as_str() };
+    let (from, to, cc, date_raw) = (neutralise(&plain_name(&mail.from)), neutralise(&plain_name(&mail.to)), neutralise(&plain_name(&mail.cc)), neutralise(&plain_name(&mail.date_raw)));
     let date = mail.date.map(|d| local_stamp(d, false)).unwrap_or_default();
     let mut s = front(
         &[
             ("type", "email".into()),
+            ("source", "email".into()),
             ("subject", yaml(subject)),
-            ("from", yaml(&mail.from)),
-            ("to", if mail.to.is_empty() { String::new() } else { yaml(&mail.to) }),
-            ("cc", if mail.cc.is_empty() { String::new() } else { yaml(&mail.cc) }),
-            ("date", if date.is_empty() && !mail.date_raw.is_empty() { yaml(&mail.date_raw) } else { date.clone() }),
+            ("from", yaml(&from)),
+            ("to", if to.is_empty() { String::new() } else { yaml(&to) }),
+            ("cc", if cc.is_empty() { String::new() } else { yaml(&cc) }),
+            ("date", if date.is_empty() && !date_raw.is_empty() { yaml(&date_raw) } else { date.clone() }),
             ("message-id", if mail.message_id.is_empty() { String::new() } else { yaml(&mail.message_id) }),
             ("in-reply-to", if mail.in_reply_to.is_empty() { String::new() } else { yaml(&angle(&mail.in_reply_to)) }),
             ("references", list(&thread::bare_ids(&mail.references).iter().map(|r| angle(r)).collect::<Vec<_>>())),
@@ -826,13 +831,13 @@ pub fn email_note(mail: &Mail, tags: &[String], attachments: &[PathBuf], origina
     );
     s.push_str(&format!("\n# {}\n\n", safe_title(subject)));
     if header_list {
-        s.push_str(&header_item("From", &mail.from));
-        for (k, v) in [("To", &mail.to), ("Cc", &mail.cc)] {
+        s.push_str(&header_item("From", &from));
+        for (k, v) in [("To", &to), ("Cc", &cc)] {
             if !v.is_empty() {
                 s.push_str(&header_item(k, v));
             }
         }
-        s.push_str(&header_item("Date", if date.is_empty() { &mail.date_raw } else { &date }));
+        s.push_str(&header_item("Date", if date.is_empty() { &date_raw } else { &date }));
         if !people.is_empty() {
             s.push_str(&header_item("People", &people.join(", ")));
         }
@@ -853,7 +858,7 @@ pub fn email_note(mail: &Mail, tags: &[String], attachments: &[PathBuf], origina
         s.push('\n');
     }
     s.push_str("## Message\n\n");
-    s.push_str(&mail_text::tidy(&mail_segments::cut(&mail.text, cut)));
+    s.push_str(&neutralise(&mail_text::tidy(&mail_segments::cut(&mail.text, cut))));
     s.push('\n');
     s
 }
@@ -1592,5 +1597,33 @@ mod tests {
         preset_how(&mut again, Choice::Link);
         assert!(matches!(again[0].source, Source::Media { how: Choice::Link, .. }) && matches!(again[1].source, Source::Media { how: Choice::Copy, .. }), "downloads have no choice");
         assert!(again[0].outside_media(&v.root) && !again[1].outside_media(&v.root));
+    }
+
+    // spec: SEC-041, SEC-042
+    #[test]
+    fn a_mail_from_a_stranger_makes_a_note_without_live_links_embeds_or_extra_properties() {
+        let (mut v, _d) = temp_vault("hostile-mail");
+        let mut mail = crate::mail::parse(&crate::mail::tests::sample_eml());
+        mail.subject = "Re: ![[private]] file:///etc/hostname".into();
+        mail.from = format!("Eve [[Secret]] <eve@x.example>{}", "\ntype: injected");
+        mail.text = "Hello ![[@Library/a.png]] and [[Private note]] and ![x](file:////host/share/a.png)\n".into();
+        mail.attachments = vec![crate::mail::Attachment { name: "notes.md".into(), mime: "text/markdown".into(), data: b"# not a note".to_vec(), inline: false, cid: String::new(), kind: Default::default() }];
+        let mut items = vec![email_item(mail, ("m.eml".into(), b"raw".to_vec()))];
+        items[0].att_on = vec![true];
+        find_people(&v, "Adressbuch", &mut items);
+        let o = Options { folder: PathBuf::from("In"), tags: vec![], keep_original: false, keep_docx: false, people_dir: "Adressbuch".into(), header_list: true, cut: Default::default() };
+        let Imported { notes, errors, .. } = import(&mut v, &items, &o);
+        assert!(errors.is_empty(), "{errors:?}");
+        let text = std::fs::read_to_string(v.abs(&notes[0])).unwrap();
+        assert!(text.contains("source: email\n"), "{text}");
+        assert!(!text.contains("\ntype: injected"), "a header never starts a property: {text}");
+        let body = text.split("## Message").nth(1).unwrap();
+        assert!(!body.contains("![[") && !body.replace("\\[[", "").contains("[["), "{body}");
+        assert!(!text.to_ascii_lowercase().contains("file:/"), "{text}");
+        // the attachment is a file, not a note of the vault
+        assert_eq!(notes.len(), 1);
+        assert!(text.contains(".md.txt]]"), "{text}");
+        v.rescan();
+        assert!(v.files().iter().all(|f| !f.rel.to_string_lossy().contains("z_media") || f.kind == crate::vault::FileKind::Other), "no attachment is a note");
     }
 }

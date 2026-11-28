@@ -384,7 +384,7 @@ pub fn web_url(handle_or_did: &str, at_uri: &str) -> String {
 pub(super) fn parse_author(a: &Value) -> Author {
     let (did, handle) = (text(&a["did"]), text(&a["handle"]));
     let who = if handle.is_empty() || handle == "handle.invalid" { did.clone() } else { handle.clone() };
-    Author { id: did, handle, display_name: text(&a["displayName"]), profile_url: format!("https://bsky.app/profile/{who}"), avatar_url: text(&a["avatar"]) }
+    Author { id: did, handle, display_name: crate::remote_text::plain_name(&text(&a["displayName"])), profile_url: format!("https://bsky.app/profile/{who}"), avatar_url: text(&a["avatar"]) }
 }
 
 /// A `postView` as a `Post`. None for blocked / missing posts and broken data.
