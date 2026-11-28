@@ -661,10 +661,14 @@ fn site_087_an_embed_keeps_its_height_and_a_pdf_its_page() {
     assert_eq!(b.trim(), want.join(" "), "a picture and a video: the height only with a width; a PDF: its page and height; a sound has none; a page of 0 is no page");
 }
 
-// spec: SITE-036
+// spec: SITE-036, SEC-040
 #[test]
 fn site_036_off_vault_media_are_copied_when_they_resolve_here_and_a_placeholder_when_not() {
-    let f = Fixture::with("s036", "\"all_notes\": true", &[("N.md", "![[@Media/a/pic.png|200]] ![[@Media/a/song.mp3]] ![[@Gone/x.png]] ![[@Media/missing.png]] ![Local](<file:///tmp/shale-site-nowhere/My Photo.png>) ![](<FILE_LINK>)\n")]);
+    let f = Fixture::with(
+        "s036",
+        "\"all_notes\": true, \"outside_media\": true",
+        &[("N.md", "![[@Media/a/pic.png|200]] ![[@Media/a/song.mp3]] ![[@Gone/x.png]] ![[@Media/missing.png]] ![Local](<file:///tmp/shale-site-nowhere/My Photo.png>) ![](<FILE_LINK>)\n")],
+    );
     let own = f.root.join("elsewhere");
     std::fs::create_dir_all(&own).unwrap();
     std::fs::write(own.join("My Own.png"), b"a file link").unwrap();
@@ -691,6 +695,67 @@ fn site_036_off_vault_media_are_copied_when_they_resolve_here_and_a_placeholder_
     // the same links on another device with the same library name give the same paths
     let other = f.export_with(&[Library { name: "media".into(), path: lib.clone() }]);
     assert_eq!(e.media, other.media);
+}
+
+// spec: SITE-036, SEC-040
+#[test]
+fn sec_040_files_from_outside_the_vault_are_not_published_unless_the_setting_says_so() {
+    let f = Fixture::with("s040", "\"all_notes\": true", &[("N.md", "![[@Media/a/pic.png|200]] ![](<FILE_LINK>)\n")]);
+    let own = f.root.join("elsewhere");
+    std::fs::create_dir_all(&own).unwrap();
+    std::fs::write(own.join("Own.png"), b"a file link").unwrap();
+    let n = std::fs::read_to_string(f.dir.join("N.md")).unwrap().replace("FILE_LINK", &crate::media::testdata::file_address(&own.join("Own.png")));
+    f.file("N.md", &n);
+    let lib = f.root.join("library");
+    std::fs::create_dir_all(lib.join("a")).unwrap();
+    std::fs::write(lib.join("a/pic.png"), b"outside picture").unwrap();
+    let libraries = [Library { name: "Media".into(), path: lib }];
+    let e = f.export_with(&libraries);
+    assert!(e.media.is_empty(), "nothing from outside the vault is copied: {:?}", e.media);
+    let b = body(&page(&e, "n.md"));
+    assert_eq!(b.matches("*(media not available: ").count(), 2, "{b}");
+    assert_eq!(e.warnings.len(), 2, "{:?}", e.warnings);
+    assert!(e.warnings.iter().all(|w| w.contains("not published") && w.contains("outside the vault")), "{:?}", e.warnings);
+    // with the setting on they are copied (SITE-036)
+    f.publish("\"all_notes\": true, \"outside_media\": true");
+    assert_eq!(f.export_with(&libraries).media.len(), 2);
+}
+
+// spec: SITE-088, SEC-039
+#[test]
+fn site_088_a_web_page_and_a_picture_with_script_are_not_copied_and_a_plain_picture_is() {
+    let f = Fixture::with("s088", "\"all_notes\": true", &[("N.md", "[page](page.html) [other](Other.HTM) ![[bad.svg]] ![[onclick.svg]] ![[good.svg]]\n")]);
+    f.file("page.html", "<script>alert(1)</script>");
+    f.file("Other.HTM", "<p>x</p>");
+    f.file("bad.svg", "<svg xmlns=\"http://www.w3.org/2000/svg\"><script>alert(1)</script></svg>");
+    f.file("onclick.svg", "<svg xmlns=\"http://www.w3.org/2000/svg\"><rect width=\"1\" height=\"1\" onload=\"x()\"/></svg>");
+    f.file("good.svg", "<svg xmlns=\"http://www.w3.org/2000/svg\"><rect width=\"1\" height=\"1\" fill=\"red\"/></svg>");
+    let e = f.export();
+    assert_eq!(e.media.iter().map(|m| m.rsplit('/').next().unwrap()).collect::<Vec<_>>(), ["good.svg"], "{:?}", e.media);
+    assert_eq!(e.warnings.len(), 4, "{:?}", e.warnings);
+    assert!(e.warnings.iter().all(|w| w.contains("is not published")), "{:?}", e.warnings);
+}
+
+// spec: SITE-022, SEC-039
+#[test]
+fn site_022_a_name_that_windows_keeps_for_itself_is_no_slug_and_its_like_stay() {
+    for (name, slug) in [("CON", "con-note"), ("aux", "aux-note"), ("Nul", "nul-note"), ("PRN", "prn-note"), ("com1", "com1-note"), ("LPT9", "lpt9-note"), ("con.", "con-note")] {
+        assert_eq!(slug::slug(name), slug, "{name}");
+    }
+    for (name, slug) in [("console", "console"), ("com0", "com0"), ("com10", "com10"), ("con 2", "con-2"), ("Plan", "plan")] {
+        assert_eq!(slug::slug(name), slug, "{name}");
+    }
+}
+
+// spec: SITE-024, SEC-039
+#[test]
+fn site_024_the_other_names_hugo_reads_from_a_page_are_moved_under_shale_too() {
+    let f = Fixture::with("s024b", "\"all_notes\": true", &[("N.md", "---\nunpublishdate: 2000-01-01\n_build: x\nsummary: s\nkeywords: k\nlinktitle: l\ncategories: c\n---\nText\n")]);
+    let fm = front(&page(&f.export(), "n.md"));
+    for key in ["unpublishdate", "_build", "summary", "keywords", "linktitle", "categories"] {
+        assert!(fm.get(key).is_none(), "{key} is at the top: {fm}");
+        assert!(fm["shale"].get(key).is_some(), "{key} is kept under shale: {fm}");
+    }
 }
 
 // spec: EDIT-186

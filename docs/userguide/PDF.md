@@ -392,7 +392,7 @@ the TeX and checks it:
   press it.
   **Remove…** asks first, naming the folder and its size, and deletes that folder and nothing else.
 - **Download address** (`tex.repository`) is the TeX Live repository the install and update use;
-  the default is CTAN's mirror redirector. Only `https://` (and `http://`) addresses are accepted.
+  the default is CTAN's mirror redirector. Only `https://` addresses are accepted (and `http://` addresses of this computer).
   The redirector sends each request to some mirror near you, so an install or update first asks it
   once which mirror to use and then downloads everything from that one mirror. If that mirror is
   behind your installation (mirrors catch up within a day or two), the update tries another mirror,
@@ -411,6 +411,15 @@ the TeX and checks it:
 Shale runs the programs without a shell, in a temporary folder that is removed afterwards, with
 each run limited to two minutes; a document cannot start programs (`\write18` is off) and cannot
 write outside its folder.
+
+A template or a bibliography can carry code that TeX runs, so the programs are kept in a small space. They work
+on a copy of TeX's font cache (the cache itself is only built by the check and the install above), and biber is not
+given a bibliography from the web or from outside the template and bibliography folders (the export says so and
+stops). **On Linux** (kernel 5.13 or newer, with Landlock) the kernel also keeps them to TeX's own folders, the
+system's folders, the template folders and your fonts folders for reading, to their temporary folder for writing, and
+away from the network (kernel 6.7 or newer); a template that reads a file elsewhere, for example a font in another
+folder, then fails with a "cannot find file" message: put such fonts in `~/.local/share/fonts` or the template's folder.
+Without Landlock, and on macOS and Windows, the programs run without that last limit.
 
 # LaTeX export: template sets
 

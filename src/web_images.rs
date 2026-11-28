@@ -97,6 +97,15 @@ pub struct Included {
     pub text: String,
     /// one line for each image that could not be had: it was written as a link instead
     pub warnings: Vec<String>,
+    /// the `file://` address of each picture that was written (the exact text of the destination): the pictures the export may take
+    /// from outside the vault, and no others (DOCX-023)
+    pub files: Vec<String>,
+}
+
+/// Whether `path` is a file of the folder the web images of the exports are downloaded into ([`job_dir`]).
+pub fn is_cache_file(path: &std::path::Path) -> bool {
+    let canon = |p: &std::path::Path| std::fs::canonicalize(p).unwrap_or_else(|_| p.to_path_buf());
+    canon(path).starts_with(canon(&job_dir()))
 }
 
 /// The `file://` address of a file, for a link destination in `<…>`.
@@ -117,17 +126,24 @@ fn file_address(path: &std::path::Path) -> String {
 pub fn for_export(text: &str, include: bool, dir: Option<&std::path::Path>) -> Included {
     let found = if include { images(text) } else { Vec::new() };
     if found.is_empty() {
-        return Included { text: text.to_string(), warnings: Vec::new() };
+        return Included { text: text.to_string(), warnings: Vec::new(), files: Vec::new() };
     }
     let dir = dir.map(std::path::Path::to_path_buf).unwrap_or_else(job_dir);
     let mut fetched: std::collections::HashMap<String, Result<PathBuf, String>> = std::collections::HashMap::new();
     let mut out = text.to_string();
     let mut warnings: Vec<String> = Vec::new();
+    let mut files: Vec<String> = Vec::new();
     // from the end, so that the ranges before stay right
     for f in found.iter().rev() {
         let got = fetched.entry(f.url.clone()).or_insert_with(|| crate::social::images::fetch(&dir, &f.url));
         let written = match got {
-            Ok(path) => format!("![{}](<{}>)", f.alt, file_address(path)),
+            Ok(path) => {
+                let address = file_address(path);
+                if !files.contains(&address) {
+                    files.push(address.clone());
+                }
+                format!("![{}](<{}>)", f.alt, address)
+            }
             Err(e) => {
                 let w = format!("The image {} could not be included ({e}): it is a link", f.url);
                 if !warnings.contains(&w) {
@@ -139,7 +155,7 @@ pub fn for_export(text: &str, include: bool, dir: Option<&std::path::Path>) -> I
         out.replace_range(f.range.clone(), &written);
     }
     warnings.reverse();
-    Included { text: out, warnings }
+    Included { text: out, warnings, files }
 }
 
 /// Word: the web images of a text as plain links, so that pandoc, which would fetch them itself, does not (EDIT-186; the box is off).
@@ -218,7 +234,7 @@ mod tests {
     #[test]
     fn edit_186_with_the_box_off_the_text_is_as_it_was_and_word_gets_plain_links() {
         let text = "a ![Sea](https://example.invalid/a.png) b\n\n![](https://example.invalid/b.png)\n";
-        assert_eq!(for_export(text, false, None), Included { text: text.to_string(), warnings: vec![] });
+        assert_eq!(for_export(text, false, None), Included { text: text.to_string(), warnings: vec![], files: vec![] });
         assert_eq!(as_links(text), "a [Sea](https://example.invalid/a.png) b\n\n[https://example.invalid/b.png](https://example.invalid/b.png)\n");
         assert_eq!(as_links("![local](pic.png) and `![c](https://e.org/d.png)`\n"), "![local](pic.png) and `![c](https://e.org/d.png)`\n", "a picture of the vault and code are left alone");
     }

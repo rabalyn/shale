@@ -281,7 +281,8 @@ section of Settings → Keybindings that holds them.
   graph and not offered by "Fix link". Only these four kinds of file are opened this way, and nothing
   outside the vault is ever written. Outside files are not synced or kept in the file history
   (MEDIA-023): Settings → Sync says how many files the vault links from outside, and the caption of such
-  a file says "Outside the vault: not synced" on hover.
+  a file says "Outside the vault: not synced" on hover. A published site copies such a file only when
+  **Settings → Publishing → Include files from outside the vault** is ticked (off by default).
   **Settings → Import → Files from outside the vault** says what a pick with `[!`, a paste or an import
   does with a picture, PDF, sound or video that is not in the vault: **Ask** (the start value), **Copy
   into the vault** or **Link where they are** (MEDIA-019); the library folders of this computer (a name

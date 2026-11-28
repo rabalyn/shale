@@ -234,6 +234,9 @@ pub struct PublishSettings {
     /// Download the images from the web that a published note shows (`![alt](https://…)`) through the cache of #741 and publish them
     /// with the site (EDIT-186, #793); off: they stay links.
     pub web_images: bool,
+    /// Publish the files from outside the vault (a library link `@Name/…` or a `file://` link) that a published note shows
+    /// (SITE-036, SITE-088); off: they are a placeholder and a warning, and nothing of them leaves this computer.
+    pub outside_media: bool,
     #[serde(flatten)]
     pub other: Map<String, Value>,
 }

@@ -227,12 +227,12 @@ fn the_whole_folder_name_is_at_most_127_bytes_also_with_a_number_and_never_cut_i
     assert!(!spaced.ends_with('-') && spaced.len() <= 127, "{spaced}");
 }
 
-// spec: IMP-035
+// spec: IMP-035, SEC-038
 #[test]
 fn pandoc_is_started_with_an_argument_list_for_the_file_the_filter_and_the_folder() {
     let a = docx::args(Path::new("/in/My Doc.docx"), Path::new("/tmp/t/filter.lua"), "z_media/2026/11/import_docx_My-Doc", Path::new("/tmp/t/note.md"));
     let a: Vec<String> = a.iter().map(|s| s.to_string_lossy().into_owned()).collect();
-    assert_eq!(a, ["/in/My Doc.docx", "-f", "docx", "-t", "gfm", "--wrap=preserve", "--extract-media=.", "-M", "shale-media=z_media/2026/11/import_docx_My-Doc", "--lua-filter=/tmp/t/filter.lua", "-o", "/tmp/t/note.md"]);
+    assert_eq!(a, ["/in/My Doc.docx", "-f", "docx", "-t", "gfm", "--wrap=preserve", "--extract-media=.", "--sandbox", "-M", "shale-media=z_media/2026/11/import_docx_My-Doc", "--lua-filter=/tmp/t/filter.lua", "-o", "/tmp/t/note.md"]);
 }
 
 // spec: IMP-035, IMP-036

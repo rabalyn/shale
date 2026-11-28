@@ -73,7 +73,7 @@ pub fn merge_styles(original: &str, default: &str) -> Result<String, String> {
         for link in style.children().filter(|c| ["basedOn", "next", "link"].iter().any(|n| is_w(*c, n))) {
             let renamed = val(link, "val").and_then(|v| default_names.get(v)).and_then(|n| have_names.get(n)).filter(|new| Some(**new) != val(link, "val"));
             if let Some(new) = renamed {
-                edits.push(Edit { start: link.range().start, end: link.range().end, with: format!("<w:{} w:val=\"{new}\"/>", link.tag_name().name()) });
+                edits.push(Edit { start: link.range().start, end: link.range().end, with: format!("<w:{} w:val=\"{}\"/>", link.tag_name().name(), xml::escape(new)) });
             }
         }
         // the edits are of the whole text: shift them to the style's own

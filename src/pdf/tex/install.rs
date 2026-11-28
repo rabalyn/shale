@@ -110,11 +110,19 @@ pub fn installer_archive() -> &'static str {
     }
 }
 
-/// A repository address that may be used: `https://` or `http://`, with a host and nothing that
-/// could change a command line.
+/// Whether `url` is an `http://` address of this computer (a pretend repository in a test, a mirror of the user's own).
+fn is_loopback_http(url: &str) -> bool {
+    let Some(rest) = url.strip_prefix("http://") else { return false };
+    let host = rest.split(['/', '?', '#']).next().unwrap_or("");
+    let name = host.strip_prefix('[').and_then(|h| h.split_once(']').map(|(a, _)| a)).unwrap_or_else(|| host.split(':').next().unwrap_or(""));
+    matches!(name, "127.0.0.1" | "localhost" | "::1")
+}
+
+/// A repository address that may be used: `https://`, or `http://` of this computer only (SEC-040: what the install
+/// downloads and runs does not travel in the clear), with a host and nothing that could change a command line.
 pub fn check_repository(url: &str) -> Result<&str, String> {
     let url = url.trim().trim_end_matches('/');
-    let host = url.strip_prefix("https://").or_else(|| url.strip_prefix("http://"));
+    let host = url.strip_prefix("https://").or_else(|| url.strip_prefix("http://").filter(|_| is_loopback_http(url)));
     match host {
         Some(h) if !h.is_empty() && !url.chars().any(|c| c.is_whitespace() || c.is_control()) && !h.starts_with('-') => Ok(url),
         _ => Err(format!("{url:?} is not a repository address (https://…)")),
@@ -338,7 +346,7 @@ fn step(handle: &Handle, notify: &dyn Fn(), stage: Stage, what: &str, cmd: Comma
 /// Download a file with `curl` (the way the CalDAV client does its HTTP): https only, no
 /// `.curlrc`, redirects only to https, a size limit.
 pub(super) fn download(handle: &Handle, url: &str, to: &Path) -> Result<(), String> {
-    crate::download::to_file(&handle.cancel, &crate::download::Request { url, max_bytes: 52_428_800, timeout: STEP_TIMEOUT, allow_http: url.starts_with("http://"), headers: &[] }, to)
+    crate::download::to_file(&handle.cancel, &crate::download::Request { url, max_bytes: 52_428_800, timeout: STEP_TIMEOUT, allow_http: is_loopback_http(url), headers: &[] }, to)
 }
 
 /// One concrete mirror for the repository `repo` (#320). A redirector such as `mirror.ctan.org`

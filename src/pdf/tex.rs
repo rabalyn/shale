@@ -11,6 +11,7 @@ pub mod book;
 mod callout;
 pub mod catalogue;
 pub mod compile;
+mod confine;
 mod ctan;
 pub mod dialog;
 pub mod engine;
@@ -47,6 +48,8 @@ mod catalogue_env_tests;
 mod catalogue_tests;
 #[cfg(test)]
 pub(crate) mod compile_tests;
+#[cfg(test)]
+mod confine_tests;
 #[cfg(test)]
 mod ctan_tests;
 #[cfg(test)]
