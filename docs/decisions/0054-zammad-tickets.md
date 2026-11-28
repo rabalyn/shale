@@ -1,8 +1,8 @@
 # ADR-0054: Zammad tickets as notes: configured queries, an incremental sync that never deletes, ticket cards, quote bars, a contacts address book that links to the own one, and guards against publishing and syncing personal data
 
-- **Status**: Proposed (2026-11-28; phase 0 of the owner's epic #834; the owner answered the open points on 2026-11-28 and the answers are folded in below; nothing is built before the owner approves the plan)
+- **Status**: Accepted (2026-11-28; the owner accepted the proposal and the phased plan on #834 after phase 0; the answers to the open points, the findings of the dev Zammad and the later decisions on notifications, the views and #836 are folded in)
 - **Date**: 2026-11-28
-- **Specs**: ZAM-001 to ZAM-090 ([`docs/spec/zammad.md`](../spec/zammad.md), all SHOULD BE); proposed changes to PPL, SITE, EDIT, SYNC, USE and CFG rows are listed in the appendix below
+- **Specs**: ZAM-001 to ZAM-118 ([`docs/spec/zammad.md`](../spec/zammad.md), all SHOULD BE); proposed changes to PPL, SITE, EDIT, SYNC, USE and CFG rows are listed in the appendix below
 - **Issues**: #834 (the epic); related and decided separately: #835 (a personal-data check before publishing), #836 (git sync ignore rules and a warning before personal data goes to a remote)
 - **Builds on**: [ADR-0001](0001-spec-driven-development.md), [ADR-0003](0003-data-safety.md) (never lose a user's file, conflict copies), [ADR-0005](0005-where-state-lives.md) (device-local state vs. vault data), [ADR-0007](0007-mail-client.md) and [ADR-0012](0012-social-feeds.md) (accounts, keyring secrets, curl on stdin, background jobs), [ADR-0032](0032-thread-links-of-imported-items.md) (properties of imported items), [ADR-0038](0038-main-views-as-sidebar-companions.md) (views as tabs and companions), [ADR-0044](0044-callouts.md) (theme-derived colours)
 - **Facts found in phase 0, part 2** (a throwaway Zammad 7.2.2, an agent token, 2026-11-28): [`docs/zammad-api-findings.md`](../zammad-api-findings.md); what is still untested is marked "untested" below
@@ -133,8 +133,12 @@ State has two homes (ADR-0005): the **notes** carry what is needed to continue (
    sources: off, on start, every 1/3/6/24 hours; **default: at start and every hour**, owner decision), a background
    job per account (JOB-*), never two at once, one task in the busy registry with Cancel; a network
    failure keeps `last_ok` and is shown (a message and the account's line), never a partial run
-   recorded as complete. The notification centre gets a source "Zammad" only when the owner asks
-   for it later (not in this ADR).
+   recorded as complete. The notification center gets a source **"Zammad tickets"** (owner decision,
+   phase N, ZAM-110 to ZAM-118): after a run wrote its notes, a pure comparison of the old note and the
+   new ticket yields the events (a new article, a ticket that newly matches a query, a ticket assigned to
+   the token's user, a state change to closed, reopened or merged) and the poster calls `Notifier::post`
+   for each (never for the seed, retention or the first run of a query; only on the syncing device).
+   The text follows NOTIF-011: the ticket number and title cut to 80, a name, never an article's text.
 4. **What a ticket update writes**: a new article is appended, a changed article is replaced (measured: an agent's `PUT` on an article answers 200 but
    leaves the body unchanged, so articles are in practice immutable and a changed body is rare), and the front matter follows Zammad: state, title, priority,
    group, owner, tags, organisation, customer, `closed`, `updated`. Rendering is deterministic: the
@@ -428,13 +432,13 @@ State has two homes (ADR-0005): the **notes** carry what is needed to continue (
    page shows how many notes of private types the rules would have chosen and that they are held back
    (SITE-058's count), so the person sees why a count is smaller than expected. This is the ADR's
    part; the active **personal-data check with "go check, then allow"** is #835.
-3. **Git sync**: the sync settings offer the ignore rule and a warning before the first push of a
-   vault that has these folders to a remote (#836 decides the editor and the wording). Until #836 is
-   built, the Zammad account setup itself says it in one sentence when the vault has a git remote
-   ("the tickets and contacts will be pushed to <remote>; exclude `Zammad-Tickets/` and the Zammad
-   contacts in the sync settings?") and offers to write the lines to `.gitignore` (a button; it
-   changes no file unasked). The default for a **new** Zammad account in a vault with a remote is
-   "exclude", and the dialog does not proceed without an answer.
+3. **Git sync (#836, owner decision 2026-11-28)**: Shale's **default ignore rules** (the address books,
+   the mail, ticket and chat import folders and their attachments, `Zammad-Tickets/` among them) are
+   **on by default** for a new sync, and each one can be turned off (ZAM-011). A **push that would
+   send personal data** (those folders, or findings of the #835 check) is **blocked until checked**:
+   the person chooses **exclude** or **push anyway (I checked)**, remembered per file until the file
+   changes (ZAM-082). The editor, the preview and the already-tracked case are #836's own rows. The
+   Zammad account is offered in a release only after #835 and #836 have landed.
 4. **Not in the notification text, logs and debug output**: the token never, ticket titles and names
    never in the log files (JOB, SEC-009's rule extended to the Zammad account fields); the key
    recording stays off while the token field is on screen (SEC-009).
@@ -541,9 +545,9 @@ The numbers are those of the first draft of the open-points list.
 
 | # | Point | My choice |
 |---|---|---|
-| 7 | File name | `<number> <title>`, the title part frozen at creation (4.1) |
-| 17 | Seed size guard | A go-ahead above 2 000 tickets (setting) (3.1, ZAM-031) |
-| 18 | Notification source "Zammad" | Not in this epic; later if wanted |
+| 7 | File name | `<number> <title>`, the title part kept from creation (4.1); confirmed by the owner |
+| 17 | Seed size guard | Ask before a sync fetches more than 2 000 tickets (setting) (3.1, ZAM-031); confirmed by the owner |
+| 18 | Notification source "Zammad" | **In this epic** (owner, later decision): phase N, ZAM-110 to ZAM-118 |
 
 **The four points only the dev Zammad could answer, now measured** (details and requests in
 [`docs/zammad-api-findings.md`](../zammad-api-findings.md); Zammad 7.2.2, an agent token):
@@ -558,18 +562,39 @@ The numbers are those of the first draft of the open-points list.
 Still untested: the search cap on a big instance, custom **ticket** attributes in `expand=true`, `ticket_history`
 (agent permission), Elasticsearch absent, a server that throttles.
 
-## Proposed order of work (phases; each is a landable unit with its spec rows and tests)
+**Later decisions of the owner (2026-11-28, #834, #836):** the file name `<number> <title>` (the title part kept from
+creation), asking before a sync fetches more than 2 000 tickets, and retention "delete" moving notes to the vault's trash
+stand as proposed; **a "Zammad" source in the notification center is part of this epic** (ZAM-110 to ZAM-118; it replaces "later
+if wanted"); the address-book views are ready-made Bases and query blocks (Appendix B); and #836's rules are in
+7.3 below.
 
-A quote levels (ZAM-020..024) · B named address books (ZAM-060) · C stricter SITE-056 (ZAM-080, 081) ·
-D client, fake server, body converter, token (ZAM-001..009, 013..019, 024, 084, 086, 087) ·
-E #835 personal-data check (ZAM-083) · F #836 ignore rules and push warning (ZAM-011, 082) ·
-G `tests/zammad-env/` (ZAM-088..090) · **H seed and incremental sync, notes, attachments, one sync device** (ZAM-010..012,
-030..045, 050..057, 085; the reopened-ticket test of ZAM-040 passes with the plain query) ·
-**I vanished and merged tickets, retention** (ZAM-042, 043, 046..049) · **I2 the safety nets: refresh of known open tickets and
-the weekly re-check** (ZAM-041; built last, optional, because §3.5 shows `updated_at` moves) · J contacts and matching
-(ZAM-061..067) · K ticket cards (ZAM-100..103) · L address-book views (ZAM-070..076). A to D, E and F are independent;
-G needs D; H needs D and G; I and I2 need H; J needs B, H; K needs A, H; L needs J. The account is offered in a release
-only after E and F.
+## Order of work: the phases
+
+Each phase is a landable unit with its spec rows and tests (ADR-0001, DEV rules). Start of the first batch
+(`dev/batch-2026-11-28`): A, B, D, C+E and F.
+
+| Phase | What | Rows | Needs |
+|---|---|---|---|
+| **A** | Quote levels: bars per level, folding a level, theme colours | ZAM-020..024 | none |
+| **B** | Address books as a named list (name + folder) | ZAM-060 (PPL-001) | none |
+| **C** | The stricter SITE-056 (private notes only by `publish: true` or a ticked type), with E | ZAM-080, 081 | none; B for the books |
+| **D** | The Zammad client, the fake server, the HTML-to-Markdown converter, the token | ZAM-001..009, 013..019, 024, 084, 086, 087 | none |
+| **E** | #835: the personal-data check before publishing, with C | ZAM-083 | C |
+| **F** | #836: default ignore rules on, a push with personal data blocked until checked | ZAM-011, 082 | none (best after B) |
+| **G** | `tests/zammad-env/` (the dev stack, seed, env suites) | ZAM-088..090 | D |
+| **H** | Seed, incremental sync (the range query), notes, attachments, tags, one sync device | ZAM-010, 012, 030..040, 044, 045, 050..057, 085 | D, G; E and F before a release |
+| **N** | **Notifications: a source "Zammad tickets"** (new article, newly matching, assigned to me, state change) | ZAM-110..118 | H |
+| **I** | Vanished and merged tickets, retention (delete to the trash, anonymize) | ZAM-042, 043, 046..049 | H |
+| **I2** | The optional safety nets: refresh of known open tickets, the weekly re-check | ZAM-041 | H (built last; §3.5 shows `updated_at` moves) |
+| **J** | Contacts and matching, "also in Zammad" chips | ZAM-061..067 | B, H |
+| **K** | The ticket card view | ZAM-100..103 | A, H |
+| **L1** | Ready-made views: a person's tickets, the people views (Bases and blocks) | ZAM-070..073, 077 | J |
+| **L2** | Departments, organisations, groups and owners, the cards view | ZAM-074, 076 | L1 |
+| **L3** | Recurring problems (tags by month, "tickets like this") | ZAM-075 | L1 |
+
+A, B, D, E, F and C are independent of each other and can run in parallel; the Zammad account is offered in a release only
+after E and F have landed.
+
 
 
 ## Appendix A: rows of existing spec files that would change
@@ -584,7 +609,9 @@ Proposed text only; nothing is edited in place (ADR-0001: they change in the sam
 | **SITE-056** (`site-export.md`) | Private types (`email`, `event`, `social-post`, `person`, the people folder) are left out of "all notes" unless ticked. | Add `zammad-ticket`, `person` with `source: zammad`, `Zammad-Tickets/`, **and every address book folder**; a private note is chosen only by `publish: true` or a ticked type, **never by a folder or tag rule** (ZAM-080). |
 | **SITE-058** | The page counts the notes the rules choose. | Also counts and names the **private notes held back** (ZAM-081). |
 | **SITE-055/057** | Excludes win; `publish:` wins. | Unchanged; `publish: true` on a private note stays possible, and #835 asks before it is published. |
-| **SYNC-006** | A sync commits every change of the vault but temp files and undo. | Unchanged; #836 adds the ignore rules, and the push warning names the Zammad folders (ZAM-082). |
+| **SYNC-006** and the sync settings (SYNC-015) | A sync commits every change of the vault but temp files and undo; no ignore rules of its own. | **#836, owner decision 2026-11-28:** Shale's default ignore rules (the address books, the mail, ticket and chat import folders and their attachments, `Zammad-Tickets/` among them) are **on by default** for a new sync, each one can be turned off (ZAM-011); a **push that would send personal data** (those folders, or findings of the #835 check) is **blocked until checked**: the person chooses **exclude**, or **push anyway (I checked)**, remembered per file until it changes (ZAM-082). New SYNC rows are written by #836 itself. |
+| **NOTIF-001..028, NOTIF-011, the settings of ADR-0046** (`notifications.md`) | The sources are tasks, calendar, mail, feeds, timer, chat; Settings → Notifications has a line per source. | A source **Zammad tickets** (ZAM-110 to ZAM-118): a new article, a ticket that newly matches a query, a ticket assigned to the owner, a state change (closed, reopened, merged); a line with its own switches in Settings → Notifications; the privacy rule of NOTIF-011 holds (number, title, a name; no text). |
+| **QUERY-044..050** (`search-queries.md`) | Bases are read, `shale-query` blocks are drawn. | No change to the engine; the Zammad views are `.base` files and blocks written once (ZAM-070 to ZAM-077). A formula or filter the engine lacks is named in the landing and dropped or replaced by a block. |
 | **EDIT-070 / EDIT-082 / EDIT-096** (`links-and-editor.md`) | A quote is one foldable block; a `type: email` note starts with quotes folded; the marker is at the block's first line. | A nested quote is a block inside a block with its own marker and fold; folding a level folds all inside; `zammad-ticket` notes fold from level 2 (EDIT-082 extended); the badge counts quoted lines of the level (ZAM-020 to ZAM-023). |
 | **EDIT-143** | The carousel is drawn with "the bar of a quote". | The bar is the one of the first level; unchanged otherwise. |
 | **EDIT-016** (live preview) | Draws each line rendered. | A `>` line is drawn with one bar per level (ZAM-020). |
@@ -595,7 +622,15 @@ Proposed text only; nothing is edited in place (ADR-0001: they change in the sam
 | **JOB / busy-states** | The inventory of long actions. | Adds "Zammad seed / sync / check" (ZAM-030, ZAM-035). |
 | **DEV / BUILD** (`engineering.md`) | The env stacks (mail, caldav, …). | `tests/zammad-env/` joins the stacks, the env-tests job and the lock (ZAM-088). |
 
-## Appendix B: the address-book views (proposal)
+## Appendix B: the address-book views
+
+**Decided (owner, 2026-11-28): no fixed screens.** The views below are built as **ready-made Bases and query blocks**
+(ADR-0052: `.base` files, QUERY-044 to QUERY-048, and `shale-query` blocks, QUERY-032 to QUERY-038) that Shale writes once
+into `Zammad-Tickets/Views/` and into the contact notes, in **three small landings after the contacts** (L1 a person's
+tickets and the people views, L2 departments, organisations, groups and owners, L3 recurring problems; ZAM-070 to ZAM-077).
+Where this appendix says "a tab" or "a page", read "a base view"; the timeline of the first item is a table grouped by
+month, and the dots and the dedicated Address book tab are dropped. What a base cannot express is a `shale-query` block
+with a fixed query, or is left out.
 
 What exists to build on: the people folder; the picker `[[p `; backlinks, outgoing links and the
 outline of the open note (LINK-007); the query language with `prop:value` and `links:[[X]]` (QUERY-002)

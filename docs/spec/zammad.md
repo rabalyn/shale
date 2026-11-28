@@ -1,7 +1,7 @@
 # Spec: Zammad tickets as notes (ZAM)
 
 **IS NOW** = true of the code today · **SHOULD BE** = agreed target. Format: [ADR-0001](../decisions/0001-spec-driven-development.md).
-Design: [ADR-0054](../decisions/0054-zammad-tickets.md) (Proposed). Epic: #834 (phase 0: nothing here is built or approved yet;
+Design: [ADR-0054](../decisions/0054-zammad-tickets.md) (Accepted 2026-11-28). Epic: #834 (phase 0: nothing here is built yet;
 every row is a draft). Related: #835 (a personal-data check before publishing), #836 (git sync ignore rules and warning).
 The dev-Zammad experiments of phase 0 are in [`docs/zammad-api-findings.md`](../zammad-api-findings.md); a row says "measured" where they decided it and "untested" where they did not.
 The rows that change existing files are listed in the appendix of the ADR, not edited in place.
@@ -20,7 +20,7 @@ The rows that change existing files are listed in the appendix of the ADR, not e
 | ZAM-008 | **A token that lacks a right** (users, organisations, links, tags, attachments) does not stop the sync: what could not be read is named in the run's result and the note is written without it. (#834) | SHOULD BE | `zammad/sync.rs` | — |
 | ZAM-009 | **The account's secrets and personal fields never reach a log** (the token, ticket titles, names); the key recording is off while the token field is on screen (SEC-009). (#834) | SHOULD BE | `zammad/`, `input_log.rs` | — |
 | ZAM-010 | **Removing an account** keeps every note, attachment and contact it made (ZAM-036), clears the token's keyring entry and the device-local state, and says so. (#834) | SHOULD BE | `zammad/account_ui.rs` | — |
-| ZAM-011 | **A first Zammad account in a vault with a git remote** says that tickets and contacts will be pushed, and offers (a button, not unasked) to add them to `.gitignore`; the default answer is "exclude" and the dialog needs an answer (#836). (#834) | SHOULD BE | `zammad/account_ui.rs`, `gitsync/` | — |
+| ZAM-011 | **The ignore rules are on from the start** (#836, owner decision 2026-11-28): Shale's default ignore rules (the address books, the mail, ticket and chat import folders and their attachments, `Zammad-Tickets/` among them) are on by default for a new sync, and each one can be turned off; a Zammad account added to a vault that has a remote shows the rules. (#834, #836) | SHOULD BE | `zammad/account_ui.rs`, `gitsync/` | — |
 | ZAM-012 | **The settings page** lists the accounts (add, edit, check, sync now, remove) with the last sync (time, counts or the error), and the account's state is on one line each. (#834) | SHOULD BE | `settings/zammad.rs` | — |
 
 ## Queries (ZAM-013 to ZAM-019)
@@ -50,7 +50,7 @@ The rows that change existing files are listed in the appendix of the ADR, not e
 | ID | Rule | Status | Code | Test |
 |---|---|---|---|---|
 | ZAM-030 | **A sync is one background task per account** in the busy registry (JOB-*), with progress ("120 of 3 400"), Cancel, and no second run at the same time; closing the window or a failure leaves every note that was written complete. (#834) | SHOULD BE | `zammad/job.rs`, `busy-states.md` | — |
-| ZAM-031 | **The seed** runs the query completely ordered by `id`, keeps a cursor (`last_id` per query) in the device-local state, resumes after a stop or failure, and shows the count and asks for a go-ahead above a limit (default 2 000). (#834) | SHOULD BE | `zammad/seed.rs` | — |
+| ZAM-031 | **The seed** runs the query completely ordered by `id`, keeps a cursor (`last_id` per query) in the device-local state, resumes after a stop or failure, and shows the count and asks before it fetches more than 2 000 tickets (the limit is a setting; owner decision). (#834) | SHOULD BE | `zammad/seed.rs` | — |
 | ZAM-032 | **An incremental run** asks `(<query>) AND updated_at:>=<last_ok - margin>`; `last_ok` is the **start** time of the last run without a failed page, taken from the server's `Date` header; the margin is a setting (default one day). Measured: the query is `updated_at:[<ISO8601 UTC with Z> TO *]` (the `>=` form with a time finds nothing), and every answer carries a `Date` header. (#834) | SHOULD BE | `zammad/sync.rs` | — |
 | ZAM-033 | **When it runs:** by hand, on start, and every N hours (off, on start, 1/3/6/24 h; default **at start and every hour**). (#834) | SHOULD BE | `zammad/job.rs`, `settings/zammad.rs` | — |
 | ZAM-034 | **A ticket whose `updated_at` equals the note's `zammad-updated-at` is not fetched again;** the run counts it as unchanged. (#834) | SHOULD BE | `zammad/sync.rs` | — |
@@ -96,17 +96,42 @@ The rows that change existing files are listed in the appendix of the ADR, not e
 | ZAM-066 | **It is always visible that another record exists:** an own contact shows "Also in Zammad: …" (chips, with the ticket count, computed, not stored) in the reading view, the properties card, the peek and the picker; a Zammad contact shows "Own contact: …" and how it was matched. (#834) | SHOULD BE | `reader.rs`, `peek`, `link_assist.rs` | — |
 | ZAM-067 | **The own address book is never written by the Zammad sync** (a test compares a vault's own notes before and after a run). (#834) | SHOULD BE | `zammad/` | — |
 
-## Address-book views (ZAM-070 to ZAM-079; see Appendix B of the ADR)
+## Address-book views: ready-made Bases and query blocks (ZAM-070 to ZAM-077; see Appendix B of the ADR)
+
+Owner decision 2026-11-28: no fixed screens. The views are `.base` files (ADR-0052, QUERY-044 to QUERY-048) and `shale-query`
+blocks (QUERY-032 to QUERY-038) that Shale writes once into the vault, built in three small landings after the contacts (J).
+They read the front matter of the ticket and contact notes only, so they need nothing new in the engine; a view that the
+base syntax of QUERY-044 to QUERY-048 cannot express is a `shale-query` block with a fixed query, or is left out and said
+so in the landing.
 
 | ID | Rule | Status | Code | Test |
 |---|---|---|---|---|
-| ZAM-070 | **A person's tickets on a timeline** in the contact note's reading view: tickets where the person is customer, owner or in `people`, newest first, grouped by month, a dot per ticket coloured by state, a filter by role; a click opens the ticket. (#834) | SHOULD BE | `zammad/views.rs`, `reader.rs` | — |
-| ZAM-071 | **The ticket count per person** (all, open, last ticket) is shown on the contact's chips and as a sortable column; it is computed from the notes and never stored. (#834) | SHOULD BE | `zammad/views.rs` | — |
-| ZAM-072 | **An Address book tab** lists the people of the chosen book (own, Zammad, both) with name, organisation, department, e-mail, tickets, last ticket and "also in the other book", sortable, filtered by the query language; people only in Zammad are marked. (#834) | SHOULD BE | `zammad/views.rs`, `main_views` | — |
-| ZAM-073 | **Departments:** people grouped by `department` with counts, a click filters; a second page lists the departments with their people and ticket counts. (#834) | SHOULD BE | `zammad/views.rs` | — |
-| ZAM-074 | **Organisations** can be notes (`type: organization`, an option, off by default) whose page lists their people and tickets. (#834) | SHOULD BE | `zammad/people.rs`, `zammad/views.rs` | — |
-| ZAM-075 | **Groups and agents:** a page per Zammad group (counts by state, tickets by month, owners) and tickets per owner. (#834) | SHOULD BE | `zammad/views.rs` | — |
-| ZAM-076 | **Recurring problems:** tags with their ticket counts per month, and "tickets like this" under a ticket by tag and title words (no AI). (#834) | SHOULD BE | `zammad/views.rs` | — |
+| ZAM-070 | **Ready-made views are written once:** "Add the Zammad views" (offered after the first ticket is synced, and in the account's settings) writes `.base` files into `Zammad-Tickets/Views/` (`Tickets.base`, `Person tickets.base`, `People.base`, `Departments.base`, `Organisations.base`, `Groups and owners.base`, `Tags.base`) and never overwrites a file that exists; a file the person changed is theirs, and "Reset the views" writes the defaults again after asking. A view file holds no personal data. (#834) | SHOULD BE | `zammad/views.rs` | — |
+| ZAM-071 | **A person's tickets** (landing L1): a contact note made by the sync holds the embed `![[Person tickets.base]]` (its filter is `file.hasLink(this.file)` on the ticket notes, `this` the contact), a table grouped by month, newest first, with number, title, state, group and the person's role; a click opens the ticket (QUERY-035). Nothing is written into the note by the view (QUERY-046). (#834) | SHOULD BE | `zammad/people.rs`, `zammad/views.rs` | — |
+| ZAM-072 | **The ticket count per person** is a summary or a formula of the people views (as far as QUERY-048 reads links; else the count of the embed's table); it is computed, never stored in a note. (#834) | SHOULD BE | `zammad/views.rs` | — |
+| ZAM-073 | **People** (L1): `People.base` has a table of the Zammad contacts (name, organisation, department, e-mail, tickets, own contact), a view grouped by department with counts, and a view of the people **only in Zammad** (no `own-contact`); the own address book gets the same through the person's ordinary properties where they exist. (#834) | SHOULD BE | `zammad/views.rs` | — |
+| ZAM-074 | **Departments, organisations, groups, owners** (L2): `Departments.base` (people and tickets per department), `Organisations.base` (a table grouped by `organization`; with organisation notes on, a note per organisation that embeds the people and ticket views, ZAM-061), `Groups and owners.base` (tickets per group and per owner, open and closed counts, by month). (#834) | SHOULD BE | `zammad/views.rs` | — |
+| ZAM-075 | **Recurring problems** (L3): `Tags.base` groups the tickets by `zammad/…` tag and month with counts, and a "tickets like this" view under a ticket (the same tags, newest first) is a base embed in the ticket note's `## My notes` template, with the base's `this`; no AI, no new search. (#834) | SHOULD BE | `zammad/views.rs` | — |
+| ZAM-076 | **A card view of tickets** (`cards` view of QUERY-047) with state and group as the properties, and the dashboards of the owner's "open tickets" as a board lane (QUERY-050) are offered as optional views. (#834) | SHOULD BE | `zammad/views.rs` | — |
+| ZAM-077 | **Three landings after J:** L1 (ZAM-070, 071, 072, 073), L2 (ZAM-074, 076), L3 (ZAM-075); each has tests that a base file parses (QUERY-044), a fixture vault gives the expected rows (a person with tickets in several months, two departments, an own and a Zammad contact), a screenshot and a user-guide note. (#834) | SHOULD BE | `zammad/views.rs` | — |
+
+## Notifications: a source "Zammad" (ZAM-110 to ZAM-118)
+
+Owner decision 2026-11-28: part of this epic, a phase after the sync (H). It plugs into the notification center
+([notifications.md](notifications.md), ADR-0046): `Notifier::post` is the one entry (NOTIF-001), the policy, dedup, focus
+rule, privacy rule and the recent list are those of NOTIF-001 to NOTIF-028 and NOTIF-011 to NOTIF-013.
+
+| ID | Rule | Status | Code | Test |
+|---|---|---|---|---|
+| ZAM-110 | **"Zammad tickets" is a source** (`Source::Zammad`, a line in Settings → Notifications with on/off and "at most every N minutes", NOTIF-004, NOTIF-005; default on, 0 minutes). Its poster runs after a note was written by a sync (ZAM-118), never before. (#834) | SHOULD BE | `notify/zammad.rs`, `notify/mod.rs` | — |
+| ZAM-111 | **What it tells:** (1) **a new article** on a synced ticket (not one the token's own user wrote), (2) **a ticket that newly matches a query** (a new note made by an incremental run), (3) **a synced ticket assigned to the owner** (its owner became the token's user, set by someone else), (4) **a state change**: closed, reopened (from closed to anything open) or merged. A pure function compares the note as it was with the ticket as it is and returns the events, so the tests need no window. (#834) | SHOULD BE | `zammad/events.rs` | — |
+| ZAM-112 | **Each kind has its own switch** in the Zammad source's settings (new article, new ticket, assigned to me, state change; all on). (#834) | SHOULD BE | `notify/zammad.rs`, `settings/notifications.rs` | — |
+| ZAM-113 | **Nothing is told for the seed, a new query's first run, retention, a removed mark or a person's own change:** only the incremental runs of a query that has already run once. (#834) | SHOULD BE | `zammad/events.rs` | — |
+| ZAM-114 | **Privacy (NOTIF-011):** place = the account and the query or group name, sender = the author of the article or the person who changed the ticket (a name only), title = `<number> <ticket title>` cut to 80 characters; never an article's text, an address or a phone number. (#834) | SHOULD BE | `notify/zammad.rs` | — |
+| ZAM-115 | **Dedup key** = account, ticket id, kind and the article id or the `updated_at` of the change (NOTIF-003), so a re-run, a second sync of the same state or a restart tells nothing twice. (#834) | SHOULD BE | `notify/zammad.rs` | — |
+| ZAM-116 | **Bundling and focus:** items of one account in a quiet time become "N updates in Zammad (Account)" (NOTIF-006); an item is dropped when its ticket's note is open in the active tab while the window has focus (NOTIF-008). (#834) | SHOULD BE | `notify::showing` | — |
+| ZAM-117 | **A click opens the ticket's note,** scrolled to the article's heading for a new article (the target of NOTIF-027, as a feed post or a chat message opens); a bundle opens the Zammad folder. (#834) | SHOULD BE | `notify/ui.rs`, `Target::Note` | — |
+| ZAM-118 | **Only the syncing device posts** (ZAM-044): a device that receives the notes by git or a shared folder tells nothing; a notification is posted after the note is on disk, so its click opens a note that exists. (#834) | SHOULD BE | `zammad/job.rs`, `notify/zammad.rs` | — |
 
 ## The ticket card view (ZAM-100 to ZAM-103)
 
@@ -123,7 +148,7 @@ The rows that change existing files are listed in the appendix of the ADR, not e
 |---|---|---|---|---|
 | ZAM-080 | **Excluded from publishing by default:** notes of type `zammad-ticket`, contacts with `source: zammad`, everything under `Zammad-Tickets/` and the attachment folders, and **every note of every address book folder**; a private note is chosen only by `publish: true` or a ticked type, **never by a folder or tag include rule**. (#834, #835) | SHOULD BE | `site_export/rules.rs` | — |
 | ZAM-081 | **The Publishing page counts the private notes the rules would have chosen and held back,** and names the reason. (#834) | SHOULD BE | `settings/publishing.rs` | — |
-| ZAM-082 | **Git sync warns** before a vault with these folders is pushed to a remote and offers the ignore rules (the editor and the exact behaviour are #836). (#834, #836) | SHOULD BE | `gitsync/` | — |
+| ZAM-082 | **A push that would send personal data is blocked until checked** (#836, owner decision 2026-11-28): the folders of the default rules, or findings of the check of #835, stop the push and list what would go; the person chooses **exclude** (adds the ignore rule) or **push anyway (I checked)**, remembered per file until the file changes. Without a choice the push does not happen and the sync says why. (#834, #836) | SHOULD BE | `gitsync/` | — |
 | ZAM-083 | **The personal-data check before publishing** (#835) treats the Zammad folders, `zammad-ticket` and `source: zammad` notes as personal data and their attachments with them. (#835) | SHOULD BE | `site_export/` | — |
 | ZAM-084 | **Nothing of a ticket or contact is sent to Zammad or to any other service;** the only host the sync talks to is the account's own. (#834) | SHOULD BE | `zammad/client.rs` | — |
 | ZAM-085 | **Data usage** lists "Zammad tickets of this vault" (count, size) with no delete button, and the device-local state as a cache that Clear removes. (#834) | SHOULD BE | `data_usage/scan.rs` | — |
