@@ -80,7 +80,7 @@ fn pdf_export_note(fx: &mut Fixtures) -> Body {
 }
 
 fn book_of(vault: &Vault, dir: &str) -> Vec<u8> {
-    crate::pdf::book_export::export_book(vault, Path::new(dir), &crate::pdf::export::ExportOptions::for_note(), None).expect("the book exports")
+    crate::pdf::book_export::export_book_made(vault, Path::new(dir), &crate::pdf::export::ExportOptions::for_note(), None).expect("the book exports").bytes
 }
 
 fn pdf_export_book(fx: &mut Fixtures) -> Body {
