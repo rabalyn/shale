@@ -1,0 +1,522 @@
+//! Chat (Matrix): the reading side of an embedded chat client, built against a source that is
+//! not the network (CHAT-100…, #761, epic #764).
+//!
+//! The module has no SDK types and is always compiled. What a Matrix client delivers is a
+//! [`ChatSource`]: the window sends it [`ChatCommand`]s and drains its [`ChatUpdate`]s every
+//! frame, neither ever waits (CHAT-101). The real source (the Matrix SDK on a background thread,
+//! `matrix/`, CHAT-150) maps the SDK's room list and timelines onto these types; [`fake`] is the
+//! made-up one that tests, the demo and the screenshots use. `backend` is the seam to the client
+//! (its accounts and sources), `signin_ui` the state of the settings' sign-in.
+//!
+//! - `mod.rs` (this file): the data model and the source's interface.
+//! - `rooms`: the room list and its tree (spaces, direct messages, other rooms).
+//! - `notify`: a room's notification setting, its badge and the one "should notify" decision (CHAT-170).
+//! - `jump`: a search hit's request to show a message, and its highlight (CHAT-419).
+//! - `timeline`: a room's or a thread's items and the reducer that applies diffs to them.
+//! - `state`: [`state::ChatState`], the sub-state of the window: the accounts, their sources,
+//!   what they delivered and the media cache.
+//! - `trust` and `trust_ui`: whether the device is verified, the key backup, the verification with another
+//!   device and the recovery key (CHAT-300…), as plain types and the dialogs that show them.
+//! - `media`: decrypted attachments and pictures, cached in memory, shown as textures.
+//! - `view` (the tab), `item_ui` (one timeline item), `sidebar_pane`, `accounts_ui` (settings).
+//!
+//! Read-only: nothing is sent to a server. Sending will add variants to [`ChatCommand`].
+
+pub mod accounts_ui;
+pub mod archive;
+pub mod backend;
+pub mod fake;
+pub mod item_ui;
+pub mod jump;
+pub mod media;
+pub mod notify;
+pub mod rooms;
+pub mod sidebar_pane;
+pub mod signin_ui;
+pub mod state;
+pub mod timeline;
+pub mod trust;
+pub mod trust_ui;
+pub mod view;
+#[cfg(test)]
+mod view_tests;
+
+use notify::NotifyMode;
+use serde::{Deserialize, Serialize};
+use std::sync::Arc;
+
+/// What a source calls when it has an update ready, so that the window draws a frame and drains
+/// it. Cheap to call from any thread.
+pub type Waker = Arc<dyn Fn() + Send + Sync>;
+
+/// An account as the settings file holds it. A real account's session is kept elsewhere (the
+/// keyring, #759); nothing secret is here.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ChatAccountEntry {
+    /// any unique text, e.g. "matrix:@ada:demo.test"
+    pub id: String,
+    /// "@ada:demo.test"
+    pub user_id: String,
+    /// the https address of the homeserver
+    pub homeserver: String,
+    pub display_name: String,
+    /// a made-up account that talks to the fake source (no network)
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub demo: bool,
+    /// when the person typed the consent to store this account's decrypted chats as notes in the
+    /// vault (CHAT-400): the date and time; without it nothing is archived
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub archive_consent: Option<String>,
+    /// the rooms this account archives by itself, month by month (CHAT-409)
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub auto_archive: Vec<archive::AutoRoom>,
+}
+
+/// What a tab of the chat view shows: a room of an account. Saved in `state.json` with the tabs.
+#[derive(Clone, Debug, PartialEq, Eq, Hash, Default, Serialize, Deserialize)]
+pub struct ChatRef {
+    pub account: String,
+    pub room: String,
+}
+
+/// Names a media file (the Matrix `mxc://` address, or whatever the source needs to fetch it).
+#[derive(Clone, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub struct MediaKey(pub String);
+
+/// Where an account's connection is.
+#[derive(Clone, Debug, PartialEq, Eq, Default)]
+pub enum SyncState {
+    /// not connected (also: no source at all)
+    #[default]
+    Offline,
+    Connecting,
+    Syncing,
+    Error(String),
+}
+
+impl SyncState {
+    pub fn label(&self) -> String {
+        match self {
+            SyncState::Offline => "Offline".into(),
+            SyncState::Connecting => "Connecting…".into(),
+            SyncState::Syncing => "Up to date".into(),
+            SyncState::Error(e) => format!("Sync problem: {e}"),
+        }
+    }
+}
+
+/// Whether this device can read old encrypted messages (CHAT-300).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
+pub enum TrustState {
+    #[default]
+    Unverified,
+    Verified,
+    /// verified, but the message keys are missing: the recovery key is needed
+    NeedsRecoveryKey,
+}
+
+impl TrustState {
+    pub fn label(self) -> &'static str {
+        match self {
+            TrustState::Unverified => "This device is not verified",
+            TrustState::Verified => "This device is verified",
+            TrustState::NeedsRecoveryKey => "Enter the recovery key to read older encrypted messages",
+        }
+    }
+}
+
+/// What the source knows about the account itself. A new snapshot replaces the old one.
+#[derive(Clone, Debug, PartialEq, Eq, Default)]
+pub struct AccountInfo {
+    pub display_name: String,
+    pub avatar: Option<MediaKey>,
+    pub sync: SyncState,
+    pub trust: TrustState,
+    /// what the key backup is doing (CHAT-300)
+    pub backup: trust::BackupStatus,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum RoomKind {
+    Space,
+    Direct,
+    Room,
+}
+
+/// One room (or space) of the room list.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct RoomSummary {
+    pub id: String,
+    pub name: String,
+    pub kind: RoomKind,
+    pub topic: String,
+    /// a space: the ids of its child rooms
+    pub children: Vec<String>,
+    pub unread: u32,
+    /// the unread messages that mention this account
+    pub mentions: u32,
+    /// what the account's push rules say about this room (CHAT-170): the counts above are all
+    /// there is, `notify::badge` says which of them show
+    pub notify: NotifyMode,
+    pub encrypted: bool,
+    /// unix seconds of the last event
+    pub last_activity: i64,
+    /// the beginning of the last message
+    pub last_message: String,
+    pub avatar: Option<MediaKey>,
+}
+
+/// A change of the room list, by room id.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum RoomDiff {
+    /// the whole list (also when a room is gone)
+    Reset(Vec<RoomSummary>),
+    /// a new room, or a room that changed
+    Upsert(RoomSummary),
+}
+
+/// A timeline: the main one of a room, or one thread of it.
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+pub struct TimelineId {
+    pub room: String,
+    /// the event id of the thread's root
+    pub thread: Option<String>,
+}
+
+impl TimelineId {
+    pub fn room(room: &str) -> TimelineId {
+        TimelineId { room: room.into(), thread: None }
+    }
+    pub fn thread(room: &str, root: &str) -> TimelineId {
+        TimelineId { room: room.into(), thread: Some(root.into()) }
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Sender {
+    pub user_id: String,
+    pub name: String,
+    pub avatar: Option<MediaKey>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum MsgKind {
+    Text,
+    /// "/me waves"
+    Emote,
+    /// a bot's or server's notice
+    Notice,
+    Image,
+    /// anything else that is a file (a video or a sound is one too, for now)
+    File,
+}
+
+/// A picture or a file of a message.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Attachment {
+    pub name: String,
+    pub mime: String,
+    pub size: u64,
+    pub source: MediaKey,
+    /// a small picture to show instead of the whole file
+    pub thumbnail: Option<MediaKey>,
+    /// the picture's size in pixels (0: not known)
+    pub width: u32,
+    pub height: u32,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Message {
+    pub kind: MsgKind,
+    /// the plain text (for a picture or a file: its caption or its name)
+    pub body: String,
+    /// the HTML of a formatted message
+    pub formatted: Option<String>,
+    /// the content is the latest edit
+    pub edited: bool,
+    pub attachment: Option<Attachment>,
+}
+
+/// Why a message cannot be read (CHAT-310).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum UtdReason {
+    /// the sender's device has not shared the key with this one (yet): the SDK keeps asking
+    MissingKeys,
+    /// sent before this device was added, and this device is not verified: its key is in the key backup, which
+    /// the recovery key (or another device) unlocks
+    Historical,
+    /// sent before this device was added, and the account has no key backup: no key can come
+    NoBackup,
+    /// sent before this account joined the room
+    SentBeforeJoin,
+    /// the sender's device is not verified, so its keys are not trusted
+    UnverifiedSender,
+    /// the sender kept the key back because this device is not verified
+    WithheldUnverified,
+    /// the sender kept the key back from this device on purpose, or could not share it
+    Withheld,
+    Unknown,
+}
+
+/// What helps with a message that cannot be read: the button next to it (CHAT-311).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum UtdHelp {
+    /// open "Enter recovery key or passphrase"
+    RecoveryKey,
+    /// open "Verify this device" (another device, or the recovery key)
+    Verify,
+}
+
+impl UtdReason {
+    pub fn text(self) -> &'static str {
+        match self {
+            UtdReason::MissingKeys => "Unable to decrypt: the sender has not shared the key for this message with this device yet",
+            UtdReason::Historical => "Unable to decrypt: this message was sent before this device was added. Its key is in the key backup; enter the recovery key to read it",
+            UtdReason::NoBackup => "Unable to decrypt: this message was sent before this device was added, and the account has no key backup, so its key is gone",
+            UtdReason::SentBeforeJoin => "Unable to decrypt: this message was sent before you joined the room",
+            UtdReason::UnverifiedSender => "Unable to decrypt: the sender's device is not verified",
+            UtdReason::WithheldUnverified => "Unable to decrypt: the sender did not share the key because this device is not verified",
+            UtdReason::Withheld => "Unable to decrypt: the sender did not share the key for this message with this device",
+            UtdReason::Unknown => "Unable to decrypt this message",
+        }
+    }
+
+    /// The action that can turn this message readable (None: nothing a person here can do, or the device has
+    /// what it needs already).
+    pub fn help(self, trust: TrustState) -> Option<UtdHelp> {
+        match (self, trust) {
+            (UtdReason::Historical, _) => Some(UtdHelp::RecoveryKey),
+            (UtdReason::WithheldUnverified | UtdReason::MissingKeys, TrustState::Unverified) => Some(UtdHelp::Verify),
+            _ => None,
+        }
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Content {
+    Message(Message),
+    /// "message deleted"
+    Redacted,
+    Undecryptable(UtdReason),
+    /// a membership or room change, as one short line ("Ben joined")
+    State(String),
+}
+
+/// What a message answers.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ReplyTo {
+    pub event_id: String,
+    pub sender: String,
+    /// the beginning of the quoted message (None: not loaded, or deleted)
+    pub preview: Option<String>,
+}
+
+/// A thread root's summary.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ThreadSummary {
+    pub reply_count: u32,
+    pub latest_sender: String,
+    pub latest_preview: String,
+}
+
+/// A reaction key (an emoji) of a message, with who reacted.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Reaction {
+    pub key: String,
+    /// display names
+    pub senders: Vec<String>,
+    /// this account is among them
+    pub own: bool,
+}
+
+/// One event of a timeline. The ids stay on the item: archiving needs them (#762).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct EventItem {
+    pub event_id: String,
+    pub room_id: String,
+    pub sender: Sender,
+    /// unix seconds
+    pub ts: i64,
+    /// sent by this account
+    pub own: bool,
+    pub content: Content,
+    pub reactions: Vec<Reaction>,
+    pub in_reply_to: Option<ReplyTo>,
+    /// the root of the thread this event is part of
+    pub thread_root: Option<String>,
+    /// a thread's root: how many replies it has
+    pub thread: Option<ThreadSummary>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum TimelineItem {
+    Event(Box<EventItem>),
+    /// a divider before the first event of a day (unix seconds of that day's start)
+    DayDivider(i64),
+}
+
+/// A change of a timeline, by position (the shape of the SDK's `VectorDiff`).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum TimelineDiff {
+    /// the whole timeline (also after a gap)
+    Reset(Vec<TimelineItem>),
+    /// newer items at the end
+    Append(Vec<TimelineItem>),
+    /// older items at the start (a page of the history)
+    Prepend(Vec<TimelineItem>),
+    Insert {
+        index: usize,
+        item: TimelineItem,
+    },
+    Set {
+        index: usize,
+        item: TimelineItem,
+    },
+    Remove {
+        index: usize,
+    },
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
+pub enum Pagination {
+    /// more history can be asked for
+    #[default]
+    Idle,
+    Loading,
+    /// the start of the room is reached
+    Done,
+}
+
+/// What the window asks of a source. Sending messages will add variants here.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum ChatCommand {
+    /// start the timeline of a room: the latest items arrive as a `Reset`
+    OpenRoom { room: String },
+    /// start the timeline of a thread
+    OpenThread { room: String, root: String },
+    /// the window does not show this timeline any more
+    CloseTimeline(TimelineId),
+    /// ask for older items: they arrive as a `Prepend`, then `Pagination`
+    Paginate(TimelineId),
+    /// the decrypted bytes of a picture or a file
+    FetchMedia(MediaKey),
+    /// the decrypted bytes of a file for the automatic archive (CHAT-420): not kept in the SDK's cache
+    /// of media, and answered as `ArchiveFile`
+    ArchiveFile(MediaKey),
+    /// the archive follows the server (CHAT-438): ask for these events of a room by their ids, each as the server has
+    /// it now (its latest text, deleted, or readable at last), answered as `ArchiveEvents`. Reads only.
+    ArchiveRefresh { room: String, events: Vec<String> },
+    /// the archive missed nothing while Shale was closed (CHAT-441): look through the latest `limit` events of the
+    /// room for those whose block id is in `anchors` and that were edited or deleted since, and answer them as
+    /// `ArchiveEvents`. Reads only.
+    ArchiveCatchUp { room: String, anchors: Arc<std::collections::HashSet<String>>, limit: usize },
+    /// verify this device, enter the recovery key (CHAT-300): the one thing besides the sign-in that writes to the
+    /// server, and only what verification and the key backup need
+    Trust(trust::TrustCmd),
+}
+
+/// What a source delivers.
+#[derive(Clone, PartialEq, Eq)]
+pub enum ChatUpdate {
+    Account(AccountInfo),
+    Rooms(Vec<RoomDiff>),
+    Timeline {
+        id: TimelineId,
+        diffs: Vec<TimelineDiff>,
+    },
+    Pagination {
+        id: TimelineId,
+        state: Pagination,
+    },
+    /// the answer to `FetchMedia`: the decrypted bytes, or why not
+    Media {
+        key: MediaKey,
+        result: Result<Vec<u8>, String>,
+    },
+    /// the answer to `ArchiveFile`: the decrypted bytes, or why not
+    ArchiveFile {
+        key: MediaKey,
+        result: Result<Vec<u8>, String>,
+    },
+    /// the sync brought an edit or a deletion of these events of a room (CHAT-438), loaded in a timeline or not
+    ArchiveTouched {
+        room: String,
+        events: Vec<String>,
+    },
+    /// message keys arrived (by a verification, the key backup, another device or an import) for these rooms (CHAT-439)
+    KeysArrived {
+        rooms: Vec<String>,
+    },
+    /// the answer to `ArchiveRefresh` and `ArchiveCatchUp`: the events as the server has them now (the text of an
+    /// edit applied, deleted, or readable now); `failed` are the ones that could not be had or are still not readable
+    ArchiveEvents {
+        room: String,
+        events: Vec<EventItem>,
+        failed: Vec<String>,
+    },
+    /// the devices of the account, the verification and the recovery key (CHAT-300)
+    Trust(trust::TrustUpdate),
+    /// something went wrong that the person should hear about
+    Error(String),
+}
+
+/// A connection to one account. Both methods return at once (CHAT-101): the window calls them on
+/// its drawing thread. The real source hands the command to its background thread and collects
+/// what that thread sent back; it calls the [`Waker`] it was made with when it has something.
+pub trait ChatSource: Send {
+    fn command(&mut self, cmd: ChatCommand);
+    /// What arrived since the last call, in order.
+    fn poll(&mut self) -> Vec<ChatUpdate>;
+}
+
+impl std::fmt::Debug for ChatUpdate {
+    /// A picture's bytes are not printed (only how many there are).
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            ChatUpdate::Account(a) => f.debug_tuple("Account").field(a).finish(),
+            ChatUpdate::Rooms(r) => f.debug_tuple("Rooms").field(r).finish(),
+            ChatUpdate::Timeline { id, diffs } => f.debug_struct("Timeline").field("id", id).field("diffs", diffs).finish(),
+            ChatUpdate::Pagination { id, state } => f.debug_struct("Pagination").field("id", id).field("state", state).finish(),
+            ChatUpdate::Media { key, result } => {
+                let shown = result.as_ref().map(|b| format!("{} bytes", b.len()));
+                f.debug_struct("Media").field("key", key).field("result", &shown).finish()
+            }
+            ChatUpdate::ArchiveFile { key, result } => {
+                let shown = result.as_ref().map(|b| format!("{} bytes", b.len()));
+                f.debug_struct("ArchiveFile").field("key", key).field("result", &shown).finish()
+            }
+            ChatUpdate::ArchiveTouched { room, events } => f.debug_struct("ArchiveTouched").field("room", room).field("events", events).finish(),
+            ChatUpdate::KeysArrived { rooms } => f.debug_struct("KeysArrived").field("rooms", rooms).finish(),
+            // the texts of the messages are not printed (only how many there are)
+            ChatUpdate::ArchiveEvents { room, events, failed } => f.debug_struct("ArchiveEvents").field("room", room).field("events", &events.len()).field("failed", failed).finish(),
+            ChatUpdate::Trust(t) => f.debug_tuple("Trust").field(t).finish(),
+            ChatUpdate::Error(e) => f.debug_tuple("Error").field(e).finish(),
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    // spec: CHAT-104
+    #[test]
+    fn entries_without_the_demo_flag_load_and_a_demo_account_keeps_it() {
+        let e: ChatAccountEntry = serde_json::from_str(r#"{"id":"a","user_id":"@a:x","homeserver":"https://x","display_name":"A"}"#).unwrap();
+        assert!(!e.demo);
+        assert!(!serde_json::to_string(&e).unwrap().contains("demo"));
+        let d = ChatAccountEntry { demo: true, ..e };
+        assert!(serde_json::to_string(&d).unwrap().contains("\"demo\":true"));
+    }
+
+    // spec: CHAT-005, CHAT-156, CHAT-421
+    #[test]
+    fn a_pictures_bytes_are_not_printed() {
+        let u = ChatUpdate::Media { key: MediaKey("mxc://x/a".into()), result: Ok(vec![7; 5000]) };
+        let shown = format!("{u:?}");
+        assert!(shown.contains("5000 bytes") && shown.len() < 200, "{shown}");
+        let a = format!("{:?}", ChatUpdate::ArchiveFile { key: MediaKey("mxc://x/a".into()), result: Ok(vec![7; 5000]) });
+        assert!(a.contains("5000 bytes") && a.len() < 200, "{a}");
+        assert!(format!("{:?}", ChatUpdate::Error("x".into())).contains("Error"));
+    }
+}

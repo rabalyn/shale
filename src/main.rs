@@ -4,6 +4,8 @@
 //!   shale                       open the last vault (or the start screen)
 //!   shale --vault <folder>      open a specific folder as vault
 //!   shale <group> <verb> …      a command without a window (CLI-001): `shale help` lists them (export pdf, export site, publish site, vault check, update check, sync now, sync status)
+//!   shale matrix-versions <server>   the Matrix versions of a server (CHAT-006; only in a build with `--features matrix`), without a window
+//!   shale matrix-signin [--legacy] <user ID or server>   sign in to a Matrix account with the browser (CHAT-241); `matrix-signout [--forget] <user ID>`, `matrix-whoami <user ID>` and `matrix-accounts [--restore]` end, check and list
 //!   shale --screenshot out.png  start with a demo vault, draw ~120 frames, save a picture, exit
 //!   shale --screenshot out.png --view tasks|graph|drawing|reading|calendar|mail   (same, other view)
 //!   shale --screenshot out.png --keys 'click:@Sync|waitfor:@Compose'   (scripted input, see script.rs)
@@ -35,6 +37,7 @@ mod calendar;
 mod callout;
 mod caption;
 mod carousel;
+mod chat;
 mod cite_assist;
 mod cli;
 mod clickable;
@@ -128,6 +131,8 @@ mod markdown_tests;
 mod math;
 #[cfg(test)]
 mod math_ui_tests;
+#[cfg(feature = "matrix")]
+mod matrix;
 mod media;
 #[cfg(test)]
 mod modal_keys_ui_tests;
@@ -381,6 +386,16 @@ fn main() -> eframe::Result {
         if gitsync::credentials::askpass_requested(std::env::var_os(gitsync::credentials::ASKPASS_ENV).as_deref(), &args) {
             std::process::exit(gitsync::credentials::run_askpass(&args[0]));
         }
+    }
+    // the Matrix client's first command: a server's versions, no window, no instance lock (CHAT-006)
+    #[cfg(feature = "matrix")]
+    if std::env::args().nth(1).as_deref() == Some("matrix-versions") {
+        std::process::exit(matrix::cli::run(std::env::args().skip(2)));
+    }
+    // sign-in, sign-out and who-am-I of a Matrix account, no window, no instance lock (CHAT-241)
+    #[cfg(feature = "matrix")]
+    if let Some(command) = std::env::args().nth(1).filter(|c| matches!(c.as_str(), "matrix-signin" | "matrix-signout" | "matrix-whoami" | "matrix-accounts")) {
+        std::process::exit(matrix::cli::run_account(&command, std::env::args().skip(2)));
     }
     // a command: no window, no instance lock, the exit code says how it went (CLI-001, CLI-008, SITE-011, BOOK-011)
     {

@@ -136,7 +136,7 @@ fn walk(base: &Path, dir: &Path, out: &mut Vec<String>) -> io::Result<()> {
 /// Compare the copy in `dir` with `files`: the SHA-256 of each file of the table against the file
 /// of the copy (DEV-050).
 pub fn compare(files: Files, dir: &Path) -> io::Result<Edits> {
-    let sha = |b: &[u8]| ring::digest::digest(&ring::digest::SHA256, b);
+    let sha = |b: &[u8]| aws_lc_rs::digest::digest(&aws_lc_rs::digest::SHA256, b);
     let mut there = Vec::new();
     walk(dir, dir, &mut there)?;
     let mut edits = Edits::default();

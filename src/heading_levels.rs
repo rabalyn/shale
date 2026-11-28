@@ -19,6 +19,10 @@ pub struct Warning {
 /// The warning for the headings in `text`; `None` when it has none, or their levels run from 1 to the
 /// deepest found with no level missing in between.
 pub fn check(text: &str) -> Option<Warning> {
+    // the headings of a chat note are the senders' of a transcript (CHAT-432), not an outline
+    if markdown::is_chat_note(text) {
+        return None;
+    }
     let mut found = [false; 7];
     for (_, level, _) in markdown::find_headings(text) {
         found[level] = true;
@@ -144,5 +148,12 @@ mod tests {
         assert_eq!(message("$$\n# math\n$$\n### A\n").map(|m| m.1), Some(2));
         assert_eq!(message("---\n# yaml\n---\n## A\n").map(|m| m.1), Some(1));
         assert_eq!(check("A setext title\n===\n\nand another\n---\n"), None, "an underline makes no heading: the parser knows only #");
+    }
+
+    // spec: EDIT-115, CHAT-432
+    #[test]
+    fn edit_115_a_chat_note_with_its_senders_headings_is_quiet() {
+        assert_eq!(check("---\ntype: chat-archive\n---\n# Room\n\n#### 09:12 · Ben\n"), None);
+        assert!(check("---\ntype: note\n---\n# Room\n\n#### 09:12 · Ben\n").is_some());
     }
 }

@@ -470,23 +470,23 @@ fn lay_013_the_icon_menu_removes_restores_and_resets() {
     let remove = w.app.side.menu.remove.expect("the right click opens the menu");
     w.click_at(remove.center());
     assert!(!w.ribbon().contains(&Item::Mail));
-    assert_eq!(w.app.side.layout.hidden, [Item::Mail]);
-    assert_eq!(w.app.cfg.sidebars.hidden, ["mail"], "stored");
-    assert_eq!(w.restarted("menu-2").app.side.layout.hidden, [Item::Mail], "it stays hidden after a restart");
+    assert_eq!(w.app.side.layout.hidden, [Item::Chat, Item::Mail], "the Chat icon waits for an account");
+    assert_eq!(w.app.cfg.sidebars.hidden, ["chat", "mail"], "stored");
+    assert_eq!(w.restarted("menu-2").app.side.layout.hidden, [Item::Chat, Item::Mail], "it stays hidden after a restart");
     // remove Outline from its view
     w.right_click_at(w.bar_icon(0, panel(RightPanel::Outline)).center());
     w.click_at(w.app.side.menu.remove.unwrap().center());
     assert_eq!(w.views()[0], [panel(RightPanel::Backlinks)]);
     // the menu of another icon lists both hidden ones; restoring Mail puts it at the end of the ribbon
     w.right_click_at(w.ribbon_icon(Item::Files).center());
-    assert_eq!(w.app.side.menu.restore.iter().map(|(i, _)| *i).collect::<Vec<_>>(), [Item::Mail, panel(RightPanel::Outline)]);
-    w.click_at(w.app.side.menu.restore[0].1.center());
+    assert_eq!(w.app.side.menu.restore.iter().map(|(i, _)| *i).collect::<Vec<_>>(), [Item::Chat, Item::Mail, panel(RightPanel::Outline)], "the Chat icon can be brought back by hand too");
+    w.click_at(w.app.side.menu.restore[1].1.center());
     assert_eq!(w.ribbon().last(), Some(&Item::Mail));
     // the panel comes back at the end of the last view
     w.right_click_at(w.ribbon_icon(Item::Files).center());
-    w.click_at(w.app.side.menu.restore[0].1.center());
+    w.click_at(w.app.side.menu.restore[1].1.center());
     assert_eq!(w.views()[1].last(), Some(&panel(RightPanel::Outline)));
-    assert!(w.app.side.layout.hidden.is_empty());
+    assert_eq!(w.app.side.layout.hidden, [Item::Chat]);
     // the last icon of the ribbon cannot be removed
     w.app.side.layout.ribbon = vec![Item::Files];
     w.frames(3);
@@ -499,7 +499,7 @@ fn lay_013_the_icon_menu_removes_restores_and_resets() {
     w.right_click_at(w.ribbon_icon(Item::Files).center());
     w.click_at(w.app.side.menu.reset.unwrap().center());
     assert_eq!(w.app.side.layout, Layout::default());
-    assert_eq!(w.app.cfg.sidebars, crate::config::SidebarCfg { ribbon: w.app.cfg.sidebars.ribbon.clone(), right: w.app.cfg.sidebars.right.clone(), hidden: vec![] });
+    assert_eq!(w.app.cfg.sidebars, crate::config::SidebarCfg { ribbon: w.app.cfg.sidebars.ribbon.clone(), right: w.app.cfg.sidebars.right.clone(), hidden: vec!["chat".into()] });
     assert_eq!(Layout::from_config(&w.app.cfg), Layout::default(), "kept");
 }
 
@@ -580,7 +580,7 @@ fn the_title_line_and_the_tab_hide_the_date_prefix_and_renaming_from_the_title_l
 #[test]
 fn the_outline_shows_the_numbers_and_a_click_scrolls_the_reading_view_to_the_heading_and_keeps_the_mode() {
     let mut w = W::new("outline-numbers");
-    let long: String = "# Long\n\n## First\n\n### Sub\n\n".to_string() + &"filler line\n\n".repeat(60) + "## Down here\n\n" + &"after\n\n".repeat(40);
+    let long: String = "# Long\n\n## First\n\n### Sub\n\n".to_string() + "filler line\n\n".repeat(60).as_str() + "## Down here\n\n" + "after\n\n".repeat(40).as_str();
     std::fs::write(w.dir.join("Long.md"), &long).unwrap();
     w.app.vault.as_mut().unwrap().rescan();
     w.app.open(std::path::Path::new("Long.md"), false);
@@ -870,7 +870,7 @@ fn lay_024_the_icon_menu_moves_and_copies_a_view_to_the_other_side_without_the_m
     assert!(w.app.side.menu.to_other.is_none());
     // Remove from this view takes the copy only, and the view is not hidden
     w.click_at(w.app.side.menu.remove.unwrap().center());
-    assert_eq!((movable_places(&w, Item::Tags), w.app.side.layout.hidden.is_empty()), ((true, false), true));
+    assert_eq!((movable_places(&w, Item::Tags), w.app.side.layout.hidden.contains(&Item::Tags)), ((true, false), false));
     // Move to the right sidebar (a new view when there is none), then back with Move to the left sidebar
     w.app.side.layout.views.clear();
     w.frames(3);

@@ -58,6 +58,7 @@ both pace by it.
 | `src/mail/imap_client.rs` | A small blocking IMAP client on rustls (system certificate check): only read-only commands, enforced in one place; size limits for lines and literals. |
 | `src/mail/imap_sync.rs` | The read-only sync (several connections, newest first, resumable), on-demand listing of Trash/Junk, single-message download, folder discovery for "Test connection". |
 | `src/mail/oauth.rs` | OAuth2 for IMAP: PKCE flow with a loopback listener on 127.0.0.1, token exchange and refresh over `curl`, the access token in memory (one `TokenSource` per account) and the refresh token in the keyring, `XOAUTH2` / `OAUTHBEARER`, the Google / Microsoft / Custom presets. |
+| `src/matrix/` | The Matrix client (only with `--features matrix`, CHAT, ADR-0045): `MatrixHandle` runs the one background thread with a tokio current-thread runtime, commands go in and events come out through channels (the window polls them like a `jobs::spawn` receiver); `cli.rs` is `shale matrix-versions <server>`. Sign-in, sync, timelines and verification follow (#759 to #762). |
 | `tests/mail-env/` | The local container test environment: Dovecot (TLS, seeded mailboxes), a pretend OAuth2 provider, helper scripts and README; used by the ignored `mail/env_tests.rs`. |
 | `tests/caldav-env/` | The local CalDAV test environment: Radicale behind TLS with a seeded user and calendars (`seed/`), helper scripts and README; used by the ignored `calendar/env_tests.rs`. Test code trusts its CA through `calendar::dav::TEST_CA` (tests only). |
 | `tests/spec_refs.rs` | Integration test: every `// spec:` comment in `src/` and `tests/` names a row of `docs/spec/` (DEV-014). |
@@ -161,7 +162,7 @@ Dependencies of the whole app are only `eframe`/egui (window and UI), `serde`/`s
 - Tests that need what only one system has (Unix permission bits, a `/bin/sh` stand-in for GnuPG, a
   Secret Service, Wayland, the podman stacks) are `cfg`-gated or print `skipping: …`.
 - `cargo xwin clippy --target x86_64-pc-windows-msvc --all-targets` checks the Windows code from Linux
-  (needs `cargo-xwin`); macOS code is only checked by the GitHub job (the C parts of `ring` and SQLite
+  (needs `cargo-xwin`); macOS code is only checked by the GitHub job (the C parts of `aws-lc-sys` and SQLite
   need the macOS SDK).
 - `.gitattributes` forces LF in the working tree, so Windows checkouts match the byte-exact tests.
 

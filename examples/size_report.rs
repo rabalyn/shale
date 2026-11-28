@@ -136,7 +136,7 @@ const GROUPS: [Group; 15] = [
         members: &["hayagriva", "citationberg", "icu*", "biblatex", "unic*", "tinystr", "zerovec*", "litemap", "writeable", "yoke*", "zerofrom*", "potential_utf", "unscanny", "yaml_*", "serde_yaml*"],
     },
     Group { name: "SQLite", color: "#ca8a04", members: &["libsqlite3_sys", "rusqlite", "libsqlite3*"] },
-    Group { name: "TLS and crypto", color: "#db2777", members: &["rustls*", "ring", "webpki*", "aws*", "untrusted", "subtle", "zeroize", "sha*", "hmac", "aes*", "chacha*", "x509*", "rcgen"] },
+    Group { name: "TLS and crypto", color: "#db2777", members: &["rustls*", "webpki*", "aws*", "untrusted", "subtle", "zeroize", "sha*", "hmac", "aes*", "chacha*", "x509*", "rcgen"] },
     Group { name: "D-Bus", color: "#4f46e5", members: &["zbus*", "zvariant*", "enumflags2*", "serde_repr", "event_listener*", "async_*", "futures_*"] },
     Group { name: "Syntax highlighting", color: "#65a30d", members: &["syntect", "two_face", "fancy_regex", "onig*", "plist"] },
     Group { name: "Images, audio and regex", color: "#0d9488", members: &["image*", "png", "zune*", "jpeg*", "gif", "webp*", "tiff", "symphonia*", "rubato", "regex*", "aho_corasick"] },

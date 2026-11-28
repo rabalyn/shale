@@ -1,0 +1,322 @@
+//! Taking deleted chat messages out of the history, in the window (CHAT-446…CHAT-449, #828, ADR-0047). A deletion
+//! queues itself when the archive handles it (`chat::archive::purge`); this module runs the queue in the background:
+//! the history that never left the device without asking, in a batch (at most once an hour, or at once on request),
+//! and the history a remote has only when the person turned that on **and** says yes to this run.
+
+use super::ShaleApp;
+use crate::busy::{self, Key};
+use crate::gitsync::purge::{self, Assessment, Consent, Outcome};
+use crate::gitsync::{self, history, Git, Options, TreeLock};
+use eframe::egui;
+use std::path::Path;
+use std::sync::mpsc::TryRecvError;
+use std::time::{Duration, Instant};
+
+pub(crate) const PURGE: Key = Key::new("history-purge");
+
+/// The queue is run at most this often (CHAT-447), unless the person asks.
+const EVERY_SECS: i64 = 3600;
+
+/// How often a frame looks at the queue.
+const LOOK: Duration = Duration::from_secs(30);
+
+/// What the window keeps of the purge of the history.
+#[derive(Default)]
+pub struct PurgeState {
+    job: Option<busy::Job<Result<Outcome, String>>>,
+    /// The synced history holds deleted messages and the person is asked whether to rewrite it (CHAT-448).
+    pub(crate) ask: Option<Assessment>,
+    /// How many deletions wait for their purge of the history (the settings say it).
+    pub(crate) waiting: usize,
+    /// "Purge now" was clicked.
+    pub(crate) now: bool,
+    /// What the last run found, for the settings.
+    pub(crate) status: Option<String>,
+    looked: Option<Instant>,
+}
+
+impl PurgeState {
+    pub fn running(&self) -> bool {
+        self.job.is_some()
+    }
+}
+
+/// The background job: look through the history for the deletions of the queue and purge it. With `confirmed` the
+/// person said yes to rewriting what a remote has: the repository is synced first, so the rewrite starts from what the
+/// remote has, and pushed with a lease on that.
+pub(crate) fn run_job(git: &Git, root: &Path, history_root: &Path, opts: &Options, tree: &TreeLock, confirmed: bool) -> Result<Outcome, String> {
+    let Some(dir) = purge::existing_store(root) else { return Ok(Outcome::Clean) };
+    let reds = purge::pending(&dir);
+    if reds.is_empty() {
+        return Ok(Outcome::Clean);
+    }
+    let repo = history::locate(git, root, history_root)?;
+    if confirmed {
+        gitsync::sync(git, root, opts, tree)?;
+    }
+    let consent = match (confirmed, purge::assess(&repo, &reds)?.tip) {
+        (true, Some(tip)) => Consent::Given { tip },
+        _ => Consent::No,
+    };
+    let result = purge::run(&repo, opts, tree, &reds, &consent);
+    let now = crate::calendar::time::now();
+    // a run that found nothing or purged is done; one that asks or failed is tried again in an hour
+    let _ = match &result {
+        Ok(Outcome::Clean | Outcome::Purged { .. }) => purge::done(&dir, &reds, now),
+        Ok(Outcome::NeedsConsent(_)) | Err(_) => purge::done(&dir, &[], now),
+    };
+    result
+}
+
+impl ShaleApp {
+    /// Every frame: collect a finished purge, ask about the synced history, start the queue when it is due.
+    pub(crate) fn purge_tick(&mut self, ctx: &egui::Context) {
+        if self.purge_collect(ctx) {
+            return;
+        }
+        if self.sync.purge.ask.is_some() {
+            return self.purge_dialog(ctx);
+        }
+        let Some(root) = self.vault.as_ref().map(|v| v.root.clone()) else { return };
+        let asked = std::mem::take(&mut self.sync.purge.now);
+        if !asked && self.sync.purge.looked.is_some_and(|t| t.elapsed() < LOOK) {
+            return;
+        }
+        self.sync.purge.looked = Some(Instant::now());
+        let Some(dir) = purge::existing_store(&root) else { return };
+        let waiting = purge::pending(&dir).len();
+        self.sync.purge.waiting = waiting;
+        let due = asked || crate::calendar::time::now() - purge::last_run(&dir) >= EVERY_SECS;
+        if waiting == 0 || !due || self.sync.running() || self.sync.lfs_job_running() || self.history.busy() || self.git_version().is_none() {
+            ctx.request_repaint_after(LOOK);
+            return;
+        }
+        self.purge_start(false);
+    }
+
+    /// Start a run in the background. False: nothing started.
+    pub(crate) fn purge_start(&mut self, confirmed: bool) -> bool {
+        let Some((git, root, history_root, opts)) = self.history_job_data() else { return false };
+        let tree = self.sync.tree.clone();
+        let ctx = self.ctx.clone();
+        let job = self.busy.spawn(
+            PURGE,
+            "Removing deleted chat messages from the history…",
+            move || run_job(&git, &root, &history_root, &opts, &tree, confirmed),
+            move || {
+                if let Some(c) = ctx {
+                    c.request_repaint();
+                }
+            },
+        );
+        self.sync.purge.job = job;
+        self.sync.purge.job.is_some()
+    }
+
+    /// A finished run: say what happened. True while a run goes on or has just ended.
+    fn purge_collect(&mut self, ctx: &egui::Context) -> bool {
+        let Some(job) = &self.sync.purge.job else { return false };
+        let r = match job.try_recv() {
+            Ok(r) => r.unwrap_or_else(|_| Err("the purge stopped with an internal error".into())),
+            Err(TryRecvError::Empty) => {
+                ctx.request_repaint_after(Duration::from_millis(200));
+                return true;
+            }
+            Err(TryRecvError::Disconnected) => Err("the purge stopped unexpectedly".into()),
+        };
+        self.sync.purge.job = None;
+        self.sync.purge.looked = None;
+        match r {
+            Ok(Outcome::Clean) => self.sync.purge.status = None,
+            Ok(Outcome::Purged { pushed, .. }) => {
+                let msg = if pushed { "Removed deleted chat messages from the synced history and pushed it; your other devices follow when they sync" } else { "Removed deleted chat messages from the file history" };
+                self.sync.purge.status = Some(msg.into());
+                self.toast(msg);
+                self.sync.last_start = None;
+            }
+            Ok(Outcome::NeedsConsent(a)) if self.cfg.chat_purge_synced => self.sync.purge.ask = Some(a),
+            Ok(Outcome::NeedsConsent(a)) => {
+                self.sync.purge.status = Some(format!("{} commit(s) of the synced history still hold deleted chat messages (rewriting it is off)", a.commits));
+            }
+            Err(e) => {
+                self.sync.purge.status = Some(format!("Could not remove deleted chat messages from the history: {e}"));
+                self.toast(format!("Could not remove deleted chat messages from the history: {e}"));
+            }
+        }
+        true
+    }
+
+    /// The question before each rewrite of the synced history (CHAT-448): what is rewritten, where it is pushed, what
+    /// it cannot reach.
+    fn purge_dialog(&mut self, ctx: &egui::Context) {
+        let Some(a) = self.sync.purge.ask.clone() else { return };
+        let mut yes = false;
+        let resp = crate::dialog::Dialog::new("purge-synced-history", "Remove deleted chat messages from the synced history?").width(520.0).show(ctx, |ui| {
+            crate::theme::paragraph(ui, format!("{} commit(s) that other devices and the server already have hold the text or the files of deleted chat messages.", a.commits));
+            let to = a.remote.clone().unwrap_or_else(|| "the remote".into());
+            crate::theme::paragraph(ui, format!("Shale rewrites them and replaces the branch “{}” on {to} (a force push that is made only while the remote still is as it was a moment ago). Every commit after the first rewritten one gets a new id. Your other devices rewrite their copy the next time they sync; what they have not synced yet is kept.", a.branch));
+            crate::theme::hint(ui, purge::LIMITS);
+            ui.horizontal(|ui| {
+                if ui.button(egui::RichText::new("Rewrite and push").strong()).clicked() {
+                    yes = true;
+                }
+                if ui.button("Not now").clicked() {
+                    self.sync.purge.ask = None;
+                }
+            });
+        });
+        if yes {
+            self.sync.purge.ask = None;
+            self.purge_start(true);
+        } else if resp.should_close() {
+            self.sync.purge.ask = None;
+        }
+        ctx.request_repaint();
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::app::tests::test_app;
+    use crate::gitsync::history::{Reason, Request};
+    use crate::gitsync::purge::{Outcome, Redaction};
+    use std::ffi::OsString;
+    use std::path::PathBuf;
+
+    const NOTE: &str = "Chat/ada-x/Dev/2026-11/Dev 2026-11-27.md";
+    const EVENT: &str = "$secret:x";
+
+    fn hermetic() -> Git {
+        let nul = if cfg!(windows) { "NUL" } else { "/dev/null" };
+        let env = [
+            ("GIT_CONFIG_GLOBAL", nul),
+            ("GIT_CONFIG_NOSYSTEM", "1"),
+            ("GIT_CONFIG_COUNT", "2"),
+            ("GIT_CONFIG_KEY_0", "init.defaultBranch"),
+            ("GIT_CONFIG_VALUE_0", "main"),
+            ("GIT_CONFIG_KEY_1", "core.autocrlf"),
+            ("GIT_CONFIG_VALUE_1", "false"),
+        ];
+        Git { program: "git".into(), env: env.iter().map(|(k, v)| (OsString::from(k), OsString::from(v))).collect() }
+    }
+
+    fn note(secret: bool) -> String {
+        let head = "---\ntype: chat-archive\nnetwork: matrix\naccount: \"@ada:x\"\nroom-id: \"!r:x\"\ndate: 2026-11-27\n---\n\n# Dev\n\n#### 09:12 · ada:x\n\n*@ada:x*\n\nhello ^m-0000000000000001\n";
+        let body = if secret { "The password is hunter2" } else { "fine" };
+        format!("{head}\n*09:13*\n\n{body} ^{}\n", crate::chat::archive::render::anchor(EVENT))
+    }
+
+    fn red() -> Redaction {
+        Redaction { note: NOTE.into(), event_id: EVENT.into(), also: vec![], files: vec![] }
+    }
+
+    fn wait(app: &mut ShaleApp, ctx: &egui::Context) {
+        let end = Instant::now() + Duration::from_secs(30);
+        while app.sync.purge.running() {
+            assert!(Instant::now() < end, "the purge ends");
+            std::thread::sleep(Duration::from_millis(10));
+            app.purge_tick(ctx);
+        }
+    }
+
+    // spec: CHAT-443
+    #[test]
+    fn chat_443_the_options_of_a_sync_and_a_snapshot_carry_the_holding_window_of_the_settings() {
+        let (mut app, _d) = test_app("purge-holding");
+        let h = app.sync_options().holding.expect("held by default");
+        assert_eq!((h.folder.as_path(), h.window), (std::path::Path::new("Chat"), Duration::from_secs(24 * 3600)));
+        app.cfg.chat_hold_hours = 0;
+        assert!(app.sync_options().holding.is_some_and(|h| h.window.is_zero()), "0 hours: nothing is held");
+        app.cfg.chat_hold_hours = 48;
+        app.cfg.chat_archive_folder = "Archive/Chat".into();
+        let h = app.sync_options().holding.unwrap();
+        assert_eq!((h.folder, h.window), (std::path::Path::new("Archive").join("Chat"), Duration::from_secs(48 * 3600)));
+        app.cfg.chat_archive_folder = "../outside".into();
+        assert!(app.sync_options().holding.is_none(), "a folder that is no folder of the vault holds nothing");
+    }
+
+    // spec: CHAT-447
+    #[test]
+    fn chat_447_the_queue_runs_in_the_background_when_it_is_due_and_at_once_on_request() {
+        let (mut app, d) = test_app("purge-queue");
+        app.sync.git = hermetic();
+        app.cfg.chat_hold_hours = 0; // the note is young: with the window it would not reach the history at all
+        let ctx = egui::Context::default();
+        let root = d.to_path_buf();
+        let (git, history_root) = (app.sync.git.clone(), app.usage.places.history.clone());
+        let repo = history::locate(&git, &root, &history_root).unwrap();
+        history::ensure(&repo).unwrap();
+        for text in [note(false), note(true)] {
+            std::fs::create_dir_all(root.join(NOTE).parent().unwrap()).unwrap();
+            std::fs::write(root.join(NOTE), text).unwrap();
+            history::snapshot(&repo, &app.sync_options(), &Request::new(Reason::Save, vec![PathBuf::from(NOTE)]), &app.sync.tree, Duration::from_secs(5)).unwrap();
+        }
+        let holds = |repo: &history::Repo| repo.run_for_test(&["cat-file", "--batch-all-objects", "--batch"]).contains("hunter2");
+        assert!(holds(&repo));
+        let dir = purge::store_dir(&root).unwrap();
+        // nothing queued: nothing runs
+        app.purge_tick(&ctx);
+        assert!(!app.sync.purge.running() && app.sync.purge.waiting == 0);
+        // a deletion is queued: it is due (never run), so the next look starts it in the background
+        purge::queue(&dir, red()).unwrap();
+        app.sync.purge.looked = None;
+        app.purge_tick(&ctx);
+        assert!(app.sync.purge.running(), "started");
+        wait(&mut app, &ctx);
+        assert!(!holds(&repo), "the text is out of the file history");
+        assert!(purge::pending(&dir).is_empty() && purge::last_run(&dir) > 0);
+        assert_eq!(app.sync.purge.status.as_deref(), Some("Removed deleted chat messages from the file history"));
+        // the next one is batched: not due within the hour, run when asked
+        purge::queue(&dir, Redaction { event_id: "$other:x".into(), ..red() }).unwrap();
+        app.purge_tick(&ctx);
+        assert!(!app.sync.purge.running() && app.sync.purge.waiting == 1, "a second look finds it, but it is not due");
+        app.sync.purge.now = true;
+        app.purge_tick(&ctx);
+        assert!(app.sync.purge.running(), "on request");
+        wait(&mut app, &ctx);
+        assert!(purge::pending(&dir).is_empty());
+        assert_eq!(app.sync.purge.status, None, "nothing was found in the history: nothing to say");
+        // a sync, a history job or a missing git hold it back
+        purge::queue(&dir, red()).unwrap();
+        app.sync.purge.now = true;
+        app.sync.git = Git { program: "git-that-is-not-installed".into(), env: vec![] };
+        app.sync.forget_git_version();
+        app.purge_tick(&ctx);
+        assert!(!app.sync.purge.running(), "git is missing");
+    }
+
+    // spec: CHAT-448
+    #[test]
+    fn chat_448_what_a_remote_has_is_asked_about_only_when_the_setting_is_on_and_a_failure_is_told() {
+        let (mut app, _d) = test_app("purge-ask");
+        let ctx = egui::Context::default();
+        crate::theme::install_fonts(&ctx);
+        let a = Assessment { commits: 3, pushed: true, branch: "main".into(), remote: Some("https://example.test/vault.git".into()), tip: Some("abc".into()) };
+        let finish = |app: &mut ShaleApp, r: Result<Outcome, String>| {
+            app.sync.purge.job = app.busy.spawn(PURGE, "test", move || r, || {});
+            wait(app, &ctx);
+            app.purge_collect(&ctx);
+        };
+        // off (the default): said in the settings, not asked
+        assert!(!app.cfg.chat_purge_synced);
+        finish(&mut app, Ok(Outcome::NeedsConsent(a.clone())));
+        assert!(app.sync.purge.ask.is_none());
+        assert!(app.sync.purge.status.as_deref().is_some_and(|s| s.contains("3 commit(s)") && s.contains("rewriting it is off")), "{:?}", app.sync.purge.status);
+        // on: asked, once for the run
+        app.cfg.chat_purge_synced = true;
+        finish(&mut app, Ok(Outcome::NeedsConsent(a.clone())));
+        assert_eq!(app.sync.purge.ask.as_ref(), Some(&a));
+        let raw = egui::RawInput { screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::Vec2::new(900.0, 700.0))), ..Default::default() };
+        let mut out = ctx.run_ui(raw, |ui| app.purge_tick(ui.ctx()));
+        out.textures_delta.clear();
+        assert!(app.sync.purge.ask.is_some(), "the question stays until it is answered");
+        // a failure is told
+        app.sync.purge.ask = None;
+        finish(&mut app, Err("the remote moved".into()));
+        assert!(app.sync.purge.status.as_deref().is_some_and(|s| s.contains("the remote moved")));
+        // a pushed purge says so
+        finish(&mut app, Ok(Outcome::Purged { commits: 2, pushed: true }));
+        assert!(app.sync.purge.status.as_deref().is_some_and(|s| s.contains("synced history")));
+    }
+}

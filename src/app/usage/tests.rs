@@ -38,6 +38,28 @@ fn refresh_counts_again_and_a_changed_setting_prunes_that_cache_after_it_settled
     let _ = std::fs::remove_dir_all(&d);
 }
 
+// spec: CHAT-426
+#[cfg(feature = "matrix")]
+#[test]
+fn chat_426_a_clear_of_a_matrix_media_cache_goes_to_the_client_once_and_its_answer_is_told() {
+    let (mut app, d) = test_app("usage-matrix-clear");
+    let ctx = egui::Context::default();
+    app.ctx = Some(ctx.clone());
+    app.chat = crate::chat::state::ChatState::new().with_demo_client();
+    assert!(!app.usage_ask(Ask::ClearMatrixMedia("m1".into())), "the dialog stays open");
+    assert!(app.usage.busy.info(&crate::data_usage::DataUsage::matrix_key("m1")).is_some(), "the task is listed until the client answers");
+    app.usage_ask(Ask::ClearMatrixMedia("m1".into()));
+    let start = Instant::now();
+    while said(&app).is_empty() {
+        app.chat_tick(&ctx);
+        assert!(start.elapsed() < Duration::from_secs(20), "the client did not answer");
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    assert_eq!(said(&app), ["Matrix media cache of m1 cleared: 0 bytes freed."], "told once, although it was asked twice");
+    assert!(app.usage.busy.info(&crate::data_usage::DataUsage::matrix_key("m1")).is_none());
+    let _ = std::fs::remove_dir_all(&d);
+}
+
 // spec: USE-010
 #[test]
 fn a_finished_picture_cache_clear_or_prune_makes_the_window_forget_the_pictures_it_knows() {

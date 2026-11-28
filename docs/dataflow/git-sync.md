@@ -19,6 +19,9 @@ sequenceDiagram
     sync->>git: commit_local
     sync->>remote: fetch
     opt sometimes
+        sync->>git: adopt
+    end
+    opt sometimes
         sync->>git: integrate
     end
     sync->>remote: lfs_push

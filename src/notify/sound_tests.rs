@@ -50,7 +50,7 @@ fn window_around(utc: i64) -> DndConfig {
 fn notif_121_every_source_but_the_timer_has_a_sound_setting_and_only_calendar_rings_by_default() {
     let d = NotifyConfig::default();
     assert_eq!(d.sounds.calendar, SourceSound::new(SoundChoice::Chime));
-    for s in [&d.sounds.tasks, &d.sounds.feeds, &d.sounds.mail] {
+    for s in [&d.sounds.tasks, &d.sounds.feeds, &d.sounds.mail, &d.sounds.chat] {
         assert_eq!((s.sound, s.sound_file.as_ref(), s.gain()), (SoundChoice::None, None, 0.6));
     }
     for s in Source::ALL {

@@ -153,6 +153,18 @@ fn site_056_all_notes_leaves_out_the_private_types_unless_they_are_ticked() {
     assert_eq!(written_notes(&f.export()), ["Inbox/Mail.md"]);
 }
 
+// spec: SITE-056, CHAT-416
+#[test]
+fn chat_416_saved_and_archived_chats_are_private_unless_the_chat_kind_is_ticked() {
+    let files = [("A.md", "---\ntype: chat-messages\n---\nx\n"), ("B.md", "---\ntype: chat-thread\n---\nx\n"), ("C.md", "---\ntype: Chat-Archive\n---\nx\n"), ("Note.md", "---\ntype: recipe\n---\nx\n")];
+    let f = Fixture::with("c416", "\"all_notes\": true", &files);
+    assert_eq!(written_notes(&f.export()), ["Note.md"]);
+    let f = Fixture::with("c416b", "\"all_notes\": true, \"private_types\": [\"chat\"]", &files);
+    let mut n = written_notes(&f.export()).into_iter().map(String::from).collect::<Vec<_>>();
+    n.sort();
+    assert_eq!(n, ["A.md", "B.md", "C.md", "Note.md"], "one tick covers the three types");
+}
+
 // spec: SITE-056
 #[test]
 fn site_056_the_notes_the_real_writers_make_are_private_unless_ticked() {

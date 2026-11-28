@@ -1,0 +1,1246 @@
+//! The chat tab and the sidebar pane drawn headless: the items of every kind, media, threads,
+//! pagination, the states of the account, and that nothing waits for the source.
+
+use super::fake::{self, DEV, THREAD_ROOT};
+use super::sidebar_pane::ChatPane;
+use super::state::testing::{entry, Script};
+use super::state::ChatState;
+use super::timeline::text_event;
+use super::view::{self, Ask, TabCtx};
+use super::*;
+use eframe::egui::{self, Event, Modifiers, PointerButton, Pos2, RawInput, Rect, Vec2};
+use std::time::{Duration, Instant};
+
+fn collect_text(shape: &egui::Shape, out: &mut Vec<String>) {
+    match shape {
+        egui::Shape::Text(t) => out.push(t.galley.text().to_string()),
+        egui::Shape::Vec(v) => v.iter().for_each(|s| collect_text(s, out)),
+        _ => {}
+    }
+}
+
+/// The chat tab in a tall window, one frame at a time.
+struct H {
+    ctx: egui::Context,
+    t: f64,
+    st: ChatState,
+    entries: Vec<ChatAccountEntry>,
+    chat: Option<ChatRef>,
+    text: Vec<String>,
+    dir: test_dir::TestDir,
+    /// the width of the window
+    width: f32,
+    /// the last text a frame put on the clipboard
+    copied: Option<String>,
+}
+
+impl H {
+    fn with(tag: &str, entries: Vec<ChatAccountEntry>, chat: Option<ChatRef>, delay: Duration) -> H {
+        let dir = test_dir::TestDir::new(tag);
+        let ctx = egui::Context::default();
+        crate::theme::install_fonts(&ctx);
+        ctx.options_mut(|o| o.max_passes = std::num::NonZeroUsize::new(3).unwrap());
+        let mut st = ChatState::new();
+        st.set_ctx(&ctx);
+        st.demo_delay = delay;
+        st.sync_accounts(&entries);
+        H { ctx, t: 0.0, st, entries, chat, text: vec![], dir, copied: None, width: 1100.0 }
+    }
+
+    fn demo(tag: &str, room: Option<&str>) -> H {
+        let e = fake::entry();
+        let chat = room.map(|r| ChatRef { account: e.id.clone(), room: r.into() });
+        H::with(tag, vec![e], chat, Duration::ZERO)
+    }
+
+    /// A tab on a state with a scripted source (`!a` is its one room, once the list is pushed).
+    fn scripted(tag: &str) -> (H, Script) {
+        let dir = test_dir::TestDir::new(tag);
+        let ctx = egui::Context::default();
+        crate::theme::install_fonts(&ctx);
+        ctx.options_mut(|o| o.max_passes = std::num::NonZeroUsize::new(3).unwrap());
+        let (st, script) = super::state::testing::state_with("ada");
+        st.set_ctx(&ctx);
+        let e = st.accounts[0].entry.clone();
+        let chat = Some(ChatRef { account: e.id.clone(), room: "!a".into() });
+        (H { ctx, t: 0.0, st, entries: vec![e], chat, text: vec![], dir, copied: None, width: 1100.0 }, script)
+    }
+
+    fn frame(&mut self, events: Vec<Event>) -> Vec<Ask> {
+        self.t += 0.05;
+        self.st.poll();
+        let raw = RawInput { screen_rect: Some(Rect::from_min_size(Pos2::ZERO, Vec2::new(self.width, 4000.0))), time: Some(self.t), events, ..Default::default() };
+        let tab = TabCtx { chat: self.chat.clone() };
+        let mut asks = vec![];
+        let mut out = self.ctx.run_ui(raw, |ui| {
+            egui::CentralPanel::default().show(ui, |ui| asks = view::show(ui, &mut self.st, &self.entries, &tab));
+            super::trust_ui::dialogs(ui.ctx(), &mut self.st);
+        });
+        out.textures_delta.clear();
+        for c in &out.platform_output.commands {
+            if let egui::OutputCommand::CopyText(t) = c {
+                self.copied = Some(t.clone());
+            }
+        }
+        self.text.clear();
+        for s in &out.shapes {
+            collect_text(&s.shape, &mut self.text);
+        }
+        asks
+    }
+
+    fn has(&self, s: &str) -> bool {
+        self.text.iter().any(|t| t == s)
+    }
+
+    fn rect_starting(&self, prefix: &str) -> Option<Rect> {
+        self.st.rects.iter().rev().find(|r| r.0.starts_with(prefix)).map(|r| r.1)
+    }
+
+    fn has_part(&self, s: &str) -> bool {
+        self.text.iter().any(|t| t.contains(s))
+    }
+
+    fn rect(&self, key: &str) -> Option<Rect> {
+        self.st.rects.iter().rev().find(|r| r.0 == key).map(|r| r.1)
+    }
+
+    /// Frames until `until` is true.
+    fn settle(&mut self, what: &str, until: impl Fn(&H) -> bool) {
+        let end = Instant::now() + Duration::from_secs(60);
+        loop {
+            self.frame(vec![]);
+            if until(self) {
+                return;
+            }
+            assert!(Instant::now() < end, "never: {what}; painted: {:?}", self.text);
+            std::thread::sleep(Duration::from_millis(10));
+        }
+    }
+
+    fn click(&mut self, key: &str) -> Vec<Ask> {
+        let p = self.rect(key).unwrap_or_else(|| panic!("no {key}: {:?}", self.st.rects.iter().map(|r| &r.0).collect::<Vec<_>>())).center();
+        let b = |pressed| Event::PointerButton { pos: p, button: PointerButton::Primary, pressed, modifiers: Modifiers::NONE };
+        let mut asks = self.frame(vec![Event::PointerMoved(p)]);
+        asks.extend(self.frame(vec![b(true)]));
+        asks.extend(self.frame(vec![b(false)]));
+        asks.extend(self.frame(vec![]));
+        asks
+    }
+
+    /// A click with this button and these keys held at the middle of a control.
+    fn click_with(&mut self, key: &str, button: PointerButton, mods: Modifiers) -> Vec<Ask> {
+        let p = self.rect(key).unwrap_or_else(|| panic!("no {key}: {:?}", self.st.rects.iter().map(|r| &r.0).collect::<Vec<_>>())).center();
+        self.click_at(p, button, mods)
+    }
+
+    /// A click with this button and these keys held at a place.
+    fn click_at(&mut self, p: Pos2, button: PointerButton, mods: Modifiers) -> Vec<Ask> {
+        let b = |pressed| Event::PointerButton { pos: p, button, pressed, modifiers: mods };
+        let mut asks = self.frame(vec![Event::ModifiersChanged(mods), Event::PointerMoved(p)]);
+        asks.extend(self.frame(vec![b(true)]));
+        asks.extend(self.frame(vec![b(false)]));
+        asks.extend(self.frame(vec![Event::ModifiersChanged(Modifiers::NONE)]));
+        asks
+    }
+
+    /// Frames until the pictures are in (they move what is below them).
+    fn settle_pictures(&mut self) {
+        self.settle("the whole history and the pictures", |h| h.has("This is the start of the conversation.") && h.rect("picture:mxc://demo.test/graph").is_some() && h.rect("picture-failed:mxc://demo.test/old-photo").is_some());
+        self.frame(vec![]);
+        self.frame(vec![]);
+    }
+
+    /// `click_with` again until `done` (a click can miss while pictures still move the layout).
+    fn click_until(&mut self, key: &str, button: PointerButton, mods: Modifiers, done: impl Fn(&H) -> bool) -> Vec<Ask> {
+        let mut asks = vec![];
+        for _ in 0..8 {
+            asks.extend(self.click_with(key, button, mods));
+            if done(self) {
+                return asks;
+            }
+            self.frame(vec![]);
+        }
+        panic!("the click on {key} did nothing; painted: {:?}", self.text);
+    }
+
+    fn event_id(&self, id: &TimelineId, f: impl Fn(&EventItem) -> bool) -> String {
+        self.st.timeline(&self.entries[0].id, id).unwrap().events().find(|e| f(e)).expect("no such event").event_id.clone()
+    }
+}
+
+fn attachment_named(name: &'static str) -> impl Fn(&EventItem) -> bool {
+    move |e| matches!(&e.content, Content::Message(m) if m.attachment.as_ref().is_some_and(|a| a.name == name))
+}
+
+// spec: CHAT-106, CHAT-012
+#[test]
+fn chat_106_a_room_shows_every_kind_of_item() {
+    let mut h = H::demo("chat-items", Some(DEV));
+    h.settle("the last message", |h| h.has("Merged. The release candidate is on its way."));
+    h.settle("the first page of history", |h| h.has_part("Older message"));
+    assert!(h.has("Development") && h.has("Encrypted") && h.has("Builds, reviews and releases"), "the header with the room's name and topic: {:?}", h.text);
+    // a formatted message as text with links, a reply with its quote, an edit, a deletion
+    assert!(h.has("Release plan: see the plan, then run cargo test."), "{:?}", h.text);
+    assert!(h.has_part("↩ Ben Weber: Release plan: see the plan, then run cargo test."), "the quoted message");
+    assert!(h.has("Agreed, the plan covers the migration too."));
+    assert!(h.has("Standup is at 10:30 now (moved from 10:00).") && h.has("(edited)"));
+    assert!(h.has("Message deleted"));
+    // reactions: the key and the count, the senders on hover
+    assert!(h.has("👍 2") && h.has("🎉 2") && h.has("🚀 1"), "{:?}", h.text);
+    // an emote, a notice, a state line, an undecryptable message with its reason
+    assert!(h.has("* Ben Weber waves at everyone"));
+    assert!(h.has("Build #812 passed (14 tests added)"));
+    assert!(h.has("Carla Ruiz joined the room"));
+    assert!(h.has(UtdReason::MissingKeys.text()));
+    // what arrives while the room is open: a new message, a room change before it, its reaction
+    assert!(h.has("Anyone free for a quick review?") && h.has("Ben Weber changed the topic") && h.has("👀 1"), "{:?}", h.text);
+    // a thread's root says how many replies it has; the replies are not in the room
+    assert!(h.has("3 replies · Ben Weber: Thanks, merging after lunch."));
+    assert!(!h.has("I can take it this afternoon."));
+    // attachments: a picture, a file, a large file (not fetched by itself)
+    assert!(h.has("📄 report.pdf") && h.has("2 MB"), "{:?}", h.text);
+    assert!(h.has("Large file, 850 MB"));
+    assert!(h.st.media.peek(&h.entries[0].id, &MediaKey(fake::LARGE.into())).is_none(), "a large file is not downloaded until asked");
+    // days are divided, and every item keeps its ids
+    assert!(h.has("Today") || h.has("Yesterday"), "{:?}", h.text);
+    let ids = h.st.timeline(&h.entries[0].id, &TimelineId::room(DEV)).unwrap();
+    assert!(ids.events().all(|e| e.room_id == DEV && e.event_id.starts_with('$')));
+    assert!(h.rect(&format!("item:{THREAD_ROOT}")).is_some());
+}
+
+// spec: CHAT-107
+#[test]
+fn chat_107_pictures_come_in_lazily_a_missing_one_says_why_and_a_file_is_saved_locally_after_a_download() {
+    let mut h = H::demo("chat-media", Some(DEV));
+    let account = h.entries[0].id.clone();
+    h.settle("the picture", |h| h.rect("picture:mxc://demo.test/graph").is_some());
+    h.settle("the missing one", |h| h.rect("picture-failed:mxc://demo.test/old-photo").is_some());
+    assert!(h.has_part("Could not load old-photo.jpg: The file is not on the server any more (404)"), "{:?}", h.text);
+    assert!(h.rect("picture-loading:mxc://demo.test/graph").is_none());
+    // the file waits for a click, then it is fetched, then it can be saved
+    let id = h.event_id(&TimelineId::room(DEV), attachment_named("report.pdf"));
+    assert!(h.rect(&format!("save:{id}")).is_none());
+    // (pictures arriving move the layout: a click that missed is made again)
+    let report =
+        h.st.timeline(&account, &TimelineId::room(DEV))
+            .unwrap()
+            .events()
+            .find_map(|e| {
+                matches!(&e.content, Content::Message(m) if m.attachment.as_ref().is_some_and(|a| a.name == "report.pdf")).then(|| if let Content::Message(m) = &e.content { m.attachment.clone().unwrap().source } else { unreachable!() })
+            })
+            .unwrap();
+    for _ in 0..10 {
+        if h.st.media.peek(&account, &report).is_some() {
+            break;
+        }
+        h.click(&format!("download:{id}"));
+    }
+    h.settle("the file", |h| h.rect(&format!("save:{id}")).is_some());
+    assert!(h.rect(&format!("download:{id}")).is_none());
+    h.click(&format!("save:{id}"));
+    assert_eq!(h.st.saves.len(), 1, "the picker was asked");
+    let key = h.st.saves.keys().next().unwrap().clone();
+    let dest = h.dir.join("report.pdf");
+    h.st.complete_save(&key, &dest);
+    assert_eq!(std::fs::read(&dest).unwrap(), b"%PDF-1.4 a made-up report");
+    assert!(h.st.messages.iter().any(|m| m.starts_with("Saved ")));
+    // decrypted media is in memory only: the one file on disk is the one saved by choice
+    assert_eq!(h.st.media.peek(&account, &MediaKey("mxc://demo.test/graph-thumb".into())), Some(super::media::MediaState::Ready));
+    assert_eq!(std::fs::read_dir(&*h.dir).unwrap().count(), 1);
+}
+
+// spec: CHAT-108
+#[test]
+fn chat_108_a_thread_opens_beside_the_room_and_closes_again() {
+    let mut h = H::demo("chat-thread", Some(DEV));
+    h.settle("the thread root", |h| h.rect(&format!("thread:{THREAD_ROOT}")).is_some());
+    // under load the room's items can still move when the first click lands: click again until the thread is open
+    let end = Instant::now() + Duration::from_secs(60);
+    while h.st.open_threads.is_empty() {
+        assert!(Instant::now() < end, "never: the thread opened");
+        if h.rect(&format!("thread:{THREAD_ROOT}")).is_some() {
+            h.click(&format!("thread:{THREAD_ROOT}"));
+        }
+        h.frame(vec![]);
+    }
+    h.settle("the replies", |h| h.has("Please also look at the cache keys."));
+    assert!(h.has("I can take it this afternoon.") && h.has("Thanks, merging after lunch.") && h.has("Thread"));
+    assert_eq!(h.st.rects.iter().filter(|r| r.0 == format!("thread:{THREAD_ROOT}")).count(), 1, "in the thread the root has no summary to open");
+    h.click("thread-close");
+    assert!(h.st.open_threads.is_empty());
+    assert!(!h.has("Please also look at the cache keys."));
+}
+
+// spec: CHAT-109, CHAT-173
+#[test]
+fn chat_109_without_a_room_the_tab_lists_the_rooms_and_a_click_opens_one() {
+    let mut h = H::demo("chat-start", None);
+    h.settle("the rooms", |h| h.has_part("Direct messages"));
+    for t in ["Shale team  (4 @1)", "Home  (@1)", "Rooms", "# Development", "# Design", "# Garden", "# Random", "@ Ben Weber", "@ Carla Ruiz"] {
+        assert!(h.has(t), "{t}: {:?}", h.text);
+    }
+    assert!(h.has_part("Ada Demo · Up to date"));
+    assert!(h.has("Direct messages  (2)") && h.has("Home  (@1)"), "the unread count of a group by the settings of its rooms: {:?}", h.text);
+    let asks = h.click(&format!("room:{DEV}"));
+    assert_eq!(asks, [Ask::Open { chat: ChatRef { account: h.entries[0].id.clone(), room: DEV.into() }, new_tab: false }]);
+    // a room that is not in the list any more
+    h.chat = Some(ChatRef { account: h.entries[0].id.clone(), room: "!gone:demo.test".into() });
+    h.frame(vec![]);
+    assert!(h.has("This room is not in the list any more. Choose another."));
+}
+
+// spec: CHAT-171, CHAT-173
+#[test]
+fn chat_171_a_muted_room_has_no_count_but_a_mute_icon_and_a_mentions_only_room_counts_its_mentions() {
+    let mut h = H::demo("chat-notify", None);
+    h.settle("the rooms", |h| h.has_part("Direct messages"));
+    // Development: all messages, 3 unread, 1 of them a mention; Garden: mentions only, 4 unread, 1 mention; Random: muted
+    assert!(h.has("3 @1"), "{:?}", h.text);
+    assert!(h.has("@1"), "the mentions-only room shows only its mention: {:?}", h.text);
+    assert!(!h.has("4") && !h.has("6") && !h.has("6 @1"), "what the settings keep out is not counted: {:?}", h.text);
+    assert!(h.rect("mute:!random:demo.test").is_some(), "the muted room has the icon");
+    assert!(h.rect("mute:!garden:demo.test").is_none() && h.rect(&format!("mute:{DEV}")).is_none());
+    assert!(h.has_part("7 @2 unread"), "the account: Development 3, Design 1, Garden 1, Carla 2 (Random is muted): {:?}", h.text);
+    assert!(h.has("Shale team  (4 @1)") && h.has("Home  (@1)"), "{:?}", h.text);
+}
+
+// spec: CHAT-109
+#[test]
+fn chat_109_without_an_account_the_tab_offers_to_add_one_and_a_real_account_says_why_it_is_not_connected() {
+    let mut h = H::with("chat-none", vec![], None, Duration::ZERO);
+    h.frame(vec![]);
+    assert!(h.has("No Matrix account yet."));
+    assert_eq!(h.click("add-account"), [Ask::Accounts]);
+    let mut h = H::with("chat-real", vec![entry("ben")], None, Duration::ZERO);
+    h.frame(vec![]);
+    let why = crate::chat::state::testing::no_client();
+    assert!(h.has(&format!("BEN · Sync problem: {why}")), "{:?}", h.text);
+    assert!(h.has("No connection."));
+    // a tab of a room of such an account says so instead of waiting for messages
+    h.chat = Some(ChatRef { account: entry("ben").id, room: "!a".into() });
+    h.frame(vec![]);
+    assert!(h.has(&format!("No connection: {why}")) && !h.has("Loading messages…"), "{:?}", h.text);
+}
+
+// spec: CHAT-110
+#[test]
+fn chat_110_the_state_of_the_connection_and_of_the_device_is_shown() {
+    let (mut h, s) = H::scripted("chat-trust");
+    let room = |id: &str| RoomDiff::Reset(vec![super::rooms::room(id, "Room A", RoomKind::Room, 5)]);
+    s.push(ChatUpdate::Rooms(vec![room("!a")]));
+    let info = |sync, trust| ChatUpdate::Account(AccountInfo { display_name: "Ada".into(), avatar: None, sync, trust, ..Default::default() });
+    s.push(info(SyncState::Connecting, TrustState::Unverified));
+    h.frame(vec![]);
+    assert!(h.has("Ada · Connecting…") && h.has(TrustState::Unverified.label()), "{:?}", h.text);
+    s.push(info(SyncState::Syncing, TrustState::NeedsRecoveryKey));
+    h.frame(vec![]);
+    assert!(h.has("Ada · Up to date") && h.has(TrustState::NeedsRecoveryKey.label()));
+    s.push(info(SyncState::Error("boom".into()), TrustState::Verified));
+    h.frame(vec![]);
+    assert!(h.has("Ada · Sync problem: boom") && !h.has_part("verified"));
+    s.push(info(SyncState::Offline, TrustState::Verified));
+    h.frame(vec![]);
+    assert!(h.has("Ada · Offline"));
+}
+
+// spec: CHAT-102
+#[test]
+fn chat_102_older_items_are_asked_for_when_the_top_is_reached_one_page_at_a_time_until_the_start() {
+    let (mut h, s) = H::scripted("chat-pages");
+    let tl = TimelineId::room("!a");
+    let pages = |s: &Script| s.commands().iter().filter(|c| matches!(c, ChatCommand::Paginate(_))).count();
+    s.push(ChatUpdate::Rooms(vec![RoomDiff::Reset(vec![super::rooms::room("!a", "Room A", RoomKind::Room, 5)])]));
+    h.frame(vec![]);
+    assert_eq!(s.commands(), [ChatCommand::OpenRoom { room: "!a".into() }]);
+    assert!(h.has("Loading messages…"), "the first items are on their way");
+    s.push(ChatUpdate::Timeline { id: tl.clone(), diffs: vec![TimelineDiff::Reset(vec![text_event("$5", 50, "five"), text_event("$6", 60, "six")])] });
+    s.push(ChatUpdate::Pagination { id: tl.clone(), state: Pagination::Idle });
+    h.frame(vec![]);
+    assert_eq!(pages(&s), 1, "the top is on screen: the first page is asked for");
+    h.frame(vec![]);
+    h.frame(vec![]);
+    assert_eq!(pages(&s), 1, "not again while it is on its way");
+    assert!(h.has("Loading earlier messages…"));
+    s.push(ChatUpdate::Timeline { id: tl.clone(), diffs: vec![TimelineDiff::Prepend(vec![text_event("$3", 30, "three"), text_event("$4", 40, "four")])] });
+    s.push(ChatUpdate::Pagination { id: tl.clone(), state: Pagination::Idle });
+    h.frame(vec![]);
+    h.frame(vec![]);
+    assert_eq!(pages(&s), 2);
+    s.push(ChatUpdate::Timeline { id: tl.clone(), diffs: vec![TimelineDiff::Prepend(vec![text_event("$1", 10, "one")])] });
+    s.push(ChatUpdate::Pagination { id: tl, state: Pagination::Done });
+    for _ in 0..3 {
+        h.frame(vec![]);
+    }
+    assert_eq!(pages(&s), 2, "the start is reached");
+    assert!(h.has("This is the start of the conversation.") && h.has("one") && h.has("six"));
+    // an item that arrives later is shown too (a live update)
+    s.push(ChatUpdate::Timeline { id: TimelineId::room("!a"), diffs: vec![TimelineDiff::Append(vec![text_event("$7", 70, "seven")])] });
+    h.frame(vec![]);
+    assert!(h.has("seven"));
+}
+
+// spec: CHAT-101
+#[test]
+fn chat_101_the_window_keeps_drawing_while_the_source_is_slow() {
+    let e = fake::entry();
+    let mut h = H::with("chat-slow", vec![e.clone()], Some(ChatRef { account: e.id, room: DEV.into() }), Duration::from_millis(800));
+    h.frame(vec![]);
+    let start = Instant::now();
+    let mut slowest = Duration::ZERO;
+    while !h.has("Merged. The release candidate is on its way.") && start.elapsed() < Duration::from_secs(20) {
+        let t = Instant::now();
+        h.frame(vec![]);
+        slowest = slowest.max(t.elapsed());
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    assert!(h.has("Merged. The release candidate is on its way."), "the answer came in the end");
+    assert!(start.elapsed() >= Duration::from_millis(800), "it took its time");
+    assert!(slowest < Duration::from_millis(500), "no frame waited for the source: {slowest:?}");
+}
+
+/// The sidebar pane drawn alone.
+fn pane_frame(ctx: &egui::Context, t: &mut f64, pane: &mut ChatPane, st: &ChatState, entries: &[ChatAccountEntry], events: Vec<Event>) -> (Option<super::sidebar_pane::Pick>, Vec<String>) {
+    *t += 0.05;
+    let raw = RawInput { screen_rect: Some(Rect::from_min_size(Pos2::ZERO, Vec2::new(300.0, 900.0))), time: Some(*t), events, ..Default::default() };
+    let mut pick = None;
+    let mut out = ctx.run_ui(raw, |ui| {
+        egui::CentralPanel::default().show(ui, |ui| pick = pane.show(ui, st, entries));
+    });
+    out.textures_delta.clear();
+    let mut text = vec![];
+    for s in &out.shapes {
+        collect_text(&s.shape, &mut text);
+    }
+    (pick, text)
+}
+
+// spec: CHAT-109
+#[test]
+fn chat_109_the_sidebar_pane_lists_accounts_spaces_and_rooms_and_a_click_picks_a_room() {
+    let ctx = egui::Context::default();
+    crate::theme::install_fonts(&ctx);
+    let mut st = ChatState::new();
+    st.set_ctx(&ctx);
+    let mut pane = ChatPane::default();
+    let mut t = 0.0;
+    let (pick, text) = pane_frame(&ctx, &mut t, &mut pane, &st, &[], vec![]);
+    assert!(pick.is_none() && text.iter().any(|s| s.starts_with("No chat account yet")));
+    let (demo, ben) = (fake::entry(), entry("ben"));
+    st.sync_accounts(&[demo.clone(), ben.clone()]);
+    let end = Instant::now() + Duration::from_secs(10);
+    while !st.account(&demo.id).unwrap().rooms.loaded && Instant::now() < end {
+        st.poll();
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    let entries = [demo.clone(), ben.clone()];
+    let (_, text) = pane_frame(&ctx, &mut t, &mut pane, &st, &entries, vec![]);
+    for want in ["Ada Demo", "BEN", "Shale team  (4 @1)", "Direct messages  (2)", "# Development", "@ Ben Weber"] {
+        assert!(text.iter().any(|s| s == want), "{want}: {text:?}");
+    }
+    // a click on a room picks it
+    let at = pane.rects.iter().find(|r| r.0 == format!("room:{DEV}")).map(|r| r.1.center()).expect("the room is listed");
+    let b = |pressed| Event::PointerButton { pos: at, button: PointerButton::Primary, pressed, modifiers: Modifiers::NONE };
+    pane_frame(&ctx, &mut t, &mut pane, &st, &entries, vec![Event::PointerMoved(at)]);
+    pane_frame(&ctx, &mut t, &mut pane, &st, &entries, vec![b(true)]);
+    let (pick, _) = pane_frame(&ctx, &mut t, &mut pane, &st, &entries, vec![b(false)]);
+    let pick = pick.expect("a click picks the room");
+    assert_eq!((pick.chat, pick.new_tab), (ChatRef { account: demo.id.clone(), room: DEV.into() }, false));
+    // the second account
+    let at = pane.rects.iter().find(|r| r.0 == format!("chatpane:account:{}", ben.id)).map(|r| r.1.center()).expect("the account chip");
+    let b = |pressed| Event::PointerButton { pos: at, button: PointerButton::Primary, pressed, modifiers: Modifiers::NONE };
+    pane_frame(&ctx, &mut t, &mut pane, &st, &entries, vec![Event::PointerMoved(at)]);
+    pane_frame(&ctx, &mut t, &mut pane, &st, &entries, vec![b(true)]);
+    pane_frame(&ctx, &mut t, &mut pane, &st, &entries, vec![b(false)]);
+    let (_, text) = pane_frame(&ctx, &mut t, &mut pane, &st, &entries, vec![]);
+    assert_eq!(pane.account.as_deref(), Some(ben.id.as_str()));
+    assert!(text.iter().any(|s| s == "No connection."), "{text:?}");
+}
+
+fn said(body: &'static str) -> impl Fn(&EventItem) -> bool {
+    move |e| matches!(&e.content, Content::Message(m) if m.body.starts_with(body))
+}
+
+// spec: CHAT-403, CHAT-414
+#[test]
+fn chat_403_shift_clicks_select_a_range_the_bar_counts_it_and_saves_it_and_clear_ends_it() {
+    use super::archive::state::{Request, What};
+    let mut h = H::demo("chat-select", Some(DEV));
+    h.settle("the last message", |h| h.has("Merged. The release candidate is on its way."));
+    h.settle_pictures();
+    let tl = TimelineId::room(DEV);
+    let (a, b) = (h.event_id(&tl, said("Back from lunch")), h.event_id(&tl, said("Merged")));
+    let chat = h.chat.clone().unwrap();
+    assert!(h.rect("selection-save").is_none(), "no selection: no bar");
+    // the first shift-click starts it, the second ends it
+    h.click_until(&format!("item:{a}"), PointerButton::Primary, Modifiers::SHIFT, |h| h.st.archive.selection.contains_key(&chat));
+    assert_eq!(h.st.archive.selection.get(&chat).map(|s| (s.from.clone(), s.to.clone())), Some((a.clone(), None)));
+    assert!(h.has_part("Selection started") && h.rect("selection-save").is_none());
+    h.click_until(&format!("item:{b}"), PointerButton::Primary, Modifiers::SHIFT, |h| h.st.archive.selection.get(&chat).is_some_and(|s| s.to.is_some()));
+    h.settle("the bar", |h| h.rect("selection-save").is_some());
+    assert!(h.has("2 messages selected"), "{:?}", h.text);
+    // a click without Shift selects nothing new
+    h.click_with(&format!("item:{a}"), PointerButton::Primary, Modifiers::NONE);
+    assert_eq!(h.st.archive.selection.get(&chat).and_then(|s| s.to.clone()), Some(b.clone()));
+    // Save to vault asks for the save of the range
+    let asks = h.click("selection-save");
+    assert!(asks.iter().any(|k| matches!(k, Ask::Archive(Request { what: What::Range { from, to }, in_thread: None, .. }) if *from == a && *to == b)), "{asks:?}");
+    // Clear ends it
+    h.click("selection-clear");
+    assert!(h.st.archive.selection.is_empty());
+    h.settle("no bar", |h| h.rect("selection-save").is_none());
+}
+
+// spec: CHAT-403, CHAT-414
+#[test]
+fn chat_414_the_menu_of_a_message_saves_it_selects_from_it_and_to_it_and_a_thread_root_saves_its_thread() {
+    use super::archive::state::{Request, What};
+    let mut h = H::demo("chat-menu", Some(DEV));
+    h.settle("the last message", |h| h.has("Merged. The release candidate is on its way."));
+    h.settle_pictures();
+    let tl = TimelineId::room(DEV);
+    let (a, b) = (h.event_id(&tl, said("Back from lunch")), h.event_id(&tl, said("Merged")));
+    let chat = h.chat.clone().unwrap();
+    // Save to vault
+    h.click_until(&format!("item:{a}"), PointerButton::Secondary, Modifiers::NONE, |h| h.rect(&format!("menu-save:{a}")).is_some());
+    assert!(h.rect(&format!("menu-to:{a}")).is_none(), "no start yet");
+    let asks = h.click(&format!("menu-save:{a}"));
+    assert!(asks.iter().any(|k| matches!(k, Ask::Archive(Request { what: What::Range { from, to }, .. }) if *from == a && *to == a)), "{asks:?}");
+    // Select from here, then Select up to here on another message
+    h.click_until(&format!("item:{a}"), PointerButton::Secondary, Modifiers::NONE, |h| h.rect(&format!("menu-from:{a}")).is_some());
+    h.click(&format!("menu-from:{a}"));
+    assert_eq!(h.st.archive.selection.get(&chat).map(|s| s.from.clone()), Some(a.clone()));
+    h.click_until(&format!("item:{b}"), PointerButton::Secondary, Modifiers::NONE, |h| h.rect(&format!("menu-to:{b}")).is_some());
+    h.click(&format!("menu-to:{b}"));
+    assert_eq!(h.st.archive.selection.get(&chat).and_then(|s| s.to.clone()), Some(b));
+    // a file and a thread
+    let file = h.event_id(&tl, attachment_named("report.pdf"));
+    h.click_until(&format!("item:{file}"), PointerButton::Secondary, Modifiers::NONE, |h| h.rect(&format!("menu-attachment:{file}")).is_some());
+    let asks = h.click(&format!("menu-attachment:{file}"));
+    assert!(asks.iter().any(|k| matches!(k, Ask::Archive(Request { what: What::Attachment { event }, .. }) if *event == file)), "{asks:?}");
+    h.click_until(&format!("item:{THREAD_ROOT}"), PointerButton::Secondary, Modifiers::NONE, |h| h.rect(&format!("menu-thread:{THREAD_ROOT}")).is_some());
+    let asks = h.click(&format!("menu-thread:{THREAD_ROOT}"));
+    assert!(asks.iter().any(|k| matches!(k, Ask::Archive(Request { what: What::Thread { root }, .. }) if root == THREAD_ROOT)), "{asks:?}");
+}
+
+// spec: CHAT-409, CHAT-414
+#[test]
+fn chat_409_the_room_menu_asks_to_archive_the_room_and_shows_a_tick_while_it_is_on() {
+    let mut h = H::demo("chat-room-menu", Some(DEV));
+    h.settle("the header", |h| h.has("Development"));
+    let chat = h.chat.clone().unwrap();
+    h.click("room-menu");
+    assert!(h.has("Archive this room automatically"), "{:?}", h.text);
+    let asks = h.click("menu-auto");
+    assert!(asks.contains(&Ask::Auto { chat: chat.clone(), on: true }), "{asks:?}");
+    // switched on: the menu says so and asks to switch it off
+    h.entries[0].archive_consent = Some("2026-11-20 10:00".into());
+    h.entries[0].auto_archive.push(super::archive::AutoRoom { room: DEV.into(), since: 0 });
+    h.click("room-menu");
+    assert!(h.has("✓ Archive this room automatically"), "{:?}", h.text);
+    let asks = h.click("menu-auto");
+    assert!(asks.contains(&Ask::Auto { chat, on: false }), "{asks:?}");
+}
+
+// spec: CHAT-413, CHAT-414
+#[test]
+fn chat_413_the_search_lists_loaded_messages_and_a_hit_opens_its_room() {
+    let mut h = H::demo("chat-search", Some(DEV));
+    h.settle("the last message", |h| h.has("Merged. The release candidate is on its way."));
+    h.click("room-menu");
+    h.click("menu-search");
+    assert!(h.st.archive.search_open);
+    h.st.archive.search = "release candidate".into();
+    h.settle("a hit", |h| h.rect_starting("hit:").is_some());
+    assert!(h.has_part("in the messages loaded in this window"));
+    let key = h.st.rects.iter().rev().find(|r| r.0.starts_with("hit:")).unwrap().0.clone();
+    let asks = h.click(&key);
+    assert!(asks.iter().any(|k| matches!(k, Ask::Open { chat, new_tab: false } if chat.room == DEV)), "{asks:?}");
+    h.click("search-close");
+    assert!(!h.st.archive.search_open);
+}
+
+// spec: CHAT-435
+#[test]
+fn chat_429_the_search_of_a_room_lists_loaded_and_archived_messages_and_a_click_opens_each() {
+    use super::archive::search::NoteHit;
+    let mut h = H::demo("chat-room-search", Some(DEV));
+    h.settle("the last message", |h| h.has("Merged. The release candidate is on its way."));
+    // the key opens the search and puts the keyboard in its box
+    assert!(!h.st.archive.search_open);
+    h.frame(vec![Event::Key { key: egui::Key::F, physical_key: Some(egui::Key::F), pressed: true, repeat: false, modifiers: Modifiers::COMMAND }]);
+    h.frame(vec![]);
+    assert!(h.st.archive.search_open && h.rect("search-box").is_some());
+    assert_eq!(h.st.archive.search_for, h.chat, "the panel says which room it searches");
+    h.frame(vec![Event::Text("candidate".into())]);
+    h.frame(vec![]);
+    assert_eq!(h.st.archive.search, "candidate", "the box has the keyboard");
+    // the notes the window found for this text (the window does it, `app/chat_archive.rs`) are listed with the loaded messages
+    let chat = h.chat.clone().unwrap();
+    let note = NoteHit {
+        path: std::path::PathBuf::from("Chat").join("Dev 2026-11-20.md"),
+        line: 12,
+        anchor: "m-0123456789abcdef".into(),
+        stamp: "2026-11-20 09:30".into(),
+        sec: 0,
+        sender: "Carla Ruiz".into(),
+        snippet: "The release candidate of last week".into(),
+    };
+    h.st.archive.note_hits = vec![note.clone()];
+    h.st.archive.note_query = Some((chat.clone(), "candidate".into()));
+    h.settle("the note's hit", |h| h.rect_starting("note-hit:").is_some());
+    assert!(h.has_part("1 in the saved notes of this room"), "{:?}", h.text);
+    let key = h.st.rects.iter().rev().find(|r| r.0.starts_with("note-hit:")).unwrap().0.clone();
+    let asks = h.click(&key);
+    assert_eq!(asks, [Ask::GotoNote { path: note.path.clone(), line: 12 }]);
+    // the hit of a loaded message opens the room at the message as before
+    let loaded = h.st.rects.iter().rev().find(|r| r.0.starts_with("hit:")).unwrap().0.clone();
+    assert!(h.click(&loaded).iter().any(|k| matches!(k, Ask::Open { chat, new_tab: false } if chat.room == DEV)));
+    // what the window found for another room is not shown here
+    h.st.archive.note_query = Some((ChatRef { account: chat.account.clone(), room: "!other:demo.test".into() }, "candidate".into()));
+    h.frame(vec![]);
+    h.frame(vec![]);
+    assert!(h.rect_starting("note-hit:").is_none());
+}
+
+// spec: CHAT-400, CHAT-414
+#[test]
+fn chat_400_the_consent_prompt_asks_for_the_sentence_and_allow_waits_until_it_is_typed() {
+    use super::archive::state::{Prompt, Then};
+    let mut h = H::demo("chat-prompt", Some(DEV));
+    h.settle("the header", |h| h.has("Development"));
+    let chat = h.chat.clone().unwrap();
+    h.st.archive.prompt = Some(Prompt { account: chat.account.clone(), typed: String::new(), then: Some(Then::Auto(chat.clone())) });
+    h.settle("the prompt", |h| h.has("SAVED CHATS ARE STORED AS PLAIN TEXT IN YOUR VAULT") && h.rect("prompt-allow").is_some());
+    assert!(h.has(super::archive::consent::phrase()), "{:?}", h.text);
+    let asks = h.click("prompt-allow");
+    assert!(asks.is_empty() && h.st.archive.prompt.is_some(), "the button waits for the sentence: {asks:?}");
+    h.st.archive.prompt.as_mut().unwrap().typed = super::archive::consent::phrase().into();
+    h.frame(vec![]);
+    let asks = h.click("prompt-allow");
+    assert!(asks.iter().any(|k| matches!(k, Ask::Consent { account, typed, then: Some(Then::Auto(c)) } if *account == chat.account && typed == super::archive::consent::phrase() && *c == chat)), "{asks:?}");
+    assert!(h.st.archive.prompt.is_none());
+    // Cancel drops it
+    h.st.archive.prompt = Some(Prompt { account: chat.account.clone(), typed: String::new(), then: None });
+    h.settle("the prompt", |h| h.rect("prompt-cancel").is_some());
+    assert!(h.click("prompt-cancel").is_empty());
+    assert!(h.st.archive.prompt.is_none());
+}
+
+// spec: CHAT-403
+#[test]
+fn chat_403_the_line_after_a_save_links_the_note_and_can_be_dismissed() {
+    let mut h = H::demo("chat-saved-line", Some(DEV));
+    h.settle("the header", |h| h.has("Development"));
+    let note = std::path::Path::new("Chat").join("x").join("2027-01.md");
+    h.st.archive.saved = Some((note.clone(), "Saved 1 message as Chat/x/2027-01".into()));
+    h.settle("the line", |h| h.rect("saved-open").is_some());
+    assert!(h.has("Saved 1 message as Chat/x/2027-01") && h.has("Open 2027-01"), "{:?}", h.text);
+    let asks = h.click("saved-open");
+    assert!(asks.contains(&Ask::OpenNote(note)), "{asks:?}");
+    h.click("saved-dismiss");
+    assert!(h.st.archive.saved.is_none());
+}
+
+// spec: CHAT-414
+#[test]
+fn chat_414_a_right_click_on_the_text_of_a_message_opens_its_menu_and_copy_text_copies_it() {
+    let mut h = H::demo("chat-menu-text", Some(DEV));
+    h.settle("the last message", |h| h.has("Merged. The release candidate is on its way."));
+    h.settle_pictures();
+    let a = h.event_id(&TimelineId::room(DEV), said("Back from lunch"));
+    // the text is on the last line of the message: its labels are not selectable, so they pass the click on
+    for _ in 0..8 {
+        let r = h.rect(&format!("item:{a}")).unwrap();
+        h.click_at(Pos2::new(r.left() + 60.0, r.bottom() - 24.0), PointerButton::Secondary, Modifiers::NONE);
+        if h.rect(&format!("menu-copy:{a}")).is_some() {
+            break;
+        }
+        h.frame(vec![]);
+    }
+    assert!(h.rect(&format!("menu-copy:{a}")).is_some(), "the menu opened: {:?}", h.text);
+    h.click(&format!("menu-copy:{a}"));
+    assert_eq!(h.copied.as_deref(), Some("Back from lunch."));
+}
+
+fn many_rooms(s: &Script, n: usize) {
+    let mut rooms: Vec<RoomSummary> = (0..n).map(|i| super::rooms::room(&format!("!r{i:03}"), &format!("Room {i:03}"), RoomKind::Room, 1000 - i as i64)).collect();
+    rooms.push(super::rooms::room("!cafe", "Café Plaudern", RoomKind::Room, 1));
+    s.push(ChatUpdate::Rooms(vec![RoomDiff::Reset(rooms)]));
+}
+
+fn key(k: egui::Key) -> Event {
+    Event::Key { key: k, physical_key: Some(k), pressed: true, repeat: false, modifiers: Modifiers::NONE }
+}
+
+fn wheel(dy: f32) -> Event {
+    Event::MouseWheel { unit: egui::MouseWheelUnit::Line, delta: Vec2::new(0.0, dy), modifiers: Modifiers::NONE, phase: egui::TouchPhase::Move, source: egui::MouseWheelSource::Wheel }
+}
+
+// spec: CHAT-160
+#[test]
+fn chat_160_the_room_list_of_a_big_account_scrolls() {
+    let (mut h, s) = H::scripted("chat-scroll");
+    h.chat = None;
+    many_rooms(&s, 300);
+    h.frame(vec![]);
+    h.frame(vec![]);
+    let (first, last) = ("room:!r000", "room:!cafe");
+    let (top0, last0) = (h.rect(first).unwrap().top(), h.rect(last).unwrap().top());
+    assert!(last0 > 4000.0, "the end of 300 rooms is below the window: {last0}");
+    // the wheel over the list moves it
+    h.frame(vec![Event::PointerMoved(Pos2::new(100.0, 300.0))]);
+    for _ in 0..30 {
+        h.frame(vec![wheel(-40.0)]);
+    }
+    let (top1, last1) = (h.rect(first).unwrap().top(), h.rect(last).unwrap().top());
+    assert!(top1 < top0 - 500.0 && last1 < last0 - 500.0, "scrolled: {top0} -> {top1}, {last0} -> {last1}");
+}
+
+// spec: CHAT-160
+#[test]
+fn chat_160_the_filter_narrows_the_rooms_by_name_ignoring_case_and_accents_escape_clears_it_and_slash_focuses_it() {
+    let (mut h, s) = H::scripted("chat-filter");
+    h.chat = None;
+    many_rooms(&s, 40);
+    h.frame(vec![]);
+    h.frame(vec![]);
+    assert!(h.rect("room:!r007").is_some() && h.rect("room:!cafe").is_some());
+    // nothing has the keyboard: "/" goes to the filter and is not typed into it
+    h.frame(vec![key(egui::Key::Slash), Event::Text("/".into())]);
+    h.frame(vec![Event::Text("CAFE".into())]);
+    h.frame(vec![]);
+    assert_eq!(h.st.view.filter, "CAFE");
+    assert!(h.rect("room:!cafe").is_some() && h.rect("room:!r007").is_none(), "{:?}", h.text);
+    assert!(h.has("# Café Plaudern"));
+    // a name that matches several, a name that matches none
+    h.st.view.filter = "room 03".into();
+    h.frame(vec![]);
+    assert!(h.rect("room:!r030").is_some() && h.rect("room:!r039").is_some() && h.rect("room:!r007").is_none() && h.rect("room:!cafe").is_none());
+    h.st.view.filter = "zzz".into();
+    h.frame(vec![]);
+    assert!(h.has("No room matches."), "{:?}", h.text);
+    // Escape in the field clears it
+    h.click("rooms-filter");
+    h.frame(vec![key(egui::Key::Escape)]);
+    h.frame(vec![]);
+    assert_eq!(h.st.view.filter, "");
+    assert!(h.rect("room:!r007").is_some());
+    // a click on a found room opens it, like without the filter
+    h.st.view.filter = "cafe".into();
+    h.frame(vec![]);
+    let asks = h.click("room:!cafe");
+    assert_eq!(asks, [Ask::Open { chat: ChatRef { account: h.entries[0].id.clone(), room: "!cafe".into() }, new_tab: false }]);
+}
+
+// spec: CHAT-160
+#[test]
+fn chat_160_the_sidebar_pane_has_the_same_filter_and_scrolls() {
+    let ctx = egui::Context::default();
+    crate::theme::install_fonts(&ctx);
+    let (mut st, s) = super::state::testing::state_with("ada");
+    st.set_ctx(&ctx);
+    let entries = [st.accounts[0].entry.clone()];
+    let mut rooms: Vec<RoomSummary> = (0..200).map(|i| super::rooms::room(&format!("!r{i:03}"), &format!("Room {i:03}"), RoomKind::Room, 1000 - i as i64)).collect();
+    rooms.push(super::rooms::room("!ben", "Bénédicte", RoomKind::Direct, 1));
+    s.push(ChatUpdate::Rooms(vec![RoomDiff::Reset(rooms)]));
+    st.poll();
+    let (mut pane, mut t) = (ChatPane::default(), 0.0);
+    pane_frame(&ctx, &mut t, &mut pane, &st, &entries, vec![]);
+    let rect = |pane: &ChatPane, k: &str| pane.rects.iter().find(|r| r.0 == k).map(|r| r.1);
+    let (before, end) = (rect(&pane, "room:!r000").unwrap().top(), rect(&pane, "room:!r199").unwrap().top());
+    assert!(end > 900.0, "the end is below the pane: {end}");
+    pane_frame(&ctx, &mut t, &mut pane, &st, &entries, vec![Event::PointerMoved(Pos2::new(100.0, 400.0))]);
+    for _ in 0..20 {
+        pane_frame(&ctx, &mut t, &mut pane, &st, &entries, vec![wheel(-40.0)]);
+    }
+    assert!(rect(&pane, "room:!r000").unwrap().top() < before - 500.0, "the pane scrolled");
+    // the filter
+    pane.filter = "BENEDICTE".into();
+    pane_frame(&ctx, &mut t, &mut pane, &st, &entries, vec![]);
+    let (_, text) = pane_frame(&ctx, &mut t, &mut pane, &st, &entries, vec![]);
+    assert!(text.iter().any(|s| s == "@ Bénédicte") && rect(&pane, "room:!r000").is_none(), "{text:?}");
+    assert!(rect(&pane, "chatpane:filter").is_some());
+}
+
+// spec: CHAT-162
+#[test]
+fn chat_162_the_view_shows_the_room_list_and_the_chosen_room_and_a_click_switches_the_room() {
+    let mut h = H::demo("chat-layout", Some(DEV));
+    h.settle("the room and the list", |h| h.has("Merged. The release candidate is on its way.") && h.has_part("Direct messages"));
+    assert!(h.has("# Development") && h.has("# Design") && h.has("Development"), "the list and the room side by side: {:?}", h.text);
+    let (list, timeline) = (h.rect(&format!("room:{DEV}")).unwrap(), h.rect_starting("item:").unwrap());
+    assert!(list.right() < timeline.left(), "the list is left of the timeline: {list:?} {timeline:?}");
+    // a click on another room asks to show it in this view; Shift asks for a tab of its own
+    let other = h.st.accounts[0].rooms.tree("").iter().flat_map(|g| g.rooms.clone()).find(|r| r != DEV).unwrap();
+    let account = h.entries[0].id.clone();
+    let asks = h.click(&format!("room:{other}"));
+    assert_eq!(asks, [Ask::Open { chat: ChatRef { account: account.clone(), room: other.clone() }, new_tab: false }]);
+    let asks = h.click_with(&format!("room:{other}"), PointerButton::Primary, Modifiers::SHIFT);
+    assert_eq!(asks, [Ask::Open { chat: ChatRef { account, room: other.clone() }, new_tab: true }]);
+    // the window switches the tab's room: the view then shows that room
+    h.chat = Some(ChatRef { account: h.entries[0].id.clone(), room: other.clone() });
+    h.settle("the other room", |h| !h.has("Merged. The release candidate is on its way.") && h.rect(&format!("room:{DEV}")).is_some());
+    // no room chosen
+    h.chat = None;
+    h.frame(vec![]);
+    assert!(h.has("Choose a room.") && h.rect(&format!("room:{DEV}")).is_some());
+}
+
+// spec: CHAT-161
+#[test]
+fn chat_161_save_to_vault_on_a_selected_message_saves_the_selection_and_on_another_only_that_message() {
+    use super::archive::state::{Request, What};
+    let mut h = H::demo("chat-save-selection", Some(DEV));
+    h.settle("the last message", |h| h.has("Merged. The release candidate is on its way."));
+    h.settle_pictures();
+    let tl = TimelineId::room(DEV);
+    let (a, b, outside) = (h.event_id(&tl, said("Back from lunch")), h.event_id(&tl, said("Merged")), h.event_id(&tl, said("Standup is at")));
+    let chat = h.chat.clone().unwrap();
+    h.click_until(&format!("item:{a}"), PointerButton::Primary, Modifiers::SHIFT, |h| h.st.archive.selection.contains_key(&chat));
+    h.click_until(&format!("item:{b}"), PointerButton::Primary, Modifiers::SHIFT, |h| h.st.archive.selection.get(&chat).is_some_and(|s| s.to.is_some()));
+    h.settle("the bar", |h| h.has("2 messages selected"));
+    // inside the selection: the entry names it and saves the range
+    h.click_until(&format!("item:{b}"), PointerButton::Secondary, Modifiers::NONE, |h| h.rect(&format!("menu-save:{b}")).is_some());
+    assert!(h.has("Save 2 selected messages to vault"), "{:?}", h.text);
+    let asks = h.click(&format!("menu-save:{b}"));
+    assert!(asks.iter().any(|k| matches!(k, Ask::Archive(Request { what: What::Range { from, to }, in_thread: None, .. }) if *from == a && *to == b)), "{asks:?}");
+    // outside it: that message alone, and the entry says so
+    h.click_until(&format!("item:{outside}"), PointerButton::Secondary, Modifiers::NONE, |h| h.rect(&format!("menu-save:{outside}")).is_some());
+    assert!(h.has("Save only this message to vault"), "{:?}", h.text);
+    let asks = h.click(&format!("menu-save:{outside}"));
+    assert!(asks.iter().any(|k| matches!(k, Ask::Archive(Request { what: What::Range { from, to }, .. }) if *from == outside && *to == outside)), "{asks:?}");
+}
+
+// spec: CHAT-162
+#[test]
+fn chat_162_with_a_thread_open_in_a_narrow_window_the_timeline_keeps_its_own_column() {
+    let mut h = H::demo("chat-narrow", Some(DEV));
+    h.width = 720.0;
+    h.settle("the thread root", |h| h.rect(&format!("thread:{THREAD_ROOT}")).is_some());
+    h.settle_pictures();
+    h.click_until(&format!("thread:{THREAD_ROOT}"), PointerButton::Primary, Modifiers::NONE, |h| !h.st.open_threads.is_empty());
+    h.settle("the replies", |h| h.has("Please also look at the cache keys."));
+    let panel_left = h.rect("thread-close").unwrap().left();
+    let list_right = h.rect("rooms-filter").unwrap().right();
+    assert!(list_right < panel_left, "the list is left of the thread");
+    let ids: Vec<String> = h.st.timeline(&h.entries[0].id, &TimelineId::room(DEV)).unwrap().events().map(|e| e.event_id.clone()).collect();
+    let rects: Vec<(String, Rect)> = h.st.rects.iter().filter_map(|(k, r)| k.strip_prefix("item:").filter(|id| *id != THREAD_ROOT && ids.iter().any(|i| i == id)).map(|id| (id.to_string(), *r))).collect();
+    assert!(rects.len() > 5, "the room's items are drawn: {}", rects.len());
+    for (id, r) in rects {
+        assert!(r.right() <= panel_left + 1.0 && r.left() >= list_right, "{id} is inside the timeline column ({list_right}..{panel_left}): {r:?}");
+    }
+    // the column keeps a usable width: the room's header and the thread share what the list leaves
+    let timeline = panel_left - list_right;
+    assert!(timeline >= 180.0, "{timeline}");
+}
+
+fn jump_chat(h: &H) -> ChatRef {
+    h.chat.clone().unwrap()
+}
+
+fn paginations(s: &Script) -> usize {
+    s.commands().iter().filter(|c| matches!(c, ChatCommand::Paginate(_))).count()
+}
+
+/// A scripted room `!a` with two messages and no older ones.
+fn scripted_room(tag: &str) -> (H, Script) {
+    let (mut h, s) = H::scripted(tag);
+    s.push(ChatUpdate::Rooms(vec![RoomDiff::Reset(vec![super::rooms::room("!a", "Room A", RoomKind::Room, 5)])]));
+    h.st.open_room(&h.entries[0].id, "!a");
+    s.push(ChatUpdate::Timeline { id: TimelineId::room("!a"), diffs: vec![TimelineDiff::Reset(vec![text_event("$5", 50, "five"), text_event("$6", 60, "six")])] });
+    s.push(ChatUpdate::Pagination { id: TimelineId::room("!a"), state: Pagination::Done });
+    h.frame(vec![]);
+    (h, s)
+}
+
+// spec: CHAT-419
+#[test]
+fn chat_419_a_message_of_the_loaded_timeline_is_scrolled_to_and_highlighted_and_the_highlight_fades() {
+    let (mut h, s) = scripted_room("chat-jump-loaded");
+    let (chat, key) = (jump_chat(&h), (h.entries[0].id.clone(), TimelineId::room("!a")));
+    h.st.jump_to(&chat, "$5", None);
+    h.frame(vec![]);
+    assert!(h.st.view.scroll_to.is_empty() && h.st.jumps.is_empty(), "the scroll was done in the frame that had the message");
+    let hl = h.st.view.highlight.clone().expect("highlighted");
+    assert_eq!((hl.key, hl.event.as_str()), (key, "$5"));
+    assert!(hl.since.is_some(), "the fade started when it was drawn");
+    assert_eq!(paginations(&s), 0, "nothing older was asked for");
+    assert!(h.st.messages.is_empty());
+    // it fades and goes
+    h.t += 10.0;
+    h.frame(vec![]);
+    assert!(h.st.view.highlight.is_none());
+    assert!(super::jump::highlight_strength(0.0) == 1.0 && super::jump::highlight_strength(2.0) < 1.0 && super::jump::highlight_strength(3.5) == 0.0);
+}
+
+// spec: CHAT-419
+#[test]
+fn chat_419_a_message_that_is_not_loaded_asks_for_older_pages_and_is_scrolled_to_when_it_arrives() {
+    let (mut h, s) = H::scripted("chat-jump-pages");
+    let tl = TimelineId::room("!a");
+    s.push(ChatUpdate::Rooms(vec![RoomDiff::Reset(vec![super::rooms::room("!a", "Room A", RoomKind::Room, 5)])]));
+    h.st.open_room(&h.entries[0].id, "!a");
+    s.push(ChatUpdate::Timeline { id: tl.clone(), diffs: vec![TimelineDiff::Reset(vec![text_event("$5", 50, "five"), text_event("$6", 60, "six")])] });
+    s.push(ChatUpdate::Pagination { id: tl.clone(), state: Pagination::Loading });
+    let chat = jump_chat(&h);
+    h.st.jump_to(&chat, "$1", None);
+    h.frame(vec![]);
+    assert_eq!(paginations(&s), 0, "a page is on its way");
+    s.push(ChatUpdate::Timeline { id: tl.clone(), diffs: vec![TimelineDiff::Prepend(vec![text_event("$3", 30, "three"), text_event("$4", 40, "four")])] });
+    s.push(ChatUpdate::Pagination { id: tl.clone(), state: Pagination::Idle });
+    h.frame(vec![]);
+    assert_eq!(paginations(&s), 1, "not in it: the next page is asked for");
+    assert!(h.st.view.highlight.is_none());
+    s.push(ChatUpdate::Timeline { id: tl.clone(), diffs: vec![TimelineDiff::Prepend(vec![text_event("$1", 10, "one"), text_event("$2", 20, "two")])] });
+    s.push(ChatUpdate::Pagination { id: tl, state: Pagination::Idle });
+    h.frame(vec![]);
+    h.frame(vec![]);
+    assert_eq!(h.st.view.highlight.as_ref().map(|x| x.event.as_str()), Some("$1"));
+    assert!(h.st.jumps.is_empty() && h.st.view.scroll_to.is_empty() && h.st.messages.is_empty());
+}
+
+// spec: CHAT-419
+#[test]
+fn chat_419_a_message_that_is_not_found_says_so_at_the_start_of_the_history_and_after_the_page_limit() {
+    // the start of the history
+    let (mut h, s) = scripted_room("chat-jump-start");
+    let chat = jump_chat(&h);
+    h.st.jump_to(&chat, "$nothing", None);
+    h.frame(vec![]);
+    assert_eq!(paginations(&s), 0);
+    assert_eq!(h.st.messages.len(), 1, "{:?}", h.st.messages);
+    assert!(h.st.messages[0].contains("not loaded") && h.st.jumps.is_empty() && h.st.view.highlight.is_none());
+    // a history that never ends: a bounded number of pages
+    let (mut h, s) = H::scripted("chat-jump-limit");
+    let tl = TimelineId::room("!a");
+    s.push(ChatUpdate::Rooms(vec![RoomDiff::Reset(vec![super::rooms::room("!a", "Room A", RoomKind::Room, 5)])]));
+    h.st.open_room(&h.entries[0].id, "!a");
+    s.push(ChatUpdate::Timeline { id: tl.clone(), diffs: vec![TimelineDiff::Reset(vec![text_event("$5", 50, "five")])] });
+    s.push(ChatUpdate::Pagination { id: tl.clone(), state: Pagination::Idle });
+    let chat = jump_chat(&h);
+    h.st.jump_to(&chat, "$nothing", None);
+    for n in 0..super::jump::MAX_PAGES + 3 {
+        h.frame(vec![]);
+        if !h.st.messages.is_empty() {
+            break;
+        }
+        s.push(ChatUpdate::Timeline { id: tl.clone(), diffs: vec![TimelineDiff::Prepend(vec![text_event(&format!("$p{n}"), 1, "older")])] });
+        s.push(ChatUpdate::Pagination { id: tl.clone(), state: Pagination::Idle });
+    }
+    // (the view itself asks for one more page at the top of a timeline that has none on its way)
+    let asked = paginations(&s);
+    assert!((super::jump::MAX_PAGES as usize..=super::jump::MAX_PAGES as usize + 1).contains(&asked), "{asked}");
+    assert!(h.st.messages.iter().any(|m| m.contains("not loaded")) && h.st.jumps.is_empty());
+}
+
+// spec: CHAT-419
+#[test]
+fn chat_419_a_reply_of_a_thread_opens_the_thread_and_scrolls_there_and_the_room_search_routes_through_it() {
+    let mut h = H::demo("chat-jump-thread", Some(DEV));
+    h.settle("the room", |h| h.has("Merged. The release candidate is on its way."));
+    assert!(h.st.open_threads.is_empty());
+    let chat = jump_chat(&h);
+    let reply = fake::FakeData::demo(1_800_000_000).events[DEV].iter().find(|e| e.thread_root.is_some()).unwrap().event_id.clone();
+    h.st.jump_to(&chat, &reply, Some(THREAD_ROOT));
+    assert_eq!(h.st.open_threads.get(&(chat.account.clone(), DEV.into())).map(String::as_str), Some(THREAD_ROOT));
+    h.settle("the highlight in the thread", |h| h.st.view.highlight.as_ref().is_some_and(|x| x.event == reply));
+    assert_eq!(h.st.view.highlight.as_ref().unwrap().key.1, TimelineId::thread(DEV, THREAD_ROOT));
+    assert!(h.st.view.scroll_to.is_empty());
+    // a hit of the room's own search: the same request, and the room is asked for
+    let mut h = H::demo("chat-jump-search", Some(DEV));
+    h.settle("the last message", |h| h.has("Merged. The release candidate is on its way."));
+    h.click("room-menu");
+    h.click("menu-search");
+    h.st.archive.search = "release candidate".into();
+    h.settle("a hit", |h| h.rect_starting("hit:").is_some());
+    let key = h.st.rects.iter().rev().find(|r| r.0.starts_with("hit:")).unwrap().0.clone();
+    let event = key.trim_start_matches("hit:").to_string();
+    let asks = h.click(&key);
+    assert!(asks.iter().any(|k| matches!(k, Ask::Open { chat, new_tab: false } if chat.room == DEV)), "{asks:?}");
+    h.settle("the message is highlighted", |h| h.st.view.highlight.as_ref().is_some_and(|x| x.event == event));
+}
+
+/// The seven pictures of a comparison, for the tests of the dialogs.
+fn seven_pictures() -> Vec<super::trust::Emoji> {
+    ["Dog", "Key", "Rose", "Guitar", "Mushroom", "Pin", "Lock"].iter().map(|n| super::trust::Emoji { symbol: "*".into(), name: (*n).into() }).collect()
+}
+
+/// A tab on a scripted account whose device is `trust`, with one room `!a` and one message that cannot be read.
+fn trusting(tag: &str, trust: TrustState, reason: UtdReason) -> (H, Script) {
+    let (mut h, s) = H::scripted(tag);
+    s.push(ChatUpdate::Rooms(vec![RoomDiff::Reset(vec![super::rooms::room("!a", "Room A", RoomKind::Room, 5)])]));
+    s.push(ChatUpdate::Account(AccountInfo { display_name: "Ada".into(), sync: SyncState::Syncing, trust, ..Default::default() }));
+    h.frame(vec![]);
+    let event = TimelineItem::Event(Box::new(EventItem {
+        content: Content::Undecryptable(reason),
+        ..match super::timeline::text_event("$u", 60, "x") {
+            TimelineItem::Event(e) => *e,
+            TimelineItem::DayDivider(_) => unreachable!(),
+        }
+    }));
+    s.push(ChatUpdate::Timeline { id: TimelineId::room("!a"), diffs: vec![TimelineDiff::Reset(vec![event])] });
+    s.push(ChatUpdate::Pagination { id: TimelineId::room("!a"), state: Pagination::Done });
+    h.frame(vec![]);
+    (h, s)
+}
+
+fn trust_commands(s: &Script) -> Vec<super::trust::TrustCmd> {
+    s.commands().into_iter().filter_map(|c| if let ChatCommand::Trust(t) = c { Some(t) } else { None }).collect()
+}
+
+// spec: CHAT-301, CHAT-302
+#[test]
+fn chat_301_a_device_that_is_not_verified_shows_a_banner_with_two_ways_and_the_comparison_of_seven_pictures() {
+    use super::trust::{Dialog, TrustCmd, TrustUpdate, Verify};
+    let (mut h, s) = trusting("chat-trust-banner", TrustState::Unverified, UtdReason::MissingKeys);
+    assert!(h.has_part("This device is not verified. Until it is") && h.rect("banner-verify").is_some() && h.rect("banner-recovery").is_some(), "{:?}", h.text);
+    h.click("banner-verify");
+    assert_eq!(h.st.accounts[0].trust.dialog, Dialog::Choose);
+    assert_eq!(trust_commands(&s), [TrustCmd::ListDevices], "the devices are asked for when the dialog opens");
+    assert!(h.has("Verify this device") && h.has("Use another device") && h.has("Enter recovery key or passphrase"), "{:?}", h.text);
+    // cancelling closes it without asking anything
+    h.click("verify-cancel");
+    assert_eq!(h.st.accounts[0].trust.dialog, Dialog::None);
+    h.click("banner-verify");
+    h.click("verify-other");
+    h.frame(vec![]);
+    h.frame(vec![]);
+    assert_eq!(trust_commands(&s).last(), Some(&TrustCmd::Request { device: None }));
+    assert!(matches!(h.st.accounts[0].trust.verify, Verify::Waiting { .. }) && h.has("Verify with another device"), "{:?}", h.text);
+    // the pictures: seven, with their names; "They match" confirms
+    s.push(ChatUpdate::Trust(TrustUpdate::Verify(Verify::Emoji { device: "Phone (ADAPHONE)".into(), emoji: seven_pictures() })));
+    h.frame(vec![]);
+    h.frame(vec![]);
+    for name in ["Dog", "Key", "Rose", "Guitar", "Mushroom", "Pin", "Lock"] {
+        assert!(h.has(name), "{name}: {:?}", h.text);
+    }
+    assert!(h.has_part("Compare these pictures with the ones on Phone (ADAPHONE)"));
+    h.click("verify-match");
+    assert_eq!(trust_commands(&s).last(), Some(&TrustCmd::Confirm));
+    s.push(ChatUpdate::Trust(TrustUpdate::Verify(Verify::Confirmed)));
+    h.frame(vec![]);
+    h.frame(vec![]);
+    assert!(h.has_part("Waiting for the other device to confirm") && h.rect("verify-stop").is_some());
+    s.push(ChatUpdate::Trust(TrustUpdate::Verify(Verify::Done)));
+    s.push(ChatUpdate::Account(AccountInfo { display_name: "Ada".into(), sync: SyncState::Syncing, trust: TrustState::Verified, ..Default::default() }));
+    h.frame(vec![]);
+    h.frame(vec![]);
+    assert!(h.has_part("This device is verified: it can read") && h.rect("verify-close").is_some());
+    assert!(h.rect("banner-verify").is_none() || h.has_part("Done."), "the banner is gone once the device is verified");
+    h.click("verify-close");
+    assert_eq!(h.st.accounts[0].trust.verify, Verify::Idle);
+    assert!(h.rect("banner-verify").is_none() && !h.has_part("This device is not verified"), "{:?}", h.text);
+}
+
+// spec: CHAT-302
+#[test]
+fn chat_302_a_mismatch_and_a_cancel_are_sent_and_the_end_is_told_with_its_reason() {
+    use super::trust::{TrustCmd, TrustUpdate, Verify};
+    let (mut h, s) = trusting("chat-trust-mismatch", TrustState::Unverified, UtdReason::MissingKeys);
+    s.push(ChatUpdate::Trust(TrustUpdate::Verify(Verify::Emoji { device: "Phone".into(), emoji: seven_pictures() })));
+    h.frame(vec![]);
+    h.frame(vec![]);
+    h.click("verify-mismatch");
+    assert_eq!(trust_commands(&s).last(), Some(&TrustCmd::Mismatch));
+    s.push(ChatUpdate::Trust(TrustUpdate::Verify(Verify::Cancelled { reason: "the pictures did not match".into() })));
+    h.frame(vec![]);
+    h.frame(vec![]);
+    assert!(h.has("The verification stopped: the pictures did not match"), "{:?}", h.text);
+    h.click("verify-close");
+    assert_eq!(h.st.accounts[0].trust.verify, Verify::Idle);
+    // a request that is waiting for the other device can be cancelled
+    s.push(ChatUpdate::Trust(TrustUpdate::Verify(Verify::Waiting { device: "your other device".into() })));
+    h.frame(vec![]);
+    h.frame(vec![]);
+    h.click("verify-stop");
+    assert_eq!(trust_commands(&s).last(), Some(&TrustCmd::Cancel));
+}
+
+// spec: CHAT-303
+#[test]
+fn chat_303_a_request_of_another_device_pops_a_dialog_up_that_accepts_or_declines() {
+    use super::trust::{TrustCmd, TrustUpdate, Verify};
+    // a device that is verified already gets the dialog too: the person may have asked on the other device
+    let (mut h, s) = trusting("chat-trust-incoming", TrustState::Verified, UtdReason::Unknown);
+    assert!(h.rect("verify-accept").is_none());
+    s.push(ChatUpdate::Trust(TrustUpdate::Verify(Verify::Incoming { device: "Phone (ADAPHONE)".into() })));
+    h.frame(vec![]);
+    h.frame(vec![]);
+    assert!(h.has("Verify with another device") && h.has_part("Phone (ADAPHONE) wants to verify this device. Accept only if you started this yourself."), "{:?} {:?} {:?}", h.text, h.st.accounts[0].trust, h.st.rects);
+    h.click("verify-accept");
+    assert_eq!(trust_commands(&s).last(), Some(&TrustCmd::Accept));
+    s.push(ChatUpdate::Trust(TrustUpdate::Verify(Verify::Incoming { device: "Phone (ADAPHONE)".into() })));
+    h.frame(vec![]);
+    h.frame(vec![]);
+    h.click("verify-decline");
+    assert_eq!(trust_commands(&s).last(), Some(&TrustCmd::Cancel));
+}
+
+// spec: CHAT-305, CHAT-306, CHAT-307, CHAT-005
+#[test]
+fn chat_305_the_recovery_key_is_typed_in_a_masked_field_sent_once_forgotten_and_a_wrong_one_is_told_in_words() {
+    use super::trust::{Dialog, Recover, TrustCmd, TrustUpdate};
+    let (mut h, s) = trusting("chat-trust-recovery", TrustState::Unverified, UtdReason::Historical);
+    h.click("banner-recovery");
+    assert_eq!(h.st.accounts[0].trust.dialog, Dialog::Recovery);
+    assert!(h.has("Enter recovery key or passphrase") && h.has_part("Shale does not keep it"));
+    // nothing typed: Recover cannot be clicked
+    let go = h.rect("recovery-go").unwrap().center();
+    h.click_at(go, PointerButton::Primary, Modifiers::NONE);
+    assert!(trust_commands(&s).iter().all(|c| !matches!(c, TrustCmd::Recover(_))));
+    // type: the field shows no text
+    let field = h.rect("recovery-field").unwrap().center();
+    h.click_at(field, PointerButton::Primary, Modifiers::NONE);
+    h.frame(vec![Event::Text(" EsDm 0Ke9 Y123 ".into())]);
+    h.frame(vec![]);
+    assert_eq!(h.st.accounts[0].trust.typed.expose(), " EsDm 0Ke9 Y123 ");
+    assert!(!h.has_part("EsDm") && !h.has_part("0Ke9"), "the key is masked: {:?}", h.text);
+    h.click("recovery-go");
+    let sent: Vec<TrustCmd> = trust_commands(&s).into_iter().filter(|c| matches!(c, TrustCmd::Recover(_))).collect();
+    assert_eq!(sent.len(), 1);
+    assert!(matches!(&sent[0], TrustCmd::Recover(k) if k.expose() == "EsDm 0Ke9 Y123"), "trimmed");
+    assert!(h.st.accounts[0].trust.typed.is_empty(), "the field is empty once the key is sent");
+    assert!(!format!("{:?}", s.commands()).contains("EsDm"), "the logged commands do not show the key");
+    assert!(h.st.accounts[0].trust.recover.busy() && h.has("Checking the key…"), "{:?}", h.text);
+    // a wrong key: told in words, the dialog stays for another try
+    s.push(ChatUpdate::Trust(TrustUpdate::Recover(Recover::Failed("This is not the recovery key or passphrase of this account. Nothing was changed.".into()))));
+    h.frame(vec![]);
+    assert!(h.has_part("This is not the recovery key or passphrase of this account. Nothing was changed.") && h.rect("recovery-go").is_some());
+    // the rooms are restored with their progress, then it is done and the dialog closes
+    s.push(ChatUpdate::Trust(TrustUpdate::Recover(Recover::Restoring { done: 1, total: 3 })));
+    h.frame(vec![]);
+    assert!(h.has("Restoring the keys of older messages… (1 of 3 rooms)"), "{:?}", h.text);
+    s.push(ChatUpdate::Trust(TrustUpdate::Recover(Recover::Done)));
+    h.frame(vec![]);
+    assert_eq!(h.st.accounts[0].trust.dialog, Dialog::None);
+    assert!(h.rect("recovery-go").is_none());
+    // Cancel closes and forgets what was typed
+    h.click("banner-recovery");
+    h.click_at(h.rect("recovery-field").unwrap().center(), PointerButton::Primary, Modifiers::NONE);
+    h.frame(vec![Event::Text("half a key".into())]);
+    h.click("recovery-cancel");
+    assert!(h.st.accounts[0].trust.typed.is_empty() && h.st.accounts[0].trust.dialog == Dialog::None);
+}
+
+// spec: CHAT-310, CHAT-311
+#[test]
+fn chat_311_a_message_that_cannot_be_read_says_why_and_offers_what_helps() {
+    use super::trust::Dialog;
+    let cases = [
+        (TrustState::Unverified, UtdReason::Historical, Some(Dialog::Recovery)),
+        (TrustState::NeedsRecoveryKey, UtdReason::Historical, Some(Dialog::Recovery)),
+        (TrustState::Unverified, UtdReason::WithheldUnverified, Some(Dialog::Choose)),
+        (TrustState::Unverified, UtdReason::MissingKeys, Some(Dialog::Choose)),
+        (TrustState::Verified, UtdReason::MissingKeys, None),
+        (TrustState::Unverified, UtdReason::NoBackup, None),
+        (TrustState::Unverified, UtdReason::SentBeforeJoin, None),
+        (TrustState::Unverified, UtdReason::UnverifiedSender, None),
+        (TrustState::Unverified, UtdReason::Withheld, None),
+        (TrustState::Unverified, UtdReason::Unknown, None),
+    ];
+    for (i, (trust, reason, opens)) in cases.into_iter().enumerate() {
+        let (mut h, _s) = trusting(&format!("chat-utd-{i}"), trust, reason);
+        assert!(h.has(reason.text()), "{reason:?}: {:?}", h.text);
+        match opens {
+            None => assert!(h.rect_starting("utd-help:").is_none(), "{trust:?} {reason:?}: no button"),
+            Some(dialog) => {
+                let key = h.st.rects.iter().find(|r| r.0.starts_with("utd-help:")).map(|r| r.0.clone()).unwrap_or_else(|| panic!("{trust:?} {reason:?}: a button; {:?}", h.text));
+                h.click(&key);
+                assert_eq!(h.st.accounts[0].trust.dialog, dialog, "{trust:?} {reason:?}");
+            }
+        }
+    }
+}
+
+// spec: CHAT-310
+#[test]
+fn chat_310_every_reason_has_its_own_words_and_the_help_follows_the_device() {
+    use super::UtdHelp;
+    let all = [UtdReason::MissingKeys, UtdReason::Historical, UtdReason::NoBackup, UtdReason::SentBeforeJoin, UtdReason::UnverifiedSender, UtdReason::WithheldUnverified, UtdReason::Withheld, UtdReason::Unknown];
+    let mut texts: Vec<&str> = all.iter().map(|r| r.text()).collect();
+    texts.sort();
+    texts.dedup();
+    assert_eq!(texts.len(), all.len(), "each reason says something of its own");
+    assert!(texts.iter().all(|t| t.starts_with("Unable to decrypt")));
+    assert_eq!(UtdReason::Historical.help(TrustState::Unverified), Some(UtdHelp::RecoveryKey));
+    assert_eq!(UtdReason::MissingKeys.help(TrustState::Unverified), Some(UtdHelp::Verify));
+    assert_eq!(UtdReason::MissingKeys.help(TrustState::NeedsRecoveryKey), None);
+    assert_eq!(UtdReason::NoBackup.help(TrustState::Unverified), None);
+}
+
+// spec: CHAT-011, CHAT-300, CHAT-301, CHAT-308
+#[test]
+fn chat_300_settings_say_what_the_state_means_the_backup_and_the_devices_and_offer_the_ways() {
+    use super::trust::{BackupStatus, DeviceRow, Dialog, TrustCmd, TrustUpdate};
+    /// The trust section of the settings, one frame at a time.
+    struct Settings {
+        ctx: egui::Context,
+        t: f64,
+        st: ChatState,
+        entry: ChatAccountEntry,
+        rects: Vec<(String, Rect)>,
+        text: Vec<String>,
+    }
+    impl Settings {
+        fn frame(&mut self, events: Vec<Event>) {
+            self.t += 0.05;
+            self.st.poll();
+            let raw = RawInput { screen_rect: Some(Rect::from_min_size(Pos2::ZERO, Vec2::new(900.0, 900.0))), time: Some(self.t), events, ..Default::default() };
+            let (st, entry, rects) = (&mut self.st, &self.entry, &mut self.rects);
+            rects.clear();
+            let mut out = self.ctx.run_ui(raw, |ui| {
+                egui::CentralPanel::default().show(ui, |ui| super::trust_ui::settings(ui, st, entry, rects));
+            });
+            out.textures_delta.clear();
+            self.text.clear();
+            for sh in &out.shapes {
+                collect_text(&sh.shape, &mut self.text);
+            }
+        }
+        fn has(&self, part: &str) -> bool {
+            self.text.iter().any(|t| t.contains(part))
+        }
+        fn click(&mut self, key: &str) {
+            let p = self.rects.iter().find(|r| r.0 == key).unwrap_or_else(|| panic!("no {key}: {:?}", self.rects.iter().map(|r| &r.0).collect::<Vec<_>>())).1.center();
+            let b = |pressed| Event::PointerButton { pos: p, button: PointerButton::Primary, pressed, modifiers: Modifiers::NONE };
+            self.frame(vec![Event::PointerMoved(p)]);
+            self.frame(vec![b(true)]);
+            self.frame(vec![b(false)]);
+        }
+    }
+    let (st, s) = super::state::testing::state_with("ada");
+    let ctx = egui::Context::default();
+    crate::theme::install_fonts(&ctx);
+    st.set_ctx(&ctx);
+    let entry = st.accounts[0].entry.clone();
+    let mut w = Settings { ctx, t: 0.0, st, entry, rects: vec![], text: vec![] };
+    let info = |trust, backup| ChatUpdate::Account(AccountInfo { display_name: "Ada".into(), sync: SyncState::Syncing, trust, backup, ..Default::default() });
+    s.push(info(TrustState::Unverified, BackupStatus::Unknown));
+    w.frame(vec![]);
+    assert!(w.has("This device is not verified") && w.has("Key backup: not used by this device yet"), "{:?}", w.text);
+    w.click("verify:matrix:@ada:x");
+    assert_eq!(w.st.accounts[0].trust.dialog, Dialog::Choose);
+    w.st.accounts[0].trust.dialog = Dialog::None;
+    w.click("recovery:matrix:@ada:x");
+    assert_eq!(w.st.accounts[0].trust.dialog, Dialog::Recovery);
+    // the devices, with their trust, and a refresh
+    assert!(w.has("Not loaded yet."));
+    s.push(ChatUpdate::Trust(TrustUpdate::Devices(vec![DeviceRow { id: "D1".into(), name: "Laptop".into(), verified: false, this: true }, DeviceRow { id: "D2".into(), name: String::new(), verified: true, this: false }])));
+    w.frame(vec![]);
+    assert!(w.has("Laptop (D1) (this device)") && w.has("D2") && w.has("not verified") && w.has("verified"), "{:?}", w.text);
+    w.click("devices-refresh:matrix:@ada:x");
+    assert_eq!(trust_commands(&s).last(), Some(&TrustCmd::ListDevices));
+    // restoring: its progress; verified with the backup on: nothing is left to ask for
+    s.push(info(TrustState::Verified, BackupStatus::Restoring));
+    w.frame(vec![]);
+    assert!(w.has("This device is verified") && w.has("Key backup: restoring the keys of older messages"), "{:?}", w.text);
+    assert!(w.rects.iter().all(|r| !r.0.starts_with("verify:")), "a verified device needs no verification");
+    s.push(info(TrustState::Verified, BackupStatus::On));
+    w.frame(vec![]);
+    assert!(w.has("Key backup: on") && w.rects.iter().all(|r| !r.0.starts_with("recovery:")), "{:?}", w.text);
+    // a device that is verified but lacks the keys is told so, and only the recovery key is offered
+    s.push(info(TrustState::NeedsRecoveryKey, BackupStatus::Unknown));
+    w.frame(vec![]);
+    assert!(w.has("Enter the recovery key to read them") && w.rects.iter().all(|r| !r.0.starts_with("verify:")) && w.rects.iter().any(|r| r.0.starts_with("recovery:")));
+}

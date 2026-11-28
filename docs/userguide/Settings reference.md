@@ -1,6 +1,6 @@
 Every setting you can change, its default, and where it lives. Back to [[Start here]]; how the
 files work is in [[Vault settings]]. Open the Settings window with **Ctrl+,** or the settings
-button of the ribbon; it has a tab per domain (Vault, Editor, Appearance, Fonts, Sync, Publishing, Calendar, Mail, Feeds, Notifications, Search, Focus timer, Import, Data, LaTeX, Updates, Help) and **Keybindings**, and the button
+button of the ribbon; it has a tab per domain (Vault, Editor, Appearance, Fonts, Sync, Publishing, Calendar, Mail, Feeds, Notifications, Search, Focus timer, Matrix, Import, Data, LaTeX, Updates, Help) and **Keybindings**, and the button
 **Open settings file** at the top right (see below). The tab list is as wide as its longest name at any font size; drag its border to change the width, double-click the border to make it automatic again.
 
 Two files hold settings:
@@ -223,6 +223,20 @@ system keyring, never in this file):
 | `social_accounts[].post_language` | the language of the account's last post | kept by Shale: the next post of the account starts with it |
 | `social_post_language` | the language of the system's locale ("en" without one); "" = none | Settings → Feeds → Post language: the language a new post in the feed view starts with (two-letter code) |
 
+## Matrix ([[Chat]])
+
+| Key | Default | Where |
+|---|---|---|
+| `chat_accounts` | empty | Settings → Matrix: the accounts that are signed in (Sign in, Sign out, Forget locally, Sign in again; Add demo account and Remove for the made-up one). Under each account: whether the device is verified, the key backup, **Verify this device…**, **Enter recovery key…** and **Your devices** (nothing of it is saved in the settings file: the recovery key is never stored, the SDK keeps what it needs in the account's encrypted store). The list holds the account's id, user ID and server only: the session (tokens, the passphrase of the encrypted local store) is in the system keyring, the store in Shale's data folder |
+| `chat_accounts[].demo` | off | set by Add demo account: a made-up account that talks to no server |
+| `chat_accounts[].archive_consent` | none | Settings → Matrix → Saving chats into the vault: when you typed the consent to store that account's decrypted chats as plain notes; without it nothing is saved or archived. Withdraw consent removes it (and stops the automatic archive) |
+| `chat_accounts[].auto_archive` | empty | the rooms archived automatically (`room`, and `since`, the time the archive starts from); set from a room's ⋯ menu, Stop in Settings → Matrix |
+| `chat_archive_folder` | `Chat` | Settings → Matrix → Folder for saved chats: the folder of the vault below which each account and room gets a folder; a room's folder has a folder per month with one note per day (`<room> YYYY-MM-DD.md`) |
+| `chat_archive_attachments` | on | Settings → Matrix → Also save attachments of automatically archived rooms: the pictures and files of those rooms go into `z_media/` in the background (needs the consent of the account) |
+| `chat_hold_hours` | `24` | Settings → Matrix → Deleted messages → Keep chat notes out of the history for … hours: a note of a chat, and the files it links in `z_media/`, are not committed by the file history or by a git sync until they were unchanged for this long, so a message that is deleted meanwhile never reaches a history (0: off) |
+| `chat_purge_synced` | off | Settings → Matrix → Deleted messages → Also purge deleted chat messages from the synced history (rewrites history and force-pushes): turned on by typing `I agree to rewrite the synced history`; each run is asked first and pushed with a lease; other devices follow when they sync; what a purge cannot reach is listed there and in [[Chat]] |
+| `chat_archive_max_file_mb` | `250` | Settings → Matrix → Largest file saved by itself (megabytes): a larger file, or one of unknown size, is not saved by the automatic archive; save it by hand from its message |
+
 ## Search ([[Search and pickers]])
 
 ![[settings-search.png]]
@@ -233,9 +247,10 @@ system keyring, never in this file):
 | `search.prefix_notes` | `f` (one letter: `f:banana` looks in notes only) | Settings → Search, "Prefixes", Notes |
 | `search.prefix_mail` | `m` (one letter: `m:banana` looks in mail only) | Settings → Search, "Prefixes", Mail |
 | `search.prefix_posts` | `s` (one letter: `s:banana` looks in posts only) | Settings → Search, "Prefixes", Posts |
+| `search.prefix_chat` | `c` (one letter: `c:banana` looks in the loaded chat messages only) | Settings → Search, "Prefixes", Chat |
 | `search.hit_display` | `follow` (`follow`, `raw` or `rendered`: how the lines of notes that a search found are drawn; `follow` is rendered while the Markdown preview is on or the open note is in the reading view, raw otherwise; any other word reads as `follow`) | Settings → Search, "Hits of notes" |
 | `search.advanced` | `false` (`true` shows the query as text instead of rows in the gear filter form of the search; set by the **Advanced** switch of the form, the same in the sidebar, the picker and the boards; a query that does not fit the rows is shown as text whatever this says) | the **Advanced** switch of the filter form (gear next to the search box) |
-| `search.sources` | `["notes", "mail", "posts"]` (the sources a query without a prefix looks in and lists; an empty or unknown list means all three) | Settings → Search, "Sources", and Shift+click on a source button above the results |
+| `search.sources` | `["notes", "mail", "posts", "chat"]` (the sources a query without a prefix looks in and lists; an empty or unknown list means all four) | Settings → Search, "Sources", and Shift+click on a source button above the results |
 
 The three letters must differ, and no combination of them may spell a field of the mail or post search (`to`, `in`, …); letters Shale
 cannot use are shown with the reason in Settings → Search, and read as `f`, `m`, `s` when they are in the file.
@@ -315,6 +330,9 @@ Settings → Notifications is the table `[notifications]` in the settings file: 
 | `notifications.mail` | the group of the two keys below | Settings → Notifications, "New mail" |
 | `notifications.mail.enabled` | `true` | Settings → Notifications, the box of "New mail" |
 | `notifications.mail.min_minutes` | `15` (0 to 1440) | Settings → Notifications, "at most every N minutes" |
+| `notifications.chat` | the group of the two keys below | Settings → Notifications, "Chat messages" |
+| `notifications.chat.enabled` | `true` | Settings → Notifications, the box of "Chat messages" |
+| `notifications.chat.min_minutes` | `5` (0 to 1440) | Settings → Notifications, "at most every N minutes" |
 | `notifications.system` | `background` (`off`; `background` = only while Shale's window does not have the focus; `always`) | Settings → Notifications → System notifications |
 | `notifications.sounds.tasks` | the group of the three keys below | Settings → Notifications → Sounds, "Tasks due" |
 | `notifications.sounds.tasks.sound` | `none` (`none`, `chime` or `file`) | the list of "Tasks due" |
@@ -332,6 +350,10 @@ Settings → Notifications is the table `[notifications]` in the settings file: 
 | `notifications.sounds.mail.sound` | `none` (`none`, `chime` or `file`) | the list of "New mail" |
 | `notifications.sounds.mail.sound_file` | none (the audio file of `file`; without it the chime plays) | Browse… of "New mail" |
 | `notifications.sounds.mail.volume` | `0.6` (0.0 to 1.0) | the slider of "New mail" |
+| `notifications.sounds.chat` | the group of the three keys below | Settings → Notifications → Sounds, "Chat messages" |
+| `notifications.sounds.chat.sound` | `none` (`none`, `chime` or `file`) | the list of "Chat messages" |
+| `notifications.sounds.chat.sound_file` | none (the audio file of `file`; without it the chime plays) | Browse… of "Chat messages" |
+| `notifications.sounds.chat.volume` | `0.6` (0.0 to 1.0) | the slider of "Chat messages" |
 | `notifications.dnd` | the group of the five keys below | Settings → Notifications → Do not disturb |
 | `notifications.dnd.manual` | `false` | the box "Do not disturb now", the box in the bell's list, Ctrl+Shift+A |
 | `notifications.dnd.schedule` | `false` | the box "Do not disturb every day from" |
@@ -394,6 +416,8 @@ Settings → Help also has three buttons that keep nothing in the settings: **Op
 | `caches.broken_days` | forever (damaged mail index copies) | same |
 | `caches.debug_log_mb` | 10 | same |
 | `caches.undo_days` | 30 (undo steps of notes, days) | same |
+
+The Matrix media cache of each account (Data usage…, with Matrix support) has no setting in the file: the Matrix client keeps at most 1 GB, no file above 64 MB and nothing not looked at for 30 days (CHAT-423); **Clear** on its row empties it.
 
 # Properties of a note
 
@@ -471,7 +495,7 @@ Kept by Shale as you work, so a vault opens as you left it ([[Tabs]], [[Import]]
 | Key | Default | Meaning |
 |---|---|---|
 | `version` | 2 | format version |
-| `tabs` | empty | the open tabs in order; each has `tabs[].file` (a note or drawing, relative to the vault) or `tabs[].feed` (a Feeds tab) and `tabs[].pinned`; a note tab also has `tabs[].cursor` (the selection as two character positions, the moving end first), `tabs[].scroll` (the scroll offset in points) and `tabs[].reading` (true in the reading view), all left out when not set; a tab of a view without a file has `tabs[].view` instead (`mail`, `calendar`, `tasks`, `graph`, `boards` or `settings_file`) and, where there is something to keep, `tabs[].mail` (account, folder and the `uid` of the open message), `tabs[].calendar` (`mode` and `day`), `tabs[].tasks` (`query`, `show_done`, `only_due`) `tabs[].graph` (`hide_missing`, `hide_orphans`), the last two only when they are not the default, or `tabs[].board` (the board note the Boards view showed, relative to the vault) |
+| `tabs` | empty | the open tabs in order; each has `tabs[].file` (a note or drawing, relative to the vault) or `tabs[].feed` (a Feeds tab) or `tabs[].chat` (a Chat tab: its `account` and `room`) and `tabs[].pinned`; a note tab also has `tabs[].cursor` (the selection as two character positions, the moving end first), `tabs[].scroll` (the scroll offset in points) and `tabs[].reading` (true in the reading view), all left out when not set; a tab of a view without a file has `tabs[].view` instead (`mail`, `calendar`, `tasks`, `graph`, `boards` or `settings_file`) and, where there is something to keep, `tabs[].mail` (account, folder and the `uid` of the open message), `tabs[].calendar` (`mode` and `day`), `tabs[].tasks` (`query`, `show_done`, `only_due`) `tabs[].graph` (`hide_missing`, `hide_orphans`), the last two only when they are not the default, or `tabs[].board` (the board note the Boards view showed, relative to the vault) |
 | `panes` | empty | the panes side by side, left to right ([[Tabs]]); each has `panes[].tabs` (as `tabs`), `panes[].active` (the open tab, an index into its tabs) and `panes[].weight` (its share of the width, 1); a file without `panes` loads as one pane made of `tabs`. `tabs` is also written as the tabs of the first pane |
 | `focused_pane` | 0 | the index of the pane that had the focus |
 | `highlight_colour`, `font_colour` | not written until a colour is picked (neon yellow `#FFFF00`, red `#E53E3E`) | the current colour of the highlight and font colour buttons of the toolbar as `#RRGGBB` ([[Editor]]); an unreadable value gives the default |

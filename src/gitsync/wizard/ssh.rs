@@ -82,9 +82,9 @@ pub fn generate(git: &Git, home: &Path, host: &str, computer: &str) -> Result<Ke
     read_public(&path).ok_or_else(|| "ssh-keygen made no public key".into())
 }
 
-/// The `ssh` command git runs (`core.sshCommand`, SYNC-056, SYNC-085): the chosen key only and no
+/// The `ssh` command git runs (`core.sshCommand`, SYNC-056, SYNC-086): the chosen key only and no
 /// questions asked. A host that is not in `known_hosts` and a changed key are refused, never trusted
-/// by itself (no `accept-new`); `known_hosts` names the file to check (the one SYNC-084 writes to).
+/// by itself (no `accept-new`); `known_hosts` names the file to check (the one SYNC-085 writes to).
 /// None when a path cannot be quoted safely.
 pub fn ssh_command(key: Option<&Path>, known_hosts: Option<&Path>) -> Option<String> {
     let quotable = |p: &Path| {

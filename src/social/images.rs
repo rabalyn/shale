@@ -33,7 +33,7 @@ pub fn fnv(s: &str) -> u64 {
 }
 
 /// The picture type by its first bytes (the file name extension decides how it is opened).
-fn sniff(data: &[u8]) -> Option<&'static str> {
+pub(crate) fn sniff(data: &[u8]) -> Option<&'static str> {
     if data.starts_with(b"\x89PNG") {
         Some("png")
     } else if data.starts_with(&[0xFF, 0xD8]) {

@@ -35,7 +35,7 @@ pub struct Server {
     pub scheme: String,
     /// `host` or `host:port`, lower case.
     pub host: String,
-    /// The port of the SSH address the person typed (`ssh://git@host:2222/…`); none: 22 (SYNC-084).
+    /// The port of the SSH address the person typed (`ssh://git@host:2222/…`); none: 22 (SYNC-085).
     pub ssh_port: Option<u16>,
 }
 

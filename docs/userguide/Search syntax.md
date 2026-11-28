@@ -1,7 +1,7 @@
 Back to [[Start here]]. The windows and keys are in [[Search and pickers]], mail in [[Mail]],
 posts in [[Feeds]].
 
-Shale has one search for **notes, mail and posts**, and the three do not read what you type in
+Shale has one search for **notes, mail, posts and chat messages**, and they do not read what you type in
 the same way. Notes look for your text as you typed it; mail and posts look for all your words,
 in any order. This note says exactly what each one understands. On top of that, notes understand a
 small **query language** (operators, parentheses and fields such as `#tag` and `status:doing`),
@@ -160,13 +160,50 @@ and `-` as plain text. The search always looks at all your accounts.
 The fields are **`from:`**, **`text:`** (or **`body:`**), **`in:`** (or **`context:`**),
 **`link:`** and **`date:`**.
 
-# Fields belong to mail and posts
+# Chat
+
+The chat messages the window has loaded ([[Chat]]: the rooms you opened, as far as you scrolled back)
+are searched in memory; there is no index of them on disk. All your words must be in the message
+or in its sender's name, in any order, ignoring case and accents; a `"phrase"` is one word. A deleted
+message, one that could not be decrypted and a line such as "Ben joined" are not searched; an edited
+message is found by its latest text. Messages that were saved into the vault are notes, and notes
+find them.
+
+| Type | Finds |
+|---|---|
+| `release plan` | messages with both words |
+| `from:ben` | messages by a sender whose name or Matrix id contains "ben" |
+| `in:dev release` | messages of rooms whose name contains "dev" |
+| `c:"plan b"` | with the prefix `c:`, only chat, only that phrase |
+
+The hit shows the start of the message and under it the sender, the room and how long ago. A click
+opens the room scrolled to the message, which is marked for a moment (a reply opens its thread; a message further
+back is loaded first). The fields are **`from:`** and **`in:`**.
+
+## One room, with its saved notes
+
+The **⋯** menu of a room has **Search this room's history** (**Ctrl+F** while a room is shown). It looks
+through the messages this window has loaded **and** through the notes your automatic archive and your saves
+made of this room (found by the `room-id` and `account` of their front matter), newest first. `from:` and
+words work as above; `in:` means nothing there, you are in the room already. A click on a loaded message opens
+the room scrolled to it; a click on a message of a note opens the note on that message.
+
+## One room's notes in the search of everything
+
+In the search of everything `in:` also limits **notes**: `in:dev banana` lists the lines with "banana" in the
+chat notes whose room name contains "dev" (case and accents ignored) or whose `room-id` is "dev", and the Chat
+source of the same query lists the loaded messages of rooms with "dev" in their name. The front matter fields
+work as for any note: `room:Development` (the exact name), `room-id:"!abc:example.org"` (exactly one room,
+also when two rooms have the same name), `account:"@ada:example.org"`, `type:chat-archive`. Mail has no `in:` and is
+skipped with a notice; posts read it as their own `in:` (the context).
+
+# Fields belong to mail, posts and chat
 
 One query goes to all sources, so a field word is read differently by each:
 
-- `from:ann` in mail and posts limits "ann" to the sender or the author. In notes it is a property
+- `from:ann` in mail, posts and chat limits "ann" to the sender or the author. In notes it is a property
   (the front matter `from: ann`).
-- `from:` and `body:` exist in mail and posts, `to:`, `cc:` and `subject:` only in mail, `text:`,
+- `from:` exists in mail, posts and chat, `body:` in mail and posts, `in:` in chat (the room), in the notes of a chat archive (the room, see above) and in posts (the context), `to:`, `cc:` and `subject:` only in mail, `text:`,
   `in:`, `context:`, `link:` and `date:` only in posts. A field word of the other kind is plain
   text there: in posts `subject:budget` is a field posts do not have, so the search skips the posts and
   says so ("Posts: `subject:` not supported").
@@ -179,12 +216,12 @@ search and count all of them, and neither changes what you typed.
 
 | What | How it works |
 |---|---|
-| Prefix `f:` `m:` `s:` | at the very start of the query: `f:` notes, `m:` mail, `s:` posts. A space after the colon is allowed (`f: banana`). It wins over the buttons and applies to this query only. |
+| Prefix `f:` `m:` `s:` `c:` | at the very start of the query: `f:` notes, `m:` mail, `s:` posts, `c:` chat. A space after the colon is allowed (`f: banana`). It wins over the buttons and applies to this query only. |
 | Combined | letters in any order, each once: `fm:banana` is notes and mail, `ms:` is mail and posts. |
 | Not a prefix | a word before the colon with other letters (`from:ann`), a prefix that is not at the start (`a f:x`), a letter twice (`ff:x`). It stays text. |
-| Count buttons | **Notes 12 · Mail 20+ · Posts 4** under the field. A **click** lists only that source; a click on the same button again goes back; a click on another one looks at that one instead. The count is `20+` (sidebar `200+`) when there are more. The Mail button shows only while your mail is open. |
+| Count buttons | **Notes 12 · Mail 20+ · Posts 4 · Chat 3** under the field. A **click** lists only that source; a click on the same button again goes back; a click on another one looks at that one instead. The count is `20+` (sidebar `200+`) when there are more. The Mail button shows only while your mail is open, the Chat button only with a chat account. |
 | Shift+click | adds a source to or removes it from the **default selection** (what is listed when you clicked nothing and typed no prefix). The last one cannot be switched off. |
-| Tab / Shift+Tab | list only the next / previous source: Notes, Mail, Posts, then the default selection. They do nothing while the query has a prefix. |
+| Tab / Shift+Tab | list only the next / previous source: Notes, Mail, Posts, Chat, then the default selection. They do nothing while the query has a prefix. |
 
 The default selection is saved and the same in the sidebar and in the picker; a click on one
 button (a "solo") is not saved. The three letters can be changed in **Settings → Search**: one

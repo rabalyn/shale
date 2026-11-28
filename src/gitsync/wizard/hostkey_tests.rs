@@ -1,8 +1,8 @@
-//! The first connection to an SSH server (SYNC-084, SYNC-085): the scan, the fingerprints, the
+//! The first connection to an SSH server (SYNC-085, SYNC-086): the scan, the fingerprints, the
 //! `known_hosts` file, and the connection that asks first. The scanner is a pretend `ssh-keyscan`
 //! that answers with the key of a pair made here (`ui_tests::FakeScan`); `ssh-keygen` is the real
 //! one (it is part of OpenSSH, which the sync needs). The real ssh against a real server is the
-//! Forgejo test of SYNC-085 (`forgejo_env_tests.rs`).
+//! Forgejo test of SYNC-086 (`forgejo_env_tests.rs`).
 
 use super::hostkey::{self, Host};
 use super::test_sync::Problem;
@@ -19,9 +19,9 @@ fn git_with_scanner(dir: &Path) -> (Git, FakeScan) {
     (git, scan)
 }
 
-// spec: SYNC-084
+// spec: SYNC-085
 #[test]
-fn sync_084_a_new_host_is_scanned_shown_by_fingerprint_and_written_only_after_the_yes() {
+fn sync_085_a_new_host_is_scanned_shown_by_fingerprint_and_written_only_after_the_yes() {
     let dir = test_dir::TestDir::new("hostkey-scan");
     let (git, scan) = git_with_scanner(&dir);
     let host = Host { name: "127.0.0.1".into(), port: Some(2222) };
@@ -52,9 +52,9 @@ fn sync_084_a_new_host_is_scanned_shown_by_fingerprint_and_written_only_after_th
     assert_eq!(std::fs::read_to_string(&known_hosts).unwrap().lines().count(), 1);
 }
 
-// spec: SYNC-084
+// spec: SYNC-085
 #[test]
-fn sync_084_trusting_keeps_the_other_lines_of_known_hosts_as_they_are() {
+fn sync_085_trusting_keeps_the_other_lines_of_known_hosts_as_they_are() {
     let dir = test_dir::TestDir::new("hostkey-keep");
     let (git, scan) = git_with_scanner(&dir);
     let known_hosts = dir.join("home/.ssh/known_hosts");
@@ -69,9 +69,9 @@ fn sync_084_trusting_keeps_the_other_lines_of_known_hosts_as_they_are() {
     assert!(hostkey::is_known(&git, &known_hosts, &host));
 }
 
-// spec: SYNC-084
+// spec: SYNC-085
 #[test]
-fn sync_084_a_scan_of_a_host_that_is_not_there_says_so() {
+fn sync_085_a_scan_of_a_host_that_is_not_there_says_so() {
     let dir = test_dir::TestDir::new("hostkey-none");
     let mut git = ui_git(&dir);
     // a scanner that finds nothing prints nothing and ends well, as the real one does for a closed port
@@ -82,9 +82,9 @@ fn sync_084_a_scan_of_a_host_that_is_not_there_says_so() {
     assert!(e.contains("could not read the SSH key of nobody (port 2222)") && e.contains("did not answer"), "{e}");
 }
 
-// spec: SYNC-084
+// spec: SYNC-085
 #[test]
-fn sync_084_connecting_asks_first_for_a_new_host_and_goes_on_after_the_yes() {
+fn sync_085_connecting_asks_first_for_a_new_host_and_goes_on_after_the_yes() {
     let dir = test_dir::TestDir::new("hostkey-connect");
     let (git, scan) = git_with_scanner(&dir);
     let closed = closed_port();

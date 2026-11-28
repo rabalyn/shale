@@ -108,7 +108,7 @@ pub enum Msg {
     /// What the server's repository holds, and whether the vault has notes.
     /// What the server holds, whether the vault has notes, and whether a local history moved in (SYNC-072).
     Inspected(Remote, bool, bool),
-    /// A new SSH server: its keys are shown and the person is asked before anything connects (SYNC-084).
+    /// A new SSH server: its keys are shown and the person is asked before anything connects (SYNC-085).
     TrustHost(HostAsk),
 }
 
@@ -133,7 +133,7 @@ pub struct Wizard {
     pub kind: Kind,
     pub address: String,
     pub server: Option<Server>,
-    /// The SSH port of the server, as typed in the sign-in step (SYNC-084): 22, or the port of a typed SSH address.
+    /// The SSH port of the server, as typed in the sign-in step (SYNC-085): 22, or the port of a typed SSH address.
     pub ssh_port: String,
     /// A repository named by the pasted address, or picked.
     pub repo_named: Option<(String, String)>,
@@ -155,7 +155,7 @@ pub struct Wizard {
     /// The versions kept on this computer moved into the vault's `.git` when it was connected (SYNC-075).
     pub history_moved: bool,
     pub test: Test,
-    /// A new SSH server waits for the person's yes or no (SYNC-084).
+    /// A new SSH server waits for the person's yes or no (SYNC-085).
     pub host_ask: Option<HostAsk>,
     /// What the last step said went wrong (or right), in words.
     pub message: Option<(String, bool)>,
@@ -400,7 +400,7 @@ pub fn sign_in(server: &Server, user_hint: &str, token: &Secret, cancel: &busy::
     Ok(SignedIn { login, repos })
 }
 
-/// How ssh is used for a connection (SYNC-056, SYNC-084, SYNC-085).
+/// How ssh is used for a connection (SYNC-056, SYNC-085, SYNC-086).
 #[derive(Clone, Copy, Default)]
 pub struct Ssh<'a> {
     /// The key Shale made, when there is one: git runs ssh with it only.
@@ -411,7 +411,7 @@ pub struct Ssh<'a> {
     pub trusted: Option<&'a [HostKey]>,
 }
 
-/// Connect the vault to `url`, asking first when it is a new SSH server (SYNC-084): a host that is
+/// Connect the vault to `url`, asking first when it is a new SSH server (SYNC-085): a host that is
 /// not in `known_hosts` is scanned and handed back as [`Msg::TrustHost`] before anything is set up;
 /// with `ssh.trusted` (the keys the person confirmed) they are written to `known_hosts` first. Then
 /// [`connect_and_inspect`].

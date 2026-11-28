@@ -2,7 +2,7 @@
 
 - **Status**: Accepted and implemented in #469; its open points are decided (2026-11-26, #563)
 - **Date**: 2026-11-21
-- **Specs**: SYNC-047…SYNC-066, SYNC-084…SYNC-086, NET-017 ([`docs/spec/vault-and-files.md`](../spec/vault-and-files.md))
+- **Specs**: SYNC-047…SYNC-066, SYNC-085…SYNC-087, NET-017 ([`docs/spec/vault-and-files.md`](../spec/vault-and-files.md))
 - **Issues**: #469 (this), #467 (umbrella), #480 (the provider sign-in flows, open), #485 (local history into `.git`, done)
 - **Builds on**: [ADR-0008](0008-git-sync.md) (git sync), [ADR-0027](0027-managed-git.md) (the selected git), [ADR-0028](0028-file-history.md) (file history), `docs/storage-on-shares.md` (the lists the detection uses)
 
@@ -48,7 +48,7 @@ store safely, and a warning when the vault is on a network share or in a cloud-s
    argument list, no shell) in a private folder `~/.ssh/shale_<host>` that never overwrites a file. The
    wizard shows the public key with a Copy button and the provider's "add key" page. A key without a
    passphrase is the price of a sync nobody has to unlock; the person may use their own key with one and
-   the agent. **A new host is asked about first** (decided 2026-11-26, #563, SYNC-084, SYNC-085): before the
+   the agent. **A new host is asked about first** (decided 2026-11-26, #563, SYNC-085, SYNC-086): before the
    first connection the wizard fetches the host's keys with `ssh-keyscan`, shows their fingerprints and
    connects only after the person confirmed them; the confirmed keys are written to `known_hosts`. The ssh
    of the wizard runs with `BatchMode=yes` and never with `accept-new`, so an unconfirmed or a changed key is refused.
@@ -79,8 +79,8 @@ Nothing is open any more:
   is its own issue, not a point of this record.
 - **A new SSH host on first use: ask first** (owner, 2026-11-26). Shale shows the host key fingerprint
   and the person confirms it before the first connection; no `accept-new`; a changed key is refused
-  with a clear message (SYNC-084, SYNC-085). If the ssh-agent asks for a confirmation, Shale does not
-  hide it (SYNC-086).
+  with a clear message (SYNC-085, SYNC-086). If the ssh-agent asks for a confirmation, Shale does not
+  hide it (SYNC-087).
 - **Keys with a passphrase** (decided by the owner on 2026-11-24, #635, #563, SYNC-077): Shale has no passphrase
   field and never asks for or stores an SSH passphrase (the stance of MAIL-171 for GnuPG). A key of the person's
   own with a passphrase works through their ssh-agent (`SSH_AUTH_SOCK` is passed on to git and ssh); a key that the

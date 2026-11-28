@@ -11,6 +11,7 @@
 #   sh scripts/cross-check.sh --wine           also the Windows tests under Wine
 #   sh scripts/cross-check.sh --wine windows   Windows clippy and tests
 #
+# `--wine` runs the Windows tests as a dev build has them, without the Matrix client.
 # Needs: the rustup targets x86_64-pc-windows-gnu and aarch64-apple-darwin; mingw-w64-gcc for
 # Windows; zig for macOS; wine for --wine. Wine runs in its own prefix, SHALE_WINEPREFIX
 # (default ~/.cache/shale-wine). Tests that fail only under Wine are skipped by name from
@@ -27,7 +28,7 @@ for a in "$@"; do
     --wine) wine=1 ;;
     windows) windows=1 ;;
     macos) macos=1 ;;
-    -h | --help) sed -n '2,14p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
+    -h | --help) sed -n "2,15p" "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
     *) echo "Unknown argument \"$a\" (see: sh scripts/cross-check.sh --help)." >&2; exit 2 ;;
   esac
 done
@@ -75,12 +76,17 @@ step() {
   fi
 }
 
+# Each target twice: as a dev build is and with the Matrix client (CHAT-008, ADR-0045), whose aws-lc-sys
+# compiles C for the target (mingw-w64-gcc on Windows, `zig cc` on macOS).
 if [ "$windows" = 1 ]; then
   step "Windows clippy" cargo clippy --all-targets --locked --target x86_64-pc-windows-gnu -- -D warnings
+  step "Windows clippy (matrix)" cargo clippy --all-targets --locked --features matrix --target x86_64-pc-windows-gnu -- -D warnings
 fi
 if [ "$macos" = 1 ]; then
   step "macOS clippy" env CC_aarch64_apple_darwin="$here/scripts/zig-cc-macos" AR_aarch64_apple_darwin="zig ar" \
     cargo clippy --all-targets --locked --target aarch64-apple-darwin -- -D warnings
+  step "macOS clippy (matrix)" env CC_aarch64_apple_darwin="$here/scripts/zig-cc-macos" AR_aarch64_apple_darwin="zig ar" \
+    cargo clippy --all-targets --locked --features matrix --target aarch64-apple-darwin -- -D warnings
 fi
 
 if [ "$wine" = 1 ] && [ "$windows" = 1 ]; then

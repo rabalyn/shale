@@ -261,9 +261,9 @@ fn sync_077_git_passes_the_agent_socket_on_to_ssh_and_ssh_never_asks() {
     assert!(cmd.contains("BatchMode=yes") && !cmd.contains("passphrase"), "{cmd}");
 }
 
-// spec: SYNC-086
+// spec: SYNC-087
 #[test]
-fn sync_086_the_environment_of_the_agent_s_questions_reaches_ssh_unchanged() {
+fn sync_087_the_environment_of_the_agent_s_questions_reaches_ssh_unchanged() {
     let d = unique("askpass");
     let out = d.join("seen.txt");
     let fake = d.join("fake-ssh.sh");

@@ -1,4 +1,4 @@
-//! The first connection to an SSH server (SYNC-084, SYNC-085, ADR-0029 decision 5): Shale asks
+//! The first connection to an SSH server (SYNC-085, SYNC-086, ADR-0029 decision 5): Shale asks
 //! first. It reads the host's public keys with `ssh-keyscan`, shows their fingerprints, and writes
 //! them to the person's `known_hosts` only after the person said yes. Every ssh of the wizard then
 //! checks strictly against that file, so a host that was not confirmed and a changed key are

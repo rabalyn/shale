@@ -1,0 +1,148 @@
+//! Seeds the Matrix test stack (rabalyn/shale#757, epic #764). Subcommands: `seed [--force]`,
+//! `seed-notify`, `status`, `verify-responder`, `check-restore`, `scratch-room`, `scratch-send`, `scratch-edit`,
+//! `scratch-redact` (a room of bob's own for tests that change messages, rabalyn/shale#827); gaia-ansible runs it
+//! (`playbooks/matrix-test-seed.yml`).
+// matrix-sdk's futures nest deep enough for `tokio::spawn`'s Send check
+#![recursion_limit = "256"]
+
+mod client;
+mod envfile;
+mod manifest;
+mod mas;
+mod notify;
+mod scratch;
+mod seed;
+mod testfiles;
+mod verify;
+
+use std::path::PathBuf;
+use std::time::Duration;
+
+use anyhow::{Context, Result};
+use clap::{Parser, Subcommand};
+
+use client::Dirs;
+
+#[derive(Parser)]
+#[command(about = "Seeds the Matrix test stack with users, encrypted rooms, history and a key backup")]
+struct Cli {
+    /// The test-values file written by gaia-ansible
+    #[arg(long, global = true, env = "SHALE_MATRIX_TEST_ENV_FILE")]
+    env_file: Option<PathBuf>,
+    /// Where the recovery key, the manifest and the seed env file go (default ~/.config/shale-test)
+    #[arg(long, global = true)]
+    config_dir: Option<PathBuf>,
+    /// Per-user stores and sessions (default ~/.cache/shale-test/matrix-seed)
+    #[arg(long, global = true)]
+    state_dir: Option<PathBuf>,
+    #[command(subcommand)]
+    command: Command,
+}
+
+#[derive(Subcommand)]
+enum Command {
+    /// Create users, rooms and history (idempotent; `--force` starts over after a stack reset)
+    Seed {
+        #[arg(long)]
+        force: bool,
+    },
+    /// Add what is missing of the notification-settings rooms (a muted one and a mentions-only one, with alice's
+    /// push rules) to a seeded stack, without a reset (`seed` includes them)
+    SeedNotify,
+    /// Print what is seeded (room ids and names, no secrets)
+    Status,
+    /// Log in as the user's seeding device, accept a SAS verification from another device of the
+    /// user and confirm the emoji without comparing (test-only), then exit
+    VerifyResponder {
+        #[arg(long, default_value = "alice")]
+        user: String,
+        #[arg(long, default_value_t = 600)]
+        timeout_secs: u64,
+        /// `start`: start the comparison once ready; `accept-only`: announce Element X's methods and wait for the
+        /// other side to start it
+        #[arg(long, value_enum, default_value = "start")]
+        mode: verify::Mode,
+    },
+    /// Test helper: a fresh device of the user requests verification from its other devices
+    /// (against a running `verify-responder`) and runs the SAS flow
+    VerifyRequest {
+        #[arg(long, default_value = "alice")]
+        user: String,
+        /// `start`: start the comparison once the other device accepted; `accept-only`: wait for it to start
+        #[arg(long, value_enum, default_value = "start")]
+        mode: verify::Mode,
+        /// seconds to wait after signing in before asking, so that the other devices know this one
+        #[arg(long, default_value_t = 0)]
+        delay_secs: u64,
+    },
+    /// A fresh device restores from the key backup with the recovery key and decrypts the history
+    CheckRestore {
+        #[arg(long, default_value = "alice")]
+        user: String,
+    },
+    /// Bob makes an encrypted room of his own and invites alice (printed as `room: …`), for tests that change messages
+    ScratchRoom,
+    /// Bob sends a text message to a scratch room (printed as `event: …`)
+    ScratchSend {
+        #[arg(long)]
+        room: String,
+        #[arg(long)]
+        text: String,
+    },
+    /// Bob replaces the text of one of his messages in a scratch room
+    ScratchEdit {
+        #[arg(long)]
+        room: String,
+        #[arg(long)]
+        event: String,
+        #[arg(long)]
+        text: String,
+    },
+    /// Bob deletes one of his messages in a scratch room
+    ScratchRedact {
+        #[arg(long)]
+        room: String,
+        #[arg(long)]
+        event: String,
+    },
+}
+
+fn home() -> Result<PathBuf> {
+    Ok(PathBuf::from(std::env::var_os("HOME").context("HOME is not set")?))
+}
+
+fn status(dirs: &Dirs) -> Result<()> {
+    let manifest = manifest::Manifest::read(&dirs.manifest()).context("not seeded (no manifest)")?;
+    println!("homeserver {} ({}), seeded at unix time {}", manifest.homeserver, manifest.server_name, manifest.seeded_at_unix);
+    for (name, user) in &manifest.users {
+        println!("user {name}: {} device {}", user.user_id, user.device_id);
+    }
+    for (key, room) in &manifest.rooms {
+        println!("room {key:<14} {} {:<22} {} events", room.room_id, room.name.as_deref().unwrap_or("(direct chat)"), room.events.len());
+    }
+    println!("recovery key file {}: {}", dirs.recovery_key("alice").display(), if dirs.recovery_key("alice").exists() { "present" } else { "MISSING" });
+    for note in &manifest.notes {
+        println!("note: {note}");
+    }
+    Ok(())
+}
+
+#[tokio::main]
+async fn main() -> Result<()> {
+    let cli = Cli::parse();
+    let home = home()?;
+    let dirs = Dirs { config: cli.config_dir.unwrap_or_else(|| home.join(".config/shale-test")), state: cli.state_dir.unwrap_or_else(|| home.join(".cache/shale-test/matrix-seed")) };
+    let env_file = cli.env_file.unwrap_or_else(|| dirs.config.join("matrix-env.env"));
+    match cli.command {
+        Command::Status => status(&dirs),
+        Command::SeedNotify => notify::seed_notify(&envfile::Env::load(&env_file)?, &dirs).await,
+        Command::Seed { force } => seed::seed(&envfile::Env::load(&env_file)?, &dirs, force).await,
+        Command::VerifyResponder { user, timeout_secs, mode } => verify::responder(&envfile::Env::load(&env_file)?, &dirs, &user, Duration::from_secs(timeout_secs), mode).await,
+        Command::VerifyRequest { user, mode, delay_secs } => verify::request(&envfile::Env::load(&env_file)?, &dirs, &user, mode, Duration::from_secs(delay_secs)).await,
+        Command::CheckRestore { user } => verify::check_restore(&envfile::Env::load(&env_file)?, &dirs, &user).await,
+        Command::ScratchRoom => scratch::make_room(&envfile::Env::load(&env_file)?, &dirs).await,
+        Command::ScratchSend { room, text } => scratch::send(&envfile::Env::load(&env_file)?, &dirs, &room, &text).await,
+        Command::ScratchEdit { room, event, text } => scratch::edit(&envfile::Env::load(&env_file)?, &dirs, &room, &event, &text).await,
+        Command::ScratchRedact { room, event } => scratch::redact(&envfile::Env::load(&env_file)?, &dirs, &room, &event).await,
+    }
+}

@@ -39,6 +39,7 @@ pub enum Icon {
     Import,
     Mail,
     Social,
+    Chat,
     Backlinks,
     Outgoing,
     Outline,
@@ -253,6 +254,15 @@ pub fn paint_icon(p: &egui::Painter, r: Rect, icon: Icon, c: Color32) {
             let b = Rect::from_center_size(cx, Vec2::new(w * 0.72, w * 0.52));
             p.rect_stroke(b, CornerRadius::same(2), s, StrokeKind::Middle);
             p.add(Shape::line(vec![b.left_top(), cx + Vec2::new(0.0, w * 0.06), b.right_top()], s));
+        }
+        Icon::Chat => {
+            // a round bubble with three dots and a tail
+            p.circle_stroke(cx - Vec2::new(0.0, w * 0.04), w * 0.36, s);
+            p.line_segment([cx + Vec2::new(-w * 0.2, w * 0.28), cx + Vec2::new(-w * 0.34, w * 0.44)], s);
+            p.line_segment([cx + Vec2::new(-w * 0.34, w * 0.44), cx + Vec2::new(-w * 0.04, w * 0.33)], s);
+            for dx in [-0.17f32, 0.0, 0.17] {
+                p.circle_filled(cx + Vec2::new(w * dx, -w * 0.04), w * 0.04, c);
+            }
         }
         Icon::Social => {
             // a speech bubble with two lines of text
@@ -654,6 +664,7 @@ impl ShaleApp {
             Item::Keymap => self.actions.push(Action::ShowView(View::Keymap)),
             Item::Unlinked => self.actions.push(Action::ShowView(View::Unlinked)),
             Item::Social => self.actions.push(Action::ShowView(View::Social(None))),
+            Item::Chat => self.actions.push(Action::ShowView(View::Chat(None))),
             Item::Import => self.open_import(vec![], vec![], None),
             Item::Drawing => {
                 let f = self.current_folder();
@@ -691,6 +702,7 @@ impl ShaleApp {
             View::Mail => "Mail".into(),
             View::SettingsFile => "Settings file".into(),
             View::Social(f) => self.social_title(f.as_ref()),
+            View::Chat(c) => self.chat_title(c.as_ref()),
             View::Note(p) | View::Drawing(p) | View::Base(p) => self.vault.as_ref().and_then(|v| v.file(p).map(|f| f.title())).unwrap_or_else(|| rel_to_string(p)),
         }
     }
@@ -996,6 +1008,7 @@ impl ShaleApp {
             View::Unlinked => self.unlinked_view(ui),
             View::SettingsFile => self.settings_file_view(ui),
             View::Social(f) => self.social_view(ui, f.clone()),
+            View::Chat(c) => self.chat_view(ui, c.clone()),
             View::Calendar => {
                 let monday = self.cfg.week_starts_monday;
                 let mut act = None;

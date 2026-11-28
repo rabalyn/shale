@@ -18,6 +18,9 @@ pub enum Ask {
     Clear(CacheId),
     /// a retention setting of this cache changed (save the settings, prune later)
     Changed(CacheId),
+    /// empty the media cache of a Matrix account (Shale's id of it, CHAT-426)
+    #[cfg(feature = "matrix")]
+    ClearMatrixMedia(String),
     /// open a vault file (USE-003)
     Open(PathBuf),
     /// show a vault folder in the Files panel
@@ -139,6 +142,11 @@ fn saved_ui(ui: &mut Ui, u: &DataUsage, out: &mut Vec<Ask>) {
                 size_row(ui, l);
             }
         });
+        if let Some(l) = &saved.chat_archive {
+            egui::Grid::new("usage-chat-archive").num_columns(3).show(ui, |ui| {
+                size_row(ui, l).on_hover_text("The notes that saved Matrix chats wrote and the files in the media folder that they link. These are counted in the lines above too; nothing here is counted twice in the vault.");
+            });
+        }
         egui::CollapsingHeader::new(format!("Largest {} files", scan::LARGEST)).id_salt("usage-largest-files").show_pointer(ui, |ui| {
             for (rel, n) in &saved.largest_files {
                 ui.horizontal(|ui| {
@@ -222,12 +230,41 @@ fn cache_ui(ui: &mut Ui, u: &mut DataUsage, r: &mut CacheRetention, now: i64, ou
     }
 }
 
+/// The media cache of each Matrix account (CHAT-426, CHAT-427): its size and Clear. Clear empties that cache only,
+/// never the keys or the sign-in; the store's other parts (room state, the cache of events, the keys) are in the
+/// size of the account's store under Saved.
+#[cfg(feature = "matrix")]
+fn matrix_ui(ui: &mut Ui, u: &DataUsage, out: &mut Vec<Ask>) {
+    let Some(Ok(saved)) = &u.saved else { return };
+    for m in &saved.matrix {
+        let key = DataUsage::matrix_key(&m.account);
+        ui.group(|ui| {
+            ui.set_width(ui.available_width());
+            ui.horizontal(|ui| {
+                ui.label(RichText::new(format!("Matrix media cache of {}", m.user_id)).strong());
+                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                    let b = ui.add_enabled_ui(u.confirm.is_none(), |ui| crate::busy::ui::button(ui, &u.busy, &[&key], egui::Button::new("Clear"))).inner;
+                    if b.clicked() {
+                        out.push(Ask::ClearMatrixMedia(m.account.clone()));
+                    }
+                    crate::busy::ui::status(ui, &u.busy, &key);
+                });
+            });
+            crate::theme::prose(ui, muted(m.dir.join(crate::matrix::usage::MEDIA_FILE).display().to_string()).size(11.0));
+            ui.label(human_bytes(m.media_bytes));
+            crate::theme::prose(ui, muted("Pictures and files that were looked at, kept by the Matrix client within 1 GB and 30 days (CHAT-423). Clearing keeps the account signed in with its keys, rooms and messages; a file is fetched again when it is looked at.").size(12.0));
+        });
+    }
+}
+
 /// The dialog's content; returns what was asked for.
 pub fn show(ui: &mut Ui, u: &mut DataUsage, r: &mut CacheRetention) -> Vec<Ask> {
     let mut out = vec![];
     let now = crate::calendar::time::now();
     saved_ui(ui, u, &mut out);
     cache_ui(ui, u, r, now, &mut out);
+    #[cfg(feature = "matrix")]
+    matrix_ui(ui, u, &mut out);
     out
 }
 

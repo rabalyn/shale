@@ -201,7 +201,7 @@ impl Stack {
     pub(crate) fn ssh_git(&self, key: &Path, sock: &Path) -> Git {
         let mut git = self.git.clone();
         let hosts = self.root.join("known_hosts");
-        // the host is confirmed the way the wizard does (SYNC-084): scanned, then written to the file
+        // the host is confirmed the way the wizard does (SYNC-085): scanned, then written to the file
         let host = super::hostkey::Host { name: "127.0.0.1".into(), port: Some(SSH_PORT) };
         super::hostkey::trust(&hosts, &super::hostkey::scan(&self.git, &host).unwrap()).unwrap();
         let cmd = ssh::ssh_command(Some(key), Some(&hosts)).unwrap();
@@ -307,7 +307,7 @@ fn forgejo_env_ssh_a_key_with_a_passphrase_that_the_agent_does_not_hold_is_told_
     assert_eq!(test_sync::inspect(&git, &v).unwrap(), Remote::Empty);
 }
 
-// spec: SYNC-084, SYNC-085
+// spec: SYNC-085, SYNC-086
 #[test]
 #[ignore = "needs the Forgejo test stack: tests/forgejo-env/forgejo-env.sh up"]
 fn forgejo_env_ssh_a_host_that_was_not_confirmed_and_a_host_with_a_changed_key_are_refused_by_the_real_ssh() {

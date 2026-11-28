@@ -48,6 +48,10 @@ name = "Social"
 features = ["social"]
 
 [[set]]
+name = "Chat"
+features = ["matrix", "chat"]
+
+[[set]]
 name = "Import & export"
 features = ["import", "clip", "docx_export", "pdf", "site_export", "pandoc_limit", "thread", "xml_limits"]
 

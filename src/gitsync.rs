@@ -246,11 +246,13 @@ pub struct Options {
     pub host: String,
     /// Local time stamp for conflict copies, "YYYY-MM-DD HHMM".
     pub stamp: String,
+    /// The holding window of the chat archive (CHAT-443): what it holds is not committed yet.
+    pub holding: Option<holding::Holding>,
 }
 
 impl Options {
     /// The subject with the prefix and suffix, then the trailers (SYNC-006, SYNC-036).
-    fn message(&self, body: &str, reason: history::Reason) -> String {
+    pub(crate) fn message(&self, body: &str, reason: history::Reason) -> String {
         format!("{}{body}{}\n\n{}", self.commit_prefix, self.commit_suffix, history::trailers(reason, &self.host, &[], None))
     }
 }
@@ -365,6 +367,8 @@ pub fn sync(git: &Git, vault: &Path, opts: &Options, tree: &TreeLock) -> Result<
     let inspect = tracing::info_span!("flow.git_sync.inspect", peer = "git").entered();
     let mut branch = ensure_idle(git, vault)?;
     let ident = identity(git, vault)?;
+    // a purge of the synced history that was interrupted is rolled back first (CHAT-448)
+    purge::recover(&history::Repo { git: git.clone(), vault: vault.to_path_buf(), git_dir: None })?;
     drop(inspect);
     let mut report = Report::default();
 
@@ -373,7 +377,11 @@ pub fn sync(git: &Git, vault: &Path, opts: &Options, tree: &TreeLock) -> Result<
 
     // 1. commit everything (SYNC-006)
     let commit_local = tracing::info_span!("flow.git_sync.commit_local", peer = "git").entered();
-    git.ok(vault, args!["add", "-A", "--", ".", ":(exclude,glob)**/.shale-tmp-*", ":(exclude).shale/undo"])?;
+    let held = opts.holding.as_ref().map(|h| holding::held(vault, h)).unwrap_or_default();
+    let mut add: Vec<OsString> = ["add", "-A", "--", ".", ":(exclude,glob)**/.shale-tmp-*", ":(exclude).shale/undo"].iter().map(OsString::from).collect();
+    add.extend(held.iter().map(|p| literal_exclude(p)));
+    let add: Vec<&OsStr> = add.iter().map(OsString::as_os_str).collect();
+    git.ok(vault, &add)?;
     let staged = git.ok(vault, args!["diff", "--cached", "--name-only", "-z"])?;
     report.committed = staged.stdout.split(|b| *b == 0).filter(|s| !s.is_empty()).count();
     if report.committed > 0 {
@@ -387,15 +395,24 @@ pub fn sync(git: &Git, vault: &Path, opts: &Options, tree: &TreeLock) -> Result<
         return Ok(report);
     }
     report.remote = true;
+    let before = rev(git, vault, &format!("refs/remotes/{REMOTE}/{branch}"))?;
     for attempt in 0..3 {
         tracing::info_span!("flow.git_sync.fetch", peer = "remote").in_scope(|| git.ok(vault, args!["fetch", "--quiet", "--no-tags", REMOTE]))?;
         if attempt == 0 {
             branch = align_branch(git, vault, &branch)?;
         }
-        let local = rev(git, vault, "HEAD")?;
         let remote_ref = format!("refs/remotes/{REMOTE}/{branch}");
-        if let Some(theirs) = rev(git, vault, &remote_ref)? {
+        let remote_tip = rev(git, vault, &remote_ref)?;
+        if let Some(theirs) = remote_tip.as_ref().filter(|t| rev(git, vault, "HEAD").ok().flatten().as_ref() != Some(*t)) {
+            // another device rewrote the history to remove deleted chat messages (CHAT-449)
+            let repo = history::Repo { git: git.clone(), vault: vault.to_path_buf(), git_dir: None };
+            tracing::info_span!("flow.git_sync.adopt", peer = "git").in_scope(|| purge::adopt(&repo, opts, tree, before.as_deref(), theirs))?;
+        }
+        let local = rev(git, vault, "HEAD")?;
+        if let Some(theirs) = remote_tip {
             if local.as_deref() != Some(theirs.as_str()) {
+                commit_clashes(git, vault, opts, &ident, &held, local.as_deref(), &theirs)?;
+                let local = rev(git, vault, "HEAD")?;
                 tracing::info_span!("flow.git_sync.integrate", peer = "git").in_scope(|| integrate(git, vault, opts, &ident, Heads { local: local.as_deref(), theirs: &theirs }, tree, &mut report))?;
                 // another machine may have set LFS up (SYNC-019)
                 tracing::info_span!("flow.git_sync.lfs_guard", peer = "git").in_scope(|| lfs::guard(git, vault))?;
@@ -422,6 +439,35 @@ pub fn sync(git: &Git, vault: &Path, opts: &Options, tree: &TreeLock) -> Result<
         }
     }
     Ok(report)
+}
+
+/// A held file (CHAT-443) that the remote changed too is committed now: a merge never overwrites an uncommitted file,
+/// and the file must not be lost or turned into a conflict copy later. Nothing else of the holding window ends.
+fn commit_clashes(git: &Git, vault: &Path, opts: &Options, ident: &[String], held: &[PathBuf], local: Option<&str>, theirs: &str) -> Result<(), String> {
+    if held.is_empty() {
+        return Ok(());
+    }
+    let changed = match local {
+        Some(l) => git.ok(vault, args!["diff", "--name-only", "-z", "--no-renames", l, theirs])?,
+        None => git.ok(vault, args!["ls-tree", "-r", "--name-only", "-z", theirs])?,
+    };
+    let names: Vec<String> = changed.stdout.split(|b| *b == 0).filter(|s| !s.is_empty()).map(|s| String::from_utf8_lossy(s).into_owned()).collect();
+    let clash: Vec<&PathBuf> = held.iter().filter(|p| names.contains(&crate::vault::rel_to_string(p))).collect();
+    if clash.is_empty() {
+        return Ok(());
+    }
+    let mut add: Vec<OsString> = ["add", "-A", "--"].iter().map(OsString::from).collect();
+    add.extend(clash.iter().map(|p| OsString::from(format!(":(literal){}", crate::vault::rel_to_string(p)))));
+    let add: Vec<&OsStr> = add.iter().map(OsString::as_os_str).collect();
+    git.ok(vault, &add)?;
+    let msg = opts.message(&format!("Sync from {}: {} held file(s) the remote changed too", opts.host, clash.len()), history::Reason::Sync);
+    commit(git, vault, ident, &["commit", "--quiet", "-m", &msg])?;
+    Ok(())
+}
+
+/// `:(exclude,literal)path`: the pathspec that leaves one file out of an add.
+pub(crate) fn literal_exclude(rel: &Path) -> OsString {
+    OsString::from(format!(":(exclude,literal){}", crate::vault::rel_to_string(rel)))
 }
 
 /// SYNC-005: never step into someone else's unfinished operation. The current branch's name.
@@ -664,6 +710,7 @@ pub fn host_name() -> String {
 pub mod credentials;
 pub mod detect;
 pub mod history;
+pub mod holding;
 pub mod install;
 pub mod install_ui;
 pub mod known;
@@ -671,6 +718,7 @@ pub mod lfs;
 pub mod managed;
 pub mod movein;
 pub mod moveout;
+pub mod purge;
 pub mod sources;
 pub mod status;
 pub mod wizard;
@@ -715,6 +763,8 @@ pub fn hide_lfs(git: &mut Git) {
 mod credentials_tests;
 #[cfg(test)]
 mod detect_tests;
+#[cfg(test)]
+mod holding_tests;
 #[cfg(all(test, unix))]
 mod install_tests;
 #[cfg(all(test, unix))]
@@ -727,6 +777,8 @@ mod managed_tests;
 mod movein_tests;
 #[cfg(test)]
 mod moveout_tests;
+#[cfg(test)]
+mod purge_tests;
 #[cfg(test)]
 mod sources_tests;
 #[cfg(test)]

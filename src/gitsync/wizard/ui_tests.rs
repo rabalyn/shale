@@ -505,7 +505,7 @@ fn sync_052_a_wrong_token_says_so_and_nothing_is_kept() {
     let _ = seen.join();
 }
 
-/// A pretend `ssh-keyscan` on the `PATH` of a `Git` (SYNC-084): it answers like the real one, with
+/// A pretend `ssh-keyscan` on the `PATH` of a `Git` (SYNC-085): it answers like the real one, with
 /// the public key of a key pair made here, for whatever host and port it is asked about, and
 /// writes its arguments to a file. The real `ssh-keygen` still makes the fingerprint.
 pub(super) struct FakeScan {
@@ -558,7 +558,7 @@ fn keygen_available() -> bool {
     std::process::Command::new("ssh-keygen").arg("-?").stdin(std::process::Stdio::null()).stdout(std::process::Stdio::null()).stderr(std::process::Stdio::null()).status().is_ok()
 }
 
-// spec: SYNC-050, SYNC-056, SYNC-084
+// spec: SYNC-050, SYNC-056, SYNC-085
 #[test]
 fn sync_056_ssh_makes_a_key_shows_the_public_part_with_copy_and_the_provider_page_and_sets_the_remote() {
     if !keygen_available() {
@@ -584,7 +584,7 @@ fn sync_056_ssh_makes_a_key_shows_the_public_part_with_copy_and_the_provider_pag
     let head = key.public[..30].to_string();
     assert!(t.shows("Add this public key to your account on the server") && t.shows(&head), "{:?}", t.painted());
     assert!(t.has_button("Copy the public key"));
-    // Next names the repository from the address; a new server asks first and nothing is set up (SYNC-084)
+    // Next names the repository from the address; a new server asks first and nothing is set up (SYNC-085)
     t.click("Next");
     t.settle();
     assert!(!gitsync::is_repo(&t.vault), "no repository before the yes");
@@ -601,9 +601,9 @@ fn sync_056_ssh_makes_a_key_shows_the_public_part_with_copy_and_the_provider_pag
     assert!(!config.contains("PRIVATE KEY"), "only the path of the key");
 }
 
-// spec: SYNC-084
+// spec: SYNC-085
 #[test]
-fn sync_084_not_trusting_a_new_server_writes_nothing_connects_nothing_and_a_known_one_is_not_asked() {
+fn sync_085_not_trusting_a_new_server_writes_nothing_connects_nothing_and_a_known_one_is_not_asked() {
     if !keygen_available() {
         eprintln!("skipping: ssh-keygen is not installed here");
         return;
@@ -652,9 +652,9 @@ fn sync_084_not_trusting_a_new_server_writes_nothing_connects_nothing_and_a_know
     assert_eq!(gitsync::remote_url(&t.app.sync.git, &t.vault).as_deref(), Some("ssh://git@127.0.0.1:2222/ada/notes.git"), "the port is in the remote");
 }
 
-// spec: SYNC-084
+// spec: SYNC-085
 #[test]
-fn sync_084_the_ssh_port_field_is_prefilled_and_a_web_address_with_ssh_on_another_port_gets_it() {
+fn sync_085_the_ssh_port_field_is_prefilled_and_a_web_address_with_ssh_on_another_port_gets_it() {
     if !keygen_available() {
         eprintln!("skipping: ssh-keygen is not installed here");
         return;
@@ -692,9 +692,9 @@ fn sync_084_the_ssh_port_field_is_prefilled_and_a_web_address_with_ssh_on_anothe
     assert_eq!(gitsync::remote_url(&t.app.sync.git, &t.vault).as_deref(), Some("ssh://git@127.0.0.1:2222/ada/notes.git"));
 }
 
-// spec: SYNC-084
+// spec: SYNC-085
 #[test]
-fn sync_084_the_port_of_a_typed_ssh_address_prefills_the_field() {
+fn sync_085_the_port_of_a_typed_ssh_address_prefills_the_field() {
     let mut t = T::new("ssh-port-prefill");
     t.open_wizard();
     t.click("Sync with a server");

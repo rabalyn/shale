@@ -34,7 +34,7 @@ enum Ask {
     Help(&'static str),
     Copy(String),
     MoveOut,
-    /// The person confirmed the fingerprints of a new SSH server (SYNC-084).
+    /// The person confirmed the fingerprints of a new SSH server (SYNC-085).
     TrustHost,
     /// The person did not.
     DistrustHost,
@@ -280,7 +280,7 @@ impl ShaleApp {
     }
 
     /// `git init` where needed, set `origin`, ask the server what it holds (a job).
-    /// `trusted`: the keys of a new SSH server that the person confirmed (SYNC-084).
+    /// `trusted`: the keys of a new SSH server that the person confirmed (SYNC-085).
     fn wizard_connect(&mut self, w: &mut Wizard, ctx: &egui::Context, url: String, trusted: Option<Vec<hostkey::HostKey>>) {
         let Some(root) = self.vault.as_ref().map(|v| v.root.clone()) else { return };
         let git = self.sync.git.clone();
@@ -562,7 +562,7 @@ fn message(ui: &mut Ui, w: &Wizard) -> Option<Ask> {
     }
 }
 
-/// A new SSH server asks the person first (SYNC-084): its fingerprints, and trust or not.
+/// A new SSH server asks the person first (SYNC-085): its fingerprints, and trust or not.
 fn host_panel(ui: &mut Ui, w: &Wizard) -> Option<Ask> {
     let ask = w.host_ask.as_ref()?;
     let mut out = None;

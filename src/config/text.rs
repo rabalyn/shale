@@ -178,6 +178,21 @@ const DESCRIPTIONS: &[(&str, &str)] = &[
     ("social_accounts.scopes", "Mastodon: the permissions the token was given at sign-in, such as \"read write\". Without \"write\" Shale asks you to sign in again before it likes, boosts or posts. Not a secret."),
     ("social_accounts.post_language", "The language the last post of this account had, as a two-letter code such as \"de\" (\"\" = none). The next post of the account starts with it; without it the setting social_post_language decides. Not a secret."),
     ("social_accounts.secret", "The access token or app password. It is written here only when there is no system keyring."),
+    ("chat_accounts", "The Matrix accounts of the chat view. The session of a real account is not kept here."),
+    ("chat_accounts.id", "A name that identifies the account, such as \"matrix:@ada:example.org\"."),
+    ("chat_accounts.user_id", "The Matrix user id, such as \"@ada:example.org\"."),
+    ("chat_accounts.homeserver", "The https address of the homeserver."),
+    ("chat_accounts.display_name", "What the account is called in the window."),
+    ("chat_accounts.demo", "true: a made-up account with made-up rooms, which talks to no server."),
+    ("chat_accounts.archive_consent", "When the consent to store this account's decrypted chats as plain notes in the vault was given. Without this line nothing of the account is saved or archived. Do not add it by hand."),
+    ("chat_accounts.auto_archive", "The rooms of this account that are archived automatically, one note per room and month."),
+    ("chat_accounts.auto_archive.room", "The Matrix id of the room."),
+    ("chat_accounts.auto_archive.since", "Seconds since 1970: the messages from then on are archived."),
+    ("chat_archive_folder", "The folder of the vault that saved and archived chats go into, such as \"Chat\". Below it each account and room has a folder of its own."),
+    ("chat_archive_attachments", "true: the pictures and files of rooms that are archived automatically are also saved into the media folder (z_media) of the vault, up to the size limit below. Needs the consent of the account."),
+    ("chat_hold_hours", "How many hours a note of the chat archive, and the files it links in z_media, must stay unchanged before the file history and the git sync take it in. A deleted message is then usually deleted before any history holds it. 0 switches the wait off."),
+    ("chat_purge_synced", "true: deleted chat messages are also removed from the git history that other devices and the server already have. This rewrites the history and force-pushes it (with a lease), and Shale asks before each run. false (the default): only the file history of this device and commits that were never pushed are purged."),
+    ("chat_archive_max_file_mb", "The largest file, in megabytes, that the automatic archive saves by itself. A larger one stays \"not saved\" in its note and can be saved by hand from its message."),
     ("social_last", "The account and feed shown last in the feed view."),
     ("social_replies", "true: saving a post includes the replies of other people (the last choice in the Import dialog)."),
     ("social_post_language", "The language a new post in the feed view starts with, as a two-letter code such as \"de\" or \"en\" (ISO 639-1); \"\" names none. It starts as the language of the system. You can change it for each post in the compose box."),
@@ -204,13 +219,14 @@ const DESCRIPTIONS: &[(&str, &str)] = &[
     ("history.idle_seconds", "A version is also kept when a note has had no change for this many seconds (5 to 3600)."),
     ("history.show_panel", "Show the history of the note in a column beside it when the window is wide enough (the X of the column hides it)."),
     ("tex.repository", "The TeX Live repository the managed install and update download from."),
-    ("search", "The search over notes, mail and posts (Ctrl+Shift+F and Space f g): which sources it looks in and the letters that start a query with one source."),
-    ("search.prefix_notes", "The one letter that starts a query for notes only: f gives f:banana. Combined letters work too (fm: is notes and mail). A letter that is another source's, or that would spell a field of the mail and post search (to, in), is not accepted."),
+    ("search", "The search over notes, mail, posts and chat messages (Ctrl+Shift+F and Space f g): which sources it looks in and the letters that start a query with one source."),
+    ("search.prefix_notes", "The one letter that starts a query for notes only: f gives f:banana. Combined letters work too (fm: is notes and mail). A letter that is another source's, or that would spell a field of the mail, post and chat search (to, in), is not accepted."),
     ("search.prefix_mail", "The one letter that starts a query for mail only: m gives m:banana."),
     ("search.prefix_posts", "The one letter that starts a query for posts only: s gives s:banana."),
+    ("search.prefix_chat", "The one letter that starts a query for chat messages only: c gives c:banana. The messages are those the window has loaded."),
     ("search.hit_display", "How the lines of notes that a search found are drawn: follow (like the editor shows notes now: rendered when live_preview is on or the note in view is in the reading view, raw otherwise), raw (the markdown as written) or rendered (bold, links by their text, tags, task boxes). The found text is marked in all of them. An unknown word means follow."),
     ("search.advanced", "The last choice of the Advanced switch of the filter and sort form of the search: true shows the query as text, false as rows (the gear button of the picker and of the sidebar search). A query that does not fit the rows is shown as text whatever this says."),
-    ("search.sources", "The sources a query without a prefix looks in and lists, from notes, mail and posts. The buttons above the results change it with Shift+click. An empty or unknown list means all three."),
+    ("search.sources", "The sources a query without a prefix looks in and lists, from notes, mail, posts and chat. The buttons above the results change it with Shift+click. An empty or unknown list means all four."),
     ("clipper", "The web clipper's clip target: where the notes of saved web pages go. Shale is the only one that changes these settings; the browser extension asks Shale to change them."),
     ("clipper.vault", "The folder of the vault that saved web pages go to; one of the vaults Shale knows. Left out: the vault opened last. A vault that Shale forgot stays here and is shown as missing; the clips wait until another vault is chosen."),
     ("clipper.folder", "The folder in that vault where the notes of saved web pages go (default webclipper; empty: the default)."),
@@ -256,6 +272,10 @@ const DESCRIPTIONS: &[(&str, &str)] = &[
     ("notifications.sounds.mail.sound", "none, chime (Shale's own) or file (the file of sound_file). Played once for each notification that is shown, never more than once in 3 seconds."),
     ("notifications.sounds.mail.sound_file", "The audio file that plays when sound is file (mp3, ogg, opus, m4a, aac, wav or flac). Without it the chime plays."),
     ("notifications.sounds.mail.volume", "How loud the sound is, 0.0 to 1.0."),
+    ("notifications.sounds.chat", "The sound that plays with a notification of a chat message."),
+    ("notifications.sounds.chat.sound", "none, chime (Shale's own) or file (the file of sound_file). Played once for each notification that is shown, never more than once in 3 seconds."),
+    ("notifications.sounds.chat.sound_file", "The audio file that plays when sound is file (mp3, ogg, opus, m4a, aac, wav or flac). Without it the chime plays."),
+    ("notifications.sounds.chat.volume", "How loud the sound is, 0.0 to 1.0."),
     ("notifications.dnd", "Do not disturb: notifications are only listed in the bell, with no banner and no sound, and the bell shows a mark. The focus timer's own sounds are not touched."),
     ("notifications.dnd.manual", "true: do not disturb is on now, whatever the time (the box in the bell's list, Settings and the command global.notify_dnd)."),
     ("notifications.dnd.schedule", "true: do not disturb is on every day from `from` to `to`, local time."),
@@ -274,6 +294,9 @@ const DESCRIPTIONS: &[(&str, &str)] = &[
     ("notifications.mail", "New unread mail in the folders chosen per account (mail_accounts[].notify_folders; the Inbox by default)."),
     ("notifications.mail.enabled", "Notify about new unread mail (true) or not (false). It works without the Mail tab: the sync every mail_sync_minutes finds the mail."),
     ("notifications.mail.min_minutes", "The least time between two notifications about mail, in minutes (0 to 1440). Mail that comes in sooner is held and becomes one notification per folder; 0 notifies every time."),
+    ("notifications.chat", "New messages of the rooms of your chat accounts that open in a tab (a muted room and a room set to mentions only follow their setting; never the text of a message)."),
+    ("notifications.chat.enabled", "Notify about new chat messages (true) or not (false)."),
+    ("notifications.chat.min_minutes", "The least time between two notifications about chat, in minutes (0 to 1440). Messages that come in sooner are held and become one notification per room; 0 notifies every time."),
     ("keybindings", "Keys you changed: the id of an action and its keys. An empty list unbinds the action; an action not listed keeps its default."),
     ("keybindings.*", "The keys of this action, such as [\"Ctrl+Shift+P\"]; an empty list leaves the action without a key."),
 ];
@@ -507,7 +530,7 @@ mod tests {
             notifications: crate::notify::NotifyConfig {
                 sounds: {
                     let with = |f: &str| crate::notify::SourceSound { sound_file: Some(f.into()), ..Default::default() };
-                    crate::notify::NotifySounds { tasks: with("/s/a.wav"), calendar: with("/s/b.wav"), feeds: with("/s/c.wav"), mail: with("/s/d.wav") }
+                    crate::notify::NotifySounds { tasks: with("/s/a.wav"), calendar: with("/s/b.wav"), feeds: with("/s/c.wav"), mail: with("/s/d.wav"), chat: with("/s/e.wav") }
                 },
                 ..Default::default()
             },
@@ -536,6 +559,11 @@ mod tests {
             social_accounts: vec![SocialAccountEntry {
                 account: Account { scopes: Some("read write".into()), post_language: Some("de".into()), ..Account::new(Network::Mastodon, "https://m.test", "ada@m.test", "Ada") },
                 secret: "tok".into(),
+            }],
+            chat_accounts: vec![crate::chat::ChatAccountEntry {
+                archive_consent: Some("2026-11-20 10:00".into()),
+                auto_archive: vec![crate::chat::archive::AutoRoom { room: "!dev:demo.test".into(), since: 1_800_000_000 }],
+                ..crate::chat::fake::entry()
             }],
             social_last: Some(("a".into(), "home".into())),
             media_volume: 0.8,

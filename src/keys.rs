@@ -166,7 +166,7 @@ impl Chord {
                 s.push_str(name);
             }
         }
-        s + &key
+        s + key.as_str()
     }
 
     pub fn parse(text: &str) -> Result<Chord, String> {

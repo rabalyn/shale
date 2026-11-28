@@ -1,0 +1,461 @@
+//! The Matrix accounts in the settings (CHAT-104, CHAT-151): the list with Sign out and Forget locally (Remove for
+//! the demo account), the sign-in (a user ID or server, the browser, its steps, Cancel, errors in words), and
+//! "Sign in again" for an account whose session is over. A build without the Matrix client has the demo account only.
+//! Below each account: whether saving its chats into the vault is allowed and which rooms it
+//! archives by itself (CHAT-414), and at the end the folder they go into (CHAT-412).
+
+use super::archive::{consent, ui as aui};
+use super::signin_ui::{Change, Phase};
+use super::state::ChatState;
+use super::{fake, ChatAccountEntry};
+use crate::theme;
+use eframe::egui::{self, Rect, RichText, TextEdit, Ui};
+
+/// What the settings say where a sign-in would be, in a build without the client.
+pub const NO_SUPPORT: &str = "This build has no Matrix support, so only the demo account can be added. It shows the chat view with made-up rooms and talks to no server.";
+
+#[derive(Debug, PartialEq, Eq)]
+pub enum Action {
+    AddDemo,
+    /// take the account off the list (the demo account; a real one that the client does not have)
+    Remove(String),
+    SignIn,
+    CancelSignIn,
+    /// end the device on the server and remove the account (CHAT-226)
+    SignOut(String),
+    /// remove the account here only (CHAT-227)
+    Forget(String),
+    SignInAgain(String),
+    /// "Purge now": the deletions that wait are taken out of the history now (CHAT-447)
+    PurgeNow,
+    /// the sentence was typed for this account
+    Allow {
+        id: String,
+        typed: String,
+    },
+    /// the consent was withdrawn
+    Withdraw(String),
+    /// a room is not archived automatically any more
+    StopAuto {
+        id: String,
+        room: String,
+    },
+    /// the files of the automatic archive that failed are tried again (CHAT-422)
+    RetryFiles(String),
+}
+
+/// Draw the accounts and the sign-in. Returns what was clicked. `folder`: the archive folder, which is edited in place.
+pub fn show(ui: &mut Ui, entries: &[ChatAccountEntry], st: &mut ChatState, archive: &mut ArchiveSettings, rects: &mut Vec<(String, Rect)>) -> Vec<Action> {
+    let mut actions = vec![];
+    if entries.is_empty() {
+        theme::hint(ui, "No Matrix account yet.");
+    }
+    for e in entries {
+        account(ui, e, st, rects, &mut actions);
+    }
+    theme::section_break(ui);
+    if st.has_backend() {
+        sign_in(ui, st, rects, &mut actions);
+        ui.collapsing("Advanced", |ui| {
+            let legacy = ui.checkbox(&mut st.signin.legacy, "Sign in with the older single sign-on");
+            rects.push(("signin-legacy".into(), legacy.rect));
+            theme::hint(ui, "For a server whose account service does not work. The browser opens the server's own login page.");
+            demo_button(ui, entries, rects, &mut actions);
+        });
+    } else {
+        demo_button(ui, entries, rects, &mut actions);
+        theme::hint(ui, st.backend_problem().unwrap_or(NO_SUPPORT).to_string());
+    }
+    if !entries.is_empty() {
+        theme::section_break(ui);
+        archive_section(ui, entries, st, archive, rects, &mut actions);
+    }
+    actions
+}
+
+fn account(ui: &mut Ui, e: &ChatAccountEntry, st: &mut ChatState, rects: &mut Vec<(String, Rect)>, actions: &mut Vec<Action>) {
+    let known = e.demo || st.signin.known(&e.id);
+    let busy = st.signin.busy(&e.id);
+    let broken = st.signin.broken(&e.id).map(str::to_string);
+    ui.horizontal_wrapped(|ui| {
+        ui.label(RichText::new(&e.display_name).strong());
+        let state = if !known {
+            "not signed in on this computer".to_string()
+        } else if broken.is_some() {
+            "signed out".to_string()
+        } else {
+            st.account(&e.id).map(|a| a.sync().label()).unwrap_or_default()
+        };
+        theme::hint(ui, format!("{}{} · {}", e.user_id, if e.demo { " (demo)" } else { "" }, state));
+        if e.demo || !known {
+            let r = ui.button("Remove");
+            rects.push((format!("remove:{}", e.id), r.rect));
+            if r.clicked() {
+                actions.push(Action::Remove(e.id.clone()));
+            }
+        } else {
+            let enabled = !busy;
+            let out = ui.add_enabled(enabled, egui::Button::new("Sign out")).on_hover_text("Ends this device on the server and removes the account from this computer");
+            rects.push((format!("signout:{}", e.id), out.rect));
+            if out.clicked() {
+                actions.push(Action::SignOut(e.id.clone()));
+            }
+            let forget = ui.add_enabled(enabled, egui::Button::new("Forget locally")).on_hover_text("Removes the account from this computer only; the device stays on the server, where its account service can end it");
+            rects.push((format!("forget:{}", e.id), forget.rect));
+            if forget.clicked() {
+                actions.push(Action::Forget(e.id.clone()));
+            }
+        }
+    });
+    if let Some(why) = broken {
+        theme::problem(ui, why);
+        let again = ui.add_enabled(!st.signin.running(), egui::Button::new("Sign in again"));
+        rects.push((format!("signin-again:{}", e.id), again.rect));
+        if again.clicked() {
+            actions.push(Action::SignInAgain(e.id.clone()));
+        }
+    }
+    if known && broken_none(st, &e.id) {
+        super::trust_ui::settings(ui, st, e, rects);
+    }
+    if !known {
+        theme::hint(ui, "The sign-in of this account is not on this computer (its data was removed). Sign in again below, or remove it.");
+    }
+}
+
+/// The account has a session that works (nothing ended it).
+fn broken_none(st: &ChatState, id: &str) -> bool {
+    st.signin.broken(id).is_none()
+}
+
+fn sign_in(ui: &mut Ui, st: &mut ChatState, rects: &mut Vec<(String, Rect)>, actions: &mut Vec<Action>) {
+    ui.label(RichText::new("Sign in to a Matrix account").strong());
+    let running = st.signin.running();
+    ui.horizontal(|ui| {
+        let edit = ui.add_enabled(!running, TextEdit::singleline(&mut st.signin.target).hint_text("@you:example.org or example.org").desired_width(280.0));
+        rects.push(("signin-target".into(), edit.rect));
+        let enter = edit.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter));
+        let go = ui.add_enabled(!running && !st.signin.target.trim().is_empty(), egui::Button::new("Sign in"));
+        rects.push(("signin".into(), go.rect));
+        if go.clicked() || (enter && !st.signin.target.trim().is_empty() && !running) {
+            actions.push(Action::SignIn);
+        }
+        if running {
+            let cancel = ui.button("Cancel");
+            rects.push(("signin-cancel".into(), cancel.rect));
+            if cancel.clicked() {
+                actions.push(Action::CancelSignIn);
+            }
+        }
+    });
+    match &st.signin.phase {
+        Phase::Idle => {}
+        Phase::Starting => {
+            theme::hint(ui, "Starting…");
+        }
+        Phase::Step(step) => {
+            ui.horizontal(|ui| {
+                ui.spinner();
+                theme::hint(ui, step.text());
+            });
+            if let super::backend::SignInStep::WaitingForBrowser { url } = step {
+                theme::hint(ui, "If the browser did not open, open this address yourself:");
+                if ui.link(url).clicked() {
+                    // the address is the one the account service made for this sign-in
+                    let _ = crate::opener::open_url(url);
+                }
+            }
+        }
+    }
+    if let Some(e) = &st.signin.error {
+        theme::problem(ui, e.clone());
+    }
+    theme::hint(ui, "A browser window opens for the password; Shale never sees it. Server names (example.org) and user IDs (@you:example.org) both work.");
+}
+
+fn demo_button(ui: &mut Ui, entries: &[ChatAccountEntry], rects: &mut Vec<(String, Rect)>, actions: &mut Vec<Action>) {
+    let demo_here = entries.iter().any(|e| e.id == fake::entry().id);
+    let add = ui.add_enabled(!demo_here, egui::Button::new("Add demo account"));
+    rects.push(("add-demo".into(), add.rect));
+    if add.clicked() {
+        actions.push(Action::AddDemo);
+    }
+}
+
+/// Saving chats into the vault: the warning, the consent of each account and its automatic rooms, the folder.
+fn archive_section(ui: &mut Ui, entries: &[ChatAccountEntry], st: &mut ChatState, archive: &mut ArchiveSettings, rects: &mut Vec<(String, Rect)>, actions: &mut Vec<Action>) {
+    ui.label(RichText::new("Saving chats into the vault").strong());
+    theme::hint(ui, "Messages, threads and files are saved as notes from a room's menu and the menu of a message; a room can also be archived automatically, one note per day.");
+    aui::banner(ui, rects);
+    for e in entries {
+        ui.add_space(4.0);
+        ui.label(RichText::new(&e.user_id).strong());
+        let typed = st.archive.typed.entry(e.id.clone()).or_default();
+        match aui::consent_fields(ui, e, typed, rects) {
+            Some(aui::Consent::Give) => actions.push(Action::Allow { id: e.id.clone(), typed: std::mem::take(typed) }),
+            Some(aui::Consent::Withdraw) => actions.push(Action::Withdraw(e.id.clone())),
+            None => {}
+        }
+        if e.archive_consent.is_some() {
+            if e.auto_archive.is_empty() {
+                theme::hint(ui, "No room is archived automatically. Choose “Archive this room automatically” in a room's ⋯ menu.");
+            }
+            for r in &e.auto_archive {
+                let name = st.account(&e.id).and_then(|a| a.rooms.get(&r.room)).map(|r| r.name.clone()).unwrap_or_else(|| r.room.clone());
+                ui.horizontal(|ui| {
+                    ui.label(format!("Archived automatically: {name}"));
+                    theme::hint(ui, format!("from {}", crate::import::local_stamp(r.since, true)));
+                    let b = ui.small_button("Stop");
+                    rects.push((format!("stop-auto:{}:{}", e.id, r.room), b.rect));
+                    if b.clicked() {
+                        actions.push(Action::StopAuto { id: e.id.clone(), room: r.room.clone() });
+                    }
+                    if let Some(t) = aui::files_hint(st.archive.files.counts(&e.id, Some(&r.room))) {
+                        theme::hint(ui, t);
+                    }
+                });
+            }
+            // the files that could not be saved, and the way to try them again (CHAT-422)
+            let failures: Vec<String> = st.archive.files.failures(&e.id).into_iter().map(|(_, name, why)| format!("{name}: {why}")).collect();
+            if !failures.is_empty() {
+                ui.horizontal(|ui| {
+                    ui.label(format!("{} not saved", aui::files_text(failures.len())));
+                    let b = ui.small_button("Retry");
+                    rects.push((format!("retry-files:{}", e.id), b.rect));
+                    if b.clicked() {
+                        actions.push(Action::RetryFiles(e.id.clone()));
+                    }
+                });
+                for f in failures.iter().take(5) {
+                    theme::hint(ui, f.as_str());
+                }
+            }
+        }
+    }
+    ui.add_space(6.0);
+    ui.horizontal(|ui| {
+        ui.label("Folder for saved chats");
+        let r = ui.add(eframe::egui::TextEdit::singleline(&mut archive.folder).desired_width(220.0));
+        rects.push(("archive-folder".into(), r.rect));
+    });
+    if let Err(why) = crate::import::clean_folder(&archive.folder) {
+        theme::hint(ui, format!("This is no folder of the vault ({why}): saving stops until it is.")).on_hover_text("Use a name such as Chat or Archive/Chat");
+    }
+    let check = ui.checkbox(&mut archive.attachments, "Also save attachments of automatically archived rooms");
+    rects.push(("archive-attachments".into(), check.rect));
+    theme::hint(ui, "Pictures and files go into z_media/ in the background and are linked in their message. Only rooms that are archived automatically, and only with the consent above.");
+    if archive.attachments {
+        ui.horizontal(|ui| {
+            ui.label("Largest file saved by itself");
+            let r = ui.add(eframe::egui::DragValue::new(&mut archive.max_file_mb).range(1..=100_000).suffix(" MB"));
+            rects.push(("archive-max-file".into(), r.rect));
+            theme::hint(ui, "a larger file stays “not saved” and can be saved by hand from its message");
+        });
+    }
+    purge_section(ui, st, archive, rects, actions);
+}
+
+/// A deleted message goes from everything Shale keeps (CHAT-443…CHAT-450): the wait before the history takes a chat
+/// note, the purge of the synced history with its typed consent, what cannot be reached.
+fn purge_section(ui: &mut Ui, st: &mut ChatState, archive: &mut ArchiveSettings, rects: &mut Vec<(String, Rect)>, actions: &mut Vec<Action>) {
+    ui.add_space(6.0);
+    ui.label(RichText::new("Deleted messages").strong());
+    theme::hint(ui, "A message that is deleted in Matrix is deleted in its note, its saved file, the undo steps, the trash and the file history of this device, and in the git history that never left it.");
+    ui.horizontal(|ui| {
+        ui.label("Keep chat notes out of the history for");
+        let r = ui.add(eframe::egui::DragValue::new(&mut archive.hold_hours).range(0..=720).suffix(" hours"));
+        rects.push(("archive-hold-hours".into(), r.rect));
+        theme::hint(ui, "0: off");
+    });
+    theme::hint(ui, "A note of a chat and its files are not committed by the file history and the git sync until they were unchanged for this long, so most deleted messages never reach a history.");
+    if archive.purge_synced {
+        let on = ui.checkbox(&mut archive.purge_synced, "Also purge deleted chat messages from the synced history (rewrites history and force-pushes)");
+        rects.push(("archive-purge-synced".into(), on.rect));
+        theme::hint(ui, "Shale shows what it will rewrite and asks before every run. Your other devices follow when they sync; their unsynced work is kept.");
+    } else {
+        ui.label("Also purge deleted chat messages from the synced history (rewrites history and force-pushes): off");
+        theme::hint(ui, format!("To turn it on type: {}", crate::gitsync::purge::PHRASE));
+        ui.horizontal(|ui| {
+            let r = ui.add(eframe::egui::TextEdit::singleline(&mut st.archive.purge_typed).desired_width(300.0));
+            rects.push(("archive-purge-typed".into(), r.rect));
+            let ok = st.archive.purge_typed.trim() == crate::gitsync::purge::PHRASE;
+            let b = ui.add_enabled(ok, eframe::egui::Button::new("Turn on"));
+            rects.push(("archive-purge-on".into(), b.rect));
+            if b.clicked() {
+                archive.purge_synced = true;
+                st.archive.purge_typed.clear();
+            }
+        });
+    }
+    if archive.purge_waiting > 0 {
+        ui.horizontal(|ui| {
+            ui.label(format!("{} deleted message(s) wait to be taken out of the history", archive.purge_waiting));
+            let b = ui.small_button("Purge now");
+            rects.push(("archive-purge-now".into(), b.rect));
+            if b.clicked() {
+                actions.push(Action::PurgeNow);
+            }
+        });
+    }
+    if let Some(s) = &archive.purge_status {
+        theme::hint(ui, s.as_str());
+    }
+    theme::hint(ui, crate::gitsync::purge::LIMITS);
+}
+
+/// What Settings → Matrix edits of the archive: the folder, and the files of the automatic archive (CHAT-420).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ArchiveSettings {
+    pub folder: String,
+    pub attachments: bool,
+    pub max_file_mb: u32,
+    /// hours a chat note waits before the history takes it in (CHAT-443)
+    pub hold_hours: u32,
+    /// deleted messages are also purged from the synced history (CHAT-448)
+    pub purge_synced: bool,
+    /// deletions that wait for the purge of the history, and what the last run said (CHAT-447)
+    pub purge_waiting: usize,
+    pub purge_status: Option<String>,
+}
+
+/// Do what a click asked for. True when the list of accounts (the settings) changed. Commands go to the client
+/// through `st`; the list changes when the client has answered (`apply_change`).
+pub fn apply(entries: &mut Vec<ChatAccountEntry>, st: &mut ChatState, action: Action) -> bool {
+    match action {
+        // the window runs the jobs (CHAT-447): no account changes
+        Action::PurgeNow => false,
+        Action::AddDemo => {
+            let demo = fake::entry();
+            if entries.iter().any(|e| e.id == demo.id) {
+                return false;
+            }
+            entries.push(demo);
+            true
+        }
+        Action::Remove(id) => {
+            let before = entries.len();
+            entries.retain(|e| e.id != id);
+            entries.len() != before
+        }
+        Action::SignIn => {
+            if let Some(cmd) = st.signin.start() {
+                st.account_cmd(cmd);
+            }
+            false
+        }
+        Action::CancelSignIn => {
+            if let Some(cmd) = st.signin.cancel() {
+                st.account_cmd(cmd);
+            }
+            false
+        }
+        Action::SignOut(id) => {
+            let cmd = st.signin.end(&id, false);
+            st.account_cmd(cmd);
+            false
+        }
+        Action::Forget(id) => {
+            let cmd = st.signin.end(&id, true);
+            st.account_cmd(cmd);
+            false
+        }
+        Action::SignInAgain(id) => {
+            if let Some(user) = entries.iter().find(|e| e.id == id).map(|e| e.user_id.clone()) {
+                for cmd in st.signin.start_again(&user, &id) {
+                    st.account_cmd(cmd);
+                }
+            }
+            false
+        }
+        Action::Allow { id, typed } => entries.iter_mut().find(|e| e.id == id).is_some_and(|e| consent::give(e, &typed, crate::calendar::time::now())),
+        Action::Withdraw(id) => entries.iter_mut().find(|e| e.id == id).is_some_and(|e| {
+            let was = consent::given(e);
+            consent::withdraw(e);
+            was
+        }),
+        Action::StopAuto { id, room } => entries.iter_mut().find(|e| e.id == id).is_some_and(|e| consent::set_auto(e, &room, false, 0)),
+        Action::RetryFiles(id) => {
+            st.archive.files.retry(Some(&id));
+            false
+        }
+    }
+}
+
+/// Put what the client said into the list of accounts. Returns whether the list changed and the sentences for the
+/// person; the first real account brings the Chat icon (the caller does that).
+pub fn apply_change(entries: &mut Vec<ChatAccountEntry>, change: Change) -> (bool, Option<String>) {
+    match change {
+        Change::Add(e) => {
+            if entries.iter().any(|x| x.id == e.id) {
+                return (false, None);
+            }
+            entries.push(e);
+            (true, None)
+        }
+        Change::Remove(id) => {
+            let before = entries.len();
+            entries.retain(|e| e.id != id);
+            (entries.len() != before, None)
+        }
+        Change::Notice(n) => (false, Some(n)),
+        // Data usage's (CHAT-426), taken out before this is called
+        #[cfg(feature = "matrix")]
+        Change::MediaCleared { .. } => (false, None),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::chat::backend::AccountRow;
+
+    fn real(n: &str) -> ChatAccountEntry {
+        AccountRow { id: format!("id-{n}"), user_id: format!("@{n}:x.org"), device_id: "D".into(), homeserver: "https://x.org".into(), oauth: true }.entry()
+    }
+
+    // spec: CHAT-104
+    #[test]
+    fn adding_the_demo_account_twice_adds_it_once_and_remove_forgets_an_account() {
+        let mut list = vec![];
+        let mut st = ChatState::new();
+        assert!(apply(&mut list, &mut st, Action::AddDemo));
+        assert!(!apply(&mut list, &mut st, Action::AddDemo), "once");
+        assert_eq!(list.len(), 1);
+        assert!(list[0].demo);
+        assert!(!apply(&mut list, &mut st, Action::Remove("matrix:nobody".into())));
+        let id = list[0].id.clone();
+        assert!(apply(&mut list, &mut st, Action::Remove(id)));
+        assert!(list.is_empty());
+    }
+
+    // spec: CHAT-151
+    #[test]
+    fn the_clients_answers_add_and_remove_accounts_and_the_list_keeps_each_once() {
+        let mut list = vec![];
+        assert_eq!(apply_change(&mut list, Change::Add(real("ada"))), (true, None));
+        assert_eq!(apply_change(&mut list, Change::Add(real("ada"))), (false, None), "once");
+        assert_eq!(apply_change(&mut list, Change::Notice("hi".into())), (false, Some("hi".into())));
+        assert_eq!(apply_change(&mut list, Change::Remove("id-nobody".into())), (false, None));
+        assert_eq!(apply_change(&mut list, Change::Remove("id-ada".into())), (true, None));
+        assert!(list.is_empty());
+    }
+
+    // spec: CHAT-400, CHAT-401
+    #[test]
+    fn the_sentence_gives_the_consent_withdrawing_it_clears_the_rooms_and_a_wrong_sentence_does_nothing() {
+        let mut list = vec![fake::entry()];
+        let mut st = ChatState::new();
+        let id = list[0].id.clone();
+        assert!(!apply(&mut list, &mut st, Action::Allow { id: id.clone(), typed: "yes".into() }));
+        assert!(!consent::given(&list[0]));
+        assert!(!apply(&mut list, &mut st, Action::Allow { id: "matrix:nobody".into(), typed: consent::phrase().into() }));
+        assert!(apply(&mut list, &mut st, Action::Allow { id: id.clone(), typed: consent::phrase().into() }));
+        assert!(consent::set_auto(&mut list[0], "!dev", true, 1_800_000_000));
+        assert!(apply(&mut list, &mut st, Action::StopAuto { id: id.clone(), room: "!dev".into() }));
+        assert!(!apply(&mut list, &mut st, Action::StopAuto { id: id.clone(), room: "!dev".into() }));
+        assert!(consent::set_auto(&mut list[0], "!dev", true, 1_800_000_000));
+        assert!(apply(&mut list, &mut st, Action::Withdraw(id.clone())));
+        assert!(!consent::given(&list[0]) && list[0].auto_archive.is_empty());
+        assert!(!apply(&mut list, &mut st, Action::Withdraw(id)), "nothing to withdraw");
+    }
+}

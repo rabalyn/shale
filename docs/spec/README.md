@@ -16,6 +16,7 @@ How they work: [ADR-0001](../decisions/0001-spec-driven-development.md).
 | [boards.md](boards.md) | Kanban boards: the board note, lanes, cards, peek, drag, dependencies, sort keys, board PDF | BOARD |
 | [web-clipper.md](web-clipper.md) | The browser extension that saves a page or selection into the vault: native host and spool, capture, conversion, images, clip target | CLIP |
 | [social.md](social.md) | Mastodon and Bluesky feeds, saving posts as notes | SOC |
+| [chat.md](chat.md) | The embedded Matrix client: the `matrix` build feature, aws-lc-rs as the one crypto library, the one async thread, `shale matrix-versions`; later sign-in, trust, the Chat view (reading UI against a made-up source: timelines, threads, media, accounts in the settings), the archive | CHAT |
 | [focus-timer.md](focus-timer.md) | The focus (pomodoro) timer: presets of work and break phases, the widget and status bar item, the sound, the break overlay, restart | FOCUS |
 | [updates.md](updates.md) | Checking GitHub releases, the checksum, notify / download / install, the install kinds, restart | UPD |
 | [file-picker.md](file-picker.md) | The one file and folder picker: the system's dialog first, Shale's own picker, shortcuts, New folder | PICK |

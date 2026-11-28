@@ -18,7 +18,7 @@
 
 use super::matcher::{Budget, Run, Stop};
 use super::query::Checked;
-use super::{search_in, Ctx, Found, Query, Snapshot};
+use super::{search_in, ChatSnapshot, Ctx, Found, Query, Snapshot};
 use crate::busy::{self, Busy, Cancel, Key, Task};
 use crate::mail::db;
 use crate::search_form::vocab::Vocab;
@@ -110,6 +110,8 @@ pub struct Request {
     /// the mail index file, while the mail store is open
     mail: Option<PathBuf>,
     posts: Home,
+    /// the chat messages the window has loaded, copied (CHAT-417); memory only, none without a chat account
+    chat: Option<Arc<ChatSnapshot>>,
 }
 
 impl Request {
@@ -129,13 +131,27 @@ impl Request {
             checked: query.checked.cloned(),
             mail,
             posts: ctx.posts.home().clone(),
+            chat: ctx.chat_snapshot().map(Arc::new),
         }
     }
 
     /// The question one lane of a board asks (QUERY-019): the notes of `snapshot` that `checked`
     /// matches. The snapshot is shared by the lanes of one vault state.
     pub fn lane(snapshot: Arc<Snapshot>, checked: Checked) -> Request {
-        Request { snapshot, lane: true, vocab: false, text: checked.text.clone(), note_lines: 0, limit: 0, prefixes: Prefixes::default(), shown: Selection::ALL, checked: Some(checked), mail: None, posts: Home::Memory("lane".into()) }
+        Request {
+            snapshot,
+            lane: true,
+            vocab: false,
+            text: checked.text.clone(),
+            note_lines: 0,
+            limit: 0,
+            prefixes: Prefixes::default(),
+            shown: Selection::ALL,
+            checked: Some(checked),
+            mail: None,
+            posts: Home::Memory("lane".into()),
+            chat: None,
+        }
     }
 
     /// The question a query block asks (QUERY-049): a lane's, and for each note found its first
@@ -147,7 +163,7 @@ impl Request {
     /// The question the lists of the filter form ask (QUERY-030): what the tags and the front matter
     /// of the notes of `snapshot` say.
     pub fn vocabulary(snapshot: Arc<Snapshot>) -> Request {
-        Request { snapshot, lane: false, vocab: true, text: String::new(), note_lines: 0, limit: 0, prefixes: Prefixes::default(), shown: Selection::ALL, checked: None, mail: None, posts: Home::Memory("vocabulary".into()) }
+        Request { snapshot, lane: false, vocab: true, text: String::new(), note_lines: 0, limit: 0, prefixes: Prefixes::default(), shown: Selection::ALL, checked: None, mail: None, posts: Home::Memory("vocabulary".into()), chat: None }
     }
 
     fn query(&self) -> Query<'_> {
@@ -189,7 +205,7 @@ pub(crate) fn run_search(conns: &mut Conns, req: &Request, cancel: &AtomicBool) 
     let Conns { mail, posts } = conns;
     let mail = req.mail.as_deref().and_then(|p| mail_reader(mail, p));
     let posts = post_reader(posts, &req.posts);
-    search_in(&req.snapshot, mail, posts, &req.query(), cancel)
+    search_in(&req.snapshot, mail, posts, req.chat.as_deref(), &req.query(), cancel)
 }
 
 /// Run a lane: the notes its query matches (QUERY-004), in the order of the vault. A query that did
@@ -434,7 +450,20 @@ mod tests {
 
     /// A request that searches nothing: the runners of the tests only read its text.
     fn bare(text: &str) -> Request {
-        Request { snapshot: Arc::default(), lane: false, vocab: false, text: text.into(), note_lines: 3, limit: 20, prefixes: Prefixes::default(), shown: Selection::ALL, checked: None, mail: None, posts: Home::Memory("none".into()) }
+        Request {
+            snapshot: Arc::default(),
+            lane: false,
+            vocab: false,
+            text: text.into(),
+            note_lines: 3,
+            limit: 20,
+            prefixes: Prefixes::default(),
+            shown: Selection::ALL,
+            checked: None,
+            mail: None,
+            posts: Home::Memory("none".into()),
+            chat: None,
+        }
     }
 
     fn titles(f: &Found) -> Vec<String> {
@@ -664,8 +693,8 @@ mod tests {
         let stop = AtomicBool::new(true);
         let (hits, stopped) = scan(&stop);
         assert_eq!((hits.len(), stopped), (0, Some(super::super::Stop::Cancelled)), "given up: not a line is read");
-        assert!(search_in(&snap, None, None, &q, &stop).is_none(), "and the search has no answer");
-        assert!(search_in(&snap, None, None, &q, &go).is_some_and(|f| f.hits.len() == 3));
+        assert!(search_in(&snap, None, None, None, &q, &stop).is_none(), "and the search has no answer");
+        assert!(search_in(&snap, None, None, None, &q, &go).is_some_and(|f| f.hits.len() == 3));
     }
 
     // spec: QUERY-014, QUERY-017
@@ -717,7 +746,7 @@ mod tests {
         let mut p = post("p1", "ada", crate::calendar::time::now() - 3600, None);
         p.text_markdown = "banana republic".into();
         posts.add("acct", "home", &[p]);
-        let ctx = Ctx { vault: &v, mail: Some(&mail), posts: &posts };
+        let ctx = Ctx { vault: &v, mail: Some(&mail), posts: &posts, chat: None };
         let req = Request::new(&ctx, &Query::picker("banana"));
         assert_eq!(req.mail.as_deref(), Some(d.join("mail-index.db").as_path()), "the mail connection says where its file is");
         assert_eq!(req.posts, Home::File(d.join("posts.db")));
@@ -742,6 +771,36 @@ mod tests {
         // a query for another index file opens that one
         let again = run_search(&mut conns, &Request { mail: None, ..Request::new(&ctx, &Query::picker("banana")) }, &AtomicBool::new(false)).unwrap();
         assert_eq!(again.counts.unwrap().get(crate::search_sources::Kind::Mail), 0, "no mail store: no mail searched");
+    }
+
+    // spec: CHAT-417, CHAT-400, QUERY-014
+    #[test]
+    fn chat_417_the_request_carries_a_snapshot_of_the_loaded_messages() {
+        use crate::chat::fake::{FakeData, DEV};
+        use crate::chat::{ChatUpdate, RoomDiff, TimelineDiff, TimelineId};
+        let (mut st, s) = crate::chat::state::testing::state_with("ada");
+        let id = st.accounts[0].entry.id.clone();
+        st.open_room(&id, DEV);
+        let demo = FakeData::demo(1_800_000_000);
+        s.push(ChatUpdate::Rooms(vec![RoomDiff::Reset(demo.rooms.clone())]));
+        s.push(ChatUpdate::Timeline { id: TimelineId::room(DEV), diffs: vec![TimelineDiff::Reset(FakeData::items(&demo.events[DEV]))] });
+        st.poll();
+        let d = test_dir::TestDir::new("worker-chat");
+        let v = Vault::open(&d).unwrap();
+        let posts = PostIndex::in_memory();
+        let req = Request::new(&Ctx { vault: &v, mail: None, posts: &posts, chat: Some(&st) }, &Query::picker("c:release"));
+        assert!(req.chat.is_some(), "the messages are copied into the request");
+        // the window goes on (its chat state changes or is gone) while the worker reads the copy
+        drop(st);
+        let mut w = SearchWorker::default();
+        let id = w.submit(Slot::PICKER, req);
+        drain(&mut w);
+        let found = w.take(Slot::PICKER, id).unwrap();
+        assert!(found.hits.iter().any(|h| h.group == "Chat" && h.title.starts_with("Release plan")), "{:?}", found.hits.iter().map(|h| &h.title).collect::<Vec<_>>());
+        assert!(found.counts.unwrap().get(crate::search_sources::Kind::Chat) >= 2);
+        // no chat state: nothing is copied, and the lane and vocabulary requests have none
+        let bare_ctx = Ctx { vault: &v, mail: None, posts: &posts, chat: None };
+        assert!(Request::new(&bare_ctx, &Query::picker("release")).chat.is_none() && bare("release").chat.is_none());
     }
 
     // spec: QUERY-016

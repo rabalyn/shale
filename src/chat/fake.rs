@@ -1,0 +1,897 @@
+//! A made-up Matrix source: deterministic rooms and messages that cover every kind of timeline
+//! item, answering on a background thread like the real source will (CHAT-105). Tests, the demo
+//! account and the screenshots use it; nothing touches the network.
+
+use super::trust::{BackupStatus, DeviceRow, Emoji, Recover, TrustCmd, TrustUpdate, Verify};
+use super::*;
+use crate::calendar::time as t;
+use std::collections::HashMap;
+use std::sync::mpsc::{channel, Receiver, Sender as Tx};
+use std::time::Duration;
+
+/// How many events a page of the history has.
+pub const PAGE: usize = 20;
+
+/// A sender's party of the made-up rooms.
+pub const ADA: &str = "@ada:demo.test";
+const BEN: &str = "@ben:demo.test";
+const CARLA: &str = "@carla:demo.test";
+const BOT: &str = "@ci-bot:demo.test";
+
+/// The `MediaKey` of a picture that cannot be fetched (a missing file on the server).
+pub const MISSING: &str = "mxc://demo.test/missing";
+/// The `MediaKey` of a file too large to be fetched without asking.
+pub const LARGE: &str = "mxc://demo.test/backup";
+/// The room that has every kind of item, and its thread.
+pub const DEV: &str = "!dev:demo.test";
+pub const THREAD_ROOT: &str = "$dev-thread:demo.test";
+
+pub fn entry() -> ChatAccountEntry {
+    ChatAccountEntry { id: format!("matrix:{ADA}"), user_id: ADA.into(), homeserver: "https://demo.test".into(), display_name: "Ada Demo".into(), demo: true, ..Default::default() }
+}
+
+/// Everything the fake source knows.
+#[derive(Clone)]
+pub struct FakeData {
+    pub account: AccountInfo,
+    pub rooms: Vec<RoomSummary>,
+    /// the events of each room, oldest first, with the replies of threads among them
+    pub events: HashMap<String, Vec<EventItem>>,
+    /// what arrives in the Development room while it is open, as in a live room: a room change
+    /// that comes in between, and a new message (which then gets a reaction)
+    pub live: Vec<EventItem>,
+    /// a request of the phone waits for this device (CHAT-303)
+    pub incoming: bool,
+}
+
+fn who(user: &str) -> Sender {
+    let name = match user {
+        ADA => "Ada Demo",
+        BEN => "Ben Weber",
+        CARLA => "Carla Ruiz",
+        _ => "CI bot",
+    };
+    Sender { user_id: user.into(), name: name.into(), avatar: None }
+}
+
+fn message(kind: MsgKind, body: &str) -> Message {
+    Message { kind, body: body.into(), formatted: None, edited: false, attachment: None }
+}
+
+struct Room<'a> {
+    id: &'a str,
+    next: u32,
+    events: Vec<EventItem>,
+}
+
+impl Room<'_> {
+    /// Add an event `ago` seconds before `base`; the closure fills in the details.
+    fn add(&mut self, base: i64, ago: i64, user: &str, content: Content, more: impl FnOnce(&mut EventItem)) -> String {
+        self.next += 1;
+        let mut e = EventItem {
+            event_id: format!("${}{}:demo.test", self.id.trim_start_matches('!').split(':').next().unwrap_or(""), self.next),
+            room_id: self.id.into(),
+            sender: who(user),
+            ts: base - ago,
+            own: user == ADA,
+            content,
+            reactions: vec![],
+            in_reply_to: None,
+            thread_root: None,
+            thread: None,
+        };
+        more(&mut e);
+        let id = e.event_id.clone();
+        self.events.push(e);
+        id
+    }
+    fn text(&mut self, base: i64, ago: i64, user: &str, body: &str) -> String {
+        self.add(base, ago, user, Content::Message(message(MsgKind::Text, body)), |_| {})
+    }
+}
+
+const H: i64 = 3600;
+const D: i64 = 86_400;
+
+fn room_summary(id: &str, name: &str, kind: RoomKind, encrypted: bool, ago: i64, base: i64, preview: &str) -> RoomSummary {
+    RoomSummary { id: id.into(), name: name.into(), kind, topic: String::new(), children: vec![], unread: 0, mentions: 0, notify: Default::default(), encrypted, last_activity: base - ago, last_message: preview.into(), avatar: None }
+}
+
+fn reaction(key: &str, senders: &[&str], own: bool) -> Reaction {
+    Reaction { key: key.into(), senders: senders.iter().map(|s| s.to_string()).collect(), own }
+}
+
+impl FakeData {
+    /// The made-up account, `base` being "now" (unix seconds): two spaces, direct messages, and a
+    /// room with all the kinds of items, older history to page through, and a thread.
+    pub fn demo(base: i64) -> FakeData {
+        let mut events = HashMap::new();
+
+        // Development: every kind of item
+        let mut r = Room { id: DEV, next: 0, events: vec![] };
+        for i in 0..44 {
+            let user = [BEN, CARLA, ADA][i % 3];
+            r.text(base, 3 * D + 40 * 60 - i as i64 * 60, user, &format!("Older message {}", i + 1));
+        }
+        r.add(base, 2 * D, CARLA, Content::State("Carla Ruiz joined the room".into()), |_| {});
+        let plan = r.add(
+            base,
+            D + 5 * H,
+            BEN,
+            Content::Message(Message {
+                formatted: Some("<b>Release plan</b>: see <a href=\"https://demo.test/plan\">the plan</a>, then run <code>cargo test</code>.".into()),
+                ..message(MsgKind::Text, "Release plan: see the plan, then run cargo test.")
+            }),
+            |_| {},
+        );
+        r.add(base, D + 4 * H + 50 * 60, ADA, Content::Message(message(MsgKind::Text, "Sounds good, let's ship it on Friday.")), |e| {
+            e.reactions = vec![reaction("👍", &["Ben Weber", "Carla Ruiz"], false), reaction("🎉", &["Ben Weber", "Ada Demo"], true)];
+        });
+        r.add(base, D + 4 * H + 30 * 60, CARLA, Content::Message(message(MsgKind::Text, "Agreed, the plan covers the migration too.")), |e| {
+            e.in_reply_to = Some(ReplyTo { event_id: plan.clone(), sender: "Ben Weber".into(), preview: Some("Release plan: see the plan, then run cargo test.".into()) });
+        });
+        r.add(base, D + 4 * H, BEN, Content::Message(Message { edited: true, ..message(MsgKind::Text, "Standup is at 10:30 now (moved from 10:00).") }), |_| {});
+        r.add(base, D + 3 * H + 40 * 60, CARLA, Content::Redacted, |_| {});
+        r.add(base, D + 3 * H, CARLA, Content::Message(message(MsgKind::Image, "build-graph.png")), |e| {
+            if let Content::Message(m) = &mut e.content {
+                m.attachment = Some(Attachment {
+                    name: "build-graph.png".into(),
+                    mime: "image/png".into(),
+                    size: 84_000,
+                    source: MediaKey("mxc://demo.test/graph".into()),
+                    thumbnail: Some(MediaKey("mxc://demo.test/graph-thumb".into())),
+                    width: 640,
+                    height: 400,
+                });
+            }
+        });
+        r.add(base, D + 2 * H + 50 * 60, BEN, Content::Message(message(MsgKind::File, "report.pdf")), |e| {
+            if let Content::Message(m) = &mut e.content {
+                m.attachment = Some(Attachment { name: "report.pdf".into(), mime: "application/pdf".into(), size: 2_400_000, source: MediaKey("mxc://demo.test/report".into()), thumbnail: None, width: 0, height: 0 });
+            }
+        });
+        r.add(base, D + 2 * H + 40 * 60, BEN, Content::Message(message(MsgKind::File, "backup.tar.zst")), |e| {
+            if let Content::Message(m) = &mut e.content {
+                m.attachment = Some(Attachment { name: "backup.tar.zst".into(), mime: "application/zstd".into(), size: 850_000_000, source: MediaKey(LARGE.into()), thumbnail: None, width: 0, height: 0 });
+            }
+        });
+        r.add(base, D + 2 * H + 30 * 60, CARLA, Content::Message(message(MsgKind::Image, "old-photo.jpg")), |e| {
+            if let Content::Message(m) = &mut e.content {
+                m.attachment =
+                    Some(Attachment { name: "old-photo.jpg".into(), mime: "image/jpeg".into(), size: 90_000, source: MediaKey("mxc://demo.test/old-photo".into()), thumbnail: Some(MediaKey(MISSING.into())), width: 320, height: 200 });
+            }
+        });
+        r.add(base, 5 * H, BEN, Content::Message(message(MsgKind::Emote, "waves at everyone")), |_| {});
+        r.add(base, 4 * H + 30 * 60, BOT, Content::Message(message(MsgKind::Notice, "Build #812 passed (14 tests added)")), |_| {});
+        // the thread: the root is in the room, the replies only in the thread
+        r.add(base, 4 * H, BEN, Content::Message(message(MsgKind::Text, "Who can review the build setup?")), |e| {
+            e.event_id = THREAD_ROOT.into();
+            e.thread = Some(ThreadSummary { reply_count: 3, latest_sender: "Ben Weber".into(), latest_preview: "Thanks, merging after lunch.".into() });
+        });
+        let thread = |r: &mut Room, ago: i64, user: &str, body: &str| {
+            r.add(base, ago, user, Content::Message(message(MsgKind::Text, body)), |e| e.thread_root = Some(THREAD_ROOT.into()));
+        };
+        thread(&mut r, 3 * H + 50 * 60, CARLA, "I can take it this afternoon.");
+        thread(&mut r, 3 * H + 40 * 60, ADA, "Please also look at the cache keys.");
+        thread(&mut r, 3 * H + 30 * 60, BEN, "Thanks, merging after lunch.");
+        r.add(base, 2 * H, BEN, Content::Undecryptable(UtdReason::MissingKeys), |_| {});
+        r.add(base, H + 30 * 60, ADA, Content::Message(message(MsgKind::Text, "Back from lunch.")), |_| {});
+        r.add(base, 40 * 60, BEN, Content::Message(message(MsgKind::Text, "Merged. The release candidate is on its way.")), |e| e.reactions = vec![reaction("🚀", &["Carla Ruiz"], false)]);
+        events.insert(DEV.to_string(), r.events);
+
+        // Design: the other reasons a message cannot be read
+        let mut r = Room { id: "!design:demo.test", next: 0, events: vec![] };
+        r.text(base, 2 * D, CARLA, "Mockups are in the shared folder.");
+        r.add(base, D + 2 * H, CARLA, Content::Undecryptable(UtdReason::Historical), |_| {});
+        r.add(base, D, BEN, Content::Undecryptable(UtdReason::UnverifiedSender), |_| {});
+        r.add(base, 6 * H, BEN, Content::Undecryptable(UtdReason::Unknown), |_| {});
+        for (ago, reason) in [(5 * H, UtdReason::NoBackup), (4 * H + 40 * 60, UtdReason::SentBeforeJoin), (4 * H + 20 * 60, UtdReason::WithheldUnverified), (4 * H, UtdReason::Withheld)] {
+            r.add(base, ago, CARLA, Content::Undecryptable(reason), |_| {});
+        }
+        r.text(base, 3 * H, ADA, "I will redo the icons.");
+        events.insert("!design:demo.test".into(), r.events);
+
+        // the rest: short rooms
+        for (id, lines) in [
+            ("!garden:demo.test", ["Tomatoes are ripe.", "Bring a basket."]),
+            ("!random:demo.test", ["Anyone seen the new album?", "Not yet."]),
+            ("!ben:demo.test", ["Lunch at 12?", "Sure."]),
+            ("!carla:demo.test", ["Thanks for the review.", "Any time."]),
+        ] {
+            let mut r = Room { id, next: 0, events: vec![] };
+            r.text(base, 2 * H, if id == "!ben:demo.test" { BEN } else { CARLA }, lines[0]);
+            r.text(base, H, ADA, lines[1]);
+            events.insert(id.to_string(), r.events);
+        }
+
+        let mut shale = room_summary("!shale:demo.test", "Shale team", RoomKind::Space, false, 2 * D, base, "");
+        shale.children = vec![DEV.into(), "!design:demo.test".into()];
+        let mut home = room_summary("!home:demo.test", "Home", RoomKind::Space, false, 3 * D, base, "");
+        home.children = vec!["!garden:demo.test".into()];
+        let mut dev = room_summary(DEV, "Development", RoomKind::Room, true, 40 * 60, base, "Merged. The release candidate is on its way.");
+        (dev.unread, dev.mentions, dev.topic) = (3, 1, "Builds, reviews and releases".into());
+        let mut design = room_summary("!design:demo.test", "Design", RoomKind::Room, true, 3 * H, base, "I will redo the icons.");
+        design.unread = 1;
+        // one room of each setting (CHAT-173): a mentions-only room with four unread messages of which one mentions Ada, a muted
+        // room with a mention that shows nothing, and a direct message with two unread messages
+        let mut garden = room_summary("!garden:demo.test", "Garden", RoomKind::Room, false, H, base, "Bring a basket.");
+        (garden.unread, garden.mentions, garden.notify) = (4, 1, NotifyMode::Mentions);
+        let mut random = room_summary("!random:demo.test", "Random", RoomKind::Room, false, 5 * H, base, "Not yet.");
+        (random.unread, random.mentions, random.notify) = (6, 1, NotifyMode::Mute);
+        let mut carla = room_summary("!carla:demo.test", "Carla Ruiz", RoomKind::Direct, true, D, base, "Any time.");
+        carla.unread = 2;
+        let rooms = vec![shale, home, dev, design, garden, random, room_summary("!ben:demo.test", "Ben Weber", RoomKind::Direct, true, 30 * 60, base, "Sure."), carla];
+        let mut live = Room { id: DEV, next: 100, events: vec![] };
+        live.add(base, 30 * 60, BEN, Content::State("Ben Weber changed the topic".into()), |_| {});
+        live.add(base, 20, CARLA, Content::Message(message(MsgKind::Text, "Anyone free for a quick review?")), |_| {});
+        FakeData { account: AccountInfo { display_name: "Ada Demo".into(), avatar: None, sync: SyncState::Syncing, trust: TrustState::Verified, backup: BackupStatus::On }, rooms, events, live: live.events, incoming: false }
+    }
+
+    /// Another device of the account asks to verify this one as soon as the account is up (`--view chat-incoming`, CHAT-303).
+    pub fn with_incoming_request(mut self) -> FakeData {
+        self.incoming = true;
+        self
+    }
+
+    /// The same account on a device that is not verified yet: it needs the recovery key or another device (CHAT-300).
+    pub fn unverified(mut self) -> FakeData {
+        self.account.trust = TrustState::Unverified;
+        self.account.backup = BackupStatus::Unknown;
+        self
+    }
+
+    /// The items of a timeline for these events, with a divider before each new day.
+    pub(crate) fn items(events: &[EventItem]) -> Vec<TimelineItem> {
+        let mut out = vec![];
+        let mut day = None;
+        for e in events {
+            let d = t::utc_to_local(e.ts).0;
+            if day != Some(d) {
+                out.push(TimelineItem::DayDivider(e.ts));
+                day = Some(d);
+            }
+            out.push(TimelineItem::Event(Box::new(e.clone())));
+        }
+        out
+    }
+
+    /// What arrives right after the Development room's first items: its unread count goes up, a
+    /// room change comes in before the new message, and the message is shown with a reaction.
+    fn live_updates(&self, id: &TimelineId, len: usize) -> Vec<ChatUpdate> {
+        let [change, new] = &self.live[..] else { return vec![] };
+        let mut room = self.rooms.iter().find(|r| r.id == id.room).cloned().expect("the room is in the list");
+        if let Content::Message(m) = &new.content {
+            (room.unread, room.last_message, room.last_activity) = (room.unread + 1, m.body.clone(), new.ts);
+        }
+        let reacted = EventItem { reactions: vec![reaction("👀", &["Ben Weber"], false)], ..new.clone() };
+        vec![
+            ChatUpdate::Rooms(vec![RoomDiff::Upsert(room)]),
+            ChatUpdate::Timeline {
+                id: id.clone(),
+                diffs: vec![
+                    TimelineDiff::Append(vec![TimelineItem::Event(Box::new(new.clone()))]),
+                    TimelineDiff::Insert { index: len, item: TimelineItem::Event(Box::new(change.clone())) },
+                    TimelineDiff::Set { index: len + 1, item: TimelineItem::Event(Box::new(reacted)) },
+                ],
+            },
+            // the sync tells of an edit of the new message too: the archive asks the source for it (CHAT-438)
+            ChatUpdate::ArchiveTouched { room: id.room.clone(), events: vec![new.event_id.clone()] },
+        ]
+    }
+
+    /// The events of the room's own timeline: the replies of threads are not in it.
+    fn main(&self, room: &str) -> Vec<EventItem> {
+        self.events.get(room).map(|v| v.iter().filter(|e| e.thread_root.is_none()).cloned().collect()).unwrap_or_default()
+    }
+}
+
+/// A picture made of a gradient, as PNG bytes: the same bytes for the same key.
+pub fn picture(key: &str) -> Vec<u8> {
+    let hue = (crate::social::images::fnv(key) % 100) as f32 / 10.0;
+    let (w, h) = if key.ends_with("thumb") { (240, 150) } else { (640, 400) };
+    let img = image::RgbaImage::from_fn(w, h, |x, y| {
+        let (fx, fy) = (x as f32 / w as f32, y as f32 / h as f32);
+        let wave = ((fx * 9.0 + hue).sin() * 0.5 + 0.5) * 0.35;
+        let c = |k: f32| ((0.25 + 0.55 * (fy * (1.0 - k) + fx * k) + wave * k) * 255.0).clamp(0.0, 255.0) as u8;
+        image::Rgba([c(0.2 + hue.fract() * 0.3), c(0.5), c(0.9 - hue.fract() * 0.3), 255])
+    });
+    let mut out = std::io::Cursor::new(vec![]);
+    img.write_to(&mut out, image::ImageFormat::Png).expect("a gradient encodes");
+    out.into_inner()
+}
+
+/// The fake source: a thread that answers the commands it is sent after `delay`.
+pub struct FakeSource {
+    commands: Tx<ChatCommand>,
+    updates: Receiver<ChatUpdate>,
+}
+
+impl FakeSource {
+    pub fn new(data: FakeData, wake: Waker, delay: Duration) -> FakeSource {
+        let (commands, rx) = channel::<ChatCommand>();
+        let (tx, updates) = channel();
+        std::thread::spawn(move || {
+            let send = |u: ChatUpdate| {
+                let _ = tx.send(u);
+                wake();
+            };
+            // the device is not verified while the connection is made, then it needs the recovery key, then it is ready
+            std::thread::sleep(delay);
+            send(ChatUpdate::Account(AccountInfo { sync: SyncState::Connecting, trust: TrustState::Unverified, ..data.account.clone() }));
+            std::thread::sleep(delay);
+            send(ChatUpdate::Account(AccountInfo { trust: TrustState::NeedsRecoveryKey, ..data.account.clone() }));
+            std::thread::sleep(delay);
+            send(ChatUpdate::Account(data.account.clone()));
+            send(ChatUpdate::Rooms(vec![RoomDiff::Reset(data.rooms.clone())]));
+            let mut account = data.account.clone();
+            if data.incoming {
+                send(ChatUpdate::Trust(TrustUpdate::Verify(Verify::Incoming { device: "Phone (ADAPHONE)".into() })));
+            }
+            // where each open timeline's loaded part starts, in its list of events
+            let mut starts: HashMap<TimelineId, usize> = HashMap::new();
+            // ends when the window drops the source
+            while let Ok(cmd) = rx.recv() {
+                std::thread::sleep(delay);
+                match cmd {
+                    ChatCommand::OpenRoom { room } => {
+                        if !data.rooms.iter().any(|r| r.id == room) {
+                            send(ChatUpdate::Error(format!("There is no room {room}")));
+                            continue;
+                        }
+                        let main = data.main(&room);
+                        let start = main.len().saturating_sub(PAGE);
+                        let id = TimelineId::room(&room);
+                        let first = FakeData::items(&main[start..]);
+                        let len = first.len();
+                        send(ChatUpdate::Timeline { id: id.clone(), diffs: vec![TimelineDiff::Reset(first)] });
+                        send(ChatUpdate::Pagination { id: id.clone(), state: if start == 0 { Pagination::Done } else { Pagination::Idle } });
+                        starts.insert(id.clone(), start);
+                        if room == DEV {
+                            for u in data.live_updates(&id, len) {
+                                send(u);
+                            }
+                        }
+                    }
+                    ChatCommand::OpenThread { room, root } => {
+                        let all = data.events.get(&room).cloned().unwrap_or_default();
+                        let items: Vec<TimelineItem> = all.into_iter().filter(|e| e.event_id == root || e.thread_root.as_deref() == Some(root.as_str())).map(|e| TimelineItem::Event(Box::new(e))).collect();
+                        let id = TimelineId::thread(&room, &root);
+                        send(ChatUpdate::Timeline { id: id.clone(), diffs: vec![TimelineDiff::Reset(items)] });
+                        send(ChatUpdate::Pagination { id, state: Pagination::Done });
+                    }
+                    ChatCommand::CloseTimeline(id) => {
+                        starts.remove(&id);
+                    }
+                    ChatCommand::Paginate(id) => {
+                        let main = data.main(&id.room);
+                        let Some(start) = starts.get(&id).copied().filter(|_| id.thread.is_none()) else {
+                            send(ChatUpdate::Pagination { id, state: Pagination::Done });
+                            continue;
+                        };
+                        let from = start.saturating_sub(PAGE);
+                        let mut diffs = vec![];
+                        // the divider at the top of the loaded part goes when the page ends on the same day
+                        if start < main.len() && from < start && t::utc_to_local(main[start - 1].ts).0 == t::utc_to_local(main[start].ts).0 {
+                            diffs.push(TimelineDiff::Remove { index: 0 });
+                        }
+                        diffs.push(TimelineDiff::Prepend(FakeData::items(&main[from..start])));
+                        starts.insert(id.clone(), from);
+                        send(ChatUpdate::Timeline { id: id.clone(), diffs });
+                        send(ChatUpdate::Pagination { id, state: if from == 0 { Pagination::Done } else { Pagination::Idle } });
+                    }
+                    ChatCommand::Trust(cmd) => {
+                        for u in trust_answer(cmd, &mut account) {
+                            send(u);
+                        }
+                    }
+                    ChatCommand::FetchMedia(key) => {
+                        let result = match key.0.as_str() {
+                            MISSING => Err("The file is not on the server any more (404)".to_string()),
+                            k if k.contains("report") => Ok(b"%PDF-1.4 a made-up report".to_vec()),
+                            k if k.contains("backup") => Ok(b"a made-up archive".to_vec()),
+                            k => Ok(picture(k)),
+                        };
+                        send(ChatUpdate::Media { key, result });
+                    }
+                    ChatCommand::ArchiveFile(key) => {
+                        let result = match key.0.as_str() {
+                            // the file that cannot be had (CHAT-422)
+                            k if k.contains("old-photo") || k == MISSING => Err("The file is not on the server any more (404)".to_string()),
+                            k if k.contains("report") => Ok(b"%PDF-1.4 a made-up report".to_vec()),
+                            k if k.contains("backup") => Ok(b"a made-up archive".to_vec()),
+                            k => Ok(picture(k)),
+                        };
+                        send(ChatUpdate::ArchiveFile { key, result });
+                    }
+                    // the made-up server has no edits and no keys that come later: nothing to report
+                    ChatCommand::ArchiveRefresh { room, .. } | ChatCommand::ArchiveCatchUp { room, .. } => send(ChatUpdate::ArchiveEvents { room, events: vec![], failed: vec![] }),
+                }
+            }
+        });
+        FakeSource { commands, updates }
+    }
+}
+
+/// The recovery key of the made-up account (the demo accepts this one, with or without the spaces).
+pub const DEMO_RECOVERY_KEY: &str = "EsDm 0Ke9 Y123 4567 89ab cdef";
+
+fn demo_devices(verified: bool) -> Vec<DeviceRow> {
+    vec![
+        DeviceRow { id: "ADADEMO1".into(), name: "Shale on this computer".into(), verified, this: true },
+        DeviceRow { id: "ADAPHONE".into(), name: "Phone".into(), verified: true, this: false },
+        DeviceRow { id: "ADAOLD".into(), name: "Old tablet".into(), verified: false, this: false },
+    ]
+}
+
+/// The seven pictures the made-up phone shows.
+fn demo_emoji() -> Vec<Emoji> {
+    [("🐶", "Dog"), ("🔑", "Key"), ("🌹", "Rose"), ("🎸", "Guitar"), ("🍄", "Mushroom"), ("📌", "Pin"), ("🔒", "Lock")].iter().map(|(s, n)| Emoji { symbol: (*s).into(), name: (*n).into() }).collect()
+}
+
+/// What the made-up source answers to a command of trust, and what it makes of the account (CHAT-300).
+fn trust_answer(cmd: TrustCmd, account: &mut AccountInfo) -> Vec<ChatUpdate> {
+    let phone = "Phone (ADAPHONE)".to_string();
+    let verify = |v: Verify| ChatUpdate::Trust(TrustUpdate::Verify(v));
+    match cmd {
+        TrustCmd::ListDevices => vec![ChatUpdate::Trust(TrustUpdate::Devices(demo_devices(account.trust == TrustState::Verified)))],
+        TrustCmd::Request { .. } => vec![verify(Verify::Waiting { device: phone.clone() }), verify(Verify::Emoji { device: phone, emoji: demo_emoji() })],
+        TrustCmd::Accept => vec![verify(Verify::Emoji { device: phone, emoji: demo_emoji() })],
+        TrustCmd::Confirm => {
+            account.trust = TrustState::Verified;
+            account.backup = BackupStatus::On;
+            vec![verify(Verify::Confirmed), verify(Verify::Done), ChatUpdate::Account(account.clone()), ChatUpdate::Trust(TrustUpdate::Devices(demo_devices(true)))]
+        }
+        TrustCmd::Mismatch => vec![verify(Verify::Cancelled { reason: "the pictures did not match, so nothing was verified. If you did not start this yourself, someone may be trying to get at your keys.".into() })],
+        TrustCmd::Cancel => vec![verify(Verify::Cancelled { reason: "it was cancelled".into() })],
+        TrustCmd::Recover(secret) => {
+            let squeeze = |s: &str| s.split_whitespace().collect::<String>();
+            if squeeze(secret.expose()) == squeeze(DEMO_RECOVERY_KEY) {
+                account.trust = TrustState::Verified;
+                account.backup = BackupStatus::Busy;
+                let getting_ready = ChatUpdate::Account(account.clone());
+                account.backup = BackupStatus::Restoring;
+                let restoring = ChatUpdate::Account(account.clone());
+                account.backup = BackupStatus::On;
+                vec![
+                    ChatUpdate::Trust(TrustUpdate::Recover(Recover::Working)),
+                    getting_ready,
+                    ChatUpdate::Trust(TrustUpdate::Recover(Recover::Restoring { done: 1, total: 2 })),
+                    restoring,
+                    ChatUpdate::Trust(TrustUpdate::Recover(Recover::Done)),
+                    ChatUpdate::Account(account.clone()),
+                    // the keys of the backup came down: the archive reads what it could not before (CHAT-439)
+                    ChatUpdate::KeysArrived { rooms: vec![DEV.into()] },
+                ]
+            } else {
+                vec![ChatUpdate::Trust(TrustUpdate::Recover(Recover::Failed("This is not the recovery key or passphrase of this account. Nothing was changed.".into())))]
+            }
+        }
+    }
+}
+
+impl ChatSource for FakeSource {
+    fn command(&mut self, cmd: ChatCommand) {
+        let _ = self.commands.send(cmd);
+    }
+    fn poll(&mut self) -> Vec<ChatUpdate> {
+        self.updates.try_iter().collect()
+    }
+}
+
+/// A made-up client for the settings' sign-in (CHAT-151): it answers the commands of Settings → Matrix the way the real
+/// one does, without a server or a thread, so that the settings can be shown and tried without an account
+/// (`--view chat-settings`) and every kind of answer is built by code that always compiles. At `Restore` it brings back
+/// three accounts: one that is fine, one whose saved sign-in cannot be restored and one whose session the server ended.
+/// A sign-in with the older single sign-on succeeds at once (as if the person had approved in the browser); a sign-in
+/// with the account service waits for the browser until it is cancelled. Its sources are the made-up one of the demo account.
+pub struct DemoBackend {
+    wake: Waker,
+    state: std::sync::Mutex<DemoClient>,
+}
+
+#[derive(Default)]
+struct DemoClient {
+    events: std::collections::VecDeque<backend::AccountEvent>,
+    accounts: Vec<backend::AccountRow>,
+    waiting: bool,
+}
+
+fn demo_row(user: &str) -> backend::AccountRow {
+    let name = user.trim_start_matches('@').split(':').next().unwrap_or_default().to_string();
+    backend::AccountRow { id: format!("matrix:{user}"), user_id: user.to_string(), device_id: format!("{}DEMO", name.to_uppercase()), homeserver: "https://demo.test".into(), oauth: true }
+}
+
+/// Take an account off the list: signed out (the device ended on the server) or only forgotten here.
+fn end(s: &mut DemoClient, account: &str, signed_out: bool) {
+    use backend::AccountEvent;
+    match s.accounts.iter().position(|a| a.id == account) {
+        Some(i) => {
+            let row = s.accounts.remove(i);
+            s.events.push_back(if signed_out { AccountEvent::SignedOut(row) } else { AccountEvent::Forgotten(row) });
+        }
+        None => s.events.push_back(AccountEvent::Failed { command: if signed_out { "sign out" } else { "forget locally" }.into(), message: "There is no such account on this computer.".into() }),
+    }
+}
+
+impl DemoBackend {
+    pub fn new(wake: Waker) -> DemoBackend {
+        DemoBackend { wake, state: Default::default() }
+    }
+}
+
+impl backend::RealBackend for DemoBackend {
+    fn account(&self, cmd: backend::AccountCmd) {
+        use backend::{AccountCmd, AccountEvent, SignInStep};
+        let mut s = self.state.lock().unwrap_or_else(|e| e.into_inner());
+        let failed = |command: &str, message: &str| AccountEvent::Failed { command: command.into(), message: message.into() };
+        match cmd {
+            AccountCmd::Restore => {
+                let (ada, ben, cara) = (demo_row("@ada:demo.test"), demo_row("@ben:demo.test"), demo_row("@cara:demo.test"));
+                s.events.extend([
+                    AccountEvent::SignedIn { account: ada.clone(), restored: true },
+                    AccountEvent::RestoreFailed { account: ben.clone(), message: "The saved session could not be restored: its keyring entry is gone.".into() },
+                    AccountEvent::SignedIn { account: cara.clone(), restored: true },
+                    AccountEvent::SessionEnded { account: cara.id.clone(), message: "The server ended this sign-in (it was signed out from another place, or the server forgot it). Sign in again.".into() },
+                    AccountEvent::Accounts(vec![ada.clone(), ben.clone(), cara.clone()]),
+                ]);
+                s.accounts = vec![ada, ben, cara];
+            }
+            AccountCmd::SignIn { target, legacy } => {
+                let target = target.trim().to_string();
+                if target.is_empty() {
+                    s.events.push_back(failed("sign in", "Type a user ID or a server."));
+                } else if s.waiting {
+                    s.events.push_back(failed("sign in", "A sign-in is already waiting for the browser. Finish or cancel it first."));
+                } else {
+                    s.events.push_back(AccountEvent::Progress(SignInStep::Discovering));
+                    let url = "https://auth.demo.test/authorize?client_id=demo&response_type=code".to_string();
+                    if legacy {
+                        let user = if target.starts_with('@') { target.clone() } else { format!("@you:{target}") };
+                        let row = backend::AccountRow { oauth: false, ..demo_row(&user) };
+                        s.events.extend([AccountEvent::Progress(SignInStep::WaitingForBrowser { url }), AccountEvent::Progress(SignInStep::Finishing), AccountEvent::SignedIn { account: row.clone(), restored: false }]);
+                        s.accounts.push(row);
+                    } else {
+                        s.events.extend([AccountEvent::Progress(SignInStep::ClientRegistered), AccountEvent::Progress(SignInStep::WaitingForBrowser { url })]);
+                        s.waiting = true;
+                    }
+                }
+            }
+            AccountCmd::CancelSignIn => {
+                if std::mem::take(&mut s.waiting) {
+                    s.events.push_back(failed("sign in", "The sign-in was cancelled."));
+                }
+            }
+            AccountCmd::SignOut { account } => end(&mut s, &account, true),
+            AccountCmd::ForgetLocally { account } => end(&mut s, &account, false),
+            // the made-up client has no store: nothing was cached, nothing is given back
+            #[cfg(feature = "matrix")]
+            AccountCmd::ClearMediaCache { account } => s.events.push_back(AccountEvent::MediaCacheCleared { account, result: Ok(0) }),
+        }
+        drop(s);
+        (self.wake)();
+    }
+
+    fn poll_accounts(&self) -> Vec<backend::AccountEvent> {
+        self.state.lock().unwrap_or_else(|e| e.into_inner()).events.drain(..).collect()
+    }
+
+    fn connect(&self, _entry: &ChatAccountEntry) -> Box<dyn ChatSource> {
+        Box::new(FakeSource::new(FakeData::demo(t::now()), self.wake.clone(), Duration::ZERO))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::time::Instant;
+
+    const BASE: i64 = 1_800_000_000;
+
+    fn source(delay: Duration) -> FakeSource {
+        FakeSource::new(FakeData::demo(BASE), Arc::new(|| {}), delay)
+    }
+
+    fn collect(s: &mut FakeSource, until: impl Fn(&[ChatUpdate]) -> bool) -> Vec<ChatUpdate> {
+        let end = Instant::now() + Duration::from_secs(10);
+        let mut got = vec![];
+        while !until(&got) && Instant::now() < end {
+            got.extend(s.poll());
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        got
+    }
+
+    // spec: CHAT-105
+    #[test]
+    fn the_demo_data_has_every_kind_of_item_and_is_the_same_every_time() {
+        let (a, b) = (FakeData::demo(BASE), FakeData::demo(BASE));
+        let mut rooms: Vec<&String> = a.events.keys().collect();
+        rooms.sort();
+        assert_eq!(rooms.len(), 6);
+        for room in rooms {
+            assert_eq!(format!("{:?}", a.events[room]), format!("{:?}", b.events[room]), "deterministic: {room}");
+        }
+        let dev = &a.events[DEV];
+        let has = |f: &dyn Fn(&EventItem) -> bool| dev.iter().any(f);
+        let msg = |e: &EventItem, k: MsgKind| matches!(&e.content, Content::Message(m) if m.kind == k);
+        for k in [MsgKind::Text, MsgKind::Emote, MsgKind::Notice, MsgKind::Image, MsgKind::File] {
+            assert!(has(&|e| msg(e, k)), "{k:?}");
+        }
+        assert!(has(&|e| matches!(&e.content, Content::Message(m) if m.formatted.is_some())), "formatted");
+        assert!(has(&|e| matches!(&e.content, Content::Message(m) if m.edited)), "edited");
+        assert!(has(&|e| e.content == Content::Redacted), "redacted");
+        assert!(has(&|e| matches!(e.content, Content::Undecryptable(_))), "undecryptable");
+        assert!(has(&|e| matches!(e.content, Content::State(_))), "state");
+        assert!(has(&|e| !e.reactions.is_empty()), "reactions");
+        assert!(has(&|e| e.in_reply_to.is_some()), "reply");
+        assert!(has(&|e| e.thread.is_some()) && has(&|e| e.thread_root.is_some()), "thread");
+        assert!(has(&|e| matches!(&e.content, Content::Message(m) if m.attachment.as_ref().is_some_and(|a| a.size > 100_000_000))), "a large file");
+        let reasons: Vec<UtdReason> = a.events["!design:demo.test"].iter().filter_map(|e| if let Content::Undecryptable(r) = e.content { Some(r) } else { None }).collect();
+        assert_eq!(reasons.len(), 7, "every reason a message cannot be read has an example (CHAT-310)");
+        assert!(a.rooms.iter().any(|r| r.kind == RoomKind::Space) && a.rooms.iter().any(|r| r.kind == RoomKind::Direct));
+        assert!(dev.iter().all(|e| e.room_id == DEV && e.event_id.starts_with('$')), "ids on every item");
+        assert!(dev.len() > 3 * PAGE, "more history than a page");
+    }
+
+    // spec: CHAT-105
+    #[test]
+    fn the_source_answers_on_its_own_thread_in_pages_and_the_thread_has_its_replies() {
+        let mut s = source(Duration::ZERO);
+        let first = collect(&mut s, |g| g.iter().any(|u| matches!(u, ChatUpdate::Rooms(_))));
+        assert!(matches!(first[0], ChatUpdate::Account(AccountInfo { sync: SyncState::Connecting, .. })));
+        let trust: Vec<TrustState> = first.iter().filter_map(|u| if let ChatUpdate::Account(i) = u { Some(i.trust) } else { None }).collect();
+        assert_eq!(trust, [TrustState::Unverified, TrustState::NeedsRecoveryKey, TrustState::Verified], "the device gets ready step by step");
+        let ChatUpdate::Rooms(d) = first.last().unwrap() else { panic!() };
+        assert!(matches!(&d[0], RoomDiff::Reset(r) if r.len() == 8));
+        s.command(ChatCommand::OpenRoom { room: DEV.into() });
+        let got = collect(&mut s, |g| g.iter().any(|u| matches!(u, ChatUpdate::Pagination { .. })));
+        let mut tl = timeline::TimelineState::default();
+        for u in got {
+            if let ChatUpdate::Timeline { diffs, .. } = u {
+                tl.apply(diffs);
+            }
+        }
+        assert_eq!(tl.events().count(), PAGE + 2, "the first page and what arrived live");
+        let evs: Vec<&EventItem> = tl.events().collect();
+        let (last, before) = (evs[evs.len() - 1], evs[evs.len() - 2]);
+        assert!(matches!(&last.content, Content::Message(m) if m.body == "Anyone free for a quick review?") && last.reactions.len() == 1, "the new message got its reaction");
+        assert!(matches!(&before.content, Content::State(s) if s.contains("changed the topic")), "the room change is before it");
+        assert!(tl.events().all(|e| e.thread_root.is_none()), "no replies of threads in the room");
+        assert!(matches!(tl.items[0], TimelineItem::DayDivider(_)));
+        // pages until the start: the history ends, nothing twice, one divider per day
+        let id = TimelineId::room(DEV);
+        loop {
+            s.command(ChatCommand::Paginate(id.clone()));
+            let got = collect(&mut s, |g| g.iter().any(|u| matches!(u, ChatUpdate::Pagination { .. })));
+            let mut done = false;
+            for u in got {
+                match u {
+                    ChatUpdate::Timeline { diffs, .. } => tl.apply(diffs),
+                    ChatUpdate::Pagination { state, .. } => done = state == Pagination::Done,
+                    _ => {}
+                }
+            }
+            if done {
+                break;
+            }
+        }
+        let ids: Vec<&str> = tl.events().map(|e| e.event_id.as_str()).collect();
+        let mut sorted = ids.clone();
+        sorted.sort_unstable();
+        sorted.dedup();
+        assert_eq!(sorted.len(), ids.len(), "no event twice");
+        assert!(tl.events().zip(tl.events().skip(1)).all(|(a, b)| a.ts <= b.ts), "in order");
+        let dividers: Vec<i64> = tl.items.iter().filter_map(|i| if let TimelineItem::DayDivider(d) = i { Some(t::utc_to_local(*d).0) } else { None }).collect();
+        let mut days = dividers.clone();
+        days.dedup();
+        assert_eq!(days, dividers, "a divider per day, never two for one day");
+        // the thread
+        s.command(ChatCommand::OpenThread { room: DEV.into(), root: THREAD_ROOT.into() });
+        let got = collect(&mut s, |g| g.iter().any(|u| matches!(u, ChatUpdate::Pagination { .. })));
+        let ChatUpdate::Timeline { id, diffs } = &got[0] else { panic!() };
+        assert_eq!(id, &TimelineId::thread(DEV, THREAD_ROOT));
+        let mut th = timeline::TimelineState::default();
+        th.apply(diffs.clone());
+        assert_eq!(th.events().count(), 4, "the root and its three replies");
+        assert_eq!(th.events().next().unwrap().event_id, THREAD_ROOT);
+    }
+
+    // spec: CHAT-105
+    #[test]
+    fn media_arrives_as_bytes_and_a_missing_file_as_an_error() {
+        let mut s = source(Duration::ZERO);
+        for k in ["mxc://demo.test/graph-thumb", MISSING, "mxc://demo.test/report"] {
+            s.command(ChatCommand::FetchMedia(MediaKey(k.into())));
+        }
+        let got = collect(&mut s, |g| g.iter().filter(|u| matches!(u, ChatUpdate::Media { .. })).count() == 3);
+        let media: Vec<(&str, &Result<Vec<u8>, String>)> = got.iter().filter_map(|u| if let ChatUpdate::Media { key, result } = u { Some((key.0.as_str(), result)) } else { None }).collect();
+        assert!(media[0].1.as_ref().is_ok_and(|b| b.starts_with(b"\x89PNG")));
+        assert_eq!(picture("k"), picture("k"));
+        assert!(media[1].1.as_ref().is_err_and(|e| e.contains("404")));
+        assert!(media[2].1.as_ref().is_ok_and(|b| b.starts_with(b"%PDF")));
+    }
+
+    // spec: CHAT-100, CHAT-442
+    #[test]
+    fn chat_100_the_source_is_asked_only_to_read_and_answers_each_request_without_sending_anything() {
+        let mut s = source(Duration::ZERO);
+        let id = TimelineId::room(DEV);
+        let reads = [
+            ChatCommand::OpenRoom { room: DEV.into() },
+            ChatCommand::OpenThread { room: DEV.into(), root: THREAD_ROOT.into() },
+            ChatCommand::Paginate(id.clone()),
+            ChatCommand::FetchMedia(MediaKey("mxc://demo.test/report".into())),
+            ChatCommand::ArchiveRefresh { room: DEV.into(), events: vec![] },
+            ChatCommand::CloseTimeline(id),
+        ];
+        // (an exhaustive match: a command that sends something has to be added here and noticed)
+        for c in &reads {
+            match c {
+                ChatCommand::OpenRoom { .. }
+                | ChatCommand::OpenThread { .. }
+                | ChatCommand::CloseTimeline(_)
+                | ChatCommand::Paginate(_)
+                | ChatCommand::FetchMedia(_)
+                | ChatCommand::ArchiveFile(_)
+                | ChatCommand::ArchiveRefresh { .. }
+                | ChatCommand::ArchiveCatchUp { .. } => {}
+                // the one command that is more than a read: verification and the recovery key (CHAT-300), tested on its own
+                ChatCommand::Trust(_) => unreachable!("not in the list of reads"),
+            }
+            s.command(c.clone());
+        }
+        let got = collect(&mut s, |g| g.iter().filter(|u| matches!(u, ChatUpdate::Media { .. })).count() == 1);
+        assert!(
+            got.iter().all(|u| matches!(
+                u,
+                ChatUpdate::Account(_) | ChatUpdate::Rooms(_) | ChatUpdate::Timeline { .. } | ChatUpdate::Pagination { .. } | ChatUpdate::Media { .. } | ChatUpdate::ArchiveEvents { .. } | ChatUpdate::ArchiveTouched { .. }
+            )),
+            "{got:?}"
+        );
+    }
+
+    // spec: CHAT-300, CHAT-301, CHAT-302, CHAT-305, CHAT-306, CHAT-323
+    #[test]
+    fn the_made_up_source_verifies_with_seven_pictures_and_unlocks_only_with_its_recovery_key() {
+        use super::super::trust::{Recover, TrustCmd, TrustUpdate, Verify};
+        let mut s = FakeSource::new(FakeData::demo(BASE).unverified(), Arc::new(|| {}), Duration::ZERO);
+        let first = collect(&mut s, |g| g.iter().any(|u| matches!(u, ChatUpdate::Rooms(_))));
+        assert!(matches!(first.iter().rev().find_map(|u| if let ChatUpdate::Account(i) = u { Some(i) } else { None }), Some(AccountInfo { trust: TrustState::Unverified, backup: BackupStatus::Unknown, .. })), "the device starts unverified");
+        let ask = |s: &mut FakeSource, cmd: TrustCmd, n: usize| -> Vec<ChatUpdate> {
+            s.command(ChatCommand::Trust(cmd));
+            collect(s, |g| g.len() >= n)
+        };
+        let devices = ask(&mut s, TrustCmd::ListDevices, 1);
+        assert!(matches!(&devices[0], ChatUpdate::Trust(TrustUpdate::Devices(d)) if d.len() == 3 && d[0].this && !d[0].verified && d[1].verified));
+        // a mismatch ends it with the warning
+        let got = ask(&mut s, TrustCmd::Request { device: None }, 2);
+        assert!(matches!(&got[0], ChatUpdate::Trust(TrustUpdate::Verify(Verify::Waiting { .. }))));
+        assert!(matches!(&got[1], ChatUpdate::Trust(TrustUpdate::Verify(Verify::Emoji { emoji, .. })) if emoji.len() == 7));
+        let got = ask(&mut s, TrustCmd::Mismatch, 1);
+        assert!(matches!(&got[0], ChatUpdate::Trust(TrustUpdate::Verify(Verify::Cancelled { reason })) if reason.contains("did not match")));
+        // accepting a request of the phone, then cancelling
+        let got = ask(&mut s, TrustCmd::Accept, 1);
+        assert!(matches!(&got[0], ChatUpdate::Trust(TrustUpdate::Verify(Verify::Emoji { .. }))));
+        let got = ask(&mut s, TrustCmd::Cancel, 1);
+        assert!(matches!(&got[0], ChatUpdate::Trust(TrustUpdate::Verify(Verify::Cancelled { reason })) if reason == "it was cancelled"));
+        // a wrong key changes nothing; the right one (typed with other spacing) verifies and restores
+        let got = ask(&mut s, TrustCmd::Recover(super::super::trust::Secret::new("not the key")), 1);
+        assert!(matches!(&got[0], ChatUpdate::Trust(TrustUpdate::Recover(Recover::Failed(why))) if why.contains("Nothing was changed")));
+        let key = DEMO_RECOVERY_KEY.replace(' ', "  ");
+        let got = ask(&mut s, TrustCmd::Recover(super::super::trust::Secret::new(&key)), 6);
+        assert!(matches!(&got[0], ChatUpdate::Trust(TrustUpdate::Recover(Recover::Working))));
+        assert!(matches!(&got[1], ChatUpdate::Account(AccountInfo { trust: TrustState::Verified, backup: BackupStatus::Busy, .. })));
+        assert!(matches!(&got[2], ChatUpdate::Trust(TrustUpdate::Recover(Recover::Restoring { done: 1, total: 2 }))));
+        assert!(matches!(&got[3], ChatUpdate::Account(AccountInfo { trust: TrustState::Verified, backup: BackupStatus::Restoring, .. })));
+        assert!(matches!(&got[4], ChatUpdate::Trust(TrustUpdate::Recover(Recover::Done))));
+        assert!(matches!(&got[5], ChatUpdate::Account(AccountInfo { trust: TrustState::Verified, backup: BackupStatus::On, .. })));
+        // on a fresh unverified device the comparison verifies it
+        let mut s = FakeSource::new(FakeData::demo(BASE).unverified(), Arc::new(|| {}), Duration::ZERO);
+        collect(&mut s, |g| g.iter().any(|u| matches!(u, ChatUpdate::Rooms(_))));
+        let got = ask(&mut s, TrustCmd::Confirm, 4);
+        assert!(matches!(&got[0], ChatUpdate::Trust(TrustUpdate::Verify(Verify::Confirmed))) && matches!(&got[1], ChatUpdate::Trust(TrustUpdate::Verify(Verify::Done))));
+        assert!(matches!(&got[2], ChatUpdate::Account(AccountInfo { trust: TrustState::Verified, .. })) && matches!(&got[3], ChatUpdate::Trust(TrustUpdate::Devices(d)) if d.iter().all(|d| !d.this || d.verified)));
+    }
+
+    // spec: CHAT-303, CHAT-323
+    #[test]
+    fn the_made_up_phone_can_ask_to_verify_this_device_as_soon_as_the_account_is_up() {
+        use super::super::trust::{TrustUpdate, Verify};
+        let mut s = FakeSource::new(FakeData::demo(BASE).with_incoming_request(), Arc::new(|| {}), Duration::ZERO);
+        let got = collect(&mut s, |g| g.iter().any(|u| matches!(u, ChatUpdate::Trust(_))));
+        assert!(got.iter().any(|u| matches!(u, ChatUpdate::Trust(TrustUpdate::Verify(Verify::Incoming { device })) if device == "Phone (ADAPHONE)")), "{got:?}");
+        let mut quiet = FakeSource::new(FakeData::demo(BASE), Arc::new(|| {}), Duration::ZERO);
+        let got = collect(&mut quiet, |g| g.iter().any(|u| matches!(u, ChatUpdate::Rooms(_))));
+        assert!(!got.iter().any(|u| matches!(u, ChatUpdate::Trust(_))), "no request unless asked for");
+    }
+
+    // spec: CHAT-105
+    #[test]
+    fn a_room_that_is_not_there_is_an_error_and_the_live_room_gets_its_unread_count() {
+        let mut s = source(Duration::ZERO);
+        s.command(ChatCommand::OpenRoom { room: "!nope:demo.test".into() });
+        s.command(ChatCommand::OpenRoom { room: DEV.into() });
+        let got = collect(&mut s, |g| g.iter().any(|u| matches!(u, ChatUpdate::Rooms(d) if matches!(&d[0], RoomDiff::Upsert(_)))));
+        assert!(got.iter().any(|u| matches!(u, ChatUpdate::Error(e) if e.contains("!nope:demo.test"))));
+        let up = got
+            .iter()
+            .find_map(|u| {
+                if let ChatUpdate::Rooms(d) = u {
+                    if let RoomDiff::Upsert(r) = &d[0] {
+                        Some(r.clone())
+                    } else {
+                        None
+                    }
+                } else {
+                    None
+                }
+            })
+            .unwrap();
+        assert_eq!((up.id.as_str(), up.unread, up.last_message.as_str()), (DEV, 4, "Anyone free for a quick review?"));
+    }
+
+    // spec: CHAT-101
+    #[test]
+    fn the_calls_return_at_once_while_the_answer_takes_its_time() {
+        let mut s = source(Duration::from_millis(300));
+        let start = Instant::now();
+        s.command(ChatCommand::OpenRoom { room: DEV.into() });
+        assert!(s.poll().is_empty());
+        assert!(start.elapsed() < Duration::from_millis(100), "command and poll never wait");
+        let got = collect(&mut s, |g| g.iter().any(|u| matches!(u, ChatUpdate::Timeline { .. })));
+        assert!(start.elapsed() >= Duration::from_millis(300), "the answer came after the delay");
+        assert!(got.iter().any(|u| matches!(u, ChatUpdate::Rooms(_))));
+    }
+
+    // spec: CHAT-151
+    #[test]
+    fn the_demo_client_answers_the_settings_like_the_real_one() {
+        use crate::chat::backend::{AccountCmd, AccountEvent, RealBackend, SignInStep};
+        let woken = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+        let w = woken.clone();
+        let client = DemoBackend::new(Arc::new(move || {
+            w.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+        }));
+        assert!(client.poll_accounts().is_empty());
+        client.account(AccountCmd::Restore);
+        let restored = client.poll_accounts();
+        assert!(matches!(&restored[0], AccountEvent::SignedIn { restored: true, .. }) && matches!(&restored[1], AccountEvent::RestoreFailed { .. }) && matches!(&restored[3], AccountEvent::SessionEnded { .. }));
+        let AccountEvent::Accounts(all) = restored.last().unwrap() else { panic!("the list ends it") };
+        assert_eq!(all.iter().map(|a| a.user_id.as_str()).collect::<Vec<_>>(), ["@ada:demo.test", "@ben:demo.test", "@cara:demo.test"]);
+        // nothing typed; then the account service waits for the browser until it is cancelled, once
+        client.account(AccountCmd::SignIn { target: "  ".into(), legacy: false });
+        assert!(matches!(&client.poll_accounts()[..], [AccountEvent::Failed { command, .. }] if command == "sign in"));
+        client.account(AccountCmd::SignIn { target: "@dan:demo.test".into(), legacy: false });
+        client.account(AccountCmd::SignIn { target: "@dan:demo.test".into(), legacy: false });
+        let steps = client.poll_accounts();
+        assert!(
+            matches!(&steps[..], [AccountEvent::Progress(SignInStep::Discovering), AccountEvent::Progress(SignInStep::ClientRegistered), AccountEvent::Progress(SignInStep::WaitingForBrowser { .. }), AccountEvent::Failed { message, .. }] if message.contains("already waiting")),
+            "{steps:?}"
+        );
+        client.account(AccountCmd::CancelSignIn);
+        client.account(AccountCmd::CancelSignIn);
+        assert!(matches!(&client.poll_accounts()[..], [AccountEvent::Failed { message, .. }] if message.contains("cancelled")), "once");
+        // the older single sign-on signs in at once, to the server that was typed
+        client.account(AccountCmd::SignIn { target: "demo.test".into(), legacy: true });
+        let steps = client.poll_accounts();
+        let Some(AccountEvent::SignedIn { account, restored: false }) = steps.last() else { panic!("{steps:?}") };
+        assert_eq!((account.user_id.as_str(), account.oauth), ("@you:demo.test", false));
+        // signing out and forgetting take an account off the list; an unknown one is an error
+        let ben = demo_row("@ben:demo.test");
+        client.account(AccountCmd::SignOut { account: ben.id.clone() });
+        client.account(AccountCmd::ForgetLocally { account: "matrix:@ada:demo.test".into() });
+        client.account(AccountCmd::SignOut { account: ben.id.clone() });
+        let ended = client.poll_accounts();
+        assert!(matches!(&ended[..], [AccountEvent::SignedOut(b), AccountEvent::Forgotten(_), AccountEvent::Failed { command, .. }] if b.id == ben.id && command == "sign out"), "{ended:?}");
+        assert!(woken.load(std::sync::atomic::Ordering::SeqCst) >= 9, "every answer wakes the window");
+        // its source is the made-up account's
+        let mut src = client.connect(&entry());
+        let end = std::time::Instant::now() + Duration::from_secs(10);
+        let mut rooms = false;
+        while !rooms && std::time::Instant::now() < end {
+            rooms = src.poll().iter().any(|u| matches!(u, ChatUpdate::Rooms(_)));
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        assert!(rooms);
+    }
+}
