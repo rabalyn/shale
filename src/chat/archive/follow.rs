@@ -534,7 +534,7 @@ mod tests {
         assert_eq!(follow.plan(&v, &up(&entry), now).len(), 1);
     }
 
-    // spec: CHAT-438
+    // spec: CHAT-438, CHAT-442
     #[test]
     fn answers_wait_to_be_written_and_the_window_is_kept_awake_until_they_are() {
         let mut follow = Follow::default();

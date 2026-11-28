@@ -712,7 +712,7 @@ mod tests {
         assert!(media[2].1.as_ref().is_ok_and(|b| b.starts_with(b"%PDF")));
     }
 
-    // spec: CHAT-100
+    // spec: CHAT-100, CHAT-442
     #[test]
     fn chat_100_the_source_is_asked_only_to_read_and_answers_each_request_without_sending_anything() {
         let mut s = source(Duration::ZERO);
