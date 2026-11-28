@@ -196,6 +196,55 @@ pub fn target(s: &PublishSettings) -> Result<(String, String), String> {
     Ok((url.to_string(), branch.to_string()))
 }
 
+/// The file that lists what this computer confirmed for the vault with this ID (SEC-030): one
+/// line per publish address and branch. It lives with the publish repository, in the data folder,
+/// never in the vault, so settings that come with the vault cannot confirm themselves.
+fn confirmed_file(base: &Path, id: &str) -> PathBuf {
+    base.join(id).join("publish-targets")
+}
+
+/// What the confirmation of an address and branch is stored as: a digest, one line.
+fn target_line(url: &str, branch: &str) -> String {
+    crate::pdf::tex::archive::sha256_hex(format!("{}\n{branch}", url.trim()).as_bytes())
+}
+
+/// The address and branch of the vault's publish settings when this computer has not confirmed
+/// them yet (SEC-030): the settings travel with the vault, so a vault from elsewhere can name an
+/// address of its own. None: confirmed, or nothing to publish to (the publish says why).
+pub fn unconfirmed_target(vault: &Path, base: &Path) -> Option<(String, String)> {
+    let settings = rules::read_settings(vault).ok()?;
+    if !settings.publish.enabled {
+        return None;
+    }
+    let (url, branch) = target(&settings.publish).ok()?;
+    let id = history::ensure_vault_id(vault).ok()?;
+    let line = target_line(&url, &branch);
+    let known = crate::fsutil::read_to_string(confirmed_file(base, &id)).is_ok_and(|t| t.lines().any(|l| l.trim() == line));
+    (!known).then_some((url, branch))
+}
+
+/// The person confirmed that this vault publishes to this address and branch (SEC-030).
+pub fn confirm_target(vault: &Path, base: &Path, url: &str, branch: &str) -> Result<(), String> {
+    let id = history::ensure_vault_id(vault)?;
+    let file = confirmed_file(base, &id);
+    let mut text = crate::fsutil::read_to_string(&file).unwrap_or_default();
+    let line = target_line(url, branch);
+    if text.lines().any(|l| l.trim() == line) {
+        return Ok(());
+    }
+    if let Some(dir) = file.parent() {
+        std::fs::create_dir_all(dir).map_err(|e| format!("could not make {}: {e}", dir.display()))?;
+    }
+    text.push_str(&line);
+    text.push('\n');
+    crate::fsutil::write_atomic(&file, text.as_bytes()).map_err(|e| format!("could not write {}: {e}", file.display()))
+}
+
+/// The words of a publish that waits for the confirmation of its address (SEC-030).
+pub fn unconfirmed_words(url: &str, branch: &str) -> String {
+    format!("This computer has not confirmed yet that this vault publishes to {url} (branch {branch}). The address is part of the vault's settings, which can come from another computer.")
+}
+
 /// An address without what does not make it another one: letter case, a trailing slash, `.git`.
 fn same_address(a: &str, b: &str) -> bool {
     let plain = |s: &str| s.trim().trim_end_matches('/').trim_end_matches(".git").trim_end_matches('/').to_ascii_lowercase();
@@ -217,6 +266,8 @@ fn prepare_repo(git: &Git, dir: &Path, url: &str, branch: &str, cancel: &Cancel)
     if !dir.join(".git").exists() {
         ok(git, dir, a!["init", "--quiet"], cancel)?;
     }
+    // Shale's own repository in the data folder: trusted, whatever an older version left (SEC-029)
+    gitsync::known::trust(dir).map_err(|e| format!("could not remember the repository of the publish: {e}"))?;
     ok(git, dir, a!["symbolic-ref", "HEAD", format!("refs/heads/{branch}")], cancel)?;
     let has_origin = run(git, dir, a!["remote", "get-url", gitsync::REMOTE], cancel)?.ok;
     ok(git, dir, a!["remote", if has_origin { "set-url" } else { "add" }, gitsync::REMOTE, url], cancel)?;

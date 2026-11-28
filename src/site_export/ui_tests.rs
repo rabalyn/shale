@@ -33,6 +33,11 @@ impl T {
     /// The window on Settings → Publishing of a vault with these notes. `settings`: the `publish`
     /// members of `.shale/settings.json` (the address of the bare repository is `REMOTE` in it).
     fn new(tag: &str, settings: &str, files: &[(&str, &str)]) -> T {
+        T::build(tag, settings, files, true)
+    }
+
+    /// `confirmed`: this computer already confirmed the address of the settings (SEC-030), as if the person had typed it.
+    fn build(tag: &str, settings: &str, files: &[(&str, &str)], confirmed: bool) -> T {
         let f = Fixture::new(tag);
         let remote = f.root.join("remote.git");
         std::fs::create_dir_all(&remote).unwrap();
@@ -46,6 +51,9 @@ impl T {
         }
         let mut app = ShaleApp::build(Options { screenshot: None, vault: Some(f.dir.clone()), view: None, keys: None }, false);
         app.sync.git = hermetic(false);
+        if let (true, Some((url, branch))) = (confirmed, publish::unconfirmed_target(&f.dir, &app.publish_base())) {
+            publish::confirm_target(&f.dir, &app.publish_base(), &url, &branch).unwrap();
+        }
         app.open_settings(SettingsTab::Publishing);
         let mut t = T { app, hl: Headless::new(), f, remote };
         t.hl.set_size(eframe::egui::Vec2::new(1500.0, 1700.0));
@@ -192,6 +200,34 @@ fn site_065_the_button_publishes_in_the_background_and_the_page_says_what_was_pu
     t.click("Publish");
     t.wait();
     assert_eq!(git_ok(&hermetic(false), &t.remote, &["rev-list", "--count", "site"]), "1", "still one snapshot");
+}
+
+// spec: SEC-030, SITE-065
+#[test]
+fn sec_030_an_address_from_the_vault_s_settings_is_asked_about_once_before_anything_is_sent() {
+    let mut t = T::build("confirm", ON, &[("A.md", "a note\n")], false);
+    // the page does not look at an address it was not told to use
+    t.hl.frames(&mut t.app, 5);
+    assert!(t.shows("Not looked at yet."), "{:?}", t.hl.text);
+    assert!(!t.app.busy.is_running(&PUBLISH));
+    t.click("Publish");
+    assert!(t.shows("Publish to this address?") && t.shows("has not confirmed yet"), "{:?}", t.hl.text);
+    assert!(!t.app.busy.is_running(&PUBLISH) && t.tip().is_empty(), "nothing was sent");
+    assert!(t.app.shortcuts_blocked(), "the keys belong to the question");
+    // Cancel: still nothing, and it asks again next time
+    t.click("Cancel");
+    assert!(!t.shows("Publish to this address?"));
+    assert!(t.tip().is_empty());
+    t.click("Publish");
+    assert!(t.shows("Publish to this address?"));
+    t.click("Publish there");
+    t.wait();
+    assert!(t.shows("Published at "), "{:?}", t.hl.text);
+    assert_eq!(git_ok(&hermetic(false), &t.remote, &["rev-list", "--count", "site"]), "1");
+    // the answer is kept on this computer: the next publish does not ask
+    t.click("Publish");
+    t.wait();
+    assert!(!t.shows("Publish to this address?"));
 }
 
 // spec: SITE-065

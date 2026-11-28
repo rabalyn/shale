@@ -49,6 +49,13 @@ impl Git {
     /// `git -C <dir> args…` with stdin closed, no prompts and no inherited repository variables.
     pub(crate) fn command(&self, dir: &Path, args: &[&OsStr]) -> Command {
         let mut c = crate::program::command(&self.program);
+        if refuses(dir, args) {
+            // SEC-029: nothing runs in a repository that is not trusted; git is pointed at a
+            // folder that is none, and fails
+            c.arg("--git-dir").arg(no_hooks_dir().join("not-a-repository")).args(["rev-parse", "--git-dir"]);
+            return self.finish_command(c);
+        }
+        c.args(hardening());
         c.arg("-C").arg(dir);
         // hidden git-lfs (tests): `git lfs …` becomes an unknown git command, which fails everywhere
         #[cfg(test)]
@@ -75,7 +82,12 @@ impl Git {
     }
 
     pub(crate) fn run(&self, dir: &Path, args: &[&OsStr]) -> Result<Out, String> {
+        // a repository that Shale makes itself is one it trusts (SYNC-004, SYNC-076)
+        let makes = args.first().is_some_and(|a| *a == "init") && !is_repo(dir);
         let o: Output = self.command(dir, args).output().map_err(|e| format!("git could not be started ({}): {e}", self.program.display()))?;
+        if makes && o.status.success() {
+            known::trust(dir).map_err(|e| e.to_string())?;
+        }
         Ok(Out { ok: o.status.success(), stdout: o.stdout, stderr: hide_passwords(String::from_utf8_lossy(&o.stderr).trim()) })
     }
 
@@ -109,9 +121,47 @@ pub fn is_repo(vault: &Path) -> bool {
     vault.join(".git").exists()
 }
 
+/// The vault uses its own `.git`: it has one, and the person said to use it or Shale made it
+/// (SYNC-076, SEC-029). A `.git` that is not trusted is left alone, as if there were none: the
+/// history goes to the separate store (SYNC-030) and nothing syncs.
+pub fn uses_repo(vault: &Path) -> bool {
+    is_repo(vault) && known::is_trusted(vault)
+}
+
+/// An empty folder in Shale's data folder: the `core.hooksPath` of every git call, so no hook of a
+/// repository runs (SEC-029), and a place that is no repository for calls that need a folder.
+pub(crate) fn no_hooks_dir() -> &'static Path {
+    static DIR: std::sync::OnceLock<PathBuf> = std::sync::OnceLock::new();
+    DIR.get_or_init(|| {
+        let dir = crate::userdirs::data_dir().unwrap_or_else(crate::userdirs::temp_dir).join("shale").join("no-hooks");
+        let _ = std::fs::create_dir_all(&dir);
+        dir
+    })
+}
+
+/// Settings every git call gets on its command line, which beat those of a repository's own
+/// `config` (SEC-029): no file system monitor, no hooks, no signing, no untracked cache.
+fn hardening() -> Vec<OsString> {
+    let mut hooks = OsString::from("core.hooksPath=");
+    hooks.push(no_hooks_dir());
+    let mut out = vec![];
+    for setting in [OsString::from("core.fsmonitor=false"), hooks, OsString::from("commit.gpgsign=false"), OsString::from("core.untrackedCache=false")] {
+        out.push(OsString::from("-c"));
+        out.push(setting);
+    }
+    out
+}
+
+/// A call in a folder whose own `.git` is not trusted, and that does not name another git
+/// directory (the separate history store does): it is not started (SEC-029).
+fn refuses(dir: &Path, args: &[&OsStr]) -> bool {
+    let named = args.first().is_some_and(|a| a.to_string_lossy().starts_with("--git-dir"));
+    !named && is_repo(dir) && !known::is_trusted(dir)
+}
+
 /// The URL of `origin`, if there is one.
 pub fn remote_url(git: &Git, vault: &Path) -> Option<String> {
-    if !is_repo(vault) {
+    if !uses_repo(vault) {
         return None;
     }
     let o = git.run(vault, args!["remote", "get-url", REMOTE]).ok()?;
@@ -128,17 +178,28 @@ pub fn hide_passwords(text: &str) -> String {
         out.push_str(head);
         let end = tail.find(|c: char| matches!(c, '/' | '?' | '#' | '\\' | '\'' | '"') || c.is_whitespace()).unwrap_or(tail.len());
         let (authority, after) = tail.split_at(end);
+        let web = head.to_ascii_lowercase().ends_with("http://") || head.to_ascii_lowercase().ends_with("https://");
         match authority.rsplit_once('@') {
             Some((userinfo, host)) if userinfo.contains(':') => {
                 let user = userinfo.split(':').next().unwrap_or("");
                 out.push_str(&format!("{user}:***@{host}"));
             }
+            // a token as the user name (SEC-031)
+            Some((userinfo, host)) if web && looks_like_token(userinfo) => out.push_str(&format!("***@{host}")),
             _ => out.push_str(authority),
         }
         rest = after;
     }
     out.push_str(rest);
     out
+}
+
+/// A user name in a web address that is a secret token (`https://ghp_…@github.com/…`): the usual
+/// prefixes of the big hosts, or a long run of letters and digits (SEC-031).
+fn looks_like_token(user: &str) -> bool {
+    let lower = user.to_ascii_lowercase();
+    ["ghp_", "gho_", "ghu_", "ghs_", "ghr_", "github_pat_", "glpat-", "gldt-", "glptt-"].iter().any(|p| lower.starts_with(p))
+        || (user.len() >= 32 && user.chars().all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_') && user.chars().any(|c| c.is_ascii_digit()) && user.chars().any(|c| c.is_ascii_alphabetic()))
 }
 
 /// An absolute folder path as a remote: a Unix path, or on every system a Windows one (`C:\…`,
@@ -175,6 +236,9 @@ pub fn check_url(url: &str) -> Result<(), String> {
         if userinfo.contains(':') {
             return Err("The address has a password in it. Remove it and use a git credential helper or an SSH key instead; a password in the address is stored in plain text.".into());
         }
+        if (scheme == "https" || scheme == "http") && looks_like_token(userinfo) {
+            return Err("The address has an access token in it. Remove it and keep the token in Shale's token field or a git credential helper; a token in the address is stored in plain text.".into());
+        }
         if scheme == "http" || scheme == "git" {
             let host = if host_port.starts_with('[') { host_port.split_inclusive(']').next().unwrap_or("") } else { host_port.split(':').next().unwrap_or("") };
             if !["localhost", "127.0.0.1", "[::1]"].contains(&host) {
@@ -209,8 +273,11 @@ pub fn connect(git: &Git, vault: &Path, url: &str) -> Result<(), String> {
     let url = url.trim();
     if !is_repo(vault) {
         git.ok(vault, args!["init", "--quiet"])?;
+        // (`Git::run` trusts a repository it made, before anything else runs in it)
         // media files go to LFS from the first commit on (SYNC-017)
         lfs::prepare_new(git, vault)?;
+    } else if !known::is_trusted(vault) {
+        return Err("This folder's own git repository is not trusted yet. Answer the question about it first (Settings → Sync).".into());
     }
     let has_origin = git.run(vault, args!["remote", "get-url", REMOTE])?.ok;
     if has_origin {
@@ -218,8 +285,6 @@ pub fn connect(git: &Git, vault: &Path, url: &str) -> Result<(), String> {
     } else {
         git.ok(vault, args!["remote", "add", REMOTE, url])?;
     }
-    // a repository Shale made or was told to use: opening the vault does not ask about it (SYNC-076)
-    known::mark_known(vault).map_err(|e| e.to_string())?;
     Ok(())
 }
 
@@ -363,6 +428,9 @@ pub fn sync(git: &Git, vault: &Path, opts: &Options, tree: &TreeLock) -> Result<
     let _flow = tracing::info_span!("flow.git_sync", peer = "sync").entered();
     if !is_repo(vault) {
         return Err("The vault is not a git repository".into());
+    }
+    if !known::is_trusted(vault) {
+        return Err("The vault's git repository is not trusted: nothing was synced (Settings → Sync asks about it)".into());
     }
     let inspect = tracing::info_span!("flow.git_sync.inspect", peer = "git").entered();
     let mut branch = ensure_idle(git, vault)?;
@@ -719,6 +787,7 @@ pub mod managed;
 pub mod movein;
 pub mod moveout;
 pub mod purge;
+pub mod scan;
 pub mod sources;
 pub mod status;
 pub mod wizard;
@@ -783,3 +852,5 @@ mod purge_tests;
 mod sources_tests;
 #[cfg(test)]
 mod tests;
+#[cfg(all(test, unix))]
+mod trust_tests;

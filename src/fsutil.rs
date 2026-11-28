@@ -477,6 +477,36 @@ fn renameat2_noreplace(_: &Path, _: &Path) -> Option<io::Result<()>> {
     None
 }
 
+/// What names this very file or folder, not only its path: the device and inode, on Windows the
+/// volume and file index. Two paths with the same identity are the same thing; a folder that was
+/// replaced by a copy has another one. None when the system cannot say (SEC-029).
+#[cfg(unix)]
+pub fn file_identity(path: &Path) -> Option<String> {
+    use std::os::unix::fs::MetadataExt;
+    let m = fs::metadata(path).ok()?;
+    Some(format!("unix:{}:{}", m.dev(), m.ino()))
+}
+
+#[cfg(windows)]
+pub fn file_identity(path: &Path) -> Option<String> {
+    use std::os::windows::fs::OpenOptionsExt;
+    use std::os::windows::io::AsRawHandle;
+    use windows_sys::Win32::Storage::FileSystem::{GetFileInformationByHandle, BY_HANDLE_FILE_INFORMATION, FILE_FLAG_BACKUP_SEMANTICS};
+    // backup semantics: a folder can be opened like this
+    let file = fs::OpenOptions::new().read(true).custom_flags(FILE_FLAG_BACKUP_SEMANTICS).open(path).ok()?;
+    // SAFETY: the handle is open for the whole call, and the structure is plain data.
+    let mut info: BY_HANDLE_FILE_INFORMATION = unsafe { std::mem::zeroed() };
+    if unsafe { GetFileInformationByHandle(file.as_raw_handle(), &mut info) } == 0 {
+        return None;
+    }
+    Some(format!("win:{:x}:{:x}:{:x}", info.dwVolumeSerialNumber, info.nFileIndexHigh, info.nFileIndexLow))
+}
+
+#[cfg(not(any(unix, windows)))]
+pub fn file_identity(_path: &Path) -> Option<String> {
+    None
+}
+
 /// A path as people and Windows programs write it: `canonicalize` makes `\\?\C:\x` of `C:\x`, and
 /// Shale never stores or shows that prefix. On other systems the path is returned as it is.
 pub fn plain_path(path: PathBuf) -> PathBuf {

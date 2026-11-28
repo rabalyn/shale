@@ -415,7 +415,7 @@ fn site_066_the_command_publishes_prints_the_summary_and_stops_at_a_target_of_an
     let st = Stack::new("cli", false, &[("A.md", "a note ![[@Gone/x.png]]\n")]).unwrap();
     let go = |st: &Stack, take_over: bool| {
         let (mut out, mut err) = (Vec::new(), Vec::new());
-        let r = run_publish(&PublishArgs { vault: st.f.dir.clone(), take_over }, &st.git, &[], &st.base, &mut out, &mut err);
+        let r = run_publish(&PublishArgs { vault: st.f.dir.clone(), take_over, confirm_target: true }, &st.git, &[], &st.base, &mut out, &mut err);
         (r, String::from_utf8(out).unwrap(), String::from_utf8(err).unwrap())
     };
     let (r, out, err) = go(&st, false);
@@ -437,7 +437,7 @@ fn site_066_the_command_publishes_prints_the_summary_and_stops_at_a_target_of_an
     assert_ne!(st.remote_tip(), tip);
     // a folder that is no vault: the reason, and nothing is pushed
     let (mut o, mut e) = (Vec::new(), Vec::new());
-    let args = PublishArgs { vault: st.f.root.join("nothing"), take_over: false };
+    let args = PublishArgs { vault: st.f.root.join("nothing"), take_over: false, confirm_target: true };
     assert!(run_publish(&args, &st.git, &[], &st.base, &mut o, &mut e).unwrap_err().contains("is not a folder"));
 }
 
@@ -503,7 +503,7 @@ fn site_078_the_command_says_why_on_stderr_and_exits_with_1() {
     let tip = st.remote_tip();
     let _held = crate::fsutil::try_lock_file(&st.base.join(st.id()).join("publish.lock")).unwrap().unwrap();
     let (mut out, mut err) = (Vec::new(), Vec::new());
-    let r = run_publish(&PublishArgs { vault: st.f.dir.clone(), take_over: false }, &st.git, &[], &st.base, &mut out, &mut err);
+    let r = run_publish(&PublishArgs { vault: st.f.dir.clone(), take_over: false, confirm_target: true }, &st.git, &[], &st.base, &mut out, &mut err);
     let why = r.unwrap_err();
     assert!(why.contains("Another publish of this vault is running") && out.is_empty() && err.is_empty(), "{why}");
     assert_eq!(st.remote_tip(), tip);
@@ -515,4 +515,28 @@ fn site_078_the_command_says_why_on_stderr_and_exits_with_1() {
     let (code, _, err) = crate::actions::test_support::cli(&["publish", "site", "--vault", missing.to_str().unwrap()], world);
     assert_eq!(code, 1);
     assert!(err.starts_with("shale: ") && err.contains("is not a folder"), "{err}");
+}
+
+// spec: SEC-030, SITE-066
+#[test]
+fn sec_030_settings_that_came_with_the_vault_publish_nowhere_until_this_computer_confirms_the_address() {
+    use crate::site_export::cli::{publish as run_publish, PublishArgs};
+    let st = Stack::new("confirm", false, &[("A.md", "a\n")]).unwrap();
+    let go = |confirm_target: bool| {
+        let (mut out, mut err) = (Vec::new(), Vec::new());
+        run_publish(&PublishArgs { vault: st.f.dir.clone(), take_over: false, confirm_target }, &st.git, &[], &st.base, &mut out, &mut err)
+    };
+    assert_eq!(unconfirmed_target(&st.f.dir, &st.base), Some((st.url(), BRANCH.to_string())));
+    let why = go(false).unwrap_err();
+    assert!(why.contains("not confirmed") && why.contains("--confirm-target"), "{why}");
+    assert!(st.remote(&["for-each-ref"]).is_empty(), "nothing was sent");
+    go(true).unwrap();
+    assert!(unconfirmed_target(&st.f.dir, &st.base).is_none(), "the confirmation is kept on this computer");
+    go(false).unwrap();
+    // another address or branch is another question
+    st.rules(&format!("\"all_notes\": true, \"url\": {}, \"branch\": \"other\"", serde_json::to_string(&st.url()).unwrap()));
+    assert!(unconfirmed_target(&st.f.dir, &st.base).is_some());
+    // a confirmation that is written into the vault means nothing
+    st.f.file(".shale/publish-targets", "x\n");
+    assert!(unconfirmed_target(&st.f.dir, &st.base).is_some());
 }

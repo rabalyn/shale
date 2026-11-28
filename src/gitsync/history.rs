@@ -299,7 +299,7 @@ fn same_folder(a: &Path, b: &Path) -> bool {
 /// [`ID_FILE`]), and so does a copy of a vault whose original still exists with the same ID.
 /// The repository itself is made by [`ensure`].
 pub fn locate(git: &Git, vault: &Path, history_root: &Path) -> Result<Repo, String> {
-    if super::is_repo(vault) {
+    if super::uses_repo(vault) {
         return Ok(Repo { git: git.clone(), vault: vault.to_path_buf(), git_dir: None });
     }
     Ok(Repo { git: git.clone(), vault: vault.to_path_buf(), git_dir: Some(local_git_dir(vault, history_root)?) })
