@@ -246,8 +246,7 @@ fn edit_159_a_callout_inside_a_callout_and_a_task_in_its_body_tell_the_offsets_o
 // spec: EDIT-162, EDIT-159
 #[test]
 fn edit_162_the_reading_view_draws_a_custom_type_in_its_colour_with_its_name_and_icon() {
-    use super::custom::{set, test_lock, CustomType};
-    let _g = test_lock();
+    use super::custom::{set, CustomType};
     set(&[CustomType { name: "idea".into(), colour: "#e0a030".into(), icon: "tip".into(), aliases: vec!["lightbulb".into()] }]);
     let mut rig = Rig::new("> [!lightbulb]\n> shiny\n\n> [!idea]- Mine\n> hidden\n");
     let seen = rig.frames(2);

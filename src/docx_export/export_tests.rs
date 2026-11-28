@@ -1354,7 +1354,7 @@ fn edit_186_a_web_image_is_a_picture_in_the_word_file_with_the_box_ticked_and_a_
     let dir = temp_dir("web-images");
     let cache = dir.join("web-cache");
     let (hit, miss) = ("https://example.invalid/hit.png", "https://example.invalid/miss.png");
-    crate::web_images::testing::set_job_dir(&cache);
+    let _web_dir = crate::web_images::testing::set_job_dir(&cache);
     crate::web_images::testing::cache_picture(&cache, hit);
     let text = format!("# Head\n\n![Sea]({hit})\n\n![Gone]({miss})\n");
     std::fs::write(dir.join("Web.md"), &text).unwrap();

@@ -159,7 +159,7 @@ fn typ_005_images_from_the_web_are_printed_with_the_box_and_stay_links_without_i
     std::fs::write(dir.join("Web/index.md"), "---\ntitle: Web\nauthor: Ada\n---\nText.\n").unwrap();
     std::fs::write(dir.join("Web/One.md"), format!("# One\n\n![Sea]({url})\n\nAn inline ![Sea]({url}) one.\n")).unwrap();
     let cache = dir.join("web-cache");
-    crate::web_images::testing::set_job_dir(&cache);
+    let _web_dir = crate::web_images::testing::set_job_dir(&cache);
     crate::web_images::testing::cache_picture(&cache, url);
     let v = Vault::open(&dir).unwrap();
     let off = write_book(&v, Path::new("Web"), &opts(false), None).unwrap();

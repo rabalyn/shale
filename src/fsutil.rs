@@ -223,19 +223,52 @@ pub fn private_temp_root(prefix: &str) -> io::Result<PathBuf> {
     Ok(dir)
 }
 
+/// An advisory lock on a file, held as long as the value (or a [`handle`](FileLock::handle) of it) lives. Dropping it
+/// unlocks the file **before** it is closed: a lock belongs to the open file, and a child process that another
+/// thread is starting at this moment (between `fork` and `exec`) holds a copy of every open file for a few
+/// milliseconds, so closing alone would leave the lock held until the child's `exec`.
+pub struct FileLock {
+    file: std::sync::Arc<File>,
+}
+
+impl FileLock {
+    /// Another handle on the same lock (for a job that converts it on another thread): it is one lock, released when the
+    /// last handle is dropped.
+    pub fn handle(&self) -> FileLock {
+        FileLock { file: self.file.clone() }
+    }
+}
+
+impl std::ops::Deref for FileLock {
+    type Target = File;
+
+    fn deref(&self) -> &File {
+        &self.file
+    }
+}
+
+impl Drop for FileLock {
+    fn drop(&mut self) {
+        if let Some(file) = std::sync::Arc::get_mut(&mut self.file) {
+            // (a lock that cannot be given back is let go when the file is closed)
+            let _ = file.unlock();
+        }
+    }
+}
+
 /// Open (creating it owner-only) a lock file and take an exclusive advisory lock on it without
-/// waiting. `Ok(Some(file))`: the lock is held as long as the file value lives; the operating
+/// waiting. `Ok(Some(lock))`: the lock is held as long as the value lives; the operating
 /// system releases it when the process ends, also after a crash. `Ok(None)`: another process
 /// (or another open of the file) holds it. Any other problem is an error.
 /// (`flock` on Linux and macOS, `LockFileEx` on Windows, through the standard library.)
-pub fn try_lock_file(path: &Path) -> io::Result<Option<File>> {
+pub fn try_lock_file(path: &Path) -> io::Result<Option<FileLock>> {
     try_lock_file_as(path, false)
 }
 
 /// [`try_lock_file`] for a lock that many may hold together (`shared`) while no exclusive one is
 /// held, as the vault lock needs it (CLI-013): the window holds it shared while a vault is open,
 /// a sync takes it exclusive.
-pub fn try_lock_file_as(path: &Path, shared: bool) -> io::Result<Option<File>> {
+pub fn try_lock_file_as(path: &Path, shared: bool) -> io::Result<Option<FileLock>> {
     if let Some(dir) = path.parent() {
         ensure_private_dir(dir)?;
     }
@@ -250,7 +283,7 @@ pub fn try_lock_file_as(path: &Path, shared: bool) -> io::Result<Option<File>> {
     #[cfg(windows)]
     winacl::restrict_to_owner(path, false).map_err(|e| named(path, e))?;
     match if shared { f.try_lock_shared() } else { f.try_lock() } {
-        Ok(()) => Ok(Some(f)),
+        Ok(()) => Ok(Some(FileLock { file: std::sync::Arc::new(f) })),
         Err(fs::TryLockError::WouldBlock) => Ok(None),
         Err(fs::TryLockError::Error(e)) => Err(named(path, e)),
     }
@@ -870,17 +903,7 @@ mod tests {
         }
         assert!(try_lock_file(&path).unwrap().is_none(), "a second lock must be refused");
         drop(first);
-        // Another test thread that starts a program (gpg, a helper process) forks: until the child's
-        // exec closes it, the child shares our descriptor and so still holds the lock for a moment.
-        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
-        let again = loop {
-            match try_lock_file(&path).unwrap() {
-                Some(lock) => break Some(lock),
-                None if std::time::Instant::now() < deadline => std::thread::sleep(std::time::Duration::from_millis(10)),
-                None => break None,
-            }
-        };
-        assert!(again.is_some(), "the lock is free after the first is dropped");
+        assert!(try_lock_file(&path).unwrap().is_some(), "the lock is free after the first is dropped");
     }
 
     #[test]
