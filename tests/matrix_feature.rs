@@ -110,7 +110,13 @@ fn chat_008_every_check_and_every_release_build_covers_the_feature_and_one_check
     assert!(check.contains("run: cargo test --release --locked --no-run\n"));
     assert_eq!(check.matches("run: cargo test --release --locked\n").count(), 2);
     let ci = read(".forgejo/workflows/ci.yml");
-    for step in ["cargo clippy --all-targets --locked -- -D warnings", "cargo clippy --all-targets --locked --no-default-features --features typst -- -D warnings", "cargo build --release --locked", "cargo test --release --locked", "cargo llvm-cov --locked --lcov"] {
+    for step in [
+        "cargo clippy --all-targets --locked -- -D warnings",
+        "cargo clippy --all-targets --locked --no-default-features --features typst -- -D warnings",
+        "cargo build --release --locked",
+        "cargo test --release --locked",
+        "cargo llvm-cov --locked --lcov",
+    ] {
         assert!(ci.contains(step), "{step}");
     }
     for file in [&build, &check, &ci] {

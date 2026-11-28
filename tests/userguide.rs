@@ -315,8 +315,7 @@ fn edit_141_the_guide_has_a_note_for_find_and_replace_and_its_screenshot() {
 #[test]
 fn chat_014_the_guide_has_a_page_for_matrix_at_tu_darmstadt_that_chat_and_start_here_link() {
     let page = fs::read_to_string(guide().join("Matrix at TU Darmstadt.md")).unwrap();
-    for part in
-        ["matrix.tu-darmstadt.de", "login.tu-darmstadt.de", "recovery key", "Never choose \"reset\"", "Archive this room automatically", "Sign out", "Matrix in general", "Sign in with the older single", "Read-only", "on by default"]
+    for part in ["matrix.tu-darmstadt.de", "login.tu-darmstadt.de", "recovery key", "Never choose \"reset\"", "Archive this room automatically", "Sign out", "Matrix in general", "Sign in with the older single", "Read-only", "on by default"]
     {
         assert!(page.contains(part), "the page says {part:?}");
     }
