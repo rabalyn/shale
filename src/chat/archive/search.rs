@@ -186,7 +186,7 @@ pub fn search(st: &ChatState, query: &str, only: Option<&ChatRef>) -> Vec<Hit> {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct NoteHit {
     pub path: PathBuf,
-    /// the line of the message's header in the note (from 0)
+    /// the line where the message starts in the note (from 0): its heading or the time above it
     pub line: usize,
     /// the block id of the message (`m-…`)
     pub anchor: String,
@@ -245,7 +245,8 @@ pub fn note_hits(io: &dyn NoteIo, user_id: &str, room_id: &str, query: &str, lim
         if notes::kind_of(text).is_none() || notes::front_value(text, "room-id").as_deref() != Some(room_id) || notes::front_value(text, "account").as_deref() != Some(user_id) {
             continue;
         }
-        let lines: HashMap<&str, usize> = text.lines().enumerate().filter_map(|(i, l)| anchor_of_line(l).map(|a| (a, i))).collect();
+        let all: Vec<&str> = text.lines().collect();
+        let lines: HashMap<&str, usize> = all.iter().enumerate().filter_map(|(i, l)| anchor_of_line(l).map(|a| (a, i))).collect();
         for m in transcript::parse(text).msgs {
             let who = fold(&format!("{} {}", m.name.replace('\\', ""), m.user));
             let own = own_text(&m.body);
@@ -253,7 +254,8 @@ pub fn note_hits(io: &dyn NoteIo, user_id: &str, room_id: &str, query: &str, lim
             if !q.from.iter().all(|f| who.contains(f.as_str())) || !q.words.iter().all(|w| hay.contains(w.as_str()) || who.contains(w.as_str())) {
                 continue;
             }
-            let Some(&line) = lines.get(m.anchor.as_str()) else { continue };
+            let Some(&end) = lines.get(m.anchor.as_str()) else { continue };
+            let line = (0..=end).rev().find(|&i| transcript::starts_message(all[i])).unwrap_or(end);
             let first = own.lines().map(plain).find(|l| !l.is_empty()).unwrap_or_default();
             hits.push(NoteHit { path: rel.clone(), line, anchor: m.anchor, stamp: m.stamp, sec: m.sec, sender: m.name.replace('\\', ""), snippet: crate::social::feed_ui::short(&first, 140) });
         }
@@ -298,6 +300,35 @@ mod tests {
         s.push(ChatUpdate::Timeline { id: TimelineId::room(DEV), diffs: vec![TimelineDiff::Reset(items)] });
         st.poll();
         (st, id)
+    }
+
+    // spec: CHAT-435, CHAT-432
+    #[test]
+    fn a_room_search_reads_the_notes_of_all_three_layouts_and_goes_to_where_each_message_starts() {
+        let dir = test_dir::TestDir::new("chat-room-layouts");
+        let mut v = crate::vault::Vault::open(&dir).unwrap();
+        let front = |kind: &str, extra: &str| format!("---\ntype: {kind}\nnetwork: matrix\naccount: \"@ada:x\"\nroom-id: \"{DEV}\"\n{extra}---\n\n# Dev\n\n");
+        let new = format!("{}#### 09:12 · Ben Weber\n\n*@ben:x*\n\nfirst banana ^m-0000000000000001\n\n*09:14*\n\nsecond banana\nwith two lines ^m-0000000000000002\n", front("chat-archive", "date: 2026-11-27\n"));
+        let bold = format!("{}**09:12** Ada · @ada:x ^m-0000000000000003\n\nthird banana\n\n*09:13* ^m-0000000000000004\n\nfourth banana\n", front("chat-archive", "date: 2026-11-26\n"));
+        let first = format!("{}**Carla** · 2026-11-20 14:05 · @carla:x ^m-0000000000000005\n\nfifth banana\n", front("chat-archive", "month: 2026-11\n"));
+        for (name, text) in [("new.md", &new), ("bold.md", &bold), ("first.md", &first)] {
+            v.create_file(std::path::Path::new(name), text).unwrap();
+        }
+        let hits = note_hits(&v, "@ada:x", DEV, "banana", LIMIT);
+        assert_eq!(hits.len(), 5, "{hits:?}");
+        let line = |anchor: &str| {
+            let h = hits.iter().find(|h| h.anchor == anchor).unwrap_or_else(|| panic!("{anchor}: {hits:?}"));
+            let text = std::fs::read_to_string(v.root.join(&h.path)).unwrap();
+            text.lines().nth(h.line).unwrap().to_string()
+        };
+        assert_eq!(line("m-0000000000000001"), "#### 09:12 · Ben Weber");
+        assert_eq!(line("m-0000000000000002"), "*09:14*", "a message that follows another starts at its time");
+        assert_eq!(line("m-0000000000000003"), "**09:12** Ada · @ada:x ^m-0000000000000003");
+        assert_eq!(line("m-0000000000000004"), "*09:13* ^m-0000000000000004");
+        assert_eq!(line("m-0000000000000005"), "**Carla** · 2026-11-20 14:05 · @carla:x ^m-0000000000000005");
+        let senders: Vec<&str> = hits.iter().map(|h| h.sender.as_str()).collect();
+        assert!(senders.contains(&"Ben Weber") && senders.iter().filter(|s| **s == "Ada").count() == 2 && senders.contains(&"Carla"), "{senders:?}");
+        assert_eq!(note_hits(&v, "@ada:x", DEV, "from:@ben:x banana", LIMIT).len(), 2, "the user id under the heading counts, also for the message that follows");
     }
 
     // spec: CHAT-413
@@ -395,9 +426,10 @@ mod tests {
         assert_eq!(hits.len(), 1, "{hits:?}");
         assert!(hits[0].snippet.starts_with("Merged. The release candidate") && hits[0].sender == "Ben Weber", "{:?}", hits[0]);
         assert!(hits[0].path.starts_with(std::path::Path::new("Chat").join("ada-demo.test").join("Development")), "{:?}", hits[0].path);
-        // the line is the header of the message, which the note's reading view and editor can go to
+        // the line is the heading of the message's group (or its time), which the note's reading view and editor can go to; the id ends the message
         let text = std::fs::read_to_string(v.root.join(&hits[0].path)).unwrap();
-        assert!(text.lines().nth(hits[0].line).is_some_and(|l| l.ends_with(&format!(" ^{}", hits[0].anchor))), "{text}");
+        assert!(text.lines().nth(hits[0].line).is_some_and(transcript::starts_message), "{text}");
+        assert!(text.lines().skip(hits[0].line + 1).take_while(|l| !transcript::starts_message(l)).any(|l| l.ends_with(&format!("^{}", hits[0].anchor))), "{text}");
         // the reply "Agreed" quotes the release plan: a search for the plan finds the plan, not the quote
         let plan = find("release plan");
         assert_eq!(plan.len(), 1, "{plan:?}");

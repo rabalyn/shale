@@ -1,24 +1,25 @@
-//! One chat event as the Markdown block of an archive note (CHAT-405): a header line with the
-//! sender, the time and the block id `^m-…` of the event, then the quoted reply, the text, the
-//! attachment and the reactions. Pure: no vault, no network. The block id is what finds the event
+//! One chat event as the Markdown block of an archive note (CHAT-405): the quoted reply, the text, the
+//! attachment and the reactions, the block id `^m-…` of the event at the end (the heading with the
+//! sender and the time is the transcript's, CHAT-432). Pure: no vault, no network. The block id is what finds the event
 //! again (CHAT-406): the same event gives the same id in every note.
 
 use super::super::*;
 use crate::import::local_stamp;
 
-/// The block id of an event, as written after the header (`m-` and 16 hex digits). Not the event
+/// The block id of an event, as written at the end of the message (`m-` and 16 hex digits). Not the event
 /// id itself: that holds characters that no block id may (`$`, `:`, `!`).
 pub fn anchor(event_id: &str) -> String {
     format!("m-{:016x}", crate::social::images::fnv(event_id))
 }
 
-/// The block id a line ends with, when it is the header line of a block (the line starts at the left
-/// edge and is no quote). The id is returned with its `m-`.
+/// The block id a line ends with, or is (the line starts at the left edge and is no quote). The id is
+/// returned with its `m-`.
 pub fn anchor_of_line(line: &str) -> Option<&str> {
     if line.starts_with(char::is_whitespace) || line.starts_with('>') {
         return None;
     }
-    let (_, id) = line.trim_end().rsplit_once(" ^")?;
+    let text = line.trim_end();
+    let id = text.rsplit_once(" ^").map(|(_, id)| id).or_else(|| text.strip_prefix('^'))?;
     let hex = id.strip_prefix("m-")?;
     (hex.len() == 16 && hex.bytes().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f'))).then_some(id)
 }
@@ -61,20 +62,7 @@ fn text_of(m: &Message) -> String {
         Some(html) => crate::social::markup::html_to_markdown(html),
         None => m.body.clone(),
     };
-    md.lines().map(defang).collect::<Vec<_>>().join("\n").trim().to_string()
-}
-
-/// A line of text that would read as the header of a block is changed so that it does not.
-fn defang(line: &str) -> String {
-    if anchor_of_line(line).is_some() {
-        line.replacen(" ^m-", " \\^m-", 1)
-    } else if super::transcript::day_heading(line).is_some() {
-        format!("\\{line}")
-    } else if super::transcript::is_nav(line) {
-        line.replace("[[", "\\[[")
-    } else {
-        line.to_string()
-    }
+    md.lines().map(super::transcript::defang).collect::<Vec<_>>().join("\n").trim().to_string()
 }
 
 /// "👍 2 (Ada, Ben) · 🎉 1 (Carla)".
@@ -84,8 +72,9 @@ fn reactions_line(e: &EventItem) -> String {
 }
 
 /// One message of an archive note (CHAT-405, CHAT-432): who wrote it and when, the block id that
-/// identifies it, and its text. How it is headed (a full header, or only the time when it follows
-/// a message of the same sender) is the transcript's business ([`super::transcript`]).
+/// identifies it, and its text. How it is headed (a heading of the sender, or only the time when it
+/// follows a message of the same sender) and where its id goes is the transcript's business
+/// ([`super::transcript`]).
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Msg {
     /// `m-…`
@@ -96,9 +85,9 @@ pub struct Msg {
     pub sec: u32,
     /// the sender's name, escaped for one line of Markdown
     pub name: String,
-    /// the sender's Matrix user id (empty when the header does not say)
+    /// the sender's Matrix user id (empty when the note does not say)
     pub user: String,
-    /// what follows the header: the paragraphs of the message, without blank lines around them
+    /// the paragraphs of the message, without blank lines around them and without its block id
     pub body: String,
 }
 
@@ -202,6 +191,8 @@ pub(crate) mod tests {
         let line = format!("**14:05** Ben · @ben:x ^{}", anchor("$a:x"));
         assert_eq!(anchor_of_line(&line), Some(anchor("$a:x").as_str()));
         assert_eq!(anchor_of_line(&format!("*14:07* ^{}", anchor("$a:x"))), Some(anchor("$a:x").as_str()), "a header of only the time");
+        assert_eq!(anchor_of_line(&format!("last line of a message ^{}", anchor("$a:x"))), Some(anchor("$a:x").as_str()), "the id ends the last line");
+        assert_eq!(anchor_of_line(&format!("^{}", anchor("$a:x"))), Some(anchor("$a:x").as_str()), "or is a line of its own");
         assert_eq!(anchor_of_line(&format!("> {line}")), None, "a quote is no header");
         assert_eq!(anchor_of_line(&format!("  {line}")), None);
         assert_eq!(anchor_of_line("text ^m-123"), None);
@@ -209,11 +200,12 @@ pub(crate) mod tests {
         // a message that says such a line does not make a second block, nor a day heading or the line to the neighbours
         let mut e = demo_event("Back from lunch");
         if let Content::Message(m) = &mut e.content {
-            m.body = format!("look\n{line}\n## 2026-11-20 Fri\n← [[A]] · [[B]] →");
+            m.body = format!("look\n{line}\n## 2026-11-20 Fri\n← [[A]] · [[B]] →\n#### 09:12 · Ben\n*09:14*\n*@ben:x*\n^m-0123456789abcdef\nends like one ^m-0123456789abcdef");
         }
         let b = body(&e);
         assert_eq!(b.lines().filter(|l| anchor_of_line(l).is_some()).count(), 0, "{b}");
-        assert!(!b.lines().any(|l| super::super::transcript::day_heading(l).is_some() || super::super::transcript::is_nav(l)), "{b}");
+        assert!(!b.lines().any(|l| super::super::transcript::is_structure(l) || super::super::transcript::is_nav(l)), "{b}");
+        assert!(b.contains("\\#### 09:12 · Ben\n\\*09:14*\n\\*@ben:x*\n\\^m-0123456789abcdef\nends like one \\^m-0123456789abcdef"), "{b}");
     }
 
     // spec: CHAT-405, CHAT-432

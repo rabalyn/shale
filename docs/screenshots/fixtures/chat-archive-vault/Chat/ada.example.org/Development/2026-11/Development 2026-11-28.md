@@ -13,10 +13,12 @@ senders: ["@ben:example.org"]
 
 ← [[Development 2026-11-27]]
 
-**08:45** Ben Weber · @ben:example.org ^m-acf96d18d5c7bfab
+#### 08:45 · Ben Weber
+
+*@ben:example.org*
 
 Merged. The release candidate is on its way.
 
-Reactions: 🚀 1 (Carla Ruiz)
+Reactions: 🚀 1 (Carla Ruiz) ^m-acf96d18d5c7bfab
 
 ← [[Development 2026-11-27]]

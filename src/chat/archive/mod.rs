@@ -3,7 +3,7 @@
 //! written before the person typed the consent of the account (the one mail asks for, ADR-0011).
 //!
 //! - `render`: one event as a message of a note (pure).
-//! - `transcript`: the layout of a note: messages in time order, headers, days, the line to the neighbouring days (pure).
+//! - `transcript`: the layout of a note: messages in time order, a heading per sender group, days, the line to the neighbouring days (pure).
 //! - `notes`: the front matter and title of a note, and the changes made to the text of one (pure).
 //! - `index`: which events are archived already, read from the notes of the vault.
 //! - `save` (on request) and `auto` (by itself): what is written, through [`NoteIo`].

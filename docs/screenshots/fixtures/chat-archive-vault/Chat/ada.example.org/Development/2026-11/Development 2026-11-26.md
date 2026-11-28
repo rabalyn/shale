@@ -13,12 +13,16 @@ senders: ["@carla:example.org", "@ben:example.org"]
 
 [[Development 2026-11-27]] →
 
-**16:02** Carla Ruiz · @carla:example.org ^m-8ae74bf6b3a59d89
+#### 16:02 · Carla Ruiz
 
-The migration branch is green.
+*@carla:example.org*
 
-**16:30** Ben Weber · @ben:example.org ^m-9bf85c07c4b6ae9a
+The migration branch is green. ^m-8ae74bf6b3a59d89
 
-Thanks, I will merge it tomorrow.
+#### 16:30 · Ben Weber
+
+*@ben:example.org*
+
+Thanks, I will merge it tomorrow. ^m-9bf85c07c4b6ae9a
 
 [[Development 2026-11-27]] →

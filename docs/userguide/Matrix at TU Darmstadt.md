@@ -81,7 +81,8 @@ are decrypted when they are saved and then lie in your vault as plain text.
    whose size the message does not give, is not fetched; the note says `Attachment not saved` and you can
    save it from the message by hand.
    To link a message from a note, right-click it and choose **Copy link to message** (or **Save to vault and
-   copy link**) and paste: the link opens that day's note and will jump to the message once block links work.
+   copy link**) and paste: the link opens that day's note and will jump to the message once block links work. A link to the
+   heading of a sender's messages, `[[Development 2026-11-27#09:12 · Ben Weber]]`, jumps there today.
 3. Search finds them: `network:matrix` in the search of the vault, `in:<room>` for one room's notes, and `c:`
    in the picker for the messages that are loaded. To look through one room only, use **Search this room's
    history** in its **⋯** menu (Ctrl+F): it searches the loaded messages and the notes of that room.
