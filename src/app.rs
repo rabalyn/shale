@@ -209,6 +209,7 @@ mod git_ask_tests;
 mod handover_tests;
 pub(crate) mod history;
 mod history_ui;
+pub(crate) mod ignore_ui;
 mod include_books;
 #[cfg(test)]
 mod include_books_tests;

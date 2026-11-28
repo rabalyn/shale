@@ -81,6 +81,8 @@ pub struct SyncState {
     pub(crate) repo_ask: Option<super::git_ask::RepoAsk>,
     /// The purge of deleted chat messages from the history (CHAT-446…CHAT-449).
     pub(crate) purge: super::purge::PurgeState,
+    /// The editor of `.gitignore` and the push check (SYNC-088…SYNC-096).
+    pub(crate) ignore: super::ignore_ui::IgnoreState,
     /// Where the settings controls were drawn (for UI tests).
     pub(crate) rects: Vec<(&'static str, egui::Rect)>,
 }
@@ -119,6 +121,7 @@ impl SyncState {
         self.outside_media = None;
         self.repo_ask = None;
         self.purge = Default::default();
+        self.ignore.forget();
         self.tree_told = false;
     }
 
@@ -152,7 +155,7 @@ impl ShaleApp {
         let s = &self.vdata.settings.sync;
         // the young chat notes wait before they are committed (CHAT-443); a folder that is no folder of the vault holds nothing
         let holding = gitsync::holding::Holding::of_config(&self.cfg);
-        gitsync::Options { commit_prefix: s.commit_prefix.clone(), commit_suffix: s.commit_suffix.clone(), host: gitsync::host_name(), stamp: gitsync::stamp_now(), holding }
+        gitsync::Options { commit_prefix: s.commit_prefix.clone(), commit_suffix: s.commit_suffix.clone(), host: gitsync::host_name(), stamp: gitsync::stamp_now(), holding, private_folders: self.ignore_sources().folders() }
     }
 
     /// "Store media with Git LFS": set the repository up in the background, then sync (SYNC-017).
@@ -307,6 +310,7 @@ impl ShaleApp {
         self.wizard_tick(ctx);
         self.repo_ask_tick(ctx);
         self.purge_tick(ctx);
+        self.ignore_tick(ctx);
         self.lfs_pull_tick(ctx);
         if self.lfs_job_done(ctx) {
             return;
@@ -430,7 +434,11 @@ impl ShaleApp {
             }
         };
         self.sync.last = Some((when, Ok(report.summary())));
+        let newly_blocked = !report.blocked.is_empty() && self.sync.last_report.as_ref().is_none_or(|r| r.blocked != report.blocked);
         self.sync.last_report = Some(report.clone());
+        if newly_blocked {
+            self.toast(format!("Git sync: {} file(s) may hold personal data and wait for your check before the push (Settings → Sync)", report.blocked.len()));
+        }
         self.refresh_lfs();
         if lfs::pull_after_sync(&self.vdata.settings.sync.lfs_download, root) && self.vault.as_ref().map(|v| v.root.as_path()) == Some(root) {
             self.sync.pulls.push_back(None);
@@ -605,6 +613,7 @@ impl ShaleApp {
                             Ok(()) => {
                                 self.sync.remote = Some(url);
                                 self.sync.last_start = None;
+                                self.apply_default_ignore_rules();
                                 self.toast("Remote set; syncing now");
                                 self.start_sync();
                             }
@@ -620,6 +629,7 @@ impl ShaleApp {
             return changed;
         }
         crate::settings::anchor::anchor(ui, "sync.lfs", |ui| self.lfs_settings_ui(ui));
+        crate::settings::anchor::anchor(ui, "sync.ignore", |ui| self.ignore_settings_ui(ui));
         let writable = self.vdata.settings_writable();
         let lfs_installed = self.sync.lfs.version.is_some();
         let rects = ui.add_enabled_ui(writable, |ui| {
@@ -990,7 +1000,7 @@ mod tests {
         }
     }
 
-    // spec: SYNC-004, SYNC-014, SYNC-015, SYNC-047
+    // spec: SYNC-004, SYNC-014, SYNC-015, SYNC-047, SYNC-089, ZAM-011
     #[test]
     fn settings_connect_a_remote_and_change_the_sync_settings() {
         let root = test_dir::TestDir::new("app-sync-ui");
@@ -1001,6 +1011,9 @@ mod tests {
         let v = root.join("vault");
         std::fs::create_dir_all(&v).unwrap();
         crate::fsutil::write_atomic(&v.join("Note.md"), b"hi\n").unwrap();
+        // an address book: Shale's rules for personal data are put in when sync is turned on (SYNC-089, ZAM-011)
+        std::fs::create_dir_all(v.join("Adressbuch")).unwrap();
+        crate::fsutil::write_atomic(&v.join("Adressbuch/Max.md"), b"Max\n").unwrap();
         let mut app = app_on(&v);
         let mut h = H { ctx: egui::Context::default(), t: 0.0 };
         // the page has its final layout before the first click (#680, as #659): the look for git ends
@@ -1017,6 +1030,9 @@ mod tests {
         assert!(matches!(&app.sync.last, Some((_, Ok(s))) if s.contains("up to date")), "{:?}", app.sync.last);
         let o = std::process::Command::new("git").arg("-C").arg(&remote).args(["show", "main:Note.md"]).envs(git.env.iter().cloned()).output().unwrap();
         assert_eq!(String::from_utf8_lossy(&o.stdout), "hi\n");
+        assert!(std::fs::read_to_string(v.join(".gitignore")).unwrap().contains("/Adressbuch/\n"), "the rules are in the vault's .gitignore");
+        let o = std::process::Command::new("git").arg("-C").arg(&remote).args(["ls-tree", "-r", "--name-only", "main"]).envs(git.env.iter().cloned()).output().unwrap();
+        assert!(!String::from_utf8_lossy(&o.stdout).contains("Adressbuch"), "the address book stays on this computer: {}", String::from_utf8_lossy(&o.stdout));
 
         h.settle(&mut app);
         assert!(h.click(&mut app, "enabled"));

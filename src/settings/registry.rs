@@ -110,6 +110,7 @@ pub const ENTRIES: &[Entry] = &[
     e("sync.commit_message", Sync, "Commit message prefix and suffix", &[], "git").or("sync.turn_on"),
     e("sync.lfs", Sync, "Store media with Git LFS", &[], "audio video large files").or("sync.turn_on"),
     e("sync.lfs_download", Sync, "Download media files after every sync", &[], "git lfs on demand").or("sync.turn_on"),
+    e("sync.ignore", Sync, "What is not synced (.gitignore)", &[], "ignore rules personal data address book push check exclude tracked").or("sync.turn_on"),
     e("sync.now", Sync, "Sync now", &[], "git").or("sync.turn_on"),
     e("history.enabled", Sync, "Keep earlier versions of my notes (file history)", &["history.enabled"], "snapshots go back undo"),
     e("history.timing", Sync, "How often a version of a note is kept", &["history.coalesce_minutes", "history.idle_seconds"], "file history minutes seconds idle"),
