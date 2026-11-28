@@ -994,8 +994,15 @@ pub fn find_heading(text: &str, heading: &str) -> Option<usize> {
     find_headings(text).into_iter().find(|(_, _, t)| heading_plain(t).to_lowercase() == want).map(|(line, _, _)| line)
 }
 
+/// Is this a note of the chat archive (`type: chat-…` in its front matter, CHAT-404)? Its headings
+/// are the senders' in a transcript (CHAT-432): not numbered, and no matter which levels they use.
+pub fn is_chat_note(text: &str) -> bool {
+    front_matter_values(text).into_iter().any(|(k, v)| k == "type" && v.iter().any(|t| t.trim().trim_matches('"').starts_with("chat-")))
+}
+
 /// Whether the headings of this note are numbered: the front matter's `numbered-headings:`
-/// (`true`/`false`, `yes`/`no`) when it has one, else `vault_default` (CFG-042).
+/// (`true`/`false`, `yes`/`no`) when it has one, else no for a note of the chat archive (CHAT-432),
+/// else `vault_default` (CFG-042).
 pub fn headings_numbered(text: &str, vault_default: bool) -> bool {
     let mut lines = text.lines();
     if lines.next().map(str::trim) != Some("---") {
@@ -1013,7 +1020,7 @@ pub fn headings_numbered(text: &str, vault_default: bool) -> bool {
             }
         }
     }
-    vault_default
+    vault_default && !is_chat_note(text)
 }
 
 /// The headings with their numbers (LINK-014): (line, level, title as in [`find_headings`], number
@@ -1938,6 +1945,16 @@ a
         assert!(headings_numbered(&with("maybe"), true), "an unknown value is ignored");
         assert!(!headings_numbered("## A\nnumbered-headings: true", false), "only the front matter counts");
         assert!(!headings_numbered("---\ntags: x\n---\nnumbered-headings: true", false));
+    }
+
+    // spec: CHAT-432, CFG-042
+    #[test]
+    fn the_senders_headings_of_a_chat_note_are_not_numbered_unless_the_note_says_so() {
+        let chat = |extra: &str| format!("---\ntype: chat-archive\n{extra}---\n# Room\n#### 09:12 · Ben\n");
+        assert!(is_chat_note(&chat("")) && is_chat_note("---\ntype: \"chat-thread\"\n---\n") && !is_chat_note("---\ntype: note\n---\n") && !is_chat_note("# type: chat-archive"));
+        assert!(!headings_numbered(&chat(""), true), "a transcript's headings are no outline");
+        assert!(headings_numbered(&chat("numbered-headings: true\n"), false), "the note's own word wins");
+        assert!(headings_numbered("---\ntype: note\n---\n## A", true));
     }
 
     // spec: LINK-015

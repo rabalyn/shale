@@ -6,7 +6,7 @@
 use super::super::*;
 use crate::import::local_stamp;
 
-/// The block id of an event, as written after the header (`m-` and 16 hex digits). Not the event
+/// The block id of an event, as written at the end of the message (`m-` and 16 hex digits). Not the event
 /// id itself: that holds characters that no block id may (`$`, `:`, `!`).
 pub fn anchor(event_id: &str) -> String {
     format!("m-{:016x}", crate::social::images::fnv(event_id))
@@ -85,7 +85,7 @@ pub struct Msg {
     pub sec: u32,
     /// the sender's name, escaped for one line of Markdown
     pub name: String,
-    /// the sender's Matrix user id (empty when the header does not say)
+    /// the sender's Matrix user id (empty when the note does not say)
     pub user: String,
     /// the paragraphs of the message, without blank lines around them and without its block id
     pub body: String,
