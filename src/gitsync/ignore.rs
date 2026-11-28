@@ -31,11 +31,11 @@ pub struct Sources {
     pub chat_archive: String,
 }
 
-/// The folders of the address books of a vault. **The one function that says which folders are
-/// address books:** today the people folder (PPL-001); when the address books become a named list
-/// (ZAM-060, `address-books`), this returns the folders of that list and nothing else changes.
+/// The folders of the address books of a vault: every book of the named list (PPL-001, ZAM-060).
+/// **The one function that says which folders are address books** for the default rules and the
+/// push check.
 pub fn address_book_folders(settings: &VaultSettings) -> Vec<String> {
-    vec![settings.people_dir.clone()]
+    settings.book_folders()
 }
 
 impl Sources {
