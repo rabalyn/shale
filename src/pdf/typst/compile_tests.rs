@@ -33,7 +33,7 @@ fn typ_003_a_thesis_note_compiles_in_the_process_to_a_pdf_with_its_citations_fig
 
 /// The names of the fonts of a PDF of Typst, whose font dictionaries are in compressed object streams: the `FontName`s and `BaseFont`s of the file and of
 /// every stream that inflates.
-fn base_fonts(pdf: &[u8]) -> Vec<String> {
+pub(super) fn base_fonts(pdf: &[u8]) -> Vec<String> {
     let mut texts = vec![String::from_utf8_lossy(pdf).into_owned()];
     let mut at = 0;
     while let Some(start) = pdf[at..].windows(7).position(|w| w == b"stream\n") {

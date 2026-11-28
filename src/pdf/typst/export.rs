@@ -68,7 +68,7 @@ pub fn export_note(vault: &Vault, rel: &Path, text: &str, opts: &ExportOptions) 
     let dir = vault.abs(rel).parent().map(Path::to_path_buf).unwrap_or_else(|| vault.root.clone());
     // the fonts of the note, the dialog's fields and the vault's settings, as the built-in PDF reads them (PDF-034)
     let note_fonts = opts.font_note.clone().unwrap_or_else(|| crate::fonts::resolve::Values::of_note(text));
-    let chosen = fonts::choose(&vault.root, note_fonts, opts.fonts.as_deref());
+    let chosen = fonts::choose(&vault.root, note_fonts, None, opts.fonts.as_deref());
     warnings.extend(chosen.warnings.iter().cloned());
     // a template of the catalogue needs its packages installed (TYP-011)
     let store = packages::default_store();

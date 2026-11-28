@@ -647,7 +647,7 @@ and a drawing have no Typst choice.
 - **Fonts**: the **Fonts** row of the dialog and the properties `print-font`, `print-font-sans` and
   `print-font-mono` (also the vault's setting) work as in the built-in export: a family of the vault's `fonts`
   folder or of the system, with its real bold and italic faces, or the words `serif`, `sans`, `mono`. Without
-  them the text is set in Libertinus Serif, code in Hack. A font that cannot be used is a warning. (A folder as a book does not use them yet.)
+  them the text is set in Libertinus Serif, code in Hack. A font that cannot be used is a warning. A folder as a book has the fonts of its folder note, as in the other engines.
 - **Limits**: the paper, margins and text size of the built-in export and the other `print-…` properties are
   not used. Besides the three, **HsH thesis (Typst)** (a thesis of the Hochschule Hannover, in German) is a template of Typst Universe: it is
   downloaded (with the three packages it imports, from packages.typst.org, pinned and checked) only when you press **Install** under the list; its fields are `author`, `subtitle`, `email`, `matriculation`, `supervisor`, `second-supervisor` and `date`; what was

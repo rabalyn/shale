@@ -19,6 +19,8 @@ pub mod fonts;
 pub mod packages;
 
 #[cfg(all(test, feature = "typst"))]
+mod book_terms_tests;
+#[cfg(all(test, feature = "typst"))]
 mod book_tests;
 #[cfg(all(test, feature = "typst"))]
 mod compile_tests;

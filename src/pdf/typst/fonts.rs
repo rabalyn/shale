@@ -88,12 +88,13 @@ pub fn insert_rules(source: &str, rules: &str) -> String {
 }
 
 /// Ask the resolver for the fonts of a note (PDF-034): the note's values (or what the dialog's fields say), the vault's
-/// settings and the scan of the installed fonts come in `ask`; without it only the words `sans`, `serif`, `mono` of the note count.
-pub fn choose(vault_root: &Path, note: Values, ask: Option<&FontsAsk>) -> Selection {
+/// settings and the scan of the installed fonts come in `ask`; without it only the words `sans`, `serif`, `mono` of the note count. A book
+/// has one font, its top note's, and a chapter's own is a warning (`chapters`, BOOK-022).
+pub fn choose(vault_root: &Path, note: Values, chapters: Option<Vec<(String, Values)>>, ask: Option<&FontsAsk>) -> Selection {
     let mut sel = Selection::default();
     let vault = ask.map(|a| a.vault.clone()).unwrap_or_default();
     let catalogue = ask.map(|a| a.catalogue.clone()).unwrap_or_default();
-    let request = Request { engine: Engine::Pdf, vault_root, note, book: false, chapters: Vec::new(), set: None, vault };
+    let request = Request { engine: Engine::Pdf, vault_root, note, book: chapters.is_some(), chapters: chapters.unwrap_or_default(), set: None, vault };
     let resolved = resolve::resolve(&request, &catalogue);
     sel.warnings = resolved.warnings.clone();
     if ask.is_some_and(|a| a.late) && resolved.pending {
