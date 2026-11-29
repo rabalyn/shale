@@ -341,8 +341,11 @@ pub fn probe(mut engine: Engine) -> Result<Engine, String> {
     // the kernel: a one-line document in a folder of its own
     let work = WorkDir::new().map_err(|e| format!("no temporary folder ({e})"))?;
     // it writes its log in the work folder, and so does its font cache (a private one: the probe leaves the TeX as it is)
+    // biber is a packed program that unpacks itself into its temporary folder: a private one in the work folder
+    let tmp = work.path().join("tmp");
+    std::fs::create_dir_all(&tmp).map_err(|e| format!("no temporary folder ({e})"))?;
     let here = [work.path().to_path_buf()];
-    let mut cmd = engine.tool("lualatex", &Tool { write: &here, ..Tool::default() });
+    let mut cmd = engine.tool("lualatex", &Tool { write: &here, tmp: Some(&tmp), ..Tool::default() });
     cmd.args(["-interaction=nonstopmode", "-halt-on-error", "-no-shell-escape", r"\typeout{SHALE-KERNEL \fmtversion}\stop"]).current_dir(work.path()).env("TEXMFVAR", work.path().join("var")).env("TEXMFCACHE", work.path().join("var"));
     let run = proc::run(cmd, PROBE_TIMEOUT, None, |_| {}).map_err(|e| format!("lualatex could not be started ({e})"))?;
     let kernel = parse_kernel(&run.tail_text()).ok_or_else(|| format!("lualatex did not tell its LaTeX kernel ({})", run.tail.last().map_or("no output", String::as_str)))?;
@@ -351,7 +354,7 @@ pub fn probe(mut engine: Engine) -> Result<Engine, String> {
     }
     engine.kernel = kernel;
     // biber next to it
-    let mut biber = engine.tool("biber", &Tool { write: &here, ..Tool::default() });
+    let mut biber = engine.tool("biber", &Tool { write: &here, tmp: Some(&tmp), ..Tool::default() });
     biber.arg("--version").current_dir(work.path());
     match proc::run(biber, PROBE_TIMEOUT, None, |_| {}) {
         Ok(r) if r.success() => {}

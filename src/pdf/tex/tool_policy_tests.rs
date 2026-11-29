@@ -85,7 +85,57 @@ fn sec_060_a_real_install_of_tex_live_works_with_curl_tar_install_tl_and_tlmgr_i
     let data = TestDir::new("real-install");
     let env = InstallEnv { data: data.to_path_buf(), repository: super::engine::DEFAULT_REPOSITORY.to_string() };
     let done = install(&env, &Handle::default(), &|| {}).unwrap_or_else(|e| panic!("the install failed in the sandbox: {e}"));
-    assert!(super::engine::managed_root(&data).join("bin").is_dir(), "{done:?}");
+    let root = super::engine::managed_root(&data);
+    assert!(root.join("bin").is_dir(), "{done:?}");
+
+    // the Settings check and the font names database, confined, against the tree that was just installed (the install above
+    // built the database with the engine of a test build, which is not confined: it is thrown away and built again here)
+    use std::time::Instant;
+    fn find(dir: &Path, starts: &str, out: &mut Vec<PathBuf>) {
+        for e in std::fs::read_dir(dir).into_iter().flatten().flatten() {
+            let p = e.path();
+            if e.file_type().is_ok_and(|t| t.is_dir()) {
+                find(&p, starts, out);
+            } else if e.file_name().to_string_lossy().starts_with(starts) {
+                out.push(p);
+            }
+        }
+    }
+    let names = |root: &Path| {
+        let mut v = vec![];
+        find(root, "luaotfload-names", &mut v);
+        v
+    };
+    let wipe = |root: &Path| {
+        let mut v = vec![];
+        find(root, "luaotfload-names", &mut v);
+        for f in v {
+            let _ = std::fs::remove_file(f);
+        }
+    };
+    let bin = super::engine::managed_bin_dir(&root).expect("a bin folder");
+    let engine = Engine { confine: true, ..Engine::new(Kind::Managed, bin) };
+    wipe(&root);
+    assert!(names(&root).is_empty());
+    // the install and update path: `luaotfload-tool --update` with the tree as its write folder
+    let t = Instant::now();
+    let mut update = engine.tool("luaotfload-tool", &Tool { write: std::slice::from_ref(&root), timeout: Some(Duration::from_secs(1800)), ..Tool::default() });
+    update.arg("--update");
+    let run = super::proc::run(update, Duration::from_secs(1800), None, |_| {}).unwrap();
+    assert!(run.success(), "luaotfload-tool failed in the sandbox: {}", run.tail_text());
+    assert!(!names(&root).is_empty(), "the font names database was built in the tree of the TeX");
+    eprintln!("TIMING luaotfload-tool --update confined: {:?}", t.elapsed());
+    // the Settings check path: the probe, then a compile of the test document whose font cache is the private copy
+    // of the one in the tree, built there by `confine::setup` when it is missing
+    wipe(&root);
+    let t = Instant::now();
+    let engine = super::engine::probe(engine).unwrap_or_else(|e| panic!("the check of the TeX failed in the sandbox: {e}"));
+    eprintln!("TIMING probe confined: {:?}", t.elapsed());
+    let t = Instant::now();
+    let out = super::compile::compile_test_document(&engine).unwrap_or_else(|e| panic!("the test document failed in the sandbox: {e}"));
+    eprintln!("TIMING test document confined: {:?}", t.elapsed());
+    assert!(out.pdf.starts_with(b"%PDF"), "a PDF came out");
+    assert!(!names(&root).is_empty(), "the font names database of the TeX was built where the next compile copies it from");
 }
 
 #[cfg(target_os = "linux")]
