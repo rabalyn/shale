@@ -6,6 +6,7 @@
 //! - `mod.rs` (this file): the sub-state [`Composer`] (one draft per room, in memory only), when the box is off, the
 //!   lines about encryption and devices (CHAT-514 to CHAT-516), and the send key with its input-method rule.
 //! - `bar`: the formatting bar (CHAT-522): Markdown into the text, and the keys of its buttons.
+//! - `edit`: edit and delete of an own message (CHAT-533, CHAT-534).
 //! - `emoji`: the emoji picker, the `:shortcode:` completion and the emoji table (CHAT-519 to CHAT-521).
 //! - `markdown`: the text as `body` and `formatted_body` (CHAT-503 to CHAT-505).
 //! - `preview`: what the preview shows (CHAT-507).
@@ -14,6 +15,7 @@
 //! - `ui`: the box as it is drawn.
 
 pub mod bar;
+pub mod edit;
 pub mod emoji;
 pub mod hold;
 pub mod markdown;
@@ -88,6 +90,10 @@ pub struct Draft {
     /// where the cursor or the selection of the field was (bytes) when it last had the keyboard: the bar and the emoji
     /// picker act there, also after a click on them took the keyboard away (CHAT-519, CHAT-522)
     sel: std::ops::Range<usize>,
+    /// the box edits one of the person's own messages (CHAT-533): what, and the text that waits for the edit to end
+    editing: Option<edit::Editing>,
+    /// the box gets the keyboard when it is next drawn (an edit began)
+    focus: bool,
 }
 
 /// The input boxes of the chat: one draft per room, **in memory only** (CHAT-502: the draft may be personal and is
@@ -106,6 +112,11 @@ pub struct Composer {
     pub picker: emoji::Picker,
     /// the list of the `:shortcode:` completion (CHAT-520)
     pub completion: crate::tag_assist::ListAssist,
+    /// the question before a deletion that waits for the person's answer (CHAT-534)
+    pub(crate) delete: Option<edit::DeleteAsk>,
+    /// the messages whose deletion was asked and has not come back from the sync, by event id, with the clock's time of
+    /// the ask: "Deleting…" until the item is deleted (CHAT-534)
+    pub(crate) deleting: HashMap<String, f64>,
 }
 
 /// Whether the box takes a message, and when not, why in words.
@@ -165,6 +176,8 @@ pub fn device_hints(trust: TrustState, exclude_insecure: bool) -> Vec<&'static s
 pub struct Taken {
     pub text: String,
     pub message: Outgoing,
+    /// the message this one edits (CHAT-533)
+    pub edit: Option<edit::EditOf>,
 }
 
 impl Composer {
@@ -189,8 +202,18 @@ impl Composer {
     pub fn take(&mut self, chat: &ChatRef) -> Option<Taken> {
         let draft = self.drafts.get_mut(chat)?;
         let converted = markdown::convert(&draft.text)?;
+        // an edit that leaves the text as it was sends nothing, and ends (CHAT-533)
+        if draft.editing.as_ref().is_some_and(|e| edit::unchanged(&e.of.original, &draft.text)) {
+            self.cancel_edit(chat);
+            return None;
+        }
+        let draft = self.drafts.get_mut(chat)?;
         let text = std::mem::take(&mut draft.text);
-        Some(Taken { text, message: Outgoing { body: converted.body, html: converted.html } })
+        let edit = draft.editing.take().map(|e| {
+            draft.text = e.parked;
+            e.of
+        });
+        Some(Taken { text, message: Outgoing { body: converted.body, html: converted.html }, edit })
     }
 
     /// Put text back in a room's box, in front of what is there now (Undo, a message that could not be handed over).
@@ -357,7 +380,7 @@ mod tests {
         c.draft(&b).text = "to b".into();
         assert_eq!((c.text(&a), c.text(&b), c.text(&ChatRef { account: "m".into(), room: "!c".into() })), ("to a", "to b", ""));
         let sent = c.take(&a);
-        assert_eq!(sent, Some(Taken { text: "to a".into(), message: Outgoing { body: "to a".into(), html: None } }));
+        assert_eq!(sent, Some(Taken { text: "to a".into(), message: Outgoing { body: "to a".into(), html: None }, edit: None }));
         assert_eq!((c.text(&a), c.text(&b)), ("", "to b"), "the sent draft is empty, the other stays");
         // a message that is empty or only white space is never sent, and its text stays as typed
         for blank in ["", "   ", "\n\t \n", "%%a note to myself%%"] {
@@ -368,7 +391,7 @@ mod tests {
         assert_eq!(c.take(&ChatRef { account: "m".into(), room: "!none".into() }), None);
         // markup goes as HTML
         c.draft(&b).text = "**bold**".into();
-        assert_eq!(c.take(&b), Some(Taken { text: "**bold**".into(), message: Outgoing { body: "**bold**".into(), html: Some("<p><strong>bold</strong></p>".into()) } }));
+        assert_eq!(c.take(&b), Some(Taken { text: "**bold**".into(), message: Outgoing { body: "**bold**".into(), html: Some("<p><strong>bold</strong></p>".into()) }, edit: None }));
         // what was written is not printed
         let shown = format!("{:?}", Outgoing { body: "secret é".into(), html: Some("<p>secret</p>".into()) });
         assert_eq!(shown, "Outgoing(8 characters, with HTML)");

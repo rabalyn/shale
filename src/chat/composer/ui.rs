@@ -67,7 +67,8 @@ fn held_lines(ui: &mut Ui, st: &mut ChatState, chat: &ChatRef, rects: &mut Vec<(
             let here = &h.chat == chat;
             let room = st.account(&h.chat.account).and_then(|a| a.rooms.get(&h.chat.room)).map_or(h.chat.room.clone(), |r| r.name.clone());
             let n = seconds_left(h, now);
-            (i, if here { format!("Sending in {n} s…") } else { format!("Sending in {n} s… (to {room})") })
+            let verb = if h.edit.is_some() { "Saving" } else { "Sending" };
+            (i, if here { format!("{verb} in {n} s…") } else { format!("{verb} in {n} s… (to {room})") })
         })
         .collect();
     let (mut undo, mut now_index) = (None, None);
@@ -157,6 +158,11 @@ fn field(ui: &mut Ui, st: &mut ChatState, chat: &ChatRef, rects: &mut Vec<(Strin
         rects.push((format!("composer-device-hint:{i}"), h.rect));
     }
     let id = egui::Id::unique(("chat-composer-field", &chat.account, &chat.room));
+    // the strip of an edit (CHAT-533): Cancel gives the parked text back
+    if super::edit::strip(ui, st, chat, rects) {
+        st.composer.cancel_edit(chat);
+    }
+    let editing = st.composer.editing(chat).is_some();
     let focused = ui.memory(|m| m.has_focus(id));
     st.composer.focused = focused;
     // the formatting bar (CHAT-522) and the keys of its buttons: pressed on the text before the field is drawn
@@ -199,6 +205,10 @@ fn field(ui: &mut Ui, st: &mut ChatState, chat: &ChatRef, rects: &mut Vec<(Strin
         .show(ui, |ui| egui::TextEdit::multiline(&mut draft.text).id(id).event_filter(filter).desired_rows(rows).desired_width(f32::INFINITY).hint_text("Write a message…").show(ui))
         .inner;
     rects.push(("composer".into(), out.response.rect));
+    // an edit began: the keyboard is the field's
+    if std::mem::take(&mut draft.focus) {
+        ctx.memory_mut(|m| m.request_focus(id));
+    }
     let typed = out.response.changed();
     if out.response.has_focus() {
         if let Some(r) = out.cursor_range {
@@ -228,7 +238,12 @@ fn field(ui: &mut Ui, st: &mut ChatState, chat: &ChatRef, rects: &mut Vec<(Strin
     let mut preview_on = preview_was_on;
     ui.horizontal(|ui| {
         // a room that is not encrypted: the button carries the open lock (CHAT-514)
-        let label = if encryption == Encryption::Plain { "🔓 Send" } else { "Send" };
+        let label = match (encryption == Encryption::Plain, editing) {
+            (true, true) => "🔓 Save",
+            (false, true) => "Save",
+            (true, false) => "🔓 Send",
+            (false, false) => "Send",
+        };
         let mut send = ui.add_enabled(!blank, egui::Button::new(label));
         if encryption == Encryption::Plain {
             send = send.on_hover_text("This room is not encrypted.");

@@ -179,6 +179,22 @@ that you know who can read it.
   "Not sent:" with the reason in words (no connection, the server refused it, too large, a trust problem, or something else)
   and offers **Retry** and **Discard**. A message you sent is saved to a chat note (see below) only when the server's own copy
   comes back with the sync: one that was undone or discarded is in no note.
+- **Edit your own message**: right-click a message of yours that is a text (not a file, not one that is still sending) and choose
+  **Edit**. The box then holds the message as you typed it, a strip says "Editing your message" with **Cancel**, and **Send** is
+  **Save**. Saving works like sending: the same Markdown rules, the same key, the same undo window ("Saving in 4 s…" with
+  **Undo**, which puts the box back in edit mode). A text you did not change sends nothing. What you had typed before is kept and comes back
+  when the edit ends. The message then shows the new text with "(edited)". An edit is **not** a deletion: the earlier text stays
+  visible to others in their edit history ("Earlier versions stay visible to others"), on the server, and in your vault's file
+  history for as long as the holding window of deleted messages allows. If Shale cannot hand the edit over, it goes back into
+  the box with the reason. You edit only your own messages, at any age.
+- **Delete your own message**: right-click it and choose **Delete…**. A question names the room: "Delete this message for
+  everyone in ‹room›? Other clients will show it as deleted." It also says that Shale removes its own copies of the text
+  once the server confirms the deletion, and lists what no deletion can reach (see [[Chat#Deleted messages]]). You may add a reason, which the room
+  sees. **Cancel** has the keyboard; there is no undo window, because a deletion cannot be taken back. The message says
+  "Deleting…" until the server's deletion arrives and then "Message deleted". **Shale purges its copies when that deletion
+  arrives from the server, not when you click**: a deletion the server refuses (you may not delete it) purges nothing, and the message
+  stays. A message that is not sent yet is not deleted but cancelled (**Cancel** under it). Messages of other people are not
+  deleted or edited from Shale.
 - **Is the room encrypted?** A room that is **not encrypted** says so above the box, in the warning colour: "This room is
   not encrypted. The server and its administrators can read what you send.", and the **Send** button carries an open lock.
   An encrypted room says "Encrypted" with a closed lock. While the device cannot tell yet, the box is off and says why.
@@ -297,7 +313,9 @@ already written stay. Nothing is written before the consent.
 # Deleted messages
 
 Sometimes a password is shared in a chat and deleted a minute later. A message that is deleted in Matrix
-must not stay in your vault, so Shale removes it from **everything it keeps**, without asking:
+must not stay in your vault, so Shale removes it from **everything it keeps**, without asking. This is the same
+for a message of **yours** that you delete from Shale (see [[Chat#Writing messages]]): the purge starts when the server's deletion comes
+back with the sync, not at your click.
 
 - Its note says *Message deleted* (the open note changes in its tab). A reply that quotes it, in any note of the vault, keeps its link
   to it, but not the preview of its text; a copy of the message saved by hand loses it too.
