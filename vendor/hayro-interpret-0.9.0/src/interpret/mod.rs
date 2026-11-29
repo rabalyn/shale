@@ -244,6 +244,21 @@ fn appearance_stream<'a>(annot: &Dict<'a>) -> Option<Stream<'a>> {
     }
 }
 
+// Shale: a time budget for the thread that interprets. Past it, every content stream stops at its next
+// instruction, so a page whose forms draw each other thousands of times ends instead of running for days.
+thread_local! {
+    static DEADLINE: std::cell::Cell<Option<std::time::Instant>> = const { std::cell::Cell::new(None) };
+}
+
+/// Set (or with `None` clear) the time after which interpreting on this thread stops.
+pub fn set_deadline(deadline: Option<std::time::Instant>) {
+    DEADLINE.with(|d| d.set(deadline));
+}
+
+fn deadline_passed() -> bool {
+    DEADLINE.with(|d| d.get().is_some_and(|t| std::time::Instant::now() >= t))
+}
+
 /// Interpret the instructions from `ops` and render them into the device.
 pub fn interpret<'a>(
     mut ops: TypedIter<'_>,
@@ -257,6 +272,9 @@ pub fn interpret<'a>(
     context.save_state();
 
     while let Some(op) = ops.next() {
+        if deadline_passed() {
+            break;
+        }
         match op {
             TypedInstruction::SaveState(_) => context.save_state(),
             TypedInstruction::StrokeColorDeviceRgb(s) => {

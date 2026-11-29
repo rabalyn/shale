@@ -182,7 +182,7 @@ impl Default for Looks {
 
 /// A picture file as an image for a texture: scaled down to at most 2048 px, None if it can't be read.
 fn decode_file(path: &Path) -> Option<egui::ColorImage> {
-    let img = image::open(path).ok()?;
+    let img = crate::limits::open_image(path)?;
     let img = if img.width() > MAX_SIDE || img.height() > MAX_SIDE { img.thumbnail(MAX_SIDE, MAX_SIDE) } else { img };
     let rgba = img.to_rgba8();
     Some(egui::ColorImage::from_rgba_unmultiplied([rgba.width() as usize, rgba.height() as usize], rgba.as_raw()))
@@ -324,7 +324,7 @@ impl Looks {
             );
         }
         g.queue.push_back(Box::new(move || {
-            let made = crate::jobs::catch(|| decode(&path)).ok().flatten().map(|img| ctx.load_texture(path.to_string_lossy(), img, egui::TextureOptions::LINEAR));
+            let made = crate::jobs::catch(|| decode(&path)).ok().flatten().map(|img| crate::limits::load_texture(&ctx, path.to_string_lossy(), img, egui::TextureOptions::LINEAR));
             let mut g = me.lock();
             if let Some(slot) = g.pictures.get_mut(&path) {
                 slot.loading = false;

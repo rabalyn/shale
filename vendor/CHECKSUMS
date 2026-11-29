@@ -5,6 +5,9 @@
 #   ruma-common-0.21.0   src/room.rs: three `Box::<RawJsonValue>::deserialize` calls spelled out
 #   ruma-events-0.36.0   src/relation/rel_serde.rs: one type argument spelled out
 #   read-fonts-0.46.0    src/tables/name/language.rs: line endings only
+#   hayro-interpret-0.9.0 src/interpret/mod.rs: a render deadline (`set_deadline`, checked at each instruction; SEC-046)
+#   hayro-syntax-0.9.0   src/filter/lzw_flate.rs: an inflate output cap of 128 MiB (SEC-045)
+922001f9eafe283ea0f0ab1afe2c2e23c5707b65cf5a7ed2b7bd2c212142aa5f  vendor/PATCHES.md
 afbf9d0f3560b0fd7795e81c42a0a79ee6b6fc67e064f77826aee642cad28d91  vendor/brotli-8.0.4/.cargo-ok
 6ab43e885a0dbce60c4e352f74f413b5b681c6e466062df94cd4d7a0498d9860  vendor/brotli-8.0.4/.cargo_vcs_info.json
 b511ee324c1effb835864ff6b33e7eb69f1c75ccd375b49e6239875ddd985377  vendor/brotli-8.0.4/Cargo.lock
@@ -316,7 +319,7 @@ e312abf80e362e98b85a7e02f325a87cc1b6f24571bbad6a92ee53ad695ea188  vendor/hayro-i
 5862dc90684dfcc4fb1a5bf913653d0f3851c115eb5a431ae26ca4ec13c5ece3  vendor/hayro-interpret-0.9.0/src/function/type3.rs
 1c56565d2225528fbb3a22e42bc9fd9cf85b01965165446cf996b390748f2a89  vendor/hayro-interpret-0.9.0/src/function/type4.rs
 1728388a851ea4948d78105656521b4785629c33d4d949aadad09959086cdf4d  vendor/hayro-interpret-0.9.0/src/gradient.rs
-6d42ccb7e6a0d92ef3825935d7df8fadd3b4c99aacf016d96d1f2b6b8d951735  vendor/hayro-interpret-0.9.0/src/interpret/mod.rs
+49bcd86c22fb7d239dfecd8c87adfa94d4519fce1a9c7d6b0030a987e50463ae  vendor/hayro-interpret-0.9.0/src/interpret/mod.rs
 bba95707dd8316c03a4b6a82a168c51e716f465b7d5e3b10d33b1d3a3a9e64f8  vendor/hayro-interpret-0.9.0/src/interpret/path.rs
 a2289adbec87c379ec7b6577bb3d8dd229efcd2a2db7d7dbaef173fd59197720  vendor/hayro-interpret-0.9.0/src/interpret/stack.rs
 b306b54b38fc0e0cd1e2164343fa252c148ea23ea8c536870b4ff28d944027cc  vendor/hayro-interpret-0.9.0/src/interpret/state.rs
@@ -459,7 +462,7 @@ df32c6783b1c1969f9b6b03de3bf204384dfdba767f7beefdd8baa8590387d24  vendor/hayro-s
 48452c1817b0a95b079aff068c8a625078c90354978af1de4ff97142e6bb0dd2  vendor/hayro-syntax-0.9.0/src/filter/dct.rs
 3ccf036778aa3ca23f80457ed6ff5f451064898675fc8d718786ea718a8ae1e9  vendor/hayro-syntax-0.9.0/src/filter/jbig2.rs
 c80c360908e33edf72deda4561e39e0413475150a6c7c1b07a5a2d5362d12e7b  vendor/hayro-syntax-0.9.0/src/filter/jpx.rs
-03c26c1096ec60b0a5d09ba93dda34e8d2e7abaed6bac41fcfdb29314abba792  vendor/hayro-syntax-0.9.0/src/filter/lzw_flate.rs
+a29c4cd55568712d362e2d029336dd6e9e0a3bad1552812c0bd41fea3efe64c2  vendor/hayro-syntax-0.9.0/src/filter/lzw_flate.rs
 299b0df6282a846e90a8e1e59f445e1ab45f3d324947815b24c1cd2f4f724a19  vendor/hayro-syntax-0.9.0/src/filter/mod.rs
 8b5f6fa296fe702c2b4a5602a2ea05c25bcf8be0762c39ebac6900d0394a5e8e  vendor/hayro-syntax-0.9.0/src/filter/png/mod.rs
 e6b878b3c42970818aaee0f926faa4fe1a71d0f564c3d54fdc4bcc09bd7cde60  vendor/hayro-syntax-0.9.0/src/filter/png/paeth.rs

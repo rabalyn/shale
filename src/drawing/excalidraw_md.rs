@@ -127,6 +127,9 @@ fn scene_text(scene: &Value) -> Option<&str> {
 
 /// Read a plugin drawing. Errors say what is wrong, so the editor can show it (read-only).
 pub fn read(text: &str) -> Result<Scene, String> {
+    if text.len() > crate::limits::MAX_DRAWING_FILE_BYTES {
+        return Err("this drawing file is too large to open".to_string());
+    }
     let text = &text.replace("\r\n", "\n");
     let block = find_block(text).ok_or("this .excalidraw.md file has no drawing data (no `## Drawing` block)")?;
     let data = &text[block.start..block.end];
@@ -382,6 +385,11 @@ pub mod lz_string {
     }
 
     pub fn decompress_from_base64(input: &str) -> Option<String> {
+        decompress_capped(input, crate::limits::MAX_DECODED_BYTES / 2)
+    }
+
+    /// Unpack at most `cap` UTF-16 units; more is `None`.
+    pub fn decompress_capped(input: &str, cap: usize) -> Option<String> {
         let mut rev = [255u8; 256];
         for (i, &k) in KEY.iter().enumerate() {
             rev[k as usize] = i as u8;
@@ -412,26 +420,34 @@ pub mod lz_string {
             }
             bits
         };
-        let mut dict: Vec<Vec<u16>> = vec![vec![], vec![], vec![]];
+        // Every dictionary entry is a range of the output: a new character is written to the output at once, and
+        // an entry "previous + first unit of the next" is the previous entry's range one unit longer (the next
+        // entry is written right behind it). So the dictionary holds two numbers per entry, not a copy.
+        let mut dict: Vec<(usize, usize)> = vec![(0, 0); 3];
         let (mut enlarge_in, mut num_bits) = (4u32, 3u32);
         let c = match read(2, &mut val, &mut position, &mut index) {
             0 => read(8, &mut val, &mut position, &mut index),
             1 => read(16, &mut val, &mut position, &mut index),
             _ => return Some(String::new()),
         };
-        let mut w = vec![c as u16];
-        dict.push(w.clone());
-        let mut result: Vec<u16> = w.clone();
+        let mut result: Vec<u16> = vec![c as u16];
+        dict.push((0, 1));
+        let mut w = (0usize, 1usize);
         loop {
             if index > length {
                 return None;
             }
-            let mut c = read(num_bits, &mut val, &mut position, &mut index) as usize;
+            let c = read(num_bits, &mut val, &mut position, &mut index) as usize;
+            let mut fresh = None;
             match c {
                 0 | 1 => {
                     let unit = read(if c == 0 { 8 } else { 16 }, &mut val, &mut position, &mut index);
-                    dict.push(vec![unit as u16]);
-                    c = dict.len() - 1;
+                    if result.len() >= cap {
+                        return None;
+                    }
+                    fresh = Some((result.len(), 1));
+                    result.push(unit as u16);
+                    dict.push((result.len() - 1, 1));
                     enlarge_in -= 1;
                 }
                 2 => return String::from_utf16(&result).ok(),
@@ -441,19 +457,28 @@ pub mod lz_string {
                 enlarge_in = 1 << num_bits;
                 num_bits += 1;
             }
-            let entry = if c < dict.len() {
-                dict[c].clone()
+            let entry = if let Some(entry) = fresh {
+                entry
+            } else if (3..dict.len()).contains(&c) {
+                let (start, len) = dict[c];
+                if result.len() + len > cap {
+                    return None;
+                }
+                let at = result.len();
+                result.extend_from_within(start..start + len);
+                (at, len)
             } else if c == dict.len() {
-                let mut e = w.clone();
-                e.push(w[0]);
-                e
+                if result.len() + w.1 + 1 > cap {
+                    return None;
+                }
+                let at = result.len();
+                result.extend_from_within(w.0..w.0 + w.1);
+                result.push(result[w.0]);
+                (at, w.1 + 1)
             } else {
                 return None;
             };
-            result.extend_from_slice(&entry);
-            let mut add = w.clone();
-            add.push(entry[0]);
-            dict.push(add);
+            dict.push((w.0, w.1 + 1));
             enlarge_in -= 1;
             w = entry;
             if enlarge_in == 0 {
@@ -587,5 +612,28 @@ mod tests {
         let file = new_file(&scene).replace("\n%%\n## Drawing", "\n## Embedded Files\nf1: [[@Pics/a.png]]\n\n%%\n## Drawing");
         let again = write(&file, &read(&file).unwrap()).unwrap();
         assert!(again.contains("## Text Elements\n## Embedded Files\nf1: [[@Pics/a.png]]\n\n%%"), "{again}");
+    }
+
+    // spec: SEC-045
+    #[test]
+    fn sec_045_the_unpacker_keeps_to_an_output_cap_and_a_long_run_stays_fast() {
+        let run = "ab".repeat(30_000);
+        let packed = lz_string::compress_to_base64(&run);
+        let started = std::time::Instant::now();
+        assert_eq!(lz_string::decompress_capped(&packed, run.len()).as_deref(), Some(run.as_str()));
+        assert_eq!(lz_string::decompress_capped(&packed, run.len() - 1), None, "more than the cap is refused");
+        assert!(started.elapsed() < std::time::Duration::from_secs(10));
+        // a text of one repeated unit is the shape whose entries grow by one unit each
+        let aaa = "a".repeat(100_000);
+        let packed = lz_string::compress_to_base64(&aaa);
+        assert_eq!(lz_string::decompress_capped(&packed, 1000), None);
+        assert_eq!(lz_string::decompress_from_base64(&packed).as_deref(), Some(aaa.as_str()));
+    }
+
+    // spec: SEC-045
+    #[test]
+    fn sec_045_a_drawing_file_over_the_size_cap_is_refused() {
+        let big = "x".repeat(crate::limits::MAX_DRAWING_FILE_BYTES + 1);
+        assert!(read(&big).unwrap_err().contains("too large"));
     }
 }

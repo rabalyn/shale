@@ -112,6 +112,9 @@ impl Origin {
 
 /// An address Shale may send credentials to: https, or http for this computer only.
 pub fn check_url(url: &str) -> Result<Origin, String> {
+    if crate::limits::url_has_glob(url) {
+        return Err("the address contains [ ] { } characters".into());
+    }
     if url.chars().any(|c| c.is_whitespace() || c.is_control()) {
         return Err("the address contains spaces or line breaks".into());
     }
@@ -312,7 +315,7 @@ fn curl_command(protos: &str, max_time: &str, max_bytes: u64, method: &str, url:
     let mut curl = crate::program::command("curl");
     // -q must come first: don't read ~/.curlrc (it could turn off certificate checks or trace the password to a file)
     // curl never follows a redirect itself (SEC-051): `request_bytes_opts` reads the answer, checks the next address and asks again
-    curl.args(["-q", "-sS", "-i", "--max-redirs", "0"]).args(["--proto", protos, "--proto-redir", protos]).args(["--connect-timeout", "10", "--max-time", max_time, "--max-filesize", &max_bytes.to_string()]);
+    curl.args(["-q", "-sS", "-g", "-i", "--max-redirs", "0"]).args(["--proto", protos, "--proto-redir", protos]).args(["--connect-timeout", "10", "--max-time", max_time, "--max-filesize", &max_bytes.to_string()]);
     if let Some(p) = pin {
         curl.args(["--resolve", p]);
     }

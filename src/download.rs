@@ -34,7 +34,7 @@ fn protos(r: &Request) -> &'static str {
 /// The curl command of a request (without the output file).
 fn command(r: &Request) -> Command {
     let mut c = crate::program::command("curl");
-    c.args(["-q", "-sS", "-f", "-L", "--path-as-is", "--max-redirs", "5", "--proto", protos(r), "--proto-redir", "=https", "--connect-timeout", "20", "--max-filesize"]).arg(r.max_bytes.to_string());
+    c.args(["-q", "-sS", "-g", "-f", "-L", "--path-as-is", "--max-redirs", "5", "--proto", protos(r), "--proto-redir", "=https", "--connect-timeout", "20", "--max-filesize"]).arg(r.max_bytes.to_string());
     for h in r.headers {
         c.arg("-H").arg(h);
     }
@@ -44,6 +44,9 @@ fn command(r: &Request) -> Command {
 /// Download `r.url` to the file `to`. The error says in words what went wrong ("cancelled" when
 /// `cancel` was set).
 pub fn to_file(cancel: &AtomicBool, r: &Request, to: &Path) -> Result<(), String> {
+    if crate::limits::url_has_glob(r.url) {
+        return Err("the address contains [ ] { } characters".into());
+    }
     let mut c = command(r);
     c.arg("-o").arg(to).arg(r.url);
     let run = proc::run(c, r.timeout, Some(cancel), |_| {}).map_err(|e| format!("could not run curl ({e}) — is curl installed?"))?;
