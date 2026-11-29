@@ -31,6 +31,12 @@ pub(super) fn with_lfs(st: &Stack) -> Git {
 
 pub(super) fn run_ok(git: &Git, dir: &Path, args: &[&str]) -> String {
     let a: Vec<&OsStr> = args.iter().map(OsStr::new).collect();
+    // a clone the test made is a repository Shale does not trust (SEC-029): the test looks into it with a plain git, as a person would
+    if crate::gitsync::is_repo(dir) && !crate::gitsync::known::is_trusted(dir) {
+        let o = std::process::Command::new(&git.program).arg("-C").arg(dir).args(args).envs(git.env.iter().cloned()).output().unwrap();
+        assert!(o.status.success(), "git {args:?}: {}", String::from_utf8_lossy(&o.stderr));
+        return String::from_utf8_lossy(&o.stdout).trim().to_string();
+    }
     let o = git.run(dir, &a).unwrap();
     assert!(o.ok, "git {args:?}: {}", o.stderr);
     o.text()
