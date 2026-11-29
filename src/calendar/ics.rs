@@ -301,6 +301,11 @@ pub struct Calendar {
     pub other: Vec<String>,
 }
 
+/// The text of a calendar file: a file over [`crate::limits::MAX_ICS_FILE_BYTES`] is refused before it is read (SEC-059).
+pub fn read_file(file: &std::path::Path) -> std::io::Result<String> {
+    crate::limits::read_capped_to_string(file, crate::limits::MAX_ICS_FILE_BYTES as u64)
+}
+
 /// All VEVENTs of an iCalendar text.
 pub fn parse_ics(text: &str) -> Vec<Event> {
     parse_calendar(text).events
@@ -336,9 +341,15 @@ fn zone_id(block: &[String]) -> Option<String> {
 }
 
 /// An iCalendar text: its events, and everything else in it (see [`Calendar`]).
+///
+/// A text over [`crate::limits::MAX_ICS_FILE_BYTES`] has nothing in it (use [`read_file`] to be told so), and at most
+/// [`crate::limits::MAX_ICS_EVENTS`] events are read (SEC-059).
 pub fn parse_calendar(text: &str) -> Calendar {
-    let lines = unfold(text);
     let mut cal = Calendar::default();
+    if text.len() > crate::limits::MAX_ICS_FILE_BYTES {
+        return cal;
+    }
+    let lines = unfold(text);
     let mut zones: Vec<Vec<String>> = Vec::new();
     let mut i = 0;
     while i < lines.len() {
@@ -348,6 +359,7 @@ pub fn parse_calendar(text: &str) -> Calendar {
             let end = block_end(&lines, i);
             let block = &lines[i..end];
             match kind.as_str() {
+                "VEVENT" if cal.events.len() >= crate::limits::MAX_ICS_EVENTS => {}
                 "VEVENT" => cal.events.push(parse_event(block_inner(block))),
                 "VTIMEZONE" => zones.push(block.to_vec()),
                 _ => cal.other.extend(block.iter().cloned()),
@@ -1413,5 +1425,20 @@ pub(crate) mod tests {
             assert_eq!(stable(&to_ics("", std::slice::from_ref(&back))), stable(&out), "round {round}");
             pool[i] = back;
         }
+    }
+
+    // spec: SEC-059
+    #[test]
+    fn sec_059_a_calendar_over_the_size_cap_has_no_events_and_one_with_too_many_events_is_cut() {
+        let big = format!("BEGIN:VCALENDAR\nBEGIN:VEVENT\nUID:a\nSUMMARY:{}\nEND:VEVENT\nEND:VCALENDAR\n", "x".repeat(crate::limits::MAX_ICS_FILE_BYTES));
+        assert!(parse_calendar(&big).events.is_empty());
+        let many = format!("BEGIN:VCALENDAR\n{}END:VCALENDAR\n", "BEGIN:VEVENT\nEND:VEVENT\n".repeat(crate::limits::MAX_ICS_EVENTS + 5));
+        assert_eq!(parse_calendar(&many).events.len(), crate::limits::MAX_ICS_EVENTS);
+        let dir = test_dir::TestDir::new("ics-cap");
+        let file = dir.join("big.ics");
+        std::fs::File::create(&file).unwrap().set_len(crate::limits::MAX_ICS_FILE_BYTES as u64 + 1).unwrap();
+        assert!(read_file(&file).unwrap_err().to_string().contains("larger than"));
+        std::fs::write(&file, SAMPLE).unwrap();
+        assert_eq!(read_file(&file).unwrap(), SAMPLE);
     }
 }
