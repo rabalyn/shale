@@ -29,6 +29,11 @@ fn render_pages_within(data: Vec<u8>, max_pages: usize, scale: f32, budget: std:
     Ok(Rendered { images, total })
 }
 
+/// The bytes of a PDF file: a file over [`crate::limits::MAX_PDF_FILE_BYTES`] is refused before it is read (SEC-059).
+pub fn read_pdf(path: &std::path::Path) -> Result<Vec<u8>, String> {
+    crate::limits::read_capped(path, crate::limits::MAX_PDF_FILE_BYTES).map_err(|e| if e.kind() == std::io::ErrorKind::InvalidData { "the PDF file is too large to show".to_string() } else { e.to_string() })
+}
+
 /// Render `take` pages from page `skip` on (a `skip` past the end is the last page), one at a time: `each(n, count, image)`
 /// gets each page as it is drawn, and `false` from it stops. Gives the page count of the document. A page that is
 /// too big, has no usable size or takes longer than `budget` is an `Err`, with the pages before it already given.
@@ -112,7 +117,7 @@ pub fn pdf_pages(ctx: &egui::Context, abs: &Path, max_pages: usize) -> PdfState 
             let (path, jc, ctx2) = (abs.to_path_buf(), j.clone(), ctx.clone());
             // a panic in the renderer (a malformed PDF) ends as an error, not an endless spinner
             crate::jobs::run(
-                move || crate::fsutil::read(&path).map_err(|e| e.to_string()).and_then(|d| render_pages(d, max_pages, 1.5)),
+                move || read_pdf(&path).and_then(|d| render_pages(d, max_pages, 1.5)),
                 move |result| {
                     *jc.lock().unwrap() = Job::Done(result.and_then(|r| r));
                     ctx2.request_repaint();
@@ -266,5 +271,18 @@ mod tests {
             }
             _ => panic!("PDF should render"),
         }
+    }
+
+    // spec: SEC-059
+    #[test]
+    fn sec_059_a_pdf_file_over_the_cap_is_refused_before_it_is_read() {
+        let dir = test_dir::TestDir::new("pdfview-cap");
+        let big = dir.join("big.pdf");
+        std::fs::File::create(&big).unwrap().set_len(crate::limits::MAX_PDF_FILE_BYTES + 1).unwrap();
+        assert_eq!(read_pdf(&big).unwrap_err(), "the PDF file is too large to show");
+        let ok = dir.join("ok.pdf");
+        std::fs::write(&ok, sample_pdf()).unwrap();
+        assert_eq!(read_pdf(&ok).unwrap(), sample_pdf());
+        assert!(read_pdf(&dir.join("none.pdf")).is_err());
     }
 }

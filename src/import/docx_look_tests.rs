@@ -860,3 +860,17 @@ fn headings_are_not_numbered_unless_heading_1_has_a_numbering_through_its_style_
     let p = props(&read(&doc(""), Some(&styles("", &h1("", ""))), None));
     assert_eq!(p.last().map(String::as_str), Some("numbered-headings: false"));
 }
+
+// spec: SEC-059
+#[test]
+fn sec_059_a_word_file_over_the_cap_is_refused_before_it_is_read() {
+    let dir = scratch("cap");
+    let big = dir.join("big.docx");
+    std::fs::File::create(&big).unwrap().set_len(crate::limits::MAX_DOCX_FILE_BYTES + 1).unwrap();
+    let work = scratch("cap-work");
+    let a = analyse(&big, &work);
+    assert_eq!(a.error.as_deref(), Some("the Word file is too large to look at"));
+    assert!(a.tagged.is_none());
+    // a file that is not there is not an error to show, as before
+    assert!(analyse(&dir.join("none.docx"), &work).error.is_none());
+}

@@ -97,7 +97,7 @@ enum Target {
 }
 
 fn local_read(file: &std::path::Path) -> Result<Vec<Event>, String> {
-    match crate::fsutil::read_to_string(file) {
+    match ics::read_file(file) {
         Ok(t) => Ok(ics::parse_ics(&t)),
         Err(_) if !file.exists() => Ok(vec![]),
         Err(e) => Err(format!("could not read {}: {e}", file.display())),
@@ -109,7 +109,7 @@ fn local_write(file: &std::path::Path, name: &str, events: &[Event]) -> Result<(
         std::fs::create_dir_all(d).map_err(|e| e.to_string())?;
     }
     // what else the file holds (tasks, properties of another program) is written back as it is (CAL-012)
-    let other = match crate::fsutil::read_to_string(file) {
+    let other = match ics::read_file(file) {
         Ok(t) => ics::parse_calendar(&t).other,
         Err(_) if !file.exists() => vec![],
         Err(e) => return Err(format!("could not read {}: {e}", file.display())),
@@ -354,7 +354,7 @@ impl CalendarStore {
     pub fn reload_local(&mut self) {
         for s in &self.sources {
             if let SourceKind::Local { file } = &s.kind {
-                match crate::fsutil::read_to_string(file) {
+                match ics::read_file(file) {
                     Ok(text) => {
                         self.events.insert(s.id.clone(), ics::parse_ics(&text));
                         self.status.remove(&s.id);
@@ -1495,5 +1495,16 @@ pub(crate) mod tests {
         release.send(()).unwrap();
         poll_until_idle(&mut store);
         assert!(busy.list().is_empty() && store.status["a"].contains("0 events"), "{:?}", store.status);
+    }
+
+    // spec: SEC-059
+    #[test]
+    fn sec_059_a_local_calendar_file_over_the_cap_is_an_error_and_is_not_overwritten() {
+        let dir = tmp("sec059");
+        let file = dir.join("big.ics");
+        std::fs::File::create(&file).unwrap().set_len(crate::limits::MAX_ICS_FILE_BYTES as u64 + 1).unwrap();
+        assert!(local_read(&file).unwrap_err().contains("could not read"));
+        assert!(local_write(&file, "x", &[]).is_err(), "what cannot be read is not written over");
+        assert_eq!(std::fs::metadata(&file).unwrap().len(), crate::limits::MAX_ICS_FILE_BYTES as u64 + 1);
     }
 }

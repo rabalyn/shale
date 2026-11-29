@@ -135,6 +135,9 @@ pub fn read(text: &str) -> Result<Scene, String> {
     let data = &text[block.start..block.end];
     let json = if block.compressed { lz_string::decompress_from_base64(data).ok_or("the compressed drawing data could not be unpacked")? } else { data.to_string() };
     let mut value: Value = serde_json::from_str(&json).map_err(|e| format!("the drawing data is not valid: {e}"))?;
+    if value.get("elements").and_then(Value::as_array).is_some_and(|a| a.len() > crate::limits::MAX_DRAWING_ELEMENTS) {
+        return Err(format!("this drawing has more than {} elements, it is too large to open", crate::limits::MAX_DRAWING_ELEMENTS));
+    }
     // the texts in `## Text Elements` win (they may have been edited as markdown)
     if let Some((s, e)) = text_elements_section(text, block.start) {
         let texts = section_texts(&text[s..e]);
@@ -635,5 +638,13 @@ mod tests {
     fn sec_045_a_drawing_file_over_the_size_cap_is_refused() {
         let big = "x".repeat(crate::limits::MAX_DRAWING_FILE_BYTES + 1);
         assert!(read(&big).unwrap_err().contains("too large"));
+    }
+
+    // spec: SEC-059
+    #[test]
+    fn sec_059_a_drawing_with_too_many_elements_is_refused() {
+        let el = r#"{"id":"a","type":"rectangle"},"#;
+        let many = format!("## Drawing\n```json\n{{\"elements\":[{}{}]}}\n```\n", el.repeat(crate::limits::MAX_DRAWING_ELEMENTS), el.trim_end_matches(','));
+        assert!(read(&many).unwrap_err().contains("too large to open"));
     }
 }

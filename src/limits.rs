@@ -143,6 +143,67 @@ pub fn load_texture(ctx: &egui::Context, name: impl Into<String>, image: egui::C
     ctx.load_texture(name, texture_fit(image), options)
 }
 
+// SEC-059: every import is read within a budget.
+
+/// Most bytes of one Word file that is looked at or imported.
+pub const MAX_DOCX_FILE_BYTES: u64 = 256 << 20;
+/// Most bytes of one iCalendar file or answer that is parsed.
+pub const MAX_ICS_FILE_BYTES: usize = 32 << 20;
+/// Most events one iCalendar text gives.
+pub const MAX_ICS_EVENTS: usize = 100_000;
+/// Most bytes of one `.canvas` file that is opened.
+pub const MAX_CANVAS_FILE_BYTES: usize = 32 << 20;
+/// Most elements (a canvas's nodes and edges, a drawing's elements) one drawing file has.
+pub const MAX_DRAWING_ELEMENTS: usize = 100_000;
+/// Most bytes of one message that is read from a Thunderbird folder.
+#[cfg(target_os = "linux")]
+pub const MAX_TB_MESSAGE_BYTES: u64 = 200 << 20;
+/// Most bytes of a mailbox file that is searched for a message.
+#[cfg(target_os = "linux")]
+pub const MAX_TB_MBOX_BYTES: u64 = 16 << 30;
+/// Most bytes of one line of a mailbox file (a longer line is read in pieces).
+#[cfg(target_os = "linux")]
+pub const MAX_TB_LINE_BYTES: u64 = 1 << 20;
+/// Most bytes of the headers of one message that are looked at.
+#[cfg(target_os = "linux")]
+pub const MAX_TB_HEADER_BYTES: usize = 1 << 20;
+/// Most messages, and most bytes of them, one search of a Thunderbird folder keeps.
+#[cfg(target_os = "linux")]
+pub const MAX_TB_FOUND: usize = 1_000;
+#[cfg(target_os = "linux")]
+pub const MAX_TB_FOUND_BYTES: usize = 256 << 20;
+/// Most files of a maildir folder one search looks at.
+#[cfg(target_os = "linux")]
+pub const MAX_TB_MAILDIR_FILES: usize = 200_000;
+/// Most bytes of a folder index (`.msf`) that is read, and most rows it gives.
+#[cfg(target_os = "linux")]
+pub const MAX_TB_INDEX_BYTES: u64 = 256 << 20;
+#[cfg(target_os = "linux")]
+pub const MAX_TB_INDEX_ROWS: usize = 2_000_000;
+
+/// Read a file of at most `max` bytes: its size is asked first, and the read itself stops one byte past `max`, so a file that
+/// grows while it is read, or a file with no size (a pipe), is not read whole either. A longer file is an `InvalidData`
+/// error that says so, nothing is read into memory for it.
+pub fn read_capped(path: &std::path::Path, max: u64) -> std::io::Result<Vec<u8>> {
+    use std::io::Read;
+    let too_large = || std::io::Error::new(std::io::ErrorKind::InvalidData, format!("{} is larger than {} MiB", path.display(), max >> 20));
+    let file = crate::fsutil::open_read(path)?;
+    if file.metadata().is_ok_and(|m| m.len() > max) {
+        return Err(too_large());
+    }
+    let mut out = Vec::new();
+    file.take(max + 1).read_to_end(&mut out)?;
+    if out.len() as u64 > max {
+        return Err(too_large());
+    }
+    Ok(out)
+}
+
+/// [`read_capped`] as UTF-8 text (invalid text is an `InvalidData` error).
+pub fn read_capped_to_string(path: &std::path::Path, max: u64) -> std::io::Result<String> {
+    String::from_utf8(read_capped(path, max)?).map_err(|_| std::io::Error::new(std::io::ErrorKind::InvalidData, format!("{} is not valid UTF-8 text", path.display())))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -189,5 +250,45 @@ mod tests {
     fn dev_060_a_deadline_passes_when_its_budget_is_used() {
         assert!(!Deadline::after(Duration::from_secs(3600)).passed());
         assert!(Deadline::after(Duration::ZERO).passed());
+    }
+
+    fn tiny_png(width: u32, height: u32) -> Vec<u8> {
+        let mut out = Vec::new();
+        image::DynamicImage::new_luma8(width, height).write_to(&mut std::io::Cursor::new(&mut out), image::ImageFormat::Png).unwrap();
+        out
+    }
+
+    // spec: SEC-059
+    #[test]
+    fn sec_059_a_file_over_the_cap_is_refused_before_it_is_read_and_a_file_at_the_cap_is_read() {
+        let dir = test_dir::TestDir::new("limits-read-capped");
+        let path = dir.join("big.bin");
+        // a sparse file: its size is asked first, nothing is read into memory
+        std::fs::File::create(&path).unwrap().set_len(3 << 30).unwrap();
+        let err = read_capped(&path, 1 << 20).unwrap_err();
+        assert_eq!(err.kind(), std::io::ErrorKind::InvalidData);
+        assert!(err.to_string().contains("larger than 1 MiB"), "{err}");
+        let small = dir.join("small.txt");
+        std::fs::write(&small, "12345").unwrap();
+        assert_eq!(read_capped(&small, 5).unwrap(), b"12345");
+        assert!(read_capped(&small, 4).is_err());
+        assert_eq!(read_capped_to_string(&small, 5).unwrap(), "12345");
+        std::fs::write(&small, [0xff, 0xfe]).unwrap();
+        assert_eq!(read_capped_to_string(&small, 5).unwrap_err().kind(), std::io::ErrorKind::InvalidData);
+        assert_eq!(read_capped(&dir.join("nothing"), 5).unwrap_err().kind(), std::io::ErrorKind::NotFound);
+    }
+
+    // spec: SEC-059
+    #[test]
+    fn sec_059_a_picture_bomb_is_refused_by_the_decoders_every_caller_now_uses() {
+        let dir = test_dir::TestDir::new("limits-bomb");
+        let wide = tiny_png(20_000, 1);
+        assert!(decode_image(&wide).is_none());
+        let path = dir.join("wide.png");
+        std::fs::write(&path, &wide).unwrap();
+        assert!(open_image(&path).is_none());
+        let ok = dir.join("ok.png");
+        std::fs::write(&ok, tiny_png(8, 8)).unwrap();
+        assert!(open_image(&ok).is_some());
     }
 }

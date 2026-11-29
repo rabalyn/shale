@@ -1099,6 +1099,8 @@ In a narrow sidebar the header wraps: the month name on its own line, the button
   Text of others (mails, posts, chat messages) is written inert: `[[…]]`, `![[…]]` and `file:` addresses
   do not link or embed anything, imported notes carry `source: email` / `source: social`, and a Markdown
   attachment is saved as `name.md.txt`, not as a note (SEC-041, SEC-042).
+  Imports are read within a budget: a PDF or Word file over 256 MiB, an iCalendar file or canvas over 32 MiB, or a drawing with more
+  than 100 000 elements is refused with a message ("too large to open"), and a chat file longer than its message says is not saved (SEC-059).
 - **Keyboard first.** One of the three panes has the keyboard and is framed in the accent
   colour; Ctrl+H / Ctrl+L (Cmd+Shift+H / Cmd+Shift+L on macOS; the keys that go between the file list and the editor) move it between
   folders, list and message, and from the folders on into the left sidebar. The three panes keep
