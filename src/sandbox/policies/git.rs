@@ -238,6 +238,40 @@ fn ssh_config_redirects(file: &Path) -> bool {
     text.lines().filter_map(|l| l.split_whitespace().next()).any(|w| matches!(w.to_ascii_lowercase().as_str(), "port" | "proxycommand" | "proxyjump" | "include" | "match"))
 }
 
+/// The folder of a remote in a folder of this computer that git may read and write, or why not. The address comes from the
+/// repository's `config` (`remote.<name>.url`), which a hostile repository sets to `/` or to the home: the folder must exist, be a
+/// repository (a bare one with `HEAD` and `objects`, or a work tree with `.git`) after links are resolved, and must neither
+/// contain nor lie inside the vault, the history store, the home, `~/.ssh`, `~/.gnupg` or the folders of Shale's own settings and data.
+fn remote_folder(run: &GitRun, path: &Path) -> Result<PathBuf, String> {
+    let absolute = if path.is_absolute() { path.to_path_buf() } else { run.dir.join(path) };
+    let folder = std::fs::canonicalize(&absolute).map(crate::fsutil::plain_path).map_err(|e| format!("it cannot be opened ({e})"))?;
+    if folder.parent().is_none() {
+        return Err("it is the top of the file system".into());
+    }
+    let real = |p: PathBuf| std::fs::canonicalize(&p).map(crate::fsutil::plain_path).unwrap_or(p);
+    let home = home(run.env).map(real);
+    let own = |base: Option<PathBuf>| base.map(|b| real(b.join("shale")));
+    // what the folder must not hold or be: the places that are the person's, or Shale's
+    let holds: Vec<PathBuf> = [Some(real(run.dir.to_path_buf())), home.clone(), home.as_ref().map(|h| h.join(".ssh")), home.as_ref().map(|h| h.join(".gnupg")), own(crate::userdirs::config_dir()), own(crate::userdirs::data_dir())]
+        .into_iter()
+        .flatten()
+        .chain(run.git_dirs.iter().cloned().map(real))
+        .collect();
+    if let Some(h) = holds.iter().find(|h| h.starts_with(&folder)) {
+        return Err(format!("it is or contains {}", h.display()));
+    }
+    // and what must not hold it: the vault, the history store, and the same places
+    let inside: Vec<&PathBuf> = holds.iter().filter(|h| home.as_ref() != Some(*h)).collect();
+    if let Some(h) = inside.iter().find(|h| folder.starts_with(h)) {
+        return Err(format!("it is inside {}", h.display()));
+    }
+    let bare = folder.join("HEAD").is_file() && folder.join("objects").is_dir();
+    if !bare && !folder.join(".git").exists() {
+        return Err("it is not a repository".into());
+    }
+    Ok(folder)
+}
+
 /// The operations that talk to `remote`: [`local`], and for ssh the person's `~/.ssh` (config, keys, `known_hosts`, which
 /// may be appended to) and the agent's socket; the network to the remote's port (ssh 22, or the port of the address), and
 /// 443 and 80 for the web remotes and the LFS endpoints (an ssh remote's LFS is fetched over https), or to any port
@@ -249,9 +283,14 @@ pub fn remote(run: &GitRun, remote: &Remote) -> Policy {
     let ports = |list: &[u16]| if goes_elsewhere(run) { vec![] } else { list.to_vec() };
     match remote {
         Remote::Local(path) => {
-            let path = if path.is_absolute() { path.clone() } else { run.dir.join(path) };
-            p.read.push(path.clone());
-            p.write.push(path);
+            // the address is the repository's own `config`: hostile input, so a folder is granted only when it is a repository that is safe to write
+            match remote_folder(run, path) {
+                Ok(folder) => {
+                    p.read.push(folder.clone());
+                    p.write.push(folder);
+                }
+                Err(why) => tracing::warn!(remote = %path.display(), "the remote folder {} is not a git repository Shale may write to: {why}", path.display()),
+            }
             return p;
         }
         Remote::Ssh(port) => {
