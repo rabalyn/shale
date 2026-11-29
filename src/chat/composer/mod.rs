@@ -9,6 +9,7 @@
 //!   check and the read of the confirmed bytes (CHAT-524 to CHAT-527); `confirm_ui`: the dialog of each file (CHAT-525).
 //! - `bar`: the formatting bar (CHAT-522): Markdown into the text, and the keys of its buttons.
 //! - `edit`: edit and delete of an own message (CHAT-533, CHAT-534).
+//! - `links`: the `[[` completion, the editor's list of notes and files (CHAT-540).
 //! - `emoji`: the emoji picker, the `:shortcode:` completion and the emoji table (CHAT-519 to CHAT-521).
 //! - `reply`: the strip of a reply and the entries of a message's menu that start one (CHAT-535, CHAT-536).
 //! - `markdown`: the text as `body` and `formatted_body` (CHAT-503 to CHAT-505).
@@ -23,6 +24,7 @@ pub mod confirm_ui;
 pub mod edit;
 pub mod emoji;
 pub mod hold;
+pub mod links;
 pub mod markdown;
 pub mod preview;
 pub mod reply;
@@ -128,6 +130,9 @@ pub struct Draft {
     /// the `[[links]]` of the text, as they were resolved against the vault **for this text** (CHAT-524): refreshed by the
     /// window every frame the text changed, and only used while `links.text == text`
     pub links: attach::Links,
+    /// the list of the `[[` completion of this box (CHAT-540): one per box, since the room's box and a thread's can be on the
+    /// screen together and the one that has no keyboard must not close the list of the other
+    pub link_list: crate::tag_assist::ListAssist,
     /// an input method has a candidate list open (CHAT-508)
     composing: bool,
     /// where the cursor or the selection of the field was (bytes) when it last had the keyboard: the bar and the emoji

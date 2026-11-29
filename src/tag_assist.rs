@@ -128,6 +128,10 @@ pub(crate) trait Source {
     /// the candidates that match `query`, the best first
     fn rank(&self, query: &str, all: &[Candidate]) -> Vec<Candidate>;
     fn colour(&self) -> egui::Color32;
+    /// how many bytes after the cursor a pick replaces as well (the `]]` that is already there, CHAT-540)
+    fn tail(&self, _text: &str, _cursor: usize) -> usize {
+        0
+    }
     /// what to say instead of a list when nothing can be listed and the place wants an answer
     fn notice(&self, _text: &str, _start: usize, _typed: &str) -> Option<String> {
         None
@@ -282,7 +286,8 @@ impl ListAssist {
         };
         let Some(item) = picked.and_then(|i| self.items.get(i).cloned()) else { return false };
         let cur = markdown::char_to_byte(text, cursor.unwrap_or(0));
-        text.replace_range(start..cur, &item.insert);
+        let end = cur + source.tail(text, cur);
+        text.replace_range(start..end, &item.insert);
         let c = markdown::byte_to_char(text, start + item.insert.len()) - item.back;
         let mut state = egui::text_edit::TextEditState::load(ui.ctx(), id).unwrap_or_default();
         state.cursor.set_char_range(Some(CCursorRange::one(CCursor::new(c))));

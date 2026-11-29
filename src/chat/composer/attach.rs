@@ -116,6 +116,23 @@ pub fn resolve(vault: &Vault, text: &str) -> Links {
     Links { text: text.to_string(), items }
 }
 
+/// What the `[[` list of a box offers (CHAT-540): a box that takes files offers what a chip would accept; a box that takes no
+/// file (a thread's, one with a reply strip or an edit, CHAT-523) offers notes only, to be written as plain links.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Offer {
+    Files,
+    Notes,
+}
+
+/// Whether the `[[` list may offer the link text `link` (what is between the brackets, CHAT-540). It is the test [`resolve`]
+/// makes of a link: it names **exactly one** file of the vault and [`checked_path`] lets it through (no dot folder, no
+/// symbolic link on the way, below the vault root), so the list offers nothing that the chip would refuse. A box that takes
+/// no file ([`Offer::Notes`]) offers notes only.
+pub fn offered(vault: &Vault, link: &str, offer: Offer) -> bool {
+    let Lookup::One(rel) = vault.resolve_exactly(&markdown::link_target(link), None) else { return false };
+    (offer == Offer::Files || is_note(&rel)) && checked_path(&vault.root, &rel).is_ok()
+}
+
 /// The file of the vault that `rel` names, reached through the vault's path type (CHAT-527): the absolute path to read, and
 /// its size. Refused, in words: a path that goes out of the vault (`..`, an absolute path), a hidden file or folder
 /// (`.shale/`, `.git/`, the credentials folders are dot folders), a symbolic link that leads out, a folder, a missing file.

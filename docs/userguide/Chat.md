@@ -167,6 +167,16 @@ that you know who can read it.
   is completed in code, in a link address or in a time like `10:30`.
 ![[chat-emoji.png]]
 
+- **Links with `[[`**: typing `[[` opens the same list of your notes and files as the notes editor does, under the cursor
+  (type a `.` in the name to see files too). Up and Down choose, **Tab or Enter** take an entry (Enter then does not send),
+  Esc closes. The entry is written as a link, and when it names a file of your vault the **chip** of **Files as attachments**
+  below appears under the box. The list shows only what that chip would accept: a name that two files have (write the folder),
+  a file that is gone or has become a link to somewhere outside the vault, and anything in a hidden folder are left out. Nothing
+  is completed inside code, in the address of a link, or when no vault is open. A box that sends no file (the box of a thread,
+  a box with a "Replying to" strip, or one that edits a message) lists **notes only**, each row says "plain link, no file", and
+  the link goes as the plain text of its name.
+![[chat-link-list.png]]
+
 - **Undo window**: after the send key or **Send**, the message is **not** sent. It waits on your computer for 5 seconds
   (**Settings → Matrix → Sending → Undo window**, 0 to 30; 0 sends at once). A line under the timeline says "Sending in 4 s…"
   with **Undo** (the text comes back into the box and nothing has left your computer) and **Send now**. Messages leave

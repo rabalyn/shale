@@ -46,6 +46,8 @@ struct H {
     account_attachments: bool,
     /// the notes that the dialog of a file asked to open (CHAT-526)
     opened: Vec<String>,
+    /// the vault the box's `[[` list reads (CHAT-540), none open by default
+    vault: Option<crate::vault::Vault>,
 }
 
 impl H {
@@ -60,7 +62,7 @@ impl H {
         st.sync_accounts(&entries);
         // (the tests of the box that do not look at the hold send at once: those of CHAT-509 turn it on)
         st.composer.settings.undo_seconds = 0;
-        H { ctx, t: 0.0, st, entries, chat, text: vec![], fills: vec![], dir, copied: None, width: 1100.0, account_attachments: true, opened: vec![] }
+        H { ctx, t: 0.0, st, entries, chat, text: vec![], fills: vec![], dir, copied: None, width: 1100.0, account_attachments: true, opened: vec![], vault: None }
     }
 
     fn demo(tag: &str, room: Option<&str>) -> H {
@@ -81,7 +83,7 @@ impl H {
         let chat = Some(ChatRef { account: e.id.clone(), room: "!a".into() });
         let mut st = st;
         st.composer.settings.undo_seconds = 0;
-        (H { ctx, t: 0.0, st, entries: vec![e], chat, text: vec![], fills: vec![], dir, copied: None, width: 1100.0, account_attachments: true, opened: vec![] }, script)
+        (H { ctx, t: 0.0, st, entries: vec![e], chat, text: vec![], fills: vec![], dir, copied: None, width: 1100.0, account_attachments: true, opened: vec![], vault: None }, script)
     }
 
     fn frame(&mut self, events: Vec<Event>) -> Vec<Ask> {
@@ -92,7 +94,7 @@ impl H {
         self.st.tick_hold();
         self.st.tick_files();
         let raw = RawInput { screen_rect: Some(Rect::from_min_size(Pos2::ZERO, Vec2::new(self.width, 4000.0))), time: Some(self.t), events, ..Default::default() };
-        let tab = TabCtx { chat: self.chat.clone(), account_attachments: self.account_attachments };
+        let tab = TabCtx { chat: self.chat.clone(), vault: self.vault.as_ref(), account_attachments: self.account_attachments };
         let mut asks = vec![];
         let mut out = self.ctx.run_ui(raw, |ui| {
             egui::CentralPanel::default().show(ui, |ui| asks = view::show(ui, &mut self.st, &self.entries, &tab));
@@ -2154,6 +2156,8 @@ fn chat_522_the_buttons_and_the_keys_press_the_bar_on_the_text_of_the_box() {
 
 #[cfg(test)]
 mod files;
+#[cfg(test)]
+mod links;
 /// The timeline of `written`'s room with an own message, one of somebody else's and an own one that is a file.
 fn with_own_messages(tag: &str, typed: &str) -> (H, Script) {
     let (mut h, s) = written(tag, Encryption::Encrypted, typed);

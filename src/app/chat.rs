@@ -11,7 +11,7 @@ impl ShaleApp {
     pub fn chat_view(&mut self, ui: &mut Ui, chat: Option<ChatRef>) {
         let entries = self.cfg.chat_accounts.clone();
         let font = self.fonts.area(crate::fonts::Area::Social);
-        let tab = TabCtx { chat, account_attachments: self.cfg.chat_archive_attachments };
+        let tab = TabCtx { chat, vault: self.vault.as_ref(), account_attachments: self.cfg.chat_archive_attachments };
         for a in crate::fonts::with_area(ui, &font, |ui| view::show(ui, &mut self.chat, &entries, &tab)) {
             self.chat_ask(a);
         }

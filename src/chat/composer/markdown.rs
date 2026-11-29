@@ -492,6 +492,12 @@ pub struct LinkSpan {
     pub target: String,
 }
 
+/// The file a link names, from what is between its brackets: before `|` and before `#`, without the spaces around it
+/// (CHAT-524; the `[[` list of CHAT-540 asks the same).
+pub fn link_target(inner: &str) -> String {
+    inner.split('|').next().unwrap_or("").split('#').next().unwrap_or("").trim().to_string()
+}
+
 /// The `[[links]]` of a text that are links: not an embed `![[x]]` (which is never sent as a file), not in code and not in a
 /// `%%comment%%` (CHAT-505 reads these the same way). In the order of the text.
 pub fn link_spans(text: &str) -> Vec<LinkSpan> {
@@ -511,7 +517,7 @@ pub fn link_spans(text: &str) -> Vec<LinkSpan> {
             if embed || comments.iter().any(|r| r.contains(&whole.start())) {
                 continue;
             }
-            let target = c[1].split('|').next().unwrap_or("").split('#').next().unwrap_or("").trim().to_string();
+            let target = link_target(&c[1]);
             out.push(LinkSpan { range: base + whole.start()..base + whole.end(), target });
         }
     }
