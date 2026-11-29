@@ -62,7 +62,7 @@ pub fn claim(dir: &Path, grace: Duration) -> Claim {
 
 /// The folder of the lock: next to the mail store, under the user's data folder.
 pub fn default_dir() -> std::path::PathBuf {
-    crate::userdirs::data_dir().unwrap_or_else(std::env::temp_dir).join("shale")
+    crate::userdirs::data_dir().unwrap_or_else(crate::userdirs::no_home_dir).join("shale")
 }
 
 /// The version of the protocol of the socket (CLI-016): `shale/hello` tells it, and a command line

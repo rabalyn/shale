@@ -144,7 +144,7 @@ fn write_to(target: &Target, parts: &[Event], in_place: bool, before: &[Event]) 
 
 /// Where the copy of a deleted event goes by default (`~/.local/share/shale/calendar-trash`).
 pub fn default_trash_dir() -> PathBuf {
-    crate::userdirs::data_dir().unwrap_or_else(std::env::temp_dir).join("shale").join("calendar-trash")
+    crate::userdirs::data_dir().unwrap_or_else(crate::userdirs::no_home_dir).join("shale").join("calendar-trash")
 }
 
 /// Keep the full text of an event (every part of its series) in `<trash>/<date>/<uid>.ics` before
@@ -744,7 +744,7 @@ impl CalendarStore {
 
 /// Where local calendar files go (`~/.config/shale/calendars`).
 pub fn default_local_dir() -> PathBuf {
-    crate::userdirs::config_dir().unwrap_or_else(std::env::temp_dir).join("shale").join("calendars")
+    crate::userdirs::config_dir().unwrap_or_else(crate::userdirs::no_home_dir).join("shale").join("calendars")
 }
 
 fn timed(uid: &str, day: i64, h: i64, m: i64, mins: i64, summary: &str) -> Event {

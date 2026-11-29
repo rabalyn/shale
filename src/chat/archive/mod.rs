@@ -76,13 +76,13 @@ impl NoteIo for Vault {
         None
     }
     fn create(&mut self, rel: &Path, text: &str) -> io::Result<PathBuf> {
-        self.create_file(rel, text)
+        self.create_file_private(rel, text)
     }
     fn edit(&mut self, rel: &Path, f: &dyn Fn(&str) -> Option<String>) -> io::Result<bool> {
         self.edit_note(rel, f)
     }
     fn save_media(&mut self, name: &str, data: &[u8], date: (i32, u32, u32)) -> io::Result<PathBuf> {
-        crate::media::save_bytes(&self.root.clone(), name, data, date)
+        crate::media::save_bytes_private(&self.root.clone(), name, data, date)
     }
     fn forget_undo(&mut self, rel: &Path) {
         crate::undo::forget_on_disk(&self.root, rel);

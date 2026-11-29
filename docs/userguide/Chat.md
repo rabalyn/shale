@@ -237,3 +237,5 @@ that is off, the old history is still there.
 removes what it keeps, and leaves a deleted message in the Matrix server's hands (a redaction is the server's job).
 
 Related: [[Settings reference]] lists what Settings → Matrix keeps.
+
+Saved chat notes and the pictures and files saved with them are readable only by you (file mode 0600 on Linux and macOS; on Windows the access list names only you). A note you edit later keeps that.

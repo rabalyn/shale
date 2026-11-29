@@ -75,10 +75,11 @@ pub fn search_dirs(extra: &[PathBuf]) -> Vec<PathBuf> {
     dirs
 }
 
-/// The first file called `name` (with `.exe` on Windows) in `dirs`.
+/// The first file called `name` (with `.exe` on Windows) in `dirs`. An empty or relative folder
+/// (a `PATH` entry such as `` or `.`) is skipped: it would mean the current folder (SEC-049).
 pub fn find_in(name: &str, dirs: &[PathBuf]) -> Option<PathBuf> {
     let file = if cfg!(windows) { format!("{name}.exe") } else { name.to_string() };
-    dirs.iter().map(|d| d.join(&file)).find(|p| p.is_file())
+    dirs.iter().filter(|d| d.is_absolute()).map(|d| d.join(&file)).find(|p| p.is_file())
 }
 
 /// The program `chosen` by the user when it is a file, else the first `name` found in `dirs`.
@@ -98,6 +99,19 @@ mod tests {
 
     fn temp(tag: &str) -> test_dir::TestDir {
         test_dir::TestDir::new(&format!("program-{tag}"))
+    }
+
+    // spec: SEC-049
+    #[cfg(unix)]
+    #[test]
+    fn sec_049_an_empty_or_relative_folder_is_not_searched() {
+        let d = temp("relative-path");
+        let here = std::env::current_dir().unwrap();
+        // a file in a relative folder is not found, one in an absolute folder is
+        let rel = d.strip_prefix(&here).map(Path::to_path_buf).unwrap_or_else(|_| PathBuf::from("."));
+        std::fs::write(d.join("sec049tool"), "x").unwrap();
+        assert_eq!(find_in("sec049tool", &[PathBuf::new(), PathBuf::from("."), rel]), None);
+        assert_eq!(find_in("sec049tool", &[PathBuf::new(), d.to_path_buf()]), Some(d.join("sec049tool")));
     }
 
     // spec: IMP-036

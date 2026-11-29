@@ -380,6 +380,14 @@ pub fn trash_origin(trash_rel: &Path) -> Option<PathBuf> {
     (!rest.as_os_str().is_empty()).then(|| rest.to_path_buf())
 }
 
+/// `path` (inside the vault `root`) for something Shale writes: an error when it, or a folder of it
+/// below the vault root, is a link (a symbolic link, on Windows also a junction), so a write never
+/// leaves the vault (SEC-047, VAULT-018). Parts that do not exist yet are fine.
+pub fn write_path(root: &Path, path: &Path) -> io::Result<PathBuf> {
+    fsutil::ensure_no_links(root, path)?;
+    Ok(path.to_path_buf())
+}
+
 /// [`Vault::trash`] for a vault folder that is not held as a `Vault` (a background job of the TeX
 /// template sets, TEX-006): the move into `.trash/<date>/`, without any index to bring up to date.
 pub fn move_to_trash(root: &Path, rel: &Path) -> io::Result<PathBuf> {
@@ -388,6 +396,8 @@ pub fn move_to_trash(root: &Path, rel: &Path) -> io::Result<PathBuf> {
         return Err(io::Error::new(io::ErrorKind::InvalidInput, "that is the vault itself"));
     }
     let day = Path::new(TRASH_DIR).join(crate::mail::store::today_string());
+    write_path(root, &root.join(&day))?;
+    write_path(root, root.join(rel).parent().unwrap_or(root))?;
     let is_dir = fs::symlink_metadata(root.join(rel)).map(|m| m.is_dir()).unwrap_or(false);
     for n in 1..=1000 {
         let dest = day.join(numbered(rel, n, is_dir));
@@ -706,7 +716,10 @@ impl Vault {
         if checked.as_path().as_os_str().is_empty() {
             return Err(io::Error::new(io::ErrorKind::InvalidInput, "that is the vault itself"));
         }
-        Ok(self.root.join(rel))
+        let abs = self.root.join(rel);
+        // a folder that is a link leads out of the vault: nothing is written through it (SEC-047)
+        write_path(&self.root, abs.parent().unwrap_or(&self.root))?;
+        Ok(abs)
     }
 
     /// Walk the folder again, here and now. Files whose stamp did not change are not re-read.
@@ -991,6 +1004,8 @@ impl Vault {
     pub fn trash_text(&self, rel: &Path, label: &str, text: &str) -> io::Result<PathBuf> {
         let day = Path::new(TRASH_DIR).join(crate::mail::store::today_string());
         let want = day.join(rel);
+        write_path(&self.root, &self.abs(&day))?;
+        write_path(&self.root, self.abs(&want).parent().unwrap_or(&self.root))?;
         let mut tried: Vec<PathBuf> = Vec::new();
         loop {
             let dest = crate::gitsync::numbered_name(&want, label, |p| self.abs(p).exists() || tried.contains(&p.to_path_buf()));
@@ -1480,6 +1495,19 @@ impl Vault {
         // a note made from the text of another (a template, a copy) is a new note: its `created:` and `modified:` come with its first save (VAULT-045)
         let content = if kind_of(rel) == FileKind::Note { crate::note_props::unstamped(content) } else { content.to_string() };
         fsutil::create_new(&abs, content.as_bytes())?;
+        self.rescan();
+        Ok(rel.to_path_buf())
+    }
+
+    /// [`Vault::create_file`] for a note that only the owner may read (mode 0600, SEC-048): a saved
+    /// chat holds decrypted messages.
+    pub fn create_file_private(&mut self, rel: &Path, content: &str) -> io::Result<PathBuf> {
+        let abs = self.abs_checked(rel)?;
+        if let Some(p) = abs.parent() {
+            fs::create_dir_all(p)?;
+        }
+        let content = if kind_of(rel) == FileKind::Note { crate::note_props::unstamped(content) } else { content.to_string() };
+        fsutil::create_new_private(&abs, content.as_bytes())?;
         self.rescan();
         Ok(rel.to_path_buf())
     }
@@ -3361,6 +3389,29 @@ mod tests {
         files.sort();
         assert_eq!(files, ["Plain.md", "Real/Note.md"], "no link, to a file or a folder, is listed, and no link is followed");
         assert_eq!(v.folders, [PathBuf::from("Real")]);
+    }
+
+    // spec: SEC-047, VAULT-018
+    #[cfg(unix)]
+    #[test]
+    fn sec_047_nothing_is_written_through_a_linked_folder() {
+        let d = temp_vault("sec-047");
+        let outside = temp_vault("sec-047-outside");
+        std::os::unix::fs::symlink(&*outside, d.join("Linked")).unwrap();
+        fs::create_dir_all(d.join(".shale")).unwrap();
+        let mut v = Vault::open(&d).unwrap();
+        assert!(v.create_file(Path::new("Linked/New.md"), "x\n").is_err());
+        assert!(v.create_file(Path::new("Linked/deeper/New.md"), "x\n").is_err());
+        assert!(v.create_file_private(Path::new("Linked/New.md"), "x\n").is_err());
+        assert_eq!(fs::read_dir(&*outside).unwrap().count(), 0, "nothing reached the folder behind the link");
+        v.create_file(Path::new("Plain.md"), "x\n").unwrap();
+        // the dated trash and the media folder are not reached through a link either
+        std::os::unix::fs::symlink(&*outside, d.join(".trash")).unwrap();
+        assert!(move_to_trash(&d, Path::new("Plain.md")).is_err());
+        std::os::unix::fs::symlink(&*outside, d.join("z_media")).unwrap();
+        assert!(crate::media::save_bytes(&d, "a.png", b"x", (2026, 1, 2)).is_err());
+        assert_eq!(fs::read_dir(&*outside).unwrap().count(), 0);
+        assert!(d.join("Plain.md").exists());
     }
 
     // spec: VAULT-010

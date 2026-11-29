@@ -129,8 +129,10 @@ pub(crate) fn prepare_new(git: &Git, vault: &Path) -> Result<(), String> {
 }
 
 fn write_block(vault: &Path) -> Result<(), String> {
+    // `.gitattributes` as a link would send the write (and the read above) out of the vault (SEC-047)
+    let path = crate::vault::write_path(vault, &vault.join(ATTRIBUTES)).map_err(|e| format!("{ATTRIBUTES} could not be written: {e}"))?;
     let text = with_block(&read_attributes(vault)?)?;
-    crate::fsutil::write_atomic(&vault.join(ATTRIBUTES), text.as_bytes()).map_err(|e| format!("{ATTRIBUTES} could not be written: {e}"))
+    crate::fsutil::write_atomic(&path, text.as_bytes()).map_err(|e| format!("{ATTRIBUTES} could not be written: {e}"))
 }
 
 /// Store media with Git LFS in this repository (SYNC-017, SYNC-018): filter, block, existing
@@ -332,5 +334,20 @@ pub(super) fn expand(git: &Git, vault: &Path, blob: Vec<u8>) -> Vec<u8> {
     match crate::fsutil::read(&object) {
         Ok(real) if real.len() as u64 == p.size => real,
         _ => blob,
+    }
+}
+
+#[cfg(test)]
+mod link_tests {
+    // spec: SEC-047
+    #[cfg(unix)]
+    #[test]
+    fn sec_047_the_attributes_file_is_not_written_through_a_link() {
+        let vault = test_dir::TestDir::new("lfs-attributes-link");
+        let outside = test_dir::TestDir::new("lfs-attributes-link-outside");
+        std::fs::write(outside.join("target"), "keep\n").unwrap();
+        std::os::unix::fs::symlink(outside.join("target"), vault.join(super::ATTRIBUTES)).unwrap();
+        assert!(super::write_block(&vault).is_err());
+        assert_eq!(std::fs::read_to_string(outside.join("target")).unwrap(), "keep\n", "the file behind the link is as it was");
     }
 }

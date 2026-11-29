@@ -27,10 +27,23 @@ fn io_error(what: &str, path: &Path, e: std::io::Error) -> String {
     format!("could not {what} {}: {e}", path.display())
 }
 
-/// The folder the tree is made in, next to `out` (SITE-013).
-fn work_folder(out: &Path) -> PathBuf {
+/// A new, empty folder to make the tree in, next to `out` (SITE-013). Its name is unique and the
+/// folder is made with a call that fails when the name is taken (by a file, a folder or a link), so
+/// a name somebody else put there is never used (SEC-049).
+fn work_folder(out: &Path) -> Result<PathBuf, String> {
+    static COUNTER: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
     let name = out.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_else(|| "site".into());
-    out.with_file_name(format!(".{name}.shale-tmp-{}", std::process::id()))
+    for _ in 0..100 {
+        let n = COUNTER.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        let nanos = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.subsec_nanos());
+        let work = out.with_file_name(format!(".{name}.shale-tmp-{}-{n}-{nanos:x}", std::process::id()));
+        match fs::create_dir(&work) {
+            Ok(()) => return Ok(work),
+            Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => {}
+            Err(e) => return Err(io_error("create", &work, e)),
+        }
+    }
+    Err(format!("could not find a free name for the working folder next to {}", out.display()))
 }
 
 fn remove_empty_parents(out: &Path, mut path: PathBuf) {
@@ -55,10 +68,7 @@ pub fn write(export: &Export, out: &Path) -> Result<(), String> {
     }
     let parent = out.parent().filter(|p| !p.as_os_str().is_empty()).unwrap_or(Path::new("."));
     fs::create_dir_all(parent).map_err(|e| io_error("create", parent, e))?;
-    let work = work_folder(out);
-    if work.exists() {
-        let _ = fs::remove_dir_all(&work);
-    }
+    let work = work_folder(out)?;
     let made = make_tree(export, &work);
     if let Err(e) = made.and_then(|()| move_in(export, &work, out, &earlier)) {
         let _ = fs::remove_dir_all(&work);
@@ -109,4 +119,26 @@ fn move_in(export: &Export, work: &Path, out: &Path, earlier: &BTreeSet<String>)
         }
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    // spec: SEC-049
+    #[test]
+    fn sec_049_the_working_folder_is_new_every_time_and_a_taken_name_is_never_used() {
+        let d = test_dir::TestDir::new("site-work-folder");
+        let out = d.join("site");
+        let a = work_folder(&out).unwrap();
+        let b = work_folder(&out).unwrap();
+        assert_ne!(a, b);
+        assert!(a.is_dir() && b.is_dir() && a.parent() == Some(&*d));
+        // the old, guessable name does not matter: whatever is there stays untouched
+        let old = d.join(format!(".site.shale-tmp-{}", std::process::id()));
+        fs::write(&old, "mine").unwrap();
+        let c = work_folder(&out).unwrap();
+        assert_ne!(c, old);
+        assert_eq!(fs::read_to_string(&old).unwrap(), "mine");
+    }
 }
