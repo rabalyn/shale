@@ -485,6 +485,8 @@ pub struct Config {
     pub import_leave_out_quoted: bool,
     /// Mastodon and Bluesky accounts for the feed view (secrets are in the keyring).
     pub social_accounts: Vec<crate::social::SocialAccountEntry>,
+    /// Zammad accounts: the tickets that their queries find become notes (ZAM-001; their tokens are in the keyring).
+    pub zammad_accounts: Vec<crate::zammad::account::ZammadAccountEntry>,
     /// Matrix accounts for the chat view (the session is kept apart from this file).
     pub chat_accounts: Vec<crate::chat::ChatAccountEntry>,
     /// The folder of the vault that saved and archived chats go into, one folder per account and room below it (CHAT-412).
@@ -622,6 +624,7 @@ impl Default for Config {
             import_skip_signatures: true,
             import_leave_out_quoted: false,
             social_accounts: vec![],
+            zammad_accounts: vec![],
             chat_accounts: vec![],
             chat_archive_folder: "Chat".into(),
             chat_archive_attachments: true,
@@ -765,6 +768,9 @@ impl Config {
         crate::secrets::load_passwords(&mut self.calendars);
         for e in self.social_accounts.iter_mut() {
             crate::secrets::social_move_to_keyring(&e.account.server, &e.account.handle, &mut e.secret);
+        }
+        for e in self.zammad_accounts.iter_mut() {
+            crate::secrets::zammad_move_to_keyring(&e.account.base(), &e.account.name, &mut e.secret);
         }
     }
 

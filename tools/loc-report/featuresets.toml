@@ -29,7 +29,7 @@ features = [
 
 [[set]]
 name = "Sync & sharing"
-features = ["gitsync", "history", "conflict"]
+features = ["gitsync", "history", "conflict", "zammad"]
 
 [[set]]
 name = "Search & navigation"

@@ -8,7 +8,7 @@ use std::collections::BTreeSet;
 
 fn sources() -> ignore::Sources {
     let settings = VaultSettings { people_dir: "Adressbuch".into(), ..VaultSettings::default() };
-    ignore::Sources { address_books: ignore::address_book_folders(&settings), chat_archive: "Chat".into() }
+    ignore::Sources { address_books: ignore::address_book_folders(&settings), chat_archive: "Chat".into(), zammad_folders: vec![] }
 }
 
 // spec: SYNC-089, ZAM-011
@@ -19,7 +19,7 @@ fn the_default_rules_cover_the_address_books_the_zammad_folders_and_the_chats() 
     assert_eq!(patterns, vec!["/Adressbuch/", "/Zammad-Kontakte/", "/Zammad-Tickets/", "/Chat/"]);
     assert_eq!(sources().folders(), vec!["Adressbuch", "Chat", "Zammad-Kontakte", "Zammad-Tickets"]);
     // a folder twice is one rule; an unusable folder is none
-    let s = ignore::Sources { address_books: vec!["Adressbuch".into(), "/Adressbuch/".into(), "../x".into(), String::new()], chat_archive: "Chat".into() };
+    let s = ignore::Sources { address_books: vec!["Adressbuch".into(), "/Adressbuch/".into(), "../x".into(), String::new()], chat_archive: "Chat".into(), zammad_folders: vec![] };
     assert_eq!(s.rules().len(), 4);
 }
 

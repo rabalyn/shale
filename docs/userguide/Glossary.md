@@ -208,3 +208,9 @@ the settings themselves in [[Settings reference]].
 | Wiki links | Link to a note by name, with suggestions ([[Notes and links]]) | `Alt+L` | Note view |
 | Window layout | Ribbon, sidebars and dialogs ([[Window layout]]) | see Ribbon, Sidebars, Panes | Everywhere |
 | Writing a thesis | Chapters as notes, citations, numbered figures, tables and equations, front matter, the lists and the exports ([[Writing a thesis]]) | none | none |
+
+# Z
+
+| Feature | What it does | Keys | Section |
+|---|---|---|---|
+| Zammad | The tickets of your helpdesk as notes: queries, an incremental sync on one computer, attachments and tags ([[Zammad]]) | none | none |
