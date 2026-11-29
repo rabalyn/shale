@@ -10,26 +10,17 @@
 //! it follows redirects, to the port of https) and to the port of the proxy the environment names; its environment
 //! is cleaned of everything but the proxy, the certificate and the system variables.
 
-use crate::sandbox::{Budget, Env, Policy};
+use super::{Budget, Env, Policy};
 use std::ffi::OsString;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
-/// The folders of the system that a program (and the libraries and certificates it stands on) is run from, and that
-/// hold nothing of the person's: no home, no `/var`, no `/tmp`, no `/mnt`.
-const SYSTEM_READ: [&str; 14] = ["/usr", "/lib", "/lib32", "/lib64", "/libx32", "/bin", "/sbin", "/etc", "/opt", "/nix", "/gnu", "/run/systemd/resolve", "/var/lib/ca-certificates", "/dev"];
-
-/// The folders of macOS (and of Homebrew and MacPorts) a program stands on; the certificates and the keychains of
-/// the system are below `/System` and `/Library`. They are only read on macOS.
-const MACOS_READ: [&str; 7] = ["/System", "/Library", "/private/etc", "/private/var/db", "/opt/homebrew", "/opt/local", "/usr"];
-
-/// What the system gives a program to read, and where the certificate authorities are (`/etc/ssl`, `/etc/pki`,
-/// `/etc/ca-certificates`, `/usr/share/ca-certificates`, the keychain of macOS: all below these folders).
+/// What `curl` reads of the system: the folders every confined program gets ([`super::policies::system_read`]: its
+/// libraries and the certificate stores `/etc/ssl`, `/etc/pki`, `/etc/ca-certificates`, the keychains of macOS) and the
+/// folder of the resolver that `/etc/resolv.conf` is a link into on a system with `systemd-resolved`.
 pub fn system_read() -> Vec<PathBuf> {
-    let mut read: Vec<PathBuf> = SYSTEM_READ.iter().map(PathBuf::from).collect();
-    if cfg!(target_os = "macos") {
-        read.extend(MACOS_READ.iter().map(PathBuf::from));
-    }
+    let mut read = super::policies::system_read();
+    read.push(PathBuf::from("/run/systemd/resolve"));
     read
 }
 
@@ -153,3 +144,7 @@ pub fn tar(archive: &Path, into: &Path, timeout: Duration) -> Policy {
     read.push(archive.to_path_buf());
     Policy { read, write: vec![into.to_path_buf(), PathBuf::from("/dev/null")], network: false, ports: vec![], budget: Budget { cpu_secs: Some(timeout.as_secs() + 15), file_size: None, address_space: None }, env: tar_env() }
 }
+
+#[cfg(test)]
+#[path = "curl_tests.rs"]
+mod tests;

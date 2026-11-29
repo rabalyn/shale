@@ -2,10 +2,7 @@
 //! the sandbox holds where the program's own checks are set aside. The tests with the kernel skip with a printed note
 //! where there is no curl or no Landlock.
 
-use crate::curl_policy::*;
-use crate::sandbox::Env;
-use std::path::{Path, PathBuf};
-use std::time::Duration;
+use super::*;
 
 fn no_env(_: &str) -> Option<String> {
     None

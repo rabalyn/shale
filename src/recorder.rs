@@ -25,7 +25,9 @@ pub fn missing_message(program: &str) -> String {
 
 /// Whether `program` can be started; `Err` is the message in words (BUILD-018).
 pub fn probe(program: &str) -> Result<(), String> {
-    match crate::program::unconfined(program, crate::program::Why::NotYetConfined).arg("-version").stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null()).status() {
+    // it reads the system and writes nothing (SEC-060)
+    let policy = crate::sandbox::policies::recorder(Path::new(program), Path::new("/dev/null"));
+    match crate::program::confined(program, &policy).arg("-version").stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null()).status() {
         Ok(s) if s.success() => Ok(()),
         Ok(s) => Err(format!("{program} -version ended with {s}; --record needs a working ffmpeg")),
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => Err(missing_message(program)),
@@ -104,7 +106,9 @@ impl Recorder {
         if let Some(dir) = path.parent() {
             std::fs::create_dir_all(dir).map_err(|e| format!("could not create {}: {e}", dir.display()))?;
         }
-        let mut child = crate::program::unconfined(program, crate::program::Why::NotYetConfined).args(ffmpeg_args(size, &part_path(path))).stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::piped()).spawn().map_err(|e| {
+        // the clip is the one thing ffmpeg writes: in the folder of the clip, nowhere else (SEC-060)
+        let policy = crate::sandbox::policies::recorder(Path::new(program), path.parent().filter(|d| !d.as_os_str().is_empty()).unwrap_or(Path::new(".")));
+        let mut child = crate::program::confined(program, &policy).args(ffmpeg_args(size, &part_path(path))).stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::piped()).spawn().map_err(|e| {
             if e.kind() == std::io::ErrorKind::NotFound {
                 missing_message(program)
             } else {

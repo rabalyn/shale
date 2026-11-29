@@ -135,6 +135,7 @@ ticked.
 3. Drop a `.docx` on the window. Import runs pandoc in the background (a file that takes longer than
    two minutes is stopped, and so is one for which pandoc needs more than 2 GB of memory; the message says so and
    nothing is written).
+   pandoc runs confined where your system can (see Settings reference → Programs run confined): it sees the Word file, its own folders and a temporary folder, no other file of yours, and has no network, so a crafted Word file cannot make it read your other files.
 
 The note is made in the folder of the dialog. It keeps headings, bold, italic, underline, strike-through,
 sub- and superscript, links, lists, tables (tables with merged cells become plain tables, a cell with

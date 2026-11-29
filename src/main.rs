@@ -51,9 +51,6 @@ mod config;
 mod conflict;
 #[cfg(windows)]
 mod console;
-mod curl_policy;
-#[cfg(test)]
-mod curl_policy_tests;
 mod cursor_style;
 #[cfg(test)]
 mod cursor_ui_tests;

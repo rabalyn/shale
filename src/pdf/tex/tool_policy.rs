@@ -7,9 +7,9 @@
 //! install into and a private temporary folder, and connect only to the port of the mirror (and of https); the
 //! unpacking of the installer's archive writes only the folder it is unpacked into.
 
-use super::confine::{KEEP_ENV, MACOS_READ, SYSTEM_READ};
+use super::confine::KEEP_ENV;
 use super::engine::Engine;
-use crate::curl_policy;
+use crate::sandbox::curl;
 use crate::sandbox::{Budget, Env, Policy};
 use std::ffi::OsString;
 use std::path::{Path, PathBuf};
@@ -55,10 +55,7 @@ fn tool_env(network: bool) -> Env {
 /// The policy of one run of a program of `engine` (SEC-060): the system, the folder of the TeX Live the programs are
 /// in (and its `texmf-local` next to it), the TeX trees and fonts of `home`, and what `tool` writes and connects to.
 pub fn engine_tool(engine: &Engine, tool: &Tool, home: Option<&Path>) -> Policy {
-    let mut read: Vec<PathBuf> = SYSTEM_READ.iter().map(PathBuf::from).collect();
-    if cfg!(target_os = "macos") {
-        read.extend(MACOS_READ.iter().map(PathBuf::from));
-    }
+    let mut read = crate::sandbox::policies::system_read();
     if let Some(root) = engine.root() {
         // `texmf-local` of a TeX Live that the person installed is a folder next to the year's
         read.extend(root.parent().map(|p| p.join("texmf-local")));
@@ -80,7 +77,7 @@ pub fn engine_tool(engine: &Engine, tool: &Tool, home: Option<&Path>) -> Policy 
 /// The ports a run connects to for the mirror at `url`: its own and the one of https (and of http when the mirror is
 /// an http address). Where an address names no port that can be found, https and http only.
 pub fn mirror_ports(url: &str) -> Vec<u16> {
-    let own = curl_policy::port_of(url);
+    let own = curl::port_of(url);
     let mut ports: Vec<u16> = own.into_iter().collect();
     ports.push(443);
     if url.starts_with("http://") || own.is_none() {
@@ -91,16 +88,16 @@ pub fn mirror_ports(url: &str) -> Vec<u16> {
     ports
 }
 
-/// The policy of `tar` unpacking the installer's `archive` into `into` (SEC-060): see [`curl_policy::tar`].
+/// The policy of `tar` unpacking the installer's `archive` into `into` (SEC-060): see [`curl::tar`].
 pub fn tar(archive: &Path, into: &Path, timeout: Duration) -> Policy {
-    curl_policy::tar(archive, into, timeout)
+    curl::tar(archive, into, timeout)
 }
 
 /// The policy of the installer (`perl install-tl`): it reads the system and its own folder `installer`, writes the
 /// tree `target` it installs into, its own folder (it keeps a log there) and the private folder `tmp`, and connects
 /// to the mirror only.
 pub fn installer(installer: &Path, profile: &Path, target: &Path, tmp: &Path, mirror: &str, timeout: Duration) -> Policy {
-    let mut read = curl_policy::system_read();
+    let mut read = curl::system_read();
     read.push(installer.to_path_buf());
     read.push(profile.to_path_buf());
     let write = vec![target.to_path_buf(), installer.to_path_buf(), tmp.to_path_buf(), PathBuf::from("/dev/null")];
@@ -113,5 +110,5 @@ pub fn installer(installer: &Path, profile: &Path, target: &Path, tmp: &Path, mi
 
 /// The policy of a program that is only asked whether it works (`perl -e 1`): the system to read, nothing to write, no network.
 pub fn probe(timeout: Duration) -> Policy {
-    Policy { read: curl_policy::system_read(), write: vec![PathBuf::from("/dev/null")], network: false, ports: vec![], budget: Budget { cpu_secs: Some(timeout.as_secs() + 15), ..Budget::default() }, env: curl_policy::tar_env() }
+    Policy { read: curl::system_read(), write: vec![PathBuf::from("/dev/null")], network: false, ports: vec![], budget: Budget { cpu_secs: Some(timeout.as_secs() + 15), ..Budget::default() }, env: curl::tar_env() }
 }

@@ -413,7 +413,7 @@ fn resolve_mirror_once(handle: &Handle, repo: &str) -> Result<String, String> {
     // an https repository is only ever left for https; an http one is not made safer by refusing http
     let protos = if repo.starts_with("http://") { "=http,https" } else { "=https" };
     // follows redirects (to the mirror), writes only the probe file in the work folder (SEC-060)
-    let policy = crate::curl_policy::curl(&crate::curl_policy::Fetch { url: &probe, follows: true, output_dir: Some(work.path()), timeout: Duration::from_secs(120), max_bytes: Some(1_048_576), read_also: &[] });
+    let policy = crate::sandbox::curl::curl(&crate::sandbox::curl::Fetch { url: &probe, follows: true, output_dir: Some(work.path()), timeout: Duration::from_secs(120), max_bytes: Some(1_048_576), read_also: &[] });
     let mut c = crate::program::confined("curl", &policy);
     c.args(["-q", "-sS", "-f", "-L", "--max-redirs", "5", "--proto", protos, "--proto-redir", protos, "--connect-timeout", "20", "--max-filesize", "1048576", "-w", "%{url_effective}\n", "-o"]).arg(work.path().join("probe")).arg(&probe);
     let run = proc::run(c, Duration::from_secs(120), Some(&handle.cancel), |_| {}).map_err(|e| format!("could not run curl ({e}) — is curl installed?"))?;

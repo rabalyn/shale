@@ -35,7 +35,7 @@ fn protos(r: &Request) -> &'static str {
 /// certificates to read, no home, the folder of `to` to write in, the port of the address (and of https, which a
 /// redirect may lead to).
 fn policy(r: &Request, to: &Path) -> crate::sandbox::Policy {
-    crate::curl_policy::curl(&crate::curl_policy::Fetch { url: r.url, follows: true, output_dir: to.parent(), timeout: r.timeout, max_bytes: Some(r.max_bytes), read_also: &[] })
+    crate::sandbox::curl::curl(&crate::sandbox::curl::Fetch { url: r.url, follows: true, output_dir: to.parent(), timeout: r.timeout, max_bytes: Some(r.max_bytes), read_also: &[] })
 }
 
 /// The curl command of a request that writes the file `to` (without the arguments that name the file and the address).
