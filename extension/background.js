@@ -255,14 +255,35 @@ async function askHost(message) {
 
 // ---------------------------------------------------------------------------------------- a save
 
+/** The words of an error that Firefox reports for an injected function: an Error, a string or a plain object. */
+function errorText(error) {
+  const text = typeof error === "string" ? error : error && typeof error.message === "string" ? error.message : "";
+  return text.replace(/\.$/, "") || "no reason given";
+}
+
 /** Save the page or the selection of a tab (CLIP-018): the whole path from the click to the reply. */
 async function clipTab(tabId, scope, action) {
   let page;
   try {
     // the page is read only now, after the click, by a script injected for this one save (CLIP-017)
     await api.scripting.executeScript({ target: { tabId }, files: ["capture.js"] });
-    const [injected] = await api.scripting.executeScript({ target: { tabId }, func: (s) => globalThis.shaleCapture(s), args: [scope] });
-    page = injected && injected.result;
+    // The injected function answers `{page}` or `{failure}` itself: Chromium gives an injected function that throws no
+    // reason (the result is just empty), and Firefox gives `{frameId, error}` and no `result` (#856, CLIP-023).
+    const [injected] = await api.scripting.executeScript({
+      target: { tabId },
+      func: async (s) => {
+        try {
+          return { page: await globalThis.shaleCapture(s) };
+        } catch (e) {
+          return { failure: String((e && e.message) || e) };
+        }
+      },
+      args: [scope],
+    });
+    if (injected && injected.error !== undefined) return failed("The page could not be read: " + errorText(injected.error) + ".");
+    const got = injected && injected.result;
+    if (got && typeof got.failure === "string") return failed("The page could not be read: " + errorText(got.failure) + ".");
+    page = got && got.page;
   } catch (e) {
     return failed("The browser does not let the extension read this page (" + String((e && e.message) || e) + ").");
   }
