@@ -34,8 +34,13 @@ pub(crate) struct State {
     pub(crate) forbidden: HashSet<u64>,
     /// `users/{id}` and `organizations/{id}` answer `403`
     pub(crate) forbid_users: bool,
+    /// the users the server knows (`users/{id}`); any other id answers a made-up person
+    pub(crate) users: HashMap<u64, Value>,
     pub(crate) forbid_tags: bool,
     pub(crate) forbid_links: bool,
+    pub(crate) forbid_attachments: bool,
+    /// tickets the search lists but whose articles and tags answer `404` (deleted just now)
+    pub(crate) articles_gone: HashSet<u64>,
     /// the next this many answers are `429` (with `Retry-After` when set)
     pub(crate) throttle: u32,
     pub(crate) retry_after: Option<u64>,
@@ -92,8 +97,11 @@ impl FakeZammad {
             removed: HashSet::new(),
             forbidden: HashSet::new(),
             forbid_users: false,
+            users: HashMap::new(),
             forbid_tags: false,
             forbid_links: false,
+            forbid_attachments: false,
+            articles_gone: HashSet::new(),
             throttle: 0,
             retry_after: None,
             fail_503: 0,
@@ -255,7 +263,10 @@ fn answer(g: &mut State, method: &str, path: &str, query: &str, auth: &str) -> R
             if g.forbid_users {
                 return error_reply(403, "Not authorized");
             }
-            json_reply(200, json!({"id": id_of(id), "name": "Somebody", "email": "somebody@example.com"}))
+            match id_of(id).and_then(|n| g.users.get(&n)) {
+                Some(u) => json_reply(200, u.clone()),
+                None => json_reply(200, json!({"id": id_of(id), "name": "Somebody", "email": "somebody@example.com"})),
+            }
         }
         ["api", "v1", "tickets", "search"] => search(g, query),
         ["api", "v1", "tickets", id] => match id_of(id) {
@@ -263,7 +274,7 @@ fn answer(g: &mut State, method: &str, path: &str, query: &str, auth: &str) -> R
             None => error_reply(404, "Not found"),
         },
         ["api", "v1", "ticket_articles", "by_ticket", id] => match id_of(id) {
-            Some(n) if g.removed.contains(&n) => error_reply(404, "Couldn't find Ticket"),
+            Some(n) if g.removed.contains(&n) || g.articles_gone.contains(&n) => error_reply(404, "Couldn't find Ticket"),
             Some(n) if g.forbidden.contains(&n) => error_reply(403, "Not authorized"),
             Some(n) => json_reply(200, Value::Array(g.articles.get(&n).cloned().unwrap_or_default())),
             None => error_reply(404, "Not found"),
@@ -272,7 +283,7 @@ fn answer(g: &mut State, method: &str, path: &str, query: &str, auth: &str) -> R
             let n = param(query, "o_id").and_then(|v| v.parse::<u64>().ok()).unwrap_or(0);
             if g.forbid_tags {
                 error_reply(403, "Not authorized")
-            } else if g.removed.contains(&n) {
+            } else if g.removed.contains(&n) || g.articles_gone.contains(&n) {
                 error_reply(404, "Couldn't find Ticket")
             } else if g.forbidden.contains(&n) {
                 error_reply(403, "Not authorized")
@@ -288,6 +299,7 @@ fn answer(g: &mut State, method: &str, path: &str, query: &str, auth: &str) -> R
             let links: Vec<Value> = g.links.get(&n).map(|l| l.iter().map(|(t, o)| json!({"link_type": t, "link_object": "Ticket", "link_object_value": o})).collect()).unwrap_or_default();
             json_reply(200, Value::Array(links))
         }
+        ["api", "v1", "ticket_attachment", ..] if g.forbid_attachments => error_reply(403, "Not authorized"),
         ["api", "v1", "ticket_attachment", t, a, f] => match (id_of(t), id_of(a), id_of(f)) {
             (Some(t), Some(a), Some(f)) => match g.attachments.get(&(t, a, f)) {
                 Some(bytes) => Reply { status: 200, headers: vec![("Content-Disposition".into(), "attachment; filename=\"file.bin\"".into())], ctype: "application/octet-stream", body: bytes.clone() },

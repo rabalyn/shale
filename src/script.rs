@@ -421,6 +421,7 @@ mod tests {
                     "chat-rooms",
                     "chat-thread",
                     "chat-settings",
+                    "zammad-settings",
                     "chat-verify",
                     "chat-recovery",
                     "chat-incoming",

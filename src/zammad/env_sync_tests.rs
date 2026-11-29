@@ -1,0 +1,240 @@
+//! The sync against the real Zammad (phase H of #834, ZAM-089): the seed writing the notes, an
+//! incremental run, a new article, a change of state, title, tag and owner, a ticket out of its query, a
+//! ticket older than six months and a throttled run. A child of `env_tests.rs`: it uses its server, its
+//! tokens and its scratch tickets, and takes turns with the other tests (`Env::start`).
+//!
+//! The vault of each test is a temporary folder; the state of the sync is a file of the test's own
+//! folder, so a test never touches the settings or the keyring of the person who runs it (DEV-047).
+
+use super::*;
+use crate::zammad::state::AccountState;
+use crate::zammad::sync::{Run, RunResult};
+
+/// A vault in a temporary folder and an account for it: the sync of these tests writes real notes from real tickets.
+struct SyncVault {
+    dir: test_dir::TestDir,
+    account: crate::zammad::account::ZammadAccount,
+}
+
+impl SyncVault {
+    /// An account that syncs the tickets `query` finds.
+    fn new(query: &str) -> SyncVault {
+        let dir = test_dir::TestDir::new("zammad-env-sync");
+        std::fs::create_dir_all(dir.path().join("vault")).unwrap();
+        let account = crate::zammad::account::ZammadAccount { name: "Env".into(), url: server(), queries: vec![query::Query { name: "q".into(), text: query.into(), paused: false }], ..Default::default() };
+        SyncVault { dir, account }
+    }
+
+    fn root(&self) -> std::path::PathBuf {
+        self.dir.path().join("vault")
+    }
+
+    fn state_file(&self) -> std::path::PathBuf {
+        self.dir.path().join("state.json")
+    }
+
+    fn run(&self, client: &Client) -> RunResult {
+        let (root, state) = (self.root(), self.state_file());
+        let cancel = crate::busy::Cancel::default();
+        crate::zammad::sync::run(&Run { account: &self.account, client, root: &root, state_path: &state, confirmed: true, cancel: &cancel }, |_, _| {})
+    }
+
+    fn notes(&self) -> Vec<std::path::PathBuf> {
+        let mut v: Vec<_> = std::fs::read_dir(self.root().join("Zammad-Tickets")).into_iter().flatten().flatten().map(|e| e.path()).filter(|p| p.extension().is_some_and(|e| e == "md")).collect();
+        v.sort();
+        v
+    }
+
+    /// The text of the note of a ticket.
+    fn note(&self, id: u64) -> String {
+        let want = format!("zammad-id: {id}\n");
+        for p in self.notes() {
+            let text = std::fs::read_to_string(&p).unwrap();
+            if text.contains(&want) {
+                return text;
+            }
+        }
+        panic!("no note of ticket {id} in {:?}", self.notes());
+    }
+
+    fn files_of(&self, number: &str) -> Vec<String> {
+        let dir = self.root().join("Zammad-Tickets").join(format!("{number} files"));
+        let mut v: Vec<String> = std::fs::read_dir(dir).into_iter().flatten().flatten().map(|e| e.file_name().to_string_lossy().into_owned()).collect();
+        v.sort();
+        v
+    }
+}
+
+/// Two scratch tickets, found by the search index (a new ticket takes a moment to be indexed).
+fn scratch_pair<'a>(env: &'a Env, name: &str) -> (Scratch<'a>, Scratch<'a>) {
+    let (a, b) = (env.scratch(&format!("{name} a")), env.scratch(&format!("{name} b")));
+    wait_until("the scratch tickets in the index", || (env.agent().count(&format!("title:{SCRATCH_PREFIX}*")).ok()? >= 2).then_some(()));
+    (a, b)
+}
+
+const SCRATCH_QUERY: &str = "title:env-scratch*";
+
+// spec: ZAM-089, ZAM-031, ZAM-050, ZAM-051, ZAM-053, ZAM-055
+#[test]
+#[ignore = "needs tests/zammad-env/zammad-env.sh up"]
+fn zam_089_the_seed_run_writes_one_note_per_ticket_with_front_matter_headings_attachments_and_tags() {
+    let env = Env::start();
+    let v = SyncVault::new(ALL);
+    let total = env.agent().count(ALL).unwrap() as u32;
+    let r = v.run(&env.agent());
+    assert_eq!((r.new, r.changed, r.failed), (total, 0, 0), "{r:?}");
+    assert!(r.clean && r.stopped.is_none() && r.errors.is_empty() && r.lacked.is_empty(), "{r:?}");
+    assert_eq!(v.notes().len() as u32, total, "one note per ticket");
+    // the VPN ticket: the front matter, the headings, the tags and its files
+    let vpn = env.by_title(TITLE_VPN);
+    let n = v.note(vpn.id);
+    assert!(n.starts_with(&format!("---\ntype: zammad-ticket\nzammad-account: Env\nzammad-id: {}\nzammad-url: {}/#ticket/zoom/{}\nnumber: \"{}\"\ntitle: {TITLE_VPN}\n", vpn.id, server(), vpn.id, vpn.number)), "{n}");
+    assert!(n.contains("\ntags: [zammad/vpn, zammad/zertifikat]\n") && n.contains("\ncustomer: Max Mustermann\n") && n.contains("\ngroup: ") && n.contains("\nzammad-queries: [q]\n"), "{n}");
+    assert!(n.contains(&format!("\n# {TITLE_VPN}\n\n## 1. ")) && n.contains("```zammad-article\nid: ") && n.ends_with("\n## My notes\n"), "{n}");
+    let articles = env.agent().articles(vpn.id).unwrap();
+    assert!(n.contains(&format!("articles: {}\n", articles.len())) && n.matches("\n```zammad-article\n").count() == articles.len(), "one section per article");
+    let files = v.files_of(&vpn.number);
+    let log = files.iter().find(|f| f.ends_with("-vpn-client.log")).unwrap_or_else(|| panic!("the log is saved: {files:?}"));
+    assert!(std::fs::read_to_string(v.root().join("Zammad-Tickets").join(format!("{} files", vpn.number)).join(log)).unwrap().contains("TLS handshake failed"));
+    assert!(n.contains(&format!("- [[Zammad-Tickets/{} files/{log}]]", vpn.number)), "{n}");
+    // the 1.2 MB CSV is under the cap of 25 MB and saved
+    let big = env.by_title(TITLE_BIG);
+    assert!(v.files_of(&big.number).iter().any(|f| f.ends_with("-monitoring-export.csv")), "{:?}", v.files_of(&big.number));
+    // a second run asks for nothing again and writes nothing
+    let before: Vec<String> = v.notes().iter().map(|p| std::fs::read_to_string(p).unwrap()).collect();
+    let again = v.run(&env.agent());
+    assert_eq!((again.new, again.changed, again.files), (0, 0, 0), "{again:?}");
+    assert_eq!(v.notes().iter().map(|p| std::fs::read_to_string(p).unwrap()).collect::<Vec<_>>(), before);
+}
+
+// spec: ZAM-089, ZAM-053
+#[test]
+#[ignore = "needs tests/zammad-env/zammad-env.sh up"]
+fn zam_089_a_file_over_the_cap_is_not_downloaded_and_the_note_links_back_to_the_ticket() {
+    let env = Env::start();
+    let mut v = SyncVault::new(&format!("title:\"{TITLE_BIG}\""));
+    v.account.max_file_mb = 1;
+    let r = v.run(&env.agent());
+    assert_eq!((r.new, r.too_big), (1, 1), "{r:?}");
+    let big = env.by_title(TITLE_BIG);
+    let n = v.note(big.id);
+    assert!(n.contains("- Not downloaded: monitoring-export.csv, 1.2 MB, [open in Zammad]("), "{n}");
+    assert!(!v.files_of(&big.number).iter().any(|f| f.ends_with("monitoring-export.csv")), "{:?}", v.files_of(&big.number));
+}
+
+// spec: ZAM-089, ZAM-032, ZAM-034, ZAM-037
+#[test]
+#[ignore = "needs tests/zammad-env/zammad-env.sh up"]
+fn zam_089_an_incremental_run_rewrites_only_the_changed_note_and_a_new_article_is_appended_with_the_others_byte_identical() {
+    let env = Env::start();
+    let (a, b) = scratch_pair(&env, "incremental");
+    let v = SyncVault::new(SCRATCH_QUERY);
+    let r = v.run(&env.agent());
+    assert_eq!((r.new, r.failed, r.clean), (2, 0, true), "{r:?}");
+    let (note_a, note_b) = (v.note(a.id), v.note(b.id));
+    // nothing changed: nothing is fetched or written
+    let r = v.run(&env.agent());
+    assert_eq!((r.new, r.changed, r.unchanged), (0, 0, 2), "{r:?}");
+    // a new article on b only
+    env.admin("POST", "/api/v1/ticket_articles", Some(json!({"ticket_id": b.id, "subject": "Nachtrag", "body": "Ein Nachtrag zum Ticket.", "type": "note", "internal": true, "content_type": "text/plain"})));
+    let r = v.run(&env.agent());
+    assert_eq!((r.new, r.changed, r.unchanged), (0, 1, 1), "{r:?}");
+    assert_eq!(v.note(a.id), note_a, "the other note is the same bytes");
+    let after = v.note(b.id);
+    let first = note_b.split("\n\n## My notes").next().unwrap();
+    assert!(after.contains(first.split("\n\n## 1. ").nth(1).unwrap()), "the first article is untouched");
+    assert!(after.contains("\n\n## 2. ") && after.contains("Ein Nachtrag zum Ticket.\n\n## My notes\n") && after.contains("articles: 2\n"), "{after}");
+}
+
+// spec: ZAM-089, ZAM-037, ZAM-055, ZAM-040
+#[test]
+#[ignore = "needs tests/zammad-env/zammad-env.sh up"]
+fn zam_089_a_state_title_tag_and_owner_change_in_zammad_reaches_the_note() {
+    let env = Env::start();
+    let (a, _b) = scratch_pair(&env, "fields");
+    let v = SyncVault::new(SCRATCH_QUERY);
+    v.run(&env.agent());
+    let note = v.note(a.id);
+    assert!(note.contains("state: ") && !note.contains("\nowner: Julia Agent\n") && !note.contains("zammad/env-tag"), "{note}");
+    let names_before = v.notes().iter().map(|p| p.file_name().unwrap().to_owned()).collect::<Vec<_>>();
+    let agent_id = env.agent().me().unwrap().id;
+    env.admin("PUT", &format!("/api/v1/tickets/{}", a.id), Some(json!({"title": format!("{} (neu betitelt)", a.title), "state": "closed", "owner_id": agent_id})));
+    env.admin("POST", "/api/v1/tags/add", Some(json!({"item": "env tag", "object": "Ticket", "o_id": a.id})));
+    let r = v.run(&env.agent());
+    assert_eq!((r.changed, r.failed), (1, 0), "{r:?}");
+    let now = v.note(a.id);
+    assert!(now.contains("\nstate: closed\n") && now.contains("\nowner: Julia Agent\n") && now.contains("\ntags: [zammad/env-tag]\n"), "{now}");
+    assert!(now.contains(&format!("\ntitle: {} (neu betitelt)\n", a.title)) && now.contains(&format!("\n# {} (neu betitelt)\n", a.title)), "{now}");
+    assert!(now.contains("\nclosed: "), "the closing time follows: {now}");
+    assert_eq!(v.notes().iter().map(|p| p.file_name().unwrap().to_owned()).collect::<Vec<_>>(), names_before, "the file name is frozen at creation");
+    // and back: the owner is gone and the tag too
+    env.admin("PUT", &format!("/api/v1/tickets/{}", a.id), Some(json!({"state": "open", "owner_id": 1})));
+    env.admin("DELETE", "/api/v1/tags/remove", Some(json!({"item": "env tag", "object": "Ticket", "o_id": a.id})));
+    assert_eq!(v.run(&env.agent()).changed, 1);
+    let back = v.note(a.id);
+    assert!(back.contains("\nstate: open\n") && !back.contains("\nowner: ") && !back.contains("zammad/"), "{back}");
+}
+
+// spec: ZAM-089, ZAM-017, ZAM-042
+#[test]
+#[ignore = "needs tests/zammad-env/zammad-env.sh up"]
+fn zam_089_a_ticket_that_left_its_query_is_kept_and_not_marked_and_not_deleted() {
+    let env = Env::start();
+    let (a, b) = scratch_pair(&env, "leaves");
+    let v = SyncVault::new(SCRATCH_QUERY);
+    v.run(&env.agent());
+    let kept = v.note(a.id);
+    // a is renamed so that the query no longer finds it (the tag would do too)
+    env.admin("PUT", &format!("/api/v1/tickets/{}", a.id), Some(json!({"title": "Umbenannt, ohne das Wort der Abfrage"})));
+    wait_until("the index to forget the ticket for the query", || (!ids(&env.agent().search_all(SCRATCH_QUERY, 50).ok()?.tickets).contains(&a.id)).then_some(()));
+    let r = v.run(&env.agent());
+    assert_eq!((r.new, r.changed, r.failed, r.vanished), (0, 0, 0, 0), "{r:?}");
+    assert_eq!(v.note(a.id), kept, "the note stays as it was: kept, not marked as removed");
+    assert!(!kept.contains("zammad-removed") && v.note(b.id).contains("zammad-id"), "and the other one is there too");
+    assert_eq!(v.notes().len(), 2);
+}
+
+// spec: ZAM-089, ZAM-040
+#[test]
+#[ignore = "needs tests/zammad-env/zammad-env.sh up"]
+fn zam_089_a_ticket_older_than_six_months_that_gets_a_new_article_is_found_and_updated() {
+    let env = Env::start();
+    let v = SyncVault::new(&format!("title:\"{TITLE_OLD}\""));
+    let r = v.run(&env.agent());
+    assert_eq!((r.new, r.failed), (1, 0), "{r:?}");
+    let old = env.by_title(TITLE_OLD);
+    let note = v.note(old.id);
+    let created = parse_iso_utc(note.lines().find_map(|l| l.strip_prefix("created: ")).expect("a created date")).unwrap();
+    assert!(now() - created > 250 * 86_400, "the ticket is 9 months old: {}", iso_utc(created));
+    let articles_before = note.matches("\n```zammad-article\n").count();
+    let marker = format!("Neue Rückmeldung {}", now());
+    env.admin("POST", "/api/v1/ticket_articles", Some(json!({"ticket_id": old.id, "subject": "Rückmeldung", "body": marker, "type": "note", "internal": true, "content_type": "text/plain"})));
+    let r = v.run(&env.agent());
+    assert_eq!((r.new, r.changed), (0, 1), "{r:?}");
+    let after = v.note(old.id);
+    assert_eq!(after.matches("\n```zammad-article\n").count(), articles_before + 1);
+    assert!(after.contains(&format!("{marker}\n\n## My notes\n")), "{after}");
+}
+
+// spec: ZAM-089, ZAM-006, ZAM-032
+#[test]
+#[ignore = "needs tests/zammad-env/zammad-env.sh up"]
+fn zam_089_a_throttled_run_goes_through_and_a_run_that_is_refused_for_good_records_no_partial_run() {
+    let env = Env::start();
+    // one refusal: waited out, the run is complete
+    let proxy = Throttle::start(1, None);
+    let through = Client::new(&format!("http://127.0.0.1:{}", proxy.port), Secret::new(&env.tokens.agent)).unwrap().with_pause(|_| {});
+    let v = SyncVault::new(&format!("title:\"{TITLE_OLD}\""));
+    let r = v.run(&through);
+    assert_eq!((r.new, r.failed, r.clean), (1, 0, true), "{r:?}");
+    assert_eq!(proxy.refused.load(Ordering::SeqCst), 1);
+    // refused for good: nothing is written and no sync point is kept
+    let proxy = Throttle::start(usize::MAX, Some("1"));
+    let refused = Client::new(&format!("http://127.0.0.1:{}", proxy.port), Secret::new(&env.tokens.agent)).unwrap().with_pause(|_| {});
+    let v = SyncVault::new(&format!("title:\"{TITLE_OLD}\""));
+    let r = v.run(&refused);
+    assert!(!r.clean && r.failed == 1 && r.new == 0 && r.failed_run(), "{r:?}");
+    assert!(r.errors[0].contains("429"), "{:?}", r.errors);
+    assert!(v.notes().is_empty());
+    assert!(AccountState::load(&v.state_file()).queries.is_empty(), "no partial run was recorded");
+}
