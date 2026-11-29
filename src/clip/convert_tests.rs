@@ -316,3 +316,30 @@ fn clip_047_a_card_with_an_unsaved_image_is_a_link_with_its_words() {
     // a picture outside a link is unchanged, and a `!` before it stays as it is
     assert_eq!(to_markdown("<p>Wow!<img src=\"https://e.org/s.jpg\" alt=\"A\"></p>", sink), "Wow\\![A](https://e.org/s.jpg)");
 }
+
+// spec: CLIP-038
+#[test]
+fn clip_038_a_br_marker_never_reaches_the_note_from_any_element() {
+    let pages = [
+        "<p>x <a href=\"https://e.org\">a<br>b</a> y</p>",
+        "<a href=\"https://e.org\">a<br>b</a>",
+        "<ul><li>a<br>b</li><li><strong>c<br>d</strong></li></ul>",
+        "<ol><li>a<br><br>b<br></li></ol>",
+        "<blockquote>a<br>b</blockquote><blockquote><p>c<br>d</p></blockquote>",
+        "<figure><figcaption>a<br>b</figcaption></figure>",
+        "<table><tr><th>h<br>1</th><td>a<br>b</td><td><a href=\"https://e.org\">l<br>m</a></td></tr></table>",
+        "<h2>a<br>b</h2><h3><em>c<br>d</em></h3>",
+        "<p><strong>a<br>b</strong> <em><del>c<br>d</del></em> <code>e<br>f</code></p>",
+        "<pre>a<br>b</pre>",
+        "<video title=\"a\" src=\"https://e.org/v.mp4\">a<br>b</video>",
+        "a<br>b<br>",
+        "<br><br>",
+    ];
+    for html in pages {
+        let out = md(html);
+        assert!(!out.chars().any(|c| c.is_control() && c != '\n'), "{html}: {out:?}");
+    }
+    // a stray marker in the page's own text is dropped, not kept
+    let out = md("<p>a\u{1}b\u{1}c</p>");
+    assert!(!out.chars().any(|c| c.is_control() && c != '\n'), "{out:?}");
+}
