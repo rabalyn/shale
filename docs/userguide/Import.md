@@ -216,4 +216,6 @@ Thunderbird hands over; when that is only a link to the message, Shale finds the
 Thunderbird's local copy (IMAP accounts need "Keep messages for this account on this
 computer").
 
+**Size limits.** Shale refuses an input that is far bigger than any real one, and says so instead of using all the memory: a Word or PDF file over 256 MB, an iCalendar file over 32 MB (or with more than 100 000 events), a chat file that is longer than its message said. A mailbox of Thunderbird is searched up to 16 GB and a search keeps at most 1 000 messages.
+
 #userguide #import
