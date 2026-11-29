@@ -64,7 +64,7 @@ class Driver {
 
 /** Start geckodriver and Firefox with the extension installed. `pageOrigin` is the address of the test pages: its
  *  origin is given to the manifest copy as the host permission (as lib.mjs does, CLIP-041). */
-export async function launchFirefox({ pageOrigin, host = true }) {
+export async function launchFirefox({ pageOrigin, content = "page", host = true }) {
   const root = mkdtempSync(join(tmpdir(), "shale-ext-ff-"));
   const home = join(root, "home");
   const hostDir = join(root, "host");
@@ -134,6 +134,11 @@ export async function launchFirefox({ pageOrigin, host = true }) {
     if (!extHandle) await sleep(50);
   }
   if (!extHandle) throw new Error("the extension did not open its settings page");
+  // what a page save takes (CLIP-078): the extension's own default is the article; the tests that are not about it save the whole page
+  if (content !== "default") {
+    await select(extHandle);
+    await driver.run((c) => browser.runtime.sendMessage({ type: "set_content", content: c }), content);
+  }
 
   /** Open a new tab on `url` (a page of the extension is opened by the extension); returns its handle. */
   const openTab = async (url) => {
@@ -162,16 +167,17 @@ export async function launchFirefox({ pageOrigin, host = true }) {
     return driver.run(async (u) => (await browser.tabs.query({})).find((t) => t.url === u).id, url);
   };
   /** What `scripting.executeScript` answers to an injection of the walker, as the background script sees it. */
-  const inject = async (page, scope) => {
+  const inject = async (page, scope, content = "page") => {
     const id = await tabId(page.handle);
     await select(extHandle);
     return driver.run(
-      async (tab, s) => {
-        await browser.scripting.executeScript({ target: { tabId: tab }, files: ["capture.js"] });
-        return browser.scripting.executeScript({ target: { tabId: tab }, func: (x) => globalThis.shaleCapture(x), args: [s] });
+      async (tab, s, c) => {
+        await browser.scripting.executeScript({ target: { tabId: tab }, files: c === "article" ? ["vendor/Readability.js", "capture.js"] : ["capture.js"] });
+        return browser.scripting.executeScript({ target: { tabId: tab }, func: (x, y) => globalThis.shaleCapture(x, y), args: [s, c] });
       },
       id,
       scope,
+      content,
     );
   };
 
@@ -202,8 +208,8 @@ export async function launchFirefox({ pageOrigin, host = true }) {
     /** The answer of the browser to the injection, whole (Firefox: `[{frameId, result}]` or `[{frameId, error}]`). */
     inject,
     /** The walker's result for a page, through the injection a save uses; throws what the injection reported. */
-    capture: async (page, scope = "page") => {
-      const [r] = await inject(page, scope);
+    capture: async (page, scope = "page", content = "page") => {
+      const [r] = await inject(page, scope, content);
       if (r.error) throw new Error(`the walker threw: ${JSON.stringify(r.error)}`);
       return r.result;
     },

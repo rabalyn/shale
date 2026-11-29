@@ -67,9 +67,20 @@ function showMode(s) {
   say("mode-message", s.mode === "all" && !s.permitted ? "The permission for all websites is gone, so saves use readable images only. Choose \"All images\" again to give it back." : "");
 }
 
+/** CLIP-078: the stored choice of what a page save takes. */
+function showContent(s) {
+  $("content-article").checked = s.content !== "page";
+  $("content-page").checked = s.content === "page";
+}
+
 function render(s) {
   showTarget(s.cache);
   showMode(s);
+  showContent(s);
+}
+
+for (const radio of document.querySelectorAll('input[name="content"]')) {
+  radio.addEventListener("change", async () => render((await send({ type: "set_content", content: radio.value })).state));
 }
 
 /** CLIP-060: ask Shale, show what it says. */

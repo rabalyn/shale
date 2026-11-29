@@ -28,6 +28,21 @@ The popup shows where a save goes ("Saves to Notes, folder webclipper") and what
 
 **Firefox and Chrome differ in the context menu.** The two selection entries are greyed out in Firefox while nothing is selected, and hidden in Chromium-based browsers, which cannot grey an entry.
 
+# Article or whole page
+
+A page save takes either the **Article** or the **Whole page**; choose in the popup (under "A page is saved as") or on the extension's settings page ("What a page save takes"). The choice stays in the browser and is never sent to Shale.
+
+- **Article** (the start value): the main content of the page, as the reader view of a browser shows it, found by Mozilla's Readability. The header menu, the breadcrumbs, banners, the author box, link cards to other guides, the footer and "Loading…" are not in the note. Notes and warnings, and folded sections, inside the article stay (below). When a page has no article (a page of pictures, say), the whole page is saved and the result says so: "Page saved. No article was found on it, so the whole page was taken."
+- **Whole page**: everything the page shows, from its header to its footer.
+- A **selection** is always what you selected, whichever you chose.
+
+The result of a save says what it took: "Article saved.", "Page saved." or "Selection saved.". If a note starts with the same heading as the page's title, the title is written once. Readability guesses; when it guessed wrong, save the whole page. It looks at the page without its style sheets, so a menu that only a style sheet hides can be taken for text.
+# Folds, notes and small pictures
+
+- A **folded section** (`<details>` and an accordion whose button says it controls a hidden panel, like a FAQ) becomes a collapsible callout with its title, `> [!note]- Weapon DPS Scaling Details`, and its text inside, also when it is closed in the page. Hidden text that is not a fold (a hidden element, a menu, a popup, a navigation) is still left out.
+- An **info box** (an `<aside>`, a box marked as a note, or a box that begins with an icon and a bold title and looks like a box) becomes `> [!note] Title`, or `> [!warning] Title` when its class, role or title says warning, caution, danger, alert, disclaimer, important, attention or error. The icon is not written.
+- A **small picture** (drawn at most 64 pixels wide and 32 high, like a spell icon beside a link) is written as an embed with the size the page showed it at (the size after the bar, width `x` height, such as `18x18`), so it stays small instead of becoming a full-size picture; its alt text is not kept, because the form that Obsidian and Shale both read has no room for it. The same icon is one file in the media folder. Larger pictures are written as before.
+
 # Where clips go
 
 **Settings → Import → Web clipper** has the **clip vault** (one of the vaults Shale knows) and the **clip folder** in it (`webclipper` unless you change it; it is never the top folder of the vault). It is a setting of this computer and is never written into a vault. The extension only shows what Shale says and can ask for a change on its settings page ("requested, Shale applies it when it runs"). A vault that Shale forgot stays the target and is shown as **missing**; clips wait until you pick another vault or open it again.
@@ -37,7 +52,7 @@ The popup shows where a save goes ("Saves to Notes, folder webclipper") and what
 ![[web-clip-note.png]]
 
 - The note starts with properties: `type: web-clip`, the address of the page (without its fragment and without query parameters that look like a token or a password), its title, the date and time, and `selection: true` for a selection. Then the title as a heading and the text.
-- **Kept:** headings, paragraphs, links, lists, tables, code, quotes, bold and italic, line breaks, rules and pictures with their alt text. A video becomes its title, a link and its poster picture; the video file is never fetched.
+- **Kept:** headings, paragraphs, links, lists, tables, code, quotes, bold and italic, line breaks, rules, folded sections and info boxes (as callouts) and pictures with their alt text. A video becomes its title, a link and its poster picture; the video file is never fetched.
 - **Left out, always:** scripts, styles, frames, forms, text fields and everything typed into them (a password never leaves the browser), text that the page hides, and everything that is not on the list. A link that is not `http`, `https` or `mailto` becomes plain text, and the text of the page cannot add Markdown or wiki-link syntax of its own: only where it would (a `[[`, a `*`, a `#tag`, a list marker at the start of a line and the like) does the note get a backslash, so `8%`, `NEW!` and `0.017` stay as they are.
 - **Pictures** are checked and written again by Shale into the media folder under a name made from the picture's content; SVG is never taken, a picture over 10 MB (or 40 MB for the whole page) stays a link. A picture that fails any check stays a link and the rest of the clip is saved; inside a link (a card with a picture and a title) it is left out and the link keeps its title.
 - Shale itself never fetches anything from the page's site when it imports.
