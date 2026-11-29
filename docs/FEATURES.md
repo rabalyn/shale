@@ -1756,6 +1756,11 @@ TU Darmstadt (`matrix.tu-darmstadt.de`, login through `login.tu-darmstadt.de`): 
   lines, CHAT-424, CHAT-427). Nothing in this part can be deleted here.
 - With Matrix support, each account has a **Matrix media cache** row among the caches (size, **Clear**): Clear empties
   the Matrix client's cache of pictures and files only, never the keys, the rooms or the sign-in (CHAT-426, CHAT-427).
+- With Matrix support, each Matrix account also has a **Matrix message cache** row (**Clear message cache**: the
+  stored messages load from the server again; keys, notes and sign-in stay, CHAT-456, CHAT-457), and Settings → Data →
+  "How long caches are kept" has a block **Matrix @you:server** per account (CHAT-451…CHAT-460): the limits of the media
+  cache, **Forget the messages of rooms not opened for N days** (off by default), and **Archive history back to** (the
+  current month, N months, or everything) for the rooms that are archived automatically.
 - **Caches** are what Shale can build or fetch again: social pictures, the social post index,
   the mail index, its daily backups, damaged copies of the mail index, the learned tag words, the
   undo histories of the notes of the open vault and the keyboard debug log. Each row shows its size, entries, oldest entry and last cleanup, and
