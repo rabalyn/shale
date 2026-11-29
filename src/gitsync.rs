@@ -68,7 +68,8 @@ impl Out {
 impl Git {
     /// `git -C <dir> args…` with stdin closed, no prompts and no inherited repository variables.
     pub(crate) fn command(&self, dir: &Path, args: &[&OsStr]) -> GitCommand {
-        let mut c = crate::program::unconfined(&self.program, crate::program::Why::NotYetConfined);
+        // SEC-060: git, and whatever a repository's own configuration makes it start, runs inside a sandbox
+        let mut c = crate::program::confined(&self.program, &confine::policy(self, dir, args));
         if refuses(dir, args) {
             // SEC-029: nothing runs in a repository that is not trusted; git is pointed at a
             // folder that is none, and fails
@@ -106,6 +107,7 @@ impl Git {
         for v in ["GIT_DIR", "GIT_WORK_TREE", "GIT_INDEX_FILE", "GIT_OBJECT_DIRECTORY", "GIT_COMMON_DIR", "GIT_NAMESPACE"] {
             c.env_remove(v);
         }
+        c.env("TMPDIR", confine::temp_dir());
         c.env("GIT_TERMINAL_PROMPT", "0");
         c.env("GIT_MERGE_AUTOEDIT", "no");
         c.env("LC_ALL", "C");
@@ -138,7 +140,7 @@ impl Git {
 
     /// The installed git's version line, or None without git (SYNC-003).
     pub fn version(&self) -> Option<String> {
-        let mut c = crate::program::unconfined(&self.program, crate::program::Why::NotYetConfined);
+        let mut c = crate::program::confined(&self.program, &crate::sandbox::policies::git::probe(&self.program, None));
         c.arg("--version");
         let o = self.finish_command(c).output().ok()?;
         o.status.success().then(|| String::from_utf8_lossy(&o.stdout).trim().to_string())
@@ -829,6 +831,7 @@ pub fn host_name() -> String {
 }
 
 pub mod askpass_channel;
+mod confine;
 pub mod credentials;
 pub mod detect;
 pub mod history;
