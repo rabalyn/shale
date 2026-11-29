@@ -331,7 +331,7 @@ fn write_marker(kind: &InstallKind, installed: &[(String, bool)]) {
     names.extend(installed.iter().map(|(n, _)| n.clone()));
     names.sort();
     names.dedup();
-    let _ = std::fs::write(dir.join(MARKER), names.join("\n") + "\n");
+    let _ = crate::fsutil::write_atomic(&dir.join(MARKER), (names.join("\n") + "\n").as_bytes());
 }
 
 // The dataflow spans of an install (DEV-032): one flow for each kind the tests run on Linux. The
