@@ -1317,7 +1317,7 @@ impl<'a> Writer<'a> {
                         i += 1;
                         continue;
                     } else if crate::pdf::view::is_pdf(&t) {
-                        if let Ok(data) = crate::fsutil::read(&abs) {
+                        if let Ok(data) = crate::pdf::view::read_pdf(&abs) {
                             // `#page=3` is that page alone, and `#height=400` its height (PDF-045); the pages are drawn
                             // one at a time, so only one is in memory
                             let (skip, take) = ask.page.map_or((0, 40), |p| (p.saturating_sub(1), 1));
