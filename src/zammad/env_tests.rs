@@ -35,8 +35,9 @@ use std::time::{Duration, Instant};
 
 const PORT: u16 = 18095;
 const SCRATCH_PREFIX: &str = "env-scratch";
-/// every ticket the token may read (a state always matches)
-const ALL: &str = "state.name:*";
+/// every seeded ticket the token may read (a state always matches); the scratch tickets that tests make and delete are left out, so
+/// a count does not depend on which test ran before or on how far the search index is
+const ALL: &str = "state.name:* AND NOT title:env-scratch*";
 const TITLE_OLD: &str = "Wiederkehrender Druckerfehler im Lager";
 const TITLE_MERGE_SOURCE: &str = "Drucker PRN01 druckt leere Seiten (Doppelmeldung)";
 const TITLE_MERGE_TARGET: &str = "Drucker im 2. OG druckt nur leere Seiten";
