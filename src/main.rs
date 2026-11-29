@@ -4,7 +4,7 @@
 //!   shale                       open the last vault (or the start screen)
 //!   shale --vault <folder>      open a specific folder as vault
 //!   shale <group> <verb> …      a command without a window (CLI-001): `shale help` lists them (export pdf, export site, publish site, vault check, update check, sync now, sync status)
-//!   shale matrix-versions <server>   the Matrix versions of a server (CHAT-006; only in a build with `--features matrix`), without a window
+//!   shale matrix-versions <server>   the Matrix versions of a server (CHAT-006; only in a build with the default feature `matrix`), without a window
 //!   shale matrix-signin [--legacy] <user ID or server>   sign in to a Matrix account with the browser (CHAT-241); `matrix-signout [--forget] <user ID>`, `matrix-whoami <user ID>` and `matrix-accounts [--restore]` end, check and list
 //!   shale --screenshot out.png  start with a demo vault, draw ~120 frames, save a picture, exit
 //!   shale --screenshot out.png --view tasks|graph|drawing|reading|calendar|mail   (same, other view)

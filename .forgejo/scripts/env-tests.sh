@@ -6,7 +6,7 @@
 # the Forgejo stack for it (SHALE_FORGEJO_ENV_SH) and takes it down again. The sixth suite, `matrix_env` (CHAT-240), signs in to
 # the real Matrix test stack on the homelab (Synapse, MAS, Keycloak; ADR-0045): it needs NO podman stack, only the LAN and the
 # variables of `matrix-env.env`, which `run` sources from `/etc/shale-test/` (the CI job container) or `~/.config/shale-test/`
-# (a developer), together with the seed variables, and it is built and run with `--features matrix`; `run` also builds the seeding
+# (a developer), together with the seed variables, and it is built and run like the others (the feature `matrix` is on by default, CHAT-001); `run` also builds the seeding
 # tool `tools/matrix-seed` (its own manifest and lock file, `cargo build --locked`, into SHALE_MATRIX_SEED_TARGET, default
 # ~/.cache/shale-test/matrix-seed-target) and sets SHALE_MATRIX_TEST_SEED_BIN to it, which the verification test with another
 # device (`matrix_env_trust_*`) starts and which otherwise says SKIPPED (a SHALE_MATRIX_TEST_SEED_BIN already set is kept). Usage:
@@ -43,7 +43,7 @@
 #       runs the suites of SHALE_ENV_TESTS_SUITES (space separated, from `suites`; unset: all seven, as the
 #       tag CI runs them; empty or an unknown name: `run` fails at once) and starts only the stacks they need
 #       (CalDAV for `calendar::env_tests`, mail for `mail_env`, Zammad for `zammad::env_tests`, the Samba server mounted by rclone over FUSE for `smb_fuse_env`; none for `matrix_env`, which runs
-#       `cargo test --locked --features matrix -- --ignored matrix_env`, after `run` sourced `matrix-env.env` and `matrix-seed.env` from `/etc/shale-test/`
+#       `cargo test --locked -- --ignored matrix_env`, after `run` sourced `matrix-env.env` and `matrix-seed.env` from `/etc/shale-test/`
 #       or `~/.config/shale-test/`, CHAT-240: a run of that suite alone needs no container engine and does not take the lock of the stacks) and builds the TeX image only when a TeX suite
 #       (`tex_env`, `tex_install`, `tex_import`) runs: `cargo test -- --ignored calendar::env_tests`,
 #       `… mail_env` and `… tex_env` (SHALE_TEX_ENV_REPOSITORY and SHALE_TEX_INSTALL_REPOSITORY, when set (the CI job sets them for v* tags from vars.SHALE_TEX_MIRROR, DEV-025), reach the TeX build and the tex_install test through the environment; the TeX image is built with --refresh when SHALE_ENV_TESTS_TEX_REFRESH=yes, as the weekly run of the CI job does, not tags, ADR-0021, ADR-0026, so a change of the current TeX Live shows up; `… tex_install` with SHALE_ENV_TESTS_TEX_INSTALL=yes and `… tex_import` with SHALE_ENV_TESTS_TEX_IMPORT=yes), and always takes the stacks down again; exits 1 if a stack or a test fails or no test ran
@@ -402,14 +402,8 @@ case "${1:-}" in
         exit 1
       fi
     fi
-    # the Matrix suite is another build of the crate (the feature `matrix`, CHAT-001): built here too, once, before the suites
+    # the Matrix suite needs the seeding tool, built once here (the feature `matrix` is on by default, CHAT-001, so the warm-up above is its build)
     if [ "$need_matrix" = yes ]; then
-      echo "Warming up cargo: cargo test --locked --features matrix --no-run"
-      if ! cargo test --locked --features matrix --no-run > "$wd/warmup-matrix.log" 2>&1; then
-        cat "$wd/warmup-matrix.log"
-        echo "the cargo warm-up (cargo test --locked --features matrix --no-run) failed: no suite was started" >&2
-        exit 1
-      fi
       # the seeding tool (tools/matrix-seed, its own manifest and lock file) is what the verification test with another device
       # starts: built once here, unless SHALE_MATRIX_TEST_SEED_BIN already names one (the test says SKIPPED without it, CHAT-240)
       if [ -z "${SHALE_MATRIX_TEST_SEED_BIN:-}" ]; then
@@ -429,12 +423,8 @@ case "${1:-}" in
     run_suite() {
       _slog=$(mktemp "$wd/suite.XXXXXX")
       _src=0
-      # one stack or one install per suite: one thread; the Matrix suite is built with its feature (CHAT-001, CHAT-240)
-      if [ "$1" = matrix_env ]; then
-        cargo test --locked --features matrix -- --ignored "$1" --test-threads=1 2>&1 | tee "$_slog" || _src=1
-      else
-        cargo test --locked -- --ignored "$1" --test-threads=1 2>&1 | tee "$_slog" || _src=1
-      fi
+      # one stack or one install per suite: one thread
+      cargo test --locked -- --ignored "$1" --test-threads=1 2>&1 | tee "$_slog" || _src=1
       if ! passed "$_slog"; then
         echo "no $1 test passed" >&2
         _src=1

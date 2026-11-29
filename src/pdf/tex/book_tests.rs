@@ -463,7 +463,7 @@ fn book_026_the_tex_book_prints_a_book_of_its_own_as_a_part_with_a_refsection_la
 fn edit_186_a_latex_book_has_the_web_images_of_the_cache_as_files_with_the_box_ticked_and_a_failed_one_a_link_and_one_warning() {
     let cache = TestDir::new("texbook-web-cache");
     let (hit, miss) = ("https://example.invalid/hit.png", "https://example.invalid/miss.png");
-    crate::web_images::testing::set_job_dir(&cache);
+    let _web_dir = crate::web_images::testing::set_job_dir(&cache);
     crate::web_images::testing::cache_picture(&cache, hit);
     let one = format!("## One\n\n![Sea]({hit})\n\n![Gone]({miss})\n");
     let two = format!("## Two\n\nagain ![Sea]({hit}) and ![Gone]({miss})\n");

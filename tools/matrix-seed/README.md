@@ -32,6 +32,6 @@ Without them the tests print `SKIPPED`.
 - The suite: `.forgejo/scripts/env-tests.sh run` with `SHALE_ENV_TESTS_SUITES=matrix_env` sources the files, builds
   this tool (`cargo build --locked --manifest-path tools/matrix-seed/Cargo.toml`, into
   `SHALE_MATRIX_SEED_TARGET`, default `~/.cache/shale-test/matrix-seed-target`), sets `SHALE_MATRIX_TEST_SEED_BIN`
-  to the binary and runs `cargo test --locked --features matrix -- --ignored matrix_env --test-threads=1`.
+  to the binary and runs `cargo test --locked -- --ignored matrix_env --test-threads=1`.
   Every test signs out the devices it made.
 - `scripts/land.sh` and the CI check this crate's format, and its clippy when the change touches `tools/matrix-seed/`.

@@ -230,14 +230,14 @@ mod tests {
     }
 
     /// A vault whose note has a web image that the cache holds and one that cannot be had.
-    fn web_vault(tag: &str) -> (test_dir::TestDir, &'static str, &'static str) {
+    fn web_vault(tag: &str) -> (test_dir::TestDir, &'static str, &'static str, crate::web_images::testing::JobDirGuard) {
         let (hit, miss) = ("https://example.invalid/hit.png", "https://example.invalid/miss.png");
         let d = vault(tag);
         std::fs::write(d.join("v/Web.md"), format!("# Web\n\n![Sea]({hit})\n\n![Gone]({miss})\n")).unwrap();
         let cache = d.join("web-cache");
-        crate::web_images::testing::set_job_dir(&cache);
+        let web_dir = crate::web_images::testing::set_job_dir(&cache);
         crate::web_images::testing::cache_picture(&cache, hit);
-        (d, hit, miss)
+        (d, hit, miss, web_dir)
     }
 
     fn at(d: &test_dir::TestDir) -> crate::actions::Env {
@@ -249,7 +249,7 @@ mod tests {
     // spec: CLI-036, EDIT-186
     #[test]
     fn cli_036_export_pdf_prints_web_images_only_with_the_flag_and_a_failed_one_is_a_warning_and_the_export_finishes() {
-        let (d, hit, miss) = web_vault("cli-web-pdf");
+        let (d, hit, miss, _web_dir) = web_vault("cli-web-pdf");
         let (code, out, err) = cli(&["export", "pdf", "Web.md", "-o", "../off.pdf", "--json"], at(&d));
         assert_eq!(code, 0, "{err}");
         let off: serde_json::Value = serde_json::from_str(&out).unwrap();
@@ -285,7 +285,7 @@ mod tests {
     // spec: CLI-036, EDIT-186
     #[test]
     fn cli_036_export_site_includes_web_images_with_the_flag_and_without_it_they_stay_links() {
-        let (d, _hit, miss) = web_vault("cli-web-site");
+        let (d, _hit, miss, _web_dir) = web_vault("cli-web-site");
         let (code, out, err) = cli(&["export", "site", "../off", "--json"], at(&d));
         assert_eq!(code, 0, "{err}");
         let doc: serde_json::Value = serde_json::from_str(&out).unwrap();
@@ -305,7 +305,7 @@ mod tests {
     // spec: CLI-031, DOCX-002, CLI-036
     #[test]
     fn cli_031_export_docx_writes_the_word_file_of_a_note_with_web_images_only_on_request() {
-        let (d, _hit, miss) = web_vault("cli-docx");
+        let (d, _hit, miss, _web_dir) = web_vault("cli-docx");
         let (code, out, err) = cli(&["export", "docx", "Web.md", "-o", "../x.txt"], at(&d));
         assert_eq!((code, out.as_str()), (2, ""));
         assert!(err.contains("ending in .docx, not ../x.txt"), "{err}");

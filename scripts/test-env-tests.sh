@@ -222,17 +222,16 @@ SMB_DOWN="smb reset"
 CAL_DOWN="caldav reset"
 MAIL_DOWN="mail reset"
 WARM="cargo test --locked --no-run"
-WARM_MATRIX="cargo test --locked --features matrix --no-run"
-MATRIX_RUN="cargo test --locked --features matrix -- --ignored matrix_env --test-threads=1"
+MATRIX_RUN="cargo test --locked -- --ignored matrix_env --test-threads=1"
 ZAM_UP="zammad up"
 ZAM_RUN="cargo test --locked -- --ignored zammad::env_tests --test-threads=1"
 ZAM_DOWN="zammad reset"
 run_case "unset runs all seven suites on the five stacks and builds the image" \
-  "$WARM,$WARM_MATRIX,$SEED_BUILD,caldav reset,mail reset,$FJ_DOWN,$SMB_DOWN,$ZAM_DOWN,$CAL_UP,$MAIL_UP,$FJ_UP,$SMB_UP,$ZAM_UP,tex build,$CAL_RUN,$MAIL_RUN,$FJ_RUN,$SMB_RUN,$TEX_RUN,$MATRIX_RUN,$ZAM_RUN,$CAL_DOWN,$MAIL_DOWN,$FJ_DOWN,$SMB_DOWN,$ZAM_DOWN"
-run_case "a Matrix list starts no stack and no image, builds the seeding tool, and builds and runs with the feature (CHAT-240)" \
-  "$WARM,$WARM_MATRIX,$SEED_BUILD,$MATRIX_RUN" "SHALE_ENV_TESTS_SUITES=matrix_env"
-run_case "Matrix and mail: the mail stack only, the feature build for Matrix only" \
-  "$WARM,$WARM_MATRIX,$SEED_BUILD,$MAIL_DOWN,$MAIL_UP,$MAIL_RUN,$MATRIX_RUN,$MAIL_DOWN" "SHALE_ENV_TESTS_SUITES=mail_env matrix_env"
+  "$WARM,$SEED_BUILD,caldav reset,mail reset,$FJ_DOWN,$SMB_DOWN,$ZAM_DOWN,$CAL_UP,$MAIL_UP,$FJ_UP,$SMB_UP,$ZAM_UP,tex build,$CAL_RUN,$MAIL_RUN,$FJ_RUN,$SMB_RUN,$TEX_RUN,$MATRIX_RUN,$ZAM_RUN,$CAL_DOWN,$MAIL_DOWN,$FJ_DOWN,$SMB_DOWN,$ZAM_DOWN"
+run_case "a Matrix list starts no stack and no image, builds the seeding tool, and builds and runs it like the others (CHAT-240)" \
+  "$WARM,$SEED_BUILD,$MATRIX_RUN" "SHALE_ENV_TESTS_SUITES=matrix_env"
+run_case "Matrix and mail: the mail stack only, no second build for Matrix" \
+  "$WARM,$SEED_BUILD,$MAIL_DOWN,$MAIL_UP,$MAIL_RUN,$MATRIX_RUN,$MAIL_DOWN" "SHALE_ENV_TESTS_SUITES=mail_env matrix_env"
 run_case "a Samba list starts only the Samba server and its FUSE mount (NET-018), no image" \
   "$WARM,$SMB_DOWN,$SMB_UP,$SMB_RUN,$SMB_DOWN" "SHALE_ENV_TESTS_SUITES=smb_fuse_env"
 run_case "without /dev/fuse the Samba suite is skipped and the others still run" \
@@ -327,7 +326,7 @@ fi
 mkdir -p "$TMP/pbin"
 cat > "$TMP/pbin/cargo" <<'CARGO'
 #!/bin/sh
-# cargo test --locked [--features matrix] -- --ignored <suite> --test-threads=<n>: three lines of output, FAKE_SLEEP apart; FAKE_FAIL names a suite that fails
+# cargo test --locked -- --ignored <suite> --test-threads=<n>: three lines of output, FAKE_SLEEP apart; FAKE_FAIL names a suite that fails
 # cargo build (the seeding tool of the Matrix suite): logged, FAKE_FAIL_SEED makes it fail
 if [ "$1" = build ]; then
   echo "seed build" >> "$SCENARIO/events"
@@ -439,8 +438,8 @@ check "run: an image that cannot be built fails the run before any suite" '
 
 # the warm-up (#462): one cargo before any suite, so a fresh toolchain is installed once
 par_run "warm-up" FAKE_SLEEP=0.05
-check "run: the warm-up cargo test --locked --no-run runs before any suite and after the stacks and the image, once for the plain build and once for the feature build of the Matrix suite" '
-  [ "$CODE" = 0 ] && [ "$(grep -c "^warmup begin$" "$EVENTS")" = 2 ] && [ "$(nopos "warmup end")" -gt 0 ] &&
+check "run: the warm-up cargo test --locked --no-run runs before any suite and after the stacks and the image" '
+  [ "$CODE" = 0 ] && [ "$(grep -c "^warmup begin$" "$EVENTS")" = 1 ] && [ "$(nopos "warmup end")" -gt 0 ] &&
   [ "$(nopos "finish tex build")" -lt "$(nopos "warmup begin")" ] && [ "$(nopos "finish caldav up")" -lt "$(nopos "warmup begin")" ] &&
   [ "$(nopos "warmup end")" -lt "$(nopos "start calendar::env_tests --test-threads=1")" ] &&
   [ "$(nopos "warmup end")" -lt "$(nopos "start mail_env --test-threads=1")" ] &&

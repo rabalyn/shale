@@ -182,19 +182,19 @@ jobs:
       - name: Clippy
         run: cargo clippy --all-targets --locked -- -D warnings
 
-      # the Matrix client is a cargo feature that is off in a dev build (CHAT-008)
-      - name: Clippy with the Matrix client
-        run: cargo clippy --all-targets --locked --features matrix -- -D warnings
+      # the Matrix client is a default cargo feature: the build without it must keep compiling (CHAT-008)
+      - name: Clippy without the Matrix client
+        run: cargo clippy --all-targets --locked --no-default-features --features typst -- -D warnings
 
       # the seeding tool of the Matrix test stack is a crate of its own, checked by nothing else (CHAT-240)
       - name: Clippy of the Matrix seeding tool
         run: cargo clippy --all-targets --locked --manifest-path tools/matrix-seed/Cargo.toml -- -D warnings
 
       - name: Build
-        run: cargo build --release --locked --features matrix
+        run: cargo build --release --locked
 
       - name: Test
-        run: cargo test --release --locked --features matrix
+        run: cargo test --release --locked
 
       # the same package and checksum as the GitHub release build, checked here so a broken
       # packaging step shows up before a release tag
@@ -357,7 +357,7 @@ jobs:
 
       - name: Measure the coverage
         run: |
-          cargo llvm-cov --locked --features matrix --lcov --output-path lcov.info
+          cargo llvm-cov --locked --lcov --output-path lcov.info
           cargo llvm-cov report
 
       - name: Check the coverage against the baseline
