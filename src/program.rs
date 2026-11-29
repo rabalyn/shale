@@ -24,6 +24,9 @@ pub enum Why {
     /// the benchmark harness (`shale bench`, BUILD-038), developer tooling that runs `git` on its own scratch repositories
     #[cfg(feature = "bench")]
     DevTool,
+    /// the program of the Windows trampoline (`sandbox/windows.rs`), which has lowered its own token before it starts it: the confinement is the trampoline's
+    #[cfg(windows)]
+    InsideTrampoline,
     /// a test's stand-in or probe
     #[cfg(test)]
     TestOnly,
@@ -45,7 +48,7 @@ pub fn confined(program: impl AsRef<OsStr>, policy: &Policy) -> Command {
     cmd.args(&launch.args);
     hide_console(&mut cmd);
     if !sandbox::arm(&mut cmd, policy, launch.wrapped) {
-        sandbox::notice::session().unconfined_start(program.as_ref(), &sandbox::support().describe());
+        sandbox::notice::session().unconfined_start(program.as_ref(), &sandbox::unconfined_reason(policy));
     }
     cmd
 }

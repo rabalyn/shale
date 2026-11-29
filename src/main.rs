@@ -370,6 +370,21 @@ fn main() -> eframe::Result {
             std::process::exit(clip::run(&args));
         }
     }
+    // the trampoline of the Windows sandbox (SEC-060, ADR-0054): lowers its own token, starts the program and ends with its
+    // exit code; before anything of the app, so no window, vault or instance lock is touched
+    #[cfg(windows)]
+    {
+        let args: Vec<std::ffi::OsString> = std::env::args_os().skip(1).collect();
+        if let Some(start) = sandbox::trampoline::decode(&args) {
+            std::process::exit(match start {
+                Ok(inv) => sandbox::windows::run(inv),
+                Err(e) => {
+                    eprintln!("shale: {e}");
+                    sandbox::windows::FAILED
+                }
+            });
+        }
+    }
     // the benchmark harness (BUILD-038): modes of their own, before the process is hardened (perf cannot attach to an undumpable one)
     #[cfg(feature = "bench")]
     if let Some(parsed) = bench::cli::parse(&std::env::args().skip(1).collect::<Vec<_>>()) {
