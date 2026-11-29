@@ -38,6 +38,10 @@ pub struct Out {
     pub edit: Option<super::composer::edit::EditOf>,
     /// a click on Delete in the menu of an own message: its event id (CHAT-534)
     pub delete: Option<String>,
+    /// a click on Reply or Reply in thread in the menu of a message (CHAT-535, CHAT-536)
+    pub asked: super::composer::reply::Asked,
+    /// a click on a reaction chip, on the quick row or in the picker: the timeline, the message and the key (CHAT-537)
+    pub react: Vec<(TimelineId, String, String)>,
     /// a click on Withdraw verification or Pin the new identity: the person, and what was asked (CHAT-516)
     pub identity: Option<(String, IdentityAction)>,
     /// controls drawn, by name (for the UI tests)
@@ -49,6 +53,10 @@ pub struct Cx<'a> {
     /// what this device lacks, which decides what helps with an undecryptable message
     pub trust: TrustState,
     pub media: &'a MediaCache,
+    /// the timeline that is drawn: the room's, or a thread's
+    pub timeline: &'a TimelineId,
+    /// the emoji picker, for the entry React… of the menu and the hover bar (CHAT-537)
+    pub picker: &'a mut super::composer::emoji::Picker,
     /// drawn in a thread's panel: no thread summary to open
     pub in_thread: bool,
     /// the events of the selection, which are drawn on a background
@@ -204,8 +212,13 @@ fn message(ui: &mut Ui, e: &EventItem, cx: &mut Cx) {
                             for r in &e.reactions {
                                 let text = RichText::new(format!("{} {}", r.key, r.senders.len())).size(12.5);
                                 let chip = egui::Frame::new().fill(if r.own { pal.highlight_bg } else { pal.faint_bg }).corner_radius(CornerRadius::same(8)).inner_margin(egui::Margin::symmetric(6, 1)).show(ui, |ui| ui.label(text));
-                                let chip = chip.response.on_hover_text(r.senders.join(", "));
+                                // a click toggles the account's own reaction, with the chip's own key (CHAT-537)
+                                let chip = ui.interact(chip.response.rect, ui.make_persistent_id(("reaction", &e.event_id, &r.key)), Sense::click());
+                                let chip = crate::clickable::pointer(chip).on_hover_text(r.senders.join(", "));
                                 cx.out.rects.push((format!("reaction:{}:{}", e.event_id, r.key), chip.rect));
+                                if chip.clicked() && e.send.is_none() {
+                                    cx.out.react.push((cx.timeline.clone(), e.event_id.clone(), r.key.clone()));
+                                }
                             }
                         });
                     }
@@ -229,15 +242,101 @@ fn message(ui: &mut Ui, e: &EventItem, cx: &mut Cx) {
         cx.out.archive.push(super::archive::ui::Act::Extend(e.event_id.clone()));
     }
     let (start, in_thread, selected) = (cx.start, cx.in_thread, cx.selected);
+    // the quick row and the picker of a message the pointer is on (CHAT-537)
+    if reactable(e) {
+        hover_bar(ui, e, resp.rect, cx);
+    }
     resp.container_context_menu(|ui| {
         if e.send.is_some() {
             return;
+        }
+        // Reply, Reply in thread and React… (CHAT-535, CHAT-536, CHAT-537)
+        if super::composer::reply::menu(ui, e, cx.timeline, &mut cx.out.asked, &mut cx.out.rects) {
+            if reactable(e) {
+                react_menu(ui, e, cx);
+            }
+            ui.separator();
         }
         super::archive::ui::message_menu(ui, e, in_thread, &super::archive::ui::MenuCx { start, selected, links: cx.links }, &mut cx.out.archive, &mut cx.out.rects);
         // Edit and Delete of an own message (CHAT-533, CHAT-534)
         super::composer::edit::menu(ui, e, in_thread, &mut cx.out.edit, &mut cx.out.delete, &mut cx.out.rects);
     });
     cx.out.rects.push((format!("item:{}", e.event_id), Rect::from_min_max(egui::pos2(ui.min_rect().left(), top), egui::pos2(ui.min_rect().right(), ui.cursor().min.y))));
+}
+
+/// Whether a message takes a reaction (CHAT-537): a message the server has, that can be read: not a deleted or an
+/// undecryptable one, not a room change.
+pub fn reactable(e: &EventItem) -> bool {
+    e.send.is_none() && matches!(e.content, Content::Message(_))
+}
+
+/// The memory ids of the hover bar of a message: whether its picker is open, and whether the menu asked for it to open.
+fn bar_ids(cx: &Cx, e: &EventItem) -> (egui::Id, egui::Id) {
+    let open = egui::Id::unique(("react-picker-open", cx.account, &cx.timeline.room, &cx.timeline.thread, &e.event_id));
+    (open, open.with("asked"))
+}
+
+/// The entry **React…** of a message's menu (CHAT-537): it closes the menu and opens the picker of CHAT-519 under the hover
+/// bar of the message (a picker with a search field cannot live in a menu, which closes on a click).
+fn react_menu(ui: &mut Ui, e: &EventItem, cx: &mut Cx) {
+    let r = crate::clickable::pointer(ui.button("React…"));
+    cx.out.rects.push((format!("menu-react:{}", e.event_id), r.rect));
+    if r.clicked() {
+        let (_, asked) = bar_ids(cx, e);
+        ui.ctx().data_mut(|d| d.insert_temp(asked, true));
+        ui.close();
+    }
+}
+
+/// The hover bar of a message (CHAT-537): the quick row of six emoji beside the button of the full picker. It shows while
+/// the pointer is on the message, and while the picker that it opened is. A click on an emoji toggles the account's own
+/// reaction (the key of a chip that is there, so a variation selector makes no second chip).
+fn hover_bar(ui: &mut Ui, e: &EventItem, row: Rect, cx: &mut Cx) {
+    let ctx = ui.ctx().clone();
+    let (open_id, asked_id) = bar_ids(cx, e);
+    let asked = ctx.data(|d| d.get_temp::<bool>(asked_id)).unwrap_or(false);
+    let picking = ctx.data(|d| d.get_temp::<bool>(open_id)).unwrap_or(false) && egui::Popup::is_any_open(&ctx);
+    let over = ctx.pointer_hover_pos().is_some_and(|p| row.contains(p) && ui.clip_rect().contains(p)) && !egui::Popup::is_any_open(&ctx);
+    if !(over || picking || asked) {
+        ctx.data_mut(|d| d.remove_temp::<bool>(open_id));
+        return;
+    }
+    let pal = theme::palette();
+    let mut toggled = None;
+    let mut picked = None;
+    egui::Area::new(open_id.with("bar")).order(egui::Order::Foreground).pivot(egui::Align2::RIGHT_TOP).fixed_pos(egui::pos2(row.right() - 6.0, row.top() + 2.0)).show(&ctx, |ui| {
+        egui::Frame::new().fill(pal.bg_secondary).stroke(Stroke::new(1.0, pal.border)).corner_radius(CornerRadius::same(6)).inner_margin(egui::Margin::symmetric(4, 2)).show(ui, |ui| {
+            ui.horizontal(|ui| {
+                ui.spacing_mut().item_spacing.x = 2.0;
+                for key in super::composer::emoji::QUICK {
+                    let r = crate::clickable::pointer(ui.add(egui::Button::new(RichText::new(key).size(16.0)).frame(false))).on_hover_text("React");
+                    cx.out.rects.push((format!("react-quick:{}:{key}", e.event_id), r.rect));
+                    if r.clicked() {
+                        toggled = Some(key.to_string());
+                    }
+                }
+                let more = crate::clickable::pointer(ui.add(egui::Button::new(RichText::new("😀").size(16.0)).frame(false))).on_hover_text("More emoji");
+                cx.out.rects.push((format!("react-picker:{}", e.event_id), more.rect));
+                if more.clicked() || asked {
+                    ctx.data_mut(|d| {
+                        d.insert_temp(open_id, true);
+                        d.remove_temp::<bool>(asked_id);
+                    });
+                }
+                if asked {
+                    egui::Popup::open_id(&ctx, egui::Popup::default_response_id(&more));
+                }
+                let draws = super::composer::emoji::draws_in(&ctx);
+                picked = cx.picker.show(&more, &draws, &mut cx.out.rects).map(|emoji| emoji.as_str().to_string());
+            });
+        });
+    });
+    if let Some(key) = toggled.or(picked.clone()) {
+        cx.out.react.push((cx.timeline.clone(), e.event_id.clone(), super::composer::emoji::key_for(&e.reactions, &key)));
+    }
+    if picked.is_some() {
+        egui::Popup::close_all(&ctx);
+    }
 }
 
 /// The state of a message that the server does not have yet (CHAT-510): "Sending…" and "Waiting for the connection…" with

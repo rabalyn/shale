@@ -1,15 +1,16 @@
 ---
 features:
-  - "Chat: read Matrix rooms (read-only)"
+  - "Chat: Matrix rooms"
 ---
 ![[chat-rooms.png]]
 
 Read your Matrix rooms next to your notes. The **Chat** icon (a speech bubble) is in the ribbon once
 a Matrix account has been added in **Settings → Matrix**. Back to [[Start here]].
 
-This version is read-only: it shows rooms, threads, replies, edits, deleted messages, reactions,
-pictures and files, and sends nothing you wrote to the server (no messages, no reactions, no "read"
-marks, no typing notice). Messages can be saved into the vault as notes
+It shows rooms, threads, replies, edits, deleted messages, reactions, pictures and files, and you can write
+(see **Writing messages** below: messages, replies, thread replies, reactions, and editing and deleting your own
+messages). Nothing is sent that you did not start yourself in the box or in a menu, and "read" marks and typing notices
+are off unless you turn them on. Messages can be saved into the vault as notes
 (see **Saving chats into the vault** below). New to it? [[Matrix at TU Darmstadt]] walks through the first
 sign-in, the verification and the first archived room (for any server, not only the TU's).
 Related: [[Feeds]] (Mastodon and Bluesky), [[Mail]].
@@ -198,6 +199,28 @@ that you know who can read it.
   deleted or edited from Shale.
 ![[chat-edit.png]]
 ![[chat-delete.png]]
+- **Reply to a message**: right-click any message you can read (not a deleted one, not one that cannot be decrypted) and choose
+  **Reply**. A strip above the box says "Replying to Ben: the first line of his message" with a **✕** that drops it. The reply
+  goes through the same Markdown rules, the same key and the same undo window as any message (**Undo** puts the strip back too);
+  other clients show it with a quote of the message, and the person you answer is mentioned, so their client may notify them
+  (not when you answer yourself). Your own timeline shows the reply with the quote above it.
+![[chat-reply.png]]
+- **Reply in a thread**: **Reply in thread** in the same menu opens the thread's panel beside the room for that message, with
+  the keyboard in the panel's box. A message that has no thread yet becomes the root of one with your first reply. The panel's box
+  is a box like the room's (its own draft per thread, the same key, undo window, warnings and states, and the same **Reply**
+  for a message inside the thread); what you write there is a reply in the thread, shown in the panel, and as the count and the
+  latest reply under the root in the room. If the thread's first message was deleted, the box says so and is off. In the panel
+  your own messages can be deleted but not edited yet.
+![[chat-thread-box.png]]
+- **React to a message**: move the pointer over a message: a bar at its top right offers six emoji (👍 ❤️ 😂 😮 😢 🎉) and a button for the
+  whole emoji picker; **React…** in the message's menu opens the same picker. A click on an emoji puts your reaction on the message; a click on a
+  chip under a message (it shows who reacted on hover, and is highlighted when it is yours) adds yours or takes it back. There is no undo window and
+  no question: click again to undo. If the server refuses it, a message says why and the chip is as it was. A deleted message and one that cannot
+  be read take no reaction.
+![[chat-react.png]]
+- **In your chat notes** (see below) all of this arrives with the sync like anyone else's messages: a reply has its quote line (with a link when the
+  message it answers is in the note), a thread reply says it is one, reactions are counted under the message, and a reaction you add or take back, or
+  a message you edit, changes the block where it is. The local echo of a message you just sent is never in a note.
 - **Is the room encrypted?** A room that is **not encrypted** says so above the box, in the warning colour: "This room is
   not encrypted. The server and its administrators can read what you send.", and the **Send** button carries an open lock.
   An encrypted room says "Encrypted" with a closed lock. While the device cannot tell yet, the box is off and says why.

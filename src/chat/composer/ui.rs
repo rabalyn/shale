@@ -9,10 +9,11 @@ use super::bar::{self, Button};
 use super::emoji;
 use super::hold::seconds_left;
 use super::preview::{self, Preview};
-use super::{availability, device_hints, encryption_line, server_of, take_send_key, Availability};
+use super::BoxRef;
+use super::{box_availability, device_hints, encryption_line, server_of, take_send_key, Availability};
 use crate::chat::item_ui;
 use crate::chat::state::ChatState;
-use crate::chat::{ChatRef, Encryption, IdentityAction};
+use crate::chat::{Encryption, IdentityAction};
 use crate::markdown::{byte_to_char, char_to_byte};
 use crate::theme;
 use eframe::egui::text::{CCursor, CCursorRange};
@@ -28,23 +29,24 @@ const PREVIEW_HEIGHT: f32 = 220.0;
 /// Draw the box of a room as a panel at the bottom of what is left of the view, under its timeline. True when the
 /// person asked to send: the key that sends (CHAT-508) or the Send button, with something to send in the field.
 /// `rects` collects the controls by name for the UI tests.
-pub fn show(ui: &mut Ui, st: &mut ChatState, chat: &ChatRef, rects: &mut Vec<(String, Rect)>) -> bool {
+pub fn show(ui: &mut Ui, st: &mut ChatState, b: &BoxRef, rects: &mut Vec<(String, Rect)>) -> bool {
+    let chat = &b.chat;
     let avail = {
         let Some(a) = st.accounts.iter().find(|a| a.entry.id == chat.account) else { return false };
         let Some(room) = a.rooms.get(&chat.room) else { return false };
-        availability(a, room)
+        box_availability(a, room, b.thread.as_deref())
     };
     let mut ask = false;
-    egui::Panel::bottom("chat-composer").resizable(false).show(ui, |ui| {
+    egui::Panel::bottom(egui::Id::unique(("chat-composer", &b.thread))).resizable(false).show(ui, |ui| {
         ui.add_space(4.0);
-        held_lines(ui, st, chat, rects);
+        held_lines(ui, st, b, rects);
         match avail {
             Availability::Off(why) => {
                 ui.label(RichText::new(why).color(theme::palette().muted));
                 let r = ui.add_enabled(false, egui::TextEdit::multiline(&mut String::new()).desired_rows(1).desired_width(f32::INFINITY).hint_text("Write a message…"));
                 rects.push(("composer-off".into(), r.rect));
             }
-            Availability::On => ask = field(ui, st, chat, rects),
+            Availability::On => ask = field(ui, st, b, rects),
         }
         ui.add_space(4.0);
     });
@@ -53,7 +55,7 @@ pub fn show(ui: &mut Ui, st: &mut ChatState, chat: &ChatRef, rects: &mut Vec<(St
 
 /// The messages that wait for their time (CHAT-509): one line each, "Sending in 4 s…" with Undo and Send now, and the
 /// room's name when it is not the open one. Undo puts the text back in the box where it was; Send now ends the hold early.
-fn held_lines(ui: &mut Ui, st: &mut ChatState, chat: &ChatRef, rects: &mut Vec<(String, Rect)>) {
+fn held_lines(ui: &mut Ui, st: &mut ChatState, b: &BoxRef, rects: &mut Vec<(String, Rect)>) {
     if st.hold.is_empty() {
         return;
     }
@@ -64,16 +66,17 @@ fn held_lines(ui: &mut Ui, st: &mut ChatState, chat: &ChatRef, rects: &mut Vec<(
         .iter()
         .enumerate()
         .map(|(i, h)| {
-            let here = &h.chat == chat;
+            let here = h.boxref() == *b;
             let room = st.account(&h.chat.account).and_then(|a| a.rooms.get(&h.chat.room)).map_or(h.chat.room.clone(), |r| r.name.clone());
             let n = seconds_left(h, now);
             let verb = if h.edit.is_some() { "Saving" } else { "Sending" };
-            (i, if here { format!("{verb} in {n} s…") } else { format!("{verb} in {n} s… (to {room})") })
+            let place = if h.thread.is_some() { format!("{room}, in a thread") } else { room };
+            (i, if here { format!("{verb} in {n} s…") } else { format!("{verb} in {n} s… (to {place})") })
         })
         .collect();
     let (mut undo, mut now_index) = (None, None);
     for (i, text) in lines {
-        ui.horizontal(|ui| {
+        ui.horizontal_wrapped(|ui| {
             let l = ui.label(RichText::new(text).size(12.5).color(pal.muted));
             rects.push((format!("hold:{i}"), l.rect));
             let u = crate::clickable::pointer(ui.small_button("Undo"));
@@ -139,10 +142,11 @@ fn tip(st: &ChatState, b: Button) -> String {
 }
 
 /// The field, its buttons and its preview of a box that is on.
-fn field(ui: &mut Ui, st: &mut ChatState, chat: &ChatRef, rects: &mut Vec<(String, Rect)>) -> bool {
+fn field(ui: &mut Ui, st: &mut ChatState, b: &BoxRef, rects: &mut Vec<(String, Rect)>) -> bool {
+    let chat = &b.chat;
     let pal = theme::palette();
     let ctx = ui.ctx().clone();
-    let (send_key, preview_was_on, exclude_insecure) = (st.composer.settings.send_key, st.composer.preview_on(chat), st.composer.settings.exclude_insecure);
+    let (send_key, preview_was_on, exclude_insecure) = (st.composer.settings.send_key, st.composer.preview_on(b), st.composer.settings.exclude_insecure);
     let (encryption, trust) = st.account(&chat.account).map(|a| (a.rooms.get(&chat.room).map_or(Encryption::Unknown, |r| r.encryption), a.info.trust)).unwrap_or_default();
     // what the person should know before sending (CHAT-514 to CHAT-516)
     if let Some(line) = encryption_line(encryption) {
@@ -157,17 +161,22 @@ fn field(ui: &mut Ui, st: &mut ChatState, chat: &ChatRef, rects: &mut Vec<(Strin
         let h = ui.label(RichText::new(hint).size(12.0).color(pal.faint));
         rects.push((format!("composer-device-hint:{i}"), h.rect));
     }
-    let id = egui::Id::unique(("chat-composer-field", &chat.account, &chat.room));
-    // the strip of an edit (CHAT-533): Cancel gives the parked text back
-    if super::edit::strip(ui, st, chat, rects) {
-        st.composer.cancel_edit(chat);
+    let id = egui::Id::unique(("chat-composer-field", &chat.account, &chat.room, &b.thread));
+    // the strip of a reply (CHAT-535): the cross drops it
+    if super::reply::strip(ui, st, b, rects) {
+        st.composer.cancel_reply(b);
     }
-    let editing = st.composer.editing(chat).is_some();
+    // the strip of an edit (CHAT-533): Cancel gives the parked text back
+    if super::edit::strip(ui, st, b, rects) {
+        st.composer.cancel_edit(b);
+    }
+    let editing = st.composer.editing(b).is_some();
     let focused = ui.memory(|m| m.has_focus(id));
-    st.composer.focused = focused;
+    // (two boxes can be on the screen, the room's and a thread's: the keys of the bar go to the one that has the keyboard)
+    st.composer.focused |= focused;
     // the formatting bar (CHAT-522) and the keys of its buttons: pressed on the text before the field is drawn
-    let mut pressed: Vec<Button> = std::mem::take(&mut st.composer.pending);
-    ui.horizontal(|ui| {
+    let mut pressed: Vec<Button> = if focused { std::mem::take(&mut st.composer.pending) } else { vec![] };
+    ui.horizontal_wrapped(|ui| {
         for b in Button::ALL {
             let text = match b {
                 Button::Bold => RichText::new(b.label()).strong(),
@@ -183,7 +192,7 @@ fn field(ui: &mut Ui, st: &mut ChatState, chat: &ChatRef, rects: &mut Vec<(Strin
     });
     let draws = emoji::draws_in(&ctx);
     let composer = &mut st.composer;
-    let draft = composer.drafts.entry(chat.clone()).or_default();
+    let draft = composer.drafts.entry(b.clone()).or_default();
     let barred = press(&mut draft.text, &draft.sel, &pressed);
     // the `:shortcode:` list takes Up, Down, Tab, Enter and Esc before anything else, so Enter does not send while it is open (CHAT-520)
     composer.completion.take_keys(ui, id.with("emoji-list"));
@@ -199,7 +208,7 @@ fn field(ui: &mut Ui, st: &mut ChatState, chat: &ChatRef, rects: &mut Vec<(Strin
     let rows = draft.text.split('\n').count().clamp(1, LINES);
     let row_height = ui.text_style_height(&egui::TextStyle::Body);
     let out = egui::ScrollArea::vertical()
-        .id_salt(("chat-composer-scroll", &chat.account, &chat.room))
+        .id_salt(("chat-composer-scroll", &chat.account, &chat.room, &b.thread))
         .max_height(row_height * LINES as f32 + 8.0)
         .auto_shrink([false, true])
         .show(ui, |ui| egui::TextEdit::multiline(&mut draft.text).id(id).event_filter(filter).desired_rows(rows).desired_width(f32::INFINITY).hint_text("Write a message…").show(ui))
@@ -236,7 +245,7 @@ fn field(ui: &mut Ui, st: &mut ChatState, chat: &ChatRef, rects: &mut Vec<(Strin
     let blank = draft.text.trim().is_empty();
     let mut ask = key_sent && !blank;
     let mut preview_on = preview_was_on;
-    ui.horizontal(|ui| {
+    ui.horizontal_wrapped(|ui| {
         // a room that is not encrypted: the button carries the open lock (CHAT-514)
         let label = match (encryption == Encryption::Plain, editing) {
             (true, true) => "🔓 Save",
@@ -268,11 +277,11 @@ fn field(ui: &mut Ui, st: &mut ChatState, chat: &ChatRef, rects: &mut Vec<(Strin
     // the files that the links of the text name, and the links that are not files (CHAT-524)
     super::confirm_ui::chips(ui, st, chat, rects);
     // typing notices (CHAT-518): the focused box and its text; none is issued here when the setting is off
-    let text = st.composer.draft(chat).text.clone();
+    let text = st.composer.draft(b).text.clone();
     let focused_now = ctx.memory(|m| m.has_focus(id));
     st.typing_drawn = true;
     st.typing_tick(focused_now.then_some((chat, text.as_str(), typed)));
-    let draft = st.composer.draft(chat);
+    let draft = st.composer.draft(b);
     draft.preview = Some(preview_on);
     if preview_on {
         match preview::preview(&draft.text) {
@@ -282,7 +291,7 @@ fn field(ui: &mut Ui, st: &mut ChatState, chat: &ChatRef, rects: &mut Vec<(Strin
                 let frame = egui::Frame::new().fill(pal.faint_bg).corner_radius(egui::CornerRadius::same(4)).inner_margin(egui::Margin::symmetric(8, 4));
                 let r = frame.show(ui, |ui| {
                     ui.set_min_width(ui.available_width());
-                    egui::ScrollArea::vertical().id_salt(("chat-composer-preview", &chat.account, &chat.room)).max_height(PREVIEW_HEIGHT).auto_shrink([false, true]).show(ui, |ui| {
+                    egui::ScrollArea::vertical().id_salt(("chat-composer-preview", &chat.account, &chat.room, &b.thread)).max_height(PREVIEW_HEIGHT).auto_shrink([false, true]).show(ui, |ui| {
                         // the same drawing as a received message (CHAT-506); a link is not opened from here
                         drop(item_ui::html_view(ui, &html, 14.0, pal.text));
                     });

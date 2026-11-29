@@ -400,7 +400,7 @@ mod tests {
         assert!(all.iter().any(|e| e.event_id == "$sent:demo.test" && e.own));
     }
 
-    // spec: CHAT-513
+    // spec: CHAT-513, CHAT-538
     #[test]
     fn chat_513_archiving_issues_no_send_command() {
         let (mut st, s, chat) = loaded();
@@ -409,7 +409,21 @@ mod tests {
         }
         st.archive.follow.touched("demo", DEV, vec![id_of("build-graph")]);
         let writes = s.commands().into_iter().filter(|c| {
-            matches!(c, ChatCommand::Send { .. } | ChatCommand::Cancel { .. } | ChatCommand::Retry { .. } | ChatCommand::Typing { .. } | ChatCommand::MarkRead { .. } | ChatCommand::ResolveIdentity { .. } | ChatCommand::SetNotifyMode { .. })
+            matches!(
+                c,
+                ChatCommand::Send { .. }
+                    | ChatCommand::SendThread { .. }
+                    | ChatCommand::Reply { .. }
+                    | ChatCommand::React { .. }
+                    | ChatCommand::Edit { .. }
+                    | ChatCommand::Delete { .. }
+                    | ChatCommand::Cancel { .. }
+                    | ChatCommand::Retry { .. }
+                    | ChatCommand::Typing { .. }
+                    | ChatCommand::MarkRead { .. }
+                    | ChatCommand::ResolveIdentity { .. }
+                    | ChatCommand::SetNotifyMode { .. }
+            )
         });
         assert_eq!(writes.count(), 0, "archiving, saving and following only read: {:?}", s.commands());
     }

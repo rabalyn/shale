@@ -331,18 +331,22 @@ impl ChatState {
     /// Send what is typed in the box of a room (CHAT-502, CHAT-501): the window asks for it when the person presses the
     /// key or Send. The message is **held** for the undo window (CHAT-509) and handed to the source when its time is up
     /// (`tick_hold`); with a hold of 0 seconds it goes now. True when a message was taken out of the box.
-    pub fn send_message(&mut self, chat: &ChatRef) -> bool {
-        // the box's own gate (CHAT-502, CHAT-514): a box that is off sends nothing
-        let Some((encryption, off)) = self.account(&chat.account).and_then(|a| a.rooms.get(&chat.room).map(|r| (r.encryption, super::composer::availability(a, r)))) else { return false };
+    pub fn send_message(&mut self, b: impl Into<super::composer::BoxRef>) -> bool {
+        let b = b.into();
+        let chat = &b.chat;
+        // the box's own gate (CHAT-502, CHAT-514, CHAT-536): a box that is off sends nothing
+        let gate = |a: &AccountRt, r: &RoomSummary| (r.encryption, super::composer::box_availability(a, r, b.thread.as_deref()));
+        let Some((encryption, off)) = self.account(&chat.account).and_then(|a| a.rooms.get(&chat.room).map(|r| gate(a, r))) else { return false };
         if let super::composer::Availability::Off(why) = off {
             self.messages.push(why);
             return false;
         }
-        let Some(taken) = self.composer.take(chat) else { return false };
+        let Some(taken) = self.composer.take(&b) else { return false };
         // (the files of the links were confirmed one by one before this, `send_box`: they have their own uploads)
         let Some(message) = taken.message else { return true };
         let seconds = self.composer.settings.undo_seconds.min(super::composer::hold::MAX_SECONDS);
-        let held = super::composer::hold::Held { chat: chat.clone(), message, text: taken.text, edit: taken.edit, encrypted: encryption == Encryption::Encrypted, due: self.clock + f64::from(seconds) };
+        let held =
+            super::composer::hold::Held { chat: chat.clone(), message, text: taken.text, edit: taken.edit, reply: taken.reply, thread: b.thread.clone(), encrypted: encryption == Encryption::Encrypted, due: self.clock + f64::from(seconds) };
         self.hold.push(held);
         if seconds == 0 {
             self.tick_hold();
@@ -377,9 +381,12 @@ impl ChatState {
             Some(_) => {}
         }
         let (room, message) = (held.chat.room.clone(), held.message.clone());
-        a.send(match &held.edit {
-            Some(of) => ChatCommand::Edit { room, item: of.event.clone(), message },
-            None => ChatCommand::Send { room, message },
+        let timeline = held.boxref().timeline();
+        a.send(match (&held.edit, &held.reply, &held.thread) {
+            (Some(of), ..) => ChatCommand::Edit { room, item: of.event.clone(), message },
+            (None, Some(of), _) => ChatCommand::Reply { timeline, to: of.event.clone(), message },
+            (None, None, Some(root)) => ChatCommand::SendThread { room, root: root.clone(), message },
+            (None, None, None) => ChatCommand::Send { room, message },
         });
         self.in_flight += 1;
         Ok(())
@@ -433,9 +440,31 @@ impl ChatState {
 
     /// A held message goes back to its box: a new message as text, an edit in edit mode (CHAT-533).
     fn put_back_held(&mut self, held: &super::composer::hold::Held) {
-        match &held.edit {
-            Some(of) => self.composer.put_back_edit(&held.chat, of.clone(), &held.text),
-            None => self.composer.put_back(&held.chat, &held.text),
+        let b = held.boxref();
+        match (&held.edit, &held.reply) {
+            (Some(of), _) => self.composer.put_back_edit(&b, of.clone(), &held.text),
+            (None, Some(of)) => self.composer.put_back_reply(&b, of.clone(), &held.text),
+            (None, None) => self.composer.put_back(&b, &held.text),
+        }
+    }
+
+    /// Begin to answer a message in a box (CHAT-535): the menu's Reply.
+    pub fn begin_reply(&mut self, b: &super::composer::BoxRef, of: super::composer::reply::ReplyOf) {
+        self.composer.begin_reply(b, of);
+    }
+
+    /// Open the thread of a message with the keyboard in its box (CHAT-536): the menu's Reply in thread. A message that has no
+    /// thread is the root of one; its first reply makes it so.
+    pub fn reply_in_thread(&mut self, chat: &ChatRef, root: &str) {
+        self.open_thread(&chat.account, &chat.room, root);
+        self.composer.focus_box(super::composer::BoxRef::thread(chat, root));
+    }
+
+    /// Toggle the account's own reaction on a message (CHAT-537): a click on a chip, the quick row or the picker. There is no
+    /// hold and no question; the timeline shows the change as the SDK's local echo, a failure comes as a message.
+    pub fn react(&mut self, timeline: &TimelineId, account: &str, item: &str, key: &str) {
+        if let Some(a) = self.account_mut(account) {
+            a.send(ChatCommand::React { timeline: timeline.clone(), item: item.into(), key: key.into() });
         }
     }
 
@@ -662,6 +691,23 @@ impl ChatState {
                     ChatUpdate::DeleteFailed { item, why, .. } => {
                         self.composer.deleting.remove(&item);
                         self.messages.push(format!("{}: {why}", a.entry.user_id));
+                    }
+                    // a reply or a message of a thread's box that the send queue could not take: back in its box, with its strip
+                    ChatUpdate::NotSentIn { timeline, reply, message, why } => {
+                        self.in_flight = self.in_flight.saturating_sub(1);
+                        let b = super::composer::BoxRef { chat: ChatRef { account: a.entry.id.clone(), room: timeline.room.clone() }, thread: timeline.thread.clone() };
+                        let known = reply.map(|id| {
+                            let found = a.timelines.get(&timeline).into_iter().flat_map(|t| t.items.iter()).find_map(|i| match i {
+                                TimelineItem::Event(e) if e.event_id == id => super::composer::reply::reply_to(e),
+                                _ => None,
+                            });
+                            found.unwrap_or(super::composer::reply::ReplyOf { event: id, sender: "a message".into(), preview: String::new() })
+                        });
+                        match known {
+                            Some(of) => self.composer.put_back_reply(&b, of, &message.body),
+                            None => self.composer.put_back(&b, &message.body),
+                        }
+                        self.messages.push(format!("{}: {why} Your message is back in the box.", a.entry.user_id));
                     }
                     ChatUpdate::NotSent { room, message, why } => {
                         self.in_flight = self.in_flight.saturating_sub(1);

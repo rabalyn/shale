@@ -1097,7 +1097,9 @@ impl ShaleApp {
             }
             Some("tasks") => self.show_view(View::Tasks, false),
             // the chat view with the made-up Matrix account: its rooms, a room, or a room with a thread beside it
-            Some(v @ ("chat" | "chat-rooms" | "chat-thread" | "chat-verify" | "chat-recovery" | "chat-incoming" | "chat-compose" | "chat-emoji" | "chat-edit" | "chat-delete" | "chat-confirm")) => self.show_chat_demo(v),
+            Some(v @ ("chat" | "chat-rooms" | "chat-thread" | "chat-verify" | "chat-recovery" | "chat-incoming" | "chat-compose" | "chat-emoji" | "chat-edit" | "chat-delete" | "chat-reply" | "chat-thread-box" | "chat-confirm")) => {
+                self.show_chat_demo(v)
+            }
             // Settings → Matrix with the made-up client: the accounts, a sign-in that waits for the browser
             Some("chat-settings") => self.show_chat_settings_demo(),
             // Settings → Zammad with a made-up account, its last run and the form of the account

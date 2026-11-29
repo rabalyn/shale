@@ -47,6 +47,20 @@ pub fn draws_in(ctx: &egui::Context) -> impl Fn(&str) -> bool + '_ {
     move |s: &str| ctx.fonts_mut(|f| s.chars().filter(|c| !matches!(c, '\u{fe0f}' | '\u{200d}')).all(|c| f.has_glyph(&egui::FontId::proportional(14.0), c)))
 }
 
+/// The six emoji of the quick row of a message's hover bar (CHAT-537): each is one click on the message.
+pub const QUICK: [&str; 6] = ["👍", "❤️", "😂", "😮", "😢", "🎉"];
+
+/// The emoji without its variation selector: a heart with and without it is one reaction for a person.
+fn plain(key: &str) -> String {
+    key.chars().filter(|c| *c != '\u{fe0f}').collect()
+}
+
+/// The key to react with when `wanted` is clicked on a message that has these reactions (CHAT-537): the key of a chip that is
+/// already there and means the same, so that a variation selector never makes a second chip.
+pub fn key_for(existing: &[crate::chat::Reaction], wanted: &str) -> String {
+    existing.iter().find(|r| plain(&r.key) == plain(wanted)).map_or_else(|| wanted.to_string(), |r| r.key.clone())
+}
+
 /// An emoji without a skin tone, or in the default one: the others are chosen from it (CHAT-519).
 fn is_base(e: &Emoji) -> bool {
     e.skin_tone().is_none_or(|t| t == SkinTone::Default)
@@ -226,54 +240,60 @@ impl Picker {
     /// long press offers the skin tones of an emoji that has them. `rects` collects the controls for the UI tests.
     pub fn show(&mut self, button: &egui::Response, draws: Draws, rects: &mut Vec<(String, Rect)>) -> Option<&'static Emoji> {
         let mut chosen = None;
-        egui::Popup::from_toggle_button_response(button).close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside).show(|ui| {
-            ui.set_width(330.0);
-            let search = ui.add(egui::TextEdit::singleline(&mut self.query).hint_text("Search by name or shortcode").desired_width(f32::INFINITY));
-            rects.push(("emoji-search".into(), search.rect));
-            let shown = self.shown(draws);
-            // (a single-line field gives up the keyboard on Enter)
-            if search.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter)) {
-                chosen = shown.iter().find_map(|(_, v)| v.first()).copied();
+        egui::Popup::from_toggle_button_response(button).close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside).show(|ui| chosen = self.body(ui, draws, rects));
+        chosen
+    }
+
+    /// What the picker shows, in a popup or in a menu (CHAT-519, CHAT-537): the search field, the skin tones and the groups.
+    /// The chosen emoji is returned and goes first among the recent ones.
+    pub fn body(&mut self, ui: &mut egui::Ui, draws: Draws, rects: &mut Vec<(String, Rect)>) -> Option<&'static Emoji> {
+        let mut chosen = None;
+        ui.set_width(330.0);
+        let search = ui.add(egui::TextEdit::singleline(&mut self.query).hint_text("Search by name or shortcode").desired_width(f32::INFINITY));
+        rects.push(("emoji-search".into(), search.rect));
+        let shown = self.shown(draws);
+        // (a single-line field gives up the keyboard on Enter)
+        if search.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter)) {
+            chosen = shown.iter().find_map(|(_, v)| v.first()).copied();
+        }
+        if let Some(base) = self.tones {
+            ui.horizontal(|ui| {
+                ui.label("Skin tone:");
+                for tone in base.skin_tones().into_iter().flatten() {
+                    let r = ui.button(tone.as_str());
+                    rects.push((format!("emoji-tone-{}", tone.skin_tone().map_or(0, |t| t as u8)), r.rect));
+                    if r.clicked() {
+                        chosen = Some(tone);
+                    }
+                }
+            });
+        }
+        let mut named = 0;
+        egui::ScrollArea::vertical().id_salt("chat-emoji-scroll").max_height(260.0).auto_shrink([false, true]).show(ui, |ui| {
+            if shown.iter().all(|(_, v)| v.is_empty()) {
+                ui.label(egui::RichText::new("No emoji found").color(theme::palette().muted));
             }
-            if let Some(base) = self.tones {
-                ui.horizontal(|ui| {
-                    ui.label("Skin tone:");
-                    for tone in base.skin_tones().into_iter().flatten() {
-                        let r = ui.button(tone.as_str());
-                        rects.push((format!("emoji-tone-{}", tone.skin_tone().map_or(0, |t| t as u8)), r.rect));
-                        if r.clicked() {
-                            chosen = Some(tone);
+            for (title, list) in shown.iter().filter(|(_, v)| !v.is_empty()) {
+                ui.label(egui::RichText::new(title).small().color(theme::palette().muted));
+                ui.horizontal_wrapped(|ui| {
+                    ui.spacing_mut().item_spacing = egui::vec2(2.0, 2.0);
+                    for e in list {
+                        let r = ui.add(egui::Button::new(egui::RichText::new(e.as_str()).size(20.0)).frame(false)).on_hover_text(e.name());
+                        // (the UI tests find the first few by name)
+                        if named < 300 {
+                            named += 1;
+                            rects.push((format!("emoji-{}", e.shortcode().unwrap_or(e.name())), r.rect));
+                        }
+                        let held = r.is_pointer_button_down_on() && ui.input(|i| i.pointer.press_start_time().is_some_and(|t| i.time - t >= LONG_PRESS));
+                        if e.skin_tones().is_some() && (r.secondary_clicked() || held) {
+                            self.tones = Some(e);
+                            self.swallow = held;
+                        } else if r.clicked() && !std::mem::take(&mut self.swallow) {
+                            chosen = Some(e);
                         }
                     }
                 });
             }
-            let mut named = 0;
-            egui::ScrollArea::vertical().id_salt("chat-emoji-scroll").max_height(260.0).auto_shrink([false, true]).show(ui, |ui| {
-                if shown.iter().all(|(_, v)| v.is_empty()) {
-                    ui.label(egui::RichText::new("No emoji found").color(theme::palette().muted));
-                }
-                for (title, list) in shown.iter().filter(|(_, v)| !v.is_empty()) {
-                    ui.label(egui::RichText::new(title).small().color(theme::palette().muted));
-                    ui.horizontal_wrapped(|ui| {
-                        ui.spacing_mut().item_spacing = egui::vec2(2.0, 2.0);
-                        for e in list {
-                            let r = ui.add(egui::Button::new(egui::RichText::new(e.as_str()).size(20.0)).frame(false)).on_hover_text(e.name());
-                            // (the UI tests find the first few by name)
-                            if named < 300 {
-                                named += 1;
-                                rects.push((format!("emoji-{}", e.shortcode().unwrap_or(e.name())), r.rect));
-                            }
-                            let held = r.is_pointer_button_down_on() && ui.input(|i| i.pointer.press_start_time().is_some_and(|t| i.time - t >= LONG_PRESS));
-                            if e.skin_tones().is_some() && (r.secondary_clicked() || held) {
-                                self.tones = Some(e);
-                                self.swallow = held;
-                            } else if r.clicked() && !std::mem::take(&mut self.swallow) {
-                                chosen = Some(e);
-                            }
-                        }
-                    });
-                }
-            });
         });
         if let Some(e) = chosen {
             self.used(e);

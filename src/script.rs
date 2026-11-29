@@ -430,6 +430,8 @@ mod tests {
                     "chat-confirm",
                     "chat-edit",
                     "chat-delete",
+                    "chat-reply",
+                    "chat-thread-box",
                     "search",
                     "start",
                 ];

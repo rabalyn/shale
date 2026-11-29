@@ -10,6 +10,7 @@
 //! - `bar`: the formatting bar (CHAT-522): Markdown into the text, and the keys of its buttons.
 //! - `edit`: edit and delete of an own message (CHAT-533, CHAT-534).
 //! - `emoji`: the emoji picker, the `:shortcode:` completion and the emoji table (CHAT-519 to CHAT-521).
+//! - `reply`: the strip of a reply and the entries of a message's menu that start one (CHAT-535, CHAT-536).
 //! - `markdown`: the text as `body` and `formatted_body` (CHAT-503 to CHAT-505).
 //! - `preview`: what the preview shows (CHAT-507).
 //! - `hold`: the undo window (CHAT-509).
@@ -24,6 +25,7 @@ pub mod emoji;
 pub mod hold;
 pub mod markdown;
 pub mod preview;
+pub mod reply;
 pub mod typing;
 pub mod ui;
 
@@ -58,6 +60,40 @@ impl SendKey {
             SendKey::CtrlEnter => format!("{ctrl}+Enter sends, Enter adds a line"),
             SendKey::Enter => "Enter sends, Shift+Enter adds a line".into(),
         }
+    }
+}
+
+/// Which box: a room's, or the one in a thread's panel (CHAT-536). A draft, its hold and its strips belong to one box.
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+pub struct BoxRef {
+    pub chat: ChatRef,
+    /// the event id of the thread's root
+    pub thread: Option<String>,
+}
+
+impl BoxRef {
+    pub fn thread(chat: &ChatRef, root: &str) -> BoxRef {
+        BoxRef { chat: chat.clone(), thread: Some(root.into()) }
+    }
+
+    /// The timeline this box sends through (CHAT-536): the room's, or its thread's.
+    pub fn timeline(&self) -> super::TimelineId {
+        match &self.thread {
+            Some(root) => super::TimelineId::thread(&self.chat.room, root),
+            None => super::TimelineId::room(&self.chat.room),
+        }
+    }
+}
+
+impl From<&ChatRef> for BoxRef {
+    fn from(chat: &ChatRef) -> BoxRef {
+        BoxRef { chat: chat.clone(), thread: None }
+    }
+}
+
+impl From<&BoxRef> for BoxRef {
+    fn from(b: &BoxRef) -> BoxRef {
+        b.clone()
     }
 }
 
@@ -99,6 +135,8 @@ pub struct Draft {
     sel: std::ops::Range<usize>,
     /// the box edits one of the person's own messages (CHAT-533): what, and the text that waits for the edit to end
     editing: Option<edit::Editing>,
+    /// the box answers a message (CHAT-535)
+    reply: Option<reply::ReplyOf>,
     /// the box gets the keyboard when it is next drawn (an edit began)
     focus: bool,
 }
@@ -108,7 +146,7 @@ pub struct Draft {
 #[derive(Debug, Default)]
 pub struct Composer {
     pub settings: Settings,
-    drafts: HashMap<ChatRef, Draft>,
+    drafts: HashMap<BoxRef, Draft>,
     /// the box has the keyboard: the window reads the keys of its buttons (CHAT-522); set by the box every frame
     pub focused: bool,
     /// the buttons of the bar that a key pressed since the box was last drawn
@@ -146,6 +184,21 @@ pub fn availability(account: &AccountRt, room: &RoomSummary) -> Availability {
     }
     if room.encryption == Encryption::Unknown {
         return Availability::Off("This device cannot yet tell whether the room is encrypted, so nothing can be sent. It asks the server; wait a moment.".into());
+    }
+    Availability::On
+}
+
+/// Whether the box of a room, or of one of its threads (`thread`: the root's event id), is on (CHAT-502, CHAT-536): the room's
+/// rules, and a thread whose root was deleted has its box off, with the reason.
+pub fn box_availability(account: &AccountRt, room: &RoomSummary, thread: Option<&str>) -> Availability {
+    let on = availability(account, room);
+    let Some(root) = thread else { return on };
+    if on != Availability::On {
+        return on;
+    }
+    let gone = account.timelines.get(&super::TimelineId::thread(&room.id, root)).is_some_and(|t| t.items.iter().any(|i| matches!(i, super::TimelineItem::Event(e) if e.event_id == root && e.content == super::Content::Redacted)));
+    if gone {
+        return Availability::Off("The first message of this thread was deleted, so nothing can be added to it.".into());
     }
     Availability::On
 }
@@ -188,33 +241,36 @@ pub struct Taken {
     pub message: Option<Outgoing>,
     /// the message this one edits (CHAT-533)
     pub edit: Option<edit::EditOf>,
+    /// the message this one answers (CHAT-535)
+    pub reply: Option<reply::ReplyOf>,
 }
 
 impl Composer {
     /// The draft of a room, made when it is first asked for.
-    pub fn draft(&mut self, chat: &ChatRef) -> &mut Draft {
-        self.drafts.entry(chat.clone()).or_default()
+    pub fn draft(&mut self, chat: impl Into<BoxRef>) -> &mut Draft {
+        self.drafts.entry(chat.into()).or_default()
     }
 
     /// What is typed in a room's box (the tests look at it; the window draws it from the draft).
     #[cfg(test)]
-    pub fn text(&self, chat: &ChatRef) -> &str {
-        self.drafts.get(chat).map_or("", |d| d.text.as_str())
+    pub fn text(&self, chat: impl Into<BoxRef>) -> &str {
+        self.drafts.get(&chat.into()).map_or("", |d| d.text.as_str())
     }
 
     /// Whether the preview of a room's box is shown: toggled by the person, else the setting.
-    pub fn preview_on(&self, chat: &ChatRef) -> bool {
-        self.drafts.get(chat).and_then(|d| d.preview).unwrap_or(self.settings.preview)
+    pub fn preview_on(&self, chat: impl Into<BoxRef>) -> bool {
+        self.drafts.get(&chat.into()).and_then(|d| d.preview).unwrap_or(self.settings.preview)
     }
 
     /// Take a room's draft out of its box to be sent, and the draft is emptied. `None`, and the draft stays as it is,
     /// when there is nothing to send: the message is empty or white space (CHAT-502) and no link names a file. A
     /// `[[link]]` that was resolved to **one file of the vault** for exactly this text leaves the text and becomes one of
     /// `files` (CHAT-524); any other link is the plain text of its name (CHAT-505).
-    pub fn take(&mut self, chat: &ChatRef) -> Option<Taken> {
+    pub fn take(&mut self, chat: impl Into<BoxRef>) -> Option<Taken> {
+        let chat = &chat.into();
         let draft = self.drafts.get_mut(chat)?;
         // (the text of an edit is never given files: a message that is edited is a text, CHAT-523)
-        let current = draft.links.text == draft.text && draft.editing.is_none();
+        let current = draft.links.text == draft.text && draft.editing.is_none() && draft.reply.is_none() && chat.thread.is_none();
         let ranges: Vec<_> = if current { draft.links.items.iter().filter(|r| matches!(r.link, attach::Link::Attach(_))).map(|r| r.range.clone()).collect() } else { vec![] };
         let rest = if ranges.is_empty() { draft.text.clone() } else { markdown::without(&draft.text, &ranges) };
         let message = markdown::convert(&rest).map(|c| Outgoing { body: c.body, html: c.html });
@@ -229,16 +285,18 @@ impl Composer {
         let draft = self.drafts.get_mut(chat)?;
         draft.text.clear();
         draft.links = attach::Links::default();
+        let reply = draft.reply.take();
         let edit = draft.editing.take().map(|e| {
             draft.text = e.parked;
+            draft.reply = e.parked_reply;
             e.of
         });
-        Some(Taken { text: rest, message, edit })
+        Some(Taken { text: rest, message, edit, reply })
     }
 
     /// The files that the links of a room's text name now (CHAT-524): what [`Composer::take`] would take out as files.
     pub fn candidates(&self, chat: &ChatRef) -> Vec<attach::Candidate> {
-        self.drafts.get(chat).filter(|d| d.links.text == d.text).map_or(vec![], |d| d.links.candidates().cloned().collect())
+        self.drafts.get(&BoxRef::from(chat)).filter(|d| d.links.text == d.text && d.reply.is_none()).map_or(vec![], |d| d.links.candidates().cloned().collect())
     }
 
     /// Resolve the links of the drafts whose text changed since they were last resolved (CHAT-524). `resolve` is the vault's
@@ -251,19 +309,19 @@ impl Composer {
 
     /// The links of a room's draft as they were resolved for its text now (CHAT-524): the chips under the box.
     pub fn links(&self, chat: &ChatRef) -> &[attach::Resolved] {
-        self.drafts.get(chat).filter(|d| d.links.text == d.text).map_or(&[], |d| d.links.items.as_slice())
+        self.drafts.get(&BoxRef::from(chat)).filter(|d| d.links.text == d.text).map_or(&[], |d| d.links.items.as_slice())
     }
 
     /// Remove a link from a room's text, from the cross of its chip (CHAT-524). The text goes with its link, nothing else.
     pub fn remove_link(&mut self, chat: &ChatRef, index: usize) {
-        let Some(d) = self.drafts.get_mut(chat).filter(|d| d.links.text == d.text) else { return };
+        let Some(d) = self.drafts.get_mut(&BoxRef::from(chat)).filter(|d| d.links.text == d.text) else { return };
         let Some(r) = d.links.items.get(index) else { return };
         d.text = markdown::without(&d.text, std::slice::from_ref(&r.range.clone()));
         d.links = attach::Links::default();
     }
 
     /// Put text back in a room's box, in front of what is there now (Undo, a message that could not be handed over).
-    pub fn put_back(&mut self, chat: &ChatRef, text: &str) {
+    pub fn put_back(&mut self, chat: impl Into<BoxRef>, text: &str) {
         let draft = self.draft(chat);
         draft.text = if draft.text.trim().is_empty() { text.to_string() } else { format!("{text}\n\n{}", draft.text) };
     }
@@ -275,7 +333,7 @@ impl Composer {
 
     /// Forget the drafts of an account that is gone.
     pub fn forget_account(&mut self, account: &str) {
-        self.drafts.retain(|c, _| c.account != account);
+        self.drafts.retain(|c, _| c.chat.account != account);
     }
 }
 
@@ -427,7 +485,7 @@ mod tests {
         c.draft(&b).text = "to b".into();
         assert_eq!((c.text(&a), c.text(&b), c.text(&ChatRef { account: "m".into(), room: "!c".into() })), ("to a", "to b", ""));
         let sent = c.take(&a);
-        assert_eq!(sent, Some(Taken { text: "to a".into(), message: Some(Outgoing { body: "to a".into(), html: None }), edit: None }));
+        assert_eq!(sent, Some(Taken { text: "to a".into(), message: Some(Outgoing { body: "to a".into(), html: None }), edit: None, reply: None }));
         assert_eq!((c.text(&a), c.text(&b)), ("", "to b"), "the sent draft is empty, the other stays");
         // a message that is empty or only white space is never sent, and its text stays as typed
         for blank in ["", "   ", "\n\t \n", "%%a note to myself%%"] {
@@ -438,7 +496,7 @@ mod tests {
         assert_eq!(c.take(&ChatRef { account: "m".into(), room: "!none".into() }), None);
         // markup goes as HTML
         c.draft(&b).text = "**bold**".into();
-        assert_eq!(c.take(&b), Some(Taken { text: "**bold**".into(), message: Some(Outgoing { body: "**bold**".into(), html: Some("<p><strong>bold</strong></p>".into()) }), edit: None }));
+        assert_eq!(c.take(&b), Some(Taken { text: "**bold**".into(), message: Some(Outgoing { body: "**bold**".into(), html: Some("<p><strong>bold</strong></p>".into()) }), edit: None, reply: None }));
         // what was written is not printed
         let shown = format!("{:?}", Outgoing { body: "secret é".into(), html: Some("<p>secret</p>".into()) });
         assert_eq!(shown, "Outgoing(8 characters, with HTML)");

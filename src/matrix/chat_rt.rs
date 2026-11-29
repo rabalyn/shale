@@ -377,6 +377,15 @@ impl ChatRt {
             ChatCommand::Send { room, message } => {
                 tokio::spawn(async move { rt.send(room, message).await });
             }
+            ChatCommand::SendThread { room, root, message } => {
+                tokio::spawn(async move { rt.send_in(TimelineId::thread(&room, &root), None, message).await });
+            }
+            ChatCommand::Reply { timeline, to, message } => {
+                tokio::spawn(async move { rt.send_in(timeline, Some(to), message).await });
+            }
+            ChatCommand::React { timeline, item, key } => {
+                tokio::spawn(async move { rt.react(timeline, item, key).await });
+            }
             ChatCommand::SendFile { room, file } => {
                 tokio::spawn(async move { rt.send_file(room, file).await });
             }
@@ -480,9 +489,48 @@ impl ChatRt {
     /// The open timeline of a room, built when the window has not asked for it yet (a message of the box comes from the
     /// open room, so it is there).
     async fn room_timeline(self: &Arc<Self>, room: &str) -> Result<Arc<Timeline>, String> {
-        let id = TimelineId::room(room);
+        self.timeline_of(&TimelineId::room(room)).await
+    }
+
+    /// The timeline of a room or of one of its threads, built when the window has not asked for it yet.
+    async fn timeline_of(self: &Arc<Self>, id: &TimelineId) -> Result<Arc<Timeline>, String> {
         self.clone().open(id.clone()).await;
-        lock(&self.timelines).get(&id).map(|o| o.timeline.clone()).ok_or_else(|| "The timeline of this room is not open.".to_string())
+        lock(&self.timelines).get(id).map(|o| o.timeline.clone()).ok_or_else(|| "The timeline of this room is not open.".to_string())
+    }
+
+    /// A reply (CHAT-535) or a message of a thread's box (CHAT-536), after its hold (CHAT-509), is given to the send queue
+    /// through the timeline of the box: the room's or the thread's. When that is not possible the text goes back to the box
+    /// it came from, with its strip; it is never dropped.
+    async fn send_in(self: Arc<Self>, timeline: TimelineId, reply: Option<String>, message: Outgoing) {
+        let sent = async {
+            let room_id = RoomId::parse(&timeline.room).map_err(|_| "This is not the address of a room.".to_string())?;
+            let r = self.client.get_room(&room_id).ok_or_else(|| "This room is not known to the account (any more).".to_string())?;
+            if super::chat_send::encryption_state(&r).await? == crate::chat::Encryption::Unknown {
+                return Err("Whether this room is encrypted cannot be told yet.".to_string());
+            }
+            let tl = self.timeline_of(&timeline).await?;
+            match &reply {
+                Some(to) => super::chat_send::reply(&tl, to, &message).await,
+                None => super::chat_send::send(&tl, &message).await,
+            }
+        }
+        .await;
+        match sent {
+            Ok(()) => self.tell(ChatUpdate::Queued { room: timeline.room }),
+            Err(why) => self.tell(ChatUpdate::NotSentIn { timeline, reply, message, why }),
+        }
+    }
+
+    /// Toggle an own reaction (CHAT-537). A failure is told in words; the SDK has not changed the chip then.
+    async fn react(self: Arc<Self>, timeline: TimelineId, item: String, key: String) {
+        let tl = lock(&self.timelines).get(&timeline).map(|o| o.timeline.clone());
+        let result = match tl {
+            Some(tl) => super::chat_send::react(&tl, &item, &key).await.map(|_| ()),
+            None => Err("The timeline of this message is not open.".to_string()),
+        };
+        if let Err(why) = result {
+            self.tell(ChatUpdate::Error(why));
+        }
     }
 
     /// A message of the box, after its hold (CHAT-509), is given to the room's send queue (CHAT-510). When that is not

@@ -398,7 +398,7 @@ fn chat_529_cancel_before_the_file_left_sends_nothing() {
     h.st.composer.settings.undo_seconds = 30;
     let chat = h.chat.clone().unwrap();
     // a text held behind it keeps the file waiting
-    h.st.hold.push(super::super::composer::hold::Held { chat, message: Outgoing { body: "earlier".into(), html: None }, text: "earlier".into(), edit: None, encrypted: true, due: h.t + 30.0 });
+    h.st.hold.push(super::super::composer::hold::Held { chat, message: Outgoing { body: "earlier".into(), html: None }, text: "earlier".into(), edit: None, reply: None, thread: None, encrypted: true, due: h.t + 30.0 });
     h.settle_box();
     h.click("composer-send");
     dialog_ready(&mut h, "A.txt");

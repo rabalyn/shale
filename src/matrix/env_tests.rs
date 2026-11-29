@@ -511,6 +511,7 @@ impl Watch {
             ChatUpdate::Error(e) => self.errors.push(e),
             ChatUpdate::NotifyModeFailed { room, why } => self.errors.push(format!("{room}: {why}")),
             ChatUpdate::NotSent { room, why, .. } => self.errors.push(format!("{room}: {why}")),
+            ChatUpdate::NotSentIn { timeline, why, .. } => self.errors.push(format!("{}: {why}", timeline.room)),
             ChatUpdate::EditNotSent { room, why, .. } => self.errors.push(format!("{room}: {why}")),
             ChatUpdate::DeleteFailed { room, why, .. } => self.errors.push(format!("{room}: {why}")),
             ChatUpdate::Restarted => self.restarts += 1,
@@ -1550,7 +1551,7 @@ fn matrix_env_send_undo_within_the_window_sends_nothing_and_after_it_bob_gets_th
     let undone = unique("undone before it left");
     let chat = ChatRef { account: duo.alice.id.clone(), room: group.clone() };
     let mut hold = Hold::default();
-    hold.push(Held { chat, message: Outgoing { body: undone.clone(), html: None }, text: undone.clone(), edit: None, encrypted: true, due: 5.0 });
+    hold.push(Held { chat, message: Outgoing { body: undone.clone(), html: None }, text: undone.clone(), edit: None, reply: None, thread: None, encrypted: true, due: 5.0 });
     assert!(hold.due(4.0).is_empty(), "not before its time");
     assert_eq!(hold.undo(0).map(|h| h.text), Some(undone.clone()), "Undo gives the text back");
     duo.listen(8);
@@ -1972,5 +1973,198 @@ fn matrix_env_send_a_file_that_waits_in_the_queue_can_be_cancelled_and_never_arr
     assert!(duo.wa.errors.is_empty(), "{:?}", duo.wa.errors);
     let b = duo.bob.id.clone();
     duo.signed.sign_out(&alice);
+    duo.signed.sign_out(&b);
+}
+
+impl Duo {
+    /// Both open a thread of a room: its timeline is loaded for each.
+    fn open_thread(&mut self, room: &str, root: &str) -> crate::chat::TimelineId {
+        use crate::chat::{ChatCommand, TimelineId};
+        let id = TimelineId::thread(room, root);
+        for account in [self.alice.id.clone(), self.bob.id.clone()] {
+            self.signed.chat(&account, ChatCommand::OpenThread { room: room.to_string(), root: root.to_string() });
+        }
+        self.until("both thread timelines", |a, b| a.timelines.get(&id).is_some_and(|t| t.loaded) && b.timelines.get(&id).is_some_and(|t| t.loaded));
+        id
+    }
+}
+
+/// The event of this text in a list of events (the remote echo: with its event id).
+fn sent_event(events: Vec<crate::chat::EventItem>, body: &str) -> Option<crate::chat::EventItem> {
+    events.into_iter().find(|e| e.send.is_none() && e.event_id.starts_with('$') && matches!(&e.content, crate::chat::Content::Message(m) if m.body == body))
+}
+
+// spec: CHAT-535
+#[test]
+#[ignore = "needs the Matrix test stack on the homelab (src/matrix/env_tests.rs)"]
+fn matrix_env_send_bob_sees_the_reply_with_its_quote_and_the_mention() {
+    use crate::chat::{ChatCommand, Outgoing};
+    let Some(stack) = Stack::up() else { return };
+    let Some(tool) = seed_tool() else { return };
+    let dir = TestDir::new("matrix-env-send-reply");
+    let group = scratch_room(&tool);
+    let mut duo = Duo::up(&stack, &dir);
+    let id = duo.open(&group);
+    let asked = unique("Bob asks a question");
+    let theirs = tool_says(&tool, &["scratch-send", "--room", &group, "--text", &asked], "event");
+    duo.until("Bob's message in Alice's timeline", |a, _| a.events(&id).iter().any(|e| e.event_id == theirs));
+    // Alice answers it (what the window hands over after the hold): the SDK makes the relation and the mention
+    let (answer, html) = (unique("Alice answers with **bold**"), "<p>Alice answers with <strong>bold</strong></p>".to_string());
+    let (queued, mentions) = (duo.wa.queued, duo.wb.rooms.get(&group).map_or(0, |r| r.mentions));
+    duo.signed.chat(&duo.alice.id.clone(), ChatCommand::Reply { timeline: id.clone(), to: theirs.clone(), message: Outgoing { body: answer.clone(), html: Some(html.clone()) } });
+    duo.until("the reply in both timelines", |a, b| sent_event(a.events(&id), &answer).is_some() && sent_event(b.events(&id), &answer).is_some());
+    assert!(duo.wa.queued > queued, "the chat said the reply is in the stored send queue");
+    let read = sent_event(duo.wb.events(&id), &answer).unwrap();
+    assert_eq!(read.sender.user_id, duo.alice.user_id);
+    let quote = read.in_reply_to.clone().expect("Bob reads it as a reply");
+    assert_eq!((quote.event_id.as_str(), quote.preview.as_deref()), (theirs.as_str(), Some(asked.as_str())), "the quote is Bob's own message: {quote:?}");
+    assert!(matches!(&read.content, crate::chat::Content::Message(m) if m.formatted.as_deref() == Some(html.as_str())), "{read:?}");
+    assert_eq!(duo.wb.events(&id).iter().filter(|e| matches!(&e.content, crate::chat::Content::Message(m) if m.body == answer)).count(), 1, "one reply, no second copy");
+    // the reply mentions Bob (`m.mentions`, which the SDK adds): the room counts a mention for him
+    duo.until("the mention in Bob's room list", |_, b| b.rooms.get(&group).is_some_and(|r| r.mentions > mentions));
+    // a reply to a message that is not there is refused in words, and nothing is sent
+    let errors = duo.wa.errors.len();
+    duo.signed.chat(&duo.alice.id.clone(), ChatCommand::Reply { timeline: id.clone(), to: "$not-an-event-of-this-room:example.org".into(), message: Outgoing { body: "lost".into(), html: None } });
+    duo.until("the refusal in words", |a, _| a.errors.len() > errors);
+    assert!(duo.wa.errors.last().unwrap().contains("The reply could not be queued"), "{:?}", duo.wa.errors);
+    let (a, b) = (duo.alice.id.clone(), duo.bob.id.clone());
+    duo.signed.sign_out(&a);
+    duo.signed.sign_out(&b);
+}
+
+// spec: CHAT-536
+#[test]
+#[ignore = "needs the Matrix test stack on the homelab (src/matrix/env_tests.rs)"]
+fn matrix_env_send_a_thread_reply_of_alice_is_a_thread_reply_for_bob_and_counts_under_the_root() {
+    use crate::chat::{ChatCommand, Outgoing};
+    let Some(stack) = Stack::up() else { return };
+    let Some(tool) = seed_tool() else { return };
+    let dir = TestDir::new("matrix-env-send-thread");
+    let group = scratch_room(&tool);
+    let mut duo = Duo::up(&stack, &dir);
+    let id = duo.open(&group);
+    // a message that has no thread: its first reply makes it the root
+    let root_text = unique("a message that gets a thread");
+    duo.alice_sends(&group, &root_text, None);
+    let root = duo.both_have(&id, &root_text);
+    let thread = duo.open_thread(&group, &root);
+    let reply = unique("the first thread reply");
+    duo.signed.chat(&duo.alice.id.clone(), ChatCommand::SendThread { room: group.clone(), root: root.clone(), message: Outgoing { body: reply.clone(), html: None } });
+    duo.until("the reply in both thread timelines", |a, b| sent_event(a.events(&thread), &reply).is_some() && sent_event(b.events(&thread), &reply).is_some());
+    let read = sent_event(duo.wb.events(&thread), &reply).unwrap();
+    assert_eq!((read.thread_root.as_deref(), read.sender.user_id.as_str()), (Some(root.as_str()), duo.alice.user_id.as_str()), "Bob reads a thread reply: {read:?}");
+    // the room says how many replies the root has and what the latest one is, for both
+    duo.until("the count under the root", |a, b| {
+        let counted = |events: Vec<crate::chat::EventItem>| events.iter().any(|e| e.event_id == root && e.thread.as_ref().is_some_and(|t| t.reply_count == 1 && t.latest_preview.contains(&reply)));
+        counted(a.events(&id)) && counted(b.events(&id))
+    });
+    // a second one, from the thread's box too, and a reply inside the thread (`send_reply` on the thread's timeline) is a thread reply as well
+    let answer = unique("an answer inside the thread");
+    duo.signed.chat(&duo.alice.id.clone(), ChatCommand::Reply { timeline: thread.clone(), to: read.event_id.clone(), message: Outgoing { body: answer.clone(), html: None } });
+    duo.until("the answer in Bob's thread", |_, b| sent_event(b.events(&thread), &answer).is_some());
+    let inner = sent_event(duo.wb.events(&thread), &answer).unwrap();
+    assert_eq!(inner.thread_root.as_deref(), Some(root.as_str()));
+    assert_eq!(inner.in_reply_to.as_ref().map(|r| r.event_id.as_str()), Some(read.event_id.as_str()), "a reply with its quote, inside the thread");
+    let (a, b) = (duo.alice.id.clone(), duo.bob.id.clone());
+    duo.signed.sign_out(&a);
+    duo.signed.sign_out(&b);
+}
+
+/// The reactions of a message in a timeline: key and how many.
+fn reactions_of(events: Vec<crate::chat::EventItem>, event: &str) -> Vec<(String, usize, bool)> {
+    events.into_iter().find(|e| e.event_id == event).map(|e| e.reactions.into_iter().map(|r| (r.key, r.senders.len(), r.own)).collect()).unwrap_or_default()
+}
+
+// spec: CHAT-537
+#[test]
+#[ignore = "needs the Matrix test stack on the homelab (src/matrix/env_tests.rs)"]
+fn matrix_env_send_alice_reacts_and_unreacts_and_bob_sees_the_count_change() {
+    use crate::chat::ChatCommand;
+    let Some(stack) = Stack::up() else { return };
+    let Some(tool) = seed_tool() else { return };
+    let dir = TestDir::new("matrix-env-send-react");
+    let group = scratch_room(&tool);
+    let mut duo = Duo::up(&stack, &dir);
+    let id = duo.open(&group);
+    let theirs = tool_says(&tool, &["scratch-send", "--room", &group, "--text", &unique("Bob's words to react to")], "event");
+    duo.until("Bob's message in Alice's timeline", |a, _| a.events(&id).iter().any(|e| e.event_id == theirs));
+    let react = |duo: &mut Duo, key: &str| duo.signed.chat(&duo.alice.id.clone(), ChatCommand::React { timeline: id.clone(), item: theirs.clone(), key: key.into() });
+    // a click adds the reaction: Alice's chip is her own at once (the SDK's local echo), Bob sees one
+    react(&mut duo, "👍");
+    duo.until("the reaction in both timelines", |a, b| reactions_of(a.events(&id), &theirs) == [("👍".to_string(), 1, true)] && reactions_of(b.events(&id), &theirs) == [("👍".to_string(), 1, false)]);
+    // a second key is a second chip; the same click again takes the first back (with the chip's own key string)
+    react(&mut duo, "🎉");
+    duo.until("two chips", |_, b| reactions_of(b.events(&id), &theirs).len() == 2);
+    react(&mut duo, "👍");
+    duo.until("the first reaction taken back, for Bob too", |a, b| reactions_of(a.events(&id), &theirs) == [("🎉".to_string(), 1, true)] && reactions_of(b.events(&id), &theirs) == [("🎉".to_string(), 1, false)]);
+    react(&mut duo, "🎉");
+    duo.until("no reaction left", |a, b| reactions_of(a.events(&id), &theirs).is_empty() && reactions_of(b.events(&id), &theirs).is_empty());
+    // a message that is not there: the failure is told in words
+    let errors = duo.wa.errors.len();
+    duo.signed.chat(&duo.alice.id.clone(), ChatCommand::React { timeline: id.clone(), item: "$not-an-event-of-this-room:example.org".into(), key: "👍".into() });
+    duo.until("the failure in words", |a, _| a.errors.len() > errors);
+    assert!(duo.wa.errors.last().unwrap().contains("The reaction could not be sent"), "{:?}", duo.wa.errors);
+    let (a, b) = (duo.alice.id.clone(), duo.bob.id.clone());
+    duo.signed.sign_out(&a);
+    duo.signed.sign_out(&b);
+}
+
+// spec: CHAT-538, CHAT-405, CHAT-408, CHAT-410
+#[test]
+#[ignore = "needs the Matrix test stack on the homelab (src/matrix/env_tests.rs)"]
+fn matrix_env_send_the_archive_note_has_the_reply_quote_the_thread_marker_the_reaction_count_and_the_edit_in_place() {
+    use crate::chat::{ChatCommand, Outgoing};
+    let Some(stack) = Stack::up() else { return };
+    let Some(tool) = seed_tool() else { return };
+    let dir = TestDir::new("matrix-env-send-archive");
+    let group = scratch_room(&tool);
+    let mut duo = Duo::up(&stack, &dir);
+    let id = duo.open(&group);
+    let mut archive = Archive::new("matrix-env-send-archive-vault", &duo.alice, &[&group]);
+    let asked = unique("Bob asks for the archive");
+    let theirs = tool_says(&tool, &["scratch-send", "--room", &group, "--text", &asked], "event");
+    duo.until("Bob's message in Alice's timeline", |a, _| a.events(&id).iter().any(|e| e.event_id == theirs));
+    // a reply, a thread reply and a reaction of Alice's
+    let (answer, in_thread) = (unique("Alice's reply for the archive"), unique("Alice's thread reply for the archive"));
+    duo.signed.chat(&duo.alice.id.clone(), ChatCommand::Reply { timeline: id.clone(), to: theirs.clone(), message: Outgoing { body: answer.clone(), html: None } });
+    let reply_event = {
+        duo.until("the reply", |a, _| sent_event(a.events(&id), &answer).is_some());
+        sent_event(duo.wa.events(&id), &answer).unwrap().event_id
+    };
+    let thread = duo.open_thread(&group, &theirs);
+    duo.signed.chat(&duo.alice.id.clone(), ChatCommand::SendThread { room: group.clone(), root: theirs.clone(), message: Outgoing { body: in_thread.clone(), html: None } });
+    duo.until("the thread reply", |a, _| sent_event(a.events(&thread), &in_thread).is_some());
+    duo.signed.chat(&duo.alice.id.clone(), ChatCommand::React { timeline: id.clone(), item: theirs.clone(), key: "👍".into() });
+    duo.until("the reaction", |a, _| reactions_of(a.events(&id), &theirs) == [("👍".to_string(), 1, true)]);
+    duo.until("the count under the root", |a, _| a.events(&id).iter().any(|e| e.event_id == theirs && e.thread.as_ref().is_some_and(|t| t.reply_count == 1)));
+    // what the timelines show is written like any message (they came by the sync; a local echo has no event id and is not written)
+    let words = |events: Vec<crate::chat::EventItem>| events.into_iter().filter(|e| e.send.is_none()).collect::<Vec<_>>();
+    let all = |duo: &Duo| {
+        let mut events = words(duo.wa.events(&id));
+        events.extend(words(duo.wa.events(&thread)).into_iter().filter(|e| e.event_id != theirs));
+        events
+    };
+    archive.timeline(&group, "Scratch", &all(&duo));
+    let note = archive.text();
+    assert!(note.contains(&answer) && note.contains(&in_thread) && note.contains(&asked), "{note}");
+    assert!(note.contains("> ↩ **") && note.contains(&asked.chars().take(20).collect::<String>()), "the reply has its quote: {note}");
+    assert!(note.contains("> ↳ in thread"), "the thread reply says it is one: {note}");
+    assert!(note.contains("Reactions: 👍 1"), "the reaction is counted in the block: {note}");
+    assert!(note.contains("Thread: 1 reply"), "the root counts its replies: {note}");
+    // an own reaction taken back rewrites the block in place
+    duo.signed.chat(&duo.alice.id.clone(), ChatCommand::React { timeline: id.clone(), item: theirs.clone(), key: "👍".into() });
+    duo.until("the reaction is gone", |a, _| reactions_of(a.events(&id), &theirs).is_empty());
+    archive.timeline(&group, "Scratch", &all(&duo));
+    let note = archive.text();
+    assert!(!note.contains("Reactions: 👍") && note.matches(&asked).count() >= 1, "{note}");
+    // an edit of the reply is followed in place, whatever the age of the message
+    let corrected = unique("Alice's corrected reply");
+    duo.signed.chat(&duo.alice.id.clone(), ChatCommand::Edit { room: group.clone(), item: reply_event.clone(), message: Outgoing { body: corrected.clone(), html: None } });
+    duo.drive(&mut archive, "the edit in the note", |a, _| a.text().contains(&corrected));
+    let note = archive.text();
+    assert!(!note.contains(&answer) && note.matches(&corrected).count() == 1 && note.contains("*(edited)*"), "{note}");
+    assert!(note.contains("> ↩ **"), "the quote stays when the text changes: {note}");
+    let (a, b) = (duo.alice.id.clone(), duo.bob.id.clone());
+    duo.signed.sign_out(&a);
     duo.signed.sign_out(&b);
 }

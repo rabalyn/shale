@@ -11,7 +11,7 @@
 //! be taken back). Confirming issues [`ChatCommand::Delete`](crate::chat::ChatCommand::Delete) and nothing else: the
 //! purge of the archive runs when **the sync brings the redaction** (CHAT-438), never at the click.
 
-use super::Composer;
+use super::{BoxRef, Composer};
 use crate::chat::state::ChatState;
 use crate::chat::{ChatRef, Content, EventItem, MsgKind};
 use crate::theme;
@@ -36,6 +36,8 @@ pub struct EditOf {
 pub struct Editing {
     pub of: EditOf,
     pub parked: String,
+    /// the strip of a reply that the box had before the edit began (CHAT-535): it comes back with the parked text
+    pub parked_reply: Option<super::reply::ReplyOf>,
 }
 
 /// Whether the menu of this message offers **Edit** (CHAT-533): an own message the server has, with a text. This is what
@@ -60,56 +62,58 @@ pub fn unchanged(original: &str, text: &str) -> bool {
 impl Composer {
     /// Begin to edit a message in a room's box (CHAT-533). What is typed is parked; when the box is in edit mode already,
     /// it is the same parked text that waits. The box gets the keyboard.
-    pub fn begin_edit(&mut self, chat: &ChatRef, of: EditOf) {
+    pub fn begin_edit(&mut self, chat: impl Into<BoxRef>, of: EditOf) {
         let draft = self.draft(chat);
-        let parked = match draft.editing.take() {
-            Some(e) => e.parked,
-            None => std::mem::take(&mut draft.text),
+        let (parked, parked_reply) = match draft.editing.take() {
+            Some(e) => (e.parked, e.parked_reply),
+            None => (std::mem::take(&mut draft.text), draft.reply.take()),
         };
         draft.text = of.original.clone();
-        draft.editing = Some(Editing { of, parked });
+        draft.editing = Some(Editing { of, parked, parked_reply });
         draft.sel = draft.text.len()..draft.text.len();
         draft.focus = true;
     }
 
     /// Leave edit mode without saving: the parked text is back (CHAT-533, Cancel).
-    pub fn cancel_edit(&mut self, chat: &ChatRef) {
-        if let Some(draft) = self.drafts.get_mut(chat) {
+    pub fn cancel_edit(&mut self, chat: impl Into<BoxRef>) {
+        if let Some(draft) = self.drafts.get_mut(&chat.into()) {
             if let Some(e) = draft.editing.take() {
                 draft.text = e.parked;
+                draft.reply = e.parked_reply;
             }
         }
     }
 
     /// What a room's box is editing, when it is in edit mode.
-    pub fn editing(&self, chat: &ChatRef) -> Option<&EditOf> {
-        self.drafts.get(chat).and_then(|d| d.editing.as_ref()).map(|e| &e.of)
+    pub fn editing(&self, chat: impl Into<BoxRef>) -> Option<&EditOf> {
+        self.drafts.get(&chat.into()).and_then(|d| d.editing.as_ref()).map(|e| &e.of)
     }
 
     /// An edit that was undone or could not be handed over goes back to the box, in edit mode, when the box is free (empty
     /// and not editing); otherwise its text goes in front of what is there, as a new message's does.
-    pub fn put_back_edit(&mut self, chat: &ChatRef, of: EditOf, text: &str) {
-        let draft = self.draft(chat);
+    pub fn put_back_edit(&mut self, chat: impl Into<BoxRef>, of: EditOf, text: &str) {
+        let chat = chat.into();
+        let draft = self.draft(&chat);
         if draft.editing.is_none() && draft.text.trim().is_empty() {
             draft.text = text.to_string();
-            draft.editing = Some(Editing { of, parked: String::new() });
+            draft.editing = Some(Editing { of, parked: String::new(), parked_reply: draft.reply.take() });
             draft.sel = text.len()..text.len();
             draft.focus = true;
         } else {
-            self.put_back(chat, text);
+            self.put_back(&chat, text);
         }
     }
 }
 
 /// The strip above the box while it edits (CHAT-533): "Editing your message" with Cancel, and the line that says what an
 /// edit leaves behind. True when Cancel was clicked.
-pub fn strip(ui: &mut Ui, st: &ChatState, chat: &ChatRef, rects: &mut Vec<(String, Rect)>) -> bool {
+pub fn strip(ui: &mut Ui, st: &ChatState, chat: &BoxRef, rects: &mut Vec<(String, Rect)>) -> bool {
     if st.composer.editing(chat).is_none() {
         return false;
     }
     let pal = theme::palette();
     let mut cancel = false;
-    ui.horizontal(|ui| {
+    ui.horizontal_wrapped(|ui| {
         let l = ui.label(RichText::new("✎ Editing your message").strong().color(pal.accent));
         rects.push(("edit-strip".into(), l.rect));
         let c = crate::clickable::pointer(ui.small_button("Cancel"));
