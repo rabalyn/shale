@@ -78,6 +78,8 @@ pub struct PublishState {
     pub last: Option<(String, Result<Summary, String>)>,
     /// The question of SITE-074 that waits for the person's answer.
     pub(crate) takeover: Option<Takeover>,
+    /// What looks like personal data in the notes to publish, while the dialog of SITE-092 asks (the publish waits).
+    pub(crate) personal: Option<Vec<crate::personal_data::Finding>>,
     look: Option<busy::Job<Looked>>,
     /// What the target held when it was looked at: the address and branch asked and the answer.
     pub target: Option<TargetLook>,
@@ -171,6 +173,7 @@ impl ShaleApp {
             return;
         }
         self.publishing.takeover = None;
+        self.publishing.personal = None;
         let (git, libraries, base, device) = (self.sync.git.clone(), self.cfg.media_libraries.clone(), self.publish_base(), crate::gitsync::host_name());
         let (step, facts, home, ctx, job_root) = (self.publishing.step.clone(), self.publishing.facts.clone(), self.sync.setup.home().unwrap_or_default(), self.ctx.clone(), root.clone());
         if let Ok(mut s) = step.lock() {
@@ -188,7 +191,7 @@ impl ShaleApp {
                         c.request_repaint();
                     }
                 };
-                let r = publish::publish(&git, &Request { vault: &job_root, libraries: &libraries, base: &base, device: &device, take_over }, cancel, &say);
+                let r = publish::publish(&git, &Request { vault: &job_root, libraries: &libraries, base: &base, device: &device, take_over, checked: false }, cancel, &say);
                 // a failed sign-in with an SSH key is looked at here, off the frame (SYNC-077)
                 let found = match &r {
                     Err(Failure::Error(e)) => diagnose::gather(&git, &job_root, &home, e),
@@ -287,6 +290,7 @@ impl ShaleApp {
             }
         }
         self.publish_takeover_dialog(ctx);
+        self.publish_personal_dialog(ctx);
     }
 
     fn publish_done(&mut self, root: &std::path::Path, r: Outcome) {
@@ -302,6 +306,7 @@ impl ShaleApp {
                 self.publishing.last = Some((now_hhmm(), Ok(done.summary)));
             }
             Err(Failure::Takeover(t)) => self.publishing.takeover = Some(t),
+            Err(Failure::Personal(found)) => self.publishing.personal = Some(found),
             Err(Failure::Cancelled) => {
                 self.publishing.last = Some((now_hhmm(), Err(Failure::Cancelled.words())));
             }
@@ -340,6 +345,6 @@ impl ShaleApp {
 
     /// The question is on screen: the keyboard belongs to it.
     pub(crate) fn publish_ask_shown(&self) -> bool {
-        self.publishing.takeover.is_some()
+        self.publishing.takeover.is_some() || self.publishing.personal.is_some()
     }
 }

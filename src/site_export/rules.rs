@@ -109,6 +109,9 @@ fn rules_choose(s: &PublishSettings, c: &Candidate) -> bool {
 /// include rule (SITE-055); a private note whose kind is not ticked is chosen by no rule, neither
 /// "all notes" nor a folder nor a tag (SITE-056).
 pub fn chosen(s: &PublishSettings, people_dir: &str, c: &Candidate) -> bool {
+    if s.exclude_notes.iter().any(|n| name_key(n) == name_key(&crate::vault::rel_to_string(c.rel))) {
+        return false;
+    }
     if let Some(own) = publish_property(c.text) {
         return own;
     }
@@ -118,5 +121,5 @@ pub fn chosen(s: &PublishSettings, people_dir: &str, c: &Candidate) -> bool {
 /// Whether the rules would choose the note but its private kind is not ticked, so it is held back
 /// (SITE-058): the notes the Publishing page counts as held back.
 pub fn held_back(s: &PublishSettings, people_dir: &str, c: &Candidate) -> bool {
-    publish_property(c.text).is_none() && rules_choose(s, c) && private_and_not_ticked(s, people_dir, c)
+    s.exclude_notes.iter().all(|n| name_key(n) != name_key(&crate::vault::rel_to_string(c.rel))) && publish_property(c.text).is_none() && rules_choose(s, c) && private_and_not_ticked(s, people_dir, c)
 }

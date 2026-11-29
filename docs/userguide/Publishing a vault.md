@@ -37,6 +37,7 @@ also edit by hand:
 | `include_folders` | the notes in these folders and their subfolders |
 | `include_tags` | the notes with one of these tags, in the text or in the properties; `a` also takes `a/b` |
 | `exclude_folders`, `exclude_tags` | notes that are never published; they win over every include rule |
+| `exclude_notes` | single notes (their path in the vault) that are never published, not even with `publish: true`; the check for personal data adds them when you choose **Exclude this note** |
 | `private_types` | private kinds the rules may choose; without them mail (`email`), `event`, `post`, chat, `person` and `zammad-ticket` notes, and every note in the people folder and in `Zammad-Tickets`, stay out, whatever the rules say |
 | `url`, `branch` | the repository the site is pushed to and its branch (`main` when empty) |
 
@@ -113,6 +114,17 @@ Open **Settings → Publishing**. With the switch off the page shows only the sw
 - **Which notes**: all notes, the notes in folders, the notes with tags, and what is never published (one entry per
   line); the e-mails, events, posts, saved chats and contacts that no rule chooses can be ticked in. The page says how
   many notes the rules choose now and how many private notes they hold back, and **List the notes** shows them, the same list as `--dry-run` below.
+- **Check for personal data**: before a publish pushes anything, Shale looks through the notes it would publish, and
+  the files they bring along, for e-mail addresses, phone numbers, IBANs and card numbers, postal addresses, the
+  front matter of contact notes, and notes and attachments that come from imported mail, events, posts, chats,
+  tickets or the people folder. The scan runs on this computer, offline. When it finds something, a dialog lists the
+  findings per note (what, where, a preview) and asks you to check them: **Open the note** to look at it,
+  **Exclude this note** or **Exclude the folder** to leave it out of publishing for good, or **Publish anyway (I
+  checked)**. Shale remembers that decision for each finding until the note changes, so the next publish does not
+  ask again. Notes that no rule chooses are not scanned; the address book and the folders of imported mail, tickets
+  and chats are left out of publishing by default (a private note needs `publish: true` or a ticked kind, above).
+
+  ![The check before publishing](z_media/screenshots/publish-personal-data.png)
 - **Where to publish**: the address of a repository of its own, and its branch. Use a repository that is only for
   the site, never the one this vault syncs with: Shale refuses that address, because a publish replaces everything on
   the branch. A password in the address is refused too; sign in as for git sync ([[Turn on sync]]): a **token** for an
@@ -157,13 +169,13 @@ id>/publish`), never in the vault; the vault gets one small file, `.shale/histor
 ```
 shale export site <output folder> --vault <vault folder>
 shale export site --dry-run <output folder> --vault <vault folder>
-shale publish site --vault <vault folder> [--take-over]
+shale publish site --vault <vault folder> [--take-over] [--personal-data-checked]
 ```
 
 Without `--vault` the vault is the folder you are in ([[Command line]]). The first writes the site; the second only lists every note and media file it would write. The last line says how
 many notes, media files and links were written and how many links became plain text; a problem goes to the error
 output with a warning or a reason and the exit code 1. The third form publishes the vault, with the settings of
-the vault (switch, rules, address and branch) and the sign-in of this computer; it names one vault, never all of them. The folder is written next to the output folder first and
+the vault (switch, rules, address and branch) and the sign-in of this computer; it names one vault, never all of them. When the notes hold what looks like personal data and you did not allow it in the window, it stops, prints the findings (note, kind, line, preview) and publishes nothing; check them, then run it again with `--personal-data-checked`, or exclude the notes. The folder is written next to the output folder first and
 moved into place when it is whole, and later runs replace only the files an earlier run wrote (they are listed in
 `.shale-export.json`), so a file of your own in that folder stays.
 

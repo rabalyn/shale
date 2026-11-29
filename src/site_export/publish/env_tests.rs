@@ -20,7 +20,7 @@ pub(super) fn vault(tag: &str, url: &str, files: &[(&str, &str)]) -> Fixture {
 }
 
 pub(super) fn go(git: &Git, f: &Fixture, base: &Path, take_over: bool) -> Result<Published, Failure> {
-    publish(git, &Request { vault: &f.dir, libraries: &[], base, device: "test device", take_over }, &Cancel::default(), &|_| {})
+    publish(git, &Request { vault: &f.dir, libraries: &[], base, device: "test device", take_over, checked: false }, &Cancel::default(), &|_| {})
 }
 
 pub(super) fn with_lfs(st: &Stack) -> Git {

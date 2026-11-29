@@ -124,7 +124,10 @@ pub const COMMANDS: &[Command] = &[
         words: &["publish", "site"],
         help: "publish the site of the vault to its publish remote",
         args: &[],
-        options: &[Opt { long: "take-over", short: None, value: None, help: "take over a target that another vault published to", required: false }],
+        options: &[
+            Opt { long: "take-over", short: None, value: None, help: "take over a target that another vault published to", required: false },
+            Opt { long: "personal-data-checked", short: None, value: None, help: "publish although the notes hold what looks like personal data; you have checked it", required: false },
+        ],
         dry_run: false,
         placement: Placement::App,
         tool: Tool::Confirm,

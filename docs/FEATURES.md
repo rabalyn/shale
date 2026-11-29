@@ -1884,6 +1884,14 @@ TU Darmstadt (`matrix.tu-darmstadt.de`, login through `login.tu-darmstadt.de`): 
   is the web server's.
 
   ![Settings → Publishing](userguide/z_media/screenshots/settings-publishing.png)
+- **Personal-data check before publishing** (#835, SITE-090 to SITE-095, ZAM-083): before a publish pushes anything, the notes the rules choose and
+  the vault files the site copies are scanned on this computer, offline, for e-mail addresses, phone numbers, IBANs and card numbers, postal
+  addresses, the front matter of contact notes and notes and attachments that come from imported mail, events, posts, chats, tickets and the
+  people folder. A dialog lists the findings per note and offers **Open the note**, **Exclude this note** or **Exclude the folder**, and
+  **Publish anyway (I checked)**, which is remembered per finding until the note changes. `shale publish site` stops and prints the list unless
+  `--personal-data-checked` is given. The scan is one function (`personal_data::scan_files`) that git sync reuses.
+
+  ![The check before publishing](userguide/z_media/screenshots/publish-personal-data.png)
 - **Opt-in and private by default** (SITE-001 to SITE-010, SITE-051 to SITE-057): a vault publishes no note (only a generated hello-world page, with nothing of the vault, to show that publishing works) until
   `publish.enabled` is on in its `.shale/settings.json`. The rules choose notes by folder, by tag (a nested tag
   matches its parent) or all notes; an exclude rule wins; a private note (mail, events, posts, chats, people, tickets) is chosen by no rule, "all notes", a folder and a tag alike (SITE-056, ZAM-080), unless

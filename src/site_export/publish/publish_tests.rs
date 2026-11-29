@@ -65,7 +65,7 @@ impl Stack {
     }
 
     fn request<'a>(&'a self, device: &'a str, take_over: bool) -> Request<'a> {
-        Request { vault: &self.f.dir, libraries: &[], base: &self.base, device, take_over }
+        Request { vault: &self.f.dir, libraries: &[], base: &self.base, device, take_over, checked: false }
     }
 
     fn publish_as(&self, device: &str, take_over: bool) -> Result<Published, Failure> {
@@ -415,7 +415,7 @@ fn site_066_the_command_publishes_prints_the_summary_and_stops_at_a_target_of_an
     let st = Stack::new("cli", false, &[("A.md", "a note ![[@Gone/x.png]]\n")]).unwrap();
     let go = |st: &Stack, take_over: bool| {
         let (mut out, mut err) = (Vec::new(), Vec::new());
-        let r = run_publish(&PublishArgs { vault: st.f.dir.clone(), take_over }, &st.git, &[], &st.base, &mut out, &mut err);
+        let r = run_publish(&PublishArgs { vault: st.f.dir.clone(), take_over, personal_data_checked: false }, &st.git, &[], &st.base, &mut out, &mut err);
         (r, String::from_utf8(out).unwrap(), String::from_utf8(err).unwrap())
     };
     let (r, out, err) = go(&st, false);
@@ -437,7 +437,7 @@ fn site_066_the_command_publishes_prints_the_summary_and_stops_at_a_target_of_an
     assert_ne!(st.remote_tip(), tip);
     // a folder that is no vault: the reason, and nothing is pushed
     let (mut o, mut e) = (Vec::new(), Vec::new());
-    let args = PublishArgs { vault: st.f.root.join("nothing"), take_over: false };
+    let args = PublishArgs { vault: st.f.root.join("nothing"), take_over: false, personal_data_checked: false };
     assert!(run_publish(&args, &st.git, &[], &st.base, &mut o, &mut e).unwrap_err().contains("is not a folder"));
 }
 
@@ -503,7 +503,7 @@ fn site_078_the_command_says_why_on_stderr_and_exits_with_1() {
     let tip = st.remote_tip();
     let _held = crate::fsutil::try_lock_file(&st.base.join(st.id()).join("publish.lock")).unwrap().unwrap();
     let (mut out, mut err) = (Vec::new(), Vec::new());
-    let r = run_publish(&PublishArgs { vault: st.f.dir.clone(), take_over: false }, &st.git, &[], &st.base, &mut out, &mut err);
+    let r = run_publish(&PublishArgs { vault: st.f.dir.clone(), take_over: false, personal_data_checked: false }, &st.git, &[], &st.base, &mut out, &mut err);
     let why = r.unwrap_err();
     assert!(why.contains("Another publish of this vault is running") && out.is_empty() && err.is_empty(), "{why}");
     assert_eq!(st.remote_tip(), tip);
@@ -515,4 +515,76 @@ fn site_078_the_command_says_why_on_stderr_and_exits_with_1() {
     let (code, _, err) = crate::actions::test_support::cli(&["publish", "site", "--vault", missing.to_str().unwrap()], world);
     assert_eq!(code, 1);
     assert!(err.starts_with("shale: ") && err.contains("is not a folder"), "{err}");
+}
+
+fn personal(r: Result<Published, Failure>) -> Vec<crate::personal_data::Finding> {
+    match r {
+        Err(Failure::Personal(found)) => found,
+        other => panic!("expected the personal-data stop, got {other:?}"),
+    }
+}
+
+fn no_branch(st: &Stack) -> bool {
+    st.remote(&["for-each-ref", "refs/heads"]).trim().is_empty()
+}
+
+// spec: SITE-090, SITE-092
+#[test]
+fn site_092_a_note_with_personal_data_stops_the_publish_before_anything_is_pushed_unless_it_was_checked() {
+    use crate::personal_data::Kind;
+    let st = Stack::new("personal", false, &[("Plan.md", "Call Ada Example on +49 30 1234567 or write to ada@example.org.\n"), ("Clean.md", "Nothing personal here.\n")]).unwrap();
+    let found = personal(st.publish());
+    assert_eq!(found.iter().map(|f| (f.path.as_str(), f.kind)).collect::<Vec<_>>(), [("Plan.md", Kind::Email), ("Plan.md", Kind::Phone)]);
+    assert!(no_branch(&st), "nothing was pushed");
+    // checked by the person: the publish goes on
+    let request = Request { checked: true, ..st.request("laptop", false) };
+    publish(&st.git, &request, &Cancel::default(), &|_| {}).unwrap();
+    assert!(st.remote_files().contains(&"content/plan.md".to_string()));
+}
+
+// spec: SITE-091, SITE-090
+#[test]
+fn site_091_a_folder_or_note_left_out_of_publishing_is_not_scanned_and_a_note_can_be_left_out_by_its_path() {
+    let st = Stack::new("personal-out", false, &[("Secret/Contacts.md", "ada@example.org\n"), ("Own.md", "---\npublish: true\n---\nbob@example.org\n"), ("Clean.md", "fine\n")]).unwrap();
+    st.rules(&format!("\"all_notes\": true, \"exclude_folders\": [\"Secret\"], \"exclude_notes\": [\"own.md\"], \"url\": {}, \"branch\": \"{BRANCH}\"", serde_json::to_string(&st.url()).unwrap()));
+    // neither the folder nor the note (which says publish: true) is chosen, so nothing of them is scanned
+    st.publish().unwrap();
+    assert_eq!(st.remote_files().into_iter().filter(|f| f.starts_with("content/") && f.ends_with(".md") && !f.ends_with("_index.md")).collect::<Vec<_>>(), ["content/clean.md"]);
+}
+
+// spec: SITE-093
+#[test]
+fn site_093_publish_anyway_is_remembered_until_the_note_changes_and_the_other_findings_are_asked_again() {
+    let st = Stack::new("personal-memory", false, &[("Plan.md", "Write to ada@example.org\n")]).unwrap();
+    let found = personal(st.publish());
+    // "publish anyway (I checked)" as the dialog does it
+    let mut memory = crate::personal_data::Memory::load(&st.f.dir);
+    memory.allow(crate::site_export::personal::SCOPE, &found);
+    memory.save(&st.f.dir).unwrap();
+    st.publish().unwrap();
+    // nothing changed: publishing again does not ask again
+    st.publish().unwrap();
+    // the note changed: asked again, with the finding that is still there
+    st.f.file("Plan.md", "Write to ada@example.org\nand to bob@example.org\n");
+    let again = personal(st.publish());
+    assert_eq!(again.len(), 2);
+}
+
+// spec: SITE-094
+#[test]
+fn site_094_the_command_refuses_and_lists_the_findings_unless_the_flag_says_they_were_checked() {
+    use crate::site_export::cli::{publish as run_publish, PublishArgs};
+    let st = Stack::new("personal-cli", false, &[("Plan.md", "line one\nWrite to ada@example.org\n")]).unwrap();
+    let go = |checked: bool| {
+        let (mut out, mut err) = (Vec::new(), Vec::new());
+        let r = run_publish(&PublishArgs { vault: st.f.dir.clone(), take_over: false, personal_data_checked: checked }, &st.git, &[], &st.base, &mut out, &mut err);
+        (r, String::from_utf8(out).unwrap())
+    };
+    let (r, out) = go(false);
+    let message = r.unwrap_err();
+    assert!(message.contains("Plan.md: e-mail address, line 2: Write to ada@example.org") && message.contains("--personal-data-checked"), "{message}");
+    assert!(out.is_empty() && no_branch(&st), "nothing was published");
+    let (r, out) = go(true);
+    r.unwrap();
+    assert!(out.starts_with("Published 1 note"), "{out}");
 }

@@ -150,7 +150,7 @@ fn site_056_all_notes_leaves_out_the_private_types_unless_they_are_ticked() {
     assert_eq!(n, ["Adressbuch/Ada.md", "Mail.md", "Note.md", "Person.md"], "ticked types come in, the others stay out");
 }
 
-// spec: SITE-056, ZAM-080
+// spec: SITE-056, ZAM-080, SITE-095
 #[test]
 fn site_056_a_folder_or_tag_rule_never_chooses_a_private_note_only_publish_true_or_the_tick_does() {
     let files = [

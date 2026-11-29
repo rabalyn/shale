@@ -207,6 +207,60 @@ fn site_065_the_button_publishes_in_the_background_and_the_page_says_what_was_pu
     assert_eq!(git_ok(&hermetic(false), &t.remote, &["rev-list", "--count", "site"]), "1", "still one snapshot");
 }
 
+// spec: SITE-092, SITE-093
+#[test]
+fn site_092_the_dialog_lists_the_findings_and_publish_anyway_publishes_and_is_not_asked_again() {
+    let mut t = T::new("personal", ON, &[("Plan.md", "Mail Ada at ada@example.org\n"), ("Clean.md", "fine\n")]);
+    t.click("Publish");
+    t.wait();
+    assert!(t.shows("Check for personal data before publishing") && t.shows("Plan.md") && t.shows("e-mail address (line 1)") && t.shows("Mail Ada at ada@example.org"), "{:?}", t.hl.text);
+    assert!(t.shows("Open the note") && t.shows("Exclude this note") && !t.shows("Exclude the folder"), "a note in the top folder has no folder to exclude");
+    assert!(!t.shows("Clean.md"));
+    assert_eq!(git_ok(&hermetic(false), &t.remote, &["for-each-ref", "refs/heads"]), "", "nothing was pushed");
+    t.click("Publish anyway (I checked)");
+    t.wait();
+    assert!(t.app.publishing.personal.is_none() && t.shows("Published at "), "{:?}", t.hl.text);
+    assert_eq!(git_ok(&hermetic(false), &t.remote, &["rev-list", "--count", "site"]), "1");
+    // the decision is remembered: the next publish does not ask
+    t.click("Publish");
+    t.wait();
+    assert!(t.app.publishing.personal.is_none() && !t.shows("Check for personal data"));
+    // until the note changes
+    t.f.file("Plan.md", "Mail Ada at ada@example.org\nor Bob at bob@example.org\n");
+    t.click("Publish");
+    t.wait();
+    assert!(t.shows("Check for personal data before publishing") && t.shows("or Bob at bob@example.org"));
+}
+
+// spec: SITE-092, SITE-091
+#[test]
+fn site_092_the_dialog_excludes_a_note_or_a_folder_and_opens_a_note() {
+    let mut t = T::new("personal-exclude", ON, &[("Mail/Hi.md", "ada@example.org\n"), ("Mail/Two.md", "bob@example.org\n"), ("Top.md", "carl@example.org\n")]);
+    t.click("Publish");
+    t.wait();
+    assert!(t.shows("Exclude the folder Mail"));
+    t.click("Exclude the folder Mail");
+    assert_eq!(t.app.vdata.settings.publish.exclude_folders, ["Mail"]);
+    assert!(t.app.publishing.lists.exclude_folders.contains("Mail"), "the page's list shows it");
+    assert!(t.shows("Top.md") && !t.shows("Mail/Hi.md"), "the findings of the folder left the list");
+    t.click("Exclude this note");
+    assert_eq!(t.app.vdata.settings.publish.exclude_notes, ["Top.md"]);
+    assert!(t.app.publishing.personal.is_none(), "nothing is left to check");
+    assert!(t.app.toasts.iter().any(|(m, _)| m.contains("Publish again")));
+    // all that is left is chosen and clean: the next publish goes through
+    t.click("Publish");
+    t.wait();
+    assert!(t.app.publishing.personal.is_none() && t.shows("Published at "), "{:?}", t.hl.text);
+    // and a note is opened from the dialog
+    t.f.file("Top.md", "carl@example.org\n");
+    t.app.vdata.settings.publish.exclude_notes.clear();
+    t.click("Publish");
+    t.wait();
+    t.click("Open the note");
+    assert!(t.app.publishing.personal.is_none());
+    assert_eq!(t.app.current_path().as_deref(), Some(std::path::Path::new("Top.md")));
+}
+
 // spec: SITE-065
 #[test]
 fn site_065_cancel_stops_the_publish_and_leaves_the_target_as_it_was() {
@@ -240,7 +294,7 @@ fn site_074_a_target_of_another_vault_asks_first_and_is_replaced_only_when_the_p
     let other = Fixture::with("takeover-other", "\"all_notes\": true, \"url\": \"x\"", &[("Z.md", "from the other vault\n")]);
     other.file(".shale/settings.json", &format!("{{\"version\": 1, \"publish\": {{\"enabled\": true, \"all_notes\": true, \"url\": {}, \"branch\": \"site\"}}}}", serde_json::to_string(&t.remote.to_string_lossy()).unwrap()));
     other.file(".shale/history-id", &format!("{}\n", "9a".repeat(16)));
-    let theirs = publish::publish(&hermetic(false), &Request { vault: &other.dir, libraries: &[], base: &other.root.join("data"), device: "their pc", take_over: false }, &Cancel::default(), &|_| {}).unwrap();
+    let theirs = publish::publish(&hermetic(false), &Request { vault: &other.dir, libraries: &[], base: &other.root.join("data"), device: "their pc", take_over: false, checked: false }, &Cancel::default(), &|_| {}).unwrap();
     // who is there is read from the server
     t.click("Check the target");
     t.wait();
