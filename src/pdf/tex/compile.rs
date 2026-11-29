@@ -424,16 +424,19 @@ fn compile_in(engine: &Engine, work: &WorkDir, main_tex: &str, opts: &Options) -
     // set when the system could not confine a program (the export then says so, SEC-037)
     let unconfined = std::cell::Cell::new(false);
     let base = |program: &str| {
-        let mut c = engine.command(program);
+        let mut c = match &prepared.policy {
+            Some(policy) => {
+                if !crate::sandbox::support().files {
+                    unconfined.set(true);
+                }
+                engine.confined_command(program, policy)
+            }
+            None => engine.command(program),
+        };
         c.current_dir(work.path()).env("TEXINPUTS", &inputs).env("BIBINPUTS", &inputs);
         // a document writes only into its own folder (and not into a parent or a dot file)
         c.env("openout_any", "p");
         c.envs(prepared.env.iter().map(|(k, v)| (k, v)));
-        if let Some(policy) = &prepared.policy {
-            if !crate::sandbox::confine(&mut c, policy) {
-                unconfined.set(true);
-            }
-        }
         c
     };
     for bib in &opts.bib_files {

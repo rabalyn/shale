@@ -48,7 +48,7 @@ impl Out {
 impl Git {
     /// `git -C <dir> args…` with stdin closed, no prompts and no inherited repository variables.
     pub(crate) fn command(&self, dir: &Path, args: &[&OsStr]) -> Command {
-        let mut c = crate::program::command(&self.program);
+        let mut c = crate::program::unconfined(&self.program, crate::program::Why::NotYetConfined);
         if refuses(dir, args) {
             // SEC-029: nothing runs in a repository that is not trusted; git is pointed at a
             // folder that is none, and fails
@@ -104,7 +104,7 @@ impl Git {
 
     /// The installed git's version line, or None without git (SYNC-003).
     pub fn version(&self) -> Option<String> {
-        let mut c = crate::program::command(&self.program);
+        let mut c = crate::program::unconfined(&self.program, crate::program::Why::NotYetConfined);
         c.arg("--version");
         let o = self.finish_command(c).output().ok()?;
         o.status.success().then(|| String::from_utf8_lossy(&o.stdout).trim().to_string())

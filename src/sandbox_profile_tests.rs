@@ -1,6 +1,7 @@
 //! The profile of the macOS sandbox (SEC-037): pure text built from a policy, tested on every system (only macOS runs it).
 
-use crate::sandbox::{sbpl, Policy};
+use crate::sandbox::notice::Notice;
+use crate::sandbox::{sbpl, Policy, Support};
 use std::path::Path;
 
 // spec: SEC-037
@@ -20,6 +21,41 @@ fn sec_037_the_macos_profile_denies_by_default_and_allows_reading_the_given_fold
     assert!(sbpl::profile(&Policy { network: true, ..policy.clone() }).unwrap().contains("(allow network*)"), "a policy with the network allows it");
     // nothing is writable when no folder is given
     assert!(!sbpl::profile(&Policy::default()).unwrap().contains("file-write"));
+}
+
+// spec: SEC-060
+#[test]
+fn sec_060_the_macos_profile_allows_outgoing_connections_to_the_named_ports_only() {
+    let with = |ports: Vec<u16>, network: bool| sbpl::profile(&Policy { network, ports, ..Policy::default() }).unwrap();
+    let text = with(vec![443, 8080], true);
+    assert!(text.contains("(allow network-outbound (remote tcp \"*:443\"))\n") && text.contains("(allow network-outbound (remote tcp \"*:8080\"))\n"), "{text}");
+    assert!(!text.contains("(allow network*)"), "no blanket network rule when ports are named: {text}");
+    assert!(with(vec![], true).contains("(allow network*)"), "no ports: every connection");
+    assert!(!with(vec![443], false).contains("network"), "ports without the network allow nothing");
+}
+
+// spec: SEC-061
+#[test]
+fn sec_061_what_the_system_can_do_is_said_in_one_line() {
+    let all = Support { files: true, network: true, how: "Landlock ABI 7, network namespace".into(), missing: None };
+    assert_eq!(all.describe(), "confined (Landlock ABI 7, network namespace)");
+    let part = Support { files: true, network: false, how: "Landlock ABI 3".into(), missing: Some("the network is not stopped".into()) };
+    assert_eq!(part.describe(), "partly confined (Landlock ABI 3; the network is not stopped)");
+    let none = Support { files: false, network: false, how: "none".into(), missing: Some("this kernel has no Landlock".into()) };
+    assert_eq!(none.describe(), "not confined (this kernel has no Landlock)");
+}
+
+// spec: SEC-061
+#[test]
+fn sec_061_the_first_unconfined_start_of_a_session_raises_one_notice_that_names_the_program() {
+    let n = Notice::new();
+    assert_eq!(n.take(), None, "nothing to say before a start");
+    n.unconfined_start(std::ffi::OsStr::new("/usr/bin/lualatex"), "not confined (this kernel has no Landlock)");
+    let text = n.take().expect("a notice");
+    assert!(text.contains("lualatex") && !text.contains("/usr/bin") && text.contains("this kernel has no Landlock"), "{text}");
+    assert_eq!(n.take(), None, "it is shown once");
+    n.unconfined_start(std::ffi::OsStr::new("biber"), "again");
+    assert_eq!(n.take(), None, "a second unconfined start says nothing more in the same session");
 }
 
 // spec: SEC-037

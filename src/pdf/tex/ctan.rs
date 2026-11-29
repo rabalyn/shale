@@ -16,7 +16,7 @@ use std::time::Duration;
 /// An error when the address cannot be reached at all (no mirror can help then).
 fn redirect_target(handle: &Handle, url: &str) -> Result<Option<String>, String> {
     let protos = if url.starts_with("http://") { "=http,https" } else { "=https" };
-    let mut c = crate::program::command("curl");
+    let mut c = crate::program::unconfined("curl", crate::program::Why::NotYetConfined);
     c.args(["-q", "-sS", "--proto", protos, "--proto-redir", protos, "--connect-timeout", "20", "--max-time", "60", "-o"]).arg(null_device()).args(["-w", "%{http_code} %{redirect_url}\n"]).arg(url);
     let run = proc::run(c, Duration::from_secs(120), Some(&handle.cancel), |_| {}).map_err(|e| format!("could not run curl ({e}) — is curl installed?"))?;
     match run.ending {

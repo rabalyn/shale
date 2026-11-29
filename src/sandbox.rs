@@ -1,18 +1,23 @@
-//! Running a program with the files and the network it needs and nothing more (SEC-037). Meant for every external
-//! program Shale starts on outside data (the caller computes the [`Policy`]; nothing here knows TeX). The TeX programs
-//! (`lualatex`, `biber`) run what a note or a template carries (Lua in a `.bib`, in a template), so they are
-//! started in a sandbox that the kernel keeps: on Linux **Landlock** (kernel 5.13 or newer, `landlock_*`
-//! system calls; the network rule needs 6.7): the program reads only the folders it is given (the system's,
-//! the TeX installation, the template folders) and writes only in its work folder, and it cannot open a TCP
-//! connection; it also gets a network namespace of its own where the system allows one, which closes what
-//! Landlock leaves open (UDP, abstract sockets). On macOS the program runs under `sandbox-exec` with a profile
-//! built from the same policy. Where the system cannot confine (a kernel without Landlock, no `sandbox-exec`,
-//! Windows), [`confine`] says so and the program runs as before; the caller tells the user (SEC-037).
+//! Running a program with the files and the network it needs and nothing more (SEC-037, SEC-060). Every external
+//! program Shale starts on outside data is started through [`crate::program::confined`] with a [`Policy`] (the
+//! caller computes it; nothing here knows TeX). The TeX programs (`lualatex`, `biber`) run what a note or a template
+//! carries (Lua in a `.bib`, in a template), so they are started in a sandbox that the kernel keeps: on Linux
+//! **Landlock** (kernel 5.13 or newer, `landlock_*` system calls; the network rule needs 6.7, a port rule too, the
+//! scope of abstract sockets and signals 6.12): the program reads only the folders it is given (the system's, the TeX
+//! installation, the template folders) and writes only in its work folder, and it cannot open a TCP connection (or
+//! only to the ports of the policy); it also gets a network namespace of its own where the system allows one, which
+//! closes what Landlock leaves open (UDP). On macOS the program runs under `sandbox-exec` with a profile built from
+//! the same policy. Where the system cannot confine (a kernel without Landlock, no `sandbox-exec`, Windows),
+//! [`support`] says so and the program runs as before; the person is told (SEC-037, SEC-061).
 
+use std::ffi::{OsStr, OsString};
 use std::path::PathBuf;
 use std::process::Command;
 
-/// What a confined program may do: where it may read and run programs, and where it may write.
+pub mod notice;
+
+/// What a confined program may do: where it may read and run programs, where it may write, whether and where it may
+/// use the network, how much it may use up, and what it inherits from Shale's environment.
 #[derive(Clone, Debug, Default)]
 pub struct Policy {
     /// folders (or files) it may read and run programs from; one that is not there is left out
@@ -21,18 +26,125 @@ pub struct Policy {
     pub write: Vec<PathBuf>,
     /// whether it may use the network; off (denied) by default
     pub network: bool,
+    /// when the network is allowed: the TCP ports it may connect to (Landlock version 4 or newer, the macOS profile);
+    /// empty means any port
+    pub ports: Vec<u16>,
+    /// how much of the computer it may use up (Unix; no limit by default)
+    pub budget: Budget,
+    /// which of Shale's environment variables it gets
+    pub env: Env,
 }
 
-/// Make `cmd` start inside the sandbox of `policy`. The rules are set up here, in the program that starts it, and
-/// kept by the kernel from the program's first instruction on; the program cannot take them off again. Whether it
-/// was done: `false` where this system cannot confine a program (the program then runs as it is).
-pub fn confine(cmd: &mut Command, policy: &Policy) -> bool {
-    imp::confine(cmd, policy)
+/// The limits of one run, set with `setrlimit` before the program starts (Unix). `None` leaves a limit as it is.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Budget {
+    /// CPU seconds (`RLIMIT_CPU`); the program is killed when it uses more
+    pub cpu_secs: Option<u64>,
+    /// the biggest file it may write, in bytes (`RLIMIT_FSIZE`)
+    pub file_size: Option<u64>,
+    /// the memory it may map, in bytes (`RLIMIT_AS`; macOS does not enforce it)
+    pub address_space: Option<u64>,
+}
+
+/// The environment a program starts with.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub enum Env {
+    /// all of Shale's variables (what `Command` does)
+    #[default]
+    Inherit,
+    /// none, but the named ones, copied from Shale's environment when it has them
+    Clean(Vec<OsString>),
+}
+
+/// What this system can do for a [`Policy`] (SEC-061): shown to the person, with the reason when it cannot.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Support {
+    /// folders and files can be kept: a program reads and writes only what its policy names
+    pub files: bool,
+    /// the network can be refused
+    pub network: bool,
+    /// what does it, in a few words ("Landlock ABI 7, network namespace")
+    pub how: String,
+    /// what is lacking when it is not all there
+    pub missing: Option<String>,
+}
+
+impl Support {
+    /// One line for Settings → Help and the notice: "confined (…)", "partly confined (…)" or "not confined (…)".
+    pub fn describe(&self) -> String {
+        match (self.files, self.network, self.missing.as_deref()) {
+            (true, true, None) => format!("confined ({})", self.how),
+            (false, false, why) => format!("not confined ({})", why.unwrap_or("no reason given")),
+            (_, _, why) => format!("partly confined ({}; {})", self.how, why.unwrap_or("no reason given")),
+        }
+    }
+}
+
+/// What this system can do (SEC-061). Looked at once per run of Shale.
+pub fn support() -> Support {
+    static SUPPORT: std::sync::OnceLock<Support> = std::sync::OnceLock::new();
+    SUPPORT.get_or_init(imp::support).clone()
+}
+
+/// How a program is started: the program and its first arguments (on macOS `sandbox-exec -p <profile> <program>`,
+/// elsewhere the program as it is), and whether that already is the confinement.
+pub struct Launch {
+    pub program: OsString,
+    pub args: Vec<OsString>,
+    pub wrapped: bool,
+}
+
+/// How `program` is started under `policy`. [`crate::program::confined`] makes the command from it.
+pub fn launch(program: &OsStr, policy: &Policy) -> Launch {
+    imp::launch(program, policy)
+}
+
+/// Set up `cmd` (made from [`launch`]) for `policy`: the rules the kernel keeps from the program's first instruction
+/// on (the program cannot take them off again), the limits of the budget and the environment. Returns whether the
+/// program is confined to its files: `false` where this system cannot (the program then runs as it is, and
+/// [`crate::program::confined`] raises the notice of SEC-061).
+pub fn arm(cmd: &mut Command, policy: &Policy, wrapped: bool) -> bool {
+    if let Env::Clean(keep) = &policy.env {
+        cmd.env_clear();
+        for name in keep {
+            if let Some(value) = std::env::var_os(name) {
+                cmd.env(name, value);
+            }
+        }
+    }
+    #[cfg(unix)]
+    limit(cmd, &policy.budget);
+    imp::arm(cmd, policy, wrapped)
+}
+
+/// The limits of `budget`, set between the fork and the exec (system calls only; the values are made before).
+#[cfg(unix)]
+fn limit(cmd: &mut Command, budget: &Budget) {
+    use std::os::unix::process::CommandExt;
+    let all = [(libc::RLIMIT_CPU as libc::c_int, budget.cpu_secs), (libc::RLIMIT_FSIZE as libc::c_int, budget.file_size), (libc::RLIMIT_AS as libc::c_int, budget.address_space)];
+    let limits: Vec<(libc::c_int, u64)> = all.into_iter().filter_map(|(r, v)| v.map(|v| (r, v))).collect();
+    if limits.is_empty() {
+        return;
+    }
+    // SAFETY: only `setrlimit` runs between the fork and the exec (no allocation, no lock); `limits` is moved into the closure
+    unsafe {
+        cmd.pre_exec(move || {
+            for &(resource, value) in &limits {
+                let rl = libc::rlimit { rlim_cur: value as libc::rlim_t, rlim_max: value as libc::rlim_t };
+                // macOS has no working `RLIMIT_AS`: the limit that cannot be set is left
+                if libc::setrlimit(resource as _, &rl) != 0 && !(cfg!(target_os = "macos") && resource == libc::RLIMIT_AS as libc::c_int) {
+                    return Err(std::io::Error::last_os_error());
+                }
+            }
+            Ok(())
+        });
+    }
 }
 
 #[cfg(target_os = "linux")]
 mod imp {
-    use super::Policy;
+    use super::{Launch, Policy, Support};
+    use std::ffi::OsStr;
     use std::os::fd::{AsRawFd, FromRawFd, OwnedFd, RawFd};
     use std::os::unix::ffi::OsStrExt;
     use std::os::unix::process::CommandExt;
@@ -44,6 +156,7 @@ mod imp {
     const SYS_RESTRICT_SELF: libc::c_long = 446;
     const CREATE_RULESET_VERSION: u32 = 1;
     const RULE_PATH_BENEATH: u32 = 1;
+    const RULE_NET_PORT: u32 = 2;
 
     const EXECUTE: u64 = 1 << 0;
     const WRITE_FILE: u64 = 1 << 1;
@@ -55,17 +168,27 @@ mod imp {
     const TRUNCATE: u64 = 1 << 14;
     const CONNECT_TCP: u64 = 1 << 1;
     const BIND_TCP: u64 = 1 << 0;
+    /// no connection to an abstract unix socket of a process outside the sandbox, no signal to one (version 6)
+    const SCOPE_ABSTRACT_UNIX_SOCKET: u64 = 1 << 0;
+    const SCOPE_SIGNAL: u64 = 1 << 1;
 
     #[repr(C)]
     struct RulesetAttr {
         handled_access_fs: u64,
         handled_access_net: u64,
+        scoped: u64,
     }
 
     #[repr(C, packed)]
     struct PathBeneath {
         allowed_access: u64,
         parent_fd: i32,
+    }
+
+    #[repr(C)]
+    struct NetPort {
+        allowed_access: u64,
+        port: u64,
     }
 
     /// The version of Landlock the kernel has, 0 when it has none (the system call is not there, or the module is off).
@@ -107,6 +230,12 @@ mod imp {
         unsafe { libc::syscall(SYS_ADD_RULE, ruleset, RULE_PATH_BENEATH, &rule as *const PathBeneath, 0u32) };
     }
 
+    fn add_port(ruleset: RawFd, port: u16) {
+        let rule = NetPort { allowed_access: CONNECT_TCP, port: u64::from(port) };
+        // SAFETY: `rule` is a valid `landlock_net_port_attr` for the call
+        unsafe { libc::syscall(SYS_ADD_RULE, ruleset, RULE_NET_PORT, &rule as *const NetPort, 0u32) };
+    }
+
     /// Write `text` into the file `path` (a NUL-terminated name) with system calls only.
     fn write_proc(path: &[u8], text: &[u8]) {
         // SAFETY: `path` ends with NUL; `text` is valid for its length; the descriptor is closed again
@@ -121,7 +250,7 @@ mod imp {
 
     /// Give the process a network of its own that has nothing in it: a new user namespace (which an ordinary user may
     /// make where the system allows it) with a new network namespace in it. Landlock stops TCP only (6.7 or newer),
-    /// not UDP and not abstract unix sockets; in an empty network namespace the loopback is down and no interface
+    /// not UDP; in an empty network namespace the loopback is down and no interface
     /// exists, so nothing is reachable. A system that does not allow it leaves the process as it is (the other rules
     /// still apply). Only system calls: runs between the fork and the exec.
     fn private_network(uid_map: &[u8], gid_map: &[u8]) {
@@ -135,17 +264,67 @@ mod imp {
         write_proc(b"/proc/self/gid_map\0", gid_map);
     }
 
-    pub fn confine(cmd: &mut Command, policy: &Policy) -> bool {
+    /// Whether an ordinary user may make a network namespace here: tried once in a child that does nothing else.
+    fn network_namespace_works() -> bool {
+        // SAFETY: the child only calls `unshare` and `_exit` (both safe after a fork in a program with threads); the parent waits for it
+        unsafe {
+            let pid = libc::fork();
+            if pid < 0 {
+                return false;
+            }
+            if pid == 0 {
+                libc::_exit(i32::from(libc::unshare(libc::CLONE_NEWUSER | libc::CLONE_NEWNET) != 0));
+            }
+            let mut status = 0;
+            libc::waitpid(pid, &mut status, 0) == pid && libc::WIFEXITED(status) && libc::WEXITSTATUS(status) == 0
+        }
+    }
+
+    pub fn support() -> Support {
+        let abi = abi();
+        if abi < 1 {
+            return Support { files: false, network: false, how: "none".into(), missing: Some("this kernel has no Landlock (Linux 5.13 or newer has it)".into()) };
+        }
+        let namespace = network_namespace_works();
+        let mut how = format!("Landlock ABI {abi}");
+        if namespace {
+            how.push_str(", network namespace");
+        }
+        if abi >= 6 {
+            how.push_str(", abstract sockets and signals scoped");
+        }
+        let network = abi >= 4 || namespace;
+        let missing = if !network {
+            Some("the network is not stopped: it needs Linux 6.7 (Landlock ABI 4) or a network namespace for an ordinary user".to_string())
+        } else if abi < 4 {
+            Some("a network connection is stopped by a namespace only, and a port cannot be allowed alone (Linux 6.7, Landlock ABI 4)".to_string())
+        } else {
+            None
+        };
+        Support { files: true, network, how, missing }
+    }
+
+    pub fn launch(program: &OsStr, _: &Policy) -> Launch {
+        Launch { program: program.to_os_string(), args: vec![], wrapped: false }
+    }
+
+    pub fn arm(cmd: &mut Command, policy: &Policy, _: bool) -> bool {
         let abi = abi();
         if abi < 1 {
             return false;
         }
         let all = handled_fs(abi);
-        // the network rule (a TCP connection or a listening port) is there from version 4 on
-        let net = if abi >= 4 && !policy.network { CONNECT_TCP | BIND_TCP } else { 0 };
-        let attr = RulesetAttr { handled_access_fs: all, handled_access_net: net };
-        let size = if abi >= 4 { std::mem::size_of::<RulesetAttr>() } else { 8 };
-        // SAFETY: `attr` is a valid `landlock_ruleset_attr` of `size` bytes (the first 8 for a kernel before version 4)
+        // the network rule (a TCP connection or a listening port) is there from version 4 on; with ports, only those may be connected to
+        let ports = policy.network && !policy.ports.is_empty();
+        let net = if abi >= 4 && (!policy.network || ports) { CONNECT_TCP | BIND_TCP } else { 0 };
+        let scoped = if abi >= 6 { SCOPE_ABSTRACT_UNIX_SOCKET | SCOPE_SIGNAL } else { 0 };
+        let attr = RulesetAttr { handled_access_fs: all, handled_access_net: net, scoped };
+        let size = match abi {
+            ..=3 => 8,
+            4..=5 => 16,
+            _ => std::mem::size_of::<RulesetAttr>(),
+        };
+        // SAFETY: `attr` is a valid `landlock_ruleset_attr` of `size` bytes (the first 8 for a kernel before version 4, 16 before 6)
         let fd = unsafe { libc::syscall(SYS_CREATE_RULESET, &attr as *const RulesetAttr, size, 0u32) };
         let Ok(fd) = RawFd::try_from(fd) else { return false };
         if fd < 0 {
@@ -158,6 +337,11 @@ mod imp {
         }
         for p in &policy.write {
             add_rule(ruleset.as_raw_fd(), p, all);
+        }
+        if net != 0 && ports {
+            for &port in &policy.ports {
+                add_port(ruleset.as_raw_fd(), port);
+            }
         }
         // the maps that keep the user and group the same inside a new user namespace (built here: no allocation after the fork)
         let network = policy.network;
@@ -198,7 +382,8 @@ pub mod sbpl {
 
     /// The profile for `policy`: everything is denied except running programs, reading the policy's read folders and its
     /// write folders, writing in the write folders, and looking at files (their names and sizes,
-    /// which finding a path needs). No network (not even a unix socket) unless the policy has it.
+    /// which finding a path needs). No network (not even a unix socket) unless the policy has it; with ports, only
+    /// outgoing TCP connections to those.
     pub fn profile(policy: &Policy) -> Option<String> {
         let subpaths = |paths: &mut dyn Iterator<Item = &Path>| -> Option<String> {
             let mut out = String::new();
@@ -215,8 +400,12 @@ pub mod sbpl {
         if !policy.write.is_empty() {
             text.push_str(&format!("(allow file-write*{writable})\n"));
         }
-        if policy.network {
+        if policy.network && policy.ports.is_empty() {
             text.push_str("(allow network*)\n");
+        } else if policy.network {
+            for port in &policy.ports {
+                text.push_str(&format!("(allow network-outbound (remote tcp \"*:{port}\"))\n"));
+            }
         }
         Some(text)
     }
@@ -224,7 +413,8 @@ pub mod sbpl {
 
 #[cfg(target_os = "macos")]
 mod imp {
-    use super::{sbpl, Policy};
+    use super::{sbpl, Launch, Policy, Support};
+    use std::ffi::OsStr;
     use std::path::{Path, PathBuf};
     use std::process::Command;
 
@@ -242,47 +432,68 @@ mod imp {
         v
     }
 
-    /// Run the program of `cmd` under `sandbox-exec` with a profile made from `policy`: the command becomes
-    /// `sandbox-exec -p <profile> <program> <args>` with the same folder and environment.
-    pub fn confine(cmd: &mut Command, policy: &Policy) -> bool {
-        if !Path::new(SANDBOX_EXEC).is_file() {
-            return false;
+    pub fn support() -> Support {
+        if Path::new(SANDBOX_EXEC).is_file() {
+            Support { files: true, network: true, how: "sandbox-exec profile".into(), missing: None }
+        } else {
+            Support { files: false, network: false, how: "none".into(), missing: Some(format!("{SANDBOX_EXEC} is missing")) }
         }
-        let real = Policy { read: policy.read.iter().flat_map(|p| both(p)).collect(), write: policy.write.iter().flat_map(|p| both(p)).collect(), network: policy.network };
+    }
+
+    /// Run the program under `sandbox-exec` with a profile made from `policy`: `sandbox-exec -p <profile> <program>`,
+    /// the arguments the caller adds come after.
+    pub fn launch(program: &OsStr, policy: &Policy) -> Launch {
+        let plain = Launch { program: program.to_os_string(), args: vec![], wrapped: false };
+        if !Path::new(SANDBOX_EXEC).is_file() {
+            return plain;
+        }
+        let real = Policy { read: policy.read.iter().flat_map(|p| both(p)).collect(), write: policy.write.iter().flat_map(|p| both(p)).collect(), ..policy.clone() };
         let Some(profile) = sbpl::profile(&real) else {
             tracing::debug!("a path of the policy cannot be written in the sandbox profile: the program runs unconfined");
-            return false;
+            return plain;
         };
-        let mut wrapped = Command::new(SANDBOX_EXEC);
-        wrapped.arg("-p").arg(profile).arg(cmd.get_program()).args(cmd.get_args());
-        for (key, value) in cmd.get_envs() {
-            match value {
-                Some(v) => wrapped.env(key, v),
-                None => wrapped.env_remove(key),
-            };
-        }
-        if let Some(dir) = cmd.get_current_dir() {
-            wrapped.current_dir(dir);
-        }
-        *cmd = wrapped;
-        true
+        Launch { program: SANDBOX_EXEC.into(), args: vec!["-p".into(), profile.into(), program.to_os_string()], wrapped: true }
+    }
+
+    pub fn arm(_: &mut Command, _: &Policy, wrapped: bool) -> bool {
+        wrapped
     }
 }
 
 #[cfg(not(any(target_os = "linux", target_os = "macos")))]
 mod imp {
-    use super::Policy;
+    use super::{Launch, Policy, Support};
+    use std::ffi::OsStr;
     use std::process::Command;
 
-    /// Windows: no sandbox yet (a restricted token with a low integrity level needs the work folder labelled and a
-    /// start through `CreateProcessAsUser`, which `std::process::Command` cannot do; SEC-037 has the plan).
-    pub fn confine(_: &mut Command, policy: &Policy) -> bool {
-        tracing::debug!(read = policy.read.len(), write = policy.write.len(), network = policy.network, "this system has no sandbox for the programs of a compile");
+    /// Windows: no sandbox yet (a restricted token with a low integrity level needs a start through
+    /// `CreateProcessAsUser`, which `std::process::Command` cannot do; ADR-0054 has the plan).
+    pub fn support() -> Support {
+        Support {
+            files: false,
+            network: false,
+            how: "none".into(),
+            missing: Some("this system has no sandbox for programs yet: a restricted token with a low integrity level is planned (ADR-0054), it needs a start through CreateProcessAsUser that the standard library cannot do".into()),
+        }
+    }
+
+    pub fn launch(program: &OsStr, _: &Policy) -> Launch {
+        Launch { program: program.to_os_string(), args: vec![], wrapped: false }
+    }
+
+    pub fn arm(_: &mut Command, policy: &Policy, _: bool) -> bool {
+        tracing::debug!(read = policy.read.len(), write = policy.write.len(), network = policy.network, ports = policy.ports.len(), budget = ?policy.budget, "this system has no sandbox for programs");
         false
     }
 }
 
-/// Whether the kernel has Landlock (tests that need it skip with a printed note without).
+/// The version of Landlock the kernel has (tests that need a feature skip with a printed note without).
+#[cfg(all(test, target_os = "linux"))]
+pub fn abi() -> i32 {
+    imp::abi()
+}
+
+/// Whether the kernel has Landlock.
 #[cfg(all(test, target_os = "linux"))]
 pub fn available() -> bool {
     imp::abi() >= 1

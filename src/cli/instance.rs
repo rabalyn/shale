@@ -32,7 +32,7 @@ impl WindowStart {
     /// console), so the window stays when the command is done.
     fn spawn(&self) -> std::io::Result<()> {
         use std::process::Stdio;
-        let mut command = crate::program::command(&self.program);
+        let mut command = crate::program::unconfined(&self.program, crate::program::Why::InstallsShale);
         command.args(&self.args).envs(self.env.iter().cloned()).stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null());
         #[cfg(unix)]
         {

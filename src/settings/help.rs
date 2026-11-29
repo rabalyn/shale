@@ -36,6 +36,8 @@ impl ShaleApp {
             });
         }
         crate::theme::hint(ui, format!("Build {}", crate::config::build_stamp()));
+        // whether the programs Shale starts on outside data are confined on this system (SEC-061)
+        crate::theme::hint(ui, format!("External programs: {}", crate::sandbox::support().describe()));
         changed
     }
 }
