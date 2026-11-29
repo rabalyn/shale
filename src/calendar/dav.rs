@@ -312,7 +312,7 @@ pub fn request_upload(method: &str, url: &str, headers: &[&str], upload: Upload,
 /// The curl command of a request: its arguments hold no user name, password, header or body (they
 /// arrive on standard input, `-K -`, SEC-002), and `-q` comes first so that `~/.curlrc` is ignored.
 fn curl_command(protos: &str, max_time: &str, max_bytes: u64, method: &str, url: &str, pin: Option<&str>) -> std::process::Command {
-    let mut curl = crate::program::command("curl");
+    let mut curl = crate::program::unconfined("curl", crate::program::Why::NotYetConfined);
     // -q must come first: don't read ~/.curlrc (it could turn off certificate checks or trace the password to a file)
     // curl never follows a redirect itself (SEC-051): `request_bytes_opts` reads the answer, checks the next address and asks again
     curl.args(["-q", "-sS", "-g", "-i", "--max-redirs", "0"]).args(["--proto", protos, "--proto-redir", protos]).args(["--connect-timeout", "10", "--max-time", max_time, "--max-filesize", &max_bytes.to_string()]);

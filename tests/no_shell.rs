@@ -4,8 +4,8 @@
 use std::fs;
 use std::path::{Path, PathBuf};
 
-/// The calls that start a program: `Command::new(…)`, and `program::command(…)` which wraps it (BUILD-043).
-const STARTS: [&str; 2] = ["Command::new(", "program::command("];
+/// The calls that start a program: `Command::new(…)`, and `program::confined(…)` and `program::unconfined(…)` which wrap it (BUILD-043).
+const STARTS: [&str; 3] = ["Command::new(", "program::confined(", "program::unconfined("];
 
 /// The shells and command interpreters; as the program of a `Command::new(…)`.
 const SHELLS: [&str; 10] = ["sh", "bash", "zsh", "dash", "fish", "cmd", "cmd.exe", "powershell", "powershell.exe", "pwsh"];
@@ -86,7 +86,7 @@ fn sec_005_no_code_starts_a_shell() {
     sources(&root.join("src"), &mut paths);
     paths.sort();
     let files: Vec<(String, String)> = paths.iter().map(|p| (p.strip_prefix(&root).unwrap().to_string_lossy().replace('\\', "/"), fs::read_to_string(p).unwrap())).collect();
-    let programs = files.iter().filter(|(rel, t)| !is_test_file(rel) && production(t).contains("program::command(")).count();
+    let programs = files.iter().filter(|(rel, t)| !is_test_file(rel) && (production(t).contains("program::confined(") || production(t).contains("program::unconfined("))).count();
     assert!(programs >= 8, "the code that starts programs is found ({programs} files)");
     let bad = shell_starts(&files);
     assert!(bad.is_empty(), "programs are started with an argument list, never through a shell (SEC-005):\n{}", bad.join("\n"));
@@ -103,8 +103,8 @@ fn sec_005_the_scan_finds_a_shell_and_leaves_argument_lists_alone() {
         r#"Command::new("cmd.exe")"#,
         r#"let c = Command::new(&format!("{dir}/tool"));"#,
         r#"Command::new("powershell").arg("-Command")"#,
-        r#"let c = crate::program::command("sh");"#,
-        r#"program::command(&format!("{dir}/tool"))"#,
+        r#"let c = crate::program::unconfined("sh");"#,
+        r#"program::unconfined(&format!("{dir}/tool"))"#,
         r#"x.args(["/C", "start"])"#,
         r#"let line = format!("sh -c 'open {path}'");"#,
     ] {
@@ -112,7 +112,7 @@ fn sec_005_the_scan_finds_a_shell_and_leaves_argument_lists_alone() {
     }
     for ok in [
         r#"let mut c = Command::new("curl");"#,
-        r#"let mut c = crate::program::command("curl");"#,
+        r#"let mut c = crate::program::unconfined("curl");"#,
         r#"Command::new(&self.program).args(["-c", "user.name=Shale"])"#,
         r#"Command::new(program).arg("sh")"#,
         r#"Command::new("shasum").arg("-a")"#,

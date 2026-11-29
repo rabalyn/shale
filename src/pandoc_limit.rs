@@ -51,7 +51,7 @@ pub fn run(pandoc: &Path, setup: impl Fn(&mut Command), go: impl Fn(Command) -> 
 pub fn run_with(pandoc: &Path, heap: &str, setup: impl Fn(&mut Command), go: impl Fn(Command) -> io::Result<Run>) -> io::Result<Run> {
     let limited = !REFUSED.lock().unwrap_or_else(|e| e.into_inner()).contains(pandoc);
     let make = |limit: bool| {
-        let mut cmd = crate::program::command(pandoc);
+        let mut cmd = crate::program::unconfined(pandoc, crate::program::Why::NotYetConfined);
         setup(&mut cmd);
         if limit {
             set_limit(&mut cmd, heap);

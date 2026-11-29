@@ -1,3 +1,7 @@
+---
+features:
+  - "Programs run confined"
+---
 Every setting you can change, its default, and where it lives. Back to [[Start here]]; how the
 files work is in [[Vault settings]]. Open the Settings window with **Ctrl+,** or the settings
 button of the ribbon; it has a tab per domain (Vault, Editor, Appearance, Fonts, Sync, Publishing, Calendar, Mail, Feeds, Notifications, Search, Focus timer, Matrix, Import, Data, LaTeX, Updates, Help) and **Keybindings**, and the button
@@ -401,6 +405,8 @@ Settings → Focus timer is the table `[focus_timer]` of the settings file. A ne
 ## Data and troubleshooting ([[Data usage and caches]])
 
 Settings → Help also has three buttons that keep nothing in the settings: **Open user guide** (F1), **Restore user guide…** (asks to put the original back and keeps your edited copy, moved aside as `userguide-<version>.edited-<date>`) and **Open user guide in…** (unpacks the guide into an empty folder you choose and opens it there as a vault); see [[Start here]].
+
+The last lines of Settings → Help say how Shale was built and **whether the external programs it starts on outside data are confined** ("External programs: confined (Landlock ABI 7, network namespace)", "partly confined (…)" or "not confined (the reason)"). Confined means the kernel keeps a program to the files and the network its job needs. It is a report, not a setting. The first time in a session that a program that should have been confined starts without, Shale shows a notice naming it. On Windows programs are not confined yet.
 
 | Key | Default | Where |
 |---|---|---|

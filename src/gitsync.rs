@@ -48,7 +48,7 @@ impl Out {
 impl Git {
     /// `git -C <dir> args…` with stdin closed, no prompts and no inherited repository variables.
     pub(crate) fn command(&self, dir: &Path, args: &[&OsStr]) -> Command {
-        let mut c = crate::program::command(&self.program);
+        let mut c = crate::program::unconfined(&self.program, crate::program::Why::NotYetConfined);
         if refuses(dir, args) {
             // SEC-029: nothing runs in a repository that is not trusted; git is pointed at a
             // folder that is none, and fails
@@ -104,7 +104,7 @@ impl Git {
 
     /// The installed git's version line, or None without git (SYNC-003).
     pub fn version(&self) -> Option<String> {
-        let mut c = crate::program::command(&self.program);
+        let mut c = crate::program::unconfined(&self.program, crate::program::Why::NotYetConfined);
         c.arg("--version");
         let o = self.finish_command(c).output().ok()?;
         o.status.success().then(|| String::from_utf8_lossy(&o.stdout).trim().to_string())
@@ -151,12 +151,13 @@ fn hooks_blocker() -> &'static Path {
 }
 
 /// Settings every git call gets on its command line, which beat those of a repository's own
-/// `config` (SEC-029): no file system monitor, no hooks, no signing, no untracked cache.
+/// `config` (SEC-029): no file system monitor, no hooks, no signing, no untracked cache, and no symbolic
+/// links: one in the repository is checked out as a plain file holding its target (SEC-056).
 fn hardening(keep_hooks_folder: bool) -> Vec<OsString> {
     let mut hooks = OsString::from("core.hooksPath=");
     hooks.push(hooks_blocker());
     let mut out = vec![];
-    let mut settings = vec![OsString::from("core.fsmonitor=false"), OsString::from("commit.gpgsign=false"), OsString::from("core.untrackedCache=false")];
+    let mut settings = vec![OsString::from("core.fsmonitor=false"), OsString::from("commit.gpgsign=false"), OsString::from("core.untrackedCache=false"), OsString::from("core.symlinks=false")];
     // `git lfs install` writes its hooks into the folder `core.hooksPath` names: for the person who uses git by hand, they belong in the repository's own
     if !keep_hooks_folder {
         settings.push(hooks);
@@ -696,15 +697,15 @@ fn resolve(git: &Git, vault: &Path, opts: &Options, ident: &[String], report: &m
         match (ours, theirs) {
             (Some(o), Some(t)) => {
                 if path == STATE_PATH {
-                    crate::fsutil::write_atomic(&abs, &o).map_err(|e| e.to_string())?;
+                    crate::fsutil::write_atomic_in(vault, &abs, &o).map_err(|e| e.to_string())?;
                 } else {
                     // a pointer whose file this repository holds is written as the file, so a
                     // copy of an LFS file is playable and goes back into LFS (SYNC-022)
-                    crate::fsutil::write_atomic(&abs, &lfs::expand(git, vault, t.clone())).map_err(|e| e.to_string())?;
+                    crate::fsutil::write_atomic_in(vault, &abs, &lfs::expand(git, vault, t.clone())).map_err(|e| e.to_string())?;
                     if o != t {
-                        let copy = conflict_name(Path::new(path), &opts.stamp, |p| vault.join(p).exists() || taken.iter().any(|x| x == p));
+                        let copy = conflict_name(Path::new(path), &opts.stamp, |p| std::fs::symlink_metadata(vault.join(p)).is_ok() || taken.iter().any(|x| x == p));
                         let copy_abs = crate::vault::write_path(vault, &vault.join(&copy)).map_err(|e| e.to_string())?;
-                        crate::fsutil::write_atomic(&copy_abs, &lfs::expand(git, vault, o)).map_err(|e| e.to_string())?;
+                        crate::fsutil::write_atomic_in(vault, &copy_abs, &lfs::expand(git, vault, o)).map_err(|e| e.to_string())?;
                         add.push(copy.to_string_lossy().into_owned());
                         report.conflicts.push((PathBuf::from(path), copy.clone()));
                         taken.push(copy);
@@ -712,7 +713,7 @@ fn resolve(git: &Git, vault: &Path, opts: &Options, ident: &[String], report: &m
                 }
             }
             // one side deleted it, the other changed it: keep the changed version
-            (Some(c), None) | (None, Some(c)) => crate::fsutil::write_atomic(&abs, &c).map_err(|e| e.to_string())?,
+            (Some(c), None) | (None, Some(c)) => crate::fsutil::write_atomic_in(vault, &abs, &c).map_err(|e| e.to_string())?,
             // both deleted (renamed apart): nothing to keep at this path
             (None, None) => {
                 git.ok(vault, args!["rm", "--quiet", "--cached", "--ignore-unmatch", "--", format!(":(literal){path}")])?;

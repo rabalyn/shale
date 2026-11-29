@@ -210,7 +210,7 @@ pub fn write_conflict_copy(root: &Path, rel: &Path, bytes: &[u8]) -> io::Result<
     let stamp = crate::gitsync::stamp_now();
     let mut tried: Vec<PathBuf> = Vec::new();
     loop {
-        let copy = crate::gitsync::conflict_name(rel, &stamp, |p| root.join(p).exists() || tried.contains(&p.to_path_buf()));
+        let copy = crate::gitsync::conflict_name(rel, &stamp, |p| fs::symlink_metadata(root.join(p)).is_ok() || tried.contains(&p.to_path_buf()));
         match fsutil::create_new(&root.join(&copy), bytes) {
             Ok(()) => return Ok(copy),
             Err(e) if e.kind() == io::ErrorKind::AlreadyExists => tried.push(copy),
@@ -1008,7 +1008,7 @@ impl Vault {
         write_path(&self.root, self.abs(&want).parent().unwrap_or(&self.root))?;
         let mut tried: Vec<PathBuf> = Vec::new();
         loop {
-            let dest = crate::gitsync::numbered_name(&want, label, |p| self.abs(p).exists() || tried.contains(&p.to_path_buf()));
+            let dest = crate::gitsync::numbered_name(&want, label, |p| fs::symlink_metadata(self.abs(p)).is_ok() || tried.contains(&p.to_path_buf()));
             if let Some(parent) = self.abs(&dest).parent() {
                 fs::create_dir_all(parent)?;
             }
@@ -1478,7 +1478,7 @@ impl Vault {
         };
         let mut candidate = fit("");
         let mut i = 1;
-        while self.abs(&candidate).exists() {
+        while fs::symlink_metadata(self.abs(&candidate)).is_ok() {
             candidate = fit(&format!(" {i}"));
             i += 1;
         }
@@ -1551,7 +1551,7 @@ impl Vault {
             if let Some(p) = abs.parent() {
                 fs::create_dir_all(p)?;
             }
-            fsutil::write_atomic(&abs, text.as_bytes())?;
+            fsutil::write_atomic_in(&self.root, &abs, text.as_bytes())?;
         }
         self.index_written(rel, text);
         Ok(Saved::Written(Stamp::of(text)))
@@ -1567,7 +1567,7 @@ impl Vault {
         if new == old {
             return Ok(false);
         }
-        fsutil::write_atomic(&abs, new.as_bytes())?;
+        fsutil::write_atomic_in(&self.root, &abs, new.as_bytes())?;
         self.index_written(rel, &new);
         Ok(true)
     }
@@ -1677,7 +1677,7 @@ impl Vault {
                 }
                 failed.append(&mut self.failed_rewrites);
             }
-            match fsutil::write_atomic(&self.abs(&at), &bytes) {
+            match fsutil::write_atomic_in(&self.root, &self.abs(&at), &bytes) {
                 Ok(()) => done.formulas.push(at),
                 Err(e) => done.formula_failures.push((at, format!("could not be written: {e}"))),
             }
@@ -1810,7 +1810,7 @@ impl Vault {
         let file_edit = |f: &str| triples.iter().find(|(old, ..)| old == f).map(|(.., want)| rel_to_string(want));
         let text_edit = |t: &str| replace_link_targets(t, &pairs);
         if let Some(text) = crate::drawing::canvas_rewrite::rewrite_links(&original, &file_edit, &text_edit).map_err(io::Error::other)? {
-            fsutil::write_atomic(&abs, text.as_bytes())?;
+            fsutil::write_atomic_in(&self.root, &abs, text.as_bytes())?;
             done.changed.push(rel.to_path_buf());
             if self.index_drawing(rel) {
                 self.reparse_drawing(rel);
@@ -1826,7 +1826,7 @@ impl Vault {
         let abs = self.abs_checked(rel)?;
         let original = fsutil::read_to_string(&abs)?;
         if let Some(text) = crate::drawing::rewrite_link_texts(rel, &original, edit).map_err(io::Error::other)? {
-            fsutil::write_atomic(&abs, text.as_bytes())?;
+            fsutil::write_atomic_in(&self.root, &abs, text.as_bytes())?;
             done.changed.push(rel.to_path_buf());
             if self.index_drawing(rel) {
                 self.reparse_drawing(rel);
@@ -1871,7 +1871,7 @@ impl Vault {
         if fsutil::read_to_string(&abs)? != old {
             return Err(io::Error::other("it was changed by another program meanwhile"));
         }
-        fsutil::write_atomic(&abs, new.as_bytes())?;
+        fsutil::write_atomic_in(&self.root, &abs, new.as_bytes())?;
         self.index_written(rel, new);
         Ok(())
     }

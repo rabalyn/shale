@@ -294,7 +294,7 @@ fn run_commands(commands: &[RevealCommand], start: &dyn Fn(&RevealCommand) -> St
 
 #[cfg(not(test))]
 fn start_reveal(c: &RevealCommand) -> Started {
-    let mut command = crate::program::command(c.program);
+    let mut command = crate::program::unconfined(c.program, crate::program::Why::OpensForTheUser);
     for a in &c.args {
         #[cfg(windows)]
         if c.raw {
@@ -949,7 +949,7 @@ fn launch_program(target: &std::ffi::OsStr) -> Result<(), String> {
         let program = "xdg-open";
         #[cfg(target_os = "macos")]
         let program = "open";
-        let mut command = crate::program::command(program);
+        let mut command = crate::program::unconfined(program, crate::program::Why::OpensForTheUser);
         // tests: a recording fake on this thread only (`FakeXdgOpen`), so parallel tests never see it
         #[cfg(test)]
         if let Some(fake) = fake_opener_command() {

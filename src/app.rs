@@ -3840,6 +3840,10 @@ impl ShaleApp {
         self.bib_tick(ui.ctx());
         self.usage_tick();
         self.paint_focus_overlay(ui);
+        // the first program of the session that should have been confined and was not (SEC-061)
+        if let Some(text) = crate::sandbox::notice::session().take() {
+            self.toast(text);
+        }
         self.paint_toasts(ui);
         self.paint_recovery_notice(ui);
         self.paint_update_notice(ui);

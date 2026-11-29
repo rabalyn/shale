@@ -204,7 +204,7 @@ fn run_op(op: &Op, cancel: &AtomicBool) -> Result<(), String> {
         }
         Op::Remove(path) => remove_any(path),
         Op::Run { program, args } => {
-            let mut c = crate::program::command(program);
+            let mut c = crate::program::unconfined(program, crate::program::Why::InstallsShale);
             c.args(args);
             let run = proc::run(c, RUN_TIMEOUT, Some(cancel), |_| {}).map_err(|e| format!("could not run {program} ({e})"))?;
             match run.ending {

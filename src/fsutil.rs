@@ -41,13 +41,22 @@ enum Perms {
 /// Replace `path` with `bytes` in one step (see the module comment). Makes no folders.
 /// An existing file keeps its permissions; a new one gets the default for new files.
 pub fn write_atomic(path: &Path, bytes: &[u8]) -> io::Result<()> {
-    write_atomic_with(path, Perms::Normal, |f| f.write_all(bytes))
+    write_atomic_with(path, Perms::Normal, true, |f| f.write_all(bytes))
+}
+
+/// [`write_atomic`] for a file inside the vault `root` (SEC-056): a link at `path`, or in a folder
+/// of it below `root`, is an error (`ensure_no_links`) and is never followed. Should a link appear
+/// at `path` after the check, the write replaces the link itself and writes nothing into what it
+/// pointed at.
+pub fn write_atomic_in(root: &Path, path: &Path, bytes: &[u8]) -> io::Result<()> {
+    ensure_no_links(root, path)?;
+    write_atomic_with(path, Perms::Normal, false, |f| f.write_all(bytes))
 }
 
 /// Like [`write_atomic`], for files only the owner may read (settings, tokens): the file is
 /// created with mode 0600, so it is never readable by others, not even for a moment.
 pub fn write_atomic_private(path: &Path, bytes: &[u8]) -> io::Result<()> {
-    write_atomic_with(path, Perms::Private, |f| f.write_all(bytes))
+    write_atomic_with(path, Perms::Private, true, |f| f.write_all(bytes))
 }
 
 /// Create `path` with `bytes`; fails with `AlreadyExists` if something is there already.
@@ -751,8 +760,8 @@ pub fn rename_replace(from: &Path, to: &Path) -> io::Result<()> {
     fs::rename(from, to)
 }
 
-fn write_atomic_with(path: &Path, perms: Perms, fill: impl FnOnce(&mut File) -> io::Result<()>) -> io::Result<()> {
-    let target = resolve(path)?;
+fn write_atomic_with(path: &Path, perms: Perms, follow_link: bool, fill: impl FnOnce(&mut File) -> io::Result<()>) -> io::Result<()> {
+    let target = if follow_link { resolve(path)? } else { path.to_path_buf() };
     let existing = match fs::metadata(&target) {
         Ok(m) if m.is_dir() => return Err(named(path, io::Error::other("is a folder"))),
         Ok(m) => Some(m.permissions()),
@@ -931,6 +940,16 @@ pub(crate) fn eventually(mut check: impl FnMut() -> bool) -> bool {
         }
         ok
     })
+}
+
+#[cfg(test)]
+/// A symbolic link `link` to `target`, or false when this system does not let the test make one.
+pub(crate) fn try_link(target: &Path, link: &Path) -> bool {
+    #[cfg(unix)]
+    let made = std::os::unix::fs::symlink(target, link);
+    #[cfg(windows)]
+    let made = if target.is_dir() { std::os::windows::fs::symlink_dir(target, link) } else { std::os::windows::fs::symlink_file(target, link) };
+    made.is_ok()
 }
 
 #[cfg(test)]
@@ -1271,6 +1290,25 @@ mod tests {
             assert_eq!(ensure_no_links(&d, &bad).unwrap_err().kind(), io::ErrorKind::PermissionDenied, "{}", bad.display());
         }
         assert_eq!(ensure_no_links(&d, &outside.join("f")).unwrap_err().kind(), io::ErrorKind::InvalidInput, "a path outside the root");
+    }
+
+    // spec: SEC-056
+    #[test]
+    fn sec_056_write_atomic_in_never_writes_into_what_a_link_points_at() {
+        let d = tmp("writein");
+        let outside = tmp("writein-outside");
+        fs::write(outside.join("f"), "outside").unwrap();
+        if !super::try_link(&outside.join("f"), &d.join("note.md")) {
+            println!("sec_056: no link can be made here, skipped");
+            return;
+        }
+        let err = write_atomic_in(&d, &d.join("note.md"), b"new").unwrap_err();
+        assert_eq!(err.kind(), io::ErrorKind::PermissionDenied);
+        assert_eq!(fs::read_to_string(outside.join("f")).unwrap(), "outside", "the target of the link is untouched");
+        // a plain file, or none, is written
+        write_atomic_in(&d, &d.join("plain.md"), b"one").unwrap();
+        write_atomic_in(&d, &d.join("plain.md"), b"two").unwrap();
+        assert_eq!(fs::read_to_string(d.join("plain.md")).unwrap(), "two");
     }
 
     // spec: SEC-049

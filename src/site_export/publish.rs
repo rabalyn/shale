@@ -199,14 +199,16 @@ fn target_line(url: &str, branch: &str) -> String {
 
 /// The address and branch of the vault's publish settings when this computer has not confirmed
 /// them yet (SEC-030): the settings travel with the vault, so a vault from elsewhere can name an
-/// address of its own. None: confirmed, or nothing to publish to (the publish says why).
+/// address of its own. None: confirmed, or nothing to publish to (the publish says why). A vault
+/// whose ID cannot be read or made counts as not confirmed.
 pub fn unconfirmed_target(vault: &Path, base: &Path) -> Option<(String, String)> {
     let settings = rules::read_settings(vault).ok()?;
     if !settings.publish.enabled {
         return None;
     }
     let (url, branch) = target(&settings.publish).ok()?;
-    let id = history::ensure_vault_id(vault).ok()?;
+    // no ID to look the confirmation up by: not confirmed (the confirmation then says why it fails)
+    let Ok(id) = history::ensure_vault_id(vault) else { return Some((url, branch)) };
     let line = target_line(&url, &branch);
     let known = crate::fsutil::read_to_string(confirmed_file(base, &id)).is_ok_and(|t| t.lines().any(|l| l.trim() == line));
     (!known).then_some((url, branch))

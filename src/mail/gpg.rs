@@ -238,7 +238,7 @@ impl Gnupg {
 
     /// `(program, the error for "not installed", the fixed options before `args`)`.
     fn exec(&self, (program, missing, fixed): (&str, GpgError, &[&str]), args: &[&str], input: &[u8], limit: Duration, cancel: &AtomicBool) -> Result<Run, GpgError> {
-        let mut cmd = crate::program::command(program);
+        let mut cmd = crate::program::unconfined(program, crate::program::Why::NotYetConfined);
         cmd.args(fixed);
         cmd.args(args);
         if let Some(h) = &self.home {
@@ -303,7 +303,7 @@ impl Gnupg {
 
     /// Is the program there? Its version line, or why not.
     pub fn version(&self, s: CryptoStandard) -> Result<String, GpgError> {
-        let mut cmd = crate::program::command(self.program(s));
+        let mut cmd = crate::program::unconfined(self.program(s), crate::program::Why::NotYetConfined);
         if let Some(h) = &self.home {
             cmd.env("GNUPGHOME", home_text(h));
         }
@@ -1983,6 +1983,7 @@ mod tests {
     }
 
     /// A home whose certificates live in keyboxd (`use-keyboxd`), with a trusted test CA and one certificate of it.
+    #[cfg(unix)]
     fn keyboxd_home() -> (TestHome, TestCa, CaCert) {
         let h = TestHome::new();
         std::fs::write(h.dir.join("common.conf"), "use-keyboxd\n").unwrap();
@@ -1992,6 +1993,7 @@ mod tests {
     }
 
     /// Every file of `dir` with its size, except sockets and lock files.
+    #[cfg(unix)]
     fn home_snapshot(dir: &Path) -> Vec<(String, u64)> {
         fn walk(dir: &Path, base: &Path, out: &mut Vec<(String, u64)>) {
             for e in std::fs::read_dir(dir).into_iter().flatten().flatten() {
