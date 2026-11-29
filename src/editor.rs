@@ -2336,11 +2336,11 @@ impl NoteEditor {
                     match crate::media::picture(ui.ctx(), &abs) {
                         crate::media::look::Pic::Ready(tex) if icon(tex.size_vec2()).is_some() => {
                             let size = icon(tex.size_vec2()).unwrap_or_default();
-                            images.push((l.range.clone(), format::inline_mark(size.x), Art::Inline(Some(tex)), size));
+                            images.push((l.range.clone(), format::inline_mark(size.x, crate::embed_size::inline_row_extra(size, line)), Art::Inline(Some(tex)), size));
                         }
                         crate::media::look::Pic::Loading(Some(natural)) if icon(natural).is_some() => {
                             let size = icon(natural).unwrap_or_default();
-                            images.push((l.range.clone(), format::inline_mark(size.x), Art::Inline(None), size));
+                            images.push((l.range.clone(), format::inline_mark(size.x, crate::embed_size::inline_row_extra(size, line)), Art::Inline(None), size));
                         }
                         crate::media::look::Pic::Ready(tex) => {
                             let size = crate::embed_size::picture_asked(tex.size_vec2(), asked, asked_h, max_w);
@@ -4410,6 +4410,31 @@ mod tests {
         let (_, height, pictures) = edit_191_run("a ![[icon.png|18]] b ![[icon.png|18]] c", "edit191-two");
         assert_eq!((pictures.len(), height), (2, plain));
         assert!((pictures[0].center().y - pictures[1].center().y).abs() < 0.5 && pictures[0].max.x < pictures[1].min.x);
+    }
+
+    // spec: EDIT-191
+    #[test]
+    fn edit_191_an_icon_up_to_one_and_a_half_lines_makes_its_row_as_tall_as_itself_and_no_more() {
+        // 15 points of text: the line is 22.5, the limit 33.75; the text after the icon is on a line of its own
+        let (_, plain, _) = edit_191_run("an icon here\nnext", "edit191-plain3");
+        let (_, level, pictures) = edit_191_run("an icon ![[icon.png|18]] here\nnext", "edit191-18");
+        assert_eq!((pictures.len(), level), (1, plain), "18 points: the rows are as before");
+        let (ed, tall, pictures) = edit_191_run("an icon ![[icon.png|32]] here\nnext", "edit191-32");
+        assert_eq!(pictures.len(), 1, "32 points is small: {pictures:?}");
+        let pic = pictures[0];
+        assert!((pic.height() - 32.0).abs() < 0.6);
+        assert!(tall > plain + 8.0 && tall < plain + 11.0, "the row grew by what the icon is taller than the line (9.5): {plain} {tall}");
+        let (galley, pos) = ed.last_layout.clone().unwrap();
+        assert_eq!(galley.rows.len(), 2, "one row for the icon's line and one for the next");
+        let first = galley.rows[0].rect().translate(pos.to_vec2());
+        let second = pos.y + galley.rows[1].pos.y;
+        assert!(pic.min.y >= first.min.y - 1.0 && pic.max.y <= first.max.y + 3.0, "the icon is in its row {first:?}: {pic:?}");
+        assert!(pic.max.y <= second + 3.0, "it does not run into the next line: {} {second}", pic.max.y);
+        // 33 points is small, 34 is more than 1.5 lines (33.75): a block with a row of its own
+        let (_, _, p33) = edit_191_run("an icon ![[icon.png|33]] here", "edit191-33");
+        assert_eq!(p33.len(), 1);
+        let (_, h34, _) = edit_191_run("an icon ![[icon.png|34]] here", "edit191-34");
+        assert!(h34 > 50.0, "a block row of its own: {h34}");
     }
 
     // spec: EDIT-191

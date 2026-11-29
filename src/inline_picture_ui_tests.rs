@@ -174,8 +174,8 @@ fn edit_191_a_picture_with_a_small_size_is_drawn_in_the_line_at_that_size() {
 // spec: EDIT-191
 #[test]
 fn edit_191_a_picture_with_a_large_size_or_none_is_as_before() {
-    // 40 wide is 30 high: more than the 22.5 of the line, so 0.9 of the line as in EDIT-114
-    for link in ["![[icon.png|40]]", "![[icon.png]]", "![[icon.png|Spell]]"] {
+    // 50 wide is 37.5 high: more than 1.5 lines (33.75), so 0.9 of the line as in EDIT-114
+    for link in ["![[icon.png|50]]", "![[icon.png]]", "![[icon.png|Spell]]"] {
         let frame = read(&format!("an icon {link} here\n"), vec![]);
         assert_eq!(frame.pictures.len(), 1, "{link}");
         assert!((frame.pictures[0].height() - 20.25).abs() < 0.6, "{link}: {:?}", frame.pictures[0].size());
@@ -184,4 +184,26 @@ fn edit_191_a_picture_with_a_large_size_or_none_is_as_before() {
     let frame = read("![[icon.png|18]]\n", vec![]);
     assert!(frame.pictures.is_empty() && frame.blocks.len() == 1, "{:?} {:?}", frame.pictures, frame.blocks);
     assert!((frame.blocks[0].width() - 18.0).abs() < 0.6, "{:?}", frame.blocks[0].size());
+}
+
+// spec: EDIT-191
+#[test]
+fn edit_191_a_picture_taller_than_the_line_makes_its_row_taller_and_stays_inside_it() {
+    // 15 points of text: the line is 22.5; icon.png is 40 x 30, so `|40` is 30 high, 1.5 lines at most
+    let plain = read("an icon here\n\nnext\n", vec![]);
+    let tall = read("an icon ![[icon.png|40]] here\n\nnext\n", vec![]);
+    assert_eq!(tall.pictures.len(), 1);
+    let (pic, line) = (tall.pictures[0], tall.text("an icon"));
+    assert!((pic.height() - 30.0).abs() < 0.6, "{:?}", pic.size());
+    let (low, high) = (plain.text("an icon").2.size().y, line.2.size().y);
+    assert!(high > low + 6.0 && high < low + 9.0, "the row grew by what the picture is taller than the line: {low} {high}");
+    let row = Rect::from_min_size(line.1, line.2.size());
+    assert!(pic.min.y >= row.min.y - 1.0 && pic.max.y <= row.max.y + 3.0, "the picture is in its row {row:?}: {pic:?}");
+    // the next paragraph is below it
+    let next = tall.text("next");
+    assert!(next.1.y >= pic.max.y, "no overlap with the next line: {} {}", next.1.y, pic.max.y);
+    // an icon as high as the line leaves the row as it is
+    let level = read("an icon ![[icon.png|30]] here\n\nnext\n", vec![]);
+    assert!((level.pictures[0].height() - 22.5).abs() < 0.6);
+    assert_eq!(level.text("an icon").2.size().y, low);
 }

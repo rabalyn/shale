@@ -39,9 +39,10 @@ pub fn picture_asked(natural: Vec2, width: Option<f32>, height: Option<f32>, max
 }
 
 /// How high a sized picture may be and still stand inside its line, in lines (EDIT-191): a picture
-/// that the link gives a size (`![[icon.png|18]]`) and that is no higher than the line is an icon
-/// of the text; a higher one is a picture that happens to stand beside text.
-pub const INLINE_MAX_LINES: f32 = 1.0;
+/// that the link gives a size (`![[icon.png|18]]`) and that is no higher than this is an icon of
+/// the text; a higher one is a picture that happens to stand beside text. 1.5, so that every
+/// picture the web clipper sizes (32 px at most, CLIP-083) is drawn in the line.
+pub const INLINE_MAX_LINES: f32 = 1.5;
 
 /// The size of a picture that stands inside its line at the size of its link (EDIT-191): the
 /// width the link asks for (`|18`, `|alt|18`, `|18x18`) and the height that follows from it or
@@ -55,6 +56,13 @@ pub fn inline_size(natural: Vec2, width: Option<f32>, height: Option<f32>, line:
     }
     let size = picture_asked(natural, Some(width), height, f32::INFINITY);
     (size.y <= line * INLINE_MAX_LINES + 0.01).then_some(size)
+}
+
+/// How much taller than a line `line` points high the row of a picture of `size` inside it is
+/// (EDIT-191): none for a picture up to the line's height, else the difference, so that the
+/// row holds the picture and the next row does not run into it.
+pub fn inline_row_extra(size: Vec2, line: f32) -> f32 {
+    (size.y - line).max(0.0).ceil()
 }
 
 /// Where a picture of `size` inside a line `line` points high is drawn: its left at `at.x`, its
@@ -118,12 +126,15 @@ mod tests {
     fn a_picture_with_a_small_size_stands_in_its_line_and_every_other_is_a_block() {
         let icon = Vec2::new(64.0, 64.0);
         let line = 24.0;
+        assert_eq!(INLINE_MAX_LINES, 1.5, "a picture the clipper sizes (32 px at most, CLIP-083) is small at 15 pt text");
         assert_eq!(inline_size(icon, Some(18.0), None, line), Some(Vec2::splat(18.0)), "|18: the width, the height follows");
         assert_eq!(inline_size(icon, Some(18.0), Some(18.0), line), Some(Vec2::splat(18.0)), "|18x18");
-        assert_eq!(inline_size(icon, Some(24.0), None, line), Some(Vec2::splat(24.0)), "as high as the line is still small");
-        assert_eq!(inline_size(icon, Some(25.0), None, line), None, "higher than the line is not");
+        assert_eq!(inline_size(icon, Some(36.0), None, line), Some(Vec2::splat(36.0)), "1.5 lines high is still small");
+        assert_eq!(inline_size(icon, Some(37.0), None, line), None, "higher than that is not");
         assert_eq!(inline_size(icon, None, None, line), None, "no size in the link: no icon");
-        assert_eq!(inline_size(Vec2::new(100.0, 25.0), Some(100.0), None, line), None, "100 wide and 25 high is no icon");
+        assert_eq!(inline_size(Vec2::new(100.0, 40.0), Some(100.0), None, line), None, "100 wide and 40 high is no icon");
+        assert_eq!(inline_row_extra(Vec2::splat(18.0), line), 0.0, "an icon in the line's height needs no room");
+        assert_eq!(inline_row_extra(Vec2::splat(32.0), line), 8.0, "a taller one makes its row as tall as itself");
         assert_eq!(inline_size(Vec2::new(100.0, 10.0), Some(100.0), None, line), Some(Vec2::new(100.0, 10.0)), "a wide, flat picture of a small height is");
         assert_eq!(inline_size(icon, Some(40.0), Some(20.0), line), Some(Vec2::new(40.0, 20.0)), "the height of the link counts");
         assert_eq!(inline_size(Vec2::ZERO, Some(10.0), None, line), None, "no picture, no size");

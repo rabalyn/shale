@@ -313,6 +313,12 @@ pub(crate) fn inline_picture_size_of(natural: Vec2, l: &LinkSpan, line: f32, max
     }
 }
 
+/// Whether the picture of the embed `l` stands in a line `line` points high at the small size of its link (EDIT-191).
+fn is_small_inline(natural: Vec2, l: &LinkSpan, line: f32) -> bool {
+    let ask = l.embed_ask();
+    crate::embed_size::inline_size(natural, ask.width, ask.height, line).is_some()
+}
+
 #[derive(Default)]
 struct PicturesInScope {
     by_target: HashMap<String, InlinePicture>,
@@ -355,14 +361,15 @@ pub(crate) fn inline_picture(target: &str) -> Option<(InlinePicture, f32)> {
 /// `room` points for the picture before it. The first character is a section of its own: the room
 /// is the leading space of the rest, which the text layout drops at the start of a row. A blank
 /// is no place to break the text, and the text is two characters at least.
-fn append_picture_room(job: &mut LayoutJob, shown: &str, room: f32, line: f32) {
+fn append_picture_room(job: &mut LayoutJob, shown: &str, room: f32, line: f32, extra: f32) {
     let mut text: String = shown.chars().map(|c| if c.is_whitespace() { '_' } else { c }).collect();
     while text.chars().count() < 2 {
         text.push('_');
     }
     let format = TextFormat { font_id: FontId::proportional(crate::math::paint::HIDDEN_SIZE), color: Color32::TRANSPARENT, line_height: Some(line), ..Default::default() };
     let first = crate::math::paint::room_starts(&text);
-    job.append(&text[..first], 0.0, format.clone());
+    // a picture taller than the line makes the row taller through the first character, so the line height of the rest stays the line's (EDIT-191)
+    job.append(&text[..first], 0.0, TextFormat { line_height: Some(line + extra), ..format.clone() });
     job.append(&text[first..], room, format);
 }
 
@@ -553,7 +560,9 @@ fn painted(line: &str, links: &[(LinkSpan, bool)], size: f32, base_color: Color3
                 job.append(&shown, 0.0, script_format(f, true));
             } else if let Some((pic, max_width)) = l.embed.then(|| inline_picture(&l.target)).flatten() {
                 // a picture inside the line: its link text stays, hidden, with room for the picture before it (EDIT-114)
-                append_picture_room(&mut job, &shown, inline_picture_size_of(pic.size, l, size * 1.5, max_width).x, size * 1.5);
+                let drawn = inline_picture_size_of(pic.size, l, size * 1.5, max_width);
+                let extra = if is_small_inline(pic.size, l, size * 1.5) { crate::embed_size::inline_row_extra(drawn, size * 1.5) } else { 0.0 };
+                append_picture_room(&mut job, &shown, drawn.x, size * 1.5, extra);
             } else {
                 let color = if *ok { theme::palette().link } else { theme::palette().link_missing };
                 let mut f = fmt(&st, color);
@@ -797,7 +806,9 @@ pub(crate) fn paint_maths(ui: &Ui, galley: &Galley, pos: Pos2, maths: &[MathAt])
 pub(crate) fn paint_pictures(painter: &egui::Painter, galley: &Galley, pos: Pos2, spans: &[(Range<usize>, LinkSpan, bool)]) {
     for (range, l, _) in spans.iter().filter(|(_, l, _)| l.embed) {
         let Some((pic, max_width)) = inline_picture(&l.target) else { continue };
-        let Some(line) = galley.job.format_at_byte(egui::text::ByteIndex(range.start)).line_height else { continue };
+        // the line height is that of the second character of the hidden link text: the first may make the row taller (EDIT-191)
+        let second = range.start + galley.job.text[range.start..].chars().next().map_or(0, char::len_utf8);
+        let Some(line) = galley.job.format_at_byte(egui::text::ByteIndex(second)).line_height else { continue };
         let at = markdown::byte_to_char(&galley.job.text, range.start.min(galley.job.text.len()));
         let Some((x, baseline)) = crate::math::paint::place_in_row(galley, at, |height| height * 0.75) else { continue };
         let size = inline_picture_size_of(pic.size, l, line, max_width);
@@ -2404,7 +2415,8 @@ mod tests {
         // not small, or no size: 0.9 of the line as before (EDIT-114)
         let usual = 21.0 * PICTURE_HEIGHT * 40.0 / 30.0;
         assert_eq!(room("an icon ![[icon.png]] here"), usual, "no size");
-        assert_eq!(room("an icon ![[icon.png|40]] here"), usual, "40 wide is 30 high: more than the line");
+        assert_eq!(room("an icon ![[icon.png|40]] here"), 40.0, "40 wide is 30 high: 1.5 lines (31.5) hold it");
+        assert_eq!(room("an icon ![[icon.png|50]] here"), usual, "50 wide is 37.5 high: more than 1.5 lines");
         assert_eq!(room("an icon ![[icon.png|Spell icon]] here"), usual, "words are no size");
         // the picture is drawn at that size too
         let l = &embed_links("an icon ![[icon.png|18]] here")[0].0;

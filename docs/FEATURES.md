@@ -77,7 +77,7 @@ section of Settings → Keybindings that holds them.
 ![A picture with its resize buttons](userguide/z_media/screenshots/image-resize.png)
 
 - **Small icons stay in the line** (EDIT-191): a picture with a small size in its link and text around it on its line
-  (`![[icon.png|18]]`, `![[icon.png|alt|18]]` or `![[icon.png|18x18]]`, up to one line high) is drawn inside the line at that
+  (`![[icon.png|18]]`, `![[icon.png|alt|18]]` or `![[icon.png|18x18]]`, up to one and a half lines high) is drawn inside the line at that
   size, in the reading view and in the editor, so the words around it flow as one line; a picture alone on its line, or with
   a larger size, is a block as before. The web clipper writes the icons of a page this way.
 
