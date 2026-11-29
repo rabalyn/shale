@@ -23,6 +23,7 @@ fn sec_037_child_of_the_sandbox_tests() {
         "connect" => std::net::TcpStream::connect(("127.0.0.1", arg.parse::<u16>().unwrap())).is_ok(),
         "bigwrite" => std::fs::write(arg, vec![7u8; 1 << 20]).is_ok(),
         "env" => std::env::var_os(arg).is_some(),
+        "unixsock" => std::os::unix::net::UnixStream::connect(arg).is_ok(),
         "abstract" => {
             use std::os::linux::net::SocketAddrExt;
             std::os::unix::net::SocketAddr::from_abstract_name(arg).and_then(|a| std::os::unix::net::UnixStream::connect_addr(&a)).is_ok()

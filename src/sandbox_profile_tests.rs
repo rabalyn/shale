@@ -39,6 +39,9 @@ fn sec_060_the_macos_profile_allows_outgoing_connections_to_the_named_ports_only
     let text = with(vec![443, 8080], true);
     assert!(text.contains("(allow network-outbound (remote tcp \"*:443\"))\n") && text.contains("(allow network-outbound (remote tcp \"*:8080\"))\n"), "{text}");
     assert!(!text.contains("(allow network*)"), "no blanket network rule when ports are named: {text}");
+    assert!(!text.contains("unix-socket"), "named ports are TCP only: a unix socket needs the policy's unix_sockets (an agent, a credential helper, the askpass channel): {text}");
+    let socket = sbpl::profile(&Policy { network: true, ports: vec![443], unix_sockets: true, ..Policy::default() }).unwrap();
+    assert!(socket.contains("(allow network-outbound (remote unix-socket))\n") && socket.contains("\"*:443\""), "ports and a unix socket: {socket}");
     assert!(with(vec![], true).contains("(allow network*)"), "no ports: every connection");
     assert!(!with(vec![443], false).contains("network"), "ports without the network allow nothing");
 }
