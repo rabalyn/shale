@@ -1604,46 +1604,25 @@ fn matrix_env_send_a_sent_message_is_in_the_archive_note_after_the_sync_and_an_u
 // spec: CHAT-514
 #[test]
 #[ignore = "needs the Matrix test stack on the homelab (src/matrix/env_tests.rs)"]
-fn matrix_env_send_the_unencrypted_room_is_told_unencrypted_and_the_encrypted_room_is_not() {
+fn matrix_env_send_the_encryption_of_a_room_is_known_to_the_list_before_anything_is_sent() {
     use crate::chat::Encryption;
-    use matrix_sdk::ruma::api::client::room::create_room::v3::{Request as CreateRoom, RoomPreset};
     let Some(stack) = Stack::up() else { return };
     let Some(tool) = seed_tool() else { return };
+    // (this stack's Synapse encrypts every room it makes, `encryption_enabled_by_default_for_room_type: all`, so a room
+    // without encryption cannot be had here: the warning for one is tested with the made-up source and the unit tests)
     let dir = TestDir::new("matrix-env-send-plain");
-    let group = scratch_room(&tool);
+    let room = scratch_room(&tool);
     let mut duo = Duo::up(&stack, &dir);
-    // Bob makes a room without encryption and invites Alice, who joins (a bare client of each session, no store: only REST calls)
-    let layout = root_of(&dir);
-    let (bob_session, alice_session) = (session_of(&layout, &duo.bob.id), session_of(&layout, &duo.alice.id));
-    let homeserver = stack.env.homeserver.clone();
-    let alice_user = matrix_sdk::ruma::UserId::parse(&duo.alice.user_id).unwrap();
-    let plain = runtime().block_on(async move {
-        let client = |session| {
-            let homeserver = homeserver.clone();
-            async move {
-                let c = matrix_sdk::Client::builder().homeserver_url(homeserver).build().await.unwrap();
-                c.restore_session(session).await.unwrap();
-                c
-            }
-        };
-        let (bob, alice) = (client(bob_session).await, client(alice_session).await);
-        let mut request = CreateRoom::new();
-        request.name = Some(unique("Scratch plain"));
-        request.preset = Some(RoomPreset::PrivateChat);
-        request.invite = vec![alice_user];
-        let room = bob.create_room(request).await.expect("Bob makes a room without encryption").room_id().to_string();
-        alice.join_room_by_id(&matrix_sdk::ruma::RoomId::parse(&room).unwrap()).await.expect("Alice joins");
-        room
-    });
-    // the room list tells it: not encrypted here, encrypted there
-    duo.until("the rooms in Alice's list", |a, _| a.rooms.get(&plain).is_some() && a.rooms.get(&group).is_some());
-    assert_eq!(duo.wa.rooms.get(&plain).map(|r| r.encryption), Some(Encryption::Plain), "{:?}", duo.wa.rooms.get(&plain));
-    assert_eq!(duo.wa.rooms.get(&group).map(|r| r.encryption), Some(Encryption::Encrypted));
-    // and a message to the room without encryption goes, and Bob reads it
-    let id = duo.open(&plain);
-    let text = unique("to the open room");
-    duo.alice_sends(&plain, &text, None);
+    duo.until("the room in both lists", |a, b| a.rooms.get(&room).is_some() && b.rooms.get(&room).is_some());
+    // the state is known, not "unknown" (the box would be off): the room list takes it from the SDK, and the real
+    // source asks the server before it hands a message over
+    assert_eq!(duo.wa.rooms.get(&room).map(|r| r.encryption), Some(Encryption::Encrypted), "{:?}", duo.wa.rooms.get(&room));
+    assert_eq!(duo.wb.rooms.get(&room).map(|r| r.encryption), Some(Encryption::Encrypted));
+    let id = duo.open(&room);
+    let text = unique("to the encrypted room");
+    duo.alice_sends(&room, &text, None);
     duo.until("Bob has it", |_, b| b.events(&id).iter().any(|e| matches!(&e.content, crate::chat::Content::Message(m) if m.body == text)));
+    assert!(duo.wa.errors.is_empty(), "nothing was refused: {:?}", duo.wa.errors);
     let (a, b) = (duo.alice.id.clone(), duo.bob.id.clone());
     duo.signed.sign_out(&a);
     duo.signed.sign_out(&b);
