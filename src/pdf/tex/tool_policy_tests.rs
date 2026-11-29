@@ -3,7 +3,6 @@
 
 use super::engine::{Engine, Kind};
 use super::tool_policy::*;
-use crate::program::{confined, unconfined, Why};
 use crate::sandbox::Env;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
@@ -89,77 +88,83 @@ fn sec_060_a_real_install_of_tex_live_works_with_curl_tar_install_tl_and_tlmgr_i
     assert!(super::engine::managed_root(&data).join("bin").is_dir(), "{done:?}");
 }
 
-// ---------------------------------------------------------------- tar against the kernel
+#[cfg(target_os = "linux")]
+mod kernel {
+    use super::*;
+    use crate::program::{confined, unconfined, Why};
 
-/// One member of a ustar archive: the name is split into prefix and name where it is longer than 100 bytes.
-fn member(name: &str, data: &[u8]) -> Vec<u8> {
-    let (prefix, short) = if name.len() > 100 {
-        let at = name[..name.len() - 1].rmatch_indices('/').map(|(i, _)| i).find(|&i| name.len() - i - 1 <= 100 && i <= 155).expect("a name that splits");
-        (&name[..at], &name[at + 1..])
-    } else {
-        ("", name)
-    };
-    let mut h = [0u8; 512];
-    let mut put = |at: usize, text: &str| h[at..at + text.len()].copy_from_slice(text.as_bytes());
-    put(0, short);
-    put(100, "0000644\0");
-    put(108, "0000000\0");
-    put(116, "0000000\0");
-    put(124, &format!("{:011o}\0", data.len()));
-    put(136, "00000000000\0");
-    put(148, "        ");
-    put(156, "0");
-    put(257, "ustar\0");
-    put(263, "00");
-    put(345, prefix);
-    let sum: u32 = h.iter().map(|&b| u32::from(b)).sum();
-    h[148..156].copy_from_slice(format!("{sum:06o}\0 ").as_bytes());
-    let mut out = h.to_vec();
-    out.extend_from_slice(data);
-    out.resize(out.len().div_ceil(512) * 512, 0);
-    out
-}
+    // ---------------------------------------------------------------- tar against the kernel
 
-fn archive(members: &[(&str, &[u8])]) -> Vec<u8> {
-    let mut out: Vec<u8> = members.iter().flat_map(|(n, d)| member(n, d)).collect();
-    out.extend_from_slice(&[0u8; 1024]);
-    out
-}
-
-/// Run `tar -xP` (names are kept as they are: the program's own refusal of `..` and `/` is set aside) on `archive`
-/// into `into`, in the sandbox or not.
-fn unpack(archive: &Path, into: &Path, sandbox: bool) {
-    let mut cmd = if sandbox { confined("tar", &tar(archive, into, Duration::from_secs(60))) } else { unconfined("tar", Why::TestOnly) };
-    cmd.arg("-xPf").arg(archive).arg("-C").arg(into);
-    let _ = cmd.output().expect("tar is there");
-}
-
-// spec: SEC-060
-#[test]
-fn sec_060_tar_in_the_sandbox_cannot_write_outside_the_folder_it_unpacks_into() {
-    if unconfined("tar", Why::TestOnly).arg("--version").output().is_err() || !crate::sandbox::available() {
-        eprintln!("skipping: no tar, or this kernel has no Landlock");
-        return;
+    /// One member of a ustar archive: the name is split into prefix and name where it is longer than 100 bytes.
+    fn member(name: &str, data: &[u8]) -> Vec<u8> {
+        let (prefix, short) = if name.len() > 100 {
+            let at = name[..name.len() - 1].rmatch_indices('/').map(|(i, _)| i).find(|&i| name.len() - i - 1 <= 100 && i <= 155).expect("a name that splits");
+            (&name[..at], &name[at + 1..])
+        } else {
+            ("", name)
+        };
+        let mut h = [0u8; 512];
+        let mut put = |at: usize, text: &str| h[at..at + text.len()].copy_from_slice(text.as_bytes());
+        put(0, short);
+        put(100, "0000644\0");
+        put(108, "0000000\0");
+        put(116, "0000000\0");
+        put(124, &format!("{:011o}\0", data.len()));
+        put(136, "00000000000\0");
+        put(148, "        ");
+        put(156, "0");
+        put(257, "ustar\0");
+        put(263, "00");
+        put(345, prefix);
+        let sum: u32 = h.iter().map(|&b| u32::from(b)).sum();
+        h[148..156].copy_from_slice(format!("{sum:06o}\0 ").as_bytes());
+        let mut out = h.to_vec();
+        out.extend_from_slice(data);
+        out.resize(out.len().div_ceil(512) * 512, 0);
+        out
     }
-    let dir = TestDir::new("tar-escape");
-    let (into, abs_dir) = (dir.join("unpack"), dir.join("absolute"));
-    let (into_free, abs_free) = (dir.join("unpack-free"), dir.join("absolute-free"));
-    for d in [&into, &abs_dir, &into_free, &abs_free] {
-        std::fs::create_dir_all(d).unwrap();
+
+    fn archive(members: &[(&str, &[u8])]) -> Vec<u8> {
+        let mut out: Vec<u8> = members.iter().flat_map(|(n, d)| member(n, d)).collect();
+        out.extend_from_slice(&[0u8; 1024]);
+        out
     }
-    let abs_name = |d: &Path| d.join("abs.txt").to_string_lossy().trim_start_matches('/').to_string();
-    // a member that climbs out of the folder, one with an absolute name (the leading slash is added back below), one that is fine
-    let make = |abs: &Path| archive(&[("ok.txt", b"fine"), ("../escape.txt", b"out"), (&format!("/{}", abs_name(abs)), b"abs")]);
-    let (sandboxed, free) = (dir.join("a.tar"), dir.join("b.tar"));
-    std::fs::write(&sandboxed, make(&abs_dir)).unwrap();
-    std::fs::write(&free, make(&abs_free)).unwrap();
-    // without the sandbox the names are followed (so the test shows something)
-    unpack(&free, &into_free, false);
-    assert!(dir.join("escape.txt").exists() && abs_free.join("abs.txt").exists(), "tar -P writes outside when nothing stops it");
-    std::fs::remove_file(dir.join("escape.txt")).unwrap();
-    // in the sandbox it cannot
-    unpack(&sandboxed, &into, true);
-    assert!(!dir.join("escape.txt").exists(), "no file next to the folder");
-    assert!(!abs_dir.join("abs.txt").exists(), "no file at the absolute name");
-    assert_eq!(std::fs::read_to_string(into.join("ok.txt")).unwrap(), "fine", "what belongs in the folder is unpacked");
+
+    /// Run `tar -xP` (names are kept as they are: the program's own refusal of `..` and `/` is set aside) on `archive`
+    /// into `into`, in the sandbox or not.
+    fn unpack(archive: &Path, into: &Path, sandbox: bool) {
+        let mut cmd = if sandbox { confined("tar", &tar(archive, into, Duration::from_secs(60))) } else { unconfined("tar", Why::TestOnly) };
+        cmd.arg("-xPf").arg(archive).arg("-C").arg(into);
+        let _ = cmd.output().expect("tar is there");
+    }
+
+    // spec: SEC-060
+    #[test]
+    fn sec_060_tar_in_the_sandbox_cannot_write_outside_the_folder_it_unpacks_into() {
+        if unconfined("tar", Why::TestOnly).arg("--version").output().is_err() || !crate::sandbox::available() {
+            eprintln!("skipping: no tar, or this kernel has no Landlock");
+            return;
+        }
+        let dir = TestDir::new("tar-escape");
+        let (into, abs_dir) = (dir.join("unpack"), dir.join("absolute"));
+        let (into_free, abs_free) = (dir.join("unpack-free"), dir.join("absolute-free"));
+        for d in [&into, &abs_dir, &into_free, &abs_free] {
+            std::fs::create_dir_all(d).unwrap();
+        }
+        let abs_name = |d: &Path| d.join("abs.txt").to_string_lossy().trim_start_matches('/').to_string();
+        // a member that climbs out of the folder, one with an absolute name (the leading slash is added back below), one that is fine
+        let make = |abs: &Path| archive(&[("ok.txt", b"fine"), ("../escape.txt", b"out"), (&format!("/{}", abs_name(abs)), b"abs")]);
+        let (sandboxed, free) = (dir.join("a.tar"), dir.join("b.tar"));
+        std::fs::write(&sandboxed, make(&abs_dir)).unwrap();
+        std::fs::write(&free, make(&abs_free)).unwrap();
+        // without the sandbox the names are followed (so the test shows something)
+        unpack(&free, &into_free, false);
+        assert!(dir.join("escape.txt").exists() && abs_free.join("abs.txt").exists(), "tar -P writes outside when nothing stops it");
+        std::fs::remove_file(dir.join("escape.txt")).unwrap();
+        // in the sandbox it cannot
+        unpack(&sandboxed, &into, true);
+        assert!(!dir.join("escape.txt").exists(), "no file next to the folder");
+        assert!(!abs_dir.join("abs.txt").exists(), "no file at the absolute name");
+        assert_eq!(std::fs::read_to_string(into.join("ok.txt")).unwrap(), "fine", "what belongs in the folder is unpacked");
+    }
 }

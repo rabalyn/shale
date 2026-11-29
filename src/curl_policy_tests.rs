@@ -3,14 +3,9 @@
 //! where there is no curl or no Landlock.
 
 use crate::curl_policy::*;
-use crate::program::{confined, unconfined, Why};
 use crate::sandbox::Env;
-use std::io::{Read, Write};
-use std::net::TcpListener;
 use std::path::{Path, PathBuf};
-use std::process::Command;
 use std::time::Duration;
-use test_dir::TestDir;
 
 fn no_env(_: &str) -> Option<String> {
     None
@@ -105,102 +100,112 @@ fn sec_060_tar_reads_its_archive_and_writes_only_where_it_unpacks_with_no_networ
     assert!(!p.network && p.ports.is_empty());
 }
 
-// ---------------------------------------------------------------- against the kernel and the real curl
+#[cfg(target_os = "linux")]
+mod kernel {
+    use super::*;
+    use crate::program::{confined, unconfined, Why};
+    use std::io::{Read, Write};
+    use std::net::TcpListener;
+    use std::process::Command;
+    use test_dir::TestDir;
 
-/// Whether these tests can run here: the real `curl` and a kernel that keeps files and (for ports) TCP connections.
-fn can_run(ports: bool) -> bool {
-    if unconfined("curl", Why::TestOnly).arg("--version").output().is_err() {
-        eprintln!("skipping: curl is not installed");
-        return false;
-    }
-    if !crate::sandbox::available() || (ports && crate::sandbox::abi() < 4) {
-        eprintln!("skipping: this kernel has no Landlock{}", if ports { " with a rule for ports (Linux 6.7)" } else { "" });
-        return false;
-    }
-    true
-}
+    // ---------------------------------------------------------------- against the kernel and the real curl
 
-/// A web server on 127.0.0.1 that answers every request with `hello`; its port.
-fn serve() -> u16 {
-    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
-    let port = listener.local_addr().unwrap().port();
-    std::thread::spawn(move || {
-        for mut s in listener.incoming().flatten() {
-            let mut buf = [0u8; 2048];
-            let _ = s.read(&mut buf);
-            let _ = s.write_all(b"HTTP/1.0 200 OK\r\nContent-Length: 5\r\n\r\nhello");
+    /// Whether these tests can run here: the real `curl` and a kernel that keeps files and (for ports) TCP connections.
+    fn can_run(ports: bool) -> bool {
+        if unconfined("curl", Why::TestOnly).arg("--version").output().is_err() {
+            eprintln!("skipping: curl is not installed");
+            return false;
         }
-    });
-    port
-}
-
-fn run(mut cmd: Command) -> (bool, String) {
-    let out = cmd.output().unwrap();
-    (out.status.success(), String::from_utf8_lossy(&out.stderr).into_owned())
-}
-
-// spec: SEC-060
-#[test]
-fn sec_060_a_confined_curl_cannot_read_a_file_of_the_person_even_when_curl_itself_would() {
-    if !can_run(false) {
-        return;
+        if !crate::sandbox::available() || (ports && crate::sandbox::abi() < 4) {
+            eprintln!("skipping: this kernel has no Landlock{}", if ports { " with a rule for ports (Linux 6.7)" } else { "" });
+            return false;
+        }
+        true
     }
-    let dir = TestDir::new("curl-canary");
-    let canary = dir.join("canary.txt");
-    std::fs::write(&canary, "secret").unwrap();
-    let url = format!("file://{}", canary.display());
-    // curl is told to accept `file://` (its own `--proto` refusal is set aside): the sandbox is what stops it
-    let args = ["-q", "-sS", "--proto", "=file", "-o", "/dev/null", "-w", "%{size_download}"];
-    let mut free = unconfined("curl", Why::TestOnly);
-    free.args(args).arg(&url);
-    let (worked, why) = run(free);
-    assert!(worked, "without the sandbox curl reads the canary: {why}");
-    let policy = curl_with(&fetch("https://example.org/", None), &no_env);
-    let mut sandboxed = confined("curl", &policy);
-    sandboxed.args(args).arg(&url);
-    let (worked, _) = run(sandboxed);
-    assert!(!worked, "the canary of the person is out of reach of the sandbox");
-}
 
-// spec: SEC-060
-#[test]
-fn sec_060_a_confined_curl_writes_in_its_output_folder_and_nowhere_else() {
-    if !can_run(true) {
-        return;
+    /// A web server on 127.0.0.1 that answers every request with `hello`; its port.
+    fn serve() -> u16 {
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let port = listener.local_addr().unwrap().port();
+        std::thread::spawn(move || {
+            for mut s in listener.incoming().flatten() {
+                let mut buf = [0u8; 2048];
+                let _ = s.read(&mut buf);
+                let _ = s.write_all(b"HTTP/1.0 200 OK\r\nContent-Length: 5\r\n\r\nhello");
+            }
+        });
+        port
     }
-    let dir = TestDir::new("curl-write");
-    let (out, other) = (dir.join("out"), dir.join("other"));
-    std::fs::create_dir_all(&out).unwrap();
-    std::fs::create_dir_all(&other).unwrap();
-    let port = serve();
-    let url = format!("http://127.0.0.1:{port}/a");
-    let policy = curl_with(&fetch(&url, Some(&out)), &no_env);
-    let mut ok = confined("curl", &policy);
-    ok.args(["-q", "-sS", "--proto", "=http", "-o"]).arg(out.join("got")).arg(&url);
-    let (worked, why) = run(ok);
-    assert!(worked, "the output folder is writable: {why}");
-    assert_eq!(std::fs::read_to_string(out.join("got")).unwrap(), "hello");
-    let mut outside = confined("curl", &policy);
-    outside.args(["-q", "-sS", "--proto", "=http", "-o"]).arg(other.join("escape")).arg(&url);
-    let (worked, _) = run(outside);
-    assert!(!worked && !other.join("escape").exists(), "a folder that is not its own cannot be written");
-}
 
-// spec: SEC-060
-#[test]
-fn sec_060_a_confined_curl_connects_to_the_port_of_its_address_and_to_no_other() {
-    if !can_run(true) {
-        return;
+    fn run(mut cmd: Command) -> (bool, String) {
+        let out = cmd.output().unwrap();
+        (out.status.success(), String::from_utf8_lossy(&out.stderr).into_owned())
     }
-    let (allowed, refused) = (serve(), serve());
-    let url = |p: u16| format!("http://127.0.0.1:{p}/a");
-    let policy = curl_with(&fetch(&url(allowed), None), &no_env);
-    let mut ok = confined("curl", &policy);
-    ok.args(["-q", "-sS", "--proto", "=http", "-o", "/dev/null"]).arg(url(allowed));
-    let (worked, why) = run(ok);
-    assert!(worked, "the allowed port answers: {why}");
-    let mut other = confined("curl", &policy);
-    other.args(["-q", "-sS", "--proto", "=http", "-o", "/dev/null", "--connect-timeout", "5"]).arg(url(refused));
-    let (worked, _) = run(other);
-    assert!(!worked, "a local server on another port is refused although it is there");
+
+    // spec: SEC-060
+    #[test]
+    fn sec_060_a_confined_curl_cannot_read_a_file_of_the_person_even_when_curl_itself_would() {
+        if !can_run(false) {
+            return;
+        }
+        let dir = TestDir::new("curl-canary");
+        let canary = dir.join("canary.txt");
+        std::fs::write(&canary, "secret").unwrap();
+        let url = format!("file://{}", canary.display());
+        // curl is told to accept `file://` (its own `--proto` refusal is set aside): the sandbox is what stops it
+        let args = ["-q", "-sS", "--proto", "=file", "-o", "/dev/null", "-w", "%{size_download}"];
+        let mut free = unconfined("curl", Why::TestOnly);
+        free.args(args).arg(&url);
+        let (worked, why) = run(free);
+        assert!(worked, "without the sandbox curl reads the canary: {why}");
+        let policy = curl_with(&fetch("https://example.org/", None), &no_env);
+        let mut sandboxed = confined("curl", &policy);
+        sandboxed.args(args).arg(&url);
+        let (worked, _) = run(sandboxed);
+        assert!(!worked, "the canary of the person is out of reach of the sandbox");
+    }
+
+    // spec: SEC-060
+    #[test]
+    fn sec_060_a_confined_curl_writes_in_its_output_folder_and_nowhere_else() {
+        if !can_run(true) {
+            return;
+        }
+        let dir = TestDir::new("curl-write");
+        let (out, other) = (dir.join("out"), dir.join("other"));
+        std::fs::create_dir_all(&out).unwrap();
+        std::fs::create_dir_all(&other).unwrap();
+        let port = serve();
+        let url = format!("http://127.0.0.1:{port}/a");
+        let policy = curl_with(&fetch(&url, Some(&out)), &no_env);
+        let mut ok = confined("curl", &policy);
+        ok.args(["-q", "-sS", "--proto", "=http", "-o"]).arg(out.join("got")).arg(&url);
+        let (worked, why) = run(ok);
+        assert!(worked, "the output folder is writable: {why}");
+        assert_eq!(std::fs::read_to_string(out.join("got")).unwrap(), "hello");
+        let mut outside = confined("curl", &policy);
+        outside.args(["-q", "-sS", "--proto", "=http", "-o"]).arg(other.join("escape")).arg(&url);
+        let (worked, _) = run(outside);
+        assert!(!worked && !other.join("escape").exists(), "a folder that is not its own cannot be written");
+    }
+
+    // spec: SEC-060
+    #[test]
+    fn sec_060_a_confined_curl_connects_to_the_port_of_its_address_and_to_no_other() {
+        if !can_run(true) {
+            return;
+        }
+        let (allowed, refused) = (serve(), serve());
+        let url = |p: u16| format!("http://127.0.0.1:{p}/a");
+        let policy = curl_with(&fetch(&url(allowed), None), &no_env);
+        let mut ok = confined("curl", &policy);
+        ok.args(["-q", "-sS", "--proto", "=http", "-o", "/dev/null"]).arg(url(allowed));
+        let (worked, why) = run(ok);
+        assert!(worked, "the allowed port answers: {why}");
+        let mut other = confined("curl", &policy);
+        other.args(["-q", "-sS", "--proto", "=http", "-o", "/dev/null", "--connect-timeout", "5"]).arg(url(refused));
+        let (worked, _) = run(other);
+        assert!(!worked, "a local server on another port is refused although it is there");
+    }
 }
