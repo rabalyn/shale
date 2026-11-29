@@ -12,7 +12,7 @@
 use crate::config::CryptoStandard;
 use serde::{Deserialize, Serialize};
 use std::io::{Read, Write};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::process::Stdio;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
@@ -561,6 +561,9 @@ pub struct SigStatus {
     /// runs in a home of its own, where the certificate is only known for that call).
     #[serde(default)]
     pub emails: Vec<String>,
+    /// The check ran without revocation lists, because none was cached and nothing may be fetched (SEC-053).
+    #[serde(default)]
+    pub revocation_unchecked: bool,
 }
 
 /// Read the signatures out of status lines, in order.
@@ -615,11 +618,11 @@ pub fn signatures(status: &[Status]) -> Vec<SigStatus> {
             }
             _ => continue,
         };
-        out.push(SigStatus { state, fingerprint: key_id.clone(), key_id, signer, trust: Trust::Unknown, time: None, emails: Vec::new() });
+        out.push(SigStatus { state, fingerprint: key_id.clone(), key_id, signer, trust: Trust::Unknown, time: None, emails: Vec::new(), revocation_unchecked: false });
     }
     // gpgsm does not name a signer whose certificate it does not have: `ERROR verify.findkey <code 9>`
     if out.is_empty() && status.iter().any(|s| s.keyword == "ERROR" && s.args.starts_with("verify.findkey") && s.fields().get(1).and_then(|n| n.parse::<u32>().ok()).is_some_and(|n| n & 0xFFFF == 9)) {
-        out.push(SigStatus { state: SigState::UnknownKey, key_id: String::new(), fingerprint: String::new(), signer: String::new(), trust: Trust::Unknown, time: None, emails: Vec::new() });
+        out.push(SigStatus { state: SigState::UnknownKey, key_id: String::new(), fingerprint: String::new(), signer: String::new(), trust: Trust::Unknown, time: None, emails: Vec::new(), revocation_unchecked: false });
     }
     out
 }
@@ -700,7 +703,10 @@ impl Gnupg {
         let real = self.real_home(cancel)?;
         let dir = TempDir::new()?;
         let io = |e: std::io::Error| GpgError::Io(e.to_string());
-        for name in HOME_FILES {
+        // a home that keeps its certificates in keyboxd has no `pubring.kbx`; its certificates are read through that
+        // keyboxd (read-only) and put into the keybox of the throw-away home, which has no keyboxd (SEC-053)
+        let keyboxd = uses_keyboxd(&real);
+        for name in HOME_FILES.iter().filter(|n| !(keyboxd && **n == "pubring.kbx")) {
             if let Ok(bytes) = std::fs::read(real.join(name)) {
                 crate::fsutil::write_atomic_private(&dir.path.join(name), &bytes).map_err(io)?;
             }
@@ -722,8 +728,22 @@ impl Gnupg {
         crate::fsutil::write_atomic_private(&dir.path.join("gpg-agent.conf"), format!("no-allow-mark-trusted\npinentry-program {no_pinentry}\n").as_bytes()).map_err(io)?;
         crate::fsutil::write_atomic_private(&dir.path.join("dirmngr.conf"), b"disable-http\ndisable-ldap\n").map_err(io)?;
         let g = Gnupg { home: Some(dir.path.clone()), ..self.clone() };
-        Ok(OfflineHome { g, _dir: dir })
+        let home = OfflineHome { g, _dir: dir };
+        if keyboxd {
+            // best effort: without the export the home only knows the certificates of the message
+            if let Ok(export) = self.run(CryptoStandard::Smime, &["--export", "--armor"], b"", SHORT, cancel) {
+                if !export.stdout.is_empty() {
+                    let _ = home.g.run(CryptoStandard::Smime, &["--disable-dirmngr", "--import"], &export.stdout, SHORT, cancel);
+                }
+            }
+        }
+        Ok(home)
     }
+}
+
+/// Does the GnuPG home `real` keep its certificates in keyboxd (`use-keyboxd` in its `common.conf`)?
+fn uses_keyboxd(real: &Path) -> bool {
+    std::fs::read_to_string(real.join("common.conf")).is_ok_and(|t| t.lines().any(|l| l.trim() == "use-keyboxd"))
 }
 
 impl OfflineHome {
@@ -732,12 +752,17 @@ impl OfflineHome {
     /// does for a certificate whose list was never loaded. The signatures come with the addresses of their certificates.
     fn verify(&self, args: &[&str], input: &[u8], cancel: &AtomicBool) -> Result<(Run, Vec<SigStatus>), GpgError> {
         let mut run = self.g.run(CryptoStandard::Smime, args, input, SHORT, cancel)?;
+        let mut unchecked = false;
         if run.status.iter().any(|st| st.keyword.starts_with("TRUST_") && st.fields().first().and_then(|c| c.parse::<u32>().ok()).is_some_and(|c| matches!(c & 0xFFFF, 60 | 95))) {
             let mut again = vec!["--disable-dirmngr"];
             again.extend(args);
             run = self.g.run(CryptoStandard::Smime, &again, input, SHORT, cancel)?;
+            unchecked = true;
         }
         let mut sigs = signatures(&run.status);
+        for sig in &mut sigs {
+            sig.revocation_unchecked = unchecked;
+        }
         for sig in sigs.iter_mut().filter(|g| is_key_id(&g.fingerprint)) {
             if let Ok(Some(k)) = self.g.key_info(CryptoStandard::Smime, &sig.fingerprint, cancel) {
                 sig.emails = k.emails;
@@ -1123,7 +1148,7 @@ pub(crate) mod testkit {
             TestHome { g: Gnupg { home: Some(dir.to_path_buf()), ..Gnupg::system() }, dir }
         }
 
-        fn cmd(&self, program: &str) -> Command {
+        pub fn cmd(&self, program: &str) -> Command {
             let mut c = Command::new(program);
             c.env("GNUPGHOME", home_text(&self.dir)).stdin(Stdio::null());
             c
@@ -1955,6 +1980,82 @@ mod tests {
         // control: where the CA is trusted the same certificate is offered
         let found = sender.g.list_keys(CryptoStandard::Smime, false, Some("sender@example.org"), &no_cancel()).unwrap();
         assert_eq!(crate::mail::crypto::best_key(found, CryptoStandard::Smime).map(|k| k.fingerprint), Some(cert.fpr.clone()));
+    }
+
+    /// A home whose certificates live in keyboxd (`use-keyboxd`), with a trusted test CA and one certificate of it.
+    fn keyboxd_home() -> (TestHome, TestCa, CaCert) {
+        let h = TestHome::new();
+        std::fs::write(h.dir.join("common.conf"), "use-keyboxd\n").unwrap();
+        let ca = TestCa::new(&h, "Keyboxd Test CA");
+        let cert = ca.issue(&h, "Keyboxd Person", "kbx@example.org");
+        (h, ca, cert)
+    }
+
+    /// Every file of `dir` with its size, except sockets and lock files.
+    fn home_snapshot(dir: &Path) -> Vec<(String, u64)> {
+        fn walk(dir: &Path, base: &Path, out: &mut Vec<(String, u64)>) {
+            for e in std::fs::read_dir(dir).into_iter().flatten().flatten() {
+                let (p, name) = (e.path(), e.file_name().to_string_lossy().into_owned());
+                let t = e.file_type().unwrap();
+                if t.is_dir() {
+                    walk(&p, base, out);
+                } else if t.is_file() && !name.contains("lock") && !name.starts_with(".#") {
+                    out.push((p.strip_prefix(base).unwrap().display().to_string(), e.metadata().unwrap().len()));
+                }
+            }
+        }
+        let mut out = Vec::new();
+        walk(dir, dir, &mut out);
+        out.sort();
+        out
+    }
+
+    // spec: SEC-053, SEC-043
+    #[cfg(unix)]
+    #[test]
+    fn sec_053_a_home_with_keyboxd_verifies_as_trusted_and_offers_its_certificates_and_stays_untouched() {
+        if !have_gnupg() || !have_openssl() {
+            return;
+        }
+        let (h, ca, cert) = keyboxd_home();
+        assert!(!h.dir.join("pubring.kbx").exists(), "the certificates are in keyboxd, not in a keybox");
+        let data = b"signed with keyboxd\r\n";
+        let sig = cert.sign(&ca, data);
+        let before = home_snapshot(&h.dir);
+        let v = h.g.verify_detached(CryptoStandard::Smime, &sig, data, &no_cancel()).unwrap();
+        assert_eq!((v.len(), v[0].state, v[0].trust, v[0].fingerprint.as_str()), (1, SigState::Good, Trust::Full, cert.fpr.as_str()), "{v:?}");
+        let found = h.g.list_keys(CryptoStandard::Smime, false, Some("kbx@example.org"), &no_cancel()).unwrap();
+        assert_eq!(crate::mail::crypto::best_key(found, CryptoStandard::Smime).map(|k| k.fingerprint), Some(cert.fpr.clone()));
+        // a mail from another CA, which this home does not know, is verified (and not trusted) without a trace
+        let other_home = TestHome::new();
+        let other_ca = TestCa::new(&other_home, "Stranger CA");
+        let other = other_ca.issue(&other_home, "Stranger", "stranger@example.org");
+        let v = h.g.verify_detached(CryptoStandard::Smime, &other.sign(&other_ca, data), data, &no_cancel()).unwrap();
+        assert!(!matches!(v[0].trust, Trust::Full | Trust::Ultimate), "{v:?}");
+        assert_eq!(home_snapshot(&h.dir), before, "nothing was written to the person's home");
+        let listed = h.cmd("gpgsm").args(["--batch", "--list-keys", "--with-colons"]).output().unwrap();
+        assert!(!String::from_utf8_lossy(&listed.stdout).contains("Stranger"), "the certificates of the mail are not in the person's store");
+    }
+
+    // spec: SEC-053
+    #[cfg(unix)]
+    #[test]
+    fn sec_053_a_signature_checked_without_any_revocation_list_says_so() {
+        if !have_gnupg() || !have_openssl() {
+            return;
+        }
+        let (h, ca, cert) = keyboxd_home();
+        let data = b"no list yet\r\n";
+        let sig = cert.sign(&ca, data);
+        // the control: the list is cached, so revocation was checked
+        let v = h.g.verify_detached(CryptoStandard::Smime, &sig, data, &no_cancel()).unwrap();
+        assert!(!v[0].revocation_unchecked, "{v:?}");
+        // the same home without the cached list
+        std::fs::remove_dir_all(h.dir.join("crls.d")).unwrap();
+        let v = h.g.verify_detached(CryptoStandard::Smime, &sig, data, &no_cancel()).unwrap();
+        assert_eq!((v[0].state, v[0].trust, v[0].revocation_unchecked), (SigState::Good, Trust::Full, true), "{v:?}");
+        let line = crate::mail::crypto::SigLine { standard: CryptoStandard::Smime, sig: v[0].clone(), scope: crate::mail::crypto::Scope::Whole, from_ok: None };
+        assert!(line.describe().1.contains("revocation was not checked"), "{}", line.describe().1);
     }
 
     // spec: MAIL-170, SEC-043
