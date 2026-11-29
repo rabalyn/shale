@@ -16,6 +16,7 @@ use std::ffi::{OsStr, OsString};
 use std::path::PathBuf;
 use std::process::Command;
 
+pub mod curl;
 pub mod notice;
 pub mod policies;
 #[cfg(target_os = "linux")]

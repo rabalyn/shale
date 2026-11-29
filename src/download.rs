@@ -31,9 +31,16 @@ fn protos(r: &Request) -> &'static str {
     }
 }
 
-/// The curl command of a request (without the output file).
-fn command(r: &Request) -> Command {
-    let mut c = crate::program::unconfined("curl", crate::program::Why::NotYetConfined);
+/// The sandbox policy of the curl run of a request that writes the file `to` (SEC-060): the system and the
+/// certificates to read, no home, the folder of `to` to write in, the port of the address (and of https, which a
+/// redirect may lead to).
+fn policy(r: &Request, to: &Path) -> crate::sandbox::Policy {
+    crate::sandbox::curl::curl(&crate::sandbox::curl::Fetch { url: r.url, follows: true, output_dir: to.parent(), timeout: r.timeout, max_bytes: Some(r.max_bytes), read_also: &[] })
+}
+
+/// The curl command of a request that writes the file `to` (without the arguments that name the file and the address).
+fn command(r: &Request, to: &Path) -> Command {
+    let mut c = crate::program::confined("curl", &policy(r, to));
     c.args(["-q", "-sS", "-g", "-f", "-L", "--path-as-is", "--max-redirs", "5", "--proto", protos(r), "--proto-redir", "=https", "--connect-timeout", "20", "--max-filesize"]).arg(r.max_bytes.to_string());
     for h in r.headers {
         c.arg("-H").arg(h);
@@ -47,7 +54,7 @@ pub fn to_file(cancel: &AtomicBool, r: &Request, to: &Path) -> Result<(), String
     if crate::limits::url_has_glob(r.url) {
         return Err("the address contains [ ] { } characters".into());
     }
-    let mut c = command(r);
+    let mut c = command(r, to);
     c.arg("-o").arg(to).arg(r.url);
     let run = proc::run(c, r.timeout, Some(cancel), |_| {}).map_err(|e| format!("could not run curl ({e}) — is curl installed?"))?;
     match run.ending {
@@ -73,7 +80,7 @@ mod tests {
         assert_eq!(protos(&req("https://example.org/a", true)), "=https");
         assert_eq!(protos(&req("http://127.0.0.1:1/a", false)), "=https");
         assert_eq!(protos(&req("http://127.0.0.1:1/a", true)), "=http,https");
-        let args: Vec<String> = command(&req("https://example.org/a", false)).get_args().map(|a| a.to_string_lossy().into_owned()).collect();
+        let args: Vec<String> = command(&req("https://example.org/a", false), Path::new("out")).get_args().map(|a| a.to_string_lossy().into_owned()).collect();
         assert!(args.windows(2).any(|w| w == ["--proto-redir", "=https"]) && args.contains(&"-q".to_string()), "{args:?}");
     }
 

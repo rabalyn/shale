@@ -28,6 +28,7 @@ pub mod settings_ui;
 pub mod setup;
 pub mod setup_ui;
 pub mod thesis;
+pub(crate) mod tool_policy;
 pub mod writer;
 
 pub use engine::TexConfig;
@@ -98,6 +99,8 @@ mod thesis_env_tests;
 mod thesis_set_tests;
 #[cfg(test)]
 mod thesis_tests;
+#[cfg(test)]
+mod tool_policy_tests;
 #[cfg(test)]
 mod writer_env_tests;
 #[cfg(test)]
