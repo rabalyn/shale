@@ -409,6 +409,9 @@ fn step(opts: &Options, what: &str) {
     }
 }
 
+/// What the export says when the system could not put the programs in a sandbox (SEC-037).
+pub const UNCONFINED_WARNING: &str = "The compile runs without a sandbox on this system: the programs could read and write files outside the work folder. Only compile templates and documents you trust.";
+
 fn compile_in(engine: &Engine, work: &WorkDir, main_tex: &str, opts: &Options) -> Result<CompileOutput, CompileError> {
     let fail = |headline: String, problems: Vec<Problem>, log_tail: String| CompileError { headline, problems, log_tail };
     if !valid_main_name(main_tex) {
@@ -418,6 +421,8 @@ fn compile_in(engine: &Engine, work: &WorkDir, main_tex: &str, opts: &Options) -
     let stem = &main_tex[..main_tex.len() - 4];
     // a private font cache and temporary folder, and the sandbox of the system where it has one (SEC-037)
     let prepared = confine::setup(engine, work.path(), &opts.tex_inputs, opts.cancel.as_deref()).map_err(|e| fail(format!("the work folder could not be prepared ({e})"), vec![], String::new()))?;
+    // set when the system could not confine a program (the export then says so, SEC-037)
+    let unconfined = std::cell::Cell::new(false);
     let base = |program: &str| {
         let mut c = engine.command(program);
         c.current_dir(work.path()).env("TEXINPUTS", &inputs).env("BIBINPUTS", &inputs);
@@ -425,7 +430,9 @@ fn compile_in(engine: &Engine, work: &WorkDir, main_tex: &str, opts: &Options) -
         c.env("openout_any", "p");
         c.envs(prepared.env.iter().map(|(k, v)| (k, v)));
         if let Some(policy) = &prepared.policy {
-            crate::sandbox::confine(&mut c, policy);
+            if !crate::sandbox::confine(&mut c, policy) {
+                unconfined.set(true);
+            }
         }
         c
     };
@@ -533,6 +540,9 @@ fn compile_in(engine: &Engine, work: &WorkDir, main_tex: &str, opts: &Options) -
             warnings.push(format!("LuaLaTeX was run {runs} times and still asked for another run: the numbers and references in the PDF may be stale"));
             break;
         }
+    }
+    if unconfined.get() {
+        warnings.push(UNCONFINED_WARNING.to_string());
     }
     match crate::fsutil::read(work.path().join(format!("{stem}.pdf"))) {
         Ok(pdf) if !pdf.is_empty() => Ok(CompileOutput { pdf, runs, font_cache_built, warnings }),
