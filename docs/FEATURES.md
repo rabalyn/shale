@@ -1948,7 +1948,7 @@ Windows programs are not confined yet (a restricted token with low integrity is 
   `~/.ssh` or makes an ed25519 key and shows the public key with a **Copy** button and a link to the provider's "add a key"
   page). The token is kept in the system keyring (the Secret Service, the Keychain or the Credential Manager), never in a file, in
   `.git/config`, in the address or on a command line; git gets it from Shale's own helper (`GIT_ASKPASS`, the Shale program started
-  without a window). Where the provider has an API (Forgejo, Gitea, GitHub) the wizard lists your repositories and creates a private
+  without a window, which only the Shale that started that git run answers, SEC-054). Where the provider has an API (Forgejo, Gitea, GitHub) the wizard lists your repositories and creates a private
   one; elsewhere it links to the provider's website and takes the address. Before the first sync it says what will happen
   (an empty repository gets your notes, a repository with notes comes down, both with notes are merged and nothing is deleted),
   and the **test sync** is one real sync with the result in plain words (it worked, wrong user name or token, no network, no

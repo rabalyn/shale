@@ -26,7 +26,9 @@ pub(super) fn run(git: &Git, dir: &Path, args: &[&OsStr], cancel: &Cancel) -> Re
     if cancel.is_cancelled() {
         return Err(Failure::Cancelled);
     }
-    let mut child = git.command(dir, args).spawn().map_err(|e| Failure::Error(format!("git could not be started ({}): {e}", git.program.display())))?;
+    // the command stays until the child has ended: it holds the right of this run to ask for a token (SEC-054)
+    let mut command = git.command(dir, args);
+    let mut child = command.spawn().map_err(|e| Failure::Error(format!("git could not be started ({}): {e}", git.program.display())))?;
     let (out, err) = (drain(child.stdout.take()), drain(child.stderr.take()));
     let status = loop {
         match child.try_wait() {
