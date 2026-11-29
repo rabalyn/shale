@@ -15,6 +15,8 @@ use std::collections::HashMap;
 use std::sync::Mutex;
 use std::time::Duration;
 
+pub mod files;
+
 /// A new message that should notify: what the notification center posts (CHAT-176). No text of the message.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Arrival {
@@ -57,6 +59,9 @@ pub struct AccountRt {
     /// the rooms whose notification mode was asked to change (CHAT-530), with the mode asked for: "Saving…" until the
     /// list of rooms reports it
     pub notify_saving: HashMap<String, NotifyMode>,
+    /// the account's client is being built again because `chat_exclude_insecure_devices` changed (CHAT-516), since this time of
+    /// the window's clock: a task of the busy registry until the client says it is done (CHAT-529)
+    pub rebuilding: Option<f64>,
 }
 
 impl AccountRt {
@@ -66,6 +71,11 @@ impl AccountRt {
         }
     }
 
+    /// Whether a source answers this account (a file is handed over only to one that does).
+    fn has_source(&self) -> bool {
+        self.source.is_some()
+    }
+
     /// The state of the connection as the window shows it.
     pub fn sync(&self) -> SyncState {
         match &self.problem {
@@ -73,6 +83,14 @@ impl AccountRt {
             None => self.info.sync.clone(),
         }
     }
+}
+
+/// What the person answers when closing the window with held messages (CHAT-509).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum QuitAnswer {
+    SendNow,
+    Discard,
+    Cancel,
 }
 
 pub struct ChatState {
@@ -96,6 +114,32 @@ pub struct ChatState {
     pub(crate) jumps: Vec<super::jump::Jump>,
     /// the input boxes: one draft per room, in memory only (CHAT-502)
     pub composer: super::composer::Composer,
+    /// the files of the boxes: the dialogs, the checks and the uploads (CHAT-524 to CHAT-529)
+    pub files: files::Files,
+    /// the messages that wait for their time, Undo and Send now (CHAT-509)
+    pub hold: super::composer::hold::Hold,
+    /// the window's clock in seconds (egui's `time`, set every frame): the hold, the typing notices and the receipts run on it
+    pub clock: f64,
+    /// typing notices (CHAT-518), and whether a box was drawn in the last frame (else the notice ends)
+    pub(crate) typing: super::composer::typing::Typing,
+    pub(crate) typing_drawn: bool,
+    /// read receipts (CHAT-517)
+    pub(crate) receipts: super::receipts::Receipts,
+    /// messages given to a source that has not yet said they are in its stored send queue (CHAT-509)
+    pub(crate) in_flight: usize,
+    /// the question that closing the window asks while messages are held (CHAT-509)
+    pub(crate) quit: super::composer::hold::Quit,
+    /// whether a room of the chat was drawn in the last frame (else no receipt is due, CHAT-517)
+    pub(crate) receipt_drawn: bool,
+    /// the question about a person whose identity changed that waits for the person's answer (CHAT-516): the account, the
+    /// person and what was asked
+    pub(crate) identity_ask: Option<(String, String, IdentityAction)>,
+    /// the sending settings that the client was last told (CHAT-516, CHAT-517)
+    policy_sent: SendPolicy,
+    /// the client was told the sending settings once (a change after that rebuilds its clients, CHAT-516)
+    policy_told: bool,
+    /// the busy tasks of the notification mode being saved and of a client being rebuilt (CHAT-529), by what they are for
+    settings_tasks: HashMap<String, crate::busy::Task>,
     ctx: Arc<Mutex<Option<egui::Context>>>,
     wake: Waker,
     /// the Matrix client (CHAT-150), started on first use when `real` allows it
@@ -141,6 +185,19 @@ impl ChatState {
             archive: Default::default(),
             jumps: vec![],
             composer: Default::default(),
+            files: Default::default(),
+            hold: Default::default(),
+            clock: 0.0,
+            typing: Default::default(),
+            typing_drawn: false,
+            receipts: Default::default(),
+            in_flight: 0,
+            quit: Default::default(),
+            receipt_drawn: false,
+            identity_ask: None,
+            policy_sent: SendPolicy::default(),
+            policy_told: false,
+            settings_tasks: HashMap::new(),
             ctx: cell,
             wake,
             backend: None,
@@ -250,6 +307,13 @@ impl ChatState {
         for gone in self.accounts.iter().filter(|a| !entries.iter().any(|e| e.id == a.entry.id)) {
             self.media.forget_account(&gone.entry.id);
             self.composer.forget_account(&gone.entry.id);
+            self.receipts.forget_account(&gone.entry.id);
+            self.files.forget_account(&gone.entry.id);
+            // a sign-out or the removal of an account discards its held messages, and says so (CHAT-509)
+            let n = self.hold.discard_account(&gone.entry.id);
+            if n > 0 {
+                self.messages.push(format!("{n} held {} for {} {} discarded.", if n == 1 { "message" } else { "messages" }, gone.entry.user_id, if n == 1 { "was" } else { "were" }));
+            }
         }
         self.accounts.retain(|a| entries.iter().any(|e| e.id == a.entry.id));
         for e in entries {
@@ -265,16 +329,256 @@ impl ChatState {
     }
 
     /// Send what is typed in the box of a room (CHAT-502, CHAT-501): the window asks for it when the person presses the
-    /// key or Send. True when a message went to the source. Part 2a-1: **only the made-up account** takes it, a real one
-    /// says so and keeps the text in the box. (The first gate is `composer::availability`, which turns the box off.)
-    pub fn send_message(&mut self, chat: &ChatRef) -> bool {
-        let Some(a) = self.accounts.iter().find(|a| a.entry.id == chat.account) else { return false };
-        if !a.entry.demo {
-            self.messages.push(super::composer::NOT_ENABLED.into());
+    /// key or Send. The message is **held** for the undo window (CHAT-509) and handed to the source when its time is up
+    /// (`tick_hold`); with a hold of 0 seconds it goes now. True when a message was taken out of the box.
+    pub fn send_message(&mut self, b: impl Into<super::composer::BoxRef>) -> bool {
+        let b = b.into();
+        let chat = &b.chat;
+        // the box's own gate (CHAT-502, CHAT-514, CHAT-536): a box that is off sends nothing
+        let gate = |a: &AccountRt, r: &RoomSummary| (r.encryption, super::composer::box_availability(a, r, b.thread.as_deref()));
+        let Some((encryption, off)) = self.account(&chat.account).and_then(|a| a.rooms.get(&chat.room).map(|r| gate(a, r))) else { return false };
+        if let super::composer::Availability::Off(why) = off {
+            self.messages.push(why);
             return false;
         }
-        let Some(command) = self.composer.send(chat) else { return false };
-        self.account_mut(&chat.account).map(|a| a.send(command)).is_some()
+        let Some(taken) = self.composer.take(&b) else { return false };
+        // (the files of the links were confirmed one by one before this, `send_box`: they have their own uploads)
+        let Some(message) = taken.message else { return true };
+        let seconds = self.composer.settings.undo_seconds.min(super::composer::hold::MAX_SECONDS);
+        let held =
+            super::composer::hold::Held { chat: chat.clone(), message, text: taken.text, edit: taken.edit, reply: taken.reply, thread: b.thread.clone(), encrypted: encryption == Encryption::Encrypted, due: self.clock + f64::from(seconds) };
+        self.hold.push(held);
+        if seconds == 0 {
+            self.tick_hold();
+        }
+        true
+    }
+
+    /// Hand over the held messages whose time is up, in the order they were typed (CHAT-509). A message that cannot be
+    /// handed over is **not lost**: it goes back to the box with the reason.
+    pub fn tick_hold(&mut self) {
+        for held in self.hold.due(self.clock) {
+            if let Err(why) = self.hand_over(&held) {
+                self.put_back_held(&held);
+                self.messages.push(format!("{why} Your message is back in the box."));
+            }
+        }
+        // (the same tick of the frame: the deletions that were asked for, CHAT-534)
+        self.tick_deleting();
+    }
+
+    /// Give a message to the account's source (CHAT-510). Refused, with the reason in words, when the account's client is
+    /// gone, or the room is not encrypted any more although it was when the message was typed (CHAT-514).
+    fn hand_over(&mut self, held: &super::composer::hold::Held) -> Result<(), String> {
+        let a = self.account_mut(&held.chat.account).ok_or("This account is gone.")?;
+        if a.source.is_none() || a.problem.is_some() {
+            return Err("This account is not connected.".into());
+        }
+        match a.rooms.get(&held.chat.room).map(|r| r.encryption) {
+            None => return Err("This room is gone.".into()),
+            Some(Encryption::Plain) if held.encrypted => return Err("The room is no longer encrypted.".into()),
+            Some(Encryption::Unknown) => return Err("This device cannot tell whether the room is encrypted.".into()),
+            Some(_) => {}
+        }
+        let (room, message) = (held.chat.room.clone(), held.message.clone());
+        let timeline = held.boxref().timeline();
+        a.send(match (&held.edit, &held.reply, &held.thread) {
+            (Some(of), ..) => ChatCommand::Edit { room, item: of.event.clone(), message },
+            (None, Some(of), _) => ChatCommand::Reply { timeline, to: of.event.clone(), message },
+            (None, None, Some(root)) => ChatCommand::SendThread { room, root: root.clone(), message },
+            (None, None, None) => ChatCommand::Send { room, message },
+        });
+        self.in_flight += 1;
+        Ok(())
+    }
+
+    /// The window was asked to close (CHAT-509): with held messages it asks first, "N messages are waiting to be sent:
+    /// Send now, Discard, Cancel". True when the window may close now.
+    pub fn close_requested(&mut self) -> bool {
+        use super::composer::hold::Quit;
+        match self.quit {
+            Quit::Leaving(_) => true,
+            _ if self.hold.is_empty() && self.files.unqueued() == 0 => true,
+            _ => {
+                self.quit = Quit::Asking;
+                false
+            }
+        }
+    }
+
+    /// The answer to the question of quitting: Send now hands the messages over and the window closes a moment later,
+    /// Discard drops them and closes, Cancel stays.
+    pub fn answer_quit(&mut self, answer: QuitAnswer) {
+        use super::composer::hold::{Quit, LEAVE_AFTER};
+        match answer {
+            QuitAnswer::SendNow => {
+                self.hold.send_all_now();
+                self.tick_hold();
+                self.quit = Quit::Leaving(self.clock + LEAVE_AFTER);
+            }
+            QuitAnswer::Discard => {
+                self.hold.discard_all();
+                self.files.uploads.retain(|u| u.is_given());
+                self.quit = Quit::Leaving(self.clock);
+            }
+            QuitAnswer::Cancel => self.quit = Quit::No,
+        }
+    }
+
+    /// The window that is leaving (after Send now or Discard) may close now: every message that was handed over is in the
+    /// stored send queue, or the fallback time is up (CHAT-509).
+    pub fn may_close(&self) -> bool {
+        matches!(self.quit, super::composer::hold::Quit::Leaving(at) if (self.in_flight == 0 && self.files.unqueued() == 0) || self.clock >= at)
+    }
+
+    /// Undo of a held message (CHAT-509): its text is back in the box where it was; nothing has left the device.
+    pub fn undo_held(&mut self, index: usize) {
+        if let Some(held) = self.hold.undo(index) {
+            self.put_back_held(&held);
+        }
+    }
+
+    /// A held message goes back to its box: a new message as text, an edit in edit mode (CHAT-533).
+    fn put_back_held(&mut self, held: &super::composer::hold::Held) {
+        let b = held.boxref();
+        match (&held.edit, &held.reply) {
+            (Some(of), _) => self.composer.put_back_edit(&b, of.clone(), &held.text),
+            (None, Some(of)) => self.composer.put_back_reply(&b, of.clone(), &held.text),
+            (None, None) => self.composer.put_back(&b, &held.text),
+        }
+    }
+
+    /// Begin to answer a message in a box (CHAT-535): the menu's Reply.
+    pub fn begin_reply(&mut self, b: &super::composer::BoxRef, of: super::composer::reply::ReplyOf) {
+        self.composer.begin_reply(b, of);
+    }
+
+    /// Open the thread of a message with the keyboard in its box (CHAT-536): the menu's Reply in thread. A message that has no
+    /// thread is the root of one; its first reply makes it so.
+    pub fn reply_in_thread(&mut self, chat: &ChatRef, root: &str) {
+        self.open_thread(&chat.account, &chat.room, root);
+        self.composer.focus_box(super::composer::BoxRef::thread(chat, root));
+    }
+
+    /// Toggle the account's own reaction on a message (CHAT-537): a click on a chip, the quick row or the picker. There is no
+    /// hold and no question; the timeline shows the change as the SDK's local echo, a failure comes as a message.
+    pub fn react(&mut self, timeline: &TimelineId, account: &str, item: &str, key: &str) {
+        if let Some(a) = self.account_mut(account) {
+            a.send(ChatCommand::React { timeline: timeline.clone(), item: item.into(), key: key.into() });
+        }
+    }
+
+    /// Begin to edit an own message in a room's box (CHAT-533): the menu's Edit.
+    pub fn begin_edit(&mut self, chat: &ChatRef, of: super::composer::edit::EditOf) {
+        self.composer.begin_edit(chat, of);
+    }
+
+    /// Ask for the deletion of an own message (CHAT-534): the dialog opens, and nothing is sent before it is confirmed.
+    pub fn ask_delete(&mut self, chat: &ChatRef, event: &str) {
+        self.composer.delete = Some(super::composer::edit::DeleteAsk { chat: chat.clone(), event: event.into(), reason: String::new(), fresh: true });
+    }
+
+    /// Delete an own message for everyone, after the dialog (CHAT-534). The item shows "Deleting…" until the sync brings the
+    /// redaction. **Nothing is purged here**: the archive follows the redaction that comes back (CHAT-438), so a deletion
+    /// that the server refuses purges nothing.
+    pub fn delete_message(&mut self, chat: &ChatRef, event: &str, reason: Option<String>) {
+        let now = self.clock;
+        let Some(a) = self.account_mut(&chat.account) else { return };
+        a.send(ChatCommand::Delete { room: chat.room.clone(), item: event.into(), reason });
+        self.composer.deleting.insert(event.into(), now);
+    }
+
+    /// The deletions that the sync did not bring in time stop saying "Deleting…" and say so once (CHAT-534).
+    pub fn tick_deleting(&mut self) {
+        if self.composer.deleting.is_empty() {
+            return;
+        }
+        // (a message that the timeline shows as deleted is done)
+        let accounts = &self.accounts;
+        let done = |e: &str| accounts.iter().flat_map(|a| a.timelines.values()).flat_map(|t| t.items.iter()).any(|i| matches!(i, TimelineItem::Event(x) if x.event_id == e && x.content == Content::Redacted));
+        self.composer.deleting.retain(|e, _| !done(e));
+        let now = self.clock;
+        let gone: Vec<String> = self.composer.deleting.iter().filter(|(_, at)| now - **at > super::composer::edit::DELETING_FOR).map(|(e, _)| e.clone()).collect();
+        for e in gone {
+            self.composer.deleting.remove(&e);
+            self.messages.push("A deletion did not come back from the server in two minutes: the message is still there. Try again, or check your connection.".into());
+        }
+    }
+
+    /// The sending settings for the client (CHAT-516, CHAT-517): sent when they change, before the accounts start.
+    pub fn set_policy(&mut self, policy: SendPolicy) {
+        if !self.real || policy == self.policy_sent {
+            return;
+        }
+        if let Ok(b) = self.backend() {
+            b.account(AccountCmd::Policy(policy));
+            self.policy_applied(policy);
+        }
+    }
+
+    /// The client was given these sending settings (CHAT-516, CHAT-529). When `chat_exclude_insecure_devices` changed after
+    /// the first time, every account's client is built again; that is a task of the busy registry (`chat-send-rebuild`)
+    /// until the client says it is done (`Restarted`).
+    pub fn policy_applied(&mut self, policy: SendPolicy) {
+        let now = self.clock;
+        if self.policy_told && policy.exclude_insecure != self.policy_sent.exclude_insecure {
+            for a in self.accounts.iter_mut().filter(|a| a.has_source()) {
+                a.rebuilding = Some(now);
+            }
+        }
+        self.policy_told = true;
+        self.policy_sent = policy;
+    }
+
+    /// Take back a message that has not reached the server (CHAT-510): the SDK's queue drops it.
+    pub fn cancel_message(&mut self, account: &str, room: &str, item: &str) {
+        if let Some(a) = self.account_mut(account) {
+            a.send(ChatCommand::Cancel { room: room.into(), item: item.into() });
+        }
+    }
+
+    /// Try a failed message again (CHAT-510).
+    pub fn retry_message(&mut self, account: &str, room: &str, item: &str) {
+        if let Some(a) = self.account_mut(account) {
+            a.send(ChatCommand::Retry { room: room.into(), item: item.into() });
+        }
+    }
+
+    /// What the person decided about someone whose device or identity stopped a send (CHAT-516), after the dialog that named them.
+    pub fn resolve_identity(&mut self, account: &str, user: &str, action: IdentityAction) {
+        if let Some(a) = self.account_mut(account) {
+            a.send(ChatCommand::ResolveIdentity { user: user.into(), action });
+        }
+    }
+
+    /// The typing notices of this frame (CHAT-518): `focused` is the box that has the focus with its text, and whether a key changed it.
+    pub fn typing_tick(&mut self, focused: Option<(&ChatRef, &str, bool)>) {
+        let on = self.composer.settings.typing;
+        let online = focused.is_some_and(|(c, ..)| self.account(&c.account).is_some_and(|a| a.problem.is_none() && matches!(a.info.sync, SyncState::Syncing | SyncState::Connecting)));
+        let input = super::composer::typing::Input { on, focused: focused.map(|(c, ..)| c), text: focused.map_or("", |(_, t, _)| t), typed: focused.is_some_and(|(.., k)| k), online };
+        for notice in self.typing.tick(&input, self.clock) {
+            if let Some(a) = self.account_mut(&notice.chat.account) {
+                a.send(ChatCommand::Typing { room: notice.chat.room, on: notice.typing });
+            }
+        }
+    }
+
+    /// The read receipt of this frame (CHAT-517): the room in front of the focused window, whether it is scrolled to its
+    /// end, and what the setting says.
+    pub fn receipt_tick(&mut self, room: Option<&ChatRef>, at_end: bool) {
+        let mode = self.composer.settings.receipts;
+        let last = room.and_then(|c| self.account(&c.account)?.timelines.get(&TimelineId::room(&c.room))).and_then(|t| {
+            t.items.iter().rev().find_map(|i| match i {
+                TimelineItem::Event(e) if e.send.is_none() => Some(e.event_id.clone()),
+                _ => None,
+            })
+        });
+        let shown = super::receipts::Shown { room: room.filter(|_| self.window_focused), at_end, last_event: last.as_deref() };
+        if let Some((chat, public)) = self.receipts.tick(mode, &shown, self.clock) {
+            if let Some(a) = self.account_mut(&chat.account) {
+                a.send(ChatCommand::MarkRead { room: chat.room, public });
+            }
+        }
     }
 
     /// What the made-up account holds: a verified device, or one that is not (the views of the verification).
@@ -296,7 +600,7 @@ impl ChatState {
             Err(e) => (None, Some(e)),
         };
         let info = AccountInfo { display_name: entry.display_name.clone(), ..Default::default() };
-        self.accounts.push(AccountRt { entry, source, problem, info, trust: Default::default(), rooms: RoomList::default(), timelines: HashMap::new(), notify_saving: HashMap::new() });
+        self.accounts.push(AccountRt { entry, source, problem, info, trust: Default::default(), rooms: RoomList::default(), timelines: HashMap::new(), notify_saving: HashMap::new(), rebuilding: None });
     }
 
     /// Collect what the sources delivered and apply it. True when anything came.
@@ -352,6 +656,64 @@ impl ChatState {
                     ChatUpdate::KeysArrived { rooms } => self.archive.follow.keys_arrived(&a.entry.id, rooms, std::time::Instant::now()),
                     ChatUpdate::ArchiveEvents { events, .. } => self.archive.follow.answered(&a.entry.id, events),
                     ChatUpdate::Error(e) => self.messages.push(format!("{}: {e}", a.entry.user_id)),
+                    // the client was built again (CHAT-516): its timelines are asked for again, they come as a `Reset`
+                    #[cfg(feature = "matrix")]
+                    ChatUpdate::Restarted => {
+                        a.rebuilding = None;
+                        let ids: Vec<TimelineId> = a.timelines.keys().cloned().collect();
+                        for id in ids {
+                            a.send(match id.thread {
+                                Some(root) => ChatCommand::OpenThread { room: id.room, root },
+                                None => ChatCommand::OpenRoom { room: id.room },
+                            });
+                        }
+                    }
+                    // a message the send queue could not take: back in its box, with the reason (CHAT-509, CHAT-510)
+                    ChatUpdate::Queued { .. } => self.in_flight = self.in_flight.saturating_sub(1),
+                    // a file the source was given: in its stored send queue, or why not (CHAT-528, CHAT-529)
+                    ChatUpdate::FileQueued { .. } => self.in_flight = self.in_flight.saturating_sub(1),
+                    ChatUpdate::FileNotSent { room, name, why } => {
+                        self.in_flight = self.in_flight.saturating_sub(1);
+                        self.files.not_sent(&a.entry.id, &room, &name);
+                        self.messages.push(format!("{}: {name} was not sent: {why}", a.entry.user_id));
+                    }
+                    ChatUpdate::UploadLimit(limit) => {
+                        self.files.limits.insert(a.entry.id.clone(), limit);
+                    }
+                    // an edit the SDK did not take: back in the box, in edit mode (CHAT-533)
+                    ChatUpdate::EditNotSent { room, item, message, why } => {
+                        self.in_flight = self.in_flight.saturating_sub(1);
+                        let chat = ChatRef { account: a.entry.id.clone(), room };
+                        self.composer.put_back_edit(&chat, super::composer::edit::EditOf { event: item, original: String::new() }, &message.body);
+                        self.messages.push(format!("{}: {why} Your edit is back in the box.", a.entry.user_id));
+                    }
+                    // a deletion that was refused: the message stays, in words (CHAT-534)
+                    ChatUpdate::DeleteFailed { item, why, .. } => {
+                        self.composer.deleting.remove(&item);
+                        self.messages.push(format!("{}: {why}", a.entry.user_id));
+                    }
+                    // a reply or a message of a thread's box that the send queue could not take: back in its box, with its strip
+                    ChatUpdate::NotSentIn { timeline, reply, message, why } => {
+                        self.in_flight = self.in_flight.saturating_sub(1);
+                        let b = super::composer::BoxRef { chat: ChatRef { account: a.entry.id.clone(), room: timeline.room.clone() }, thread: timeline.thread.clone() };
+                        let known = reply.map(|id| {
+                            let found = a.timelines.get(&timeline).into_iter().flat_map(|t| t.items.iter()).find_map(|i| match i {
+                                TimelineItem::Event(e) if e.event_id == id => super::composer::reply::reply_to(e),
+                                _ => None,
+                            });
+                            found.unwrap_or(super::composer::reply::ReplyOf { event: id, sender: "a message".into(), preview: String::new() })
+                        });
+                        match known {
+                            Some(of) => self.composer.put_back_reply(&b, of, &message.body),
+                            None => self.composer.put_back(&b, &message.body),
+                        }
+                        self.messages.push(format!("{}: {why} Your message is back in the box.", a.entry.user_id));
+                    }
+                    ChatUpdate::NotSent { room, message, why } => {
+                        self.in_flight = self.in_flight.saturating_sub(1);
+                        self.composer.put_back(&ChatRef { account: a.entry.id.clone(), room }, &message.body);
+                        self.messages.push(format!("{}: {why} Your message is back in the box.", a.entry.user_id));
+                    }
                 }
             }
         }

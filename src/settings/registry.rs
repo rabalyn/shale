@@ -154,6 +154,7 @@ pub const ENTRIES: &[Entry] = &[
         &["chat_send_key", "chat_send_undo_seconds", "chat_read_receipts", "chat_typing_notices", "chat_exclude_insecure_devices", "chat_preview"],
         "chat matrix element send key enter ctrl cmd newline undo hold seconds read receipts typing notices insecure devices unsigned preview input box message markdown",
     ),
+    e("zammad.accounts", Zammad, "Zammad accounts", &["zammad_accounts"], "tickets helpdesk support notes queries token sync computer device interval hours start attachments folder check preview example agent ticket.agent"),
     e("search.sources", Search, "Sources a search looks in", &["search.sources"], "notes mail posts default selection"),
     e("search.hit_display", Search, "Hits of notes", &["search.hit_display"], "results rendered raw follow lines"),
     e("search.prefixes", Search, "Prefixes of a query", &["search.prefix_notes", "search.prefix_mail", "search.prefix_posts", "search.prefix_chat"], "letters f: m: s: c: colon"),

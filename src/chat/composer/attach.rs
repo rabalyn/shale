@@ -1,0 +1,681 @@
+//! A file is attached to a message by a `[[link]]` to it (CHAT-524 to CHAT-527, #847).
+//!
+//! Pure functions of the text, the vault and the disk; nothing here talks to a server and nothing here asks the person.
+//!
+//! - [`resolve`]: the `[[links]]` of the box's text that name **exactly one file of the vault** are candidates, the others
+//!   are shown as refused and go as plain text of their name (CHAT-524).
+//! - [`checked_path`]: the file is reached only through the vault's path type ([`VaultPath`], VAULT-018): no `..`, no
+//!   absolute path, no symbolic link out of the vault, nothing hidden (`.shale/`, the credentials folders) (CHAT-527).
+//! - [`prepare`]: the file as it is now (size, a hash of its bytes) and, for a note, the personal-data check of #835,
+//!   **the same function** the publishing check uses ([`personal_data::scan_files`], CHAT-526).
+//! - [`read_confirmed`]: the bytes that go out are read **at the moment of sending**, and only when they are the bytes
+//!   that were confirmed (the size and the hash are rechecked, CHAT-524).
+
+use super::markdown;
+use crate::limits;
+use crate::personal_data::{self, Finding, Kind, ScanFile};
+use crate::vault::{rel_to_string, Lookup, Vault};
+use crate::vault_path::VaultPath;
+use std::ops::Range;
+use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, Ordering};
+
+/// The most of a note that is read to count the files it links (CHAT-524's "It links to 3 other files").
+const COUNT_LINKS_UP_TO: u64 = 1024 * 1024;
+
+/// A file that a link of the box names and that may be attached (CHAT-524).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Candidate {
+    /// its path in the vault, `/` separated: for the dialog and for finding it again, **never** sent
+    pub rel: String,
+    /// the file's name, the only thing about its place that the event carries (CHAT-527)
+    pub name: String,
+    /// by the extension and the first bytes of the file, never from a note (CHAT-527)
+    pub mime: String,
+    pub size: u64,
+    /// a note: it is sent as `m.file` with its `.md` bytes as they are on disk, and the personal-data check applies
+    pub note: bool,
+    /// the files a note links or embeds (they are **not** sent, CHAT-524)
+    pub links_out: usize,
+}
+
+impl Candidate {
+    /// What the chip says of the kind: "note", "picture", "video", "audio" or "file".
+    pub fn kind(&self) -> &'static str {
+        if self.note {
+            "note"
+        } else {
+            match self.mime.split('/').next().unwrap_or("") {
+                "image" => "picture",
+                "video" => "video",
+                "audio" => "audio",
+                _ => "file",
+            }
+        }
+    }
+}
+
+/// What one `[[link]]` of the text came to.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Link {
+    Attach(Candidate),
+    /// not a file that can be attached: `why` is in words, and the link goes as the plain text of its name
+    Refused {
+        target: String,
+        why: String,
+    },
+}
+
+/// One link of the text, where it is.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Resolved {
+    pub range: Range<usize>,
+    pub link: Link,
+}
+
+/// The links of a text as they were resolved, and the text they were resolved **for** (a draft that changed since is not
+/// attached from: only what was resolved for exactly this text counts).
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Links {
+    pub text: String,
+    pub items: Vec<Resolved>,
+}
+
+impl Links {
+    /// Every link of `text` refused for the same reason (no vault is open).
+    pub fn all_refused(text: &str, why: &str) -> Links {
+        Links { text: text.to_string(), items: markdown::link_spans(text).into_iter().map(|s| Resolved { range: s.range, link: Link::Refused { target: s.target, why: why.to_string() } }).collect() }
+    }
+
+    /// The candidates, in the order of the text.
+    pub fn candidates(&self) -> impl Iterator<Item = &Candidate> {
+        self.items.iter().filter_map(|r| match &r.link {
+            Link::Attach(c) => Some(c),
+            Link::Refused { .. } => None,
+        })
+    }
+}
+
+/// Resolve the `[[links]]` of a text against the vault (CHAT-524): a link that names exactly one file of the vault that
+/// can be attached is a candidate; every other is refused, with the reason, and goes as text.
+pub fn resolve(vault: &Vault, text: &str) -> Links {
+    let items = markdown::link_spans(text)
+        .into_iter()
+        .map(|span| {
+            let link = match vault.resolve_exactly(&span.target, None) {
+                Lookup::Missing if span.target.is_empty() => Link::Refused { target: span.target, why: "This link names no file. It goes as text.".into() },
+                Lookup::Missing => Link::Refused { why: format!("“{}” is no file of this vault. It goes as text.", span.target), target: span.target },
+                Lookup::Many(n) => Link::Refused { why: format!("“{}” names {n} files, so Shale does not guess which one. Write the folder too. It goes as text.", span.target), target: span.target },
+                Lookup::One(rel) => match candidate(&vault.root, &rel) {
+                    Ok(c) => Link::Attach(c),
+                    Err(why) => Link::Refused { why: format!("{why} It goes as text."), target: span.target },
+                },
+            };
+            Resolved { range: span.range, link }
+        })
+        .collect();
+    Links { text: text.to_string(), items }
+}
+
+/// What the `[[` list of a box offers (CHAT-540): a box that takes files offers what a chip would accept; a box that takes no
+/// file (a thread's, one with a reply strip or an edit, CHAT-523) offers notes only, to be written as plain links.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Offer {
+    Files,
+    Notes,
+}
+
+/// Whether the `[[` list may offer the link text `link` (what is between the brackets, CHAT-540). It is the test [`resolve`]
+/// makes of a link: it names **exactly one** file of the vault and [`checked_path`] lets it through (no dot folder, no
+/// symbolic link on the way, below the vault root), so the list offers nothing that the chip would refuse. A box that takes
+/// no file ([`Offer::Notes`]) offers notes only.
+pub fn offered(vault: &Vault, link: &str, offer: Offer) -> bool {
+    let Lookup::One(rel) = vault.resolve_exactly(&markdown::link_target(link), None) else { return false };
+    (offer == Offer::Files || is_note(&rel)) && checked_path(&vault.root, &rel).is_ok()
+}
+
+/// The file of the vault that `rel` names, reached through the vault's path type (CHAT-527): the absolute path to read, and
+/// its size. Refused, in words: a path that goes out of the vault (`..`, an absolute path), a hidden file or folder
+/// (`.shale/`, `.git/`, the credentials folders are dot folders), a symbolic link that leads out, a folder, a missing file.
+pub fn checked_path(root: &Path, rel: &Path) -> Result<(PathBuf, u64), String> {
+    let inside = VaultPath::new(rel).map_err(|_| "This path leaves the vault.".to_string())?;
+    if inside.as_path().as_os_str().is_empty() {
+        return Err("This is the vault itself, not a file.".into());
+    }
+    if inside.as_path().components().any(|c| c.as_os_str().to_string_lossy().starts_with('.')) {
+        return Err("This file belongs to Shale or to a program (a folder whose name starts with a dot), and is never sent.".into());
+    }
+    let abs = root.join(inside.as_path());
+    // a symbolic link at any component of the path inside the vault, not only at the last one, is refused (SEC-047: a folder
+    // that is a link names no file)
+    crate::fsutil::ensure_no_links(root, &abs).map_err(|_| "This path goes through a symbolic link, and a link is not followed.".to_string())?;
+    let (real_root, real) = (std::fs::canonicalize(root).map_err(|e| format!("The vault could not be read: {e}."))?, std::fs::canonicalize(&abs).map_err(|e| format!("The file could not be read: {e}."))?);
+    if !real.starts_with(&real_root) {
+        return Err("This is a link that leaves the vault, and a link that leaves the vault is not followed.".into());
+    }
+    let meta = std::fs::metadata(&real).map_err(|e| format!("The file could not be read: {e}."))?;
+    if !meta.is_file() {
+        return Err("This is a folder, not a file.".into());
+    }
+    Ok((real, meta.len()))
+}
+
+/// A candidate from a file of the vault (CHAT-524, CHAT-527): its kind by the extension and the first bytes, its size, and
+/// for a note how many files it links.
+fn candidate(root: &Path, rel: &Path) -> Result<Candidate, String> {
+    use std::io::Read;
+    let (abs, size) = checked_path(root, rel)?;
+    let name = plain_name(&rel.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default());
+    let mut head = vec![0u8; 16];
+    let n = std::fs::File::open(&abs).and_then(|mut f| f.read(&mut head)).map_err(|e| format!("The file could not be read: {e}."))?;
+    head.truncate(n);
+    let note = is_note(rel);
+    let links_out = if note && size <= COUNT_LINKS_UP_TO { read_within(&abs, COUNT_LINKS_UP_TO).ok().and_then(|b| String::from_utf8(b).ok()).map_or(0, |t| count_links(&t)) } else { 0 };
+    Ok(Candidate { rel: rel_to_string(rel), name: name.clone(), mime: mime_of(&name, &head), size, note, links_out })
+}
+
+/// The most that is read of a note, for the personal-data check and for the files it links to be counted (CHAT-526): the cap of
+/// the check (`personal_data`'s 4 MB).
+pub const NOTE_CAP: u64 = 4 * 1024 * 1024;
+/// The cap of a file that is not a note while the server's upload limit is not known (a usual limit, the made-up server's too).
+pub const FALLBACK_CAP: u64 = 50 * 1024 * 1024;
+
+/// Why a file was not read.
+#[derive(Debug, PartialEq, Eq)]
+pub enum CapError {
+    /// it has more than the cap
+    Over,
+    Io(String),
+}
+
+/// Read a file, at most `cap` bytes, **enforced while reading** (SEC-056: [`limits::read_capped`] asks the size first and stops one
+/// byte past the cap, so a file that grows while it is read is refused too). The cap is the server's upload limit (or the note's
+/// 4 MB), bounded by [`limits::MAX_CHAT_ATTACHMENT_BYTES`] whatever the server says.
+pub fn read_within(path: &Path, cap: u64) -> Result<Vec<u8>, CapError> {
+    let cap = cap.min(limits::MAX_CHAT_ATTACHMENT_BYTES);
+    limits::read_capped(path, cap).map_err(|e| if e.kind() == std::io::ErrorKind::InvalidData { CapError::Over } else { CapError::Io(format!("The file could not be read: {e}.")) })
+}
+
+/// The name that goes in the event (SEC-042): one line, no control, zero-width or direction character (a file name on a disk can
+/// hold a line break or an escape sequence, and a room shows the name); `file` when nothing is left.
+pub fn plain_name(name: &str) -> String {
+    let one = crate::remote_text::plain_name(name);
+    if one.is_empty() {
+        "file".to_string()
+    } else {
+        one
+    }
+}
+
+fn is_note(rel: &Path) -> bool {
+    rel.extension().is_some_and(|e| e.eq_ignore_ascii_case("md"))
+}
+
+/// How many links and embeds a note has (`[[x]]`, `![[x]]`, `[t](x.md)` are counted by their brackets, nothing is followed).
+fn count_links(text: &str) -> usize {
+    text.matches("[[").count()
+}
+
+/// The MIME type of a file by what its first bytes say, else by its name's extension, else `application/octet-stream`.
+/// Never taken from the text of a note (CHAT-527).
+pub fn mime_of(name: &str, head: &[u8]) -> String {
+    let by_bytes = if head.starts_with(b"\x89PNG") {
+        Some("image/png")
+    } else if head.starts_with(&[0xFF, 0xD8, 0xFF]) {
+        Some("image/jpeg")
+    } else if head.starts_with(b"GIF8") {
+        Some("image/gif")
+    } else if head.len() >= 12 && &head[..4] == b"RIFF" && &head[8..12] == b"WEBP" {
+        Some("image/webp")
+    } else if head.starts_with(b"%PDF") {
+        Some("application/pdf")
+    } else {
+        None
+    };
+    if let Some(m) = by_bytes {
+        return m.to_string();
+    }
+    let ext = name.rsplit_once('.').map(|(_, e)| e.to_lowercase()).unwrap_or_default();
+    match ext.as_str() {
+        "md" => "text/markdown",
+        "txt" => "text/plain",
+        "csv" => "text/csv",
+        "html" | "htm" => "text/html",
+        "json" => "application/json",
+        "png" => "image/png",
+        "jpg" | "jpeg" => "image/jpeg",
+        "gif" => "image/gif",
+        "webp" => "image/webp",
+        "svg" => "image/svg+xml",
+        "pdf" => "application/pdf",
+        "mp3" => "audio/mpeg",
+        "ogg" | "oga" | "opus" => "audio/ogg",
+        "wav" => "audio/wav",
+        "flac" => "audio/flac",
+        "m4a" => "audio/mp4",
+        "mp4" | "m4v" => "video/mp4",
+        "webm" => "video/webm",
+        "mov" => "video/quicktime",
+        "zip" => "application/zip",
+        _ => "application/octet-stream",
+    }
+    .to_string()
+}
+
+/// How the personal-data check is told about the vault (CHAT-526).
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct CheckEnv {
+    /// the vault's folders of personal data (the address books, the Zammad folder): [`crate::site_export::rules::private_folders`]
+    pub private_folders: Vec<String>,
+    /// `chat_archive_folder`: every note below it is the chat archive
+    pub archive_folder: String,
+}
+
+/// A file as it is now, for the dialog (CHAT-525, CHAT-526).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Prepared {
+    pub size: u64,
+    /// a hash of the bytes: the bytes that are sent are the bytes that were confirmed (CHAT-524)
+    pub hash: u64,
+    /// what #835's check found in a note, in the order of its lines
+    pub findings: Vec<Finding>,
+    /// why the check step ("open it, then I checked") is needed even without a finding: the chat archive and guarded data
+    /// (CHAT-526 b)
+    pub guarded: Option<String>,
+    /// the text of the file was looked at (a note and other text); a picture or an archive is only checked by where it lies (d)
+    pub scanned: bool,
+}
+
+impl Prepared {
+    /// The check step is required: there is a finding, or the file is guarded data (CHAT-526 a, b).
+    pub fn needs_check(&self) -> bool {
+        !self.findings.is_empty() || self.guarded.is_some()
+    }
+}
+
+/// A hash of bytes (FNV-1a): it tells **another file** from the same one, nothing else.
+pub fn hash(bytes: &[u8]) -> u64 {
+    bytes.iter().fold(0xcbf2_9ce4_8422_2325u64, |h, b| (h ^ u64::from(*b)).wrapping_mul(0x0100_0000_01b3))
+}
+
+fn below(path: &str, dir: &str) -> bool {
+    let dir = dir.trim_matches('/');
+    !dir.is_empty() && (path.eq_ignore_ascii_case(dir) || path.len() > dir.len() && path.as_bytes()[dir.len()] == b'/' && path[..dir.len()].eq_ignore_ascii_case(dir))
+}
+
+/// Look at a file before the dialog asks (CHAT-525, CHAT-526): read it through the vault's path type, hash it, and for a
+/// note run **the personal-data check of #835** ([`personal_data::scan_files`], the function that publishing and the push
+/// of git sync call) on its text. **Fails closed** (CHAT-526 c): a note that cannot be read, is not text, is too large for the
+/// check, or a request to stop, is an error, and an error is not sendable. A decision that #835 remembers is not used here.
+pub fn prepare(root: &Path, c: &Candidate, env: &CheckEnv, cap: u64, cancel: &AtomicBool) -> Result<Prepared, String> {
+    let (abs, on_disk) = checked_path(root, Path::new(&c.rel))?;
+    // read with a cap, while reading: the server's limit (`cap`), and for a note the 4 MB of the check
+    let bytes = match read_within(&abs, if c.note { cap.min(NOTE_CAP) } else { cap }) {
+        Ok(b) => b,
+        Err(CapError::Over) if c.note => return Err("This note is too large to be checked for personal data, so it is not sent.".into()),
+        Err(CapError::Over) => return Err(format!("The file is {} and the server takes {} at most.", size_words(on_disk), size_words(cap))),
+        Err(CapError::Io(why)) => return Err(why),
+    };
+    if cancel.load(Ordering::SeqCst) {
+        return Err("The check was stopped.".into());
+    }
+    let size = bytes.len() as u64;
+    let mut guarded = below(&c.rel, &env.archive_folder).then(|| "it is in the folder of your saved chats".to_string());
+    let scanned = personal_data::reads_content(Path::new(&c.rel), size);
+    let file = if scanned {
+        match String::from_utf8(bytes.clone()) {
+            Ok(text) => ScanFile::text(&c.rel, text),
+            Err(_) => return Err("The text of this file cannot be read as text, so it cannot be checked for personal data.".into()),
+        }
+    } else if c.note {
+        return Err("This note is too large to be checked for personal data, so it is not sent.".into());
+    } else {
+        ScanFile::other(&c.rel, size)
+    };
+    let findings = personal_data::scan_files(&[file], &env.private_folders);
+    if guarded.is_none() {
+        guarded = findings.iter().find(|f| matches!(f.kind, Kind::ImportedNote | Kind::Attachment | Kind::Contact)).map(|f| format!("it is {}", f.kind.label()));
+    }
+    Ok(Prepared { size, hash: hash(&bytes), findings, guarded, scanned })
+}
+
+/// Why the bytes could not be had for sending.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum ReadError {
+    /// the file is not the one that was confirmed: its size or its bytes changed since
+    Changed,
+    Failed(String),
+}
+
+/// Read the file **now** and give its bytes only if they are those that were confirmed (CHAT-524): the size is looked at
+/// before the bytes are read, and the hash after.
+pub fn read_confirmed(root: &Path, c: &Candidate, confirmed: &Prepared, cap: u64, cancel: &AtomicBool) -> Result<Vec<u8>, ReadError> {
+    let (abs, size) = checked_path(root, Path::new(&c.rel)).map_err(ReadError::Failed)?;
+    if size != confirmed.size {
+        return Err(ReadError::Changed);
+    }
+    let bytes = match read_within(&abs, if c.note { cap.min(NOTE_CAP) } else { cap }) {
+        Ok(b) => b,
+        // more than the cap: it is not the file that was confirmed
+        Err(CapError::Over) => return Err(ReadError::Changed),
+        Err(CapError::Io(why)) => return Err(ReadError::Failed(why)),
+    };
+    if cancel.load(Ordering::SeqCst) {
+        return Err(ReadError::Failed("It was cancelled.".into()));
+    }
+    if bytes.len() as u64 != confirmed.size || hash(&bytes) != confirmed.hash {
+        return Err(ReadError::Changed);
+    }
+    Ok(bytes)
+}
+
+/// The words of a size: "812 bytes", "3.4 KB", "12.5 MB".
+pub fn size_words(bytes: u64) -> String {
+    const KB: f64 = 1024.0;
+    let b = bytes as f64;
+    if b < KB {
+        format!("{bytes} bytes")
+    } else if b < KB * KB {
+        format!("{:.1} KB", b / KB)
+    } else {
+        format!("{:.1} MB", b / (KB * KB))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::path::Path;
+    use test_dir::TestDir;
+
+    fn vault_with(tag: &str, files: &[(&str, &[u8])]) -> (TestDir, Vault) {
+        let dir = TestDir::new(tag);
+        for (rel, bytes) in files {
+            let p = dir.path().join(rel);
+            std::fs::create_dir_all(p.parent().unwrap()).unwrap();
+            std::fs::write(p, bytes).unwrap();
+        }
+        let vault = Vault::open(dir.path()).unwrap();
+        (dir, vault)
+    }
+
+    fn attached(links: &Links, i: usize) -> &Candidate {
+        match &links.items[i].link {
+            Link::Attach(c) => c,
+            other => panic!("link {i} is {other:?}"),
+        }
+    }
+
+    // spec: CHAT-524
+    #[test]
+    fn chat_524_a_link_to_one_file_is_a_candidate_and_unresolved_ambiguous_folder_and_outside_links_are_not() {
+        let (dir, vault) =
+            vault_with("chat524-links", &[("Plan.md", b"# Plan\nsee [[Other]] and ![[Third]]\n"), ("docs/Report.pdf", b"%PDF-1.4 a report"), ("a/Same.txt", b"1"), ("b/Same.txt", b"2"), ("pics/photo.png", b"\x89PNG\r\n\x1a\n...")]);
+        std::fs::create_dir_all(dir.path().join("folder")).unwrap();
+        let text = "plan [[Plan]], pdf [[docs/Report.pdf|the report]], pic [[photo.png]], gone [[Nothing.pdf]], twice [[Same.txt]], \
+                    folder [[folder]], hidden [[.shale/settings.json]], embed ![[Plan]], code `[[Plan]]`, empty [[]]";
+        let links = resolve(&vault, text);
+        assert_eq!(links.text, text, "the links are for exactly this text");
+        assert_eq!(links.items.len(), 8, "the embed and the code span are no links: {links:?}");
+        let plan = attached(&links, 0);
+        assert_eq!((plan.rel.as_str(), plan.name.as_str(), plan.mime.as_str(), plan.note, plan.links_out, plan.kind()), ("Plan.md", "Plan.md", "text/markdown", true, 2, "note"));
+        let report = attached(&links, 1);
+        assert_eq!((report.rel.as_str(), report.name.as_str(), report.mime.as_str(), report.size, report.kind()), ("docs/Report.pdf", "Report.pdf", "application/pdf", 17, "file"));
+        let photo = attached(&links, 2);
+        assert_eq!((photo.mime.as_str(), photo.kind()), ("image/png", "picture"));
+        let why = |i: usize| match &links.items[i].link {
+            Link::Refused { why, .. } => why.clone(),
+            other => panic!("link {i} is {other:?}"),
+        };
+        assert!(why(3).contains("no file of this vault"), "{}", why(3));
+        assert!(why(4).contains("names 2 files"), "{}", why(4));
+        assert!(why(5).contains("no file") || why(5).contains("folder"), "{}", why(5));
+        assert!(why(6).contains("no file") || why(6).contains("Shale"), "a hidden folder is never a candidate: {}", why(6));
+        assert!(why(7).contains("names no file"), "{}", why(7));
+        assert_eq!(links.candidates().count(), 3);
+        // where a link is: the span is the whole `[[…]]`
+        assert_eq!(&text[links.items[1].range.clone()], "[[docs/Report.pdf|the report]]");
+    }
+
+    // spec: CHAT-527
+    #[test]
+    fn chat_527_a_link_out_of_the_vault_or_into_shale_is_not_a_candidate_and_the_event_has_the_name_only() {
+        let outer = TestDir::new("chat527-outside");
+        std::fs::write(outer.path().join("secret.txt"), "not yours").unwrap();
+        let (dir, _vault) = vault_with("chat527-vault", &[("ok/File.txt", b"fine"), (".shale/settings.json", b"{}"), (".ssh/id", b"key")]);
+        let root = dir.path();
+        // the path type refuses `..` and an absolute path
+        for bad in ["../secret.txt", "ok/../../secret.txt"] {
+            assert_eq!(checked_path(root, Path::new(bad)).unwrap_err(), "This path leaves the vault.", "{bad}");
+        }
+        let absolute = outer.path().join("secret.txt");
+        assert!(checked_path(root, &absolute).is_err(), "an absolute path");
+        // hidden folders are never sent: Shale's own files and the credentials folders
+        for hidden in [".shale/settings.json", ".ssh/id", "ok/.hidden"] {
+            assert!(checked_path(root, Path::new(hidden)).unwrap_err().contains("belongs to Shale or to a program"), "{hidden}");
+        }
+        // a folder is no file, a missing file is an error
+        assert!(checked_path(root, Path::new("ok")).unwrap_err().contains("folder"));
+        assert!(checked_path(root, Path::new("ok/none.txt")).is_err());
+        // what is fine is found, with its size, and its path is below the vault
+        let (abs, size) = checked_path(root, Path::new("ok/File.txt")).unwrap();
+        assert_eq!(size, 4);
+        assert!(abs.starts_with(std::fs::canonicalize(root).unwrap()));
+        // a symbolic link that leaves the vault is not followed (OPEN-005)
+        #[cfg(unix)]
+        {
+            std::os::unix::fs::symlink(outer.path().join("secret.txt"), root.join("ok/leak.txt")).unwrap();
+            std::os::unix::fs::symlink(outer.path(), root.join("ok/outdir")).unwrap();
+            assert!(checked_path(root, Path::new("ok/leak.txt")).unwrap_err().contains("symbolic link"));
+            assert!(checked_path(root, Path::new("ok/outdir/secret.txt")).unwrap_err().contains("symbolic link"), "a folder that is a link too");
+            // one that stays inside the vault is refused too (SEC-047): a link anywhere on the path is not followed
+            std::os::unix::fs::symlink(root.join("ok/File.txt"), root.join("ok/inside.txt")).unwrap();
+            assert!(checked_path(root, Path::new("ok/inside.txt")).unwrap_err().contains("symbolic link"));
+        }
+        // the candidate carries the file's name and its type, and the type is not taken from a note: a note that says it is
+        // a picture is `text/markdown` by its name
+        std::fs::write(root.join("fake.md"), "---\nmime: image/png\ntype: image\n---\nbody").unwrap();
+        let vault = Vault::open(root).unwrap();
+        let links = resolve(&vault, "[[fake]] [[File.txt]]");
+        let (fake, file) = (attached(&links, 0), attached(&links, 1));
+        assert_eq!((fake.name.as_str(), fake.mime.as_str()), ("fake.md", "text/markdown"));
+        assert_eq!((file.name.as_str(), file.rel.as_str()), ("File.txt", "ok/File.txt"), "the name goes in the event, the path only identifies the file here");
+        // the content decides over the extension: a PNG called .txt is a picture
+        assert_eq!(mime_of("x.txt", b"\x89PNG\r\n"), "image/png");
+        assert_eq!(mime_of("x.PDF", b"no"), "application/pdf");
+        assert_eq!(mime_of("noext", b""), "application/octet-stream");
+    }
+
+    // spec: CHAT-527
+    #[test]
+    fn chat_527_a_folder_that_is_a_link_to_a_folder_outside_the_vault_is_not_followed_and_a_link_inside_is_not_either() {
+        let outer = TestDir::new("chat527-linkdir-out");
+        std::fs::create_dir_all(outer.path().join("secrets")).unwrap();
+        std::fs::write(outer.path().join("secrets/key.txt"), "not yours").unwrap();
+        let (dir, _vault) = vault_with("chat527-linkdir", &[("real/File.txt", b"fine")]);
+        let root = dir.path();
+        // a symbolic link needs rights on Windows, where the canonical check (`starts_with` the vault) is what refuses a junction; the
+        // walk over the components is the Unix and macOS half
+        #[cfg(unix)]
+        {
+            std::os::unix::fs::symlink(outer.path().join("secrets"), root.join("docs")).unwrap();
+            // the link is a folder in the middle of the path, not the last component
+            let why = checked_path(root, Path::new("docs/key.txt")).unwrap_err();
+            assert!(why.contains("symbolic link"), "{why}");
+            // a folder link to a folder inside the vault is refused too
+            std::os::unix::fs::symlink(root.join("real"), root.join("alias")).unwrap();
+            assert!(checked_path(root, Path::new("alias/File.txt")).unwrap_err().contains("symbolic link"));
+            // and a link never becomes a candidate
+            let vault = Vault::open(root).unwrap();
+            for link in ["[[key.txt]]", "[[docs/key.txt]]", "[[alias/File.txt]]"] {
+                assert_eq!(resolve(&vault, link).candidates().count(), 0, "{link}");
+            }
+        }
+        // the real file is fine
+        assert!(checked_path(root, Path::new("real/File.txt")).is_ok());
+    }
+
+    // spec: CHAT-524, CHAT-527
+    #[test]
+    fn chat_527_a_file_is_read_with_a_cap_while_reading_and_the_name_is_one_line() {
+        let dir = TestDir::new("chat527-cap");
+        let big = dir.path().join("big.bin");
+        std::fs::write(&big, vec![7u8; 1000]).unwrap();
+        assert_eq!(read_capped(&big, 1000).unwrap().len(), 1000, "exactly the cap is fine");
+        assert_eq!(read_capped(&big, 999), Err(CapError::Over));
+        assert!(matches!(read_capped(&dir.path().join("none"), 10), Err(CapError::Io(_))));
+        // a file over the cap is refused by the preparation and by the read, naming both sizes
+        let (d, _v) = vault_with("chat527-cap-vault", &[("Big.bin", &[1u8; 2048]), ("Note.md", b"words")]);
+        let no = AtomicBool::new(false);
+        let c = cand(d.path(), "Big.bin");
+        assert_eq!(prepare(d.path(), &c, &env(), 1024, &no).unwrap_err(), "The file is 2.0 KB and the server takes 1.0 KB at most.");
+        let ok = prepare(d.path(), &c, &env(), 4096, &no).unwrap();
+        assert_eq!(read_confirmed(d.path(), &c, &ok, 1024, &no), Err(ReadError::Changed), "more than the cap is not the file that was confirmed");
+        // a note has the cap of the check, whatever the server takes
+        let big_note = vec![b'a'; NOTE_CAP as usize + 1];
+        std::fs::write(d.path().join("Note.md"), &big_note).unwrap();
+        let n = cand(d.path(), "Note.md");
+        assert!(prepare(d.path(), &n, &env(), u64::MAX, &no).unwrap_err().contains("too large to be checked"));
+        // the name that goes in the event is one line without control characters
+        assert_eq!(plain_name("plain name.pdf"), "plain name.pdf");
+        assert_eq!(plain_name("two\nlines\r\u{1b}[31m.txt"), "two_lines__[31m.txt");
+        assert_eq!(plain_name("tab\there\u{2028}x"), "tab_here_x");
+        assert_eq!((plain_name(" \n "), plain_name("")), ("_".to_string(), "file".to_string()));
+    }
+
+    fn env() -> CheckEnv {
+        CheckEnv { private_folders: vec!["Contacts".into()], archive_folder: "Chat".into() }
+    }
+
+    fn cand(root: &Path, rel: &str) -> Candidate {
+        super::candidate(root, Path::new(rel)).unwrap()
+    }
+
+    // spec: CHAT-526
+    #[test]
+    fn chat_526_a_note_with_a_finding_needs_the_check_step_and_a_clean_one_does_not() {
+        let (dir, _v) = vault_with("chat526-findings", &[("Clean.md", b"# Clean\nnothing here\n"), ("Dirty.md", b"mail me at anna.beispiel@example.org\nor call +49 30 1234567\n"), ("pic.png", b"\x89PNG....")]);
+        let no = AtomicBool::new(false);
+        let clean = prepare(dir.path(), &cand(dir.path(), "Clean.md"), &env(), FALLBACK_CAP, &no).unwrap();
+        assert!(clean.findings.is_empty() && clean.guarded.is_none() && clean.scanned && !clean.needs_check(), "{clean:?}");
+        let dirty = prepare(dir.path(), &cand(dir.path(), "Dirty.md"), &env(), FALLBACK_CAP, &no).unwrap();
+        assert!(dirty.needs_check() && dirty.findings.iter().any(|f| f.kind == Kind::Email), "{dirty:?}");
+        // the same function as publishing: the findings are what `scan_files` gives for the note's text
+        let direct = personal_data::scan_files(&[ScanFile::text("Dirty.md", String::from_utf8(std::fs::read(dir.path().join("Dirty.md")).unwrap()).unwrap())], &env().private_folders);
+        assert_eq!(dirty.findings, direct);
+        // a picture is not scanned by content: no finding, "not checked", and it needs no step where it lies
+        let pic = prepare(dir.path(), &cand(dir.path(), "pic.png"), &env(), FALLBACK_CAP, &no).unwrap();
+        assert!(!pic.scanned && pic.findings.is_empty() && !pic.needs_check());
+    }
+
+    // spec: CHAT-526
+    #[test]
+    fn chat_526_an_archive_note_and_a_guarded_note_need_the_check_even_without_a_finding() {
+        let (dir, _v) = vault_with(
+            "chat526-guarded",
+            &[
+                ("Chat/ada/Room/2026-11-28.md", b"---\ntype: chat-messages\n---\nhello\n"),
+                ("Notes/Looks innocent.md", b"---\ntype: chat-thread\n---\nplain words\n"),
+                ("Chat/pic.png", b"\x89PNG..."),
+                ("Contacts/Anna.md", b"# Anna\nplain\n"),
+                ("Contacts/card.pdf", b"%PDF-1.4"),
+            ],
+        );
+        let no = AtomicBool::new(false);
+        let p = |rel: &str| prepare(dir.path(), &cand(dir.path(), rel), &env(), FALLBACK_CAP, &no).unwrap();
+        // below the archive folder: guarded by its place, whatever it says
+        let archive = p("Chat/ada/Room/2026-11-28.md");
+        assert!(archive.guarded.as_deref().is_some_and(|g| g.contains("saved chats")) && archive.needs_check(), "{archive:?}");
+        // a note of a chat type outside the folder: guarded by its type, which #835 treats as private
+        let typed = p("Notes/Looks innocent.md");
+        assert!(typed.guarded.is_some() && typed.needs_check(), "{typed:?}");
+        // a picture in the archive folder: not scanned, but it lies there
+        assert!(p("Chat/pic.png").needs_check());
+        // the address books and what lies in them
+        assert!(p("Contacts/Anna.md").needs_check() && p("Contacts/card.pdf").needs_check());
+    }
+
+    // spec: CHAT-526
+    #[test]
+    fn chat_526_without_the_check_a_note_is_not_sendable() {
+        let (dir, _v) = vault_with("chat526-closed", &[("Binary.md", &[0xff, 0xfe, 0x00, 0x80]), ("Big.md", b"x"), ("Fine.md", b"words")]);
+        let no = AtomicBool::new(false);
+        // a note that is not text cannot be checked: an error, which is not sendable
+        let why = prepare(dir.path(), &cand(dir.path(), "Binary.md"), &env(), FALLBACK_CAP, &no).unwrap_err();
+        assert!(why.contains("cannot be checked"), "{why}");
+        // a request to stop the check is not "no findings"
+        let stop = AtomicBool::new(true);
+        assert!(prepare(dir.path(), &cand(dir.path(), "Fine.md"), &env(), FALLBACK_CAP, &stop).is_err());
+        // a note that is too large for the check
+        let big = vec![b'a'; 4 * 1024 * 1024 + 1];
+        std::fs::write(dir.path().join("Big.md"), &big).unwrap();
+        let why = prepare(dir.path(), &cand(dir.path(), "Big.md"), &env(), FALLBACK_CAP, &no).unwrap_err();
+        assert!(why.contains("too large"), "{why}");
+        // a file that is gone since the link was resolved
+        std::fs::remove_file(dir.path().join("Fine.md")).unwrap();
+        assert!(prepare(dir.path(), &cand_of("Fine.md"), &env(), FALLBACK_CAP, &no).is_err());
+    }
+
+    fn cand_of(rel: &str) -> Candidate {
+        Candidate { rel: rel.into(), name: rel.into(), mime: "text/markdown".into(), size: 5, note: true, links_out: 0 }
+    }
+
+    // spec: CHAT-524
+    #[test]
+    fn chat_524_a_file_that_changed_after_the_confirmation_asks_again() {
+        let (dir, _v) = vault_with("chat524-changed", &[("a/Doc.txt", b"first version")]);
+        let no = AtomicBool::new(false);
+        let c = cand(dir.path(), "a/Doc.txt");
+        let seen = prepare(dir.path(), &c, &env(), FALLBACK_CAP, &no).unwrap();
+        // unchanged: the bytes that were confirmed are the bytes that are read
+        assert_eq!(read_confirmed(dir.path(), &c, &seen, FALLBACK_CAP, &no).unwrap(), b"first version");
+        // the same size, other bytes: the hash tells
+        std::fs::write(dir.path().join("a/Doc.txt"), b"other version").unwrap();
+        assert_eq!(read_confirmed(dir.path(), &c, &seen, FALLBACK_CAP, &no), Err(ReadError::Changed));
+        // another size
+        std::fs::write(dir.path().join("a/Doc.txt"), b"short").unwrap();
+        assert_eq!(read_confirmed(dir.path(), &c, &seen, FALLBACK_CAP, &no), Err(ReadError::Changed));
+        // gone, or out of the vault now: an error in words, not a change
+        std::fs::remove_file(dir.path().join("a/Doc.txt")).unwrap();
+        assert!(matches!(read_confirmed(dir.path(), &c, &seen, FALLBACK_CAP, &no), Err(ReadError::Failed(_))));
+        assert_eq!(size_words(0), "0 bytes");
+        assert_eq!(size_words(2048), "2.0 KB");
+        assert_eq!(size_words(5 * 1024 * 1024 + 512 * 1024), "5.5 MB");
+    }
+
+    // spec: CHAT-524
+    #[test]
+    fn chat_524_only_the_linked_file_is_read_never_what_it_links_or_embeds() {
+        // the note links a file that cannot be read at all (a folder where a file is named): had Shale tried to read,
+        // follow or hash it, the preparation would fail; it only counts the brackets of the note itself
+        let (dir, vault) = vault_with("chat524-only", &[("Hub.md", b"[[Leaf]] ![[leaf.png]] [[Missing]] [[Leaf]]"), ("Leaf.md", b"secret leaf"), ("leaf.png", b"\x89PNG....")]);
+        let links = resolve(&vault, "[[Hub]]");
+        let hub = attached(&links, 0).clone();
+        assert_eq!(hub.links_out, 4, "it says how many files the note links, and sends none of them");
+        // make the linked files unreadable: nothing changes for the note
+        std::fs::remove_file(dir.path().join("Leaf.md")).unwrap();
+        std::fs::remove_file(dir.path().join("leaf.png")).unwrap();
+        let no = AtomicBool::new(false);
+        let prepared = prepare(dir.path(), &hub, &env(), FALLBACK_CAP, &no).unwrap();
+        assert_eq!(read_confirmed(dir.path(), &hub, &prepared, FALLBACK_CAP, &no).unwrap(), b"[[Leaf]] ![[leaf.png]] [[Missing]] [[Leaf]]");
+        // the source of the preparation and the read names no walk over the links or the backlinks
+        let code = include_str!("attach.rs");
+        let code = &code[..code.find("#[cfg(test)]").unwrap()];
+        for word in ["backlinks(", "outside_links(", "links_of(", "resolve_media(", "unlinked_mentions("] {
+            assert!(!code.contains(word), "attach.rs must not follow links: {word}");
+        }
+    }
+
+    // spec: CHAT-524
+    #[test]
+    fn chat_524_the_links_come_out_of_the_text_that_is_sent() {
+        let text = "see [[A.pdf]] and\n[[B.pdf]]\nthen [[Plain]] ok";
+        let spans = markdown::link_spans(text);
+        assert_eq!(spans.len(), 3);
+        let out = markdown::without(text, &[spans[0].range.clone(), spans[1].range.clone()]);
+        assert_eq!(out, "see  and\n\nthen [[Plain]] ok");
+        assert_eq!(markdown::without("[[A]]", std::slice::from_ref(&(0..5))), "");
+        let refused = Links::all_refused("x [[A]] y", "No vault is open.");
+        assert_eq!((refused.items.len(), refused.candidates().count()), (1, 0));
+    }
+}

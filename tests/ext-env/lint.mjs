@@ -2,6 +2,7 @@
 // every script, the manifest against CLIP-016, that no script asks for the text the browser makes of a selection
 // (CLIP-030), that nothing loads code from elsewhere, and that the extension holds no file it does not use.
 import { spawnSync } from "node:child_process";
+import { createHash } from "node:crypto";
 import { readFileSync, readdirSync } from "node:fs";
 import { join } from "node:path";
 
@@ -17,6 +18,23 @@ for (const file of files.filter((f) => f.endsWith(".js"))) {
   if (source.includes("selectionText")) problems.push(`${file}: reads selectionText (CLIP-030)`);
   if (/\beval\s*\(|new Function\s*\(|importScripts\s*\(/.test(source)) problems.push(`${file}: runs code it builds (eval, new Function or importScripts)`);
   if (/https?:\/\/(?!www\.w3\.org)/.test(source.replace(/\/\/.*$/gm, "").replace(/\/\*[\s\S]*?\*\//g, ""))) problems.push(`${file}: names a web address in code`);
+}
+
+// CLIP-079: the vendored Readability is the file that its record pins, byte for byte, and its licence is there
+try {
+  const record = JSON.parse(readFileSync(join(dir, "vendor", "readability.json"), "utf8"));
+  const bytes = readFileSync(join(dir, "vendor", record.file));
+  if (createHash("sha256").update(bytes).digest("hex") !== record.sha256) problems.push(`vendor/${record.file} is not the file that vendor/readability.json pins (sha256)`);
+  if (bytes.length !== record.bytes) problems.push(`vendor/${record.file} has ${bytes.length} bytes, the record says ${record.bytes}`);
+  if (record.license !== "Apache-2.0" || !readFileSync(join(dir, "vendor", record.licenseFile), "utf8").includes("Apache License, Version 2.0")) problems.push("vendor: the licence of Readability is not there");
+  // Apache-2.0 §4(a): the licence text itself ships with the file, byte for byte
+  const text = readFileSync(join(dir, "vendor", record.licenseText));
+  if (createHash("sha256").update(text).digest("hex") !== record.licenseTextSha256) problems.push(`vendor/${record.licenseText} is not the text that vendor/readability.json pins (sha256)`);
+  if (!text.toString("utf8").includes("Apache License") || !text.toString("utf8").includes("TERMS AND CONDITIONS FOR USE, REPRODUCTION, AND DISTRIBUTION")) problems.push(`vendor/${record.licenseText} is not the Apache License 2.0`);
+  const r = spawnSync(process.execPath, ["--check", join(dir, "vendor", record.file)], { encoding: "utf8" });
+  if (r.status !== 0) problems.push(`vendor/${record.file}: ${r.stderr.trim()}`);
+} catch (e) {
+  problems.push(`vendor/readability.json: ${e.message}`);
 }
 
 const manifest = JSON.parse(readFileSync(join(dir, "manifest.json"), "utf8"));

@@ -202,6 +202,13 @@ pub fn scan_files(files: &[ScanFile], private_folders: &[String]) -> Vec<Finding
     out
 }
 
+/// Whether [`scan_vault`] reads a file for what it says (a text file of up to 4 MB) and not only for the place it
+/// lies in. A caller that must not send what it could not read (CHAT-526) asks this before it relies on the result.
+pub fn reads_content(rel: &Path, len: u64) -> bool {
+    let ext = rel.extension().map(|e| e.to_string_lossy().to_lowercase()).unwrap_or_default();
+    TEXT.contains(&ext.as_str()) && len <= MAX_TEXT
+}
+
 /// [`scan_files`] for files of the vault at `root`: `rels` are the paths in the vault. A file with
 /// a text extension (up to 4 MB) is read, any other file is looked at by its place only; a file
 /// that cannot be read is skipped.
@@ -212,8 +219,7 @@ pub fn scan_vault(root: &Path, rels: &[&Path], private_folders: &[String]) -> Ve
             let path = rel_to_string(rel);
             let full = root.join(rel);
             let len = std::fs::metadata(&full).ok()?.len();
-            let ext = rel.extension().map(|e| e.to_string_lossy().to_lowercase()).unwrap_or_default();
-            if TEXT.contains(&ext.as_str()) && len <= MAX_TEXT {
+            if reads_content(rel, len) {
                 Some(ScanFile::text(&path, crate::fsutil::read_to_string(&full).ok()?))
             } else {
                 Some(ScanFile::other(&path, len))

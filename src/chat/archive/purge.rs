@@ -242,4 +242,47 @@ mod tests {
         super::super::follow::redact_block(&mut v, &note, &events[0].event_id).unwrap();
         assert!(block_of(&v, &note, &events[0].event_id).is_none());
     }
+    // spec: CHAT-534, CHAT-438, CHAT-444, CHAT-513, CHAT-538
+    #[test]
+    fn chat_534_an_own_deletion_purges_only_when_the_sync_brings_the_redaction() {
+        use super::super::follow::{Acct, Follow};
+        use crate::chat::state::testing::state_with;
+        use crate::chat::{ChatCommand, ChatRef, ChatUpdate, Content};
+        use std::time::Instant;
+        let events = demo_events("Back from lunch", "Merged");
+        let (mut v, _d) = vault("chat-534-purge");
+        let mut entry = consenting();
+        entry.auto_archive.push(super::super::AutoRoom { room: DEV.into(), since: 0, attachments: None });
+        let room = Room { entry: &entry, room_id: DEV, room_name: "Development", folder: Path::new("Chat"), since: 0 };
+        let note = sync_room(&mut v, &room, &events).unwrap()[0].path.clone();
+        let before = std::fs::read_to_string(v.root.join(&note)).unwrap();
+        let victim = events[0].clone();
+        // the window of the account that archives it deletes the message: only the command leaves
+        let (mut st, script) = state_with("ada");
+        st.accounts[0].entry = entry.clone();
+        let chat = ChatRef { account: entry.id.clone(), room: DEV.into() };
+        st.delete_message(&chat, &victim.event_id, Some("oops".into()));
+        assert_eq!(script.commands(), vec![ChatCommand::Delete { room: DEV.into(), item: victim.event_id.clone(), reason: Some("oops".into()) }]);
+        // nothing is purged by the click: the note is as it was, nothing is queued, the archive has nothing to look at
+        assert_eq!(std::fs::read_to_string(v.root.join(&note)).unwrap(), before);
+        assert!(crate::gitsync::purge::pending(&NoteIo::purge_store(&v).unwrap()).is_empty() && !st.archive.follow.busy());
+        // a refusal (the sync brings no redaction) leaves the archive alone too
+        script.push(ChatUpdate::DeleteFailed { room: DEV.into(), item: victim.event_id.clone(), why: "no right".into() });
+        st.poll();
+        assert!(!st.archive.follow.busy() && std::fs::read_to_string(v.root.join(&note)).unwrap() == before);
+        // the sync brings the redaction: the archive is told, asks for the event, and what it gets is deleted and purged
+        script.push(ChatUpdate::ArchiveTouched { room: DEV.into(), events: vec![victim.event_id.clone()] });
+        st.poll();
+        assert!(st.archive.follow.busy(), "the redaction of the sync is what the archive follows");
+        let mut follow = Follow::default();
+        follow.touched(&entry.id, DEV, vec![victim.event_id.clone()]);
+        let plan = follow.plan(&v, &[Acct { entry: &entry, ready: true }], Instant::now());
+        assert!(plan.iter().any(|(_, c)| matches!(c, ChatCommand::ArchiveRefresh { events, .. } if events.contains(&victim.event_id))), "{plan:?}");
+        let mut gone = victim.clone();
+        gone.content = Content::Redacted;
+        super::super::follow::apply(&mut v, &entry, &[gone]).unwrap();
+        let after = std::fs::read_to_string(v.root.join(&note)).unwrap();
+        assert!(after.contains("*Message deleted*") && !after.contains("Back from lunch") && after.contains("Merged"), "{after}");
+        assert_eq!(crate::gitsync::purge::pending(&NoteIo::purge_store(&v).unwrap()).len(), 1, "queued for the history (CHAT-446)");
+    }
 }

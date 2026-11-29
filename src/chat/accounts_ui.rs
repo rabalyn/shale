@@ -347,18 +347,17 @@ const RECEIPTS: [(&str, &str); 3] = [("off", "Off: nobody sees that I read"), ("
 pub const SENDING_WORDS: [(&str, &str, &str); 6] = [
     ("chat_send_key", "Send a message with", "Ctrl+Enter (Cmd+Enter on macOS) sends and Enter adds a line, or Enter sends and Shift+Enter adds a line. Enter never sends while an input method is composing."),
     ("chat_send_undo_seconds", "Undo window (seconds)", "A sent message waits this long on this computer so that Undo takes it back; 0 sends at once."),
-    ("chat_read_receipts", "Read receipts", "Whether other people see that you read a room. Off by default."),
+    ("chat_read_receipts", "Read receipts", "Whether other people see that you read a room. Off by default; with it off your own unread counts still reset here, and other clients' counts stay as they were."),
     ("chat_typing_notices", "Tell the room while I type", "Off by default: nothing is sent while you type."),
-    ("chat_exclude_insecure_devices", "Exclude insecure devices when sending", "Encrypted messages go only to devices that their owner has signed. Off by default, as in Element X."),
+    ("chat_exclude_insecure_devices", "Exclude insecure devices when sending", "Encrypted messages go only to devices that their owner has signed, and only messages from such devices are read. Off by default, as in Element X."),
     ("chat_preview", "Show a preview below the box", "The box shows the message as other clients will show it; you can switch it off in the box."),
 ];
 
-/// Settings → Matrix → Sending (CHAT-512): the keys that decide how and to whom a message goes. Sending is not built for a
-/// real account yet (part 2a-1), so the key and the preview apply to the box of the made-up account, and the others
-/// take effect with the guards of sending; the section says so.
+/// Settings → Matrix → Sending (CHAT-512): the keys that decide how and to whom a message goes. They apply to every
+/// account; the one about devices takes effect when the account has reconnected.
 pub fn sending_section(ui: &mut Ui, s: &mut SendingSettings, rects: &mut Vec<(String, Rect)>) {
     ui.label(RichText::new("Sending").strong());
-    theme::hint(ui, "Sending messages is not available for real accounts in this build yet. The send key and the preview already work in the box of the demo account; the other settings apply once sending is.");
+    theme::hint(ui, "These settings apply to every account. A message waits for the undo window on this computer first. Changing the device setting ends the connection of the accounts and builds it again; messages that wait are not lost.");
     let words = |key: &str| SENDING_WORDS.iter().find(|w| w.0 == key).copied().expect("every key has its words");
     let row = |ui: &mut Ui, key: &str, rects: &mut Vec<(String, Rect)>, widget: &mut dyn FnMut(&mut Ui) -> egui::Response| {
         let (_, label, line) = words(key);
@@ -538,7 +537,7 @@ mod tests {
             assert!(rects.iter().any(|r| r.0 == key), "a control for {key}");
         }
         assert!(drawn.iter().any(|t| t == "Ctrl+Enter") && drawn.iter().any(|t| t.starts_with("Off")), "the choices shown are the current ones: {drawn:?}");
-        assert!(drawn.iter().any(|t| t.contains("not available for real accounts")), "it says what works yet");
+        assert!(drawn.iter().any(|t| t.contains("apply to every account")), "it says what the section is");
     }
 
     // spec: CHAT-104

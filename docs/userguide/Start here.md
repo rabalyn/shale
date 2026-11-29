@@ -50,6 +50,7 @@ Your other data:
 - [[Calendar]]: local and CalDAV calendars.
 - [[Mail]]: IMAP, writing, signing and encrypting.
 - [[Feeds]]: Mastodon and Bluesky.
+- [[Zammad]]: the tickets of your helpdesk as notes: queries, an incremental sync, attachments, tags.
 - [[Chat]]: Matrix rooms, read-only. [[Matrix at TU Darmstadt]]: signing in, verifying the device and archiving a room, step by step.
 - [[Import]]: mails, events and files become notes, and notes become Word files.
 - [[Web clipper]]: save the web page or the selection you are reading in a browser as a note.

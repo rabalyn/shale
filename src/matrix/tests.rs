@@ -165,9 +165,9 @@ fn chat_007_the_versions_of_a_server_come_back_and_a_dead_server_is_reported_in_
 fn sec_052_a_homeserver_that_is_not_https_is_refused_unless_it_is_on_this_computer() {
     let dir = test_dir::TestDir::new("matrix-https");
     let rt = tokio::runtime::Builder::new_current_thread().enable_all().build().unwrap();
-    let e = rt.block_on(hub::build_client(hub::Source::Homeserver("http://matrix.example.org"), &dir.join("plain"), "a passphrase")).expect_err("plain http is refused");
+    let e = rt.block_on(hub::build_client(hub::Source::Homeserver("http://matrix.example.org"), &dir.join("plain"), "a passphrase", false)).expect_err("plain http is refused");
     assert!(e.contains("matrix.example.org") && e.contains("https"), "{e}");
-    assert!(rt.block_on(hub::build_client(hub::Source::Homeserver("https://matrix.example.org"), &dir.join("secure"), "a passphrase")).is_ok());
+    assert!(rt.block_on(hub::build_client(hub::Source::Homeserver("https://matrix.example.org"), &dir.join("secure"), "a passphrase", false)).is_ok());
 }
 
 // spec: CHAT-423
@@ -177,7 +177,7 @@ fn chat_423_the_sdks_cache_of_media_follows_the_retention_policy_from_the_moment
     let rt = tokio::runtime::Builder::new_current_thread().enable_all().build().unwrap();
     // no server is asked: the homeserver is only an address
     let policy = rt.block_on(async {
-        let client = hub::build_client(hub::Source::Homeserver("http://127.0.0.1:9"), &dir.join("account"), "a passphrase").await.unwrap();
+        let client = hub::build_client(hub::Source::Homeserver("http://127.0.0.1:9"), &dir.join("account"), "a passphrase", false).await.unwrap();
         client.media().media_retention_policy().await.unwrap()
     });
     assert_eq!(policy, hub::media_policy());
@@ -221,7 +221,7 @@ fn chat_426_clearing_the_media_cache_empties_that_cache_only_and_keeps_the_store
     let rt = tokio::runtime::Builder::new_current_thread().enable_all().build().unwrap();
     let request = |n: u32| MediaRequestParameters { source: MediaSource::Plain(format!("mxc://x.org/file{n}").into()), format: MediaFormat::File };
     let (before_rows, freed, cached_after, kept, policy) = rt.block_on(async {
-        let client = hub::build_client(hub::Source::Homeserver("http://127.0.0.1:9"), &store, "a passphrase").await.unwrap();
+        let client = hub::build_client(hub::Source::Homeserver("http://127.0.0.1:9"), &store, "a passphrase", false).await.unwrap();
         {
             let media = client.media_store().lock().await.unwrap();
             for n in 0..3 {

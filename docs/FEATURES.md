@@ -19,7 +19,7 @@ section of Settings → Keybindings that holds them.
   Every shown embed has its link as a one-line caption below it (the words of an alias,
   `![[photo.png|Sea at dusk]]`, else the file's link); a click on the caption opens the file.
   A picture embedded inside a line of text (`an icon ![[icon.png]] here`) is drawn in the line in the reading view and the
-  PDF export, 0.9 of the line high and set a little below its baseline like a letter, as in the LaTeX export; the editor shows it as a picture of its own size.
+  PDF export, 0.9 of the line high and set a little below its baseline like a letter, as in the LaTeX export; the editor shows it as a picture of its own size (unless its link gives it a small size, see below).
 - **Comments** (#735, EDIT-154 to EDIT-157): `%%inline%%` and `%%` blocks over several lines (as in Obsidian) are not shown in the
   reading view, dimmed in the editor, and in no export: the built-in PDF, LaTeX, Word, the Hugo site and a book all read the note
   through one pass first (`prepare_for_export`: PDF-043, TEX-067, DOCX-020, SITE-085, BOOK-023). Code and a `%%` that is not closed stay
@@ -75,6 +75,15 @@ section of Settings → Keybindings that holds them.
   the block finds at that moment as a list or a table (QUERY-037).
 
 ![A picture with its resize buttons](userguide/z_media/screenshots/image-resize.png)
+
+- **Small icons stay in the line** (EDIT-191): a picture with a small size in its link and text around it on its line
+  (`![[icon.png|18]]`, `![[icon.png|alt|18]]` or `![[icon.png|18x18]]`, up to one and a half lines high) is drawn inside the line at that
+  size, in the reading view and in the editor, so the words around it flow as one line; a picture alone on its line, or with
+  a larger size, is a block as before. The web clipper writes the icons of a page this way.
+
+![Two small icons in a line, in the reading view](userguide/z_media/screenshots/inline-icons-reading.png)
+
+![The same note in the editor](userguide/z_media/screenshots/inline-icons-editor.png)
 
 - **Syntax highlighting**: a fenced code block is coloured by the language on its opening fence
   (```` ```js ````, ```` ```rust ````, `python`, `ts`, `toml`, `sh`, `json`, `yaml`, `c++`, … about 140 languages, with the usual aliases) in the
@@ -1322,6 +1331,14 @@ key or a passphrase, never looks a key up on the network by itself, and tells yo
   The user guide's note "Web clipper" (CLIP-069, CLIP-070) explains installing it, the entries, the clip target, what a clip contains and leaves out and the known limits.
   ![The web clipper settings of Shale](userguide/z_media/screenshots/clipper-settings.png)
   ![A saved web page as a note](userguide/z_media/screenshots/web-clip-note.png)
+- **The web clipper takes the article, folds and boxes, and keeps small pictures small** (CLIP-078 to CLIP-085, rabalyn/shale#858): a page save takes the **Article** by default (the
+  main content, found by Mozilla's Readability 0.6.0, Apache-2.0, vendored unchanged in `extension/vendor/` with its SHA-256 checked by the lint, run on a copy of the page and used only
+  to say which elements of the live page to keep, so the same allowlist walk reads them) or the **Whole page**, chosen in the popup or on the settings page; a page without an article is saved
+  whole and the result says so, a selection is unchanged. A note whose body starts with the page's title as a heading has it once. A `<details>` and an accordion whose button names a hidden
+  panel (`aria-expanded`, `aria-controls`) become collapsible callouts `> [!note]- Title` with their content, also when closed; an `<aside>`, a `role="note"` box or a box with an icon and a bold
+  title becomes `> [!note] Title` or `> [!warning] Title`. The extension sends the size each picture is drawn at; a picture drawn at most 64 by 32 pixels is written `![[…|18x18]]`
+  (EDIT-165), so a spell icon in a line of text stays small. A row of short items that the page draws side by side (a stat priority with arrows between the items, breadcrumbs) is one line
+  `Hit Chance › Expertise › Intellect` (CLIP-086, CLIP-087). See the user guide's note "Web clipper".
 - **The web clipper extension in the release** (BUILD-048, BUILD-049, rabalyn/shale#620): every release carries `shale-web-clipper-<version>-chromium.zip` and `shale-web-clipper-<version>-firefox.zip`
   (the second without the Chromium-only `key`), made by `scripts/extension-pack.sh` from `extension/` with the same bytes on every run, with checksums and the build attestation like the other files.
   The stores sign what they publish (accounts and uploads are the owner's); a signed Chromium file for download outside the store is made only on the owner's computer from a private key
@@ -1548,11 +1565,11 @@ key or a passphrase, never looks a key up on the network by itself, and tells yo
 
 - Try it without an account: `shale --screenshot out.png --view social` shows made-up posts.
 
-## Chat: read Matrix rooms (read-only)
+## Chat: Matrix rooms
 
 Matrix chat in one feature: sign in (any homeserver with a browser login, OAuth or older single sign-on), verify the
 device and unlock the old encrypted history with the recovery key, read spaces, rooms, threads, pictures and files,
-save messages and archive rooms into the vault, and search them. Phase 1 is read-only. It is the cargo feature `matrix`
+save messages and archive rooms into the vault, and search them, and write: messages, replies, thread replies, reactions, edits and deletions of your own messages, with guards against sending by accident. It is the cargo feature `matrix`
 (on by default, in the release builds and in `cargo build` from source; `--no-default-features --features typst` leaves it out, CHAT-001). The guide has a walk-through for
 TU Darmstadt (`matrix.tu-darmstadt.de`, login through `login.tu-darmstadt.de`): *Matrix at TU Darmstadt*.
 
@@ -1563,6 +1580,19 @@ TU Darmstadt (`matrix.tu-darmstadt.de`, login through `login.tu-darmstadt.de`): 
 ![The input box with a draft and its preview](userguide/z_media/screenshots/chat-compose.png)
 
 ![The emoji picker of the input box](userguide/z_media/screenshots/chat-emoji.png)
+
+![The `[[` list of the input box: the notes editor's list of notes and files](userguide/z_media/screenshots/chat-link-list.png)
+
+![The question about a file that a link in the box names: the room, that it is encrypted, who receives it, the file and its size, and what the personal-data check found](userguide/z_media/screenshots/chat-confirm.png)
+![The box while one of your own messages is edited](userguide/z_media/screenshots/chat-edit.png)
+
+![The question before one of your own messages is deleted](userguide/z_media/screenshots/chat-delete.png)
+
+![The box answering a message of someone else: the strip names the message](userguide/z_media/screenshots/chat-reply.png)
+
+![A thread's panel with a box of its own](userguide/z_media/screenshots/chat-thread-box.png)
+
+![The hover bar of a message: six quick emoji and the picker, over the reaction chips](userguide/z_media/screenshots/chat-react.png)
 
 ![The menu of a message: save it, a file or a thread into the vault, or select a range](userguide/z_media/screenshots/chat-archive.png)
 
@@ -1655,18 +1685,45 @@ TU Darmstadt (`matrix.tu-darmstadt.de`, login through `login.tu-darmstadt.de`): 
   A right click on a room in the room list (the Chat tab and the sidebar pane) opens its archive menu (CHAT-461, #845): Archive this room automatically, Save attachments (On / Off / As the account: the room's own say overrules the setting of the account for that room), Search this room's history, Open the room's archive folder (when it has one) and Archive settings….
   **Search this room's history** in the ⋯ menu (Ctrl+F) searches the room's loaded messages and its saved notes (CHAT-435; `in:` and `room-id:` find one room's notes, CHAT-436), the loaded ones in memory only, and so do the sidebar search and the picker
   (a fourth source Chat: prefix `c:`, fields `from:` and `in:`; a click opens the room, #775); the notes are private for a published site.
-- **Sending (planned, #847, #800; specified in CHAT-501 to CHAT-532; part 2a-1 is built: the made-up account has the input box, the Markdown converter, the preview and the send key, and Settings → Matrix → Sending has its keys; a real account's box is off, "Sending is not enabled in this build")**: an input box under a room's timeline
+- **Sending (#847, #800; specified in CHAT-501 to CHAT-538; built so far: the input box, the Markdown converter, the preview and the send key (part 2a-1), and the guards on real accounts (part 2a-2: the undo window with Undo and Send now, the message as the SDK's local echo with Sending…, Waiting for the connection…, Not sent with Retry and Discard, the warning in an unencrypted room, the hint for a device that is not verified, Element X's strategy for who gets the keys with the opt-in "exclude insecure devices" and the choice of Withdraw verification or Pin the new identity, read receipts and typing notices as settings that are off, and the chat archive that stays read-only toward the server); part 2b: the formatting bar and the emoji picker; part 2e: **Edit** and **Delete…** in the menu of your own messages: an edit goes back into the box with "Editing your message" and **Save** and passes the undo window, a deletion asks first, names the room and the limits, and the vault's copies are purged when the server's deletion comes back with the sync; part 2d: files as attachments (a `[[link]]` to a file of the vault, one dialog per file, the personal-data check of a note, the upload as a task with progress and Cancel); part 2f: **Reply**, **Reply in thread** and **React…** in the menu of every message you can read, a box in the thread's panel, a hover bar with six quick emoji beside the picker, and reaction chips you click to take your own back)**: an input box under a room's timeline
   with a Markdown preview that shows what other clients will show (the HTML subset of the Matrix spec; callouts, `[[links]]`,
   embeds and math are not passed on as if they rendered), emoji (picker and `:shortcode:`), a formatting bar that inserts
-  Markdown, and vault files as attachments through `[[links]]` (only the linked file, a confirmation per attachment naming the
+  Markdown, `[[` completion with the notes editor's list of notes and files (only what a chip would accept; a thread's box lists notes as plain links, CHAT-540, #874), and vault files as attachments through `[[links]]` (only the linked file, a confirmation per attachment naming the
   room, its encryption, the file and its size, and the personal-data check of #835). Guards: Enter or Ctrl+Enter to send, a few
   seconds to undo, a warning in unencrypted rooms, read receipts and typing notices off unless you turn them on, Element X's behaviour for who gets the
   keys of your messages (with its opt-in "exclude insecure devices"), and the chat archive stays read-only toward the server.
-  You can also edit and delete your own messages (a deletion is purged from the vault as in CHAT-443 to CHAT-450), reply,
-  reply in a thread and react. A room's notification mode
+  You can edit and delete your own messages (CHAT-533, CHAT-534; a deletion is purged from the vault as in CHAT-443 to CHAT-450 when the
+  server's deletion comes back); you can reply (CHAT-535: a strip "Replying to Ben: …" above the box, the quote in the timeline, the person you answer is mentioned), reply in a thread
+  (CHAT-536: the thread's panel has a box of its own with its own drafts, and a message with no thread gets one by its first reply) and react (CHAT-537: hover a
+  message for six quick emoji and the full picker, or **React…** in its menu; a click on a chip toggles your own reaction, with no undo window and no question).
+  The vault's notes follow all of it as they follow other people's messages (CHAT-538). A room's notification mode
   (all messages, mentions only, mute) can be changed from the room's menu.
+- **Files as attachments** (CHAT-524 to CHAT-529, #847): a `[[link]]` in the box that names **exactly one file of the vault**
+  becomes a chip under the box (name, kind, size, a cross to take it out); a link that names none, several or a folder is shown
+  in red with the reason and goes as plain text. Pressing Send asks about **every** file in a dialog of its own, one after the
+  other: the room, whether it is encrypted ("NOT encrypted: the server and its administrators can read it" in the warning
+  colour), how many people receive it, the file and its size, and what the personal-data check of the publishing guard found in a
+  note; **Cancel has the focus**, nothing is remembered, and Cancel leaves the text and the chips as they were. A note with a
+  finding, a note of the chat archive and a note of guarded data (address books, tickets) must be opened from the dialog first
+  ("Send anyway (I checked)"); a note that cannot be checked is not sent. The file is read through the vault's checked path (no
+  `..`, no absolute path, no symbolic link out, nothing hidden such as `.shale/`), goes as `m.file` or `m.image` with its name
+  only, **after** the text, and again only if it is the file that was confirmed. The upload is a task in the indicator ("Sending
+  ‹name›…" with its progress, Cancel), the timeline says "Uploading ‹name› 40 %", and a file larger than the server takes is
+  refused naming both sizes.
 - Open tabs come back with the others after a restart (CHAT-111). Try it without an account:
   `shale --screenshot out.png --view chat` (also `chat-rooms`, `chat-thread`).
+
+## Zammad: tickets of your helpdesk as notes
+
+![Settings, Zammad](userguide/z_media/screenshots/settings-zammad.png)
+
+- **An account** (Settings → Zammad, ZAM-001, ZAM-002): a name, the address of the Zammad server (`https`, or `http` on this computer), the token (a personal access token with `ticket.agent`; it is kept in the system keyring like the other accounts' secrets and never in a log or on a command line), the vault folder (default `Zammad-Tickets`), the queries and the sync settings. **Check the account** says who the token is, whether it may read tickets (a token without `ticket.agent` is not refused by Zammad, so the right is found by asking for another user) and whether the search has an index. Saving makes the computer the one that syncs the vault.
+- **Only configured queries are synced** (ZAM-013 to ZAM-017): named queries in the syntax of Zammad's search box, with examples to start from (tag, group, state, title, own tickets, a time range, a text in articles), a preview (the count and the first five titles) and a pause switch. A ticket that several queries find is one note that names them all.
+- **The sync** (ZAM-030 to ZAM-040): the first run of a query fetches everything in order of the ticket ids with progress and Cancel, resumes after a stop and asks first above 2000 tickets; later runs ask `(<query>) AND updated_at:[<last good start minus a day> TO *]` (the range form is the one that works), fetch only the tickets whose `updated_at` differs from the note's `zammad-updated-at`, and never record a run that had a failed page or ticket. One task per account in the busy registry, by hand, at start and every hour by default (off, at start, 1, 3, 6, 24 hours). It **never deletes**: nothing of a vanished ticket, a removed query or a removed account leaves the vault.
+- **One computer syncs** (ZAM-044): the vault names it (`zammad.sync-device` in its settings, "Sync on this computer"); the others show "Synced on …, last at …" and never contact the server.
+- **A note per ticket** (ZAM-050 to ZAM-057): `<number> <title>.md` (the title part is frozen at creation), the properties of the ticket (state, priority, group, owner, customer, people, organisation, tags as `zammad/<tag>`, dates, the queries, `zammad-id`, `zammad-url`, `zammad-updated-at`, a fingerprint), the title, and each article as a heading with a `zammad-article` block and its text as Markdown (nested quotes kept, the signature as the line `-- `). Attachments go to `<number> files/` (25 MB cap, a larger one is linked back to Zammad; a tiny signature logo that repeats is left out); custom ticket attributes named in the account are written as `zammad-<name>`. The same ticket gives the same bytes, a new article is appended and the others are not touched.
+- **Your text survives** (ZAM-038, ZAM-039): other properties, your own tags and everything from `## My notes` on are kept byte for byte; an edit of what the sync owns is kept as a conflict copy `<name> (my edit <date time>).md` when the ticket changes.
+- **Removing an account** (ZAM-010) clears its token and its sync state and keeps every note and attachment it made. Data usage lists the tickets of the vault (ZAM-085).
 
 ## People (contact notes)
 

@@ -109,7 +109,7 @@ export async function startServers() {
  *  the toolbar button that gives the extension a tab (activeTab): "readable" is the page's own origin only,
  *  "all" is every site (what the person's all-sites permission gives, CLIP-042). `host: false` installs no native
  *  host. The folder of the stand-in host is `hostDir` (received.jsonl, reply.json). */
-export async function launch({ images = "readable", host = true, pageOrigin }) {
+export async function launch({ images = "readable", content = "page", host = true, pageOrigin }) {
   const root = mkdtempSync(join(tmpdir(), "shale-ext-"));
   const extension = join(root, "extension");
   cpSync(EXTENSION_DIR, extension, { recursive: true });
@@ -142,6 +142,9 @@ export async function launch({ images = "readable", host = true, pageOrigin }) {
 
   // "all" is the person's choice of the mode "all images" on the settings page, with the permission of the manifest copy
   if (images === "all") await worker.evaluate(() => kvSet("mode", "all"));
+  // what a page save takes (CLIP-078): the extension's own default is the article; the tests that are not about it
+  // save the whole page, as they always did, and a test of the article says `content: "article"`
+  if (content !== "default") await worker.evaluate((c) => kvSet("content", c), content);
 
   const all = () => {
     try {
@@ -174,15 +177,16 @@ export async function launch({ images = "readable", host = true, pageOrigin }) {
     installHost,
     setReply: (reply) => writeFileSync(join(hostDir, "reply.json"), JSON.stringify(reply)),
     tabId,
-    /** The walker's result for a page, through the same injection a save uses. */
-    capture: async (page, scope = "page") =>
+    /** The walker's result for a page, through the same injection a save uses (`content`: "page" or "article", CLIP-078;
+     *  the library of the article is injected only for an article, as a save does). */
+    capture: async (page, scope = "page", content = "page") =>
       worker.evaluate(
-        async ({ tab, s }) => {
-          await chrome.scripting.executeScript({ target: { tabId: tab }, files: ["capture.js"] });
-          const [r] = await chrome.scripting.executeScript({ target: { tabId: tab }, func: (x) => globalThis.shaleCapture(x), args: [s] });
+        async ({ tab, s, c }) => {
+          await chrome.scripting.executeScript({ target: { tabId: tab }, files: c === "article" ? ["vendor/Readability.js", "capture.js"] : ["capture.js"] });
+          const [r] = await chrome.scripting.executeScript({ target: { tabId: tab }, func: (x, y) => globalThis.shaleCapture(x, y), args: [s, c] });
           return r.result;
         },
-        { tab: await tabId(page), s: scope },
+        { tab: await tabId(page), s: scope, c: content },
       ),
     /** Press an entry of the popup (opened in a tab of its own for the page) and return what it says. */
     clip: async (page, entry) => {

@@ -287,6 +287,29 @@ pub struct AddressBook {
     pub kind: BookKind,
 }
 
+/// The Zammad part of the vault's settings (ZAM-044): the vault names the one computer that talks to
+/// the server, and it travels with the vault, so the other computers can say where the sync runs.
+#[derive(Serialize, Deserialize, Clone, Debug, Default, PartialEq, Eq)]
+#[serde(default)]
+pub struct ZammadVault {
+    /// The name of the computer that syncs (`zammad.sync-device`); empty: none was chosen.
+    #[serde(rename = "sync-device", skip_serializing_if = "String::is_empty")]
+    pub sync_device: String,
+    /// When that computer last finished a sync without a failure, seconds since 1970 (`zammad.last-sync`); 0: never.
+    #[serde(rename = "last-sync", skip_serializing_if = "is_zero")]
+    pub last_sync: i64,
+}
+
+fn is_zero(n: &i64) -> bool {
+    *n == 0
+}
+
+impl ZammadVault {
+    pub fn is_default(&self) -> bool {
+        *self == ZammadVault::default()
+    }
+}
+
 /// The name of the book that the old single people-folder setting is read as.
 pub const DEFAULT_BOOK_NAME: &str = "People";
 
@@ -332,6 +355,10 @@ pub struct VaultSettings {
     /// The web clipper's preference for this vault (CLIP-071); left out of the file while unset.
     #[serde(skip_serializing_if = "crate::clip::ClipperVault::is_default")]
     pub clipper: crate::clip::ClipperVault,
+    /// Which computer syncs the Zammad tickets of this vault, and when it last did (ZAM-044); left
+    /// out of the file while unset.
+    #[serde(skip_serializing_if = "ZammadVault::is_default")]
+    pub zammad: ZammadVault,
     #[serde(flatten)]
     pub other: Map<String, Value>,
 }
@@ -392,6 +419,7 @@ impl Default for VaultSettings {
             property_types: Default::default(),
             publish: PublishSettings::default(),
             clipper: Default::default(),
+            zammad: ZammadVault::default(),
             other: Map::new(),
         }
     }

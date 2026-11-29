@@ -7141,6 +7141,7 @@ dependencies = [
  "matrix-sdk",
  "matrix-sdk-base",
  "matrix-sdk-ui",
+ "mime",
  "miniz_oxide 0.8.9",
  "notify-rust",
  "proptest",

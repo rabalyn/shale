@@ -29,7 +29,8 @@ pub(crate) enum Method {
 }
 
 impl Method {
-    /// Every method the client can send.
+    /// Every method the client can send (ZAM-004: the test that lists them).
+    #[cfg(test)]
     pub(crate) const ALL: [Method; 1] = [Method::Get];
 
     pub(crate) fn as_str(self) -> &'static str {
@@ -154,13 +155,16 @@ impl Ticket {
         Ok(Ticket { id, number: text("number"), title: text("title"), state: text("state"), updated_at: text("updated_at"), tags: Vec::new(), raw: v.clone() })
     }
 
-    /// Merged into another ticket (its articles moved there, findings §4).
+    /// Merged into another ticket (its articles moved there, findings §4). The marks of a vanished or
+    /// merged ticket are a later phase (ZAM-042, ZAM-043); until then only the tests use this.
+    #[cfg(test)]
     pub(crate) fn is_merged(&self) -> bool {
         self.state == "merged"
     }
 }
 
-/// A ticket and, when it was merged, the ticket it was merged into.
+/// A ticket and, when it was merged, the ticket it was merged into (a later phase uses it, see `is_merged`).
+#[cfg(test)]
 #[derive(Clone, Debug, PartialEq)]
 pub(crate) struct Fetched {
     pub(crate) ticket: Ticket,
@@ -174,6 +178,10 @@ pub(crate) struct Attachment {
     pub(crate) id: u64,
     pub(crate) filename: String,
     pub(crate) size: u64,
+    /// an image of the text (a pasted picture, a signature logo): it has a `Content-ID` or is `inline` (findings §6)
+    pub(crate) inline: bool,
+    /// the `Mime-Type` of its preferences, lower case; empty when the server did not say
+    pub(crate) mime: String,
 }
 
 /// One article (a message of the ticket).
@@ -181,7 +189,14 @@ pub(crate) struct Attachment {
 pub(crate) struct Article {
     pub(crate) id: u64,
     pub(crate) sender: String,
+    /// `email`, `phone`, `note`, `web`, `sms`, `chat` …
+    pub(crate) kind: String,
     pub(crate) from: String,
+    pub(crate) to: String,
+    pub(crate) cc: String,
+    pub(crate) subject: String,
+    /// the login of the author as `expand=true` gives it
+    pub(crate) created_by: String,
     pub(crate) internal: bool,
     pub(crate) content_type: String,
     pub(crate) body: String,
@@ -196,14 +211,21 @@ impl Article {
             a.iter()
                 .filter_map(|x| {
                     let size = x["size"].as_u64().or_else(|| x["size"].as_str().and_then(|s| s.parse().ok())).unwrap_or(0);
-                    Some(Attachment { id: x["id"].as_u64()?, filename: x["filename"].as_str().unwrap_or("").to_string(), size })
+                    let pref = |k: &str| x["preferences"][k].as_str().unwrap_or("").trim().to_string();
+                    let inline = !pref("Content-ID").is_empty() || pref("Content-Disposition").eq_ignore_ascii_case("inline");
+                    Some(Attachment { id: x["id"].as_u64()?, filename: x["filename"].as_str().unwrap_or("").to_string(), size, inline, mime: pref("Mime-Type").to_ascii_lowercase() })
                 })
                 .collect()
         });
         Ok(Article {
             id: v["id"].as_u64().ok_or_else(|| Error::Parse("an article without an id".into()))?,
             sender: text("sender"),
+            kind: text("type"),
             from: text("from"),
+            to: text("to"),
+            cc: text("cc"),
+            subject: text("subject"),
+            created_by: text("created_by"),
             internal: v["internal"].as_bool().unwrap_or(false),
             content_type: text("content_type"),
             body: text("body"),
@@ -430,7 +452,9 @@ impl Client {
         }
     }
 
-    /// A ticket by id, with the ticket it was merged into when it is merged.
+    /// A ticket by id, with the ticket it was merged into when it is merged (the check of a ticket that
+    /// a run no longer finds, ZAM-042: a later phase).
+    #[cfg(test)]
     pub(crate) fn fetch(&self, id: u64) -> Result<Fetched, Error> {
         let (v, _) = Client::or_removed(self.get_json(&format!("/api/v1/tickets/{id}?expand=true")))?;
         let ticket = Ticket::from_value(&v)?;
@@ -439,6 +463,7 @@ impl Client {
     }
 
     /// The target of a merge: the `parent` link of the merged ticket. A token that may not read links gives None.
+    #[cfg(test)]
     fn merged_into(&self, id: u64) -> Result<Option<u64>, Error> {
         let v = match self.get_json(&format!("/api/v1/links?link_object=Ticket&link_object_value={id}")) {
             Ok((v, _)) => v,
@@ -457,7 +482,8 @@ impl Client {
         Ok(list.iter().filter_map(|t| t.as_str().map(str::to_string)).collect())
     }
 
-    /// Put the tags into a ticket.
+    /// Put the tags into a ticket (the sync asks for the tags itself and keeps them apart from the ticket).
+    #[cfg(test)]
     pub(crate) fn fill_tags(&self, ticket: &mut Ticket) -> Result<(), Error> {
         ticket.tags = self.tags(ticket.id)?;
         Ok(())
@@ -474,7 +500,8 @@ impl Client {
         Ok(self.get_json(&format!("/api/v1/users/{id}"))?.0)
     }
 
-    /// An organisation.
+    /// An organisation (the notes of the organisations are a later phase, ZAM-061).
+    #[cfg(test)]
     pub(crate) fn organization(&self, id: u64) -> Result<Value, Error> {
         Ok(self.get_json(&format!("/api/v1/organizations/{id}"))?.0)
     }

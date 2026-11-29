@@ -3,7 +3,7 @@
 #   scripts/extension-pack.sh [--out DIR] [--label LABEL]
 #
 # Writes, into DIR (default: the current folder):
-#   shale-web-clipper-LABEL-chromium.zip   the extension as it is in extension/ (with the `key` of its manifest, which
+#   shale-web-clipper-LABEL-chromium.zip   the extension as it is in extension/, files and the folder vendor/ (with the `key` of its manifest, which
 #                                          fixes the ID `gnledefjkhlpbppbhegggahkpcmopolp` that Shale's native-messaging
 #                                          manifests name, CLIP-013): for the Chrome Web Store, or unpacked in a browser
 #   shale-web-clipper-LABEL-firefox.zip    the same without the `key` (it is a Chromium field; the Firefox ID is
@@ -57,7 +57,7 @@ trap 'rm -rf "$STAGE"' EXIT
 # stage: the files of the extension only (no hidden file, no folder that is not part of it), one fixed time
 cp -R "$EXT" "$STAGE/chromium"
 find "$STAGE/chromium" -name '.*' -not -path "$STAGE/chromium" -exec rm -rf {} +
-find "$STAGE/chromium" -mindepth 1 -type d | grep -q . && die "extension/ has a folder: the store packages are flat, so the extension is too"
+find "$STAGE/chromium" -mindepth 1 -type d -not -path "$STAGE/chromium/vendor" | grep -q . && die "extension/ has a folder besides vendor/: the store packages are flat, so the extension is too (only vendor/, the libraries it ships, is a folder)"
 cp -R "$STAGE/chromium" "$STAGE/firefox"
 # the `key` is one line of the pretty-printed manifest and not the last member, so the rest stays valid JSON
 grep -v '^  "key": ' "$STAGE/chromium/manifest.json" > "$STAGE/firefox/manifest.json"

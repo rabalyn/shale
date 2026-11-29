@@ -35,6 +35,8 @@ pub struct ViewMem {
     scroll: HashMap<(String, TimelineId), (u32, f32)>,
     /// by timeline: the offset to set in the next frame, after older items were put in front
     adjust: HashMap<(String, TimelineId), f32>,
+    /// the timelines that are scrolled to their last message (CHAT-517)
+    at_end: HashSet<(String, TimelineId)>,
     /// what is typed in the filter above the rooms (CHAT-160)
     pub(crate) filter: String,
     /// by timeline: the event to scroll to the next time it is drawn (CHAT-419)
@@ -61,8 +63,10 @@ impl ViewMem {
 }
 
 /// What the tab shows.
-pub struct TabCtx {
+pub struct TabCtx<'a> {
     pub chat: Option<ChatRef>,
+    /// the open vault, which the `[[` list of the input box reads (CHAT-540)
+    pub vault: Option<&'a crate::vault::Vault>,
     /// the account-wide setting for saving attachments (CHAT-420), shown in the rooms' menus (CHAT-461)
     pub account_attachments: bool,
 }
@@ -98,8 +102,9 @@ fn find<'a>(accounts: &'a [AccountRt], id: &str) -> Option<&'a AccountRt> {
     accounts.iter().find(|a| a.entry.id == id)
 }
 
-pub fn show(ui: &mut Ui, st: &mut ChatState, entries: &[ChatAccountEntry], tab: &TabCtx) -> Vec<Ask> {
+pub fn show(ui: &mut Ui, st: &mut ChatState, entries: &[ChatAccountEntry], tab: &TabCtx<'_>) -> Vec<Ask> {
     st.rects.clear();
+    st.composer.focused = false;
     st.archive.search_for = None;
     if let Some(text) = st.archive.copy.take() {
         ui.ctx().copy_text(text);
@@ -116,7 +121,7 @@ pub fn show(ui: &mut Ui, st: &mut ChatState, entries: &[ChatAccountEntry], tab: 
         let width = ui.available_width();
         rooms_panel(ui, st, entries, shown, width, tab.account_attachments, &mut asks);
         // the thread is a panel of the view, next to the list: the room is what is left of both
-        let side = shown.map(|c| thread_panel(ui, st, c, width));
+        let side = shown.map(|c| thread_panel(ui, st, c, tab.vault, width));
         let mut rect = ui.available_rect_before_wrap();
         // (a panel on the right only moves the cursor's edge, the room must not reach under it)
         rect.max.x = ui.cursor().max.x.min(rect.max.x);
@@ -124,7 +129,7 @@ pub fn show(ui: &mut Ui, st: &mut ChatState, entries: &[ChatAccountEntry], tab: 
         ui.scope_builder(egui::UiBuilder::new().max_rect(rect), |ui| {
             ui.set_clip_rect(rect.intersect(ui.clip_rect()));
             match (shown, side) {
-                (Some(chat), Some(side)) => room_view(ui, st, entries, chat, &mut asks, side),
+                (Some(chat), Some(side)) => room_view(ui, st, entries, chat, tab.vault, &mut asks, side),
                 _ => none_chosen(ui, st, chat),
             }
         });
@@ -205,7 +210,7 @@ struct Side {
 
 /// The thread beside the room: a panel of the whole view (drawn before the room's own space, which
 /// is what is left of it), when the room has a thread open.
-fn thread_panel(ui: &mut Ui, st: &mut ChatState, chat: &ChatRef, width: f32) -> Side {
+fn thread_panel(ui: &mut Ui, st: &mut ChatState, chat: &ChatRef, vault: Option<&crate::vault::Vault>, width: f32) -> Side {
     st.open_room(&chat.account, &chat.room);
     let mut side = Side::default();
     let Some(root) = st.open_threads.get(&(chat.account.clone(), chat.room.clone())).cloned() else { return side };
@@ -222,8 +227,24 @@ fn thread_panel(ui: &mut Ui, st: &mut ChatState, chat: &ChatRef, width: f32) -> 
             }
         });
         ui.separator();
+        // the thread's box (CHAT-536): a panel at the bottom of the thread's, the timeline takes what is left
+        let b = super::composer::BoxRef::thread(chat, &root);
+        let mut box_rects = vec![];
+        let ask = super::composer::ui::show(ui, st, &b, vault, &mut box_rects);
+        // (the controls of this box are named apart from the room's box: `in-thread-composer-send`)
+        side.out.rects.extend(box_rects.into_iter().map(|(name, rect)| (format!("in-thread-{name}"), rect)));
+        if ask {
+            st.send_message(&b);
+        }
+        let mut above = ui.available_rect_before_wrap();
+        above.max.y = ui.cursor().max.y.min(above.max.y);
         if let Some(a) = find(&st.accounts, &chat.account) {
-            if timeline(ui, a, &id, &st.media, &mut st.view, &mut side.out, Sel { ids: &no_ids, start: None, in_thread: true, links: &st.archive.links }) {
+            let reached = ui
+                .scope_builder(egui::UiBuilder::new().max_rect(above), |ui| {
+                    timeline(ui, a, &id, &st.media, &mut st.view, &mut side.out, Sel { ids: &no_ids, start: None, in_thread: true, links: &st.archive.links, deleting: &st.composer.deleting, picker: &mut st.composer.picker })
+                })
+                .inner;
+            if reached {
                 side.want_pages.push(id.clone());
             }
         }
@@ -231,7 +252,7 @@ fn thread_panel(ui: &mut Ui, st: &mut ChatState, chat: &ChatRef, width: f32) -> 
     side
 }
 
-fn room_view(ui: &mut Ui, st: &mut ChatState, entries: &[ChatAccountEntry], chat: &ChatRef, asks: &mut Vec<Ask>, side: Side) {
+fn room_view(ui: &mut Ui, st: &mut ChatState, entries: &[ChatAccountEntry], chat: &ChatRef, vault: Option<&crate::vault::Vault>, asks: &mut Vec<Ask>, side: Side) {
     let (selected, start) = (super::archive::state::selected_ids(st, chat), st.archive.selection.get(chat).filter(|s| s.to.is_none()).map(|s| s.from.clone()));
     let auto_on = entries.iter().find(|e| e.id == chat.account).is_some_and(|e| super::archive::consent::auto_since(e, &chat.room).is_some());
     let thread = st.open_threads.get(&(chat.account.clone(), chat.room.clone())).cloned();
@@ -242,7 +263,7 @@ fn room_view(ui: &mut Ui, st: &mut ChatState, entries: &[ChatAccountEntry], chat
         if let Some(r) = a.rooms.get(&chat.room) {
             ui.horizontal_wrapped(|ui| {
                 ui.label(RichText::new(&r.name).size(18.0).strong());
-                if r.encrypted {
+                if r.encryption == super::Encryption::Encrypted {
                     ui.label(RichText::new("Encrypted").size(12.0).color(theme::palette().faint)).on_hover_text("End-to-end encrypted");
                 }
                 if !r.topic.is_empty() {
@@ -313,20 +334,53 @@ fn room_view(ui: &mut Ui, st: &mut ChatState, entries: &[ChatAccountEntry], chat
         }
     }
     // the input box is a panel under the timeline (CHAT-502): drawn first, the timeline takes what is left
-    if super::composer::ui::show(ui, st, chat, &mut out.rects) {
-        st.send_message(chat);
+    if super::composer::ui::show(ui, st, &super::composer::BoxRef::from(chat), vault, &mut out.rects) {
+        st.send_box(chat);
     }
     // (a panel at the bottom only moves the cursor's edge: the timeline gets what is above it, and must not reach under the box)
     let mut above = ui.available_rect_before_wrap();
     above.max.y = ui.cursor().max.y.min(above.max.y);
     if let Some(a) = find(&st.accounts, &chat.account) {
-        let top_reached =
-            ui.scope_builder(egui::UiBuilder::new().max_rect(above), |ui| timeline(ui, a, &id, &st.media, &mut st.view, &mut out, Sel { ids: &selected, start: start.as_deref(), in_thread: false, links: &st.archive.links })).inner;
+        let top_reached = ui
+            .scope_builder(egui::UiBuilder::new().max_rect(above), |ui| {
+                timeline(ui, a, &id, &st.media, &mut st.view, &mut out, Sel { ids: &selected, start: start.as_deref(), in_thread: false, links: &st.archive.links, deleting: &st.composer.deleting, picker: &mut st.composer.picker })
+            })
+            .inner;
         if top_reached {
             want_pages.push(id.clone());
         }
     }
+    // the read receipt of the room that is in front (CHAT-517): the window decides when, `chat_send.rs` sends
+    st.receipt_drawn = true;
+    let at_end = st.view.at_end.contains(&(chat.account.clone(), id.clone()));
+    st.receipt_tick(Some(chat), at_end);
     // what the drawing found out, done now that nothing is borrowed
+    for item in std::mem::take(&mut out.cancel) {
+        st.cancel_message(&chat.account, &chat.room, &item);
+    }
+    for item in std::mem::take(&mut out.retry) {
+        st.retry_message(&chat.account, &chat.room, &item);
+    }
+    // Edit and Delete of the menu of a message (CHAT-533, CHAT-534)
+    if let Some(of) = out.edit.take() {
+        st.begin_edit(chat, of);
+    }
+    if let Some(event) = out.delete.take() {
+        st.ask_delete(chat, &event);
+    }
+    // Reply and Reply in thread of the menu, the chips and the quick row (CHAT-535 to CHAT-537)
+    if let Some((tid, of)) = out.asked.reply.take() {
+        st.begin_reply(&composer::BoxRef { chat: chat.clone(), thread: tid.thread }, of);
+    }
+    if let Some(root) = out.asked.thread.take() {
+        st.reply_in_thread(chat, &root);
+    }
+    for (tid, event, key) in std::mem::take(&mut out.react) {
+        st.react(&tid, &chat.account, &event, &key);
+    }
+    if let Some((user, action)) = out.identity.take() {
+        st.identity_ask = Some((chat.account.clone(), user, action));
+    }
     for k in std::mem::take(&mut out.fetch) {
         st.ask_media(&chat.account, &k);
     }
@@ -396,6 +450,10 @@ struct Sel<'a> {
     start: Option<&'a str>,
     in_thread: bool,
     links: &'a std::collections::HashMap<String, String>,
+    /// the messages whose deletion was asked for (CHAT-534)
+    deleting: &'a std::collections::HashMap<String, f64>,
+    /// the emoji picker of the hover bar and of React… (CHAT-537)
+    picker: &'a mut composer::emoji::Picker,
 }
 
 fn timeline(ui: &mut Ui, a: &AccountRt, id: &TimelineId, media: &MediaCache, mem: &mut ViewMem, out: &mut Out, sel: Sel) -> bool {
@@ -411,7 +469,7 @@ fn timeline(ui: &mut Ui, a: &AccountRt, id: &TimelineId, media: &MediaCache, mem
         return false;
     };
     let width = ui.available_width();
-    let mut cx = Cx { account: &a.entry.id, trust: a.info.trust, media, in_thread: sel.in_thread, selected: sel.ids, start: sel.start, links: sel.links, out };
+    let mut cx = Cx { account: &a.entry.id, trust: a.info.trust, media, timeline: id, picker: sel.picker, in_thread: sel.in_thread, selected: sel.ids, start: sel.start, links: sel.links, deleting: sel.deleting, out };
     let key = (a.entry.id.clone(), id.clone());
     let mut area = egui::ScrollArea::vertical().id_salt(("chat-timeline", &key.0, &id.room, &id.thread)).stick_to_bottom(true).auto_shrink([false, false]);
     if let Some(offset) = mem.adjust.remove(&key) {
@@ -431,6 +489,12 @@ fn timeline(ui: &mut Ui, a: &AccountRt, id: &TimelineId, media: &MediaCache, mem
             mem.adjust.insert(key.clone(), offset + height - before);
             ui.ctx().request_repaint();
         }
+    }
+    // at the end: the bottom of the content is within a few points of the bottom of the visible part (CHAT-517)
+    if offset + res.inner_rect.height() >= height - 8.0 {
+        mem.at_end.insert(key.clone());
+    } else {
+        mem.at_end.remove(&key);
     }
     mem.scroll.insert(key, (tl.prepends, height));
     offset < TOP && tl.pagination == Pagination::Idle
