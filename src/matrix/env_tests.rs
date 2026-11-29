@@ -6,7 +6,7 @@
 //!
 //! ```text
 //! . ~/.config/shale-test/matrix-env.env      # the servers and the test accounts (never committed, never printed)
-//! cargo test --features matrix -- --ignored matrix_env --test-threads=1
+//! cargo test -- --ignored matrix_env --test-threads=1
 //! .forgejo/scripts/env-tests.sh run          # with SHALE_ENV_TESTS_SUITES=matrix_env: the way the CI runs it
 //! ```
 //!
@@ -500,6 +500,7 @@ impl Watch {
                 crate::chat::trust::TrustUpdate::Devices(d) => self.devices = d,
             },
             ChatUpdate::Error(e) => self.errors.push(e),
+            ChatUpdate::NotifyModeFailed { room, why } => self.errors.push(format!("{room}: {why}")),
         }
     }
 
@@ -627,6 +628,37 @@ fn matrix_env_chat_alice_reads_the_notification_modes_of_the_seeded_rooms() {
     assert_eq!((b.count, b.mentions), (n.mentions, n.mentions), "{n:?}");
     assert!(n.mentions <= 1, "{n:?}");
     assert!(w.errors.is_empty(), "{:?}", w.errors);
+    signed.sign_out(&alice.id);
+}
+
+// spec: CHAT-530, CHAT-170, CHAT-174
+#[test]
+#[ignore = "needs the Matrix test stack on the homelab (src/matrix/env_tests.rs)"]
+fn matrix_env_send_alice_mutes_and_unmutes_a_room_and_the_push_rule_and_the_room_list_follow() {
+    use crate::chat::notify::NotifyMode;
+    use crate::chat::ChatCommand;
+    let Some(stack) = Stack::up() else { return };
+    let Some(seed) = seed_manifest() else { return };
+    let dir = TestDir::new("matrix-env-send-notify");
+    let mut signed = Signed::open(&dir);
+    let alice = stack.sign_in(&mut signed, &stack.env.alice, None, false);
+    signed.window.handle.send(Command::ChatStart { account: alice.id.clone() });
+    let mut w = Watch::default();
+    // the seeded room that has a rule of its own ("mentions and keywords only"), so the end state is the start state
+    let room = seed_room(&seed, "notify_mentions");
+    signed.watch(&mut w, "the seeded room and the connection", |w| w.syncing() && w.rooms.get(&room).is_some());
+    assert_eq!(w.rooms.get(&room).map(|r| r.notify), Some(NotifyMode::Mentions));
+    // each change is reported by the settings subscription, as the room list's new mode
+    for mode in [NotifyMode::Mute, NotifyMode::All, NotifyMode::Mentions] {
+        signed.chat(&alice.id, ChatCommand::SetNotifyMode { room: room.clone(), mode });
+        signed.watch(&mut w, "the room list to report the new mode", |w| w.rooms.get(&room).is_some_and(|r| r.notify == mode) || !w.errors.is_empty());
+        assert!(w.errors.is_empty(), "{:?}", w.errors);
+    }
+    // an address that is no room is an error in words and changes nothing
+    signed.chat(&alice.id, ChatCommand::SetNotifyMode { room: "not a room".into(), mode: NotifyMode::Mute });
+    signed.watch(&mut w, "the failure", |w| !w.errors.is_empty());
+    assert!(w.errors[0].contains("This is not the address of a room."), "{:?}", w.errors);
+    assert_eq!(w.rooms.get(&room).map(|r| r.notify), Some(NotifyMode::Mentions), "set back");
     signed.sign_out(&alice.id);
 }
 
@@ -1210,7 +1242,7 @@ impl Archive {
         let dir = TestDir::new(tag);
         let mut entry = crate::chat::ChatAccountEntry { id: alice.id.clone(), user_id: alice.user_id.clone(), homeserver: alice.homeserver.clone(), display_name: "alice".into(), ..Default::default() };
         assert!(consent::give(&mut entry, consent::phrase(), 1_800_000_000));
-        entry.auto_archive = rooms.iter().map(|r| AutoRoom { room: r.to_string(), since: 0 }).collect();
+        entry.auto_archive = rooms.iter().map(|r| AutoRoom { room: r.to_string(), since: 0, attachments: None }).collect();
         Archive { vault: crate::vault::Vault::open(&dir).unwrap(), entry, follow: Default::default(), seen: (0, 0, 0), _dir: dir }
     }
 

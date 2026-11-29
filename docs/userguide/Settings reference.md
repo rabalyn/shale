@@ -230,9 +230,9 @@ system keyring, never in this file):
 | `chat_accounts` | empty | Settings → Matrix: the accounts that are signed in (Sign in, Sign out, Forget locally, Sign in again; Add demo account and Remove for the made-up one). Under each account: whether the device is verified, the key backup, **Verify this device…**, **Enter recovery key…** and **Your devices** (nothing of it is saved in the settings file: the recovery key is never stored, the SDK keeps what it needs in the account's encrypted store). The list holds the account's id, user ID and server only: the session (tokens, the passphrase of the encrypted local store) is in the system keyring, the store in Shale's data folder |
 | `chat_accounts[].demo` | off | set by Add demo account: a made-up account that talks to no server |
 | `chat_accounts[].archive_consent` | none | Settings → Matrix → Saving chats into the vault: when you typed the consent to store that account's decrypted chats as plain notes; without it nothing is saved or archived. Withdraw consent removes it (and stops the automatic archive) |
-| `chat_accounts[].auto_archive` | empty | the rooms archived automatically (`room`, and `since`, the time the archive starts from); set from a room's ⋯ menu, Stop in Settings → Matrix |
+| `chat_accounts[].auto_archive` | empty | the rooms archived automatically (`room`, `since`, the time the archive starts from, and `attachments`, the room's own say on saving attachments: `true`, `false`, or absent for as the account); set from a room's ⋯ menu or its right-click menu in the room list, Stop in Settings → Matrix |
 | `chat_archive_folder` | `Chat` | Settings → Matrix → Folder for saved chats: the folder of the vault below which each account and room gets a folder; a room's folder has a folder per month with one note per day (`<room> YYYY-MM-DD.md`) |
-| `chat_archive_attachments` | on | Settings → Matrix → Also save attachments of automatically archived rooms: the pictures and files of those rooms go into `z_media/` in the background (needs the consent of the account) |
+| `chat_archive_attachments` | on | Settings → Matrix → Also save attachments of automatically archived rooms: the pictures and files of those rooms go into `z_media/` in the background (needs the consent of the account); a room's right-click menu → Save attachments can overrule it for that room |
 | `chat_hold_hours` | `24` | Settings → Matrix → Deleted messages → Keep chat notes out of the history for … hours: a note of a chat, and the files it links in `z_media/`, are not committed by the file history or by a git sync until they were unchanged for this long, so a message that is deleted meanwhile never reaches a history (0: off) |
 | `chat_purge_synced` | off | Settings → Matrix → Deleted messages → Also purge deleted chat messages from the synced history (rewrites history and force-pushes): turned on by typing `I agree to rewrite the synced history`; each run is asked first and pushed with a lease; other devices follow when they sync; what a purge cannot reach is listed there and in [[Chat]] |
 | `chat_archive_max_file_mb` | `250` | Settings → Matrix → Largest file saved by itself (megabytes): a larger file, or one of unknown size, is not saved by the automatic archive; save it by hand from its message |
@@ -366,6 +366,8 @@ Settings → Notifications is the table `[notifications]` in the settings file: 
 | `notifications.dnd.from` | `"22:00"` (local time; later than `to`: it crosses midnight) | the first time field |
 | `notifications.dnd.to` | `"07:00"` | the second time field |
 | `notifications.dnd.calendar_breaks_through` | `false` | the box "Calendar reminders break through" |
+
+A chat room's notification mode (all messages, mentions and keywords only, mute) is not a setting of Shale: it is part of your Matrix account (its push rules), changed in the **⋯** menu of a room or in the room list's context menu (see [[Chat]]).
 
 Which folders notify is set per mail account: `mail_accounts[].notify_folders` (see [[Mail]]).
 

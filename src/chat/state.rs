@@ -5,7 +5,7 @@
 use super::backend::{AccountCmd, RealBackend};
 use super::fake::{FakeData, FakeSource};
 use super::media::{MediaCache, MediaState};
-use super::notify::{should_notify, NotifyContext};
+use super::notify::{should_notify, NotifyContext, NotifyMode};
 use super::rooms::RoomList;
 use super::signin_ui::{Change, SignInState};
 use super::timeline::TimelineState;
@@ -54,6 +54,9 @@ pub struct AccountRt {
     pub trust: super::trust::TrustRt,
     pub rooms: RoomList,
     pub timelines: HashMap<TimelineId, TimelineState>,
+    /// the rooms whose notification mode was asked to change (CHAT-530), with the mode asked for: "Saving…" until the
+    /// list of rooms reports it
+    pub notify_saving: HashMap<String, NotifyMode>,
 }
 
 impl AccountRt {
@@ -293,7 +296,7 @@ impl ChatState {
             Err(e) => (None, Some(e)),
         };
         let info = AccountInfo { display_name: entry.display_name.clone(), ..Default::default() };
-        self.accounts.push(AccountRt { entry, source, problem, info, trust: Default::default(), rooms: RoomList::default(), timelines: HashMap::new() });
+        self.accounts.push(AccountRt { entry, source, problem, info, trust: Default::default(), rooms: RoomList::default(), timelines: HashMap::new(), notify_saving: HashMap::new() });
     }
 
     /// Collect what the sources delivered and apply it. True when anything came.
@@ -307,7 +310,17 @@ impl ChatState {
                 match u {
                     ChatUpdate::Account(i) => a.info = i,
                     ChatUpdate::Trust(t) => a.trust.apply(t),
-                    ChatUpdate::Rooms(d) => a.rooms.apply(d),
+                    ChatUpdate::Rooms(d) => {
+                        a.rooms.apply(d);
+                        // the subscription reports the mode: the change is done (a room that is gone is not waited for)
+                        let rooms = &a.rooms;
+                        a.notify_saving.retain(|room, mode| rooms.get(room).is_some_and(|r| r.notify != *mode));
+                    }
+                    ChatUpdate::NotifyModeFailed { room, why } => {
+                        a.notify_saving.remove(&room);
+                        let name = a.rooms.get(&room).map_or(room, |r| r.name.clone());
+                        self.messages.push(format!("{}: The notification setting of {name} was not changed. {why}", a.entry.user_id));
+                    }
                     // an update for a timeline the window closed is dropped
                     ChatUpdate::Timeline { id, diffs } => {
                         if let Some(t) = a.timelines.get_mut(&id) {
@@ -358,6 +371,17 @@ impl ChatState {
             a.timelines.insert(id, TimelineState::default());
             a.send(ChatCommand::OpenRoom { room: room.into() });
         }
+    }
+
+    /// Change a room's notification mode (CHAT-530): the room says "Saving…" until the list of rooms reports the mode. The
+    /// mode it already has, and a room that is being saved, ask for nothing.
+    pub fn set_notify_mode(&mut self, account: &str, room: &str, mode: NotifyMode) {
+        let Some(a) = self.account_mut(account) else { return };
+        if a.notify_saving.contains_key(room) || a.rooms.get(room).is_none_or(|r| r.notify == mode) {
+            return;
+        }
+        a.notify_saving.insert(room.into(), mode);
+        a.send(ChatCommand::SetNotifyMode { room: room.into(), mode });
     }
 
     /// Open a dialog of an account's trust (CHAT-301, CHAT-305): the list of the account's devices is asked for too.
@@ -762,5 +786,44 @@ mod tests {
         assert!(st.account(&demo.id).unwrap().rooms.loaded);
         st.sync_accounts(&[]);
         assert!(st.accounts.is_empty());
+    }
+
+    // spec: CHAT-530
+    #[test]
+    fn chat_530_a_room_is_saving_until_the_list_reports_the_mode_and_a_failure_changes_nothing() {
+        let (mut st, script) = state_with("ada");
+        let account = st.accounts[0].entry.id.clone();
+        let mut dev = room("!a", "Dev", RoomKind::Room, 1);
+        dev.notify = NotifyMode::All;
+        script.push(ChatUpdate::Rooms(vec![RoomDiff::Reset(vec![dev.clone()])]));
+        st.poll();
+        // the mode the room has already: nothing is asked
+        st.set_notify_mode(&account, "!a", NotifyMode::All);
+        st.set_notify_mode(&account, "!gone", NotifyMode::Mute);
+        assert!(script.commands().is_empty() && st.accounts[0].notify_saving.is_empty());
+        st.set_notify_mode(&account, "!a", NotifyMode::Mute);
+        st.set_notify_mode(&account, "!a", NotifyMode::Mentions);
+        assert_eq!(script.commands(), [ChatCommand::SetNotifyMode { room: "!a".into(), mode: NotifyMode::Mute }], "one change at a time");
+        // a list that still has the old mode (another change of the settings) does not end it
+        script.push(ChatUpdate::Rooms(vec![RoomDiff::Upsert(RoomSummary { unread: 2, ..dev.clone() })]));
+        st.poll();
+        assert_eq!(st.accounts[0].notify_saving.get("!a"), Some(&NotifyMode::Mute));
+        script.push(ChatUpdate::Rooms(vec![RoomDiff::Upsert(RoomSummary { notify: NotifyMode::Mute, ..dev.clone() })]));
+        st.poll();
+        assert!(st.accounts[0].notify_saving.is_empty(), "the subscription reported the mode");
+        assert_eq!(st.accounts[0].rooms.get("!a").map(|r| r.notify), Some(NotifyMode::Mute));
+        // a failure: the mode stays, the waiting ends, the person is told why
+        st.set_notify_mode(&account, "!a", NotifyMode::All);
+        assert!(st.accounts[0].notify_saving.contains_key("!a"));
+        script.push(ChatUpdate::NotifyModeFailed { room: "!a".into(), why: "The server said no.".into() });
+        st.poll();
+        assert!(st.accounts[0].notify_saving.is_empty());
+        assert_eq!(st.accounts[0].rooms.get("!a").map(|r| r.notify), Some(NotifyMode::Mute));
+        assert_eq!(st.messages, ["@ada:x: The notification setting of Dev was not changed. The server said no."]);
+        // a room that vanishes while it saves is not waited for
+        st.set_notify_mode(&account, "!a", NotifyMode::All);
+        script.push(ChatUpdate::Rooms(vec![RoomDiff::Reset(vec![])]));
+        st.poll();
+        assert!(st.accounts[0].notify_saving.is_empty());
     }
 }

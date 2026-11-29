@@ -371,6 +371,14 @@ impl ChatRt {
             ChatCommand::Trust(cmd) => rt.trust_command(cmd),
             // sending is not built for the real source yet (CHAT-501, part 2a-1): the answer is in words
             ChatCommand::Send { .. } => rt.tell(super::chat_send::refuse_send()),
+            // the one write of the room menu (CHAT-530): the answer is the changed list of rooms, or the failure
+            ChatCommand::SetNotifyMode { room, mode } => {
+                tokio::spawn(async move {
+                    if let Err(why) = super::chat_send::set_notify_mode(&rt.client, &room, mode).await {
+                        rt.tell(ChatUpdate::NotifyModeFailed { room, why });
+                    }
+                });
+            }
         }
     }
 

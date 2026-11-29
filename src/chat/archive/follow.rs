@@ -336,7 +336,7 @@ mod tests {
     fn archived(tag: &str, events: &[EventItem]) -> (Vault, test_dir::TestDir, ChatAccountEntry, PathBuf) {
         let (mut v, d) = vault(tag);
         let mut entry = consenting();
-        entry.auto_archive.push(super::super::AutoRoom { room: DEV.into(), since: 0 });
+        entry.auto_archive.push(super::super::AutoRoom { room: DEV.into(), since: 0, attachments: None });
         let w = sync_room(&mut v, &room(&entry), events).unwrap();
         (v, d, entry, w[0].path.clone())
     }

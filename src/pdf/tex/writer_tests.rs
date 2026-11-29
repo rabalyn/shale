@@ -1017,7 +1017,7 @@ fn tex_068_a_callout_is_a_box_of_the_style_of_its_type_with_its_title_and_a_nest
 fn edit_186_a_web_image_of_the_cache_is_a_picture_file_with_the_box_ticked_and_a_failed_one_a_link_and_a_warning() {
     let cache = TestDir::new("writer-web-cache");
     let (hit, miss) = ("https://example.invalid/hit.png", "https://example.invalid/miss.png");
-    crate::web_images::testing::set_job_dir(&cache);
+    let _web_dir = crate::web_images::testing::set_job_dir(&cache);
     crate::web_images::testing::cache_picture(&cache, hit);
     let note = format!("## S\n\n![Sea]({hit})\n\n![Gone]({miss})\n\nA line with ![Sea]({hit}) in it.\n");
     let tex_of = |web_images: bool| doc_with(&note, "pub", &ExportOptions { web_images, ..ExportOptions::for_note() }, &[("author", "Ada")], &[]).unwrap_or_else(|e| panic!("{e}"));

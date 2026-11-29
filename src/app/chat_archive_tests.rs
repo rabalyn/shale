@@ -571,7 +571,7 @@ fn chat_420_with_the_setting_off_no_file_is_fetched_and_switching_it_on_fills_th
 fn chat_420_without_the_consent_nothing_is_fetched_and_withdrawing_it_empties_the_queue() {
     let mut s = setup("chat-files-consent");
     // a room that is archived by itself, but the account has no consent (the file was edited by hand)
-    s.app.cfg.chat_accounts[0].auto_archive.push(crate::chat::archive::AutoRoom { room: fake::DEV.into(), since: 0 });
+    s.app.cfg.chat_accounts[0].auto_archive.push(crate::chat::archive::AutoRoom { room: fake::DEV.into(), since: 0, attachments: None });
     s.run_for(40);
     assert!(s.archive_notes().is_empty() && s.media().is_empty() && s.app.chat.archive.files.is_idle());
     // with it, files wait; withdrawing it drops them at once
@@ -698,7 +698,7 @@ fn chat_420_the_setting_is_a_checkbox_and_the_limit_shows_only_while_it_is_on() 
 fn chat_444_a_deletion_changes_the_open_note_and_drops_its_undo_steps_so_no_undo_brings_the_text_back() {
     let mut s = setup("chat-archive-purge-open");
     s.consent();
-    s.app.cfg.chat_accounts[0].auto_archive.push(crate::chat::archive::AutoRoom { room: fake::DEV.into(), since: 0 });
+    s.app.cfg.chat_accounts[0].auto_archive.push(crate::chat::archive::AutoRoom { room: fake::DEV.into(), since: 0, attachments: None });
     let entry = s.app.cfg.chat_accounts[0].clone();
     let events = fake::FakeData::demo(crate::chat::archive::render::tests::BASE).events[fake::DEV].clone();
     let vault = s.app.vault.as_mut().unwrap();
@@ -780,4 +780,77 @@ fn chat_448_the_purge_of_the_synced_history_is_turned_on_only_by_the_typed_sente
     run(&mut s, vec![]);
     click(&mut s, &mut run, "archive-purge-now");
     assert!(s.app.sync.purge.now, "Purge now asks the window to run the queue");
+}
+
+// spec: CHAT-461, CHAT-420
+#[test]
+fn chat_461_a_room_with_its_own_say_on_attachments_does_not_follow_the_account() {
+    // the account does not save files, the room says on: its files come, the setting of the account is not touched
+    let mut s = setup("chat-461-on");
+    s.app.cfg.chat_archive_attachments = false;
+    s.consent();
+    let chat = s.chat.clone();
+    s.app.archive_auto(&chat, true);
+    s.run_until("the note", |a| a.vault.as_ref().unwrap().notes.values().any(|n| n.text.contains("type: chat-archive\n") && n.text.contains("Anyone free for a quick review?")));
+    s.run_for(40);
+    assert!(s.media().is_empty() && s.app.chat.archive.files.is_idle(), "as the account: nothing is fetched");
+    s.app.chat_ask(crate::chat::view::Ask::Attachments { chat: chat.clone(), value: Some(true) });
+    assert_eq!(consent::attachments_override(&s.app.cfg.chat_accounts[0], fake::DEV), Some(true));
+    s.run_until("the files", |a| {
+        let t = archive_text(a);
+        t.contains("_report.pdf]]") && t.contains("_build-graph.png]]")
+    });
+    assert_eq!(s.media().len(), 2);
+    assert!(!s.app.cfg.chat_archive_attachments, "the account's setting is as it was");
+
+    // the account saves files, the room says off: nothing is fetched until it says as the account
+    let mut s = setup("chat-461-off");
+    s.consent();
+    let chat = s.chat.clone();
+    s.app.archive_auto(&chat, true);
+    s.app.chat_ask(crate::chat::view::Ask::Attachments { chat: chat.clone(), value: Some(false) });
+    s.run_until("the note", |a| a.vault.as_ref().unwrap().notes.values().any(|n| n.text.contains("type: chat-archive\n") && n.text.contains("Anyone free for a quick review?")));
+    s.run_for(40);
+    assert!(s.media().is_empty() && s.app.chat.archive.files.is_idle(), "the room says off");
+    assert!(s.month_note().contains("_Attachment not saved: report.pdf ("));
+    s.app.chat_ask(crate::chat::view::Ask::Attachments { chat: chat.clone(), value: None });
+    s.run_until("the files", |a| {
+        let t = archive_text(a);
+        t.contains("_report.pdf]]") && t.contains("_build-graph.png]]")
+    });
+    assert_eq!(s.media().len(), 2);
+    // stopping the room forgets its say
+    s.app.chat_ask(crate::chat::view::Ask::Attachments { chat: chat.clone(), value: Some(false) });
+    s.app.archive_auto(&chat, false);
+    s.app.archive_auto(&chat, true);
+    assert_eq!(consent::attachments_override(&s.app.cfg.chat_accounts[0], fake::DEV), None);
+}
+
+// spec: CHAT-461, CHAT-412, CHAT-435
+#[test]
+fn chat_461_the_menu_of_a_list_finds_the_rooms_folder_opens_it_and_opens_the_search_of_the_room() {
+    use crate::chat::view::Ask;
+    let mut s = setup("chat-461-folder");
+    s.consent();
+    let chat = s.chat.clone();
+    // no notes yet: no folder
+    s.app.chat.archive.want_dir = Some(chat.clone());
+    s.run_for(1);
+    assert_eq!(s.app.chat.archive.room_dirs.get(&chat).map(|d| d.0.clone()), Some(None));
+    s.app.archive_auto(&chat, true);
+    s.run_until("the note", |a| a.vault.as_ref().unwrap().notes.values().any(|n| n.text.contains("type: chat-archive\n")));
+    s.app.chat.archive.want_dir = Some(chat.clone());
+    s.run_for(1);
+    let dir = crate::chat::archive::room_dir(Path::new("Chat"), &s.app.cfg.chat_accounts[0].user_id, "Development");
+    assert_eq!(s.app.chat.archive.room_dirs.get(&chat).map(|d| d.0.clone()), Some(Some(dir.clone())));
+    // Open the room's archive folder: the system's file manager shows it
+    s.app.chat_ask(Ask::OpenFolder(dir.clone()));
+    assert!(s.app.actions.iter().any(|a| matches!(a, Action::RevealInFileBrowser(p) if *p == dir)));
+    // Search this room's history: the room is shown and its search is open with the keyboard in it
+    s.app.chat_ask(Ask::Search(chat.clone()));
+    assert!(matches!(s.app.tabbar.tabs[s.app.tabbar.active].view, View::Chat(Some(ref c)) if *c == chat));
+    assert!(s.app.chat.archive.search_open && s.app.chat.archive.search_focus);
+    // Archive settings…: Settings → Matrix
+    s.app.chat_ask(Ask::Accounts);
+    assert!(matches!(s.app.modal, Some(Modal::Settings { tab: SettingsTab::Chat, .. })));
 }

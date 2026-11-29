@@ -34,6 +34,7 @@ pub mod item_ui;
 pub mod jump;
 pub mod media;
 pub mod notify;
+pub mod notify_ui;
 pub mod rooms;
 pub mod sidebar_pane;
 pub mod signin_ui;
@@ -422,6 +423,9 @@ pub enum ChatCommand {
     /// CHAT-505, and its HTML subset (no HTML: a plain message). Part 2a-1: only the made-up source takes it; the real
     /// one answers `ChatUpdate::Error` "sending is not enabled in this build".
     Send { room: String, message: Outgoing },
+    /// change a room's notification mode on the server (CHAT-530, #800): the one write the room menu starts; answered
+    /// by the changed list of rooms (CHAT-170), or `NotifyModeFailed`
+    SetNotifyMode { room: String, mode: notify::NotifyMode },
 }
 
 /// A message to send: the plain text and the HTML subset of CHAT-503. What the person wrote is **never printed** (the
@@ -479,6 +483,11 @@ pub enum ChatUpdate {
     },
     /// the devices of the account, the verification and the recovery key (CHAT-300)
     Trust(trust::TrustUpdate),
+    /// the answer to `SetNotifyMode` that failed: nothing was changed (CHAT-530)
+    NotifyModeFailed {
+        room: String,
+        why: String,
+    },
     /// something went wrong that the person should hear about
     Error(String),
 }
@@ -513,6 +522,7 @@ impl std::fmt::Debug for ChatUpdate {
             // the texts of the messages are not printed (only how many there are)
             ChatUpdate::ArchiveEvents { room, events, failed } => f.debug_struct("ArchiveEvents").field("room", room).field("events", &events.len()).field("failed", failed).finish(),
             ChatUpdate::Trust(t) => f.debug_tuple("Trust").field(t).finish(),
+            ChatUpdate::NotifyModeFailed { room, why } => f.debug_struct("NotifyModeFailed").field("room", room).field("why", why).finish(),
             ChatUpdate::Error(e) => f.debug_tuple("Error").field(e).finish(),
         }
     }

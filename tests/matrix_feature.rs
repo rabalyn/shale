@@ -37,11 +37,11 @@ fn rust_files(dir: &Path, out: &mut Vec<PathBuf>) {
 
 // spec: CHAT-001, CHAT-150
 #[test]
-fn chat_001_the_matrix_client_is_a_cargo_feature_that_the_dev_build_leaves_out() {
+fn chat_001_the_matrix_client_is_a_default_cargo_feature_that_a_build_can_leave_out() {
     let cargo = read("Cargo.toml");
     let features = table(&cargo, "features");
     assert!(features.contains("matrix = [\"dep:matrix-sdk\", \"dep:matrix-sdk-base\", \"dep:matrix-sdk-ui\", \"dep:futures-util\", \"dep:tokio\"]"), "{features}");
-    assert!(!features.lines().any(|l| l.starts_with("default") && l.contains("matrix")), "the Matrix client is not on by default (only `typst` is, ADR-0053)");
+    assert!(features.contains("default = [\"typst\", \"matrix\"]"), "the Matrix client is on by default, with `typst` (#843, ADR-0053)");
     let deps = table(&cargo, "dependencies");
     for krate in ["matrix-sdk", "matrix-sdk-base", "matrix-sdk-ui", "futures-util", "tokio"] {
         let line = declaration(&deps, krate);
@@ -90,28 +90,37 @@ fn chat_002_aws_lc_rs_is_the_one_crypto_implementation_and_ring_is_gone() {
 
 // spec: CHAT-008, CHAT-242
 #[test]
-fn chat_008_every_check_and_every_release_build_covers_the_feature() {
+fn chat_008_every_check_and_every_release_build_covers_the_feature_and_one_check_the_build_without_it() {
     let land = read("scripts/land.sh");
-    assert!(land.contains("cargo clippy -q --all-targets --locked --features matrix -- -D warnings"));
-    assert!(land.contains("cargo test -q --locked --features matrix -- matrix:: chat::"));
-    assert!(land.contains("cargo test -q --release --locked --features matrix"), "a release landing tests the release build with the feature");
+    assert!(land.contains("cargo clippy -q --all-targets --locked --no-default-features --features typst -- -D warnings"), "the build without the feature is checked");
+    assert!(land.contains("cargo test -q --release --locked ||"), "a release landing tests the release build, which has the feature");
+    assert!(!land.contains("--features matrix"), "the feature is on by default, so no step asks for it");
     let cross = read("scripts/cross-check.sh");
     for target in ["x86_64-pc-windows-gnu", "aarch64-apple-darwin"] {
-        for features in ["", "--features matrix "] {
+        for features in ["", "--no-default-features --features typst "] {
             assert!(cross.contains(&format!("cargo clippy --all-targets --locked {features}--target {target} -- -D warnings")), "{target} {features}");
         }
     }
     // the builds that ship, and the tests of the release profile
     let build = read(".github/workflows/build.yml");
-    assert_eq!(build.matches("run: cargo build --profile dist --locked --features matrix\n").count(), 3, "Linux, macOS and Windows");
-    assert_eq!(build.matches("run: cargo test --release --locked --features matrix\n").count(), 2, "macOS and Windows");
+    assert_eq!(build.matches("run: cargo build --profile dist --locked\n").count(), 3, "Linux, macOS and Windows");
+    assert_eq!(build.matches("run: cargo test --release --locked\n").count(), 2, "macOS and Windows");
     let check = read(".github/workflows/main-check.yml");
-    assert_eq!(check.matches("run: cargo build --release --locked --features matrix\n").count(), 3);
-    assert!(check.contains("run: cargo test --release --locked --no-run --features matrix\n"));
-    assert_eq!(check.matches("run: cargo test --release --locked --features matrix\n").count(), 2);
+    assert_eq!(check.matches("run: cargo build --release --locked\n").count(), 3);
+    assert!(check.contains("run: cargo test --release --locked --no-run\n"));
+    assert_eq!(check.matches("run: cargo test --release --locked\n").count(), 2);
     let ci = read(".forgejo/workflows/ci.yml");
-    for step in ["cargo clippy --all-targets --locked --features matrix -- -D warnings", "cargo build --release --locked --features matrix", "cargo test --release --locked --features matrix", "cargo llvm-cov --locked --features matrix"] {
+    for step in [
+        "cargo clippy --all-targets --locked -- -D warnings",
+        "cargo clippy --all-targets --locked --no-default-features --features typst -- -D warnings",
+        "cargo build --release --locked",
+        "cargo test --release --locked",
+        "cargo llvm-cov --locked --lcov",
+    ] {
         assert!(ci.contains(step), "{step}");
+    }
+    for file in [&build, &check, &ci] {
+        assert!(!file.contains("--features matrix"), "the feature is on by default, so no step asks for it");
     }
     // the Matrix suite runs on its own where the job finds no container engine (CHAT-242)
     assert!(ci.contains("name: Matrix tests against the homelab stack\n        if: steps.engine.outputs.engine == 'none'"));

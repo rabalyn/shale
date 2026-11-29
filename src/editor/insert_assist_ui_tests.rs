@@ -200,7 +200,6 @@ fn edit_169_outside_a_quote_a_bracket_and_a_bang_still_open_the_file_picker() {
 // spec: EDIT-169
 #[test]
 fn edit_169_the_vaults_custom_types_are_listed_too() {
-    let _lock = crate::callout::custom::test_lock();
     crate::callout::custom::set(&[crate::callout::custom::CustomType { name: "idea".into(), colour: "#ff8800".into(), icon: "tip".into(), aliases: vec!["thought".into()] }]);
     let (mut ed, mut h, v, _d, mut text) = setup("u169a");
     type_text(&mut ed, &mut h, &v, &mut text, "> [!tho");

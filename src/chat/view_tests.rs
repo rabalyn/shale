@@ -32,6 +32,8 @@ struct H {
     width: f32,
     /// the last text a frame put on the clipboard
     copied: Option<String>,
+    /// the account-wide setting for attachments (CHAT-420) the tab is given
+    account_attachments: bool,
 }
 
 impl H {
@@ -44,7 +46,7 @@ impl H {
         st.set_ctx(&ctx);
         st.demo_delay = delay;
         st.sync_accounts(&entries);
-        H { ctx, t: 0.0, st, entries, chat, text: vec![], dir, copied: None, width: 1100.0 }
+        H { ctx, t: 0.0, st, entries, chat, text: vec![], dir, copied: None, width: 1100.0, account_attachments: true }
     }
 
     fn demo(tag: &str, room: Option<&str>) -> H {
@@ -63,14 +65,14 @@ impl H {
         st.set_ctx(&ctx);
         let e = st.accounts[0].entry.clone();
         let chat = Some(ChatRef { account: e.id.clone(), room: "!a".into() });
-        (H { ctx, t: 0.0, st, entries: vec![e], chat, text: vec![], dir, copied: None, width: 1100.0 }, script)
+        (H { ctx, t: 0.0, st, entries: vec![e], chat, text: vec![], dir, copied: None, width: 1100.0, account_attachments: true }, script)
     }
 
     fn frame(&mut self, events: Vec<Event>) -> Vec<Ask> {
         self.t += 0.05;
         self.st.poll();
         let raw = RawInput { screen_rect: Some(Rect::from_min_size(Pos2::ZERO, Vec2::new(self.width, 4000.0))), time: Some(self.t), events, ..Default::default() };
-        let tab = TabCtx { chat: self.chat.clone() };
+        let tab = TabCtx { chat: self.chat.clone(), account_attachments: self.account_attachments };
         let mut asks = vec![];
         let mut out = self.ctx.run_ui(raw, |ui| {
             egui::CentralPanel::default().show(ui, |ui| asks = view::show(ui, &mut self.st, &self.entries, &tab));
@@ -400,12 +402,17 @@ fn chat_101_the_window_keeps_drawing_while_the_source_is_slow() {
 }
 
 /// The sidebar pane drawn alone.
-fn pane_frame(ctx: &egui::Context, t: &mut f64, pane: &mut ChatPane, st: &ChatState, entries: &[ChatAccountEntry], events: Vec<Event>) -> (Option<super::sidebar_pane::Pick>, Vec<String>) {
+fn pane_frame(ctx: &egui::Context, t: &mut f64, pane: &mut ChatPane, st: &mut ChatState, entries: &[ChatAccountEntry], events: Vec<Event>) -> (Option<super::sidebar_pane::Pick>, Vec<String>) {
+    pane_frame_with(ctx, t, pane, st, entries, true, events)
+}
+
+/// The sidebar pane drawn alone, with the account-wide setting for attachments (CHAT-420) it is given.
+fn pane_frame_with(ctx: &egui::Context, t: &mut f64, pane: &mut ChatPane, st: &mut ChatState, entries: &[ChatAccountEntry], account_attachments: bool, events: Vec<Event>) -> (Option<super::sidebar_pane::Pick>, Vec<String>) {
     *t += 0.05;
     let raw = RawInput { screen_rect: Some(Rect::from_min_size(Pos2::ZERO, Vec2::new(300.0, 900.0))), time: Some(*t), events, ..Default::default() };
     let mut pick = None;
     let mut out = ctx.run_ui(raw, |ui| {
-        egui::CentralPanel::default().show(ui, |ui| pick = pane.show(ui, st, entries));
+        egui::CentralPanel::default().show(ui, |ui| pick = pane.show(ui, st, entries, account_attachments));
     });
     out.textures_delta.clear();
     let mut text = vec![];
@@ -424,7 +431,7 @@ fn chat_109_the_sidebar_pane_lists_accounts_spaces_and_rooms_and_a_click_picks_a
     st.set_ctx(&ctx);
     let mut pane = ChatPane::default();
     let mut t = 0.0;
-    let (pick, text) = pane_frame(&ctx, &mut t, &mut pane, &st, &[], vec![]);
+    let (pick, text) = pane_frame(&ctx, &mut t, &mut pane, &mut st, &[], vec![]);
     assert!(pick.is_none() && text.iter().any(|s| s.starts_with("No chat account yet")));
     let (demo, ben) = (fake::entry(), entry("ben"));
     st.sync_accounts(&[demo.clone(), ben.clone()]);
@@ -434,25 +441,25 @@ fn chat_109_the_sidebar_pane_lists_accounts_spaces_and_rooms_and_a_click_picks_a
         std::thread::sleep(Duration::from_millis(5));
     }
     let entries = [demo.clone(), ben.clone()];
-    let (_, text) = pane_frame(&ctx, &mut t, &mut pane, &st, &entries, vec![]);
+    let (_, text) = pane_frame(&ctx, &mut t, &mut pane, &mut st, &entries, vec![]);
     for want in ["Ada Demo", "BEN", "Shale team  (4 @1)", "Direct messages  (2)", "# Development", "@ Ben Weber"] {
         assert!(text.iter().any(|s| s == want), "{want}: {text:?}");
     }
     // a click on a room picks it
     let at = pane.rects.iter().find(|r| r.0 == format!("room:{DEV}")).map(|r| r.1.center()).expect("the room is listed");
     let b = |pressed| Event::PointerButton { pos: at, button: PointerButton::Primary, pressed, modifiers: Modifiers::NONE };
-    pane_frame(&ctx, &mut t, &mut pane, &st, &entries, vec![Event::PointerMoved(at)]);
-    pane_frame(&ctx, &mut t, &mut pane, &st, &entries, vec![b(true)]);
-    let (pick, _) = pane_frame(&ctx, &mut t, &mut pane, &st, &entries, vec![b(false)]);
+    pane_frame(&ctx, &mut t, &mut pane, &mut st, &entries, vec![Event::PointerMoved(at)]);
+    pane_frame(&ctx, &mut t, &mut pane, &mut st, &entries, vec![b(true)]);
+    let (pick, _) = pane_frame(&ctx, &mut t, &mut pane, &mut st, &entries, vec![b(false)]);
     let pick = pick.expect("a click picks the room");
     assert_eq!((pick.chat, pick.new_tab), (ChatRef { account: demo.id.clone(), room: DEV.into() }, false));
     // the second account
     let at = pane.rects.iter().find(|r| r.0 == format!("chatpane:account:{}", ben.id)).map(|r| r.1.center()).expect("the account chip");
     let b = |pressed| Event::PointerButton { pos: at, button: PointerButton::Primary, pressed, modifiers: Modifiers::NONE };
-    pane_frame(&ctx, &mut t, &mut pane, &st, &entries, vec![Event::PointerMoved(at)]);
-    pane_frame(&ctx, &mut t, &mut pane, &st, &entries, vec![b(true)]);
-    pane_frame(&ctx, &mut t, &mut pane, &st, &entries, vec![b(false)]);
-    let (_, text) = pane_frame(&ctx, &mut t, &mut pane, &st, &entries, vec![]);
+    pane_frame(&ctx, &mut t, &mut pane, &mut st, &entries, vec![Event::PointerMoved(at)]);
+    pane_frame(&ctx, &mut t, &mut pane, &mut st, &entries, vec![b(true)]);
+    pane_frame(&ctx, &mut t, &mut pane, &mut st, &entries, vec![b(false)]);
+    let (_, text) = pane_frame(&ctx, &mut t, &mut pane, &mut st, &entries, vec![]);
     assert_eq!(pane.account.as_deref(), Some(ben.id.as_str()));
     assert!(text.iter().any(|s| s == "No connection."), "{text:?}");
 }
@@ -535,11 +542,196 @@ fn chat_409_the_room_menu_asks_to_archive_the_room_and_shows_a_tick_while_it_is_
     assert!(asks.contains(&Ask::Auto { chat: chat.clone(), on: true }), "{asks:?}");
     // switched on: the menu says so and asks to switch it off
     h.entries[0].archive_consent = Some("2026-11-20 10:00".into());
-    h.entries[0].auto_archive.push(super::archive::AutoRoom { room: DEV.into(), since: 0 });
+    h.entries[0].auto_archive.push(super::archive::AutoRoom { room: DEV.into(), since: 0, attachments: None });
     h.click("room-menu");
     assert!(h.has("✓ Archive this room automatically"), "{:?}", h.text);
     let asks = h.click("menu-auto");
     assert!(asks.contains(&Ask::Auto { chat, on: false }), "{asks:?}");
+}
+
+// spec: CHAT-530, CHAT-170
+#[test]
+fn chat_530_the_menu_ticks_the_mode_shows_saving_until_the_subscription_reports_it_and_a_failure_changes_nothing() {
+    use super::notify::NotifyMode;
+    let (mut h, script) = H::scripted("chat-notify-menu");
+    let room = |mode| RoomSummary { notify: mode, ..super::rooms::room("!a", "Dev", RoomKind::Room, 1) };
+    let sent = || script.commands().into_iter().filter(|c| matches!(c, ChatCommand::SetNotifyMode { .. })).collect::<Vec<_>>();
+    script.push(ChatUpdate::Rooms(vec![RoomDiff::Reset(vec![room(NotifyMode::All)])]));
+    h.settle("the header", |h| h.has("Dev") && h.rect("room-menu").is_some());
+    h.click("room-menu");
+    assert!(h.has("Notifications") && h.has("✓ All messages") && h.has("Mentions and keywords only") && h.has("Mute"), "{:?}", h.text);
+    // the mode it has is ticked and asks for nothing
+    h.click("notify-all:menu");
+    assert!(sent().is_empty(), "{:?}", sent());
+    h.click("room-menu");
+    h.click("notify-mute:menu");
+    assert_eq!(sent(), [ChatCommand::SetNotifyMode { room: "!a".into(), mode: NotifyMode::Mute }]);
+    // not changed by the click: the badge, the tick and the speaker wait for the server's truth
+    h.frame(vec![]);
+    assert!(h.rect("notify-saving").is_some() && h.has("Saving…"), "{:?}", h.text);
+    assert!(h.rect("mute:!a").is_none());
+    h.click("room-menu");
+    assert!(h.has("✓ All messages"), "the menu still ticks the old mode and waits: {:?}", h.text);
+    assert!(h.rect("notify-saving:menu").is_some(), "{:?}", h.text);
+    h.frame(vec![Event::Key { key: egui::Key::Escape, physical_key: None, pressed: true, repeat: false, modifiers: Modifiers::NONE }]);
+    // the subscription reports it
+    script.push(ChatUpdate::Rooms(vec![RoomDiff::Upsert(room(NotifyMode::Mute))]));
+    h.settle("the speaker", |h| h.rect("mute:!a").is_some());
+    assert!(h.rect("notify-saving").is_none() && !h.has("Saving…"));
+    h.click("room-menu");
+    assert!(h.has("✓ Mute") && h.has("All messages"), "{:?}", h.text);
+    // a failure changes nothing and says why
+    h.click("notify-all:menu");
+    h.frame(vec![]);
+    assert!(h.rect("notify-saving").is_some());
+    script.push(ChatUpdate::NotifyModeFailed { room: "!a".into(), why: "The server said no.".into() });
+    h.frame(vec![]);
+    assert!(h.rect("notify-saving").is_none() && h.rect("mute:!a").is_some(), "the room is as it was");
+    assert!(h.st.messages.iter().any(|m| m.contains("was not changed. The server said no.")), "{:?}", h.st.messages);
+    // the room list's right-click menu (CHAT-461) has the same three: it asks the window, which sends the command
+    let p = h.rect("room:!a").unwrap();
+    h.click_at(p.center(), PointerButton::Secondary, Modifiers::NONE);
+    let asks = h.click("notify-mentions:!a");
+    let chat = ChatRef { account: h.entries[0].id.clone(), room: "!a".into() };
+    assert!(asks.contains(&Ask::Notify { chat: chat.clone(), mode: NotifyMode::Mentions }), "{asks:?}");
+    h.st.set_notify_mode(&chat.account, "!a", NotifyMode::Mentions);
+    h.frame(vec![]);
+    assert!(h.rect("notify-saving:!a").is_none() && h.rect("saving:!a").is_some(), "the entry of the room list says Saving… too");
+}
+
+/// The settings of an account that archives the Development room by itself, with the room's own say on attachments.
+fn archiving_dev(e: &mut ChatAccountEntry, attachments: Option<bool>) {
+    e.archive_consent = Some("2026-11-20 10:00".into());
+    e.auto_archive.push(super::archive::AutoRoom { room: DEV.into(), since: 0, attachments });
+}
+
+// spec: CHAT-461, CHAT-109
+#[test]
+fn chat_461_the_right_click_menu_of_a_room_in_the_tab_list_has_each_entry_and_asks_for_it() {
+    let mut h = H::demo("chat-list-menu", None);
+    h.settle("the rooms", |h| h.has_part("Direct messages"));
+    let chat = ChatRef { account: h.entries[0].id.clone(), room: DEV.into() };
+    let open = |h: &mut H| {
+        h.click_until(&format!("room:{DEV}"), PointerButton::Secondary, Modifiers::NONE, |h| h.rect(&format!("ctx-auto:{DEV}")).is_some());
+    };
+    // a room that is not archived: the toggle, the choices of attachments (dimmed), the search, the settings; no folder
+    open(&mut h);
+    for t in ["Archive this room automatically", "Search this room's history", "Archive settings…"] {
+        assert!(h.has(t), "{t}: {:?}", h.text);
+    }
+    assert!(h.has("Save attachments") && h.has_part("As the account (on)"), "{:?}", h.text);
+    assert!(!h.has_part("Open the room's archive folder"), "no folder: {:?}", h.text);
+    assert_eq!(h.st.archive.want_dir, Some(chat.clone()), "the window is asked to look for the folder");
+    let asks = h.click(&format!("ctx-att-on:{DEV}"));
+    assert!(asks.iter().all(|k| !matches!(k, Ask::Attachments { .. })), "dimmed while the room is not archived: {asks:?}");
+    open(&mut h);
+    let asks = h.click(&format!("ctx-auto:{DEV}"));
+    assert!(asks.contains(&Ask::Auto { chat: chat.clone(), on: true }), "{asks:?}");
+    // archived, with its own say, the account's setting off and a folder
+    archiving_dev(&mut h.entries[0], Some(false));
+    h.account_attachments = false;
+    let dir = std::path::Path::new("Chat").join("ada-demo.test").join("Development");
+    h.st.archive.room_dirs.insert(chat.clone(), (Some(dir.clone()), Instant::now()));
+    open(&mut h);
+    for t in ["✓ Archive this room automatically", "Open the room's archive folder"] {
+        assert!(h.has(t), "{t}: {:?}", h.text);
+    }
+    assert!(h.has_part("✓ Off") && h.has_part("As the account (off)") && !h.has_part("✓ On") && !h.has_part("✓ As the account"), "{:?}", h.text);
+    let asks = h.click(&format!("ctx-att-on:{DEV}"));
+    assert!(asks.contains(&Ask::Attachments { chat: chat.clone(), value: Some(true) }), "{asks:?}");
+    open(&mut h);
+    let asks = h.click(&format!("ctx-att-off:{DEV}"));
+    assert!(asks.contains(&Ask::Attachments { chat: chat.clone(), value: Some(false) }), "{asks:?}");
+    open(&mut h);
+    let asks = h.click(&format!("ctx-att-account:{DEV}"));
+    assert!(asks.contains(&Ask::Attachments { chat: chat.clone(), value: None }), "{asks:?}");
+    open(&mut h);
+    let asks = h.click(&format!("ctx-search:{DEV}"));
+    assert!(asks.contains(&Ask::Search(chat.clone())), "{asks:?}");
+    open(&mut h);
+    let asks = h.click(&format!("ctx-folder:{DEV}"));
+    assert!(asks.contains(&Ask::OpenFolder(dir)), "{asks:?}");
+    open(&mut h);
+    let asks = h.click(&format!("ctx-settings:{DEV}"));
+    assert!(asks.contains(&Ask::Accounts), "Settings → Matrix: {asks:?}");
+    open(&mut h);
+    let asks = h.click(&format!("ctx-auto:{DEV}"));
+    assert!(asks.contains(&Ask::Auto { chat, on: false }), "{asks:?}");
+}
+
+/// The sidebar pane with an account, drawn a frame at a time.
+struct PaneH {
+    ctx: egui::Context,
+    t: f64,
+    pane: ChatPane,
+    st: ChatState,
+}
+
+impl PaneH {
+    fn demo(entry: &ChatAccountEntry) -> PaneH {
+        let ctx = egui::Context::default();
+        crate::theme::install_fonts(&ctx);
+        let mut st = ChatState::new();
+        st.set_ctx(&ctx);
+        st.sync_accounts(std::slice::from_ref(entry));
+        let end = Instant::now() + Duration::from_secs(10);
+        while !st.account(&entry.id).unwrap().rooms.loaded && Instant::now() < end {
+            st.poll();
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        PaneH { ctx, t: 0.0, pane: ChatPane::default(), st }
+    }
+
+    fn rect(&self, key: &str) -> Option<Pos2> {
+        self.pane.rects.iter().find(|r| r.0 == key).map(|r| r.1.center())
+    }
+
+    /// A click with this button at a point; the asks of the room menu it made.
+    fn click(&mut self, entry: &ChatAccountEntry, account: bool, at: Pos2, button: PointerButton) -> Vec<Ask> {
+        let b = |pressed| Event::PointerButton { pos: at, button, pressed, modifiers: Modifiers::NONE };
+        let mut asks = vec![];
+        for events in [vec![Event::PointerMoved(at)], vec![b(true)], vec![b(false)], vec![]] {
+            pane_frame_with(&self.ctx, &mut self.t, &mut self.pane, &mut self.st, std::slice::from_ref(entry), account, events);
+            asks.append(&mut self.pane.asks);
+        }
+        asks
+    }
+
+    /// Open the menu of the Development room and click this entry of it.
+    fn menu(&mut self, entry: &ChatAccountEntry, account: bool, key: &str) -> Vec<Ask> {
+        pane_frame_with(&self.ctx, &mut self.t, &mut self.pane, &mut self.st, std::slice::from_ref(entry), account, vec![]);
+        let room = self.rect(&format!("room:{DEV}")).expect("the room is listed");
+        self.click(entry, account, room, PointerButton::Secondary);
+        let at = self.rect(&format!("{key}:{DEV}")).unwrap_or_else(|| panic!("no {key}: {:?}", self.pane.rects.iter().map(|r| &r.0).collect::<Vec<_>>()));
+        self.click(entry, account, at, PointerButton::Primary)
+    }
+}
+
+// spec: CHAT-461, CHAT-109
+#[test]
+fn chat_461_the_right_click_menu_of_a_room_in_the_sidebar_pane_has_each_entry_and_asks_for_it() {
+    let mut demo = fake::entry();
+    let mut p = PaneH::demo(&demo);
+    let chat = ChatRef { account: demo.id.clone(), room: DEV.into() };
+    // a room that is not archived: the toggle asks for the archive, the attachments are dimmed, no folder
+    assert_eq!(p.menu(&demo, true, "ctx-auto"), [Ask::Auto { chat: chat.clone(), on: true }]);
+    assert!(p.menu(&demo, true, "ctx-att-on").is_empty(), "dimmed while the room is not archived");
+    assert!(p.pane.rects.iter().all(|r| !r.0.starts_with("ctx-folder")), "no folder");
+    assert_eq!(p.st.archive.want_dir, Some(chat.clone()), "the window is asked to look for the folder");
+    // the folder is known and the room is archived with its own say; the account's setting is off
+    archiving_dev(&mut demo, Some(true));
+    let dir = std::path::Path::new("Chat").join("Development");
+    p.st.archive.room_dirs.insert(chat.clone(), (Some(dir.clone()), Instant::now()));
+    assert_eq!(p.menu(&demo, false, "ctx-att-off"), [Ask::Attachments { chat: chat.clone(), value: Some(false) }]);
+    assert_eq!(p.menu(&demo, false, "ctx-att-on"), [Ask::Attachments { chat: chat.clone(), value: Some(true) }]);
+    assert_eq!(p.menu(&demo, false, "ctx-att-account"), [Ask::Attachments { chat: chat.clone(), value: None }]);
+    assert_eq!(p.menu(&demo, false, "ctx-search"), [Ask::Search(chat.clone())]);
+    assert_eq!(p.menu(&demo, false, "ctx-folder"), [Ask::OpenFolder(dir)]);
+    assert_eq!(p.menu(&demo, false, "ctx-settings"), [Ask::Accounts]);
+    // (CHAT-530) the room's notification mode: the three modes are there too; the demo room has all messages
+    assert_eq!(p.menu(&demo, false, "notify-mute"), [Ask::Notify { chat: chat.clone(), mode: crate::chat::notify::NotifyMode::Mute }]);
+    assert!(p.menu(&demo, false, "notify-all").is_empty(), "the mode it has asks for nothing");
+    assert_eq!(p.menu(&demo, false, "ctx-auto"), [Ask::Auto { chat, on: false }]);
 }
 
 // spec: CHAT-413, CHAT-414
@@ -746,19 +938,19 @@ fn chat_160_the_sidebar_pane_has_the_same_filter_and_scrolls() {
     s.push(ChatUpdate::Rooms(vec![RoomDiff::Reset(rooms)]));
     st.poll();
     let (mut pane, mut t) = (ChatPane::default(), 0.0);
-    pane_frame(&ctx, &mut t, &mut pane, &st, &entries, vec![]);
+    pane_frame(&ctx, &mut t, &mut pane, &mut st, &entries, vec![]);
     let rect = |pane: &ChatPane, k: &str| pane.rects.iter().find(|r| r.0 == k).map(|r| r.1);
     let (before, end) = (rect(&pane, "room:!r000").unwrap().top(), rect(&pane, "room:!r199").unwrap().top());
     assert!(end > 900.0, "the end is below the pane: {end}");
-    pane_frame(&ctx, &mut t, &mut pane, &st, &entries, vec![Event::PointerMoved(Pos2::new(100.0, 400.0))]);
+    pane_frame(&ctx, &mut t, &mut pane, &mut st, &entries, vec![Event::PointerMoved(Pos2::new(100.0, 400.0))]);
     for _ in 0..20 {
-        pane_frame(&ctx, &mut t, &mut pane, &st, &entries, vec![wheel(-40.0)]);
+        pane_frame(&ctx, &mut t, &mut pane, &mut st, &entries, vec![wheel(-40.0)]);
     }
     assert!(rect(&pane, "room:!r000").unwrap().top() < before - 500.0, "the pane scrolled");
     // the filter
     pane.filter = "BENEDICTE".into();
-    pane_frame(&ctx, &mut t, &mut pane, &st, &entries, vec![]);
-    let (_, text) = pane_frame(&ctx, &mut t, &mut pane, &st, &entries, vec![]);
+    pane_frame(&ctx, &mut t, &mut pane, &mut st, &entries, vec![]);
+    let (_, text) = pane_frame(&ctx, &mut t, &mut pane, &mut st, &entries, vec![]);
     assert!(text.iter().any(|s| s == "@ Bénédicte") && rect(&pane, "room:!r000").is_none(), "{text:?}");
     assert!(rect(&pane, "chatpane:filter").is_some());
 }

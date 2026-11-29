@@ -1,6 +1,6 @@
 [package]
 name = "shale"
-version = "0.8.2"
+version = "0.9.0-rc.1"
 edition = "2021"
 license = "GPL-3.0-or-later"
 description = "A native Rust notes vault with wiki links, drawings, tasks and a graph"
@@ -70,7 +70,7 @@ unicode-segmentation = "1"
 typst = { version = "0.15", optional = true }
 typst-layout = { version = "0.15", optional = true }
 typst-pdf = { version = "0.15", optional = true }
-# The Matrix client (CHAT, ADR-0045): only in a build with `--features matrix`. matrix-sdk with end-to-end
+# The Matrix client (CHAT, ADR-0045): the feature `matrix`, on by default. matrix-sdk with end-to-end
 # encryption and its SQLite stores (bundled, as rusqlite), TLS by rustls with aws-lc-rs (no OpenSSL, no native-tls);
 # its OAuth 2.0 sign-in is part of the crate.
 matrix-sdk = { version = "0.20", default-features = false, features = ["e2e-encryption", "automatic-room-key-forwarding", "sqlite", "bundled-sqlite", "rustls-aws-lc-rs"], optional = true }
@@ -91,11 +91,11 @@ bench = []
 # The Typst engine (ADR-0053, #705): a Markdown to Typst writer and an in-process compile to PDF,
 # the engine "Typst" of the PDF export dialog. On by default, so it is in the release build;
 # `--no-default-features` builds without it (its crates and fonts are +41 MB).
-default = ["typst"]
+default = ["typst", "matrix"]
 typst = ["dep:typst", "dep:typst-layout", "dep:typst-pdf"]
-# The embedded Matrix client (CHAT-001, ADR-0045). Off in the dev build (it adds minutes to a clean build);
-# on in the release builds (`.github/workflows/build.yml`, `scripts/land.sh --release`) and in every check that
-# compiles or tests the module (`scripts/land.sh`, `scripts/cross-check.sh`, the CI jobs; CHAT-008).
+# The embedded Matrix client (CHAT-001, ADR-0045). On by default (owner decision, #843; the sources become optional
+# plugins later, #842); `--no-default-features --features typst` builds without it, and `scripts/land.sh` and
+# `scripts/cross-check.sh` check that build too, so the `cfg(feature = "matrix")` gate keeps compiling (CHAT-008).
 matrix = ["dep:matrix-sdk", "dep:matrix-sdk-base", "dep:matrix-sdk-ui", "dep:futures-util", "dep:tokio"]
 
 [dev-dependencies]

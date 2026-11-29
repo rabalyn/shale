@@ -1030,7 +1030,7 @@ fn link_009_a_link_to_a_block_of_a_chapter_goes_to_the_page_where_the_block_is()
 fn edit_186_a_book_prints_the_web_images_of_the_cache_with_the_box_ticked_and_a_failed_one_is_its_link_and_one_warning() {
     let cache = test_dir::TestDir::new("book-web-cache");
     let (hit, miss) = ("https://example.invalid/hit.png", "https://example.invalid/miss.png");
-    crate::web_images::testing::set_job_dir(&cache);
+    let _web_dir = crate::web_images::testing::set_job_dir(&cache);
     crate::web_images::testing::cache_picture(&cache, hit);
     let one = format!("# One\n\n![Sea]({hit})\n\n![Gone]({miss})\n");
     let two = format!("# Two\n\nagain ![Sea]({hit}) and ![Gone]({miss})\n");
