@@ -133,6 +133,8 @@ pub struct Draft {
     /// the list of the `[[` completion of this box (CHAT-540): one per box, since the room's box and a thread's can be on the
     /// screen together and the one that has no keyboard must not close the list of the other
     pub link_list: crate::tag_assist::ListAssist,
+    /// the list of the `:shortcode:` completion of this box (CHAT-520), one per box for the same reason
+    pub completion: crate::tag_assist::ListAssist,
     /// an input method has a candidate list open (CHAT-508)
     composing: bool,
     /// where the cursor or the selection of the field was (bytes) when it last had the keyboard: the bar and the emoji
@@ -160,8 +162,6 @@ pub struct Composer {
     pub shortcuts: Vec<(bar::Button, String)>,
     /// the emoji picker, with its recently used list, which is in memory only (CHAT-519)
     pub picker: emoji::Picker,
-    /// the list of the `:shortcode:` completion (CHAT-520)
-    pub completion: crate::tag_assist::ListAssist,
     /// the question before a deletion that waits for the person's answer (CHAT-534)
     pub(crate) delete: Option<edit::DeleteAsk>,
     /// the messages whose deletion was asked and has not come back from the sync, by event id, with the clock's time of

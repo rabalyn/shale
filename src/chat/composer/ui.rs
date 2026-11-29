@@ -199,7 +199,7 @@ fn field(ui: &mut Ui, st: &mut ChatState, b: &BoxRef, vault: Option<&Vault>, rec
     let draft = composer.drafts.entry(b.clone()).or_default();
     let barred = press(&mut draft.text, &draft.sel, &pressed);
     // the `:shortcode:` list takes Up, Down, Tab, Enter and Esc before anything else, so Enter does not send while it is open (CHAT-520)
-    composer.completion.take_keys(ui, id.with("emoji-list"));
+    draft.completion.take_keys(ui, id.with("emoji-list"));
     // so does the `[[` list (CHAT-540), whose entries depend on what the box takes: files (CHAT-524), or notes only where no file is sent (CHAT-523)
     let offer = if b.thread.is_none() && draft.reply.is_none() && draft.editing.is_none() { Offer::Files } else { Offer::Notes };
     let names = links::Names { vault, offer };
@@ -209,8 +209,8 @@ fn field(ui: &mut Ui, st: &mut ChatState, b: &BoxRef, vault: Option<&Vault>, rec
     let key_sent = focused && ui.input_mut(|i| take_send_key(&mut i.events, send_key, &mut draft.composing));
     // Tab and Esc are the list's while it is open or about to open, else they keep moving the keyboard (CHAT-520)
     let at = clamp(&draft.text, &draft.sel).end;
-    let completing = composer.completion.is_open() || draft.link_list.is_open() || emoji::query(&draft.text, at).is_some() || names.query(&draft.text, at).is_some();
-    if completing && !composer.completion.is_open() && !draft.link_list.is_open() {
+    let completing = draft.completion.is_open() || draft.link_list.is_open() || emoji::query(&draft.text, at).is_some() || names.query(&draft.text, at).is_some();
+    if completing && !draft.completion.is_open() && !draft.link_list.is_open() {
         ui.input_mut(|i| i.consume_key(egui::Modifiers::NONE, egui::Key::Tab));
     }
     let filter = egui::EventFilter { tab: completing, horizontal_arrows: true, vertical_arrows: true, escape: completing };
@@ -250,7 +250,7 @@ fn field(ui: &mut Ui, st: &mut ChatState, b: &BoxRef, vault: Option<&Vault>, rec
             }
         }
     }
-    composer.completion.after(ui, id, &mut draft.text, &emoji::Shortcodes(&draws), &out, true);
+    draft.completion.after(ui, id, &mut draft.text, &emoji::Shortcodes(&draws), &out, true);
     draft.link_list.after(ui, id, &mut draft.text, &names, &out, true);
     let blank = draft.text.trim().is_empty();
     let mut ask = key_sent && !blank;

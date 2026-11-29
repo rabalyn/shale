@@ -173,6 +173,22 @@ fn chat_540_without_a_vault_there_is_no_list() {
     assert!(!open(&mut h));
 }
 
+// spec: CHAT-520
+#[test]
+fn chat_520_the_shortcode_list_stays_open_in_a_thread_box_beside_the_rooms_box_and_tab_takes_an_entry() {
+    let (mut h, _s) = super::with_thread_open("chat-520-thread");
+    let chat = h.chat.clone().unwrap();
+    let thread = crate::chat::composer::BoxRef::thread(&chat, "$theirs:x");
+    h.click("in-thread-composer");
+    h.frame(vec![Event::Text(":smil".into())]);
+    h.frame(vec![]);
+    assert!(h.st.composer.draft(&thread).completion.is_open(), "the list is open while the room's box is drawn after the thread's");
+    tap(&mut h, egui::Key::Tab, Modifiers::NONE);
+    h.frame(vec![]);
+    let text = h.st.composer.text(&thread).to_string();
+    assert!(!text.contains(':') && !text.is_empty(), "Tab took an emoji: {text:?}");
+}
+
 // spec: CHAT-540, CHAT-523
 #[test]
 fn chat_540_a_thread_box_and_a_box_with_a_reply_strip_offer_notes_only_as_plain_links() {
