@@ -195,6 +195,8 @@ that you know who can read it.
   arrives from the server, not when you click**: a deletion the server refuses (you may not delete it) purges nothing, and the message
   stays. A message that is not sent yet is not deleted but cancelled (**Cancel** under it). Messages of other people are not
   deleted or edited from Shale.
+![[chat-edit.png]]
+![[chat-delete.png]]
 - **Is the room encrypted?** A room that is **not encrypted** says so above the box, in the warning colour: "This room is
   not encrypted. The server and its administrators can read what you send.", and the **Send** button carries an open lock.
   An encrypted room says "Encrypted" with a closed lock. While the device cannot tell yet, the box is off and says why.
