@@ -185,7 +185,15 @@ already written stay. Nothing is written before the consent.
   (250 MB by default), or one whose size the message does not give, is left alone; save it by hand from its
   message, whatever its size. The room's header and Settings → Matrix say how many files are still being
   saved and which ones could not be, with **Retry**. A file is saved once: restarting Shale or the sync
-  never fetches it again. Switch the setting off and nothing is fetched.
+  never fetches it again. Switch the setting off and nothing is fetched, unless a room says otherwise (below).
+- **Right-click a room** in the room list (the Chat tab or the sidebar's Chat pane) for its archive menu:
+  **Archive this room automatically** (ticked while on; switching it on asks for the consent, as the ⋯ menu does),
+  **Save attachments** (**On**, **Off** or **As the account**, which says what the account's setting is now),
+  **Search this room's history**, **Open the room's archive folder** (only when the room has one; your file manager
+  shows it) and **Archive settings…** (Settings → Matrix). A room's own choice for attachments overrules the
+  account's setting for that room only, so a room can save its files while the account does not, or the other way
+  round. It is kept with the room's automatic archive, so the choices are dimmed until the room is archived, and
+  **Stop** brings the room back to **As the account**.
 
 ![[chat-archive-settings.png]]
 - The folder (`Chat` by default) is set in Settings → Matrix. Chat notes are private for
