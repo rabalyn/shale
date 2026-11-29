@@ -218,3 +218,50 @@ mod kernel {
         assert_eq!(std::fs::read_to_string(into.join("ok.txt")).unwrap(), "fine", "what belongs in the folder is unpacked");
     }
 }
+
+// spec: SEC-060
+#[test]
+fn sec_060_every_policy_with_network_may_open_unix_sockets_for_name_resolution() {
+    // names may be resolved over a unix socket (nss-resolve, nscd): a confined program with the network but no
+    // unix socket can fail to resolve a host (measured: curl without read access to /run/systemd/resolve). Every constructor is listed, so a
+    // new policy with a network is tested here; the exceptions have a reason.
+    use crate::sandbox::curl::{self, Fetch};
+    use crate::sandbox::policies::git::{self, GitRun, Remote};
+    let dir = TestDir::new("tool-policy-sockets");
+    let (root, tmp, vault) = (dir.join("texlive"), dir.join("tmp"), dir.join("vault"));
+    let engine = tree(&root);
+    let ports = mirror_ports("https://mirror.example.org/tlnet");
+    let env = |_: &str| -> Option<std::ffi::OsString> { None };
+    let run = GitRun { program: Path::new("/usr/bin/git"), dir: &vault, git_dirs: &[], temp: &tmp, env: &env };
+    let fetch = Fetch { url: "https://example.org/", follows: true, output_dir: None, timeout: Duration::from_secs(5), max_bytes: None, read_also: &[] };
+    let gnupg = crate::sandbox::policies::GnupgDirs::default();
+    let all = [
+        ("curl", curl::curl(&fetch)),
+        ("curl to this computer", curl::curl(&Fetch { url: "http://127.0.0.1:3000/", ..fetch })),
+        ("tlmgr and other TeX tools with a mirror", engine_tool(&engine, &Tool { write: std::slice::from_ref(&root), tmp: Some(&tmp), ports: &ports, timeout: None }, None)),
+        ("the TeX Live installer", installer(Path::new("install-tl"), Path::new("p"), &root, &tmp, "https://mirror.example.org/tlnet", Duration::from_secs(5))),
+        ("a TeX tool with no ports", engine_tool(&engine, &Tool::default(), None)),
+        ("tar", curl::tar(Path::new("a.tar"), &tmp, Duration::from_secs(5))),
+        ("a probe", probe(Duration::from_secs(5))),
+        ("git local", git::local(&run)),
+        ("git probe", git::probe(Path::new("/usr/bin/git"), None)),
+        ("git over ssh", git::remote(&run, &Remote::Ssh(None))),
+        ("git over https", git::remote(&run, &Remote::Web(443))),
+        ("git to an unknown address", git::remote(&run, &Remote::Unknown)),
+        ("git to a folder", git::remote(&run, &Remote::Local(vault.clone()))),
+        ("gpg in a throw-away home", crate::sandbox::policies::gnupg_verify(Path::new("/usr/bin/gpg"), &gnupg, &[], &tmp)),
+        ("gpg on the person's keys", crate::sandbox::policies::gnupg_own(Path::new("/usr/bin/gpg"), &gnupg, &[], &tmp)),
+        ("gpgconf", crate::sandbox::policies::gnupg_query(Path::new("/usr/bin/gpgconf"))),
+    ];
+    let mut with_network = 0;
+    for (name, p) in &all {
+        if p.network {
+            with_network += 1;
+            assert!(p.unix_sockets, "{name} has the network and so needs the resolver's socket");
+        }
+    }
+    assert!(with_network >= 7, "the list holds the policies with a network: {with_network}");
+    // the exception to "no network, no socket": the agent of gpg (a socket of the person's, not a name server)
+    let sockets_without_network: Vec<&str> = all.iter().filter(|(_, p)| !p.network && p.unix_sockets).map(|(n, _)| *n).collect();
+    assert_eq!(sockets_without_network, ["gpg in a throw-away home", "gpg on the person's keys"], "only the agent of gpg needs a socket without a network");
+}

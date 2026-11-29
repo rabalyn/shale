@@ -303,6 +303,8 @@ pub fn remote(run: &GitRun, remote: &Remote) -> Policy {
         }
         Remote::Unknown => p.network = true,
     }
+    // opt in to unix sockets (SEC-060): ssh talks to the person's ssh-agent, and the credential helpers to Shale's askpass channel, over sockets
+    p.unix_sockets = true;
     p.ports.sort_unstable();
     p.ports.dedup();
     if let Some(home) = home(run.env) {

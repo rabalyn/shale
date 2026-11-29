@@ -122,7 +122,8 @@ pub fn curl_with(f: &Fetch, env: &dyn Fn(&str) -> Option<String>) -> Policy {
         ports.clear();
     }
     let budget = Budget { cpu_secs: Some(f.timeout.as_secs() + 15), file_size: f.max_bytes.filter(|_| f.output_dir.is_some()).map(|b| b + (1 << 20)), address_space: None };
-    Policy { read, write, network: true, ports, budget, env: curl_env() }
+    // names may be resolved over a unix socket (nss-resolve, nscd; SEC-060): curl falls back to UDP only where it can read the resolver's files
+    Policy { read, write, network: true, ports, unix_sockets: true, budget, env: curl_env() }
 }
 
 /// [`curl_with`] for the environment of this run of Shale.
@@ -142,7 +143,15 @@ pub fn tar_env() -> Env {
 pub fn tar(archive: &Path, into: &Path, timeout: Duration) -> Policy {
     let mut read = system_read();
     read.push(archive.to_path_buf());
-    Policy { read, write: vec![into.to_path_buf(), PathBuf::from("/dev/null")], network: false, ports: vec![], budget: Budget { cpu_secs: Some(timeout.as_secs() + 15), file_size: None, address_space: None }, env: tar_env() }
+    Policy {
+        read,
+        write: vec![into.to_path_buf(), PathBuf::from("/dev/null")],
+        network: false,
+        ports: vec![],
+        unix_sockets: false,
+        budget: Budget { cpu_secs: Some(timeout.as_secs() + 15), file_size: None, address_space: None },
+        env: tar_env(),
+    }
 }
 
 #[cfg(test)]

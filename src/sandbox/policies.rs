@@ -209,6 +209,8 @@ fn gnupg_base(program: &Path, dirs: &GnupgDirs, inputs: &[PathBuf], temp: &Path,
     p.read.extend(inputs.iter().cloned());
     p.write.extend([temp.to_path_buf(), dirs.home.clone(), dirs.socket.clone()]);
     p.read.extend([dirs.home.clone(), dirs.socket.clone()]);
+    // opt in to unix sockets (SEC-060): gpg talks to its gpg-agent (and the agent to dirmngr and keyboxd) over sockets, in a throw-away home as well
+    p.unix_sockets = true;
     p.env = Env::Clean(env.iter().flat_map(|names| names.iter()).map(std::ffi::OsString::from).collect());
     p
 }

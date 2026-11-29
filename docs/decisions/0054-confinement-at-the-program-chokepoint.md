@@ -35,8 +35,21 @@ only hid the console window on Windows), so nothing said which program was confi
    - **Linux**: Landlock for files (ABI 1 and up), TCP connect and bind (ABI 4), the ports of the policy (ABI 4), and
      the scope of abstract unix sockets and signals (ABI 6); a user and network namespace of its own for a
      program with no network where the system allows one (it closes UDP, which Landlock does not cover).
+   - **Unix sockets** (SEC-060, SEC-B13 I-14): Landlock to ABI 7 does not govern `connect()` to a unix socket with a
+     *path*, so a hijacked pandoc, ffmpeg or TeX could reach the session's D-Bus (`/run/user/<uid>/bus`) and have
+     `systemd --user` start a program with no sandbox. A **seccomp-BPF filter**, installed last in `pre_exec`
+     (`PR_SET_NO_NEW_PRIVS` is set by Landlock's step), makes `socket(AF_UNIX, …)` and `io_uring_setup` fail with
+     `EPERM` (an io_uring can make a socket with `IORING_OP_SOCKET`, bypassing the `socket` call). `socketpair`
+     stays: both ends are inside the program. The filter is written by hand with `libc` (no crate), built before the
+     fork, and has rules for x86_64 and aarch64; a system call of another architecture (32-bit code on x86_64, whose
+     `socketcall` would bypass the number check) and one with the x32 bit fails with `EPERM`, and any other
+     architecture gets no filter (logged). A name is not a socket: `getaddrinfo` still resolves through `/etc/hosts`
+     and a UDP query to a resolver. `Policy::unix_sockets` (default `false`) opts a program out of the filter, only
+     for one that talks to a daemon of the person (gpg with gpg-agent, git with its askpass socket and ssh-agent) and for every policy with a network, because glibc may resolve names over a unix socket (nss-resolve, nscd; curl falls back to UDP only where it can read the resolver's files), each
+     with a comment naming the reason.
    - **macOS**: `sandbox-exec -p <profile>` with an SBPL profile made from the policy, with `network-outbound` rules
-     for the ports.
+     for the ports. The profile denies by default, which includes unix sockets (they are `network*` to it), so
+     nothing else is needed there; `unix_sockets` adds `(allow network-outbound (remote unix-socket))`.
    - **Windows** (owner decision 2026-11-29): **low integrity** through a **trampoline**. `std::process::Command`
      cannot start a process with a token of its own, and a `Child` cannot be made from the handle that
      `CreateProcessAsUserW` returns, so `program::confined` returns a command that starts **Shale's own executable**

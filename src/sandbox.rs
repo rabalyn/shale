@@ -19,6 +19,8 @@ use std::process::Command;
 pub mod curl;
 pub mod notice;
 pub mod policies;
+#[cfg(target_os = "linux")]
+mod seccomp;
 #[cfg(any(windows, test))]
 pub mod trampoline;
 #[cfg(windows)]
@@ -37,6 +39,10 @@ pub struct Policy {
     /// when the network is allowed: the TCP ports it may connect to (Landlock version 4 or newer, the macOS profile);
     /// empty means any port
     pub ports: Vec<u16>,
+    /// whether it may make a unix socket and connect to one (SEC-060); off (denied) by default. Landlock does not stop a
+    /// connection to a socket with a path (the session's D-Bus, the agents), so on Linux a seccomp filter refuses
+    /// `socket(AF_UNIX)` and `io_uring_setup`; a policy sets this only for a program that talks to a daemon of the person
+    pub unix_sockets: bool,
     /// how much of the computer it may use up (Unix; no limit by default)
     pub budget: Budget,
     /// which of Shale's environment variables it gets
@@ -312,6 +318,9 @@ mod imp {
         if abi >= 6 {
             how.push_str(", abstract sockets and signals scoped");
         }
+        if super::seccomp::filter().is_some() {
+            how.push_str(", unix sockets refused");
+        }
         let network = abi >= 4 || namespace;
         let missing = if !network {
             Some("the network is not stopped: it needs Linux 6.7 (Landlock ABI 4) or a network namespace for an ordinary user".to_string())
@@ -366,6 +375,11 @@ mod imp {
         let network = policy.network;
         let (uid, gid) = (unsafe { libc::getuid() }, unsafe { libc::getgid() });
         let (uid_map, gid_map) = (format!("{uid} {uid} 1\n").into_bytes(), format!("{gid} {gid} 1\n").into_bytes());
+        // the filter that refuses unix sockets, made here for the same reason
+        let filter = if policy.unix_sockets { None } else { super::seccomp::filter() };
+        if filter.is_none() && !policy.unix_sockets {
+            tracing::debug!("no seccomp rules for this architecture: a confined program may make unix sockets");
+        }
         // SAFETY: only system calls run between the fork and the exec (no allocation, no lock); the descriptor is kept open by the closure
         unsafe {
             cmd.pre_exec(move || {
@@ -375,7 +389,11 @@ mod imp {
                 if libc::prctl(libc::PR_SET_NO_NEW_PRIVS, 1, 0, 0, 0) != 0 || libc::syscall(SYS_RESTRICT_SELF, ruleset.as_raw_fd(), 0u32) != 0 {
                     return Err(std::io::Error::last_os_error());
                 }
-                Ok(())
+                // last: after this only the allowed system calls work (Landlock and the namespace are in place)
+                match &filter {
+                    Some(f) => super::seccomp::install(f),
+                    None => Ok(()),
+                }
             });
         }
         true
@@ -401,7 +419,7 @@ pub mod sbpl {
 
     /// The profile for `policy`: everything is denied except running programs, reading the policy's read folders and its
     /// write folders, writing in the write folders, and looking at files (their names and sizes,
-    /// which finding a path needs). No network (not even a unix socket) unless the policy has it; with ports, only
+    /// which finding a path needs). No network (not even a unix socket, unless the policy's `unix_sockets` says so) unless the policy has it; with ports, only
     /// outgoing TCP connections to those.
     pub fn profile(policy: &Policy) -> Option<String> {
         let subpaths = |paths: &mut dyn Iterator<Item = &Path>| -> Option<String> {
@@ -422,11 +440,13 @@ pub mod sbpl {
         if policy.network && policy.ports.is_empty() {
             text.push_str("(allow network*)\n");
         } else if policy.network {
-            // a connection to a unix socket of this computer (the agent of ssh, the keychain's and the credential helpers' D-Bus, Shale's own askpass channel) is not a TCP port
-            text.push_str("(allow network-outbound (remote unix-socket))\n");
             for port in &policy.ports {
                 text.push_str(&format!("(allow network-outbound (remote tcp \"*:{port}\"))\n"));
             }
+        }
+        if policy.unix_sockets && !(policy.network && policy.ports.is_empty()) {
+            // a unix socket of any path (the profile denies it by default, as it does every network use)
+            text.push_str("(allow network-outbound (remote unix-socket))\n");
         }
         Some(text)
     }

@@ -71,7 +71,8 @@ pub fn engine_tool(engine: &Engine, tool: &Tool, home: Option<&Path>) -> Policy 
     write.push(PathBuf::from("/dev/null"));
     let network = !tool.ports.is_empty();
     let budget = Budget { cpu_secs: tool.timeout.map(|t| t.as_secs() + 15), ..Budget::default() };
-    Policy { read, write, network, ports: tool.ports.to_vec(), budget, env: tool_env(network) }
+    // a tool with a network may resolve names over a unix socket (SEC-060); one without makes no socket
+    Policy { read, write, network, ports: tool.ports.to_vec(), unix_sockets: network, budget, env: tool_env(network) }
 }
 
 /// The ports a run connects to for the mirror at `url`: its own and the one of https (and of http when the mirror is
@@ -105,10 +106,11 @@ pub fn installer(installer: &Path, profile: &Path, target: &Path, tmp: &Path, mi
     if let Env::Clean(n) = &mut names {
         n.extend(["TERM", "HOME", "USER", "LOGNAME"].iter().map(OsString::from));
     }
-    Policy { read, write, network: true, ports: mirror_ports(mirror), budget: Budget { cpu_secs: Some(timeout.as_secs() + 15), ..Budget::default() }, env: names }
+    // names may be resolved over a unix socket (nss-resolve, nscd; SEC-060)
+    Policy { read, write, network: true, ports: mirror_ports(mirror), unix_sockets: true, budget: Budget { cpu_secs: Some(timeout.as_secs() + 15), ..Budget::default() }, env: names }
 }
 
 /// The policy of a program that is only asked whether it works (`perl -e 1`): the system to read, nothing to write, no network.
 pub fn probe(timeout: Duration) -> Policy {
-    Policy { read: curl::system_read(), write: vec![PathBuf::from("/dev/null")], network: false, ports: vec![], budget: Budget { cpu_secs: Some(timeout.as_secs() + 15), ..Budget::default() }, env: curl::tar_env() }
+    Policy { read: curl::system_read(), write: vec![PathBuf::from("/dev/null")], network: false, ports: vec![], unix_sockets: false, budget: Budget { cpu_secs: Some(timeout.as_secs() + 15), ..Budget::default() }, env: curl::tar_env() }
 }
