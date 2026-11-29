@@ -112,7 +112,7 @@ in Accounts…, Encryption. Without it nothing is decrypted.
 **Reading S/MIME mail asks nothing.** A signature is checked in a private, throw-away copy of your
 GnuPG settings, so opening a mail never asks you to trust a certificate authority, never adds the
 certificates of the mail to your keyring and never fetches anything from the network (revocation
-lists that GnuPG already has are used). To trust an authority or to write encrypted mail to
+lists that GnuPG already has are used; when it has none, the signature strip says that revocation was not checked). This also works when GnuPG keeps your certificates in keyboxd (`use-keyboxd`). To trust an authority or to write encrypted mail to
 somebody, import the certificate yourself with `gpgsm --import`; a certificate counts for
 encrypting only when its chain leads to an authority you trust.
 
