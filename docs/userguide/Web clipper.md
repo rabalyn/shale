@@ -37,6 +37,11 @@ A page save takes either the **Article** or the **Whole page**; choose in the po
 - A **selection** is always what you selected, whichever you chose.
 
 The result of a save says what it took: "Article saved.", "Page saved." or "Selection saved.". If a note starts with the same heading as the page's title, the title is written once. Readability guesses; when it guessed wrong, save the whole page. It looks at the page without its style sheets, so a menu that only a style sheet hides can be taken for text.
+
+The same page saved in both ways, side by side (left the Article, right the Whole page):
+
+![[web-clip-modes.png]]
+
 # Folds, notes and small pictures
 
 - A **folded section** (`<details>` and an accordion whose button says it controls a hidden panel, like a FAQ) becomes a collapsible callout with its title, `> [!note]- Weapon DPS Scaling Details`, and its text inside, also when it is closed in the page. Hidden text that is not a fold (a hidden element, a menu, a popup, a navigation) is still left out.
