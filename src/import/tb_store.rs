@@ -241,7 +241,7 @@ fn is_deleted(headers: &str) -> bool {
 fn read_at(file: &Path, offset: u64) -> Option<Vec<u8>> {
     let mut f = crate::fsutil::open_read(file).ok()?;
     f.seek(SeekFrom::Start(offset)).ok()?;
-    let mut r = BufReader::new(f.take(200 << 20));
+    let mut r = BufReader::new(f.take(crate::limits::MAX_TB_MESSAGE_BYTES));
     let mut out = Vec::new();
     let mut line = Vec::new();
     let mut first = true;
@@ -276,29 +276,37 @@ fn subject_matches(subject: &str, wanted: &str) -> bool {
 
 /// Messages in an mbox file whose headers pass `pick`.
 fn scan_mbox(file: &Path, pick: &dyn Fn(&str) -> bool) -> Vec<Vec<u8>> {
+    use crate::limits::{MAX_TB_FOUND, MAX_TB_FOUND_BYTES, MAX_TB_HEADER_BYTES, MAX_TB_LINE_BYTES, MAX_TB_MBOX_BYTES, MAX_TB_MESSAGE_BYTES};
     let Ok(f) = crate::fsutil::open_read(file) else { return vec![] };
-    let mut r = BufReader::with_capacity(1 << 20, f);
-    let mut found = Vec::new();
+    // a mailbox is looked at up to a size, a line up to a length, and the search keeps a bounded number of messages (SEC-059)
+    let mut r = BufReader::with_capacity(1 << 20, f.take(MAX_TB_MBOX_BYTES));
+    let mut found: Vec<Vec<u8>> = Vec::new();
+    let mut kept = 0usize;
     let mut cur: Vec<u8> = Vec::new();
     let mut in_headers = false;
     let mut header_text = String::new();
     let mut keep = false;
     let mut prev_blank = true;
     let mut line = Vec::new();
-    let finish = |cur: &mut Vec<u8>, keep: bool, found: &mut Vec<Vec<u8>>| {
+    let finish = |cur: &mut Vec<u8>, keep: bool, found: &mut Vec<Vec<u8>>, kept: &mut usize| {
         if keep && !cur.is_empty() {
-            found.push(clean_message(std::mem::take(cur)));
+            let msg = clean_message(std::mem::take(cur));
+            *kept += msg.len();
+            found.push(msg);
         }
         cur.clear();
     };
     loop {
         line.clear();
-        match r.read_until(b'\n', &mut line) {
+        match (&mut r).take(MAX_TB_LINE_BYTES).read_until(b'\n', &mut line) {
             Ok(0) | Err(_) => break,
             Ok(_) => {}
         }
+        if found.len() >= MAX_TB_FOUND || kept >= MAX_TB_FOUND_BYTES {
+            break;
+        }
         if prev_blank && line.starts_with(b"From ") {
-            finish(&mut cur, keep, &mut found);
+            finish(&mut cur, keep, &mut found, &mut kept);
             keep = false;
             in_headers = true;
             header_text.clear();
@@ -308,11 +316,16 @@ fn scan_mbox(file: &Path, pick: &dyn Fn(&str) -> bool) -> Vec<Vec<u8>> {
             if blank {
                 in_headers = false;
                 keep = pick(&header_text);
-            } else {
+            } else if header_text.len() < MAX_TB_HEADER_BYTES {
                 header_text.push_str(&String::from_utf8_lossy(&line));
             }
         }
-        // only keep the text of messages that may be the one
+        // only keep the text of messages that may be the one; a message over the cap is dropped
+        if cur.len() as u64 > MAX_TB_MESSAGE_BYTES {
+            cur.clear();
+            keep = false;
+            in_headers = false;
+        }
         if in_headers || keep {
             cur.extend_from_slice(&line);
         } else if !cur.is_empty() && !keep {
@@ -320,7 +333,7 @@ fn scan_mbox(file: &Path, pick: &dyn Fn(&str) -> bool) -> Vec<Vec<u8>> {
         }
         prev_blank = blank;
     }
-    finish(&mut cur, keep, &mut found);
+    finish(&mut cur, keep, &mut found, &mut kept);
     found
 }
 
@@ -329,7 +342,10 @@ fn scan_maildir(dir: &Path, pick: &dyn Fn(&str) -> bool) -> Vec<Vec<u8>> {
     let mut out = Vec::new();
     for sub in ["cur", "new"] {
         let Ok(rd) = std::fs::read_dir(dir.join(sub)) else { continue };
-        for e in rd.flatten() {
+        for e in rd.flatten().take(crate::limits::MAX_TB_MAILDIR_FILES) {
+            if out.len() >= crate::limits::MAX_TB_FOUND {
+                return out;
+            }
             let Ok(mut f) = crate::fsutil::open_read(e.path()) else { continue };
             let mut head = vec![0u8; 64 * 1024];
             let n = f.read(&mut head).unwrap_or(0);
@@ -337,7 +353,7 @@ fn scan_maildir(dir: &Path, pick: &dyn Fn(&str) -> bool) -> Vec<Vec<u8>> {
             let text = String::from_utf8_lossy(&head).replace("\r\n", "\n");
             let headers = text.split("\n\n").next().unwrap_or("").to_string();
             if pick(&headers) {
-                if let Ok(all) = crate::fsutil::read(e.path()) {
+                if let Ok(all) = crate::limits::read_capped(&e.path(), crate::limits::MAX_TB_MESSAGE_BYTES) {
                     out.push(clean_message(all));
                 }
             }
@@ -435,7 +451,7 @@ pub fn mork_rows(b: &[u8]) -> Rows {
     let mut vals: HashMap<String, String> = HashMap::new();
     let mut rows: Rows = HashMap::new();
     let mut i = 0;
-    while i < b.len() {
+    while i < b.len() && rows.len() < crate::limits::MAX_TB_INDEX_ROWS {
         match b[i] {
             b'/' if b.get(i + 1) == Some(&b'/') => {
                 while i < b.len() && b[i] != b'\n' {
@@ -560,7 +576,7 @@ fn by_index(place: &Path, row: &std::collections::HashMap<String, String>, saw_d
             }
         } else {
             for sub in ["cur", "new"] {
-                if let Ok(raw) = crate::fsutil::read(place.join(sub).join(token.trim())) {
+                if let Ok(raw) = crate::limits::read_capped(&place.join(sub).join(token.trim()), crate::limits::MAX_TB_MESSAGE_BYTES) {
                     let raw = clean_message(raw);
                     if ok(&raw) {
                         return Some(raw);
@@ -623,7 +639,7 @@ pub fn find_in(roots: &[PathBuf], links: &[String], file_name: Option<&str>) -> 
             if let Some(k) = r.key {
                 let _index = tracing::info_span!("flow.import_thunderbird.read_index", peer = "profile").entered();
                 let idx = index_of(&p);
-                match crate::fsutil::read(&idx) {
+                match crate::limits::read_capped(&idx, crate::limits::MAX_TB_INDEX_BYTES) {
                     Ok(bytes) => match mork_rows(&bytes).get(&k) {
                         Some(row) => {
                             if let Some(raw) = by_index(&p, row, &saw_deleted) {

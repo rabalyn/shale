@@ -627,11 +627,11 @@ pub fn items_from_paths(paths: &[PathBuf]) -> (Vec<Item>, Vec<String>) {
         }
         let ext = p.extension().map(|e| e.to_string_lossy().to_lowercase()).unwrap_or_default();
         match ext.as_str() {
-            "eml" => match read_capped(p, crate::limits::MAX_DECODED_BYTES) {
+            "eml" => match crate::limits::read_capped(p, crate::limits::MAX_DECODED_BYTES as u64) {
                 Ok(raw) => items.push(email_item(mail::parse(&raw), (name, raw))),
                 Err(e) => notes.push(format!("Could not read “{name}”: {e}")),
             },
-            "ics" => match read_capped(p, crate::limits::MAX_DECODED_BYTES) {
+            "ics" => match crate::limits::read_capped(p, crate::limits::MAX_DECODED_BYTES as u64) {
                 Ok(raw) => {
                     let found = calendar_items(&raw, &name, &name);
                     if found.is_empty() {
@@ -961,24 +961,6 @@ pub fn preset_how(items: &mut [Item], how: media::intake::Choice) {
     }
 }
 
-/// A file read whole, but at most `max` bytes (SEC-058): a file that is larger is not read at all and
-/// the error says how large a file may be. For the files a person drops or picks, which may come
-/// from a mail or a download.
-pub(crate) fn read_capped(path: &Path, max: usize) -> std::io::Result<Vec<u8>> {
-    use std::io::Read;
-    let too_big = || std::io::Error::new(std::io::ErrorKind::InvalidData, format!("it is larger than {} MB", max >> 20));
-    let file = crate::fsutil::open_read(path)?;
-    if file.metadata().is_ok_and(|m| m.len() > max as u64) {
-        return Err(too_big());
-    }
-    let mut buf = Vec::new();
-    file.take(max as u64 + 1).read_to_end(&mut buf)?;
-    if buf.len() > max {
-        return Err(too_big());
-    }
-    Ok(buf)
-}
-
 /// The first bytes of a file (empty when it cannot be read).
 fn file_head(path: &Path) -> Vec<u8> {
     use std::io::Read;
@@ -1038,7 +1020,7 @@ fn files_note(root: &Path, paths: &[PathBuf], title: &str, tags: &[String], noti
         let rel = match disguised(&name, &file_head(p)) {
             Some((safe, message)) => {
                 notices.push(message);
-                read_capped(p, crate::limits::MAX_PDF_FILE_BYTES as usize).and_then(|b| media::save_bytes(root, &safe, &b, date))
+                crate::limits::read_capped(p, crate::limits::MAX_PDF_FILE_BYTES).and_then(|b| media::save_bytes(root, &safe, &b, date))
             }
             None => media::import_file(root, p, date),
         }
@@ -1080,7 +1062,7 @@ pub fn import(vault: &mut Vault, items: &[Item], o: &Options) -> Imported {
             // a linked file keeps its name: the title does not rename it
             let saved = match data {
                 MediaData::Path(p) if file == *name || *how == media::intake::Choice::Link => media::intake::bring(&root, vault.libraries(), p, *how, date),
-                MediaData::Path(p) => read_capped(p, crate::limits::MAX_PDF_FILE_BYTES as usize).and_then(|b| media::save_bytes(&root, &file, &b, date)).and_then(copied),
+                MediaData::Path(p) => crate::limits::read_capped(p, crate::limits::MAX_PDF_FILE_BYTES).and_then(|b| media::save_bytes(&root, &file, &b, date)).and_then(copied),
                 #[cfg(any(target_os = "linux", test))]
                 MediaData::Bytes(b) => media::save_bytes(&root, &file, b, date).and_then(copied),
             };
@@ -1462,11 +1444,11 @@ mod tests {
         assert!(items.is_empty(), "nothing is made of them");
         assert_eq!(notes.len(), 2, "{notes:?}");
         assert!(notes.iter().all(|n| n.contains("larger than 64 MB")), "{notes:?}");
-        assert!(read_capped(&src.join("none"), 10).is_err());
+        assert!(crate::limits::read_capped(&src.join("none"), 10).is_err());
         let small = src.join("small.bin");
         std::fs::write(&small, b"0123456789").unwrap();
-        assert_eq!(read_capped(&small, 10).unwrap().len(), 10);
-        assert!(read_capped(&small, 9).is_err());
+        assert_eq!(crate::limits::read_capped(&small, 10).unwrap().len(), 10);
+        assert!(crate::limits::read_capped(&small, 9).is_err());
     }
 
     // spec: SEC-057, SEC-041, SEC-042

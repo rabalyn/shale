@@ -499,3 +499,48 @@ fn a_mailbox_link_reads_only_files_inside_the_mail_folders_of_a_profile() {
     let link = format!("mailbox://{}?number={}", file.display(), at[0]);
     assert!(text(&find(&fx, &link, None).unwrap()[0]).contains("im Mail-Ordner"));
 }
+
+// spec: SEC-059
+#[test]
+fn sec_059_a_search_of_a_mailbox_keeps_a_bounded_number_of_messages_and_drops_a_giant_header() {
+    let dir = test_dir::TestDir::new("tb-cap-mbox");
+    let mbox = dir.join("Inbox");
+    let n = crate::limits::MAX_TB_FOUND + 50;
+    let mut text = String::new();
+    for i in 0..n {
+        text.push_str(&format!("From a@x Mon Jan  1 00:00:00 2024\nSubject: m{i}\n\nbody\n\n"));
+    }
+    std::fs::write(&mbox, text).unwrap();
+    let found = scan_mbox(&mbox, &|_| true);
+    assert!(found.len() >= crate::limits::MAX_TB_FOUND && found.len() <= crate::limits::MAX_TB_FOUND + 1, "{}", found.len());
+    // a header block of 3 MiB is not collected whole for the picker
+    let headers = "X-Pad: hhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhh\n".repeat(3 << 15);
+    std::fs::write(&mbox, format!("From a@x Mon Jan  1 00:00:00 2024\n{headers}\nbody\n")).unwrap();
+    let seen = Cell::new(0usize);
+    scan_mbox(&mbox, &|h| {
+        seen.set(h.len());
+        false
+    });
+    assert!(seen.get() > 0 && seen.get() < crate::limits::MAX_TB_HEADER_BYTES + 200, "{}", seen.get());
+}
+
+// spec: SEC-059
+#[test]
+fn sec_059_a_maildir_search_keeps_a_bounded_number_of_messages() {
+    let dir = test_dir::TestDir::new("tb-cap-maildir");
+    std::fs::create_dir_all(dir.join("cur")).unwrap();
+    for i in 0..crate::limits::MAX_TB_FOUND + 20 {
+        std::fs::write(dir.join("cur").join(format!("m{i}")), "Subject: s\n\nbody\n").unwrap();
+    }
+    assert_eq!(scan_maildir(&dir, &|_| true).len(), crate::limits::MAX_TB_FOUND);
+}
+
+// spec: SEC-059
+#[test]
+fn sec_059_a_folder_index_gives_a_bounded_number_of_rows() {
+    let mut msf = String::new();
+    for i in 0..crate::limits::MAX_TB_INDEX_ROWS + 10 {
+        msf.push_str(&format!("[{i:X}(^81=a)]"));
+    }
+    assert_eq!(mork_rows(msf.as_bytes()).len(), crate::limits::MAX_TB_INDEX_ROWS);
+}
