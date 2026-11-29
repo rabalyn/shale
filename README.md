@@ -445,6 +445,10 @@ cargo test
 
 `scripts/land.sh` runs the tests with [cargo-nextest](https://nexte.st) (faster than `cargo test`),
 which it needs: `cargo install cargo-nextest --locked`. Without it a landing stops at the start and says so.
+Its checks all run even after one failed, so a failed run reports every failed step, test and podman suite
+at once (FORGE-024). `scripts/land.sh --check-only <branch>` is that check without landing (it merges
+like a landing but never pushes), it writes the failed tests to `<git dir>/land/failed-tests.txt`, and
+`scripts/land.sh --rerun-failed <branch>` runs only those tests and the podman suites that failed.
 
 The tests also run against a real vault if there is one: put notes, drawings and files into
 `notes/` next to `Cargo.toml` (it is not committed), or point `SHALE_TEST_VAULT` at a folder.
