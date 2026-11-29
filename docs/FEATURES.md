@@ -1119,6 +1119,8 @@ In a narrow sidebar the header wraps: the month name on its own line, the button
   saved posts (handles, ids and addresses on one line) and Word files (only their own pictures stay
   embeds, at most 256 MB and 2000 extracted files); a program called like a document is saved as
   `name.pdf.bin`, and a link preview reaches the public internet only (SEC-057, SEC-058).
+  Imports are read within a budget: a PDF or Word file over 256 MiB, an iCalendar file or canvas over 32 MiB, or a drawing with more
+  than 100 000 elements is refused with a message ("too large to open"), and a chat file longer than its message says is not saved (SEC-059).
 - **Keyboard first.** One of the three panes has the keyboard and is framed in the accent
   colour; Ctrl+H / Ctrl+L (Cmd+Shift+H / Cmd+Shift+L on macOS; the keys that go between the file list and the editor) move it between
   folders, list and message, and from the folders on into the left sidebar. The three panes keep
@@ -1352,7 +1354,7 @@ key or a passphrase, never looks a key up on the network by itself, and tells yo
   `scripts/validate-docx.sh <file.docx>…` checks a Word file against Microsoft's WordprocessingML schema (the export tests do it for every file they
   write) and `scripts/docx-corpus.sh` runs the round trip, the schema check and a page count on 50 real-world Word files (developer tools). A Word
   file whose XML is nested more than 256 levels is refused at import with a message instead of crashing the program. Every pandoc run of
-  the import and the export is stopped after 120 seconds and when it needs more than 2 GB of memory (`GHCRTS=-M2g`), with a message and nothing written.
+  the import and the export is stopped after 120 seconds and when it needs more than 2 GB of memory (`GHCRTS=-M2g`), with a message and nothing written. pandoc, ffmpeg and ffprobe (the video and sound player) and the screen recorder's ffmpeg also run **confined** where the system can (Linux with Landlock, macOS `sandbox-exec`; Settings → Help says whether it does): they read only the system's folders, their own install folder and the file they are given (the export: the vault), write only in a temporary folder (the recorder: the folder of its clip) and open no network connection, so a crafted Word or video file cannot make them read another file of yours (SEC-060).
 
 - Choose the folder (one per project, for example) and tags. Small pictures from signatures are
   left out by default, and each attachment can be ticked on or off. The signature files of a signed

@@ -454,7 +454,12 @@ impl ChatRt {
     async fn fetch(self: Arc<Self>, key: MediaKey) {
         let result = async {
             let source = chat_sdk::source_of(&key)?;
-            self.client.media().get_media_content(&MediaRequestParameters { source, format: MediaFormat::File }, true).await.map_err(|e| format!("The file could not be loaded: {e}"))
+            let bytes = self.client.media().get_media_content(&MediaRequestParameters { source, format: MediaFormat::File }, true).await.map_err(|e| format!("The file could not be loaded: {e}"))?;
+            // the SDK has no streaming limit, so the check is after the download but before the bytes go on (SEC-059)
+            if bytes.len() > crate::limits::MAX_CHAT_MEDIA_BYTES {
+                return Err("The file is too large to open here.".to_string());
+            }
+            Ok(bytes)
         }
         .await;
         self.tell(ChatUpdate::Media { key, result });

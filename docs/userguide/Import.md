@@ -135,6 +135,7 @@ ticked.
 3. Drop a `.docx` on the window. Import runs pandoc in the background (a file that takes longer than
    two minutes is stopped, and so is one for which pandoc needs more than 2 GB of memory; the message says so and
    nothing is written).
+   pandoc runs confined where your system can (see Settings reference → Programs run confined): it sees the Word file, its own folders and a temporary folder, no other file of yours, and has no network, so a crafted Word file cannot make it read your other files.
 
 The note is made in the folder of the dialog. It keeps headings, bold, italic, underline, strike-through,
 sub- and superscript, links, lists, tables (tables with merged cells become plain tables, a cell with
@@ -214,5 +215,7 @@ People and tags are found automatically: [[Tags and people]]. On Wayland Shale r
 Thunderbird hands over; when that is only a link to the message, Shale finds the message in
 Thunderbird's local copy (IMAP accounts need "Keep messages for this account on this
 computer").
+
+**Size limits.** Shale refuses an input that is far bigger than any real one, and says so instead of using all the memory: a Word or PDF file over 256 MB, an iCalendar file over 32 MB (or with more than 100 000 events), a chat file that is longer than its message said. A mailbox of Thunderbird is searched up to 16 GB and a search keeps at most 1 000 messages.
 
 #userguide #import

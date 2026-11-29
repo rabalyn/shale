@@ -267,7 +267,7 @@ pub fn prepare(path: &Path, network: Network, limit: u64) -> Result<Prepared, St
 /// A JPEG of at most `limit` bytes made from a picture: the longest side starts at 2000 points
 /// and shrinks by a quarter each round, the quality drops from 85.
 fn shrink(bytes: &[u8], limit: u64) -> Option<Vec<u8>> {
-    let img = image::load_from_memory(bytes).ok()?;
+    let img = crate::limits::decode_image(bytes)?;
     // transparent parts become white (JPEG has none)
     let mut rgba = img.to_rgba8();
     for p in rgba.pixels_mut() {
@@ -669,5 +669,13 @@ pub(crate) mod tests {
             assert!(e.contains("over-64mb.png is too big (64 MB)"), "{e}");
         }
         let _ = std::fs::remove_file(&big);
+    }
+
+    // spec: SEC-059
+    #[test]
+    fn sec_059_a_picture_that_is_too_wide_is_not_decoded_to_be_made_smaller() {
+        let mut bomb = Vec::new();
+        image::DynamicImage::new_luma8(20_000, 1).write_to(&mut std::io::Cursor::new(&mut bomb), image::ImageFormat::Png).unwrap();
+        assert!(shrink(&bomb, 1000).is_none());
     }
 }

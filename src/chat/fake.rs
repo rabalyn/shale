@@ -138,7 +138,8 @@ impl FakeData {
                 m.attachment = Some(Attachment {
                     name: "build-graph.png".into(),
                     mime: "image/png".into(),
-                    size: 84_000,
+                    // at least what the made-up server really sends (a picture of about 170 kB): the archive refuses a longer file (SEC-059)
+                    size: 200_000,
                     source: MediaKey("mxc://demo.test/graph".into()),
                     thumbnail: Some(MediaKey("mxc://demo.test/graph-thumb".into())),
                     width: 640,
