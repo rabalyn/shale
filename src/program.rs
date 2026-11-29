@@ -21,6 +21,9 @@ pub enum Why {
     UsersOwnTool,
     /// a setting of the system (`reg`, `xcode-select`, `taskkill`)
     SystemSetting,
+    /// the benchmark harness (`shale bench`, BUILD-038), developer tooling that runs `git` on its own scratch repositories
+    #[cfg(feature = "bench")]
+    DevTool,
     /// a test's stand-in or probe
     #[cfg(test)]
     TestOnly,

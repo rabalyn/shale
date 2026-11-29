@@ -175,11 +175,8 @@ fn last() {
 /// The files that start a program with `Why::NotYetConfined` (SEC-060): a program there should get a policy and has none
 /// yet. Later steps of SEC-B13 convert them and take their lines out of this list; a file that is not in it
 /// cannot start a program without a policy and a real reason.
-const NOT_YET_CONFINED: [&str; 14] = [
-    "src/bench/runner.rs",
-    "src/bench/scen_io.rs",
+const NOT_YET_CONFINED: [&str; 11] = [
     "src/calendar/dav.rs",
-    "src/docx_export/schema_check.rs",
     "src/download.rs",
     "src/gitsync.rs",
     "src/gitsync/install.rs",
