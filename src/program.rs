@@ -12,6 +12,8 @@ use std::process::{Child, Command};
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Why {
     /// the opener of the system (`xdg-open`, `open`, the file manager): it hands a file or an address to the person's own programs
+    // a Windows test build starts no opener program (it uses `ShellExecuteW`, and a test records instead)
+    #[cfg(not(all(windows, test)))]
     OpensForTheUser,
     /// Shale replaces or starts itself again (the updater, the relaunch)
     InstallsShale,

@@ -482,7 +482,7 @@ mod imp {
     }
 
     pub fn arm(_: &mut Command, policy: &Policy, _: bool) -> bool {
-        tracing::debug!(read = policy.read.len(), write = policy.write.len(), network = policy.network, "this system has no sandbox for programs");
+        tracing::debug!(read = policy.read.len(), write = policy.write.len(), network = policy.network, ports = policy.ports.len(), budget = ?policy.budget, "this system has no sandbox for programs");
         false
     }
 }
