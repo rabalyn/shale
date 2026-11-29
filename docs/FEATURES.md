@@ -1990,9 +1990,12 @@ TU Darmstadt (`matrix.tu-darmstadt.de`, login through `login.tu-darmstadt.de`): 
   `Shale-Device:` (the name of the computer), after the optional suffix. The sync pushes the version commits of File
   history as they are: no squash, no rewrite.
 - **A folder with its own `.git`** (SYNC-076). When one is opened or added as a vault, Shale asks whether to use git sync
-  with it and syncs nothing before the answer. **Use git sync** keeps `sync.enabled` on, **Don't sync** turns it off in
-  the vault's `.shale/settings.json`; Esc asks again the next time. A `.git` Shale made itself, the user guide and the
-  demo vault do not ask. The answer is remembered in a file inside `.git`, which is never committed.
+  with it and syncs nothing before the answer; the question shows the remote and the settings and hooks of the
+  repository that start programs (SEC-029). **Use git sync** trusts the repository and keeps `sync.enabled` on, **Don't
+  sync** turns it off in the vault's `.shale/settings.json` and runs no git in that `.git`; Esc asks again the next
+  time. A `.git` Shale made itself, the user guide and the demo vault do not ask. The answer is remembered in Shale's
+  data folder for that very `.git`, never inside the vault. Shale runs no hook, file system monitor or signing program
+  of any repository. Publishing asks once before it sends to an address of the vault's settings (SEC-030).
 - **Media in Git LFS.** Audio and video files are large, so they do not belong in the git history.
   With `git-lfs` installed, a repository Shale creates (Connect on a folder that is no repository
   yet) stores media with Git LFS from the start, and for an existing repository Settings → Sync

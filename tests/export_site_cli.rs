@@ -108,7 +108,10 @@ fn export_site_publish_pushes_the_site_to_the_target_of_the_settings_and_says_wh
     // with one it pushes: the summary on stdout, one commit on the branch of the settings
     let settings = serde_json::json!({"version": 1, "publish": {"enabled": true, "include_tags": ["pub"], "url": remote.to_string_lossy(), "branch": "site"}});
     std::fs::write(dir.join("vault/.shale/settings.json"), settings.to_string()).unwrap();
+    // an address that came with the vault's settings waits for this computer's confirmation (SEC-030)
     let run = shale(&dir).args(["publish", "site", "--vault"]).arg(dir.join("vault")).output().unwrap();
+    assert!(!run.status.success() && stderr(&run).contains("--confirm-target"), "{}", stderr(&run));
+    let run = shale(&dir).args(["publish", "site", "--confirm-target", "--vault"]).arg(dir.join("vault")).output().unwrap();
     assert!(run.status.success(), "{}", stderr(&run));
     assert_eq!(stdout(&run).lines().last(), Some("Published 2 notes, 0 media files and 1 link; 1 link became plain text."));
     assert!(stderr(&run).contains("shale: Publishing…"), "{}", stderr(&run));

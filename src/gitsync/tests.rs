@@ -118,6 +118,44 @@ fn assert_no_markers(dir: &Path) {
     }
 }
 
+// spec: SEC-031
+#[test]
+fn sec_031_a_committed_lfsconfig_cannot_move_the_media_to_another_server() {
+    let env = Env::new("sec-031-lfs");
+    let v = env.folder("v");
+    connect(&env.git, &v, "https://git.example.com/me/notes.git").unwrap();
+    lfs::check_config(&env.git, &v).unwrap();
+    for (text, fine) in [
+        ("[lfs]\n\turl = https://git.example.com/me/notes.git/info/lfs\n", true),
+        ("[core]\n\tfoo = bar\n", true),
+        ("[lfs]\n\turl = https://other.example.net/x/info/lfs\n", false),
+        ("[lfs]\n\turl = http://git.example.com/x/info/lfs\n", false),
+        ("[remote \"origin\"]\n\tlfsurl = https://other.example.net/x\n", false),
+        ("[lfs]\n\tpushurl = file:///somewhere\n", false),
+    ] {
+        write(&v, ".lfsconfig", text);
+        let r = lfs::check_config(&env.git, &v);
+        assert_eq!(r.is_ok(), fine, "{text}: {r:?}");
+        if let Err(e) = r {
+            assert!(e.contains(".lfsconfig"), "{e}");
+        }
+    }
+}
+
+// spec: SEC-031
+#[test]
+fn sec_031_a_token_as_the_user_name_of_an_address_is_refused_and_never_shown() {
+    let token = "ghp_0123456789abcdefghijABCDEFGHIJ012345";
+    assert!(check_url(&format!("https://{token}@github.com/me/notes.git")).unwrap_err().contains("access token"));
+    assert!(check_url("https://0123456789abcdef0123456789abcdef01234567@forge.example.com/me/notes.git").is_err());
+    check_url("https://alice@forge.example.com/me/notes.git").unwrap();
+    check_url("git@github.com:me/notes.git").unwrap();
+    // an address that was set outside Shale shows no token
+    assert_eq!(hide_passwords(&format!("fatal: https://{token}@github.com/me/notes.git denied")), "fatal: https://***@github.com/me/notes.git denied");
+    assert_eq!(hide_passwords("https://alice@forge.example.com/x"), "https://alice@forge.example.com/x");
+    assert_eq!(hide_passwords("https://alice:pw@forge.example.com/x"), "https://alice:***@forge.example.com/x");
+}
+
 // spec: SYNC-006, SYNC-002
 #[test]
 fn commits_everything_with_prefix_and_suffix_but_not_temp_files() {
@@ -596,6 +634,7 @@ fn without_git_the_sync_reports_it() {
     let env = Env::new("nogit");
     let v = env.folder("v");
     fs::create_dir_all(v.join(".git")).unwrap();
+    known::trust(&v).unwrap();
     let missing = Git { program: env.root.join("no-such-git"), env: vec![] };
     assert_eq!(missing.version(), None);
     let e = sync(&missing, &v, &env.opts("x"), &TreeLock::default()).unwrap_err();
@@ -621,14 +660,15 @@ fn a_repository_in_a_parent_folder_is_not_used() {
 fn git_runs_without_a_shell_prompts_or_inherited_repository_variables() {
     let c = Git::default().command(Path::new("/v"), args!["status"]);
     assert_eq!(c.get_program(), "git");
-    assert_eq!(c.get_args().collect::<Vec<_>>(), vec!["-C", "/v", "status"]);
+    let args = c.get_args().collect::<Vec<_>>();
+    assert_eq!(args[args.len() - 3..], ["-C", "/v", "status"]);
     let envs: Vec<_> = c.get_envs().collect();
     for v in ["GIT_DIR", "GIT_WORK_TREE", "GIT_INDEX_FILE"] {
         assert!(envs.contains(&(OsStr::new(v), None)), "{v} not removed");
     }
     assert!(envs.contains(&(OsStr::new("GIT_TERMINAL_PROMPT"), Some(OsStr::new("0")))));
     // stdin is closed: a git that reads it gets nothing (the hash of the empty blob)
-    let o = Git::default().run(Path::new("."), args!["hash-object", "--stdin"]).unwrap();
+    let o = Git::default().run(no_hooks_dir(), args!["hash-object", "--stdin"]).unwrap();
     assert_eq!(o.text(), "e69de29bb2d1d6434b8b29ae775ad8c2e48c5391", "{}", o.stderr);
 }
 

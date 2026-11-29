@@ -78,6 +78,9 @@ pub struct PublishState {
     pub last: Option<(String, Result<Summary, String>)>,
     /// The question of SITE-074 that waits for the person's answer.
     pub(crate) takeover: Option<Takeover>,
+    /// The address and branch that this computer has not confirmed yet (SEC-030): the publish
+    /// waits for the person's answer.
+    pub(crate) confirm: Option<(String, String)>,
     look: Option<busy::Job<Looked>>,
     /// What the target held when it was looked at: the address and branch asked and the answer.
     pub target: Option<TargetLook>,
@@ -143,7 +146,7 @@ impl ShaleApp {
     }
 
     /// The folder of the publish repositories (SITE-063): below the data folder, as the managed git is.
-    fn publish_base(&self) -> PathBuf {
+    pub(crate) fn publish_base(&self) -> PathBuf {
         self.sync.managed.data.as_deref().map_or_else(crate::device_local::default_base, |d| d.join("shale").join("vaults"))
     }
 
@@ -158,6 +161,11 @@ impl ShaleApp {
         self.flush_all();
         if let Err(e) = self.vdata.save() {
             self.toast(e);
+            return;
+        }
+        // the address comes with the vault's settings: this computer confirms it once (SEC-030)
+        if let Some(target) = publish::unconfirmed_target(&root, &self.publish_base()) {
+            self.publishing.confirm = Some(target);
             return;
         }
         self.publishing.takeover = None;
@@ -216,6 +224,10 @@ impl ShaleApp {
             return;
         }
         self.publishing.looked_once = true;
+        // an address that this computer has not confirmed is not contacted by itself (SEC-030)
+        if publish::unconfirmed_target(&root, &self.publish_base()).is_some() {
+            return;
+        }
         let (git, base, facts, home, ctx) = (self.sync.git.clone(), self.publish_base(), self.publishing.facts.clone(), self.sync.setup.home().unwrap_or_default(), self.ctx.clone());
         self.publishing.look = self.busy.spawn_cancellable_quiet(
             PUBLISH_LOOK,
@@ -276,7 +288,41 @@ impl ShaleApp {
                 Err(std::sync::mpsc::TryRecvError::Disconnected) => self.publishing.look = None,
             }
         }
+        self.publish_confirm_dialog(ctx);
         self.publish_takeover_dialog(ctx);
+    }
+
+    /// The question of SEC-030: publish to this address? Asked once per address and branch.
+    fn publish_confirm_dialog(&mut self, ctx: &egui::Context) {
+        let Some((url, branch)) = self.publishing.confirm.clone() else { return };
+        let mut answer = None;
+        let resp = crate::dialog::Dialog::new("site-confirm-target", "Publish to this address?").width(480.0).show(ctx, |ui| {
+            crate::theme::paragraph(ui, publish::unconfirmed_words(&url, &branch));
+            crate::theme::paragraph(ui, "Publishing sends the site, the notes you chose as web pages, there. Only continue if the address is yours.");
+            ui.horizontal(|ui| {
+                if ui.button(egui::RichText::new("Publish there").strong()).clicked() {
+                    answer = Some(true);
+                }
+                if ui.button("Cancel").clicked() {
+                    answer = Some(false);
+                }
+            });
+        });
+        if answer.is_none() && resp.should_close() {
+            answer = Some(false);
+        }
+        match answer {
+            Some(true) => {
+                self.publishing.confirm = None;
+                let Some(root) = self.vault.as_ref().map(|v| v.root.clone()) else { return };
+                match publish::confirm_target(&root, &self.publish_base(), &url, &branch) {
+                    Ok(()) => self.start_publish(false),
+                    Err(e) => self.toast(e),
+                }
+            }
+            Some(false) => self.publishing.confirm = None,
+            None => {}
+        }
     }
 
     fn publish_done(&mut self, root: &std::path::Path, r: Outcome) {
@@ -330,6 +376,6 @@ impl ShaleApp {
 
     /// The question is on screen: the keyboard belongs to it.
     pub(crate) fn publish_ask_shown(&self) -> bool {
-        self.publishing.takeover.is_some()
+        self.publishing.takeover.is_some() || self.publishing.confirm.is_some()
     }
 }

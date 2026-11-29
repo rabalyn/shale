@@ -196,7 +196,7 @@ impl ShaleApp {
                 }
             });
         }
-        if !crate::gitsync::is_repo(&vault) {
+        if !crate::gitsync::uses_repo(&vault) {
             return call.done(Err(Failure::failed(format!("{} is not a git repository: there is nothing to sync.", vault.display()))));
         }
         if self.remote_changes_vault() {

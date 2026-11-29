@@ -44,7 +44,7 @@ fn fill(app: &mut ShaleApp) {
     app.sync.url = "https://example.org/repo.git".into();
     app.sync.remote = Some("https://example.org/repo.git".into());
     app.sync.last_start = Some(std::time::Instant::now());
-    app.sync.repo_ask = Some(super::git_ask::RepoAsk { root: PathBuf::from("/old"), later: false });
+    app.sync.repo_ask = Some(super::git_ask::RepoAsk { root: PathBuf::from("/old"), scan: Default::default(), later: false });
     app.usage.places.vault = Some(PathBuf::from("/old"));
     app.graphs.global.show_missing = false;
     let ctx = eframe::egui::Context::default();

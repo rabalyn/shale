@@ -34,14 +34,14 @@ fn missing() -> String {
 impl Git {
     /// The installed git-lfs' version line, or None without it (SYNC-016).
     pub fn lfs_version(&self) -> Option<String> {
-        let o = self.run(Path::new("."), args!["lfs", "version"]).ok()?;
+        let o = self.run(super::no_hooks_dir(), args!["lfs", "version"]).ok()?;
         (o.ok && !o.text().is_empty()).then(|| o.text())
     }
 }
 
 /// Whether git-lfs is installed and whether this vault stores media with it (SYNC-016).
 pub fn status(git: &Git, vault: &Path) -> Status {
-    Status { version: git.lfs_version(), stores_media: is_repo(vault) && configured(git, vault) && read_attributes(vault).is_ok_and(|a| has_block(&a)) }
+    Status { version: git.lfs_version(), stores_media: uses_repo(vault) && configured(git, vault) && read_attributes(vault).is_ok_and(|a| has_block(&a)) }
 }
 
 /// The Git LFS filter is set up for this repository (by `git lfs install`, in any config scope).
@@ -105,9 +105,10 @@ fn read_attributes(vault: &Path) -> Result<String, String> {
     }
 }
 
-/// `git lfs install --local --skip-smudge`: filter and hooks in this repository only. A hook the
-/// user wrote themselves makes git-lfs complain after it set the filter; the filter is what
-/// counts here, because the sync pushes the files itself (SYNC-021).
+/// `git lfs install --local --skip-smudge`: filter and hooks in this repository only. Shale runs no
+/// hook (SEC-029) and pushes the files itself (SYNC-021); the hooks are for the person who uses git in
+/// the vault by hand, so this one call keeps the repository's own hooks folder (`Git::command`). A hook the user wrote themselves makes git-lfs complain
+/// after it set the filter; the filter is what counts here.
 fn install_local(git: &Git, vault: &Path) -> Result<(), String> {
     let o = git.run(vault, args!["lfs", "install", "--local", "--skip-smudge"])?;
     if o.ok || configured(git, vault) {
@@ -135,7 +136,7 @@ fn write_block(vault: &Path) -> Result<(), String> {
 /// Store media with Git LFS in this repository (SYNC-017, SYNC-018): filter, block, existing
 /// media converted in one commit. Returns the number of files in that commit (0: nothing to do).
 pub fn setup(git: &Git, vault: &Path, opts: &Options, tree: &TreeLock) -> Result<usize, String> {
-    if !is_repo(vault) {
+    if !uses_repo(vault) {
         return Err("The vault is not a git repository".into());
     }
     let _tree = tree.hold();
@@ -191,8 +192,50 @@ pub fn in_use(vault: &Path) -> bool {
     read_attributes(vault).is_ok_and(|a| uses_lfs(&a))
 }
 
+/// The host of a remote address (`https://user@host:port/…`, `ssh://…`, `user@host:path`), lower
+/// case; None for a folder path.
+fn host_of(url: &str) -> Option<String> {
+    let url = url.trim();
+    let authority = match url.split_once("://") {
+        Some((_, rest)) => rest.split(['/', '?', '#']).next().unwrap_or(""),
+        None if is_folder_path(url) => return None,
+        None => url.split_once(':')?.0,
+    };
+    let host_port = authority.rsplit_once('@').map_or(authority, |(_, h)| h);
+    let host = if host_port.starts_with('[') { host_port.split_inclusive(']').next().unwrap_or("") } else { host_port.split(':').next().unwrap_or("") };
+    (!host.is_empty()).then(|| host.to_ascii_lowercase())
+}
+
+/// SEC-031: a committed `.lfsconfig` is part of what a remote sends, so it may not move the
+/// uploads and downloads of the media files to another server than `origin` or to a plain `http`
+/// address. A file that names no server is fine.
+pub(crate) fn check_config(git: &Git, vault: &Path) -> Result<(), String> {
+    let text = match crate::fsutil::read_to_string(vault.join(".lfsconfig")) {
+        Ok(t) => t,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(()),
+        Err(e) => return Err(format!(".lfsconfig could not be read: {e}")),
+    };
+    let endpoints = super::scan::lfs_endpoints(&text);
+    if endpoints.is_empty() {
+        return Ok(());
+    }
+    let origin = remote_url(git, vault).and_then(|u| host_of(&u));
+    for url in &endpoints {
+        let lower = url.trim().to_ascii_lowercase();
+        let local = matches!(host_of(&lower).as_deref(), Some("localhost" | "127.0.0.1" | "[::1]"));
+        if lower.starts_with("http://") && !local {
+            return Err(format!(".lfsconfig sends media files over an unencrypted address ({}); Shale did not use it", hide_passwords(url)));
+        }
+        if host_of(url).is_none() || host_of(url) != origin {
+            return Err(format!(".lfsconfig names another server for media files ({}) than the remote of this vault; Shale did not use it. Remove it from .lfsconfig to use Git LFS.", hide_passwords(url)));
+        }
+    }
+    Ok(())
+}
+
 /// `git lfs push origin <branch>`: explicit, so it works with git hooks turned off.
 pub(super) fn push(git: &Git, vault: &Path, branch: &str) -> Result<(), String> {
+    check_config(git, vault)?;
     git.ok(vault, args!["lfs", "push", REMOTE, format!("refs/heads/{branch}")]).map(|_| ())
 }
 
@@ -247,12 +290,13 @@ pub fn download(git: &Git, vault: &Path, rel: &Path, tree: &TreeLock) -> Result<
     let abs = vault.join(rel);
     let _flow = tracing::info_span!("flow.git_lfs_download", peer = "sync").entered();
     let _tree = tree.hold();
-    if !is_repo(vault) {
+    if !uses_repo(vault) {
         return Err("The vault is not a git repository, so there is nothing to download from".into());
     }
     if git.lfs_version().is_none() {
         return Err(missing());
     }
+    check_config(git, vault)?;
     let list: Vec<&OsStr> = args.iter().map(OsString::as_os_str).collect();
     tracing::info_span!("flow.git_lfs_download.pull", peer = "remote").in_scope(|| git.ok(vault, &list)).map_err(|e| format!("{e} (is the computer online, and does the remote's LFS store hold this file?)"))?;
     match crate::fsutil::read(&abs) {
@@ -267,6 +311,7 @@ pub fn pull_all(git: &Git, vault: &Path, tree: &TreeLock) -> Result<(), String> 
     if git.lfs_version().is_none() {
         return Err(missing());
     }
+    check_config(git, vault)?;
     git.ok(vault, args!["lfs", "pull"]).map(|_| ())
 }
 

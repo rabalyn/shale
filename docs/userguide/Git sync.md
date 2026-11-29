@@ -11,10 +11,19 @@ Keep a vault on several computers with git. Back to [[Start here]]. The easy way
   A token made through the wizard is kept in your system's keyring and given to git by Shale; it is never in a file.
 - **A folder that already is a git repository.** When you open or add a folder that has its own `.git`, Shale asks
   whether to use git sync with it. The question says that auto sync will be turned on and that files not committed yet
-  are committed automatically (and pushed when there is a remote). **Use git sync** keeps it on; **Don't sync** turns
-  "Sync this vault automatically" off for that vault (you can turn it on again in Settings → Sync). Nothing is synced
-  until you answer; Esc leaves the question for later and Shale asks again the next time you open the vault. A `.git`
-  that Shale made itself, and a repository in a parent folder (which Shale does not use), are not asked about.
+  are committed automatically (and pushed when there is a remote). The question also shows where the repository
+  sends your notes (its `origin`) and lists the settings and hooks in it that start programs or talk to other
+  servers: **only use a repository you made yourself or know**, for instance not one that came in a zip file or from
+  someone else's shared folder. **Use git sync** trusts it and keeps auto sync on; **Don't sync** turns
+  "Sync this vault automatically" off for that vault and runs no git in that repository at all (the versions of your
+  notes are then kept outside the vault, as for a vault without `.git`). Settings → Sync has **Review and use it…**
+  to decide again. Nothing is synced until you answer; Esc leaves the question for later and Shale asks again the
+  next time you open the vault. A `.git` that Shale made itself, and a repository in a parent folder (which Shale
+  does not use), are not asked about. Shale remembers the answer on this computer for that very `.git`: a copy of
+  the vault, or a `.git` that was replaced, asks again, and so does a vault you accepted with an older version of
+  Shale. Whatever you answer, Shale runs none of the repository's hooks and no file system monitor or signing
+  program that it names; the repository's own `ssh` command, credential helper and filters still apply once you
+  trust it.
 - Shale then syncs on its own: when the vault opens, every few minutes (default 5; the setting
   is `sync.interval_minutes`) and on **Sync now**. "Sync this vault automatically" switches it
   off (`sync.enabled`). Those settings are in the vault's `.shale/settings.json`, so they travel

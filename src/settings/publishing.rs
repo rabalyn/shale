@@ -166,6 +166,12 @@ impl ShaleApp {
         }
         if left {
             self.publishing.target = None;
+            // the person typed this address on this computer: it is confirmed (SEC-030)
+            if let (Ok((url, branch)), Some(root)) = (publish::target(&self.vdata.settings.publish), self.vault.as_ref().map(|v| v.root.clone())) {
+                if let Err(e) = publish::confirm_target(&root, &self.publish_base(), &url, &branch) {
+                    self.toast(e);
+                }
+            }
             self.start_publish_look();
         }
         changed
