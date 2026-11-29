@@ -333,6 +333,22 @@ fn walk(p: &Path) -> Vec<PathBuf> {
     all
 }
 
+// spec: SEC-056
+#[cfg(unix)]
+#[test]
+fn sec_056_a_linked_media_folder_makes_the_word_import_fail_and_nothing_lands_behind_it() {
+    let dir = temp_dir("link");
+    let root = temp_dir("link-vault");
+    let canary = temp_dir("link-canary");
+    std::os::unix::fs::symlink(&*canary, root.join("z_media")).unwrap();
+    let pandoc = fake::script(&dir, "pandoc", fake::WRITES_A_PICTURE);
+    let docx = fake::word_file(&dir, "Linked.docx");
+    let cancel = AtomicBool::new(false);
+    let e = docx::prepare(&convert(&pandoc, &docx, &root, true, docx::TIMEOUT, &cancel), &mut HashSet::new()).unwrap_err();
+    assert!(e.contains("link"), "{e}");
+    assert_eq!(std::fs::read_dir(&*canary).unwrap().count(), 0, "nothing was made behind the link");
+}
+
 // spec: IMP-035, IMP-038
 #[cfg(unix)]
 #[test]
