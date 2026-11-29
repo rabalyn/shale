@@ -117,7 +117,8 @@ fn sec_029_every_git_call_gets_the_hardening_settings() {
         assert!(all.iter().any(|a| a == want), "{want} in {all:?}");
     }
     let hooks = all.iter().find_map(|a| a.strip_prefix("core.hooksPath=")).expect("core.hooksPath");
-    assert!(Path::new(hooks).is_dir() && fs::read_dir(hooks).unwrap().next().is_none(), "the hooks folder is empty");
+    let hooks = Path::new(hooks);
+    assert!(!hooks.exists() && hooks.parent().unwrap().is_file(), "the hooks path is no folder, and none can be made there");
     let before = all.iter().position(|a| a == "-C").unwrap();
     assert!(all.iter().take(before).any(|a| a.starts_with("core.hooksPath=")), "the settings come before the command");
 }

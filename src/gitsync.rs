@@ -55,7 +55,7 @@ impl Git {
             c.arg("--git-dir").arg(no_hooks_dir().join("not-a-repository")).args(["rev-parse", "--git-dir"]);
             return self.finish_command(c);
         }
-        c.args(hardening());
+        c.args(hardening(args.first().is_some_and(|a| *a == "lfs") && args.get(1).is_some_and(|a| *a == "install")));
         c.arg("-C").arg(dir);
         // hidden git-lfs (tests): `git lfs …` becomes an unknown git command, which fails everywhere
         #[cfg(test)]
@@ -128,8 +128,7 @@ pub fn uses_repo(vault: &Path) -> bool {
     is_repo(vault) && known::is_trusted(vault)
 }
 
-/// An empty folder in Shale's data folder: the `core.hooksPath` of every git call, so no hook of a
-/// repository runs (SEC-029), and a place that is no repository for calls that need a folder.
+/// A folder in Shale's data folder that is no repository, for the calls that need a folder to run in.
 pub(crate) fn no_hooks_dir() -> &'static Path {
     static DIR: std::sync::OnceLock<PathBuf> = std::sync::OnceLock::new();
     DIR.get_or_init(|| {
@@ -139,13 +138,30 @@ pub(crate) fn no_hooks_dir() -> &'static Path {
     })
 }
 
+/// What every git call gets as `core.hooksPath` (SEC-029): a path below a plain file, so it names no
+/// folder, no hook is found there, and nothing (git-lfs writes its hooks into that folder when a
+/// filter runs) can make one.
+fn hooks_blocker() -> &'static Path {
+    static FILE: std::sync::OnceLock<PathBuf> = std::sync::OnceLock::new();
+    FILE.get_or_init(|| {
+        let file = no_hooks_dir().join("not-a-folder");
+        let _ = std::fs::write(&file, b"core.hooksPath of every git call of Shale points below this file\n");
+        file.join("hooks")
+    })
+}
+
 /// Settings every git call gets on its command line, which beat those of a repository's own
 /// `config` (SEC-029): no file system monitor, no hooks, no signing, no untracked cache.
-fn hardening() -> Vec<OsString> {
+fn hardening(keep_hooks_folder: bool) -> Vec<OsString> {
     let mut hooks = OsString::from("core.hooksPath=");
-    hooks.push(no_hooks_dir());
+    hooks.push(hooks_blocker());
     let mut out = vec![];
-    for setting in [OsString::from("core.fsmonitor=false"), hooks, OsString::from("commit.gpgsign=false"), OsString::from("core.untrackedCache=false")] {
+    let mut settings = vec![OsString::from("core.fsmonitor=false"), OsString::from("commit.gpgsign=false"), OsString::from("core.untrackedCache=false")];
+    // `git lfs install` writes its hooks into the folder `core.hooksPath` names: for the person who uses git by hand, they belong in the repository's own
+    if !keep_hooks_folder {
+        settings.push(hooks);
+    }
+    for setting in settings {
         out.push(OsString::from("-c"));
         out.push(setting);
     }

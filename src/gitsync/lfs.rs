@@ -105,11 +105,12 @@ fn read_attributes(vault: &Path) -> Result<String, String> {
     }
 }
 
-/// `git lfs install --local --skip-smudge --skip-repo`: the filter in this repository only, and no
-/// hooks: Shale runs none (SEC-029, `core.hooksPath` is an empty folder) and pushes the files
-/// itself (SYNC-021), so a hook would only be written into that empty folder.
+/// `git lfs install --local --skip-smudge`: filter and hooks in this repository only. Shale runs no
+/// hook (SEC-029) and pushes the files itself (SYNC-021); the hooks are for the person who uses git in
+/// the vault by hand, so this one call keeps the repository's own hooks folder (`Git::command`). A hook the user wrote themselves makes git-lfs complain
+/// after it set the filter; the filter is what counts here.
 fn install_local(git: &Git, vault: &Path) -> Result<(), String> {
-    let o = git.run(vault, args!["lfs", "install", "--local", "--skip-smudge", "--skip-repo"])?;
+    let o = git.run(vault, args!["lfs", "install", "--local", "--skip-smudge"])?;
     if o.ok || configured(git, vault) {
         Ok(())
     } else {

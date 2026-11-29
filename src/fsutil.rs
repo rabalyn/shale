@@ -481,14 +481,14 @@ fn renameat2_noreplace(_: &Path, _: &Path) -> Option<io::Result<()>> {
 /// volume and file index. Two paths with the same identity are the same thing; a folder that was
 /// replaced by a copy has another one. None when the system cannot say (SEC-029).
 #[cfg(unix)]
-pub fn file_identity(path: &Path) -> Option<String> {
+pub fn entry_identity(path: &Path) -> Option<String> {
     use std::os::unix::fs::MetadataExt;
     let m = fs::metadata(path).ok()?;
     Some(format!("unix:{}:{}", m.dev(), m.ino()))
 }
 
 #[cfg(windows)]
-pub fn file_identity(path: &Path) -> Option<String> {
+pub fn entry_identity(path: &Path) -> Option<String> {
     use std::os::windows::fs::OpenOptionsExt;
     use std::os::windows::io::AsRawHandle;
     use windows_sys::Win32::Storage::FileSystem::{GetFileInformationByHandle, BY_HANDLE_FILE_INFORMATION, FILE_FLAG_BACKUP_SEMANTICS};
@@ -503,7 +503,7 @@ pub fn file_identity(path: &Path) -> Option<String> {
 }
 
 #[cfg(not(any(unix, windows)))]
-pub fn file_identity(_path: &Path) -> Option<String> {
+pub fn entry_identity(_path: &Path) -> Option<String> {
     None
 }
 

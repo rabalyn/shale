@@ -25,10 +25,10 @@ pub fn git_dir(vault: &Path) -> Option<PathBuf> {
     dir.is_dir().then_some(dir)
 }
 
-/// What names this very `.git` (not only its path): see [`crate::fsutil::file_identity`]. None
+/// What names this very `.git` (not only its path): see [`crate::fsutil::entry_identity`]. None
 /// counts as not known.
 fn identity_of(path: &Path) -> Option<String> {
-    crate::fsutil::file_identity(path)
+    crate::fsutil::entry_identity(path)
 }
 
 /// The answer a person gave, as it is stored.
