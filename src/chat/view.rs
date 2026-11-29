@@ -1,7 +1,7 @@
 //! The chat view: the room list with its filter on the left, and on the right the chosen room's
 //! header, its timeline (older items load when the top is reached) and a thread beside it
 //! (CHAT-106, CHAT-108, CHAT-109, CHAT-160, CHAT-162).
-//! Read-only: there is no composer. Nothing waits: a timeline that has not arrived shows a
+//! Nothing waits: a timeline that has not arrived shows a
 //! spinner, and everything a click asks for is sent to the source after the frame.
 
 use super::archive::search;
@@ -288,8 +288,17 @@ fn room_view(ui: &mut Ui, st: &mut ChatState, entries: &[ChatAccountEntry], chat
             None => {}
         }
     }
+    // the input box is a panel under the timeline (CHAT-502): drawn first, the timeline takes what is left
+    if super::composer::ui::show(ui, st, chat, &mut out.rects) {
+        st.send_message(chat);
+    }
+    // (a panel at the bottom only moves the cursor's edge: the timeline gets what is above it, and must not reach under the box)
+    let mut above = ui.available_rect_before_wrap();
+    above.max.y = ui.cursor().max.y.min(above.max.y);
     if let Some(a) = find(&st.accounts, &chat.account) {
-        if timeline(ui, a, &id, &st.media, &mut st.view, &mut out, Sel { ids: &selected, start: start.as_deref(), in_thread: false, links: &st.archive.links }) {
+        let top_reached =
+            ui.scope_builder(egui::UiBuilder::new().max_rect(above), |ui| timeline(ui, a, &id, &st.media, &mut st.view, &mut out, Sel { ids: &selected, start: start.as_deref(), in_thread: false, links: &st.archive.links })).inner;
+        if top_reached {
             want_pages.push(id.clone());
         }
     }

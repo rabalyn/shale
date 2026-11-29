@@ -153,7 +153,27 @@ pub(crate) fn read_tag(s: &str) -> Option<(Tag, usize)> {
 /// paragraphs, line breaks, list items, links (mentions and hashtags as `[@user](address)`,
 /// shortened web addresses as the full address), entities decoded, other tags dropped.
 pub fn html_to_markdown(html: &str) -> String {
+    convert(html, false)
+}
+
+/// [`html_to_markdown`] for the HTML of a chat message (CHAT-506, the subset of the Matrix spec): the same, and also
+/// headings (a bold line), block quotes (lines that start with `> `), numbered and nested lists (indented) and
+/// rules. The posts of the feeds and the notes of the chat archive keep the plain version.
+pub fn html_to_markdown_blocks(html: &str) -> String {
+    convert(html, true)
+}
+
+/// A line that has only a list marker so far (`- `, `12. `), indented or not.
+fn ends_with_marker(out: &str) -> bool {
+    let line = out.rsplit('\n').next().unwrap_or("").trim_start();
+    line == "- " || line.strip_suffix(". ").is_some_and(|n| !n.is_empty() && n.chars().all(|c| c.is_ascii_digit()))
+}
+
+fn convert(html: &str, blocks: bool) -> String {
     let mut out = String::new();
+    // `blocks` only: the open lists (None: bulleted, Some(n): the number of the next item) and where each block quote starts
+    let mut lists: Vec<Option<u64>> = Vec::new();
+    let mut quotes: Vec<usize> = Vec::new();
     // open links: (where their text starts in `out`, address, class, saw an invisible/ellipsis span)
     let mut links: Vec<(usize, String, String, bool)> = Vec::new();
     // open <span> elements inside a link: whether each hides or shortens text
@@ -176,6 +196,55 @@ pub fn html_to_markdown(html: &str) -> String {
         };
         rest = &rest[1 + used..];
         match (tag.name.as_str(), tag.closing) {
+            ("h1" | "h2" | "h3" | "h4" | "h5" | "h6", closing) if blocks && pre.is_none() => {
+                if !closing {
+                    if !out.is_empty() && !out.ends_with("\n\n") {
+                        out.push_str(if out.ends_with('\n') { "\n" } else { "\n\n" });
+                    }
+                    out.push_str("**");
+                } else {
+                    out.push_str("**\n\n");
+                }
+            }
+            ("blockquote", false) if blocks => {
+                if !out.is_empty() && !out.ends_with("\n\n") {
+                    out.push_str(if out.ends_with('\n') { "\n" } else { "\n\n" });
+                }
+                quotes.push(out.len());
+            }
+            ("blockquote", true) if blocks => {
+                if let Some(start) = quotes.pop() {
+                    let inner = out.split_off(start);
+                    let quoted: Vec<String> = inner.trim().lines().map(|l| if l.is_empty() { ">".to_string() } else { format!("> {l}") }).collect();
+                    out.push_str(&quoted.join("\n"));
+                    out.push_str("\n\n");
+                }
+            }
+            ("ul", false) if blocks => lists.push(None),
+            ("ol", false) if blocks => lists.push(Some(tag.attr("start").and_then(|n| n.trim().parse().ok()).unwrap_or(1))),
+            ("ul" | "ol" | "li", true) if blocks => {
+                if tag.name != "li" {
+                    lists.pop();
+                }
+                if !out.ends_with('\n') {
+                    out.push('\n');
+                }
+            }
+            ("li", false) if blocks => {
+                if !out.is_empty() && !out.ends_with('\n') {
+                    out.push('\n');
+                }
+                out.push_str(&"  ".repeat(lists.len().saturating_sub(1)));
+                match lists.last_mut() {
+                    Some(Some(n)) => {
+                        out.push_str(&format!("{n}. "));
+                        *n += 1;
+                    }
+                    _ => out.push_str("- "),
+                }
+            }
+            ("p", false) if blocks && ends_with_marker(&out) => {}
+            ("hr", _) if blocks => out.push_str("\n\n---\n\n"),
             ("pre", false) if pre.is_none() => pre = Some(out.len()),
             ("pre", true) => {
                 if let Some(start) = pre.take() {
@@ -399,6 +468,24 @@ pub fn plain_text(md: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    // spec: CHAT-506
+    #[test]
+    fn chat_506_the_html_of_a_chat_message_keeps_its_headings_quotes_numbers_nesting_and_rules() {
+        let md = html_to_markdown_blocks;
+        assert_eq!(md("<h1>Title</h1><p>text</p>"), "**Title**\n\ntext");
+        assert_eq!(md("<p>before</p><h3>Sub</h3>"), "before\n\n**Sub**");
+        assert_eq!(md("<blockquote><p>one<br>two</p></blockquote><p>after</p>"), "> one\n> two\n\nafter");
+        assert_eq!(md("<blockquote><p>a</p><blockquote><p>b</p></blockquote></blockquote>"), "> a\n>\n> > b");
+        assert_eq!(md("<ol><li>x</li><li>y</li></ol>"), "1. x\n2. y");
+        assert_eq!(md("<ol start=\"7\"><li>x</li><li>y</li></ol>"), "7. x\n8. y");
+        assert_eq!(md("<ul><li>a<ul><li>b<ol><li>c</li></ol></li></ul></li><li>d</li></ul>"), "- a\n  - b\n    1. c\n- d");
+        assert_eq!(md("<ul><li><p>loose</p></li><li><p>items</p></li></ul>"), "- loose\n\n- items");
+        assert_eq!(md("<p>a</p><hr><p>b</p>"), "a\n\n---\n\nb");
+        assert_eq!(md("<pre><code class=\"language-rust\">fn x() {}\n</code></pre>"), "```\nfn x() {}\n```");
+        // the plain version, for posts and the archive, is unchanged
+        assert_eq!(html_to_markdown("<h1>Title</h1><blockquote>q</blockquote><ol><li>x</li></ol><hr>"), "Titleq\n- x");
+    }
 
     #[test]
     fn entities() {

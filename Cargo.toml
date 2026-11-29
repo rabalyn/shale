@@ -61,6 +61,9 @@ biblatex = "0.12"
 hayagriva = { version = "0.10", default-features = false, features = ["biblatex"] }
 # the reader of those CSL files (the one of hayagriva; patched below)
 citationberg = "0.7"
+# the CommonMark reader of the chat's input box (CHAT-503, #847): Shale's own walk over its events writes the HTML subset
+# of the Matrix spec, so no markup it does not know can come out; without the `html` writer and the command-line parser
+pulldown-cmark = { version = "0.13", default-features = false }
 # the length of a post in graphemes, as Bluesky counts it (SOC-052)
 unicode-segmentation = "1"
 # the Typst engine (ADR-0053, #705): the feature `typst`, on by default

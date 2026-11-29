@@ -318,6 +318,84 @@ pub struct ArchiveSettings {
     pub purge_status: Option<String>,
 }
 
+/// What Settings → Matrix → Sending edits (CHAT-512): the keys of the settings file, as the dialog shows them.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct SendingSettings {
+    /// `ctrl_enter` or `enter` (CHAT-508)
+    pub send_key: String,
+    /// 0 to 30 seconds (CHAT-509)
+    pub undo_seconds: u32,
+    /// `off`, `private` or `public` (CHAT-517)
+    pub read_receipts: String,
+    /// CHAT-518
+    pub typing_notices: bool,
+    /// CHAT-516
+    pub exclude_insecure_devices: bool,
+    /// CHAT-507
+    pub preview: bool,
+}
+
+/// The value of `chat_read_receipts` as a word the setting knows; anything else is `off`, the default.
+pub fn receipts_value(value: &str) -> &'static str {
+    RECEIPTS.iter().map(|r| r.0).find(|v| *v == value).unwrap_or("off")
+}
+
+/// The choices of `chat_read_receipts`: the value and its words.
+const RECEIPTS: [(&str, &str); 3] = [("off", "Off: nobody sees that I read"), ("private", "Private: only my own devices know"), ("public", "Public: the room sees that I read")];
+
+/// The words of each sending setting: the label and its one line (CHAT-512). The dialog and the user guide say the same.
+pub const SENDING_WORDS: [(&str, &str, &str); 6] = [
+    ("chat_send_key", "Send a message with", "Ctrl+Enter (Cmd+Enter on macOS) sends and Enter adds a line, or Enter sends and Shift+Enter adds a line. Enter never sends while an input method is composing."),
+    ("chat_send_undo_seconds", "Undo window (seconds)", "A sent message waits this long on this computer so that Undo takes it back; 0 sends at once."),
+    ("chat_read_receipts", "Read receipts", "Whether other people see that you read a room. Off by default."),
+    ("chat_typing_notices", "Tell the room while I type", "Off by default: nothing is sent while you type."),
+    ("chat_exclude_insecure_devices", "Exclude insecure devices when sending", "Encrypted messages go only to devices that their owner has signed. Off by default, as in Element X."),
+    ("chat_preview", "Show a preview below the box", "The box shows the message as other clients will show it; you can switch it off in the box."),
+];
+
+/// Settings → Matrix → Sending (CHAT-512): the keys that decide how and to whom a message goes. Sending is not built for a
+/// real account yet (part 2a-1), so the key and the preview apply to the box of the made-up account, and the others
+/// take effect with the guards of sending; the section says so.
+pub fn sending_section(ui: &mut Ui, s: &mut SendingSettings, rects: &mut Vec<(String, Rect)>) {
+    ui.label(RichText::new("Sending").strong());
+    theme::hint(ui, "Sending messages is not available for real accounts in this build yet. The send key and the preview already work in the box of the demo account; the other settings apply once sending is.");
+    let words = |key: &str| SENDING_WORDS.iter().find(|w| w.0 == key).copied().expect("every key has its words");
+    let row = |ui: &mut Ui, key: &str, rects: &mut Vec<(String, Rect)>, widget: &mut dyn FnMut(&mut Ui) -> egui::Response| {
+        let (_, label, line) = words(key);
+        ui.horizontal(|ui| {
+            ui.label(label);
+            let r = widget(ui);
+            rects.push((key.to_string(), r.rect));
+        });
+        theme::hint(ui, line);
+    };
+    row(ui, "chat_send_key", rects, &mut |ui| {
+        let shown = if super::composer::SendKey::parse(&s.send_key) == super::composer::SendKey::Enter { "Enter" } else { "Ctrl+Enter" };
+        egui::ComboBox::from_id_salt("chat-send-key")
+            .selected_text(shown)
+            .show_ui(ui, |ui| {
+                ui.selectable_value(&mut s.send_key, "ctrl_enter".to_string(), "Ctrl+Enter");
+                ui.selectable_value(&mut s.send_key, "enter".to_string(), "Enter");
+            })
+            .response
+    });
+    row(ui, "chat_send_undo_seconds", rects, &mut |ui| ui.add(egui::DragValue::new(&mut s.undo_seconds).range(0..=30).suffix(" s")));
+    row(ui, "chat_read_receipts", rects, &mut |ui| {
+        let shown = RECEIPTS.iter().find(|r| r.0 == receipts_value(&s.read_receipts)).map_or("", |r| r.1);
+        egui::ComboBox::from_id_salt("chat-read-receipts")
+            .selected_text(shown)
+            .show_ui(ui, |ui| {
+                for (value, words) in RECEIPTS {
+                    ui.selectable_value(&mut s.read_receipts, value.to_string(), words);
+                }
+            })
+            .response
+    });
+    row(ui, "chat_typing_notices", rects, &mut |ui| ui.checkbox(&mut s.typing_notices, ""));
+    row(ui, "chat_exclude_insecure_devices", rects, &mut |ui| ui.checkbox(&mut s.exclude_insecure_devices, ""));
+    row(ui, "chat_preview", rects, &mut |ui| ui.checkbox(&mut s.preview, ""));
+}
+
 /// Do what a click asked for. True when the list of accounts (the settings) changed. Commands go to the client
 /// through `st`; the list changes when the client has answered (`apply_change`).
 pub fn apply(entries: &mut Vec<ChatAccountEntry>, st: &mut ChatState, action: Action) -> bool {
@@ -411,6 +489,56 @@ mod tests {
 
     fn real(n: &str) -> ChatAccountEntry {
         AccountRow { id: format!("id-{n}"), user_id: format!("@{n}:x.org"), device_id: "D".into(), homeserver: "https://x.org".into(), oauth: true }.entry()
+    }
+
+    // spec: CHAT-512
+    #[test]
+    fn chat_512_the_sending_settings_have_their_defaults_and_words() {
+        let cfg = crate::config::Config::default();
+        let mut s = SendingSettings {
+            send_key: cfg.chat_send_key.clone(),
+            undo_seconds: cfg.chat_send_undo_seconds,
+            read_receipts: cfg.chat_read_receipts.clone(),
+            typing_notices: cfg.chat_typing_notices,
+            exclude_insecure_devices: cfg.chat_exclude_insecure_devices,
+            preview: cfg.chat_preview,
+        };
+        // the defaults: what decides who learns what (receipts, typing, devices) is off; the key is Ctrl+Enter, the undo window 5 s
+        assert_eq!((s.send_key.as_str(), s.undo_seconds, s.read_receipts.as_str(), s.typing_notices, s.exclude_insecure_devices, s.preview), ("ctrl_enter", 5, "off", false, false, true));
+        assert_eq!((receipts_value("public"), receipts_value("private"), receipts_value("off"), receipts_value("all"), receipts_value("")), ("public", "private", "off", "off", "off"));
+        // every key has one line of words, and the keys are the six of the settings file, each with its description there
+        let keys: Vec<&str> = SENDING_WORDS.iter().map(|w| w.0).collect();
+        assert_eq!(keys, ["chat_send_key", "chat_send_undo_seconds", "chat_read_receipts", "chat_typing_notices", "chat_exclude_insecure_devices", "chat_preview"]);
+        let described = crate::config::text::described_keys();
+        for (key, label, line) in SENDING_WORDS {
+            assert!(described.contains(&key), "{key} is described in the settings file");
+            assert!(!label.is_empty() && !line.is_empty() && !line.contains('\n'), "{key}: one line");
+        }
+        // drawn: each label and its line, and a control for each key
+        let ctx = egui::Context::default();
+        crate::theme::install_fonts(&ctx);
+        let mut rects = vec![];
+        let raw = egui::RawInput { screen_rect: Some(Rect::from_min_size(egui::Pos2::ZERO, egui::Vec2::new(900.0, 900.0))), ..Default::default() };
+        let mut out = ctx.run_ui(raw, |ui| {
+            egui::CentralPanel::default().show(ui, |ui| sending_section(ui, &mut s, &mut rects));
+        });
+        out.textures_delta.clear();
+        let mut drawn = vec![];
+        fn collect(shape: &egui::Shape, out: &mut Vec<String>) {
+            match shape {
+                egui::Shape::Text(t) => out.push(t.galley.text().to_string()),
+                egui::Shape::Vec(v) => v.iter().for_each(|s| collect(s, out)),
+                _ => {}
+            }
+        }
+        out.shapes.iter().for_each(|sh| collect(&sh.shape, &mut drawn));
+        for (key, label, line) in SENDING_WORDS {
+            assert!(drawn.iter().any(|t| t == label), "{label} is drawn: {drawn:?}");
+            assert!(drawn.iter().any(|t| t == line), "{line} is drawn");
+            assert!(rects.iter().any(|r| r.0 == key), "a control for {key}");
+        }
+        assert!(drawn.iter().any(|t| t == "Ctrl+Enter") && drawn.iter().any(|t| t.starts_with("Off")), "the choices shown are the current ones: {drawn:?}");
+        assert!(drawn.iter().any(|t| t.contains("not available for real accounts")), "it says what works yet");
     }
 
     // spec: CHAT-104

@@ -83,6 +83,8 @@ impl ShaleApp {
         }
         self.chat.sync_accounts(&self.cfg.chat_accounts);
         self.chat.window_focused = ctx.input(|i| i.focused);
+        // what the settings say of the input box (CHAT-508, CHAT-507)
+        self.chat.composer.settings = crate::chat::composer::Settings { send_key: crate::chat::composer::SendKey::parse(&self.cfg.chat_send_key), preview: self.cfg.chat_preview };
         if self.chat.poll() {
             ctx.request_repaint();
         }

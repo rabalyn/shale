@@ -116,6 +116,32 @@ file" first. Decrypted files stay in memory (a bounded cache; nothing decrypted 
 
 Try it without an account: `shale --screenshot out.png --view chat` shows made-up rooms.
 
+# Writing messages
+
+Sending is being built (#847). In this version **only the demo account** has a working input box; the box of a real
+account is greyed out and says "Sending is not enabled in this build.", and nothing you type there is kept or sent.
+Try it with the demo account (**Settings → Matrix → Advanced → Add demo account**).
+
+- The **input box** is under the room's timeline. It grows to six lines and then scrolls. What you type stays in
+  the box of its room while Shale runs (switching rooms keeps each draft) and is **never written to disk**. A message that
+  is empty or only white space is never sent.
+- You write **Markdown**: `**bold**`, `*italic*`, `` `code` ``, fenced code blocks, quotes (`>`), lists, links, `~~struck~~`
+  and tables with pipes. It goes out as the HTML subset that every Matrix client shows, and the plain text of the message is
+  your Markdown as typed. Raw HTML you type is sent as text. A link is a link only with `https`, `http`, `mailto`, `ftp` or
+  `magnet`; any other kind (`javascript:`, `file:`, `shale:`) is sent as its text.
+- What only Shale knows is **not passed on as if it rendered**: a callout (`> [!note] Title`) becomes a quote with its
+  title in bold, `[[a note]]` is its name (or its alias), never its path or content, an embed `![[note]]` is just the
+  name (the note or picture is not sent), `%%comments%%` are dropped, and `$math$`, `==highlights==` and `#tags` stay the
+  text you typed.
+- **Preview** (a toggle below the box, on by default): shows what other clients will show, as it will be sent, with
+  every keystroke; a text over 20,000 characters says "Preview off for long text". Switch the default off with
+  **Settings → Matrix → Sending → Show a preview below the box**.
+- **Ctrl+Enter** (Cmd+Enter on macOS) sends and **Enter** adds a line; the hint under the box says which. Choose
+  **Enter** to send and Shift+Enter for a new line in **Settings → Matrix → Sending**. Enter never sends while an
+  input method (for Japanese, Chinese, Korean) has its candidate list open. The **Send** button works with either setting.
+- Not built yet in this part: the undo window, the unencrypted-room warning, read receipts and typing notices (the settings
+  for them are there and take effect with sending), emoji, the formatting bar and files as attachments.
+
 # Saving chats into the vault
 
 ![[chat-archive.png]]

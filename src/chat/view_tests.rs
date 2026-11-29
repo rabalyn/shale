@@ -1244,3 +1244,185 @@ fn chat_300_settings_say_what_the_state_means_the_backup_and_the_devices_and_off
     w.frame(vec![]);
     assert!(w.has("Enter the recovery key to read them") && w.rects.iter().all(|r| !r.0.starts_with("verify:")) && w.rects.iter().any(|r| r.0.starts_with("recovery:")));
 }
+
+/// A tap of a key: pressed in one frame and released in the next (a key that is still down counts as repeating).
+fn tap(h: &mut H, key: egui::Key, modifiers: Modifiers) {
+    for pressed in [true, false] {
+        h.frame(vec![Event::Key { key, physical_key: Some(key), pressed, repeat: false, modifiers }]);
+    }
+}
+
+/// What a real Ctrl+Enter is on Linux and Windows: ctrl and command (on macOS cmd and command).
+fn ctrl() -> Modifiers {
+    Modifiers { ctrl: true, command: true, ..Modifiers::NONE }
+}
+
+/// The bodies of the messages that the made-up source echoed into the made-up room.
+fn echoed(h: &H) -> Vec<String> {
+    let id = &h.entries[0].id;
+    h.st.timeline(id, &TimelineId::room(DEV)).unwrap().events().filter(|e| e.event_id.starts_with("$sent-")).filter_map(|e| if let Content::Message(m) = &e.content { Some(m.body.clone()) } else { None }).collect()
+}
+
+/// The room of the made-up account with its box focused.
+fn demo_box(tag: &str) -> H {
+    let mut h = H::demo(tag, Some(DEV));
+    h.settle("the last message", |h| h.has("Merged. The release candidate is on its way.") && h.rect("composer").is_some());
+    // (the panel under the timeline finds its height in a few frames: a click must not miss the field while it moves)
+    let last = std::cell::Cell::new(None);
+    h.settle("the box stands still", |h| {
+        let now = h.rect("composer");
+        let still = now.is_some() && last.get() == now;
+        last.set(now);
+        still
+    });
+    h.click("composer");
+    let id = egui::Id::unique(("chat-composer-field", &h.chat.as_ref().unwrap().account, &h.chat.as_ref().unwrap().room));
+    assert!(h.ctx.memory(|m| m.has_focus(id)), "a click on the field gives it the focus: {:?} {:?}", h.rect("composer"), h.ctx.memory(|m| m.focused()));
+    h
+}
+
+// spec: CHAT-502
+#[test]
+fn chat_502_a_room_has_a_box_under_its_timeline_and_a_blank_message_is_not_sent() {
+    let mut h = demo_box("chat-502");
+    let chat = h.chat.clone().unwrap();
+    // under the timeline: every item that is drawn ends above it
+    let field = h.rect("composer").unwrap();
+    let items: Vec<Rect> = h.st.rects.iter().filter(|r| r.0.starts_with("item:")).map(|r| r.1).collect();
+    assert!(!items.is_empty() && items.iter().all(|r| r.max.y <= field.min.y + 1.0), "the timeline is above the box: {items:?} {field:?}");
+    assert!(h.rect("composer-send").is_some() && h.rect("composer-preview-toggle").is_some() && h.rect("composer-off").is_none());
+    // nothing typed: Send does nothing, and neither does the key
+    h.click("composer-send");
+    h.click("composer");
+    tap(&mut h, egui::Key::Enter, ctrl());
+    h.frame(vec![]);
+    assert!(echoed(&h).is_empty());
+    // only white space: the key is taken and nothing is sent, the text stays
+    h.frame(vec![Event::Text("   ".into())]);
+    tap(&mut h, egui::Key::Enter, ctrl());
+    h.frame(vec![]);
+    assert!(echoed(&h).is_empty() && h.st.composer.text(&chat) == "   ", "{:?}", h.st.composer.text(&chat));
+    h.click("composer-send");
+    assert!(echoed(&h).is_empty(), "a blank message is never sent");
+    // a message: Send sends it, the made-up source echoes it into the timeline, the box is empty again
+    h.st.composer.draft(&chat).text.clear();
+    h.click("composer");
+    h.frame(vec![Event::Text("hello **there**".into())]);
+    h.frame(vec![]);
+    h.frame(vec![]);
+    h.click("composer-send");
+    h.settle("the echo", |h| !echoed(h).is_empty());
+    assert_eq!(echoed(&h), ["hello **there**"]);
+    assert_eq!(h.st.composer.text(&chat), "");
+    h.settle("the echo is drawn", |h| h.has("hello there"));
+    // the draft is kept per room while the app runs: another room has its own
+    let other = ChatRef { account: chat.account.clone(), room: "!design:demo.test".into() };
+    h.click("composer");
+    h.frame(vec![Event::Text("half a thought".into())]);
+    assert_eq!((h.st.composer.text(&chat), h.st.composer.text(&other)), ("half a thought", ""));
+    h.chat = Some(other.clone());
+    h.frame(vec![]);
+    h.frame(vec![]);
+    assert_eq!(h.st.composer.text(&other), "");
+    h.chat = Some(chat.clone());
+    h.frame(vec![]);
+    assert_eq!(h.st.composer.text(&chat), "half a thought", "the draft is still there");
+}
+
+// spec: CHAT-502, CHAT-501
+#[test]
+fn chat_502_a_real_account_has_the_box_off_with_its_reason_and_sends_nothing() {
+    let (mut h, script) = H::scripted("chat-502-real");
+    script.push(ChatUpdate::Rooms(vec![RoomDiff::Upsert(super::rooms::room("!a", "A", RoomKind::Room, 0))]));
+    h.frame(vec![]);
+    h.frame(vec![]);
+    assert!(h.has(super::composer::NOT_ENABLED), "the reason is in words: {:?}", h.text);
+    assert!(h.rect("composer-off").is_some() && h.rect("composer").is_none() && h.rect("composer-send").is_none());
+    // even if something tried: the second gate keeps the text and sends no command
+    let chat = h.chat.clone().unwrap();
+    h.st.composer.draft(&chat).text = "secret".into();
+    assert!(!h.st.send_message(&chat));
+    assert_eq!(h.st.composer.text(&chat), "secret");
+    assert!(h.st.messages.iter().any(|m| m == super::composer::NOT_ENABLED));
+    assert!(script.commands().iter().all(|c| !matches!(c, ChatCommand::Send { .. })), "{:?}", script.commands());
+}
+
+// spec: CHAT-507, CHAT-506
+#[test]
+fn chat_507_preview_toggles_and_follows_the_text() {
+    let mut h = demo_box("chat-507");
+    // on by default, and empty while nothing is typed
+    assert!(h.rect("composer-preview").is_none());
+    h.frame(vec![Event::Text("**bold** [x](javascript:alert(1)) ![[Private/Secret]]".into())]);
+    h.frame(vec![]);
+    // what other clients will show: the link as text, the embed as its name
+    assert!(h.has("bold x Secret") && h.rect("composer-preview").is_some(), "{:?}", h.text);
+    // it follows each keystroke
+    h.frame(vec![Event::Text(" and more".into())]);
+    h.frame(vec![]);
+    assert!(h.has("bold x Secret and more"), "{:?}", h.text);
+    // the toggle below the field switches it off and on again
+    h.click("composer-preview-toggle");
+    assert!(h.rect("composer-preview").is_none() && !h.has_part("bold x Secret"), "{:?}", h.text);
+    h.click("composer-preview-toggle");
+    assert!(h.has("bold x Secret and more"));
+    // a table is drawn as a grid by the same drawing as a received one (CHAT-506)
+    let chat = h.chat.clone().unwrap();
+    h.st.composer.draft(&chat).text = "| a | b |\n|---|---|\n| 1 | 2 |".into();
+    h.frame(vec![]);
+    h.frame(vec![]);
+    assert!(h.has("a") && h.has("b") && h.has("1") && h.has("2"), "{:?}", h.text);
+    // a long text is not converted on every key
+    h.st.composer.draft(&chat).text = "x".repeat(super::composer::preview::LONG + 1);
+    h.frame(vec![]);
+    assert!(h.has("Preview off for long text"), "{:?}", h.text);
+    // the setting decides where a box starts: off
+    let mut h = H::demo("chat-507-off", Some(DEV));
+    h.st.composer.settings.preview = false;
+    h.settle("the box", |h| h.rect("composer").is_some());
+    let chat = h.chat.clone().unwrap();
+    h.st.composer.draft(&chat).text = "some **text**".into();
+    h.frame(vec![]);
+    h.frame(vec![]);
+    assert!(h.rect("composer-preview").is_none() && !h.has("some text"), "{:?}", h.text);
+    h.click("composer-preview-toggle");
+    assert!(h.has("some text"), "switched on in this box: {:?}", h.text);
+}
+
+// spec: CHAT-508
+#[test]
+fn chat_508_the_hint_names_the_sending_key() {
+    use super::composer::SendKey;
+    let mut h = demo_box("chat-508");
+    let mac = cfg!(target_os = "macos");
+    assert!(h.has(&SendKey::CtrlEnter.hint(mac)), "{:?}", h.text);
+    // Enter adds a line, Ctrl+Enter sends
+    h.frame(vec![Event::Text("first".into())]);
+    tap(&mut h, egui::Key::Enter, Modifiers::NONE);
+    h.frame(vec![Event::Text("second".into())]);
+    h.frame(vec![]);
+    let chat = h.chat.clone().unwrap();
+    assert_eq!(h.st.composer.text(&chat), "first\nsecond");
+    assert!(echoed(&h).is_empty());
+    tap(&mut h, egui::Key::Enter, ctrl());
+    h.settle("the echo", |h| !echoed(h).is_empty());
+    assert_eq!(echoed(&h), ["first\nsecond"]);
+    assert_eq!(h.st.composer.text(&chat), "", "the key that sent did not add a line");
+    // the other setting: Enter sends, Shift+Enter adds a line
+    h.st.composer.settings.send_key = SendKey::Enter;
+    h.frame(vec![]);
+    assert!(h.has(&SendKey::Enter.hint(mac)) && !h.has(&SendKey::CtrlEnter.hint(mac)), "{:?}", h.text);
+    h.frame(vec![Event::Text("one".into())]);
+    tap(&mut h, egui::Key::Enter, Modifiers::SHIFT);
+    h.frame(vec![Event::Text("two".into())]);
+    h.frame(vec![]);
+    assert_eq!(h.st.composer.text(&chat), "one\ntwo");
+    tap(&mut h, egui::Key::Enter, Modifiers::NONE);
+    h.settle("the second echo", |h| echoed(h).len() == 2);
+    assert_eq!(echoed(&h)[1], "one\ntwo");
+    // while an input method composes, Enter does not send
+    h.frame(vec![Event::Text("kana".into())]);
+    h.frame(vec![Event::Ime(egui::ImeEvent::Preedit { text: "k".into(), active_range_chars: None }), key(egui::Key::Enter)]);
+    h.frame(vec![]);
+    assert_eq!(echoed(&h).len(), 2, "the candidate list's Enter is not a send");
+}

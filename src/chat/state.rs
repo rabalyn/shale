@@ -91,6 +91,8 @@ pub struct ChatState {
     pub archive: super::archive::state::ArchiveState,
     /// messages to bring into view once their timeline has them (CHAT-419)
     pub(crate) jumps: Vec<super::jump::Jump>,
+    /// the input boxes: one draft per room, in memory only (CHAT-502)
+    pub composer: super::composer::Composer,
     ctx: Arc<Mutex<Option<egui::Context>>>,
     wake: Waker,
     /// the Matrix client (CHAT-150), started on first use when `real` allows it
@@ -135,6 +137,7 @@ impl ChatState {
             signin: SignInState::default(),
             archive: Default::default(),
             jumps: vec![],
+            composer: Default::default(),
             ctx: cell,
             wake,
             backend: None,
@@ -243,6 +246,7 @@ impl ChatState {
     pub fn sync_accounts(&mut self, entries: &[ChatAccountEntry]) {
         for gone in self.accounts.iter().filter(|a| !entries.iter().any(|e| e.id == a.entry.id)) {
             self.media.forget_account(&gone.entry.id);
+            self.composer.forget_account(&gone.entry.id);
         }
         self.accounts.retain(|a| entries.iter().any(|e| e.id == a.entry.id));
         for e in entries {
@@ -255,6 +259,19 @@ impl ChatState {
             }
         }
         self.accounts.sort_by_key(|a| entries.iter().position(|e| e.id == a.entry.id));
+    }
+
+    /// Send what is typed in the box of a room (CHAT-502, CHAT-501): the window asks for it when the person presses the
+    /// key or Send. True when a message went to the source. Part 2a-1: **only the made-up account** takes it, a real one
+    /// says so and keeps the text in the box. (The first gate is `composer::availability`, which turns the box off.)
+    pub fn send_message(&mut self, chat: &ChatRef) -> bool {
+        let Some(a) = self.accounts.iter().find(|a| a.entry.id == chat.account) else { return false };
+        if !a.entry.demo {
+            self.messages.push(super::composer::NOT_ENABLED.into());
+            return false;
+        }
+        let Some(command) = self.composer.send(chat) else { return false };
+        self.account_mut(&chat.account).map(|a| a.send(command)).is_some()
     }
 
     /// What the made-up account holds: a verified device, or one that is not (the views of the verification).
