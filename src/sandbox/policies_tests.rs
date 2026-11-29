@@ -354,7 +354,7 @@ fn sec_060_a_run_on_the_persons_own_keys_touches_their_home_the_socket_folder_of
     assert!(p.read.contains(&dirs.home) && p.read.contains(&dirs.socket) && reads(&p, "/usr"));
     assert!(!p.network && p.ports.is_empty(), "no network: dirmngr is a process of its own");
     // the pinentry lives in the agent, which tells it the session that `gpg` names: so the session reaches `gpg`
-    for name in ["PATH", "LANG", "DISPLAY", "WAYLAND_DISPLAY", "XAUTHORITY", "GPG_TTY", "XDG_RUNTIME_DIR"] {
+    for name in ["PATH", "LANG", "DISPLAY", "WAYLAND_DISPLAY", "XAUTHORITY", "GPG_TTY"] {
         assert!(keeps(&p, name), "{name}");
     }
     for name in ["HOME", "SSH_AUTH_SOCK", "AWS_SECRET_ACCESS_KEY", "SHALE_TOKEN"] {

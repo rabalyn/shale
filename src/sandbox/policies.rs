@@ -195,8 +195,8 @@ const GNUPG_ENV: [&str; 9] = ["PATH", "LANG", "LANGUAGE", "LC_ALL", "LC_CTYPE", 
 
 /// What a run on the person's own keys also gets: the session that the agent tells its pinentry about (`gpg` sends the
 /// display, the terminal and the session type along with a request; reading a mail in a throw-away home asks nothing,
-/// so it gets none of them), where the runtime folder of the sockets is, and the places Windows keeps GnuPG's home.
-const GNUPG_OWN_ENV: [&str; 8] = ["DISPLAY", "WAYLAND_DISPLAY", "XAUTHORITY", "GPG_TTY", "XDG_SESSION_TYPE", "DBUS_SESSION_BUS_ADDRESS", "XDG_RUNTIME_DIR", "APPDATA"];
+/// so it gets none of them), and the place Windows keeps GnuPG's home.
+const GNUPG_OWN_ENV: [&str; 6] = ["DISPLAY", "WAYLAND_DISPLAY", "XAUTHORITY", "GPG_TTY", "XDG_SESSION_TYPE", "APPDATA"];
 
 /// What a GnuPG run of either kind may touch: the system, GnuPG's install folders, the files it is named (`inputs`, a
 /// signature that Shale wrote in a private folder) and writes in `temp` (its status file, its `TMPDIR`), the home
