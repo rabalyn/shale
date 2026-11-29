@@ -29,7 +29,7 @@ const ALLOWED_FILES: &[(&str, &str)] = &[
     ("src/gitsync/known.rs", "Shale's own list of trusted repositories"),
     ("src/gitsync/purge.rs", "the pending purge, in the history store (outside the vault)"),
     ("src/gitsync/history.rs", "the history store, and the id file, whose path went through `write_path`"),
-    ("src/import/docx.rs", "the month folder of an import, made by the importer's own checks (lane A of SEC-B13 reworks the import writes)"),
+    ("src/import/docx.rs", "OPEN (SEC-B13 lane A owns the file): `create_dir_all(month_abs)` and the temp folder in `prepare` are not checked with `vault::write_path`, so a linked `z_media` is followed there; remove this entry when it is"),
     ("src/import/docx_look.rs", "a private temp folder of the look conversion"),
     ("src/social/clips.rs", "Shale's own cache folder"),
     ("src/social/images.rs", "Shale's own cache folder"),
