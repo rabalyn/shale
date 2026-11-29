@@ -14,8 +14,8 @@ use std::ffi::{OsStr, OsString};
 use std::path::PathBuf;
 use std::process::Command;
 
-pub mod notice;
 pub mod curl;
+pub mod notice;
 pub mod policies;
 
 /// What a confined program may do: where it may read and run programs, where it may write, whether and where it may
