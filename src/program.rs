@@ -7,8 +7,8 @@ use std::ffi::OsStr;
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command};
 
-/// Why a program is started without a [`Policy`] (SEC-060): the start names its reason, and a test lists the
-/// files that still say [`Why::NotYetConfined`].
+/// Why a program is started without a [`Policy`] (SEC-060): the start names its reason, and a test keeps a
+/// program from being started without one (no file may say `NotYetConfined`: every start has a policy or a reason).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Why {
     /// the opener of the system (`xdg-open`, `open`, the file manager): it hands a file or an address to the person's own programs
@@ -24,11 +24,12 @@ pub enum Why {
     /// the benchmark harness (`shale bench`, BUILD-038), developer tooling that runs `git` on its own scratch repositories
     #[cfg(feature = "bench")]
     DevTool,
+    /// the program of the Windows trampoline (`sandbox/windows.rs`), which has lowered its own token before it starts it: the confinement is the trampoline's
+    #[cfg(windows)]
+    InsideTrampoline,
     /// a test's stand-in or probe
     #[cfg(test)]
     TestOnly,
-    /// a program that should get a policy and has none yet; later steps of SEC-B13 convert them
-    NotYetConfined,
 }
 
 /// A command for the external program `program` that runs inside the sandbox of `policy` (SEC-060): the files and
@@ -45,7 +46,7 @@ pub fn confined(program: impl AsRef<OsStr>, policy: &Policy) -> Command {
     cmd.args(&launch.args);
     hide_console(&mut cmd);
     if !sandbox::arm(&mut cmd, policy, launch.wrapped) {
-        sandbox::notice::session().unconfined_start(program.as_ref(), &sandbox::support().describe());
+        sandbox::notice::session().unconfined_start(program.as_ref(), &sandbox::unconfined_reason(policy));
     }
     cmd
 }

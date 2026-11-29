@@ -56,6 +56,8 @@ impl Server {
             std::fs::create_dir_all(d).unwrap();
         }
         let mut git = hermetic(false);
+        // the post-receive hook of the remote folder builds the site into `www`: it runs in git's sandbox (SEC-060), which this test opens for its folder
+        crate::sandbox::policies::allow_writes_for_this_test(&f.root);
         let path = format!("{}:{}", shims.display(), std::env::var("PATH").unwrap_or_default());
         for (k, v) in [("PATH", path), ("HOME", f.root.display().to_string()), ("HUGO_CACHEDIR", f.root.join("hugo-cache").display().to_string()), ("TMPDIR", f.root.join("tmp").display().to_string())] {
             git.env.push((k.into(), v.into()));

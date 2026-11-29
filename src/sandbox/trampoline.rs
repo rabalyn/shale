@@ -1,0 +1,163 @@
+//! The command line of the Windows trampoline (SEC-060, ADR-0055): `shale --confine-exec [--write <folder>]…
+//! [--memory <bytes>] [--cpu <seconds>] -- <program> <arguments…>`. `std::process::Command` cannot start a program
+//! with a token of its own, so [`crate::program::confined`] starts Shale again with these arguments and the
+//! trampoline lowers its own token before it starts the program (`sandbox/windows.rs`). Pure text and paths, so
+//! every system tests the encoding; only Windows uses it outside the tests.
+
+use super::Policy;
+use std::ffi::{OsStr, OsString};
+use std::path::{Path, PathBuf};
+
+/// The first argument of a trampoline start.
+pub const FLAG: &str = "--confine-exec";
+
+/// What the trampoline is told about the policy: the folders it may write in and the limits that a job object keeps.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Spec {
+    pub write: Vec<PathBuf>,
+    /// the memory one process may commit, in bytes
+    pub memory: Option<u64>,
+    /// the CPU seconds all processes of the job may use up
+    pub cpu_secs: Option<u64>,
+}
+
+/// A decoded trampoline start: the program and its arguments.
+#[derive(Debug, PartialEq, Eq)]
+pub struct Invocation {
+    pub spec: Spec,
+    pub program: OsString,
+    pub args: Vec<OsString>,
+}
+
+/// Whether the trampoline may label the write folders `write` low: only a folder below `temp` (not `temp` itself),
+/// by canonical paths, so a `..`, a link out of `temp` or a sibling of it does not pass. The label stays and lets every
+/// process of low integrity write there (a browser's renderer, say), so a folder of the person's (the vault, the
+/// keys, a TeX tree) never gets it. A folder that does not exist yet counts by its nearest existing parent.
+pub fn labels_allowed(write: &[PathBuf], temp: &Path) -> bool {
+    let Ok(temp) = temp.canonicalize() else { return false };
+    let temp = crate::fsutil::plain_path(temp);
+    write.iter().all(|w| resolve(w).is_some_and(|r| r != temp && r.starts_with(&temp)))
+}
+
+/// `path` as the system sees it: canonical, or its nearest existing parent canonical with the rest after it. `None`
+/// for a path whose rest holds a `..` (or a root or empty path with nothing to resolve).
+fn resolve(path: &Path) -> Option<PathBuf> {
+    let (mut rest, mut cur) = (Vec::new(), path.to_path_buf());
+    loop {
+        if let Ok(real) = cur.canonicalize() {
+            let mut out = crate::fsutil::plain_path(real);
+            out.extend(rest.iter().rev());
+            return Some(out);
+        }
+        rest.push(cur.file_name()?.to_owned());
+        cur = cur.parent()?.to_path_buf();
+    }
+}
+
+/// The arguments for `policy` up to and including the `--` (the program follows, then the caller's arguments).
+/// `read` and `network` have no part in it: low integrity confines neither.
+pub fn encode(policy: &Policy) -> Vec<OsString> {
+    let mut args = vec![OsString::from(FLAG)];
+    for w in &policy.write {
+        args.extend([OsString::from("--write"), w.clone().into_os_string()]);
+    }
+    if let Some(n) = policy.budget.address_space {
+        args.extend([OsString::from("--memory"), n.to_string().into()]);
+    }
+    if let Some(n) = policy.budget.cpu_secs {
+        args.extend([OsString::from("--cpu"), n.to_string().into()]);
+    }
+    args.push("--".into());
+    args
+}
+
+/// `None` when `args` (the arguments after the program name) is no trampoline start; else the start, or what is wrong with it.
+pub fn decode(args: &[OsString]) -> Option<Result<Invocation, String>> {
+    if args.first().map(OsString::as_os_str) != Some(OsStr::new(FLAG)) {
+        return None;
+    }
+    Some(parse(&args[1..]))
+}
+
+fn parse(args: &[OsString]) -> Result<Invocation, String> {
+    let mut spec = Spec::default();
+    let mut i = 0;
+    while i < args.len() {
+        let opt = args[i].to_str().unwrap_or("");
+        if opt == "--" {
+            let program = args.get(i + 1).ok_or("no program after --")?;
+            return Ok(Invocation { spec, program: program.clone(), args: args[i + 2..].to_vec() });
+        }
+        let value = args.get(i + 1).ok_or_else(|| format!("{opt} has no value"))?;
+        let number = || value.to_str().and_then(|v| v.parse::<u64>().ok()).ok_or_else(|| format!("{opt} needs a number"));
+        match opt {
+            "--write" => spec.write.push(PathBuf::from(value)),
+            "--memory" => spec.memory = Some(number()?),
+            "--cpu" => spec.cpu_secs = Some(number()?),
+            _ => return Err(format!("unknown option {}", args[i].to_string_lossy())),
+        }
+        i += 2;
+    }
+    Err("no -- before the program".into())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::sandbox::Budget;
+
+    fn os(v: &[&str]) -> Vec<OsString> {
+        v.iter().map(OsString::from).collect()
+    }
+
+    // spec: SEC-060
+    #[test]
+    fn sec_060_the_trampoline_arguments_round_trip_a_policy_a_program_and_awkward_arguments() {
+        let dir = test_dir::TestDir::new("trampoline-args");
+        let (a, b) = (dir.join("with space"), dir.join("quote und ümlaut ö"));
+        let policy = Policy { write: vec![a.clone(), b.clone()], budget: Budget { cpu_secs: Some(20), address_space: Some(1 << 30), file_size: Some(5) }, ..Policy::default() };
+        let mut args = encode(&policy);
+        let awkward = ["plain", "two words", "say \"hi\"", "back\\slash\\", "--write", "--", "", "ünï 日本", "a=b"];
+        args.push("prog name".into());
+        args.extend(awkward.iter().map(OsString::from));
+        let got = decode(&args).expect("a trampoline start").expect("valid");
+        assert_eq!(got.spec, Spec { write: vec![a, b], memory: Some(1 << 30), cpu_secs: Some(20) });
+        assert_eq!(got.program, OsString::from("prog name"));
+        assert_eq!(got.args, os(&awkward), "the caller's arguments come through untouched, also those that look like options");
+    }
+
+    // spec: SEC-060
+    #[test]
+    fn sec_060_only_folders_below_the_temporary_folder_may_get_the_permanent_low_label() {
+        let dir = test_dir::TestDir::new("trampoline-labels");
+        let (temp, sibling) = (dir.join("temp"), dir.join("temp-sibling"));
+        std::fs::create_dir_all(temp.join("work")).unwrap();
+        std::fs::create_dir_all(&sibling).unwrap();
+        let ok = |w: &[PathBuf]| labels_allowed(w, &temp);
+        assert!(ok(&[temp.join("work")]), "a subfolder passes");
+        assert!(ok(&[temp.join("work"), temp.join("not").join("there").join("yet")]), "a folder to be made below temp passes");
+        assert!(ok(&[]), "no write folder, nothing to label");
+        assert!(!ok(std::slice::from_ref(&temp)), "temp itself fails");
+        assert!(!ok(std::slice::from_ref(&sibling)) && !ok(&[temp.join("work"), sibling.clone()]), "a sibling fails, and one bad folder fails all");
+        assert!(!ok(&[temp.join("work").join("..").join("..").join("temp-sibling")]), "a `..` out of temp fails");
+        assert!(!ok(&[temp.join("work").join("..")]) && !ok(&[temp.join("gone").join("..").join("..")]), "`..` is not resolved by text");
+        assert!(!ok(&[PathBuf::from("relative")]) && !ok(&[PathBuf::new()]), "a relative or empty path fails");
+        assert!(!labels_allowed(&[temp.join("work")], &dir.join("no-such-temp")), "a temp that cannot be resolved fails");
+        // a link out of temp (making one needs a right on Windows; the Unix test is enough for the rule)
+        #[cfg(unix)]
+        {
+            std::os::unix::fs::symlink(&sibling, temp.join("link")).unwrap();
+            assert!(!ok(&[temp.join("link")]) && !ok(&[temp.join("link").join("new")]), "a link out of temp fails, also for a folder below it");
+        }
+    }
+
+    // spec: SEC-060
+    #[test]
+    fn sec_060_a_policy_without_folders_or_limits_encodes_to_the_bare_flag_and_a_bad_start_is_an_error() {
+        assert_eq!(encode(&Policy::default()), os(&[FLAG, "--"]));
+        assert!(decode(&os(&["--other"])).is_none() && decode(&[]).is_none(), "any other start is not the trampoline");
+        for bad in [vec![FLAG], vec![FLAG, "--"], vec![FLAG, "--write"], vec![FLAG, "--cpu", "x", "--", "p"], vec![FLAG, "--memory", "-1", "--", "p"], vec![FLAG, "--nope", "1", "--", "p"], vec![FLAG, "--write", "w", "p"]] {
+            assert!(decode(&os(&bad)).expect("a trampoline start").is_err(), "{bad:?}");
+        }
+    }
+}

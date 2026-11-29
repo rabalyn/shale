@@ -1,0 +1,341 @@
+//! The policies of git on the vault's repositories (SEC-060, SEC-B13): the local operations (status, add, commit,
+//! merge, log, gc, history restore, purge, the LFS filters), and the ones that talk to a remote (fetch, push,
+//! ls-remote, clone, LFS download and upload, the push of a published site).
+//!
+//! A repository is data from outside (it arrives through a sync, a clone, a move-in): its `config` can name a filter, a
+//! pager, a diff program or a `!` alias, and git runs them. Under these policies whatever git starts, starts inside
+//! the same sandbox: it reads the system, git's own folders, the person's git configuration, and the repository, and
+//! writes only in the repository, its private temporary folder and `/dev/null`. A local operation has no network. A
+//! remote operation has the network, to the ports of the remote only where Shale can tell which they are.
+//!
+//! The environment is `Inherit` (the person's `GIT_SSH_COMMAND`, `SSH_AUTH_SOCK`, proxies and credential helpers work
+//! through it; a clean list could not provably cover them). What the files and the network keep out is the point here,
+//! not the variables.
+
+use super::{base, Env, Policy};
+use std::ffi::OsString;
+use std::path::{Path, PathBuf};
+
+/// What one run of git is: the program, the folder it works in and the environment it gets.
+pub struct GitRun<'a> {
+    pub program: &'a Path,
+    /// the folder of `git -C`: the vault (or the folder of a publish); written
+    pub dir: &'a Path,
+    /// the folders of `--git-dir=` and `--work-tree=` (the separate history store); written
+    pub git_dirs: &'a [PathBuf],
+    /// the private temporary folder of the run (`TMPDIR`); written
+    pub temp: &'a Path,
+    /// the variable `name` of the environment the run gets
+    pub env: &'a dyn Fn(&str) -> Option<OsString>,
+}
+
+/// Where a remote operation goes.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Remote {
+    /// a repository in a folder of this computer (a path or a `file://` address): its folder is read and written, no network
+    Local(PathBuf),
+    /// ssh, to this port (None: the default, 22, or what the person's `~/.ssh/config` says)
+    Ssh(Option<u16>),
+    /// http, https or git, to this port
+    Web(u16),
+    /// not known: the network is allowed, to any port
+    Unknown,
+}
+
+impl Remote {
+    /// What the address `url` is. A relative folder is taken from `dir`.
+    pub fn of_url(url: &str, dir: &Path) -> Remote {
+        let url = url.trim();
+        let lower = url.to_ascii_lowercase();
+        if let Some(rest) = lower.strip_prefix("file://").map(|_| &url["file://".len()..]) {
+            let path = rest.strip_prefix('/').filter(|p| p.as_bytes().get(1) == Some(&b':')).unwrap_or(rest);
+            return if rest.is_empty() || path.contains('%') { Remote::Unknown } else { Remote::Local(PathBuf::from(path)) };
+        }
+        if crate::gitsync::is_folder_path(url) {
+            return Remote::Local(PathBuf::from(url));
+        }
+        if let Some((scheme, rest)) = url.split_once("://") {
+            let authority = rest.split(['/', '?', '#']).next().unwrap_or("");
+            let host_port = authority.rsplit_once('@').map_or(authority, |(_, h)| h);
+            let port = match host_port.rsplit_once(':') {
+                Some((_, p)) if !p.ends_with(']') => p.parse::<u16>().ok(),
+                _ => None,
+            };
+            return match scheme.to_ascii_lowercase().as_str() {
+                "ssh" | "git+ssh" | "ssh+git" => Remote::Ssh(port),
+                "https" => Remote::Web(port.unwrap_or(443)),
+                "http" => Remote::Web(port.unwrap_or(80)),
+                "git" => Remote::Web(port.unwrap_or(9418)),
+                _ => Remote::Unknown,
+            };
+        }
+        // `user@host:path`: a colon before any slash is the scp form of ssh
+        match (url.find(':'), url.find('/')) {
+            (Some(colon), slash) if colon > 0 && slash.is_none_or(|s| s > colon) => Remote::Ssh(None),
+            _ if !url.is_empty() => Remote::Local(dir.join(url)),
+            _ => Remote::Unknown,
+        }
+    }
+}
+
+/// The folder a program lives in with its libraries and data: for `<root>/bin/git` (or `cmd`) the `<root>` of a
+/// relocatable install (`libexec/git-core`, `share/git-core`), unless that is the top of the file system.
+fn install_roots(program: &Path) -> Vec<PathBuf> {
+    super::install_dirs(program).iter().filter(|d| d.file_name().is_some_and(|n| n == "bin" || n == "cmd")).filter_map(|d| d.parent()).filter(|r| r.components().count() > 2).map(Path::to_path_buf).collect()
+}
+
+fn home(env: &dyn Fn(&str) -> Option<OsString>) -> Option<PathBuf> {
+    ["HOME", "USERPROFILE"].iter().find_map(|n| env(n)).map(PathBuf::from).filter(|h| h.is_absolute())
+}
+
+/// The folder of git's configuration in the person's home: `$XDG_CONFIG_HOME/git`, else `~/.config/git`.
+fn xdg_git(env: &dyn Fn(&str) -> Option<OsString>) -> Option<PathBuf> {
+    let base = env("XDG_CONFIG_HOME").map(PathBuf::from).filter(|p| p.is_absolute()).or_else(|| home(env).map(|h| h.join(".config")))?;
+    Some(base.join("git"))
+}
+
+/// What a config file says that names another file: `path` of an `[include]`/`[includeIf]` (followed to a depth of
+/// four), `excludesFile` and `attributesFile`. `~/` is the home, a relative `path` is relative to the file.
+fn config_paths(file: &Path, home: Option<&Path>, depth: u8, out: &mut Vec<PathBuf>) {
+    let Ok(text) = crate::fsutil::read_to_string(file) else { return };
+    let mut include = false;
+    for line in text.lines() {
+        let line = line.trim();
+        if line.starts_with('[') {
+            include = line.to_ascii_lowercase().starts_with("[include");
+            continue;
+        }
+        let Some((key, value)) = line.split_once('=') else { continue };
+        let key = key.trim().to_ascii_lowercase();
+        let is_include = include && key == "path";
+        if !is_include && key != "excludesfile" && key != "attributesfile" {
+            continue;
+        }
+        let value = value.trim().trim_matches('"');
+        let path = match value.strip_prefix("~/") {
+            Some(rest) => home.map(|h| h.join(rest)),
+            None if Path::new(value).is_absolute() => Some(PathBuf::from(value)),
+            None if is_include => file.parent().map(|d| d.join(value)),
+            None => None,
+        };
+        let Some(path) = path else { continue };
+        if !out.contains(&path) {
+            out.push(path.clone());
+            if is_include && depth < 4 {
+                config_paths(&path, home, depth + 1, out);
+            }
+        }
+    }
+}
+
+/// The files of the person's git configuration and what they include, and the folders of git's own data.
+fn config_reads(run: &GitRun) -> Vec<PathBuf> {
+    let home = home(run.env);
+    let mut files: Vec<PathBuf> = vec![];
+    // `GIT_CONFIG_GLOBAL` replaces the person's file for git itself, but a program git starts (the helper of git-lfs) may not see the variable and read the file
+    files.extend(run.env("GIT_CONFIG_GLOBAL").map(PathBuf::from).filter(|p| p.is_absolute()));
+    files.extend(home.as_ref().map(|h| h.join(".gitconfig")));
+    let system = run.env("GIT_CONFIG_SYSTEM").map(PathBuf::from).filter(|p| p.is_absolute()).unwrap_or_else(|| PathBuf::from("/etc/gitconfig"));
+    files.push(system);
+    let xdg = xdg_git(run.env);
+    if let Some(x) = &xdg {
+        files.push(x.join("config"));
+    }
+    let mut out = files.clone();
+    for f in &files {
+        config_paths(f, home.as_deref(), 0, &mut out);
+    }
+    // the ignore, attributes and credential files of the folder of git in the person's configuration
+    out.extend(xdg);
+    out
+}
+
+impl GitRun<'_> {
+    fn env(&self, name: &str) -> Option<OsString> {
+        (self.env)(name)
+    }
+
+    /// The temporary folder of the run: what `TMPDIR` says (a test's own), else the private one.
+    fn temp_dir(&self) -> PathBuf {
+        self.env("TMPDIR").map(PathBuf::from).filter(|p| p.is_absolute()).unwrap_or_else(|| self.temp.to_path_buf())
+    }
+
+    /// The programs the person's git may start through `PATH` (git-lfs, credential helpers, `git-remote-*`, `ssh`).
+    fn path_dirs(&self) -> Vec<PathBuf> {
+        self.env("PATH").map(|p| std::env::split_paths(&p).filter(|d| d.is_absolute()).collect()).unwrap_or_default()
+    }
+
+    /// The files named by variables that git runs or reads: the askpass helper (Shale itself), `GIT_SSH`, `SSH_ASKPASS`, the
+    /// templates and the exec path of a relocated git, the keys and the `known_hosts` file of `GIT_SSH_COMMAND`.
+    fn variable_files(&self) -> Vec<PathBuf> {
+        let mut out = vec![];
+        for name in ["GIT_ASKPASS", "SSH_ASKPASS", "GIT_SSH", "GIT_EXEC_PATH", "GIT_TEMPLATE_DIR"] {
+            out.extend(self.env(name).map(PathBuf::from).filter(|p| p.is_absolute()));
+        }
+        out
+    }
+}
+
+/// The files that a `GIT_SSH_COMMAND` names: `-i <key>` and `-o UserKnownHostsFile=<file>`, quoted or not.
+fn ssh_command_files(cmd: &str) -> Vec<PathBuf> {
+    let mut out = vec![];
+    let mut words = cmd.split_whitespace().map(|w| w.trim_matches('\'').trim_matches('"'));
+    // the program itself, when the command names it by its path (a wrapper of the person's)
+    if let Some(program) = cmd.split_whitespace().next().map(|w| w.trim_matches('\'').trim_matches('"')).filter(|w| Path::new(w).is_absolute()) {
+        out.push(PathBuf::from(program));
+    }
+    while let Some(w) = words.next() {
+        let value = if w == "-i" || w == "-F" { words.next() } else { w.strip_prefix("UserKnownHostsFile=").or_else(|| w.strip_prefix("IdentityFile=")) };
+        if let Some(v) = value.map(|v| v.trim_matches('\'').trim_matches('"')).filter(|v| Path::new(v).is_absolute()) {
+            out.push(PathBuf::from(v));
+        }
+    }
+    out
+}
+
+/// The local operations: the system, git's install folders (and its `PATH`), the person's git configuration, the
+/// repository (the vault with its `.git`, or the separate store); writes the vault, the store, the private temporary
+/// folder and `/dev/null`; no network.
+pub fn local(run: &GitRun) -> Policy {
+    let mut p = base(run.program);
+    p.read.extend(install_roots(run.program));
+    p.read.extend(run.path_dirs());
+    p.read.extend(config_reads(run));
+    p.read.extend(run.variable_files());
+    p.write.push(run.dir.to_path_buf());
+    p.write.extend(run.git_dirs.iter().cloned());
+    p.write.push(run.temp_dir());
+    p.env = Env::Inherit;
+    p
+}
+
+/// Whether git or ssh can be sent anywhere else than the remote's own port: a proxy, a command that connects, or a
+/// `Port`, `ProxyCommand`, `ProxyJump`, `Include` or `Match` of `~/.ssh/config` (which can set them per host, and
+/// Shale does not work that out).
+fn goes_elsewhere(run: &GitRun) -> bool {
+    const PROXIES: [&str; 8] = ["http_proxy", "https_proxy", "all_proxy", "HTTP_PROXY", "HTTPS_PROXY", "ALL_PROXY", "GIT_PROXY_COMMAND", "GIT_SSH"];
+    if PROXIES.iter().any(|n| run.env(n).is_some_and(|v| !v.is_empty())) {
+        return true;
+    }
+    if let Some(cmd) = run.env("GIT_SSH_COMMAND") {
+        let cmd = cmd.to_string_lossy().to_ascii_lowercase();
+        if cmd.split_whitespace().any(|w| w == "-p" || w == "-j" || w.starts_with("port=") || w.contains("proxy")) {
+            return true;
+        }
+    }
+    // `proxy`, `sshCommand` and `insteadOf` in a config the person has (they can rewrite an address to another host or port)
+    let configs = config_reads(run);
+    let config_says = configs.iter().filter(|f| f.is_file()).any(|f| {
+        let text = crate::fsutil::read_to_string(f).unwrap_or_default().to_ascii_lowercase();
+        ["proxy", "sshcommand", "insteadof"].iter().any(|k| text.contains(k))
+    });
+    config_says || home(run.env).is_some_and(|h| ssh_config_redirects(&h.join(".ssh").join("config")))
+}
+
+/// Does an ssh config file set a port or a proxy, or include or select other settings?
+fn ssh_config_redirects(file: &Path) -> bool {
+    let text = crate::fsutil::read_to_string(file).unwrap_or_default();
+    text.lines().filter_map(|l| l.split_whitespace().next()).any(|w| matches!(w.to_ascii_lowercase().as_str(), "port" | "proxycommand" | "proxyjump" | "include" | "match"))
+}
+
+/// The folder of a remote in a folder of this computer that git may read and write, or why not. The address comes from the
+/// repository's `config` (`remote.<name>.url`), which a hostile repository sets to `/` or to the home: the folder must exist, be a
+/// repository (a bare one with `HEAD` and `objects`, or a work tree with `.git`) after links are resolved, and must neither
+/// contain nor lie inside the vault, the history store, the home, `~/.ssh`, `~/.gnupg` or the folders of Shale's own settings and data.
+fn remote_folder(run: &GitRun, path: &Path) -> Result<PathBuf, String> {
+    let absolute = if path.is_absolute() { path.to_path_buf() } else { run.dir.join(path) };
+    let folder = std::fs::canonicalize(&absolute).map(crate::fsutil::plain_path).map_err(|e| format!("it cannot be opened ({e})"))?;
+    if folder.parent().is_none() {
+        return Err("it is the top of the file system".into());
+    }
+    let real = |p: PathBuf| std::fs::canonicalize(&p).map(crate::fsutil::plain_path).unwrap_or(p);
+    let home = home(run.env).map(real);
+    let own = |base: Option<PathBuf>| base.map(|b| real(b.join("shale")));
+    // what the folder must not hold or be: the places that are the person's, or Shale's
+    let holds: Vec<PathBuf> = [Some(real(run.dir.to_path_buf())), home.clone(), home.as_ref().map(|h| h.join(".ssh")), home.as_ref().map(|h| h.join(".gnupg")), own(crate::userdirs::config_dir()), own(crate::userdirs::data_dir())]
+        .into_iter()
+        .flatten()
+        .chain(run.git_dirs.iter().cloned().map(real))
+        .collect();
+    if let Some(h) = holds.iter().find(|h| h.starts_with(&folder)) {
+        return Err(format!("it is or contains {}", h.display()));
+    }
+    // and what must not hold it: the vault, the history store, and the same places
+    let inside: Vec<&PathBuf> = holds.iter().filter(|h| home.as_ref() != Some(*h)).collect();
+    if let Some(h) = inside.iter().find(|h| folder.starts_with(h)) {
+        return Err(format!("it is inside {}", h.display()));
+    }
+    let bare = folder.join("HEAD").is_file() && folder.join("objects").is_dir();
+    if !bare && !folder.join(".git").exists() {
+        return Err("it is not a repository".into());
+    }
+    Ok(folder)
+}
+
+/// The operations that talk to `remote`: [`local`], and for ssh the person's `~/.ssh` (config, keys, `known_hosts`, which
+/// may be appended to) and the agent's socket; the network to the remote's port (ssh 22, or the port of the address), and
+/// 443 and 80 for the web remotes and the LFS endpoints (an ssh remote's LFS is fetched over https), or to any port
+/// where a proxy or a per-host setting may send it elsewhere ([`goes_elsewhere`]); the person's credential files
+/// (`~/.git-credentials`, the `credentials` file of git's folder), which a helper may read and write. A remote in a
+/// folder of this computer is read and written and has no network.
+pub fn remote(run: &GitRun, remote: &Remote) -> Policy {
+    let mut p = local(run);
+    let ports = |list: &[u16]| if goes_elsewhere(run) { vec![] } else { list.to_vec() };
+    match remote {
+        Remote::Local(path) => {
+            // the address is the repository's own `config`: hostile input, so a folder is granted only when it is a repository that is safe to write
+            match remote_folder(run, path) {
+                Ok(folder) => {
+                    p.read.push(folder.clone());
+                    p.write.push(folder);
+                }
+                Err(why) => tracing::warn!(remote = %path.display(), "the remote folder {} is not a git repository Shale may write to: {why}", path.display()),
+            }
+            return p;
+        }
+        Remote::Ssh(port) => {
+            p.network = true;
+            p.ports = ports(&[port.unwrap_or(22), 443, 80]);
+        }
+        Remote::Web(port) => {
+            p.network = true;
+            p.ports = ports(&[*port, 443, 80]);
+        }
+        Remote::Unknown => p.network = true,
+    }
+    // opt in to unix sockets (SEC-060): ssh talks to the person's ssh-agent, and the credential helpers to Shale's askpass channel, over sockets
+    p.unix_sockets = true;
+    p.ports.sort_unstable();
+    p.ports.dedup();
+    if let Some(home) = home(run.env) {
+        let ssh = home.join(".ssh");
+        p.read.push(ssh.clone());
+        p.write.push(ssh.join("known_hosts"));
+        p.write.push(home.join(".git-credentials"));
+        p.read.push(home.join(".git-credentials"));
+        if cfg!(target_os = "macos") {
+            p.read.push(home.join("Library").join("Keychains"));
+        }
+    }
+    if let Some(x) = xdg_git(run.env) {
+        p.write.push(x.join("credentials"));
+    }
+    if let Some(cmd) = run.env("GIT_SSH_COMMAND") {
+        p.read.extend(ssh_command_files(&cmd.to_string_lossy()));
+    }
+    p
+}
+
+/// A run of git that only asks about itself (`git --version`, `git-lfs version` of a freshly installed copy in `root`):
+/// the system and the program's own folders, nothing written, no network.
+pub fn probe(program: &Path, root: Option<&Path>) -> Policy {
+    let mut p = base(program);
+    p.read.extend(root.map(Path::to_path_buf));
+    p.read.extend(install_roots(program));
+    p.env = Env::Inherit;
+    p
+}
+
+#[cfg(test)]
+#[path = "git_tests.rs"]
+mod tests;
