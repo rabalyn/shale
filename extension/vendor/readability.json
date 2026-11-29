@@ -1,0 +1,14 @@
+{
+  "name": "@mozilla/readability",
+  "version": "0.6.0",
+  "license": "Apache-2.0",
+  "licenseFile": "Readability-LICENSE.md",
+  "source": "https://github.com/mozilla/readability",
+  "commit": "4d5dd0bbe0bfbc44e219dc86865131e79639e30b",
+  "tarball": "https://registry.npmjs.org/@mozilla/readability/-/readability-0.6.0.tgz",
+  "tarballIntegrity": "sha512-juG5VWh4qAivzTAeMzvY9xs9HY5rAcr2E4I7tiSSCokRFi7XIZCAu92ZkSTsIj1OPceCifL3cpfteP3pDT9/QQ==",
+  "file": "Readability.js",
+  "bytes": 89980,
+  "sha256": "34dcab3d0832d0019f02990eed6b6124e029e8c32b9f0c6f2550544ff8dff174",
+  "update": "Download the new tarball of @mozilla/readability from the npm registry, check its integrity against the registry's, copy Readability.js and LICENSE.md from it unchanged, set version, commit, tarball, tarballIntegrity, bytes and sha256 here, read the changelog of the new version, and run tests/ext-env/ext-env.sh test. The file is never edited by hand: the lint of tests/ext-env/lint.mjs and clip::extension_tests check its SHA-256."
+}

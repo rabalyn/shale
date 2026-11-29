@@ -59,8 +59,22 @@ fn build_048_the_two_packages_hold_the_files_of_the_extension_and_only_the_firef
     assert!(text(&r).contains("\nversion ") || text(&r).starts_with("version "), "the script names the manifest version: {}", text(&r));
 
     // the files of extension/ and nothing else, flat, in byte order
-    let mut want: Vec<String> = fs::read_dir(root().join("extension")).unwrap().map(|e| e.unwrap().file_name().to_string_lossy().into_owned()).collect();
+    // (and the files of its one folder, vendor/, which holds the libraries it ships, CLIP-079)
+    fn files_below(dir: &Path, prefix: &str, out: &mut Vec<String>) {
+        for e in fs::read_dir(dir).unwrap() {
+            let e = e.unwrap();
+            let name = format!("{prefix}{}", e.file_name().to_string_lossy());
+            if e.path().is_dir() {
+                files_below(&e.path(), &format!("{name}/"), out);
+            } else {
+                out.push(name);
+            }
+        }
+    }
+    let mut want: Vec<String> = Vec::new();
+    files_below(&root().join("extension"), "", &mut want);
     want.sort();
+    assert!(want.iter().any(|n| n == "vendor/Readability.js"), "{want:?}");
     assert_eq!(names(&chromium), want);
     assert_eq!(names(&firefox), want);
     for n in &want {
@@ -122,7 +136,17 @@ fn build_048_without_a_label_the_version_of_the_manifest_names_the_files_and_a_b
     // a label with a path in it is not a file name
     let r = pack(&base.join("bad-out"), "../x", Some(&src));
     assert!(!r.status.success() && text(&r).contains("characters outside"), "{}", text(&r));
-    // a folder in the extension is refused: the packages are flat
+    // a folder in the extension is refused: the packages are flat, except for vendor/ (CLIP-079), which has files only
+    fs::create_dir_all(src.join("vendor")).unwrap();
+    fs::write(src.join("vendor/lib.js"), "x").unwrap();
+    let r = pack(&base.join("vendor-out"), "l", Some(&src));
+    assert!(r.status.success(), "{}", text(&r));
+    assert!(names(&base.join("vendor-out/shale-web-clipper-l-chromium.zip")).contains(&"vendor/lib.js".to_string()));
+    fs::create_dir_all(src.join("vendor/deeper")).unwrap();
+    fs::write(src.join("vendor/deeper/a.js"), "x").unwrap();
+    let r = pack(&base.join("bad-out"), "l", Some(&src));
+    assert!(!r.status.success() && text(&r).contains("has a folder"), "{}", text(&r));
+    fs::remove_dir_all(src.join("vendor")).unwrap();
     fs::create_dir_all(src.join("sub")).unwrap();
     fs::write(src.join("sub/a.js"), "x").unwrap();
     let r = pack(&base.join("bad-out"), "l", Some(&src));
