@@ -109,7 +109,7 @@ fn scrub_trash(root: &Path, rel: &Path, event_id: &str, files: &mut Vec<String>,
         for copy in variants(&day.path(), rel) {
             let Ok(text) = crate::fsutil::read_to_string(&copy) else { continue };
             if let Some(new) = super::follow::redact_text(&text, event_id) {
-                if let Err(e) = crate::fsutil::write_atomic(&copy, new.as_bytes()) {
+                if let Err(e) = crate::fsutil::write_atomic_in(root, &copy, new.as_bytes()) {
                     failure.get_or_insert(e);
                 }
                 also.push(in_trash(&copy));

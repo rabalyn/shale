@@ -1,0 +1,121 @@
+//! The importers and the sync code write the files of a vault only through the helpers that never
+//! follow a link (SEC-056): `fsutil::write_atomic_in`, `create_new`, `copy_new`, `Vault::abs_checked`,
+//! `vault::write_path`. A raw `fs::write`, `File::create` or `create_dir_all` in these modules is a
+//! write that could leave the vault through a link, unless it is on a list below with its reason.
+
+use std::fs;
+use std::path::{Path, PathBuf};
+
+/// The modules that write vault files from outside data: a folder (below `src/`) or a file.
+const MODULES: &[&str] = &["import", "import.rs", "gitsync", "gitsync.rs", "chat/archive", "media", "social", "clip"];
+
+const CALLS: &[&str] = &["fs::write(", "File::create(", "create_dir_all("];
+
+/// `(file, trimmed text of the line, reason)`: single raw calls that are fine.
+const ALLOWED_LINES: &[(&str, &str, &str)] = &[
+    ("src/gitsync.rs", "let _ = std::fs::create_dir_all(&dir);", "the throw-away folder of the hooks blocker, in the temp folder"),
+    ("src/gitsync.rs", "let _ = std::fs::write(&file, b\"core.hooksPath of every git call of Shale points below this file\\n\");", "the file in that temp folder"),
+    ("src/media/mod.rs", "fs::create_dir_all(p)?;", "the media folder, whose path went through `vault::write_path` just before"),
+    ("src/import/tagwords.rs", "std::fs::create_dir_all(d)?;", "the `.shale` folder; the file itself is written with `write_atomic_in`"),
+];
+
+/// Files whose raw calls all work outside the vault (Shale's own folders, the person's `~/.ssh`,
+/// the history store, a private temp folder) or in a path that went through the vault's checks.
+const ALLOWED_FILES: &[(&str, &str)] = &[
+    ("src/gitsync/wizard/hostkey.rs", "`~/.ssh` of the person, not the vault"),
+    ("src/gitsync/wizard/ssh.rs", "the folder of the generated ssh key, not the vault"),
+    ("src/gitsync/install.rs", "the download of git-lfs into Shale's own data folder"),
+    ("src/gitsync/moveout.rs", "the folder the history store moves to, never the vault"),
+    ("src/gitsync/known.rs", "Shale's own list of trusted repositories"),
+    ("src/gitsync/purge.rs", "the pending purge, in the history store (outside the vault)"),
+    ("src/gitsync/history.rs", "the history store, and the id file, whose path went through `write_path`"),
+    ("src/import/docx.rs", "`prepare` checks the month folder with `vault::write_path` before `create_dir_all`; the temp folder is below it"),
+    ("src/import/docx_look.rs", "a private temp folder of the look conversion"),
+    ("src/social/clips.rs", "Shale's own cache folder"),
+    ("src/social/images.rs", "Shale's own cache folder"),
+    ("src/social/demo.rs", "a demo folder in the temp folder"),
+    ("src/social/post_index.rs", "Shale's own cache folder"),
+    ("src/clip/import.rs", "writes through the vault's own checks (`abs_checked`)"),
+    ("src/clip/manifest.rs", "the browser's native-messaging folder, not the vault"),
+    ("src/clip/spool.rs", "the spool folder in Shale's own data folder"),
+];
+
+fn sources(dir: &Path, out: &mut Vec<PathBuf>) {
+    for e in fs::read_dir(dir).unwrap().flatten() {
+        let p = e.path();
+        if p.is_dir() {
+            sources(&p, out);
+        } else if p.extension().is_some_and(|x| x == "rs") {
+            out.push(p);
+        }
+    }
+}
+
+fn is_test_file(rel: &str) -> bool {
+    let name = rel.rsplit('/').next().unwrap_or(rel);
+    name.ends_with("tests.rs") || name.starts_with("ui_test") || rel.contains("/tests/")
+}
+
+/// The lines of production code: a file ends at its first `#[cfg(test)]` (the test module is
+/// the last item of a file), comment lines are left out.
+fn production_lines(text: &str) -> Vec<(usize, &str)> {
+    let mut out = Vec::new();
+    for (i, line) in text.lines().enumerate() {
+        let t = line.trim_start();
+        if t.starts_with("#[cfg(test)]") || t.starts_with("#![cfg(test)]") {
+            break;
+        }
+        if !t.starts_with("//") {
+            out.push((i + 1, line));
+        }
+    }
+    out
+}
+
+/// `file:line: text` of every raw write call in the modules that is allowed neither by its line nor by its file.
+fn raw_writes(files: &[(String, String)]) -> Vec<String> {
+    let mut bad = Vec::new();
+    for (rel, text) in files {
+        let inside = MODULES.iter().any(|m| rel == &format!("src/{m}") || rel.starts_with(&format!("src/{m}/")));
+        if !inside || is_test_file(rel) || ALLOWED_FILES.iter().any(|(f, _)| f == rel) {
+            continue;
+        }
+        for (n, line) in production_lines(text) {
+            if CALLS.iter().any(|c| line.contains(c)) && !ALLOWED_LINES.iter().any(|(f, l, _)| f == rel && *l == line.trim()) {
+                bad.push(format!("{rel}:{n}: {}", line.trim()));
+            }
+        }
+    }
+    bad
+}
+
+fn read_sources() -> Vec<(String, String)> {
+    let root = PathBuf::from(env!("CARGO_MANIFEST_DIR"));
+    let mut paths = Vec::new();
+    sources(&root.join("src"), &mut paths);
+    paths.sort();
+    paths.iter().map(|p| (p.strip_prefix(&root).unwrap().to_string_lossy().replace('\\', "/"), fs::read_to_string(p).unwrap())).collect()
+}
+
+// spec: SEC-056
+#[test]
+fn sec_056_importers_and_sync_write_vault_files_only_through_the_helpers() {
+    let files = read_sources();
+    assert!(files.iter().filter(|(rel, _)| rel.starts_with("src/gitsync/") || rel.starts_with("src/import/")).count() >= 10, "the modules are found");
+    let bad = raw_writes(&files);
+    assert!(bad.is_empty(), "write a vault file with `fsutil::write_atomic_in`, `create_new` or `copy_new`, or list the call with its reason (SEC-056):\n{}", bad.join("\n"));
+    for (f, _) in ALLOWED_FILES {
+        assert!(files.iter().any(|(rel, _)| rel == f), "{f} is listed but does not exist");
+    }
+}
+
+// spec: SEC-056
+#[test]
+fn sec_056_the_scan_finds_a_raw_write_and_leaves_tests_alone() {
+    let files = [
+        ("src/import/a.rs".to_string(), "fn f() {\n    std::fs::write(p, b)?;\n    // fs::write(in a comment)\n}\n#[cfg(test)]\nmod tests {\n    fn t() { std::fs::write(p, b); }\n}\n".to_string()),
+        ("src/other/b.rs".to_string(), "fn f() { std::fs::write(p, b); }\n".to_string()),
+        ("src/import/c_tests.rs".to_string(), "fn f() { std::fs::write(p, b); }\n".to_string()),
+    ];
+    assert_eq!(raw_writes(&files), ["src/import/a.rs:2: std::fs::write(p, b)?;"]);
+}

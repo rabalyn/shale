@@ -215,6 +215,8 @@ pub fn prepare(c: &Convert, reserved: &mut HashSet<String>) -> Result<Prepared, 
     let month_abs = c.root.join(&month);
     let name = import_folder_name(&stem, |n| reserved.contains(n) || month_abs.join(n).exists());
     let folder = month.join(&name);
+    // a linked `z_media` (or year or month folder) would lead the import out of the vault: it fails, nothing is made (SEC-056)
+    crate::vault::write_path(c.root, &month_abs).map_err(|e| format!("could not make the folder “{}”: {e}", rel_to_string(&month)))?;
     std::fs::create_dir_all(&month_abs).map_err(|e| format!("could not make the folder “{}”: {e}", rel_to_string(&month)))?;
     let temp = loop {
         let t = month_abs.join(format!(".import-docx-{}-{}", std::process::id(), COUNT.fetch_add(1, Ordering::SeqCst)));
