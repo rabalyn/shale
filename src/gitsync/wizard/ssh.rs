@@ -69,7 +69,7 @@ pub fn generate(git: &Git, home: &Path, host: &str, computer: &str) -> Result<Ke
     }
     let path = new_key_path(home, host);
     let comment = format!("Shale on {computer}");
-    let mut c = crate::program::command("ssh-keygen");
+    let mut c = crate::program::unconfined("ssh-keygen", crate::program::Why::UsersOwnTool);
     c.args(["-q", "-t", "ed25519", "-N", "", "-C", &comment, "-f"]).arg(&path).stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::piped());
     // the selected tool set's folders (the managed git brings its own ssh-keygen on Windows)
     if let Some((_, v)) = git.env.iter().find(|(k, _)| k == "PATH") {

@@ -9,7 +9,7 @@
 use super::compile::SEARCH_PATH_SEP;
 use super::engine::Engine;
 use super::proc;
-use crate::sandbox::Policy;
+use crate::sandbox::{Env, Policy};
 use std::ffi::OsString;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
@@ -32,6 +32,34 @@ const MACOS_READ: [&str; 8] = ["/System", "/Library", "/private/etc", "/private/
 
 /// Folders below the home of the user that TeX may read: the fonts of the user (the TeX trees are named by `kpsewhich`).
 const HOME_READ: [&str; 4] = [".fonts", ".local/share/fonts", ".config/fontconfig", ".cache/fontconfig"];
+
+/// The variables of Shale's environment that the programs of a compile get (SEC-060): where things are (`PATH`, the home, the
+/// temporary folder, the TeX trees the person named), the language and the clock; nothing else, so no token or key in the
+/// environment of Shale reaches a document's Lua.
+const KEEP_ENV: [&str; 22] = [
+    "PATH",
+    "HOME",
+    "USER",
+    "LOGNAME",
+    "LANG",
+    "LANGUAGE",
+    "LC_ALL",
+    "LC_CTYPE",
+    "TZ",
+    "TERM",
+    "SOURCE_DATE_EPOCH",
+    "FORCE_SOURCE_DATE",
+    "XDG_CACHE_HOME",
+    "XDG_DATA_HOME",
+    "XDG_CONFIG_HOME",
+    "TEXMFHOME",
+    "TEXMFLOCAL",
+    "TEXMFCONFIG",
+    "SystemRoot",
+    "TEMP",
+    "TMP",
+    "USERPROFILE",
+];
 
 /// Whether the name of a bibliography in a `.bcf` is a file below the folders biber searches: no web address, no
 /// absolute path, no drive, no folder up, nothing that is not a plain character of a file name.
@@ -163,7 +191,7 @@ pub fn setup(engine: &Engine, work: &Path, tex_inputs: &[PathBuf], cancel: Optio
         if let Some(home) = crate::userdirs::home_dir() {
             read.extend(HOME_READ.iter().map(|d| home.join(d)));
         }
-        Policy { read, write: vec![work.to_path_buf(), PathBuf::from("/dev/null")], network: false }
+        Policy { read, write: vec![work.to_path_buf(), PathBuf::from("/dev/null")], env: Env::Clean(KEEP_ENV.iter().map(std::ffi::OsString::from).collect()), ..Policy::default() }
     });
     Ok(Setup { env, policy })
 }

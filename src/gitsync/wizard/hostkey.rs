@@ -114,7 +114,7 @@ fn tool(git: &Git, program: &str) -> Command {
     let path = git.env.iter().rev().find(|(k, _)| k == "PATH").map(|(_, v)| v);
     let file = if cfg!(windows) { format!("{program}.exe") } else { program.to_string() };
     let found = path.and_then(|p| std::env::split_paths(p).map(|d| d.join(&file)).find(|f| f.is_file()));
-    let mut c = crate::program::command(found.as_deref().unwrap_or(Path::new(program)));
+    let mut c = crate::program::unconfined(found.as_deref().unwrap_or(Path::new(program)), crate::program::Why::UsersOwnTool);
     if let Some(p) = path {
         c.env("PATH", p);
     }

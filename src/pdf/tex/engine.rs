@@ -4,6 +4,7 @@
 
 use super::compile::WorkDir;
 use super::proc;
+use crate::sandbox::Policy;
 use serde::{Deserialize, Serialize};
 use std::ffi::{OsStr, OsString};
 use std::path::{Path, PathBuf};
@@ -101,13 +102,26 @@ impl Engine {
     /// The command that runs one of the TeX programs (`lualatex`, `biber`, `kpsewhich`, `tlmgr`):
     /// no shell, and the engine's folder first in `PATH` so that programs find each other.
     pub fn command(&self, program: &str) -> Command {
+        self.start(program, None)
+    }
+
+    /// Like [`Engine::command`], inside the sandbox of `policy` (SEC-037, SEC-060).
+    pub fn confined_command(&self, program: &str, policy: &Policy) -> Command {
+        self.start(program, Some(policy))
+    }
+
+    fn start(&self, program: &str, policy: Option<&Policy>) -> Command {
         #[cfg(test)]
         if let Some((first, rest)) = self.wrapper.split_first() {
             let mut c = Command::new(first);
             c.args(rest).arg(program);
             return c;
         }
-        let mut c = if self.bin_dir.as_os_str().is_empty() { crate::program::command(program) } else { crate::program::command(self.bin_dir.join(program)) };
+        let file = if self.bin_dir.as_os_str().is_empty() { PathBuf::from(program) } else { self.bin_dir.join(program) };
+        let mut c = match policy {
+            Some(p) => crate::program::confined(file, p),
+            None => crate::program::unconfined(file, crate::program::Why::NotYetConfined),
+        };
         if !self.bin_dir.as_os_str().is_empty() {
             c.env("PATH", path_with(&self.bin_dir));
         }

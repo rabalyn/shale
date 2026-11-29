@@ -13,7 +13,7 @@ const MIN: (u32, u32) = (0, 158);
 
 /// Whether a usable Hugo is installed; says so when not (BUILD-018).
 pub(super) fn hugo_here() -> bool {
-    let version = crate::program::command("hugo").arg("version").output().ok().filter(|o| o.status.success()).map(|o| String::from_utf8_lossy(&o.stdout).into_owned());
+    let version = crate::program::unconfined("hugo", crate::program::Why::TestOnly).arg("version").output().ok().filter(|o| o.status.success()).map(|o| String::from_utf8_lossy(&o.stdout).into_owned());
     let parsed = version.as_deref().and_then(|v| v.split_whitespace().nth(1)?.strip_prefix('v')).and_then(|v| {
         let mut p = v.split('.').map(|n| n.split(['-', '+']).next().unwrap_or("").parse::<u32>().ok());
         Some((p.next()??, p.next()??))
@@ -33,7 +33,7 @@ pub(super) fn hugo_here() -> bool {
 
 /// Whether Pagefind is installed (`scripts/install-pagefind.sh`); says so when not (BUILD-018).
 pub(super) fn pagefind_here() -> bool {
-    let found = crate::program::command("pagefind").arg("--version").output().ok().is_some_and(|o| o.status.success());
+    let found = crate::program::unconfined("pagefind", crate::program::Why::TestOnly).arg("--version").output().ok().is_some_and(|o| o.status.success());
     if !found {
         println!("skipping: pagefind is not installed (scripts/install-pagefind.sh)");
     }
@@ -52,7 +52,7 @@ pub(super) fn build(f: &Fixture) -> (PathBuf, String) {
     let args = Args { vault: f.dir.clone(), out: f.out(), dry_run: false };
     export(&args, &[], false, &mut Vec::new(), &mut Vec::new()).unwrap();
     let public = f.root.join("public");
-    let run = crate::program::command("hugo").arg("--source").arg(f.out()).arg("--destination").arg(&public).arg("--noBuildLock").env("HUGO_CACHEDIR", f.root.join("hugo-cache")).output().unwrap();
+    let run = crate::program::unconfined("hugo", crate::program::Why::TestOnly).arg("--source").arg(f.out()).arg("--destination").arg(&public).arg("--noBuildLock").env("HUGO_CACHEDIR", f.root.join("hugo-cache")).output().unwrap();
     let said = format!("{}{}", String::from_utf8_lossy(&run.stdout), String::from_utf8_lossy(&run.stderr));
     assert!(run.status.success(), "hugo failed:\n{said}");
     assert!(!said.contains("ERROR") && !said.contains("WARN"), "hugo has something to say:\n{said}");
@@ -298,7 +298,7 @@ fn site_048_pagefind_finds_the_words_of_a_published_note_and_no_word_of_an_unpub
     }
     let f = Fixture::with("s048p", "\"all_notes\": true", &[("Harbour.md", "Zebrafish swim in the harbour.\n"), ("Closed.md", "---\npublish: false\n---\nQuokka secrets of the closed note.\n")]);
     let (public, _) = build(&f);
-    let run = crate::program::command("pagefind").arg("--site").arg(&public).output().unwrap();
+    let run = crate::program::unconfined("pagefind", crate::program::Why::TestOnly).arg("--site").arg(&public).output().unwrap();
     assert!(run.status.success(), "pagefind failed:\n{}{}", String::from_utf8_lossy(&run.stdout), String::from_utf8_lossy(&run.stderr));
     let index = public.join("pagefind");
     let mut parts = Vec::new();
