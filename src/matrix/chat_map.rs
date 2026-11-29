@@ -8,7 +8,7 @@
 //! is worded, what a membership line says. So the tests build raw items and SDK diffs by hand.
 
 use crate::chat::notify::NotifyMode;
-use crate::chat::{Attachment, Content, EventItem, MediaKey, Message, MsgKind, Reaction, ReplyTo, RoomKind, RoomSummary, Sender, ThreadSummary, TimelineDiff, TimelineItem, UtdReason};
+use crate::chat::{Attachment, Content, Encryption, EventItem, MediaKey, Message, MsgKind, Reaction, ReplyTo, RoomKind, RoomSummary, SendState, Sender, ThreadSummary, TimelineDiff, TimelineItem, UtdReason};
 use matrix_sdk_base::crypto::types::events::UtdCause;
 use matrix_sdk_ui::eyeball_im::VectorDiff;
 
@@ -105,6 +105,78 @@ pub struct RawEvent {
     pub in_reply_to: Option<RawReply>,
     pub thread_root: Option<String>,
     pub thread: Option<RawThread>,
+    /// the SDK's send state when the item is a local echo (CHAT-510)
+    pub send: Option<RawSend>,
+}
+
+/// What the SDK says of a local echo (`EventSendState`), without its types (CHAT-510).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum RawSend {
+    NotSentYet,
+    /// the queue gave up for now; `recoverable`: it sends by itself when the connection (or the account) is back
+    Failed {
+        recoverable: bool,
+        failure: RawFailure,
+    },
+    /// the server has it: the remote echo replaces the local one
+    Sent,
+}
+
+/// Why the queue could not send (CHAT-510, CHAT-516), sorted by the SDK's reading of the error (`chat_sdk::failure`).
+/// The words are [`failure_words`]; none holds the message's text.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum RawFailure {
+    /// the server could not be reached
+    Offline,
+    RateLimited,
+    /// the person may not write in this room
+    Forbidden,
+    RoomGone,
+    TooLarge,
+    /// people that the person verified have a device that is not signed (the default strategy refuses, CHAT-516)
+    InsecureDevices(Vec<String>),
+    /// people that the person verified have a new identity
+    IdentityChanged(Vec<String>),
+    /// this device cannot send until it is verified (CHAT-515)
+    OwnVerification,
+    /// the server rejected the sign-in
+    SessionEnded,
+    /// the SDK's text
+    Other(String),
+}
+
+/// The failure of a send in words for the person (CHAT-510); the message's text is not in it.
+pub fn failure_words(failure: &RawFailure) -> String {
+    let names = |users: &[String]| users.join(", ");
+    match failure {
+        RawFailure::Offline => "The server could not be reached.".into(),
+        RawFailure::RateLimited => "The server is limiting how fast you can send. Try again in a moment.".into(),
+        RawFailure::Forbidden => "You may not write in this room.".into(),
+        RawFailure::RoomGone => "The room is gone.".into(),
+        RawFailure::TooLarge => "The message is too large for the server.".into(),
+        RawFailure::InsecureDevices(users) => format!("{} has a device that is not signed by them, and you verified them. Withdraw your verification of them, then try again.", names(users)),
+        RawFailure::IdentityChanged(users) => format!("{} has changed their identity, and you had verified them. Withdraw your verification of them or pin their new identity, then try again.", names(users)),
+        RawFailure::OwnVerification => "This device cannot send until it is verified. Verify it in Settings → Matrix, then try again.".into(),
+        RawFailure::SessionEnded => "The server ended this sign-in. Sign in again.".into(),
+        RawFailure::Other(text) => format!("Something else went wrong: {text}"),
+    }
+}
+
+/// The state a local echo is shown in (CHAT-510): `None` for an event the server has (a `Sent` echo is the event, and
+/// the remote echo replaces it).
+pub fn send_state(raw: RawSend) -> Option<SendState> {
+    match raw {
+        RawSend::Sent => None,
+        RawSend::NotSentYet => Some(SendState::Sending),
+        RawSend::Failed { recoverable: true, .. } => Some(SendState::Waiting),
+        RawSend::Failed { recoverable: false, failure } => {
+            let identity = match &failure {
+                RawFailure::InsecureDevices(users) | RawFailure::IdentityChanged(users) => users.first().cloned(),
+                _ => None,
+            };
+            Some(SendState::Failed { why: failure_words(&failure), identity })
+        }
+    }
 }
 
 /// One item of an SDK timeline.
@@ -220,6 +292,7 @@ fn event(raw: RawEvent, ctx: &Ctx<'_>) -> Option<EventItem> {
         in_reply_to: raw.in_reply_to.map(|r| ReplyTo { event_id: r.event_id, sender: r.sender, preview: r.preview }),
         thread_root: raw.thread_root,
         thread: raw.thread.map(|t| ThreadSummary { reply_count: t.replies, latest_sender: t.latest_sender, latest_preview: t.latest_preview }),
+        send: raw.send.and_then(send_state),
     })
 }
 
@@ -339,7 +412,7 @@ pub struct RawRoom {
     pub mentions: u64,
     /// the account's push rules for this room (CHAT-170)
     pub notify: NotifyMode,
-    pub encrypted: bool,
+    pub encrypted: Encryption,
     /// milliseconds since 1970 of the last event, when known
     pub last_ms: Option<i64>,
     pub avatar: Option<String>,
@@ -362,7 +435,7 @@ pub fn room_summary(raw: RawRoom, children: &[String]) -> RoomSummary {
         unread: u32::try_from(raw.unread).unwrap_or(u32::MAX),
         mentions: u32::try_from(raw.mentions).unwrap_or(u32::MAX),
         notify: raw.notify,
-        encrypted: raw.encrypted,
+        encryption: raw.encrypted,
         last_activity: raw.last_ms.map_or(0, |ms| ms.div_euclid(1000)),
         last_message: raw.last_message,
         avatar: raw.avatar.map(MediaKey),
@@ -391,6 +464,7 @@ mod tests {
             in_reply_to: None,
             thread_root: None,
             thread: None,
+            send: None,
         }
     }
 
@@ -605,19 +679,57 @@ mod tests {
             unread: 3,
             mentions: 1,
             notify: NotifyMode::Mentions,
-            encrypted: true,
+            encrypted: Encryption::Encrypted,
             last_ms: Some(1_700_000_999_999),
             avatar: Some("mxc://x/r".into()),
             last_message: "hi".into(),
         };
         let r = room_summary(raw.clone(), &["!ignored".into()]);
         assert_eq!(r.notify, NotifyMode::Mentions);
-        assert_eq!((r.kind, r.unread, r.mentions, r.encrypted, r.last_activity, r.topic.as_str(), r.last_message.as_str()), (RoomKind::Room, 3, 1, true, 1_700_000_999, "Line one", "hi"));
+        assert_eq!((r.kind, r.unread, r.mentions, r.encryption == Encryption::Encrypted, r.last_activity, r.topic.as_str(), r.last_message.as_str()), (RoomKind::Room, 3, 1, true, 1_700_000_999, "Line one", "hi"));
         assert!(r.children.is_empty(), "only a space has children");
         assert_eq!(r.avatar, Some(MediaKey("mxc://x/r".into())));
         let dm = room_summary(RawRoom { is_direct: true, ..raw.clone() }, &[]);
         assert_eq!(dm.kind, RoomKind::Direct);
         let space = room_summary(RawRoom { is_space: true, is_direct: true, name: " ".into(), unread: u64::MAX, last_ms: None, topic: None, avatar: None, ..raw }, &["!k:x".into()]);
         assert_eq!((space.kind, space.name.as_str(), space.children.clone(), space.unread, space.last_activity), (RoomKind::Space, "!a:x", vec!["!k:x".to_string()], u32::MAX, 0), "a space is a space; no name: the id");
+    }
+
+    // spec: CHAT-510, CHAT-516, CHAT-515
+    #[test]
+    fn chat_510_each_send_state_of_a_local_echo_has_its_words() {
+        assert_eq!(send_state(RawSend::NotSentYet), Some(SendState::Sending));
+        assert_eq!(send_state(RawSend::Sent), None, "an event the server has carries no state");
+        // a recoverable failure waits for the connection by itself
+        assert_eq!(send_state(RawSend::Failed { recoverable: true, failure: RawFailure::Offline }), Some(SendState::Waiting));
+        let failed = |failure| match send_state(RawSend::Failed { recoverable: false, failure }) {
+            Some(SendState::Failed { why, identity }) => (why, identity),
+            other => panic!("not failed: {other:?}"),
+        };
+        assert_eq!(failed(RawFailure::Offline).0, "The server could not be reached.");
+        assert!(failed(RawFailure::RateLimited).0.contains("limiting"));
+        assert!(failed(RawFailure::Forbidden).0.contains("may not write"));
+        assert!(failed(RawFailure::RoomGone).0.contains("gone"));
+        assert!(failed(RawFailure::TooLarge).0.contains("too large"));
+        assert!(failed(RawFailure::SessionEnded).0.contains("Sign in again"));
+        // this device's own state points at the verification (CHAT-515)
+        assert!(failed(RawFailure::OwnVerification).0.contains("Verify it in Settings"));
+        // a trust problem says whose device or identity it is, and names the person for the dialog (CHAT-516)
+        let (why, who) = failed(RawFailure::InsecureDevices(vec!["@bob:x".into(), "@eve:x".into()]));
+        assert!(why.starts_with("@bob:x, @eve:x has a device that is not signed") && why.contains("Withdraw"), "{why}");
+        assert_eq!(who.as_deref(), Some("@bob:x"));
+        let (why, who) = failed(RawFailure::IdentityChanged(vec!["@bob:x".into()]));
+        assert!(why.contains("changed their identity") && why.contains("pin their new identity"), "{why}");
+        assert_eq!(who.as_deref(), Some("@bob:x"));
+        // anything else says the SDK's text, and nothing here can hold the message
+        let (why, who) = failed(RawFailure::Other("boom".into()));
+        assert_eq!((why.as_str(), who), ("Something else went wrong: boom", None));
+        // a local echo comes through the mapping with its state; the remote echo has none
+        let echo = RawEvent { send: Some(RawSend::NotSentYet), ..text("txn1", "ada", "hi") };
+        let Some(TimelineItem::Event(e)) = item(RawItem::Event(Box::new(echo)), &CTX) else { panic!("an event") };
+        assert_eq!(e.send, Some(SendState::Sending));
+        let remote = RawEvent { send: Some(RawSend::Sent), ..text("$e1", "ada", "hi") };
+        let Some(TimelineItem::Event(e)) = item(RawItem::Event(Box::new(remote)), &CTX) else { panic!("an event") };
+        assert_eq!(e.send, None);
     }
 }

@@ -111,6 +111,7 @@ impl RealBackend for Backend {
             AccountCmd::SignOut { account } => Command::SignOut { account },
             AccountCmd::ForgetLocally { account } => Command::ForgetLocally { account },
             AccountCmd::ClearMediaCache { account } => Command::ClearMediaCache { account },
+            AccountCmd::Policy(policy) => Command::SetPolicy(policy),
         });
     }
 

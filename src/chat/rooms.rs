@@ -97,7 +97,20 @@ pub(crate) fn fold(s: &str) -> String {
 
 #[cfg(test)]
 pub(crate) fn room(id: &str, name: &str, kind: RoomKind, last_activity: i64) -> RoomSummary {
-    RoomSummary { id: id.into(), name: name.into(), kind, topic: String::new(), children: vec![], unread: 0, mentions: 0, notify: Default::default(), encrypted: false, last_activity, last_message: String::new(), avatar: None }
+    RoomSummary {
+        id: id.into(),
+        name: name.into(),
+        kind,
+        topic: String::new(),
+        children: vec![],
+        unread: 0,
+        mentions: 0,
+        notify: Default::default(),
+        encryption: super::Encryption::Plain,
+        last_activity,
+        last_message: String::new(),
+        avatar: None,
+    }
 }
 
 #[cfg(test)]

@@ -147,13 +147,15 @@ pub enum Step {
     Fail(String),
 }
 
-/// The events of a timeline in order.
+/// The events of a timeline in order. A **local echo** (a message of this account that the server does not have yet,
+/// CHAT-510) is never one of them: the archive writes only what the sync brought (CHAT-511), and the message is archived
+/// when it comes back with its event id.
 fn events_of(items: &[TimelineItem]) -> Vec<&EventItem> {
     items
         .iter()
         .filter_map(|i| match i {
-            TimelineItem::Event(e) => Some(&**e),
-            TimelineItem::DayDivider(_) => None,
+            TimelineItem::Event(e) if e.send.is_none() => Some(&**e),
+            TimelineItem::Event(_) | TimelineItem::DayDivider(_) => None,
         })
         .collect()
 }
@@ -369,5 +371,46 @@ mod tests {
         }
         let gone = ChatRef { account: "nobody".into(), room: DEV.into() };
         assert!(matches!(prepare(&mut st, &req(&gone, What::Thread { root: "$r".into() }), false), Step::Fail(_)));
+    }
+
+    // spec: CHAT-511
+    #[test]
+    fn chat_511_a_local_echo_is_not_archived_and_the_message_is_when_the_sync_brings_it() {
+        use crate::chat::SendState;
+        let (mut st, s, chat) = loaded();
+        let id = TimelineId::room(DEV);
+        let count = loaded_events(&st, &chat).len();
+        let TimelineItem::Event(base) = crate::chat::timeline::text_event("txn-1", NOW, "my own words") else { unreachable!() };
+        let echo = |state: Option<SendState>, event_id: &str| TimelineItem::Event(Box::new(EventItem { own: true, send: state, event_id: event_id.into(), ..(*base).clone() }));
+        let at = st.timeline(&chat.account, &id).map_or(0, |t| t.items.len());
+        let pushed = |st: &mut ChatState, diff: TimelineDiff| {
+            s.push(ChatUpdate::Timeline { id: id.clone(), diffs: vec![diff] });
+            st.poll();
+        };
+        // in flight, waiting and failed: in no note, and the search does not find it either
+        for state in [SendState::Sending, SendState::Waiting, SendState::Failed { why: "no".into(), identity: None }] {
+            pushed(&mut st, TimelineDiff::Append(vec![echo(Some(state), "txn-1")]));
+            assert_eq!(loaded_events(&st, &chat).len(), count, "a local echo is not an event of the archive");
+            pushed(&mut st, TimelineDiff::Remove { index: at });
+        }
+        // the sync brings it with its event id: now it is
+        pushed(&mut st, TimelineDiff::Append(vec![echo(None, "$sent:demo.test")]));
+        let all = loaded_events(&st, &chat);
+        assert_eq!(all.len(), count + 1);
+        assert!(all.iter().any(|e| e.event_id == "$sent:demo.test" && e.own));
+    }
+
+    // spec: CHAT-513
+    #[test]
+    fn chat_513_archiving_issues_no_send_command() {
+        let (mut st, s, chat) = loaded();
+        for what in [What::Range { from: id_of("build-graph"), to: id_of("backup.tar") }, What::Attachment { event: id_of("backup.tar") }, What::Thread { root: THREAD_ROOT.into() }] {
+            let _ = prepare(&mut st, &req(&chat, what), true);
+        }
+        st.archive.follow.touched("demo", DEV, vec![id_of("build-graph")]);
+        let writes = s.commands().into_iter().filter(|c| {
+            matches!(c, ChatCommand::Send { .. } | ChatCommand::Cancel { .. } | ChatCommand::Retry { .. } | ChatCommand::Typing { .. } | ChatCommand::MarkRead { .. } | ChatCommand::ResolveIdentity { .. } | ChatCommand::SetNotifyMode { .. })
+        });
+        assert_eq!(writes.count(), 0, "archiving, saving and following only read: {:?}", s.commands());
     }
 }

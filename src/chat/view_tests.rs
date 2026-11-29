@@ -46,6 +46,8 @@ impl H {
         st.set_ctx(&ctx);
         st.demo_delay = delay;
         st.sync_accounts(&entries);
+        // (the tests of the box that do not look at the hold send at once: those of CHAT-509 turn it on)
+        st.composer.settings.undo_seconds = 0;
         H { ctx, t: 0.0, st, entries, chat, text: vec![], dir, copied: None, width: 1100.0, account_attachments: true }
     }
 
@@ -65,18 +67,25 @@ impl H {
         st.set_ctx(&ctx);
         let e = st.accounts[0].entry.clone();
         let chat = Some(ChatRef { account: e.id.clone(), room: "!a".into() });
+        let mut st = st;
+        st.composer.settings.undo_seconds = 0;
         (H { ctx, t: 0.0, st, entries: vec![e], chat, text: vec![], dir, copied: None, width: 1100.0, account_attachments: true }, script)
     }
 
     fn frame(&mut self, events: Vec<Event>) -> Vec<Ask> {
         self.t += 0.05;
+        // (what the window does at the start of a frame: its clock, and the messages whose hold is over)
+        self.st.clock = self.t;
         self.st.poll();
+        self.st.tick_hold();
         let raw = RawInput { screen_rect: Some(Rect::from_min_size(Pos2::ZERO, Vec2::new(self.width, 4000.0))), time: Some(self.t), events, ..Default::default() };
         let tab = TabCtx { chat: self.chat.clone(), account_attachments: self.account_attachments };
         let mut asks = vec![];
         let mut out = self.ctx.run_ui(raw, |ui| {
             egui::CentralPanel::default().show(ui, |ui| asks = view::show(ui, &mut self.st, &self.entries, &tab));
             super::trust_ui::dialogs(ui.ctx(), &mut self.st);
+            super::composer::ui::identity_dialog(ui.ctx(), &mut self.st);
+            super::composer::ui::quit_dialog(ui.ctx(), &mut self.st);
         });
         out.textures_delta.clear();
         for c in &out.platform_output.commands {
@@ -93,6 +102,21 @@ impl H {
 
     fn has(&self, s: &str) -> bool {
         self.text.iter().any(|t| t == s)
+    }
+
+    /// Frames until the box stands still (the panel under the timeline finds its height in a few frames, and a click must
+    /// not miss a button while it moves).
+    fn settle_box(&mut self) {
+        let mut last = None;
+        for _ in 0..30 {
+            self.frame(vec![]);
+            let now = (self.rect("composer-send"), self.rect("composer"));
+            if now.0.is_some() && last == Some(now) {
+                return;
+            }
+            last = Some(now);
+        }
+        panic!("the box never stood still");
     }
 
     fn rect_starting(&self, prefix: &str) -> Option<Rect> {
@@ -1521,22 +1545,26 @@ fn chat_502_a_room_has_a_box_under_its_timeline_and_a_blank_message_is_not_sent(
     assert_eq!(h.st.composer.text(&chat), "half a thought", "the draft is still there");
 }
 
-// spec: CHAT-502, CHAT-501
+// spec: CHAT-502, CHAT-514
 #[test]
-fn chat_502_a_real_account_has_the_box_off_with_its_reason_and_sends_nothing() {
+fn chat_502_the_box_of_a_real_account_is_off_until_the_encryption_state_is_known_and_then_sends_what_the_source_is_given() {
     let (mut h, script) = H::scripted("chat-502-real");
-    script.push(ChatUpdate::Rooms(vec![RoomDiff::Upsert(super::rooms::room("!a", "A", RoomKind::Room, 0))]));
+    let room = |encryption| RoomSummary { encryption, ..super::rooms::room("!a", "A", RoomKind::Room, 0) };
+    script.push(ChatUpdate::Rooms(vec![RoomDiff::Upsert(room(Encryption::Unknown))]));
     h.frame(vec![]);
     h.frame(vec![]);
-    assert!(h.has(super::composer::NOT_ENABLED), "the reason is in words: {:?}", h.text);
+    assert!(h.has_part("whether the room is encrypted"), "the reason is in words: {:?}", h.text);
     assert!(h.rect("composer-off").is_some() && h.rect("composer").is_none() && h.rect("composer-send").is_none());
-    // even if something tried: the second gate keeps the text and sends no command
+    // nothing is sent while it is off, even if something tried: the text is not taken out of the box
     let chat = h.chat.clone().unwrap();
     h.st.composer.draft(&chat).text = "secret".into();
-    assert!(!h.st.send_message(&chat));
-    assert_eq!(h.st.composer.text(&chat), "secret");
-    assert!(h.st.messages.iter().any(|m| m == super::composer::NOT_ENABLED));
-    assert!(script.commands().iter().all(|c| !matches!(c, ChatCommand::Send { .. })), "{:?}", script.commands());
+    assert!(!h.st.send_message(&chat) && h.st.hold.is_empty(), "the box is off");
+    assert_eq!(h.st.composer.text(&chat), "secret", "and the text stays where it is");
+    // known: the box is on, and a message is given to the source
+    script.push(ChatUpdate::Rooms(vec![RoomDiff::Upsert(room(Encryption::Encrypted))]));
+    h.frame(vec![]);
+    h.frame(vec![]);
+    assert!(h.rect("composer").is_some() && h.rect("composer-off").is_none());
 }
 
 // spec: CHAT-507, CHAT-506
@@ -1617,6 +1645,341 @@ fn chat_508_the_hint_names_the_sending_key() {
     h.frame(vec![Event::Ime(egui::ImeEvent::Preedit { text: "k".into(), active_range_chars: None }), key(egui::Key::Enter)]);
     h.frame(vec![]);
     assert_eq!(echoed(&h).len(), 2, "the candidate list's Enter is not a send");
+}
+
+/// The `Send` commands that a scripted source was given, in order: the texts.
+fn sent_texts(s: &Script) -> Vec<String> {
+    s.commands().into_iter().filter_map(|c| if let ChatCommand::Send { message, .. } = c { Some(message.body) } else { None }).collect()
+}
+
+/// A scripted room with its encryption state set, an account that is syncing and a box with this text typed.
+fn written(tag: &str, encryption: Encryption, text: &str) -> (H, Script) {
+    let (mut h, s) = scripted_room(tag);
+    s.push(ChatUpdate::Rooms(vec![RoomDiff::Upsert(RoomSummary { encryption, ..super::rooms::room("!a", "Room A", RoomKind::Room, 5) })]));
+    s.push(ChatUpdate::Account(AccountInfo { sync: SyncState::Syncing, trust: TrustState::Verified, ..Default::default() }));
+    h.frame(vec![]);
+    let chat = h.chat.clone().unwrap();
+    h.st.composer.draft(&chat).text = text.into();
+    h.settle_box();
+    (h, s)
+}
+
+// spec: CHAT-509
+#[test]
+fn chat_509_a_message_is_held_with_undo_and_send_now_and_goes_to_the_source_after_its_time_in_order() {
+    let (mut h, s) = written("chat-509-hold", Encryption::Encrypted, "first");
+    h.st.composer.settings.undo_seconds = 5;
+    let chat = h.chat.clone().unwrap();
+    h.settle_box();
+    h.click("composer-send");
+    h.settle_box();
+    // held: nothing went to the source, the line says so, the box is empty
+    assert!(sent_texts(&s).is_empty() && h.st.hold.len() == 1 && h.st.composer.text(&chat).is_empty());
+    assert!(h.has("Sending in 5 s…") && h.rect("hold-undo:0").is_some() && h.rect("hold-now:0").is_some(), "{:?}", h.text);
+    // time passes, not enough
+    h.t += 3.0;
+    h.frame(vec![]);
+    assert!(sent_texts(&s).is_empty() && h.has("Sending in 2 s…"), "{:?}", h.text);
+    // Undo: the text is back in the box, and nothing ever leaves
+    h.click("hold-undo:0");
+    assert_eq!(h.st.composer.text(&chat), "first");
+    assert!(h.st.hold.is_empty() && !h.has_part("Sending in"));
+    h.t += 60.0;
+    h.frame(vec![]);
+    assert!(sent_texts(&s).is_empty(), "an undone message never leaves");
+    // two messages leave in the order they were typed, at their time
+    h.settle_box();
+    h.click("composer-send");
+    h.settle_box();
+    h.st.composer.draft(&chat).text = "second".into();
+    h.frame(vec![]);
+    h.settle_box();
+    h.click("composer-send");
+    h.settle_box();
+    assert_eq!(h.st.hold.len(), 2);
+    h.t += 10.0;
+    h.frame(vec![]);
+    assert_eq!(sent_texts(&s), ["first", "second"]);
+    assert!(h.st.hold.is_empty());
+    // Send now ends the hold early
+    h.st.composer.draft(&chat).text = "third".into();
+    h.frame(vec![]);
+    h.settle_box();
+    h.click("composer-send");
+    h.settle_box();
+    h.click("hold-now:0");
+    assert_eq!(sent_texts(&s), ["first", "second", "third"]);
+    // a held message of another room shows with that room's name while this one is open
+    let other = ChatRef { account: chat.account.clone(), room: "!b".into() };
+    h.st.hold.push(super::composer::hold::Held { chat: other, message: Outgoing { body: "elsewhere".into(), html: None }, text: "elsewhere".into(), encrypted: true, due: h.t + 30.0 });
+    h.frame(vec![]);
+    assert!(h.has_part("(to !b)"), "{:?}", h.text);
+}
+
+// spec: CHAT-509, CHAT-514
+#[test]
+fn chat_509_a_held_message_that_cannot_be_handed_over_goes_back_to_the_box_with_the_reason() {
+    let (mut h, s) = written("chat-509-back", Encryption::Encrypted, "keep me");
+    h.st.composer.settings.undo_seconds = 5;
+    let chat = h.chat.clone().unwrap();
+    h.settle_box();
+    h.click("composer-send");
+    h.settle_box();
+    // the room is not encrypted any more when the time is up: it is not sent, and the reason is in words
+    s.push(ChatUpdate::Rooms(vec![RoomDiff::Upsert(RoomSummary { encryption: Encryption::Plain, ..super::rooms::room("!a", "Room A", RoomKind::Room, 5) })]));
+    h.t += 10.0;
+    h.frame(vec![]);
+    h.frame(vec![]);
+    assert!(sent_texts(&s).is_empty(), "not sent: {:?}", s.commands());
+    assert_eq!(h.st.composer.text(&chat), "keep me");
+    assert!(h.st.messages.iter().any(|m| m.starts_with("The room is no longer encrypted.") && m.ends_with("back in the box.")), "{:?}", h.st.messages);
+    // the account's client is gone: back too
+    h.st.messages.clear();
+    s.push(ChatUpdate::Rooms(vec![RoomDiff::Upsert(RoomSummary { encryption: Encryption::Encrypted, ..super::rooms::room("!a", "Room A", RoomKind::Room, 5) })]));
+    h.settle_box();
+    h.st.composer.settings.undo_seconds = 5;
+    h.settle_box();
+    h.click("composer-send");
+    h.settle_box();
+    h.st.accounts[0].problem = Some("gone".into());
+    h.t += 10.0;
+    h.st.clock = h.t;
+    h.st.tick_hold();
+    assert!(sent_texts(&s).is_empty() && h.st.composer.text(&chat) == "keep me", "{:?}", h.st.composer.text(&chat));
+    assert!(h.st.messages.iter().any(|m| m.starts_with("This account is not connected.")), "{:?}", h.st.messages);
+    // the send queue refuses it (the update of the real source): back in the box as well
+    h.st.accounts[0].problem = None;
+    h.st.composer.draft(&chat).text.clear();
+    s.push(ChatUpdate::NotSent { room: "!a".into(), message: Outgoing { body: "refused".into(), html: None }, why: "The room is gone.".into() });
+    h.frame(vec![]);
+    assert_eq!(h.st.composer.text(&chat), "refused");
+}
+
+// spec: CHAT-509
+#[test]
+fn chat_509_closing_the_window_with_held_messages_asks_and_discard_sends_nothing() {
+    let (mut h, s) = written("chat-509-quit", Encryption::Encrypted, "x");
+    h.st.composer.settings.undo_seconds = 5;
+    // nothing held: the window may close
+    assert!(h.st.close_requested());
+    h.settle_box();
+    h.click("composer-send");
+    h.settle_box();
+    assert!(!h.st.close_requested(), "a held message: the question first");
+    h.frame(vec![]);
+    h.frame(vec![]);
+    assert!(h.has("1 message is waiting to be sent.") && h.rect("quit-send").is_some() && h.rect("quit-discard").is_some() && h.rect("quit-cancel").is_some(), "{:?}", h.text);
+    // Cancel stays
+    h.click("quit-cancel");
+    assert_eq!(h.st.hold.len(), 1);
+    assert!(!h.st.close_requested());
+    h.frame(vec![]);
+    h.frame(vec![]);
+    // Discard drops it and the window may close
+    h.click("quit-discard");
+    assert!(h.st.hold.is_empty() && h.st.close_requested());
+    h.t += 60.0;
+    h.frame(vec![]);
+    assert!(sent_texts(&s).is_empty(), "a discarded message never leaves");
+    // Send now hands it over at once
+    h.st.quit = Default::default();
+    let chat = h.chat.clone().unwrap();
+    h.st.composer.draft(&chat).text = "y".into();
+    h.frame(vec![]);
+    h.settle_box();
+    h.click("composer-send");
+    h.settle_box();
+    assert!(!h.st.close_requested());
+    h.frame(vec![]);
+    h.frame(vec![]);
+    h.click("quit-send");
+    assert_eq!(sent_texts(&s), ["y"]);
+    assert!(h.st.close_requested());
+    // it closes when the client says the message is in its stored send queue, not before
+    h.frame(vec![]);
+    assert!(!h.st.may_close(), "the message is not confirmed yet");
+    s.push(ChatUpdate::Queued { room: "!a".into() });
+    h.frame(vec![]);
+    assert!(h.st.may_close(), "the send queue has it");
+    // the fallback: no answer within the time
+    h.st.in_flight = 1;
+    assert!(!h.st.may_close());
+    h.t += super::composer::hold::LEAVE_AFTER + 1.0;
+    h.st.clock = h.t;
+    assert!(h.st.may_close(), "after the fallback time the window closes anyway");
+}
+
+// spec: CHAT-509
+#[test]
+fn chat_509_removing_an_account_discards_its_held_messages_and_says_so() {
+    let (mut h, s) = written("chat-509-signout", Encryption::Encrypted, "gone with it");
+    h.st.composer.settings.undo_seconds = 5;
+    h.settle_box();
+    h.click("composer-send");
+    h.settle_box();
+    assert_eq!(h.st.hold.len(), 1);
+    h.st.sync_accounts(&[]);
+    assert!(h.st.hold.is_empty());
+    assert!(h.st.messages.iter().any(|m| m.contains("1 held message for") && m.contains("was discarded")), "{:?}", h.st.messages);
+    h.t += 60.0;
+    h.st.clock = h.t;
+    h.st.tick_hold();
+    assert!(sent_texts(&s).is_empty());
+}
+
+/// An own message that has not reached the server.
+fn local_echo(id: &str, state: SendState) -> TimelineItem {
+    let TimelineItem::Event(e) = text_event(id, 70, "mine") else { unreachable!() };
+    TimelineItem::Event(Box::new(EventItem { own: true, send: Some(state), ..*e }))
+}
+
+// spec: CHAT-510, CHAT-516, CHAT-511
+#[test]
+fn chat_510_a_message_in_flight_says_sending_a_failed_one_offers_retry_and_discard() {
+    let (mut h, s) = written("chat-510", Encryption::Encrypted, "");
+    let id = TimelineId::room("!a");
+    let push = |diff| s.push(ChatUpdate::Timeline { id: TimelineId::room("!a"), diffs: vec![diff] });
+    // in flight: "Sending…", and Cancel takes it back
+    push(TimelineDiff::Append(vec![local_echo("txn-1", SendState::Sending)]));
+    h.frame(vec![]);
+    assert!(h.has("Sending…") && h.rect("cancel:txn-1").is_some() && h.rect("retry:txn-1").is_none(), "{:?}", h.text);
+    h.click("cancel:txn-1");
+    assert!(s.commands().contains(&ChatCommand::Cancel { room: "!a".into(), item: "txn-1".into() }), "{:?}", s.commands());
+    // waiting for the connection: Cancel too
+    let at = h.st.timeline(&h.entries[0].id, &id).unwrap().items.len() - 1;
+    push(TimelineDiff::Set { index: at, item: local_echo("txn-1", SendState::Waiting) });
+    h.frame(vec![]);
+    assert!(h.has("Waiting for the connection…") && h.rect("cancel:txn-1").is_some(), "{:?}", h.text);
+    // failed: the reason, Retry and Discard; a trust problem names the person and offers the two ways on
+    push(TimelineDiff::Set { index: at, item: local_echo("txn-1", SendState::Failed { why: "The room is gone.".into(), identity: None }) });
+    h.frame(vec![]);
+    assert!(h.has("Not sent: The room is gone.") && h.rect("retry:txn-1").is_some() && h.rect("discard:txn-1").is_some() && h.rect("withdraw:txn-1").is_none(), "{:?}", h.text);
+    h.click("retry:txn-1");
+    assert!(s.commands().contains(&ChatCommand::Retry { room: "!a".into(), item: "txn-1".into() }));
+    h.click("discard:txn-1");
+    assert_eq!(s.commands().iter().filter(|c| matches!(c, ChatCommand::Cancel { .. })).count(), 2, "Discard is the same abort");
+    push(TimelineDiff::Set { index: at, item: local_echo("txn-1", SendState::Failed { why: "@bob:x has changed their identity.".into(), identity: Some("@bob:x".into()) }) });
+    h.frame(vec![]);
+    // nothing is done before the person confirms, and the question names the person
+    h.click("withdraw:txn-1");
+    assert!(!s.commands().iter().any(|c| matches!(c, ChatCommand::ResolveIdentity { .. })));
+    h.frame(vec![]);
+    assert!(h.has_part("You verified @bob:x") && h.rect("identity-confirm").is_some(), "{:?}", h.text);
+    h.click("identity-cancel");
+    assert!(!s.commands().iter().any(|c| matches!(c, ChatCommand::ResolveIdentity { .. })), "cancelled: nothing is done");
+    h.click("pin:txn-1");
+    h.frame(vec![]);
+    assert!(h.has_part("@bob:x has changed their identity"), "{:?}", h.text);
+    h.click("identity-confirm");
+    assert!(s.commands().contains(&ChatCommand::ResolveIdentity { user: "@bob:x".into(), action: IdentityAction::Pin }), "{:?}", s.commands());
+    // the server has it: the remote echo replaces the local one, with no state and an event id
+    let TimelineItem::Event(real) = text_event("$real:x", 70, "mine") else { unreachable!() };
+    push(TimelineDiff::Set { index: at, item: TimelineItem::Event(Box::new(EventItem { own: true, ..*real })) });
+    h.frame(vec![]);
+    assert!(!h.has_part("Not sent") && h.rect("retry:txn-1").is_none() && h.rect("item:$real:x").is_some());
+}
+
+// spec: CHAT-514
+#[test]
+fn chat_514_an_unencrypted_room_has_a_warning_in_the_box_and_an_encrypted_one_has_none() {
+    let (h, _s) = written("chat-514-plain", Encryption::Plain, "x");
+    assert!(h.has("This room is not encrypted. The server and its administrators can read what you send."), "{:?}", h.text);
+    assert!(h.rect("composer-unencrypted").is_some() && h.rect("composer-encrypted").is_none());
+    assert!(h.has("🔓 Send"), "the Send button carries the open lock: {:?}", h.text);
+    let (h, _s) = written("chat-514-enc", Encryption::Encrypted, "x");
+    assert!(!h.has_part("not encrypted") && h.rect("composer-unencrypted").is_none());
+    assert!(h.rect("composer-encrypted").is_some() && h.has_part("Encrypted") && h.has("Send"), "{:?}", h.text);
+}
+
+// spec: CHAT-515
+#[test]
+fn chat_515_an_unverified_device_sends_with_the_banner_and_the_hint() {
+    let (mut h, s) = written("chat-515", Encryption::Encrypted, "hello");
+    // the device is not verified: the banner of CHAT-301 stays, the box says what others see, and it still sends
+    s.push(ChatUpdate::Account(AccountInfo { sync: SyncState::Syncing, trust: TrustState::Unverified, ..Default::default() }));
+    h.frame(vec![]);
+    assert!(h.has("This device is not verified: other people see a warning on your messages."), "{:?}", h.text);
+    assert!(h.has_part("not verified"), "the banner of CHAT-301 stays");
+    h.settle_box();
+    h.click("composer-send");
+    h.settle_box();
+    assert_eq!(sent_texts(&s), ["hello"], "an unverified device may send (undo window of the harness: 0)");
+    // sending starts no verification, creates no keys and no backup
+    assert!(s.commands().iter().all(|c| !matches!(c, ChatCommand::Trust(_))), "{:?}", s.commands());
+    // the hint is gone on a verified device, and the switch of CHAT-516 adds its own line
+    s.push(ChatUpdate::Account(AccountInfo { sync: SyncState::Syncing, trust: TrustState::Verified, ..Default::default() }));
+    h.frame(vec![]);
+    assert!(!h.has_part("other people see a warning"));
+    h.st.composer.settings.exclude_insecure = true;
+    h.frame(vec![]);
+    assert!(h.has("Devices that are not cross-signed cannot read your messages."), "{:?}", h.text);
+}
+
+// spec: CHAT-517
+#[test]
+fn chat_517_a_room_is_marked_read_only_when_open_focused_and_at_its_end() {
+    let reads = |s: &Script| s.commands().into_iter().filter_map(|c| if let ChatCommand::MarkRead { room, public } = c { Some((room, public)) } else { None }).collect::<Vec<_>>();
+    // off (the default): never
+    let (mut h, s) = scripted_room("chat-517-off");
+    for _ in 0..5 {
+        h.t += 1.0;
+        h.frame(vec![]);
+    }
+    assert!(reads(&s).is_empty(), "off sends none: {:?}", s.commands());
+    // private: once the room has been shown at its end for 2 s, once per message
+    let (mut h, s) = scripted_room("chat-517-private");
+    h.st.composer.settings.receipts = ReceiptMode::Private;
+    h.frame(vec![]);
+    assert!(reads(&s).is_empty(), "not at once");
+    h.t += 2.5;
+    h.frame(vec![]);
+    assert_eq!(reads(&s), [("!a".to_string(), false)]);
+    h.t += 5.0;
+    h.frame(vec![]);
+    assert_eq!(reads(&s).len(), 1, "once for this message");
+    // public is the other kind; a window without the focus sends none
+    let (mut h, s) = scripted_room("chat-517-public");
+    h.st.composer.settings.receipts = ReceiptMode::Public;
+    h.st.window_focused = false;
+    h.frame(vec![]);
+    h.t += 5.0;
+    h.frame(vec![]);
+    assert!(reads(&s).is_empty(), "the window has no focus");
+    h.st.window_focused = true;
+    h.frame(vec![]);
+    h.t += 2.5;
+    h.frame(vec![]);
+    assert_eq!(reads(&s), [("!a".to_string(), true)]);
+    // no room in front: none
+    let (mut h, s) = scripted_room("chat-517-none");
+    h.st.composer.settings.receipts = ReceiptMode::Private;
+    h.chat = None;
+    for _ in 0..4 {
+        h.t += 2.0;
+        h.frame(vec![]);
+    }
+    assert!(reads(&s).is_empty());
+}
+
+// spec: CHAT-518
+#[test]
+fn chat_518_typing_in_the_box_sends_a_notice_only_when_the_setting_is_on() {
+    let typing = |s: &Script| s.commands().into_iter().filter_map(|c| if let ChatCommand::Typing { on, .. } = c { Some(on) } else { None }).collect::<Vec<_>>();
+    // off: no notice, not even an end
+    let (mut h, s) = written("chat-518-off", Encryption::Encrypted, "");
+    h.click("composer");
+    h.frame(vec![Event::Text("hello".into())]);
+    h.frame(vec![]);
+    assert!(typing(&s).is_empty(), "{:?}", s.commands());
+    // on: the first key starts one, the idle box ends it
+    let (mut h, s) = written("chat-518-on", Encryption::Encrypted, "");
+    h.st.composer.settings.typing = true;
+    h.click("composer");
+    h.frame(vec![Event::Text("hello".into())]);
+    assert_eq!(typing(&s), [true]);
+    h.t += 6.0;
+    h.frame(vec![]);
+    assert_eq!(typing(&s), [true, false]);
 }
 
 /// Select the whole text of the box (Ctrl+A).

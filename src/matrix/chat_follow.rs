@@ -153,7 +153,17 @@ impl ChatRt {
             What::Unreadable | What::Other => return None,
         };
         let name = room.get_member_no_sync(&fetched.sender).await.ok().flatten().and_then(|m| m.display_name().map(String::from));
-        let raw = RawEvent { event_id: id.to_string(), sender: RawPerson { user_id: fetched.sender.to_string(), name, avatar: None }, ts_ms: fetched.ts_ms, content, reactions: vec![], in_reply_to: None, thread_root: None, thread: None };
+        let raw = RawEvent {
+            event_id: id.to_string(),
+            sender: RawPerson { user_id: fetched.sender.to_string(), name, avatar: None },
+            ts_ms: fetched.ts_ms,
+            content,
+            reactions: vec![],
+            in_reply_to: None,
+            thread_root: None,
+            thread: None,
+            send: None,
+        };
         match chat_map::item(RawItem::Event(Box::new(raw)), ctx)? {
             TimelineItem::Event(e) if !matches!(e.content, Content::State(_)) => Some(*e),
             _ => None,

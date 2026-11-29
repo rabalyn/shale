@@ -7,7 +7,7 @@ use super::archive::{consent, ui as aui};
 use super::notify::{badge, Badge, NotifyMode};
 use super::state::{AccountRt, ChatState};
 use super::view::Ask;
-use super::{ChatAccountEntry, ChatRef, RoomKind, SyncState, TrustState};
+use super::{ChatAccountEntry, ChatRef, Encryption, RoomKind, SyncState, TrustState};
 use crate::app::muted;
 use crate::theme;
 use eframe::egui::{self, Rect, RichText, Ui};
@@ -172,7 +172,7 @@ pub fn tree(ui: &mut Ui, a: &AccountRt, selected: Option<&str>, filter: &str, re
                     }
                     resp
                 });
-                let resp = crate::clickable::pointer(if r.encrypted { resp.inner.on_hover_text("End-to-end encrypted") } else { resp.inner });
+                let resp = crate::clickable::pointer(if r.encryption == Encryption::Encrypted { resp.inner.on_hover_text("End-to-end encrypted") } else { resp.inner });
                 rects.push((format!("room:{}", r.id), resp.rect));
                 room_menu(&resp, &ChatRef { account: a.entry.id.clone(), room: r.id.clone() }, (r.notify, a.notify_saving.get(&r.id).copied()), rects, cx);
                 if resp.clicked() || resp.middle_clicked() {

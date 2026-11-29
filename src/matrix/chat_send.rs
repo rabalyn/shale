@@ -7,22 +7,103 @@
 //! `chat_follow.rs`, `backend.rs`, the archive, the notification center) calls none of them; a test reads the sources
 //! and says so (`chat_501_only_chat_send_calls_the_sdk_that_writes_and_the_other_files_call_none`).
 //!
-//! **The first real writer is a room's notification mode** (CHAT-530, #800): `set_notify_mode`. **Sending a message is
-//! part 2a-1: a stub.** The command `Send` is refused by the real source: the box is off for a real account
-//! (CHAT-502) and nothing reaches an SDK call, because the guards of the owner's condition (the undo window, the
-//! encryption line, the trust of devices, CHAT-509 to CHAT-516) are part 2a-2. Each part adds its calls at the end
-//! of this file and names them in `ALLOWED_HERE` of its test.
+//! The writers so far: a room's notification mode (CHAT-530, #800), a message (CHAT-510: `Timeline::send`, after the
+//! undo hold of CHAT-509, which is the window's), the retry and the cancel of a message that has not left
+//! (`SendHandle::unwedge`, `abort`), the typing notice (CHAT-518), the read receipt (CHAT-517) and the two decisions
+//! about someone whose identity changed (CHAT-516: `withdraw_verification`, `pin`). Each part adds its calls at the
+//! end of this file and names them in `ALLOWED_HERE` of its test. Two settings are applied here too, because they
+//! decide who learns what: the key recipient strategy of CHAT-516 and the receipt tracking of CHAT-517.
 
-use crate::chat::composer::NOT_ENABLED;
 use crate::chat::notify::NotifyMode;
-use crate::chat::ChatUpdate;
+use crate::chat::{Encryption, IdentityAction, Outgoing, ReceiptMode};
 use matrix_sdk::notification_settings::RoomNotificationMode;
-use matrix_sdk::ruma::RoomId;
-use matrix_sdk::Client;
+use matrix_sdk::ruma::api::client::receipt::create_receipt::v3::ReceiptType;
+use matrix_sdk::ruma::events::room::message::RoomMessageEventContent;
+use matrix_sdk::ruma::{RoomId, UserId};
+use matrix_sdk::{Client, Room};
+use matrix_sdk_base::crypto::{CollectStrategy, DecryptionSettings, TrustRequirement};
+use matrix_sdk_ui::timeline::TimelineReadReceiptTracking;
+use matrix_sdk_ui::Timeline;
 
-/// The real source's answer to `ChatCommand::Send` while sending is not built (part 2a-1): in words, to the person.
-pub(super) fn refuse_send() -> ChatUpdate {
-    ChatUpdate::Error(NOT_ENABLED.into())
+/// Who gets the keys of an encrypted message, and whom Shale reads (CHAT-516), as Element X sets them. The default
+/// is `ErrorOnVerifiedUserProblem` and `Untrusted` (everyone's messages are read); the switch `chat_exclude_insecure_devices`
+/// is Element X's "Exclude insecure devices when sending/receiving messages": `IdentityBasedStrategy` and
+/// `CrossSignedOrLegacy`. Set wherever a client is built (sign-in and restore), so a change ends the client and
+/// builds it again.
+pub fn strategies(exclude_insecure: bool) -> (CollectStrategy, DecryptionSettings) {
+    if exclude_insecure {
+        (CollectStrategy::IdentityBasedStrategy, DecryptionSettings { sender_device_trust_requirement: TrustRequirement::CrossSignedOrLegacy })
+    } else {
+        (CollectStrategy::ErrorOnVerifiedUserProblem, DecryptionSettings { sender_device_trust_requirement: TrustRequirement::Untrusted })
+    }
+}
+
+/// What a timeline tracks of receipts (CHAT-517): nothing while the setting is `off`, which is what CHAT-100 did, so
+/// the SDK sends none by itself either.
+pub fn receipt_tracking(mode: ReceiptMode) -> TimelineReadReceiptTracking {
+    match mode {
+        ReceiptMode::Off => TimelineReadReceiptTracking::Disabled,
+        ReceiptMode::Private | ReceiptMode::Public => TimelineReadReceiptTracking::MessageLikeEvents,
+    }
+}
+
+/// The message as the SDK sends it: `body`, and `formatted_body` with the format `org.matrix.custom.html` when there is
+/// HTML (CHAT-503).
+pub fn content(message: &Outgoing) -> RoomMessageEventContent {
+    match &message.html {
+        Some(html) => RoomMessageEventContent::text_html(&message.body, html),
+        None => RoomMessageEventContent::text_plain(&message.body),
+    }
+}
+
+/// Give a message to the room's send queue (CHAT-510): it is a local echo of the timeline at once, and the queue sends
+/// it. Called only after the hold (CHAT-509). The error says why in words and holds no text.
+pub async fn send(timeline: &Timeline, message: &Outgoing) -> Result<(), String> {
+    timeline.send(content(message).into()).await.map(|_| ()).map_err(|e| format!("The message could not be queued: {e}"))
+}
+
+/// Whether the room is encrypted, asked of the server when the device does not know yet (CHAT-514): the state at the
+/// moment a message is sent.
+pub async fn encryption_state(room: &Room) -> Result<Encryption, String> {
+    room.latest_encryption_state().await.map(super::chat_sdk::encryption_of).map_err(|e| format!("Whether the room is encrypted could not be found out: {e}"))
+}
+
+/// The local echo of a timeline by its id (the `event_id` of its item), with its send handle.
+async fn echo(timeline: &Timeline, item: &str) -> Result<matrix_sdk::send_queue::SendHandle, String> {
+    let items = timeline.items().await;
+    items.iter().find(|i| i.unique_id().0 == item).and_then(|i| i.as_event()).and_then(|e| e.local_echo_send_handle()).ok_or_else(|| "This message has left already, or is gone.".to_string())
+}
+
+/// Take back a message that has not reached the server (CHAT-510). False: it had left.
+pub async fn cancel(timeline: &Timeline, item: &str) -> Result<bool, String> {
+    echo(timeline, item).await?.abort().await.map_err(|e| format!("The message could not be taken back: {e}"))
+}
+
+/// Try a failed message again (CHAT-510): the queue sends it with the strategy of the client as it is now.
+pub async fn retry(timeline: &Timeline, item: &str) -> Result<(), String> {
+    echo(timeline, item).await?.unwedge().await.map_err(|e| format!("The message could not be tried again: {e}"))
+}
+
+/// Tell the room that the person types or has stopped (CHAT-518); the SDK sends at most one request per its own timeout.
+pub async fn typing(room: &Room, on: bool) -> Result<(), String> {
+    room.typing_notice(on).await.map_err(|e| format!("The typing notice could not be sent: {e}"))
+}
+
+/// Tell the room that the person has read up to its latest message (CHAT-517): `m.read` for `public`, else `m.read.private`.
+pub async fn mark_read(timeline: &Timeline, public: bool) -> Result<bool, String> {
+    let kind = if public { ReceiptType::Read } else { ReceiptType::ReadPrivate };
+    timeline.mark_as_read(kind).await.map_err(|e| format!("The read receipt could not be sent: {e}"))
+}
+
+/// What the person decided about someone whose device or identity stopped a send (CHAT-516): withdraw the
+/// verification of that person, or trust their identity as it is now. Never done by itself.
+pub async fn resolve_identity(client: &Client, user: &str, action: IdentityAction) -> Result<(), String> {
+    let user_id = UserId::parse(user).map_err(|_| "This is not a user's address.".to_string())?;
+    let identity = client.encryption().get_user_identity(&user_id).await.map_err(|e| format!("The keys of {user} could not be read: {e}"))?.ok_or_else(|| format!("{user} has no keys that this device knows."))?;
+    match action {
+        IdentityAction::Withdraw => identity.withdraw_verification().await.map_err(|e| format!("The verification of {user} could not be withdrawn: {e}")),
+        IdentityAction::Pin => identity.pin().await.map_err(|e| format!("The new identity of {user} could not be trusted: {e}")),
+    }
 }
 
 /// The SDK's mode for the chat's (the other way of `chat_sdk::notify_mode`).
@@ -62,9 +143,12 @@ mod tests {
         "retry_send(",
         "edit_with_attachment(",
         "EditedContent",
+        "AnyMessageLikeEventContent",
+        "RoomMessageEventContent",
         ".redact(",
         "toggle_reaction(",
         // receipts, typing, flags
+        "ReceiptType",
         "send_single_receipt(",
         "send_multiple_receipts(",
         "mark_as_read(",
@@ -86,11 +170,16 @@ mod tests {
         "delete_user_defined_room_rules(",
         // identities
         "withdraw_verification(",
+        ".pin(",
     ];
 
-    /// What `chat_send.rs` itself may contain of [`WRITES`]: a room's notification mode (CHAT-530, the first writer). A part that builds a call adds it
-    /// here, and the test then still says that no other file has it.
-    const ALLOWED_HERE: &[&str] = &["set_room_notification_mode("];
+    /// What `chat_send.rs` itself may contain of [`WRITES`], and exactly what the rows allow: a room's notification mode
+    /// (CHAT-530), the message of the box and its queue (CHAT-510: the content, `SendHandle` with `unwedge` and `abort`),
+    /// the typing notice (CHAT-518), the read receipt (CHAT-517: the type, the tracking that turns it on, `mark_as_read`)
+    /// and the two decisions about an identity (CHAT-516: `withdraw_verification`, `pin`). A part that builds a call adds
+    /// it here, and the test then still says that no other file has it.
+    const ALLOWED_HERE: &[&str] =
+        &["set_room_notification_mode(", "RoomMessageEventContent", "SendHandle", "unwedge(", "mark_as_read(", "ReceiptType", "typing_notice(", "TimelineReadReceiptTracking::MessageLikeEvents", "withdraw_verification(", ".pin("];
 
     /// The code of a source: without its tests and without comment lines.
     fn code(source: &str) -> String {
@@ -147,14 +236,44 @@ mod tests {
             }
         }
         assert!(seen_this, "chat_send.rs is among the files");
-        // the real source's receipts stay off (CHAT-100; CHAT-517 makes them a setting later)
-        assert!(code(include_str!("chat_rt.rs")).contains("TimelineReadReceiptTracking::Disabled"), "the timelines track no read receipts, so the SDK sends none");
+        // the real source's timelines are built with the tracking that the setting says (CHAT-100, CHAT-517): it
+        // names no tracking of its own, so the SDK sends no receipt by itself unless the person turned them on
+        let rt = code(include_str!("chat_rt.rs"));
+        assert!(rt.contains("chat_send::receipt_tracking(") && !rt.contains("TimelineReadReceiptTracking::"), "the timelines track what the setting says");
     }
 
-    // spec: CHAT-501
+    // spec: CHAT-517, CHAT-100
     #[test]
-    fn chat_501_the_real_source_refuses_a_send_in_words() {
-        assert_eq!(refuse_send(), ChatUpdate::Error("Sending is not enabled in this build.".into()));
+    fn chat_517_receipts_are_tracked_only_when_the_setting_is_on() {
+        assert!(!receipt_tracking(ReceiptMode::Off).is_enabled(), "off: the timelines track no receipts and the SDK sends none");
+        assert!(receipt_tracking(ReceiptMode::Private).is_enabled() && receipt_tracking(ReceiptMode::Public).is_enabled());
+        assert_eq!(
+            (ReceiptMode::parse("off"), ReceiptMode::parse("private"), ReceiptMode::parse("public"), ReceiptMode::parse("everyone"), ReceiptMode::parse("")),
+            (ReceiptMode::Off, ReceiptMode::Private, ReceiptMode::Public, ReceiptMode::Off, ReceiptMode::Off)
+        );
+        assert_eq!(ReceiptMode::default(), ReceiptMode::Off);
+    }
+
+    // spec: CHAT-516
+    #[test]
+    fn chat_516_the_default_is_error_on_verified_user_problem_with_untrusted_decryption_and_the_switch_is_identity_based_with_cross_signed_or_legacy() {
+        let (send, read) = strategies(false);
+        assert!(matches!(send, CollectStrategy::ErrorOnVerifiedUserProblem), "Element X's default, not the SDK's AllDevices");
+        assert!(matches!(read.sender_device_trust_requirement, TrustRequirement::Untrusted));
+        let (send, read) = strategies(true);
+        assert!(matches!(send, CollectStrategy::IdentityBasedStrategy), "Element X's opt-in");
+        assert!(matches!(read.sender_device_trust_requirement, TrustRequirement::CrossSignedOrLegacy));
+        assert!(!crate::config::Config::default().chat_exclude_insecure_devices, "off by default");
+    }
+
+    // spec: CHAT-503, CHAT-504
+    #[test]
+    fn chat_510_a_message_goes_as_body_and_formatted_body_when_it_has_html() {
+        use matrix_sdk::ruma::events::room::message::MessageType;
+        let plain = content(&Outgoing { body: "hi".into(), html: None });
+        assert!(matches!(&plain.msgtype, MessageType::Text(t) if t.body == "hi" && t.formatted.is_none()));
+        let html = content(&Outgoing { body: "**hi**".into(), html: Some("<p><strong>hi</strong></p>".into()) });
+        assert!(matches!(&html.msgtype, MessageType::Text(t) if t.body == "**hi**" && t.formatted.as_ref().is_some_and(|f| f.body == "<p><strong>hi</strong></p>")));
     }
 
     // spec: CHAT-530, CHAT-174
