@@ -693,7 +693,7 @@ pub fn input_log_path() -> PathBuf {
     if let Some(p) = INPUT_LOG_TEST_PATH.with(|c| c.borrow().clone()) {
         return p;
     }
-    crate::userdirs::cache_dir().unwrap_or_else(std::env::temp_dir).join("shale").join("input-debug.log")
+    crate::userdirs::cache_dir().unwrap_or_else(crate::userdirs::no_home_dir).join("shale").join("input-debug.log")
 }
 
 /// When this program was built, as "YYYY-MM-DD HH:MM UTC".

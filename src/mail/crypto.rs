@@ -368,7 +368,8 @@ impl SigLine {
             SigState::Good if self.scope != Scope::Whole => (Level::Warn, format!("{std} signature checks out for the signed part: {who} (key {fp}).")),
             SigState::Good => {
                 let l = if matches!(s.trust, Trust::Full | Trust::Ultimate) { Level::Good } else { Level::Warn };
-                (l, format!("{std} signature is valid: {who} (key {fp}); {trust}."))
+                let note = if s.revocation_unchecked && matches!(s.trust, Trust::Full | Trust::Ultimate | Trust::Marginal) { " No revocation list was available, so revocation was not checked." } else { "" };
+                (l, format!("{std} signature is valid: {who} (key {fp}); {trust}.{note}"))
             }
             SigState::Bad => (Level::Bad, format!("BAD {std} signature: the mail was changed after it was signed, or it is forged (claimed signer: {who}).")),
             SigState::UnknownKey if s.fingerprint.is_empty() => (Level::Warn, format!("Signed with a {std} certificate that is not in your keyring, so the signature cannot be checked. Import the certificate to check it.")),
@@ -1585,7 +1586,7 @@ mod tests {
     fn the_strip_says_what_gnupg_said_with_a_colour_for_each_state() {
         let line = |state, trust, scope, from_ok| SigLine {
             standard: CryptoStandard::OpenPgp,
-            sig: SigStatus { state, key_id: "AAAA".into(), fingerprint: "0123456789ABCDEF0123456789ABCDEF01234567".into(), signer: "Ada <ada@x.org>".into(), trust, time: None, emails: vec![] },
+            sig: SigStatus { state, key_id: "AAAA".into(), fingerprint: "0123456789ABCDEF0123456789ABCDEF01234567".into(), signer: "Ada <ada@x.org>".into(), trust, time: None, emails: vec![], revocation_unchecked: false },
             scope,
             from_ok,
         };

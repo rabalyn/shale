@@ -132,7 +132,7 @@ pub fn uses_repo(vault: &Path) -> bool {
 pub(crate) fn no_hooks_dir() -> &'static Path {
     static DIR: std::sync::OnceLock<PathBuf> = std::sync::OnceLock::new();
     DIR.get_or_init(|| {
-        let dir = crate::userdirs::data_dir().unwrap_or_else(crate::userdirs::temp_dir).join("shale").join("no-hooks");
+        let dir = crate::userdirs::data_dir().unwrap_or_else(crate::userdirs::no_home_dir).join("shale").join("no-hooks");
         let _ = std::fs::create_dir_all(&dir);
         dir
     })
@@ -691,7 +691,8 @@ fn resolve(git: &Git, vault: &Path, opts: &Options, ident: &[String], report: &m
             }
         };
         let (ours, theirs) = (blob(2)?, blob(3)?);
-        let abs = vault.join(path);
+        // a link in the way (also in a folder of the path) is never written through (SEC-047)
+        let abs = crate::vault::write_path(vault, &vault.join(path)).map_err(|e| e.to_string())?;
         match (ours, theirs) {
             (Some(o), Some(t)) => {
                 if path == STATE_PATH {
@@ -702,7 +703,8 @@ fn resolve(git: &Git, vault: &Path, opts: &Options, ident: &[String], report: &m
                     crate::fsutil::write_atomic(&abs, &lfs::expand(git, vault, t.clone())).map_err(|e| e.to_string())?;
                     if o != t {
                         let copy = conflict_name(Path::new(path), &opts.stamp, |p| vault.join(p).exists() || taken.iter().any(|x| x == p));
-                        crate::fsutil::write_atomic(&vault.join(&copy), &lfs::expand(git, vault, o)).map_err(|e| e.to_string())?;
+                        let copy_abs = crate::vault::write_path(vault, &vault.join(&copy)).map_err(|e| e.to_string())?;
+                        crate::fsutil::write_atomic(&copy_abs, &lfs::expand(git, vault, o)).map_err(|e| e.to_string())?;
                         add.push(copy.to_string_lossy().into_owned());
                         report.conflicts.push((PathBuf::from(path), copy.clone()));
                         taken.push(copy);

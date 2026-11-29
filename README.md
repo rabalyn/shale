@@ -288,7 +288,7 @@ cargo build --release
 ./target/release/shale --vault ~/Notes    # opens a folder as vault
 ```
 
-The Matrix chat is the cargo feature `matrix` (the release builds have it; it adds a minute or two of build time and a C compiler): `cargo build --release --features matrix`.
+The Matrix chat is the cargo feature `matrix`, on by default (it adds a minute or two of build time and needs a C compiler); `cargo build --release --no-default-features --features typst` builds without it.
 
 You need a Rust toolchain (1.89 or newer; CI uses the version in `rust-toolchain.toml`). On Linux also
 the usual desktop libraries (Wayland or X11, plus OpenGL/Vulkan drivers, and a C compiler for the

@@ -5,3 +5,4 @@
 - **An answer to an encrypted mail starts encrypted**, and sending it unencrypted asks first (MAIL-244).
 - **Address completion learns only the people you wrote to**, not every sender (MAIL-245).
 - **Mail store and IMAP checks**: a fetch keeps only the messages that were asked for, and a folder whose directory name is already used by another folder (case, device names) is refused instead of written into (SEC-044).
+- **S/MIME reading works with keyboxd**: signed mails verify as trusted and certificates are offered for encrypting also when GnuPG keeps them in keyboxd (`use-keyboxd`); a signature that was checked without a revocation list says so in the signature strip (SEC-053).

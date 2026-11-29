@@ -419,7 +419,7 @@ stops). **On Linux** (kernel 5.13 or newer, with Landlock) the kernel also keeps
 system's folders, the template folders and your fonts folders for reading, to their temporary folder for writing, and
 away from the network (kernel 6.7 or newer); a template that reads a file elsewhere, for example a font in another
 folder, then fails with a "cannot find file" message: put such fonts in `~/.local/share/fonts` or the template's folder.
-Without Landlock, and on macOS and Windows, the programs run without that last limit.
+The programs also get no network of their own to reach (not even UDP) where the system lets them. **On macOS** the system's `sandbox-exec` keeps them to the same folders and away from the network. **On Windows** the programs are not sandboxed yet (an AppContainer is planned); the same holds on a Linux kernel without Landlock or a Mac without `sandbox-exec`. The export then adds a warning, "The compile runs without a sandbox on this system", and you should compile only templates and documents you trust.
 
 # LaTeX export: template sets
 

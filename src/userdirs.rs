@@ -31,6 +31,18 @@ pub fn temp_dir() -> PathBuf {
     }
 }
 
+/// Where the folders of the person would be when the system names no home (no `$HOME`): never the
+/// shared temp folder, where another user could have made the path first (SEC-048). A folder that
+/// can not be made (`/dev/null/…`, `NUL\…` on Windows), so that what needs it reports an error
+/// instead of writing into a place others can reach.
+pub fn no_home_dir() -> PathBuf {
+    if cfg!(windows) {
+        PathBuf::from(r"NUL\shale-no-home")
+    } else {
+        PathBuf::from("/dev/null/shale-no-home")
+    }
+}
+
 macro_rules! user_dir {
     ($(#[$doc:meta])* $name:ident, $dirs:path, $sub:literal) => {
         $(#[$doc])*

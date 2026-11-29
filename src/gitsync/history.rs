@@ -42,7 +42,7 @@ macro_rules! osv {
 
 /// Where the histories of the vaults without `.git` live: `<data folder>/shale/history`.
 pub fn default_root() -> PathBuf {
-    crate::userdirs::data_dir().unwrap_or_else(std::env::temp_dir).join("shale").join("history")
+    crate::userdirs::data_dir().unwrap_or_else(crate::userdirs::no_home_dir).join("shale").join("history")
 }
 
 /// The vault's ID, relative to the vault: 128 random bits in hex, one line. Synced with the vault
@@ -328,7 +328,8 @@ pub fn local_git_dir(vault: &Path, history_root: &Path) -> Result<PathBuf, Strin
 }
 
 fn write_id(vault: &Path, id: &str) -> Result<(), String> {
-    let p = vault.join(ID_FILE);
+    // `.shale` as a link would send the write out of the vault (SEC-047)
+    let p = crate::vault::write_path(vault, &vault.join(ID_FILE)).map_err(|e| format!("could not write {}: {e}", vault.join(ID_FILE).display()))?;
     if let Some(d) = p.parent() {
         std::fs::create_dir_all(d).map_err(|e| format!("could not make {}: {e}", d.display()))?;
     }

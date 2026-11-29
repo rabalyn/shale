@@ -4,7 +4,7 @@
 
 use super::callouts::free_name;
 use crate::app::{Options, SettingsTab, ShaleApp};
-use crate::callout::custom::{set, test_lock, CustomType};
+use crate::callout::custom::{set, CustomType};
 use crate::callout::palette::tokens_of_hue;
 use crate::ui_test_support::Headless;
 use eframe::egui::{Color32, Event, Key, Modifiers, PointerButton};
@@ -81,7 +81,6 @@ fn idea() -> CustomType {
 // spec: EDIT-162
 #[test]
 fn edit_162_add_a_type_name_and_colour_it_and_the_note_behind_follows_and_the_file_has_it() {
-    let _g = test_lock();
     set(&[]);
     let mut w = W::new("add", vec![]);
     let note = tokens_of_hue(&crate::theme::palette(), crate::theme::palette().link);
@@ -111,7 +110,6 @@ fn edit_162_add_a_type_name_and_colour_it_and_the_note_behind_follows_and_the_fi
 // spec: EDIT-162
 #[test]
 fn edit_162_a_bad_entry_says_what_is_wrong_and_a_removed_one_is_gone_from_the_note_and_the_file() {
-    let _g = test_lock();
     let bad = CustomType { name: "warning".into(), colour: "orange".into(), icon: "rocket".into(), aliases: vec![] };
     let mut w = W::new("bad", vec![idea(), bad]);
     w.open_settings();
@@ -149,7 +147,6 @@ fn edit_162_a_new_type_gets_a_free_name() {
 // spec: EDIT-162
 #[test]
 fn edit_162_the_icon_list_opens_with_the_shapes_and_every_shape_of_it_is_accepted_by_the_checks() {
-    let _g = test_lock();
     let mut w = W::new("icon", vec![idea()]);
     w.open_settings();
     assert!(!w.shows("abstract"), "the list is closed");
