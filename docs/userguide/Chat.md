@@ -126,9 +126,9 @@ Try it without an account: `shale --screenshot out.png --view chat` shows made-u
 
 ![[chat-compose.png]]
 
-Sending is being built (#847). In this version **only the demo account** has a working input box; the box of a real
-account is greyed out and says "Sending is not enabled in this build.", and nothing you type there is kept or sent.
-Try it with the demo account (**Settings → Matrix → Advanced → Add demo account**).
+You can write in any room of a signed-in account, and in the demo account's rooms (**Settings → Matrix → Advanced → Add
+demo account**) to try it without a server. Everything here is built so that a message does not go out by accident, and so
+that you know who can read it.
 
 - The **input box** is under the room's timeline. It grows to six lines and then scrolls. What you type stays in
   the box of its room while Shale runs (switching rooms keeps each draft) and is **never written to disk**. A message that
@@ -147,8 +147,43 @@ Try it with the demo account (**Settings → Matrix → Advanced → Add demo ac
 - **Ctrl+Enter** (Cmd+Enter on macOS) sends and **Enter** adds a line; the hint under the box says which. Choose
   **Enter** to send and Shift+Enter for a new line in **Settings → Matrix → Sending**. Enter never sends while an
   input method (for Japanese, Chinese, Korean) has its candidate list open. The **Send** button works with either setting.
-- Not built yet in this part: the undo window, the unencrypted-room warning, read receipts and typing notices (the settings
-  for them are there and take effect with sending), emoji, the formatting bar and files as attachments.
+- **Undo window**: after the send key or **Send**, the message is **not** sent. It waits on your computer for 5 seconds
+  (**Settings → Matrix → Sending → Undo window**, 0 to 30; 0 sends at once). A line under the timeline says "Sending in 4 s…"
+  with **Undo** (the text comes back into the box and nothing has left your computer) and **Send now**. Messages leave
+  in the order you wrote them, also when you change room, tab or view meanwhile (the line then names the room). When you
+  close the window with messages waiting, Shale asks "N messages are waiting to be sent: Send now, Discard, Cancel"; signing
+  out or removing the account discards them and says so. A message that cannot be handed over when its time is up
+  (the account is not connected, or the room is not encrypted any more) is not lost: it goes back into the box with the reason.
+- **Sending, failing, retrying**: once the hold is over the message shows in the timeline at once, as yours, with
+  "Sending…". When the server has it, it is a normal message (no second copy). If the connection is down it says "Waiting for
+  the connection…" and goes out by itself when it is back; a message still waiting when you quit goes out the next time the
+  account connects (the timeline says so). **Cancel** takes back a message that has not been sent. A message that failed says
+  "Not sent:" with the reason in words (no connection, the server refused it, too large, a trust problem, or something else)
+  and offers **Retry** and **Discard**. A message you sent is saved to a chat note (see below) only when the server's own copy
+  comes back with the sync: one that was undone or discarded is in no note.
+- **Is the room encrypted?** A room that is **not encrypted** says so above the box, in the warning colour: "This room is
+  not encrypted. The server and its administrators can read what you send.", and the **Send** button carries an open lock.
+  An encrypted room says "Encrypted" with a closed lock. While the device cannot tell yet, the box is off and says why.
+- **Your device**: a device that is not verified may send, but other people see a warning on your messages, and the box says
+  so. Sending never starts a verification or creates keys; the banner above the box (see [[Chat#Verify this device]]) stays.
+- **Who gets the key of an encrypted message** follows **Element X**: the message goes to every device of the people in the room,
+  except that a send **fails** when a person *you verified* has a new device that is not signed by them, or has a new identity.
+  Shale then says whose device or identity it is and offers **Withdraw verification…** or **Pin the new identity…** (each asks first, naming
+  the person), then **Retry**; it never does either by itself and never sends to that device without one of them. The switch
+  **Settings → Matrix → Sending → Exclude insecure devices when sending** (off by default, as in Element X) sends keys only to
+  devices that their owner has signed and shows messages of devices that are not cross-signed as unreadable; the box then says
+  "Devices that are not cross-signed cannot read your messages." Changing it ends the connection of the accounts and builds it
+  again; messages that wait are not lost.
+- **Read receipts** (**Settings → Matrix → Sending → Read receipts**, `off` by default): `private` or `public` tells the
+  server that you read the room **only** for the room that is open in the focused window, scrolled to its last message, after it was shown for 2 seconds. Never for a room in the
+  background and never by the archive. With `off` Shale's own unread counts still reset when you read a room here; other clients
+  keep showing it as unread.
+- **Typing notices** (**Settings → Matrix → Sending → Tell the room while I type**, off by default): when on, the room sees that you type
+  (at most one notice every 4 seconds, ended when the box is idle for 5 seconds, sent, emptied, left or the account goes offline).
+  Off sends nothing, not even the end of a notice. The notices of others are not shown.
+- **Saving a chat to notes stays read-only** toward the server: archiving, searching and the notification center never send a
+  message, a receipt or a typing notice; only what you start in the box and the menu of a message does.
+- Not built yet: emoji, the formatting bar and files as attachments.
 
 # Saving chats into the vault
 
