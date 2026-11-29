@@ -241,7 +241,7 @@ impl Category {
     /// The category of a definable action, by its id.
     pub fn of_def(def: &Def) -> Category {
         let id = def.id;
-        if id.starts_with("note.") {
+        if id.starts_with("note.") || id.starts_with("chat.") {
             Category::Format
         } else if id.starts_with("mail.") {
             Category::Mail
@@ -276,10 +276,12 @@ pub enum Where {
     EditorNormal,
     Drawing,
     Dialogs,
+    ChatBox,
 }
 
 impl Where {
-    pub const ALL: [Where; 12] = [Where::Global, Where::NoteView, Where::Editor, Where::Text, Where::MailView, Where::FileList, Where::SearchResults, Where::ListWindow, Where::MainViews, Where::EditorNormal, Where::Drawing, Where::Dialogs];
+    pub const ALL: [Where; 13] =
+        [Where::Global, Where::NoteView, Where::Editor, Where::Text, Where::MailView, Where::FileList, Where::SearchResults, Where::ListWindow, Where::MainViews, Where::EditorNormal, Where::Drawing, Where::Dialogs, Where::ChatBox];
 
     pub fn label(self) -> &'static str {
         match self {
@@ -295,6 +297,7 @@ impl Where {
             Where::EditorNormal => "Vim normal",
             Where::Drawing => "Drawing",
             Where::Dialogs => "Dialogs",
+            Where::ChatBox => "Chat box",
         }
     }
 }
@@ -311,6 +314,7 @@ impl From<Scope> for Where {
             Scope::NoteView => Where::NoteView,
             Scope::Editor => Where::Editor,
             Scope::EditorNormal => Where::EditorNormal,
+            Scope::ChatBox => Where::ChatBox,
         }
     }
 }

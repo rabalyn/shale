@@ -1,5 +1,5 @@
 #!/bin/bash
-# Tests scripts/sign-release.sh (UPD-025, UPD-022, FORGE-026, ADR-0037) with a stub `gh` that serves a folder as the
+# Tests scripts/sign-release.sh (UPD-025, UPD-022, FORGE-027, ADR-0037) with a stub `gh` that serves a folder as the
 # release and records its calls, and a throwaway ssh key standing in for the owner's: the real
 # GitHub and the real key are never touched. Skipped (with a note) when ssh-keygen is missing.
 #   bash scripts/test-sign-release.sh
@@ -21,7 +21,7 @@ unset SHALE_SIGNING_KEY SHALE_RELEASE_PUB
 ssh-keygen -q -t ed25519 -N "" -C owner -f "$TMP/owner"
 ssh-keygen -q -t ed25519 -N "" -C stranger -f "$TMP/stranger"
 export SHALE_RELEASE_PUB="$TMP/owner.pub"
-# the checkout the owner signs from: the tag v1.2.3 is a commit of it (FORGE-026)
+# the checkout the owner signs from: the tag v1.2.3 is a commit of it (FORGE-027)
 mkdir "$TMP/repo"
 git -C "$TMP/repo" init -q
 git -C "$TMP/repo" -c user.name=t -c user.email=t@example.com commit -q --allow-empty -m one
@@ -116,7 +116,7 @@ if out=$(sign v1.2.3 2>&1); then nok "a download that does not match its checksu
 reset; export GH_NO_ATTESTATION=1
 if out=$(sign v1.2.3 2>&1); then nok "a file without a valid attestation was signed"; elif echo "$out" | command grep -q 'no valid build attestation' && [ "$(sigs)" = 0 ]; then ok "a file without a valid build attestation is not signed"; else nok "attestation: $out"; fi
 reset; export GH_DIGEST=0123456789012345678901234567890123456789
-if out=$(sign v1.2.3 2>&1); then nok "a build of another commit than the tag was signed"; elif echo "$out" | command grep -q 'was built from the commit' && [ "$(sigs)" = 0 ]; then ok "an attestation for another commit than the tag is refused (FORGE-026)"; else nok "digest: $out"; fi
+if out=$(sign v1.2.3 2>&1); then nok "a build of another commit than the tag was signed"; elif echo "$out" | command grep -q 'was built from the commit' && [ "$(sigs)" = 0 ]; then ok "an attestation for another commit than the tag is refused (FORGE-027)"; else nok "digest: $out"; fi
 reset; git -C "$TMP/repo" tag -d v1.2.3 >/dev/null
 if out=$(sign v1.2.3 2>&1); then nok "a tag missing in the checkout was accepted"; elif echo "$out" | command grep -q 'is not in this checkout'; then ok "a tag that is not in the checkout is refused"; else nok "no tag: $out"; fi
 git -C "$TMP/repo" tag v1.2.3

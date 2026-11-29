@@ -336,7 +336,7 @@ mod tests {
     fn archived(tag: &str, events: &[EventItem]) -> (Vault, test_dir::TestDir, ChatAccountEntry, PathBuf) {
         let (mut v, d) = vault(tag);
         let mut entry = consenting();
-        entry.auto_archive.push(super::super::AutoRoom { room: DEV.into(), since: 0 });
+        entry.auto_archive.push(super::super::AutoRoom { room: DEV.into(), since: 0, attachments: None });
         let w = sync_room(&mut v, &room(&entry), events).unwrap();
         (v, d, entry, w[0].path.clone())
     }
@@ -589,7 +589,7 @@ mod tests {
         let named = said(&all[0], &format!("see\n![[{}]]\n[[{}|file]]", crate::vault::rel_to_string(&mine), crate::vault::rel_to_string(&mine)));
         all[0] = named.clone();
         let mut entry = consenting();
-        entry.auto_archive.push(super::super::AutoRoom { room: DEV.into(), since: 0 });
+        entry.auto_archive.push(super::super::AutoRoom { room: DEV.into(), since: 0, attachments: None });
         let w = sync_room(&mut v, &room(&entry), &all).unwrap();
         let t = text(&v, &w[0].path);
         assert!(t.contains("\\[[") && !t.contains("\n![[z_media") && !t.contains("\n[[z_media"), "the sender's links are text: {t}");

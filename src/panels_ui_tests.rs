@@ -510,7 +510,7 @@ fn panel_settings_dialog_changes_settings_and_closes() {
     let mut p = P::new("settings", &[]);
     p.app.open_settings(SettingsTab::Vault);
     let shown = p.look(Show::Modals);
-    for want in ["Vault folder", "People folder", "Done", "Close this vault (back to the start screen)"] {
+    for want in ["Vault folder", "Address books", "Done", "Close this vault (back to the start screen)"] {
         assert!(shown.iter().any(|(_, l, _)| l == want), "{want:?} missing");
     }
     // check boxes change the setting
@@ -591,7 +591,7 @@ fn shown_labels(p: &mut P) -> Vec<String> {
 fn set_001_every_tab_of_the_settings_shows_the_settings_of_its_domain() {
     let mut p = P::new("settings-tabs", &[]);
     let wants: [(SettingsTab, &[&str]); 14] = [
-        (SettingsTab::Vault, &["Vault folder", "People folder"]),
+        (SettingsTab::Vault, &["Vault folder", "Address books"]),
         (SettingsTab::Editor, &["Cursor while typing", "Blinking cursor", "Show line numbers in the editor", "Update links in other notes when renaming", "Font colours"]),
         (SettingsTab::Vim, &["Vim-style editing", "Cursor in normal mode", "Esc from insert mode", "Link preview size"]),
         (SettingsTab::Appearance, &["Readable line length", "Dark drawing canvas"]),
@@ -880,7 +880,8 @@ fn set_002_settings_open_on_a_short_page() {
     // 200 points before the raster of NAV-042 (more room between the lines and the items)
     // (plus one line for each of the two boxes of the start screen and the file dialog, #686, #690)
     // (and one for the start-at-login box, #754, and one for the MCP box, #662)
-    assert!(height < 330.0, "the first page is {height} points high");
+    // (and one for the Add address book button, #834)
+    assert!(height < 360.0, "the first page is {height} points high");
     p.app.open_settings(SettingsTab::Editor);
     let shown = p.look(Show::Modals);
     let rect = |l: &str| shown.iter().find(|(_, t, _)| t.starts_with(l)).map(|x| x.2).unwrap_or_else(|| panic!("no {l:?}"));
@@ -1365,6 +1366,48 @@ fn type_into(p: &mut P, n: usize, text: &str) {
     } else {
         p.type_text(Show::Modals, text);
     }
+}
+
+// spec: PPL-001, ZAM-060, CFG-020
+#[test]
+fn ppl_001_the_vault_tab_adds_renames_and_removes_address_books() {
+    use crate::vault_state::{AddressBook, BookKind};
+    let mut p = P::new("settings-books", &[]);
+    p.app.vdata.settings.people_dir = "Kontakte".into();
+    p.app.open_settings(SettingsTab::Vault);
+    assert!(p.shows(Show::Modals, "Address books") && p.shows(Show::Modals, "Add address book"));
+    // the old setting shows as the one book; the list is not written until something changes
+    assert_eq!(p.app.vdata.settings.books().len(), 1);
+    assert!(p.app.vdata.settings.address_books.is_empty());
+    // add a second
+    p.click(Show::Modals, "Add address book");
+    assert_eq!(
+        p.app.vdata.settings.address_books,
+        vec![AddressBook { name: "People".into(), folder: "Kontakte".into(), kind: BookKind::Own }, AddressBook { name: "Address book 2".into(), folder: String::new(), kind: BookKind::Own }],
+        "the old setting became the first entry"
+    );
+    // rename it and give it a folder (boxes: the vault folder, then name and folder of each book)
+    type_into(&mut p, 3, "Work");
+    type_into(&mut p, 4, "Firma");
+    assert_eq!((p.app.vdata.settings.address_books[1].name.as_str(), p.app.vdata.settings.address_books[1].folder.as_str()), ("Work", "Firma"));
+    assert_eq!(p.app.vdata.settings.book_folders(), vec!["Kontakte".to_string(), "Firma".to_string()]);
+    // change the folder of the first: the old key follows it
+    type_into(&mut p, 2, "Nachbarn");
+    assert_eq!((p.app.vdata.settings.people_dir.as_str(), p.app.vdata.settings.address_books[0].folder.as_str()), ("Nachbarn", "Nachbarn"));
+    // remove the first (the topmost one): the second is the only (and first) one, the old key follows it
+    let top_remove = |p: &mut P| {
+        let seen = p.look(Show::Modals);
+        seen.iter().filter(|(r, l, _)| *r == Role::Button && l == "Remove book").map(|x| x.2).min_by(|a, b| a.min.y.partial_cmp(&b.min.y).unwrap()).expect("a Remove book button")
+    };
+    let r = top_remove(&mut p);
+    p.click_rect(Show::Modals, r, PointerButton::Primary);
+    assert_eq!(p.app.vdata.settings.address_books.len(), 1);
+    assert_eq!(p.app.vdata.settings.address_books[0].name, "Work");
+    assert_eq!(p.app.vdata.settings.people_dir, "Firma");
+    // the last one cannot be removed
+    let r = top_remove(&mut p);
+    p.click_rect(Show::Modals, r, PointerButton::Primary);
+    assert_eq!(p.app.vdata.settings.address_books.len(), 1, "the last address book stays");
 }
 
 // spec: MEDIA-019, CFG-070

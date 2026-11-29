@@ -1,4 +1,4 @@
-//! The Vault tab: the folder, closing it and the people folder.
+//! The Vault tab: the folder, closing it and the address books.
 
 use super::anchor::anchor;
 use super::Asks;
@@ -71,17 +71,9 @@ impl ShaleApp {
             self.cfg.vault = None;
             asks.close = true;
         }
-        crate::theme::section(ui, "People");
-        changed |= anchor(ui, "vault.people_dir", |ui| {
-            ui.horizontal(|ui| {
-                ui.label("People folder");
-                ui.add(egui::TextEdit::singleline(&mut self.vdata.settings.people_dir).hint_text(crate::import::people::DEFAULT_DIR).desired_width(220.0))
-                    .on_hover_text("Contact notes live here. Type [[p and a name to link a person; imported e-mails and events find their people here.")
-                    .changed()
-            })
-            .inner
-        });
-        crate::theme::hint(ui, "Type [[p followed by a name to pick a person from this folder (or make a new contact note).");
+        crate::theme::section(ui, "Address books");
+        changed |= anchor(ui, "vault.address_books", |ui| self.address_books_ui(ui));
+        crate::theme::hint(ui, "Type [[p followed by a name to pick a person from any of these folders. New contact notes are made in the first one; imports and mail address completion use all of them.");
         crate::theme::section(ui, "Bibliography");
         changed |= anchor(ui, "vault.bibliography", |ui| {
             ui.horizontal(|ui| {
@@ -98,6 +90,42 @@ impl ShaleApp {
         changed |= self.export_fonts_ui(ui);
         self.names_check_ui(ui);
         self.outside_check_ui(ui);
+        changed
+    }
+
+    /// The address books (PPL-001, ZAM-060): a row each with its name and folder, a button to remove it
+    /// (the last one stays) and one to add a book. True when the list changed.
+    fn address_books_ui(&mut self, ui: &mut Ui) -> bool {
+        let mut books = self.vdata.settings.books();
+        let (mut changed, mut remove) = (false, None);
+        let many = books.len() > 1;
+        for (i, b) in books.iter_mut().enumerate() {
+            ui.horizontal(|ui| {
+                changed |= ui.add(egui::TextEdit::singleline(&mut b.name).hint_text("Name").desired_width(100.0)).on_hover_text("The name of the address book").changed();
+                changed |= ui
+                    .add(egui::TextEdit::singleline(&mut b.folder).hint_text(crate::import::people::DEFAULT_DIR).desired_width(140.0))
+                    .on_hover_text("The folder of its contact notes. The first book of your own is where new contact notes are made.")
+                    .changed();
+                if b.kind == crate::vault_state::BookKind::Zammad {
+                    ui.label(egui::RichText::new("Zammad").small().color(crate::theme::palette().muted));
+                }
+                if ui.add_enabled(many, egui::Button::new("Remove book")).on_hover_text(if many { "Remove this address book from the list (its notes stay in the vault)" } else { "The last address book stays" }).clicked() {
+                    remove = Some(i);
+                }
+            });
+        }
+        if let Some(i) = remove {
+            books.remove(i);
+            changed = true;
+        }
+        if ui.button("Add address book").on_hover_text("Another folder of contact notes").clicked() {
+            books.push(crate::vault_state::AddressBook { name: format!("Address book {}", books.len() + 1), ..Default::default() });
+            changed = true;
+        }
+        if changed {
+            self.vdata.settings.address_books = books;
+            self.vdata.settings.sync_people_dir();
+        }
         changed
     }
 

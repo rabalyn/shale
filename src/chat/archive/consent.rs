@@ -50,11 +50,33 @@ pub fn set_auto(e: &mut ChatAccountEntry, room: &str, on: bool, now: i64) -> boo
     let is = auto_since(e, room).is_some();
     match (on, is) {
         (true, false) if given(e) => {
-            e.auto_archive.push(AutoRoom { room: room.into(), since: month_start(now) });
+            e.auto_archive.push(AutoRoom { room: room.into(), since: month_start(now), attachments: None });
             true
         }
         (false, true) => {
             e.auto_archive.retain(|r| r.room != room);
+            true
+        }
+        _ => false,
+    }
+}
+
+/// The room's own setting for saving attachments (CHAT-461): None as the account, or when the room is not archived.
+pub fn attachments_override(e: &ChatAccountEntry, room: &str) -> Option<bool> {
+    e.auto_archive.iter().find(|r| r.room == room).and_then(|r| r.attachments)
+}
+
+/// Does the room's automatic archive save attachments: its own setting, else the account's (`account`, CHAT-420).
+pub fn attachments(e: &ChatAccountEntry, room: &str, account: bool) -> bool {
+    attachments_override(e, room).unwrap_or(account)
+}
+
+/// Set the room's own setting for attachments (None: as the account). Only for a room that is archived
+/// automatically (the setting is kept with it). True when it changed.
+pub fn set_attachments(e: &mut ChatAccountEntry, room: &str, value: Option<bool>) -> bool {
+    match e.auto_archive.iter_mut().find(|r| r.room == room) {
+        Some(r) if r.attachments != value => {
+            r.attachments = value;
             true
         }
         _ => false,
@@ -113,6 +135,36 @@ mod tests {
         withdraw(&mut e);
         assert!(!given(&e) && e.auto_archive.is_empty());
         assert!(!set_auto(&mut e, "!dev", true, BASE), "asks again");
+    }
+
+    // spec: CHAT-461
+    #[test]
+    fn a_room_has_its_own_say_on_attachments_kept_with_it_and_an_old_file_means_as_the_account() {
+        let mut e = entry();
+        assert!(give(&mut e, phrase(), BASE));
+        assert!(!set_attachments(&mut e, "!dev", Some(false)), "a room that is not archived keeps nothing");
+        assert!(set_auto(&mut e, "!dev", true, BASE));
+        // as the account: the account's setting decides
+        assert_eq!(attachments_override(&e, "!dev"), None);
+        assert!(attachments(&e, "!dev", true) && !attachments(&e, "!dev", false));
+        // its own say wins over the account, either way
+        assert!(set_attachments(&mut e, "!dev", Some(false)));
+        assert!(!set_attachments(&mut e, "!dev", Some(false)), "no change");
+        assert!(!attachments(&e, "!dev", true));
+        assert!(set_attachments(&mut e, "!dev", Some(true)));
+        assert!(attachments(&e, "!dev", false));
+        // kept in the settings file with the room
+        let back: ChatAccountEntry = serde_json::from_str(&serde_json::to_string(&e).unwrap()).unwrap();
+        assert_eq!(attachments_override(&back, "!dev"), Some(true));
+        assert!(set_attachments(&mut e, "!dev", None));
+        assert!(!serde_json::to_string(&e).unwrap().contains("attachments"), "as the account writes nothing");
+        // stopping the room drops it: switched on again, the room starts as the account
+        assert!(set_attachments(&mut e, "!dev", Some(false)) && set_auto(&mut e, "!dev", false, BASE));
+        assert!(set_auto(&mut e, "!dev", true, BASE));
+        assert_eq!(attachments_override(&e, "!dev"), None);
+        // a settings file from before has no such field
+        let r: AutoRoom = serde_json::from_str(r#"{"room":"!dev","since":5}"#).unwrap();
+        assert_eq!(r.attachments, None);
     }
 
     // spec: CHAT-409

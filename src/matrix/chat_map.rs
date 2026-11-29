@@ -397,7 +397,7 @@ mod tests {
         }
     }
 
-    // spec: CHAT-451, SEC-052
+    // spec: CHAT-539, SEC-052
     #[test]
     fn the_shield_of_an_event_is_kept_on_its_item() {
         for shield in [Shield::Sound, Shield::Unverified, Shield::Suspect, Shield::InTheClear] {

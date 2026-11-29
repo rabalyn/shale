@@ -1,4 +1,4 @@
-//! Rules for the CI and release workflows (FORGE-024, FORGE-025): what keeps a job that runs project
+//! Rules for the CI and release workflows (FORGE-025, FORGE-026): what keeps a job that runs project
 //! or dependency code away from the credentials, caches and folders of the jobs that publish. The
 //! workflows of `.github/workflows` and `.forgejo/workflows` are read as YAML and every rule is
 //! checked; `scripts/land.sh` runs this with the other tests. The rules are also run against small
@@ -106,7 +106,7 @@ fn workflows(dir: &str) -> Vec<(String, String)> {
     out
 }
 
-// spec: FORGE-024, FORGE-025
+// spec: FORGE-025, FORGE-026
 #[test]
 fn forge_024_the_workflows_keep_code_and_credentials_apart() {
     let mut bad = Vec::new();
@@ -119,7 +119,7 @@ fn forge_024_the_workflows_keep_code_and_credentials_apart() {
     assert!(bad.is_empty(), "{}", bad.join("\n"));
 }
 
-// spec: FORGE-024: the reporting job holds only the issues token and runs no cargo
+// spec: FORGE-025: the reporting job holds only the issues token and runs no cargo
 #[test]
 fn forge_024_the_audit_report_has_its_own_token_and_job() {
     let sec = &workflows(".forgejo/workflows").into_iter().find(|(n, _)| n == "security.yml").unwrap().1;
@@ -133,7 +133,7 @@ fn forge_024_the_audit_report_has_its_own_token_and_job() {
     assert!(!sec.contains("secrets.MIRROR_DEPLOY_KEY"), "the push token is not used by the security workflow");
 }
 
-// spec: FORGE-025: the benchmark job reads and the upload job writes
+// spec: FORGE-026: the benchmark job reads and the upload job writes
 #[test]
 fn forge_025_the_benchmarks_are_built_with_read_access_and_uploaded_by_another_job() {
     let build = &workflows(".github/workflows").into_iter().find(|(n, _)| n == "build.yml").unwrap().1;
@@ -151,7 +151,7 @@ fn forge_025_the_benchmarks_are_built_with_read_access_and_uploaded_by_another_j
 const PIN: &str = "0123456789abcdef0123456789abcdef01234567";
 const DIGEST: &str = "@sha256:75d26c23c24cc6ea1cdabf0714a6bff8fd7bf3248716043fd7ae86dac7f41b94";
 
-// spec: FORGE-024, FORGE-025: each rule notices what it is for
+// spec: FORGE-025, FORGE-026: each rule notices what it is for
 #[test]
 fn forge_024_every_rule_notices_its_own_breach() {
     let good_forgejo = format!(
@@ -191,7 +191,7 @@ fn check_vendor(args: &[&str], root: &Path) -> (bool, String) {
     (out.status.success(), format!("{}{}", String::from_utf8_lossy(&out.stdout), String::from_utf8_lossy(&out.stderr)))
 }
 
-// spec: FORGE-028
+// spec: FORGE-029
 #[cfg(unix)]
 #[test]
 fn forge_028_vendor_matches_its_checksums() {
@@ -199,7 +199,7 @@ fn forge_028_vendor_matches_its_checksums() {
     assert!(ok, "{text}");
 }
 
-// spec: FORGE-028
+// spec: FORGE-029
 #[cfg(unix)]
 #[test]
 fn forge_028_a_changed_added_or_removed_vendor_file_is_noticed() {
@@ -223,7 +223,7 @@ fn forge_028_a_changed_added_or_removed_vendor_file_is_noticed() {
     assert!(!check_vendor(&[], root).0, "a removed file");
 }
 
-// spec: FORGE-029
+// spec: FORGE-030
 #[test]
 fn forge_029_no_script_in_the_root_bypasses_the_release_gate() {
     let root = Path::new(env!("CARGO_MANIFEST_DIR"));

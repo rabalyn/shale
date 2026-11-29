@@ -8,7 +8,7 @@
 # here, never on GitHub. A vulnerability fails the job (never the build or the release); warnings
 # do not.
 #
-# Two jobs (FORGE-024): `audit` runs `cargo audit` and holds no secret; `report` holds the GitHub
+# Two jobs (FORGE-025): `audit` runs `cargo audit` and holds no secret; `report` holds the GitHub
 # token, runs no cargo and no code of the dependency tree, and reads only the result of `audit`
 # (as job outputs: the image has no Node for the artifact actions). The token is the Actions secret
 # ADVISORY_ISSUES_TOKEN, a fine-grained GitHub token for rabalyn/shale with the single permission
@@ -30,7 +30,7 @@ jobs:
       json: ${{ steps.result.outputs.json }}
     container:
       image: docker.io/library/rust:1.100.0-bookworm@sha256:75d26c23c24cc6ea1cdabf0714a6bff8fd7bf3248716043fd7ae86dac7f41b94
-      # only this job's own folders (FORGE-024): no volume is shared with a job that runs other code
+      # only this job's own folders (FORGE-025): no volume is shared with a job that runs other code
       volumes:
         - /srv/data/deployments/forgejo-runner/cache/shale/registry-audit:/usr/local/cargo/registry
         - /srv/data/deployments/forgejo-runner/cache/shale/tools-audit:/cache/tools

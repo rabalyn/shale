@@ -5,7 +5,7 @@
 # 1. A macOS- or Windows-only failure shows at the check tag, before a release is made (#453);
 #    scripts/make-release.sh refuses while the latest run here is red (FORGE-020).
 # 2. The Rust cache of these jobs makes the next check quick. The release build (build.yml) restores
-#    no cache any more (FORGE-025): what a push to `main` saved must not become part of a release.
+#    no cache any more (FORGE-026): what a push to `main` saved must not become part of a release.
 # Nothing is published, only `contents: read`. A release pushes its tag to GitHub before `main` (the
 # mirror job), and the job `gate` then skips the tests here: the release build runs them again.
 name: main-check

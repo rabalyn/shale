@@ -3,5 +3,13 @@
   "people_dir": "People",
   "sync": {
     "enabled": false
+  },
+  "publish": {
+    "enabled": true,
+    "all_notes": true,
+    "private_types": [
+      "person"
+    ],
+    "site_address": "https://rabalyn.github.io/shale/guide/"
   }
 }

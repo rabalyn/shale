@@ -112,9 +112,13 @@
     return v;
   }
 
+  /** A shadow root, told by its node type and its host, not by `instanceof` (which reads the constructor of an object
+   *  that may belong to the page, #856). */
+  const isShadowRoot = (root) => root.nodeType === Node.DOCUMENT_FRAGMENT_NODE && !!root.host;
+
   /** The element, or the host of the shadow tree it is in, that a range of the light tree can be asked about. */
   function lightNode(node) {
-    for (let root = node.getRootNode(); root instanceof ShadowRoot; root = node.getRootNode()) node = root.host;
+    for (let root = node.getRootNode(); isShadowRoot(root); root = node.getRootNode()) node = root.host;
     return node;
   }
 
@@ -137,7 +141,21 @@
   };
 
   function walkKids(node, sink, st) {
-    for (const kid of kidsOf(node)) walk(kid, sink, st);
+    let kids;
+    try {
+      kids = kidsOf(node);
+    } catch (e) {
+      // a node the browser does not let this script read (Firefox: "Permission denied to access property"): left out and said (CLIP-031, #856)
+      st.skipped = true;
+      return;
+    }
+    for (const kid of kids) {
+      try {
+        walk(kid, sink, st);
+      } catch (e) {
+        st.skipped = true;
+      }
+    }
   }
 
   function walkText(node, sink, st) {
@@ -287,7 +305,7 @@
   function rangeAllowed(range) {
     for (const node of [range.startContainer, range.endContainer]) {
       const el = node.nodeType === Node.ELEMENT_NODE ? node : node.parentElement;
-      for (let up = el; up; up = up.parentElement || (up.getRootNode() instanceof ShadowRoot ? up.getRootNode().host : null)) {
+      for (let up = el; up; up = up.parentElement || (isShadowRoot(up.getRootNode()) ? up.getRootNode().host : null)) {
         if (editable(up)) return false;
       }
     }
@@ -333,6 +351,18 @@
     return btoa(s);
   }
 
+  /** A blob as base64 and its size, through a FileReader: only strings and numbers cross over. Firefox hands a content
+   *  script the page's own ArrayBuffer for `blob.arrayBuffer()`, and a Uint8Array made of it belongs to the page, so
+   *  `subarray` (which reads `constructor`) throws "Permission denied to access property" (#856, CLIP-031). */
+  function blobData(blob) {
+    return new Promise((resolve, reject) => {
+      const reader = new FileReader();
+      reader.onload = () => resolve({ mime: blob.type, size: blob.size, data: String(reader.result).replace(/^[^,]*,/, "") });
+      reader.onerror = () => reject(reader.error);
+      reader.readAsDataURL(blob);
+    });
+  }
+
   /** The bytes of a data: address, without any request. */
   function fromDataUrl(src) {
     const m = /^data:([^,;]*)((?:;[^,]*)?),(.*)$/s.exec(src);
@@ -343,9 +373,10 @@
         const bin = atob(decodeURIComponent(m[3]).replace(/\s+/g, ""));
         const bytes = new Uint8Array(bin.length);
         for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
-        return { mime, bytes };
+        return { mime, size: bytes.length, data: base64(bytes) };
       }
-      return { mime, bytes: new TextEncoder().encode(decodeURIComponent(m[3])) };
+      const bytes = new TextEncoder().encode(decodeURIComponent(m[3]));
+      return { mime, size: bytes.length, data: base64(bytes) };
     } catch (e) {
       return null;
     }
@@ -359,8 +390,7 @@
     try {
       const response = await fetch(src, { cache: "force-cache", signal: AbortSignal.timeout(LIMITS.fetchMs) });
       if (response.ok) {
-        const blob = await response.blob();
-        return { mime: blob.type, bytes: new Uint8Array(await blob.arrayBuffer()) };
+        return await blobData(await response.blob());
       }
     } catch (e) {
       // not readable this way
@@ -373,7 +403,7 @@
         canvas.height = el.naturalHeight;
         canvas.getContext("2d").drawImage(el, 0, 0);
         const blob = await new Promise((resolve) => canvas.toBlob(resolve, "image/png"));
-        if (blob) return { mime: "image/png", bytes: new Uint8Array(await blob.arrayBuffer()) };
+        if (blob) return { ...(await blobData(blob)), mime: "image/png" };
       } catch (e) {
         // tainted: the browser refuses to hand it over
       }
@@ -400,7 +430,7 @@
     const loadedNow = (img) => (img.el ? img.el.complete && img.el.naturalWidth > 0 : timing.has(img.src));
     const results = [];
     for (let i = 0; i < unique.length; i += 6) {
-      const batch = unique.slice(i, i + 6).map((img) => (img.src.startsWith("data:") || loadedNow(img) ? readable(img) : null));
+      const batch = unique.slice(i, i + 6).map((img) => (img.src.startsWith("data:") || loadedNow(img) ? readable(img).catch(() => null) : null));
       results.push(...(await Promise.all(batch)));
     }
     unique.forEach((img, i) => {
@@ -408,9 +438,9 @@
       if (got) {
         const type = (got.mime || "").toLowerCase();
         // the browser said what it is; Shale never takes SVG (CLIP-045) and checks the rest again
-        if (!type.startsWith("image/") || type.startsWith("image/svg") || got.bytes.length > LIMITS.image || total + got.bytes.length > LIMITS.clip) return;
-        total += got.bytes.length;
-        images.push({ src: img.src, mime: type, data: base64(got.bytes) });
+        if (!type.startsWith("image/") || type.startsWith("image/svg") || got.size > LIMITS.image || total + got.size > LIMITS.clip) return;
+        total += got.size;
+        images.push({ src: img.src, mime: type, data: got.data });
         return;
       }
       const current = img.el ? img.el.currentSrc === img.src : false;

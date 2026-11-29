@@ -32,6 +32,8 @@ struct H {
     width: f32,
     /// the last text a frame put on the clipboard
     copied: Option<String>,
+    /// the account-wide setting for attachments (CHAT-420) the tab is given
+    account_attachments: bool,
 }
 
 impl H {
@@ -44,7 +46,7 @@ impl H {
         st.set_ctx(&ctx);
         st.demo_delay = delay;
         st.sync_accounts(&entries);
-        H { ctx, t: 0.0, st, entries, chat, text: vec![], dir, copied: None, width: 1100.0 }
+        H { ctx, t: 0.0, st, entries, chat, text: vec![], dir, copied: None, width: 1100.0, account_attachments: true }
     }
 
     fn demo(tag: &str, room: Option<&str>) -> H {
@@ -63,14 +65,14 @@ impl H {
         st.set_ctx(&ctx);
         let e = st.accounts[0].entry.clone();
         let chat = Some(ChatRef { account: e.id.clone(), room: "!a".into() });
-        (H { ctx, t: 0.0, st, entries: vec![e], chat, text: vec![], dir, copied: None, width: 1100.0 }, script)
+        (H { ctx, t: 0.0, st, entries: vec![e], chat, text: vec![], dir, copied: None, width: 1100.0, account_attachments: true }, script)
     }
 
     fn frame(&mut self, events: Vec<Event>) -> Vec<Ask> {
         self.t += 0.05;
         self.st.poll();
         let raw = RawInput { screen_rect: Some(Rect::from_min_size(Pos2::ZERO, Vec2::new(self.width, 4000.0))), time: Some(self.t), events, ..Default::default() };
-        let tab = TabCtx { chat: self.chat.clone() };
+        let tab = TabCtx { chat: self.chat.clone(), account_attachments: self.account_attachments };
         let mut asks = vec![];
         let mut out = self.ctx.run_ui(raw, |ui| {
             egui::CentralPanel::default().show(ui, |ui| asks = view::show(ui, &mut self.st, &self.entries, &tab));
@@ -400,12 +402,17 @@ fn chat_101_the_window_keeps_drawing_while_the_source_is_slow() {
 }
 
 /// The sidebar pane drawn alone.
-fn pane_frame(ctx: &egui::Context, t: &mut f64, pane: &mut ChatPane, st: &ChatState, entries: &[ChatAccountEntry], events: Vec<Event>) -> (Option<super::sidebar_pane::Pick>, Vec<String>) {
+fn pane_frame(ctx: &egui::Context, t: &mut f64, pane: &mut ChatPane, st: &mut ChatState, entries: &[ChatAccountEntry], events: Vec<Event>) -> (Option<super::sidebar_pane::Pick>, Vec<String>) {
+    pane_frame_with(ctx, t, pane, st, entries, true, events)
+}
+
+/// The sidebar pane drawn alone, with the account-wide setting for attachments (CHAT-420) it is given.
+fn pane_frame_with(ctx: &egui::Context, t: &mut f64, pane: &mut ChatPane, st: &mut ChatState, entries: &[ChatAccountEntry], account_attachments: bool, events: Vec<Event>) -> (Option<super::sidebar_pane::Pick>, Vec<String>) {
     *t += 0.05;
     let raw = RawInput { screen_rect: Some(Rect::from_min_size(Pos2::ZERO, Vec2::new(300.0, 900.0))), time: Some(*t), events, ..Default::default() };
     let mut pick = None;
     let mut out = ctx.run_ui(raw, |ui| {
-        egui::CentralPanel::default().show(ui, |ui| pick = pane.show(ui, st, entries));
+        egui::CentralPanel::default().show(ui, |ui| pick = pane.show(ui, st, entries, account_attachments));
     });
     out.textures_delta.clear();
     let mut text = vec![];
@@ -424,7 +431,7 @@ fn chat_109_the_sidebar_pane_lists_accounts_spaces_and_rooms_and_a_click_picks_a
     st.set_ctx(&ctx);
     let mut pane = ChatPane::default();
     let mut t = 0.0;
-    let (pick, text) = pane_frame(&ctx, &mut t, &mut pane, &st, &[], vec![]);
+    let (pick, text) = pane_frame(&ctx, &mut t, &mut pane, &mut st, &[], vec![]);
     assert!(pick.is_none() && text.iter().any(|s| s.starts_with("No chat account yet")));
     let (demo, ben) = (fake::entry(), entry("ben"));
     st.sync_accounts(&[demo.clone(), ben.clone()]);
@@ -434,25 +441,25 @@ fn chat_109_the_sidebar_pane_lists_accounts_spaces_and_rooms_and_a_click_picks_a
         std::thread::sleep(Duration::from_millis(5));
     }
     let entries = [demo.clone(), ben.clone()];
-    let (_, text) = pane_frame(&ctx, &mut t, &mut pane, &st, &entries, vec![]);
+    let (_, text) = pane_frame(&ctx, &mut t, &mut pane, &mut st, &entries, vec![]);
     for want in ["Ada Demo", "BEN", "Shale team  (4 @1)", "Direct messages  (2)", "# Development", "@ Ben Weber"] {
         assert!(text.iter().any(|s| s == want), "{want}: {text:?}");
     }
     // a click on a room picks it
     let at = pane.rects.iter().find(|r| r.0 == format!("room:{DEV}")).map(|r| r.1.center()).expect("the room is listed");
     let b = |pressed| Event::PointerButton { pos: at, button: PointerButton::Primary, pressed, modifiers: Modifiers::NONE };
-    pane_frame(&ctx, &mut t, &mut pane, &st, &entries, vec![Event::PointerMoved(at)]);
-    pane_frame(&ctx, &mut t, &mut pane, &st, &entries, vec![b(true)]);
-    let (pick, _) = pane_frame(&ctx, &mut t, &mut pane, &st, &entries, vec![b(false)]);
+    pane_frame(&ctx, &mut t, &mut pane, &mut st, &entries, vec![Event::PointerMoved(at)]);
+    pane_frame(&ctx, &mut t, &mut pane, &mut st, &entries, vec![b(true)]);
+    let (pick, _) = pane_frame(&ctx, &mut t, &mut pane, &mut st, &entries, vec![b(false)]);
     let pick = pick.expect("a click picks the room");
     assert_eq!((pick.chat, pick.new_tab), (ChatRef { account: demo.id.clone(), room: DEV.into() }, false));
     // the second account
     let at = pane.rects.iter().find(|r| r.0 == format!("chatpane:account:{}", ben.id)).map(|r| r.1.center()).expect("the account chip");
     let b = |pressed| Event::PointerButton { pos: at, button: PointerButton::Primary, pressed, modifiers: Modifiers::NONE };
-    pane_frame(&ctx, &mut t, &mut pane, &st, &entries, vec![Event::PointerMoved(at)]);
-    pane_frame(&ctx, &mut t, &mut pane, &st, &entries, vec![b(true)]);
-    pane_frame(&ctx, &mut t, &mut pane, &st, &entries, vec![b(false)]);
-    let (_, text) = pane_frame(&ctx, &mut t, &mut pane, &st, &entries, vec![]);
+    pane_frame(&ctx, &mut t, &mut pane, &mut st, &entries, vec![Event::PointerMoved(at)]);
+    pane_frame(&ctx, &mut t, &mut pane, &mut st, &entries, vec![b(true)]);
+    pane_frame(&ctx, &mut t, &mut pane, &mut st, &entries, vec![b(false)]);
+    let (_, text) = pane_frame(&ctx, &mut t, &mut pane, &mut st, &entries, vec![]);
     assert_eq!(pane.account.as_deref(), Some(ben.id.as_str()));
     assert!(text.iter().any(|s| s == "No connection."), "{text:?}");
 }
@@ -535,11 +542,196 @@ fn chat_409_the_room_menu_asks_to_archive_the_room_and_shows_a_tick_while_it_is_
     assert!(asks.contains(&Ask::Auto { chat: chat.clone(), on: true }), "{asks:?}");
     // switched on: the menu says so and asks to switch it off
     h.entries[0].archive_consent = Some("2026-11-20 10:00".into());
-    h.entries[0].auto_archive.push(super::archive::AutoRoom { room: DEV.into(), since: 0 });
+    h.entries[0].auto_archive.push(super::archive::AutoRoom { room: DEV.into(), since: 0, attachments: None });
     h.click("room-menu");
     assert!(h.has("✓ Archive this room automatically"), "{:?}", h.text);
     let asks = h.click("menu-auto");
     assert!(asks.contains(&Ask::Auto { chat, on: false }), "{asks:?}");
+}
+
+// spec: CHAT-530, CHAT-170
+#[test]
+fn chat_530_the_menu_ticks_the_mode_shows_saving_until_the_subscription_reports_it_and_a_failure_changes_nothing() {
+    use super::notify::NotifyMode;
+    let (mut h, script) = H::scripted("chat-notify-menu");
+    let room = |mode| RoomSummary { notify: mode, ..super::rooms::room("!a", "Dev", RoomKind::Room, 1) };
+    let sent = || script.commands().into_iter().filter(|c| matches!(c, ChatCommand::SetNotifyMode { .. })).collect::<Vec<_>>();
+    script.push(ChatUpdate::Rooms(vec![RoomDiff::Reset(vec![room(NotifyMode::All)])]));
+    h.settle("the header", |h| h.has("Dev") && h.rect("room-menu").is_some());
+    h.click("room-menu");
+    assert!(h.has("Notifications") && h.has("✓ All messages") && h.has("Mentions and keywords only") && h.has("Mute"), "{:?}", h.text);
+    // the mode it has is ticked and asks for nothing
+    h.click("notify-all:menu");
+    assert!(sent().is_empty(), "{:?}", sent());
+    h.click("room-menu");
+    h.click("notify-mute:menu");
+    assert_eq!(sent(), [ChatCommand::SetNotifyMode { room: "!a".into(), mode: NotifyMode::Mute }]);
+    // not changed by the click: the badge, the tick and the speaker wait for the server's truth
+    h.frame(vec![]);
+    assert!(h.rect("notify-saving").is_some() && h.has("Saving…"), "{:?}", h.text);
+    assert!(h.rect("mute:!a").is_none());
+    h.click("room-menu");
+    assert!(h.has("✓ All messages"), "the menu still ticks the old mode and waits: {:?}", h.text);
+    assert!(h.rect("notify-saving:menu").is_some(), "{:?}", h.text);
+    h.frame(vec![Event::Key { key: egui::Key::Escape, physical_key: None, pressed: true, repeat: false, modifiers: Modifiers::NONE }]);
+    // the subscription reports it
+    script.push(ChatUpdate::Rooms(vec![RoomDiff::Upsert(room(NotifyMode::Mute))]));
+    h.settle("the speaker", |h| h.rect("mute:!a").is_some());
+    assert!(h.rect("notify-saving").is_none() && !h.has("Saving…"));
+    h.click("room-menu");
+    assert!(h.has("✓ Mute") && h.has("All messages"), "{:?}", h.text);
+    // a failure changes nothing and says why
+    h.click("notify-all:menu");
+    h.frame(vec![]);
+    assert!(h.rect("notify-saving").is_some());
+    script.push(ChatUpdate::NotifyModeFailed { room: "!a".into(), why: "The server said no.".into() });
+    h.frame(vec![]);
+    assert!(h.rect("notify-saving").is_none() && h.rect("mute:!a").is_some(), "the room is as it was");
+    assert!(h.st.messages.iter().any(|m| m.contains("was not changed. The server said no.")), "{:?}", h.st.messages);
+    // the room list's right-click menu (CHAT-461) has the same three: it asks the window, which sends the command
+    let p = h.rect("room:!a").unwrap();
+    h.click_at(p.center(), PointerButton::Secondary, Modifiers::NONE);
+    let asks = h.click("notify-mentions:!a");
+    let chat = ChatRef { account: h.entries[0].id.clone(), room: "!a".into() };
+    assert!(asks.contains(&Ask::Notify { chat: chat.clone(), mode: NotifyMode::Mentions }), "{asks:?}");
+    h.st.set_notify_mode(&chat.account, "!a", NotifyMode::Mentions);
+    h.frame(vec![]);
+    assert!(h.rect("notify-saving:!a").is_none() && h.rect("saving:!a").is_some(), "the entry of the room list says Saving… too");
+}
+
+/// The settings of an account that archives the Development room by itself, with the room's own say on attachments.
+fn archiving_dev(e: &mut ChatAccountEntry, attachments: Option<bool>) {
+    e.archive_consent = Some("2026-11-20 10:00".into());
+    e.auto_archive.push(super::archive::AutoRoom { room: DEV.into(), since: 0, attachments });
+}
+
+// spec: CHAT-461, CHAT-109, CHAT-414
+#[test]
+fn chat_461_the_right_click_menu_of_a_room_in_the_tab_list_has_each_entry_and_asks_for_it() {
+    let mut h = H::demo("chat-list-menu", None);
+    h.settle("the rooms", |h| h.has_part("Direct messages"));
+    let chat = ChatRef { account: h.entries[0].id.clone(), room: DEV.into() };
+    let open = |h: &mut H| {
+        h.click_until(&format!("room:{DEV}"), PointerButton::Secondary, Modifiers::NONE, |h| h.rect(&format!("ctx-auto:{DEV}")).is_some());
+    };
+    // a room that is not archived: the toggle, the choices of attachments (dimmed), the search, the settings; no folder
+    open(&mut h);
+    for t in ["Archive this room automatically", "Search this room's history", "Archive settings…"] {
+        assert!(h.has(t), "{t}: {:?}", h.text);
+    }
+    assert!(h.has("Save attachments") && h.has_part("As the account (on)"), "{:?}", h.text);
+    assert!(!h.has_part("Open the room's archive folder"), "no folder: {:?}", h.text);
+    assert_eq!(h.st.archive.want_dir, Some(chat.clone()), "the window is asked to look for the folder");
+    let asks = h.click(&format!("ctx-att-on:{DEV}"));
+    assert!(asks.iter().all(|k| !matches!(k, Ask::Attachments { .. })), "dimmed while the room is not archived: {asks:?}");
+    open(&mut h);
+    let asks = h.click(&format!("ctx-auto:{DEV}"));
+    assert!(asks.contains(&Ask::Auto { chat: chat.clone(), on: true }), "{asks:?}");
+    // archived, with its own say, the account's setting off and a folder
+    archiving_dev(&mut h.entries[0], Some(false));
+    h.account_attachments = false;
+    let dir = std::path::Path::new("Chat").join("ada-demo.test").join("Development");
+    h.st.archive.room_dirs.insert(chat.clone(), (Some(dir.clone()), Instant::now()));
+    open(&mut h);
+    for t in ["✓ Archive this room automatically", "Open the room's archive folder"] {
+        assert!(h.has(t), "{t}: {:?}", h.text);
+    }
+    assert!(h.has_part("✓ Off") && h.has_part("As the account (off)") && !h.has_part("✓ On") && !h.has_part("✓ As the account"), "{:?}", h.text);
+    let asks = h.click(&format!("ctx-att-on:{DEV}"));
+    assert!(asks.contains(&Ask::Attachments { chat: chat.clone(), value: Some(true) }), "{asks:?}");
+    open(&mut h);
+    let asks = h.click(&format!("ctx-att-off:{DEV}"));
+    assert!(asks.contains(&Ask::Attachments { chat: chat.clone(), value: Some(false) }), "{asks:?}");
+    open(&mut h);
+    let asks = h.click(&format!("ctx-att-account:{DEV}"));
+    assert!(asks.contains(&Ask::Attachments { chat: chat.clone(), value: None }), "{asks:?}");
+    open(&mut h);
+    let asks = h.click(&format!("ctx-search:{DEV}"));
+    assert!(asks.contains(&Ask::Search(chat.clone())), "{asks:?}");
+    open(&mut h);
+    let asks = h.click(&format!("ctx-folder:{DEV}"));
+    assert!(asks.contains(&Ask::OpenFolder(dir)), "{asks:?}");
+    open(&mut h);
+    let asks = h.click(&format!("ctx-settings:{DEV}"));
+    assert!(asks.contains(&Ask::Accounts), "Settings → Matrix: {asks:?}");
+    open(&mut h);
+    let asks = h.click(&format!("ctx-auto:{DEV}"));
+    assert!(asks.contains(&Ask::Auto { chat, on: false }), "{asks:?}");
+}
+
+/// The sidebar pane with an account, drawn a frame at a time.
+struct PaneH {
+    ctx: egui::Context,
+    t: f64,
+    pane: ChatPane,
+    st: ChatState,
+}
+
+impl PaneH {
+    fn demo(entry: &ChatAccountEntry) -> PaneH {
+        let ctx = egui::Context::default();
+        crate::theme::install_fonts(&ctx);
+        let mut st = ChatState::new();
+        st.set_ctx(&ctx);
+        st.sync_accounts(std::slice::from_ref(entry));
+        let end = Instant::now() + Duration::from_secs(10);
+        while !st.account(&entry.id).unwrap().rooms.loaded && Instant::now() < end {
+            st.poll();
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        PaneH { ctx, t: 0.0, pane: ChatPane::default(), st }
+    }
+
+    fn rect(&self, key: &str) -> Option<Pos2> {
+        self.pane.rects.iter().find(|r| r.0 == key).map(|r| r.1.center())
+    }
+
+    /// A click with this button at a point; the asks of the room menu it made.
+    fn click(&mut self, entry: &ChatAccountEntry, account: bool, at: Pos2, button: PointerButton) -> Vec<Ask> {
+        let b = |pressed| Event::PointerButton { pos: at, button, pressed, modifiers: Modifiers::NONE };
+        let mut asks = vec![];
+        for events in [vec![Event::PointerMoved(at)], vec![b(true)], vec![b(false)], vec![]] {
+            pane_frame_with(&self.ctx, &mut self.t, &mut self.pane, &mut self.st, std::slice::from_ref(entry), account, events);
+            asks.append(&mut self.pane.asks);
+        }
+        asks
+    }
+
+    /// Open the menu of the Development room and click this entry of it.
+    fn menu(&mut self, entry: &ChatAccountEntry, account: bool, key: &str) -> Vec<Ask> {
+        pane_frame_with(&self.ctx, &mut self.t, &mut self.pane, &mut self.st, std::slice::from_ref(entry), account, vec![]);
+        let room = self.rect(&format!("room:{DEV}")).expect("the room is listed");
+        self.click(entry, account, room, PointerButton::Secondary);
+        let at = self.rect(&format!("{key}:{DEV}")).unwrap_or_else(|| panic!("no {key}: {:?}", self.pane.rects.iter().map(|r| &r.0).collect::<Vec<_>>()));
+        self.click(entry, account, at, PointerButton::Primary)
+    }
+}
+
+// spec: CHAT-461, CHAT-109
+#[test]
+fn chat_461_the_right_click_menu_of_a_room_in_the_sidebar_pane_has_each_entry_and_asks_for_it() {
+    let mut demo = fake::entry();
+    let mut p = PaneH::demo(&demo);
+    let chat = ChatRef { account: demo.id.clone(), room: DEV.into() };
+    // a room that is not archived: the toggle asks for the archive, the attachments are dimmed, no folder
+    assert_eq!(p.menu(&demo, true, "ctx-auto"), [Ask::Auto { chat: chat.clone(), on: true }]);
+    assert!(p.menu(&demo, true, "ctx-att-on").is_empty(), "dimmed while the room is not archived");
+    assert!(p.pane.rects.iter().all(|r| !r.0.starts_with("ctx-folder")), "no folder");
+    assert_eq!(p.st.archive.want_dir, Some(chat.clone()), "the window is asked to look for the folder");
+    // the folder is known and the room is archived with its own say; the account's setting is off
+    archiving_dev(&mut demo, Some(true));
+    let dir = std::path::Path::new("Chat").join("Development");
+    p.st.archive.room_dirs.insert(chat.clone(), (Some(dir.clone()), Instant::now()));
+    assert_eq!(p.menu(&demo, false, "ctx-att-off"), [Ask::Attachments { chat: chat.clone(), value: Some(false) }]);
+    assert_eq!(p.menu(&demo, false, "ctx-att-on"), [Ask::Attachments { chat: chat.clone(), value: Some(true) }]);
+    assert_eq!(p.menu(&demo, false, "ctx-att-account"), [Ask::Attachments { chat: chat.clone(), value: None }]);
+    assert_eq!(p.menu(&demo, false, "ctx-search"), [Ask::Search(chat.clone())]);
+    assert_eq!(p.menu(&demo, false, "ctx-folder"), [Ask::OpenFolder(dir)]);
+    assert_eq!(p.menu(&demo, false, "ctx-settings"), [Ask::Accounts]);
+    // (CHAT-530) the room's notification mode: the three modes are there too; the demo room has all messages
+    assert_eq!(p.menu(&demo, false, "notify-mute"), [Ask::Notify { chat: chat.clone(), mode: crate::chat::notify::NotifyMode::Mute }]);
+    assert!(p.menu(&demo, false, "notify-all").is_empty(), "the mode it has asks for nothing");
+    assert_eq!(p.menu(&demo, false, "ctx-auto"), [Ask::Auto { chat, on: false }]);
 }
 
 // spec: CHAT-413, CHAT-414
@@ -746,19 +938,19 @@ fn chat_160_the_sidebar_pane_has_the_same_filter_and_scrolls() {
     s.push(ChatUpdate::Rooms(vec![RoomDiff::Reset(rooms)]));
     st.poll();
     let (mut pane, mut t) = (ChatPane::default(), 0.0);
-    pane_frame(&ctx, &mut t, &mut pane, &st, &entries, vec![]);
+    pane_frame(&ctx, &mut t, &mut pane, &mut st, &entries, vec![]);
     let rect = |pane: &ChatPane, k: &str| pane.rects.iter().find(|r| r.0 == k).map(|r| r.1);
     let (before, end) = (rect(&pane, "room:!r000").unwrap().top(), rect(&pane, "room:!r199").unwrap().top());
     assert!(end > 900.0, "the end is below the pane: {end}");
-    pane_frame(&ctx, &mut t, &mut pane, &st, &entries, vec![Event::PointerMoved(Pos2::new(100.0, 400.0))]);
+    pane_frame(&ctx, &mut t, &mut pane, &mut st, &entries, vec![Event::PointerMoved(Pos2::new(100.0, 400.0))]);
     for _ in 0..20 {
-        pane_frame(&ctx, &mut t, &mut pane, &st, &entries, vec![wheel(-40.0)]);
+        pane_frame(&ctx, &mut t, &mut pane, &mut st, &entries, vec![wheel(-40.0)]);
     }
     assert!(rect(&pane, "room:!r000").unwrap().top() < before - 500.0, "the pane scrolled");
     // the filter
     pane.filter = "BENEDICTE".into();
-    pane_frame(&ctx, &mut t, &mut pane, &st, &entries, vec![]);
-    let (_, text) = pane_frame(&ctx, &mut t, &mut pane, &st, &entries, vec![]);
+    pane_frame(&ctx, &mut t, &mut pane, &mut st, &entries, vec![]);
+    let (_, text) = pane_frame(&ctx, &mut t, &mut pane, &mut st, &entries, vec![]);
     assert!(text.iter().any(|s| s == "@ Bénédicte") && rect(&pane, "room:!r000").is_none(), "{text:?}");
     assert!(rect(&pane, "chatpane:filter").is_some());
 }
@@ -1243,4 +1435,339 @@ fn chat_300_settings_say_what_the_state_means_the_backup_and_the_devices_and_off
     s.push(info(TrustState::NeedsRecoveryKey, BackupStatus::Unknown));
     w.frame(vec![]);
     assert!(w.has("Enter the recovery key to read them") && w.rects.iter().all(|r| !r.0.starts_with("verify:")) && w.rects.iter().any(|r| r.0.starts_with("recovery:")));
+}
+
+/// A tap of a key: pressed in one frame and released in the next (a key that is still down counts as repeating).
+fn tap(h: &mut H, key: egui::Key, modifiers: Modifiers) {
+    for pressed in [true, false] {
+        h.frame(vec![Event::Key { key, physical_key: Some(key), pressed, repeat: false, modifiers }]);
+    }
+}
+
+/// What a real Ctrl+Enter is on Linux and Windows: ctrl and command (on macOS cmd and command).
+fn ctrl() -> Modifiers {
+    Modifiers { ctrl: true, command: true, ..Modifiers::NONE }
+}
+
+/// The bodies of the messages that the made-up source echoed into the made-up room.
+fn echoed(h: &H) -> Vec<String> {
+    let id = &h.entries[0].id;
+    h.st.timeline(id, &TimelineId::room(DEV)).unwrap().events().filter(|e| e.event_id.starts_with("$sent-")).filter_map(|e| if let Content::Message(m) = &e.content { Some(m.body.clone()) } else { None }).collect()
+}
+
+/// The room of the made-up account with its box focused.
+fn demo_box(tag: &str) -> H {
+    let mut h = H::demo(tag, Some(DEV));
+    h.settle("the last message", |h| h.has("Merged. The release candidate is on its way.") && h.rect("composer").is_some());
+    // (the panel under the timeline finds its height in a few frames: a click must not miss the field while it moves)
+    let last = std::cell::Cell::new(None);
+    h.settle("the box stands still", |h| {
+        let now = h.rect("composer");
+        let still = now.is_some() && last.get() == now;
+        last.set(now);
+        still
+    });
+    h.click("composer");
+    let id = egui::Id::unique(("chat-composer-field", &h.chat.as_ref().unwrap().account, &h.chat.as_ref().unwrap().room));
+    assert!(h.ctx.memory(|m| m.has_focus(id)), "a click on the field gives it the focus: {:?} {:?}", h.rect("composer"), h.ctx.memory(|m| m.focused()));
+    h
+}
+
+// spec: CHAT-502
+#[test]
+fn chat_502_a_room_has_a_box_under_its_timeline_and_a_blank_message_is_not_sent() {
+    let mut h = demo_box("chat-502");
+    let chat = h.chat.clone().unwrap();
+    // under the timeline: every item that is drawn ends above it
+    let field = h.rect("composer").unwrap();
+    let items: Vec<Rect> = h.st.rects.iter().filter(|r| r.0.starts_with("item:")).map(|r| r.1).collect();
+    assert!(!items.is_empty() && items.iter().all(|r| r.max.y <= field.min.y + 1.0), "the timeline is above the box: {items:?} {field:?}");
+    assert!(h.rect("composer-send").is_some() && h.rect("composer-preview-toggle").is_some() && h.rect("composer-off").is_none());
+    // nothing typed: Send does nothing, and neither does the key
+    h.click("composer-send");
+    h.click("composer");
+    tap(&mut h, egui::Key::Enter, ctrl());
+    h.frame(vec![]);
+    assert!(echoed(&h).is_empty());
+    // only white space: the key is taken and nothing is sent, the text stays
+    h.frame(vec![Event::Text("   ".into())]);
+    tap(&mut h, egui::Key::Enter, ctrl());
+    h.frame(vec![]);
+    assert!(echoed(&h).is_empty() && h.st.composer.text(&chat) == "   ", "{:?}", h.st.composer.text(&chat));
+    h.click("composer-send");
+    assert!(echoed(&h).is_empty(), "a blank message is never sent");
+    // a message: Send sends it, the made-up source echoes it into the timeline, the box is empty again
+    h.st.composer.draft(&chat).text.clear();
+    h.click("composer");
+    h.frame(vec![Event::Text("hello **there**".into())]);
+    h.frame(vec![]);
+    h.frame(vec![]);
+    h.click("composer-send");
+    h.settle("the echo", |h| !echoed(h).is_empty());
+    assert_eq!(echoed(&h), ["hello **there**"]);
+    assert_eq!(h.st.composer.text(&chat), "");
+    h.settle("the echo is drawn", |h| h.has("hello there"));
+    // the draft is kept per room while the app runs: another room has its own
+    let other = ChatRef { account: chat.account.clone(), room: "!design:demo.test".into() };
+    h.click("composer");
+    h.frame(vec![Event::Text("half a thought".into())]);
+    assert_eq!((h.st.composer.text(&chat), h.st.composer.text(&other)), ("half a thought", ""));
+    h.chat = Some(other.clone());
+    h.frame(vec![]);
+    h.frame(vec![]);
+    assert_eq!(h.st.composer.text(&other), "");
+    h.chat = Some(chat.clone());
+    h.frame(vec![]);
+    assert_eq!(h.st.composer.text(&chat), "half a thought", "the draft is still there");
+}
+
+// spec: CHAT-502, CHAT-501
+#[test]
+fn chat_502_a_real_account_has_the_box_off_with_its_reason_and_sends_nothing() {
+    let (mut h, script) = H::scripted("chat-502-real");
+    script.push(ChatUpdate::Rooms(vec![RoomDiff::Upsert(super::rooms::room("!a", "A", RoomKind::Room, 0))]));
+    h.frame(vec![]);
+    h.frame(vec![]);
+    assert!(h.has(super::composer::NOT_ENABLED), "the reason is in words: {:?}", h.text);
+    assert!(h.rect("composer-off").is_some() && h.rect("composer").is_none() && h.rect("composer-send").is_none());
+    // even if something tried: the second gate keeps the text and sends no command
+    let chat = h.chat.clone().unwrap();
+    h.st.composer.draft(&chat).text = "secret".into();
+    assert!(!h.st.send_message(&chat));
+    assert_eq!(h.st.composer.text(&chat), "secret");
+    assert!(h.st.messages.iter().any(|m| m == super::composer::NOT_ENABLED));
+    assert!(script.commands().iter().all(|c| !matches!(c, ChatCommand::Send { .. })), "{:?}", script.commands());
+}
+
+// spec: CHAT-507, CHAT-506
+#[test]
+fn chat_507_preview_toggles_and_follows_the_text() {
+    let mut h = demo_box("chat-507");
+    // on by default, and empty while nothing is typed
+    assert!(h.rect("composer-preview").is_none());
+    h.frame(vec![Event::Text("**bold** [x](javascript:alert(1)) ![[Private/Secret]]".into())]);
+    h.frame(vec![]);
+    // what other clients will show: the link as text, the embed as its name
+    assert!(h.has("bold x Secret") && h.rect("composer-preview").is_some(), "{:?}", h.text);
+    // it follows each keystroke
+    h.frame(vec![Event::Text(" and more".into())]);
+    h.frame(vec![]);
+    assert!(h.has("bold x Secret and more"), "{:?}", h.text);
+    // the toggle below the field switches it off and on again
+    h.click("composer-preview-toggle");
+    assert!(h.rect("composer-preview").is_none() && !h.has_part("bold x Secret"), "{:?}", h.text);
+    h.click("composer-preview-toggle");
+    assert!(h.has("bold x Secret and more"));
+    // a table is drawn as a grid by the same drawing as a received one (CHAT-506)
+    let chat = h.chat.clone().unwrap();
+    h.st.composer.draft(&chat).text = "| a | b |\n|---|---|\n| 1 | 2 |".into();
+    h.frame(vec![]);
+    h.frame(vec![]);
+    assert!(h.has("a") && h.has("b") && h.has("1") && h.has("2"), "{:?}", h.text);
+    // a long text is not converted on every key
+    h.st.composer.draft(&chat).text = "x".repeat(super::composer::preview::LONG + 1);
+    h.frame(vec![]);
+    assert!(h.has("Preview off for long text"), "{:?}", h.text);
+    // the setting decides where a box starts: off
+    let mut h = H::demo("chat-507-off", Some(DEV));
+    h.st.composer.settings.preview = false;
+    h.settle("the box", |h| h.rect("composer").is_some());
+    let chat = h.chat.clone().unwrap();
+    h.st.composer.draft(&chat).text = "some **text**".into();
+    h.frame(vec![]);
+    h.frame(vec![]);
+    assert!(h.rect("composer-preview").is_none() && !h.has("some text"), "{:?}", h.text);
+    h.click("composer-preview-toggle");
+    assert!(h.has("some text"), "switched on in this box: {:?}", h.text);
+}
+
+// spec: CHAT-508
+#[test]
+fn chat_508_the_hint_names_the_sending_key() {
+    use super::composer::SendKey;
+    let mut h = demo_box("chat-508");
+    let mac = cfg!(target_os = "macos");
+    assert!(h.has(&SendKey::CtrlEnter.hint(mac)), "{:?}", h.text);
+    // Enter adds a line, Ctrl+Enter sends
+    h.frame(vec![Event::Text("first".into())]);
+    tap(&mut h, egui::Key::Enter, Modifiers::NONE);
+    h.frame(vec![Event::Text("second".into())]);
+    h.frame(vec![]);
+    let chat = h.chat.clone().unwrap();
+    assert_eq!(h.st.composer.text(&chat), "first\nsecond");
+    assert!(echoed(&h).is_empty());
+    tap(&mut h, egui::Key::Enter, ctrl());
+    h.settle("the echo", |h| !echoed(h).is_empty());
+    assert_eq!(echoed(&h), ["first\nsecond"]);
+    assert_eq!(h.st.composer.text(&chat), "", "the key that sent did not add a line");
+    // the other setting: Enter sends, Shift+Enter adds a line
+    h.st.composer.settings.send_key = SendKey::Enter;
+    h.frame(vec![]);
+    assert!(h.has(&SendKey::Enter.hint(mac)) && !h.has(&SendKey::CtrlEnter.hint(mac)), "{:?}", h.text);
+    h.frame(vec![Event::Text("one".into())]);
+    tap(&mut h, egui::Key::Enter, Modifiers::SHIFT);
+    h.frame(vec![Event::Text("two".into())]);
+    h.frame(vec![]);
+    assert_eq!(h.st.composer.text(&chat), "one\ntwo");
+    tap(&mut h, egui::Key::Enter, Modifiers::NONE);
+    h.settle("the second echo", |h| echoed(h).len() == 2);
+    assert_eq!(echoed(&h)[1], "one\ntwo");
+    // while an input method composes, Enter does not send
+    h.frame(vec![Event::Text("kana".into())]);
+    h.frame(vec![Event::Ime(egui::ImeEvent::Preedit { text: "k".into(), active_range_chars: None }), key(egui::Key::Enter)]);
+    h.frame(vec![]);
+    assert_eq!(echoed(&h).len(), 2, "the candidate list's Enter is not a send");
+}
+
+/// Select the whole text of the box (Ctrl+A).
+fn select_all(h: &mut H) {
+    tap(h, egui::Key::A, ctrl());
+    h.frame(vec![]);
+}
+
+// spec: CHAT-519
+#[test]
+fn chat_519_the_picker_inserts_at_the_cursor() {
+    let mut h = demo_box("chat-519");
+    let chat = h.chat.clone().unwrap();
+    h.frame(vec![Event::Text("hello world".into())]);
+    tap(&mut h, egui::Key::Home, Modifiers::NONE);
+    for _ in 0..5 {
+        tap(&mut h, egui::Key::ArrowRight, Modifiers::NONE);
+    }
+    // the button opens the picker, which has the search field and the emoji of the groups
+    h.click("composer-emoji");
+    h.settle("the picker", |h| h.rect("emoji-search").is_some());
+    assert!(h.rect("emoji-grinning").is_some(), "{:?} {:?}", h.st.rects.iter().map(|r| &r.0).collect::<Vec<_>>(), h.text);
+    assert!(h.has("Smileys & emotion"), "{:?}", h.text);
+    // a click puts the emoji at the cursor (the field no longer has the keyboard), and the popup stays open
+    h.click("emoji-grinning");
+    assert_eq!(h.st.composer.text(&chat), "hello😀 world");
+    assert!(h.rect("emoji-search").is_some(), "the picker stays open");
+    assert!(h.has("Recently used"), "the emoji used comes first: {:?}", h.text);
+    // the next one goes behind the first
+    h.click("emoji-joy");
+    assert_eq!(h.st.composer.text(&chat), "hello😀😂 world");
+    // search by shortcode, Enter takes the first match
+    h.click("emoji-search");
+    h.frame(vec![Event::Text("rocket".into())]);
+    h.frame(vec![]);
+    assert!(h.has("Found for “rocket”"), "{:?}", h.text);
+    tap(&mut h, egui::Key::Enter, Modifiers::NONE);
+    assert_eq!(h.st.composer.text(&chat), "hello😀😂🚀 world");
+    assert_eq!(h.st.composer.picker.recent().iter().map(|e| e.as_str()).collect::<Vec<_>>(), ["🚀", "😂", "😀"]);
+    assert!(echoed(&h).is_empty(), "nothing was sent");
+    // a right click on an emoji with skin tones offers them
+    h.click("emoji-search");
+    tap(&mut h, egui::Key::A, ctrl());
+    tap(&mut h, egui::Key::Backspace, Modifiers::NONE);
+    h.frame(vec![]);
+    let thumbs = emojis::get("👍").unwrap().shortcode().unwrap().to_string();
+    h.frame(vec![Event::Text("thumbsup".into())]);
+    h.frame(vec![]);
+    h.settle("the found emoji", |h| h.rect(&format!("emoji-{thumbs}")).is_some());
+    assert!(h.rect("emoji-search").is_some(), "the picker is still open before the right click");
+    h.click_with(&format!("emoji-{thumbs}"), PointerButton::Secondary, Modifiers::NONE);
+    assert!(h.rect("emoji-search").is_some(), "a right click does not close the picker: {:?}", h.text);
+    h.settle("the tones", |h| h.rect("emoji-tone-3").is_some());
+    h.click("emoji-tone-3");
+    assert!(h.st.composer.text(&chat).contains("👍🏽"), "{:?}", h.st.composer.text(&chat));
+    // Esc closes it
+    tap(&mut h, egui::Key::Escape, Modifiers::NONE);
+    h.settle("the picker closed", |h| h.rect("emoji-search").is_none());
+    // a click outside closes it as well
+    h.click("composer-emoji");
+    h.settle("the picker opened again", |h| h.rect("emoji-search").is_some());
+    h.click("composer-hint");
+    h.settle("the picker closed by a click outside", |h| h.rect("emoji-search").is_none());
+}
+
+// spec: CHAT-520
+#[test]
+fn chat_520_typing_a_shortcode_in_the_box_puts_the_emoji_into_the_message() {
+    let mut h = demo_box("chat-520");
+    let chat = h.chat.clone().unwrap();
+    h.frame(vec![Event::Text("done :tada".into())]);
+    h.frame(vec![]);
+    h.frame(vec![Event::Text(":".into())]);
+    h.frame(vec![]);
+    assert_eq!(h.st.composer.text(&chat), "done 🎉");
+    // the list: Tab takes the first, and the cursor is behind it
+    h.frame(vec![Event::Text(" :smil".into())]);
+    h.frame(vec![]);
+    h.frame(vec![]);
+    tap(&mut h, egui::Key::Tab, Modifiers::NONE);
+    assert_eq!(h.st.composer.text(&chat), "done 🎉 😄");
+    h.frame(vec![Event::Text("!".into())]);
+    h.frame(vec![]);
+    assert_eq!(h.st.composer.text(&chat), "done 🎉 😄!");
+    tap(&mut h, egui::Key::Enter, ctrl());
+    h.settle("the echo", |h| !echoed(h).is_empty());
+    assert_eq!(echoed(&h), ["done 🎉 😄!"], "the emoji is in the message, not the shortcode");
+}
+
+// spec: CHAT-522
+#[test]
+fn chat_522_the_buttons_and_the_keys_press_the_bar_on_the_text_of_the_box() {
+    use super::composer::bar::Button;
+    let mut h = demo_box("chat-522");
+    let chat = h.chat.clone().unwrap();
+    assert!(Button::ALL.iter().all(|b| h.rect(b.key()).is_some()), "every button is drawn: {:?}", h.st.rects.iter().map(|r| &r.0).collect::<Vec<_>>());
+    h.frame(vec![Event::Text("bold".into())]);
+    select_all(&mut h);
+    // a button wraps the selection, a second press unwraps it, and the box keeps the keyboard
+    h.click("bar-bold");
+    assert_eq!(h.st.composer.text(&chat), "**bold**");
+    assert!(h.st.composer.focused, "the box has the keyboard again");
+    h.click("bar-bold");
+    assert_eq!(h.st.composer.text(&chat), "bold");
+    // a key of the keymap presses a button (the window reads it, `Composer::press`)
+    select_all(&mut h);
+    h.st.composer.press(crate::keys::Action::ChatItalic);
+    h.frame(vec![]);
+    assert_eq!(h.st.composer.text(&chat), "*bold*");
+    h.st.composer.press(crate::keys::Action::Save);
+    h.frame(vec![]);
+    assert_eq!(h.st.composer.text(&chat), "*bold*", "a key that is no button's does nothing");
+    // the link: the address is selected, so typing replaces it
+    h.st.composer.draft(&chat).text = "bold".into();
+    h.frame(vec![]);
+    select_all(&mut h);
+    h.click("bar-link");
+    assert_eq!(h.st.composer.text(&chat), "[bold](https://)");
+    h.frame(vec![Event::Text("example.org".into())]);
+    h.frame(vec![]);
+    assert_eq!(h.st.composer.text(&chat), "[bold](example.org)");
+    // without a selection the cursor goes between the markers, and typing is inside them
+    h.st.composer.draft(&chat).text.clear();
+    h.frame(vec![]);
+    h.click("composer");
+    h.click("bar-code");
+    h.frame(vec![Event::Text("x".into())]);
+    h.frame(vec![]);
+    assert_eq!(h.st.composer.text(&chat), "`x`");
+    // line buttons
+    h.st.composer.draft(&chat).text = "one\ntwo".into();
+    h.frame(vec![]);
+    select_all(&mut h);
+    h.click("bar-quote");
+    assert_eq!(h.st.composer.text(&chat), "> one\n> two");
+    // the tooltip names the key
+    h.st.composer.shortcuts = vec![(Button::Bold, "Ctrl+B".into())];
+    let p = h.rect("bar-bold").unwrap().center();
+    h.frame(vec![Event::PointerMoved(p)]);
+    h.settle("the tooltip", |h| h.has("Bold (Ctrl+B)"));
+    h.frame(vec![Event::PointerGone]);
+    h.frame(vec![]);
+    // what is sent is the Markdown the bar wrote
+    h.st.composer.draft(&chat).text = "**sent**".into();
+    // (the panel under the timeline finds its new height in a few frames: a click must not miss the field)
+    for _ in 0..5 {
+        h.frame(vec![]);
+    }
+    h.click("composer");
+    assert!(h.st.composer.focused, "the click gave the field the keyboard");
+    tap(&mut h, egui::Key::Enter, ctrl());
+    h.settle("the echo", |h| !echoed(h).is_empty());
+    assert_eq!(echoed(&h), ["**sent**"]);
 }

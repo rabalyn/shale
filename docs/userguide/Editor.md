@@ -44,6 +44,16 @@ changed by folding, and undo, selection and copy work as always. The cursor neve
 with the arrow keys, or a link or a search result jumps there, it opens. Select all (Ctrl+A) leaves folds alone.
 Folds are remembered per note, also after you quit and start Shale again (in the vault's `.shale/state.json`, see [[Vault settings]]), and are never written into the note; a fold whose block you deleted is forgotten, and a renamed or moved note keeps its folds. The [[Reading view]] folds the same blocks, with the same folds: what you fold in one is folded in the other.
 
+## Quotes
+
+A line that starts with `>` is a quote. A quote inside a quote, written `> >` (or `>>`), is a **second level**, and so on. Every level has **its own bar**, in its own colour and width (the colours come from your theme and are checked to read on its background, light or dark), so you see which reply answers which. Plain one-level quotes look as before. In the editor the bars are drawn between the line numbers and the text while the Markdown preview is on, and in the [[Reading view]] the text is indented by the level.
+
+![[quotes-reading.png]]
+
+Each level folds on its own: hover its first line and click the ▾, and everything inside it (the deeper levels, too) folds to the badge `… n lines`. Click the ▸ or the badge to open it again. A note with `type: zammad-ticket` opens with the second level and deeper folded, as an imported mail folds its quotes, and its badge says `… n quoted lines`. Callouts (`> [!note]`) are drawn as boxes and fold by their own mark, see [[Callouts]].
+
+![[quotes-editor.png]]
+
 ## Callouts
 
 All types, aliases and the details of folding are in [[Callouts]].

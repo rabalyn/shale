@@ -313,7 +313,7 @@ pub(crate) mod tests {
         assert_eq!(body(utd), "> [!warning] Unable to decrypt: the sender has not shared the key for this message with this device yet");
     }
 
-    // spec: CHAT-451, SEC-052
+    // spec: CHAT-539, SEC-052
     #[test]
     fn a_message_that_cannot_be_vouched_for_carries_a_marker_that_a_refresh_keeps_and_updates() {
         use crate::chat::{Reaction, Shield};

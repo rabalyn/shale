@@ -1,4 +1,4 @@
-//! The caps for everything Shale decodes or parses that comes from outside (DEV-060): a file in a vault, a mail, a chat
+//! The caps for everything Shale decodes or parses that comes from outside (DEV-061): a file in a vault, a mail, a chat
 //! media file, a server's answer. Each decoder has an output budget (bytes, items or pixels) and, where it can run long, a
 //! time budget, so one hostile or broken input is refused with a message instead of exhausting memory or freezing the
 //! window. The numbers live here, named, so a decoder and its test use the same one.
@@ -147,9 +147,9 @@ pub fn load_texture(ctx: &egui::Context, name: impl Into<String>, image: egui::C
 mod tests {
     use super::*;
 
-    // spec: DEV-060
+    // spec: DEV-061
     #[test]
-    fn dev_060_texture_fit_samples_a_big_image_down_and_keeps_a_small_one() {
+    fn dev_061_texture_fit_samples_a_big_image_down_and_keeps_a_small_one() {
         let big = egui::ColorImage::new([5000, 10], vec![egui::Color32::RED; 50_000]);
         let fit = texture_fit(big);
         assert_eq!(fit.size, [4096, 8]);
@@ -159,9 +159,9 @@ mod tests {
         assert_eq!(texture_fit(egui::ColorImage::new([0, 0], Vec::new())).size, [1, 1]);
     }
 
-    // spec: DEV-060
+    // spec: DEV-061
     #[test]
-    fn dev_060_texture_safe_caps_every_side_and_refuses_odd_sizes() {
+    fn dev_061_texture_safe_caps_every_side_and_refuses_odd_sizes() {
         assert_eq!(texture_safe(100.0, 50.0), Some([100, 50]));
         assert_eq!(texture_safe(8192.0, 4096.0), Some([4096, 2048]));
         assert_eq!(texture_safe(1.0, 100_000.0), Some([1, 4096]));
@@ -184,9 +184,9 @@ mod tests {
         assert!(url_has_glob("http://[::1]:8080/a[1-3]"));
     }
 
-    // spec: DEV-060
+    // spec: DEV-061
     #[test]
-    fn dev_060_a_deadline_passes_when_its_budget_is_used() {
+    fn dev_061_a_deadline_passes_when_its_budget_is_used() {
         assert!(!Deadline::after(Duration::from_secs(3600)).passed());
         assert!(Deadline::after(Duration::ZERO).passed());
     }

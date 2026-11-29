@@ -107,6 +107,8 @@ pub struct PublishArgs {
     /// The person confirms on this computer that the vault publishes to the address of its
     /// settings, which come with the vault (SEC-030).
     pub confirm_target: bool,
+    /// The person checked the personal data in the notes (SITE-092), so the publish does not stop for it.
+    pub personal_data_checked: bool,
 }
 
 /// Publish the vault (SITE-066): the progress and the warnings on `err`, the summary on `out`.
@@ -115,13 +117,7 @@ pub fn publish(args: &PublishArgs, git: &Git, libraries: &[Library], base: &Path
         return Err(format!("{} is not a folder", args.vault.display()));
     }
     let vault = resolved(&args.vault);
-    if let Some((url, branch)) = publish::unconfirmed_target(&vault, base) {
-        if !args.confirm_target {
-            return Err(format!("{} Publish again with --confirm-target if the address is yours.", publish::unconfirmed_words(&url, &branch)));
-        }
-        publish::confirm_target(&vault, base, &url, &branch)?;
-    }
-    let request = publish::Request { vault: &vault, libraries, base, device: &crate::gitsync::host_name(), take_over: args.take_over };
+    let request = publish::Request { vault: &vault, libraries, base, device: &crate::gitsync::host_name(), take_over: args.take_over, checked: args.personal_data_checked };
     let err = std::cell::RefCell::new(err);
     let step = |s: &str| {
         let _ = writeln!(err.borrow_mut(), "shale: {s}");

@@ -283,15 +283,135 @@ fn body(ui: &mut Ui, e: &EventItem, cx: &mut Cx) {
     }
 }
 
-/// The text of a message: its formatted HTML as Markdown, as in the feeds, else the plain text.
+/// The text of a message: its formatted HTML (the subset of the Matrix spec, drawn by [`html_view`]), else the plain text.
 fn text(ui: &mut Ui, m: &Message, color: Color32) {
-    let md = match &m.formatted {
-        Some(html) => crate::social::markup::html_to_markdown(html),
-        None => m.body.clone(),
+    let clicked = match &m.formatted {
+        Some(html) => html_view(ui, html, 14.0, color),
+        None => rich_text(ui, &m.body, 14.0, color),
     };
-    if let Some(url) = rich_text(ui, &md, 14.0, color) {
+    if let Some(url) = clicked {
         open_web(&url);
     }
+}
+
+/// The HTML of a message drawn (CHAT-506): the text of the room's timeline and the preview of the input box are drawn
+/// by this one function, so a message looks the way it will look when it comes back from the server. Paragraphs,
+/// breaks, emphasis, code, links, headings (a bold line), block quotes (`> `), bulleted, numbered and nested lists,
+/// rules and code blocks go through the Markdown of the feeds (`html_to_markdown_blocks`); a table is a grid of its
+/// own. A table inside a list or a quote is drawn as the text of its cells. Returns the address that was clicked.
+pub(crate) fn html_view(ui: &mut Ui, html: &str, size: f32, color: Color32) -> Option<String> {
+    let blocks = split_tables(html);
+    let single = blocks.len() == 1;
+    let mut clicked = None;
+    for block in blocks {
+        let hit = match block {
+            Block::Html(h) => {
+                let md = crate::social::markup::html_to_markdown_blocks(h);
+                if md.trim().is_empty() && !single {
+                    continue;
+                }
+                rich_text(ui, &md, size, color)
+            }
+            Block::Table(rows) => table(ui, &rows, size, color),
+        };
+        clicked = clicked.or(hit);
+    }
+    clicked
+}
+
+/// A part of a message's HTML: text and blocks that the Markdown drawing shows, or a table.
+#[derive(Debug, PartialEq, Eq)]
+enum Block<'a> {
+    Html(&'a str),
+    Table(Vec<Vec<Cell<'a>>>),
+}
+
+/// One cell of a table: its HTML, and whether it is a header (`th`).
+#[derive(Debug, PartialEq, Eq)]
+struct Cell<'a> {
+    header: bool,
+    html: &'a str,
+}
+
+/// Where the next `<name` tag starts in `s` and where its text begins after the `>`; `name` is lowercase.
+fn find_open(s: &str, name: &str) -> Option<(usize, usize)> {
+    let lower = s.to_ascii_lowercase();
+    let needle = format!("<{name}");
+    let mut from = 0;
+    while let Some(i) = lower[from..].find(&needle) {
+        let at = from + i;
+        let after = at + needle.len();
+        if lower[after..].starts_with(['>', ' ', '\t', '\n', '/']) {
+            let end = lower[after..].find('>').map_or(s.len(), |e| after + e + 1);
+            return Some((at, end));
+        }
+        from = after;
+    }
+    None
+}
+
+/// The text up to the closing tag `</name>` (or the end), and what follows it.
+fn until_close<'a>(s: &'a str, name: &str) -> (&'a str, &'a str) {
+    let needle = format!("</{name}>");
+    match s.to_ascii_lowercase().find(&needle) {
+        Some(i) => (&s[..i], &s[i + needle.len()..]),
+        None => (s, ""),
+    }
+}
+
+/// The HTML cut into the parts around its tables.
+fn split_tables(html: &str) -> Vec<Block<'_>> {
+    let mut blocks = vec![];
+    let mut rest = html;
+    while let Some((start, body)) = find_open(rest, "table") {
+        if start > 0 {
+            blocks.push(Block::Html(&rest[..start]));
+        }
+        let (inner, after) = until_close(&rest[body..], "table");
+        blocks.push(Block::Table(rows(inner)));
+        rest = after;
+    }
+    if !rest.is_empty() || blocks.is_empty() {
+        blocks.push(Block::Html(rest));
+    }
+    blocks
+}
+
+/// The rows of a table's HTML, each with its cells.
+fn rows(table: &str) -> Vec<Vec<Cell<'_>>> {
+    let mut rows = vec![];
+    let mut rest = table;
+    while let Some((_, body)) = find_open(rest, "tr") {
+        let (row, after) = until_close(&rest[body..], "tr");
+        let mut cells = vec![];
+        let mut cur = row;
+        // the cells in the order they come: `th` and `td` look for their next opening tag
+        while let Some(((_, body), header)) = [("th", true), ("td", false)].into_iter().filter_map(|(n, h)| find_open(cur, n).map(|f| (f, h))).min_by_key(|(f, _)| f.0) {
+            let (html, next) = until_close(&cur[body..], if header { "th" } else { "td" });
+            cells.push(Cell { header, html });
+            cur = next;
+        }
+        rows.push(cells);
+        rest = after;
+    }
+    rows
+}
+
+/// A table as a grid: its header cells in bold, every cell as the text of its HTML.
+fn table(ui: &mut Ui, rows: &[Vec<Cell>], size: f32, color: Color32) -> Option<String> {
+    let mut clicked = None;
+    egui::Grid::new(ui.next_auto_id()).striped(true).spacing([14.0, 4.0]).show(ui, |ui| {
+        for row in rows {
+            for cell in row {
+                let md = crate::social::markup::html_to_markdown_blocks(cell.html);
+                let md = if cell.header && !md.trim().is_empty() { format!("**{}**", md.trim()) } else { md };
+                let hit = rich_text(ui, &md, size, color);
+                clicked = clicked.take().or(hit);
+            }
+            ui.end_row();
+        }
+    });
+    clicked
 }
 
 /// A picture: the thumbnail (or the picture itself) once it is here; a spinner while it comes; the reason when it did not.
@@ -387,6 +507,62 @@ mod tests {
         assert_eq!((c.len(), c.as_bytes()[2]), (5, b':'), "{c}");
         assert_eq!(hue("@a:x"), hue("@a:x"));
         assert_ne!(hue("@a:x"), hue("@b:x"));
+    }
+
+    /// The texts a drawing paints, one per label.
+    fn painted(mut draw: impl FnMut(&mut Ui)) -> Vec<String> {
+        fn collect(shape: &egui::Shape, out: &mut Vec<String>) {
+            match shape {
+                egui::Shape::Text(t) => out.push(t.galley.text().to_string()),
+                egui::Shape::Vec(v) => v.iter().for_each(|s| collect(s, out)),
+                _ => {}
+            }
+        }
+        let ctx = egui::Context::default();
+        crate::theme::install_fonts(&ctx);
+        let raw = egui::RawInput { screen_rect: Some(Rect::from_min_size(egui::Pos2::ZERO, Vec2::new(800.0, 900.0))), ..Default::default() };
+        let mut out = ctx.run_ui(raw, |ui| {
+            egui::CentralPanel::default().show(ui, |ui| draw(ui));
+        });
+        out.textures_delta.clear();
+        let mut texts = vec![];
+        out.shapes.iter().for_each(|s| collect(&s.shape, &mut texts));
+        texts
+    }
+
+    // spec: CHAT-506
+    #[test]
+    fn chat_506_the_html_of_the_converter_is_drawn_like_a_received_formatted_body() {
+        let convert = |t: &str| crate::chat::composer::markdown::convert(t).unwrap().shown_html();
+        // a table of the converter is cut into its rows and cells, the text around it stays
+        let html = convert("intro\n\n| a | b |\n|---|---|\n| 1 | **2** |\n\nafter");
+        let cell = |header, html| Cell { header, html };
+        assert_eq!(split_tables(&html), [Block::Html("<p>intro</p>"), Block::Table(vec![vec![cell(true, "a"), cell(true, "b")], vec![cell(false, "1"), cell(false, "<strong>2</strong>")]]), Block::Html("<p>after</p>")]);
+        // a received table (any case, attributes, no closing tags) is read the same
+        assert_eq!(split_tables("<TABLE border=1><TR><TH>x<TD>y</TR></TABLE>"), [Block::Table(vec![vec![cell(true, "x<TD>y")]])], "an unclosed cell runs to the end of its row");
+        assert_eq!(split_tables("<table><tr><td>1</td><td>2</td></tr><tr></tr></table>tail"), [Block::Table(vec![vec![cell(false, "1"), cell(false, "2")], vec![]]), Block::Html("tail")]);
+        assert_eq!(split_tables("no table"), [Block::Html("no table")]);
+        assert_eq!(split_tables("<tablet>not a table</tablet>"), [Block::Html("<tablet>not a table</tablet>")]);
+        assert_eq!(split_tables(""), [Block::Html("")]);
+        // what the converter writes is drawn: the table as a grid of cells, the lists, the quote and the heading as text
+        let drawn = painted(|ui| drop(html_view(ui, &html, 14.0, Color32::WHITE)));
+        for want in ["intro", "a", "b", "1", "2", "after"] {
+            assert!(drawn.iter().any(|t| t == want), "{want} is drawn: {drawn:?}");
+        }
+        let rich = convert("# Title\n\n> quote\n\n1. one\n2. two\n   - nested\n\n---\n\n```rust\nlet x = 1;\n```");
+        let drawn = painted(|ui| drop(html_view(ui, &rich, 14.0, Color32::WHITE)));
+        let all = drawn.join("\n");
+        for want in ["Title", "> quote", "1. one", "2. two", "  - nested", "---", "let x = 1;"] {
+            assert!(all.contains(want), "{want} is drawn: {all:?}");
+        }
+        // the timeline's text is the same drawing: a received message with this HTML paints what the preview paints
+        let received = Message { kind: MsgKind::Text, body: "x".into(), formatted: Some(rich.clone()), edited: false, attachment: None };
+        assert_eq!(painted(|ui| text(ui, &received, Color32::WHITE)), painted(|ui| drop(html_view(ui, &rich, 14.0, Color32::WHITE))));
+        let received = Message { formatted: Some(html.clone()), ..received };
+        assert_eq!(painted(|ui| text(ui, &received, Color32::WHITE)), painted(|ui| drop(html_view(ui, &html, 14.0, Color32::WHITE))));
+        // without formatting the plain text is drawn
+        let plain = Message { formatted: None, body: "just text".into(), ..received };
+        assert_eq!(painted(|ui| text(ui, &plain, Color32::WHITE)), ["just text"]);
     }
 
     // spec: CHAT-163

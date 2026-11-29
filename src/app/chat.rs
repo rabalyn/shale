@@ -11,16 +11,30 @@ impl ShaleApp {
     pub fn chat_view(&mut self, ui: &mut Ui, chat: Option<ChatRef>) {
         let entries = self.cfg.chat_accounts.clone();
         let font = self.fonts.area(crate::fonts::Area::Social);
-        for a in crate::fonts::with_area(ui, &font, |ui| view::show(ui, &mut self.chat, &entries, &TabCtx { chat })) {
-            match a {
-                Ask::Accounts => self.open_settings(super::SettingsTab::Chat),
-                Ask::Open { chat, new_tab } => self.open_chat(chat, new_tab),
-                Ask::Archive(req) => self.archive_request(req),
-                Ask::Auto { chat, on } => self.archive_auto(&chat, on),
-                Ask::Consent { account, typed, then } => self.archive_consent(&account, &typed, then),
-                Ask::OpenNote(rel) => self.actions.push(super::Action::Open { rel, new_tab: false }),
-                Ask::GotoNote { path, line } => self.actions.push(super::Action::GotoHeading { rel: path, line }),
+        let tab = TabCtx { chat, account_attachments: self.cfg.chat_archive_attachments };
+        for a in crate::fonts::with_area(ui, &font, |ui| view::show(ui, &mut self.chat, &entries, &tab)) {
+            self.chat_ask(a);
+        }
+    }
+
+    /// Do what the chat view or the sidebar's chat pane asked for.
+    pub fn chat_ask(&mut self, a: Ask) {
+        match a {
+            Ask::Accounts => self.open_settings(super::SettingsTab::Chat),
+            Ask::Open { chat, new_tab } => self.open_chat(chat, new_tab),
+            Ask::Archive(req) => self.archive_request(req),
+            Ask::Auto { chat, on } => self.archive_auto(&chat, on),
+            Ask::Attachments { chat, value } => self.archive_attachments(&chat, value),
+            Ask::Notify { chat, mode } => self.chat.set_notify_mode(&chat.account, &chat.room, mode),
+            Ask::Search(chat) => {
+                self.open_chat_room(chat, false);
+                self.chat.archive.search_open = true;
+                self.chat.archive.search_focus = true;
             }
+            Ask::OpenFolder(rel) => self.actions.push(super::Action::RevealInFileBrowser(rel)),
+            Ask::Consent { account, typed, then } => self.archive_consent(&account, &typed, then),
+            Ask::OpenNote(rel) => self.actions.push(super::Action::Open { rel, new_tab: false }),
+            Ask::GotoNote { path, line } => self.actions.push(super::Action::GotoHeading { rel: path, line }),
         }
     }
 
@@ -83,6 +97,10 @@ impl ShaleApp {
         }
         self.chat.sync_accounts(&self.cfg.chat_accounts);
         self.chat.window_focused = ctx.input(|i| i.focused);
+        // what the settings say of the input box (CHAT-508, CHAT-507)
+        self.chat.composer.settings = crate::chat::composer::Settings { send_key: crate::chat::composer::SendKey::parse(&self.cfg.chat_send_key), preview: self.cfg.chat_preview };
+        // how the keymap names the keys of the bar's buttons, for their tooltips (CHAT-522)
+        self.chat.composer.shortcuts = crate::chat::composer::bar::Button::ALL.into_iter().filter_map(|b| Some((b, self.keymap.hint(b.action()?)?))).collect();
         if self.chat.poll() {
             ctx.request_repaint();
         }
@@ -115,6 +133,21 @@ impl ShaleApp {
         if view == "chat-verify" || view == "chat-recovery" {
             self.chat.open_room(&id, "!design:demo.test");
             self.show_view(View::Chat(Some(ChatRef { account: id, room: "!design:demo.test".into() })), false);
+            return;
+        }
+        if view == "chat-compose" {
+            // the input box with a draft in it and its preview (CHAT-507, CHAT-531): a callout, a table, an embed and a link that is no link
+            let chat = ChatRef { account: id.clone(), room: fake::DEV.into() };
+            self.chat.composer.draft(&chat).text =
+                "> [!note] Release\n> The plan is [[Release plan]], see ![[Plan diagram]].\n\n| Step | Who |\n|---|---|\n| Build | **Ben** |\n| Review | Carla |\n\n[not a link](javascript:alert(1))".into();
+            self.show_view(View::Chat(Some(chat)), false);
+            return;
+        }
+        if view == "chat-emoji" {
+            // the input box with a short draft; the recipe clicks the emoji button, which opens the picker (CHAT-519, CHAT-531)
+            let chat = ChatRef { account: id.clone(), room: fake::DEV.into() };
+            self.chat.composer.draft(&chat).text = "Shipping it today ".into();
+            self.show_view(View::Chat(Some(chat)), false);
             return;
         }
         if view == "chat-incoming" {

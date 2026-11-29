@@ -189,7 +189,7 @@ impl FakeData {
         for (ago, reason) in [(5 * H, UtdReason::NoBackup), (4 * H + 40 * 60, UtdReason::SentBeforeJoin), (4 * H + 20 * 60, UtdReason::WithheldUnverified), (4 * H, UtdReason::Withheld)] {
             r.add(base, ago, CARLA, Content::Undecryptable(reason), |_| {});
         }
-        // messages that cannot be vouched for (CHAT-451)
+        // messages that cannot be vouched for (CHAT-539)
         for (ago, user, body, shield) in [
             (8 * H, BEN, "Can you send me the invoice again?", Shield::Unverified),
             (7 * H, CARLA, "I changed my number, please call the new one.", Shield::Suspect),
@@ -333,11 +333,16 @@ impl FakeSource {
             send(ChatUpdate::Account(data.account.clone()));
             send(ChatUpdate::Rooms(vec![RoomDiff::Reset(data.rooms.clone())]));
             let mut account = data.account.clone();
+            // the rooms as the server has them now: only a notification mode changes (CHAT-530)
+            let mut rooms = data.rooms.clone();
             if data.incoming {
                 send(ChatUpdate::Trust(TrustUpdate::Verify(Verify::Incoming { device: "Phone (ADAPHONE)".into() })));
             }
             // where each open timeline's loaded part starts, in its list of events
             let mut starts: HashMap<TimelineId, usize> = HashMap::new();
+            // the day of the last event of each open room timeline, and how many messages were sent (CHAT-531)
+            let mut last_day: HashMap<TimelineId, i64> = HashMap::new();
+            let mut sent = 0u32;
             // ends when the window drops the source
             while let Ok(cmd) = rx.recv() {
                 std::thread::sleep(delay);
@@ -355,10 +360,12 @@ impl FakeSource {
                         send(ChatUpdate::Timeline { id: id.clone(), diffs: vec![TimelineDiff::Reset(first)] });
                         send(ChatUpdate::Pagination { id: id.clone(), state: if start == 0 { Pagination::Done } else { Pagination::Idle } });
                         starts.insert(id.clone(), start);
+                        last_day.insert(id.clone(), main.last().map_or(i64::MIN, |e| t::utc_to_local(e.ts).0));
                         if room == DEV {
                             for u in data.live_updates(&id, len) {
                                 send(u);
                             }
+                            last_day.insert(id.clone(), t::today());
                         }
                     }
                     ChatCommand::OpenThread { room, root } => {
@@ -370,6 +377,7 @@ impl FakeSource {
                     }
                     ChatCommand::CloseTimeline(id) => {
                         starts.remove(&id);
+                        last_day.remove(&id);
                     }
                     ChatCommand::Paginate(id) => {
                         let main = data.main(&id.room);
@@ -388,6 +396,13 @@ impl FakeSource {
                         send(ChatUpdate::Timeline { id: id.clone(), diffs });
                         send(ChatUpdate::Pagination { id, state: if from == 0 { Pagination::Done } else { Pagination::Idle } });
                     }
+                    ChatCommand::SetNotifyMode { room, mode } => match rooms.iter_mut().find(|r| r.id == room) {
+                        Some(r) => {
+                            r.notify = mode;
+                            send(ChatUpdate::Rooms(vec![RoomDiff::Upsert(r.clone())]));
+                        }
+                        None => send(ChatUpdate::NotifyModeFailed { room: room.clone(), why: format!("There is no room {room}") }),
+                    },
                     ChatCommand::Trust(cmd) => {
                         for u in trust_answer(cmd, &mut account) {
                             send(u);
@@ -411,6 +426,40 @@ impl FakeSource {
                             k => Ok(picture(k)),
                         };
                         send(ChatUpdate::ArchiveFile { key, result });
+                    }
+                    // a message of the box (CHAT-531, part 2a-1): it echoes into the open timeline of its room at once, with a
+                    // day divider when its day is new; a text with the word `fail` is refused in words. The delay of the echo,
+                    // "Sending…" and the failed message's Retry come with part 2a-2 (CHAT-510).
+                    ChatCommand::Send { room, message: Outgoing { body, html } } => {
+                        let id = TimelineId::room(&room);
+                        if !data.rooms.iter().any(|r| r.id == room) {
+                            send(ChatUpdate::Error(format!("There is no room {room}")));
+                        } else if body.to_lowercase().contains("fail") {
+                            send(ChatUpdate::Error("Not sent: the made-up server refused this message because its text has the word fail.".into()));
+                        } else if starts.contains_key(&id) {
+                            sent += 1;
+                            let ts = t::now();
+                            let event = EventItem {
+                                event_id: format!("$sent-{sent}:demo.test"),
+                                room_id: room,
+                                sender: who(ADA),
+                                ts,
+                                own: true,
+                                content: Content::Message(Message { kind: MsgKind::Text, body, formatted: html, edited: false, attachment: None }),
+                                reactions: vec![],
+                                in_reply_to: None,
+                                thread_root: None,
+                                thread: None,
+                                shield: Shield::Sound,
+                            };
+                            let today = t::utc_to_local(ts).0;
+                            let mut items = vec![];
+                            if last_day.insert(id.clone(), today) != Some(today) {
+                                items.push(TimelineItem::DayDivider(ts));
+                            }
+                            items.push(TimelineItem::Event(Box::new(event)));
+                            send(ChatUpdate::Timeline { id, diffs: vec![TimelineDiff::Append(items)] });
+                        }
                     }
                     // the made-up server has no edits and no keys that come later: nothing to report
                     ChatCommand::ArchiveRefresh { room, .. } | ChatCommand::ArchiveCatchUp { room, .. } => send(ChatUpdate::ArchiveEvents { room, events: vec![], failed: vec![] }),
@@ -610,6 +659,46 @@ mod tests {
         got
     }
 
+    // spec: CHAT-531, CHAT-501
+    #[test]
+    fn chat_531_the_made_up_source_echoes_a_message_and_refuses_one_with_the_word_fail() {
+        let mut s = source(Duration::ZERO);
+        let id = TimelineId::room(DEV);
+        s.command(ChatCommand::OpenRoom { room: DEV.into() });
+        let mut tl = timeline::TimelineState::default();
+        fn apply(tl: &mut timeline::TimelineState, got: Vec<ChatUpdate>) {
+            for u in got {
+                if let ChatUpdate::Timeline { diffs, .. } = u {
+                    tl.apply(diffs);
+                }
+            }
+        }
+        apply(&mut tl, collect(&mut s, |g| g.iter().any(|u| matches!(u, ChatUpdate::Pagination { .. }))));
+        let before = tl.events().count();
+        // a message echoes at the end of the open room, as the person's own, with its HTML
+        let html = "<p>hello <strong>x</strong></p>";
+        s.command(ChatCommand::Send { room: DEV.into(), message: Outgoing { body: "hello **x**".into(), html: Some(html.into()) } });
+        apply(&mut tl, collect(&mut s, |g| g.iter().any(|u| matches!(u, ChatUpdate::Timeline { .. }))));
+        assert_eq!(tl.events().count(), before + 1);
+        let last = tl.events().last().unwrap();
+        assert!(last.own && last.sender.user_id == ADA && last.event_id == "$sent-1:demo.test" && last.room_id == DEV, "{last:?}");
+        assert!(matches!(&last.content, Content::Message(m) if m.body == "hello **x**" && m.formatted.as_deref() == Some(html) && m.kind == MsgKind::Text));
+        assert!(!matches!(tl.items[tl.items.len() - 2], TimelineItem::DayDivider(_)), "the day of the live messages has its divider already");
+        // a text with the word fail is refused in words, and nothing arrives in the timeline
+        s.command(ChatCommand::Send { room: DEV.into(), message: Outgoing { body: "this will FAIL".into(), html: None } });
+        let got = collect(&mut s, |g| !g.is_empty());
+        assert!(matches!(&got[..], [ChatUpdate::Error(e)] if e.starts_with("Not sent:")), "{got:?}");
+        // a room that is not open gets no echo, a room that is not there is an error
+        s.command(ChatCommand::Send { room: "!nope:demo.test".into(), message: Outgoing { body: "x".into(), html: None } });
+        let got = collect(&mut s, |g| !g.is_empty());
+        assert!(matches!(&got[..], [ChatUpdate::Error(e)] if e.contains("There is no room")), "{got:?}");
+        s.command(ChatCommand::CloseTimeline(id));
+        s.command(ChatCommand::Send { room: DEV.into(), message: Outgoing { body: "unseen".into(), html: None } });
+        s.command(ChatCommand::Send { room: DEV.into(), message: Outgoing { body: "fail again".into(), html: None } });
+        let got = collect(&mut s, |g| !g.is_empty());
+        assert!(matches!(&got[..], [ChatUpdate::Error(_)]), "only the refusal comes back: {got:?}");
+    }
+
     // spec: CHAT-105
     #[test]
     fn the_demo_data_has_every_kind_of_item_and_is_the_same_every_time() {
@@ -745,7 +834,9 @@ mod tests {
                 | ChatCommand::ArchiveRefresh { .. }
                 | ChatCommand::ArchiveCatchUp { .. } => {}
                 // the one command that is more than a read: verification and the recovery key (CHAT-300), tested on its own
-                ChatCommand::Trust(_) => unreachable!("not in the list of reads"),
+                ChatCommand::Trust(_) | ChatCommand::SetNotifyMode { .. } => unreachable!("not in the list of reads"),
+                // the made-up source takes a message from the box (CHAT-501, CHAT-531), tested on its own
+                ChatCommand::Send { .. } => unreachable!("not in the list of reads"),
             }
             s.command(c.clone());
         }
@@ -757,6 +848,20 @@ mod tests {
             )),
             "{got:?}"
         );
+    }
+
+    // spec: CHAT-530
+    #[test]
+    fn chat_530_the_made_up_source_follows_a_notification_mode_through_the_list_of_rooms_and_fails_for_an_unknown_room() {
+        use super::super::notify::NotifyMode;
+        let mut s = source(Duration::ZERO);
+        let mode_of = |got: &[ChatUpdate]| got.iter().rev().find_map(|u| if let ChatUpdate::Rooms(d) = u { d.iter().find_map(|d| if let RoomDiff::Upsert(r) = d { Some((r.id.clone(), r.notify)) } else { None }) } else { None });
+        s.command(ChatCommand::SetNotifyMode { room: DEV.into(), mode: NotifyMode::Mute });
+        let got = collect(&mut s, |g| g.iter().any(|u| matches!(u, ChatUpdate::Rooms(d) if matches!(d.first(), Some(RoomDiff::Upsert(_))))));
+        assert_eq!(mode_of(&got), Some((DEV.to_string(), NotifyMode::Mute)));
+        s.command(ChatCommand::SetNotifyMode { room: "!nope:demo.test".into(), mode: NotifyMode::All });
+        let got = collect(&mut s, |g| g.iter().any(|u| matches!(u, ChatUpdate::NotifyModeFailed { .. })));
+        assert!(got.iter().any(|u| matches!(u, ChatUpdate::NotifyModeFailed { room, why } if room == "!nope:demo.test" && why.contains("There is no room"))), "{got:?}");
     }
 
     // spec: CHAT-300, CHAT-301, CHAT-302, CHAT-305, CHAT-306, CHAT-323

@@ -98,6 +98,13 @@ section of Settings → Keybindings that holds them.
   `▸ Properties · email · Anna Müller · 2026-11-12` (the setting "Properties in the editor": folded, or card, which draws the reading view's typed card there instead of the line; raw leaves it
   open); the cursor moving into it opens the YAML and folds it again when it leaves, whoever opened it (no fold marker: the raw lines are for editing). A tall card is clipped after a few lines; its marker switches between the clipped and the full card (EDIT-084). In a **mail note**
   (`type: email`) the quotes (`… n quoted lines`) and the signature start folded too.
+- **Quote levels** (ZAM-020 to ZAM-023, #834): a quote inside a quote (`> >` or `>>`) is drawn with **one bar per level**, each in its own
+  colour (six hues of the theme, lifted until they read on the background in every light and dark theme, ZAM-021) and width, in the
+  reading view (indented by the level) and in the editor's Markdown preview (at the left of the text); a plain quote keeps its one bar.
+  Each level folds with everything inside it (the ▾ marker at its first line; the badge `… n lines`), and a note of the type
+  `zammad-ticket` starts with the levels from the second up folded (`… n quoted lines`).
+![Nested quotes in the reading view](userguide/z_media/screenshots/quotes-reading.png)
+![Nested quotes in the editor](userguide/z_media/screenshots/quotes-editor.png)
 - **Folding in the reading view** (EDIT-095 to EDIT-099, rabalyn/shale#364): the reading view folds the same blocks with
   the same folds as the editor of the note (fold in one, it is folded in the other; kept across restarts, never written into the note).
   Hover a block's first line and click the ▾ marker left of it, or the `… n lines` badge under a folded block (a folded code block is one row with its badge in the box, EDIT-103);
@@ -969,6 +976,15 @@ The settings stay open until closed (✕, Esc or the ⋯ button; a click outside
   the original**, which moves your copy aside as `userguide-<version>.edited-<date>` and unpacks the original
   (DEV-050). Settings → Help also has **Restore user guide…** and **Open user guide in…**, which unpacks the guide
   into an empty folder you choose and opens it there as a known vault (DEV-051, #687).
+  **Online** (#831, BUILD-050 to BUILD-053, SITE-088): every release also has the guide as a website,
+  `shale-userguide-site-<version>.tar.gz` (the program's own site export of the guide with its publishing settings,
+  built by Hugo with Pagefind search), and GitHub Pages serves every version that is not archived at
+  <https://rabalyn.github.io/shale/guide/<version>/> (`/guide/` and `/guide/latest/` lead to the newest, the keymap page
+  stays at <https://rabalyn.github.io/shale/> and links to the guide, which links back). The pages have a version
+  switcher in the top bar that reads `/guide/versions.json` when the page is viewed (the same note in another version,
+  else its start page). At 80 % of the 1 GB Pages limit an issue names the oldest versions to archive in
+  `docs/userguide-versions.toml`; above the limit the deployment stops; nothing is removed by itself. A landing checks
+  that the guide builds as a website (`scripts/userguide-site.sh --check`, DEV-060).
 
 ![The right sidebar split into two views: Backlinks above, Calendar below](userguide/z_media/screenshots/sidebar-split.png)
 
@@ -1293,7 +1309,7 @@ key or a passphrase, never looks a key up on the network by itself, and tells yo
   scripts, styles, frames, canvas and everything typed into a form field or editable area is never taken, by construction. The pictures that the page lets the extension read
   (same origin, CORS, `data:`, `blob:`) travel with the clip; with the optional all-sites permission the extension also fetches the other pictures that the page showed. The result
   is shown in the popup and on the toolbar button (saved, or why not: Shale's browser integration missing, the host's refusal, a full spool). The IDs the native host checks are fixed now
-  (the Chromium one follows from the `key` of the manifest). Its tests run in a real Chromium in a podman image (`tests/ext-env/`); the settings page and the first run are described next.
+  (the Chromium one follows from the `key` of the manifest). Its tests run in a real Chromium and in a real Firefox (geckodriver, CLIP-076) in a podman image (`tests/ext-env/`); the settings page and the first run are described next.
 - **The web clipper's settings page and first run** (CLIP-050 to CLIP-055, CLIP-059 to CLIP-062, CLIP-064, CLIP-065, rabalyn/shale#618): when the extension is installed it opens its
   settings page in a tab (also reachable from the toolbar popup and from the browser's add-on manager). The page explains what is read, what is sent and where it goes, shows both image
   modes with an example of each, lists what affects the result and the known limits, and says **Shale connected**, or "Not connected yet" with how to install the integration.
@@ -1542,6 +1558,10 @@ TU Darmstadt (`matrix.tu-darmstadt.de`, login through `login.tu-darmstadt.de`): 
 
 ![A room with a thread beside it](userguide/z_media/screenshots/chat-thread.png)
 
+![The input box with a draft and its preview](userguide/z_media/screenshots/chat-compose.png)
+
+![The emoji picker of the input box](userguide/z_media/screenshots/chat-emoji.png)
+
 ![The menu of a message: save it, a file or a thread into the vault, or select a range](userguide/z_media/screenshots/chat-archive.png)
 
 ![A day of an automatically archived room: the messages in order, each sender's group under a small heading, with the days before and after linked](userguide/z_media/screenshots/chat-archive-note.png)
@@ -1567,13 +1587,19 @@ TU Darmstadt (`matrix.tu-darmstadt.de`, login through `login.tu-darmstadt.de`): 
 - The real account's rooms, spaces (with their rooms), direct messages and timelines come from the Matrix server
   by sync, read-only: no message, reaction, read receipt or typing notice is sent (CHAT-100, CHAT-150).
 - **Notification settings** (CHAT-170 to CHAT-173): each room's setting from the account's push rules (all
-  messages, mentions and keywords only, muted) is read and kept current, never changed. The unread count of a
+  messages, mentions and keywords only, muted) is read and kept current, and changed from Shale (below). The unread count of a
   room, of a group (space, direct messages, other rooms) and of the account follows it: mentions-only counts
   the mentions, a muted room has no count and a crossed-out speaker, a mention is shown as `@1`. One decision,
   `chat::notify::should_notify`, says whether a new message notifies (mode, mention, own message, room open and
   focused); a new message of an open room that notifies is announced by the notification center (CHAT-176: the
   room and the sender, never the text; a click opens the room scrolled to the message; Settings →
   Notifications → Chat messages).
+- **Change a room's notification mode** (CHAT-530, CHAT-174, #800): the **⋯** menu of a room's header and the room
+  list's context menu have **Notifications** with *All messages*, *Mentions and keywords only* and *Mute*, the current
+  one ticked. A pick writes the account's push rule for that room (the one write of the chat so far:
+  `matrix/chat_send.rs`, reached only through `ChatCommand::SetNotifyMode`, CHAT-501) and the room says "Saving…"
+  until the settings subscription reports the mode; a failure says why and changes nothing. No keyword or global rule
+  is touched.
 - The **Chat** view is laid out like a chat app: the rooms of every account on the left (spaces with their
   rooms, then direct messages, then the other rooms, with unread counts; a resizable panel that scrolls), the
   chosen room on the right with its name, topic and "Encrypted", the connection ("Up to date", "Sync problem: …")
@@ -1589,7 +1615,7 @@ TU Darmstadt (`matrix.tu-darmstadt.de`, login through `login.tu-darmstadt.de`): 
   browser), **replies** with the quoted message, "(edited)", "Message deleted", reactions with their
   counts (who reacted on hover), emotes, notices, short lines for joins and room changes, and
   "Unable to decrypt" with the reason. Scrolling to the top loads older messages (CHAT-102, CHAT-106).
-- **Messages that cannot be vouched for are marked** (CHAT-451): in an encrypted room a message from an unverified sender or device,
+- **Messages that cannot be vouched for are marked** (CHAT-539): in an encrypted room a message from an unverified sender or device,
   from an unknown or mismatching device, or sent unencrypted has a badge by its time ("⚠ unverified", "⚠ not trusted",
   "⚠ not encrypted") with the reason on hover, and a saved chat gets a `> [!caution]` line under it.
 - **Verify this device** (CHAT-300 to CHAT-311): under each account in Settings → Matrix and in a banner above a room: the
@@ -1624,8 +1650,19 @@ TU Darmstadt (`matrix.tu-darmstadt.de`, login through `login.tu-darmstadt.de`): 
   with a largest file of 250 MB; waiting and failed files are shown with a Retry; a larger file is saved by hand, CHAT-420 … CHAT-424).
   Nothing is written before you type the same consent as for decrypted mail (once per account, Settings → Matrix, where it
   is withdrawn and the folder is set). The notes are found by the normal search (`type:chat-messages`, `network:matrix`), and
+  A right click on a room in the room list (the Chat tab and the sidebar pane) opens its archive menu (CHAT-461, #845): Archive this room automatically, Save attachments (On / Off / As the account: the room's own say overrules the setting of the account for that room), Search this room's history, Open the room's archive folder (when it has one) and Archive settings….
   **Search this room's history** in the ⋯ menu (Ctrl+F) searches the room's loaded messages and its saved notes (CHAT-435; `in:` and `room-id:` find one room's notes, CHAT-436), the loaded ones in memory only, and so do the sidebar search and the picker
   (a fourth source Chat: prefix `c:`, fields `from:` and `in:`; a click opens the room, #775); the notes are private for a published site.
+- **Sending (planned, #847, #800; specified in CHAT-501 to CHAT-532; part 2a-1 is built: the made-up account has the input box, the Markdown converter, the preview and the send key, and Settings → Matrix → Sending has its keys; a real account's box is off, "Sending is not enabled in this build")**: an input box under a room's timeline
+  with a Markdown preview that shows what other clients will show (the HTML subset of the Matrix spec; callouts, `[[links]]`,
+  embeds and math are not passed on as if they rendered), emoji (picker and `:shortcode:`), a formatting bar that inserts
+  Markdown, and vault files as attachments through `[[links]]` (only the linked file, a confirmation per attachment naming the
+  room, its encryption, the file and its size, and the personal-data check of #835). Guards: Enter or Ctrl+Enter to send, a few
+  seconds to undo, a warning in unencrypted rooms, read receipts and typing notices off unless you turn them on, Element X's behaviour for who gets the
+  keys of your messages (with its opt-in "exclude insecure devices"), and the chat archive stays read-only toward the server.
+  You can also edit and delete your own messages (a deletion is purged from the vault as in CHAT-443 to CHAT-450), reply,
+  reply in a thread and react. A room's notification mode
+  (all messages, mentions only, mute) can be changed from the room's menu.
 - Open tabs come back with the others after a restart (CHAT-111). Try it without an account:
   `shale --screenshot out.png --view chat` (also `chat-rooms`, `chat-thread`).
 
@@ -1633,8 +1670,8 @@ TU Darmstadt (`matrix.tu-darmstadt.de`, login through `login.tu-darmstadt.de`): 
 
 ![People list](userguide/z_media/screenshots/people-picker.png)
 
-- Contact notes live in the **people folder** (default `Adressbuch`, changeable in Settings).
-- Type `[[p ` and a name to pick a person from that folder. The link that is written is a normal
+- Contact notes live in the **address books** of the vault: a named list of folders (Settings → Vault → Address books: add, rename, remove). The first book of your own is the people folder (default `Adressbuch`), where new contacts are made; an old vault with only a people folder shows it as one book "People".
+- Type `[[p ` and a name to pick a person from any of the books. The link that is written is a normal
   `[[Name]]` link, so other markdown tools understand it too. "New contact" makes a contact note
   from a template (e-mail, phone, organization, notes).
 - When importing, the sender, recipients, organizer and attendees are found and matched to
@@ -1747,7 +1784,7 @@ and can get an emptied environment (Linux: Landlock and a network namespace; mac
 with no policy names why in the code (the opener, the updater, the person's own SSH tools, a system setting) or is listed as not yet
 confined, and a test keeps that list from growing. Settings → Help shows "External programs: confined / partly confined / not
 confined (why)" and the first start in a session that could not be confined shows a notice naming the program (SEC-061). On
-Windows programs are not confined yet (a restricted token with low integrity is the plan, ADR-0054).
+Windows programs are not confined yet (a restricted token with low integrity is the plan, ADR-0055).
 
 ## Data usage and caches
 
@@ -1766,6 +1803,11 @@ Windows programs are not confined yet (a restricted token with low integrity is 
   lines, CHAT-424, CHAT-427). Nothing in this part can be deleted here.
 - With Matrix support, each account has a **Matrix media cache** row among the caches (size, **Clear**): Clear empties
   the Matrix client's cache of pictures and files only, never the keys, the rooms or the sign-in (CHAT-426, CHAT-427).
+- With Matrix support, each Matrix account also has a **Matrix message cache** row (**Clear message cache**: the
+  stored messages load from the server again; keys, notes and sign-in stay, CHAT-456, CHAT-457), and Settings → Data →
+  "How long caches are kept" has a block **Matrix @you:server** per account (CHAT-451…CHAT-460): the limits of the media
+  cache, **Forget the messages of rooms not opened for N days** (off by default), and **Archive history back to** (the
+  current month, N months, or everything) for the rooms that are archived automatically.
 - **Caches** are what Shale can build or fetch again: social pictures, the social post index,
   the mail index, its daily backups, damaged copies of the mail index, the learned tag words, the
   undo histories of the notes of the open vault and the keyboard debug log. Each row shows its size, entries, oldest entry and last cleanup, and
@@ -1903,10 +1945,18 @@ Windows programs are not confined yet (a restricted token with low integrity is 
   is the web server's.
 
   ![Settings → Publishing](userguide/z_media/screenshots/settings-publishing.png)
+- **Personal-data check before publishing** (#835, SITE-090 to SITE-095, ZAM-083): before a publish pushes anything, the notes the rules choose and
+  the vault files the site copies are scanned on this computer, offline, for e-mail addresses, phone numbers, IBANs and card numbers, postal
+  addresses, the front matter of contact notes and notes and attachments that come from imported mail, events, posts, chats, tickets and the
+  people folder. A dialog lists the findings per note and offers **Open the note**, **Exclude this note** or **Exclude the folder**, and
+  **Publish anyway (I checked)**, which is remembered per finding until the note changes. `shale publish site` stops and prints the list unless
+  `--personal-data-checked` is given. The scan is one function (`personal_data::scan_files`) that git sync reuses.
+
+  ![The check before publishing](userguide/z_media/screenshots/publish-personal-data.png)
 - **Opt-in and private by default** (SITE-001 to SITE-010, SITE-051 to SITE-057): a vault publishes no note (only a generated hello-world page, with nothing of the vault, to show that publishing works) until
   `publish.enabled` is on in its `.shale/settings.json`. The rules choose notes by folder, by tag (a nested tag
-  matches its parent) or all notes; an exclude rule wins; "all notes" leaves out mail, events, posts and people unless
-  their type is ticked; a note's own `publish: true` or `false` wins over every rule. Nothing of a note that is not
+  matches its parent) or all notes; an exclude rule wins; a private note (mail, events, posts, chats, people, tickets) is chosen by no rule, "all notes", a folder and a tag alike (SITE-056, ZAM-080), unless
+  its type is ticked, and the Publishing page counts the ones it holds back (SITE-058, ZAM-081); a note's own `publish: true` or `false` wins over every rule. Nothing of a note that is not
   chosen is written, not its text, name, tags, links or backlinks; a link to one is its text. Hidden files,
   conflict copies, sync debris and mail originals are never written, and a picture or file is written only when a
   chosen note embeds or links it.
@@ -1970,6 +2020,20 @@ Windows programs are not confined yet (a restricted token with low integrity is 
   (`https://…`, `ssh://…`, `git@host:notes.git` or a folder path, which may have spaces in its name, like `…/Dropbox/My notes.git` or `C:\Users\Ada\OneDrive - Company\notes.git`) and press Connect (an address with a password in it, and plain `http://` or `git://` except on this computer, are refused: use the wizard's token or an SSH key), or run
   `git init` in the vault folder yourself. Shale then syncs on its own: when the vault opens,
   every few minutes (default 5, changeable) and on "Sync now".
+- **What is not synced (`.gitignore`).** Settings → Sync has an editor of the vault's `.gitignore`: Shale's rules for personal
+  data (the address-book folders, `Zammad-Kontakte/`, `Zammad-Tickets/` and the chat archive, with their attachments) in a block
+  of their own that is **on from the start** when sync is turned on and has a tick box each, your own rules with **Add** and
+  **Remove**, a list of the vault's folders to add one, **Show files** (the files a rule matches, asked of `git check-ignore`
+  itself, so the list is what git does), and **Edit .gitignore as text…**. Shale changes only its own block and the lines you
+  add. **A push that would send personal data is blocked until you check it:** a file in those folders, or a note of the type
+  `email`, `event`, `post` or `person`, is not committed or pushed and is listed with the reason; **Exclude them** adds a rule,
+  **Push anyway (I checked)** lets it through and is remembered per file until the file changes (`.shale/push-checked.json`).
+  Files that git tracks already but a rule ignores now are listed; **Stop tracking these files…** (`git rm --cached`) says that
+  they stay in the remote's history. On GitHub, GitLab, Codeberg and other services with public repositories a stronger warning
+  says that Shale cannot tell from the address whether the repository is public.
+
+  ![Settings → Sync: what is not synced](userguide/z_media/screenshots/settings-ignore.png)
+
 - **A repository inside a synced folder.** A vault with a `.git` folder inside a folder another app syncs or on a network share
   gets a warning in Settings → Sync; when it has no server, **Move the repository out** copies it to the history place on this
   computer, checks the copy and only then removes `.git` from the vault. With a server nothing is offered.
@@ -2138,7 +2202,7 @@ Whatever runs longer than a moment says what it does, cannot be started twice an
 ## Keyboard
 
 Ctrl is Cmd on macOS. No default key is one that the system reserves (the app menu's Cmd+H, AltGr on Windows, the workspace keys of the Linux desktops), so macOS has other keys for six actions, named in the rows below; a key you set yourself is never refused for that reason. The keys below are the defaults of the shortcuts that can be changed in **Settings → Keybindings** (Change replaces the keys of an action, Add gives it one more, Clear leaves it without a key)
-(everywhere, file list, search results, mail view, note view, the editor (text box has the keyboard), vim normal mode; a key that another action uses asks whether to overwrite it: Yes takes it from that action, No changes nothing; the one exception is Ctrl+H, which is Find and replace in the editor and "keyboard one place to the left" everywhere else, and the Keybindings tab says so under both rows).
+(everywhere, file list, search results, mail view, note view, the editor (text box has the keyboard), vim normal mode, the chat's input box (text box has the keyboard); a key that another action uses asks whether to overwrite it: Yes takes it from that action, No changes nothing; the one exception is Ctrl+H, which is Find and replace in the editor and "keyboard one place to the left" everywhere else, and the Keybindings tab says so under both rows).
 Text editing keys and vim keys are fixed.
 The user guide's [glossary](userguide/Glossary.md) lists every feature from A to Z with its keys and the Keybindings section they are in.
 
@@ -2177,6 +2241,7 @@ The user guide's [glossary](userguide/Glossary.md) lists every feature from A to
 | Ctrl+Alt+V (macOS: Cmd+Opt+V; Windows: no key, bind one in Settings → Keybindings) | Paste as Markdown: the web page on the clipboard goes in at the cursor as Markdown (Ctrl+Shift+V stays a plain paste) |
 | Ctrl+F, F3 / Shift+F3 | Find in the open note: opens the find bar between the toolbar and the text (macOS: Cmd+F, and Cmd+G / Cmd+Shift+G because F3 is Mission Control); Enter or F3 goes to the next match, Shift+Enter or Shift+F3 to the previous one, Esc closes the bar and leaves the cursor on the match |
 | Ctrl+H (macOS: Cmd+Opt+F) | Find and replace in the open note, only while the text box has the keyboard (the scope Editor): opens the find bar with a second row, the field Replace and the buttons Replace and Replace all. **Replace** (or Enter in the field) replaces the current match and goes to the next one; **Replace all** (Ctrl+Enter) replaces every match in one undo step, inside the selected lines when In selection (the `[ ]` button) is on. With Regular expression on, `$1`, `${name}`, `$&`, `$$`, `\n` and `\t` work in the replacement. Elsewhere (file list, reading view, a note that cannot be changed) Ctrl+H keeps putting the keyboard one place to the left |
+| Ctrl+B, Ctrl+I, Ctrl+E, Ctrl+K | The formatting bar of the chat's input box, only while that box has the keyboard (the scope Chat input box): Bold `**x**`, Italic `*x*`, Code `` `x` `` and Link `[text](https://)`; they write Markdown only, and Ctrl+E is the code button there and not the reading view |
 | Alt+V, Alt+P, Alt+D, Alt+N | The buttons of the view header and tab bar of a note: edit / reading view, Markdown preview, the ⋯ menu (opens it), New tab |
 | Alt+1, Alt+2, Alt+3, Alt+4, Alt+5, Alt+6, Alt+7, Alt+8, Alt+9, Alt+0 | The ribbon items by position: the first ten icons of the ribbon, as shown (also after you reordered or removed some) |
 | Alt+, / Alt+. | Show or hide the left / right sidebar |

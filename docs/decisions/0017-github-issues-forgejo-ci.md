@@ -57,7 +57,7 @@
 - Forgejo's issue history exists on GitHub only as imports: author and dates are in a line at the
   top of each, not in GitHub's own fields.
 - The security report first used the token of the `mirror` job (`MIRROR_DEPLOY_KEY`); since
-  FORGE-024 it has its own issues-only secret `ADVISORY_ISSUES_TOKEN`.
+  FORGE-025 it has its own issues-only secret `ADVISORY_ISSUES_TOKEN`.
 - macOS and Windows are tested only for releases and by hand; a break there shows up at the next
   release, or when the owner runs the workflow by hand.
 

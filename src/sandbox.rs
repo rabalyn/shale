@@ -467,13 +467,13 @@ mod imp {
     use std::process::Command;
 
     /// Windows: no sandbox yet (a restricted token with a low integrity level needs a start through
-    /// `CreateProcessAsUser`, which `std::process::Command` cannot do; ADR-0054 has the plan).
+    /// `CreateProcessAsUser`, which `std::process::Command` cannot do; ADR-0055 has the plan).
     pub fn support() -> Support {
         Support {
             files: false,
             network: false,
             how: "none".into(),
-            missing: Some("this system has no sandbox for programs yet: a restricted token with a low integrity level is planned (ADR-0054), it needs a start through CreateProcessAsUser that the standard library cannot do".into()),
+            missing: Some("this system has no sandbox for programs yet: a restricted token with a low integrity level is planned (ADR-0055), it needs a start through CreateProcessAsUser that the standard library cannot do".into()),
         }
     }
 

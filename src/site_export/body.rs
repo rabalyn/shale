@@ -22,7 +22,7 @@ pub struct Env<'a> {
     pub vault: &'a Vault,
     pub layout: &'a Layout,
     pub titles: &'a HashMap<PathBuf, String>,
-    /// the vault's `publish.outside_media` (SITE-088): files from outside the vault are copied to the site only when it is on
+    /// the vault's `publish.outside_media` (SITE-096): files from outside the vault are copied to the site only when it is on
     pub outside_media: bool,
 }
 
@@ -73,7 +73,7 @@ pub fn file_allowed(rel: &Path) -> bool {
     !hidden && !debris && !is_conflict_copy(rel)
 }
 
-/// Why a file of the vault is not copied to the site although a note links it (SITE-088): a web page or a picture
+/// Why a file of the vault is not copied to the site although a note links it (SITE-096): a web page or a picture
 /// that carries a script would run on the site's own address when it is opened there. A formula SVG that Shale
 /// itself drew is not looked at.
 pub fn active_content(abs: &Path, formula: bool) -> Option<&'static str> {
@@ -143,7 +143,7 @@ fn resolve_target(env: &Env, st: &mut State, from: &Path, l: &LinkSpan) -> Targe
                 let name = rel.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
                 // a formula SVG is copied like any picture; the page sizes it from what it holds (SITE-084)
                 let formula = (l.embed && crate::math::svg::is_svg_target(&name)).then(|| crate::math::svg::cached(&env.vault.abs(&rel))).flatten();
-                // a page or a picture with script is not served from the site's address (SITE-088)
+                // a page or a picture with script is not served from the site's address (SITE-096)
                 if let Some(why) = active_content(&env.vault.abs(&rel), formula.is_some()) {
                     st.warnings.push(format!("{}: {} is not published: {why}", crate::vault::rel_to_string(from), l.target));
                     return Target::Plain;

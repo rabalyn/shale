@@ -25,7 +25,7 @@ fn run_with(script: &str, prev_published: Option<&str>) {
     assert!(!text.contains("not ok"), "{script}:\n{text}");
 }
 
-// spec: FORGE-011, DEV-025, FORGE-015, DEV-045, DEV-046, DEV-047
+// spec: FORGE-011, DEV-025, FORGE-015, DEV-045, DEV-046, DEV-047, FORGE-024
 #[test]
 fn forge_011_test_land_script_passes() {
     run("scripts/test-land.sh");
@@ -49,7 +49,7 @@ fn forge_013_forge_014_test_release_script_passes() {
     run("scripts/test-release.sh");
 }
 
-// spec: UPD-025, FORGE-026
+// spec: UPD-025, FORGE-027
 #[test]
 fn upd_022_test_sign_release_script_passes() {
     run("scripts/test-sign-release.sh");

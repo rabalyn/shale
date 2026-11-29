@@ -23,7 +23,7 @@ too: it is plain text with a description above every setting.
 
 ![[settings-vault.png]]
 
-The **Vault** tab is the short page Settings opens on: the vault folder, whether the last vault is reopened at start, the button that closes the vault, the people folder, the bibliography file (the `.bib` file that notes use for citations, see [[Editor#The bibliography of a thesis]]), the **callout types** of the vault ([[Callouts#Your own types]]), the **fonts of the exports** and the check of file names for Windows and macOS.
+The **Vault** tab is the short page Settings opens on: the vault folder, whether the last vault is reopened at start, the button that closes the vault, the address books, the bibliography file (the `.bib` file that notes use for citations, see [[Editor#The bibliography of a thesis]]), the **callout types** of the vault ([[Callouts#Your own types]]), the **fonts of the exports** and the check of file names for Windows and macOS.
 
 The section **Fonts of the exports** has three fields, **Text**, **Headings** and **Code**: the font of a PDF or LaTeX export for a note that names none (the properties `print-font`, `print-font-sans` and `print-font-mono`, see [[PDF#Fonts of an export]]). A value is a family name, a path to a font file of the vault (`fonts/Garamond.otf`) or, for the text, `sans`, `serif` or `mono`; the button beside a field lists the families Shale found. Under a field Settings says whether the font is found and where (the vault, an installed font, or "TeX Live, checked when exporting"), or why it cannot be used. **Look up fonts again** reads the installed fonts anew, for a font you installed while Shale runs; the vault's `fonts/` folder is read again by itself when its files change. The three values are `print_font`, `print_font_sans` and `print_font_mono` in `.shale/settings.json`.
 
@@ -234,12 +234,18 @@ system keyring, never in this file):
 | `chat_accounts` | empty | Settings → Matrix: the accounts that are signed in (Sign in, Sign out, Forget locally, Sign in again; Add demo account and Remove for the made-up one). Under each account: whether the device is verified, the key backup, **Verify this device…**, **Enter recovery key…** and **Your devices** (nothing of it is saved in the settings file: the recovery key is never stored, the SDK keeps what it needs in the account's encrypted store). The list holds the account's id, user ID and server only: the session (tokens, the passphrase of the encrypted local store) is in the system keyring, the store in Shale's data folder |
 | `chat_accounts[].demo` | off | set by Add demo account: a made-up account that talks to no server |
 | `chat_accounts[].archive_consent` | none | Settings → Matrix → Saving chats into the vault: when you typed the consent to store that account's decrypted chats as plain notes; without it nothing is saved or archived. Withdraw consent removes it (and stops the automatic archive) |
-| `chat_accounts[].auto_archive` | empty | the rooms archived automatically (`room`, and `since`, the time the archive starts from); set from a room's ⋯ menu, Stop in Settings → Matrix |
+| `chat_accounts[].auto_archive` | empty | the rooms archived automatically (`room`, `since`, the time the archive starts from, and `attachments`, the room's own say on saving attachments: `true`, `false`, or absent for as the account); set from a room's ⋯ menu or its right-click menu in the room list, Stop in Settings → Matrix |
 | `chat_archive_folder` | `Chat` | Settings → Matrix → Folder for saved chats: the folder of the vault below which each account and room gets a folder; a room's folder has a folder per month with one note per day (`<room> YYYY-MM-DD.md`) |
-| `chat_archive_attachments` | on | Settings → Matrix → Also save attachments of automatically archived rooms: the pictures and files of those rooms go into `z_media/` in the background (needs the consent of the account) |
+| `chat_archive_attachments` | on | Settings → Matrix → Also save attachments of automatically archived rooms: the pictures and files of those rooms go into `z_media/` in the background (needs the consent of the account); a room's right-click menu → Save attachments can overrule it for that room |
 | `chat_hold_hours` | `24` | Settings → Matrix → Deleted messages → Keep chat notes out of the history for … hours: a note of a chat, and the files it links in `z_media/`, are not committed by the file history or by a git sync until they were unchanged for this long, so a message that is deleted meanwhile never reaches a history (0: off) |
 | `chat_purge_synced` | off | Settings → Matrix → Deleted messages → Also purge deleted chat messages from the synced history (rewrites history and force-pushes): turned on by typing `I agree to rewrite the synced history`; each run is asked first and pushed with a lease; other devices follow when they sync; what a purge cannot reach is listed there and in [[Chat]] |
 | `chat_archive_max_file_mb` | `250` | Settings → Matrix → Largest file saved by itself (megabytes): a larger file, or one of unknown size, is not saved by the automatic archive; save it by hand from its message |
+| `chat_send_key` | `ctrl_enter` | Settings → Matrix → Sending → Send a message with: `ctrl_enter` (Ctrl+Enter, Cmd+Enter on macOS, sends; Enter adds a line) or `enter` (Enter sends; Shift+Enter adds a line); Enter never sends while an input method is composing. Works in the box of the demo account; a real account's box is off in this version |
+| `chat_send_undo_seconds` | `5` | Settings → Matrix → Sending → Undo window (seconds): how long a sent message waits on this computer so that Undo takes it back, 0 to 30, 0 = no wait. Takes effect when sending for real accounts is built (#847) |
+| `chat_read_receipts` | `off` | Settings → Matrix → Sending → Read receipts: `off`, `private` or `public`; whether others see that you read a room. Off by default; takes effect when sending is built |
+| `chat_typing_notices` | off | Settings → Matrix → Sending → Tell the room while I type: off by default; takes effect when sending is built |
+| `chat_exclude_insecure_devices` | off | Settings → Matrix → Sending → Exclude insecure devices when sending: encrypted messages go only to devices their owner has signed; off by default, as in Element X; takes effect when sending is built |
+| `chat_preview` | on | Settings → Matrix → Sending → Show a preview below the box: the input box shows the message as other clients will show it; it can be switched off in the box too |
 
 ## Search ([[Search and pickers]])
 
@@ -365,6 +371,8 @@ Settings → Notifications is the table `[notifications]` in the settings file: 
 | `notifications.dnd.to` | `"07:00"` | the second time field |
 | `notifications.dnd.calendar_breaks_through` | `false` | the box "Calendar reminders break through" |
 
+A chat room's notification mode (all messages, mentions and keywords only, mute) is not a setting of Shale: it is part of your Matrix account (its push rules), changed in the **⋯** menu of a room or in the room list's context menu (see [[Chat]]).
+
 Which folders notify is set per mail account: `mail_accounts[].notify_folders` (see [[Mail]]).
 
 The list of recent notifications is not a setting: it is `notifications.json` in Shale's data folder (this computer, all vaults).
@@ -441,7 +449,8 @@ Shale itself writes `created` and `modified` (full ISO 8601 times) into every Ma
 | Key | Default | Where |
 |---|---|---|
 | `version` | 1 | written by Shale |
-| `people_dir` | `Adressbuch` | Settings → Vault → People, "People folder" ([[Tags and people]]) |
+| `people_dir` | `Adressbuch` | the folder of the first own address book, kept equal to it by Shale so that an older version reads the same folder ([[Tags and people]]) |
+| `address_books` | empty (not in the file while empty: the vault has the one book of `people_dir`; else a list of `{ "name", "folder", "kind" }`, kind `own` or `zammad`, the first `own` one is where new contact notes are made) | Settings → Vault → Address books: add, rename, remove ([[Tags and people]]) |
 | `bibliography` | empty (not in the file while empty; the `.bib` file, as a path in the vault, a file name or `[[refs.bib]]`, that a note without its own `bibliography:` property uses) | Settings → Vault → Bibliography, "Bibliography file" ([[Editor#The bibliography of a thesis]]) |
 | `print_font`, `print_font_sans`, `print_font_mono` | empty (not in the file while empty; a font family name or a vault path such as `fonts/Garamond.otf`: the font of the text, of headings and of code for a note without its own `print-font`, `print-font-sans`, `print-font-mono`) | the settings file only for now; the built-in PDF export uses them (the LaTeX export follows); the note's export dialog shows, in its Fonts row, which font such a value gives and why one is not used |
 | `callout_types` | empty (not in the file while empty; a list of entries, each `{ "name": "idea", "colour": "#e0a030", "icon": "tip", "aliases": ["lightbulb"] }`: your own callout types, a built-in word is never taken) | Settings → Vault → Callout types ([[Callouts#Your own types]]) |
@@ -454,14 +463,17 @@ Shale itself writes `created` and `modified` (full ISO 8601 times) into every Ma
 | `sync.lfs_download` | `on_demand` (a media file stored with Git LFS is downloaded when you play or open it; `always`: after every sync) | Git sync, "Download media files after every sync" (shown only when `git-lfs` is installed) |
 | `publish` | the group of the keys below; it is not in the file while all of them are default | Settings → Publishing ([[Publishing a vault]]) |
 | `publish.enabled` | off (nothing is published; `shale export site` writes only the hello-world page) | Settings → Publishing, "Publish this vault as a website" |
-| `publish.all_notes` | off (on: every note but the private types) | Settings → Publishing, "All notes" |
+| `publish.all_notes` | off (on: every note but the private notes) | Settings → Publishing, "All notes" |
 | `publish.include_folders`, `publish.include_tags` | empty lists (the notes in these folders, the notes with these tags) | Settings → Publishing, "Publish the notes in these folders" and "… with these tags" |
 | `publish.exclude_folders`, `publish.exclude_tags` | empty lists (never published, they win over the include rules) | Settings → Publishing, "Never publish the notes in these folders" and "… with these tags" |
-| `publish.private_types` | empty (`email`, `event`, `post`, `person` notes stay out of "all notes" unless named here) | Settings → Publishing, "Also publish" |
+| `publish.exclude_notes` | empty list (single notes, by their path in the vault, that are never published, not even with `publish: true`; added by "Exclude this note" in the personal-data check) | Settings → Publishing, the dialog "Check for personal data before publishing" |
+| `publish.private_types` | empty (private notes (`email`, `event`, `post`, chats, `person`, `zammad-ticket`, and the people folder) are chosen by no rule unless their kind is named here; a note's own `publish: true` still publishes it) | Settings → Publishing, "Also publish" |
 | `publish.site_address` | empty (the public address of the built site, for the `sitemap.xml`, the `robots.txt` and links below a path; only `http://` or `https://`, no password) | Settings → Publishing, "Address of the site" |
 | `publish.web_images` | off (on: the images from the web, `![alt](https://…)`, that published notes show are downloaded and published with the site; one that cannot be had stays a link and is a warning of the build) | Settings → Publishing, "Include images from the web" |
 | `publish.outside_media` | off (on: the pictures, sounds and videos from outside the vault, a library link `@Name/…` or a `file://` address, that published notes show are copied into the site and so made public; off: the page shows the file's name and the build has a warning) | Settings → Publishing, "Include files from outside the vault" |
 | `publish.url`, `publish.branch` | empty (the repository the site is pushed to, and its branch, `main` when empty; an address with a password is not kept) | Settings → Publishing, "Address of the publish repository" and "Branch" |
+
+Not settings of the file but part of the vault and synced with it: the vault's `.gitignore` (edited in Settings → Sync, "What is not synced", [[Git sync]]: Shale's rules for personal data are a block in it, a rule turned off is a line `# off: …`) and `.shale/push-checked.json` (the files you let through with "Push anyway (I checked)": path and the id git gives that version of the file).
 
 Settings → Sync starts with **Turn on sync…** ([[Turn on sync]]), which sets up the history, a folder another app syncs, or a git server; the
 address field and **Connect** are under **Advanced**. The wizard adds no setting of its own: it turns `history.enabled` on, and for a server it

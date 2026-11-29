@@ -32,6 +32,7 @@ mod chat_follow;
 mod chat_map;
 mod chat_rt;
 mod chat_sdk;
+mod chat_send;
 mod chat_trust;
 pub mod cli;
 #[cfg(test)]

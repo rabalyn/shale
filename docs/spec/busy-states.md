@@ -32,6 +32,9 @@ would leave a mess (JOB-006).
 | Reading a bibliography (`.bib` file, `bibliography/state.rs`, EDIT-123) | thread | no (one file is read and nothing written) | the status in Settings → Vault, "Reading the bibliography…" | **IS NOW** (JOB-039): task `bibliography-read` per file, "Reading the bibliography “refs.bib”…", listed after 2 s; no Cancel |
 | The font scan (system fonts and the vault's `fonts/`, ADR-0040 §8) | thread | no (it writes nothing) | "Looking up fonts..." in the Fonts row of the export dialog and under the fonts of Settings (CFG-080, CFG-081) | **IS NOW** (JOB-040, #658): task `fonts::scan::FONT_SCAN`, "Looking up fonts...", listed after 2 s, cached for the session; no Cancel |
 | Data usage: counting, Clear, Prune (USE) | thread (`data_usage`) | no | the task's spinner and text at the cache, "counting…" in the dialog | **IS NOW** (JOB-023): one task per cache ("Clearing the social pictures…", "Cleaning up …"); the two counts and a prune are listed after 2 s; no Cancel |
+| Forgetting the messages of idle Matrix rooms (CHAT-454) | Matrix thread | yes, after the room in hand | a toast when something was forgotten | **SHOULD BE** (#839): task "Forgetting old messages of @user…", one per account, with Cancel; not together with a clear or a backfill of that account |
+| Clear message cache of a Matrix account (CHAT-456) | Matrix thread | no | the task's spinner and text at the cache row, a toast when done | **SHOULD BE** (#839): task "Clearing the message cache of @user…", one per account; no Cancel |
+| Archive backfill of a Matrix room (CHAT-459, CHAT-460) | Matrix thread (pages) and the window's way of writing a note | yes, after the page in hand (what was written stays; resumes at the next start or on Continue) | the date reached in the task's text, the messages written in the room's header and Settings → Matrix | **SHOULD BE** (#839): task "Archiving older messages of ‹room›… (‹date›)", one room at a time per account, with Cancel |
 | Link preview download (`link_preview.rs`) | thread, one at a time | no (a timeout ends it) | spinner in the preview card | not a task: it belongs to its card |
 | PDF page rendering of the reader (`pdf/view.rs`) | thread | no | spinner in the page | not a task: it belongs to its page |
 | Picture and video loading (`media/widget.rs`) | thread / player | no | spinner in the widget | not a task: it belongs to its widget |
@@ -102,6 +105,16 @@ would leave a mess (JOB-006).
 | Social: list of feeds, a conversation, marking notifications read, reactions, votes, sending, scheduled posts (SOC) | thread | no | spinner in the card, box or list that asked | not tasks: they belong to their card or box (SOC-045, SOC-050, SOC-055, SOC-062, SOC-064) |
 | CalDAV: saving, moving or deleting an event (CAL-003) | thread (`calendar/store.rs`) | no | spinner in the event dialog | not a task: it belongs to the event dialog |
 | Social images (`social/images.rs`) | worker threads | no | a placeholder | not a task: it belongs to its picture |
+
+## Chat: sending (planned, #847, CHAT-529)
+
+| Action | Runs today | Stop | Shows today | Registry |
+|---|---|---|---|---|
+| A text message after the undo hold (CHAT-509, CHAT-510) | the hold is a timer in the window; then the Matrix thread (`Timeline::send`, the SDK's send queue) | before it left: yes (Undo during the hold, Cancel = `SendHandle::abort` after it); once sent: no | the timeline's local echo ("Sending…", "Not sent" with Retry and Discard); the hold's line "Sending in N s… Undo" | *planned*, **not a task** (CHAT-529): the echo is the state, where the message was written |
+| Upload of a linked file (CHAT-524, CHAT-528: `Timeline::send_attachment` with the send queue) | Matrix thread | yes, `SendHandle::abort` while it uploads (nothing is sent) | the local echo with the progress, the confirmation before it | *planned*: task `chat-send-file`, "Sending ‹name›…", with Cancel |
+| Changing a room's notification mode (CHAT-530: `set_room_notification_mode`) | Matrix thread | no (one short call) | "Saving…" on the room's header and its entry in the room list until the settings subscription reports the mode (built, #800; the room's menu waits too) | *planned*: task `chat-notify-mode`, "Saving the setting…", no Cancel |
+| Rebuilding an account's client after the setting `chat_exclude_insecure_devices` changed (CHAT-516) | Matrix thread | no | "Applying the setting…" at the account in Settings → Matrix | *planned*: task `chat-send-rebuild`, no Cancel |
+| The personal-data check of a note to attach (CHAT-526, runs #835's check) | worker thread | yes (the dialog's Cancel) | "Checking ‹note›…" in the confirmation dialog | *planned*: task `chat-send-check`, with Cancel; a check that does not finish makes the note unsendable |
 
 ## How a planned row is done
 

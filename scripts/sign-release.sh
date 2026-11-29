@@ -12,7 +12,7 @@
 #      two files of the user guide) with `gh release download`,
 #   3. checks each against its `.sha256` and against the build attestation of the release
 #      (`gh attestation verify`: built from this tag by this repository's workflow, and the commit
-#      the attestation names must be the commit of the tag in this checkout, FORGE-026), so that
+#      the attestation names must be the commit of the tag in this checkout, FORGE-027), so that
 #      only what the workflow built from the tagged commit is signed (not what someone else
 #      uploaded, and not a build of another commit under the same tag name),
 #   4. signs each with `ssh-keygen -Y sign -n shale-release/<file name>` (SSHSIG), checks the

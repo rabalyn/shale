@@ -78,8 +78,8 @@ told so; set them up in another Matrix client. A QR code is not offered, the pic
   tab; Shift or middle click opens it in a tab of its own. Without a room the right side says "Choose a room."
   A pinned Chat tab stays pinned and shows the other room itself; notes you open from it still open in a new tab. Tabs come back after a restart with their room.
 - **Notification settings are respected.** Shale reads each room's setting from your account (the "Notifications"
-  of a room in Element: all messages, mentions and keywords only, or muted) and keeps it up to date; it never
-  changes it. A room with *all messages* shows how many messages are unread; with *mentions and keywords only*
+  of a room in Element: all messages, mentions and keywords only, or muted) and keeps it up to date, also when
+  you change it in Element or on another device. A room with *all messages* shows how many messages are unread; with *mentions and keywords only*
   it counts only the messages that name you; a **muted** room has no count at all and shows a crossed-out
   speaker instead. A message that names you has its own look: `@1` in bold and in the warning colour (`4 @1`:
   four unread, one of them names you). The headings of the spaces, of the direct messages and of the other rooms,
@@ -88,8 +88,14 @@ told so; set them up in another Matrix client. A QR code is not offered, the pic
   center (see [[Notifications]]): the banner, the bell and, when you chose them, a sound and your system's
   notification. It says the room and who wrote, never what they wrote, and a click opens the room scrolled to
   the message. A muted room, or a room set to mentions only whose message does not name you, says nothing.
-  *Settings → Notifications → Chat messages* switches it off or sets how often it may speak. Change a room's setting in Element for now; Shale will do it itself when it
-  can send (#800).
+  *Settings → Notifications → Chat messages* switches it off or sets how often it may speak.
+- **Change a room's notification setting** in the **⋯** menu of the room's header, under **Notifications**: *All
+  messages*, *Mentions and keywords only* or *Mute*, the current one ticked (the room list's context menu, a
+  right click on a room, has the same three). The setting is saved in your account, so Element and your other
+  devices follow it. The room says **Saving…** until the server has taken it and the badge, the tick and the
+  crossed-out speaker change then, not at the click; if it could not be saved, a message says why and the room
+  stays as it was. Only this one setting is written: Shale creates no keyword and changes no setting for
+  all your rooms.
 - **Find a room**: type in the **Filter rooms** field above the list. It narrows the list to the rooms
   and direct messages whose name contains what you typed; upper and lower case and accents do not matter
   ("cafe" finds "Café"), and a space stays in the list when one of its rooms matches. **Esc** clears the field,
@@ -120,6 +126,52 @@ Pictures load when they come into view. A file shows its name and size; **Downlo
 file" first. Decrypted files stay in memory (a bounded cache; nothing decrypted is written to disk by Shale) until you save one. Formatted messages keep bold, italic, code and code blocks.
 
 Try it without an account: `shale --screenshot out.png --view chat` shows made-up rooms.
+
+# Writing messages
+
+![[chat-compose.png]]
+
+Sending is being built (#847). In this version **only the demo account** has a working input box; the box of a real
+account is greyed out and says "Sending is not enabled in this build.", and nothing you type there is kept or sent.
+Try it with the demo account (**Settings → Matrix → Advanced → Add demo account**).
+
+- The **input box** is under the room's timeline. It grows to six lines and then scrolls. What you type stays in
+  the box of its room while Shale runs (switching rooms keeps each draft) and is **never written to disk**. A message that
+  is empty or only white space is never sent.
+- You write **Markdown**: `**bold**`, `*italic*`, `` `code` ``, fenced code blocks, quotes (`>`), lists, links, `~~struck~~`
+  and tables with pipes. It goes out as the HTML subset that every Matrix client shows, and the plain text of the message is
+  your Markdown as typed. Raw HTML you type is sent as text. A link is a link only with `https`, `http`, `mailto`, `ftp` or
+  `magnet`; any other kind (`javascript:`, `file:`, `shale:`) is sent as its text.
+- What only Shale knows is **not passed on as if it rendered**: a callout (`> [!note] Title`) becomes a quote with its
+  title in bold, `[[a note]]` is its name (or its alias), never its path or content, an embed `![[note]]` is just the
+  name (the note or picture is not sent), `%%comments%%` are dropped, and `$math$`, `==highlights==` and `#tags` stay the
+  text you typed.
+- **Preview** (a toggle below the box, on by default): shows what other clients will show, as it will be sent, with
+  every keystroke; a text over 20,000 characters says "Preview off for long text". Switch the default off with
+  **Settings → Matrix → Sending → Show a preview below the box**.
+- **Ctrl+Enter** (Cmd+Enter on macOS) sends and **Enter** adds a line; the hint under the box says which. Choose
+  **Enter** to send and Shift+Enter for a new line in **Settings → Matrix → Sending**. Enter never sends while an
+  input method (for Japanese, Chinese, Korean) has its candidate list open. The **Send** button works with either setting.
+- The **formatting bar** above the box has the buttons Bold, Italic, Code, Code block, Quote, List and Link. They write
+  **Markdown into the text** and nothing else (no HTML, nothing that only Shale knows), so what a button writes is what
+  you could have typed, and the preview shows it. With words selected a button wraps them (press again to unwrap them);
+  with none it puts the markers in and the cursor between them. Quote and List act on every line you selected, and a second
+  press takes the marker off. Code block puts a fence on lines of its own with the cursor after the opening fence, for the
+  language; Link writes `[text](https://)` with the address selected. **Ctrl+B**, **Ctrl+I**, **Ctrl+E** (code) and
+  **Ctrl+K** (link) press the buttons while the box has the keyboard (Cmd on macOS); you can change them in
+  **Settings → Keybindings** (the group *Chat input box*), and the tooltips show them.
+- **Emoji**: the smiley button under the box opens a picker with the emoji grouped as Unicode groups them and a search
+  field that finds by name or shortcode, ignoring case and accents. A click or Enter puts the emoji at the cursor and the
+  picker stays open until Esc or a click outside; a right click (or a long press) on an emoji that has skin tones offers
+  them. The recently used emoji come first; that list is kept only while Shale runs and is never written to disk. Emoji
+  that your fonts cannot draw are not offered. Typing `:` and two letters (`:sm`) opens a list of up to eight emoji under
+  the cursor: Up and Down choose, **Tab or Enter** take one (Enter then does not send), Esc closes. A finished `:smile:`
+  becomes the emoji when you type the last colon. The message carries the emoji itself, not the shortcode, and nothing
+  is completed in code, in a link address or in a time like `10:30`.
+![[chat-emoji.png]]
+
+- Not built yet in this part: the undo window, the unencrypted-room warning, read receipts and typing notices (the settings
+  for them are there and take effect with sending) and files as attachments.
 
 # Saving chats into the vault
 
@@ -190,7 +242,15 @@ already written stay. Nothing is written before the consent.
   (250 MB by default), or one whose size the message does not give, is left alone; save it by hand from its
   message, whatever its size. The room's header and Settings → Matrix say how many files are still being
   saved and which ones could not be, with **Retry**. A file is saved once: restarting Shale or the sync
-  never fetches it again. Switch the setting off and nothing is fetched.
+  never fetches it again. Switch the setting off and nothing is fetched, unless a room says otherwise (below).
+- **Right-click a room** in the room list (the Chat tab or the sidebar's Chat pane) for its archive menu:
+  **Archive this room automatically** (ticked while on; switching it on asks for the consent, as the ⋯ menu does),
+  **Save attachments** (**On**, **Off** or **As the account**, which says what the account's setting is now),
+  **Search this room's history**, **Open the room's archive folder** (only when the room has one; your file manager
+  shows it) and **Archive settings…** (Settings → Matrix). A room's own choice for attachments overrules the
+  account's setting for that room only, so a room can save its files while the account does not, or the other way
+  round. It is kept with the room's automatic archive, so the choices are dimmed until the room is archived, and
+  **Stop** brings the room back to **As the account**.
 
 ![[chat-archive-settings.png]]
 - The folder (`Chat` by default) is set in Settings → Matrix. Chat notes are private for

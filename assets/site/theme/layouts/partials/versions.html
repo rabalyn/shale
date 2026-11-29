@@ -1,0 +1,15 @@
+{{- /* The version switcher (SITE-088): only when the build sets the parameter `versionindex`, the root-relative folder that holds versions.json and one folder per version (HUGO_PARAMS_VERSIONINDEX=/shale/guide/). Without a script the list is plain links; with one it is the versions of versions.json. */ -}}
+{{- with site.Params.versionindex -}}
+{{- $index := . -}}
+<nav class="versions" aria-label="Versions of this site" data-index="{{ $index }}" data-version="{{ site.Params.version }}" data-base="{{ "" | relURL }}">
+<details>
+<summary>{{ with site.Params.version }}Version {{ . }}{{ else }}Versions{{ end }}</summary>
+<ul class="versions-list">
+<li><a href="{{ $index }}latest/">Newest version</a></li>
+<li><a href="{{ $index }}versions.html">All versions</a></li>
+<li><a href="{{ $index }}../">Keymap</a></li>
+</ul>
+</details>
+</nav>
+<script src="{{ "shale-versions.js" | relURL }}" defer></script>
+{{- end -}}

@@ -100,6 +100,9 @@ impl ShaleApp {
                 if let Err(e) = if dont { gitsync::known::distrust(&root) } else { gitsync::known::trust(&root) } {
                     self.toast(format!("Could not remember the answer: {e}"));
                 }
+                if matches!(answer, Answer::Use) {
+                    self.apply_default_ignore_rules();
+                }
                 // the first sync is due now
                 self.sync.last_start = None;
             }

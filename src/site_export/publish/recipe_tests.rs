@@ -74,7 +74,7 @@ impl Server {
 
     fn publish(&self) {
         let base = self.f.root.join("data");
-        let r = publish(&self.git, &Request { vault: &self.f.dir, libraries: &[], base: &base, device: "laptop", take_over: false }, &Cancel::default(), &|_| {});
+        let r = publish(&self.git, &Request { vault: &self.f.dir, libraries: &[], base: &base, device: "laptop", take_over: false, checked: false }, &Cancel::default(), &|_| {});
         assert!(r.is_ok(), "the publish failed");
     }
 

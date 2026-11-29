@@ -1,6 +1,6 @@
 #!/bin/sh
 # Checks that vendor/ (the patched crates of Cargo.toml's [patch.crates-io]) is what vendor/CHECKSUMS
-# says: every file's sha256, no file added, none removed or changed (FORGE-028). A change of a vendored
+# says: every file's sha256, no file added, none removed or changed (FORGE-029). A change of a vendored
 # crate is therefore always visible in a diff of vendor/CHECKSUMS, which a reviewer reads.
 #   sh scripts/check-vendor.sh [--update] [ROOT]
 # --update writes vendor/CHECKSUMS again (after a deliberate change of vendor/); ROOT is the folder

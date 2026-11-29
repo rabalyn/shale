@@ -56,8 +56,9 @@ report a security problem there, see Security below.
 Pull requests are welcome, and optional. Shale's git and CI live on the owner's own Forgejo, and
 the `main` on GitHub is a mirror of it, so a pull request is not merged on GitHub. The owner takes
 your branch and lands it with `scripts/land.sh`, which merges it, runs the checks and pushes
-`main` (FORGE-011, [ADR-0016](docs/decisions/0016-local-landing.md)). Your commits and their
-authorship stay in the history. The pull request is then closed with a note.
+`main` (FORGE-011, [ADR-0016](docs/decisions/0016-local-landing.md)); all its checks run even after
+one failed, so you hear about every failure at once (`scripts/land.sh --check-only <branch>` is the
+same check without landing, FORGE-024). Your commits and their authorship stay in the history. The pull request is then closed with a note.
 
 The [pull request template](.github/pull_request_template.md) lists the checks. An issue with a
 clear description is often as useful as a pull request.

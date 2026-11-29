@@ -93,7 +93,7 @@ jq -c '
   | {key: .[0].key, kind: .[0].kind, adv: .[0].adv, pkgs: (map(.pkg) | unique),
      patched: .[0].patched}' "$1" >"$tmp/findings"
 
-# the findings come from a job that ran other code (FORGE-024): a key is a RUSTSEC id or yanked:name@version
+# the findings come from a job that ran other code (FORGE-025): a key is a RUSTSEC id or yanked:name@version
 jq -e -s 'all(.[]; .key | test("^[A-Za-z0-9:@._+-]{1,100}$"))' "$tmp/findings" >/dev/null 2>&1 \
   || die "$1 has a finding with an unusual advisory id: nothing is reported"
 
