@@ -7,6 +7,8 @@ use super::consent;
 use super::search;
 use super::state::Then;
 use crate::app::muted;
+use crate::chat::notify::NotifyMode;
+use crate::chat::notify_ui;
 use crate::chat::state::ChatState;
 use crate::chat::{ChatAccountEntry, ChatRef, EventItem};
 use crate::theme;
@@ -196,10 +198,12 @@ pub fn files_hint(c: super::files::Counts) -> Option<String> {
 pub enum Menu {
     ToggleAuto,
     ToggleSearch,
+    /// the room's notification mode (CHAT-530)
+    Notify(NotifyMode),
 }
 
-/// The ⋯ menu of a room's header.
-pub fn room_menu(ui: &mut Ui, auto_on: bool, rects: &mut Vec<(String, Rect)>) -> Option<Menu> {
+/// The ⋯ menu of a room's header: with the room's notification mode (CHAT-530) and the mode that is being saved, if any.
+pub fn room_menu(ui: &mut Ui, auto_on: bool, notify: (NotifyMode, Option<NotifyMode>), rects: &mut Vec<(String, Rect)>) -> Option<Menu> {
     let mut out = None;
     let r = ui.menu_button(RichText::new("⋯").size(16.0).color(theme::palette().muted), |ui| {
         let auto = crate::clickable::pointer(ui.button(if auto_on { "✓ Archive this room automatically" } else { "Archive this room automatically" }));
@@ -213,6 +217,9 @@ pub fn room_menu(ui: &mut Ui, auto_on: bool, rects: &mut Vec<(String, Rect)>) ->
         if find.clicked() {
             out = Some(Menu::ToggleSearch);
             ui.close();
+        }
+        if let Some(mode) = notify_ui::items(ui, notify.0, notify.1, "menu", rects) {
+            out = Some(Menu::Notify(mode));
         }
     });
     rects.push(("room-menu".into(), r.response.rect));

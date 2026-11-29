@@ -3,6 +3,7 @@
 //! A click on a room asks the window to show it in a chat view.
 
 use super::notify::{badge, Badge, NotifyMode};
+use super::notify_ui;
 use super::state::{AccountRt, ChatState};
 use super::{ChatAccountEntry, ChatRef, RoomKind, SyncState, TrustState};
 use crate::app::muted;
@@ -53,7 +54,7 @@ impl ChatPane {
         filter_box(ui, egui::Id::unique("chat-pane-filter"), &mut self.filter, "chatpane:filter", &mut rects);
         // the scroll area has the height that is left, or a long list would just grow
         let (filter, height) = (self.filter.clone(), ui.available_height());
-        let pick = egui::ScrollArea::vertical().id_salt("chat-pane-rooms").max_height(height).auto_shrink([false, false]).show(ui, |ui| tree(ui, account, None, &filter, &mut rects)).inner;
+        let pick = egui::ScrollArea::vertical().id_salt("chat-pane-rooms").max_height(height).auto_shrink([false, false]).show(ui, |ui| tree(ui, account, None, &filter, &mut rects, None)).inner;
         self.rects = rects;
         pick
     }
@@ -110,8 +111,9 @@ fn mute_icon(ui: &mut Ui, size: f32, color: egui::Color32) -> egui::Response {
 }
 
 /// The rooms of an account in groups, only those whose name has `filter` in it. `selected` is the
-/// room shown in the tab.
-pub fn tree(ui: &mut Ui, a: &AccountRt, selected: Option<&str>, filter: &str, rects: &mut Vec<(String, Rect)>) -> Option<Pick> {
+/// room shown in the tab. With `picks` a room has a context menu for its notification mode (CHAT-530): what was
+/// picked is put there as (room, mode), the window sends it.
+pub fn tree(ui: &mut Ui, a: &AccountRt, selected: Option<&str>, filter: &str, rects: &mut Vec<(String, Rect)>, mut picks: Option<&mut Vec<(String, NotifyMode)>>) -> Option<Pick> {
     if !a.rooms.loaded {
         ui.label(muted(if a.problem.is_some() { "No connection." } else { "Loading the rooms…" }));
         return None;
@@ -140,6 +142,10 @@ pub fn tree(ui: &mut Ui, a: &AccountRt, selected: Option<&str>, filter: &str, re
                 let resp = ui.horizontal(|ui| {
                     let resp = ui.selectable_label(selected == Some(r.id.as_str()), if b.is_empty() { label } else { label.strong() });
                     room_badge(ui, r.notify, b, rects, &r.id);
+                    if a.notify_saving.contains_key(&r.id) {
+                        let saving = ui.label(muted("Saving…"));
+                        rects.push((format!("saving:{}", r.id), saving.rect));
+                    }
                     let when = super::item_ui::activity(r.last_activity);
                     if !when.is_empty() {
                         ui.label(RichText::new(when).size(11.0).color(theme::palette().faint));
@@ -147,6 +153,13 @@ pub fn tree(ui: &mut Ui, a: &AccountRt, selected: Option<&str>, filter: &str, re
                     resp
                 });
                 let resp = crate::clickable::pointer(if r.encrypted { resp.inner.on_hover_text("End-to-end encrypted") } else { resp.inner });
+                if let Some(picks) = picks.as_deref_mut() {
+                    resp.context_menu(|ui| {
+                        if let Some(mode) = notify_ui::items(ui, r.notify, a.notify_saving.get(&r.id).copied(), &format!("room:{}", r.id), rects) {
+                            picks.push((r.id.clone(), mode));
+                        }
+                    });
+                }
                 rects.push((format!("room:{}", r.id), resp.rect));
                 if resp.clicked() || resp.middle_clicked() {
                     pick = Some(Pick { chat: ChatRef { account: a.entry.id.clone(), room: r.id.clone() }, new_tab: resp.middle_clicked() || ui.input(|i| i.modifiers.shift) });

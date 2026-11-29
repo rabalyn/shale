@@ -542,6 +542,55 @@ fn chat_409_the_room_menu_asks_to_archive_the_room_and_shows_a_tick_while_it_is_
     assert!(asks.contains(&Ask::Auto { chat, on: false }), "{asks:?}");
 }
 
+// spec: CHAT-530, CHAT-170
+#[test]
+fn chat_530_the_menu_ticks_the_mode_shows_saving_until_the_subscription_reports_it_and_a_failure_changes_nothing() {
+    use super::notify::NotifyMode;
+    let (mut h, script) = H::scripted("chat-notify-menu");
+    let room = |mode| RoomSummary { notify: mode, ..super::rooms::room("!a", "Dev", RoomKind::Room, 1) };
+    let sent = || script.commands().into_iter().filter(|c| matches!(c, ChatCommand::SetNotifyMode { .. })).collect::<Vec<_>>();
+    script.push(ChatUpdate::Rooms(vec![RoomDiff::Reset(vec![room(NotifyMode::All)])]));
+    h.settle("the header", |h| h.has("Dev") && h.rect("room-menu").is_some());
+    h.click("room-menu");
+    assert!(h.has("Notifications") && h.has("✓ All messages") && h.has("Mentions and keywords only") && h.has("Mute"), "{:?}", h.text);
+    // the mode it has is ticked and asks for nothing
+    h.click("notify:menu:all");
+    assert!(sent().is_empty(), "{:?}", sent());
+    h.click("room-menu");
+    h.click("notify:menu:mute");
+    assert_eq!(sent(), [ChatCommand::SetNotifyMode { room: "!a".into(), mode: NotifyMode::Mute }]);
+    // not changed by the click: the badge, the tick and the speaker wait for the server's truth
+    h.frame(vec![]);
+    assert!(h.rect("notify-saving").is_some() && h.has("Saving…"), "{:?}", h.text);
+    assert!(h.rect("mute:!a").is_none());
+    h.click("room-menu");
+    assert!(h.has("✓ All messages"), "the menu still ticks the old mode and waits: {:?}", h.text);
+    assert!(h.rect("notify:menu:saving").is_some(), "{:?}", h.text);
+    h.frame(vec![Event::Key { key: egui::Key::Escape, physical_key: None, pressed: true, repeat: false, modifiers: Modifiers::NONE }]);
+    // the subscription reports it
+    script.push(ChatUpdate::Rooms(vec![RoomDiff::Upsert(room(NotifyMode::Mute))]));
+    h.settle("the speaker", |h| h.rect("mute:!a").is_some());
+    assert!(h.rect("notify-saving").is_none() && !h.has("Saving…"));
+    h.click("room-menu");
+    assert!(h.has("✓ Mute") && h.has("All messages"), "{:?}", h.text);
+    // a failure changes nothing and says why
+    h.click("notify:menu:all");
+    h.frame(vec![]);
+    assert!(h.rect("notify-saving").is_some());
+    script.push(ChatUpdate::NotifyModeFailed { room: "!a".into(), why: "The server said no.".into() });
+    h.frame(vec![]);
+    assert!(h.rect("notify-saving").is_none() && h.rect("mute:!a").is_some(), "the room is as it was");
+    assert!(h.st.messages.iter().any(|m| m.contains("was not changed. The server said no.")), "{:?}", h.st.messages);
+    // the room list's context menu asks the same
+    let p = h.rect("room:!a").unwrap().center();
+    h.click_at(p, PointerButton::Secondary, Modifiers::NONE);
+    assert!(h.rect("notify:room:!a:mentions").is_some(), "{:?}", h.text);
+    h.click("notify:room:!a:mentions");
+    assert_eq!(sent().last(), Some(&ChatCommand::SetNotifyMode { room: "!a".into(), mode: NotifyMode::Mentions }));
+    h.frame(vec![]);
+    assert!(h.rect("saving:!a").is_some(), "the entry of the room list says Saving… too");
+}
+
 // spec: CHAT-413, CHAT-414
 #[test]
 fn chat_413_the_search_lists_loaded_messages_and_a_hit_opens_its_room() {

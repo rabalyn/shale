@@ -324,6 +324,8 @@ impl FakeSource {
             send(ChatUpdate::Account(data.account.clone()));
             send(ChatUpdate::Rooms(vec![RoomDiff::Reset(data.rooms.clone())]));
             let mut account = data.account.clone();
+            // the rooms as the server has them now: only a notification mode changes (CHAT-530)
+            let mut rooms = data.rooms.clone();
             if data.incoming {
                 send(ChatUpdate::Trust(TrustUpdate::Verify(Verify::Incoming { device: "Phone (ADAPHONE)".into() })));
             }
@@ -379,6 +381,13 @@ impl FakeSource {
                         send(ChatUpdate::Timeline { id: id.clone(), diffs });
                         send(ChatUpdate::Pagination { id, state: if from == 0 { Pagination::Done } else { Pagination::Idle } });
                     }
+                    ChatCommand::SetNotifyMode { room, mode } => match rooms.iter_mut().find(|r| r.id == room) {
+                        Some(r) => {
+                            r.notify = mode;
+                            send(ChatUpdate::Rooms(vec![RoomDiff::Upsert(r.clone())]));
+                        }
+                        None => send(ChatUpdate::NotifyModeFailed { room: room.clone(), why: format!("There is no room {room}") }),
+                    },
                     ChatCommand::Trust(cmd) => {
                         for u in trust_answer(cmd, &mut account) {
                             send(u);
@@ -736,7 +745,7 @@ mod tests {
                 | ChatCommand::ArchiveRefresh { .. }
                 | ChatCommand::ArchiveCatchUp { .. } => {}
                 // the one command that is more than a read: verification and the recovery key (CHAT-300), tested on its own
-                ChatCommand::Trust(_) => unreachable!("not in the list of reads"),
+                ChatCommand::Trust(_) | ChatCommand::SetNotifyMode { .. } => unreachable!("not in the list of reads"),
             }
             s.command(c.clone());
         }
@@ -748,6 +757,20 @@ mod tests {
             )),
             "{got:?}"
         );
+    }
+
+    // spec: CHAT-530
+    #[test]
+    fn chat_530_the_made_up_source_follows_a_notification_mode_through_the_list_of_rooms_and_fails_for_an_unknown_room() {
+        use super::super::notify::NotifyMode;
+        let mut s = source(Duration::ZERO);
+        let mode_of = |got: &[ChatUpdate]| got.iter().rev().find_map(|u| if let ChatUpdate::Rooms(d) = u { d.iter().find_map(|d| if let RoomDiff::Upsert(r) = d { Some((r.id.clone(), r.notify)) } else { None }) } else { None });
+        s.command(ChatCommand::SetNotifyMode { room: DEV.into(), mode: NotifyMode::Mute });
+        let got = collect(&mut s, |g| g.iter().any(|u| matches!(u, ChatUpdate::Rooms(d) if matches!(d.first(), Some(RoomDiff::Upsert(_))))));
+        assert_eq!(mode_of(&got), Some((DEV.to_string(), NotifyMode::Mute)));
+        s.command(ChatCommand::SetNotifyMode { room: "!nope:demo.test".into(), mode: NotifyMode::All });
+        let got = collect(&mut s, |g| g.iter().any(|u| matches!(u, ChatUpdate::NotifyModeFailed { .. })));
+        assert!(got.iter().any(|u| matches!(u, ChatUpdate::NotifyModeFailed { room, why } if room == "!nope:demo.test" && why.contains("There is no room"))), "{got:?}");
     }
 
     // spec: CHAT-300, CHAT-301, CHAT-302, CHAT-305, CHAT-306, CHAT-323

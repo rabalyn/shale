@@ -1553,13 +1553,19 @@ TU Darmstadt (`matrix.tu-darmstadt.de`, login through `login.tu-darmstadt.de`): 
 - The real account's rooms, spaces (with their rooms), direct messages and timelines come from the Matrix server
   by sync, read-only: no message, reaction, read receipt or typing notice is sent (CHAT-100, CHAT-150).
 - **Notification settings** (CHAT-170 to CHAT-173): each room's setting from the account's push rules (all
-  messages, mentions and keywords only, muted) is read and kept current, never changed. The unread count of a
+  messages, mentions and keywords only, muted) is read and kept current, and changed from Shale (below). The unread count of a
   room, of a group (space, direct messages, other rooms) and of the account follows it: mentions-only counts
   the mentions, a muted room has no count and a crossed-out speaker, a mention is shown as `@1`. One decision,
   `chat::notify::should_notify`, says whether a new message notifies (mode, mention, own message, room open and
   focused); a new message of an open room that notifies is announced by the notification center (CHAT-176: the
   room and the sender, never the text; a click opens the room scrolled to the message; Settings →
   Notifications → Chat messages).
+- **Change a room's notification mode** (CHAT-530, CHAT-174, #800): the **⋯** menu of a room's header and the room
+  list's context menu have **Notifications** with *All messages*, *Mentions and keywords only* and *Mute*, the current
+  one ticked. A pick writes the account's push rule for that room (the one write of the chat so far:
+  `matrix/chat_send.rs`, reached only through `ChatCommand::SetNotifyMode`, CHAT-501) and the room says "Saving…"
+  until the settings subscription reports the mode; a failure says why and changes nothing. No keyword or global rule
+  is touched.
 - The **Chat** view is laid out like a chat app: the rooms of every account on the left (spaces with their
   rooms, then direct messages, then the other rooms, with unread counts; a resizable panel that scrolls), the
   chosen room on the right with its name, topic and "Encrypted", the connection ("Up to date", "Sync problem: …")

@@ -78,8 +78,8 @@ told so; set them up in another Matrix client. A QR code is not offered, the pic
   tab; Shift or middle click opens it in a tab of its own. Without a room the right side says "Choose a room."
   Tabs come back after a restart with their room.
 - **Notification settings are respected.** Shale reads each room's setting from your account (the "Notifications"
-  of a room in Element: all messages, mentions and keywords only, or muted) and keeps it up to date; it never
-  changes it. A room with *all messages* shows how many messages are unread; with *mentions and keywords only*
+  of a room in Element: all messages, mentions and keywords only, or muted) and keeps it up to date, also when
+  you change it in Element or on another device. A room with *all messages* shows how many messages are unread; with *mentions and keywords only*
   it counts only the messages that name you; a **muted** room has no count at all and shows a crossed-out
   speaker instead. A message that names you has its own look: `@1` in bold and in the warning colour (`4 @1`:
   four unread, one of them names you). The headings of the spaces, of the direct messages and of the other rooms,
@@ -88,8 +88,14 @@ told so; set them up in another Matrix client. A QR code is not offered, the pic
   center (see [[Notifications]]): the banner, the bell and, when you chose them, a sound and your system's
   notification. It says the room and who wrote, never what they wrote, and a click opens the room scrolled to
   the message. A muted room, or a room set to mentions only whose message does not name you, says nothing.
-  *Settings → Notifications → Chat messages* switches it off or sets how often it may speak. Change a room's setting in Element for now; Shale will do it itself when it
-  can send (#800).
+  *Settings → Notifications → Chat messages* switches it off or sets how often it may speak.
+- **Change a room's notification setting** in the **⋯** menu of the room's header, under **Notifications**: *All
+  messages*, *Mentions and keywords only* or *Mute*, the current one ticked (the room list's context menu, a
+  right click on a room, has the same three). The setting is saved in your account, so Element and your other
+  devices follow it. The room says **Saving…** until the server has taken it and the badge, the tick and the
+  crossed-out speaker change then, not at the click; if it could not be saved, a message says why and the room
+  stays as it was. Only this one setting is written: Shale creates no keyword and changes no setting for
+  all your rooms.
 - **Find a room**: type in the **Filter rooms** field above the list. It narrows the list to the rooms
   and direct messages whose name contains what you typed; upper and lower case and accents do not matter
   ("cafe" finds "Café"), and a space stays in the list when one of its rooms matches. **Esc** clears the field,
