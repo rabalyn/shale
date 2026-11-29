@@ -249,6 +249,8 @@ fn sync_077_git_passes_the_agent_socket_on_to_ssh_and_ssh_never_asks() {
     let out = d.join("seen.txt");
     let fake = d.join("fake-ssh.sh");
     crate::test_exec::write_script(&fake, &format!("#!/bin/sh\necho \"$SSH_AUTH_SOCK\" > '{}'\nexit 255\n", out.display()));
+    // the stand-in for ssh leaves its record in the test's folder
+    crate::sandbox::policies::allow_writes_for_this_test(&d);
     let git = git_with(Path::new("/run/some-agent.sock"), Some(fake.display().to_string()));
     let vault = d.join("vault");
     std::fs::create_dir_all(&vault).unwrap();
@@ -268,6 +270,7 @@ fn sync_087_the_environment_of_the_agent_s_questions_reaches_ssh_unchanged() {
     let out = d.join("seen.txt");
     let fake = d.join("fake-ssh.sh");
     crate::test_exec::write_script(&fake, &format!("#!/bin/sh\necho \"$SSH_ASKPASS|$SSH_ASKPASS_REQUIRE|$DISPLAY\" > '{}'\nexit 255\n", out.display()));
+    crate::sandbox::policies::allow_writes_for_this_test(&d);
     let mut git = git_with(Path::new("/run/some-agent.sock"), Some(fake.display().to_string()));
     for (k, v) in [("SSH_ASKPASS", "/usr/bin/ssh-askpass"), ("SSH_ASKPASS_REQUIRE", "prefer"), ("DISPLAY", ":7")] {
         git.env.push((k.into(), v.into()));

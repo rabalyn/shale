@@ -1749,6 +1749,13 @@ confined, and a test keeps that list from growing. Settings → Help shows "Exte
 confined (why)" and the first start in a session that could not be confined shows a notice naming the program (SEC-061). On
 Windows programs are not confined yet (a restricted token with low integrity is the plan, ADR-0054).
 
+git on a vault runs confined too (SEC-060), local steps and remote steps alike. A repository comes from outside, so a filter, an
+alias, a pager or a diff program in its settings runs in git's sandbox: a local step reads the system, git's own folders and your git
+settings and writes only the vault (with its history folder), a private temporary folder and `/dev/null`, with no network; a step
+that talks to a remote also reads `~/.ssh`, may add to `known_hosts` and connects to the remote's port (and 443 and 80 for LFS), or to
+any port when a proxy or a per-host ssh setting could send it elsewhere. Your environment (`GIT_SSH_COMMAND`, `SSH_AUTH_SOCK`,
+proxies) reaches git unchanged, and so do the credential helpers of your `PATH`.
+
 ## Data usage and caches
 
 ![The Data usage dialog](userguide/z_media/screenshots/data-usage.png)

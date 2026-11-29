@@ -404,6 +404,8 @@ pub mod sbpl {
         if policy.network && policy.ports.is_empty() {
             text.push_str("(allow network*)\n");
         } else if policy.network {
+            // a connection to a unix socket of this computer (the agent of ssh, the keychain's and the credential helpers' D-Bus, Shale's own askpass channel) is not a TCP port
+            text.push_str("(allow network-outbound (remote unix-socket))\n");
             for port in &policy.ports {
                 text.push_str(&format!("(allow network-outbound (remote tcp \"*:{port}\"))\n"));
             }

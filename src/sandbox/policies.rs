@@ -4,6 +4,8 @@
 //! how a policy is kept is [`crate::sandbox`]'s business. The rule of them all: the program reads the folders of the
 //! system, its own install folder and the files it is named, writes only where it is told to, and has no network.
 
+pub mod git;
+
 use super::{Budget, Env, Policy};
 use std::path::{Path, PathBuf};
 use std::process::Command;

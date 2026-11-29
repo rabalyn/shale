@@ -85,6 +85,17 @@ Shale's own git if you installed one, and which of them is in use.
   [[Turn on sync]]); otherwise a credential helper or an SSH key. Shale's git is run the same way as any other git (no shell, no prompts).
   A key with a passphrase works when your ssh-agent holds it; Shale never asks for or keeps a passphrase, and an agent's own confirmation question stays visible. A new SSH server is asked about first: the wizard shows its fingerprints and connects only after you confirmed them. When the sign-in fails, Shale says why and what to do, with a link into [[Git sync sign-in problems]].
 
+# What git is allowed to do
+
+A repository can carry settings that make git start programs (a filter, an alias, a pager, a diff program), and a vault that came from someone else is a repository you did not write. So where your system can (see Settings reference → Programs run confined), Shale starts git in a sandbox:
+
+- **A local step** (commit, merge, history, restore, purge, the Git LFS filters) can read the system, git's own folders, your git settings (`~/.gitconfig`, `~/.config/git`, `/etc/gitconfig` and the files they include) and the programs on your `PATH`. It can write only the vault (with its history), a private temporary folder and `/dev/null`. It has no network. A setting of the repository that tries to read another file of yours, such as a note outside the vault or your keys, fails.
+- **A step that talks to a remote** (fetch, push, Git LFS download and upload, the publish of a site) can also read `~/.ssh` (config, keys, `known_hosts`, which it may add a host to) and use the network: to the port of the remote (22 for ssh unless the address names another) and to 443 and 80 for LFS. When you use a proxy, a `ProxyCommand` or `ProxyJump`, a `Port` or `Include` in `~/.ssh/config`, or an `insteadOf` rewrite, Shale cannot tell which port a host uses, so it allows any port; the files stay confined. A remote in a folder of your computer (a path or a `file://` address) needs no network, and only that folder is added.
+- Your own setup keeps working: `GIT_SSH_COMMAND`, `SSH_AUTH_SOCK` (an ssh-agent), proxies, the token that Shale hands over, and credential helpers (`store`, libsecret, the macOS keychain) reach git as before.
+- What does not work: an ssh key or an ssh config outside `~/.ssh`, a `ControlMaster` socket outside `~/.ssh`, a credential helper that keeps its own files in another folder (the Git Credential Manager's store), a hook or filter that needs a file of your home, and a `post-receive` hook of a remote that is a folder of this computer (it runs inside git's sandbox, so it cannot write outside that folder; a server on another computer runs its hooks itself and is not affected). The step fails with a "permission denied" from git. These are rare; tell us if your setup is one of them.
+
+On Windows git is not confined yet.
+
 # Nothing is ever lost
 
 - A note changed on two computers keeps the remote version, and yours is kept next to it as
