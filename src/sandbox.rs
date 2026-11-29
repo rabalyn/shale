@@ -8,7 +8,9 @@
 //! only to the ports of the policy); it also gets a network namespace of its own where the system allows one, which
 //! closes what Landlock leaves open (UDP). On macOS the program runs under `sandbox-exec` with a profile built from
 //! the same policy. Where the system cannot confine (a kernel without Landlock, no `sandbox-exec`, Windows),
-//! [`support`] says so and the program runs as before; the person is told (SEC-037, SEC-061).
+//! [`support`] says so and the program runs as before; the person is told (SEC-037, SEC-061). On Windows Shale starts itself again as a trampoline that lowers its own token to
+//! the low integrity level and then starts the program (writes outside the policy's folders are refused; reads and the
+//! network are not confined yet, ADR-0054).
 
 use std::ffi::{OsStr, OsString};
 use std::path::PathBuf;
@@ -17,6 +19,10 @@ use std::process::Command;
 pub mod curl;
 pub mod notice;
 pub mod policies;
+#[cfg(any(windows, test))]
+pub mod trampoline;
+#[cfg(windows)]
+pub mod windows;
 
 /// What a confined program may do: where it may read and run programs, where it may write, whether and where it may
 /// use the network, how much it may use up, and what it inherits from Shale's environment.
@@ -94,6 +100,17 @@ pub struct Launch {
     pub program: OsString,
     pub args: Vec<OsString>,
     pub wrapped: bool,
+}
+
+/// What the notice says when `policy` could not be confined: on Windows the reason of the start, else what the system can do.
+pub fn unconfined_reason(policy: &Policy) -> String {
+    #[cfg(windows)]
+    if let Some(why) = imp::unconfined_reason(policy) {
+        return why;
+    }
+    #[cfg(not(windows))]
+    let _ = policy;
+    support().describe()
 }
 
 /// How `program` is started under `policy`. [`crate::program::confined`] makes the command from it.
@@ -405,6 +422,8 @@ pub mod sbpl {
         if policy.network && policy.ports.is_empty() {
             text.push_str("(allow network*)\n");
         } else if policy.network {
+            // a connection to a unix socket of this computer (the agent of ssh, the keychain's and the credential helpers' D-Bus, Shale's own askpass channel) is not a TCP port
+            text.push_str("(allow network-outbound (remote unix-socket))\n");
             for port in &policy.ports {
                 text.push_str(&format!("(allow network-outbound (remote tcp \"*:{port}\"))\n"));
             }
@@ -462,21 +481,59 @@ mod imp {
     }
 }
 
-#[cfg(not(any(target_os = "linux", target_os = "macos")))]
+#[cfg(windows)]
+mod imp {
+    use super::{trampoline, Launch, Policy, Support};
+    use std::ffi::OsStr;
+    use std::process::Command;
+
+    /// Windows (ADR-0054): the program is started by Shale itself again (`--confine-exec`, the trampoline of
+    /// `sandbox/windows.rs`), which lowers its own token to the low integrity level first. That keeps writes out of
+    /// everything the person owns that has the medium level (and so every folder but those of the policy), not reads and not the network.
+    pub fn support() -> Support {
+        Support { files: true, network: false, how: "low integrity level, writes only".into(), missing: Some("reading files and the network are not confined: a program can read what the person can and use the network".into()) }
+    }
+
+    /// Why the trampoline is not used for `policy`, when it is not: the label of a write folder is permanent and lets
+    /// every low integrity process of the computer write there, so only a temporary folder may get it.
+    pub fn unconfined_reason(policy: &Policy) -> Option<String> {
+        let temp = std::env::temp_dir();
+        (!trampoline::labels_allowed(&policy.write, &temp))
+            .then(|| "not confined: its write folder is not a temporary folder, and the low integrity label that lets it write there would stay on that folder for every program of low integrity".to_string())
+    }
+
+    /// `<this program> --confine-exec … -- <program>`; the arguments the caller adds come after the program.
+    pub fn launch(program: &OsStr, policy: &Policy) -> Launch {
+        if let Some(why) = unconfined_reason(policy) {
+            tracing::debug!(why, "the program runs unconfined");
+            return Launch { program: program.to_os_string(), args: vec![], wrapped: false };
+        }
+        let Ok(exe) = std::env::current_exe() else {
+            tracing::debug!("the path of Shale's own program is unknown: the program runs unconfined");
+            return Launch { program: program.to_os_string(), args: vec![], wrapped: false };
+        };
+        let mut args = trampoline::encode(policy);
+        args.push(program.to_os_string());
+        Launch { program: exe.into_os_string(), args, wrapped: true }
+    }
+
+    pub fn arm(_: &mut Command, policy: &Policy, wrapped: bool) -> bool {
+        if !policy.network {
+            tracing::debug!(ports = policy.ports.len(), "Windows cannot refuse the network to a program: the policy asks for none");
+        }
+        wrapped
+    }
+}
+
+#[cfg(not(any(target_os = "linux", target_os = "macos", windows)))]
 mod imp {
     use super::{Launch, Policy, Support};
     use std::ffi::OsStr;
     use std::process::Command;
 
-    /// Windows: no sandbox yet (a restricted token with a low integrity level needs a start through
-    /// `CreateProcessAsUser`, which `std::process::Command` cannot do; ADR-0054 has the plan).
+    /// No sandbox on this system.
     pub fn support() -> Support {
-        Support {
-            files: false,
-            network: false,
-            how: "none".into(),
-            missing: Some("this system has no sandbox for programs yet: a restricted token with a low integrity level is planned (ADR-0054), it needs a start through CreateProcessAsUser that the standard library cannot do".into()),
-        }
+        Support { files: false, network: false, how: "none".into(), missing: Some("this system has no sandbox for programs".into()) }
     }
 
     pub fn launch(program: &OsStr, _: &Policy) -> Launch {

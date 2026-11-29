@@ -175,7 +175,7 @@ fn last() {
 /// The files that start a program with `Why::NotYetConfined` (SEC-060): a program there should get a policy and has none
 /// yet. Later steps of SEC-B13 convert them and take their lines out of this list; a file that is not in it
 /// cannot start a program without a policy and a real reason.
-const NOT_YET_CONFINED: [&str; 3] = ["src/gitsync.rs", "src/gitsync/install.rs", "src/mail/gpg.rs"];
+const NOT_YET_CONFINED: [&str; 0] = [];
 
 /// The production files that call `program::unconfined(` without a `Why::…` in the call, and those that say `NotYetConfined`.
 fn unconfined_starts(files: &[(String, String)]) -> (Vec<String>, Vec<String>) {

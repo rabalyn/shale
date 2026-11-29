@@ -9,7 +9,7 @@ use std::process::Command;
 
 const TRY: &str = "SHALE_SANDBOX_TRY";
 
-/// The child: does what `SHALE_SANDBOX_TRY` says (`read:<file>`, `write:<file>`, `connect:<port>`, `bigwrite:<file>`, `env:<name>`, `abstract:<name>`, `signal:<pid>`) and ends the
+/// The child: does what `SHALE_SANDBOX_TRY` says (`read:<file>`, `write:<file>`, `connect:<port>`, `bigwrite:<file>`, `env:<name>`, `abstract:<name>`, `unixsock:<path>`, `signal:<pid>`) and ends the
 /// process with 0 when it worked and 1 when it did not. Without the variable it is a test that passes.
 #[test]
 fn sec_037_child_of_the_sandbox_tests() {
@@ -23,6 +23,7 @@ fn sec_037_child_of_the_sandbox_tests() {
         "connect" => std::net::TcpStream::connect(("127.0.0.1", arg.parse::<u16>().unwrap())).is_ok(),
         "bigwrite" => std::fs::write(arg, vec![7u8; 1 << 20]).is_ok(),
         "env" => std::env::var_os(arg).is_some(),
+        "unixsock" => std::os::unix::net::UnixStream::connect(arg).is_ok(),
         "abstract" => {
             use std::os::linux::net::SocketAddrExt;
             std::os::unix::net::SocketAddr::from_abstract_name(arg).and_then(|a| std::os::unix::net::UnixStream::connect_addr(&a)).is_ok()
@@ -204,4 +205,23 @@ fn sec_037_a_confined_program_sends_no_udp_datagram_where_the_system_gives_it_a_
     let exe = std::env::current_exe().unwrap();
     let free = Command::new(exe).args(["--exact", "sandbox_tests::sec_037_child_of_the_sandbox_tests", "--nocapture"]).env(TRY, format!("udp:{port}")).output().unwrap();
     assert!(free.status.success(), "{}", String::from_utf8_lossy(&free.stderr));
+}
+
+// spec: SEC-060
+#[test]
+// known gap, see SEC-B13 I-14: Landlock (to ABI 7) does not govern connect() to a pathname unix socket, so a confined program reaches
+// the sockets of the session (`/run/user/<uid>/bus`); the probe below fails until a fix exists (measured: the connect succeeds)
+#[ignore = "known gap, see SEC-B13 I-14"]
+fn sec_060_a_confined_program_cannot_connect_to_a_unix_socket_outside_its_policy() {
+    if !available() {
+        eprintln!("skipping: this kernel has no Landlock");
+        return;
+    }
+    let dir = test_dir::TestDir::new("sandbox-pathsock");
+    let path = dir.join("s.sock");
+    let _listener = std::os::unix::net::UnixListener::bind(&path).unwrap();
+    let what = format!("unixsock:{}", path.display());
+    assert!(free(&what), "the socket can be reached without a sandbox");
+    // no network (so a namespace of its own where the system has one), and the socket is in no folder of the policy
+    assert!(!attempt(&Policy::default(), &what).0, "a socket of a path outside the policy is not reached");
 }

@@ -147,7 +147,7 @@ pub(super) fn unpack(part: &Part, bytes: &[u8], partial: &Path, index: usize) ->
 fn check_program(part: &Part, partial: &Path, handle: &Handle) -> Result<(), String> {
     let r = &part.recipe;
     let program = partial.join(&r.program);
-    let mut c = crate::program::unconfined(&program, crate::program::Why::NotYetConfined);
+    let mut c = crate::program::confined(&program, &crate::sandbox::policies::git::probe(&program, Some(partial)));
     c.arg(if r.kind == Kind::Git { "--version" } else { "version" }).current_dir(partial);
     if let Some(first) = r.path.first() {
         c.env("PATH", crate::pdf::tex::engine::path_with(&partial.join(first)));

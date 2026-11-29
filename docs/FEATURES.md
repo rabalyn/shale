@@ -1190,7 +1190,7 @@ key or a passphrase, never looks a key up on the network by itself, and tells yo
   copy of your GnuPG home (your public certificates and trust list, an agent that never asks, no network), so
   opening a mail never asks you to trust an authority, never imports what the mail brings and never fetches a
   revocation list; only certificates whose chain leads to a root you trust are offered for encrypting. A body text that says
-  "Good signature from…" is just text and shows no strip.
+  "Good signature from…" is just text and shows no strip. `gpg`, `gpgsm` and `gpgconf` run in a sandbox: only your GnuPG home, its socket folder and a private temporary folder are writable, there is no network, and your agent (with its passphrase dialog) is started outside it.
 - **Encrypted mail** needs one decision first. In **Accounts…, Encryption** a red banner says
   **"ENCRYPTED MAILS WILL ALWAYS BE STORED DECRYPTED LOCALLY"**: a decrypted mail is kept next to the encrypted
   original (`<number>.decrypted.eml`) and its text goes into the search index, unencrypted, in the mail folder
@@ -1749,7 +1749,14 @@ and can get an emptied environment (Linux: Landlock and a network namespace; mac
 with no policy names why in the code (the opener, the updater, the person's own SSH tools, a system setting) or is listed as not yet
 confined, and a test keeps that list from growing. Settings → Help shows "External programs: confined / partly confined / not
 confined (why)" and the first start in a session that could not be confined shows a notice naming the program (SEC-061). On
-Windows programs are not confined yet (a restricted token with low integrity is the plan, ADR-0054).
+Windows, for a program whose write folders are all temporary folders, Shale starts itself again as a trampoline that lowers its own token to the low integrity level (and drops its privileges) before it starts the program: writes outside the policy's folders are refused, while reading files and the network are not confined yet (a job object ends the program with the trampoline and keeps the CPU and memory budget; an AppContainer is planned, ADR-0054).
+
+git on a vault runs confined too (SEC-060), local steps and remote steps alike. A repository comes from outside, so a filter, an
+alias, a pager or a diff program in its settings runs in git's sandbox: a local step reads the system, git's own folders and your git
+settings and writes only the vault (with its history folder), a private temporary folder and `/dev/null`, with no network; a step
+that talks to a remote also reads `~/.ssh`, may add to `known_hosts` and connects to the remote's port (and 443 and 80 for LFS), or to
+any port when a proxy or a per-host ssh setting could send it elsewhere. Your environment (`GIT_SSH_COMMAND`, `SSH_AUTH_SOCK`,
+proxies) reaches git unchanged, and so do the credential helpers of your `PATH`.
 
 `curl` (the update check, downloads, CalDAV, link previews, the TeX Live and CTAN mirrors) runs in the sandbox with no home
 and no `.curlrc`, writes only the folder of its output file, connects only to the port of its address (and of a proxy), and has an
