@@ -176,6 +176,86 @@ pub fn recorder(program: &Path, out: &Path) -> Policy {
     p
 }
 
+// ---------------------------------------------------------------- GnuPG (SEC-060, SEC-043, SEC-053)
+
+/// What `gpgconf --list-dirs` says about the GnuPG of a home: the folders that a confined `gpg` or `gpgsm` needs
+/// besides the system's. A folder that is not there is left out when the program starts.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct GnupgDirs {
+    /// `GNUPGHOME`
+    pub home: PathBuf,
+    /// where the agent, `dirmngr` and `keyboxd` of that home keep their sockets (`/run/user/<uid>/gnupg`, or
+    /// `/run/user/<uid>/gnupg/d.<hash>` for a home that is not the default one; the home itself where there is none)
+    pub socket: PathBuf,
+    /// where the GnuPG programs live (`bindir`, `libexecdir`, `libdir`) and its data (`datadir`)
+    pub install: Vec<PathBuf>,
+}
+
+/// The variables of Shale's environment that a GnuPG run gets: where programs are, the language and the clock, and what
+/// Windows needs to start any program. `GNUPGHOME` and `TMPDIR` are set by the caller.
+const GNUPG_ENV: [&str; 9] = ["PATH", "LANG", "LANGUAGE", "LC_ALL", "LC_CTYPE", "LC_MESSAGES", "TZ", "SystemRoot", "TEMP"];
+
+/// What a run on the person's own keys also gets: the session that the agent tells its pinentry about (`gpg` sends the
+/// display, the terminal and the session type along with a request; reading a mail in a throw-away home asks nothing,
+/// so it gets none of them), and the place Windows keeps GnuPG's home.
+const GNUPG_OWN_ENV: [&str; 6] = ["DISPLAY", "WAYLAND_DISPLAY", "XAUTHORITY", "GPG_TTY", "XDG_SESSION_TYPE", "APPDATA"];
+
+/// What a GnuPG run of either kind may touch: the system, GnuPG's install folders, the files it is named (`inputs`, a
+/// signature that Shale wrote in a private folder) and writes in `temp` (its status file, its `TMPDIR`), the home
+/// `dirs.home` and the socket folder of that home; `/dev/null` is writable; no network.
+fn gnupg_base(program: &Path, dirs: &GnupgDirs, inputs: &[PathBuf], temp: &Path, env: &[&[&str]]) -> Policy {
+    let mut p = base(program);
+    p.read.extend(dirs.install.iter().cloned());
+    p.read.extend(inputs.iter().cloned());
+    p.write.extend([temp.to_path_buf(), dirs.home.clone(), dirs.socket.clone()]);
+    p.read.extend([dirs.home.clone(), dirs.socket.clone()]);
+    p.env = Env::Clean(env.iter().flat_map(|names| names.iter()).map(std::ffi::OsString::from).collect());
+    p
+}
+
+/// The folders in which GnuPG makes the socket folder of a home (`gnupg/d.<hash>` in the runtime folder of the person).
+/// `gpgconf --list-dirs` makes it when it is not there and falls back to the home itself when it may not, so the query
+/// may write there: the run that follows then finds the same folder.
+fn gnupg_runtime_dirs() -> Vec<PathBuf> {
+    let xdg: Vec<PathBuf> = std::env::var_os("XDG_RUNTIME_DIR").filter(|d| !d.is_empty()).map(|d| PathBuf::from(d).join("gnupg")).into_iter().collect();
+    #[cfg(unix)]
+    {
+        // SAFETY: `getuid` takes no argument and cannot fail
+        let uid = unsafe { libc::getuid() };
+        [format!("/run/user/{uid}/gnupg"), format!("/var/run/user/{uid}/gnupg")].map(PathBuf::from).into_iter().chain(xdg).collect()
+    }
+    #[cfg(not(unix))]
+    xdg
+}
+
+/// A GnuPG program asked what it is (`--version`) or where its folders are (`gpgconf --list-dirs`): reads the system
+/// and the program's folders, writes only the folder that GnuPG keeps its socket folders in (it makes the one of a
+/// home there), 20 CPU seconds; `HOME` is kept, which names the default `GNUPGHOME`.
+pub fn gnupg_query(program: &Path) -> Policy {
+    let mut p = base(program);
+    p.write.extend(gnupg_runtime_dirs());
+    p.env = Env::Clean(GNUPG_ENV.iter().chain(&GNUPG_OWN_ENV).chain(&["HOME", "USERPROFILE", "GNUPGHOME"]).map(std::ffi::OsString::from).collect());
+    p.budget = Budget { cpu_secs: Some(QUERY_SECS), ..Budget::default() };
+    p
+}
+
+/// Reading a message in a throw-away home (SEC-043, SEC-044): `dirs.home` is the copy of the public certificates that
+/// Shale made, and the person's own `GNUPGHOME` is not named at all, so nothing that a mail says (a `--homedir`
+/// smuggled in, an include, a key server) reaches it. The agent and `dirmngr` of the throw-away home are started by
+/// this run and so are confined as it is: no network, no pinentry, no display in the environment.
+pub fn gnupg_verify(program: &Path, dirs: &GnupgDirs, inputs: &[PathBuf], temp: &Path) -> Policy {
+    gnupg_base(program, dirs, inputs, temp, &[&GNUPG_ENV])
+}
+
+/// A run on the person's own keys (sign, decrypt, encrypt, list): reads and writes their `GNUPGHOME` (the trust
+/// database, the random seed, the lock files) and the socket folder of their agent, no network. The agent, `dirmngr`
+/// and `keyboxd` are started unconfined first (`gpgconf --launch`), because the agent starts the pinentry window and
+/// must not be confined with `gpg`, which only talks to it over a socket; `dirmngr` is the one that fetches
+/// revocation lists, so the run itself has no need of a network.
+pub fn gnupg_own(program: &Path, dirs: &GnupgDirs, inputs: &[PathBuf], temp: &Path) -> Policy {
+    gnupg_base(program, dirs, inputs, temp, &[&GNUPG_ENV, &GNUPG_OWN_ENV])
+}
+
 #[cfg(test)]
 #[path = "policies_tests.rs"]
 mod tests;

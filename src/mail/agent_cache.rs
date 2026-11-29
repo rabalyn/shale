@@ -110,7 +110,7 @@ pub fn parse_options(text: &str) -> Result<(u64, u64, bool), String> {
 }
 
 /// `%3a`-style escapes of `gpgconf --list-dirs`.
-fn percent_decode(s: &str) -> String {
+pub fn percent_decode(s: &str) -> String {
     let b = s.as_bytes();
     let mut out = Vec::with_capacity(b.len());
     let mut i = 0;
