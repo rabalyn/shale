@@ -25,6 +25,15 @@ fn sec_037_the_macos_profile_denies_by_default_and_allows_reading_the_given_fold
 
 // spec: SEC-060
 #[test]
+fn sec_060_the_macos_profile_allows_a_unix_socket_only_for_a_policy_that_opts_in() {
+    let text = |p: Policy| sbpl::profile(&p).unwrap();
+    assert!(!text(Policy::default()).contains("unix-socket"), "blocked by default");
+    assert!(text(Policy { unix_sockets: true, ..Policy::default() }).contains("(allow network-outbound (remote unix-socket))"));
+    assert!(!text(Policy { unix_sockets: true, ..Policy::default() }).contains("(allow network*)"), "only the unix socket, not the network");
+}
+
+// spec: SEC-060
+#[test]
 fn sec_060_the_macos_profile_allows_outgoing_connections_to_the_named_ports_only() {
     let with = |ports: Vec<u16>, network: bool| sbpl::profile(&Policy { network, ports, ..Policy::default() }).unwrap();
     let text = with(vec![443, 8080], true);

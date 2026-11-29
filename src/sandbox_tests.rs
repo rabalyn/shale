@@ -9,7 +9,7 @@ use std::process::Command;
 
 const TRY: &str = "SHALE_SANDBOX_TRY";
 
-/// The child: does what `SHALE_SANDBOX_TRY` says (`read:<file>`, `write:<file>`, `connect:<port>`, `bigwrite:<file>`, `env:<name>`, `abstract:<name>`, `signal:<pid>`) and ends the
+/// The child: does what `SHALE_SANDBOX_TRY` says (`read:<file>`, `write:<file>`, `connect:<port>`, `bigwrite:<file>`, `env:<name>`, `abstract:<name>`, `unixsock:<path>`, `socketpair`, `uring`, `signal:<pid>`) and ends the
 /// process with 0 when it worked and 1 when it did not. Without the variable it is a test that passes.
 #[test]
 fn sec_037_child_of_the_sandbox_tests() {
@@ -27,6 +27,17 @@ fn sec_037_child_of_the_sandbox_tests() {
             use std::os::linux::net::SocketAddrExt;
             std::os::unix::net::SocketAddr::from_abstract_name(arg).and_then(|a| std::os::unix::net::UnixStream::connect_addr(&a)).is_ok()
         }
+        "unixsock" => std::os::unix::net::UnixStream::connect(arg).is_ok(),
+        "socketpair" => std::os::unix::net::UnixStream::pair().is_ok(),
+        // SAFETY: `io_uring_setup` with 1 entry and a zeroed parameter block (120 bytes, more than the kernel's); a ring it makes is closed
+        "uring" => unsafe {
+            let mut params = [0u8; 120];
+            let fd = libc::syscall(libc::SYS_io_uring_setup, 1u32, params.as_mut_ptr());
+            if fd >= 0 {
+                libc::close(fd as i32);
+            }
+            fd >= 0
+        },
         // SAFETY: `kill` with signal 0 sends nothing, it only asks whether the process may be signalled
         "signal" => unsafe { libc::kill(arg.parse().unwrap(), 0) == 0 },
         _ => false,
@@ -204,4 +215,40 @@ fn sec_037_a_confined_program_sends_no_udp_datagram_where_the_system_gives_it_a_
     let exe = std::env::current_exe().unwrap();
     let free = Command::new(exe).args(["--exact", "sandbox_tests::sec_037_child_of_the_sandbox_tests", "--nocapture"]).env(TRY, format!("udp:{port}")).output().unwrap();
     assert!(free.status.success(), "{}", String::from_utf8_lossy(&free.stderr));
+}
+
+// spec: SEC-060
+#[test]
+fn sec_060_a_confined_program_cannot_connect_to_a_unix_socket_outside_its_policy() {
+    if !available() {
+        eprintln!("skipping: this kernel has no Landlock");
+        return;
+    }
+    let dir = test_dir::TestDir::new("sandbox-pathsock");
+    let path = dir.join("s.sock");
+    let _listener = std::os::unix::net::UnixListener::bind(&path).unwrap();
+    let what = format!("unixsock:{}", path.display());
+    assert!(free(&what), "the socket can be reached without a sandbox");
+    // Landlock does not govern connect() to a pathname socket (SEC-B13 I-14): the seccomp filter refuses the socket
+    assert!(!attempt(&Policy::default(), &what).0, "a socket of a path outside the policy is not reached");
+    // with the network allowed too: still no unix socket
+    assert!(!attempt(&Policy { network: true, ..Policy::default() }, &what).0, "the network does not give a unix socket");
+    // the control: a policy that opts in reaches it, so the refusal above is the filter's and not a broken probe
+    assert!(attempt(&Policy { unix_sockets: true, ..Policy::default() }, &what).0, "a policy with unix_sockets reaches the socket");
+}
+
+// spec: SEC-060
+#[test]
+fn sec_060_socketpair_still_works_and_io_uring_setup_is_refused() {
+    if !available() {
+        eprintln!("skipping: this kernel has no Landlock");
+        return;
+    }
+    assert!(attempt(&Policy::default(), "socketpair").0, "a pair of connected sockets has no outside end");
+    if !free("uring") {
+        eprintln!("skipping the io_uring check: this kernel has no io_uring or it is switched off");
+        return;
+    }
+    assert!(!attempt(&Policy::default(), "uring").0, "io_uring_setup is refused (an io_uring can make a socket)");
+    assert!(attempt(&Policy { unix_sockets: true, ..Policy::default() }, "uring").0, "a policy with unix_sockets is not filtered");
 }

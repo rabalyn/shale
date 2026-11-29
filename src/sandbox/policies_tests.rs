@@ -118,6 +118,20 @@ fn sec_060_a_folder_allowed_for_a_stand_in_is_gone_from_the_policies_built_after
     assert!(!media(Path::new("/usr/bin/ffmpeg"), &dir.join("a.mp4")).write.contains(&folder));
 }
 
+// spec: SEC-060
+#[test]
+fn sec_060_no_policy_of_a_program_on_outside_files_allows_a_unix_socket() {
+    // the opt-in is for a program that talks to a daemon of the person (gpg-agent, the askpass socket of git, the
+    // resolver of curl where its system has one); none of the programs below does, so each is blocked
+    let (p, v, w, f, d) = (Path::new("/usr/bin/pandoc"), Path::new("vault"), Path::new("work"), Path::new("filter.lua"), Duration::from_secs(5));
+    assert!(!Policy::default().unix_sockets, "the default is blocked");
+    assert!(!pandoc_query(p).unix_sockets, "pandoc, asked a question");
+    assert!(!pandoc_import(p, Path::new("a.docx"), f, w, d).unix_sockets, "pandoc, import");
+    assert!(!pandoc_export(p, v, &[], w, d).unix_sockets, "pandoc, export");
+    assert!(!media(Path::new("/usr/bin/ffmpeg"), Path::new("a.mp4")).unix_sockets, "ffmpeg and ffprobe");
+    assert!(!recorder(Path::new("/usr/bin/ffmpeg"), w).unix_sockets, "the recorder");
+}
+
 #[cfg(target_os = "linux")]
 mod real {
     use super::*;
@@ -264,6 +278,53 @@ mod real {
         let closed = go(&media(&ffmpeg, &list));
         assert!(!closed.status.success(), "{}", String::from_utf8_lossy(&closed.stderr));
         assert!(closed.stdout.is_empty() || closed.stdout.len() < 100, "no sound of the file came out: {} bytes", closed.stdout.len());
+    }
+
+    // spec: SEC-060
+    #[test]
+    fn sec_060_pandoc_converts_a_note_with_unix_sockets_refused() {
+        if !landlock() {
+            return;
+        }
+        let Some(pandoc) = pandoc() else { return };
+        let dir = test_dir::TestDir::new("policy-real-nosock");
+        let (input, filter) = (dir.join("in.md"), dir.join("filter.lua"));
+        std::fs::write(&input, "Hello *world*\n").unwrap();
+        std::fs::write(&filter, "return {}\n").unwrap();
+        let policy = pandoc_import(&pandoc, &input, &filter, &dir, MINUTE);
+        assert!(!policy.unix_sockets);
+        let a: Vec<std::ffi::OsString> = vec![input.into(), "-t".into(), "html".into(), "-o".into(), dir.join("out.html").into()];
+        let run = run_confined(&pandoc, &policy, &refs(&a), &dir);
+        assert!(run.success(), "{run:?}");
+        assert!(std::fs::read_to_string(dir.join("out.html")).unwrap().contains("<em>world</em>"));
+    }
+
+    // spec: SEC-060
+    #[test]
+    fn sec_060_curl_reaches_a_local_server_by_name_with_unix_sockets_refused() {
+        if !landlock() {
+            return;
+        }
+        let Some(curl) = crate::program::find_in("curl", &crate::program::search_dirs(&[])) else {
+            eprintln!("skipping: curl is not installed here");
+            return;
+        };
+        use std::io::{Read, Write};
+        let listener = std::net::TcpListener::bind(("127.0.0.1", 0)).unwrap();
+        let port = listener.local_addr().unwrap().port();
+        let server = std::thread::spawn(move || {
+            let (mut s, _) = listener.accept().unwrap();
+            let mut buf = [0u8; 1024];
+            let _ = s.read(&mut buf);
+            s.write_all(b"HTTP/1.0 200 OK\r\nContent-Length: 2\r\n\r\nok").unwrap();
+        });
+        let dir = test_dir::TestDir::new("policy-real-curl");
+        // the network on (any port) and no unix socket: the name `localhost` must still resolve
+        let policy = Policy { read: system_read(), write: vec![dir.to_path_buf(), PathBuf::from("/dev/null")], network: true, env: clean_env(), ..Policy::default() };
+        let url = std::ffi::OsString::from(format!("http://localhost:{port}/"));
+        let run = run_confined(&curl, &policy, &[std::ffi::OsStr::new("-sS"), std::ffi::OsStr::new("-4"), url.as_os_str()], &dir);
+        server.join().unwrap();
+        assert!(run.success() && run.tail_text().trim() == "ok", "{run:?}");
     }
 
     // spec: SEC-060
