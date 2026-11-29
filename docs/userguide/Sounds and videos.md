@@ -64,6 +64,8 @@ with `apt install ffmpeg` (Linux), `brew install ffmpeg` (macOS) or `winget inst
 (Windows), or get them from https://ffmpeg.org/download.html. Shale finds them by itself; open
 the note again after installing.
 
+ffmpeg and ffprobe run confined where your system can (see Settings reference → Programs run confined): they can read the one file they play and nothing else of yours, write no file and use no network, so a crafted video cannot make them read another file.
+
 Sounds that Shale cannot decode itself (opus, ADPCM in a WAV file, other odd formats) are played
 through ffmpeg too when it is installed.
 

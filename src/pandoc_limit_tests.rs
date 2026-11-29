@@ -15,6 +15,11 @@ fn temp_dir(tag: &str) -> test_dir::TestDir {
     test_dir::TestDir::new(&format!("pandoclimit-{tag}"))
 }
 
+/// The policy of a run in `dir`: it reads and writes there, besides the system.
+fn policy(pandoc: &std::path::Path, dir: &std::path::Path) -> crate::sandbox::Policy {
+    crate::sandbox::policies::pandoc_export(pandoc, dir, &[], dir, Duration::from_secs(60))
+}
+
 fn go(cmd: Command) -> io::Result<Run> {
     proc::run(cmd, Duration::from_secs(20), None, |_| {})
 }
@@ -28,7 +33,7 @@ fn the_limit_is_two_gigabytes_set_in_the_environment_of_the_command() {
     let dir = temp_dir("env");
     let printer = dir.join("pandoc");
     crate::test_exec::write_script(&printer, "#!/bin/sh\necho \"$GHCRTS\"");
-    let run = crate::pandoc_limit::run(&printer, |_| {}, go).unwrap();
+    let run = crate::pandoc_limit::run(&printer, &policy(&printer, &dir), |_| {}, go).unwrap();
     assert!(run.tail[0].ends_with("-M2g"), "{run:?}");
 }
 
@@ -46,6 +51,7 @@ fn run_starts_pandoc_with_the_limit_and_a_pandoc_that_refuses_runtime_options_is
     );
     let first_run = crate::pandoc_limit::run(
         &refusing,
+        &policy(&refusing, &dir),
         |cmd| {
             cmd.arg("x");
         },
@@ -56,25 +62,25 @@ fn run_starts_pandoc_with_the_limit_and_a_pandoc_that_refuses_runtime_options_is
     let first: Vec<String> = std::fs::read_to_string(&seen).unwrap().lines().map(String::from).collect();
     assert!(first.len() == 2 && first[0].ends_with("-M2g]") && first[1] == "[]", "tried with the limit, then without: {first:?}");
     // remembered: the next run is without the limit at the first start
-    assert!(run_of_again(&refusing).success());
+    assert!(run_of_again(&refusing, &dir).success());
     let all = std::fs::read_to_string(&seen).unwrap();
     assert_eq!(all.lines().count(), 3, "{all}");
     // a pandoc that takes it is run once, with the limit
     let seen2 = dir.join("seen2");
     let good = dir.join("pandoc-good");
     crate::test_exec::write_script(&good, &format!("#!/bin/sh\necho \"[$GHCRTS]\" >> '{}'", seen2.display()));
-    assert!(crate::pandoc_limit::run(&good, |_| {}, go).unwrap().success());
+    assert!(crate::pandoc_limit::run(&good, &policy(&good, &dir), |_| {}, go).unwrap().success());
     assert_eq!(std::fs::read_to_string(&seen2).unwrap().lines().count(), 1);
     // a failure that is not the refusal is no reason to run again
     let failing = dir.join("pandoc-failing");
     crate::test_exec::write_script(&failing, &format!("#!/bin/sh\necho x >> '{}'; echo 'Error: damaged' >&2; exit 1", seen2.display()));
-    assert!(!crate::pandoc_limit::run(&failing, |_| {}, go).unwrap().success());
+    assert!(!crate::pandoc_limit::run(&failing, &policy(&failing, &dir), |_| {}, go).unwrap().success());
     assert_eq!(std::fs::read_to_string(&seen2).unwrap().lines().count(), 2);
 }
 
 #[cfg(unix)]
-fn run_of_again(pandoc: &std::path::Path) -> Run {
-    crate::pandoc_limit::run(pandoc, |_| {}, go).unwrap()
+fn run_of_again(pandoc: &std::path::Path, dir: &std::path::Path) -> Run {
+    crate::pandoc_limit::run(pandoc, &policy(pandoc, dir), |_| {}, go).unwrap()
 }
 
 // spec: IMP-062
@@ -104,6 +110,7 @@ fn the_real_pandoc_stops_at_a_tiny_limit_with_the_message_that_is_recognized() {
     let docx = dir.join("small.docx");
     let made = run_with(
         &pandoc,
+        &policy(&pandoc, &dir),
         "64m",
         |cmd| {
             cmd.arg(&md).args(["-t", "docx", "-o"]).arg(&docx);
@@ -115,6 +122,7 @@ fn the_real_pandoc_stops_at_a_tiny_limit_with_the_message_that_is_recognized() {
     // 4 MB is less than pandoc needs to read a Word file
     let run = run_with(
         &pandoc,
+        &policy(&pandoc, &dir),
         "4m",
         |cmd| {
             cmd.arg(&docx).args(["-f", "docx", "-t", "gfm"]);
@@ -127,6 +135,7 @@ fn the_real_pandoc_stops_at_a_tiny_limit_with_the_message_that_is_recognized() {
     // and the limit the program uses does not get in the way
     assert!(run_with(
         &pandoc,
+        &policy(&pandoc, &dir),
         MAX_HEAP,
         |cmd| {
             cmd.arg(&docx).args(["-f", "docx", "-t", "gfm"]);

@@ -1447,6 +1447,8 @@ fn a_note_without_an_original_gets_a_reference_from_its_print_properties_and_the
 #[cfg(unix)]
 fn fake_pandoc(dir: &Path, body: &str) -> PathBuf {
     let p = dir.join("pandoc");
+    // the stand-in notes things in the test's folder, where a confined program may not write
+    crate::sandbox::policies::allow_writes_in_tests(dir);
     crate::test_exec::write_script(&p, &format!("#!/bin/sh\n{body}\n"));
     p
 }

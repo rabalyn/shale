@@ -55,6 +55,7 @@ pub fn locate(chosen: &str) -> Option<PathBuf> {
 pub fn version(pandoc: &Path) -> Result<String, String> {
     let run = crate::pandoc_limit::run(
         pandoc,
+        &crate::sandbox::policies::pandoc_query(pandoc),
         |cmd| {
             cmd.arg("--version");
         },
@@ -241,13 +242,18 @@ pub fn prepare(c: &Convert, reserved: &mut HashSet<String>) -> Result<Prepared, 
     if let Some(t) = &analysis.tagged {
         inputs.insert(0, absolute(t));
     }
+    // pandoc's own home and temporary folder: in the import's temporary folder, the one place it may write (SEC-060)
+    let home = dir.join("home");
+    std::fs::create_dir(&home).map_err(|e| format!("could not make a folder in the vault: {e}"))?;
     let mut last = None;
     for input in &inputs {
+        let policy = crate::sandbox::policies::pandoc_import(c.pandoc, input, &filter, &dir, c.timeout);
         let setup = |cmd: &mut std::process::Command| {
             cmd.args(args(input, &filter, &rel_to_string(&folder), &out)).current_dir(&files);
+            crate::sandbox::policies::private_home(cmd, &home);
         };
         let go = |cmd| proc::run(cmd, c.timeout, Some(c.cancel), |_| {});
-        let run = tracing::info_span!("flow.import_docx.pandoc", peer = "pandoc").in_scope(|| crate::pandoc_limit::run(c.pandoc, setup, go)).map_err(|e| format!("pandoc could not be started: {e}"))?;
+        let run = tracing::info_span!("flow.import_docx.pandoc", peer = "pandoc").in_scope(|| crate::pandoc_limit::run(c.pandoc, &policy, setup, go)).map_err(|e| format!("pandoc could not be started: {e}"))?;
         // the memory limit (IMP-062): the same answer for the tagged copy and the original, which would only fill the memory again
         if crate::pandoc_limit::overflowed(&run) {
             return Err(crate::pandoc_limit::overflow_message(Some(&file)));
