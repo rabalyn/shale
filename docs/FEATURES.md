@@ -19,7 +19,7 @@ section of Settings → Keybindings that holds them.
   Every shown embed has its link as a one-line caption below it (the words of an alias,
   `![[photo.png|Sea at dusk]]`, else the file's link); a click on the caption opens the file.
   A picture embedded inside a line of text (`an icon ![[icon.png]] here`) is drawn in the line in the reading view and the
-  PDF export, 0.9 of the line high and set a little below its baseline like a letter, as in the LaTeX export; the editor shows it as a picture of its own size.
+  PDF export, 0.9 of the line high and set a little below its baseline like a letter, as in the LaTeX export; the editor shows it as a picture of its own size (unless its link gives it a small size, see below).
 - **Comments** (#735, EDIT-154 to EDIT-157): `%%inline%%` and `%%` blocks over several lines (as in Obsidian) are not shown in the
   reading view, dimmed in the editor, and in no export: the built-in PDF, LaTeX, Word, the Hugo site and a book all read the note
   through one pass first (`prepare_for_export`: PDF-043, TEX-067, DOCX-020, SITE-085, BOOK-023). Code and a `%%` that is not closed stay
@@ -75,6 +75,15 @@ section of Settings → Keybindings that holds them.
   the block finds at that moment as a list or a table (QUERY-037).
 
 ![A picture with its resize buttons](userguide/z_media/screenshots/image-resize.png)
+
+- **Small icons stay in the line** (EDIT-191): a picture with a small size in its link and text around it on its line
+  (`![[icon.png|18]]`, `![[icon.png|alt|18]]` or `![[icon.png|18x18]]`, up to one and a half lines high) is drawn inside the line at that
+  size, in the reading view and in the editor, so the words around it flow as one line; a picture alone on its line, or with
+  a larger size, is a block as before. The web clipper writes the icons of a page this way.
+
+![Two small icons in a line, in the reading view](userguide/z_media/screenshots/inline-icons-reading.png)
+
+![The same note in the editor](userguide/z_media/screenshots/inline-icons-editor.png)
 
 - **Syntax highlighting**: a fenced code block is coloured by the language on its opening fence
   (```` ```js ````, ```` ```rust ````, `python`, `ts`, `toml`, `sh`, `json`, `yaml`, `c++`, … about 140 languages, with the usual aliases) in the
