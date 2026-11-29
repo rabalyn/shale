@@ -47,6 +47,9 @@ struct Run {
     /// The only server it may ask for (`https://host[:port]`); None: any server with a token.
     server: Option<String>,
     left: u32,
+    /// Tests: the fake keyring of this run's git environment ([`Lease::keyring_of`]).
+    #[cfg(test)]
+    keyring: Option<Arc<Lookup>>,
 }
 
 /// The socket of this process and the runs it serves.
@@ -82,7 +85,15 @@ impl Broker {
     /// Let one git run ask for `answers` passwords of `server` (any server when None).
     pub fn lease(self: &Arc<Broker>, server: Option<&str>, answers: u32) -> std::io::Result<Lease> {
         let nonce = new_nonce()?;
-        self.runs.lock().unwrap_or_else(PoisonError::into_inner).insert(nonce.clone(), Run { server: server.map(str::to_string), left: answers });
+        self.runs.lock().unwrap_or_else(PoisonError::into_inner).insert(
+            nonce.clone(),
+            Run {
+                server: server.map(str::to_string),
+                left: answers,
+                #[cfg(test)]
+                keyring: None,
+            },
+        );
         Ok(Lease { broker: Arc::clone(self), nonce })
     }
 
@@ -105,6 +116,12 @@ impl Broker {
         if run.server.as_deref().is_some_and(|s| s != asked.server) {
             return None;
         }
+        #[cfg(test)]
+        let token = match &run.keyring {
+            Some(keyring) => super::credentials::answer(prompt, &**keyring)?,
+            None => super::credentials::answer(prompt, &self.lookup)?,
+        };
+        #[cfg(not(test))]
         let token = super::credentials::answer(prompt, &self.lookup)?;
         run.left -= 1;
         Some(token)
@@ -140,6 +157,30 @@ impl Lease {
     /// The environment that lets a git run, and the helper it starts, reach the channel.
     pub fn env(&self) -> [(OsString, OsString); 2] {
         [(CHANNEL_ENV.into(), self.broker.dir().as_os_str().to_os_string()), (NONCE_ENV.into(), self.nonce.clone().into())]
+    }
+}
+
+#[cfg(test)]
+impl Lease {
+    /// Tests: a run whose git environment names a fake `secret-tool` (`PATH` and `FAKE_SECRET_DIR`,
+    /// tests/askpass/) gets its tokens from that one, as the helper read them before the channel.
+    pub(crate) fn keyring_of(&self, env: &[(OsString, OsString)]) {
+        let get = |k: &str| env.iter().rev().find(|(key, _)| key == k).map(|(_, v)| v.clone());
+        let (Some(path), Some(dir)) = (get("PATH"), get("FAKE_SECRET_DIR")) else { return };
+        let Some(tool) = std::env::split_paths(&path).map(|d| d.join("secret-tool")).find(|t| t.is_file()) else { return };
+        let keyring: Arc<Lookup> = Arc::new(move |server: &str, user: &str| {
+            let o = std::process::Command::new(&tool)
+                .args(["lookup", "application", "shale-git", "server", server, "user", user])
+                .env("FAKE_SECRET_DIR", &dir)
+                .stdin(std::process::Stdio::null())
+                .stderr(std::process::Stdio::null())
+                .output()
+                .ok()?;
+            (o.status.success() && !o.stdout.is_empty()).then(|| Secret::new(&String::from_utf8_lossy(&o.stdout)))
+        });
+        if let Some(run) = self.broker.runs.lock().unwrap_or_else(PoisonError::into_inner).get_mut(&self.nonce) {
+            run.keyring = Some(keyring);
+        }
     }
 }
 

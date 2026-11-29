@@ -95,6 +95,8 @@ impl Git {
         let lease = asks.then(askpass_channel::lease).and_then(Result::ok);
         if let Some(lease) = &lease {
             c.envs(lease.env());
+            #[cfg(test)]
+            lease.keyring_of(&self.env);
         }
         GitCommand { cmd: c, _lease: lease }
     }
