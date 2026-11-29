@@ -64,7 +64,7 @@ impl Checked {
             std::fs::create_dir_all(d).map_err(|e| format!("The list of checked files could not be saved: {e}"))?;
         }
         let text = serde_json::to_string_pretty(&serde_json::json!({ "version": 1, "checked": self.0 })).map_err(|e| e.to_string())?;
-        crate::fsutil::write_atomic(&p, format!("{text}\n").as_bytes()).map_err(|e| format!("The list of checked files could not be saved: {e}"))
+        crate::fsutil::write_atomic_in(vault, &p, format!("{text}\n").as_bytes()).map_err(|e| format!("The list of checked files could not be saved: {e}"))
     }
 
     /// This version of the file was checked.

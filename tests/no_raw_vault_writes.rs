@@ -17,6 +17,8 @@ const ALLOWED_LINES: &[(&str, &str, &str)] = &[
     ("src/gitsync.rs", "let _ = std::fs::write(&file, b\"core.hooksPath of every git call of Shale points below this file\\n\");", "the file in that temp folder"),
     ("src/media/mod.rs", "fs::create_dir_all(p)?;", "the media folder, whose path went through `vault::write_path` just before"),
     ("src/import/tagwords.rs", "std::fs::create_dir_all(d)?;", "the `.shale` folder; the file itself is written with `write_atomic_in`"),
+    ("src/gitsync/guard.rs", r#"std::fs::create_dir_all(d).map_err(|e| format!("The list of checked files could not be saved: {e}"))?;"#, "the `.shale` folder; the file itself is written with `write_atomic_in`"),
+    ("src/gitsync/ignore.rs", r#"std::fs::create_dir_all(&dir).map_err(|e| format!("No place for the preview: {e}"))?;"#, "a scratch folder in a private temp folder, never the vault"),
 ];
 
 /// Files whose raw calls all work outside the vault (Shale's own folders, the person's `~/.ssh`,

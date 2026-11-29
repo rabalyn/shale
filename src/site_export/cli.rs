@@ -117,6 +117,12 @@ pub fn publish(args: &PublishArgs, git: &Git, libraries: &[Library], base: &Path
         return Err(format!("{} is not a folder", args.vault.display()));
     }
     let vault = resolved(&args.vault);
+    if let Some((url, branch)) = publish::unconfirmed_target(&vault, base) {
+        if !args.confirm_target {
+            return Err(format!("{} Publish again with --confirm-target if the address is yours.", publish::unconfirmed_words(&url, &branch)));
+        }
+        publish::confirm_target(&vault, base, &url, &branch)?;
+    }
     let request = publish::Request { vault: &vault, libraries, base, device: &crate::gitsync::host_name(), take_over: args.take_over, checked: args.personal_data_checked };
     let err = std::cell::RefCell::new(err);
     let step = |s: &str| {

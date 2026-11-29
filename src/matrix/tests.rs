@@ -210,7 +210,7 @@ fn store_rows_but_media(dir: &std::path::Path) -> std::collections::BTreeMap<Str
     rows
 }
 
-// spec: CHAT-426
+// spec: CHAT-426, CHAT-423
 #[test]
 fn chat_426_clearing_the_media_cache_empties_that_cache_only_and_keeps_the_store_and_the_policy() {
     use matrix_sdk::media::{MediaFormat, MediaRequestParameters};
