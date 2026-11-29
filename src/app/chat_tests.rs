@@ -109,6 +109,10 @@ fn chat_105_the_demo_views_show_the_made_up_account() {
     assert!(matches!(&app.tabbar.tabs[app.tabbar.active].view, View::Chat(Some(c)) if c.room == "!design:demo.test"));
     app.show_chat_demo("chat-incoming");
     assert!(app.chat.demo_incoming && !app.chat.demo_unverified);
+    // the view of the input box (CHAT-531): a draft that shows what the preview does with Shale's syntax
+    app.show_chat_demo("chat-compose");
+    let chat = ChatRef { account: fake::entry().id, room: fake::DEV.into() };
+    assert!(app.chat.composer.text(&chat).contains("[!note]") && matches!(&app.tabbar.tabs[app.tabbar.active].view, View::Chat(Some(c)) if *c == chat));
 }
 
 // spec: CHAT-104

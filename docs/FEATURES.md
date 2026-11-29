@@ -1529,6 +1529,8 @@ TU Darmstadt (`matrix.tu-darmstadt.de`, login through `login.tu-darmstadt.de`): 
 
 ![A room with a thread beside it](userguide/z_media/screenshots/chat-thread.png)
 
+![The input box with a draft and its preview](userguide/z_media/screenshots/chat-compose.png)
+
 ![The menu of a message: save it, a file or a thread into the vault, or select a range](userguide/z_media/screenshots/chat-archive.png)
 
 ![A day of an automatically archived room: the messages in order, each sender's group under a small heading, with the days before and after linked](userguide/z_media/screenshots/chat-archive-note.png)

@@ -605,7 +605,7 @@ fn archiving_dev(e: &mut ChatAccountEntry, attachments: Option<bool>) {
     e.auto_archive.push(super::archive::AutoRoom { room: DEV.into(), since: 0, attachments });
 }
 
-// spec: CHAT-461, CHAT-109
+// spec: CHAT-461, CHAT-109, CHAT-414
 #[test]
 fn chat_461_the_right_click_menu_of_a_room_in_the_tab_list_has_each_entry_and_asks_for_it() {
     let mut h = H::demo("chat-list-menu", None);

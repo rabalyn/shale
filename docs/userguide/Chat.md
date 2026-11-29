@@ -124,6 +124,8 @@ Try it without an account: `shale --screenshot out.png --view chat` shows made-u
 
 # Writing messages
 
+![[chat-compose.png]]
+
 Sending is being built (#847). In this version **only the demo account** has a working input box; the box of a real
 account is greyed out and says "Sending is not enabled in this build.", and nothing you type there is kept or sent.
 Try it with the demo account (**Settings → Matrix → Advanced → Add demo account**).

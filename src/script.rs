@@ -424,6 +424,7 @@ mod tests {
                     "chat-verify",
                     "chat-recovery",
                     "chat-incoming",
+                    "chat-compose",
                     "search",
                     "start",
                 ];

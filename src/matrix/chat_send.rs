@@ -157,7 +157,7 @@ mod tests {
         assert_eq!(refuse_send(), ChatUpdate::Error("Sending is not enabled in this build.".into()));
     }
 
-    // spec: CHAT-530
+    // spec: CHAT-530, CHAT-174
     #[test]
     fn chat_530_each_mode_is_the_sdks_room_notification_mode() {
         assert_eq!(sdk_mode(NotifyMode::All), RoomNotificationMode::AllMessages);
