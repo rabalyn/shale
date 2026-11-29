@@ -496,7 +496,7 @@
         sep = sep || text;
         continue;
       }
-      if (text.length > max || /\n/.test(text) || editable(c) || c.querySelector(NOT_SHORT) || c.shadowRoot) return null;
+      if (text.length > max || /\n/.test(text) || editable(c) || c.matches(NOT_SHORT) || c.querySelector(NOT_SHORT) || c.shadowRoot) return null;
       items.push(c);
     }
     return items.length >= ROW.minItems && items.length <= ROW.maxItems ? { items, sep } : null;

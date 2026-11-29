@@ -257,9 +257,15 @@ for (const name of wanted) {
       has(html, "<p>COLUMN-TWO</p>");
       has(html, "<ul><li>LIST-ONE</li><li>LIST-TWO</li></ul>");
       has(html, "<td>CELL-ONE</td><td>CELL-TWO</td>");
+      has(html, "<h2>HEAD-TITLE</h2>");
+      has(html, "<p>HEAD-DATE</p>");
+      has(html, "<p>DIRECT-P-ONE</p>");
+      has(html, "<p>DIRECT-P-TWO</p>");
+      has(html, "<p>BUTTON-ROW-TEXT</p>");
+      lacks(html, "BUTTON-ROW-BUTTON");
       has(html, "<p>BLOCK-ITEM-ONE</p>");
       has(html, "<p>BLOCK-ITEM-TWO</p>");
-      for (const text of ["LONG-ITEM", "SHORT-PROSE", "COLUMN-", "LIST-", "CELL-", "BLOCK-ITEM"]) assert.ok(!new RegExp(`${text}[^<]*[›/] `).test(html), `${text} joined in ${html}`);
+      for (const text of ["LONG-ITEM", "SHORT-PROSE", "COLUMN-", "LIST-", "CELL-", "BLOCK-ITEM", "HEAD-TITLE", "DIRECT-P", "BUTTON-ROW-TEXT"]) assert.ok(!new RegExp(`${text}[^<]*[›/] `).test(html), `${text} joined in ${html}`);
       await page.close();
     });
 
