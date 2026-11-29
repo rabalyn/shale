@@ -10,6 +10,7 @@ use super::archive::ui as aui;
 use super::item_ui::{self, Cx, Out};
 use super::jump;
 use super::media::MediaCache;
+use super::notify::NotifyMode;
 use super::sidebar_pane;
 use super::state::{AccountRt, ChatState};
 use super::timeline::TimelineState;
@@ -85,6 +86,8 @@ pub enum Ask {
     OpenFolder(PathBuf),
     /// the consent was typed in the prompt (CHAT-400): what goes on after it
     Consent { account: String, typed: String, then: Option<Then> },
+    /// change a room's notification mode (CHAT-530)
+    Notify { chat: ChatRef, mode: NotifyMode },
     /// open a note that was written
     OpenNote(PathBuf),
     /// open a note at the header of a message of it that the search of a room found (CHAT-435)
@@ -234,6 +237,7 @@ fn room_view(ui: &mut Ui, st: &mut ChatState, entries: &[ChatAccountEntry], chat
     let thread = st.open_threads.get(&(chat.account.clone(), chat.room.clone())).cloned();
     let Side { mut out, close_thread, mut want_pages } = side;
     let id = TimelineId::room(&chat.room);
+    let mut notify = None;
     if let Some(a) = find(&st.accounts, &chat.account) {
         if let Some(r) = a.rooms.get(&chat.room) {
             ui.horizontal_wrapped(|ui| {
@@ -244,7 +248,14 @@ fn room_view(ui: &mut Ui, st: &mut ChatState, entries: &[ChatAccountEntry], chat
                 if !r.topic.is_empty() {
                     ui.label(muted(&r.topic));
                 }
-                match aui::room_menu(ui, auto_on, &mut out.rects) {
+                let saving = a.notify_saving.get(&chat.room).copied();
+                let menu = aui::room_menu(ui, auto_on, (r.notify, saving), &mut out.rects);
+                if saving.is_some() {
+                    let saving = ui.label(muted("Saving…"));
+                    out.rects.push(("notify-saving".into(), saving.rect));
+                }
+                match menu {
+                    Some(aui::Menu::Notify(mode)) => notify = Some(mode),
                     Some(aui::Menu::ToggleAuto) => asks.push(Ask::Auto { chat: chat.clone(), on: !auto_on }),
                     Some(aui::Menu::ToggleSearch) => {
                         st.archive.search_open = !st.archive.search_open;
@@ -261,6 +272,9 @@ fn room_view(ui: &mut Ui, st: &mut ChatState, entries: &[ChatAccountEntry], chat
         }
         sidebar_pane::status(ui, a);
         ui.separator();
+    }
+    if let Some(mode) = notify {
+        st.set_notify_mode(&chat.account, &chat.room, mode);
     }
     super::trust_ui::banner(ui, st, &chat.account);
     // the archive's line, the bar of a selection and the search (CHAT-414)

@@ -369,6 +369,14 @@ impl ChatRt {
                 tokio::spawn(async move { rt.archive_catch_up(room, anchors, limit).await });
             }
             ChatCommand::Trust(cmd) => rt.trust_command(cmd),
+            // the one write of the room menu (CHAT-530): the answer is the changed list of rooms, or the failure
+            ChatCommand::SetNotifyMode { room, mode } => {
+                tokio::spawn(async move {
+                    if let Err(why) = super::chat_send::set_notify_mode(&rt.client, &room, mode).await {
+                        rt.tell(ChatUpdate::NotifyModeFailed { room, why });
+                    }
+                });
+            }
         }
     }
 

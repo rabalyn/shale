@@ -162,6 +162,10 @@ pub fn tree(ui: &mut Ui, a: &AccountRt, selected: Option<&str>, filter: &str, re
                 let resp = ui.horizontal(|ui| {
                     let resp = ui.selectable_label(selected == Some(r.id.as_str()), if b.is_empty() { label } else { label.strong() });
                     room_badge(ui, r.notify, b, rects, &r.id);
+                    if a.notify_saving.contains_key(&r.id) {
+                        let saving = ui.label(muted("Saving…"));
+                        rects.push((format!("saving:{}", r.id), saving.rect));
+                    }
                     let when = super::item_ui::activity(r.last_activity);
                     if !when.is_empty() {
                         ui.label(RichText::new(when).size(11.0).color(theme::palette().faint));
@@ -170,7 +174,7 @@ pub fn tree(ui: &mut Ui, a: &AccountRt, selected: Option<&str>, filter: &str, re
                 });
                 let resp = crate::clickable::pointer(if r.encrypted { resp.inner.on_hover_text("End-to-end encrypted") } else { resp.inner });
                 rects.push((format!("room:{}", r.id), resp.rect));
-                room_menu(&resp, &ChatRef { account: a.entry.id.clone(), room: r.id.clone() }, rects, cx);
+                room_menu(&resp, &ChatRef { account: a.entry.id.clone(), room: r.id.clone() }, (r.notify, a.notify_saving.get(&r.id).copied()), rects, cx);
                 if resp.clicked() || resp.middle_clicked() {
                     pick = Some(Pick { chat: ChatRef { account: a.entry.id.clone(), room: r.id.clone() }, new_tab: resp.middle_clicked() || ui.input(|i| i.modifiers.shift) });
                 }
@@ -181,7 +185,7 @@ pub fn tree(ui: &mut Ui, a: &AccountRt, selected: Option<&str>, filter: &str, re
 }
 
 /// The right-click menu of a room (CHAT-461), in the tab's list and in the sidebar: what it asks for goes to `cx.asks`.
-fn room_menu(resp: &egui::Response, chat: &ChatRef, rects: &mut Vec<(String, Rect)>, cx: &mut ListCx) {
+fn room_menu(resp: &egui::Response, chat: &ChatRef, notify: (NotifyMode, Option<NotifyMode>), rects: &mut Vec<(String, Rect)>, cx: &mut ListCx) {
     resp.context_menu(|ui| {
         let entry = cx.entries.iter().find(|e| e.id == chat.account);
         let folder = cx.archive.room_dir(chat);
@@ -190,12 +194,16 @@ fn room_menu(resp: &egui::Response, chat: &ChatRef, rects: &mut Vec<(String, Rec
             attachments: entry.and_then(|e| consent::attachments_override(e, &chat.room)),
             account_attachments: cx.account_attachments,
             folder: folder.is_some(),
+            notify: notify.0,
+            saving: notify.1,
         };
         let Some(asked) = aui::list_menu(ui, &facts, &chat.room, rects) else { return };
         cx.asks.push(match asked {
             aui::ListMenu::ToggleAuto => Ask::Auto { chat: chat.clone(), on: !facts.auto_on },
             aui::ListMenu::Attachments(value) => Ask::Attachments { chat: chat.clone(), value },
             aui::ListMenu::Search => Ask::Search(chat.clone()),
+            // the room's notification mode (CHAT-530)
+            aui::ListMenu::Notify(mode) => Ask::Notify { chat: chat.clone(), mode },
             aui::ListMenu::OpenFolder => match folder {
                 Some(dir) => Ask::OpenFolder(dir),
                 None => return,

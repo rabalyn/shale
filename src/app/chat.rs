@@ -25,6 +25,7 @@ impl ShaleApp {
             Ask::Archive(req) => self.archive_request(req),
             Ask::Auto { chat, on } => self.archive_auto(&chat, on),
             Ask::Attachments { chat, value } => self.archive_attachments(&chat, value),
+            Ask::Notify { chat, mode } => self.chat.set_notify_mode(&chat.account, &chat.room, mode),
             Ask::Search(chat) => {
                 self.open_chat_room(chat, false);
                 self.chat.archive.search_open = true;

@@ -103,6 +103,16 @@ would leave a mess (JOB-006).
 | CalDAV: saving, moving or deleting an event (CAL-003) | thread (`calendar/store.rs`) | no | spinner in the event dialog | not a task: it belongs to the event dialog |
 | Social images (`social/images.rs`) | worker threads | no | a placeholder | not a task: it belongs to its picture |
 
+## Chat: sending (planned, #847, CHAT-529)
+
+| Action | Runs today | Stop | Shows today | Registry |
+|---|---|---|---|---|
+| A text message after the undo hold (CHAT-509, CHAT-510) | the hold is a timer in the window; then the Matrix thread (`Timeline::send`, the SDK's send queue) | before it left: yes (Undo during the hold, Cancel = `SendHandle::abort` after it); once sent: no | the timeline's local echo ("Sending…", "Not sent" with Retry and Discard); the hold's line "Sending in N s… Undo" | *planned*, **not a task** (CHAT-529): the echo is the state, where the message was written |
+| Upload of a linked file (CHAT-524, CHAT-528: `Timeline::send_attachment` with the send queue) | Matrix thread | yes, `SendHandle::abort` while it uploads (nothing is sent) | the local echo with the progress, the confirmation before it | *planned*: task `chat-send-file`, "Sending ‹name›…", with Cancel |
+| Changing a room's notification mode (CHAT-530: `set_room_notification_mode`) | Matrix thread | no (one short call) | "Saving…" on the room's header and its entry in the room list until the settings subscription reports the mode (built, #800; the room's menu waits too) | *planned*: task `chat-notify-mode`, "Saving the setting…", no Cancel |
+| Rebuilding an account's client after the setting `chat_exclude_insecure_devices` changed (CHAT-516) | Matrix thread | no | "Applying the setting…" at the account in Settings → Matrix | *planned*: task `chat-send-rebuild`, no Cancel |
+| The personal-data check of a note to attach (CHAT-526, runs #835's check) | worker thread | yes (the dialog's Cancel) | "Checking ‹note›…" in the confirmation dialog | *planned*: task `chat-send-check`, with Cancel; a check that does not finish makes the note unsendable |
+
 ## How a planned row is done
 
 Each follow-up issue moves its actions the way JOB-011 to JOB-013 did: a `Key` constant and a text, the

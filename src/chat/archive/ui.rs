@@ -7,6 +7,8 @@ use super::consent;
 use super::search;
 use super::state::Then;
 use crate::app::muted;
+use crate::chat::notify::NotifyMode;
+use crate::chat::notify_ui;
 use crate::chat::state::ChatState;
 use crate::chat::{ChatAccountEntry, ChatRef, EventItem};
 use crate::theme;
@@ -196,10 +198,12 @@ pub fn files_hint(c: super::files::Counts) -> Option<String> {
 pub enum Menu {
     ToggleAuto,
     ToggleSearch,
+    /// the room's notification mode (CHAT-530)
+    Notify(NotifyMode),
 }
 
-/// The ⋯ menu of a room's header.
-pub fn room_menu(ui: &mut Ui, auto_on: bool, rects: &mut Vec<(String, Rect)>) -> Option<Menu> {
+/// The ⋯ menu of a room's header: with the room's notification mode (CHAT-530) and the mode that is being saved, if any.
+pub fn room_menu(ui: &mut Ui, auto_on: bool, notify: (NotifyMode, Option<NotifyMode>), rects: &mut Vec<(String, Rect)>) -> Option<Menu> {
     let mut out = None;
     let r = ui.menu_button(RichText::new("⋯").size(16.0).color(theme::palette().muted), |ui| {
         let auto = crate::clickable::pointer(ui.button(if auto_on { "✓ Archive this room automatically" } else { "Archive this room automatically" }));
@@ -213,6 +217,9 @@ pub fn room_menu(ui: &mut Ui, auto_on: bool, rects: &mut Vec<(String, Rect)>) ->
         if find.clicked() {
             out = Some(Menu::ToggleSearch);
             ui.close();
+        }
+        if let Some(mode) = notify_ui::items(ui, notify.0, notify.1, "menu", rects) {
+            out = Some(Menu::Notify(mode));
         }
     });
     rects.push(("room-menu".into(), r.response.rect));
@@ -229,6 +236,9 @@ pub struct ListFacts {
     pub account_attachments: bool,
     /// the room has an archive folder (CHAT-412)
     pub folder: bool,
+    /// the room's notification mode, and the one that is being saved (CHAT-530)
+    pub notify: NotifyMode,
+    pub saving: Option<NotifyMode>,
 }
 
 /// What the room's right-click menu in a list asked for (CHAT-461).
@@ -239,6 +249,7 @@ pub enum ListMenu {
     Search,
     OpenFolder,
     Settings,
+    Notify(NotifyMode),
 }
 
 /// The right-click menu of a room in the room list, in the tab and in the sidebar (CHAT-461): the entries of the
@@ -271,6 +282,9 @@ pub fn list_menu(ui: &mut Ui, f: &ListFacts, room: &str, rects: &mut Vec<(String
         entry(ui, "ctx-folder", "Open the room's archive folder".into(), ListMenu::OpenFolder);
     }
     entry(ui, "ctx-settings", "Archive settings…".into(), ListMenu::Settings);
+    if let Some(mode) = notify_ui::items(ui, f.notify, f.saving, room, rects) {
+        out = Some(ListMenu::Notify(mode));
+    }
     out
 }
 

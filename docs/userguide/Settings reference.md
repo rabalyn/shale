@@ -361,6 +361,8 @@ Settings → Notifications is the table `[notifications]` in the settings file: 
 | `notifications.dnd.to` | `"07:00"` | the second time field |
 | `notifications.dnd.calendar_breaks_through` | `false` | the box "Calendar reminders break through" |
 
+A chat room's notification mode (all messages, mentions and keywords only, mute) is not a setting of Shale: it is part of your Matrix account (its push rules), changed in the **⋯** menu of a room or in the room list's context menu (see [[Chat]]).
+
 Which folders notify is set per mail account: `mail_accounts[].notify_folders` (see [[Mail]]).
 
 The list of recent notifications is not a setting: it is `notifications.json` in Shale's data folder (this computer, all vaults).

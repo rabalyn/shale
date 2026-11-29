@@ -1554,13 +1554,19 @@ TU Darmstadt (`matrix.tu-darmstadt.de`, login through `login.tu-darmstadt.de`): 
 - The real account's rooms, spaces (with their rooms), direct messages and timelines come from the Matrix server
   by sync, read-only: no message, reaction, read receipt or typing notice is sent (CHAT-100, CHAT-150).
 - **Notification settings** (CHAT-170 to CHAT-173): each room's setting from the account's push rules (all
-  messages, mentions and keywords only, muted) is read and kept current, never changed. The unread count of a
+  messages, mentions and keywords only, muted) is read and kept current, and changed from Shale (below). The unread count of a
   room, of a group (space, direct messages, other rooms) and of the account follows it: mentions-only counts
   the mentions, a muted room has no count and a crossed-out speaker, a mention is shown as `@1`. One decision,
   `chat::notify::should_notify`, says whether a new message notifies (mode, mention, own message, room open and
   focused); a new message of an open room that notifies is announced by the notification center (CHAT-176: the
   room and the sender, never the text; a click opens the room scrolled to the message; Settings →
   Notifications → Chat messages).
+- **Change a room's notification mode** (CHAT-530, CHAT-174, #800): the **⋯** menu of a room's header and the room
+  list's context menu have **Notifications** with *All messages*, *Mentions and keywords only* and *Mute*, the current
+  one ticked. A pick writes the account's push rule for that room (the one write of the chat so far:
+  `matrix/chat_send.rs`, reached only through `ChatCommand::SetNotifyMode`, CHAT-501) and the room says "Saving…"
+  until the settings subscription reports the mode; a failure says why and changes nothing. No keyword or global rule
+  is touched.
 - The **Chat** view is laid out like a chat app: the rooms of every account on the left (spaces with their
   rooms, then direct messages, then the other rooms, with unread counts; a resizable panel that scrolls), the
   chosen room on the right with its name, topic and "Encrypted", the connection ("Up to date", "Sync problem: …")
@@ -1611,6 +1617,16 @@ TU Darmstadt (`matrix.tu-darmstadt.de`, login through `login.tu-darmstadt.de`): 
   A right click on a room in the room list (the Chat tab and the sidebar pane) opens its archive menu (CHAT-461, #845): Archive this room automatically, Save attachments (On / Off / As the account: the room's own say overrules the setting of the account for that room), Search this room's history, Open the room's archive folder (when it has one) and Archive settings….
   **Search this room's history** in the ⋯ menu (Ctrl+F) searches the room's loaded messages and its saved notes (CHAT-435; `in:` and `room-id:` find one room's notes, CHAT-436), the loaded ones in memory only, and so do the sidebar search and the picker
   (a fourth source Chat: prefix `c:`, fields `from:` and `in:`; a click opens the room, #775); the notes are private for a published site.
+- **Sending (planned, #847, #800; specified in CHAT-501 to CHAT-532, not built yet)**: an input box under a room's timeline
+  with a Markdown preview that shows what other clients will show (the HTML subset of the Matrix spec; callouts, `[[links]]`,
+  embeds and math are not passed on as if they rendered), emoji (picker and `:shortcode:`), a formatting bar that inserts
+  Markdown, and vault files as attachments through `[[links]]` (only the linked file, a confirmation per attachment naming the
+  room, its encryption, the file and its size, and the personal-data check of #835). Guards: Enter or Ctrl+Enter to send, a few
+  seconds to undo, a warning in unencrypted rooms, read receipts and typing notices off unless you turn them on, Element X's behaviour for who gets the
+  keys of your messages (with its opt-in "exclude insecure devices"), and the chat archive stays read-only toward the server.
+  You can also edit and delete your own messages (a deletion is purged from the vault as in CHAT-443 to CHAT-450), reply,
+  reply in a thread and react. A room's notification mode
+  (all messages, mentions only, mute) can be changed from the room's menu.
 - Open tabs come back with the others after a restart (CHAT-111). Try it without an account:
   `shale --screenshot out.png --view chat` (also `chat-rooms`, `chat-thread`).
 
