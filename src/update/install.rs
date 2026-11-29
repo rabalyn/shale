@@ -272,18 +272,66 @@ fn list(dir: &Path) -> Result<Vec<(String, bool)>, String> {
     Ok(out)
 }
 
-/// Unpack the download of a Linux or Windows install and give its folder (the one with the program).
-fn unpack(kind: &InstallKind, staged: &Staged) -> Result<PathBuf, String> {
+/// The bytes of the staged download, which must be the ones that were verified when it was
+/// downloaded (possibly days ago): a file that changed since is refused (UPD-027).
+fn read_verified(staged: &Staged) -> Result<Vec<u8>, String> {
+    let bytes = crate::fsutil::read(&staged.archive).map_err(|e| io_err("could not read", &staged.archive, e))?;
+    if crate::pdf::tex::archive::sha256_hex(&bytes) != staged.sha256 {
+        return Err(format!("{} changed after it was checked, so it is not installed. Download the update again.", staged.archive.display()));
+    }
+    Ok(bytes)
+}
+
+/// Unpack the verified `bytes` of the download of a Linux or Windows install and give its folder (the one with the program).
+fn unpack(kind: &InstallKind, staged: &Staged, bytes: &[u8]) -> Result<PathBuf, String> {
     let dest = staged.dir.join("unpacked");
     remove_any(&dest)?;
     std::fs::create_dir_all(&dest).map_err(|e| io_err("could not make", &dest, e))?;
-    let bytes = crate::fsutil::read(&staged.archive).map_err(|e| io_err("could not read", &staged.archive, e))?;
-    archive::extract_with(&bytes, &dest, LIMITS)?;
+    archive::extract_with(bytes, &dest, LIMITS)?;
     let root = archive::single_root(&dest);
     if !root.join(program_name(kind)).is_file() {
         return Err(format!("the download has no {}, so it is not installed", program_name(kind)));
     }
     Ok(root)
+}
+
+/// The file in an install folder that lists the files and folders Shale put there (UPD-028): an
+/// update replaces only those (and files that are not there yet), never a folder or file of
+/// someone else next to the program.
+pub const MARKER: &str = ".shale-install";
+
+/// The names in the marker of `dir` (`None`: there is none). Names that are not plain file names are dropped.
+fn read_marker(dir: &Path) -> Option<Vec<String>> {
+    let text = crate::fsutil::read_to_string(dir.join(MARKER)).ok()?;
+    Some(text.lines().map(str::trim).filter(|l| super::check::safe_name(l)).map(str::to_string).collect())
+}
+
+/// The folder of an install of which the update replaces more than the program, if `kind` is one.
+fn whole_folder(kind: &InstallKind) -> Option<&Path> {
+    match kind {
+        InstallKind::Windows { dir } | InstallKind::LinuxPortable { dir, whole: true } => Some(dir),
+        _ => None,
+    }
+}
+
+/// The `entries` of an unpacked download that an update of `kind` may put in place: the program,
+/// what the marker names and what is not there yet. A Linux folder with `install.sh` and no
+/// marker (the unpacked download itself) takes all of them.
+fn own_entries(kind: &InstallKind, entries: &[(String, bool)]) -> Vec<(String, bool)> {
+    let Some(dir) = whole_folder(kind) else { return entries.to_vec() };
+    let marker = read_marker(dir);
+    let legacy = marker.is_none() && matches!(kind, InstallKind::LinuxPortable { .. });
+    entries.iter().filter(|(n, _)| n != MARKER && (n == program_name(kind) || legacy || marker.as_ref().is_some_and(|m| m.contains(n)) || std::fs::symlink_metadata(dir.join(n)).is_err())).cloned().collect()
+}
+
+/// Write the marker after an update: the names of the old marker and the ones just put in place.
+fn write_marker(kind: &InstallKind, installed: &[(String, bool)]) {
+    let Some(dir) = whole_folder(kind) else { return };
+    let mut names: Vec<String> = read_marker(dir).unwrap_or_default();
+    names.extend(installed.iter().map(|(n, _)| n.clone()));
+    names.sort();
+    names.dedup();
+    let _ = std::fs::write(dir.join(MARKER), names.join("\n") + "\n");
 }
 
 // The dataflow spans of an install (DEV-032): one flow for each kind the tests run on Linux. The
@@ -317,15 +365,25 @@ fn run_span(kind: &InstallKind) -> tracing::Span {
 pub fn apply(kind: &InstallKind, staged: &Staged, cancel: &AtomicBool) -> Result<Installed, String> {
     let relaunch = relaunch_for(kind).ok_or("this install is never replaced by Shale")?;
     let _flow = flow_span(kind).entered();
+    let bytes = read_verified(staged)?;
+    let mut own = vec![];
     let plan = if let InstallKind::MacApp { .. } = kind {
+        // `hdiutil` opens a file by its name: it gets a fresh copy of the verified bytes, made in the private folder
+        let image = staged.dir.join("verified.dmg");
+        remove_any(&image)?;
+        crate::fsutil::create_new(&image, &bytes).map_err(|e| io_err("could not write", &image, e))?;
+        drop(bytes);
         let mount = staged.dir.join("mount");
         std::fs::create_dir_all(&mount).map_err(|e| io_err("could not make", &mount, e))?;
-        plan(kind, &staged.archive, &[], &mount)?
+        plan(kind, &image, &[], &mount)?
     } else {
-        let root = unpack_span(kind).in_scope(|| unpack(kind, staged))?;
-        plan(kind, &root, &list(&root)?, &staged.dir)?
+        let root = unpack_span(kind).in_scope(|| unpack(kind, staged, &bytes))?;
+        drop(bytes);
+        own = own_entries(kind, &list(&root)?);
+        plan(kind, &root, &own, &staged.dir)?
     };
     run_span(kind).in_scope(|| execute(&plan, cancel))?;
+    write_marker(kind, &own);
     let _ = std::fs::remove_dir_all(&staged.dir);
     Ok(Installed { version: staged.version.clone(), relaunch })
 }
