@@ -45,7 +45,7 @@ only hid the console window on Windows), so nothing said which program was confi
      `socketcall` would bypass the number check) and one with the x32 bit fails with `EPERM`, and any other
      architecture gets no filter (logged). A name is not a socket: `getaddrinfo` still resolves through `/etc/hosts`
      and a UDP query to a resolver. `Policy::unix_sockets` (default `false`) opts a program out of the filter, only
-     for one that talks to a daemon of the person (gpg with gpg-agent, git with its askpass socket and ssh-agent), each
+     for one that talks to a daemon of the person (gpg with gpg-agent, git with its askpass socket and ssh-agent) and for every policy with a network, because glibc may resolve names over a unix socket (nss-resolve, nscd; curl falls back to UDP only where it can read the resolver's files), each
      with a comment naming the reason.
    - **macOS**: `sandbox-exec -p <profile>` with an SBPL profile made from the policy, with `network-outbound` rules
      for the ports. The profile denies by default, which includes unix sockets (they are `network*` to it), so
