@@ -66,6 +66,11 @@ struct Fmt {
     hidden: bool,
     /// > 0: this text is an image link shown as a picture; the row is this many points tall
     image_h: u16,
+    /// the link text of a picture that stands inside its line (EDIT-191), when not 0: hidden, with
+    /// room this wide for the picture, in quarter points
+    pic_room: u16,
+    /// the first character of that link text: it has no room, the piece after it has
+    pic_head: bool,
     /// the text of a line that a fold hides: rows of no height (EDIT-071)
     folded: bool,
     /// the background of `<mark style="background: …">` text (EDIT-028)
@@ -731,6 +736,9 @@ pub const FOOTNOTE_TEXT: f32 = 0.9;
 /// Something shown in place of an embed link in the editor.
 enum Art {
     Tex(egui::TextureHandle),
+    /// a picture with a small size in its link that stands inside its line, drawn in the room its hidden link text keeps, with no
+    /// handles and no caption (EDIT-191); no picture yet: a faint tile where it will be (MEDIA-029)
+    Inline(Option<egui::TextureHandle>),
     /// a drawing and its path (its pictures are found from there)
     Scene(Arc<crate::drawing::Scene>, std::path::PathBuf),
     /// first page of a PDF, and its page count
@@ -2321,7 +2329,19 @@ impl NoteEditor {
                         images.push((l.range.clone(), size.y + 6.0 + caption_h, Art::Download(abs.clone()), size));
                         continue;
                     }
+                    // a small size in the link, with text around the embed: an icon of the line (EDIT-191)
+                    let line = base_size * 1.5;
+                    let in_line = slide_of.is_none() && dragged.is_none() && crate::reader::embed_is_in_a_line(text, &l.range);
+                    let icon = |natural: Vec2| in_line.then(|| crate::embed_size::inline_size(natural, asked, asked_h, line)).flatten();
                     match crate::media::picture(ui.ctx(), &abs) {
+                        crate::media::look::Pic::Ready(tex) if icon(tex.size_vec2()).is_some() => {
+                            let size = icon(tex.size_vec2()).unwrap_or_default();
+                            images.push((l.range.clone(), format::inline_mark(size.x, crate::embed_size::inline_row_extra(size, line)), Art::Inline(Some(tex)), size));
+                        }
+                        crate::media::look::Pic::Loading(Some(natural)) if icon(natural).is_some() => {
+                            let size = icon(natural).unwrap_or_default();
+                            images.push((l.range.clone(), format::inline_mark(size.x, crate::embed_size::inline_row_extra(size, line)), Art::Inline(None), size));
+                        }
                         crate::media::look::Pic::Ready(tex) => {
                             let size = crate::embed_size::picture_asked(tex.size_vec2(), asked, asked_h, max_w);
                             images.push((l.range.clone(), size.y + 6.0 + caption_h, Art::Tex(tex), size));
@@ -2599,6 +2619,24 @@ impl NoteEditor {
                         if did.fullscreen {
                             self.embeds.full = Some(crate::media::embed::Full::Image(tex.clone()));
                         }
+                    }
+                    Art::Inline(tex) => {
+                        // in the room of the hidden link text, its bottom a little below the baseline like a letter (EDIT-191)
+                        let at = markdown::byte_to_char(&now_text, r.start.min(now_text.len()));
+                        let Some((x, baseline)) = crate::math::paint::place_in_row(&output.galley, at, |height| height * 0.75) else { continue };
+                        // the hidden link text is a little wider than the picture's room: the picture is centred in the link's place
+                        let end = output.galley.pos_from_cursor(CCursor::new(markdown::byte_to_char(&now_text, r.end.min(now_text.len())))).min.x;
+                        let x = x + ((end - x - size.x) / 2.0).max(0.0);
+                        let rect = crate::embed_size::inline_rect(output.galley_pos + Vec2::new(x, baseline), base_size * 1.5, *size);
+                        match tex {
+                            Some(tex) => {
+                                painter.image(tex.id(), rect, uv, Color32::WHITE);
+                            }
+                            None => {
+                                painter.rect_filled(rect, egui::CornerRadius::same(2), theme::palette().bg_hover);
+                            }
+                        }
+                        continue;
                     }
                     Art::Scene(scene, at) => {
                         let bg = if self.dark_canvas { Color32::from_rgb(18, 18, 18) } else { Color32::WHITE };
@@ -4297,6 +4335,123 @@ mod tests {
         let mut ed2 = NoteEditor::new(egui::Id::unique("t10"));
         h.frame(&mut ed2, &mut text, &v, rel, vec![]);
         assert!(ed2.last_layout.as_ref().unwrap().0.size().y < 100.0);
+    }
+
+    /// The editor on `text` (the markdown preview) with `icon.png` (64 x 64) and `pic.png` (200 x 120)
+    /// in its vault, run until the pictures are there: the editor, the height of its layout and the
+    /// rectangles of the pictures that were painted in the last frame.
+    fn edit_191_run(text: &str, tag: &str) -> (NoteEditor, f32, Vec<Rect>) {
+        let (v, d) = vault_for_tests(tag);
+        image::RgbaImage::from_pixel(64, 64, image::Rgba([30, 30, 200, 255])).save(d.join("icon.png")).unwrap();
+        image::RgbaImage::from_pixel(200, 120, image::Rgba([200, 30, 30, 255])).save(d.join("pic.png")).unwrap();
+        let mut v = v;
+        v.rescan();
+        let rel = Path::new("Start here.md");
+        let mut text = text.to_string();
+        let mut ed = NoteEditor::new(egui::Id::unique(tag));
+        ed.inline_images = true;
+        ed.live_preview = true;
+        let ctx = egui::Context::default();
+        let looks = crate::media::look::Looks::of(&ctx);
+        let (mut time, mut idle, mut pictures) = (0.0, 0, Vec::new());
+        for _ in 0..500 {
+            time += 0.05;
+            let raw = RawInput { screen_rect: Some(Rect::from_min_size(Pos2::ZERO, Vec2::new(900.0, 700.0))), time: Some(time), ..Default::default() };
+            let mut out = ctx.run_ui(raw, |ui| {
+                crate::overlay::begin_frame(ui.ctx());
+                egui::CentralPanel::default().show(ui, |ui| {
+                    ed.show(ui, &mut text, &v, Note { rel, undo: &mut crate::undo::Histories::default() }, &EditorFonts::uniform(15.0), false);
+                });
+            });
+            out.textures_delta.clear();
+            fn walk(s: &Shape, out: &mut Vec<Rect>) {
+                match s {
+                    Shape::Mesh(m) if m.texture_id != egui::TextureId::default() => out.push(m.calc_bounds()),
+                    Shape::Vec(v) => v.iter().for_each(|s| walk(s, out)),
+                    _ => {}
+                }
+            }
+            pictures.clear();
+            out.shapes.iter().for_each(|c| walk(&c.shape, &mut pictures));
+            idle = if looks.busy() { 0 } else { idle + 1 };
+            if idle >= 4 {
+                break;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(5));
+        }
+        let height = ed.last_layout.as_ref().unwrap().0.size().y;
+        (ed, height, pictures)
+    }
+
+    // spec: EDIT-191
+    #[test]
+    fn edit_191_a_small_picture_in_a_line_is_drawn_in_it_and_the_row_stays_as_high_as_the_text() {
+        // 15 points of text: the line is 22.5 high
+        let (_, plain, _) = edit_191_run("an icon here and more", "edit191-plain");
+        for link in ["![[icon.png|18]]", "![[icon.png|Spell|18]]", "![[icon.png|18x18]]"] {
+            let (ed, height, pictures) = edit_191_run(&format!("an icon {link} here and more"), "edit191-small");
+            assert_eq!(pictures.len(), 1, "{link}: {pictures:?}");
+            let pic = pictures[0];
+            assert!((pic.width() - 18.0).abs() < 0.6 && (pic.height() - 18.0).abs() < 0.6, "{link}: the size of the link: {:?}", pic.size());
+            assert_eq!(height, plain, "{link}: the row is as high as a row of text");
+            let (galley, pos) = ed.last_layout.clone().unwrap();
+            assert_eq!(galley.rows.len(), 1, "{link}: one row");
+            assert!(crate::task_box::gaps(&galley.job).is_empty(), "{link}: its room is no task box or bullet");
+            // in the room of the link text, the words go on after it, on the same row
+            let x = |i: usize| pos.x + galley.pos_from_cursor(egui::text::CCursor::new(i)).min.x;
+            let end = "an icon ".len() + link.len();
+            assert!((pic.min.x - x("an icon ".len())).abs() < 5.0, "{link}: starts at the link: {} {}", pic.min.x, x(8));
+            assert!(x(end) >= pic.max.x - 1.0 && x(end) - pic.max.x < 5.0, "{link}: the text goes on right after it: {} {}", pic.max.x, x(end));
+            // it sits on the line of the text, not above or below the row
+            let row = Rect::from_min_size(pos, galley.size());
+            assert!(pic.min.y >= row.min.y - 2.0 && pic.max.y <= row.max.y + 6.0, "{link}: in the row {row:?}: {pic:?}");
+        }
+        // two icons in one line, a picture of the size 0 does not exist
+        let (_, height, pictures) = edit_191_run("a ![[icon.png|18]] b ![[icon.png|18]] c", "edit191-two");
+        assert_eq!((pictures.len(), height), (2, plain));
+        assert!((pictures[0].center().y - pictures[1].center().y).abs() < 0.5 && pictures[0].max.x < pictures[1].min.x);
+    }
+
+    // spec: EDIT-191
+    #[test]
+    fn edit_191_an_icon_up_to_one_and_a_half_lines_makes_its_row_as_tall_as_itself_and_no_more() {
+        // 15 points of text: the line is 22.5, the limit 33.75; the text after the icon is on a line of its own
+        let (_, plain, _) = edit_191_run("an icon here\nnext", "edit191-plain3");
+        let (_, level, pictures) = edit_191_run("an icon ![[icon.png|18]] here\nnext", "edit191-18");
+        assert_eq!((pictures.len(), level), (1, plain), "18 points: the rows are as before");
+        let (ed, tall, pictures) = edit_191_run("an icon ![[icon.png|32]] here\nnext", "edit191-32");
+        assert_eq!(pictures.len(), 1, "32 points is small: {pictures:?}");
+        let pic = pictures[0];
+        assert!((pic.height() - 32.0).abs() < 0.6);
+        assert!(tall > plain + 8.0 && tall < plain + 11.0, "the row grew by what the icon is taller than the line (9.5): {plain} {tall}");
+        let (galley, pos) = ed.last_layout.clone().unwrap();
+        assert_eq!(galley.rows.len(), 2, "one row for the icon's line and one for the next");
+        let first = galley.rows[0].rect().translate(pos.to_vec2());
+        let second = pos.y + galley.rows[1].pos.y;
+        assert!(pic.min.y >= first.min.y - 1.0 && pic.max.y <= first.max.y + 3.0, "the icon is in its row {first:?}: {pic:?}");
+        assert!(pic.max.y <= second + 3.0, "it does not run into the next line: {} {second}", pic.max.y);
+        // 33 points is small, 34 is more than 1.5 lines (33.75): a block with a row of its own
+        let (_, _, p33) = edit_191_run("an icon ![[icon.png|33]] here", "edit191-33");
+        assert_eq!(p33.len(), 1);
+        let (_, h34, _) = edit_191_run("an icon ![[icon.png|34]] here", "edit191-34");
+        assert!(h34 > 50.0, "a block row of its own: {h34}");
+    }
+
+    // spec: EDIT-191
+    #[test]
+    fn edit_191_a_big_size_or_a_picture_alone_on_its_line_is_a_block_in_the_editor() {
+        let (_, plain, _) = edit_191_run("an icon here and more", "edit191-plain2");
+        // 100 wide and 60 high is more than a line: the row has the room of the picture as before
+        let (_, height, pictures) = edit_191_run("an icon ![[pic.png|100]] here", "edit191-big");
+        assert_eq!(pictures.len(), 1);
+        assert!(height > plain + 50.0 && (pictures[0].width() - 100.0).abs() < 0.6, "{height} {:?}", pictures[0].size());
+        // no size at all
+        let (_, height, _) = edit_191_run("an icon ![[icon.png]] here", "edit191-none");
+        assert!(height > plain + 40.0, "{height}");
+        // alone on its line a small size is a block of that size, with the row of the picture
+        let (_, height, pictures) = edit_191_run("an icon\n![[icon.png|18]]\nhere", "edit191-alone");
+        assert!(pictures.len() == 1 && (pictures[0].width() - 18.0).abs() < 0.6, "{pictures:?}");
+        assert!(height > plain + 18.0, "a row of its own: {height}");
     }
 
     // spec: EDIT-017
