@@ -107,6 +107,12 @@ impl Finding {
     }
 }
 
+/// A hash of a text, as hex: a finding is known by this and never by the value, so that nothing that is
+/// remembered about a finding (the decisions, SITE-093) holds an address, an IBAN or a number.
+pub(crate) fn digest(text: &str) -> String {
+    crate::mail::oauth::sha256(text.as_bytes()).iter().map(|b| format!("{b:02x}")).collect()
+}
+
 /// Keys of a note's front matter that hold contact details.
 const CONTACT_KEYS: [&str; 12] = ["email", "e-mail", "mail", "phone", "tel", "telephone", "mobile", "address", "birthday", "iban", "street", "city"];
 
@@ -187,7 +193,7 @@ pub fn scan_files(files: &[ScanFile], private_folders: &[String]) -> Vec<Finding
             let mut hits = detect::line(l);
             hits.extend(detect::address_de(l, lines.get(i + 1).copied().unwrap_or("")));
             for h in hits {
-                add(f, h.kind, i + 1, shorten(l, &h.text), format!("{}:{}", h.kind.key(), h.normal));
+                add(f, h.kind, i + 1, shorten(l, &h.text), format!("{}:{}", h.kind.key(), digest(&h.normal)));
             }
         }
     }

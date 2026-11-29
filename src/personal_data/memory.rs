@@ -24,6 +24,8 @@ struct Entry {
 #[serde(default)]
 pub struct Memory {
     version: u32,
+    /// random, per file: the decisions are kept as a hash of this and the finding, so that a guessed value cannot be tested against them
+    salt: String,
     entries: Vec<Entry>,
 }
 
@@ -49,17 +51,28 @@ impl Memory {
 
     /// Whether `finding` was allowed for `scope` and its file is still the one that was checked.
     pub fn allowed(&self, scope: &str, finding: &Finding) -> bool {
-        self.entries.iter().any(|e| e.scope == scope && e.path == finding.path && e.finding == finding.id && e.stamp == finding.stamp)
+        let key = self.key(finding);
+        self.entries.iter().any(|e| e.scope == scope && e.path == finding.path && e.finding == key && e.stamp == finding.stamp)
+    }
+
+    /// What is kept of a finding: a hash with the salt of this file, never its value.
+    fn key(&self, f: &Finding) -> String {
+        super::digest(&format!("{}\u{1f}{}", self.salt, f.id))
     }
 
     /// Allow these findings; an earlier decision about a file that has changed is dropped.
     pub fn allow(&mut self, scope: &str, findings: &[Finding]) {
+        if self.salt.is_empty() {
+            let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_nanos());
+            self.salt = super::digest(&format!("{now}{:p}", &self.entries));
+        }
         for f in findings {
             self.entries.retain(|e| !(e.scope == scope && e.path == f.path && e.stamp != f.stamp));
         }
         for f in findings {
             if !self.allowed(scope, f) {
-                self.entries.push(Entry { scope: scope.into(), path: f.path.clone(), finding: f.id.clone(), stamp: f.stamp });
+                let finding = self.key(f);
+                self.entries.push(Entry { scope: scope.into(), path: f.path.clone(), finding, stamp: f.stamp });
             }
         }
         self.version = 1;

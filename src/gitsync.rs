@@ -385,7 +385,7 @@ pub fn sync(git: &Git, vault: &Path, opts: &Options, tree: &TreeLock) -> Result<
     // 1. commit everything (SYNC-006)
     let commit_local = tracing::info_span!("flow.git_sync.commit_local", peer = "git").entered();
     let held = opts.holding.as_ref().map(|h| holding::held(vault, h)).unwrap_or_default();
-    let mut add: Vec<OsString> = ["add", "-A", "--", ".", ":(exclude,glob)**/.shale-tmp-*", ":(exclude).shale/undo"].iter().map(OsString::from).collect();
+    let mut add: Vec<OsString> = ["add", "-A", "--", ".", ":(exclude,glob)**/.shale-tmp-*", ":(exclude).shale/undo", ":(exclude).shale/personal-data.json"].iter().map(OsString::from).collect();
     add.extend(held.iter().map(|p| literal_exclude(p)));
     let add: Vec<&OsStr> = add.iter().map(OsString::as_os_str).collect();
     git.ok(vault, &add)?;
@@ -788,6 +788,8 @@ pub fn hide_lfs(git: &mut Git) {
 // the fake programs are shell scripts: these run on Unix
 #[cfg(test)]
 mod credentials_tests;
+#[cfg(test)]
+mod decisions_tests;
 #[cfg(test)]
 mod detect_tests;
 #[cfg(test)]
