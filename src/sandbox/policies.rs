@@ -64,19 +64,51 @@ pub fn install_dirs(program: &Path) -> Vec<PathBuf> {
 }
 
 /// Folders that the stand-in programs of tests write their records in (a test's stand-in for pandoc notes its
-/// arguments in a file of the test's folder, which no real program is allowed to write); every policy gets them.
+/// arguments in a file of the test's folder, which no real program is allowed to write); every policy built while
+/// the entry is there gets them. An entry is removed when its [`TestWrite`] guard is dropped.
 #[cfg(all(test, unix))]
-static TEST_WRITE: std::sync::Mutex<Vec<PathBuf>> = std::sync::Mutex::new(Vec::new());
+static TEST_WRITE: std::sync::Mutex<Vec<(u64, PathBuf)>> = std::sync::Mutex::new(Vec::new());
 
-/// Let the programs of a test's policies write in `dir` too (for the records of a stand-in program).
 #[cfg(all(test, unix))]
-pub fn allow_writes_in_tests(dir: &Path) {
-    TEST_WRITE.lock().unwrap_or_else(|e| e.into_inner()).push(dir.to_path_buf());
+static TEST_WRITE_ID: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+
+/// The permission of [`allow_writes_in_tests`]; dropping it takes back exactly that folder.
+#[cfg(all(test, unix))]
+#[must_use = "the folder is allowed only while the guard lives"]
+pub struct TestWrite(u64);
+
+#[cfg(all(test, unix))]
+impl Drop for TestWrite {
+    fn drop(&mut self) {
+        TEST_WRITE.lock().unwrap_or_else(|e| e.into_inner()).retain(|(id, _)| *id != self.0);
+    }
+}
+
+#[cfg(all(test, unix))]
+std::thread_local! {
+    static HELD: std::cell::RefCell<Vec<TestWrite>> = const { std::cell::RefCell::new(Vec::new()) };
+}
+
+/// Let the programs of the policies built from now on write in `dir` too (for the records of a stand-in program),
+/// until the guard is dropped.
+#[cfg(all(test, unix))]
+pub fn allow_writes_in_tests(dir: &Path) -> TestWrite {
+    let id = TEST_WRITE_ID.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+    TEST_WRITE.lock().unwrap_or_else(|e| e.into_inner()).push((id, dir.to_path_buf()));
+    TestWrite(id)
+}
+
+/// [`allow_writes_in_tests`] for as long as the calling thread lives, which is one test: the helper that makes a
+/// stand-in program cannot hand the guard to the test, and the permission ends with the test's thread.
+#[cfg(all(test, unix))]
+pub fn allow_writes_for_this_test(dir: &Path) {
+    let guard = allow_writes_in_tests(dir);
+    HELD.with(|h| h.borrow_mut().push(guard));
 }
 
 #[cfg(all(test, unix))]
 fn test_writes() -> Vec<PathBuf> {
-    TEST_WRITE.lock().unwrap_or_else(|e| e.into_inner()).clone()
+    TEST_WRITE.lock().unwrap_or_else(|e| e.into_inner()).iter().map(|(_, d)| d.clone()).collect()
 }
 
 #[cfg(not(all(test, unix)))]

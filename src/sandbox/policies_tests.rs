@@ -105,6 +105,19 @@ fn sec_060_a_private_home_is_the_home_and_the_temporary_folder_of_the_command() 
     }
 }
 
+// spec: SEC-060
+#[cfg(unix)]
+#[test]
+fn sec_060_a_folder_allowed_for_a_stand_in_is_gone_from_the_policies_built_after_the_guard_is_dropped() {
+    let dir = test_dir::TestDir::new("policy-guard");
+    let folder = dir.join("records");
+    let guard = allow_writes_in_tests(&folder);
+    assert!(pandoc_query(Path::new("/usr/bin/pandoc")).write.contains(&folder), "while the guard lives");
+    drop(guard);
+    assert!(!pandoc_query(Path::new("/usr/bin/pandoc")).write.contains(&folder), "after it, no policy has the folder");
+    assert!(!media(Path::new("/usr/bin/ffmpeg"), &dir.join("a.mp4")).write.contains(&folder));
+}
+
 #[cfg(target_os = "linux")]
 mod real {
     use super::*;

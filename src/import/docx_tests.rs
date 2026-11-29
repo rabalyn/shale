@@ -281,7 +281,7 @@ mod fake {
 
     pub fn script(dir: &Path, name: &str, body: &str) -> PathBuf {
         // the stand-in notes things in the test's folder, where a confined program may not write
-        crate::sandbox::policies::allow_writes_in_tests(dir);
+        crate::sandbox::policies::allow_writes_for_this_test(dir);
         let p = dir.join(name);
         crate::test_exec::write_script(&p, &format!("#!/bin/sh\n{body}\n"));
         p

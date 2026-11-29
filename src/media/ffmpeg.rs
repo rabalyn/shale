@@ -302,13 +302,13 @@ impl Tools {
     pub fn frames(&self, file: &Path, start: f64, info: &Info) -> Result<Proc, String> {
         check_input(file)?;
         let (w, h) = info.picture_size();
-        Proc::spawn(Self::command(&self.ffmpeg, file, &video_args(file, start, w, h, info.play_fps())))
+        Proc::spawn(Self::command(&self.ffmpeg, file, &video_args(file, start, w, h, info.play_fps())), &self.ffmpeg)
     }
 
     /// Start ffmpeg on the sound from `start` seconds, in the output's rate and channel count.
     pub fn sound(&self, file: &Path, start: f64, rate: u32, channels: usize) -> Result<Proc, String> {
         check_input(file)?;
-        Proc::spawn(Self::command(&self.ffmpeg, file, &audio_args(file, start, rate, channels)))
+        Proc::spawn(Self::command(&self.ffmpeg, file, &audio_args(file, start, rate, channels)), &self.ffmpeg)
     }
 }
 
@@ -328,8 +328,9 @@ pub struct Proc {
 }
 
 impl Proc {
-    fn spawn(mut cmd: Command) -> Result<Proc, String> {
-        let program = cmd.get_program().to_string_lossy().into_owned();
+    /// `program` is the program's name for the message: the command's own may be the sandbox's wrapper.
+    fn spawn(mut cmd: Command, program: &Path) -> Result<Proc, String> {
+        let program = program.display();
         let mut child = crate::program::spawn(&mut cmd).map_err(|e| format!("{program} could not be started: {e}"))?;
         let stdout = child.stdout.take().ok_or("ffmpeg has no output")?;
         let tail = Arc::new(Mutex::new(String::new()));
@@ -565,7 +566,7 @@ mod tests {
         // a program that would run for a minute
         let mut c = Command::new("sleep");
         c.arg("60").stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::piped());
-        let p = Proc::spawn(c).unwrap();
+        let p = Proc::spawn(c, Path::new("sleep")).unwrap();
         let pid = p.pid();
         let proc_dir = PathBuf::from(format!("/proc/{pid}"));
         if proc_dir.exists() {
