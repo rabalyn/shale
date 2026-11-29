@@ -16,7 +16,7 @@ fn clip_035_the_allowed_elements_become_markdown() {
                 <blockquote><p>quoted</p></blockquote><pre><code>let a = `1`;\nlet b;\n</code></pre><hr>\
                 <table><thead><tr><th>A</th><th>B</th></tr></thead><tbody><tr><td>1</td><td>2</td></tr><tr><td>3</td></tr></tbody></table>";
     let expected = "# Title\n\n\
-        a **b** *c* ~~d~~\\\ne `x` [link](https://e.org/p)\n\n\
+        a **b** *c* ~~d~~  \ne `x` [link](https://e.org/p)\n\n\
         - one\n- two\n  - deep\n\n\
         1. first\n2. second\n\n\
         > quoted\n\n\
@@ -50,7 +50,7 @@ fn clip_034_a_hostile_spool_file_keeps_only_the_allowlist() {
 fn clip_034_broken_and_deeply_nested_html_does_not_stop_the_conversion() {
     let nested = "<blockquote>".repeat(5_000) + "deep" + "</blockquote>".repeat(5_000).as_str();
     assert!(md(&nested).contains("deep"));
-    assert_eq!(md("<p>a<p>b <b>c</b> </nope> < 3 <"), "a\n\nb c \\< 3 \\<");
+    assert_eq!(md("<p>a<p>b <b>c</b> </nope> < 3 <"), "a\n\nb c < 3 \\<");
     assert_eq!(md("<ul><li>a<li>b</ul>"), "- a\n- b");
 }
 
@@ -67,14 +67,15 @@ fn clip_038_page_text_cannot_add_markdown_or_wiki_link_syntax() {
     let out = md("<p>---</p><p>![[x]] [[y]] <b>no</b> # not a heading</p><p>- not a list\n1. nor this\n=== </p><p>`tick` $m$ |bar| <u>x</u> &lt;b&gt;</p>");
     assert!(!out.contains("[["), "{out}");
     assert!(!out.contains("!["), "{out}");
-    assert!(!out.contains("<b>") && !out.contains("<u>"), "{out}");
+    // no tag is made: every `<` of the text has its backslash
+    assert!(!out.replace("\\<", "").contains('<'), "{out}");
     for line in out.lines() {
         let t = line.trim_start();
         assert!(!t.starts_with("---") && !t.starts_with("- ") && !t.starts_with("1.") && !t.starts_with('#') && !t.starts_with("==="), "{line}");
     }
     assert!(out.contains("\\-\\-\\-") || out.starts_with("\\---"), "{out}");
     // a heading's text is escaped too
-    assert_eq!(md("<h2>[[a]] | b</h2>"), "## \\[\\[a\\]\\] \\| b");
+    assert_eq!(md("<h2>[[a]] | b</h2>"), "## \\[\\[a\\]\\] | b");
 }
 
 // spec: CLIP-047
@@ -166,4 +167,152 @@ fn clip_049_a_video_becomes_its_poster_a_titled_link_and_the_duration_and_nothin
     assert_eq!(md("<video></video>"), "video");
     // the page's own words cannot add syntax
     assert_eq!(md("<video title=\"a [[b]] *c*\"></video>"), md("<p>a [[b]] *c*</p>"));
+}
+
+/// What the reader shows of Markdown that holds no syntax: a backslash before punctuation is not shown, a hard
+/// break (two spaces at the end of a line) is a line end.
+fn read_back(md: &str) -> String {
+    let b: Vec<char> = md.replace("  \n", "\n").chars().collect();
+    let mut out = String::new();
+    let mut i = 0;
+    while i < b.len() {
+        if b[i] == '\\' && b.get(i + 1).is_some_and(char::is_ascii_punctuation) {
+            i += 1;
+        }
+        out.push(b[i]);
+        i += 1;
+    }
+    out
+}
+
+/// Whether the app's own readers find syntax in `md`: a link or embed, a tag, a block id, math, a comment, a
+/// heading, a task.
+fn finds_syntax(md: &str) -> Option<&'static str> {
+    use crate::markdown;
+    if !markdown::find_links(md).is_empty() {
+        return Some("a link");
+    }
+    if !markdown::find_tags(md).is_empty() {
+        return Some("a tag");
+    }
+    if !markdown::blocks::find(md).is_empty() {
+        return Some("a block id");
+    }
+    if !markdown::find_math(md).is_empty() {
+        return Some("math");
+    }
+    if !markdown::find_headings(md).is_empty() {
+        return Some("a heading");
+    }
+    if !markdown::find_tasks(md).is_empty() {
+        return Some("a task");
+    }
+    if !markdown::comments::find(md).is_empty() {
+        return Some("a comment");
+    }
+    None
+}
+
+// spec: CLIP-038
+#[test]
+fn clip_038_percent_exclamation_and_digit_dot_in_the_middle_of_a_line_are_text() {
+    // the text of the icy-veins page of #857
+    let html = "<p>Haste is worth 8% and 0.017% per point, up to 200%.</p><p>NEW! Patch 11.2.5. WoW: Forever! Really? Yes: (a) {b} 3 > 2, 5 < 7, a.b, x=y, ~5 min, $5, up^2, #1 and C#.</p>";
+    assert_eq!(md(html), "Haste is worth 8% and 0.017% per point, up to 200%.\n\nNEW! Patch 11.2.5. WoW: Forever! Really? Yes: (a) {b} 3 > 2, 5 < 7, a.b, x=y, ~5 min, $5, up^2, #1 and C#.");
+    // not even at the start of a line when no marker follows
+    assert_eq!(md("<p>1.5 times, 2025 was good, -5 degrees, +3, ~2, $9, 100%</p>"), "1.5 times, 2025 was good, -5 degrees, +3, ~2, $9, 100%");
+}
+
+// spec: CLIP-038
+#[test]
+fn clip_038_a_br_is_one_hard_break_and_never_a_backslash_or_a_blank_line() {
+    // the page shape of #857: a space before the break, two breaks in a row, a break at either end
+    let html = "<p><br>Blizzard. <br><br> \u{a9} 2026 <b>Blizzard</b><br>Other <i>x</i><br></p>";
+    let out = md(html);
+    assert_eq!(out, "Blizzard.  \n\u{a9} 2026 Blizzard  \nOther x");
+    assert!(!out.contains('\\') && !out.contains("\n\n"), "{out:?}");
+    // a break at the edge of emphasis stays outside the marks
+    assert_eq!(md("<p>a <em>b<br></em>c</p>"), "a *b*  \nc");
+    // in a heading and in a table cell it is a space, and a line that starts after a break is guarded
+    assert_eq!(md("<h2>a<br>b</h2>"), "## a b");
+    assert_eq!(md("<table><tr><td>a<br>b</td></tr></table>"), "| a b |\n| --- |");
+    assert_eq!(md("<p>a<br>- b<br>1. c</p>"), "a  \n\\- b  \n1\\. c");
+}
+
+// spec: CLIP-038
+#[test]
+fn clip_038_every_text_that_needs_an_escape_still_gets_it_and_reads_back_as_the_page_text() {
+    let cases = [
+        // markers at the start of a line
+        "- item",
+        "+ item",
+        "1. first",
+        "12) second",
+        "# heading",
+        "###### six",
+        "> quote",
+        "---",
+        "-----",
+        "===",
+        "| a | b |",
+        ":--- | ---",
+        // wiki links, embeds, links, footnotes
+        "[[note]]",
+        "![[pic.png]]",
+        "see [[a]] and ![[b]]",
+        "[text](https://e.org)",
+        "![alt](https://e.org/i.png)",
+        "[^1] and ^[inline]",
+        "[x]: https://e.org",
+        // emphasis, code, strike, highlight, comment, math, tags, block ids, html, entities
+        "*bold* and **more** and _under_ and __dunder__",
+        "`code` and ``more``",
+        "~~gone~~ ==marked== %%hidden%% $x^2$ and $$y$$",
+        "a #tag and #a/b here",
+        "text ^block-id",
+        "<b>bold</b> <!-- c --> </div> <https://e.org>",
+        "&amp; &#65; &lt;",
+        "back\\slash and \\* and \\",
+    ];
+    let html_of = |text: &str| text.replace('&', "&amp;").replace('<', "&lt;");
+    for text in cases {
+        let out = md(&format!("<p>{}</p>", html_of(text)));
+        assert_eq!(read_back(&out), text, "{out}");
+        assert_eq!(finds_syntax(&out), None, "{text}: {out}");
+        assert!(!out.contains("[["), "{text}: {out}");
+        // as the second line after a break
+        let second = md(&format!("<p>first<br>{}</p>", html_of(text)));
+        assert_eq!(read_back(&second), format!("first\n{text}"), "{second}");
+        assert_eq!(finds_syntax(&second), None, "{text}: {second}");
+    }
+    // a heading and a table cell
+    assert_eq!(md("<h2>[[a]] | b</h2>"), "## \\[\\[a\\]\\] | b");
+    assert_eq!(md("<table><tr><td>a | b</td><td><code>x|y</code></td></tr></table>"), "| a \\| b | `x\\|y` |\n| --- | --- |");
+    // a number before a dot at the start of a line only when a space follows
+    assert_eq!(md("<p>1. a</p>"), "1\\. a");
+    assert_eq!(md("<p>1.5</p>"), "1.5");
+    // a `!` before a link is an image, so it is escaped there only
+    assert_eq!(md("<p>NEW!<a href=\"https://e.org\">x</a></p>"), "NEW\\![x](https://e.org)");
+    assert_eq!(md("<p>NEW! <a href=\"https://e.org\">x</a></p>"), "NEW! [x](https://e.org)");
+}
+
+// spec: CLIP-047
+#[test]
+fn clip_047_a_card_with_an_unsaved_image_is_a_link_with_its_words() {
+    // the card of #857, with the sink of the importer for a picture that stays a link
+    let sink = &mut |src: &str, alt: &str, _: &str| format!("[{alt}]({src})");
+    let card = "<a href=\"https://e.org/guide\"><img src=\"https://e.org/s.jpg\" alt=\"Shaman Guide\"><span>Shaman Guide</span></a>";
+    let out = to_markdown(card, sink);
+    assert_eq!(out, "[Shaman Guide](https://e.org/guide)");
+    assert!(!out.contains("[["), "{out}");
+    // no words: the alt text, then `image`
+    assert_eq!(to_markdown("<a href=\"https://e.org/g\"><img src=\"https://e.org/s.jpg\" alt=\"Only alt\"></a>", sink), "[Only alt](https://e.org/g)");
+    assert_eq!(to_markdown("<a href=\"https://e.org/g\"><img src=\"https://e.org/s.jpg\"></a>", sink), "[image](https://e.org/g)");
+    // a link with a bad address keeps the words only
+    assert_eq!(to_markdown("<a href=\"javascript:x\"><img src=\"https://e.org/s.jpg\" alt=\"A\">Words</a>", sink), "Words");
+    // a saved picture inside a link keeps working
+    let saved = &mut |_: &str, alt: &str, _: &str| format!("![[z_media/p.png|{alt}]]");
+    assert_eq!(to_markdown(card, saved), "[![[z_media/p.png|Shaman Guide]]Shaman Guide](https://e.org/guide)");
+    // a picture outside a link is unchanged, and a `!` before it stays as it is
+    assert_eq!(to_markdown("<p>Wow!<img src=\"https://e.org/s.jpg\" alt=\"A\"></p>", sink), "Wow\\![A](https://e.org/s.jpg)");
 }
