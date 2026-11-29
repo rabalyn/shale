@@ -24,7 +24,7 @@
 //! - `view` (the tab), `item_ui` (one timeline item), `sidebar_pane`, `accounts_ui` (settings).
 //!
 //! Read-only toward every real server except for the commands that the person starts in the box and the menus
-//! ([`ChatCommand::Send`], `Cancel`, `Retry`, `Typing`, `MarkRead`, `ResolveIdentity`, `SetNotifyMode`), which only
+//! ([`ChatCommand::Send`], `Cancel`, `Retry`, `Edit`, `Delete`, `Typing`, `MarkRead`, `ResolveIdentity`, `SetNotifyMode`), which only
 //! `matrix/chat_send.rs` carries out (CHAT-501, #847).
 
 pub mod accounts_ui;
@@ -460,6 +460,13 @@ pub enum ChatCommand {
     Cancel { room: String, item: String },
     /// try a message that failed again (CHAT-510)
     Retry { room: String, item: String },
+    /// an edit of an own message of the box, whose hold is over (CHAT-533): `item` is the event id of the message; the
+    /// message is the text as typed after the rewrite of CHAT-505 and its HTML subset, like a new one. The real source
+    /// gives it to `Timeline::edit`, which sends the `m.replace`.
+    Edit { room: String, item: String, message: Outgoing },
+    /// delete an own sent message for everyone (CHAT-534), after the dialog that named the room; `reason` is the
+    /// redaction's. The purge of the archive follows the redaction that the sync brings, not this command (CHAT-438).
+    Delete { room: String, item: String, reason: Option<String> },
     /// tell the room that the person types, or no longer does (CHAT-518); only issued when the setting is on
     Typing { room: String, on: bool },
     /// tell the room that the person has read it (CHAT-517); only issued when the setting is on
@@ -581,6 +588,19 @@ pub enum ChatUpdate {
         message: Outgoing,
         why: String,
     },
+    /// an edit could not be handed to the SDK (CHAT-533): the text goes back to the box, in edit mode, with the reason
+    EditNotSent {
+        room: String,
+        item: String,
+        message: Outgoing,
+        why: String,
+    },
+    /// a deletion could not be made (CHAT-534): the message stays, and says why in words
+    DeleteFailed {
+        room: String,
+        item: String,
+        why: String,
+    },
     /// something went wrong that the person should hear about
     Error(String),
 }
@@ -620,6 +640,8 @@ impl std::fmt::Debug for ChatUpdate {
             ChatUpdate::Restarted => f.write_str("Restarted"),
             ChatUpdate::Queued { room } => f.debug_struct("Queued").field("room", room).finish(),
             ChatUpdate::NotSent { room, message, why } => f.debug_struct("NotSent").field("room", room).field("message", message).field("why", why).finish(),
+            ChatUpdate::EditNotSent { room, item, message, why } => f.debug_struct("EditNotSent").field("room", room).field("item", item).field("message", message).field("why", why).finish(),
+            ChatUpdate::DeleteFailed { room, item, why } => f.debug_struct("DeleteFailed").field("room", room).field("item", item).field("why", why).finish(),
             ChatUpdate::Error(e) => f.debug_tuple("Error").field(e).finish(),
         }
     }

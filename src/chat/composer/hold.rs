@@ -24,6 +24,8 @@ pub struct Held {
     pub message: Outgoing,
     /// what was typed (not what it was converted to): Undo puts this back in the box
     pub text: String,
+    /// the message this one edits (CHAT-533): it goes as an edit, and Undo puts the box back in edit mode
+    pub edit: Option<super::edit::EditOf>,
     /// the room was encrypted when the message was typed: it is not sent when the room is not any more (CHAT-514)
     pub encrypted: bool,
     /// the moment it is handed over, in seconds of the caller's clock
@@ -133,7 +135,7 @@ mod tests {
     use super::*;
 
     fn held(account: &str, room: &str, text: &str, due: f64) -> Held {
-        Held { chat: ChatRef { account: account.into(), room: room.into() }, message: Outgoing { body: text.into(), html: None }, text: text.into(), encrypted: true, due }
+        Held { chat: ChatRef { account: account.into(), room: room.into() }, message: Outgoing { body: text.into(), html: None }, text: text.into(), edit: None, encrypted: true, due }
     }
 
     // spec: CHAT-509

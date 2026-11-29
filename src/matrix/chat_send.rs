@@ -10,19 +10,21 @@
 //! The writers so far: a room's notification mode (CHAT-530, #800), a message (CHAT-510: `Timeline::send`, after the
 //! undo hold of CHAT-509, which is the window's), the retry and the cancel of a message that has not left
 //! (`SendHandle::unwedge`, `abort`), the typing notice (CHAT-518), the read receipt (CHAT-517) and the two decisions
-//! about someone whose identity changed (CHAT-516: `withdraw_verification`, `pin`). Each part adds its calls at the
+//! about someone whose identity changed (CHAT-516: `withdraw_verification`, `pin`), the edit of an own message
+//! (CHAT-533: `Timeline::edit`) and its deletion (CHAT-534: `Timeline::redact`). Each part adds its calls at the
 //! end of this file and names them in `ALLOWED_HERE` of its test. Two settings are applied here too, because they
 //! decide who learns what: the key recipient strategy of CHAT-516 and the receipt tracking of CHAT-517.
 
 use crate::chat::notify::NotifyMode;
 use crate::chat::{Encryption, IdentityAction, Outgoing, ReceiptMode};
 use matrix_sdk::notification_settings::RoomNotificationMode;
+use matrix_sdk::room::edit::EditedContent;
 use matrix_sdk::ruma::api::client::receipt::create_receipt::v3::ReceiptType;
-use matrix_sdk::ruma::events::room::message::RoomMessageEventContent;
-use matrix_sdk::ruma::{RoomId, UserId};
+use matrix_sdk::ruma::events::room::message::{RoomMessageEventContent, RoomMessageEventContentWithoutRelation};
+use matrix_sdk::ruma::{EventId, RoomId, UserId};
 use matrix_sdk::{Client, Room};
 use matrix_sdk_base::crypto::{CollectStrategy, DecryptionSettings, TrustRequirement};
-use matrix_sdk_ui::timeline::TimelineReadReceiptTracking;
+use matrix_sdk_ui::timeline::{TimelineEventItemId, TimelineReadReceiptTracking};
 use matrix_sdk_ui::Timeline;
 
 /// Who gets the keys of an encrypted message, and whom Shale reads (CHAT-516), as Element X sets them. The default
@@ -106,6 +108,34 @@ pub async fn resolve_identity(client: &Client, user: &str, action: IdentityActio
     }
 }
 
+/// The replacement of an own message (CHAT-533): the same `body` and `formatted_body` as a new message has (CHAT-503), as
+/// the SDK's content without a relation, which `Timeline::edit` turns into the `m.replace`.
+pub fn replacement(message: &Outgoing) -> EditedContent {
+    EditedContent::RoomMessage(match &message.html {
+        Some(html) => RoomMessageEventContentWithoutRelation::text_html(&message.body, html),
+        None => RoomMessageEventContentWithoutRelation::text_plain(&message.body),
+    })
+}
+
+/// The id the SDK's timeline knows an event of the server by.
+fn item_id(item: &str) -> Result<TimelineEventItemId, String> {
+    let event = <&EventId>::try_from(item).map_err(|_| "This is not the address of a message.".to_string())?;
+    Ok(TimelineEventItemId::EventId(event.to_owned()))
+}
+
+/// Edit an own message (CHAT-533): the SDK sends the `m.replace` through the room's send queue, and the timeline shows the
+/// new text at once. Called only after the hold (CHAT-509). The SDK refuses a message that is not editable (not the
+/// person's own, a state event, one that is gone); the error says why in words and holds no text.
+pub async fn edit(timeline: &Timeline, item: &str, message: &Outgoing) -> Result<(), String> {
+    timeline.edit(&item_id(item)?, replacement(message)).await.map_err(|e| format!("The message could not be edited: {e}"))
+}
+
+/// Delete an own message for everyone (CHAT-534): the SDK queues the redaction with the reason. Nothing is purged here: the
+/// archive follows the redaction that the sync brings back (CHAT-438).
+pub async fn redact(timeline: &Timeline, item: &str, reason: Option<&str>) -> Result<(), String> {
+    timeline.redact(&item_id(item)?, reason).await.map_err(|e| format!("The message could not be deleted: {e}"))
+}
+
 /// The SDK's mode for the chat's (the other way of `chat_sdk::notify_mode`).
 pub fn sdk_mode(mode: NotifyMode) -> RoomNotificationMode {
     match mode {
@@ -143,6 +173,7 @@ mod tests {
         "retry_send(",
         "edit_with_attachment(",
         "EditedContent",
+        "timeline.edit(",
         "AnyMessageLikeEventContent",
         "RoomMessageEventContent",
         ".redact(",
@@ -175,11 +206,25 @@ mod tests {
 
     /// What `chat_send.rs` itself may contain of [`WRITES`], and exactly what the rows allow: a room's notification mode
     /// (CHAT-530), the message of the box and its queue (CHAT-510: the content, `SendHandle` with `unwedge` and `abort`),
-    /// the typing notice (CHAT-518), the read receipt (CHAT-517: the type, the tracking that turns it on, `mark_as_read`)
-    /// and the two decisions about an identity (CHAT-516: `withdraw_verification`, `pin`). A part that builds a call adds
+    /// the typing notice (CHAT-518), the read receipt (CHAT-517: the type, the tracking that turns it on, `mark_as_read`),
+    /// the two decisions about an identity (CHAT-516: `withdraw_verification`, `pin`), the edit of an own message (CHAT-533:
+    /// `EditedContent`, `Timeline::edit`) and its deletion (CHAT-534: `Timeline::redact`). A part that builds a call adds
     /// it here, and the test then still says that no other file has it.
-    const ALLOWED_HERE: &[&str] =
-        &["set_room_notification_mode(", "RoomMessageEventContent", "SendHandle", "unwedge(", "mark_as_read(", "ReceiptType", "typing_notice(", "TimelineReadReceiptTracking::MessageLikeEvents", "withdraw_verification(", ".pin("];
+    const ALLOWED_HERE: &[&str] = &[
+        "set_room_notification_mode(",
+        "RoomMessageEventContent",
+        "SendHandle",
+        "unwedge(",
+        "mark_as_read(",
+        "ReceiptType",
+        "typing_notice(",
+        "TimelineReadReceiptTracking::MessageLikeEvents",
+        "withdraw_verification(",
+        ".pin(",
+        "EditedContent",
+        "timeline.edit(",
+        ".redact(",
+    ];
 
     /// The code of a source: without its tests and without comment lines.
     fn code(source: &str) -> String {
@@ -274,6 +319,32 @@ mod tests {
         assert!(matches!(&plain.msgtype, MessageType::Text(t) if t.body == "hi" && t.formatted.is_none()));
         let html = content(&Outgoing { body: "**hi**".into(), html: Some("<p><strong>hi</strong></p>".into()) });
         assert!(matches!(&html.msgtype, MessageType::Text(t) if t.body == "**hi**" && t.formatted.as_ref().is_some_and(|f| f.body == "<p><strong>hi</strong></p>")));
+    }
+
+    // spec: CHAT-533, CHAT-503
+    #[test]
+    fn chat_533_an_edit_is_the_sdks_room_message_replacement_with_body_and_formatted_body() {
+        use matrix_sdk::ruma::events::room::message::MessageType;
+        let EditedContent::RoomMessage(plain) = replacement(&Outgoing { body: "new".into(), html: None }) else { panic!("a room message") };
+        assert!(matches!(&plain.msgtype, MessageType::Text(t) if t.body == "new" && t.formatted.is_none()));
+        let EditedContent::RoomMessage(html) = replacement(&Outgoing { body: "**new**".into(), html: Some("<p><strong>new</strong></p>".into()) }) else { panic!("a room message") };
+        assert!(matches!(&html.msgtype, MessageType::Text(t) if t.body == "**new**" && t.formatted.as_ref().is_some_and(|f| f.body == "<p><strong>new</strong></p>")));
+    }
+
+    // spec: CHAT-534
+    #[test]
+    fn chat_534_a_deletion_is_the_sdks_redact_with_the_reason() {
+        // the call is this module's alone, and carries the person's reason as it is
+        let src = code(include_str!("chat_send.rs"));
+        assert!(src.contains("timeline.redact(&item_id(item)?, reason)"), "the reason goes to the SDK as typed");
+        assert!(src.contains("timeline.edit(&item_id(item)?, replacement(message))"));
+        // an address that is no event is an error in words before any call
+        assert_eq!(item_id("not an event").map(|_| ()), Err("This is not the address of a message.".to_string()));
+        assert!(matches!(item_id("$abc:example.org"), Ok(TimelineEventItemId::EventId(e)) if e == "$abc:example.org"));
+        // the runtime reaches both only through the commands of the window
+        let rt = code(include_str!("chat_rt.rs"));
+        assert!(!rt.contains("timeline.redact(") && !rt.contains("timeline.edit("), "chat_rt.rs does not write itself");
+        assert!(rt.contains("ChatCommand::Delete") && rt.contains("chat_send::redact") && rt.contains("ChatCommand::Edit") && rt.contains("chat_send::edit"));
     }
 
     // spec: CHAT-530, CHAT-174

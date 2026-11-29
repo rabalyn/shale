@@ -226,6 +226,12 @@ pub fn encryption_of(state: matrix_sdk::EncryptionState) -> Encryption {
     }
 }
 
+/// Whether a timeline has the event of this id as an item, and if so whether it is the account's own (CHAT-533, CHAT-534: an
+/// item is changed in the timeline that holds it; the replies of a thread are hidden in the room's own).
+pub async fn find_own(timeline: &matrix_sdk_ui::Timeline, event_id: &str) -> Option<bool> {
+    timeline.items().await.iter().filter_map(|i| i.as_event()).find(|e| e.event_id().is_some_and(|id| id == event_id)).map(|e| e.is_own())
+}
+
 /// One item of the timeline.
 pub fn item(item: &TimelineItem) -> RawItem {
     match item.kind() {

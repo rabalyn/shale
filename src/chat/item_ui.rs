@@ -34,6 +34,10 @@ pub struct Out {
     pub cancel: Vec<String>,
     /// a click on Retry of a message that failed (CHAT-510)
     pub retry: Vec<String>,
+    /// a click on Edit in the menu of an own message (CHAT-533)
+    pub edit: Option<super::composer::edit::EditOf>,
+    /// a click on Delete in the menu of an own message: its event id (CHAT-534)
+    pub delete: Option<String>,
     /// a click on Withdraw verification or Pin the new identity: the person, and what was asked (CHAT-516)
     pub identity: Option<(String, IdentityAction)>,
     /// controls drawn, by name (for the UI tests)
@@ -53,6 +57,8 @@ pub struct Cx<'a> {
     pub start: Option<&'a str>,
     /// the links of the messages that are archived, by event id (CHAT-437)
     pub links: &'a std::collections::HashMap<String, String>,
+    /// the messages whose deletion was asked for and has not come back (CHAT-534)
+    pub deleting: &'a std::collections::HashMap<String, f64>,
     pub out: &'a mut Out,
 }
 
@@ -186,6 +192,10 @@ fn message(ui: &mut Ui, e: &EventItem, cx: &mut Cx) {
                         reply_quote(ui, r);
                     }
                     body(ui, e, cx);
+                    if cx.deleting.contains_key(&e.event_id) && !matches!(e.content, Content::Redacted) {
+                        let l = ui.label(RichText::new("Deleting…").size(12.0).color(pal.faint));
+                        cx.out.rects.push((format!("deleting:{}", e.event_id), l.rect));
+                    }
                     if let Some(state) = &e.send {
                         send_line(ui, e, state, cx);
                     }
@@ -224,6 +234,8 @@ fn message(ui: &mut Ui, e: &EventItem, cx: &mut Cx) {
             return;
         }
         super::archive::ui::message_menu(ui, e, in_thread, &super::archive::ui::MenuCx { start, selected, links: cx.links }, &mut cx.out.archive, &mut cx.out.rects);
+        // Edit and Delete of an own message (CHAT-533, CHAT-534)
+        super::composer::edit::menu(ui, e, in_thread, &mut cx.out.edit, &mut cx.out.delete, &mut cx.out.rects);
     });
     cx.out.rects.push((format!("item:{}", e.event_id), Rect::from_min_max(egui::pos2(ui.min_rect().left(), top), egui::pos2(ui.min_rect().right(), ui.cursor().min.y))));
 }
