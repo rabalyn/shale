@@ -148,9 +148,53 @@ fn site_056_all_notes_leaves_out_the_private_types_unless_they_are_ticked() {
     let mut n = written_notes(&f.export()).into_iter().map(String::from).collect::<Vec<_>>();
     n.sort();
     assert_eq!(n, ["Adressbuch/Ada.md", "Mail.md", "Note.md", "Person.md"], "ticked types come in, the others stay out");
-    // a rule that names the notes (a folder, a tag) chooses them as it says
-    let f = Fixture::with("s056c", "\"include_folders\": [\"Inbox\"]", &[("Inbox/Mail.md", "---\ntype: email\n---\nx\n")]);
-    assert_eq!(written_notes(&f.export()), ["Inbox/Mail.md"]);
+}
+
+// spec: SITE-056, ZAM-080, SITE-095
+#[test]
+fn site_056_a_folder_or_tag_rule_never_chooses_a_private_note_only_publish_true_or_the_tick_does() {
+    let files = [
+        ("Inbox/Mail.md", "---\ntype: email\n---\nx\n"),
+        ("Inbox/Plain.md", "x\n"),
+        ("Adressbuch/Ada.md", "no type here\n"),
+        ("Zammad-Tickets/1 Help.md", "no type here\n"),
+        ("Tagged.md", "---\ntype: person\n---\n#pub\n"),
+        ("Own.md", "---\ntype: email\npublish: true\n---\nx\n"),
+        ("Ticket.md", "---\ntype: zammad-ticket\n---\n#pub\n"),
+    ];
+    let sorted = |e: &super::plan::Export| {
+        let mut n = written_notes(e).into_iter().map(String::from).collect::<Vec<_>>();
+        n.sort();
+        n
+    };
+    let rules = "\"include_folders\": [\"Inbox\", \"Adressbuch\", \"Zammad-Tickets\"], \"include_tags\": [\"pub\"]";
+    let f = Fixture::with("s056c", rules, &files);
+    assert_eq!(sorted(&f.export()), ["Inbox/Plain.md", "Own.md"], "only the plain note and the one that says publish: true");
+    // ticking the kind lets the rules choose that kind (the folder and the tag rules too)
+    let f = Fixture::with("s056d", &format!("{rules}, \"private_types\": [\"email\", \"person\"]"), &files);
+    assert_eq!(sorted(&f.export()), ["Adressbuch/Ada.md", "Inbox/Mail.md", "Inbox/Plain.md", "Own.md", "Tagged.md"]);
+}
+
+// spec: SITE-058, ZAM-081
+#[test]
+fn site_058_the_private_notes_the_rules_would_choose_are_counted_as_held_back() {
+    let f = Fixture::with(
+        "s058h",
+        "\"all_notes\": true, \"exclude_folders\": [\"Out\"]",
+        &[
+            ("Mail.md", "---\ntype: email\n---\nx\n"),
+            ("Adressbuch/Ada.md", "x\n"),
+            ("Own.md", "---\ntype: email\npublish: true\n---\nx\n"),
+            ("Off.md", "---\ntype: email\npublish: false\n---\nx\n"),
+            ("Out/Mail.md", "---\ntype: email\n---\nx\n"),
+            ("Plain.md", "x\n"),
+        ],
+    );
+    let vault = f.vault();
+    let c = super::plan::choice(&vault, &f.settings());
+    let names = |v: &[std::path::PathBuf]| v.iter().map(|p| crate::vault::rel_to_string(p)).collect::<Vec<_>>();
+    assert_eq!(names(&c.chosen), ["Own.md", "Plain.md"]);
+    assert_eq!(names(&c.held_back), ["Adressbuch/Ada.md", "Mail.md"], "no note with its own publish property, none excluded");
 }
 
 // spec: SITE-056, CHAT-416
@@ -858,4 +902,22 @@ fn site_088_the_theme_carries_the_switcher_and_its_script() {
     assert!(text(&e, "themes/shale/layouts/_default/baseof.html").contains(r#"partial "versions.html""#));
     let js = text(&e, "themes/shale/static/shale-versions.js");
     assert!(js.contains("versions.json") && js.contains("method: \"HEAD\"") && js.contains("catch"), "the script reads the list, tries the same note and leaves the links on a failure");
+}
+
+// spec: SITE-056, ZAM-080
+#[test]
+fn site_056_every_address_book_folder_is_private_not_only_the_people_folder() {
+    let f = Fixture::new("s056books");
+    f.file(
+        ".shale/settings.json",
+        "{\"version\": 1, \"address_books\": [{\"name\": \"Own\", \"folder\": \"Kontakte\"}, {\"name\": \"Work\", \"folder\": \"Firma/Leute/\"}], \"publish\": {\"enabled\": true, \"all_notes\": true, \"include_folders\": [\"Firma\"]}}",
+    );
+    for (path, text) in [("Kontakte/Ada.md", "x\n"), ("Firma/Leute/Bob.md", "x\n"), ("Firma/Plan.md", "x\n"), ("Plain.md", "x\n")] {
+        f.file(path, text);
+    }
+    let mut n = written_notes(&f.export()).into_iter().map(String::from).collect::<Vec<_>>();
+    n.sort();
+    assert_eq!(n, ["Firma/Plan.md", "Plain.md"], "the notes of both books are held back");
+    let c = super::plan::choice(&f.vault(), &f.settings());
+    assert_eq!(c.held_back.iter().map(|p| crate::vault::rel_to_string(p)).collect::<Vec<_>>(), ["Firma/Leute/Bob.md", "Kontakte/Ada.md"]);
 }

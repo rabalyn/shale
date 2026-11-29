@@ -153,6 +153,7 @@ mod panels;
 #[cfg(test)]
 mod panes_ui_tests;
 mod pdf;
+mod personal_data;
 mod picker;
 #[cfg(test)]
 mod preview_ui_tests;

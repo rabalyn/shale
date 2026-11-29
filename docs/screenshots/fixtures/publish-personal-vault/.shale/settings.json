@@ -1,0 +1,9 @@
+{
+  "version": 1,
+  "publish": {
+    "enabled": true,
+    "include_folders": ["Garden", "Neighbours"],
+    "url": "https://git.example.org/ada/garden-site.git",
+    "branch": "site"
+  }
+}

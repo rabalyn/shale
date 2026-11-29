@@ -190,3 +190,28 @@ fn a_committed_note_is_checked_as_pushed_not_as_the_file_is_now() {
     assert!(!r.pushed);
     assert!(remote_files(&env, &remote).is_empty());
 }
+
+// spec: SYNC-092, ZAM-082
+#[test]
+fn a_note_outside_every_private_folder_with_an_iban_is_held_push_anyway_lets_it_through_and_a_change_asks_again() {
+    let env = Env::new("guard-text");
+    let remote = env.bare();
+    let v = env.vault("vault", &remote);
+    let o = opts(&env);
+    write(&v, "Plain.md", "nothing here\n");
+    write(&v, "Garden/Pay.md", "Pay the carpenter\nto DE89 3704 0044 0532 0130 00 please\n");
+    let r = sync_with(&env, &v, &o);
+    assert_eq!(r.blocked.iter().map(|f| f.path.as_str()).collect::<Vec<_>>(), ["Garden/Pay.md"]);
+    assert_eq!(r.blocked[0].why, guard::Why::Found(crate::personal_data::Kind::Iban, 2));
+    assert!(!r.blocked[0].why.words().contains("DE89"), "the value is never in the words");
+    assert!(!r.pushed);
+    assert!(remote_files(&env, &remote).is_empty());
+    guard::approve(&v, &r.blocked).unwrap();
+    let r = sync_with(&env, &v, &o);
+    assert!(r.blocked.is_empty() && r.pushed);
+    assert!(remote_files(&env, &remote).contains(&"Garden/Pay.md".to_string()));
+    write(&v, "Garden/Pay.md", "Pay the carpenter\nto DE89 3704 0044 0532 0130 00 now\n");
+    let r = sync_with(&env, &v, &o);
+    assert_eq!(r.blocked.len(), 1, "a changed note is asked about again");
+    assert!(!r.pushed);
+}

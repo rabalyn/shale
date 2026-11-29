@@ -222,6 +222,9 @@ pub struct PublishSettings {
     /// Exclude rules, which win over the include rules (SITE-055).
     pub exclude_folders: Vec<String>,
     pub exclude_tags: Vec<String>,
+    /// Single notes (vault paths) that are never published, not even with their own `publish: true`
+    /// (SITE-091): what the personal-data check's "exclude this note" adds.
+    pub exclude_notes: Vec<String>,
     /// The private note types that "all notes" takes in as well, ticked by the person (SITE-056):
     /// `email`, `event`, `post`, `person`.
     pub private_types: Vec<String>,

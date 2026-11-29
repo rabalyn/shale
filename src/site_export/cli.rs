@@ -104,6 +104,8 @@ pub fn export(args: &Args, libraries: &[Library], web_images: bool, out: &mut dy
 pub struct PublishArgs {
     pub vault: PathBuf,
     pub take_over: bool,
+    /// The person checked the personal data in the notes (SITE-092), so the publish does not stop for it.
+    pub personal_data_checked: bool,
 }
 
 /// Publish the vault (SITE-066): the progress and the warnings on `err`, the summary on `out`.
@@ -112,7 +114,7 @@ pub fn publish(args: &PublishArgs, git: &Git, libraries: &[Library], base: &Path
         return Err(format!("{} is not a folder", args.vault.display()));
     }
     let vault = resolved(&args.vault);
-    let request = publish::Request { vault: &vault, libraries, base, device: &crate::gitsync::host_name(), take_over: args.take_over };
+    let request = publish::Request { vault: &vault, libraries, base, device: &crate::gitsync::host_name(), take_over: args.take_over, checked: args.personal_data_checked };
     let err = std::cell::RefCell::new(err);
     let step = |s: &str| {
         let _ = writeln!(err.borrow_mut(), "shale: {s}");
