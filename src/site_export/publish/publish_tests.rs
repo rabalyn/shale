@@ -540,3 +540,14 @@ fn sec_030_settings_that_came_with_the_vault_publish_nowhere_until_this_computer
     st.f.file(".shale/publish-targets", "x\n");
     assert!(unconfirmed_target(&st.f.dir, &st.base).is_some());
 }
+
+// spec: SEC-030
+#[test]
+fn sec_030_a_vault_whose_id_cannot_be_read_or_made_is_not_confirmed() {
+    let st = Stack::new("confirm-no-id", false, &[("A.md", "a\n")]).unwrap();
+    let id = st.f.dir.join(crate::gitsync::history::ID_FILE);
+    let _ = std::fs::remove_file(&id);
+    // a folder where the ID file should be: nothing to read, and nothing can be written there
+    std::fs::create_dir_all(&id).unwrap();
+    assert_eq!(unconfirmed_target(&st.f.dir, &st.base), Some((st.url(), BRANCH.to_string())));
+}

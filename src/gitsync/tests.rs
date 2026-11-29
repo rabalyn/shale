@@ -294,6 +294,34 @@ fn edits_on_both_sides_become_a_conflict_copy() {
     assert_no_markers(&a);
 }
 
+// spec: SEC-056
+#[test]
+#[cfg(unix)]
+fn sec_056_a_link_in_the_repository_is_checked_out_as_a_plain_file() {
+    let env = Env::new("checkout-link");
+    let remote = env.bare();
+    let a = env.vault("a", &remote);
+    write(&a, "Note.md", "base\n");
+    env.sync(&a);
+    let b = env.vault("b", &remote);
+    env.sync(&b);
+    // another client (or a hand-made commit) puts a link into the history: `z_media` pointing out of the vault
+    let outside = test_dir::TestDir::new("sync-checkout-link-outside");
+    std::os::unix::fs::symlink(&*outside, a.join("z_media")).unwrap();
+    let raw = |args: &[&str]| {
+        let out = std::process::Command::new("git").arg("-C").arg(&a).args(["-c", "user.name=t", "-c", "user.email=t@example.org", "-c", "commit.gpgsign=false"]).args(args).output().unwrap();
+        assert!(out.status.success(), "git {args:?}: {}", String::from_utf8_lossy(&out.stderr));
+    };
+    raw(&["add", "-A"]);
+    raw(&["commit", "-q", "-m", "a link"]);
+    raw(&["push", "-q", "origin", "HEAD"]);
+    env.sync(&b);
+    let meta = fs::symlink_metadata(b.join("z_media")).expect("the entry arrived");
+    assert!(meta.is_file(), "checked out as a plain file, not a link");
+    assert!(!meta.file_type().is_symlink());
+    assert_eq!(fs::read_dir(&*outside).unwrap().count(), 0, "nothing was written behind the link");
+}
+
 // spec: SEC-047
 #[test]
 #[cfg(unix)]
@@ -311,8 +339,12 @@ fn sec_047_a_conflict_copy_is_never_written_through_a_link() {
     let outside = test_dir::TestDir::new("sync-conflict-link-outside");
     std::os::unix::fs::symlink(outside.join("target.md"), b.join("Note (conflict 2026-11-14 1200).md")).unwrap();
     write(&b, "Note.md", "b's version\n");
-    assert!(env.try_sync(&b).is_err(), "the copy is refused, the sync stops");
+    // the link's name counts as taken (SEC-056): the copy gets the next name, nothing is written behind the link
+    let report = env.sync(&b);
     assert!(!outside.join("target.md").exists(), "nothing was written behind the link");
+    assert_eq!(report.conflicts.len(), 1);
+    assert!(fs::symlink_metadata(b.join(&report.conflicts[0].1)).unwrap().is_file(), "the copy is a plain file");
+    assert!(fs::symlink_metadata(b.join("Note (conflict 2026-11-14 1200).md")).unwrap().file_type().is_symlink(), "the link is untouched");
 }
 
 // spec: SYNC-009
@@ -452,7 +484,8 @@ fn a_conflict_that_cannot_be_resolved_is_undone_and_nothing_is_lost() {
     assert!(e.contains("undone"), "{e}");
     assert!(!b.join(env.git(&b, &["rev-parse", "--git-path", "MERGE_HEAD"])).exists());
     assert_eq!(read(&b, "Note.md"), "b's edit\n");
-    assert_eq!(fs::read_link(b.join("link")).unwrap(), PathBuf::from("three"));
+    // git runs with `core.symlinks=false` (SEC-056): after the undo the link is a plain file holding its target
+    assert_eq!(read(&b, "link"), "three");
     assert_eq!(env.git(&b, &["status", "--porcelain"]), "");
     assert_eq!(env.git(&b, &["show", "HEAD:Note.md"]), "b's edit");
 }

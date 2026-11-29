@@ -151,7 +151,7 @@ pub fn broken_name(path: &Path) -> PathBuf {
     let name = path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
     let mut out = path.with_file_name(format!("{name}.broken-{stamp}"));
     let mut n = 1;
-    while out.exists() {
+    while std::fs::symlink_metadata(&out).is_ok() {
         out = path.with_file_name(format!("{name}.broken-{stamp}-{n}"));
         n += 1;
     }

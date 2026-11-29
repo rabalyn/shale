@@ -1983,6 +1983,7 @@ mod tests {
     }
 
     /// A home whose certificates live in keyboxd (`use-keyboxd`), with a trusted test CA and one certificate of it.
+    #[cfg(unix)]
     fn keyboxd_home() -> (TestHome, TestCa, CaCert) {
         let h = TestHome::new();
         std::fs::write(h.dir.join("common.conf"), "use-keyboxd\n").unwrap();
@@ -1992,6 +1993,7 @@ mod tests {
     }
 
     /// Every file of `dir` with its size, except sockets and lock files.
+    #[cfg(unix)]
     fn home_snapshot(dir: &Path) -> Vec<(String, u64)> {
         fn walk(dir: &Path, base: &Path, out: &mut Vec<(String, u64)>) {
             for e in std::fs::read_dir(dir).into_iter().flatten().flatten() {

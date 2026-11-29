@@ -43,6 +43,11 @@ Keep a vault on several computers with git. Back to [[Start here]]. The easy way
   outside the vault ([[Sounds and videos]]) stays where it is: it is not committed or uploaded, and
   another computer shows "Not found" or "Library … is not set up" until it has the file or the library
   folder. Settings → Sync says how many files the vault links from outside.
+- Links are not followed. When another computer or a git client puts a symbolic link into the
+  repository (a folder `z_media` that points to `/somewhere/else`, say), Shale checks it out as a plain
+  file holding the link's target, and Shale never writes a file through a link of the vault: saving a note,
+  a conflict copy or a pasted picture there fails with a message instead of changing a file outside the
+  vault. Keep real folders, not links, in a synced vault.
 
 # Installing git
 
