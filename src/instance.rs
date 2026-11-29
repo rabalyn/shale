@@ -8,7 +8,6 @@ pub mod socket;
 use crate::actions::remote::{failure_of, outcome_of, reply_json, Call, Event, Request};
 use crate::actions::{Failure, Outcome};
 use crate::busy::{Busy, Cancel};
-use std::fs::File;
 use std::io::{BufRead, BufReader, Read, Write};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
@@ -24,7 +23,7 @@ pub const GRACE: Duration = Duration::from_millis(200);
 
 /// Take the lock in `dir`, trying again for up to `grace` while it is taken. `Ok(Some(_))`: keep
 /// the value until the process ends. `Ok(None)`: another Shale is running.
-pub fn acquire(dir: &Path, grace: Duration) -> std::io::Result<Option<File>> {
+pub fn acquire(dir: &Path, grace: Duration) -> std::io::Result<Option<crate::fsutil::FileLock>> {
     let path = dir.join("instance.lock");
     let start = Instant::now();
     loop {
@@ -41,7 +40,7 @@ pub fn acquire(dir: &Path, grace: Duration) -> std::io::Result<Option<File>> {
 /// What a start finds out about other running Shales.
 pub enum Claim {
     /// this one is the only one: keep the lock until the process ends
-    Owner(File),
+    Owner(crate::fsutil::FileLock),
     /// another Shale holds the lock
     AlreadyRunning,
     /// the lock could not be checked (broken data folder): start anyway, say why
@@ -62,7 +61,7 @@ pub fn claim(dir: &Path, grace: Duration) -> Claim {
 
 /// The folder of the lock: next to the mail store, under the user's data folder.
 pub fn default_dir() -> std::path::PathBuf {
-    crate::userdirs::data_dir().unwrap_or_else(std::env::temp_dir).join("shale")
+    crate::userdirs::data_dir().unwrap_or_else(crate::userdirs::no_home_dir).join("shale")
 }
 
 /// The version of the protocol of the socket (CLI-016): `shale/hello` tells it, and a command line

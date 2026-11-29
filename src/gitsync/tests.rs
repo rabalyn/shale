@@ -294,6 +294,27 @@ fn edits_on_both_sides_become_a_conflict_copy() {
     assert_no_markers(&a);
 }
 
+// spec: SEC-047
+#[test]
+#[cfg(unix)]
+fn sec_047_a_conflict_copy_is_never_written_through_a_link() {
+    let env = Env::new("conflict-link");
+    let remote = env.bare();
+    let a = env.vault("a", &remote);
+    write(&a, "Note.md", "base\n");
+    env.sync(&a);
+    let b = env.vault("b", &remote);
+    env.sync(&b);
+    write(&a, "Note.md", "a's version\n");
+    env.sync(&a);
+    // the name the copy would get is a (dangling) link to a file outside the vault
+    let outside = test_dir::TestDir::new("sync-conflict-link-outside");
+    std::os::unix::fs::symlink(outside.join("target.md"), b.join("Note (conflict 2026-11-14 1200).md")).unwrap();
+    write(&b, "Note.md", "b's version\n");
+    assert!(env.try_sync(&b).is_err(), "the copy is refused, the sync stops");
+    assert!(!outside.join("target.md").exists(), "nothing was written behind the link");
+}
+
 // spec: SYNC-009
 #[test]
 fn a_file_deleted_on_one_side_and_changed_on_the_other_is_kept() {

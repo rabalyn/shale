@@ -1,10 +1,13 @@
-//! Running a program with the files and the network it needs and nothing more (SEC-037). The TeX programs
+//! Running a program with the files and the network it needs and nothing more (SEC-037). Meant for every external
+//! program Shale starts on outside data (the caller computes the [`Policy`]; nothing here knows TeX). The TeX programs
 //! (`lualatex`, `biber`) run what a note or a template carries (Lua in a `.bib`, in a template), so they are
 //! started in a sandbox that the kernel keeps: on Linux **Landlock** (kernel 5.13 or newer, `landlock_*`
 //! system calls; the network rule needs 6.7): the program reads only the folders it is given (the system's,
 //! the TeX installation, the template folders) and writes only in its work folder, and it cannot open a TCP
-//! connection. Where the kernel has no Landlock, and on macOS and Windows, [`confine`] says so and the program
-//! runs as before (SEC-037 names what is left to do there).
+//! connection; it also gets a network namespace of its own where the system allows one, which closes what
+//! Landlock leaves open (UDP, abstract sockets). On macOS the program runs under `sandbox-exec` with a profile
+//! built from the same policy. Where the system cannot confine (a kernel without Landlock, no `sandbox-exec`,
+//! Windows), [`confine`] says so and the program runs as before; the caller tells the user (SEC-037).
 
 use std::path::PathBuf;
 use std::process::Command;
@@ -16,6 +19,8 @@ pub struct Policy {
     pub read: Vec<PathBuf>,
     /// folders it may read and write in, make and remove files in; or files it may read and write (`/dev/null`)
     pub write: Vec<PathBuf>,
+    /// whether it may use the network; off (denied) by default
+    pub network: bool,
 }
 
 /// Make `cmd` start inside the sandbox of `policy`. The rules are set up here, in the program that starts it, and
@@ -102,6 +107,34 @@ mod imp {
         unsafe { libc::syscall(SYS_ADD_RULE, ruleset, RULE_PATH_BENEATH, &rule as *const PathBeneath, 0u32) };
     }
 
+    /// Write `text` into the file `path` (a NUL-terminated name) with system calls only.
+    fn write_proc(path: &[u8], text: &[u8]) {
+        // SAFETY: `path` ends with NUL; `text` is valid for its length; the descriptor is closed again
+        unsafe {
+            let fd = libc::open(path.as_ptr().cast(), libc::O_WRONLY | libc::O_CLOEXEC);
+            if fd >= 0 {
+                libc::write(fd, text.as_ptr().cast(), text.len());
+                libc::close(fd);
+            }
+        }
+    }
+
+    /// Give the process a network of its own that has nothing in it: a new user namespace (which an ordinary user may
+    /// make where the system allows it) with a new network namespace in it. Landlock stops TCP only (6.7 or newer),
+    /// not UDP and not abstract unix sockets; in an empty network namespace the loopback is down and no interface
+    /// exists, so nothing is reachable. A system that does not allow it leaves the process as it is (the other rules
+    /// still apply). Only system calls: runs between the fork and the exec.
+    fn private_network(uid_map: &[u8], gid_map: &[u8]) {
+        // SAFETY: `unshare` takes flags only
+        if unsafe { libc::unshare(libc::CLONE_NEWUSER | libc::CLONE_NEWNET) } != 0 {
+            return;
+        }
+        // the program keeps its own user and group (no root inside); the group map needs `setgroups` off first
+        write_proc(b"/proc/self/setgroups\0", b"deny");
+        write_proc(b"/proc/self/uid_map\0", uid_map);
+        write_proc(b"/proc/self/gid_map\0", gid_map);
+    }
+
     pub fn confine(cmd: &mut Command, policy: &Policy) -> bool {
         let abi = abi();
         if abi < 1 {
@@ -109,7 +142,7 @@ mod imp {
         }
         let all = handled_fs(abi);
         // the network rule (a TCP connection or a listening port) is there from version 4 on
-        let net = if abi >= 4 { CONNECT_TCP | BIND_TCP } else { 0 };
+        let net = if abi >= 4 && !policy.network { CONNECT_TCP | BIND_TCP } else { 0 };
         let attr = RulesetAttr { handled_access_fs: all, handled_access_net: net };
         let size = if abi >= 4 { std::mem::size_of::<RulesetAttr>() } else { 8 };
         // SAFETY: `attr` is a valid `landlock_ruleset_attr` of `size` bytes (the first 8 for a kernel before version 4)
@@ -126,9 +159,16 @@ mod imp {
         for p in &policy.write {
             add_rule(ruleset.as_raw_fd(), p, all);
         }
+        // the maps that keep the user and group the same inside a new user namespace (built here: no allocation after the fork)
+        let network = policy.network;
+        let (uid, gid) = (unsafe { libc::getuid() }, unsafe { libc::getgid() });
+        let (uid_map, gid_map) = (format!("{uid} {uid} 1\n").into_bytes(), format!("{gid} {gid} 1\n").into_bytes());
         // SAFETY: only system calls run between the fork and the exec (no allocation, no lock); the descriptor is kept open by the closure
         unsafe {
             cmd.pre_exec(move || {
+                if !network {
+                    private_network(&uid_map, &gid_map);
+                }
                 if libc::prctl(libc::PR_SET_NO_NEW_PRIVS, 1, 0, 0, 0) != 0 || libc::syscall(SYS_RESTRICT_SELF, ruleset.as_raw_fd(), 0u32) != 0 {
                     return Err(std::io::Error::last_os_error());
                 }
@@ -139,13 +179,105 @@ mod imp {
     }
 }
 
-#[cfg(not(target_os = "linux"))]
+/// The profile of the macOS sandbox (`sandbox-exec -p`, SBPL), made from a policy. Pure text, so it is built and
+/// tested on every system; only macOS runs it.
+#[cfg(any(target_os = "macos", test))]
+pub mod sbpl {
+    use super::Policy;
+    use std::path::Path;
+
+    /// `path` as a string literal of the profile: in quotes, with `"` and `\` escaped. `None` for a path that cannot be
+    /// written safely (a control character, a name that is not text).
+    pub fn literal(path: &Path) -> Option<String> {
+        let text = path.to_str()?;
+        if text.chars().any(char::is_control) {
+            return None;
+        }
+        Some(format!("\"{}\"", text.replace('\\', "\\\\").replace('"', "\\\"")))
+    }
+
+    /// The profile for `policy`: everything is denied except running programs, reading the policy's read folders and its
+    /// write folders, writing in the write folders, and looking at files (their names and sizes,
+    /// which finding a path needs). No network (not even a unix socket) unless the policy has it.
+    pub fn profile(policy: &Policy) -> Option<String> {
+        let subpaths = |paths: &mut dyn Iterator<Item = &Path>| -> Option<String> {
+            let mut out = String::new();
+            for p in paths {
+                out.push_str(&format!(" (subpath {})", literal(p)?));
+            }
+            Some(out)
+        };
+        let readable = subpaths(&mut policy.read.iter().chain(&policy.write).map(|p| p.as_path()))?;
+        let writable = subpaths(&mut policy.write.iter().map(|p| p.as_path()))?;
+        let mut text = String::from("(version 1)\n(deny default)\n");
+        text.push_str("(allow process-exec)\n(allow process-fork)\n(allow signal (target self))\n(allow sysctl-read)\n(allow mach-lookup)\n(allow file-read-metadata)\n");
+        text.push_str(&format!("(allow file-read*{readable})\n"));
+        if !policy.write.is_empty() {
+            text.push_str(&format!("(allow file-write*{writable})\n"));
+        }
+        if policy.network {
+            text.push_str("(allow network*)\n");
+        }
+        Some(text)
+    }
+}
+
+#[cfg(target_os = "macos")]
+mod imp {
+    use super::{sbpl, Policy};
+    use std::path::{Path, PathBuf};
+    use std::process::Command;
+
+    const SANDBOX_EXEC: &str = "/usr/bin/sandbox-exec";
+
+    /// The path as the sandbox sees it (it matches the real path, with links followed: `/var` is `/private/var`), and
+    /// the path as given.
+    fn both(p: &Path) -> Vec<PathBuf> {
+        let mut v = vec![p.to_path_buf()];
+        if let Ok(real) = std::fs::canonicalize(p) {
+            if real != p {
+                v.push(real);
+            }
+        }
+        v
+    }
+
+    /// Run the program of `cmd` under `sandbox-exec` with a profile made from `policy`: the command becomes
+    /// `sandbox-exec -p <profile> <program> <args>` with the same folder and environment.
+    pub fn confine(cmd: &mut Command, policy: &Policy) -> bool {
+        if !Path::new(SANDBOX_EXEC).is_file() {
+            return false;
+        }
+        let real = Policy { read: policy.read.iter().flat_map(|p| both(p)).collect(), write: policy.write.iter().flat_map(|p| both(p)).collect(), network: policy.network };
+        let Some(profile) = sbpl::profile(&real) else {
+            tracing::debug!("a path of the policy cannot be written in the sandbox profile: the program runs unconfined");
+            return false;
+        };
+        let mut wrapped = Command::new(SANDBOX_EXEC);
+        wrapped.arg("-p").arg(profile).arg(cmd.get_program()).args(cmd.get_args());
+        for (key, value) in cmd.get_envs() {
+            match value {
+                Some(v) => wrapped.env(key, v),
+                None => wrapped.env_remove(key),
+            };
+        }
+        if let Some(dir) = cmd.get_current_dir() {
+            wrapped.current_dir(dir);
+        }
+        *cmd = wrapped;
+        true
+    }
+}
+
+#[cfg(not(any(target_os = "linux", target_os = "macos")))]
 mod imp {
     use super::Policy;
     use std::process::Command;
 
+    /// Windows: no sandbox yet (a restricted token with a low integrity level needs the work folder labelled and a
+    /// start through `CreateProcessAsUser`, which `std::process::Command` cannot do; SEC-037 has the plan).
     pub fn confine(_: &mut Command, policy: &Policy) -> bool {
-        tracing::debug!(read = policy.read.len(), write = policy.write.len(), "this system has no sandbox for the programs of a compile");
+        tracing::debug!(read = policy.read.len(), write = policy.write.len(), network = policy.network, "this system has no sandbox for the programs of a compile");
         false
     }
 }

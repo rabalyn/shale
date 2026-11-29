@@ -8,6 +8,7 @@ use super::{Kind, WORDS};
 use eframe::egui::Color32;
 use serde::{Deserialize, Serialize};
 use std::sync::atomic::{AtomicU64, Ordering};
+#[cfg(not(test))]
 use std::sync::RwLock;
 
 /// The most entries that count; the ones after are skipped.
@@ -131,39 +132,76 @@ pub fn check(entries: &[CustomType]) -> Checked {
     Checked { valid, problems }
 }
 
-static LIST: RwLock<Vec<Resolved>> = RwLock::new(Vec::new());
-static GENERATION: AtomicU64 = AtomicU64::new(0);
+/// The list of the open vault and the number that changes with it.
+#[derive(Default)]
+struct Current {
+    list: Vec<Resolved>,
+    generation: u64,
+}
+
+/// The last generation given out; one counter, so that no two lists ever share a number.
+static LAST_GENERATION: AtomicU64 = AtomicU64::new(0);
+
+/// The list is one per process (the open vault's). In a test build it is one per thread, because the tests run
+/// as threads of one process and every frame of a test window sets it from its own vault.
+#[cfg(not(test))]
+static CURRENT: RwLock<Current> = RwLock::new(Current { list: Vec::new(), generation: 0 });
+#[cfg(test)]
+thread_local! {
+    static CURRENT: std::cell::RefCell<Current> = std::cell::RefCell::new(Current::default());
+}
+
+#[cfg(not(test))]
+fn read<T>(f: impl FnOnce(&Current) -> T) -> T {
+    f(&CURRENT.read().unwrap_or_else(|e| e.into_inner()))
+}
+
+#[cfg(not(test))]
+fn write<T>(f: impl FnOnce(&mut Current) -> T) -> T {
+    f(&mut CURRENT.write().unwrap_or_else(|e| e.into_inner()))
+}
+
+#[cfg(test)]
+fn read<T>(f: impl FnOnce(&Current) -> T) -> T {
+    CURRENT.with(|c| f(&c.borrow()))
+}
+
+#[cfg(test)]
+fn write<T>(f: impl FnOnce(&mut Current) -> T) -> T {
+    CURRENT.with(|c| f(&mut c.borrow_mut()))
+}
 
 /// Make `entries` the custom types of every parse. Does nothing when the valid ones are the ones
 /// already set, so a frame may call it. The generation changes when the list does.
 pub fn set(entries: &[CustomType]) {
     let now: Vec<Resolved> = check(entries).valid.into_iter().map(|(_, r)| r).collect();
-    if *LIST.read().unwrap_or_else(|e| e.into_inner()) != now {
-        *LIST.write().unwrap_or_else(|e| e.into_inner()) = now;
-        GENERATION.fetch_add(1, Ordering::Relaxed);
+    if read(|c| c.list != now) {
+        write(|c| {
+            c.list = now;
+            c.generation = LAST_GENERATION.fetch_add(1, Ordering::Relaxed) + 1;
+        });
     }
 }
 
 /// A number that changes whenever the list does, for the caches of what was parsed (the folds, the
 /// formatted text of the editor).
 pub fn generation() -> u64 {
-    GENERATION.load(Ordering::Relaxed)
+    read(|c| c.generation)
 }
 
 /// The custom type of a word, as a `Kind`.
 pub(super) fn from_word(word: &str) -> Option<Kind> {
-    let list = LIST.read().unwrap_or_else(|e| e.into_inner());
-    list.iter().position(|r| r.words.iter().any(|w| w.eq_ignore_ascii_case(word))).map(|i| Kind::Custom(i as u8))
+    read(|c| c.list.iter().position(|r| r.words.iter().any(|w| w.eq_ignore_ascii_case(word))).map(|i| Kind::Custom(i as u8)))
 }
 
 /// The custom types of the open vault, in the order of the list (for the list of types after `[!`, EDIT-169).
 pub fn all() -> Vec<Resolved> {
-    LIST.read().unwrap_or_else(|e| e.into_inner()).clone()
+    read(|c| c.list.clone())
 }
 
 /// The entry behind `Custom(i)`; `None` when the list is shorter now than when the note was read.
 pub(super) fn get<T>(i: u8, f: impl FnOnce(&Resolved) -> T) -> Option<T> {
-    LIST.read().unwrap_or_else(|e| e.into_inner()).get(i as usize).map(f)
+    read(|c| c.list.get(i as usize).map(f))
 }
 
 /// The hue of the custom type `i`.
@@ -175,11 +213,4 @@ pub(super) fn hue(i: u8) -> Option<Color32> {
 pub(super) fn title(name: &str) -> String {
     let mut c = name.chars();
     c.next().map_or(String::new(), |f| f.to_uppercase().chain(c).collect())
-}
-
-/// Serialises the tests that set the list, which is one per process.
-#[cfg(test)]
-pub fn test_lock() -> std::sync::MutexGuard<'static, ()> {
-    static LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
-    LOCK.lock().unwrap_or_else(|e| e.into_inner())
 }

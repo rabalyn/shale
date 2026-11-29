@@ -2759,7 +2759,7 @@ pub(crate) mod tests {
     fn edit_186_the_pdf_prints_a_web_image_of_the_cache_with_the_box_ticked_and_its_link_and_a_warning_when_it_fails() {
         let (v, d) = media_vault();
         let cache = d.join("web-cache");
-        crate::web_images::testing::set_job_dir(&cache);
+        let _web_dir = crate::web_images::testing::set_job_dir(&cache);
         let (hit, miss) = ("https://example.invalid/hit.png", "https://example.invalid/miss.png");
         crate::web_images::testing::cache_picture(&cache, hit);
         let note = format!("![Sea]({hit})\n\n![Gone]({miss})\n\nand inline ![Sea]({hit}) text\n");

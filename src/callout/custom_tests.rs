@@ -1,8 +1,8 @@
 //! The custom callout types of a vault (EDIT-162): the checks of the table, the words they add to the
 //! parser, the colours and icons they get, and the settings file that holds them. The list is one per
-//! process, so every test that sets it holds `test_lock`.
+//! thread in a test build, so a test sees only what it sets itself.
 
-use super::custom::{check, parse_colour, set, test_lock, CustomType, MAX_TYPES};
+use super::custom::{check, parse_colour, set, CustomType, MAX_TYPES};
 use super::icons;
 use super::model::find;
 use super::palette::{tokens, tokens_of_hue, BAR_CONTRAST};
@@ -100,7 +100,6 @@ fn edit_162_only_the_first_64_entries_count() {
 // spec: EDIT-162
 #[test]
 fn edit_162_the_words_of_the_table_are_read_by_the_parser_after_the_built_in_ones() {
-    let _g = test_lock();
     set(&[idea(), entry("note", "#102030", "bug", &[]), entry("Tip2", "#102030", "bug", &["info"])]);
     let kind = |w: &str| parse_head(&format!("[!{w}] T")).unwrap().0;
     assert_eq!(kind("idea"), Kind::Custom(0));
@@ -120,7 +119,6 @@ fn edit_162_the_words_of_the_table_are_read_by_the_parser_after_the_built_in_one
 // spec: EDIT-162
 #[test]
 fn edit_162_setting_the_same_table_again_changes_nothing_and_another_changes_the_generation() {
-    let _g = test_lock();
     set(&[]);
     let before = super::custom::generation();
     set(&[]);
@@ -139,7 +137,6 @@ fn edit_162_setting_the_same_table_again_changes_nothing_and_another_changes_the
 // spec: EDIT-162
 #[test]
 fn edit_162_a_callout_with_no_title_shows_the_name_with_a_capital_in_every_language() {
-    let _g = test_lock();
     set(&[idea(), entry("überall", "#336699", "note", &[])]);
     let c = find("> [!idea]\n> x\n\n> [!überall]\n> y\n");
     assert_eq!(c[0].shown_title(Lang::En), "Idea");
@@ -157,7 +154,6 @@ fn edit_162_a_callout_with_no_title_shows_the_name_with_a_capital_in_every_langu
 // spec: EDIT-162
 #[test]
 fn edit_162_the_icon_is_the_shape_of_the_built_in_type_it_names() {
-    let _g = test_lock();
     set(&[idea(), entry("plain", "#336699", "", &[])]);
     assert_eq!(Kind::Custom(0).shape(), Kind::Tip);
     assert_eq!(icons::path(Kind::Custom(0)), icons::path(Kind::Tip));
@@ -172,7 +168,6 @@ fn palettes() -> Vec<(String, Palette)> {
 // spec: EDIT-162, CFG-085
 #[test]
 fn edit_162_any_colour_is_adjusted_until_it_reads_in_every_theme() {
-    let _g = test_lock();
     // colours that fail on one background or the other: near black, near white, the background colour of a theme, mid grey
     let hues = ["#000000", "#ffffff", "#0a0a0a", "#f8f8f8", "#808080", "#ff00ff", "#ffff00", "#1e1e2e", "#fdf6e3"];
     for (theme, p) in palettes() {

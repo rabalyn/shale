@@ -436,8 +436,10 @@ mod backend {
     use std::time::{Duration, Instant};
     use zeroize::Zeroizing;
 
-    fn attrs<'a>(app: &'a str, server: &'a str, user: &'a str) -> [&'a str; 6] {
-        ["application", app, "server", server, "user", user]
+    /// The attribute list, after `--` so a value that starts with a dash (a user or server name)
+    /// is never taken for an option of `secret-tool` (SEC-049).
+    fn attrs<'a>(app: &'a str, server: &'a str, user: &'a str) -> [&'a str; 7] {
+        ["--", "application", app, "server", server, "user", user]
     }
 
     /// The most a secret-tool answer may hold; more counts as no answer.
