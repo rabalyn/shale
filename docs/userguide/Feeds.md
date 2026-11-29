@@ -24,7 +24,7 @@ social` shows made-up posts.
 
 - Pick the account and the feed (Mastodon: Home, Notifications, Your posts and your lists; Bluesky:
   Following, Notifications, Your posts and saved feeds). Posts show avatar, name, time, boosts, pictures, quoted posts and link cards. A
-  content warning stays closed until you click Show.
+  content warning stays closed until you click Show. Pictures, videos and files of posts are fetched only from servers on the internet, never from an address on your own computer or network.
 - **Replies and the thread of a post:** click the number of replies under a post, or **Show thread**
   (offered for a post that has replies or is a reply). The conversation opens in the same tab: what
   the post replies to is above it, the post itself is highlighted, and the replies are below as a

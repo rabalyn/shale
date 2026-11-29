@@ -136,6 +136,7 @@ mod matrix;
 mod media;
 #[cfg(test)]
 mod modal_keys_ui_tests;
+mod netguard;
 #[cfg(test)]
 mod netshare_env_tests;
 mod note_props;

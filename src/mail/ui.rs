@@ -525,6 +525,8 @@ impl AttAudio {
             .iter()
             .map(|a| {
                 let ext = crate::media::attachment_audio_ext(&a.name, &a.mime)?;
+                // what the sender calls a sound must start like one (SEC-028): a playlist or a script with a sound's name gets no player
+                crate::media::ffmpeg::sniff_format(&a.data[..a.data.len().min(64)])?;
                 // the player knows a sound by its extension: a name without a sound's one gets it
                 let name = if a.name.rsplit_once('.').is_some_and(|(_, e)| e.eq_ignore_ascii_case(ext)) { a.name.clone() } else { format!("{}.{ext}", if a.name.trim().is_empty() { "attachment" } else { a.name.as_str() }) };
                 crate::opener::save_temp_copy(&name, &a.data).ok()

@@ -121,6 +121,8 @@ pub(super) async fn build_client(source: Source<'_>, dir: &std::path::Path, key:
         Source::Homeserver(url) => (builder.homeserver_url(url), url),
     };
     let client = builder.build().await.map_err(|e| format!("Could not reach a Matrix server at “{what}”: {}", words(e)))?;
+    // a name that `.well-known` answers with a plain http address is not followed (SEC-052): the sign-in and the messages would go unencrypted
+    crate::calendar::dav::check_url(client.homeserver().as_str()).map_err(|e| format!("The Matrix server at “{what}” names {} as its address: {e}", client.homeserver().host_str().unwrap_or("?")))?;
     client.media().set_media_retention_policy(media_policy()).await.map_err(|e| format!("The cache of media could not be set up: {}", words(e)))?;
     Ok(client)
 }

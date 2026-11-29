@@ -329,6 +329,43 @@ pub struct Reaction {
     pub own: bool,
 }
 
+/// How far an event of an encrypted room can be trusted to be from who it says (SEC-052): the SDK's shield of the
+/// event. A message that is not `Sound` looks like any other one, so the window and the archive say it.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Shield {
+    /// nothing to say: the room is not encrypted, or the sender's device is verified (or a message that cannot be read)
+    #[default]
+    Sound,
+    /// the sender is not verified: Shale cannot vouch that the message is from them
+    Unverified,
+    /// the sender's device is unknown, was changed or does not match: the message may not be from who it says
+    Suspect,
+    /// the room is encrypted and this message was not: anyone with access to the server could have written it
+    InTheClear,
+}
+
+impl Shield {
+    /// The sentence that goes with the badge and the archive's marker; None for `Sound`.
+    pub fn words(self) -> Option<&'static str> {
+        match self {
+            Shield::Sound => None,
+            Shield::Unverified => Some("Not verified: the sender or their device is not verified, so this message may not be from them."),
+            Shield::Suspect => Some("Not trusted: the sending device is unknown or does not match the sender, so this message may not be from them."),
+            Shield::InTheClear => Some("Not encrypted: this message was sent in the clear into an encrypted room, so it may not be from who it says."),
+        }
+    }
+
+    /// The short word of the badge; None for `Sound`.
+    pub fn badge(self) -> Option<&'static str> {
+        match self {
+            Shield::Sound => None,
+            Shield::Unverified => Some("unverified"),
+            Shield::Suspect => Some("not trusted"),
+            Shield::InTheClear => Some("not encrypted"),
+        }
+    }
+}
+
 /// One event of a timeline. The ids stay on the item: archiving needs them (#762).
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct EventItem {
@@ -346,6 +383,8 @@ pub struct EventItem {
     pub thread_root: Option<String>,
     /// a thread's root: how many replies it has
     pub thread: Option<ThreadSummary>,
+    /// how far the event can be trusted to be from its sender (SEC-052)
+    pub shield: Shield,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]

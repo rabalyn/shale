@@ -28,6 +28,8 @@ calendars it changed. Name, colour and sync interval stay, and the calendar is l
 **Save** applies it to the list, **Done** writes it; **Cancel** drops the change. Local calendars
 have no Edit button.
 
+"Find calendars" sends your password only to the server whose address you entered. If that server sends you on to another one (a redirect, or a calendar home on another host), Shale stops and says which address to enter instead.
+
 ![[calendar-settings.png]]
 
 # Events

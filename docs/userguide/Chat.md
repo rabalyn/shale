@@ -106,6 +106,11 @@ told so; set them up in another Matrix client. A QR code is not offered, the pic
 - Each message shows who wrote it and when. Replies quote the message they answer, an edited message
   says "(edited)", a deleted one says "Message deleted", reactions show their counts, and a message
   that cannot be read says why ("Unable to decrypt: …"). Scroll to the top for older messages.
+- In an encrypted room a message that cannot be vouched for has a small badge by its time: "⚠ unverified"
+  (the sender or their device is not verified), "⚠ not trusted" (the sending device is unknown or does
+  not match the sender) or "⚠ not encrypted" (the message was sent in the clear into an encrypted room).
+  Hover over it for the reason. Such a message may not be from who it says; verify the person (Settings →
+  Matrix) to get rid of the first two. A saved chat gets a `> [!caution]` line at the end of that message.
 - A message with a thread shows its number of replies; click it to read the thread beside the room.
 
 # Pictures and files

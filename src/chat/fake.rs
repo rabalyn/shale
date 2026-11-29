@@ -79,6 +79,7 @@ impl Room<'_> {
             in_reply_to: None,
             thread_root: None,
             thread: None,
+            shield: Shield::Sound,
         };
         more(&mut e);
         let id = e.event_id.clone();
@@ -187,6 +188,14 @@ impl FakeData {
         r.add(base, 6 * H, BEN, Content::Undecryptable(UtdReason::Unknown), |_| {});
         for (ago, reason) in [(5 * H, UtdReason::NoBackup), (4 * H + 40 * 60, UtdReason::SentBeforeJoin), (4 * H + 20 * 60, UtdReason::WithheldUnverified), (4 * H, UtdReason::Withheld)] {
             r.add(base, ago, CARLA, Content::Undecryptable(reason), |_| {});
+        }
+        // messages that cannot be vouched for (CHAT-451)
+        for (ago, user, body, shield) in [
+            (8 * H, BEN, "Can you send me the invoice again?", Shield::Unverified),
+            (7 * H, CARLA, "I changed my number, please call the new one.", Shield::Suspect),
+            (6 * H + 30 * 60, BEN, "Reminder: the review moved to 3 pm.", Shield::InTheClear),
+        ] {
+            r.add(base, ago, user, Content::Message(message(MsgKind::Text, body)), |e| e.shield = shield);
         }
         r.text(base, 3 * H, ADA, "I will redo the icons.");
         events.insert("!design:demo.test".into(), r.events);

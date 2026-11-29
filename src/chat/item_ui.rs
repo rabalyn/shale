@@ -175,6 +175,13 @@ fn message(ui: &mut Ui, e: &EventItem, cx: &mut Cx) {
                     ui.horizontal(|ui| {
                         ui.label(RichText::new(&e.sender.name).strong().color(if e.own { pal.accent } else { hue(&e.sender.user_id) }));
                         ui.label(RichText::new(stamp(e.ts)).size(11.5).color(pal.faint)).on_hover_text(full_time(e.ts));
+                        // a message that cannot be vouched for says so (SEC-052)
+                        if let (Some(badge), Some(why)) = (e.shield.badge(), e.shield.words()) {
+                            let r =
+                                egui::Frame::new().fill(pal.warn_bg).corner_radius(CornerRadius::same(6)).inner_margin(egui::Margin::symmetric(5, 0)).show(ui, |ui| ui.label(RichText::new(format!("⚠ {badge}")).size(11.0).color(pal.warn)));
+                            cx.out.rects.push((format!("shield:{}", e.event_id), r.response.rect));
+                            r.response.on_hover_text(why);
+                        }
                     });
                     if let Some(r) = &e.in_reply_to {
                         reply_quote(ui, r);

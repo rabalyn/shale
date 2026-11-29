@@ -160,6 +160,16 @@ fn chat_007_the_versions_of_a_server_come_back_and_a_dead_server_is_reported_in_
     }
 }
 
+// spec: SEC-052
+#[test]
+fn sec_052_a_homeserver_that_is_not_https_is_refused_unless_it_is_on_this_computer() {
+    let dir = test_dir::TestDir::new("matrix-https");
+    let rt = tokio::runtime::Builder::new_current_thread().enable_all().build().unwrap();
+    let e = rt.block_on(hub::build_client(hub::Source::Homeserver("http://matrix.example.org"), &dir.join("plain"), "a passphrase")).expect_err("plain http is refused");
+    assert!(e.contains("matrix.example.org") && e.contains("https"), "{e}");
+    assert!(rt.block_on(hub::build_client(hub::Source::Homeserver("https://matrix.example.org"), &dir.join("secure"), "a passphrase")).is_ok());
+}
+
 // spec: CHAT-423
 #[test]
 fn chat_423_the_sdks_cache_of_media_follows_the_retention_policy_from_the_moment_the_client_is_built() {
