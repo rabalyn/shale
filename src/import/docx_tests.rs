@@ -657,3 +657,29 @@ fn pandoc_gets_the_tagged_copy_and_when_it_cannot_read_that_the_original() {
     let e = docx::prepare(&convert(&broken, &docx, &root, false, docx::TIMEOUT, &cancel), &mut HashSet::new()).unwrap_err();
     assert_eq!(e, "pandoc could not read “red.docx”: Error: cannot read it");
 }
+
+// spec: SEC-057
+#[test]
+fn sec_057_a_word_file_cannot_embed_what_it_did_not_bring_or_link_a_file_of_this_computer() {
+    let folder = "z_media/2026/11/import_docx_Evil";
+    let text = format!("![[{folder}/media/image1.png]]\n![[file:///etc/passwd]]\n![[{folder}/../../../../secret.png]]\n![[Private note]]\n![[@Library/a.png]]\n[x](file:///etc/passwd) and [[Boss]] and ![[unclosed\n");
+    let out = docx::inert_text(&text, folder);
+    assert!(out.starts_with(&format!("![[{folder}/media/image1.png]]\n")), "its own picture stays: {out}");
+    let rest = out.split_once('\n').unwrap().1;
+    assert!(!rest.replace("\\[[", "").contains("[["), "no live link or embed outside its folder: {out}");
+    assert!(!rest.to_ascii_lowercase().contains("file:/"), "{out}");
+    assert!(rest.contains("(picture left out: ") && rest.contains("Private note"), "the person is told: {out}");
+}
+
+// spec: SEC-057
+#[test]
+fn sec_057_the_pictures_a_word_file_unpacks_to_have_a_limit_in_size_and_number() {
+    let dir = temp_dir("media-budget");
+    std::fs::create_dir_all(dir.join("media")).unwrap();
+    for n in 0..3 {
+        crate::fsutil::create_new(&dir.join("media").join(format!("p{n}.png")), &[0u8; 100]).unwrap();
+    }
+    assert!(docx::check_media(&dir, 300, 3).is_ok());
+    assert!(docx::check_media(&dir, 299, 3).unwrap_err().contains("larger than"));
+    assert!(docx::check_media(&dir, 300, 2).unwrap_err().contains("more than 2"));
+}
