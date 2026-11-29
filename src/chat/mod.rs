@@ -24,7 +24,7 @@
 //! - `view` (the tab), `item_ui` (one timeline item), `sidebar_pane`, `accounts_ui` (settings).
 //!
 //! Read-only toward every real server except for the commands that the person starts in the box and the menus
-//! ([`ChatCommand::Send`], `Cancel`, `Retry`, `Typing`, `MarkRead`, `ResolveIdentity`, `SetNotifyMode`), which only
+//! ([`ChatCommand::Send`], `SendFile`, `Cancel`, `Retry`, `Typing`, `MarkRead`, `ResolveIdentity`, `SetNotifyMode`), which only
 //! `matrix/chat_send.rs` carries out (CHAT-501, #847).
 
 pub mod accounts_ui;
@@ -179,6 +179,8 @@ pub struct RoomSummary {
     pub notify: NotifyMode,
     /// whether the room is end-to-end encrypted, as far as the device knows (CHAT-514)
     pub encryption: Encryption,
+    /// how many people are in the room (joined), 0 when not known: what a file sent to it reaches (CHAT-525)
+    pub members: u64,
     /// unix seconds of the last event
     pub last_activity: i64,
     /// the beginning of the last message
@@ -355,6 +357,8 @@ pub struct Reaction {
 pub enum SendState {
     /// on its way (`NotSentYet`), or waiting in the send queue, which is stored: after a restart too
     Sending,
+    /// a file that is being uploaded, `percent` of it so far (CHAT-528: "Uploading photo.png 40 %")
+    Uploading { percent: u8 },
     /// the queue waits for the connection or for the account to come back, and sends by itself
     Waiting,
     /// the queue gave up on it until the person says so: `why` is in words and never holds the message's text;
@@ -453,6 +457,12 @@ pub enum ChatCommand {
     /// a message of the box, whose hold is over (CHAT-509): the Markdown as typed after the rewrite of CHAT-505, and its
     /// HTML subset (no HTML: a plain message). The real source gives it to the SDK's send queue (CHAT-510).
     Send { room: String, message: Outgoing },
+    /// a file of the vault, after the person confirmed it (CHAT-525) and its text went (CHAT-528): the real source gives it
+    /// to the room's send queue as `m.file` (or `m.image`, `m.video`, `m.audio`), encrypted by the SDK in an encrypted room
+    /// (CHAT-501). Answered as `FileQueued` or `FileNotSent`.
+    SendFile { room: String, file: FileOut },
+    /// ask for the largest file the account's server takes (CHAT-524, CHAT-525): answered as `UploadLimit`. Reads only.
+    UploadLimit,
     /// change a room's notification mode on the server (CHAT-530, #800): the one write the room menu starts; answered
     /// by the changed list of rooms (CHAT-170), or `NotifyModeFailed`
     SetNotifyMode { room: String, mode: notify::NotifyMode },
@@ -467,6 +477,21 @@ pub enum ChatCommand {
     /// a person whose device or identity stopped a send: stop trusting them, or trust their new identity (CHAT-516),
     /// after the person confirmed it in a dialog that names them
     ResolveIdentity { user: String, action: IdentityAction },
+}
+
+/// A file to send (CHAT-528): its name (never its path, CHAT-527), its type and its bytes, which were read after the
+/// confirmation and are those that were confirmed (CHAT-524). The bytes are **never printed**.
+#[derive(Clone, PartialEq, Eq)]
+pub struct FileOut {
+    pub name: String,
+    pub mime: String,
+    pub bytes: Arc<Vec<u8>>,
+}
+
+impl std::fmt::Debug for FileOut {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "FileOut({}, {} bytes)", self.mime, self.bytes.len())
+    }
 }
 
 /// What the person decided about someone whose identity changed (CHAT-516).
@@ -581,6 +606,19 @@ pub enum ChatUpdate {
         message: Outgoing,
         why: String,
     },
+    /// a file is saved in the send queue (CHAT-528): it shows in the timeline as a local echo with its progress
+    FileQueued {
+        room: String,
+        name: String,
+    },
+    /// a file could not be handed to the send queue (CHAT-528, CHAT-529): `why` is in words and holds nothing of the file
+    FileNotSent {
+        room: String,
+        name: String,
+        why: String,
+    },
+    /// the largest file the account's server takes, when it said (CHAT-524)
+    UploadLimit(Option<u64>),
     /// something went wrong that the person should hear about
     Error(String),
 }
@@ -620,6 +658,9 @@ impl std::fmt::Debug for ChatUpdate {
             ChatUpdate::Restarted => f.write_str("Restarted"),
             ChatUpdate::Queued { room } => f.debug_struct("Queued").field("room", room).finish(),
             ChatUpdate::NotSent { room, message, why } => f.debug_struct("NotSent").field("room", room).field("message", message).field("why", why).finish(),
+            ChatUpdate::FileQueued { room, name } => f.debug_struct("FileQueued").field("room", room).field("name", name).finish(),
+            ChatUpdate::FileNotSent { room, name, why } => f.debug_struct("FileNotSent").field("room", room).field("name", name).field("why", why).finish(),
+            ChatUpdate::UploadLimit(l) => f.debug_tuple("UploadLimit").field(l).finish(),
             ChatUpdate::Error(e) => f.debug_tuple("Error").field(e).finish(),
         }
     }

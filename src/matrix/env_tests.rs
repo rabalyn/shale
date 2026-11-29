@@ -474,6 +474,11 @@ struct Watch {
     restarts: u32,
     /// how many messages the chat said are in its stored send queue (CHAT-509)
     queued: u32,
+    /// the files the chat said are in its stored send queue (CHAT-528), the ones it refused with the reason (CHAT-529), and
+    /// the limit of the server's uploads when it said (CHAT-524)
+    files_queued: Vec<String>,
+    files_refused: Vec<(String, String)>,
+    upload_limit: Option<Option<u64>>,
     /// every state of the verification and of the recovery, in order, and the devices of the account (CHAT-300)
     verifies: Vec<crate::chat::trust::Verify>,
     recovers: Vec<crate::chat::trust::Recover>,
@@ -508,6 +513,9 @@ impl Watch {
             ChatUpdate::NotSent { room, why, .. } => self.errors.push(format!("{room}: {why}")),
             ChatUpdate::Restarted => self.restarts += 1,
             ChatUpdate::Queued { .. } => self.queued += 1,
+            ChatUpdate::FileQueued { name, .. } => self.files_queued.push(name),
+            ChatUpdate::FileNotSent { name, why, .. } => self.files_refused.push((name, why)),
+            ChatUpdate::UploadLimit(limit) => self.upload_limit = Some(limit),
         }
     }
 
@@ -1658,4 +1666,194 @@ fn matrix_env_send_by_default_an_unsigned_device_of_an_unverified_bob_gets_the_k
     duo.signed.sign_out(&a);
     duo.signed.sign_out(&b);
     second.sign_out(&bob2.id);
+}
+
+/// A vault folder with these files, the way a person has one: the files of CHAT-524 come out of it by their links.
+fn vault_with(tag: &str, files: &[(&str, &[u8])]) -> (TestDir, crate::vault::Vault) {
+    let dir = TestDir::new(tag);
+    for (rel, bytes) in files {
+        let p = dir.path().join(rel);
+        std::fs::create_dir_all(p.parent().unwrap()).unwrap();
+        std::fs::write(p, bytes).unwrap();
+    }
+    let vault = crate::vault::Vault::open(dir.path()).unwrap();
+    (dir, vault)
+}
+
+/// What the window does for a file of a box (CHAT-524 to CHAT-526) up to the command: the link is resolved in the vault, the file is
+/// looked at and checked, and read again after the confirmation; the command carries the file's name, type and bytes.
+fn file_command(vault: &crate::vault::Vault, room: &str, link: &str) -> (crate::chat::ChatCommand, crate::chat::composer::attach::Prepared) {
+    use crate::chat::composer::attach::{self, CheckEnv, Link, ReadError};
+    use std::sync::atomic::AtomicBool;
+    let links = attach::resolve(vault, link);
+    let Link::Attach(cand) = &links.items[0].link else { panic!("{link} is not a file: {:?}", links.items) };
+    let no = AtomicBool::new(false);
+    let prepared = attach::prepare(&vault.root, cand, &CheckEnv { private_folders: vec![], archive_folder: "Chat".into() }, &no).unwrap();
+    let bytes = attach::read_confirmed(&vault.root, cand, &prepared, &no).unwrap_or_else(|e: ReadError| panic!("{e:?}"));
+    let file = crate::chat::FileOut { name: cand.name.clone(), mime: cand.mime.clone(), bytes: std::sync::Arc::new(bytes) };
+    (crate::chat::ChatCommand::SendFile { room: room.to_string(), file }, prepared)
+}
+
+/// The event of a timeline that carries a file of this name.
+fn file_event(events: Vec<crate::chat::EventItem>, name: &str) -> Option<crate::chat::EventItem> {
+    events.into_iter().find(|e| matches!(&e.content, crate::chat::Content::Message(m) if m.attachment.as_ref().is_some_and(|a| a.name == name)))
+}
+
+// spec: CHAT-524, CHAT-527, CHAT-528
+#[test]
+#[ignore = "needs the Matrix test stack on the homelab (src/matrix/env_tests.rs)"]
+fn matrix_env_send_a_linked_note_arrives_as_m_file_decryptable_by_bob_in_the_encrypted_room() {
+    use crate::chat::{ChatCommand, Content, MediaKey, MsgKind};
+    let Some(stack) = Stack::up() else { return };
+    let Some(tool) = seed_tool() else { return };
+    // (this stack's Synapse encrypts every room it makes, so the upload of a file to a room that is not encrypted cannot be had here;
+    // the SDK's own `send_attachment` takes that branch, and the confirmation says "NOT encrypted", CHAT-525, made-up source)
+    let dir = TestDir::new("matrix-env-send-file");
+    let group = scratch_room(&tool);
+    let mut duo = Duo::up(&stack, &dir);
+    let id = duo.open(&group);
+    let note = format!("# Plan\nsee the plan {}\n", crate::calendar::time::now());
+    let picture = crate::chat::fake::picture("env-file");
+    let (_vault_dir, vault) = vault_with("matrix-env-send-file-vault", &[("Notes/Plan.md", note.as_bytes()), ("pics/photo.png", &picture)]);
+    // the server's limit is known before anything is sent (CHAT-524)
+    duo.signed.chat(&duo.alice.id.clone(), ChatCommand::UploadLimit);
+    duo.until("the limit", |a, _| a.upload_limit.is_some());
+    assert!(matches!(duo.wa.upload_limit, Some(Some(limit)) if limit > 1024), "{:?}", duo.wa.upload_limit);
+    // a text, then the note and the picture: the files go after the text, in the order of the links
+    let text = unique("the plan is attached");
+    duo.alice_sends(&group, &text, None);
+    for link in ["[[Plan]]", "[[photo.png]]"] {
+        let (command, _) = file_command(&vault, &group, link);
+        duo.signed.chat(&duo.alice.id.clone(), command);
+    }
+    duo.until("Bob has the text, the note and the picture", |_, b| {
+        let events = b.events(&id);
+        file_event(events.clone(), "Plan.md").is_some() && file_event(events.clone(), "photo.png").is_some() && message_bodies(&events).contains(&text)
+    });
+    assert_eq!(duo.wa.files_queued, ["Plan.md", "photo.png"], "the chat said both are in its stored send queue, in order; refused: {:?}", duo.wa.files_refused);
+    let events = duo.wb.events(&id);
+    let at = |pred: &dyn Fn(&crate::chat::EventItem) -> bool| events.iter().position(pred).unwrap();
+    let (t, n, p) = (
+        at(&|e| matches!(&e.content, Content::Message(m) if m.body == text)),
+        at(&|e| matches!(&e.content, Content::Message(m) if m.attachment.as_ref().is_some_and(|a| a.name == "Plan.md"))),
+        at(&|e| matches!(&e.content, Content::Message(m) if m.attachment.as_ref().is_some_and(|a| a.name == "photo.png"))),
+    );
+    assert!(t < n && n < p, "the text reads first, then the files: {t} {n} {p}");
+    // as the event types of the spec: `m.file` for a note, `m.image` for a picture; the name only, never a path
+    let (Content::Message(note_msg), Content::Message(pic_msg)) = (&file_event(events.clone(), "Plan.md").unwrap().content, &file_event(events.clone(), "photo.png").unwrap().content) else { panic!("messages") };
+    assert_eq!(note_msg.kind, MsgKind::File);
+    assert_eq!(pic_msg.kind, MsgKind::Image);
+    let (note_att, pic_att) = (note_msg.attachment.clone().unwrap(), pic_msg.attachment.clone().unwrap());
+    assert_eq!((note_att.name.as_str(), note_att.mime.as_str(), note_att.size), ("Plan.md", "text/markdown", note.len() as u64));
+    assert_eq!((pic_att.name.as_str(), pic_att.mime.as_str()), ("photo.png", "image/png"));
+    assert!(!note_msg.body.contains('/') && !pic_msg.body.contains('/'), "no path: {:?} {:?}", note_msg.body, pic_msg.body);
+    // Bob decrypts them: the bytes are the files' bytes, as they were on disk
+    for key in [&note_att.source, &pic_att.source] {
+        duo.signed.chat(&duo.bob.id.clone(), ChatCommand::FetchMedia(MediaKey(key.0.clone())));
+    }
+    duo.until("Bob's downloads", |_, b| b.media.contains_key(&note_att.source) && b.media.contains_key(&pic_att.source));
+    assert_eq!(duo.wb.media[&note_att.source].as_ref().unwrap().as_slice(), note.as_bytes());
+    assert_eq!(duo.wb.media[&pic_att.source].as_ref().unwrap().as_slice(), picture.as_slice());
+    // Alice's timeline shows each once: the remote echo replaced the local one
+    let mine = duo.wa.events(&id);
+    assert_eq!(mine.iter().filter(|e| matches!(&e.content, Content::Message(m) if m.attachment.as_ref().is_some_and(|a| a.name == "Plan.md"))).count(), 1);
+    assert!(mine.iter().filter(|e| e.own && e.send.is_some()).count() == 0, "nothing is left on its way: {mine:?}");
+    // a file larger than the server takes is refused before it is handed over, naming both sizes (CHAT-524, CHAT-529)
+    if let Some(Some(limit)) = duo.wa.upload_limit {
+        if limit <= 64 * 1024 * 1024 {
+            let big = crate::chat::FileOut { name: "Big.bin".into(), mime: "application/octet-stream".into(), bytes: std::sync::Arc::new(vec![1u8; limit as usize + 1]) };
+            duo.signed.chat(&duo.alice.id.clone(), ChatCommand::SendFile { room: group.clone(), file: big });
+            duo.until("the refusal", |a, _| !a.files_refused.is_empty());
+            let (name, why) = duo.wa.files_refused[0].clone();
+            assert_eq!(name, "Big.bin");
+            assert!(why.contains("takes") && why.contains("at most") && why.contains("MB"), "{why}");
+            duo.listen(3);
+            assert!(file_event(duo.wb.events(&id), "Big.bin").is_none() && file_event(duo.wa.events(&id), "Big.bin").is_none(), "nothing was handed over");
+        }
+    }
+    let (a, b) = (duo.alice.id.clone(), duo.bob.id.clone());
+    duo.signed.sign_out(&a);
+    duo.signed.sign_out(&b);
+}
+
+// spec: CHAT-526, CHAT-528
+#[test]
+#[ignore = "needs the Matrix test stack on the homelab (src/matrix/env_tests.rs)"]
+fn matrix_env_send_a_note_with_planted_personal_data_is_blocked_until_checked_and_then_arrives() {
+    use crate::chat::composer::attach::{self, CheckEnv};
+    use crate::chat::state::files::{Pending, Stage};
+    let Some(stack) = Stack::up() else { return };
+    let Some(tool) = seed_tool() else { return };
+    let dir = TestDir::new("matrix-env-send-planted");
+    let group = scratch_room(&tool);
+    let mut duo = Duo::up(&stack, &dir);
+    let id = duo.open(&group);
+    // the planted-data vault: a note with an address, one without, and one of the chat archive
+    let planted = "# Contact\nwrite to anna.beispiel@example.org\n";
+    let (_vault_dir, vault) = vault_with("matrix-env-send-planted-vault", &[("Planted.md", planted.as_bytes()), ("Clean.md", b"# Clean\nnothing\n"), ("Chat/ada/Room/day.md", b"---\ntype: chat-messages\n---\nhi\n")]);
+    let no = std::sync::atomic::AtomicBool::new(false);
+    let env = CheckEnv { private_folders: vec![], archive_folder: "Chat".into() };
+    let check = |link: &str| {
+        let links = attach::resolve(&vault, link);
+        let attach::Link::Attach(c) = &links.items[0].link else { panic!("{link}") };
+        (c.clone(), attach::prepare(&vault.root, c, &env, &no).unwrap())
+    };
+    // the note with the address: a finding, and the dialog's button is not enabled before the note was opened from there
+    let (cand, prepared) = check("[[Planted]]");
+    assert!(prepared.findings.iter().any(|f| f.kind == crate::personal_data::Kind::Email) && prepared.needs_check(), "{prepared:?}");
+    let blocked = |opened: bool, p: &attach::Prepared| {
+        let pending = Pending::for_test(cand.clone(), Stage::Ready(p.clone()), opened);
+        pending.blocked(None)
+    };
+    assert!(blocked(false, &prepared).is_some_and(|why| why.contains("Open it and check it first")));
+    assert_eq!(blocked(true, &prepared), None, "after it was opened and the dialog asked again");
+    // the clean note needs nothing; the archive note needs the step without any finding
+    assert!(!check("[[Clean]]").1.needs_check());
+    assert!(check("[[day]]").1.guarded.is_some());
+    // after the step it arrives: the note as it is on disk
+    let (command, _) = file_command(&vault, &group, "[[Planted]]");
+    duo.signed.chat(&duo.alice.id.clone(), command);
+    duo.until("Bob has the note", |_, b| file_event(b.events(&id), "Planted.md").is_some());
+    let Some(crate::chat::Content::Message(m)) = file_event(duo.wb.events(&id), "Planted.md").map(|e| e.content) else { panic!("a message") };
+    let key = m.attachment.unwrap().source;
+    duo.signed.chat(&duo.bob.id.clone(), crate::chat::ChatCommand::FetchMedia(crate::chat::MediaKey(key.0.clone())));
+    duo.until("Bob's download", |_, b| b.media.contains_key(&key));
+    assert_eq!(duo.wb.media[&key].as_ref().unwrap().as_slice(), planted.as_bytes());
+    let (a, b) = (duo.alice.id.clone(), duo.bob.id.clone());
+    duo.signed.sign_out(&a);
+    duo.signed.sign_out(&b);
+}
+
+// spec: CHAT-528, CHAT-529
+#[test]
+#[ignore = "needs the Matrix test stack on the homelab (src/matrix/env_tests.rs)"]
+fn matrix_env_send_a_file_that_waits_in_the_queue_can_be_cancelled_and_never_arrives() {
+    use crate::chat::{ChatCommand, Content};
+    let Some(stack) = Stack::up() else { return };
+    let Some(tool) = seed_tool() else { return };
+    let dir = TestDir::new("matrix-env-send-cancel");
+    let group = scratch_room(&tool);
+    let mut duo = Duo::up(&stack, &dir);
+    let id = duo.open(&group);
+    // two large files keep the room's send queue busy while a small one waits behind them: the small one is taken back
+    let big = |n: &str| crate::chat::FileOut { name: n.into(), mime: "application/octet-stream".into(), bytes: std::sync::Arc::new((0..20 * 1024 * 1024u32).map(|i| (i.wrapping_mul(2_654_435_761) >> 24) as u8).collect()) };
+    let small = crate::chat::FileOut { name: "Waits.txt".into(), mime: "text/plain".into(), bytes: std::sync::Arc::new(b"never sent".to_vec()) };
+    let alice = duo.alice.id.clone();
+    for file in [big("First.bin"), big("Second.bin"), small] {
+        duo.signed.chat(&alice, ChatCommand::SendFile { room: group.clone(), file });
+    }
+    duo.until("the echo of the small file", |a, _| a.events(&id).iter().any(|e| e.send.is_some() && matches!(&e.content, Content::Message(m) if m.attachment.as_ref().is_some_and(|x| x.name == "Waits.txt"))));
+    let echo = file_event(duo.wa.events(&id), "Waits.txt").unwrap();
+    assert!(echo.send.is_some() && echo.own);
+    duo.signed.chat(&alice, ChatCommand::Cancel { room: group.clone(), item: echo.event_id.clone() });
+    duo.until("the echo is gone", |a, _| file_event(a.events(&id), "Waits.txt").is_none());
+    // the others arrive; the cancelled one never does
+    duo.until("Bob has both large files", |_, b| file_event(b.events(&id), "First.bin").is_some() && file_event(b.events(&id), "Second.bin").is_some());
+    duo.until("Alice's timeline has nothing on its way", |a, _| a.events(&id).iter().all(|e| e.send.is_none()));
+    duo.listen(5);
+    assert!(file_event(duo.wb.events(&id), "Waits.txt").is_none() && file_event(duo.wa.events(&id), "Waits.txt").is_none(), "taken back before it left: nobody has it");
+    assert!(duo.wa.errors.is_empty(), "{:?}", duo.wa.errors);
+    let b = duo.bob.id.clone();
+    duo.signed.sign_out(&alice);
+    duo.signed.sign_out(&b);
 }

@@ -241,8 +241,17 @@ fn send_line(ui: &mut Ui, e: &EventItem, state: &SendState, cx: &mut Cx) {
             r.clicked()
         };
         match state {
-            SendState::Sending | SendState::Waiting => {
-                let text = if *state == SendState::Sending { "Sending…" } else { "Waiting for the connection…" };
+            SendState::Sending | SendState::Waiting | SendState::Uploading { .. } => {
+                // a file that goes up says how far it is (CHAT-528)
+                let name = match &e.content {
+                    Content::Message(m) => m.attachment.as_ref().map_or("", |a| a.name.as_str()),
+                    _ => "",
+                };
+                let text = match state {
+                    SendState::Uploading { percent } => format!("Uploading {name} {percent} %"),
+                    SendState::Sending => "Sending…".to_string(),
+                    _ => "Waiting for the connection…".to_string(),
+                };
                 let l = ui.label(RichText::new(text).size(12.0).color(pal.faint));
                 cx.out.rects.push((format!("send-state:{id}"), l.rect));
                 if button(ui, "cancel", "Cancel", cx.out) {

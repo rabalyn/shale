@@ -113,6 +113,9 @@ fn chat_105_the_demo_views_show_the_made_up_account() {
     app.show_chat_demo("chat-compose");
     let chat = ChatRef { account: fake::entry().id, room: fake::DEV.into() };
     assert!(app.chat.composer.text(&chat).contains("[!note]") && matches!(&app.tabbar.tabs[app.tabbar.active].view, View::Chat(Some(c)) if *c == chat));
+    // the view of the question about a file (CHAT-525, CHAT-531): a chip in the box and the dialog of the file
+    app.show_chat_demo("chat-confirm");
+    assert!(app.chat.composer.candidates(&chat).len() == 1 && app.chat.files.front().is_some_and(|p| p.cand.name == "Release notes.md"));
     // the view of the emoji picker (CHAT-519, CHAT-531): the box of the same room, with a short draft
     app.show_chat_demo("chat-emoji");
     assert!(app.chat.composer.text(&chat).starts_with("Shipping") && matches!(&app.tabbar.tabs[app.tabbar.active].view, View::Chat(Some(c)) if *c == chat));

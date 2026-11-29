@@ -27,6 +27,15 @@ impl FileKind {
     }
 }
 
+/// What a link target names, exactly ([`Vault::resolve_exactly`]).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Lookup {
+    Missing,
+    One(PathBuf),
+    /// the name of this many files (or the alias of this many notes)
+    Many(usize),
+}
+
 #[derive(Clone, Debug)]
 pub struct FileEntry {
     /// Path relative to the vault root, always with '/' separators when displayed.
@@ -1181,6 +1190,24 @@ impl Vault {
             (!same, c.components().count(), rel_to_string(c))
         });
         best.into_iter().next()
+    }
+
+    /// What a link target names, **exactly**: no file, one file, or several (the name of more than one file, or an alias
+    /// that more than one note has). [`Vault::resolve`] picks the nearest of several; a caller that must not guess
+    /// which file leaves the computer (CHAT-524) asks this instead. The rules of finding are `resolve`'s.
+    pub fn resolve_exactly(&self, target: &str, from: Option<&Path>) -> Lookup {
+        let target = target.trim();
+        if target.is_empty() {
+            return Lookup::Missing;
+        }
+        if !target.contains('/') {
+            return match self.named(&name_key(target)) {
+                None => Lookup::Missing,
+                Some((c, _)) if c.len() == 1 => Lookup::One(c[0].clone()),
+                Some((c, _)) => Lookup::Many(c.len()),
+            };
+        }
+        self.resolve(target, from).map_or(Lookup::Missing, Lookup::One)
     }
 
     /// The library folders of this device, as the global settings have them (MEDIA-014). Nothing in
