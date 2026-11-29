@@ -212,7 +212,7 @@ pub struct Repo {
 
 impl Repo {
     /// `git -C <vault> [--git-dir=… --work-tree=…] args…`, not started.
-    pub(crate) fn command(&self, args: &[OsString]) -> std::process::Command {
+    pub(crate) fn command(&self, args: &[OsString]) -> super::GitCommand {
         let mut all: Vec<OsString> = vec![];
         if let Some(gd) = &self.git_dir {
             let mut a = OsString::from("--git-dir=");

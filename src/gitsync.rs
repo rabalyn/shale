@@ -31,6 +31,26 @@ impl Default for Git {
     }
 }
 
+/// A git command with the right of its run to ask for a token (SEC-054): the right ends when this
+/// is dropped, so keep it until the child has ended. It is used as the [`Command`] it holds.
+pub(crate) struct GitCommand {
+    cmd: Command,
+    _lease: Option<askpass_channel::Lease>,
+}
+
+impl std::ops::Deref for GitCommand {
+    type Target = Command;
+    fn deref(&self) -> &Command {
+        &self.cmd
+    }
+}
+
+impl std::ops::DerefMut for GitCommand {
+    fn deref_mut(&mut self) -> &mut Command {
+        &mut self.cmd
+    }
+}
+
 /// The result of a command that ran.
 #[derive(Debug)]
 pub(crate) struct Out {
@@ -47,13 +67,13 @@ impl Out {
 
 impl Git {
     /// `git -C <dir> args…` with stdin closed, no prompts and no inherited repository variables.
-    pub(crate) fn command(&self, dir: &Path, args: &[&OsStr]) -> Command {
+    pub(crate) fn command(&self, dir: &Path, args: &[&OsStr]) -> GitCommand {
         let mut c = crate::program::command(&self.program);
         if refuses(dir, args) {
             // SEC-029: nothing runs in a repository that is not trusted; git is pointed at a
             // folder that is none, and fails
             c.arg("--git-dir").arg(no_hooks_dir().join("not-a-repository")).args(["rev-parse", "--git-dir"]);
-            return self.finish_command(c);
+            return GitCommand { cmd: self.finish_command(c), _lease: None };
         }
         c.args(hardening(args.first().is_some_and(|a| *a == "lfs") && args.get(1).is_some_and(|a| *a == "install")));
         c.arg("-C").arg(dir);
@@ -61,10 +81,22 @@ impl Git {
         #[cfg(test)]
         if args.first().is_some_and(|a| *a == "lfs") && self.env.iter().any(|(k, _)| k == NO_LFS) {
             c.arg("lfs-is-hidden-by-the-test");
-            return self.finish_command(c);
+            return GitCommand { cmd: self.finish_command(c), _lease: None };
         }
         c.args(args);
-        self.finish_command(c)
+        self.leased(self.finish_command(c))
+    }
+
+    /// `c` as the run of a git that asks Shale for passwords gets it: with the nonce and the channel
+    /// of this run in its environment, valid until the returned value is dropped (SEC-054). A
+    /// `Git` without the helper (SYNC-054), or a process that cannot make a channel, gets none.
+    fn leased(&self, mut c: Command) -> GitCommand {
+        let asks = self.env.iter().any(|(k, v)| k == credentials::ASKPASS_ENV && v == "1");
+        let lease = asks.then(askpass_channel::lease).and_then(Result::ok);
+        if let Some(lease) = &lease {
+            c.envs(lease.env());
+        }
+        GitCommand { cmd: c, _lease: lease }
     }
 
     fn finish_command(&self, mut c: Command) -> Command {
@@ -791,6 +823,7 @@ pub fn host_name() -> String {
     "this computer".into()
 }
 
+pub mod askpass_channel;
 pub mod credentials;
 pub mod detect;
 pub mod history;
@@ -844,6 +877,8 @@ pub fn hide_lfs(git: &mut Git) {
 }
 
 // the fake programs are shell scripts: these run on Unix
+#[cfg(test)]
+mod askpass_channel_tests;
 #[cfg(test)]
 mod credentials_tests;
 #[cfg(test)]

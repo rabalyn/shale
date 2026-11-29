@@ -23,7 +23,7 @@ use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::ffi::OsString;
 use std::io::{self, Write};
 use std::path::{Component, Path, PathBuf};
-use std::process::{Command, Stdio};
+use std::process::Stdio;
 use std::time::Duration;
 
 /// The marker a synced purge commits (synced like any file of `.shale/`): the rewrites of the history, newest last.
@@ -185,7 +185,7 @@ fn os(args: &[&str]) -> Vec<OsString> {
 }
 
 /// Run a command with extra environment and a text on its standard input.
-fn exec(mut cmd: Command, env: &[(&str, String)], input: Option<Vec<u8>>) -> Result<Out, String> {
+fn exec(mut cmd: super::GitCommand, env: &[(&str, String)], input: Option<Vec<u8>>) -> Result<Out, String> {
     for (k, v) in env {
         cmd.env(k, v);
     }

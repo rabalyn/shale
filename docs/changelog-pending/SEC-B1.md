@@ -6,3 +6,4 @@
 ### Fixed
 
 - A committed `.lfsconfig` that names another server than `origin`, or an `http` address, no longer moves the upload and download of media files; an address with an access token as its user name is refused and shown as `***` (SEC-031).
+- Git gets a saved sign-in token only from the Shale that started that git run: the helper git asks no longer reads the keyring itself, it asks the running Shale over a private channel with a one-run key, so another program that starts it gets nothing (SEC-054, SEC-055).
