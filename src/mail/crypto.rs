@@ -364,6 +364,8 @@ impl SigLine {
             Trust::Undefined | Trust::Unknown => "you have not certified this key",
         };
         let (mut level, mut text) = match s.state {
+            // a signature on part of the mail says nothing about who wrote the rest: no word of trust for it
+            SigState::Good if self.scope != Scope::Whole => (Level::Warn, format!("{std} signature checks out for the signed part: {who} (key {fp}).")),
             SigState::Good => {
                 let l = if matches!(s.trust, Trust::Full | Trust::Ultimate) { Level::Good } else { Level::Warn };
                 (l, format!("{std} signature is valid: {who} (key {fp}); {trust}."))
@@ -465,6 +467,7 @@ fn record_error(sec: &mut Security, e: &GpgError) {
 fn add_signatures(ctx: &Ctx<'_>, sec: &mut Security, standard: CryptoStandard, sigs: Vec<SigStatus>, scope: Scope) {
     for sig in sigs {
         let from_ok = match (&ctx.from_addr, sig.state) {
+            (Some(from), SigState::Good | SigState::ExpiredKey | SigState::ExpiredSig) if !sig.emails.is_empty() => Some(sig.emails.iter().any(|a| a.eq_ignore_ascii_case(from))),
             (Some(from), SigState::Good | SigState::ExpiredKey | SigState::ExpiredSig) if crate::mail::gpg::is_key_id(&sig.fingerprint) => match ctx.g.key_info(standard, &sig.fingerprint, ctx.cancel) {
                 Ok(Some(k)) if !k.emails.is_empty() => Some(k.emails.iter().any(|a| a.eq_ignore_ascii_case(from))),
                 _ => None,
@@ -651,7 +654,9 @@ pub struct KeyLookup {
 
 /// Can a mail be encrypted to this key?
 fn encryptable(k: &KeyInfo, s: CryptoStandard) -> bool {
-    k.usable() && k.can_encrypt && !(s == CryptoStandard::OpenPgp && k.validity == 'n')
+    // an S/MIME certificate counts only when its chain was validated to a root the person trusts (SEC-043); the
+    // listing of such certificates is made with validation
+    k.usable() && k.can_encrypt && !(s == CryptoStandard::OpenPgp && k.validity == 'n') && !(s == CryptoStandard::Smime && !matches!(k.validity, 'u' | 'f' | 'm'))
 }
 
 fn rank(k: &KeyInfo) -> u8 {
@@ -1580,7 +1585,7 @@ mod tests {
     fn the_strip_says_what_gnupg_said_with_a_colour_for_each_state() {
         let line = |state, trust, scope, from_ok| SigLine {
             standard: CryptoStandard::OpenPgp,
-            sig: SigStatus { state, key_id: "AAAA".into(), fingerprint: "0123456789ABCDEF0123456789ABCDEF01234567".into(), signer: "Ada <ada@x.org>".into(), trust, time: None },
+            sig: SigStatus { state, key_id: "AAAA".into(), fingerprint: "0123456789ABCDEF0123456789ABCDEF01234567".into(), signer: "Ada <ada@x.org>".into(), trust, time: None, emails: vec![] },
             scope,
             from_ok,
         };
@@ -1663,7 +1668,7 @@ mod tests {
         KeyInfo { fingerprint: fpr.into(), key_id: String::new(), uids: Vec::new(), emails: Vec::new(), validity, can_encrypt, can_sign: true, expires: None, secret: false }
     }
 
-    // spec: MAIL-192, MAIL-193
+    // spec: MAIL-192, MAIL-193, SEC-043
     #[test]
     fn the_best_key_for_an_address_is_usable_able_to_encrypt_and_the_most_trusted() {
         let pgp = CryptoStandard::OpenPgp;
@@ -1682,8 +1687,12 @@ mod tests {
         assert_eq!(best(unusable, CryptoStandard::Smime), None);
         // "never trusted" is refused for OpenPGP only
         assert_eq!(best(vec![info('n', true, "N")], pgp), None);
-        assert_eq!(best(vec![info('n', true, "N")], CryptoStandard::Smime), Some("N".into()));
+        assert_eq!(best(vec![info('n', true, "N")], CryptoStandard::Smime), None);
         assert_eq!(best(Vec::new(), pgp), None);
+        // an S/MIME certificate counts only when its chain was validated to a trusted root (SEC-043)
+        let smime = |keys: Vec<KeyInfo>| best_key(keys, CryptoStandard::Smime).map(|k| k.fingerprint);
+        assert_eq!(smime(vec![info('-', true, "U"), info('q', true, "Q"), info('n', true, "N")]), None);
+        assert_eq!(smime(vec![info('-', true, "U"), info('f', true, "F")]), Some("F".into()));
     }
 
     // spec: MAIL-174, MAIL-181, MAIL-197

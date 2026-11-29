@@ -1478,8 +1478,11 @@ impl Client {
             Part::Full => self.limits.max_message,
             Part::Headers => self.limits.max_small_literal,
         };
+        // only what was asked for is kept: a server that answers for another UID (or for UID 0) must not be able to
+        // name a stored copy that was not requested (SEC-044)
+        let wanted: std::collections::HashSet<u32> = uids.iter().copied().filter(|u| *u != 0).collect();
         self.run_ok(&format!("UID FETCH {} (UID FLAGS INTERNALDATE RFC822.SIZE {item})", uid_set(uids)), limit, |u| match u {
-            Untagged::Fetch(f) => on(f),
+            Untagged::Fetch(f) if wanted.contains(&f.uid) => on(f),
             _ => Ok(()),
         })?;
         Ok(())
@@ -1493,7 +1496,7 @@ impl Client {
             _ => String::new(),
         };
         self.run_ok(&format!("UID FETCH 1:* (UID FLAGS){tail}"), self.limits.max_small_literal, |u| match u {
-            Untagged::Fetch(f) => on(f),
+            Untagged::Fetch(f) if f.uid != 0 => on(f),
             _ => Ok(()),
         })?;
         Ok(())

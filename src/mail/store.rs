@@ -70,6 +70,10 @@ pub fn folder_dir_name(name: &str) -> String {
             out.push_str(&format!("%{b:02X}"));
         }
     }
+    // a name that Windows keeps for devices (`CON`, `NUL`, `COM1`…) is not a folder there: its first letter is escaped
+    if is_device_name(&out) {
+        out = format!("%{:02X}{}", out.as_bytes()[0], &out[1..]);
+    }
     if out.is_empty() {
         out.push('_');
     }
@@ -82,6 +86,12 @@ pub fn folder_dir_name(name: &str) -> String {
         out = format!("long-{h:016x}");
     }
     out
+}
+
+/// `CON`, `PRN`, `AUX`, `NUL`, `COM1` to `COM9` and `LPT1` to `LPT9`, in any case.
+fn is_device_name(s: &str) -> bool {
+    let up = s.to_ascii_uppercase();
+    matches!(up.as_str(), "CON" | "PRN" | "AUX" | "NUL") || (up.len() == 4 && (up.starts_with("COM") || up.starts_with("LPT")) && up.as_bytes()[3].is_ascii_digit() && up.as_bytes()[3] != b'0')
 }
 
 /// The folder name for a directory name made by [`folder_dir_name`] (None for a `long-` one).
@@ -376,10 +386,13 @@ impl MailStore {
     fn remember_folder_name(&self, folder: &FolderRow) -> Result<()> {
         let dir = self.root.join(&folder.account).join(folder_dir_name(&folder.name));
         let file = dir.join("name.txt");
-        if !file.exists() {
-            fsutil::write_atomic(&file, folder.name.as_bytes())?;
+        match fsutil::read(&file) {
+            // another folder owns this directory: its name only differs in case (a case-insensitive file system) or
+            // has the same hash; their files must not be written over each other (SEC-044)
+            Ok(known) if known != folder.name.as_bytes() => Err(MailError(format!("The folder “{}” cannot be stored: its directory is already used by the folder “{}”.", folder.name, String::from_utf8_lossy(&known)))),
+            Ok(_) => Ok(()),
+            Err(_) => Ok(fsutil::write_atomic(&file, folder.name.as_bytes())?),
         }
-        Ok(())
     }
 
     /// Put a message file out of the way without deleting it (MAIL-106): it moves, by
@@ -436,6 +449,20 @@ impl MailStore {
             None => self.read_raw(m)?,
         };
         crate::jobs::catch(|| mail::parse(&raw)).map_err(MailError)
+    }
+
+    /// The standard a message was decrypted with, when a decrypted copy of it is stored (SEC-043: an answer to it
+    /// starts encrypted). A copy without its result file counts as OpenPGP.
+    pub fn decrypted_with(&self, m: &MessageSummary) -> Option<crate::config::CryptoStandard> {
+        use crate::mail::crypto::{Encryption, Security};
+        if !self.abs_path(&decrypted_rel(&m.path)?).exists() {
+            return None;
+        }
+        let info: Option<Security> = decrypted_info_rel(&m.path).and_then(|r| fsutil::read(self.abs_path(&r)).ok()).and_then(|b| serde_json::from_slice(&b).ok());
+        Some(match info.map(|sec| sec.encryption) {
+            Some(Encryption::Decrypted(s) | Encryption::DecryptedEarlier(s, _)) => s,
+            _ => crate::config::CryptoStandard::default(),
+        })
     }
 
     /// The decrypted copy of a message and the result found when it was made, if there is one (MAIL-183).
@@ -964,6 +991,29 @@ mod tests {
         assert_eq!(folder_dir_name(&long), d, "stable");
         assert_ne!(folder_dir_name(&"y".repeat(400)), d);
         assert!(valid_account_id("acct-1_x") && !valid_account_id("../x") && !valid_account_id("") && !valid_account_id("a/b") && !valid_account_id("drafts") && !valid_account_id("outbox"));
+    }
+
+    // spec: MAIL-002, SEC-044
+    #[test]
+    fn device_names_are_escaped_and_a_directory_that_belongs_to_another_folder_is_refused() {
+        for name in ["CON", "nul", "Com1", "LPT9", "aux", "PRN"] {
+            let d = folder_dir_name(name);
+            assert!(!is_device_name(&d), "{name} -> {d}");
+            assert_eq!(folder_name_from_dir(&d).as_deref(), Some(name));
+        }
+        for name in ["COM0", "CONSOLE", "COM10", "Inbox"] {
+            assert_eq!(folder_dir_name(name), name, "only the device names themselves are changed");
+        }
+        let root = temp_root("collide");
+        let store = MailStore::open(&root).unwrap();
+        let f = store.ensure_folder("acct1", "Work", "Inbox", Some("/"), None, true).unwrap();
+        let first = store.save_message(&f, 7, 1, &sample("one", "a@x.de", "first"), "", None).unwrap();
+        // the directory is known as another folder's (what a case-insensitive file system makes of INBOX and Inbox)
+        std::fs::write(root.join("acct1").join(folder_dir_name("Inbox")).join("name.txt"), b"INBOX").unwrap();
+        let e = store.save_message(&f, 7, 2, &sample("two", "b@x.de", "second"), "", None).unwrap_err();
+        assert!(e.0.contains("cannot be stored"), "{}", e.0);
+        assert!(!root.join("acct1").join(folder_dir_name("Inbox")).join("7").join("2.eml").exists());
+        assert_eq!(std::fs::read(root.join(&first.path)).unwrap(), sample("one", "a@x.de", "first"), "the other folder's file is untouched");
     }
 
     // spec: MAIL-002, MAIL-003
