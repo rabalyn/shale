@@ -197,7 +197,7 @@ pub fn escape(s: &str) -> String {
 }
 
 /// The alt text and the width of an embed (SITE-034): `![[x.png|Sea|300]]` is "Sea" and 300, `![[x.png|300]]`
-/// has no alt text, `![alt](x.png)` has no width.
+/// has no alt text, `![alt](x.png)` has none, `![alt|300](x.png)` (Obsidian's form) 300.
 fn embed_parts(l: &LinkSpan) -> (String, Option<u32>) {
     let alias = l.alias.clone().unwrap_or_default();
     match l.embed_width() {

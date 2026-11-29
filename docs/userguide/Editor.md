@@ -589,7 +589,7 @@ picture, looking like the play button of the sound player: **100%** sets the nat
 fullscreen button shows the picture (or the video, with its controls) over the whole window; Esc,
 the cross or a click beside it closes it.
 
-**Small icons stay in the line.** A picture with text around it on its line and a small size in its link (`an icon ![[icon.png|18]] here`, `![[icon.png|alt|18]]` or `![[icon.png|18x18]]`; small is a height of at most one and a half lines) is drawn inside the line at that size, in the editor and in the [[Reading view]], and the text goes on around it. It has no handles or buttons and no caption; the link text comes back while the cursor is in it. A picture alone on its line, or with a larger size, is a block as before. The web clipper writes the icons of a page this way. The PDF and LaTeX exports draw such an icon at its size too.
+**Small icons stay in the line.** A picture with text around it on its line and a small size in its link (`an icon ![[icon.png|18]] here`, `![[icon.png|alt|18]]`, `![[icon.png|18x18]]` or Obsidian's Markdown form `![alt|18](icon.png)`; small is a height of at most one and a half lines, of the heading's lines on a heading) is drawn inside the line at that size, in the editor and in the [[Reading view]], and the text goes on around it. It has no handles or buttons and no caption; the link text comes back while the cursor is in it. A picture alone on its line, or with a larger size, is a block as before. The web clipper writes the icons of a page this way. The PDF and LaTeX exports draw such an icon at its size too.
 
 ![[inline-icons-editor.png]]
 

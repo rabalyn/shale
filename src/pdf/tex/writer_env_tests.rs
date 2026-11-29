@@ -79,6 +79,17 @@ fn check_rich(kind_id: &str, lang: Language) {
     assert!(!text.contains("secret") && !text.contains("numbered-headings"), "{what}: the front matter is not printed");
 }
 
+// spec: TEX-031, EDIT-191
+#[test]
+#[ignore = "needs the container: tests/tex-env/tex-env.sh build"]
+fn tex_env_small_sizes_in_the_links_of_pictures_in_a_line_compile() {
+    crate::env_lock::hold();
+    let note = "## S\nA ![[pic.png|18]] b ![[pic.png|Sea|18]] c ![[pic.png|30x10]] d ![alt|18](pic.png) e ![[pic.png|200]] f ![[pic.png]] g\n";
+    let (pdf, doc) = export(note, "pub", Language::En, AUTHOR, false);
+    assert!(doc.tex.contains("width=0.800\\baselineskip,height=0.400\\baselineskip"), "{}", doc.tex);
+    assert_eq!(pictures_drawn(pdf), 6, "every picture in the line is drawn\n{}", doc.tex);
+}
+
 macro_rules! kind_tests {
     ($($name:ident: $kind:literal, $lang:ident;)*) => {$(
         // spec: TEX-008, TEX-009, TEX-012, TEX-013, TEX-014, TEX-015, TEX-027

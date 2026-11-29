@@ -100,6 +100,14 @@ struct Fmt {
     math_extra: u16,
 }
 
+/// The height of a line of the text at byte `at` of `text`, in points: 1.5 text sizes of `base`, the size of the heading when
+/// the line is one (EDIT-191: the small-icon limit and the room of an inline picture are those of this line).
+pub(crate) fn line_height_at(text: &str, at: usize, base: f32) -> f32 {
+    let start = text[..at.min(text.len())].rfind('\n').map_or(0, |p| p + 1);
+    let level = markdown::heading_level(&text[start..]).map_or(1.0, |level| heading_scale(level as u8));
+    base * level * 1.5
+}
+
 pub fn heading_scale(level: u8) -> f32 {
     match level {
         1 => 1.75,
@@ -2330,7 +2338,7 @@ impl NoteEditor {
                         continue;
                     }
                     // a small size in the link, with text around the embed: an icon of the line (EDIT-191)
-                    let line = base_size * 1.5;
+                    let line = line_height_at(text, l.range.start, base_size);
                     let in_line = slide_of.is_none() && dragged.is_none() && crate::reader::embed_is_in_a_line(text, &l.range);
                     let icon = |natural: Vec2| in_line.then(|| crate::embed_size::inline_size(natural, asked, asked_h, line)).flatten();
                     match crate::media::picture(ui.ctx(), &abs) {
@@ -2627,7 +2635,7 @@ impl NoteEditor {
                         // the hidden link text is a little wider than the picture's room: the picture is centred in the link's place
                         let end = output.galley.pos_from_cursor(CCursor::new(markdown::byte_to_char(&now_text, r.end.min(now_text.len())))).min.x;
                         let x = x + ((end - x - size.x) / 2.0).max(0.0);
-                        let rect = crate::embed_size::inline_rect(output.galley_pos + Vec2::new(x, baseline), base_size * 1.5, *size);
+                        let rect = crate::embed_size::inline_rect(output.galley_pos + Vec2::new(x, baseline), line_height_at(&now_text, r.start, base_size), *size);
                         match tex {
                             Some(tex) => {
                                 painter.image(tex.id(), rect, uv, Color32::WHITE);
@@ -4435,6 +4443,23 @@ mod tests {
         assert_eq!(p33.len(), 1);
         let (_, h34, _) = edit_191_run("an icon ![[icon.png|34]] here", "edit191-34");
         assert!(h34 > 50.0, "a block row of its own: {h34}");
+    }
+
+    // spec: EDIT-191
+    #[test]
+    fn edit_191_on_a_heading_line_the_small_size_is_taken_against_the_headings_line() {
+        assert_eq!(line_height_at("a\n# h ![[i.png|40]]", 6, 15.0), 15.0 * 1.75 * 1.5, "a heading's line is its own size");
+        assert_eq!(line_height_at("a\n# h ![[i.png|40]]", 0, 15.0), 22.5, "the line above it is not");
+        assert_eq!(line_height_at("#nospace ![[i.png|40]]", 10, 15.0), 22.5, "a hash without a space is no heading");
+        // 40 points is 1.78 lines of 15-point text, more than the 1.5 of a body line, but less than 1.5 lines of a first-level heading
+        let (_, plain, _) = edit_191_run("# an icon here\nnext", "edit191-head-plain");
+        let (_, head, pictures) = edit_191_run("# an icon ![[icon.png|40]] here\nnext", "edit191-head-40");
+        assert_eq!(pictures.len(), 1);
+        assert!((pictures[0].width() - 40.0).abs() < 0.6, "at the size of its link: {:?}", pictures[0].size());
+        assert!(head < plain + 30.0, "in the line, not a block of its own: {plain} {head}");
+        let (_, body, _) = edit_191_run("an icon ![[icon.png|40]] here\nnext", "edit191-body-40");
+        let (_, body_plain, _) = edit_191_run("an icon here\nnext", "edit191-body-plain");
+        assert!(body > body_plain + 30.0, "the same size in a body line is a block: {body_plain} {body}");
     }
 
     // spec: EDIT-191

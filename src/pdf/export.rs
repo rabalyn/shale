@@ -3522,7 +3522,7 @@ pub(crate) mod tests {
         let k = o.font_pt / crate::embed_size::EDITOR_TEXT;
         let line = 1.45 * o.font_pt;
         // the picture is 40 x 30: |18 is 18 x 13.5 points of the editor's 15-point text, as big in proportion to ours
-        for (link, w, h) in [("![[pic.png|18]]", 18.0, 13.5), ("![[pic.png|alt|18]]", 18.0, 13.5), ("![[pic.png|18x18]]", 18.0, 18.0), ("![[pic.png|40]]", 40.0, 30.0)] {
+        for (link, w, h) in [("![[pic.png|18]]", 18.0, 13.5), ("![[pic.png|alt|18]]", 18.0, 13.5), ("![[pic.png|18x18]]", 18.0, 18.0), ("![[pic.png|40]]", 40.0, 30.0), ("![alt|18](pic.png)", 18.0, 13.5)] {
             let boxes = image_boxes(&export_in_line(&v, &format!("an icon {link} here\n\nnext line\n")));
             assert_eq!(boxes.len(), 1, "{link}");
             near(boxes[0][0], w * k, link);

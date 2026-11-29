@@ -65,11 +65,16 @@ fn slide(content: &str, line: usize) -> Option<Slide> {
 
 /// The caption, the asked width and the bare embed of the link `source` (the text of `l`).
 fn parts(l: &LinkSpan, source: &str) -> (Option<String>, Option<f32>, String) {
+    let width = l.embed_width();
     if l.markdown_style {
         let dest = source.split_once("](").map_or("", |(_, d)| d);
-        return (l.alias.clone(), None, format!("![]({dest}"));
+        // the size of `![alt|300](pic.png)` is not part of the caption (#861)
+        let words = match (width, l.alias.as_deref().and_then(|a| a.rsplit_once('|'))) {
+            (Some(_), Some((rest, _))) => Some(rest.trim().to_string()),
+            _ => l.alias.clone(),
+        };
+        return (words.filter(|w| !w.is_empty()), width, format!("![]({dest}"));
     }
-    let width = l.embed_width();
     let caption = l.alias.as_deref().and_then(|a| {
         let words = match (width, a.rsplit_once('|')) {
             (Some(_), Some((rest, _))) => rest,
