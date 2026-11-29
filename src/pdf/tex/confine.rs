@@ -9,6 +9,7 @@
 use super::compile::SEARCH_PATH_SEP;
 use super::engine::Engine;
 use super::proc;
+use super::tool_policy::Tool;
 use crate::sandbox::{Env, Policy};
 use std::ffi::OsString;
 use std::path::{Path, PathBuf};
@@ -25,12 +26,12 @@ const FONTS_TIMEOUT: Duration = Duration::from_secs(600);
 const CACHE_LIMIT: u64 = 1 << 30;
 
 /// Folders below the home of the user that TeX may read: the fonts of the user (the TeX trees are named by `kpsewhich`).
-const HOME_READ: [&str; 4] = [".fonts", ".local/share/fonts", ".config/fontconfig", ".cache/fontconfig"];
+pub(super) const HOME_READ: [&str; 4] = [".fonts", ".local/share/fonts", ".config/fontconfig", ".cache/fontconfig"];
 
 /// The variables of Shale's environment that the programs of a compile get (SEC-060): where things are (`PATH`, the home, the
 /// temporary folder, the TeX trees the person named), the language and the clock; nothing else, so no token or key in the
 /// environment of Shale reaches a document's Lua.
-const KEEP_ENV: [&str; 22] = [
+pub(super) const KEEP_ENV: [&str; 22] = [
     "PATH",
     "HOME",
     "USER",
@@ -87,7 +88,7 @@ pub fn unsafe_datasource(bcf: &[u8]) -> Option<String> {
 /// Where TeX keeps its files, as `kpsewhich` expands the variables (`name`, the folders). Empty when it cannot be asked.
 fn trees(engine: &Engine, work: &Path) -> Vec<(&'static str, Vec<PathBuf>)> {
     const NAMES: [&str; 9] = ["TEXMFROOT", "TEXMFHOME", "TEXMFLOCAL", "TEXMFVAR", "TEXMFSYSVAR", "TEXMFCONFIG", "TEXMFSYSCONFIG", "SELFAUTOPARENT", "TEXMFCACHE"];
-    let mut cmd = engine.command("kpsewhich");
+    let mut cmd = engine.tool("kpsewhich", &Tool { write: &[work.to_path_buf()], ..Tool::default() });
     cmd.arg(format!("-expand-var={}", NAMES.map(|n| format!("${n}")).join("|"))).current_dir(work);
     let Ok(run) = proc::run(cmd, ASK_TIMEOUT, None, |_| {}) else { return vec![] };
     let text = run.tail_text();
@@ -152,7 +153,13 @@ pub fn setup(engine: &Engine, work: &Path, tex_inputs: &[PathBuf], cancel: Optio
     if shared.is_none() && !sources.is_empty() {
         // a TeX that never built its font names database: it is built once here, by the program itself with no document at all
         // (a private copy would be built again by every compile), and what it made is then copied like any other cache
-        let mut update = engine.command("luaotfload-tool");
+        // it writes the cache of this TeX (what the next compile copies), which it makes where it is not there yet
+        let caches: Vec<PathBuf> = sources.clone();
+        for d in &caches {
+            let _ = std::fs::create_dir_all(d);
+        }
+        let write: Vec<PathBuf> = std::iter::once(work.to_path_buf()).chain(caches).collect();
+        let mut update = engine.tool("luaotfload-tool", &Tool { write: &write, timeout: Some(FONTS_TIMEOUT), ..Tool::default() });
         update.arg("--update").current_dir(work);
         let _ = proc::run(update, FONTS_TIMEOUT, cancel, |_| {});
         shared = shared_cache(&sources);

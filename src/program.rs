@@ -7,8 +7,8 @@ use std::ffi::OsStr;
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command};
 
-/// Why a program is started without a [`Policy`] (SEC-060): the start names its reason, and a test lists the
-/// files that still say [`Why::NotYetConfined`].
+/// Why a program is started without a [`Policy`] (SEC-060): the start names its reason, and a test keeps a
+/// program from being started without one (no file may say `NotYetConfined`: every start has a policy or a reason).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Why {
     /// the opener of the system (`xdg-open`, `open`, the file manager): it hands a file or an address to the person's own programs
@@ -30,8 +30,6 @@ pub enum Why {
     /// a test's stand-in or probe
     #[cfg(test)]
     TestOnly,
-    /// a program that should get a policy and has none yet; later steps of SEC-B13 convert them
-    NotYetConfined,
 }
 
 /// A command for the external program `program` that runs inside the sandbox of `policy` (SEC-060): the files and
