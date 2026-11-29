@@ -83,11 +83,36 @@ fn shared(ctx: &egui::Context) -> Shared {
 }
 
 /// The cache folder as the last frame set it, for the exports, which run on threads that have no window context (EDIT-186).
+#[cfg(not(test))]
 static JOB_DIR: Mutex<Option<PathBuf>> = Mutex::new(None);
+// In a test build every frame of a test window would set the one folder of the process under the tests of the exports, which run
+// as threads of one process: a window's folder is one per thread, and a test of an export sets its own (see `testing::set_job_dir`).
+#[cfg(test)]
+thread_local! {
+    static JOB_DIR: std::cell::RefCell<Option<PathBuf>> = const { std::cell::RefCell::new(None) };
+}
+#[cfg(test)]
+static JOB_DIR_OVERRIDE: Mutex<Option<PathBuf>> = Mutex::new(None);
+
+fn window_dir() -> Option<PathBuf> {
+    #[cfg(not(test))]
+    return JOB_DIR.lock().unwrap_or_else(|e| e.into_inner()).clone();
+    #[cfg(test)]
+    return JOB_DIR_OVERRIDE.lock().unwrap_or_else(|e| e.into_inner()).clone().or_else(|| JOB_DIR.with(|d| d.borrow().clone()));
+}
+
+fn set_window_dir(dir: &std::path::Path) {
+    #[cfg(not(test))]
+    {
+        *JOB_DIR.lock().unwrap_or_else(|e| e.into_inner()) = Some(dir.to_path_buf());
+    }
+    #[cfg(test)]
+    JOB_DIR.with(|d| *d.borrow_mut() = Some(dir.to_path_buf()));
+}
 
 /// The folder of the cache of pictures from the web, for a job (an export): the window's, else (the command line `shale export-site`) the default place of the cache.
 pub fn job_dir() -> PathBuf {
-    JOB_DIR.lock().unwrap_or_else(|e| e.into_inner()).clone().unwrap_or_else(|| crate::userdirs::cache_dir().unwrap_or_else(std::env::temp_dir).join("shale").join("web-pictures"))
+    window_dir().unwrap_or_else(|| crate::userdirs::cache_dir().unwrap_or_else(std::env::temp_dir).join("shale").join("web-pictures"))
 }
 
 /// What an export makes of the web images of a text (EDIT-186).
@@ -169,7 +194,7 @@ pub fn as_links(text: &str) -> String {
 
 /// Tell the loader the setting and the cache folder (every frame; cheap).
 pub fn configure(ctx: &egui::Context, enabled: bool, dir: PathBuf) {
-    *JOB_DIR.lock().unwrap_or_else(|e| e.into_inner()) = Some(dir.clone());
+    set_window_dir(&dir);
     let shared = shared(ctx);
     let mut st = shared.lock().unwrap_or_else(|e| e.into_inner());
     st.enabled = enabled;
@@ -213,8 +238,24 @@ pub fn look(ctx: &egui::Context, url: &str) -> Web {
 pub(crate) mod testing {
     use super::*;
 
-    pub fn set_job_dir(dir: &std::path::Path) {
-        *JOB_DIR.lock().unwrap_or_else(|e| e.into_inner()) = Some(dir.to_path_buf());
+    /// Holds the cache folder of the jobs of one test; the next test that sets one waits for this to be dropped.
+    pub struct JobDirGuard {
+        _serial: std::sync::MutexGuard<'static, ()>,
+    }
+
+    impl Drop for JobDirGuard {
+        fn drop(&mut self) {
+            *JOB_DIR_OVERRIDE.lock().unwrap_or_else(|e| e.into_inner()) = None;
+        }
+    }
+
+    /// `dir` is the cache folder of every export (on any thread) until the guard is dropped.
+    #[must_use = "the folder is the jobs' only while the guard lives"]
+    pub fn set_job_dir(dir: &std::path::Path) -> JobDirGuard {
+        static SERIAL: Mutex<()> = Mutex::new(());
+        let serial = SERIAL.lock().unwrap_or_else(|e| e.into_inner());
+        *JOB_DIR_OVERRIDE.lock().unwrap_or_else(|e| e.into_inner()) = Some(dir.to_path_buf());
+        JobDirGuard { _serial: serial }
     }
 
     /// A real PNG of 40 by 30 pixels in the cache `dir` as the file of `url`, so that no download is made.

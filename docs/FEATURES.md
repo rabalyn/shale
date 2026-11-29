@@ -515,7 +515,8 @@ section of Settings → Keybindings that holds them.
   show a small pin and keep their order. Drag reorders pinned tabs among themselves and the
   others among themselves, never across the border. A pinned tab can still be closed. A pinned tab is
   never replaced: opening a note any way (an import, a link, a search result, the quick switcher, the
-  file tree, back and forward) opens it in a new tab instead.
+  file tree, back and forward) opens it in a new tab instead. A pinned Chat tab shows another room itself
+  (its list, the Chat pane of the sidebar, a notification, a search hit) and stays pinned.
 - The order of all open tabs (notes, drawings and Feeds tabs) and which of them are pinned come
   back at the next start.
 
@@ -1531,7 +1532,7 @@ key or a passphrase, never looks a key up on the network by itself, and tells yo
 Matrix chat in one feature: sign in (any homeserver with a browser login, OAuth or older single sign-on), verify the
 device and unlock the old encrypted history with the recovery key, read spaces, rooms, threads, pictures and files,
 save messages and archive rooms into the vault, and search them. Phase 1 is read-only. It is the cargo feature `matrix`
-(on in the release builds; `cargo build --features matrix` from source, CHAT-001). The guide has a walk-through for
+(on by default, in the release builds and in `cargo build` from source; `--no-default-features --features typst` leaves it out, CHAT-001). The guide has a walk-through for
 TU Darmstadt (`matrix.tu-darmstadt.de`, login through `login.tu-darmstadt.de`): *Matrix at TU Darmstadt*.
 
 ![The rooms of a Matrix account](userguide/z_media/screenshots/chat-rooms.png)

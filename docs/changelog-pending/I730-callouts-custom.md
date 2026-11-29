@@ -1,3 +1,0 @@
-### Added
-
-- **Your own callout types** (phase 7 of #730): a vault can define callout types of its own in **Settings → Vault → Callout types**: a name, a colour, the shape of a built-in type and aliases, stored as `callout_types` in the vault's `.shale/settings.json`. The reading view and the editor draw `> [!idea]` like a built-in type (bar, tint, icon, title; no title shows the name with a capital) and fold it by its mark. The colour is moved in every theme until it reads, so any colour works. A built-in word always wins (a name that is one is refused, an alias that is one is dropped), and a row with a bad colour, an unknown shape or a repeated name is skipped with the reason under it. The exports follow with their callouts.

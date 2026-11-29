@@ -765,7 +765,7 @@ fn edit_186_a_web_image_is_published_with_the_site_when_the_setting_is_on_and_st
     let note = format!("![Sea]({hit})\n\n![Gone]({miss})\n");
     let f = Fixture::with("e186", "\"all_notes\": true, \"web_images\": true", &[("N.md", &note)]);
     let cache = f.root.join("web-cache");
-    crate::web_images::testing::set_job_dir(&cache);
+    let _web_dir = crate::web_images::testing::set_job_dir(&cache);
     crate::web_images::testing::cache_picture(&cache, hit);
     let e = f.export();
     let b = body(&page(&e, "n.md"));
