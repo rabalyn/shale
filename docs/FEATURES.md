@@ -19,7 +19,7 @@ section of Settings → Keybindings that holds them.
   Every shown embed has its link as a one-line caption below it (the words of an alias,
   `![[photo.png|Sea at dusk]]`, else the file's link); a click on the caption opens the file.
   A picture embedded inside a line of text (`an icon ![[icon.png]] here`) is drawn in the line in the reading view and the
-  PDF export, 0.9 of the line high and set a little below its baseline like a letter, as in the LaTeX export; the editor shows it as a picture of its own size.
+  PDF export, 0.9 of the line high and set a little below its baseline like a letter, as in the LaTeX export; the editor shows it as a picture of its own size (unless its link gives it a small size, see below).
 - **Comments** (#735, EDIT-154 to EDIT-157): `%%inline%%` and `%%` blocks over several lines (as in Obsidian) are not shown in the
   reading view, dimmed in the editor, and in no export: the built-in PDF, LaTeX, Word, the Hugo site and a book all read the note
   through one pass first (`prepare_for_export`: PDF-043, TEX-067, DOCX-020, SITE-085, BOOK-023). Code and a `%%` that is not closed stay
@@ -75,6 +75,15 @@ section of Settings → Keybindings that holds them.
   the block finds at that moment as a list or a table (QUERY-037).
 
 ![A picture with its resize buttons](userguide/z_media/screenshots/image-resize.png)
+
+- **Small icons stay in the line** (EDIT-191): a picture with a small size in its link and text around it on its line
+  (`![[icon.png|18]]`, `![[icon.png|alt|18]]` or `![[icon.png|18x18]]`, up to one and a half lines high) is drawn inside the line at that
+  size, in the reading view and in the editor, so the words around it flow as one line; a picture alone on its line, or with
+  a larger size, is a block as before. The web clipper writes the icons of a page this way.
+
+![Two small icons in a line, in the reading view](userguide/z_media/screenshots/inline-icons-reading.png)
+
+![The same note in the editor](userguide/z_media/screenshots/inline-icons-editor.png)
 
 - **Syntax highlighting**: a fenced code block is coloured by the language on its opening fence
   (```` ```js ````, ```` ```rust ````, `python`, `ts`, `toml`, `sh`, `json`, `yaml`, `c++`, … about 140 languages, with the usual aliases) in the
@@ -1307,6 +1316,13 @@ key or a passphrase, never looks a key up on the network by itself, and tells yo
   The user guide's note "Web clipper" (CLIP-069, CLIP-070) explains installing it, the entries, the clip target, what a clip contains and leaves out and the known limits.
   ![The web clipper settings of Shale](userguide/z_media/screenshots/clipper-settings.png)
   ![A saved web page as a note](userguide/z_media/screenshots/web-clip-note.png)
+- **The web clipper takes the article, folds and boxes, and keeps small pictures small** (CLIP-078 to CLIP-085, rabalyn/shale#858): a page save takes the **Article** by default (the
+  main content, found by Mozilla's Readability 0.6.0, Apache-2.0, vendored unchanged in `extension/vendor/` with its SHA-256 checked by the lint, run on a copy of the page and used only
+  to say which elements of the live page to keep, so the same allowlist walk reads them) or the **Whole page**, chosen in the popup or on the settings page; a page without an article is saved
+  whole and the result says so, a selection is unchanged. A note whose body starts with the page's title as a heading has it once. A `<details>` and an accordion whose button names a hidden
+  panel (`aria-expanded`, `aria-controls`) become collapsible callouts `> [!note]- Title` with their content, also when closed; an `<aside>`, a `role="note"` box or a box with an icon and a bold
+  title becomes `> [!note] Title` or `> [!warning] Title`. The extension sends the size each picture is drawn at; a picture drawn at most 64 by 32 pixels is written `![[…|18x18]]`
+  (EDIT-165), so a spell icon in a line of text stays small. See the user guide's note "Web clipper".
 - **The web clipper extension in the release** (BUILD-048, BUILD-049, rabalyn/shale#620): every release carries `shale-web-clipper-<version>-chromium.zip` and `shale-web-clipper-<version>-firefox.zip`
   (the second without the Chromium-only `key`), made by `scripts/extension-pack.sh` from `extension/` with the same bytes on every run, with checksums and the build attestation like the other files.
   The stores sign what they publish (accounts and uploads are the owner's); a signed Chromium file for download outside the store is made only on the owner's computer from a private key
@@ -1653,6 +1669,18 @@ TU Darmstadt (`matrix.tu-darmstadt.de`, login through `login.tu-darmstadt.de`): 
   (all messages, mentions only, mute) can be changed from the room's menu.
 - Open tabs come back with the others after a restart (CHAT-111). Try it without an account:
   `shale --screenshot out.png --view chat` (also `chat-rooms`, `chat-thread`).
+
+## Zammad: tickets of your helpdesk as notes
+
+![Settings, Zammad](userguide/z_media/screenshots/settings-zammad.png)
+
+- **An account** (Settings → Zammad, ZAM-001, ZAM-002): a name, the address of the Zammad server (`https`, or `http` on this computer), the token (a personal access token with `ticket.agent`; it is kept in the system keyring like the other accounts' secrets and never in a log or on a command line), the vault folder (default `Zammad-Tickets`), the queries and the sync settings. **Check the account** says who the token is, whether it may read tickets (a token without `ticket.agent` is not refused by Zammad, so the right is found by asking for another user) and whether the search has an index. Saving makes the computer the one that syncs the vault.
+- **Only configured queries are synced** (ZAM-013 to ZAM-017): named queries in the syntax of Zammad's search box, with examples to start from (tag, group, state, title, own tickets, a time range, a text in articles), a preview (the count and the first five titles) and a pause switch. A ticket that several queries find is one note that names them all.
+- **The sync** (ZAM-030 to ZAM-040): the first run of a query fetches everything in order of the ticket ids with progress and Cancel, resumes after a stop and asks first above 2000 tickets; later runs ask `(<query>) AND updated_at:[<last good start minus a day> TO *]` (the range form is the one that works), fetch only the tickets whose `updated_at` differs from the note's `zammad-updated-at`, and never record a run that had a failed page or ticket. One task per account in the busy registry, by hand, at start and every hour by default (off, at start, 1, 3, 6, 24 hours). It **never deletes**: nothing of a vanished ticket, a removed query or a removed account leaves the vault.
+- **One computer syncs** (ZAM-044): the vault names it (`zammad.sync-device` in its settings, "Sync on this computer"); the others show "Synced on …, last at …" and never contact the server.
+- **A note per ticket** (ZAM-050 to ZAM-057): `<number> <title>.md` (the title part is frozen at creation), the properties of the ticket (state, priority, group, owner, customer, people, organisation, tags as `zammad/<tag>`, dates, the queries, `zammad-id`, `zammad-url`, `zammad-updated-at`, a fingerprint), the title, and each article as a heading with a `zammad-article` block and its text as Markdown (nested quotes kept, the signature as the line `-- `). Attachments go to `<number> files/` (25 MB cap, a larger one is linked back to Zammad; a tiny signature logo that repeats is left out); custom ticket attributes named in the account are written as `zammad-<name>`. The same ticket gives the same bytes, a new article is appended and the others are not touched.
+- **Your text survives** (ZAM-038, ZAM-039): other properties, your own tags and everything from `## My notes` on are kept byte for byte; an edit of what the sync owns is kept as a conflict copy `<name> (my edit <date time>).md` when the ticket changes.
+- **Removing an account** (ZAM-010) clears its token and its sync state and keeps every note and attachment it made. Data usage lists the tickets of the vault (ZAM-085).
 
 ## People (contact notes)
 

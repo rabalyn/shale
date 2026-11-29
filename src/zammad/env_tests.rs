@@ -10,8 +10,10 @@
 //! What this file covers is the client of phase D (ADR-0054): paging, the range query of the
 //! incremental sync, a merged and a deleted ticket, attachments and their cap, tags, users and
 //! organisations, the probe of the search index, a token without `ticket.agent` and a `429` through a
-//! throttling proxy. The cases that need the sync (a seed run, an incremental rewrite, a vanished
-//! ticket marked in its note, out-of-query, contacts) come with the sync (phase H).
+//! throttling proxy. The sync of phase H is in `env_sync_tests.rs` (a child of this module): the seed
+//! run, an incremental rewrite, a new article, a change of state, title, tag and owner, a ticket out of
+//! its query, the six-month window and a throttled run. The cases of later phases (a vanished ticket
+//! marked in its note, a merge in the note, contacts) come with them.
 //!
 //! The tokens are the ones `zammad-env.sh up` made for this stack (`tests/zammad-env/.work/tokens.env`,
 //! ZAM-090): the tests never read or write Shale's settings or keyring (DEV-047) and never print a
@@ -33,8 +35,9 @@ use std::time::{Duration, Instant};
 
 const PORT: u16 = 18095;
 const SCRATCH_PREFIX: &str = "env-scratch";
-/// every ticket the token may read (a state always matches)
-const ALL: &str = "state.name:*";
+/// every seeded ticket the token may read (a state always matches); the scratch tickets that tests make and delete are left out, so
+/// a count does not depend on which test ran before or on how far the search index is
+const ALL: &str = "state.name:* AND NOT title:env-scratch*";
 const TITLE_OLD: &str = "Wiederkehrender Druckerfehler im Lager";
 const TITLE_MERGE_SOURCE: &str = "Drucker PRN01 druckt leere Seiten (Doppelmeldung)";
 const TITLE_MERGE_TARGET: &str = "Drucker im 2. OG druckt nur leere Seiten";
@@ -526,3 +529,6 @@ fn zam_089_a_429_that_never_ends_is_an_error_after_the_retries() {
     assert_eq!(proxy.refused.load(Ordering::SeqCst), 6, "the first try and five retries");
     assert_eq!(proxy.forwarded.load(Ordering::SeqCst), 0);
 }
+
+#[path = "env_sync_tests.rs"]
+mod sync_cases;

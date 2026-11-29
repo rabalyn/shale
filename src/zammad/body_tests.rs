@@ -6,6 +6,25 @@ fn md(html: &str) -> String {
     html_to_markdown(html)
 }
 
+// spec: ZAM-052
+#[test]
+fn zam_052_the_signature_marker_of_zammad_becomes_the_signature_line_and_scripts_styles_and_tracking_pixels_are_dropped() {
+    let html = r#"<p>Hello</p><div class="x js-signatureMarker"></div><p>Julia<br>Support</p><style>p{color:red}</style><script>alert(1)</script><img src="https://t.example/p.gif" width="1" height="1"><a href="https://zammad.example/doc">the docs</a>"#;
+    assert_eq!(md(html), "Hello\n\n-- \n\nJulia\nSupport\n\n[the docs](https://zammad.example/doc)");
+    // a span marks it as well; a class that only looks like it does not
+    assert_eq!(md(r#"a<span class="js-signatureMarker"></span>b"#), "a\n\n-- \nb");
+    assert_eq!(md(r#"<span class="js-signatureMarkerNot">x</span>"#), "x");
+    // a signature inside a quote stays in the quote's level
+    assert_eq!(md(r#"<blockquote><p>q</p><span class="js-signatureMarker"></span><p>sig</p></blockquote>"#), "> q\n>\n> -- \n>\n> sig");
+}
+
+// spec: ZAM-052
+#[test]
+fn zam_052_links_lists_and_tables_are_kept_as_text() {
+    assert_eq!(md(r#"<ul><li>one</li><li>two <a href="https://x.example/a">link</a></li></ul>"#), "- one\n- two [link](https://x.example/a)");
+    assert_eq!(md("<table><tr><td>a</td><td>b</td></tr><tr><td>c</td><td>d</td></tr></table>"), "a b\nc d");
+}
+
 // spec: ZAM-024
 #[test]
 fn zam_024_a_blockquote_inside_a_blockquote_gets_one_bar_per_level() {

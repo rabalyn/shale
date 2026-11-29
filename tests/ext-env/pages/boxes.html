@@ -1,0 +1,31 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <title>Boxes</title>
+  <style>
+    .framed { border: 2px solid #c00; padding: 6px; }
+    .icon { display: inline-block; width: 12px; height: 12px; }
+  </style>
+</head>
+<body>
+  <p>BOXES-INTRO</p>
+
+  <aside id="aside-titled"><h4>Aside heading title</h4><p>ASIDE-BODY-TEXT</p></aside>
+
+  <aside id="aside-untitled"><p>ASIDE-WITHOUT-TITLE-BODY</p></aside>
+
+  <div id="role-note" role="note"><p><strong>Role note title</strong></p><p>ROLE-NOTE-BODY</p></div>
+
+  <div id="warning-box" class="notice warning-box"><div><img src="/img/icon-warning.png" alt="Warning icon" style="width: 16px; height: 16px"> <b>Release Disclaimer</b></div>WARNING-BOX-BODY text of the box.</div>
+
+  <div id="info-box" class="framed"><div><span class="icon"></span><strong>Good to know</strong></div><p>INFO-BOX-BODY text in a drawn box.</p></div>
+
+  <!-- not boxes: a bold first child without an icon or a cue, a first child with an icon but no box, a sidebar of links -->
+  <div id="plain-bold"><strong>PLAIN-BOLD-FIRST</strong> and the rest of the words in the same block.</div>
+  <div id="icon-no-box"><div><img src="/img/icon-plain.png" alt="" style="width: 16px; height: 16px"> <b>ICON-NO-BOX-TITLE</b></div>ICON-NO-BOX-BODY text without any cue of a box.</div>
+  <aside id="sidebar"><a href="/a">SIDEBAR-LINK-ONE</a> <a href="/b">SIDEBAR-LINK-TWO</a> <a href="/c">SIDEBAR-LINK-THREE</a></aside>
+
+  <p>BOXES-OUTRO</p>
+</body>
+</html>

@@ -53,3 +53,17 @@ button:disabled {
 #result.bad {
   color: var(--bad);
 }
+fieldset#content {
+  margin: 6px 0 0;
+  padding: 4px 8px 6px;
+  border: 1px solid rgba(128, 128, 128, 0.4);
+}
+fieldset#content legend {
+  padding: 0 4px;
+  font-size: 11px;
+  opacity: 0.7;
+}
+fieldset#content label {
+  display: inline-block;
+  margin-right: 12px;
+}
