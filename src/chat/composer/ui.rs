@@ -5,9 +5,11 @@
 //! (CHAT-519), the Preview toggle with the preview of what will be sent, and the hint that names the key that sends. The text and the toggle are the room's [`Draft`](super::Draft); what is asked (to send) is returned,
 //! and the window does it after the frame.
 
+use super::attach::Offer;
 use super::bar::{self, Button};
 use super::emoji;
 use super::hold::seconds_left;
+use super::links;
 use super::preview::{self, Preview};
 use super::BoxRef;
 use super::{box_availability, device_hints, encryption_line, server_of, take_send_key, Availability};
@@ -15,7 +17,9 @@ use crate::chat::item_ui;
 use crate::chat::state::ChatState;
 use crate::chat::{Encryption, IdentityAction};
 use crate::markdown::{byte_to_char, char_to_byte};
+use crate::tag_assist::Source;
 use crate::theme;
+use crate::vault::Vault;
 use eframe::egui::text::{CCursor, CCursorRange};
 use eframe::egui::text_edit::TextEditState;
 use eframe::egui::{self, Rect, RichText, Ui};
@@ -29,7 +33,7 @@ const PREVIEW_HEIGHT: f32 = 220.0;
 /// Draw the box of a room as a panel at the bottom of what is left of the view, under its timeline. True when the
 /// person asked to send: the key that sends (CHAT-508) or the Send button, with something to send in the field.
 /// `rects` collects the controls by name for the UI tests.
-pub fn show(ui: &mut Ui, st: &mut ChatState, b: &BoxRef, rects: &mut Vec<(String, Rect)>) -> bool {
+pub fn show(ui: &mut Ui, st: &mut ChatState, b: &BoxRef, vault: Option<&Vault>, rects: &mut Vec<(String, Rect)>) -> bool {
     let chat = &b.chat;
     let avail = {
         let Some(a) = st.accounts.iter().find(|a| a.entry.id == chat.account) else { return false };
@@ -46,7 +50,7 @@ pub fn show(ui: &mut Ui, st: &mut ChatState, b: &BoxRef, rects: &mut Vec<(String
                 let r = ui.add_enabled(false, egui::TextEdit::multiline(&mut String::new()).desired_rows(1).desired_width(f32::INFINITY).hint_text("Write a message…"));
                 rects.push(("composer-off".into(), r.rect));
             }
-            Availability::On => ask = field(ui, st, b, rects),
+            Availability::On => ask = field(ui, st, b, vault, rects),
         }
         ui.add_space(4.0);
     });
@@ -142,7 +146,7 @@ fn tip(st: &ChatState, b: Button) -> String {
 }
 
 /// The field, its buttons and its preview of a box that is on.
-fn field(ui: &mut Ui, st: &mut ChatState, b: &BoxRef, rects: &mut Vec<(String, Rect)>) -> bool {
+fn field(ui: &mut Ui, st: &mut ChatState, b: &BoxRef, vault: Option<&Vault>, rects: &mut Vec<(String, Rect)>) -> bool {
     let chat = &b.chat;
     let pal = theme::palette();
     let ctx = ui.ctx().clone();
@@ -196,12 +200,17 @@ fn field(ui: &mut Ui, st: &mut ChatState, b: &BoxRef, rects: &mut Vec<(String, R
     let barred = press(&mut draft.text, &draft.sel, &pressed);
     // the `:shortcode:` list takes Up, Down, Tab, Enter and Esc before anything else, so Enter does not send while it is open (CHAT-520)
     composer.completion.take_keys(ui, id.with("emoji-list"));
+    // so does the `[[` list (CHAT-540), whose entries depend on what the box takes: files (CHAT-524), or notes only where no file is sent (CHAT-523)
+    let offer = if b.thread.is_none() && draft.reply.is_none() && draft.editing.is_none() { Offer::Files } else { Offer::Notes };
+    let names = links::Names { vault, offer };
+    draft.link_list.take_keys(ui, id.with("link-list"));
     // the key that sends is taken out of the events before the field sees them (CHAT-508); it sends only from the
     // field that has the focus, and only when there is something to send
     let key_sent = focused && ui.input_mut(|i| take_send_key(&mut i.events, send_key, &mut draft.composing));
     // Tab and Esc are the list's while it is open or about to open, else they keep moving the keyboard (CHAT-520)
-    let completing = composer.completion.is_open() || emoji::query(&draft.text, clamp(&draft.text, &draft.sel).end).is_some();
-    if completing && !composer.completion.is_open() {
+    let at = clamp(&draft.text, &draft.sel).end;
+    let completing = composer.completion.is_open() || draft.link_list.is_open() || emoji::query(&draft.text, at).is_some() || names.query(&draft.text, at).is_some();
+    if completing && !composer.completion.is_open() && !draft.link_list.is_open() {
         ui.input_mut(|i| i.consume_key(egui::Modifiers::NONE, egui::Key::Tab));
     }
     let filter = egui::EventFilter { tab: completing, horizontal_arrows: true, vertical_arrows: true, escape: completing };
@@ -242,6 +251,7 @@ fn field(ui: &mut Ui, st: &mut ChatState, b: &BoxRef, rects: &mut Vec<(String, R
         }
     }
     composer.completion.after(ui, id, &mut draft.text, &emoji::Shortcodes(&draws), &out, true);
+    draft.link_list.after(ui, id, &mut draft.text, &names, &out, true);
     let blank = draft.text.trim().is_empty();
     let mut ask = key_sent && !blank;
     let mut preview_on = preview_was_on;

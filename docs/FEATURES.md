@@ -1566,6 +1566,8 @@ TU Darmstadt (`matrix.tu-darmstadt.de`, login through `login.tu-darmstadt.de`): 
 
 ![The emoji picker of the input box](userguide/z_media/screenshots/chat-emoji.png)
 
+![The `[[` list of the input box: the notes editor's list of notes and files](userguide/z_media/screenshots/chat-link-list.png)
+
 ![The question about a file that a link in the box names: the room, that it is encrypted, who receives it, the file and its size, and what the personal-data check found](userguide/z_media/screenshots/chat-confirm.png)
 ![The box while one of your own messages is edited](userguide/z_media/screenshots/chat-edit.png)
 
@@ -1668,7 +1670,7 @@ TU Darmstadt (`matrix.tu-darmstadt.de`, login through `login.tu-darmstadt.de`): 
 - **Sending (#847, #800; specified in CHAT-501 to CHAT-538; built so far: the input box, the Markdown converter, the preview and the send key (part 2a-1), and the guards on real accounts (part 2a-2: the undo window with Undo and Send now, the message as the SDK's local echo with Sending…, Waiting for the connection…, Not sent with Retry and Discard, the warning in an unencrypted room, the hint for a device that is not verified, Element X's strategy for who gets the keys with the opt-in "exclude insecure devices" and the choice of Withdraw verification or Pin the new identity, read receipts and typing notices as settings that are off, and the chat archive that stays read-only toward the server); part 2b: the formatting bar and the emoji picker; part 2e: **Edit** and **Delete…** in the menu of your own messages: an edit goes back into the box with "Editing your message" and **Save** and passes the undo window, a deletion asks first, names the room and the limits, and the vault's copies are purged when the server's deletion comes back with the sync; part 2d: files as attachments (a `[[link]]` to a file of the vault, one dialog per file, the personal-data check of a note, the upload as a task with progress and Cancel); part 2f: **Reply**, **Reply in thread** and **React…** in the menu of every message you can read, a box in the thread's panel, a hover bar with six quick emoji beside the picker, and reaction chips you click to take your own back)**: an input box under a room's timeline
   with a Markdown preview that shows what other clients will show (the HTML subset of the Matrix spec; callouts, `[[links]]`,
   embeds and math are not passed on as if they rendered), emoji (picker and `:shortcode:`), a formatting bar that inserts
-  Markdown, and vault files as attachments through `[[links]]` (only the linked file, a confirmation per attachment naming the
+  Markdown, `[[` completion with the notes editor's list of notes and files (only what a chip would accept; a thread's box lists notes as plain links, CHAT-540, #874), and vault files as attachments through `[[links]]` (only the linked file, a confirmation per attachment naming the
   room, its encryption, the file and its size, and the personal-data check of #835). Guards: Enter or Ctrl+Enter to send, a few
   seconds to undo, a warning in unencrypted rooms, read receipts and typing notices off unless you turn them on, Element X's behaviour for who gets the
   keys of your messages (with its opt-in "exclude insecure devices"), and the chat archive stays read-only toward the server.

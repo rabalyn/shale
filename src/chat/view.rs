@@ -63,8 +63,10 @@ impl ViewMem {
 }
 
 /// What the tab shows.
-pub struct TabCtx {
+pub struct TabCtx<'a> {
     pub chat: Option<ChatRef>,
+    /// the open vault, which the `[[` list of the input box reads (CHAT-540)
+    pub vault: Option<&'a crate::vault::Vault>,
     /// the account-wide setting for saving attachments (CHAT-420), shown in the rooms' menus (CHAT-461)
     pub account_attachments: bool,
 }
@@ -100,7 +102,7 @@ fn find<'a>(accounts: &'a [AccountRt], id: &str) -> Option<&'a AccountRt> {
     accounts.iter().find(|a| a.entry.id == id)
 }
 
-pub fn show(ui: &mut Ui, st: &mut ChatState, entries: &[ChatAccountEntry], tab: &TabCtx) -> Vec<Ask> {
+pub fn show(ui: &mut Ui, st: &mut ChatState, entries: &[ChatAccountEntry], tab: &TabCtx<'_>) -> Vec<Ask> {
     st.rects.clear();
     st.composer.focused = false;
     st.archive.search_for = None;
@@ -119,7 +121,7 @@ pub fn show(ui: &mut Ui, st: &mut ChatState, entries: &[ChatAccountEntry], tab: 
         let width = ui.available_width();
         rooms_panel(ui, st, entries, shown, width, tab.account_attachments, &mut asks);
         // the thread is a panel of the view, next to the list: the room is what is left of both
-        let side = shown.map(|c| thread_panel(ui, st, c, width));
+        let side = shown.map(|c| thread_panel(ui, st, c, tab.vault, width));
         let mut rect = ui.available_rect_before_wrap();
         // (a panel on the right only moves the cursor's edge, the room must not reach under it)
         rect.max.x = ui.cursor().max.x.min(rect.max.x);
@@ -127,7 +129,7 @@ pub fn show(ui: &mut Ui, st: &mut ChatState, entries: &[ChatAccountEntry], tab: 
         ui.scope_builder(egui::UiBuilder::new().max_rect(rect), |ui| {
             ui.set_clip_rect(rect.intersect(ui.clip_rect()));
             match (shown, side) {
-                (Some(chat), Some(side)) => room_view(ui, st, entries, chat, &mut asks, side),
+                (Some(chat), Some(side)) => room_view(ui, st, entries, chat, tab.vault, &mut asks, side),
                 _ => none_chosen(ui, st, chat),
             }
         });
@@ -208,7 +210,7 @@ struct Side {
 
 /// The thread beside the room: a panel of the whole view (drawn before the room's own space, which
 /// is what is left of it), when the room has a thread open.
-fn thread_panel(ui: &mut Ui, st: &mut ChatState, chat: &ChatRef, width: f32) -> Side {
+fn thread_panel(ui: &mut Ui, st: &mut ChatState, chat: &ChatRef, vault: Option<&crate::vault::Vault>, width: f32) -> Side {
     st.open_room(&chat.account, &chat.room);
     let mut side = Side::default();
     let Some(root) = st.open_threads.get(&(chat.account.clone(), chat.room.clone())).cloned() else { return side };
@@ -228,7 +230,7 @@ fn thread_panel(ui: &mut Ui, st: &mut ChatState, chat: &ChatRef, width: f32) -> 
         // the thread's box (CHAT-536): a panel at the bottom of the thread's, the timeline takes what is left
         let b = super::composer::BoxRef::thread(chat, &root);
         let mut box_rects = vec![];
-        let ask = super::composer::ui::show(ui, st, &b, &mut box_rects);
+        let ask = super::composer::ui::show(ui, st, &b, vault, &mut box_rects);
         // (the controls of this box are named apart from the room's box: `in-thread-composer-send`)
         side.out.rects.extend(box_rects.into_iter().map(|(name, rect)| (format!("in-thread-{name}"), rect)));
         if ask {
@@ -250,7 +252,7 @@ fn thread_panel(ui: &mut Ui, st: &mut ChatState, chat: &ChatRef, width: f32) -> 
     side
 }
 
-fn room_view(ui: &mut Ui, st: &mut ChatState, entries: &[ChatAccountEntry], chat: &ChatRef, asks: &mut Vec<Ask>, side: Side) {
+fn room_view(ui: &mut Ui, st: &mut ChatState, entries: &[ChatAccountEntry], chat: &ChatRef, vault: Option<&crate::vault::Vault>, asks: &mut Vec<Ask>, side: Side) {
     let (selected, start) = (super::archive::state::selected_ids(st, chat), st.archive.selection.get(chat).filter(|s| s.to.is_none()).map(|s| s.from.clone()));
     let auto_on = entries.iter().find(|e| e.id == chat.account).is_some_and(|e| super::archive::consent::auto_since(e, &chat.room).is_some());
     let thread = st.open_threads.get(&(chat.account.clone(), chat.room.clone())).cloned();
@@ -332,7 +334,7 @@ fn room_view(ui: &mut Ui, st: &mut ChatState, entries: &[ChatAccountEntry], chat
         }
     }
     // the input box is a panel under the timeline (CHAT-502): drawn first, the timeline takes what is left
-    if super::composer::ui::show(ui, st, &super::composer::BoxRef::from(chat), &mut out.rects) {
+    if super::composer::ui::show(ui, st, &super::composer::BoxRef::from(chat), vault, &mut out.rects) {
         st.send_box(chat);
     }
     // (a panel at the bottom only moves the cursor's edge: the timeline gets what is above it, and must not reach under the box)

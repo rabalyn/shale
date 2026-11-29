@@ -6,7 +6,7 @@ use crate::chat::composer::attach::{self, CheckEnv};
 
 /// A scripted room "!a" with 5 members and this encryption, an account that syncs, a vault folder with these files, and a
 /// box with this text typed, whose links are resolved against the vault as the window does it every frame.
-fn attaching(tag: &str, encryption: Encryption, files: &[(&str, &[u8])], text: &str) -> (H, Script) {
+pub(super) fn attaching(tag: &str, encryption: Encryption, files: &[(&str, &[u8])], text: &str) -> (H, Script) {
     let (mut h, s) = scripted_room(tag);
     s.push(ChatUpdate::Rooms(vec![RoomDiff::Upsert(RoomSummary { encryption, members: 5, ..super::super::rooms::room("!a", "Room A", RoomKind::Room, 5) })]));
     s.push(ChatUpdate::Account(AccountInfo { sync: SyncState::Syncing, trust: TrustState::Verified, ..Default::default() }));
@@ -28,7 +28,7 @@ fn attaching(tag: &str, encryption: Encryption, files: &[(&str, &[u8])], text: &
 }
 
 /// What the window does every frame the text changed: resolve the links against the vault.
-fn resolve_links(h: &mut H) {
+pub(super) fn resolve_links(h: &mut H) {
     let vault = crate::vault::Vault::open(&h.dir.path().join("vault")).unwrap();
     h.st.composer.refresh_links(&|t| attach::resolve(&vault, t));
     // (the chips move the buttons: a click must not miss while the box finds its height)
@@ -62,7 +62,7 @@ fn dialog_ready(h: &mut H, path: &str) {
 }
 
 /// The commands of the source that write a message or a file, in order: "text:…" and "file:…".
-fn writes(s: &Script) -> Vec<String> {
+pub(super) fn writes(s: &Script) -> Vec<String> {
     s.commands()
         .into_iter()
         .filter_map(|c| match c {

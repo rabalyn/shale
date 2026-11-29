@@ -106,15 +106,21 @@ fn in_code(text: &str, at: usize) -> bool {
     line.matches('`').count() % 2 == 1
 }
 
-/// Whether a `:` at byte `colon` opens a shortcode: at the start of a line or after a space (so not `10:30`, not the
-/// colon of `https://`), not in code, and not in the address of a Markdown link.
-fn opens(text: &str, colon: usize) -> bool {
-    let before = &text[..colon];
-    if !before.chars().next_back().is_none_or(char::is_whitespace) || in_code(text, colon) {
+/// Whether a completion may open at byte `at` of `text`: not in code (CHAT-520) and not in the address of a Markdown link.
+/// The `:shortcode:` list and the `[[` list (CHAT-540) share this rule.
+pub fn open_place(text: &str, at: usize) -> bool {
+    if in_code(text, at) {
         return false;
     }
+    let before = &text[..at];
     let line = &before[before.rfind('\n').map_or(0, |p| p + 1)..];
     !line.rfind("](").is_some_and(|o| !line[o..].contains(')'))
+}
+
+/// Whether a `:` at byte `colon` opens a shortcode: at the start of a line or after a space (so not `10:30`, not the
+/// colon of `https://`), and in a place that completion may open ([`open_place`]).
+fn opens(text: &str, colon: usize) -> bool {
+    text[..colon].chars().next_back().is_none_or(char::is_whitespace) && open_place(text, colon)
 }
 
 /// A character a shortcode is made of.
