@@ -143,6 +143,13 @@ impl ShaleApp {
             self.show_view(View::Chat(Some(chat)), false);
             return;
         }
+        if view == "chat-emoji" {
+            // the input box with a short draft; the recipe clicks the emoji button, which opens the picker (CHAT-519, CHAT-531)
+            let chat = ChatRef { account: id.clone(), room: fake::DEV.into() };
+            self.chat.composer.draft(&chat).text = "Shipping it today ".into();
+            self.show_view(View::Chat(Some(chat)), false);
+            return;
+        }
         if view == "chat-incoming" {
             self.show_view(View::Chat(Some(ChatRef { account: id, room: fake::DEV.into() })), false);
             return;
