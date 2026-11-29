@@ -1517,7 +1517,10 @@ impl<'a> Writer<'a> {
     /// How far the baseline of a line is below its top: the text's, or what a formula needs above
     /// its baseline (PDF-012).
     fn line_ascent(&self, line: &[Piece]) -> f32 {
-        line.iter().filter_map(|p| p.math.as_ref()).map(|f| f.layout.ascent + 1.0).fold(self.line_size(line) * 1.08 * self.line_scale(), f32::max)
+        let math = line.iter().filter_map(|p| p.math.as_ref()).map(|f| f.layout.ascent + 1.0);
+        // an icon taller than the line (EDIT-191) makes its row as tall as itself
+        let pictures = line.iter().filter_map(|p| p.picture.as_ref()).map(|pic| pic.h - pic.drop);
+        math.chain(pictures).fold(self.line_size(line) * 1.08 * self.line_scale(), f32::max)
     }
 
     pub(super) fn line_height(&self, line: &[Piece]) -> f32 {
@@ -1629,12 +1632,14 @@ impl<'a> Writer<'a> {
             let r = s.byte_range.start.0..s.byte_range.end.0;
             let f = &s.format;
             // a picture inside the line: one piece for the whole link, in place of its hidden text (PDF-030)
-            if let Some((sr, pic)) = spans.iter().find(|(sr, l, _)| l.embed && sr.start <= r.start && r.end <= sr.end).and_then(|(sr, l, _)| crate::reader::inline_picture(&l.target).map(|(pic, _)| (sr, pic))) {
+            if let Some((sr, l, pic)) = spans.iter().find(|(sr, l, _)| l.embed && sr.start <= r.start && r.end <= sr.end).and_then(|(sr, l, _)| crate::reader::inline_picture(&l.target).map(|(pic, _)| (sr, l, pic))) {
                 if r.start == sr.start {
                     if let Some(Some((image, natural))) = self.inline_images.get(&pic.path) {
                         let text_size = f.line_height.unwrap_or(f.font_id.size * 1.5) / 1.5;
                         let line = 1.45 * text_size * self.line_scale();
-                        let at = crate::reader::inline_picture_size(*natural, line, f32::INFINITY);
+                        // the size its link gives it when that is small (EDIT-191), else 0.9 of the line
+                        let ask = l.embed_ask();
+                        let at = crate::embed_size::inline_size_in_export(*natural, ask.width, ask.height, line, self.opts.font_pt).unwrap_or_else(|| crate::reader::inline_picture_size(*natural, line, f32::INFINITY));
                         out.push(Piece {
                             text: String::new(),
                             size: text_size,
@@ -3507,6 +3512,39 @@ pub(crate) mod tests {
         // a heading is as big as its text
         let head = image_boxes(&export_in_line(&v, "# Big ![[pic.png]] head\n"));
         near(head[0][1], h * crate::editor::heading_scale(1), "a heading's picture is as high as its line");
+    }
+
+    // spec: PDF-030, EDIT-191
+    #[test]
+    fn pdf_030_a_small_size_in_the_link_is_the_size_of_the_picture_in_the_line() {
+        let (v, _d) = media_vault();
+        let o = ExportOptions::for_note();
+        let k = o.font_pt / crate::embed_size::EDITOR_TEXT;
+        let line = 1.45 * o.font_pt;
+        // the picture is 40 x 30: |18 is 18 x 13.5 points of the editor's 15-point text, as big in proportion to ours
+        for (link, w, h) in [("![[pic.png|18]]", 18.0, 13.5), ("![[pic.png|alt|18]]", 18.0, 13.5), ("![[pic.png|18x18]]", 18.0, 18.0), ("![[pic.png|40]]", 40.0, 30.0), ("![alt|18](pic.png)", 18.0, 13.5)] {
+            let boxes = image_boxes(&export_in_line(&v, &format!("an icon {link} here\n\nnext line\n")));
+            assert_eq!(boxes.len(), 1, "{link}");
+            near(boxes[0][0], w * k, link);
+            near(boxes[0][1], h * k, link);
+        }
+        // its bottom is 0.2 of the line below the baseline, as for every picture in a line
+        let bytes = export_in_line(&v, "an icon ![[pic.png|18]] here\n");
+        near(y_of(&page_streams(&bytes).remove(0), "icon ") - image_boxes(&bytes)[0][3], 0.2 * line, "lowered");
+        // higher than 1.5 lines, or with no size: 0.9 of the line as before
+        for link in ["![[pic.png|60]]", "![[pic.png]]", "![[pic.png|alt]]", "![[pic.png|20x70]]"] {
+            near(image_boxes(&export_in_line(&v, &format!("an icon {link} here\n")))[0][1], 0.9 * line, link);
+        }
+        // an icon taller than the line makes its row taller, one that is not does not
+        let gap = |link: &str| {
+            let c = page_streams(&export_in_line(&v, &format!("above\n\nan icon {link} here\n"))).remove(0);
+            y_of(&c, "above") - y_of(&c, "an ")
+        };
+        near(gap("![[pic.png|18]]"), gap("x"), "an icon in the line's height needs no room");
+        assert!(gap("![[pic.png|40]]") > gap("x") + 1.0, "30 points of the editor are higher than its 22.5 point line");
+        // on a heading the picture's size is as in a note: the link's, in the text's proportion
+        let head = image_boxes(&export_in_line(&v, "# Big ![[pic.png|18]] head\n"));
+        near(head[0][1], 13.5 * k, "a heading's icon is the size of the link");
     }
 
     // spec: PDF-030

@@ -751,7 +751,7 @@ fn tex_015_the_missing_placeholder_of_a_picture_is_in_the_paper_red_of_missing_l
 fn a_picture_inside_a_line_is_as_high_as_the_line_and_a_missing_one_says_so() {
     let assets = rich_assets();
     let files: Vec<(&str, &[u8])> = assets.iter().map(|(n, b)| (*n, b.as_slice())).collect();
-    let note = "## S\nA ![[pic.png]] icon, ![[pic.png|Sea|30]] again, ![[gone.png]] and ![[Sketch.excalidraw]] here.\n\n| A |\n| --- |\n| cell ![[pic.png]] |\n\n![[pic.png]]\n";
+    let note = "## S\nA ![[pic.png]] icon, ![[pic.png|Sea]] again, ![[gone.png]] and ![[Sketch.excalidraw]] here.\n\n| A |\n| --- |\n| cell ![[pic.png]] |\n\n![[pic.png]]\n";
     let out = doc_with(note, "pub", &ExportOptions::for_note(), &[("author", "A")], &files).unwrap();
     let b = body_of(&out.tex);
     let pic = "\\raisebox{-0.2\\baselineskip}{\\includegraphics[height=0.9\\baselineskip,width=\\linewidth,keepaspectratio]{picture-1.png}}";
@@ -766,6 +766,23 @@ fn a_picture_inside_a_line_is_as_high_as_the_line_and_a_missing_one_says_so() {
     assert!(!off.tex.contains("includegraphics[") && off.files.is_empty() && body_of(&off.tex).contains("{pic.png}"), "with embeds off it is its link text: {}", off.tex);
     let broken = doc_with("A ![[broken.png]] icon\n", "pub", &ExportOptions::for_note(), &[("author", "A")], &[("broken.png", b"not a png")]).unwrap();
     assert!(body_of(&broken.tex).contains("\\textit{[not readable: broken.png]}") && broken.warnings == ["not readable: broken.png"], "{}", broken.tex);
+}
+
+// spec: TEX-031, EDIT-191
+#[test]
+fn tex_031_a_small_size_in_the_link_is_the_size_of_the_picture_in_the_line() {
+    let assets = rich_assets();
+    let files: Vec<(&str, &[u8])> = assets.iter().map(|(n, b)| (*n, b.as_slice())).collect();
+    // the picture is 80 x 40; a line of the editor is 22.5 points (1.5 of its 15-point text)
+    let note = "## S\nA ![[pic.png|18]] b ![[pic.png|Sea|18]] c ![[pic.png|30x10]] d ![alt|18](pic.png) m ![[pic.png|200]] e ![[pic.png|20x70]] f ![[pic.png]] g\n";
+    let out = doc_with(note, "pub", &ExportOptions::for_note(), &[("author", "A")], &files).unwrap();
+    let b = body_of(&out.tex);
+    let sized = |w: &str, h: &str| format!("\\raisebox{{-0.2\\baselineskip}}{{\\includegraphics[width={w}\\baselineskip,height={h}\\baselineskip]{{picture-1.png}}}}");
+    let usual = "\\raisebox{-0.2\\baselineskip}{\\includegraphics[height=0.9\\baselineskip,width=\\linewidth,keepaspectratio]{picture-1.png}}";
+    assert!(b.contains(&format!("A {} b {} c ", sized("0.800", "0.400"), sized("0.800", "0.400"))), "|18 is 18 x 9 points, as 0.8 x 0.4 lines: {b}");
+    assert!(b.contains(&format!("c {} d {} m ", sized("1.333", "0.444"), sized("0.800", "0.400"))), "|30x10 as asked, and the Markdown form: {b}");
+    assert!(b.contains(&format!("m {usual} e {usual} f {usual} g")), "a size that is no icon (200 wide, 70 high) and no size are 0.9 of the line: {b}");
+    assert_eq!(out.files.len(), 1, "one file");
 }
 
 // spec: TEX-032

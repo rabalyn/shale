@@ -573,15 +573,15 @@ fn site_070_text_hugo_would_read_as_a_shortcode_is_kept_as_text() {
     assert!(!b.contains("{{< broken") && b.contains("&#123;&#123;< broken"), "an unfinished one is written as characters: {b}");
 }
 
-// spec: SITE-033, SITE-034
+// spec: SITE-033, SITE-034, EDIT-165
 #[test]
 fn site_033_a_picture_embed_shows_its_picture_with_its_width_and_alias() {
-    let f = Fixture::with("s033", "\"all_notes\": true", &[("N.md", "![[x.png]] ![[x.png|300]] ![[x.png|Sea at dusk|450]] ![[x.png|Only alt]] ![](x.png) ![Alt text](img/y.png) ![[X.PNG|300x200]]\n")]);
+    let f = Fixture::with("s033", "\"all_notes\": true", &[("N.md", "![[x.png]] ![[x.png|300]] ![[x.png|Sea at dusk|450]] ![[x.png|Only alt]] ![](x.png) ![Alt text](img/y.png) ![[X.PNG|300x200]] ![Sea|450](x.png)\n")]);
     f.bytes("x.png", b"png");
     f.bytes("img/y.png", b"png");
     let e = f.export();
     let b = body(&page(&e, "n.md"));
-    assert!(b.starts_with("![](/media/files/x.png) ![](/media/files/x.png \"shale:width=300\") ![Sea at dusk](/media/files/x.png \"shale:width=450\") ![Only alt](/media/files/x.png) ![](/media/files/x.png) ![Alt text](/media/files/img/y.png) ![](/media/files/x.png \"shale:width=300;height=200\")"), "{b}");
+    assert!(b.starts_with("![](/media/files/x.png) ![](/media/files/x.png \"shale:width=300\") ![Sea at dusk](/media/files/x.png \"shale:width=450\") ![Only alt](/media/files/x.png) ![](/media/files/x.png) ![Alt text](/media/files/img/y.png) ![](/media/files/x.png \"shale:width=300;height=200\") ![Sea](/media/files/x.png \"shale:width=450\")"), "{b}");
     assert_eq!(e.media, ["static/media/files/img/y.png", "static/media/files/x.png"]);
     assert!(matches!(&e.files.iter().find(|f| f.path == "static/media/files/x.png").unwrap().content, Content::Copy(p) if p.ends_with("x.png")));
 }

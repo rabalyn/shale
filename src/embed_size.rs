@@ -58,6 +58,20 @@ pub fn inline_size(natural: Vec2, width: Option<f32>, height: Option<f32>, line:
     (size.y <= line * INLINE_MAX_LINES + 0.01).then_some(size)
 }
 
+/// The text size of the editor that the sizes in links are meant for (15 points, the default):
+/// the exports draw `|18` as high in proportion to their text as the editor does at this size.
+pub const EDITOR_TEXT: f32 = 15.0;
+
+/// The size of an inline picture in an export (PDF-030, TEX-031) whose body text is `text`
+/// points and whose line here is `line` points high: the size of the link scaled with the text
+/// (`text` over [`EDITOR_TEXT`]), when it is small for this line (EDIT-191); `None` for a
+/// picture that is no icon of the text. With `text` = [`EDITOR_TEXT`] and `line` = 1.5 times
+/// that, the size is the editor's, in points of the editor.
+pub fn inline_size_in_export(natural: Vec2, width: Option<f32>, height: Option<f32>, line: f32, text: f32) -> Option<Vec2> {
+    let k = text / EDITOR_TEXT;
+    inline_size(natural, width, height, line / k).map(|size| size * k)
+}
+
 /// How much taller than a line `line` points high the row of a picture of `size` inside it is
 /// (EDIT-191): none for a picture up to the line's height, else the difference, so that the
 /// row holds the picture and the next row does not run into it.
@@ -138,6 +152,18 @@ mod tests {
         assert_eq!(inline_size(Vec2::new(100.0, 10.0), Some(100.0), None, line), Some(Vec2::new(100.0, 10.0)), "a wide, flat picture of a small height is");
         assert_eq!(inline_size(icon, Some(40.0), Some(20.0), line), Some(Vec2::new(40.0, 20.0)), "the height of the link counts");
         assert_eq!(inline_size(Vec2::ZERO, Some(10.0), None, line), None, "no picture, no size");
+    }
+
+    // spec: PDF-030, TEX-031, EDIT-191
+    #[test]
+    fn an_export_scales_the_size_of_the_link_with_its_text() {
+        let icon = Vec2::new(64.0, 64.0);
+        let editor_line = EDITOR_TEXT * 1.5;
+        assert_eq!(inline_size_in_export(icon, Some(18.0), None, editor_line, EDITOR_TEXT), Some(Vec2::splat(18.0)), "the editor's own text: the size of the link");
+        assert_eq!(inline_size_in_export(icon, Some(18.0), None, 16.0, 10.0), Some(Vec2::splat(12.0)), "10-point text: two thirds of it");
+        assert_eq!(inline_size_in_export(icon, Some(36.0), None, 16.0, 10.0), Some(Vec2::splat(24.0)), "1.5 lines (24 points of a 16-point line) is still small");
+        assert_eq!(inline_size_in_export(icon, Some(37.0), None, 16.0, 10.0), None, "higher is not");
+        assert_eq!(inline_size_in_export(icon, None, None, 16.0, 10.0), None, "no size, no icon");
     }
 
     // spec: PDF-005
