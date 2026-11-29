@@ -333,7 +333,7 @@ fn room_view(ui: &mut Ui, st: &mut ChatState, entries: &[ChatAccountEntry], chat
     }
     // the input box is a panel under the timeline (CHAT-502): drawn first, the timeline takes what is left
     if super::composer::ui::show(ui, st, &super::composer::BoxRef::from(chat), &mut out.rects) {
-        st.send_message(chat);
+        st.send_box(chat);
     }
     // (a panel at the bottom only moves the cursor's edge: the timeline gets what is above it, and must not reach under the box)
     let mut above = ui.available_rect_before_wrap();

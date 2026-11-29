@@ -11,22 +11,24 @@
 //! undo hold of CHAT-509, which is the window's), the retry and the cancel of a message that has not left
 //! (`SendHandle::unwedge`, `abort`), the typing notice (CHAT-518), the read receipt (CHAT-517) and the two decisions
 //! about someone whose identity changed (CHAT-516: `withdraw_verification`, `pin`), the edit of an own message
-//! (CHAT-533: `Timeline::edit`) and its deletion (CHAT-534: `Timeline::redact`), a reply (CHAT-535: `Timeline::send_reply`) and
-//! the toggling of an own reaction (CHAT-537: `Timeline::toggle_reaction`); a message of a thread's box is `Timeline::send`
-//! on the thread's timeline (CHAT-536). Each part adds its calls at the
+//! (CHAT-533: `Timeline::edit`), its deletion (CHAT-534: `Timeline::redact`), a file of the vault, given to the send queue
+//! with `Timeline::send_attachment` (CHAT-528), a reply (CHAT-535: `Timeline::send_reply`) and the toggling of an own
+//! reaction (CHAT-537: `Timeline::toggle_reaction`); a message of a thread's box is `Timeline::send` on the thread's
+//! timeline (CHAT-536). Each part adds its calls at the
 //! end of this file and names them in `ALLOWED_HERE` of its test. Two settings are applied here too, because they
 //! decide who learns what: the key recipient strategy of CHAT-516 and the receipt tracking of CHAT-517.
 
 use crate::chat::notify::NotifyMode;
-use crate::chat::{Encryption, IdentityAction, Outgoing, ReceiptMode};
+use crate::chat::{Encryption, FileOut, IdentityAction, Outgoing, ReceiptMode};
+use matrix_sdk::attachment::{AttachmentInfo, BaseAudioInfo, BaseFileInfo, BaseImageInfo, BaseVideoInfo};
 use matrix_sdk::notification_settings::RoomNotificationMode;
 use matrix_sdk::room::edit::EditedContent;
 use matrix_sdk::ruma::api::client::receipt::create_receipt::v3::ReceiptType;
 use matrix_sdk::ruma::events::room::message::{RoomMessageEventContent, RoomMessageEventContentWithoutRelation};
-use matrix_sdk::ruma::{EventId, RoomId, UserId};
+use matrix_sdk::ruma::{EventId, RoomId, UInt, UserId};
 use matrix_sdk::{Client, Room};
 use matrix_sdk_base::crypto::{CollectStrategy, DecryptionSettings, TrustRequirement};
-use matrix_sdk_ui::timeline::{TimelineEventItemId, TimelineReadReceiptTracking};
+use matrix_sdk_ui::timeline::{AttachmentConfig, AttachmentSource, TimelineEventItemId, TimelineReadReceiptTracking};
 use matrix_sdk_ui::Timeline;
 
 /// Who gets the keys of an encrypted message, and whom Shale reads (CHAT-516), as Element X sets them. The default
@@ -174,6 +176,30 @@ pub async fn set_notify_mode(client: &Client, room: &str, mode: NotifyMode) -> R
     client.notification_settings().await.set_room_notification_mode(&room_id, sdk_mode(mode)).await.map_err(|e| format!("The notification setting could not be saved: {e}"))
 }
 
+/// Give a file to the room's send queue (CHAT-528): `Timeline::send_attachment` with `.use_send_queue()`, so it is a local echo
+/// of the timeline with its progress (`EventSendState::NotSentYet { progress }`, shown as "Uploading …") and a queued event
+/// that `cancel` and `retry` reach like a message. The SDK encrypts the file in an encrypted room and uploads the bytes plain
+/// in one that is not. It carries the file's name, its type and its size and nothing else: no path, no caption, no thumbnail
+/// (nothing new is pulled in for one). The error says why in words and holds nothing of the file.
+pub async fn send_file(timeline: &Timeline, file: &FileOut) -> Result<(), String> {
+    let mime: mime::Mime = file.mime.parse().unwrap_or(mime::APPLICATION_OCTET_STREAM);
+    let source = AttachmentSource::Data { bytes: file.bytes.as_ref().clone(), filename: file.name.clone() };
+    let config = AttachmentConfig { info: Some(info_of(&mime, file.bytes.len() as u64)), ..AttachmentConfig::default() };
+    timeline.send_attachment(source, mime, config).use_send_queue().await.map_err(|e| format!("The file could not be handed to the send queue: {e}."))
+}
+
+/// What the event says of the file besides its name and type: its size, in the kind of info that its type has (`m.image` has an
+/// `ImageInfo`, `m.video`, `m.audio` and `m.file` theirs). Nothing else about it is looked at.
+fn info_of(mime: &mime::Mime, size: u64) -> AttachmentInfo {
+    let size = UInt::try_from(size).ok();
+    match mime.type_() {
+        mime::IMAGE => AttachmentInfo::Image(BaseImageInfo { size, ..Default::default() }),
+        mime::VIDEO => AttachmentInfo::Video(BaseVideoInfo { size, ..Default::default() }),
+        mime::AUDIO => AttachmentInfo::Audio(BaseAudioInfo { size, ..Default::default() }),
+        _ => AttachmentInfo::File(BaseFileInfo { size }),
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::super::chat_sdk::notify_mode;
@@ -186,6 +212,9 @@ mod tests {
     const WRITES: &[&str] = &[
         // messages and what goes with them
         "send_attachment(",
+        "AttachmentConfig",
+        "AttachmentInfo",
+        "AttachmentSource",
         "send_reply(",
         "send_gallery(",
         "send_location(",
@@ -248,6 +277,12 @@ mod tests {
         "TimelineReadReceiptTracking::MessageLikeEvents",
         "withdraw_verification(",
         ".pin(",
+        // a file of the vault (CHAT-528): `send_attachment(` with the send queue, and the two types it takes
+        "send_attachment(",
+        "send_queue(",
+        "AttachmentConfig",
+        "AttachmentInfo",
+        "AttachmentSource",
         "EditedContent",
         "timeline.edit(",
         ".redact(",
@@ -277,7 +312,7 @@ mod tests {
         }
     }
 
-    // spec: CHAT-501, CHAT-100, CHAT-150, CHAT-170, CHAT-513
+    // spec: CHAT-501, CHAT-100, CHAT-150, CHAT-170, CHAT-513, CHAT-528
     #[test]
     fn chat_501_only_chat_send_calls_the_sdk_that_writes_and_the_other_files_call_none() {
         let src = Path::new(env!("CARGO_MANIFEST_DIR")).join("src");
@@ -349,6 +384,20 @@ mod tests {
         assert!(matches!(&plain.msgtype, MessageType::Text(t) if t.body == "hi" && t.formatted.is_none()));
         let html = content(&Outgoing { body: "**hi**".into(), html: Some("<p><strong>hi</strong></p>".into()) });
         assert!(matches!(&html.msgtype, MessageType::Text(t) if t.body == "**hi**" && t.formatted.as_ref().is_some_and(|f| f.body == "<p><strong>hi</strong></p>")));
+    }
+
+    // spec: CHAT-528
+    #[test]
+    fn chat_528_the_event_carries_the_size_in_the_info_of_its_type() {
+        let info = |mime: &str| match info_of(&mime.parse().unwrap(), 42) {
+            AttachmentInfo::Image(i) => ("image", i.size),
+            AttachmentInfo::Video(i) => ("video", i.size),
+            AttachmentInfo::Audio(i) => ("audio", i.size),
+            AttachmentInfo::File(i) => ("file", i.size),
+            AttachmentInfo::Voice(_) => ("voice", None),
+        };
+        let size = Some(UInt::from(42u32));
+        assert_eq!([info("image/png"), info("video/mp4"), info("audio/ogg"), info("text/markdown"), info("application/pdf")], [("image", size), ("video", size), ("audio", size), ("file", size), ("file", size)]);
     }
 
     // spec: CHAT-533, CHAT-503

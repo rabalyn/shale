@@ -113,6 +113,7 @@ impl ShaleApp {
         // how the keymap names the keys of the bar's buttons, for their tooltips (CHAT-522)
         self.chat.composer.shortcuts = crate::chat::composer::bar::Button::ALL.into_iter().filter_map(|b| Some((b, self.keymap.hint(b.action()?)?))).collect();
         self.chat.clock = ctx.input(|i| i.time);
+        self.chat_files_env();
         // a box or a room that was not drawn in the last frame ends its typing notice and its receipt timer (CHAT-517, CHAT-518)
         if !std::mem::take(&mut self.chat.typing_drawn) {
             self.chat.typing_tick(None);
@@ -126,8 +127,15 @@ impl ShaleApp {
         // the messages whose hold is over are handed to their account (CHAT-509), after what the sources said (the room's
         // encryption is the state of the moment)
         self.chat.tick_hold();
-        if !self.chat.hold.is_empty() {
+        // the files of the boxes: the check behind the dialog, the reads after a confirmation, the files that go after their text,
+        // and the progress of those on their way (CHAT-525, CHAT-528, CHAT-529)
+        self.chat.tick_files();
+        if !self.chat.hold.is_empty() || !self.chat.files.idle() {
             ctx.request_repaint_after(std::time::Duration::from_millis(250));
+        }
+        // the dialog of the file that is first in line; a note that the person wants to look at opens in a tab (CHAT-526)
+        if let Some(rel) = crate::chat::composer::confirm_ui::dialog(ctx, &mut self.chat) {
+            self.actions.push(super::Action::Open { rel: std::path::PathBuf::from(rel), new_tab: true });
         }
         crate::chat::composer::ui::identity_dialog(ctx, &mut self.chat);
         crate::chat::composer::edit::delete_dialog(ctx, &mut self.chat);
@@ -150,6 +158,20 @@ impl ShaleApp {
             self.toast(m);
         }
         self.archive_tick(ctx);
+    }
+
+    /// What the files of the chat boxes need from the app each frame (CHAT-524 to CHAT-526): the busy registry, the vault they are
+    /// read from, how its personal data is told apart, and the links of every draft resolved against the vault (a link names a
+    /// file only when exactly one file of the vault has that name; with no vault open, none does).
+    fn chat_files_env(&mut self) {
+        use crate::chat::composer::attach;
+        let private_folders: Vec<String> = crate::site_export::rules::private_folders(&self.vdata.settings.book_folders()).into_iter().map(|(dir, _)| dir).collect();
+        self.chat.files.env = crate::chat::state::files::Env { busy: self.busy.clone(), root: self.vault.as_ref().map(|v| v.root.clone()), check: attach::CheckEnv { private_folders, archive_folder: self.cfg.chat_archive_folder.clone() } };
+        let vault = self.vault.as_ref();
+        self.chat.composer.refresh_links(&|text| match vault {
+            Some(v) => attach::resolve(v, text),
+            None => attach::Links::all_refused(text, "No vault is open, so a link is only text."),
+        });
     }
 
     /// `--view chat-settings`: Settings → Matrix with the made-up client (`chat::fake::DemoBackend`, CHAT-151): three
@@ -225,6 +247,22 @@ impl ShaleApp {
             // the input box with a short draft; the recipe clicks the emoji button, which opens the picker (CHAT-519, CHAT-531)
             let chat = ChatRef { account: id.clone(), room: fake::DEV.into() };
             self.chat.composer.draft(&chat).text = "Shipping it today ".into();
+            self.show_view(View::Chat(Some(chat)), false);
+            return;
+        }
+        if view == "chat-confirm" {
+            // the question about a file (CHAT-525, CHAT-526, CHAT-531): a note with an address in it, linked in the box; the
+            // dialog names the room, that it is encrypted, who receives the file and what the check found, and asks to open it first
+            use crate::chat::composer::attach::{Candidate, Link, Links, Prepared, Resolved};
+            let chat = ChatRef { account: id.clone(), room: fake::DEV.into() };
+            let text = "Notes for the review: [[Release notes]]";
+            let start = text.find("[[").unwrap_or(0);
+            let cand = Candidate { rel: "Releases/Release notes.md".into(), name: "Release notes.md".into(), mime: "text/markdown".into(), size: 4300, note: true, links_out: 3 };
+            let draft = self.chat.composer.draft(&chat);
+            draft.text = text.into();
+            draft.links = Links { text: text.into(), items: vec![Resolved { range: start..text.len(), link: Link::Attach(cand.clone()) }] };
+            let finding = crate::personal_data::Finding { path: cand.rel.clone(), kind: crate::personal_data::Kind::Email, line: 12, preview: "Questions to anna.beispiel@example.org".into(), id: "email:demo".into(), stamp: 0 };
+            self.chat.files.demo(&chat, cand, Prepared { size: 4300, hash: 0, findings: vec![finding], guarded: None, scanned: true });
             self.show_view(View::Chat(Some(chat)), false);
             return;
         }

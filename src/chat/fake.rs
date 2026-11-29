@@ -105,6 +105,7 @@ fn room_summary(id: &str, name: &str, kind: RoomKind, encrypted: bool, ago: i64,
         mentions: 0,
         notify: Default::default(),
         encryption: if encrypted { Encryption::Encrypted } else { Encryption::Plain },
+        members: if kind == RoomKind::Direct { 2 } else { 7 },
         last_activity: base - ago,
         last_message: preview.into(),
         avatar: None,
@@ -314,6 +315,9 @@ pub fn picture(key: &str) -> Vec<u8> {
     out.into_inner()
 }
 
+/// The largest file the made-up server takes (CHAT-524): 50 MB, a usual limit.
+pub const FAKE_UPLOAD_LIMIT: u64 = 50 * 1024 * 1024;
+
 /// What the made-up server will do with a message of the box (CHAT-531), by a word in its text.
 #[derive(Clone, Copy, PartialEq)]
 enum Flavor {
@@ -334,6 +338,8 @@ struct Echo {
     index: usize,
     flavor: Flavor,
     retried: bool,
+    /// a file that uploads: how much has gone, in percent (CHAT-531); the made-up server takes it in steps
+    progress: Option<u8>,
     /// when the made-up server answers (None: it has answered and waits for Retry or Cancel)
     due: Option<Instant>,
     done: bool,
@@ -479,8 +485,21 @@ impl FakeSource {
                 let now = Instant::now();
                 for e in echoes.iter_mut().filter(|e| e.due.is_some_and(|d| d <= now)) {
                     e.due = None;
+                    // a file goes up in steps of a quarter before the server answers (CHAT-528, CHAT-531)
+                    if let Some(p) = e.progress.filter(|p| *p < 100) {
+                        let p = (p + 25).min(100);
+                        e.progress = Some(p);
+                        e.due = Some(now + delay.saturating_mul(2));
+                        let item = TimelineItem::Event(Box::new(EventItem { send: Some(SendState::Uploading { percent: p }), ..e.event.clone() }));
+                        send(ChatUpdate::Timeline { id: e.id.clone(), diffs: vec![TimelineDiff::Set { index: e.index, item }] });
+                        continue;
+                    }
                     let state = match (e.flavor, e.retried) {
-                        (Flavor::Fails, false) => Some(SendState::Failed { why: "The made-up server refused this message because its text has the word fail.".into(), identity: None }),
+                        (Flavor::Fails, false) => {
+                            let file = matches!(&e.event.content, Content::Message(Message { attachment: Some(_), .. }));
+                            let why = if file { "The made-up server refused this file because its name has the word fail." } else { "The made-up server refused this message because its text has the word fail." };
+                            Some(SendState::Failed { why: why.into(), identity: None })
+                        }
                         (Flavor::Untrusted, _) if !resolved_identity => {
                             Some(SendState::Failed { why: format!("{BEN} has a device that is not signed by them, and you verified them. Withdraw your verification of them, then try again."), identity: Some(BEN.into()) })
                         }
@@ -567,7 +586,7 @@ impl FakeSource {
                         *count += items.len();
                         send(ChatUpdate::Timeline { id: id.clone(), diffs: vec![TimelineDiff::Append(items)] });
                         send(ChatUpdate::Queued { room });
-                        echoes.push(Echo { id, event, index, flavor, retried: false, due: Some(Instant::now() + delay.saturating_mul(4)), done: false });
+                        echoes.push(Echo { id, event, index, flavor, retried: false, progress: None, due: Some(Instant::now() + delay.saturating_mul(4)), done: false });
                     } else if reply.is_none() && id.thread.is_none() {
                         // a room whose timeline is not open: the message goes back to the box
                         send(ChatUpdate::NotSent { room, message: Outgoing { body, html }, why: "This room is not open.".into() });
@@ -693,6 +712,54 @@ impl FakeSource {
                             _ => send(ChatUpdate::Error("The made-up server could not react: this message is not in a timeline that is open.".into())),
                         }
                     }
+                    // a file of the box (CHAT-528, CHAT-531): a local echo at the end of the open room with its progress, which goes up
+                    // in steps; a name with the word `fail` is refused in words, one that is bigger than the made-up server takes
+                    // is refused before it goes up (CHAT-524)
+                    ChatCommand::SendFile { room, file } => {
+                        let id = TimelineId::room(&room);
+                        let size = file.bytes.len() as u64;
+                        if size > FAKE_UPLOAD_LIMIT {
+                            send(ChatUpdate::FileNotSent {
+                                room,
+                                name: file.name,
+                                why: format!("The file is {}, and the server takes {} at most.", crate::chat::composer::attach::size_words(size), crate::chat::composer::attach::size_words(FAKE_UPLOAD_LIMIT)),
+                            });
+                        } else if !data.rooms.iter().any(|r| r.id == room) || !starts.contains_key(&id) {
+                            send(ChatUpdate::FileNotSent { room, name: file.name, why: "This room is not open.".into() });
+                        } else {
+                            txns += 1;
+                            let ts = t::now();
+                            let flavor = if file.name.to_lowercase().contains("fail") { Flavor::Fails } else { Flavor::Normal };
+                            let kind = if file.mime.starts_with("image/") { MsgKind::Image } else { MsgKind::File };
+                            let attachment = Attachment { name: file.name.clone(), mime: file.mime.clone(), size, source: MediaKey(format!("mxc://send-queue.localhost/{txns}")), thumbnail: None, width: 0, height: 0 };
+                            let event = EventItem {
+                                event_id: format!("txn-{txns}"),
+                                room_id: room.clone(),
+                                sender: who(ADA),
+                                ts,
+                                own: true,
+                                content: Content::Message(Message { kind, body: file.name.clone(), formatted: None, edited: false, attachment: Some(attachment) }),
+                                reactions: vec![],
+                                in_reply_to: None,
+                                thread_root: None,
+                                thread: None,
+                                send: Some(SendState::Uploading { percent: 0 }),
+                            };
+                            let today = t::utc_to_local(ts).0;
+                            let mut items = vec![];
+                            if last_day.insert(id.clone(), today) != Some(today) {
+                                items.push(TimelineItem::DayDivider(ts));
+                            }
+                            let count = counts.entry(id.clone()).or_default();
+                            let index = *count + items.len();
+                            items.push(TimelineItem::Event(Box::new(event.clone())));
+                            *count += items.len();
+                            send(ChatUpdate::Timeline { id: id.clone(), diffs: vec![TimelineDiff::Append(items)] });
+                            send(ChatUpdate::FileQueued { room, name: file.name });
+                            echoes.push(Echo { id, event, index, flavor, retried: false, progress: Some(0), due: Some(Instant::now() + delay.saturating_mul(2)), done: false });
+                        }
+                    }
+                    ChatCommand::UploadLimit => send(ChatUpdate::UploadLimit(Some(FAKE_UPLOAD_LIMIT))),
                     // a failed message is tried again: it says "Sending…" and then is sent, unless a device is still not trusted
                     ChatCommand::Retry { room, item } => {
                         let id = TimelineId::room(&room);
@@ -1010,6 +1077,59 @@ mod tests {
         assert!(matches!(&got[..], [ChatUpdate::NotSent { message, .. }] if message.body == "unseen"), "the message goes back, nothing is echoed: {got:?}");
     }
 
+    // spec: CHAT-531, CHAT-528
+    #[test]
+    fn chat_531_the_made_up_source_echoes_fails_and_uploads() {
+        let (mut s, mut tl) = open_dev();
+        let file = |name: &str, bytes: usize| FileOut { name: name.into(), mime: "text/plain".into(), bytes: Arc::new(vec![b'x'; bytes]) };
+        // the made-up server's limit is the one the dialog shows
+        s.command(ChatCommand::UploadLimit);
+        assert!(collect(&mut s, |g| !g.is_empty()).iter().any(|u| matches!(u, ChatUpdate::UploadLimit(Some(l)) if *l == FAKE_UPLOAD_LIMIT)));
+        // a file echoes at the end of the room with its progress in steps, and is then the server's
+        s.command(ChatCommand::SendFile { room: DEV.into(), file: file("notes.txt", 10) });
+        let got = collect(&mut s, |g| g.iter().any(|u| matches!(u, ChatUpdate::Timeline { diffs, .. } if diffs.iter().any(|d| matches!(d, TimelineDiff::Set { item: TimelineItem::Event(e), .. } if e.send.is_none())))));
+        assert!(got.iter().any(|u| matches!(u, ChatUpdate::FileQueued { name, .. } if name == "notes.txt")), "{got:?}");
+        let states: Vec<Option<SendState>> = got
+            .iter()
+            .filter_map(|u| if let ChatUpdate::Timeline { diffs, .. } = u { Some(diffs) } else { None })
+            .flatten()
+            .filter_map(|d| match d {
+                TimelineDiff::Append(items) => items.iter().find_map(|i| if let TimelineItem::Event(e) = i { Some(e.send.clone()) } else { None }),
+                TimelineDiff::Set { item: TimelineItem::Event(e), .. } => Some(e.send.clone()),
+                _ => None,
+            })
+            .collect();
+        let percents: Vec<u8> = states.iter().filter_map(|s| if let Some(SendState::Uploading { percent }) = s { Some(*percent) } else { None }).collect();
+        assert_eq!(percents, [0, 25, 50, 75, 100], "{states:?}");
+        assert_eq!(states.last(), Some(&None), "and the server has it");
+        apply(&mut tl, got);
+        let sent = tl.events().last().unwrap();
+        assert!(
+            sent.own && sent.send.is_none() && matches!(&sent.content, Content::Message(m) if m.kind == MsgKind::File && m.attachment.as_ref().is_some_and(|a| a.name == "notes.txt" && a.size == 10 && a.mime == "text/plain")),
+            "{sent:?}"
+        );
+        // a name with the word fail is refused in words, after it went up
+        s.command(ChatCommand::SendFile { room: DEV.into(), file: file("this will fail.txt", 5) });
+        apply(
+            &mut tl,
+            collect(&mut s, |g| {
+                g.iter().any(|u| matches!(u, ChatUpdate::Timeline { diffs, .. } if diffs.iter().any(|d| matches!(d, TimelineDiff::Set { item: TimelineItem::Event(e), .. } if matches!(e.send, Some(SendState::Failed { .. }))))))
+            }),
+        );
+        let failed = echoes_of(&tl);
+        assert!(matches!(&failed[..], [(_, Some(SendState::Failed { why, .. }))] if why.contains("its name has the word fail")), "{failed:?}");
+        // a file that is larger than the server takes is refused before it is echoed, naming both sizes
+        s.command(ChatCommand::SendFile { room: DEV.into(), file: file("big.bin", FAKE_UPLOAD_LIMIT as usize * 2) });
+        let got = collect(&mut s, |g| g.iter().any(|u| matches!(u, ChatUpdate::FileNotSent { .. })));
+        assert!(got.iter().any(|u| matches!(u, ChatUpdate::FileNotSent { why, .. } if why == "The file is 100.0 MB, and the server takes 50.0 MB at most.")), "{got:?}");
+        assert!(!got.iter().any(|u| matches!(u, ChatUpdate::Timeline { .. })), "nothing is echoed");
+        // a room that is not open takes none
+        s.command(ChatCommand::CloseTimeline(TimelineId::room(DEV)));
+        s.command(ChatCommand::SendFile { room: DEV.into(), file: file("late.txt", 1) });
+        let got = collect(&mut s, |g| !g.is_empty());
+        assert!(matches!(&got[..], [ChatUpdate::FileNotSent { why, .. }] if why == "This room is not open."), "{got:?}");
+    }
+
     // spec: CHAT-533, CHAT-534
     #[test]
     fn chat_533_the_made_up_source_edits_deletes_and_refuses_own_messages_only() {
@@ -1290,6 +1410,8 @@ mod tests {
                 | ChatCommand::React { .. }
                 | ChatCommand::Cancel { .. }
                 | ChatCommand::Retry { .. }
+                | ChatCommand::SendFile { .. }
+                | ChatCommand::UploadLimit
                 | ChatCommand::Edit { .. }
                 | ChatCommand::Delete { .. }
                 | ChatCommand::Typing { .. }

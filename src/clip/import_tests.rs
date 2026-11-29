@@ -360,6 +360,47 @@ fn clip_066_a_vault_gets_the_note_and_the_pictures_and_nothing_else() {
     assert!(!vault.join(".shale").exists());
 }
 
+// spec: CLIP-083
+#[test]
+fn clip_083_a_small_picture_keeps_the_size_the_page_drew_it_at_and_a_large_one_does_not() {
+    let vault = TestDir::new("clip-small");
+    let html = "<p>Fire <img src=\"https://e.org/i.png\" alt=\"Fireball\" width=\"18\" height=\"18\"> then \
+                <img src=\"https://e.org/i.png\" alt=\"again\" width=\"64\" height=\"32\"> and <img src=\"https://e.org/i.png\" alt=\"wide\" width=\"65\" height=\"32\"> \
+                <img src=\"https://e.org/i.png\" alt=\"tall\" width=\"18\" height=\"33\"> <img src=\"https://e.org/i.png\" alt=\"none\"> <img src=\"https://e.org/i.png\" alt=\"bad\" width=\"18px\" height=\"18\"></p>\
+                <p><img src=\"https://e.org/gone.png\" alt=\"Gone\" width=\"18\" height=\"18\"></p>";
+    let c = clip("Icons", html, json!({"images": [{"src": "https://e.org/i.png", "mime": "image/png", "data": png(1)}]}));
+    let written = write_clip(vault.path(), "Clips", &c, NOW).unwrap();
+    // the same picture is one file, whatever size it is drawn at
+    assert_eq!(written.images.len(), 1);
+    let path = written.images[0].to_string_lossy().replace('\\', "/");
+    let note = read(vault.path(), &written.note);
+    // small: the size, in the form Obsidian reads, and no words; larger, without a size or with a bad one: as before
+    assert!(note.contains(&format!("Fire ![[{path}|18x18]] then ![[{path}|64x32]] and ![[{path}|wide]] ![[{path}|tall]] ![[{path}|none]] ![[{path}|bad]]")), "{note}");
+    // a picture that stays a link is a link, whatever size it was
+    assert!(note.contains("[Gone](https://e.org/gone.png)"), "{note}");
+}
+
+// spec: CLIP-081
+#[test]
+fn clip_081_the_title_is_not_repeated_when_the_note_starts_with_the_same_heading() {
+    let vault = TestDir::new("clip-title");
+    let note_of = |title: &str, html: &str| {
+        let written = write_clip(vault.path(), "Clips", &clip(title, html, json!({})), NOW).unwrap();
+        read(vault.path(), &written.note)
+    };
+    let same = note_of("Shaman Guide", "<h1>Shaman  guide</h1><p>text</p>");
+    assert!(same.contains("\n---\n\n# Shaman guide\n\ntext"), "{same}");
+    assert_eq!(same.matches("# ").count(), 1, "{same}");
+    // any level, and the escaping of the title is the same as of the heading
+    let level2 = note_of("Guide [1]", "<h2>Guide [1]</h2><p>t</p>");
+    assert_eq!(level2.matches("Guide \\[1\\]").count(), 1, "{level2}");
+    // another heading, a heading that is not first, or only text that has the words: the title stays
+    for html in ["<h1>Other</h1><p>t</p>", "<p>t</p><h1>Same</h1>", "<p>Same</p>", "<h1>Same thing</h1>"] {
+        let note = note_of("Same", html);
+        assert!(note.contains("\n---\n\n# Same\n\n"), "{html}: {note}");
+    }
+}
+
 // spec: CLIP-039
 #[test]
 fn clip_039_the_importer_has_no_network_use() {

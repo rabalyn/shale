@@ -15,6 +15,8 @@ use std::collections::HashMap;
 use std::sync::Mutex;
 use std::time::Duration;
 
+pub mod files;
+
 /// A new message that should notify: what the notification center posts (CHAT-176). No text of the message.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Arrival {
@@ -57,6 +59,9 @@ pub struct AccountRt {
     /// the rooms whose notification mode was asked to change (CHAT-530), with the mode asked for: "Saving…" until the
     /// list of rooms reports it
     pub notify_saving: HashMap<String, NotifyMode>,
+    /// the account's client is being built again because `chat_exclude_insecure_devices` changed (CHAT-516), since this time of
+    /// the window's clock: a task of the busy registry until the client says it is done (CHAT-529)
+    pub rebuilding: Option<f64>,
 }
 
 impl AccountRt {
@@ -64,6 +69,11 @@ impl AccountRt {
         if let Some(s) = self.source.as_mut() {
             s.command(cmd);
         }
+    }
+
+    /// Whether a source answers this account (a file is handed over only to one that does).
+    fn has_source(&self) -> bool {
+        self.source.is_some()
     }
 
     /// The state of the connection as the window shows it.
@@ -104,6 +114,8 @@ pub struct ChatState {
     pub(crate) jumps: Vec<super::jump::Jump>,
     /// the input boxes: one draft per room, in memory only (CHAT-502)
     pub composer: super::composer::Composer,
+    /// the files of the boxes: the dialogs, the checks and the uploads (CHAT-524 to CHAT-529)
+    pub files: files::Files,
     /// the messages that wait for their time, Undo and Send now (CHAT-509)
     pub hold: super::composer::hold::Hold,
     /// the window's clock in seconds (egui's `time`, set every frame): the hold, the typing notices and the receipts run on it
@@ -124,6 +136,10 @@ pub struct ChatState {
     pub(crate) identity_ask: Option<(String, String, IdentityAction)>,
     /// the sending settings that the client was last told (CHAT-516, CHAT-517)
     policy_sent: SendPolicy,
+    /// the client was told the sending settings once (a change after that rebuilds its clients, CHAT-516)
+    policy_told: bool,
+    /// the busy tasks of the notification mode being saved and of a client being rebuilt (CHAT-529), by what they are for
+    settings_tasks: HashMap<String, crate::busy::Task>,
     ctx: Arc<Mutex<Option<egui::Context>>>,
     wake: Waker,
     /// the Matrix client (CHAT-150), started on first use when `real` allows it
@@ -169,6 +185,7 @@ impl ChatState {
             archive: Default::default(),
             jumps: vec![],
             composer: Default::default(),
+            files: Default::default(),
             hold: Default::default(),
             clock: 0.0,
             typing: Default::default(),
@@ -179,6 +196,8 @@ impl ChatState {
             receipt_drawn: false,
             identity_ask: None,
             policy_sent: SendPolicy::default(),
+            policy_told: false,
+            settings_tasks: HashMap::new(),
             ctx: cell,
             wake,
             backend: None,
@@ -289,6 +308,7 @@ impl ChatState {
             self.media.forget_account(&gone.entry.id);
             self.composer.forget_account(&gone.entry.id);
             self.receipts.forget_account(&gone.entry.id);
+            self.files.forget_account(&gone.entry.id);
             // a sign-out or the removal of an account discards its held messages, and says so (CHAT-509)
             let n = self.hold.discard_account(&gone.entry.id);
             if n > 0 {
@@ -322,17 +342,11 @@ impl ChatState {
             return false;
         }
         let Some(taken) = self.composer.take(&b) else { return false };
+        // (the files of the links were confirmed one by one before this, `send_box`: they have their own uploads)
+        let Some(message) = taken.message else { return true };
         let seconds = self.composer.settings.undo_seconds.min(super::composer::hold::MAX_SECONDS);
-        let held = super::composer::hold::Held {
-            chat: chat.clone(),
-            message: taken.message,
-            text: taken.text,
-            edit: taken.edit,
-            reply: taken.reply,
-            thread: b.thread.clone(),
-            encrypted: encryption == Encryption::Encrypted,
-            due: self.clock + f64::from(seconds),
-        };
+        let held =
+            super::composer::hold::Held { chat: chat.clone(), message, text: taken.text, edit: taken.edit, reply: taken.reply, thread: b.thread.clone(), encrypted: encryption == Encryption::Encrypted, due: self.clock + f64::from(seconds) };
         self.hold.push(held);
         if seconds == 0 {
             self.tick_hold();
@@ -384,7 +398,7 @@ impl ChatState {
         use super::composer::hold::Quit;
         match self.quit {
             Quit::Leaving(_) => true,
-            _ if self.hold.is_empty() => true,
+            _ if self.hold.is_empty() && self.files.unqueued() == 0 => true,
             _ => {
                 self.quit = Quit::Asking;
                 false
@@ -404,6 +418,7 @@ impl ChatState {
             }
             QuitAnswer::Discard => {
                 self.hold.discard_all();
+                self.files.uploads.retain(|u| u.is_given());
                 self.quit = Quit::Leaving(self.clock);
             }
             QuitAnswer::Cancel => self.quit = Quit::No,
@@ -413,7 +428,7 @@ impl ChatState {
     /// The window that is leaving (after Send now or Discard) may close now: every message that was handed over is in the
     /// stored send queue, or the fallback time is up (CHAT-509).
     pub fn may_close(&self) -> bool {
-        matches!(self.quit, super::composer::hold::Quit::Leaving(at) if self.in_flight == 0 || self.clock >= at)
+        matches!(self.quit, super::composer::hold::Quit::Leaving(at) if (self.in_flight == 0 && self.files.unqueued() == 0) || self.clock >= at)
     }
 
     /// Undo of a held message (CHAT-509): its text is back in the box where it was; nothing has left the device.
@@ -497,8 +512,22 @@ impl ChatState {
         }
         if let Ok(b) = self.backend() {
             b.account(AccountCmd::Policy(policy));
-            self.policy_sent = policy;
+            self.policy_applied(policy);
         }
+    }
+
+    /// The client was given these sending settings (CHAT-516, CHAT-529). When `chat_exclude_insecure_devices` changed after
+    /// the first time, every account's client is built again; that is a task of the busy registry (`chat-send-rebuild`)
+    /// until the client says it is done (`Restarted`).
+    pub fn policy_applied(&mut self, policy: SendPolicy) {
+        let now = self.clock;
+        if self.policy_told && policy.exclude_insecure != self.policy_sent.exclude_insecure {
+            for a in self.accounts.iter_mut().filter(|a| a.has_source()) {
+                a.rebuilding = Some(now);
+            }
+        }
+        self.policy_told = true;
+        self.policy_sent = policy;
     }
 
     /// Take back a message that has not reached the server (CHAT-510): the SDK's queue drops it.
@@ -571,7 +600,7 @@ impl ChatState {
             Err(e) => (None, Some(e)),
         };
         let info = AccountInfo { display_name: entry.display_name.clone(), ..Default::default() };
-        self.accounts.push(AccountRt { entry, source, problem, info, trust: Default::default(), rooms: RoomList::default(), timelines: HashMap::new(), notify_saving: HashMap::new() });
+        self.accounts.push(AccountRt { entry, source, problem, info, trust: Default::default(), rooms: RoomList::default(), timelines: HashMap::new(), notify_saving: HashMap::new(), rebuilding: None });
     }
 
     /// Collect what the sources delivered and apply it. True when anything came.
@@ -630,6 +659,7 @@ impl ChatState {
                     // the client was built again (CHAT-516): its timelines are asked for again, they come as a `Reset`
                     #[cfg(feature = "matrix")]
                     ChatUpdate::Restarted => {
+                        a.rebuilding = None;
                         let ids: Vec<TimelineId> = a.timelines.keys().cloned().collect();
                         for id in ids {
                             a.send(match id.thread {
@@ -640,6 +670,16 @@ impl ChatState {
                     }
                     // a message the send queue could not take: back in its box, with the reason (CHAT-509, CHAT-510)
                     ChatUpdate::Queued { .. } => self.in_flight = self.in_flight.saturating_sub(1),
+                    // a file the source was given: in its stored send queue, or why not (CHAT-528, CHAT-529)
+                    ChatUpdate::FileQueued { .. } => self.in_flight = self.in_flight.saturating_sub(1),
+                    ChatUpdate::FileNotSent { room, name, why } => {
+                        self.in_flight = self.in_flight.saturating_sub(1);
+                        self.files.not_sent(&a.entry.id, &room, &name);
+                        self.messages.push(format!("{}: {name} was not sent: {why}", a.entry.user_id));
+                    }
+                    ChatUpdate::UploadLimit(limit) => {
+                        self.files.limits.insert(a.entry.id.clone(), limit);
+                    }
                     // an edit the SDK did not take: back in the box, in edit mode (CHAT-533)
                     ChatUpdate::EditNotSent { room, item, message, why } => {
                         self.in_flight = self.in_flight.saturating_sub(1);

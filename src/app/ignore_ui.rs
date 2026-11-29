@@ -47,6 +47,12 @@ impl IgnoreState {
     pub(crate) fn running(&self) -> bool {
         self.job.is_some()
     }
+
+    /// Whether Shale's rule for a folder is on in the `.gitignore`, as far as the file was read; None: not read yet, or no such rule.
+    pub(crate) fn rule_on(&self, folder: &str) -> Option<bool> {
+        let pattern = ignore::folder_pattern(folder)?;
+        self.doc.as_ref()?.block()?.iter().find(|e| e.pattern == pattern).map(|e| e.on)
+    }
 }
 
 /// What a click asked for; applied after the frame is drawn.

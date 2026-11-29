@@ -54,5 +54,10 @@ What this does not check, and is tested by hand: the browser's own permission pr
 `article.html` (every allowlisted element, hostile attributes, every way to hide text, `script`, `svg`, `canvas`), `forms.html`
 (password, PIN, OTP, textarea, contenteditable, select, datalist, button), `dynamic.html` (text built by script, open and closed shadow
 roots), `frames.html` (an iframe of the second origin), `images.html` (a picture of every kind: same-origin, CORS, no CORS, behind a
-cookie, 11 MB, `data:`, `blob:`, hidden, never loaded, and a CSS background), `video.html`, `plain.html`.
+cookie, 11 MB, `data:`, `blob:`, hidden, never loaded, and a CSS background), `video.html`, `plain.html`, and for #858
+`guide.html` (a game guide: header menu, breadcrumbs, a banner, the article with an info box, small icons, a closed `<details>` and a FAQ accordion, an author box, link cards and a
+footer), `folds.html` (every kind of fold and of hidden element that is no fold), `boxes.html` (every kind of info box and the look-alikes that are none) and `no-article.html`
+(a page Readability finds no article in). `launch({content})` and `launchFirefox({content})` set what a page save takes (CLIP-078): the tests choose the whole page unless they are
+about the article (`content: "default"` keeps the extension's own default, the article); `capture(page, scope, content)` runs the walker as a save does, with Readability for an article.
+The lint also checks `extension/vendor/Readability.js` against the SHA-256 in `extension/vendor/readability.json` (CLIP-079).
 The servers record every request (`dest`, cookie), so a test can say that a picture was **not** asked for.

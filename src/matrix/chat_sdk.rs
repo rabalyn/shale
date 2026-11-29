@@ -186,6 +186,8 @@ fn content(content: &TimelineItemContent) -> RawContent {
 /// What the SDK's send queue says of a local echo (CHAT-510).
 fn raw_send(state: &EventSendState) -> RawSend {
     match state {
+        // a media upload of the send queue reports its progress in the echo (CHAT-528)
+        EventSendState::NotSentYet { progress: Some(p) } if p.progress.total > 0 => RawSend::Uploading(super::chat_map::percent(p.progress.current, p.progress.total)),
         EventSendState::NotSentYet { .. } => RawSend::NotSentYet,
         EventSendState::SendingFailed { error, is_recoverable } => RawSend::Failed { recoverable: *is_recoverable, failure: failure(error) },
         EventSendState::Sent { .. } => RawSend::Sent,
@@ -387,6 +389,7 @@ pub async fn room(room: &Room, settings: &NotificationSettings) -> RawRoom {
         mentions: room.num_unread_mentions(),
         notify: room_mode(room, settings).await,
         encrypted: encryption_of(room.encryption_state()),
+        members: room.joined_members_count(),
         last_ms: room.latest_event_timestamp().map(millis),
         avatar: room.avatar_url().map(|u| u.to_string()),
         last_message: last_message(room).await,

@@ -5,6 +5,8 @@
 //!
 //! - `mod.rs` (this file): the sub-state [`Composer`] (one draft per room, in memory only), when the box is off, the
 //!   lines about encryption and devices (CHAT-514 to CHAT-516), and the send key with its input-method rule.
+//! - `attach`: a `[[link]]` to a file of the vault as an attachment candidate, the vault path check, the personal-data
+//!   check and the read of the confirmed bytes (CHAT-524 to CHAT-527); `confirm_ui`: the dialog of each file (CHAT-525).
 //! - `bar`: the formatting bar (CHAT-522): Markdown into the text, and the keys of its buttons.
 //! - `edit`: edit and delete of an own message (CHAT-533, CHAT-534).
 //! - `emoji`: the emoji picker, the `:shortcode:` completion and the emoji table (CHAT-519 to CHAT-521).
@@ -15,7 +17,9 @@
 //! - `typing`: typing notices (CHAT-518).
 //! - `ui`: the box as it is drawn.
 
+pub mod attach;
 pub mod bar;
+pub mod confirm_ui;
 pub mod edit;
 pub mod emoji;
 pub mod hold;
@@ -121,6 +125,9 @@ pub struct Draft {
     pub text: String,
     /// the preview of this box, once it was toggled (else the setting decides)
     pub preview: Option<bool>,
+    /// the `[[links]]` of the text, as they were resolved against the vault **for this text** (CHAT-524): refreshed by the
+    /// window every frame the text changed, and only used while `links.text == text`
+    pub links: attach::Links,
     /// an input method has a candidate list open (CHAT-508)
     composing: bool,
     /// where the cursor or the selection of the field was (bytes) when it last had the keyboard: the bar and the emoji
@@ -224,11 +231,14 @@ pub fn device_hints(trust: TrustState, exclude_insecure: bool) -> Vec<&'static s
     hints
 }
 
-/// A message taken out of a box to be sent (CHAT-509): what is given to the SDK, and what was typed, which Undo puts back.
+/// What was taken out of a box to be sent (CHAT-509, CHAT-524): the message, if there is text left to send, what was typed
+/// (which Undo puts back), and the files that its `[[links]]` name, each of which has a dialog of its own (CHAT-525).
 #[derive(Debug, PartialEq, Eq)]
 pub struct Taken {
+    /// what was typed without the links that became files: Undo puts this back, the files have their own dialogs
     pub text: String,
-    pub message: Outgoing,
+    /// what is given to the SDK; `None` when only files were sent
+    pub message: Option<Outgoing>,
     /// the message this one edits (CHAT-533)
     pub edit: Option<edit::EditOf>,
     /// the message this one answers (CHAT-535)
@@ -253,25 +263,61 @@ impl Composer {
     }
 
     /// Take a room's draft out of its box to be sent, and the draft is emptied. `None`, and the draft stays as it is,
-    /// when the message is empty or white space (CHAT-502).
+    /// when there is nothing to send: the message is empty or white space (CHAT-502) and no link names a file. A
+    /// `[[link]]` that was resolved to **one file of the vault** for exactly this text leaves the text and becomes one of
+    /// `files` (CHAT-524); any other link is the plain text of its name (CHAT-505).
     pub fn take(&mut self, chat: impl Into<BoxRef>) -> Option<Taken> {
         let chat = &chat.into();
         let draft = self.drafts.get_mut(chat)?;
-        let converted = markdown::convert(&draft.text)?;
+        // (the text of an edit is never given files: a message that is edited is a text, CHAT-523)
+        let current = draft.links.text == draft.text && draft.editing.is_none() && draft.reply.is_none() && chat.thread.is_none();
+        let ranges: Vec<_> = if current { draft.links.items.iter().filter(|r| matches!(r.link, attach::Link::Attach(_))).map(|r| r.range.clone()).collect() } else { vec![] };
+        let rest = if ranges.is_empty() { draft.text.clone() } else { markdown::without(&draft.text, &ranges) };
+        let message = markdown::convert(&rest).map(|c| Outgoing { body: c.body, html: c.html });
+        if message.is_none() && ranges.is_empty() {
+            return None;
+        }
         // an edit that leaves the text as it was sends nothing, and ends (CHAT-533)
         if draft.editing.as_ref().is_some_and(|e| edit::unchanged(&e.of.original, &draft.text)) {
             self.cancel_edit(chat);
             return None;
         }
         let draft = self.drafts.get_mut(chat)?;
-        let text = std::mem::take(&mut draft.text);
+        draft.text.clear();
+        draft.links = attach::Links::default();
         let reply = draft.reply.take();
         let edit = draft.editing.take().map(|e| {
             draft.text = e.parked;
             draft.reply = e.parked_reply;
             e.of
         });
-        Some(Taken { text, message: Outgoing { body: converted.body, html: converted.html }, edit, reply })
+        Some(Taken { text: rest, message, edit, reply })
+    }
+
+    /// The files that the links of a room's text name now (CHAT-524): what [`Composer::take`] would take out as files.
+    pub fn candidates(&self, chat: &ChatRef) -> Vec<attach::Candidate> {
+        self.drafts.get(&BoxRef::from(chat)).filter(|d| d.links.text == d.text && d.reply.is_none()).map_or(vec![], |d| d.links.candidates().cloned().collect())
+    }
+
+    /// Resolve the links of the drafts whose text changed since they were last resolved (CHAT-524). `resolve` is the vault's
+    /// answer for a text; the window gives it every frame.
+    pub fn refresh_links(&mut self, resolve: &dyn Fn(&str) -> attach::Links) {
+        for d in self.drafts.values_mut().filter(|d| d.links.text != d.text) {
+            d.links = resolve(&d.text);
+        }
+    }
+
+    /// The links of a room's draft as they were resolved for its text now (CHAT-524): the chips under the box.
+    pub fn links(&self, chat: &ChatRef) -> &[attach::Resolved] {
+        self.drafts.get(&BoxRef::from(chat)).filter(|d| d.links.text == d.text).map_or(&[], |d| d.links.items.as_slice())
+    }
+
+    /// Remove a link from a room's text, from the cross of its chip (CHAT-524). The text goes with its link, nothing else.
+    pub fn remove_link(&mut self, chat: &ChatRef, index: usize) {
+        let Some(d) = self.drafts.get_mut(&BoxRef::from(chat)).filter(|d| d.links.text == d.text) else { return };
+        let Some(r) = d.links.items.get(index) else { return };
+        d.text = markdown::without(&d.text, std::slice::from_ref(&r.range.clone()));
+        d.links = attach::Links::default();
     }
 
     /// Put text back in a room's box, in front of what is there now (Undo, a message that could not be handed over).
@@ -410,6 +456,7 @@ mod tests {
             mentions: 0,
             notify: Default::default(),
             encryption: Encryption::Encrypted,
+            members: 3,
             last_activity: 0,
             last_message: String::new(),
             avatar: None,
@@ -438,7 +485,7 @@ mod tests {
         c.draft(&b).text = "to b".into();
         assert_eq!((c.text(&a), c.text(&b), c.text(&ChatRef { account: "m".into(), room: "!c".into() })), ("to a", "to b", ""));
         let sent = c.take(&a);
-        assert_eq!(sent, Some(Taken { text: "to a".into(), message: Outgoing { body: "to a".into(), html: None }, edit: None, reply: None }));
+        assert_eq!(sent, Some(Taken { text: "to a".into(), message: Some(Outgoing { body: "to a".into(), html: None }), edit: None, reply: None }));
         assert_eq!((c.text(&a), c.text(&b)), ("", "to b"), "the sent draft is empty, the other stays");
         // a message that is empty or only white space is never sent, and its text stays as typed
         for blank in ["", "   ", "\n\t \n", "%%a note to myself%%"] {
@@ -449,7 +496,7 @@ mod tests {
         assert_eq!(c.take(&ChatRef { account: "m".into(), room: "!none".into() }), None);
         // markup goes as HTML
         c.draft(&b).text = "**bold**".into();
-        assert_eq!(c.take(&b), Some(Taken { text: "**bold**".into(), message: Outgoing { body: "**bold**".into(), html: Some("<p><strong>bold</strong></p>".into()) }, edit: None, reply: None }));
+        assert_eq!(c.take(&b), Some(Taken { text: "**bold**".into(), message: Some(Outgoing { body: "**bold**".into(), html: Some("<p><strong>bold</strong></p>".into()) }), edit: None, reply: None }));
         // what was written is not printed
         let shown = format!("{:?}", Outgoing { body: "secret é".into(), html: Some("<p>secret</p>".into()) });
         assert_eq!(shown, "Outgoing(8 characters, with HTML)");

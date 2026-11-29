@@ -483,6 +483,57 @@ fn rewrite_inline(prose: &str) -> String {
         .into_owned()
 }
 
+/// A `[[target]]` of the box's text that may be an attachment (CHAT-524): where it is, and what it names.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct LinkSpan {
+    /// the whole `[[…]]`, in bytes of the text
+    pub range: std::ops::Range<usize>,
+    /// the file it names: before `|` and before `#`, without the spaces around it
+    pub target: String,
+}
+
+/// The `[[links]]` of a text that are links: not an embed `![[x]]` (which is never sent as a file), not in code and not in a
+/// `%%comment%%` (CHAT-505 reads these the same way). In the order of the text.
+pub fn link_spans(text: &str) -> Vec<LinkSpan> {
+    static COMMENT: OnceLock<Regex> = OnceLock::new();
+    static LINK: OnceLock<Regex> = OnceLock::new();
+    let (comment, link) = (re(&COMMENT, r"(?s)%%.*?%%"), re(&LINK, r"\[\[([^\[\]\n]*)\]\]"));
+    let mut out = vec![];
+    for (code, part) in split_code(text) {
+        if code {
+            continue;
+        }
+        let base = part.as_ptr() as usize - text.as_ptr() as usize;
+        let comments: Vec<_> = comment.find_iter(part).map(|m| m.range()).collect();
+        for c in link.captures_iter(part) {
+            let whole = c.get(0).expect("the whole match");
+            let embed = whole.start() > 0 && part.as_bytes()[whole.start() - 1] == b'!';
+            if embed || comments.iter().any(|r| r.contains(&whole.start())) {
+                continue;
+            }
+            let target = c[1].split('|').next().unwrap_or("").split('#').next().unwrap_or("").trim().to_string();
+            out.push(LinkSpan { range: base + whole.start()..base + whole.end(), target });
+        }
+    }
+    out
+}
+
+/// The text without some of its parts (the `[[links]]` that become attachments, CHAT-524). `ranges` are in bytes of `text`.
+pub fn without(text: &str, ranges: &[std::ops::Range<usize>]) -> String {
+    let mut sorted: Vec<_> = ranges.to_vec();
+    sorted.sort_by_key(|r| r.start);
+    let (mut out, mut at) = (String::with_capacity(text.len()), 0);
+    for r in sorted {
+        if r.start >= at {
+            out.push_str(&text[at..r.start]);
+            at = r.end;
+        }
+    }
+    out.push_str(&text[at..]);
+    // a line that only held a link is not left as a line of spaces
+    out.lines().map(str::trim_end).collect::<Vec<_>>().join("\n")
+}
+
 /// The name a `[[target]]` is called by: the part before `|`, without the heading after `#` and without the folders
 /// before the last `/` (the path of a note is not for the room); a link to a heading only is the heading.
 fn name_of(target: &str) -> String {
