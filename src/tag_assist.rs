@@ -161,7 +161,7 @@ impl Source for Tags<'_> {
 }
 
 /// State of a completion list of one text box.
-#[derive(Default)]
+#[derive(Default, Debug)]
 pub(crate) struct ListAssist {
     pub(crate) active: bool,
     pub(crate) sel: usize,

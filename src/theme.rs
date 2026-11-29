@@ -258,6 +258,12 @@ pub struct SystemFonts {
 /// characters they don't have).
 pub fn font_definitions(system: SystemFonts) -> egui::FontDefinitions {
     let mut defs = egui::FontDefinitions::default();
+    // the black-and-white emoji of Noto, last in the proportional family: the chat's emoji picker offers what the
+    // fonts draw (CHAT-519), and a message with emoji shows them instead of boxes
+    defs.font_data.insert("NotoEmoji-Regular".into(), std::sync::Arc::new(egui::FontData::from_static(epaint_default_fonts::NOTO_EMOJI_REGULAR).tweak(egui::FontTweak { scale: 0.81, ..Default::default() })));
+    if let Some(fam) = defs.families.get_mut(&FontFamily::Proportional) {
+        fam.push("NotoEmoji-Regular".into());
+    }
     let normal = defs.families.get(&FontFamily::Proportional).cloned().unwrap_or_default();
     defs.font_data.insert("virgil".into(), std::sync::Arc::new(egui::FontData::from_static(include_bytes!("../assets/fonts/Virgil.otf"))));
     let mut fam = vec!["virgil".to_string()];

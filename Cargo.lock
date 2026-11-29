@@ -7128,6 +7128,7 @@ dependencies = [
  "cpal",
  "dirs",
  "eframe",
+ "emojis",
  "epaint_default_fonts",
  "fontdb 0.24.0",
  "futures-util",

@@ -147,8 +147,24 @@ Try it with the demo account (**Settings → Matrix → Advanced → Add demo ac
 - **Ctrl+Enter** (Cmd+Enter on macOS) sends and **Enter** adds a line; the hint under the box says which. Choose
   **Enter** to send and Shift+Enter for a new line in **Settings → Matrix → Sending**. Enter never sends while an
   input method (for Japanese, Chinese, Korean) has its candidate list open. The **Send** button works with either setting.
+- The **formatting bar** above the box has the buttons Bold, Italic, Code, Code block, Quote, List and Link. They write
+  **Markdown into the text** and nothing else (no HTML, nothing that only Shale knows), so what a button writes is what
+  you could have typed, and the preview shows it. With words selected a button wraps them (press again to unwrap them);
+  with none it puts the markers in and the cursor between them. Quote and List act on every line you selected, and a second
+  press takes the marker off. Code block puts a fence on lines of its own with the cursor after the opening fence, for the
+  language; Link writes `[text](https://)` with the address selected. **Ctrl+B**, **Ctrl+I**, **Ctrl+E** (code) and
+  **Ctrl+K** (link) press the buttons while the box has the keyboard (Cmd on macOS); you can change them in
+  **Settings → Keybindings** (the group *Chat input box*), and the tooltips show them.
+- **Emoji**: the smiley button under the box opens a picker with the emoji grouped as Unicode groups them and a search
+  field that finds by name or shortcode, ignoring case and accents. A click or Enter puts the emoji at the cursor and the
+  picker stays open until Esc or a click outside; a right click (or a long press) on an emoji that has skin tones offers
+  them. The recently used emoji come first; that list is kept only while Shale runs and is never written to disk. Emoji
+  that your fonts cannot draw are not offered. Typing `:` and two letters (`:sm`) opens a list of up to eight emoji under
+  the cursor: Up and Down choose, **Tab or Enter** take one (Enter then does not send), Esc closes. A finished `:smile:`
+  becomes the emoji when you type the last colon. The message carries the emoji itself, not the shortcode, and nothing
+  is completed in code, in a link address or in a time like `10:30`.
 - Not built yet in this part: the undo window, the unencrypted-room warning, read receipts and typing notices (the settings
-  for them are there and take effect with sending), emoji, the formatting bar and files as attachments.
+  for them are there and take effect with sending) and files as attachments.
 
 # Saving chats into the vault
 

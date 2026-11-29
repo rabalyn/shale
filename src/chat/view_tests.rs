@@ -1618,3 +1618,156 @@ fn chat_508_the_hint_names_the_sending_key() {
     h.frame(vec![]);
     assert_eq!(echoed(&h).len(), 2, "the candidate list's Enter is not a send");
 }
+
+/// Select the whole text of the box (Ctrl+A).
+fn select_all(h: &mut H) {
+    tap(h, egui::Key::A, ctrl());
+    h.frame(vec![]);
+}
+
+// spec: CHAT-519
+#[test]
+fn chat_519_the_picker_inserts_at_the_cursor() {
+    let mut h = demo_box("chat-519");
+    let chat = h.chat.clone().unwrap();
+    h.frame(vec![Event::Text("hello world".into())]);
+    tap(&mut h, egui::Key::Home, Modifiers::NONE);
+    for _ in 0..5 {
+        tap(&mut h, egui::Key::ArrowRight, Modifiers::NONE);
+    }
+    // the button opens the picker, which has the search field and the emoji of the groups
+    h.click("composer-emoji");
+    h.settle("the picker", |h| h.rect("emoji-search").is_some());
+    assert!(h.rect("emoji-grinning").is_some(), "{:?} {:?}", h.st.rects.iter().map(|r| &r.0).collect::<Vec<_>>(), h.text);
+    assert!(h.has("Smileys & emotion"), "{:?}", h.text);
+    // a click puts the emoji at the cursor (the field no longer has the keyboard), and the popup stays open
+    h.click("emoji-grinning");
+    assert_eq!(h.st.composer.text(&chat), "hello😀 world");
+    assert!(h.rect("emoji-search").is_some(), "the picker stays open");
+    assert!(h.has("Recently used"), "the emoji used comes first: {:?}", h.text);
+    // the next one goes behind the first
+    h.click("emoji-joy");
+    assert_eq!(h.st.composer.text(&chat), "hello😀😂 world");
+    // search by shortcode, Enter takes the first match
+    h.click("emoji-search");
+    h.frame(vec![Event::Text("rocket".into())]);
+    h.frame(vec![]);
+    assert!(h.has("Found for “rocket”"), "{:?}", h.text);
+    tap(&mut h, egui::Key::Enter, Modifiers::NONE);
+    assert_eq!(h.st.composer.text(&chat), "hello😀😂🚀 world");
+    assert_eq!(h.st.composer.picker.recent().iter().map(|e| e.as_str()).collect::<Vec<_>>(), ["🚀", "😂", "😀"]);
+    assert!(echoed(&h).is_empty(), "nothing was sent");
+    // a right click on an emoji with skin tones offers them
+    h.click("emoji-search");
+    tap(&mut h, egui::Key::A, ctrl());
+    tap(&mut h, egui::Key::Backspace, Modifiers::NONE);
+    h.frame(vec![]);
+    let thumbs = emojis::get("👍").unwrap().shortcode().unwrap().to_string();
+    h.frame(vec![Event::Text("thumbsup".into())]);
+    h.frame(vec![]);
+    h.settle("the found emoji", |h| h.rect(&format!("emoji-{thumbs}")).is_some());
+    assert!(h.rect("emoji-search").is_some(), "the picker is still open before the right click");
+    h.click_with(&format!("emoji-{thumbs}"), PointerButton::Secondary, Modifiers::NONE);
+    assert!(h.rect("emoji-search").is_some(), "a right click does not close the picker: {:?}", h.text);
+    h.settle("the tones", |h| h.rect("emoji-tone-3").is_some());
+    h.click("emoji-tone-3");
+    assert!(h.st.composer.text(&chat).contains("👍🏽"), "{:?}", h.st.composer.text(&chat));
+    // Esc closes it
+    tap(&mut h, egui::Key::Escape, Modifiers::NONE);
+    h.settle("the picker closed", |h| h.rect("emoji-search").is_none());
+    // a click outside closes it as well
+    h.click("composer-emoji");
+    h.settle("the picker opened again", |h| h.rect("emoji-search").is_some());
+    h.click("composer-hint");
+    h.settle("the picker closed by a click outside", |h| h.rect("emoji-search").is_none());
+}
+
+// spec: CHAT-520
+#[test]
+fn chat_520_typing_a_shortcode_in_the_box_puts_the_emoji_into_the_message() {
+    let mut h = demo_box("chat-520");
+    let chat = h.chat.clone().unwrap();
+    h.frame(vec![Event::Text("done :tada".into())]);
+    h.frame(vec![]);
+    h.frame(vec![Event::Text(":".into())]);
+    h.frame(vec![]);
+    assert_eq!(h.st.composer.text(&chat), "done 🎉");
+    // the list: Tab takes the first, and the cursor is behind it
+    h.frame(vec![Event::Text(" :smil".into())]);
+    h.frame(vec![]);
+    h.frame(vec![]);
+    tap(&mut h, egui::Key::Tab, Modifiers::NONE);
+    assert_eq!(h.st.composer.text(&chat), "done 🎉 😄");
+    h.frame(vec![Event::Text("!".into())]);
+    h.frame(vec![]);
+    assert_eq!(h.st.composer.text(&chat), "done 🎉 😄!");
+    tap(&mut h, egui::Key::Enter, ctrl());
+    h.settle("the echo", |h| !echoed(h).is_empty());
+    assert_eq!(echoed(&h), ["done 🎉 😄!"], "the emoji is in the message, not the shortcode");
+}
+
+// spec: CHAT-522
+#[test]
+fn chat_522_the_buttons_and_the_keys_press_the_bar_on_the_text_of_the_box() {
+    use super::composer::bar::Button;
+    let mut h = demo_box("chat-522");
+    let chat = h.chat.clone().unwrap();
+    assert!(Button::ALL.iter().all(|b| h.rect(b.key()).is_some()), "every button is drawn: {:?}", h.st.rects.iter().map(|r| &r.0).collect::<Vec<_>>());
+    h.frame(vec![Event::Text("bold".into())]);
+    select_all(&mut h);
+    // a button wraps the selection, a second press unwraps it, and the box keeps the keyboard
+    h.click("bar-bold");
+    assert_eq!(h.st.composer.text(&chat), "**bold**");
+    assert!(h.st.composer.focused, "the box has the keyboard again");
+    h.click("bar-bold");
+    assert_eq!(h.st.composer.text(&chat), "bold");
+    // a key of the keymap presses a button (the window reads it, `Composer::press`)
+    select_all(&mut h);
+    h.st.composer.press(crate::keys::Action::ChatItalic);
+    h.frame(vec![]);
+    assert_eq!(h.st.composer.text(&chat), "*bold*");
+    h.st.composer.press(crate::keys::Action::Save);
+    h.frame(vec![]);
+    assert_eq!(h.st.composer.text(&chat), "*bold*", "a key that is no button's does nothing");
+    // the link: the address is selected, so typing replaces it
+    h.st.composer.draft(&chat).text = "bold".into();
+    h.frame(vec![]);
+    select_all(&mut h);
+    h.click("bar-link");
+    assert_eq!(h.st.composer.text(&chat), "[bold](https://)");
+    h.frame(vec![Event::Text("example.org".into())]);
+    h.frame(vec![]);
+    assert_eq!(h.st.composer.text(&chat), "[bold](example.org)");
+    // without a selection the cursor goes between the markers, and typing is inside them
+    h.st.composer.draft(&chat).text.clear();
+    h.frame(vec![]);
+    h.click("composer");
+    h.click("bar-code");
+    h.frame(vec![Event::Text("x".into())]);
+    h.frame(vec![]);
+    assert_eq!(h.st.composer.text(&chat), "`x`");
+    // line buttons
+    h.st.composer.draft(&chat).text = "one\ntwo".into();
+    h.frame(vec![]);
+    select_all(&mut h);
+    h.click("bar-quote");
+    assert_eq!(h.st.composer.text(&chat), "> one\n> two");
+    // the tooltip names the key
+    h.st.composer.shortcuts = vec![(Button::Bold, "Ctrl+B".into())];
+    let p = h.rect("bar-bold").unwrap().center();
+    h.frame(vec![Event::PointerMoved(p)]);
+    h.settle("the tooltip", |h| h.has("Bold (Ctrl+B)"));
+    h.frame(vec![Event::PointerGone]);
+    h.frame(vec![]);
+    // what is sent is the Markdown the bar wrote
+    h.st.composer.draft(&chat).text = "**sent**".into();
+    // (the panel under the timeline finds its new height in a few frames: a click must not miss the field)
+    for _ in 0..5 {
+        h.frame(vec![]);
+    }
+    h.click("composer");
+    assert!(h.st.composer.focused, "the click gave the field the keyboard");
+    tap(&mut h, egui::Key::Enter, ctrl());
+    h.settle("the echo", |h| !echoed(h).is_empty());
+    assert_eq!(echoed(&h), ["**sent**"]);
+}
