@@ -1,0 +1,152 @@
+//! The sandbox policies of the programs that fetch from the network and of the programs that unpack or install what
+//! was fetched (SEC-060, SEC-B13): `curl` (the update check, the downloads, CalDAV and the link preview, the CTAN
+//! and TeX Live mirrors), `tar` and the TeX Live installer. Pure functions: a caller names what its program is
+//! asked to do and gets a [`Policy`], which is built and tested on every system and kept only where the system can
+//! ([`crate::sandbox`]).
+//!
+//! A `curl` run reads the system (its libraries, the certificates, the resolver) and **nothing of the person's
+//! home**, so a `file://` address, a `--config` or a `.curlrc` cannot reach it; it writes only in the folder of its
+//! output file (nowhere when the answer goes to standard output); it connects to the port of its address (and, when
+//! it follows redirects, to the port of https) and to the port of the proxy the environment names; its environment
+//! is cleaned of everything but the proxy, the certificate and the system variables.
+
+use crate::sandbox::{Budget, Env, Policy};
+use std::ffi::OsString;
+use std::path::{Path, PathBuf};
+use std::time::Duration;
+
+/// The folders of the system that a program (and the libraries and certificates it stands on) is run from, and that
+/// hold nothing of the person's: no home, no `/var`, no `/tmp`, no `/mnt`.
+const SYSTEM_READ: [&str; 14] = ["/usr", "/lib", "/lib32", "/lib64", "/libx32", "/bin", "/sbin", "/etc", "/opt", "/nix", "/gnu", "/run/systemd/resolve", "/var/lib/ca-certificates", "/dev"];
+
+/// The folders of macOS (and of Homebrew and MacPorts) a program stands on; the certificates and the keychains of
+/// the system are below `/System` and `/Library`. They are only read on macOS.
+const MACOS_READ: [&str; 7] = ["/System", "/Library", "/private/etc", "/private/var/db", "/opt/homebrew", "/opt/local", "/usr"];
+
+/// What the system gives a program to read, and where the certificate authorities are (`/etc/ssl`, `/etc/pki`,
+/// `/etc/ca-certificates`, `/usr/share/ca-certificates`, the keychain of macOS: all below these folders).
+pub fn system_read() -> Vec<PathBuf> {
+    let mut read: Vec<PathBuf> = SYSTEM_READ.iter().map(PathBuf::from).collect();
+    if cfg!(target_os = "macos") {
+        read.extend(MACOS_READ.iter().map(PathBuf::from));
+    }
+    read
+}
+
+/// The variables that name a proxy; `curl` asks the environment for them (the lower case ones are the ones `curl`
+/// reads for `http`; `HTTP_PROXY` is left out on purpose: a CGI server sets it from a request header).
+const PROXY_VARS: [&str; 7] = ["https_proxy", "HTTPS_PROXY", "http_proxy", "all_proxy", "ALL_PROXY", "no_proxy", "NO_PROXY"];
+
+/// The variables that name a certificate file or folder of the person's own; the files are read too.
+const CA_VARS: [&str; 3] = ["SSL_CERT_FILE", "SSL_CERT_DIR", "CURL_CA_BUNDLE"];
+
+/// The variables of Shale's environment that `curl` gets: the proxy, the certificate files and what Windows needs
+/// to run a program at all. Nothing else: not `HOME` and not `CURL_HOME` (no `.curlrc`), not `SSLKEYLOGFILE`
+/// (no key log), not a token that Shale's environment holds.
+pub fn curl_env() -> Env {
+    let system = ["SystemRoot", "windir", "SystemDrive", "TEMP", "TMP", "LANG", "LC_ALL"];
+    Env::Clean(PROXY_VARS.iter().chain(CA_VARS.iter()).chain(system.iter()).map(OsString::from).collect())
+}
+
+/// The TCP port of an `http://` or `https://` address (`443` and `80` when it names none); `None` for another kind
+/// of address or a port that is no number.
+pub fn port_of(url: &str) -> Option<u16> {
+    let (scheme, rest) = url.split_once("://")?;
+    let default = match scheme.to_ascii_lowercase().as_str() {
+        "https" => 443,
+        "http" => 80,
+        _ => return None,
+    };
+    let authority = rest.split(['/', '?', '#']).next()?;
+    let host_port = authority.rsplit('@').next()?;
+    let port = match host_port.strip_prefix('[') {
+        Some(v6) => v6.split_once(']')?.1.strip_prefix(':'),
+        None => host_port.rsplit_once(':').map(|(_, p)| p),
+    };
+    match port {
+        None | Some("") => Some(default),
+        Some(p) => p.parse().ok(),
+    }
+}
+
+/// The port of one proxy setting (`http://proxy:3128`, `socks5h://proxy:1080`, `proxy:3128`, `proxy`): `curl` takes
+/// 1080 when none is named. `None` for an empty value.
+fn proxy_port(value: &str) -> Option<u16> {
+    let value = value.trim();
+    if value.is_empty() {
+        return None;
+    }
+    let rest = value.split_once("://").map_or(value, |(_, r)| r);
+    let authority = rest.split(['/', '?', '#']).next().unwrap_or("").rsplit('@').next().unwrap_or("");
+    let port = match authority.strip_prefix('[') {
+        Some(v6) => v6.split_once(']').and_then(|(_, r)| r.strip_prefix(':')),
+        None => authority.rsplit_once(':').map(|(_, p)| p),
+    };
+    Some(port.and_then(|p| p.parse().ok()).unwrap_or(1080))
+}
+
+/// What one run of `curl` is asked to do.
+#[derive(Clone, Copy, Debug)]
+pub struct Fetch<'a> {
+    /// the address `curl` is given (the one it connects to first)
+    pub url: &'a str,
+    /// `curl` follows redirects itself (`-L`): it may connect to the port of https as well (and of http when `url` is http)
+    pub follows: bool,
+    /// the folder of the output file (`-o`); `None` when the answer goes to standard output
+    pub output_dir: Option<&'a Path>,
+    /// the whole run is stopped after this long (`--max-time`, or the timeout of the caller)
+    pub timeout: Duration,
+    /// the biggest file `curl` may write (`--max-filesize` plus a little), when it writes one
+    pub max_bytes: Option<u64>,
+    /// files that are read as well (a test's certificate authority)
+    pub read_also: &'a [&'a Path],
+}
+
+/// The policy of one `curl` run (SEC-060), with the proxy and the certificate files taken from `env`.
+pub fn curl_with(f: &Fetch, env: &dyn Fn(&str) -> Option<String>) -> Policy {
+    let mut read = system_read();
+    read.extend(f.read_also.iter().map(|p| p.to_path_buf()));
+    // the person's own certificate files are read; they are named by the environment
+    for name in CA_VARS {
+        if let Some(v) = env(name).filter(|v| !v.is_empty()) {
+            read.push(PathBuf::from(v));
+        }
+    }
+    let mut write = vec![PathBuf::from("/dev/null")];
+    write.extend(f.output_dir.map(|d| if d.as_os_str().is_empty() { PathBuf::from(".") } else { d.to_path_buf() }));
+    let mut ports: Vec<u16> = port_of(f.url).into_iter().collect();
+    if f.follows {
+        ports.push(443);
+        if f.url.starts_with("http://") {
+            ports.push(80);
+        }
+    }
+    // a proxy takes the connection in place of the server; `no_proxy` may send it to the server again, so both are open
+    for name in ["https_proxy", "HTTPS_PROXY", "http_proxy", "all_proxy", "ALL_PROXY"] {
+        ports.extend(env(name).as_deref().and_then(proxy_port));
+    }
+    ports.sort_unstable();
+    ports.dedup();
+    let budget = Budget { cpu_secs: Some(f.timeout.as_secs() + 15), file_size: f.max_bytes.filter(|_| f.output_dir.is_some()).map(|b| b + (1 << 20)), address_space: None };
+    Policy { read, write, network: true, ports, budget, env: curl_env() }
+}
+
+/// [`curl_with`] for the environment of this run of Shale.
+pub fn curl(f: &Fetch) -> Policy {
+    curl_with(f, &|name| std::env::var(name).ok())
+}
+
+/// The variables of Shale's environment that `tar` gets.
+pub fn tar_env() -> Env {
+    Env::Clean(["PATH", "LANG", "LC_ALL", "SystemRoot", "windir", "TEMP", "TMP"].iter().map(OsString::from).collect())
+}
+
+/// The policy of `tar` unpacking `archive` into the folder `into` (SEC-060): it reads the system and the archive,
+/// writes only below `into` and has no network, so a member with an absolute name or a `..` in it cannot write
+/// anywhere else. The program of the system is the one that is started; where it cannot be confined the archive is
+/// still from a mirror and only the member names are checked by `tar` itself.
+pub fn tar(archive: &Path, into: &Path, timeout: Duration) -> Policy {
+    let mut read = system_read();
+    read.push(archive.to_path_buf());
+    Policy { read, write: vec![into.to_path_buf(), PathBuf::from("/dev/null")], network: false, ports: vec![], budget: Budget { cpu_secs: Some(timeout.as_secs() + 15), file_size: None, address_space: None }, env: tar_env() }
+}

@@ -16,6 +16,7 @@ use super::ctan;
 use super::engine::Engine;
 use super::install::{download, Handle, Stage};
 use super::proc::{self, Ending};
+use super::tool_policy::Tool;
 use super::sets::{self, SetMeta, SetSettings, Source};
 use crate::gitsync::TreeLock;
 use std::path::{Path, PathBuf};
@@ -279,7 +280,7 @@ fn valid_ins_name(name: &str) -> bool {
 /// Run docstrip (`program` on an `.ins` file: LuaLaTeX for what is found in an archive, plain
 /// `pdftex` for a catalogue entry's `ins` list, as the test ground does) in the folder of the file.
 fn docstrip(engine: &Engine, program: &str, handle: &Handle, dir: &Path, ins: &str) -> Result<(), String> {
-    let mut cmd = engine.command(program);
+    let mut cmd = engine.tool(program, &Tool { write: &[dir], timeout: Some(DOCSTRIP_TIMEOUT), ..Tool::default() });
     cmd.current_dir(dir).env("openout_any", "p").args(["-interaction=nonstopmode", "-halt-on-error", "-no-shell-escape", ins]);
     let run = proc::run(cmd, DOCSTRIP_TIMEOUT, Some(&handle.cancel), |_| {}).map_err(|e| format!("docstrip could not be started ({e}); check Settings → LaTeX"))?;
     match run.ending {

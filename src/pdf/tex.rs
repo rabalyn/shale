@@ -28,6 +28,7 @@ pub mod settings_ui;
 pub mod setup;
 pub mod setup_ui;
 pub mod thesis;
+pub(crate) mod tool_policy;
 pub mod writer;
 
 pub use engine::TexConfig;

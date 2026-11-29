@@ -311,8 +311,17 @@ pub fn request_upload(method: &str, url: &str, headers: &[&str], upload: Upload,
 
 /// The curl command of a request: its arguments hold no user name, password, header or body (they
 /// arrive on standard input, `-K -`, SEC-002), and `-q` comes first so that `~/.curlrc` is ignored.
-fn curl_command(protos: &str, max_time: &str, max_bytes: u64, method: &str, url: &str, pin: Option<&str>) -> std::process::Command {
-    let mut curl = crate::program::unconfined("curl", crate::program::Why::NotYetConfined);
+fn curl_command(protos: &str, max_time: &str, max_bytes: u64, method: &str, url: &str, pin: Option<&str>, upload: Option<&std::path::Path>) -> std::process::Command {
+    // the sandbox (SEC-060): the system and the certificates to read and no home, nothing to write (the answer goes to
+    // standard output), only the port of `url` (and of the proxy) to connect to, no redirect (SEC-051) and a clean environment
+    #[cfg(test)]
+    let test_ca: Vec<std::path::PathBuf> = TEST_CA.lock().unwrap().iter().cloned().collect();
+    #[cfg(not(test))]
+    let test_ca: Vec<std::path::PathBuf> = Vec::new();
+    // the file of an upload is read by curl itself (named in the configuration on standard input)
+    let reads: Vec<&std::path::Path> = test_ca.iter().map(std::path::PathBuf::as_path).chain(upload).collect();
+    let policy = crate::curl_policy::curl(&crate::curl_policy::Fetch { url, follows: false, output_dir: None, timeout: std::time::Duration::from_secs(max_time.parse().unwrap_or(300)), max_bytes: None, read_also: &reads });
+    let mut curl = crate::program::confined("curl", &policy);
     // -q must come first: don't read ~/.curlrc (it could turn off certificate checks or trace the password to a file)
     // curl never follows a redirect itself (SEC-051): `request_bytes_opts` reads the answer, checks the next address and asks again
     curl.args(["-q", "-sS", "-g", "-i", "--max-redirs", "0"]).args(["--proto", protos, "--proto-redir", protos]).args(["--connect-timeout", "10", "--max-time", max_time, "--max-filesize", &max_bytes.to_string()]);
@@ -430,7 +439,10 @@ fn request_hop(method: &str, url: &str, headers: &[&str], body: &str, acct: &Acc
     // a local http server may redirect to http; the final address is checked below
     let protos = if origin.scheme == "http" { "=http,https" } else { "=https" };
     let max_time = if max_bytes > 10_000_000 || upload.is_some() { "300" } else { "30" };
-    let mut curl = curl_command(protos, max_time, max_bytes, method, url, pin.as_deref());
+    let upload_file = upload.map(|u| match u {
+        Upload::Raw { path } | Upload::Form { path, .. } => path,
+    });
+    let mut curl = curl_command(protos, max_time, max_bytes, method, url, pin.as_deref(), upload_file);
     let mut child = curl.stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::piped()).spawn().map_err(|e| format!("could not run curl ({e}) — is curl installed?"))?;
     child.stdin.take().unwrap().write_all(cfg.as_bytes()).map_err(|e| e.to_string())?;
     drop(cfg);
@@ -972,9 +984,11 @@ pub(crate) mod tests {
     // spec: SEC-002, SEC-051
     #[test]
     fn the_curl_command_has_no_secret_in_it_and_ignores_the_curlrc() {
-        let cmd = curl_command("=https", "30", 1000, "PROPFIND", "https://dav.example.com/cal/", None);
+        let cmd = curl_command("=https", "30", 1000, "PROPFIND", "https://dav.example.com/cal/", None, None);
         let args: Vec<String> = cmd.get_args().map(|a| a.to_string_lossy().into_owned()).collect();
-        assert_eq!(args.first().map(String::as_str), Some("-q"), "{args:?}");
+        // (on macOS the sandbox's own arguments and the program come before)
+        let q = args.iter().position(|a| a == "-q").expect("-q is there");
+        assert!(q == 0 || args[q - 1] == "curl", "-q is the first argument of curl: {args:?}");
         let k = args.iter().position(|a| a == "-K").expect("the configuration is read with -K");
         assert_eq!(args[k + 1], "-", "{args:?}");
         for banned in ["--user", "-u", "--data", "-d", "--data-binary", "-H", "--header", "--form", "-F"] {
