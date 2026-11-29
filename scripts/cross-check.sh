@@ -11,7 +11,7 @@
 #   sh scripts/cross-check.sh --wine           also the Windows tests under Wine
 #   sh scripts/cross-check.sh --wine windows   Windows clippy and tests
 #
-# `--wine` runs the Windows tests as a dev build has them, without the Matrix client.
+# `--wine` runs the Windows tests of the default build, with the Matrix client.
 # Needs: the rustup targets x86_64-pc-windows-gnu and aarch64-apple-darwin; mingw-w64-gcc for
 # Windows; zig for macOS; wine for --wine. Wine runs in its own prefix, SHALE_WINEPREFIX
 # (default ~/.cache/shale-wine). Tests that fail only under Wine are skipped by name from
@@ -76,17 +76,17 @@ step() {
   fi
 }
 
-# Each target twice: as a dev build is and with the Matrix client (CHAT-008, ADR-0045), whose aws-lc-sys
-# compiles C for the target (mingw-w64-gcc on Windows, `zig cc` on macOS).
+# Each target twice: as the default build is (with the Matrix client, CHAT-008, ADR-0045, whose aws-lc-sys compiles C
+# for the target: mingw-w64-gcc on Windows, `zig cc` on macOS) and without the feature `matrix`, so the `cfg` gate stays sound.
 if [ "$windows" = 1 ]; then
   step "Windows clippy" cargo clippy --all-targets --locked --target x86_64-pc-windows-gnu -- -D warnings
-  step "Windows clippy (matrix)" cargo clippy --all-targets --locked --features matrix --target x86_64-pc-windows-gnu -- -D warnings
+  step "Windows clippy (no matrix)" cargo clippy --all-targets --locked --no-default-features --features typst --target x86_64-pc-windows-gnu -- -D warnings
 fi
 if [ "$macos" = 1 ]; then
   step "macOS clippy" env CC_aarch64_apple_darwin="$here/scripts/zig-cc-macos" AR_aarch64_apple_darwin="zig ar" \
     cargo clippy --all-targets --locked --target aarch64-apple-darwin -- -D warnings
-  step "macOS clippy (matrix)" env CC_aarch64_apple_darwin="$here/scripts/zig-cc-macos" AR_aarch64_apple_darwin="zig ar" \
-    cargo clippy --all-targets --locked --features matrix --target aarch64-apple-darwin -- -D warnings
+  step "macOS clippy (no matrix)" env CC_aarch64_apple_darwin="$here/scripts/zig-cc-macos" AR_aarch64_apple_darwin="zig ar" \
+    cargo clippy --all-targets --locked --no-default-features --features typst --target aarch64-apple-darwin -- -D warnings
 fi
 
 if [ "$wine" = 1 ] && [ "$windows" = 1 ]; then

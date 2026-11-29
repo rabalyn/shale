@@ -76,7 +76,7 @@ told so; set them up in another Matrix client. A QR code is not offered, the pic
   rooms, direct messages, other rooms, with unread counts; a tooltip says which are encrypted; the list scrolls
   and its width can be dragged), the **chosen room** is on the right. A click on a room shows it in the same
   tab; Shift or middle click opens it in a tab of its own. Without a room the right side says "Choose a room."
-  Tabs come back after a restart with their room.
+  A pinned Chat tab stays pinned and shows the other room itself; notes you open from it still open in a new tab. Tabs come back after a restart with their room.
 - **Notification settings are respected.** Shale reads each room's setting from your account (the "Notifications"
   of a room in Element: all messages, mentions and keywords only, or muted) and keeps it up to date; it never
   changes it. A room with *all messages* shows how many messages are unread; with *mentions and keywords only*
