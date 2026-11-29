@@ -97,6 +97,8 @@ impl ShaleApp {
         }
         self.chat.sync_accounts(&self.cfg.chat_accounts);
         self.chat.window_focused = ctx.input(|i| i.focused);
+        // what the settings say of the input box (CHAT-508, CHAT-507)
+        self.chat.composer.settings = crate::chat::composer::Settings { send_key: crate::chat::composer::SendKey::parse(&self.cfg.chat_send_key), preview: self.cfg.chat_preview };
         if self.chat.poll() {
             ctx.request_repaint();
         }
@@ -129,6 +131,14 @@ impl ShaleApp {
         if view == "chat-verify" || view == "chat-recovery" {
             self.chat.open_room(&id, "!design:demo.test");
             self.show_view(View::Chat(Some(ChatRef { account: id, room: "!design:demo.test".into() })), false);
+            return;
+        }
+        if view == "chat-compose" {
+            // the input box with a draft in it and its preview (CHAT-507, CHAT-531): a callout, a table, an embed and a link that is no link
+            let chat = ChatRef { account: id.clone(), room: fake::DEV.into() };
+            self.chat.composer.draft(&chat).text =
+                "> [!note] Release\n> The plan is [[Release plan]], see ![[Plan diagram]].\n\n| Step | Who |\n|---|---|\n| Build | **Ben** |\n| Review | Carla |\n\n[not a link](javascript:alert(1))".into();
+            self.show_view(View::Chat(Some(chat)), false);
             return;
         }
         if view == "chat-incoming" {

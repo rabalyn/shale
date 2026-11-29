@@ -1545,6 +1545,8 @@ TU Darmstadt (`matrix.tu-darmstadt.de`, login through `login.tu-darmstadt.de`): 
 
 ![A room with a thread beside it](userguide/z_media/screenshots/chat-thread.png)
 
+![The input box with a draft and its preview](userguide/z_media/screenshots/chat-compose.png)
+
 ![The menu of a message: save it, a file or a thread into the vault, or select a range](userguide/z_media/screenshots/chat-archive.png)
 
 ![A day of an automatically archived room: the messages in order, each sender's group under a small heading, with the days before and after linked](userguide/z_media/screenshots/chat-archive-note.png)
@@ -1633,7 +1635,7 @@ TU Darmstadt (`matrix.tu-darmstadt.de`, login through `login.tu-darmstadt.de`): 
   A right click on a room in the room list (the Chat tab and the sidebar pane) opens its archive menu (CHAT-461, #845): Archive this room automatically, Save attachments (On / Off / As the account: the room's own say overrules the setting of the account for that room), Search this room's history, Open the room's archive folder (when it has one) and Archive settings….
   **Search this room's history** in the ⋯ menu (Ctrl+F) searches the room's loaded messages and its saved notes (CHAT-435; `in:` and `room-id:` find one room's notes, CHAT-436), the loaded ones in memory only, and so do the sidebar search and the picker
   (a fourth source Chat: prefix `c:`, fields `from:` and `in:`; a click opens the room, #775); the notes are private for a published site.
-- **Sending (planned, #847, #800; specified in CHAT-501 to CHAT-532, not built yet)**: an input box under a room's timeline
+- **Sending (planned, #847, #800; specified in CHAT-501 to CHAT-532; part 2a-1 is built: the made-up account has the input box, the Markdown converter, the preview and the send key, and Settings → Matrix → Sending has its keys; a real account's box is off, "Sending is not enabled in this build")**: an input box under a room's timeline
   with a Markdown preview that shows what other clients will show (the HTML subset of the Matrix spec; callouts, `[[links]]`,
   embeds and math are not passed on as if they rendered), emoji (picker and `:shortcode:`), a formatting bar that inserts
   Markdown, and vault files as attachments through `[[links]]` (only the linked file, a confirmation per attachment naming the
@@ -1772,6 +1774,11 @@ TU Darmstadt (`matrix.tu-darmstadt.de`, login through `login.tu-darmstadt.de`): 
   lines, CHAT-424, CHAT-427). Nothing in this part can be deleted here.
 - With Matrix support, each account has a **Matrix media cache** row among the caches (size, **Clear**): Clear empties
   the Matrix client's cache of pictures and files only, never the keys, the rooms or the sign-in (CHAT-426, CHAT-427).
+- With Matrix support, each Matrix account also has a **Matrix message cache** row (**Clear message cache**: the
+  stored messages load from the server again; keys, notes and sign-in stay, CHAT-456, CHAT-457), and Settings → Data →
+  "How long caches are kept" has a block **Matrix @you:server** per account (CHAT-451…CHAT-460): the limits of the media
+  cache, **Forget the messages of rooms not opened for N days** (off by default), and **Archive history back to** (the
+  current month, N months, or everything) for the rooms that are archived automatically.
 - **Caches** are what Shale can build or fetch again: social pictures, the social post index,
   the mail index, its daily backups, damaged copies of the mail index, the learned tag words, the
   undo histories of the notes of the open vault and the keyboard debug log. Each row shows its size, entries, oldest entry and last cleanup, and

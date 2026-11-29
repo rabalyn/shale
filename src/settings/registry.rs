@@ -146,6 +146,13 @@ pub const ENTRIES: &[Entry] = &[
         &["chat_accounts", "chat_archive_folder", "chat_archive_attachments", "chat_archive_max_file_mb", "chat_hold_hours", "chat_purge_synced"],
         "chat matrix element rooms demo add remove archive save consent plain text notes folder automatic month attachments files size limit megabytes media hold window hours history git purge deleted messages rewrite force push passwords",
     ),
+    e(
+        "chat.sending",
+        Chat,
+        "Sending messages",
+        &["chat_send_key", "chat_send_undo_seconds", "chat_read_receipts", "chat_typing_notices", "chat_exclude_insecure_devices", "chat_preview"],
+        "chat matrix element send key enter ctrl cmd newline undo hold seconds read receipts typing notices insecure devices unsigned preview input box message markdown",
+    ),
     e("search.sources", Search, "Sources a search looks in", &["search.sources"], "notes mail posts default selection"),
     e("search.hit_display", Search, "Hits of notes", &["search.hit_display"], "results rendered raw follow lines"),
     e("search.prefixes", Search, "Prefixes of a query", &["search.prefix_notes", "search.prefix_mail", "search.prefix_posts", "search.prefix_chat"], "letters f: m: s: c: colon"),

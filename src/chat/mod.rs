@@ -18,13 +18,17 @@
 //! - `trust` and `trust_ui`: whether the device is verified, the key backup, the verification with another
 //!   device and the recovery key (CHAT-300…), as plain types and the dialogs that show them.
 //! - `media`: decrypted attachments and pictures, cached in memory, shown as textures.
+//! - `composer`: the input box under a room's timeline, its draft and the conversion of Markdown to the HTML subset of the
+//!   Matrix spec (CHAT-502…CHAT-508, #847); only the made-up source takes what it writes (part 2a-1).
 //! - `view` (the tab), `item_ui` (one timeline item), `sidebar_pane`, `accounts_ui` (settings).
 //!
-//! Read-only: nothing is sent to a server. Sending will add variants to [`ChatCommand`].
+//! Read-only toward every real server: the one command that writes is [`ChatCommand::Send`], which the real source
+//! refuses until the guards of sending are built (CHAT-501, #847).
 
 pub mod accounts_ui;
 pub mod archive;
 pub mod backend;
+pub mod composer;
 pub mod fake;
 pub mod item_ui;
 pub mod jump;
@@ -388,7 +392,8 @@ pub enum Pagination {
     Done,
 }
 
-/// What the window asks of a source. Sending messages will add variants here.
+/// What the window asks of a source. Sending messages adds variants here (CHAT-501), each issued by the window on a
+/// person's action in the input box, and handled by `matrix/chat_send.rs` in the real source.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum ChatCommand {
     /// start the timeline of a room: the latest items arrive as a `Reset`
@@ -414,9 +419,27 @@ pub enum ChatCommand {
     /// verify this device, enter the recovery key (CHAT-300): the one thing besides the sign-in that writes to the
     /// server, and only what verification and the key backup need
     Trust(trust::TrustCmd),
+    /// the person sent a message from the box of a room (CHAT-501, CHAT-503): the Markdown as typed after the rewrite of
+    /// CHAT-505, and its HTML subset (no HTML: a plain message). Part 2a-1: only the made-up source takes it; the real
+    /// one answers `ChatUpdate::Error` "sending is not enabled in this build".
+    Send { room: String, message: Outgoing },
     /// change a room's notification mode on the server (CHAT-530, #800): the one write the room menu starts; answered
     /// by the changed list of rooms (CHAT-170), or `NotifyModeFailed`
     SetNotifyMode { room: String, mode: notify::NotifyMode },
+}
+
+/// A message to send: the plain text and the HTML subset of CHAT-503. What the person wrote is **never printed** (the
+/// `Debug` of a command says how long it is, as the updates do), so it cannot end up in a log or a panic message.
+#[derive(Clone, PartialEq, Eq)]
+pub struct Outgoing {
+    pub body: String,
+    pub html: Option<String>,
+}
+
+impl std::fmt::Debug for Outgoing {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "Outgoing({} characters, {})", self.body.chars().count(), if self.html.is_some() { "with HTML" } else { "plain" })
+    }
 }
 
 /// What a source delivers.
