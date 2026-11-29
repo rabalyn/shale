@@ -361,6 +361,61 @@ fn locate(data: &FakeData, starts: &HashMap<TimelineId, usize>, mine: &[Own], ch
     Some((id, at, changed.get(item).cloned().unwrap_or_else(|| (**e).clone())))
 }
 
+/// The event of a room that a reply answers, as the made-up server has it: one of the made-up events, or an own message that was sent.
+fn find_event(data: &FakeData, mine: &[Own], room: &str, item: &str) -> Option<EventItem> {
+    mine.iter().find(|o| o.id.room == room && o.event.event_id == item).map(|o| o.event.clone()).or_else(|| data.events.get(room)?.iter().find(|e| e.event_id == item).cloned())
+}
+
+/// Where a message is in one open timeline of a room (CHAT-537): its place and its content as it is now (changed, deleted, reacted to).
+fn locate_in(data: &FakeData, starts: &HashMap<TimelineId, usize>, mine: &[Own], changed: &HashMap<String, EventItem>, id: &TimelineId, item: &str) -> Option<(usize, EventItem)> {
+    if let Some(o) = mine.iter().find(|o| o.id == *id && o.event.event_id == item) {
+        return Some((o.index, o.event.clone()));
+    }
+    let items: Vec<TimelineItem> = match &id.thread {
+        Some(root) => data.events.get(&id.room)?.iter().filter(|e| e.event_id == *root || e.thread_root.as_deref() == Some(root.as_str())).cloned().map(|e| TimelineItem::Event(Box::new(e))).collect(),
+        None => FakeData::items(data.main(&id.room).get(*starts.get(id)?..)?),
+    };
+    let at = items.iter().position(|i| matches!(i, TimelineItem::Event(e) if e.event_id == item))?;
+    let TimelineItem::Event(e) = &items[at] else { return None };
+    Some((at, changed.get(item).cloned().unwrap_or_else(|| (**e).clone())))
+}
+
+/// Toggle the own reaction `key` of the list of a message: the person's name is added, or taken back (and a chip nobody has is gone).
+fn toggle(reactions: &mut Vec<Reaction>, key: &str) {
+    let me = who(ADA).name;
+    match reactions.iter().position(|r| r.key == key) {
+        Some(at) if reactions[at].own => {
+            reactions[at].senders.retain(|s| *s != me);
+            reactions[at].own = false;
+            if reactions[at].senders.is_empty() {
+                reactions.remove(at);
+            }
+        }
+        Some(at) => {
+            reactions[at].senders.push(me);
+            reactions[at].own = true;
+        }
+        None => reactions.push(Reaction { key: key.into(), senders: vec![me], own: true }),
+    }
+}
+
+/// A reply of a thread that the made-up server has now: the root, as the room's timeline shows it, with one more reply and the
+/// latest one (CHAT-536). `None` when the room's timeline is not open or the message is no thread reply.
+fn bump_thread(data: &FakeData, starts: &HashMap<TimelineId, usize>, mine: &mut [Own], changed: &mut HashMap<String, EventItem>, reply: &EventItem) -> Option<ChatUpdate> {
+    let root = reply.thread_root.clone()?;
+    let (id, index, mut event) = locate(data, starts, mine, changed, &reply.room_id, &root)?;
+    let latest_preview = match &reply.content {
+        Content::Message(m) => m.body.clone(),
+        _ => String::new(),
+    };
+    event.thread = Some(ThreadSummary { reply_count: event.thread.as_ref().map_or(0, |t| t.reply_count) + 1, latest_sender: reply.sender.name.clone(), latest_preview });
+    match mine.iter_mut().find(|o| o.event.event_id == root) {
+        Some(o) => o.event = event.clone(),
+        None => drop(changed.insert(root, event.clone())),
+    }
+    Some(ChatUpdate::Timeline { id, diffs: vec![TimelineDiff::Set { index, item: TimelineItem::Event(Box::new(event)) }] })
+}
+
 /// The fake source: a thread that answers the commands it is sent after `delay`.
 pub struct FakeSource {
     commands: Tx<ChatCommand>,
@@ -441,7 +496,11 @@ impl FakeSource {
                             sent += 1;
                             let event = EventItem { event_id: format!("$sent-{sent}:demo.test"), send: None, ..e.event.clone() };
                             mine.push(Own { id: e.id.clone(), event: event.clone(), index: e.index });
-                            send(ChatUpdate::Timeline { id: e.id.clone(), diffs: vec![TimelineDiff::Set { index: e.index, item: TimelineItem::Event(Box::new(event)) }] });
+                            send(ChatUpdate::Timeline { id: e.id.clone(), diffs: vec![TimelineDiff::Set { index: e.index, item: TimelineItem::Event(Box::new(event.clone())) }] });
+                            // a reply in a thread is the count and the latest reply under the root in the room (CHAT-536)
+                            if let Some(update) = bump_thread(&data, &starts, &mut mine, &mut changed, &event) {
+                                send(update);
+                            }
                             e.done = true;
                         }
                     }
@@ -449,6 +508,73 @@ impl FakeSource {
                 echoes.retain(|e| !e.done);
                 let Some(cmd) = cmd else { continue };
                 std::thread::sleep(delay);
+                // a message of a box, in the timeline of the room or of a thread, as a reply or not: it is a local echo at the end of
+                // the open timeline at once, with a day divider when its day is new (a room's), and the made-up server answers
+                // after a moment: the message is sent, or it fails in words (`fail`), waits for the connection (`offline`) or is
+                // stopped by a device that is not trusted (`unverified`, CHAT-516)
+                let mut post = |id: TimelineId, reply: Option<String>, message: Outgoing| {
+                    let Outgoing { body, html } = message;
+                    let room = id.room.clone();
+                    let quoted = reply.as_deref().and_then(|to| find_event(&data, &mine, &room, to));
+                    if !data.rooms.iter().any(|r| r.id == room) {
+                        send(ChatUpdate::Error(format!("There is no room {room}")));
+                    } else if reply.is_some() && quoted.is_none() {
+                        send(ChatUpdate::NotSentIn { timeline: id, reply, message: Outgoing { body, html }, why: "The made-up server does not have the message that this answers.".into() });
+                    } else if counts.contains_key(&id) {
+                        txns += 1;
+                        let ts = t::now();
+                        let lower = body.to_lowercase();
+                        let flavor = if lower.contains("fail") {
+                            Flavor::Fails
+                        } else if lower.contains("offline") {
+                            Flavor::Offline
+                        } else if lower.contains("unverified") {
+                            Flavor::Untrusted
+                        } else {
+                            Flavor::Normal
+                        };
+                        let in_reply_to = quoted.map(|q| ReplyTo {
+                            event_id: q.event_id.clone(),
+                            sender: q.sender.name.clone(),
+                            preview: match &q.content {
+                                Content::Message(m) => Some(m.body.clone()),
+                                _ => None,
+                            },
+                        });
+                        let event = EventItem {
+                            event_id: format!("txn-{txns}"),
+                            room_id: room.clone(),
+                            sender: who(ADA),
+                            ts,
+                            own: true,
+                            content: Content::Message(Message { kind: MsgKind::Text, body, formatted: html, edited: false, attachment: None }),
+                            reactions: vec![],
+                            in_reply_to,
+                            thread_root: id.thread.clone(),
+                            thread: None,
+                            send: Some(SendState::Sending),
+                        };
+                        let mut items = vec![];
+                        if id.thread.is_none() {
+                            let today = t::utc_to_local(ts).0;
+                            if last_day.insert(id.clone(), today) != Some(today) {
+                                items.push(TimelineItem::DayDivider(ts));
+                            }
+                        }
+                        let count = counts.entry(id.clone()).or_default();
+                        let index = *count + items.len();
+                        items.push(TimelineItem::Event(Box::new(event.clone())));
+                        *count += items.len();
+                        send(ChatUpdate::Timeline { id: id.clone(), diffs: vec![TimelineDiff::Append(items)] });
+                        send(ChatUpdate::Queued { room });
+                        echoes.push(Echo { id, event, index, flavor, retried: false, due: Some(Instant::now() + delay.saturating_mul(4)), done: false });
+                    } else if reply.is_none() && id.thread.is_none() {
+                        // a room whose timeline is not open: the message goes back to the box
+                        send(ChatUpdate::NotSent { room, message: Outgoing { body, html }, why: "This room is not open.".into() });
+                    } else {
+                        send(ChatUpdate::NotSentIn { timeline: id, reply, message: Outgoing { body, html }, why: "This timeline is not open.".into() });
+                    }
+                };
                 match cmd {
                     ChatCommand::OpenRoom { room } => {
                         if !data.rooms.iter().any(|r| r.id == room) {
@@ -478,6 +604,7 @@ impl FakeSource {
                         let all = data.events.get(&room).cloned().unwrap_or_default();
                         let items: Vec<TimelineItem> = all.into_iter().filter(|e| e.event_id == root || e.thread_root.as_deref() == Some(root.as_str())).map(|e| TimelineItem::Event(Box::new(e))).collect();
                         let id = TimelineId::thread(&room, &root);
+                        counts.insert(id.clone(), items.len());
                         send(ChatUpdate::Timeline { id: id.clone(), diffs: vec![TimelineDiff::Reset(items)] });
                         send(ChatUpdate::Pagination { id, state: Pagination::Done });
                     }
@@ -541,55 +668,29 @@ impl FakeSource {
                         };
                         send(ChatUpdate::ArchiveFile { key, result });
                     }
-                    // a message of the box (CHAT-531, CHAT-510): it is a local echo at the end of the open timeline of its room at
-                    // once, with a day divider when its day is new, and the made-up server answers after a moment: the message is
-                    // sent, or it fails in words (`fail`), waits for the connection (`offline`) or is stopped by a device
-                    // that is not trusted (`unverified`, CHAT-516)
-                    ChatCommand::Send { room, message: Outgoing { body, html } } => {
-                        let id = TimelineId::room(&room);
-                        if !data.rooms.iter().any(|r| r.id == room) {
-                            send(ChatUpdate::Error(format!("There is no room {room}")));
-                        } else if starts.contains_key(&id) {
-                            txns += 1;
-                            let ts = t::now();
-                            let lower = body.to_lowercase();
-                            let flavor = if lower.contains("fail") {
-                                Flavor::Fails
-                            } else if lower.contains("offline") {
-                                Flavor::Offline
-                            } else if lower.contains("unverified") {
-                                Flavor::Untrusted
-                            } else {
-                                Flavor::Normal
-                            };
-                            let event = EventItem {
-                                event_id: format!("txn-{txns}"),
-                                room_id: room,
-                                sender: who(ADA),
-                                ts,
-                                own: true,
-                                content: Content::Message(Message { kind: MsgKind::Text, body, formatted: html, edited: false, attachment: None }),
-                                reactions: vec![],
-                                in_reply_to: None,
-                                thread_root: None,
-                                thread: None,
-                                send: Some(SendState::Sending),
-                            };
-                            let today = t::utc_to_local(ts).0;
-                            let mut items = vec![];
-                            if last_day.insert(id.clone(), today) != Some(today) {
-                                items.push(TimelineItem::DayDivider(ts));
+                    // a message of the box (CHAT-531, CHAT-510), of a thread's box (CHAT-536) or a reply (CHAT-535): see `post`
+                    ChatCommand::Send { room, message } => post(TimelineId::room(&room), None, message),
+                    ChatCommand::SendThread { room, root, message } => post(TimelineId::thread(&room, &root), None, message),
+                    ChatCommand::Reply { timeline, to, message } => post(timeline, Some(to), message),
+                    // the toggling of an own reaction (CHAT-537): added when it is not there, taken back when it is; the made-up
+                    // server tells the open timelines that show the message
+                    ChatCommand::React { timeline, item, key } => {
+                        let found = if counts.contains_key(&timeline) { locate_in(&data, &starts, &mine, &changed, &timeline, &item) } else { None };
+                        match found {
+                            Some((_, mut event)) if matches!(event.content, Content::Message(_)) && event.send.is_none() => {
+                                toggle(&mut event.reactions, &key);
+                                match mine.iter_mut().find(|o| o.event.event_id == item) {
+                                    Some(o) => o.event = event.clone(),
+                                    None => drop(changed.insert(item.clone(), event.clone())),
+                                }
+                                let shown: Vec<TimelineId> = counts.keys().filter(|i| i.room == timeline.room).cloned().collect();
+                                for id in shown {
+                                    if let Some((index, _)) = locate_in(&data, &starts, &mine, &changed, &id, &item) {
+                                        send(ChatUpdate::Timeline { id, diffs: vec![TimelineDiff::Set { index, item: TimelineItem::Event(Box::new(event.clone())) }] });
+                                    }
+                                }
                             }
-                            let count = counts.entry(id.clone()).or_default();
-                            let index = *count + items.len();
-                            items.push(TimelineItem::Event(Box::new(event.clone())));
-                            *count += items.len();
-                            send(ChatUpdate::Timeline { id: id.clone(), diffs: vec![TimelineDiff::Append(items)] });
-                            send(ChatUpdate::Queued { room: event.room_id.clone() });
-                            echoes.push(Echo { id, event, index, flavor, retried: false, due: Some(Instant::now() + delay.saturating_mul(4)), done: false });
-                        } else {
-                            // a room whose timeline is not open: the message goes back to the box
-                            send(ChatUpdate::NotSent { room, message: Outgoing { body, html }, why: "This room is not open.".into() });
+                            _ => send(ChatUpdate::Error("The made-up server could not react: this message is not in a timeline that is open.".into())),
                         }
                     }
                     // a failed message is tried again: it says "Sending…" and then is sent, unless a device is still not trusted
@@ -948,6 +1049,66 @@ mod tests {
         assert!(tl.events().any(|e| e.event_id == sent.event_id && matches!(e.content, Content::Message(_))), "the refused deletion left the message");
     }
 
+    /// Apply what arrived for one timeline.
+    fn apply_to(tl: &mut timeline::TimelineState, id: &TimelineId, got: &[ChatUpdate]) {
+        for u in got {
+            if let ChatUpdate::Timeline { id: of, diffs } = u {
+                if of == id {
+                    tl.apply(diffs.clone());
+                }
+            }
+        }
+    }
+
+    // spec: CHAT-535, CHAT-536, CHAT-537
+    #[test]
+    fn chat_535_the_made_up_source_answers_a_reply_a_thread_reply_and_a_reaction() {
+        let (mut s, mut tl) = open_dev();
+        let room = TimelineId::room(DEV);
+        let ben = tl.events().find(|e| !e.own && e.thread.is_none() && matches!(&e.content, Content::Message(m) if m.body.starts_with("Release plan"))).cloned().expect("a message of Ben");
+        // a reply is an echo at the end with the quote of what it answers, and then the made-up server has it
+        s.command(ChatCommand::Reply { timeline: room.clone(), to: ben.event_id.clone(), message: Outgoing { body: "yes".into(), html: None } });
+        let got = collect(&mut s, |g| g.iter().filter(|u| matches!(u, ChatUpdate::Timeline { .. })).count() >= 2);
+        apply_to(&mut tl, &room, &got);
+        let reply = tl.events().last().unwrap();
+        assert!(reply.own && reply.send.is_none() && reply.thread_root.is_none(), "{reply:?}");
+        assert_eq!(reply.in_reply_to, Some(ReplyTo { event_id: ben.event_id.clone(), sender: "Ben Weber".into(), preview: Some("Release plan: see the plan, then run cargo test.".into()) }));
+        // a reply to a message the made-up server does not have goes back, with its strip's event
+        s.command(ChatCommand::Reply { timeline: room.clone(), to: "$nope:demo.test".into(), message: Outgoing { body: "lost".into(), html: None } });
+        let got = collect(&mut s, |g| !g.is_empty());
+        assert!(matches!(&got[..], [ChatUpdate::NotSentIn { reply: Some(r), message, .. }] if r == "$nope:demo.test" && message.body == "lost"), "{got:?}");
+        // a message of a thread's box is an echo in the thread's timeline, and the root in the room says one more reply
+        let counted = tl.events().find(|e| e.event_id == THREAD_ROOT).and_then(|e| e.thread.clone()).expect("the thread's summary").reply_count;
+        let thread = TimelineId::thread(DEV, THREAD_ROOT);
+        s.command(ChatCommand::OpenThread { room: DEV.into(), root: THREAD_ROOT.into() });
+        let mut panel = timeline::TimelineState::default();
+        apply_to(&mut panel, &thread, &collect(&mut s, |g| g.iter().any(|u| matches!(u, ChatUpdate::Pagination { .. }))));
+        let before = panel.events().count();
+        s.command(ChatCommand::SendThread { room: DEV.into(), root: THREAD_ROOT.into(), message: Outgoing { body: "in the thread".into(), html: None } });
+        let got = collect(&mut s, |g| g.iter().any(|u| matches!(u, ChatUpdate::Timeline { id, .. } if *id == room)) && g.iter().filter(|u| matches!(u, ChatUpdate::Timeline { id, .. } if *id == thread)).count() >= 2);
+        apply_to(&mut panel, &thread, &got);
+        apply_to(&mut tl, &room, &got);
+        assert_eq!(panel.events().count(), before + 1);
+        let last = panel.events().last().unwrap();
+        assert!(last.own && last.thread_root.as_deref() == Some(THREAD_ROOT) && last.send.is_none() && matches!(&last.content, Content::Message(m) if m.body == "in the thread"), "{last:?}");
+        let root = tl.events().find(|e| e.event_id == THREAD_ROOT).unwrap();
+        assert_eq!(root.thread.as_ref().map(|t| (t.reply_count, t.latest_sender.as_str(), t.latest_preview.as_str())), Some((counted + 1, "Ada Demo", "in the thread")));
+        assert_eq!(tl.events().filter(|e| e.thread_root.is_some()).count(), 0, "a thread reply is not an item of the room's own timeline");
+        // a reaction is added, shown in the timeline, and taken back by the same click; a message that is not there is an error
+        let key = "🎉".to_string();
+        s.command(ChatCommand::React { timeline: room.clone(), item: ben.event_id.clone(), key: key.clone() });
+        let got = collect(&mut s, |g| g.iter().any(|u| matches!(u, ChatUpdate::Timeline { .. })));
+        apply_to(&mut tl, &room, &got);
+        let mine = |tl: &timeline::TimelineState| tl.events().find(|e| e.event_id == ben.event_id).unwrap().reactions.iter().find(|r| r.key == "🎉").cloned();
+        assert!(mine(&tl).is_some_and(|r| r.own && r.senders.contains(&"Ada Demo".to_string())), "{:?}", mine(&tl));
+        s.command(ChatCommand::React { timeline: room.clone(), item: ben.event_id.clone(), key });
+        apply_to(&mut tl, &room, &collect(&mut s, |g| g.iter().any(|u| matches!(u, ChatUpdate::Timeline { .. }))));
+        assert!(mine(&tl).is_none(), "toggled off");
+        s.command(ChatCommand::React { timeline: room, item: "$nope:demo.test".into(), key: "👍".into() });
+        let got = collect(&mut s, |g| !g.is_empty());
+        assert!(matches!(&got[..], [ChatUpdate::Error(e)] if e.contains("not in a timeline that is open")), "{got:?}");
+    }
+
     // spec: CHAT-510, CHAT-516
     #[test]
     fn chat_510_the_made_up_source_echoes_fails_and_retries() {
@@ -1124,6 +1285,9 @@ mod tests {
                 ChatCommand::Trust(_) | ChatCommand::SetNotifyMode { .. } => unreachable!("not in the list of reads"),
                 // the made-up source takes what the box and the menu of a message ask (CHAT-501, CHAT-531), tested on its own
                 ChatCommand::Send { .. }
+                | ChatCommand::SendThread { .. }
+                | ChatCommand::Reply { .. }
+                | ChatCommand::React { .. }
                 | ChatCommand::Cancel { .. }
                 | ChatCommand::Retry { .. }
                 | ChatCommand::Edit { .. }

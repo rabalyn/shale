@@ -11,7 +11,9 @@
 //! undo hold of CHAT-509, which is the window's), the retry and the cancel of a message that has not left
 //! (`SendHandle::unwedge`, `abort`), the typing notice (CHAT-518), the read receipt (CHAT-517) and the two decisions
 //! about someone whose identity changed (CHAT-516: `withdraw_verification`, `pin`), the edit of an own message
-//! (CHAT-533: `Timeline::edit`) and its deletion (CHAT-534: `Timeline::redact`). Each part adds its calls at the
+//! (CHAT-533: `Timeline::edit`) and its deletion (CHAT-534: `Timeline::redact`), a reply (CHAT-535: `Timeline::send_reply`) and
+//! the toggling of an own reaction (CHAT-537: `Timeline::toggle_reaction`); a message of a thread's box is `Timeline::send`
+//! on the thread's timeline (CHAT-536). Each part adds its calls at the
 //! end of this file and names them in `ALLOWED_HERE` of its test. Two settings are applied here too, because they
 //! decide who learns what: the key recipient strategy of CHAT-516 and the receipt tracking of CHAT-517.
 
@@ -108,13 +110,19 @@ pub async fn resolve_identity(client: &Client, user: &str, action: IdentityActio
     }
 }
 
+/// The message as the SDK's content without a relation (CHAT-503): what an edit and a reply are made of, which the SDK
+/// gives its relation (`m.replace`, `m.in_reply_to`) itself.
+pub fn without_relation(message: &Outgoing) -> RoomMessageEventContentWithoutRelation {
+    match &message.html {
+        Some(html) => RoomMessageEventContentWithoutRelation::text_html(&message.body, html),
+        None => RoomMessageEventContentWithoutRelation::text_plain(&message.body),
+    }
+}
+
 /// The replacement of an own message (CHAT-533): the same `body` and `formatted_body` as a new message has (CHAT-503), as
 /// the SDK's content without a relation, which `Timeline::edit` turns into the `m.replace`.
 pub fn replacement(message: &Outgoing) -> EditedContent {
-    EditedContent::RoomMessage(match &message.html {
-        Some(html) => RoomMessageEventContentWithoutRelation::text_html(&message.body, html),
-        None => RoomMessageEventContentWithoutRelation::text_plain(&message.body),
-    })
+    EditedContent::RoomMessage(without_relation(message))
 }
 
 /// The id the SDK's timeline knows an event of the server by.
@@ -134,6 +142,20 @@ pub async fn edit(timeline: &Timeline, item: &str, message: &Outgoing) -> Result
 /// archive follows the redaction that the sync brings back (CHAT-438).
 pub async fn redact(timeline: &Timeline, item: &str, reason: Option<&str>) -> Result<(), String> {
     timeline.redact(&item_id(item)?, reason).await.map_err(|e| format!("The message could not be deleted: {e}"))
+}
+
+/// Answer a message (CHAT-535): the SDK makes the `m.in_reply_to` relation, adds the mention of the person answered (not for
+/// the account's own message) and, in a thread's timeline, marks the reply as one of the thread. Called only after the
+/// hold (CHAT-509). The error says why in words and holds no text.
+pub async fn reply(timeline: &Timeline, to: &str, message: &Outgoing) -> Result<(), String> {
+    let event = <&EventId>::try_from(to).map_err(|_| "This is not the address of a message.".to_string())?.to_owned();
+    timeline.send_reply(without_relation(message), event).await.map(|_| ()).map_err(|e| format!("The reply could not be queued: {e}"))
+}
+
+/// Toggle the account's own reaction `key` on a message (CHAT-537): the SDK adds it, or redacts the account's earlier one, and
+/// shows the change as a local echo. `key` is the chip's own string when the message has one for it. True: added.
+pub async fn react(timeline: &Timeline, item: &str, key: &str) -> Result<bool, String> {
+    timeline.toggle_reaction(&item_id(item)?, key).await.map_err(|e| format!("The reaction could not be sent: {e}"))
 }
 
 /// The SDK's mode for the chat's (the other way of `chat_sdk::notify_mode`).
@@ -174,10 +196,13 @@ mod tests {
         "edit_with_attachment(",
         "EditedContent",
         "timeline.edit(",
+        "timeline.send(",
+        "send_with_extra_content(",
         "AnyMessageLikeEventContent",
         "RoomMessageEventContent",
         ".redact(",
         "toggle_reaction(",
+        "toggle_reaction_with_extra_content(",
         // receipts, typing, flags
         "ReceiptType",
         "send_single_receipt(",
@@ -208,7 +233,9 @@ mod tests {
     /// (CHAT-530), the message of the box and its queue (CHAT-510: the content, `SendHandle` with `unwedge` and `abort`),
     /// the typing notice (CHAT-518), the read receipt (CHAT-517: the type, the tracking that turns it on, `mark_as_read`),
     /// the two decisions about an identity (CHAT-516: `withdraw_verification`, `pin`), the edit of an own message (CHAT-533:
-    /// `EditedContent`, `Timeline::edit`) and its deletion (CHAT-534: `Timeline::redact`). A part that builds a call adds
+    /// `EditedContent`, `Timeline::edit`), its deletion (CHAT-534: `Timeline::redact`), the message of the box and of a thread's
+    /// box (CHAT-510, CHAT-536: `Timeline::send`), a reply (CHAT-535: `Timeline::send_reply`) and the toggling of an own
+    /// reaction (CHAT-537: `Timeline::toggle_reaction`). A part that builds a call adds
     /// it here, and the test then still says that no other file has it.
     const ALLOWED_HERE: &[&str] = &[
         "set_room_notification_mode(",
@@ -224,6 +251,9 @@ mod tests {
         "EditedContent",
         "timeline.edit(",
         ".redact(",
+        "timeline.send(",
+        "send_reply(",
+        "toggle_reaction(",
     ];
 
     /// The code of a source: without its tests and without comment lines.
@@ -345,6 +375,44 @@ mod tests {
         let rt = code(include_str!("chat_rt.rs"));
         assert!(!rt.contains("timeline.redact(") && !rt.contains("timeline.edit("), "chat_rt.rs does not write itself");
         assert!(rt.contains("ChatCommand::Delete") && rt.contains("chat_send::redact") && rt.contains("ChatCommand::Edit") && rt.contains("chat_send::edit"));
+    }
+
+    // spec: CHAT-535, CHAT-503
+    #[test]
+    fn chat_535_a_reply_is_the_sdks_send_reply_with_body_and_formatted_body_and_an_address_that_is_no_event_is_refused() {
+        use matrix_sdk::ruma::events::room::message::MessageType;
+        let plain = without_relation(&Outgoing { body: "yes".into(), html: None });
+        assert!(matches!(&plain.msgtype, MessageType::Text(t) if t.body == "yes" && t.formatted.is_none()));
+        let html = without_relation(&Outgoing { body: "**yes**".into(), html: Some("<p><strong>yes</strong></p>".into()) });
+        assert!(matches!(&html.msgtype, MessageType::Text(t) if t.formatted.as_ref().is_some_and(|f| f.body == "<p><strong>yes</strong></p>")));
+        let src = code(include_str!("chat_send.rs"));
+        assert!(src.contains("timeline.send_reply(without_relation(message), event)"), "the SDK makes the relation and the mention");
+        // the runtime reaches it, and a message of a thread's box, only through the commands of the window
+        let rt = code(include_str!("chat_rt.rs"));
+        assert!(!rt.contains("send_reply(") && !rt.contains("timeline.send("), "chat_rt.rs does not write itself");
+        assert!(rt.contains("ChatCommand::Reply") && rt.contains("chat_send::reply") && rt.contains("ChatCommand::SendThread"));
+        // an address that is no event is refused before any call
+        assert!(<&EventId>::try_from("not an event").is_err() && <&EventId>::try_from("$abc:example.org").is_ok());
+    }
+
+    // spec: CHAT-537
+    #[test]
+    fn chat_537_a_click_toggles_with_the_chips_own_key_and_a_failure_restores_the_chip() {
+        use crate::chat::composer::emoji::{key_for, QUICK};
+        use crate::chat::Reaction;
+        let src = code(include_str!("chat_send.rs"));
+        assert!(src.contains("timeline.toggle_reaction(&item_id(item)?, key)"), "the key goes to the SDK as it is");
+        // the quick row's heart is the chip's own key when a chip for it exists (with or without the variation selector)
+        let chip = |key: &str| Reaction { key: key.into(), senders: vec!["Ben".into()], own: false };
+        assert_eq!(key_for(&[chip("❤")], QUICK[1]), "❤", "the chip's own string, so there is no second chip");
+        assert_eq!(key_for(&[chip("❤️")], "❤"), "❤️");
+        assert_eq!(key_for(&[chip("👍")], QUICK[1]), QUICK[1], "no chip for it: the key as chosen");
+        assert_eq!(key_for(&[], QUICK[0]), QUICK[0]);
+        // the runtime reaches the call through the command, and tells a failure in words (the SDK has not changed the chip)
+        let rt = code(include_str!("chat_rt.rs"));
+        assert!(!rt.contains("toggle_reaction(") && rt.contains("ChatCommand::React") && rt.contains("chat_send::react"));
+        assert!(rt.contains("ChatUpdate::Error(why)"), "a failure is told");
+        assert_eq!(item_id("not an event").map(|_| ()), Err("This is not the address of a message.".to_string()));
     }
 
     // spec: CHAT-530, CHAT-174

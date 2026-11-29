@@ -1533,11 +1533,11 @@ key or a passphrase, never looks a key up on the network by itself, and tells yo
 
 - Try it without an account: `shale --screenshot out.png --view social` shows made-up posts.
 
-## Chat: read Matrix rooms (read-only)
+## Chat: Matrix rooms
 
 Matrix chat in one feature: sign in (any homeserver with a browser login, OAuth or older single sign-on), verify the
 device and unlock the old encrypted history with the recovery key, read spaces, rooms, threads, pictures and files,
-save messages and archive rooms into the vault, and search them. Phase 1 is read-only. It is the cargo feature `matrix`
+save messages and archive rooms into the vault, and search them, and write: messages, replies, thread replies, reactions, edits and deletions of your own messages, with guards against sending by accident. It is the cargo feature `matrix`
 (on by default, in the release builds and in `cargo build` from source; `--no-default-features --features typst` leaves it out, CHAT-001). The guide has a walk-through for
 TU Darmstadt (`matrix.tu-darmstadt.de`, login through `login.tu-darmstadt.de`): *Matrix at TU Darmstadt*.
 
@@ -1552,6 +1552,12 @@ TU Darmstadt (`matrix.tu-darmstadt.de`, login through `login.tu-darmstadt.de`): 
 ![The box while one of your own messages is edited](userguide/z_media/screenshots/chat-edit.png)
 
 ![The question before one of your own messages is deleted](userguide/z_media/screenshots/chat-delete.png)
+
+![The box answering a message of someone else: the strip names the message](userguide/z_media/screenshots/chat-reply.png)
+
+![A thread's panel with a box of its own](userguide/z_media/screenshots/chat-thread-box.png)
+
+![The hover bar of a message: six quick emoji and the picker, over the reaction chips](userguide/z_media/screenshots/chat-react.png)
 
 ![The menu of a message: save it, a file or a thread into the vault, or select a range](userguide/z_media/screenshots/chat-archive.png)
 
@@ -1641,7 +1647,7 @@ TU Darmstadt (`matrix.tu-darmstadt.de`, login through `login.tu-darmstadt.de`): 
   A right click on a room in the room list (the Chat tab and the sidebar pane) opens its archive menu (CHAT-461, #845): Archive this room automatically, Save attachments (On / Off / As the account: the room's own say overrules the setting of the account for that room), Search this room's history, Open the room's archive folder (when it has one) and Archive settings….
   **Search this room's history** in the ⋯ menu (Ctrl+F) searches the room's loaded messages and its saved notes (CHAT-435; `in:` and `room-id:` find one room's notes, CHAT-436), the loaded ones in memory only, and so do the sidebar search and the picker
   (a fourth source Chat: prefix `c:`, fields `from:` and `in:`; a click opens the room, #775); the notes are private for a published site.
-- **Sending (#847, #800; specified in CHAT-501 to CHAT-538; built so far: the input box, the Markdown converter, the preview and the send key (part 2a-1), and the guards on real accounts (part 2a-2: the undo window with Undo and Send now, the message as the SDK's local echo with Sending…, Waiting for the connection…, Not sent with Retry and Discard, the warning in an unencrypted room, the hint for a device that is not verified, Element X's strategy for who gets the keys with the opt-in "exclude insecure devices" and the choice of Withdraw verification or Pin the new identity, read receipts and typing notices as settings that are off, and the chat archive that stays read-only toward the server); part 2b: the formatting bar and the emoji picker; part 2e: **Edit** and **Delete…** in the menu of your own messages: an edit goes back into the box with "Editing your message" and **Save** and passes the undo window, a deletion asks first, names the room and the limits, and the vault's copies are purged when the server's deletion comes back with the sync; attachments, replies, thread replies and reactions follow)**: an input box under a room's timeline
+- **Sending (#847, #800; specified in CHAT-501 to CHAT-538; built so far: the input box, the Markdown converter, the preview and the send key (part 2a-1), and the guards on real accounts (part 2a-2: the undo window with Undo and Send now, the message as the SDK's local echo with Sending…, Waiting for the connection…, Not sent with Retry and Discard, the warning in an unencrypted room, the hint for a device that is not verified, Element X's strategy for who gets the keys with the opt-in "exclude insecure devices" and the choice of Withdraw verification or Pin the new identity, read receipts and typing notices as settings that are off, and the chat archive that stays read-only toward the server); part 2b: the formatting bar and the emoji picker; part 2f: **Reply**, **Reply in thread** and **React…** in the menu of every message you can read, a box in the thread's panel, and a hover bar with six quick emoji beside the picker, and reaction chips you click to take your own back; part 2e: **Edit** and **Delete…** in the menu of your own messages: an edit goes back into the box with "Editing your message" and **Save** and passes the undo window, a deletion asks first, names the room and the limits, and the vault's copies are purged when the server's deletion comes back with the sync; attachments follow)**: an input box under a room's timeline
   with a Markdown preview that shows what other clients will show (the HTML subset of the Matrix spec; callouts, `[[links]]`,
   embeds and math are not passed on as if they rendered), emoji (picker and `:shortcode:`), a formatting bar that inserts
   Markdown, and vault files as attachments through `[[links]]` (only the linked file, a confirmation per attachment naming the
@@ -1649,7 +1655,10 @@ TU Darmstadt (`matrix.tu-darmstadt.de`, login through `login.tu-darmstadt.de`): 
   seconds to undo, a warning in unencrypted rooms, read receipts and typing notices off unless you turn them on, Element X's behaviour for who gets the
   keys of your messages (with its opt-in "exclude insecure devices"), and the chat archive stays read-only toward the server.
   You can edit and delete your own messages (CHAT-533, CHAT-534; a deletion is purged from the vault as in CHAT-443 to CHAT-450 when the
-  server's deletion comes back); replies, replies in a thread and reactions follow. A room's notification mode
+  server's deletion comes back); you can reply (CHAT-535: a strip "Replying to Ben: …" above the box, the quote in the timeline, the person you answer is mentioned), reply in a thread
+  (CHAT-536: the thread's panel has a box of its own with its own drafts, and a message with no thread gets one by its first reply) and react (CHAT-537: hover a
+  message for six quick emoji and the full picker, or **React…** in its menu; a click on a chip toggles your own reaction, with no undo window and no question).
+  The vault's notes follow all of it as they follow other people's messages (CHAT-538). A room's notification mode
   (all messages, mentions only, mute) can be changed from the room's menu.
 - Open tabs come back with the others after a restart (CHAT-111). Try it without an account:
   `shale --screenshot out.png --view chat` (also `chat-rooms`, `chat-thread`).

@@ -196,6 +196,31 @@ impl ShaleApp {
             self.show_view(View::Chat(Some(chat)), false);
             return;
         }
+        if view == "chat-reply" || view == "chat-thread-box" {
+            // a reply being written to a message of Ben's, under the room's timeline (CHAT-535), or the box of a thread's panel with a
+            // reply to the thread's first answer (CHAT-536)
+            let chat = ChatRef { account: id.clone(), room: fake::DEV.into() };
+            let data = fake::FakeData::demo(crate::calendar::time::now());
+            let said = |e: &&crate::chat::EventItem, start: &str| matches!(&e.content, crate::chat::Content::Message(m) if m.body.starts_with(start));
+            let reply_of = |e: &crate::chat::EventItem| match &e.content {
+                crate::chat::Content::Message(m) => crate::chat::composer::reply::ReplyOf { event: e.event_id.clone(), sender: e.sender.name.clone(), preview: crate::chat::composer::reply::first_line(&m.body) },
+                _ => unreachable!("a message"),
+            };
+            if view == "chat-reply" {
+                let plan = data.events[fake::DEV].iter().find(|e| said(e, "Release plan")).expect("the release plan in the demo room");
+                self.chat.begin_reply(&crate::chat::composer::BoxRef::from(&chat), reply_of(plan));
+                self.chat.composer.draft(&chat).text = "Yes, **I will review it** this afternoon.".into();
+            } else {
+                let first = data.events[fake::DEV].iter().find(|e| e.thread_root.as_deref() == Some(fake::THREAD_ROOT)).expect("a reply in the demo thread");
+                let thread = crate::chat::composer::BoxRef::thread(&chat, fake::THREAD_ROOT);
+                self.chat.begin_reply(&thread, reply_of(first));
+                self.chat.composer.draft(&thread).text = "Thanks, I can also check the cache keys.".into();
+                self.chat.open_room(&id, fake::DEV);
+                self.chat.open_thread(&id, fake::DEV, fake::THREAD_ROOT);
+            }
+            self.show_view(View::Chat(Some(chat)), false);
+            return;
+        }
         if view == "chat-emoji" {
             // the input box with a short draft; the recipe clicks the emoji button, which opens the picker (CHAT-519, CHAT-531)
             let chat = ChatRef { account: id.clone(), room: fake::DEV.into() };

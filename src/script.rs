@@ -428,6 +428,8 @@ mod tests {
                     "chat-emoji",
                     "chat-edit",
                     "chat-delete",
+                    "chat-reply",
+                    "chat-thread-box",
                     "search",
                     "start",
                 ];

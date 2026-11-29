@@ -26,6 +26,10 @@ pub struct Held {
     pub text: String,
     /// the message this one edits (CHAT-533): it goes as an edit, and Undo puts the box back in edit mode
     pub edit: Option<super::edit::EditOf>,
+    /// the message this one answers (CHAT-535): it goes as a reply, and Undo puts the strip back
+    pub reply: Option<super::reply::ReplyOf>,
+    /// the box was the one of this thread's panel (CHAT-536): the message goes through the thread's timeline
+    pub thread: Option<String>,
     /// the room was encrypted when the message was typed: it is not sent when the room is not any more (CHAT-514)
     pub encrypted: bool,
     /// the moment it is handed over, in seconds of the caller's clock
@@ -36,6 +40,13 @@ pub struct Held {
 #[derive(Debug, Default)]
 pub struct Hold {
     queue: VecDeque<Held>,
+}
+
+impl Held {
+    /// The box the message came from.
+    pub fn boxref(&self) -> super::BoxRef {
+        super::BoxRef { chat: self.chat.clone(), thread: self.thread.clone() }
+    }
 }
 
 impl Hold {
@@ -135,7 +146,7 @@ mod tests {
     use super::*;
 
     fn held(account: &str, room: &str, text: &str, due: f64) -> Held {
-        Held { chat: ChatRef { account: account.into(), room: room.into() }, message: Outgoing { body: text.into(), html: None }, text: text.into(), edit: None, encrypted: true, due }
+        Held { chat: ChatRef { account: account.into(), room: room.into() }, message: Outgoing { body: text.into(), html: None }, text: text.into(), edit: None, reply: None, thread: None, encrypted: true, due }
     }
 
     // spec: CHAT-509

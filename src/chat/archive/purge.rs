@@ -200,7 +200,7 @@ mod tests {
         super::super::follow::redact_block(&mut v, &note, &events[0].event_id).unwrap();
         assert!(block_of(&v, &note, &events[0].event_id).is_none());
     }
-    // spec: CHAT-534, CHAT-438, CHAT-444, CHAT-513
+    // spec: CHAT-534, CHAT-438, CHAT-444, CHAT-513, CHAT-538
     #[test]
     fn chat_534_an_own_deletion_purges_only_when_the_sync_brings_the_redaction() {
         use super::super::follow::{Acct, Follow};

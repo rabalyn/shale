@@ -24,7 +24,7 @@
 //! - `view` (the tab), `item_ui` (one timeline item), `sidebar_pane`, `accounts_ui` (settings).
 //!
 //! Read-only toward every real server except for the commands that the person starts in the box and the menus
-//! ([`ChatCommand::Send`], `Cancel`, `Retry`, `Edit`, `Delete`, `Typing`, `MarkRead`, `ResolveIdentity`, `SetNotifyMode`), which only
+//! ([`ChatCommand::Send`], `Cancel`, `Retry`, `Edit`, `Delete`, `Reply`, `SendThread`, `React`, `Typing`, `MarkRead`, `ResolveIdentity`, `SetNotifyMode`), which only
 //! `matrix/chat_send.rs` carries out (CHAT-501, #847).
 
 pub mod accounts_ui;
@@ -467,6 +467,15 @@ pub enum ChatCommand {
     /// delete an own sent message for everyone (CHAT-534), after the dialog that named the room; `reason` is the
     /// redaction's. The purge of the archive follows the redaction that the sync brings, not this command (CHAT-438).
     Delete { room: String, item: String, reason: Option<String> },
+    /// a message of the box of a thread's panel, whose hold is over (CHAT-536): the real source sends it through the thread's
+    /// timeline (`Timeline::send`), which makes it a thread reply with the reply fallback
+    SendThread { room: String, root: String, message: Outgoing },
+    /// a reply to a message, whose hold is over (CHAT-535): `timeline` is the one the box is under (the room's, or a thread's),
+    /// `to` the event id of the message answered. The real source gives it to `Timeline::send_reply`.
+    Reply { timeline: TimelineId, to: String, message: Outgoing },
+    /// toggle the account's own reaction `key` on the message `item` of a timeline (CHAT-537): added when it is not there,
+    /// taken back when it is. No hold, no question; a failure comes as `ChatUpdate::Error`.
+    React { timeline: TimelineId, item: String, key: String },
     /// tell the room that the person types, or no longer does (CHAT-518); only issued when the setting is on
     Typing { room: String, on: bool },
     /// tell the room that the person has read it (CHAT-517); only issued when the setting is on
@@ -588,6 +597,14 @@ pub enum ChatUpdate {
         message: Outgoing,
         why: String,
     },
+    /// a reply, or a message of a thread's box, could not be handed to the SDK (CHAT-535, CHAT-536): the text goes back to the
+    /// box it came from (`timeline` says which), with the strip of the reply it answered (`reply`: the event id), and the reason
+    NotSentIn {
+        timeline: TimelineId,
+        reply: Option<String>,
+        message: Outgoing,
+        why: String,
+    },
     /// an edit could not be handed to the SDK (CHAT-533): the text goes back to the box, in edit mode, with the reason
     EditNotSent {
         room: String,
@@ -640,6 +657,7 @@ impl std::fmt::Debug for ChatUpdate {
             ChatUpdate::Restarted => f.write_str("Restarted"),
             ChatUpdate::Queued { room } => f.debug_struct("Queued").field("room", room).finish(),
             ChatUpdate::NotSent { room, message, why } => f.debug_struct("NotSent").field("room", room).field("message", message).field("why", why).finish(),
+            ChatUpdate::NotSentIn { timeline, reply, message, why } => f.debug_struct("NotSentIn").field("timeline", timeline).field("reply", reply).field("message", message).field("why", why).finish(),
             ChatUpdate::EditNotSent { room, item, message, why } => f.debug_struct("EditNotSent").field("room", room).field("item", item).field("message", message).field("why", why).finish(),
             ChatUpdate::DeleteFailed { room, item, why } => f.debug_struct("DeleteFailed").field("room", room).field("item", item).field("why", why).finish(),
             ChatUpdate::Error(e) => f.debug_tuple("Error").field(e).finish(),
