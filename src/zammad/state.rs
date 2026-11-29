@@ -46,10 +46,42 @@ pub(crate) fn dir() -> PathBuf {
     crate::userdirs::data_dir().unwrap_or_else(std::env::temp_dir).join("shale").join("zammad")
 }
 
-/// The state file of an account in a vault: the name of the account and a short hash of the vault's folder.
+fn vault_hash(vault_root: &Path) -> String {
+    crate::pdf::tex::archive::sha256_hex(vault_root.to_string_lossy().as_bytes())[..10].to_string()
+}
+
+/// The part of a state file's name that belongs to the account: its name made portable and a short hash of the exact
+/// name, so two names that `portable_name` maps alike (`a/b`, `a-b`) still get two files.
+fn account_part(account: &str) -> String {
+    format!("{}-{}", crate::fsutil::portable_name(account, 60), &crate::pdf::tex::archive::sha256_hex(account.as_bytes())[..8])
+}
+
+/// The state file of an account in a vault: the account part and a short hash of the vault's folder.
 pub(crate) fn path_of(dir: &Path, account: &str, vault_root: &Path) -> PathBuf {
-    let hash = crate::pdf::tex::archive::sha256_hex(vault_root.to_string_lossy().as_bytes());
-    dir.join(format!("{}-{}.json", crate::fsutil::portable_name(account, 60), &hash[..10]))
+    dir.join(format!("{}-{}.json", account_part(account), vault_hash(vault_root)))
+}
+
+/// The file name of the first format (the portable name and the vault's hash only), still read, then moved to `path_of`.
+fn old_path_of(dir: &Path, account: &str, vault_root: &Path) -> PathBuf {
+    dir.join(format!("{}-{}.json", crate::fsutil::portable_name(account, 60), vault_hash(vault_root)))
+}
+
+/// The state file to use for a run: `path_of`, filled from a file of the first format of this account and vault when
+/// there is no file yet (the old one stays; it goes with the account, `is_state_of`).
+pub(crate) fn path_for_run(dir: &Path, account: &str, vault_root: &Path) -> PathBuf {
+    let new = path_of(dir, account, vault_root);
+    let old = old_path_of(dir, account, vault_root);
+    if !new.exists() && old.is_file() {
+        let _ = AccountState::load(&old).save(&new);
+    }
+    new
+}
+
+/// Whether `file_name` is a state file of exactly this account, in any vault: `<account part>-<10 hex digits>.json`
+/// (ZAM-010), or the first format `<portable name>-<10 hex digits>.json`. The state of `a-b` is never the state of `a`.
+pub(crate) fn is_state_of(file_name: &str, account: &str) -> bool {
+    let hex10 = |rest: &str| rest.strip_suffix(".json").is_some_and(|h| h.len() == 10 && h.bytes().all(|b| b.is_ascii_hexdigit()));
+    [account_part(account), crate::fsutil::portable_name(account, 60)].iter().any(|p| file_name.strip_prefix(p.as_str()).and_then(|r| r.strip_prefix('-')).is_some_and(hex10))
 }
 
 impl AccountState {

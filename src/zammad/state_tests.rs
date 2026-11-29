@@ -29,3 +29,22 @@ fn zam_085_the_state_of_an_account_lives_in_the_data_folder_per_vault_and_accoun
     assert!(!name.contains(['/', ':']), "{name}");
     assert!(dir().ends_with("shale/zammad"), "{}", dir().display());
 }
+
+// spec: ZAM-010
+#[test]
+fn zam_010_a_state_file_of_the_first_format_is_still_read_and_removed_with_exactly_its_account() {
+    let dir = test_dir::TestDir::new("zammad-state-old");
+    let root = Path::new("/vaults/one");
+    let hash = crate::pdf::tex::archive::sha256_hex(root.to_string_lossy().as_bytes());
+    let old = dir.path().join(format!("Work-{}.json", &hash[..10]));
+    let mut s = AccountState::default();
+    s.queries.insert("all".into(), QueryState { seeded: true, last_id: 0, last_ok: 5 });
+    s.save(&old).unwrap();
+    let path = path_for_run(dir.path(), "Work", root);
+    assert_eq!(path, path_of(dir.path(), "Work", root));
+    assert!(AccountState::load(&path).queries == s.queries, "read from the old file and kept under the new name");
+    assert_eq!(path_for_run(dir.path(), "Work", root), path, "a second run uses the new file");
+    let name = format!("Work-{}.json", &hash[..10]);
+    assert!(is_state_of(&name, "Work") && !is_state_of(&name, "Wor"));
+    assert!(!is_state_of("Work-x-0123456789.json", "Work") && !is_state_of("Work-0123456789.json.bak", "Work"));
+}

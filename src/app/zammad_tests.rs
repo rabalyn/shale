@@ -261,3 +261,25 @@ fn zam_002_the_form_checks_the_account_and_previews_a_query_with_the_typed_token
     app.zammad_apply(&ctx, vec![Action::CancelForm]);
     assert!(app.zammad.form.is_none());
 }
+
+// spec: ZAM-010
+#[test]
+fn zam_010_removing_an_account_removes_only_its_own_state_files() {
+    let dir = test_dir::TestDir::new("zammad-state-remove");
+    let (v1, v2) = (std::path::Path::new("/vaults/one"), std::path::Path::new("/vaults/two"));
+    for account in ["a", "a-b", "a b", "a/b"] {
+        for v in [v1, v2] {
+            crate::zammad::state::AccountState::default().save(&crate::zammad::state::path_of(dir.path(), account, v)).unwrap();
+        }
+    }
+    let there = |account: &str, v: &std::path::Path| crate::zammad::state::path_of(dir.path(), account, v).exists();
+    super::zammad::remove_state_files(dir.path(), "a");
+    assert!(!there("a", v1) && !there("a", v2), "the account's state goes, in every vault");
+    for other in ["a-b", "a b", "a/b"] {
+        assert!(there(other, v1) && there(other, v2), "the state of {other:?} stays");
+    }
+    // names that portable_name maps alike are two files, and each is removed alone
+    assert_eq!(crate::fsutil::portable_name("a-b", 60), crate::fsutil::portable_name("a/b", 60), "a pair that collides");
+    super::zammad::remove_state_files(dir.path(), "a-b");
+    assert!(!there("a-b", v1) && there("a/b", v1));
+}

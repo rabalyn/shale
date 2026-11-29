@@ -14,6 +14,15 @@ use std::time::Duration;
 
 const ZAMMAD_SAVE: crate::busy::Key = crate::busy::Key::new("zammad-save");
 
+/// Remove the state files of exactly this account, in every vault (ZAM-010): `state::is_state_of` says which files.
+pub(super) fn remove_state_files(dir: &std::path::Path, account: &str) {
+    if let Ok(rd) = std::fs::read_dir(dir) {
+        for f in rd.flatten().filter(|f| state::is_state_of(&f.file_name().to_string_lossy(), account)) {
+            let _ = std::fs::remove_file(f.path());
+        }
+    }
+}
+
 impl ShaleApp {
     /// This computer syncs the open vault (ZAM-044).
     pub(crate) fn zammad_here(&self) -> bool {
@@ -268,12 +277,7 @@ impl ShaleApp {
         self.cfg.zammad_accounts.retain(|x| x.account.name != name);
         let (server, account) = (e.account.base(), e.account.name.clone());
         crate::jobs::run(move || crate::secrets::zammad_clear(&server, &account), |_| {});
-        let prefix = format!("{}-", crate::fsutil::portable_name(name, 60));
-        if let Ok(rd) = std::fs::read_dir(state::dir()) {
-            for f in rd.flatten().filter(|f| f.file_name().to_string_lossy().starts_with(&prefix)) {
-                let _ = std::fs::remove_file(f.path());
-            }
-        }
+        remove_state_files(&state::dir(), name);
         self.zammad.results.remove(name);
         self.zammad.asks.retain(|(a, _)| a != name);
         self.toast(format!("Removed the Zammad account “{name}”. Its notes, attachments and contacts stay in the vault; its token is gone from the keyring."));

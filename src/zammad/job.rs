@@ -112,7 +112,7 @@ impl ZammadState {
                         return result;
                     }
                 };
-                let state_path = state::path_of(&state::dir(), &e.account.name, &r);
+                let state_path = state::path_for_run(&state::dir(), &e.account.name, &r);
                 sync::run(&Run { account: &e.account, client: &client, root: &r, state_path: &state_path, confirmed, cancel: &cancel }, |done, total| labeller.step(&format!("{done} of {total}")))
             },
             notify,
