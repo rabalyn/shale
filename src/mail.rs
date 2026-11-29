@@ -233,7 +233,8 @@ pub fn decode_words(s: &str) -> String {
         }
     }
     out.push_str(rest);
-    out
+    // a decoded word may hold line breaks, zero-width or direction-changing characters (SEC-042)
+    out.chars().filter(|c| !crate::opener::is_invisible(*c)).map(|c| if matches!(c, '\r' | '\n') { ' ' } else { c }).collect()
 }
 
 fn pct_decode(s: &str) -> Vec<u8> {
@@ -1171,5 +1172,13 @@ Text\r\n\
         assert_eq!((m.subject.as_str(), m.text.as_str(), m.attachments.len()), ("plain", "Just text", 0));
         let m = parse(b"");
         assert!(m.subject.is_empty() && m.text.is_empty());
+    }
+
+    // spec: SEC-042
+    #[test]
+    fn decoded_header_words_hold_no_line_breaks_or_invisible_characters() {
+        // base64 of "Eve\r\nBcc: x\u{202E}y\u{200B}"
+        let word = format!("=?utf-8?B?{}?=", crate::mail::imap_client::base64_encode("Eve\r\nBcc: x\u{202E}y\u{200B}".as_bytes()));
+        assert_eq!(decode_words(&word), "Eve  Bcc: xy");
     }
 }

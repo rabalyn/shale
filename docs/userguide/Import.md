@@ -101,6 +101,13 @@ tracking link becomes a short link with the host as its text, and the pictures a
 are shown small (200 points wide: `![[photo.jpg|200]]`; change the number to make one bigger). The signature of the mail starts
 at a line that is exactly `-- ` and earlier messages stay quoted with `>`, as in the mail.
 
+Text that comes from other people (a mail, a post, a chat message) is made safe when it is written into a
+note: a `[[…]]` link or `![[…]]` embed in it is shown as plain text (with a backslash before it) and never
+links or embeds a file of your vault, a `file:` address is not a link to a file on your computer, and names
+lose line breaks and invisible or direction-changing characters. Notes made from a mail or a post have the
+property `source: email` or `source: social`. An attachment that is a Markdown file is saved as a file
+with `.txt` added (`plan.md.txt`), so it does not become a note of the vault.
+
 If you read your notes in a program that does not show properties, tick **Header list in the note
 body** in the Import dialog: the list of From, To, Date (event: When, Where, Attendees, …) is then also
 written below the title (a saved post: Author, Posted, Source, …). **Settings → Import → Header list in the note body** sets whether the box starts

@@ -561,8 +561,11 @@ pub fn renamed_formula_name(file: &str, old: &Path, new: &Path, taken: impl Fn(&
 
 /// Store data (an e-mail attachment, a message) in the media folder under `name`.
 pub fn save_bytes(vault_root: &Path, name: &str, data: &[u8], date: (i32, u32, u32)) -> io::Result<PathBuf> {
-    let clean: String = name.chars().map(|c| if matches!(c, '/' | '\\' | '\0') { '_' } else { c }).collect();
+    let clean: String = name.chars().filter(|c| !crate::opener::is_invisible(*c)).map(|c| if matches!(c, '/' | '\\' | '\0') { '_' } else { c }).collect();
     let clean = clean.trim().trim_start_matches('.');
+    // a file that came from outside is a file, never a note of the vault: `.md` (and a drawing) get `.txt` (SEC-041)
+    let clean = if crate::vault::kind_of(Path::new(clean)).is_note_or_drawing() { format!("{clean}.txt") } else { clean.to_string() };
+    let clean = clean.as_str();
     loop {
         let rel = free_media_path(vault_root, if clean.is_empty() { "file" } else { clean }, date)?;
         match crate::fsutil::create_new(&vault_root.join(&rel), data) {
@@ -919,5 +922,17 @@ mod tests {
         assert!(name.len() <= 127 && name.ends_with(" formula 12.svg") && name.starts_with("261125_nnn"), "{name} is {} bytes", name.len());
         // and the name made for the long note is found again when that note is renamed
         assert_eq!(renamed_formula_name(&name, Path::new(&long), Path::new("Short.md"), |_| false).as_deref(), Some("261125_Short formula 12.svg"));
+    }
+
+    // spec: SEC-041
+    #[test]
+    fn a_saved_markdown_file_from_outside_is_a_file_and_not_a_note() {
+        let d = test_dir::TestDir::new("media-md-attachment");
+        let rel = save_bytes(&d, "plan\u{202E}.md", b"# x", (2026, 11, 12)).unwrap();
+        assert!(rel.to_string_lossy().ends_with("plan.md.txt"), "{rel:?}");
+        assert_eq!(crate::vault::kind_of(&rel), crate::vault::FileKind::Other);
+        let rel = save_bytes(&d, "Sketch.excalidraw.md", b"x", (2026, 11, 12)).unwrap();
+        assert_eq!(crate::vault::kind_of(&rel), crate::vault::FileKind::Other, "{rel:?}");
+        assert!(save_bytes(&d, "a.pdf", b"x", (2026, 11, 12)).unwrap().to_string_lossy().ends_with("a.pdf"));
     }
 }

@@ -446,7 +446,7 @@ pub fn check_url(url: &str) -> Result<String, String> {
 /// A character that shows nothing or changes the direction of the text around it (Unicode
 /// "format" characters: zero-width, bidi marks and overrides, the byte order mark, tags), which a
 /// file name or address may use to look like something else. Removed before a name is checked.
-fn is_invisible(c: char) -> bool {
+pub(crate) fn is_invisible(c: char) -> bool {
     matches!(c,
         '\u{00AD}' | '\u{0600}'..='\u{0605}' | '\u{061C}' | '\u{06DD}' | '\u{070F}' | '\u{08E2}' | '\u{180E}'
         | '\u{200B}'..='\u{200F}' | '\u{202A}'..='\u{202E}' | '\u{2060}'..='\u{2064}' | '\u{2066}'..='\u{206F}'

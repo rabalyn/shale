@@ -172,6 +172,7 @@ mod reader_find;
 mod reader_find_ui_tests;
 mod recorder;
 mod recovery;
+mod remote_text;
 mod sandbox;
 #[cfg(all(test, target_os = "linux"))]
 mod sandbox_tests;

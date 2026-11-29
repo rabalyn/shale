@@ -62,24 +62,7 @@ fn text_of(m: &Message) -> String {
         Some(html) => crate::social::markup::html_to_markdown(html),
         None => m.body.clone(),
     };
-    md.lines().map(|l| escape_links(&super::transcript::defang(l))).collect::<Vec<_>>().join("\n").trim().to_string()
-}
-
-/// A `[[` of a message's text becomes a backslash and `[[`: the text of a sender never links a file of the vault, and
-/// the archive's own line for a saved attachment stays the only one that does (SEC-033).
-pub(super) fn escape_links(line: &str) -> String {
-    let mut out = String::with_capacity(line.len());
-    let mut rest = line;
-    while let Some(i) = rest.find("[[") {
-        out.push_str(&rest[..i]);
-        if !rest[..i].ends_with('\\') {
-            out.push('\\');
-        }
-        out.push_str("[[");
-        rest = &rest[i + 2..];
-    }
-    out.push_str(rest);
-    out
+    md.lines().map(|l| crate::remote_text::neutralise(&super::transcript::defang(l))).collect::<Vec<_>>().join("\n").trim().to_string()
 }
 
 /// "👍 2 (Ada, Ben) · 🎉 1 (Carla)".

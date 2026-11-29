@@ -99,7 +99,7 @@ pub fn parse_addresses(list: &str) -> Vec<(String, String)> {
                 _ => (p.to_string(), String::new()),
             };
             let email = email.trim_start_matches("mailto:").to_lowercase();
-            let mut name = clean_name(&name);
+            let mut name = clean_name(&crate::remote_text::plain_name(&name));
             if name.is_empty() || name.contains('@') {
                 name = name_from_email(&email);
             }
@@ -226,18 +226,22 @@ const FREE_MAIL: [&str; 16] = ["gmail.com", "googlemail.com", "gmx.de", "gmx.net
 
 /// The note for a new contact.
 pub fn note_for(p: &Person) -> String {
-    let domain = p.email.split('@').nth(1).unwrap_or("").to_string();
+    use crate::remote_text::{neutralise, plain_name};
+    // one line, whatever the header held: the address is used below for the property, the domain and the list
+    let email = plain_name(&p.email);
+    let domain = email.split('@').nth(1).unwrap_or("").to_string();
     let org = if domain.is_empty() || FREE_MAIL.contains(&domain.as_str()) { String::new() } else { domain };
     let mut s = String::from("---\ntype: person\n");
-    if !p.email.is_empty() {
-        s.push_str(&format!("email: {}\n", p.email));
+    if !email.is_empty() {
+        // quoted: an address from a header never adds a line or a key to the properties (SEC-042)
+        s.push_str(&format!("email: {}\n", crate::import::yaml(&email)));
     }
     if !org.is_empty() {
-        s.push_str(&format!("organization: {org}\n"));
+        s.push_str(&format!("organization: {}\n", crate::import::yaml(&org)));
     }
     s.push_str("tags: [person]\n---\n\n");
-    s.push_str(&format!("# {}\n\n", p.name));
-    s.push_str(&format!("- **E-mail:** {}\n", p.email));
+    s.push_str(&format!("# {}\n\n", neutralise(&plain_name(&p.name))));
+    s.push_str(&format!("- **E-mail:** {}\n", neutralise(&email)));
     s.push_str("- **Phone:** \n");
     s.push_str(&format!("- **Organization:** {org}\n"));
     s.push_str("- **Role / department:** \n\n## Notes\n\n");
@@ -331,7 +335,7 @@ mod tests {
         let rel = ensure_note(&mut v, "Adressbuch", &new).unwrap();
         assert_eq!(rel, PathBuf::from("Adressbuch/Anna Schmidt.md"));
         let text = std::fs::read_to_string(v.abs(&rel)).unwrap();
-        assert!(text.contains("email: anna@lindner.example\norganization: lindner.example\ntags: [person]") && text.contains("# Anna Schmidt"), "{text}");
+        assert!(text.contains("email: \"anna@lindner.example\"\norganization: \"lindner.example\"\ntags: [person]") && text.contains("# Anna Schmidt"), "{text}");
         assert_eq!(ensure_note(&mut v, "Adressbuch", &new).unwrap(), rel, "not made twice");
         assert_eq!(link_to(&v, &rel), "[[Anna Schmidt]]");
         let free = Person { email: "x@gmail.com".into(), ..new.clone() };
@@ -355,5 +359,15 @@ mod tests {
         let long = Person { name: "L".repeat(300), email: "l@x.example".into(), role: Role::From, existing: None, on: true };
         let rel = ensure_note(&mut v, "Adressbuch", &long).unwrap();
         assert!(rel.file_name().unwrap().len() <= 127, "{rel:?}");
+    }
+
+    // spec: SEC-042
+    #[test]
+    fn a_contact_note_quotes_the_address_and_keeps_a_name_on_one_line() {
+        let p = Person { name: "Eve\u{202E}[[Secret]]\nx".into(), email: "e@x.example\ntype: injected".into(), role: Role::From, existing: None, on: true };
+        let text = note_for(&p);
+        assert!(!text.contains("\ntype: injected") && text.starts_with("---\ntype: person\nemail: \"e@x.example type: injected\"\n"), "{text}");
+        assert!(text.contains("# Eve\\[[Secret]] x\n") && !text.contains('\u{202E}'), "{text}");
+        assert_eq!(parse_addresses("Eve\u{202E}Smith <e@x.example>")[0].0, "EveSmith");
     }
 }

@@ -224,7 +224,7 @@ mod tests {
     // spec: SEC-033
     #[test]
     fn the_text_of_a_message_escapes_double_brackets_once() {
-        assert_eq!(super::super::render::escape_links("a [[b]] \\[[c]]"), "a \\[[b]] \\[[c]]");
+        assert_eq!(crate::remote_text::escape_links("a [[b]] \\[[c]]"), "a \\[[b]] \\[[c]]");
     }
 
     // spec: CHAT-444
