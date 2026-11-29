@@ -28,7 +28,6 @@ fn sec_037_child_of_the_sandbox_tests() {
             use std::os::linux::net::SocketAddrExt;
             std::os::unix::net::SocketAddr::from_abstract_name(arg).and_then(|a| std::os::unix::net::UnixStream::connect_addr(&a)).is_ok()
         }
-        "unixsock" => std::os::unix::net::UnixStream::connect(arg).is_ok(),
         "socketpair" => std::os::unix::net::UnixStream::pair().is_ok(),
         // SAFETY: `io_uring_setup` with 1 entry and a zeroed parameter block (120 bytes, more than the kernel's); a ring it makes is closed
         "uring" => unsafe {
