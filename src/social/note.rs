@@ -302,7 +302,7 @@ pub fn post_ident(saved: &SavedPost) -> crate::thread::Ident {
 /// characters. Addresses are left as they are: only web and mail addresses are ever linked (`md_url`).
 fn inert(saved: &SavedPost) -> SavedPost {
     use crate::remote_text::{neutralise, plain_name};
-    let author = |a: &Author| Author { display_name: plain_name(&a.display_name), ..a.clone() };
+    let author = |a: &Author| Author { display_name: neutralise(&plain_name(&a.display_name)), ..a.clone() };
     let media = |m: &Media| Media { alt: neutralise(&m.alt), ..m.clone() };
     let post = |p: &Post| Post {
         author: author(&p.author),
@@ -325,12 +325,7 @@ fn inert(saved: &SavedPost) -> SavedPost {
         }),
         ..p.clone()
     };
-    SavedPost {
-        thread: saved.thread.iter().map(post).collect(),
-        reposted_by: saved.reposted_by.as_ref().map(author),
-        replies: saved.replies.iter().map(|r| Reply { post: post(&r.post), ..r.clone() }).collect(),
-        ..saved.clone()
-    }
+    SavedPost { thread: saved.thread.iter().map(post).collect(), reposted_by: saved.reposted_by.as_ref().map(author), replies: saved.replies.iter().map(|r| Reply { post: post(&r.post), ..r.clone() }).collect(), ..saved.clone() }
 }
 
 /// The note for a saved post or thread. `media_rel_paths`: where each of `saved.media` was saved
@@ -499,7 +494,7 @@ mod tests {
         let n = post_note(&saved, &paths, &["social".into(), "recipes".into()], &["[[Ada]]".into()], true, &Default::default());
         let (y, m, d) = local_day(1_715_941_800);
         let stamp = local_stamp(1_715_941_800, false);
-        assert!(n.starts_with("---\ntype: social-post\nnetwork: mastodon\nauthor: \"@ada@m.test\"\nauthor-name: \"Ada \\\"Countess\\\" L.\"\n"), "{n}");
+        assert!(n.starts_with("---\ntype: social-post\nsource: social\nnetwork: mastodon\nauthor: \"@ada@m.test\"\nauthor-name: \"Ada \\\"Countess\\\" L.\"\n"), "{n}");
         for line in
             [format!("date: {stamp}"), "url: \"https://m.test/@ada/42\"".into(), "post-id: \"42\"".into(), "tags: [social, recipes]".into(), format!("# {y:04}-{m:02}-{d:02} @ada@m.test – Lunch #yum second paragraph").replace("#yum", "yum")]
         {

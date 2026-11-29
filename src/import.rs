@@ -1172,7 +1172,7 @@ mod tests {
         assert!(errs.is_empty(), "{errs:?}");
         assert_eq!(made, vec![PathBuf::from("Projekte/Neubau B/2026-11-13 Neubau Hörsaal B – Pläne Stand 3.md")]);
         let text = std::fs::read_to_string(v.abs(&made[0])).unwrap();
-        assert!(text.starts_with("---\ntype: email\nsubject: \"Neubau Hörsaal B – Pläne Stand 3\"\n"), "{text}");
+        assert!(text.starts_with("---\ntype: email\nsource: email\nsubject: \"Neubau Hörsaal B – Pläne Stand 3\"\n"), "{text}");
         assert!(text.contains("message-id: \"<abc123@uni.example>\"\n"));
         assert!(text.contains("tags: [neubau-b, plaene]\n"));
         assert!(text.contains("- [[z_media/2026/11/261113_Grundriß EG.pdf]]\n"), "{text}");
@@ -1624,6 +1624,6 @@ mod tests {
         assert_eq!(notes.len(), 1);
         assert!(text.contains(".md.txt]]"), "{text}");
         v.rescan();
-        assert!(v.files().iter().all(|f| !f.rel.to_string_lossy().contains("z_media") || f.kind == crate::vault::FileKind::Other), "no attachment is a note");
+        assert!(v.files.iter().all(|f| !f.rel.to_string_lossy().contains("z_media") || f.kind == crate::vault::FileKind::Other), "no attachment is a note");
     }
 }

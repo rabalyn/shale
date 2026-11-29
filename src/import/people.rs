@@ -227,19 +227,21 @@ const FREE_MAIL: [&str; 16] = ["gmail.com", "googlemail.com", "gmx.de", "gmx.net
 /// The note for a new contact.
 pub fn note_for(p: &Person) -> String {
     use crate::remote_text::{neutralise, plain_name};
-    let domain = p.email.split('@').nth(1).unwrap_or("").to_string();
+    // one line, whatever the header held: the address is used below for the property, the domain and the list
+    let email = plain_name(&p.email);
+    let domain = email.split('@').nth(1).unwrap_or("").to_string();
     let org = if domain.is_empty() || FREE_MAIL.contains(&domain.as_str()) { String::new() } else { domain };
     let mut s = String::from("---\ntype: person\n");
-    if !p.email.is_empty() {
+    if !email.is_empty() {
         // quoted: an address from a header never adds a line or a key to the properties (SEC-042)
-        s.push_str(&format!("email: {}\n", crate::import::yaml(&p.email)));
+        s.push_str(&format!("email: {}\n", crate::import::yaml(&email)));
     }
     if !org.is_empty() {
         s.push_str(&format!("organization: {}\n", crate::import::yaml(&org)));
     }
     s.push_str("tags: [person]\n---\n\n");
     s.push_str(&format!("# {}\n\n", neutralise(&plain_name(&p.name))));
-    s.push_str(&format!("- **E-mail:** {}\n", neutralise(&plain_name(&p.email))));
+    s.push_str(&format!("- **E-mail:** {}\n", neutralise(&email)));
     s.push_str("- **Phone:** \n");
     s.push_str(&format!("- **Organization:** {org}\n"));
     s.push_str("- **Role / department:** \n\n## Notes\n\n");
