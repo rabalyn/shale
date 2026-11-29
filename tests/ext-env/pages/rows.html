@@ -1,0 +1,74 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <title>Rows</title>
+  <style>
+    .row { display: flex; flex-direction: row; gap: 8px; }
+    .wrap { display: flex; flex-wrap: wrap; width: 300px; gap: 4px; }
+    .col { display: flex; flex-direction: column; }
+    .arrow { width: 10px; height: 10px; }
+    ol.crumbs { list-style: none; display: flex; padding: 0; margin: 0; }
+    ol.crumbs li { margin-right: 6px; }
+  </style>
+</head>
+<body>
+  <p>ROWS-INTRO</p>
+
+  <!-- a stat priority: short blocks of a flex row with arrow icons between them -->
+  <div id="stats" class="row">
+    <div>Hit Chance</div><svg class="arrow" viewBox="0 0 10 10"><path d="M0 0L10 5L0 10z"/></svg>
+    <div>Expertise</div><svg class="arrow" viewBox="0 0 10 10"><path d="M0 0L10 5L0 10z"/></svg>
+    <div><a href="/stat/intellect">Intellect</a></div><svg class="arrow" viewBox="0 0 10 10"><path d="M0 0L10 5L0 10z"/></svg>
+    <div>Strength</div><svg class="arrow" viewBox="0 0 10 10"><path d="M0 0L10 5L0 10z"/></svg>
+    <div>Spell Power</div>
+  </div>
+
+  <!-- a breadcrumb the page writes with its own text separators -->
+  <div id="crumb-text" class="row">
+    <a href="/">Home</a><span>/</span><a href="/wow">WoW Forever</a><span>/</span><span>Shaman Guide</span>
+  </div>
+
+  <!-- an angle bracket as separator is written as a guillemet -->
+  <div id="crumb-angle" class="row"><span>ANGLE-ONE</span><span>&gt;</span><span>ANGLE-TWO</span></div>
+
+  <!-- a nav with a list of crumbs, no separator at all -->
+  <nav aria-label="Breadcrumb">
+    <ol class="crumbs">
+      <li><a href="/">Start</a></li>
+      <li><a href="/classes">Classes</a></li>
+      <li aria-current="page">Shaman</li>
+    </ol>
+  </nav>
+
+  <!-- long items in a row: not joined -->
+  <div id="long-row" class="row">
+    <div>LONG-ITEM-ONE The shaman is a hybrid class that can heal, deal damage and support the group.</div>
+    <div>LONG-ITEM-TWO Totems are placed on the ground and give the group a bonus for as long as it stays near.</div>
+  </div>
+
+  <!-- a wrapped row of short items is one line too (its first line has two items) -->
+  <div id="wrapped" class="wrap">
+    <div>WRAP-ONE</div><div>WRAP-TWO</div><div>WRAP-THREE</div><div>WRAP-FOUR</div><div>WRAP-FIVE</div><div>WRAP-SIX</div>
+  </div>
+
+  <!-- short paragraphs of prose below each other: not joined -->
+  <div id="prose">
+    <p>SHORT-PROSE-ONE.</p>
+    <p>SHORT-PROSE-TWO.</p>
+    <p>SHORT-PROSE-THREE.</p>
+  </div>
+
+  <!-- short blocks in a column of a flex box: not a row -->
+  <div id="column" class="col"><div>COLUMN-ONE</div><div>COLUMN-TWO</div></div>
+
+  <!-- a real list, a table: never joined -->
+  <ul><li>LIST-ONE</li><li>LIST-TWO</li></ul>
+  <table><tr><td>CELL-ONE</td><td>CELL-TWO</td></tr></table>
+
+  <!-- short items that hold a paragraph of their own -->
+  <div id="blocks" class="row"><div><p>BLOCK-ITEM-ONE</p></div><div><p>BLOCK-ITEM-TWO</p></div></div>
+
+  <p>ROWS-OUTRO</p>
+</body>
+</html>

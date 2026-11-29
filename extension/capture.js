@@ -245,6 +245,11 @@
       const box = boxOf(node);
       if (box) return callout(node, box, sink, st);
     }
+    // CLIP-086: a row of short items on one line of the page is one line of the clip
+    if (sink.kind === "flow" && !holdsTrigger(node, st)) {
+      const row = rowOf(node, st);
+      if (row) return writeRow(row, sink, st);
+    }
     if (tag === "video") return video(node, sink, st);
     if (tag === "img") return image(node, sink, st);
     if (tag === "br") {
@@ -456,6 +461,102 @@
     const inner = body.html();
     if (head === "" && inner === "") return;
     sink.block(`<aside title="${box.kind}">${head ? `<summary>${head}</summary>` : ""}${inner}</aside>`);
+  }
+
+  // ------------------------------------------------------------------------------------------ rows of short items
+
+  const ROW = { minItems: 2, maxItems: 12, maxChildren: 25, text: 40, crumbText: 80, tolerance: 2 };
+  // what is no item of a row: block content (a paragraph of prose, a list, a table, a heading, ...)
+  const NOT_SHORT = "p, ul, ol, dl, table, h1, h2, h3, h4, h5, h6, blockquote, pre, hr, video, details, aside, figure, form, input, textarea, select, button, [contenteditable]";
+  // what the page puts between two items as text
+  const SEPARATOR = /^[/\\|›»>→⟩⟶·•‣▸▶►‹«<]+$/;
+  // a row is never made of these (a real list, a table), nor of these as its items
+  const NOT_A_ROW = new Set(["ul", "ol", "li", "dl", "table", "thead", "tbody", "tfoot", "tr", "td", "th", "pre", "blockquote", "details", "summary", "select", "body", "html"]);
+  const CRUMB_CLASS = /^(breadcrumbs?|breadcrumb[-_]?(list|nav|trail)|breadcrumbs[-_]?(list|nav|trail))$/i;
+
+  const innerText = (el) => String(el.innerText || "").trim();
+
+  /** Whether `el` is the breadcrumbs of the page: a `nav` named so, a `BreadcrumbList`, or a list or box with a class of that name. */
+  function isCrumbs(el) {
+    if (el.localName === "li") return false;
+    if (el.localName === "nav" && /breadcrumb/i.test(el.getAttribute("aria-label") || "")) return true;
+    if (/BreadcrumbList/.test(el.getAttribute("itemtype") || "")) return true;
+    return [...el.classList].some((c) => CRUMB_CLASS.test(c));
+  }
+
+  /** Splits the children of a row into items and separators: a child with only a separator character is a separator, a child
+   *  with no text (an arrow icon) is an icon separator, anything else is an item. Null when one item is not short. */
+  function sortRow(children, max) {
+    const items = [];
+    let sep = null;
+    for (const c of children) {
+      const text = innerText(c);
+      if (text === "") continue;
+      if (SEPARATOR.test(text)) {
+        sep = sep || text;
+        continue;
+      }
+      if (text.length > max || /\n/.test(text) || editable(c) || c.querySelector(NOT_SHORT) || c.shadowRoot) return null;
+      items.push(c);
+    }
+    return items.length >= ROW.minItems && items.length <= ROW.maxItems ? { items, sep } : null;
+  }
+
+  /** The children of `el` that are drawn, or null when `el` holds text of its own beside them. */
+  function drawnChildren(el, st) {
+    for (const n of el.childNodes) if (n.nodeType === Node.TEXT_NODE && n.data.trim() !== "") return null;
+    return [...el.children].filter((c) => getComputedStyle(c).display !== "none" && visible(c, st));
+  }
+
+  /** CLIP-086: the items of a row, `{items, sep, crumbs}`, or null. Conservative: when in doubt it is no row. */
+  function rowOf(el, st) {
+    if (el.shadowRoot || el.childElementCount === 0) return null;
+    const crumbs = isCrumbs(el);
+    if (!crumbs && (NOT_A_ROW.has(el.localName) || el.childElementCount < ROW.minItems)) return null;
+    let children;
+    if (crumbs) {
+      // a `nav` or a box around one list: the list is the row
+      let holder = el;
+      if (!el.matches("ol, ul")) {
+        const lists = el.querySelectorAll("ol, ul");
+        if (lists.length > 1) return null;
+        if (lists.length === 1) {
+          holder = lists[0];
+          if (innerText(el) !== innerText(holder)) return null;
+        }
+      }
+      children = drawnChildren(holder, st);
+      if (children && holder.matches("ol, ul") && !children.every((c) => c.localName === "li" || SEPARATOR.test(innerText(c)))) return null;
+    } else {
+      const style = getComputedStyle(el);
+      const flex = /^(inline-)?flex$/.test(style.display) && style.flexDirection.startsWith("row");
+      if (!flex && !/^(inline-)?grid$/.test(style.display)) return null;
+      children = drawnChildren(el, st);
+      if (!children || children.length < ROW.minItems || children.some((c) => NOT_A_ROW.has(c.localName))) return null;
+      // the first two children are side by side on the same line (a row that wraps is one whose first line has two)
+      const [a, b] = [children[0].getBoundingClientRect(), children[1].getBoundingClientRect()];
+      if (Math.abs(a.top - b.top) > ROW.tolerance || b.left < a.right - 1) return null;
+    }
+    if (!children || children.length < ROW.minItems || children.length > ROW.maxChildren) return null;
+    const row = sortRow(children, crumbs ? ROW.crumbText : ROW.text);
+    return row ? { ...row, crumbs } : null;
+  }
+
+  /** CLIP-086: the row is one paragraph, its items joined by the page's own separator or by ` › `. */
+  function writeRow(row, sink, st) {
+    const parts = [];
+    for (const item of row.items) {
+      const child = new Sink("inline");
+      walk(item, child, st);
+      let html = child.html().trim();
+      // a separator that sits at the end of the item (a crumb's "/") is the join's
+      if (row.crumbs) html = html.replace(/\s*[/›»→|·]\s*$/, "");
+      if (html !== "") parts.push(html);
+    }
+    if (parts.length === 0) return;
+    // a `>` or `<` would be written as an entity in the note, so the angle bracket of an arrow is the guillemet
+    const sep = row.sep === ">" ? "›" : row.sep === "<" ? "‹" : row.sep || "›";
+    sink.block(`<p>${parts.join(` ${esc(sep)} `)}</p>`);
   }
 
   // ------------------------------------------------------------------------------------------ the article

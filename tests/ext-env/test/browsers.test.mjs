@@ -227,6 +227,42 @@ for (const name of wanted) {
       await page.close();
     });
 
+    test(`CLIP-086: ${name}: a row of short items on one line is one paragraph`, async () => {
+      const page = await browser.open("rows.html");
+      const { html } = await browser.capture(page, "page", "page");
+      // arrow icons between the items: the default separator, links stay links
+      has(html, '<p>Hit Chance › Expertise › <a href="' );
+      has(html, ">Intellect</a> › Strength › Spell Power</p>");
+      // the page's own text separator is kept
+      has(html, '<p><a href="');
+      has(html, ">Home</a> / <a href=");
+      has(html, ">WoW Forever</a> / Shaman Guide</p>");
+      has(html, "<p>ANGLE-ONE › ANGLE-TWO</p>");
+      // a nav with a list of crumbs
+      has(html, ">Start</a> › <a href=");
+      has(html, ">Classes</a> › Shaman</p>");
+      lacks(html, "<ol");
+      // a wrapped row of short items
+      has(html, "<p>WRAP-ONE › WRAP-TWO › WRAP-THREE › WRAP-FOUR › WRAP-FIVE › WRAP-SIX</p>");
+      await page.close();
+    });
+
+    test(`CLIP-086: ${name}: long items, prose, columns, lists, tables and blocks are not joined`, async () => {
+      const page = await browser.open("rows.html");
+      const { html } = await browser.capture(page, "page", "page");
+      has(html, "<p>LONG-ITEM-ONE");
+      has(html, "<p>LONG-ITEM-TWO");
+      for (const text of ["SHORT-PROSE-ONE.", "SHORT-PROSE-TWO.", "SHORT-PROSE-THREE."]) has(html, `<p>${text}</p>`);
+      has(html, "<p>COLUMN-ONE</p>");
+      has(html, "<p>COLUMN-TWO</p>");
+      has(html, "<ul><li>LIST-ONE</li><li>LIST-TWO</li></ul>");
+      has(html, "<td>CELL-ONE</td><td>CELL-TWO</td>");
+      has(html, "<p>BLOCK-ITEM-ONE</p>");
+      has(html, "<p>BLOCK-ITEM-TWO</p>");
+      for (const text of ["LONG-ITEM", "SHORT-PROSE", "COLUMN-", "LIST-", "CELL-", "BLOCK-ITEM"]) assert.ok(!new RegExp(`${text}[^<]*[›/] `).test(html), `${text} joined in ${html}`);
+      await page.close();
+    });
+
     test(`CLIP-018: ${name}: a save of the page reaches the host with its picture`, async () => {
       const page = await browser.open("elements.html");
       const before = browser.received().length;

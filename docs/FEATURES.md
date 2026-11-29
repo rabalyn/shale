@@ -1313,7 +1313,8 @@ key or a passphrase, never looks a key up on the network by itself, and tells yo
   whole and the result says so, a selection is unchanged. A note whose body starts with the page's title as a heading has it once. A `<details>` and an accordion whose button names a hidden
   panel (`aria-expanded`, `aria-controls`) become collapsible callouts `> [!note]- Title` with their content, also when closed; an `<aside>`, a `role="note"` box or a box with an icon and a bold
   title becomes `> [!note] Title` or `> [!warning] Title`. The extension sends the size each picture is drawn at; a picture drawn at most 64 by 32 pixels is written `![[…|18x18]]`
-  (EDIT-165), so a spell icon in a line of text stays small. See the user guide's note "Web clipper".
+  (EDIT-165), so a spell icon in a line of text stays small. A row of short items that the page draws side by side (a stat priority with arrows between the items, breadcrumbs) is one line
+  `Hit Chance › Expertise › Intellect` (CLIP-086, CLIP-087). See the user guide's note "Web clipper".
 - **The web clipper extension in the release** (BUILD-048, BUILD-049, rabalyn/shale#620): every release carries `shale-web-clipper-<version>-chromium.zip` and `shale-web-clipper-<version>-firefox.zip`
   (the second without the Chromium-only `key`), made by `scripts/extension-pack.sh` from `extension/` with the same bytes on every run, with checksums and the build attestation like the other files.
   The stores sign what they publish (accounts and uploads are the owner's); a signed Chromium file for download outside the store is made only on the owner's computer from a private key
