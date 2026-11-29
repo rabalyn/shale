@@ -132,7 +132,7 @@ fn write_block(vault: &Path) -> Result<(), String> {
     // `.gitattributes` as a link would send the write (and the read above) out of the vault (SEC-047)
     let path = crate::vault::write_path(vault, &vault.join(ATTRIBUTES)).map_err(|e| format!("{ATTRIBUTES} could not be written: {e}"))?;
     let text = with_block(&read_attributes(vault)?)?;
-    crate::fsutil::write_atomic(&path, text.as_bytes()).map_err(|e| format!("{ATTRIBUTES} could not be written: {e}"))
+    crate::fsutil::write_atomic_in(vault, &path, text.as_bytes()).map_err(|e| format!("{ATTRIBUTES} could not be written: {e}"))
 }
 
 /// Store media with Git LFS in this repository (SYNC-017, SYNC-018): filter, block, existing

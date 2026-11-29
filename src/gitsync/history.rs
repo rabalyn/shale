@@ -333,7 +333,7 @@ fn write_id(vault: &Path, id: &str) -> Result<(), String> {
     if let Some(d) = p.parent() {
         std::fs::create_dir_all(d).map_err(|e| format!("could not make {}: {e}", d.display()))?;
     }
-    crate::fsutil::write_atomic(&p, format!("{id}\n").as_bytes()).map_err(|e| format!("could not write {}: {e}", p.display()))
+    crate::fsutil::write_atomic_in(vault, &p, format!("{id}\n").as_bytes()).map_err(|e| format!("could not write {}: {e}", p.display()))
 }
 
 /// Make the repository of a local-only history when it is not there, and say where it works
