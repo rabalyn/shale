@@ -302,6 +302,17 @@ pub(crate) fn inline_picture_size(natural: Vec2, line: f32, max_width: f32) -> V
     Vec2::new(width * k, height * k)
 }
 
+/// The size of the picture of the embed `l` inside a line `line` points high: the size its link
+/// gives it when that is small (`![[icon.png|18]]`, EDIT-191), else [`inline_picture_size`]; at
+/// most `max_width` wide in both cases, in proportion.
+pub(crate) fn inline_picture_size_of(natural: Vec2, l: &LinkSpan, line: f32, max_width: f32) -> Vec2 {
+    let ask = l.embed_ask();
+    match crate::embed_size::inline_size(natural, ask.width, ask.height, line) {
+        Some(size) => size * (max_width / size.x).min(1.0),
+        None => inline_picture_size(natural, line, max_width),
+    }
+}
+
 #[derive(Default)]
 struct PicturesInScope {
     by_target: HashMap<String, InlinePicture>,
@@ -542,7 +553,7 @@ fn painted(line: &str, links: &[(LinkSpan, bool)], size: f32, base_color: Color3
                 job.append(&shown, 0.0, script_format(f, true));
             } else if let Some((pic, max_width)) = l.embed.then(|| inline_picture(&l.target)).flatten() {
                 // a picture inside the line: its link text stays, hidden, with room for the picture before it (EDIT-114)
-                append_picture_room(&mut job, &shown, inline_picture_size(pic.size, size * 1.5, max_width).x, size * 1.5);
+                append_picture_room(&mut job, &shown, inline_picture_size_of(pic.size, l, size * 1.5, max_width).x, size * 1.5);
             } else {
                 let color = if *ok { theme::palette().link } else { theme::palette().link_missing };
                 let mut f = fmt(&st, color);
@@ -781,17 +792,16 @@ pub(crate) fn paint_maths(ui: &Ui, galley: &Galley, pos: Pos2, maths: &[MathAt])
 }
 
 /// Draw the pictures of a laid-out line in the room their hidden link text has (EDIT-114): the
-/// spans of the line say where they are. A picture is [`PICTURE_HEIGHT`] of the row's line high,
-/// its bottom [`PICTURE_DROP`] of it below the baseline of the text of the row.
+/// spans of the line say where they are. A picture is [`PICTURE_HEIGHT`] of the row's line high (or
+/// as high as a small size in its link says, EDIT-191), its bottom [`PICTURE_DROP`] of it below the baseline of the text of the row.
 pub(crate) fn paint_pictures(painter: &egui::Painter, galley: &Galley, pos: Pos2, spans: &[(Range<usize>, LinkSpan, bool)]) {
     for (range, l, _) in spans.iter().filter(|(_, l, _)| l.embed) {
         let Some((pic, max_width)) = inline_picture(&l.target) else { continue };
         let Some(line) = galley.job.format_at_byte(egui::text::ByteIndex(range.start)).line_height else { continue };
         let at = markdown::byte_to_char(&galley.job.text, range.start.min(galley.job.text.len()));
         let Some((x, baseline)) = crate::math::paint::place_in_row(galley, at, |height| height * 0.75) else { continue };
-        let size = inline_picture_size(pic.size, line, max_width);
-        let bottom = pos.y + baseline + line * PICTURE_DROP;
-        let rect = egui::Rect::from_min_size(Pos2::new(pos.x + x, bottom - size.y), size);
+        let size = inline_picture_size_of(pic.size, l, line, max_width);
+        let rect = crate::embed_size::inline_rect(Pos2::new(pos.x + x, pos.y + baseline), line, size);
         let Some(texture) = pic.texture else {
             // not decoded yet: a faint tile where it will be (MEDIA-029)
             painter.rect_filled(rect, CornerRadius::same(2), theme::palette().bg_hover);
@@ -2376,6 +2386,30 @@ mod tests {
         // a link that is no embed, and an embed of something else, are link text
         let (job, ..) = inline_painted("a [[icon.png]] b ![[other.png]] c", &embed_links("a [[icon.png]] b ![[other.png]] c"), 14.0, theme::palette().text, false);
         assert!(job.sections.iter().all(|s| !crate::math::paint::is_hidden_formula(&s.format) && s.leading_space == 0.0));
+    }
+
+    // spec: EDIT-191
+    #[test]
+    fn edit_191_a_small_size_in_the_link_is_the_size_of_the_picture_in_the_line() {
+        let _scope = icon_scope(500.0);
+        // the room before the rest of the hidden link text, for a line of text 14 points high (the line is 21)
+        let room = |line: &str| {
+            let (job, ..) = inline_painted(line, &embed_links(line), 14.0, theme::palette().text, false);
+            job.sections.iter().filter(|s| crate::math::paint::is_hidden_formula(&s.format)).map(|s| s.leading_space).fold(0.0, f32::max)
+        };
+        assert_eq!(room("an icon ![[icon.png|18]] here"), 18.0, "|18 is 18 wide");
+        assert_eq!(room("an icon ![[icon.png|Spell icon|18]] here"), 18.0, "an alias before the size stays");
+        assert_eq!(room("an icon ![[icon.png|18x18]] here"), 18.0, "|18x18");
+        assert_eq!(room("an icon ![[icon.png|20x12]] here"), 20.0, "the width of a width and a height");
+        // not small, or no size: 0.9 of the line as before (EDIT-114)
+        let usual = 21.0 * PICTURE_HEIGHT * 40.0 / 30.0;
+        assert_eq!(room("an icon ![[icon.png]] here"), usual, "no size");
+        assert_eq!(room("an icon ![[icon.png|40]] here"), usual, "40 wide is 30 high: more than the line");
+        assert_eq!(room("an icon ![[icon.png|Spell icon]] here"), usual, "words are no size");
+        // the picture is drawn at that size too
+        let l = &embed_links("an icon ![[icon.png|18]] here")[0].0;
+        assert_eq!(inline_picture_size_of(Vec2::new(40.0, 30.0), l, 21.0, 500.0), Vec2::new(18.0, 13.5));
+        assert_eq!(inline_picture_size_of(Vec2::new(40.0, 30.0), l, 21.0, 9.0), Vec2::new(9.0, 6.75), "never wider than the column");
     }
 
     // spec: EDIT-114

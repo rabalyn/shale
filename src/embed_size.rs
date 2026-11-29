@@ -4,7 +4,7 @@
 //! export asks for the column the editor had (`ExportOptions::column`) and scales the result to
 //! its own text width (`to_page`).
 
-use eframe::egui::Vec2;
+use eframe::egui::{Pos2, Rect, Vec2};
 
 /// The text column the export assumes when no editor has shown the note (nothing recorded):
 /// sizes are worked out for it and then scaled by the PDF's text width over it.
@@ -36,6 +36,32 @@ pub fn picture_asked(natural: Vec2, width: Option<f32>, height: Option<f32>, max
         (Some(w), Some(h)) => Vec2::new(w, h) * (max_w / w).min(1.0),
         _ => picture(natural, width, max_w),
     }
+}
+
+/// How high a sized picture may be and still stand inside its line, in lines (EDIT-191): a picture
+/// that the link gives a size (`![[icon.png|18]]`) and that is no higher than the line is an icon
+/// of the text; a higher one is a picture that happens to stand beside text.
+pub const INLINE_MAX_LINES: f32 = 1.0;
+
+/// The size of a picture that stands inside its line at the size of its link (EDIT-191): the
+/// width the link asks for (`|18`, `|alt|18`, `|18x18`) and the height that follows from it or
+/// that the link asks for, when it is no higher than [`INLINE_MAX_LINES`] of `line`; `None`
+/// for a picture with no width in its link and for one that is higher. The caller has seen that
+/// text stands around the embed on its line (`reader::embed_is_in_a_line`).
+pub fn inline_size(natural: Vec2, width: Option<f32>, height: Option<f32>, line: f32) -> Option<Vec2> {
+    let width = width?;
+    if natural.x <= 0.0 || natural.y <= 0.0 {
+        return None;
+    }
+    let size = picture_asked(natural, Some(width), height, f32::INFINITY);
+    (size.y <= line * INLINE_MAX_LINES + 0.01).then_some(size)
+}
+
+/// Where a picture of `size` inside a line `line` points high is drawn: its left at `at.x`, its
+/// bottom [`PICTURE_DROP`](crate::reader::PICTURE_DROP) of the line below the baseline `at.y`
+/// (EDIT-114, EDIT-191), so it sits like a letter.
+pub fn inline_rect(at: Pos2, line: f32, size: Vec2) -> Rect {
+    Rect::from_min_size(Pos2::new(at.x, at.y + line * crate::reader::PICTURE_DROP - size.y), size)
 }
 
 /// A drawing, from the size of its bounds (with the margin) in the scene.
@@ -85,6 +111,22 @@ mod tests {
         assert_eq!(picture_asked(big, Some(300.0), None, 700.0), Vec2::new(300.0, 150.0));
         assert_eq!(pdf_page_asked(Vec2::new(450.0, 900.0), 700.0, Some(300.0)), Vec2::new(150.0, 300.0));
         assert_eq!(not_downloaded(900.0), Vec2::new(520.0, 28.0));
+    }
+
+    // spec: EDIT-191
+    #[test]
+    fn a_picture_with_a_small_size_stands_in_its_line_and_every_other_is_a_block() {
+        let icon = Vec2::new(64.0, 64.0);
+        let line = 24.0;
+        assert_eq!(inline_size(icon, Some(18.0), None, line), Some(Vec2::splat(18.0)), "|18: the width, the height follows");
+        assert_eq!(inline_size(icon, Some(18.0), Some(18.0), line), Some(Vec2::splat(18.0)), "|18x18");
+        assert_eq!(inline_size(icon, Some(24.0), None, line), Some(Vec2::splat(24.0)), "as high as the line is still small");
+        assert_eq!(inline_size(icon, Some(25.0), None, line), None, "higher than the line is not");
+        assert_eq!(inline_size(icon, None, None, line), None, "no size in the link: no icon");
+        assert_eq!(inline_size(Vec2::new(100.0, 25.0), Some(100.0), None, line), None, "100 wide and 25 high is no icon");
+        assert_eq!(inline_size(Vec2::new(100.0, 10.0), Some(100.0), None, line), Some(Vec2::new(100.0, 10.0)), "a wide, flat picture of a small height is");
+        assert_eq!(inline_size(icon, Some(40.0), Some(20.0), line), Some(Vec2::new(40.0, 20.0)), "the height of the link counts");
+        assert_eq!(inline_size(Vec2::ZERO, Some(10.0), None, line), None, "no picture, no size");
     }
 
     // spec: PDF-005

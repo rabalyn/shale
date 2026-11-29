@@ -23,6 +23,19 @@ struct LinkMark {
     exists: bool,
 }
 
+/// The height `images` gives (in place of a row height) a picture that stands inside its line
+/// (EDIT-191): its link text is hidden and keeps its row, with `room` points of width for the
+/// picture before the rest of it. Never a height of a row (at least 1) or of a hidden text
+/// (0 and -1), which this stays clear of.
+pub(crate) fn inline_mark(room: f32) -> f32 {
+    -(room.max(1.0) + 2.0)
+}
+
+/// The room of a picture inside a line that [`inline_mark`] made, in points.
+fn inline_room(h: f32) -> Option<f32> {
+    (h <= -3.0).then(|| -h - 2.0)
+}
+
 /// A range of the layouter's `images` in the block's bytes (cut to the block): a picture, or the
 /// rows of a table or fold. `valid` says the whole range, as given, lies in the text on char boundaries.
 #[derive(Clone)]
@@ -646,7 +659,17 @@ fn format_chunk(text: &str, input: &Input, defined: &HashSet<String>, fonts: &Ed
     }
     for ImageMark { range: r, h, valid } in &input.images {
         if *valid {
-            if *h < 0.0 {
+            if let Some(room) = inline_room(*h) {
+                set(&mut fmts, r.clone(), |f| {
+                    f.hidden = true;
+                    f.rendered = raw_lines.is_some();
+                    f.pic_room = (room * 4.0).round().clamp(1.0, 65535.0) as u16
+                });
+                // its first character is a section of its own: the room is before the next one
+                if let Some(c) = text[r.clone()].chars().next() {
+                    set(&mut fmts, r.start..r.start + c.len_utf8(), |f| f.pic_head = true);
+                }
+            } else if *h < 0.0 {
                 // a negative height is text that is hidden and keeps its row: a summary is painted over it (EDIT-081)
                 set(&mut fmts, r.clone(), |f| {
                     f.hidden = true;
@@ -687,6 +710,8 @@ fn format_chunk(text: &str, input: &Input, defined: &HashSet<String>, fonts: &Ed
     let mut sections = Vec::new();
     let mut start = 0;
     let mut cur: Option<&Fmt> = None;
+    // the room (in quarter points) that the next piece of the link text of a picture inside a line has (EDIT-191)
+    let mut room_due = 0u16;
     // the formats are compared where a char starts, by reference: the table has a record for every byte of the note
     for i in (0..=text.len()).filter(|&i| i == text.len() || text.is_char_boundary(i)) {
         let f = fmts.get(i);
@@ -701,6 +726,19 @@ fn format_chunk(text: &str, input: &Input, defined: &HashSet<String>, fonts: &Ed
                             sections.push(egui::text::LayoutSection { leading_space: 0.0, byte_range: egui::text::ByteIndex(start)..egui::text::ByteIndex(at), format: crate::math::paint::hidden_format(f, m.em) });
                             start = at;
                             (f.layout.width, crate::math::paint::hidden_format(f, m.em))
+                        }
+                        _ if c.pic_room > 0 => {
+                            // the first character of a picture inside the line has no room; the next piece of its link text has it (EDIT-191)
+                            let leading = if c.pic_head {
+                                room_due = c.pic_room;
+                                0.0
+                            } else {
+                                std::mem::take(&mut room_due) as f32 / 4.0
+                            };
+                            // as small as the hidden TeX of a formula, which no task box or bullet is painted in (`task_box::gaps`)
+                            let mut format = to_format(c, fonts);
+                            format.font_id.size = crate::math::paint::HIDDEN_SIZE;
+                            (leading, format)
                         }
                         _ if c.painted => {
                             // the first character is a section of its own: the room is before the rest, as a section that begins a row loses it
