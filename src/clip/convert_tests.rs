@@ -5,7 +5,7 @@ use super::image::{reencode, Skip, MAX_CLIP};
 use super::Image;
 
 fn md(html: &str) -> String {
-    to_markdown(html, &mut |src, alt, _| format!("<img {src} {alt}>"))
+    to_markdown(html, &mut |src, alt, _, _| format!("<img {src} {alt}>"))
 }
 
 // spec: CLIP-035
@@ -300,7 +300,7 @@ fn clip_038_every_text_that_needs_an_escape_still_gets_it_and_reads_back_as_the_
 #[test]
 fn clip_047_a_card_with_an_unsaved_image_is_a_link_with_its_words() {
     // the card of #857, with the sink of the importer for a picture that stays a link
-    let sink = &mut |src: &str, alt: &str, _: &str| format!("[{alt}]({src})");
+    let sink = &mut |src: &str, alt: &str, _: &str, _: Option<(u32, u32)>| format!("[{alt}]({src})");
     let card = "<a href=\"https://e.org/guide\"><img src=\"https://e.org/s.jpg\" alt=\"Shaman Guide\"><span>Shaman Guide</span></a>";
     let out = to_markdown(card, sink);
     assert_eq!(out, "[Shaman Guide](https://e.org/guide)");
@@ -311,7 +311,7 @@ fn clip_047_a_card_with_an_unsaved_image_is_a_link_with_its_words() {
     // a link with a bad address keeps the words only
     assert_eq!(to_markdown("<a href=\"javascript:x\"><img src=\"https://e.org/s.jpg\" alt=\"A\">Words</a>", sink), "Words");
     // a saved picture inside a link keeps working
-    let saved = &mut |_: &str, alt: &str, _: &str| format!("![[z_media/p.png|{alt}]]");
+    let saved = &mut |_: &str, alt: &str, _: &str, _: Option<(u32, u32)>| format!("![[z_media/p.png|{alt}]]");
     assert_eq!(to_markdown(card, saved), "[![[z_media/p.png|Shaman Guide]]Shaman Guide](https://e.org/guide)");
     // a picture outside a link is unchanged, and a `!` before it stays as it is
     assert_eq!(to_markdown("<p>Wow!<img src=\"https://e.org/s.jpg\" alt=\"A\"></p>", sink), "Wow\\![A](https://e.org/s.jpg)");
@@ -342,4 +342,83 @@ fn clip_038_a_br_marker_never_reaches_the_note_from_any_element() {
     // a stray marker in the page's own text is dropped, not kept
     let out = md("<p>a\u{1}b\u{1}c</p>");
     assert!(!out.chars().any(|c| c.is_control() && c != '\n'), "{out:?}");
+}
+
+// spec: CLIP-082
+#[test]
+fn clip_082_the_drawn_size_of_a_picture_is_two_whole_numbers_in_range_or_it_is_dropped() {
+    let size_of = |attrs: &str| {
+        let mut seen: Vec<Option<(u32, u32)>> = Vec::new();
+        to_markdown(&format!("<p><img src=\"https://e.org/a.png\" {attrs}></p>"), &mut |_, _, _, size| {
+            seen.push(size);
+            String::new()
+        });
+        assert_eq!(seen.len(), 1, "{attrs}");
+        seen[0]
+    };
+    assert_eq!(size_of("width=\"18\" height=\"18\""), Some((18, 18)));
+    assert_eq!(size_of("height=\"20\" width=\"640\""), Some((640, 20)));
+    assert_eq!(size_of("width=\"16384\" height=\"1\""), Some((16384, 1)));
+    // hostile input: no sign, unit, fraction, exponent, space, zero, out of range, empty, or only one of the two
+    for bad in [
+        "width=\"-18\" height=\"18\"",
+        "width=\"+18\" height=\"18\"",
+        "width=\"18px\" height=\"18\"",
+        "width=\"1.5\" height=\"18\"",
+        "width=\"1e1\" height=\"18\"",
+        "width=\" 18\" height=\"18\"",
+        "width=\"0\" height=\"18\"",
+        "width=\"18\" height=\"0\"",
+        "width=\"16385\" height=\"18\"",
+        "width=\"99999999999\" height=\"18\"",
+        "width=\"\" height=\"18\"",
+        "width=\"18\"",
+        "height=\"18\"",
+        "width=\"0x12\" height=\"18\"",
+        "",
+    ] {
+        assert_eq!(size_of(bad), None, "{bad}");
+    }
+    // only a picture has a size
+    let mut seen = Vec::new();
+    to_markdown("<p><a href=\"https://e.org\" width=\"5\" height=\"5\">x</a><img src=\"https://e.org/b.png\" width=\"9\" height=\"9\"></p>", &mut |_, _, _, size| {
+        seen.push(size);
+        String::new()
+    });
+    assert_eq!(seen, [Some((9, 9))]);
+}
+
+// spec: CLIP-084
+#[test]
+fn clip_084_a_details_is_a_collapsible_callout_with_its_summary_as_the_title_and_its_content_inside() {
+    assert_eq!(md("<details><summary>Weapon DPS Scaling</summary><p>First.</p><p>Second <strong>b</strong>.</p></details>"), "> [!note]- Weapon DPS Scaling\n> First.\n>\n> Second **b**.");
+    // a list and a nested fold inside
+    assert_eq!(md("<details><summary>Q?</summary><ul><li>a</li><li>b</li></ul><details><summary>Inner</summary><p>deep</p></details></details>"), "> [!note]- Q?\n> - a\n> - b\n>\n> > [!note]- Inner\n> > deep");
+    // no summary: the title is "Details"; no content: only the title; nothing at all: nothing
+    assert_eq!(md("<details><p>Only content</p></details>"), "> [!note]- Details\n> Only content");
+    assert_eq!(md("<details><summary>Only title</summary></details>"), "> [!note]- Only title");
+    assert_eq!(md("<p>a</p><details></details><p>b</p>"), "a\n\nb");
+    // the title is one escaped line, never a second line or syntax of its own
+    assert_eq!(md("<details><summary>[[x]]<br>two *a*</summary><p>c</p></details>"), "> [!note]- \\[\\[x\\]\\] two \\*a\\*\n> c");
+    // between other blocks, and in a list item
+    assert_eq!(md("<p>before</p><details><summary>S</summary>text</details><p>after</p>"), "before\n\n> [!note]- S\n> text\n\nafter");
+    assert_eq!(md("<ul><li><details><summary>S</summary><p>t</p></details></li></ul>"), "- > [!note]- S\n  > t");
+}
+
+// spec: CLIP-085
+#[test]
+fn clip_085_an_aside_is_a_callout_of_its_kind_with_its_title_and_content() {
+    assert_eq!(md("<aside title=\"warning\"><summary>Release Disclaimer</summary><p>Not final.</p></aside>"), "> [!warning] Release Disclaimer\n> Not final.");
+    assert_eq!(md("<aside title=\"note\"><summary>Tip</summary>Use it.</aside>"), "> [!note] Tip\n> Use it.");
+    // an unknown kind (hostile or not) is a note; a box without a title has only the mark
+    assert_eq!(md("<aside title=\"danger\"><p>x</p></aside>"), "> [!note]\n> x");
+    assert_eq!(md("<aside><p>x</p></aside>"), "> [!note]\n> x");
+    assert_eq!(md("<aside title=\"WARNING\"><p>x</p></aside>"), "> [!note]\n> x", "the kind is exactly `warning`");
+    // no title and no content: nothing; a title alone is kept
+    assert_eq!(md("<aside title=\"warning\"></aside>"), "");
+    assert_eq!(md("<aside title=\"warning\"><summary>Only</summary></aside>"), "> [!warning] Only");
+    // a box in a quote and a box with a list
+    assert_eq!(md("<blockquote><aside><summary>T</summary><ul><li>a</li></ul></aside></blockquote>"), "> > [!note] T\n> > - a");
+    // the page cannot start syntax of its own through the title or the content
+    assert_eq!(md("<aside title=\"warning\"><summary># not a heading</summary><p>- not a list</p></aside>"), "> [!warning] # not a heading\n> \\- not a list");
 }

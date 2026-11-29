@@ -86,6 +86,7 @@ api.runtime.onMessage.addListener((message, sender, reply) => {
   if (message.type === "state") work = state();
   else if (message.type === "hello") work = hello();
   else if (settings && message.type === "set_mode") work = setMode(message.mode);
+  else if (message.type === "set_content") work = setContent(message.content);
   else if (settings && message.type === "set_target") work = setTarget(message.vault, message.folder);
   else if (popup && message.type === "clip") {
     const entry = ENTRIES.find((e) => e.id === message.entry);
@@ -174,6 +175,8 @@ async function kvSet(key, value) {
 const CACHE = "cache";
 /** The image mode, the one setting that exists only in the browser (CLIP-065): "readable" or "all". */
 const MODE = "mode";
+/** What a page save takes, the second setting that exists only in the browser (CLIP-078): "article" (the default) or "page". */
+const CONTENT = "content";
 
 /** CLIP-059, CLIP-060: every reply of the host that carries the revision replaces the cache. Only a `hello` brings
  *  the list of known vaults and takes back a request that was waiting (CLIP-064). */
@@ -202,7 +205,14 @@ async function state() {
   const cache = (await kvGet(CACHE)) || null;
   const mode = (await kvGet(MODE)) === "all" ? "all" : "readable";
   const permitted = await api.permissions.contains({ origins: ["<all_urls>"] });
-  return { cache, mode, permitted, effective: mode === "all" && permitted ? "all" : "readable" };
+  const content = (await kvGet(CONTENT)) === "page" ? "page" : "article";
+  return { cache, mode, permitted, effective: mode === "all" && permitted ? "all" : "readable", content };
+}
+
+/** CLIP-078: what a page save takes: the article or the whole page. Kept in the browser, never sent to Shale. */
+async function setContent(content) {
+  await kvSet(CONTENT, content === "page" ? "page" : "article");
+  return { ok: true, state: await state() };
 }
 
 /** Ask the host who is there (CLIP-060): a `hello` is answered and never stored by it. */
@@ -265,20 +275,22 @@ function errorText(error) {
 async function clipTab(tabId, scope, action) {
   let page;
   try {
-    // the page is read only now, after the click, by a script injected for this one save (CLIP-017)
-    await api.scripting.executeScript({ target: { tabId }, files: ["capture.js"] });
+    // the page is read only now, after the click, by a script injected for this one save (CLIP-017); the article of a
+    // page is found by the vendored Readability (CLIP-079), which is injected with it only when it is wanted
+    const content = scope === "page" && (await state()).content === "article" ? "article" : "page";
+    await api.scripting.executeScript({ target: { tabId }, files: content === "article" ? ["vendor/Readability.js", "capture.js"] : ["capture.js"] });
     // The injected function answers `{page}` or `{failure}` itself: Chromium gives an injected function that throws no
     // reason (the result is just empty), and Firefox gives `{frameId, error}` and no `result` (#856, CLIP-023).
     const [injected] = await api.scripting.executeScript({
       target: { tabId },
-      func: async (s) => {
+      func: async (s, c) => {
         try {
-          return { page: await globalThis.shaleCapture(s) };
+          return { page: await globalThis.shaleCapture(s, c) };
         } catch (e) {
           return { failure: String((e && e.message) || e) };
         }
       },
-      args: [scope],
+      args: [scope, content],
     });
     if (injected && injected.error !== undefined) return failed("The page could not be read: " + errorText(injected.error) + ".");
     const got = injected && injected.result;
@@ -318,7 +330,11 @@ async function clipTab(tabId, scope, action) {
     const why = reply.error ? reply.error : "no reason given";
     return failed("Shale did not take the clip: " + why + ".");
   }
-  return ok(scope === "selection" ? "Selection saved." : "Page saved.");
+  if (scope === "selection") return ok("Selection saved.");
+  // CLIP-078: what was taken is said, and a page without an article is told
+  if (page.mode === "article") return ok("Article saved.");
+  if (page.mode === "fallback") return ok("Page saved. No article was found on it, so the whole page was taken.");
+  return ok("Page saved.");
 }
 
 // ---------------------------------------------------------------------------------------- images
