@@ -1188,7 +1188,7 @@ key or a passphrase, never looks a key up on the network by itself, and tells yo
   copy of your GnuPG home (your public certificates and trust list, an agent that never asks, no network), so
   opening a mail never asks you to trust an authority, never imports what the mail brings and never fetches a
   revocation list; only certificates whose chain leads to a root you trust are offered for encrypting. A body text that says
-  "Good signature from…" is just text and shows no strip.
+  "Good signature from…" is just text and shows no strip. `gpg`, `gpgsm` and `gpgconf` run in a sandbox: only your GnuPG home, its socket folder and a private temporary folder are writable, there is no network, and your agent (with its passphrase dialog) is started outside it.
 - **Encrypted mail** needs one decision first. In **Accounts…, Encryption** a red banner says
   **"ENCRYPTED MAILS WILL ALWAYS BE STORED DECRYPTED LOCALLY"**: a decrypted mail is kept next to the encrypted
   original (`<number>.decrypted.eml`) and its text goes into the search index, unencrypted, in the mail folder

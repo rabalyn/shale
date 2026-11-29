@@ -10,6 +10,7 @@
 //! Nothing is ever looked up on the network (`--no-auto-key-retrieve --no-auto-key-locate`).
 
 use crate::config::CryptoStandard;
+use crate::sandbox::policies::{self, GnupgDirs};
 use serde::{Deserialize, Serialize};
 use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
@@ -34,13 +35,16 @@ pub struct Gnupg {
     pub gpgsm: String,
     /// `gpgconf`, which reads and changes the agent's cache times (MAIL-235, MAIL-236).
     pub gpgconf: String,
+    /// `home` is a throw-away home that Shale made for reading a message ([`OfflineHome`]): its runs get the policy of
+    /// [`crate::sandbox::policies::gnupg_verify`], the others that of `gnupg_own` (SEC-060).
+    pub offline: bool,
 }
 
 impl Gnupg {
     /// The machine's `gpg` and `gpgsm` against the person's own GnuPG home. Only the app itself
     /// (through `Default`) and the test kit's `TestHome` (with a home of its own) call it.
     pub fn system() -> Self {
-        Gnupg { home: None, gpg: "gpg".into(), gpgsm: "gpgsm".into(), gpgconf: "gpgconf".into() }
+        Gnupg { home: None, offline: false, gpg: "gpg".into(), gpgsm: "gpgsm".into(), gpgconf: "gpgconf".into() }
     }
 }
 
@@ -50,7 +54,7 @@ impl Default for Gnupg {
     fn default() -> Self {
         #[cfg(test)]
         {
-            Gnupg { home: None, gpg: "/nonexistent/gpg".into(), gpgsm: "/nonexistent/gpgsm".into(), gpgconf: "/nonexistent/gpgconf".into() }
+            Gnupg { home: None, offline: false, gpg: "/nonexistent/gpg".into(), gpgsm: "/nonexistent/gpgsm".into(), gpgconf: "/nonexistent/gpgconf".into() }
         }
         #[cfg(not(test))]
         {
@@ -198,6 +202,17 @@ pub fn is_lookup_address(s: &str) -> bool {
     !s.is_empty() && s.len() <= 254 && !s.starts_with('-') && s.contains('@') && !s.chars().any(|c| c.is_control() || c.is_whitespace() || matches!(c, '<' | '>' | '"' | '\\' | '!' | '*'))
 }
 
+/// One start of a GnuPG program: which, what to say when it is not there, the fixed options before the arguments, the
+/// files it is given, the private folder of the run, and for which standard its agent (and `dirmngr`) are started first.
+struct Call<'a> {
+    program: &'a str,
+    missing: GpgError,
+    fixed: &'a [&'a str],
+    files: &'a [PathBuf],
+    temp: &'a Path,
+    daemons: Option<CryptoStandard>,
+}
+
 impl Gnupg {
     pub fn program(&self, s: CryptoStandard) -> &str {
         match s {
@@ -209,6 +224,11 @@ impl Gnupg {
     /// Run the program with `args` (after the fixed options), `input` on stdin. Ends when it exits, after `limit`
     /// (the child is killed) or when `cancel` is set (the child is killed).
     pub fn run(&self, s: CryptoStandard, args: &[&str], input: &[u8], limit: Duration, cancel: &AtomicBool) -> Result<Run, GpgError> {
+        self.run_reading(s, args, &[], input, limit, cancel)
+    }
+
+    /// [`run`](Self::run) for a call that is given the files `files` (a signature that Shale wrote): the program may read them.
+    pub fn run_reading(&self, s: CryptoStandard, args: &[&str], files: &[PathBuf], input: &[u8], limit: Duration, cancel: &AtomicBool) -> Result<Run, GpgError> {
         // `gpg` writes the status lines to a file of its own: on stderr they would share the channel with text that
         // GnuPG copies out of the message (a file name, a user id), which could pose as a status line. `gpgsm` has no
         // such option and keeps `--status-fd 2`; it escapes what it prints.
@@ -220,7 +240,8 @@ impl Gnupg {
             CryptoStandard::OpenPgp => fixed.extend(["--status-file", status_arg.as_str(), "--no-auto-key-retrieve", "--no-auto-key-locate", "--no-greeting"]),
             CryptoStandard::Smime => fixed.extend(["--status-fd", "2"]),
         }
-        let mut run = self.exec((self.program(s), GpgError::Missing(s), &fixed), args, input, limit, cancel)?;
+        let call = Call { program: self.program(s), missing: GpgError::Missing(s), fixed: &fixed, files, temp: &dir.path, daemons: Some(s) };
+        let mut run = self.exec(&call, args, input, limit, cancel)?;
         if s == CryptoStandard::OpenPgp {
             let mut bytes = std::fs::read(&status).unwrap_or_default();
             bytes.truncate(MAX_STDERR);
@@ -233,19 +254,72 @@ impl Gnupg {
 
     /// Run `gpgconf` (no fixed options) with `args`; `Missing` is reported as an `Io` error that names it.
     pub fn run_gpgconf(&self, args: &[&str], input: &[u8], limit: Duration, cancel: &AtomicBool) -> Result<Run, GpgError> {
-        self.exec((&self.gpgconf, GpgError::Io("gpgconf was not found on this computer".into()), &[]), args, input, limit, cancel)
+        let dir = TempDir::new()?;
+        let call = Call { program: &self.gpgconf, missing: GpgError::Io("gpgconf was not found on this computer".into()), fixed: &[], files: &[], temp: &dir.path, daemons: None };
+        self.exec(&call, args, input, limit, cancel)
     }
 
-    /// `(program, the error for "not installed", the fixed options before `args`)`.
-    fn exec(&self, (program, missing, fixed): (&str, GpgError, &[&str]), args: &[&str], input: &[u8], limit: Duration, cancel: &AtomicBool) -> Result<Run, GpgError> {
-        let mut cmd = crate::program::unconfined(program, crate::program::Why::NotYetConfined);
-        cmd.args(fixed);
-        cmd.args(args);
+    /// Where this home keeps its things, as `gpgconf --list-dirs` says (asked in a sandbox that writes nothing). Where
+    /// `gpgconf` cannot say (it is not there, a stand-in of a test), the home itself stands for the folder of the
+    /// sockets and no install folder is named.
+    fn dirs(&self) -> GnupgDirs {
+        let mut cmd = crate::program::confined(&self.gpgconf, &policies::gnupg_query(Path::new(&self.gpgconf)));
         if let Some(h) = &self.home {
             cmd.env("GNUPGHOME", home_text(h));
         }
+        cmd.arg("--list-dirs").stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::null());
+        let text = crate::program::spawn(&mut cmd).ok().and_then(|c| c.wait_with_output().ok()).map(|o| String::from_utf8_lossy(&o.stdout).into_owned()).unwrap_or_default();
+        let named = |key: &str| text.lines().find_map(|l| l.strip_prefix(key).and_then(|r| r.strip_prefix(':'))).map(crate::mail::agent_cache::percent_decode).filter(|p| !p.is_empty()).map(PathBuf::from);
+        let home = self.home.clone().or_else(|| named("homedir")).or_else(|| std::env::var_os("GNUPGHOME").map(PathBuf::from)).unwrap_or_default();
+        let socket = named("socketdir").unwrap_or_else(|| home.clone());
+        let install = ["bindir", "libexecdir", "libdir", "datadir"].iter().filter_map(|k| named(k)).collect();
+        GnupgDirs { home, socket, install }
+    }
+
+    /// Start the agent of the person's home (and `dirmngr` for S/MIME, `keyboxd` for a home that uses it) as the
+    /// person would, before a confined run: the agent starts the pinentry window and keeps running after the call, so
+    /// it must not be started inside the sandbox of the one `gpg` that happens to need it first (SEC-060). Best
+    /// effort: a run that finds no agent still starts one, confined.
+    fn launch_daemons(&self, s: CryptoStandard, dirs: &GnupgDirs) {
+        if dirs.home.as_os_str().is_empty() {
+            return; // gpgconf did not say, so no home is known to start them for
+        }
+        let mut names = vec!["gpg-agent"];
+        if s == CryptoStandard::Smime {
+            names.push("dirmngr");
+        }
+        if uses_keyboxd(&dirs.home) {
+            names.push("keyboxd");
+        }
+        for name in names {
+            let mut cmd = crate::program::unconfined(&self.gpgconf, crate::program::Why::UsersOwnTool);
+            cmd.env("GNUPGHOME", home_text(&dirs.home)).args(["--launch", name]).stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null());
+            if let Ok(mut child) = crate::program::spawn(&mut cmd) {
+                let _ = child.wait();
+            }
+        }
+    }
+
+    /// `(program, the error for "not installed", the fixed options before `args`)`.
+    fn exec(&self, call: &Call, args: &[&str], input: &[u8], limit: Duration, cancel: &AtomicBool) -> Result<Run, GpgError> {
+        let Call { program, missing, fixed, files, temp, daemons } = call;
+        let mut dirs = self.dirs();
+        if let (Some(s), false) = (daemons, self.offline) {
+            self.launch_daemons(*s, &dirs);
+            if dirs.socket == dirs.home {
+                dirs = self.dirs(); // the socket folder of the home did not exist before the agent made it
+            }
+        }
+        let policy = if self.offline { policies::gnupg_verify(Path::new(program), &dirs, files, temp) } else { policies::gnupg_own(Path::new(program), &dirs, files, temp) };
+        let mut cmd = crate::program::confined(program, &policy);
+        cmd.args(*fixed);
+        cmd.args(args);
+        cmd.env("TMPDIR", temp);
+        if !dirs.home.as_os_str().is_empty() {
+            cmd.env("GNUPGHOME", home_text(&dirs.home));
+        }
         cmd.stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::piped());
-        let mut child = crate::program::spawn(&mut cmd).map_err(|e| if e.kind() == std::io::ErrorKind::NotFound { missing } else { GpgError::Io(e.to_string()) })?;
+        let mut child = crate::program::spawn(&mut cmd).map_err(|e| if e.kind() == std::io::ErrorKind::NotFound { missing.clone() } else { GpgError::Io(e.to_string()) })?;
         let stdin = child.stdin.take();
         let mut stdout = child.stdout.take().ok_or_else(|| GpgError::Io("no stdout".into()))?;
         let mut stderr = child.stderr.take().ok_or_else(|| GpgError::Io("no stderr".into()))?;
@@ -303,7 +377,7 @@ impl Gnupg {
 
     /// Is the program there? Its version line, or why not.
     pub fn version(&self, s: CryptoStandard) -> Result<String, GpgError> {
-        let mut cmd = crate::program::unconfined(self.program(s), crate::program::Why::NotYetConfined);
+        let mut cmd = crate::program::confined(self.program(s), &policies::gnupg_query(Path::new(self.program(s))));
         if let Some(h) = &self.home {
             cmd.env("GNUPGHOME", home_text(h));
         }
@@ -635,9 +709,9 @@ impl Gnupg {
         let sig = dir.write("signature", signature)?;
         let sig = sig.to_string_lossy().into_owned();
         if s == CryptoStandard::Smime {
-            return self.offline_home(cancel)?.verify(&["--verify", &sig, "-"], signed, cancel).map(|(_, sigs)| sigs);
+            return self.offline_home(cancel)?.verify(&["--verify", &sig, "-"], &[PathBuf::from(&sig)], signed, cancel).map(|(_, sigs)| sigs);
         }
-        let run = self.run(s, &["--verify", &sig, "-"], signed, SHORT, cancel)?;
+        let run = self.run_reading(s, &["--verify", &sig, "-"], &[PathBuf::from(&sig)], signed, SHORT, cancel)?;
         Ok(signatures(&run.status))
     }
 
@@ -658,7 +732,7 @@ impl Gnupg {
     /// None: not a readable signed message.
     pub fn extract_signed(&self, s: CryptoStandard, data: &[u8], cancel: &AtomicBool) -> Result<Option<SignedContent>, GpgError> {
         let (run, sigs) = if s == CryptoStandard::Smime {
-            self.offline_home(cancel)?.verify(&["--verify", "--output", "-"], data, cancel)?
+            self.offline_home(cancel)?.verify(&["--verify", "--output", "-"], &[], data, cancel)?
         } else {
             let run = self.run(s, &["--verify", "--output", "-"], data, SHORT, cancel)?;
             let sigs = signatures(&run.status);
@@ -686,6 +760,8 @@ pub struct OfflineHome {
     /// `GNUPGHOME` is the folder of `dir`.
     pub g: Gnupg,
     _dir: TempDir,
+    /// the folder of the sockets of the agent of this home when it is not the home itself (`d.<hash>` in the runtime folder)
+    socket: PathBuf,
 }
 
 impl Gnupg {
@@ -727,8 +803,9 @@ impl Gnupg {
         let no_pinentry = home_text(&dir.path.join("no-pinentry")).to_string_lossy().into_owned();
         crate::fsutil::write_atomic_private(&dir.path.join("gpg-agent.conf"), format!("no-allow-mark-trusted\npinentry-program {no_pinentry}\n").as_bytes()).map_err(io)?;
         crate::fsutil::write_atomic_private(&dir.path.join("dirmngr.conf"), b"disable-http\ndisable-ldap\n").map_err(io)?;
-        let g = Gnupg { home: Some(dir.path.clone()), ..self.clone() };
-        let home = OfflineHome { g, _dir: dir };
+        let g = Gnupg { home: Some(dir.path.clone()), offline: true, ..self.clone() };
+        let socket = g.dirs().socket;
+        let home = OfflineHome { g, _dir: dir, socket };
         if keyboxd {
             // best effort: without the export the home only knows the certificates of the message
             if let Ok(export) = self.run(CryptoStandard::Smime, &["--export", "--armor"], b"", SHORT, cancel) {
@@ -750,13 +827,13 @@ impl OfflineHome {
     /// `gpgsm` with `args` here. The revocation lists that are cached are used; when the chain cannot be judged for
     /// want of one (nothing may be fetched), it is run again without revocation checks, which is what reading a mail
     /// does for a certificate whose list was never loaded. The signatures come with the addresses of their certificates.
-    fn verify(&self, args: &[&str], input: &[u8], cancel: &AtomicBool) -> Result<(Run, Vec<SigStatus>), GpgError> {
-        let mut run = self.g.run(CryptoStandard::Smime, args, input, SHORT, cancel)?;
+    fn verify(&self, args: &[&str], files: &[PathBuf], input: &[u8], cancel: &AtomicBool) -> Result<(Run, Vec<SigStatus>), GpgError> {
+        let mut run = self.g.run_reading(CryptoStandard::Smime, args, files, input, SHORT, cancel)?;
         let mut unchecked = false;
         if run.status.iter().any(|st| st.keyword.starts_with("TRUST_") && st.fields().first().and_then(|c| c.parse::<u32>().ok()).is_some_and(|c| matches!(c & 0xFFFF, 60 | 95))) {
             let mut again = vec!["--disable-dirmngr"];
             again.extend(args);
-            run = self.g.run(CryptoStandard::Smime, &again, input, SHORT, cancel)?;
+            run = self.g.run_reading(CryptoStandard::Smime, &again, files, input, SHORT, cancel)?;
             unchecked = true;
         }
         let mut sigs = signatures(&run.status);
@@ -777,7 +854,10 @@ impl Drop for OfflineHome {
         // stop the agent (and dirmngr) that were started for this home; the folder goes with `_dir`
         let never = AtomicBool::new(false);
         let _ = self.g.run_gpgconf(&["--kill", "all"], b"", Duration::from_secs(10), &never);
-        let _ = self.g.run_gpgconf(&["--remove-socketdir"], b"", Duration::from_secs(10), &never);
+        // the folder of the sockets is outside the home and outside what a run may remove: Shale removes it itself
+        if self.socket.file_name().is_some_and(|n| n.to_string_lossy().starts_with("d.")) {
+            let _ = std::fs::remove_dir_all(&self.socket);
+        }
     }
 }
 
@@ -1442,7 +1522,7 @@ mod tests {
     // spec: MAIL-170, BUILD-018
     #[test]
     fn a_missing_program_is_reported_in_words() {
-        let g = Gnupg { gpg: "/nonexistent/gpg-for-shale-tests".into(), gpgsm: "/nonexistent/gpgsm-for-shale-tests".into(), gpgconf: "/nonexistent/gpgconf-for-shale-tests".into(), home: None };
+        let g = Gnupg { gpg: "/nonexistent/gpg-for-shale-tests".into(), gpgsm: "/nonexistent/gpgsm-for-shale-tests".into(), gpgconf: "/nonexistent/gpgconf-for-shale-tests".into(), home: None, offline: false };
         let e = g.list_keys(CryptoStandard::OpenPgp, false, None, &no_cancel()).unwrap_err();
         assert_eq!(e, GpgError::Missing(CryptoStandard::OpenPgp));
         assert!(e.to_string().contains("not installed"), "{e}");
@@ -1479,7 +1559,7 @@ mod tests {
         let script = dir.path.join("fake-gpg");
         crate::test_exec::write_script(&script, "#!/bin/sh\necho \"home:${GNUPGHOME:-UNSET}\"\n");
         let program = script.to_string_lossy().into_owned();
-        let g = Gnupg { gpg: program.clone(), gpgsm: program, gpgconf: "gpgconf".into(), home: Some(dir.path.clone()) };
+        let g = Gnupg { gpg: program.clone(), gpgsm: program, gpgconf: "gpgconf".into(), home: Some(dir.path.clone()), offline: false };
         for s in [CryptoStandard::OpenPgp, CryptoStandard::Smime] {
             assert_eq!(g.version(s).unwrap(), format!("home:{}", dir.path.display()));
         }
@@ -2085,3 +2165,7 @@ mod tests {
         assert_eq!(display_safe("a\u{202E}b\nc\u{7}d"), "ab c d");
     }
 }
+
+#[cfg(all(test, target_os = "linux"))]
+#[path = "gpg_confine_tests.rs"]
+mod confine_tests;

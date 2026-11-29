@@ -116,6 +116,8 @@ lists that GnuPG already has are used; when it has none, the signature strip say
 somebody, import the certificate yourself with `gpgsm --import`; a certificate counts for
 encrypting only when its chain leads to an authority you trust.
 
+**GnuPG runs in a sandbox** (Linux: Landlock, macOS: `sandbox-exec`; Settings, Help says whether your system can). `gpg`, `gpgsm` and `gpgconf` may read only the system and their own program folders and write only in your GnuPG home (the one folder with your keys), its socket folder and a private temporary folder, and they have no network connection of their own. Reading a mail does not touch your home at all: it uses the throw-away copy above. The passphrase dialog is not affected: Shale starts your `gpg-agent` (and `dirmngr`, `keyboxd`) as you would, outside the sandbox, and the sandboxed `gpg` only talks to it. Where the system cannot confine a program, GnuPG runs as before and Shale says so once.
+
 **Answering an encrypted mail.** Reply, Reply all and Forward of a mail that was decrypted start
 with Encrypt on. If you send such an answer unencrypted, Shale asks first, because it quotes what
 was kept secret.

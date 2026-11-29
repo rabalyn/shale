@@ -311,3 +311,65 @@ mod real {
         assert!(!make(&elsewhere.join("b.webm")).status.success() && !elsewhere.join("b.webm").exists());
     }
 }
+
+fn gnupg_dirs(dir: &test_dir::TestDir) -> GnupgDirs {
+    GnupgDirs { home: dir.join("home"), socket: dir.join("run/gnupg/d.abc"), install: vec![dir.join("lib/gnupg"), dir.join("share/gnupg")] }
+}
+
+fn keeps(p: &Policy, name: &str) -> bool {
+    matches!(&p.env, Env::Clean(names) if names.iter().any(|n| n == name))
+}
+
+// spec: SEC-060, SEC-043
+#[test]
+fn sec_060_reading_a_message_in_a_throw_away_home_touches_that_home_its_socket_folder_and_the_private_folder_only() {
+    let dir = test_dir::TestDir::new("policy-gpg-verify");
+    let dirs = gnupg_dirs(&dir);
+    let (sig, temp) = (dir.join("tmp/signature"), dir.join("tmp"));
+    let p = gnupg_verify(Path::new("/usr/bin/gpgsm"), &dirs, std::slice::from_ref(&sig), &temp);
+    assert_eq!(writes(&p), [Path::new("/dev/null"), temp.as_path(), dirs.home.as_path(), dirs.socket.as_path()]);
+    for read in [&sig, &dirs.home, &dirs.socket, &dirs.install[0], &dirs.install[1]] {
+        assert!(p.read.contains(read), "{read:?} in {:?}", p.read);
+    }
+    assert!(reads(&p, "/usr") && reads(&p, "/etc"), "the system and the install folder of the program");
+    assert!(!p.network && p.ports.is_empty(), "no key server, no dirmngr fetch (SEC-043)");
+    assert!(!p.read.iter().any(|r| r == Path::new("/home") || r == Path::new("/") || r == Path::new("/run")), "{:?}", p.read);
+    // no display, no terminal: nothing in a throw-away home asks for a passphrase
+    for name in ["PATH", "LANG", "LC_ALL", "TZ"] {
+        assert!(keeps(&p, name), "{name}");
+    }
+    for name in ["DISPLAY", "WAYLAND_DISPLAY", "GPG_TTY", "HOME", "GNUPGHOME", "SSH_AUTH_SOCK"] {
+        assert!(!keeps(&p, name), "{name} is not passed on to the run, the caller sets GNUPGHOME");
+    }
+}
+
+// spec: SEC-060, SEC-053
+#[test]
+fn sec_060_a_run_on_the_persons_own_keys_touches_their_home_the_socket_folder_of_the_agent_and_its_private_folder_only() {
+    let dir = test_dir::TestDir::new("policy-gpg-own");
+    let dirs = gnupg_dirs(&dir);
+    let temp = dir.join("tmp");
+    let p = gnupg_own(Path::new("/usr/bin/gpg"), &dirs, &[], &temp);
+    assert_eq!(writes(&p), [Path::new("/dev/null"), temp.as_path(), dirs.home.as_path(), dirs.socket.as_path()], "the home (trust database, random seed, locks), the sockets of the agent, keyboxd and dirmngr, the run's folder");
+    assert!(p.read.contains(&dirs.home) && p.read.contains(&dirs.socket) && reads(&p, "/usr"));
+    assert!(!p.network && p.ports.is_empty(), "no network: dirmngr is a process of its own");
+    // the pinentry lives in the agent, which tells it the session that `gpg` names: so the session reaches `gpg`
+    for name in ["PATH", "LANG", "DISPLAY", "WAYLAND_DISPLAY", "XAUTHORITY", "GPG_TTY", "XDG_RUNTIME_DIR"] {
+        assert!(keeps(&p, name), "{name}");
+    }
+    for name in ["HOME", "SSH_AUTH_SOCK", "AWS_SECRET_ACCESS_KEY", "SHALE_TOKEN"] {
+        assert!(!keeps(&p, name), "{name} stays with Shale");
+    }
+    // a different home is a different policy: nothing of the first one is left in it
+    let other = GnupgDirs { home: dir.join("other"), ..dirs.clone() };
+    assert!(!gnupg_own(Path::new("/usr/bin/gpg"), &other, &[], &temp).write.contains(&dirs.home));
+}
+
+// spec: SEC-060
+#[test]
+fn sec_060_asking_gnupg_what_it_is_or_where_its_folders_are_writes_only_where_gnupg_makes_socket_folders() {
+    let p = gnupg_query(Path::new("/usr/bin/gpgconf"));
+    assert!(writes(&p).iter().all(|w| *w == Path::new("/dev/null") || w.ends_with("gnupg")), "only the folders that GnuPG keeps its sockets in: {:?}", writes(&p));
+    assert!(!p.network && p.budget.cpu_secs.is_some());
+    assert!(keeps(&p, "HOME") && keeps(&p, "GNUPGHOME"), "the default home is named by them");
+}
