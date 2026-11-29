@@ -187,7 +187,7 @@ security-framework-sys = "2.17"
 
 # PDF rendering (hayro) needs crates that are not in the offline build cache;
 # their sources are kept in vendor/ (licences: MIT / Apache-2.0 / BSD-3-Clause). Most are the crates.io
-# sources unmodified; the few changes are listed in vendor/CHECKSUMS, which scripts/check-vendor.sh
+# sources unmodified; the few changes (also vendor/PATCHES.md) are listed in vendor/CHECKSUMS, which scripts/check-vendor.sh
 # checks file by file (FORGE-028).
 [patch.crates-io]
 brotli = { path = "vendor/brotli-8.0.4" }
