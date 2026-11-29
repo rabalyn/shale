@@ -28,6 +28,9 @@ export const firefoxThere = () => {
   }
 };
 
+// no WebDriver call may wait for ever: a call that does not answer fails the test (#872) instead of hanging the run
+const CALL_TIMEOUT_MS = 60000;
+
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 
 /** A WebDriver (classic) session: the few commands the tests need. */
@@ -37,7 +40,7 @@ class Driver {
     this.session = session;
   }
   async call(method, path, body) {
-    const response = await fetch(`${this.base}${path}`, { method, headers: { "content-type": "application/json" }, body: body === undefined ? undefined : JSON.stringify(body) });
+    const response = await fetch(`${this.base}${path}`, { method, headers: { "content-type": "application/json" }, body: body === undefined ? undefined : JSON.stringify(body), signal: AbortSignal.timeout(CALL_TIMEOUT_MS) });
     const json = await response.json();
     if (!response.ok) throw new Error(`${method} ${path}: ${json.value && json.value.error}: ${json.value && json.value.message}`);
     return json.value;
@@ -238,6 +241,15 @@ export async function launchFirefox({ pageOrigin, content = "page", host = true 
       const id = await tabId(page.handle);
       const popup = await openTab(`${extBase}/popup.html?tab=${id}`);
       await select(popup);
+      // the new tab shows about:blank until the popup's page is loaded: wait for its own document (its result line), or
+      // a script that runs too early finds no element (#872)
+      await driver.run(async () => {
+        for (let i = 0; i < 200; i++) {
+          if (location.protocol === "moz-extension:" && document.readyState === "complete" && document.getElementById("result")) return;
+          await new Promise((r) => setTimeout(r, 50));
+        }
+        throw new Error(`the popup did not load: ${location.href}`);
+      });
       await driver.run(async (name) => {
         const button = () => document.querySelector(`#${name}:not([disabled])`);
         // the popup attaches its handlers a moment after it is shown, and nothing says when: press until it answers (a
