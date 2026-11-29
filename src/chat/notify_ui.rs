@@ -18,10 +18,10 @@ pub fn action(mode: NotifyMode) -> &'static str {
     }
 }
 
-/// The key of a mode's entry in the rects of the UI tests: `notify:<where>:<mode>`.
+/// The key of a mode's entry in the rects of the UI tests: `notify-<mode>:<where>`.
 fn key(place: &str, mode: NotifyMode) -> String {
     format!(
-        "notify:{place}:{}",
+        "notify-{}:{place}",
         match mode {
             NotifyMode::All => "all",
             NotifyMode::Mentions => "mentions",
@@ -47,7 +47,7 @@ pub fn items(ui: &mut Ui, current: NotifyMode, saving: Option<NotifyMode>, place
     }
     if saving.is_some() {
         let r = ui.label(muted("Saving…"));
-        rects.push((format!("notify:{place}:saving"), r.rect));
+        rects.push((format!("notify-saving:{place}"), r.rect));
     }
     picked
 }

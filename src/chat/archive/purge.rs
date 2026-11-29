@@ -191,7 +191,7 @@ mod tests {
         let events = demo_events("Back from lunch", "Merged");
         let (mut v, _d) = vault("chat-purge-block");
         let mut entry = consenting();
-        entry.auto_archive.push(super::super::AutoRoom { room: DEV.into(), since: 0 });
+        entry.auto_archive.push(super::super::AutoRoom { room: DEV.into(), since: 0, attachments: None });
         let room = Room { entry: &entry, room_id: DEV, room_name: "Development", folder: Path::new("Chat"), since: 0 };
         let note = sync_room(&mut v, &room, &events).unwrap()[0].path.clone();
         let body = block_of(&v, &note, &events[0].event_id).unwrap();

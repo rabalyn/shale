@@ -11,16 +11,30 @@ impl ShaleApp {
     pub fn chat_view(&mut self, ui: &mut Ui, chat: Option<ChatRef>) {
         let entries = self.cfg.chat_accounts.clone();
         let font = self.fonts.area(crate::fonts::Area::Social);
-        for a in crate::fonts::with_area(ui, &font, |ui| view::show(ui, &mut self.chat, &entries, &TabCtx { chat })) {
-            match a {
-                Ask::Accounts => self.open_settings(super::SettingsTab::Chat),
-                Ask::Open { chat, new_tab } => self.open_chat(chat, new_tab),
-                Ask::Archive(req) => self.archive_request(req),
-                Ask::Auto { chat, on } => self.archive_auto(&chat, on),
-                Ask::Consent { account, typed, then } => self.archive_consent(&account, &typed, then),
-                Ask::OpenNote(rel) => self.actions.push(super::Action::Open { rel, new_tab: false }),
-                Ask::GotoNote { path, line } => self.actions.push(super::Action::GotoHeading { rel: path, line }),
+        let tab = TabCtx { chat, account_attachments: self.cfg.chat_archive_attachments };
+        for a in crate::fonts::with_area(ui, &font, |ui| view::show(ui, &mut self.chat, &entries, &tab)) {
+            self.chat_ask(a);
+        }
+    }
+
+    /// Do what the chat view or the sidebar's chat pane asked for.
+    pub fn chat_ask(&mut self, a: Ask) {
+        match a {
+            Ask::Accounts => self.open_settings(super::SettingsTab::Chat),
+            Ask::Open { chat, new_tab } => self.open_chat(chat, new_tab),
+            Ask::Archive(req) => self.archive_request(req),
+            Ask::Auto { chat, on } => self.archive_auto(&chat, on),
+            Ask::Attachments { chat, value } => self.archive_attachments(&chat, value),
+            Ask::Notify { chat, mode } => self.chat.set_notify_mode(&chat.account, &chat.room, mode),
+            Ask::Search(chat) => {
+                self.open_chat_room(chat, false);
+                self.chat.archive.search_open = true;
+                self.chat.archive.search_focus = true;
             }
+            Ask::OpenFolder(rel) => self.actions.push(super::Action::RevealInFileBrowser(rel)),
+            Ask::Consent { account, typed, then } => self.archive_consent(&account, &typed, then),
+            Ask::OpenNote(rel) => self.actions.push(super::Action::Open { rel, new_tab: false }),
+            Ask::GotoNote { path, line } => self.actions.push(super::Action::GotoHeading { rel: path, line }),
         }
     }
 

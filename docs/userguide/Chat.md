@@ -76,7 +76,7 @@ told so; set them up in another Matrix client. A QR code is not offered, the pic
   rooms, direct messages, other rooms, with unread counts; a tooltip says which are encrypted; the list scrolls
   and its width can be dragged), the **chosen room** is on the right. A click on a room shows it in the same
   tab; Shift or middle click opens it in a tab of its own. Without a room the right side says "Choose a room."
-  Tabs come back after a restart with their room.
+  A pinned Chat tab stays pinned and shows the other room itself; notes you open from it still open in a new tab. Tabs come back after a restart with their room.
 - **Notification settings are respected.** Shale reads each room's setting from your account (the "Notifications"
   of a room in Element: all messages, mentions and keywords only, or muted) and keeps it up to date, also when
   you change it in Element or on another device. A room with *all messages* shows how many messages are unread; with *mentions and keywords only*
@@ -191,7 +191,15 @@ already written stay. Nothing is written before the consent.
   (250 MB by default), or one whose size the message does not give, is left alone; save it by hand from its
   message, whatever its size. The room's header and Settings → Matrix say how many files are still being
   saved and which ones could not be, with **Retry**. A file is saved once: restarting Shale or the sync
-  never fetches it again. Switch the setting off and nothing is fetched.
+  never fetches it again. Switch the setting off and nothing is fetched, unless a room says otherwise (below).
+- **Right-click a room** in the room list (the Chat tab or the sidebar's Chat pane) for its archive menu:
+  **Archive this room automatically** (ticked while on; switching it on asks for the consent, as the ⋯ menu does),
+  **Save attachments** (**On**, **Off** or **As the account**, which says what the account's setting is now),
+  **Search this room's history**, **Open the room's archive folder** (only when the room has one; your file manager
+  shows it) and **Archive settings…** (Settings → Matrix). A room's own choice for attachments overrules the
+  account's setting for that room only, so a room can save its files while the account does not, or the other way
+  round. It is kept with the room's automatic archive, so the choices are dimmed until the room is archived, and
+  **Stop** brings the room back to **As the account**.
 
 ![[chat-archive-settings.png]]
 - The folder (`Chat` by default) is set in Settings → Matrix. Chat notes are private for

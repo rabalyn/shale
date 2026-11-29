@@ -103,10 +103,27 @@ pub struct ArchiveState {
     pub copy: Option<String>,
     /// the files of the automatic archive that wait, are fetched or failed (CHAT-420…CHAT-422)
     pub files: super::files::Files,
-    /// the settings of the files (on, megabytes) the archive looked at last: a change looks at every room again
-    pub files_cfg: Option<(bool, u32)>,
+    /// the settings of the files (on, megabytes, and whether each room saves them, CHAT-461) the archive looked at last:
+    /// a change looks at every room again
+    pub files_cfg: Option<(bool, u32, Vec<bool>)>,
+    /// the room whose list menu is open and whose archive folder the window is to look for (CHAT-461)
+    pub want_dir: Option<ChatRef>,
+    /// the archive folder of a room (None: it has none) and when it was looked for: the menu asks again after a few seconds
+    pub room_dirs: HashMap<ChatRef, (Option<PathBuf>, Instant)>,
     /// what the archive asks of the sources to follow the server, and what they answered (CHAT-438)
     pub follow: super::follow::Follow,
+}
+
+impl ArchiveState {
+    /// The archive folder of a room, for its list menu (CHAT-461): what the window found a moment ago (None: no folder,
+    /// or not found yet); a look is asked for when there is none, or it is a few seconds old.
+    pub fn room_dir(&mut self, chat: &ChatRef) -> Option<PathBuf> {
+        let known = self.room_dirs.get(chat);
+        if known.is_none_or(|(_, at)| at.elapsed() > Duration::from_secs(3)) {
+            self.want_dir = Some(chat.clone());
+        }
+        known.and_then(|(dir, _)| dir.clone())
+    }
 }
 
 /// What a request needs to be written.

@@ -514,7 +514,8 @@ section of Settings → Keybindings that holds them.
   show a small pin and keep their order. Drag reorders pinned tabs among themselves and the
   others among themselves, never across the border. A pinned tab can still be closed. A pinned tab is
   never replaced: opening a note any way (an import, a link, a search result, the quick switcher, the
-  file tree, back and forward) opens it in a new tab instead.
+  file tree, back and forward) opens it in a new tab instead. A pinned Chat tab shows another room itself
+  (its list, the Chat pane of the sidebar, a notification, a search hit) and stays pinned.
 - The order of all open tabs (notes, drawings and Feeds tabs) and which of them are pinned come
   back at the next start.
 
@@ -1521,7 +1522,7 @@ key or a passphrase, never looks a key up on the network by itself, and tells yo
 Matrix chat in one feature: sign in (any homeserver with a browser login, OAuth or older single sign-on), verify the
 device and unlock the old encrypted history with the recovery key, read spaces, rooms, threads, pictures and files,
 save messages and archive rooms into the vault, and search them. Phase 1 is read-only. It is the cargo feature `matrix`
-(on in the release builds; `cargo build --features matrix` from source, CHAT-001). The guide has a walk-through for
+(on by default, in the release builds and in `cargo build` from source; `--no-default-features --features typst` leaves it out, CHAT-001). The guide has a walk-through for
 TU Darmstadt (`matrix.tu-darmstadt.de`, login through `login.tu-darmstadt.de`): *Matrix at TU Darmstadt*.
 
 ![The rooms of a Matrix account](userguide/z_media/screenshots/chat-rooms.png)
@@ -1613,6 +1614,7 @@ TU Darmstadt (`matrix.tu-darmstadt.de`, login through `login.tu-darmstadt.de`): 
   with a largest file of 250 MB; waiting and failed files are shown with a Retry; a larger file is saved by hand, CHAT-420 … CHAT-424).
   Nothing is written before you type the same consent as for decrypted mail (once per account, Settings → Matrix, where it
   is withdrawn and the folder is set). The notes are found by the normal search (`type:chat-messages`, `network:matrix`), and
+  A right click on a room in the room list (the Chat tab and the sidebar pane) opens its archive menu (CHAT-461, #845): Archive this room automatically, Save attachments (On / Off / As the account: the room's own say overrules the setting of the account for that room), Search this room's history, Open the room's archive folder (when it has one) and Archive settings….
   **Search this room's history** in the ⋯ menu (Ctrl+F) searches the room's loaded messages and its saved notes (CHAT-435; `in:` and `room-id:` find one room's notes, CHAT-436), the loaded ones in memory only, and so do the sidebar search and the picker
   (a fourth source Chat: prefix `c:`, fields `from:` and `in:`; a click opens the room, #775); the notes are private for a published site.
 - **Sending (planned, #847, #800; specified in CHAT-501 to CHAT-532, not built yet)**: an input box under a room's timeline

@@ -6,7 +6,7 @@
 //!
 //! ```text
 //! . ~/.config/shale-test/matrix-env.env      # the servers and the test accounts (never committed, never printed)
-//! cargo test --features matrix -- --ignored matrix_env --test-threads=1
+//! cargo test -- --ignored matrix_env --test-threads=1
 //! .forgejo/scripts/env-tests.sh run          # with SHALE_ENV_TESTS_SUITES=matrix_env: the way the CI runs it
 //! ```
 //!
@@ -1242,7 +1242,7 @@ impl Archive {
         let dir = TestDir::new(tag);
         let mut entry = crate::chat::ChatAccountEntry { id: alice.id.clone(), user_id: alice.user_id.clone(), homeserver: alice.homeserver.clone(), display_name: "alice".into(), ..Default::default() };
         assert!(consent::give(&mut entry, consent::phrase(), 1_800_000_000));
-        entry.auto_archive = rooms.iter().map(|r| AutoRoom { room: r.to_string(), since: 0 }).collect();
+        entry.auto_archive = rooms.iter().map(|r| AutoRoom { room: r.to_string(), since: 0, attachments: None }).collect();
         Archive { vault: crate::vault::Vault::open(&dir).unwrap(), entry, follow: Default::default(), seen: (0, 0, 0), _dir: dir }
     }
 

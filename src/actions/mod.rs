@@ -169,7 +169,7 @@ impl Ctx<'_> {
 
     /// `instance.lock` of the user (CLI-014), for a command that changes per-user state (`what`: the mail store, the program). A
     /// running Shale holds it: exit 6, or a wait with `--wait`. A command that runs in the window has it: the window holds it.
-    pub fn instance_lock(&self, what: &str) -> Result<Option<std::fs::File>, Failure> {
+    pub fn instance_lock(&self, what: &str) -> Result<Option<crate::fsutil::FileLock>, Failure> {
         if self.window.is_some() {
             return Ok(None);
         }

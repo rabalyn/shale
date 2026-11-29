@@ -562,7 +562,7 @@ mod tests {
             }],
             chat_accounts: vec![crate::chat::ChatAccountEntry {
                 archive_consent: Some("2026-11-20 10:00".into()),
-                auto_archive: vec![crate::chat::archive::AutoRoom { room: "!dev:demo.test".into(), since: 1_800_000_000 }],
+                auto_archive: vec![crate::chat::archive::AutoRoom { room: "!dev:demo.test".into(), since: 1_800_000_000, attachments: None }],
                 ..crate::chat::fake::entry()
             }],
             social_last: Some(("a".into(), "home".into())),

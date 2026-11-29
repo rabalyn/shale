@@ -10,6 +10,7 @@ use super::archive::ui as aui;
 use super::item_ui::{self, Cx, Out};
 use super::jump;
 use super::media::MediaCache;
+use super::notify::NotifyMode;
 use super::sidebar_pane;
 use super::state::{AccountRt, ChatState};
 use super::timeline::TimelineState;
@@ -62,6 +63,8 @@ impl ViewMem {
 /// What the tab shows.
 pub struct TabCtx {
     pub chat: Option<ChatRef>,
+    /// the account-wide setting for saving attachments (CHAT-420), shown in the rooms' menus (CHAT-461)
+    pub account_attachments: bool,
 }
 
 /// What the view asks the window for.
@@ -75,8 +78,16 @@ pub enum Ask {
     Archive(Request),
     /// switch the automatic archive of a room on or off (CHAT-409)
     Auto { chat: ChatRef, on: bool },
+    /// set the room's own say on saving attachments: on, off, None as the account (CHAT-461)
+    Attachments { chat: ChatRef, value: Option<bool> },
+    /// show the room and open the search of its history (CHAT-435, CHAT-461)
+    Search(ChatRef),
+    /// show this folder of the vault (the room's archive folder, CHAT-461) in the system's file manager
+    OpenFolder(PathBuf),
     /// the consent was typed in the prompt (CHAT-400): what goes on after it
     Consent { account: String, typed: String, then: Option<Then> },
+    /// change a room's notification mode (CHAT-530)
+    Notify { chat: ChatRef, mode: NotifyMode },
     /// open a note that was written
     OpenNote(PathBuf),
     /// open a note at the header of a message of it that the search of a room found (CHAT-435)
@@ -103,7 +114,7 @@ pub fn show(ui: &mut Ui, st: &mut ChatState, entries: &[ChatAccountEntry], tab: 
     } else {
         // the room list on the left, the chosen room on the right (CHAT-162)
         let width = ui.available_width();
-        rooms_panel(ui, st, entries, shown, width, &mut asks);
+        rooms_panel(ui, st, entries, shown, width, tab.account_attachments, &mut asks);
         // the thread is a panel of the view, next to the list: the room is what is left of both
         let side = shown.map(|c| thread_panel(ui, st, c, width));
         let mut rect = ui.available_rect_before_wrap();
@@ -154,7 +165,7 @@ fn none_chosen(ui: &mut Ui, st: &ChatState, gone: Option<&ChatRef>) {
 
 /// The rooms of every account, with the filter above (CHAT-160); a click shows the room in this view.
 /// `/` focuses the filter while nothing else has the keyboard.
-fn rooms_panel(ui: &mut Ui, st: &mut ChatState, entries: &[ChatAccountEntry], shown: Option<&ChatRef>, width: f32, asks: &mut Vec<Ask>) {
+fn rooms_panel(ui: &mut Ui, st: &mut ChatState, entries: &[ChatAccountEntry], shown: Option<&ChatRef>, width: f32, account_attachments: bool, asks: &mut Vec<Ask>) {
     // a quarter of the view, never more than 30 %: the room keeps its width
     egui::Panel::left("chat-rooms").resizable(true).default_size((width * 0.25).clamp(150.0, 280.0)).size_range(150.0..=(width * 0.3).max(150.0)).show(ui, |ui| {
         let id = egui::Id::unique("chat-room-filter");
@@ -166,25 +177,21 @@ fn rooms_panel(ui: &mut Ui, st: &mut ChatState, entries: &[ChatAccountEntry], sh
         let mut rects = vec![];
         sidebar_pane::filter_box(ui, id, &mut st.view.filter, "rooms-filter", &mut rects);
         let filter = st.view.filter.clone();
-        let (mut picks, mut notifies) = (vec![], vec![]);
         egui::ScrollArea::vertical().id_salt("chat-view-rooms").auto_shrink([false, false]).show(ui, |ui| {
+            let mut menu_asks = vec![];
             for e in entries {
                 let Some(a) = find(&st.accounts, &e.id) else { continue };
                 ui.add_space(8.0);
                 ui.label(RichText::new(&e.user_id).strong());
                 sidebar_pane::status(ui, a);
                 let selected = shown.filter(|c| c.account == e.id).map(|c| c.room.as_str());
-                if let Some(p) = sidebar_pane::tree(ui, a, selected, &filter, &mut rects, Some(&mut picks)) {
+                if let Some(p) = sidebar_pane::tree(ui, a, selected, &filter, &mut rects, &mut sidebar_pane::ListCx { entries, account_attachments, archive: &mut st.archive, asks: &mut menu_asks }) {
                     asks.push(Ask::Open { chat: p.chat, new_tab: p.new_tab });
                 }
-                notifies.extend(picks.drain(..).map(|(room, mode)| (e.id.clone(), room, mode)));
             }
+            asks.extend(menu_asks);
         });
         st.rects.extend(rects);
-        // (picked in the room list's context menu, CHAT-530)
-        for (account, room, mode) in notifies {
-            st.set_notify_mode(&account, &room, mode);
-        }
     });
 }
 

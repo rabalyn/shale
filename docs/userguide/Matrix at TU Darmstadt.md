@@ -3,8 +3,8 @@ the first saved room, and what to know about other Matrix servers. Back to [[Sta
 
 # Before you start
 
-- Use a Shale with Matrix support. The released builds have it; a build from source needs
-  `cargo build --features matrix` (without the feature Settings → Matrix offers only the made-up demo
+- Use a Shale with Matrix support. The released builds have it, and so has a build from source
+  (the cargo feature `matrix` is on by default; with `--no-default-features` Settings → Matrix offers only the made-up demo
   account).
 - Your account is `@<your TU-ID>:tu-darmstadt.de`, the server `matrix.tu-darmstadt.de`. You sign in with
   your normal TU login in the browser, so Shale never sees your password.
