@@ -342,7 +342,7 @@ impl ChatState {
         // (the files of the links were confirmed one by one before this, `send_box`: they have their own uploads)
         let Some(message) = taken.message else { return true };
         let seconds = self.composer.settings.undo_seconds.min(super::composer::hold::MAX_SECONDS);
-        let held = super::composer::hold::Held { chat: chat.clone(), message, text: taken.text, encrypted: encryption == Encryption::Encrypted, due: self.clock + f64::from(seconds) };
+        let held = super::composer::hold::Held { chat: chat.clone(), message, text: taken.text, edit: taken.edit, encrypted: encryption == Encryption::Encrypted, due: self.clock + f64::from(seconds) };
         self.hold.push(held);
         if seconds == 0 {
             self.tick_hold();
@@ -355,10 +355,12 @@ impl ChatState {
     pub fn tick_hold(&mut self) {
         for held in self.hold.due(self.clock) {
             if let Err(why) = self.hand_over(&held) {
-                self.composer.put_back(&held.chat, &held.text);
+                self.put_back_held(&held);
                 self.messages.push(format!("{why} Your message is back in the box."));
             }
         }
+        // (the same tick of the frame: the deletions that were asked for, CHAT-534)
+        self.tick_deleting();
     }
 
     /// Give a message to the account's source (CHAT-510). Refused, with the reason in words, when the account's client is
@@ -374,7 +376,11 @@ impl ChatState {
             Some(Encryption::Unknown) => return Err("This device cannot tell whether the room is encrypted.".into()),
             Some(_) => {}
         }
-        a.send(ChatCommand::Send { room: held.chat.room.clone(), message: held.message.clone() });
+        let (room, message) = (held.chat.room.clone(), held.message.clone());
+        a.send(match &held.edit {
+            Some(of) => ChatCommand::Edit { room, item: of.event.clone(), message },
+            None => ChatCommand::Send { room, message },
+        });
         self.in_flight += 1;
         Ok(())
     }
@@ -421,7 +427,52 @@ impl ChatState {
     /// Undo of a held message (CHAT-509): its text is back in the box where it was; nothing has left the device.
     pub fn undo_held(&mut self, index: usize) {
         if let Some(held) = self.hold.undo(index) {
-            self.composer.put_back(&held.chat, &held.text);
+            self.put_back_held(&held);
+        }
+    }
+
+    /// A held message goes back to its box: a new message as text, an edit in edit mode (CHAT-533).
+    fn put_back_held(&mut self, held: &super::composer::hold::Held) {
+        match &held.edit {
+            Some(of) => self.composer.put_back_edit(&held.chat, of.clone(), &held.text),
+            None => self.composer.put_back(&held.chat, &held.text),
+        }
+    }
+
+    /// Begin to edit an own message in a room's box (CHAT-533): the menu's Edit.
+    pub fn begin_edit(&mut self, chat: &ChatRef, of: super::composer::edit::EditOf) {
+        self.composer.begin_edit(chat, of);
+    }
+
+    /// Ask for the deletion of an own message (CHAT-534): the dialog opens, and nothing is sent before it is confirmed.
+    pub fn ask_delete(&mut self, chat: &ChatRef, event: &str) {
+        self.composer.delete = Some(super::composer::edit::DeleteAsk { chat: chat.clone(), event: event.into(), reason: String::new(), fresh: true });
+    }
+
+    /// Delete an own message for everyone, after the dialog (CHAT-534). The item shows "Deleting…" until the sync brings the
+    /// redaction. **Nothing is purged here**: the archive follows the redaction that comes back (CHAT-438), so a deletion
+    /// that the server refuses purges nothing.
+    pub fn delete_message(&mut self, chat: &ChatRef, event: &str, reason: Option<String>) {
+        let now = self.clock;
+        let Some(a) = self.account_mut(&chat.account) else { return };
+        a.send(ChatCommand::Delete { room: chat.room.clone(), item: event.into(), reason });
+        self.composer.deleting.insert(event.into(), now);
+    }
+
+    /// The deletions that the sync did not bring in time stop saying "Deleting…" and say so once (CHAT-534).
+    pub fn tick_deleting(&mut self) {
+        if self.composer.deleting.is_empty() {
+            return;
+        }
+        // (a message that the timeline shows as deleted is done)
+        let accounts = &self.accounts;
+        let done = |e: &str| accounts.iter().flat_map(|a| a.timelines.values()).flat_map(|t| t.items.iter()).any(|i| matches!(i, TimelineItem::Event(x) if x.event_id == e && x.content == Content::Redacted));
+        self.composer.deleting.retain(|e, _| !done(e));
+        let now = self.clock;
+        let gone: Vec<String> = self.composer.deleting.iter().filter(|(_, at)| now - **at > super::composer::edit::DELETING_FOR).map(|(e, _)| e.clone()).collect();
+        for e in gone {
+            self.composer.deleting.remove(&e);
+            self.messages.push("A deletion did not come back from the server in two minutes: the message is still there. Try again, or check your connection.".into());
         }
     }
 
@@ -599,6 +650,18 @@ impl ChatState {
                     }
                     ChatUpdate::UploadLimit(limit) => {
                         self.files.limits.insert(a.entry.id.clone(), limit);
+                    }
+                    // an edit the SDK did not take: back in the box, in edit mode (CHAT-533)
+                    ChatUpdate::EditNotSent { room, item, message, why } => {
+                        self.in_flight = self.in_flight.saturating_sub(1);
+                        let chat = ChatRef { account: a.entry.id.clone(), room };
+                        self.composer.put_back_edit(&chat, super::composer::edit::EditOf { event: item, original: String::new() }, &message.body);
+                        self.messages.push(format!("{}: {why} Your edit is back in the box.", a.entry.user_id));
+                    }
+                    // a deletion that was refused: the message stays, in words (CHAT-534)
+                    ChatUpdate::DeleteFailed { item, why, .. } => {
+                        self.composer.deleting.remove(&item);
+                        self.messages.push(format!("{}: {why}", a.entry.user_id));
                     }
                     ChatUpdate::NotSent { room, message, why } => {
                         self.in_flight = self.in_flight.saturating_sub(1);

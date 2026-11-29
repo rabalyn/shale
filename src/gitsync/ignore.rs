@@ -29,6 +29,8 @@ pub struct Sources {
     pub address_books: Vec<String>,
     /// The folder of the saved chats (CHAT-412).
     pub chat_archive: String,
+    /// The ticket folders of the Zammad accounts (ZAM-001), besides `Zammad-Tickets`.
+    pub zammad_folders: Vec<String>,
 }
 
 /// The folders of the address books of a vault: every book of the named list (PPL-001, ZAM-060).
@@ -40,7 +42,8 @@ pub fn address_book_folders(settings: &VaultSettings) -> Vec<String> {
 
 impl Sources {
     pub fn of(settings: &VaultSettings, config: &crate::config::Config) -> Sources {
-        Sources { address_books: address_book_folders(settings), chat_archive: config.chat_archive_folder.clone() }
+        let zammad_folders = config.zammad_accounts.iter().map(|e| e.account.folder_or_default()).collect();
+        Sources { address_books: address_book_folders(settings), chat_archive: config.chat_archive_folder.clone(), zammad_folders }
     }
 
     /// Shale's default rules, one per folder (a folder twice is one rule), in a fixed order.
@@ -57,13 +60,16 @@ impl Sources {
         }
         add(ZAMMAD_CONTACTS, "Zammad contacts");
         add(ZAMMAD_TICKETS, "Zammad tickets and their attachments");
+        for f in &self.zammad_folders {
+            add(f, "Zammad tickets and their attachments");
+        }
         add(&self.chat_archive, "saved chats and their attachments");
         out
     }
 
     /// The folders of the default rules (vault-relative, no slashes at the ends): what the push check treats as personal.
     pub fn folders(&self) -> Vec<String> {
-        let mut v: Vec<String> = [self.address_books.clone(), vec![ZAMMAD_CONTACTS.into(), ZAMMAD_TICKETS.into(), self.chat_archive.clone()]].concat().iter().filter_map(|f| clean_folder(f)).collect();
+        let mut v: Vec<String> = [self.address_books.clone(), vec![ZAMMAD_CONTACTS.into(), ZAMMAD_TICKETS.into(), self.chat_archive.clone()], self.zammad_folders.clone()].concat().iter().filter_map(|f| clean_folder(f)).collect();
         v.sort();
         v.dedup();
         v

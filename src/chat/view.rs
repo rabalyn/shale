@@ -225,7 +225,7 @@ fn thread_panel(ui: &mut Ui, st: &mut ChatState, chat: &ChatRef, width: f32) -> 
         });
         ui.separator();
         if let Some(a) = find(&st.accounts, &chat.account) {
-            if timeline(ui, a, &id, &st.media, &mut st.view, &mut side.out, Sel { ids: &no_ids, start: None, in_thread: true, links: &st.archive.links }) {
+            if timeline(ui, a, &id, &st.media, &mut st.view, &mut side.out, Sel { ids: &no_ids, start: None, in_thread: true, links: &st.archive.links, deleting: &st.composer.deleting }) {
                 side.want_pages.push(id.clone());
             }
         }
@@ -322,8 +322,11 @@ fn room_view(ui: &mut Ui, st: &mut ChatState, entries: &[ChatAccountEntry], chat
     let mut above = ui.available_rect_before_wrap();
     above.max.y = ui.cursor().max.y.min(above.max.y);
     if let Some(a) = find(&st.accounts, &chat.account) {
-        let top_reached =
-            ui.scope_builder(egui::UiBuilder::new().max_rect(above), |ui| timeline(ui, a, &id, &st.media, &mut st.view, &mut out, Sel { ids: &selected, start: start.as_deref(), in_thread: false, links: &st.archive.links })).inner;
+        let top_reached = ui
+            .scope_builder(egui::UiBuilder::new().max_rect(above), |ui| {
+                timeline(ui, a, &id, &st.media, &mut st.view, &mut out, Sel { ids: &selected, start: start.as_deref(), in_thread: false, links: &st.archive.links, deleting: &st.composer.deleting })
+            })
+            .inner;
         if top_reached {
             want_pages.push(id.clone());
         }
@@ -338,6 +341,13 @@ fn room_view(ui: &mut Ui, st: &mut ChatState, entries: &[ChatAccountEntry], chat
     }
     for item in std::mem::take(&mut out.retry) {
         st.retry_message(&chat.account, &chat.room, &item);
+    }
+    // Edit and Delete of the menu of a message (CHAT-533, CHAT-534)
+    if let Some(of) = out.edit.take() {
+        st.begin_edit(chat, of);
+    }
+    if let Some(event) = out.delete.take() {
+        st.ask_delete(chat, &event);
     }
     if let Some((user, action)) = out.identity.take() {
         st.identity_ask = Some((chat.account.clone(), user, action));
@@ -411,6 +421,8 @@ struct Sel<'a> {
     start: Option<&'a str>,
     in_thread: bool,
     links: &'a std::collections::HashMap<String, String>,
+    /// the messages whose deletion was asked for (CHAT-534)
+    deleting: &'a std::collections::HashMap<String, f64>,
 }
 
 fn timeline(ui: &mut Ui, a: &AccountRt, id: &TimelineId, media: &MediaCache, mem: &mut ViewMem, out: &mut Out, sel: Sel) -> bool {
@@ -426,7 +438,7 @@ fn timeline(ui: &mut Ui, a: &AccountRt, id: &TimelineId, media: &MediaCache, mem
         return false;
     };
     let width = ui.available_width();
-    let mut cx = Cx { account: &a.entry.id, trust: a.info.trust, media, in_thread: sel.in_thread, selected: sel.ids, start: sel.start, links: sel.links, out };
+    let mut cx = Cx { account: &a.entry.id, trust: a.info.trust, media, in_thread: sel.in_thread, selected: sel.ids, start: sel.start, links: sel.links, deleting: sel.deleting, out };
     let key = (a.entry.id.clone(), id.clone());
     let mut area = egui::ScrollArea::vertical().id_salt(("chat-timeline", &key.0, &id.room, &id.thread)).stick_to_bottom(true).auto_shrink([false, false]);
     if let Some(offset) = mem.adjust.remove(&key) {

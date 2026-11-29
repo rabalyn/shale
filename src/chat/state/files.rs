@@ -34,6 +34,8 @@ const REBUILD: Key = Key::new("chat-send-rebuild");
 const REBUILD_WAIT: f64 = 120.0;
 /// How long the check may take before it is given up as a failure (CHAT-526 c): a note is then not sendable.
 pub const CHECK_TIMEOUT: f64 = 30.0;
+/// How long the check waits for the server's upload limit before it takes the usual one.
+const LIMIT_WAIT: f64 = 5.0;
 /// How long the window waits for the local echo of a file that was queued to appear before it stops following it.
 const ECHO_WAIT: f64 = 30.0;
 
@@ -136,8 +138,10 @@ enum UploadStage {
 #[derive(Default)]
 pub struct Files {
     pub env: Env,
-    /// the largest file each account's server takes, by account id: present once it was asked, `None` when it did not say
+    /// the largest file each account's server takes, by account id: present once the source answered, `None` when it did not say
     pub limits: HashMap<String, Option<u64>>,
+    /// the accounts whose limit was asked of the source
+    asked: std::collections::HashSet<String>,
     pub asking: VecDeque<Pending>,
     sessions: HashMap<u64, Session>,
     pub uploads: Vec<Upload>,
@@ -248,10 +252,11 @@ impl Files {
             let Some(mut task) = self.env.busy.begin(SEND.with(&self.next.to_string()), format!("Sending {}…", cand.name)) else { continue };
             let cancel = task.cancellable();
             let (flag, labeller, wake) = (cancel.flag(), task.labeller(), wake.clone());
+            let cap = self.limits.get(&chat.account).copied().flatten().unwrap_or(attach::FALLBACK_CAP);
             let (read, confirmed) = (cand.clone(), prepared.clone());
             let (tx, job) = std::sync::mpsc::channel();
             crate::jobs::run(
-                move || attach::read_confirmed(&root, &read, &confirmed, &flag),
+                move || attach::read_confirmed(&root, &read, &confirmed, cap, &flag),
                 move |r| {
                     let _ = tx.send(r);
                     wake();
@@ -281,16 +286,24 @@ impl Files {
         self.sessions.retain(|_, s| s.chat.account != account);
         self.uploads.retain(|u| u.chat.account != account);
         self.limits.remove(account);
+        self.asked.remove(account);
     }
 
     /// Start the check of the file whose dialog is shown, and take its answer (CHAT-526). Only the first file is looked at.
     fn check_tick(&mut self, now: f64, wake: &crate::chat::Waker) {
         let env = self.env.clone();
+        let limits = &self.limits;
         let Some(p) = self.asking.front_mut() else { return };
         if p.stage != Stage::Checking {
             return;
         }
         if p.job.is_none() {
+            // the file is read with the cap of the server's limit, so the check waits for its answer (a moment, else the usual limit)
+            let cap = match limits.get(&p.chat.account) {
+                Some(limit) => limit.unwrap_or(attach::FALLBACK_CAP),
+                None if now - p.since > LIMIT_WAIT => attach::FALLBACK_CAP,
+                None => return,
+            };
             let Some(root) = env.root.clone() else {
                 p.stage = Stage::Unsendable("No vault is open, so the file cannot be read.".into());
                 return;
@@ -298,7 +311,7 @@ impl Files {
             let Some(mut task) = env.busy.begin(CHECK.with(&p.id.to_string()), format!("Checking {}…", p.cand.name)) else { return };
             let flag = task.cancellable().flag();
             let (cand, check, wake) = (p.cand.clone(), env.check.clone(), wake.clone());
-            p.job = Some(task.run(move || attach::prepare(&root, &cand, &check, &flag), move || wake()));
+            p.job = Some(task.run(move || attach::prepare(&root, &cand, &check, cap, &flag), move || wake()));
             p.since = now;
         }
         let Some(job) = &p.job else { return };
@@ -384,8 +397,7 @@ impl ChatState {
         self.tick_settings_tasks();
         // the server's limit, once per account, when a dialog first needs it (CHAT-524)
         if let Some(account) = self.files.front().map(|p| p.chat.account.clone()) {
-            if !self.files.limits.contains_key(&account) {
-                self.files.limits.insert(account.clone(), None);
+            if self.files.asked.insert(account.clone()) {
                 if let Some(a) = self.account_mut(&account) {
                     a.send(ChatCommand::UploadLimit);
                 }

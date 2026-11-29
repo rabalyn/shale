@@ -88,6 +88,7 @@ impl H {
             egui::CentralPanel::default().show(ui, |ui| asks = view::show(ui, &mut self.st, &self.entries, &tab));
             super::trust_ui::dialogs(ui.ctx(), &mut self.st);
             super::composer::ui::identity_dialog(ui.ctx(), &mut self.st);
+            super::composer::edit::delete_dialog(ui.ctx(), &mut self.st);
             super::composer::ui::quit_dialog(ui.ctx(), &mut self.st);
             self.opened.extend(super::composer::confirm_ui::dialog(ui.ctx(), &mut self.st));
         });
@@ -1715,7 +1716,7 @@ fn chat_509_a_message_is_held_with_undo_and_send_now_and_goes_to_the_source_afte
     assert_eq!(sent_texts(&s), ["first", "second", "third"]);
     // a held message of another room shows with that room's name while this one is open
     let other = ChatRef { account: chat.account.clone(), room: "!b".into() };
-    h.st.hold.push(super::composer::hold::Held { chat: other, message: Outgoing { body: "elsewhere".into(), html: None }, text: "elsewhere".into(), encrypted: true, due: h.t + 30.0 });
+    h.st.hold.push(super::composer::hold::Held { chat: other, message: Outgoing { body: "elsewhere".into(), html: None }, text: "elsewhere".into(), edit: None, encrypted: true, due: h.t + 30.0 });
     h.frame(vec![]);
     assert!(h.has_part("(to !b)"), "{:?}", h.text);
 }
@@ -2141,3 +2142,172 @@ fn chat_522_the_buttons_and_the_keys_press_the_bar_on_the_text_of_the_box() {
 
 #[cfg(test)]
 mod files;
+/// The timeline of `written`'s room with an own message, one of somebody else's and an own one that is a file.
+fn with_own_messages(tag: &str, typed: &str) -> (H, Script) {
+    let (mut h, s) = written(tag, Encryption::Encrypted, typed);
+    let (TimelineItem::Event(mine), TimelineItem::Event(theirs)) = (text_event("$mine:x", 70, "my **old** words"), text_event("$theirs:x", 71, "their words")) else { unreachable!() };
+    let mut file = EventItem { own: true, event_id: "$file:x".into(), ..(*mine).clone() };
+    if let Content::Message(m) = &mut file.content {
+        m.kind = MsgKind::File;
+        m.attachment = Some(Attachment { name: "report.pdf".into(), mime: "application/pdf".into(), size: 10, source: MediaKey("mxc://demo.test/report".into()), thumbnail: None, width: 0, height: 0 });
+    }
+    let items = vec![TimelineItem::Event(Box::new(EventItem { own: true, ..*mine })), TimelineItem::Event(theirs), TimelineItem::Event(Box::new(file))];
+    s.push(ChatUpdate::Timeline { id: TimelineId::room("!a"), diffs: vec![TimelineDiff::Append(items)] });
+    h.settle_box();
+    (h, s)
+}
+
+fn edits(s: &Script) -> Vec<(String, Outgoing)> {
+    s.commands().into_iter().filter_map(|c| if let ChatCommand::Edit { item, message, .. } = c { Some((item, message)) } else { None }).collect()
+}
+
+/// Right-click a message until its menu has this entry.
+fn open_menu(h: &mut H, id: &str, entry: &str) {
+    h.click_until(&format!("item:{id}"), PointerButton::Secondary, Modifiers::NONE, |h| h.rect(&format!("{entry}:{id}")).is_some());
+}
+
+// spec: CHAT-533
+#[test]
+fn chat_533_only_own_editable_messages_offer_edit() {
+    let (mut h, s) = with_own_messages("chat-533-menu", "");
+    // an own text message: Edit and Delete
+    open_menu(&mut h, "$mine:x", "menu-save");
+    assert!(h.rect("menu-edit:$mine:x").is_some() && h.rect("menu-delete:$mine:x").is_some(), "{:?}", h.text);
+    h.frame(vec![key(egui::Key::Escape)]);
+    // somebody else's message: neither
+    open_menu(&mut h, "$theirs:x", "menu-save");
+    assert!(h.rect("menu-edit:$theirs:x").is_none() && h.rect("menu-delete:$theirs:x").is_none(), "{:?}", h.text);
+    h.frame(vec![key(egui::Key::Escape)]);
+    // an own file: it is deleted, not edited (CHAT-523)
+    open_menu(&mut h, "$file:x", "menu-save");
+    assert!(h.rect("menu-edit:$file:x").is_none() && h.rect("menu-delete:$file:x").is_some(), "{:?}", h.text);
+    h.frame(vec![key(egui::Key::Escape)]);
+    // a message not sent yet has no menu: it is cancelled
+    s.push(ChatUpdate::Timeline { id: TimelineId::room("!a"), diffs: vec![TimelineDiff::Append(vec![local_echo("txn-9", SendState::Sending)])] });
+    h.frame(vec![]);
+    assert!(h.rect("cancel:txn-9").is_some());
+}
+
+// spec: CHAT-533, CHAT-509, CHAT-508
+#[test]
+fn chat_533_edit_puts_the_text_in_the_box_and_saves_it_through_the_hold_as_one_edit_command() {
+    let (mut h, s) = with_own_messages("chat-533-box", "half a thought");
+    let chat = h.chat.clone().unwrap();
+    h.st.composer.settings.undo_seconds = 5;
+    open_menu(&mut h, "$mine:x", "menu-edit");
+    h.click("menu-edit:$mine:x");
+    h.settle_box();
+    // the box holds the message as typed, the strip and the line say what this is, and Send is Save
+    assert_eq!(h.st.composer.text(&chat), "my **old** words");
+    assert!(h.has_part("Editing your message") && h.has("Earlier versions stay visible to others") && h.has("Save") && !h.has("Send"), "{:?}", h.text);
+    assert!(h.rect("edit-cancel").is_some());
+    // an unchanged text sends nothing, and the parked text is back
+    h.click("composer-send");
+    h.settle_box();
+    assert!(edits(&s).is_empty() && h.st.hold.is_empty() && h.st.composer.text(&chat) == "half a thought" && !h.has_part("Editing your message"), "{:?}", h.text);
+    // Cancel ends the edit too
+    open_menu(&mut h, "$mine:x", "menu-edit");
+    h.click("menu-edit:$mine:x");
+    h.settle_box();
+    h.click("edit-cancel");
+    h.settle_box();
+    assert_eq!((h.st.composer.text(&chat), h.st.composer.editing(&chat).is_none()), ("half a thought", true));
+    // a changed text is held like a new message ("Saving in 5 s…"), then goes as one Edit command with the HTML of the converter
+    open_menu(&mut h, "$mine:x", "menu-edit");
+    h.click("menu-edit:$mine:x");
+    h.settle_box();
+    h.st.composer.draft(&chat).text = "my **new** words".into();
+    h.settle_box();
+    h.click("composer-send");
+    h.settle_box();
+    assert!(edits(&s).is_empty() && h.has("Saving in 5 s…"), "held first: {:?}", h.text);
+    assert_eq!(h.st.composer.text(&chat), "half a thought", "the parked text is back while the edit is held");
+    h.t += 6.0;
+    h.frame(vec![]);
+    assert_eq!(edits(&s), [("$mine:x".to_string(), Outgoing { body: "my **new** words".into(), html: Some("<p>my <strong>new</strong> words</p>".into()) })]);
+    assert!(sent_texts(&s).is_empty(), "an edit is no new message");
+    // Undo of a held edit puts the box back in edit mode
+    h.st.composer.draft(&chat).text.clear();
+    open_menu(&mut h, "$mine:x", "menu-edit");
+    h.click("menu-edit:$mine:x");
+    h.st.composer.draft(&chat).text = "undone edit".into();
+    h.settle_box();
+    h.click("composer-send");
+    h.settle_box();
+    h.click("hold-undo:0");
+    assert_eq!(h.st.composer.text(&chat), "undone edit");
+    assert!(h.st.composer.editing(&chat).is_some_and(|e| e.event == "$mine:x"), "back in edit mode");
+    // an edit that the source could not take comes back with its reason
+    h.st.composer.cancel_edit(&chat);
+    h.st.composer.draft(&chat).text.clear();
+    s.push(ChatUpdate::EditNotSent { room: "!a".into(), item: "$mine:x".into(), message: Outgoing { body: "lost edit".into(), html: None }, why: "The message could not be edited: gone.".into() });
+    h.frame(vec![]);
+    assert_eq!(h.st.composer.text(&chat), "lost edit");
+    assert!(h.st.composer.editing(&chat).is_some() && h.st.messages.iter().any(|m| m.contains("could not be edited") && m.contains("Your edit is back in the box")), "{:?}", h.st.messages);
+}
+
+fn deletes(s: &Script) -> Vec<(String, Option<String>)> {
+    s.commands().into_iter().filter_map(|c| if let ChatCommand::Delete { item, reason, .. } = c { Some((item, reason)) } else { None }).collect()
+}
+
+/// Open the menu of a message and choose Delete…, so the dialog is on the screen.
+fn ask_delete(h: &mut H, id: &str) {
+    open_menu(h, id, "menu-delete");
+    h.click(&format!("menu-delete:{id}"));
+    h.frame(vec![]);
+    h.frame(vec![]);
+}
+
+// spec: CHAT-534
+#[test]
+fn chat_534_delete_asks_first_cancel_has_the_focus_and_the_item_says_deleting_until_the_sync_brings_the_redaction() {
+    let (mut h, s) = with_own_messages("chat-534-dialog", "");
+    // the dialog names the room and what is deleted where; nothing is sent yet
+    ask_delete(&mut h, "$mine:x");
+    assert!(h.has_part("Delete this message for everyone in Room A? Other clients will show it as deleted."), "{:?}", h.text);
+    assert!(h.has_part("Copies that Shale cannot reach are listed below") && h.has_part("other chat clients") && h.rect("delete-reason").is_some());
+    assert!(deletes(&s).is_empty());
+    // Cancel has the focus: Enter closes the dialog and deletes nothing
+    h.frame(vec![key(egui::Key::Enter)]);
+    h.frame(vec![Event::Key { key: egui::Key::Enter, physical_key: Some(egui::Key::Enter), pressed: false, repeat: false, modifiers: Modifiers::NONE }]);
+    h.frame(vec![]);
+    assert!(h.st.composer.delete.is_none() && deletes(&s).is_empty(), "{:?}", h.text);
+    // with a reason, Delete sends the command and the item says "Deleting…"; no hold, and nothing in the archive's hands
+    ask_delete(&mut h, "$mine:x");
+    let reason = h.rect("delete-reason").unwrap().center();
+    h.click_at(reason, PointerButton::Primary, Modifiers::NONE);
+    h.frame(vec![Event::Text("posted by mistake".into())]);
+    h.click("delete-confirm");
+    assert_eq!(deletes(&s), [("$mine:x".to_string(), Some("posted by mistake".to_string()))]);
+    h.frame(vec![]);
+    assert!(h.has("Deleting…") && h.st.composer.delete.is_none(), "{:?}", h.text);
+    assert!(!h.st.archive.follow.busy(), "the click purges nothing: the sync's redaction does (CHAT-438)");
+    // a refusal says so in words and the message stays, without "Deleting…"
+    s.push(ChatUpdate::DeleteFailed { room: "!a".into(), item: "$mine:x".into(), why: "The message could not be deleted: no right.".into() });
+    h.frame(vec![]);
+    assert!(!h.has("Deleting…") && h.st.messages.iter().any(|m| m.contains("could not be deleted")), "{:?}", h.st.messages);
+    // the redaction that the sync brings turns the item into "Message deleted" and ends "Deleting…" for good
+    ask_delete(&mut h, "$mine:x");
+    h.click("delete-confirm");
+    assert_eq!(deletes(&s).len(), 2);
+    assert_eq!(deletes(&s)[1].1, None, "no reason typed: none sent");
+    h.frame(vec![]);
+    assert!(h.has("Deleting…"));
+    let TimelineItem::Event(mut gone) = text_event("$mine:x", 70, "x") else { unreachable!() };
+    gone.own = true;
+    gone.content = Content::Redacted;
+    let at = h.st.timeline(&h.entries[0].id, &TimelineId::room("!a")).unwrap().items.iter().position(|i| matches!(i, TimelineItem::Event(e) if e.event_id == "$mine:x")).unwrap();
+    s.push(ChatUpdate::Timeline { id: TimelineId::room("!a"), diffs: vec![TimelineDiff::Set { index: at, item: TimelineItem::Event(gone) }] });
+    h.frame(vec![]);
+    h.frame(vec![]);
+    assert!(h.has("Message deleted") && !h.has("Deleting…") && h.st.composer.deleting.is_empty(), "{:?}", h.text);
+    // a deletion that never comes back says so after two minutes, once, and the message is still there
+    ask_delete(&mut h, "$file:x");
+    h.click("delete-confirm");
+    h.frame(vec![]);
+    assert!(h.has("Deleting…"));
+    h.t += 121.0;
+    h.frame(vec![]);
+    assert!(!h.has("Deleting…") && h.st.composer.deleting.is_empty());
+    assert_eq!(h.st.messages.iter().filter(|m| m.contains("did not come back from the server")).count(), 1, "{:?}", h.st.messages);
+}

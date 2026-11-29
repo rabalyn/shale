@@ -138,6 +138,7 @@ impl ShaleApp {
             self.actions.push(super::Action::Open { rel: std::path::PathBuf::from(rel), new_tab: true });
         }
         crate::chat::composer::ui::identity_dialog(ctx, &mut self.chat);
+        crate::chat::composer::edit::delete_dialog(ctx, &mut self.chat);
         // closing the window while messages are held asks first (CHAT-509); the answer closes it, or not
         if ctx.input(|i| i.viewport().close_requested()) && !self.chat.close_requested() {
             ctx.send_viewport_cmd(eframe::egui::ViewportCommand::CancelClose);
@@ -201,6 +202,19 @@ impl ShaleApp {
             let chat = ChatRef { account: id.clone(), room: fake::DEV.into() };
             self.chat.composer.draft(&chat).text =
                 "> [!note] Release\n> The plan is [[Release plan]], see ![[Plan diagram]].\n\n| Step | Who |\n|---|---|\n| Build | **Ben** |\n| Review | Carla |\n\n[not a link](javascript:alert(1))".into();
+            self.show_view(View::Chat(Some(chat)), false);
+            return;
+        }
+        if view == "chat-edit" || view == "chat-delete" {
+            // an own message of the room, edited in the box (CHAT-533) or asked to be deleted (CHAT-534)
+            let chat = ChatRef { account: id.clone(), room: fake::DEV.into() };
+            let data = fake::FakeData::demo(crate::calendar::time::now());
+            let mine = data.events[fake::DEV].iter().find(|e| e.own && matches!(&e.content, crate::chat::Content::Message(m) if m.body == "Back from lunch.")).expect("an own message in the demo room");
+            if view == "chat-edit" {
+                self.chat.composer.begin_edit(&chat, crate::chat::composer::edit::EditOf { event: mine.event_id.clone(), original: "Back from lunch.".into() });
+            } else {
+                self.chat.ask_delete(&chat, &mine.event_id);
+            }
             self.show_view(View::Chat(Some(chat)), false);
             return;
         }

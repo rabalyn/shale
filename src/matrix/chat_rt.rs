@@ -393,6 +393,12 @@ impl ChatRt {
             ChatCommand::Retry { room, item } => {
                 tokio::spawn(async move { rt.retry(room, item).await });
             }
+            ChatCommand::Edit { room, item, message } => {
+                tokio::spawn(async move { rt.edit(room, item, message).await });
+            }
+            ChatCommand::Delete { room, item, reason } => {
+                tokio::spawn(async move { rt.delete(room, item, reason).await });
+            }
             ChatCommand::Typing { room, on } => {
                 tokio::spawn(async move { rt.typing(room, on).await });
             }
@@ -498,6 +504,53 @@ impl ChatRt {
         match sent {
             Ok(()) => self.tell(ChatUpdate::Queued { room }),
             Err(why) => self.tell(ChatUpdate::NotSent { room, message, why }),
+        }
+    }
+
+    /// The open timeline of a room that has this event, which must be the account's own message (CHAT-533, CHAT-534; moderation is
+    /// out of scope, CHAT-523): the room's own timeline, else one of its threads.
+    async fn timeline_holding(self: &Arc<Self>, room: &str, item: &str) -> Result<Arc<Timeline>, String> {
+        let mut open: Vec<(TimelineId, Arc<Timeline>)> = lock(&self.timelines).iter().filter(|(id, _)| id.room == room).map(|(id, o)| (id.clone(), o.timeline.clone())).collect();
+        open.sort_by_key(|(id, _)| id.thread.is_some());
+        for (_, timeline) in open {
+            match chat_sdk::find_own(&timeline, item).await {
+                Some(true) => return Ok(timeline),
+                Some(false) => return Err("Only your own messages can be edited or deleted here.".to_string()),
+                None => {}
+            }
+        }
+        Err("This message is not in a timeline that is open.".to_string())
+    }
+
+    /// An edit of an own message, after its hold (CHAT-533): the SDK sends the `m.replace`. When that is not possible the
+    /// text goes back to the box, in edit mode, with the reason; it is never dropped.
+    async fn edit(self: Arc<Self>, room: String, item: String, message: Outgoing) {
+        let edited = async {
+            let room_id = RoomId::parse(&room).map_err(|_| "This is not the address of a room.".to_string())?;
+            let r = self.client.get_room(&room_id).ok_or_else(|| "This room is not known to the account (any more).".to_string())?;
+            if super::chat_send::encryption_state(&r).await? == crate::chat::Encryption::Unknown {
+                return Err("Whether this room is encrypted cannot be told yet.".to_string());
+            }
+            let timeline = self.timeline_holding(&room, &item).await?;
+            super::chat_send::edit(&timeline, &item, &message).await
+        }
+        .await;
+        match edited {
+            Ok(()) => self.tell(ChatUpdate::Queued { room }),
+            Err(why) => self.tell(ChatUpdate::EditNotSent { room, item, message, why }),
+        }
+    }
+
+    /// The deletion of an own message (CHAT-534): queued by the SDK. Nothing is told when it was taken: the redaction comes back
+    /// by the sync, and that is what the archive follows (CHAT-438). A refusal is told in words.
+    async fn delete(self: Arc<Self>, room: String, item: String, reason: Option<String>) {
+        let deleted = async {
+            let timeline = self.timeline_holding(&room, &item).await?;
+            super::chat_send::redact(&timeline, &item, reason.as_deref()).await
+        }
+        .await;
+        if let Err(why) = deleted {
+            self.tell(ChatUpdate::DeleteFailed { room, item, why });
         }
     }
 

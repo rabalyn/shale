@@ -66,8 +66,19 @@ async function showShale() {
   showTarget(r.state.cache);
 }
 
+/** CLIP-078: what a page save takes, the article (the default) or the whole page; kept in the browser. */
+async function showContent() {
+  const content = (await api.runtime.sendMessage({ type: "state" })).content;
+  document.getElementById("content-article").checked = content !== "page";
+  document.getElementById("content-page").checked = content === "page";
+  for (const radio of document.querySelectorAll('input[name="content"]')) {
+    radio.addEventListener("change", () => api.runtime.sendMessage({ type: "set_content", content: radio.value }));
+  }
+}
+
 async function main() {
   showShale().catch(() => {});
+  showContent().catch(() => {});
   const tabId = await targetTab();
   if (!tabId) return say("There is no page to save.", false);
   const selected = await hasSelection(tabId);

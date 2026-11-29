@@ -17,6 +17,9 @@ fn attaching(tag: &str, encryption: Encryption, files: &[(&str, &[u8])], text: &
         std::fs::write(p, bytes).unwrap();
     }
     h.st.files.env = super::super::state::files::Env { busy: crate::busy::Busy::default(), root: Some(h.dir.path().join("vault")), check: CheckEnv { private_folders: vec!["Contacts".into()], archive_folder: "Chat".into() } };
+    // (the check waits for the server's limit, which is the cap of the read: this one says it does not know)
+    let account = h.entries[0].id.clone();
+    h.st.files.limits.insert(account, None);
     let chat = h.chat.clone().unwrap();
     h.st.composer.draft(&chat).text = text.into();
     resolve_links(&mut h);
@@ -395,7 +398,7 @@ fn chat_529_cancel_before_the_file_left_sends_nothing() {
     h.st.composer.settings.undo_seconds = 30;
     let chat = h.chat.clone().unwrap();
     // a text held behind it keeps the file waiting
-    h.st.hold.push(super::super::composer::hold::Held { chat, message: Outgoing { body: "earlier".into(), html: None }, text: "earlier".into(), encrypted: true, due: h.t + 30.0 });
+    h.st.hold.push(super::super::composer::hold::Held { chat, message: Outgoing { body: "earlier".into(), html: None }, text: "earlier".into(), edit: None, encrypted: true, due: h.t + 30.0 });
     h.settle_box();
     h.click("composer-send");
     dialog_ready(&mut h, "A.txt");

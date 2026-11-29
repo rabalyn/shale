@@ -511,6 +511,8 @@ impl Watch {
             ChatUpdate::Error(e) => self.errors.push(e),
             ChatUpdate::NotifyModeFailed { room, why } => self.errors.push(format!("{room}: {why}")),
             ChatUpdate::NotSent { room, why, .. } => self.errors.push(format!("{room}: {why}")),
+            ChatUpdate::EditNotSent { room, why, .. } => self.errors.push(format!("{room}: {why}")),
+            ChatUpdate::DeleteFailed { room, why, .. } => self.errors.push(format!("{room}: {why}")),
             ChatUpdate::Restarted => self.restarts += 1,
             ChatUpdate::Queued { .. } => self.queued += 1,
             ChatUpdate::FileQueued { name, .. } => self.files_queued.push(name),
@@ -1548,7 +1550,7 @@ fn matrix_env_send_undo_within_the_window_sends_nothing_and_after_it_bob_gets_th
     let undone = unique("undone before it left");
     let chat = ChatRef { account: duo.alice.id.clone(), room: group.clone() };
     let mut hold = Hold::default();
-    hold.push(Held { chat, message: Outgoing { body: undone.clone(), html: None }, text: undone.clone(), encrypted: true, due: 5.0 });
+    hold.push(Held { chat, message: Outgoing { body: undone.clone(), html: None }, text: undone.clone(), edit: None, encrypted: true, due: 5.0 });
     assert!(hold.due(4.0).is_empty(), "not before its time");
     assert_eq!(hold.undo(0).map(|h| h.text), Some(undone.clone()), "Undo gives the text back");
     duo.listen(8);
@@ -1668,6 +1670,121 @@ fn matrix_env_send_by_default_an_unsigned_device_of_an_unverified_bob_gets_the_k
     second.sign_out(&bob2.id);
 }
 
+impl Duo {
+    /// Run the archive's rounds of Alice's account, taking in the updates of both accounts between them, until `done` says so.
+    fn drive(&mut self, a: &mut Archive, what: &str, mut done: impl FnMut(&Archive, &Watch) -> bool) {
+        let deadline = Instant::now() + Duration::from_secs(120);
+        loop {
+            a.pump(&self.signed, &self.wa);
+            if done(a, &self.wa) {
+                return;
+            }
+            assert!(Instant::now() < deadline, "waited two minutes for {what}; alice: {:?}; notes:\n{}", self.wa.errors, a.text());
+            self.step();
+        }
+    }
+
+    /// Alice's message of this text is in her timeline with its event id (the remote echo), and Bob has it too: its event id.
+    fn both_have(&mut self, id: &crate::chat::TimelineId, body: &str) -> String {
+        let has = |events: Vec<crate::chat::EventItem>| events.into_iter().find(|e| e.send.is_none() && e.event_id.starts_with('$') && matches!(&e.content, crate::chat::Content::Message(m) if m.body == body)).map(|e| e.event_id);
+        self.until("the message in both timelines", |a, b| has(a.events(id)).is_some() && has(b.events(id)).is_some());
+        has(self.wa.events(id)).unwrap()
+    }
+}
+
+// spec: CHAT-533, CHAT-538
+#[test]
+#[ignore = "needs the Matrix test stack on the homelab (src/matrix/env_tests.rs)"]
+fn matrix_env_send_alice_edits_her_message_bob_reads_the_replacement_and_the_archive_note_has_the_new_text() {
+    use crate::chat::{ChatCommand, Content, Outgoing};
+    let Some(stack) = Stack::up() else { return };
+    let Some(tool) = seed_tool() else { return };
+    let dir = TestDir::new("matrix-env-send-edit");
+    let group = scratch_room(&tool);
+    let mut duo = Duo::up(&stack, &dir);
+    let id = duo.open(&group);
+    let mut archive = Archive::new("matrix-env-send-edit-vault", &duo.alice, &[&group]);
+    let (old, new) = (unique("the first text"), unique("the **corrected** text"));
+    duo.alice_sends(&group, &old, None);
+    let event = duo.both_have(&id, &old);
+    let words = |events: Vec<crate::chat::EventItem>| events.into_iter().filter(|e| e.send.is_none()).collect::<Vec<_>>();
+    archive.timeline(&group, "Scratch", &words(duo.wa.events(&id)));
+    assert!(archive.text().contains(&old));
+    // Alice edits it (what the window hands over after the hold): the SDK sends the `m.replace`
+    let html = format!("<p>{}</p>", new.replace("**corrected**", "<strong>corrected</strong>"));
+    let queued = duo.wa.queued;
+    duo.signed.chat(&duo.alice.id.clone(), ChatCommand::Edit { room: group.clone(), item: event.clone(), message: Outgoing { body: new.clone(), html: Some(html.clone()) } });
+    duo.until("Bob reads the replacement and Alice's timeline too", |a, b| {
+        let edited = |events: Vec<crate::chat::EventItem>| events.iter().any(|e| e.event_id == event && matches!(&e.content, Content::Message(m) if m.body == new && m.edited && m.formatted.as_deref() == Some(html.as_str())));
+        edited(a.events(&id)) && edited(b.events(&id))
+    });
+    assert!(duo.wa.queued > queued, "the chat said the edit is in the stored send queue");
+    // one message, not two: an edit is no new message
+    assert_eq!(duo.wb.events(&id).iter().filter(|e| matches!(&e.content, Content::Message(m) if m.body == old || m.body == new)).count(), 1);
+    // the archive follows the edit that the sync brought: the block is changed where it is
+    duo.drive(&mut archive, "the edit in the note", |a, _| a.text().contains(&new));
+    let note = archive.text();
+    assert!(note.contains("*(edited)*") && !note.contains(&old), "{note}");
+    assert_eq!(note.matches(&new).count(), 1, "in place, once");
+    assert!(duo.wa.touched.iter().any(|(r, e)| r == &group && e == &event), "the sync told the archive of the edit: {:?}", duo.wa.touched);
+    // somebody else's message is not edited: the SDK refuses, and the text goes back with the reason in words
+    let theirs = tool_says(&tool, &["scratch-send", "--room", &group, "--text", &unique("Bob's own words")], "event");
+    duo.until("Bob's message in Alice's timeline", |a, _| a.events(&id).iter().any(|e| e.event_id == theirs));
+    let errors = duo.wa.errors.len();
+    duo.signed.chat(&duo.alice.id.clone(), ChatCommand::Edit { room: group.clone(), item: theirs, message: Outgoing { body: "not mine to change".into(), html: None } });
+    duo.until("the refusal in words", |a, _| a.errors.len() > errors);
+    assert!(duo.wa.errors.last().unwrap().contains("Only your own messages"), "{:?}", duo.wa.errors);
+    let (a, b) = (duo.alice.id.clone(), duo.bob.id.clone());
+    duo.signed.sign_out(&a);
+    duo.signed.sign_out(&b);
+}
+
+// spec: CHAT-534, CHAT-538, CHAT-444
+#[test]
+#[ignore = "needs the Matrix test stack on the homelab (src/matrix/env_tests.rs)"]
+fn matrix_env_send_alice_deletes_her_message_bob_sees_it_deleted_and_the_archive_note_is_purged_after_the_sync() {
+    use crate::chat::{ChatCommand, Content};
+    let Some(stack) = Stack::up() else { return };
+    let Some(tool) = seed_tool() else { return };
+    let dir = TestDir::new("matrix-env-send-delete");
+    let group = scratch_room(&tool);
+    let mut duo = Duo::up(&stack, &dir);
+    let id = duo.open(&group);
+    let mut archive = Archive::new("matrix-env-send-delete-vault", &duo.alice, &[&group]);
+    let secret = unique("the password is hunter2");
+    duo.alice_sends(&group, &secret, None);
+    let event = duo.both_have(&id, &secret);
+    let words = |events: Vec<crate::chat::EventItem>| events.into_iter().filter(|e| e.send.is_none()).collect::<Vec<_>>();
+    archive.timeline(&group, "Scratch", &words(duo.wa.events(&id)));
+    assert!(archive.text().contains(&secret), "the message is in the note");
+    // somebody else's message is not deleted (moderation is out of scope, CHAT-523): the refusal is in words
+    let theirs = tool_says(&tool, &["scratch-send", "--room", &group, "--text", &unique("Bob's words")], "event");
+    duo.until("Bob's message in Alice's timeline", |a, _| a.events(&id).iter().any(|e| e.event_id == theirs));
+    let errors = duo.wa.errors.len();
+    duo.signed.chat(&duo.alice.id.clone(), ChatCommand::Delete { room: group.clone(), item: theirs.clone(), reason: None });
+    duo.until("the refusal in words", |a, _| a.errors.len() > errors);
+    assert!(duo.wa.errors.last().unwrap().contains("Only your own messages"), "{:?}", duo.wa.errors);
+    // Alice deletes hers, with a reason: Bob and Alice's own timeline show it deleted
+    duo.signed.chat(&duo.alice.id.clone(), ChatCommand::Delete { room: group.clone(), item: event.clone(), reason: Some("shared by mistake".into()) });
+    duo.until("both timelines show it deleted", |a, b| {
+        let gone = |events: Vec<crate::chat::EventItem>| events.iter().any(|e| e.event_id == event && matches!(e.content, Content::Redacted));
+        gone(a.events(&id)) && gone(b.events(&id))
+    });
+    assert!(!message_bodies(&duo.wb.events(&id)).contains(&secret) && !message_bodies(&duo.wa.events(&id)).contains(&secret));
+    // the purge follows the redaction that the sync brought (CHAT-438): the block is "Message deleted", nothing of the text is left,
+    // and the deletion is queued for the history (CHAT-444, CHAT-446)
+    duo.drive(&mut archive, "the deletion in the note", |a, _| !a.text().contains(&secret));
+    let note = archive.text();
+    assert!(note.contains("*Message deleted*") && !note.contains("hunter2"), "{note}");
+    assert!(duo.wa.touched.iter().any(|(r, e)| r == &group && e == &event), "the sync told the archive of the redaction: {:?}", duo.wa.touched);
+    let queued = crate::gitsync::purge::pending(&crate::chat::archive::NoteIo::purge_store(&archive.vault).unwrap());
+    assert_eq!(queued.len(), 1, "queued for the history rewrite: {queued:?}");
+    assert!(!serde_json::to_string(&queued).unwrap().contains("hunter2"), "no text is queued");
+    let (a, b) = (duo.alice.id.clone(), duo.bob.id.clone());
+    duo.signed.sign_out(&a);
+    duo.signed.sign_out(&b);
+}
+
 /// A vault folder with these files, the way a person has one: the files of CHAT-524 come out of it by their links.
 fn vault_with(tag: &str, files: &[(&str, &[u8])]) -> (TestDir, crate::vault::Vault) {
     let dir = TestDir::new(tag);
@@ -1688,8 +1805,8 @@ fn file_command(vault: &crate::vault::Vault, room: &str, link: &str) -> (crate::
     let links = attach::resolve(vault, link);
     let Link::Attach(cand) = &links.items[0].link else { panic!("{link} is not a file: {:?}", links.items) };
     let no = AtomicBool::new(false);
-    let prepared = attach::prepare(&vault.root, cand, &CheckEnv { private_folders: vec![], archive_folder: "Chat".into() }, &no).unwrap();
-    let bytes = attach::read_confirmed(&vault.root, cand, &prepared, &no).unwrap_or_else(|e: ReadError| panic!("{e:?}"));
+    let prepared = attach::prepare(&vault.root, cand, &CheckEnv { private_folders: vec![], archive_folder: "Chat".into() }, attach::FALLBACK_CAP, &no).unwrap();
+    let bytes = attach::read_confirmed(&vault.root, cand, &prepared, attach::FALLBACK_CAP, &no).unwrap_or_else(|e: ReadError| panic!("{e:?}"));
     let file = crate::chat::FileOut { name: cand.name.clone(), mime: cand.mime.clone(), bytes: std::sync::Arc::new(bytes) };
     (crate::chat::ChatCommand::SendFile { room: room.to_string(), file }, prepared)
 }
@@ -1796,7 +1913,7 @@ fn matrix_env_send_a_note_with_planted_personal_data_is_blocked_until_checked_an
     let check = |link: &str| {
         let links = attach::resolve(&vault, link);
         let attach::Link::Attach(c) = &links.items[0].link else { panic!("{link}") };
-        (c.clone(), attach::prepare(&vault.root, c, &env, &no).unwrap())
+        (c.clone(), attach::prepare(&vault.root, c, &env, attach::FALLBACK_CAP, &no).unwrap())
     };
     // the note with the address: a finding, and the dialog's button is not enabled before the note was opened from there
     let (cand, prepared) = check("[[Planted]]");
