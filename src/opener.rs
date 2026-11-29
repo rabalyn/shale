@@ -653,6 +653,17 @@ pub fn judge_attachment(name: &str, data: &[u8]) -> Opening {
     Opening::Ask(format!("“{shown}” is {kind}. Shale opens only documents, pictures, sound and video without asking; another program would open this one."))
 }
 
+/// What program the first bytes of a file are when its name does not say so (`report.pdf` that is an
+/// ELF file, a script or a shortcut), so that an importer can save it under a harmless name
+/// (SEC-058). A name that already says program (`.sh`, `.exe`) is not a disguise: `None`.
+pub fn disguised_program(name: &str, head: &[u8]) -> Option<&'static str> {
+    let ext = extension(Path::new(&clean_name(name)));
+    if PROGRAM_EXTENSIONS.contains(&ext.as_str()) {
+        return None;
+    }
+    sniff_program(&head[..head.len().min(SNIFF_LEN)], &ext)
+}
+
 /// The first bytes of a file (empty when it cannot be read).
 fn head_of(path: &Path) -> Vec<u8> {
     use std::io::Read;

@@ -21,6 +21,14 @@ const FILTER: &str = include_str!("../../assets/import/shale-docx.lua");
 /// How long pandoc may run on one file before it is killed (IMP-035).
 pub const TIMEOUT: Duration = Duration::from_secs(120);
 
+/// What the pictures and files that pandoc extracts from one Word file may add up to (SEC-057): a
+/// crafted file can hold a few kilobytes that unpack to gigabytes. Over it the import fails and
+/// leaves nothing behind.
+pub const MAX_MEDIA_BYTES: u64 = 256 * 1024 * 1024;
+
+/// How many files pandoc may extract from one Word file (SEC-057).
+pub const MAX_MEDIA_FILES: usize = 2000;
+
 /// The longest name of a folder Shale makes for an import: half of the 255 bytes of ext4 and APFS (VAULT-026).
 const MAX_NAME: usize = 127;
 
@@ -257,7 +265,9 @@ pub fn prepare(c: &Convert, reserved: &mut HashSet<String>) -> Result<Prepared, 
     if let Some(line) = last {
         return Err(format!("pandoc could not read “{file}”: {line}"));
     }
+    check_media(&files, MAX_MEDIA_BYTES, MAX_MEDIA_FILES).map_err(|e| format!("“{file}” cannot be imported: {e}"))?;
     let text = crate::fsutil::read_to_string(&out).map_err(|e| format!("pandoc made no text for “{file}”: {e}"))?;
+    let text = inert_text(&text, &rel_to_string(&folder));
     let text = docx_look::colours_to_html(&docx_look::breaks_to_html(&docx_look::aligns_to_html(&text)));
     let kept = format!("{stem}.docx");
     let kept = crate::fsutil::portable_name(&crate::markdown::link_safe_name(&kept), MAX_NAME);
@@ -269,6 +279,65 @@ pub fn prepare(c: &Convert, reserved: &mut HashSet<String>) -> Result<Prepared, 
     reserved.insert(name);
     let folder_used = any.then_some(folder);
     Ok(Prepared { text, look: analysis.look.props(), original: folder_used.as_ref().filter(|_| c.keep_original).map(|f| f.join(&kept)), folder: folder_used, temp: Mutex::new(Some(temp.release())) })
+}
+
+/// The extracted files of `dir` must add up to at most `max_bytes` in at most `max_files` files; the
+/// error says which limit was passed (SEC-057).
+pub(crate) fn check_media(dir: &Path, max_bytes: u64, max_files: usize) -> Result<(), String> {
+    let (mut bytes, mut files) = (0u64, 0usize);
+    let mut todo = vec![dir.to_path_buf()];
+    while let Some(d) = todo.pop() {
+        let Ok(entries) = std::fs::read_dir(&d) else { continue };
+        for e in entries.flatten() {
+            let Ok(m) = std::fs::symlink_metadata(e.path()) else { continue };
+            if m.is_dir() {
+                todo.push(e.path());
+            } else {
+                files += 1;
+                bytes = bytes.saturating_add(m.len());
+                if files > max_files {
+                    return Err(format!("it holds more than {max_files} pictures and files"));
+                }
+                if bytes > max_bytes {
+                    return Err(format!("its pictures and files are larger than {} MB together", max_bytes / (1024 * 1024)));
+                }
+            }
+        }
+    }
+    Ok(())
+}
+
+/// pandoc's Markdown made inert (SEC-057, SEC-041): a Word file comes from a mail or a download. An
+/// embed `![[…]]` of the filter stays only when it names a file of the import folder `folder` that
+/// pandoc extracted (no `..`, no address, no other folder); any other (a picture the file links at a
+/// `file:` address or in another folder of the vault) becomes a line of text that says it was left
+/// out. All other text gets `[[` escaped and `file:` addresses broken (`remote_text::neutralise`).
+pub(crate) fn inert_text(text: &str, folder: &str) -> String {
+    use crate::remote_text::neutralise;
+    let own = |t: &str| t.strip_prefix(folder).and_then(|r| r.strip_prefix('/')).is_some_and(|r| !r.is_empty() && !r.contains([':', '\\', '|', '\n']) && r.split('/').all(|c| !c.is_empty() && c != ".." && c != "."));
+    let mut out = String::with_capacity(text.len());
+    let mut rest = text;
+    while let Some(i) = rest.find("![[") {
+        out.push_str(&neutralise(&rest[..i]));
+        let after = &rest[i + 3..];
+        match after.find("]]").filter(|j| !after[..*j].contains('\n')) {
+            Some(j) => {
+                let target = &after[..j];
+                if own(target) {
+                    out.push_str(&format!("![[{target}]]"));
+                } else {
+                    out.push_str(&neutralise(&format!("(picture left out: {target})")));
+                }
+                rest = &after[j + 2..];
+            }
+            None => {
+                out.push_str(&neutralise("![["));
+                rest = after;
+            }
+        }
+    }
+    out.push_str(&neutralise(rest));
+    out
 }
 
 /// The text of the note: the properties (the original, when kept, then the look of the file,
