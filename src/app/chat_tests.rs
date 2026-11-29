@@ -52,11 +52,13 @@ fn chat_109_the_title_is_the_room_and_a_room_of_the_sidebar_opens_in_a_chat_tab(
     let (mut app, _d) = test_app("chat-open");
     let ctx = Context::default();
     app.cfg.chat_accounts = vec![fake::entry()];
-    app.chat_tick(&ctx);
     let id = fake::entry().id;
     let (dev, design) = (demo_chat(&id, fake::DEV), demo_chat(&id, "!design:demo.test"));
     assert_eq!(app.chat_title(None), "Chat");
+    // before the first tick, so the made-up source (which answers on its own thread) cannot have
+    // delivered the rooms yet
     assert_eq!(app.chat_title(Some(&dev)), "Chat", "the rooms have not arrived");
+    app.chat_tick(&ctx);
     tick_until_rooms(&mut app, &ctx);
     assert_eq!(app.chat_title(Some(&dev)), "Development");
     assert_eq!(app.chat_title(Some(&demo_chat(&id, "!nothing"))), "Chat");
