@@ -30,7 +30,7 @@ Code looks as on screen: fenced code blocks and inline code are printed in their
 Pictures, drawings and PDFs embedded with `![[…]]` on a line of their own are drawn as
 thumbnails with their link as a small caption below (the same caption as in the editor, see
 [[Notes and links]]); so are the first frame of a video (needs ffmpeg) and the cover of a sound.
-An embed with nothing to show keeps its link text. A **picture inside a line** of text (`an icon ![[icon.png]] here`, also in a table cell, a list or a footnote) is drawn in the line, as in the reading view: 0.9 of the line high and sitting on its baseline like a letter, never wider than the line (a wider one is made smaller with its proportions kept); the line is no taller for it. A picture that cannot be read, any other embed inside a line (a drawing, a PDF, a sound or video) and every picture while the embeds checkbox is off stay their link text.
+An embed with nothing to show keeps its link text. A **picture inside a line** of text (`an icon ![[icon.png]] here`, also in a table cell, a list or a footnote) is drawn in the line, as in the reading view: 0.9 of the line high and sitting on its baseline like a letter, never wider than the line (a wider one is made smaller with its proportions kept); the line is no taller for it. A **small size in the link** (`![[icon.png|18]]`, `|alt|18`, `|18x18`, up to one and a half lines high) is kept: the icon is drawn at that size, in proportion to the text as in the editor at its usual 15-point text, and its row is as tall as it needs. A picture that cannot be read, any other embed inside a line (a drawing, a PDF, a sound or video) and every picture while the embeds checkbox is off stay their link text.
 
 The size is the one you see in the note, in proportion to the text (measured against the width
 of the editor's text column as it is on your screen, so a wider or narrower window gives the
@@ -887,7 +887,7 @@ missing is a red line `[missing: name]` in the PDF and a note in the message aft
 bar of the built-in export (a note with `print-*` properties has the plain indent, as there), tags are violet on a light
 field, and emoji such as the 📅 of a task's due date are set in an emoji font that Shale puts next to the document
 (the same Noto Emoji the built-in export draws with), not as an empty box. A **picture inside a line** of text (`an icon ![[icon.png]] here`, also in a
-table cell) is drawn in the line, as high as the line, like a letter; a missing one is the red
+table cell) is drawn in the line, as high as the line, like a letter (or at the small size its link gives it, `![[icon.png|18]]`, as in the editor); a missing one is the red
 `[missing: name]` in the line. Other embeds inside a line (a drawing, a PDF) stay their link text.
 
 **Wiki links:** the PDF holds only this note. A link to one of its own headings (`[[#Results]]`,

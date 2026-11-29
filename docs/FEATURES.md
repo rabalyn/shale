@@ -79,7 +79,7 @@ section of Settings → Keybindings that holds them.
 - **Small icons stay in the line** (EDIT-191): a picture with a small size in its link and text around it on its line
   (`![[icon.png|18]]`, `![[icon.png|alt|18]]` or `![[icon.png|18x18]]`, up to one and a half lines high) is drawn inside the line at that
   size, in the reading view and in the editor, so the words around it flow as one line; a picture alone on its line, or with
-  a larger size, is a block as before. The web clipper writes the icons of a page this way.
+  a larger size, is a block as before. The web clipper writes the icons of a page this way. The PDF and LaTeX exports draw the icon at that size too (PDF-030, TEX-031).
 
 ![Two small icons in a line, in the reading view](userguide/z_media/screenshots/inline-icons-reading.png)
 

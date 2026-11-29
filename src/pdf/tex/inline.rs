@@ -10,7 +10,7 @@ use crate::markdown;
 use crate::pdf::export::{over_white, print_bg, print_color};
 use crate::theme;
 use crate::vault::Vault;
-use eframe::egui::{Color32, FontFamily};
+use eframe::egui::{Color32, FontFamily, Vec2};
 use std::cell::RefCell;
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
@@ -198,7 +198,15 @@ impl<'a> Look<'a> {
                 None => return Some(files.missing(&format!("not readable: {}", l.target))),
             },
         };
-        Some(format!("\\raisebox{{-0.2\\baselineskip}}{{\\includegraphics[height=0.9\\baselineskip,width=\\linewidth,keepaspectratio]{{{name}}}}}"))
+        // the size its link gives it when that is small (EDIT-191), in lines: the editor's line is 1.5 of its text
+        let line = crate::embed_size::EDITOR_TEXT * 1.5;
+        let ask = l.embed_ask();
+        let small = image::image_dimensions(&abs).ok().and_then(|(w, h)| crate::embed_size::inline_size_in_export(Vec2::new(w as f32, h as f32), ask.width, ask.height, line, crate::embed_size::EDITOR_TEXT));
+        let frame = match small {
+            Some(size) => format!("width={:.3}\\baselineskip,height={:.3}\\baselineskip", size.x / line, size.y / line),
+            None => "height=0.9\\baselineskip,width=\\linewidth,keepaspectratio".to_string(),
+        };
+        Some(format!("\\raisebox{{-0.2\\baselineskip}}{{\\includegraphics[{frame}]{{{name}}}}}"))
     }
 }
 
