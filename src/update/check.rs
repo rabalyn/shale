@@ -310,7 +310,7 @@ pub fn parse_checksum(text: &str, name: &str) -> Result<String, String> {
 /// The newest release as GitHub tells it (`None`: nothing that may be offered).
 pub fn fetch_latest(source: &Source, cancel: &AtomicBool) -> Result<Option<Release>, String> {
     let _flow = tracing::info_span!("flow.update_check", peer = "app").entered();
-    let dir = crate::userdirs::temp_dir().join(format!("shale-update-{}-{}", std::process::id(), std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_nanos()).unwrap_or(0)));
+    let dir = std::env::temp_dir().join(format!("shale-update-{}-{}", std::process::id(), std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_nanos()).unwrap_or(0)));
     // a new folder of the person alone, never one that already exists
     crate::fsutil::create_private_dir_new(&dir).map_err(|e| format!("no temporary folder ({e})"))?;
     let file = dir.join("latest.json");

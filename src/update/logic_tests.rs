@@ -70,6 +70,7 @@ fn upd_003_the_release_is_read_and_drafts_prereleases_and_odd_tags_are_ignored()
 }
 
 // spec: UPD-003, UPD-021
+// spec: UPD-026
 #[test]
 fn upd_003_only_the_release_files_of_the_repository_are_downloaded_and_only_over_https() {
     let github = Source::github();
@@ -324,6 +325,7 @@ fn upd_012_the_mode_a_found_update_gets_follows_what_the_install_allows() {
 }
 
 // spec: UPD-020, UPD-015
+// spec: UPD-029
 #[test]
 fn upd_020_every_kind_is_described_and_a_manual_command_is_given_where_one_helps() {
     let archive = Path::new("/cache/shale/updates/0.7.0/shale-0.7.0-linux-x86_64.tar.gz");
@@ -803,6 +805,7 @@ fn upd_003_a_failed_request_is_an_error_in_words() {
     drop(gone);
 }
 
+// spec: UPD-028
 #[cfg(unix)]
 #[test]
 fn upd_017_a_windows_zip_replaces_the_program_keeps_shale_exe_old_and_replaces_the_files_of_the_install_marker() {
@@ -1513,6 +1516,7 @@ fn upd_010_the_state_installs_a_portable_folder_from_the_pretend_github_in_insta
     assert!(st.notice(&c).unwrap().text.contains("is damaged"), "{}", st.notice(&c).unwrap().text);
 }
 
+// spec: UPD-027
 #[cfg(unix)]
 #[test]
 fn upd_006_the_downloads_are_in_a_folder_of_the_person_below_the_data_folder_of_shale() {
