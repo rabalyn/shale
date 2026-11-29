@@ -3262,6 +3262,14 @@ impl ShaleApp {
         } else {
             self.keymap.cancel(Scope::Editor);
         }
+        // the buttons of the chat's input box come first as well, while that box has the keyboard (CHAT-522)
+        if std::mem::take(&mut self.chat.composer.focused) {
+            if let Some(a) = ui.input_mut(|i| self.keymap.poll(i, Scope::ChatBox)) {
+                self.chat.composer.press(a);
+            }
+        } else {
+            self.keymap.cancel(Scope::ChatBox);
+        }
         let action = ui.input_mut(|i| self.keymap.poll(i, Scope::Global));
         let is = |k: KeyAction| action == Some(k);
         let (mail_view, quick, new_note, toggle, back, fwd) = (is(KeyAction::MailView), is(KeyAction::QuickSwitcher), is(KeyAction::NewNote), is(KeyAction::ToggleReading), is(KeyAction::Back), is(KeyAction::Forward));

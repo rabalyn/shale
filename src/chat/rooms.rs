@@ -90,7 +90,7 @@ impl RoomList {
 }
 
 /// Lower case without accents, to compare names ("Café" and "cafe" are one).
-fn fold(s: &str) -> String {
+pub(crate) fn fold(s: &str) -> String {
     use unicode_normalization::UnicodeNormalization;
     s.nfd().filter(|c| !unicode_normalization::char::is_combining_mark(*c)).flat_map(char::to_lowercase).collect()
 }

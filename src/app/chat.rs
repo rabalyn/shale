@@ -99,6 +99,8 @@ impl ShaleApp {
         self.chat.window_focused = ctx.input(|i| i.focused);
         // what the settings say of the input box (CHAT-508, CHAT-507)
         self.chat.composer.settings = crate::chat::composer::Settings { send_key: crate::chat::composer::SendKey::parse(&self.cfg.chat_send_key), preview: self.cfg.chat_preview };
+        // how the keymap names the keys of the bar's buttons, for their tooltips (CHAT-522)
+        self.chat.composer.shortcuts = crate::chat::composer::bar::Button::ALL.into_iter().filter_map(|b| Some((b, self.keymap.hint(b.action()?)?))).collect();
         if self.chat.poll() {
             ctx.request_repaint();
         }

@@ -51,6 +51,8 @@ fontdb = { version = "0.24", default-features = false, features = ["fs", "memmap
 tracing = { version = "0.1", default-features = false, features = ["std"] }
 # names and paths of links are compared in NFC (NET-014)
 unicode-normalization = { version = "0.1", default-features = false }
+# the emoji table of the chat's input box (CHAT-521): Unicode's emoji list with the gemoji shortcodes; (MIT OR Apache-2.0) AND Unicode-3.0, already in the tree through matrix-sdk-ui
+emojis = "0.9"
 # the native file dialog of the compose box (SOC-058): the xdg-desktop-portal on Linux (no GTK, and no
 # Wayland handle code: the dialog has no parent window), the system dialog on macOS and Windows
 rfd = { version = "0.18", default-features = false, features = ["xdg-portal"] }
