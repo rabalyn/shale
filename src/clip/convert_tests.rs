@@ -8,6 +8,17 @@ fn md(html: &str) -> String {
     to_markdown(html, &mut |src, alt, _, _| format!("<img {src} {alt}>"))
 }
 
+// spec: CLIP-087
+#[test]
+fn clip_087_a_row_of_short_items_is_one_line_with_its_links_and_separators() {
+    assert_eq!(md("<p>Hit Chance › Expertise › <a href=\"https://e.org/i\">Intellect</a> › Spell Power</p>"), "Hit Chance › Expertise › [Intellect](https://e.org/i) › Spell Power");
+    assert_eq!(md("<p><a href=\"https://e.org/\">Home</a> / <a href=\"https://e.org/w\">WoW</a> / Guide</p>"), "[Home](https://e.org/) / [WoW](https://e.org/w) / Guide");
+    // two rows are two paragraphs
+    assert_eq!(md("<p>A › B</p><p>C › D</p>"), "A › B\n\nC › D");
+    // a separator in the middle of a line starts nothing
+    assert_eq!(md("<p>A → B / C • D</p>"), "A → B / C • D");
+}
+
 // spec: CLIP-035
 #[test]
 fn clip_035_the_allowed_elements_become_markdown() {
