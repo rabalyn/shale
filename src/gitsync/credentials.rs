@@ -3,9 +3,12 @@
 //!
 //! Git asks `GIT_ASKPASS` for a password. For a `Git` that Shale runs, `GIT_ASKPASS` is the Shale
 //! executable and the environment variable [`ASKPASS_ENV`] is `1`: started like that with one
-//! argument (git's prompt), `main` calls [`run_askpass`] before it opens anything, which reads the
-//! keyring entry of the server and user the prompt names, prints the token and exits. A prompt
-//! it has no token for gets no answer and exit code 1, so git fails at once, as it does without it.
+//! argument (git's prompt), `main` calls [`run_askpass`] before it opens anything. The helper does
+//! not read the keyring itself: it asks the Shale that started this git run over a private channel
+//! with the run's nonce ([`super::askpass_channel`], SEC-054), prints the token that comes back and
+//! exits. A prompt without an answer, and a helper started without a channel or with a nonce that
+//! is not valid (any other program), gets no output and exit code 1, so git fails at once, as it
+//! does without it.
 
 use super::Git;
 use crate::secret::Secret;
@@ -57,8 +60,9 @@ pub fn parse_prompt(prompt: &str) -> Option<Prompt> {
 }
 
 /// What the helper prints for a prompt: the token for a password prompt that names a user and a
-/// server with a stored token, nothing else (`lookup` reads the keyring).
-pub fn answer(prompt: &str, lookup: impl Fn(&str, &str) -> Option<Secret>) -> Option<Secret> {
+/// server with a stored token, nothing else (`lookup` reads the keyring; only the Shale that started
+/// git does, SEC-054).
+pub fn answer(prompt: &str, lookup: &dyn Fn(&str, &str) -> Option<Secret>) -> Option<Secret> {
     let p = parse_prompt(prompt)?;
     if !p.password {
         return None;
@@ -71,10 +75,11 @@ pub fn askpass_requested(env_value: Option<&std::ffi::OsStr>, args: &[String]) -
     env_value.is_some_and(|v| v == "1") && args.len() == 1 && (args[0].starts_with("Password for ") || args[0].starts_with("Username for "))
 }
 
-/// The helper: print the token (and a newline) and return 0, or print nothing and return 1.
+/// The helper: print the token the starting Shale gives (and a newline) and return 0, or print
+/// nothing and return 1.
 pub fn run_askpass(prompt: &str) -> i32 {
     use std::io::Write;
-    match answer(prompt, crate::secrets::git_token) {
+    match super::askpass_channel::ask_from_env(prompt) {
         Some(token) => {
             let mut out = std::io::stdout().lock();
             if out.write_all(token.expose().as_bytes()).and_then(|()| out.write_all(b"\n")).and_then(|()| out.flush()).is_ok() {
