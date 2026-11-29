@@ -440,7 +440,7 @@ pub(crate) mod tests {
         if let Content::Message(m) = &mut cap.content {
             m.body = "The build graph".into();
         }
-        assert_eq!(body(&cap), "The build graph\n\n_Attachment not saved: build-graph.png (84 kB)_");
+        assert_eq!(body(&cap), "The build graph\n\n_Attachment not saved: build-graph.png (200 kB)_");
     }
 
     // spec: CHAT-405

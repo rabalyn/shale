@@ -1103,6 +1103,8 @@ In a narrow sidebar the header wraps: the month name on its own line, the button
   saved posts (handles, ids and addresses on one line) and Word files (only their own pictures stay
   embeds, at most 256 MB and 2000 extracted files); a program called like a document is saved as
   `name.pdf.bin`, and a link preview reaches the public internet only (SEC-057, SEC-058).
+  Imports are read within a budget: a PDF or Word file over 256 MiB, an iCalendar file or canvas over 32 MiB, or a drawing with more
+  than 100 000 elements is refused with a message ("too large to open"), and a chat file longer than its message says is not saved (SEC-059).
 - **Keyboard first.** One of the three panes has the keyboard and is framed in the accent
   colour; Ctrl+H / Ctrl+L (Cmd+Shift+H / Cmd+Shift+L on macOS; the keys that go between the file list and the editor) move it between
   folders, list and message, and from the folders on into the left sidebar. The three panes keep
