@@ -1338,7 +1338,7 @@ key or a passphrase, never looks a key up on the network by itself, and tells yo
   `scripts/validate-docx.sh <file.docx>…` checks a Word file against Microsoft's WordprocessingML schema (the export tests do it for every file they
   write) and `scripts/docx-corpus.sh` runs the round trip, the schema check and a page count on 50 real-world Word files (developer tools). A Word
   file whose XML is nested more than 256 levels is refused at import with a message instead of crashing the program. Every pandoc run of
-  the import and the export is stopped after 120 seconds and when it needs more than 2 GB of memory (`GHCRTS=-M2g`), with a message and nothing written.
+  the import and the export is stopped after 120 seconds and when it needs more than 2 GB of memory (`GHCRTS=-M2g`), with a message and nothing written. pandoc, ffmpeg and ffprobe (the video and sound player) and the screen recorder's ffmpeg also run **confined** where the system can (Linux with Landlock, macOS `sandbox-exec`; Settings → Help says whether it does): they read only the system's folders, their own install folder and the file they are given (the export: the vault), write only in a temporary folder (the recorder: the folder of its clip) and open no network connection, so a crafted Word or video file cannot make them read another file of yours (SEC-060).
 
 - Choose the folder (one per project, for example) and tags. Small pictures from signatures are
   left out by default, and each attachment can be ticked on or off. The signature files of a signed

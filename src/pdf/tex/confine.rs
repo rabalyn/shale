@@ -24,12 +24,6 @@ const FONTS_TIMEOUT: Duration = Duration::from_secs(600);
 /// what it needs again).
 const CACHE_LIMIT: u64 = 1 << 30;
 
-/// The folders of the system that TeX and its fonts live in, and that hold nothing of the user's.
-const SYSTEM_READ: [&str; 14] = ["/usr", "/lib", "/lib32", "/lib64", "/libx32", "/bin", "/sbin", "/etc", "/opt", "/nix", "/gnu", "/var/lib", "/var/cache/fontconfig", "/dev"];
-
-/// The folders of macOS (and of Homebrew and MacPorts) that TeX and its fonts live in; they are only read on macOS.
-const MACOS_READ: [&str; 8] = ["/System", "/Library", "/private/etc", "/private/var/db", "/opt/homebrew", "/opt/local", "/Applications", "/Volumes"];
-
 /// Folders below the home of the user that TeX may read: the fonts of the user (the TeX trees are named by `kpsewhich`).
 const HOME_READ: [&str; 4] = [".fonts", ".local/share/fonts", ".config/fontconfig", ".cache/fontconfig"];
 
@@ -171,10 +165,7 @@ pub fn setup(engine: &Engine, work: &Path, tex_inputs: &[PathBuf], cancel: Optio
     std::fs::create_dir_all(&temp)?;
     let env = vec![("TEXMFVAR", private.clone().into_os_string()), ("TEXMFCACHE", private.into_os_string()), ("TMPDIR", temp.clone().into_os_string()), ("TEMP", temp.clone().into_os_string()), ("TMP", temp.into_os_string())];
     let policy = engine.confine.then(|| {
-        let mut read: Vec<PathBuf> = SYSTEM_READ.iter().map(PathBuf::from).collect();
-        if cfg!(target_os = "macos") {
-            read.extend(MACOS_READ.iter().map(PathBuf::from));
-        }
+        let mut read = crate::sandbox::policies::system_read();
         for (name, folders) in &known {
             // the private cache stands in for these two
             if !matches!(*name, "TEXMFVAR" | "TEXMFCACHE") {
