@@ -149,7 +149,7 @@ fn redirects_that_are_not_allowed_are_refused() {
     // to a scheme that is neither http nor https: nothing is requested there
     let (base, h) = mock_http_with(1, |_, _, _, _| redirect(301, "ftp://127.0.0.1/x"));
     let err = dav::request_with("GET", &format!("{base}/x"), &[], "", &acct(&base)).unwrap_err();
-    assert!(err.contains("kind of address that is not allowed"), "{err}");
+    assert!(err.contains("redirected to an address that is not allowed"), "{err}");
     h.join().unwrap();
     // a redirect that never ends stops after 5 follow-ups and is an error in words (CAL-030)
     let (base, h) = mock_http_with(6, |_, path, _, _| redirect(302, &format!("{path}x")));
@@ -169,13 +169,12 @@ fn a_redirect_is_not_followed_when_the_caller_says_so_and_an_access_token_stays_
     assert_eq!((r.status, r.url), (307, format!("{base}/token")), "the answer is the redirect itself");
     assert_eq!(h.join().unwrap(), vec!["POST /token".to_string()]);
     // a bearer token is never sent on to another server, even if curl would
-    let (other, ho) = answering(1, 200, "");
-    let target = format!("{other}/x");
+    // (the other server is not asked at all, SEC-051)
+    let target = "http://127.0.0.1:9/x".to_string();
     let (base, h) = mock_http_with(1, move |_, _, _, _| redirect(302, &target));
     let err = dav::request_with("GET", &format!("{base}/x"), &["Authorization: Bearer secret"], "", &acct("")).unwrap_err();
     assert!(err.contains("does not send your access token to another server"), "{err}");
     h.join().unwrap();
-    ho.join().unwrap();
 }
 
 // spec: CAL-020
@@ -356,7 +355,7 @@ fn a_redirect_loop_is_named_and_not_shown_as_its_last_status() {
     if !has_curl() {
         return;
     }
-    // curl follows five redirects and stops at the sixth answer
+    // five redirects are followed and the sixth answer ends it
     let (base, h) = mock_http_with(6, |_, _, _, _| redirect(302, "/again"));
     let url = format!("{base}/loop");
     let err = dav::request_bytes("GET", &url, &[], "", &acct(&base), 10_000).unwrap_err();

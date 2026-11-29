@@ -559,7 +559,8 @@ pub fn resolve_pds(did: &str) -> Result<String, String> {
     } else {
         return Err("unknown kind of account id".into());
     };
-    let doc = api("GET", &url, None, None)?;
+    // the host of a did:web account is named by its owner: nothing on this computer or its network (SEC-050)
+    let doc = if did.starts_with("did:web:") { api_public(&url)? } else { api("GET", &url, None, None)? };
     let pds = pds_of_did_doc(&doc).ok_or("the account has no data server")?;
     check_url(&pds)?;
     let pds = pds.trim_end_matches('/').to_string();
@@ -1536,6 +1537,17 @@ mod tests {
         let doc = json!({"service": [{"id": "#other", "serviceEndpoint": "https://no"}, {"id": "#atproto_pds", "type": "AtprotoPersonalDataServer", "serviceEndpoint": "https://pds.example"}]});
         assert_eq!(pds_of_did_doc(&doc).as_deref(), Some("https://pds.example"));
         assert!(resolve_pds("did:plc:a/../b").is_err() && resolve_pds("did:key:abc").is_err() && resolve_pds("did:web:evil.com/x").is_err());
+    }
+
+    // spec: SEC-050
+    #[test]
+    fn the_host_of_a_did_web_account_must_be_on_the_internet() {
+        crate::netguard::ENFORCE.with(|e| e.set(true));
+        for did in ["did:web:127.0.0.1%3A9", "did:web:localhost", "did:web:192.168.0.7", "did:web:169.254.169.254"] {
+            let e = resolve_pds(did).unwrap_err();
+            assert!(e.contains("not on the internet"), "{did}: {e}");
+        }
+        crate::netguard::ENFORCE.with(|e| e.set(false));
     }
 
     // spec: SOC-002, SOC-039

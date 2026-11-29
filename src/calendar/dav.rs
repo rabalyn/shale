@@ -171,7 +171,7 @@ const MAX_BYTES: u64 = 52_428_800;
 const MARK: &str = "\n__SHALE__";
 // (%{size_header}: bytes of all response headers, which `-i` puts before the body; works with
 // any curl, unlike %header{…} which needs curl 7.84)
-const WRITE_OUT: &str = "\n__SHALE__%{http_code}\t%{size_header}\t%{url_effective}";
+const WRITE_OUT: &str = "\n__SHALE__%{http_code}\t%{size_header}";
 const OTHER_SERVER: &str = "the event's address on the server points to a different server; Shale does not send your password there";
 
 #[derive(Clone, Debug, PartialEq)]
@@ -230,7 +230,7 @@ pub fn request_with(method: &str, url: &str, headers: &[&str], body: &str, acct:
 /// Like [`request_with`]; `follow` = false never follows a redirect (the OAuth2 token endpoint:
 /// its form holds secrets and must go only where it was addressed).
 pub fn request_opts(method: &str, url: &str, headers: &[&str], body: &str, acct: &Account, follow: bool) -> Result<Response, String> {
-    let mut r = request_bytes_opts(method, url, headers, body, acct, MAX_BYTES, How { follow, upload: None })?;
+    let mut r = request_bytes_opts(method, url, headers, body, acct, MAX_BYTES, How { follow, upload: None, public_only: false })?;
     let text = String::from_utf8_lossy(&r.body).into_owned();
     r.body.zeroize();
     Ok(Response { status: r.status, body: text, url: r.url, etag: r.etag })
@@ -253,7 +253,15 @@ pub struct BytesResponse {
 /// accepted when the answer finally comes from the same server (curl itself drops it on a
 /// redirect to another server).
 pub fn request_bytes(method: &str, url: &str, headers: &[&str], body: &str, acct: &Account, max_bytes: u64) -> Result<BytesResponse, String> {
-    request_bytes_opts(method, url, headers, body, acct, max_bytes, How { follow: true, upload: None })
+    request_bytes_opts(method, url, headers, body, acct, max_bytes, How { follow: true, upload: None, public_only: false })
+}
+
+/// Like [`request_bytes`] for an address that another person supplied (a picture of a post, the host of a `did:web`
+/// account): no login, and only servers on the public internet. The name is resolved here, every address must be
+/// public, and curl is pinned to the one that was checked, also for each redirect (SEC-050).
+pub fn request_bytes_public(method: &str, url: &str, headers: &[&str], max_bytes: u64) -> Result<BytesResponse, String> {
+    let none = Account { url: String::new(), username: String::new(), password: crate::secret::Secret::default() };
+    request_bytes_opts(method, url, headers, "", &none, max_bytes, How { follow: true, upload: None, public_only: true })
 }
 
 /// A file that curl sends as the body of a request (read by curl itself, so the bytes never pass
@@ -272,6 +280,8 @@ struct How<'a> {
     /// follow redirects
     follow: bool,
     upload: Option<Upload<'a>>,
+    /// the server is named by a stranger: only addresses of the public internet (SEC-050)
+    public_only: bool,
 }
 
 /// Whether a file path or type can stand in curl's `form` and `data-binary` values unchanged: no
@@ -293,22 +303,19 @@ pub fn request_upload(method: &str, url: &str, headers: &[&str], upload: Upload,
     if !curl_plain(p) || !curl_plain(mime) {
         return Err("the file cannot be sent (its name or type has special characters)".into());
     }
-    request_bytes_opts(method, url, headers, "", acct, max_bytes, How { follow: true, upload: Some(upload) })
+    request_bytes_opts(method, url, headers, "", acct, max_bytes, How { follow: true, upload: Some(upload), public_only: false })
 }
 
 /// The curl command of a request: its arguments hold no user name, password, header or body (they
 /// arrive on standard input, `-K -`, SEC-002), and `-q` comes first so that `~/.curlrc` is ignored.
-fn curl_command(follow: bool, protos: &str, max_time: &str, max_bytes: u64, method: &str, url: &str) -> std::process::Command {
+fn curl_command(protos: &str, max_time: &str, max_bytes: u64, method: &str, url: &str, pin: Option<&str>) -> std::process::Command {
     let mut curl = crate::program::command("curl");
     // -q must come first: don't read ~/.curlrc (it could turn off certificate checks or trace the password to a file)
-    curl.args(["-q", "-sS", "-i"]).args(if follow { &["-L", "--max-redirs", "5"][..] } else { &[][..] }).args(["--proto", protos, "--proto-redir", protos]).args([
-        "--connect-timeout",
-        "10",
-        "--max-time",
-        max_time,
-        "--max-filesize",
-        &max_bytes.to_string(),
-    ]);
+    // curl never follows a redirect itself (SEC-051): `request_bytes_opts` reads the answer, checks the next address and asks again
+    curl.args(["-q", "-sS", "-i", "--max-redirs", "0"]).args(["--proto", protos, "--proto-redir", protos]).args(["--connect-timeout", "10", "--max-time", max_time, "--max-filesize", &max_bytes.to_string()]);
+    if let Some(p) = pin {
+        curl.args(["--resolve", p]);
+    }
     // tests only: trust the test environment's certificate authority (tests/caldav-env/, CALENV-002)
     #[cfg(test)]
     if let Some(ca) = TEST_CA.lock().unwrap().as_ref() {
@@ -318,9 +325,56 @@ fn curl_command(follow: bool, protos: &str, max_time: &str, max_bytes: u64, meth
     curl
 }
 
+/// The most redirects one request follows.
+const MAX_REDIRECTS: usize = 5;
+
+/// One request, and the redirects of its answer when `how.follow`: each hop is a request of its own to an address that
+/// passed `check_url`, so nothing is fetched from an address that is not allowed (SEC-051). A redirect to another
+/// server drops the user name and password and is refused when the request carries an `Authorization` header; a
+/// `301`, `302` or `303` after a `POST` goes on as a `GET` without a body, like curl does.
 fn request_bytes_opts(method: &str, url: &str, headers: &[&str], body: &str, acct: &Account, max_bytes: u64, how: How) -> Result<BytesResponse, String> {
-    let How { follow, upload } = how;
+    let with_auth = headers.iter().any(|h| h.trim_start().to_ascii_lowercase().starts_with("authorization:"));
+    let (mut at, mut method, mut body, mut upload) = (url.to_string(), method, body, how.upload);
+    let mut login: Option<Account> = None;
+    let mut hops = 0;
+    loop {
+        let (mut r, location) = request_hop(method, &at, headers, body, login.as_ref().unwrap_or(acct), max_bytes, How { upload, ..how })?;
+        let Some(next) = location.filter(|_| how.follow && matches!(r.status, 301 | 302 | 303 | 307 | 308)) else {
+            r.url = at;
+            return Ok(r);
+        };
+        if hops == MAX_REDIRECTS {
+            return Err("the server sent the request on too many times (a redirect loop) — check the address".into());
+        }
+        hops += 1;
+        let next = without_user_info(&resolve(&at, &next));
+        check_url(&next).map_err(|e| format!("the server redirected to an address that is not allowed: {e}"))?;
+        if !same_server(&next, &at) {
+            if with_auth {
+                return Err(format!("the server sent the request on to {}; Shale does not send your access token to another server", host_of(&next)));
+            }
+            login = Some(Account { url: String::new(), username: String::new(), password: crate::secret::Secret::default() });
+        }
+        if r.status == 303 || (matches!(r.status, 301 | 302) && method == "POST") {
+            method = "GET";
+            body = "";
+            upload = None;
+        }
+        at = next;
+    }
+}
+
+/// One request to `url`, no redirect followed; the answer and the address its `Location` header names.
+fn request_hop(method: &str, url: &str, headers: &[&str], body: &str, acct: &Account, max_bytes: u64, how: How) -> Result<(BytesResponse, Option<String>), String> {
+    let (upload, public_only) = (how.upload, how.public_only);
     let origin = check_url(url)?;
+    let pin = if public_only && crate::netguard::enforced() {
+        let a = crate::netguard::pin(&origin.host, origin.port)?;
+        let ip = if a.is_ipv6() { format!("[{}]", a.ip()) } else { a.ip().to_string() };
+        Some(format!("{}:{}:{ip}", origin.host, origin.port))
+    } else {
+        None
+    };
     if !method.chars().all(|c| c.is_ascii_uppercase()) || method.is_empty() {
         return Err(format!("bad request method {method:?}"));
     }
@@ -370,11 +424,10 @@ fn request_bytes_opts(method: &str, url: &str, headers: &[&str], body: &str, acc
         quote_into(&mut cfg, &[h]);
         cfg.push('\n');
     }
-    let with_auth = headers.iter().any(|h| h.trim_start().to_ascii_lowercase().starts_with("authorization:"));
     // a local http server may redirect to http; the final address is checked below
     let protos = if origin.scheme == "http" { "=http,https" } else { "=https" };
     let max_time = if max_bytes > 10_000_000 || upload.is_some() { "300" } else { "30" };
-    let mut curl = curl_command(follow, protos, max_time, max_bytes, method, url);
+    let mut curl = curl_command(protos, max_time, max_bytes, method, url, pin.as_deref());
     let mut child = curl.stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::piped()).spawn().map_err(|e| format!("could not run curl ({e}) — is curl installed?"))?;
     child.stdin.take().unwrap().write_all(cfg.as_bytes()).map_err(|e| e.to_string())?;
     drop(cfg);
@@ -394,8 +447,8 @@ fn request_bytes_opts(method: &str, url: &str, headers: &[&str], body: &str, acc
         return Err(if err.is_empty() { "no answer from the server".into() } else { err });
     };
     let tail = String::from_utf8_lossy(&raw[pos + MARK.len()..]).into_owned();
-    let mut fields = tail.splitn(3, '\t');
-    let (code, header_len, effective) = (fields.next().unwrap_or(""), fields.next().unwrap_or(""), fields.next().unwrap_or(""));
+    let mut fields = tail.splitn(2, '\t');
+    let (code, header_len) = (fields.next().unwrap_or(""), fields.next().unwrap_or(""));
     let status: u16 = code.trim().parse().unwrap_or(0);
     let header_len = header_len.trim().parse::<usize>().unwrap_or(0).min(pos);
     let head = String::from_utf8_lossy(&raw[..header_len]).into_owned();
@@ -409,16 +462,9 @@ fn request_bytes_opts(method: &str, url: &str, headers: &[&str], body: &str, acc
     if body.len() as u64 > max_bytes {
         return Err(too_big(max_bytes));
     }
-    // older curl (7.x) puts the request's user name and password into the final address after a
-    // redirect: never check, compare or return them
-    let effective = if effective.trim().is_empty() { url.to_string() } else { without_user_info(effective.trim()) };
-    if effective != url {
-        check_url(&effective).map_err(|e| format!("the server redirected to an address that is not allowed: {e}"))?;
-        if with_auth && !same_server(&effective, url) {
-            return Err(format!("the server sent the request on to {}; Shale does not send your access token to another server", host_of(&effective)));
-        }
-    }
-    Ok(BytesResponse { status, body, url: effective, etag: clean_etag(&etag), content_type })
+    // curl followed nothing: the answer is the one of `url`
+    let location = last_header(&head, "location").filter(|l| !l.is_empty() && !has_control(l));
+    Ok((BytesResponse { status, body, url: url.to_string(), etag: clean_etag(&etag), content_type }, location))
 }
 
 /// The words for a curl exit code other than 0 (CAL-030). Unknown codes say the number, so a report can name it.
@@ -582,16 +628,14 @@ fn is_2xx(s: u16) -> bool {
     (200..300).contains(&s)
 }
 
-/// For discovery only: some hosted services send the account on to another server. curl doesn't
-/// send the password along such a redirect (right), so ask the final address directly — but
-/// only over https. The calendars found there show their server in the dialog before adding.
-fn propfind_following(url: &str, depth: &str, body: &str, acct: &Account) -> Result<Response, String> {
-    let r = request("PROPFIND", url, depth, body, acct)?;
-    if r.status == 401 && !same_server(&r.url, url) && r.url.to_ascii_lowercase().starts_with("https://") {
-        let next = r.url.clone();
-        return request("PROPFIND", &next, depth, body, acct);
+/// Discovery sends the password only to the server the person entered (SEC-051): an address the answer names on
+/// another server is refused, not asked.
+fn same_server_only(url: &str, entered: &str) -> Result<(), String> {
+    if same_server(url, entered) {
+        Ok(())
+    } else {
+        Err(format!("the server named {} as the place of the calendars; Shale does not send your password to another server — enter that address instead", host_of(url)))
     }
-    Ok(r)
 }
 
 /// The answer says something about calendars (a calendar, the home or the principal).
@@ -628,10 +672,10 @@ pub fn discover_until(acct: &Account, cancel: &Cancel) -> Result<Vec<FoundCalend
     check_url(entered)?;
     let first_props = propfind_body(&format!("<d:current-user-principal/><c:calendar-home-set/>{CAL_PROPS}"));
     go_on(cancel)?;
-    let first = tracing::info_span!("flow.caldav_discover.probe", peer = "caldav").in_scope(|| propfind_following(entered, "0", &first_props, acct))?;
+    let first = tracing::info_span!("flow.caldav_discover.probe", peer = "caldav").in_scope(|| request("PROPFIND", entered, "0", &first_props, acct))?;
     let r = if matches!(first.status, 404 | 405) || (is_2xx(first.status) && !useful(&first.body)) {
         go_on(cancel)?;
-        let wk = tracing::info_span!("flow.caldav_discover.well_known", peer = "caldav").in_scope(|| propfind_following(&resolve(entered, "/.well-known/caldav"), "0", &first_props, acct))?;
+        let wk = tracing::info_span!("flow.caldav_discover.well_known", peer = "caldav").in_scope(|| request("PROPFIND", &resolve(entered, "/.well-known/caldav"), "0", &first_props, acct))?;
         if is_2xx(wk.status) || !is_2xx(first.status) {
             wk
         } else {
@@ -652,16 +696,18 @@ pub fn discover_until(acct: &Account, cancel: &Cancel) -> Result<Vec<FoundCalend
     if home.is_none() {
         if let Some(p) = resps.iter().find_map(|x| x.prop_href(DAV, "current-user-principal")) {
             let purl = resolve(&r.url, &p);
+            same_server_only(&purl, entered)?;
             go_on(cancel)?;
-            let pr = tracing::info_span!("flow.caldav_discover.principal", peer = "caldav").in_scope(|| propfind_following(&purl, "0", &propfind_body("<c:calendar-home-set/>"), acct))?;
+            let pr = tracing::info_span!("flow.caldav_discover.principal", peer = "caldav").in_scope(|| request("PROPFIND", &purl, "0", &propfind_body("<c:calendar-home-set/>"), acct))?;
             check(&pr, &purl)?;
             let pdoc = parse(&pr.body)?;
             home = responses(&pdoc).iter().find_map(|x| x.prop_href(CALDAV, "calendar-home-set")).map(|h| resolve(&pr.url, &h));
         }
     }
     let home = home.unwrap_or_else(|| r.url.clone());
+    same_server_only(&home, entered)?;
     go_on(cancel)?;
-    let hr = tracing::info_span!("flow.caldav_discover.calendars", peer = "caldav").in_scope(|| propfind_following(&home, "1", &propfind_body(CAL_PROPS), acct))?;
+    let hr = tracing::info_span!("flow.caldav_discover.calendars", peer = "caldav").in_scope(|| request("PROPFIND", &home, "1", &propfind_body(CAL_PROPS), acct))?;
     check(&hr, &home)?;
     let hdoc = parse(&hr.body)?;
     let (found, refused2) = calendars_in(&responses(&hdoc), &hr.url);
@@ -920,10 +966,10 @@ pub(crate) mod tests {
         assert_eq!(s, "\"a\\\"b:c\\\\d\\r\\n\\te\"");
     }
 
-    // spec: SEC-002
+    // spec: SEC-002, SEC-051
     #[test]
     fn the_curl_command_has_no_secret_in_it_and_ignores_the_curlrc() {
-        let cmd = curl_command(true, "=https", "30", 1000, "PROPFIND", "https://dav.example.com/cal/");
+        let cmd = curl_command("=https", "30", 1000, "PROPFIND", "https://dav.example.com/cal/", None);
         let args: Vec<String> = cmd.get_args().map(|a| a.to_string_lossy().into_owned()).collect();
         assert_eq!(args.first().map(String::as_str), Some("-q"), "{args:?}");
         let k = args.iter().position(|a| a == "-K").expect("the configuration is read with -K");
@@ -1499,6 +1545,52 @@ pub(crate) mod tests {
         let r = request("PROPFIND", &format!("{base}/a"), "0", "<x/>", &acct).unwrap();
         assert_eq!((r.status, r.etag.as_deref(), r.url.as_str()), (207, Some("\"new\""), format!("{base}/b").as_str()));
         assert_eq!(r.body, "<x>HTTP/1.1 200 OK\r\n\r\nnot a header</x>");
+    }
+
+    // spec: SEC-051
+    #[test]
+    fn a_redirect_is_checked_before_it_is_followed_and_never_takes_the_password_to_another_server() {
+        if !has_curl() {
+            return;
+        }
+        let acct = Account { url: String::new(), username: "ada".into(), password: crate::secret::Secret::from("pw-1") };
+        // an address that is not allowed is never asked
+        let (base, h) = mock_http_with(1, |_, _, _, _| (302, "Location: http://other.example/x\r\n".into(), String::new()));
+        let e = request("GET", &format!("{base}/a"), "0", "", &acct).unwrap_err();
+        assert!(e.contains("not allowed"), "{e}");
+        assert_eq!(h.join().unwrap().len(), 1);
+        // another server gets the request without the login
+        let seen = std::sync::Arc::new(std::sync::Mutex::new(String::new()));
+        let log = seen.clone();
+        let (second, h2) = mock_http_with(1, move |_, _, headers, _| {
+            *log.lock().unwrap() = headers.to_ascii_lowercase();
+            (200, String::new(), "ok".into())
+        });
+        let target = format!("{second}/x");
+        let (first, h1) = mock_http_with(1, move |_, _, _, _| (302, format!("Location: {target}\r\n"), String::new()));
+        let r = request("GET", &format!("{first}/a"), "0", "", &acct).unwrap();
+        assert_eq!((r.status, r.body.as_str(), r.url.as_str()), (200, "ok", format!("{second}/x").as_str()));
+        assert!(!seen.lock().unwrap().contains("authorization"), "{}", seen.lock().unwrap());
+        h1.join().unwrap();
+        h2.join().unwrap();
+        // a token is not sent on to another server at all
+        let (second, _h) = mock_http_with(1, |_, _, _, _| (200, String::new(), "ok".into()));
+        let target = format!("{second}/x");
+        let (first, _h) = mock_http_with(1, move |_, _, _, _| (302, format!("Location: {target}\r\n"), String::new()));
+        let e = request_bytes("GET", &format!("{first}/a"), &["Authorization: Bearer t"], "", &acct, 1000).unwrap_err();
+        assert!(e.contains("another server"), "{e}");
+        // a loop ends
+        let (base, _h) = mock_http_with(MAX_REDIRECTS + 1, |_, _, _, _| (302, "Location: /a\r\n".into(), String::new()));
+        let e = request("GET", &format!("{base}/a"), "0", "", &acct).unwrap_err();
+        assert!(e.contains("too many"), "{e}");
+    }
+
+    // spec: SEC-051
+    #[test]
+    fn discovery_asks_only_the_server_that_was_entered() {
+        assert!(same_server_only("https://dav.example.com/principals/a/", "https://dav.example.com").is_ok());
+        let e = same_server_only("https://other.example/principals/a/", "https://dav.example.com").unwrap_err();
+        assert!(e.contains("other.example") && e.contains("another server"), "{e}");
     }
 
     // spec: CAL-004, SEC-004

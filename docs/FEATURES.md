@@ -1577,6 +1577,9 @@ TU Darmstadt (`matrix.tu-darmstadt.de`, login through `login.tu-darmstadt.de`): 
   browser), **replies** with the quoted message, "(edited)", "Message deleted", reactions with their
   counts (who reacted on hover), emotes, notices, short lines for joins and room changes, and
   "Unable to decrypt" with the reason. Scrolling to the top loads older messages (CHAT-102, CHAT-106).
+- **Messages that cannot be vouched for are marked** (CHAT-451): in an encrypted room a message from an unverified sender or device,
+  from an unknown or mismatching device, or sent unencrypted has a badge by its time ("⚠ unverified", "⚠ not trusted",
+  "⚠ not encrypted") with the reason on hover, and a saved chat gets a `> [!caution]` line under it.
 - **Verify this device** (CHAT-300 to CHAT-311): under each account in Settings → Matrix and in a banner above a room: the
   state of the device and of the key backup, the account's devices, **Use another device** (the seven pictures of a SAS
   comparison with their names; a request of another device pops up to accept or decline) and **Enter recovery key or

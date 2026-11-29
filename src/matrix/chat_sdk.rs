@@ -4,14 +4,17 @@
 
 use super::chat_map::{RawAttachment, RawContent, RawEvent, RawItem, RawMembership, RawMessage, RawPerson, RawReply, RawRoom, RawThread};
 use crate::chat::notify::NotifyMode;
-use crate::chat::{MediaKey, MsgKind, UtdReason};
+use crate::chat::{MediaKey, MsgKind, Shield, UtdReason};
 use matrix_sdk::deserialized_responses::TimelineEvent;
 use matrix_sdk::notification_settings::{NotificationSettings, RoomNotificationMode};
 use matrix_sdk::ruma::events::room::message::MessageType;
 use matrix_sdk::ruma::events::room::MediaSource;
 use matrix_sdk::ruma::{OwnedMxcUri, OwnedUserId, UserId};
 use matrix_sdk::Room;
-use matrix_sdk_ui::timeline::{EmbeddedEvent, EncryptedMessage, LatestEventValue, MembershipChange, MsgLikeContent, MsgLikeKind, Profile, RoomExt, TimelineDetails, TimelineItem, TimelineItemContent, TimelineItemKind, VirtualTimelineItem};
+use matrix_sdk_ui::timeline::{
+    EmbeddedEvent, EncryptedMessage, LatestEventValue, MembershipChange, MsgLikeContent, MsgLikeKind, Profile, RoomExt, TimelineDetails, TimelineEventShieldState, TimelineEventShieldStateCode, TimelineItem, TimelineItemContent,
+    TimelineItemKind, VirtualTimelineItem,
+};
 
 /// The key of a media source (CHAT-107): the `mxc://` address of a plain file, the JSON of an encrypted file's
 /// description (its address, key and hashes). `source_of` is the way back.
@@ -181,6 +184,30 @@ fn content(content: &TimelineItemContent) -> RawContent {
     }
 }
 
+/// The SDK's shield of an event as the window's (SEC-052): the lax reading that Element shows (a grey shield for a
+/// sender that is not verified, a red one for a device that is unknown or does not match, red for a message that
+/// was not encrypted in an encrypted room).
+fn shield_of(s: TimelineEventShieldState) -> Shield {
+    match s {
+        TimelineEventShieldState::None => Shield::Sound,
+        TimelineEventShieldState::Grey { .. } => Shield::Unverified,
+        TimelineEventShieldState::Red { code: TimelineEventShieldStateCode::SentInClear } => Shield::InTheClear,
+        TimelineEventShieldState::Red { .. } => Shield::Suspect,
+    }
+}
+
+/// The shield of an event that was fetched by its id (SEC-052): the same reading, from what the SDK keeps of how the
+/// event arrived. In an encrypted room an event without that was not encrypted.
+fn fetched_shield(ev: &TimelineEvent, room_encrypted: bool) -> Shield {
+    if !room_encrypted {
+        return Shield::Sound;
+    }
+    match ev.encryption_info() {
+        None => Shield::InTheClear,
+        Some(info) => shield_of(TimelineEventShieldState::from(info.verification_state.to_shield_state_lax())),
+    }
+}
+
 /// One item of the timeline.
 pub fn item(item: &TimelineItem) -> RawItem {
     match item.kind() {
@@ -201,6 +228,7 @@ pub fn item(item: &TimelineItem) -> RawItem {
                     let (sender, preview) = ready(&r.event).map(|e| embedded(e)).unwrap_or_default();
                     RawReply { event_id: r.event_id.to_string(), sender, preview }
                 }),
+                shield: shield_of(e.get_shield(false)),
                 thread_root: msglike.and_then(|m| m.thread_root.as_ref()).map(ToString::to_string),
                 thread: msglike.and_then(|m| m.thread_summary.as_ref()).map(|t| {
                     let (latest_sender, latest_preview) = ready(&t.latest_event).map(|e| embedded(e)).unwrap_or_default();
@@ -217,6 +245,8 @@ pub struct Fetched {
     pub sender: OwnedUserId,
     pub ts_ms: i64,
     pub what: What,
+    /// how far the event can be trusted to be from its sender (SEC-052)
+    pub shield: Shield,
 }
 
 /// What a fetched event is.
@@ -233,7 +263,7 @@ pub enum What {
 
 /// What a fetched event is, read the way the timeline reads it (CHAT-438): a message has its HTML cleaned and the
 /// fallback of a reply taken out, as the timeline does, so that the same message gives the same block in the note.
-pub fn fetched(ev: &TimelineEvent) -> Option<Fetched> {
+pub fn fetched(ev: &TimelineEvent, room_encrypted: bool) -> Option<Fetched> {
     use matrix_sdk::ruma::events::room::message::Relation;
     use matrix_sdk::ruma::events::{AnySyncMessageLikeEvent as Any, AnySyncTimelineEvent, SyncMessageLikeEvent as Sync};
     use matrix_sdk::ruma::html::{HtmlSanitizerMode, RemoveReplyFallback};
@@ -254,7 +284,7 @@ pub fn fetched(ev: &TimelineEvent) -> Option<Fetched> {
         Any::RoomEncrypted(Sync::Original(_)) => What::Unreadable,
         _ => What::Other,
     };
-    Some(Fetched { sender, ts_ms, what })
+    Some(Fetched { sender, ts_ms, what, shield: fetched_shield(ev, room_encrypted) })
 }
 
 /// Apply the latest edit among the events that replace a message (the newest one its sender made). False when the

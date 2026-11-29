@@ -8,7 +8,7 @@
 //! is worded, what a membership line says. So the tests build raw items and SDK diffs by hand.
 
 use crate::chat::notify::NotifyMode;
-use crate::chat::{Attachment, Content, EventItem, MediaKey, Message, MsgKind, Reaction, ReplyTo, RoomKind, RoomSummary, Sender, ThreadSummary, TimelineDiff, TimelineItem, UtdReason};
+use crate::chat::{Attachment, Content, EventItem, MediaKey, Message, MsgKind, Reaction, ReplyTo, RoomKind, RoomSummary, Sender, Shield, ThreadSummary, TimelineDiff, TimelineItem, UtdReason};
 use matrix_sdk_base::crypto::types::events::UtdCause;
 use matrix_sdk_ui::eyeball_im::VectorDiff;
 
@@ -105,6 +105,8 @@ pub struct RawEvent {
     pub in_reply_to: Option<RawReply>,
     pub thread_root: Option<String>,
     pub thread: Option<RawThread>,
+    /// the SDK's shield of the event (SEC-052)
+    pub shield: Shield,
 }
 
 /// One item of an SDK timeline.
@@ -220,6 +222,7 @@ fn event(raw: RawEvent, ctx: &Ctx<'_>) -> Option<EventItem> {
         in_reply_to: raw.in_reply_to.map(|r| ReplyTo { event_id: r.event_id, sender: r.sender, preview: r.preview }),
         thread_root: raw.thread_root,
         thread: raw.thread.map(|t| ThreadSummary { reply_count: t.replies, latest_sender: t.latest_sender, latest_preview: t.latest_preview }),
+        shield: raw.shield,
     })
 }
 
@@ -391,6 +394,16 @@ mod tests {
             in_reply_to: None,
             thread_root: None,
             thread: None,
+            shield: Shield::Sound,
+        }
+    }
+
+    // spec: CHAT-451, SEC-052
+    #[test]
+    fn the_shield_of_an_event_is_kept_on_its_item() {
+        for shield in [Shield::Sound, Shield::Unverified, Shield::Suspect, Shield::InTheClear] {
+            let Some(TimelineItem::Event(e)) = item(RawItem::Event(Box::new(RawEvent { shield, ..text("$s", "ada", "x") })), &CTX) else { panic!("an event") };
+            assert_eq!(e.shield, shield);
         }
     }
 

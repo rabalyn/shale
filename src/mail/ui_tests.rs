@@ -637,7 +637,7 @@ fn sound_bytes(ext: &str) -> Vec<u8> {
     v
 }
 
-// spec: MAIL-240
+// spec: MAIL-240, SEC-028
 #[test]
 fn mail_240_the_reading_pane_offers_the_player_for_every_audio_type_and_nothing_plays_by_itself() {
     let mut w = W::new("audio", true);
@@ -648,6 +648,8 @@ fn mail_240_the_reading_pane_offers_the_player_for_every_audio_type_and_nothing_
     cases.push(("Nameless sound".into(), "voice".into(), "audio/x-wav".into(), sound_bytes("wav"), true));
     cases.push(("Unknown sound".into(), "voice".into(), "audio/x-unknown".into(), vec![1, 2, 3], false));
     cases.push(("Plain text".into(), "notes.txt".into(), "text/plain".into(), b"hello".to_vec(), false));
+    // SEC-028: what is called a sound but starts like a playlist gets no player
+    cases.push(("Playlist".into(), "voice.mp3".into(), "audio/mpeg".into(), b"#EXTM3U\n#EXT-X-VERSION:3\n".to_vec(), false));
     {
         let mut s = w.server.state();
         for (subject, name, mime, data, _) in &cases {
@@ -673,7 +675,7 @@ fn mail_240_the_reading_pane_offers_the_player_for_every_audio_type_and_nothing_
             assert!(crate::media::is_audio(&file), "{subject}: the player knows it by its extension: {file:?}");
             last = Some(file);
         } else {
-            assert!(w.app.mail.att_audio.is_none(), "{subject}: nothing is copied");
+            assert!(w.app.mail.att_audio.as_ref().is_none_or(|a| a.files.iter().all(Option::is_none)), "{subject}: nothing is copied");
         }
         assert!(w.app.media.current().is_none(), "{subject}: nothing plays by itself");
     }

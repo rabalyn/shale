@@ -138,7 +138,19 @@ mod tests {
     use crate::chat::{Message, Sender, UtdReason};
 
     fn item(room_id: &str, own: bool, content: Content) -> EventItem {
-        EventItem { event_id: "$e".into(), room_id: room_id.into(), sender: Sender { user_id: "@ben:x".into(), name: "Ben".into(), avatar: None }, ts: 1, own, content, reactions: vec![], in_reply_to: None, thread_root: None, thread: None }
+        EventItem {
+            event_id: "$e".into(),
+            room_id: room_id.into(),
+            sender: Sender { user_id: "@ben:x".into(), name: "Ben".into(), avatar: None },
+            ts: 1,
+            own,
+            content,
+            reactions: vec![],
+            in_reply_to: None,
+            thread_root: None,
+            thread: None,
+            shield: crate::chat::Shield::Sound,
+        }
     }
     fn say(body: &str) -> Content {
         Content::Message(Message { kind: MsgKind::Text, body: body.into(), formatted: None, edited: false, attachment: None })

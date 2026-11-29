@@ -96,10 +96,82 @@ const PROBE_ENTRIES_OLD: &str = "stream=codec_type,width,height,avg_frame_rate,r
 /// clip that names other files or addresses inside itself is not followed.
 const LOCAL_ONLY: [&str; 2] = ["-protocol_whitelist", "file"];
 
+/// The container a file starts like, as the name of ffmpeg's demuxer for `-f`, None when it starts like none that
+/// is known. With `-f` ffmpeg does not guess from the content, so a playlist or a script that carries a sound's
+/// name is not read as one (SEC-028).
+pub fn sniff_format(head: &[u8]) -> Option<&'static str> {
+    let at = |i: usize, w: &[u8]| head.len() >= i + w.len() && &head[i..i + w.len()] == w;
+    if at(0, b"RIFF") && at(8, b"WAVE") {
+        return Some("wav");
+    }
+    if at(0, b"RIFF") && at(8, b"AVI ") {
+        return Some("avi");
+    }
+    if at(0, b"OggS") {
+        return Some("ogg");
+    }
+    if at(0, b"fLaC") {
+        return Some("flac");
+    }
+    if at(0, b"ID3") {
+        return Some("mp3");
+    }
+    if at(4, b"ftyp") {
+        return Some("mov");
+    }
+    if at(0, &[0x1A, 0x45, 0xDF, 0xA3]) {
+        return Some("matroska");
+    }
+    if at(0, b"FORM") && at(8, b"AIFF") {
+        return Some("aiff");
+    }
+    if at(0, &[0, 0, 1, 0xBA]) {
+        return Some("mpeg");
+    }
+    if head.len() >= 2 && head[0] == 0xFF && head[1] & 0xE0 == 0xE0 {
+        // an MPEG audio frame; the layer bits 00 are an ADTS header (AAC)
+        return Some(if head[1] & 0x06 == 0 { "aac" } else { "mp3" });
+    }
+    None
+}
+
+/// Text that makes ffmpeg read other files or addresses: a playlist, a file list, a stream description.
+fn is_listing(head: &[u8]) -> bool {
+    let t = String::from_utf8_lossy(&head[..head.len().min(64)]).trim_start_matches('\u{feff}').trim_start().to_ascii_lowercase();
+    ["#extm3u", "ffconcat", "<?xml", "<mpd", "v=0", "ffmetadata", "[playlist]", "file '"].iter().any(|p| t.starts_with(p))
+}
+
+/// The first bytes of `file`, empty when it cannot be read.
+fn head_of(file: &Path) -> Vec<u8> {
+    let mut b = vec![0u8; 64];
+    let n = crate::fsutil::open_read(file).and_then(|mut f| f.read(&mut b)).unwrap_or(0);
+    b.truncate(n);
+    b
+}
+
+/// Whether `file` may be handed to ffmpeg: it is not a list of other things to read.
+fn check_input(file: &Path) -> Result<(), String> {
+    if is_listing(&head_of(file)) {
+        return Err("This file is a list of other files or addresses, not a sound or a video.".into());
+    }
+    Ok(())
+}
+
+/// The input of every run (SEC-028): only the file itself is read (`LOCAL_ONLY`), as the container it starts like
+/// when that is known (`-f`), then `-i` and the file.
+fn input(a: &mut Vec<OsString>, file: &Path) {
+    a.extend(os(&LOCAL_ONLY));
+    if let Some(f) = sniff_format(&head_of(file)) {
+        a.extend(os(&["-f", f]));
+    }
+    a.push("-i".into());
+    a.push(file.into());
+}
+
 /// `ffprobe` asked whether a file has a sound and how long it is, as JSON (MEDIA-026).
 pub fn audio_probe_args(file: &Path) -> Vec<OsString> {
-    let mut a = os(&["-v", "error", "-show_entries", "stream=codec_type:format=duration", "-of", "json", "-i"]);
-    a.push(file.into());
+    let mut a = os(&["-v", "error", "-show_entries", "stream=codec_type:format=duration", "-of", "json"]);
+    input(&mut a, file);
     a
 }
 
@@ -115,9 +187,7 @@ pub fn parse_audio_probe(json: &str) -> Result<Option<f64>, String> {
 
 fn probe_args_with(file: &Path, entries: &str) -> Vec<OsString> {
     let mut a = os(&["-v", "error", "-show_entries", entries, "-of", "json"]);
-    a.extend(os(&LOCAL_ONLY));
-    a.push("-i".into());
-    a.push(file.into());
+    input(&mut a, file);
     a
 }
 
@@ -125,9 +195,7 @@ fn probe_args_with(file: &Path, entries: &str) -> Vec<OsString> {
 pub fn thumbnail_args(file: &Path, w: u32, h: u32) -> Vec<OsString> {
     let mut a = base();
     a.extend(os(&["-ss", "0"]));
-    a.extend(os(&LOCAL_ONLY));
-    a.push("-i".into());
-    a.push(file.into());
+    input(&mut a, file);
     a.extend(os(&["-an", "-sn", "-dn", "-frames:v", "1", "-vf"]));
     a.push(format!("scale={w}:{h}").into());
     a.extend(os(&["-f", "image2pipe", "-c:v", "png", "-"]));
@@ -139,9 +207,7 @@ pub fn video_args(file: &Path, start: f64, w: u32, h: u32, fps: f64) -> Vec<OsSt
     let mut a = base();
     a.push("-ss".into());
     a.push(format!("{:.3}", start.max(0.0)).into());
-    a.extend(os(&LOCAL_ONLY));
-    a.push("-i".into());
-    a.push(file.into());
+    input(&mut a, file);
     a.extend(os(&["-an", "-sn", "-dn", "-vf"]));
     a.push(format!("fps={fps:.3},scale={w}:{h}").into());
     a.extend(os(&["-pix_fmt", "rgba", "-f", "rawvideo", "-"]));
@@ -153,9 +219,7 @@ pub fn audio_args(file: &Path, start: f64, rate: u32, channels: usize) -> Vec<Os
     let mut a = base();
     a.push("-ss".into());
     a.push(format!("{:.3}", start.max(0.0)).into());
-    a.extend(os(&LOCAL_ONLY));
-    a.push("-i".into());
-    a.push(file.into());
+    input(&mut a, file);
     a.extend(os(&["-vn", "-sn", "-dn", "-ac"]));
     a.push(channels.to_string().into());
     a.push("-ar".into());
@@ -208,6 +272,7 @@ impl Tools {
 
     /// Length, size, frame rate and sound of a video file.
     pub fn probe(&self, file: &Path) -> Result<Info, String> {
+        check_input(file)?;
         let out = match Self::capture(&self.ffprobe, &probe_args(file)) {
             // an older ffprobe refuses the entry list itself, before it looks at the file (#299)
             Err(e) if e.contains("'show_entries'") => Self::capture(&self.ffprobe, &probe_args_with(file, PROBE_ENTRIES_OLD)),
@@ -220,11 +285,13 @@ impl Tools {
     /// The length of a sound file that ffmpeg can read (None when it does not say); an error when
     /// ffprobe cannot read the file or it has no sound (MEDIA-026).
     pub fn audio_length(&self, file: &Path) -> Result<Option<f64>, String> {
+        check_input(file)?;
         parse_audio_probe(&String::from_utf8_lossy(&Self::capture(&self.ffprobe, &audio_probe_args(file))?))
     }
 
     /// The first frame of the file, at the size the player will show.
     pub fn thumbnail(&self, file: &Path, info: &Info) -> Result<egui::ColorImage, String> {
+        check_input(file)?;
         let (w, h) = info.picture_size();
         let png = Self::capture(&self.ffmpeg, &thumbnail_args(file, w, h))?;
         super::cover::decode(&png).ok_or_else(|| "The first picture of the video can't be read.".to_string())
@@ -232,12 +299,14 @@ impl Tools {
 
     /// Start ffmpeg on the frames from `start` seconds.
     pub fn frames(&self, file: &Path, start: f64, info: &Info) -> Result<Proc, String> {
+        check_input(file)?;
         let (w, h) = info.picture_size();
         Proc::spawn(Self::command(&self.ffmpeg, &video_args(file, start, w, h, info.play_fps())))
     }
 
     /// Start ffmpeg on the sound from `start` seconds, in the output's rate and channel count.
     pub fn sound(&self, file: &Path, start: f64, rate: u32, channels: usize) -> Result<Proc, String> {
+        check_input(file)?;
         Proc::spawn(Self::command(&self.ffmpeg, &audio_args(file, start, rate, channels)))
     }
 }
@@ -317,6 +386,26 @@ mod tests {
 
     fn strs(a: &[OsString]) -> Vec<String> {
         a.iter().map(|s| s.to_string_lossy().into_owned()).collect()
+    }
+
+    // spec: SEC-028
+    #[test]
+    fn sec_028_a_file_is_read_as_the_container_it_starts_like_and_a_listing_is_refused() {
+        let dir = test_dir::TestDir::new("ffmpeg-sniff");
+        let wav = dir.join("a.mp3");
+        std::fs::write(&wav, b"RIFF\0\0\0\0WAVEfmt ").unwrap();
+        let a = strs(&audio_probe_args(&wav));
+        let at = a.iter().position(|s| s == "-i").unwrap();
+        assert_eq!(a[at - 2..at], ["-f", "wav"], "the content decides, not the name: {a:?}");
+        assert!(a.windows(2).any(|w| w == ["-protocol_whitelist", "file"]), "{a:?}");
+        let list = dir.join("b.mp3");
+        std::fs::write(&list, b"#EXTM3U\n#EXT-X-VERSION:3\n").unwrap();
+        assert!(check_input(&list).is_err(), "a playlist is not a sound");
+        assert!(check_input(&wav).is_ok());
+        for (head, f) in [(&b"OggS"[..], "ogg"), (b"fLaC", "flac"), (b"ID3\x04", "mp3"), (b"\0\0\0\x20ftypM4A ", "mov"), (&[0xFF, 0xFB][..], "mp3"), (&[0xFF, 0xF1][..], "aac")] {
+            assert_eq!(sniff_format(head), Some(f));
+        }
+        assert_eq!(sniff_format(b"hello"), None);
     }
 
     // spec: MEDIA-009
