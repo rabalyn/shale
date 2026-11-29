@@ -81,7 +81,8 @@ that folder or account is gone), without asking for anything. See [[Tabs]].
 
 - `c` compose, `r` reply, `Shift+R` reply all, `Shift+F` forward. Plain text, with attachments
   (a file, a file of the vault or a note). To, Cc and Bcc complete from your people notes
-  ([[Tags and people]]). **Ctrl+Enter** sends.
+  ([[Tags and people]]) and from the people you wrote to (the mail in your Sent folder), not from
+  everybody who wrote to you. **Ctrl+Enter** sends.
 - Set up sending in the account settings ("Sending (SMTP)": TLS 465 or STARTTLS 587, your name,
   address and signature). The wait before sending ("Undo send", 10 seconds) is set there too.
 - **Never lost, never twice.** Drafts are saved as you type. **Send** puts the mail into the
@@ -107,6 +108,17 @@ key of an account in Accounts…, "Signing and encrypting".
 **Read this first:** with encryption switched on, **encrypted mails will always be stored decrypted locally**, next
 to the encrypted original. It is on only after you type `I agree to decrypted local storage`
 in Accounts…, Encryption. Without it nothing is decrypted.
+
+**Reading S/MIME mail asks nothing.** A signature is checked in a private, throw-away copy of your
+GnuPG settings, so opening a mail never asks you to trust a certificate authority, never adds the
+certificates of the mail to your keyring and never fetches anything from the network (revocation
+lists that GnuPG already has are used). To trust an authority or to write encrypted mail to
+somebody, import the certificate yourself with `gpgsm --import`; a certificate counts for
+encrypting only when its chain leads to an authority you trust.
+
+**Answering an encrypted mail.** Reply, Reply all and Forward of a mail that was decrypted start
+with Encrypt on. If you send such an answer unencrypted, Shale asks first, because it quotes what
+was kept secret.
 
 The subject and addresses of an encrypted mail are not encrypted. Without GnuPG installed Shale
 says so and everything else works.

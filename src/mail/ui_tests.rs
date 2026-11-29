@@ -87,7 +87,9 @@ fn seed(server: &FakeServer) {
     s.add_message("INBOX", dated("Invoice 2026", "Bob <bob@x.de>", "Please pay the invoice for the lecture hall.", 10), NOW - 4 * 86_400);
     s.add_message("INBOX", dated("Lunch plans", "Dora <dora@x.de>", "Pizza at noon, projector later.", 11), NOW - 3 * 86_400);
     s.add_message("INBOX", with_attachment(12), NOW - 2 * 86_400);
-    s.add_message("Sent", dated("Re: Invoice 2026", "ada@example.com", "Paid, thanks.", 13), NOW - 86_400);
+    // the answer went to Bob: he is somebody the person wrote to
+    let answer = String::from_utf8(dated("Re: Invoice 2026", "ada@example.com", "Paid, thanks.", 13)).unwrap().replace("To: ada@example.com", "To: Bob <bob@x.de>");
+    s.add_message("Sent", answer.into_bytes(), NOW - 86_400);
     s.add_message("Trash", dated("Old newsletter", "News <n@x.de>", "Unsubscribe me.", 5), NOW - 9 * 86_400);
     s.add_message("Trash", dated("Spam offer", "Spam <s@x.de>", "Buy now, a lot of text to be loaded.", 6), NOW - 8 * 86_400);
     s.add_message("[Gmail]/All Mail", dated("Invoice 2026", "Bob <bob@x.de>", "copy", 10), NOW - 4 * 86_400);
@@ -2264,7 +2266,7 @@ fn compose_with_c_complete_an_address_send_with_ctrl_enter_and_the_mail_appears_
     assert_eq!(w.compose_field("to"), "", "the letter c was not typed into the window");
     assert!(w.shows("Ada Lovelace") && w.shows("ada@example.com"), "the sender is shown");
     assert!(w.compose_field("body").contains("-- \nAda"), "the signature is below the cursor");
-    // completion: "bo" offers Bob, from the addresses in the mail index; a click takes it
+    // completion: "bo" offers Bob, whom the person wrote to (a mail in Sent); a click takes it
     w.click("mail:compose:to");
     w.type_text("bo");
     w.frame(vec![]);
@@ -4373,4 +4375,55 @@ fn job_032_the_browser_sign_in_is_a_listed_task_that_cancel_and_closing_the_dial
     assert!(secrets::mail_secret(&id, MailSecret::RefreshToken).is_some());
     secrets::clear_mail_secret(&id, MailSecret::RefreshToken);
     crate::mail::oauth::forget_source(&id);
+}
+
+// spec: MAIL-244
+#[test]
+fn an_answer_to_a_decrypted_mail_starts_encrypted() {
+    use crate::config::CryptoStandard;
+    use crate::mail::crypto::{Encryption, Security};
+    let (mut w, _smtp) = compose_world("answer-enc", 10);
+    w.app.cfg.mail_accounts[0].pgp_key = "0123456789ABCDEF0123456789ABCDEF01234567".into();
+    w.app.cfg.mail_encryption_consent = Some("2026-11-14 12:00".into());
+    w.frame(vec![]);
+    // a plain mail is answered plain
+    w.open_mail("Invoice 2026");
+    w.click("mail:reply");
+    w.until("the answer opens", |a| a.mail.compose.is_some());
+    let d = w.app.mail.compose.as_ref().unwrap().draft.clone();
+    assert_eq!((d.encrypt, d.quotes_encrypted), (false, false));
+    w.esc();
+    // the same mail, decrypted before: the answer starts encrypted
+    let msg = w.app.mail.open.as_ref().unwrap().msg.clone();
+    let store = w.app.mail.ready_store().unwrap();
+    let mut sec = Security::new();
+    sec.encryption = Encryption::Decrypted(CryptoStandard::OpenPgp);
+    store.save_decrypted(&msg, &store.read_raw(&msg).unwrap(), &sec, "2026-11-28").unwrap();
+    w.click("mail:reply");
+    w.until("the answer opens", |a| a.mail.compose.is_some());
+    let d = w.app.mail.compose.as_ref().unwrap().draft.clone();
+    assert_eq!((d.encrypt, d.quotes_encrypted, d.standard), (true, true, CryptoStandard::OpenPgp));
+    assert!(!crate::mail::compose::confirmations(&d).contains(&crate::mail::compose::Confirm::QuotesEncryptedInPlain), "encrypted: nothing to ask");
+    w.esc();
+    // without a key for it the answer is plain, and sending it asks first
+    w.app.cfg.mail_accounts[0].pgp_key.clear();
+    w.frame(vec![]);
+    w.click("mail:reply");
+    w.until("the answer opens", |a| a.mail.compose.is_some());
+    let d = w.app.mail.compose.as_ref().unwrap().draft.clone();
+    assert_eq!((d.encrypt, d.quotes_encrypted), (false, true));
+    assert!(crate::mail::compose::confirmations(&d).contains(&crate::mail::compose::Confirm::QuotesEncryptedInPlain));
+}
+
+// spec: MAIL-245
+#[test]
+fn the_address_completion_learns_only_the_people_that_were_written_to() {
+    let (mut w, _smtp) = compose_world("complete-sent", 10);
+    w.press_text(Key::C, Modifiers::NONE, "c");
+    assert!(w.compose_open());
+    let known: Vec<String> = w.app.mail.compose.as_ref().unwrap().contacts.iter().map(|c| c.1.to_lowercase()).collect();
+    assert!(known.contains(&"bob@x.de".to_string()), "the recipient of a mail in Sent is known: {known:?}");
+    for sender in ["dora@x.de", "carol@x.de", "n@x.de"] {
+        assert!(!known.contains(&sender.to_string()), "{sender} only wrote to the person: {known:?}");
+    }
 }

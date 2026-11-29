@@ -13,7 +13,7 @@
 //! tells the person when the server refused something.
 
 use crate::busy::{Busy, Key};
-use crate::config::{Config, MailAccount};
+use crate::config::{Config, CryptoStandard, MailAccount};
 use crate::mail::compose::{self, Kind};
 use crate::mail::compose_ui::{Ask, Compose, ComposeOut, Field, LocalOut, LocalView, VaultInfo};
 use crate::mail::crypto::{self, Encryption, Security, Structure};
@@ -332,7 +332,7 @@ enum Event {
     ReplyMail {
         kind: Kind,
         msg: Box<MessageSummary>,
-        result: Result<Box<Mail>, String>,
+        result: Result<Box<(Mail, Option<CryptoStandard>)>, String>,
     },
 }
 
@@ -1186,7 +1186,7 @@ impl MailView {
                 }
             }
             Event::ReplyMail { kind, msg, result } => match result {
-                Ok(mail) => self.open_answer(cfg, kind, &msg, &mail),
+                Ok(read) => self.open_answer(cfg, kind, &msg, &read.0, read.1),
                 Err(e) => self.problems.push(format!("The mail could not be read for the answer: {e}")),
             },
             Event::Tested { account, result } => {
@@ -2358,7 +2358,8 @@ impl MailView {
         );
     }
 
-    /// The addresses to complete from: the people notes of the vault, then the addresses in the mail index (newest first).
+    /// The addresses to complete from: the people notes of the vault, then the recipients of the mail the person sent
+    /// (newest first).
     fn collect_contacts(&self) -> Vec<(String, String)> {
         let mut out: Vec<(String, String)> = vec![];
         let mut seen: HashSet<String> = HashSet::new();
@@ -2374,10 +2375,12 @@ impl MailView {
             }
         }
         if let Some(r) = &self.reader {
-            if let Ok(mut st) = r.conn().prepare("SELECT from_addr, to_addr, cc_addr FROM messages ORDER BY date DESC LIMIT 3000") {
-                if let Ok(rows) = st.query_map([], |row| Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?, row.get::<_, String>(2)?))) {
-                    for (f, t, c) in rows.flatten() {
-                        for list in [f, t, c] {
+            // only the people the person wrote to (the recipients of mail in a Sent folder), never every sender of
+            // incoming mail: what a stranger sends must not teach the address book (SEC-044)
+            if let Ok(mut st) = r.conn().prepare("SELECT m.to_addr, m.cc_addr FROM messages m JOIN folders f ON f.id = m.folder WHERE f.special_use LIKE '%Sent%' ORDER BY m.date DESC LIMIT 3000") {
+                if let Ok(rows) = st.query_map([], |row| Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?))) {
+                    for (t, c) in rows.flatten() {
+                        for list in [t, c] {
                             for part in compose::split_list(&list) {
                                 if let Some((n, a)) = compose::name_and_address(&part) {
                                     add(&n, &a);
@@ -2429,13 +2432,21 @@ impl MailView {
             return;
         }
         let m = Box::new(msg.clone());
-        self.spawn(move || store.read_mail(&msg).map(Box::new).map_err(|e| e.0), move |r| Event::ReplyMail { kind, msg: m, result: flatten(r) });
+        self.spawn(move || store.read_mail(&msg).map(|mail| Box::new((mail, store.decrypted_with(&msg)))).map_err(|e| e.0), move |r| Event::ReplyMail { kind, msg: m, result: flatten(r) });
     }
 
-    fn open_answer(&mut self, cfg: &Config, kind: Kind, msg: &MessageSummary, mail: &Mail) {
+    fn open_answer(&mut self, cfg: &Config, kind: Kind, msg: &MessageSummary, mail: &Mail, encrypted_with: Option<CryptoStandard>) {
         let Some(a) = cfg.mail_accounts.iter().find(|a| a.id == msg.account) else { return };
         let (name, addr) = send::sender_of(a);
-        let d = send::with_crypto_defaults(compose::answer(kind, mail, &a.id, &name, &addr, &a.signature), a);
+        let mut d = send::with_crypto_defaults(compose::answer(kind, mail, &a.id, &name, &addr, &a.signature), a);
+        // an answer to a mail that was encrypted starts encrypted (SEC-043); sending it plain is asked about
+        if let Some(standard) = encrypted_with {
+            d.quotes_encrypted = true;
+            if self.consent && !a.key_for(standard).is_empty() {
+                d.standard = standard;
+                d.encrypt = true;
+            }
+        }
         self.open_compose(Compose::new(d), if kind == Kind::Forward { Field::To } else { Field::Body });
     }
 

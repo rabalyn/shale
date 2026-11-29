@@ -1176,7 +1176,10 @@ key or a passphrase, never looks a key up on the network by itself, and tells yo
   the mail: a valid signature (who, which key, how far you trust it), a **bad** one (the mail was changed
   or forged), a signer whose key you do not have, an expired or revoked key, a mail that is signed only in
   part, a signature by somebody other than the sender, and inline OpenPGP (signed text in the body), which
-  is marked as weaker. Checking a signature needs no setting and stores nothing. A body text that says
+  is marked as weaker. Checking a signature needs no setting and stores nothing. An S/MIME signature is checked in a throw-away
+  copy of your GnuPG home (your public certificates and trust list, an agent that never asks, no network), so
+  opening a mail never asks you to trust an authority, never imports what the mail brings and never fetches a
+  revocation list; only certificates whose chain leads to a root you trust are offered for encrypting. A body text that says
   "Good signature from…" is just text and shows no strip.
 - **Encrypted mail** needs one decision first. In **Accounts…, Encryption** a red banner says
   **"ENCRYPTED MAILS WILL ALWAYS BE STORED DECRYPTED LOCALLY"**: a decrypted mail is kept next to the encrypted
@@ -1190,6 +1193,8 @@ key or a passphrase, never looks a key up on the network by itself, and tells yo
   encrypted part with other parts or text is not decrypted and says so; decrypted text is shown as its own
   message and never joined with anything else of the mail; there is no HTML and no link is followed or
   made clickable. Signed-and-encrypted mail works in both orders and when OpenPGP does both at once.
+- **Answers to encrypted mail.** Reply, Reply all and Forward of a decrypted mail start with Encrypt on;
+  sending such an answer unencrypted asks first.
 - **Writing.** Set the key of an account in Accounts…, the account, *Signing and encrypting* (the lists come
   from `gpg --list-secret-keys` and `gpgsm --list-secret-keys`), plus "sign new mail by default" and the
   preferred standard. In a new mail: **Sign**, **Encrypt** and (with both kinds of key) the standard. For
