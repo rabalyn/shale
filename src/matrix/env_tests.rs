@@ -2136,6 +2136,7 @@ fn matrix_env_send_the_archive_note_has_the_reply_quote_the_thread_marker_the_re
     duo.until("the thread reply", |a, _| sent_event(a.events(&thread), &in_thread).is_some());
     duo.signed.chat(&duo.alice.id.clone(), ChatCommand::React { timeline: id.clone(), item: theirs.clone(), key: "👍".into() });
     duo.until("the reaction", |a, _| reactions_of(a.events(&id), &theirs) == [("👍".to_string(), 1, true)]);
+    duo.until("the count under the root", |a, _| a.events(&id).iter().any(|e| e.event_id == theirs && e.thread.as_ref().is_some_and(|t| t.reply_count == 1)));
     // what the timelines show is written like any message (they came by the sync; a local echo has no event id and is not written)
     let words = |events: Vec<crate::chat::EventItem>| events.into_iter().filter(|e| e.send.is_none()).collect::<Vec<_>>();
     let all = |duo: &Duo| {
