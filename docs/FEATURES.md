@@ -1296,7 +1296,7 @@ key or a passphrase, never looks a key up on the network by itself, and tells yo
   scripts, styles, frames, canvas and everything typed into a form field or editable area is never taken, by construction. The pictures that the page lets the extension read
   (same origin, CORS, `data:`, `blob:`) travel with the clip; with the optional all-sites permission the extension also fetches the other pictures that the page showed. The result
   is shown in the popup and on the toolbar button (saved, or why not: Shale's browser integration missing, the host's refusal, a full spool). The IDs the native host checks are fixed now
-  (the Chromium one follows from the `key` of the manifest). Its tests run in a real Chromium in a podman image (`tests/ext-env/`); the settings page and the first run are described next.
+  (the Chromium one follows from the `key` of the manifest). Its tests run in a real Chromium and in a real Firefox (geckodriver, CLIP-076) in a podman image (`tests/ext-env/`); the settings page and the first run are described next.
 - **The web clipper's settings page and first run** (CLIP-050 to CLIP-055, CLIP-059 to CLIP-062, CLIP-064, CLIP-065, rabalyn/shale#618): when the extension is installed it opens its
   settings page in a tab (also reachable from the toolbar popup and from the browser's add-on manager). The page explains what is read, what is sent and where it goes, shows both image
   modes with an example of each, lists what affects the result and the known limits, and says **Shale connected**, or "Not connected yet" with how to install the integration.

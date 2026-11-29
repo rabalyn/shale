@@ -1,0 +1,50 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <title>Custom Elements</title>
+</head>
+<body>
+  <p>PLAIN-TEXT-BEFORE</p>
+  <!-- custom elements defined by a script of the page, as news and code sites do (CLIP-077) -->
+  <relative-time datetime="2026-11-28">RELATIVE-TIME-FALLBACK</relative-time>
+  <include-fragment src="/never"><p>INCLUDE-FRAGMENT-LIGHT-TEXT</p></include-fragment>
+  <tool-tip>TOOL-TIP-LIGHT-TEXT</tool-tip>
+  <shadow-card><span>SLOTTED-IN-OPEN-CARD</span></shadow-card>
+  <secret-card><span>SLOTTED-IN-CLOSED-CARD</span></secret-card>
+  <weird-element>WEIRD-LIGHT-TEXT</weird-element>
+  <closed-host></closed-host>
+  <p>PLAIN-TEXT-AFTER</p>
+  <img src="/img/same-origin.png" alt="SAME-ORIGIN-PICTURE">
+  <div id="boom">BOOM-TEXT-OF-A-NODE-THAT-THROWS</div>
+  <iframe src="{{OTHER}}/inner.html" width="300" height="100"></iframe>
+  <script>
+    // an element that reaches into its own class: the page's JS objects are what a content script must not trust
+    class RelativeTime extends HTMLElement {
+      constructor() { super(); this.helper = { constructor: 1 }; this.attachShadow({ mode: "open" }).innerHTML = "<span>RELATIVE-TIME-SHADOW</span>"; }
+      get shadowRoot2() { return this.shadowRoot; }
+    }
+    class IncludeFragment extends HTMLElement {
+      constructor() { super(); this.attachShadow({ mode: "closed" }).innerHTML = "<p>INCLUDE-FRAGMENT-CLOSED-TEXT</p>"; }
+    }
+    class ToolTip extends HTMLElement {
+      constructor() { super(); const r = this.attachShadow({ mode: "open" }); r.innerHTML = "<slot></slot>"; }
+    }
+    class ShadowCard extends HTMLElement {
+      constructor() { super(); this.attachShadow({ mode: "open" }).innerHTML = "<b>OPEN-CARD-SHADOW</b><slot></slot>"; }
+    }
+    class SecretCard extends HTMLElement {
+      constructor() { super(); this.attachShadow({ mode: "closed" }).innerHTML = "<b>CLOSED-CARD-SHADOW</b><slot></slot>"; }
+    }
+    // an element whose own code answers what a walker asks with the page's own objects (the page's realm, not the script's)
+    class WeirdElement extends HTMLElement {
+      getRootNode() { return { constructor: Object, host: this }; }
+      get shadowRoot() { return { childNodes: [{ constructor: Object }] }; }
+    }
+    class ClosedHost extends HTMLElement {
+      constructor() { super(); const r = this.attachShadow({ mode: "closed" }); r.innerHTML = "<tool-tip>NESTED-IN-CLOSED-ROOT</tool-tip>"; }
+    }
+    for (const [n, c] of [["relative-time", RelativeTime], ["include-fragment", IncludeFragment], ["tool-tip", ToolTip], ["shadow-card", ShadowCard], ["secret-card", SecretCard], ["weird-element", WeirdElement], ["closed-host", ClosedHost]]) customElements.define(n, c);
+  </script>
+</body>
+</html>

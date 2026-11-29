@@ -19,6 +19,7 @@ lcov.info
 /tests/syncthing-env/data/
 /tests/nfs-env/data/
 /tests/ext-env/node_modules/
+/tests/ext-env/firefox/
 
 # build output of the standalone tool crates
 /tools/*/target
