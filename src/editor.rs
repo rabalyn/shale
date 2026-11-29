@@ -66,7 +66,7 @@ struct Fmt {
     hidden: bool,
     /// > 0: this text is an image link shown as a picture; the row is this many points tall
     image_h: u16,
-    /// > 0: this text is the link of a picture that stands inside its line (EDIT-191): hidden, with
+    /// the link text of a picture that stands inside its line (EDIT-191), when not 0: hidden, with
     /// room this wide for the picture, in quarter points
     pic_room: u16,
     /// the first character of that link text: it has no room, the piece after it has
