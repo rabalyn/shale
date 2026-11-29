@@ -100,6 +100,30 @@ echo ok > "$stem.log"; echo '%PDF-1.5 fake' > "$stem.pdf""#,
 
     // spec: SEC-037
     #[test]
+    fn sec_037_the_export_says_so_when_the_system_cannot_confine_the_programs() {
+        let f = Fake::new("unconfined-note");
+        // a LuaLaTeX that needs nothing but its own folder (the policy reads the folder of the programs and the template folders)
+        script(&f.dir.join("bin"), "lualatex", "for a; do last=$a; done\nstem=${last%.tex}\necho ok > \"$stem.log\"; echo '%PDF-1.5 fake' > \"$stem.pdf\"");
+        let mut engine = f.engine();
+        engine.confine = true;
+        let work = WorkDir::new().unwrap();
+        work.write("main.tex", b"\\documentclass{article}").unwrap();
+        let out = compile(&engine, work, "main.tex", &Options { tex_inputs: vec![f.dir.join("templates")], ..Options::default() }).unwrap_or_else(|e| panic!("{e}"));
+        #[cfg(target_os = "linux")]
+        let confined = crate::sandbox::available();
+        #[cfg(not(target_os = "linux"))]
+        let confined = cfg!(target_os = "macos") && Path::new("/usr/bin/sandbox-exec").is_file();
+        assert_eq!(out.warnings.iter().any(|w| w == UNCONFINED_WARNING), !confined, "{:?}", out.warnings);
+        // a compile that is not meant to be confined says nothing
+        engine.confine = false;
+        let work = WorkDir::new().unwrap();
+        work.write("main.tex", b"\\documentclass{article}").unwrap();
+        let open = compile(&engine, work, "main.tex", &Options::default()).unwrap();
+        assert!(!open.warnings.iter().any(|w| w == UNCONFINED_WARNING));
+    }
+
+    // spec: SEC-037
+    #[test]
     fn sec_037_the_policy_of_the_sandbox_reads_the_trees_of_tex_and_the_templates_and_writes_in_the_work_folder_only() {
         let f = Fake::new("policy");
         let shared = f.dir.join("shared-var");

@@ -3,7 +3,7 @@
 //! do. The tests skip with a printed note on a kernel without Landlock.
 
 use crate::sandbox::{available, can_stop_network, confine, Policy};
-use std::net::TcpListener;
+use std::net::{TcpListener, UdpSocket};
 use std::path::Path;
 use std::process::Command;
 
@@ -19,6 +19,7 @@ fn sec_037_child_of_the_sandbox_tests() {
         "read" => std::fs::read(arg).is_ok(),
         "list" => std::fs::read_dir(arg).is_ok(),
         "write" => std::fs::write(arg, b"x").is_ok(),
+        "udp" => UdpSocket::bind(("127.0.0.1", 0)).and_then(|s| s.send_to(b"x", ("127.0.0.1", arg.parse::<u16>().unwrap()))).is_ok(),
         "connect" => std::net::TcpStream::connect(("127.0.0.1", arg.parse::<u16>().unwrap())).is_ok(),
         _ => false,
     };
@@ -52,7 +53,7 @@ fn sec_037_a_confined_program_reads_what_it_is_given_and_writes_in_its_work_fold
     }
     std::fs::write(given.join("a.txt"), "a").unwrap();
     std::fs::write(other.join("b.txt"), "b").unwrap();
-    let policy = Policy { read: vec![given.clone()], write: vec![work.clone()] };
+    let policy = Policy { read: vec![given.clone()], write: vec![work.clone()], network: false };
     let read = |p: &Path| attempt(&policy, &format!("read:{}", p.display()));
     let (ok, confined) = read(&given.join("a.txt"));
     assert!(confined, "the program was started in the sandbox");
@@ -80,5 +81,26 @@ fn sec_037_a_confined_program_opens_no_tcp_connection_and_one_that_is_not_confin
     // the same program without the sandbox gets through
     let exe = std::env::current_exe().unwrap();
     let free = Command::new(exe).args(["--exact", "sandbox_tests::sec_037_child_of_the_sandbox_tests", "--nocapture"]).env(TRY, format!("connect:{port}")).output().unwrap();
+    assert!(free.status.success(), "{}", String::from_utf8_lossy(&free.stderr));
+}
+
+// spec: SEC-037
+#[test]
+fn sec_037_a_confined_program_sends_no_udp_datagram_where_the_system_gives_it_a_network_of_its_own() {
+    if !available() {
+        eprintln!("skipping: this kernel has no Landlock");
+        return;
+    }
+    // Landlock does not cover UDP: what stops it is the network namespace, which an ordinary user may make only where the system allows it
+    if !Command::new("unshare").args(["-Urn", "true"]).status().is_ok_and(|s| s.success()) {
+        eprintln!("skipping: this system gives an ordinary user no network namespace");
+        return;
+    }
+    let socket = UdpSocket::bind(("127.0.0.1", 0)).unwrap();
+    let port = socket.local_addr().unwrap().port();
+    assert!(!attempt(&Policy::default(), &format!("udp:{port}")).0, "no datagram leaves the sandbox");
+    // the same program without the sandbox can send one
+    let exe = std::env::current_exe().unwrap();
+    let free = Command::new(exe).args(["--exact", "sandbox_tests::sec_037_child_of_the_sandbox_tests", "--nocapture"]).env(TRY, format!("udp:{port}")).output().unwrap();
     assert!(free.status.success(), "{}", String::from_utf8_lossy(&free.stderr));
 }
