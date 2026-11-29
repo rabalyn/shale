@@ -65,21 +65,21 @@ pub fn install_dirs(program: &Path) -> Vec<PathBuf> {
 
 /// Folders that the stand-in programs of tests write their records in (a test's stand-in for pandoc notes its
 /// arguments in a file of the test's folder, which no real program is allowed to write); every policy gets them.
-#[cfg(test)]
+#[cfg(all(test, unix))]
 static TEST_WRITE: std::sync::Mutex<Vec<PathBuf>> = std::sync::Mutex::new(Vec::new());
 
 /// Let the programs of a test's policies write in `dir` too (for the records of a stand-in program).
-#[cfg(test)]
+#[cfg(all(test, unix))]
 pub fn allow_writes_in_tests(dir: &Path) {
     TEST_WRITE.lock().unwrap_or_else(|e| e.into_inner()).push(dir.to_path_buf());
 }
 
-#[cfg(test)]
+#[cfg(all(test, unix))]
 fn test_writes() -> Vec<PathBuf> {
     TEST_WRITE.lock().unwrap_or_else(|e| e.into_inner()).clone()
 }
 
-#[cfg(not(test))]
+#[cfg(not(all(test, unix)))]
 fn test_writes() -> Vec<PathBuf> {
     Vec::new()
 }
