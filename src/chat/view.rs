@@ -35,6 +35,8 @@ pub struct ViewMem {
     scroll: HashMap<(String, TimelineId), (u32, f32)>,
     /// by timeline: the offset to set in the next frame, after older items were put in front
     adjust: HashMap<(String, TimelineId), f32>,
+    /// the timelines that are scrolled to their last message (CHAT-517)
+    at_end: HashSet<(String, TimelineId)>,
     /// what is typed in the filter above the rooms (CHAT-160)
     pub(crate) filter: String,
     /// by timeline: the event to scroll to the next time it is drawn (CHAT-419)
@@ -242,7 +244,7 @@ fn room_view(ui: &mut Ui, st: &mut ChatState, entries: &[ChatAccountEntry], chat
         if let Some(r) = a.rooms.get(&chat.room) {
             ui.horizontal_wrapped(|ui| {
                 ui.label(RichText::new(&r.name).size(18.0).strong());
-                if r.encrypted {
+                if r.encryption == super::Encryption::Encrypted {
                     ui.label(RichText::new("Encrypted").size(12.0).color(theme::palette().faint)).on_hover_text("End-to-end encrypted");
                 }
                 if !r.topic.is_empty() {
@@ -326,7 +328,20 @@ fn room_view(ui: &mut Ui, st: &mut ChatState, entries: &[ChatAccountEntry], chat
             want_pages.push(id.clone());
         }
     }
+    // the read receipt of the room that is in front (CHAT-517): the window decides when, `chat_send.rs` sends
+    st.receipt_drawn = true;
+    let at_end = st.view.at_end.contains(&(chat.account.clone(), id.clone()));
+    st.receipt_tick(Some(chat), at_end);
     // what the drawing found out, done now that nothing is borrowed
+    for item in std::mem::take(&mut out.cancel) {
+        st.cancel_message(&chat.account, &chat.room, &item);
+    }
+    for item in std::mem::take(&mut out.retry) {
+        st.retry_message(&chat.account, &chat.room, &item);
+    }
+    if let Some((user, action)) = out.identity.take() {
+        st.identity_ask = Some((chat.account.clone(), user, action));
+    }
     for k in std::mem::take(&mut out.fetch) {
         st.ask_media(&chat.account, &k);
     }
@@ -431,6 +446,12 @@ fn timeline(ui: &mut Ui, a: &AccountRt, id: &TimelineId, media: &MediaCache, mem
             mem.adjust.insert(key.clone(), offset + height - before);
             ui.ctx().request_repaint();
         }
+    }
+    // at the end: the bottom of the content is within a few points of the bottom of the visible part (CHAT-517)
+    if offset + res.inner_rect.height() >= height - 8.0 {
+        mem.at_end.insert(key.clone());
+    } else {
+        mem.at_end.remove(&key);
     }
     mem.scroll.insert(key, (tl.prepends, height));
     offset < TOP && tl.pagination == Pagination::Idle

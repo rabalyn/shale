@@ -1,27 +1,26 @@
-//! The input box under a room's timeline (CHAT-502, #847), part 2a-1 of sending: the box, its draft, the key that
-//! sends and the preview, **built against the made-up source only**. Nothing here writes to a server: a message
-//! leaves as one [`ChatCommand::Send`], which the window issues when the person presses the key or Send, and which
-//! the real source refuses ("sending is not enabled in this build") until the guards of part 2a-2 (the undo window,
-//! the encryption line, the trust checks) exist. [`availability`] is the first of two gates: the box is off for any
-//! account that is not the made-up one; [`Composer::send`] is the second.
+//! The input box under a room's timeline (CHAT-502, #847): the box, its draft, the key that sends and the preview
+//! (part 2a-1), and the guards of sending on the real source (part 2a-2). Nothing here writes to a server: a message
+//! leaves as one [`ChatCommand::Send`], which the window issues when the hold of `hold.rs` (CHAT-509) is over, and
+//! which `matrix/chat_send.rs` hands to the SDK's send queue (CHAT-510). [`availability`] says when the box is off.
 //!
-//! - `mod.rs` (this file): the sub-state [`Composer`] (one draft per room, in memory only), when the box is off, and
-//!   the send key with its input-method rule.
+//! - `mod.rs` (this file): the sub-state [`Composer`] (one draft per room, in memory only), when the box is off, the
+//!   lines about encryption and devices (CHAT-514 to CHAT-516), and the send key with its input-method rule.
 //! - `markdown`: the text as `body` and `formatted_body` (CHAT-503 to CHAT-505).
 //! - `preview`: what the preview shows (CHAT-507).
+//! - `hold`: the undo window (CHAT-509).
+//! - `typing`: typing notices (CHAT-518).
 //! - `ui`: the box as it is drawn.
 
+pub mod hold;
 pub mod markdown;
 pub mod preview;
+pub mod typing;
 pub mod ui;
 
 use super::state::AccountRt;
-use super::{ChatAccountEntry, ChatCommand, ChatRef, Outgoing, RoomKind, RoomSummary};
+use super::{ChatRef, Encryption, Outgoing, ReceiptMode, RoomKind, RoomSummary, TrustState};
 use eframe::egui::{Event, ImeEvent, Key};
 use std::collections::HashMap;
-
-/// Why the real source does not send yet (CHAT-502, CHAT-501): said in the box and by the source.
-pub const NOT_ENABLED: &str = "Sending is not enabled in this build.";
 
 /// The key that sends (CHAT-508): the setting `chat_send_key`.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -58,11 +57,19 @@ pub struct Settings {
     pub send_key: SendKey,
     /// the preview is on in a box that has not been toggled (CHAT-507)
     pub preview: bool,
+    /// how long a message is held for Undo (CHAT-509), 0 to 30 seconds
+    pub undo_seconds: u32,
+    /// typing notices (CHAT-518)
+    pub typing: bool,
+    /// read receipts (CHAT-517)
+    pub receipts: ReceiptMode,
+    /// the box says that devices that are not cross-signed cannot read (CHAT-516)
+    pub exclude_insecure: bool,
 }
 
 impl Default for Settings {
     fn default() -> Self {
-        Settings { send_key: SendKey::default(), preview: true }
+        Settings { send_key: SendKey::default(), preview: true, undo_seconds: 5, typing: false, receipts: ReceiptMode::Off, exclude_insecure: false }
     }
 }
 
@@ -91,21 +98,56 @@ pub enum Availability {
     Off(String),
 }
 
-/// Whether the box of a room is on (CHAT-502). Part 2a-1 knows these reasons for it to be off: the account is not the
-/// made-up one (sending is not enabled for a real account, CHAT-501), the account has no connection at all, and the
-/// room is a space. Whether the room is encrypted (CHAT-514), the person's power level and an archived room come with
-/// part 2a-2, which can ask the SDK; a connection that is only down is not a reason (text waits, CHAT-510).
-pub fn availability(entry: &ChatAccountEntry, account: &AccountRt, room: &RoomSummary) -> Availability {
-    if !entry.demo {
-        return Availability::Off(NOT_ENABLED.into());
-    }
+/// Whether the box of a room is on (CHAT-502). The reasons for it to be off: the account has no connection at all, the
+/// room is a space, and the device cannot yet tell whether the room is encrypted (CHAT-514: a message is not written
+/// to a room whose state is not known). A connection that is only down is not a reason (text waits, CHAT-510). The
+/// person's power level and an archived room need what the SDK knows of the room's members, and are not built.
+pub fn availability(account: &AccountRt, room: &RoomSummary) -> Availability {
     if let Some(why) = &account.problem {
         return Availability::Off(format!("This account is not connected ({why}), so nothing can be sent."));
     }
     if room.kind == RoomKind::Space {
         return Availability::Off("A space has no messages. Choose one of its rooms to write.".into());
     }
+    if room.encryption == Encryption::Unknown {
+        return Availability::Off("This device cannot yet tell whether the room is encrypted, so nothing can be sent. It asks the server; wait a moment.".into());
+    }
     Availability::On
+}
+
+/// The permanent line of the box about the room's encryption (CHAT-514): the warning for a room that is not encrypted,
+/// the quiet "Encrypted" for one that is. `None` while it is not known (the box is off then).
+pub fn encryption_line(encryption: Encryption) -> Option<&'static str> {
+    match encryption {
+        Encryption::Plain => Some("This room is not encrypted. The server and its administrators can read what you send."),
+        Encryption::Encrypted => Some("Encrypted"),
+        Encryption::Unknown => None,
+    }
+}
+
+/// The server of a room's address, for the tooltip of the warning ("!abc:example.org" is on example.org).
+pub fn server_of(room: &str) -> &str {
+    room.split_once(':').map_or("its server", |(_, server)| server)
+}
+
+/// The hint about this device and the recipients' devices (CHAT-515, CHAT-516), shown with the box: what the person
+/// should know before sending. A device that is not verified may send; it says so.
+pub fn device_hints(trust: TrustState, exclude_insecure: bool) -> Vec<&'static str> {
+    let mut hints = vec![];
+    if trust != TrustState::Verified {
+        hints.push("This device is not verified: other people see a warning on your messages.");
+    }
+    if exclude_insecure {
+        hints.push("Devices that are not cross-signed cannot read your messages.");
+    }
+    hints
+}
+
+/// A message taken out of a box to be sent (CHAT-509): what is given to the SDK, and what was typed, which Undo puts back.
+#[derive(Debug, PartialEq, Eq)]
+pub struct Taken {
+    pub text: String,
+    pub message: Outgoing,
 }
 
 impl Composer {
@@ -125,13 +167,19 @@ impl Composer {
         self.drafts.get(chat).and_then(|d| d.preview).unwrap_or(self.settings.preview)
     }
 
-    /// The command that sends a room's draft, and the draft is emptied. `None`, and the draft stays as it is, when
-    /// the message is empty or white space (CHAT-502).
-    pub fn send(&mut self, chat: &ChatRef) -> Option<ChatCommand> {
+    /// Take a room's draft out of its box to be sent, and the draft is emptied. `None`, and the draft stays as it is,
+    /// when the message is empty or white space (CHAT-502).
+    pub fn take(&mut self, chat: &ChatRef) -> Option<Taken> {
         let draft = self.drafts.get_mut(chat)?;
         let converted = markdown::convert(&draft.text)?;
-        draft.text.clear();
-        Some(ChatCommand::Send { room: chat.room.clone(), message: Outgoing { body: converted.body, html: converted.html } })
+        let text = std::mem::take(&mut draft.text);
+        Some(Taken { text, message: Outgoing { body: converted.body, html: converted.html } })
+    }
+
+    /// Put text back in a room's box, in front of what is there now (Undo, a message that could not be handed over).
+    pub fn put_back(&mut self, chat: &ChatRef, text: &str) {
+        let draft = self.draft(chat);
+        draft.text = if draft.text.trim().is_empty() { text.to_string() } else { format!("{text}\n\n{}", draft.text) };
     }
 
     /// Forget the drafts of an account that is gone.
@@ -249,28 +297,36 @@ mod tests {
     }
 
     fn room(kind: RoomKind) -> RoomSummary {
-        RoomSummary { id: "!a".into(), name: "A".into(), kind, topic: String::new(), children: vec![], unread: 0, mentions: 0, notify: Default::default(), encrypted: true, last_activity: 0, last_message: String::new(), avatar: None }
+        RoomSummary {
+            id: "!a".into(),
+            name: "A".into(),
+            kind,
+            topic: String::new(),
+            children: vec![],
+            unread: 0,
+            mentions: 0,
+            notify: Default::default(),
+            encryption: Encryption::Encrypted,
+            last_activity: 0,
+            last_message: String::new(),
+            avatar: None,
+        }
     }
 
     // spec: CHAT-502
     #[test]
     fn chat_502_the_box_is_off_with_a_reason_while_nothing_can_be_sent_and_a_draft_stays_per_room() {
         let (mut st, _script) = state_with("ada");
-        let real = st.accounts[0].entry.clone();
-        assert!(!real.demo);
-        // a real account: sending is not enabled in this build
-        assert_eq!(availability(&real, &st.accounts[0], &room(RoomKind::Room)), Availability::Off(NOT_ENABLED.into()));
-        // the made-up account: on, but not for a space, and not without a connection
-        let demo = crate::chat::fake::entry();
-        assert_eq!(availability(&demo, &st.accounts[0], &room(RoomKind::Room)), Availability::On);
-        assert_eq!(availability(&demo, &st.accounts[0], &room(RoomKind::Direct)), Availability::On);
-        assert!(matches!(availability(&demo, &st.accounts[0], &room(RoomKind::Space)), Availability::Off(w) if w.contains("space")));
+        // a room is on, a space is not, and neither is a room of an account without a connection
+        assert_eq!(availability(&st.accounts[0], &room(RoomKind::Room)), Availability::On);
+        assert_eq!(availability(&st.accounts[0], &room(RoomKind::Direct)), Availability::On);
+        assert!(matches!(availability(&st.accounts[0], &room(RoomKind::Space)), Availability::Off(w) if w.contains("space")));
         st.accounts[0].problem = Some("no route to host".into());
-        assert!(matches!(availability(&demo, &st.accounts[0], &room(RoomKind::Room)), Availability::Off(w) if w.contains("no route to host")));
+        assert!(matches!(availability(&st.accounts[0], &room(RoomKind::Room)), Availability::Off(w) if w.contains("no route to host")));
         // a connection that is only down is no reason
         st.accounts[0].problem = None;
         st.accounts[0].info.sync = crate::chat::SyncState::Error("timeout".into());
-        assert_eq!(availability(&demo, &st.accounts[0], &room(RoomKind::Room)), Availability::On);
+        assert_eq!(availability(&st.accounts[0], &room(RoomKind::Room)), Availability::On);
 
         // a draft is kept per room, in memory, and goes with the message
         let (a, b) = (ChatRef { account: "m".into(), room: "!a".into() }, ChatRef { account: "m".into(), room: "!b".into() });
@@ -278,19 +334,19 @@ mod tests {
         c.draft(&a).text = "to a".into();
         c.draft(&b).text = "to b".into();
         assert_eq!((c.text(&a), c.text(&b), c.text(&ChatRef { account: "m".into(), room: "!c".into() })), ("to a", "to b", ""));
-        let sent = c.send(&a);
-        assert_eq!(sent, Some(ChatCommand::Send { room: "!a".into(), message: Outgoing { body: "to a".into(), html: None } }));
+        let sent = c.take(&a);
+        assert_eq!(sent, Some(Taken { text: "to a".into(), message: Outgoing { body: "to a".into(), html: None } }));
         assert_eq!((c.text(&a), c.text(&b)), ("", "to b"), "the sent draft is empty, the other stays");
         // a message that is empty or only white space is never sent, and its text stays as typed
         for blank in ["", "   ", "\n\t \n", "%%a note to myself%%"] {
             c.draft(&a).text = blank.into();
-            assert_eq!(c.send(&a), None, "{blank:?}");
+            assert_eq!(c.take(&a), None, "{blank:?}");
             assert_eq!(c.text(&a), blank);
         }
-        assert_eq!(c.send(&ChatRef { account: "m".into(), room: "!none".into() }), None);
+        assert_eq!(c.take(&ChatRef { account: "m".into(), room: "!none".into() }), None);
         // markup goes as HTML
         c.draft(&b).text = "**bold**".into();
-        assert_eq!(c.send(&b), Some(ChatCommand::Send { room: "!b".into(), message: Outgoing { body: "**bold**".into(), html: Some("<p><strong>bold</strong></p>".into()) } }));
+        assert_eq!(c.take(&b), Some(Taken { text: "**bold**".into(), message: Outgoing { body: "**bold**".into(), html: Some("<p><strong>bold</strong></p>".into()) } }));
         // what was written is not printed
         let shown = format!("{:?}", Outgoing { body: "secret é".into(), html: Some("<p>secret</p>".into()) });
         assert_eq!(shown, "Outgoing(8 characters, with HTML)");
@@ -306,5 +362,45 @@ mod tests {
         c.draft(&a).text = "x".into();
         c.forget_account("m");
         assert_eq!((c.text(&a), c.text(&b)), ("", ""));
+    }
+
+    // spec: CHAT-514
+    #[test]
+    fn chat_514_the_box_is_off_while_the_encryption_state_is_unknown() {
+        let (st, _script) = state_with("ada");
+        let unknown = RoomSummary { encryption: Encryption::Unknown, ..room(RoomKind::Room) };
+        assert!(matches!(availability(&st.accounts[0], &unknown), Availability::Off(w) if w.contains("whether the room is encrypted")));
+        for known in [Encryption::Encrypted, Encryption::Plain] {
+            assert_eq!(availability(&st.accounts[0], &RoomSummary { encryption: known, ..room(RoomKind::Room) }), Availability::On);
+        }
+        // the lines: a warning in a room that is not encrypted, "Encrypted" in one that is, none while it is not known
+        assert!(encryption_line(Encryption::Plain).unwrap().starts_with("This room is not encrypted. The server and its administrators can read what you send."));
+        assert_eq!(encryption_line(Encryption::Encrypted), Some("Encrypted"));
+        assert_eq!(encryption_line(Encryption::Unknown), None);
+        assert_eq!((server_of("!abc:example.org"), server_of("nonsense")), ("example.org", "its server"));
+    }
+
+    // spec: CHAT-515, CHAT-516
+    #[test]
+    fn chat_515_the_box_says_when_this_device_is_not_verified_and_when_the_switch_hides_the_message_from_unsigned_devices() {
+        assert!(device_hints(TrustState::Verified, false).is_empty());
+        for t in [TrustState::Unverified, TrustState::NeedsRecoveryKey] {
+            assert_eq!(device_hints(t, false), ["This device is not verified: other people see a warning on your messages."]);
+        }
+        assert_eq!(device_hints(TrustState::Verified, true), ["Devices that are not cross-signed cannot read your messages."]);
+        assert_eq!(device_hints(TrustState::Unverified, true).len(), 2);
+    }
+
+    // spec: CHAT-509
+    #[test]
+    fn chat_509_text_goes_back_into_the_box_in_front_of_what_was_typed_since() {
+        let a = ChatRef { account: "m".into(), room: "!a".into() };
+        let mut c = Composer::default();
+        c.put_back(&a, "undone");
+        assert_eq!(c.text(&a), "undone", "an empty box gets the text");
+        c.put_back(&a, "first");
+        assert_eq!(c.text(&a), "first\n\nundone", "a box with text keeps it, after the returned one");
+        assert_eq!(Settings::default().undo_seconds, 5);
+        assert_eq!(hold::MAX_SECONDS, 30);
     }
 }

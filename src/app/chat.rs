@@ -74,6 +74,10 @@ impl ShaleApp {
     /// are shown as toasts.
     pub fn chat_tick(&mut self, ctx: &Context) {
         self.chat.set_ctx(ctx);
+        // the client is told how to send before an account starts, and again when a setting that decides who learns what
+        // changes (CHAT-516, CHAT-517)
+        let receipts = crate::chat::ReceiptMode::parse(&self.cfg.chat_read_receipts);
+        self.chat.set_policy(crate::chat::SendPolicy { exclude_insecure: self.cfg.chat_exclude_insecure_devices, receipts });
         // what the Matrix client said about the accounts (CHAT-151): the list in the settings follows it
         let mut changed = false;
         for change in self.chat.pump_accounts() {
@@ -97,10 +101,44 @@ impl ShaleApp {
         }
         self.chat.sync_accounts(&self.cfg.chat_accounts);
         self.chat.window_focused = ctx.input(|i| i.focused);
-        // what the settings say of the input box (CHAT-508, CHAT-507)
-        self.chat.composer.settings = crate::chat::composer::Settings { send_key: crate::chat::composer::SendKey::parse(&self.cfg.chat_send_key), preview: self.cfg.chat_preview };
+        // what the settings say of the input box and of sending (CHAT-507 to CHAT-509, CHAT-516 to CHAT-518)
+        self.chat.composer.settings = crate::chat::composer::Settings {
+            send_key: crate::chat::composer::SendKey::parse(&self.cfg.chat_send_key),
+            preview: self.cfg.chat_preview,
+            undo_seconds: self.cfg.chat_send_undo_seconds.min(crate::chat::composer::hold::MAX_SECONDS),
+            typing: self.cfg.chat_typing_notices,
+            receipts,
+            exclude_insecure: self.cfg.chat_exclude_insecure_devices,
+        };
+        self.chat.clock = ctx.input(|i| i.time);
+        // a box or a room that was not drawn in the last frame ends its typing notice and its receipt timer (CHAT-517, CHAT-518)
+        if !std::mem::take(&mut self.chat.typing_drawn) {
+            self.chat.typing_tick(None);
+        }
+        if !std::mem::take(&mut self.chat.receipt_drawn) {
+            self.chat.receipt_tick(None, false);
+        }
         if self.chat.poll() {
             ctx.request_repaint();
+        }
+        // the messages whose hold is over are handed to their account (CHAT-509), after what the sources said (the room's
+        // encryption is the state of the moment)
+        self.chat.tick_hold();
+        if !self.chat.hold.is_empty() {
+            ctx.request_repaint_after(std::time::Duration::from_millis(250));
+        }
+        crate::chat::composer::ui::identity_dialog(ctx, &mut self.chat);
+        // closing the window while messages are held asks first (CHAT-509); the answer closes it, or not
+        if ctx.input(|i| i.viewport().close_requested()) && !self.chat.close_requested() {
+            ctx.send_viewport_cmd(eframe::egui::ViewportCommand::CancelClose);
+        }
+        crate::chat::composer::ui::quit_dialog(ctx, &mut self.chat);
+        if let crate::chat::composer::hold::Quit::Leaving(at) = self.chat.quit {
+            if self.chat.clock >= at {
+                ctx.send_viewport_cmd(eframe::egui::ViewportCommand::Close);
+            } else {
+                ctx.request_repaint_after(std::time::Duration::from_millis(100));
+            }
         }
         // the verification and recovery dialogs, and an incoming request of another device (CHAT-303)
         crate::chat::trust_ui::dialogs(ctx, &mut self.chat);

@@ -2,16 +2,18 @@
 //! `chat_map`, which decide what the window shows. Nothing here writes to a server: it only reads what the SDK
 //! already holds, and what the sync delivered.
 
-use super::chat_map::{RawAttachment, RawContent, RawEvent, RawItem, RawMembership, RawMessage, RawPerson, RawReply, RawRoom, RawThread};
+use super::chat_map::{RawAttachment, RawContent, RawEvent, RawFailure, RawItem, RawMembership, RawMessage, RawPerson, RawReply, RawRoom, RawSend, RawThread};
 use crate::chat::notify::NotifyMode;
-use crate::chat::{MediaKey, MsgKind, UtdReason};
+use crate::chat::{Encryption, MediaKey, MsgKind, UtdReason};
 use matrix_sdk::deserialized_responses::TimelineEvent;
 use matrix_sdk::notification_settings::{NotificationSettings, RoomNotificationMode};
 use matrix_sdk::ruma::events::room::message::MessageType;
 use matrix_sdk::ruma::events::room::MediaSource;
 use matrix_sdk::ruma::{OwnedMxcUri, OwnedUserId, UserId};
 use matrix_sdk::Room;
-use matrix_sdk_ui::timeline::{EmbeddedEvent, EncryptedMessage, LatestEventValue, MembershipChange, MsgLikeContent, MsgLikeKind, Profile, RoomExt, TimelineDetails, TimelineItem, TimelineItemContent, TimelineItemKind, VirtualTimelineItem};
+use matrix_sdk_ui::timeline::{
+    EmbeddedEvent, EncryptedMessage, EventSendState, LatestEventValue, MembershipChange, MsgLikeContent, MsgLikeKind, Profile, RoomExt, TimelineDetails, TimelineItem, TimelineItemContent, TimelineItemKind, VirtualTimelineItem,
+};
 
 /// The key of a media source (CHAT-107): the `mxc://` address of a plain file, the JSON of an encrypted file's
 /// description (its address, key and hashes). `source_of` is the way back.
@@ -181,6 +183,49 @@ fn content(content: &TimelineItemContent) -> RawContent {
     }
 }
 
+/// What the SDK's send queue says of a local echo (CHAT-510).
+fn raw_send(state: &EventSendState) -> RawSend {
+    match state {
+        EventSendState::NotSentYet { .. } => RawSend::NotSentYet,
+        EventSendState::SendingFailed { error, is_recoverable } => RawSend::Failed { recoverable: *is_recoverable, failure: failure(error) },
+        EventSendState::Sent { .. } => RawSend::Sent,
+    }
+}
+
+/// Why the queue could not send (CHAT-510, CHAT-516): the SDK's own reading of the error, as the queue stores it.
+fn failure(error: &matrix_sdk::Error) -> RawFailure {
+    use matrix_sdk::ruma::api::error::ErrorKind;
+    use matrix_sdk::QueueWedgeError as Wedge;
+    let users = |ids: Vec<&OwnedUserId>| ids.into_iter().map(ToString::to_string).collect::<Vec<_>>();
+    match Wedge::from(error) {
+        Wedge::InsecureDevices { user_device_map } => RawFailure::InsecureDevices(users(user_device_map.keys().collect())),
+        Wedge::IdentityViolations { users: ids } => RawFailure::IdentityChanged(users(ids.iter().collect())),
+        Wedge::CrossVerificationRequired => RawFailure::OwnVerification,
+        Wedge::ExpiredAccessToken => RawFailure::SessionEnded,
+        Wedge::MissingMediaContent => RawFailure::Other("the file is not there any more".into()),
+        Wedge::InvalidMimeType { mime_type } => RawFailure::Other(format!("the type {mime_type} of the file is not valid")),
+        Wedge::GenericApiError { msg } => match error.client_api_error_kind() {
+            Some(ErrorKind::LimitExceeded(_)) => RawFailure::RateLimited,
+            Some(ErrorKind::Forbidden) => RawFailure::Forbidden,
+            Some(ErrorKind::TooLarge) => RawFailure::TooLarge,
+            Some(ErrorKind::NotFound) => RawFailure::RoomGone,
+            _ if matches!(error, matrix_sdk::Error::Http(h) if matches!(&**h, matrix_sdk::HttpError::Reqwest(r) if r.is_connect() || r.is_timeout())) => RawFailure::Offline,
+            _ => RawFailure::Other(msg),
+        },
+    }
+}
+
+/// Whether a room is encrypted, as far as the SDK knows (CHAT-514).
+pub fn encryption_of(state: matrix_sdk::EncryptionState) -> Encryption {
+    if state.is_encrypted() {
+        Encryption::Encrypted
+    } else if matches!(state, matrix_sdk::EncryptionState::NotEncrypted) {
+        Encryption::Plain
+    } else {
+        Encryption::Unknown
+    }
+}
+
 /// One item of the timeline.
 pub fn item(item: &TimelineItem) -> RawItem {
     match item.kind() {
@@ -206,6 +251,7 @@ pub fn item(item: &TimelineItem) -> RawItem {
                     let (latest_sender, latest_preview) = ready(&t.latest_event).map(|e| embedded(e)).unwrap_or_default();
                     RawThread { replies: t.num_replies, latest_sender, latest_preview: latest_preview.unwrap_or_default() }
                 }),
+                send: e.send_state().map(raw_send),
             }))
         }
     }
@@ -334,7 +380,7 @@ pub async fn room(room: &Room, settings: &NotificationSettings) -> RawRoom {
         unread: room.num_unread_messages(),
         mentions: room.num_unread_mentions(),
         notify: room_mode(room, settings).await,
-        encrypted: room.encryption_state().is_encrypted(),
+        encrypted: encryption_of(room.encryption_state()),
         last_ms: room.latest_event_timestamp().map(millis),
         avatar: room.avatar_url().map(|u| u.to_string()),
         last_message: last_message(room).await,

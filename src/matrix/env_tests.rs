@@ -470,6 +470,8 @@ struct Watch {
     timelines: std::collections::HashMap<crate::chat::TimelineId, crate::chat::timeline::TimelineState>,
     media: std::collections::HashMap<crate::chat::MediaKey, Result<Vec<u8>, String>>,
     errors: Vec<String>,
+    /// how often the chat said its client was built again (CHAT-516)
+    restarts: u32,
     /// every state of the verification and of the recovery, in order, and the devices of the account (CHAT-300)
     verifies: Vec<crate::chat::trust::Verify>,
     recovers: Vec<crate::chat::trust::Recover>,
@@ -501,6 +503,8 @@ impl Watch {
             },
             ChatUpdate::Error(e) => self.errors.push(e),
             ChatUpdate::NotifyModeFailed { room, why } => self.errors.push(format!("{room}: {why}")),
+            ChatUpdate::NotSent { room, why, .. } => self.errors.push(format!("{room}: {why}")),
+            ChatUpdate::Restarted => self.restarts += 1,
         }
     }
 
@@ -570,12 +574,12 @@ fn matrix_env_chat_bob_syncs_the_seeded_rooms_and_the_space_with_its_two_childre
 
     let r = |id: &str| w.rooms.get(id).unwrap_or_else(|| panic!("room {id} is in the list")).clone();
     let g = r(&group);
-    assert_eq!((g.name.as_str(), g.kind, g.encrypted), ("Seed: Group", RoomKind::Room, true));
+    assert_eq!((g.name.as_str(), g.kind, g.encryption == crate::chat::Encryption::Encrypted), ("Seed: Group", RoomKind::Room, true));
     assert_eq!(g.topic, seed["rooms"]["group"]["topic"].as_str().unwrap());
     // the seeded direct chat is in the list, encrypted, named after the other person, and a direct message (the
     // seeder marks it in `m.direct` of both accounts, CHAT-321)
     let d = r(&dm);
-    assert!(d.encrypted && d.kind == RoomKind::Direct && d.name.eq_ignore_ascii_case("alice"), "the seeded direct chat: {d:?}");
+    assert!(d.encryption == crate::chat::Encryption::Encrypted && d.kind == RoomKind::Direct && d.name.eq_ignore_ascii_case("alice"), "the seeded direct chat: {d:?}");
     let s = r(&space);
     assert_eq!((s.name.as_str(), s.kind), ("Seed: Space", RoomKind::Space));
     let mut kids = s.children.clone();
@@ -1424,4 +1428,251 @@ fn matrix_env_archive_an_edit_and_a_deletion_of_a_message_no_timeline_holds_reac
     assert!(text.contains("*Message deleted*") && !text.contains("The first message"), "{text}");
     assert!(text.contains("The second message, edited while closed"), "the other message is as it was");
     signed.sign_out(&alice.id);
+}
+
+// ---- sending (CHAT-509 to CHAT-516, #847): Alice writes, Bob reads --------------------------------------------------
+
+/// Two accounts of the stack in one window, each with the chat it started and what that delivered: Alice, who writes,
+/// and Bob, who reads. Both are new devices that nobody verified (the way Shale is on a person's first start).
+struct Duo {
+    signed: Signed,
+    alice: AccountInfo,
+    bob: AccountInfo,
+    wa: Watch,
+    wb: Watch,
+}
+
+impl Duo {
+    fn up(stack: &Stack, dir: &TestDir) -> Duo {
+        let mut signed = Signed::open(dir);
+        let alice = stack.sign_in(&mut signed, &stack.env.alice, None, false);
+        let bob = stack.sign_in(&mut signed, &stack.env.bob, None, false);
+        for id in [&alice.id, &bob.id] {
+            signed.window.handle.send(Command::ChatStart { account: id.clone() });
+        }
+        let mut duo = Duo { signed, alice, bob, wa: Watch::default(), wb: Watch::default() };
+        duo.until("both connections", |a, b| a.syncing() && b.syncing());
+        duo
+    }
+
+    /// Take in the next update of either account's chat.
+    fn step(&mut self) {
+        match self.signed.window.handle.recv_timeout(Duration::from_millis(250)) {
+            Some(Event::Chat { account, update }) => {
+                if account == self.alice.id {
+                    self.wa.take(*update)
+                } else {
+                    self.wb.take(*update)
+                }
+            }
+            Some(Event::Failed { message, .. }) => panic!("a command failed: {message}"),
+            _ => {}
+        }
+    }
+
+    /// Updates until `done` says so (two minutes at most).
+    fn until(&mut self, what: &str, mut done: impl FnMut(&Watch, &Watch) -> bool) {
+        let deadline = Instant::now() + Duration::from_secs(120);
+        while !done(&self.wa, &self.wb) {
+            assert!(Instant::now() < deadline, "waited two minutes for {what}; alice: {:?} {:?}; bob: {:?} {:?}", self.wa.errors, self.wa.info, self.wb.errors, self.wb.info);
+            self.step();
+        }
+    }
+
+    /// Take in updates for this long (nothing is expected: the test looks at what did not happen).
+    fn listen(&mut self, seconds: u64) {
+        let end = Instant::now() + Duration::from_secs(seconds);
+        while Instant::now() < end {
+            self.step();
+        }
+    }
+
+    /// Both open a room: its timeline is loaded for each.
+    fn open(&mut self, room: &str) -> crate::chat::TimelineId {
+        use crate::chat::{ChatCommand, TimelineId};
+        let id = TimelineId::room(room);
+        self.until("the room in both lists", |a, b| a.rooms.get(room).is_some() && b.rooms.get(room).is_some());
+        for account in [self.alice.id.clone(), self.bob.id.clone()] {
+            self.signed.chat(&account, ChatCommand::OpenRoom { room: room.to_string() });
+        }
+        self.until("both timelines", |a, b| a.timelines.get(&id).is_some_and(|t| t.loaded) && b.timelines.get(&id).is_some_and(|t| t.loaded));
+        id
+    }
+
+    fn alice_sends(&mut self, room: &str, body: &str, html: Option<&str>) {
+        let message = crate::chat::Outgoing { body: body.to_string(), html: html.map(str::to_string) };
+        self.signed.chat(&self.alice.id.clone(), crate::chat::ChatCommand::Send { room: room.to_string(), message });
+    }
+}
+
+/// A room of Bob's own for a test that sends (the seeded rooms stay as they were seeded): encrypted, Alice is in it.
+fn scratch_room(tool: &std::path::Path) -> String {
+    tool_says(tool, &["scratch-room"], "room")
+}
+
+/// A text that no other run of the tests has used.
+fn unique(what: &str) -> String {
+    format!("{what} {}", crate::calendar::time::now())
+}
+
+fn message_bodies(events: &[crate::chat::EventItem]) -> Vec<String> {
+    events.iter().filter_map(|e| if let crate::chat::Content::Message(m) = &e.content { Some(m.body.clone()) } else { None }).collect()
+}
+
+// spec: CHAT-509, CHAT-510, CHAT-515
+#[test]
+#[ignore = "needs the Matrix test stack on the homelab (src/matrix/env_tests.rs)"]
+fn matrix_env_send_undo_within_the_window_sends_nothing_and_after_it_bob_gets_the_message() {
+    use crate::chat::composer::hold::{Held, Hold};
+    use crate::chat::{ChatCommand, ChatRef, Outgoing};
+    let Some(stack) = Stack::up() else { return };
+    let Some(tool) = seed_tool() else { return };
+    let dir = TestDir::new("matrix-env-send-undo");
+    let group = scratch_room(&tool);
+    let mut duo = Duo::up(&stack, &dir);
+    let id = duo.open(&group);
+    // the device that writes is not verified: it may send (CHAT-515)
+    assert_eq!(duo.wa.info.as_ref().map(|i| i.trust), Some(crate::chat::TrustState::Unverified));
+    // the undo window: the message is held, taken back, and nothing has left the device (Bob sees nothing)
+    let undone = unique("undone before it left");
+    let chat = ChatRef { account: duo.alice.id.clone(), room: group.clone() };
+    let mut hold = Hold::default();
+    hold.push(Held { chat, message: Outgoing { body: undone.clone(), html: None }, text: undone.clone(), encrypted: true, due: 5.0 });
+    assert!(hold.due(4.0).is_empty(), "not before its time");
+    assert_eq!(hold.undo(0).map(|h| h.text), Some(undone.clone()), "Undo gives the text back");
+    duo.listen(8);
+    assert!(!message_bodies(&duo.wb.events(&id)).contains(&undone) && !message_bodies(&duo.wa.events(&id)).contains(&undone), "nothing left: the other account sees nothing");
+    // after the hold the message goes: Alice's timeline shows it at once and then once, with its event id; Bob reads body and HTML
+    let (body, html) = (unique("after the hold: **bold**"), "<p>after the hold: <strong>bold</strong></p>");
+    duo.alice_sends(&group, &body, Some(html));
+    duo.until("Bob has the message and Alice's timeline has its event", |a, b| {
+        b.events(&id).iter().any(|e| matches!(&e.content, crate::chat::Content::Message(m) if m.body == body))
+            && a.events(&id).iter().any(|e| e.event_id.starts_with('$') && e.send.is_none() && matches!(&e.content, crate::chat::Content::Message(m) if m.body == body))
+    });
+    let read = duo.wb.events(&id).into_iter().find(|e| matches!(&e.content, crate::chat::Content::Message(m) if m.body == body)).unwrap();
+    assert!(matches!(&read.content, crate::chat::Content::Message(m) if m.formatted.as_deref() == Some(html)), "{read:?}");
+    assert_eq!(read.sender.user_id, duo.alice.user_id);
+    let mine: Vec<_> = duo.wa.events(&id).into_iter().filter(|e| matches!(&e.content, crate::chat::Content::Message(m) if m.body == body)).collect();
+    assert_eq!(mine.len(), 1, "the remote echo replaced the local one, no second copy: {mine:?}");
+    assert!(mine[0].own && mine[0].send.is_none());
+    // a message that the server has cannot be taken back (CHAT-523): the cancel says so in words, and a retry of it too
+    for command in [ChatCommand::Cancel { room: group.clone(), item: mine[0].event_id.clone() }, ChatCommand::Retry { room: group.clone(), item: mine[0].event_id.clone() }] {
+        let errors = duo.wa.errors.len();
+        duo.signed.chat(&duo.alice.id.clone(), command);
+        duo.until("the answer in words", |a, _| a.errors.len() > errors);
+        assert!(duo.wa.errors.last().unwrap().contains("left already, or is gone"), "{:?}", duo.wa.errors);
+    }
+    // sending started no verification and made no keys (CHAT-515): the device is as it was
+    assert_eq!(duo.wa.info.as_ref().map(|i| i.trust), Some(crate::chat::TrustState::Unverified));
+    let (a, b) = (duo.alice.id.clone(), duo.bob.id.clone());
+    duo.signed.sign_out(&a);
+    duo.signed.sign_out(&b);
+}
+
+// spec: CHAT-511
+#[test]
+#[ignore = "needs the Matrix test stack on the homelab (src/matrix/env_tests.rs)"]
+fn matrix_env_send_a_sent_message_is_in_the_archive_note_after_the_sync_and_an_undone_one_is_not() {
+    let Some(stack) = Stack::up() else { return };
+    let Some(tool) = seed_tool() else { return };
+    let dir = TestDir::new("matrix-env-send-archive");
+    let group = scratch_room(&tool);
+    let mut duo = Duo::up(&stack, &dir);
+    let id = duo.open(&group);
+    let mut archive = Archive::new("matrix-env-send-archive-vault", &duo.alice, &[&group]);
+    // what the archive reads is what the sync brought: a local echo is not an event of the archive (CHAT-511)
+    let words = |events: Vec<crate::chat::EventItem>| events.into_iter().filter(|e| e.send.is_none()).collect::<Vec<_>>();
+    let sent = unique("a message that goes");
+    duo.alice_sends(&group, &sent, None);
+    duo.until("the message in Alice's timeline with its event id", |a, _| a.events(&id).iter().any(|e| e.event_id.starts_with('$') && e.send.is_none() && matches!(&e.content, crate::chat::Content::Message(m) if m.body == sent)));
+    let before = archive.text();
+    assert!(!before.contains(&sent));
+    archive.timeline(&group, "Seed: Group", &words(duo.wa.events(&id)));
+    let note = archive.text();
+    assert!(note.contains(&sent), "the sent message is in the note once the sync brought it: {note}");
+    assert_eq!(note.matches(&sent).count(), 1, "once");
+    // a message that was undone never left: it is in no note, and Bob never saw it
+    let undone = unique("a message that was undone");
+    duo.listen(3);
+    archive.timeline(&group, "Seed: Group", &words(duo.wa.events(&id)));
+    assert!(!archive.text().contains(&undone) && !message_bodies(&duo.wb.events(&id)).contains(&undone));
+    let (a, b) = (duo.alice.id.clone(), duo.bob.id.clone());
+    duo.signed.sign_out(&a);
+    duo.signed.sign_out(&b);
+}
+
+// spec: CHAT-514
+#[test]
+#[ignore = "needs the Matrix test stack on the homelab (src/matrix/env_tests.rs)"]
+fn matrix_env_send_the_unencrypted_room_is_told_unencrypted_and_the_encrypted_room_is_not() {
+    use crate::chat::Encryption;
+    use matrix_sdk::ruma::api::client::room::create_room::v3::{Request as CreateRoom, RoomPreset};
+    let Some(stack) = Stack::up() else { return };
+    let Some(tool) = seed_tool() else { return };
+    let dir = TestDir::new("matrix-env-send-plain");
+    let group = scratch_room(&tool);
+    let mut duo = Duo::up(&stack, &dir);
+    // Bob makes a room without encryption and invites Alice, who joins (a bare client of each session, no store: only REST calls)
+    let layout = root_of(&dir);
+    let (bob_session, alice_session) = (session_of(&layout, &duo.bob.id), session_of(&layout, &duo.alice.id));
+    let homeserver = stack.env.homeserver.clone();
+    let alice_user = matrix_sdk::ruma::UserId::parse(&duo.alice.user_id).unwrap();
+    let plain = runtime().block_on(async move {
+        let client = |session| {
+            let homeserver = homeserver.clone();
+            async move {
+                let c = matrix_sdk::Client::builder().homeserver_url(homeserver).build().await.unwrap();
+                c.restore_session(session).await.unwrap();
+                c
+            }
+        };
+        let (bob, alice) = (client(bob_session).await, client(alice_session).await);
+        let mut request = CreateRoom::new();
+        request.name = Some(unique("Scratch plain"));
+        request.preset = Some(RoomPreset::PrivateChat);
+        request.invite = vec![alice_user];
+        let room = bob.create_room(request).await.expect("Bob makes a room without encryption").room_id().to_string();
+        alice.join_room_by_id(&matrix_sdk::ruma::RoomId::parse(&room).unwrap()).await.expect("Alice joins");
+        room
+    });
+    // the room list tells it: not encrypted here, encrypted there
+    duo.until("the rooms in Alice's list", |a, _| a.rooms.get(&plain).is_some() && a.rooms.get(&group).is_some());
+    assert_eq!(duo.wa.rooms.get(&plain).map(|r| r.encryption), Some(Encryption::Plain), "{:?}", duo.wa.rooms.get(&plain));
+    assert_eq!(duo.wa.rooms.get(&group).map(|r| r.encryption), Some(Encryption::Encrypted));
+    // and a message to the room without encryption goes, and Bob reads it
+    let id = duo.open(&plain);
+    let text = unique("to the open room");
+    duo.alice_sends(&plain, &text, None);
+    duo.until("Bob has it", |_, b| b.events(&id).iter().any(|e| matches!(&e.content, crate::chat::Content::Message(m) if m.body == text)));
+    let (a, b) = (duo.alice.id.clone(), duo.bob.id.clone());
+    duo.signed.sign_out(&a);
+    duo.signed.sign_out(&b);
+}
+
+// spec: CHAT-516
+#[test]
+#[ignore = "needs the Matrix test stack on the homelab (src/matrix/env_tests.rs)"]
+fn matrix_env_send_by_default_an_unsigned_device_of_an_unverified_bob_gets_the_key_and_reads() {
+    let Some(stack) = Stack::up() else { return };
+    let Some(tool) = seed_tool() else { return };
+    // Bob has two devices that nobody verified (two sign-ins): by default (Element X's strategy) both get the key and read
+    let (dir, dir2) = (TestDir::new("matrix-env-send-keys"), TestDir::new("matrix-env-send-keys-2"));
+    let group = scratch_room(&tool);
+    let mut duo = Duo::up(&stack, &dir);
+    let mut second = Signed::open(&dir2);
+    let bob2 = stack.sign_in(&mut second, &stack.env.bob, None, false);
+    second.window.handle.send(Command::ChatStart { account: bob2.id.clone() });
+    let mut w2 = Watch::default();
+    second.watch(&mut w2, "the second device's connection", |w| w.syncing());
+    let id = duo.open(&group);
+    second.chat(&bob2.id, crate::chat::ChatCommand::OpenRoom { room: group.clone() });
+    second.watch(&mut w2, "the second device's timeline", |w| w.timelines.get(&id).is_some_and(|t| t.loaded));
+    let text = unique("for both devices of Bob");
+    duo.alice_sends(&group, &text, None);
+    duo.until("the first device reads it", |_, b| b.events(&id).iter().any(|e| matches!(&e.content, crate::chat::Content::Message(m) if m.body == text)));
+    second.watch(&mut w2, "the second, unsigned device reads it", |w| w.events(&id).iter().any(|e| matches!(&e.content, crate::chat::Content::Message(m) if m.body == text)));
+    let (a, b) = (duo.alice.id.clone(), duo.bob.id.clone());
+    duo.signed.sign_out(&a);
+    duo.signed.sign_out(&b);
+    second.sign_out(&bob2.id);
 }

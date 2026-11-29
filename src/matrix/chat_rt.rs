@@ -3,16 +3,17 @@
 //! [`Event::Chat`] with `ChatUpdate`s of the `chat` model (the conversion is `chat_map`, the reading of the SDK
 //! `chat_sdk`).
 //!
-//! **Read-only** (CHAT-100): nothing here sends a message, a reaction, a read receipt or a typing notice, and the
-//! timelines are built with the read-receipt tracking off, so the SDK sends none by itself either. What the sync
-//! itself writes is what end-to-end encryption needs (its device keys, one-time keys). Sending would be new
-//! commands next to [`ChatCommand`]; the seam is `ChatRt::command`.
+//! **Read-only** (CHAT-100, CHAT-501): nothing here calls an SDK function that sends a message, a reaction, a read
+//! receipt or a typing notice; every such call is in `chat_send.rs`, reached by the commands the window issues when the
+//! person acts (`ChatRt::command` is the seam). The timelines are built with the read-receipt tracking that the
+//! setting says (off by default), so the SDK sends none by itself. What the sync itself writes is what end-to-end
+//! encryption needs (its device keys, one-time keys).
 
 use super::chat_map::{self, Ctx, DiffMapper};
 use super::chat_sdk;
 use super::hub::{Hub, Out};
 use super::Event;
-use crate::chat::{AccountInfo, ChatCommand, ChatUpdate, MediaKey, Pagination, RoomDiff, RoomSummary, SyncState, TimelineId, TrustState};
+use crate::chat::{AccountInfo, ChatCommand, ChatUpdate, MediaKey, Outgoing, Pagination, RoomDiff, RoomSummary, SendPolicy, SyncState, TimelineId, TrustState};
 use futures_util::StreamExt;
 use matrix_sdk::encryption::recovery::RecoveryState;
 use matrix_sdk::encryption::VerificationState;
@@ -27,7 +28,7 @@ use matrix_sdk_ui::room_list_service::filters::new_filter_all;
 use matrix_sdk_ui::room_list_service::State as ListState;
 use matrix_sdk_ui::spaces::SpaceService;
 use matrix_sdk_ui::sync_service::{State as SyncServiceState, SyncService};
-use matrix_sdk_ui::timeline::{TimelineBuilder, TimelineFocus, TimelineReadReceiptTracking};
+use matrix_sdk_ui::timeline::{TimelineBuilder, TimelineFocus};
 use matrix_sdk_ui::Timeline;
 use std::collections::{HashMap, HashSet};
 use std::sync::{Arc, Mutex};
@@ -71,6 +72,8 @@ pub(super) struct ChatRt {
     handler: Mutex<Option<EventHandlerHandle>>,
     /// the handlers that tell of edits and deletions (CHAT-438)
     follow: Mutex<Vec<EventHandlerHandle>>,
+    /// the sending settings (CHAT-516, CHAT-517), shared with the hub
+    policy: Arc<Mutex<SendPolicy>>,
 }
 
 pub(super) fn lock<T>(m: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
@@ -103,7 +106,7 @@ impl Hub {
             Ok(c) => c,
             Err(why) => return failed(why),
         };
-        let rt = match ChatRt::start(account, client, self.out.clone()).await {
+        let rt = match ChatRt::start(account, client, self.out.clone(), self.policy.clone()).await {
             Ok(rt) => rt,
             Err(why) => return failed(why),
         };
@@ -175,7 +178,7 @@ fn trust_of(verification: &VerificationState, recovery: RecoveryState) -> TrustS
 }
 
 impl ChatRt {
-    async fn start(account: &str, client: Client, out: Out) -> Result<Arc<ChatRt>, String> {
+    async fn start(account: &str, client: Client, out: Out, policy: Arc<Mutex<SendPolicy>>) -> Result<Arc<ChatRt>, String> {
         let sync = SyncService::builder(client.clone()).with_offline_mode().build().await.map_err(|e| format!("The sync could not be set up: {e}"))?;
         let spaces = SpaceService::new(client.clone()).await;
         let display_name = client.user_id().map(|u| u.localpart().to_string()).unwrap_or_default();
@@ -193,6 +196,7 @@ impl ChatRt {
             flow: Mutex::new(Default::default()),
             handler: Mutex::new(None),
             follow: Mutex::new(vec![]),
+            policy,
         });
         rt.publish_info(|_| {});
         // another device of the account asks to verify this one (CHAT-303); the handler does not keep the chat alive
@@ -369,8 +373,29 @@ impl ChatRt {
                 tokio::spawn(async move { rt.archive_catch_up(room, anchors, limit).await });
             }
             ChatCommand::Trust(cmd) => rt.trust_command(cmd),
-            // sending is not built for the real source yet (CHAT-501, part 2a-1): the answer is in words
-            ChatCommand::Send { .. } => rt.tell(super::chat_send::refuse_send()),
+            // the writes of the box and the menu of a message (CHAT-501): each is a call of `chat_send.rs`
+            ChatCommand::Send { room, message } => {
+                tokio::spawn(async move { rt.send(room, message).await });
+            }
+            ChatCommand::Cancel { room, item } => {
+                tokio::spawn(async move { rt.cancel(room, item).await });
+            }
+            ChatCommand::Retry { room, item } => {
+                tokio::spawn(async move { rt.retry(room, item).await });
+            }
+            ChatCommand::Typing { room, on } => {
+                tokio::spawn(async move { rt.typing(room, on).await });
+            }
+            ChatCommand::MarkRead { room, public } => {
+                tokio::spawn(async move { rt.mark_read(room, public).await });
+            }
+            ChatCommand::ResolveIdentity { user, action } => {
+                tokio::spawn(async move {
+                    if let Err(why) = super::chat_send::resolve_identity(&rt.client, &user, action).await {
+                        rt.tell(ChatUpdate::Error(why));
+                    }
+                });
+            }
             // the one write of the room menu (CHAT-530): the answer is the changed list of rooms, or the failure
             ChatCommand::SetNotifyMode { room, mode } => {
                 tokio::spawn(async move {
@@ -414,7 +439,8 @@ impl ChatRt {
         };
         let refs: Vec<&RoomId> = wanted.iter().map(|r| r.as_ref()).collect();
         self.sync.room_list_service().set_room_subscriptions(&refs).await;
-        let timeline = TimelineBuilder::new(&room).with_focus(focus).track_read_marker_and_receipts(TimelineReadReceiptTracking::Disabled).build().await.map_err(|e| format!("The timeline could not be opened: {e}"))?;
+        let receipts = lock(&self.policy).receipts;
+        let timeline = TimelineBuilder::new(&room).with_focus(focus).track_read_marker_and_receipts(super::chat_send::receipt_tracking(receipts)).build().await.map_err(|e| format!("The timeline could not be opened: {e}"))?;
         let (items, changes) = timeline.subscribe().await;
         let (rt, id, room_id) = (self.clone(), id.clone(), room_id.to_string());
         let own = self.client.user_id().map(ToString::to_string).unwrap_or_default();
@@ -433,6 +459,69 @@ impl ChatRt {
             }
         });
         Ok(Open { timeline: Arc::new(timeline), _task: Task(task) })
+    }
+
+    /// The open timeline of a room, built when the window has not asked for it yet (a message of the box comes from the
+    /// open room, so it is there).
+    async fn room_timeline(self: &Arc<Self>, room: &str) -> Result<Arc<Timeline>, String> {
+        let id = TimelineId::room(room);
+        self.clone().open(id.clone()).await;
+        lock(&self.timelines).get(&id).map(|o| o.timeline.clone()).ok_or_else(|| "The timeline of this room is not open.".to_string())
+    }
+
+    /// A message of the box, after its hold (CHAT-509), is given to the room's send queue (CHAT-510). When that is not
+    /// possible the message goes back to the box with the reason; it is never dropped.
+    async fn send(self: Arc<Self>, room: String, message: Outgoing) {
+        let sent = async {
+            let room_id = RoomId::parse(&room).map_err(|_| "This is not the address of a room.".to_string())?;
+            let r = self.client.get_room(&room_id).ok_or_else(|| "This room is not known to the account (any more).".to_string())?;
+            // the state of the moment (CHAT-514): a room whose encryption cannot be told is not written to
+            if super::chat_send::encryption_state(&r).await? == crate::chat::Encryption::Unknown {
+                return Err("Whether this room is encrypted cannot be told yet.".to_string());
+            }
+            let timeline = self.room_timeline(&room).await?;
+            super::chat_send::send(&timeline, &message).await
+        }
+        .await;
+        if let Err(why) = sent {
+            self.tell(ChatUpdate::NotSent { room, message, why });
+        }
+    }
+
+    async fn cancel(self: Arc<Self>, room: String, item: String) {
+        let timeline = lock(&self.timelines).get(&TimelineId::room(&room)).map(|o| o.timeline.clone());
+        let result = match timeline {
+            Some(timeline) => super::chat_send::cancel(&timeline, &item).await.map(|_| ()),
+            None => Err("The timeline of this room is not open.".to_string()),
+        };
+        if let Err(why) = result {
+            self.tell(ChatUpdate::Error(why));
+        }
+    }
+
+    async fn retry(self: Arc<Self>, room: String, item: String) {
+        let timeline = lock(&self.timelines).get(&TimelineId::room(&room)).map(|o| o.timeline.clone());
+        let result = match timeline {
+            Some(timeline) => super::chat_send::retry(&timeline, &item).await,
+            None => Err("The timeline of this room is not open.".to_string()),
+        };
+        if let Err(why) = result {
+            self.tell(ChatUpdate::Error(why));
+        }
+    }
+
+    /// A typing notice (CHAT-518); a failure is not told (a notice that did not go out is of no use to anyone).
+    async fn typing(self: Arc<Self>, room: String, on: bool) {
+        let Some(r) = RoomId::parse(&room).ok().and_then(|id| self.client.get_room(&id)) else { return };
+        let _ = super::chat_send::typing(&r, on).await;
+    }
+
+    /// A read receipt for the open room (CHAT-517); a failure is not told.
+    async fn mark_read(self: Arc<Self>, room: String, public: bool) {
+        let timeline = lock(&self.timelines).get(&TimelineId::room(&room)).map(|o| o.timeline.clone());
+        if let Some(timeline) = timeline {
+            let _ = super::chat_send::mark_read(&timeline, public).await;
+        }
     }
 
     /// A page of older items: they arrive as a `Prepend`, then the state of the pagination.

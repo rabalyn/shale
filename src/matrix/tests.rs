@@ -167,7 +167,7 @@ fn chat_423_the_sdks_cache_of_media_follows_the_retention_policy_from_the_moment
     let rt = tokio::runtime::Builder::new_current_thread().enable_all().build().unwrap();
     // no server is asked: the homeserver is only an address
     let policy = rt.block_on(async {
-        let client = hub::build_client(hub::Source::Homeserver("http://127.0.0.1:9"), &dir.join("account"), "a passphrase").await.unwrap();
+        let client = hub::build_client(hub::Source::Homeserver("http://127.0.0.1:9"), &dir.join("account"), "a passphrase", false).await.unwrap();
         client.media().media_retention_policy().await.unwrap()
     });
     assert_eq!(policy, hub::media_policy());
@@ -211,7 +211,7 @@ fn chat_426_clearing_the_media_cache_empties_that_cache_only_and_keeps_the_store
     let rt = tokio::runtime::Builder::new_current_thread().enable_all().build().unwrap();
     let request = |n: u32| MediaRequestParameters { source: MediaSource::Plain(format!("mxc://x.org/file{n}").into()), format: MediaFormat::File };
     let (before_rows, freed, cached_after, kept, policy) = rt.block_on(async {
-        let client = hub::build_client(hub::Source::Homeserver("http://127.0.0.1:9"), &store, "a passphrase").await.unwrap();
+        let client = hub::build_client(hub::Source::Homeserver("http://127.0.0.1:9"), &store, "a passphrase", false).await.unwrap();
         {
             let media = client.media_store().lock().await.unwrap();
             for n in 0..3 {
