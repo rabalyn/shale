@@ -6,7 +6,7 @@
 //!
 //! ```text
 //! . ~/.config/shale-test/matrix-env.env      # the servers and the test accounts (never committed, never printed)
-//! cargo test --features matrix -- --ignored matrix_env --test-threads=1
+//! cargo test -- --ignored matrix_env --test-threads=1
 //! .forgejo/scripts/env-tests.sh run          # with SHALE_ENV_TESTS_SUITES=matrix_env: the way the CI runs it
 //! ```
 //!

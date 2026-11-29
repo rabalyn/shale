@@ -9,7 +9,7 @@
 # A branch is a local branch if one has the name, else `origin/<branch>`, else any commit.
 # The checks: every new commit names an issue (FORGE-008), a changed or removed property test changes
 # its spec row too or a commit says `rule-unchanged: ID why` (DEV-043), `cargo fmt --check` (also of `tools/matrix-seed`, whose clippy runs when the change touches it), clippy with
-# `-D warnings` for Linux (also with `--features bench` and `--features matrix`), and for macOS and Windows (`scripts/cross-check.sh`), the Word schemas of the docx tests fetched into their cache (`scripts/validate-docx.sh --fetch`, DEV-036), `cargo nextest run --locked --no-fail-fast` (#451; cargo-nextest is required, a landing without it stops at the start; `--test-threads` from RUST_TEST_THREADS or the cargo config's [env], because nextest does not read it itself; also `cargo test --features bench bench::` when the change touches the harness or the build, `scripts/bench-tests-wanted.sh` (BUILD-035, #449), or with --release, and also `cargo test --release --features matrix` with --release; also always `cargo test --features matrix -- matrix:: chat::` (the chat's tests that depend on the feature too), CHAT-008), and the real-server
+# `-D warnings` for Linux (also with `--features bench` and without the default feature `matrix`), and for macOS and Windows (`scripts/cross-check.sh`), the Word schemas of the docx tests fetched into their cache (`scripts/validate-docx.sh --fetch`, DEV-036), `cargo nextest run --locked --no-fail-fast` (#451; cargo-nextest is required, a landing without it stops at the start; `--test-threads` from RUST_TEST_THREADS or the cargo config's [env], because nextest does not read it itself; also `cargo test --features bench bench::` when the change touches the harness or the build, `scripts/bench-tests-wanted.sh` (BUILD-035, #449), or with --release, and also `cargo test --release` with --release, CHAT-008), and the real-server
 # suites of tests/caldav-env, tests/mail-env and tests/forgejo-env, the LuaLaTeX suite of tests/tex-env, the Playwright suite of the browser extension (tests/ext-env, no network at test time) and the suite `matrix_env` against the
 # Matrix test stack on the homelab (CHAT-240; no podman stack, the LAN and ~/.config/shale-test/matrix-env.env), each only when the
 # change touches its code or environment (`.forgejo/scripts/env-tests.sh suites`, #447); --no-env-tests skips them and
@@ -280,8 +280,8 @@ run_checks() {
   step "cargo clippy" cargo clippy -q --all-targets --locked -- -D warnings || return 1
   # the benchmark harness is a cargo feature that no shipped build has: it must not rot (BUILD-035)
   step "cargo clippy --features bench" cargo clippy -q --all-targets --locked --features bench -- -D warnings || return 1
-  # the Matrix client is a cargo feature that is off in a dev build and on in the release builds: it must not rot (CHAT-008)
-  step "cargo clippy --features matrix" cargo clippy -q --all-targets --locked --features matrix -- -D warnings || return 1
+  # the Matrix client is a default cargo feature: the build without it must keep compiling (CHAT-008)
+  step "cargo clippy --no-default-features --features typst" cargo clippy -q --all-targets --locked --no-default-features --features typst -- -D warnings || return 1
   # code used only from Linux-only `cfg` code is dead on macOS and Windows (BUILD-004, DEV-015)
   step "macOS and Windows clippy (scripts/cross-check.sh)" sh scripts/cross-check.sh || return 1
   # nextest runs all tests in one pool, ~30 % faster than libtest (#451); it does not read
@@ -297,8 +297,6 @@ run_checks() {
   fi
   [ -z "$threads" ] || nextest_threads=(--test-threads "$threads")
   step "cargo nextest run, no test leaves its temp folders (DEV-055)" nextest_in_private_tmp "${nextest_threads[@]}" || return 1
-  # the Matrix module's tests need the feature, which the default test run does not compile (CHAT-008)
-  step "cargo test --features matrix -- matrix:: chat::" cargo test -q --locked --features matrix -- matrix:: chat:: || return 1
   # its tests only when the change touches the harness or the build, and with --release (BUILD-035, #449)
   if [ "$RELEASE" = yes ] || [ "$(sh scripts/bench-tests-wanted.sh "$base" HEAD)" = yes ]; then
     step "cargo test --features bench bench::" cargo test -q --locked --features bench bench:: || return 1
@@ -306,7 +304,7 @@ run_checks() {
     echo "-- SKIPPED (the change touches neither the benchmark harness nor the build): cargo test --features bench bench:: did not run"
   fi
   if [ "$RELEASE" = yes ]; then
-    step "cargo test --release --features matrix" cargo test -q --release --locked --features matrix || return 1
+    step "cargo test --release" cargo test -q --release --locked || return 1
   fi
   # only the suites the change touches (#447): CalDAV, mail, TeX export, or all of them for the CI files
   env_suites=$(sh .forgejo/scripts/env-tests.sh suites "$base" HEAD)
