@@ -459,6 +459,8 @@ pub fn import_file(vault_root: &Path, src: &Path, date: (i32, u32, u32)) -> io::
 fn free_media_path(vault_root: &Path, name: &str, date: (i32, u32, u32)) -> io::Result<PathBuf> {
     let mut i = 0;
     let mut rel = numbered_media_path(name, date, i);
+    // the media folder is never reached through a link (SEC-047)
+    crate::vault::write_path(vault_root, vault_root.join(&rel).parent().unwrap_or(vault_root))?;
     while vault_root.join(&rel).exists() {
         i += 1;
         rel = numbered_media_path(name, date, i);
@@ -502,7 +504,7 @@ pub fn save_bytes_reusing(vault_root: &Path, name: &str, data: &[u8], date: (i32
             Err(_) => break,
         }
     }
-    save_bytes(vault_root, name, data, date).map(|p| (p, false))
+    save_bytes_with(vault_root, name, data, date, true).map(|p| (p, false))
 }
 
 /// Where a new formula SVG made in the note `note` is written (VAULT-048): `z_media/YYYY/MM/
@@ -514,6 +516,7 @@ pub fn save_bytes_reusing(vault_root: &Path, name: &str, data: &[u8], date: (i32
 pub fn formula_svg_path(vault_root: &Path, note: &Path, date: (i32, u32, u32)) -> io::Result<PathBuf> {
     for n in 1..=u32::MAX {
         let rel = media_rel_path(&formula_svg_name(note, n), date);
+        crate::vault::write_path(vault_root, vault_root.join(&rel).parent().unwrap_or(vault_root))?;
         if !vault_root.join(&rel).exists() {
             if let Some(p) = vault_root.join(&rel).parent() {
                 fs::create_dir_all(p)?;
@@ -561,6 +564,16 @@ pub fn renamed_formula_name(file: &str, old: &Path, new: &Path, taken: impl Fn(&
 
 /// Store data (an e-mail attachment, a message) in the media folder under `name`.
 pub fn save_bytes(vault_root: &Path, name: &str, data: &[u8], date: (i32, u32, u32)) -> io::Result<PathBuf> {
+    save_bytes_with(vault_root, name, data, date, false)
+}
+
+/// [`save_bytes`] for a file only the owner may read (mode 0600): the pictures and files of a saved
+/// chat, like its notes (SEC-048).
+pub fn save_bytes_private(vault_root: &Path, name: &str, data: &[u8], date: (i32, u32, u32)) -> io::Result<PathBuf> {
+    save_bytes_with(vault_root, name, data, date, true)
+}
+
+fn save_bytes_with(vault_root: &Path, name: &str, data: &[u8], date: (i32, u32, u32), private: bool) -> io::Result<PathBuf> {
     let clean: String = name.chars().filter(|c| !crate::opener::is_invisible(*c)).map(|c| if matches!(c, '/' | '\\' | '\0') { '_' } else { c }).collect();
     let clean = clean.trim().trim_start_matches('.');
     // a file that came from outside is a file, never a note of the vault: `.md` (and a drawing) get `.txt` (SEC-041)
@@ -568,7 +581,8 @@ pub fn save_bytes(vault_root: &Path, name: &str, data: &[u8], date: (i32, u32, u
     let clean = clean.as_str();
     loop {
         let rel = free_media_path(vault_root, if clean.is_empty() { "file" } else { clean }, date)?;
-        match crate::fsutil::create_new(&vault_root.join(&rel), data) {
+        let made = if private { crate::fsutil::create_new_private(&vault_root.join(&rel), data) } else { crate::fsutil::create_new(&vault_root.join(&rel), data) };
+        match made {
             Err(e) if e.kind() == io::ErrorKind::AlreadyExists => continue,
             r => return r.map(|_| rel),
         }
@@ -588,6 +602,20 @@ pub fn link_for(rel: &Path) -> String {
 
 #[cfg(test)]
 mod tests {
+    // spec: SEC-048
+    #[cfg(unix)]
+    #[test]
+    fn sec_048_a_chat_file_is_saved_readable_by_the_owner_only() {
+        use std::os::unix::fs::PermissionsExt;
+        let d = test_dir::TestDir::new("media-private");
+        let mode = |rel: &std::path::Path| std::fs::metadata(d.join(rel)).unwrap().permissions().mode() & 0o777;
+        let rel = super::save_bytes_private(&d, "pic.png", b"x", (2026, 1, 2)).unwrap();
+        assert_eq!(mode(&rel), 0o600);
+        let (again, reused) = super::save_bytes_reusing(&d, "other.png", b"y", (2026, 1, 2)).unwrap();
+        assert!(!reused);
+        assert_eq!(mode(&again), 0o600);
+    }
+
     // spec: EDIT-019
     #[test]
     fn only_a_lone_img_tag_is_a_browser_picture_paste() {

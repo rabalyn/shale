@@ -112,7 +112,7 @@ fn set_window_dir(dir: &std::path::Path) {
 
 /// The folder of the cache of pictures from the web, for a job (an export): the window's, else (the command line `shale export-site`) the default place of the cache.
 pub fn job_dir() -> PathBuf {
-    window_dir().unwrap_or_else(|| crate::userdirs::cache_dir().unwrap_or_else(std::env::temp_dir).join("shale").join("web-pictures"))
+    window_dir().unwrap_or_else(|| crate::userdirs::cache_dir().unwrap_or_else(crate::userdirs::no_home_dir).join("shale").join("web-pictures"))
 }
 
 /// What an export makes of the web images of a text (EDIT-186).

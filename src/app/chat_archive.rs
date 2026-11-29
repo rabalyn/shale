@@ -43,7 +43,7 @@ impl NoteIo for AppIo<'_> {
     }
 
     fn create(&mut self, rel: &Path, text: &str) -> io::Result<PathBuf> {
-        self.vault.create_file(rel, text)
+        self.vault.create_file_private(rel, text)
     }
 
     fn edit(&mut self, rel: &Path, f: &dyn Fn(&str) -> Option<String>) -> io::Result<bool> {
@@ -63,7 +63,7 @@ impl NoteIo for AppIo<'_> {
 
     fn save_media(&mut self, name: &str, data: &[u8], date: (i32, u32, u32)) -> io::Result<PathBuf> {
         let root = self.vault.root.clone();
-        crate::media::save_bytes(&root, name, data, date)
+        crate::media::save_bytes_private(&root, name, data, date)
     }
 
     fn forget_undo(&mut self, rel: &Path) {

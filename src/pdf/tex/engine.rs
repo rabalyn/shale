@@ -267,7 +267,7 @@ pub fn bin_dir_with(root: &Path, file: &str) -> Option<PathBuf> {
 /// The folder in `path_var` (a `PATH`) that has this program.
 pub fn find_in_path(program: &str, path_var: Option<&OsStr>) -> Option<PathBuf> {
     let name = exe_name(program);
-    std::env::split_paths(path_var?).filter(|d| !d.as_os_str().is_empty()).find(|d| d.join(&name).is_file())
+    std::env::split_paths(path_var?).filter(|d| d.is_absolute()).find(|d| d.join(&name).is_file())
 }
 
 /// The size of all files below a folder; links are not followed.

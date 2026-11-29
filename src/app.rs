@@ -853,7 +853,7 @@ impl ShaleApp {
         } else {
             crate::userdirs::temp_dir().join(format!("shale-mail-{tag}-{n}"))
         };
-        let social_dir = if persist { crate::userdirs::cache_dir().unwrap_or_else(std::env::temp_dir).join("shale").join("social") } else { crate::userdirs::temp_dir().join(format!("shale-social-{tag}")) };
+        let social_dir = if persist { crate::userdirs::cache_dir().unwrap_or_else(crate::userdirs::no_home_dir).join("shale").join("social") } else { crate::userdirs::temp_dir().join(format!("shale-social-{tag}")) };
         let calendar_dir = if persist { crate::calendar::store::default_local_dir() } else { crate::userdirs::temp_dir().join(if screenshot.is_some() { format!("shale-calendars-{tag}") } else { format!("shale-calendars-{tag}-{n}") }) };
         let recovery_root = if persist { crate::recovery::default_root() } else { crate::userdirs::temp_dir().join(format!("shale-recovery-{tag}")) };
         if screenshot.is_some() {
@@ -864,7 +864,7 @@ impl ShaleApp {
         let places = if persist {
             crate::data_usage::Places {
                 pictures: social_dir.clone(),
-                web_pictures: crate::userdirs::cache_dir().unwrap_or_else(std::env::temp_dir).join("shale").join("web-pictures"),
+                web_pictures: crate::userdirs::cache_dir().unwrap_or_else(crate::userdirs::no_home_dir).join("shale").join("web-pictures"),
                 post_index: Some(crate::social::post_index::default_path()),
                 mail_root: mail_root.clone(),
                 debug_log: crate::config::input_log_path(),
@@ -873,7 +873,7 @@ impl ShaleApp {
                 recovery: recovery_root.clone(),
                 history: crate::gitsync::history::default_root(),
                 cleanup_file: crate::data_usage::cleanup::default_path(),
-                typst_packages: crate::userdirs::data_dir().unwrap_or_else(std::env::temp_dir).join("shale").join("typst-packages"),
+                typst_packages: crate::userdirs::data_dir().unwrap_or_else(crate::userdirs::no_home_dir).join("shale").join("typst-packages"),
                 vault: None,
                 linked: Default::default(),
                 #[cfg(feature = "matrix")]
