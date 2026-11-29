@@ -138,7 +138,8 @@ that you know who can read it.
   your Markdown as typed. Raw HTML you type is sent as text. A link is a link only with `https`, `http`, `mailto`, `ftp` or
   `magnet`; any other kind (`javascript:`, `file:`, `shale:`) is sent as its text.
 - What only Shale knows is **not passed on as if it rendered**: a callout (`> [!note] Title`) becomes a quote with its
-  title in bold, `[[a note]]` is its name (or its alias), never its path or content, an embed `![[note]]` is just the
+  title in bold, `[[a note]]` is its name (or its alias), never its path or content (but a link to exactly one file of your vault
+  attaches that file, see **Files as attachments** below), an embed `![[note]]` is just the
   name (the note or picture is not sent), `%%comments%%` are dropped, and `$math$`, `==highlights==` and `#tags` stay the
   text you typed.
 - **Preview** (a toggle below the box, on by default): shows what other clients will show, as it will be sent, with
@@ -201,7 +202,38 @@ that you know who can read it.
   Off sends nothing, not even the end of a notice. The notices of others are not shown.
 - **Saving a chat to notes stays read-only** toward the server: archiving, searching and the notification center never send a
   message, a receipt or a typing notice; only what you start in the box and the menu of a message does.
-- Not built yet: files as attachments.
+- **Files as attachments**: a `[[link]]` in the box to **one file of your vault** (`[[Report.pdf]]`, `[[Notes/Plan]]`, a note
+  or a picture) sends that file, as a message of its own **after** your text. Under the box a **chip** shows the file's name,
+  kind and size, with a cross that takes the link out of the text. A link that names no file, several files of the same name
+  (write the folder too), a folder, or something outside the vault is shown in red with the reason and goes as the plain text of
+  its name, never as a file. Only the file you linked leaves: the notes and files that a note links or embeds, its backlinks,
+  its folder and its attachments are **not** sent (a chip for a note says "It links to 3 other files; they are not sent."). Files
+  are read through the vault only: nothing outside it, nothing hidden (`.shale/` and other folders whose name starts with a
+  dot), and a symbolic link that leaves the vault is not followed. The message carries the file's **name** and type, not its path,
+  front matter or note id; a note goes as `m.file` with its Markdown exactly as it is on disk, a picture as `m.image`. In an
+  encrypted room the file is encrypted before it leaves.
+![[chat-confirm.png]]
+- **Every file asks first**: pressing Send opens a **question for each file**, one after the other, also for a file you sent a moment
+  ago. It names the room and the account, whether the room is encrypted ("Encrypted: only the room's devices can read it", or
+  "**NOT encrypted: the server and its administrators can read it**" in the warning colour), how many people will receive the file,
+  the file and its size (and how much the server takes). **Cancel has the focus**, so Enter says no, and the key that sends the box
+  does not answer it. Nothing is remembered: there is no "don't ask again" and no "yes to all". **Cancel** at any of them ends the whole
+  send: nothing was sent, and the text and the chips stay in the box. Only after the last **Send file** does the text go (through the undo
+  window above) and the files after it. A file larger than the server takes is refused, naming both sizes. If a file changed after you
+  answered, it is **not** sent: the question comes again with the file as it is now.
+- **The personal-data check**: for a note the question runs the same check as publishing a site (see [[Publishing a vault]]) before
+  its button is enabled, on this computer and offline. When it finds something (an address, a phone number, an IBAN…) it lists
+  what, where and a preview, and **Send anyway (I checked)** works only after you used **Open the note** (it opens in a tab) and the
+  question was asked again. Notes of the chat archive (below your chat folder, `type: chat-messages`) and guarded data (address books,
+  the ticket folder, imported mail and tickets) always need this step, finding or not. A choice that publishing remembers is not used
+  here. If the check cannot run, fails or takes too long, the note is **not sent** and the question says why; there is no switch that
+  skips it. A picture, a PDF or an archive is not read for personal data ("Not checked for personal data (a picture)"); it is only
+  checked by where it lies.
+- **While it uploads**: the file is a task in the **corner indicator** ("Sending *name*… (40 %)") with **Cancel**, and the timeline
+  shows your file as yours with "Uploading *name* 40 %" and **Cancel**; when it has gone it is a normal message. Cancel before the
+  file left sends nothing. Closing the window while a file waits asks first, like for a message that is held. When the server refuses
+  a file, or it cannot be handed over, you are told in words what happened; an error never holds the text of a message or the
+  content of a file.
 
 # Saving chats into the vault
 
