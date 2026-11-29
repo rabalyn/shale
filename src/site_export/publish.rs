@@ -24,10 +24,11 @@ mod recipe_tests;
 
 pub use message::{local, Meta};
 
-use super::{plan, rules, write};
+use super::{personal, plan, rules, write};
 use crate::busy::Cancel;
 use crate::gitsync::{self, history, lfs, Git};
 use crate::media::outside::Library;
+use crate::personal_data::Finding;
 use crate::vault::Vault;
 use crate::vault_state::PublishSettings;
 use process::{ok, run};
@@ -50,6 +51,9 @@ pub enum Failure {
     /// The target's last commit is not this vault's: the publish waits for the person to confirm
     /// that this vault takes the target over (SITE-074).
     Takeover(Takeover),
+    /// The notes to publish hold what looks like personal data and nobody has checked it yet
+    /// (SITE-092): the publish waits for the person (the window's dialog, or a command line flag).
+    Personal(Vec<Finding>),
     /// What went wrong, in git's words or Shale's.
     Error(String),
 }
@@ -66,6 +70,13 @@ impl Failure {
         match self {
             Failure::Cancelled => "The publish was stopped; the target was not changed.".into(),
             Failure::Takeover(t) => format!("{} Publish again with --take-over to replace it.", t.words()),
+            Failure::Personal(found) => {
+                let list: Vec<String> = found.iter().map(|f| format!("  {}", f.words())).collect();
+                format!(
+                    "The notes to publish hold what looks like personal data:\n{}\nCheck them, then publish again with --personal-data-checked; or exclude the notes in Settings → Publishing (or add them to exclude_notes in .shale/settings.json).",
+                    list.join("\n")
+                )
+            }
             Failure::Error(e) => e.clone(),
         }
     }
@@ -137,6 +148,8 @@ pub struct Request<'a> {
     pub device: &'a str,
     /// The person confirmed that this vault takes the target over (SITE-074).
     pub take_over: bool,
+    /// The person checked the personal data in the notes (SITE-092): the check is not made.
+    pub checked: bool,
 }
 
 /// The publish repository of the vault with this ID (SITE-063).
@@ -297,6 +310,13 @@ pub fn publish(git: &Git, req: &Request, cancel: &Cancel, step: &dyn Fn(&str)) -
     let name = plan::vault_name(&vault);
     if cancel.is_cancelled() {
         return Err(Failure::Cancelled);
+    }
+    if !req.checked {
+        step("Looking for personal data…");
+        let found = personal::check(&vault, &export, &settings);
+        if !found.is_empty() {
+            return Err(Failure::Personal(found));
+        }
     }
 
     step("Writing the site…");

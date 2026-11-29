@@ -19,7 +19,7 @@ too: it is plain text with a description above every setting.
 
 ![[settings-vault.png]]
 
-The **Vault** tab is the short page Settings opens on: the vault folder, whether the last vault is reopened at start, the button that closes the vault, the people folder, the bibliography file (the `.bib` file that notes use for citations, see [[Editor#The bibliography of a thesis]]), the **callout types** of the vault ([[Callouts#Your own types]]), the **fonts of the exports** and the check of file names for Windows and macOS.
+The **Vault** tab is the short page Settings opens on: the vault folder, whether the last vault is reopened at start, the button that closes the vault, the address books, the bibliography file (the `.bib` file that notes use for citations, see [[Editor#The bibliography of a thesis]]), the **callout types** of the vault ([[Callouts#Your own types]]), the **fonts of the exports** and the check of file names for Windows and macOS.
 
 The section **Fonts of the exports** has three fields, **Text**, **Headings** and **Code**: the font of a PDF or LaTeX export for a note that names none (the properties `print-font`, `print-font-sans` and `print-font-mono`, see [[PDF#Fonts of an export]]). A value is a family name, a path to a font file of the vault (`fonts/Garamond.otf`) or, for the text, `sans`, `serif` or `mono`; the button beside a field lists the families Shale found. Under a field Settings says whether the font is found and where (the vault, an installed font, or "TeX Live, checked when exporting"), or why it cannot be used. **Look up fonts again** reads the installed fonts anew, for a font you installed while Shale runs; the vault's `fonts/` folder is read again by itself when its files change. The three values are `print_font`, `print_font_sans` and `print_font_mono` in `.shale/settings.json`.
 
@@ -437,7 +437,8 @@ Shale itself writes `created` and `modified` (full ISO 8601 times) into every Ma
 | Key | Default | Where |
 |---|---|---|
 | `version` | 1 | written by Shale |
-| `people_dir` | `Adressbuch` | Settings → Vault → People, "People folder" ([[Tags and people]]) |
+| `people_dir` | `Adressbuch` | the folder of the first own address book, kept equal to it by Shale so that an older version reads the same folder ([[Tags and people]]) |
+| `address_books` | empty (not in the file while empty: the vault has the one book of `people_dir`; else a list of `{ "name", "folder", "kind" }`, kind `own` or `zammad`, the first `own` one is where new contact notes are made) | Settings → Vault → Address books: add, rename, remove ([[Tags and people]]) |
 | `bibliography` | empty (not in the file while empty; the `.bib` file, as a path in the vault, a file name or `[[refs.bib]]`, that a note without its own `bibliography:` property uses) | Settings → Vault → Bibliography, "Bibliography file" ([[Editor#The bibliography of a thesis]]) |
 | `print_font`, `print_font_sans`, `print_font_mono` | empty (not in the file while empty; a font family name or a vault path such as `fonts/Garamond.otf`: the font of the text, of headings and of code for a note without its own `print-font`, `print-font-sans`, `print-font-mono`) | the settings file only for now; the built-in PDF export uses them (the LaTeX export follows); the note's export dialog shows, in its Fonts row, which font such a value gives and why one is not used |
 | `callout_types` | empty (not in the file while empty; a list of entries, each `{ "name": "idea", "colour": "#e0a030", "icon": "tip", "aliases": ["lightbulb"] }`: your own callout types, a built-in word is never taken) | Settings → Vault → Callout types ([[Callouts#Your own types]]) |
@@ -450,13 +451,16 @@ Shale itself writes `created` and `modified` (full ISO 8601 times) into every Ma
 | `sync.lfs_download` | `on_demand` (a media file stored with Git LFS is downloaded when you play or open it; `always`: after every sync) | Git sync, "Download media files after every sync" (shown only when `git-lfs` is installed) |
 | `publish` | the group of the keys below; it is not in the file while all of them are default | Settings → Publishing ([[Publishing a vault]]) |
 | `publish.enabled` | off (nothing is published; `shale export site` writes only the hello-world page) | Settings → Publishing, "Publish this vault as a website" |
-| `publish.all_notes` | off (on: every note but the private types) | Settings → Publishing, "All notes" |
+| `publish.all_notes` | off (on: every note but the private notes) | Settings → Publishing, "All notes" |
 | `publish.include_folders`, `publish.include_tags` | empty lists (the notes in these folders, the notes with these tags) | Settings → Publishing, "Publish the notes in these folders" and "… with these tags" |
 | `publish.exclude_folders`, `publish.exclude_tags` | empty lists (never published, they win over the include rules) | Settings → Publishing, "Never publish the notes in these folders" and "… with these tags" |
-| `publish.private_types` | empty (`email`, `event`, `post`, `person` notes stay out of "all notes" unless named here) | Settings → Publishing, "Also publish" |
+| `publish.exclude_notes` | empty list (single notes, by their path in the vault, that are never published, not even with `publish: true`; added by "Exclude this note" in the personal-data check) | Settings → Publishing, the dialog "Check for personal data before publishing" |
+| `publish.private_types` | empty (private notes (`email`, `event`, `post`, chats, `person`, `zammad-ticket`, and the people folder) are chosen by no rule unless their kind is named here; a note's own `publish: true` still publishes it) | Settings → Publishing, "Also publish" |
 | `publish.site_address` | empty (the public address of the built site, for the `sitemap.xml`, the `robots.txt` and links below a path; only `http://` or `https://`, no password) | Settings → Publishing, "Address of the site" |
 | `publish.web_images` | off (on: the images from the web, `![alt](https://…)`, that published notes show are downloaded and published with the site; one that cannot be had stays a link and is a warning of the build) | Settings → Publishing, "Include images from the web" |
 | `publish.url`, `publish.branch` | empty (the repository the site is pushed to, and its branch, `main` when empty; an address with a password is not kept) | Settings → Publishing, "Address of the publish repository" and "Branch" |
+
+Not settings of the file but part of the vault and synced with it: the vault's `.gitignore` (edited in Settings → Sync, "What is not synced", [[Git sync]]: Shale's rules for personal data are a block in it, a rule turned off is a line `# off: …`) and `.shale/push-checked.json` (the files you let through with "Push anyway (I checked)": path and the id git gives that version of the file).
 
 Settings → Sync starts with **Turn on sync…** ([[Turn on sync]]), which sets up the history, a folder another app syncs, or a git server; the
 address field and **Connect** are under **Advanced**. The wizard adds no setting of its own: it turns `history.enabled` on, and for a server it

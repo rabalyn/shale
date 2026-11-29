@@ -443,8 +443,9 @@ fn format_chunk(text: &str, input: &Input, defined: &HashSet<String>, fonts: &Ed
         let indent = line.len() - trimmed.len();
         if trimmed.starts_with('>') {
             set(&mut fmts, lr.clone(), |f| f.quote = true);
-            let gap = usize::from(trimmed.as_bytes().get(1) == Some(&b' '));
-            set(&mut fmts, off + indent..off + indent + 1 + gap, |f| {
+            // every quote mark is markup, `> > ` as well as `> ` (ZAM-020)
+            let (_, marks_end) = crate::quote_levels::split_marks(line);
+            set(&mut fmts, off + indent..off + marks_end, |f| {
                 f.dim = true;
                 f.syn = true
             });

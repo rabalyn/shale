@@ -246,6 +246,10 @@ pub struct BytesResponse {
     pub etag: Option<String>,
     /// the Content-Type header of the answer (without parameters, lower case)
     pub content_type: Option<String>,
+    /// the `Date` header of the answer (the server's clock), when it holds no control character
+    pub date: Option<String>,
+    /// the `Retry-After` header of the answer, when it holds no control character
+    pub retry_after: Option<String>,
 }
 
 /// One HTTP request with any headers and a binary answer of at most `max_bytes` (bigger answers
@@ -418,7 +422,8 @@ fn request_bytes_opts(method: &str, url: &str, headers: &[&str], body: &str, acc
             return Err(format!("the server sent the request on to {}; Shale does not send your access token to another server", host_of(&effective)));
         }
     }
-    Ok(BytesResponse { status, body, url: effective, etag: clean_etag(&etag), content_type })
+    let plain_header = |name: &str| last_header(&head, name).filter(|v| !v.is_empty() && !has_control(v));
+    Ok(BytesResponse { status, body, url: effective, etag: clean_etag(&etag), content_type, date: plain_header("date"), retry_after: plain_header("retry-after") })
 }
 
 /// The words for a curl exit code other than 0 (CAL-030). Unknown codes say the number, so a report can name it.

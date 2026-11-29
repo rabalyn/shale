@@ -209,6 +209,7 @@ mod git_ask_tests;
 mod handover_tests;
 pub(crate) mod history;
 mod history_ui;
+pub(crate) mod ignore_ui;
 mod include_books;
 #[cfg(test)]
 mod include_books_tests;
@@ -661,6 +662,9 @@ pub struct ShaleApp {
     pub word: crate::settings::import::WordProbe,
     /// where the user guide comes from and where its copy goes (DEV-020)
     pub guide: crate::userguide::Places,
+    /// F1 was pressed under a dialog (KEY-038): the dialog was asked to close, and the guide opens
+    /// once it has; the frames left to wait for that (0: nothing is waiting)
+    pub(crate) guide_after_dialog: u8,
     /// paths that a second start of Shale hands over (DATA-015); none in tests and screenshots
     pub handover: Option<crate::instance::Handover>,
     /// the commands of the command line that this window runs (CLI-035)
@@ -990,6 +994,7 @@ impl ShaleApp {
             focus,
             word: Default::default(),
             guide: if persist { crate::userguide::Places::system() } else { crate::userguide::Places::none() },
+            guide_after_dialog: 0,
             handover: None,
             remote: Default::default(),
             pending_leave: None,
@@ -3238,6 +3243,30 @@ impl ShaleApp {
         self.modal.is_some() || self.repo_ask_shown() || self.publish_ask_shown() || self.remote_confirm_shown()
     }
 
+    /// The key of *Open the user guide* (F1 by default) under a modal dialog (KEY-038): the dialog is
+    /// asked to close the way Esc closes it (so its own close path runs: stopped jobs, focus back),
+    /// and the guide opens once it is gone (`guide_after_dialog`). Nothing while a key is being
+    /// recorded or confirmed in the Keybindings tab: there F1 is the key being bound.
+    fn guide_key_under_dialog(&mut self, ui: &Ui) {
+        let capturing = self.keymap.recording || matches!(&self.modal, Some(Modal::Settings { keys, .. }) if keys.capturing());
+        if capturing {
+            self.guide_after_dialog = 0;
+            return;
+        }
+        if ui.input_mut(|i| self.keymap.take(i, KeyAction::UserGuide)) {
+            let esc = egui::Event::Key { key: egui::Key::Escape, physical_key: None, pressed: true, repeat: false, modifiers: egui::Modifiers::NONE };
+            ui.input_mut(|i| i.events.push(esc));
+            self.guide_after_dialog = 3;
+            ui.ctx().request_repaint();
+        } else if self.guide_after_dialog > 0 {
+            // the dialog did not close (a popup took the Esc, a question stayed): wait a few frames, then give up,
+            // so the guide never opens later when the person closes the dialog by hand. The frames are asked
+            // for, so the wait is no longer than a few frames in time, too.
+            self.guide_after_dialog -= 1;
+            ui.ctx().request_repaint();
+        }
+    }
+
     fn shortcuts(&mut self, ui: &Ui) {
         // Esc closes the peek of a use of a formula SVG, which is open over the builder's dialog (EDIT-152)
         if self.uses_peek() {
@@ -3248,7 +3277,11 @@ impl ShaleApp {
             for scope in Scope::ALL {
                 self.keymap.cancel(scope);
             }
+            self.guide_key_under_dialog(ui);
             return;
+        }
+        if std::mem::take(&mut self.guide_after_dialog) > 0 {
+            self.open_user_guide();
         }
         // mouse side buttons: back / forward through the notes opened in this tab
         let (mouse_back, mouse_fwd) = ui.input(|i| (i.pointer.button_pressed(egui::PointerButton::Extra1), i.pointer.button_pressed(egui::PointerButton::Extra2)));

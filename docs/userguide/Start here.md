@@ -90,6 +90,18 @@ also has the guide as `shale-userguide-<version>.zip`, to unpack anywhere and op
 and as one PDF to print or read anywhere, `shale-userguide-<version>.pdf` (made from this vault
 as a book).
 
+# Reading the guide online
+
+The guide of every version is also a website: <https://rabalyn.github.io/shale/guide/> opens the newest
+one. Each page has a menu in its top bar, "Version X.Y.Z", that lists every version that is online, so you can
+read the guide of the version you run: choose another version and you land on the same note there, or on its
+start page when that version has no such note. Without a script in your browser the menu is a short list of
+links (the newest version, all versions, the keymap). The search of a version looks in that version only. The
+website holds the same notes and pictures as this guide, the videos too. Its older versions can be taken
+down by the owner when the site gets too big; their release files (`shale-userguide-site-<version>.tar.gz`, the
+same website as one file to unpack on your own server, besides the zip and the PDF) stay on the release page.
+The keyboard as a page is at <https://rabalyn.github.io/shale/>, and it links back to the guide.
+
 # Installing on macOS
 
 Open `shale-<version>-macos-arm64.dmg` (Apple silicon) and drag **Shale** onto the **Applications** link in the window. The first

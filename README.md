@@ -15,6 +15,8 @@
 A native Rust notes app for the desktop: Linux, macOS and Windows (licensed under the GPL-3.0-or-later). Your vault is a plain folder of
 markdown files. Notes link to each other with `[[wiki links]]`.
 
+**User guide**: every feature, setting and shortcut, online for every version: <https://rabalyn.github.io/shale/guide/> (also built into the program under Help, and a zip, a PDF and a website with every release).
+
 - **Links you can see**: `[[Note]]` is **blue** when the note exists and **red** when it doesn't.
   Click a blue link to open the note. Click a red link to create the note and open it.
 - **A formatting toolbar and colours**: a row of buttons above the text for bold, headings, lists, links,
@@ -456,7 +458,7 @@ demos of `tex_env`) copy its full `.log` into that folder before its work folder
 
 CI also measures line coverage (`cargo llvm-cov`; gaps and the ratchet in
 [docs/coverage.md](docs/coverage.md)) and runs the real-server CalDAV and mail suites in podman
-(`cargo test -- --ignored calendar::env_tests` / `mail_env`, see [tests/caldav-env](tests/caldav-env/README.md)).
+(`cargo test -- --ignored calendar::env_tests` / `mail_env` / `zammad::env_tests`, see [tests/caldav-env](tests/caldav-env/README.md) and [tests/zammad-env](tests/zammad-env/README.md)).
 
 The macOS and Windows code can be checked on Linux before pushing (DEV-015):
 

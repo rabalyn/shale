@@ -26,7 +26,7 @@ pub fn site(inv: &Invocation, ctx: &Ctx) -> Result<Outcome, Failure> {
 /// `publish site [--take-over]` (SITE-066).
 pub fn publish(inv: &Invocation, ctx: &Ctx) -> Result<Outcome, Failure> {
     let vault = ctx.vault(None)?;
-    let args = PublishArgs { vault, take_over: inv.flag("take-over") };
+    let args = PublishArgs { vault, take_over: inv.flag("take-over"), personal_data_checked: inv.flag("personal-data-checked") };
     let mut text = Vec::new();
     let mut sink = LineSink::new(ctx.say);
     site::publish(&args, &ctx.env.git, &ctx.env.config.media_libraries, &ctx.env.base, &mut text, &mut sink)?;

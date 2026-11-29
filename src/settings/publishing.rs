@@ -68,20 +68,18 @@ impl ShaleApp {
         let s = &mut self.vdata.settings.publish;
         changed |= anchor(ui, "publishing.all_notes", |ui| crate::clickable::pointer(ui.checkbox(&mut s.all_notes, "All notes (not e-mails, events, posts and contacts, unless ticked below)")).changed());
         anchor(ui, "publishing.private_types", |ui| {
-            ui.add_enabled_ui(s.all_notes, |ui| {
-                ui.horizontal_wrapped(|ui| {
-                    ui.label("Also publish");
-                    for (kind, label) in PRIVATE {
-                        let mut on = s.private_types.iter().any(|t| crate::site_export::rules::kind_of(&t.trim().to_lowercase()) == kind);
-                        if crate::clickable::pointer(ui.checkbox(&mut on, label)).changed() {
-                            s.private_types.retain(|t| crate::site_export::rules::kind_of(&t.trim().to_lowercase()) != kind);
-                            if on {
-                                s.private_types.push(kind.to_string());
-                            }
-                            changed = true;
+            ui.horizontal_wrapped(|ui| {
+                ui.label("Also publish");
+                for (kind, label) in PRIVATE {
+                    let mut on = s.private_types.iter().any(|t| crate::site_export::rules::kind_of(&t.trim().to_lowercase()) == kind);
+                    if crate::clickable::pointer(ui.checkbox(&mut on, label)).changed() {
+                        s.private_types.retain(|t| crate::site_export::rules::kind_of(&t.trim().to_lowercase()) != kind);
+                        if on {
+                            s.private_types.push(kind.to_string());
                         }
+                        changed = true;
                     }
-                });
+                }
             });
         });
         let lists = &mut self.publishing.lists;
@@ -110,6 +108,16 @@ impl ShaleApp {
                 }
             });
         });
+        let held = self.publish_held_back().len();
+        if held > 0 {
+            theme::hint(
+                ui,
+                format!(
+                    "{} held back: private notes (e-mails, events, posts, chats, contacts, tickets) that the rules would choose, but their type is not ticked above and they do not say publish: true.",
+                    plural(held, "note is", "notes are")
+                ),
+            );
+        }
         if self.publishing.list_open && n > 0 {
             let notes: Vec<String> = self.publish_chosen().iter().map(|p| crate::vault::rel_to_string(p)).collect();
             egui::ScrollArea::vertical().id_salt("publishing-list").max_height(220.0).auto_shrink([false, true]).show(ui, |ui| {

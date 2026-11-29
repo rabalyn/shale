@@ -95,25 +95,43 @@ fn empty_site(why: String, address: Option<&str>) -> Export {
     Export { files, notes: vec![], media: vec![], links: 0, plain: 0, warnings: vec![], empty_because: Some(why) }
 }
 
-/// The notes of `vault` the publishing rules choose, in path order (SITE-002).
-pub fn chosen_notes(vault: &Vault, settings: &crate::vault_state::VaultSettings) -> Vec<PathBuf> {
+/// What the publishing rules make of the notes of a vault (SITE-002, SITE-058).
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Choice {
+    /// the notes the rules choose, in path order
+    pub chosen: Vec<PathBuf>,
+    /// the private notes the rules would have chosen but that are held back until their type is
+    /// ticked or they say `publish: true` (SITE-056), in path order
+    pub held_back: Vec<PathBuf>,
+}
+
+/// The notes of `vault` the publishing rules choose and those they hold back (SITE-002, SITE-056).
+pub fn choice(vault: &Vault, settings: &crate::vault_state::VaultSettings) -> Choice {
     let publish = &settings.publish;
     let mut notes: Vec<&PathBuf> = vault.notes.keys().collect();
     notes.sort_by_cached_key(|p| sort_key(p));
-    notes
-        .into_iter()
-        .filter(|rel| {
-            let n = &vault.notes[*rel];
-            // a note that cannot be read is no note (DATA-008); a file that may not be written is no page (SITE-003…SITE-005)
-            if n.unreadable.is_some() || !body::file_allowed(rel) || !vault.file(rel).is_some_and(|f| f.kind == crate::vault::FileKind::Note) {
-                return false;
-            }
-            // a board's tags are those of its page, not those of its lanes' queries (SITE-045)
-            let tags = if boards::is_board(&n.text) { boards::tags(&n.text, &boards::intro(&n.text)) } else { n.tags.clone() };
-            rules::chosen(publish, &settings.people_dir, &Candidate { rel, text: &n.text, tags: &tags })
-        })
-        .cloned()
-        .collect()
+    let mut out = Choice::default();
+    for rel in notes {
+        let n = &vault.notes[rel];
+        // a note that cannot be read is no note (DATA-008); a file that may not be written is no page (SITE-003…SITE-005)
+        if n.unreadable.is_some() || !body::file_allowed(rel) || !vault.file(rel).is_some_and(|f| f.kind == crate::vault::FileKind::Note) {
+            continue;
+        }
+        // a board's tags are those of its page, not those of its lanes' queries (SITE-045)
+        let tags = if boards::is_board(&n.text) { boards::tags(&n.text, &boards::intro(&n.text)) } else { n.tags.clone() };
+        let c = Candidate { rel, text: &n.text, tags: &tags };
+        if rules::chosen(publish, &settings.book_folders(), &c) {
+            out.chosen.push(rel.clone());
+        } else if rules::held_back(publish, &settings.book_folders(), &c) {
+            out.held_back.push(rel.clone());
+        }
+    }
+    out
+}
+
+/// The notes of `vault` the publishing rules choose, in path order (SITE-002).
+pub fn chosen_notes(vault: &Vault, settings: &crate::vault_state::VaultSettings) -> Vec<PathBuf> {
+    choice(vault, settings).chosen
 }
 
 /// Work out the site of `vault`, whose libraries (MEDIA-014) are set. Reads the vault, never writes it.

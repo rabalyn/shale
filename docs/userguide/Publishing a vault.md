@@ -33,15 +33,20 @@ also edit by hand:
 | Key | What it does |
 |---|---|
 | `enabled` | the switch of this vault; `false` (the default) writes no note |
-| `all_notes` | every note, except the private types below |
+| `all_notes` | every note, except the private notes below |
 | `include_folders` | the notes in these folders and their subfolders |
 | `include_tags` | the notes with one of these tags, in the text or in the properties; `a` also takes `a/b` |
 | `exclude_folders`, `exclude_tags` | notes that are never published; they win over every include rule |
-| `private_types` | types that `all_notes` takes in as well; without them mail (`email`), `event`, `post` and `person` notes stay out |
+| `exclude_notes` | single notes (their path in the vault) that are never published, not even with `publish: true`; the check for personal data adds them when you choose **Exclude this note** |
+| `private_types` | private kinds the rules may choose; without them mail (`email`), `event`, `post`, chat, `person` and `zammad-ticket` notes, and every note in the people folder and in `Zammad-Tickets`, stay out, whatever the rules say |
 | `url`, `branch` | the repository the site is pushed to and its branch (`main` when empty) |
 
 The rules combine: a note is published when any include rule matches and no exclude rule does. A note can also
 decide for itself with a property, which wins over every rule: `publish: true` or `publish: false`.
+
+A private note (mail, event, post, chat, contact, ticket, or a note in the people folder) is published only by its own
+`publish: true` or because its kind is ticked in **Also publish**. "All notes", a folder rule and a tag rule never choose
+it; the Publishing page counts the private notes the rules would have chosen and says they are held back.
 
 Changing a rule changes no note. Shale reads the rules and your notes and never writes to the vault.
 
@@ -107,8 +112,19 @@ Open **Settings → Publishing**. With the switch off the page shows only the sw
 ![[settings-publishing.png]]
 
 - **Which notes**: all notes, the notes in folders, the notes with tags, and what is never published (one entry per
-  line); the e-mails, events, posts, saved chats and contacts that "all notes" leaves out can be ticked in. The page says how
-  many notes the rules choose now, and **List the notes** shows them, the same list as `--dry-run` below.
+  line); the e-mails, events, posts, saved chats and contacts that no rule chooses can be ticked in. The page says how
+  many notes the rules choose now and how many private notes they hold back, and **List the notes** shows them, the same list as `--dry-run` below.
+- **Check for personal data**: before a publish pushes anything, Shale looks through the notes it would publish, and
+  the files they bring along, for e-mail addresses, phone numbers, IBANs and card numbers, postal addresses, the
+  front matter of contact notes, and notes and attachments that come from imported mail, events, posts, chats,
+  tickets or the people folder. The scan runs on this computer, offline. When it finds something, a dialog lists the
+  findings per note (what, where, a preview) and asks you to check them: **Open the note** to look at it,
+  **Exclude this note** or **Exclude the folder** to leave it out of publishing for good, or **Publish anyway (I
+  checked)**. Shale remembers that decision for each finding until the note changes, so the next publish does not
+  ask again. Notes that no rule chooses are not scanned; the address book and the folders of imported mail, tickets
+  and chats are left out of publishing by default (a private note needs `publish: true` or a ticked kind, above).
+
+  ![The check before publishing](z_media/screenshots/publish-personal-data.png)
 - **Where to publish**: the address of a repository of its own, and its branch. Use a repository that is only for
   the site, never the one this vault syncs with: Shale refuses that address, because a publish replaces everything on
   the branch. A password in the address is refused too; sign in as for git sync ([[Turn on sync]]): a **token** for an
@@ -153,13 +169,13 @@ id>/publish`), never in the vault; the vault gets one small file, `.shale/histor
 ```
 shale export site <output folder> --vault <vault folder>
 shale export site --dry-run <output folder> --vault <vault folder>
-shale publish site --vault <vault folder> [--take-over]
+shale publish site --vault <vault folder> [--take-over] [--personal-data-checked]
 ```
 
 Without `--vault` the vault is the folder you are in ([[Command line]]). The first writes the site; the second only lists every note and media file it would write. The last line says how
 many notes, media files and links were written and how many links became plain text; a problem goes to the error
 output with a warning or a reason and the exit code 1. The third form publishes the vault, with the settings of
-the vault (switch, rules, address and branch) and the sign-in of this computer; it names one vault, never all of them. The folder is written next to the output folder first and
+the vault (switch, rules, address and branch) and the sign-in of this computer; it names one vault, never all of them. When the notes hold what looks like personal data and you did not allow it in the window, it stops, prints the findings (note, kind, line, preview) and publishes nothing; check them, then run it again with `--personal-data-checked`, or exclude the notes. The folder is written next to the output folder first and
 moved into place when it is whole, and later runs replace only the files an earlier run wrote (they are listed in
 `.shale-export.json`), so a file of your own in that folder stays.
 
@@ -176,3 +192,9 @@ The result is in `public/`: serve that folder with any web server. The pages hav
 Pagefind has run, and that finds the words of the published notes and of nothing else. The site has no login: if it must
 not be public, put a password in front of it with your web server. How a server builds the site by itself whenever
 you publish is in [[Publishing to a server]].
+
+A site that has several versions, like this guide's own website at <https://rabalyn.github.io/shale/guide/>, can have a
+version menu in the top bar: build it with the Hugo parameters `versionindex` (the folder that holds a `versions.json`
+and one folder per version, e.g. `HUGO_PARAMS_VERSIONINDEX=/guide/`) and `version` (`HUGO_PARAMS_VERSION=1.2.0`). The
+menu reads `versions.json` when a page is viewed and leads to the same note in another version, or to its start page;
+without a script it is a short list of links. A site built without those parameters has no menu.

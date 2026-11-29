@@ -24,6 +24,10 @@ math[display="block"] { display: block; margin: 1em 0; overflow-x: auto; }
 .backlinks h2 { font-size: 1em; color: var(--muted); }
 .backlinks ul { padding-left: 1.2em; }
 .site-link { color: var(--muted); text-decoration: none; }
+.versions { position: relative; font-size: 0.9em; }
+.versions summary { cursor: pointer; color: var(--muted); }
+.versions-list { position: absolute; z-index: 5; margin: 4px 0 0; padding: 8px 14px; list-style: none; background: var(--panel); border: 1px solid var(--line); border-radius: 8px; white-space: nowrap; }
+.versions-list a[aria-current] { color: var(--fg); font-weight: 600; text-decoration: none; }
 .muted { color: var(--muted); }
 audio.player { display: block; width: 100%; max-width: 100%; margin: 8px 0; }
 video.player { display: block; max-width: 100%; height: auto; margin: 8px 0; }
