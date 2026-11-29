@@ -120,9 +120,9 @@ pub fn choice(vault: &Vault, settings: &crate::vault_state::VaultSettings) -> Ch
         // a board's tags are those of its page, not those of its lanes' queries (SITE-045)
         let tags = if boards::is_board(&n.text) { boards::tags(&n.text, &boards::intro(&n.text)) } else { n.tags.clone() };
         let c = Candidate { rel, text: &n.text, tags: &tags };
-        if rules::chosen(publish, &settings.people_dir, &c) {
+        if rules::chosen(publish, &settings.book_folders(), &c) {
             out.chosen.push(rel.clone());
-        } else if rules::held_back(publish, &settings.people_dir, &c) {
+        } else if rules::held_back(publish, &settings.book_folders(), &c) {
             out.held_back.push(rel.clone());
         }
     }

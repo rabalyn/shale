@@ -31,6 +31,6 @@ pub fn published_files(vault: &Vault, export: &Export) -> Vec<PathBuf> {
 pub fn check(vault: &Vault, export: &Export, settings: &VaultSettings) -> Vec<Finding> {
     let rels = published_files(vault, export);
     let refs: Vec<&Path> = rels.iter().map(PathBuf::as_path).collect();
-    let folders: Vec<String> = rules::private_folders(&settings.people_dir).into_iter().map(|(dir, _)| dir).collect();
+    let folders: Vec<String> = rules::private_folders(&settings.book_folders()).into_iter().map(|(dir, _)| dir).collect();
     Memory::load(&vault.root).open(SCOPE, personal_data::scan_vault(&vault.root, &refs, &folders))
 }

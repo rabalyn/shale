@@ -66,7 +66,7 @@ impl Lists {
 }
 
 /// What the notes chosen by the rules were worked out for.
-type ChoiceKey = (u64, u64, PublishSettings, String);
+type ChoiceKey = (u64, u64, PublishSettings, Vec<String>);
 
 /// The state of Settings → Publishing and of the publish.
 #[derive(Default)]
@@ -139,7 +139,7 @@ impl ShaleApp {
     fn publish_choice(&mut self) -> &super::plan::Choice {
         static NONE: std::sync::OnceLock<super::plan::Choice> = std::sync::OnceLock::new();
         let Some(v) = self.vault.as_ref() else { return NONE.get_or_init(Default::default) };
-        let key = (v.uid, v.generation, self.vdata.settings.publish.clone(), self.vdata.settings.people_dir.clone());
+        let key = (v.uid, v.generation, self.vdata.settings.publish.clone(), self.vdata.settings.book_folders());
         if self.publishing.chosen.as_ref().is_none_or(|(k, _)| *k != key) {
             let choice = super::plan::choice(v, &self.vdata.settings);
             self.publishing.chosen = Some((key, choice));

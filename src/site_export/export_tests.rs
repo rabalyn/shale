@@ -903,3 +903,21 @@ fn site_088_the_theme_carries_the_switcher_and_its_script() {
     let js = text(&e, "themes/shale/static/shale-versions.js");
     assert!(js.contains("versions.json") && js.contains("method: \"HEAD\"") && js.contains("catch"), "the script reads the list, tries the same note and leaves the links on a failure");
 }
+
+// spec: SITE-056, ZAM-080
+#[test]
+fn site_056_every_address_book_folder_is_private_not_only_the_people_folder() {
+    let f = Fixture::new("s056books");
+    f.file(
+        ".shale/settings.json",
+        "{\"version\": 1, \"address_books\": [{\"name\": \"Own\", \"folder\": \"Kontakte\"}, {\"name\": \"Work\", \"folder\": \"Firma/Leute/\"}], \"publish\": {\"enabled\": true, \"all_notes\": true, \"include_folders\": [\"Firma\"]}}",
+    );
+    for (path, text) in [("Kontakte/Ada.md", "x\n"), ("Firma/Leute/Bob.md", "x\n"), ("Firma/Plan.md", "x\n"), ("Plain.md", "x\n")] {
+        f.file(path, text);
+    }
+    let mut n = written_notes(&f.export()).into_iter().map(String::from).collect::<Vec<_>>();
+    n.sort();
+    assert_eq!(n, ["Firma/Plan.md", "Plain.md"], "the notes of both books are held back");
+    let c = super::plan::choice(&f.vault(), &f.settings());
+    assert_eq!(c.held_back.iter().map(|p| crate::vault::rel_to_string(p)).collect::<Vec<_>>(), ["Firma/Leute/Bob.md", "Kontakte/Ada.md"]);
+}
