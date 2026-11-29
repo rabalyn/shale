@@ -33,15 +33,19 @@ also edit by hand:
 | Key | What it does |
 |---|---|
 | `enabled` | the switch of this vault; `false` (the default) writes no note |
-| `all_notes` | every note, except the private types below |
+| `all_notes` | every note, except the private notes below |
 | `include_folders` | the notes in these folders and their subfolders |
 | `include_tags` | the notes with one of these tags, in the text or in the properties; `a` also takes `a/b` |
 | `exclude_folders`, `exclude_tags` | notes that are never published; they win over every include rule |
-| `private_types` | types that `all_notes` takes in as well; without them mail (`email`), `event`, `post` and `person` notes stay out |
+| `private_types` | private kinds the rules may choose; without them mail (`email`), `event`, `post`, chat, `person` and `zammad-ticket` notes, and every note in the people folder and in `Zammad-Tickets`, stay out, whatever the rules say |
 | `url`, `branch` | the repository the site is pushed to and its branch (`main` when empty) |
 
 The rules combine: a note is published when any include rule matches and no exclude rule does. A note can also
 decide for itself with a property, which wins over every rule: `publish: true` or `publish: false`.
+
+A private note (mail, event, post, chat, contact, ticket, or a note in the people folder) is published only by its own
+`publish: true` or because its kind is ticked in **Also publish**. "All notes", a folder rule and a tag rule never choose
+it; the Publishing page counts the private notes the rules would have chosen and says they are held back.
 
 Changing a rule changes no note. Shale reads the rules and your notes and never writes to the vault.
 
@@ -107,8 +111,8 @@ Open **Settings → Publishing**. With the switch off the page shows only the sw
 ![[settings-publishing.png]]
 
 - **Which notes**: all notes, the notes in folders, the notes with tags, and what is never published (one entry per
-  line); the e-mails, events, posts, saved chats and contacts that "all notes" leaves out can be ticked in. The page says how
-  many notes the rules choose now, and **List the notes** shows them, the same list as `--dry-run` below.
+  line); the e-mails, events, posts, saved chats and contacts that no rule chooses can be ticked in. The page says how
+  many notes the rules choose now and how many private notes they hold back, and **List the notes** shows them, the same list as `--dry-run` below.
 - **Where to publish**: the address of a repository of its own, and its branch. Use a repository that is only for
   the site, never the one this vault syncs with: Shale refuses that address, because a publish replaces everything on
   the branch. A password in the address is refused too; sign in as for git sync ([[Turn on sync]]): a **token** for an

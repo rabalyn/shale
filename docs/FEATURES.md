@@ -1886,8 +1886,8 @@ TU Darmstadt (`matrix.tu-darmstadt.de`, login through `login.tu-darmstadt.de`): 
   ![Settings → Publishing](userguide/z_media/screenshots/settings-publishing.png)
 - **Opt-in and private by default** (SITE-001 to SITE-010, SITE-051 to SITE-057): a vault publishes no note (only a generated hello-world page, with nothing of the vault, to show that publishing works) until
   `publish.enabled` is on in its `.shale/settings.json`. The rules choose notes by folder, by tag (a nested tag
-  matches its parent) or all notes; an exclude rule wins; "all notes" leaves out mail, events, posts and people unless
-  their type is ticked; a note's own `publish: true` or `false` wins over every rule. Nothing of a note that is not
+  matches its parent) or all notes; an exclude rule wins; a private note (mail, events, posts, chats, people, tickets) is chosen by no rule, "all notes", a folder and a tag alike (SITE-056, ZAM-080), unless
+  its type is ticked, and the Publishing page counts the ones it holds back (SITE-058, ZAM-081); a note's own `publish: true` or `false` wins over every rule. Nothing of a note that is not
   chosen is written, not its text, name, tags, links or backlinks; a link to one is its text. Hidden files,
   conflict copies, sync debris and mail originals are never written, and a picture or file is written only when a
   chosen note embeds or links it.

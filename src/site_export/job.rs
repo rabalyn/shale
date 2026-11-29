@@ -92,7 +92,7 @@ pub struct PublishState {
     /// What the checks found when an SSH sign-in failed (SYNC-077), read where the error is shown.
     facts: Arc<Mutex<Facts>>,
     pub lists: Lists,
-    chosen: Option<(ChoiceKey, Vec<PathBuf>)>,
+    chosen: Option<(ChoiceKey, super::plan::Choice)>,
     /// The list of the chosen notes is open.
     pub list_open: bool,
 }
@@ -126,13 +126,23 @@ impl ShaleApp {
     /// The notes the rules of the open vault choose now, in path order (SITE-058): the same notes
     /// as `shale export-site --dry-run` lists. Worked out again only when the vault or the rules change.
     pub(crate) fn publish_chosen(&mut self) -> &[PathBuf] {
-        let Some(v) = self.vault.as_ref() else { return &[] };
+        &self.publish_choice().chosen
+    }
+
+    /// The private notes the rules would choose but hold back (SITE-056, SITE-058, ZAM-081).
+    pub(crate) fn publish_held_back(&mut self) -> &[PathBuf] {
+        &self.publish_choice().held_back
+    }
+
+    fn publish_choice(&mut self) -> &super::plan::Choice {
+        static NONE: std::sync::OnceLock<super::plan::Choice> = std::sync::OnceLock::new();
+        let Some(v) = self.vault.as_ref() else { return NONE.get_or_init(Default::default) };
         let key = (v.uid, v.generation, self.vdata.settings.publish.clone(), self.vdata.settings.people_dir.clone());
         if self.publishing.chosen.as_ref().is_none_or(|(k, _)| *k != key) {
-            let notes = super::plan::chosen_notes(v, &self.vdata.settings);
-            self.publishing.chosen = Some((key, notes));
+            let choice = super::plan::choice(v, &self.vdata.settings);
+            self.publishing.chosen = Some((key, choice));
         }
-        self.publishing.chosen.as_ref().map_or(&[], |(_, n)| n.as_slice())
+        self.publishing.chosen.as_ref().map_or_else(|| NONE.get_or_init(Default::default), |(_, c)| c)
     }
 
     /// What a failed publish or look says in plain words (SYNC-077…SYNC-081), as for git sync; None

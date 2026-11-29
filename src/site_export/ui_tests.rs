@@ -143,6 +143,19 @@ fn site_058_the_page_counts_the_notes_the_rules_choose_and_a_button_lists_the_sa
     assert!(!lists.apply(&mut s), "applying it again changes nothing");
 }
 
+// spec: SITE-058, ZAM-081
+#[test]
+fn site_058_the_page_counts_the_private_notes_it_holds_back_and_says_why() {
+    let mut t = T::new("held", ON, &[("A.md", "a\n"), ("Mail.md", "---\ntype: email\n---\nm\n"), ("Ada.md", "---\ntype: person\n---\nx\n"), ("Own.md", "---\ntype: email\npublish: true\n---\no\n")]);
+    assert!(t.shows("2 notes are chosen by these rules."), "{:?}", t.hl.text);
+    assert!(t.shows("2 notes are held back") && t.shows("their type is not ticked above"));
+    // ticking a type chooses its notes and shrinks the count
+    t.app.vdata.settings.publish.private_types = vec!["person".into()];
+    assert!(t.shows("3 notes are chosen by these rules.") && t.shows("1 note is held back"));
+    t.app.vdata.settings.publish.private_types = vec!["person".into(), "email".into()];
+    assert!(t.shows("4 notes are chosen by these rules.") && !t.shows("held back"));
+}
+
 // spec: SITE-064, SITE-052
 #[test]
 fn site_064_an_address_with_a_password_is_refused_on_the_page_and_publish_does_nothing() {
