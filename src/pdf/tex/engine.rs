@@ -100,9 +100,10 @@ impl Engine {
         }
     }
 
-    /// The folder of the TeX Live the programs are in (`bin/<platform>` is two levels below it), when it is one.
+    /// The folder of the TeX Live the programs are in: `bin/<platform>` is two levels below it. None for a folder that is
+    /// not called like that (`/usr/bin`), so a TeX of the system is no tree that Shale writes in.
     pub fn root(&self) -> Option<PathBuf> {
-        self.bin_dir.ancestors().nth(2).filter(|r| r.join("texmf-dist").is_dir()).map(Path::to_path_buf)
+        self.bin_dir.parent().filter(|p| p.file_name().is_some_and(|n| n == "bin")).and_then(Path::parent).map(Path::to_path_buf)
     }
 
     /// The command that runs one of the TeX programs (`kpsewhich`, `tlmgr`, `luaotfload-tool`) for a look at the TeX:
@@ -340,7 +341,7 @@ pub fn probe(mut engine: Engine) -> Result<Engine, String> {
     // the kernel: a one-line document in a folder of its own
     let work = WorkDir::new().map_err(|e| format!("no temporary folder ({e})"))?;
     // it writes its log in the work folder, and so does its font cache (a private one: the probe leaves the TeX as it is)
-    let here = [work.path()];
+    let here = [work.path().to_path_buf()];
     let mut cmd = engine.tool("lualatex", &Tool { write: &here, ..Tool::default() });
     cmd.args(["-interaction=nonstopmode", "-halt-on-error", "-no-shell-escape", r"\typeout{SHALE-KERNEL \fmtversion}\stop"]).current_dir(work.path()).env("TEXMFVAR", work.path().join("var")).env("TEXMFCACHE", work.path().join("var"));
     let run = proc::run(cmd, PROBE_TIMEOUT, None, |_| {}).map_err(|e| format!("lualatex could not be started ({e})"))?;
@@ -363,7 +364,7 @@ pub fn probe(mut engine: Engine) -> Result<Engine, String> {
 
 /// The packages of [`CHECKED`] that this engine lacks: `kpsewhich` run in `dir` looks for their files.
 pub fn missing_in(engine: &Engine, dir: &Path) -> Result<Vec<String>, String> {
-    let mut kpse = engine.tool("kpsewhich", &Tool { write: &[dir], ..Tool::default() });
+    let mut kpse = engine.tool("kpsewhich", &Tool { write: &[dir.to_path_buf()], ..Tool::default() });
     kpse.args(CHECKED.iter().map(|(_, file)| file)).current_dir(dir);
     let run = proc::run(kpse, PROBE_TIMEOUT, None, |_| {}).map_err(|e| format!("kpsewhich could not be started ({e})"))?;
     Ok(missing_packages(&run.tail_text()))

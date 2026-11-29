@@ -19,7 +19,7 @@ use std::time::Duration;
 #[derive(Clone, Copy, Debug, Default)]
 pub struct Tool<'a> {
     /// the folders it writes in (the work folder, the cache or the tree it installs into); each is also read
-    pub write: &'a [&'a Path],
+    pub write: &'a [PathBuf],
     /// a private temporary folder (`TMPDIR`, `TEMP` and `TMP` are set to it, and it is written in)
     pub tmp: Option<&'a Path>,
     /// the TCP ports it connects to (the mirror); none means no network at all
@@ -70,7 +70,7 @@ pub fn engine_tool(engine: &Engine, tool: &Tool, home: Option<&Path>) -> Policy 
     if let Some(home) = home {
         read.extend(home_trees(home));
     }
-    let mut write: Vec<PathBuf> = tool.write.iter().map(|p| p.to_path_buf()).chain(tool.tmp.map(Path::to_path_buf)).collect();
+    let mut write: Vec<PathBuf> = tool.write.iter().cloned().chain(tool.tmp.map(Path::to_path_buf)).collect();
     write.push(PathBuf::from("/dev/null"));
     let network = !tool.ports.is_empty();
     let budget = Budget { cpu_secs: tool.timeout.map(|t| t.as_secs() + 15), ..Budget::default() };
@@ -99,9 +99,10 @@ pub fn tar(archive: &Path, into: &Path, timeout: Duration) -> Policy {
 /// The policy of the installer (`perl install-tl`): it reads the system and its own folder `installer`, writes the
 /// tree `target` it installs into, its own folder (it keeps a log there) and the private folder `tmp`, and connects
 /// to the mirror only.
-pub fn installer(installer: &Path, target: &Path, tmp: &Path, mirror: &str, timeout: Duration) -> Policy {
+pub fn installer(installer: &Path, profile: &Path, target: &Path, tmp: &Path, mirror: &str, timeout: Duration) -> Policy {
     let mut read = curl_policy::system_read();
     read.push(installer.to_path_buf());
+    read.push(profile.to_path_buf());
     let write = vec![target.to_path_buf(), installer.to_path_buf(), tmp.to_path_buf(), PathBuf::from("/dev/null")];
     let mut names = tool_env(true);
     if let Env::Clean(n) = &mut names {

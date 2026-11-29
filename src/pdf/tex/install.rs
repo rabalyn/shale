@@ -484,8 +484,8 @@ pub(super) fn check_perl_program(program: &str) -> Result<(), String> {
 
 /// The tree of a TeX Live that its programs write in (what an install, an update and the font names database change);
 /// none for a TeX that is not a TeX Live tree.
-fn tree_of(engine: &Engine) -> Vec<&Path> {
-    engine.bin_dir.ancestors().nth(2).filter(|r| r.join("texmf-dist").is_dir()).into_iter().collect()
+fn tree_of(engine: &Engine) -> Vec<PathBuf> {
+    engine.root().into_iter().collect()
 }
 
 /// `tlmgr <action> <names>` of `engine` on `mirror`, in the sandbox (SEC-060): it writes its tree and the private folder
@@ -614,7 +614,7 @@ fn install_into(env: &Env, partial: &Path, handle: &Handle, notify: &dyn Fn()) -
     // its own, and connects to the mirror only
     let tmp = work.path().join("tmp");
     std::fs::create_dir(&tmp).map_err(|e| e.to_string())?;
-    let policy = tool_policy::installer(&inst, partial, &tmp, &mirror, STEP_TIMEOUT);
+    let policy = tool_policy::installer(&inst, &profile_file, partial, &tmp, &mirror, STEP_TIMEOUT);
     let mut install_tl = if cfg!(windows) {
         let mut c = crate::program::confined(inst.join("install-tl-windows.bat"), &policy);
         c.arg("-no-gui");
@@ -629,7 +629,7 @@ fn install_into(env: &Env, partial: &Path, handle: &Handle, notify: &dyn Fn()) -
     step(handle, notify, Stage::Base, "install-tl", install_tl)?;
     let bin = bin_dir_with(partial, tlmgr_name()).ok_or("install-tl made no tlmgr")?;
     // `tlmgr` of the tree that was just made, as the engine of its programs
-    let fresh = Engine::new(Kind::Managed, bin.clone());
+    let fresh = Engine { confine: true, ..Engine::new(Kind::Managed, bin.clone()) };
     let used = tlmgr_on_mirror(handle, notify, Stage::Packages, repo, mirror, |m, tmp| engine_tlmgr(&fresh, m, tmp, &["install"], &packages()))?;
     add_mirror(&mut mirrors, &used);
     if !bin.join(exe_name("lualatex")).is_file() || !bin.join(exe_name("biber")).is_file() {

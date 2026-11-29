@@ -1749,6 +1749,12 @@ confined, and a test keeps that list from growing. Settings → Help shows "Exte
 confined (why)" and the first start in a session that could not be confined shows a notice naming the program (SEC-061). On
 Windows programs are not confined yet (a restricted token with low integrity is the plan, ADR-0054).
 
+`curl` (the update check, downloads, CalDAV, link previews, the TeX Live and CTAN mirrors) runs in the sandbox with no home
+and no `.curlrc`, writes only the folder of its output file, connects only to the port of its address (and of a proxy), and has an
+emptied environment; the unpacking of the TeX Live installer, the installer itself, `tlmgr` and the TeX probes (`kpsewhich`,
+`luaotfload-tool`, docstrip) run confined too: they write the tree they install into and a private temporary folder, and the
+installer and `tlmgr` connect to the mirror only (SEC-060).
+
 ## Data usage and caches
 
 ![The Data usage dialog](userguide/z_media/screenshots/data-usage.png)

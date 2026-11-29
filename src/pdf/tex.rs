@@ -100,6 +100,8 @@ mod thesis_set_tests;
 #[cfg(test)]
 mod thesis_tests;
 #[cfg(test)]
+mod tool_policy_tests;
+#[cfg(test)]
 mod writer_env_tests;
 #[cfg(test)]
 mod writer_tests;

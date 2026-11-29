@@ -115,11 +115,11 @@ pub fn curl_with(f: &Fetch, env: &dyn Fn(&str) -> Option<String>) -> Policy {
     let mut write = vec![PathBuf::from("/dev/null")];
     write.extend(f.output_dir.map(|d| if d.as_os_str().is_empty() { PathBuf::from(".") } else { d.to_path_buf() }));
     let mut ports: Vec<u16> = port_of(f.url).into_iter().collect();
+    // an http address is only accepted for this computer (a server of the person's own, a pretend one in a test): a redirect
+    // of such a run may lead to another server of this computer on any port, so no port is named; an https run names its own
+    let any_port = f.follows && f.url.starts_with("http://");
     if f.follows {
         ports.push(443);
-        if f.url.starts_with("http://") {
-            ports.push(80);
-        }
     }
     // a proxy takes the connection in place of the server; `no_proxy` may send it to the server again, so both are open
     for name in ["https_proxy", "HTTPS_PROXY", "http_proxy", "all_proxy", "ALL_PROXY"] {
@@ -127,6 +127,9 @@ pub fn curl_with(f: &Fetch, env: &dyn Fn(&str) -> Option<String>) -> Policy {
     }
     ports.sort_unstable();
     ports.dedup();
+    if any_port {
+        ports.clear();
+    }
     let budget = Budget { cpu_secs: Some(f.timeout.as_secs() + 15), file_size: f.max_bytes.filter(|_| f.output_dir.is_some()).map(|b| b + (1 << 20)), address_space: None };
     Policy { read, write, network: true, ports, budget, env: curl_env() }
 }
