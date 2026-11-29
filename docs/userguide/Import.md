@@ -21,6 +21,14 @@ Turn mails, events and files into notes. Back to [[Start here]].
   Import → Import Word files as notes** and pandoc is installed (see below). Otherwise it is saved as an
   attachment, as before; if the box is ticked but pandoc is missing, the dialog says "pandoc was not found
   (Settings → Import)".
+- **Text from other people stays text.** What a mail, an event (its title, place, organizer, attendees and
+  description), a saved post or a Word file says never becomes a link or an embed of your vault: `[[…]]`,
+  `![[…]]` and `file:` addresses are made inert, names, handles and addresses are written on one line, and a
+  Word file embeds only the pictures it brought itself (a picture it points at elsewhere is left out and the
+  note says so). A Word file whose pictures add up to more than 256 MB, or more than 2000 files, is not
+  imported. A `.eml` or `.ics` file larger than 64 MB is skipped with a message.
+- **A file is typed by what it contains.** A program or script that is called like a document or a picture
+  (`invoice.pdf` that is really a program) is saved as `invoice.pdf.bin`, and the import says so.
 - Imported notes keep their details (sender, date, event time, Word page setup, tags) as properties at the
   top. The reading view shows them as a card, not as raw lines (see [[Reading view]]); the editor folds
   them to one line, and an imported mail also starts with its quoted replies and signature folded (see [[Editor]]).

@@ -186,7 +186,7 @@ pub const MAX_TB_INDEX_ROWS: usize = 2_000_000;
 /// error that says so, nothing is read into memory for it.
 pub fn read_capped(path: &std::path::Path, max: u64) -> std::io::Result<Vec<u8>> {
     use std::io::Read;
-    let too_large = || std::io::Error::new(std::io::ErrorKind::InvalidData, format!("{} is larger than {} MiB", path.display(), max >> 20));
+    let too_large = || std::io::Error::new(std::io::ErrorKind::InvalidData, format!("it is larger than {} MB", max >> 20));
     let file = crate::fsutil::open_read(path)?;
     if file.metadata().is_ok_and(|m| m.len() > max) {
         return Err(too_large());
@@ -267,7 +267,7 @@ mod tests {
         std::fs::File::create(&path).unwrap().set_len(3 << 30).unwrap();
         let err = read_capped(&path, 1 << 20).unwrap_err();
         assert_eq!(err.kind(), std::io::ErrorKind::InvalidData);
-        assert!(err.to_string().contains("larger than 1 MiB"), "{err}");
+        assert!(err.to_string().contains("larger than 1 MB"), "{err}");
         let small = dir.join("small.txt");
         std::fs::write(&small, "12345").unwrap();
         assert_eq!(read_capped(&small, 5).unwrap(), b"12345");

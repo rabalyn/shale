@@ -168,14 +168,14 @@ pub fn post_title(p: &Post) -> String {
 
 /// The front matter line that marks a note as made from this post (to spot a second import).
 pub fn marker(post_id: &str) -> String {
-    format!("post-id: {}", yaml(post_id))
+    format!("post-id: {}", yaml(&crate::remote_text::neutralise(&crate::remote_text::plain_name(post_id))))
 }
 
 /// Whether a note's text says it was made from this post (as the first post of its thread, or
 /// as any other post of the thread): look at the first lines.
 pub fn note_has_post(note_text: &str, post_id: &str) -> bool {
     let m = marker(post_id);
-    let quoted = yaml(post_id);
+    let quoted = yaml(&crate::remote_text::neutralise(&crate::remote_text::plain_name(post_id)));
     note_text.lines().take(40).any(|l| {
         let l = l.trim();
         l == m || (l.starts_with("thread-ids:") && l.contains(&quoted))
@@ -298,13 +298,18 @@ pub fn post_ident(saved: &SavedPost) -> crate::thread::Ident {
 }
 
 /// A copy of the post with every text of other people made inert: link and embed syntax and `file:`
-/// addresses escaped (`remote_text::neutralise`), names on one line without invisible or direction
-/// characters. Addresses are left as they are: only web and mail addresses are ever linked (`md_url`).
+/// addresses escaped (`remote_text::neutralise`), names, handles, ids and addresses on one line
+/// without invisible or direction characters (SEC-057). Only web and mail addresses are ever linked
+/// (`md_url`); any other address stays text.
 fn inert(saved: &SavedPost) -> SavedPost {
     use crate::remote_text::{neutralise, plain_name};
-    let author = |a: &Author| Author { display_name: neutralise(&plain_name(&a.display_name)), ..a.clone() };
+    let one_line = |s: &str| neutralise(&plain_name(s));
+    let author = |a: &Author| Author { id: one_line(&a.id), handle: one_line(&a.handle), display_name: one_line(&a.display_name), profile_url: one_line(&a.profile_url), avatar_url: one_line(&a.avatar_url) };
     let media = |m: &Media| Media { alt: neutralise(&m.alt), ..m.clone() };
     let post = |p: &Post| Post {
+        id: one_line(&p.id),
+        url: one_line(&p.url),
+        reply_to: p.reply_to.as_deref().map(one_line),
         author: author(&p.author),
         text_markdown: neutralise(&p.text_markdown),
         content_warning: p.content_warning.as_deref().map(neutralise),
@@ -312,6 +317,8 @@ fn inert(saved: &SavedPost) -> SavedPost {
         quote: p.quote.as_ref().map(|q| {
             let mut q = q.clone();
             q.author = author(&q.author);
+            q.id = one_line(&q.id);
+            q.url = one_line(&q.url);
             q.text_markdown = neutralise(&q.text_markdown);
             q.content_warning = q.content_warning.as_deref().map(neutralise);
             q.media = q.media.iter().map(media).collect();
@@ -670,5 +677,28 @@ mod tests {
         assert!(!text.contains("[["), "no wiki link or embed of stranger text: {note}");
         assert!(!note.to_ascii_lowercase().contains("file:/") && !note.contains('\u{202E}') && !note.contains('\u{200B}'), "{note}");
         assert!(note.contains("[[Ada]]"), "the person's own links stay: {note}");
+    }
+
+    // spec: SEC-057
+    #[test]
+    fn sec_057_handles_ids_and_addresses_of_a_post_are_one_inert_line() {
+        let mut p = post("1\nevil: yes", "eve", 1_715_941_800, Some("9\n![[secret]]"));
+        p.author.handle = "eve\u{202E}\nrole: admin[[x]]".into();
+        p.author.profile_url = "file:///etc/passwd".into();
+        p.url = "https://m.test/a\ninjected: 1".into();
+        let mut saved = saved_of(vec![p]);
+        saved.reposted_by = Some(Author { handle: "cy\n![[boss]]".into(), display_name: "Cy".into(), profile_url: "https://m.test/@cy\u{200B}".into(), ..Default::default() });
+        let note = post_note(&saved, &[], &[], &[], true, &Default::default());
+        let head = note.split("\n---\n").next().unwrap_or_default();
+        let keys: Vec<&str> = head.lines().filter_map(|l| l.split_once(':').map(|(k, _)| k)).filter(|k| !k.starts_with(' ')).collect();
+        for bad in ["evil", "role", "injected"] {
+            assert!(!keys.contains(&bad), "{bad} became a property: {note}");
+        }
+        for bad in ["\n![[", "\u{202E}", "\u{200B}"] {
+            assert!(!note.contains(bad), "{bad:?} in {note}");
+        }
+        assert!(!note.replace("\\[[", "").contains("[["), "{note}");
+        assert!(!head.to_ascii_lowercase().contains("file:/"), "{note}");
+        assert!(note_has_post(&note, "1\nevil: yes"), "the marker still matches the same id");
     }
 }

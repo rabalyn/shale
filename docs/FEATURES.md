@@ -1099,7 +1099,10 @@ In a narrow sidebar the header wraps: the month name on its own line, the button
   Ctrl+click) to import them together.
   Text of others (mails, posts, chat messages) is written inert: `[[…]]`, `![[…]]` and `file:` addresses
   do not link or embed anything, imported notes carry `source: email` / `source: social`, and a Markdown
-  attachment is saved as `name.md.txt`, not as a note (SEC-041, SEC-042).
+  attachment is saved as `name.md.txt`, not as a note (SEC-041, SEC-042). The same holds for events,
+  saved posts (handles, ids and addresses on one line) and Word files (only their own pictures stay
+  embeds, at most 256 MB and 2000 extracted files); a program called like a document is saved as
+  `name.pdf.bin`, and a link preview reaches the public internet only (SEC-057, SEC-058).
   Imports are read within a budget: a PDF or Word file over 256 MiB, an iCalendar file or canvas over 32 MiB, or a drawing with more
   than 100 000 elements is refused with a message ("too large to open"), and a chat file longer than its message says is not saved (SEC-059).
 - **Keyboard first.** One of the three panes has the keyboard and is framed in the accent
